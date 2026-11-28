@@ -19,6 +19,8 @@ import { join } from "node:path";
 import {
   ClaudeSemanalGuardError,
   ClaudeSemanalIncidentError,
+  TITLE_KEY_MIN_CHARS,
+  isDateOnlyTitle,
   candidateInfoIndex,
   claudeCodeVersion,
   claudeSemanalDedupKeys,
@@ -70,13 +72,21 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  function writeWeek(week: string, collectedAt: string | null, record: Record<string, unknown> | null) {
+  function writeWeek(week: string, feedsFetchedAt: string | null, record: Record<string, unknown> | null) {
     const p = claudeSemanalPaths(dir, week);
     mkdirSync(p.internalDir, { recursive: true });
-    if (collectedAt) writeFileSync(p.candidatesPath, JSON.stringify({ week, collectedAt, candidates: [] }));
+    if (feedsFetchedAt) {
+      writeFileSync(p.candidatesPath, JSON.stringify({ week, collectedAt: feedsFetchedAt, feedsFetchedAt, candidates: [] }));
+    }
     if (record) writeFileSync(p.publishedPath, JSON.stringify(record));
   }
-  const sentRecord = (week: string) => ({ status: "sent", week, broadcastId: 1, sendAt: "x", items: [] });
+  const sentRecord = (week: string, urls: string[] = []) => ({
+    status: "sent",
+    week,
+    broadcastId: 1,
+    sendAt: "x",
+    items: urls.map((url) => ({ url, title: "x", section: "dia-a-dia" })),
+  });
   const feed = (articles: { url: string; published_at: string }[]) => ({
     fetchFeed: async (o: { url: string; sourceName: string }) => ({
       source: o.sourceName,
@@ -85,9 +95,14 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
       articles: articles.map((a) => ({ ...a, title: `Título longo do item ${a.url}`, summary: "" })),
     }),
   });
+  /** Marca a semana como enviada sem tocar o 01-candidates.json gravado pelo collect. */
+  function markWeekSent(week: string, urls: string[] = []) {
+    writeFileSync(claudeSemanalPaths(dir, week).publishedPath, JSON.stringify(sentRecord(week, urls)));
+  }
 
-  it("o collect usa o collectedAt gravado da semana sent anterior: o que a semana enviada já viu fica de fora", async () => {
-    writeWeek(WEEK, "2026-11-28T20:00:00.000Z", sentRecord(WEEK));
+  it("a janela começa 48h antes do feedsFetchedAt da semana sent anterior; o que ela enviou fica de fora pelo dedup", async () => {
+    const VISTO = "https://claude.com/blog/visto-na-semana-anterior";
+    writeWeek(WEEK, "2026-11-28T20:00:00.000Z", sentRecord(WEEK, [VISTO]));
     const out = await runClaudeSemanalCollect({
       rootDir: dir,
       dataRoot: dir,
@@ -95,13 +110,71 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
       log,
       now: () => new Date("2026-12-05T15:00:00.000Z"),
       deps: feed([
-        { url: "https://claude.com/blog/visto-na-semana-anterior", published_at: "2026-11-27T12:00:00Z" },
+        { url: VISTO, published_at: "2026-11-27T12:00:00Z" },
         { url: "https://claude.com/blog/depois-da-coleta-anterior", published_at: "2026-11-29T05:00:00Z" },
       ]),
     });
-    assert.equal(out.window.start, "2026-11-28T20:00:00.000Z");
+    assert.equal(out.window.start, "2026-11-26T20:00:00.000Z");
     assert.equal(out.window.anchor, "coleta-do-ultimo-envio");
     assert.deepEqual(out.candidates.map((c) => c.url), ["https://claude.com/blog/depois-da-coleta-anterior"]);
+    assert.deepEqual(out.already_sent.map((c) => c.url), [VISTO], "a sobreposição de 48h é coberta pelo dedup");
+  });
+
+  it("merge tardio no domingo não move a âncora", async () => {
+    // Feeds lidos na quinta; o --merge das páginas só no domingo.
+    await runClaudeSemanalCollect({ rootDir: dir, dataRoot: dir, week: WEEK, log, now: () => new Date("2026-11-26T12:00:00.000Z"), deps: feed([]) });
+    const mergePath = join(dir, "merge-14353.json");
+    writeFileSync(mergePath, "[]");
+    const merged = await runClaudeSemanalCollect({
+      rootDir: dir,
+      dataRoot: dir,
+      week: WEEK,
+      mergePath,
+      log,
+      now: () => new Date("2026-11-29T10:00:00.000Z"),
+      deps: { fetchFeed: async () => assert.fail("merge sobre coleta legível não relê os feeds") },
+    });
+    assert.equal(merged.collectedAt, "2026-11-29T10:00:00.000Z");
+    assert.equal(merged.feedsFetchedAt, "2026-11-26T12:00:00.000Z", "o --merge não muda o feedsFetchedAt");
+    markWeekSent(WEEK);
+
+    // Item publicado depois da leitura dos feeds (quinta 14:00) e antes do merge: ninguém o viu.
+    const NAO_VISTO = "https://claude.com/blog/publicado-depois-dos-feeds";
+    const out = await runClaudeSemanalCollect({
+      rootDir: dir,
+      dataRoot: dir,
+      week: NEXT,
+      log,
+      now: () => new Date("2026-12-05T15:00:00.000Z"),
+      deps: feed([{ url: NAO_VISTO, published_at: "2026-11-26T14:00:00Z" }]),
+    });
+    assert.equal(out.window.start, "2026-11-24T12:00:00.000Z");
+    assert.deepEqual(out.candidates.map((c) => c.url), [NAO_VISTO]);
+  });
+
+  it("collect atrasado na segunda não perde item de segunda 08:00", async () => {
+    // A semana 261129 (domingo) foi coletada e enviada na segunda à tarde (late).
+    await runClaudeSemanalCollect({ rootDir: dir, dataRoot: dir, week: WEEK, log, now: () => new Date("2026-11-30T17:00:00.000Z"), deps: feed([]) });
+    markWeekSent(WEEK);
+    // Item de segunda 08:00 BRT: depois do fim da janela de 261129, então não entrou nela.
+    const SEGUNDA = "https://claude.com/blog/segunda-de-manha";
+    const out = await runClaudeSemanalCollect({
+      rootDir: dir,
+      dataRoot: dir,
+      week: NEXT,
+      log,
+      now: () => new Date("2026-12-05T15:00:00.000Z"),
+      deps: feed([{ url: SEGUNDA, published_at: "2026-11-30T11:00:00Z" }]),
+    });
+    assert.deepEqual(out.candidates.map((c) => c.url), [SEGUNDA]);
+  });
+
+  it("a âncora usa o fim da janela anterior quando a coleta veio muito depois dele (min), com 48h de folga", () => {
+    // Coleta da semana 261129 lida só na quarta 12-02: sem o min, a janela nova começaria na segunda 12:00Z
+    // e perderia o item de segunda 08:00 BRT (11:00Z).
+    const w = resolveClaudeSemanalWeek(NEXT, 0, [WEEK], (wk) => (wk === WEEK ? "2026-12-02T12:00:00.000Z" : null));
+    assert.equal(w.windowStart, "2026-11-28T03:00:00.000Z");
+    assert.ok(Date.parse(w.windowStart) <= Date.parse("2026-11-30T11:00:00Z"));
   });
 
   it("depois de uma semana perdida, a janela recua até a coleta da última semana enviada (nada some)", async () => {
@@ -114,15 +187,15 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
       now: () => new Date("2026-12-12T15:00:00.000Z"),
       deps: feed([{ url: "https://claude.com/blog/semana-perdida", published_at: "2026-12-01T12:00:00Z" }]),
     });
-    assert.equal(out.window.start, "2026-11-28T20:00:00.000Z");
+    assert.equal(out.window.start, "2026-11-26T20:00:00.000Z");
     assert.deepEqual(out.candidates.map((c) => c.url), ["https://claude.com/blog/semana-perdida"]);
     assert.match(out.banner ?? "", /semana anterior não tem envio registrado/);
   });
 
-  it("collectedAt posterior ao fim da janela é ignorado (fallback para o dia do envio − 7)", () => {
+  it("feedsFetchedAt posterior ao fim da janela é ignorado (fallback: dia do envio − 7 dias − 48h)", () => {
     const w = resolveClaudeSemanalWeek(NEXT, 0, [WEEK], () => "2027-01-01T00:00:00.000Z");
     assert.equal(w.windowAnchor, "ultimo-envio-menos-7d");
-    assert.equal(w.windowStart, "2026-11-22T03:00:00.000Z");
+    assert.equal(w.windowStart, "2026-11-20T03:00:00.000Z");
   });
 });
 
@@ -158,13 +231,29 @@ describe("A2 — chaves de dedup independentes da URL exata", () => {
     assert.deepEqual(sel.candidates.map((c) => c.url), [`${PAGE}#2026-12-02`]);
   });
 
-  it("título normalizado casa URL diferente (acento, caixa e pontuação não importam); título curto não vira chave", () => {
+  it("título normalizado casa URL diferente (acento, caixa e pontuação não importam)", () => {
     const { sent } = sentUrlsFromRecords(
-      [{ week: WEEK, raw: { status: "sent", items: [{ url: "https://claude.com/blog/a", title: "Projetos ganham memória!", section: "dia-a-dia" }] } }],
+      [{ week: WEEK, raw: { status: "sent", items: [{ url: "https://claude.com/blog/a", title: "Projetos do Claude ganham memória!", section: "dia-a-dia" }] } }],
       NEXT,
     );
-    assert.equal(findAlreadySent(sent, { url: "https://www.anthropic.com/news/b", title: "projetos GANHAM memoria" }), WEEK);
-    assert.ok(!claudeSemanalDedupKeys({ url: "https://claude.com/x", title: "Novidades" }).some((k) => k.startsWith("title:")));
+    assert.equal(findAlreadySent(sent, { url: "https://www.anthropic.com/news/b", title: "projetos do claude GANHAM memoria" }), WEEK);
+  });
+
+  it("título genérico, curto (< 24 normalizados) ou só data não vira chave title:", () => {
+    const hasTitleKey = (title: string) => claudeSemanalDedupKeys({ url: "https://claude.com/x", title }).some((k) => k.startsWith("title:"));
+    assert.equal(TITLE_KEY_MIN_CHARS, 24);
+    for (const t of ["Novidades", "Release notes", "Projetos ganham memória!", "November 20, 2026", "20 de novembro de 2026", "Thursday, November 20th, 2026", "2026-11-20"]) {
+      assert.equal(hasTitleKey(t), false, t);
+    }
+    assert.equal(isDateOnlyTitle("november 20 2026"), true);
+    assert.equal(isDateOnlyTitle("memoria nos projetos do claude"), false);
+    assert.equal(hasTitleKey("Claude ganha memória nos projetos do app"), true);
+    // Duas entradas diferentes de release notes com o mesmo título de data não se bloqueiam.
+    const { sent } = sentUrlsFromRecords(
+      [{ week: WEEK, raw: { status: "sent", items: [{ url: "https://claude.com/blog/a", title: "November 20, 2026", section: "dia-a-dia" }] } }],
+      NEXT,
+    );
+    assert.equal(findAlreadySent(sent, { url: "https://claude.com/blog/b", title: "November 20, 2026" }), undefined);
   });
 
   it("o rascunho é recusado quando o item casa por uma chave secundária (dados vindos dos candidatos)", () => {
@@ -297,6 +386,10 @@ describe("B — tentativa interrompida e --mark-sent", () => {
       { subscriber_filter: buildTagFilter(42), status: "scheduled", send_at: "2026-11-29T11:00:00.000Z" },
       { subscriber_filter: buildTagFilter(42), status: "draft", send_at: null, public: false },
       { subscriber_filter: buildTagFilter(42), status: "completed", public: false, description: "outra coisa" },
+      // descrição nula ou ausente não liga o broadcast a esta semana
+      { subscriber_filter: buildTagFilter(42), status: "completed", public: false, description: null },
+      { subscriber_filter: buildTagFilter(42), status: "completed", public: false },
+      { subscriber_filter: buildTagFilter(42), status: "completed", public: false, description: `diar.ia.br Claude na semana — ${NEXT}` },
     ];
     for (const reread of cases) {
       const p = setup();
@@ -318,7 +411,11 @@ describe("B — tentativa interrompida e --mark-sent", () => {
 
   it("markSentProblems aceita agendado ou enviado com filtro certo e public: false", () => {
     assert.deepEqual(
-      markSentProblems({ subscriber_filter: buildTagFilter(42), status: "completed", public: false }, 42, WEEK),
+      markSentProblems(
+        { subscriber_filter: buildTagFilter(42), status: "completed", public: false, description: `diar.ia.br Claude na semana — ${WEEK}` },
+        42,
+        WEEK,
+      ),
       [],
     );
   });

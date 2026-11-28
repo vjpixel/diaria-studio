@@ -79,12 +79,12 @@ export function loadClaudeSemanalSent(dataRoot: string, currentWeek: string) {
   return sentUrlsFromRecords(readClaudeSemanalRecords(dataRoot), currentWeek);
 }
 
-/** `collectedAt` da coleta (`01-candidates.json`) de uma semana; null se ausente ou ilegível. */
-export function readClaudeSemanalCollectedAt(dataRoot: string, week: string): string | null {
+/** `feedsFetchedAt` da coleta (`01-candidates.json`) de uma semana — quando os feeds foram lidos de fato (um `--merge` não o muda); null se ausente ou ilegível. */
+export function readClaudeSemanalFeedsFetchedAt(dataRoot: string, week: string): string | null {
   const p = claudeSemanalPaths(dataRoot, week).candidatesPath;
   if (!existsSync(p)) return null;
   try {
-    const v = (JSON.parse(readFileSync(p, "utf8")) as { collectedAt?: unknown })?.collectedAt;
+    const v = (JSON.parse(readFileSync(p, "utf8")) as { feedsFetchedAt?: unknown })?.feedsFetchedAt;
     return typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : null;
   } catch {
     return null;

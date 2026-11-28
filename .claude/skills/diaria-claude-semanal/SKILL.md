@@ -39,18 +39,24 @@ Peças: `scripts/claude-semanal-collect.ts` (coleta), `.claude/agents/claude-sem
   e seguir, sem perguntar. Data que não cai no dia de envio configurado é
   recusada pelos scripts (exit 2).
 
-A janela de coleta começa no `collectedAt` da coleta (`01-candidates.json`) da
-última semana `sent`, o instante até onde a semana enviada olhou, e vai até o
-fim do dia do envio. Sem `collectedAt` legível, recua para o dia desse envio
-− 7; sem nenhum envio anterior, 14 dias antes do envio. Assim a semana nova não
-relê a anterior, e depois de uma semana perdida nada entre a última coleta
-enviada e agora some. Se o domingo anterior não tem envio `sent` (ou a coleta
-dele não tem `collectedAt`), o collect imprime um banner (`banner` no JSON);
-repassar ao editor. O e-mail exibe só a semana do envio (os 7 dias até o
-domingo).
+A janela de coleta começa 48h antes do menor entre o `feedsFetchedAt` da
+coleta (`01-candidates.json`) da última semana `sent` (o instante em que os
+feeds daquela semana foram lidos de fato) e o fim da janela daquela semana, e
+vai até o fim do dia do envio. Sem `feedsFetchedAt` legível, recua para o dia
+desse envio − 7 dias − 48h; sem nenhum envio anterior, 14 dias antes do envio.
+O `feedsFetchedAt` só muda quando os feeds são lidos: um `--merge` tardio
+atualiza o `collectedAt`, não a âncora. O `min` com o fim da janela anterior
+cobre a coleta atrasada (na segunda), e as 48h cobrem item datado antes da
+coleta mas publicado depois, ou datado só pelo dia; a sobreposição é segura
+porque o dedup casa por várias chaves. Depois de uma semana perdida, nada entre
+a última coleta enviada e agora some. Se o domingo anterior não tem envio
+`sent` (ou a coleta dele não tem `feedsFetchedAt`), o collect imprime um banner
+(`banner` no JSON); repassar ao editor. O e-mail exibe só a semana do envio (os
+7 dias até o domingo).
 
 O dedup entre semanas não depende só da URL exata: casa também pelo título
-normalizado, pela versão do Claude Code (`2.1.43`, no título ou na URL) e, em
+normalizado (24+ caracteres e não só uma data, para um título genérico não
+bloquear item novo), pela versão do Claude Code (`2.1.43`, no título ou na URL) e, em
 página de release notes/changelog, pela página sem fragmento + dia de
 `published_at` (`claudeSemanalDedupKeys`).
 
@@ -206,7 +212,7 @@ de fato.
 | `exit 2` (guard) | nada foi criado: mostrar a mensagem, corrigir e rodar de novo |
 | `exit 3` (cancelado, exclusão conferida) | o broadcast foi criado, a audiência não se confirmou e ele foi APAGADO com a exclusão conferida: nada saiu. Corrigir a causa (tag, filtro) e rodar de novo, sem `--force` |
 | `exit 1` (incidente) | um broadcast PODE existir no Kit: mostrar a mensagem inteira ao editor e não reexecutar; `--force` só depois de ele conferir o Kit |
-| `exit 1`, registro `pending` (tentativa parou entre o POST e a confirmação) | o editor confere no Kit (Broadcasts, descrição `diar.ia.br Claude na semana — {AAMMDD}`). **Saiu ou está agendado:** `npx tsx scripts/publish-claude-semanal-kit.ts --week {AAMMDD} --mark-sent --broadcast-id {id}` faz só um GET do broadcast, confere filtro da tag, `public: false` e status agendado/enviado, e grava o `sent` sem nenhum POST (os itens do `pending` passam ao dedup como enviados). **Não existe:** apagar o registro e rodar o `--send` de novo. Enquanto o `pending` existir, os itens dele contam no dedup como possivelmente enviados |
+| `exit 1`, registro `pending` (tentativa parou entre o POST e a confirmação) | o editor confere no Kit (Broadcasts, descrição `diar.ia.br Claude na semana — {AAMMDD}`). **Saiu ou está agendado:** `npx tsx scripts/publish-claude-semanal-kit.ts --week {AAMMDD} --mark-sent --broadcast-id {id}` faz só um GET do broadcast, confere filtro da tag, `public: false`, status agendado/enviado e a descrição da semana (nula ou de outra semana recusa), e grava o `sent` sem nenhum POST (os itens do `pending` passam ao dedup como enviados). **Não existe:** apagar o registro e rodar o `--send` de novo. Enquanto o `pending` existir, os itens dele contam no dedup como possivelmente enviados |
 
 ## Fora de escopo
 

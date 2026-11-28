@@ -17,7 +17,7 @@
  *   - `--send`: cria o broadcast agendado (`--force` passa por cima do registro);
  *   - `--mark-sent --broadcast-id N`: regulariza uma tentativa interrompida
  *     (`pending`/`cancel-failed`) cujo broadcast saiu: só GET no Kit (tag e
- *     broadcast), confere filtro, `public: false` e agendado/enviado, e grava o
+ *     broadcast), confere filtro, `public: false`, agendado/enviado e a descrição da semana, e grava o
  *     `sent` sem nenhum POST.
  *
  * Guards (mesmos do canal da Stack, `publish-circle-stack-email-kit.ts`):
@@ -630,8 +630,9 @@ const MARK_SENT_STATUSES = new Set(["scheduled", "sending", "sent", "completed"]
  * Pura: confere, para o `--mark-sent`, o broadcast lido no Kit — filtro igual
  * ao da tag configurada, `public` explicitamente `false` (aqui ninguém criou o
  * broadcast nesta execução, então a ausência do campo não basta), status
- * agendado/enviado (agendado exige `send_at`) e, se o Kit devolver a
- * descrição, a desta semana. Devolve os motivos de recusa (vazio = ok).
+ * agendado/enviado (agendado exige `send_at`) e a descrição igual à desta
+ * semana (nula ou ausente também recusa). Devolve os motivos de recusa
+ * (vazio = ok).
  *
  * @pure
  */
@@ -649,8 +650,10 @@ export function markSentProblems(
   if (status === "scheduled" && (typeof reread.send_at !== "string" || Number.isNaN(Date.parse(reread.send_at)))) {
     out.push(`agendado sem send_at válido (${String(reread.send_at)})`);
   }
-  if (typeof reread.description === "string" && reread.description !== buildClaudeSemanalDescription(week)) {
-    out.push(`descrição "${reread.description}" não é a desta semana ("${buildClaudeSemanalDescription(week)}")`);
+  // A descrição é o que liga o broadcast a ESTA semana: nula, ausente ou de
+  // outra semana não prova que o id passado é o envio que se quer registrar.
+  if (reread.description !== buildClaudeSemanalDescription(week)) {
+    out.push(`descrição ${JSON.stringify(reread.description ?? null)} não é a desta semana ("${buildClaudeSemanalDescription(week)}")`);
   }
   return out;
 }

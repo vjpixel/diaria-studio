@@ -272,6 +272,9 @@ export interface ClaudeSemanalWeek {
 /** Recuo da janela de coleta quando não há nenhum envio `sent` anterior. */
 export const CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS = 14;
 
+/** Folga da janela antes da âncora da coleta anterior (o dedup multi-chave cobre a sobreposição). */
+export const CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS = 48;
+
 function parseAammdd(s: string): { y: number; mo: number; d: number } | null {
   if (!/^\d{6}$/.test(s)) return null;
   const y = 2000 + Number(s.slice(0, 2));
@@ -297,21 +300,29 @@ function toAammdd(t: number): string {
  * (default domingo): uma data fora dele é quase sempre erro de digitação, e
  * uma semana com chave errada quebraria o dedup entre semanas.
  *
- * Janela de coleta: começa no `collectedAt` da coleta (`01-candidates.json`)
- * da última semana `sent` anterior — o instante exato até onde a semana
- * enviada olhou —, e vai até o fim do dia do envio. Sem esse `collectedAt`
- * legível, recua para o dia do último envio − 7 dias. Sem nenhum envio
- * anterior, envio − 14 dias.
+ * Janela de coleta: começa em
+ *   min(`feedsFetchedAt` da coleta da última semana `sent`, fim da janela
+ *   daquela semana) − `CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS` (48h)
+ * e vai até o fim do dia do envio. Sem `feedsFetchedAt` legível: dia do
+ * último envio − 7 dias − 48h. Sem nenhum envio anterior: envio − 14 dias.
  *
- * Por que ancorar na coleta anterior e não recuar sempre 14 dias (review do
- * #14353): a janela que relê a semana já enviada depende de o dedup casar a
- * MESMA URL, e a URL de um item de release notes pode vir diferente (âncora ×
- * `#AAAA-MM-DD`, release do GitHub × página do changelog). Começando onde a
- * coleta anterior parou, a sobreposição some; e depois de semanas perdidas a
- * janela recua até a última coleta enviada, então nada entre ela e agora some.
+ * Por quê (reviews do #14353):
+ *   - recuar sempre 14 dias relia a semana enviada, e o dedup dependia de a
+ *     URL vir idêntica; ancorar na coleta anterior tira essa sobreposição
+ *     grande, e depois de semanas perdidas a janela recua até a última coleta
+ *     enviada;
+ *   - `feedsFetchedAt` (e não `collectedAt`): um `--merge` tardio atualiza o
+ *     `collectedAt` sem reler os feeds, e moveria a âncora para depois de
+ *     itens que ninguém viu;
+ *   - o `min` com o fim da janela da semana anterior cobre a coleta atrasada
+ *     (na segunda, `late`): item de segunda de manhã ficou FORA da janela
+ *     daquela semana mesmo tendo sido lido;
+ *   - as 48h de folga cobrem item datado antes da coleta mas publicado
+ *     depois, e item datado só pelo dia. A sobreposição é segura porque o
+ *     dedup casa por várias chaves (`claudeSemanalDedupKeys`), não só a URL.
  *
  * `sentWeeks`: semanas com registro `sent` (de `sentUrlsFromRecords`).
- * `collectedAtOf`: `collectedAt` da coleta de uma semana, ou null.
+ * `feedsFetchedAtOf`: `feedsFetchedAt` da coleta de uma semana, ou null.
  *
  * @pure
  */
@@ -319,7 +330,7 @@ export function resolveClaudeSemanalWeek(
   week: string,
   sendWeekday: number,
   sentWeeks: readonly string[] = [],
-  collectedAtOf: (week: string) => string | null = () => null,
+  feedsFetchedAtOf: (week: string) => string | null = () => null,
 ): ClaudeSemanalWeek {
   const p = parseAammdd(week);
   if (!p) throw new ClaudeSemanalGuardError(`semana inválida: ${JSON.stringify(week)} (esperado AAMMDD do dia do envio).`);
@@ -336,15 +347,18 @@ export function resolveClaudeSemanalWeek(
   const endMs = day + DAY_MS + BRT_OFFSET_H * 3_600_000;
   let startMs: number;
   let windowAnchor: ClaudeSemanalWeek["windowAnchor"];
+  const overlapMs = CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS * 3_600_000;
   if (lastSentWeek) {
     const ls = parseAammdd(lastSentWeek)!;
-    const collected = collectedAtOf(lastSentWeek);
-    const t = collected ? Date.parse(collected) : NaN;
+    const lastSentDay = Date.UTC(ls.y, ls.mo - 1, ls.d);
+    const lastSentWindowEnd = lastSentDay + DAY_MS + BRT_OFFSET_H * 3_600_000;
+    const fetched = feedsFetchedAtOf(lastSentWeek);
+    const t = fetched ? Date.parse(fetched) : NaN;
     if (!Number.isNaN(t) && t < endMs) {
-      startMs = t;
+      startMs = Math.min(t, lastSentWindowEnd) - overlapMs;
       windowAnchor = "coleta-do-ultimo-envio";
     } else {
-      startMs = Date.UTC(ls.y, ls.mo - 1, ls.d) - 7 * DAY_MS + BRT_OFFSET_H * 3_600_000;
+      startMs = lastSentDay - 7 * DAY_MS + BRT_OFFSET_H * 3_600_000 - overlapMs;
       windowAnchor = "ultimo-envio-menos-7d";
     }
   } else {
@@ -380,7 +394,7 @@ export function claudeSemanalWindowBanner(w: ClaudeSemanalWeek): string | null {
   }
   if (w.windowAnchor === "ultimo-envio-menos-7d") {
     parts.push(
-      `a coleta do último envio (${w.lastSentWeek}) não tem collectedAt legível — janela recuada para ${w.firstDay}; ` +
+      `a coleta do último envio (${w.lastSentWeek}) não tem feedsFetchedAt legível — janela recuada para ${w.firstDay}; ` +
         "confira na prévia se algum item já saiu.",
     );
   }
@@ -516,8 +530,42 @@ export function normalizeClaudeSemanalTitle(title: string): string {
     .trim();
 }
 
-/** Título curto demais (ou só versão) não vira chave: colidiria entre itens diferentes. */
-const TITLE_KEY_MIN_CHARS = 16;
+/**
+ * Título curto demais (ou só versão) não vira chave: colidiria entre itens
+ * diferentes, e um título genérico ("Release notes", "Novidades do app")
+ * bloquearia todo item futuro com o mesmo título.
+ */
+export const TITLE_KEY_MIN_CHARS = 24;
+
+const DATE_WORDS = new Set([
+  "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+  "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+  "janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+  "fev", "abr", "mai", "ago", "set", "out", "dez",
+  "de", "of", "the", "th", "st", "nd", "rd",
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo", "feira",
+]);
+
+/**
+ * Pure: o título (já normalizado) é só uma data — "november 20 2026",
+ * "20 de novembro de 2026", "2026 11 20"? Entradas de release notes costumam
+ * ter a data como título, e ela se repete entre itens diferentes.
+ *
+ * @pure
+ */
+export function isDateOnlyTitle(normalized: string): boolean {
+  const words = normalized.split(" ").filter(Boolean);
+  if (words.length === 0) return true;
+  return words.every((w) => /^\d+(st|nd|rd|th)?$/.test(w) || DATE_WORDS.has(w));
+}
+
+/** Pure: chave `title:` de um título, ou null quando ele não serve de chave. */
+export function claudeSemanalTitleKey(title: string | undefined): string | null {
+  const n = title ? normalizeClaudeSemanalTitle(title) : "";
+  if (n.length < TITLE_KEY_MIN_CHARS || isDateOnlyTitle(n)) return null;
+  return `title:${n}`;
+}
 
 const RELEASE_PATH_RE = /(release-notes|changelog|\/releases(\/|$))/i;
 
@@ -537,7 +585,7 @@ export function claudeCodeVersion(text: string): string | null {
  * demais existem porque a URL de um mesmo item pode vir diferente de uma
  * semana para outra (review do #14353):
  *   - `title:` título normalizado (o do texto e o da fonte), se tiver
- *     `TITLE_KEY_MIN_CHARS`+ caracteres;
+ *     `TITLE_KEY_MIN_CHARS`+ caracteres e não for só uma data;
  *   - `ver:` versão do Claude Code (`2.1.43`) no título ou na URL, para URL do
  *     Claude Code (release do GitHub × página do changelog);
  *   - `page:` página de release notes/changelog SEM fragmento + dia de
@@ -548,8 +596,8 @@ export function claudeCodeVersion(text: string): string | null {
 export function claudeSemanalDedupKeys(item: ClaudeSemanalDedupSubject): string[] {
   const keys = [normalizeClaudeSemanalUrl(item.url)];
   for (const t of [item.title, item.source_title]) {
-    const n = t ? normalizeClaudeSemanalTitle(t) : "";
-    if (n.length >= TITLE_KEY_MIN_CHARS) keys.push(`title:${n}`);
+    const k = claudeSemanalTitleKey(t);
+    if (k) keys.push(k);
   }
   let u: URL | null = null;
   try {

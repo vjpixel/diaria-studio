@@ -147,31 +147,31 @@ describe("semana e horário (#14329)", () => {
     assert.match(claudeSemanalWindowBanner(w) ?? "", /sem nenhum envio anterior/);
   });
 
-  it("semana anterior enviada: a janela começa no collectedAt da coleta dela, sem banner", () => {
-    const collected = "2026-11-21T19:30:00.000Z";
-    const w = resolveClaudeSemanalWeek(WEEK, 0, ["261122"], (wk) => (wk === "261122" ? collected : null));
-    assert.equal(w.windowStart, collected);
+  it("semana anterior enviada: a janela começa 48h antes do feedsFetchedAt da coleta dela, sem banner", () => {
+    const fetched = "2026-11-21T19:30:00.000Z";
+    const w = resolveClaudeSemanalWeek(WEEK, 0, ["261122"], (wk) => (wk === "261122" ? fetched : null));
+    assert.equal(w.windowStart, "2026-11-19T19:30:00.000Z");
     assert.equal(w.windowAnchor, "coleta-do-ultimo-envio");
-    assert.equal(w.firstDay, "2026-11-21");
+    assert.equal(w.firstDay, "2026-11-19");
     assert.equal(w.lastSentWeek, "261122");
     assert.equal(w.previousWeekSent, true);
     assert.equal(claudeSemanalWindowBanner(w), null);
   });
 
-  it("coleta do último envio sem collectedAt: recua para o dia desse envio − 7, com banner", () => {
+  it("coleta do último envio sem feedsFetchedAt: recua para o dia desse envio − 7 dias − 48h, com banner", () => {
     const w = resolveClaudeSemanalWeek(WEEK, 0, ["261122"]);
     assert.equal(w.windowAnchor, "ultimo-envio-menos-7d");
-    assert.equal(w.windowStart, "2026-11-15T03:00:00.000Z");
-    assert.match(claudeSemanalWindowBanner(w) ?? "", /não tem collectedAt legível/);
+    assert.equal(w.windowStart, "2026-11-13T03:00:00.000Z");
+    assert.match(claudeSemanalWindowBanner(w) ?? "", /não tem feedsFetchedAt legível/);
   });
 
-  it("semanas perdidas: a janela recua até a coleta do último envio, e o banner diz isso", () => {
+  it("semanas perdidas: a janela recua até a coleta do último envio (− 48h), e o banner diz isso", () => {
     const w = resolveClaudeSemanalWeek(WEEK, 0, ["261025", "261101", WEEK, "261206"], (wk) =>
       wk === "261101" ? "2026-10-31T18:00:00.000Z" : null,
     );
     assert.equal(w.lastSentWeek, "261101", "só envios ANTERIORES ancoram");
-    assert.equal(w.windowStart, "2026-10-31T18:00:00.000Z");
-    assert.equal(w.firstDay, "2026-10-31");
+    assert.equal(w.windowStart, "2026-10-29T18:00:00.000Z");
+    assert.equal(w.firstDay, "2026-10-29");
     assert.match(claudeSemanalWindowBanner(w) ?? "", /desde a coleta do último envio \(261101\)/);
   });
 

@@ -8,10 +8,15 @@
  * fonte oficial e pelo dedup contra os envios anteriores deste canal, e grava
  * `data/claude-semanal/{AAMMDD}/_internal/01-candidates.json`.
  *
- * Janela: do `collectedAt` da coleta da última semana `sent` (fallback: dia
- * desse envio − 7 dias; sem envio anterior: envio − 14 dias) até o fim do dia
- * do envio (`resolveClaudeSemanalWeek`). Semana anterior sem `sent`, ou coleta
- * anterior sem `collectedAt` legível, sai num banner.
+ * Janela: de min(`feedsFetchedAt` da coleta da última semana `sent`, fim da
+ * janela dela) − 48h (fallback: dia desse envio − 7 dias − 48h; sem envio
+ * anterior: envio − 14 dias) até o fim do dia do envio
+ * (`resolveClaudeSemanalWeek`). Semana anterior sem `sent`, ou coleta anterior
+ * sem `feedsFetchedAt` legível, sai num banner.
+ *
+ * `feedsFetchedAt` é gravado só quando os feeds são lidos de fato; um
+ * `--merge` que não relê os feeds herda o valor anterior (o `collectedAt`
+ * muda a cada execução e por isso não serve de âncora).
  *
  * Fontes `page` (páginas sem feed: Anthropic News, release notes dos apps,
  * Academy…) não são raspadas aqui: saem em `pages_to_fetch`, a skill as lê
@@ -64,7 +69,7 @@ import {
   loadClaudeSemanalConfig,
   loadClaudeSemanalSent,
   logClaudeSemanalDedupGaps,
-  readClaudeSemanalCollectedAt,
+  readClaudeSemanalFeedsFetchedAt,
 } from "./lib/claude-semanal-store.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,7 +86,10 @@ export interface CandidatesFile {
     lastSentWeek: string | null;
     previousWeekSent: boolean;
   };
+  /** Última execução do collect (muda a cada `--merge`). */
   collectedAt: string;
+  /** Última leitura DE FATO dos feeds: é a âncora da janela da semana seguinte. null = feeds nunca lidos. */
+  feedsFetchedAt: string | null;
   candidates: ClaudeSemanalCandidate[];
   pages_to_fetch: { name: string; url: string; section_hint?: string }[];
   feed_errors: { source: string; error: string }[];
@@ -158,7 +166,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
   const dedup = loadClaudeSemanalSent(options.dataRoot, options.week);
   logClaudeSemanalDedupGaps(dedup, log);
   const week = resolveClaudeSemanalWeek(options.week, config.sendWeekday, dedup.sentWeeks, (w) =>
-    readClaudeSemanalCollectedAt(options.dataRoot, w),
+    readClaudeSemanalFeedsFetchedAt(options.dataRoot, w),
   );
   const banner = claudeSemanalWindowBanner(week);
   if (banner) log(`AVISO: ${banner}`);
@@ -177,6 +185,8 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
   // são buscados de novo: nunca gravar só as páginas como coleta completa.
   if (previous) raw.push(...previous.candidates);
   const fetchFeeds = !options.mergePath || previous === null;
+  // Instante de ANTES da leitura: item publicado durante a leitura fica dentro da próxima janela.
+  const feedsFetchedAt = now().toISOString();
   if (options.mergePath && previous === null) {
     log("AVISO: --merge sem 01-candidates.json legível — buscando os feeds de novo antes de mesclar.");
   }
@@ -221,6 +231,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
       previousWeekSent: week.previousWeekSent,
     },
     collectedAt: now().toISOString(),
+    feedsFetchedAt: fetchFeeds ? feedsFetchedAt : (previous?.feedsFetchedAt ?? null),
     candidates: sel.candidates,
     // Sai do MESMO feed_errors gravado: o que falhou (ou não cobre a janela)
     // tem a página de cobertura lida pela skill.
