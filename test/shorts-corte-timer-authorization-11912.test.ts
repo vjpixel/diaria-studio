@@ -123,7 +123,7 @@ const deps = (now: Date, calls: string[][], alarms: Alarm[], stdout = JSON.strin
 const SRC = () => publishShortsSource();
 // #14327: o corpo do `mainUnlocked` (ordem das fases) e o módulo de cada fase extraída.
 const MAIN = () => publishShortsMainUnlockedSource();
-const MOD = (name: "run-args" | "run-drive" | "run-corte") => publishShortsModuleSource(name);
+const MOD = (name: "run-args" | "run-drive" | "run-corte" | "update-scheduled") => publishShortsModuleSource(name);
 
 describe("#11912 decideCorteTimerRun exige o 'pode publicar'", () => {
   it("corte só com dry-run (sem marcador): não publica no horário", () => {
@@ -724,8 +724,13 @@ describe("#11912: autorização derrubada vira alarme, e o --update-scheduled co
 
   // Trava de FONTE do fio no `runUpdateScheduled` (não executável: guard de publicação).
   it("runUpdateScheduled: o dry-run avisa; com --publish, restaura DEPOIS das atualizações e só se todas deram certo, com o --only", () => {
-    const src = SRC();
-    const fn = src.slice(src.indexOf("async function runUpdateScheduled("), src.indexOf("async function main(): Promise<number>"));
+    // #14422: a função mora em update-scheduled.ts; o slice até o `main` da concatenação atravessava
+    // os módulos seguintes da lista e media a ordem dos arquivos.
+    const mod = MOD("update-scheduled");
+    const start = mod.indexOf("export async function runUpdateScheduled(");
+    assert.ok(start >= 0, "runUpdateScheduled não achado em update-scheduled.ts");
+    const fn = mod.slice(start);
+    assert.equal(fn.indexOf("\nexport ", 1), -1, "runUpdateScheduled é a última declaração do módulo (o slice vai até o fim)");
     const dry = fn.indexOf("if (!input.publish) {");
     const exec = fn.indexOf("await executeScheduledUpdates(");
     const restore = fn.indexOf("restoreCorteAuthorizationAfterUpdate(");

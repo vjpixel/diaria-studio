@@ -6,8 +6,15 @@
  * publisher (ligação de alarme, ordem de efeitos, ausência de caminho antigo)
  * leem esta concatenação: os módulos na ordem em que o código estava no
  * arquivo único, e a entrada por último (é onde fica o `if (isMainModule`).
- * Um módulo novo em `scripts/publish-shorts/` entra aqui sozinho; a ordem dos
- * conhecidos fica fixa.
+ *
+ * #14422: a ordem da concatenação é a dos ARQUIVOS, não a de execução. Guard
+ * que compare a posição de dois trechos (ordem, ou um `slice` de uma função
+ * até a próxima) lê o módulo onde os dois moram (`publishShortsModuleSource`)
+ * ou o corpo do `mainUnlocked`; a ordem de execução entre as fases é medida
+ * rodando o `main` com fakes (`test/publish-shorts-main-sequence-14422.test.ts`).
+ * A concatenação serve para presença/ausência de um trecho no publisher.
+ * Todo módulo tem lugar fixo em `ORDER`: `test/publish-shorts-main-sequence-14422.test.ts`
+ * falha com um módulo novo fora da lista.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,8 +22,13 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dirname, "..", "..");
 const DIR = join(ROOT, "scripts", "publish-shorts");
 
-/** Ordem em que cada parte começava no arquivo único (antes do #14054). */
-const ORDER = [
+/**
+ * Ordem em que cada parte começava no arquivo único (antes do #14054). #14422:
+ * os módulos que saíram depois do `run` (o laço, #14204, e as fases do
+ * `mainUnlocked`, #14327) entram logo antes dele, na ordem da 1ª chamada, e o
+ * contexto de envio e o `--mark` junto deles.
+ */
+export const PUBLISH_SHORTS_MODULE_ORDER = [
   "_shared",
   "plan",
   "instagram",
@@ -30,9 +42,25 @@ const ORDER = [
   "cli",
   "corte",
   "update-published",
+  "send-context",
+  "instagram-send",
+  "threads",
+  "mark",
+  "run-args",
+  "run-replace",
+  "run-drive",
+  "run-plan",
+  "run-authorize",
+  "run-corte",
   "run",
   "confirm",
 ];
+const ORDER = PUBLISH_SHORTS_MODULE_ORDER;
+
+/** Nomes (sem `.ts`) dos módulos de `scripts/publish-shorts/` que não estão em `ORDER`. */
+export function publishShortsUnorderedModules(): string[] {
+  return readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).filter((n) => !ORDER.includes(n));
+}
 
 /** Arquivos `.ts` de `scripts/publish-shorts/`, na ordem do arquivo antigo (desconhecidos no fim, por nome). */
 export function publishShortsModuleFiles(): string[] {
@@ -57,7 +85,7 @@ export function publishShortsModuleSource(name: string): string {
  */
 export function publishShortsMainUnlockedSource(): string {
   const run = publishShortsModuleSource("run");
-  const at = run.indexOf("async function mainUnlocked(): Promise<number>");
+  const at = run.indexOf("async function mainUnlocked(");
   if (at < 0) throw new Error("mainUnlocked não encontrado em scripts/publish-shorts/run.ts");
   return run.slice(at);
 }
