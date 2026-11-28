@@ -52,12 +52,26 @@
 // `QUALQUER_VAR=x gh pr create` saía do hook sem typecheck e sem log — o
 // escape hatch "funcionava" em silêncio, e qualquer atribuição o imitava.
 //
+// Pulos sem typecheck (#14418), com aviso no stderr + `systemMessage` + log,
+// nunca em silêncio. Caso de origem: PR só de README no vjpixel/edicao-video,
+// que não declara `typescript` nem tem `tsconfig.json` — o guard mandava rodar
+// `npm ci` e, depois dele, continuava recusando (o `tsc` nunca resolve ali):
+//   - diff da PR (merge-base com a base remota até HEAD) sem nenhum arquivo
+//     TypeScript nem `.json` (o `resolveJsonModule` põe JSON importado nos
+//     tipos; inclui `tsconfig*.json` e `package*.json`) → nada que o `tsc`
+//     julgue mudou.
+//     Diff que não deu pra calcular segue o caminho de sempre (checa).
+//   - checkout sem `tsconfig.json` na raiz → não há projeto TypeScript para
+//     checar (e `tsc --noEmit` sem projeto só imprime a ajuda e sai 1).
+// Com `tsconfig.json` presente e `tsc` ausente o bloqueio continua: é o
+// worktree do studio sem `npm ci`, o caso que o #8482 pediu para pegar.
+//
 // Nunca lança / nunca sai com código não-zero fora do processo do hook em
 // si — só emite `permissionDecision: "deny"` quando há um motivo real de
 // bloquear.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -82,6 +96,7 @@ const ENV_ASSIGNMENTS = String.raw`(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*`;
 const ENV_PREFIXED_PR_CREATE_RE = new RegExp(
   `${SEGMENT_START}(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)+gh\\s+pr\\s+create\\b`,
 );
+const PR_CREATE_AT_RE = new RegExp(`\\bgh\\s+pr\\s+create\\b`);
 const BYPASS_ASSIGNMENT_RE = new RegExp(
   `${SEGMENT_START}${ENV_ASSIGNMENTS}${TSC_PR_GUARD_BYPASS_ENV}=1\\s+${ENV_ASSIGNMENTS}gh\\s+pr\\s+create\\b`,
 );
@@ -175,6 +190,131 @@ export function checkTscAvailable(cwd, spawnFn = spawnSync) {
   });
   if (!result || result.error) return false;
   return result.status === 0;
+}
+
+/** `true` se o checkout em `cwd` tem `tsconfig.json` na raiz (#14418). */
+export function hasTsconfig(cwd, exists = existsSync) {
+  if (typeof cwd !== "string" || cwd === "") return false;
+  try {
+    return exists(join(cwd, "tsconfig.json"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Arquivo cuja mudança pode mudar o veredito do `tsc` (#14418): fonte
+ * TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`, `.d.ts` incluso) e QUALQUER
+ * `.json`. O `tsconfig.json` raiz liga `resolveJsonModule`, então um JSON
+ * importado por um `.ts` (ex.: `platform.config.json`) entra nos tipos;
+ * isso inclui `tsconfig*.json`, `package.json` e `package-lock.json`
+ * (dependência de tipos nova ou removida). Custo aceito: PR só de dado JSON
+ * roda o typecheck.
+ */
+export function isTypecheckRelevantPath(path) {
+  if (typeof path !== "string") return false;
+  const p = path.trim().replaceAll("\\", "/");
+  if (p === "") return false;
+  return /\.(?:ts|mts|cts|tsx|json)$/i.test(p);
+}
+
+/**
+ * Valor de `--base`/`-B` do `gh pr create`, fora de aspas e heredoc; `null` se
+ * ausente. Só lê o segmento que começa no `gh pr create` e vai até o próximo
+ * separador (`&&`, `;`, `||`, `|`, newline): o `-B x` de um `git checkout -B x
+ * && gh pr create` não é a base da PR.
+ */
+export function prCreateBaseFlag(command) {
+  if (typeof command !== "string") return null;
+  const live = liveCommandText(command);
+  // Só LOCALIZA o segmento (o comando já foi reconhecido por
+  // isTscGuardedPrCreate); a detecção segue sendo a do guard de PII (#13550).
+  const start = PR_CREATE_AT_RE.exec(live);
+  if (!start) return null;
+  const rest = live.slice(start.index + start[0].length);
+  const segment = rest.split(/&&|\|\||;|\||\n/)[0];
+  const m = /(?:^|\s)(?:--base(?:=|\s+)|-B\s+)([A-Za-z0-9._\/-]+)/.exec(segment);
+  return m ? m[1] : null;
+}
+
+/** Linhas não vazias da saída de um git; `null` se o git falhou. */
+function gitLines(args, cwd, spawnFn) {
+  const out = gitOut(["-c", "core.quotePath=false", ...args], cwd, spawnFn);
+  if (out === null) return null;
+  return out.split(/\r?\n/).filter((l) => l.trim() !== "");
+}
+
+function gitOut(args, cwd, spawnFn) {
+  const result = spawnFn("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 15_000,
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (!result || result.error || result.status !== 0) return null;
+  return String(result.stdout ?? "");
+}
+
+/**
+ * Arquivos do diff da PR: merge-base(base remota, HEAD)..HEAD, a mesma régua
+ * do gate de tamanho do CI (#9403), MAIS o working tree (staged + unstaged,
+ * `git diff HEAD`, e não rastreados fora do `.gitignore`): o hook roda antes
+ * do comando inteiro, então num `git commit ... && gh pr create` o `.ts` que
+ * vai entrar ainda não está no HEAD. Base: `--base` do comando (como
+ * `origin/{base}`), senão `origin/HEAD`, senão `origin/main`/`origin/master`.
+ * Diffs com `--no-renames` (rename conta as duas pontas) e
+ * `core.quotePath=false` (nome não-ASCII sai cru, não entre aspas com escape
+ * octal). `null` quando não deu pra calcular (sem remoto, git falhou) — o
+ * chamador segue checando, nunca pula por falta de dado.
+ */
+export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
+  const candidates = [];
+  const flag = prCreateBaseFlag(command);
+  if (flag) candidates.push(flag.startsWith("origin/") ? flag : `origin/${flag}`);
+  const head = gitOut(["rev-parse", "--abbrev-ref", "origin/HEAD"], cwd, spawnFn)?.trim();
+  if (head && head !== "origin/HEAD") candidates.push(head);
+  candidates.push("origin/main", "origin/master");
+  for (const base of candidates) {
+    const mb = gitOut(["merge-base", base, "HEAD"], cwd, spawnFn)?.trim();
+    if (!mb) continue;
+    const committed = gitLines(["diff", "--name-only", "--no-renames", mb, "HEAD"], cwd, spawnFn);
+    const worktree = gitLines(["diff", "--name-only", "--no-renames", "HEAD"], cwd, spawnFn);
+    const untracked = gitLines(["ls-files", "--others", "--exclude-standard"], cwd, spawnFn);
+    if (committed === null || worktree === null || untracked === null) return null;
+    return [...new Set([...committed, ...worktree, ...untracked])];
+  }
+  return null;
+}
+
+/**
+ * O diff da PR toca algo que o `tsc` julga? `true`/`false`; `null` quando o
+ * diff não pôde ser calculado (#14418).
+ */
+export function prDiffTouchesTypecheck(cwd, command, spawnFn = spawnSync) {
+  const files = prDiffFiles(cwd, command, spawnFn);
+  if (files === null) return null;
+  return files.some(isTypecheckRelevantPath);
+}
+
+/** Aviso de pulo (#14418): vai pro stderr e pro `systemMessage`, nunca silencioso. */
+export function buildTscSkipMessage(reason, cwd) {
+  const why =
+    reason === "no_ts_in_diff"
+      ? "o diff da PR não toca arquivo TypeScript nem .json"
+      : "o checkout não tem tsconfig.json (repo sem projeto TypeScript)";
+  return `[#8482/#14418] guard de typecheck do gh pr create pulado em "${cwd}": ${why}.`;
+}
+
+function skipOutput(reason, cwd, { logFn, logRoot, warnFn }) {
+  const message = buildTscSkipMessage(reason, cwd);
+  try {
+    warnFn(message);
+  } catch {
+    // stderr indisponível: o aviso ainda vai no systemMessage.
+  }
+  logFn("tsc_pr_guard_skipped", { reason, cwd }, { repoRoot: logRoot });
+  return { systemMessage: message };
 }
 
 /**
@@ -316,6 +456,9 @@ export function handlePayload(payload, deps = {}) {
     checkTscAvailableFn = checkTscAvailable,
     runTypecheckFn = runTypecheck,
     logFn = logTscGuardEvent,
+    hasTsconfigFn = hasTsconfig,
+    diffTouchesTypecheckFn = prDiffTouchesTypecheck,
+    warnFn = (message) => process.stderr.write(`${message}\n`),
   } = deps;
 
   if (!appliesTo(payload)) return;
@@ -336,6 +479,12 @@ export function handlePayload(payload, deps = {}) {
   }
 
   if (applyTscGuardBypass(command, { env, logRoot, logFn })) return;
+
+  // #14418: repo sem projeto TypeScript, ou PR que não toca nada que o tsc
+  // julgue → pula com aviso. Diff incalculável (`null`) segue checando.
+  const skip = { logFn, logRoot, warnFn };
+  if (!hasTsconfigFn(cwd)) return skipOutput("no_tsconfig", cwd, skip);
+  if (diffTouchesTypecheckFn(cwd, command) === false) return skipOutput("no_ts_in_diff", cwd, skip);
 
   if (!checkTscAvailableFn(cwd)) return denyOutput(buildTscUnavailableDenyMessage(cwd));
 

@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -16,6 +19,10 @@ import {
   isEnvPrefixedGhPrCreate,
   isTscGuardedPrCreate,
   handlePayload,
+  hasTsconfig,
+  isTypecheckRelevantPath,
+  prCreateBaseFlag,
+  prDiffTouchesTypecheck,
 } from "../.claude/hooks/block-pr-create-tsc-failure.mjs";
 
 // #8482: guard mecânico que bloqueia `gh pr create` quando `npx tsc --noEmit`
@@ -290,6 +297,9 @@ describe("handlePayload (#13539) — fluxo do hook", () => {
       isStudio: () => true,
       resolveLogRoot: () => "/studio",
       checkTscAvailableFn: () => true,
+      hasTsconfigFn: () => true,
+      diffTouchesTypecheckFn: () => true,
+      warnFn: () => {},
       runTypecheckFn: () => {
         typecheckCalls++;
         return { infra: false, ok: false, output: "scripts/x.ts(1,1): error TS2304: Cannot find name 'y'." };
@@ -353,5 +363,225 @@ describe("liveCommandText — comentário e escape (#13539, F3/F4)", () => {
   it("F4: \\; escapado não é separador", () => {
     const command = `gh pr create --body x\\;${TSC_PR_GUARD_BYPASS_ENV}=1 gh pr create`;
     assert.equal(commandHasBypassAssignment(command), false);
+  });
+});
+
+// #14418: o guard recusava PR em repo sem TypeScript (vjpixel/edicao-video,
+// PR só de README): mandava rodar `npm ci`, e depois dele seguia recusando,
+// porque o repo não declara `typescript`. Os testes abaixo usam git e disco
+// REAIS (repo temporário); só a disponibilidade do `tsc` e o log são
+// injetados, para o veredito não depender de um `tsc` global na máquina.
+describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
+  function git(args: string[], cwd: string) {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  }
+
+  /** Repo com `main` publicado como `origin/main` e uma branch `feat` com `files`. */
+  function makeRepo(opts: { tsconfig: boolean; files: Record<string, string> }) {
+    const repo = mkdtempSync(join(tmpdir(), "tsc-guard-14418-"));
+    git(["init", "-q", "-b", "main"], repo);
+    git(["config", "user.email", "t@exemplo-teste.invalid"], repo);
+    git(["config", "user.name", "t"], repo);
+    writeFileSync(join(repo, "package.json"), '{"name":"x","private":true}\n');
+    if (opts.tsconfig) writeFileSync(join(repo, "tsconfig.json"), "{}\n");
+    git(["add", "."], repo);
+    git(["commit", "-q", "-m", "base"], repo);
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"], repo);
+    git(["checkout", "-q", "-b", "feat"], repo);
+    for (const [name, content] of Object.entries(opts.files)) writeFileSync(join(repo, name), content);
+    git(["add", "."], repo);
+    git(["commit", "-q", "-m", "feat"], repo);
+    return repo;
+  }
+
+  function run(repo: string, command = "gh pr create --title t --body b") {
+    const logs: string[] = [];
+    const warnings: string[] = [];
+    let typecheckCalls = 0;
+    const out = handlePayload({ tool_name: "Bash", tool_input: { command }, cwd: repo }, {
+      env: {},
+      hookDir: "/studio/.claude/hooks",
+      resolveRepoRoot: () => repo,
+      isForeignRepo: () => false,
+      isStudio: () => true,
+      resolveLogRoot: () => "/studio",
+      checkTscAvailableFn: () => false, // o `tsc` não resolve, como no edicao-video
+      runTypecheckFn: () => {
+        typecheckCalls++;
+        return { infra: false, ok: true, output: "" };
+      },
+      logFn: (message: string) => {
+        logs.push(message);
+      },
+      warnFn: (m: string) => {
+        warnings.push(m);
+      },
+    } as never) as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string }; systemMessage?: string } | undefined;
+    return { out, logs, warnings, typecheckCalls };
+  }
+
+  it("repo sem tsconfig.json e sem typescript, PR só de README → liberada com aviso", () => {
+    const repo = makeRepo({ tsconfig: false, files: { "README.md": "# x\n" } });
+    try {
+      const { out, logs, warnings, typecheckCalls } = run(repo);
+      assert.notEqual(out?.hookSpecificOutput?.permissionDecision, "deny");
+      assert.match(out?.systemMessage ?? "", /tsconfig\.json/);
+      assert.equal(warnings.length, 1);
+      assert.deepEqual(logs, ["tsc_pr_guard_skipped"]);
+      assert.equal(typecheckCalls, 0);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("repo sem tsconfig.json liberado mesmo com .ts no diff (não há projeto para checar)", () => {
+    const repo = makeRepo({ tsconfig: false, files: { "x.ts": "export const a = 1;\n" } });
+    try {
+      assert.notEqual(run(repo).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("repo com tsconfig.json, sem tsc e com .ts no diff → continua bloqueado (worktree sem npm ci)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "x.ts": "export const a = 1;\n" } });
+    try {
+      const { out, warnings } = run(repo);
+      assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+      assert.match(out?.hookSpecificOutput?.permissionDecisionReason ?? "", /npm ci/);
+      assert.equal(warnings.length, 0);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("repo com tsconfig.json e PR só de docs → liberada com aviso (diff sem TS)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
+    try {
+      const { out, logs } = run(repo);
+      assert.notEqual(out?.hookSpecificOutput?.permissionDecision, "deny");
+      assert.match(out?.systemMessage ?? "", /não toca arquivo TypeScript/);
+      assert.deepEqual(logs, ["tsc_pr_guard_skipped"]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("repo com tsconfig.json e package.json mudado → checa (bloqueia sem tsc)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "package.json": '{"name":"y"}\n' } });
+    try {
+      assert.equal(run(repo).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("diff incalculável (sem origin) → não pula, segue checando", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
+    try {
+      git(["update-ref", "-d", "refs/remotes/origin/main"], repo);
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), null);
+      assert.equal(run(repo).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("--base do comando define a base do diff", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
+    try {
+      // Base `feat` (o próprio HEAD) → diff vazio → nada de TS.
+      git(["update-ref", "refs/remotes/origin/feat", "HEAD"], repo);
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create --base feat"), false);
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("hasTsconfig olha a raiz do checkout", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
+    try {
+      assert.equal(hasTsconfig(repo), true);
+      assert.equal(hasTsconfig(join(repo, "nao-existe")), false);
+      assert.equal(hasTsconfig(""), false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("repo com tsconfig.json e PR só de .json de dado → checa (resolveJsonModule, bloqueia sem tsc)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "platform.config.json": '{"a":1}\n' } });
+    try {
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+      assert.equal(run(repo).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  // Review da PR #14423, F1: o hook roda ANTES do comando inteiro, então num
+  // `git commit ... && gh pr create` o `.ts` que vai entrar ainda não está no
+  // HEAD. O working tree entra no conjunto.
+  it("`.ts` rastreado modificado e não commitado (git commit && gh pr create) → checa e bloqueia sem tsc", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n", "a.ts": "export const a = 1;\n" } });
+    try {
+      git(["reset", "-q", "--soft", "HEAD~1"], repo); // a.ts e README voltam a staged
+      git(["commit", "-q", "-m", "so-readme", "--", "README.md"], repo);
+      writeFileSync(join(repo, "a.ts"), "export const a = 2;\n"); // staged + unstaged
+      const cmd = 'git commit -am "ts" && gh pr create --title t --body b';
+      assert.equal(prDiffTouchesTypecheck(repo, cmd), true);
+      assert.equal(run(repo, cmd).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("`.ts` não rastreado (fora do .gitignore) conta; ignorado não conta", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n", ".gitignore": "ign/\n" } });
+    try {
+      mkdirSync(join(repo, "ign"));
+      writeFileSync(join(repo, "ign", "x.ts"), "export {};\n");
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), false);
+      writeFileSync(join(repo, "novo.ts"), "export {};\n");
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("rename de .ts para .md conta (--no-renames mostra as duas pontas)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "velho.ts": "export {};\n" } });
+    try {
+      git(["update-ref", "refs/remotes/origin/main", "HEAD"], repo);
+      git(["mv", "velho.ts", "velho.md"], repo);
+      git(["commit", "-q", "-m", "rename"], repo);
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("isTypecheckRelevantPath: fonte TS e qualquer .json (resolveJsonModule)", () => {
+    for (const p of ["a.ts", "src/b.tsx", "c.mts", "d.cts", "types/e.d.ts", "tsconfig.json", "pkg/tsconfig.test.json", "package.json", "package-lock.json", "docs/x.json", "platform.config.json", "seed/X.JSON"]) {
+      assert.equal(isTypecheckRelevantPath(p), true, p);
+    }
+    for (const p of ["README.md", "a.mjs", "x.jsonl", "", "ts", "x.tsv"]) {
+      assert.equal(isTypecheckRelevantPath(p), false, p);
+    }
+  });
+
+  it("prCreateBaseFlag: --base, --base= e -B; ignora texto entre aspas", () => {
+    assert.equal(prCreateBaseFlag("gh pr create --base main --fill"), "main");
+    assert.equal(prCreateBaseFlag("gh pr create --base=develop"), "develop");
+    assert.equal(prCreateBaseFlag("gh pr create -B master"), "master");
+    assert.equal(prCreateBaseFlag('gh pr create --body "use --base x"'), null);
+    assert.equal(prCreateBaseFlag("gh pr create --fill"), null);
+    // Review da PR #14423, F4: só o segmento do `gh pr create` conta.
+    assert.equal(prCreateBaseFlag("git checkout -B x && gh pr create --fill"), null);
+    assert.equal(prCreateBaseFlag("git checkout -B x && gh pr create -B main"), "main");
+    assert.equal(prCreateBaseFlag("gh pr create --fill && git branch -B y"), null);
+    assert.equal(prCreateBaseFlag("git log --base z"), null);
   });
 });
