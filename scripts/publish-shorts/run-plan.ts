@@ -175,6 +175,3 @@ export async function buildShortsRunPlan(input: {
   for (const w of plan.warnings) console.error(`[aviso] ${w}`);
   return { plan, config, pages, apiVersion, igApiVersion, shortsCfg, igAuthor, workerUrl, workerToken, r2, liCreds, liApiVersion, threadsCreds, ytMissing, shortCover, bufferOffsetMs };
 }
-
-/** #14327: o plano montado e o que o laço de envio lê dele. */
-export type ShortsRunPlan = Exclude<Awaited<ReturnType<typeof buildShortsRunPlan>>, number>;
