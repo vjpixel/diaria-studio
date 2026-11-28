@@ -86,9 +86,12 @@ export interface RegisteredSessionWindow {
 /** Tick é de 30min (protocolo do contínuo, mesmo valor usado em
  *  `continuo-tick-sidecar.ts` e no `SOFT_STALE_MS`/heartbeat de
  *  `session-registry.ts`). 15min de folga de cada lado cobre o atraso
- *  normal entre o início real do tick e o `register` (passo 1, item 1.3 —
- *  roda depois do sync/guard de colisão) sem ficar tão largo a ponto de
- *  casar com a sessão de um tick vizinho. */
+ *  normal entre o início real do tick e o `register`, sem ficar tão largo a
+ *  ponto de casar com a sessão de um tick vizinho. No `300` o `register`
+ *  roda no pré-script do cron do Hermes (`hermes/scripts/register-continuo-tick.sh`,
+ *  #8740/#14355), antes do sync/guard de colisão do passo 1 da skill, e não
+ *  depois deles (#14432 item 5); o passo 1.3 só lê o SESSION_ID que o
+ *  wrapper gravou. */
 export const DEFAULT_CORRELATION_BUFFER_MINUTES = 15;
 
 /** Só ticks cujo `lastAt` caiu dentro desta janela contam pra checagem —

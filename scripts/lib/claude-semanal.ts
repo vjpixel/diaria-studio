@@ -144,7 +144,7 @@ export function resolveClaudeSemanalConfig(
 ): ClaudeSemanalConfigResolution {
   const k = CLAUDE_SEMANAL_CONFIG_KEY;
   if (!raw || typeof raw !== "object") {
-    return { ok: false, reason: `platform.config.json → ${k} ausente.` };
+    return { ok: false, reason: `platform.config.json: chave ${k} ausente.` };
   }
   const tag = resolveClaudeSemanalTagName(raw);
   if (!tag.ok) return tag;
@@ -152,7 +152,7 @@ export function resolveClaudeSemanalConfig(
   if (!Array.isArray(raw.audience_niveis) || raw.audience_niveis.length === 0) {
     return {
       ok: false,
-      reason: `platform.config.json → ${k}.audience_niveis ausente ou vazio. Sem níveis não há como projetar a tag; recusando em vez de supor um público.`,
+      reason: `platform.config.json: ${k}.audience_niveis ausente ou vazio. Sem níveis não há como projetar a tag; recusando em vez de supor um público.`,
     };
   }
   const niveis: ApoioNivel[] = [];
@@ -980,7 +980,7 @@ export function buildClaudeSemanalSubject(subject: string): string {
  */
 export function claudeSemanalCopyProblems(text: string, where: string): string[] {
   const out: string[] = [];
-  if (/[→←]/.test(text)) out.push(`${where}: seta (→/←) no texto (#9721)`);
+  if (/[\u2192\u2190]/.test(text)) out.push(`${where}: seta (U+2192/U+2190) no texto (#9721)`);
   if (/\*\*|__|`|^\s*#|^\s*[-*•] |\[[^\]]*\]\([^)]*\)/m.test(text)) out.push(`${where}: markdown no texto (o e-mail sai sem markdown)`);
   if (/https?:\/\/|www\./i.test(text)) out.push(`${where}: URL no texto (o link vai só no título do item)`);
   return out;
