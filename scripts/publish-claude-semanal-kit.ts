@@ -14,7 +14,11 @@
  *   - sem flag: dry-run — valida, grava a prévia (HTML + texto) e NÃO chama o Kit;
  *   - `--check-audience`: dry-run + leitura (só GET) da tag no Kit, para o gate
  *     mostrar a contagem real de destinatários;
- *   - `--send`: cria o broadcast agendado (`--force` passa por cima do registro).
+ *   - `--send`: cria o broadcast agendado (`--force` passa por cima do registro);
+ *   - `--mark-sent --broadcast-id N`: regulariza uma tentativa interrompida
+ *     (`pending`/`cancel-failed`) cujo broadcast saiu: só GET no Kit (tag e
+ *     broadcast), confere filtro, `public: false` e agendado/enviado, e grava o
+ *     `sent` sem nenhum POST.
  *
  * Guards (mesmos do canal da Stack, `publish-circle-stack-email-kit.ts`):
  *   - tag configurada, existente e não-vazia (`resolveVerifiedAudience`) —
@@ -29,14 +33,17 @@
  *   - VOLUME fora de `min_items`..`max_items` (config) é AVISO, nunca bloqueio:
  *     a semana não é pulada e a aprovação do gate é o consentimento. O volume
  *     vai na saída e no registro `sent`;
- *   - lock `wx` por semana; registro gravado como `pending` ANTES do POST.
- *     Registro que não seja `sent` (inclusive ilegível, ou `sent` sem
- *     `broadcastId`) é ambíguo: recusa até alguém conferir o Kit e passar
- *     `--force`.
+ *   - lock `wx` por semana; registro gravado como `pending` (com os itens)
+ *     ANTES do POST. Registro que não seja `sent` (inclusive ilegível, ou `sent`
+ *     sem `broadcastId`) é ambíguo: recusa até alguém conferir o Kit e passar
+ *     `--force` (ou `--mark-sent`, se o broadcast saiu).
  *
- * O registro `sent` guarda os itens (e, num `--force` por cima de outro `sent`,
- * os itens anteriores em `previousItems`): é dele que o dedup entre semanas lê
- * (`lib/claude-semanal-store.ts`).
+ * Todo registro guarda os itens — `sent`, `pending` e `cancel-failed` (e, num
+ * `--force` por cima de outro `sent`, os itens anteriores em `previousItems`):
+ * é deles que o dedup entre semanas lê (`lib/claude-semanal-store.ts`), os de
+ * `pending`/`cancel-failed` como possivelmente enviados. Cada item leva a data
+ * e o título da fonte do candidato de mesma URL, para as chaves de dedup que
+ * não dependem da URL exata (`claudeSemanalDedupKeys`).
  *
  * Exit codes: 0 ok/já enviado · 1 incidente (um broadcast PODE existir) ou erro · 2 guard (nada criado) ·
  *   3 cancelado com exclusão conferida (nada saiu, pode rodar de novo).
@@ -45,6 +52,7 @@
  *   npx tsx scripts/publish-claude-semanal-kit.ts --week 261129                     # dry-run
  *   npx tsx scripts/publish-claude-semanal-kit.ts --week 261129 --check-audience
  *   npx tsx scripts/publish-claude-semanal-kit.ts --week 261129 --send [--force]
+ *   npx tsx scripts/publish-claude-semanal-kit.ts --week 261129 --mark-sent --broadcast-id 123456
  *   (opcional: --data-root <dir>)
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
@@ -77,6 +85,9 @@ import {
   renderClaudeSemanalEmail,
   resolveClaudeSemanalSendAt,
   resolveClaudeSemanalWeek,
+  candidateInfoIndex,
+  normalizeClaudeSemanalUrl,
+  resolveClaudeSemanalTagName,
   type ClaudeSemanalSentItem,
   type ClaudeSemanalVolume,
   type RenderedClaudeSemanalEmail,
@@ -86,6 +97,7 @@ import {
   loadClaudeSemanalConfig,
   loadClaudeSemanalSent,
   logClaudeSemanalDedupGaps,
+  readClaudeSemanalCandidates,
   type ClaudeSemanalPaths,
 } from "./lib/claude-semanal-store.ts";
 import { formatStackEmailBrt as formatBrt } from "./lib/circle-stack-email-render.ts";
@@ -115,6 +127,8 @@ export interface ClaudeSemanalSent {
   items: ClaudeSemanalSentItem[];
   /** Itens de um envio anterior da mesma semana sobrescrito por `--force` (continuam no dedup). */
   previousItems?: ClaudeSemanalSentItem[];
+  /** Gravado por `--mark-sent` (broadcast conferido por GET, sem POST desta execução). */
+  markedSent?: true;
   createdAt: string;
 }
 
@@ -129,12 +143,27 @@ function toVolumeRecord(v: ClaudeSemanalVolume): ClaudeSemanalVolumeRecord {
   return { kind: "ok", count: v.count };
 }
 
+// `items` no pending/cancel-failed: um envio que saiu sem confirmação não pode
+// ter os itens reenviados na semana seguinte (o dedup os conta como
+// possivelmente enviados). Review do #14353.
 type ClaudeSemanalRecord =
   | ClaudeSemanalSent
-  | { status: "pending"; week: string; attemptedAt: string; previous?: string }
-  | { status: "cancel-failed"; week: string; broadcastId: number; sendAt: string; reason: string; at: string; previous?: string };
+  | { status: "pending"; week: string; attemptedAt: string; items: ClaudeSemanalSentItem[]; previous?: string }
+  | {
+      status: "cancel-failed";
+      week: string;
+      broadcastId: number;
+      sendAt: string;
+      reason: string;
+      at: string;
+      items: ClaudeSemanalSentItem[];
+      previous?: string;
+    };
 
-type RecordRead = { kind: "none" } | { kind: "sent"; record: ClaudeSemanalSent } | { kind: "ambiguous"; reason: string };
+type RecordRead =
+  | { kind: "none" }
+  | { kind: "sent"; record: ClaudeSemanalSent }
+  | { kind: "ambiguous"; reason: string; status?: "pending" | "cancel-failed"; broadcastId?: number };
 
 /** Arquivo existente mas ilegível NUNCA vira "nunca enviado": o efeito do erro seria mandar duas vezes. */
 export function readClaudeSemanalRecord(path: string): RecordRead {
@@ -155,12 +184,15 @@ export function readClaudeSemanalRecord(path: string): RecordRead {
   if (parsed?.status === "pending") {
     return {
       kind: "ambiguous",
+      status: "pending",
       reason: `uma tentativa anterior (${String(parsed.attemptedAt)}) parou entre o pedido ao Kit e a confirmação — o broadcast pode ter sido criado`,
     };
   }
   if (parsed?.status === "cancel-failed") {
     return {
       kind: "ambiguous",
+      status: "cancel-failed",
+      ...(typeof parsed.broadcastId === "number" ? { broadcastId: parsed.broadcastId } : {}),
       reason: `o broadcast ${String(parsed.broadcastId)} teve a audiência não confirmada e o cancelamento automático falhou`,
     };
   }
@@ -230,7 +262,14 @@ export interface ClaudeSemanalDeps {
   getBroadcast: (
     id: number,
     config?: KitConfig,
-  ) => Promise<{ subscriber_filter?: unknown; status?: string; send_at?: string | null; public?: unknown }>;
+  ) => Promise<{
+    subscriber_filter?: unknown;
+    status?: string;
+    send_at?: string | null;
+    public?: unknown;
+    description?: unknown;
+    subject?: unknown;
+  }>;
   deleteBroadcast: (id: number, config?: KitConfig) => Promise<void>;
   resolveKitConfig: () => ReturnType<typeof resolveKitConfig>;
   sleep: (ms: number) => Promise<void>;
@@ -273,7 +312,11 @@ export interface ClaudeSemanalRunOptions {
   rootDir: string;
   dataRoot: string;
   week: string;
-  mode: { kind: "dry-run"; checkAudience: boolean } | { kind: "send"; force: boolean };
+  mode:
+    | { kind: "dry-run"; checkAudience: boolean }
+    | { kind: "send"; force: boolean }
+    /** Registra como `sent` um broadcast que JÁ existe (conferido por GET), sem nenhum POST. */
+    | { kind: "mark-sent"; broadcastId: number };
   log: (msg: string) => void;
   now?: () => Date;
   deps?: Partial<ClaudeSemanalDeps>;
@@ -296,7 +339,8 @@ export type ClaudeSemanalResult =
       problems: string[];
     }
   | { kind: "enviado"; record: ClaudeSemanalSent }
-  | { kind: "ja-enviado"; record: ClaudeSemanalSent };
+  | { kind: "ja-enviado"; record: ClaudeSemanalSent }
+  | { kind: "marcado-enviado"; record: ClaudeSemanalSent };
 
 async function resolveAudience(
   rawTag: unknown,
@@ -356,7 +400,16 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
   const draft = parseClaudeSemanalDraft(draftRaw, week.week);
   const dedup = loadClaudeSemanalSent(dataRoot, week.week);
   logClaudeSemanalDedupGaps(dedup, log);
-  const problems = claudeSemanalDraftProblems(draft, { sent: dedup.sent });
+  // Data e título da fonte vêm dos candidatos da semana: alimentam as chaves de
+  // dedup que não dependem da URL exata, aqui e no registro (#14353).
+  const candidateInfo = candidateInfoIndex(readClaudeSemanalCandidates(dataRoot, week.week));
+  const problems = claudeSemanalDraftProblems(draft, { sent: dedup.sent, candidateInfo });
+  const items: ClaudeSemanalSentItem[] = draftItems(draft).map(({ url, title, section }) => ({
+    url,
+    title,
+    section,
+    ...candidateInfo.get(normalizeClaudeSemanalUrl(url)),
+  }));
   const volume = evaluateClaudeSemanalVolume(draftItems(draft).length, config.minItems, config.maxItems);
   if (volume.kind !== "ok") log(`AVISO de volume (não bloqueia, a semana não é pulada): ${volume.instrucao}`);
   const email = renderClaudeSemanalEmail(draft, week, { previewText: config.previewText, footerNote: config.footerNote });
@@ -394,6 +447,27 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
     };
   }
 
+  if (mode.kind === "mark-sent") {
+    const release = deps.acquireLock(paths.lockPath);
+    try {
+      return await markSent({
+        paths,
+        week: week.week,
+        broadcastId: mode.broadcastId,
+        draftItems: items,
+        draftSubject: email.subject,
+        volume: toVolumeRecord(volume),
+        rawTag: raw.audience_tag,
+        niveis: config.audienceNiveis,
+        deps,
+        log,
+        now,
+      });
+    } finally {
+      release();
+    }
+  }
+
   if (problems.length > 0) {
     throw new ClaudeSemanalGuardError(
       `rascunho da semana ${week.week} não pode sair:\n` + problems.map((p) => `  - ${p}`).join("\n"),
@@ -406,7 +480,7 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
       paths,
       week: week.week,
       email,
-      items: draftItems(draft).map(({ url, title, section }) => ({ url, title, section })),
+      items,
       rawTag: raw.audience_tag,
       niveis: config.audienceNiveis,
       sendAt,
@@ -465,7 +539,7 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
 
   const writeRecord = (r: ClaudeSemanalRecord) => deps.writeFile(paths.publishedPath, JSON.stringify(r, null, 2) + "\n");
   try {
-    writeRecord({ status: "pending", week, attemptedAt: now().toISOString(), previous: priorRaw ?? undefined });
+    writeRecord({ status: "pending", week, attemptedAt: now().toISOString(), items: a.items, previous: priorRaw ?? undefined });
   } catch (e) {
     throw new ClaudeSemanalGuardError(
       `não foi possível gravar o registro antes do envio (${(e as Error).message}) — sem ele não há proteção contra ` +
@@ -549,6 +623,139 @@ export function previousItemsFromRaw(raw: string): ClaudeSemanalSentItem[] {
   return typeof parsed?.previous === "string" ? previousItemsFromRaw(parsed.previous) : [];
 }
 
+/** Status do Kit que provam que o broadcast está agendado ou já saiu. */
+const MARK_SENT_STATUSES = new Set(["scheduled", "sending", "sent", "completed"]);
+
+/**
+ * Pura: confere, para o `--mark-sent`, o broadcast lido no Kit — filtro igual
+ * ao da tag configurada, `public` explicitamente `false` (aqui ninguém criou o
+ * broadcast nesta execução, então a ausência do campo não basta), status
+ * agendado/enviado (agendado exige `send_at`) e, se o Kit devolver a
+ * descrição, a desta semana. Devolve os motivos de recusa (vazio = ok).
+ *
+ * @pure
+ */
+export function markSentProblems(
+  reread: { subscriber_filter?: unknown; status?: string; send_at?: string | null; public?: unknown; description?: unknown },
+  expectedTagId: number,
+  week: string,
+): string[] {
+  const out: string[] = [];
+  const filter = verifyAudienceFilter(reread.subscriber_filter, buildTagFilter(expectedTagId));
+  if (filter.verified !== true) out.push(`filtro: ${filter.reason}`);
+  if (reread.public !== false) out.push(`public: ${JSON.stringify(reread.public)} (esperado false)`);
+  const status = typeof reread.status === "string" ? reread.status : "";
+  if (!MARK_SENT_STATUSES.has(status)) out.push(`status ${JSON.stringify(reread.status)} não é agendado nem enviado`);
+  if (status === "scheduled" && (typeof reread.send_at !== "string" || Number.isNaN(Date.parse(reread.send_at)))) {
+    out.push(`agendado sem send_at válido (${String(reread.send_at)})`);
+  }
+  if (typeof reread.description === "string" && reread.description !== buildClaudeSemanalDescription(week)) {
+    out.push(`descrição "${reread.description}" não é a desta semana ("${buildClaudeSemanalDescription(week)}")`);
+  }
+  return out;
+}
+
+interface MarkSentArgs {
+  paths: ClaudeSemanalPaths;
+  week: string;
+  broadcastId: number;
+  draftItems: ClaudeSemanalSentItem[];
+  draftSubject: string;
+  volume: ClaudeSemanalVolumeRecord;
+  rawTag: unknown;
+  niveis: Parameters<typeof resolveVerifiedAudience>[4];
+  deps: ClaudeSemanalDeps;
+  log: (m: string) => void;
+  now: () => Date;
+}
+
+/**
+ * `--mark-sent --broadcast-id N`: regulariza uma tentativa interrompida
+ * (`pending`/`cancel-failed`, ou registro ilegível) cujo broadcast saiu de
+ * fato. Só LÊ o Kit (tag e broadcast); nunca cria, altera nem apaga nada lá.
+ */
+async function markSent(a: MarkSentArgs): Promise<ClaudeSemanalResult> {
+  const { paths, week, deps, log, now } = a;
+  const prior = readClaudeSemanalRecord(paths.publishedPath);
+  if (prior.kind === "none") {
+    throw new ClaudeSemanalGuardError(
+      `semana ${week} não tem registro de tentativa (pending/cancel-failed): --mark-sent só regulariza um envio ` +
+        "interrompido desta skill, e o pending é sempre gravado antes do POST.",
+    );
+  }
+  if (prior.kind === "sent") {
+    if (prior.record.broadcastId === a.broadcastId) {
+      log(`semana ${week} já registrada como enviada (broadcast ${a.broadcastId}) — nada a fazer.`);
+      return { kind: "ja-enviado", record: prior.record };
+    }
+    throw new ClaudeSemanalGuardError(
+      `semana ${week} já está registrada com outro broadcast (${prior.record.broadcastId}); --mark-sent não sobrescreve um sent.`,
+    );
+  }
+  if (prior.broadcastId !== undefined && prior.broadcastId !== a.broadcastId) {
+    throw new ClaudeSemanalGuardError(
+      `o registro cancel-failed da semana ${week} é do broadcast ${prior.broadcastId}, não do ${a.broadcastId}.`,
+    );
+  }
+  const priorRaw = readFileSync(paths.publishedPath, "utf8");
+  let recordItems: ClaudeSemanalSentItem[] = a.draftItems;
+  let previous: unknown;
+  try {
+    const parsed = JSON.parse(priorRaw) as { items?: unknown; previous?: unknown };
+    const fromRecord = accumulatedSentItems({ items: parsed.items });
+    if (fromRecord.length > 0) recordItems = fromRecord;
+    previous = parsed.previous;
+  } catch {
+    /* registro ilegível: itens do rascunho */
+  }
+  const previousItems = typeof previous === "string" ? previousItemsFromRaw(previous) : [];
+
+  const kitConfigResult = deps.resolveKitConfig();
+  if (!kitConfigResult.ok) throw new ClaudeSemanalGuardError(kitConfigResult.reason);
+  const kitConfig = kitConfigResult.config;
+  const tagName = resolveClaudeSemanalTagName({ audience_tag: a.rawTag });
+  if (!tagName.ok) throw new ClaudeSemanalGuardError(tagName.reason);
+  let tagId: number | null;
+  let reread: Awaited<ReturnType<ClaudeSemanalDeps["getBroadcast"]>>;
+  let memberCount: number;
+  try {
+    tagId = await deps.findTagId(tagName.tagName, kitConfig);
+    if (tagId === null) throw new ClaudeSemanalGuardError(`tag "${tagName.tagName}" não existe no Kit.`);
+    memberCount = await deps.countTagMembers(tagId, kitConfig);
+    reread = await deps.getBroadcast(a.broadcastId, kitConfig);
+  } catch (e) {
+    if (e instanceof ClaudeSemanalGuardError) throw e;
+    throw new ClaudeSemanalGuardError(`não foi possível ler a tag ou o broadcast ${a.broadcastId} no Kit (${(e as Error).message}).`);
+  }
+  const problems = markSentProblems(reread, tagId, week);
+  if (problems.length > 0) {
+    throw new ClaudeSemanalGuardError(
+      `broadcast ${a.broadcastId} não confere, nada registrado:\n` + problems.map((p) => `  - ${p}`).join("\n"),
+    );
+  }
+
+  const record: ClaudeSemanalSent = {
+    status: "sent",
+    week,
+    broadcastId: a.broadcastId,
+    subject: typeof reread.subject === "string" ? reread.subject : a.draftSubject,
+    sendAt: typeof reread.send_at === "string" ? reread.send_at : now().toISOString(),
+    late: false,
+    audienceTag: tagName.tagName,
+    audienceTagId: tagId,
+    audienceMemberCount: memberCount,
+    audienceVerification: { status: "confirmed" },
+    volume: a.volume,
+    items: recordItems,
+    ...(previousItems.length > 0 ? { previousItems } : {}),
+    markedSent: true,
+    createdAt: now().toISOString(),
+  };
+  deps.writeFile(paths.publishedPath, JSON.stringify(record, null, 2) + "\n");
+  log(`semana ${week} registrada como enviada (broadcast ${a.broadcastId}, conferido no Kit, sem POST).`);
+  return { kind: "marcado-enviado", record };
+}
+
 /** Audiência não confirmada: apaga o broadcast e confere a exclusão (404). Sempre lança. */
 async function cancelUnverified(
   a: SendArgs,
@@ -592,7 +799,16 @@ async function cancelUnverified(
 
   let recordError = "";
   try {
-    writeRecord({ status: "cancel-failed", week, broadcastId, sendAt: a.sendAt, reason: cancelError, at: now().toISOString(), previous: priorRaw ?? undefined });
+    writeRecord({
+      status: "cancel-failed",
+      week,
+      broadcastId,
+      sendAt: a.sendAt,
+      reason: cancelError,
+      at: now().toISOString(),
+      items: a.items,
+      previous: priorRaw ?? undefined,
+    });
   } catch (e) {
     recordError = ` O registro da semana também não foi gravado (${(e as Error).message}).`;
   }
@@ -616,6 +832,21 @@ export function claudeSemanalExitCode(e: unknown): number {
   return 1;
 }
 
+/** Pura: modo do CLI. `--mark-sent` exige `--broadcast-id` inteiro positivo e não combina com `--send`. */
+export function resolveCliMode(argv: string[]): ClaudeSemanalRunOptions["mode"] {
+  if (hasFlag(argv, "mark-sent")) {
+    if (hasFlag(argv, "send")) throw new ClaudeSemanalGuardError("--mark-sent não combina com --send.");
+    const raw = getStringArg(argv, "broadcast-id");
+    const id = raw !== null && raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new ClaudeSemanalGuardError("--mark-sent exige --broadcast-id N (id do broadcast conferido no painel do Kit).");
+    }
+    return { kind: "mark-sent", broadcastId: id };
+  }
+  if (hasFlag(argv, "send")) return { kind: "send", force: hasFlag(argv, "force") };
+  return { kind: "dry-run", checkAudience: hasFlag(argv, "check-audience") };
+}
+
 async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
@@ -632,9 +863,7 @@ async function main(): Promise<void> {
       rootDir: ROOT,
       dataRoot: resolve(getStringArg(argv, "data-root") ?? ROOT),
       week,
-      mode: hasFlag(argv, "send")
-        ? { kind: "send", force: hasFlag(argv, "force") }
-        : { kind: "dry-run", checkAudience: hasFlag(argv, "check-audience") },
+      mode: resolveCliMode(argv),
       log,
     });
     console.log(JSON.stringify(res));

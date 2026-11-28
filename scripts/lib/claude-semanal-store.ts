@@ -79,16 +79,52 @@ export function loadClaudeSemanalSent(dataRoot: string, currentWeek: string) {
   return sentUrlsFromRecords(readClaudeSemanalRecords(dataRoot), currentWeek);
 }
 
-/** Aviso único das semanas que o dedup não considera (ilegíveis, `pending`, `cancel-failed`). */
+/** `collectedAt` da coleta (`01-candidates.json`) de uma semana; null se ausente ou ilegível. */
+export function readClaudeSemanalCollectedAt(dataRoot: string, week: string): string | null {
+  const p = claudeSemanalPaths(dataRoot, week).candidatesPath;
+  if (!existsSync(p)) return null;
+  try {
+    const v = (JSON.parse(readFileSync(p, "utf8")) as { collectedAt?: unknown })?.collectedAt;
+    return typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Candidatos gravados da semana (lista vazia se ausente ou ilegível) — só para enriquecer o dedup. */
+export function readClaudeSemanalCandidates(
+  dataRoot: string,
+  week: string,
+): { url: string; title?: string; published_at?: string | null }[] {
+  const p = claudeSemanalPaths(dataRoot, week).candidatesPath;
+  if (!existsSync(p)) return [];
+  try {
+    const list = (JSON.parse(readFileSync(p, "utf8")) as { candidates?: unknown })?.candidates;
+    return Array.isArray(list) ? list.filter((c): c is { url: string } => typeof (c as { url?: unknown })?.url === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Avisos do dedup: registro ilegível (itens NÃO considerados) e semana
+ * `pending`/`cancel-failed` (itens considerados como possivelmente enviados).
+ */
 export function logClaudeSemanalDedupGaps(
   r: { unreadable: readonly string[]; skipped: readonly string[] },
   log: (msg: string) => void,
 ): void {
-  const parts: string[] = [];
-  if (r.unreadable.length > 0) parts.push(`registro ilegível em ${r.unreadable.join(", ")}`);
-  if (r.skipped.length > 0) parts.push(`semana sem envio confirmado em ${r.skipped.join(", ")}`);
-  if (parts.length > 0) {
-    log(`AVISO: o dedup não considera os itens destas semanas (${parts.join("; ")}). Confira o Kit e o registro antes de confiar no dedup.`);
+  if (r.unreadable.length > 0) {
+    log(
+      `AVISO: o dedup não considera os itens do registro ilegível em ${r.unreadable.join(", ")}. Confira o registro ` +
+        "antes de confiar no dedup.",
+    );
+  }
+  if (r.skipped.length > 0) {
+    log(
+      `AVISO: semana sem envio confirmado em ${r.skipped.join(", ")} — os itens gravados nela contam no dedup como ` +
+        "possivelmente enviados. Confira o Kit; se o broadcast saiu, registre com --mark-sent --broadcast-id N.",
+    );
   }
 }
 

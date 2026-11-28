@@ -252,8 +252,10 @@ const BRT_OFFSET_H = 3;
 export interface ClaudeSemanalWeek {
   /** AAMMDD do dia do envio — é a chave da semana (`data/claude-semanal/{week}/`). */
   week: string;
-  /** Meia-noite BRT do 1º dia da janela de coleta, em ISO UTC. */
+  /** Início da janela de coleta, em ISO UTC (ver `resolveClaudeSemanalWeek`). */
   windowStart: string;
+  /** De onde veio o início da janela. */
+  windowAnchor: "coleta-do-ultimo-envio" | "ultimo-envio-menos-7d" | "sem-envio-anterior";
   /** Fim (exclusivo) da janela: meia-noite BRT do dia seguinte ao envio, em ISO UTC. */
   windowEnd: string;
   /** 1º e último dia da janela de COLETA, AAAA-MM-DD. */
@@ -267,7 +269,7 @@ export interface ClaudeSemanalWeek {
   previousWeekSent: boolean;
 }
 
-/** Recuo mínimo da janela de coleta em relação ao dia do envio. */
+/** Recuo da janela de coleta quando não há nenhum envio `sent` anterior. */
 export const CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS = 14;
 
 function parseAammdd(s: string): { y: number; mo: number; d: number } | null {
@@ -295,14 +297,21 @@ function toAammdd(t: number): string {
  * (default domingo): uma data fora dele é quase sempre erro de digitação, e
  * uma semana com chave errada quebraria o dedup entre semanas.
  *
- * Janela de coleta: do dia do último envio `sent` anterior (`lastSentWeek`)
- * ou de envio − 14 dias, o que for MAIS CEDO, até o fim do dia do envio. A
- * janela larga é de propósito: o dedup entre semanas impede repetição, e assim
- * nada some quando a skill roda antes do domingo, quando um item sai no
- * domingo depois da coleta ou quando uma semana inteira é perdida (aí a janela
- * recua até o último envio).
+ * Janela de coleta: começa no `collectedAt` da coleta (`01-candidates.json`)
+ * da última semana `sent` anterior — o instante exato até onde a semana
+ * enviada olhou —, e vai até o fim do dia do envio. Sem esse `collectedAt`
+ * legível, recua para o dia do último envio − 7 dias. Sem nenhum envio
+ * anterior, envio − 14 dias.
  *
- * `sentWeeks`: semanas com registro `sent` (de `sentWeeksFromRecords`).
+ * Por que ancorar na coleta anterior e não recuar sempre 14 dias (review do
+ * #14353): a janela que relê a semana já enviada depende de o dedup casar a
+ * MESMA URL, e a URL de um item de release notes pode vir diferente (âncora ×
+ * `#AAAA-MM-DD`, release do GitHub × página do changelog). Começando onde a
+ * coleta anterior parou, a sobreposição some; e depois de semanas perdidas a
+ * janela recua até a última coleta enviada, então nada entre ela e agora some.
+ *
+ * `sentWeeks`: semanas com registro `sent` (de `sentUrlsFromRecords`).
+ * `collectedAtOf`: `collectedAt` da coleta de uma semana, ou null.
  *
  * @pure
  */
@@ -310,6 +319,7 @@ export function resolveClaudeSemanalWeek(
   week: string,
   sendWeekday: number,
   sentWeeks: readonly string[] = [],
+  collectedAtOf: (week: string) => string | null = () => null,
 ): ClaudeSemanalWeek {
   const p = parseAammdd(week);
   if (!p) throw new ClaudeSemanalGuardError(`semana inválida: ${JSON.stringify(week)} (esperado AAMMDD do dia do envio).`);
@@ -323,16 +333,30 @@ export function resolveClaudeSemanalWeek(
   const earlier = sentWeeks.filter((w) => w < week && parseAammdd(w)).sort();
   const lastSentWeek = earlier.length > 0 ? earlier[earlier.length - 1] : null;
   const previousWeek = toAammdd(day - 7 * DAY_MS);
-  let first = day - CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS * DAY_MS;
+  const endMs = day + DAY_MS + BRT_OFFSET_H * 3_600_000;
+  let startMs: number;
+  let windowAnchor: ClaudeSemanalWeek["windowAnchor"];
   if (lastSentWeek) {
     const ls = parseAammdd(lastSentWeek)!;
-    first = Math.min(first, Date.UTC(ls.y, ls.mo - 1, ls.d));
+    const collected = collectedAtOf(lastSentWeek);
+    const t = collected ? Date.parse(collected) : NaN;
+    if (!Number.isNaN(t) && t < endMs) {
+      startMs = t;
+      windowAnchor = "coleta-do-ultimo-envio";
+    } else {
+      startMs = Date.UTC(ls.y, ls.mo - 1, ls.d) - 7 * DAY_MS + BRT_OFFSET_H * 3_600_000;
+      windowAnchor = "ultimo-envio-menos-7d";
+    }
+  } else {
+    startMs = day - CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS * DAY_MS + BRT_OFFSET_H * 3_600_000;
+    windowAnchor = "sem-envio-anterior";
   }
   return {
     week,
-    windowStart: new Date(first + BRT_OFFSET_H * 3_600_000).toISOString(),
-    windowEnd: new Date(day + DAY_MS + BRT_OFFSET_H * 3_600_000).toISOString(),
-    firstDay: isoDay(first),
+    windowStart: new Date(startMs).toISOString(),
+    windowAnchor,
+    windowEnd: new Date(endMs).toISOString(),
+    firstDay: isoDay(startMs - BRT_OFFSET_H * 3_600_000),
     lastDay: isoDay(day),
     displayFirstDay: isoDay(day - 6 * DAY_MS),
     lastSentWeek,
@@ -341,15 +365,26 @@ export function resolveClaudeSemanalWeek(
 }
 
 /**
- * Pure: aviso para o banner quando a semana anterior não tem envio `sent` —
- * a janela recua até o último envio (ou 14 dias) para cobrir o buraco.
+ * Pure: aviso para o banner — semana anterior sem envio `sent` (a janela
+ * recua até a coleta do último envio, ou 14 dias), ou coleta do último envio
+ * ilegível (a janela recuou para o dia do envio − 7, e o dedup pode ter de
+ * barrar repetições da semana anterior).
  *
  * @pure
  */
 export function claudeSemanalWindowBanner(w: ClaudeSemanalWeek): string | null {
-  if (w.previousWeekSent) return null;
-  const desde = w.lastSentWeek ? `desde o último envio (${w.lastSentWeek})` : "sem nenhum envio anterior registrado";
-  return `a semana anterior não tem envio registrado (sent) — coleta ${desde}, de ${w.firstDay} a ${w.lastDay}.`;
+  const parts: string[] = [];
+  if (!w.previousWeekSent) {
+    const desde = w.lastSentWeek ? `desde a coleta do último envio (${w.lastSentWeek})` : "sem nenhum envio anterior registrado";
+    parts.push(`a semana anterior não tem envio registrado (sent) — coleta ${desde}, de ${w.firstDay} a ${w.lastDay}.`);
+  }
+  if (w.windowAnchor === "ultimo-envio-menos-7d") {
+    parts.push(
+      `a coleta do último envio (${w.lastSentWeek}) não tem collectedAt legível — janela recuada para ${w.firstDay}; ` +
+        "confira na prévia se algum item já saiu.",
+    );
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 /**
@@ -458,14 +493,101 @@ export interface ClaudeSemanalSentItem {
   url: string;
   title: string;
   section: ClaudeSemanalSectionId;
+  /** Do candidato de mesma URL, quando houver: alimenta as chaves de dedup que não dependem da URL. */
+  published_at?: string;
+  source_title?: string;
+}
+
+/** Item que o dedup sabe chavear: candidato, item do rascunho ou item enviado. */
+export interface ClaudeSemanalDedupSubject {
+  url: string;
+  title?: string;
+  source_title?: string;
+  published_at?: string | null;
+}
+
+/** Pure: título normalizado (minúsculas, sem acento nem pontuação, espaços colapsados). */
+export function normalizeClaudeSemanalTitle(title: string): string {
+  return title
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Título curto demais (ou só versão) não vira chave: colidiria entre itens diferentes. */
+const TITLE_KEY_MIN_CHARS = 16;
+
+const RELEASE_PATH_RE = /(release-notes|changelog|\/releases(\/|$))/i;
+
+function isClaudeCodeUrl(u: URL): boolean {
+  const host = u.hostname.toLowerCase();
+  return host === "code.claude.com" || (host === "github.com" && /^\/anthropics\/claude-code(\/|$)/i.test(u.pathname));
+}
+
+/** Pure: versão do Claude Code (`2.1.43`) no título ou na URL (`v2.1.43`, `#2-1-43`), ou null. */
+export function claudeCodeVersion(text: string): string | null {
+  const m = /(?<![\d.\-])v?(\d{1,2})[.\-](\d{1,3})[.\-](\d{1,4})(?![\d.\-])/.exec(text);
+  return m ? `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}` : null;
 }
 
 /**
- * Pure: URLs (normalizadas) já ENVIADAS em outras semanas, lidas dos
- * registros `claude-semanal-published.json`. Só conta registro `sent`: um
- * `pending`/`cancel-failed` não diz que o item saiu (e trava o envio daquela
- * semana até alguém conferir o Kit). A própria semana fica de fora, para que
- * um `--force` da mesma semana não recuse os próprios itens.
+ * Pure: todas as chaves de dedup de um item. A 1ª é a URL normalizada; as
+ * demais existem porque a URL de um mesmo item pode vir diferente de uma
+ * semana para outra (review do #14353):
+ *   - `title:` título normalizado (o do texto e o da fonte), se tiver
+ *     `TITLE_KEY_MIN_CHARS`+ caracteres;
+ *   - `ver:` versão do Claude Code (`2.1.43`) no título ou na URL, para URL do
+ *     Claude Code (release do GitHub × página do changelog);
+ *   - `page:` página de release notes/changelog SEM fragmento + dia de
+ *     `published_at` (âncora × `#AAAA-MM-DD` da mesma entrada).
+ *
+ * @pure
+ */
+export function claudeSemanalDedupKeys(item: ClaudeSemanalDedupSubject): string[] {
+  const keys = [normalizeClaudeSemanalUrl(item.url)];
+  for (const t of [item.title, item.source_title]) {
+    const n = t ? normalizeClaudeSemanalTitle(t) : "";
+    if (n.length >= TITLE_KEY_MIN_CHARS) keys.push(`title:${n}`);
+  }
+  let u: URL | null = null;
+  try {
+    u = new URL(item.url);
+  } catch {
+    u = null;
+  }
+  if (u) {
+    if (isClaudeCodeUrl(u)) {
+      const v = claudeCodeVersion(`${u.pathname}${u.hash}`) ?? (item.source_title ? claudeCodeVersion(item.source_title) : null) ?? (item.title ? claudeCodeVersion(item.title) : null);
+      if (v) keys.push(`ver:claude-code:${v}`);
+    }
+    const day = item.published_at && !Number.isNaN(Date.parse(item.published_at)) ? new Date(item.published_at).toISOString().slice(0, 10) : null;
+    if (day && RELEASE_PATH_RE.test(u.pathname)) {
+      keys.push(`page:${normalizeClaudeSemanalUrl(`${u.origin}${u.pathname}${u.search}`)}|${day}`);
+    }
+  }
+  return [...new Set(keys)];
+}
+
+/** Pure: semana em que o item já saiu (por QUALQUER chave), ou undefined. */
+export function findAlreadySent(sent: ReadonlyMap<string, string>, item: ClaudeSemanalDedupSubject): string | undefined {
+  for (const k of claudeSemanalDedupKeys(item)) {
+    const w = sent.get(k);
+    if (w !== undefined) return w;
+  }
+  return undefined;
+}
+
+/**
+ * Pure: chaves de dedup (`claudeSemanalDedupKeys`: URL normalizada, título,
+ * versão do Claude Code, página de release + dia) dos itens já ENVIADOS em
+ * outras semanas, lidas dos registros `claude-semanal-published.json`, → semana.
+ * Consultar com `findAlreadySent`. Conta o registro `sent` e também os itens de
+ * um `pending`/`cancel-failed` (gravados antes do POST): sem confirmação, o
+ * broadcast pode ter saído, então esses itens contam como possivelmente
+ * enviados. A própria semana fica de fora, para que um `--force` da mesma
+ * semana não recuse os próprios itens.
  *
  * Registro ilegível ou de forma desconhecida é IGNORADO aqui, mas listado em
  * `unreadable` para o caller avisar: o pior caso é um item repetido, e o
@@ -493,8 +615,12 @@ export function sentUrlsFromRecords(
   const addItems = (items: unknown, week: string) => {
     if (!Array.isArray(items)) return;
     for (const it of items) {
-      const url = (it as { url?: unknown })?.url;
-      if (typeof url === "string" && url.trim()) sent.set(normalizeClaudeSemanalUrl(url), week);
+      const x = it as { url?: unknown; title?: unknown; source_title?: unknown; published_at?: unknown } | null;
+      if (typeof x?.url !== "string" || !x.url.trim()) continue;
+      const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+      for (const k of claudeSemanalDedupKeys({ url: x.url, title: str(x.title), source_title: str(x.source_title), published_at: str(x.published_at) })) {
+        if (!sent.has(k)) sent.set(k, week);
+      }
     }
   };
   const addPreviousRaw = (previous: unknown, week: string) => {
@@ -530,7 +656,10 @@ export function sentUrlsFromRecords(
     }
     if (week === currentWeek) continue;
     if (r.status === "pending" || r.status === "cancel-failed") {
+      // Sem confirmação, mas o broadcast PODE ter saído: os itens contam como
+      // possivelmente enviados (melhor perder um item que reenviá-lo).
       skipped.push(`${week} (${r.status})`);
+      addItems(r.items, week);
       addPreviousRaw(r.previous, week);
       continue;
     }
@@ -547,7 +676,13 @@ export function accumulatedSentItems(record: { items?: unknown; previousItems?: 
     for (const it of list) {
       const x = it as Partial<ClaudeSemanalSentItem>;
       if (typeof x?.url === "string" && typeof x.title === "string" && isClaudeSemanalSectionId(x.section)) {
-        out.push({ url: x.url, title: x.title, section: x.section });
+        out.push({
+          url: x.url,
+          title: x.title,
+          section: x.section,
+          ...(typeof x.published_at === "string" ? { published_at: x.published_at } : {}),
+          ...(typeof x.source_title === "string" ? { source_title: x.source_title } : {}),
+        });
       }
     }
   }
@@ -620,7 +755,7 @@ export function selectWeekCandidates(
       continue;
     }
     const key = normalizeClaudeSemanalUrl(url);
-    const prevWeek = sent.get(key);
+    const prevWeek = findAlreadySent(sent, { url, title, published_at: new Date(t).toISOString() });
     if (prevWeek !== undefined) {
       out.alreadySent.push({ url, title, week: prevWeek });
       continue;
@@ -804,8 +939,29 @@ export function claudeSemanalCopyProblems(text: string, where: string): string[]
 }
 
 export interface ClaudeSemanalDraftCheckOptions {
-  /** URLs normalizadas já enviadas em outras semanas → semana do envio. */
+  /** Chaves de dedup já enviadas em outras semanas → semana do envio (`sentUrlsFromRecords`). */
   sent: ReadonlyMap<string, string>;
+  /** URL normalizada → dados do candidato (data, título da fonte), para as chaves que não dependem da URL. */
+  candidateInfo?: ReadonlyMap<string, { published_at?: string; source_title?: string }>;
+}
+
+/**
+ * Pure: índice URL normalizada → `{ published_at, source_title }` dos
+ * candidatos da semana. O rascunho do writer não traz a data nem o título da
+ * fonte; é por aqui que eles chegam ao dedup e ao registro de envio.
+ *
+ * @pure
+ */
+export function candidateInfoIndex(
+  candidates: readonly { url: string; title?: string; published_at?: string | null }[],
+): Map<string, { published_at?: string; source_title?: string }> {
+  const m = new Map<string, { published_at?: string; source_title?: string }>();
+  for (const c of candidates) {
+    const k = normalizeClaudeSemanalUrl(c.url);
+    if (m.has(k)) continue;
+    m.set(k, { ...(c.published_at ? { published_at: c.published_at } : {}), ...(c.title ? { source_title: c.title } : {}) });
+  }
+  return m;
 }
 
 /**
@@ -831,7 +987,8 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
     const where = `${it.section} "${it.title.slice(0, 60)}"`;
     if (!isOfficialClaudeUrl(it.url)) out.push(`${where}: link não é fonte oficial (${it.url})`);
     const key = normalizeClaudeSemanalUrl(it.url);
-    const prevWeek = opts.sent.get(key);
+    const info = opts.candidateInfo?.get(key);
+    const prevWeek = findAlreadySent(opts.sent, { url: it.url, title: it.title, ...info });
     if (prevWeek !== undefined) out.push(`${where}: já enviado na semana ${prevWeek} (${it.url})`);
     // Exceção: no Claude Code, um release com várias mudanças relevantes vira
     // um item por mudança (decisão da issue), todos com o link do release.

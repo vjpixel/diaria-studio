@@ -149,13 +149,16 @@ describe("publicador (#14353)", () => {
     assert.equal(sent.get(normalizeClaudeSemanalUrl("https://claude.com/blog/novo-1")), WEEK);
   });
 
-  it("avisa no log as semanas pending/cancel-failed que o dedup pula", async () => {
+  it("avisa no log as semanas pending/cancel-failed (itens contados como possivelmente enviados) e aponta o --mark-sent", async () => {
     setup();
     const old = claudeSemanalPaths(dir, "261122");
     mkdirSync(old.internalDir, { recursive: true });
     writeFileSync(old.publishedPath, JSON.stringify({ status: "pending", week: "261122", attemptedAt: "x" }));
     await runClaudeSemanal({ rootDir: dir, dataRoot: dir, week: WEEK, mode: { kind: "dry-run", checkAudience: false }, log, now: () => NOW });
-    assert.ok(logs.some((l) => /dedup não considera.*261122 \(pending\)/.test(l)), logs.join("\n"));
+    assert.ok(
+      logs.some((l) => /261122 \(pending\).*possivelmente enviados.*--mark-sent/.test(l)),
+      logs.join("\n"),
+    );
   });
 
   it("cancel-failed (DELETE falha): não cancelado, broadcastId no erro, registro cancel-failed, próxima execução recusada", async () => {

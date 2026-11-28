@@ -8,9 +8,10 @@
  * fonte oficial e pelo dedup contra os envios anteriores deste canal, e grava
  * `data/claude-semanal/{AAMMDD}/_internal/01-candidates.json`.
  *
- * Janela: do último envio `sent` anterior, ou de envio − 14 dias, o que for
- * mais cedo, até o dia do envio (`resolveClaudeSemanalWeek`). Semana anterior
- * sem `sent` sai num banner.
+ * Janela: do `collectedAt` da coleta da última semana `sent` (fallback: dia
+ * desse envio − 7 dias; sem envio anterior: envio − 14 dias) até o fim do dia
+ * do envio (`resolveClaudeSemanalWeek`). Semana anterior sem `sent`, ou coleta
+ * anterior sem `collectedAt` legível, sai num banner.
  *
  * Fontes `page` (páginas sem feed: Anthropic News, release notes dos apps,
  * Academy…) não são raspadas aqui: saem em `pages_to_fetch`, a skill as lê
@@ -55,6 +56,7 @@ import {
   type ClaudeSemanalCandidate,
   type ClaudeSemanalConfig,
   type ClaudeSemanalVolume,
+  type ClaudeSemanalWeek,
   type RawCandidate,
 } from "./lib/claude-semanal.ts";
 import {
@@ -62,6 +64,7 @@ import {
   loadClaudeSemanalConfig,
   loadClaudeSemanalSent,
   logClaudeSemanalDedupGaps,
+  readClaudeSemanalCollectedAt,
 } from "./lib/claude-semanal-store.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,7 +72,15 @@ const LOG_PREFIX = "[claude-semanal-collect]";
 
 export interface CandidatesFile {
   week: string;
-  window: { start: string; end: string; firstDay: string; lastDay: string; lastSentWeek: string | null; previousWeekSent: boolean };
+  window: {
+    start: string;
+    end: string;
+    firstDay: string;
+    lastDay: string;
+    anchor: ClaudeSemanalWeek["windowAnchor"];
+    lastSentWeek: string | null;
+    previousWeekSent: boolean;
+  };
   collectedAt: string;
   candidates: ClaudeSemanalCandidate[];
   pages_to_fetch: { name: string; url: string; section_hint?: string }[];
@@ -146,7 +157,9 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
   const config = options.config ?? loadClaudeSemanalConfig(options.rootDir).config;
   const dedup = loadClaudeSemanalSent(options.dataRoot, options.week);
   logClaudeSemanalDedupGaps(dedup, log);
-  const week = resolveClaudeSemanalWeek(options.week, config.sendWeekday, dedup.sentWeeks);
+  const week = resolveClaudeSemanalWeek(options.week, config.sendWeekday, dedup.sentWeeks, (w) =>
+    readClaudeSemanalCollectedAt(options.dataRoot, w),
+  );
   const banner = claudeSemanalWindowBanner(week);
   if (banner) log(`AVISO: ${banner}`);
   const paths = claudeSemanalPaths(options.dataRoot, week.week);
@@ -203,6 +216,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
       end: week.windowEnd,
       firstDay: week.firstDay,
       lastDay: week.lastDay,
+      anchor: week.windowAnchor,
       lastSentWeek: week.lastSentWeek,
       previousWeekSent: week.previousWeekSent,
     },
