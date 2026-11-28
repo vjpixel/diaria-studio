@@ -888,7 +888,12 @@ duas primeiras versões saíram sem revisão e o editor teve de perguntar.
 <!-- anchor: passo-9 -->
 ## Passo 9 — Entregar ao editor: capa + agendamento manuais (#8031)
 
-**A skill PARA aqui.** O artigo está colado no editor do LinkedIn
+**Aqui a skill entrega ao editor e não age mais no rascunho** (capa e
+agendamento são dele), mas o turno não termina na entrega: no mesmo
+turno, depois de entregar os itens abaixo, a sessão acompanha o diálogo de
+agendamento (item 4), registra o horário (item 6) e cria a task de
+conferência pós-publicação (item 7), sem esperar aviso do editor (#14421).
+O artigo está colado no editor do LinkedIn
 (rascunho, não perdido — `linkedin.com/article/manage/drafts/`), auditado
 (Passo 8c) e com o texto do post de feed pronto (Passo 8d). Apresente ao
 editor, nesta ordem:
@@ -913,16 +918,40 @@ editor, nesta ordem:
    "@diar.ia.br" digitado e escolher a página diar.ia.br na lista de
    menções que o LinkedIn abre. **Conferência obrigatória antes de agendar
    (#13261, o passo foi pulado em 16/11/2026 e o post saiu com o link para
-   o site):** quando o editor disser que colou o texto e escolheu a menção,
-   e antes do clique de agendar, rode
-   `npx tsx scripts/weekly-feed-post-mention-audit.ts --snippet`, execute o
-   JavaScript impresso pelo `javascript_tool` na aba do diálogo, grave o
+   o site):** a sessão confere sozinha, sem pedir ao editor que avise
+   (#14421: "não vou lembrar. você deve fazer isso sozinho."). Nunca peça
+   ao editor um aviso antes do agendamento. Entregue os itens deste passo e, na mesma
+   resposta, diga que a conferência acompanha o diálogo de agendamento
+   sozinha. Depois, no mesmo turno, observe a aba do rascunho: rode
+   `npx tsx scripts/weekly-feed-post-mention-audit.ts --snippet` uma vez,
+   execute o JavaScript impresso pelo `javascript_tool` na aba, grave o
    JSON devolvido (Write) num arquivo do scratchpad e rode
    `npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle {cycle} --dom-json {arquivo}`.
-   Exit 0 = menção confirmada. Exit 2 = avisar o editor com a mensagem do
-   stderr (texto puro, link para o site, menção apagada ou sem sinal de
-   menção no DOM) e repetir a conferência depois da correção; `unverified`
-   pede confirmação à vista do editor. O resultado fica em
+   Entre uma leitura e outra, espere ~30 s com 3 × `computer` `wait` de
+   10 s (o `wait` tem teto de 10 s). Prazo total: 20 min.
+   - **Antes do diálogo abrir:** o snippet devolve `{error: "dialogo do
+     post nao aberto"}` (sem `[role="dialog"]` ele não lê o campo, #14421)
+     e o CLI `--dom-json` sai com exit 1 e essa mensagem.
+     Enquanto o diálogo nunca tiver aberto nesta sessão, isso é espera:
+     siga lendo.
+   - **Diálogo aberto:** leia até exit 0 (menção confirmada). Exit 2 com o
+     campo sem o texto completo, ou com o "@diar.ia.br" digitado sem a
+     menção escolhida, é o editor no meio da colagem: siga lendo. "Texto
+     completo" é o critério que o stderr imprime ("texto completo: sim"):
+     o comprimento normalizado do campo (minúsculas, sem "@", espaços
+     colapsados) é ≥ 90% do de `_internal/ln-feed-post.txt`
+     (`FEED_TEXT_COMPLETE_RATIO`). Exit 2 estável por 2 leituras seguidas
+     com o texto completo: avise o editor uma vez com a mensagem do stderr
+     (texto puro, link para o site, menção apagada) e siga lendo depois da
+     correção. `wrong-field` (o campo lido não tem o texto do post) é
+     leitura do lugar errado, nunca aprovação: siga lendo.
+   - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
+     diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
+     exit 0 antes disso, a conferência fica para a task do item 7.
+   - **Prazo esgotado** sem o diálogo ter aberto ou sem exit 0: idem, task
+     do item 7.
+
+   `unverified` pede confirmação à vista do editor. O resultado fica em
    `_internal/ln-feed-post-mention.json`, e o `--record` do item 6 recusa
    (exit 1, nada gravado) sem esse arquivo ou com a conferência reprovada
    (#13286); `unverified` confirmado à vista pelo editor passa com
@@ -943,7 +972,9 @@ editor, nesta ordem:
    e colar a URL. Depois de corrigir, recarregar o rascunho e conferir que
    o link da menção ainda aponta para o perfil (ainda não verificado se a
    correção manual sobrevive ao salvar; se não sobreviver, avisar na
-   #10385).
+   #10385). Depois da publicação, a task do item 7 confere o href dessa
+   âncora no artigo publicado e manda e-mail ao editor se ele não apontar
+   para a página (#14421).
 6. **As instruções da ação manual**, resumidas:
    - Na aba já aberta com o rascunho colado, subir a imagem de capa no
      campo nativo (ícone no topo do editor, acima do título —
@@ -960,7 +991,9 @@ editor, nesta ordem:
      `publishing.social.linkedin_weekly_article_time` (09:30 BRT). O teste
      rotativo de `publishing.social.rotation`, que dava à segunda o
      candidato da semana, foi encerrado em 25/11/2026 (`enabled: false`).
-     Depois de o editor agendar, registre o horário usado:
+     Quando o diálogo sumir e o artigo aparecer em
+     `linkedin.com/article/manage/scheduled/` (a sessão confere sozinha,
+     sem esperar aviso do editor), registre o horário usado:
      `npx tsx scripts/social-schedule-rotation.ts --record --date {publish-monday} --kind linkedin_article`
      (grava em `data/social-schedule-rotation.jsonl`, idempotente; é o
      ponto em que a trava da menção @diar.ia.br do #13286 confere o post de
@@ -974,13 +1007,55 @@ editor, nesta ordem:
      dele: o registro não sobrescreve linha já gravada, e o script falha
      (exit 1) se a linha já estiver lá com outro horário — aí corrija a
      linha à mão em `data/social-schedule-rotation.jsonl`.
+     Se o `--record` recusar por falta da conferência da menção (exit 1,
+     `[#13286]`), não peça nada ao editor: a task do item 7 grava depois da
+     publicação.
    - Confirmar em `linkedin.com/article/manage/scheduled/` que o artigo
      aparece agendado.
+7. **Task de conferência pós-publicação (#14421), sempre, ao fim deste
+   passo.** É a única conferência do href da âncora do item 5 no artigo
+   publicado, e é ela que faz a conferência da menção e o `--record` quando
+   o item 4 não confirmou antes do agendamento (diálogo fechado sem exit 0,
+   prazo esgotado ou `--record` recusado). Monte a definição com
+   `npx tsx scripts/linkedin-weekly-postpublish-check.ts --task-spec --date {publish-monday}`
+   (acrescente `--time {HH:MM real}` se o editor agendou fora do horário do
+   config) e crie a task local do app desktop com
+   `mcp__scheduled-tasks__create_scheduled_task`, passando `taskId`,
+   `title`, `description`, `fireAt` e `prompt` exatamente como o JSON
+   imprime (`fireAt` = 20 min depois do horário, em BRT). O prompt aponta
+   para o roteiro `.claude/skills/diaria-linkedin-semanal/postpublish-check-task.md`:
+   a task abre o post de feed publicado e roda a conferência da menção,
+   abre o artigo e confere a âncora (`--article-snippet` +
+   `--article-dom-json`), roda o `--record` com a menção confirmada e, se
+   algo reprovar, manda e-mail ao editor com a correção exata (`--alert`).
+   O `--task-spec` recusa (exit 1) `--date` que não seja segunda-feira e
+   disparo que já passou.
+   Só existe no Neo (Chrome logado do editor); com a sessão em outra
+   máquina, diga isso no resumo e deixe a definição impressa para o
+   coordenador. `taskId` já em uso (o MCP recusa e sugere `-2`) significa
+   que a task deste ciclo já existe: não crie outra com `-2`. Liste com
+   `mcp__scheduled-tasks__list_scheduled_tasks`; se o horário ou o prompt
+   diferirem do JSON (ex.: o editor reagendou), atualize a existente com
+   `mcp__scheduled-tasks__update_scheduled_task` (mesmos `fireAt` e
+   `prompt`); se forem iguais, nada a fazer.
+   Criada (ou atualizada), grave o marcador que o alarme server-side lê:
+   `npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-expected --date {publish-monday}`
+   (com o mesmo `--time` do `--task-spec`), que escreve
+   `_internal/ln-postpublish-expected.json` com `{cycle, fireAt, ...}`.
+   Confira no resultado do MCP em que modo de permissão a task foi salva:
+   fora de auto/bypass, a execução para em pedido de permissão sem
+   ninguém para aprovar; avise o editor disso na mesma linha. Avise também
+   que o app só roda a task com ele aberto: com o app fechado no horário,
+   ela roda na próxima abertura (a conferência atrasa, mas acontece).
+   Informe ao editor, em uma linha, o `taskId`, o horário do disparo e
+   esses dois avisos quando se aplicarem.
 
-A skill não verifica o resultado desta ação (exceto a menção do item 4,
-conferida pelo DOM antes do agendamento, #13261) — é ação humana, fora do
-mecanismo de auditoria automatizado (mesma razão pela qual `/diaria-6-
-agendamento` não se aplica aqui, ver seção seguinte). Se o editor quiser
+A skill não verifica a ação humana do agendamento em si (capa, data): é
+ação humana, fora do mecanismo de auditoria automatizado (mesma razão pela
+qual `/diaria-6-agendamento` não se aplica aqui, ver seção seguinte). A
+menção do post de feed é conferida pelo DOM antes do agendamento (item 4,
+#13261) e, se isso não fechou, depois da publicação pela task do item 7,
+que também confere a âncora do artigo (#14421). Se o editor quiser
 confirmação de que o rascunho colado está intacto antes de subir a capa,
 reaproveite a auditoria do Passo 8c (já rodada) em vez de reabrir o DOM.
 

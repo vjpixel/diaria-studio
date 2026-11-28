@@ -431,6 +431,19 @@ A skill termina aqui, com uma lista só:
   conferência `weekly-feed-post-mention-audit.ts` antes de agendar, #13261) e o horário de
   `social-schedule-rotation.ts --linkedin-article --date {M}`;
   registrar `--record ... --kind linkedin_article` depois de agendar.
+  A conferência da menção e o `--record` a sessão faz sozinha, sem pedir
+  aviso ao editor (#14421, itens 4 e 6 do Passo 9 do LinkedIn).
+- **Task de conferência pós-publicação (#14421, item 7 do Passo 9 do
+  LinkedIn), sempre que o artigo foi colado:** montar com
+  `npx tsx scripts/linkedin-weekly-postpublish-check.ts --task-spec --date {M}`,
+  criar com `mcp__scheduled-tasks__create_scheduled_task` (ou
+  `mcp__scheduled-tasks__update_scheduled_task` se o taskId do ciclo já
+  existir com outro horário), gravar o marcador com
+  `npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-expected --date {M}`
+  e informar ao editor o `taskId`, o horário do disparo e os avisos de modo
+  de permissão e de app fechado. Os detalhes estão no item 7; sem Chrome
+  (handoff para o Neo, abaixo), o prompt do handoff manda a sessão do Neo
+  criar a task.
 - **Exceções pendentes:** ajuste manual da âncora da menção (#10385), quando
   indicado pela auditoria; falha de paste/auditoria; handoff sem Chrome;
   ou o que `--no-gates` deixou pendente (aprovação da Stack e paste do
@@ -475,7 +488,10 @@ com no máximo 2 tentativas de correção conforme 8c. Não declarar auditado
 sem executar a auditoria. Preencha o título diretamente no campo.
 Pare no Passo 9: capa, imagem de vídeo quando houver e agendamento são
 manuais (#8031). Entregue o resultado da auditoria e o ajuste da menção,
-com a URL original completa para o editor conferir após salvar.
+com a URL original completa para o editor conferir após salvar. Depois,
+siga os itens 4, 6 e 7 do Passo 9 (#14421): conferência da menção pelo
+diálogo, --record e a task de conferência pós-publicação (--task-spec,
+create_scheduled_task, --mark-expected).
 ```
 
 Incluir no prompt também o caminho Windows de `videoImagePath`, se houver

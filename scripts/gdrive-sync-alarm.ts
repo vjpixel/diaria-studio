@@ -5,7 +5,7 @@
  * Task `Diaria-GDrive-Sync-Alarm` (de hora em hora): alarme do `rclone
  * bisync` do Google Drive no `300` (#12356) — o equivalente, pro backend
  * novo, do `scripts/onedrive-sync-alarm.ts` (#5548), desativado desde a
- * virada do `data/` para o Drive (#12359, 11/11/2026; #12923). Seis
+ * virada do `data/` para o Drive (#12359, 11/11/2026; #12923). Sete
  * sinais, cada um com achado próprio:
  *
  *   1. Sync (`check: "gdrive-sync"`): lê os carimbos que o
@@ -42,6 +42,11 @@
  *      tolerância, porque a rodada seguinte pode transformar arquivos da
  *      edição em `.conflictN` (#13545). Lógica pura em
  *      `evaluateDataBisyncAbort` (`lib/gdrive-sync-alarm.ts`).
+ *
+ *   7. Filtro divergente de `data/` (`gdrive-data-filter`, #14025): compara
+ *      o arquivo configurado com filters.txt instalado, só leitura local.
+ *      Divergência vira P2 mesmo com sync bem-sucedido; leitura indisponível
+ *      congela a issue. Nunca instala filtro nem executa resync.
  *
  * Latência: o alarme roda de hora em hora, então um achado chega até ~1h
  * depois de vencer a tolerância (até ~90 min para o sinal 3).
@@ -165,6 +170,34 @@ export const DATA_ABORT_DURING_EDITION = "alarm-data-bisync-aborted-during-editi
  * não tem carimbo nenhum. */
 export const DATA_BISYNC_MISSING = "alarm-data-bisync-missing";
 export const DATA_CONFIG_INVALID = "alarm-data-config-invalid";
+export const DATA_FILTER_CHECK = "gdrive-data-filter";
+export type FilterComparison = "equal" | "different" | "unmeasured";
+
+/** Só leitura local: ausência/erro não prova que uma divergência foi resolvida. */
+export function compareBisyncFilters(source: string, installed: string): FilterComparison {
+  try {
+    return readFileSync(source).equals(readFileSync(installed)) ? "equal" : "different";
+  } catch {
+    return "unmeasured";
+  }
+}
+
+export function toDataFilterFinding(): AlarmFinding {
+  return {
+    check: DATA_FILTER_CHECK,
+    fingerprint: "filter-divergent",
+    title: "[diar.ia.br] Google Drive data/: filtro instalado diverge do checkout",
+    body: "O filtro versionado difere do instalado no bisync de data/ (#14025). " +
+      "O sync segue com o filtro antigo; exclusões novas ainda não estão ativas. " +
+      "Conferir GDRIVE_DATA_FILTERS (ou scripts/systemd/gdrive-data-bisync-filters.txt) " +
+      "contra filters.txt no state dir configurado. Planejar o --resync documentado com " +
+      "o editor presente e o timer parado; o alarme nunca executa resync. " +
+      "Fecha automaticamente após 2 avaliações com filtros idênticos.",
+    labels: ["bug", ALARM_ACTION_LABEL],
+    priority: "P2",
+    family: "estado",
+  };
+}
 
 export function defaultGdriveStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.GDRIVE_STATE_DIR && env.GDRIVE_STATE_DIR.length > 0
@@ -566,7 +599,9 @@ export function buildGdriveAlarmEmail(
   data: DataAlarmEmailContext | null = null,
 ): { subject: string; body: string } {
   const parts: string[] = [];
-  const subjects: string[] = [];
+  const filter = qualifying.find((o) => o.check === DATA_FILTER_CHECK);
+  if (filter) parts.push(`${toDataFilterFinding().body}${issueLineFor(filter)}`);
+  const subjects: string[] = filter ? ["data/ filtro divergente"] : [];
   const s = qualifying.find((o) => o.check === SYNC_CHECK);
   const q = qualifying.find((o) => o.check === QUOTA_CHECK);
   const d = data ? qualifying.find((o) => o.check === DATA_SYNC_CHECK) : undefined;
@@ -643,6 +678,7 @@ export interface GdriveAlarmInputs {
   /** Aborto do bisync de `data/` cruzado com edição em curso (#13614).
    * Ausente/`null` = não avaliado nesta execução: a issue aberta congela. */
   dataAbort?: DataAbortEvaluation | null;
+  dataFilter?: FilterComparison;
 }
 
 /** Achados + regra de congelamento de uma execução. Pura: é a fiação do
@@ -659,7 +695,7 @@ export function collectGdriveAlarmFindings(i: GdriveAlarmInputs): {
     // Sem bisync de data/ no Windows: os caminhos default nem fazem sentido
     // aqui (sairiam `C:\…`), e nenhum achado de data/ é medido — congela.
     const base = absenceUnmeasured({ sync: i.sync.verdict, quota: i.quota.verdict, dataSync: "not-installed", dataQuota: null });
-    const dataChecks = new Set([DATA_SYNC_CHECK, DATA_CONFIG_CHECK, DATA_QUOTA_CHECK, DATA_ABORT_CHECK]);
+    const dataChecks = new Set([DATA_SYNC_CHECK, DATA_CONFIG_CHECK, DATA_QUOTA_CHECK, DATA_ABORT_CHECK, DATA_FILTER_CHECK]);
     return {
       findings,
       isAbsenceUnmeasured: (key) => base(key) || [...dataChecks].some((c) => key.startsWith(`${c}:`)),
@@ -673,6 +709,9 @@ export function collectGdriveAlarmFindings(i: GdriveAlarmInputs): {
   if (i.dataQuota !== null && quotaFindingVerdict(i.dataQuota, i.dataSync.verdict) !== null) {
     findings.push(toQuotaAlarmFinding(i.dataQuota, i.dataQuotaError, i.dataCfg.remoteName));
   }
+  const filterMeasured = i.dataSync.verdict !== "not-installed" && i.dataCfg.errors.length === 0;
+  if (filterMeasured && i.dataFilter === "different") findings.push(toDataFilterFinding());
+  const filterUnmeasured = !filterMeasured || !i.dataFilter || i.dataFilter === "unmeasured";
   const abort = i.dataAbort ?? null;
   if (abort?.verdict === "alarm-abort-during-edition") findings.push(toDataAbortAlarmFinding(abort, i.dataTarget));
   // Sem medida do aborto (não avaliado, carimbo ilegível) ou sem bisync de
@@ -689,7 +728,7 @@ export function collectGdriveAlarmFindings(i: GdriveAlarmInputs): {
   // "missing" não prova nada — congela em vez de fechar sozinho.
   const missingKey = alarmIssueStateKey(DATA_SYNC_CHECK, DATA_BISYNC_MISSING);
   const isAbsenceUnmeasured = (key: string) =>
-    base(key) || (!i.dataDirResolved && key === missingKey) || (abortUnmeasured && key === abortKey);
+    base(key) || (filterUnmeasured && key.startsWith(`${DATA_FILTER_CHECK}:`)) || (!i.dataDirResolved && key === missingKey) || (abortUnmeasured && key === abortKey);
   return { findings, isAbsenceUnmeasured, dataMissing };
 }
 
@@ -793,6 +832,11 @@ async function main(): Promise<void> {
     );
   }
 
+  const dataFilter = process.platform !== "win32" && dataStampsUsable &&
+    dataCfg.errors.length === 0 && dataSync.verdict !== "not-installed"
+    ? compareBisyncFilters(dataCfg.filters, join(dataStateDir, "filters.txt")) : "unmeasured";
+  console.log(`${LOG_PREFIX} filtro data/: verdict=${dataFilter}`);
+
   const { findings, isAbsenceUnmeasured, dataMissing } = collectGdriveAlarmFindings({
     sync,
     quota,
@@ -807,6 +851,7 @@ async function main(): Promise<void> {
     dataQuota,
     dataQuotaError,
     dataAbort,
+    dataFilter,
   });
   if (dataMissing) console.log(`${LOG_PREFIX} data/ (${dataDirReal}) depende do bisync de data/, sem carimbo: ${DATA_BISYNC_MISSING}`);
 

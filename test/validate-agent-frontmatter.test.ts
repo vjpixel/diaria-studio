@@ -103,6 +103,11 @@ describe("findUnknownMcpToolNames — guard de nome de conector (#7279)", () => 
     assert.deepEqual(findUnknownMcpToolNames(content), []);
   });
 
+  it("aceita o MCP de tasks locais do app desktop (#14421)", () => {
+    const content = "crie com `mcp__scheduled-tasks__create_scheduled_task` ou `mcp__scheduled-tasks__update_scheduled_task`";
+    assert.deepEqual(findUnknownMcpToolNames(content), []);
+  });
+
   it("flag um id de conector cru (UUID) — o achado real do #7279", () => {
     const content = `1. \`mcp__ed929847-ab29-43d9-a6ba-60b687b65702__list_posts\` — publication_id`;
     const issues = findUnknownMcpToolNames(content);

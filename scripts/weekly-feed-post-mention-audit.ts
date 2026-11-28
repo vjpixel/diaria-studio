@@ -120,7 +120,8 @@ function main(): void {
       target: loadMentionTarget(resolve(ROOT, "platform.config.json")),
       now: new Date(),
     });
-    process.stderr.write(`${LOG_PREFIX} ${audit.status}: ${audit.message}\n`);
+    const complete = audit.textComplete === undefined ? "" : ` (texto completo: ${audit.textComplete ? "sim" : "não"})`;
+    process.stderr.write(`${LOG_PREFIX} ${audit.status}: ${audit.message}${complete}\n`);
     process.exit(audit.ok ? 0 : 2);
   } catch (e) {
     process.stderr.write(`${LOG_PREFIX} ${(e as Error).message}\n`);
