@@ -61,7 +61,7 @@ import {
 } from "../scripts/publish-shorts/buffer.ts";
 import { replaceScheduledArgsError, SHORTS_BOOLEAN_FLAGS } from "../scripts/publish-shorts/cli.ts";
 import { replacedYouTubeIds, replaceLockBusy } from "../scripts/publish-shorts/run.ts";
-import { publishShortsSource } from "./_helpers/publish-shorts-source.ts"; // #14054
+import { publishShortsSource, publishShortsModuleSource } from "./_helpers/publish-shorts-source.ts"; // #14054, #14422
 
 const ED = "261115";
 const T0 = new Date("2026-11-15T10:00:00.000Z");
@@ -617,12 +617,15 @@ describe("#12279 fiação do main(): a troca não passa pelo consumo normal nem 
     assert.match(src, /const repostAuthorized = !replaceRun && \(/);
   });
   it("o cancelamento só existe dentro do runScheduledReplacement, depois do consume", () => {
-    const phase = src.indexOf("const phase = await runScheduledReplacement(replaceTargets, {");
-    const consume = src.indexOf("consumeBeforeExternalEffects({", phase);
-    const yt = src.indexOf("rescheduleScheduledVideo(defaultYouTubeUploadDeps, ytCreds(), t.old_id");
-    const fb = src.indexOf("cancelFacebookScheduledVideo(defaultGraphDeps, page, apiVersion, t.old_id");
-    const end = src.indexOf("if (phase.refused !== null) {", phase);
+    // #14422: a fase da troca mora em run-replace.ts; a ordem é medida dentro do módulo, não na concatenação.
+    const mod = publishShortsModuleSource("run-replace");
+    const phase = mod.indexOf("const phase = await runScheduledReplacement(replaceTargets, {");
+    const consume = mod.indexOf("consumeBeforeExternalEffects({", phase);
+    const yt = mod.indexOf("rescheduleScheduledVideo(defaultYouTubeUploadDeps, ytCreds(), t.old_id");
+    const fb = mod.indexOf("cancelFacebookScheduledVideo(defaultGraphDeps, page, apiVersion, t.old_id");
+    const end = mod.indexOf("if (phase.refused !== null) {", phase);
     assert.ok(phase > 0 && consume > phase && yt > consume && fb > consume && end > yt && end > fb);
+    // Um único cancelamento de cada no publisher inteiro.
     assert.equal(src.split("t.old_id, null, REPLACE_MIN_LEAD_MS").length, 2, "um único cancelamento do YouTube na troca");
     assert.equal(src.split("apiVersion, t.old_id, REPLACE_MIN_LEAD_MS").length, 2, "um único cancelamento do Facebook na troca");
   });

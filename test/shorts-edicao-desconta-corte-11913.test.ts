@@ -30,7 +30,7 @@ import { threadsProfilePreflight, type ThreadsPersonalCreds } from "../scripts/l
 import { persistShortEntry } from "../scripts/lib/diaria/shorts-published-store.ts";
 import { resolveEditionScheduledAt } from "../scripts/lib/edition-scheduled-at.ts";
 import { CORTE_SPEC_FILE, type CorteSpec } from "../scripts/lib/diaria/short-corte.ts";
-import { publishShortsSource } from "./_helpers/publish-shorts-source.ts"; // #14054
+import { publishShortsSource, publishShortsModuleSource } from "./_helpers/publish-shorts-source.ts"; // #14054, #14422
 
 const DAY = "261102";
 const EXTRA: CorteSpec = { slug: "mentoria-agentes-261102", date: DAY, hhmm: "06:30", title: "Agentes no trabalho", hook: "O que muda quando o agente erra sozinho.", video: "corte.mp4" };
@@ -134,7 +134,11 @@ describe("#11913 cenário da issue: extra às 06:30, principal às 12:00", () =>
     const branch = src.slice(branchStart, src.indexOf("\n}\n", branchStart));
     assert.ok(branch.includes("sameDayOtherIds: deps.sameDayOtherIds(corte?.slug ?? null, aammdd, THREADS_PROFILE_DESTINATION)"), "Threads");
     assert.ok(src.includes("sameDayOtherIds: sameDayOtherRegisteredIds,"), "Threads: o padrão é o registro do dia");
-    const ig = src.slice(src.indexOf("export async function sendInstagramReelItem("));
+    // #14422: o corpo da etapa em instagram-send.ts; o slice até o fim da concatenação cobria os módulos seguintes.
+    const igMod = publishShortsModuleSource("instagram-send");
+    const igStart = igMod.indexOf("export async function sendInstagramReelItem(");
+    assert.ok(igStart >= 0, "etapa do Instagram não achada");
+    const ig = igMod.slice(igStart, igMod.indexOf("\n}\n", igStart));
     assert.ok(ig.includes('const ignoreIds = sameDayOtherRegisteredIds(corte?.slug ?? null, aammdd, "instagram");'), "Instagram");
     const helper = src.slice(src.indexOf("export function sameDayOtherRegisteredIdsFor("), src.indexOf("export function sameDayOtherRegisteredIdsFor(") + 800); // #11965: miolo testável
     assert.ok(helper.includes("sameDayCorteRegisteredIds("), "a edição desconta os cortes do dia");

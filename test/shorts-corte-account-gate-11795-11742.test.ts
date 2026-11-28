@@ -33,7 +33,7 @@ import { decideThreadsProfileDuplicate, threadsProfilePreflight, type ThreadsPer
 import { buildCorteTimerAlarm, interpretCorteTimerOutput } from "../scripts/shorts-corte-timer.ts";
 import { resolveEditionScheduledAt } from "../scripts/lib/edition-scheduled-at.ts";
 import type { CorteSpec } from "../scripts/lib/diaria/short-corte.ts";
-import { publishShortsSource } from "./_helpers/publish-shorts-source.ts"; // #14054
+import { publishShortsSource, publishShortsModuleSource } from "./_helpers/publish-shorts-source.ts"; // #14054, #14422
 
 const SPEC: CorteSpec = { slug: "tratar-ia-como-humano", date: "261102", hhmm: "18:00", title: "Tratar IA como humano", hook: "Por que dar nome ao chatbot muda o jeito que você usa a ferramenta.", video: "corte.mp4" };
 const CORTE_AT = resolveEditionScheduledAt(SPEC.date, SPEC.hhmm);
@@ -136,7 +136,11 @@ describe("#11742 conferência do perfil do Threads fora do timer", () => {
     assert.ok(src.includes("preflight: threadsProfilePreflight,"), "a conferência padrão é a do perfil");
     assert.ok(!/writer === "threads-timer"/.test(branch), "a conferência não pode depender do writer do timer");
     assert.ok(src.includes("if (item.destination === THREADS_PROFILE_DESTINATION) return sendThreadsProfileItem(ctx, item);"), "o laço manda o threads_profile para a etapa em qualquer writer");
-    const ig = src.slice(src.indexOf("export async function sendInstagramReelItem("));
+    // #14422: o corpo da etapa em instagram-send.ts; o slice até o fim da concatenação cobria os módulos seguintes.
+    const igMod = publishShortsModuleSource("instagram-send");
+    const igStart = igMod.indexOf("export async function sendInstagramReelItem(");
+    assert.ok(igStart >= 0, "etapa do Instagram não achada");
+    const ig = igMod.slice(igStart, igMod.indexOf("\n}\n", igStart));
     assert.ok(ig.includes("if (!instagramAccountGateApplies(ctx.writer, corte !== null)) {"), "o Instagram do corte passa pela conferência da conta");
   });
 });

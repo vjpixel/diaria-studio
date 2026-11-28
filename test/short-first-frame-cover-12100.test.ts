@@ -47,7 +47,7 @@ import {
 } from "../scripts/publish-shorts/youtube.ts";
 import { feedImageUrl, fetchFeedImage, main as checkShortFeedCoverMain, parseFeedImageKind } from "../scripts/check-short-feed-cover.ts";
 import type { YouTubeUploadDeps } from "../scripts/lib/diaria/youtube-upload.ts";
-import { publishShortsSource } from "./_helpers/publish-shorts-source.ts"; // #14054
+import { publishShortsSource, publishShortsMainUnlockedSource } from "./_helpers/publish-shorts-source.ts"; // #14054, #14422
 
 const PROBE_AUDIO = JSON.stringify({
   streams: [
@@ -451,9 +451,8 @@ describe("#12100 opção 2 — encode antes do marcador de envio (review da PR #
 
   it("no CLI, o encode vem antes do markShortSending e o publishYouTubeShort usa o arquivo já preparado", () => {
     const src = publishShortsSource();
-    const mainStart = src.indexOf("async function main(");
-    assert.ok(mainStart > 0);
-    const body = src.slice(mainStart);
+    // #14422: o corpo do mainUnlocked (run.ts), não a concatenação a partir dele (que seguia pelos módulos da lista).
+    const body = publishShortsMainUnlockedSource();
     const prep = body.indexOf("youtubeShortsPrepareBeforeMarker(item");
     const marker = body.indexOf("markShortSending(dir");
     const encode = body.indexOf("youtubeShortUploadFile(");
