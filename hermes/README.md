@@ -188,6 +188,12 @@ Até lá, o passo 1.3 da skill segue com o fallback de sempre (gerar e
 registrar o `SESSION_ID` na hora) — ver `SKILL.md` §1.3 e a docstring do
 script.
 
+Desde o #14355 o script guarda a própria saída em
+`~/.hermes/cron/output/{job}/pre-script.log` (timestamp UTC, `SESSION_ID`,
+exit de cada tentativa do `register`), porque o `.md` do tick não guarda o
+stderr do pré-cron. Tick sem sessão registrada: a causa está nesse log. Se o
+`register` falhar, o script tenta de novo uma vez antes de seguir.
+
 Cuidado: `hermes cron --script`/`monitor_script` referencia o nome do
 STUB sob `~/.hermes/scripts/` — não renomear os arquivos (nem o stub, nem
 o alvo no repo) sem atualizar os jobs em paralelo

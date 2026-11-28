@@ -51,11 +51,31 @@ mkdir -p "$WORKDIR/bin" "$WORKDIR/repo"
 NPX_CALL_LOG="$WORKDIR/npx-calls.log"
 NPX_RC_FILE="$WORKDIR/npx-rc"
 echo 0 > "$NPX_RC_FILE"
+# #14355: quantas chamadas de `register` ainda devem falhar antes de o fake
+# voltar a obedecer o NPX_RC_FILE (simula falha transitória + retry).
+REGISTER_FAILS_FILE="$WORKDIR/register-fails"
+echo 0 > "$REGISTER_FAILS_FILE"
+
+# Nunca deixar o teste escrever o log do pré-script no ~/.hermes real
+# (#14355): todo caso usa um log no WORKDIR, salvo o que testa o default
+# (e esse troca o HOME).
+export HERMES_CONTINUO_PRE_SCRIPT_LOG="$WORKDIR/pre-script.log"
+export REGISTER_RETRY_DELAY_OVERRIDE=0
 
 cat > "$WORKDIR/bin/npx" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$NPX_CALL_LOG"
 rc=\$(cat "$NPX_RC_FILE")
+case "\$2" in
+  *session-registry*)
+    fails=\$(cat "$REGISTER_FAILS_FILE")
+    if [ "\$fails" -gt 0 ]; then
+      echo \$((fails - 1)) > "$REGISTER_FAILS_FILE"
+      echo "boom transitório: EBUSY data/sessions" >&2
+      exit 7
+    fi
+    ;;
+esac
 if [ "\$rc" = "0" ]; then
   case "\$2" in
     *sweep-continuo-orphan-sessions*) echo "sweep: ok" ;;
@@ -120,6 +140,93 @@ if [ -f "$SID_FILE_2" ]; then
 else
   echo "ok: falha do register — arquivo estável não foi criado (nada pra reusar)"
 fi
+# #14355: falha persistente → exatamente 2 tentativas (1 retry), nunca mais.
+assert_eq "falha do register — register tentado 2 vezes (1 retry, #14355)" "2" "$(grep -c 'session-registry.ts register' "$NPX_CALL_LOG")"
+
+# ── Caso 5 (#14355): falha transitória — 1ª tentativa falha, a 2ª registra ──
+echo 0 > "$NPX_RC_FILE"
+echo 1 > "$REGISTER_FAILS_FILE"
+: > "$NPX_CALL_LOG"
+: > "$HERMES_CONTINUO_PRE_SCRIPT_LOG"
+SID_FILE_5="$WORKDIR/session-id-5"
+OUT5=$(run_script "$SID_FILE_5")
+RC5=$?
+assert_eq "retry — exit code 0" "0" "$RC5"
+assert_eq "retry — SESSION_ID impresso só ele em stdout" "hermes-cron-test-job-id-20260924T120000Z" "$OUT5"
+assert_eq "retry — register chamado 2 vezes" "2" "$(grep -c 'session-registry.ts register' "$NPX_CALL_LOG")"
+if [ -f "$SID_FILE_5" ]; then
+  assert_eq "retry — 2ª tentativa grava o arquivo estável" "hermes-cron-test-job-id-20260924T120000Z" "$(cat "$SID_FILE_5")"
+else
+  echo "FAIL: retry — arquivo estável não foi criado depois da 2ª tentativa bem-sucedida"
+  FAILED=1
+fi
+LOG5="$(cat "$HERMES_CONTINUO_PRE_SCRIPT_LOG")"
+assert_contains "retry — log guarda o exit da 1ª tentativa" "$LOG5" "register tentativa 1/2 exit=7"
+assert_contains "retry — log guarda a causa (stderr do register)" "$LOG5" "boom transitório: EBUSY data/sessions"
+assert_contains "retry — log guarda o exit da 2ª tentativa" "$LOG5" "register tentativa 2/2 exit=0"
+assert_contains "retry — linha do log leva o SESSION_ID" "$LOG5" "hermes-cron-test-job-id-20260924T120000Z [register-continuo-tick]"
+if grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z ' "$HERMES_CONTINUO_PRE_SCRIPT_LOG"; then
+  echo "ok: retry — linhas do log começam com timestamp UTC"
+else
+  echo "FAIL: retry — linha do log sem timestamp UTC: [$LOG5]"
+  FAILED=1
+fi
+
+# ── Caso 6 (#14355): falha persistente fica no log com os 2 exits ──
+echo 1 > "$NPX_RC_FILE"
+echo 0 > "$REGISTER_FAILS_FILE"
+: > "$NPX_CALL_LOG"
+: > "$HERMES_CONTINUO_PRE_SCRIPT_LOG"
+run_script "$WORKDIR/session-id-6" >/dev/null
+LOG6="$(cat "$HERMES_CONTINUO_PRE_SCRIPT_LOG")"
+assert_contains "falha persistente — log tem exit da 1ª" "$LOG6" "register tentativa 1/2 exit=1"
+assert_contains "falha persistente — log tem exit da 2ª" "$LOG6" "register tentativa 2/2 exit=1"
+assert_contains "falha persistente — log registra o AVISO final" "$LOG6" "falhou nas 2 tentativas"
+assert_contains "falha persistente — log registra a falha do sweep com exit" "$LOG6" "sweep de sessões órfãs falhou (exit 1"
+
+# ── Caso 7 (#14355): cd falha também fica no log ──
+: > "$HERMES_CONTINUO_PRE_SCRIPT_LOG"
+PATH="$WORKDIR/bin:$PATH" REPO_ROOT_OVERRIDE="$WORKDIR/nao-existe" \
+  SESSION_ID_FILE_OVERRIDE="$WORKDIR/session-id-7" SESSION_TS_OVERRIDE="20260924T170000Z" \
+  "$SCRIPT" "test-job-id" >/dev/null
+assert_contains "cd falha — log registra o AVISO" "$(cat "$HERMES_CONTINUO_PRE_SCRIPT_LOG")" "não consegui entrar em $WORKDIR/nao-existe"
+
+# ── Caso 8 (#14355): default do log = pre-script.log no diretório de saída
+#    do cron do job (derivado do JOB_ID e do HOME, nunca hardcoded) ──
+echo 0 > "$NPX_RC_FILE"
+FAKE_HOME="$WORKDIR/home"
+mkdir -p "$FAKE_HOME"
+env -u HERMES_CONTINUO_PRE_SCRIPT_LOG -u HERMES_CRON_OUTPUT_DIR HOME="$FAKE_HOME" \
+  PATH="$WORKDIR/bin:$PATH" REPO_ROOT_OVERRIDE="$WORKDIR/repo" \
+  SESSION_ID_FILE_OVERRIDE="$WORKDIR/session-id-8" SESSION_TS_OVERRIDE="20260924T180000Z" \
+  "$SCRIPT" "job-xyz" >/dev/null
+DEFAULT_LOG="$FAKE_HOME/.hermes/cron/output/job-xyz/pre-script.log"
+if [ -f "$DEFAULT_LOG" ]; then
+  assert_contains "log default — no diretório de saída do cron do job" "$(cat "$DEFAULT_LOG")" "register tentativa 1/2 exit=0"
+else
+  echo "FAIL: log default — $DEFAULT_LOG não foi criado"
+  FAILED=1
+fi
+
+# ── Caso 9 (#14355): log que não abre não derruba o tick ──
+echo 0 > "$NPX_RC_FILE"
+OUT9=$(HERMES_CONTINUO_PRE_SCRIPT_LOG="/proc/nao-pode/pre-script.log" run_script "$WORKDIR/session-id-9")
+RC9=$?
+assert_eq "log inacessível — exit 0" "0" "$RC9"
+assert_eq "log inacessível — SESSION_ID impresso" "hermes-cron-test-job-id-20260924T120000Z" "$OUT9"
+assert_eq "log inacessível — registro segue" "hermes-cron-test-job-id-20260924T120000Z" "$(cat "$WORKDIR/session-id-9" 2>/dev/null)"
+
+# ── Caso 10 (#14355): log acima do teto é aparado para as últimas linhas ──
+seq 1 6000 > "$HERMES_CONTINUO_PRE_SCRIPT_LOG"
+run_script "$WORKDIR/session-id-10" >/dev/null
+N10=$(wc -l < "$HERMES_CONTINUO_PRE_SCRIPT_LOG")
+if [ "$N10" -le 2100 ] && [ "$N10" -ge 2000 ]; then
+  echo "ok: log aparado — $N10 linhas depois de 6000"
+else
+  echo "FAIL: log aparado — esperava ~2000 linhas, obtido $N10"
+  FAILED=1
+fi
+assert_eq "log aparado — guarda as linhas mais recentes" "4001" "$(head -n1 "$HERMES_CONTINUO_PRE_SCRIPT_LOG")"
 
 # ── Caso 3: cd pro repo falha (path inexistente) — ainda fail-soft ──
 : > "$NPX_CALL_LOG"
