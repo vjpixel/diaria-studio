@@ -86,8 +86,9 @@ export interface RegisteredSessionWindow {
 /** Tick é de 30min (protocolo do contínuo, mesmo valor usado em
  *  `continuo-tick-sidecar.ts` e no `SOFT_STALE_MS`/heartbeat de
  *  `session-registry.ts`). 15min de folga de cada lado cobre o atraso
- *  normal entre o início real do tick e o `register` (passo 1, item 1.3 —
- *  roda depois do sync/guard de colisão) sem ficar tão largo a ponto de
+ *  normal entre o início real do tick e o `register` (passo 1.3, o 1º
+ *  comando do tick desde o #14355; antes rodava depois do sync/guard de
+ *  colisão) sem ficar tão largo a ponto de
  *  casar com a sessão de um tick vizinho. */
 export const DEFAULT_CORRELATION_BUFFER_MINUTES = 15;
 

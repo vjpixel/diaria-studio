@@ -925,9 +925,9 @@ except Exception:
 $REG_DETAILS
 \`\`\`
 
-**O que isso significa**: o passo \`session-registry.ts register --kind continuo\` (SKILL.md, passo 1.3) não rodou cedo o suficiente nesse tick, provavelmente porque o tick falhou antes de chegar lá (credencial, rede, guard de colisão). **Risco concreto**: sem registro, o detector de fabricação de conclusão (checagem 11, #7537) correlaciona a sessão ERRADA (a mais recente de outro tick) contra o que este tick alega — foi exatamente o que aconteceu no #7641, custando uma investigação extra pra descartar como falso positivo.
+**O que isso significa**: o passo \`session-registry.ts register --kind continuo\` (SKILL.md, passo 1.3, o 1º comando do tick desde o #14355) não rodou nesse tick: o tick morreu antes do 1º comando (provider, cota), o \`register-continuo-tick.sh\` avisou \`register falhou\` no stderr, ou o checkout do \`300\` ainda não tinha a skill nova. **Risco concreto**: sem registro, o detector de fabricação de conclusão (checagem 11, #7537) correlaciona a sessão ERRADA (a mais recente de outro tick) contra o que este tick alega — foi exatamente o que aconteceu no #7641, custando uma investigação extra pra descartar como falso positivo.
 
-**Ação**: conferir o log do tick correlacionado (bracket do sidecar acima) no 300 pra entender por que o registro não aconteceu — tipicamente uma falha cedo no passo 1 (ver checagem de parada por auth abaixo). Não é uma correção automática por design — item 1 da proposta original (wrapper no cron do Hermes que registra ANTES de invocar o modelo) foi avaliado e adiado por tocar o contrato do protocolo do tick e o wrapper genérico \`claude-delegate.sh\` (reusado por outras skills do Hermes); reconsiderar se este alarme disparar com frequência."
+**Ação**: conferir o log do tick correlacionado (bracket do sidecar acima) no 300 pra entender por que o registro não aconteceu — tipicamente falha do provider antes do 1º comando (ver checagem de parada por auth abaixo) ou o aviso do \`register-continuo-tick.sh\` no stderr do tick."
 else
   note "[watch] registro de sessão continuo: ok (todo tick recente com sessão registrada; #7890)"
 fi

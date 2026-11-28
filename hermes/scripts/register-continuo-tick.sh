@@ -34,10 +34,11 @@
 #     contrato de `claude-delegate.sh`, que é reusado por OUTRAS skills do
 #     Hermes (#8740, comentário do auto-reporter). Este script fica
 #     dedicado ao contínuo — mexe só no que é específico dele — em vez de
-#     generalizar o wrapper genérico. Ligar isto ao cron (fazer o job
-#     `5d791ef6fc2c` rodar este script antes de despachar o agente) é ação
-#     manual FORA deste repo, mesma disciplina de deploy dos stubs
-#     documentada em `hermes/README.md`.
+#     generalizar o wrapper genérico. Quem chama este script é o PRÓPRIO
+#     tick, como 1º comando (SKILL.md §1, "Passo 1.3 roda PRIMEIRO",
+#     #14355): o plano original de amarrá-lo ao cron antes do job nunca
+#     saiu do papel, e o registro seguia no meio do passo 1. Não ligar
+#     também no cron: cada execução registra uma sessão nova.
 #
 # Fail-soft (#8740, pedido explícito): falha no registro LOGA e NÃO impede
 # o tick — o objetivo é reduzir a taxa de ticks sem registro, não introduzir
@@ -109,7 +110,7 @@ if OUT=$(npx tsx scripts/lib/session-registry.ts register --kind continuo --sess
   # falha de abertura também seja suprimido, não só o de um `echo` que
   # nem chega a rodar.
   if ! { echo "$SESSION_ID" > "$SESSION_ID_FILE"; } 2>/dev/null; then
-    echo "[register-continuo-tick] AVISO: registro OK mas não consegui gravar $SESSION_ID_FILE — o tick vai precisar regenerar o SESSION_ID (fallback do passo 1.3)" >&2
+    echo "[register-continuo-tick] AVISO: registro OK mas não consegui gravar $SESSION_ID_FILE — o tick usa o SESSION_ID do stdout deste script (passo 1.3)" >&2
   fi
 else
   echo "[register-continuo-tick] AVISO: session-registry.ts register falhou (fail-soft, tick segue): $OUT" >&2

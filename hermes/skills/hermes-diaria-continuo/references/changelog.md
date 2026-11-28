@@ -13,6 +13,20 @@ corrente no frontmatter (`version:`) e o comportamento ATUAL/operacional;
 este arquivo é o "porquê" de cada mudança — para quem investiga uma decisão
 passada, não para quem está rodando um tick.
 
+- 0.5.23 (28/11/2026): #14355 — o tick `cron_5d791ef6fc2c_20261127_090717`
+  (12:07–12:09 UTC) ficou sem sessão `continuo` registrada e o
+  `check-continuo-session-registration.ts` (#7890) alarmou. O registro era o
+  item 3 do passo 1, depois do resgate (#7130), do `sync-code.ts`, do
+  relatório anterior e do guard de colisão editorial: o tick que parava antes
+  dele (Parada do resgate, falha de provider, cota) nunca registrava. O
+  wrapper `register-continuo-tick.sh` (#8740) existia para isso, mas como
+  passo de cron ANTES do tick, e esse deploy nunca saiu no `300`; o tick
+  caía sempre no fallback do item 3. Agora o próprio tick roda o wrapper como
+  1º comando (antes do item 0), e o deploy de pré-cron deixou de ser
+  necessário (não instalar os dois: cada execução registra uma sessão nova).
+  Não era o encadeamento de comando do item 18: o Hermes passa
+  `--session-id` explícito, sem depender do hook `inject-session-id.mjs`.
+  Guard da ordem em `test/hermes-continuo-register-first-14355.test.ts`.
 - 0.5.22 (20/11/2026): #13683 — o `route-issue.ts` só solta a claim da
   própria sessão e, sem `--session-id`, não solta nada (#13671). O Hermes roda
   fora do Claude Code (o hook não injeta a flag) e a skill passava
