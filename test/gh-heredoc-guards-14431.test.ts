@@ -2,6 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { isForeignRepoGhCommand, splitShellWords } from '../.claude/hooks/lib/gh-target-repo.mjs';
 import { runsGhPrCreate } from '../.claude/hooks/lib/gh-pr-create-command.mjs';
+// @ts-expect-error TS7016 — hook JavaScript sem declaração de tipos; exercitado em runtime abaixo.
 import { isGhPrCreateCommand } from '../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs';
 
 const body = `gh pr create -R vjpixel/diaria-studio

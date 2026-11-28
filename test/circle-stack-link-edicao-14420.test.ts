@@ -170,7 +170,7 @@ describe("#14428 — follow-ups", () => {
     const input = buildStackWriterInput(sel, "copy.json");
     assert.equal(input.destaques[0].body, firstParagraph(d.body));
     assert.equal(input.destaques[0].why, "");
-    const candidate = { ...d, kind: "destaque" as const, category: "", section: "destaque" as const };
+    const candidate = { ...d, destaqueN: 2 as const, kind: "destaque" as const, category: "", section: "destaque" as const };
     const cut = scoreCandidate({ ...candidate, body: firstParagraph(d.body), why: "" });
     assert.equal(scoreCandidate(candidate).score, cut.score);
     assert.deepEqual(scoreCandidate(candidate).matchedTerms, cut.matchedTerms);
