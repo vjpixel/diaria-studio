@@ -511,11 +511,21 @@ describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
     }
   });
 
-  it("isTypecheckRelevantPath: fonte TS e configuração do typecheck", () => {
-    for (const p of ["a.ts", "src/b.tsx", "c.mts", "d.cts", "types/e.d.ts", "tsconfig.json", "pkg/tsconfig.test.json", "package.json", "package-lock.json"]) {
+  it("repo com tsconfig.json e PR só de .json de dado → checa (resolveJsonModule, bloqueia sem tsc)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "platform.config.json": '{"a":1}\n' } });
+    try {
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+      assert.equal(run(repo).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("isTypecheckRelevantPath: fonte TS e qualquer .json (resolveJsonModule)", () => {
+    for (const p of ["a.ts", "src/b.tsx", "c.mts", "d.cts", "types/e.d.ts", "tsconfig.json", "pkg/tsconfig.test.json", "package.json", "package-lock.json", "docs/x.json", "platform.config.json", "seed/X.JSON"]) {
       assert.equal(isTypecheckRelevantPath(p), true, p);
     }
-    for (const p of ["README.md", "a.mjs", "docs/x.json", "", "ts", "x.tsv"]) {
+    for (const p of ["README.md", "a.mjs", "x.jsonl", "", "ts", "x.tsv"]) {
       assert.equal(isTypecheckRelevantPath(p), false, p);
     }
   });

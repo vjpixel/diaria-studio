@@ -57,8 +57,9 @@
 // que não declara `typescript` nem tem `tsconfig.json` — o guard mandava rodar
 // `npm ci` e, depois dele, continuava recusando (o `tsc` nunca resolve ali):
 //   - diff da PR (merge-base com a base remota até HEAD) sem nenhum arquivo
-//     TypeScript nem de configuração do typecheck (`tsconfig*.json`,
-//     `package.json`, `package-lock.json`) → nada que o `tsc` julgue mudou.
+//     TypeScript nem `.json` (o `resolveJsonModule` põe JSON importado nos
+//     tipos; inclui `tsconfig*.json` e `package*.json`) → nada que o `tsc`
+//     julgue mudou.
 //     Diff que não deu pra calcular segue o caminho de sempre (checa).
 //   - checkout sem `tsconfig.json` na raiz → não há projeto TypeScript para
 //     checar (e `tsc --noEmit` sem projeto só imprime a ajuda e sai 1).
@@ -202,17 +203,18 @@ export function hasTsconfig(cwd, exists = existsSync) {
 
 /**
  * Arquivo cuja mudança pode mudar o veredito do `tsc` (#14418): fonte
- * TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`, `.d.ts` incluso) e a
- * configuração do typecheck (`tsconfig*.json`, `package.json`,
- * `package-lock.json` — dependência de tipos nova ou removida).
+ * TypeScript (`.ts`, `.mts`, `.cts`, `.tsx`, `.d.ts` incluso) e QUALQUER
+ * `.json`. O `tsconfig.json` raiz liga `resolveJsonModule`, então um JSON
+ * importado por um `.ts` (ex.: `platform.config.json`) entra nos tipos;
+ * isso inclui `tsconfig*.json`, `package.json` e `package-lock.json`
+ * (dependência de tipos nova ou removida). Custo aceito: PR só de dado JSON
+ * roda o typecheck.
  */
 export function isTypecheckRelevantPath(path) {
   if (typeof path !== "string") return false;
   const p = path.trim().replaceAll("\\", "/");
   if (p === "") return false;
-  if (/\.(?:ts|mts|cts|tsx)$/i.test(p)) return true;
-  const base = p.slice(p.lastIndexOf("/") + 1).toLowerCase();
-  return /^tsconfig.*\.json$/.test(base) || base === "package.json" || base === "package-lock.json";
+  return /\.(?:ts|mts|cts|tsx|json)$/i.test(p);
 }
 
 /** Valor de `--base`/`-B` do `gh pr create`, fora de aspas e heredoc; `null` se ausente. */
@@ -272,7 +274,7 @@ export function prDiffTouchesTypecheck(cwd, command, spawnFn = spawnSync) {
 export function buildTscSkipMessage(reason, cwd) {
   const why =
     reason === "no_ts_in_diff"
-      ? "o diff da PR não toca arquivo TypeScript nem configuração do typecheck"
+      ? "o diff da PR não toca arquivo TypeScript nem .json"
       : "o checkout não tem tsconfig.json (repo sem projeto TypeScript)";
   return `[#8482/#14418] guard de typecheck do gh pr create pulado em "${cwd}": ${why}.`;
 }
