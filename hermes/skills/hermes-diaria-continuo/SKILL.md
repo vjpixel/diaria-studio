@@ -1,7 +1,7 @@
 ---
 name: hermes-diaria-continuo
 description: Mantém continuamente a fila técnica da Diária delegando execução ao harness do Claude Code (modelos OpenRouter) e classificação ao código real do repo.
-version: 0.5.23
+version: 0.5.22
 author: Pixel, Hermes Agent
 license: MIT
 platforms: [linux]
@@ -119,20 +119,8 @@ ou `--override-decision "motivo"` (#12389).
 
 ### 1. Preparar e sincronizar (Hermes, shell direto)
 
-**Passo 1.3 roda PRIMEIRO, antes do item 0 (#14355).** O `SESSION_ID` (gera,
-registra `register --kind continuo`, grava em
-`${TMPDIR:-/tmp}/hermes-continuo-current-session-id`, varre órfãos) sai de
-UM comando, o 1º do tick:
-```bash
-cd /home/vjpixel/diaria-studio && SESSION_ID="$(bash hermes/scripts/register-continuo-tick.sh)"
-```
-Fail-soft: sempre imprime o id; `AVISO: ... register falhou` no stderr vai
-pro relatório. `$SESSION_ID` vazio num comando posterior → reler o arquivo
-acima. Nunca rodar o script 2x no tick (2ª sessão). Porquê:
-`references/changelog.md` (v0.5.23).
-
 0. **Recuperação mecânica de tick interrompido (#7130), ANTES de qualquer
-   outro comando deste passo, menos o 1.3 acima.** (Porquê: `references/rescue-7130-rationale.md`.) `cd /home/vjpixel/diaria-studio && npx tsx
+   outro comando deste passo.** (Porquê: `references/rescue-7130-rationale.md`.) `cd /home/vjpixel/diaria-studio && npx tsx
    scripts/rescue-continuo-orphaned-work.ts --push`. Desde #8588, o mesmo
    comando também resgata commit(s) feito(s) direto em `master` (sem árvore
    suja) — mesma semântica de exit code. `outcome: "clean"`
@@ -165,11 +153,26 @@ acima. Nunca rodar o script 2x no tick (2ª sessão). Porquê:
 2. Guard de colisão editorial: `npx tsx scripts/lib/find-current-edition.ts
    --stage 2` (e stages relevantes). Edição em curso → registrar pausa, não
    despachar trabalho técnico concorrente neste tick.
-3. **`SESSION_ID`: já feito no início deste passo (bloco "Passo 1.3
-   roda PRIMEIRO"), nunca registrar de novo aqui.** **Nunca `--kind
-   overnight`** (#6483: sempre `continuo` em `register`/`heartbeat`/
-   `claim-issue`). **`--session-id` é POR TICK, nunca por job (#6443)**:
-   o MESMO valor em TODOS os comandos deste tick, nunca entre ticks.
+3. **`SESSION_ID` — desde #8740, LER o registro do wrapper primeiro, nunca
+   registrar de novo aqui.** `hermes/scripts/register-continuo-tick.sh`
+   roda ANTES deste tick (deploy pendente fora deste repo — ver docstring
+   do script e `hermes/README.md`) e já chamou `session-registry.ts
+   register --kind continuo`, gravando o id em
+   `${TMPDIR:-/tmp}/hermes-continuo-current-session-id`:
+   ```bash
+   SESSION_ID="$(cat "${TMPDIR:-/tmp}/hermes-continuo-current-session-id" 2>/dev/null || true)"
+   ```
+   **Fallback** (arquivo ausente — wrapper não rodou/não deployado):
+   gerar e registrar como sempre —
+   `SESSION_ID="hermes-cron-5d791ef6fc2c-$(date -u +%Y%m%dT%H%M%SZ)"`, depois
+   `npx tsx scripts/lib/session-registry.ts register --kind continuo
+   --session-id "$SESSION_ID"`. **Nunca `--kind overnight`** (achado
+   28/08/2026, #6483 — sempre `continuo` em `register`/`heartbeat`/
+   `claim-issue`). **`--session-id` é POR TICK, nunca por job (#6443)** —
+   lido do wrapper ou gerado no fallback, reusar o MESMO valor em TODOS os
+   comandos deste tick, nunca entre ticks (era fixo por job antes do
+   #6443; ver histórico lá). `claim-staleness.ts`/#6436 é camada
+   complementar, não o mecanismo deste fix.
 
 ### 2. Classificar — SEM LLM, executando o código real
 
