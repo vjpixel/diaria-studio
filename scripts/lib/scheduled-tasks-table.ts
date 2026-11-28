@@ -871,6 +871,15 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#8340",
   },
   {
+    name: "Diaria-LinkedIn-Weekly-Postpublish-Alarm",
+    failover: "skip",
+    description: "alarme de conferência pós-publicação do LinkedIn semanal no Neo",
+    steps: [{ key: "alarm", script: "scripts/linkedin-weekly-postpublish-alarm.ts" }],
+    logPath: "weekly/.linkedin-postpublish-alarm.log",
+    schedule: { kind: "weekly", dayOfWeek: "Monday", hour: 14, minute: 0 },
+    issue: "#14427",
+  },
+  {
     name: "Diaria-LinkedIn-Weekly-Staleness-Alarm",
     failover: "skip",
     description: "alarme de staleness da newsletter semanal do LinkedIn (ln-{cycle}.json ausente)",
