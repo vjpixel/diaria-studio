@@ -132,6 +132,35 @@ export function loadAllowedForeignRepos(root = HOOK_REPO_ROOT) {
   return out;
 }
 
+/** #14431: quoted stdin heredocs for message/data commands are opaque.
+ * Keep commands after the closing delimiter; never strip shell consumers or
+ * unquoted delimiters (whose bodies can execute substitutions).
+ */
+export function withoutMessageHeredocs(command) {
+  if (typeof command !== "string") return command;
+  const lines = command.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i];
+    const m = /^(.*?)<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")[ \t]*$/.exec(header);
+    if (!m) continue;
+    const words = splitShellWords(m[1]);
+    // Only a direct gh message command or cat writing a file. No pipeline,
+    // chained consumer, or shell wrapper can reinterpret the body here.
+    if (words.some((w) => SEPARATORS.has(w))) continue;
+    const ghMessage = words[0] === "gh" && ["pr", "issue"].includes(words[1]) && words[2] === "create";
+    const catFile = words[0] === "cat" && /^cat\s+>\s*[^|;&<>]+$/.test(m[1].trim());
+    if (!ghMessage && !catFile) continue;
+    if (ghMessage && !words.some((w, k) => (w === "--body-file" || w === "-F") && words[k + 1] === "-" || w === "--body-file=-")) continue;
+    const delim = m[3] ?? m[4];
+    let end = i + 1;
+    while (end < lines.length && (m[2] ? lines[end].replace(/^\t+/, "") : lines[end]) !== delim) end++;
+    if (end === lines.length) continue;
+    lines[i] = m[1];
+    lines.splice(i + 1, end - i);
+  }
+  return lines.join("\n");
+}
+
 const SEPARATORS = new Set(["&&", "||", ";", "|", "\n", "&", "|&"]);
 
 /** Fim (índice depois da aspa de fecho) de um trecho entre aspas duplas que
@@ -315,6 +344,7 @@ export function isInertMessageValue(w) {
 export function splitShellWords(command) {
   const out = [];
   if (typeof command !== "string") return out;
+  command = withoutMessageHeredocs(command);
   let cur = "";
   let has = false;
   const flush = () => {
@@ -541,6 +571,7 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
  * crase contam (são executados ali também).
  */
 export function commandComplexity(command) {
+  command = withoutMessageHeredocs(command);
   const reasons = new Set();
   if (typeof command !== "string") return [];
   let i = 0;
