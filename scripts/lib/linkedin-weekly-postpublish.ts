@@ -263,11 +263,6 @@ export function auditArticleMentionAnchor(dom: ArticleMentionDom, html: string):
 }
 
 /** Lê o JSON do snippet (aceita a string JSON dentro de JSON que o `javascript_tool` devolve). */
-/** Pure: exit code do `--article-dom-json`. Só `ok`/`not-applicable` aprovam; `inconclusivo` é problema (2). */
-export function articleAuditExitCode(status: ArticleMentionStatus): 0 | 2 {
-  return status === "ok" || status === "not-applicable" ? 0 : 2;
-}
-
 export function parseArticleDomJson(raw: string): ArticleMentionDom {
   let v: unknown = JSON.parse(raw);
   if (typeof v === "string") v = JSON.parse(v);
@@ -284,6 +279,11 @@ export function parseArticleDomJson(raw: string): ArticleMentionDom {
       return { text: typeof r.text === "string" ? r.text : "", base: typeof r.base === "string" ? r.base : null };
     }),
   };
+}
+
+/** Pure: exit code do `--article-dom-json`. Só `ok`/`not-applicable` aprovam; `inconclusivo` é problema (2). */
+export function articleAuditExitCode(status: ArticleMentionStatus): 0 | 2 {
+  return status === "ok" || status === "not-applicable" ? 0 : 2;
 }
 
 // ─── e-mail ao editor ───────────────────────────────────────────────────────

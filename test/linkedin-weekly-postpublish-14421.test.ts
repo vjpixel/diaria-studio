@@ -264,6 +264,22 @@ describe("formatPostPublishAlert", () => {
   });
 });
 
+describe("pacote semanal leva a task pós-publicação (#14421)", () => {
+  const pacote = readFileSync(join(resolve(import.meta.dirname, ".."), ".claude/skills/diaria-pacote-semanal/SKILL.md"), "utf8");
+  const passo8 = pacote.slice(pacote.indexOf("## Passo 8"), pacote.indexOf("### Handoff automático"));
+  const handoff = pacote.slice(pacote.indexOf("### Handoff automático"));
+  it("o resumo do Passo 9 do LinkedIn cria a task e grava o marcador", () => {
+    assert.ok(passo8.length > 0);
+    assert.ok(passo8.includes("linkedin-weekly-postpublish-check.ts --task-spec --date {M}"));
+    assert.ok(passo8.includes("mcp__scheduled-tasks__create_scheduled_task"));
+    assert.ok(passo8.includes("linkedin-weekly-postpublish-check.ts --mark-expected --date {M}"));
+  });
+  it("o prompt do handoff para o Neo manda seguir o item 7", () => {
+    assert.match(handoff, /itens 4, 6 e 7 do Passo 9/);
+    assert.match(handoff, /--mark-expected/);
+  });
+});
+
 describe("SKILL.md Passo 9 (#14421)", () => {
   const skill = readFileSync(join(ROOT, ".claude/skills/diaria-linkedin-semanal/SKILL.md"), "utf8");
   const passo9 = skill.slice(skill.indexOf("## Passo 9"), skill.indexOf("## Reuso do agendamento"));

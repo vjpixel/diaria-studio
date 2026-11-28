@@ -929,8 +929,9 @@ editor, nesta ordem:
    `npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle {cycle} --dom-json {arquivo}`.
    Entre uma leitura e outra, espere ~30 s com 3 × `computer` `wait` de
    10 s (o `wait` tem teto de 10 s). Prazo total: 20 min.
-   - **Antes do diálogo abrir:** o snippet sai com exit 1 e "dialogo do
-     post nao aberto" (sem `[role="dialog"]` ele não lê o campo, #14421).
+   - **Antes do diálogo abrir:** o snippet devolve `{error: "dialogo do
+     post nao aberto"}` (sem `[role="dialog"]` ele não lê o campo, #14421)
+     e o CLI `--dom-json` sai com exit 1 e essa mensagem.
      Enquanto o diálogo nunca tiver aberto nesta sessão, isso é espera:
      siga lendo.
    - **Diálogo aberto:** leia até exit 0 (menção confirmada). Exit 2 com o
@@ -944,7 +945,7 @@ editor, nesta ordem:
      (texto puro, link para o site, menção apagada) e siga lendo depois da
      correção. `wrong-field` (o campo lido não tem o texto do post) é
      leitura do lugar errado, nunca aprovação: siga lendo.
-   - **Diálogo fechado** (exit 1 "dialogo do post nao aberto" depois de o
+   - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
      diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
      exit 0 antes disso, a conferência fica para a task do item 7.
    - **Prazo esgotado** sem o diálogo ter aberto ou sem exit 0: idem, task
