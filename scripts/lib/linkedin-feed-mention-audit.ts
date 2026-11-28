@@ -63,12 +63,48 @@ export type FeedMentionStatus =
   /** O nome da página sumiu do campo. */
   | "missing"
   /** Nome presente sem "@", mas sem sinal de menção no DOM: confirmar à vista. */
-  | "unverified";
+  | "unverified"
+  /**
+   * O campo lido não é o post de feed (#14421): o texto não contém o trecho
+   * distintivo do texto revisado. Ex.: o corpo do artigo, que tem a âncora
+   * para /company/ e daria "mention" falso.
+   */
+  | "wrong-field";
 
 export interface FeedMentionAudit {
   ok: boolean;
   status: FeedMentionStatus;
   message: string;
+  /**
+   * #14421: o campo tem o texto revisado inteiro (comprimento normalizado
+   * ≥ `FEED_TEXT_COMPLETE_RATIO` do de `_internal/ln-feed-post.txt`)? É o
+   * critério de "texto completo colado" do polling do Passo 9.
+   */
+  textComplete?: boolean;
+}
+
+/** Fração mínima do comprimento normalizado do texto revisado para o campo contar como "texto completo" (#14421). */
+export const FEED_TEXT_COMPLETE_RATIO = 0.9;
+
+/** Tamanho do trecho distintivo do texto revisado que o campo lido precisa conter (#14421). */
+export const FEED_TEXT_EXCERPT_CHARS = 40;
+
+/** Pure: minúsculas, sem "@", espaços colapsados. Com a menção escolhida, o innerText traz o nome sem "@". */
+export function normalizeFeedText(s: string): string {
+  return s.toLowerCase().replace(/@/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** Pure: trecho distintivo do texto revisado: início da linha mais longa, normalizado. */
+export function feedPostExcerpt(sourceText: string): string {
+  const lines = sourceText.split(/\r?\n/).map(normalizeFeedText).filter(Boolean);
+  const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
+  return longest.slice(0, FEED_TEXT_EXCERPT_CHARS);
+}
+
+/** Pure: o campo lido tem o texto revisado inteiro (≥ 90% do comprimento normalizado)? */
+export function feedPostTextComplete(sourceText: string, domText: string): boolean {
+  const src = normalizeFeedText(sourceText).length;
+  return src > 0 && normalizeFeedText(domText).length >= FEED_TEXT_COMPLETE_RATIO * src;
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -101,6 +137,15 @@ function orgId(urn: string | null): string | null {
  * o editor é melhor que aprovar no escuro.
  */
 export function auditFeedPostMention(input: {
+  sourceText: string;
+  dom: FeedMentionDom;
+  target: FeedMentionTarget;
+}): FeedMentionAudit {
+  const r = auditFeedPostMentionCore(input);
+  return r.status === "not-needed" ? r : { ...r, textComplete: feedPostTextComplete(input.sourceText, input.dom.text ?? "") };
+}
+
+function auditFeedPostMentionCore(input: {
   sourceText: string;
   dom: FeedMentionDom;
   target: FeedMentionTarget;
@@ -147,6 +192,18 @@ export function auditFeedPostMention(input: {
     return (m.text ?? "").toLowerCase().includes(nameLc);
   });
   if (companyLink || entity) {
+    // #14421: o sinal positivo só vale se o campo lido é o post de feed. Sem
+    // isso, o corpo do artigo (que tem a âncora para /company/) aprovava.
+    const excerpt = feedPostExcerpt(sourceText);
+    if (excerpt && !normalizeFeedText(text).includes(excerpt)) {
+      return {
+        ok: false,
+        status: "wrong-field",
+        message:
+          `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
+          `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
+      };
+    }
     return { ok: true, status: "mention", message: `menção à página ${name} confirmada no DOM.` };
   }
 
@@ -168,14 +225,17 @@ export function auditFeedPostMention(input: {
 
 /**
  * Snippet para o `javascript_tool` do Claude in Chrome. Lê o campo do post
- * de feed (último `contenteditable` dentro do diálogo aberto) ou, sem
- * diálogo, o primeiro `contenteditable` da página. Devolve só origem+caminho
+ * de feed (último `contenteditable` dentro do diálogo aberto). Sem diálogo
+ * devolve `{error: "dialogo do post nao aberto"}` (#14421): o antigo fallback
+ * para o primeiro `contenteditable` da página lia o corpo do artigo, que tem
+ * a âncora para /company/, e aprovava a menção sem o post existir. Tanto o
+ * diálogo do Next quanto o "Editar post" do post publicado são `role=dialog`. Devolve só origem+caminho
  * das âncoras (a query string volta `[BLOCKED]`, #10386).
  */
 export const FEED_MENTION_DOM_SNIPPET = `(() => {
   const inDialog = [...document.querySelectorAll('[role="dialog"] [contenteditable="true"]')];
-  const box = inDialog.length ? inDialog[inDialog.length - 1] : document.querySelector('[contenteditable="true"]');
-  if (!box) return JSON.stringify({ error: "campo do post nao encontrado" });
+  if (!inDialog.length) return JSON.stringify({ error: "dialogo do post nao aberto" });
+  const box = inDialog[inDialog.length - 1];
   const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
   return JSON.stringify({
     text: box.innerText,

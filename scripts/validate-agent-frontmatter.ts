@@ -128,6 +128,10 @@ export const KNOWN_MCP_PREFIXES = [
   "mcp__claude_ai_Buffer__",
   // #11836: a Etapa 2a-2 do /diaria-mensal lê o Doc "Laboratório Clarice".
   "mcp__claude_ai_Google_Docs__",
+  // #14421: MCP de tasks locais do app Claude desktop (nome estável, não UUID).
+  // O Passo 9 do /diaria-linkedin-semanal cria a task de conferência
+  // pós-publicação com `create_scheduled_task`/`update_scheduled_task`.
+  "mcp__scheduled-tasks__",
 ] as const;
 
 // A claude.ai connector id looks like a raw UUID segment
