@@ -95,8 +95,8 @@ describe("#14121 — split de SCHEDULED_TASKS", () => {
   it("os nomes das tasks batem com o registrado (task sumida ou nova quebra aqui)", () => {
     // Ao adicionar, renomear ou retirar uma task de propósito, atualize os 2
     // valores abaixo com o que a falha imprime (e a prosa do registro).
-    const EXPECTED_COUNT = 133;
-    const EXPECTED_SHA256 = "69bf2d88fe8ae0889d2b7b421d515c012a2a03fc60a5f35831ffb37d8c37e9e3";
+    const EXPECTED_COUNT = 134;
+    const EXPECTED_SHA256 = "67604eb65c1713b3b1d94d7419784c96c85818b2a27b8f79d0d9c975ed2322f9";
     const names = table.SCHEDULED_TASKS.map((t) => t.name).sort();
     const sha = createHash("sha256").update(names.join("\n")).digest("hex");
     assert.equal(new Set(names).size, names.length, "nome de task duplicado");

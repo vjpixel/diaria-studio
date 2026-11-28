@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+/** #14427: watchdog do resultado da task desktop no Neo. Nunca publica. */
+import { existsSync, readFileSync, readdirSync, mkdirSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyCliAction, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { run as checkReplicatedAbsence } from "./check-replicated-absence.ts";
+import { sendPushNotification } from "./lib/push-notify.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import { writeFileAtomic } from "./lib/atomic-write.ts";
+
+interface Expected { cycle: string; publishMonday: string; fireAt: string }
+type Row = Record<string, unknown>;
+export function jsonLines(raw: string): Row[] {
+  return raw.split("\n").filter(Boolean).map((line) => {
+    try { return JSON.parse(line); } catch { return { malformed: true }; }
+  });
+}
+/** Avalia só após 3h de tolerância; datas inválidas nunca contam como sucesso. */
+export function evaluate(expected: Expected, results: (Row | null)[], rotation: Row[], logs: Row[], now: Date): string[] {
+  const fire = Date.parse(expected.fireAt);
+  if (!Number.isFinite(fire)) return ["marcador com fireAt inválido"];
+  if (now.getTime() < fire + 3 * 3600_000) return [];
+  const problems: string[] = [];
+  results.forEach((r, i) => {
+    if (!r || !(Date.parse(String(r.em)) > fire)) problems.push(`${i === 0 ? "ln-feed-post-mention.json" : "ln-article-mention.json"}: resultado ausente, inválido ou anterior ao fireAt`);
+  });
+  const date = expected.publishMonday;
+  const iso = /^\d{6}$/.test(date) ? `20${date.slice(0, 2)}-${date.slice(2, 4)}-${date.slice(4, 6)}` : date;
+  if (!rotation.some(r => r.kind === "linkedin_article" && (r.date === date || r.date === iso))) problems.push("registro linkedin_article da segunda ausente");
+  if (logs.some(r => r.agent === "linkedin-weekly-postpublish-check" && r.level === "error" && (r.details as Row | undefined)?.cycle === expected.cycle && Date.parse(String(r.timestamp)) > fire)) problems.push("evento error da conferência após fireAt (o alerta pode não ter sido entregue)");
+  if (rotation.some(r => r.malformed) || logs.some(r => r.malformed)) problems.push("jsonl ilegível: não foi possível conferir todos os registros");
+  return problems;
+}
+
+function readJson(path: string): Row | null {
+  if (!existsSync(path)) return null;
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+}
+export async function run(root: string, dryRun: boolean, now = new Date(), send = sendPushNotification): Promise<number> {
+  const weekly = resolve(root, "data/weekly");
+  if (!existsSync(weekly)) {
+    console.error(checkReplicatedAbsence(["--file", "data/weekly"], root).output);
+    return 1;
+  }
+  const readLines = (path: string) => existsSync(path) ? jsonLines(readFileSync(path, "utf8")) : [];
+  let exitCode = 0;
+  for (const cycle of readdirSync(weekly).filter(c => /^\d{2}w\d{2}$/.test(c))) {
+    const internal = resolve(weekly, cycle, "_internal");
+    const marker = readJson(resolve(internal, "ln-postpublish-expected.json"));
+    if (!marker) {
+      if (existsSync(resolve(internal, "ln-postpublish-expected.json"))) {
+        console.error(`marcador ilegível: ${cycle}`); exitCode = 1;
+      }
+      continue; // Sem contrato de task criada, não inventa expectativa.
+    }
+    if (marker.cycle !== cycle || typeof marker.publishMonday !== "string" || !/^\d{6}$/.test(marker.publishMonday) || typeof marker.fireAt !== "string") {
+      console.error(`marcador inválido: ${cycle}`); exitCode = 1; continue;
+    }
+    const expected = marker as unknown as Expected;
+    const paths = ["ln-feed-post-mention.json", "ln-article-mention.json"].map(p => resolve(internal, p));
+    const rotationPath = resolve(root, "data/social-schedule-rotation.jsonl");
+    const problems = evaluate(expected, paths.map(readJson), readLines(rotationPath), readLines(resolve(root, "data/run-log.jsonl")), now);
+    if (!problems.length) continue;
+    const evidence = [...paths, rotationPath].filter(p => !existsSync(p)).map(p => checkReplicatedAbsence(["--file", p], root).output);
+    const body = [
+      `Ciclo ${cycle}, task esperada em ${expected.fireAt}.`, ...problems,
+      ...evidence,
+      "O 300 recebe data/ por sync: falta local não prova que a task não rodou no Neo. Confirme os arquivos no Neo e o sync antes de concluir ausência.",
+      "Caminho manual no Neo: abrir o LinkedIn logado e seguir .claude/skills/diaria-linkedin-semanal/postpublish-check-task.md; conferir post de feed e artigo, registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e repetir --alert se necessário.",
+    ].join("\n\n");
+    console.log(body);
+    const statePath = resolve(internal, "ln-postpublish-alarm-sent.json");
+    if (dryRun || readJson(statePath)?.fireAt === expected.fireAt) continue;
+    const sent = await send({ subject: `[diar.ia.br] LinkedIn semanal ${cycle}: conferência pendente ou alerta falhou`, body }, { platformConfigPath: resolve(root, "platform.config.json") });
+    if (!sent.ok) { console.error(sent.error); exitCode = 1; continue; }
+    mkdirSync(internal, { recursive: true });
+    writeFileAtomic(statePath, JSON.stringify({ fireAt: expected.fireAt, em: now.toISOString() }) + "\n");
+  }
+  return exitCode;
+}
+if (isMainModule(import.meta.url)) {
+  const action = applyCliAction(process.argv.slice(2), { script: "scripts/linkedin-weekly-postpublish-alarm.ts", booleans: ["dry-run"], values: [] });
+  if (action !== null) process.exitCode = action;
+  else {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    loadProjectEnv(root);
+    run(root, hasFlag(process.argv.slice(2), "dry-run")).then(code => { process.exitCode = code; }).catch(e => { console.error(e); process.exitCode = 1; });
+  }
+}
