@@ -12,8 +12,8 @@
  *   - `stackNote` de cada item de Lançamentos, Use melhor e Radar: a descrição
  *     no ângulo de quem constrói, que SUBSTITUI o `body` da diária na lista.
  *
- * Os destaques continuam iguais aos da diária (título, corpo e "Por que isso
- * importa", pedido do editor de 23/10/2026): o render ignora `stackNote` neles,
+ * Os destaques saem com o título e o 1º parágrafo da diária, sem "Por que isso
+ * importa" (pedido do editor de 23/10/2026, recortado no #14420): o render ignora `stackNote` neles,
  * então o agente nem recebe destaque como item a escrever, só como contexto
  * da abertura.
  *

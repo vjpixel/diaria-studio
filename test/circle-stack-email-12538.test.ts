@@ -133,7 +133,12 @@ describe("render do e-mail (#12538)", () => {
   });
 
   it("escapa HTML e neutraliza chaves Liquid do conteúdo", () => {
-    const html = renderStackEmail(selection()).html;
+    // #14420: o "Por que isso importa" não sai mais; o conteúdo perigoso vai no 1º parágrafo do corpo.
+    const base = selection();
+    const html = renderStackEmail({
+      ...base,
+      destaques: [{ ...base.destaques[0], body: "Muda a conta de quem constrói <agentes> com {{ $json.x }}.\n\nSegundo parágrafo." }],
+    }).html;
     assert.ok(!/\]\(https?:/.test(html), "link Markdown sobrou");
     assert.ok(!html.includes("**"), "negrito Markdown sobrou");
     assert.ok(html.includes("&lt;agentes&gt;"));

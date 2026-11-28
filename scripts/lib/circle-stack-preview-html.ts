@@ -22,8 +22,11 @@
  */
 import {
   buildCircleStackUrl,
+  circleStackEditionUrl,
   circleStackOtherHighlights,
   ddmm,
+  firstParagraph,
+  withDestaqueAnchor,
   resolveCircleStackOpening,
   type CircleStackExclusion,
   type CircleStackItem,
@@ -99,13 +102,25 @@ function stackBlock(text: string, label = "Texto para a Stack"): string {
   return `<div class="stack"><span class="label">${esc(label)}</span>${paras(text)}</div>`;
 }
 
-function listSection(heading: string, items: readonly CircleStackItem[]): string {
+/** #14420: "Edição de DD/MM" com link para a edição da diar.ia.br, como sai no Circle. */
+function editionLink(sel: CircleStackSelection, it: CircleStackItem, destaqueN?: number): string {
+  const label = `Edição de ${ddmm(it.editionDate)}`;
+  const base = circleStackEditionUrl(sel, it.editionDate);
+  return `<div class="small">${base ? a(buildCircleStackUrl(withDestaqueAnchor(base, destaqueN), sel.cycle, "edicao"), label) : esc(label)}</div>`;
+}
+
+/** #14420: no Circle o título não linka a fonte; a fonte aparece só como referência na prévia. */
+function sourceRef(it: CircleStackItem): string {
+  return `<div class="small">Fonte (só no e-mail aos apoiadores): ${a(it.url, it.url)}</div>`;
+}
+
+function listSection(heading: string, items: readonly CircleStackItem[], sel: CircleStackSelection): string {
   if (items.length === 0) return "";
   const lis = items
     .map((it) => {
       const note = it.stackNote?.trim();
       const desc = note ? stackBlock(note) : paras(it.body);
-      return `<li><h3>${a(it.url, it.title)}</h3>${originalLine(it)}<div class="small">Edição de ${esc(ddmm(it.editionDate))}</div>${desc}</li>`;
+      return `<li><h3>${esc(it.title)}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${sourceRef(it)}</li>`;
     })
     .join("\n");
   return `<section class="box"><h2>${esc(heading)}</h2><ul class="items">\n${lis}\n</ul></section>`;
@@ -168,15 +183,14 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
   const destaques = sel.destaques
     .map(
       (h) =>
-        `<li><h3>${a(h.url, h.title)}</h3>${originalLine(h)}<div class="small">Edição de ${esc(ddmm(h.editionDate))}</div>${paras(h.body)}` +
-        (h.why.trim() ? `<p><strong>Por que isso importa:</strong></p>${paras(h.why)}` : "") +
+        `<li><h3>${esc(h.title)}</h3>${originalLine(h)}${editionLink(sel, h, h.destaqueN)}${paras(firstParagraph(h.body))}${sourceRef(h)}` +
         `</li>`,
     )
     .join("\n");
-  parts.push(`<section class="box"><h2>Destaques da semana</h2><p class="small">Iguais aos da diária.</p><ul class="items">\n${destaques}\n</ul></section>`);
-  parts.push(listSection("Lançamentos", sel.lancamentos));
-  parts.push(listSection("Use melhor", sel.useMelhor));
-  parts.push(listSection("Radar", sel.radar));
+  parts.push(`<section class="box"><h2>Destaques da semana</h2><p class="small">Só o 1º parágrafo da diária (#14420), no Circle e no e-mail.</p><ul class="items">\n${destaques}\n</ul></section>`);
+  parts.push(listSection("Lançamentos", sel.lancamentos, sel));
+  parts.push(listSection("Use melhor", sel.useMelhor, sel));
+  parts.push(listSection("Radar", sel.radar, sel));
 
   const others = circleStackOtherHighlights(sel);
   if (others.length > 0) {

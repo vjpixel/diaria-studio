@@ -159,7 +159,9 @@ describe("applyStackCopy + render", () => {
     const applied = applyStackCopy(s, goodCopy(s));
     const md = renderCircleStackPost(applied).markdown;
     assert.ok(md.startsWith(goodCopy(s).opening), md.slice(0, 120));
-    assert.match(md, /n8n 2\.0 sai com agentes\]\(https:\/\/blog\.n8n\.io\/n8n-2\): Dá para montar o agente/);
+    // #14420: no Circle o título do item não linka a fonte.
+    assert.match(md, /- n8n 2\.0 sai com agentes: Dá para montar o agente/);
+    assert.ok(!md.includes("https://blog.n8n.io/n8n-2"));
     assert.doesNotMatch(md, /O n8n lançou a versão 2\./);
     assert.match(md, /A Anthropic lançou o X\./);
     assert.doesNotMatch(md, /→/);
