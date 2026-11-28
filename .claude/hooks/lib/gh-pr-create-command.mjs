@@ -30,13 +30,9 @@
 // flags globais do gh e só então reconhece `pr create`.
 //
 // `gh pr create` citado entre aspas continua NÃO contando (`--body "rode gh pr
-// create"` é UMA palavra, nunca a palavra de comando). Corpo de heredoc é lido
-// como comandos (fail-closed, como o lexer faz para o merge): uma linha do
-// corpo que comece por `gh pr create` conta — o mesmo que o regex antigo já
-// fazia ao tratar newline como separador.
-//
-// Nunca reconhece MENOS que o regex antigo: `legacyAnchoredMatch` continua
-// valendo junto (o OR é a garantia de não-regressão dos guards PreToolUse).
+// create"` é UMA palavra, nunca a palavra de comando). #14431: heredocs
+// literais de mensagens/arquivos são removidos antes das duas leituras;
+// consumidores shell e corpos com expansão continuam fail-closed.
 //
 // LIMITES (iguais aos do detector de merge): alias/função de shell, expansão
 // na posição de comando (`$GH pr create`), alias do gh (`gh pc`), script em
@@ -50,6 +46,7 @@ import {
   parseShellCommands,
   shellDashCScript,
 } from "./gh-pr-merge-command.mjs";
+import { withoutMessageHeredocs } from "./gh-target-repo.mjs";
 import { stripQuotedSpans } from "./shell-quote-strip.mjs";
 
 /** Teto de aninhamento (`bash -c "eval '…'"`) — além dele, não reconhece. */
@@ -104,7 +101,10 @@ function wordsRunPrCreate(words, depth) {
     const name = basename(words[i]).replace(/\.exe$/i, "");
     if (name === "eval") return commandRunsPrCreate(words.slice(i + 1).join(" "), depth + 1);
     if (SHELLS.has(name)) {
-      const script = shellDashCScript(words, i + 1);
+      const longCommand = words.slice(i + 1).findIndex((w) => w === "--command" || w.startsWith("--command="));
+      const option = longCommand < 0 ? null : words[i + 1 + longCommand];
+      const script = option === null ? shellDashCScript(words, i + 1)
+        : option === "--command" ? words[i + 2 + longCommand] ?? null : option.slice("--command=".length);
       return script !== null && commandRunsPrCreate(script, depth + 1);
     }
     const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
@@ -169,5 +169,6 @@ function commandRunsPrCreate(command, depth) {
  */
 export function runsGhPrCreate(command) {
   if (typeof command !== "string") return false;
+  command = withoutMessageHeredocs(command);
   return legacyAnchoredMatch(command) || commandRunsPrCreate(command, 0);
 }
