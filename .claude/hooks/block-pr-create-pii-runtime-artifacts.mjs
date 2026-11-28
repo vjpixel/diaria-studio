@@ -128,7 +128,6 @@ export function containsShellWrappedGhPrCreate(command) {
  */
 export function isGhPrCreateCommand(command) {
   if (typeof command !== "string") return false;
-  if (containsShellWrappedGhPrCreate(command)) return true;
   return runsGhPrCreate(command);
 }
 
