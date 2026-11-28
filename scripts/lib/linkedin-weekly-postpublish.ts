@@ -84,20 +84,46 @@ export function brtFireAt(publishMonday: string, time: string, delayMinutes = PO
   );
 }
 
+/** Pure: `AAMMDD` é segunda-feira? (dia civil, sem depender do fuso da máquina) */
+export function isMondayAAMMDD(aammdd: string): boolean {
+  if (!AAMMDD.test(aammdd)) return false;
+  const d = new Date(Date.UTC(2000 + Number(aammdd.slice(0, 2)), Number(aammdd.slice(2, 4)) - 1, Number(aammdd.slice(4, 6))));
+  return d.getUTCDay() === 1;
+}
+
+/** Marcador gravado quando a task é criada (#14421): o alarme server-side confere contra os resultados. */
+export const POSTPUBLISH_EXPECTED_REL = "_internal/ln-postpublish-expected.json";
+
 /**
  * Pure: definição completa da task de conferência de um ciclo. O prompt
  * aponta para o roteiro versionado (padrão do `DESKTOP_SCHEDULED_TASKS`,
  * #10811): os passos ficam no repo, o prompt leva só o que a execução sem
  * memória precisa (ciclo, datas, checkout, regras duras).
+ *
+ * Fica fora de `DESKTOP_SCHEDULED_TASKS` de propósito: aquele registro é de
+ * tasks RECORRENTES (cron) que existem sempre e podem ser recriadas a partir
+ * dele; esta é única por ciclo (`fireAt`, desliga sozinha depois de rodar), e
+ * a definição de cada ciclo sai daqui, com o ciclo e o horário daquela semana.
+ *
+ * Lança se `publishMonday` não for segunda-feira ou se o disparo não estiver
+ * no futuro em relação a `now` (o MCP recusaria e a task nunca rodaria).
  */
 export function buildPostPublishTaskSpec(opts: {
   cycle: string;
   publishMonday: string;
   publishTime: string;
   delayMinutes?: number;
+  /** Instante de referência para a checagem de futuro; omitido = sem checagem. */
+  now?: Date;
 }): PostPublishTaskSpec {
   const { cycle, publishMonday, publishTime } = opts;
   const fireAt = brtFireAt(publishMonday, publishTime, opts.delayMinutes);
+  if (!isMondayAAMMDD(publishMonday)) {
+    throw new Error(`--date ${publishMonday} não é segunda-feira: o artigo semanal publica na segunda.`);
+  }
+  if (opts.now && new Date(fireAt).getTime() <= opts.now.getTime()) {
+    throw new Error(`o disparo ${fireAt} já passou: a task nunca rodaria. Confira --date/--time.`);
+  }
   const dd = `${publishMonday.slice(4, 6)}/${publishMonday.slice(2, 4)}`;
   const prompt = [
     `Task única da diar.ia.br (#14421): conferência pós-publicação do artigo semanal do LinkedIn do ciclo ${cycle}, publicado na segunda ${dd} às ${publishTime} BRT.`,
@@ -237,6 +263,11 @@ export function auditArticleMentionAnchor(dom: ArticleMentionDom, html: string):
 }
 
 /** Lê o JSON do snippet (aceita a string JSON dentro de JSON que o `javascript_tool` devolve). */
+/** Pure: exit code do `--article-dom-json`. Só `ok`/`not-applicable` aprovam; `inconclusivo` é problema (2). */
+export function articleAuditExitCode(status: ArticleMentionStatus): 0 | 2 {
+  return status === "ok" || status === "not-applicable" ? 0 : 2;
+}
+
 export function parseArticleDomJson(raw: string): ArticleMentionDom {
   let v: unknown = JSON.parse(raw);
   if (typeof v === "string") v = JSON.parse(v);

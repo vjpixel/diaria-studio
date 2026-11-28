@@ -16,7 +16,11 @@ import { join, resolve } from "node:path";
 import {
   auditFeedPostMention,
   feedPostWantsMention,
+  feedPostExcerpt,
+  feedPostTextComplete,
+  normalizeFeedText,
   FEED_MENTION_DOM_SNIPPET,
+  FEED_TEXT_EXCERPT_CHARS,
   type FeedMentionTarget,
 } from "../scripts/lib/linkedin-feed-mention-audit.ts";
 import {
@@ -83,7 +87,7 @@ describe("auditFeedPostMention (#13261)", () => {
   it("menção pelo URN da organização aprova mesmo com outro texto", () => {
     const r = auditFeedPostMention({
       sourceText: SOURCE,
-      dom: { text: "na diar.ia.br", mentions: [{ text: "", urn: "urn:li:organization:110742958" }] },
+      dom: { text: SOURCE.replace("@diar.ia.br", "diar.ia.br"), mentions: [{ text: "", urn: "urn:li:organization:110742958" }] },
       target: TARGET,
     });
     assert.equal(r.status, "mention");
@@ -92,10 +96,30 @@ describe("auditFeedPostMention (#13261)", () => {
   it("post publicado com link para a página da empresa aprova", () => {
     const r = auditFeedPostMention({
       sourceText: SOURCE,
-      dom: { text: "na diar.ia.br", anchors: [{ text: "diar.ia.br", base: "https://www.linkedin.com/company/diar.ia.br/" }] },
+      dom: { text: SOURCE.replace("@diar.ia.br", "diar.ia.br"), anchors: [{ text: "diar.ia.br", base: "https://www.linkedin.com/company/diar.ia.br/" }] },
       target: TARGET,
     });
     assert.equal(r.status, "mention");
+    assert.equal(r.textComplete, true);
+  });
+
+  it("#14421: corpo do artigo (âncora /company/, sem o texto do post) reprova como wrong-field", () => {
+    const r = auditFeedPostMention({
+      sourceText: SOURCE,
+      dom: {
+        text: "Esta é a semana da diar.ia.br, com as três notícias mais clicadas da semana passada.",
+        anchors: [{ text: "diar.ia.br", base: "https://www.linkedin.com/company/diar.ia.br/" }],
+      },
+      target: TARGET,
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, "wrong-field");
+  });
+
+  it("#14421: textComplete exige ≥90% do comprimento normalizado do texto revisado", () => {
+    assert.equal(feedPostTextComplete(SOURCE, SOURCE.replace("@", "")), true);
+    assert.equal(feedPostTextComplete(SOURCE, SOURCE.slice(0, Math.floor(SOURCE.length * 0.5))), false);
+    assert.equal(feedPostExcerpt(SOURCE), normalizeFeedText(SOURCE.split("\n")[0]).slice(0, FEED_TEXT_EXCERPT_CHARS));
   });
 
   it("nome sem @ e sem sinal de menção no DOM fica unverified (reprova)", () => {
@@ -121,6 +145,12 @@ describe("snippet e CLI (#13261)", () => {
     assert.match(FEED_MENTION_DOM_SNIPPET, /\[role="dialog"\] \[contenteditable="true"\]/);
     assert.match(FEED_MENTION_DOM_SNIPPET, /u\.origin \+ u\.pathname/);
     assert.match(FEED_MENTION_DOM_SNIPPET, /data-entity-urn/);
+  });
+
+  it("#14421: sem diálogo o snippet devolve erro, nunca o primeiro contenteditable da página", () => {
+    assert.match(FEED_MENTION_DOM_SNIPPET, /dialogo do post nao aberto/);
+    assert.doesNotMatch(FEED_MENTION_DOM_SNIPPET, /document\.querySelector\('\[contenteditable="true"\]'\)/);
+    assert.throws(() => parseDomJson(JSON.stringify({ error: "dialogo do post nao aberto" })), /dialogo do post nao aberto/);
   });
 
   it("parseDomJson aceita a string JSON aninhada do javascript_tool e recusa o erro do snippet", () => {

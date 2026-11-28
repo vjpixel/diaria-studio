@@ -888,7 +888,12 @@ duas primeiras versões saíram sem revisão e o editor teve de perguntar.
 <!-- anchor: passo-9 -->
 ## Passo 9 — Entregar ao editor: capa + agendamento manuais (#8031)
 
-**A skill PARA aqui.** O artigo está colado no editor do LinkedIn
+**Aqui a skill entrega ao editor e não age mais no rascunho** (capa e
+agendamento são dele), mas o turno não termina na entrega: no mesmo
+turno, depois de entregar os itens abaixo, a sessão acompanha o diálogo de
+agendamento (item 4), registra o horário (item 6) e cria a task de
+conferência pós-publicação (item 7), sem esperar aviso do editor (#14421).
+O artigo está colado no editor do LinkedIn
 (rascunho, não perdido — `linkedin.com/article/manage/drafts/`), auditado
 (Passo 8c) e com o texto do post de feed pronto (Passo 8d). Apresente ao
 editor, nesta ordem:
@@ -917,22 +922,35 @@ editor, nesta ordem:
    (#14421: "não vou lembrar. você deve fazer isso sozinho."). Nunca peça
    ao editor um aviso antes do agendamento. Entregue os itens deste passo e, na mesma
    resposta, diga que a conferência acompanha o diálogo de agendamento
-   sozinha. Depois, observe a aba do rascunho: rode
+   sozinha. Depois, no mesmo turno, observe a aba do rascunho: rode
    `npx tsx scripts/weekly-feed-post-mention-audit.ts --snippet` uma vez,
    execute o JavaScript impresso pelo `javascript_tool` na aba, grave o
    JSON devolvido (Write) num arquivo do scratchpad e rode
    `npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle {cycle} --dom-json {arquivo}`.
-   Repita a leitura a cada ~30 s (`computer` com `wait`) por até 20 min,
-   enquanto o diálogo do Next estiver aberto. Para quando der exit 0
-   (menção confirmada), quando o diálogo sumir (o editor agendou) ou no fim
-   do prazo. Exit 2 com o campo ainda sem o texto completo, ou com
-   o "@diar.ia.br" digitado sem a menção escolhida, é o editor no meio da
-   colagem: siga lendo. Exit 2 estável por 2 leituras seguidas com o texto
-   completo no campo: avise o editor uma vez com a mensagem do stderr
-   (texto puro, link para o site, menção apagada) e siga lendo depois da
-   correção. `unverified` pede confirmação à vista do editor. Diálogo
-   fechado ou prazo esgotado sem exit 0: a conferência fica para a task
-   pós-publicação do item 7. O resultado fica em
+   Entre uma leitura e outra, espere ~30 s com 3 × `computer` `wait` de
+   10 s (o `wait` tem teto de 10 s). Prazo total: 20 min.
+   - **Antes do diálogo abrir:** o snippet sai com exit 1 e "dialogo do
+     post nao aberto" (sem `[role="dialog"]` ele não lê o campo, #14421).
+     Enquanto o diálogo nunca tiver aberto nesta sessão, isso é espera:
+     siga lendo.
+   - **Diálogo aberto:** leia até exit 0 (menção confirmada). Exit 2 com o
+     campo sem o texto completo, ou com o "@diar.ia.br" digitado sem a
+     menção escolhida, é o editor no meio da colagem: siga lendo. "Texto
+     completo" é o critério que o stderr imprime ("texto completo: sim"):
+     o comprimento normalizado do campo (minúsculas, sem "@", espaços
+     colapsados) é ≥ 90% do de `_internal/ln-feed-post.txt`
+     (`FEED_TEXT_COMPLETE_RATIO`). Exit 2 estável por 2 leituras seguidas
+     com o texto completo: avise o editor uma vez com a mensagem do stderr
+     (texto puro, link para o site, menção apagada) e siga lendo depois da
+     correção. `wrong-field` (o campo lido não tem o texto do post) é
+     leitura do lugar errado, nunca aprovação: siga lendo.
+   - **Diálogo fechado** (exit 1 "dialogo do post nao aberto" depois de o
+     diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
+     exit 0 antes disso, a conferência fica para a task do item 7.
+   - **Prazo esgotado** sem o diálogo ter aberto ou sem exit 0: idem, task
+     do item 7.
+
+   `unverified` pede confirmação à vista do editor. O resultado fica em
    `_internal/ln-feed-post-mention.json`, e o `--record` do item 6 recusa
    (exit 1, nada gravado) sem esse arquivo ou com a conferência reprovada
    (#13286); `unverified` confirmado à vista pelo editor passa com
@@ -1009,11 +1027,27 @@ editor, nesta ordem:
    abre o artigo e confere a âncora (`--article-snippet` +
    `--article-dom-json`), roda o `--record` com a menção confirmada e, se
    algo reprovar, manda e-mail ao editor com a correção exata (`--alert`).
+   O `--task-spec` recusa (exit 1) `--date` que não seja segunda-feira e
+   disparo que já passou.
    Só existe no Neo (Chrome logado do editor); com a sessão em outra
    máquina, diga isso no resumo e deixe a definição impressa para o
    coordenador. `taskId` já em uso (o MCP recusa e sugere `-2`) significa
-   que a task deste ciclo já existe: não crie outra. Informe ao editor, em
-   uma linha, o `taskId` e o horário do disparo.
+   que a task deste ciclo já existe: não crie outra com `-2`. Liste com
+   `mcp__scheduled-tasks__list_scheduled_tasks`; se o horário ou o prompt
+   diferirem do JSON (ex.: o editor reagendou), atualize a existente com
+   `mcp__scheduled-tasks__update_scheduled_task` (mesmos `fireAt` e
+   `prompt`); se forem iguais, nada a fazer.
+   Criada (ou atualizada), grave o marcador que o alarme server-side lê:
+   `npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-expected --date {publish-monday}`
+   (com o mesmo `--time` do `--task-spec`), que escreve
+   `_internal/ln-postpublish-expected.json` com `{cycle, fireAt, ...}`.
+   Confira no resultado do MCP em que modo de permissão a task foi salva:
+   fora de auto/bypass, a execução para em pedido de permissão sem
+   ninguém para aprovar; avise o editor disso na mesma linha. Avise também
+   que o app só roda a task com ele aberto: com o app fechado no horário,
+   ela roda na próxima abertura (a conferência atrasa, mas acontece).
+   Informe ao editor, em uma linha, o `taskId`, o horário do disparo e
+   esses dois avisos quando se aplicarem.
 
 A skill não verifica a ação humana do agendamento em si (capa, data): é
 ação humana, fora do mecanismo de auditoria automatizado (mesma razão pela

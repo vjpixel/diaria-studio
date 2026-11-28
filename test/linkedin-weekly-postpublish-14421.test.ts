@@ -22,8 +22,108 @@ import {
   formatPostPublishAlert,
   parseArticleDomJson,
   postPublishTaskId,
+  articleAuditExitCode,
+  isMondayAAMMDD,
+  POSTPUBLISH_EXPECTED_REL,
 } from "../scripts/lib/linkedin-weekly-postpublish.ts";
-import { configArticleTime, runArticleAudit } from "../scripts/linkedin-weekly-postpublish-check.ts";
+import {
+  configArticleTime,
+  runArticleAudit,
+  runPostPublishAlert,
+  writeExpectedMarker,
+} from "../scripts/linkedin-weekly-postpublish-check.ts";
+
+describe("#14421 review: data, exit code, alerta, marcador", () => {
+  it("só aceita segunda-feira", () => {
+    assert.equal(isMondayAAMMDD("261130"), true);
+    assert.equal(isMondayAAMMDD("261128"), false);
+    assert.throws(
+      () => buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261201", publishTime: "09:30" }),
+      /não é segunda-feira/,
+    );
+  });
+  it("recusa disparo que já passou", () => {
+    assert.throws(
+      () => buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-30T13:00:00Z") }),
+      /já passou/,
+    );
+    const ok = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30", now: new Date("2026-11-28T18:00:00Z") });
+    assert.equal(ok.fireAt, "2026-11-30T09:50:00-03:00");
+  });
+  it("articleAuditExitCode: só ok/not-applicable aprovam", () => {
+    assert.equal(articleAuditExitCode("ok"), 0);
+    assert.equal(articleAuditExitCode("not-applicable"), 0);
+    assert.equal(articleAuditExitCode("rewritten"), 2);
+    assert.equal(articleAuditExitCode("missing"), 2);
+    assert.equal(articleAuditExitCode("inconclusivo"), 2);
+  });
+  it("--alert sem --note sai 1 sem enviar", async () => {
+    let sent = 0;
+    const code = await runPostPublishAlert({
+      cycle: "26w48",
+      publishMonday: "261130",
+      note: undefined,
+      send: async () => {
+        sent++;
+        return { ok: true };
+      },
+      logError: () => assert.fail("não deveria logar"),
+      stderr: () => {},
+    });
+    assert.equal(code, 1);
+    assert.equal(sent, 0);
+  });
+  it("--alert separa os problemas por ' ;; ' e sai 0 com o envio ok", async () => {
+    let body = "";
+    const code = await runPostPublishAlert({
+      cycle: "26w48",
+      publishMonday: "261130",
+      note: "menção virou texto ;; âncora para o site",
+      send: async (m) => {
+        body = m.body;
+        return { ok: true };
+      },
+      logError: () => assert.fail("não deveria logar"),
+      stderr: () => {},
+    });
+    assert.equal(code, 0);
+    assert.match(body, /1\. menção virou texto/);
+    assert.match(body, /2\. âncora para o site/);
+  });
+  it("--alert com envio ok:false sai 1 e loga error no run-log", async () => {
+    const logged: Array<{ message: string; details: Record<string, unknown> }> = [];
+    const code = await runPostPublishAlert({
+      cycle: "26w48",
+      publishMonday: "261130",
+      note: "x",
+      send: async () => ({ ok: false, error: "invalid_grant" }),
+      logError: (message, details) => logged.push({ message, details }),
+      stderr: () => {},
+    });
+    assert.equal(code, 1);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].details.error, "invalid_grant");
+  });
+  it("marcador de task criada grava cycle e fireAt", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ln-14421-exp-"));
+    try {
+      const spec = buildPostPublishTaskSpec({ cycle: "26w48", publishMonday: "261130", publishTime: "09:30" });
+      writeExpectedMarker(dir, spec, new Date("2026-11-28T18:00:00Z"));
+      const m = JSON.parse(readFileSync(join(dir, POSTPUBLISH_EXPECTED_REL), "utf8"));
+      assert.equal(m.cycle, "26w48");
+      assert.equal(m.fireAt, "2026-11-30T09:50:00-03:00");
+      assert.equal(m.taskId, "diaria-ln-semanal-conferencia-26w48");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("o --record do roteiro sempre leva --time (senão grava o horário do config)", () => {
+    const md = readFileSync(join(resolve(import.meta.dirname, ".."), POSTPUBLISH_TASK_PLAYBOOK), "utf8");
+    const records = md.split("\n").filter((l) => l.includes("social-schedule-rotation.ts --record"));
+    assert.ok(records.length > 0);
+    for (const l of records) assert.match(l, /--time /, `--record sem --time: ${l}`);
+  });
+});
 
 const ROOT = resolve(import.meta.dirname, "..");
 const HTML_WITH_MENTION =
@@ -176,5 +276,12 @@ describe("SKILL.md Passo 9 (#14421)", () => {
     assert.ok(passo9.includes("linkedin-weekly-postpublish-check.ts --task-spec --date {publish-monday}"));
     assert.ok(passo9.includes("mcp__scheduled-tasks__create_scheduled_task"));
     assert.ok(passo9.includes(POSTPUBLISH_TASK_PLAYBOOK));
+    assert.ok(passo9.includes("--mark-expected --date {publish-monday}"));
+    assert.ok(passo9.includes("mcp__scheduled-tasks__update_scheduled_task"));
+  });
+  it("não diz que a skill para antes do polling, e usa wait de 10 s", () => {
+    assert.doesNotMatch(passo9, /A skill PARA aqui/);
+    assert.match(passo9, /3 × `computer` `wait` de\s+10 s/);
+    assert.ok(passo9.includes("_internal/ln-feed-post.txt"));
   });
 });
