@@ -29,6 +29,8 @@ import {
 import { evaluateGdriveQuota } from "../scripts/lib/gdrive-quota.ts";
 import {
   collectGdriveAlarmFindings,
+  compareBisyncFilters,
+  DATA_FILTER_CHECK,
   buildGdriveAlarmEmail,
   listEditionsInProgress,
   ABORT_EDITION_STAGES,
@@ -139,6 +141,43 @@ describe("Diaria-GDrive-Sync-Alarm: sinal de aborto (#13614)", () => {
     dataQuota: QUOTA_OK,
     dataQuotaError: null,
   };
+  it("#14025: filtro divergente alarma mesmo com sync saudável; sem medida congela", () => {
+    const key = alarmIssueStateKey(DATA_FILTER_CHECK, "filter-divergent");
+    const r = collectGdriveAlarmFindings({ ...base, dataFilter: "different" });
+    const finding = r.findings.find((f) => f.check === DATA_FILTER_CHECK)!;
+    assert.equal(finding.priority, "P2");
+    assert.ok(finding.labels?.includes("bug"));
+    const email = buildGdriveAlarmEmail([{ ...finding, action: "created", issueNumber: 123, url: "https://example.test/123" }], ok, QUOTA_OK);
+    assert.match(email.subject, /filtro divergente/);
+    assert.match(email.body, /editor presente/);
+    assert.equal(collectGdriveAlarmFindings({ ...base, dataFilter: "equal" }).isAbsenceUnmeasured(key), false);
+    for (const input of [
+      { ...base, dataFilter: "unmeasured" as const },
+      { ...base, dataFilter: "different" as const, dataSync: notInstalled },
+      { ...base, dataFilter: "different" as const, platform: "win32" as const },
+      { ...base, dataFilter: "different" as const, dataCfg: { ...base.dataCfg, errors: ["invalid"] } },
+    ]) {
+      const result = collectGdriveAlarmFindings(input);
+      assert.ok(!result.findings.some((f) => f.check === DATA_FILTER_CHECK));
+      assert.equal(result.isAbsenceUnmeasured(key), true);
+    }
+  });
+
+  it("#14025: compara bytes locais sem modificar filtros e trata ausência como sem medida", () => {
+    const dir = mkdtempSync(join(tmpdir(), "filter-14025-"));
+    try {
+      const source = join(dir, "source");
+      const installed = join(dir, "installed");
+      writeFileSync(source, "- new.log\n");
+      assert.equal(compareBisyncFilters(source, installed), "unmeasured");
+      writeFileSync(installed, "- old.log\n");
+      assert.equal(compareBisyncFilters(source, installed), "different");
+      assert.equal(readFileSync(installed, "utf8"), "- old.log\n");
+      writeFileSync(installed, readFileSync(source));
+      assert.equal(compareBisyncFilters(source, installed), "equal");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   const key = alarmIssueStateKey(DATA_ABORT_CHECK, DATA_ABORT_DURING_EDITION);
   const abortDuring = evaluateDataBisyncAbort({ at: ago(20), exit: 7 }, ["261118"], now);
 
