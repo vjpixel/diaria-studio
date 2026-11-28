@@ -46,8 +46,8 @@ Guarde numa lista os problemas encontrados (texto do problema + correção exata
 
 3. Leitura (gravado em `data/weekly/{CICLO}/_internal/ln-article-mention.json`):
    - exit 0: âncora aponta para a página da diar.ia.br no LinkedIn, ou o render não tinha a âncora (`not-applicable`). Siga.
-   - exit 2: problema com a mensagem do stderr, que já traz a correção (selecionar "diar.ia.br" arrastando, diálogo de link, colar `https://www.linkedin.com/company/diar.ia.br/`, salvar; #10385).
-   - exit 1 (snippet não achou o corpo, render ausente): problema "conferência da âncora do artigo falhou: {stderr}".
+   - exit 2: problema com a mensagem do stderr, que já traz a correção (selecionar "diar.ia.br" arrastando, diálogo de link, colar `https://www.linkedin.com/company/diar.ia.br/`, salvar; #10385). Isso vale também para o status `inconclusivo` (o snippet não identificou o corpo do artigo e nada foi conferido): nunca conte como aprovado, entra na lista de problemas e vai no e-mail do Passo 5 com a mensagem do stderr.
+   - exit 1 (JSON inválido, render ausente): problema "conferência da âncora do artigo falhou: {stderr}".
 
 ## Passo 4: registrar o horário
 

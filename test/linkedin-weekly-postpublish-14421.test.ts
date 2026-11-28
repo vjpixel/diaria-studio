@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  ARTICLE_MENTION_DOM_SNIPPET,
   ARTICLE_MENTION_REL,
   POSTPUBLISH_TASK_PLAYBOOK,
   auditArticleMentionAnchor,
@@ -39,6 +40,10 @@ describe("brtFireAt", () => {
   });
   it("recusa data ou horário inválidos", () => {
     assert.throws(() => brtFireAt("26113", "09:30"));
+    // Data com formato certo mas inexistente: antes rolava para o mês seguinte em silêncio.
+    assert.throws(() => brtFireAt("261332", "09:30"), /não existe/);
+    assert.throws(() => brtFireAt("261131", "09:30"), /não existe/);
+    assert.throws(() => brtFireAt("260230", "09:30"), /não existe/);
     assert.throws(() => brtFireAt("261130", "9:30"));
   });
 });
@@ -83,23 +88,37 @@ describe("auditArticleMentionAnchor", () => {
   });
   it("ok quando a âncora aponta para a página (com ou sem www/barra)", () => {
     const a = auditArticleMentionAnchor(
-      { anchors: [{ text: "diar.ia.br", base: "https://linkedin.com/company/diar.ia.br" }] },
+      { root: ".reader-article-content", anchors: [{ text: "diar.ia.br", base: "https://linkedin.com/company/diar.ia.br" }] },
       HTML_WITH_MENTION,
     );
     assert.equal(a.status, "ok");
   });
   it("rewritten quando o LinkedIn trocou o href para o site (#10385)", () => {
-    const a = auditArticleMentionAnchor({ anchors: [{ text: "diar.ia.br", base: "http://diar.ia.br/" }] }, HTML_WITH_MENTION);
+    const a = auditArticleMentionAnchor({ root: ".reader-article-content", anchors: [{ text: "diar.ia.br", base: "http://diar.ia.br/" }] }, HTML_WITH_MENTION);
     assert.equal(a.status, "rewritten");
     assert.match(a.message, /http:\/\/diar\.ia\.br/);
     assert.match(a.message, /https:\/\/www\.linkedin\.com\/company\/diar\.ia\.br\//);
   });
   it("missing quando a âncora sumiu do corpo", () => {
-    const a = auditArticleMentionAnchor({ anchors: [{ text: "Assine", base: "https://diar.ia.br/" }] }, HTML_WITH_MENTION);
+    const a = auditArticleMentionAnchor({ root: ".reader-article-content", anchors: [{ text: "Assine", base: "https://diar.ia.br/" }] }, HTML_WITH_MENTION);
     assert.equal(a.status, "missing");
   });
+  it("inconclusivo (nunca ok) quando o snippet não identificou o corpo do artigo", () => {
+    // Página inteira com link de cabeçalho para a página: antes do fix o fallback `main` daria ok falso.
+    const a = auditArticleMentionAnchor(
+      { root: null, anchors: [{ text: "diar.ia.br", base: "https://www.linkedin.com/company/diar.ia.br/" }] },
+      HTML_WITH_MENTION,
+    );
+    assert.equal(a.status, "inconclusivo");
+    assert.match(a.message, /corpo do artigo publicado não foi identificado/);
+  });
+  it("snippet não cai na página inteira: sem seletor do corpo devolve root null", () => {
+    assert.doesNotMatch(ARTICLE_MENTION_DOM_SNIPPET, /querySelector\("main"\)/);
+    assert.doesNotMatch(ARTICLE_MENTION_DOM_SNIPPET, /, article"/);
+    assert.match(ARTICLE_MENTION_DOM_SNIPPET, /root: null/);
+  });
   it("not-applicable quando o render não tinha a âncora", () => {
-    assert.equal(auditArticleMentionAnchor({ anchors: [] }, HTML_NO_MENTION).status, "not-applicable");
+    assert.equal(auditArticleMentionAnchor({ root: null, anchors: [] }, HTML_NO_MENTION).status, "not-applicable");
   });
 });
 
@@ -108,8 +127,12 @@ describe("parseArticleDomJson", () => {
     const inner = JSON.stringify({ url: "https://x/pulse/a", anchors: [{ text: "diar.ia.br", base: "https://x/" }] });
     assert.equal(parseArticleDomJson(JSON.stringify(inner)).anchors.length, 1);
   });
+  it("root ausente no JSON vira null (fail-closed)", () => {
+    assert.equal(parseArticleDomJson(JSON.stringify({ anchors: [] })).root, null);
+    assert.equal(parseArticleDomJson(JSON.stringify({ root: ".reader-article-content", anchors: [] })).root, ".reader-article-content");
+  });
   it("propaga o erro do snippet", () => {
-    assert.throws(() => parseArticleDomJson(JSON.stringify({ error: "corpo do artigo nao encontrado" })), /corpo do artigo/);
+    assert.throws(() => parseArticleDomJson(JSON.stringify({ error: "corpo do artigo nao encontrado" })), /snippet falhou/);
   });
 });
 
@@ -120,7 +143,7 @@ describe("runArticleAudit", () => {
       writeFileSync(join(dir, "ln-26w48.html"), HTML_WITH_MENTION);
       mkdirSync(join(dir, "_internal"));
       const dom = join(dir, "dom.json");
-      writeFileSync(dom, JSON.stringify({ anchors: [{ text: "diar.ia.br", base: "http://diar.ia.br/" }] }));
+      writeFileSync(dom, JSON.stringify({ root: ".reader-article-content", anchors: [{ text: "diar.ia.br", base: "http://diar.ia.br/" }] }));
       const a = runArticleAudit({ cycleDir: dir, cycle: "26w48", domJsonPath: dom, now: new Date("2026-11-30T12:50:00Z") });
       assert.equal(a.status, "rewritten");
       const saved = JSON.parse(readFileSync(join(dir, ARTICLE_MENTION_REL), "utf8"));

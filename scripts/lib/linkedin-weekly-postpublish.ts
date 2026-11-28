@@ -69,10 +69,13 @@ export function brtFireAt(publishMonday: string, time: string, delayMinutes = PO
   const year = 2000 + Number(publishMonday.slice(0, 2));
   const month = Number(publishMonday.slice(2, 4));
   const day = Number(publishMonday.slice(4, 6));
+  const civil = new Date(Date.UTC(year, month - 1, day));
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) {
+    throw new Error(`data inválida (não existe): '${publishMonday}'.`);
+  }
   const [hh, mm] = time.split(":").map(Number);
   // BRT = UTC-3: o instante UTC é o horário local + 3h.
   const utc = new Date(Date.UTC(year, month - 1, day, hh + 3, mm + delayMinutes));
-  if (utc.getUTCFullYear() < 2000 || Number.isNaN(utc.getTime())) throw new Error(`data inválida: '${publishMonday}'.`);
   const local = new Date(utc.getTime() - 3 * 3600_000);
   const p = (n: number) => String(n).padStart(2, "0");
   return (
@@ -121,15 +124,21 @@ export function buildPostPublishTaskSpec(opts: {
 /**
  * JavaScript para o `javascript_tool` na página do artigo PUBLICADO. Devolve
  * só origem+caminho de cada âncora (a query é bloqueada pelo filtro do
- * `javascript_tool` e a menção não leva UTM). Procura o corpo do artigo pelos
- * contêineres conhecidos; sem nenhum, cai em `article`/`main`.
+ * `javascript_tool` e a menção não leva UTM). Procura o corpo do artigo SÓ
+ * pelos contêineres conhecidos e devolve em `root` qual casou. Sem nenhum, não
+ * cai na página inteira (um link "diar.ia.br" de cabeçalho ou byline apontando
+ * para a página daria `ok` falso): devolve `root: null`, e o julgamento sai
+ * `inconclusivo`.
  */
 export const ARTICLE_MENTION_DOM_SNIPPET = `(() => {
-  const root = document.querySelector(".reader-article-content, [data-test-id='article-content'], .article-main__content, article") || document.querySelector("main");
-  if (!root) return JSON.stringify({ error: "corpo do artigo nao encontrado" });
+  const sels = [".reader-article-content", "[data-test-id='article-content']", ".article-main__content"];
+  const sel = sels.find((s) => document.querySelector(s));
+  if (!sel) return JSON.stringify({ url: location.origin + location.pathname, root: null, anchors: [] });
+  const root = document.querySelector(sel);
   const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
   return JSON.stringify({
     url: location.origin + location.pathname,
+    root: sel,
     anchors: [...root.querySelectorAll("a")].map((a) => ({ text: (a.textContent || "").trim(), base: base(a.getAttribute("href") || "") })),
   });
 })()`;
@@ -141,10 +150,12 @@ export interface ArticleAnchor {
 
 export interface ArticleMentionDom {
   url?: string;
+  /** Seletor do corpo que casou; `null` = nenhum (corpo não identificado). */
+  root: string | null;
   anchors: ArticleAnchor[];
 }
 
-export type ArticleMentionStatus = "ok" | "not-applicable" | "rewritten" | "missing";
+export type ArticleMentionStatus = "ok" | "not-applicable" | "rewritten" | "missing" | "inconclusivo";
 
 export interface ArticleMentionAudit {
   status: ArticleMentionStatus;
@@ -184,13 +195,26 @@ export function countExpectedMentionAnchors(html: string): number {
  * mandou colar. `not-applicable` quando o render não tinha a âncora (abertura
  * sem a marca). `rewritten`: há âncora "diar.ia.br" mas nenhuma aponta para a
  * página (o LinkedIn trocou por `http://diar.ia.br`, #10385). `missing`: nem a
- * âncora existe no corpo lido.
+ * âncora existe no corpo lido. `inconclusivo`: o snippet não identificou o
+ * corpo do artigo (`root` nulo), então nada foi conferido; a task trata como
+ * problema e manda o e-mail ao editor.
  */
 export function auditArticleMentionAnchor(dom: ArticleMentionDom, html: string): ArticleMentionAudit {
   const expected = countExpectedMentionAnchors(html);
   const wordmark = dom.anchors.filter((a) => a.text.trim().toLowerCase() === WORDMARK);
   const found = wordmark.filter((a) => normalizeHrefBase(a.base) === PAGE_NORM).length;
   if (expected === 0) return { status: "not-applicable", expected, found, message: "" };
+  if (!dom.root) {
+    return {
+      status: "inconclusivo",
+      expected,
+      found: 0,
+      message:
+        `Não deu para conferir a âncora "${WORDMARK}" da abertura: o corpo do artigo publicado não foi identificado na página ` +
+        `(nenhum seletor conhecido casou; o LinkedIn pode ter mudado o layout). Conferir à mão que o link de "${WORDMARK}" na abertura ` +
+        `aponta para ${LINKEDIN_WEEKLY_WORDMARK_URL}; se não apontar, corrigir como no #10385.`,
+    };
+  }
   if (found >= expected) return { status: "ok", expected, found, message: "" };
   const fix =
     `Correção: no artigo publicado, abrir Editar, selecionar o texto "${WORDMARK}" da abertura arrastando o mouse (sem clicar no link), ` +
@@ -218,10 +242,12 @@ export function parseArticleDomJson(raw: string): ArticleMentionDom {
   if (typeof v === "string") v = JSON.parse(v);
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("--article-dom-json precisa ser um objeto.");
   const o = v as Record<string, unknown>;
-  if (typeof o.error === "string") throw new Error(`o snippet não achou o corpo do artigo: ${o.error}`);
+  if (typeof o.error === "string") throw new Error(`o snippet falhou: ${o.error}`);
   if (!Array.isArray(o.anchors)) throw new Error("--article-dom-json sem o campo `anchors` (array).");
   return {
     url: typeof o.url === "string" ? o.url : undefined,
+    // Ausente ou não-string = corpo não identificado (fail-closed: vira `inconclusivo`).
+    root: typeof o.root === "string" && o.root ? o.root : null,
     anchors: (o.anchors as unknown[]).map((a) => {
       const r = (a ?? {}) as Record<string, unknown>;
       return { text: typeof r.text === "string" ? r.text : "", base: typeof r.base === "string" ? r.base : null };
