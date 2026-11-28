@@ -34,7 +34,7 @@
  * agente escreve o que muda no uso dela. Lista em par com `official-domains.ts`.
  */
 
-import type { CircleStackItem, CircleStackSelection } from "./circle-stack-render.ts";
+import { firstParagraph, type CircleStackItem, type CircleStackSelection } from "./circle-stack-render.ts";
 
 /**
  * Teto da abertura (#11783): o alvo é ~200 caracteres em 2 ou 3 frases curtas.
@@ -194,7 +194,7 @@ export function buildStackWriterInput(
       videoDescriptionMaxChars: STACK_COPY_VIDEO_DESCRIPTION_MAX_CHARS,
     },
     currentOpening: typeof sel.opening === "string" && sel.opening.trim() ? sel.opening.trim() : null,
-    destaques: sel.destaques.map((d) => ({ url: d.url, title: d.title, body: d.body, why: d.why, tool: stackCourseTool(d.url) })),
+    destaques: sel.destaques.map((d) => ({ url: d.url, title: d.title, body: firstParagraph(d.body), why: "", tool: stackCourseTool(d.url) })),
     items,
     video:
       hasStackVideo(sel) && videoDestaque

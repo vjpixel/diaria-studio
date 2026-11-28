@@ -268,7 +268,7 @@ function link(href: string, label: string): string {
   return `[${mdLabel(label)}](${mdUrl(href)})`;
 }
 
-/** Pure: parágrafos separados por linha em branco (o webhook da Stack trata linha em branco como parágrafo). */
+/** Pure: parágrafos separados por uma ou mais quebras de linha. */
 function paragraphs(text: string): string[] {
   return text
     .split(/\n+/)
