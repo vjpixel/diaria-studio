@@ -68,7 +68,7 @@ describe("auditFeedPostMention (#13261)", () => {
   it("link encurtado lnkd.in também reprova", () => {
     const r = auditFeedPostMention({
       sourceText: SOURCE,
-      dom: { text: "na diar.ia.br", anchors: [{ text: "diar.ia.br", base: "https://lnkd.in/abc" }] },
+      dom: { text: SOURCE.replace("@diar.ia.br", "diar.ia.br"), anchors: [{ text: "diar.ia.br", base: "https://lnkd.in/abc" }] },
       target: TARGET,
     });
     assert.equal(r.status, "site-link");
@@ -123,14 +123,33 @@ describe("auditFeedPostMention (#13261)", () => {
   });
 
   it("nome sem @ e sem sinal de menção no DOM fica unverified (reprova)", () => {
-    const r = auditFeedPostMention({ sourceText: SOURCE, dom: { text: "na diar.ia.br, a newsletter" }, target: TARGET });
+    const r = auditFeedPostMention({ sourceText: SOURCE, dom: { text: SOURCE.replace("@diar.ia.br", "diar.ia.br") }, target: TARGET });
     assert.equal(r.ok, false);
     assert.equal(r.status, "unverified");
   });
 
   it("nome apagado do post reprova como missing", () => {
-    const r = auditFeedPostMention({ sourceText: SOURCE, dom: { text: "As três saíram na , a newsletter" }, target: TARGET });
+    const r = auditFeedPostMention({ sourceText: SOURCE, dom: { text: SOURCE.replace("@diar.ia.br", "") }, target: TARGET });
     assert.equal(r.status, "missing");
+  });
+
+  it("#14432: outro campo do diálogo (sem o trecho do post) sai wrong-field, nunca missing/plain-text/unverified", () => {
+    const outros = [
+      "Adicione um comentário", // sem o nome: antes saía "missing"
+      "Comente com @diar.ia.br", // "@nome" digitado: antes saía "plain-text"
+      "Siga a diar.ia.br", // nome sem sinal: antes saía "unverified"
+    ];
+    for (const text of outros) {
+      const r = auditFeedPostMention({ sourceText: SOURCE, dom: { text, anchors: [], mentions: [] }, target: TARGET });
+      assert.equal(r.ok, false, text);
+      assert.equal(r.status, "wrong-field", text);
+    }
+  });
+
+  it("#14432: o trecho distintivo ignora o nome da página, então nome apagado ou com @ ainda reconhece o campo", () => {
+    assert.equal(feedPostExcerpt(SOURCE, "diar.ia.br").includes("diar.ia.br"), false);
+    const plain = auditFeedPostMention({ sourceText: SOURCE, dom: { text: SOURCE }, target: TARGET });
+    assert.equal(plain.status, "plain-text");
   });
 
   it("texto revisado sem @nome: nada a conferir", () => {

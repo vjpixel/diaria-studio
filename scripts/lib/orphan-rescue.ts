@@ -120,7 +120,11 @@ function sha256File(file: string): string {
 }
 
 export interface OrphanRescueResult {
-  /** Diretório do resgate, ou `null` quando não havia nada a copiar. */
+  /**
+   * Diretório do resgate. Com tudo já no repo, é um resgate só com
+   * `meta.json` (mapa `in_repo`, #14432). `null` só para pasta sem arquivos
+   * nem links, ou quando falta o `data/` do checkout para guardar o mapa.
+   */
   rescueDir: string | null;
   /** `true` quando `rescueDir` é um resgate anterior equivalente, reaproveitado sem cópia nova. */
   reused: boolean;
@@ -159,7 +163,15 @@ export function rescueOrphanDir(
   }
 
   if (toCopy.length === 0 && links.length === 0) {
-    return { rescueDir: null, copied: 0, alreadyInRepo: files.length, symlinks: 0, reused: false };
+    // Nada a copiar: tudo está no repo. Se havia arquivos, ainda grava um
+    // resgate só com `meta.json` (sem `files/`) para o mapa `in_repo` dizer o
+    // caminho de cada blob (#14432 item 1). Pasta vazia não tem o que anotar.
+    // Sem o `data/` do checkout (sessão cloud, clone fresco) o mapa é
+    // dispensado em vez de lançar: nenhum conteúdo se perde, os blobs seguem
+    // alcançáveis, e lançar aqui impediria o chamador de apagar a pasta.
+    if (files.length === 0 || !existsSync(dirname(resolve(opts.rescueRoot)))) {
+      return { rescueDir: null, copied: 0, alreadyInRepo: files.length, symlinks: 0, reused: false };
+    }
   }
   const over = untrackedOverLimit({ files: toCopy.length, bytes: toCopy.reduce((s, f) => s + f.size, 0) }, limits);
   if (over !== null) throw new Error(over.replace("untracked", "arquivos fora do repositório"));
@@ -178,7 +190,7 @@ export function rescueOrphanDir(
 
   const rescueDir = nextFreeRescueDir(join(opts.rescueRoot, rescueSubdirFor(basename(dir), nowMs)), existsSync);
   const filesRoot = resolve(rescueDir, "files");
-  mkdirSync(filesRoot, { recursive: true });
+  mkdirSync(toCopy.length > 0 ? filesRoot : rescueDir, { recursive: true });
   for (const f of toCopy) {
     const src = join(dir, f.rel);
     const dest = resolve(filesRoot, f.rel);

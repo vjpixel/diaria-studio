@@ -246,3 +246,13 @@ describe("runtime: a seta não passa pelo carregador de caixas nem pelo render (
     assert.ok(!renderJogarArchiveLinkRow("").includes(ARROW_GLYPH));
   });
 });
+
+describe("#14432: renderer do e-mail semanal do Claude entra na varredura", () => {
+  it("scripts/lib/claude-semanal.ts está em GENERATOR_SPECS, resolve e sai limpo", () => {
+    const rel = "scripts/lib/claude-semanal.ts";
+    const { files, missing } = resolveGeneratorFiles(ROOT);
+    assert.equal(missing.length, 0);
+    assert.ok(files.includes(rel), "claude-semanal.ts fora dos geradores varridos");
+    assert.deepEqual(scanGeneratorSource(rel, readFileSync(join(ROOT, rel), "utf8")), []);
+  });
+});

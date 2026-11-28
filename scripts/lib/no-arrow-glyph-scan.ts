@@ -82,6 +82,8 @@ export const GENERATOR_SPECS: readonly string[] = [
   "workers/arquivo/src/*.ts",
   // copy social
   "scripts/lib/weekly-linkedin-render.ts",
+  // e-mail semanal "Claude na semana" (#14329; registrado no #14432)
+  "scripts/lib/claude-semanal.ts",
 ];
 
 export const SNIPPETS_DIR = "data/snippets";

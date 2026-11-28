@@ -43,6 +43,7 @@ import { renderDashboardHtml, escHtml, collectMonthlyLinkCycles, calcCumulativeS
 import { normalizeLinkSectionMap, normalizeLinkTitleMap } from "./link-section.ts"; // #4184 / #4198
 import { fmtTimeBRT, fmtClockBRT } from "./render-links.ts"; // #4251: timestamp "defasado desde X"; #5218: horário-alvo do banner de rate-limit
 import { billingCycleWindow } from "./billing-cycle.ts"; // #6394: janela do ciclo de cobrança pra estimar cumulativeSent no snapshot
+import { extractPlanCredits, type BrevoAccountResponse } from "../../../scripts/lib/shared/brevo-plan-credits.ts"; // #13994: reexportado abaixo (seção #2910)
 
 /**
  * #5218: monta o horário-de-relógio (BRT) em que o freio de rate-limit
@@ -426,34 +427,11 @@ export async function getCouponUsage(
 export const PLAN_CREDITS_KV_KEY = "brevo:plan-credits";
 const PLAN_CREDITS_TTL_SECS = 24 * 60 * 60;
 
-interface BrevoAccountPlan {
-  type?: string;
-  credits?: number;
-  creditsType?: string;
-}
-interface BrevoAccountResponse {
-  plan?: BrevoAccountPlan[];
-}
-
-/**
- * #2910: extrai o limite/crédito de envio do plano Brevo corrente da
- * resposta de `GET /v3/account`. Prioriza a entrada `creditsType ===
- * "sendLimit"` (planos de assinatura mensal, como o da Clarice — a API
- * Brevo documenta esse campo em `GetAccount`); cai pro primeiro item com
- * `credits` numérico se não achar (planos pay-as-you-go só têm `credits`
- * genérico). `null` quando o array vem vazio/ausente (shape inesperado) — o
- * caller trata como "indisponível", NUNCA cai pra um total hardcoded
- * (era o bug do #2910: 40.000 fixo da migração de junho). Pura — exportada
- * pra teste unitário sem precisar mockar `fetch`.
- */
-export function extractPlanCredits(account: BrevoAccountResponse | null | undefined): number | null {
-  const plans = account?.plan;
-  if (!Array.isArray(plans) || plans.length === 0) return null;
-  const sendLimit = plans.find((p) => p.creditsType === "sendLimit" && typeof p.credits === "number");
-  if (sendLimit) return sendLimit.credits as number;
-  const first = plans.find((p) => typeof p.credits === "number");
-  return typeof first?.credits === "number" ? first.credits : null;
-}
+// #13994: `extractPlanCredits` (parse puro de `GET /v3/account`, #2910) mora em
+// scripts/lib/shared/brevo-plan-credits.ts (o pipeline também o usa) — import
+// no topo do arquivo; reexportado aqui para os consumidores do Worker e dos
+// testes seguirem importando de brevo-api.ts.
+export { extractPlanCredits };
 
 /**
  * #2910: créditos/limite de envio do plano Brevo — denominador DINÂMICO da

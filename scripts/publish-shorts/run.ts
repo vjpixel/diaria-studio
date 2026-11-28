@@ -83,12 +83,49 @@ export { replaceLockBusy } from "./run-replace.ts";
 
 let releaseReplaceLock: () => void = () => {};
 
-export async function main(): Promise<number> {
+/**
+ * #14422: as fases que o `mainUnlocked` chama em ordem, injetáveis para o teste
+ * de execução (`test/publish-shorts-main-sequence-14422.test.ts`) trocar cada
+ * uma por um fake e medir a ordem em que RODAM, em vez da posição do texto. O
+ * `mainUnlocked` desestrutura este objeto com os nomes dos módulos de cada fase,
+ * então a chamada no corpo continua a mesma que os guards de texto (#14327) leem.
+ * A rodada real usa sempre `defaultShortsRunPhases`.
+ */
+export interface ShortsRunPhases {
+  resolveShortsRunTarget: typeof resolveShortsRunTarget;
+  takeShortsReplaceLock: typeof takeShortsReplaceLock;
+  fetchShortsVideoFromDrive: typeof fetchShortsVideoFromDrive;
+  buildShortsRunPlan: typeof buildShortsRunPlan;
+  consumeShortsPlanAuthorization: typeof consumeShortsPlanAuthorization;
+  updateShortVideoRedirects: typeof updateShortVideoRedirects;
+  authorizeCortePublish: typeof authorizeCortePublish;
+  takeCorteManualLock: typeof takeCorteManualLock;
+  sendDestinationItem: typeof sendDestinationItem;
+  syncCorteAgendamento: typeof syncCorteAgendamento;
+}
+
+export const defaultShortsRunPhases: ShortsRunPhases = {
+  resolveShortsRunTarget,
+  takeShortsReplaceLock,
+  fetchShortsVideoFromDrive,
+  buildShortsRunPlan,
+  consumeShortsPlanAuthorization,
+  updateShortVideoRedirects,
+  authorizeCortePublish,
+  takeCorteManualLock,
+  sendDestinationItem,
+  syncCorteAgendamento,
+};
+
+export async function main(argv: string[] = process.argv.slice(2), phases: ShortsRunPhases = defaultShortsRunPhases): Promise<number> {
   try {
-    return await mainUnlocked();
+    return await mainUnlocked(argv, phases);
   } finally {
     // #12279: o lock da substituição vive a rodada inteira (do consumo da autorização ao último envio).
-    releaseReplaceLock();
+    // #14422: zerado ao soltar, para uma 2ª chamada no mesmo processo (o teste) não soltar o lock da 1ª.
+    const release = releaseReplaceLock;
+    releaseReplaceLock = () => {};
+    release();
   }
 }
 
@@ -113,9 +150,14 @@ export async function sendDestinationItem(
   return sendFacebookItem(ctx, item);
 }
 
-async function mainUnlocked(): Promise<number> {
+async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<number> {
+  // #14422: as fases vêm do objeto injetável, com os nomes dos módulos (a rodada real usa os módulos).
+  const {
+    resolveShortsRunTarget, takeShortsReplaceLock, fetchShortsVideoFromDrive, buildShortsRunPlan, consumeShortsPlanAuthorization,
+    updateShortVideoRedirects, authorizeCortePublish, takeCorteManualLock, sendDestinationItem, syncCorteAgendamento,
+  } = phases;
   // #14327: argumentos, corte avulso, confirmação do --publish, pasta e escritor em run-args.ts.
-  const target = await resolveShortsRunTarget(process.argv.slice(2));
+  const target = await resolveShortsRunTarget(argv);
   if (typeof target === "number") return target;
   const { flags, values, aammdd, corteOutside, corteRevocations, requireCorteAuth, replaceRun, dir, editionDirOverride, unwatchedEditionWarning, linkedinTimer, instagramTimer, threadsTimer, writer } = target;
   let corte = target.corte;

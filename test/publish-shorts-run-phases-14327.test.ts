@@ -20,12 +20,15 @@ import { takeCorteManualLock } from "../scripts/publish-shorts/run-corte.ts";
 import { canonicalShortsEditionDir } from "../scripts/publish-shorts/_shared.ts";
 
 const RUN = readFileSync(join(import.meta.dirname, "..", "scripts", "publish-shorts", "run.ts"), "utf8");
-const MAIN = RUN.slice(RUN.indexOf("async function mainUnlocked(): Promise<number>"));
+const MAIN = RUN.slice(RUN.indexOf("async function mainUnlocked("));
+// #14422: a ordem de EXECUÇÃO das fases é medida rodando o `main` com fakes em
+// test/publish-shorts-main-sequence-14422.test.ts; este arquivo trava o texto (cada
+// fase chamada uma vez, sob a condição de antes, sem o miolo duplicado no corpo).
 
 describe("#14327 mainUnlocked chama as fases extraídas na ordem do código inline", () => {
   it("argumentos → lock → Drive → seleção da troca → plano → fase da troca → dry-run → consumo → KV → autorização do corte → lock do corte → envio", () => {
     const order = [
-      "await resolveShortsRunTarget(process.argv.slice(2))",
+      "await resolveShortsRunTarget(argv)",
       "takeShortsReplaceLock(dir, replaceRun)",
       "await fetchShortsVideoFromDrive({",
       "selectShortsReplacement({",
