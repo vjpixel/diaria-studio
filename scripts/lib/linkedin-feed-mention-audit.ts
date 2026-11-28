@@ -94,9 +94,20 @@ export function normalizeFeedText(s: string): string {
   return s.toLowerCase().replace(/@/g, "").replace(/\s+/g, " ").trim();
 }
 
-/** Pure: trecho distintivo do texto revisado: início da linha mais longa, normalizado. */
-export function feedPostExcerpt(sourceText: string): string {
-  const lines = sourceText.split(/\r?\n/).map(normalizeFeedText).filter(Boolean);
+/**
+ * Pure: `normalizeFeedText` sem as ocorrências do nome da página (#14432).
+ * O trecho distintivo e o campo lido passam pelos dois: assim o nome apagado
+ * ("missing") ou trocado por link não tira o campo do post de feed.
+ */
+export function stripMentionName(s: string, name?: string): string {
+  const n = normalizeFeedText(s);
+  const nameLc = name ? normalizeFeedText(name) : "";
+  return nameLc ? n.split(nameLc).join(" ").replace(/\s+/g, " ").trim() : n;
+}
+
+/** Pure: trecho distintivo do texto revisado: início da linha mais longa, normalizado (sem o nome da página, se dado). */
+export function feedPostExcerpt(sourceText: string, name?: string): string {
+  const lines = sourceText.split(/\r?\n/).map((l) => stripMentionName(l, name)).filter(Boolean);
   const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
   return longest.slice(0, FEED_TEXT_EXCERPT_CHARS);
 }
@@ -131,8 +142,9 @@ function orgId(urn: string | null): string | null {
 }
 
 /**
- * Decide se a menção do post de feed é real. Ordem: texto puro com "@" ganha
- * de tudo (é a falha do incidente); depois link para o site; depois sinal
+ * Decide se a menção do post de feed é real. Ordem: campo errado (sem o
+ * trecho do texto revisado, #14432) vem antes de tudo; depois texto puro com
+ * "@" (é a falha do incidente); depois link para o site; depois sinal
  * positivo de menção; o resto é "missing"/"unverified", ambos falha: avisar
  * o editor é melhor que aprovar no escuro.
  */
@@ -156,6 +168,19 @@ function auditFeedPostMentionCore(input: {
     return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
   }
   const text = dom.text ?? "";
+  // #14421/#14432: qualquer veredito só vale se o campo lido é o post de feed.
+  // Sem isso, o corpo do artigo (que tem a âncora para /company/) aprovava, e
+  // outro campo do diálogo saía "missing"/"plain-text" e mandava e-mail falso.
+  const excerpt = feedPostExcerpt(sourceText, name);
+  if (excerpt && !stripMentionName(text, name).includes(excerpt)) {
+    return {
+      ok: false,
+      status: "wrong-field",
+      message:
+        `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
+        `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
+    };
+  }
   if (feedPostWantsMention(text, name)) {
     return {
       ok: false,
@@ -192,18 +217,6 @@ function auditFeedPostMentionCore(input: {
     return (m.text ?? "").toLowerCase().includes(nameLc);
   });
   if (companyLink || entity) {
-    // #14421: o sinal positivo só vale se o campo lido é o post de feed. Sem
-    // isso, o corpo do artigo (que tem a âncora para /company/) aprovava.
-    const excerpt = feedPostExcerpt(sourceText);
-    if (excerpt && !normalizeFeedText(text).includes(excerpt)) {
-      return {
-        ok: false,
-        status: "wrong-field",
-        message:
-          `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
-          `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
-      };
-    }
     return { ok: true, status: "mention", message: `menção à página ${name} confirmada no DOM.` };
   }
 

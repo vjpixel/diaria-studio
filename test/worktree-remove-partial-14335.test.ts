@@ -515,15 +515,55 @@ test("#14335 rescueOrphanDir: copia só o que não está no repo (_internal/, ra
   rmSync(base, { recursive: true, force: true });
 });
 
-test("#14335 rescueOrphanDir: tudo já no repo -> nenhum diretório de resgate criado", () => {
+test("#14432 rescueOrphanDir: tudo já no repo -> resgate só com meta.json, mapa in_repo registrado, sem files/", () => {
   const base = mktmp("diaria-wtrm-14335-rescue-nada-");
   const repo = makeRepoWithCommittedFiles(base);
   const dir = join(base, "agent-limpo");
   mkdirSync(join(dir, "scripts"), { recursive: true });
   writeFileSync(join(dir, "package.json"), "{}\n");
   writeFileSync(join(dir, "scripts", "x.ts"), "export {};\n");
+  const rescueRoot = join(repo, "data", "worktree-rescue");
+  const nowMs = Date.UTC(2026, 10, 28);
+  const r = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.ok(r.rescueDir, "pasta com arquivos rastreados ganha o resgate com o mapa");
+  assert.equal(r.copied, 0);
+  assert.equal(r.alreadyInRepo, 2);
+  assert.equal(r.reused, false);
+  assert.equal(existsSync(join(r.rescueDir!, "files")), false, "nada copiado, sem files/");
+  const meta = JSON.parse(readFileSync(join(r.rescueDir!, "meta.json"), "utf8"));
+  assert.deepEqual(meta.files, {});
+  assert.deepEqual(Object.keys(meta.in_repo).sort(), ["package.json", "scripts/x.ts"]);
+  for (const [rel, sha] of Object.entries(meta.in_repo as Record<string, string>)) {
+    assert.equal(runGit(repo, ["cat-file", "blob", sha]), readFileSync(join(dir, rel), "utf8"), rel);
+  }
+  // Rodada seguinte com o mesmo conteúdo reaproveita, sem acumular `-2`.
+  const r2 = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.equal(r2.reused, true);
+  assert.equal(r2.rescueDir, r.rescueDir);
+  assert.equal(existsSync(`${r.rescueDir}-2`), false);
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("#14432 rescueOrphanDir: tudo no repo mas sem o data/ do checkout -> dispensa o mapa sem lançar", () => {
+  const base = mktmp("diaria-wtrm-14432-sem-data-");
+  const repo = makeRepoWithCommittedFiles(base);
+  const dir = join(base, "agent-limpo");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  const rescueRoot = join(base, "nao-existe", "worktree-rescue");
+  const r = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo) });
+  assert.deepEqual(r, { rescueDir: null, copied: 0, alreadyInRepo: 1, symlinks: 0, reused: false });
+  assert.equal(existsSync(join(base, "nao-existe")), false, "nunca cria o data/ no lugar da junction");
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("#14432 rescueOrphanDir: pasta vazia -> nenhum diretório de resgate", () => {
+  const base = mktmp("diaria-wtrm-14432-vazia-");
+  const repo = makeRepoWithCommittedFiles(base);
+  const dir = join(base, "agent-vazio");
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
   const r = rescueOrphanDir(dir, { rescueRoot: join(repo, "data", "worktree-rescue"), blobsPresent: gitReachableBlobs(repo) });
-  assert.deepEqual(r, { rescueDir: null, copied: 0, alreadyInRepo: 2, symlinks: 0, reused: false });
+  assert.equal(r.rescueDir, null);
   assert.equal(existsSync(join(repo, "data", "worktree-rescue")), false);
   rmSync(base, { recursive: true, force: true });
 });
