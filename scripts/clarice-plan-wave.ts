@@ -107,8 +107,8 @@ import {
   DEFAULT_DASHBOARD_URL,
   DEFAULT_DASHBOARD_LIMIT,
 } from "./clarice-schedule-ramp.ts";
-import { aggregateAbcByAudience } from "../workers/brevo-dashboard/src/sections-core.ts";
-import { extractPlanCredits } from "../workers/brevo-dashboard/src/brevo-api.ts";
+import { aggregateAbcByAudience } from "./lib/shared/clarice-abc-audience.ts"; // #13994
+import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import type { BrevoCampaign } from "./lib/shared/brevo-dashboard-types.ts";
 
 loadProjectEnv();

@@ -132,7 +132,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts"; // #7047
 import { assertScheduleLeadTime } from "./lib/schedule-guard.ts"; // #7047
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts"; // #8059
-import { extractPlanCredits } from "../workers/brevo-dashboard/src/brevo-api.ts";
+import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import {
   selectMatureDayCampaigns,
   aggregateHealth,
