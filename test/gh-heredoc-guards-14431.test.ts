@@ -2,7 +2,11 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { isForeignRepoGhCommand, splitShellWords } from '../.claude/hooks/lib/gh-target-repo.mjs';
 import { runsGhPrCreate } from '../.claude/hooks/lib/gh-pr-create-command.mjs';
-import { isGhPrCreateCommand } from '../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs';
+// O hook não tem .d.mts; segue o import tipado de gh-pr-create-env-prefix-13550.test.ts.
+const piiModulePath = new URL('../.claude/hooks/block-pr-create-pii-runtime-artifacts.mjs', import.meta.url).href;
+const { isGhPrCreateCommand } = (await import(piiModulePath)) as {
+  isGhPrCreateCommand: (command: unknown) => boolean;
+};
 
 const body = `gh pr create -R vjpixel/diaria-studio
 Monitor de 27"; bash -c 'gh pr create'
