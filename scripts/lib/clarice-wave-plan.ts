@@ -21,7 +21,8 @@
  *     de spam do Postmaster (`resolveSpamSignal`, breaker 0,30%) — que é o
  *     que a #4428 pedia e que já está de pé, apesar da issue ter sido
  *     fechada como "aberta cedo demais".
- *   - Teste A/B/C: `aggregateAbcByAudience` de `sections-core.ts`, que já
+ *   - Teste A/B/C: `aggregateAbcByAudience` de `shared/clarice-abc-audience.ts`
+ *     (reexportado por `sections-core.ts`), que já
  *     calcula p-value, poder (`minDetectableLiftRelative`) e as ressalvas de
  *     atribuição da #4559/#4567. Aqui só se TRADUZ essa tabela numa
  *     recomendação de AÇÃO (iniciar/continuar/travar) — nunca se recalcula a
