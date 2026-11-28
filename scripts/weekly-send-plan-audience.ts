@@ -65,30 +65,10 @@ import { readNovosCutoff } from "./lib/clarice-novos-cutoff.ts";
 // sites do achado #5403/#5424 nunca podem divergir de novo por construção.
 import { selectAvailableRampWarm } from "./clarice-schedule-ramp.ts";
 
-/**
- * DUPLICADO de `extractPlanCredits` (workers/brevo-dashboard/src/brevo-api.ts,
- * #2910) — mesmo padrão de tipo/lógica duplicada entre bundles worker↔script
- * já usado no projeto (ver ContactsSummary em types.ts): importar direto do
- * worker puxa @cloudflare/workers-types (KVNamespace/CacheStorage) no
- * typecheck da raiz, que não tem esses ambient types. Mantida em sincronia
- * manualmente — mudança de shape em ambos os lugares.
- */
-interface BrevoAccountPlan {
-  type?: string;
-  credits?: number;
-  creditsType?: string;
-}
-interface BrevoAccountResponse {
-  plan?: BrevoAccountPlan[];
-}
-function extractPlanCredits(account: BrevoAccountResponse | null | undefined): number | null {
-  const plans = account?.plan;
-  if (!Array.isArray(plans) || plans.length === 0) return null;
-  const sendLimit = plans.find((p) => p.creditsType === "sendLimit" && typeof p.credits === "number");
-  if (sendLimit) return sendLimit.credits as number;
-  const first = plans.find((p) => typeof p.credits === "number");
-  return typeof first?.credits === "number" ? first.credits : null;
-}
+// #13994: `extractPlanCredits` (#2910) mora em scripts/lib/shared/ — a cópia à
+// mão que vivia aqui (o worker puxava @cloudflare/workers-types no typecheck da
+// raiz) deixou de ser necessária: o Worker e este script leem o mesmo módulo.
+import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts";
 
 export interface AudienceRow extends StoreRow {
   name: string | null;

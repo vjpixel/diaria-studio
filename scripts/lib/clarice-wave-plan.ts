@@ -52,7 +52,7 @@ import {
   aggregateAbcByAudience,
   LOW_POWER_MDE_THRESHOLD,
   type AbcAudienceTable,
-} from "../../workers/brevo-dashboard/src/sections-core.ts";
+} from "./shared/clarice-abc-audience.ts"; // #13994
 import type { BrevoCampaign } from "./shared/brevo-dashboard-types.ts";
 import type { StoreRow } from "./clarice-segment.ts";
 import { hasMeasuredOpens } from "./clarice-segment.ts";
