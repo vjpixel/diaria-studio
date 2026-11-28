@@ -144,19 +144,22 @@ describe("renderCircleStackPost", () => {
     assert.doesNotThrow(() => buildStackPostPayload(title, md));
   });
 
-  it("título do destaque vira link para a fonte; abertura resume os destaques (#11186)", () => {
-    assert.ok(md.includes("### [Gemini vira colega com e-mail & agenda](https://cloud.google.com/blog/x)"));
+  it("título do destaque sem link da fonte (#14420); abertura resume os destaques (#11186)", () => {
+    assert.ok(md.includes("### Gemini vira colega com e-mail & agenda\n\n[Edição de 13/10]("));
+    assert.ok(!md.includes("https://cloud.google.com/blog/x"));
     assert.ok(!md.includes(DEFAULT_CIRCLE_STACK_OPENING));
     assert.ok(md.startsWith("Parágrafo um. Corpo. Abaixo, o que importa para quem constrói com IA."));
   });
 
-  it("'Por que isso importa:' da edição em parágrafo próprio, só quando há why", () => {
-    assert.equal((md.match(/Por que isso importa:/g) ?? []).length, 1);
-    assert.ok(md.includes("**Por que isso importa:**\n\nPorque sim."));
+  it("destaque leva só o 1º parágrafo e nunca o 'Por que isso importa' (#14420)", () => {
+    assert.ok(!md.includes("Por que isso importa"));
+    assert.ok(!md.includes("Porque sim."));
+    assert.ok(md.includes("Parágrafo um."));
+    assert.ok(!md.includes("Parágrafo dois."));
   });
 
-  it("fonte sem UTM; edição e CTA com UTM stack/circle", () => {
-    assert.ok(md.includes("](https://cloud.google.com/blog/x)"));
+  it("sem link de fonte no Circle (#14420); edição e CTA com UTM stack/circle", () => {
+    assert.ok(!md.includes("](https://cloud.google.com/blog/x)"));
     assert.ok(!md.includes("Leia na fonte"));
     assert.ok(!md.includes("Na edição de"));
     assert.ok(md.includes(`(${buildCircleStackUrl("https://diar.ia.br/p/gemini", "26w42", "edicao")})`));
@@ -186,9 +189,10 @@ describe("renderCircleStackPost", () => {
     assert.ok(r.markdown.trimEnd().endsWith("[Assine a diar.ia.br](https://go.pm3.com.br/x). Chega de segunda a sexta, de graça, no seu e-mail."));
   });
 
-  it("título do destaque com colchetes, parênteses e barra invertida não quebra o link", () => {
+  it("título do destaque com colchetes, parênteses e barra invertida não quebra o Markdown", () => {
     const r = renderCircleStackPost({ ...selection, destaques: [item({ title: "Modelo [beta] \\", url: "https://ex.com/a_(b)" })] });
-    assert.ok(r.markdown.includes("### [Modelo (beta) \\\\](https://ex.com/a_%28b%29)"));
+    assert.ok(r.markdown.includes("### Modelo (beta) \\\\\n"));
+    assert.ok(!r.markdown.includes("https://ex.com/a_"));
   });
 
   it("edições da semana ignoram título vazio", () => {
@@ -229,19 +233,25 @@ describe("renderCircleStackPost", () => {
   });
 
   it("stackNote substitui a descrição no item de lista; seção vazia some", () => {
-    assert.ok(md.includes("## Lançamentos\n\n- [Lovable 3](https://ex.com/l): Nota para builders."));
+    const ed = `[Edição de 13/10](${buildCircleStackUrl("https://diar.ia.br/p/gemini", "26w42", "edicao")})`;
+    assert.ok(md.includes(`## Lançamentos\n\n- **Lovable 3**: Nota para builders. ${ed}`));
+    assert.ok(!md.includes("https://ex.com/l"));
     assert.ok(!md.includes("## Radar"));
   });
 
-  it("stackNote no destaque é ignorado; vale o por que importa da edição", () => {
-    const r = renderCircleStackPost({ ...selection, destaques: [item({ why: "Original.", stackNote: "Para quem constrói." })] });
+  it("stackNote no destaque é ignorado; vale o corpo da edição, sem o por que importa (#14420)", () => {
+    const r = renderCircleStackPost({ ...selection, destaques: [item({ body: "Corpo original.", why: "Original.", stackNote: "Para quem constrói." })] });
     assert.ok(!r.markdown.includes("Para quem constrói."));
-    assert.ok(r.markdown.includes("Original."));
+    assert.ok(r.markdown.includes("Corpo original."));
+    assert.ok(!r.markdown.includes("Original."));
+    assert.ok(!r.markdown.includes("Por que isso importa"));
   });
 
-  it("colchetes no rótulo e parênteses na URL não quebram o link", () => {
-    const r = renderCircleStackPost({ ...selection, lancamentos: [item({ title: "Modelo [beta]", url: "https://ex.com/a_(b)", body: "" })] });
-    assert.ok(r.markdown.includes("- [Modelo (beta)](https://ex.com/a_%28b%29)"));
+  it("colchetes no rótulo não quebram o item; parênteses na URL do link de fonte são escapados (e-mail)", () => {
+    const sel = { ...selection, lancamentos: [item({ title: "Modelo [beta]", url: "https://ex.com/a_(b)", body: "" })] };
+    assert.ok(renderCircleStackPost(sel).markdown.includes("- **Modelo (beta)** [Edição de 13/10]("));
+    const email = renderCircleStackPost(sel, { channel: { utmSource: "s", utmMedium: "m", linkTitlesToSource: true } });
+    assert.ok(email.markdown.includes("- [Modelo (beta)](https://ex.com/a_%28b%29)"));
   });
 
   it("subscribeUrl alternativo entra sem UTM adicionada", () => {

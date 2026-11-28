@@ -27,8 +27,11 @@ LinkedIn**):
 - a **descrição** de cada item de Lançamentos, Use melhor e Radar
   (`stackNote`, substitui o texto da newsletter na lista).
 
-Os **destaques não mudam**: título, corpo e "Por que isso importa" saem iguais
-aos da diária (pedido do editor de 23/10/2026, poupa revisão). O render ignora
+Os **destaques não mudam**: título e 1º parágrafo do corpo saem iguais aos da
+diária, sem "Por que isso importa" (pedido do editor de 23/10/2026, poupa
+revisão; recorte do #14420). No Circle nenhum título linka a fonte: a linha
+"Edição de DD/MM" leva à edição da diar.ia.br; o e-mail aos apoiadores mantém
+o link da fonte nos títulos (#14420). O render ignora
 `stackNote` em destaque, e o agente nem recebe destaque como item a escrever.
 
 Peças: `.claude/agents/stack-writer.md` (escrita), `scripts/circle-stack-copy.ts`

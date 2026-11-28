@@ -8,8 +8,10 @@
  *
  * Estrutura (#11186): título = título do D1 · abertura (resumo da semana com
  * a 1ª frase de cada destaque, ver `circleStackSummaryOpening`) · principal vídeo
- * da semana, se medido (#12081), com descrição opcional · Destaques da semana (título com link da fonte, corpo e
- * "Por que isso importa:" iguais aos da edição diária) · Lançamentos · Use melhor · Radar ·
+ * da semana, se medido (#12081), com descrição opcional · Destaques da semana (#14420: título sem link,
+ * "Edição de DD/MM" com link para o destaque na edição da diar.ia.br e só o 1º parágrafo do corpo; o
+ * e-mail aos apoiadores mantém o título com link da fonte) · Lançamentos · Use melhor · Radar (#14420:
+ * título sem link da fonte, data com link para a edição; o e-mail mantém o link da fonte) ·
  * Outros destaques da semana (só o que não apareceu acima; o e-mail omite, #12550) · última linha ("Assine a diar.ia.br. Chega de segunda a
  * sexta...", link e fecho na mesma linha).
  *
@@ -19,19 +21,21 @@
  *
  * `stackNote` (opcional, por item): texto escrito para o público da Stack
  * (o ângulo de quem constrói). Nos itens de lista, SUBSTITUI a descrição
- * (`body`). Nos destaques é ignorado: título, corpo e "Por que isso importa"
- * saem iguais aos da diária (pedido do editor, 23/10/2026 — poupa revisão).
+ * (`body`). Nos destaques é ignorado: título e 1º parágrafo do corpo saem
+ * iguais aos da diária (pedido do editor, 23/10/2026 — poupa revisão; #14420
+ * cortou o resto do corpo e o "Por que isso importa").
  * Nunca é gerado aqui — vem preenchido na seleção.
  *
  * Regras herdadas da newsletter (context/editorial-rules.md):
- *   - "Por que isso importa:" em parágrafo próprio.
+ *   - "Por que isso importa" não sai mais em canal nenhum (#14420).
  *   - Nunca seta (→/←) em link ou CTA (#9721).
  *   - Título do item entra literal, exceto colchetes (viram parênteses) e barra
- *     invertida (escapada), para não quebrar o rótulo do link.
+ *     invertida (escapada), para não quebrar o Markdown (rótulo de link no
+ *     e-mail, negrito na lista do Circle).
  *
  * UTM do canal: `utm_source=stack&utm_medium=circle&
  * utm_campaign=stack-{cycle}&utm_content=edicao|cta-fim` — só nos links
- * para a diar.ia.br. Link de fonte sai sem UTM, como na newsletter.
+ * para a diar.ia.br. Link de fonte (só no e-mail, #14420) sai sem UTM, como na newsletter.
  */
 
 export const CIRCLE_STACK_UTM_SOURCE = "stack";
@@ -87,7 +91,7 @@ export interface CircleStackItem {
   stackNote?: string;
   /**
    * Posição do destaque na edição de origem (1..3). Quando presente, o link
-   * "Na edição de DD/MM" vai direto ao destaque (`/p/{slug}#dN`, #11003) em
+   * "Edição de DD/MM" do Circle (#14420) vai direto ao destaque (`/p/{slug}#dN`, #11003) em
    * vez do topo da página. Ausente (seleção antiga, item de seção) = topo.
    */
   destaqueN?: number;
@@ -155,6 +159,12 @@ export interface CircleStackChannel {
   omitSubscribeCta?: boolean;
   /** Tira a seção "Outros destaques da semana" (pedido do editor, 09/11/2026, #12550): o e-mail aos apoiadores não a leva. */
   omitOtherHighlights?: boolean;
+  /**
+   * #14420: mantém o título de cada item linkando a FONTE original (formato
+   * anterior). Só o e-mail aos apoiadores usa; no Circle (canal ausente) o
+   * título sai sem link e a linha "Edição de DD/MM" leva à edição da diar.ia.br.
+   */
+  linkTitlesToSource?: boolean;
 }
 
 export interface CircleStackRenderOptions {
@@ -384,11 +394,41 @@ export function circleStackOtherHighlights(sel: CircleStackSelection): { edition
     .filter((x) => x.titles.length > 0);
 }
 
-function listSection(heading: string, items: CircleStackItem[]): string[] {
+/**
+ * Pure (#14420): URL da edição da diar.ia.br de onde o item saiu, casada por
+ * `editionDate` em `weeklyEditions`. Null quando a edição não está na seleção
+ * (o item então sai sem link nenhum, nunca com o da fonte).
+ */
+export function circleStackEditionUrl(sel: Pick<CircleStackSelection, "weeklyEditions">, editionDate: string): string | null {
+  const e = (sel.weeklyEditions ?? []).find((x) => x.editionDate === editionDate);
+  return e?.url?.trim() ? e.url.trim() : null;
+}
+
+/** Pure (#14420): "Edição de DD/MM", com link para a edição quando ela é conhecida. */
+function editionLine(sel: CircleStackSelection, it: CircleStackItem, opts: CircleStackRenderOptions, destaqueN?: number): string {
+  const label = `Edição de ${ddmm(it.editionDate)}`;
+  const base = circleStackEditionUrl(sel, it.editionDate);
+  if (!base) return label;
+  return link(buildCircleStackUrl(withDestaqueAnchor(base, destaqueN), sel.cycle, "edicao", opts.channel), label);
+}
+
+/**
+ * Pure (#14420): só o 1º parágrafo do corpo do destaque (Circle e e-mail).
+ */
+export function firstParagraph(text: string): string {
+  return paragraphs(text)[0] ?? "";
+}
+
+function listSection(heading: string, items: CircleStackItem[], sel: CircleStackSelection, opts: CircleStackRenderOptions): string[] {
   if (items.length === 0) return [];
+  const toSource = Boolean(opts.channel?.linkTitlesToSource);
   const lines = items.map((it) => {
     const desc = (it.stackNote?.trim() || it.body.trim()).replace(/\s*\n+\s*/g, " ");
-    return `- ${link(it.url, it.title)}${desc ? `: ${desc}` : ""}`;
+    if (toSource) return `- ${link(it.url, it.title)}${desc ? `: ${desc}` : ""}`;
+    // #14420: no Circle o título não linka a fonte; a data leva à edição da diar.ia.br.
+    // Título em negrito marca onde a descrição começa; o link da edição vem solto no fim,
+    // sem parênteses em volta (formato que o conversor do webhook já reconhece: link precedido de espaço).
+    return `- **${mdLabel(it.title)}**${desc ? `: ${desc}` : ""} ${editionLine(sel, it, opts)}`;
   });
   return [`## ${heading}`, lines.join("\n")];
 }
@@ -416,19 +456,22 @@ export function renderCircleStackPost(input: CircleStackSelection, opts: CircleS
 
   blocks.push(`## Destaques da semana`);
   for (const h of sel.destaques) {
-    // Título com link para a fonte, como na newsletter; sem "Leia na fonte"/"Na edição de" (pedido do editor, 23/10/2026).
-    blocks.push(`### ${link(h.url, h.title)}`);
-    blocks.push(...paragraphs(h.body));
-    // #11068 (decisão do editor, 26/10/2026): aqui o `why` vai cru de propósito.
-    // Ele aparece ROTULADO ("Por que isso importa:"), e o padrão de resumo da
-    // #11062 (weekly-summary-writer) só vale onde o texto aparece sem rótulo,
-    // como a legenda da retro semanal (format-weekly-social.ts).
-    if (h.why.trim()) blocks.push(`**Por que isso importa:**`, ...paragraphs(h.why));
+    if (opts.channel?.linkTitlesToSource) {
+      // E-mail aos apoiadores: título com link para a fonte, como antes (#14420 não muda o e-mail aqui).
+      blocks.push(`### ${link(h.url, h.title)}`);
+    } else {
+      // #14420 (pedido do editor, 28/11/2026): no Circle o título não linka a fonte;
+      // a linha "Edição de DD/MM" leva ao destaque na edição da diar.ia.br.
+      blocks.push(`### ${mdLabel(h.title)}`, editionLine(sel, h, opts, h.destaqueN));
+    }
+    // #14420: só o 1º parágrafo do corpo, sem "Por que isso importa" (Circle e e-mail).
+    const lead = firstParagraph(h.body);
+    if (lead) blocks.push(lead);
   }
 
-  blocks.push(...listSection("Lançamentos", sel.lancamentos));
-  blocks.push(...listSection("Use melhor", sel.useMelhor));
-  blocks.push(...listSection("Radar", sel.radar));
+  blocks.push(...listSection("Lançamentos", sel.lancamentos, sel, opts));
+  blocks.push(...listSection("Use melhor", sel.useMelhor, sel, opts));
+  blocks.push(...listSection("Radar", sel.radar, sel, opts));
 
   // "Outros destaques da semana": só o que não apareceu acima (`circleStackOtherHighlights`).
   const others = circleStackOtherHighlights(sel);

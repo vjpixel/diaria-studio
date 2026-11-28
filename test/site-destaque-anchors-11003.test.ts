@@ -212,14 +212,15 @@ describe("#11003 — o post da Stack aponta para o destaque", () => {
     weeklyEditions: [{ editionDate: "261013", url: "https://diar.ia.br/p/gemini", destaques: ["X", "A", "Y"] }],
   };
 
-  // #10999 (pedido do editor, 23/10/2026): o destaque no post da Stack não tem
-  // mais a linha "Leia na fonte | Na edição de"; o título linka a fonte. Sem
-  // link por destaque para a edição, a âncora #dN não tem onde entrar.
-  it("destaque linka só a fonte, sem link por destaque para a edição (#10999)", () => {
+  // #14420 (pedido do editor, 28/11/2026): no Circle o título do destaque não
+  // linka mais a fonte (#10999 linkava); a linha "Edição de DD/MM" leva ao
+  // destaque na edição, com a âncora #dN.
+  it("destaque linka a edição com #dN, não a fonte (#14420)", () => {
     const md = renderCircleStackPost(selection).markdown;
-    assert.ok(md.includes("### [A](https://fonte.example/a)"), md);
+    assert.ok(md.includes("### A\n\n[Edição de 13/10](https://diar.ia.br/p/gemini?"), md);
+    assert.ok(!md.includes("https://fonte.example/a"), md);
     assert.ok(!md.includes("Na edição de"), md);
-    assert.ok(!/#d\d/.test(md), md);
+    assert.ok(/utm_content=edicao#d2\)/.test(md), md);
   });
 
   it("destaque sem posição (seleção antiga) segue no topo da edição", () => {
