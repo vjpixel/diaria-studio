@@ -27,14 +27,15 @@
  * Nunca é gerado aqui — vem preenchido na seleção.
  *
  * Regras herdadas da newsletter (context/editorial-rules.md):
- *   - "Por que isso importa:" em parágrafo próprio.
+ *   - "Por que isso importa" não sai mais em canal nenhum (#14420).
  *   - Nunca seta (→/←) em link ou CTA (#9721).
  *   - Título do item entra literal, exceto colchetes (viram parênteses) e barra
- *     invertida (escapada), para não quebrar o rótulo do link.
+ *     invertida (escapada), para não quebrar o Markdown (rótulo de link no
+ *     e-mail, negrito na lista do Circle).
  *
  * UTM do canal: `utm_source=stack&utm_medium=circle&
  * utm_campaign=stack-{cycle}&utm_content=edicao|cta-fim` — só nos links
- * para a diar.ia.br. Link de fonte sai sem UTM, como na newsletter.
+ * para a diar.ia.br. Link de fonte (só no e-mail, #14420) sai sem UTM, como na newsletter.
  */
 
 export const CIRCLE_STACK_UTM_SOURCE = "stack";
@@ -90,7 +91,7 @@ export interface CircleStackItem {
   stackNote?: string;
   /**
    * Posição do destaque na edição de origem (1..3). Quando presente, o link
-   * "Na edição de DD/MM" vai direto ao destaque (`/p/{slug}#dN`, #11003) em
+   * "Edição de DD/MM" do Circle (#14420) vai direto ao destaque (`/p/{slug}#dN`, #11003) em
    * vez do topo da página. Ausente (seleção antiga, item de seção) = topo.
    */
   destaqueN?: number;
@@ -425,7 +426,9 @@ function listSection(heading: string, items: CircleStackItem[], sel: CircleStack
     const desc = (it.stackNote?.trim() || it.body.trim()).replace(/\s*\n+\s*/g, " ");
     if (toSource) return `- ${link(it.url, it.title)}${desc ? `: ${desc}` : ""}`;
     // #14420: no Circle o título não linka a fonte; a data leva à edição da diar.ia.br.
-    return `- ${mdLabel(it.title)}${desc ? `: ${desc}` : ""} (${editionLine(sel, it, opts)})`;
+    // Título em negrito marca onde a descrição começa; o link da edição vem solto no fim,
+    // sem parênteses em volta (formato que o conversor do webhook já reconhece: link precedido de espaço).
+    return `- **${mdLabel(it.title)}**${desc ? `: ${desc}` : ""} ${editionLine(sel, it, opts)}`;
   });
   return [`## ${heading}`, lines.join("\n")];
 }

@@ -234,7 +234,7 @@ describe("renderCircleStackPost", () => {
 
   it("stackNote substitui a descrição no item de lista; seção vazia some", () => {
     const ed = `[Edição de 13/10](${buildCircleStackUrl("https://diar.ia.br/p/gemini", "26w42", "edicao")})`;
-    assert.ok(md.includes(`## Lançamentos\n\n- Lovable 3: Nota para builders. (${ed})`));
+    assert.ok(md.includes(`## Lançamentos\n\n- **Lovable 3**: Nota para builders. ${ed}`));
     assert.ok(!md.includes("https://ex.com/l"));
     assert.ok(!md.includes("## Radar"));
   });
@@ -249,7 +249,7 @@ describe("renderCircleStackPost", () => {
 
   it("colchetes no rótulo não quebram o item; parênteses na URL do link de fonte são escapados (e-mail)", () => {
     const sel = { ...selection, lancamentos: [item({ title: "Modelo [beta]", url: "https://ex.com/a_(b)", body: "" })] };
-    assert.ok(renderCircleStackPost(sel).markdown.includes("- Modelo (beta) ([Edição de 13/10]("));
+    assert.ok(renderCircleStackPost(sel).markdown.includes("- **Modelo (beta)** [Edição de 13/10]("));
     const email = renderCircleStackPost(sel, { channel: { utmSource: "s", utmMedium: "m", linkTitlesToSource: true } });
     assert.ok(email.markdown.includes("- [Modelo (beta)](https://ex.com/a_%28b%29)"));
   });

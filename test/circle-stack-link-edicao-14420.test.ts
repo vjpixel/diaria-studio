@@ -80,7 +80,7 @@ describe("#14420 — Circle", () => {
 
   it("(c) item de lista sem link da fonte; a data linka a edição (sem #dN)", () => {
     assert.ok(!md.includes(SOURCE_R), "link da fonte do item vazou no Circle");
-    assert.ok(md.includes(`- Cursor ganha agentes: Descrição do radar. ([Edição de 02/11](${editionHref()}))`), md);
+    assert.ok(md.includes(`- **Cursor ganha agentes**: Descrição do radar. [Edição de 02/11](${editionHref()})`), md);
   });
 
   it("(e) edição ausente em weeklyEditions: data sem link e sem link da fonte", () => {
@@ -88,7 +88,7 @@ describe("#14420 — Circle", () => {
     const out = renderCircleStackPost(sel).markdown;
     assert.equal(circleStackEditionUrl(sel, "261102"), null);
     assert.ok(out.includes("### Modelo novo chega com preço menor\n\nEdição de 02/11\n\n"), out);
-    assert.ok(out.includes("- Cursor ganha agentes: Descrição do radar. (Edição de 02/11)"), out);
+    assert.ok(out.includes("- **Cursor ganha agentes**: Descrição do radar. Edição de 02/11"), out);
     assert.ok(!out.includes(SOURCE_D) && !out.includes(SOURCE_R));
     assert.ok(!out.includes("[Edição de"));
   });
