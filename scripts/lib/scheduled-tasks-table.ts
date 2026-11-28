@@ -1198,6 +1198,34 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#11415, #11077",
   },
   {
+    name: "Diaria-Claude-Login-Expiry-Alarm",
+    failover: "skip",
+    description:
+      "alarma (issue P1) quando o login claude.ai do CLI nesta máquina acaba em <=7 dias — lê refreshTokenExpiresAt do .credentials.json, sem claude -p nem tokens (#14435)",
+    steps: [{ key: "alarm", script: "scripts/claude-login-expiry-alarm.ts" }],
+    logPath: "claude-login-expiry-alarm/.alarm.log",
+    // #14435: em 28/11/2026 um `claude -p` no 300 avisou no stderr "this
+    // sign-in ends between 2026-11-29 and 2026-12-02" e nada vigiava a data.
+    // Quando o login vence, cadeia noturna, contínuo do Hermes e edição
+    // agendada param de autenticar, e o 1º sinal seria a rodada falhando.
+    // Os runners também levantam o mesmo alarme ao ver o aviso no stderr
+    // (`handleClaudeSignInStderr`); esta task é a rede diária que não depende
+    // de uma rodada ter rodado, e é quem fecha a issue depois da renovação.
+    //
+    // Diária 11:02 BRT, no cluster matinal de alarmes de credencial (Codex
+    // 10:50, Doppler 11:00), slot livre conferido com `--list`. Diária basta:
+    // janela de aviso de 7 dias sobre o início estimado da janela de fim, e a
+    // resposta (`claude setup-token`/`auth login`) é manual e rápida.
+    // Repetição não vira spam: dedup por fingerprint (`check:host`) e
+    // comentário só quando a faixa muda (`contentSignature`). Estado por host
+    // em `data/claude-login-expiry-alarm-issues-{host}.json`: `data/` é
+    // compartilhado entre máquinas e o login de uma não fecha a issue da outra.
+    // Lê o arquivo LOCAL de credenciais, então só faz sentido na máquina que
+    // roda os jobs desassistidos (o 300); `failover: "skip"`.
+    schedule: { kind: "daily", hour: 11, minute: 2 },
+    issue: "#14435",
+  },
+  {
     name: "Diaria-LinkedIn-Personal",
     failover: "skip",
     description:

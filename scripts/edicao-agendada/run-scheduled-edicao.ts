@@ -49,7 +49,7 @@
  * @see scripts/edicao-agendada/setup-edicao-schedule-systemd.ts (gera os units que invocam este script)
  * @see docs/scheduled-edicao-setup.md
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,6 +74,7 @@ import {
   formatClaudeAuthEvidence,
   type ClaudeAuthResult,
 } from "../lib/claude-auth-method.ts";
+import { handleClaudeSignInStderr } from "../lib/claude-login-expiry.ts";
 
 /**
  * `STAGE_PLAN` e `HEADLESS_FLAGS` mudaram de casa no #5744.
@@ -233,13 +234,44 @@ function log(
 }
 
 /**
+ * `execFileSync` com o mesmo contrato (devolve stdout no sucesso; lança com
+ * `status`/`signal`/`stdout`/`stderr` no exit ≠ 0, timeout ou erro de spawn),
+ * mas que entrega o STDERR a `onStderr` em todo caso (#14435). O
+ * `execFileSync` com `stdio` explícito descarta o stderr no caminho feliz, e
+ * é ali que o CLI imprime o aviso de fim do login. `onStderr` que lança não
+ * muda o resultado.
+ */
+export function createStderrCapturingExecFileSync(onStderr: (stderr: string) => void): typeof execFileSync {
+  return ((file: string, args?: readonly string[], options?: Parameters<typeof spawnSync>[2]) => {
+    const r = spawnSync(file, args ?? [], options ?? {});
+    const stderr = r.stderr == null ? "" : String(r.stderr);
+    try {
+      onStderr(stderr);
+    } catch { /* captura é best-effort */ }
+    if (r.error || r.status !== 0) {
+      const err = (r.error ?? new Error(`Command failed: ${file}${stderr ? `\n${stderr}` : ""}`)) as Error & Record<string, unknown>;
+      err.status = r.status;
+      err.signal = r.signal;
+      err.stdout = r.stdout;
+      err.stderr = r.stderr;
+      err.output = r.output;
+      err.pid = r.pid;
+      throw err;
+    }
+    return r.stdout;
+  }) as typeof execFileSync;
+}
+
+/**
  * `aammddOverride` é injetável (default = `nextEditionDate()` real) — mesmo
  * padrão de `exec`/`execFn` injetável usado no resto do repo — para permitir
  * testar o guard de idempotência sem depender da data real do sistema.
  */
 export function main(
   repoRootAbs: string,
-  execFn: typeof execFileSync = execFileSync,
+  // Ausente (produção), cada stage roda pelo `createStderrCapturingExecFileSync`
+  // pra o stderr do `claude -p` chegar ao detector do aviso de login (#14435).
+  execFn?: typeof execFileSync,
   aammddOverride?: string,
   // Injetável pelo mesmo motivo que `execFn` (#5549): sem isto, os testes que
   // exercitam o caminho de invocação passariam a depender de existir um
@@ -260,8 +292,13 @@ export function main(
   // `claude auth status` no binário resolvido — nos testes ele é um caminho
   // fake, a sondagem dá ENOENT e vira `unknown` (só aviso, nunca bloqueia).
   checkAuthFn: (claudeBin: string, env: NodeJS.ProcessEnv) => ClaudeAuthResult = (bin, env) => checkClaudeAuthMethod(bin, env),
+  // Aviso de fim do login no stderr do `claude -p` (#14435). Injetável: o
+  // default grava warn no run-log e abre/reusa a issue de alarme via `gh`.
+  signInStderrFn?: (stderr: string, aammdd: string) => string | null,
 ): number {
   const dataDir = join(repoRootAbs, "data");
+  const stageStderr: string[] = [];
+  const effectiveExecFn = execFn ?? createStderrCapturingExecFileSync((s) => stageStderr.push(s));
   const aammdd = aammddOverride ?? nextEditionDate();
   const pid = process.pid;
 
@@ -454,7 +491,7 @@ export function main(
       resolveClaudeBin: resolveClaudeBinFn,
       env: claudeCliEnv(process.env),
       plan: STAGE_PLAN_IMPL,
-      execFn,
+      execFn: effectiveExecFn,
       assertSentinelFn,
       onProgress: (m) => console.log(`[${nowIso()}] ${m}`),
     });
@@ -477,6 +514,18 @@ export function main(
   }
   const failedStage = runResult.failedStage;
   const tail = runResult.outcomes.find((o) => o.status === "failed")?.failureTail ?? "";
+  // Aviso de fim do login (#14435): stderr de todos os stages (sucesso
+  // incluído, pela captura acima) + o tail de falha, que é o que chega quando
+  // o `execFn` é injetado.
+  const signInLine = (signInStderrFn ?? ((stderr: string, edition: string) =>
+    handleClaudeSignInStderr(stderr, {
+      repoRootAbs,
+      logWarn: (message, details) => writeRunLog(repoRootAbs, dataDir, edition, "warn", message, JSON.stringify(details)),
+    })))([...stageStderr, tail].join("\n"), aammdd);
+  if (signInLine) {
+    writeScheduleLog(dataDir, `WARN  edition=${aammdd} reason=claude-sign-in-ending ${signInLine}`);
+    console.error(`[${nowIso()}] ${signInLine}`);
+  }
   // Defesa depois da run (#11383): o CLI anunciou no stderr que ignorou a
   // allowlist. Alcance limitado: só o stderr de stage que FALHOU
   // (`execFileSync` só o expõe no throw) e só se a linha sobrou nas últimas

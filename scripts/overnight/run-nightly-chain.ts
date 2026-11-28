@@ -85,6 +85,9 @@ import {
   type ClaudeAuthResult,
 } from "../lib/claude-auth-method.ts";
 
+import { handleClaudeSignInStderr } from "../lib/claude-login-expiry.ts";
+import { logEvent as logRunEvent } from "../lib/run-log.ts";
+
 export { EXIT_WORKSPACE_UNTRUSTED } from "../lib/claude-workspace-trust.ts";
 export { EXIT_AUTH_NOT_SUBSCRIPTION } from "../lib/claude-auth-method.ts";
 
@@ -443,6 +446,13 @@ export interface NightlyChainDeps {
   checkClaudeAuth?: (repoRootAbs: string, claudeBin: string, env: NodeJS.ProcessEnv) => ClaudeAuthResult;
   /** Linha de evidência não sensível quando o auth bloqueia (#11887). Opcional. */
   describeAuthEvidence?: (repoRootAbs: string, env: NodeJS.ProcessEnv) => string;
+  /**
+   * Procura no stderr do `claude -p` o aviso de fim do login
+   * (`this sign-in ends between ...`, #14435); achou, grava warn no run-log e
+   * levanta o alarme. Devolve a linha para o log da cadeia, ou null.
+   * Opcional: ausente, não roda; o `DEFAULT_DEPS` sempre liga.
+   */
+  checkClaudeSignInStderr?: (repoRootAbs: string, phase: "review" | "overnight", stderr: string) => string | null;
 }
 
 /** Nome da task no registro (`scripts/lib/scheduled-tasks.ts`) que dispara este runner. */
@@ -582,6 +592,53 @@ export const spawnWithPersistentOutput: typeof spawnSync = ((command, args, opti
   }
 }) as typeof spawnSync;
 
+/** Até onde a cabeça do stderr persistido é lida atrás do aviso de login (#14435). */
+export const SIGN_IN_STDERR_HEAD_BYTES = 64 * 1024;
+
+/** Primeiros `maxBytes` de um arquivo; "" se não existir ou falhar. */
+export function readFileHead(path: string, maxBytes: number = SIGN_IN_STDERR_HEAD_BYTES): string {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return "";
+  }
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const n = readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Default de `checkClaudeSignInStderr` (#14435). O CLI imprime o aviso no
+ * INÍCIO do stderr e a cadeia só traz a cauda (1 MiB) pra memória; o stderr
+ * do review carrega o stream-json inteiro. Por isso lê também a cabeça do
+ * arquivo persistido por `spawnWithPersistentOutput`.
+ */
+export function defaultCheckClaudeSignInStderr(repoRootAbs: string, phase: "review" | "overnight", stderr: string): string | null {
+  const head = readFileHead(join(repoRootAbs, "data", "overnight", `.nightly-chain-last-${phase}.stderr.log`));
+  return handleClaudeSignInStderr(`${head}\n${stderr}`, {
+    repoRootAbs,
+    logWarn: (message, details) => {
+      logRunEvent({ edition: null, stage: null, agent: "nightly-chain", level: "warn", message, details: { ...details, phase } }, repoRootAbs);
+    },
+  });
+}
+
+/** Chama o hook do aviso de login sem deixar falha nenhuma derrubar a cadeia. */
+function reportSignInWarning(repoRootAbs: string, phase: "review" | "overnight", stderr: string | null | undefined, deps: NightlyChainDeps): void {
+  if (!deps.checkClaudeSignInStderr) return;
+  try {
+    const line = deps.checkClaudeSignInStderr(repoRootAbs, phase, stderr ?? "");
+    if (line) deps.log(`${phase}: ${line}`);
+  } catch { /* aviso é best-effort (#14435) */ }
+}
+
 export const DEFAULT_DEPS: NightlyChainDeps = {
   spawn: spawnWithPersistentOutput,
   resolveClaudeBin,
@@ -595,6 +652,7 @@ export const DEFAULT_DEPS: NightlyChainDeps = {
   checkWorkspaceTrust: (root, env) => checkWorkspaceTrust(root, { env }),
   checkClaudeAuth: (_root, bin, env) => checkClaudeAuthMethod(bin, env),
   describeAuthEvidence: (root, env) => formatClaudeAuthEvidence(collectClaudeAuthEvidence({ env, repoRootAbs: root })),
+  checkClaudeSignInStderr: defaultCheckClaudeSignInStderr,
 };
 
 export function runReview(repoRootAbs: string, claudeBin: string, deps: NightlyChainDeps): ReviewOutcome {
@@ -611,6 +669,7 @@ export function runReview(repoRootAbs: string, claudeBin: string, deps: NightlyC
     maxBuffer: 64 * 1024 * 1024,
   });
   const status = classifyReviewResult(r);
+  reportSignInWarning(repoRootAbs, "review", r.stderr, deps);
   // Sem os eventos stream-json (#10779): o stderr do review carrega o stream inteiro.
   const tail = readableTail(`${r.stdout ?? ""}\n${r.stderr ?? ""}${r.error ? `\n${r.error.message}` : ""}`);
   const summary = status === "ok" ? (deps.readReviewSummary?.(repoRootAbs) ?? null) : null;
@@ -630,6 +689,8 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
   // "fila vazia" e "abortou cedo" eram a mesma linha `overnight=ok`.
   const result = parseStreamResult(r.stdout ?? "");
   deps.log(formatStreamResult(result));
+  // Aviso de fim do login no stderr (#14435), em qualquer exit.
+  reportSignInWarning(repoRootAbs, "overnight", r.stderr, deps);
   // Defesa depois da run (#11383): o preflight leu o arquivo, mas quem decide
   // é o CLI. Se ele anunciou no stderr que ignorou a allowlist, a rodada
   // inteira rodou sem permissões, qualquer que seja o exit.

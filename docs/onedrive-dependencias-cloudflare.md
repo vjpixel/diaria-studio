@@ -600,6 +600,7 @@ Task fora do systemd: `diaria-short-video-relacionado` (Neo, `5 6 * * 1-5`,
 | Diaria-Kit-Subscriber-State-Transition-Alarm | daily 11:15 | armada | `scripts/kit-subscriber-state-transition-alarm.ts` | `kit-subscriber-state-transition-alarm/.alarm-check.log` |  | G8, G10 |
 | Diaria-Codex-Credential-Alarm | daily 10:50 | armada | `scripts/codex-credential-alarm.ts` | `codex-credential-alarm/.alarm.log` |  | G10 |
 | Diaria-Doppler-Token-Expiry-Alarm | daily 11:00 | armada | `scripts/doppler-token-expiry-alarm.ts` | `doppler-token-expiry-alarm/.alarm.log` |  | G10 |
+| Diaria-Claude-Login-Expiry-Alarm | daily 11:02 | declarada | `scripts/claude-login-expiry-alarm.ts` | `claude-login-expiry-alarm/.alarm.log` |  | G10 |
 | Diaria-LinkedIn-Personal | daily 07:46 | armada | `scripts/linkedin-personal-token-alarm.ts` | `linkedin-personal/.task.log` |  | G10 |
 | Diaria-Neo-Readiness-Alarm | daily 11:42 | declarada | `scripts/neo-readiness-alarm.ts` | `failover/.neo-readiness-alarm.log` |  | G10 |
 | Diaria-LinkedIn-Personal-Catchup | interval 1h | desarmada | `scripts/publish-linkedin-personal.ts` | `linkedin-personal/.catchup.log` |  | G10 |
