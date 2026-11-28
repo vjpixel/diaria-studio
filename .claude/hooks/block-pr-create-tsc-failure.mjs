@@ -96,6 +96,7 @@ const ENV_ASSIGNMENTS = String.raw`(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*`;
 const ENV_PREFIXED_PR_CREATE_RE = new RegExp(
   `${SEGMENT_START}(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)+gh\\s+pr\\s+create\\b`,
 );
+const PR_CREATE_AT_RE = new RegExp(`\\bgh\\s+pr\\s+create\\b`);
 const BYPASS_ASSIGNMENT_RE = new RegExp(
   `${SEGMENT_START}${ENV_ASSIGNMENTS}${TSC_PR_GUARD_BYPASS_ENV}=1\\s+${ENV_ASSIGNMENTS}gh\\s+pr\\s+create\\b`,
 );
@@ -217,11 +218,30 @@ export function isTypecheckRelevantPath(path) {
   return /\.(?:ts|mts|cts|tsx|json)$/i.test(p);
 }
 
-/** Valor de `--base`/`-B` do `gh pr create`, fora de aspas e heredoc; `null` se ausente. */
+/**
+ * Valor de `--base`/`-B` do `gh pr create`, fora de aspas e heredoc; `null` se
+ * ausente. Só lê o segmento que começa no `gh pr create` e vai até o próximo
+ * separador (`&&`, `;`, `||`, `|`, newline): o `-B x` de um `git checkout -B x
+ * && gh pr create` não é a base da PR.
+ */
 export function prCreateBaseFlag(command) {
   if (typeof command !== "string") return null;
-  const m = /(?:^|\s)(?:--base(?:=|\s+)|-B\s+)([A-Za-z0-9._\/-]+)/.exec(liveCommandText(command));
+  const live = liveCommandText(command);
+  // Só LOCALIZA o segmento (o comando já foi reconhecido por
+  // isTscGuardedPrCreate); a detecção segue sendo a do guard de PII (#13550).
+  const start = PR_CREATE_AT_RE.exec(live);
+  if (!start) return null;
+  const rest = live.slice(start.index + start[0].length);
+  const segment = rest.split(/&&|\|\||;|\||\n/)[0];
+  const m = /(?:^|\s)(?:--base(?:=|\s+)|-B\s+)([A-Za-z0-9._\/-]+)/.exec(segment);
   return m ? m[1] : null;
+}
+
+/** Linhas não vazias da saída de um git; `null` se o git falhou. */
+function gitLines(args, cwd, spawnFn) {
+  const out = gitOut(["-c", "core.quotePath=false", ...args], cwd, spawnFn);
+  if (out === null) return null;
+  return out.split(/\r?\n/).filter((l) => l.trim() !== "");
 }
 
 function gitOut(args, cwd, spawnFn) {
@@ -238,10 +258,15 @@ function gitOut(args, cwd, spawnFn) {
 
 /**
  * Arquivos do diff da PR: merge-base(base remota, HEAD)..HEAD, a mesma régua
- * do gate de tamanho do CI (#9403). Base: `--base` do comando (como
+ * do gate de tamanho do CI (#9403), MAIS o working tree (staged + unstaged,
+ * `git diff HEAD`, e não rastreados fora do `.gitignore`): o hook roda antes
+ * do comando inteiro, então num `git commit ... && gh pr create` o `.ts` que
+ * vai entrar ainda não está no HEAD. Base: `--base` do comando (como
  * `origin/{base}`), senão `origin/HEAD`, senão `origin/main`/`origin/master`.
- * `null` quando não deu pra calcular (sem remoto, git falhou) — o chamador
- * segue checando, nunca pula por falta de dado.
+ * Diffs com `--no-renames` (rename conta as duas pontas) e
+ * `core.quotePath=false` (nome não-ASCII sai cru, não entre aspas com escape
+ * octal). `null` quando não deu pra calcular (sem remoto, git falhou) — o
+ * chamador segue checando, nunca pula por falta de dado.
  */
 export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
   const candidates = [];
@@ -253,9 +278,11 @@ export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
   for (const base of candidates) {
     const mb = gitOut(["merge-base", base, "HEAD"], cwd, spawnFn)?.trim();
     if (!mb) continue;
-    const out = gitOut(["diff", "--name-only", mb, "HEAD"], cwd, spawnFn);
-    if (out === null) return null;
-    return out.split(/\r?\n/).filter((l) => l.trim() !== "");
+    const committed = gitLines(["diff", "--name-only", "--no-renames", mb, "HEAD"], cwd, spawnFn);
+    const worktree = gitLines(["diff", "--name-only", "--no-renames", "HEAD"], cwd, spawnFn);
+    const untracked = gitLines(["ls-files", "--others", "--exclude-standard"], cwd, spawnFn);
+    if (committed === null || worktree === null || untracked === null) return null;
+    return [...new Set([...committed, ...worktree, ...untracked])];
   }
   return null;
 }

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -521,6 +521,48 @@ describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
     }
   });
 
+  // Review da PR #14423, F1: o hook roda ANTES do comando inteiro, então num
+  // `git commit ... && gh pr create` o `.ts` que vai entrar ainda não está no
+  // HEAD. O working tree entra no conjunto.
+  it("`.ts` rastreado modificado e não commitado (git commit && gh pr create) → checa e bloqueia sem tsc", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n", "a.ts": "export const a = 1;\n" } });
+    try {
+      git(["reset", "-q", "--soft", "HEAD~1"], repo); // a.ts e README voltam a staged
+      git(["commit", "-q", "-m", "so-readme", "--", "README.md"], repo);
+      writeFileSync(join(repo, "a.ts"), "export const a = 2;\n"); // staged + unstaged
+      const cmd = 'git commit -am "ts" && gh pr create --title t --body b';
+      assert.equal(prDiffTouchesTypecheck(repo, cmd), true);
+      assert.equal(run(repo, cmd).out?.hookSpecificOutput?.permissionDecision, "deny");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("`.ts` não rastreado (fora do .gitignore) conta; ignorado não conta", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n", ".gitignore": "ign/\n" } });
+    try {
+      mkdirSync(join(repo, "ign"));
+      writeFileSync(join(repo, "ign", "x.ts"), "export {};\n");
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), false);
+      writeFileSync(join(repo, "novo.ts"), "export {};\n");
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("rename de .ts para .md conta (--no-renames mostra as duas pontas)", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "velho.ts": "export {};\n" } });
+    try {
+      git(["update-ref", "refs/remotes/origin/main", "HEAD"], repo);
+      git(["mv", "velho.ts", "velho.md"], repo);
+      git(["commit", "-q", "-m", "rename"], repo);
+      assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("isTypecheckRelevantPath: fonte TS e qualquer .json (resolveJsonModule)", () => {
     for (const p of ["a.ts", "src/b.tsx", "c.mts", "d.cts", "types/e.d.ts", "tsconfig.json", "pkg/tsconfig.test.json", "package.json", "package-lock.json", "docs/x.json", "platform.config.json", "seed/X.JSON"]) {
       assert.equal(isTypecheckRelevantPath(p), true, p);
@@ -536,5 +578,10 @@ describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
     assert.equal(prCreateBaseFlag("gh pr create -B master"), "master");
     assert.equal(prCreateBaseFlag('gh pr create --body "use --base x"'), null);
     assert.equal(prCreateBaseFlag("gh pr create --fill"), null);
+    // Review da PR #14423, F4: só o segmento do `gh pr create` conta.
+    assert.equal(prCreateBaseFlag("git checkout -B x && gh pr create --fill"), null);
+    assert.equal(prCreateBaseFlag("git checkout -B x && gh pr create -B main"), "main");
+    assert.equal(prCreateBaseFlag("gh pr create --fill && git branch -B y"), null);
+    assert.equal(prCreateBaseFlag("git log --base z"), null);
   });
 });
