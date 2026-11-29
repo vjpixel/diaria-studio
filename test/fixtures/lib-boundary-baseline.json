@@ -71,7 +71,6 @@
   ],
   "scriptsImportWorkersSrc": [
     "scripts/studio-ui/dashboard-clarice.ts -> workers/brevo-dashboard/src/brevo-api.ts",
-    "scripts/studio-ui/dashboard-clarice.ts -> workers/brevo-dashboard/src/sections-core.ts",
-    "scripts/studio-ui/dashboard-diaria.ts -> workers/diaria-dashboard/src/index.ts"
+    "scripts/studio-ui/dashboard-clarice.ts -> workers/brevo-dashboard/src/sections-core.ts"
   ]
 }

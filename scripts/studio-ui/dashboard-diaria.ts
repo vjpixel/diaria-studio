@@ -3,7 +3,8 @@
  *
  * Reusa a lógica de agregação (`buildDashboardData`, de
  * `scripts/build-diaria-dashboard-data.ts`) e de render (`renderDashboardHtml`,
- * de `workers/diaria-dashboard/src/index.ts`) do dashboard operacional diário
+ * de `scripts/lib/shared/diaria-dashboard-render.ts`, o mesmo módulo que o
+ * Worker `workers/diaria-dashboard` reexporta, #13994) do dashboard operacional diário
  * para servir o MESMO HTML como painel local do studio-server — zero fork de
  * template, sem tocar KV/Cloudflare, lendo direto de `data/` (sempre fresco).
  *
@@ -35,38 +36,16 @@
  * `existsSync`/`loadHealth` "gracioso se não existir" documentados no
  * próprio arquivo).
  *
- * Nota técnica: `renderDashboardHtml` é importado via `import()` DINÂMICO
- * (não `import { ... } from "..."` estático) — reproduzido em isolamento:
- * um `import` estático de `workers/diaria-dashboard/src/index.ts` (só ESSE
- * arquivo especificamente; `brevo-api.ts`/`sections-core.ts` do outro worker
- * NÃO têm o mesmo problema) falha em runtime sob `node --import tsx` com
- * `SyntaxError: ... does not provide an export named 'renderDashboardHtml'`,
- * mesmo a função existindo (`export function renderDashboardHtml`) — um
- * quirk do loader ESM do Node ao analisar estaticamente esse arquivo
- * específico (é o entrypoint do Worker, `export default { async fetch... }`).
- * `import()` dinâmico contorna o problema (mesmo padrão já usado em TODO o
- * `test/build-diaria-dashboard-data.test.ts` para importar deste mesmo
- * arquivo — convenção pré-existente do repo, não uma decisão nova desta
- * fatia).
+ * Nota técnica (#13994): até o render sair do entrypoint do Worker, este
+ * arquivo o carregava por `import()` dinâmico, porque o `import` estático de
+ * `workers/diaria-dashboard/src/index.ts` falhava sob `node --import tsx`
+ * (`does not provide an export named 'renderDashboardHtml'`). O módulo de
+ * `scripts/lib/shared/` não é entrypoint de Worker e entra por import
+ * estático normal.
  */
 
 import { buildDashboardData } from "../build-diaria-dashboard-data.ts";
-
-type RenderDashboardHtmlFn = (
-  data: ReturnType<typeof buildDashboardData>,
-  opts?: { studioMode?: boolean },
-) => string;
-
-let renderDashboardHtmlPromise: Promise<RenderDashboardHtmlFn> | null = null;
-
-function loadRenderDashboardHtml(): Promise<RenderDashboardHtmlFn> {
-  if (!renderDashboardHtmlPromise) {
-    renderDashboardHtmlPromise = import("../../workers/diaria-dashboard/src/index.ts").then(
-      (mod) => mod.renderDashboardHtml,
-    );
-  }
-  return renderDashboardHtmlPromise;
-}
+import { renderDashboardHtml } from "../lib/shared/diaria-dashboard-render.ts";
 
 /**
  * Agrega + renderiza o dashboard operacional diário completo (Visão geral,
@@ -77,7 +56,6 @@ function loadRenderDashboardHtml(): Promise<RenderDashboardHtmlFn> {
  */
 export async function buildDiariaDashboardHtml(): Promise<string> {
   const data = buildDashboardData();
-  const renderDashboardHtml = await loadRenderDashboardHtml();
   // #3861: studioMode:true liga o botão "Atualizar É IA?" — SÓ aqui, nunca no
   // fetch handler do Worker de produção (que chama renderDashboardHtml(data)
   // sem 2º argumento).
