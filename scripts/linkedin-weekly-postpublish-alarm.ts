@@ -16,20 +16,38 @@ export function jsonLines(raw: string): Row[] {
     try { return JSON.parse(line); } catch { return { malformed: true }; }
   });
 }
+/**
+ * #14446: o run-log é append-only e guarda lixo histórico (texto cru de scripts antigos). Só conta
+ * linha ilegível depois da última linha válida com timestamp <= fireAt: antes dela, a linha não
+ * pode ser um evento desta conferência. Sem essa âncora, toda linha ilegível conta.
+ */
+export function malformedSince(logs: Row[], fire: number): boolean {
+  let start = 0;
+  logs.forEach((r, i) => {
+    if (!r.malformed && Date.parse(String(r.timestamp)) <= fire) start = i + 1;
+  });
+  return logs.slice(start).some(r => r.malformed);
+}
 /** Avalia só após 3h de tolerância; datas inválidas nunca contam como sucesso. */
 export function evaluate(expected: Expected, results: (Row | null)[], rotation: Row[], logs: Row[], now: Date): string[] {
   const fire = Date.parse(expected.fireAt);
   if (!Number.isFinite(fire)) return ["marcador com fireAt inválido"];
   if (now.getTime() < fire + 3 * 3600_000) return [];
   const problems: string[] = [];
+  const fresh = (r: Row | null): r is Row => !!r && Date.parse(String(r.em)) > fire;
   results.forEach((r, i) => {
-    if (!r || !(Date.parse(String(r.em)) > fire)) problems.push(`${i === 0 ? "ln-feed-post-mention.json" : "ln-article-mention.json"}: resultado ausente, inválido ou anterior ao fireAt`);
+    if (!fresh(r)) problems.push(`${i === 0 ? "ln-feed-post-mention.json" : "ln-article-mention.json"}: resultado ausente, inválido ou anterior ao fireAt`);
   });
   const date = expected.publishMonday;
   const iso = /^\d{6}$/.test(date) ? `20${date.slice(0, 2)}-${date.slice(2, 4)}-${date.slice(4, 6)}` : date;
-  if (!rotation.some(r => r.kind === "linkedin_article" && (r.date === date || r.date === iso))) problems.push("registro linkedin_article da segunda ausente");
+  // #14446: menção do post reprovada (resultado fresco com ok !== true) é o caminho em que o
+  // roteiro manda NÃO gravar o --record e mandar o --alert. A task rodou e avisou; falha do envio
+  // já aparece como evento error abaixo. Só a falta do registro com menção aprovada é problema.
+  const feed = results[0];
+  const mentionRejected = fresh(feed) && feed.ok !== true;
+  if (!mentionRejected && !rotation.some(r => r.kind === "linkedin_article" && (r.date === date || r.date === iso))) problems.push("registro linkedin_article da segunda ausente");
   if (logs.some(r => r.agent === "linkedin-weekly-postpublish-check" && r.level === "error" && (r.details as Row | undefined)?.cycle === expected.cycle && Date.parse(String(r.timestamp)) > fire)) problems.push("evento error da conferência após fireAt (o alerta pode não ter sido entregue)");
-  if (rotation.some(r => r.malformed) || logs.some(r => r.malformed)) problems.push("jsonl ilegível: não foi possível conferir todos os registros");
+  if (rotation.some(r => r.malformed) || malformedSince(logs, fire)) problems.push("jsonl ilegível: não foi possível conferir todos os registros");
   return problems;
 }
 
