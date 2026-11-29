@@ -16,7 +16,7 @@
  *               que reaplica as travas de conteúdo do Circle), e manda e-mail ao
  *               editor com o resultado em TODOS os casos — Publicado, Ambíguo,
  *               Falhou ou Não enviado.
- *   --approve   grava a aprovação do ciclo (sha256 da seleção atual). Roda no
+ *   --approve   grava a aprovação do ciclo (hashes da seleção atual e do Markdown renderizado). Roda no
  *               fim do `/diaria-stack`, com o editor presente. Recusa seleção
  *               fora das regras do canal ou com título não revisado.
  *   --revoke    apaga a aprovação do ciclo (a task de segunda não envia).
@@ -71,6 +71,7 @@ import {
   parseStoredCircleStackSelection,
   readCircleStackPublishedState,
   runCircleStack,
+  resolveCircleStackConfig,
 } from "./publish-circle-stack.ts";
 import { runCircleStackEmail, type StackEmailResult } from "./publish-circle-stack-email-kit.ts";
 import { StackEmailGuardError, StackEmailIncidentError } from "./lib/circle-stack-email-channel.ts";
@@ -216,7 +217,7 @@ export function resolveCyclePaths(dataRoot: string, publishMonday: string): Cycl
 }
 
 /** `--approve`: grava a aprovação do ciclo sobre a seleção atual. Lança se a seleção não pode sair. */
-export function approveCircleStackCycle(paths: CyclePaths, now: Date): { approvalPath: string; sha256: string } {
+export function approveCircleStackCycle(paths: CyclePaths, now: Date, platformConfig: Record<string, unknown> = {}): { approvalPath: string; sha256: string } {
   // #11868: a task só envia o ciclo da própria segunda; aprovar uma segunda já
   // passada grava uma aprovação que nada consome e o editor acha que o post sai.
   // #12110: "hoje" em BRT (fuso do timer), não no relógio do processo.
@@ -257,7 +258,7 @@ export function approveCircleStackCycle(paths: CyclePaths, now: Date): { approva
       `⚠ State do ciclo ${paths.cycle} é ambíguo (${paths.statePath}): a task de segunda vai recusar o envio até alguém conferir o Radar.`,
     );
   }
-  const approval = buildCircleStackApproval(paths.cycle, raw, now);
+  const approval = buildCircleStackApproval(paths.cycle, raw, now, { subscribeUrl: resolveCircleStackConfig(platformConfig).subscribeUrl ?? undefined });
   writeFileAtomic(paths.approvalPath, JSON.stringify(approval, null, 2));
   return { approvalPath: paths.approvalPath, sha256: approval.selection_sha256 };
 }
@@ -296,7 +297,7 @@ export async function runScheduledCircleStackPublish(
       reason: `execução em ${today}, fora da segunda de publicação ${paths.publishMonday} (catch-up do timer) — envio atrasado só à mão`,
     };
   } else {
-    const approval = checkCircleStackApproval(readIfExists(paths.approvalPath), readIfExists(paths.selectionPath), paths.cycle);
+    const approval = checkCircleStackApproval(readIfExists(paths.approvalPath), readIfExists(paths.selectionPath), paths.cycle, { subscribeUrl: resolveCircleStackConfig(deps.platformConfig).subscribeUrl ?? undefined });
     if (!approval.ok) {
       outcome = { kind: "nao-enviado", reason: approval.reason };
     } else {
@@ -349,9 +350,9 @@ export async function runScheduledCircleStack(argv: string[], deps: ScheduledCir
     return 0;
   }
   if (hasFlag(argv, "approve")) {
-    const res = approveCircleStackCycle(paths, now());
+    const res = approveCircleStackCycle(paths, now(), deps.platformConfig);
     console.log(`Ciclo ${paths.cycle} aprovado para o envio de ${publishMonday} às 06:00 BRT: ${res.approvalPath} (sha256 ${res.sha256.slice(0, 12)}).`);
-    console.log("Editar a seleção depois daqui invalida a aprovação; aprove de novo.");
+    console.log("Mudar a seleção ou o Markdown renderizado depois daqui invalida a aprovação; aprove de novo.");
     return 0;
   }
 

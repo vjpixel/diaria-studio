@@ -15,6 +15,10 @@ import {
   type CircleStackItem,
   type CircleStackSelection,
 } from "../scripts/lib/circle-stack-render.ts";
+import { buildStackPostPayload, escapeLooseAngleBrackets } from "../scripts/lib/stack-webhook.ts";
+import { buildCircleStackApproval, checkCircleStackApproval, sha256Hex } from "../scripts/lib/circle-stack-schedule.ts";
+import { buildStackWriterInput } from "../scripts/lib/circle-stack-copy.ts";
+import { scoreCandidate } from "../scripts/lib/circle-stack-select.ts";
 import { renderStackEmail } from "../scripts/lib/circle-stack-email-render.ts";
 import { renderCircleStackPreviewHtml } from "../scripts/lib/circle-stack-preview-html.ts";
 
@@ -129,5 +133,57 @@ describe("#14420 — prévia HTML", () => {
     assert.ok(html.includes(`<a href="${editionHref().replace(/&/g, "&amp;")}">Edição de 02/11</a>`), "link da edição do item");
     assert.ok(!html.includes("Segundo parágrafo que não sai."));
     assert.ok(!html.includes("Por que isso importa"));
+  });
+});
+
+
+describe("#14428 — follow-ups", () => {
+  it("firstParagraph reconhece quebra simples e CRLF", () => {
+    assert.equal(firstParagraph(" A.\nB. "), "A.");
+    assert.equal(firstParagraph(" A.\r\nB. "), "A.");
+  });
+  it("Markdown do Circle preserva títulos, negrito e links no payload", () => {
+    const post = renderCircleStackPost(selection());
+    assert.equal(escapeLooseAngleBrackets(post.markdown), post.markdown);
+    assert.deepEqual(buildStackPostPayload(post.title, post.markdown), { titulo: post.title, corpo: post.markdown });
+  });
+  it("payload escapa sinais soltos sem danificar os links da edição", () => {
+    const sel = selection();
+    sel.destaques[0].body = "Modelo < 1B e custo > US$ 1.\nTrecho omitido.";
+    const post = renderCircleStackPost(sel);
+    const payload = buildStackPostPayload(post.title, post.markdown);
+    assert.equal(payload.corpo, escapeLooseAngleBrackets(post.markdown));
+    assert.ok(payload.corpo.includes("Modelo \\< 1B e custo > US$ 1."));
+    assert.ok(payload.corpo.includes(`[Edição de 02/11](${editionHref(2)})`));
+    assert.ok(!payload.corpo.includes("Trecho omitido"));
+  });
+  it("aprovação exige hash do Markdown atual e recusa registros antigos", () => {
+    const raw = JSON.stringify(selection());
+    const approval = buildCircleStackApproval("26w45", raw, new Date());
+    assert.equal(approval.markdown_sha256, sha256Hex(renderCircleStackPost(selection()).markdown));
+    assert.equal(checkCircleStackApproval(JSON.stringify(approval), raw, "26w45").ok, true);
+    assert.equal(checkCircleStackApproval(JSON.stringify({ ...approval, markdown_sha256: "render antigo" }), raw, "26w45").ok, false);
+    const { markdown_sha256, ...legacy } = approval;
+    assert.equal(checkCircleStackApproval(JSON.stringify(legacy), raw, "26w45").ok, false);
+  });
+  it("aprovação acompanha a URL de assinatura usada no envio", () => {
+    const raw = JSON.stringify(selection());
+    const opts = { subscribeUrl: "https://diar.ia.br/assine" };
+    const approval = JSON.stringify(buildCircleStackApproval("26w45", raw, new Date(), opts));
+    assert.equal(checkCircleStackApproval(approval, raw, "26w45", opts).ok, true);
+    assert.equal(checkCircleStackApproval(approval, raw, "26w45").ok, false);
+  });
+  it("abertura e afinidade dos destaques ignoram texto que não sai", () => {
+    const sel = selection();
+    const d = sel.destaques[0];
+    d.body = "Primeiro parágrafo.\nCursor e agentes no segundo.";
+    d.why = "Cursor e agentes na justificativa.";
+    const input = buildStackWriterInput(sel, "copy.json");
+    assert.equal(input.destaques[0].body, firstParagraph(d.body));
+    assert.equal("why" in input.destaques[0], false);
+    const candidate = { ...d, destaqueN: 2 as const, kind: "destaque" as const, category: "", section: "destaque" as const };
+    const cut = scoreCandidate({ ...candidate, body: firstParagraph(d.body), why: "" });
+    assert.equal(scoreCandidate(candidate).score, cut.score);
+    assert.deepEqual(scoreCandidate(candidate).matchedTerms, cut.matchedTerms);
   });
 });

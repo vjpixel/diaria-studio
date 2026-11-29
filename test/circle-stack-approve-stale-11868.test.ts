@@ -22,9 +22,9 @@ function selectionFor(publishMonday: string): string {
   const cycle = resolveWeeklyLinkedinCycle(publishMonday)!.cycle;
   return JSON.stringify({
     cycle,
-    contentWindow: [],
+    contentWindow: ["261102", "261103", "261104", "261105", "261106"],
     weeklyEditions: [],
-    destaques: [],
+    destaques: [{ editionDate: "261103", url: "https://exemplo.com.br/destaque", title: "Novo modelo chega para todos os usuários", body: "Primeiro parágrafo.", why: "" }],
     lancamentos: [],
     useMelhor: [],
     radar: [
