@@ -34,6 +34,8 @@ export interface DispatchOptions {
   filterStepMs?: number;
   /** Teto da fase de filtros inteira, em ms (#14302). */
   filterTotalMs?: number;
+  /** Script da Worker de filtros (padrão: `pretooluse-bash-dispatch-filter.mjs`); costura de teste para simular partida lenta (#14451). */
+  filterScript?: string;
 }
 export function worstCaseMs(guards?: readonly DispatchGuard[]): number;
 export function combineHookOutputs(
