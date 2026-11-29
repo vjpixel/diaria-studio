@@ -65,6 +65,12 @@ const TRANSIENT_NETWORK_PATTERNS: readonly RegExp[] = [
   /error connecting to \S+/i,
   /\bserver misbehaving\b/i,
   /network is unreachable/i,
+  // #14472 (queda de 29/11): sem rota default, o `gh` (Go) imprime
+  // `dial tcp 4.228.31.149:443: connect: no route to host` e o `git`/curl
+  // `Failed to connect to github.com port 443 after 39 ms: Could not connect
+  // to server` — nenhum dos dois trazia os códigos POSIX acima.
+  /no route to host/i,
+  /Failed to connect to \S+ port \d+/i,
 ];
 
 /** `true` quando a saída de um passo traz assinatura de falha de rede. */

@@ -72,6 +72,10 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     steps: [{ key: "alarm", script: "scripts/apoios-diff-alarm.ts" }],
     logPath: "apoia-se/.diff-alarm.log",
     schedule: { kind: "daily", hour: 9, minute: 45 },
+    // #14472: caiu na queda de 29/11 (Kit com `EHOSTUNREACH`). Nunca aplica
+    // `--push` no Kit; o único envio é o alarme ao editor, idempotente por
+    // fingerprint do diff, e o ciclo de reconciliação é idempotente via store.
+    retryOnTransientNetwork: true, // #13017
     issue: "#4485 item 2",
   },
   {
@@ -1090,6 +1094,10 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // (rodar o resgate manual da Ação 1 da issue) é ação do editor, então
     // detectar de madrugada não adianta.
     schedule: { kind: "daily", hour: 10, minute: 35 },
+    // #14472: caiu na queda de 29/11 (Kit com `EHOSTUNREACH`). Só lê o Kit
+    // (2 GETs) e alarma o editor com idempotência por fingerprint: rerrodar
+    // não envia nada a terceiros.
+    retryOnTransientNetwork: true, // #13017
     issue: "#6810",
   },
   {
@@ -3215,6 +3223,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // Diaria-Overnight-Watchdog 18:00-09:00, e a extinta edição de
     // madrugada), sem colidir com nenhuma daily/weekly existente.
     schedule: { kind: "daily", hour: 10, minute: 45 },
+    // #14472: caiu na queda de 29/11 (`gh pr list` sem rota) e só voltou com
+    // restart manual. Rerrodar é seguro: sem `gh` o script aborta antes de
+    // apagar qualquer coisa (fail-closed), e apagar branch já mergeada é
+    // idempotente.
+    retryOnTransientNetwork: true, // #13017
     issue: "#6802",
   },
   {

@@ -65,12 +65,23 @@ function normalizeLabels(entry: GhIssueListEntry): string[] {
 /** Busca TODAS as issues abertas (labels+body+state). `null` em falha do
  * `gh` — nunca segue avaliando sobre um resultado parcial/vazio que pareça
  * "backlog limpo". */
-export function fetchOpenBacklog(cwd: string, limit: number, ghRun: GhRunFn = spawnGhSync): BacklogIssueInput[] | null {
+export function fetchOpenBacklog(
+  cwd: string,
+  limit: number,
+  ghRun: GhRunFn = spawnGhSync,
+  onGhError?: (stderr: string) => void,
+): BacklogIssueInput[] | null {
   const res = ghRun(
     ["issue", "list", "--state", "open", "--json", "number,title,url,state,body,labels", "--limit", String(limit)],
     cwd,
   );
-  if (res.status !== 0) return null;
+  if (res.status !== 0) {
+    // #14472: o stderr do `gh` precisa chegar à saída do passo — é nele que o
+    // task-runner procura a assinatura de rede para reagendar a unit (#13017).
+    // Sem ele a queda de 29/11 virou falha comum, sem retry.
+    onGhError?.(res.stderr ?? "");
+    return null;
+  }
   try {
     const entries = JSON.parse(res.stdout) as GhIssueListEntry[];
     return entries.map((e) => ({
@@ -231,7 +242,10 @@ async function main(): Promise<void> {
   const limit = getIntArg(argv, "limit", { min: 1 }) ?? DEFAULT_LIMIT;
 
   const now = new Date();
-  const issues = fetchOpenBacklog(ROOT, limit);
+  const issues = fetchOpenBacklog(ROOT, limit, spawnGhSync, (stderr) => {
+    const detail = stderr.trim();
+    if (detail) console.error(`${LOG_PREFIX} stderr do gh: ${detail}`);
+  });
   if (issues === null) {
     console.error(`${LOG_PREFIX} 'gh issue list' falhou — não avalia, não corrige. Checar 'gh auth status'.`);
     process.exitCode = 1;

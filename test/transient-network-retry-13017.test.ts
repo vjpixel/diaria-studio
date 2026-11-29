@@ -235,6 +235,12 @@ describe("registro: quem tem retry de rede (#13017)", () => {
     "Diaria-Ai-Fetch-Report",
     "Diaria-Dmarc-Drain",
     "Diaria-Backlog-Reconcile",
+    // #14472: caíram na queda de 29/11 e só voltaram com restart manual.
+    // Leitura + alarme ao editor com fingerprint (Apoios-Diff, Kit-Doi) e GC
+    // fail-closed sem `gh` (Branch-Cleanup); rerrodar não envia a terceiros.
+    "Diaria-Apoios-Diff-Alarm",
+    "Diaria-Kit-Doi-Orphan-Guard",
+    "Diaria-Branch-Cleanup",
     // Enviam, com idempotência conferida (decisão do editor 15/11/2026), no
     // modo "step-declares": o script só sai 105 com queda de rede ANTES de
     // gravar a seleção; depois disso sai 4 (contatos presos, sem retry), e o
