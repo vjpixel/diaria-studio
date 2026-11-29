@@ -20,6 +20,12 @@ import { stripQuotedSpans as stripQuotedSpansB, stripHeredocSpans as stripHeredo
 import { stripQuotedSpans as stripQuotedSpansC, stripHeredocSpans as stripHeredocSpansC } from "../.claude/hooks/block-handwritten-pr-checks-loop.mjs";
 import { stripHeredocSpans as stripHeredocSpansD } from "../.claude/hooks/block-npm-install-node-modules-symlink.mjs";
 
+// #14448: 5ª cópia, em `block-worktree-alien-commit.mjs` (sem `.d.mts`):
+// import dinâmico por URL para não somar um TS7016 no ratchet.
+const { stripHeredocSpans: stripHeredocSpansE }: { stripHeredocSpans: (command: string) => string } = await import(
+  new URL("../.claude/hooks/block-worktree-alien-commit.mjs", import.meta.url).href
+);
+
 const QUOTED_SPAN_CASES = [
   "",
   "git push",
@@ -45,6 +51,9 @@ const HEREDOC_CASES = [
   // #9197: here-string (`<<<`) não é heredoc.
   "cat <<< foo\ngit push\nfoo",
   "cat <<<EOF\ngit push\nEOF",
+  // #14448 (review): `<<` dentro de `$((…))` é shift, não heredoc (insideArithmetic, #9214).
+  "echo $((1<<2))\ngit commit",
+  "x=$(( a << b ))\ncat <<EOF\ngit push\nEOF\necho fim",
 ];
 
 describe("Paridade stripQuotedSpans entre os 2 hooks (#7896)", () => {
@@ -83,6 +92,15 @@ describe("Paridade stripHeredocSpans da 4ª cópia (block-npm-install-node-modul
   for (const input of HEREDOC_CASES) {
     it(`casa para: ${JSON.stringify(input)}`, () => {
       assert.equal(stripHeredocSpansD(input), stripHeredocSpansB(input));
+    });
+  }
+});
+
+// #14448: a 5ª cópia, mais o caso do incidente (apóstrofo no corpo).
+describe("Paridade stripHeredocSpans da 5ª cópia (block-worktree-alien-commit, #14448)", () => {
+  for (const input of [...HEREDOC_CASES, "cat > /tmp/msg <<'EOF'\nfix: don't break X\nEOF\ngit commit -F /tmp/msg"]) {
+    it(`casa para: ${JSON.stringify(input)}`, () => {
+      assert.equal(stripHeredocSpansE(input), stripHeredocSpansB(input));
     });
   }
 });
