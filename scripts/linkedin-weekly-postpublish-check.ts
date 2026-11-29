@@ -10,7 +10,9 @@
  *   # definição da task local do app desktop (JSON pro create_scheduled_task)
  *   npx tsx scripts/linkedin-weekly-postpublish-check.ts --task-spec --date 261130 [--time 09:30]
  *
+ *   # (o --task-spec também guarda o JSON em _internal/ln-postpublish-task-spec.json, #14447)
  *   # depois de criar a task: grava _internal/ln-postpublish-expected.json ({cycle, fireAt, ...})
+ *   # com o fireAt da definição guardada pelo --task-spec (não recalcula pelo config)
  *   npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-expected --date 261130 [--time 09:30]
  *
  *   # JavaScript para o javascript_tool na página do artigo publicado
@@ -101,6 +103,57 @@ export async function runPostPublishAlert(opts: {
   return 0;
 }
 
+/**
+ * Definição impressa pelo `--task-spec`, guardada no ciclo (#14447). É a MESMA
+ * fonte do JSON que vira a task: o `--mark-expected` lê o `fireAt` daqui em vez
+ * de recalcular pelo config, que divergia quando o editor agendava com `--time`
+ * e esquecia de repeti-lo no `--mark-expected`.
+ */
+export const POSTPUBLISH_TASK_SPEC_REL = "_internal/ln-postpublish-task-spec.json";
+
+/** Grava a definição do `--task-spec` no ciclo (#14447). */
+export function writeTaskSpec(cycleDir: string, spec: PostPublishTaskSpec): string {
+  const path = resolve(cycleDir, POSTPUBLISH_TASK_SPEC_REL);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileAtomic(path, JSON.stringify(spec, null, 2) + "\n");
+  return path;
+}
+
+/**
+ * Pure (#14447): escolhe a definição que o `--mark-expected` grava no marcador.
+ * Com a definição salva pelo `--task-spec` do mesmo ciclo e segunda, ela vence:
+ * é dela que saiu o `fireAt` da task criada. `--time` divergente da salva é
+ * erro (a task foi criada com outro horário; rode o `--task-spec` de novo).
+ * Sem definição salva (ou ilegível/de outro ciclo), recalcula com `rebuild`,
+ * o caminho anterior, e devolve `source: "recalculada"` para o aviso.
+ */
+export function resolveMarkExpectedSpec(opts: {
+  saved: unknown;
+  cycle: string;
+  publishMonday: string;
+  time: string | undefined;
+  rebuild: () => PostPublishTaskSpec;
+}): { spec: PostPublishTaskSpec; source: "task-spec" | "recalculada" } {
+  const s = opts.saved as Partial<PostPublishTaskSpec> | null;
+  const valid =
+    !!s &&
+    s.cycle === opts.cycle &&
+    s.publishMonday === opts.publishMonday &&
+    typeof s.fireAt === "string" &&
+    Number.isFinite(Date.parse(s.fireAt)) &&
+    typeof s.publishTime === "string" &&
+    typeof s.taskId === "string";
+  if (!valid) return { spec: opts.rebuild(), source: "recalculada" };
+  const spec = s as PostPublishTaskSpec;
+  if (opts.time !== undefined && opts.time !== spec.publishTime) {
+    throw new Error(
+      `--time ${opts.time} difere do horário da task (${spec.publishTime}, ${POSTPUBLISH_TASK_SPEC_REL}): ` +
+        `se a task foi criada com outro horário, rode --task-spec com o --time certo, atualize a task e repita o --mark-expected.`,
+    );
+  }
+  return { spec, source: "task-spec" };
+}
+
 /** Grava o marcador de task criada (#14421), lido pelo alarme server-side (issue de follow-up). */
 export function writeExpectedMarker(cycleDir: string, spec: PostPublishTaskSpec, now: Date): string {
   const path = resolve(cycleDir, POSTPUBLISH_EXPECTED_REL);
@@ -161,14 +214,27 @@ async function main(): Promise<number> {
 
   try {
     if (hasFlag(argv, "task-spec") || hasFlag(argv, "mark-expected")) {
-      const publishTime = time ?? configArticleTime(JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")), date);
       const now = new Date();
-      const spec = buildPostPublishTaskSpec({ cycle, publishMonday: date, publishTime, now });
+      const build = () => {
+        const publishTime = time ?? configArticleTime(JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")), date);
+        return buildPostPublishTaskSpec({ cycle, publishMonday: date, publishTime, now });
+      };
       if (hasFlag(argv, "mark-expected")) {
+        const savedPath = resolve(cycleDir, POSTPUBLISH_TASK_SPEC_REL);
+        let saved: unknown = null;
+        if (existsSync(savedPath)) {
+          try { saved = JSON.parse(readFileSync(savedPath, "utf8")); } catch { saved = null; }
+        }
+        const { spec, source } = resolveMarkExpectedSpec({ saved, cycle, publishMonday: date, time, rebuild: build });
+        if (source === "recalculada") {
+          process.stderr.write(`${LOG_PREFIX} aviso: ${savedPath} ausente ou inválido; fireAt recalculado (${time ? "--time" : "horário do config"}).\n`);
+        }
         const path = writeExpectedMarker(cycleDir, spec, now);
-        process.stderr.write(`${LOG_PREFIX} marcador gravado: ${path} (fireAt ${spec.fireAt}).\n`);
+        process.stderr.write(`${LOG_PREFIX} marcador gravado: ${path} (fireAt ${spec.fireAt}, fonte ${source}).\n`);
         return 0;
       }
+      const spec = build();
+      writeTaskSpec(cycleDir, spec);
       process.stdout.write(`${JSON.stringify(spec, null, 2)}\n`);
       return 0;
     }
