@@ -61,7 +61,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveWorktreeRemoval } from "./worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./list-processes.ts"; // #14335
-import { makeOrphanRescuer } from "./orphan-rescue.ts"; // #14335
+import { describeRescue, makeOrphanRescuer } from "./orphan-rescue.ts"; // #14335
 import {
   parseClosesIssues,
   parseRefsIssues,
@@ -971,7 +971,7 @@ export function cleanupIntegrationBranch(runner: TrainRunner, branchName: string
   if (worktreeResolved.outcome === "partial-cleaned") {
     runner.warn(
       `remoção parcial de ${worktreePath} limpa (#14335)` +
-        (worktreeResolved.rescueDir ? `; resgate em ${worktreeResolved.rescueDir}` : "; nada fora do repositório a resgatar"),
+        `; ${describeRescue(worktreeResolved.rescueDir, worktreeResolved.rescued)}`,
     );
   }
 

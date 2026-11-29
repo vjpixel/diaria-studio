@@ -209,7 +209,7 @@ import {
   cleanupPartialRemovalLeftover,
   type GitRemovalResult,
 } from "./lib/worktree-remove.ts"; // #8209, #8661, #14335
-import { makeOrphanRescuer, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335
+import { describeRescue, makeOrphanRescuer, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335
 import { listProcessesForWorktreeGuard, listProcessesStrict, type ProcessInfo } from "./lib/list-processes.ts"; // #8661, #14335
 // #7044 + #7048: a extração pro módulo compartilhado vale pro guard PURO
 // (`shouldSkipForSharedSession`, re-exportado abaixo e reusado por
@@ -1538,7 +1538,7 @@ export function runMainWithCheckers(
               orphanRemoved++;
               console.log(
                 `[cleanup-merged-worktrees] pasta de remoção parcial removida (#14335): ${orphan}` +
-                  (result.rescueDir ? ` (resgate em ${result.rescueDir})` : " (nada fora do repositório a resgatar)"),
+                  ` (${describeRescue(result.rescueDir, result.rescued)})`,
               );
             } else {
               console.warn(`[cleanup-merged-worktrees] pasta de remoção parcial preservada (#14335): ${orphan} — ${result.error}`);
@@ -1728,9 +1728,7 @@ export function runCleanupWithRealCheckers(args: Record<string, string>, repoRoo
 /** #14335: sufixo de log de uma remoção que caiu na limpeza da remoção parcial (destino do resgate). */
 export function describeRemovalOutcome(result: GitRemovalResult): string {
   if (result.outcome !== "partial-cleaned") return "";
-  return result.rescueDir
-    ? `; remoção parcial limpa (#14335), resgate em ${result.rescueDir}`
-    : "; remoção parcial limpa (#14335), nada fora do repositório a resgatar";
+  return `; remoção parcial limpa (#14335), ${describeRescue(result.rescueDir, result.rescued)}`;
 }
 
 /** Checkers reais de `runCleanupWithRealCheckers`, exportados para o teste fixar a fiação (#14335). */

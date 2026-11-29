@@ -126,6 +126,13 @@ export interface OrphanRescueResult {
    * nem links, ou quando falta o `data/` do checkout para guardar o mapa.
    */
   rescueDir: string | null;
+  /**
+   * Arquivos e links que o `rescueDir` guarda de fato (cópias em `files/` +
+   * alvos de link no `meta.json`), novos ou de um resgate reaproveitado.
+   * `0` com `rescueDir` não nulo = resgate só com o mapa `in_repo` (#14469):
+   * o log não deve dizer "resgate em ..." nesse caso.
+   */
+  rescued: number;
   /** `true` quando `rescueDir` é um resgate anterior equivalente, reaproveitado sem cópia nova. */
   reused: boolean;
   copied: number;
@@ -170,7 +177,7 @@ export function rescueOrphanDir(
     // dispensado em vez de lançar: nenhum conteúdo se perde, os blobs seguem
     // alcançáveis, e lançar aqui impediria o chamador de apagar a pasta.
     if (files.length === 0 || !existsSync(dirname(resolve(opts.rescueRoot)))) {
-      return { rescueDir: null, copied: 0, alreadyInRepo: files.length, symlinks: 0, reused: false };
+      return { rescueDir: null, rescued: 0, copied: 0, alreadyInRepo: files.length, symlinks: 0, reused: false };
     }
   }
   const over = untrackedOverLimit({ files: toCopy.length, bytes: toCopy.reduce((s, f) => s + f.size, 0) }, limits);
@@ -185,7 +192,7 @@ export function rescueOrphanDir(
   for (const l of links) symlinks[l.rel] = readlinkSync(join(dir, l.rel));
   const previous = findEquivalentRescue(opts.rescueRoot, dir, fileHashes, symlinks, inRepo);
   if (previous !== null) {
-    return { rescueDir: previous, copied: 0, alreadyInRepo: files.length - toCopy.length, symlinks: links.length, reused: true };
+    return { rescueDir: previous, rescued: toCopy.length + links.length, copied: 0, alreadyInRepo: files.length - toCopy.length, symlinks: links.length, reused: true };
   }
 
   const rescueDir = nextFreeRescueDir(join(opts.rescueRoot, rescueSubdirFor(basename(dir), nowMs)), existsSync);
@@ -216,7 +223,7 @@ export function rescueOrphanDir(
   if (statSync(join(rescueDir, "meta.json")).size !== Buffer.byteLength(metaText)) {
     throw new Error("meta.json do resgate gravado incompleto");
   }
-  return { rescueDir, copied: toCopy.length, alreadyInRepo: files.length - toCopy.length, symlinks: links.length, reused: false };
+  return { rescueDir, rescued: toCopy.length + links.length, copied: toCopy.length, alreadyInRepo: files.length - toCopy.length, symlinks: links.length, reused: false };
 }
 
 /** Cada `files/<rel>` do resgate existe e tem o sha256 esperado. */
@@ -242,7 +249,7 @@ function sameRecord(a: Record<string, string>, b: unknown): boolean {
 /**
  * Resgate anterior (`{rescueRoot}/{dia}/{nome}[-N]/meta.json`, #14335) da
  * mesma pasta `source` com os mesmos arquivos (caminho + sha256), links e
- * `in_repo`, ou `null`. Só reaproveita se cada `files/<rel>` do resgate ainda
+ * `in_repo` (ausente no meta.json legado = compatível, #14455), ou `null`. Só reaproveita se cada `files/<rel>` do resgate ainda
  * existir com o sha256 do meta.json: cópia apagada ou alterada depois faz
  * copiar de novo. `meta.json` ilegível é ignorado (copia de novo).
  */
@@ -276,7 +283,10 @@ export function findEquivalentRescue(
           meta.source === source &&
           sameRecord(files, meta.files) &&
           sameRecord(symlinks, meta.symlinks) &&
-          sameRecord(inRepo, meta.in_repo) &&
+          // Resgate legado (b801d5ead, #14351), de antes do campo `in_repo`:
+          // ausente conta como compatível, senão a pasta preservada ganha
+          // uma cópia `-2` na primeira rodada depois do trem (#14455).
+          (meta.in_repo === undefined || sameRecord(inRepo, meta.in_repo)) &&
           rescueCopiesIntact(join(rescueRoot, day, name), files)
         ) {
           return join(rescueRoot, day, name);
@@ -289,7 +299,18 @@ export function findEquivalentRescue(
   return null;
 }
 
-export type OrphanRescueFn = (dir: string) => { ok: true; rescueDir: string | null } | { ok: false; error: string };
+export type OrphanRescueFn = (dir: string) => { ok: true; rescueDir: string | null; rescued: number } | { ok: false; error: string };
+
+/**
+ * Texto de log do destino do resgate (#14469). "resgate em X" só quando X
+ * guarda alguma cópia ou link; resgate só com o `meta.json` (tudo já no repo)
+ * diz que não havia nada a resgatar e onde ficou o mapa.
+ */
+export function describeRescue(rescueDir: string | null | undefined, rescued: number | undefined): string {
+  if (rescueDir && (rescued ?? 0) > 0) return `resgate em ${rescueDir}`;
+  if (rescueDir) return `nada fora do repositório a resgatar (mapa in_repo em ${rescueDir})`;
+  return "nada fora do repositório a resgatar";
+}
 
 /** Resgate pronto para os chamadores: `data/worktree-rescue/` e os blobs alcançáveis do `repoRoot`. Nunca lança. */
 export function makeOrphanRescuer(repoRoot: string, nowMs?: () => number): OrphanRescueFn {
@@ -301,7 +322,7 @@ export function makeOrphanRescuer(repoRoot: string, nowMs?: () => number): Orpha
         blobsPresent: reachable,
         nowMs: nowMs?.(),
       });
-      return { ok: true, rescueDir: r.rescueDir };
+      return { ok: true, rescueDir: r.rescueDir, rescued: r.rescued };
     } catch (e) {
       return { ok: false, error: `resgate falhou (${(e as Error).message}), pasta preservada` };
     }
