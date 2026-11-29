@@ -404,7 +404,7 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
   logClaudeSemanalDedupGaps(dedup, log);
   // Data e título da fonte vêm dos candidatos da semana: alimentam as chaves de
   // dedup que não dependem da URL exata, aqui e no registro (#14353).
-  const candidateInfo = candidateInfoIndex(readClaudeSemanalCandidates(dataRoot, week.week));
+  const candidateInfo = candidateInfoIndex(readClaudeSemanalCandidates(dataRoot, week.week, log));
   const problems = claudeSemanalDraftProblems(draft, { sent: dedup.sent, candidateInfo });
   const items: ClaudeSemanalSentItem[] = draftItems(draft).map(({ url, title, section }) => ({
     url,
@@ -851,15 +851,27 @@ async function cancelUnverified(
   }
 
   if (cancelError === null) {
+    // #14445: se a restauração do registro falhar, sobra o `pending` desta
+    // tentativa, e a próxima execução sem --force cairia no incidente ambíguo
+    // ("um broadcast PODE existir") — falso, porque a exclusão foi conferida.
+    // A mensagem do exit 3 passa a dizer o que apagar/restaurar antes de rodar.
+    let restoreNote = "";
     try {
       if (priorRaw === null) deps.removeFile(paths.publishedPath);
       else deps.writeFile(paths.publishedPath, priorRaw);
-    } catch {
-      // Sobra um `pending`: a próxima execução pede --force, o que é seguro (o broadcast foi apagado).
+    } catch (e) {
+      const msg = (e as Error).message;
+      a.log(`ERRO ao restaurar o registro ${paths.publishedPath} depois do cancelamento conferido: ${msg}`);
+      restoreNote =
+        ` ATENÇÃO: o registro ${paths.publishedPath} não pôde ser ${priorRaw === null ? "apagado" : "restaurado"} ` +
+        `(${msg}) e ficou como \`pending\` desta tentativa. O broadcast ${broadcastId} NÃO existe mais (exclusão ` +
+        `conferida): ${priorRaw === null ? "apague esse arquivo" : "restaure o registro anterior nesse arquivo"} ` +
+        "antes de rodar de novo, senão a próxima execução para no incidente de registro pending (exit 1) à toa.";
     }
     throw new ClaudeSemanalIncidentError(
       `AUDIÊNCIA ${label}: ${verification.reason} O broadcast Kit id=${broadcastId} foi CANCELADO (exclusão ` +
-        "conferida) antes do envio — nada saiu. Confira a tag no Kit e rode de novo.",
+        "conferida) antes do envio — nada saiu. Confira a tag no Kit e rode de novo." +
+        restoreNote,
       broadcastId,
       true,
     );

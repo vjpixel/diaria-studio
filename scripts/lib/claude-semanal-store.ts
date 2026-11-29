@@ -91,19 +91,40 @@ export function readClaudeSemanalFeedsFetchedAt(dataRoot: string, week: string):
   }
 }
 
-/** Candidatos gravados da semana (lista vazia se ausente ou ilegível) — só para enriquecer o dedup. */
+/**
+ * Candidatos gravados da semana (lista vazia se ausente ou ilegível) — só para
+ * enriquecer o dedup. Com `log`, avisa quando a lista vem vazia por arquivo
+ * ausente, JSON corrompido ou sem `candidates` (#14445): sem eles, as chaves
+ * `page:`/`title:` somem do dedup e o registro sai sem `published_at`/`source_title`.
+ */
 export function readClaudeSemanalCandidates(
   dataRoot: string,
   week: string,
+  log?: (msg: string) => void,
 ): { url: string; title?: string; published_at?: string | null }[] {
   const p = claudeSemanalPaths(dataRoot, week).candidatesPath;
-  if (!existsSync(p)) return [];
-  try {
-    const list = (JSON.parse(readFileSync(p, "utf8")) as { candidates?: unknown })?.candidates;
-    return Array.isArray(list) ? list.filter((c): c is { url: string } => typeof (c as { url?: unknown })?.url === "string") : [];
-  } catch {
+  const warn = (why: string) =>
+    log?.(
+      `AVISO: candidatos da semana ${week} ${why} (${p}): o dedup desta semana fica só pela URL exata (sem as ` +
+        "chaves de página e de título da fonte) e o registro sai sem data/título da fonte. Confira o arquivo ou " +
+        "rode a coleta de novo antes do --send.",
+    );
+  if (!existsSync(p)) {
+    warn("ausentes");
     return [];
   }
+  let list: unknown;
+  try {
+    list = (JSON.parse(readFileSync(p, "utf8")) as { candidates?: unknown })?.candidates;
+  } catch (e) {
+    warn(`ilegíveis — ${(e as Error).message}`);
+    return [];
+  }
+  if (!Array.isArray(list)) {
+    warn("sem a lista `candidates`");
+    return [];
+  }
+  return list.filter((c): c is { url: string } => typeof (c as { url?: unknown })?.url === "string");
 }
 
 /**
