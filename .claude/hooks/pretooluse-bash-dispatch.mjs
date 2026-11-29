@@ -68,7 +68,8 @@ const FILTER_SCRIPT = join(HOOK_DIR, "pretooluse-bash-dispatch-filter.mjs");
 /**
  * Teto de um passo da Worker de filtros (import + `appliesTo` de um guard),
  * em ms (#14302). Um filtro normal decide em milissegundos; o primeiro passo
- * inclui a partida da Worker e o import das libs comuns.
+ * inclui o import das libs comuns. A partida da thread não entra: o passo só
+ * conta a partir do `ready` da Worker (#14451); antes dele, só o teto da fase.
  */
 export const FILTER_STEP_TIMEOUT_MS = 2_000;
 
@@ -95,20 +96,20 @@ export const FILTER_TOTAL_TIMEOUT_MS = 5_000;
 export const GUARDS = Object.freeze([
   { file: "inject-session-id.mjs", mode: "worker", timeoutMs: 10_000, failureAsContext: true },
   { file: "block-gh-pr-merge-subagent.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
-  { file: "block-gh-comment-secrets.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+  { file: "block-gh-comment-secrets.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   { file: "block-branch-checkout-main.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
   { file: "block-pr-create-pii-runtime-artifacts.mjs", mode: "spawn-if-applies", timeoutMs: 30_000, onFilterError: "run" },
   { file: "block-pr-create-tsc-failure.mjs", mode: "spawn-if-applies", timeoutMs: 90_000 },
   { file: "block-pr-create-orchestrator-snapshot-stale.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
   { file: "block-pr-create-test-runner-import.mjs", mode: "spawn-if-applies", timeoutMs: 30_000 },
-  { file: "block-unsafe-shared-checkout-ops.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+  { file: "block-unsafe-shared-checkout-ops.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   { file: "block-worktree-bare-push.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
   { file: "block-npm-install-node-modules-symlink.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
-  { file: "block-worktree-alien-commit.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+  { file: "block-worktree-alien-commit.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   { file: "block-continuo-master-commit.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
   { file: "block-handwritten-pr-checks-loop.mjs", mode: "worker", timeoutMs: 10_000 },
   { file: "block-raw-pr-review-comment.mjs", mode: "worker", timeoutMs: 10_000 },
-  { file: "block-bash-protected-path-write.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+  { file: "block-bash-protected-path-write.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
   // Depois do #14045 (fora da lista antiga): preflight de invariantes e removal-declaration (#14216).
   { file: "block-pr-create-preflight.mjs", mode: "spawn-if-applies", timeoutMs: 60_000 },
 ]);
@@ -297,13 +298,15 @@ export function killProcessTree(child, { platform = process.platform, spawnFn = 
  * terminada, esse guard sai com `{ timeout }` e outra Worker segue com os
  * demais. `totalMs` limita a fase inteira: quem não decidiu até lá sai com
  * `{ timeout }`. Erro ou saída da Worker sem resposta caem no primeiro
- * pendente do mesmo jeito.
+ * pendente do mesmo jeito. O passo só começa a contar quando a Worker manda
+ * `{ ready }` (#14451): a partida da thread, paga de novo a cada Worker nova,
+ * corre só contra `totalMs`, sem ser cobrada do guard da vez.
  *
  * Devolve `{ results, stop }`: `results` mapeia o índice do guard para uma
  * promessa de `{ applies } | { error } | { timeout }`; `stop()` encerra a
  * Worker viva (as promessas pendentes ficam sem resolver).
  */
-function startFilters(entries, raw, hooksDir, { stepMs, totalMs }) {
+function startFilters(entries, raw, hooksDir, { stepMs, totalMs, script = FILTER_SCRIPT }) {
   const resolvers = new Map();
   const results = new Map();
   for (const { i } of entries) results.set(i, new Promise((resolve) => resolvers.set(i, resolve)));
@@ -338,12 +341,24 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs }) {
     if (pending.length > 0) settle(pending[0].i, value);
     launch();
   };
+  const expireAll = () => {
+    terminate();
+    for (const { i } of [...pending]) settle(i, { timeout: totalMs });
+  };
+  // Antes do `ready` da Worker (#14451), só o teto da fase corre: a partida
+  // da thread não é cobrada do passo do guard da vez, senão uma partida lenta
+  // estoura o passo de cada Worker nova e derruba os pendentes em cascata.
+  const armStartup = () => {
+    clearTimeout(stepTimer);
+    const left = totalMs - (Date.now() - started);
+    if (left <= 0) return expireAll();
+    stepTimer = setTimeout(expireAll, left);
+  };
   const arm = () => {
     clearTimeout(stepTimer);
     const left = totalMs - (Date.now() - started);
     if (left <= 0) {
-      terminate();
-      for (const { i } of [...pending]) settle(i, { timeout: totalMs });
+      expireAll();
       return;
     }
     const wait = Math.min(stepMs, left);
@@ -360,7 +375,7 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs }) {
     if (stopped || pending.length === 0) return;
     let w;
     try {
-      w = new Worker(FILTER_SCRIPT, {
+      w = new Worker(script, {
         workerData: {
           raw,
           entries: pending.map(({ i, guard }) => ({ i, url: pathToFileURL(join(hooksDir, guard.file)).href })),
@@ -377,6 +392,10 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs }) {
     worker = w;
     w.on("message", (m) => {
       if (worker !== w) return;
+      if (m?.ready === true) {
+        arm();
+        return;
+      }
       if (m?.error !== undefined) settle(m.i, { error: String(m.error) });
       else settle(m?.i, { applies: m?.applies === true });
       if (pending.length > 0) arm();
@@ -384,7 +403,7 @@ function startFilters(entries, raw, hooksDir, { stepMs, totalMs }) {
     });
     w.on("error", (err) => worker === w && failHead({ error: `Worker de filtros falhou (${err?.message ?? err})` }));
     w.on("exit", () => worker === w && failHead({ error: "filtro saiu sem resposta" }));
-    arm();
+    armStartup();
   };
 
   launch();
@@ -480,7 +499,13 @@ function runSpawnIfApplies(guard, raw, payloadError, hooksDir, filterResult) {
  */
 export function runGuards(
   raw,
-  { guards = GUARDS, hooksDir = HOOK_DIR, filterStepMs = FILTER_STEP_TIMEOUT_MS, filterTotalMs = FILTER_TOTAL_TIMEOUT_MS } = {},
+  {
+    guards = GUARDS,
+    hooksDir = HOOK_DIR,
+    filterStepMs = FILTER_STEP_TIMEOUT_MS,
+    filterTotalMs = FILTER_TOTAL_TIMEOUT_MS,
+    filterScript = FILTER_SCRIPT,
+  } = {},
 ) {
   // Parse só para detectar stdin inválido; cada filtro faz o próprio parse.
   let payloadError = null;
@@ -498,7 +523,7 @@ export function runGuards(
       : [];
   const filters =
     filterEntries.length > 0
-      ? startFilters(filterEntries, raw, hooksDir, { stepMs: filterStepMs, totalMs: filterTotalMs })
+      ? startFilters(filterEntries, raw, hooksDir, { stepMs: filterStepMs, totalMs: filterTotalMs, script: filterScript })
       : null;
   const runs = guards.map((g, i) =>
     g.mode === "spawn-if-applies"

@@ -11,7 +11,7 @@
  * Este script faz o BACKFILL throttled/retomável do histórico ALÉM dessa
  * janela, direto no KV de PRODUÇÃO do Worker (`STATS_CACHE`, namespace
  * `2f87d65d735c499ab8f465774d0167e2`), reusando o miolo pure/testável de
- * `runCampaignsBackfillBatch` (`workers/brevo-dashboard/src/brevo-api.ts`):
+ * `runCampaignsBackfillBatch` (`scripts/lib/shared/brevo-campaigns-archive.ts`, #13994):
  *
  *   1. Mede o total de campanhas `sent` na conta (1 GET barato, `limit=1`).
  *   2. Avança um CURSOR retomável por offset (persistido em
@@ -43,7 +43,7 @@
  * estiver abaixo da reserva, aborta sem gastar nada, deixando o balde
  * inteiro pro envio real. `runCampaignsBackfillBatch` em si NÃO faz essa
  * checagem (roda também dentro do Worker Cloudflare, sem `node:fs` — ver o
- * comentário no topo da seção #8115 em `brevo-api.ts`); é responsabilidade
+ * comentário no topo da seção #8115 em `brevo-campaigns-archive.ts`); é responsabilidade
  * de quem chama, e este script é o único caller hoje.
  *
  * Uso:
@@ -69,7 +69,7 @@ import {
   fetchCampaignsCount,
   setCampaignQuotaStateObserver,
   CAMPAIGNS_FETCH_LIMIT,
-} from "../workers/brevo-dashboard/src/brevo-api.ts";
+} from "./lib/shared/brevo-campaigns-archive.ts";
 import { createRemoteKvNamespace } from "./lib/cloudflare-kv-upload.ts";
 import {
   assertCampaignQuotaHeadroom,
