@@ -488,6 +488,41 @@ describe("repo sem TypeScript e PR sem TS no diff (#14418)", () => {
     }
   });
 
+  for (const command of [
+    "gh pr create --head feat --base main",
+    "gh pr create --head=feat",
+    'gh pr create --head "feat"',
+    "gh pr create -H feat",
+    "gh pr create -Hfeat",
+    "gh -R vjpixel/diaria-studio pr create --head feat",
+    "git switch feat && gh pr create",
+    "git checkout feat && gh pr create",
+  ]) {
+    it(`HEAD local limpo não autoriza pular typecheck: ${command} (#14450)`, () => {
+      const repo = makeRepo({ tsconfig: true, files: { "x.ts": "export const a = 1;\n" } });
+      try {
+        git(["update-ref", "refs/remotes/origin/feat", "HEAD"], repo);
+        git(["checkout", "-q", "main"], repo);
+        assert.equal(prDiffTouchesTypecheck(repo, "gh pr create"), false);
+        assert.equal(prDiffTouchesTypecheck(repo, command), null);
+        const { out, logs } = run(repo, command);
+        assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+        assert.deepEqual(logs, ["tsc_pr_guard_diff_indeterminate"]);
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("--head dentro do body não muda a determinação do diff", () => {
+    const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
+    try {
+      assert.equal(prDiffTouchesTypecheck(repo, 'gh pr create --body "--head feat; git switch feat"'), false);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("--base do comando define a base do diff", () => {
     const repo = makeRepo({ tsconfig: true, files: { "README.md": "# x\n" } });
     try {
