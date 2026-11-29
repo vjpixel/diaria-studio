@@ -3,8 +3,8 @@
  * scripts/systemd-failed-units-alarm.ts (#5563 follow-up)
  *
  * Task periódica: varre `systemctl --user list-units 'diaria-*.service'
- * --state=failed` e alarma se qualquer unit deste repo estiver em estado
- * `failed`. Sweep GENÉRICO — cobre de graça as ~34 tasks do registro
+ * --state=failed` (mais as units de `SYSTEMD_ALARM_EXTRA_UNITS`, por nome,
+ * #14475) e alarma se qualquer uma estiver em estado `failed`. Sweep GENÉRICO — cobre de graça as ~34 tasks do registro
  * (`scripts/lib/scheduled-tasks.ts`) em vez de um alarme artesanal por task.
  *
  * Lógica pura em `scripts/lib/systemd-failed-units-alarm.ts` — este arquivo
@@ -70,6 +70,9 @@ import {
   indeterminateTrackedUnits,
   parseActiveStateShowOutput,
   UNIT_DIAGNOSTIC_PROPERTIES,
+  SYSTEMD_ALARM_UNIT_PATTERNS,
+  extraAlarmUnit,
+  alarmPriorityForUnit,
   type SystemdFailedUnitsAlarmState,
   type SystemdFailedUnitsEvaluation,
   type UnitDiagnosticFields,
@@ -108,7 +111,7 @@ export function readFailedUnitNames(execFn: typeof execFileSync = execFileSync):
   try {
     const out = execFn(
       "systemctl",
-      ["--user", "list-units", "diaria-*.service", "--state=failed", "--plain", "--no-legend"],
+      ["--user", "list-units", ...SYSTEMD_ALARM_UNIT_PATTERNS, "--state=failed", "--plain", "--no-legend"],
       { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] },
     ) as unknown as string;
     return parseSystemctlListUnitsFailedOutput(String(out ?? ""));
@@ -205,6 +208,7 @@ export function toAlarmFinding(
   // `postCorrelationComments` abaixo, que cross-linka por NÚMERO depois que
   // todas as issues desta execução foram criadas/reusadas).
   const simultaneousNote = buildSimultaneousFailuresNote(unitName, allFailedUnits);
+  const extra = extraAlarmUnit(unitName);
   return {
     check: SYSTEMD_ALARM_CHECK,
     fingerprint: unitName,
@@ -214,6 +218,7 @@ export function toAlarmFinding(
       "(`scripts/systemd-failed-units-alarm.ts`, #5563 follow-up, campos diagnósticos #5963, correlação #6788).",
       "",
       `A unit systemd --user \`${unitName}\` está em estado \`failed\`.`,
+      ...(extra ? ["", `Unit fora do prefixo \`diaria-\`, vigiada por nome (#14475): ${extra.reason}.`] : []),
       ...(table
         ? [
             "",
@@ -234,7 +239,7 @@ export function toAlarmFinding(
       `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,
     ].join("\n"),
     labels: ["bug"],
-    priority: "P1",
+    priority: alarmPriorityForUnit(unitName),
     family: "estado",
   };
 }

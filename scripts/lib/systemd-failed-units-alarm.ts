@@ -27,10 +27,64 @@
  * — o sweep genérico aqui cobre "falhou", o check específico cobre "nunca
  * disparou" via `data/editions/{AAMMDD}/` + `overnight-schedule.log`.
  *
- * I/O (`systemctl --user list-units 'diaria-*.service' --state=failed`,
+ * **Units fora do prefixo (#14475):** `SYSTEMD_ALARM_EXTRA_UNITS` lista, por
+ * nome exato, as units do `300` que não são deste repo mas que ninguém mais
+ * vigia (o `backup-fluxo-criativo.service` ficou `failed` 15 noites seguidas
+ * sem alarme). Lista explícita, nunca um glob amplo: um `*.service` pegaria
+ * units do sistema/desktop que não são problema do editor.
+ *
+ * I/O (`systemctl --user list-units <SYSTEMD_ALARM_UNIT_PATTERNS> --state=failed`,
  * SÓ LEITURA — nunca `start`/`stop`/`restart`) fica em
  * `scripts/systemd-failed-units-alarm.ts`.
  */
+
+/** Prioridade da issue aberta pelo alarme para uma unit. */
+export type SystemdAlarmUnitPriority = "P1" | "P2" | "P3";
+
+export interface SystemdAlarmExtraUnit {
+  /** Nome EXATO da unit (sem glob). */
+  unit: string;
+  /** Prioridade da issue: units de outro projeto não são P1 da diária. */
+  priority: SystemdAlarmUnitPriority;
+  /** Por que esta unit é vigiada aqui (vai no corpo da issue). */
+  reason: string;
+}
+
+/** #14475 — units fora de `diaria-*` que o sweep também cobre. */
+export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
+  {
+    unit: "backup-fluxo-criativo.service",
+    priority: "P3",
+    reason:
+      "backup do Fluxo Criativo (Neo) para o Google Drive, timer 21:00 BRT no 300; " +
+      "projeto externo, sem outro alarme (#14475)",
+  },
+];
+
+/** Padrão das units deste repo. */
+export const SYSTEMD_ALARM_DIARIA_PATTERN = "diaria-*.service";
+
+/** Padrões passados ao `systemctl --user list-units` (o glob deste repo + as extras por nome). */
+export const SYSTEMD_ALARM_UNIT_PATTERNS: readonly string[] = [
+  SYSTEMD_ALARM_DIARIA_PATTERN,
+  ...SYSTEMD_ALARM_EXTRA_UNITS.map((u) => u.unit),
+];
+
+/** Pure — a entrada de `SYSTEMD_ALARM_EXTRA_UNITS` da unit, ou `null` (unit `diaria-*`). */
+export function extraAlarmUnit(
+  unitName: string,
+  extras: readonly SystemdAlarmExtraUnit[] = SYSTEMD_ALARM_EXTRA_UNITS,
+): SystemdAlarmExtraUnit | null {
+  return extras.find((u) => u.unit === unitName) ?? null;
+}
+
+/** Pure — prioridade da issue: P1 para `diaria-*` (pipeline), a da lista para as extras. */
+export function alarmPriorityForUnit(
+  unitName: string,
+  extras: readonly SystemdAlarmExtraUnit[] = SYSTEMD_ALARM_EXTRA_UNITS,
+): SystemdAlarmUnitPriority {
+  return extraAlarmUnit(unitName, extras)?.priority ?? "P1";
+}
 
 /** Pure — extrai os nomes de unit da saída de
  * `systemctl --user list-units 'diaria-*.service' --state=failed --plain --no-legend`.
@@ -385,7 +439,7 @@ export function buildSystemdFailedUnitsAlarmEmail(
   return {
     subject: `⚠️ ${evaluation.failedUnits.length} unit(s) systemd falhando: ${evaluation.failedUnits.join(", ")}`,
     body:
-      `${evaluation.failedUnits.length} unit(s) systemd --user com prefixo diaria-*.service estão em estado ` +
+      `${evaluation.failedUnits.length} unit(s) systemd --user vigiadas (${SYSTEMD_ALARM_UNIT_PATTERNS.join(", ")}) estão em estado ` +
       `"failed":\n\n${list}\n\n` +
       `Investigar com \`journalctl --user -u <unit> -n 50\` e \`systemctl --user status <unit>\`. ` +
       `Religar/reiniciar é ação manual do editor (este alarme nunca muta o serviço).\n\n` +

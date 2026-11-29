@@ -87,6 +87,8 @@
  * (`scripts/check-continuo-coherence.ts`) é quem busca esses dados.
  */
 
+import { assessOpenPrCoverage, type OpenPrInfo } from "./issue-open-pr-check.ts";
+
 /** Um path "parece" um arquivo do repo: tem extensão de código/config
  *  conhecida e não é só uma palavra solta. Restrito de propósito — melhor
  *  perder um path mencionado de forma incomum do que casar texto comum. */
@@ -158,6 +160,44 @@ export interface CoherenceGateInput {
    *  deduplicado: é a frequência que alimenta o filtro de
    *  `HOT_FILE_TOUCH_THRESHOLD` acima (dedup aqui destruiria o sinal). */
   readonly recentMasterFiles: readonly string[];
+  /** PRs abertas que já cobrem ESTA issue (#14473): marcador `Closes #N`
+   *  ou branch `fix-N`/`feat-N`/`blast-N`, derivadas por
+   *  `coveringOpenPrsForIssue`. Ausente = não consultado (testes antigos);
+   *  o CLI sempre preenche. */
+  readonly coveringOpenPrs?: readonly CoveringOpenPr[];
+}
+
+/** PR aberta que cobre a issue (#14473), no shape do relatório do tick. */
+export interface CoveringOpenPr {
+  readonly number: number;
+  readonly headRefName: string;
+  readonly matchKind: "closes-marker" | "branch-pattern";
+  readonly labels: readonly string[];
+}
+
+/**
+ * #14473: PRs abertas que cobrem `issueNumber`, pela mesma regra do
+ * preflight `check-issue-open-pr.ts` (#7788): só `closes-marker` e
+ * `branch-pattern` contam; menção em prosa não. Reusa
+ * `assessOpenPrCoverage` para as duas lanes não divergirem.
+ *
+ * Por que o gate de coerência e não só a prosa: o tick do Hermes
+ * (`hermes-diaria-continuo` §4 passo 0) roda este gate antes do
+ * `claim-issue`, mas não roda `check-issue-open-pr.ts`. Com a claim do tick
+ * anterior vencida (session-id por tick, #6443) e a PR dele parada em
+ * `continuo-escalado`, a issue voltava a parecer livre e o tick abria outra
+ * PR: #14461 e #14463 da #14428, abertas juntas, com os mesmos 12 arquivos.
+ */
+export function coveringOpenPrsForIssue(
+  issueNumber: number,
+  prs: readonly OpenPrInfo[],
+): CoveringOpenPr[] {
+  const out: CoveringOpenPr[] = [];
+  for (const m of assessOpenPrCoverage(issueNumber, prs).matches) {
+    if (m.matchKind === "mention-only") continue;
+    out.push({ number: m.number, headRefName: m.headRefName, matchKind: m.matchKind, labels: m.labels });
+  }
+  return out;
 }
 
 export interface CoherenceGateResult {
@@ -213,6 +253,16 @@ export function evaluateContinuoCoherence(input: CoherenceGateInput): CoherenceG
 
   if (CROSS_PR_DEP_RE.test(text)) {
     reasons.push("issue referencia dependência explícita de outra PR (depende de/após/bloqueado por/baseado em #N)");
+  }
+
+  const covering = input.coveringOpenPrs ?? [];
+  if (covering.length > 0) {
+    const list = covering
+      .map((p) => `#${p.number} (${p.headRefName}, ${p.matchKind}${p.labels.length > 0 ? `, labels: ${p.labels.join("/")}` : ""})`)
+      .join(", ");
+    reasons.push(
+      `issue já tem PR aberta cobrindo o escopo: ${list} — outra PR duplicaria review e CI (#14473); PR escalada espera o editor, PR parada sai pelo continuo-resolve-stuck-prs`,
+    );
   }
 
   return { admit: reasons.length === 0, reasons, overlappingPaths };

@@ -1,7 +1,7 @@
 ---
 name: hermes-diaria-continuo
 description: Mantém continuamente a fila técnica da Diária delegando execução ao harness do Claude Code (modelos OpenRouter) e classificação ao código real do repo.
-version: 0.5.22
+version: 0.5.23
 author: Pixel, Hermes Agent
 license: MIT
 platforms: [linux]
