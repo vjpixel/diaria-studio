@@ -121,6 +121,30 @@ function insideArithmetic(command, index) {
 }
 
 /**
+ * Fim de heredoc colado no `)` da substituição de comando (#14448, review):
+ * `x=$(cat <<EOF\nbody\nEOF)\ngit -C ../wt commit` — o bash fecha o heredoc
+ * em `EOF)`, mas `stripHeredocSpans` só aceita o delimitador sozinho na
+ * linha e, sem achar o fim, apagava o resto do comando (o `git commit`
+ * sumia). Este passe, só deste hook, quebra a linha `EOF)` em `EOF` + `)`
+ * antes do helper, que fica idêntico às cópias irmãs (paridade #7896).
+ */
+export function splitHeredocCloseParen(command) {
+  if (typeof command !== "string") return command;
+  const startRe = /(?<!<)<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
+  const seen = new Set();
+  let out = command;
+  let m;
+  while ((m = startRe.exec(command)) !== null) {
+    const key = `${m[1]}${m[3]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const indent = m[1] === "-" ? "[ \\t]*" : "";
+    out = out.replace(new RegExp(`^(${indent}${m[3]})[ \\t]*\\)`, "gm"), "$1\n)");
+  }
+  return out;
+}
+
+/**
  * Comando shell em entradas na ordem em que aparecem (#14321):
  * `{ type: "seg", words, sep }` para cada comando simples (separados por
  * `&&`, `||`, `;`, `|`, `|&`, `&` e newline; `sep` é o separador que o fecha,
@@ -137,12 +161,13 @@ function insideArithmetic(command, index) {
  * aspas é literal, `\<newline>` é continuação, `$'...'` aceita `\'`.
  *
  * O corpo de heredoc sai antes da tokenização (`stripHeredocSpans`, #14448):
- * é dado, não comando, e as aspas dele não fecham nem abrem nada.
+ * é dado, não comando, e as aspas dele não fecham nem abrem nada. O fim
+ * `EOF)` de dentro de `$( … )` é separado antes (`splitHeredocCloseParen`).
  */
 export function shellEntries(rawCommand) {
   const entries = [];
   if (typeof rawCommand !== "string") return entries;
-  const command = stripHeredocSpans(rawCommand);
+  const command = stripHeredocSpans(splitHeredocCloseParen(rawCommand));
   let words = [];
   let word = "";
   let inWord = false;

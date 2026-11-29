@@ -51,6 +51,9 @@ const HEREDOC_CASES = [
   // #9197: here-string (`<<<`) não é heredoc.
   "cat <<< foo\ngit push\nfoo",
   "cat <<<EOF\ngit push\nEOF",
+  // #14448 (review): `<<` dentro de `$((…))` é shift, não heredoc (insideArithmetic, #9214).
+  "echo $((1<<2))\ngit commit",
+  "x=$(( a << b ))\ncat <<EOF\ngit push\nEOF\necho fim",
 ];
 
 describe("Paridade stripQuotedSpans entre os 2 hooks (#7896)", () => {

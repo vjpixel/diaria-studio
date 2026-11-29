@@ -24,9 +24,10 @@ const hookModule: {
   commandHasGitCommit: (command: string) => boolean;
   commitTargetDirs: (command: string, baseCwd: string, platform?: string) => string[];
   appliesTo: (payload: unknown) => boolean;
+  splitHeredocCloseParen: (command: string) => string;
   BLOCK_REASON_CLAIM: string;
 } = await import(pathToFileURL(HOOK).href);
-const { commandHasGitCommit, commitTargetDirs, appliesTo, BLOCK_REASON_CLAIM } = hookModule;
+const { commandHasGitCommit, commitTargetDirs, appliesTo, splitHeredocCloseParen, BLOCK_REASON_CLAIM } = hookModule;
 
 const INCIDENT = "cat > /tmp/msg <<'EOF'\nfix: don't break X\nEOF\ngit commit -F /tmp/msg";
 
@@ -69,6 +70,21 @@ describe("#14448: corpo de heredoc não esconde o git commit seguinte", () => {
     assert.equal(appliesTo({ tool_name: "Bash", tool_input: { command: INCIDENT } }), true);
     // Variante <<- com corpo indentado e delimitador sem aspas.
     assert.equal(commandHasGitCommit("cat > m <<-EOF\n\tit's done\n\tEOF\ngit commit -F m"), true);
+  });
+
+  it("git commit -m \"$(cat <<'EOF' … don't … EOF )\" continua detectado (review)", () => {
+    assert.equal(commandHasGitCommit("git commit -m \"$(cat <<'EOF'\nfix: don't break X\nEOF\n)\""), true);
+  });
+
+  it("fim do heredoc colado no ) da substituição (EOF)) não apaga o git commit seguinte (review)", () => {
+    const base = resolve(tmpdir(), "base-14448");
+    const cmd = "x=$(cat <<EOF\nbody don't\nEOF)\ngit -C ../wt commit -m x";
+    assert.equal(commandHasGitCommit(cmd), true);
+    assert.deepEqual(commitTargetDirs(cmd, base), [resolve(base, "../wt")]);
+    // Variante <<- com o fim indentado.
+    assert.equal(commandHasGitCommit("x=$(cat <<-EOF\n\tbody\n\tEOF)\ngit commit -m x"), true);
+    // A linha EOF) separa só o fim: o corpo segue fora da leitura.
+    assert.equal(splitHeredocCloseParen("x=$(cat <<EOF\nbody\nEOF)\nls"), "x=$(cat <<EOF\nbody\nEOF\n)\nls");
   });
 
   it("git commit só dentro do corpo de heredoc não é comando", () => {
