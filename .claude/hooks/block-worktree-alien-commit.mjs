@@ -70,6 +70,57 @@ import { normalizeMsysPath } from "./lib/msys-path.mjs";
 export { stripQuotedSpans };
 
 /**
+ * Remove o CORPO de heredocs, preservando a linha de abertura (#14448).
+ * Cópia idêntica dos hooks irmãos (self-contained; paridade travada em
+ * `test/hook-command-tokenizer-parity-7896.test.ts`). Sem isso, um apóstrofo
+ * no corpo (`fix: don't break X`) abria uma aspa sem par em `shellEntries`
+ * e engolia o `git commit -F` seguinte, e uma linha do corpo (`cd X`,
+ * `git -C ../wt commit`) era lida como comando.
+ */
+export function stripHeredocSpans(command) {
+  if (typeof command !== "string") return command;
+  // `(?<!<)`: `<<<` é here-string, não heredoc — sem o lookbehind o 2º `<`
+  // casava `<<palavra` e engolia o resto do comando (#9197).
+  const startRe = /(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g;
+  let result = "";
+  let lastIndex = 0;
+  let m;
+  while ((m = startRe.exec(command)) !== null) {
+    if (m.index < lastIndex) continue;
+    if (insideArithmetic(command, m.index)) continue; // `$((a<<b))` é shift, não heredoc (#9214)
+    const delim = m[2];
+    const isDashVariant = m[0].startsWith("<<-");
+    const markerEnd = m.index + m[0].length;
+    const lineEnd = command.indexOf("\n", markerEnd);
+    if (lineEnd === -1) {
+      result += command.slice(lastIndex);
+      lastIndex = command.length;
+      break;
+    }
+    const bodyStart = lineEnd + 1;
+    const terminatorRe = new RegExp(`^${isDashVariant ? "[ \\t]*" : ""}${delim}[ \\t]*$`, "m");
+    const termMatch = terminatorRe.exec(command.slice(bodyStart));
+    const stripEnd = termMatch ? bodyStart + termMatch.index + termMatch[0].length : command.length;
+    result += command.slice(lastIndex, lineEnd + 1);
+    lastIndex = stripEnd;
+    startRe.lastIndex = stripEnd;
+  }
+  result += command.slice(lastIndex);
+  return result;
+}
+
+/** true quando `index` cai dentro de `((...))`/`$((...))` aberto na mesma
+ * linha — ali `<<` é shift aritmético, não heredoc (#9214). Usado por
+ * `stripHeredocSpans`; cópia idêntica nos hooks irmãos (paridade travada em
+ * `test/hook-command-tokenizer-parity-7896.test.ts`). */
+function insideArithmetic(command, index) {
+  const lineStart = command.lastIndexOf("\n", index - 1) + 1;
+  const before = command.slice(lineStart, index);
+  const open = before.lastIndexOf("((");
+  return open !== -1 && before.indexOf("))", open) === -1;
+}
+
+/**
  * Comando shell em entradas na ordem em que aparecem (#14321):
  * `{ type: "seg", words, sep }` para cada comando simples (separados por
  * `&&`, `||`, `;`, `|`, `|&`, `&` e newline; `sep` é o separador que o fecha,
@@ -84,10 +135,14 @@ export { stripQuotedSpans };
  * citado nunca vira separador nem comando (`echo "git commit"` é uma palavra
  * só). Regras de escape iguais às do tokenizer compartilhado: `\x` fora de
  * aspas é literal, `\<newline>` é continuação, `$'...'` aceita `\'`.
+ *
+ * O corpo de heredoc sai antes da tokenização (`stripHeredocSpans`, #14448):
+ * é dado, não comando, e as aspas dele não fecham nem abrem nada.
  */
-export function shellEntries(command) {
+export function shellEntries(rawCommand) {
   const entries = [];
-  if (typeof command !== "string") return entries;
+  if (typeof rawCommand !== "string") return entries;
+  const command = stripHeredocSpans(rawCommand);
   let words = [];
   let word = "";
   let inWord = false;
