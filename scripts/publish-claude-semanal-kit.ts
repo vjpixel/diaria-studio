@@ -14,7 +14,9 @@
  *   - sem flag: dry-run — valida, grava a prévia (HTML + texto) e NÃO chama o Kit;
  *   - `--check-audience`: dry-run + leitura (só GET) da tag no Kit, para o gate
  *     mostrar a contagem real de destinatários;
- *   - `--send`: cria o broadcast agendado (`--force` passa por cima do registro);
+ *   - `--send`: cria o broadcast agendado (`--force` passa por cima do registro;
+ *     sobre um `sent`, só depois de ler no Kit que o broadcast anterior não está
+ *     agendado nem em envio, #14444);
  *   - `--mark-sent --broadcast-id N`: regulariza uma tentativa interrompida
  *     (`pending`/`cancel-failed`) cujo broadcast saiu: só GET no Kit (tag e
  *     broadcast), confere filtro, `public: false`, agendado/enviado e a descrição da semana, e grava o
@@ -526,15 +528,20 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
         "se o anterior saiu, a audiência recebe duas vezes).",
     );
   }
+  const kitConfigResult = deps.resolveKitConfig();
+  if (!kitConfigResult.ok) throw new ClaudeSemanalGuardError(kitConfigResult.reason);
+  const kitConfig = kitConfigResult.config;
+
+  // --force sobre um `sent` (#14444): o broadcast anterior ainda agendado sairia
+  // junto com o novo, e a audiência receberia dois e-mails. Confere no Kit antes
+  // de qualquer escrita; só segue se ele já saiu, foi apagado ou não está agendado.
+  if (prior.kind === "sent") await assertPriorSentWontSend(prior.record.broadcastId, week, deps, kitConfig, log);
+
   if (prior.kind !== "none") log(`AVISO: --force passando por cima do registro anterior (${prior.kind}).`);
   const priorRaw = prior.kind === "none" ? null : readFileSync(paths.publishedPath, "utf8");
   // Itens de envios anteriores desta semana que este --force sobrescreve:
   // continuam no dedup das próximas semanas (gravados em `previousItems`).
   const previousItems = priorRaw === null ? [] : previousItemsFromRaw(priorRaw);
-
-  const kitConfigResult = deps.resolveKitConfig();
-  if (!kitConfigResult.ok) throw new ClaudeSemanalGuardError(kitConfigResult.reason);
-  const kitConfig = kitConfigResult.config;
   const audience = await resolveAudience(a.rawTag, a.niveis, deps, kitConfig);
 
   const writeRecord = (r: ClaudeSemanalRecord) => deps.writeFile(paths.publishedPath, JSON.stringify(r, null, 2) + "\n");
@@ -605,6 +612,64 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
     );
   }
   return { kind: "enviado", record };
+}
+
+/** Status do Kit em que o broadcast anterior não sai mais (já saiu, foi abortado ou voltou a rascunho). */
+const FORCE_OVER_SENT_SAFE_STATUSES = new Set(["completed", "sent", "aborted", "draft"]);
+
+/**
+ * Pura (#14444): decide se um `--force` pode passar por cima do `sent` cujo
+ * broadcast foi lido no Kit. `"not-found"` = 404 (apagado no painel). Devolve
+ * o motivo da recusa, ou `null` quando o anterior não sai mais. Status
+ * desconhecido recusa: o erro seria mandar duas vezes.
+ *
+ * @pure
+ */
+export function forceOverSentProblem(prior: { status?: unknown } | "not-found", broadcastId: number): string | null {
+  if (prior === "not-found") return null;
+  const status = typeof prior.status === "string" ? prior.status : "";
+  if (FORCE_OVER_SENT_SAFE_STATUSES.has(status)) return null;
+  if (status === "scheduled" || status === "sending") {
+    return (
+      `o broadcast anterior (id=${broadcastId}) ainda está ${status === "scheduled" ? "AGENDADO" : "EM ENVIO"} no Kit: ` +
+      "um --force agora criaria um segundo e-mail e a audiência receberia os dois"
+    );
+  }
+  return `o broadcast anterior (id=${broadcastId}) está com status ${JSON.stringify(prior.status ?? null)} no Kit, que não prova que ele não vai sair`;
+}
+
+/** `--force` sobre `sent`: lê o broadcast anterior no Kit e recusa (guard, nada criado) se ele ainda pode sair. */
+async function assertPriorSentWontSend(
+  broadcastId: number,
+  week: string,
+  deps: ClaudeSemanalDeps,
+  kitConfig: KitConfig,
+  log: (m: string) => void,
+): Promise<void> {
+  let read: { status?: unknown } | "not-found";
+  try {
+    read = await deps.getBroadcast(broadcastId, kitConfig);
+  } catch (e) {
+    if (!(e instanceof KitApiError && e.status === 404)) {
+      throw new ClaudeSemanalGuardError(
+        `--force sobre a semana ${week}: não foi possível ler no Kit o broadcast anterior (id=${broadcastId}) ` +
+          `(${(e as Error).message}). Sem essa conferência o e-mail pode sair em dobro, então nada foi criado.`,
+      );
+    }
+    read = "not-found";
+  }
+  const problem = forceOverSentProblem(read, broadcastId);
+  if (problem !== null) {
+    throw new ClaudeSemanalGuardError(
+      `--force sobre a semana ${week} recusado: ${problem}. Para trocar o e-mail, cancele ou apague o broadcast ` +
+        `${broadcastId} no painel do Kit (Broadcasts → Scheduled) e rode o --force de novo. Nada foi criado.`,
+    );
+  }
+  log(
+    read === "not-found"
+      ? `--force: o broadcast anterior (id=${broadcastId}) não existe mais no Kit (404); segue.`
+      : `--force: o broadcast anterior (id=${broadcastId}) está "${String(read.status)}" no Kit e não sai de novo; segue.`,
+  );
 }
 
 /**
