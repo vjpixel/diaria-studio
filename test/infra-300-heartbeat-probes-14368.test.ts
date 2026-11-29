@@ -167,6 +167,26 @@ test('#14407: só a sonda lançando sobe o erro da sonda, sem embrulho', async (
   await assert.rejects(beat(f, 10, 'falha'), (err: unknown) => !(err instanceof AggregateError) && /gmail fora/.test((err as Error).message));
 });
 
+test('#14453: e-mail das sondas github e r2 falhando na mesma volta sobe os dois erros, e os dois são retentados', async () => {
+  const f = fixture();
+  const both = (minute: number) => {
+    const probes = { github: { status: 'falha', error: 'ENOTFOUND' }, r2: { status: 'falha', error: 'ECONNRESET' } };
+    f.kv.set(HEARTBEAT_KEY, JSON.stringify({ timestamp: new Date(t0 + minute * 60_000).toISOString(), hostname: '300', probes }));
+  };
+  for (const m of [0, 5]) { both(m); await check(f.env, f.storage, t0 + m * 60_000, f.mail); }
+  both(10);
+  const refuse = async (_e: Env, s: string) => { throw Error(s.includes('api.github.com') ? 'recusado-github' : 'recusado-r2'); };
+  await assert.rejects(check(f.env, f.storage, t0 + 10 * 60_000, refuse), (err: unknown) => {
+    assert.ok(err instanceof AggregateError);
+    assert.deepEqual(err.errors.map((x: Error) => x.message), ['recusado-github', 'recusado-r2']);
+    assert.match(err.message, /github: recusado-github; r2: recusado-r2/);
+    return true;
+  });
+  assert.deepEqual(f.emails, []);
+  await check(f.env, f.storage, t0 + 11 * 60_000, f.mail);
+  assert.deepEqual(f.emails, ['[infra] 300 sem acesso a api.github.com', '[infra] 300 sem acesso a endpoint S3 do R2']);
+});
+
 test('buildHeartbeat sonda as duas e grava o contrato {timestamp, hostname, probes}', async () => {
   const v = await buildHeartbeat('300', {}, async () => new Response(null, { status: 200 }), new Date(t0));
   assert.deepEqual(v, { timestamp: new Date(t0).toISOString(), hostname: '300', probes: { github: { status: 'ok', http: 200 }, r2: { status: 'sem-config' } } });

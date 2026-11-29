@@ -156,7 +156,7 @@ async function checkProbes(env: Env, storage: Storage, raw: string, mail: typeof
     all[name] = st;
   }
   await storage.put('probes', all);
-  const errors: unknown[] = [];
+  const errors: {name: ProbeName; error: unknown}[] = [];
   for (const name of PROBE_NAMES) {
     const st = all[name];
     try {
@@ -170,9 +170,13 @@ async function checkProbes(env: Env, storage: Storage, raw: string, mail: typeof
         all[name] = {...all[name], notified: true};
         await storage.put('probes', all);
       }
-    } catch (e) { errors.push(e); }
+    } catch (e) { errors.push({name, error: e}); }
   }
-  if (errors.length) throw errors[0];
+  // #14453: same class as #14407 in check() — when both probe mails fail, keep both diagnostics.
+  if (errors.length > 1) {
+    throw new AggregateError(errors.map((x) => x.error), errors.map((x) => `${x.name}: ${errorMessage(x.error)}`).join('; '));
+  }
+  if (errors.length) throw errors[0].error;
 }
 export class InfraWatchdog {
   constructor(private state: {storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>}, private env: Env) {}
