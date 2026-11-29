@@ -80,8 +80,15 @@ export const MERGE_LOCK_CREATE_GRACE_MS = 10_000;
  * (FUSE do Drive/rclone, FAT, alguns montados de rede). Nesses casos a criação
  * cai no `writeFileSync(..., { flag: "wx" })` antigo, e o leitor fica coberto
  * por `isRecentlyModified`.
+ *
+ * #14474: `EISDIR` entra na lista. No Windows o libuv traduz
+ * `ERROR_INVALID_FUNCTION` (o que um filesystem virtual sem hard link, como o
+ * Google Drive para desktop, devolve para `CreateHardLinkW`) em `EISDIR`; no
+ * Neo, com `data/` no Drive, todo `merge-lock-acquire` saía recusado por
+ * "erro de I/O". Um `path` que é de fato um diretório não muda de destino: o
+ * `wx` de baixo falha nele (`EEXIST`/`EISDIR`) do mesmo jeito.
  */
-const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK", "EACCES"]);
+const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EMLINK", "EACCES", "EISDIR"]);
 
 /**
  * #14013: criação exclusiva sem expor o arquivo vazio. `writeFileSync(path,
@@ -91,14 +98,19 @@ const LINK_UNSUPPORTED_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSY
  * o JSON vai inteiro para um temporário e o lock nasce por `link(tmp, path)`,
  * que é atômico e falha com `EEXIST` como o `O_EXCL`: quem vê o arquivo vê o
  * conteúdo completo. Sem suporte a hard link, cai no `wx` (ver
- * `LINK_UNSUPPORTED_CODES`). Exportada para teste.
+ * `LINK_UNSUPPORTED_CODES`). Exportada para teste; `linkFn` é injetável para
+ * simular o filesystem sem hard link (#14474).
  */
-export function createLockFileExclusive(path: string, data: string): boolean {
+export function createLockFileExclusive(
+  path: string,
+  data: string,
+  linkFn: (existingPath: string, newPath: string) => void = linkSync,
+): boolean {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.create-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
   writeFileSync(tmp, data, { flag: "wx" });
   try {
-    linkSync(tmp, path);
+    linkFn(tmp, path);
     return true;
   } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code;
@@ -318,7 +330,9 @@ export function acquireMergeLock(
     // recusa saía muda e quem chamava só via "ocupado"; o código do erro vai
     // pro stderr para a recusa por infra não se passar por contenção.
     try {
-      const code = (e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? String(e);
+      const err = e as NodeJS.ErrnoException;
+      // #14474: o syscall (`link`, `open`) diz qual passo da criação falhou.
+      const code = `${err?.code ?? err?.message ?? String(e)}${err?.syscall ? ` em ${err.syscall}` : ""}`;
       process.stderr.write(
         `session-registry: acquireMergeLock: criação exclusiva de "${path}" falhou (${code}) — recusando o lock ` +
           "por erro de I/O, não por outra sessão segurando (#14276).\n",
@@ -566,10 +580,24 @@ export async function acquireMergeLockShared(
     await rollbackD1Lock(d1, name, sessionId, opts.d1Now !== undefined ? { now: opts.d1Now } : {}, warn, "merge-lock-acquire");
     return { ok: false, backend: "local", d1Holder: null };
   }
-  io.overwrite(path, JSON.stringify({ heldBy: sessionId, acquiredAt: new Date(now).toISOString() } satisfies MergeLockRecord));
+  // #14474: o espelho só é dado como regravado depois de relido com o nosso
+  // `heldBy`. Falha ao gravar não desfaz a concessão do D1 (a autoridade) e
+  // não pode virar exceção aqui: o lock do D1 ficaria órfão até o TTL.
+  let mirrorError: string | null = null;
+  try {
+    io.overwrite(path, JSON.stringify({ heldBy: sessionId, acquiredAt: new Date(now).toISOString() } satisfies MergeLockRecord));
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    mirrorError = `${err?.code ?? err?.message ?? String(e)}${err?.syscall ? ` em ${err.syscall}` : ""}`;
+  }
+  const mirrored = mirrorError === null && io.readCurrent(path)?.heldBy === sessionId;
   warn(
     `⚠️  d1-locks (#12842): merge-lock-acquire: o D1 concedeu o lock, mas o arquivo local dizia ` +
-      `${fileHolder ?? "(ilegível)"} (sync defasado ou hold de fallback) — vale o D1; espelho local regravado.\n`,
+      `${fileHolder ?? "(ilegível)"} (sync defasado ou hold de fallback) — vale o D1; ` +
+      (mirrored
+        ? "espelho local regravado.\n"
+        : `espelho local NÃO gravado (${mirrorError ?? "releitura não mostra esta sessão"}) — sem D1, o fallback local ` +
+          `desta máquina fica sem lock; confira "${path}" (#14474).\n`),
   );
   return { ok: true, backend: "d1" };
 }
