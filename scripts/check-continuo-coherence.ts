@@ -15,7 +15,8 @@
  *
  * Exit codes:
  *   0 = admit      (baixa coerência medida — pode reivindicar)
- *   1 = reject      (≥1 sinal de alta coerência — NÃO reivindicar este tick)
+ *   1 = reject      (≥1 sinal de alta coerência, ou PR aberta já cobrindo a
+ *       issue, #14473 — NÃO reivindicar este tick)
  *   2 = error       (gh/git falhou, issue inexistente, JSON malformado —
  *       inconclusivo; o chamador trata como reject, nunca como admit)
  *   3 = uso inválido (--issue ausente/não-numérico)
@@ -26,7 +27,13 @@
 
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { evaluateContinuoCoherence, type CoherenceGateResult } from "./lib/continuo-coherence-gate.ts";
+import {
+  coveringOpenPrsForIssue,
+  evaluateContinuoCoherence,
+  type CoherenceGateResult,
+  type CoveringOpenPr,
+} from "./lib/continuo-coherence-gate.ts";
+import type { OpenPrInfo } from "./lib/issue-open-pr-check.ts";
 
 const DEFAULT_RECENT_HOURS = 48;
 
@@ -58,17 +65,50 @@ function fetchIssue(issueNumber: number, cwd: string): { ok: boolean; title?: st
   }
 }
 
-/** Paths tocados por qualquer PR aberta agora (qualquer branch). */
-function fetchActiveFiles(cwd: string): { ok: boolean; files?: string[]; error?: string } {
-  const r = run("gh", ["pr", "list", "--state", "open", "--json", "files", "--limit", "200"], cwd);
-  if (!r.ok) return { ok: false, error: r.error };
+/** Campos de `gh pr list` que este CLI pede: `files` para o overlap e o
+ *  shape de `OpenPrInfo` para a cobertura da issue (#14473), numa chamada só. */
+const PR_LIST_FIELDS = "files,number,title,body,headRefName,author,updatedAt,isDraft,labels";
+
+type PrListRow = Partial<OpenPrInfo> & { files?: Array<{ path?: string }> };
+
+/** Paths tocados por qualquer PR aberta agora (qualquer branch) e as PRs
+ *  abertas que já cobrem a issue (#14473). Exportado para teste. */
+export function parseOpenPrList(
+  stdout: string,
+  issueNumber: number,
+): { ok: true; files: string[]; covering: CoveringOpenPr[] } | { ok: false; error: string } {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(r.stdout) as Array<{ files?: Array<{ path?: string }> }>;
-    const files = parsed.flatMap((pr) => (pr.files ?? []).map((f) => f.path).filter((p): p is string => !!p));
-    return { ok: true, files };
+    parsed = JSON.parse(stdout);
   } catch (e) {
     return { ok: false, error: `JSON malformado de gh pr list: ${(e as Error).message}` };
   }
+  // Fail-closed: payload que não é lista não vira "nenhuma PR aberta".
+  if (!Array.isArray(parsed)) return { ok: false, error: "gh pr list não devolveu uma lista" };
+  const rows = parsed as PrListRow[];
+  const files = rows.flatMap((pr) => (pr.files ?? []).map((f) => f.path).filter((p): p is string => !!p));
+  const prs: OpenPrInfo[] = rows
+    .filter((pr) => typeof pr.number === "number")
+    .map((pr) => ({
+      number: pr.number as number,
+      title: pr.title ?? "",
+      body: pr.body ?? "",
+      headRefName: pr.headRefName ?? "",
+      author: pr.author ?? null,
+      updatedAt: pr.updatedAt ?? "",
+      isDraft: pr.isDraft,
+      labels: pr.labels,
+    }));
+  return { ok: true, files, covering: coveringOpenPrsForIssue(issueNumber, prs) };
+}
+
+function fetchActivePrs(
+  cwd: string,
+  issueNumber: number,
+): { ok: true; files: string[]; covering: CoveringOpenPr[] } | { ok: false; error: string } {
+  const r = run("gh", ["pr", "list", "--state", "open", "--json", PR_LIST_FIELDS, "--limit", "200"], cwd);
+  if (!r.ok) return { ok: false, error: r.error ?? "gh pr list falhou" };
+  return parseOpenPrList(r.stdout, issueNumber);
 }
 
 /** Paths tocados por commits de master dentro da janela recente. RAW — com
@@ -104,7 +144,7 @@ export function checkContinuoCoherence(issueNumber: number, cwd: string, recentH
   const issue = fetchIssue(issueNumber, cwd);
   if (!issue.ok) return { verdict: "error", reason: issue.error };
 
-  const active = fetchActiveFiles(cwd);
+  const active = fetchActivePrs(cwd, issueNumber);
   if (!active.ok) return { verdict: "error", reason: active.error };
 
   const recent = fetchRecentMasterFiles(cwd, recentHours);
@@ -113,8 +153,9 @@ export function checkContinuoCoherence(issueNumber: number, cwd: string, recentH
   const result = evaluateContinuoCoherence({
     issueTitle: issue.title ?? "",
     issueBody: issue.body ?? "",
-    activeFiles: active.files ?? [],
+    activeFiles: active.files,
     recentMasterFiles: recent.files ?? [],
+    coveringOpenPrs: active.covering,
   });
 
   return { verdict: result.admit ? "admit" : "reject", result };
