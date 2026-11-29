@@ -689,4 +689,4 @@ Task fora do systemd: `diaria-short-video-relacionado` (Neo, `5 6 * * 1-5`,
 | Diaria-Site-Page-Merge-Check | daily 05:15 | armada | `scripts/check-site-page-merge.ts` | `site-page-merge-check/.check.log` |  | G10 |
 | Diaria-Gc-Data-Dir-Weekly | weekly Saturday 03:40 | armada | `scripts/gc-data-dir.ts` | `gc-data-dir/.gc.log` | `editions` | G1, G10 |
 
-| Diaria-LinkedIn-Weekly-Postpublish-Alarm | weekly Monday 14:00 | declarada | `scripts/linkedin-weekly-postpublish-alarm.ts` | `weekly/.linkedin-postpublish-alarm.log` | `weekly`, `social-schedule-rotation.jsonl`, `run-log.jsonl` | G10 |
+| Diaria-LinkedIn-Weekly-Postpublish-Alarm | interval 2h | declarada | `scripts/linkedin-weekly-postpublish-alarm.ts` | `weekly/.linkedin-postpublish-alarm.log` | `weekly`, `social-schedule-rotation.jsonl`, `run-log.jsonl` | G10 |

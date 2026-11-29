@@ -876,7 +876,14 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     description: "alarme de conferência pós-publicação do LinkedIn semanal no Neo",
     steps: [{ key: "alarm", script: "scripts/linkedin-weekly-postpublish-alarm.ts" }],
     logPath: "weekly/.linkedin-postpublish-alarm.log",
-    schedule: { kind: "weekly", dayOfWeek: "Monday", hour: 14, minute: 0 },
+    // A cada 2h (#14447; era só segunda 14:00): o alarme avalia 3h depois do
+    // `fireAt` (publicação + 20 min), e o `fireAt` varia com o `--time` do
+    // editor (artigo às 12:30 em 02/11). Num disparo fixo, publicação depois
+    // das ~10:40 caía fora da janela e a avaliação só vinha na segunda
+    // seguinte. Com 2h, a avaliação chega no máximo 2h depois da tolerância,
+    // qualquer que seja o horário. O alarme é idempotente (e-mail deduplicado
+    // por `fireAt`, ciclo já avisado é pulado antes de avaliar).
+    schedule: { kind: "interval", hours: 2 },
     issue: "#14427",
   },
   {

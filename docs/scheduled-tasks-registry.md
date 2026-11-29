@@ -119,7 +119,7 @@ cada parágrafo.
 **Alarme de staleness da newsletter semanal do LinkedIn (#5111):** task `Diaria-LinkedIn-Weekly-Staleness-Alarm`, domingos 22:00 BRT — checa se `data/weekly/{cycle}/ln-{cycle}.json` foi produzido pra semana de conteúdo que acabou de terminar. Achado ao vivo 260812: o ciclo `26w32` não rodou e nada avisou. **Escopo reduzido de propósito** — não agenda a produção nem trata "semana perdida" (follow-up). **ARMADO** em `300` (confirmado ao vivo em 17/08/2026: `enabled`, último disparo dom 16/08 22:00 BRT). Detalhes: `docs/linkedin-weekly-staleness-alarm-setup.md`.
 
 **Alarme de conferência pós-publicação do LinkedIn semanal (#14427):** task
-`Diaria-LinkedIn-Weekly-Postpublish-Alarm`, segunda 14:00 BRT,
+`Diaria-LinkedIn-Weekly-Postpublish-Alarm`, a cada 2h (era segunda 14:00 até o #14447),
 `scripts/linkedin-weekly-postpublish-alarm.ts`. **DECLARADA — não armada nesta
 implementação.** Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
 espera pelo menos 3h após `fireAt`, exige os dois resultados com `em` posterior

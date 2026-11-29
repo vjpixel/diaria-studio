@@ -76,6 +76,9 @@ export async function run(root: string, dryRun: boolean, now = new Date(), send 
       console.error(`marcador inválido: ${cycle}`); exitCode = 1; continue;
     }
     const expected = marker as unknown as Expected;
+    const statePath = resolve(internal, "ln-postpublish-alarm-sent.json");
+    // #14447: com o timer a cada 2h, ciclo já avisado não é reavaliado nem reimprime o corpo no log.
+    if (!dryRun && readJson(statePath)?.fireAt === expected.fireAt) continue;
     const paths = ["ln-feed-post-mention.json", "ln-article-mention.json"].map(p => resolve(internal, p));
     const rotationPath = resolve(root, "data/social-schedule-rotation.jsonl");
     const problems = evaluate(expected, paths.map(readJson), readLines(rotationPath), readLines(resolve(root, "data/run-log.jsonl")), now);
@@ -88,8 +91,7 @@ export async function run(root: string, dryRun: boolean, now = new Date(), send 
       "Caminho manual no Neo: abrir o LinkedIn logado e seguir .claude/skills/diaria-linkedin-semanal/postpublish-check-task.md; conferir post de feed e artigo, registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e repetir --alert se necessário.",
     ].join("\n\n");
     console.log(body);
-    const statePath = resolve(internal, "ln-postpublish-alarm-sent.json");
-    if (dryRun || readJson(statePath)?.fireAt === expected.fireAt) continue;
+    if (dryRun) continue;
     const sent = await send({ subject: `[diar.ia.br] LinkedIn semanal ${cycle}: conferência pendente ou alerta falhou`, body }, { platformConfigPath: resolve(root, "platform.config.json") });
     if (!sent.ok) { console.error(sent.error); exitCode = 1; continue; }
     mkdirSync(internal, { recursive: true });
