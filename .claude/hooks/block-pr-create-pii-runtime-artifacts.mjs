@@ -80,7 +80,7 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripQuotedSpans } from "./lib/shell-quote-strip.mjs";
 import { normalizeMsysPath } from "./lib/msys-path.mjs";
-import { ghPrSegments, repoFromCwdOrigin } from "./lib/gh-target-repo.mjs";
+import { ghPrSegments, repoFromCwdOrigin, withoutMessageHeredocs } from "./lib/gh-target-repo.mjs";
 import { runsGhPrCreate } from "./lib/gh-pr-create-command.mjs";
 
 /**
@@ -692,6 +692,9 @@ export { normalizeMsysPath };
 
 export function cdTargetFromCommand(command, base, platform = process.platform) {
   if (typeof command !== "string" || command === "") return null;
+  // #14449: corpo de heredoc de mensagem é dado — uma menção a `gh pr create`
+  // ou uma linha `cd x` lá dentro não é o `gh`/`cd` real do comando.
+  command = withoutMessageHeredocs(command);
   const ghAt = command.search(/\bgh\s+pr\s+create\b/i);
   const scope = ghAt >= 0 ? command.slice(0, ghAt) : command;
   const re = /(?:^|&&|\|\||;|\n)\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g;
