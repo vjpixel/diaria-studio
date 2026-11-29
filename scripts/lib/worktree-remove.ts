@@ -381,7 +381,7 @@ export interface PartialRemovalOpts {
 export function cleanupPartialRemovalLeftover(
   path: string,
   opts: PartialRemovalOpts & { rescue: OrphanRescueFn },
-): { ok: true; rescueDir: string | null } | { ok: false; error: string } {
+): { ok: true; rescueDir: string | null; rescued: number } | { ok: false; error: string } {
   let live: ProcessInfo[];
   try {
     live = findLiveProcessesInPath(path, (opts.getLiveProcesses ?? listProcessesStrict)());
@@ -395,11 +395,11 @@ export function cleanupPartialRemovalLeftover(
   const rescued = opts.rescue(path);
   if (!rescued.ok) return { ok: false, error: rescued.error };
   const cleanup = (opts.removeDir ?? removeWorktreeDirSafely)(path);
-  if (cleanup.dirRemoved) return { ok: true, rescueDir: rescued.rescueDir };
+  if (cleanup.dirRemoved) return { ok: true, rescueDir: rescued.rescueDir, rescued: rescued.rescued };
   const detail = cleanup.errors.join("; ") || "sem detalhe de erro";
   return {
     ok: false,
-    error: `a limpeza pelo sistema de arquivos falhou: ${detail}${rescued.rescueDir ? ` (resgate em ${rescued.rescueDir})` : ""}`,
+    error: `a limpeza pelo sistema de arquivos falhou: ${detail}${rescued.rescueDir && rescued.rescued > 0 ? ` (resgate em ${rescued.rescueDir})` : ""}`,
   };
 }
 
@@ -414,6 +414,8 @@ export interface GitRemovalResult {
    */
   outcome?: "removed" | "partial-cleaned";
   rescueDir?: string;
+  /** #14469: entradas que o `rescueDir` guarda (`OrphanRescueResult.rescued`); `0` = só o mapa `in_repo`. */
+  rescued?: number;
 }
 
 /**
@@ -452,7 +454,9 @@ export function resolveWorktreeRemoval(
     }
     const leftover = cleanupPartialRemovalLeftover(path, { ...opts, rescue: opts.rescue });
     if (!leftover.ok) return { ok: false, error: `${prefix}; ${leftover.error}` };
-    return leftover.rescueDir ? { ok: true, outcome: "partial-cleaned", rescueDir: leftover.rescueDir } : { ok: true, outcome: "partial-cleaned" };
+    return leftover.rescueDir
+      ? { ok: true, outcome: "partial-cleaned", rescueDir: leftover.rescueDir, rescued: leftover.rescued }
+      : { ok: true, outcome: "partial-cleaned" };
   }
   if (!existsSync(path)) return { ok: true, outcome: "removed" };
 

@@ -48,7 +48,7 @@ import {
   buildRealCheckers,
   describeRemovalOutcome,
 } from "../scripts/cleanup-merged-worktrees.ts";
-import { rescueOrphanDir, gitReachableBlobs, makeOrphanRescuer } from "../scripts/lib/orphan-rescue.ts";
+import { rescueOrphanDir, gitReachableBlobs, makeOrphanRescuer, describeRescue } from "../scripts/lib/orphan-rescue.ts";
 import { cleanupIntegrationBranch, type TrainRunner } from "../scripts/lib/merge-train-live.ts";
 
 function mktmp(prefix: string): string {
@@ -83,7 +83,7 @@ test("#14335 resolveWorktreeRemoval: git falhou com 'Invalid argument' depois de
     getLiveProcesses: () => [],
     rescue: (p) => {
       rescued.push(p);
-      return { ok: true, rescueDir: null };
+      return { ok: true, rescueDir: null, rescued: 0 };
     },
   });
 
@@ -298,7 +298,7 @@ test("#14335 runMainWithCheckers: sem worktree elegível, ainda varre e remove a
       "/repo",
       baseCheckers({
         findOrphans: () => [orphan],
-        rescueOrphan: () => ({ ok: true, rescueDir: "/repo/data/worktree-rescue/2026-11-27/agent-a29f" }),
+        rescueOrphan: () => ({ ok: true, rescueDir: "/repo/data/worktree-rescue/2026-11-27/agent-a29f", rescued: 1 }),
         removeWorktreeDir: (p) => {
           removed.push(p);
           return { dirRemoved: true, errors: [] };
@@ -324,7 +324,7 @@ test("#14335 runMainWithCheckers: pasta referenciada por processo vivo é preser
         // O guard antigo (fail-soft) não vê nada; o snapshot estrito da varredura vê.
         listProcesses: () => [],
         listProcessesStrict: () => [{ pid: 62860, ppid: 52900, cmd: `node --require ${orphan}/node_modules/tsx/dist/preflight.cjs --test` }],
-        rescueOrphan: () => ({ ok: true, rescueDir: null }),
+        rescueOrphan: () => ({ ok: true, rescueDir: null, rescued: 0 }),
         removeWorktreeDir: (p) => {
           removed.push(p);
           return { dirRemoved: true, errors: [] };
@@ -375,7 +375,7 @@ test("#14335 resolveWorktreeRemoval: remoção parcial com processo vivo no cami
     getLiveProcesses: () => [{ pid: 62860, ppid: 52900, cmd: `node --require ${dir}\\node_modules\\tsx\\dist\\preflight.cjs` }],
     rescue: () => {
       rescued++;
-      return { ok: true, rescueDir: null };
+      return { ok: true, rescueDir: null, rescued: 0 };
     },
   });
   assert.equal(result.ok, false);
@@ -552,7 +552,7 @@ test("#14432 rescueOrphanDir: tudo no repo mas sem o data/ do checkout -> dispen
   writeFileSync(join(dir, "package.json"), "{}\n");
   const rescueRoot = join(base, "nao-existe", "worktree-rescue");
   const r = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo) });
-  assert.deepEqual(r, { rescueDir: null, copied: 0, alreadyInRepo: 1, symlinks: 0, reused: false });
+  assert.deepEqual(r, { rescueDir: null, rescued: 0, copied: 0, alreadyInRepo: 1, symlinks: 0, reused: false });
   assert.equal(existsSync(join(base, "nao-existe")), false, "nunca cria o data/ no lugar da junction");
   rmSync(base, { recursive: true, force: true });
 });
@@ -684,7 +684,7 @@ test("#14335 cleanupPartialRemovalLeftover: não conseguir listar processos (tim
     },
     rescue: () => {
       rescued++;
-      return { ok: true, rescueDir: null };
+      return { ok: true, rescueDir: null, rescued: 0 };
     },
   });
   assert.equal(result.ok, false);
@@ -709,7 +709,7 @@ test("#14335 runMainWithCheckers: listagem estrita falhou (ou ausente) -> nenhum
         baseCheckers({
           findOrphans: () => ["/repo/.claude/worktrees/agent-x"],
           listProcessesStrict: strict,
-          rescueOrphan: () => ({ ok: true, rescueDir: null }),
+          rescueOrphan: () => ({ ok: true, rescueDir: null, rescued: 0 }),
           removeWorktreeDir: (p) => {
             removed.push(p);
             return { dirRemoved: true, errors: [] };
@@ -740,13 +740,14 @@ test("#14335 removeWorktreeSafe ponta a ponta: git apaga o .git e falha -> snaps
     },
     rescue: (p) => {
       rescued.push(p);
-      return { ok: true, rescueDir: join(base, "data", "worktree-rescue", "2026-11-28", "agent-e2e") };
+      return { ok: true, rescueDir: join(base, "data", "worktree-rescue", "2026-11-28", "agent-e2e"), rescued: 1 };
     },
   });
   assert.deepEqual(result, {
     ok: true,
     outcome: "partial-cleaned",
     rescueDir: join(base, "data", "worktree-rescue", "2026-11-28", "agent-e2e"),
+    rescued: 1,
   });
   assert.equal(snapshots, 1, "snapshot novo depois do git");
   assert.deepEqual(rescued, [dir]);
@@ -766,7 +767,7 @@ test("#14335 removeWorktreeSafe: o snapshot antigo vazio não vale na remoção 
       return { status: 255, stderr: "Invalid argument", stdout: "" };
     },
     getLiveProcesses: () => [{ pid: 777, ppid: 1, cmd: `node ${dir}/x.js` }],
-    rescue: () => ({ ok: true, rescueDir: null }),
+    rescue: () => ({ ok: true, rescueDir: null, rescued: 0 }),
   });
   assert.equal(result.ok, false);
   assert.match(result.error!, /PID 777/);
@@ -907,5 +908,116 @@ test("#14335 rescueOrphanDir: meta.json registra in_repo {rel: blob} dos não co
     const content = runGit(repo, ["cat-file", "blob", sha]);
     assert.equal(content, readFileSync(join(dir, rel), "utf8").replace(/\r\n/g, "\n"), rel);
   }
+  rmSync(base, { recursive: true, force: true });
+});
+
+// ── #14469: log não diz "resgate em" quando só o meta.json foi gravado ──
+
+test("#14469 rescueOrphanDir: rescued conta cópias e links; 0 no resgate só com meta.json, mantido no reaproveitado", () => {
+  const base = mktmp("diaria-wtrm-14469-rescued-");
+  const repo = makeRepoWithCommittedFiles(base);
+  const rescueRoot = join(repo, "data", "worktree-rescue");
+  const nowMs = Date.UTC(2026, 10, 29);
+  const limpo = join(base, "agent-limpo");
+  mkdirSync(limpo);
+  writeFileSync(join(limpo, "package.json"), "{}\n");
+  const r = rescueOrphanDir(limpo, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.ok(r.rescueDir);
+  assert.equal(r.rescued, 0);
+  const sujo = join(base, "agent-sujo");
+  mkdirSync(join(sujo, "_internal"), { recursive: true });
+  writeFileSync(join(sujo, "_internal", "a.txt"), "trabalho");
+  const r2 = rescueOrphanDir(sujo, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.equal(r2.rescued, 1);
+  const r3 = rescueOrphanDir(sujo, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.equal(r3.reused, true);
+  assert.equal(r3.copied, 0);
+  assert.equal(r3.rescued, 1, "reaproveitado ainda guarda a cópia");
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("#14469 describeRescue: 'resgate em' só com conteúdo guardado", () => {
+  assert.equal(describeRescue("/d/x", 2), "resgate em /d/x");
+  assert.equal(describeRescue("/d/x", 0), "nada fora do repositório a resgatar (mapa in_repo em /d/x)");
+  assert.equal(describeRescue(null, 0), "nada fora do repositório a resgatar");
+  assert.equal(describeRescue(undefined, undefined), "nada fora do repositório a resgatar");
+});
+
+test("#14469 chamadores: resgate só com meta.json não loga 'resgate em' (cleanup-merged-worktrees, describeRemovalOutcome, merge-train)", () => {
+  const metaOnly = "/repo/data/worktree-rescue/2026-11-29/agent-limpo";
+  const logs = captureLogs(() =>
+    runMainWithCheckers(
+      {},
+      "/repo",
+      baseCheckers({
+        findOrphans: () => ["/repo/.claude/worktrees/agent-limpo"],
+        rescueOrphan: () => ({ ok: true, rescueDir: metaOnly, rescued: 0 }),
+      }),
+    ),
+  );
+  assert.ok(!logs.some((l) => l.includes("resgate em")), logs.join("\n"));
+  assert.ok(logs.some((l) => l.includes(`nada fora do repositório a resgatar (mapa in_repo em ${metaOnly})`)), logs.join("\n"));
+  assert.doesNotMatch(describeRemovalOutcome({ ok: true, outcome: "partial-cleaned", rescueDir: metaOnly, rescued: 0 }), /resgate em/);
+  assert.match(describeRemovalOutcome({ ok: true, outcome: "partial-cleaned", rescueDir: metaOnly, rescued: 1 }), /resgate em/);
+
+  // merge-train: pasta só com arquivo rastreado -> resgate só com meta.json, sem "resgate em".
+  const base = mktmp("diaria-wtrm-14469-train-");
+  const repo = makeRepoWithCommittedFiles(base);
+  const dir = join(base, "wt-limpo");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  const warnings: string[] = [];
+  const runner = {
+    exec: (_cmd: string, args: string[]) =>
+      args[0] === "worktree" ? { ok: false, stdout: "", stderr: "Invalid argument" } : { ok: true, stdout: "", stderr: "" },
+    sleep: async () => {},
+    now: () => 0,
+    mkTempDir: () => "",
+    warn: (m: string) => warnings.push(m),
+  } as unknown as TrainRunner;
+  const result = cleanupIntegrationBranch(runner, "merge-train/y", dir, repo);
+  assert.equal(result.ok, true, warnings.join("\n"));
+  const line = warnings.find((w) => w.includes("remoção parcial"));
+  assert.ok(line, warnings.join("\n"));
+  assert.doesNotMatch(line!, /resgate em/);
+  assert.match(line!, /nada fora do repositório a resgatar \(mapa in_repo em /);
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("#14469 branch-cleanup usa describeRescue no log da remoção parcial", () => {
+  const src = readFileSync(join(import.meta.dirname, "..", "scripts", "branch-cleanup.ts"), "utf8");
+  assert.match(src, /describeRescue\(finalResult\.rescueDir, finalResult\.rescued\)/);
+  assert.doesNotMatch(src, /resgate em \$\{finalResult\.rescueDir\}/);
+});
+
+// ── #14455: resgate legado sem in_repo é reaproveitado ──
+
+test("#14455 findEquivalentRescue: meta.json legado sem in_repo casa e não gera cópia -2", () => {
+  const base = mktmp("diaria-wtrm-14455-legado-");
+  const repo = makeRepoWithCommittedFiles(base);
+  const rescueRoot = join(repo, "data", "worktree-rescue");
+  const nowMs = Date.UTC(2026, 10, 29);
+  const dir = join(base, "agent-a29f");
+  mkdirSync(join(dir, "_internal"), { recursive: true });
+  writeFileSync(join(dir, "_internal", "a.txt"), "trabalho");
+  writeFileSync(join(dir, "package.json"), "{}\n");
+  const r1 = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.ok(r1.rescueDir);
+  // Reescreve o meta.json como a versão do b801d5ead gravava: sem in_repo.
+  const metaPath = join(r1.rescueDir!, "meta.json");
+  const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+  assert.ok(meta.in_repo && Object.keys(meta.in_repo).length === 1, "o registro atual tem in_repo não vazio");
+  delete meta.in_repo;
+  writeFileSync(metaPath, JSON.stringify(meta, null, 2) + "\n");
+  const r2 = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.equal(r2.reused, true);
+  assert.equal(r2.rescueDir, r1.rescueDir);
+  assert.equal(existsSync(`${r1.rescueDir}-2`), false, "legado não gera cópia duplicada");
+  // in_repo presente e diferente continua NÃO casando.
+  meta.in_repo = { "package.json": "0".repeat(40) };
+  writeFileSync(metaPath, JSON.stringify(meta, null, 2) + "\n");
+  const r3 = rescueOrphanDir(dir, { rescueRoot, blobsPresent: gitReachableBlobs(repo), nowMs });
+  assert.equal(r3.reused, false);
+  assert.notEqual(r3.rescueDir, r1.rescueDir);
   rmSync(base, { recursive: true, force: true });
 });

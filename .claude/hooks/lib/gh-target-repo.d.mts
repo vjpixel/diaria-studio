@@ -10,6 +10,8 @@ export function repoFromRemoteUrl(url: unknown): string | null;
 export function mergeLockFileName(repo?: string | null): string;
 export function loadAllowedForeignRepos(root?: string): Set<string>;
 export function splitShellWords(command: unknown): string[];
+/** #14431/#14449: tira corpos de heredoc de mensagem (dado); não-string volta igual. */
+export function withoutMessageHeredocs<T>(command: T): T;
 /** #10776: valor de `--body`/`--title` que é só texto (nada executa ao expandir). */
 export function isInertMessageValue(w: unknown): boolean;
 /** #10776: palavras do comando sem o valor inerte de `--body`/`--title` dos segmentos `gh pr|issue`. */
