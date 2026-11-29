@@ -263,6 +263,14 @@ export function createStderrCapturingExecFileSync(onStderr: (stderr: string) => 
 }
 
 /**
+ * Defesa depois da run (#11383, #14454): o CLI disse no stderr de algum stage
+ * (sucesso ou falha) ou no tail de falha que ignorou a allowlist.
+ */
+export function workspaceUntrustedAfterRun(stageStderr: readonly string[], failureTail: string): boolean {
+  return stderrSaysWorkspaceUntrusted([...stageStderr, failureTail].join("\n"));
+}
+
+/**
  * `aammddOverride` é injetável (default = `nextEditionDate()` real) — mesmo
  * padrão de `exec`/`execFn` injetável usado no resto do repo — para permitir
  * testar o guard de idempotência sem depender da data real do sistema.
@@ -527,10 +535,12 @@ export function main(
     console.error(`[${nowIso()}] ${signInLine}`);
   }
   // Defesa depois da run (#11383): o CLI anunciou no stderr que ignorou a
-  // allowlist. Alcance limitado: só o stderr de stage que FALHOU
-  // (`execFileSync` só o expõe no throw) e só se a linha sobrou nas últimas
-  // linhas do `failureTail`. O preflight acima é a defesa principal.
-  const untrustedByStderr = runResult.exitCode !== 0 && stderrSaysWorkspaceUntrusted(tail);
+  // allowlist. Lê o stderr de TODOS os stages (o de sucesso também, pela
+  // captura de `createStderrCapturingExecFileSync`, #14454) mais o tail de
+  // falha, que é o que chega quando o `execFn` é injetado. Em qualquer exit,
+  // como a cadeia noturna: um stage que saiu 0 sem permissões também rodou
+  // sem a allowlist. O preflight acima é a defesa principal.
+  const untrustedByStderr = workspaceUntrustedAfterRun(stageStderr, tail);
   if (untrustedByStderr) {
     console.error(`[${nowIso()}] o CLI avisou que o workspace não é confiado (allowlist ignorada) — aceitar o diálogo de confiança em ${repoRootAbs} (#11383)`);
   }

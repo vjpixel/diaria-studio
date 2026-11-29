@@ -8,6 +8,10 @@
  * dá para ler. Com `CLAUDE_CODE_OAUTH_TOKEN` no ambiente (token do
  * `claude setup-token`), o login interativo não é o que o CLI usa e nada
  * alarma. A issue fecha sozinha quando a validade volta a passar de 7 dias.
+ * Se um runner gravou a janela do aviso do stderr do CLI
+ * (`data/claude-login-expiry-stderr-window-{host}.json`), ela vence a
+ * estimativa do arquivo, para runner e task calcularem a mesma faixa na mesma
+ * issue (#14454; regras em `loginWindowForDailyTask`).
  * Lógica e parser do aviso do stderr: `scripts/lib/claude-login-expiry.ts`.
  *
  * Uso: npx tsx scripts/claude-login-expiry-alarm.ts [--dry-run]
@@ -20,9 +24,12 @@ import { applyAlarmReconciliation, loadAlarmIssuesState, planAlarmReconciliation
 import {
   claudeCredentialsPath,
   claudeLoginAlarmStatePath,
+  claudeLoginStderrWindowPath,
   evaluateClaudeLoginExpiry,
+  loginWindowForDailyTask,
   normalizeHost,
   readCredentialsWindow,
+  readStderrWindowRecord,
 } from "./lib/claude-login-expiry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,11 +44,18 @@ async function main(): Promise<number> {
   const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
   if (cliExit !== null) return cliExit;
   const host = normalizeHost();
+  const now = new Date();
+  const setupTokenInEnv = Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim());
   const findings = evaluateClaudeLoginExpiry({
-    window: readCredentialsWindow(claudeCredentialsPath(process.env)),
+    window: loginWindowForDailyTask({
+      credentials: readCredentialsWindow(claudeCredentialsPath(process.env)),
+      stderrRecord: readStderrWindowRecord(claudeLoginStderrWindowPath(ROOT, host)),
+      setupTokenInEnv,
+      now,
+    }),
     host,
-    now: new Date(),
-    setupTokenInEnv: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim()),
+    now,
+    setupTokenInEnv,
   });
   console.log(`[claude-login-expiry-alarm] ${findings.map((f) => `${f.priority}: ${f.title}`).join(" | ") || "nada a alarmar"}`);
   const statePath = claudeLoginAlarmStatePath(ROOT, host);
