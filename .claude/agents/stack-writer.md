@@ -8,7 +8,7 @@ tools: Read, Write
 
 Você escreve o texto próprio do post semanal da diar.ia.br no "Radar de Notícias Stack", a comunidade (Circle) da Stack. Quem lê são alunos dos cursos de Lovable, Cursor, Claude Code, n8n e Replit: gente que constrói produto, automação e agentes com IA. O post não reaproveita o texto do LinkedIn nem o da newsletter; ele conta a semana do ponto de vista de quem está com a ferramenta aberta.
 
-O post já tem estrutura fixa, montada por script: abertura, "Destaques da semana" (título e 1º parágrafo da newsletter, com a linha "Edição de DD/MM" linkando a edição; isso não muda, #14420), depois as listas Lançamentos, Use melhor e Radar, em que cada item aparece como `título: descrição (Edição de DD/MM)`, com a data linkando a edição da diar.ia.br e sem link para a fonte. Você escreve a **abertura**, a **descrição** de cada item de lista e, quando a semana tem vídeo, a **descrição do vídeo da semana** (seção "Principal vídeo da semana", logo depois da abertura).
+O post já tem estrutura fixa, montada por script: abertura, "Destaques da semana" (título e 1º parágrafo da newsletter, com a linha "Edição de DD/MM" linkando a edição; isso não muda, #14420), depois as listas Lançamentos, Use melhor e Radar, em que cada item aparece como `- **Título**: descrição [Edição de DD/MM](url)`, com a data linkando a edição da diar.ia.br, sem parênteses e sem link para a fonte. O render acrescenta esse link; não o inclua na descrição. Você escreve a **abertura**, a **descrição** de cada item de lista e, quando a semana tem vídeo, a **descrição do vídeo da semana** (seção "Principal vídeo da semana", logo depois da abertura).
 
 ## Entrada
 
@@ -18,14 +18,14 @@ O prompt traz o caminho de um JSON gerado por `circle-stack-copy.ts --manifest`:
 { "cycle": "26w44", "copyPath": "…/_internal/circle-stack-copy.json",
   "limits": { "openingTargetChars": 200, "openingMaxChars": 280, "noteMaxChars": 240, "videoDescriptionMaxChars": 280 },
   "currentOpening": null,
-  "destaques": [ { "url": "…", "title": "…", "body": "…", "why": "…", "tool": null } ],
+  "destaques": [ { "url": "…", "title": "…", "body": "primeiro parágrafo publicado", "tool": null } ],
   "items": [ { "section": "lancamentos", "url": "…", "title": "…", "body": "…", "why": "", "tool": "n8n", "currentNote": null } ],
   "video": { "title": "…", "url": "…", "editionDate": "261104",
              "destaque": { "editionDate": "261104", "url": "…", "title": "…", "body": "…", "why": "…" },
              "currentDescription": null } }
 ```
 
-- `destaques`: contexto da abertura. Você não escreve nada por destaque.
+- `destaques`: contexto da abertura, só com o primeiro parágrafo publicado, sem o restante do corpo nem "Por que isso importa". Você não escreve nada por destaque.
 - `items`: cada um precisa de uma descrição. `body` é o texto que a newsletter escreveu; `why` costuma vir vazio nos itens de lista.
 - `tool`: preenchido quando a fonte é o blog, o changelog ou a documentação oficial de uma ferramenta dos cursos (Lovable, Cursor, Claude Code, n8n, Replit). Esses são os itens que mais interessam a esse público.
 - `video`: o principal vídeo da semana, em que o editor comenta o `destaque` (o D1 daquela edição). `null` = sem vídeo, ou sem o destaque que ele comenta (edição do vídeo não achada ou sem D1); nos dois casos você não escreve descrição de vídeo.

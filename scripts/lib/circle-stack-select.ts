@@ -11,7 +11,7 @@
  * Fonte: todos os candidatos da semana (destaques + itens de seção) do
  * `02-reviewed.md` das 5 edições, extraídos por `extractWeeklyCandidates`.
  * Cada candidato recebe um score = soma dos pesos dos termos de interesse
- * que aparecem no título (peso dobrado) ou no corpo/"por que importa", mais
+ * que aparecem no título (peso dobrado) ou no texto publicado, mais
  * um bônus por seção prática (LANÇAMENTOS, USE MELHOR). Links comerciais e
  * próprios saem pelo mesmo filtro da semanal do LinkedIn.
  *
@@ -23,7 +23,7 @@ import type { WeeklyRawCandidate } from "./weekly-linkedin-parse.ts";
 import { isCommercialOrOwnLink, hasSuspiciousCommercialLanguage } from "./weekly-social-click-rank.ts";
 import { normalizeUrl } from "./weekly-linkedin-clicks.ts";
 import { isManufacturerUrl } from "./official-domains.ts";
-import type { CircleStackSelection } from "./circle-stack-render.ts";
+import { firstParagraph, type CircleStackSelection } from "./circle-stack-render.ts";
 
 export interface InterestTerm {
   /** Rótulo legível (entra em `matchedTerms`). */
@@ -185,7 +185,7 @@ function compileTerm(t: InterestTerm): RegExp {
 export function scoreCandidate(c: WeeklyRawCandidate, profile: readonly InterestTerm[] = STACK_INTEREST_PROFILE): StackScoredCandidate {
   let score = SECTION_BONUS[c.section] ?? 0;
   const matched: string[] = [];
-  const rest = `${c.body}\n${c.why}`;
+  const rest = c.kind === "destaque" ? firstParagraph(c.body) : c.body;
   const hits = profile.map((t) => {
     const re = compileTerm(t);
     return { t, inTitle: re.test(c.title), inRest: re.test(rest) };
