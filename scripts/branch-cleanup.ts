@@ -91,7 +91,7 @@ import { execFileSync } from "node:child_process";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveWorktreeRemoval } from "./lib/worktree-remove.ts"; // #8209
 import { listProcessesStrict } from "./lib/list-processes.ts"; // #14335
-import { makeOrphanRescuer } from "./lib/orphan-rescue.ts"; // #14335
+import { describeRescue, makeOrphanRescuer } from "./lib/orphan-rescue.ts"; // #14335
 import {
   classifyBranchForCleanup,
   classifyWorktreeForCleanup,
@@ -404,7 +404,7 @@ async function main(): Promise<void> {
         console.log(
           `${LOG_PREFIX} worktree removido: ${w.path}` +
             (finalResult.outcome === "partial-cleaned"
-              ? ` (remoção parcial limpa, #14335${finalResult.rescueDir ? `; resgate em ${finalResult.rescueDir}` : ""})`
+              ? ` (remoção parcial limpa, #14335; ${describeRescue(finalResult.rescueDir, finalResult.rescued)})`
               : ""),
         );
       } else {
