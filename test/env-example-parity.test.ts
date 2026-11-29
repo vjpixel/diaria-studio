@@ -40,6 +40,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",
   CLAUDE_SESSION_ID: "harness do Claude Code",
   DIARIA_INJECTED_SESSION_ID: "injetada pelo hook inject-session-id",
+  CLAUDE_CODE_OAUTH_TOKEN: "var do próprio CLI claude (token do `claude setup-token`); o alarme #14435 só lê a presença",
   // GitHub Actions.
   BASE_SHA: "CI (workflow do PR)",
   HEAD_SHA: "CI (workflow do PR)",
