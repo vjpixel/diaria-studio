@@ -41,7 +41,7 @@ import {
   setCampaignQuotaStateObserver,
   CAMPAIGNS_ARCHIVE_INDEX_KV_KEY,
   CAMPAIGNS_FETCH_LIMIT,
-} from "../workers/brevo-dashboard/src/brevo-api.ts";
+} from "./lib/shared/brevo-campaigns-archive.ts";
 import type { Env } from "./lib/shared/brevo-dashboard-types.ts";
 import { getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import {
