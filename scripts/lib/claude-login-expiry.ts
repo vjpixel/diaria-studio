@@ -63,10 +63,25 @@ export const CREDENTIALS_EARLIEST_MARGIN_DAYS = 4;
 
 const DAY_MS = 86_400_000;
 
-/** Frase fixa do aviso do CLI 2.1.332. Sem âncora: vem depois de `Warning: `. */
-export const SIGN_IN_ENDS_PHRASE = /this sign-in ends between/i;
+/**
+ * Frase fixa do aviso do CLI 2.1.332, ANCORADA no início da linha (#14442):
+ * antes dela só espaço, códigos ANSI de cor e o `Warning:` opcional. O stderr
+ * do review diário carrega o stream-json inteiro (`tee ... >&2` em
+ * `hermes/scripts/opus-daily-diff-review.sh`), e um `git diff`/`Read` deste
+ * próprio arquivo trazia a frase citada (no docstring acima, dentro de uma
+ * linha de evento JSON que começa com `{`, ou de uma linha de diff com ` *`/`+`).
+ * Sem âncora, a citação abria P1 falso "login vencido".
+ */
+export const SIGN_IN_ENDS_PHRASE = /^(?:[ \t]|\x1b\[[0-9;?]*[A-Za-z])*(?:warning:[ \t]*)?this sign-in ends between/im;
 
-const SIGN_IN_ENDS_DATES = /this sign-in ends between\s+(\d{4}-\d{2}-\d{2})\s+and\s+(\d{4}-\d{2}-\d{2})/i;
+const SIGN_IN_ENDS_DATES = /^[^\n]*?this sign-in ends between\s+(\d{4}-\d{2}-\d{2})\s+and\s+(\d{4}-\d{2}-\d{2})/i;
+
+/**
+ * Aviso cuja data final já passou há mais que isto é velho (#14442): foi
+ * citado de algum lugar (log antigo, doc), não emitido agora pelo CLI, que só
+ * avisa ANTES do fim. Ignorado pelo detector dos runners.
+ */
+export const STALE_SIGN_IN_WARNING_GRACE_MS = 86_400_000;
 
 export interface SignInEndsWarning {
   /** `YYYY-MM-DD`, ou null se a frase veio sem datas legíveis. */
@@ -78,10 +93,15 @@ export interface SignInEndsWarning {
  * Procura o aviso de fim do login num texto (stderr do CLI). `null` = o aviso
  * não está lá. A frase presente com datas num formato novo devolve as datas
  * `null`: o CLI disse que o login acaba, e isso alarma mesmo sem a data.
+ * Só conta a frase em linha própria (`SIGN_IN_ENDS_PHRASE`, #14442): citada
+ * dentro de um evento stream-json ou de um trecho de código, não é o aviso.
  */
 export function parseSignInEndsWarning(text: string | null | undefined): SignInEndsWarning | null {
-  if (!text || !SIGN_IN_ENDS_PHRASE.test(text)) return null;
-  const m = SIGN_IN_ENDS_DATES.exec(text);
+  if (!text) return null;
+  const hit = SIGN_IN_ENDS_PHRASE.exec(text);
+  if (!hit) return null;
+  // Datas a partir da linha do aviso (podem quebrar para a linha seguinte).
+  const m = SIGN_IN_ENDS_DATES.exec(text.slice(hit.index));
   if (!m) return { earliest: null, latest: null };
   const valid = (d: string) => (Number.isFinite(Date.parse(`${d}T00:00:00Z`)) ? d : null);
   return { earliest: valid(m[1]), latest: valid(m[2]) };
@@ -256,6 +276,15 @@ export function raiseClaudeLoginAlarm(finding: AlarmFinding, opts: RaiseLoginAla
   }
 }
 
+/**
+ * Aviso com data final passada há mais de `STALE_SIGN_IN_WARNING_GRACE_MS`
+ * (#14442). Sem data final legível, nunca é velho (alarma, como antes).
+ */
+export function isStaleSignInWarning(w: SignInEndsWarning, now: Date): boolean {
+  const { latestMs } = windowFromWarning(w);
+  return latestMs !== null && Number.isFinite(latestMs) && latestMs + STALE_SIGN_IN_WARNING_GRACE_MS < now.getTime();
+}
+
 export interface HandleStderrDeps {
   repoRootAbs: string;
   host?: string;
@@ -276,8 +305,10 @@ export function handleClaudeSignInStderr(stderr: string | null | undefined, deps
   try {
     const warning = parseSignInEndsWarning(stderr);
     if (!warning) return null;
+    const now = deps.now ?? new Date();
+    if (isStaleSignInWarning(warning, now)) return null;
     const host = deps.host ?? normalizeHost();
-    const findings = evaluateClaudeLoginExpiry({ window: windowFromWarning(warning), host, now: deps.now ?? new Date() });
+    const findings = evaluateClaudeLoginExpiry({ window: windowFromWarning(warning), host, now });
     const range = `${warning.earliest ?? "?"}..${warning.latest ?? "?"}`;
     let alarm = "fora do limiar";
     if (findings.length > 0) {
