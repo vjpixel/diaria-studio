@@ -269,6 +269,16 @@ function gitOut(args, cwd, spawnFn) {
  * chamador segue checando, nunca pula por falta de dado.
  */
 export function prDiffFiles(cwd, command, spawnFn = spawnSync) {
+  // #14450: o hook roda antes do shell. HEAD local não representa uma
+  // --head explícita nem a branch de um switch/checkout ainda não executado.
+  // Mesmo --head igual à branch atual fica conservadoramente indeterminado;
+  // não tentamos interpretar refs citadas, forks ou alterações futuras.
+  const live = liveCommandText(command);
+  const start = PR_CREATE_AT_RE.exec(live);
+  const segment = start ? live.slice(start.index + start[0].length).split(/&&|\|\||;|\||\n/)[0] : live;
+  if (/(?:^|\s)(?:--head(?:=|\s|$)|-H)/.test(segment) ||
+      /\bgit\s+(?:switch|checkout)\b/.test(live)) return null;
+
   const candidates = [];
   const flag = prCreateBaseFlag(command);
   if (flag) candidates.push(flag.startsWith("origin/") ? flag : `origin/${flag}`);
@@ -484,7 +494,11 @@ export function handlePayload(payload, deps = {}) {
   // julgue → pula com aviso. Diff incalculável (`null`) segue checando.
   const skip = { logFn, logRoot, warnFn };
   if (!hasTsconfigFn(cwd)) return skipOutput("no_tsconfig", cwd, skip);
-  if (diffTouchesTypecheckFn(cwd, command) === false) return skipOutput("no_ts_in_diff", cwd, skip);
+  const touchesTypecheck = diffTouchesTypecheckFn(cwd, command);
+  if (touchesTypecheck === false) return skipOutput("no_ts_in_diff", cwd, skip);
+  if (touchesTypecheck === null) {
+    logFn("tsc_pr_guard_diff_indeterminate", { cwd, reason: "diff indeterminado" }, { repoRoot: logRoot });
+  }
 
   if (!checkTscAvailableFn(cwd)) return denyOutput(buildTscUnavailableDenyMessage(cwd));
 
