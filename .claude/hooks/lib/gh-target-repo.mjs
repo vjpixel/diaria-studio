@@ -155,10 +155,44 @@ export function withoutMessageHeredocs(command) {
     let end = i + 1;
     while (end < lines.length && (m[2] ? lines[end].replace(/^\t+/, "") : lines[end]) !== delim) end++;
     if (end === lines.length) continue;
+    // #14449: o arquivo escrito pelo `cat` pode ser EXECUTADO depois
+    // (`bash F`, `source F`, `sh < F`, `F`) — aí o corpo é comando, não dado.
+    // Só vira dado quando toda menção posterior ao arquivo é valor de flag de
+    // mensagem (`--body-file F`, `-F F`); qualquer outra menção mantém o corpo.
+    if (catFile && !fileOnlyUsedAsMessage(catTarget(m[1]), lines.slice(end + 1).join("\n"))) continue;
     lines[i] = m[1];
     lines.splice(i + 1, end - i);
   }
   return lines.join("\n");
+}
+
+/** Caminho de `cat > F` (aspas simples/duplas em volta tiradas). */
+function catTarget(prefix) {
+  const raw = prefix.trim().replace(/^cat\s+>\s*/, "").trim();
+  return raw.replace(/^(['"])(.*)\1$/, "$2");
+}
+
+const MESSAGE_FILE_FLAG_BEFORE = /(?:--body-file[= ]|(?:^|\s)-F[= ]?)\s*$/;
+
+/**
+ * #14449: `true` quando toda menção a `file` (caminho inteiro ou só o nome
+ * do arquivo, como palavra própria) em `rest` é valor de `--body-file`/`-F`.
+ * Sem menção nenhuma também é `true` (o arquivo não é lido no comando).
+ * Na dúvida (nome vazio, menção em outra posição), `false`: o corpo segue
+ * sendo lido como comando, o lado conservador.
+ */
+function fileOnlyUsedAsMessage(file, rest) {
+  if (typeof file !== "string" || file === "") return false;
+  const base = file.split("/").pop();
+  if (!base) return false;
+  const token = /[^\s"'`<>;|&()=]+/g;
+  for (let t = token.exec(rest); t !== null; t = token.exec(rest)) {
+    const w = t[0];
+    if (w !== file && w !== base && !w.endsWith(`/${base}`)) continue;
+    const before = rest.slice(0, t.index).replace(/["']$/, "");
+    if (!MESSAGE_FILE_FLAG_BEFORE.test(before)) return false;
+  }
+  return true;
 }
 
 const SEPARATORS = new Set(["&&", "||", ";", "|", "\n", "&", "|&"]);
