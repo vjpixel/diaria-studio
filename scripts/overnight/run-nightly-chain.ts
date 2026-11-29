@@ -618,7 +618,9 @@ export function readFileHead(path: string, maxBytes: number = SIGN_IN_STDERR_HEA
  * Default de `checkClaudeSignInStderr` (#14435). O CLI imprime o aviso no
  * INÍCIO do stderr e a cadeia só traz a cauda (1 MiB) pra memória; o stderr
  * do review carrega o stream-json inteiro. Por isso lê também a cabeça do
- * arquivo persistido por `spawnWithPersistentOutput`.
+ * arquivo persistido por `spawnWithPersistentOutput`. A frase citada DENTRO
+ * dos eventos stream-json (um `git diff`/`Read` de `claude-login-expiry.ts`)
+ * não conta: o detector só aceita o aviso em linha própria (#14442).
  */
 export function defaultCheckClaudeSignInStderr(repoRootAbs: string, phase: "review" | "overnight", stderr: string): string | null {
   const head = readFileHead(join(repoRootAbs, "data", "overnight", `.nightly-chain-last-${phase}.stderr.log`));
