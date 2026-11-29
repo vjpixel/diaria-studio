@@ -278,9 +278,16 @@ describe("despachante (#14045): mecânica com guards de teste", () => {
     assert.match(out.systemMessage, /pula\.mjs filtro lançou \(filtro quebrado\);/);
   });
 
-  it("P3: o guard de PII e o de merge rodam por precaução quando o filtro lança", () => {
+  it("P3/#14451: os guards de segurança rodam por precaução quando o filtro falha", () => {
     const failClosed = GUARDS.filter((g) => g.onFilterError === "run").map((g) => g.file);
-    assert.deepEqual(failClosed, ["block-gh-pr-merge-subagent.mjs", "block-pr-create-pii-runtime-artifacts.mjs"]);
+    assert.deepEqual(failClosed, [
+      "block-gh-pr-merge-subagent.mjs",
+      "block-gh-comment-secrets.mjs",
+      "block-pr-create-pii-runtime-artifacts.mjs",
+      "block-unsafe-shared-checkout-ops.mjs",
+      "block-worktree-alien-commit.mjs",
+      "block-bash-protected-path-write.mjs",
+    ]);
   });
 
   it("primeiro deny na ordem de GUARDS vence, com o motivo dele", async () => {
@@ -399,6 +406,55 @@ describe("despachante (#14045): mecânica com guards de teste", () => {
     ]);
     assert.equal(output.hookSpecificOutput.permissionDecisionReason, "depois negou");
     assert.match(output.systemMessage, /trava\.mjs filtro não decidiu em 700 ms;/);
+  });
+
+  it("#14451: partida lenta da Worker de filtros não estoura o passo dos guards em cascata", async () => {
+    // Worker que demora 1000 ms para partir (mais que o passo de 400 ms) e
+    // depois carrega o script de filtros real. Antes do #14451 o passo contava
+    // a partida: o 1º guard estourava, a Worker nova pagava a partida de novo
+    // e o 2º estourava também, cada um saindo sem decisão (fail-open).
+    const dir = fixtureDir({
+      "lento-filter.mjs": [
+        `const fim = Date.now() + 1000; while (Date.now() < fim) {}`,
+        `await import(${JSON.stringify(pathToFileURL(join(HOOKS, "pretooluse-bash-dispatch-filter.mjs")).href)});`,
+      ].join("\n"),
+      "primeiro.mjs": cliDeny("primeiro negou", "export function appliesTo() { return false; }"),
+      "segundo.mjs": cliDeny("segundo negou", "export function appliesTo() { return true; }"),
+    });
+    const run = await runGuards("{}", {
+      guards: [
+        { file: "primeiro.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+        { file: "segundo.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+      ],
+      hooksDir: dir,
+      filterStepMs: 400,
+      filterTotalMs: 4000,
+      filterScript: join(dir, "lento-filter.mjs"),
+    });
+    assert.doesNotMatch(run.notices.join("\n"), /filtro não decidiu/, "a partida não é cobrada do passo do guard");
+    assert.equal(run.outputs[0], "", "o 1º decidiu que não se aplica");
+    assert.equal(JSON.parse(run.outputs[1]).hookSpecificOutput.permissionDecisionReason, "segundo negou");
+  });
+
+  it("#14451: partida acima do teto da fase ainda vence por teto total e roda o guard fail-closed", async () => {
+    const dir = fixtureDir({
+      "parado-filter.mjs": `const fim = Date.now() + 3000; while (Date.now() < fim) {}`,
+      "seguro.mjs": cliDeny("seguro negou", "export function appliesTo() { return true; }"),
+      "comum.mjs": cliDeny("comum negou", "export function appliesTo() { return true; }"),
+    });
+    const run = await runGuards("{}", {
+      guards: [
+        { file: "comum.mjs", mode: "spawn-if-applies", timeoutMs: 10_000 },
+        { file: "seguro.mjs", mode: "spawn-if-applies", timeoutMs: 10_000, onFilterError: "run" },
+      ],
+      hooksDir: dir,
+      filterStepMs: 300,
+      filterTotalMs: 800,
+      filterScript: join(dir, "parado-filter.mjs"),
+    });
+    assert.equal(run.outputs[0], "", "guard sem onFilterError run fica sem decisão");
+    assert.equal(JSON.parse(run.outputs[1]).hookSpecificOutput.permissionDecisionReason, "seguro negou");
+    assert.match(run.notices.join("\n"), /seguro\.mjs filtro não decidiu em 800 ms, guard rodado por precaução/);
   });
 
   it("guard de processo próprio que passa do teto é morto e fica sem saída", async () => {

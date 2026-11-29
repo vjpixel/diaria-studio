@@ -9,6 +9,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 
 const { entries, raw } = workerData;
+// Partida da thread concluída (#14451): o despachante só começa a contar o
+// teto do passo do primeiro guard a partir daqui, para a partida lenta da
+// Worker (Defender, Drive montado) não ser cobrada do guard da vez.
+parentPort.postMessage({ ready: true });
 for (const { i, url } of entries) {
   let message;
   try {
