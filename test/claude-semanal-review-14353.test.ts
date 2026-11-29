@@ -140,7 +140,12 @@ describe("publicador (#14353)", () => {
     setup(draft(10));
     await send(mockDeps({ created: [], deleted: [] }));
     const p = setup(draft(10, "novo"));
-    await send(mockDeps({ created: [], deleted: [] }), true);
+    // O 1º envio já saiu (#14444: o --force sobre sent confere o broadcast anterior no Kit).
+    const second = mockDeps({ created: [], deleted: [] });
+    const reread = second.getBroadcast!;
+    let firstGet = true;
+    second.getBroadcast = async (id, cfg) => (firstGet ? ((firstGet = false), { status: "completed" }) : reread(id, cfg));
+    await send(second, true);
     const rec = JSON.parse(readFileSync(p.publishedPath, "utf8"));
     assert.equal(rec.items[0].url, "https://claude.com/blog/novo-1");
     assert.equal(rec.previousItems.length, 10);
