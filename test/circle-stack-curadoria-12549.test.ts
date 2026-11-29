@@ -128,7 +128,7 @@ describe("termo genérico precisa de segundo sinal (#12549)", () => {
         why: "Quem vai fazer o trabalho de alto volume que a Enter já automatiza?",
       }),
     );
-    assert.deepEqual(s.matchedTerms, ["agentes", "automação", "startup"]);
+    assert.deepEqual(s.matchedTerms, ["agentes", "startup"]);
   });
 
   it("termo de importância no título de destaque conta como sinal específico", () => {

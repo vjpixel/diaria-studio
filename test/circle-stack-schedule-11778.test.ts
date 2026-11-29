@@ -53,9 +53,9 @@ function selectionJson(extra: Record<string, unknown> = {}): string {
   return JSON.stringify(
     {
       cycle: CYCLE,
-      contentWindow: [],
+      contentWindow: ["261102", "261103", "261104", "261105", "261106"],
       weeklyEditions: [],
-      destaques: [],
+      destaques: [{ editionDate: "261103", url: "https://exemplo.com.br/destaque", title: "Novo modelo chega para todos os usuários", body: "Primeiro parágrafo.", why: "" }],
       lancamentos: [],
       useMelhor: [],
       radar: [
@@ -378,4 +378,28 @@ describe("tasks agendadas da Stack (#11778)", () => {
     assert.equal((t.schedule as { dayOfWeek: string }).dayOfWeek, "Saturday");
     assert.ok(t.steps[0].args?.includes("--next-monday"));
   });
+});
+
+
+describe("#14428 — Markdown aprovado antes de qualquer dispatch", () => {
+  for (const mode of ["legacy", "changed-render", "changed-config"] as const) {
+    it(`${mode}: recusa Circle e e-mail Stack e notifica o editor`, async () => {
+      const { paths } = setup({ approve: true });
+      const approval = JSON.parse(readFileSync(paths.approvalPath, "utf8"));
+      if (mode === "legacy") delete approval.markdown_sha256;
+      if (mode === "changed-render") approval.markdown_sha256 = sha256Hex("Markdown anterior");
+      writeFileSync(paths.approvalPath, JSON.stringify(approval));
+      const h = harness(async () => { assert.fail("não pode publicar"); });
+      let stackEmails = 0;
+      const result = await runScheduledCircleStackPublish(paths, {
+        ...h.deps(paths.statePath),
+        platformConfig: mode === "changed-config" ? { circle_stack: { subscribe_url: "https://example.com/assine" } } : {},
+        runStackEmail: async () => { stackEmails++; throw new Error("não pode enviar"); },
+      });
+      assert.equal(result.outcome.kind, "nao-enviado");
+      assert.equal(h.calls.length, 0);
+      assert.equal(stackEmails, 0);
+      assert.equal(h.emails.length, 1);
+    });
+  }
 });

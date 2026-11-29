@@ -10,7 +10,7 @@
  *   1. **Aprovação por ciclo.** O webhook da Stack publica na hora, numa
  *      comunidade de terceiro, sem como apagar pela API. A task só envia um
  *      ciclo que o editor aprovou: `data/weekly/{cycle}/_internal/circle-stack-approval.json`
- *      com o sha256 da seleção aprovada. Seleção editada depois da aprovação
+ *      com os hashes sha256 da seleção e do Markdown renderizado aprovados. Seleção editada depois da aprovação
  *      não bate o hash e não sai (o texto enviado é o texto aprovado).
  *   2. **Janela.** Só envia na própria segunda de publicação. O timer tem
  *      `Persistent=true`: um catch-up numa terça (servidor fora do ar na
@@ -25,6 +25,7 @@
  *
  * Nunca repete o envio nem usa `--force`: a falha pode ter publicado o post.
  */
+import { renderCircleStackPost, type CircleStackSelection, type CircleStackRenderOptions } from "./circle-stack-render.ts";
 import { createHash } from "node:crypto";
 import type { CircleStackPublishedLike } from "./publish-state.ts";
 import { parseAAMMDD } from "./weekly-linkedin-cycle.ts";
@@ -38,14 +39,20 @@ export interface CircleStackApproval {
   approved_at: string;
   /** sha256 (hex) do conteúdo exato de `circle-stack-selection.json` aprovado. */
   selection_sha256: string;
+  /** sha256 do Markdown renderizado com as opções do envio agendado. */
+  markdown_sha256: string;
 }
 
 export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export function buildCircleStackApproval(cycle: string, selectionRaw: string, now: Date): CircleStackApproval {
-  return { cycle, approved_at: now.toISOString(), selection_sha256: sha256Hex(selectionRaw) };
+export function buildCircleStackApproval(cycle: string, selectionRaw: string, now: Date, opts: CircleStackRenderOptions = {}): CircleStackApproval {
+  return { cycle, approved_at: now.toISOString(), selection_sha256: sha256Hex(selectionRaw), markdown_sha256: renderedMarkdownHash(selectionRaw, opts) };
+}
+
+function renderedMarkdownHash(selectionRaw: string, opts: CircleStackRenderOptions = {}): string {
+  return sha256Hex(renderCircleStackPost(JSON.parse(selectionRaw) as CircleStackSelection, opts).markdown);
 }
 
 export type ApprovalCheck = { ok: true; approvedAt: string } | { ok: false; reason: string };
@@ -60,6 +67,7 @@ export function checkCircleStackApproval(
   approvalRaw: string | null,
   selectionRaw: string | null,
   cycle: string,
+  opts: CircleStackRenderOptions = {},
 ): ApprovalCheck {
   if (approvalRaw === null) {
     return { ok: false, reason: `ciclo ${cycle} sem registro de aprovação do editor` };
@@ -88,6 +96,13 @@ export function checkCircleStackApproval(
       ok: false,
       reason: "a seleção mudou depois da aprovação (sha256 diferente): o texto que sairia não é o que o editor aprovou",
     };
+  }
+  try {
+    if (typeof rec.markdown_sha256 !== "string" || rec.markdown_sha256 !== renderedMarkdownHash(selectionRaw, opts)) {
+      return { ok: false, reason: "o Markdown renderizado mudou ou não tem hash aprovado — aprove o ciclo novamente" };
+    }
+  } catch (err) {
+    return { ok: false, reason: `não foi possível renderizar a seleção aprovada: ${err instanceof Error ? err.message : String(err)} — confira e aprove novamente` };
   }
   return { ok: true, approvedAt: rec.approved_at };
 }
