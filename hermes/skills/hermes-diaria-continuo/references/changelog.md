@@ -13,6 +13,18 @@ corrente no frontmatter (`version:`) e o comportamento ATUAL/operacional;
 este arquivo é o "porquê" de cada mudança — para quem investiga uma decisão
 passada, não para quem está rodando um tick.
 
+- 0.5.23 (29/11/2026): #14473 — o tick abriu a #14463
+  (`continuo/fix-14428-stack-followups-2`) com a #14461 da mesma #14428 ainda
+  aberta e `continuo-escalado`: a claim do tick anterior tinha vencido
+  (session-id por tick, #6443) e nenhum passo do §4 conferia se a issue já tinha
+  PR aberta antes do `claim-issue`. O gate de coerência do passo 0
+  (`check-continuo-coherence.ts`) passou a rejeitar a issue que já tem PR
+  aberta com `Closes #N` ou branch `fix-N`/`feat-N`/`blast-N` (mesma regra de
+  `check-issue-open-pr.ts`, #7788). A PR escalada espera o editor; a parada sai
+  por `continuo-resolve-stuck-prs.ts`, e só aí a issue volta à fila. O texto do
+  SKILL.md não mudou (o arquivo está a 8 bytes do teto do #6712); o passo 0 já
+  aponta o gate como a fonte do que ele mede. Guard em
+  `test/continuo-coherence-open-pr-14473.test.ts`.
 - 0.5.22 (20/11/2026): #13683 — o `route-issue.ts` só solta a claim da
   própria sessão e, sem `--session-id`, não solta nada (#13671). O Hermes roda
   fora do Claude Code (o hook não injeta a flag) e a skill passava
