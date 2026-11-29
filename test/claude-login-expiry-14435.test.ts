@@ -132,6 +132,7 @@ describe("#14435 handleClaudeSignInStderr / raiseClaudeLoginAlarm", () => {
       now: NOW,
       logWarn: (m, d) => warns.push([m, d]),
       raise: () => { raised++; return { issueNumber: 77, url: "u", action: "created" }; },
+      recordWindow: () => {},
     });
     assert.match(line ?? "", /2026-11-29\.\.2026-12-02/);
     assert.match(line ?? "", /issue #77/);

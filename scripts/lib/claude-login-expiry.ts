@@ -40,6 +40,7 @@ import {
   ensureAlarmIssue,
   loadAlarmIssuesState,
   saveAlarmIssuesState,
+  saveState,
   type AlarmFinding,
   type AlarmIssueResult,
   type GhRunFn,
@@ -285,6 +286,77 @@ export function isStaleSignInWarning(w: SignInEndsWarning, now: Date): boolean {
   return latestMs !== null && Number.isFinite(latestMs) && latestMs + STALE_SIGN_IN_WARNING_GRACE_MS < now.getTime();
 }
 
+/**
+ * Janela do aviso do stderr gravada pelo runner para a task diária (#14454).
+ * Runner e task alimentam a MESMA issue (`claude-login-expiry:{host}`); sem
+ * isto cada um calculava a faixa de um jeito (data do aviso × arquivo menos
+ * `CREDENTIALS_EARLIEST_MARGIN_DAYS`) e, perto da fronteira de 2 dias, um
+ * gravava `critical` e o outro `warn`: a assinatura trocava a cada rodada e a
+ * issue ganhava comentário 2 vezes por dia, ou a task fechava (com
+ * `closeAfterRuns: 1`) a issue que o runner tinha aberto.
+ */
+export interface StderrWindowRecord {
+  earliest: string | null;
+  latest: string;
+  /** ISO de quando o runner viu o aviso. Informativo. */
+  seenAt: string;
+}
+
+/** Caminho do registro da janela do stderr, um por host. */
+export function claudeLoginStderrWindowPath(repoRootAbs: string, host: string): string {
+  return join(repoRootAbs, "data", `claude-login-expiry-stderr-window-${host}.json`);
+}
+
+/** Grava o registro. Aviso sem data final legível não é gravado. Nunca lança. */
+export function recordStderrWindow(path: string, w: SignInEndsWarning, now: Date): void {
+  if (!w.latest) return;
+  try {
+    const rec: StderrWindowRecord = { earliest: w.earliest, latest: w.latest, seenAt: now.toISOString() };
+    saveState(rec, path);
+  } catch { /* best-effort: sem o registro a task cai no arquivo de credenciais */ }
+}
+
+/** Lê o registro. `null` = ausente, ilegível ou sem data final válida. */
+export function readStderrWindowRecord(path: string): SignInEndsWarning | null {
+  if (!existsSync(path)) return null;
+  try {
+    const rec = JSON.parse(readFileSync(path, "utf8")) as Partial<StderrWindowRecord> | null;
+    const ok = (d: unknown): d is string =>
+      typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(Date.parse(`${d}T00:00:00Z`));
+    if (!rec || !ok(rec.latest)) return null;
+    return { earliest: ok(rec.earliest) ? rec.earliest : null, latest: rec.latest };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Janela que a task diária usa (#14454). O aviso do stderr gravado pelo
+ * runner vence o arquivo de credenciais, para os dois calcularem a mesma
+ * faixa, enquanto:
+ *   - não estiver velho (`isStaleSignInWarning`);
+ *   - o arquivo não indicar login renovado: `refreshTokenExpiresAt` mais de 1
+ *     dia depois do fim da janela do aviso quer dizer `claude auth login` novo,
+ *     e o registro é de antes dele;
+ *   - não houver `CLAUDE_CODE_OAUTH_TOKEN` no ambiente: com o token do
+ *     `setup-token` o login interativo deixa de importar, e um registro antigo
+ *     manteria o alarme aberto até vencer. O runner segue alarmando pelo
+ *     stderr ao vivo, se o CLI continuar avisando.
+ */
+export function loginWindowForDailyTask(input: {
+  credentials: LoginEndWindow | null;
+  stderrRecord: SignInEndsWarning | null;
+  setupTokenInEnv?: boolean;
+  now: Date;
+}): LoginEndWindow | null {
+  const { credentials, stderrRecord, now } = input;
+  if (input.setupTokenInEnv || !stderrRecord || isStaleSignInWarning(stderrRecord, now)) return credentials;
+  const fromStderr = windowFromWarning(stderrRecord);
+  if (fromStderr.latestMs === null || !Number.isFinite(fromStderr.latestMs)) return credentials;
+  const renewed = credentials?.latestMs != null && credentials.latestMs > fromStderr.latestMs + DAY_MS;
+  return renewed ? credentials : fromStderr;
+}
+
 export interface HandleStderrDeps {
   repoRootAbs: string;
   host?: string;
@@ -293,6 +365,8 @@ export interface HandleStderrDeps {
   logWarn: (message: string, details: Record<string, unknown>) => void;
   /** Default `raiseClaudeLoginAlarm`. */
   raise?: (finding: AlarmFinding) => AlarmIssueResult;
+  /** Default `recordStderrWindow` em `claudeLoginStderrWindowPath` (#14454). */
+  recordWindow?: (w: SignInEndsWarning, now: Date) => void;
 }
 
 /**
@@ -308,6 +382,9 @@ export function handleClaudeSignInStderr(stderr: string | null | undefined, deps
     const now = deps.now ?? new Date();
     if (isStaleSignInWarning(warning, now)) return null;
     const host = deps.host ?? normalizeHost();
+    try {
+      (deps.recordWindow ?? ((w: SignInEndsWarning, n: Date) => recordStderrWindow(claudeLoginStderrWindowPath(deps.repoRootAbs, host), w, n)))(warning, now);
+    } catch { /* o registro nunca derruba o runner */ }
     const findings = evaluateClaudeLoginExpiry({ window: windowFromWarning(warning), host, now });
     const range = `${warning.earliest ?? "?"}..${warning.latest ?? "?"}`;
     let alarm = "fora do limiar";
