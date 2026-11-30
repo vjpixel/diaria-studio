@@ -23,6 +23,7 @@ import {
   swapBackupDirName,
 } from "../scripts/lib/swap-destaque-forensic.ts";
 import { publicImageKeysForPosition } from "../scripts/lib/public-images-invalidate.ts";
+import { displacedRestoreInfo } from "../scripts/swap-destaque.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ANDROID = "https://example.com/android";
@@ -231,9 +232,56 @@ it(`--restore --from substitui outro item e preserva o rebaixado no RADAR (drop=
     assert.ok(data.radar.some((item: {url: string}) => item.url === "https://example.com/radar-0"));
     assert.ok(!data.radar.some((item: {url: string}) => item.url === ANDROID));
     for (const [rel, content] of Object.entries(D3_FILES)) assert.equal(readFileSync(join(dir, rel), "utf8"), content);
+    // #14519: o item que saiu do D3 (radar-0) tem que ganhar linha no RADAR do
+    // 02-reviewed.md — o passo vem do swap filho e entra no next_steps.
+    const out = JSON.parse(restored.stdout);
+    assert.equal(out.displaced.url, "https://example.com/radar-0");
+    assert.equal(out.displaced.to_bucket, "radar");
+    assert.ok(
+      out.next_steps.some((s: string) => s.startsWith("Incluir o destaque rebaixado como item da seção radar em 02-reviewed.md")),
+      `next_steps sem o passo do rebaixado: ${JSON.stringify(out.next_steps)}`,
+    );
+    assert.ok(out.next_steps.some((s: string) => s.includes("url-bucket")));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 }
+
+it("--restore --from recusa item do backup que já está em outro slot (#14519)", () => {
+  const dir = makeEdition();
+  try {
+    const first = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3"]);
+    assert.equal(first.status, 0, first.stderr);
+    const backup = JSON.parse(first.stdout).backup.dir;
+    // Android volta, mas como D1.
+    const back = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", `radar:${radarIndexOf(dir, ANDROID)}`, "--demote", "d1"]);
+    assert.equal(back.status, 0, back.stderr);
+    const before = readFileSync(join(dir, "_internal/01-approved.json"), "utf8");
+    const rest = runSwap(["--restore", "d3", "--edition-dir", dir, "--from", backup]);
+    assert.equal(rest.status, 1);
+    assert.match(rest.stderr, /já é o D1/);
+    assert.equal(readFileSync(join(dir, "_internal/01-approved.json"), "utf8"), before, "approved intocado");
+    assert.ok(!existsSync(join(dir, "04-d3-2x1.jpg")), "nada restaurado");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("displacedRestoreInfo: stdout ilegível cai no RADAR com aviso; dropped não gera passo de pool (#14519)", () => {
+  const bad = displacedRestoreInfo("/e", 3, "não é json");
+  assert.match(bad.warning ?? "", /ilegível/);
+  assert.ok(bad.steps.some((s) => s.includes("seção radar")));
+  const child = JSON.stringify({
+    demoted: { position: "d3", url: "https://x/y", title: "Y", dropped: false, to_bucket: "radar" },
+    backup: { dir: "/e/_internal/_forensic/swap-261130-1000-d3", files: [] },
+    rerenders_needed: ["CORRIGIR ANTES DO GATE (#9961): dup", "writer-destaque DESTAQUE 3 (novo item)"],
+  });
+  const ok = displacedRestoreInfo("/e", 3, child);
+  assert.equal(ok.warning, undefined);
+  assert.deepEqual(ok.displaced, { url: "https://x/y", title: "Y", to_bucket: "radar", backup_dir: "/e/_internal/_forensic/swap-261130-1000-d3" });
+  assert.equal(ok.steps[0], "CORRIGIR ANTES DO GATE (#9961): dup");
+  assert.ok(!ok.steps.some((s) => s.startsWith("writer-destaque")), "passos do promovido não entram");
+  assert.ok(ok.steps.some((s) => s.includes("--restore d3 --from /e/_internal/_forensic/swap-261130-1000-d3")));
+  const dropped = displacedRestoreInfo("/e", 3, JSON.stringify({ demoted: { position: "d3", url: "u", title: "t", dropped: true }, rerenders_needed: [] }));
+  assert.deepEqual(dropped.steps, []);
+});
 
 it("avisa RADAR acima de 13 sem descartar (#14503)", () => {
   const dir = makeEdition();

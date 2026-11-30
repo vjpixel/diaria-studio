@@ -507,6 +507,22 @@ export function syncIntroCountInMd(md: string): {
  * manifest do destaque ANTIGO); o recarimbo do hash social vem DEPOIS do
  * splice do `03-social.md`, nunca antes — e nunca no próprio swap.
  */
+/**
+ * #9601: passos para o rebaixado ganhar linha na seção de pool de destino do
+ * `02-reviewed.md` (o swap só mexe nos JSONs e no bloco do destaque).
+ * Reusado pelo `--restore --from` (#14519), cujo swap filho rebaixa o slot atual.
+ *
+ * @pure
+ */
+export function demotedPoolSteps(editionDir: string, demotedTo: SourceBucket | null): string[] {
+  const dir = editionDir.replace(/\/+$/, "");
+  if (!demotedTo || demotedTo === "runners_up") return [];
+  return [
+    `Incluir o destaque rebaixado como item da seção ${demotedTo} em 02-reviewed.md (formato de item de pool, título da fonte) e re-sincronizar a intro: npx tsx scripts/sync-intro-count.ts --md ${dir}/02-reviewed.md (#9601)`,
+    `Depois de incluir o item: conferir o url-bucket (gate-blocking) contra os 2 approved — npx tsx scripts/lint-newsletter-md.ts --md ${dir}/02-reviewed.md --approved ${dir}/_internal/01-approved.json e o mesmo com ${dir}/_internal/01-approved-capped.json (#9961: cópia da URL em outro bucket dá found_in_bucket: duplicate)`,
+  ];
+}
+
 export function buildSwapDestaqueSteps(
   editionDir: string,
   position: 1 | 2 | 3,
@@ -515,13 +531,7 @@ export function buildSwapDestaqueSteps(
   demotedTo: SourceBucket | null = null,
 ): string[] {
   const dir = editionDir.replace(/\/+$/, "");
-  const poolStep =
-    demotedTo && demotedTo !== "runners_up"
-      ? [
-          `Incluir o destaque rebaixado como item da seção ${demotedTo} em 02-reviewed.md (formato de item de pool, título da fonte) e re-sincronizar a intro: npx tsx scripts/sync-intro-count.ts --md ${dir}/02-reviewed.md (#9601)`,
-          `Depois de incluir o item: conferir o url-bucket (gate-blocking) contra os 2 approved — npx tsx scripts/lint-newsletter-md.ts --md ${dir}/02-reviewed.md --approved ${dir}/_internal/01-approved.json e o mesmo com ${dir}/_internal/01-approved-capped.json (#9961: cópia da URL em outro bucket dá found_in_bucket: duplicate)`,
-        ]
-      : [];
+  const poolStep = demotedPoolSteps(dir, demotedTo);
   return [
     `Re-baixar a fonte do destaque promovido (d${position}) e invalidar o manifest do fact-check: npx tsx scripts/refresh-destaque-sources.ts --edition-dir ${dir} --pool-sources — antes do writer-destaque (#9102); o --pool-sources baixa também o texto do item que desceu ao pool (#13884).`,
     `writer-destaque DESTAQUE ${position} (novo item: "${promotedTitle}", source_text_path = path da entrada de sources com destaque === ${position} no stdout do refresh)`,
@@ -1106,17 +1116,72 @@ function finalizeTituloMain(argv: string[]): void {
  *
  * @pure
  */
-export function buildRestoreSteps(editionDir: string, position: 1 | 2 | 3, hasDraft: boolean): string[] {
+export function buildRestoreSteps(
+  editionDir: string,
+  position: 1 | 2 | 3,
+  hasDraft: boolean,
+  /** #14519: passos do item que o `--from` tirou do slot (ver `displacedRestoreInfo`). */
+  displacedSteps: readonly string[] = [],
+): string[] {
   const dir = editionDir.replace(/\/+$/, "");
   return [
     hasDraft
       ? `Trocar o placeholder do DESTAQUE ${position} em 02-reviewed.md pelo texto de _internal/02-d${position}-draft.md (restaurado) — sem re-rodar o writer-destaque`
       : `Backup sem _internal/02-d${position}-draft.md: re-rodar o writer-destaque DESTAQUE ${position}`,
     `Trocar o título provisório pelo final no TÍTULO/SUBTÍTULO: npx tsx scripts/swap-destaque.ts --finalize-titulo --edition-dir ${dir}`,
+    ...displacedSteps,
     `Re-upload das imagens restauradas: npx tsx scripts/upload-images-public.ts --mode newsletter e --mode social (o cache reaproveita as chaves devolvidas quando o md5 bate)`,
     `Splice do ## d${position} e do ## d${position}-cards em 03-social.md (se o social já foi reescrito pro item que saiu): npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque d${position} (#13431), depois npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir}`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
   ];
+}
+
+/** #14519: o item que o swap filho do `--restore --from` tirou do slot. */
+export interface DisplacedRestoreInfo {
+  displaced: { url: string; title: string; to_bucket: SourceBucket | null; backup_dir: string | null } | null;
+  steps: string[];
+  warning?: string;
+}
+
+/**
+ * #14519: lê o stdout (JSON de `SwapResult`) do swap filho do `--restore
+ * --from` e devolve o que o restore precisa repassar: o rebaixado, o backup
+ * dele e os passos que só valem para ele — linha na seção de pool do
+ * `02-reviewed.md` (sem ela o item some da newsletter), avisos de url-bucket
+ * duplicada e a re-seleção do 4º post. Os passos do item promovido
+ * (writer-destaque, imagem) não entram: o restore devolve esses artefatos.
+ * Stdout ilegível cai no default do swap (RADAR) com aviso, nunca em silêncio.
+ *
+ * @pure
+ */
+export function displacedRestoreInfo(editionDir: string, position: 1 | 2 | 3, childStdout: string): DisplacedRestoreInfo {
+  let parsed: Partial<SwapResult>;
+  try {
+    parsed = JSON.parse(childStdout) as Partial<SwapResult>;
+  } catch (e) {
+    return {
+      displaced: null,
+      steps: demotedPoolSteps(editionDir, "radar"),
+      warning: `saída do swap filho ilegível (${(e as Error).message}); assumido o rebaixado do D${position} em radar (#14519)`,
+    };
+  }
+  const demoted = parsed.demoted;
+  const toBucket = demoted && !demoted.dropped ? (demoted.to_bucket ?? null) : null;
+  const backupDir = parsed.backup?.dir ?? null;
+  const carried = (parsed.rerenders_needed ?? []).filter(
+    (s) => s.startsWith("CORRIGIR ANTES DO GATE") || s.startsWith("O item promovido era o do 4º post social"),
+  );
+  const steps = [
+    ...carried,
+    ...demotedPoolSteps(editionDir, toBucket),
+    ...(demoted && backupDir
+      ? [`Backup do item que saiu do D${position} ("${demoted.title}"): ${backupDir} — para trazê-lo de volta: --restore d${position} --from ${backupDir}`]
+      : []),
+  ];
+  return {
+    displaced: demoted ? { url: demoted.url, title: demoted.title, to_bucket: toBucket, backup_dir: backupDir } : null,
+    steps,
+  };
 }
 
 /** Lê o manifest de um diretório de backup passado em `--from`. */
@@ -1178,6 +1243,18 @@ function restoreMain(argv: string[]): void {
       console.error(`Erro: o backup é do D${backup.manifest.position}, não do D${position}`);
       process.exit(1);
     }
+    // #14519: o item do backup já ocupa OUTRO slot (ex.: voltou como D1 por
+    // outro swap) — promovê-lo aqui deixaria o mesmo item em dois destaques.
+    const otherSlot = highlights.findIndex(
+      (h, i) => i !== position - 1 && urlsMatch(extractUrl(h), backup!.manifest.url),
+    );
+    if (otherSlot >= 0) {
+      console.error(
+        `Erro: ${backup.manifest.url} já é o D${otherSlot + 1}; restaurá-lo no D${position} duplicaria o destaque (#14519). ` +
+          `Tire-o do D${otherSlot + 1} antes (swap-destaque.ts --promote ... --demote d${otherSlot + 1}).`,
+      );
+      process.exit(1);
+    }
   } else {
     backup = currentUrl ? findSwapBackupForUrl(editionDir, position, currentUrl) : null;
     if (!backup) {
@@ -1198,6 +1275,7 @@ function restoreMain(argv: string[]): void {
     console.error(`Erro: já existem no destino (use --force para sobrescrever): ${conflicts.join(", ")}`);
     process.exit(1);
   }
+  let displacedInfo: DisplacedRestoreInfo | null = null;
   if (fromArg && !urlsMatch(backup.manifest.url, currentUrl)) {
     // Validate the backup before changing the slot. Reuse the normal swap so
     // capped JSON, Markdown, invalidations and the displaced item's backup agree.
@@ -1213,9 +1291,11 @@ function restoreMain(argv: string[]): void {
       writeFilesVerified([{ path: approvedPath, content: JSON.stringify(approved, null, 2) + "\n" }], "restore seed");
     }
     const idx = (approved[bucket] as Record<string, unknown>[]).findIndex((item) => urlsMatch(extractUrl(item), backup.manifest.url));
-    execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
+    const childStdout = execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
       "--edition", edition ?? "000000", "--edition-dir", editionDir,
-      "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"] });
+      "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+    displacedInfo = displacedRestoreInfo(editionDir, position, childStdout);
+    if (displacedInfo.warning) console.error(`AVISO: ${displacedInfo.warning}`);
   }
   const r = restoreSwapBackup(editionDir, backup, { force });
   const out = {
@@ -1224,7 +1304,13 @@ function restoreMain(argv: string[]): void {
     url: backup.manifest.url,
     title: backup.manifest.title,
     ...r,
-    next_steps: buildRestoreSteps(editionDir, position, r.files_restored.includes(`_internal/02-d${position}-draft.md`)),
+    ...(displacedInfo ? { displaced: displacedInfo.displaced } : {}),
+    next_steps: buildRestoreSteps(
+      editionDir,
+      position,
+      r.files_restored.includes(`_internal/02-d${position}-draft.md`),
+      displacedInfo?.steps ?? [],
+    ),
   };
   console.log(JSON.stringify(out, null, 2));
   if (r.public_images_kept.length > 0) {
