@@ -401,3 +401,37 @@ describe("check-continuo-session-registration CLI", () => {
     }
   });
 });
+
+// O evento real da #14521 sobreviveu apenas em .conflict2 do bisync.
+for (const canonical of [true, false]) {
+  it(`#14521: conflito preserva registro (canônico presente=${canonical})`, () => {
+    const root = mkdtempSync(join(tmpdir(), "registration-conflict-"));
+    try {
+      const ticks = join(root, "ticks");
+      const sessions = join(root, "sessions");
+      mkdirSync(ticks);
+      mkdirSync(sessions);
+      writeFileSync(join(ticks, "tick.json"), JSON.stringify({
+        sessionId: "cron_5d791ef6fc2c_20261129_183018",
+        firstAt: "2026-11-29T21:30:22.203Z", lastAt: "2026-11-29T21:33:36.672Z",
+      }));
+      const log = join(root, "session-lifecycle.jsonl");
+      if (canonical) writeFileSync(log, "");
+      const event = JSON.stringify({
+        event: "ended", kind: "continuo",
+        sessionId: "hermes-cron-5d791ef6fc2c-20261129T213016Z",
+        startedAt: "2026-11-29T21:30:18.697Z",
+        lastHeartbeat: "2026-11-29T21:30:18.697Z",
+      });
+      const now = "2026-11-30T16:30:00.000Z";
+      // Arquivos alheios e cópia corrompida nunca provam registro.
+      writeFileSync(`${log}.conflict1`, "invalid json");
+      writeFileSync(`${log}.conflict2.bak`, event);
+      assert.equal(runCheck(ticks, sessions, now).status, "alarm");
+      writeFileSync(`${log}.conflict2`, event + "\n");
+      assert.equal(runCheck(ticks, sessions, now).status, "ok");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
