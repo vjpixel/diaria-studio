@@ -70,11 +70,11 @@ function makeEdition(): string {
   return dir;
 }
 
-function runSwap(args: string[]): { stdout: string; stderr: string; status: number } {
+function runSwap(args: string[], script = "swap-destaque.ts"): { stdout: string; stderr: string; status: number } {
   try {
     const stdout = execFileSync(
       process.execPath,
-      ["--import", "tsx", resolve(ROOT, "scripts", "swap-destaque.ts"), ...args],
+      ["--import", "tsx", resolve(ROOT, "scripts", script), ...args],
       { encoding: "utf8", cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
     );
     return { stdout, stderr: "", status: 0 };
@@ -215,4 +215,40 @@ describe("swap-destaque: backup do rebaixado e --restore (#11529)", () => {
     assert.equal(brtStamp(new Date("2026-10-29T02:05:00Z")), "261028-2305");
     assert.equal(swapBackupDirName(new Date("2026-10-28T23:10:00Z"), 3), "swap-261028-2010-d3");
   });
+});
+
+for (const drop of [false, true]) {
+it(`--restore --from substitui outro item e preserva o rebaixado no RADAR (drop=${drop}, #14503)`, () => {
+  const dir = makeEdition();
+  try {
+    const first = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3", ...(drop ? ["--drop"] : [])]);
+    assert.equal(first.status, 0, first.stderr);
+    const backup = JSON.parse(first.stdout).backup.dir;
+    const restored = runSwap(["--restore", "d3", "--edition-dir", dir, "--from", backup]);
+    assert.equal(restored.status, 0, restored.stderr);
+    const data = JSON.parse(readFileSync(join(dir, "_internal/01-approved.json"), "utf8"));
+    assert.equal(data.highlights[2].url, ANDROID);
+    assert.ok(data.radar.some((item: {url: string}) => item.url === "https://example.com/radar-0"));
+    assert.ok(!data.radar.some((item: {url: string}) => item.url === ANDROID));
+    for (const [rel, content] of Object.entries(D3_FILES)) assert.equal(readFileSync(join(dir, rel), "utf8"), content);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+}
+
+it("avisa RADAR acima de 13 sem descartar (#14503)", () => {
+  const dir = makeEdition();
+  try {
+    const path = join(dir, "_internal/01-approved.json");
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    data.radar = Array.from({length: 14}, (_, n) => ({url: `https://example.com/r${n}`, title: `R${n}`}));
+    writeFileSync(path, JSON.stringify(data));
+    const out = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(JSON.parse(out.stdout).warnings.join("\n"), /RADAR com 14 itens/);
+    const multi = runSwap(["--edition", "261130", "--edition-dir", dir, "--d2-url", "https://example.com/new", "--d2-title", "Novo", "--dry-run"], "swap-destaques.ts");
+    assert.equal(multi.status, 0, multi.stderr);
+    assert.match(JSON.parse(multi.stdout).warnings.join("\n"), /RADAR com 15 itens/);
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).radar.length, 14);
+    assert.ok(radarIndexOf(dir, ANDROID) >= 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
