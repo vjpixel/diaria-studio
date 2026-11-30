@@ -427,7 +427,7 @@ export async function checkUrlsAccessible(
       if (editionVerdict && !isCacheableVerdict(editionVerdict)) {
         suspicious.push({
           url,
-          reason: `not_in_cache: verdict=${editionVerdict} no Stage 1 (link-verify-all.json) — verdict não-cacheável, não é edit manual; re-rodar verify-accessibility não persiste, confira o link à mão`,
+          reason: `not_in_cache: verdict=${editionVerdict} no Stage 1 (link-verify-all.json) — verdict não-cacheável, não é edit manual; re-rodar verify-accessibility não persiste, confira o link à mão e registre com verify-accessibility.ts --manual-ok <url> --note "conferência do artigo completo, sem paywall"`,
         });
       } else {
         suspicious.push({ url, reason: "not_in_cache (URL nova pós-edit manual)" });
