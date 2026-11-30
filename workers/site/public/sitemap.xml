@@ -1311,25 +1311,21 @@
   <url>
     <loc>https://diar.ia.br/p/anthropic-empresas-nao-demitem-mas-contratam-menos</loc>
     <lastmod>2026-11-26</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-11-26T00:00:00.000Z</news:publication_date>
-      <news:title>Anthropic: empresas não demitem, mas contratam menos</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/seu-artifact-do-claude-pode-virar-app-no-windows</loc>
     <lastmod>2026-11-27</lastmod>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao</loc>
+    <lastmod>2026-11-30</lastmod>
     <news:news>
       <news:publication>
         <news:name>diar.ia.br</news:name>
         <news:language>pt</news:language>
       </news:publication>
-      <news:publication_date>2026-11-27T00:00:00.000Z</news:publication_date>
-      <news:title>Seu artifact do Claude pode virar app no Windows</news:title>
+      <news:publication_date>2026-11-30T00:00:00.000Z</news:publication_date>
+      <news:title>Seu Claude sabota tarefas? A Anthropic diz que não</news:title>
     </news:news>
   </url>
 </urlset>
