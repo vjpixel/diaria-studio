@@ -13,11 +13,12 @@
  * ## Uma tag SEPARADA da `apoio-retrospectiva` (renomeada de `apoio-mensal`
  * no #7867 item 4), de propósito
  *
- * A tag do envio mensal (`kit_apoiadores.audience_tag`, #7633) cobre
- * Mantenedor/Patrono (R$25+); esta cobre R$10+. Os conjuntos são diferentes e
- * mudam por motivos diferentes — colapsar os dois numa tag só faria a
- * Retrospectiva do Mês (R$25) sair pra quem paga R$10, que foi exatamente o
- * vazamento que a #7658 corrigiu do lado da web.
+ * A tag do envio mensal (`kit_apoiadores.audience_tag`, #7633) cobria
+ * Mantenedor/Patrono (R$25+); esta cobre R$10+. Desde o redesenho dos níveis
+ * (#12613, 01/12/2026) a Retrospectiva também vai a partir do Clube e os dois
+ * conjuntos coincidem hoje, mas seguem sendo duas tags: mudam por motivos
+ * diferentes (cada recompensa pode mudar de nível sozinha), e colapsar as duas
+ * amarraria uma recompensa à outra em silêncio.
  *
  * ## Ordem de execução (importa)
  *

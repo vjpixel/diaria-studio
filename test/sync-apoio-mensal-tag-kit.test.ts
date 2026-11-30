@@ -51,12 +51,12 @@ describe("#7633 — selectDesiredMembers", () => {
     assert.deepEqual(out.map((m) => m.email), ["m@x.com", "p@x.com"]);
   });
 
-  it("exclui amigo e apoiador (níveis abaixo do alvo, decisão 2 do #4482)", () => {
+  it("exclui amigo (Comunidade, abaixo do alvo) e inclui apoiador (Clube, desde o #12613)", () => {
     const out = selectDesiredMembers([
       sub({ id: 1, email_address: "a@x.com", fields: { apoio_nivel: "amigo" } }),
       sub({ id: 2, email_address: "b@x.com", fields: { apoio_nivel: "apoiador" } }),
     ]);
-    assert.deepEqual(out, []);
+    assert.deepEqual(out.map((m) => m.email), ["b@x.com"]);
   });
 
   it("exclui quem não tem apoio_nivel (campo ausente ou vazio)", () => {

@@ -59,11 +59,16 @@ import {
 } from "../shared/kit-apoio-tag.ts";
 
 /**
- * Níveis que recebem o envio extra — decisão 2 do #4482, preservada em todas
- * as trocas de canal (Beehiiv → Brevo → Kit): só quem apoia em Mantenedor ou
- * Patrono, nunca a base inteira nem os níveis abaixo.
+ * Níveis que recebem o envio extra. A decisão 2 do #4482 (só Conselho e
+ * Núcleo, ids `mantenedor`/`patrono`) valeu em todas as trocas de canal
+ * (Beehiiv → Brevo → Kit) até o redesenho dos níveis de apoio (#12613,
+ * lançado em 01/12/2026), que desceu a Retrospectiva do Mês para o Clube
+ * (R$10, id `apoiador`). Nunca a base inteira nem o Comunidade (`amigo`).
+ *
+ * Mesma lista de `RETROSPECTIVA_DO_MES_NIVEIS` (`build-apoiador-allowlist.ts`,
+ * acesso web): `test/retrospectiva-clube-12613.test.ts` trava as duas juntas.
  */
-export const APOIADORES_MENSAL_NIVEIS: readonly ApoioNivel[] = ["mantenedor", "patrono"] as const;
+export const APOIADORES_MENSAL_NIVEIS: readonly ApoioNivel[] = ["apoiador", "mantenedor", "patrono"] as const;
 
 /** Chave de `platform.config.json` que carrega o nome da tag deste canal. */
 const CONFIG_PATH = "kit_apoiadores.audience_tag";

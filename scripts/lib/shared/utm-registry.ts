@@ -1309,7 +1309,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     originFile: "workers/retrospectiva/src/render-mensal.ts",
     description:
       "CTA \"Apoiar a diar.ia.br\" (apoia.se) no bloco de conversão do trecho e no paywall seco de " +
-      "`retrospectiva.diar.ia.br/AAMM` (#7715) — quem não passou no gate de apoio Conselho R$25+. " +
+      "`retrospectiva.diar.ia.br/AAMM` (#7715) — quem não passou no gate de apoio Clube R$10+ (#12613). " +
       "`utm_source` próprio, distinto de todo canal de e-mail: audiência e objetivo diferentes " +
       "(converter em apoio, não em leitura). Desde o #9499, o mesmo triplo marca também o CTA de " +
       "cadastro gratuito na diária (diar.ia.br/assinar) do bloco do trecho, com " +

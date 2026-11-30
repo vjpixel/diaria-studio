@@ -4,7 +4,7 @@
  *
  * Motor da skill `/diaria-mensal-apoiadores` — envio EXTRA do digest mensal
  * (`data/monthly/{ciclo}/draft.md`) por e-mail via Beehiiv pros apoiadores
- * dos níveis Mantenedor/Patrono. Ver `.claude/skills/diaria-mensal-apoiadores/SKILL.md`
+ * dos níveis da Retrospectiva (Clube/Conselho/Núcleo desde o #12613). Ver `.claude/skills/diaria-mensal-apoiadores/SKILL.md`
  * pro fluxo completo e `scripts/lib/mensal/monthly-apoiadores-state.ts` pra
  * semântica do dedup.
  *

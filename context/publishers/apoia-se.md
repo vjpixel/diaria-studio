@@ -106,14 +106,16 @@ Mesma classe do "publicação manual exige refresh-dedup" do `CLAUDE.md`.
 Mesmo fluxo de UI acima (passos 1-7 e a armadilha do post manual), com 3
 diferenças — tudo o mais vale igual:
 
-- **`Quem pode ver?` = `25`** (`R$ 25 ou +`). A Retrospectiva é recompensa de
-  Conselho/Núcleo (R$25+; ids internos mantenedor/patrono, #11203); `10` entregaria o anúncio a quem não recebe a
+- **`Quem pode ver?` = `10`** (`R$ 10 ou +`). A Retrospectiva é recompensa a
+  partir do Clube (R$10+; ids internos apoiador/mantenedor/patrono, #11203)
+  desde o redesenho dos níveis de 01/12/2026 (#12613; até ali era `25`,
+  Conselho/Núcleo); `5` entregaria o anúncio a quem não recebe a
   edição — e o gate da página (`retrospectiva.diar.ia.br/{AAMM}`) negaria o
   acesso a essa mesma pessoa. Nunca cair pra público em silêncio.
 - **`Link externo` = URL da retrospectiva do ciclo**
   (`https://retrospectiva.diar.ia.br/{AAMM}`, AAMM = mês de CONTEÚDO — ciclo
   `2609-10` → `/2609`). Aqui a URL direta é correta: o público do post já é
-  apoiador R$25+. (Nos posts PÚBLICOS — LinkedIn, Facebook, Instagram, Threads
+  apoiador R$10+. (Nos posts PÚBLICOS — LinkedIn, Facebook, Instagram, Threads
   e X, #9500 — é o contrário: CTA só pro apoia.se.) Não repetir a URL no corpo.
 - **Título + corpo** = `data/monthly/{ciclo}/divulgacao/apoiase.md` (título +
   2 parágrafos curtos de CHAMADA, sem CTA de conversão — fala com quem já

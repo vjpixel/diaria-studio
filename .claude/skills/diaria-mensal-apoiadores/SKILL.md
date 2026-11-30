@@ -1,6 +1,6 @@
 ---
 name: diaria-mensal-apoiadores
-description: Fecha o loop de divulgação da Retrospectiva do Mês (data/monthly/{ciclo}/draft.md) — página no ar (retrospectiva.diar.ia.br/{AAMM}), e-mail Kit pros apoiadores Mantenedor/Patrono, post restrito no apoia.se, posts públicos de chamada (CTA pra página da retrospectiva, #11802) — 3 por rede, um por história D1/D2/D3, no formato dos destaques diários, em LinkedIn página, Facebook, Instagram, Threads e X (D+1 nos slots da diária, `publishing.social.fallback_schedule`, hoje D1 18:00/D2 12:00/D3 21:00 BRT, as 5 redes juntas, #9508) + 1 no perfil LinkedIn (D+2 09:30, manual) — e box no slot 2 da diária (alternando com o Artigo Especial) — com gate humano único e state por canal (#9474, espelho de /diaria-artigo-especial). Skill manual e separada do fluxo 0-5 de /diaria-mensal. Requer a máquina do editor (Claude in Chrome logado) pro apoia.se. Uso — `/diaria-mensal-apoiadores --cycle YYMM-MM [--skip pagina,apoiase,linkedin,facebook,instagram,threads,x,box,email,{rede}:dN] [--dry-run] [--force canal[:dN][,canal]] [--replace-linkedin-single] [--schedule "AAAA-MM-DDTHH:mm" | --draft] [--base-date AAAA-MM-DD] [--at ISO] [--unpin] [--mark-sent]`.
+description: Fecha o loop de divulgação da Retrospectiva do Mês (data/monthly/{ciclo}/draft.md) — página no ar (retrospectiva.diar.ia.br/{AAMM}), e-mail Kit pros apoiadores a partir do Clube (R$10+, #12613), post restrito no apoia.se, posts públicos de chamada (CTA pra página da retrospectiva, #11802) — 3 por rede, um por história D1/D2/D3, no formato dos destaques diários, em LinkedIn página, Facebook, Instagram, Threads e X (D+1 nos slots da diária, `publishing.social.fallback_schedule`, hoje D1 18:00/D2 12:00/D3 21:00 BRT, as 5 redes juntas, #9508) + 1 no perfil LinkedIn (D+2 09:30, manual) — e box no slot 2 da diária (alternando com o Artigo Especial) — com gate humano único e state por canal (#9474, espelho de /diaria-artigo-especial). Skill manual e separada do fluxo 0-5 de /diaria-mensal. Requer a máquina do editor (Claude in Chrome logado) pro apoia.se. Uso — `/diaria-mensal-apoiadores --cycle YYMM-MM [--skip pagina,apoiase,linkedin,facebook,instagram,threads,x,box,email,{rede}:dN] [--dry-run] [--force canal[:dN][,canal]] [--replace-linkedin-single] [--schedule "AAAA-MM-DDTHH:mm" | --draft] [--base-date AAAA-MM-DD] [--at ISO] [--unpin] [--mark-sent]`.
 ---
 
 ## Agenda de divulgação ciente da grade (#10819)
@@ -29,8 +29,8 @@ da diária), a edição diária agendada no mesmo dia não barra mais o pré-voo
 # /diaria-mensal-apoiadores
 
 Fecha o loop de divulgação da **Retrospectiva do Mês** — a recompensa
-Mantenedor/Patrono (R$25+, `data/snippets/agradecimento-apoiadores.md`,
-prometida desde #4482). Até o #9474 a skill só sincronizava a tag Kit e criava
+a partir do Clube (R$10+ desde 01/12/2026, #12613; antes era Conselho/Núcleo,
+R$25+, `data/snippets/agradecimento-apoiadores.md`, prometida desde #4482). Até o #9474 a skill só sincronizava a tag Kit e criava
 o broadcast; o resto (página, apoia.se, LinkedIn, box) saía à mão — o envio de
 02/10/2026 (ciclo 2609-10) exigiu todos esses passos manualmente. Agora ela
 espelha `/diaria-artigo-especial` (#5979): **gate humano único** antes de
@@ -83,8 +83,8 @@ fecha de ponta a ponta com `--skip apoiase`.
 | Pergunta | Decisão |
 |---|---|
 | Audiência do e-mail | **TAG** `kit_apoiadores.audience_tag` (`apoio-retrospectiva`), nunca segmento — ver "Audiência é TAG" abaixo. `public: false`, envio EXTRA (a diária do dia sai normal). |
-| Página | `retrospectiva.diar.ia.br/{AAMM}`, AAMM = mês de **CONTEÚDO** do ciclo (`2609-10` → `/2609`, `mensalPathFromCycle`). Gate de apoio R$25+ no Worker `workers/retrospectiva`. Tem que estar no ar ANTES do e-mail e dos posts (todos levam até ela). |
-| Post apoia.se | **Restrito a R$25+** (valor `25` do `Quem pode ver?`) — mesma lógica de visibilidade do Artigo Especial (restringe ao tier que ganha a recompensa). Texto de **CHAMADA** (título + 2 parágrafos curtos; a URL da retrospectiva vai no campo `Link externo`, nunca repetida no corpo), nunca o conteúdo integral. Fala com quem JÁ apoia, sem CTA de conversão. |
+| Página | `retrospectiva.diar.ia.br/{AAMM}`, AAMM = mês de **CONTEÚDO** do ciclo (`2609-10` → `/2609`, `mensalPathFromCycle`). Gate de apoio R$10+ (Clube, #12613) no Worker `workers/retrospectiva`. Tem que estar no ar ANTES do e-mail e dos posts (todos levam até ela). |
+| Post apoia.se | **Restrito a R$10+** (valor `10` do `Quem pode ver?`, #12613) — mesma lógica de visibilidade do Artigo Especial (restringe ao tier que ganha a recompensa). Texto de **CHAMADA** (título + 2 parágrafos curtos; a URL da retrospectiva vai no campo `Link externo`, nunca repetida no corpo), nunca o conteúdo integral. Fala com quem JÁ apoia, sem CTA de conversão. |
 | Posts públicos (editor, 02/10/2026; CTA revisto em 01/11/2026, #11802) | **Sim — LinkedIn página + perfil.** Desde o #11802 o CTA aponta pra **página da retrospectiva do ciclo** (trecho aberto + paywall), não mais pro apoia.se: linha literal `Apoie nosso trabalho e leia a retrospectiva completa em: retrospectiva.diar.ia.br/{AAMM}` (`retrospectivaPublicCta(ciclo)`, a frase que o editor usou no ciclo 2610-11 — não reescrever, não passar por Clarice/humanizador). URL de retrospectiva de outro ciclo ou do host legado `artigo.` reprova. Texto de chamada, não recorte. |
 | Facebook/Instagram/Threads/X (editor, 02/10/2026, #9500) | **Sim, os quatro**, mesma regra de CTA. X/Threads (≤280) aceitam a linha curta `Apoie e leia a retrospectiva completa: retrospectiva.diar.ia.br/{AAMM}` (`retrospectivaPublicCtaCurto(ciclo)`; premissa do #9500: mantém o "Apoie", corta o resto pra caber); LinkedIn/Facebook/Instagram, a longa. |
 | Um post por história (editor, 02/10/2026, #9508) | **3 posts por rede, um por história** (DESTAQUE 1/2/3 do `draft.md`), no **formato dos destaques diários**: Instagram e Threads = carrossel de 5 slides fixos (capa 4:5 com o título + 3 parágrafos + CTA, #6005 Parte B); X = até 4 imagens (capa + 3 parágrafos, **sem** o slide de CTA, #8202); Facebook = 1 imagem (a capa 4:5 da história) + texto; página LinkedIn = **documento PDF dos 5 slides** + texto, o padrão do canal desde o #12584 (fallback documento → carrossel → capa única; `--linkedin-format image` volta à capa única). O **perfil LinkedIn segue com 1 post só**, manual. Textos (premissa do #9508, espelho da diária `# Social`/`# Curto`): por história, `d{N}.md` = **exatamente 3 parágrafos** (≤260 cada; os slides E o corpo da legenda de LinkedIn/Facebook/Instagram — o script soma a linha longa de CTA) e `d{N}-curto.md` = ≤280 com a linha curta (Threads e X). Parágrafo que não cabe no card é **REESCRITO**, nunca encolhido nem truncado (#6078). Slide de CTA = a linha longa, faixa "Exclusivo para apoiadores". Capa = `04-d{N}-2x1.jpg` do ciclo recortada em 4:5, título da história, linha "Retrospectiva de {Mês}". Tudo por `publish-retrospectiva-social.ts`; X via Buffer MCP pelo top-level (o script só monta os 3 payloads). |
@@ -216,7 +216,7 @@ fecha de ponta a ponta com `--skip apoiase`.
    `--base-date` (o `--dry-run` do Passo 6 imprime os 15 horários + o do
    perfil). Imprimir o **banner de defaults assumidos** (#5321) sempre
    que algo for default: âncora do D (data do `--schedule`, da regra #9473 ou hoje), visibilidade
-   `25` no apoia.se, slot 2.
+   `10` no apoia.se, slot 2.
 
 6. **Audiência (antes do 1º envio de cada ciclo, canal `email`):**
    ```bash
@@ -227,7 +227,7 @@ fecha de ponta a ponta com `--skip apoiase`.
    O script continua chamado `sync-apoio-mensal-tag-kit.ts` (o nome da tag
    mudou pra `apoio-retrospectiva` no #7867 item 4; renomear o arquivo ficou
    fora de escopo). Cria a tag se faltar, adiciona quem virou
-   Mantenedor/Patrono, remove quem deixou de ser; cada mutação é confirmada
+   Clube/Conselho/Núcleo, remove quem deixou de ser; cada mutação é confirmada
    por releitura (o `2xx` do Kit não é prova de escrita). Remoções acima de
    30% bloqueiam o `--push` (`--force-blast-radius` destrava, logado). Falha
    SISTÊMICA (credencial, rate limit, 5xx) aborta na hora; re-rodar é seguro.
@@ -237,7 +237,7 @@ fecha de ponta a ponta com `--skip apoiase`.
    O gate WEB da página (`/AAMM`) não lê a tag do Kit: lê a allowlist do KV
    `ALLOWLIST`, populada por `npx tsx scripts/build-apoiador-allowlist.ts
    --push` (fail-closed, recusa push parcial). Sem rodá-lo no ciclo, quem
-   virou Mantenedor este mês recebe o e-mail mas pode ser barrado na página
+   virou Clube este mês recebe o e-mail mas pode ser barrado na página
    que o box e o apoia.se apontam. Os e-mails de `apoio_gate_editor_emails`
    (`platform.config.json`, #9491) entram sempre — é o que deixa o editor
    conferir a página como apoiador.
@@ -261,7 +261,7 @@ Agent(subagent_type="adhoc-opus-low", prompt=<
   URL da retrospectiva.
 
   Textos gerais (leia os títulos e o 1º parágrafo de cada DESTAQUE):
-  1. apoiase.md — fala com quem JÁ apoia (R$25+): título na 1ª linha + 2
+  1. apoiase.md — fala com quem JÁ apoia (R$10+): título na 1ª linha + 2
      parágrafos curtos. NÃO coloque a URL no texto: ela vai no campo
      "Link externo" do post ({retrospectivaUrl}). Sem CTA de conversão.
   2. linkedin-perfil.md — 1ª pessoa (voz do Pixel), sobre o mês inteiro,
@@ -369,7 +369,7 @@ Página (Passo 3): {"já no ar" | "vai publicar via build-article-page --push"}
 E-mail (Kit, tag {kit_apoiadores.audience_tag}, N membros, {rascunho | agendado pela regra #9473 | agendado --schedule}):
   assunto: {deriveApoiadoresKitSubject} — preview: _internal/apoiadores-kit-preview.html
 
-Apoia.se (restrito R$25+, publica AGORA se aprovado):
+Apoia.se (restrito R$10+, publica AGORA se aprovado):
 {apoiase.md}
 
 LinkedIn perfil (MANUAL, 1 post só, agenda {perfil}):
@@ -517,7 +517,7 @@ pro mesmo ciclo é bloqueado (`--force` cobre "reenviar uma correção").
 Pulado se `--skip apoiase` ou já `done` sem `--force`. Seguir
 `context/publishers/apoia-se.md` §"Retrospectiva do Mês" (mesmo fluxo do
 Artigo Especial: `Posts no Mural` → criar/editar; `Link externo` = URL da
-retrospectiva, nunca repetida no corpo; **`Quem pode ver?` = `25`**). Clique
+retrospectiva, nunca repetida no corpo; **`Quem pode ver?` = `10`**, #12613). Clique
 final do editor (irreversível pra terceiros).
 
 Gravar o resultado SEMPRE via script, nunca editando o JSON:

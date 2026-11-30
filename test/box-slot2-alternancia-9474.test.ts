@@ -85,7 +85,7 @@ const APPROVED_BODY_2609 = `**Retrospectiva de Setembro**
 
 Três temas marcaram o mês: **agentes de IA que saíram do teste e invadiram governos e empresas**, **modelos mais capazes com mais risco e preço menor** e **empresas brasileiras colocando agentes para trabalhar**. A Retrospectiva liga esses pontos e mostra as tendências por trás deles.
 
-Apoiadores do Conselho e do Núcleo recebem a Retrospectiva por e-mail e outras recompensas exclusivas.
+Apoiadores a partir do Clube recebem a Retrospectiva por e-mail e outras recompensas exclusivas.
 
 [Ler a Retrospectiva](https://retrospectiva.diar.ia.br/2609)
 `;
@@ -121,7 +121,7 @@ describe("snippet retrospectiva-apoiadores.md", () => {
     assert.ok(!/ é: /.test(s), "o título da retrospectiva não entra no box");
     assert.ok(!s.includes("Mantenedor)"), 'sem "(plano Mantenedor)"');
     // #11205: a marca nunca é "Diar.ia"; o bloco é um parágrafo geral, sem valor nem lista de benefícios.
-    assert.ok(TIER_BLOCK.includes('Apoiadores do Conselho e do Núcleo'));
+    assert.ok(TIER_BLOCK.includes('a partir do Clube'));
     assert.ok(!/R\$\s?\d/.test(TIER_BLOCK));
     assert.ok(!/Diar\.ia\b|Quem torna/.test(s), 'sem o nome antigo da página nem a grafia "Diar.ia"');
   });

@@ -21,7 +21,7 @@
  *
  *   Três temas marcaram o mês: **{tema 1}**, **{tema 2}** e **{tema 3}**. A Retrospectiva liga esses pontos e mostra as tendências por trás deles.
  *
- *   Apoiadores do Conselho e do Núcleo recebem a Retrospectiva por e-mail e outras recompensas exclusivas.
+ *   Apoiadores a partir do Clube recebem a Retrospectiva por e-mail e outras recompensas exclusivas.
  *
  *   [Ler a Retrospectiva](https://retrospectiva.diar.ia.br/{AAMM})
  *
@@ -112,7 +112,7 @@ export const RETROSPECTIVA_BOX_HEADER = `<!--
 nome: Retrospectiva do Mês
 categoria: Retrospectiva
 retrospectiva-apoiadores.md — box de divulgação da Retrospectiva do Mês
-(recompensa Conselho/Núcleo). Slot 2, ALTERNANDO com
+(recompensa a partir do Clube, #12613). Slot 2, ALTERNANDO com
 artigo-especial-apoiadores.md (quem publica por último ocupa o slot, #9474).
 Reescrito por scripts/update-retrospectiva-box.ts (/diaria-mensal-apoiadores)
 a cada ciclo — não editar título/parágrafo dos temas/URL do CTA à mão aqui, o
@@ -122,12 +122,22 @@ próximo ciclo sobrescreve (o texto geral dos apoiadores segue estável). Format
 /**
  * Bloco do tier (#9845, encurtado a pedido do editor em 261101: um parágrafo
  * geral, sem valor e sem lista de benefícios) para os níveis que recebem a
- * Retrospectiva (Conselho/Núcleo). Estável entre ciclos — o script só o escreve no
- * seed, na migração do formato antigo e no lugar da lista de benefícios
- * anterior a 261101 (#11796); fora isso, num arquivo já no formato novo ele
+ * Retrospectiva (Clube, Conselho e Núcleo desde o #12613; até 30/11/2026 era só
+ * Conselho e Núcleo). Estável entre ciclos — o script só o escreve no
+ * seed, na migração do formato antigo, no lugar da lista de benefícios
+ * anterior a 261101 (#11796) e no lugar do texto LITERAL anterior ao #12613
+ * (`LEGACY_TIER_BLOCK_12613`); fora isso, num arquivo já no formato novo ele
  * fica intocado (o editor pode ajustá-lo à mão).
  */
 export const TIER_BLOCK =
+  "Apoiadores a partir do Clube recebem a Retrospectiva por e-mail e outras recompensas exclusivas.";
+
+/**
+ * `TIER_BLOCK` gravado até 30/11/2026, quando a Retrospectiva era só de
+ * Conselho e Núcleo (#12613). Só a frase LITERAL é trocada pela atual; texto
+ * editado à mão não bate e fica intocado (#495), como o header do #9474.
+ */
+export const LEGACY_TIER_BLOCK_12613 =
   "Apoiadores do Conselho e do Núcleo recebem a Retrospectiva por e-mail e outras recompensas exclusivas.";
 
 /** Frase fixa que fecha o parágrafo dos temas (texto aprovado, #9845). */
@@ -324,6 +334,8 @@ export function applyRetrospectivaBoxUpdate(content: string, input: Retrospectiv
         .replace(TEMAS_PARAGRAPH_RE, () => temasParagraph)
         // Lista de benefícios anterior a 261101 (#11796) vira o texto geral.
         .replace(LEGACY_TIER_LIST_RE, () => TIER_BLOCK)
+        // Texto de Conselho e Núcleo anterior ao #12613 vira o do Clube.
+        .replace(LEGACY_TIER_BLOCK_12613, () => TIER_BLOCK)
     : next
         .replace(LEGACY_QUOTE_PARAGRAPH_RE, () => temasParagraph)
         .replace(LEGACY_TIER_PARAGRAPH_RE, () => withEol(TIER_BLOCK));

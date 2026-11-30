@@ -198,7 +198,7 @@ export const DIARIA_EIA_URL = "https://eia.diar.ia.br";
  * O path diz QUAL retrospectiva é e QUAL gate se aplica
  * (`scripts/lib/shared/retrospectiva-path.ts`):
  *
- *   - `/AAMM` — Retrospectiva do Mês, gate de apoio R$25+ (Mantenedor)
+ *   - `/AAMM` — Retrospectiva do Mês, gate de apoio R$10+ (Clube, #12613)
  *   - `/AAAA` — retrospectiva anual (janeiro), gate de cadastro
  *   - `/aniversarioAAAA` — retrospectiva de aniversário (agosto), cadastro
  *

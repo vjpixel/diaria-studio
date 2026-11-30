@@ -91,7 +91,7 @@ context/snippets/README.md.
     const seed = buildDefaultRetrospectivaBox(INPUT).replace(RETROSPECTIVA_BOX_HEADER, LEGACY_HEADER);
     const out = renderRetrospectivaBox(seed, { ...INPUT, expires: "2026-11-30" });
     assert.ok(out.startsWith("<!--\nexpires: 2026-11-30\nnome: Retrospectiva do Mês\n"));
-    assert.ok(out.includes("(recompensa Conselho/Núcleo)"));
+    assert.ok(out.includes("(recompensa a partir do Clube, #12613)"));
   });
 
   it("CRLF: o expires inserido segue o fim de linha do arquivo", () => {
