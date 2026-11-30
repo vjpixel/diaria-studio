@@ -144,12 +144,13 @@ export function getCachedBody(
 
 /**
  * Salva o cache no disco. Atomic write via `.tmp` + rename.
- * Falha de write é silenciosa (cache é best-effort).
+ * Falha de write é silenciosa (cache é best-effort), exceto com `strict=true`
+ * para registrar conferência manual: nesse caso o erro é propagado.
  *
  * Aplica poda implícita: só persiste entries que `loadCache` aceitaria
  * de volta (verdict cacheável, verified_at presente).
  */
-export function saveCache(cachePath: string, map: Map<string, CacheEntry>): void {
+export function saveCache(cachePath: string, map: Map<string, CacheEntry>, strict = false): void {
   try {
     mkdirSync(dirname(cachePath), { recursive: true });
     const entries: Record<string, CacheEntry> = {};
@@ -169,7 +170,8 @@ export function saveCache(cachePath: string, map: Map<string, CacheEntry>): void
     const tmpPath = cachePath + ".tmp";
     writeFileSync(tmpPath, JSON.stringify(file, null, 2) + "\n", "utf8");
     renameSync(tmpPath, cachePath);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     // Best-effort. Cache failure does not block pipeline.
   }
 }

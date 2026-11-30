@@ -56,6 +56,9 @@ describe("parseHistoryFilenameDate (#7129)", () => {
   });
 });
 
+// #14506: snapshot "recente" relativo a hoje (a data fixa 2026-09-01 envelheceu além de 90d em 30/11/2026)
+const RECENT_FILE = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10) + ".md";
+
 describe("partitionHistoryFilesForRetention (#7129)", () => {
   const today = new Date(Date.UTC(2026, 8, 2)); // 2026-09-02
 
@@ -115,7 +118,7 @@ describe("prune-audience-history.ts — run() com I/O real em tmpdir (#7129)", (
     const oldContent = "# Perfil antigo\n\nCTR médio: 0.4%";
     const recentContent = "# Perfil recente\n\nCTR médio: 0.5%";
     write(join(historyDir, "2026-04-17.md"), oldContent, "utf8");
-    write(join(historyDir, "2026-09-01.md"), recentContent, "utf8"); // dentro da janela de 90d de "hoje" real
+    write(join(historyDir, RECENT_FILE), recentContent, "utf8"); // 7d atrás: sempre dentro da janela de 90d de "hoje" real (#14506)
 
     // Monkeypatch: reimplementa a lógica do script contra o historyDir de teste
     // em vez de importar run() direto (que aponta pro HISTORY_DIR real do
@@ -148,7 +151,7 @@ describe("prune-audience-history.ts — run() com I/O real em tmpdir (#7129)", (
 
     // 2026-04-17 é bem mais antigo que 90d de "hoje real" (sempre depois de 2026) — consolidado.
     assert.equal(existsSync(join(historyDir, "2026-04-17.md")), false, "snapshot antigo removido após consolidação");
-    assert.equal(existsSync(join(historyDir, "2026-09-01.md")), true, "snapshot recente preservado");
+    assert.equal(existsSync(join(historyDir, RECENT_FILE)), true, "snapshot recente preservado");
     const consolidated = readFileSync(consolidatedPath, "utf8");
     assert.ok(consolidated.includes("CTR médio: 0.4%"), "conteúdo do snapshot antigo preservado no consolidado — sem perda de dado");
     assert.ok(consolidated.includes(markerFor("2026-04-17.md")));

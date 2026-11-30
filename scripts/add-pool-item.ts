@@ -38,12 +38,13 @@
  *
  * Recusa (exit 2, nada gravado): URL já presente no `02-reviewed.md`
  * (destaque ou pool — use move-pool-item.ts), URL que é destaque no approved,
- * `--to` inválido.
+ * `--to` inválido, URL já publicada nos últimos 30 dias de
+ * `data/past-editions.md` (#14502; `--force` mantém, com aviso).
  *
  * Uso:
  *   npx tsx scripts/add-pool-item.ts --edition-dir data/editions/2611/261113 \
  *     --url https://claude.com/resources/articles/claude-meetings --to lancamento \
- *     [--title "..."] [--summary "..."] [--tempo N] [--dry-run]
+ *     [--title "..."] [--summary "..."] [--tempo N] [--force] [--past-editions <path>] [--dry-run]
  *
  * Exit: 0 ok; 2 uso errado ou inclusão recusada (nada gravado).
  */
@@ -56,6 +57,7 @@ import { SECTIONS, type SectionBucket } from "./lib/section-naming.ts";
 import { USE_MELHOR_TEMPO_RE } from "./lib/lint-checks/use-melhor-tempo.ts";
 import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.ts";
 import { editionFromDir } from "./lib/diaria/d1-video-hero.ts";
+import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import {
   POOL_BUCKETS,
   findSections,
@@ -188,7 +190,7 @@ export function addPoolItem(
   editionDir: string,
   input: { url: string; title?: string; summary?: string },
   to: SectionBucket,
-  opts: { tempo?: number; dryRun?: boolean } = {},
+  opts: { tempo?: number; dryRun?: boolean; force?: boolean; pastEditionsPath?: string } = {},
 ): AddPoolItemResult {
   if (!POOL_BUCKETS.includes(to)) {
     throw new Error(`--to precisa ser um de ${POOL_BUCKETS.join("|")} (recebido: ${to})`);
@@ -223,6 +225,13 @@ export function addPoolItem(
     published_at: late?.published_at ?? null,
   };
 
+  // #14502: URL já publicada na janela de dedup recusa sem --force.
+  const warnings: string[] = [];
+  for (const r of checkGateUrlsAgainstPastEditions([item.url], editionDir, opts.pastEditionsPath)) {
+    if (!opts.force) throw new Error(formatPastEditionRepeat(r, false));
+    warnings.push(formatPastEditionRepeat(r, true));
+  }
+
   // 0. Tudo validado em memória antes de gravar.
   const mdResult = addItemToReviewedMd(readFileSync(mdPath, "utf8"), item, to, { tempo: opts.tempo });
 
@@ -230,7 +239,6 @@ export function addPoolItem(
     .map((f) => resolve(internalDir, f))
     .filter((p) => existsSync(p))
     .map((path) => ({ path, data: JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> }));
-  const warnings: string[] = [];
   if (approvedFiles.length === 0) {
     warnings.push(`nenhum 01-approved*.json em ${internalDir} — só o 02-reviewed.md foi alterado.`);
   }
@@ -284,7 +292,7 @@ function main(): void {
   const to = args.to as SectionBucket | undefined;
   if (!editionDir || !url || !to) {
     console.error(
-      'Uso: add-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--title "..."] [--summary "..."] [--tempo N] [--dry-run]',
+      'Uso: add-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--title "..."] [--summary "..."] [--tempo N] [--force] [--past-editions <path>] [--dry-run]',
     );
     process.exit(2);
   }
@@ -300,6 +308,8 @@ function main(): void {
     const result = addPoolItem(resolve(editionDir), { url, title: args.title, summary: args.summary }, to, {
       tempo,
       dryRun: args["dry-run"] === "true",
+      force: args.force === "true",
+      pastEditionsPath: args["past-editions"],
     });
     for (const w of result.warnings) console.error(`⚠️  ${w}`);
     console.log(JSON.stringify(result, null, 2));
