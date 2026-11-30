@@ -153,9 +153,12 @@ sem `social` se o texto não mudou.
 | Pedido | Comando |
 |---|---|
 | Edição com 2 destaques, promover item do pool | `npx tsx scripts/promote-to-destaque.ts --edition-dir {EDITION_DIR} --url {url do item} --position {1\|2\|3}` |
-| Edição com 3, item DO POOL substitui D{N} | `npx tsx scripts/swap-destaque.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --promote {bucket}:{idx} --demote d{N} [--demote-to {bucket}] [--drop]` |
-| URL NOVA, fora de qualquer bucket, vira D{N} | `npx tsx scripts/swap-destaques.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --d{N}-url {url} --d{N}-title "{título}" [--demote-to {bucket}] [--drop]` |
+| Edição com 3, item DO POOL substitui D{N} | `npx tsx scripts/swap-destaque.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --promote {bucket}:{idx} --demote d{N} [--demote-to {bucket}]` |
+| URL NOVA, fora de qualquer bucket, vira D{N} | `npx tsx scripts/swap-destaques.ts --edition {AAMMDD} --edition-dir {EDITION_DIR} --d{N}-url {url} --d{N}-title "{título}" [--demote-to {bucket}]` |
+| Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
+
+O rebaixado vai para RADAR por padrão: tudo que passa no dedup deve permanecer na edição (#14503). Acima de 13 itens no RADAR, os scripts avisam sem descartar. Use `--drop` somente quando o editor pedir explicitamente o descarte. `--restore --from` substitui o slot mesmo com outra URL; arquivos existentes ainda exigem `--force`.
 
 Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
 `next_steps`/`rerenders_needed` do JSON NA ORDEM:

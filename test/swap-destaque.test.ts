@@ -382,8 +382,8 @@ describe("swapInApprovedJson (#2499)", () => {
 
     const highlights = data.highlights as Record<string, unknown>[];
     assert.equal(extractUrl(highlights[0]), "https://example.com/runner-0");
-    // Old D1 prepended to runners_up
-    const runnersUp = data.runners_up as Record<string, unknown>[];
+    // Old D1 goes to RADAR by default (#14503)
+    const runnersUp = data.radar as Record<string, unknown>[];
     assert.equal(extractUrl(runnersUp[0]), "https://example.com/d1");
   });
 });
@@ -1213,7 +1213,7 @@ describe("#9601 — shape do §4d.1b em 01-approved.json", () => {
       highlights: [{ rank: 1, url: "https://h/1", article: { url: "https://h/1", title: "T1" } }],
       runners_up: [runner],
     };
-    swapInApprovedJson(data, "runners_up", 0, 0, false);
+    swapInApprovedJson(data, "runners_up", 0, 0, false, "runners_up");
     const h = data.highlights as Record<string, unknown>[];
     assert.equal(h[0].rank, 1);
     assert.equal(h[0].article, runner.article);
@@ -1222,10 +1222,10 @@ describe("#9601 — shape do §4d.1b em 01-approved.json", () => {
     assert.ok(ru[0].article, "runners_up guarda o wrapper");
   });
 
-  it("defaultDemoteBucket só desvia lancamento", () => {
+  it("defaultDemoteBucket sempre usa RADAR (#14503)", () => {
     assert.equal(defaultDemoteBucket("lancamento"), "radar");
-    assert.equal(defaultDemoteBucket("use_melhor"), "use_melhor");
-    assert.equal(defaultDemoteBucket("runners_up"), "runners_up");
+    assert.equal(defaultDemoteBucket("use_melhor"), "radar");
+    assert.equal(defaultDemoteBucket("runners_up"), "radar");
   });
 
   it("toHighlightItem/toBucketItem são inversos no shape", () => {
