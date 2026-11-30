@@ -1,0 +1,2252 @@
+/**
+ * #13994: núcleo do painel Clarice (Worker `brevo-dashboard`) compartilhado com
+ * o Studio (`scripts/studio-ui/dashboard-clarice.ts`): transporte Brevo com
+ * cache KV, créditos do plano, leitura das abas de KV, respostas de
+ * rate-limit/indisponibilidade e o fallback de rate-limit (com o render
+ * injetado). Morava em `workers/brevo-dashboard/src/brevo-api.ts`, que agora
+ * reexporta este módulo e guarda só os 3 fallbacks que re-renderizam o painel
+ * com o `renderDashboardHtml` do Worker. Fronteira de mão única: este módulo
+ * não importa nada de `workers/`.
+ */
+/**
+ * #5215: rate limit REAL da Brevo, pra referência de qualquer código/comentário
+ * neste arquivo que precise dele (corrige uma premissa errada que rodou solta
+ * por várias docstrings antigas — "100 requisições por MINUTO" nunca foi o
+ * limite real; era 100 por HORA. Fonte oficial: https://developers.brevo.com/docs/api-limits).
+ *
+ * A unidade é HORA (RPH), não minuto, e o teto varia por FAMÍLIA de endpoint
+ * (tier "General", o único que este projeto usa — sem SLA pago):
+ *
+ *   - `/v3/contacts/*` (inclui `/v3/contacts/lists/{id}`, usado por este
+ *     Worker pra resolver nome de lista): 36.000 RPH — folga enorme, nunca
+ *     compete com o resto.
+ *   - "Todos os outros endpoints" — inclui `/v3/emailCampaigns*` (listagem +
+ *     GET por campanha, o grosso do tráfego deste Worker) e `/v3/account`
+ *     (créditos do plano, `fetchPlanCredits`): 100 RPH. **Este é o pool que
+ *     de fato aperta** — ver `CAMPAIGNS_FETCH_LIMIT`/`fetchRecentCampaigns`
+ *     acima e a task horária `Diaria-Clarice-Dashboard-Precompute` (#5217,
+ *     ~44/100 RPH por execução morna, ver docs/clarice-dashboard-precompute-setup.md).
+ *
+ * `mapLimit(5)` (ver a função logo abaixo) controla CONCORRÊNCIA (requests
+ * simultâneas em voo), não TAXA (requests por hora) — são eixos diferentes;
+ * reavaliado no #5215 e mantido em 5 (ver comentário nos 2 call sites em
+ * `fetchRecentCampaigns`), porque quem protege o orçamento HORÁRIO de verdade
+ * é o cache KV (imutáveis sem TTL, recentes com `RECENT_STATS_TTL`) somado ao
+ * retry com backoff de `withRateLimitRetry` — não a concorrência do batch.
+ *
+ * #5219 (registro de decisão, não reabrir): uma 2ª API key da Brevo pra este
+ * painel NÃO isola quota — o rate limit é por CONTA Brevo, não por
+ * credencial (2 keys da MESMA conta somam no MESMO balde). Isso é distinto
+ * de `BREVO_CLARICE_API_KEY`/`BREVO_DIARIA_API_KEY` (ver `brevoFetchWithApiKey`
+ * abaixo) — essas DUAS têm quota genuinamente independente porque são contas
+ * (tenants) Brevo DIFERENTES, não uma 2ª key da mesma conta. Ver
+ * docs/brevo-rate-limits.md.
+ */
+export const BREVO_RATE_LIMIT_GENERAL_RPH = 100; // "todos os outros endpoints" (emailCampaigns*, account)
+export const BREVO_RATE_LIMIT_CONTACTS_RPH = 36000; // /v3/contacts/*
+
+import type { Env, BrevoCampaign, BrevoGlobalStats, BrevoCampaignStats, BrevoList, BrevoLinksStats, EngagementCohorts, MvStatus, MvGroupStatus, ContactsSummary, EiaEngagementSummary, EiaEngagementEdition, CohortStatsRow, PostmasterSpamEntry, PostmasterCampaignSpamRecord, LinkSectionMap, ClariceHourTestKvState, MonthlyTotalsArchive } from "./brevo-dashboard-types.ts"; // #4970: PostmasterCampaignSpamRecord; #5189: ClariceHourTestKvState; #8115: MonthlyTotalsArchive
+import { COHORTS_KV_KEY, MV_STATUS_KV_KEY, CONTACTS_SUMMARY_KV_KEY, EIA_ENGAGEMENT_KV_KEY, POSTMASTER_SPAM_KV_KEY, HOUR_TEST_KV_KEY, RECENT_STATS_TTL, MID_RANGE_STATS_TTL, linkSectionsKvKey, linkTitlesKvKey } from "./brevo-dashboard-types.ts"; // #4198: linkTitlesKvKey; #5189: HOUR_TEST_KV_KEY; #6720 Fatia C: MID_RANGE_STATS_TTL
+import { fetchCouponUsage, type CouponUsageReport } from "../stripe-coupons.ts";
+import { COUPON_CLARICE_CLASS_KV_KEY, normalizeClariceClassPayload, type CouponClariceClassPayload } from "../coupon-clarice-class.ts";
+import { escHtml, collectMonthlyLinkCycles, calcCumulativeSentInBillingWindow } from "./brevo-dashboard-cycles.ts"; // #4184: collectMonthlyLinkCycles; #6394: calcCumulativeSentInBillingWindow
+import { normalizeLinkSectionMap, normalizeLinkTitleMap } from "./brevo-link-section.ts"; // #4184 / #4198
+import { fmtTimeBRT, fmtClockBRT } from "./brt.ts"; // #4251: timestamp "defasado desde X"; #5218: horário-alvo do banner de rate-limit
+import { billingCycleWindow } from "./brevo-billing-cycle.ts"; // #6394: janela do ciclo de cobrança pra estimar cumulativeSent no snapshot
+import { extractPlanCredits, type BrevoAccountResponse } from "./brevo-plan-credits.ts"; // #13994: reexportado abaixo (seção #2910)
+// #13994: transporte (brevoFetch, erros, observador de cota, retry) e backfill/
+// arquivo de campanhas (#8115) moram em shared/ — o pipeline também os usa.
+// Reexportados por inteiro, para os imports do Worker e dos testes seguirem iguais.
+import {
+  mapLimit,
+  isImmutableCampaign,
+  CAMPAIGNS_FETCH_LIMIT,
+  BrevoRateLimitError,
+  isBrevoOutageStatus,
+  isNetworkOrTimeoutError,
+  brevoFetch,
+  brevoFetchWithApiKey,
+  loadMonthlyTotalsArchive,
+  withRateLimitRetry,
+} from "./brevo-campaigns-archive.ts";
+export * from "./brevo-campaigns-archive.ts";
+
+/**
+ * #5218: monta o horário-de-relógio (BRT) em que o freio de rate-limit
+ * anunciado libera, a partir de `retryAfterSecs` + o instante em que a
+ * decisão foi tomada (`nowMs`, injetável em teste — default `Date.now()`).
+ * Também devolve o epoch ms (`resetAtMs`) pra quem precisar montar o link
+ * "avisar quando atualizar" (`writeRefreshPending`) sem recalcular.
+ * `null` quando `retryAfterSecs` é `null` (Brevo não informou — sem ETA).
+ */
+export function computeRateLimitResetAt(
+  retryAfterSecs: number | null,
+  nowMs: number = Date.now(),
+): { resetAtMs: number; clockBRT: string } | null {
+  if (retryAfterSecs == null) return null;
+  const resetAtMs = nowMs + retryAfterSecs * 1000;
+  return { resetAtMs, clockBRT: fmtClockBRT(resetAtMs) };
+}
+
+/**
+ * #2280: injeta um banner discreto de "dados podem estar atrasados" no topo de um
+ * render bom servido como fallback durante 429. Pura/testável. Insere logo após a
+ * tag <body ...>; se não houver <body> (HTML inesperado), prepende o banner.
+ *
+ * #5218: o texto trocou de delta relativo ("~120s") pra horário de relógio
+ * BRT ("volta a atualizar sozinho às 14:37 BRT") — um delta em segundos exige
+ * que quem lê faça a conta de cabeça a partir do instante em que abriu a
+ * página (que pode já ter passado minutos); um horário fixo não. `nowMs`
+ * (default `Date.now()`) é o único ponto de injeção de clock pra teste — a
+ * função continua pura/determinística quando chamada com um valor fixo.
+ * Quando `retryAfterSecs` é conhecido, a 2ª CTA (`?queueRefresh=1&resetAt=…`)
+ * deixa o editor pedir pra ser tratado como "fresh" automaticamente no
+ * primeiro acesso IGUAL-OU-DEPOIS desse horário — ver `writeRefreshPending`.
+ */
+export function injectStaleBanner(html: string, retryAfterSecs: number | null, nowMs: number = Date.now()): string {
+  const reset = computeRateLimitResetAt(retryAfterSecs, nowMs);
+  const retryMsg = reset ? `volta a atualizar sozinho às ${reset.clockBRT} BRT` : "volta a atualizar sozinho em alguns minutos";
+  const queueCta = reset
+    ? ` <a href="/?queueRefresh=1&amp;resetAt=${reset.resetAtMs}">Avisar quando atualizar</a>.`
+    : "";
+  const banner =
+    `<div style="background:#FBE9A8;color:#5c4a00;padding:10px 16px;text-align:center;` +
+    `font-family:system-ui,sans-serif;font-size:14px;border-bottom:1px solid #E0C96A;">` +
+    `⏳ Brevo em rate-limit — dado atrasado, ${retryMsg}. ` +
+    `Cupons e Contatos estão atualizados.${queueCta}</div>`;
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => m + banner);
+  }
+  return banner + html;
+}
+
+/**
+ * #2280: monta a resposta de fallback "último render bom" (200 + banner stale).
+ * `X-Dashboard-Stale: rate-limit` permite que monitoria distinga render bom de
+ * render stale (o HTTP é 200, então alertas de 5xx não pegam mais o rate-limit).
+ * Exportada pra teste de regressão da rota. `nowMs` repassado pra
+ * `injectStaleBanner` (#5218) — default `Date.now()`, override só em teste.
+ */
+export function buildStaleResponse(lastGoodHtml: string, retryAfterSecs: number | null, nowMs: number = Date.now()): Response {
+  return new Response(injectStaleBanner(lastGoodHtml, retryAfterSecs, nowMs), {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store", // não cachear a versão stale-banner
+      "X-Dashboard-Stale": "rate-limit",
+      ...(retryAfterSecs != null ? { "Retry-After": String(retryAfterSecs) } : {}),
+    },
+  });
+}
+
+/**
+ * Renderiza resposta de rate limit amigável (#2144).
+ * Retorna 503 + Retry-After quando o listing Brevo responde 429.
+ * #5218: mensagem também migrou de delta relativo pra horário de relógio BRT
+ * (mesmo racional de `injectStaleBanner` — mesma issue, mesma correção).
+ */
+export function rateLimitResponse(retryAfterSecs: number | null, isHtml: boolean, nowMs: number = Date.now()): Response {
+  const reset = computeRateLimitResetAt(retryAfterSecs, nowMs);
+  const retryMsg = reset ? `volta a atualizar sozinho às ${reset.clockBRT} BRT` : "alguns minutos";
+  const headers: Record<string, string> = {
+    "Cache-Control": "no-store",
+  };
+  if (retryAfterSecs != null) headers["Retry-After"] = String(retryAfterSecs);
+
+  if (isHtml) {
+    const body = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Rate limit — Clarice News Dashboard</title>
+<style>body{font-family:system-ui,sans-serif;max-width:600px;margin:60px auto;padding:0 20px;text-align:center;}</style>
+</head>
+<body>
+<h1>⏳ Brevo rate limit</h1>
+<p>A API da Brevo retornou 429 (too many requests).<br>
+Aguarde: <strong>${escHtml(retryMsg)}</strong>.<br>
+<a href="?fresh=1">Tentar agora</a></p>
+</body></html>`;
+    return new Response(body, { status: 503, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+  }
+
+  return new Response(
+    JSON.stringify({ error: "brevo_rate_limit", retryAfterSecs }),
+    { status: 503, headers: { ...headers, "Content-Type": "application/json" } },
+  );
+}
+
+/**
+ * #4251: injeta o banner de "Brevo indisponível" (403/5xx) no topo de um
+ * render bom servido como fallback. Irmão de `injectStaleBanner` (429) — cor
+ * distinta (vermelho claro, não amarelo) pra não confundir com rate-limit:
+ * aqui a Brevo não está apenas ocupada, está genuinamente fora do ar (ou
+ * recusando auth por falha de infra do lado deles, incidente 260728).
+ * `generatedAt` (ISO, do payload stale) vira "defasado desde {timestamp BRT}"
+ * quando disponível — sem ele, cai numa frase honesta sobre a ausência do
+ * dado (nunca inventa um timestamp).
+ */
+export function injectUpstreamErrorBanner(html: string, status: number, generatedAt: string | null): string {
+  const sinceMsg = generatedAt ? `, defasado desde ${fmtTimeBRT(generatedAt)}` : "";
+  const banner =
+    `<div style="background:#FBE1DC;color:#7a1f0d;padding:10px 16px;text-align:center;` +
+    `font-family:system-ui,sans-serif;font-size:14px;border-bottom:1px solid #E8A899;">` +
+    `🔌 Brevo indisponível (HTTP ${status}) — mostrando o último dado bom conhecido${sinceMsg}. ` +
+    `Cupons e Contatos estão atualizados. <a href="?fresh=1">Tentar novamente</a>.</div>`;
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => m + banner);
+  }
+  return banner + html;
+}
+
+/**
+ * #4251: irmão de `buildStaleResponse` (429) pro caso de indisponibilidade
+ * genérica da Brevo (403/5xx). `X-Dashboard-Stale: upstream-error` distingue
+ * este caso de `rate-limit`/`fatal-error`/`inflight-coalesced` pra quem for
+ * monitorar — mesmo racional dos irmãos: HTTP 200 (não 5xx), pra não acionar
+ * alertas de disponibilidade quando o dashboard está de fato servindo
+ * conteúdo útil (só que desatualizado).
+ */
+export function buildUpstreamErrorStaleResponse(lastGoodHtml: string, status: number, generatedAt: string | null): Response {
+  return new Response(injectUpstreamErrorBanner(lastGoodHtml, status, generatedAt), {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Dashboard-Stale": "upstream-error",
+    },
+  });
+}
+
+/**
+ * #4251: resposta de erro explícito quando a Brevo está indisponível
+ * (403/5xx, ver `isBrevoOutageStatus`) E não há nenhum último dado bom pra
+ * servir (STATS_CACHE ausente ou `dash:lastgood:campaigns` nunca gravado).
+ * Irmã de `rateLimitResponse` — mesma forma (503 amigável em HTML, JSON
+ * estruturado na API), mensagem honesta: a causa é a Brevo, não nós, e não é
+ * uma questão de "espere N segundos" como o rate-limit (a Brevo pode ficar
+ * fora por muito mais tempo, sem um Retry-After confiável).
+ */
+export function upstreamErrorResponse(status: number, isHtml: boolean): Response {
+  const headers: Record<string, string> = { "Cache-Control": "no-store" };
+  if (isHtml) {
+    const body = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Brevo indisponível — Clarice News Dashboard</title>
+<style>body{font-family:system-ui,sans-serif;max-width:600px;margin:60px auto;padding:0 20px;text-align:center;}</style>
+</head>
+<body>
+<h1>🔌 Brevo indisponível</h1>
+<p>A API da Brevo retornou HTTP <strong>${status}</strong>, e não há nenhum dado recente salvo pra mostrar como fallback.<br>
+<a href="?fresh=1">Tentar novamente</a></p>
+</body></html>`;
+    return new Response(body, { status: 503, headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
+  }
+  return new Response(
+    JSON.stringify({ error: "brevo_upstream_error", status }),
+    { status: 503, headers: { ...headers, "Content-Type": "application/json" } },
+  );
+}
+
+/**
+ * #2273: detecta se um `linksStats` cacheado é "envenenado" — todos os clicks
+ * são 0 enquanto `globalStats.clickers > 0`. Isso indica que o cache foi
+ * gravado durante a era do bug #2177 (param combinado zera linksStats).
+ *
+ * A função retorna true (poison) quando:
+ *  (a) linksStats tem ao menos 1 URL (não é vazio/nenhum link rastreado), E
+ *  (b) a soma de todos os clicks é 0, E
+ *  (c) globalStats.clickers > 0 (campanha teve cliques reais na Brevo).
+ *
+ * Retorna false (seguro) quando:
+ *  - linksStats é null/undefined (ausente → não-poison, simplesmente não buscado).
+ *  - linksStats é {} (vazio → campanha sem links rastreados, legítimo).
+ *  - globalStats é null/undefined (não temos confirmação de cliques → não podemos afirmar poison).
+ *  - os clicks não-zero existem (dados reais).
+ *
+ * Exportado para testes de regressão.
+ */
+export function isLinksStatsPoisoned(
+  ls: BrevoLinksStats | null | undefined,
+  gs: { clickers?: number } | null | undefined,
+): boolean {
+  if (!ls) return false; // ausente → não poison
+  const urls = Object.keys(ls);
+  if (urls.length === 0) return false; // {} → campanha sem links, legítimo
+  if (!gs || !gs.clickers || gs.clickers <= 0) return false; // sem confirmação de cliques reais
+  const totalClicks = Object.values(ls).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+  return totalClicks === 0; // todos-zeros + clickers>0 → poison
+}
+
+
+/**
+ * #6720 Fatia C: resolveRecentStatsTtl — TTL (segundos) da entrada `stats:{id}`
+ * quando a campanha NÃO está no ramo "imutável saudável" de `isImmutableCampaign`
+ * (isto é: sempre que o call site em `fetchRecentCampaigns` não grava `opts={}`
+ * permanente). Substitui o binário anterior "recente = sempre RECENT_STATS_TTL"
+ * por duas faixas de idade, cortadas em 48h — a mesma linha que o editor
+ * decidiu como "onde frescor de fato importa" (issue #6720, decisão 01/09/2026):
+ *
+ *   - < 48h: RECENT_STATS_TTL (30min) — campanha ainda "quente", acumulando
+ *     opens/clicks rápido o bastante para stale de 30min importar de verdade.
+ *   - >= 48h (e < 7d, coberto pelo caller via `isImmutableCampaign`):
+ *     MID_RANGE_STATS_TTL (4h) — quase parada, TTL mais longo é seguro.
+ *
+ * NÃO decide imutabilidade (isso é `isImmutableCampaign`, corte em 7d,
+ * deliberadamente NÃO alterado por esta unidade). NÃO decide o caso
+ * poison/ls-fetch-falho — esse continua fixo em RECENT_STATS_TTL no call
+ * site (auto-cura rápida, #2323/#2337) independente da idade da campanha.
+ *
+ * `sentDate` ausente/inválido cai no ramo mais conservador (RECENT_STATS_TTL)
+ * — mesmo default defensivo de `isImmutableCampaign` (`!sentDate → false`).
+ */
+export function resolveRecentStatsTtl(sentDate: string | null, nowMs = Date.now()): number {
+  if (!sentDate) return RECENT_STATS_TTL;
+  const sent = Date.parse(sentDate);
+  if (isNaN(sent)) return RECENT_STATS_TTL;
+  const fortyEightHoursMs = 48 * 3600 * 1000;
+  return (nowMs - sent) < fortyEightHoursMs ? RECENT_STATS_TTL : MID_RANGE_STATS_TTL;
+}
+
+/**
+ * #2270: TTL do cache KV de stats de campanhas RECENTES (<7d, ciclo ativo).
+ * Imutáveis (>7d) ficam sem TTL (stats não mudam). Recentes mudam devagar
+ * (opens/clicks acumulando) → stale de 30min é aceitável p/ dashboard e
+ * reduz writes/dia em ~6× vs. 300s anterior.
+ *
+ * #2282: subindo de 300s → 1800s (30min) como alavanca principal de redução
+ * de writes/dia no KV free-tier (shared com o poll worker). ~13 campanhas
+ * recentes × 2 chaves × (86400/1800) renders/dia = ~1248 → ~208 writes/dia
+ * (6× menor). TTL de 30min ainda é bem abaixo do staleness de decisão (o
+ * editor consulta a dashboard para ver padrão de envios passados, não stats
+ * ao segundo). Justificativa: free-tier = 1000 writes/dia shared; queremos
+ * margem confortável para o poll worker (votos em produção são P0).
+ *
+ * #7007: subindo de novo, 1800s → 4200s (70min) — o precompute horário
+ * (interval 3600s) sempre achava o TTL de 30min vencido e refazia globalStats
+ * +linksStats de toda campanha <7d a cada execução (~57 chamadas, 57% do
+ * orçamento de 100 req/hora da Brevo), causa raiz de 2 aborts do envio diário.
+ * 70min dá margem sobre o intervalo de 60min do precompute mesmo com jitter.
+ * Atualiza também a conta de writes/dia do #2282 acima: ~13 campanhas × 2
+ * chaves × (86400/4200) ≈ ~89 writes/dia — MENOS que os ~208 estimados a
+ * 1800s (TTL maior = menos ciclos de expiração), então a margem do #2282
+ * pro free-tier compartilhado com o poll worker só aumenta.
+ *
+ * #13001: as contas do #2282/#7007 acima são do tempo do free tier (teto
+ * DIÁRIO de 1.000 writes por conta). A conta hoje é Workers Paid (#12533):
+ * cota MENSAL incluída de KV, excedente cobrado, nada bloqueia no dia.
+ * Reconferir plano e uso com `npx tsx scripts/cloudflare-plan.ts` antes de
+ * decidir TTL por cota.
+ */
+
+
+// #2718: chave KV do relatório de cupons Stripe (TTL 5min, mesma granularidade do dashboard).
+export const COUPONS_KV_KEY = "coupons:usage";
+
+/**
+ * #2812 item 1: modo de leitura KV/Stripe pra `getCouponUsage`/`readKvTabs`.
+ * Substitui o par `(isFresh, kvOnly)` — os dois booleans adjacentes idênticos
+ * permitiam transposição silenciosa sem erro de compilação (risco concreto:
+ * reintroduzir o #2779 por troca de argumento), e `kvOnly=true` tornava
+ * `isFresh` morto (early-return antes de ele ser consultado) sem nenhuma
+ * documentação no tipo. Um enum torna a combinação "fresh + nunca chame
+ * Stripe" irrepresentável — ela nunca fez sentido de qualquer forma.
+ *   "cached"  → KV primeiro; Stripe só em miss (render saudável, default).
+ *   "fresh"   → bypassa KV quando Stripe está disponível (editor pediu ?fresh=1).
+ *   "kv-only" → NUNCA chama Stripe, nem em miss — caminho de erro do #2779
+ *               (fallback de rate-limit do Brevo não pode depender de
+ *               nenhuma chamada externa).
+ */
+export type CouponUsageMode = "cached" | "fresh" | "kv-only";
+
+/**
+ * #2718: busca relatório de cupons com KV como fonte primária.
+ *
+ * Fluxo: KV (populado via MCP externo) → fallback Stripe API (só se
+ * STRIPE_API_KEY configurada). Em KV-only (sem Stripe key), mode="fresh"
+ * ainda serve KV — não há fonte mais fresca disponível. Retorna null quando
+ * COUPONS_TAB_ENABLED !== "true", em KV miss sem STRIPE_API_KEY, ou em erro.
+ *
+ * `mode="kv-only"` (#2779): o caminho de erro (fallback de rate-limit do
+ * Brevo) exige ZERO chamadas externas — o KV é a única fonte: hit retorna,
+ * miss retorna null (tab oculta), nunca cai no fetch Stripe ao vivo.
+ */
+/** Exported for unit tests. */
+export async function getCouponUsage(
+  env: Pick<Env, "COUPONS_TAB_ENABLED" | "STRIPE_API_KEY" | "STATS_CACHE">,
+  mode: CouponUsageMode = "cached",
+): Promise<CouponUsageReport | null> {
+  if (env.COUPONS_TAB_ENABLED !== "true") return null;
+  try {
+    if (env.STATS_CACHE) {
+      const cached = await env.STATS_CACHE.get<CouponUsageReport>(COUPONS_KV_KEY, "json")
+        .catch((e) => { console.error("[#2718] KV read error:", (e as Error).message); return null; });
+      // #2779: mode="kv-only" honra o KV como fonte única — hit OU miss, nunca
+      // segue pro Stripe (antes, um KV miss caía no fetch ao vivo mesmo no fallback).
+      if (mode === "kv-only") return cached;
+      // KV hit: retorna imediatamente, EXCETO quando mode="fresh" E Stripe disponível
+      // (nesse caso Stripe tem dados mais frescos). Em KV-only (sem Stripe key), KV
+      // é a fonte mais fresca mesmo com mode="fresh".
+      if (cached !== null && (mode !== "fresh" || !env.STRIPE_API_KEY)) return cached;
+    }
+    // KV miss ou mode="fresh" com Stripe disponível: tenta Stripe API
+    if (mode === "kv-only" || !env.STRIPE_API_KEY) return null;
+    const report = await fetchCouponUsage(env.STRIPE_API_KEY);
+    // Sempre grava de volta ao KV — inclusive em mode="fresh", para atualizar o
+    // cache das sessões seguintes (não só do caller que pediu ?fresh=1).
+    // Design: STRIPE_API_KEY e MCP-sourced data são mutuamente exclusivos.
+    // Com STRIPE_API_KEY configurado, o TTL passa a ser 300s (Worker-managed);
+    // sem ela, o KV é populado via MCP externo sem TTL (populate-once design).
+    if (env.STATS_CACHE) {
+      await env.STATS_CACHE.put(COUPONS_KV_KEY, JSON.stringify(report), {
+        expirationTtl: 300,
+      }).catch(() => { /* KV erro nunca bloqueia o render */ });
+    }
+    return report;
+  } catch (e) {
+    console.error("[#2718] getCouponUsage falhou — tab de cupons oculta:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+// #2910: chave KV do último valor bom conhecido de créditos do plano Brevo
+// (`GET /v3/account`) — cache 24h (muda raríssimo, só em troca de plano) +
+// fallback pro fetch ao vivo falhar/rate-limit. Mesmo padrão de
+// LASTGOOD_CAMPAIGNS_KEY (#2733) / getCouponUsage (#2718).
+export const PLAN_CREDITS_KV_KEY = "brevo:plan-credits";
+const PLAN_CREDITS_TTL_SECS = 24 * 60 * 60;
+
+// #13994: `extractPlanCredits` (parse puro de `GET /v3/account`, #2910) mora em
+// scripts/lib/shared/brevo-plan-credits.ts (o pipeline também o usa) — import
+// no topo do arquivo; reexportado aqui para os consumidores do Worker e dos
+// testes seguirem importando de brevo-api.ts.
+export { extractPlanCredits };
+
+/**
+ * #2910: créditos/limite de envio do plano Brevo — denominador DINÂMICO da
+ * seção "Volume enviado no ciclo" (nunca hardcoded 40k). Fetch ao vivo
+ * (`GET /v3/account`, cacheado 24h no KV) com fallback pro último valor bom
+ * conhecido em erro/rate-limit — mesmo padrão de `getCouponUsage`/
+ * `LASTGOOD_CAMPAIGNS_KEY`. `null` quando não há fetch bem-sucedido NEM
+ * cache KV — o render degrada pra "créditos indisponíveis", nunca inventa
+ * um número.
+ *
+ * #3081 (review): `mode` agora segue a MESMA semântica documentada em
+ * `CouponUsageMode`/`getCouponUsage` — "cached" honra o KV como fonte
+ * PRIMÁRIA (só busca ao vivo em MISS). Antes, "cached" se comportava
+ * IDÊNTICO a "fresh" (sempre buscava ao vivo primeiro); o KV só entrava
+ * como fallback de ERRO, nunca como cache de fato — nome e comportamento
+ * divergiam. `mode="fresh"` continua buscando ao vivo primeiro (bypassa o
+ * KV quando o Brevo está disponível); `mode="kv-only"` continua nunca
+ * buscando ao vivo.
+ */
+/** Lê `PLAN_CREDITS_KV_KEY` — hoisted pra `fetchPlanCredits` nunca ler a MESMA
+ * chave duas vezes na mesma chamada (ex: mode="cached" com miss + fetch ao
+ * vivo também falho caía no fallback final, que re-lia o KV — miss garantido
+ * na 2ª leitura, já que nada escreveu nele entre as duas). */
+async function readPlanCreditsKv(kv: KVNamespace): Promise<number | null> {
+  const cached = (await kv.get(PLAN_CREDITS_KV_KEY, "json").catch(() => null)) as { credits?: number } | null;
+  return typeof cached?.credits === "number" ? cached.credits : null;
+}
+
+export async function fetchPlanCredits(
+  env: Pick<Env, "BREVO_API_KEY" | "STATS_CACHE">,
+  mode: CouponUsageMode = "cached",
+  // #4186: `true` só no painel Studio local — desliga leitura E escrita de
+  // `brevo:plan-credits` no KV COMPARTILHADO de produção (mesmo namespace do
+  // Worker desde #4165/#4173). O fetch ao vivo à Brevo continua acontecendo
+  // normalmente (o Studio ainda precisa do valor); só o cache-aside no KV
+  // público é pulado. `false` (default) preserva o Worker de produção
+  // EXATAMENTE como antes.
+  skipKvCache = false,
+): Promise<number | null> {
+  const kv = skipKvCache ? undefined : env.STATS_CACHE;
+  // #3081 (review): lido no máximo 1x por chamada — sem isto, mode="cached"
+  // com KV miss + fetch ao vivo também falho caía no fallback final, que
+  // re-lia a MESMA chave (miss garantido, nada escreveu nela entre as duas
+  // leituras) — 2 KV reads exatamente no caminho degradado (Brevo fora do
+  // ar + cache frio), quando cada operação já custa mais.
+  let cached: number | null = null;
+  let checkedCache = false;
+
+  if (mode === "cached" && kv) {
+    cached = await readPlanCreditsKv(kv);
+    checkedCache = true;
+    if (cached !== null) return cached;
+  }
+
+  if (mode !== "kv-only") {
+    try {
+      // brevoFetch monta `https://api.brevo.com${path}` SEM prefixar /v3 — o path
+      // precisa incluí-lo. Sem o /v3, `/account` dá 404 e o plano cai pra "indisponível"
+      // (bug: #2910 nunca funcionou em prod — sempre 404 → denominador oculto).
+      const account = await brevoFetch<BrevoAccountResponse>("/v3/account", env as Env);
+      const credits = extractPlanCredits(account);
+      if (credits !== null) {
+        if (kv) {
+          await kv
+            .put(PLAN_CREDITS_KV_KEY, JSON.stringify({ credits, fetchedAt: new Date().toISOString() }), {
+              expirationTtl: PLAN_CREDITS_TTL_SECS,
+            })
+            .catch(() => { /* KV write nunca bloqueia o render */ });
+        }
+        return credits;
+      }
+    } catch (e) {
+      console.error("[#2910] fetchPlanCredits: fetch ao vivo falhou, caindo pro KV:", e instanceof Error ? e.message : e);
+    }
+  }
+  if (!kv) return null;
+  return checkedCache ? cached : readPlanCreditsKv(kv);
+}
+
+/**
+ * #6394: shape completo gravado em `PLAN_CREDITS_KV_KEY` a partir desta
+ * correção — o par `credits`/`sentAtFetch` do MESMO instante (a escrita
+ * abaixo estima `sentAtFetch` a partir de `LASTGOOD_CAMPAIGNS_KEY`, a
+ * contagem de envios mais recente disponível sem chamada extra à Brevo) mais
+ * o `planTotal` JÁ derivado — o valor que os leitores devem servir direto,
+ * nunca recombinar com um `cumulativeSent` de outro instante (era o bug:
+ * `162.010` = `planCredits` de um snapshot velho + `cumulativeSent` ao vivo,
+ * ver corpo da issue #6394).
+ */
+interface PlanCreditsSnapshot {
+  credits: number;
+  sentAtFetch: number;
+  planTotal: number;
+  fetchedAt: string;
+}
+
+/** #6394: lê o snapshot completo do KV (não só `credits`, como `readPlanCreditsKv`
+ * acima) — entradas gravadas ANTES desta correção têm o formato legado
+ * `{credits, fetchedAt}` (sem `sentAtFetch`/`planTotal`); `planTotalFromSnapshot`
+ * trata os dois formatos. */
+async function readPlanCreditsSnapshotKv(kv: KVNamespace): Promise<Partial<PlanCreditsSnapshot> | null> {
+  return (await kv.get(PLAN_CREDITS_KV_KEY, "json").catch(() => null)) as Partial<PlanCreditsSnapshot> | null;
+}
+
+/**
+ * #6394: deriva o total do ciclo (denominador de "Volume enviado no ciclo") a
+ * partir de um snapshot do KV. Prefere `snap.planTotal` — já derivado NO
+ * MOMENTO da escrita, snapshot-consistente — e o serve DIRETO, sem tocar em
+ * `cumulativeSent`. Isso é a correção em si: antes, todo leitor recombinava
+ * `snap.credits` (podendo ter até 24h de idade, TTL do cache) com o
+ * `cumulativeSent` AO VIVO do render atual, inflando o denominador pelo
+ * volume enviado depois da escrita do snapshot.
+ *
+ * `legacyCumulativeSentFallback` só entra em jogo pra uma entrada gravada
+ * ANTES desta correção (formato `{credits, fetchedAt}`, sem `planTotal`) —
+ * degrada pro cálculo antigo (mesmo comportamento de antes, nunca pior) só
+ * até o próximo `resolvePlanTotal` bem-sucedido regravar no formato novo.
+ */
+function planTotalFromSnapshot(
+  snap: Partial<PlanCreditsSnapshot>,
+  legacyCumulativeSentFallback: number,
+): number | null {
+  if (typeof snap.planTotal === "number") return snap.planTotal;
+  if (typeof snap.credits === "number") return snap.credits + legacyCumulativeSentFallback;
+  return null;
+}
+
+/**
+ * #6394: estimativa de `cumulativeSent` sem chamada extra à Brevo — lê
+ * `LASTGOOD_CAMPAIGNS_KEY` (campanhas do último render bem-sucedido,
+ * regravado a cada request no caminho ao vivo do Worker, #3553) e agrega
+ * pela mesma janela de cobrança (`calcCumulativeSentInBillingWindow`,
+ * sections-core.ts) usada pelo render em si. `null` quando o KV está vazio
+ * ou corrompido (nunca lança) — o caller trata como "não dá pra parear o
+ * snapshot agora".
+ */
+async function estimateCumulativeSentFromLastGood(kv: KVNamespace): Promise<number | null> {
+  const raw = (await kv.get(LASTGOOD_CAMPAIGNS_KEY, "json").catch(() => null)) as
+    | { campaigns?: unknown[] }
+    | null;
+  if (!raw || !Array.isArray(raw.campaigns)) return null;
+  return calcCumulativeSentInBillingWindow(
+    raw.campaigns as Array<BrevoCampaign & { listName?: string; listSize?: number }>,
+    billingCycleWindow(),
+  );
+}
+
+/**
+ * #6394: substituto de `fetchPlanCredits` para quem alimenta
+ * `renderVolumeSection` (via `planCredits`/agora "planTotal" em
+ * `renderDashboardHtml`) — resolve e retorna o TOTAL do ciclo já
+ * snapshot-consistente, em vez do restante cru (`fetchPlanCredits`), que
+ * exigia o CALLER recombinar com `cumulativeSent` e é onde o bug do #6394
+ * vivia. Mesma assinatura posicional de `fetchPlanCredits` (`env`, `mode`,
+ * `skipKvCache`) — drop-in nos mesmos call sites.
+ *
+ * Comportamento por modo:
+ * - `mode="cached"` com KV HIT: serve `planTotal` do snapshot DIRETO — nunca
+ *   busca ao vivo, nunca recombina com nada (a correção em si).
+ * - `mode!=="kv-only"` sem HIT (ou `mode="fresh"`): busca `/v3/account` ao
+ *   vivo; com sucesso, pareia com uma estimativa de `cumulativeSent` (via
+ *   `estimateCumulativeSentFromLastGood`, sem 2ª chamada à Brevo) e GRAVA o
+ *   par consistente `{credits, sentAtFetch, planTotal, fetchedAt}` no KV
+ *   antes de retornar `planTotal`.
+ * - `mode="kv-only"`, ou fetch ao vivo falhou: lê o snapshot do KV (mesmo
+ *   `planTotalFromSnapshot`, mesma garantia de nunca recombinar).
+ * - Sem KV disponível (`skipKvCache`) e sem fetch ao vivo bem-sucedido: `null`.
+ */
+export async function resolvePlanTotal(
+  env: Pick<Env, "BREVO_API_KEY" | "STATS_CACHE">,
+  mode: CouponUsageMode = "cached",
+  skipKvCache = false,
+): Promise<number | null> {
+  const kv = skipKvCache ? undefined : env.STATS_CACHE;
+  let cached: Partial<PlanCreditsSnapshot> | null = null;
+  let checkedCache = false;
+
+  if (mode === "cached" && kv) {
+    cached = await readPlanCreditsSnapshotKv(kv);
+    checkedCache = true;
+    if (cached) {
+      const estimate = await estimateCumulativeSentFromLastGood(kv);
+      return planTotalFromSnapshot(cached, estimate ?? 0);
+    }
+  }
+
+  if (mode !== "kv-only") {
+    try {
+      const account = await brevoFetch<BrevoAccountResponse>("/v3/account", env as Env);
+      const credits = extractPlanCredits(account);
+      if (credits !== null) {
+        const sentAtFetch = kv ? await estimateCumulativeSentFromLastGood(kv) : null;
+        if (sentAtFetch !== null) {
+          const planTotal = credits + sentAtFetch;
+          if (kv) {
+            await kv
+              .put(
+                PLAN_CREDITS_KV_KEY,
+                JSON.stringify({ credits, sentAtFetch, planTotal, fetchedAt: new Date().toISOString() } satisfies PlanCreditsSnapshot),
+                { expirationTtl: PLAN_CREDITS_TTL_SECS },
+              )
+              .catch(() => { /* KV write nunca bloqueia o render */ });
+          }
+          return planTotal;
+        }
+        // Sem estimativa de cumulativeSent disponível (LASTGOOD_CAMPAIGNS_KEY
+        // vazio/corrompido, ou sem KV): não dá pra parear o snapshot agora —
+        // cai pro fallback abaixo (KV, se houver) em vez de inventar um total.
+      }
+    } catch (e) {
+      console.error("[#6394] resolvePlanTotal: fetch ao vivo falhou, caindo pro KV:", e instanceof Error ? e.message : e);
+    }
+  }
+
+  if (!kv) return null;
+  const finalCached = checkedCache ? cached : await readPlanCreditsSnapshotKv(kv);
+  if (!finalCached) return null;
+  const estimate = await estimateCumulativeSentFromLastGood(kv);
+  return planTotalFromSnapshot(finalCached, estimate ?? 0);
+}
+
+// #2733: chave KV com as campanhas Brevo cruas do último render saudável
+// (`{ campaigns, scheduled }`). Serve de fallback quando o Brevo entra em
+// rate-limit: o dashboard re-renderiza com essas campanhas stale + as abas de
+// KV (Cupons/Contatos) ATUALIZADAS — em vez de servir o HTML inteiro congelado.
+export const LASTGOOD_CAMPAIGNS_KEY = "dash:lastgood:campaigns";
+
+// #5216: chave auxiliar que guarda o hash djb2 do CONTEÚDO (campaigns +
+// scheduled + campaignsLimit — nunca `generatedAt`, que muda a cada tick e
+// tornaria o gate inútil) do último write bem-sucedido em
+// LASTGOOD_CAMPAIGNS_KEY. Permite write CONDICIONAL — só grava quando o
+// conteúdo mudou de fato, cortando writes/dia. Mesmo padrão de
+// LASTGOOD_HASH_KEY/djb2Hash que existia pré-#2733 para o HTML lastgood
+// (removido no #2739 quando o modelo mudou de HTML-lastgood pra
+// campaigns-lastgood) — reintroduzido aqui porque o write atual
+// (`buildDashboardResponse`) grava INCONDICIONALMENTE a cada fetch bem
+// sucedido não-`fresh`, sem TTL de escrita nem hash: no free tier da
+// Cloudflare, em que a conta estava na época (~1.000 escritas de KV/dia POR
+// CONTA, compartilhado com o Worker `poll`), isso já quase estourou uma vez
+// (#2282). Hoje a conta é Workers Paid (#12533; cota mensal incluída,
+// excedente cobrado — `npx tsx scripts/cloudflare-plan.ts`).
+export const LASTGOOD_CAMPAIGNS_HASH_KEY = "dash:lastgood:campaigns:hash";
+
+/**
+ * #5216: hash djb2 simples (32-bit, não-criptográfico) — suficiente para
+ * comparar conteúdo serializado (JSON) e decidir se um write de KV é
+ * necessário. Colisão implica write desnecessário, nunca dado errado. Zero
+ * dependências externas, roda no Worker sem import. Espelha o `djb2Hash` que
+ * existia em index.ts pré-#2739 (removido junto com o HTML lastgood).
+ */
+export function djb2Hash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = (((h << 5) + h) ^ s.charCodeAt(i)) >>> 0; // >>> 0 mantém uint32
+  }
+  return h.toString(16);
+}
+
+/**
+ * #3644: coalescing de requests concorrentes DENTRO do mesmo isolate — a
+ * defesa PRIMÁRIA e determinística contra o thundering-herd. Cloudflare
+ * Workers processam múltiplas requests concorrentes na MESMA instância de
+ * isolate via event loop cooperativo dentro de um colo (isolates são
+ * reaproveitados entre requests, especialmente sob carga sustentada) — então
+ * isto cobre o caso mais comum: 2+ requests em cache-miss chegando "ao mesmo
+ * tempo" no mesmo colo.
+ *
+ * `Map.get`/`Map.set` são SÍNCRONOS — sem `await` entre o check e o set,
+ * não existe janela de corrida possível dentro de um isolate (JS é
+ * single-threaded: nenhuma outra continuação pode intercalar entre essas
+ * duas linhas). Diferente de um lock via KV (get+put são operações
+ * assíncronas separadas — ver `tryAcquireRefreshLock` abaixo —, então
+ * SEMPRE existe uma janela TOCTOU entre elas, mesmo com truques de
+ * write-then-readback: validado empiricamente durante o self-review desta
+ * PR, uma tentativa anterior de fechar essa janela via token+readback no KV
+ * NÃO resolvia a corrida de forma confiável sob o scheduling real de
+ * microtasks do V8/Node — só o Map em memória dá a garantia real).
+ *
+ * Limitação honesta: isolates DIFERENTES (cross-colo, ou uma instância nova
+ * subindo no mesmo colo) não compartilham este Map. Para esse caso mais raro
+ * (mas real — é o cenário principal descrito na issue: "colos diferentes"),
+ * o lock via KV (`tryAcquireRefreshLock`/`buildInflightCoalescedFallback`)
+ * é a segunda linha de defesa — best-effort, reduz a chance sem eliminá-la
+ * (fechar isso por completo exigiria um Durable Object; decisão explícita
+ * de não introduzir infra nova pra isso, ver "zero custo recorrente" em
+ * CLAUDE.md).
+ */
+const inflightRefreshes = new Map<string, Promise<unknown>>();
+
+// #3644: contador de OBSERVABILIDADE PRA TESTE, incrementado a cada chamada de
+// `coalesceRefresh` (hit ou miss) por routeKey. Nunca lido por lógica de
+// produção -- existe só pra testes de corrida conseguirem esperar
+// deterministicamente por "a 2ª chamada concorrente já chegou no checkpoint de
+// coalescing" (`getCoalesceCallCount`) em vez de estimar quantos ticks isso
+// leva. Achado em CI (não reproduzido localmente): o caminho até este
+// checkpoint na rota `/` passa por `isAuthenticated` (2x
+// `crypto.subtle.digest`, despacho real via WebCrypto/threadpool -- timing
+// não-determinístico o bastante entre ambientes pra quebrar suposições de
+// "N ticks bastam").
+const coalesceCallCounts = new Map<string, number>();
+/** Exported for tests only -- ver comentário de `coalesceCallCounts` acima. */
+export function getCoalesceCallCount(routeKey: string): number {
+  return coalesceCallCounts.get(routeKey) ?? 0;
+}
+
+/**
+ * Compartilha UMA única execução de `run()` entre todas as chamadas
+ * concorrentes com a mesma `routeKey` (enquanto a 1ª ainda não resolveu).
+ * A 2ª chamada em diante recebe a MESMA promise da 1ª — não dispara `run()`
+ * de novo. Remove a entrada do Map assim que `run()` resolve/rejeita
+ * (sucesso ou erro), pra não segurar chamadas futuras além da janela real
+ * de execução.
+ */
+export function coalesceRefresh<T>(routeKey: string, run: () => Promise<T>): Promise<T> {
+  coalesceCallCounts.set(routeKey, (coalesceCallCounts.get(routeKey) ?? 0) + 1);
+  const existing = inflightRefreshes.get(routeKey);
+  if (existing) return existing as Promise<T>;
+  const promise = run().finally(() => {
+    inflightRefreshes.delete(routeKey);
+  });
+  inflightRefreshes.set(routeKey, promise);
+  return promise;
+}
+
+/**
+ * #3644: lock de coalescing via KV, por rota cacheável ("/" ou
+ * "/api/campaigns") — SEGUNDA linha de defesa, pra requests concorrentes que
+ * batem em isolates/colos DIFERENTES (fora do alcance de `coalesceRefresh`,
+ * que só coalesce dentro do mesmo isolate). `caches.default` é PER-COLO (não
+ * global) — duas requests em colos diferentes veem cache-miss independente e
+ * cada uma dispara a sequência completa (~150 chamadas Brevo).
+ *
+ * IMPORTANTE (honestidade do trade-off): KV não tem compare-and-swap — isto
+ * NÃO é uma trava atômica cross-colo. Duas requests ainda podem, em teoria,
+ * passar pelo `get()` (ambas veem "sem lock") antes que qualquer uma tenha
+ * concluído o `put()` — a mesma limitação que motivou a sugestão da issue de
+ * que só Durable Object fecharia essa janela de verdade. Decisão explícita
+ * (PR #3644, alinhada com "zero custo recorrente" do CLAUDE.md): não
+ * introduzir infra nova (DO) pra fechar uma janela residual de dezenas de ms
+ * quando esta trava já reduz a janela de "duração inteira do live-fetch"
+ * (segundos, ~150 chamadas) pra "duração de 1 KV get+put" — cobrindo o
+ * padrão mais comum na prática (2ª request chega enquanto a 1ª já está em
+ * voo há algum tempo, não literalmente no mesmo instante).
+ */
+export const REFRESH_LOCK_KEY_PREFIX = "dash:refresh:inflight:";
+export const REFRESH_LOCK_TTL_SECS = 30;
+
+/**
+ * Tenta adquirir o lock de refresh pra `routeKey`. `true` = lock adquirido
+ * (caller deve prosseguir com o live-fetch e, ao final, chamar
+ * `releaseRefreshLock`); `false` = outra request já está com o lock — caller
+ * deve tentar servir um fallback stale (`buildInflightCoalescedFallback`/
+ * `buildInflightCoalescedCampaignsJson`) em vez de fazer o live-fetch.
+ *
+ * Fail-open em qualquer instabilidade do KV (sem binding, erro de leitura,
+ * erro de escrita) — nunca bloqueia um fetch por causa do lock em si; o pior
+ * caso degrada pro comportamento pré-#3644 (sem coalescing cross-colo, mas
+ * `coalesceRefresh` acima continua protegendo o caso same-isolate).
+ */
+export async function tryAcquireRefreshLock(
+  env: Pick<Env, "STATS_CACHE">,
+  routeKey: string,
+): Promise<boolean> {
+  const kv = env.STATS_CACHE;
+  if (!kv) return true;
+  const key = REFRESH_LOCK_KEY_PREFIX + routeKey;
+  try {
+    const existing = await kv.get(key);
+    if (existing) return false;
+  } catch {
+    return true; // KV instável na leitura -- fail-open
+  }
+  await kv.put(key, String(Date.now()), { expirationTtl: REFRESH_LOCK_TTL_SECS }).catch(() => {
+    /* falha de escrita do lock nunca bloqueia -- best-effort */
+  });
+  return true;
+}
+
+/**
+ * Libera o lock adquirido por `tryAcquireRefreshLock` (chamar só quando o
+ * caller de fato adquiriu). Best-effort: se falhar, o TTL de
+ * `REFRESH_LOCK_TTL_SECS` garante que o lock expira sozinho de qualquer jeito.
+ */
+export async function releaseRefreshLock(
+  env: Pick<Env, "STATS_CACHE">,
+  routeKey: string,
+): Promise<void> {
+  const kv = env.STATS_CACHE;
+  if (!kv) return;
+  await kv.delete(REFRESH_LOCK_KEY_PREFIX + routeKey).catch(() => {
+    /* best-effort -- TTL cobre o resto */
+  });
+}
+
+/**
+ * #5218 (Peça 2): fila "avisar quando atualizar" — CTA opcional no banner de
+ * rate-limit (`injectStaleBanner`). O editor clica em vez de ficar
+ * recarregando manualmente até o horário anunciado passar; a chave grava
+ * QUANDO o freio deveria liberar (`resetAt`, epoch ms — o mesmo valor já
+ * calculado pelo banner, repassado via querystring, nunca recalculado aqui).
+ *
+ * A chave NÃO dispara nada sozinha (sem cron/alarm) — só muda a computação de
+ * `isFresh` da rota `/` em `index.ts`: o PRIMEIRO request orgânico (de
+ * qualquer visitante, não necessariamente quem clicou) que chega
+ * IGUAL-OU-DEPOIS de `resetAt` é tratado como fresh (bypassa o cache de
+ * borda + o KV de stats), e a chave é limpa nesse mesmo request — sucesso ou
+ * falha do live-fetch, nunca se rearma sozinha (um novo 429 subsequente
+ * escreveria uma NOVA entrada via um novo clique, não reaproveita a antiga).
+ *
+ * `expirationTtl = secsUntilReset + ~120s` autolimpa mesmo se nada consumir a
+ * flag (ex: ninguém mais visita o dashboard) — sem cleanup job dedicado.
+ * `secsUntilReset` nunca é negativo (clampado a 0 se `resetAtMs` já passou),
+ * então o TTL efetivo é sempre >= 120s — bem acima do mínimo de 60s exigido
+ * pelo KV; `Math.max(60, …)` é rede de segurança defensiva, não o caminho
+ * comum (documentado assim pra não confundir o próximo leitor).
+ */
+export const REFRESH_PENDING_KV_KEY = "dash:refresh:pending";
+
+export interface RefreshPendingRecord {
+  readonly requestedAt: number; // epoch ms — quando o editor clicou (só pra debug/observabilidade)
+  readonly resetAt: number; // epoch ms — quando o próximo request deve virar auto-fresh
+}
+
+/** Pura: monta o registro a persistir. Exportada pra teste direto (sem KV). */
+export function buildRefreshPendingRecord(resetAtMs: number, nowMs: number = Date.now()): RefreshPendingRecord {
+  return { requestedAt: nowMs, resetAt: resetAtMs };
+}
+
+/**
+ * Pura: `true` quando o registro pendente já amadureceu (agora >= resetAt).
+ * `null`/registro ausente ou malformado → nunca due (fail-closed: sem
+ * registro válido, não força fresh — comportamento idêntico a antes do #5218).
+ */
+export function isRefreshPendingDue(record: RefreshPendingRecord | null, nowMs: number = Date.now()): boolean {
+  return record != null && Number.isFinite(record.resetAt) && nowMs >= record.resetAt;
+}
+
+/**
+ * Lê `dash:refresh:pending` do KV. `null` em qualquer ausência/erro/formato
+ * inesperado (fail-closed). Chamada incondicionalmente em TODA request `/`
+ * (ver `handleFetch`) — por isso usa `try/catch` genuíno (não só
+ * `.catch()` encadeado): um `kv.get` que lance SINCRONAMENTE (não devolva
+ * uma Promise, literalmente lance) escaparia de um `.catch()` (que só
+ * intercepta rejection de Promise, não exceção síncrona antes dela existir)
+ * e vazaria pra fora desta função — achado em teste real (#3653 achado 2 já
+ * documentou essa classe de bug pro lock KV; mesma disciplina aqui).
+ */
+export async function readRefreshPending(env: Pick<Env, "STATS_CACHE">): Promise<RefreshPendingRecord | null> {
+  const kv = env.STATS_CACHE;
+  if (!kv) return null;
+  let raw: unknown;
+  try {
+    raw = await kv.get(REFRESH_PENDING_KV_KEY, "json");
+  } catch {
+    return null; // KV instável (síncrono ou rejeitado) -- fail-closed
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const { requestedAt, resetAt } = raw as Record<string, unknown>;
+  if (typeof requestedAt !== "number" || typeof resetAt !== "number") return null;
+  return { requestedAt, resetAt };
+}
+
+/**
+ * Grava a fila. `resetAtMs` vem PRONTO do caller (o mesmo epoch ms que o
+ * banner já mostrou ao editor) — esta função nunca recalcula a partir de
+ * `retryAfterSecs` pra não correr o risco de os dois horários divergirem.
+ * `try/catch` genuíno pelo mesmo motivo de `readRefreshPending` acima.
+ */
+export async function writeRefreshPending(
+  env: Pick<Env, "STATS_CACHE">,
+  resetAtMs: number,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  const kv = env.STATS_CACHE;
+  if (!kv) return;
+  const record = buildRefreshPendingRecord(resetAtMs, nowMs);
+  const secsUntilReset = Math.max(0, Math.round((resetAtMs - nowMs) / 1000));
+  const ttl = Math.max(60, secsUntilReset + 120); // autolimpa; piso 60s (mínimo do KV)
+  try {
+    await kv.put(REFRESH_PENDING_KV_KEY, JSON.stringify(record), { expirationTtl: ttl });
+  } catch {
+    /* best-effort -- pior caso, o editor só não vê o auto-fresh (sem dano) */
+  }
+}
+
+/**
+ * Limpa a fila — chamada pelo request que a consumiu (sucesso ou falha do
+ * live-fetch), nunca se rearma. `try/catch` genuíno pelo mesmo motivo acima.
+ */
+export async function clearRefreshPending(env: Pick<Env, "STATS_CACHE">): Promise<void> {
+  const kv = env.STATS_CACHE;
+  if (!kv) return;
+  try {
+    await kv.delete(REFRESH_PENDING_KV_KEY);
+  } catch {
+    /* best-effort -- TTL cobre o resto */
+  }
+}
+
+
+/**
+ * #2875 item 1: normaliza UMA linha de `cohort_stats` lida do KV. Payload
+ * antigo/parcial pode ter os campos opcionais (`brevo`/`opened`/`clicked`/
+ * `unsub`/`hard_bounce`) ausentes, ou (pré-#2880) o par legado `unsub_bounce`
+ * no lugar de `unsub` — cada um degrada pra 0 (mesmo default que os renders
+ * aplicavam localmente campo-a-campo). `contacts`/`eligible`/`received` também
+ * ganham o guard: sem ele, um KV corrompido faltando um desses (contrato do
+ * script os declara sempre presentes, mas o Worker não pode CONFIAR cegamente
+ * num payload externo) produzia `undefined` e o render de contagem
+ * (`toLocaleString`) lançava — TypeError → 502.
+ *
+ * #4406: `eligible_never_sent` é a ÚNICA exceção ao padrão "ausente degrada
+ * pra 0" desta função — degradar pra 0 leria como "não falta ninguém" (o
+ * oposto de "não sei", que é o que um KV pré-#4406 de fato significa). Chave
+ * fica OMITIDA quando ausente/inválida no payload cru; o render (`countOrDash`)
+ * trata ausência como "—". `sends_sum`/`mv_verified`/`received_this_cycle`
+ * saíram do payload (colunas removidas, #2909/#4406).
+ */
+function normalizeCohortStatsRow(raw: unknown): CohortStatsRow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Partial<CohortStatsRow> & { unsub_bounce?: number };
+  const numOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const isFiniteNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  return {
+    contacts: numOr0(r.contacts),
+    eligible: numOr0(r.eligible),
+    received: numOr0(r.received),
+    ...(isFiniteNum(r.eligible_never_sent) ? { eligible_never_sent: r.eligible_never_sent } : {}),
+    opened: numOr0(r.opened),
+    clicked: numOr0(r.clicked),
+    // #2880: degrada pro par legado unsub_bounce (pré-split) quando `unsub`
+    // ausente — mesmo fallback que renderCohortsTabPanel aplicava inline.
+    unsub: typeof r.unsub === "number" && Number.isFinite(r.unsub) ? r.unsub : numOr0(r.unsub_bounce),
+    hard_bounce: numOr0(r.hard_bounce),
+    brevo: numOr0(r.brevo),
+  };
+}
+
+/**
+ * #2875 item 1: normaliza o payload de `ContactsSummary` lido do KV NO
+ * BOUNDARY (choke point único) — antes, `renderContactsSummarySection` e
+ * `renderCohortsTabPanel` defendiam campo-a-campo contra payload KV parcial/
+ * antigo, cada uma com sua própria cópia dos defaults. Retorna `null` quando
+ * o payload não é minimamente válido (não é objeto, ou `total` não é um
+ * number) — MESMO critério que `renderContactsSummarySection` usava antes
+ * (`!s || typeof s.total !== "number"`), preservando o stub "dados ainda não
+ * gerados" pro mesmo conjunto de payloads.
+ *
+ * Os guards locais nos renders permanecem (defesa em profundidade — também
+ * são exercitados diretamente por testes unitários que chamam os renders sem
+ * passar por este normalizador); a remoção deles é follow-up opcional, não
+ * bloqueante (ver PR #2875).
+ */
+export function normalizeContactsSummary(raw: unknown): ContactsSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<ContactsSummary> & Record<string, unknown>;
+  if (typeof s.total !== "number") return null;
+
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
+  const numOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  // #2919: sanitiza os VALORES internos de um Record<string, number> lido do
+  // KV — `isObj` só garante que o campo É um objeto, não que cada valor
+  // dentro dele é um number finito. Um KV parcial/legado com
+  // `{"ok":120,"invalid":null}` passava `null` direto pro render, que faz
+  // `n.toLocaleString()` sem guard (`fmtCount`, sections-kv.ts, perdeu o
+  // `?? 0` no #2907 na premissa de que o boundary já garantia números
+  // definidos) → TypeError → 502 no dashboard inteiro. Aplicado a
+  // `by_reason`, `mv` e os 5 `priority_points_histogram*` abaixo (#8030).
+  const sanitizeNumRecord = (v: Record<string, unknown>): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const [k, val] of Object.entries(v)) out[k] = numOr0(val);
+    return out;
+  };
+
+  // #3164: anotação explícita `Record<string, unknown>` é NECESSÁRIA aqui — sem ela,
+  // o TS infere o tipo do ternário via union-reduction (sem contextual type) e, como
+  // `{}` (tipo objeto vazio) é estruturalmente supertype de QUALQUER tipo, a redução
+  // por subtipo descarta o branch verdadeiro inteiro (`isObj(s.x) ? s.x : {}` inferia
+  // só `{}`, mesmo com `isObj` corretamente estreitando pra `Record<string, unknown>`
+  // no branch truthy). Quirk conhecido do TS com ternários que têm `{}` como fallback
+  // (não é exclusivo de type predicates — `typeof v === "object" ? v : {}` colapsa
+  // igual); puramente compile-time — o JS emitido roda idêntico com ou sem a
+  // anotação, já que `as`/anotações de tipo não geram código. Sem isto o `tsc`
+  // reportava 16 falsos-positivos TS2339 nos acessos abaixo. Ver #3164.
+  const rawBrevo: Record<string, unknown> = isObj(s.brevo) ? s.brevo : {};
+  const rawElig: Record<string, unknown> = isObj(s.eligibility) ? s.eligibility : {};
+  const rawPp: Record<string, unknown> = isObj(s.priority_points) ? s.priority_points : {};
+  const rawEng: Record<string, unknown> = isObj(s.engagement) ? s.engagement : {};
+
+  let cohort_stats: Record<string, CohortStatsRow> | undefined;
+  if (isObj(s.cohort_stats)) {
+    cohort_stats = {};
+    for (const [key, row] of Object.entries(s.cohort_stats)) {
+      const normalized = normalizeCohortStatsRow(row);
+      if (normalized) cohort_stats[key] = normalized;
+    }
+  }
+
+  // priority_points_histogram* são opcionais por SCHEMA EVOLUTION (KV antigo
+  // genuinamente não tem o campo — feature-gate, não corrupção) — passthrough
+  // se vier um objeto, chave OMITIDA caso contrário (nunca `undefined`
+  // explícito: preserva comparação estrutural exata com payloads que nunca
+  // tiveram o campo). Não confundir com os defaults acima (que cobrem
+  // corrupção de um payload que DEVERIA ter o campo).
+  const histKeys = [
+    "priority_points_histogram",
+    "priority_points_histogram_verified",
+    "priority_points_histogram_eligible",
+    "priority_points_histogram_brevo",
+    "priority_points_histogram_never_sent_month", // #8030
+  ] as const;
+  const histFields: Partial<Record<(typeof histKeys)[number], Record<string, number>>> = {};
+  for (const key of histKeys) {
+    if (isObj(s[key])) histFields[key] = sanitizeNumRecord(s[key] as Record<string, unknown>);
+  }
+
+  return {
+    generated_at: typeof s.generated_at === "string" ? s.generated_at : "",
+    total: s.total,
+    brevo: {
+      synced_rows: numOr0(rawBrevo.synced_rows),
+      has_signal: typeof rawBrevo.has_signal === "boolean" ? rawBrevo.has_signal : false,
+    },
+    eligibility: {
+      eligible: numOr0(rawElig.eligible),
+      ineligible: numOr0(rawElig.ineligible),
+      by_reason: isObj(rawElig.by_reason) ? sanitizeNumRecord(rawElig.by_reason) : {},
+    },
+    priority_points: {
+      lt0: numOr0(rawPp.lt0),
+      eq0: numOr0(rawPp.eq0),
+      p1_40: numOr0(rawPp.p1_40),
+      p41_80: numOr0(rawPp.p41_80),
+      gt80: numOr0(rawPp.gt80),
+      optin: numOr0(rawPp.optin),
+      // #3081 (review): opcional por SCHEMA EVOLUTION — OMITIDO quando
+      // ausente no KV cru (payload pré-#3081), nunca defaultado a 0 (0
+      // excluídos e "dado ausente" não são a mesma coisa). Sem este
+      // passthrough, o campo nunca chegava ao render em produção — este
+      // normalizador reconstrói `priority_points` como literal fixo e
+      // descartava qualquer chave extra do KV cru.
+      ...(typeof rawPp.internal_excluded === "number" ? { internal_excluded: numOr0(rawPp.internal_excluded) } : {}),
+    },
+    ...histFields,
+    ...(cohort_stats ? { cohort_stats } : {}),
+    mv: isObj(s.mv) ? sanitizeNumRecord(s.mv) : {},
+    engagement: {
+      with_opens: numOr0(rawEng.with_opens),
+      with_clicks: numOr0(rawEng.with_clicks),
+    },
+  };
+}
+
+/**
+ * #3077: normaliza o payload de `EngagementCohorts` (chave KV `cohorts:engagement`)
+ * NO BOUNDARY — mesmo choke point/critério de `normalizeContactsSummary` (#2875).
+ * `renderEngagementCohortsSection` acessa `cohorts.universe.toLocaleString(...)` e
+ * `cohorts.exitsBreakdown.bounced.toLocaleString(...)` SEM guard — um payload
+ * parcial/corrompido (ex: `{}`) fazia esses acessos lançar TypeError → 502 no
+ * dashboard inteiro, não só na seção. Retorna `null` (shape mínimo ausente) quando
+ * `universe` não é number — mesmo critério que o render já usava implicitamente
+ * (precisa de `universe` pra tudo). Campos numéricos ausentes/não-finitos degradam
+ * pra 0 (mesmo padrão de `sanitizeNumRecord`); `generatedAt` ausente vira "".
+ */
+export function normalizeEngagementCohorts(raw: unknown): EngagementCohorts | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<EngagementCohorts> & Record<string, unknown>;
+  if (typeof s.universe !== "number") return null;
+
+  const numOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const rawExits = (s.exitsBreakdown && typeof s.exitsBreakdown === "object" ? s.exitsBreakdown : {}) as Record<
+    string,
+    unknown
+  >;
+
+  return {
+    generatedAt: typeof s.generatedAt === "string" ? s.generatedAt : "",
+    universe: numOr0(s.universe),
+    opened2plus: numOr0(s.opened2plus),
+    opened1: numOr0(s.opened1),
+    received1_opened0: numOr0(s.received1_opened0),
+    received2_opened0: numOr0(s.received2_opened0),
+    exits: numOr0(s.exits),
+    exitsBreakdown: {
+      bounced: numOr0(rawExits.bounced),
+      optedOut: numOr0(rawExits.optedOut),
+    },
+    maxReceived: numOr0(s.maxReceived),
+  };
+}
+
+/**
+ * #3077: normaliza o payload de `MvStatus` (chave KV `mv:status`) NO BOUNDARY —
+ * mesmo padrão de `normalizeContactsSummary`/`normalizeEngagementCohorts`.
+ * `renderMvStatusSection` acessa `mvStatus.groups.length` e depois
+ * `.map((g) => ...)` — um payload sem `groups` (ou com `groups` não-array)
+ * lançava TypeError → 502. Retorna `null` quando `groups` não é um array (shape
+ * mínimo ausente); cada grupo dentro do array é sanitizado campo-a-campo (o
+ * render já trata `groups: []` como "dados ainda não gerados", então uma vez
+ * que o array existe, filtrar entradas totalmente inválidas é suficiente —
+ * não precisa rejeitar o payload inteiro por causa de UM grupo malformado).
+ */
+export function normalizeMvStatus(raw: unknown): MvStatus | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<MvStatus> & Record<string, unknown>;
+  if (!Array.isArray(s.groups)) return null;
+
+  const numOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  // #5820: "partial" — cohort tocado neste ciclo mas ainda não 100% verificado.
+  const validStatuses = new Set(["verified", "t01", "pending", "partial"]);
+
+  // #3164: `Array.isArray(s.groups)` acima estreita `s.groups` pro tipo CONCRETO
+  // `MvGroupStatus[]` (herdado de `Partial<MvStatus>`), não `unknown[]` — o cast
+  // `raw as Partial<MvStatus> & Record<string, unknown>` empresta os tipos
+  // confiáveis de `MvStatus` pra um payload que, na verdade, é JSON não-validado
+  // do KV. Por isso `.filter((g): g is Record<string, unknown> => ...)` falhava
+  // com TS2677: o predicado afirma que `g` (tipado como `MvGroupStatus`, com
+  // `group`/`cycle`/etc. obrigatórios) É um `Record<string, unknown>` mais
+  // genérico — TS recusa por não ser um estreitamento válido. O cast pra
+  // `unknown[]` aqui restaura o tipo real do dado (KV cru, não confiável),
+  // deixando o predicado seguinte fazer a validação de runtime como já fazia.
+  const groups: MvGroupStatus[] = (s.groups as unknown[])
+    .filter((g): g is Record<string, unknown> => !!g && typeof g === "object")
+    .map((g) => ({
+      group: typeof g.group === "string" ? g.group : "",
+      cycle: typeof g.cycle === "string" ? g.cycle : "",
+      status: (typeof g.status === "string" && validStatuses.has(g.status) ? g.status : "pending") as MvGroupStatus["status"],
+      verifiedAt: typeof g.verifiedAt === "string" ? g.verifiedAt : null,
+      verified: numOr0(g.verified),
+      rejected: numOr0(g.rejected),
+      unknown: numOr0(g.unknown),
+      // #5820: null é um valor válido (cohort sem denominador) — só cai pro
+      // default `null` quando o campo não é um número finito no payload cru.
+      verifiedPct: typeof g.verifiedPct === "number" && Number.isFinite(g.verifiedPct) ? g.verifiedPct : null,
+    }));
+
+  return {
+    generatedAt: typeof s.generatedAt === "string" ? s.generatedAt : "",
+    groups,
+  };
+}
+
+/**
+ * #3077: normaliza o payload de `EiaEngagementSummary` (chave KV `eia:engagement`)
+ * NO BOUNDARY — mesmo padrão dos demais normalizadores desta seção. Diferente
+ * de `cohort_stats`/`priority_points_histogram*` (guards por CAMPO já presentes
+ * em `renderEiaEngagementSection` via `countOrDash`/`pctOrDash`), o problema aqui
+ * é estrutural: `.filter(...)` em `eiaEngagement.editions` pressupõe array —
+ * um payload com `editions` ausente/não-array lançava TypeError → 502 antes de
+ * qualquer guard por campo entrar em ação. Retorna `null` quando `editions` não
+ * é um array; entradas sem `edition` (string) são descartadas (o render já
+ * filtra por regex de formato, mas essa filtragem roda DEPOIS — sem o guard
+ * aqui, uma entrada com `edition` não-string quebraria o `.test()` do regex).
+ */
+export function normalizeEiaEngagement(raw: unknown): EiaEngagementSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<EiaEngagementSummary> & Record<string, unknown>;
+  if (!Array.isArray(s.editions)) return null;
+
+  const numOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+  // #3164: mesmo quirk de `normalizeMvStatus` acima — `Array.isArray(s.editions)`
+  // estreita pro tipo concreto `EiaEngagementEdition[]` (herdado de
+  // `Partial<EiaEngagementSummary>`), então o predicado `e is Record<string,
+  // unknown>` falhava com TS2677 (Record<string,unknown> não é um estreitamento
+  // válido de um tipo já concreto com campos obrigatórios). Cast pra `unknown[]`
+  // restaura o tipo real (KV cru, não validado) antes da checagem de runtime.
+  const editions: EiaEngagementEdition[] = (s.editions as unknown[])
+    .filter(
+      (e): e is Record<string, unknown> =>
+        !!e && typeof e === "object" && typeof (e as Record<string, unknown>).edition === "string",
+    )
+    .map((e) => ({
+      edition: e.edition as string,
+      total_votes: numOr0(e.total_votes),
+      voted_a: numOr0(e.voted_a),
+      voted_b: numOr0(e.voted_b),
+      pct_correct: typeof e.pct_correct === "number" && Number.isFinite(e.pct_correct) ? e.pct_correct : null,
+      correct_choice: typeof e.correct_choice === "string" ? e.correct_choice : null,
+      ...(typeof e.correct_count === "number" && Number.isFinite(e.correct_count)
+        ? { correct_count: e.correct_count }
+        : {}),
+    }));
+
+  return {
+    editions,
+    updated_at: typeof s.updated_at === "string" ? s.updated_at : null,
+  };
+}
+
+/**
+ * #4063/#4154: normaliza o payload de `PostmasterSpamEntry` (chave KV
+ * `postmaster:spam`, gravada automaticamente por `scripts/postmaster-spam-sync.ts`
+ * ou manualmente por `scripts/postmaster-spam-entry.ts`) NO BOUNDARY — mesmo
+ * padrão dos demais normalizadores desta seção. `spamRatePct` precisa ser um
+ * número finito (senão o registro é lixo/corrompido) — retorna `null` nesse
+ * caso, que `resolveSpamSignal` (thresholds.ts) já trata como "sem leitura"
+ * (indeterminado).
+ *
+ * `producedBy` (#4154) precisa ser copiado explicitamente — achado no
+ * self-review do #4342: sem essa linha, o campo é descartado silenciosamente
+ * aqui (o ÚNICO choke point de leitura do KV, usado tanto pelo render do
+ * dashboard quanto por `GET /api/postmaster-spam`). Desde #4400, o render do
+ * dashboard não usa mais `producedBy` (o rótulo "Spam (Postmaster)" da aba
+ * Rampa virou estático) — mas `GET /api/postmaster-spam` continua expondo o
+ * campo pra outros consumidores (ex: `scripts/clarice-schedule-ramp.ts`), e
+ * sem esta linha ele voltaria a ser descartado silenciosamente pra todos eles.
+ *
+ * `daysWithData`/`daysProbed` (#4541): mesma classe de risco — omitir a
+ * cópia aqui derrubaria silenciosamente o guard de cobertura mínima de
+ * `resolveSpamSignal` pra todo mundo que lê via `GET /api/postmaster-spam`
+ * (`scripts/clarice-schedule-ramp.ts`), mesmo que o KV tenha os campos.
+ *
+ * `dailyReadings` (#4704): mesma classe de risco de novo — sem copiar aqui, a
+ * série diária persistida pela migração v2 seria descartada silenciosamente
+ * pra todo consumidor que lê via este choke point, mesmo com o KV populado.
+ *
+ * `worstCampaignDaysWithData` (#4780): mesma classe de risco de novo — sem
+ * copiar aqui, a cobertura do pico por campanha (item 3 do fleet review
+ * pré-merge do #4779) nunca chegaria ao CLI de agendamento da ramp
+ * (`scripts/clarice-schedule-ramp.ts`), mesmo com o KV populado pelo produtor.
+ *
+ * `campaignSpam` (#4970): mesma classe de risco de novo — sem copiar aqui, o
+ * mapa por-campanha acumulado que alimenta a coluna Spam da tabela Envios
+ * seria descartado silenciosamente pra todo consumidor que lê via este
+ * choke point, mesmo com o KV populado pelo sync. Validação em 2 níveis (o
+ * MAPA em si, e cada REGISTRO dentro dele) — um registro malformado nunca
+ * derruba o mapa inteiro, só é omitido individualmente (mesmo espírito do
+ * filtro de `dailyReadings` acima).
+ */
+export function normalizePostmasterSpamEntry(raw: unknown): PostmasterSpamEntry | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<PostmasterSpamEntry> & Record<string, unknown>;
+  if (typeof s.spamRatePct !== "number" || !Number.isFinite(s.spamRatePct)) return null;
+  if (typeof s.recordedAt !== "string" || !s.recordedAt) return null;
+  const dailyReadings = Array.isArray(s.dailyReadings)
+    ? s.dailyReadings.filter(
+        (d): d is { date: string; spamRatePct: number } =>
+          !!d &&
+          typeof d === "object" &&
+          typeof (d as Record<string, unknown>).date === "string" &&
+          typeof (d as Record<string, unknown>).spamRatePct === "number" &&
+          Number.isFinite((d as Record<string, unknown>).spamRatePct),
+      )
+    : undefined;
+  // #4705: pico por campanha — mesma disciplina dos demais opcionais deste
+  // normalizador (schema evolution: campo ausente/malformado nunca vira um
+  // valor inventado, só `undefined`). Os 2 campos são sempre gravados JUNTOS
+  // por `buildAveragedEntry` (scripts/postmaster-spam-sync.ts), mas o
+  // normalizador não assume esse pareamento — cada um é validado por conta
+  // própria, mesmo padrão de `daysWithData`/`daysProbed` acima (#4544 já
+  // documentou que esses 2 também podem chegar assimétricos).
+  const worstCampaignSpamRatePct =
+    typeof s.worstCampaignSpamRatePct === "number" && Number.isFinite(s.worstCampaignSpamRatePct)
+      ? s.worstCampaignSpamRatePct
+      : undefined;
+  const worstCampaignFeedbackLoopId =
+    typeof s.worstCampaignFeedbackLoopId === "string" && s.worstCampaignFeedbackLoopId
+      ? s.worstCampaignFeedbackLoopId
+      : undefined;
+  // #4780: cobertura (dias com dado) da campanha vencedora — mesma
+  // disciplina dos 2 campos acima (validado independentemente, nunca
+  // inferido a partir do par).
+  const worstCampaignDaysWithData =
+    typeof s.worstCampaignDaysWithData === "number" && Number.isFinite(s.worstCampaignDaysWithData)
+      ? s.worstCampaignDaysWithData
+      : undefined;
+  // #4970: mapa por-campanha da tabela Envios — cada CHAVE precisa ser o
+  // `campaignId` como string (mesma convenção do produtor, `String(campaignId)`)
+  // e cada VALOR precisa ter os campos numéricos/string mínimos pra ser
+  // consultável (`peakSpamRatePct`/`daysWithData`, os 2 usados pelo render).
+  // Um registro malformado é omitido individualmente (não invalida o mapa
+  // inteiro) — mesmo espírito do filtro de `dailyReadings` acima.
+  const rawCampaignSpam = s.campaignSpam;
+  let campaignSpam: Record<string, PostmasterCampaignSpamRecord> | undefined;
+  if (rawCampaignSpam && typeof rawCampaignSpam === "object" && !Array.isArray(rawCampaignSpam)) {
+    const validated: Record<string, PostmasterCampaignSpamRecord> = {};
+    for (const [key, value] of Object.entries(rawCampaignSpam as Record<string, unknown>)) {
+      if (!value || typeof value !== "object") continue;
+      const v = value as Record<string, unknown>;
+      if (typeof v.campaignId !== "number" || !Number.isFinite(v.campaignId)) continue;
+      if (typeof v.feedbackLoopId !== "string" || !v.feedbackLoopId) continue;
+      if (typeof v.avgSpamRatePct !== "number" || !Number.isFinite(v.avgSpamRatePct)) continue;
+      if (typeof v.peakSpamRatePct !== "number" || !Number.isFinite(v.peakSpamRatePct)) continue;
+      if (typeof v.peakDate !== "string" || !v.peakDate) continue;
+      if (typeof v.daysWithData !== "number" || !Number.isFinite(v.daysWithData)) continue;
+      if (typeof v.updatedAt !== "string" || !v.updatedAt) continue;
+      validated[key] = {
+        campaignId: v.campaignId,
+        feedbackLoopId: v.feedbackLoopId,
+        avgSpamRatePct: v.avgSpamRatePct,
+        peakSpamRatePct: v.peakSpamRatePct,
+        peakDate: v.peakDate,
+        daysWithData: v.daysWithData,
+        updatedAt: v.updatedAt,
+      };
+    }
+    if (Object.keys(validated).length > 0) campaignSpam = validated;
+  }
+  return {
+    date: typeof s.date === "string" ? s.date : "",
+    spamRatePct: s.spamRatePct,
+    recordedAt: s.recordedAt,
+    producedBy: s.producedBy === "manual" || s.producedBy === "auto" ? s.producedBy : undefined,
+    daysWithData: typeof s.daysWithData === "number" && Number.isFinite(s.daysWithData) ? s.daysWithData : undefined,
+    daysProbed: typeof s.daysProbed === "number" && Number.isFinite(s.daysProbed) ? s.daysProbed : undefined,
+    dailyReadings: dailyReadings && dailyReadings.length > 0 ? dailyReadings : undefined,
+    worstCampaignSpamRatePct,
+    worstCampaignFeedbackLoopId,
+    worstCampaignDaysWithData,
+    campaignSpam,
+  };
+}
+
+/**
+ * #5189: normaliza o payload de `ClariceHourTestKvState` (chave KV
+ * `clarice:hourtest:state`, gravada por `scripts/push-clarice-hour-test-kv.ts`)
+ * NO BOUNDARY — mesmo padrão dos demais normalizadores desta seção. Qualquer
+ * shape que não bata exatamente um dos 3 braços (incluindo `status`
+ * desconhecido, `hoursBrt` que não é array, ou timestamp ausente/vazio) cai
+ * em `null` — o caller (`readKvTabs`) trata `null` como "sem estado", e
+ * `aggregateHourTest` (sections-core.ts) trata "sem estado" com a MESMA
+ * disciplina "dado ausente > dado errado" do resto do projeto: exclui todas
+ * as campanhas H0N em vez de arriscar reaproveitar um payload corrompido
+ * como se fosse uma janela válida.
+ */
+export function normalizeClariceHourTestState(raw: unknown): ClariceHourTestKvState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Record<string, unknown>;
+  if (s.status === "inativo") return { status: "inativo" };
+  if (s.status !== "ativo" && s.status !== "encerrado") return null;
+  if (!Array.isArray(s.hoursBrt) || s.hoursBrt.length === 0 || !s.hoursBrt.every((h) => typeof h === "number")) {
+    return null;
+  }
+  if (typeof s.startedAt !== "string" || !s.startedAt) return null;
+  // #5947: valida `invalidDays` quando presente — array não-vazia de YYYY-MM-DD; falha = null (fail-closed)
+  if (s.invalidDays !== undefined) {
+    if (!Array.isArray(s.invalidDays) || s.invalidDays.length === 0) return null;
+    for (const d of s.invalidDays) {
+      if (typeof d !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    }
+  }
+  if (s.status === "ativo") {
+    return { status: "ativo", hoursBrt: s.hoursBrt as number[], startedAt: s.startedAt, ...(s.invalidDays !== undefined ? { invalidDays: s.invalidDays as string[] } : {}) };
+  }
+  if (typeof s.decidedAt !== "string" || !s.decidedAt) return null;
+  return { status: "encerrado", hoursBrt: s.hoursBrt as number[], startedAt: s.startedAt, decidedAt: s.decidedAt, ...(s.invalidDays !== undefined ? { invalidDays: s.invalidDays as string[] } : {}) };
+}
+
+/**
+ * #2733: lê as seções KV-independentes do dashboard (coortes, status MV, sumário
+ * de contatos, cupons). Extraída para ser usada tanto no render saudável quanto
+ * no fallback de rate-limit do Brevo — assim as abas de Cupons/Contatos, que vêm
+ * do KV e não do Brevo, nunca congelam junto com a seção de campanhas.
+ *
+ * #2875 item 1 / #3077: `contactsSummary`/`cohorts`/`mvStatus`/`eiaEngagement`
+ * passam por um normalizador dedicado aqui — o ÚNICO choke point de leitura do
+ * KV — em vez de cada render defender campo-a-campo contra payload parcial/antigo.
+ *
+ * Exported for unit tests (#2733).
+ */
+export async function readKvTabs(
+  env: Env,
+  mode: CouponUsageMode = "cached", // #2812: era (isFresh, kvOnly) — ver CouponUsageMode
+): Promise<{
+  cohorts: EngagementCohorts | null;
+  mvStatus: MvStatus | null;
+  contactsSummary: ContactsSummary | null;
+  couponUsage: CouponUsageReport | null;
+  eiaEngagement: EiaEngagementSummary | null;
+  postmasterSpam: PostmasterSpamEntry | null; // #4063
+  hourTestState: ClariceHourTestKvState | null; // #5189
+  couponClariceClass: CouponClariceClassPayload | null; // #9617
+}> {
+  // As 7 leituras são independentes → paralelas (importa no fallback de 429,
+  // que está no caminho crítico do render stale).
+  // NOTA: `mode` só afeta a leitura de cupons (getCouponUsage) — as outras 6
+  // seções sempre leem o KV direto, sem noção de fresh/kv-only.
+  const kv = env.STATS_CACHE;
+  const [rawCohorts, rawMvStatus, rawContactsSummary, couponUsage, rawEiaEngagement, rawPostmasterSpam, rawHourTestState, rawClariceClass] = await Promise.all([
+    kv ? kv.get(COHORTS_KV_KEY, "json").catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(MV_STATUS_KV_KEY, "json").catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(CONTACTS_SUMMARY_KV_KEY, "json").catch(() => null) : Promise.resolve(null),
+    getCouponUsage(env, mode),
+    kv ? kv.get(EIA_ENGAGEMENT_KV_KEY, "json").catch(() => null) : Promise.resolve(null),
+    kv ? kv.get(POSTMASTER_SPAM_KV_KEY, "json").catch(() => null) : Promise.resolve(null), // #4063
+    kv ? kv.get(HOUR_TEST_KV_KEY, "json").catch(() => null) : Promise.resolve(null), // #5189
+    // #9617: lida aqui (e não só no caminho ao vivo do index.ts) pra que os
+    // fallbacks de 429/indisponibilidade e o Studio também recebam a coluna Clarice.
+    kv ? kv.get(COUPON_CLARICE_CLASS_KV_KEY, "json").catch(() => null) : Promise.resolve(null),
+  ]);
+  const cohorts = normalizeEngagementCohorts(rawCohorts);
+  const mvStatus = normalizeMvStatus(rawMvStatus);
+  const contactsSummary = normalizeContactsSummary(rawContactsSummary);
+  const eiaEngagement = normalizeEiaEngagement(rawEiaEngagement);
+  const postmasterSpam = normalizePostmasterSpamEntry(rawPostmasterSpam); // #4063
+  const hourTestState = normalizeClariceHourTestState(rawHourTestState); // #5189
+  const couponClariceClass = normalizeClariceClassPayload(rawClariceClass); // #9617
+  return { cohorts, mvStatus, contactsSummary, couponUsage, eiaEngagement, postmasterSpam, hourTestState, couponClariceClass };
+}
+
+/**
+ * #4184: lê `secao:{ciclo}` do KV pra cada ciclo mensal em `cycles` (dedup
+ * automático), em paralelo — mesmo espírito de `readKvTabs` acima. Chaves
+ * ausentes/corrompidas (`normalizeLinkSectionMap` retornando `null`) são
+ * simplesmente omitidas do resultado (o caller trata cycle ausente como
+ * "sem mapa", igual a `readKvTabs` tratando payload `null`). Sem
+ * `env.STATS_CACHE` ou `cycles` vazio → `{}` sem nenhuma chamada de rede.
+ *
+ * Gravada por `scripts/push-link-sections-kv.ts` (script explícito, nunca
+ * por este Worker) — ver docstring daquele script e `RenderDashboardOptions`
+ * em sections-core.ts.
+ */
+export async function readLinkSectionsByCycle(
+  env: Env,
+  cycles: readonly string[],
+): Promise<Record<string, LinkSectionMap>> {
+  const kv = env.STATS_CACHE;
+  const uniqueCycles = [...new Set(cycles)];
+  if (!kv || uniqueCycles.length === 0) return {};
+  const entries = await Promise.all(
+    uniqueCycles.map(async (cycle) => {
+      const raw = await kv.get(linkSectionsKvKey(cycle), "json").catch(() => null);
+      return [cycle, normalizeLinkSectionMap(raw)] as const;
+    }),
+  );
+  const result: Record<string, LinkSectionMap> = {};
+  for (const [cycle, map] of entries) {
+    if (map) result[cycle] = map;
+  }
+  return result;
+}
+
+/**
+ * #4198: lê `titulo:{ciclo}` do KV pra cada ciclo mensal em `cycles` (dedup
+ * automático), em paralelo — espelha `readLinkSectionsByCycle` acima
+ * exatamente (mesma estrutura dedup/paralelo/empty-guard), trocando
+ * `linkSectionsKvKey`/`normalizeLinkSectionMap` pelos equivalentes de título.
+ * Chaves ausentes/corrompidas (`normalizeLinkTitleMap` retornando `null`) são
+ * simplesmente omitidas do resultado. Sem `env.STATS_CACHE` ou `cycles`
+ * vazio → `{}` sem nenhuma chamada de rede.
+ *
+ * Gravada por `scripts/push-link-titles-kv.ts` (script explícito, nunca por
+ * este Worker) — ver docstring daquele script e `RenderDashboardOptions` em
+ * sections-core.ts.
+ */
+export async function readLinkTitlesByCycle(
+  env: Env,
+  cycles: readonly string[],
+): Promise<Record<string, Record<string, string>>> {
+  const kv = env.STATS_CACHE;
+  const uniqueCycles = [...new Set(cycles)];
+  if (!kv || uniqueCycles.length === 0) return {};
+  const entries = await Promise.all(
+    uniqueCycles.map(async (cycle) => {
+      const raw = await kv.get(linkTitlesKvKey(cycle), "json").catch(() => null);
+      return [cycle, normalizeLinkTitleMap(raw)] as const;
+    }),
+  );
+  const result: Record<string, Record<string, string>> = {};
+  for (const [cycle, map] of entries) {
+    if (map) result[cycle] = map;
+  }
+  return result;
+}
+
+/**
+ * #4184 (revisão pós-#4191): monta `linkSectionsByCycle` pros caminhos de
+ * FALLBACK (rate-limit e erro fatal, abaixo) — mesma leitura de
+ * `secao:{ciclo}` via KV que o render normal usa (`readLinkSectionsByCycle`
+ * acima). Deliberado: o custo aqui é só leitura de KV, NUNCA uma chamada à
+ * Brevo — não compete pela quota que esses 2 caminhos existem justamente
+ * pra proteger, então não há razão pra degradar a coluna "Seção" pro
+ * fallback "—" nesses renders (decisão revertida da 1ª rodada da #4184, que
+ * tinha escopado isso fora por engano — antes do #4191, esses 2 caminhos
+ * eram raros; depois dele, o Studio passou a reusar `buildRateLimitFallback`
+ * pro seu próprio catch de rate-limit, então "raro" deixou de ser verdade).
+ */
+export async function buildLinkSectionsByCycleForFallback(
+  env: Env,
+  // `| undefined`: os call sites passam `staleCampaigns`/`staleScheduled` já
+  // tipados via `Parameters<typeof renderDashboardHtml>[N]` — como esses 2
+  // parâmetros têm default value na assinatura, o tipo resolvido inclui
+  // `undefined` (nunca o valor real em runtime, sempre um array via
+  // `Array.isArray(...) ? ... : []`, mas o TS não sabe disso na origem do cast).
+  campaigns: ReadonlyArray<Pick<BrevoCampaign, "name">> | undefined,
+  scheduled: ReadonlyArray<Pick<BrevoCampaign, "name">> | undefined,
+): Promise<Record<string, LinkSectionMap>> {
+  const monthlyCycles = collectMonthlyLinkCycles([...(campaigns ?? []), ...(scheduled ?? [])]);
+  return readLinkSectionsByCycle(env, monthlyCycles);
+}
+
+/**
+ * #4198: sibling de `buildLinkSectionsByCycleForFallback` acima — mesmo
+ * racional (custo é só leitura de KV, nunca Brevo, então os 2 caminhos de
+ * fallback também merecem a coluna "Conteúdo" com título editorial em vez do
+ * rótulo opaco derivado da URL).
+ */
+export async function buildLinkTitlesByCycleForFallback(
+  env: Env,
+  campaigns: ReadonlyArray<Pick<BrevoCampaign, "name">> | undefined,
+  scheduled: ReadonlyArray<Pick<BrevoCampaign, "name">> | undefined,
+): Promise<Record<string, Record<string, string>>> {
+  const monthlyCycles = collectMonthlyLinkCycles([...(campaigns ?? []), ...(scheduled ?? [])]);
+  return readLinkTitlesByCycle(env, monthlyCycles);
+}
+
+/**
+ * #13994: assinatura do render do painel que os fallbacks recebem por
+ * parâmetro — a mesma ordem posicional de `renderDashboardHtml`
+ * (workers/brevo-dashboard/src/sections-core.ts), que é atribuível a este tipo.
+ */
+export type DashboardFallbackRenderer = (
+  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number; linksStats?: BrevoLinksStats }>,
+  scheduled: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
+  cohorts: EngagementCohorts | null,
+  mvStatus: MvStatus | null,
+  contactsSummary: ContactsSummary | null,
+  couponUsage: CouponUsageReport | null,
+  eiaEngagement: EiaEngagementSummary | null,
+  planCredits: number | null,
+  dataGeneratedAt: string | null,
+  campaignsWindowLimit: number | null,
+  postmasterSpam: PostmasterSpamEntry | null,
+  opts: {
+    linkSectionsByCycle: Record<string, LinkSectionMap>;
+    linkTitlesByCycle: Record<string, Record<string, string>>;
+    hourTestState: ClariceHourTestKvState | null;
+    monthlyArchive: MonthlyTotalsArchive | null;
+    couponClariceClass: CouponClariceClassPayload | null;
+  },
+) => string;
+
+/**
+ * #2733: monta a resposta de fallback quando o Brevo está em rate-limit (429).
+ * Serve o dashboard com campanhas STALE (do KV `dash:lastgood:campaigns`) + as
+ * abas de KV FRESCAS (Cupons/Contatos/coortes/MV via readKvTabs) + banner — em
+ * vez do HTML inteiro congelado, que escondia dado KV recém-publicado.
+ *
+ * `mode="kv-only"` sempre (#2779): no caminho de erro nunca fazemos chamada
+ * externa ao vivo (getCouponUsage) — honramos o KV, e um KV miss de cupons
+ * vira tab oculta em vez de fetch Stripe. `Array.isArray` guarda contra KV
+ * corrompido. Se o re-render lançar, degrada pro 503 amigável (nunca 500).
+ *
+ * Exported for unit tests (#2733).
+ *
+ * #13994: o render do painel (`renderDashboardHtml`, sections-core.ts do Worker)
+ * chega por parâmetro, para este núcleo morar em shared/ sem importar o Worker.
+ * O Worker expõe `buildRateLimitFallback(env, ...)` com o render dele já
+ * injetado; o Studio (`dashboard-clarice.ts`) faz o mesmo.
+ */
+export async function buildRateLimitFallbackWith(
+  render: DashboardFallbackRenderer,
+  env: Env,
+  retryAfterSecs: number | null,
+  planCreditsOverride?: number | null,
+): Promise<Response> {
+  if (!env.STATS_CACHE) return rateLimitResponse(retryAfterSecs, true);
+  const staleCampaignsRaw = (await env.STATS_CACHE
+    .get(LASTGOOD_CAMPAIGNS_KEY, "json")
+    .catch(() => null)) as { campaigns?: unknown[]; scheduled?: unknown[]; campaignsLimit?: unknown } | null;
+  // #3080: repassa o limite gravado junto com o payload stale (self-describing,
+  // ver LastGoodCampaignsPayload) — habilita o aviso de "janela parcial" mesmo
+  // no render de fallback de rate-limit. Ausente (KV pré-#3080) → null (sem aviso).
+  const staleCampaignsLimit =
+    typeof staleCampaignsRaw?.campaignsLimit === "number" ? staleCampaignsRaw.campaignsLimit : null;
+  const { cohorts, mvStatus, contactsSummary, couponUsage, eiaEngagement, postmasterSpam, hourTestState, couponClariceClass } = await readKvTabs(env, "kv-only");
+  // Créditos do plano: o render principal busca /v3/account ANTES das campanhas
+  // (janela de rate-limit fresca) e passa o valor em memória aqui. Sem isso o
+  // fallback lia "kv-only" e o KV nunca era populado (a linha que populava rodava
+  // DEPOIS das campanhas, e o 429 a pulava) → denominador sempre "indisponível".
+  // `planCreditsOverride` numérico vence; null/ausente cai pro KV (último bom).
+  const planCredits =
+    typeof planCreditsOverride === "number"
+      ? planCreditsOverride
+      : await resolvePlanTotal(env, "kv-only").catch(() => null);
+  const rawCampaigns = staleCampaignsRaw?.campaigns;
+  const rawScheduled = staleCampaignsRaw?.scheduled;
+  const staleCampaigns = (Array.isArray(rawCampaigns) ? rawCampaigns : []) as Parameters<DashboardFallbackRenderer>[0];
+  const staleScheduled = (Array.isArray(rawScheduled) ? rawScheduled : []) as Parameters<DashboardFallbackRenderer>[1];
+  try {
+    // #4184: coluna "Seção" também populada aqui — ver
+    // buildLinkSectionsByCycleForFallback (custo é só KV, nunca Brevo).
+    // #4198: idem pro título editorial da coluna "Conteúdo".
+    // #8115: histórico backfillado pra "Totais por mês" — só KV, nunca Brevo
+    // (seguro neste caminho de fallback, que por design não pode chamar a Brevo).
+    const [linkSectionsByCycle, linkTitlesByCycle, monthlyArchive] = await Promise.all([
+      buildLinkSectionsByCycleForFallback(env, staleCampaigns, staleScheduled),
+      buildLinkTitlesByCycleForFallback(env, staleCampaigns, staleScheduled),
+      loadMonthlyTotalsArchive(env).catch(() => null),
+    ]);
+    const html = render(
+      staleCampaigns,
+      staleScheduled,
+      cohorts,
+      mvStatus,
+      contactsSummary,
+      couponUsage,
+      eiaEngagement,
+      planCredits,
+      null, // dataGeneratedAt: KV stale payload não tem timestamp de render fiável aqui
+      staleCampaignsLimit, // #3080: limite gravado junto do payload (self-describing)
+      postmasterSpam, // #4063
+      { linkSectionsByCycle, linkTitlesByCycle, hourTestState, monthlyArchive, couponClariceClass }, // #4184 / #4198 / #5189 / #8115 / #9617
+    );
+    // buildStaleResponse injeta o banner "Brevo em rate-limit" (só as seções de
+    // campanha estão atrasadas; Cupons/Contatos estão frescos).
+    return buildStaleResponse(html, retryAfterSecs);
+  } catch (renderErr) {
+    // O re-render no fallback NUNCA pode virar 500: se lançar (ex: campanha stale
+    // malformada no KV), degrada pro 503 amigável (comportamento pré-#2733).
+    console.error(
+      "[#2733] re-render no fallback de 429 falhou — degradando p/ 503:",
+      renderErr instanceof Error ? renderErr.message : renderErr,
+    );
+    return rateLimitResponse(retryAfterSecs, true);
+  }
+}
+
+
+/**
+ * #4251: irmã de `buildInflightCoalescedCampaignsJson` pra `/api/campaigns` —
+ * mesmo shape de resposta (array cru de campanhas, sem wrapper, pra não
+ * quebrar consumidores de automação existentes que esperam `CampaignRow[]`
+ * direto — ex: o lookup de próxima wave da migração Clarice descrito no
+ * CLAUDE.md #1172). A defasagem é sinalizada só via headers
+ * (`X-Dashboard-Stale`/`X-Dashboard-Stale-Since`), nunca no corpo. `null`
+ * quando não há stale bom pra servir — o caller degrada pro 502/503 explícito
+ * (nunca corpo vazio silencioso).
+ *
+ * `status` aceita o literal `"network_error"` (#4533) além de um status HTTP
+ * numérico -- usado quando o caller capturou um erro de rede/timeout CRU
+ * (`isNetworkOrTimeoutError`), que por definição não tem status HTTP real (a
+ * requisição nunca chegou a receber uma Response). `X-Dashboard-Upstream-Status`
+ * carrega esse literal nesse caso, em vez de inventar um número enganoso.
+ *
+ * `includeScheduled` (#4786): mesmo racional/mecanismo de
+ * `buildInflightCoalescedCampaignsJson` -- anexa `scheduled` do mesmo payload
+ * stale quando `true`. `false` (default) preserva o shape de antes.
+ */
+export async function buildUpstreamErrorCampaignsJsonFallback(
+  env: Pick<Env, "STATS_CACHE">,
+  limit: number,
+  status: number | "network_error",
+  includeScheduled = false,
+): Promise<Response | null> {
+  if (!env.STATS_CACHE) return null;
+  const staleCampaignsRaw = (await env.STATS_CACHE
+    .get(LASTGOOD_CAMPAIGNS_KEY, "json")
+    .catch(() => null)) as { campaigns?: unknown[]; scheduled?: unknown[]; generatedAt?: unknown } | null;
+  const rawCampaigns = staleCampaignsRaw?.campaigns;
+  if (!Array.isArray(rawCampaigns) || rawCampaigns.length === 0) return null;
+  const rawScheduled =
+    includeScheduled && Array.isArray(staleCampaignsRaw?.scheduled) ? staleCampaignsRaw!.scheduled! : [];
+  const staleGeneratedAt = typeof staleCampaignsRaw?.generatedAt === "string" ? staleCampaignsRaw.generatedAt : null;
+  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled];
+  return new Response(JSON.stringify(merged, null, 2), {
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Dashboard-Stale": "upstream-error",
+      "X-Dashboard-Upstream-Status": String(status),
+      ...(staleGeneratedAt ? { "X-Dashboard-Stale-Since": staleGeneratedAt } : {}),
+    },
+  });
+}
+
+/**
+ * #4187: página de estado vazio quando NÃO há nenhum last-good pra servir
+ * (KV ausente, ou `dash:lastgood:campaigns` nunca foi gravado) e o render
+ * autenticado lançou uma exceção não-tratada. Distinta de `rateLimitResponse`
+ * (que presume Brevo em 429) -- aqui a causa é desconhecida, então a
+ * mensagem não aponta dedo pra Brevo. Zero I/O -- não pode, por construção,
+ * lançar de novo (é o piso absoluto do catch de última instância do #4187).
+ */
+export function genericFatalErrorResponse(): Response {
+  const body = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>Dashboard indisponível — Clarice News Dashboard</title>
+<style>body{font-family:system-ui,sans-serif;max-width:600px;margin:60px auto;padding:0 20px;text-align:center;}</style>
+</head>
+<body>
+<h1>⚠️ Dashboard temporariamente indisponível</h1>
+<p>Um erro inesperado impediu o render, e não há nenhum dado recente salvo pra mostrar como fallback.<br>
+<a href="?fresh=1">Tentar novamente</a></p>
+</body></html>`;
+  return new Response(body, {
+    status: 500,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Dashboard-Stale": "fatal-error-empty" },
+  });
+}
+
+/**
+ * #4187: banner de erro inesperado -- distinto de `injectStaleBanner` (que
+ * presume Brevo em rate-limit) e de `injectInflightBanner` (coalescing).
+ * Usado pelo catch de última instância: a causa pode ser QUALQUER exceção
+ * não-tratada, não necessariamente a Brevo, então a mensagem não afirma uma
+ * causa específica. Mesmo mecanismo de inserção (logo após `<body>`, senão
+ * prepend) dos outros 2 banners -- ver docstring de `injectStaleBanner`.
+ */
+export function injectFatalErrorBanner(html: string): string {
+  const banner =
+    `<div style="background:#FBE1DC;color:#7a1f0d;padding:10px 16px;text-align:center;` +
+    `font-family:system-ui,sans-serif;font-size:14px;border-bottom:1px solid #E8A899;">` +
+    `⚠️ Erro inesperado no render — mostrando o último dado bom conhecido. ` +
+    `<a href="?fresh=1">Tentar novamente</a>.</div>`;
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => m + banner);
+  }
+  return banner + html;
+}
+
+
+/**
+ * #3644: banner de coalescing -- distinto do banner de rate-limit
+ * (`injectStaleBanner`) porque a causa é diferente: não é a Brevo em 429, é
+ * este próprio worker segurando uma 2ª request concorrente pra não duplicar
+ * o live-fetch. Wording honesto evita alarmar o editor com "rate limit"
+ * quando na verdade é uma otimização funcionando como esperado.
+ */
+export function injectInflightBanner(html: string): string {
+  const banner =
+    `<div style="background:#DCEEFB;color:#0b4a6f;padding:10px 16px;text-align:center;` +
+    `font-family:system-ui,sans-serif;font-size:14px;border-bottom:1px solid #A9D6F5;">` +
+    `🔄 Atualização já em andamento (outra visita concorrente) — mostrando o último dado bom conhecido. ` +
+    `Recarregue em alguns segundos.</div>`;
+  if (/<body[^>]*>/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => m + banner);
+  }
+  return banner + html;
+}
+
+
+/**
+ * #3644: equivalente ao fallback acima, mas pra `/api/campaigns` (resposta
+ * JSON crua, não HTML renderizado). Reusa o mesmo `campaigns` gravado em
+ * `dash:lastgood:campaigns` pela rota `/` -- mesmo shape (`CampaignRow[]`),
+ * já que ambas as rotas chamam `fetchRecentCampaigns`. `null` quando não há
+ * stale bom (caller deve prosseguir com o live-fetch, fail-open).
+ *
+ * `includeScheduled` (#4786): quando `true`, anexa também `scheduled`
+ * (campanhas `status=queued`) do MESMO payload stale -- já gravado ali pela
+ * rota `/`, ver `LastGoodCampaignsPayload`. Ausente/não-array vira `[]`
+ * silenciosamente (degradação aceitável: servir só as enviadas no caminho
+ * stale nunca é PIOR que o comportamento pré-#4786). `false` (default)
+ * preserva o shape exato de antes -- consumidor que não pediu agendadas não
+ * as vê aparecer por baixo dos panos.
+ */
+export async function buildInflightCoalescedCampaignsJson(
+  env: Pick<Env, "STATS_CACHE">,
+  limit: number,
+  includeScheduled = false,
+): Promise<Response | null> {
+  if (!env.STATS_CACHE) return null;
+  const staleCampaignsRaw = (await env.STATS_CACHE
+    .get(LASTGOOD_CAMPAIGNS_KEY, "json")
+    .catch(() => null)) as { campaigns?: unknown[]; scheduled?: unknown[] } | null;
+  const rawCampaigns = staleCampaignsRaw?.campaigns;
+  if (!Array.isArray(rawCampaigns) || rawCampaigns.length === 0) return null;
+  const rawScheduled =
+    includeScheduled && Array.isArray(staleCampaignsRaw?.scheduled) ? staleCampaignsRaw!.scheduled! : [];
+  const merged = [...rawCampaigns.slice(0, limit), ...rawScheduled];
+  return new Response(JSON.stringify(merged, null, 2), {
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Dashboard-Stale": "inflight-coalesced",
+    },
+  });
+}
+
+
+/**
+ * Lista as últimas N campaigns enviadas + enriquece com nome da lista + globalStats
+ * (#1141 fix: o listing default retorna `campaignStats[0]` por lista, mas
+ * **não popula `globalStats`** — vem todo zerado. Pra ter contagem que bate
+ * com a Brevo Web UI (que inclui Apple MPP opens), tem que fazer GET
+ * individual por campanha com `?statistics=globalStats`.)
+ *
+ * #2144: usa mapLimit(5) em vez de Promise.all ilimitado pra não disparar
+ * todos os GETs de uma vez de uma tacada só. #5215: o teto real da Brevo
+ * pra esta família de endpoint (`/v3/emailCampaigns*`) é 100 requisições
+ * POR HORA (RPH), não por minuto — ver o docstring do módulo (topo do
+ * arquivo) pra tabela completa por família de endpoint. `mapLimit(5)` limita
+ * CONCORRÊNCIA (quantas requests em voo ao mesmo tempo), não TAXA (quantas
+ * por hora) — as duas dimensões são independentes; ver análise completa
+ * nesse mesmo docstring do módulo sobre por que o valor 5 segue adequado
+ * mesmo com a correção RPH.
+ * Stats de campanhas com sentDate > 7d são consideradas imutáveis e
+ * cacheadas no KV STATS_CACHE sem TTL. Nomes de lista: KV com TTL 7d.
+ */
+export async function fetchRecentCampaigns(
+  env: Env,
+  limit = 50, // #2134 follow-up: weekday agrega todos os envios — cobrir ciclos anteriores
+  isFresh = false, // #2144: fresh=1 bypassa tanto edge cache quanto KV de stats imutaveis
+  // _fetchFn: injetavel em testes para mockar chamadas Brevo (padrao: brevoFetch)
+  _fetchFn: typeof brevoFetch = brevoFetch,
+  // #4186: `true` só no painel Studio local — desliga leitura E escrita de
+  // `list:{id}`/`stats:{id}` no KV COMPARTILHADO de produção. `env` é
+  // sombreado localmente (env.STATS_CACHE → undefined) pra reusar, sem
+  // tocar, toda a lógica de cache-aside abaixo, que já trata
+  // `!env.STATS_CACHE` como "sem cache, buscar sempre ao vivo". `false`
+  // (default) preserva o Worker de produção EXATAMENTE como antes.
+  skipKvCache = false,
+  // #6720 Fatia C: `false` pula o 2º GET (`?statistics=linksStats`) por
+  // campanha — metade do custo da janela recente (ver #2249 no bloco de
+  // comentário logo acima do fetch de `ls`, mais abaixo, ANTES de mexer
+  // aqui). Default `true` preserva EXATAMENTE o comportamento anterior para
+  // quem não passa o parâmetro (rota `/`, Studio) — a seção de links
+  // agregados é renderizada incondicionalmente nesses dois caminhos (tabs
+  // CSS-only: todo tab-panel já vem no mesmo HTML, não há fetch lazy por
+  // aba). `false` é usado só pela rota `/api/campaigns` (`buildCampaignsResponse`,
+  // index.ts) — nenhum consumidor confirmado dessa rota (scripts/clarice-*.ts:
+  // envio-risk, envio-run, plan-wave, schedule-ramp, check-semaphore) lê o
+  // campo `linksStats`; é justamente essa rota que `Diaria-Clarice-Envio`
+  // bate como "primeira consulta" (#7007) e que mais sofre com o balde de
+  // 100 req/h saturado.
+  includeLinksStats = true,
+): Promise<Array<BrevoCampaign & { listName?: string; listSize?: number }>> {
+  if (skipKvCache) env = { ...env, STATS_CACHE: undefined as unknown as Env["STATS_CACHE"] };
+  // #2280: a listagem NÃO era re-tentada — um único 429 aqui derrubava a página
+  // inteira (503). withRateLimitRetry honra x-sib-ratelimit-reset com backoff curto.
+  const data = await withRateLimitRetry(() =>
+    _fetchFn<{ campaigns: BrevoCampaign[] }>(
+      `/v3/emailCampaigns?status=sent&limit=${limit}&sort=desc`,
+      env,
+    ),
+  );
+  const campaigns = data.campaigns ?? [];
+
+  // Coleta lista IDs únicas pra fetch em batch (max 1 chamada extra por lista)
+  const listIds = [...new Set(campaigns.flatMap((c) => c.recipients?.lists ?? []))];
+
+  const listMap = new Map<number, BrevoList>();
+  const globalStatsMap = new Map<number, BrevoGlobalStats>();
+  const linksStatsMap = new Map<number, BrevoLinksStats>();
+
+  // Fetch listas e globalStats em paralelo -- os dois batches sao independentes.
+  // mapLimit(5) por batch: concorrencia total <= 10. #5215: isso limita BURST
+  // (requests simultaneas em voo), nao TAXA -- o teto real da Brevo pra
+  // /v3/emailCampaigns* e /v3/contacts/lists/{id} e agregado POR HORA (100 e
+  // 36.000 RPH respectivamente, ver brevoFetchWithApiKey), entao concorrencia
+  // baixa por si so nao evita estourar o orcamento horario se o numero total
+  // de campanhas novas (nao cacheadas) na janela for grande o bastante -- quem
+  // protege isso e o cache KV (imutaveis sem TTL, recentes com RECENT_STATS_TTL)
+  // + withRateLimitRetry (backoff em 429 real). mapLimit(5) segue certo pro que
+  // se propoe: nao abrir dezenas de conexoes simultaneas por render.
+  await Promise.all([
+    // Batch 1: nomes de lista com KV cache (TTL 7d)
+    mapLimit(listIds, 5, async (id) => {
+      try {
+        // Tentar KV primeiro (isFresh=1 bypassa -- operador quer dados direto da Brevo)
+        const kvKey = `list:${id}`;
+        const cached = (!isFresh && env.STATS_CACHE) ? await env.STATS_CACHE.get(kvKey, "json").catch(() => null) : null;
+        if (cached) {
+          listMap.set(id, cached as BrevoList);
+          return;
+        }
+        const list = await _fetchFn<BrevoList>(`/v3/contacts/lists/${id}`, env);
+        listMap.set(id, list);
+        // Gravar no KV com TTL 7 dias (lista pode mudar de nome ou tamanho)
+        if (env.STATS_CACHE) {
+          await env.STATS_CACHE.put(kvKey, JSON.stringify(list), {
+            expirationTtl: 7 * 24 * 3600,
+          }).catch(() => { /* erro de KV nunca bloqueia */ });
+        }
+      } catch {
+        // Lista pode ter sido apagada -- skip
+      }
+    }),
+    // Batch 2: globalStats + linksStats com KV cache para campanhas imutaveis (> 7d).
+    // #2177: ambas as stats vêm de GETs separados por id.
+    // linksStats: url → clicks (unique-clicks por link não está disponível na API Brevo v3).
+    //
+    // #2314: chave unificada `stats:{id}` → 1 KV write por campanha (era 2: gstats: + lstats:).
+    // Leitura retrocompatível: tenta `stats:{id}` primeiro; se ausente, cai nos legados
+    // `gstats:{id}` + `lstats:{id}` (migração transparente sem wrangler kv delete).
+    mapLimit(campaigns, 5, async (c) => {
+      try {
+        const kvStatsKey = `stats:${c.id}`;
+        // Chaves legadas mantidas apenas para LEITURA de migração (não mais gravadas).
+        const kvGsKey = `gstats:${c.id}`;
+        const kvLsKey = `lstats:${c.id}`;
+        const immutable = isImmutableCampaign(c.sentDate);
+
+        // #2270/#2314: tentar KV pra TODAS as campanhas (não só imutáveis). Recentes
+        // têm TTL curto (RECENT_STATS_TTL) e expiram sozinhas; imutáveis ficam sem TTL.
+        // Render dentro do TTL → hit no KV → 0 GETs à Brevo → sem 503/flicker.
+        // `?fresh=1` continua bypassando (`!isFresh`).
+        // F4: cachedGs e cachedLs são hoistados para o escopo deste callback para
+        // que a lógica de skip-gs-fetch abaixo consiga checar se gs já está válido.
+        let cachedGs: unknown = null;
+        let cachedLs: unknown = null;
+        // Finding #2 (#2323): hoistado para que o guard do ls-fetch abaixo consiga
+        // verificar se cachedLs está envenenado (e portanto deve ser re-fetchado).
+        let cachedLsIsPoison = false;
+        // #2337 fix 2: sinal de que ls-fetch já foi tentado mas falhou no ciclo anterior.
+        // Impede que `ls === undefined` no JSON → `cachedLs = null` → re-fetch+re-write em
+        // toda render dentro do TTL (KV-write churn). Quando true, o ls-fetch é pulado e
+        // o resultado é idêntico ao caso "ls fetch falhou" — links section fica sem dados
+        // até a entrada TTL expirar (RECENT_STATS_TTL, #7007: 70min) e uma nova tentativa ocorrer.
+        let cachedLsWasPending = false;
+        if (!isFresh && env.STATS_CACHE) {
+          // #2314: tenta chave unificada primeiro; fallback retrocompatível para as legadas.
+          const unified = await env.STATS_CACHE.get(kvStatsKey, "json").catch(() => null) as
+            { gs: BrevoGlobalStats; ls?: BrevoLinksStats; lsPending?: true } | null;
+          if (unified) {
+            cachedGs = unified.gs ?? null;
+            cachedLs = unified.ls ?? null;
+            // #2337 fix 2: detecta entrada gravada com lsPending:true (ls-fetch falhou
+            // na carga anterior). Seta o flag para pular o fetch neste render — sem isso,
+            // ls=null → re-fetch → nova escrita → loop de churn até o TTL expirar.
+            if (unified.lsPending === true) cachedLsWasPending = true;
+          } else {
+            // Migração: lê chaves legadas (gravadas por versões anteriores do worker).
+            // Este path é READ-ONLY / aging-out: nada mais escreve `gstats:{id}` ou
+            // `lstats:{id}` — o writer sempre usa `stats:{id}` desde #2314. Entradas
+            // legadas expiram pelo TTL original ou ficam permanentes até serem
+            // sobrescritas quando `stats:{id}` for gravado numa próxima render ativa.
+            // NÃO aplica a sentinela lsPending aqui: o path legado é read-only e as
+            // entradas envelhecem sem nova escrita; adicionar churn-guard num path
+            // que nunca escreve seria maquinário morto.
+            [cachedGs, cachedLs] = await Promise.all([
+              env.STATS_CACHE.get(kvGsKey, "json").catch(() => null),
+              env.STATS_CACHE.get(kvLsKey, "json").catch(() => null),
+            ]);
+          }
+          if (cachedGs) globalStatsMap.set(c.id, cachedGs as BrevoGlobalStats);
+          // #2273: guard de sanidade contra linksStats envenenado (bug #2177).
+          // Um lstats onde TODOS os clicks são 0 mas globalStats.clickers > 0
+          // é inconsistente — indica entrada de cache envenenada. Nesse caso,
+          // NÃO confiamos no cache: forçamos re-fetch do lstats. Isso auto-cura
+          // entries gravadas durante a era #2177 sem precisar de `wrangler kv put`.
+          // Também adiciona TTL a imutáveis com lstats suspeito, para que a entrada
+          // se auto-destrua mesmo se o re-fetch falhar (limpa poison permanente).
+          const lsIsPoison = isLinksStatsPoisoned(
+            cachedLs as BrevoLinksStats | null,
+            cachedGs as BrevoGlobalStats | null,
+          );
+          cachedLsIsPoison = lsIsPoison; // hoist para escopo do callback (#2323 finding #2)
+          if (cachedLs && !lsIsPoison) linksStatsMap.set(c.id, cachedLs as BrevoLinksStats);
+          // Se ambos estavam em cache (e lstats não-poison), skip o fetch da API.
+          // Bug fix (#2183): antes o `if (cachedGs) return` pulava o fetch
+          // mesmo quando lstats não estava em cache — campanhas pré-#2177 com
+          // gstats cacheado nunca recebiam lstats. Agora só retorna se ambos
+          // estiverem em cache (e lstats não-poison).
+          // #2337 fix 2: cachedLsWasPending (lsPending:true no KV) também satisfaz a
+          // condição — gs está disponível e ls-fetch não deve ser tentado neste render.
+          if (cachedGs && ((!lsIsPoison && cachedLs) || cachedLsWasPending)) return;
+        }
+
+        // #2249 (verificado 2026-06-14 contra a API Brevo): o param COMBINADO
+        // `?statistics=globalStats,linksStats` retorna `linksStats` ZERADO (todos
+        // os links com 0 clicks), enquanto `?statistics=linksStats` sozinho
+        // retorna os cliques reais. Ex #41: combined links>0=0; single links>0=4
+        // (8 clicks). Por isso buscamos em DOIS GETs (custa 1 chamada extra por
+        // campanha — reverte a otimização #2177, que era a causa da seção de
+        // links agregados vir sempre vazia). globalStats no combinado está OK,
+        // mas pedimos só globalStats pra deixar a intenção explícita.
+        // #2275c: os GETs de stats por campanha também retentam em 429.
+        // withRateLimitRetry honra x-sib-ratelimit-reset com backoff capped
+        // (idêntico ao comportamento da listagem, acima). Isso evita que um
+        // 429 transitório durante o fetch de 50 campanhas zere os stats.
+        // F4 fix: se cachedGs já estava válido (mas lstats era poison/ausente),
+        // não re-fetchar globalStats — só buscar o lstats que falta. Economiza
+        // 1 GET/campanha no path "lstats poison, gs ok", reduzindo pressão de 429.
+        let gs: BrevoGlobalStats | undefined;
+        if (!cachedGs) {
+          const detail = await withRateLimitRetry(() =>
+            _fetchFn<BrevoCampaign>(
+              `/v3/emailCampaigns/${c.id}?statistics=globalStats`,
+              env,
+            ),
+          );
+          gs = detail.statistics?.globalStats;
+        } else {
+          gs = cachedGs as BrevoGlobalStats;
+        }
+        // #2249: o GET de linksStats fica num try/catch PRÓPRIO — uma falha (429)
+        // aqui NÃO pode descartar o globalStats já obtido acima. Sem esse
+        // isolamento, um 429 no 2º GET cairia no catch externo e pularia o
+        // `globalStatsMap.set` lá embaixo, perdendo o gs que veio OK no 1º GET
+        // (regressão da divisão em 2 chamadas). ls fica undefined → fallback normal.
+        // #2249: guard `if (!cachedLs || cachedLsIsPoison)` espelha o guard do gs
+        // path acima (`if (!cachedGs)`). Finding #2 (#2323): sem esse guard, cachedLs
+        // populado via legado `lstats:{id}` era ignorado e o fetch da API sobrescrevia
+        // — se o fetch falhasse, ls ficava undefined e o write subsequente descartava
+        // o dado legado válido. Poison continua re-fetchado (cachedLsIsPoison=true).
+        // #2337 fix 2: cachedLsWasPending (lsPending:true no KV) suprime o ls-fetch
+        // neste render — a entrada já registrou que ls falhou; não tentar de novo até
+        // o TTL expirar. Sem isso: ls=undefined → write → ls=null na leitura → re-fetch
+        // → re-write em toda render dentro do TTL (churn exato que #2314 tentou evitar).
+        // #6720 Fatia C: `lsAttempted` marca se ESTE render de fato tentou (ou
+        // reusou do cache) o linksStats — usado abaixo tanto pra decidir se
+        // vale a pena escrever no KV (nada mudou → nada a persistir) quanto
+        // pra distinguir "tentamos e falhou" (grava lsPending, auto-cura
+        // #2337) de "nem tentamos, de propósito" (`includeLinksStats=false`
+        // — não grava lsPending, senão mentiria pro próximo render QUE
+        // precisa de fato do dado).
+        let ls: BrevoLinksStats | undefined;
+        let lsAttempted = false;
+        if (includeLinksStats && !cachedLsWasPending && (!cachedLs || cachedLsIsPoison)) {
+          lsAttempted = true;
+          try {
+            // #2275c: linksStats também retenta em 429 (wrapper próprio — isolado do gs).
+            const linksDetail = await withRateLimitRetry(() =>
+              _fetchFn<BrevoCampaign>(
+                `/v3/emailCampaigns/${c.id}?statistics=linksStats`,
+                env,
+              ),
+            );
+            ls = linksDetail.statistics?.linksStats;
+          } catch {
+            // linksStats indisponível (429/erro após retry) — gs segue válido; seção de links degrada
+          }
+        } else if (!cachedLsWasPending && cachedLs && !cachedLsIsPoison) {
+          // cachedLs is present and not poison — reuse it. Não depende de
+          // `includeLinksStats`: é leitura de KV já feita acima (grátis, sem
+          // GET novo), então não há motivo pra esconder o dado só porque
+          // este render específico não PRECISAVA dele (#6720 Fatia C).
+          ls = cachedLs as BrevoLinksStats;
+        }
+        // #2355 fix 3: when cachedLsWasPending=true (ls-fetch failed in prior cycle),
+        // leave ls === undefined so the KV write below keeps lsPending:true sentinel
+        // (payload = { gs, lsPending:true }). Previously: ls = cachedLs (null) →
+        // null !== undefined → writes { gs, ls:null } → sentinel destroyed → 2-cycle
+        // churn resumes. The fix: cachedLsWasPending falls through WITHOUT setting ls,
+        // preserving undefined. The linksStatsMap does not get set (ls still undefined),
+        // which is correct — links section degrades until TTL expires and a fresh attempt
+        // succeeds. The `ls !== undefined` guard on linksStatsMap.set below handles this.
+
+        // So gravar stats REAIS (gs.sent > 0) -- Brevo pode retornar objeto
+        // zerado em certas condicoes; persistir zerado sem TTL criaria entrada
+        // permanente impossivel de recuperar sem `wrangler kv:key delete`.
+        //
+        // #2314: coalesce — grava 1 `stats:{id}` em vez de `gstats:{id}` + `lstats:{id}`.
+        // gs pode ser undefined se o fetch falhou ou retornou zerado; ls pode ser undefined
+        // se o GET separado falhou. Só grava quando ao menos gs é real (sent>0).
+        // Poison-check de ls: idêntico ao original — TTL curto mesmo em imutável.
+        const gsReal = gs && gs.sent > 0;
+        if (gsReal) {
+          globalStatsMap.set(c.id, gs!);
+        }
+        if (ls !== undefined) {
+          linksStatsMap.set(c.id, ls);
+        }
+
+        // #6720 Fatia C: só escreve quando algo de fato mudou nesta rodada —
+        // gs foi buscado agora (`!cachedGs`) OU o ls-fetch foi tentado
+        // (sucesso ou falha, `lsAttempted`). Sem este guard, um render com
+        // `includeLinksStats=false` e gs já cacheado re-escreveria a entrada
+        // sem necessidade nenhuma (e, pior, o payload abaixo teria que
+        // decidir o que fazer com um `ls` que nunca foi sequer considerado
+        // — ver comentário do `payload` mais abaixo).
+        const gsFreshlyFetched = !cachedGs;
+        const somethingChanged = gsFreshlyFetched || lsAttempted;
+        if (gsReal && env.STATS_CACHE && somethingChanged) {
+          const gsFetched = globalStatsMap.get(c.id) ?? gs ?? null;
+          const lsPoison = ls !== undefined ? isLinksStatsPoisoned(ls, gsFetched) : false;
+          // #6720 Fatia C: `lsFailed` é "tentamos buscar ls nesta rodada E
+          // não conseguimos" — distinto de "não tentamos porque
+          // `includeLinksStats=false`". Só o primeiro caso precisa do TTL
+          // curto de auto-cura; o segundo cai na faixa por idade normal (ou
+          // permanece permanente se imutável — ver `opts` abaixo).
+          const lsFailed = lsAttempted && ls === undefined;
+          // Finding #1 (#2323) + achado do review desta unidade (#6720):
+          // permanente (sem TTL) quando IMUTÁVEL e nem poison nem falha —
+          // `ls` pode estar PRESENTE e saudável (caso original do #2323) OU
+          // simplesmente NUNCA TER SIDO TENTADO porque `includeLinksStats=
+          // false` (`/api/campaigns`). Sem este 2º caso, uma campanha
+          // imutável visitada só via `/api/campaigns` (nunca via `/`) jamais
+          // vira permanente — cai sempre na faixa MID_RANGE_STATS_TTL de
+          // `resolveRecentStatsTtl`, refazendo o GET de globalStats a cada
+          // 4h pra sempre, o oposto do que `isImmutableCampaign` promete
+          // ("custo ~0"). Gravar `{}` aqui é seguro mesmo sem `ls`: a MESMA
+          // chave é relida (não expira) por qualquer render futuro que
+          // precise de `ls` — inclusive um com `includeLinksStats=true` —,
+          // que then tenta o fetch de `ls` normalmente (`cachedLs` ausente,
+          // não é tratado como poison/pending) e reescreve a entrada com
+          // `ls` incluído. Poison/ls-fetch-falho seguem SEMPRE com TTL curto
+          // (RECENT_STATS_TTL), pra auto-curar rápido independente da idade
+          // (#2323/#2337) — isso não muda. Não-imutável e saudável (ou
+          // ainda não considerado) → TTL por FAIXA DE IDADE (#6720 Fatia C):
+          // <48h segue RECENT_STATS_TTL (frescor importa), 48h-7d usa
+          // MID_RANGE_STATS_TTL (quase parada, TTL mais longo é seguro) — ver
+          // `resolveRecentStatsTtl`.
+          const opts = (immutable && !lsPoison && !lsFailed)
+            ? {}
+            : (lsPoison || lsFailed)
+              ? { expirationTtl: RECENT_STATS_TTL }
+              : { expirationTtl: resolveRecentStatsTtl(c.sentDate) };
+          // #2314: 1 write por campanha (era 2).
+          // #2337 fix 2: quando ls === undefined POR TER TENTADO E FALHADO, gravar
+          // `lsPending: true` em vez de omitir o campo ls. JSON.stringify({ ls: undefined })
+          // omite o campo → próxima leitura: unified.ls = undefined → ?? null = null →
+          // !cachedLs true → novo fetch+write em toda render dentro do TTL (churn). Com
+          // lsPending:true o próximo render detecta `unified.lsPending === true`, seta
+          // cachedLsWasPending e pula o fetch — sem novo write até o TTL expirar.
+          // #6720 Fatia C: quando ls === undefined porque NEM TENTAMOS
+          // (`!includeLinksStats`), NÃO gravar lsPending:true — isso mentiria pro
+          // próximo render que efetivamente PRECISA de ls (`/`, Studio): ele leria
+          // `cachedLsWasPending=true` e pularia o fetch que precisa fazer de verdade.
+          // O payload nesse caso omite `ls` inteiramente, preservando a entrada como
+          // "ls nunca foi tentado" — exatamente o estado que ela já tinha.
+          const payload = ls !== undefined
+            ? { gs: gs!, ls }
+            : includeLinksStats
+              ? { gs: gs!, lsPending: true }
+              : { gs: gs! };
+          await env.STATS_CACHE.put(
+            kvStatsKey, JSON.stringify(payload),
+            opts,
+          ).catch(() => { /* nunca bloqueia */ });
+        }
+      } catch {
+        // Falha individual nao bloqueia o resto -- campaignStats fica como fallback
+      }
+    }),
+  ]); // fim Promise.all([listas, stats])
+
+  return campaigns.map((c) => {
+    const listId = c.recipients?.lists?.[0];
+    const list = listId ? listMap.get(listId) : undefined;
+    const globalStats = globalStatsMap.get(c.id);
+    const linksStats = linksStatsMap.get(c.id);
+    // #1141 fix: o listing retorna `globalStats: { sent: 0, ... }` (zeroed,
+    // não undefined) — verificado 2026-05-12. Por isso NÃO podemos fazer
+    // `...c.statistics` cego: se nosso fetch individual falhar (globalStats
+    // local = undefined), o zeroed do listing persistiria e mascara o
+    // fallback pra campaignStats no render. Só incluir globalStats final
+    // se o fetch individual teve sucesso.
+    // #2199.3: linksStats consolidado em statistics.linksStats (fonte única).
+    // A propriedade top-level `linksStats` foi removida — era double-write
+    // desnecessário. Leitores usam c.statistics?.linksStats.
+    return {
+      ...c,
+      listName: list?.name,
+      listSize: list?.totalSubscribers,
+      statistics: {
+        campaignStats: c.statistics?.campaignStats,
+        ...(globalStats && { globalStats }),
+        ...(linksStats !== undefined && { linksStats }),
+      },
+    };
+  });
+}
+/**
+ * #2251: busca campanhas AGENDADAS (status=queued) + enriquece com nome/tamanho
+ * da lista. Função separada de fetchRecentCampaigns de propósito: campanhas
+ * agendadas não têm stats (globalStats/linksStats), então pulamos todo o batch
+ * de enrich de stats — e mantemos `status=sent` intocado pra não poluir os
+ * agregadores de enviadas. `sort=asc`: próximo envio primeiro.
+ * #2268: a listagem `queued` retenta em 429 (withRateLimitRetry) — sem isso a
+ * seção sumia silenciosamente sob pressão de rate-limit.
+ */
+export async function fetchScheduledCampaigns(
+  env: Env,
+  limit = 50,
+  isFresh = false,
+  _fetchFn: typeof brevoFetch = brevoFetch,
+  // #4186: mesmo racional/mecanismo de skipKvCache em fetchRecentCampaigns —
+  // ver docstring lá. Só afeta o cache `list:{id}` (nomes de lista).
+  skipKvCache = false,
+): Promise<Array<BrevoCampaign & { listName?: string; listSize?: number }>> {
+  if (skipKvCache) env = { ...env, STATS_CACHE: undefined as unknown as Env["STATS_CACHE"] };
+  const data = await withRateLimitRetry(() =>
+    _fetchFn<{ campaigns: BrevoCampaign[] }>(
+      `/v3/emailCampaigns?status=queued&limit=${limit}&sort=asc`,
+      env,
+    ),
+  );
+  const campaigns = data.campaigns ?? [];
+  const listIds = [...new Set(campaigns.flatMap((c) => c.recipients?.lists ?? []))];
+  const listMap = new Map<number, BrevoList>();
+  // Reusa o MESMO KV cache de nomes de lista (`list:{id}`, TTL 7d) que
+  // fetchRecentCampaigns popula — agendadas e enviadas compartilham listas.
+  await mapLimit(listIds, 5, async (id) => {
+    try {
+      const kvKey = `list:${id}`;
+      const cached = (!isFresh && env.STATS_CACHE)
+        ? await env.STATS_CACHE.get(kvKey, "json").catch(() => null)
+        : null;
+      if (cached) {
+        listMap.set(id, cached as BrevoList);
+        return;
+      }
+      const list = await _fetchFn<BrevoList>(`/v3/contacts/lists/${id}`, env);
+      listMap.set(id, list);
+      if (env.STATS_CACHE) {
+        await env.STATS_CACHE.put(kvKey, JSON.stringify(list), {
+          expirationTtl: 7 * 24 * 3600,
+        }).catch(() => { /* erro de KV nunca bloqueia */ });
+      }
+    } catch {
+      // lista apagada / fetch falhou — segue sem nome
+    }
+  });
+  return campaigns.map((c) => {
+    const listId = c.recipients?.lists?.[0];
+    const list = listId ? listMap.get(listId) : undefined;
+    return { ...c, listName: list?.name, listSize: list?.totalSubscribers };
+  });
+}
+
+/**
+ * #3079/#2733: shape gravado em `dash:lastgood:campaigns`. `generatedAt` é o
+ * timestamp de quando o payload foi de fato computado — "agora" em toda
+ * escrita, já que #3553 (parte B) removeu o Cron Trigger: a rota `/` grava
+ * este payload a cada fetch ao vivo bem-sucedido (write-through) e só o LÊ de
+ * volta no fallback de rate-limit (buildRateLimitFallback abaixo), nunca mais
+ * como fonte primária.
+ */
+export interface LastGoodCampaignsPayload {
+  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>;
+  scheduled: Array<BrevoCampaign & { listName?: string; listSize?: number }>;
+  generatedAt: string;
+  /**
+   * #3080: limite pedido ao Brevo para `campaigns` (não `scheduled`) neste
+   * tick — self-describing, pra não depender de `CAMPAIGNS_FETCH_LIMIT` ter
+   * ficado idêntico entre o momento em que este payload foi gravado e o
+   * momento em que é lido (o valor pode mudar entre deploys). Optional: KV
+   * gravado por versões anteriores do worker (pré-#3080) não tem este campo
+   * — os leitores tratam ausência como "desconhecido" (não afirmam janela
+   * parcial sem essa informação).
+   */
+  campaignsLimit?: number;
+}
+
+// #3553 (parte B): `runCronRefresh` (rodava no Cron Trigger removido, #3079/
+// #3256) foi removida — a rota `/` (index.ts) agora faz o próprio fetch ao
+// vivo em request-time e escreve o write-through em `dash:lastgood:campaigns`
+// inline, reusando a mesma sequência créditos→agendadas→enviadas que esta
+// função tinha.
