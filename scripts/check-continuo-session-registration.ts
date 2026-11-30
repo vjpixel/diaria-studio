@@ -47,7 +47,7 @@
  * @see test/check-continuo-session-registration.test.ts
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   evaluateSessionRegistration,
@@ -55,6 +55,7 @@ import {
   type SessionRegistrationCheckResult,
   type TickWindow,
 } from "./lib/continuo-session-registration-check.ts";
+import { rcloneConflictOriginalName } from "./lib/sync-conflict-copy.ts";
 import { parseSessionLifecycleLog } from "./lib/session-lifecycle-report.ts";
 
 /** Repo root a partir deste arquivo (`scripts/` -> repo root). */
@@ -153,19 +154,34 @@ function readContinuoSessionWindows(sessionsDir: string): { windows: RegisteredS
  *  vs. GC removeu por staleness) é irrelevante pra "o `register` rodou?",
  *  a única pergunta desta checagem.
  *
+ *  #14521: inclui cópias .conflictN do mesmo log, pois o bisync pode
+ *  preservar nelas o único evento de encerramento de um tick.
+ *
  *  Arquivo ausente/ilegível → lista vazia, nunca erro: o log é evidência
  *  ADICIONAL, opcional por natureza (instrumentação do #6624, não a fonte
  *  primária de verdade sobre sessões ainda vivas). */
 function readContinuoLifecycleWindows(lifecycleLogPath: string): RegisteredSessionWindow[] {
-  if (!existsSync(lifecycleLogPath)) return [];
-  let content: string;
+  // #14521: bisync pode preservar o único evento ended em .conflictN.
+  // Ler cada fonte isoladamente: canônico ausente/ilegível não apaga cópias.
+  const paths = [lifecycleLogPath];
   try {
-    content = readFileSync(lifecycleLogPath, "utf8");
+    for (const name of readdirSync(dirname(lifecycleLogPath))) {
+      if (rcloneConflictOriginalName(name) === basename(lifecycleLogPath)) {
+        paths.push(resolve(dirname(lifecycleLogPath), name));
+      }
+    }
   } catch {
-    return [];
+    // Diretório ausente: evidência adicional indisponível.
   }
+  const events = paths.flatMap((path) => {
+    try {
+      return parseSessionLifecycleLog(readFileSync(path, "utf8"));
+    } catch {
+      return [];
+    }
+  });
   const windows: RegisteredSessionWindow[] = [];
-  for (const event of parseSessionLifecycleLog(content)) {
+  for (const event of events) {
     if (event.kind !== "continuo") continue;
     if (typeof event.startedAt !== "string" || !event.startedAt) continue;
     windows.push({
