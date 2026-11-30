@@ -16,9 +16,9 @@ import { pickStats } from "./brevo-campaign-stats.ts";
  * #4405: converte `YYMM` (mês de CONTEÚDO, 4 dígitos) pro ciclo `AAMM-MM`
  * (chave do KV `secao:{ciclo}`/`titulo:{ciclo}`) — mesma regra de
  * `yymmToCycle` (`scripts/lib/mensal/monthly-paths.ts`: envio = mês
- * IMEDIATAMENTE seguinte ao conteúdo). Replicada aqui (2 linhas) porque o
- * Worker não importa de `scripts/lib/` (fronteira do projeto, ver
- * CLAUDE.md) — `test/brevo-dashboard-link-secao-4405.test.ts` tem um teste
+ * IMEDIATAMENTE seguinte ao conteúdo). Replicada aqui (2 linhas) porque
+ * `scripts/lib/shared/` não pode importar de `scripts/lib/mensal/` (fronteira
+ * do projeto, ver CLAUDE.md) — `test/brevo-dashboard-link-secao-4405.test.ts` tem um teste
  * de paridade que garante que as duas nunca divergem. Deliberadamente NÃO
  * deriva do `sentDate` da campanha — uma onda que atravessa a virada do mês
  * erraria o mês de envio.
