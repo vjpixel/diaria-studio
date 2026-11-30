@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (185 arquivos)
+## Índice (186 arquivos)
 
-### `docs/` (169)
+### `docs/` (170)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -119,6 +119,7 @@
 | [`linkedin-weekly-staleness-alarm-setup.md`](./linkedin-weekly-staleness-alarm-setup.md) | Alarme de staleness da newsletter semanal do LinkedIn | `scripts/linkedin-weekly-staleness-alarm.ts` + `scripts/lib/linkedin-weekly-staleness-alarm.ts` fecham o buraco de observabilidade encontrado ao vivo em… |
 | [`make-595-comments-setup.md`](./make-595-comments-setup.md) | Make scenarios setup — comments LinkedIn (#595) | #3627 (260716): aposentado. `social-linkedin` não gera mais `comment_diaria`/`comment_pixel` (decisão do editor — postagem manual de comentários auxiliares não… |
 | [`make-linkedin-setup.md`](./make-linkedin-setup.md) | Make.com → LinkedIn Setup | One-time setup to enable programmatic LinkedIn publishing via Make.com webhook instead of Chrome automation. |
+| [`manual-link-verification.md`](./manual-link-verification.md) | Conferência manual de acessibilidade | Se o Stage 1 retornar `anti_bot`, abra o link e confira que o artigo completo está disponível sem paywall. Depois registre a evidência: |
 | [`manual-publish-prep.md`](./manual-publish-prep.md) | Publicação manual requer `prep-manual-publish.ts` antes | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes, ver "Otimização de tokens" no `CLAUDE.md`). Enforcement real do que segue vive em código… |
 | [`mensal-apoiadores-canal-kit.md`](./mensal-apoiadores-canal-kit.md) | `/diaria-mensal-apoiadores`: canal Kit (#7633) | Movido do `CLAUDE.md` no #14002: lá fica só a regra, com ponteiro para cá. Fluxo completo: `.claude/skills/diaria-mensal-apoiadores/SKILL.md`. |
 | [`meta-ads-mcp-tools.md`](./meta-ads-mcp-tools.md) | Meta Ads MCP — tools e política de escrita (#5238) | Conector conectado em claude.ai (sessão develop 260816c, 16/08/2026) — `mcp.facebook.com/ads`, OAuth via Meta Business. Não há escopo restrito a uma conta: o… |

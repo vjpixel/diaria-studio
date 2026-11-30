@@ -119,6 +119,8 @@ import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.
 import { urlsMatch } from "./lib/url-utils.ts"; // #11497
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
 import { d1NoVideoSwapStep } from "./lib/diaria/d1-video-invite-status.ts"; // #12946
+import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
+import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -170,6 +172,10 @@ export interface SwapArgs {
   /** #9601: bucket que recebe o rebaixado (`--demote-to`); default `defaultDemoteBucket(promote.bucket)`. */
   demoteTo: SourceBucket;
   dryRun: boolean;
+  /** #14502: mantém o promovido mesmo com a URL já publicada nos últimos 30 dias. */
+  force?: boolean;
+  /** #14502: override de `data/past-editions.md` (teste). */
+  pastEditionsPath?: string;
 }
 
 export interface SwapResult {
@@ -922,6 +928,7 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
   const args: Record<string, string> = {};
   let dryRun = false;
   let drop = false;
+  let force = false;
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dry-run") {
@@ -930,6 +937,10 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
     }
     if (argv[i] === "--drop") {
       drop = true;
+      continue;
+    }
+    if (argv[i] === "--force") {
+      force = true; // #14502
       continue;
     }
     if (argv[i].startsWith("--") && i + 1 < argv.length) {
@@ -941,7 +952,7 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
   if (!args.edition) {
     console.error("Erro: --edition AAMMDD é obrigatório");
     console.error(
-      "Uso: swap-destaque.ts --edition AAMMDD --promote bucket:idx --demote d{1|2|3} [--demote-to bucket] [--drop] [--dry-run] [--edition-dir <path>]",
+      "Uso: swap-destaque.ts --edition AAMMDD --promote bucket:idx --demote d{1|2|3} [--demote-to bucket] [--drop] [--force] [--dry-run] [--edition-dir <path>]",
     );
     process.exit(2);
   }
@@ -1016,7 +1027,17 @@ export function parseSwapArgs(argv: string[]): SwapArgs {
   const editionDir =
     args["edition-dir"] ?? resolveEditionDir(editionsRootDir, args.edition);
 
-  return { edition: args.edition, editionDir, promote, demote, drop, demoteTo, dryRun };
+  return {
+    edition: args.edition,
+    editionDir,
+    promote,
+    demote,
+    drop,
+    demoteTo,
+    dryRun,
+    ...(force ? { force } : {}),
+    ...(args["past-editions"] ? { pastEditionsPath: args["past-editions"] } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1314,6 +1335,20 @@ function main(): void {
     process.exit(1);
   }
 
+  // #14502: promovido com URL já publicada na janela de dedup recusa sem
+  // --force. Item com o marcador do upgrade do #12193 já foi liberado pelo
+  // dedup do Stage 1 (o invariante destaque-repeated-past-edition avisa).
+  const pastRepeatWarnings: string[] = [];
+  if (!promotedItem[DESTAQUE_ONLY_FIELD]) {
+    for (const r of checkGateUrlsAgainstPastEditions([promotedUrl], editionDir, args.pastEditionsPath)) {
+      if (!args.force) {
+        console.error(`Erro: ${formatPastEditionRepeat(r, false)}`);
+        process.exit(1);
+      }
+      pastRepeatWarnings.push(formatPastEditionRepeat(r, true));
+    }
+  }
+
   // -------------------------------------------------------------------------
   // DRY RUN: print what would happen and exit
   // -------------------------------------------------------------------------
@@ -1350,6 +1385,10 @@ function main(): void {
   if (unreadWarning) {
     console.error(`AVISO: ${unreadWarning}`);
     (result.warnings ??= []).push(unreadWarning);
+  }
+  for (const w of pastRepeatWarnings) {
+    console.error(`AVISO: ${w}`);
+    (result.warnings ??= []).push(w);
   }
 
   const keepArtSwapOperation = `swap trocou a história de d${demotePosition} (remover essa chave)`;
