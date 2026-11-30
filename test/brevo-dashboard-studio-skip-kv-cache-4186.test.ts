@@ -242,7 +242,10 @@ describe("dashboard-clarice.ts — wiring de skipKvCache + fallback last-good (#
 
   it("catch de BrevoRateLimitError usa buildRateLimitFallback (não mais uma tela de erro em branco)", () => {
     assert.match(src, /buildRateLimitFallback\(env,\s*e\.retryAfterSecs,\s*planCredits\)/);
-    assert.match(src, /import\s*\{[^}]*buildRateLimitFallback[^}]*\}\s*from\s*["']\.\.\/\.\.\/workers\/brevo-dashboard\/src\/brevo-api\.ts["']/);
+    // #13994: o fallback mora em shared/ com o render por parâmetro; o
+    // dashboard-clarice injeta o renderDashboardHtml do Worker num wrapper local.
+    assert.match(src, /import\s*\{[^}]*buildRateLimitFallbackWith[^}]*\}\s*from\s*["']\.\.\/lib\/shared\/brevo-dashboard-api\.ts["']/);
+    assert.match(src, /buildRateLimitFallbackWith\(renderDashboardHtml,\s*env,\s*retryAfterSecs,\s*planCreditsOverride\)/);
   });
 
   it("não referencia mais a antiga tela de erro em branco de rate-limit (rateLimitedHtml)", () => {

@@ -79,11 +79,11 @@ import {
   readKvTabs,
   CAMPAIGNS_FETCH_LIMIT,
   BrevoRateLimitError,
-  buildRateLimitFallback, // #4187: reusa o fallback last-good+banner do Worker (usado só no caminho AO VIVO, ver #4206)
+  buildRateLimitFallbackWith, // #4187: reusa o fallback last-good+banner do Worker (usado só no caminho AO VIVO, ver #4206); #13994: render injetado abaixo
   LASTGOOD_CAMPAIGNS_KEY, // #4206: chave do último payload de campanhas bom conhecido — fonte do render default (KV-only)
   setCampaignQuotaStateObserver, // #6029: alimenta data/brevo-rate-state.json no processo local do Studio
   loadMonthlyTotalsArchive, // #8115: histórico backfillado pra "Totais por mês" — lê o KV real de produção (buildEnv() abaixo), nunca a Brevo
-} from "../../workers/brevo-dashboard/src/brevo-api.ts";
+} from "../lib/shared/brevo-dashboard-api.ts"; // #13994: núcleo do brevo-api do Worker, movido para shared/
 // #6029: estado de cota da família /v3/emailCampaigns* — leitura (guard do
 // fresh) e escrita (observer registrado abaixo). node-only, nunca importado
 // pelo Worker (a ponte é o observer em brevo-api.ts).
@@ -93,11 +93,25 @@ import {
   recordCampaignQuotaRemaining,
   refreshCampaignQuotaStateFromKv, // #12841
 } from "../lib/brevo-rate-state.ts";
-import { renderDashboardHtml, escHtml, collectMonthlyLinkCycles, calcCumulativeSentInBillingWindow } from "../../workers/brevo-dashboard/src/sections-core.ts"; // #6394: calcCumulativeSentInBillingWindow
+import { renderDashboardHtml } from "../../workers/brevo-dashboard/src/sections-core.ts";
+import { escHtml, collectMonthlyLinkCycles, calcCumulativeSentInBillingWindow } from "../lib/shared/brevo-dashboard-cycles.ts"; // #6394: calcCumulativeSentInBillingWindow; #13994: helpers puros em shared/
 import { billingCycleWindow } from "../lib/shared/brevo-billing-cycle.ts"; // #6394: pareia credits+cumulativeSent no caminho AO VIVO
 import { fmtTimeBRT } from "../lib/shared/brt.ts"; // #4206: label do banner de fetchedAt
 import type { Env, ContactsSummary, LinkSectionMap } from "../lib/shared/brevo-dashboard-types.ts";
 import { createRemoteKvNamespace } from "../lib/cloudflare-kv-upload.ts";
+
+/**
+ * #13994: o fallback de rate-limit mora em shared/ e recebe o render por
+ * parâmetro (o núcleo não importa o Worker); aqui o render é o mesmo
+ * `renderDashboardHtml` que o Worker injeta em `buildRateLimitFallback`.
+ */
+function buildRateLimitFallback(
+  env: Env,
+  retryAfterSecs: number | null,
+  planCreditsOverride?: number | null,
+): Promise<Response> {
+  return buildRateLimitFallbackWith(renderDashboardHtml, env, retryAfterSecs, planCreditsOverride);
+}
 import { loadLinkSectionMapForCycle, loadLinkTitleMapForCycle } from "../lib/mensal/monthly-link-sections.ts"; // #4184 / #4198
 import { createLocalFileCampaignCache } from "../lib/clarice-studio-campaign-cache.ts"; // #6720 Fatia A
 
