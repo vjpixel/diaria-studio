@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Fri, 27 Nov 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 30 Nov 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Seu Claude sabota tarefas? A Anthropic diz que não</title>
+      <link>https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao</guid>
+      <pubDate>Mon, 30 Nov 2026 09:00:00 GMT</pubDate>
+      <description>SAP avalia cortar 10 mil vagas na virada para IA | Você usa IA no currículo? A empresa também usa</description>
+    </item>
     <item>
       <title>Seu artifact do Claude pode virar app no Windows</title>
       <link>https://diar.ia.br/p/seu-artifact-do-claude-pode-virar-app-no-windows</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/deepseek-quase-iguala-gpt-6-astra-por-1-4-do-custo</guid>
       <pubDate>Wed, 16 Sep 2026 09:00:00 GMT</pubDate>
       <description>Bastam 10 segundos para clonar sua voz | Seu time programa com IA sem rede de segurança</description>
-    </item>
-    <item>
-      <title>CEOs propõem regras próprias pra frear a IA</title>
-      <link>https://diar.ia.br/p/ceos-propoem-regras-proprias-pra-frear-a-ia</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/ceos-propoem-regras-proprias-pra-frear-a-ia</guid>
-      <pubDate>Tue, 15 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Sua empresa já pode rodar agentes da OpenAI | Freelancers que usam IA ganham mais</description>
     </item>
   </channel>
 </rss>
