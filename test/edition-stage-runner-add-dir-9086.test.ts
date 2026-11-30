@@ -83,6 +83,8 @@ describe("#9086 runEditionStages", () => {
     } as never);
     assert.equal(res.exitCode, 0);
     assert.ok(calls[0].includes("--add-dir=/onedrive/diaria/data"));
+    // #14501: a skill deve funcionar sem diálogo de permissão no Stage 2.
+    assert.ok(calls[0].includes("--allowedTools=Skill(humanizador)"));
     // #9348: `--add-dir` é variádico — nunca pode aparecer separado do valor,
     // senão engole o prompt posicional e o `--print` fica sem input.
     assert.ok(!calls[0].includes("--add-dir"));

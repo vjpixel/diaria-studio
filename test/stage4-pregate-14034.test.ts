@@ -544,6 +544,8 @@ describe("trava órfã do spawn do pré-gate (#14034, P2 do self-review da #1410
     assert.equal(r.failedStage, 4);
     assert.deepEqual(released, ["uuid-pregate-1"]);
     const args = calls[0];
+    // #14501: o pré-gate também pode precisar reescrever com o humanizador.
+    assert.ok(args.includes("--allowedTools=Skill(humanizador)"));
     assert.equal(args[args.indexOf("--session-id") + 1], "uuid-pregate-1", "o spawn tem de rodar com o id que o runner conhece");
   });
 
