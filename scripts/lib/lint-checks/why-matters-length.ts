@@ -6,15 +6,8 @@
  * — janela mais curta que a spec anterior do writer (~400 chars), pedida
  * pelo editor pra manter o parágrafo objetivo (sessão 260724).
  *
- * Contagem: caracteres totais do texto do parágrafo (após "Por que isso
- * importa:"), incluindo espaços — EXCLUINDO a própria label e o bloco
- * "Aprofunde:" (#3920), que tem regra própria e vem depois.
- *
- * Reusa `parseDestaques` (scripts/extract-destaques.ts) — mesmo parser usado
- * pelo render de produção (`render-newsletter-html.ts`) — pra extrair o campo
- * `why` de cada destaque; já exclui o bloco Aprofunde por construção (ver
- * `whyEnd`/`aprofundeIdx` em `parseDestaques`). Isso evita divergir do que
- * de fato é publicado, ao contrário de reimplementar um parser paralelo.
+ * Conta o campo `why` do parser compartilhado com o render, sem a label.
+ * O parser mantém a compatibilidade de leitura de edições históricas.
  *
  * Espelha o padrão de `destaque-chars.ts` (#914/#964): whitespace (incluindo
  * quebras de linha entre parágrafos do "why" multi-frase) é colapsado antes
