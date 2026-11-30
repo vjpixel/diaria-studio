@@ -104,6 +104,7 @@ import {
   readPublicImagesForPosition,
   type BackupResult,
 } from "./lib/swap-destaque-forensic.ts"; // #11573
+import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 
@@ -127,6 +128,10 @@ export interface SwapDestaquesArgs {
   /** #9869: bucket que recebe o(s) rebaixado(s) (`--demote-to`). Default `radar`. */
   demoteTo: SourceBucket;
   dryRun: boolean;
+  /** #14502: mantém a URL mesmo já publicada nos últimos 30 dias. */
+  force?: boolean;
+  /** #14502: override de `data/past-editions.md` (teste). */
+  pastEditionsPath?: string;
 }
 
 /** #9869: buckets de pool aceitos por `--demote-to` (os mesmos do swap-destaque.ts). */
@@ -304,6 +309,7 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
   const args: Record<string, string> = {};
   let dryRun = false;
   let drop = false;
+  let force = false;
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dry-run") {
@@ -312,6 +318,10 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
     }
     if (argv[i] === "--drop") {
       drop = true;
+      continue;
+    }
+    if (argv[i] === "--force") {
+      force = true; // #14502
       continue;
     }
     if (argv[i].startsWith("--") && i + 1 < argv.length) {
@@ -324,7 +334,7 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
     console.error("Erro: --edition AAMMDD é obrigatório");
     console.error(
       "Uso: swap-destaques.ts --edition AAMMDD --d1-url <url> --d1-title <title> " +
-        "[--d2-url <url> --d2-title <title>] [--d3-url <url> --d3-title <title>] [--demote-to <bucket>] [--drop] [--dry-run]",
+        "[--d2-url <url> --d2-title <title>] [--d3-url <url> --d3-title <title>] [--demote-to <bucket>] [--drop] [--force] [--dry-run]",
     );
     process.exit(2);
   }
@@ -370,7 +380,16 @@ export function parseSwapDestaquesArgs(argv: string[]): SwapDestaquesArgs {
     demoteTo = args["demote-to"] as SourceBucket;
   }
 
-  return { edition: args.edition, editionDir, slots, drop, demoteTo, dryRun };
+  return {
+    edition: args.edition,
+    editionDir,
+    slots,
+    drop,
+    demoteTo,
+    dryRun,
+    ...(force ? { force } : {}),
+    ...(args["past-editions"] ? { pastEditionsPath: args["past-editions"] } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +405,7 @@ function jsonContent(data: unknown): string {
 }
 
 function main(): void {
-  const { edition, editionDir, slots, drop, demoteTo, dryRun } = parseSwapDestaquesArgs(
+  const { edition, editionDir, slots, drop, demoteTo, dryRun, force, pastEditionsPath } = parseSwapDestaquesArgs(
     process.argv.slice(2),
   );
 
@@ -424,6 +443,17 @@ function main(): void {
     process.exit(1);
   }
 
+  // #14502: URL nova já publicada na janela de dedup recusa sem --force.
+  const pastRepeatWarnings: string[] = [];
+  for (const r of checkGateUrlsAgainstPastEditions(slots.map((s) => s.url), editionDir, pastEditionsPath)) {
+    if (!force) {
+      console.error(`Erro: ${formatPastEditionRepeat(r, false)}`);
+      process.exit(1);
+    }
+    pastRepeatWarnings.push(formatPastEditionRepeat(r, true));
+    console.error(`AVISO: ${pastRepeatWarnings[pastRepeatWarnings.length - 1]}`);
+  }
+
   const result: SwapDestaquesResult = {
     edition,
     dry_run: dryRun,
@@ -438,7 +468,7 @@ function main(): void {
       },
     })),
     modified: { rewritten: [], deleted: [] },
-    warnings: [],
+    warnings: [...pastRepeatWarnings], // #14502
     next_steps: [],
   };
 
