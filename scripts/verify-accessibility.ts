@@ -672,6 +672,8 @@ async function verifyWithBrowser(
 }
 
 async function main(): Promise<number | void> {
+  // Conferência manual: --manual-ok <url> --note "evidência" [--cache <path>].
+  // Procedimento: docs/manual-link-verification.md (#14500).
   // CLI shape preservada: positional <urls.json> [out.json], + flags opcionais
   // --bodies-dir <path>             (#717 hyp 1) — intra-edição body cache
   // --cache <path>                  (#717 hyp 2) — cross-edition verdict cache
@@ -680,6 +682,8 @@ async function main(): Promise<number | void> {
   //
   // #836: módulo-level vars eliminadas. Toda configuração vive em locals
   // de main() ou na VerifyOptions threaded por chamada de verify().
+  let manualUrl: string | undefined;
+  let manualNote: string | undefined;
   let bodiesCacheDir: string | null = null;
   let verifyCachePath: string | null = null;
   let verifyCacheTtlMs: number = DEFAULT_TTL_MS;
@@ -694,7 +698,11 @@ async function main(): Promise<number | void> {
   const positional: string[] = [];
   for (let i = 2; i < process.argv.length; i++) {
     const a = process.argv[i];
-    if (a === "--bodies-dir" && i + 1 < process.argv.length) {
+    if (a === "--manual-ok") {
+      manualUrl = process.argv[++i] ?? "";
+    } else if (a === "--note") {
+      manualNote = process.argv[++i] ?? "";
+    } else if (a === "--bodies-dir" && i + 1 < process.argv.length) {
       bodiesCacheDir = process.argv[i + 1];
       i++;
     } else if (a === "--cache" && i + 1 < process.argv.length) {
@@ -717,6 +725,25 @@ async function main(): Promise<number | void> {
       i++;
     } else {
       positional.push(a);
+    }
+  }
+  if (manualUrl !== undefined || manualNote !== undefined) {
+    try {
+      if (!manualUrl || !manualNote?.trim() || positional.length > 0) {
+        throw new Error('Usage: verify-accessibility.ts --manual-ok <url> --note "conferência do artigo completo, sem paywall" [--cache <path>]');
+      }
+      const parsed = new URL(manualUrl);
+      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("URL deve ser HTTP(S)");
+      const key = canonicalize(manualUrl);
+      const path = verifyCachePath ?? "data/link-verify-cache.json";
+      const cache = loadVerifyCache(path, verifyCacheTtlMs);
+      setVerifyCached(cache, key, { verdict: "accessible", finalUrl: key, note: `manual: ${manualNote.trim()}` });
+      saveVerifyCache(path, cache, true);
+      console.log(`Conferência manual registrada: ${key} (${path})`);
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
     }
   }
   const input = positional[0];
