@@ -70,7 +70,6 @@
     "scripts/lib/mensal/retrospectiva-schedule.ts ~> scripts/lib/diaria/vertical-social-clearance.ts"
   ],
   "scriptsImportWorkersSrc": [
-    "scripts/studio-ui/dashboard-clarice.ts -> workers/brevo-dashboard/src/brevo-api.ts",
     "scripts/studio-ui/dashboard-clarice.ts -> workers/brevo-dashboard/src/sections-core.ts"
   ]
 }
