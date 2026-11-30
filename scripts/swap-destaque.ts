@@ -9,8 +9,7 @@
  *   - `_internal/01-approved.json` (highlights[] + bucket de origem) — é o
  *     §4d.1b i+ii do playbook do Stage 4 (#9601): o item que sobe entra no
  *     wrapper de highlight (`toHighlightItem`), o que desce vai FLAT pro
- *     bucket `--demote-to` (`toBucketItem`; default = bucket de origem, exceto
- *     `lancamento` → `radar`), `rank` renumerado; qualquer cópia da URL do
+ *     bucket `--demote-to` (`toBucketItem`; default = `radar`), `rank` renumerado; qualquer cópia da URL do
  *     rebaixado em outro bucket de pool sai antes (#9961 — senão o
  *     `url-bucket` acusa `duplicate`), e o pós-check do `url-bucket` põe
  *     qualquer duplicata restante à frente de `rerenders_needed`
@@ -100,6 +99,7 @@ import {
   readFileSync,
   unlinkSync,
 } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
@@ -349,15 +349,12 @@ function renumberRanks(highlights: unknown[]): void {
 
 /**
  * #9601: bucket default do destaque rebaixado quando `--demote-to` não vem.
- * Mantém o comportamento antigo (mesmo bucket do item promovido), EXCETO
- * `lancamento`: LANÇAMENTOS só aceita link oficial (#160), e um destaque
- * rebaixado (tipicamente notícia/cobertura) quebraria `validate-lancamentos`
- * — vai pro RADAR, o destino "típico" do §4d.1b passo i.
+ * #14503: tudo que passa no dedup permanece no RADAR por padrão.
  *
  * @pure
  */
-export function defaultDemoteBucket(promoteBucket: SourceBucket): SourceBucket {
-  return promoteBucket === "lancamento" ? "radar" : promoteBucket;
+export function defaultDemoteBucket(_promoteBucket: SourceBucket): SourceBucket {
+  return "radar";
 }
 
 /** Normalização mínima pra comparar URL do MD com a do JSON. */
@@ -1111,7 +1108,8 @@ function readBackupDir(dir: string): FoundBackup {
  * `--restore dN` (#11529): devolve à posição os artefatos de um backup do
  * swap. Sem `--from`, usa o backup mais recente da posição cuja URL é a do
  * destaque que está HOJE em dN no `01-approved.json` — ou seja, primeiro o
- * item volta à posição (novo swap), depois o restore. Arquivo já existente no
+ * item volta à posição (novo swap), depois o restore. Com `--from`, o item
+ * do backup substitui o slot atual e o rebaixado vai para RADAR. Arquivo já existente no
  * destino recusa sem `--force`.
  */
 function restoreMain(argv: string[]): void {
@@ -1159,13 +1157,6 @@ function restoreMain(argv: string[]): void {
       console.error(`Erro: o backup é do D${backup.manifest.position}, não do D${position}`);
       process.exit(1);
     }
-    if (!urlsMatch(backup.manifest.url, currentUrl) && !force) {
-      console.error(
-        `Erro: o backup é de ${backup.manifest.url}, mas o D${position} hoje é ${currentUrl || "(vazio)"} — ` +
-          `traga o item de volta à posição primeiro, ou use --force`,
-      );
-      process.exit(1);
-    }
   } else {
     backup = currentUrl ? findSwapBackupForUrl(editionDir, position, currentUrl) : null;
     if (!backup) {
@@ -1185,6 +1176,25 @@ function restoreMain(argv: string[]): void {
   if (conflicts.length > 0 && !force) {
     console.error(`Erro: já existem no destino (use --force para sobrescrever): ${conflicts.join(", ")}`);
     process.exit(1);
+  }
+  if (fromArg && !urlsMatch(backup.manifest.url, currentUrl)) {
+    // Validate the backup before changing the slot. Reuse the normal swap so
+    // capped JSON, Markdown, invalidations and the displaced item's backup agree.
+    for (const rel of backup.manifest.files) {
+      if (!existsSync(join(backup.dir, rel))) throw new Error(`Backup incompleto: ${rel}`);
+    }
+    let bucket = POOL_BUCKETS.find((b) => Array.isArray(approved[b]) &&
+      (approved[b] as Record<string, unknown>[]).some((item) => urlsMatch(extractUrl(item), backup.manifest.url)));
+    if (!bucket) {
+      bucket = "radar";
+      approved.radar = [{ url: backup.manifest.url, title: backup.manifest.title },
+        ...(Array.isArray(approved.radar) ? approved.radar : [])];
+      writeFilesVerified([{ path: approvedPath, content: JSON.stringify(approved, null, 2) + "\n" }], "restore seed");
+    }
+    const idx = (approved[bucket] as Record<string, unknown>[]).findIndex((item) => urlsMatch(extractUrl(item), backup.manifest.url));
+    execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
+      "--edition", edition ?? "000000", "--edition-dir", editionDir,
+      "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"] });
   }
   const r = restoreSwapBackup(editionDir, backup, { force });
   const out = {
@@ -1327,6 +1337,13 @@ function main(): void {
     ],
   };
 
+  const projected = JSON.parse(JSON.stringify(approvedData)) as Record<string, unknown>;
+  swapInApprovedJson(projected, promote.bucket, promote.idx, demotePos, drop, demoteTo);
+  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
+    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+    console.error(`AVISO: ${warning}`);
+    (result.warnings ??= []).push(warning);
+  }
   // #12258: item promovido cuja fonte não foi lida (403/vídeo/resumo curto) —
   // avisa já no swap, antes do writer-destaque escrever só com título e resumo.
   const unreadWarning = promotedSourceUnreadWarning(promotedItem, promotedTitle);

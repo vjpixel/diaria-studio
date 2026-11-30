@@ -413,8 +413,9 @@ function main(): void {
 
   // Pré-condição validada ANTES de qualquer mutação (mesma disciplina do
   // swap-destaque.ts) — se qualquer slot for inválido, nada é escrito.
+  const projected = JSON.parse(JSON.stringify(approvedData));
   const dryCheck = swapManualInApprovedJson(
-    JSON.parse(JSON.stringify(approvedData)),
+    projected,
     slots,
     drop,
     demoteTo,
@@ -441,6 +442,12 @@ function main(): void {
     warnings: [],
     next_steps: [],
   };
+
+  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
+    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+    console.error(`AVISO: ${warning}`);
+    result.warnings.push(warning);
+  }
 
   if (dryRun) {
     console.log(JSON.stringify(result, null, 2));
