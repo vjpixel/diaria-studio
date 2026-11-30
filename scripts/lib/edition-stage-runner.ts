@@ -1058,6 +1058,9 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           // dado a capturar aqui, com ou sem `--session-id` explícito.
           "json",
           "--no-session-persistence",
+          // #14501: acceptEdits não autoriza Skills no modo não interativo.
+          // Escrita e revisão pré-gate exigem o processo completo do humanizador.
+          ...(stage === 2 || preGate ? ["--allowedTools=Skill(humanizador)"] : []),
           ...sessionIdArgs,
           ...addDirArgs,
           // `--` antes do prompt posicional (#9579, mesma classe do #9577):
