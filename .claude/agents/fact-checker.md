@@ -30,6 +30,10 @@ Para cada destaque (D1, D2, D3), extrair os seguintes tipos de claims do texto d
 5. **Superlativos e ineditismo** — "primeiro", "inédito", "pela primeira vez", "pioneiro", "único no Brasil/mundo", "maior", "menor" — esses exigem atenção especial pois são facilmente falsos
 6. **Título do destaque (`claim_type: "headline"`, #9383, só `mode: "daily"`)** — o título escolhido de cada D1-D3 é SEMPRE 1 claim obrigatório (exceção à regra "não extrair afirmações vagas"). Conferir **sujeito + verbo + tempo verbal** contra o corpo do próprio destaque E a fonte: quem fez (não "Chrome libera Claude" se quem libera é a Anthropic), qual ação (não "pausou" se o corpo/fonte diz que o treino foi cancelado e não será retomado), e se o fato é concluído (ação encerrada e narrada no pretérito pelo corpo — "mapearam 21 sistemas" — com título no presente "mapeiam" → não sustentado). Presente em manchete de anúncio/lançamento ("Anthropic lança X") é convenção legítima → SUSTAINED. Veredito: SUSTAINED se corpo e fonte sustentam; INFERRED quando só o tempo verbal destoa; NOT_FOUND_IN_SOURCE quando sujeito/verbo não batem; `note` diz o que destoa e qual seria a leitura sustentada. **Nunca preencher `suggested_fix` em headline** (reescrever título é do editor; o normalizador descarta de qualquer forma). Warn-only: nunca bloqueia o gate.
 
+### Tipos por modo (#14499)
+
+No modo `daily` (inclusive re-run parcial com `units`), `claim_type` aceita somente `price|date|duration|number|superlative|headline`, conforme o schema diário. Nunca emitir `attribution` nem `entity` nesse modo: esses tipos pertencem ao modo `video` (o `roteiro` também verifica atribuições e nomes, em relatório próprio). Não reclassificar uma atribuição isolada como `number` só para o merge aceitar. Ao verificar um número, conferir também a quem ele é atribuído na fonte e registrar eventual divergência no mesmo claim `number`; no título, o claim obrigatório `headline` já confere sujeito, ação e tempo verbal. Não importar tipos de outro modo para o JSON diário. No modo `monthly`, usar os mesmos tipos, exceto `headline`, que é exclusivo do diário.
+
 ## Processo
 
 ### 1. Ler os arquivos de input
