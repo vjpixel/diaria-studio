@@ -140,6 +140,7 @@ export function baselineBucketFor(a: CategorizedArticle): { bucket: Bucket; drif
  * lancamento` dentro de `radar`). A regra é o que o tie-breaker decidiu.
  */
 export function tiebreakerVerdictFromRule(rule: string): Bucket {
+  if (rule === "semantic-tiebreaker-use_melhor") return "use_melhor";
   return rule === "semantic-tiebreaker-lancamento" ? "lancamento" : "radar";
 }
 
@@ -227,12 +228,12 @@ export interface ProductionSummary {
   /** tie-breaker × baseline, gabarito = seção publicada (3 vias: lancamento/radar/use_melhor/video). */
   tiebreakerVsBaseline: PairedComparison;
   tiebreakerCI: [number, number];
-  /** Restrito a itens cujo gabarito cabe na Choice de produção ({lancamento, radar}). */
+  /** Recorte binário histórico (#8211): gabarito lancamento ou radar. */
   inChoice: PairedComparison;
   inChoiceCI: [number, number];
   /** Confusão tie-breaker (linha) × publicado (coluna). */
   confusion: Record<string, Record<string, number>>;
-  /** Itens que o tie-breaker não tinha como acertar (gabarito fora da Choice). */
+  /** Itens fora do recorte binário histórico (inclui guias após #14531). */
   outOfChoice: Array<GradedDecision & { placement: Bucket }>;
   /** Erros do tie-breaker dentro da Choice. */
   inChoiceErrors: Array<GradedDecision & { placement: Bucket }>;
@@ -437,13 +438,13 @@ export function renderProductionReport(s: ProductionSummary): string {
   L.push(`| Gabarito offline #8211 | ${OFFLINE_CORRECT}/${OFFLINE_N} (${pct(OFFLINE_CORRECT, OFFLINE_N)}) | reprodução #8413: ${pctRange([OFFLINE_REPRO_RANGE[0], OFFLINE_REPRO_RANGE[1]])} |`);
   L.push("");
   L.push(`McNemar tie-breaker × default: só tie-breaker acerta ${t.mcnemar.b}, só default acerta ${t.mcnemar.c} — p exato ${fmtP(t.mcnemar.pValueExact)}.`);
-  L.push(`Dentro da Choice de produção ({lancamento, radar}): tie-breaker ${s.inChoice.aCorrect}/${s.inChoice.n} (${pct(s.inChoice.aCorrect, s.inChoice.n)}, IC ${pctRange(s.inChoiceCI)}) · default ${s.inChoice.bCorrect}/${s.inChoice.n}.`);
+  L.push(`Recorte binário histórico ({lancamento, radar}): tie-breaker ${s.inChoice.aCorrect}/${s.inChoice.n} (${pct(s.inChoice.aCorrect, s.inChoice.n)}, IC ${pctRange(s.inChoiceCI)}) · default ${s.inChoice.bCorrect}/${s.inChoice.n}.`);
   L.push("");
   L.push(`Confusão (linha = tie-breaker, coluna = publicado):`);
   const cols = ["lancamento", "radar", "use_melhor", "video"];
   L.push(`| | ${cols.join(" | ")} |`);
   L.push(`|---|${cols.map(() => "---").join("|")}|`);
-  for (const row of ["lancamento", "radar"]) {
+  for (const row of ["lancamento", "radar", "use_melhor"]) {
     L.push(`| ${row} | ${cols.map((c) => s.confusion[row]?.[c] ?? 0).join(" | ")} |`);
   }
   L.push("");
@@ -453,7 +454,7 @@ export function renderProductionReport(s: ProductionSummary): string {
     L.push("");
   }
   if (s.outOfChoice.length) {
-    L.push(`Fora da Choice — o tie-breaker não tinha como acertar (${s.outOfChoice.length}):`);
+    L.push(`Fora do recorte binário histórico (${s.outOfChoice.length}):`);
     for (const e of s.outOfChoice) L.push(`- ${e.edition} \`${e.rule}\` → publicado ${e.placement}: ${e.title} — ${e.url}`);
     L.push("");
   }
