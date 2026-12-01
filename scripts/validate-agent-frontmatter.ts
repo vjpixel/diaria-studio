@@ -84,6 +84,32 @@ export function findFrontmatterIssues(frontmatter: string): ValidationIssue[] {
     // Block scalars (|, >) are safe.
     if (value === "|" || value === ">") continue;
 
+    // Unquoted `description` — `#` at the start or after whitespace opens a
+    // YAML comment, and the parser silently drops the rest of the line (and
+    // the line stays "valid", so nothing else catches it). The description
+    // reaches the model truncated (#14604: 26 files, e.g. `(sem gate
+    // humano, #8205)` cut at " #"). Continuation lines of a multi-line plain
+    // scalar follow the same rule.
+    if (key === "description") {
+      const continuation: string[] = [];
+      for (let j = i + 1; j < lines.length && /^[ \t]+\S/.test(lines[j]); j++) {
+        continuation.push(lines[j].trim());
+      }
+      for (const part of [value, ...continuation]) {
+        const hashMatch = part.match(/(^|[ \t])#/);
+        if (!hashMatch) continue;
+        const at = (hashMatch.index ?? 0) + hashMatch[1].length;
+        issues.push({
+          line: i + 1,
+          key,
+          reason:
+            "unquoted description contains ' #' (YAML comment): the rest of the line is dropped; quote the value or drop the '#'",
+          excerpt: `… ${part.slice(Math.max(0, at - 20), Math.min(part.length, at + 30))} …`,
+        });
+        break;
+      }
+    }
+
     // Unquoted scalar — colons followed by space inside the value are
     // ambiguous to YAML and trigger "mapping values are not allowed here".
     const colonSpaceMatch = value.match(/:\s/);

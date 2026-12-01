@@ -1,6 +1,6 @@
 ---
 name: diaria-youtube
-description: Alias de `/diaria-publica AAMMDD --so horizontal` (#11209, #12620) — só o vídeo horizontal da edição no YouTube (@diariabr). O fluxo inteiro (metadados, capa, `--upload` pela API com a legenda — o padrão, #11385 —, link no D1, Studio como fallback) vive em `.claude/skills/diaria-publica/SKILL.md`. Uso — `/diaria-youtube AAMMDD [--video-url URL]`.
+description: Alias de `/diaria-publica AAMMDD --so horizontal` (#11209) — só o vídeo horizontal da edição no YouTube (@diariabr), com metadados, capa, upload pela API com a legenda e link no D1. O fluxo inteiro vive em `.claude/skills/diaria-publica/SKILL.md`. Uso — `/diaria-youtube AAMMDD [--video-url URL]`.
 ---
 
 # /diaria-youtube AAMMDD — alias (#11209)

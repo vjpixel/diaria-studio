@@ -1,6 +1,6 @@
 ---
 name: diaria-brevo-diaria
-description: Empacota o envio da edição diária pelo canal Brevo próprio do editor (segmento Pending da Beehiiv — reativação, `platform.config.json` → `brevo_diaria`). Desde #5772 (20/08/2026) este canal também faz parte do dispatch AUTOMÁTICO da Etapa 5/6 de `/diaria-edicao` (rascunho na 5, agendamento na 6) — esta skill continua existindo pro disparo MANUAL/ad-hoc (retry, execução fora do fluxo normal, `--max-add`/horário customizados). Uso — `/diaria-brevo-diaria AAMMDD`.
+description: Empacota o envio da edição diária pelo canal Brevo do editor (segmento Pending da Beehiiv, reativação; `platform.config.json` → `brevo_diaria`). O canal já faz parte do dispatch automático das Etapas 5/6 (#5772); esta skill é o disparo MANUAL/ad-hoc (retry, fora do fluxo, horário customizado). Uso — `/diaria-brevo-diaria AAMMDD`.
 ---
 
 # /diaria-brevo-diaria

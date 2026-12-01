@@ -1,6 +1,6 @@
 ---
 name: diaria-6-agendamento
-description: Roda a Etapa 6 (agendamento — gate humano + Schedule Kit + auto-reporter). Desde #7983 o caminho normal é `/diaria-5-publicacao` encadear pra cá sozinho na mesma sessão — use este comando pra RETOMAR quando isso não aconteceu. Uso — `/diaria-6-agendamento [AAMMDD]`.
+description: Roda a Etapa 6 (agendamento — gate humano + Schedule Kit + auto-reporter). Normalmente o `/diaria-5-publicacao` encadeia pra cá sozinho na mesma sessão (#7983); use este comando pra RETOMAR quando isso não aconteceu. Uso — `/diaria-6-agendamento [AAMMDD]`.
 ---
 
 # /diaria-6-agendamento

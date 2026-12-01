@@ -1,6 +1,6 @@
 ---
 name: diaria-stack
-description: Escreve o texto PRÓPRIO do post semanal do Radar de Notícias Stack (comunidade Circle da Stack, #11184) — abertura e descrição de cada item de Lançamentos, Use melhor e Radar, no ângulo de quem constrói com Lovable, Cursor, Claude Code, n8n e Replit, partindo da seleção da semana e das fontes oficiais dessas ferramentas (#10952). Agente `stack-writer` + humanizador + Clarice + validação mecânica, gravado na seleção que `scripts/publish-circle-stack.ts` publica. Termina APROVANDO o ciclo, com confirmação do editor, para o envio automático de segunda 06:00 BRT (task `Diaria-Circle-Stack-Weekly-Publish`, #11778), que manda o mesmo post por e-mail aos apoiadores do Clube para cima (recompensa "Atualiza AI" no apoia.se, tag `apoio-stack`, #14544); `--publish` envia na hora (o post sai PUBLICADO, sem rascunho), também só depois da confirmação do editor sobre a prévia. Uso — `/diaria-stack [AAMMDD-da-segunda] [--publish] [--reselect]`.
+description: Escreve o texto PRÓPRIO do post semanal do Radar de Notícias Stack na comunidade Circle (#11184) — abertura e descrição dos itens de Lançamentos, Use melhor e Radar, no ângulo de quem constrói. Termina APROVANDO o ciclo, com confirmação do editor, para o envio automático de segunda 06:00 BRT; `--publish` envia na hora (sai publicado). Uso — `/diaria-stack [AAMMDD-da-segunda] [--publish] [--reselect]`.
 disable-model-invocation: true
 ---
 
