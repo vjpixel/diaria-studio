@@ -489,7 +489,17 @@ estourou".
   aceitável mesmo fora daquela skill (o campo documenta QUE TIPO de sessão
   registrou, não literalmente qual comando rodou — não há um valor
   `SessionKind` dedicado pra esta skill e criar um só pra isso quebraria
-  todo consumidor existente do enum sem ganho real).
+  todo consumidor existente do enum sem ganho real). Gerar o marcador pelo
+  CLI, nunca por script temporário (#14557):
+  `npx tsx scripts/lib/issue-decisions.ts --print-decision-marker --pergunta "..." --resposta "..." --sessao develop`
+  (imprime só o marcador; o comentário é o marcador seguido do texto da
+  decisão).
+  **Decisão parcial com trabalho restante (#14557)** — a decisão fechou só
+  parte da issue e o resto é mecânico: rotear com `npx tsx
+  scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track
+  overnight --clear-decision-label --reason "..."` (ou `--track develop`).
+  Sem a flag, a label `decisao-registrada` faz o dry-run do #8230 recusar o
+  roteamento; nunca removê-la com `gh issue edit` cru.
   **Decisão sobre estado verificável (#10105)** — "manter a rampa
   pausada", "pode religar o clarice-novos": gerar o marcador com
   `estado_esperado`, que é o que o alarme decisão×toggle vigia:

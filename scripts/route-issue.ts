@@ -141,6 +141,16 @@
  * develop pedindo a decisão que o editor já tinha tomado
  * (`scripts/lib/route-reason-guard.ts`, `detectIgnoredDecision`).
  *
+ * ## Decisão parcial: `--clear-decision-label` (#14557)
+ *
+ * `decisao-registrada` é label de proveniência (#6223): o roteamento nunca a
+ * remove por padrão, e ela faz `classifyExecTrack` devolver `fora-de-rodada`.
+ * Quando a decisão do editor fechou só parte do trabalho e o resto é
+ * mecânico, `--track overnight|develop --clear-decision-label` remove a label
+ * junto com o roteamento (o dry-run do #8230 já projeta a issue sem ela) e o
+ * comentário registra a remoção. Os guards de decisão vigente (#12389) e de
+ * staleness (#11301) continuam valendo. Com outro track, a flag é erro.
+ *
  * ## Destravamento recente (#12545)
  *
  * `--track bloqueada` é recusado quando o roteamento confiável mais recente é
@@ -262,6 +272,9 @@ import { claimsToReleaseOnRoute, shouldReleaseClaimOnRoute, type RouteClaimRelea
 
 export type GhRunFn = (args: string[], cwd: string) => GhSpawnResult;
 
+/** #14557 — label de proveniência (#6223) que `--clear-decision-label` remove. */
+export const DECISION_PROVENIENCE_LABEL = "decisao-registrada";
+
 export interface RouteIssueOptions {
   issue: number;
   /** #10618 — repo da issue (`owner/name`). Ausente = diaria-studio (o
@@ -318,6 +331,12 @@ export interface RouteIssueOptions {
   /** #13605 — não soltar a claim da própria sessão depois do roteamento
    * (default: solta, ver `scripts/lib/route-claim-release.ts`). */
   keepClaim?: boolean;
+  /** #14557 — remover `decisao-registrada` ao rotear para `overnight`/
+   * `develop`. Caso de origem: decisão do editor que fechou só parte do
+   * trabalho, com o resto mecânico; a label de proveniência (#6223, nunca
+   * removida por padrão) fazia o dry-run do #8230 recusar o roteamento.
+   * Só aceita com esses dois tracks — nos demais é erro de uso. */
+  clearDecisionLabel?: boolean;
   /** #13671 — sessão que roteia (`--session-id`, injetado pelo hook). Só a
    * claim desta sessão é solta; ausente, nenhuma claim é solta. */
   sessionId?: string;
@@ -521,6 +540,11 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   if (options.dependsOn !== undefined && track !== "bloqueada") {
     return failResult(`--depends-on só é aceito com --track bloqueada (recebido --track ${track}).`);
   }
+  if (options.clearDecisionLabel && track !== "overnight" && track !== "develop") {
+    return failResult(
+      `--clear-decision-label só é aceito com --track overnight ou develop (recebido --track ${track}) (#14557).`,
+    );
+  }
 
   // #7270/#7288 — `--reason` passa a ser OBRIGATÓRIO pros dois vereditos que
   // ficam invisíveis pra sempre sem ele: `bloqueada` sem motivo registrado é
@@ -669,7 +693,15 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
       ? new Date(now.getTime() + vagueDeferralDays * 24 * 60 * 60 * 1000).toISOString()
       : undefined;
 
-  const plan = planRouteLabels(track, motivo);
+  // #14557 — `--clear-decision-label`: a decisão registrada fechou só parte
+  // do trabalho e o resto volta à fila. `decisao-registrada` é proveniência
+  // (#6223) e fica fora do `remove` por padrão; aqui entra por pedido
+  // explícito, antes do dry-run, que então projeta a issue já sem ela. O
+  // comentário `decisao-editor` da thread não é tocado.
+  const basePlan = planRouteLabels(track, motivo);
+  const plan = options.clearDecisionLabel
+    ? { add: basePlan.add, remove: [...basePlan.remove, DECISION_PROVENIENCE_LABEL] }
+    : basePlan;
 
   // Passo 0 (#8230) — dry-run: projeta o estado PÓS-escrita (labels + corpo
   // com o marcador `aguardando-ate:` já aplicado/removido) e roda
@@ -729,7 +761,10 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         `classifyExecTrack devolvendo "${dryRunTrack}" ≠ "${dryRunExpectedTrack}" — nenhuma label, marcador ou ` +
         `comentário foi escrito. Regra que venceu: ${describeMatchedRule(dryRun.matched)} — tem precedência ` +
         `sobre "${track}" (ver a docstring de precedência de classifyExecTrackWithRule em issue-exec-track.ts). ` +
-        `Remova/ajuste essa label primeiro, ou roteie pro track que classifyExecTrack de fato produziria.`,
+        `Remova/ajuste essa label primeiro, ou roteie pro track que classifyExecTrack de fato produziria.` +
+        (dryRun.matched === `label:${DECISION_PROVENIENCE_LABEL}` && (track === "overnight" || track === "develop")
+          ? ` Se a decisão fechou só parte do trabalho e o resto volta à fila, repita com --clear-decision-label (#14557).`
+          : ""),
     };
   }
 
@@ -810,7 +845,11 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         `: ${options.overrideDecision.trim()}`
       : "") +
     (options.overrideUnblock ? `\n\nSobreposição de destravamento recente: ${options.overrideUnblock.trim()}` : "") +
-    (options.overrideReroute ? `\n\nSobreposição do roteamento mais recente: ${options.overrideReroute.trim()}` : "");
+    (options.overrideReroute ? `\n\nSobreposição do roteamento mais recente: ${options.overrideReroute.trim()}` : "") +
+    (options.clearDecisionLabel && toRemove.includes(DECISION_PROVENIENCE_LABEL)
+      ? `\n\nLabel \`${DECISION_PROVENIENCE_LABEL}\` removida (--clear-decision-label, #14557): a decisão registrada ` +
+        "fechou só parte do trabalho; o restante volta à fila."
+      : "");
   let commentAction: CommentAction;
   const alreadyPosted = fetchedBefore.data.comments.some((c) => c.trim() === commentBody.trim());
   if (alreadyPosted) {
@@ -1112,6 +1151,8 @@ interface ParsedArgs {
   force?: boolean;
   /** #13605 — não soltar a claim da própria sessão. */
   keepClaim?: boolean;
+  /** #14557 — remover `decisao-registrada` (só overnight/develop). */
+  clearDecisionLabel?: boolean;
   /** #13671 — sessão que roteia (injetado pelo hook). */
   sessionId?: string;
 }
@@ -1140,6 +1181,7 @@ function parseRawArgs(argv: string[]): ParsedArgs | { error: string } {
     }
     else if (a === "--force") out.force = true;
     else if (a === "--keep-claim") out.keepClaim = true;
+    else if (a === "--clear-decision-label") out.clearDecisionLabel = true;
     else if (a === "--session-id") {
       const value = argv[++i];
       if (!value || value.startsWith("--")) return { error: `${a} exige valor` };
@@ -1199,6 +1241,7 @@ export function parseArgs(argv: string[]): RouteIssueOptions | { error: string }
     sessao: raw.sessao as SessionKind | undefined,
     force: raw.force,
     keepClaim: raw.keepClaim,
+    ...(raw.clearDecisionLabel ? { clearDecisionLabel: true } : {}),
     ...(raw.sessionId ? { sessionId: raw.sessionId } : {}),
     triagedAt: raw.triagedAt,
     overrideNewer: raw.overrideNewer,
@@ -1226,13 +1269,14 @@ function parseForCreateArgs(argv: string[]): ForCreateOptions | { error: string 
  */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/route-issue.ts",
-  booleans: ["for-create", "force", "keep-claim"],
+  booleans: ["for-create", "force", "keep-claim", "clear-decision-label"],
   values: ["issue", "track", "reason", "motivo", "until", "body", "depends-on", "sessao", "triaged-at", "override-newer", "override-decision", "override-unblock", "override-reroute", "session-id"],
   usage: [
     "uso: npx tsx scripts/route-issue.ts --issue N|owner/repo#N --track {track} [--reason <texto>] [--motivo <m>]",
     "  [--until AAAA-MM-DD] [--depends-on N] [--sessao continuo|overnight|develop] [--triaged-at <iso>]",
     "  [--override-newer <motivo>] [--override-decision <motivo>] [--override-unblock <motivo>]",
-    "  [--override-reroute <motivo>] [--force] [--keep-claim] [--session-id ID] [--help | -h]",
+    "  [--override-reroute <motivo>] [--force] [--keep-claim] [--clear-decision-label] [--session-id ID] [--help | -h]",
+    "  --clear-decision-label: só com --track overnight|develop; remove decisao-registrada (decisão parcial, #14557)",
     "uso: npx tsx scripts/route-issue.ts --for-create --track {track} [--motivo <m>] [--until AAAA-MM-DD] [--body <texto>]",
     "",
     "Sem --for-create aplica labels e comenta na issue (escrita real no GitHub).",
