@@ -79,7 +79,7 @@ Grava `_internal/fact-check-sources/d{N}.txt` com o texto completo de cada `arti
 
 1. `Agent` → `writer-destaque` × N — uma instância por destaque (n=1..N). Cada uma recebe:
    - `destaque_n`, `destaque` (= `highlights[N-1].article`), `category_label`
-     - **#3920: passe o `article` INTEIRO** (não enumere campos) — ele carrega `cluster_sources[]` quando a história teve cobertura múltipla (dedup). O writer usa isso pra emitir o bloco "Aprofunde:" e citar fatos das fontes extras. O `article.url` já é o link canônico (artigo mais completo do cluster).
+     - **#3920: passe o `article` INTEIRO** (não enumere campos) — ele carrega `cluster_sources[]` quando a história teve cobertura múltipla (dedup). O writer pode citar fatos das fontes extras, sem emitir bloco de fontes (#14529). O `article.url` já é o link canônico (artigo mais completo do cluster).
    - `peer_titles` (titles dos outros 2 — preserva voice diversity)
    - `edition_date`; `source_url` = `highlights[N-1].article.url` **literal** — a única URL permitida no link do título (#9252: writer headless já inventou URL "parecida"); `source_text_path` = o `path` da entrada com `destaque === N` no JSON do passo **0** acima (omitir se a entrada veio com `error`)
    - `out_path = {EDITION_DIR}/_internal/02-d{N}-draft.md`

@@ -13,14 +13,9 @@
  * `finalists` (fonte determinística, `merge-scored-chunks.ts`), o
  * `cluster_sources[]` que o `article` do highlight selecionado DEVERIA ter.
  *
- * Por que importa (#4838): o bônus de cobertura (`coverage-bonus.ts`, #3920)
- * já foi somado ao `score` do artigo ANTES do scorer-select rodar (em
- * `merge-scored-chunks.ts`) — sobrevive ao passo do LLM não importa o que
- * aconteça com `cluster_sources[]`. Mas o bloco "Aprofunde:" (writer + render)
- * só existe se `cluster_sources[]` chegar intacto no `article` que o
- * `writer-destaque` recebe. Sem este backstop, um highlight pode carregar o
- * bônus de score de uma cobertura ampla que o leitor nunca vê — exatamente o
- * sintoma que a issue #4838 descreve ("bônus ativo, entrega que não existe").
+ * #14529: preservado para que o fact-check receba todas as fontes extras
+ * e o scorer mantenha os metadados do bônus de cobertura. Não gera bloco
+ * de fontes na newsletter.
  *
  * Diferente dos 2 backstops irmãos (que PROMOVEM/DEMOVEM um highlight
  * inteiro), este apenas COMPLETA um campo do `article` já escolhido — nunca
