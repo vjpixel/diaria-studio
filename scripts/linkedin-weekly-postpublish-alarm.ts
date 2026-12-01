@@ -8,8 +8,9 @@ import { run as checkReplicatedAbsence } from "./check-replicated-absence.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { brtFireAt } from "./lib/linkedin-weekly-postpublish.ts";
 
-interface Expected { cycle: string; publishMonday: string; fireAt: string }
+interface Expected { cycle: string; publishMonday: string; fireAt: string; publishTime?: unknown }
 type Row = Record<string, unknown>;
 export function jsonLines(raw: string): Row[] {
   return raw.split("\n").filter(Boolean).map((line) => {
@@ -18,7 +19,8 @@ export function jsonLines(raw: string): Row[] {
 }
 /**
  * #14446: o run-log é append-only e guarda lixo histórico (texto cru de scripts antigos). Só conta
- * linha ilegível depois da última linha válida com timestamp <= fireAt: antes dela, a linha não
+ * linha ilegível depois da última linha válida com timestamp <= âncora (a publicação, #14583;
+ * o fireAt em marcador sem publishTime): antes dela, a linha não
  * pode ser um evento desta conferência. Sem essa âncora, toda linha ilegível conta.
  */
 export function malformedSince(logs: Row[], fire: number): boolean {
@@ -28,15 +30,29 @@ export function malformedSince(logs: Row[], fire: number): boolean {
   });
   return logs.slice(start).some(r => r.malformed);
 }
+/**
+ * #14583: instante a partir do qual um resultado conta como desta semana — a publicação
+ * (`publishMonday` + `publishTime` BRT), não o `fireAt`. A task desktop pode rodar minutos antes
+ * do `fireAt` (26w48: gravou às 12:47Z, `fireAt` 12:50Z, publicação 12:30Z) e esse resultado é
+ * válido. Marcador sem `publishTime` legível cai no `fireAt` (comportamento anterior, mais estrito);
+ * nunca passa do `fireAt`.
+ */
+export function freshSince(expected: Expected, fire: number): number {
+  if (typeof expected.publishTime !== "string") return fire;
+  let publish: number;
+  try { publish = Date.parse(brtFireAt(expected.publishMonday, expected.publishTime, 0)); } catch { return fire; }
+  return Number.isFinite(publish) ? Math.min(publish, fire) : fire;
+}
 /** Avalia só após 3h de tolerância; datas inválidas nunca contam como sucesso. */
 export function evaluate(expected: Expected, results: (Row | null)[], rotation: Row[], logs: Row[], now: Date): string[] {
   const fire = Date.parse(expected.fireAt);
   if (!Number.isFinite(fire)) return ["marcador com fireAt inválido"];
   if (now.getTime() < fire + 3 * 3600_000) return [];
   const problems: string[] = [];
-  const fresh = (r: Row | null): r is Row => !!r && Date.parse(String(r.em)) > fire;
+  const since = freshSince(expected, fire);
+  const fresh = (r: Row | null): r is Row => !!r && Date.parse(String(r.em)) > since;
   results.forEach((r, i) => {
-    if (!fresh(r)) problems.push(`${i === 0 ? "ln-feed-post-mention.json" : "ln-article-mention.json"}: resultado ausente, inválido ou anterior ao fireAt`);
+    if (!fresh(r)) problems.push(`${i === 0 ? "ln-feed-post-mention.json" : "ln-article-mention.json"}: resultado ausente, inválido ou anterior à publicação`);
   });
   const date = expected.publishMonday;
   const iso = /^\d{6}$/.test(date) ? `20${date.slice(0, 2)}-${date.slice(2, 4)}-${date.slice(4, 6)}` : date;
@@ -46,8 +62,8 @@ export function evaluate(expected: Expected, results: (Row | null)[], rotation: 
   const feed = results[0];
   const mentionRejected = fresh(feed) && feed.ok !== true;
   if (!mentionRejected && !rotation.some(r => r.kind === "linkedin_article" && (r.date === date || r.date === iso))) problems.push("registro linkedin_article da segunda ausente");
-  if (logs.some(r => r.agent === "linkedin-weekly-postpublish-check" && r.level === "error" && (r.details as Row | undefined)?.cycle === expected.cycle && Date.parse(String(r.timestamp)) > fire)) problems.push("evento error da conferência após fireAt (o alerta pode não ter sido entregue)");
-  if (rotation.some(r => r.malformed) || malformedSince(logs, fire)) problems.push("jsonl ilegível: não foi possível conferir todos os registros");
+  if (logs.some(r => r.agent === "linkedin-weekly-postpublish-check" && r.level === "error" && (r.details as Row | undefined)?.cycle === expected.cycle && Date.parse(String(r.timestamp)) > since)) problems.push("evento error da conferência após a publicação (o alerta pode não ter sido entregue)");
+  if (rotation.some(r => r.malformed) || malformedSince(logs, since)) problems.push("jsonl ilegível: não foi possível conferir todos os registros");
   return problems;
 }
 
