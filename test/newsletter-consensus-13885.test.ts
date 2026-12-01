@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildNewsletterConsensus, consensusUnscoredArticles, realTitle, renderNewsletterConsensus, storyDate, type ConsensusLink } from "../scripts/lib/newsletter-consensus.ts";
+import { buildNewsletterConsensus, consensusUnscoredArticles, realTitle, renderNewsletterConsensus, renderNewsletterConsensusSummary, storyDate, type ConsensusLink } from "../scripts/lib/newsletter-consensus.ts";
 import { applyDecisions, buildIntake, joinKey } from "../scripts/audit-newsletter-intake.ts";
 import { consensusAlwaysSenders, validateSenderRegistry } from "../scripts/lib/newsletter-senders.ts";
 const link = (url: string, title: string, newsletter: string, score: number | null = 70): ConsensusLink =>
@@ -172,5 +172,38 @@ describe("consenso por assunto #13885", () => {
     const on = buildIntake(threads, mk(true), scores, [], []).newsletter_consensus;
     assert.equal(on.length, 1); assert.equal(on[0].the_news, true); assert.equal(on[0].score, 75);
     assert.equal(buildIntake(threads, mk(false), scores, [], []).newsletter_consensus.length, 0);
+  });
+});
+
+describe("resumo consolidado do gate 4 #14498", () => {
+  it("ordena pelo melhor score, desempata por newsletters, corta depois de ordenar e preserva a auditoria", () => {
+    const groups = Array.from({length: 12}, (_, n) => ({
+      title: `Assunto ${n}`, url: `https://source${n}.test/article`, urls: [],
+      count: n === 10 ? 4 : 2, newsletters: ["A", "B"], score: n >= 10 ? 99 : n,
+      destino: n === 11 ? "D2, RADAR" : "fora da edição: corte", the_news: false,
+    }));
+    const original = structuredClone(groups);
+    const rows = renderNewsletterConsensusSummary(groups).filter((l) => l.startsWith("| Assunto ") && !l.includes("Newsletters"));
+    assert.equal(rows.length, 10);
+    assert.match(rows[0], /Assunto 10.*99.*—/);
+    assert.match(rows[1], /Assunto 11.*99.*✅ D2, RADAR/);
+    assert.match(rows[9], /Assunto 2/);
+    assert.deepEqual(groups, original);
+    assert.match(renderNewsletterConsensus(groups).join("\n"), /Assunto 0/);
+  });
+  it("reusa o cluster, score máximo e seção de qualquer membro; domínio sem título e sem exceção solo", () => {
+    const groups = build([
+      link("https://a.test/x", "Anthropic launches Claude Sonnet 5.5", "A <a@x.test>", 50),
+      link("https://b.test/y", "Introducing Claude Sonnet 5.5 on AWS", "B <b@x.test>", 90),
+      link("https://www.untitled.test/path", "(newsletter:A)", "a@x.test", null),
+      link("https://www.untitled.test/path", "(newsletter:B)", "b@x.test", null),
+    ], [{url: "https://a.test/x", destination: "USE MELHOR"}]);
+    const solo = {...groups[0], count: 1, title: "Solo", the_news: true};
+    const text = renderNewsletterConsensusSummary([...groups, solo]).join("\n");
+    assert.match(text, /\| Assunto \| Newsletters \| Score \| Na edição \|/);
+    assert.match(text, /\| A, B \| 90 \| ✅ USE MELHOR \|/);
+    assert.match(text, /\| untitled.test \|.*PENDENTE \| — \|/);
+    assert.doesNotMatch(text, /Solo|título pendente|\/path/);
+    assert.match(renderNewsletterConsensusSummary([]).join("\n"), /Nenhum assunto/);
   });
 });
