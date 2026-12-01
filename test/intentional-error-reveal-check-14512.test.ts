@@ -10,6 +10,7 @@ import {
   previousEditionEntries,
   extractRevealWindow,
   checkRevealAgainstPreviousEdition,
+  quotedTerms,
 } from "../scripts/lib/intentional-error-reveal-check.ts";
 import { runLints } from "../scripts/lint-test-email.ts";
 import type { IntentionalError } from "../scripts/lib/intentional-errors.ts";
@@ -219,5 +220,24 @@ describe("#14582: formato real do jsonl (só correct_value + reveal, sem wrong_v
     const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", onlyReveal);
     assert.equal(r.status, "confirmed");
     assert.match(r.detail, /igual ao registrado/);
+  });
+
+  it("review PR #14592: termo curto entre aspas não conta; número conta", () => {
+    assert.deepEqual(quotedTerms('escrevi "a" onde o correto é "de", e "9" onde era "8"; "IA" e "Gemini"'), ["9", "8", "Gemini"]);
+    const shortOnly: IntentionalError[] = [
+      { edition: "261127", error_type: "ortografico", is_feature: true, reveal: 'Na última edição, escrevi "a" onde o correto é "o".' },
+    ];
+    const email = "<p>Na última edição, escrevi a palavra Claudi onde o correto é Claude.</p>";
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", shortOnly).status, "unverifiable");
+  });
+
+  it("review PR #14592: reveal registrado não encontrado, sem outros valores → mensagem cita o reveal", () => {
+    const noTerms: IntentionalError[] = [
+      { edition: "261127", error_type: "factual", is_feature: true, reveal: "Na última edição, errei a data do lançamento." },
+    ];
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", noTerms);
+    assert.equal(r.status, "unverifiable");
+    assert.match(r.detail, /reveal registrado para a edição anterior 261127 não encontrado no e-mail/);
+    assert.doesNotMatch(r.detail, /^entrada do concurso/);
   });
 });

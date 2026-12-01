@@ -225,11 +225,16 @@ function segmentRunsShell(words) {
   const bin = binName(words[start]);
   if (SHELL_BINS.has(bin)) return shellReadsStdin(words, start);
   if (runsArgvAfterDoubleDash(words, start)) {
-    const k = words.indexOf("--", start + 1);
-    const w = words[k + 1];
-    const name = binName(w);
-    const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
-    if (k > 0 && name !== "." && SHELL_BINS.has(name) && plainOrSystem) return shellReadsStdin(words, k + 1);
+    // O comando depois de cada `--` é julgado de novo, inteiro (review da PR
+    // #14592): `-- env bash`, `-- nohup bash`, `-- timeout 300 bash` passam
+    // pelo tratamento de env/wrappers, e `npx -- tsx … run … -- bash` chega
+    // ao `--` de dentro pela recursão. Só nome nu ou caminho de bin do
+    // sistema logo depois do `--`: `-- /tmp/bash` é arquivo, não shell.
+    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
+      const w = words[k + 1];
+      const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
+      if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(k + 1))) return true;
+    }
   }
   if (!SHELL_WRAPPER_BINS.has(bin)) return false;
   for (let i = start + 1; i < words.length; i++) {

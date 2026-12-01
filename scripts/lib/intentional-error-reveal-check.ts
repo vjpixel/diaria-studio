@@ -169,12 +169,22 @@ export function containsTerm(haystack: string, value: string): boolean {
   return re.test(norm(haystack));
 }
 
-/** Pure: termos entre aspas (retas ou curvas) de um reveal registrado. */
+/**
+ * Tamanho mínimo de um termo entre aspas do reveal registrado para contar
+ * como valor esperado (review da PR #14592): palavra curta e comum entre
+ * aspas ("a", "de") confirmaria quase qualquer reveal. Número fica fora do
+ * piso: "9" no lugar de "8" é um erro factual legítimo.
+ */
+export const QUOTED_TERM_MIN_CHARS = 3;
+
+/** Pure: termos entre aspas (retas ou curvas) de um reveal registrado, só os
+ * com `QUOTED_TERM_MIN_CHARS`+ caracteres ou numéricos. */
 export function quotedTerms(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/["“”]([^"“”\n]{1,80})["“”]/g)) {
     const v = m[1].trim();
-    if (v.length > 0 && !out.includes(v)) out.push(v);
+    const numeric = /^\d+(?:[.,]\d+)*%?$/.test(v);
+    if ((v.length >= QUOTED_TERM_MIN_CHARS || (v.length > 0 && numeric)) && !out.includes(v)) out.push(v);
   }
   return out;
 }
@@ -244,7 +254,10 @@ export function checkRevealAgainstPreviousEdition(
       detail:
         prev.edition === null
           ? "nenhuma edição anterior registrada em intentional-errors.jsonl para conferir o reveal"
-          : `entrada do concurso da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
+          : storedReveals.length > 0
+            ? `reveal registrado para a edição anterior ${prev.edition} não encontrado no e-mail ` +
+              `(sem wrong_value/correct_value nem termo entre aspas para conferir); registrado: "${storedReveals[0].slice(0, 160)}"`
+            : `entrada do concurso da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
     };
   }
   const hit = values.find((v) => containsTerm(reveal, v));

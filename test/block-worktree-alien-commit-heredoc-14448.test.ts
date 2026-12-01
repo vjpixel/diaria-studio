@@ -271,6 +271,21 @@ describe("#14582: `--` seguido de shell depois de lançador (publica-phase.ts ru
     }
   });
 
+  it("review PR #14592: env/nohup/timeout depois do `--` e `npx -- tsx … run … --`", () => {
+    const run = "npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --background --";
+    for (const head of [
+      `${run} env bash <<'EOF'`,
+      `${run} nohup bash <<'EOF'`,
+      `${run} timeout 300 bash <<'EOF'`,
+      "npx -- tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal -- bash <<'EOF'",
+    ]) {
+      assert.deepEqual(commitTargetDirs(`${head}\ngit -C ../wt commit -m x\nEOF`, base), wt, head);
+    }
+    // Caminho fora dos bins do sistema logo depois do `--` segue sendo arquivo.
+    assert.equal(commandHasGitCommit(`${run} /tmp/bash <<'EOF'\ngit commit -m x\nEOF`), false);
+    assert.equal(commandHasGitCommit(`${run} env bash x.sh <<'EOF'\ngit commit -m x\nEOF`), false);
+  });
+
   it("sem shell depois do `--`, ou shell com script/-c, o corpo segue dado", () => {
     const run = "npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --";
     assert.equal(commandHasGitCommit(`${run} cat <<'EOF'\ngit commit -m x\nEOF`), false);

@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PUBLICA_PHASES_FILE } from "../scripts/lib/diaria/publica-phases.ts";
+import { PUBLICA_PHASES_FILE, buildPhaseEvent, deriveTasks, parsePhaseEvents } from "../scripts/lib/diaria/publica-phases.ts";
 import { currentHost } from "../scripts/lib/diaria/video-publish-authorization.ts";
 import { main as phaseMain, type PhaseCliDeps } from "../scripts/publica-phase.ts";
 
@@ -84,12 +84,31 @@ describe("#14582: o A3b espera a tarefa capa-teste-13192, não a capa do A2", ()
     assert.deepEqual(lines.map((l) => (JSON.parse(l) as { event: string }).event).filter((e) => e !== "spawned"), ["start", "end"]);
   });
 
+  it("review PR #14592: tarefa capa-teste-13192 sem fim e com PID morto aparece como orphaned", async () => {
+    // O wrapper grava start (com pid) e o filho morre antes do fim: simulado
+    // com um spawn que nunca volta não serve no teste, então o start do `run`
+    // é reproduzido pelo evento que ele gravaria.
+    const ev = buildPhaseEvent({
+      edition: ED, phase: "capa", part: "horizontal", event: "start", at: T0, attempt: 1,
+      sessionId: "S1", taskId: TASK, background: true, pid: 999_999, host: currentHost(),
+    });
+    const events = parsePhaseEvents(JSON.stringify(ev) + "\n").events;
+    const t = deriveTasks(events, { isPidAlive: () => false, host: currentHost() }).find((x) => x.task_id === TASK);
+    assert.equal(t?.status, "orphaned");
+    // A leitura da última linha sozinha nunca termina: por isso a prosa manda olhar o report/join.
+    assert.equal(ev.event, "start");
+  });
+
   it("SKILL.md e reference prescrevem a task_id fixa e a espera por ela", () => {
     const skill = readFileSync(".claude/skills/diaria-publica/SKILL.md", "utf8");
     const ref = readFileSync(".claude/skills/diaria-publica/reference/capa-teste-van-gogh.md", "utf8");
     assert.match(ref, /--phase capa --part horizontal --background --task-id capa-teste-13192/);
     assert.match(ref, /"task_id":"capa-teste-13192"/);
     assert.match(ref, /O `end` da `capa\/horizontal` do A2/);
+    // Review PR #14592: órfã encerra a espera como failed.
+    assert.match(ref, /como `orphaned`\) também encerra a espera, como falha/);
+    assert.match(ref, /--status failed --reason "geração das variantes órfã"/);
+    assert.match(skill, /tarefa `orphaned` no `report`\/`join` encerra a espera como `failed`/);
     const a3b = skill.slice(skill.indexOf("### Passo A3b"), skill.indexOf("### Passo A5"));
     assert.match(a3b, /--task-id capa-teste-13192/);
     assert.doesNotMatch(a3b, /esperar o `end`\/`error` da fase `capa`/);
