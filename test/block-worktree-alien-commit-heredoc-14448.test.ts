@@ -140,6 +140,31 @@ describe("#14495: corpo de heredoc que alimenta um shell é comando", () => {
     assert.deepEqual(commitTargetDirs(msg, base), [base]);
   });
 
+  it("review #14562 P2: cd no corpo roda num shell filho e não muda o alvo do commit de fora", () => {
+    assert.deepEqual(commitTargetDirs("bash <<EOF\ncd ../wt\nEOF\ngit commit -m x", base), [base]);
+    assert.deepEqual(commitTargetDirs("bash <<-'EOF'\n\tcd ../wt\n\tEOF\ngit commit -m x", base), [base]);
+    assert.deepEqual(commitTargetDirs("cat <<EOF | sh\ncd ../wt\nEOF\ngit commit -m x", base), [base]);
+    // Dentro do corpo, o cd vale para o commit do próprio corpo.
+    assert.deepEqual(commitTargetDirs("bash <<EOF\ncd ../wt && git commit -m x\nEOF", base), [resolve(base, "../wt")]);
+    assert.deepEqual(
+      commitTargetDirs("bash <<EOF\ncd ../wt\ngit commit -m a\nEOF\ngit commit -m b", base),
+      [resolve(base, "../wt"), base],
+    );
+    // Terminador colado no `)` de `$( … )`.
+    assert.deepEqual(commitTargetDirs("x=$(bash <<EOF\ncd ../wt\nEOF)\ngit commit -m x", base), [base]);
+  });
+
+  it("review #14562 P3: apóstrofo em comentário do corpo não engole o git commit de depois", () => {
+    const linha = "bash <<'EOF'\n# don't touch\necho ok\nEOF\ngit -C ../wt commit -m x";
+    assert.equal(commandHasGitCommit(linha), true);
+    assert.deepEqual(commitTargetDirs(linha, base), [resolve(base, "../wt")]);
+    const fim = "bash <<'EOF'\necho ok # don't\nEOF\ngit -C ../wt commit -m x";
+    assert.deepEqual(commitTargetDirs(fim, base), [resolve(base, "../wt")]);
+    // `#` dentro de string não é cortado.
+    const str = "bash <<'EOF'\ngit -C ../wt commit -m \"fix #1\"\nEOF";
+    assert.deepEqual(commitTargetDirs(str, base), [resolve(base, "../wt")]);
+  });
+
   it("hook: bash <<EOF com git -C <wt> commit, rodado de fora, é negado para outra sessão", () => {
     const { tmp, mainRepo, wt, toplevel } = setup();
     try {

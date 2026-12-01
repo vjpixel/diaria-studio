@@ -228,6 +228,11 @@ const HEREDOC_MARKER_SENTINEL = "__diaria_heredoc_14495__";
  * (`bash <<EOF`, `ssh h bash <<EOF`, `cat <<EOF | sh`). Heredoc de `cat > F`,
  * `git commit -F -`, `gh … --body-file -` segue sendo dado e sai.
  *
+ * O corpo mantido vira subshell (`(` antes, `)` no lugar do terminador),
+ * porque roda num shell filho: `bash <<EOF\ncd ../wt\nEOF\ngit commit` julga
+ * o `git commit` de fora no diretório original. Linhas de comentário do
+ * corpo saem (`commentEdits`), para um apóstrofo em `# don't` não abrir aspa.
+ *
  * Mesma direção de `withoutMessageHeredocs` (`lib/gh-target-repo.mjs`,
  * #14431, "never strip shell consumers"), mas aquele helper só remove os
  * consumidores de mensagem do `gh` e `cat > F`; aqui o `git commit -F - <<'EOF'`
@@ -264,16 +269,64 @@ export function keepShellHeredocBodies(command) {
         pipeline = [];
       }
     }
-    if (found && pipeline.some(segmentRunsShell)) keep.push([m.index, m.index + m[0].length]);
+    if (found && pipeline.some(segmentRunsShell)) keep.push({ m, line, nl });
   }
   if (keep.length === 0) return command;
+  // Edições `[início, fim, texto]` sobre `command`, aplicadas em ordem.
+  const edits = [];
+  for (const { m, line, nl } of keep) {
+    edits.push([m.index, m.index + m[0].length, " "]);
+    // Só o heredoc único da linha tem o corpo localizável com certeza (o
+    // corpo de um 2º heredoc vem depois do terminador do 1º); com mais de um,
+    // o corpo fica sem subshell, como antes.
+    if ((line.match(markerRe) ?? []).length !== 1 || nl === -1) continue;
+    // O corpo roda num processo filho: um `cd` lá dentro não muda o
+    // diretório dos comandos depois do heredoc. Embrulhar o corpo em `( … )`
+    // dá esse escopo em `commitTargetDirs` (review da PR #14562, P2).
+    const bodyStart = nl + 1;
+    const indent = m[0].startsWith("<<-") ? "[ \\t]*" : "";
+    const term = new RegExp(`^${indent}${m[2]}[ \\t]*$`, "m").exec(command.slice(bodyStart));
+    const bodyEnd = term ? bodyStart + term.index : command.length;
+    edits.push([bodyStart, bodyStart, "(\n"]);
+    edits.push(...commentEdits(command, bodyStart, bodyEnd));
+    if (term) edits.push([bodyEnd, bodyEnd + term[0].length, ")"]);
+    else edits.push([command.length, command.length, "\n)"]);
+  }
+  edits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   let out = "";
   let last = 0;
-  for (const [a, b] of keep) {
-    out += command.slice(last, a);
+  for (const [a, b, text] of edits) {
+    if (a < last) continue;
+    out += command.slice(last, a) + text;
     last = b;
   }
   return out + command.slice(last);
+}
+
+/**
+ * Comentários do corpo de um heredoc de shell mantido (review da PR #14562,
+ * P3): o apóstrofo de `# don't` é válido no bash, mas no tokenizer abria uma
+ * aspa sem par que engolia o resto do comando, inclusive o `git commit` de
+ * depois do heredoc. Sai a linha de comentário inteira, e o comentário de
+ * fim de linha quando o código antes dele não tem aspa, barra, crase nem `$`
+ * (com eles o `#` pode estar dentro de uma string, e cortar ali
+ * desbalancearia a linha).
+ */
+function commentEdits(command, start, end) {
+  const edits = [];
+  let pos = start;
+  while (pos < end) {
+    const nl = command.indexOf("\n", pos);
+    const lineEnd = nl === -1 || nl > end ? end : nl;
+    const line = command.slice(pos, lineEnd);
+    const hash = /(?:^|[ \t])#/.exec(line);
+    if (hash) {
+      const cut = hash.index + (line[hash.index] === "#" ? 0 : 1);
+      if (!/['"\\`$]/.test(line.slice(0, cut))) edits.push([pos + cut, lineEnd, ""]);
+    }
+    pos = lineEnd + 1;
+  }
+  return edits;
 }
 
 /** Tokenizer de `shellEntries`, sem o tratamento de heredoc. */
