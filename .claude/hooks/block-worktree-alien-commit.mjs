@@ -185,6 +185,24 @@ const SHELL_WRAPPER_BINS = new Set([
 // `xargs` fica de fora: ele mesmo lê o stdin, como argumentos
 // (`cat <<EOF | xargs echo bash`), nunca o repassa como script.
 
+/** Lançadores que rodam o comando escrito depois de `--` (#14582):
+ * `npx tsx scripts/publica-phase.ts run … -- bash <<'EOF'` executa o corpo
+ * do heredoc num shell. Valem `npx`, `tsx` e o `publica-phase.ts run` em
+ * qualquer posição (`node scripts/publica-phase.ts run … -- sh`). Na dúvida
+ * (um script que só recebe `-- bash` como argumento), o corpo é lido como
+ * comando: o guard falha fechado, nunca aberto. */
+const ARGV_DASHDASH_LAUNCHER_BINS = new Set(["npx", "tsx"]);
+
+function runsArgvAfterDoubleDash(words, start) {
+  if (!words.slice(start + 1).includes("--")) return false;
+  if (ARGV_DASHDASH_LAUNCHER_BINS.has(binName(words[start]))) return true;
+  const dd = words.indexOf("--", start + 1);
+  for (let i = start; i < dd - 1; i++) {
+    if (binName(words[i]) === "publica-phase.ts" && words[i + 1] === "run") return true;
+  }
+  return false;
+}
+
 function binName(word) {
   if (typeof word !== "string") return "";
   return (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.exe$/, "");
@@ -206,6 +224,13 @@ function segmentRunsShell(words) {
   }
   const bin = binName(words[start]);
   if (SHELL_BINS.has(bin)) return shellReadsStdin(words, start);
+  if (runsArgvAfterDoubleDash(words, start)) {
+    const k = words.indexOf("--", start + 1);
+    const w = words[k + 1];
+    const name = binName(w);
+    const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
+    if (k > 0 && name !== "." && SHELL_BINS.has(name) && plainOrSystem) return shellReadsStdin(words, k + 1);
+  }
   if (!SHELL_WRAPPER_BINS.has(bin)) return false;
   for (let i = start + 1; i < words.length; i++) {
     const w = words[i];

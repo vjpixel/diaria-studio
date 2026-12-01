@@ -252,3 +252,44 @@ describe("#14448: linha do corpo de heredoc não gera alvo fantasma", () => {
     }
   });
 });
+
+describe("#14582: `--` seguido de shell depois de lançador (publica-phase.ts run, npx, tsx)", () => {
+  const base = resolve(tmpdir(), "base-14582");
+  const wt = [resolve(base, "../wt")];
+
+  it("corpo de heredoc do `publica-phase.ts run … -- bash` é comando", () => {
+    const viaRun = "npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --background -- bash <<'EOF'\ngit -C ../wt commit -m x\nEOF";
+    assert.equal(commandHasGitCommit(viaRun), true);
+    assert.deepEqual(commitTargetDirs(viaRun, base), wt);
+    for (const head of [
+      "node scripts/publica-phase.ts run 261201 --phase capa --part horizontal -- sh <<'EOF'",
+      "tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal -- /usr/bin/bash <<EOF",
+      "npx tsx scripts/x.ts -- bash -s <<'EOF'",
+      "npx -- bash <<'EOF'",
+    ]) {
+      assert.deepEqual(commitTargetDirs(`${head}\ngit -C ../wt commit -m x\nEOF`, base), wt, head);
+    }
+  });
+
+  it("sem shell depois do `--`, ou shell com script/-c, o corpo segue dado", () => {
+    const run = "npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --";
+    assert.equal(commandHasGitCommit(`${run} cat <<'EOF'\ngit commit -m x\nEOF`), false);
+    assert.equal(commandHasGitCommit(`${run} bash script.sh <<'EOF'\ngit commit -m x\nEOF`), false);
+    assert.equal(commandHasGitCommit(`${run} sh -c 'cat > f' <<'EOF'\ngit commit -m x\nEOF`), false);
+    // `bash` antes do `--` é argumento, não o comando repassado.
+    assert.equal(commandHasGitCommit("npx tsx scripts/y.ts bash -- cat <<'EOF'\ngit commit -m x\nEOF"), false);
+    // Sem lançador conhecido, `-- bash` continua argumento comum.
+    assert.equal(commandHasGitCommit("python x.py -- bash <<'EOF'\ngit commit -m x\nEOF"), false);
+  });
+
+  it("hook: commit no worktree alheio dentro do corpo do run é negado", () => {
+    const { tmp, mainRepo, wt: wtDir, toplevel } = setup();
+    try {
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14448");
+      const cmd = `npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --background -- bash <<'EOF'\ngit -C "${wtDir}" commit -m x\nEOF`;
+      assert.equal(denyReason(hook(cmd, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

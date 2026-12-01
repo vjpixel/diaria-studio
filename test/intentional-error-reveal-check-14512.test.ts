@@ -176,3 +176,48 @@ describe("review pré-merge do #14512", () => {
     assert.equal(checkRevealAgainstPreviousEdition(email, "261130", JSONL).status, "mismatch");
   });
 });
+
+describe("#14582: formato real do jsonl (só correct_value + reveal, sem wrong_value)", () => {
+  // Cópia do formato das linhas de data/intentional-errors.jsonl de 261127 a 261201.
+  const REAL: IntentionalError[] = [
+    { edition: "261127", error_type: "ortografico", is_feature: true, correct_value: "ChatGPT", reveal: 'Na última edição, escrevi "ChatPGT" onde o correto é "ChatGPT".' },
+    { edition: "261130", error_type: "ortografico", is_feature: true, correct_value: "Claude", reveal: 'Na última edição, escrevi "Claudi" onde o correto é "Claude".' },
+  ];
+
+  it("cenário 261130 com o formato real: reveal da 261127 confirma", () => {
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", REAL);
+    assert.equal(r.status, "confirmed");
+    assert.equal(r.previous_edition, "261127");
+  });
+
+  it("só correct_value, sem reveal registrado: o valor correto no e-mail confirma", () => {
+    const onlyCorrect: IntentionalError[] = [{ edition: "261127", error_type: "ortografico", is_feature: true, correct_value: "ChatGPT" }];
+    assert.equal(checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", onlyCorrect).status, "confirmed");
+    const email = "<p>Na última edição, escrevi Claudi onde o correto é Claude.</p>";
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", onlyCorrect).status, "mismatch");
+  });
+
+  it("o valor errado vem do reveal registrado quando falta wrong_value", () => {
+    // O e-mail cita só o erro ("ChatPGT"), com outra redação: confirma pelo termo entre aspas do reveal.
+    const email = "<p>Na última edição, troquei as letras e escrevi ChatPGT. Valeu a quem achou!</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", REAL);
+    assert.equal(r.status, "confirmed");
+    assert.match(r.detail, /ChatPGT/);
+  });
+
+  it("reveal de HOJE no e-mail segue mismatch contra a anterior no formato real", () => {
+    const email = '<p>Na última edição, escrevi "Claudi" onde o correto é "Claude".</p>';
+    const r = checkRevealAgainstPreviousEdition(email, "261130", REAL);
+    assert.equal(r.status, "mismatch");
+    assert.match(r.detail, /"ChatPGT"/);
+  });
+
+  it("reveal registrado só como texto, sem correct_value: confirma pelo texto e pelos termos", () => {
+    const onlyReveal: IntentionalError[] = [
+      { edition: "261127", error_type: "ortografico", is_feature: true, reveal: 'Na última edição, escrevi "ChatPGT" onde o correto é "ChatGPT".' },
+    ];
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", onlyReveal);
+    assert.equal(r.status, "confirmed");
+    assert.match(r.detail, /igual ao registrado/);
+  });
+});
