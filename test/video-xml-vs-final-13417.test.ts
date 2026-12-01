@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { MULTI_AUDIO_FILE, multiAudioPartArgs, multiAudioRawPartArgs } from "../scripts/video-montagem.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brutoWav, methodLookup, type BrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
+import { brutoWav, methodLookup, xmlVsFinalScratchDir, type BrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
 import {
   alignFinalToBruto,
   clipReason,
@@ -55,7 +55,8 @@ import type { Word } from "../scripts/lib/diaria/video-montage.ts";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const fakeEdition = () => `7${String(Math.floor(Math.random() * 99999)).padStart(5, "0")}`;
-const NO_LOOKUP: BrutoLookup = { archiveRoot: null, montageEditionCache: () => null };
+/** Sem arquivo do HD nem cache da montagem; áudio de 16 kHz em `scratch` do diretório do teste (#14590). */
+const noLookup = (dir: string): BrutoLookup => ({ archiveRoot: null, montageEditionCache: () => null, scratchRoot: join(dir, "scratch") });
 const finderWith = (brutoFile: Finder["brutoFile"]): Finder => ({ mode: "local", list: async () => [], workDir: () => "/nao-existe-work", brutoFile });
 const plan = (files: NonNullable<PlanFileLite["source"]["files"]>): PlanFileLite => ({ plans: [], source: { fps: 30, path: files[0]?.path, files } });
 
@@ -119,7 +120,7 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
         { id: "b", path: "/nao-existe/b.mp4", frames: 30, offsetFrames: 120 },
       ]);
       const local: Record<string, string> = { "a.mp4": a, "b.mp4": b };
-      const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), NO_LOOKUP);
+      const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), noLookup(dir));
       assert.ok(res.wav, JSON.stringify(res));
       const w = parseWavPcm16(readFileSync(res.wav as string));
       assert.ok(Math.abs(w.samples.length / w.sampleRate - 5) < 0.05);
@@ -137,10 +138,10 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
         { id: "b", path: "/nao-existe/b.mp4", frames: 30, offsetFrames: 240 },
       ]);
       const local: Record<string, string> = { "a.mp4": a, "b.mp4": b };
-      const res = await brutoWav(edition, join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), NO_LOOKUP);
+      const res = await brutoWav(edition, join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), noLookup(dir));
       assert.equal(res.wav, null, "antes do #13417 o apad completava 7 s de silêncio e o cache valia");
       assert.ok(res.wav === null && /trecho de 7\.0 s de zeros digitais/.test(res.reason), JSON.stringify(res));
-      assert.equal(existsSync(join(tmpdir(), "diaria-video-xml-vs-final", edition, "bruto-multi-16k.wav")), false, "nada fica no cache");
+      assert.equal(existsSync(join(xmlVsFinalScratchDir(edition, noLookup(dir)), "bruto-multi-16k.wav")), false, "nada fica no cache");
     });
 
     it("cache com trecho longo de zeros digitais é descartado e o bruto é extraído de novo", async () => {
@@ -155,13 +156,13 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
         { id: "b", path: "/nao-existe/b.mp4", frames: 30, offsetFrames: 240 },
       ]);
       // O cache corrompido da 261117 em miniatura: duração certa (9 s), som só no 1º segundo.
-      const own = join(tmpdir(), "diaria-video-xml-vs-final", edition, "bruto-multi-16k.wav");
-      mkdirSync(join(tmpdir(), "diaria-video-xml-vs-final", edition), { recursive: true });
+      const own = join(xmlVsFinalScratchDir(edition, noLookup(dir)), "bruto-multi-16k.wav");
+      mkdirSync(xmlVsFinalScratchDir(edition, noLookup(dir)), { recursive: true });
       const bad = new Int16Array(9 * 16000);
       for (let i = 0; i < 16000; i++) bad[i] = Math.round(8000 * Math.sin(i / 5));
       writeWav(own, bad);
       const local: Record<string, string> = { "a.mp4": a, "b.mp4": b };
-      const res = await brutoWav(edition, join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), NO_LOOKUP);
+      const res = await brutoWav(edition, join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), noLookup(dir));
       assert.ok(res.wav, JSON.stringify(res));
       const w = parseWavPcm16(readFileSync(res.wav as string));
       assert.ok(Math.abs(w.samples.length / w.sampleRate - 9) < 0.05, `duração ${w.samples.length / w.sampleRate}`);
@@ -181,7 +182,7 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
         { id: "b", path: "/nao-existe/b.mp4", frames: 30, offsetFrames: 75 },
       ]);
       const local: Record<string, string> = { "a.mp4": a, "b.mp4": b };
-      const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), NO_LOOKUP);
+      const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async (_e, name) => local[name] ?? null), noLookup(dir));
       assert.ok(res.wav, JSON.stringify(res));
       const w = parseWavPcm16(readFileSync(res.wav as string));
       assert.ok(Math.abs(w.samples.length / w.sampleRate - 3.5) < 0.05);
@@ -201,7 +202,7 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
         { id: "a", path: "/nao-existe/a.mp4", frames: 240, offsetFrames: 0 },
         { id: "b", path: "/nao-existe/b.mp4", frames: 30, offsetFrames: 240 },
       ]);
-      const res = await brutoWav(fakeEdition(), work, pf, finderWith(async () => null), NO_LOOKUP);
+      const res = await brutoWav(fakeEdition(), work, pf, finderWith(async () => null), noLookup(dir));
       assert.equal(res.wav, null);
       assert.ok(res.wav === null && /concatenado da montagem/.test(res.reason) && /zeros digitais/.test(res.reason) && /refazer o áudio da montagem/.test(res.reason), JSON.stringify(res));
     });
@@ -211,7 +212,7 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
       const junk = join(dir, "a.mp4");
       writeFileSync(junk, "não é vídeo");
       const pf = plan([{ id: "a", path: junk, frames: 30, offsetFrames: 0 }]);
-      await assert.rejects(brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async () => null), NO_LOOKUP), /(ffmpeg|ffprobe) saiu/);
+      await assert.rejects(brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith(async () => null), noLookup(dir)), /(ffmpeg|ffprobe) saiu/);
     });
   });
 
@@ -220,7 +221,7 @@ describe("#13417 bug 1: extração truncada do bruto", () => {
     const work = join(dir, "work");
     mkdirSync(work, { recursive: true });
     writeWav(join(work, "audio.wav"), new Int16Array(8 * 16000));
-    const res = await brutoWav(fakeEdition(), work, plan([{ id: "a", path: "/x/a.mp4", frames: 30 }]), finderWith(async () => null), NO_LOOKUP);
+    const res = await brutoWav(fakeEdition(), work, plan([{ id: "a", path: "/x/a.mp4", frames: 30 }]), finderWith(async () => null), noLookup(dir));
     assert.ok(res.wav === null && /áudio da montagem/.test(res.reason) && /trecho de 8\.0 s de zeros digitais em 0\.0 s/.test(res.reason), JSON.stringify(res));
     assert.ok(existsSync(join(work, "audio.wav")), "o audio.wav é da montagem: recusado, nunca apagado");
   });

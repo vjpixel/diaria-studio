@@ -1,6 +1,6 @@
 ---
 name: scorer-select
-description: Roda no Stage 1 (#1611) após o merge dos chunks pontuados. Recebe os finalistas — top-N do pool (~15) + até 2 lançamentos oficiais de fronteira abaixo do corte, ou seja até N+2 (artigos completos já com score + bucket, top do pool) e faz a SELEÇÃO holística — escolhe os 6 destaques + ordem editorial + diversidade temática. Não recalcula scores (usa os do merge). Produz highlights[6] + runners_up; o all_scored completo é assemblado depois em TS (assemble-scored.ts).
+description: Roda no Stage 1 (#1611) após o merge dos chunks pontuados — recebe os finalistas (top-N do pool + até 2 lançamentos oficiais de fronteira) e faz a SELEÇÃO holística dos 6 destaques, com ordem editorial e diversidade temática. Não recalcula scores. Produz highlights[6] + runners_up.
 model: claude-opus-5-5
 effort: low
 tools: Read, Write, Bash

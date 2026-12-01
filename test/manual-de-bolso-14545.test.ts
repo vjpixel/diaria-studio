@@ -14,8 +14,9 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import {
   classifyManualDeBolsoPath,
@@ -54,9 +55,45 @@ import {
   pickManualDeBolsoFiles,
   planManualDeBolsoUpload,
 } from "../scripts/publish-manual-de-bolso.ts";
-import { checkIdempotency, parseManualDeBolsoKitState } from "../scripts/publish-manual-de-bolso-kit.ts";
+import {
+  checkIdempotency,
+  parseManualDeBolsoKitState,
+  runPublishManualDeBolsoKit,
+  stateFilePath,
+  type PublishManualDeBolsoKitDeps,
+} from "../scripts/publish-manual-de-bolso-kit.ts";
+import { runPublishManualDeBolso, type PublishManualDeBolsoDeps } from "../scripts/publish-manual-de-bolso.ts";
+import { buildManualDeBolsoTagSyncOptions } from "../scripts/sync-apoio-manual-de-bolso-tag-kit.ts";
+import { runKitApoioTagSync } from "../scripts/lib/kit-apoio-tag-sync.ts";
+import type { PrefStoreDeps } from "../scripts/lib/apoio-preferencias-store.ts";
+import { prefEmailHash, prefRecordKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const silent = () => {};
+
+/** Raiz temporária com as duas tags do guia e o `apoio_preferencias` dado. */
+function rootWith(apoioPreferencias: unknown): string {
+  const dir = mkdtempSync(join(tmpdir(), "manual-de-bolso-14579-"));
+  writeFileSync(
+    join(dir, "platform.config.json"),
+    JSON.stringify({
+      apoio_preferencias: apoioPreferencias,
+      kit_manual_de_bolso: { audience_tag: "tag-do-guia", hora_pratica_audience_tag: "tag-do-nucleo" },
+    }),
+  );
+  return dir;
+}
+
+async function prefStoreWith(optouts: Record<string, string[]>): Promise<PrefStoreDeps> {
+  const entries: Record<string, string> = {};
+  for (const [email, kinds] of Object.entries(optouts)) {
+    entries[await prefRecordKvKey(email)] = JSON.stringify({ optouts: kinds, updated_at: "2026-12-01T00:00:00.000Z" });
+  }
+  return {
+    listKeys: async (prefix) => Object.keys(entries).filter((k) => k.startsWith(prefix)),
+    getText: async (k) => entries[k] ?? null,
+  };
+}
 
 // ── 1. paths e chaves ─────────────────────────────────────────────────────
 
@@ -290,10 +327,63 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
     assert.equal(verifyManualDeBolsoAudience(buildTagFilter(7), f).verified, false);
   });
 
-  it("o sync da tag do guia aplica o opt-out do kind \"guia\" da central de preferências (#14537)", () => {
-    const src = readFileSync(resolve(ROOT, "scripts/sync-apoio-manual-de-bolso-tag-kit.ts"), "utf8");
-    assert.match(src, /loadSyncOptOut\(rootDir, "guia", log\)/);
-    assert.match(src, /^\s+optOut,$/m);
+  it("o sync da tag do guia aplica o opt-out do kind \"guia\"; a Hora Prática não tem opt-out (#14537, #14579)", async () => {
+    const root = rootWith({ enabled: true, piloto_niveis: ["patrono"] });
+    const prefStore = await prefStoreWith({ "saiu@x.com": ["guia"], "outro@x.com": ["stack"] });
+    let lido = false;
+    const espiao: PrefStoreDeps = {
+      listKeys: async (p) => {
+        lido = true;
+        return prefStore.listKeys(p);
+      },
+      getText: prefStore.getText,
+    };
+
+    const hora = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "hora-pratica", push: false, forceBlastRadius: false, log: silent, prefStore: espiao });
+    assert.equal(hora.optOut, undefined);
+    assert.equal(lido, false, "Hora Prática não lê o store");
+    assert.equal(hora.tagName, "tag-do-nucleo");
+    assert.deepEqual([...hora.niveis], ["patrono"]);
+
+    const guia = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "guia", push: true, forceBlastRadius: false, log: silent, prefStore: espiao });
+    assert.equal(guia.tagName, "tag-do-guia");
+    assert.equal(guia.optOut?.kind, "guia");
+    assert.deepEqual([...(guia.optOut?.hashes ?? [])], [await prefEmailHash("saiu@x.com")]);
+
+    // Quem saiu e tinha a tag sai dela; quem não pediu fica.
+    const reg = { added: [] as string[], removed: [] as string[] };
+    const r = await runKitApoioTagSync({
+      ...guia,
+      forceBlastRadius: true,
+      deps: {
+        findTagId: async () => 7,
+        createTag: async () => ({ id: 7 }),
+        fetchTagMembers: async () => [{ id: 1, email: "saiu@x.com" }, { id: 2, email: "fica@x.com" }],
+        fetchDesiredMembers: async () => [{ id: 1, email: "saiu@x.com" }, { id: 2, email: "fica@x.com" }],
+        applyAdd: async (m) => {
+          reg.added.push(m.email);
+        },
+        applyRemove: async (m) => {
+          reg.removed.push(m.email);
+        },
+      },
+    });
+    assert.equal(r.failed, 0);
+    assert.deepEqual(reg.removed, ["saiu@x.com"]);
+    assert.deepEqual(reg.added, []);
+  });
+
+  it("o sync com o piloto desligado não lê o store nem para o guia", async () => {
+    const root = rootWith({ enabled: false, piloto_niveis: ["patrono"] });
+    const guia = await buildManualDeBolsoTagSyncOptions({
+      rootDir: root,
+      publico: "guia",
+      push: false,
+      forceBlastRadius: false,
+      log: silent,
+      prefStore: { listKeys: async () => assert.fail("store lido com o piloto desligado"), getText: async () => null },
+    });
+    assert.equal(guia.optOut, undefined);
   });
 
   it("público desconhecido é erro, nunca default", () => {
@@ -363,5 +453,214 @@ describe("#14545 — publicação do guia no KV", () => {
     assert.equal(folderMonthMismatch("2612", "data/manual-de-bolso/2612-guia-de-prompts"), null);
     assert.match(folderMonthMismatch("2701", "data/manual-de-bolso/2612-guia-de-prompts/") ?? "", /2612/);
     assert.equal(folderMonthMismatch("2612", "data/manual-de-bolso/guia"), null);
+  });
+});
+
+// ── 5. main() dos publicadores, com I/O injetado (#14579) ─────────────────
+
+const DIR = "/guias/2612-guia-de-prompts";
+
+function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: boolean; readThrows?: boolean } = {}) {
+  const calls: string[] = [];
+  const kv = opts.kv ?? new Map<string, string>();
+  const logs: string[] = [];
+  const outs: string[] = [];
+  const deps: PublishManualDeBolsoDeps = {
+    rootDir: "/repo",
+    exists: (p) => p === DIR,
+    listDir: () => opts.files ?? ["guia.html", "guia.pdf"],
+    readText: () => GUIA,
+    readBytes: () => new Uint8Array(PDF),
+    loadEnv: () => calls.push("env"),
+    namespaceId: () => "ns",
+    upload: async (value, key) => {
+      calls.push(`upload ${key}`);
+      kv.set(key, opts.corrupt && key.endsWith(":pdf") ? "x" : value);
+    },
+    read: async (key) => {
+      calls.push(`read ${key}`);
+      if (opts.readThrows) throw new Error("KV fora do ar");
+      return kv.get(key) ?? null;
+    },
+    log: (m) => logs.push(m),
+    out: (l) => outs.push(l),
+  };
+  return { deps, calls, kv, logs, outs };
+}
+
+describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () => {
+  it("dry-run: 0, sem env, sem upload", async () => {
+    const t = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR], t.deps), 0);
+    assert.deepEqual(t.calls, []);
+  });
+
+  it("--push: PDF antes do HTML, releitura das duas chaves, 0", async () => {
+    const t = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], t.deps), 0);
+    assert.deepEqual(t.calls, [
+      "env",
+      "upload manual-de-bolso:2612:pdf",
+      "upload manual-de-bolso:2612",
+      "read manual-de-bolso:2612:pdf",
+      "read manual-de-bolso:2612",
+    ]);
+    assert.equal(JSON.parse(t.outs[0]).url, manualDeBolsoUrl("2612"));
+  });
+
+  it("--push com releitura divergente ou falhando: 1", async () => {
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], kvDeps({ corrupt: true }).deps), 1);
+    const falha = kvDeps({ readThrows: true });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], falha.deps), 1);
+    assert.match(falha.logs.join("\n"), /releitura falhou/);
+  });
+
+  it("entrada inválida sai 2, inclusive --aamm/--dir sem valor (#14579 item 3)", async () => {
+    for (const argv of [
+      ["--aamm", "--dir", DIR],
+      ["--aamm", "2612", "--dir"],
+      ["--aamm", "2612", "--aamm", "2612", "--dir", DIR],
+      ["--aamm", "2613", "--dir", DIR],
+      ["--aamm", "2612", "--dir", "/nao/existe"],
+      ["--aamm", "2612"],
+      ["--check"],
+    ]) {
+      const t = kvDeps();
+      assert.equal(await runPublishManualDeBolso(argv, t.deps), 2, argv.join(" "));
+      assert.ok(!t.calls.some((c) => c.startsWith("upload")), argv.join(" "));
+    }
+    const doisHtml = kvDeps({ files: ["a.html", "b.html", "c.pdf"] });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], doisHtml.deps), 2);
+    assert.deepEqual(doisHtml.calls, []);
+  });
+
+  it("--check: 0 com as duas chaves, 1 com alguma ausente; nunca grava", async () => {
+    const kv = new Map([["manual-de-bolso:2612", "x"], ["manual-de-bolso:2612:pdf", "y"]]);
+    const ok = kvDeps({ kv });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--check"], ok.deps), 0);
+    kv.delete("manual-de-bolso:2612:pdf");
+    const falta = kvDeps({ kv });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--check"], falta.deps), 1);
+    assert.ok(!falta.calls.some((c) => c.startsWith("upload")));
+  });
+});
+
+function kitDeps(opts: { state?: string; tagId?: number | null; members?: number; reread?: "ok" | "throw" | "diverge" } = {}) {
+  const calls: string[] = [];
+  const written: { path: string; content: string }[] = [];
+  const logs: string[] = [];
+  const statePath = stateFilePath("/repo", "2612");
+  let createdFilter: unknown;
+  const deps: PublishManualDeBolsoKitDeps = {
+    rootDir: "/repo",
+    loadEnv: () => {},
+    exists: (p) => p === "/tmp/email.html" || (p === statePath && opts.state !== undefined),
+    readText: (p) => (p === statePath ? (opts.state ?? "") : "<p>corpo</p>"),
+    writeState: (path, content) => {
+      written.push({ path, content });
+    },
+    readConfig: () => ({ audience_tag: "tag-do-guia", hora_pratica_audience_tag: "tag-do-nucleo" }),
+    resolveKit: () => ({ ok: true, config: { apiKey: "k" } as never }),
+    findTagIdByName: async (name) => {
+      calls.push(`findTag ${name}`);
+      return opts.tagId === undefined ? 42 : opts.tagId;
+    },
+    countKitTagMembers: async () => {
+      calls.push("count");
+      return opts.members ?? 5;
+    },
+    createBroadcast: async (input) => {
+      calls.push("create");
+      createdFilter = input.subscriber_filter;
+      return { id: 900 };
+    },
+    getBroadcast: async () => {
+      calls.push("reread");
+      if (opts.reread === "throw") throw new Error("503");
+      return { subscriber_filter: opts.reread === "diverge" ? buildTagFilter(7) : JSON.parse(JSON.stringify(createdFilter)) };
+    },
+    now: () => new Date("2026-12-01T12:00:00.000Z"),
+    log: (m) => logs.push(m),
+    out: () => {},
+  };
+  return { deps, calls, written, logs, statePath };
+}
+
+const KIT_ARGV = ["--aamm", "2612", "--publico", "guia", "--assunto", "Manual de dezembro", "--corpo", "/tmp/email.html"];
+
+describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", () => {
+  it("dry-run: 0 sem tocar no Kit nem gravar estado", async () => {
+    const t = kitDeps();
+    assert.equal(await runPublishManualDeBolsoKit(KIT_ARGV, t.deps), 0);
+    assert.deepEqual(t.calls, []);
+    assert.deepEqual(t.written, []);
+  });
+
+  it("--push: tag, rascunho, releitura e estado confirmado, 0", async () => {
+    const t = kitDeps();
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 0);
+    assert.deepEqual(t.calls, ["findTag tag-do-guia", "count", "create", "reread"]);
+    assert.equal(t.written.length, 1);
+    assert.equal(t.written[0].path, t.statePath);
+    assert.deepEqual(JSON.parse(t.written[0].content).guia, {
+      broadcastId: 900,
+      tagName: "tag-do-guia",
+      audienceConfirmed: true,
+      createdAt: "2026-12-01T12:00:00.000Z",
+    });
+  });
+
+  it("idempotência é conferida ANTES de qualquer chamada ao Kit: 2", async () => {
+    const state = JSON.stringify({ guia: { broadcastId: 7, tagName: "t", audienceConfirmed: true, createdAt: "x" } });
+    const t = kitDeps({ state });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    assert.deepEqual(t.calls, []);
+    assert.deepEqual(t.written, []);
+    // Outro público do mesmo mês segue livre, e o registro anterior é preservado.
+    const hora = kitDeps({ state });
+    const argv = [...KIT_ARGV, "--push"];
+    argv[3] = "hora-pratica";
+    assert.equal(await runPublishManualDeBolsoKit(argv, hora.deps), 0);
+    const gravado = JSON.parse(hora.written[0].content);
+    assert.equal(gravado.guia.broadcastId, 7);
+    assert.equal(gravado["hora-pratica"].tagName, "tag-do-nucleo");
+  });
+
+  it("releitura que falha ou diverge: estado gravado com audienceConfirmed false e exit 1", async () => {
+    for (const reread of ["throw", "diverge"] as const) {
+      const t = kitDeps({ reread });
+      assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 1, reread);
+      assert.equal(t.written.length, 1, reread);
+      const entry = JSON.parse(t.written[0].content).guia;
+      assert.equal(entry.broadcastId, 900);
+      assert.equal(entry.audienceConfirmed, false);
+      assert.match(t.logs.join("\n"), /FOI CRIADO/);
+    }
+    // Releitura que lança é tentada 2 vezes.
+    const t = kitDeps({ reread: "throw" });
+    await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps);
+    assert.equal(t.calls.filter((c) => c === "reread").length, 2);
+  });
+
+  it("tag ausente ou vazia no Kit: 2, sem criar broadcast nem gravar estado", async () => {
+    for (const o of [{ tagId: null }, { members: 0 }]) {
+      const t = kitDeps(o);
+      assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2, JSON.stringify(o));
+      assert.ok(!t.calls.includes("create"));
+      assert.deepEqual(t.written, []);
+    }
+  });
+
+  it("argumento malformado sai 2, nunca 1", async () => {
+    for (const argv of [
+      ["--aamm", "--publico", "guia", "--assunto", "x", "--corpo", "/tmp/email.html"],
+      ["--aamm", "2612", "--publico", "guia", "--assunto", "x", "--corpo"],
+      ["--aamm", "2612", "--publico", "conselho", "--assunto", "x", "--corpo", "/tmp/email.html"],
+      ["--aamm", "2612", "--publico", "guia", "--assunto", "x", "--corpo", "/nao/existe.html"],
+    ]) {
+      const t = kitDeps();
+      assert.equal(await runPublishManualDeBolsoKit(argv, t.deps), 2, argv.join(" "));
+      assert.deepEqual(t.calls, []);
+    }
   });
 });

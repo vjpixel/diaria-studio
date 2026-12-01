@@ -128,58 +128,116 @@ export function folderMonthMismatch(aamm: string, dir: string): string | null {
   return `a pasta começa com ${prefix}, mas --aamm é ${aamm}; confira o mês antes do --push`;
 }
 
-async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
-  const aamm = getStringArg(argv, "aamm", { example: "2612" });
+/**
+ * `getStringArg` lança `Error` comum para flag sem valor ou repetida; aqui é
+ * entrada inválida (exit 2, como o cabeçalho promete), não erro de execução.
+ */
+function inputArg(argv: string[], key: string, example: string): string | undefined {
+  try {
+    return getStringArg(argv, key, { example });
+  } catch (e) {
+    throw new ManualDeBolsoInputError((e as Error).message);
+  }
+}
+
+/** I/O injetável do publicador (#14579): os testes trocam disco e KV. */
+export interface PublishManualDeBolsoDeps {
+  rootDir: string;
+  exists: (path: string) => boolean;
+  listDir: (dir: string) => string[];
+  readText: (path: string) => string;
+  readBytes: (path: string) => Uint8Array;
+  loadEnv: () => void;
+  namespaceId: () => string;
+  upload: (value: string, key: string, cfg: { kvNamespaceId: string; contentType: string }) => Promise<void>;
+  read: (key: string, cfg: { kvNamespaceId: string }) => Promise<string | null>;
+  /** stderr */
+  log: (msg: string) => void;
+  /** stdout (JSON de resultado) */
+  out: (line: string) => void;
+}
+
+export function defaultPublishManualDeBolsoDeps(): PublishManualDeBolsoDeps {
+  return {
+    rootDir: REPO_ROOT,
+    exists: existsSync,
+    listDir: (dir) => readdirSync(dir),
+    readText: (path) => readFileSync(path, "utf-8"),
+    readBytes: (path) => new Uint8Array(readFileSync(path)),
+    loadEnv: () => loadProjectEnv(REPO_ROOT),
+    namespaceId: () => readRetrospectivaNamespaceId("ARTICLES"),
+    upload: (value, key, cfg) => uploadTextToWorkerKV(value, key, cfg),
+    read: (key, cfg) => getTextFromWorkerKV(key, cfg),
+    log: (msg) => console.error(`${LOG} ${msg}`),
+    out: (line) => console.log(line),
+  };
+}
+
+/**
+ * Corpo do CLI, com o I/O injetado. Devolve o exit code: 0 ok · 1 erro de
+ * execução ou releitura divergente · 2 entrada inválida. Nunca chama
+ * `process.exit`.
+ */
+export async function runPublishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDeps): Promise<number> {
+  try {
+    return await publishManualDeBolso(argv, deps);
+  } catch (e) {
+    const input = e instanceof ManualDeBolsoInputError;
+    deps.log(`${input ? "ERRO" : "erro fatal"}: ${(e as Error).message}`);
+    return input ? 2 : 1;
+  }
+}
+
+async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDeps): Promise<number> {
+  const aamm = inputArg(argv, "aamm", "2612");
   if (hasFlag(argv, "check")) {
     if (!aamm || !parseManualDeBolsoAamm(aamm)) throw new ManualDeBolsoInputError(`--aamm inválido: "${aamm ?? ""}"`);
-    loadProjectEnv(REPO_ROOT);
-    const kvNamespaceId = readRetrospectivaNamespaceId("ARTICLES");
+    deps.loadEnv();
+    const kvNamespaceId = deps.namespaceId();
     const presentes: Record<string, boolean> = {};
     for (const formato of ["html", "pdf"] as const) {
       const key = manualDeBolsoKvKey(aamm, formato);
-      presentes[key] = (await getTextFromWorkerKV(key, { kvNamespaceId })) !== null;
+      presentes[key] = (await deps.read(key, { kvNamespaceId })) !== null;
     }
-    console.log(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), presentes }));
-    if (Object.values(presentes).some((p) => !p)) process.exit(1);
-    return;
+    deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), presentes }));
+    return Object.values(presentes).some((p) => !p) ? 1 : 0;
   }
-  const dirArg = getStringArg(argv, "dir", { example: "data/manual-de-bolso/2612-guia-de-prompts" });
+  const dirArg = inputArg(argv, "dir", "data/manual-de-bolso/2612-guia-de-prompts");
   if (!aamm || !dirArg) {
     throw new ManualDeBolsoInputError("uso: --aamm AAMM --dir <pasta do guia> [--push]");
   }
-  const dir = resolve(REPO_ROOT, dirArg);
-  if (!existsSync(dir)) throw new ManualDeBolsoInputError(`pasta não encontrada: ${dir}`);
+  const dir = resolve(deps.rootDir, dirArg);
+  if (!deps.exists(dir)) throw new ManualDeBolsoInputError(`pasta não encontrada: ${dir}`);
 
   const mismatch = folderMonthMismatch(aamm, dir);
-  if (mismatch) console.error(`${LOG} AVISO: ${mismatch}`);
+  if (mismatch) deps.log(`AVISO: ${mismatch}`);
 
-  const files = pickManualDeBolsoFiles(readdirSync(dir));
-  const html = readFileSync(join(dir, files.html), "utf-8");
-  const pdf = new Uint8Array(readFileSync(join(dir, files.pdf)));
+  const files = pickManualDeBolsoFiles(deps.listDir(dir));
+  const html = deps.readText(join(dir, files.html));
+  const pdf = deps.readBytes(join(dir, files.pdf));
   const uploads = planManualDeBolsoUpload(aamm, html, pdf);
 
   for (const u of uploads) {
-    console.error(`${LOG} ${u.key} ← ${u.sourceBytes} bytes (${u.value.length} no KV)`);
+    deps.log(`${u.key} ← ${u.sourceBytes} bytes (${u.value.length} no KV)`);
   }
-  console.error(`${LOG} URL: ${manualDeBolsoUrl(aamm)} (PDF: ${manualDeBolsoUrl(aamm, "pdf")})`);
+  deps.log(`URL: ${manualDeBolsoUrl(aamm)} (PDF: ${manualDeBolsoUrl(aamm, "pdf")})`);
 
   if (!hasFlag(argv, "push")) {
-    console.error(`${LOG} dry-run — nada gravado. Use --push para publicar no KV ARTICLES.`);
-    return;
+    deps.log("dry-run — nada gravado. Use --push para publicar no KV ARTICLES.");
+    return 0;
   }
 
-  loadProjectEnv(REPO_ROOT);
-  const kvNamespaceId = readRetrospectivaNamespaceId("ARTICLES");
+  deps.loadEnv();
+  const kvNamespaceId = deps.namespaceId();
   for (const u of uploads) {
-    await uploadTextToWorkerKV(u.value, u.key, { kvNamespaceId, contentType: u.contentType });
+    await deps.upload(u.value, u.key, { kvNamespaceId, contentType: u.contentType });
   }
   // Releitura: o 2xx do upload não prova o que ficou gravado.
   const divergentes: string[] = [];
   for (const u of uploads) {
     let lido: string | null;
     try {
-      lido = await getTextFromWorkerKV(u.key, { kvNamespaceId });
+      lido = await deps.read(u.key, { kvNamespaceId });
     } catch (e) {
       divergentes.push(`${u.key} (releitura falhou: ${(e as Error).message})`);
       continue;
@@ -187,18 +245,14 @@ async function main(): Promise<void> {
     if (lido !== u.value) divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.length} chars`})`);
   }
   if (divergentes.length > 0) {
-    console.error(`${LOG} ERRO: releitura do KV não bate com o enviado: ${divergentes.join("; ")}`);
-    process.exit(1);
-    return;
+    deps.log(`ERRO: releitura do KV não bate com o enviado: ${divergentes.join("; ")}`);
+    return 1;
   }
-  console.error(`${LOG} publicado e conferido por releitura. ${manualDeBolsoUrl(aamm)}`);
-  console.log(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), pdf_url: manualDeBolsoUrl(aamm, "pdf"), keys: uploads.map((u) => u.key) }));
+  deps.log(`publicado e conferido por releitura. ${manualDeBolsoUrl(aamm)}`);
+  deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), pdf_url: manualDeBolsoUrl(aamm, "pdf"), keys: uploads.map((u) => u.key) }));
+  return 0;
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
-    const input = e instanceof ManualDeBolsoInputError;
-    console.error(`${LOG} ${input ? "ERRO" : "erro fatal"}: ${(e as Error).message}`);
-    process.exit(input ? 2 : 1);
-  });
+  runPublishManualDeBolso(process.argv.slice(2), defaultPublishManualDeBolsoDeps()).then((code) => process.exit(code));
 }

@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (188 arquivos)
+## Índice (192 arquivos)
 
-### `docs/` (171)
+### `docs/` (175)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -56,7 +56,11 @@
 | [`clarice-sync-daily-setup.md`](./clarice-sync-daily-setup.md) | Sync incremental diário do store Clarice | Mantém o store SQLite de contatos Clarice (usado por `clarice-build-segment.ts` e vizinhos) e a dashboard sincronizados com a Brevo, sem pagar o custo de um… |
 | [`clarice-unified-db.md`](./clarice-unified-db.md) | Store único de usuários da Clarice (#2647) | Um SQLite local (`data/clarice-subscribers/clarice-users.db`, keyed por email) que consolida o que antes vivia fragmentado e lossy em CSVs de tier, arquivos MV… |
 | [`claude-config-sync.md`](./claude-config-sync.md) | Sync de configuração do Claude Code entre máquinas (#4804) | O editor usa Claude Code em mais de uma máquina. `~/.claude` é local por máquina — sem isso, preferências (modelo, hooks, statusline, comandos, skills… |
+| [`claude-md-email-e-publicacao.md`](./claude-md-email-e-publicacao.md) | Publicação, e-mail e Clarice (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-md-historical-incidents.md`](./claude-md-historical-incidents.md) | Histórico narrativo extraído do CLAUDE.md (#7127) | Este arquivo agrega narrativa histórica — relatos de incidente, "achado ao vivo", "caso concreto que motivou", trajetória de decisão — extraída da seção… |
+| [`claude-md-merge-e-review.md`](./claude-md-merge-e-review.md) | Merge, review e classificação de issues (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
+| [`claude-md-operacao.md`](./claude-md-operacao.md) | Operação do pipeline (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
+| [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
 | [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo Codex CLI, que usa a assinatura ChatGPT — sem… |
