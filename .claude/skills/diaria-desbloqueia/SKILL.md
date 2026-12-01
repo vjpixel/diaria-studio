@@ -1,6 +1,6 @@
 ---
 name: diaria-desbloqueia
-description: Sessão SÓ DE DESBLOQUEIO — lê a issue inteira (corpo + TODOS os comentários) antes de perguntar, pede ao editor as AÇÕES que destravam issues na hora (bloqueada + fora-de-rodada), faz uma bateria batchada de perguntas, tria o bucket `overnight ·sem sinal`, grava tudo como comentário durável e re-rotea. Não implementa, não abre PR. Uso — `/diaria-desbloqueia [--issues N,M] [--track bloqueada|develop|sem-sinal|fora-de-rodada] [--skip-sem-sinal] [--incluir-engavetadas]`.
+description: Sessão SÓ DE DESBLOQUEIO — lê a issue inteira, com TODOS os comentários, antes de perguntar, pede ao editor as ações que destravam (bloqueada, fora-de-rodada, sem sinal), grava a resposta como comentário e re-rotea. Não implementa nem abre PR. Uso — `/diaria-desbloqueia [--issues N,M] [--track T] [--skip-sem-sinal]`.
 model: claude-opus-5-5
 effort: medium
 ---

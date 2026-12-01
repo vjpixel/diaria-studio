@@ -1,6 +1,6 @@
 ---
 name: diaria-mensal
-description: Gera o digest mensal da diar.ia.br agrupando os destaques publicados nas edições do mês em 3 narrativas temáticas (com Brasil garantido) + Use Melhor (3 tutoriais mais clicados) + Radar (7 links mais clicados). Uso — `/diaria-mensal --cycle YYMM-MM [--no-gate]` ou legado `/diaria-mensal YYMM`. Etapas 0-5, espelhando a numeração/semântica da diária (#2795) — 0 Preflight, 1 Coleta/Análise, 2 Escrita, 3 Imagens, 4 Revisão consolidada (gate humano, #2793), 5 Publicação Brevo. Gate único, consolidado na Etapa 4 (#5321 — 1, 2, 3 e 5 avançam sozinhas com banner, espelhando a diária).
+description: Gera o digest mensal da diar.ia.br — 3 narrativas temáticas dos destaques do mês (Brasil garantido) + Use Melhor e Radar por cliques. Etapas 0-5 espelhando a diária (#2795), gate único na Etapa 4. Uso — `/diaria-mensal --cycle YYMM-MM [--no-gate]` ou legado `/diaria-mensal YYMM`.
 ---
 
 # /diaria-mensal

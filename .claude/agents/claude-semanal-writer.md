@@ -1,6 +1,6 @@
 ---
 name: claude-semanal-writer
-description: "E-mail semanal 'Claude na semana' (#14329, skill `/diaria-claude-semanal`): escolhe entre os candidatos oficiais da semana (Anthropic/Claude) de 8 a 15 itens e escreve, para quem ASSINA o Claude, título em português, resumo de 2 a 3 frases e uma linha 'como usar' por item, nas seções Lançamentos, No dia a dia, Claude Code e Aprenda, mais a intro e 3 opções de assunto. Lê `_internal/01-candidates.json` e grava `_internal/02-draft.json`. Não publica nada."
+description: "E-mail semanal 'Claude na semana' (#14329) — escolhe de 8 a 15 itens oficiais da semana e escreve, para quem assina o Claude, título, resumo e uma linha 'como usar' por item, mais a intro e 3 assuntos. Lê `_internal/01-candidates.json` e grava `_internal/02-draft.json`. Não publica nada."
 model: claude-opus-5-5
 effort: low
 tools: Read, Write

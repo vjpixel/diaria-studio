@@ -1,6 +1,6 @@
 ---
 name: diaria-develop
-description: Sessão de desenvolvimento SUPERVISIONADA. Por padrão (#4319) trabalha o backlog aberto INTEIRO em 4 ondas priorizadas (bugs → bloqueadas → P0/P1 → resto) até nenhuma issue estar aberta; `goal_policy=blocked_only` volta ao escopo original (#2636/#4297) de só o backlog BLOQUEADO. O editor está presente e desbloqueia em tempo real (cola token, confirma conta, decide trade-off, autoriza blast-radius); a skill valida o desbloqueio deterministicamente (#573) e leva a issue ao merge reusando a maquinaria do overnight, PARALELIZANDO tudo que for seguro (issues que colidem em arquivo viram 1 PR só). Uso — `/diaria-develop [AAMMDD] [--issues N,M] [--only A-E] [--bugs] [--priority P0,P1,P2,P3] [--track overnight|develop|agendada|bloqueada|fora-de-rodada] [--wave-policy auto|per_wave] [--dry-run] [--no-implement] [--serial]`.
+description: Sessão de desenvolvimento SUPERVISIONADA, com o editor presente — trabalha o backlog aberto inteiro em 4 ondas (#4319, o padrão) ou só o bloqueado (`goal_policy=blocked_only`), desbloqueia ao vivo e leva ao merge em paralelo. Uso — `/diaria-develop [AAMMDD] [--issues N,M] [--only A-E] [--dry-run] [--serial]`.
 disable-model-invocation: true
 model: claude-opus-5-5
 effort: medium

@@ -1,6 +1,6 @@
 ---
 name: orchestrator-stage-2
-description: Etapa 2 do orchestrator diar.ia.br (escrita — newsletter + social em paralelo). Roda via `scripts/stage-2-run.ts` (#14031); este arquivo tem o caminho do runner e os passos fora dele (dispatch dos agentes, consertos por id, erro intencional no modo interativo, gate), e a prosa de fallback está em orchestrator-stage-2-fallback.md (#14113). Lido pelo orchestrator principal durante a execução — não é um subagente invocável diretamente.
+description: Etapa 2 do orchestrator diar.ia.br (escrita — newsletter + social em paralelo). Roda via `scripts/stage-2-run.ts` (#14031); aqui ficam os passos fora do runner (dispatch, consertos por id, erro intencional, gate) e o fallback está em orchestrator-stage-2-fallback.md. Não é um subagente invocável diretamente.
 ---
 
 > Este arquivo é referenciado por `orchestrator.md` via `@see`. Não executar diretamente.
