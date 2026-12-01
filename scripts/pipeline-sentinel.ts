@@ -5,6 +5,8 @@
  * Subcomandos (step-level — gate approvals):
  *   write  --edition AAMMDD --step N --outputs "file1,file2" [--session-id ID]
  *          (grava `session_id` = `--session-id` ou `CLAUDE_CODE_SESSION_ID`, #14038)
+ *   refresh-hashes --edition AAMMDD --step 4 --reason "ajuste editorial confirmado"
+ *          (preserva sessão/horário do gate; exige outputs presentes e sem conflitos editoriais)
  *   assert --edition AAMMDD --step N [--outputs "file1,file2"] [--sync-hint]
  *   exists --edition AAMMDD --step N
  *
@@ -61,6 +63,7 @@
  * sem bloquear) quando a violação for um falso-positivo conhecido.
  */
 
+import { checkEditionSyncConflicts } from "./lib/invariant-checks/stage-4.ts";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
@@ -83,6 +86,7 @@ import {
   sentinelExists,
   writeMarker,
   writeSentinel,
+  refreshStage4Hashes,
   type AssertResult,
 } from "./lib/pipeline-state.js";
 import {
@@ -516,6 +520,19 @@ function main(): void {
   }
 
   switch (subcmd) {
+    case "refresh-hashes": {
+      try {
+        if (step !== 4) throw new Error("refresh-hashes aceita apenas --step 4");
+        const conflicts = checkEditionSyncConflicts(editionDir);
+        if (conflicts.length) throw new Error(conflicts.map((v) => v.message).join("\n"));
+        refreshStage4Hashes(editionDir, args.reason ?? "");
+        console.log("hashes do gate 4 atualizados; sessão e horário originais preservados");
+      } catch (e) {
+        console.error(`[error] ${e instanceof Error ? e.message : String(e)}`);
+        process.exit(1);
+      }
+      break;
+    }
     case "write": {
       if (!args.outputs) {
         console.error("[error] --outputs é obrigatório para write");
