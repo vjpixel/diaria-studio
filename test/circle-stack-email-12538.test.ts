@@ -114,7 +114,7 @@ describe("render do e-mail (#12538)", () => {
       assert.equal(u.searchParams.get("utm_medium"), "email", h);
     }
     assert.match(e.html, /Agora o agente roda em segundo plano\./);
-    assert.match(e.html, /n&iacute;vel N&uacute;cleo/);
+    assert.match(e.html, /a partir do Clube/); // #14544: o Atualiza AI é do Clube para cima
   });
 
   it("o e-mail não abre com o rótulo \"Radar de Notícias Stack\" nem explica o que é o post", () => {
@@ -246,6 +246,12 @@ describe("publish-circle-stack-email-kit (#12538)", () => {
   it("audiência é Clube e acima; Comunidade fica fora (#12613)", () => {
     assert.deepEqual([...STACK_EMAIL_NIVEIS], ["apoiador", "mantenedor", "patrono"]);
     assert.ok(!STACK_EMAIL_NIVEIS.includes("amigo"));
+  });
+
+  it("rodapé do e-mail diz Clube para cima, não 'nível Núcleo' (#14544)", () => {
+    const html = renderStackEmail(selection()).html;
+    assert.match(html, /apoia a diar\.ia\.br a partir do Clube/);
+    assert.doesNotMatch(html, /n&iacute;vel N&uacute;cleo|nível Núcleo/);
   });
 
   it("dry-run grava a prévia, lista o que recusaria e não chama o Kit", async () => {

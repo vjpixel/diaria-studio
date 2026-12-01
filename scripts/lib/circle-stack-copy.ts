@@ -35,6 +35,13 @@
  */
 
 import { firstParagraph, type CircleStackItem, type CircleStackSelection } from "./circle-stack-render.ts";
+import { isPlanoGratuitoSourceUrl } from "./plano-gratuito-fontes.ts";
+import {
+  hasPlanoGratuitoSeloLiteral,
+  parsePlanoGratuitoSelo,
+  planoGratuitoSeloProblems,
+  type PlanoGratuitoSelo,
+} from "./plano-gratuito-selo.ts";
 
 /**
  * Teto da abertura (#11783): o alvo é ~200 caracteres em 2 ou 3 frases curtas.
@@ -91,6 +98,13 @@ export interface StackWriterItem {
   tool: string | null;
   /** Descrição já gravada na seleção (rodada anterior ou editada à mão). */
   currentNote: string | null;
+  /**
+   * #14538: o link é fonte oficial (`isPlanoGratuitoSourceUrl`)? Só
+   * nesses itens o selo "Plano gratuito: sim/não" pode entrar.
+   */
+  officialSource: boolean;
+  /** #14538: selo já gravado na seleção (rodada anterior), ou null. */
+  currentPlanoGratuito: PlanoGratuitoSelo | null;
 }
 
 export interface StackWriterDestaque {
@@ -180,6 +194,8 @@ export function buildStackWriterInput(
         why: it.why,
         tool: stackCourseTool(it.url),
         currentNote: it.stackNote?.trim() ? it.stackNote.trim() : null,
+        officialSource: isPlanoGratuitoSourceUrl(it.url),
+        currentPlanoGratuito: it.planoGratuito ?? null,
       });
     }
   }
@@ -290,10 +306,17 @@ export function stackCopyTextProblems(text: string, maxChars: number): string[] 
   return problems;
 }
 
+/** Descrição de um item de lista, com o selo de plano gratuito opcional (#14538). */
+export interface StackCopyNote {
+  url: string;
+  stackNote: string;
+  planoGratuito?: PlanoGratuitoSelo;
+}
+
 export interface StackCopy {
   cycle: string;
   opening: string;
-  notes: { url: string; stackNote: string }[];
+  notes: StackCopyNote[];
   /** #12549 item 6: presente só quando o insumo tinha `video`. */
   videoDescription?: string;
 }
@@ -306,6 +329,26 @@ export interface ParseStackCopyOptions {
    * mensagem de recusa de um `videoDescription` a mais dizer o motivo.
    */
   videoUnavailableReason?: string;
+}
+
+/**
+ * Pure (#14538): problemas do selo de plano gratuito de um item de lista. O
+ * trecho tem de estar no texto que o `stack-writer` recebeu do item (título,
+ * corpo, "por que importa"), e o link tem de ser oficial (`isPlanoGratuitoSourceUrl`). O mesmo teste
+ * roda na escrita (`parseStackCopy`) e na leitura da seleção antes do envio
+ * (`publish-circle-stack.ts`), que pega o selo posto à mão.
+ */
+export function stackPlanoGratuitoProblems(
+  selo: PlanoGratuitoSelo,
+  item: { url: string; title: string; body: string; why: string; titleOriginal?: string },
+  where: string,
+): string[] {
+  return planoGratuitoSeloProblems(selo, {
+    url: item.url,
+    isOfficialUrl: isPlanoGratuitoSourceUrl,
+    sourceTexts: [item.title, item.titleOriginal ?? "", item.body, item.why],
+    where,
+  });
 }
 
 /**
@@ -359,8 +402,9 @@ export function parseStackCopy(
         : `videoDescription sem vídeo da semana na seleção${why} — apague o campo`,
     );
   }
-  const notes: { url: string; stackNote: string }[] = [];
+  const notes: StackCopyNote[] = [];
   const seen = new Set<string>();
+  const itemByUrl = new Map(input.items.map((i) => [i.url, i]));
   if (Array.isArray(rec.notes)) {
     rec.notes.forEach((n: unknown, i: number) => {
       const nr = (n && typeof n === "object" ? n : {}) as Record<string, unknown>;
@@ -372,7 +416,17 @@ export function parseStackCopy(
       if (seen.has(nr.url)) problems.push(`notes[${i}]: URL repetida (${nr.url})`);
       seen.add(nr.url);
       for (const p of stackCopyTextProblems(nr.stackNote, STACK_COPY_NOTE_MAX_CHARS)) problems.push(`notes[${i}] (${nr.url}): ${p}`);
-      notes.push({ url: nr.url, stackNote: nr.stackNote.trim() });
+      // #14538: o selo só entra pelo campo `planoGratuito`, conferido contra o texto do item.
+      if (hasPlanoGratuitoSeloLiteral(nr.stackNote)) {
+        problems.push(`notes[${i}] (${nr.url}): "Plano gratuito:" escrito na descrição — o selo vai só no campo planoGratuito, com o trecho da fonte (#14538)`);
+      }
+      const selo = parsePlanoGratuitoSelo(nr.planoGratuito);
+      if (selo.error !== null) problems.push(`notes[${i}] (${nr.url}): planoGratuito: ${selo.error}`);
+      const item = itemByUrl.get(nr.url);
+      if (selo.selo && item) {
+        problems.push(...stackPlanoGratuitoProblems(selo.selo, item, `notes[${i}] (${nr.url})`));
+      }
+      notes.push({ url: nr.url, stackNote: nr.stackNote.trim(), ...(selo.selo ? { planoGratuito: selo.selo } : {}) });
     });
   }
   for (const url of expected) if (!seen.has(url)) problems.push(`sem stackNote para ${url}`);
@@ -391,9 +445,15 @@ export function parseStackCopy(
  */
 export function applyStackCopy<S extends CircleStackSelection>(sel: S, copy: StackCopy): S {
   if (copy.cycle !== sel.cycle) throw new Error(`Cópia do ciclo ${copy.cycle} aplicada na seleção ${sel.cycle}`);
-  const byUrl = new Map(copy.notes.map((n) => [n.url, n.stackNote]));
+  const byUrl = new Map(copy.notes.map((n) => [n.url, n]));
+  // #14538: a cópia é completa, então item sem selo na cópia perde o selo de uma rodada anterior.
   const withNote = (items: CircleStackItem[]): CircleStackItem[] =>
-    items.map((it) => (byUrl.has(it.url) ? { ...it, stackNote: byUrl.get(it.url) as string } : it));
+    items.map((it) => {
+      const n = byUrl.get(it.url);
+      if (!n) return it;
+      const { planoGratuito: _old, ...rest } = it;
+      return { ...rest, stackNote: n.stackNote, ...(n.planoGratuito ? { planoGratuito: n.planoGratuito } : {}) };
+    });
   if (copy.videoDescription !== undefined && !sel.video) throw new Error(`Cópia do ciclo ${copy.cycle} traz videoDescription, mas a seleção não tem vídeo`);
   return {
     ...sel,

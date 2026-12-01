@@ -33,6 +33,7 @@ import {
   type CircleStackSelection,
 } from "./circle-stack-render.ts";
 import { buildHtmlDocument } from "./shared/html-document.ts";
+import { formatPlanoGratuitoSelo } from "./plano-gratuito-selo.ts";
 
 export interface CircleStackPreviewHtmlInput {
   /** Seleção com as exclusões já aplicadas (a mesma que o render recebe). */
@@ -98,6 +99,13 @@ function originalLine(it: CircleStackItem): string {
   return `<div class="orig">Original: ${esc(orig)}${it.titleReviewed ? " · revisado" : ""}</div>`;
 }
 
+/** #14538: o selo de plano gratuito e o trecho da fonte que o sustenta, para o editor conferir. */
+function seloLine(it: CircleStackItem): string {
+  const s = it.planoGratuito;
+  if (!s?.trecho?.trim()) return "";
+  return `<div class="small">${esc(formatPlanoGratuitoSelo(s.valor))} · fonte: &ldquo;${esc(s.trecho)}&rdquo;</div>`;
+}
+
 function stackBlock(text: string, label = "Texto para a Stack"): string {
   return `<div class="stack"><span class="label">${esc(label)}</span>${paras(text)}</div>`;
 }
@@ -120,7 +128,7 @@ function listSection(heading: string, items: readonly CircleStackItem[], sel: Ci
     .map((it) => {
       const note = it.stackNote?.trim();
       const desc = note ? stackBlock(note) : paras(it.body);
-      return `<li><h3>${esc(it.title)}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${sourceRef(it)}</li>`;
+      return `<li><h3>${esc(it.title)}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${seloLine(it)}${sourceRef(it)}</li>`;
     })
     .join("\n");
   return `<section class="box"><h2>${esc(heading)}</h2><ul class="items">\n${lis}\n</ul></section>`;
