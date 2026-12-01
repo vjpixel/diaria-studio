@@ -44,9 +44,22 @@ describe("#14604 detector de comentário YAML no description", () => {
     assert.equal(commentIssues("description: #123 faz algo").length, 1);
   });
 
-  it("acusa ' #' na linha de continuação de um plain multi-linha", () => {
+  it("acusa ' #' na linha de continuação e reporta a linha do '#'", () => {
     const fm = "description: Primeira parte\n  segunda parte #42 some\nmodel: x";
-    assert.equal(commentIssues(fm).length, 1);
+    const issues = commentIssues(fm);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].line, 2);
+  });
+
+  it("não acusa block scalar com chomping/indentação/comentário", () => {
+    for (const ind of [">-", "|+", "|2", "> # c"]) {
+      assert.deepEqual(commentIssues(`description: ${ind}\n  Faz algo #7983 aqui.\nmodel: x`), [], ind);
+    }
+  });
+
+  it("não acusa aspas que abrem numa linha e fecham em outra", () => {
+    assert.deepEqual(commentIssues('description: "a\n  b #1 c"\nmodel: x'), []);
+    assert.deepEqual(commentIssues("description: 'a\n  b #1 c'\nmodel: x"), []);
   });
 
   it("aceita '(#N)' colado (sem espaço antes do #)", () => {

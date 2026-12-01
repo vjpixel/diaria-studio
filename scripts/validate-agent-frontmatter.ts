@@ -81,8 +81,13 @@ export function findFrontmatterIssues(frontmatter: string): ValidationIssue[] {
     const isDoubleQuoted = value.startsWith('"') && value.endsWith('"');
     if (isSingleQuoted || isDoubleQuoted) continue;
 
-    // Block scalars (|, >) are safe.
-    if (value === "|" || value === ">") continue;
+    // Block scalars are safe — `|`/`>` plus chomping/indentation indicators
+    // and an optional trailing comment (`>-`, `|+`, `|2`, `> # c`, #14604).
+    if (/^[|>][-+0-9]*\s*(#.*)?$/.test(value)) continue;
+
+    // Quote opened here and closed on a later line: a `#` inside it is
+    // literal text, not a comment (#14604).
+    const opensMultiLineQuote = value.startsWith('"') || value.startsWith("'");
 
     // Unquoted `description` — `#` at the start or after whitespace opens a
     // YAML comment, and the parser silently drops the rest of the line (and
@@ -90,17 +95,17 @@ export function findFrontmatterIssues(frontmatter: string): ValidationIssue[] {
     // reaches the model truncated (#14604: 26 files, e.g. `(sem gate
     // humano, #8205)` cut at " #"). Continuation lines of a multi-line plain
     // scalar follow the same rule.
-    if (key === "description") {
-      const continuation: string[] = [];
+    if (key === "description" && !opensMultiLineQuote) {
+      const parts: { text: string; line: number }[] = [{ text: value, line: i + 1 }];
       for (let j = i + 1; j < lines.length && /^[ \t]+\S/.test(lines[j]); j++) {
-        continuation.push(lines[j].trim());
+        parts.push({ text: lines[j].trim(), line: j + 1 });
       }
-      for (const part of [value, ...continuation]) {
+      for (const { text: part, line } of parts) {
         const hashMatch = part.match(/(^|[ \t])#/);
         if (!hashMatch) continue;
         const at = (hashMatch.index ?? 0) + hashMatch[1].length;
         issues.push({
-          line: i + 1,
+          line,
           key,
           reason:
             "unquoted description contains ' #' (YAML comment): the rest of the line is dropped; quote the value or drop the '#'",

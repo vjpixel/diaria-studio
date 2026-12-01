@@ -261,10 +261,9 @@ export function latestDecisionFor(commentsBodies: readonly string[]): IssueDecis
 // issue): uma condição "esta issue desbloqueia numa DATA específica" é,
 // por definição, o critério exato que separa `agendada` de `bloqueada` no
 // #7288/`docs/claude-md-merge-e-review.md` ("Agendada = data específica,
-// nada mais"). Adicionar uma
-// 3ª via de data DENTRO do bloqueio reabriria a mesma ambiguidade que o
-// #7288 mediu (55% das `agendada` sendo estacionamento disfarçado) — só que
-// no sentido inverso. Uma issue genuinamente bloqueada por evento externo
+// nada mais"). Adicionar uma 3ª via de data DENTRO do bloqueio reabriria a
+// mesma ambiguidade que o #7288 mediu (55% das `agendada` sendo
+// estacionamento disfarçado) — só que no sentido inverso. Uma issue genuinamente bloqueada por evento externo
 // COM data conhecida é `--track agendada`, não `bloqueada` com uma data
 // embutida no motivo.
 export type BlockUnblockCondition =
