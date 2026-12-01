@@ -60,12 +60,13 @@
  * @see scripts/lib/run-log.ts (resolveRunLogPath — mesma resolução de path)
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import { editionMatches, runEditionFromPlanPath } from "./lib/overnight-round-edition.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 /** Os 3 tipos de evento mandatados pelo SKILL.md (#3453 Rec 1, #4815). */
 export const TRACKED_TOKEN_INSTRUMENTATION_MESSAGES = [
@@ -364,7 +365,7 @@ export function checkOvernightTokenInstrumentation(
   scope: TokenInstrumentationScope = {},
 ): TokenInstrumentationResult {
   const logPath = resolveRunLogPath(rootDir);
-  const lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+  const lines = readRunLogLines(logPath);
   const sessionId = scope.sessionId || null;
   const counts = countTokenInstrumentationEvents(lines, edition, sessionId);
   const papelBreakdown = countSubagentMetricsByPapel(lines, edition, sessionId);

@@ -1,6 +1,6 @@
 ---
 name: diaria-mes-erros
-description: Lista todos os erros intencionais declarados pelo editor nas edições de um mês (concurso "ache o erro, ganhe um número"). Lê `_internal/intentional-error.json` de cada edição em `data/editions/{YYMM}*/` (fallback pra `data/intentional-errors.jsonl` em edições pré-#3222) e agrega numa tabela markdown com categoria, localização, descrição e valor correto. Identifica edições sem declaração. Argumento — YYMM (ex — 2605 para maio 2026).
+description: Lista os erros intencionais declarados pelo editor nas edições de um mês (concurso "ache o erro") a partir do `_internal/intentional-error.json` de cada edição, numa tabela com categoria, local, descrição e valor correto; aponta edições sem declaração. Argumento — YYMM (ex 2605).
 ---
 
 # /diaria-mes-erros [YYMM]

@@ -1,6 +1,6 @@
 ---
 name: image-crop-reviewer
-description: Verifica se o corte das imagens de destaque para o card 4:5 (card de feed com título, #4114/#4090; o 1:1 deixou de ser gerado no #12226 e o par `2x1` é a imagem da newsletter, sem crop) preservou o sentido da composição original, E se a imagem GERADA em si saiu com padrão proibido de espiral/Noite Estrelada (#8989 — achado independente do crop, guard do lado da SAÍDA que complementa o `lint-image-prompt.ts`, que só olha o TEXTO do prompt). Roda no Stage 3 (imagens), logo após `image-generate.ts`/`gen-social-card-4x5.ts` produzirem os pares por destaque. Você não regenera nem bloqueia nada; crop vira warning no gate da Etapa 4; estilo (Noite Estrelada) dispara regeneração automática do destaque pelo orchestrator no Stage 3 e, se persistir, ERRO no gate (#10312). Suporte a 4:5 (#4223) completo ponta a ponta — prompt + wiring TS (`discoverCropPairs`/`normalizeCropReviewResult`/`formatGateSummary` em `scripts/run-image-crop-reviewer.ts`) + dispatch do orchestrator-stage-3.
+description: Verifica se o corte das imagens de destaque para o card 4:5 preservou o sentido da composição original e se a imagem gerada saiu com espiral/Noite Estrelada (#8989). Roda no Stage 3, logo após `image-generate.ts`/`gen-social-card-4x5.ts`. Crop vira warning no gate da Etapa 4; Noite Estrelada dispara regeneração e, se persistir, erro no gate.
 model: claude-sonnet-5-5
 effort: low
 tools: Read, Write

@@ -22,6 +22,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./source-runs.ts";
+import { rotateRunLogIfNeeded } from "./run-log-segments.ts";
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -113,6 +114,10 @@ export function logEvent(
   const payload = JSON.stringify(persisted) + "\n";
   try {
     mkdirSync(dirname(logPath), { recursive: true });
+    // #14560: limita o ativo a ~2 MB movendo-o para `run-log-segments/`
+    // antes do append. Nunca lança; leitores de histórico usam
+    // `readRunLogText`/`readRunLogLines` (`run-log-segments.ts`).
+    rotateRunLogIfNeeded(logPath, Buffer.byteLength(payload, "utf8"));
     appendFn(logPath, payload);
     return true;
   } catch (err) {

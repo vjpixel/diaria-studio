@@ -78,13 +78,14 @@
  * @see scripts/check-overnight-token-instrumentation.ts (presença, não soma)
  */
 
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { editionsRoot } from "./lib/edition-paths.ts";
 import { aggregateCosts } from "./aggregate-costs.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -513,7 +514,7 @@ export function buildSessionTokensSummary(opts: BuildSummaryOptions, now: Date =
   const { rootDir, since, until, alarmPct = 50 } = opts;
 
   const logPath = resolveRunLogPath(rootDir);
-  const lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+  const lines = readRunLogLines(logPath);
   const logRows = aggregateRunLogByKindAndDay(lines, { since, until });
 
   const editionsDir = resolve(rootDir, editionsRoot());

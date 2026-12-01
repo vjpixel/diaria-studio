@@ -99,6 +99,7 @@ import {
   watcherCyclesFromRunLog,
 } from "./lib/stage4-adjust-derive.ts";
 import { logEvent, resolveRunLogPath } from "./lib/run-log.ts";
+import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -367,9 +368,9 @@ export function publicaVideoIntervals(
 
 /** Lê o run-log linha a linha; linha inválida é pulada (append-only, muitos produtores). */
 function readRunLogEntries(path: string): Array<Record<string, unknown>> {
-  if (!existsSync(path)) return [];
+  if (!runLogExists(path)) return [];
   const out: Array<Record<string, unknown>> = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of readRunLogLines(path)) {
     if (!line.trim()) continue;
     try {
       out.push(JSON.parse(line));

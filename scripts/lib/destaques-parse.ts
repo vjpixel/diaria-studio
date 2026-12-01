@@ -35,7 +35,7 @@ export interface Destaque {
   why: string;           // paragraphs after "Por que isso importa:" (exclui Aprofunde/Saiba mais)
   url: string;
   // #3920: bloco "Aprofunde:" — fontes do cluster same-story. Presente só
-  // quando o destaque tem cluster_sources. NÃO conta no char-limit do destaque.
+  // em edições históricas. Leitura legada mantida após #14529; nunca exigido.
   aprofunde?: AprofundeItem[];
   // #4907: link contextual pro hub temático (`arquivo.diar.ia.br/temas/{slug}`)
   // — presente só quando `scripts/lib/hub-match.ts::matchEditionHub` casou

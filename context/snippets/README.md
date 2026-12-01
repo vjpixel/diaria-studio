@@ -315,6 +315,16 @@ Desde #10696 ele também vale na linha logo ACIMA do `<!-- box0 -->`, desde
 que no mesmo bloco (sem `---` entre os dois); fora desse bloco o lint
 `orphan-box-in-gap` avisa que ele seria ignorado.
 
+**Rótulo e título só pra uma edição (#14550):** num box escrito direto no
+`02-reviewed.md` (qualquer slot), `<!-- categoria: Apoio -->` numa linha do
+bloco do box troca o rótulo de cima (vence o `categoria:` do snippet ligado
+ao slot), e `<!-- titulo: Campeões de novembro -->` põe esse texto como título
+serifado no topo do box, com ou sem botão CTA ou imagem; o 1º parágrafo do box
+continua como corpo. Os marcadores ficam entre os `---` que delimitam o box (no
+slot 0, depois do `<!-- box0 -->`) e nunca entram no HTML. Não precisa criar
+snippet nem mexer em `platform.config.json`. Valor vazio é ignorado;
+`<!-- box0-sem-rotulo -->` continua tirando o rótulo do slot 0.
+
 **Limites do slot 0 (#10696):** o box0 termina no primeiro `---` depois do
 `<!-- box0 -->`, então o conteúdo do box não pode ter `---` interno (o que
 sobrar depois dele é apontado pelo `orphan-box-in-gap`). E qualquer bloco

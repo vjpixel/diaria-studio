@@ -1,6 +1,6 @@
 ---
 name: diaria-overnight
-description: Assume o turno no fim do dia (#2021) — varre as issues abertas, faz briefing interativo com o editor antes dele sair, e resolve a fila autonomamente até esgotá-la (PR → CI → auto-merge), com code-review consolidado pós-rodada (#2039). Ao final, registra o relatório na superfície de Relatórios do Studio (#3714) + resumo no terminal. Uso — `/diaria-overnight [--dry-run] [--bugs] [--priority P0,P1,P2,P3] [--agendado]`.
+description: Assume o turno no fim do dia (#2021) — varre as issues abertas, faz briefing com o editor e resolve a fila sozinho até esgotá-la (PR → CI → auto-merge), com code-review consolidado e relatório no Studio (#3714). Uso — `/diaria-overnight [--dry-run] [--bugs] [--priority P0,P1,P2,P3] [--agendado]`.
 disable-model-invocation: true
 model: claude-sonnet-5-5
 effort: medium

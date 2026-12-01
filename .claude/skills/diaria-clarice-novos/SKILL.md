@@ -1,6 +1,6 @@
 ---
 name: diaria-clarice-novos
-description: Fecha o laço cadastro novo no Stripe → verificação MillionVerifier → campanha disparada na hora com a edição mensal mais recente da Clarice. Task diária automática, 2x/dia (09:00 + 18:00 BRT, #5447 — antes 11:00+15:00, #5140/#5185 — antes 17:00, #4941) via `Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde`; esta skill é o caminho MANUAL/ad-hoc — os dois delegam pro mesmo orquestrador determinístico, SEM gate humano (os guards determinísticos são a única trava — issue #4347).
+description: Fecha o laço cadastro novo no Stripe → verificação MillionVerifier → campanha disparada na hora com a edição mensal mais recente da Clarice. Roda sozinha 2x/dia (09:00 e 18:00 BRT, tasks `Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde`); esta skill é o caminho MANUAL/ad-hoc, mesmo orquestrador, sem gate humano (#4347).
 ---
 
 # /diaria-clarice-novos [--since YYYY-MM-DD] [--dry-run] [--force] [--subject "…"] [--confirm]
