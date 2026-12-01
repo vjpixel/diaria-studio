@@ -119,10 +119,9 @@ cada parágrafo.
 **Alarme de staleness da newsletter semanal do LinkedIn (#5111):** task `Diaria-LinkedIn-Weekly-Staleness-Alarm`, domingos 22:00 BRT — checa se `data/weekly/{cycle}/ln-{cycle}.json` foi produzido pra semana de conteúdo que acabou de terminar. Achado ao vivo 260812: o ciclo `26w32` não rodou e nada avisou. **Escopo reduzido de propósito** — não agenda a produção nem trata "semana perdida" (follow-up). **ARMADO** em `300` (confirmado ao vivo em 17/08/2026: `enabled`, último disparo dom 16/08 22:00 BRT). Detalhes: `docs/linkedin-weekly-staleness-alarm-setup.md`.
 
 **Alarme de conferência pós-publicação do LinkedIn semanal (#14427):** task
-`Diaria-LinkedIn-Weekly-Postpublish-Alarm`, a cada 2h (era segunda 14:00 até o #14447),
-`scripts/linkedin-weekly-postpublish-alarm.ts`. **ARMADO** em `300` (confirmado
-ao vivo em 01/12/2026, #14497: timer `enabled`, `OnCalendar=*-*-* 0/2:00:00
-America/Sao_Paulo`, último disparo 19:00 UTC com `Result=success`). Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
+`Diaria-LinkedIn-Weekly-Postpublish-Alarm` **ARMADO** em `300` (confirmado ao vivo em 01/12/2026, #14497: timer `enabled`, último disparo 16:00 BRT com `Result=success`),
+a cada 2h (era segunda 14:00 até o #14447), `OnCalendar=*-*-* 0/2:00:00 America/Sao_Paulo`,
+`scripts/linkedin-weekly-postpublish-alarm.ts`. Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
 espera pelo menos 3h após `fireAt`, exige os dois resultados com `em` posterior
 e o registro `linkedin_article` da segunda; erro do agent no mesmo ciclo também
 alarma. Consulta `check-replicated-absence.ts`: ausência no 300 é inconclusiva
