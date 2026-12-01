@@ -1,0 +1,142 @@
+/**
+ * scripts/lib/apoio-preferencias-store.ts (#14537, fatia 1)
+ *
+ * I/O do store de preferências dos e-mails do apoio: lê o bloco de config do
+ * piloto e as escolhas gravadas no KV (`apoiopref:{sha256(email)}`), e devolve
+ * aos `sync-apoio-*-tag-kit.ts` o conjunto de hashes com opt-out para o
+ * e-mail daquele sync. As decisões puras estão em
+ * `scripts/lib/shared/apoio-preferencias.ts`.
+ *
+ * ## Falha de leitura derruba o sync (de propósito)
+ *
+ * Com o piloto ligado, um sync que não conseguiu ler o store e seguisse em
+ * frente recolocaria na tag quem pediu para sair, que é o defeito que a issue
+ * existe para evitar. Por isso `loadSyncOptOut` lança, e o CLI sai com
+ * erro sem tocar no Kit. Com o piloto desligado o store nem é lido, e os
+ * syncs seguem como antes.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { getTextFromWorkerKV, listWorkerKVKeys, type CloudflareKVConfig } from "./cloudflare-kv-upload.ts";
+import {
+  APOIO_PREF_RECORD_PREFIX,
+  hashFromPrefRecordKey,
+  parsePrefRecord,
+  resolveApoioPreferenciasConfig,
+  type ApoioEmailKind,
+  type ApoioPrefRecord,
+  type ApoioPreferenciasConfig,
+} from "./shared/apoio-preferencias.ts";
+
+/** Mesmo namespace físico `POLL` que a votação de tema reusa
+ *  (`voto-tema-channel.ts`, `workers/artigos/wrangler.toml`): já está ligado
+ *  ao Worker `diaria-artigos`, onde a página vai morar, sem namespace novo
+ *  para provisionar. */
+export const APOIO_PREF_KV_NAMESPACE_ID = process.env.POLL_KV_NAMESPACE_ID ?? "72784da4ae39444481eb422ebac357c6";
+
+export function resolveApoioPrefKvConfig(): CloudflareKVConfig {
+  return { kvNamespaceId: APOIO_PREF_KV_NAMESPACE_ID };
+}
+
+export class ApoioPreferenciasError extends Error {}
+
+/** Lê e valida `platform.config.json` → `apoio_preferencias`. Config inválida
+ *  lança: melhor parar o sync do que adivinhar quem está no piloto. */
+export function loadApoioPreferenciasConfig(rootDir: string): ApoioPreferenciasConfig {
+  const path = resolve(rootDir, "platform.config.json");
+  const raw = existsSync(path)
+    ? (JSON.parse(readFileSync(path, "utf8")) as { apoio_preferencias?: unknown }).apoio_preferencias
+    : undefined;
+  const result = resolveApoioPreferenciasConfig(raw);
+  if (!result.ok) throw new ApoioPreferenciasError(result.reason);
+  return result.config;
+}
+
+export interface PrefStoreDeps {
+  listKeys: (prefix: string) => Promise<string[]>;
+  getText: (key: string) => Promise<string | null>;
+}
+
+export function defaultPrefStoreDeps(cfg: CloudflareKVConfig = resolveApoioPrefKvConfig()): PrefStoreDeps {
+  return {
+    listKeys: (prefix) => listWorkerKVKeys(prefix, cfg),
+    getText: (key) => getTextFromWorkerKV(key, cfg),
+  };
+}
+
+export interface PrefStoreSnapshot {
+  /** hash do e-mail → registro válido. */
+  records: Map<string, ApoioPrefRecord>;
+  /** Chaves cujo valor não é um registro válido (ou sumiu entre o list e o
+   *  get). Não derrubam a leitura, mas o caller avisa: cada uma é alguém
+   *  cuja escolha não está sendo respeitada. */
+  invalid: string[];
+}
+
+/** I/O: lê todas as escolhas gravadas. */
+export async function readPrefStore(deps: PrefStoreDeps): Promise<PrefStoreSnapshot> {
+  const records = new Map<string, ApoioPrefRecord>();
+  const invalid: string[] = [];
+  for (const key of await deps.listKeys(APOIO_PREF_RECORD_PREFIX)) {
+    const hash = hashFromPrefRecordKey(key);
+    if (!hash) {
+      invalid.push(key);
+      continue;
+    }
+    const record = parsePrefRecord(await deps.getText(key));
+    if (!record) {
+      invalid.push(key);
+      continue;
+    }
+    records.set(hash, record);
+  }
+  return { records, invalid };
+}
+
+/** Pure: hashes com opt-out para um e-mail. */
+export function optOutHashesFor(snapshot: PrefStoreSnapshot, kind: ApoioEmailKind): Set<string> {
+  const out = new Set<string>();
+  for (const [hash, r] of snapshot.records) if (r.optouts.includes(kind)) out.add(hash);
+  return out;
+}
+
+export interface SyncOptOut {
+  kind: ApoioEmailKind;
+  hashes: ReadonlySet<string>;
+}
+
+/**
+ * O que um `sync-apoio-*-tag-kit.ts` passa ao runner: `undefined` com o
+ * piloto desligado (comportamento de antes, store não é lido); com o piloto
+ * ligado, os hashes com opt-out para `kind`. Erro de leitura do store lança.
+ */
+export async function loadSyncOptOut(
+  rootDir: string,
+  kind: ApoioEmailKind,
+  log: (msg: string) => void,
+  deps?: PrefStoreDeps,
+): Promise<SyncOptOut | undefined> {
+  const config = loadApoioPreferenciasConfig(rootDir);
+  if (!config.enabled) {
+    log(`preferências do apoio: piloto desligado (apoio_preferencias.enabled = false), opt-outs não lidos.`);
+    return undefined;
+  }
+  let snapshot: PrefStoreSnapshot;
+  try {
+    snapshot = await readPrefStore(deps ?? defaultPrefStoreDeps());
+  } catch (e) {
+    throw new ApoioPreferenciasError(
+      `não consegui ler as preferências do apoio no KV (${(e as Error).message}). Recusando o sync: sem o ` +
+        "store, quem pediu para não receber este e-mail voltaria para a tag.",
+    );
+  }
+  if (snapshot.invalid.length > 0) {
+    log(
+      `AVISO: ${snapshot.invalid.length} registro(s) de preferência ilegível(is), ignorado(s): ` +
+        snapshot.invalid.join(", "),
+    );
+  }
+  const hashes = optOutHashesFor(snapshot, kind);
+  log(`preferências do apoio: ${hashes.size} opt-out(s) para "${kind}" (${snapshot.records.size} registro(s) lidos).`);
+  return { kind, hashes };
+}
