@@ -76,11 +76,11 @@ import { randomUUID, randomBytes } from "node:crypto";
  * deliberadamente permissivo — registrar um subagente a mais é inofensivo
  * (o registro não bloqueia nada por si só, é só um fato gravado); deixar de
  * registrar um revisor de verdade é que reabriria a lacuna. Nomes tirados
- * da seção "Effort do review automatizado" de CLAUDE.md e do fleet do
- * hook `pr-create-review.mjs` (#4234): o agente principal
- * (`pr-review-toolkit:code-reviewer`), os 4 do fleet `max`, e o fallback
- * `general-purpose` que o dispatch usa quando o plugin não está instalado
- * (sessão cloud, clone fresco — CLAUDE.md, "Effort do review automatizado").
+ * de `docs/pr-review-effort.md` (a lista do fleet saiu do CLAUDE.md no
+ * #14598) e do fleet do hook `pr-create-review.mjs` (#4234): o agente
+ * principal (`pr-review-toolkit:code-reviewer`), os 4 do fleet `max`, e o
+ * fallback `general-purpose` que o dispatch usa quando o plugin não está
+ * instalado (sessão cloud, clone fresco — `docs/pr-review-effort.md`).
  * `dev-revisor` (#9081) é o fallback que as skills overnight/develop nomeiam
  * desde a #9539 (model/effort fixos no frontmatter); `general-purpose` fica
  * pelo fallback do próprio hook e por compatibilidade.

@@ -1,6 +1,6 @@
 ---
 name: diaria-voto-tema
-description: Votação do tema do mês (vira o Manual de Bolso e a Hora Prática) pelos apoiadores Conselho e Núcleo (#8371, #11200, #14533) — 1 clique, link único por pessoa, resultado parcial visível. Substitui o voto manual por e-mail (BCC + resposta), que media 1-2 votos em 5-10 destinatários. Uso — `/diaria-voto-tema abrir|enviar|placar|lembrete|fechar --ciclo AAMM [--dry-run|--push] [...]`.
+description: Votação do tema do mês (vira o Manual de Bolso e a Hora Prática) pelos apoiadores Conselho e Núcleo (#8371) — 1 clique, link único por pessoa, resultado parcial visível. Substitui o voto manual por e-mail. Uso — `/diaria-voto-tema abrir|enviar|placar|lembrete|fechar --ciclo AAMM [--dry-run|--push] [...]`.
 ---
 
 # /diaria-voto-tema
