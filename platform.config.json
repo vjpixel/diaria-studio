@@ -285,6 +285,11 @@
     "timeout_seconds": 300,
     "fallback": "gemini"
   },
+  "geo_citation_monitor_codex": {
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "low",
+    "timeout_seconds": 300
+  },
   "openai": {
     "model": "gpt-image-2",
     "quality": "low"
