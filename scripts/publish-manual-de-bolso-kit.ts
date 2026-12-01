@@ -30,8 +30,14 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { resolveKitConfig } from "./lib/kit-config.ts";
-import { buildTagFilter, countKitTagMembers, createBroadcast, findTagIdByName } from "./lib/kit-broadcasts.ts";
+import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
+import {
+  buildTagFilter,
+  countKitTagMembers,
+  createBroadcast,
+  findTagIdByName,
+  type CreateBroadcastInput,
+} from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
@@ -45,6 +51,7 @@ import {
   parseManualDeBolsoPublico,
   readManualDeBolsoConfig,
   verifyManualDeBolsoAudience,
+  type KitManualDeBolsoConfig,
   type ManualDeBolsoPublico,
 } from "./lib/manual-de-bolso-channel.ts";
 
@@ -112,24 +119,88 @@ export function checkIdempotency(
   };
 }
 
-async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
-  const aamm = getStringArg(argv, "aamm", { example: "2612" });
+/** `getStringArg` lança `Error` comum (flag sem valor/repetida): aqui é
+ *  entrada inválida, exit 2 como o cabeçalho promete. */
+function guardArg(argv: string[], key: string, example: string): string | undefined {
+  try {
+    return getStringArg(argv, key, { example });
+  } catch (e) {
+    throw new ManualDeBolsoGuardError((e as Error).message);
+  }
+}
+
+/** I/O injetável do publicador (#14579): os testes trocam disco e Kit. */
+export interface PublishManualDeBolsoKitDeps {
+  rootDir: string;
+  loadEnv: () => void;
+  exists: (path: string) => boolean;
+  readText: (path: string) => string;
+  writeState: (path: string, content: string) => void;
+  readConfig: () => KitManualDeBolsoConfig;
+  resolveKit: () => ReturnType<typeof resolveKitConfig>;
+  findTagIdByName: (name: string, config: KitConfig) => Promise<number | null>;
+  countKitTagMembers: (tagId: number, config: KitConfig) => Promise<number>;
+  createBroadcast: (input: CreateBroadcastInput, config: KitConfig) => Promise<{ id: number }>;
+  getBroadcast: (id: number, config: KitConfig) => Promise<{ subscriber_filter?: unknown }>;
+  now: () => Date;
+  log: (msg: string) => void;
+  out: (line: string) => void;
+}
+
+export function defaultPublishManualDeBolsoKitDeps(): PublishManualDeBolsoKitDeps {
+  return {
+    rootDir: ROOT,
+    loadEnv: () => loadProjectEnv(ROOT),
+    exists: existsSync,
+    readText: (path) => readFileSync(path, "utf-8"),
+    writeState: (path, content) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileAtomic(path, content);
+    },
+    readConfig: () => readManualDeBolsoConfig(ROOT),
+    resolveKit: () => resolveKitConfig(),
+    findTagIdByName,
+    countKitTagMembers,
+    createBroadcast,
+    getBroadcast,
+    now: () => new Date(),
+    log,
+    out: (line) => console.log(line),
+  };
+}
+
+/**
+ * Corpo do CLI, com o I/O injetado. Devolve o exit code: 0 ok · 1 erro de
+ * execução / audiência não confirmada · 2 guard. Nunca chama `process.exit`.
+ */
+export async function runPublishManualDeBolsoKit(argv: string[], deps: PublishManualDeBolsoKitDeps): Promise<number> {
+  try {
+    await publishManualDeBolsoKit(argv, deps);
+    return 0;
+  } catch (e) {
+    const guard = e instanceof ManualDeBolsoGuardError;
+    deps.log(`${guard ? "ERRO" : "erro fatal"}: ${(e as Error).message}`);
+    return guard ? 2 : 1;
+  }
+}
+
+async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBolsoKitDeps): Promise<void> {
+  deps.loadEnv();
+  const aamm = guardArg(argv, "aamm", "2612");
   if (!aamm || !parseManualDeBolsoAamm(aamm)) throw new ManualDeBolsoGuardError(`--aamm inválido: "${aamm ?? ""}"`);
-  const publico = parseManualDeBolsoPublico(getStringArg(argv, "publico", { example: "guia" }));
-  const subject = getStringArg(argv, "assunto", { example: "Manual de Bolso de dezembro" }) ?? "";
-  const corpoPath = getStringArg(argv, "corpo", { example: "/tmp/email.html" });
-  if (!corpoPath || !existsSync(corpoPath)) throw new ManualDeBolsoGuardError(`--corpo ausente ou inexistente: "${corpoPath ?? ""}"`);
-  const html = readFileSync(corpoPath, "utf-8");
+  const publico = parseManualDeBolsoPublico(guardArg(argv, "publico", "guia"));
+  const subject = guardArg(argv, "assunto", "Manual de Bolso de dezembro") ?? "";
+  const corpoPath = guardArg(argv, "corpo", "/tmp/email.html");
+  if (!corpoPath || !deps.exists(corpoPath)) throw new ManualDeBolsoGuardError(`--corpo ausente ou inexistente: "${corpoPath ?? ""}"`);
+  const html = deps.readText(corpoPath);
   const push = hasFlag(argv, "push");
 
-  const statePath = stateFilePath(ROOT, aamm);
-  const state = parseManualDeBolsoKitState(existsSync(statePath) ? readFileSync(statePath, "utf-8") : null);
+  const statePath = stateFilePath(deps.rootDir, aamm);
+  const state = parseManualDeBolsoKitState(deps.exists(statePath) ? deps.readText(statePath) : null);
   const idem = checkIdempotency(state, publico, hasFlag(argv, "force"));
   if (!idem.ok) throw new ManualDeBolsoGuardError(idem.reason);
 
-  const config = readManualDeBolsoConfig(ROOT);
+  const config = deps.readConfig();
   const rawTag = config[MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY[publico]];
   const configPath = manualDeBolsoTagConfigPath(publico);
   const syncCommand = MANUAL_DE_BOLSO_TAG_SYNC_COMMAND.replace("{publico}", publico);
@@ -137,13 +208,13 @@ async function main(): Promise<void> {
   if (!push) {
     // Valida o payload sem Kit: assunto/corpo vazios recusam já no dry-run.
     buildManualDeBolsoBroadcastInput({ aamm, publico, subject, html, filter: buildTagFilter(1) });
-    log(`[DRY RUN] público ${publico} (${MANUAL_DE_BOLSO_PUBLICO_NIVEIS[publico].join("/")}), tag de ${configPath}.`);
-    log(`[DRY RUN] assunto: ${subject}`);
-    log(`[DRY RUN] corpo: ${html.length} bytes. Rascunho (send_at: null), public: false. Nada criado.`);
+    deps.log(`[DRY RUN] público ${publico} (${MANUAL_DE_BOLSO_PUBLICO_NIVEIS[publico].join("/")}), tag de ${configPath}.`);
+    deps.log(`[DRY RUN] assunto: ${subject}`);
+    deps.log(`[DRY RUN] corpo: ${html.length} bytes. Rascunho (send_at: null), public: false. Nada criado.`);
     return;
   }
 
-  const kitConfigResult = resolveKitConfig();
+  const kitConfigResult = deps.resolveKit();
   if (!kitConfigResult.ok) throw new Error(kitConfigResult.reason);
   const kitConfig = kitConfigResult.config;
 
@@ -152,8 +223,8 @@ async function main(): Promise<void> {
     configPath,
     syncCommand,
     async (tagName) => {
-      const tagId = await findTagIdByName(tagName, kitConfig);
-      return { tagId, memberCount: tagId === null ? 0 : await countKitTagMembers(tagId, kitConfig) };
+      const tagId = await deps.findTagIdByName(tagName, kitConfig);
+      return { tagId, memberCount: tagId === null ? 0 : await deps.countKitTagMembers(tagId, kitConfig) };
     },
     MANUAL_DE_BOLSO_PUBLICO_NIVEIS[publico],
   );
@@ -161,14 +232,14 @@ async function main(): Promise<void> {
 
   const filter = buildTagFilter(audience.audience.tagId);
   const input = buildManualDeBolsoBroadcastInput({ aamm, publico, subject, html, filter });
-  const created = await createBroadcast(input, kitConfig);
-  log(`broadcast criado: id=${created.id} (rascunho, tag "${audience.audience.tagName}", ${audience.audience.memberCount} membros).`);
+  const created = await deps.createBroadcast(input, kitConfig);
+  deps.log(`broadcast criado: id=${created.id} (rascunho, tag "${audience.audience.tagName}", ${audience.audience.memberCount} membros).`);
 
   let confirmed = false;
   let reason = "releitura não tentada.";
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
-      const reread = await getBroadcast(created.id, kitConfig);
+      const reread = await deps.getBroadcast(created.id, kitConfig);
       const check = verifyManualDeBolsoAudience(reread.subscriber_filter, filter);
       confirmed = check.verified === true;
       reason = check.verified === true ? "" : check.reason;
@@ -178,28 +249,25 @@ async function main(): Promise<void> {
     }
   }
 
+  // Grava ANTES de decidir o exit: o broadcast existe no Kit mesmo sem a
+  // audiência confirmada, e o estado é o que impede o 2º rascunho.
   state[publico] = {
     broadcastId: created.id,
     tagName: audience.audience.tagName,
     audienceConfirmed: confirmed,
-    createdAt: new Date().toISOString(),
+    createdAt: deps.now().toISOString(),
   };
-  mkdirSync(dirname(statePath), { recursive: true });
-  writeFileAtomic(statePath, JSON.stringify(state, null, 2) + "\n");
+  deps.writeState(statePath, JSON.stringify(state, null, 2) + "\n");
 
   if (!confirmed) {
     throw new Error(
       `broadcast id=${created.id} FOI CRIADO mas a audiência NÃO foi confirmada — ${reason} NÃO dispare sem conferir no painel do Kit.`,
     );
   }
-  log("audiência conferida por releitura. Test send e disparo são do editor no painel do Kit.");
-  console.log(JSON.stringify({ aamm, publico, broadcastId: created.id, tagName: audience.audience.tagName }));
+  deps.log("audiência conferida por releitura. Test send e disparo são do editor no painel do Kit.");
+  deps.out(JSON.stringify({ aamm, publico, broadcastId: created.id, tagName: audience.audience.tagName }));
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
-    const guard = e instanceof ManualDeBolsoGuardError;
-    process.stderr.write(`${LOG_PREFIX} ${guard ? "ERRO" : "erro fatal"}: ${(e as Error).message}\n`);
-    process.exit(guard ? 2 : 1);
-  });
+  runPublishManualDeBolsoKit(process.argv.slice(2), defaultPublishManualDeBolsoKitDeps()).then((code) => process.exit(code));
 }

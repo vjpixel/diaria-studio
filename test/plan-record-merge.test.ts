@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFakeGh, fakeGhEnv, FAKE_GH_SKIP_WIN32 } from './_helpers/fake-gh.ts';
-import { recordDispatch, recordMerge, mergeFindings, entries, isTerminalUnit } from '../scripts/plan-record-merge.ts';
+import { recordDispatch, recordMerge, mergeFindings, entries, isTerminalUnit, recordWaveEnd, updatePlan } from '../scripts/plan-record-merge.ts';
 
 const started = '2026-11-26T09:00:00Z';
 const pull = { number: 90, headRefName: 'develop/fix-1-2', mergedAt: '2026-11-26T10:00:00Z' };
@@ -112,5 +112,69 @@ describe('PR #14205 review regressions', () => {
       assert.equal(retained.status, 1);
       assert.match(retained.stderr, /Onda 2 concluída sem estimativa/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+describe('#14584 concurrent plan.json edits survive slow commands', () => {
+  // What the coordinator wrote on 01/12 while wave-end ran: a status and new issues.
+  const coordinatorEdit = (path: string) => {
+    const live = JSON.parse(readFileSync(path, 'utf8'));
+    live.issues['7'] = { status: 'pendente', note: 're-varredura' };
+    live.issues['1'].note = 'status gravado pelo coordenador';
+    writeFileSync(path, JSON.stringify(live));
+  };
+  const withPlan = (initial: unknown, fn: (path: string, dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), 'plan-14584-'));
+    try {
+      const path = join(dir, 'plan.json');
+      writeFileSync(path, JSON.stringify(initial));
+      fn(path, dir);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  it('wave-end: an edit made while the usage estimate runs is kept', () => {
+    withPlan({ issues: { '1': { status: 'mergeada', wave: '2' } }, wave_checkpoints: { '1': 'x' } }, path => {
+      recordWaveEnd(path, '2', () => coordinatorEdit(path), () => '2026-12-01T19:00:00Z');
+      const saved = JSON.parse(readFileSync(path, 'utf8'));
+      assert.deepEqual(saved.wave_checkpoints, { '1': 'x', '2': '2026-12-01T19:00:00Z' });
+      assert.equal(saved.issues['7']?.note, 're-varredura');
+      assert.equal(saved.issues['1'].note, 'status gravado pelo coordenador');
+    });
+  });
+  it('wave-end: a failed estimate records no checkpoint', () => {
+    withPlan({ issues: {} }, path => {
+      assert.throws(() => recordWaveEnd(path, '2', () => { throw new Error('estimate'); }));
+      assert.equal(JSON.parse(readFileSync(path, 'utf8')).wave_checkpoints, undefined);
+    });
+  });
+  it('updatePlan applies the mutation to the file as it is at write time', () => {
+    withPlan({ issues: { '1': { status: 'pendente' } } }, path => {
+      coordinatorEdit(path);
+      updatePlan(path, p => { p.marker = 'ok'; });
+      const saved = JSON.parse(readFileSync(path, 'utf8'));
+      assert.equal(saved.marker, 'ok');
+      assert.equal(saved.issues['7']?.note, 're-varredura');
+    });
+  });
+  it('CLI merge: an edit made while gh runs is kept', { skip: FAKE_GH_SKIP_WIN32 }, () => {
+    withPlan({ issues: { '1': { status: 'pendente', branch: pull.headRefName, timeline: { started } } } }, (path, dir) => {
+      // The fake gh plays the coordinator: it writes plan.json while the command waits on gh.
+      writeFakeGh(dir, [
+        '#!/usr/bin/env node',
+        "const fs = require('node:fs');",
+        `const p = ${JSON.stringify(path)};`,
+        "const live = JSON.parse(fs.readFileSync(p, 'utf8'));",
+        "live.issues['7'] = { status: 'pendente', note: 're-varredura' };",
+        "live.issues['1'].note = 'status gravado pelo coordenador';",
+        'fs.writeFileSync(p, JSON.stringify(live));',
+        `console.log(JSON.stringify(${JSON.stringify(pull)}));`,
+      ].join('\n') + '\n');
+      const res = spawnSync(process.execPath, ['--import', 'tsx', resolve('scripts/plan-record-merge.ts'), '--pr', '90', '--fleet-review', 'done', '--plan', path], {
+        encoding: 'utf8', env: fakeGhEnv(dir),
+      });
+      assert.equal(res.status, 0, res.stderr);
+      const saved = JSON.parse(readFileSync(path, 'utf8'));
+      assert.equal(saved.issues['1'].status, 'mergeada');
+      assert.equal(saved.issues['1'].note, 'status gravado pelo coordenador');
+      assert.equal(saved.issues['7']?.note, 're-varredura');
+    });
   });
 });

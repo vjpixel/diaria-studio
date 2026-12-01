@@ -23,9 +23,10 @@ import { parseWavPcm16 } from "../scripts/lib/diaria/video-cut-refine.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "xml-vs-final-12089-"));
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
-/** Edição falsa e única por teste: o áudio montado fica em `tmpdir()/diaria-video-xml-vs-final/{AAMMDD}` e seria reaproveitado. */
+/** Edição falsa por teste. O isolamento vem do `scratchRoot` próprio de cada teste (#14590): o sorteio sozinho colidia entre testes. */
 const fakeEdition = () => `8${String(Math.floor(Math.random() * 99999)).padStart(5, "0")}`;
-const NO_LOOKUP: BrutoLookup = { archiveRoot: null, montageEditionCache: () => null };
+/** Sem arquivo do HD nem cache da montagem; áudio de 16 kHz num diretório novo a cada chamada (#14590). */
+const noLookup = (): BrutoLookup => ({ archiveRoot: null, montageEditionCache: () => null, scratchRoot: tmp() });
 const finderWith = (mode: Finder["mode"], brutoFile: Finder["brutoFile"]): Finder => ({ mode, list: async () => [], workDir: () => "/nao-existe-work", brutoFile });
 
 const plan = (files: NonNullable<PlanFileLite["source"]["files"]>, fps = 30): PlanFileLite => ({
@@ -58,7 +59,7 @@ describe("#12089/#13225: áudio do bruto em vários arquivos (ffmpeg)", { skip: 
       { id: "b", path: "/nao-existe/b.wav", frames: 15, offsetFrames: 36 },
     ]);
     const local: Record<string, string> = { "a.wav": a, "b.wav": b };
-    const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith("local", async (_e, name) => local[name] ?? null), NO_LOOKUP);
+    const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith("local", async (_e, name) => local[name] ?? null), noLookup());
     assert.ok(res.wav, JSON.stringify(res));
     const wav = parseWavPcm16(readFileSync(res.wav as string));
     assert.equal(wav.sampleRate, 16000);
@@ -82,7 +83,7 @@ describe("#12089/#13225: áudio do bruto em vários arquivos (ffmpeg)", { skip: 
       { id: "a", path: "/nao-existe/a.wav", frames: 30, offsetFrames: 0 },
       { id: "b", path: "/nao-existe/b.wav", frames: 15, offsetFrames: 30 },
     ]);
-    const res = await brutoWav(fakeEdition(), work, pf, finderWith("local", async (_e, name) => (asked.push(name), null)), NO_LOOKUP);
+    const res = await brutoWav(fakeEdition(), work, pf, finderWith("local", async (_e, name) => (asked.push(name), null)), noLookup());
     assert.ok(res.wav, JSON.stringify(res));
     const wav = parseWavPcm16(readFileSync(res.wav as string));
     assert.equal(wav.sampleRate, 16000);
@@ -96,7 +97,7 @@ describe("#12089/#13225: áudio do bruto em vários arquivos (ffmpeg)", { skip: 
       { id: "a", path: "/nao-existe/a.wav", frames: 30, offsetFrames: 0 },
       { id: "b", path: "/nao-existe/b.wav", frames: 30, offsetFrames: 30 },
     ]);
-    const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith("api", async () => null), NO_LOOKUP);
+    const res = await brutoWav(fakeEdition(), join(dir, "work"), pf, finderWith("api", async () => null), noLookup());
     assert.equal(res.wav, null);
     assert.ok(res.wav === null && /a\.wav não achado/.test(res.reason) && /--fetch-bruto/.test(res.reason), JSON.stringify(res));
   });
