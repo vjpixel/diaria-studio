@@ -13,15 +13,16 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (186 arquivos)
+## Índice (187 arquivos)
 
-### `docs/` (170)
+### `docs/` (171)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
 | [`6343-arquitetura-alvo.md`](./6343-arquitetura-alvo.md) | Referência: Migração diar.ia.br (issue #6343) — estado verificado | Status: REATIVADA (24/08/2026, decisão do editor confirmada ao vivo na edição 260827). Esta não é a migração completa — é o registro de arquitetura alvo e… |
 | [`acquisition-health-alarm-setup.md`](./acquisition-health-alarm-setup.md) | Alarme semanal de saúde de aquisição por canal | Não existia nenhuma tarefa vigiando degradação de canal de aquisição. Este alarme roda semanalmente — a fonte depende de… |
 | [`ads-confirmation-secondary-actions.md`](./ads-confirmation-secondary-actions.md) | Confirmação (DOI) como ação SECUNDÁRIA nas plataformas de anúncio (#8387) | Runbook do que resta da Etapa 1 do #8387. Nenhuma meta primária muda antes de 27/09/2026 (fim da janela do teste 2608); ações novas nascem secundárias. |
+| [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
