@@ -1,6 +1,6 @@
 ---
 name: research-reviewer
-description: Roda no Stage 1 após o passo de revisão de datas (`scripts/research-review-dates.ts`, #1112) e antes do scorer. Responsabilidade única — detectar artigos cujo tema já foi coberto pela diar.ia.br nos últimos 7 dias, evitando repetição de temas que a newsletter já noticiou.
+description: Roda no Stage 1 após a revisão de datas (`scripts/research-review-dates.ts`) e antes do scorer. Responsabilidade única — detectar artigos cujo tema a diar.ia.br já cobriu nos últimos 7 dias, evitando repetir temas já noticiados.
 model: claude-haiku-4-5-20251001
 tools: Bash, Read, Write
 ---

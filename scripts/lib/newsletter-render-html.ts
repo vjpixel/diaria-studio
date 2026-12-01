@@ -980,13 +980,25 @@ export function dedupeBookKickerTitle(
   return { box: dedupedParas.join("\n\n"), forcePlain: true };
 }
 
+/** Título serif 26px dos boxes (mesmo estilo do 1º parágrafo promovido). */
+function renderBoxSerifTitle(title: string, margin = "0 0 14px"): string {
+  return `<p style="margin:${margin};font-family:${FONT_HEADING};font-size:26px;line-height:1.2;color:${TEXT_COLOR};">${processInlineLinks(title)}</p>`;
+}
+
 export function renderIntroCallout(
   text: string,
   titleStyle: "serif" | "body" = "serif",
   forceCtaPill = false,
   bold = true,
   plainFirstParagraph = false,
+  explicitTitle: string | null = null,
 ): string {
+  // #14550: título escrito no `.md` (`<!-- titulo: ... -->`) entra como
+  // título serif no topo, em qualquer formato; o 1º parágrafo do box volta a
+  // ser corpo (não um 2º título).
+  if (explicitTitle) plainFirstParagraph = true;
+  const withExplicitTitle = (html: string): string =>
+    explicitTitle ? `${renderBoxSerifTitle(explicitTitle)}\n      ${html}` : html;
   // #9727: bloco de CTA conhecido (callout/caixa) — aqui o lead-in
   // `texto → [link](u)` é CTA e vira `texto: [link](u)`. Fora destes blocos o
   // `renderHTML` não aplica o lead-in (ver docstring dele).
@@ -1086,7 +1098,7 @@ export function renderIntroCallout(
       ? renderBoxParagraph(title, "0")
       : titleStyle === "body"
       ? `<p style="margin:0 0 10px;${bodyHeadingStyle}">${processInlineLinks(title)}</p>`
-      : `<p style="margin:0 0 14px;font-family:${FONT_HEADING};font-size:26px;line-height:1.2;color:${TEXT_COLOR};">${processInlineLinks(title)}</p>`;
+      : renderBoxSerifTitle(title);
 
     // #2136: callout patrocinado → verifica se ALGUM parágrafo é só o link CTA
     // (possivelmente prefixado por `→ ` ou `Acesse `). Se sim, extrai o link
@@ -1194,7 +1206,7 @@ export function renderIntroCallout(
 <tr><td class="pad" style="padding:8px ${LAYOUT.sidePad}px 0;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SURFACE};border-radius:12px;">
     <tr><td style="padding:16px 20px;">
-      ${inner}
+      ${withExplicitTitle(inner)}
     </td></tr>
     ${ctaButtonHtml}${afterCtaHtml ? `\n    <tr><td style="padding:12px 20px 0;">${afterCtaHtml}</td></tr>` : ""}
     <tr><td style="padding:0 0 16px;"></td></tr>
@@ -1218,7 +1230,7 @@ export function renderIntroCallout(
 <tr><td class="pad" style="padding:8px ${LAYOUT.sidePad}px 0;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SURFACE};border-radius:12px;">
     <tr><td style="padding:16px 20px;">
-      ${inner}
+      ${withExplicitTitle(inner)}
     </td></tr>
   </table>
 </td></tr>`;
@@ -1310,6 +1322,7 @@ export function renderBoxDivulgacao(
   altOverride: string | null = null,
   plainFirstParagraph = false,
   forceTitle = false,
+  explicitTitle: string | null = null,
 ): string {
   // `forceImage`: imagem ATRIBUÍDA explicitamente ao slot pelo editor
   // (`box_slot{N}_image`) vence o caminho pill-only, que ignora `imageUrl`.
@@ -1327,7 +1340,7 @@ export function renderBoxDivulgacao(
     // `forceTitle` (`titulo: true` no snippet): a imagem horizontal NÃO traz o
     // título do box (ex: arte com chamada própria) — mantém o 1º parágrafo
     // como título serif. `titulo: false` continua vencendo.
-    return renderMidCallout(box, imageUrl, bold, portrait, plainFirstParagraph || (!portrait && !forceTitle), altOverride);
+    return renderMidCallout(box, imageUrl, bold, portrait, plainFirstParagraph || (!portrait && !forceTitle), altOverride, explicitTitle);
   }
   if (shouldForceCtaPill(box)) {
     // `plainFirstParagraph`: mesmo tratamento do box de agradecimento a
@@ -1337,7 +1350,7 @@ export function renderBoxDivulgacao(
     // não tem título (#4266 — intro do segmento Pending Brevo, achado 260803:
     // sem isso, o 1º parágrafo do corpo virava título serif 26px por
     // default de `renderIntroCallout` pra todo box `forceCtaPill`).
-    return renderIntroCallout(box, "serif", true, bold, plainFirstParagraph);
+    return renderIntroCallout(box, "serif", true, bold, plainFirstParagraph, explicitTitle);
   }
   // #4086 fix: altOverride tinha que sobreviver também neste caminho (imagem
   // NÃO explícita — ex: livros_promo auto-atribuída ao box de livros). Antes,
@@ -1349,7 +1362,7 @@ export function renderBoxDivulgacao(
   // #5882: `plainFirstParagraph` também tinha que sobreviver aqui — antes
   // hardcoded `false`, este ramo (sem imagem forçada, sem CTA-pill
   // estrutural) descartava a propriedade "sem título" do box em silêncio.
-  return renderMidCallout(box, imageUrl, bold, portrait, plainFirstParagraph, altOverride);
+  return renderMidCallout(box, imageUrl, bold, portrait, plainFirstParagraph, altOverride, explicitTitle);
 }
 
 /**
@@ -1358,14 +1371,16 @@ export function renderBoxDivulgacao(
  * só-texto (renderIntroCallout, repassando `bold` — #3373). Extrai o link
  * `[texto](url)` do próprio box pra usar na imagem clicável e no botão.
  */
-export function renderMidCallout(text: string, imageUrl: string | null, bold = true, portrait = false, plainBody = false, altOverride: string | null = null): string {
+export function renderMidCallout(text: string, imageUrl: string | null, bold = true, portrait = false, plainBody = false, altOverride: string | null = null, explicitTitle: string | null = null): string {
   // #9727: bloco de CTA conhecido, mesmo critério do `renderIntroCallout`.
   text = stripCtaArrows(normalizeNumericArrows(text));
   // #5882: `plainBody` tinha que sobreviver também neste early-return
   // (sem imagem) — antes descartado, um box "sem título" (`plainBody=true`
   // repassado pelo dispatcher) que caísse aqui (ex: perdeu a estrutura
   // CTA-only e não tem imagem) voltava a mostrar título serif 26px.
-  if (!imageUrl) return renderIntroCallout(text, "serif", false, bold, plainBody);
+  if (!imageUrl) return renderIntroCallout(text, "serif", false, bold, plainBody, explicitTitle);
+  // #14550: título do `.md` vira o título do box; o corpo não promove outro.
+  if (explicitTitle) plainBody = true;
   // #1634-safe: parênteses balanceados em vez de `\(([^)]+)\)`. Primeiro link
   // vira destino da imagem clicável + botão; TODOS os links saem do corpo.
   // #2067: anchor text do 1º link → alt da imagem + label do CTA (genérico).
@@ -1461,7 +1476,7 @@ export function renderMidCallout(text: string, imageUrl: string | null, bold = t
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${SURFACE};border-radius:12px;">
     <tr><td style="padding:0;line-height:0;font-size:0;">${imgBlock}</td></tr>
     <tr><td style="padding:16px 20px;">
-      ${bodyHtml}
+      ${explicitTitle ? `${renderBoxSerifTitle(explicitTitle, "0 0 12px")}\n      ` : ""}${bodyHtml}
       ${cta ? `<div style="text-align:center;margin-top:12px;">${cta}</div>` : ""}
     </td></tr>
   </table>
@@ -2509,6 +2524,8 @@ export interface DivulgacaoBoxDef {
   noTitulo: boolean;
   /** `titulo: true` explícito no header do snippet — ver `forceTitle` em `renderBoxDivulgacao`. */
   titulo: boolean;
+  /** #14550: `<!-- titulo: ... -->` escrito no bloco do box no `.md`. */
+  tituloTexto?: string | null;
 }
 
 /**
@@ -2788,6 +2805,7 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
         // #5882: titulo:false declarado no header do snippet deste slot.
         dedup0.forcePlain || (content.boxDivulgacaoNoTitulo?.[0] ?? false),
         content.boxDivulgacaoTitulo?.[0] ?? false,
+        content.boxDivulgacaoTituloTexto?.[0] ?? null, // #14550
       ),
     );
   }
@@ -2820,6 +2838,7 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
       imageAlt: content.boxDivulgacaoImageAlt?.[1] ?? null,
       noTitulo: content.boxDivulgacaoNoTitulo?.[1] ?? false, // #5882
       titulo: content.boxDivulgacaoTitulo?.[1] ?? false,
+      tituloTexto: content.boxDivulgacaoTituloTexto?.[1] ?? null, // #14550
     });
   }
   if (content.boxDivulgacao2 && selectedDivulgacaoSlots.has(2)) {
@@ -2834,6 +2853,7 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
       imageAlt: content.boxDivulgacaoImageAlt?.[2] ?? null,
       noTitulo: content.boxDivulgacaoNoTitulo?.[2] ?? false, // #5882
       titulo: content.boxDivulgacaoTitulo?.[2] ?? false,
+      tituloTexto: content.boxDivulgacaoTituloTexto?.[2] ?? null, // #14550
     });
   }
   if (content.boxDivulgacao3 && selectedDivulgacaoSlots.has(3)) {
@@ -2848,6 +2868,7 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
       imageAlt: content.boxDivulgacaoImageAlt?.[3] ?? null,
       noTitulo: content.boxDivulgacaoNoTitulo?.[3] ?? false, // #5882
       titulo: content.boxDivulgacaoTitulo?.[3] ?? false,
+      tituloTexto: content.boxDivulgacaoTituloTexto?.[3] ?? null, // #14550
     });
   }
   const divulgacaoGaps = assignDivulgacaoGaps(content.destaques.length, divulgacaoBoxes); // #5152
@@ -2918,6 +2939,7 @@ function renderHTMLUnsanitized(content: NewsletterContent, opts: RenderOpts): st
           // trocar a copy do box não derruba mais a detecção.
           dedup.forcePlain || assignedBox.noTitulo,
           assignedBox.titulo,
+          assignedBox.tituloTexto ?? null, // #14550
         ),
       );
     }

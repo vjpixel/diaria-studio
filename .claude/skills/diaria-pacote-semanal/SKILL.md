@@ -1,6 +1,6 @@
 ---
 name: diaria-pacote-semanal
-description: Pacote semanal numa sessão só (#13022) — os dois carrosséis da retro (`/diaria-retro-semanal`, highlights no sábado e clicked no domingo), a newsletter semanal do LinkedIn (`/diaria-linkedin-semanal`, segunda) e o post do Radar de Notícias Stack (`/diaria-stack`, envio de segunda 06:00), com seleção única por clique compartilhada entre o clicked e as manchetes do LinkedIn, escrita e humanizador+Clarice numa leva, renders em paralelo e UM gate consolidado (um Artifact, uma aprovação). Antes do gate, cola e audita o rascunho do LinkedIn pelo Chrome quando disponível. Depois do sim, agenda a retro e aprova a Stack, terminando na lista do que falta à mão (capa e agendamento do LinkedIn, #8031). Execução manual entre sexta e sábado. As três skills continuam existindo como entrada isolada (retry, um produto só). Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
+description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn e post da Stack, com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro e aprova a Stack. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
 disable-model-invocation: true
 ---
 

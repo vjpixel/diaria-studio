@@ -1,6 +1,6 @@
 ---
 name: stack-title-translator
-description: "Post semanal da Stack (#11005): traduz para o português o título de cada item da seleção (Destaques, Lançamentos, Use melhor, Radar) que veio em inglês da fonte. Chamado por `publish-circle-stack.ts` via `claude --print` ao montar `circle-stack-selection.json`; devolve JSON no stdout. Nomes próprios ficam como estão; título já em português volta igual. O editor revisa na seleção antes do `--publish`."
+description: "Post semanal da Stack (#11005) — traduz para o português o título de cada item da seleção que veio em inglês. Chamado por `publish-circle-stack.ts` via `claude --print`; devolve JSON no stdout. Nomes próprios ficam como estão; título já em português volta igual."
 model: claude-opus-5-5
 effort: low
 tools: Read

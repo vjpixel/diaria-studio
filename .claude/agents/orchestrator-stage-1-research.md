@@ -1,6 +1,6 @@
 ---
 name: orchestrator-stage-1-research
-description: Stage 1 do orchestrator diar.ia.br — pesquisa (inbox drain, RSS, researchers, discovery, dedup, categorize, score, render, gate). Roda via `scripts/stage-1-run.ts` (#5415); este arquivo tem o caminho do runner e os passos fora dele (Agent, gate), e a prosa de fallback está em orchestrator-stage-1-fallback.md (#14030). Lido pelo orchestrator principal. @see orchestrator-stage-0-preflight.md (Stage 0).
+description: Stage 1 do orchestrator diar.ia.br — pesquisa (inbox, RSS, researchers, discovery, dedup, categorize, score, render, gate). Roda via `scripts/stage-1-run.ts` (#5415); aqui ficam os passos fora do runner (Agent, gate) e o fallback está em orchestrator-stage-1-fallback.md. Lido pelo orchestrator principal.
 ---
 
 > Este arquivo é referenciado por `orchestrator.md` via `@see`. Não executar diretamente.

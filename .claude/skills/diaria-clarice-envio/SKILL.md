@@ -1,6 +1,6 @@
 ---
 name: diaria-clarice-envio
-description: Caminho MANUAL/ad-hoc do envio Clarice News — desde #5026 os scripts existem pra rodar automaticamente todo dia às 19:00 BRT via a task `Diaria-Clarice-Envio` (arme da task, #5027 — até lá, este é o único caminho); esta skill invoca o MESMO orquestrador (`scripts/clarice-envio-run.ts`), nunca reimplementa. Uso — `/diaria-clarice-envio` (sem args — ciclo e data são resolvidos deterministicamente, nunca digitados). Desde #5985, o caminho manual roda `--plan-only` primeiro e apresenta a proposta de volume ao editor antes de escrever.
+description: Caminho MANUAL/ad-hoc do envio Clarice News; a task agendada `Diaria-Clarice-Envio` (19:00 BRT) usa o mesmo orquestrador, `scripts/clarice-envio-run.ts` (#5026). Roda `--plan-only` primeiro e mostra a proposta de volume ao editor antes de escrever (#5985). Uso — `/diaria-clarice-envio` (sem args; ciclo e data saem do script).
 ---
 
 # /diaria-clarice-envio

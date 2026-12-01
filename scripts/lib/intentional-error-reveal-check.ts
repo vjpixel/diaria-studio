@@ -170,13 +170,36 @@ export function containsTerm(haystack: string, value: string): boolean {
 }
 
 /**
+ * Tamanho mínimo de um termo entre aspas do reveal registrado para contar
+ * como valor esperado (review da PR #14592): palavra curta e comum entre
+ * aspas ("a", "de") confirmaria quase qualquer reveal. Número fica fora do
+ * piso: "9" no lugar de "8" é um erro factual legítimo.
+ */
+export const QUOTED_TERM_MIN_CHARS = 3;
+
+/** Pure: termos entre aspas (retas ou curvas) de um reveal registrado, só os
+ * com `QUOTED_TERM_MIN_CHARS`+ caracteres ou numéricos. */
+export function quotedTerms(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/["“”]([^"“”\n]{1,80})["“”]/g)) {
+    const v = m[1].trim();
+    const numeric = /^\d+(?:[.,]\d+)*%?$/.test(v);
+    if ((v.length >= QUOTED_TERM_MIN_CHARS || (v.length > 0 && numeric)) && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+/**
  * Pure: confere o reveal do e-mail contra a entrada da edição ANTERIOR do
  * jsonl. A entrada da edição atual (`edition`) nunca participa: o erro dela
  * mora no corpo, e confundir os dois foi o falso positivo do #14512.
  *
  * Bate quando o `wrong_value` ou o `correct_value` de alguma entrada anterior
  * do concurso (`is_feature` e não `no_error`) aparece no parágrafo do reveal
- * como termo inteiro (case-insensitive).
+ * como termo inteiro (case-insensitive). Também conta o campo `reveal`
+ * registrado (#14582): o texto inteiro dele no e-mail confirma, e os termos
+ * entre aspas dele entram como valores (é onde o valor errado mora no jsonl
+ * real, que quase nunca tem `wrong_value`).
  */
 export function checkRevealAgainstPreviousEdition(
   emailText: string,
@@ -199,6 +222,7 @@ export function checkRevealAgainstPreviousEdition(
   const reveal = found.text;
   const prev = previousEditionEntries(errors, edition);
   const values: string[] = [];
+  const storedReveals: string[] = [];
   // Só a entrada do concurso conta (#14512, achado 3): linhas `is_feature:
   // false` (erro acidental registrado) e `no_error` não são o erro revelado.
   for (const e of prev.entries) {
@@ -206,6 +230,22 @@ export function checkRevealAgainstPreviousEdition(
     for (const v of [e.wrong_value, e.correct_value]) {
       if (typeof v === "string" && v.trim().length > 0) values.push(v.trim());
     }
+    // #14582: no jsonl real quase nenhuma linha tem `wrong_value`; o valor
+    // errado mora no `reveal` registrado ("escrevi \"X\" onde o correto é
+    // \"Y\""). Os termos entre aspas dele entram como valores, e o reveal
+    // inteiro, quando o e-mail o traz igual, confirma sozinho.
+    if (typeof e.reveal === "string" && e.reveal.trim().length > 0) {
+      storedReveals.push(e.reveal.trim());
+      for (const v of quotedTerms(e.reveal)) if (!values.includes(v)) values.push(v);
+    }
+  }
+  const exact = storedReveals.find((r) => norm(reveal).includes(norm(r)));
+  if (prev.edition !== null && exact) {
+    return {
+      status: "confirmed",
+      previous_edition: prev.edition,
+      detail: `reveal igual ao registrado para a edição anterior ${prev.edition}`,
+    };
   }
   if (prev.edition === null || values.length === 0) {
     return {
@@ -214,7 +254,10 @@ export function checkRevealAgainstPreviousEdition(
       detail:
         prev.edition === null
           ? "nenhuma edição anterior registrada em intentional-errors.jsonl para conferir o reveal"
-          : `entrada do concurso da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
+          : storedReveals.length > 0
+            ? `reveal registrado para a edição anterior ${prev.edition} não encontrado no e-mail ` +
+              `(sem wrong_value/correct_value nem termo entre aspas para conferir); registrado: "${storedReveals[0].slice(0, 160)}"`
+            : `entrada do concurso da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
     };
   }
   const hit = values.find((v) => containsTerm(reveal, v));

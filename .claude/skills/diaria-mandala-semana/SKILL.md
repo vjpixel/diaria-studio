@@ -1,6 +1,6 @@
 ---
 name: diaria-mandala-semana
-description: Preenche o formulário semanal (Tally, janela de 24h) do Desafio Mandala Mão na Massa para o perfil @diar.ia.br — lê as datas do próprio formulário, monta os links de cada dia (1º post do dia no Instagram, em BRT), os extras, os novos seguidores e a planilha da semana, mostra tudo ao editor e preenche o Tally pelo Claude in Chrome, parando antes de enviar. Uso — `/diaria-mandala-semana <url-tally> [--semana N]`.
+description: Preenche o formulário semanal (Tally, janela de 24h) do Desafio Mandala Mão na Massa para @diar.ia.br — monta os links dos posts do dia, extras, novos seguidores e planilha, mostra ao editor e preenche pelo Claude in Chrome, parando antes de enviar. Uso — `/diaria-mandala-semana <url-tally> [--semana N]`.
 ---
 
 # /diaria-mandala-semana (#12347)
