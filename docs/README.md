@@ -218,10 +218,11 @@
 |---|---|---|
 | [`experiments/cta-ab-mensal-2606-07.md`](./experiments/cta-ab-mensal-2606-07.md) | Experimento CTA-01 — copy do CTA do topo (digest mensal Clarice, ciclo 2606-07) | Status: ENCERRADO em 26/07/2026 sem vencedor; decisão final em 27/07/2026 — braço A permanece, não haverá novo round. O braço B teve entrega degradada… |
 
-### `docs/measurements/` (2)
+### `docs/measurements/` (3)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
+| [`measurements/categorizer-tutorials-14531.md`](./measurements/categorizer-tutorials-14531.md) | Categorizador: tutoriais PT-BR (#14531) | Medição local em 01/12/2026 contra o checkout base `c10c00113`, sem chamadas à API nem alterações em `data/`. |
 | [`measurements/writer-cost-replay-11034.md`](./measurements/writer-cost-replay-11034.md) | writer-destaque: replay de custo do candidato #11007 | Medição de 24/10/2026 para a issue #11034. Nenhum prompt foi alterado e nenhum gasto recorrente foi aprovado. |
 | [`measurements/youtube-capa-texto-benchmark-2026-11-17.json`](./measurements/youtube-capa-texto-benchmark-2026-11-17.json) |  |  |
 

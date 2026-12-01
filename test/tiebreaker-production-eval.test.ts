@@ -255,3 +255,18 @@ describe("loadCorpus + runExtended (fixture em disco, fetch stubado)", () => {
     assert.deepEqual(loadCorpus("/nao/existe/8419").graded, []);
   });
 });
+
+ it("#14531: veredito use_melhor vem da regra, mesmo após movimento de bucket", () => {
+  assert.equal(tiebreakerVerdictFromRule("semantic-tiebreaker-use_melhor"), "use_melhor");
+  const cat: CategorizedFile = { radar: [{ url: NEWS, title: "Guia", category_rule: "semantic-tiebreaker-use_melhor" }] };
+  const decisions = collectTiebreakerDecisions("261201", cat);
+  assert.equal(decisions[0].tiebreaker, "use_melhor");
+  assert.equal(decisions[0].storedBucket, "radar");
+  const placements = new Map([[canon(NEWS), "use_melhor" as const]]);
+  const summary = summarizeProduction(gradeDecisions(decisions, placements));
+  assert.equal(summary.tiebreakerVsBaseline.aCorrect, 1);
+  assert.equal(summary.storedMismatch, 1);
+  assert.equal(summary.confusion.use_melhor.use_melhor, 1);
+  assert.match(renderProductionReport(summary), /\| use_melhor \| 0 \| 0 \| 1 \| 0 \|/);
+  assert.equal(tallyRuleAccuracy(cat, placements)["semantic-tiebreaker-use_melhor"].correct, 1);
+});
