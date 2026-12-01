@@ -103,6 +103,59 @@ describe("#14448: corpo de heredoc não esconde o git commit seguinte", () => {
   });
 });
 
+describe("#14495: corpo de heredoc que alimenta um shell é comando", () => {
+  const base = resolve(tmpdir(), "base-14495");
+
+  it("os três casos da issue voltam a ser detectados, com o alvo certo", () => {
+    const viaBash = "bash <<'EOF'\ngit -C ../wt commit -m x\nEOF";
+    assert.equal(commandHasGitCommit(viaBash), true);
+    assert.deepEqual(commitTargetDirs(viaBash, base), [resolve(base, "../wt")]);
+    const viaSh = "sh <<EOF\ncd ../wt && git commit -am x\nEOF";
+    assert.equal(commandHasGitCommit(viaSh), true);
+    assert.deepEqual(commitTargetDirs(viaSh, base), [resolve(base, "../wt")]);
+    assert.equal(commandHasGitCommit("ssh h bash <<EOF\ngit commit -m x\nEOF"), true);
+  });
+
+  it("outros consumidores shell: zsh, <<-, source, pipe para sh, sudo, caminho absoluto", () => {
+    assert.equal(commandHasGitCommit("zsh <<'EOF'\ngit commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("bash <<-EOF\n\tgit commit -m x\n\tEOF"), true);
+    assert.equal(commandHasGitCommit("source /dev/stdin <<'EOF'\ngit commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("cat <<'EOF' | sh\ngit commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("sudo -u x bash <<'EOF'\ngit commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("/usr/bin/bash <<'EOF'\ngit commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("env FOO=1 bash.exe <<'EOF'\ngit commit -m x\nEOF"), true);
+  });
+
+  it("consumidores de dado seguem tirando o corpo (#14448 preservado)", () => {
+    assert.equal(commandHasGitCommit("cat > F <<'EOF'\ngit commit -m x\nEOF"), false);
+    assert.equal(commandHasGitCommit("cat > F <<EOF\ncd ../wt && git commit -am x\nEOF"), false);
+    // Arquivo chamado `sh`/`bash` como alvo de redirecionamento não é shell.
+    assert.equal(commandHasGitCommit("cat > /tmp/sh <<'EOF'\ngit commit -m x\nEOF"), false);
+    assert.equal(commandHasGitCommit("sudo tee /tmp/bash <<'EOF'\ngit commit -m x\nEOF"), false);
+    // Shell em outro comando da mesma linha, fora do pipeline do heredoc.
+    assert.equal(commandHasGitCommit("cat > F <<'EOF'; bash -n x\ngit commit -m x\nEOF"), false);
+    // `git commit -F -` com apóstrofo no corpo: o commit real é detectado uma vez,
+    // o corpo não vira comando nem abre aspa sem par.
+    const msg = "git commit -F - <<'EOF'\nfix: don't break X\ngit -C ../wt commit -m y\nEOF";
+    assert.deepEqual(commitTargetDirs(msg, base), [base]);
+  });
+
+  it("hook: bash <<EOF com git -C <wt> commit, rodado de fora, é negado para outra sessão", () => {
+    const { tmp, mainRepo, wt, toplevel } = setup();
+    try {
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14448");
+      const cmd = `bash <<'EOF'\ngit -C "${wt}" commit -m x\nEOF`;
+      assert.equal(denyReason(hook(cmd, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM);
+      assert.equal(hook(cmd, mainRepo, "sessao-dona"), "", "a dona commita");
+      // O mesmo texto como dado (cat > F) continua liberado.
+      const data = `cat > /tmp/notas <<'EOF'\ngit -C "${wt}" commit -m x\nEOF`;
+      assert.equal(hook(data, mainRepo, "outra-sessao"), "");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("#14448: linha do corpo de heredoc não gera alvo fantasma", () => {
   it("cd X e git -C ../wt commit dentro do corpo não mudam o alvo", () => {
     const base = resolve(tmpdir(), "base-14448");

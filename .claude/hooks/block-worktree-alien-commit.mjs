@@ -163,11 +163,122 @@ export function splitHeredocCloseParen(command) {
  * O corpo de heredoc sai antes da tokenização (`stripHeredocSpans`, #14448):
  * é dado, não comando, e as aspas dele não fecham nem abrem nada. O fim
  * `EOF)` de dentro de `$( … )` é separado antes (`splitHeredocCloseParen`).
+ * Exceção (#14495): heredoc que alimenta um shell (`bash <<EOF`, `sh <<EOF`,
+ * `ssh h bash <<EOF`, `cat <<EOF | sh`, `source /dev/stdin <<EOF`) tem o corpo
+ * EXECUTADO, então o corpo fica e é lido como comando
+ * (`keepShellHeredocBodies`).
  */
 export function shellEntries(rawCommand) {
+  if (typeof rawCommand !== "string") return [];
+  return tokenizeShell(stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(rawCommand))));
+}
+
+/** Nomes (basename, sem `.exe`) de interpretadores que executam o que leem
+ * no stdin, mais os builtins que executam um arquivo no shell corrente. */
+const SHELL_BINS = new Set(["bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "fish", "busybox", "source", "."]);
+
+/** Comandos que repassam a execução a um comando posterior na mesma linha
+ * (`ssh host bash`, `sudo sh`, `docker exec -i c bash`, `wsl bash`). */
+const SHELL_WRAPPER_BINS = new Set([
+  "ssh", "sudo", "doas", "wsl", "docker", "podman", "kubectl", "nohup", "nice", "time", "timeout", "exec", "xargs", "script", "stdbuf", "setsid",
+]);
+
+function binName(word) {
+  if (typeof word !== "string") return "";
+  return (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.exe$/, "");
+}
+
+/** `true` quando o comando simples `words` executa o stdin como script de
+ * shell: o binário é um shell, ou um wrapper seguido de um shell em posição
+ * que não seja alvo de redirecionamento (`ssh h bash`, `sudo -u x sh`). */
+function segmentRunsShell(words) {
+  let start = 0;
+  while (start < words.length && (words[start] === "{" || words[start] === "}" || ASSIGNMENT_RE.test(words[start]))) start++;
+  if (words[start] === "env" || words[start] === "command") {
+    start++;
+    while (start < words.length && (words[start].startsWith("-") || ASSIGNMENT_RE.test(words[start]))) start++;
+  }
+  const bin = binName(words[start]);
+  if (SHELL_BINS.has(bin)) return true;
+  if (!SHELL_WRAPPER_BINS.has(bin)) return false;
+  for (let i = start + 1; i < words.length; i++) {
+    const w = words[i];
+    if (/^\d*[<>]/.test(w)) {
+      // `> F` consome a palavra seguinte; `>F` já traz o alvo colado.
+      if (/^\d*[<>]+&?$/.test(w)) i++;
+      continue;
+    }
+    // Depois de um wrapper, só nome nu ou caminho de bin do sistema: `sudo
+    // tee /tmp/bash` escreve num arquivo, não roda shell.
+    const name = binName(w);
+    const plainOrSystem = !/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w);
+    if (name !== "." && SHELL_BINS.has(name) && plainOrSystem) return true;
+  }
+  return false;
+}
+
+const HEREDOC_MARKER_SENTINEL = "__diaria_heredoc_14495__";
+
+/**
+ * #14495: tira o marcador `<<EOF` dos heredocs cujo corpo é EXECUTADO por um
+ * shell, para `stripHeredocSpans` (idêntico às cópias irmãs, paridade #7896)
+ * não apagar esse corpo: ali ele é comando, e um `git commit` escrito dentro
+ * dele tem que ser visto pelo guard. O consumidor sai do pipeline da linha
+ * de abertura que contém o marcador: basta um comando do pipeline ser shell
+ * (`bash <<EOF`, `ssh h bash <<EOF`, `cat <<EOF | sh`). Heredoc de `cat > F`,
+ * `git commit -F -`, `gh … --body-file -` segue sendo dado e sai.
+ *
+ * Mesma direção de `withoutMessageHeredocs` (`lib/gh-target-repo.mjs`,
+ * #14431, "never strip shell consumers"), mas aquele helper só remove os
+ * consumidores de mensagem do `gh` e `cat > F`; aqui o `git commit -F - <<'EOF'`
+ * com apóstrofo no corpo (#14448) também precisa sair, por isso a lista é de
+ * quem MANTÉM o corpo, não de quem o remove.
+ */
+export function keepShellHeredocBodies(command) {
+  if (typeof command !== "string") return command;
+  const startRe = /(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g;
+  const markerRe = /(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g;
+  const keep = [];
+  let m;
+  while ((m = startRe.exec(command)) !== null) {
+    if (insideArithmetic(command, m.index)) continue;
+    const lineStart = command.lastIndexOf("\n", m.index - 1) + 1;
+    const nl = command.indexOf("\n", m.index);
+    const line = command.slice(lineStart, nl === -1 ? command.length : nl);
+    const rel = m.index - lineStart;
+    const probe = `${line.slice(0, rel).replace(markerRe, " ")} ${HEREDOC_MARKER_SENTINEL} ${line
+      .slice(rel + m[0].length)
+      .replace(markerRe, " ")}`;
+    // Pipeline (comandos ligados por `|`/`|&`) que contém o marcador.
+    let pipeline = [];
+    let found = false;
+    for (const e of tokenizeShell(probe)) {
+      if (e.type !== "seg") {
+        if (!found) pipeline = [];
+        continue;
+      }
+      pipeline.push(e.words.filter((w) => !w.includes(HEREDOC_MARKER_SENTINEL)));
+      if (e.words.some((w) => w.includes(HEREDOC_MARKER_SENTINEL))) found = true;
+      if (e.sep !== "|") {
+        if (found) break;
+        pipeline = [];
+      }
+    }
+    if (found && pipeline.some(segmentRunsShell)) keep.push([m.index, m.index + m[0].length]);
+  }
+  if (keep.length === 0) return command;
+  let out = "";
+  let last = 0;
+  for (const [a, b] of keep) {
+    out += command.slice(last, a);
+    last = b;
+  }
+  return out + command.slice(last);
+}
+
+/** Tokenizer de `shellEntries`, sem o tratamento de heredoc. */
+function tokenizeShell(command) {
   const entries = [];
-  if (typeof rawCommand !== "string") return entries;
-  const command = stripHeredocSpans(splitHeredocCloseParen(rawCommand));
   let words = [];
   let word = "";
   let inWord = false;
