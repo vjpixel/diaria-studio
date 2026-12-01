@@ -105,6 +105,7 @@ import {
   type BackupResult,
 } from "./lib/swap-destaque-forensic.ts"; // #11573
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
+import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 
@@ -473,8 +474,8 @@ function main(): void {
     next_steps: [],
   };
 
-  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
-    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+  // #14539: mesmos tetos do resto do pipeline (capRadar #1629, total #9785).
+  for (const warning of swapProjectedCapWarnings(projected)) {
     console.error(`AVISO: ${warning}`);
     result.warnings.push(warning);
   }

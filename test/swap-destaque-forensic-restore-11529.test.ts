@@ -283,7 +283,7 @@ it("displacedRestoreInfo: stdout ilegível cai no RADAR com aviso; dropped não 
   assert.deepEqual(dropped.steps, []);
 });
 
-it("avisa RADAR acima de 13 sem descartar (#14503)", () => {
+it("avisa RADAR acima do cap e edição acima de 13 conteúdos sem descartar (#14503, #14539)", () => {
   const dir = makeEdition();
   try {
     const path = join(dir, "_internal/01-approved.json");
@@ -292,11 +292,41 @@ it("avisa RADAR acima de 13 sem descartar (#14503)", () => {
     writeFileSync(path, JSON.stringify(data));
     const out = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3"]);
     assert.equal(out.status, 0, out.stderr);
-    assert.match(JSON.parse(out.stdout).warnings.join("\n"), /RADAR com 14 itens/);
+    // 3 destaques, 0 lançamentos → capRadar = 9; total = 3 + 14 = 17.
+    const single = JSON.parse(out.stdout).warnings.join("\n");
+    assert.match(single, /RADAR: 14 > cap 9/);
+    assert.match(single, /edição com 17 conteúdos depois do swap, teto é 13/);
     const multi = runSwap(["--edition", "261130", "--edition-dir", dir, "--d2-url", "https://example.com/new", "--d2-title", "Novo", "--dry-run"], "swap-destaques.ts");
     assert.equal(multi.status, 0, multi.stderr);
-    assert.match(JSON.parse(multi.stdout).warnings.join("\n"), /RADAR com 15 itens/);
+    const multiW = JSON.parse(multi.stdout).warnings.join("\n");
+    assert.match(multiW, /RADAR: 15 > cap 9/);
+    assert.match(multiW, /edição com 18 conteúdos/);
     assert.equal(JSON.parse(readFileSync(path, "utf8")).radar.length, 14);
     assert.ok(radarIndexOf(dir, ANDROID) >= 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("cenário da #14539: RADAR 7 com 2 lançamentos vira 8 > cap 7 e o swap avisa (antes só avisava acima de 13)", () => {
+  const dir = makeEdition();
+  try {
+    const path = join(dir, "_internal/01-approved.json");
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    data.lancamento = [0, 1].map((n) => ({ url: `https://openai.com/l${n}`, title: `L${n}` }));
+    data.radar = Array.from({ length: 7 }, (_, n) => ({ url: `https://example.com/r${n}`, title: `R${n}` }));
+    writeFileSync(path, JSON.stringify(data));
+    const args = ["--edition", "261130", "--edition-dir", dir, "--d3-url", "https://example.com/nova", "--d3-title", "Nova", "--dry-run"];
+    const out = runSwap(args, "swap-destaques.ts");
+    assert.equal(out.status, 0, out.stderr);
+    const warnings: string[] = JSON.parse(out.stdout).warnings;
+    assert.ok(warnings.some((w) => /RADAR: 8 > cap 7/.test(w)), warnings.join("\n"));
+    // 3 + 2 + 8 = 13: no teto global, sem o aviso de conteúdos.
+    assert.ok(!warnings.some((w) => /conteúdos depois do swap/.test(w)), warnings.join("\n"));
+
+    // Dentro do cap: RADAR 6 → 7, nenhum aviso de contagem.
+    data.radar = data.radar.slice(0, 6);
+    writeFileSync(path, JSON.stringify(data));
+    const ok = runSwap(args, "swap-destaques.ts");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(!JSON.parse(ok.stdout).warnings.some((w: string) => /cap|conteúdos/.test(w)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -121,6 +121,7 @@ import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"
 import { d1NoVideoSwapStep } from "./lib/diaria/d1-video-invite-status.ts"; // #12946
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
+import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -1460,8 +1461,8 @@ function main(): void {
 
   const projected = JSON.parse(JSON.stringify(approvedData)) as Record<string, unknown>;
   swapInApprovedJson(projected, promote.bucket, promote.idx, demotePos, drop, demoteTo);
-  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
-    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+  // #14539: mesmos tetos do resto do pipeline (capRadar #1629, total #9785).
+  for (const warning of swapProjectedCapWarnings(projected)) {
     console.error(`AVISO: ${warning}`);
     (result.warnings ??= []).push(warning);
   }

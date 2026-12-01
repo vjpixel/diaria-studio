@@ -780,3 +780,42 @@ export function checkStage2Caps(
     expectedCaps: { lancamento: lCap, radar: rCap, video: vCap, use_melhor: umCap },
   };
 }
+
+/**
+ * Pure (#14539): avisos de contagem do `01-approved.json` PROJETADO por um
+ * swap de destaque (`swap-destaque.ts`/`swap-destaques.ts`). Usa os mesmos
+ * tetos do resto do pipeline, em vez do 13-no-RADAR que o #14503 inventou:
+ *
+ *   - cap por seção de `checkStage2Caps` (RADAR = `capRadar`, #1629) — é o
+ *     que o `section-counts` do painel de revisão do Studio checa;
+ *   - total da edição (destaques + LANÇAMENTOS + RADAR + USE MELHOR + VÍDEOS)
+ *     contra `MAX_EDITION_CONTENT_ITEMS` (#9785) — é o que o invariante
+ *     `max-content-items` do Stage 4 acusa.
+ *
+ * Só avisa: o swap não descarta nada (#14503, "tudo que passa no dedup fica
+ * na edição"); o corte, se houver, é do editor no gate.
+ */
+export function swapProjectedCapWarnings(approved: ApprovedJson): string[] {
+  const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const warnings: string[] = [];
+  const { violations } = checkStage2Caps(approved);
+  for (const v of violations) {
+    warnings.push(`${v} depois do swap (caps do Stage 2, #1629); nenhum item foi descartado automaticamente.`);
+  }
+  const counts = {
+    destaques: len(approved.highlights),
+    lancamento: len(approved.lancamento),
+    radar: len(approved.radar),
+    use_melhor: len(approved.use_melhor),
+    video: len(approved.video),
+  };
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (total > MAX_EDITION_CONTENT_ITEMS) {
+    warnings.push(
+      `edição com ${total} conteúdos depois do swap, teto é ${MAX_EDITION_CONTENT_ITEMS} (#9785) — ` +
+        `destaques=${counts.destaques}, lançamentos=${counts.lancamento}, radar=${counts.radar}, ` +
+        `use_melhor=${counts.use_melhor}, vídeos=${counts.video}; nenhum item foi descartado automaticamente.`,
+    );
+  }
+  return warnings;
+}

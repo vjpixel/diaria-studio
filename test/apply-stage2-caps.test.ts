@@ -18,6 +18,7 @@ import {
   STAGE_2_MIN_RADAR,
   STAGE_2_MIN_USE_MELHOR,
   STAGE_2_MAX_USE_MELHOR,
+  swapProjectedCapWarnings,
 } from "../scripts/lib/apply-stage2-caps.ts";
 import { canonicalize } from "../scripts/lib/url-utils.ts";
 
@@ -1288,5 +1289,34 @@ describe("applyStage2Caps — report.use_melhor.composition (#2353)", () => {
     assert.equal(report.use_melhor.composition.casual, 0);
     assert.equal(report.use_melhor.composition.dev_iniciante, 0);
     assert.equal(report.use_melhor.composition.dev_avancado, 3);
+  });
+});
+
+describe("swapProjectedCapWarnings (#14539)", () => {
+  const items = (n: number, p: string) =>
+    Array.from({ length: n }, (_, i) => ({ url: `https://${p}.example/${i}`, title: `${p}${i}` }));
+  const hl = (n: number) => items(n, "d") as never[];
+
+  it("acusa RADAR acima do capRadar mesmo bem abaixo de 13 itens", () => {
+    const w = swapProjectedCapWarnings({ highlights: hl(3), lancamento: items(2, "l"), radar: items(8, "r") });
+    assert.equal(w.length, 1, w.join("\n"));
+    assert.match(w[0], /RADAR: 8 > cap 7/);
+  });
+
+  it("acusa total da edição acima de MAX_EDITION_CONTENT_ITEMS com RADAR dentro do cap", () => {
+    // 3 + 4 lançamentos + 5 radar + 2 use_melhor = 14 > 13; capRadar(3,4) = 5.
+    const w = swapProjectedCapWarnings({
+      highlights: hl(3),
+      lancamento: items(4, "l"),
+      radar: items(5, "r"),
+      use_melhor: items(2, "u"),
+    });
+    assert.equal(w.length, 1, w.join("\n"));
+    assert.match(w[0], /edição com 14 conteúdos depois do swap, teto é 13/);
+  });
+
+  it("não avisa dentro dos tetos e tolera bucket ausente ou não-array", () => {
+    assert.deepEqual(swapProjectedCapWarnings({ highlights: hl(3), radar: items(9, "r") }), []);
+    assert.deepEqual(swapProjectedCapWarnings({ highlights: hl(3), radar: "x" as never }), []);
   });
 });
