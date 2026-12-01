@@ -75,6 +75,7 @@ import {
   type ReadWriterInputs,
   type WriterInputSnapshotIssue,
 } from "./lib/writer-inputs-record.ts";
+import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
 
 /**
  * Lê os nomes das fontes ativas de `context/sources.md` (gerado de
@@ -2188,9 +2189,9 @@ export function collectSignals(opts: CollectOptions): IssuesDraft {
   // Signal 3 + 4 + 5a: run-log chrome_disconnects + mcp_unavailable + clarice_skip
   // Signal 5 (opt-in #519): test_warning genérico
   const runLogPath = resolve(rootDir, "data/run-log.jsonl");
-  if (existsSync(runLogPath)) {
+  if (runLogExists(runLogPath)) {
     try {
-      const rawLines = readFileSync(runLogPath, "utf8").split("\n");
+      const rawLines = readRunLogLines(runLogPath);
       // #1304 — filter por run_started_at: descarta signals stale de runs
       // anteriores quando edition ID é reutilizada.
       const since = opts.since ?? readRunStartedAt(editionDir);

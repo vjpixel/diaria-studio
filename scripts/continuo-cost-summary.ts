@@ -65,10 +65,10 @@
  *      lado overnight/develop — fonte da convenção `subagent_metrics`)
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { listContinuoDays } from "./lib/continuo-plan-rotation.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 export interface ContinuoCostSummary {
   editions: string[];
@@ -190,7 +190,7 @@ export function computeContinuoCostSummary(
   const editions = new Set(since ? allDays.filter((d) => d >= since) : allDays);
 
   const logPath = resolveRunLogPath(rootDir);
-  const lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+  const lines = readRunLogLines(logPath);
 
   return sumContinuoTokenEstimates(lines, editions);
 }
