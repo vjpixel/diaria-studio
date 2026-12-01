@@ -58,6 +58,7 @@ import {
   type CampaignDeliveryStats,
 } from "./lib/clarice-avulsa-report.ts";
 import { registerReport } from "./lib/reports-registry.ts";
+import { runCli } from "./lib/cli-exit.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -113,7 +114,7 @@ export function reportSessionId(now: Date, coupon: string): string {
   return `${ymd}-clarice-avulsa-${coupon.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
 
-async function main(): Promise<void> {
+async function main(): Promise<number> {
   loadProjectEnv();
   const argv = process.argv.slice(2);
   const coupon = (getStringArg(argv, "coupon", { example: "NEWS65" }) ?? "NEWS65").toUpperCase();
@@ -123,7 +124,7 @@ async function main(): Promise<void> {
   );
   if ("error" in diariaSentAtArg) {
     console.error(diariaSentAtArg.error);
-    process.exit(2);
+    return 2;
   }
   const diariaSentAt = diariaSentAtArg.iso;
   const write = hasFlag(argv, "write");
@@ -131,18 +132,18 @@ async function main(): Promise<void> {
   const avulsas = avulsasForCoupon(coupon);
   if (avulsas.length === 0) {
     console.error(`erro: nenhuma campanha avulsa com o cupom ${coupon} em CLARICE_AVULSA_CAMPAIGNS.`);
-    process.exit(2);
+    return 2;
   }
   const expiresAt = COUPON_EXPIRES_AT[coupon];
   if (!expiresAt) {
     console.error(`erro: ${coupon} sem vencimento em COUPON_EXPIRES_AT; a última janela não teria fim.`);
-    process.exit(2);
+    return 2;
   }
 
   const brevoKey = process.env.BREVO_CLARICE_API_KEY ?? "";
   if (!brevoKey) {
     console.error("erro: BREVO_CLARICE_API_KEY não definida.");
-    process.exit(2);
+    return 2;
   }
 
   const assumptions: string[] = [];
@@ -182,13 +183,13 @@ async function main(): Promise<void> {
     const stripeKey = process.env.STRIPE_API_KEY ?? "";
     if (!stripeKey) {
       console.error("erro: STRIPE_API_KEY não definida (ou passe --coupons-json).");
-      process.exit(2);
+      return 2;
     }
     report = await fetchCouponUsage(stripeKey, fetch, undefined, [coupon, ...COMPARISON_CODES]);
   }
   if (!report[coupon]) {
     console.error(`erro: o report de cupons não traz ${coupon}.`);
-    process.exit(1);
+    return 1;
   }
   const comparisonCoupon = COMPARISON_CODES.find((c) => report[c]) ?? null;
 
@@ -209,7 +210,7 @@ async function main(): Promise<void> {
 
   if (!write) {
     process.stdout.write(markdown + "\n");
-    return;
+    return 0;
   }
   const sessionId = reportSessionId(now, coupon);
   const relPath = `data/reports/avulso/${sessionId}.md`;
@@ -224,11 +225,9 @@ async function main(): Promise<void> {
   });
   console.log(`relatório gravado: ${relPath}`);
   console.log(res.ok ? `registrado: /relatorios/avulso-${sessionId}` : "aviso: registro no Studio falhou (ver stderr).");
+  return 0;
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((err) => {
-    console.error(`erro: ${(err as Error).message}`);
-    process.exit(1);
-  });
+  void runCli(main, { onError: (err) => console.error(`erro: ${(err as Error).message}`) });
 }
