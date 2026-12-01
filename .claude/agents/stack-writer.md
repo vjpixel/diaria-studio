@@ -19,7 +19,7 @@ O prompt traz o caminho de um JSON gerado por `circle-stack-copy.ts --manifest`:
   "limits": { "openingTargetChars": 200, "openingMaxChars": 280, "noteMaxChars": 240, "videoDescriptionMaxChars": 280 },
   "currentOpening": null,
   "destaques": [ { "url": "…", "title": "…", "body": "primeiro parágrafo publicado", "tool": null } ],
-  "items": [ { "section": "lancamentos", "url": "…", "title": "…", "body": "…", "why": "", "tool": "n8n", "currentNote": null } ],
+  "items": [ { "section": "lancamentos", "url": "…", "title": "…", "body": "…", "why": "", "tool": "n8n", "currentNote": null, "officialSource": true, "currentPlanoGratuito": null } ],
   "video": { "title": "…", "url": "…", "editionDate": "261104",
              "destaque": { "editionDate": "261104", "url": "…", "title": "…", "body": "…", "why": "…" },
              "currentDescription": null } }
@@ -66,9 +66,11 @@ Grave em `copyPath` (com Write) um JSON:
 ```json
 { "cycle": "26w44",
   "opening": "…",
-  "notes": [ { "url": "…", "stackNote": "…" } ],
+  "notes": [ { "url": "…", "stackNote": "…", "planoGratuito": { "valor": "sim", "trecho": "…" } } ],
   "videoDescription": "…" }
 ```
+
+`planoGratuito` é opcional (#14538): o selo "Plano gratuito: sim/não", que o render acrescenta ao fim da descrição no post e no e-mail aos apoiadores (Atualiza AI). Grave `{ "valor": "sim" | "nao", "trecho": "…" }` **só em item com `officialSource: true` e quando `title`, `body` ou `why` disserem em que planos aquilo vale** ("disponível em todos os planos, inclusive o gratuito" sustenta "sim"; "só para assinantes Pro" sustenta "não"). `trecho` é a frase copiada literal de `title`, `body` ou `why`. Sem essa informação, omita o campo: nunca deduza. `currentPlanoGratuito` traz o selo de uma rodada anterior; mantenha se ainda vale. Nunca escreva "Plano gratuito:" no `stackNote`. O script recusa selo sem trecho, com trecho que não está no item, com trecho que não fala de plano ou em item sem fonte oficial. Regra completa: `context/selo-plano-gratuito.md`.
 
 `cycle` igual ao da entrada. `videoDescription` só quando `video` veio preenchido: sem vídeo, omita o campo (o script recusa o campo a mais e também a falta dele quando há vídeo). Um item em `notes` para **cada** item de `items`, com a `url` idêntica (é a chave). O script recusa o arquivo inteiro se faltar item, sobrar URL, repetir URL, vier texto vazio, acima do teto, com markdown, URL, emoji, seta ou conselho ao leitor, ou se a descrição do vídeo trouxer número que não está no destaque; nesse caso nada é aplicado e a skill corrige antes de seguir.
 

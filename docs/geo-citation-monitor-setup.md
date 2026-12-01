@@ -135,6 +135,44 @@ fica gravada nos próprios registros (`model` em cada linha do
 provider com mais de um modelo no recorte. A diferença de taxa de citação
 entre o modelo antigo e o novo não é variação de citação.
 
+## Provider `codex` em paralelo ao `openai` (#14555)
+
+O `openai` é o único consumidor pago da API da OpenAI. Para testar se o Codex
+logado na assinatura ChatGPT o substitui, a task roda os 4 painéis com
+`--with-codex`: o provider `codex` (`scripts/lib/geo-codex-provider.ts`) faz
+as mesmas perguntas pelo `codex exec`, em série, depois dos provedores HTTP, e
+grava numa série própria (`provider: "codex"`, `model: "codex:<modelo>"`).
+Nada do `openai` muda.
+
+Para a medição seguir sendo "o ChatGPT cita a diar.ia.br?" e não "o Codex
+cita?", cada chamada usa instruções de assistente geral
+(`model_instructions_file`), pasta temporária vazia fora do repo, sem
+AGENTS.md (`project_doc_max_bytes=0`) nem `config.toml` do usuário
+(`--ignore-user-config`), sandbox só leitura e busca ao vivo
+(`web_search="live"`). Modelo, esforço e timeout em `platform.config.json →
+geo_citation_monitor_codex` (default `gpt-5.6-luna`, `low`, 300 s); o
+`gpt-6-luna` do `openai` é recusado no login ChatGPT.
+
+- **Sem cobrança por token:** mesmo guard do `scripts/codex-image.js`
+  (`OPENAI_API_KEY`/`CODEX_API_KEY`/`OPENAI_BASE_URL` fora do ambiente do
+  processo, `forced_login_method="chatgpt"`).
+- **Falha nunca é "não citado":** exit != 0, `turn.failed`, timeout ou
+  resposta vazia gravam `error`; "usage limit" do plano vira
+  `errorKind: "quota"` e entra no alarme de cota persistente (#13634).
+- **Resposta e fontes:** `cited` é a citação na resposta final (comparável
+  ao `openai`); `citedInSources`/`sourcesSnippet` dizem se o domínio apareceu
+  nas buscas que o Codex fez. `searchCount` conta as buscas.
+- **Duração:** a rodada imprime `codex: N perguntas em Xs`, para medir o
+  custo de tempo no teste.
+
+**Comparação (passo 3):** `npx tsx scripts/geo-citation-monitor.ts
+--compare-codex` lê o `history.jsonl` sem rede e imprime, por pergunta, as
+citações do `openai` e do `codex` só nas datas em que os dois rodaram.
+Depois de 2 domingos, o resultado vai para a #14555 e a troca é decisão do
+editor. Se aprovada: tirar o `openai` do cron, marcar a quebra de série e,
+com o editor, tirar a `OPENAI_API_KEY` do `.env`/Doppler e desligar a recarga
+automática no painel da OpenAI.
+
 ## Perplexity como 4º provider (#8342, migrado pra Agent API no #8612)
 
 Provider `perplexity` (`PERPLEXITY_API_KEY`, preset `fast`, endpoint

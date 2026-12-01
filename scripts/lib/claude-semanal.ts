@@ -9,8 +9,8 @@
  * `sync-apoio-claude-semanal-tag-kit.ts`.
  *
  * Decisões do editor (27/11/2026, issue #14329):
- *   - Público: Clube e acima desde 30/11/2026 (#12613; antes, fase de teste só
- *     com o Núcleo). A audiência é CONFIG (`kit_claude_semanal.audience_niveis` +
+ *   - Público: Conselho e Núcleo (#14544, decisão do editor de 30/11/2026; o
+ *     nome público da recompensa é "Claude em Dia"). A audiência é CONFIG (`kit_claude_semanal.audience_niveis` +
  *     `audience_tag`), nunca constante de código. Trocar o público é editar o
  *     config e rodar o sync da tag.
  *   - Só fontes oficiais da Anthropic/Claude, nada de comunidade/terceiros
@@ -27,6 +27,15 @@
 import { isApoioNivel, type ApoioNivel } from "./shared/apoio-nivel-types.ts";
 import { resolveAudienceTagName, type TagNameResolution } from "./shared/kit-apoio-tag.ts";
 import { COLORS } from "./shared/design-tokens.ts";
+import {
+  PLANO_GRATUITO_LABEL,
+  formatPlanoGratuitoSelo,
+  hasPlanoGratuitoSeloLiteral,
+  parsePlanoGratuitoSelo,
+  planoGratuitoSeloProblems,
+  planoGratuitoValorTexto,
+  type PlanoGratuitoSelo,
+} from "./plano-gratuito-selo.ts";
 
 // ── seções ────────────────────────────────────────────────────────────────
 
@@ -899,6 +908,11 @@ export interface ClaudeSemanalItem {
   resumo: string;
   como_usar: string;
   url: string;
+  /**
+   * #14538: selo "Plano gratuito: sim/não", só com o trecho literal da fonte
+   * oficial (título ou resumo do candidato). Ausente = item sem selo.
+   */
+  plano_gratuito?: PlanoGratuitoSelo;
 }
 
 export interface ClaudeSemanalDraft {
@@ -941,11 +955,14 @@ export function parseClaudeSemanalDraft(raw: unknown, expectedWeek: string): Cla
       for (const f of ["title", "resumo", "como_usar", "url"] as const) {
         if (!x || typeof x[f] !== "string" || !(x[f] as string).trim()) fail(`${id}.items[${j}].${f} ausente`);
       }
+      const selo = parsePlanoGratuitoSelo(x!.plano_gratuito);
+      if (selo.error !== null) fail(`${id}.items[${j}].plano_gratuito: ${selo.error}`);
       return {
         title: (x!.title as string).trim(),
         resumo: (x!.resumo as string).trim(),
         como_usar: (x!.como_usar as string).trim(),
         url: (x!.url as string).trim(),
+        ...(selo.selo ? { plano_gratuito: selo.selo } : {}),
       };
     });
     return { id, items };
@@ -991,6 +1008,31 @@ export interface ClaudeSemanalDraftCheckOptions {
   sent: ReadonlyMap<string, string>;
   /** URL normalizada → dados do candidato (data, título da fonte), para as chaves que não dependem da URL. */
   candidateInfo?: ReadonlyMap<string, { published_at?: string; source_title?: string }>;
+  /**
+   * #14538: URL normalizada → textos da fonte (título e resumo do candidato),
+   * contra os quais o trecho do selo de plano gratuito é conferido. Sem a
+   * entrada, item com selo é recusado (selo sem fonte verificável).
+   */
+  candidateSources?: ReadonlyMap<string, readonly string[]>;
+}
+
+/**
+ * Pure (#14538): índice URL normalizada → textos da fonte (título e resumo) de
+ * cada candidato. Separado de `candidateInfoIndex` de propósito: aquele vai
+ * para o registro de envio, e o resumo da fonte não tem por que ir.
+ *
+ * @pure
+ */
+export function candidateSourceTextIndex(
+  candidates: readonly { url: string; title?: string; summary?: string }[],
+): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  for (const c of candidates) {
+    const k = normalizeClaudeSemanalUrl(c.url);
+    const texts = [c.title, c.summary].filter((t): t is string => typeof t === "string" && t.trim() !== "");
+    m.set(k, [...(m.get(k) ?? []), ...texts]);
+  }
+  return m;
 }
 
 /**
@@ -1054,6 +1096,22 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
       ...claudeSemanalCopyProblems(it.resumo, `${where} resumo`),
       ...claudeSemanalCopyProblems(it.como_usar, `${where} como usar`),
     );
+    // #14538: o selo só entra pelo campo `plano_gratuito`, conferido contra a fonte.
+    for (const [campo, texto] of [["título", it.title], ["resumo", it.resumo], ["como usar", it.como_usar]] as const) {
+      if (hasPlanoGratuitoSeloLiteral(texto)) {
+        out.push(`${where} ${campo}: "Plano gratuito:" escrito no texto — o selo vai só no campo plano_gratuito, com o trecho da fonte (#14538)`);
+      }
+    }
+    if (it.plano_gratuito) {
+      out.push(
+        ...planoGratuitoSeloProblems(it.plano_gratuito, {
+          url: it.url,
+          isOfficialUrl: isOfficialClaudeUrl,
+          sourceTexts: opts.candidateSources?.get(key) ?? [],
+          where,
+        }),
+      );
+    }
   }
   // Volume fora de min..max NÃO entra aqui: é aviso (`evaluateClaudeSemanalVolume`),
   // nunca bloqueio. A semana não é pulada, e a aprovação do editor no gate já é
@@ -1123,12 +1181,17 @@ export function renderClaudeSemanalEmail(
     );
     textSections.push(meta.title.toUpperCase());
     for (const it of sec.items) {
+      // #14538: selo "Plano gratuito: sim/não" logo depois do "Como usar", quando o item tem.
+      const selo = it.plano_gratuito ? formatPlanoGratuitoSelo(it.plano_gratuito.valor) : null;
       htmlSections.push(
         `<h3 style="margin:20px 0 8px;font-family:${SERIF};font-size:19px;line-height:1.3;color:${INK};"><a href="${escHtml(it.url)}" style="color:${TEAL};text-decoration:underline;">${escHtml(it.title)}</a></h3>`,
         `<p style="margin:0 0 10px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};">${escHtml(it.resumo)}</p>`,
-        `<p style="margin:0 0 16px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};"><strong>Como usar:</strong> ${escHtml(it.como_usar)}</p>`,
+        `<p style="margin:0 0 ${selo ? 6 : 16}px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};"><strong>Como usar:</strong> ${escHtml(it.como_usar)}</p>`,
+        ...(selo
+          ? [`<p style="margin:0 0 16px;font-family:${SANS};font-size:14px;line-height:1.6;color:${INK};"><strong>${PLANO_GRATUITO_LABEL}:</strong> ${planoGratuitoValorTexto(it.plano_gratuito!.valor)}</p>`]
+          : []),
       );
-      textSections.push(`${it.title}\n${it.url}\n${it.resumo}\nComo usar: ${it.como_usar}`);
+      textSections.push(`${it.title}\n${it.url}\n${it.resumo}\nComo usar: ${it.como_usar}${selo ? `\n${selo}` : ""}`);
     }
   }
 

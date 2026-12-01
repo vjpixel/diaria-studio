@@ -2,7 +2,8 @@
  * dashboard-clarice.ts (#3563 — fatia 9 do epic #3554 "Studio UI", endereça #3553-A)
  *
  * Modo LOCAL do dashboard mensal (Clarice/Brevo) — reusa `renderDashboardHtml`
- * de `workers/brevo-dashboard/src/sections-core.ts` (zero fork de template).
+ * de `scripts/lib/shared/brevo-dashboard-sections-core.ts`, o mesmo módulo que o
+ * Worker `brevo-dashboard` reexporta (zero fork de template; #13994).
  *
  * #4206 (inverte a direção do #4186): o render DEFAULT (`buildClariceDashboardHtml()`,
  * sem `fresh`) agora é 100% KV-only — ZERO chamadas Brevo ao abrir o painel.
@@ -94,7 +95,7 @@ import {
   recordCampaignQuotaRemaining,
   refreshCampaignQuotaStateFromKv, // #12841
 } from "../lib/brevo-rate-state.ts";
-import { renderDashboardHtml } from "../../workers/brevo-dashboard/src/sections-core.ts";
+import { renderDashboardHtml } from "../lib/shared/brevo-dashboard-sections-core.ts"; // #13994: render do painel em shared/, o Worker reexporta
 import { escHtml, collectMonthlyLinkCycles, calcCumulativeSentInBillingWindow } from "../lib/shared/brevo-dashboard-cycles.ts"; // #6394: calcCumulativeSentInBillingWindow; #13994: helpers puros em shared/
 import { billingCycleWindow } from "../lib/shared/brevo-billing-cycle.ts"; // #6394: pareia credits+cumulativeSent no caminho AO VIVO
 import { fmtTimeBRT } from "../lib/shared/brt.ts"; // #4206: label do banner de fetchedAt

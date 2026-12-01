@@ -774,12 +774,17 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // docstring de `sumMonthToDateCostUsd`), então precisa de folga pra
     // disparar ANTES do teto rígido do Console, com uma mensagem clara em
     // vez de um erro de pagamento cru.
+    //
+    // `--with-codex` (#14555): o provedor `codex` (Codex CLI na assinatura
+    // ChatGPT) roda em paralelo ao `openai` nos 4 painéis, série própria no
+    // `history.jsonl`, por 2 domingos de teste. Comparação com
+    // `--compare-codex`; desligar o `openai` é decisão do editor depois.
     steps: [
-      { key: "monitor", script: "scripts/geo-citation-monitor.ts", args: ["--strict", "--max-monthly-usd", "8"] },
+      { key: "monitor", script: "scripts/geo-citation-monitor.ts", args: ["--strict", "--max-monthly-usd", "8", "--with-codex"] },
       {
         key: "monitor-hubs",
         script: "scripts/geo-citation-monitor.ts",
-        args: ["--panel", "hubs", "--strict", "--max-monthly-usd", "8"],
+        args: ["--panel", "hubs", "--strict", "--max-monthly-usd", "8", "--with-codex"],
       },
       // #8334: painel novo, cauda longa sobre o ACERVO de edições
       // (`/p/{slug}`) — a superfície que mais recebe fetch de bot
@@ -792,7 +797,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       {
         key: "monitor-acervo",
         script: "scripts/geo-citation-monitor.ts",
-        args: ["--panel", "acervo", "--strict", "--max-monthly-usd", "8"],
+        args: ["--panel", "acervo", "--strict", "--max-monthly-usd", "8", "--with-codex"],
       },
       // #8344: painel novo, cobre as 8 páginas internacionais (o lote
       // brasileiro do #8350 fica fora do painel de propósito, reset de baseline)
@@ -808,7 +813,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
       {
         key: "monitor-entidades",
         script: "scripts/geo-citation-monitor.ts",
-        args: ["--panel", "entidades", "--strict", "--max-monthly-usd", "8"],
+        args: ["--panel", "entidades", "--strict", "--max-monthly-usd", "8", "--with-codex"],
       },
     ],
     logPath: "geo-citations/.monitor.log",

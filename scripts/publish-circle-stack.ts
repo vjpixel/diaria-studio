@@ -164,6 +164,8 @@ import {
   refreshCircleStackWarnings,
 } from "./lib/circle-stack-warnings.ts";
 import { renderCircleStackPreviewHtml } from "./lib/circle-stack-preview-html.ts";
+import { stackPlanoGratuitoProblems } from "./lib/circle-stack-copy.ts";
+import { parsePlanoGratuitoSelo } from "./lib/plano-gratuito-selo.ts";
 import { readUtf8WithContext } from "./lib/read-file-with-context.ts";
 import type { StackPostResult } from "./lib/stack-webhook.ts";
 import { applyVideoOverride, readVideoOverrideMarker, resolveVideoOverride, type WeeklyVideoOverrideMarker } from "./lib/weekly-video-override.ts"; // #13820
@@ -534,6 +536,25 @@ export function parseStoredCircleStackSelection(
         if (typeof rec[f] !== "string") fail(`${section}[${i}].${f} ausente ou não é texto`);
       }
       if (rec.stackNote !== undefined && typeof rec.stackNote !== "string") fail(`${section}[${i}].stackNote não é texto`);
+      // #14538: selo de plano gratuito (posto pelo /diaria-stack ou à mão) só com o trecho da fonte oficial.
+      if (rec.planoGratuito !== undefined) {
+        const selo = parsePlanoGratuitoSelo(rec.planoGratuito);
+        if (selo.error !== null) fail(`${section}[${i}].planoGratuito: ${selo.error}`);
+        if (selo.selo && typeof rec.url === "string" && typeof rec.title === "string" && typeof rec.body === "string" && typeof rec.why === "string") {
+          const problems = stackPlanoGratuitoProblems(
+            selo.selo,
+            {
+              url: rec.url,
+              title: rec.title,
+              body: rec.body,
+              why: rec.why,
+              ...(typeof rec.titleOriginal === "string" ? { titleOriginal: rec.titleOriginal } : {}),
+            },
+            `${section}[${i}]`,
+          );
+          if (problems.length > 0) fail(problems.join("; "));
+        }
+      }
       if (rec.titleOriginal !== undefined && typeof rec.titleOriginal !== "string") fail(`${section}[${i}].titleOriginal não é texto`);
       if (rec.titleReviewed !== undefined && typeof rec.titleReviewed !== "boolean") fail(`${section}[${i}].titleReviewed precisa ser true ou false`);
       if (rec.titleTranslated !== undefined && typeof rec.titleTranslated !== "string") fail(`${section}[${i}].titleTranslated não é texto`);

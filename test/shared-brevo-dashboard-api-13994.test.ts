@@ -112,6 +112,16 @@ describe("#13994 núcleo do brevo-api em shared/", () => {
       "scripts/lib/shared/brevo-dashboard-api.ts",
       "scripts/lib/shared/brevo-dashboard-cycles.ts",
       "scripts/lib/shared/brevo-link-section.ts",
+      // #13994 (última fatia): render do painel que o Studio importava do Worker.
+      "scripts/lib/shared/brevo-dashboard-chart-svg.ts",
+      "scripts/lib/shared/brevo-dashboard-diaria-tab.ts",
+      "scripts/lib/shared/brevo-dashboard-eia-refresh.ts",
+      "scripts/lib/shared/brevo-dashboard-experiment-cta.ts",
+      "scripts/lib/shared/brevo-dashboard-render-links.ts",
+      "scripts/lib/shared/brevo-dashboard-sections-core.ts",
+      "scripts/lib/shared/brevo-dashboard-sections-kv.ts",
+      "scripts/lib/shared/brevo-dashboard-staleness.ts",
+      "scripts/lib/shared/brevo-dashboard-weekly-plan.ts",
     ]) {
       const src = readFileSync(join(ROOT, rel), "utf8");
       assert.doesNotMatch(src, /from\s+["'][^"']*workers\//, `${rel} importa workers/`);

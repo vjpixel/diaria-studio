@@ -101,7 +101,7 @@ export function readClaudeSemanalCandidates(
   dataRoot: string,
   week: string,
   log?: (msg: string) => void,
-): { url: string; title?: string; published_at?: string | null }[] {
+): { url: string; title?: string; published_at?: string | null; summary?: string }[] {
   const p = claudeSemanalPaths(dataRoot, week).candidatesPath;
   const warn = (why: string) =>
     log?.(
