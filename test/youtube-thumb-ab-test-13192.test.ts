@@ -25,7 +25,7 @@ import {
   expireStalePending,
   THUMB_AB_PENDING_MAX_DAYS,
 } from "../scripts/lib/diaria/youtube-thumb-ab-test.ts";
-import { main } from "../scripts/youtube-thumb-ab-test.ts";
+import { main, type ThumbAbCliDeps } from "../scripts/youtube-thumb-ab-test.ts";
 
 const VID = "xW7F_84f4Pc";
 const NOW = new Date("2026-12-02T09:30:00Z"); // 06:30 BRT
@@ -143,7 +143,8 @@ function tmpEdition(): { root: string; dir: string } {
 function cap() {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, deps: { log: (l: string) => out.push(l), err: (l: string) => err.push(l), now: () => NOW } };
+  const deps: ThumbAbCliDeps = { log: (l: string) => out.push(l), err: (l: string) => err.push(l), now: () => NOW };
+  return { out, err, deps };
 }
 
 test("CLI: plan --copy-atual, record active com o id do registro, due e result", async () => {
@@ -330,6 +331,46 @@ test("CLI: due grava como failed o pendente expirado", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("CLI: due com falha de escrita no expirado segue o laço e sai 1 (write_failed)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "thumb-ab-13192-"));
+  try {
+    const dirs = ["261202", "261203"].map((ed) => {
+      const d = join(root, "2612", ed);
+      mkdirSync(join(d, "_internal"), { recursive: true });
+      return d;
+    });
+    let c = cap();
+    for (const [i, d] of dirs.entries()) {
+      assert.equal(await main(["record", i === 0 ? "261202" : "261203", "--status", "pending", "--video-id", VID, "--variants", "atual,van-gogh", "--reason", "agendado", "--edition-dir", d], c.deps), 0);
+    }
+    c = cap();
+    c.deps.now = () => new Date(NOW.getTime() + 10 * 86_400_000);
+    c.deps.writeExpired = (p) => {
+      if (p.includes("261202")) throw new Error("EPERM: operação não permitida");
+      writeFileSync(p, "{}");
+    };
+    assert.equal(await main(["due", "--editions-root", root], c.deps), 1);
+    const out = JSON.parse(c.out.join("\n"));
+    assert.equal(out.write_failed.length, 1);
+    assert.match(out.write_failed[0], /EPERM/);
+    assert.equal(out.expired.length, 1, "a outra edição seguiu no laço");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("A3b exige aprovação do editor para variante gerada depois do upload", () => {
+  const skill = readFileSync(".claude/skills/diaria-publica/SKILL.md", "utf8");
+  const ref = readFileSync(".claude/skills/diaria-publica/reference/capa-teste-van-gogh.md", "utf8");
+  assert.match(ref, /\*\*Aprovação, em um de dois momentos:\*\*/);
+  assert.match(ref, /Nenhuma variante sobe sem aprovação/);
+  assert.match(ref, /\*\*1b\. Aprovação das variantes geradas tarde\.\*\*/);
+  assert.match(ref, /Nunca subir variante não aprovada/);
+  assert.match(ref, /esperar ela terminar antes do `plan`/);
+  assert.match(skill, /Variante gerada depois do upload não passou pelo item 7/);
+  assert.match(skill, /só sobem as aprovadas/);
 });
 
 test("SKILL.md e reference travam o Passo A3b e as variantes", () => {

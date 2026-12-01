@@ -31,7 +31,9 @@
  * - `due`: lista os testes com releitura vencida (`due`) e os `pending`, em
  *   todas as edições; pendente com mais de 7 dias vira `failed` no disco
  *   (`expired`). Exit 0 = leu tudo; 1 = algum registro ou pasta ilegível
- *   (`unreadable`, relatar).
+ *   (`unreadable`, relatar) ou expiração não gravada (`write_failed`: falha
+ *   de disco, ou o arquivo mudou entre a leitura e a escrita, corrida pelo
+ *   Drive); o laço segue nas outras edições.
  *
  * Exit: 0 ok; 1 recusa esperada (não pronto, transição proibida, entrada
  * inválida); 2 uso errado; 3 erro inesperado (registro ilegível, falha de
@@ -77,6 +79,8 @@ export interface ThumbAbCliDeps {
   log: (l: string) => void;
   err: (l: string) => void;
   now: () => Date;
+  /** Escrita do pendente expirado no `due` (injetável para testar a falha de disco). */
+  writeExpired?: (path: string, rec: ThumbAbTestRecord) => void;
 }
 
 const defaultDeps: ThumbAbCliDeps = { log: (l) => console.log(l), err: (l) => console.error(l), now: () => new Date() };
@@ -230,6 +234,7 @@ function due(root: string, deps: ThumbAbCliDeps): number {
   const pendentes: ThumbAbTestRecord[] = [];
   const expirados: ThumbAbTestRecord[] = [];
   const ilegiveis: string[] = [];
+  const falhasEscrita: string[] = [];
   for (const mes of readdirSync(root).filter((d) => /^\d{4}$/.test(d)).sort()) {
     let edicoes: string[];
     try {
@@ -242,15 +247,27 @@ function due(root: string, deps: ThumbAbCliDeps): number {
       const p = join(root, mes, ed, THUMB_AB_TEST_FILE);
       if (!existsSync(p)) continue;
       let rec: ThumbAbTestRecord;
+      let rawText: string;
       try {
-        rec = parseThumbAbTestRecord(JSON.parse(readFileSync(p, "utf8")));
+        rawText = readFileSync(p, "utf8");
+        rec = parseThumbAbTestRecord(JSON.parse(rawText));
       } catch (e) {
         ilegiveis.push(`${p}: ${(e as Error).message}`);
         continue;
       }
       const expired = expireStalePending(rec, now);
       if (expired) {
-        writeRecord(p, expired);
+        try {
+          // Corrida com outra máquina pelo Drive: só regrava se o arquivo não mudou desde a leitura.
+          if (readFileSync(p, "utf8") !== rawText) {
+            falhasEscrita.push(`${p}: mudou durante a leitura; expiração não gravada (rodar o due de novo)`);
+            continue;
+          }
+          (deps.writeExpired ?? writeRecord)(p, expired);
+        } catch (e) {
+          falhasEscrita.push(`${p}: ${(e as Error).message}`);
+          continue;
+        }
         expirados.push(expired);
         deps.err(`[aviso] teste da edição ${rec.edition} expirou sem aplicar: gravado como failed`);
       } else if (isThumbAbReadDue(rec, now)) vencidos.push(rec);
@@ -258,9 +275,10 @@ function due(root: string, deps: ThumbAbCliDeps): number {
     }
   }
   for (const i of ilegiveis) deps.err(`[aviso] ilegível: ${i}`);
+  for (const w of falhasEscrita) deps.err(`[aviso] expiração não gravada: ${w}`);
   const slim = (r: ThumbAbTestRecord) => ({ edition: r.edition, video_id: r.video_id, studio_url: r.studio_url, status: r.status, read_after: r.read_after, reason: r.reason });
-  deps.log(JSON.stringify({ due: vencidos.map(slim), pending: pendentes.map(slim), expired: expirados.map(slim), unreadable: ilegiveis }, null, 2));
-  return ilegiveis.length ? 1 : 0;
+  deps.log(JSON.stringify({ due: vencidos.map(slim), pending: pendentes.map(slim), expired: expirados.map(slim), unreadable: ilegiveis, write_failed: falhasEscrita }, null, 2));
+  return ilegiveis.length || falhasEscrita.length ? 1 : 0;
 }
 
 if (isMainModule(import.meta.url)) {
