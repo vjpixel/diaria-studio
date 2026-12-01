@@ -2,7 +2,7 @@
 /**
  * scripts/publish-circle-stack-email-kit.ts (#12538)
  *
- * Canal e-mail do post semanal da Stack: envia pelo Kit, aos apoiadores Núcleo
+ * Canal e-mail do post semanal da Stack: envia pelo Kit, aos apoiadores Clube+ (#12613)
  * (tag `kit_stack.audience_tag`), o mesmo post do ciclo que vai ao Radar de
  * Notícias Stack — lido da seleção do ciclo
  * (`data/weekly/{cycle}/_internal/circle-stack-selection.json`), render em

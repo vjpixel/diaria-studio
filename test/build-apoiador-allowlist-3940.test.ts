@@ -44,23 +44,22 @@ function contact(
 }
 
 describe("computeApoiadorAllowlist (#3940)", () => {
-  it("#7658: apoiador R$10 (tier \"apoiador\") NÃO entra — o Panorama do Mês é recompensa de Mantenedor R$25+", () => {
-    // Era o caso central do #3940 ("R$10 exato entra") e virou o oposto: a
-    // página da apoia.se vende o Panorama do Mês no tier Mantenedor, e o que
-    // o Apoiador R$10 compra é o Artigo Especial, que tem gate próprio em
-    // workers/artigos. Ver PANORAMA_DO_MES_NIVEIS.
+  it("#12613: Clube R$10 exato (tier \"apoiador\") entra — a Retrospectiva desceu para o Clube", () => {
+    // Caso central do #3940 ("R$10 exato entra"), invertido pelo #7658
+    // (Retrospectiva só de Conselho/Núcleo) e de volta com o redesenho dos
+    // níveis de 01/12/2026. Ver RETROSPECTIVA_DO_MES_NIVEIS.
     const contacts = [contact(["dez@x.com"], { label: "apoiando", monthlyValue: 10, matchedEmail: "dez@x.com" })];
-    assert.deepEqual(computeApoiadorAllowlist(contacts), []);
+    assert.deepEqual(computeApoiadorAllowlist(contacts), ["dez@x.com"]);
   });
 
-  it("#7658: R$25 exato entra (limiar é >=, não >)", () => {
+  it("R$25 exato entra (Conselho)", () => {
     const contacts = [contact(["vinte5@x.com"], { label: "apoiando", monthlyValue: 25, matchedEmail: "vinte5@x.com" })];
     assert.deepEqual(computeApoiadorAllowlist(contacts), ["vinte5@x.com"]);
   });
 
-  it("#7658: R$24,99 NÃO entra (logo abaixo do limiar)", () => {
+  it("#12613: R$24,99 entra (Clube; o limiar desceu para R$10)", () => {
     const contacts = [contact(["quase25@x.com"], { label: "apoiando", monthlyValue: 24.99, matchedEmail: "quase25@x.com" })];
-    assert.deepEqual(computeApoiadorAllowlist(contacts), []);
+    assert.deepEqual(computeApoiadorAllowlist(contacts), ["quase25@x.com"]);
   });
 
   it("mantenedor e patrono entram", () => {
@@ -113,13 +112,13 @@ describe("computeApoiadorAllowlist (#3940)", () => {
     const contacts = [
       contact(["zebra@x.com"], { label: "apoiando", monthlyValue: 50, matchedEmail: "zebra@x.com" }),
       contact(["amigo@x.com"], { label: "apoiando", monthlyValue: 5, matchedEmail: "amigo@x.com" }),
-      // #7658: R$10 é o tier "apoiador" — passou a ficar de fora, junto com o
-      // "amigo". Antes desta issue este contato entrava.
+      // R$10 é o tier "apoiador" (Clube): ficou de fora do #7658 ao #12613 e
+      // voltou a entrar com o redesenho dos níveis (01/12/2026).
       contact(["abelha@x.com"], { label: "apoiando", monthlyValue: 10, matchedEmail: "abelha@x.com" }),
       contact(["ancora@x.com"], { label: "apoiando", monthlyValue: 25, matchedEmail: "ancora@x.com" }),
       contact(["naoapoia@x.com"], { label: "nao_apoia" }),
     ];
-    assert.deepEqual(computeApoiadorAllowlist(contacts), ["ancora@x.com", "zebra@x.com"]);
+    assert.deepEqual(computeApoiadorAllowlist(contacts), ["abelha@x.com", "ancora@x.com", "zebra@x.com"]);
   });
 
   it("lista vazia → []", () => {

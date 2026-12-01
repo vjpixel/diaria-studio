@@ -1,6 +1,6 @@
 ---
 name: diaria-claude-semanal
-description: E-mail semanal "Claude na semana" (#14329) para quem ASSINA o Claude tirar o máximo da ferramenta — coleta as atualizações OFICIAIS da semana (Anthropic News, blog do Claude, release notes dos apps e da plataforma, releases do Claude Code, Engineering, Academy), escreve de 8 a 15 itens com resumo + "como usar" (agente `claude-semanal-writer`, humanizador, Clarice), valida (fonte oficial, dedup entre semanas, volume, cópia), mostra a prévia com a contagem da tag e o horário num gate, e só com a aprovação do editor agenda o broadcast Kit (não público) para domingo 08:00 BRT. Fase de teste só com o Núcleo; público em `platform.config.json` → `kit_claude_semanal`. Nunca pula semana. Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
+description: E-mail semanal "Claude na semana" (#14329) para quem ASSINA o Claude tirar o máximo da ferramenta — coleta as atualizações OFICIAIS da semana (Anthropic News, blog do Claude, release notes dos apps e da plataforma, releases do Claude Code, Engineering, Academy), escreve de 8 a 15 itens com resumo + "como usar" (agente `claude-semanal-writer`, humanizador, Clarice), valida (fonte oficial, dedup entre semanas, volume, cópia), mostra a prévia com a contagem da tag e o horário num gate, e só com a aprovação do editor agenda o broadcast Kit (não público) para domingo 08:00 BRT. Público — Clube e acima (desde 30/11/2026), em `platform.config.json` → `kit_claude_semanal`. Nunca pula semana. Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
 disable-model-invocation: true
 ---
 
@@ -11,8 +11,9 @@ apps web, desktop e mobile, Claude Code) e quer tirar o máximo da ferramenta.
 Critério de entrada de cada item: **isso muda o que um assinante consegue fazer
 com o Claude?** Decisões do editor em 27/11/2026 (#14329):
 
-- **Público:** fase de teste só com o Núcleo (`patrono`). O público definitivo
-  ainda não foi decidido e é config, não código:
+- **Público:** Clube e acima (`apoiador`, `mantenedor`, `patrono`), decisão do
+  editor de 30/11/2026 (#12613; até ali, fase de teste só com o Núcleo). É
+  config, não código:
   `platform.config.json` → `kit_claude_semanal.audience_niveis` /
   `audience_tag` (+ `preview_text`, `footer_note`). Trocar o público é editar o
   config e rodar o sync da tag (Passo 5).

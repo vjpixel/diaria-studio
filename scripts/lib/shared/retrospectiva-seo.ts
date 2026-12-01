@@ -14,7 +14,7 @@
  *
  * ## Os dois produtos NÃO levam o mesmo JSON-LD (#7658/#7715)
  *
- * `/AAMM` é pago (apoio Mantenedor R$25+) — `isAccessibleForFree: false`,
+ * `/AAMM` é pago (apoio Clube R$10+, #12613) — `isAccessibleForFree: false`,
  * com `hasPart` marcando onde o conteúdo restrito começa. `/AAAA` e
  * `/aniversarioAAAA` são gate de CADASTRO grátis, não paywall — `isAccessibleForFree: true`,
  * sem `hasPart` (não há nada "pago" a declarar).

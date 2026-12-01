@@ -3,7 +3,7 @@
  * scripts/publish-monthly-apoiadores-kit.ts (#7633, Passo 2 da skill
  * `/diaria-mensal-apoiadores`)
  *
- * Cria o broadcast do envio extra pros apoiadores Mantenedor/Patrono na base
+ * Cria o broadcast do envio extra pros apoiadores Clube/Conselho/Núcleo (#12613) na base
  * própria (Kit) — **agendado por padrão no 1º sábado do mês de envio, 06:00
  * BRT (#9473) quando faltam >=24h; rascunho caso contrário ou com `--draft`**.
  * Sucessor de

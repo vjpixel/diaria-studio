@@ -6,7 +6,7 @@
  *
  *   | path               | conteúdo                        | gate            |
  *   |--------------------|---------------------------------|-----------------|
- *   | `/AAMM`            | Retrospectiva do Mês (recap mensal)  | apoio R$25+     |
+ *   | `/AAMM`            | Retrospectiva do Mês (recap mensal)  | apoio R$10+     |
  *   | `/AAAA`            | retrospectiva anual (janeiro)   | cadastro grátis |
  *   | `/aniversarioAAAA` | retrospectiva de aniversário    | cadastro grátis |
  *

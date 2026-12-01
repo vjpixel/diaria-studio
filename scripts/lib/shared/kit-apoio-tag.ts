@@ -8,7 +8,7 @@
  *
  * Nasceu genérico porque o 2º canal desse formato apareceu (#7659, e-mail do
  * Artigo Especial pra apoio R$10+) e a única diferença em relação ao 1º
- * (#7633, envio mensal pra Conselho/Núcleo) é o CONJUNTO DE NÍVEIS e o
+ * (#7633, envio mensal da Retrospectiva) é o CONJUNTO DE NÍVEIS e o
  * NOME DA TAG — todo o resto (por que tag e não segmento, como o diff casa,
  * quando o blast radius bloqueia) é idêntico e não deve ser reescrito por
  * canal.
@@ -44,7 +44,8 @@
  *
  *   - `lib/mensal/apoiadores-kit-channel.ts` (#7633) — envio extra mensal,
  *     tag `apoio-retrospectiva` (renomeada de `apoio-mensal` no #7867 item 4),
- *     Conselho/Núcleo (R$25+, ids `mantenedor`/`patrono`).
+ *     Clube+ (R$10+, ids `apoiador`/`mantenedor`/`patrono`; era Conselho/Núcleo
+ *     até o #12613).
  *   - `lib/artigo-especial-kit-channel.ts` (#7659) — e-mail do Artigo
  *     Especial, tag `apoio-especial`, Clube+ (R$10+, id `apoiador`).
  *

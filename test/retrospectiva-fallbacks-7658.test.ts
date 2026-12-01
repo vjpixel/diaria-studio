@@ -92,7 +92,7 @@ describe("#7658 — trecho presente mas NÃO injetável cai na página seca, nun
     // Assertion do PAYWALL SECO, não do form: as duas páginas compartilham
     // "exclusivo para apoiadores", e foi por isso que o review pegou o
     // template errado sendo servido sem nenhum teste reclamar.
-    assert.match(body, /R\$25\/mês/);
+    assert.match(body, /R\$10\/mês/); // limiar do Clube desde o #12613
     assert.doesNotMatch(body, /<form/i, "o form é a porta de ?entrar=1, nunca a primeira tela");
   });
 

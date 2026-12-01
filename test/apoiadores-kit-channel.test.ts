@@ -22,8 +22,8 @@ import {
 } from "../scripts/lib/mensal/apoiadores-kit-channel.ts";
 
 describe("#7633 — níveis-alvo", () => {
-  it("só Mantenedor e Patrono (decisão 2 do #4482, preservada em todas as trocas de canal)", () => {
-    assert.deepEqual([...APOIADORES_MENSAL_NIVEIS], ["mantenedor", "patrono"]);
+  it("Clube, Conselho e Núcleo (#12613; até 30/11/2026, só Mantenedor e Patrono, decisão 2 do #4482)", () => {
+    assert.deepEqual([...APOIADORES_MENSAL_NIVEIS], ["apoiador", "mantenedor", "patrono"]);
   });
 });
 

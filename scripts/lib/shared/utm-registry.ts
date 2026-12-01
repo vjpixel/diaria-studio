@@ -244,7 +244,7 @@ export function buildMensalApoiadoresKitCampaign(ciclo: string, posicao: string)
  *
  * Fonte própria pelo motivo de sempre: não misturar a atribuição deste envio
  * (raro, audiência de apoiadores) com a da diária (`kit`) nem com a do digest
- * mensal de apoiadores (`mensal-apoiadores-kit`, R$25+). Consumido por
+ * mensal de apoiadores (`mensal-apoiadores-kit`, R$10+ desde o #12613). Consumido por
  * `scripts/lib/artigo-especial-email-render.ts`.
  */
 export const ARTIGO_ESPECIAL_EMAIL_UTM_SOURCE = "artigo-especial-email";
@@ -1260,7 +1260,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
   },
   {
     id: "stack-email",
-    label: "Post semanal da Stack (e-mail, apoio Núcleo)",
+    label: "Post semanal da Stack (e-mail, apoio Clube+)",
     source: STACK_EMAIL_UTM_SOURCE,
     medium: STACK_EMAIL_UTM_MEDIUM,
     campaignPattern: "stack-{cycle}",
@@ -1309,7 +1309,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     originFile: "workers/retrospectiva/src/render-mensal.ts",
     description:
       "CTA \"Apoiar a diar.ia.br\" (apoia.se) no bloco de conversão do trecho e no paywall seco de " +
-      "`retrospectiva.diar.ia.br/AAMM` (#7715) — quem não passou no gate de apoio Conselho R$25+. " +
+      "`retrospectiva.diar.ia.br/AAMM` (#7715) — quem não passou no gate de apoio Clube R$10+ (#12613). " +
       "`utm_source` próprio, distinto de todo canal de e-mail: audiência e objetivo diferentes " +
       "(converter em apoio, não em leitura). Desde o #9499, o mesmo triplo marca também o CTA de " +
       "cadastro gratuito na diária (diar.ia.br/assinar) do bloco do trecho, com " +

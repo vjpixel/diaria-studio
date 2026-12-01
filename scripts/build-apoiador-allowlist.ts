@@ -5,8 +5,8 @@
  * Constrói a allowlist de e-mails com direito à **Retrospectiva do Mês** — o
  * recap mensal servido por `workers/retrospectiva` (`retrospectiva.diar.ia.br`;
  * absorveu o antigo `workers/artigo-mensal` no #7658).
- * Limiar: Conselho (id interno `mantenedor`) R$25+/mês do mês vigente (ver `RETROSPECTIVA_DO_MES_NIVEIS`
- * abaixo; era R$10+ até o #7658, que alinhou o gate à recompensa anunciada).
+ * Limiar: Clube (id interno `apoiador`) R$10+/mês do mês vigente (ver `RETROSPECTIVA_DO_MES_NIVEIS`
+ * abaixo; foi R$25+ do #7658 até o redesenho dos níveis do #12613, em 01/12/2026).
  *
  * NÃO reimplementa a checagem de apoio: reusa a MESMA maquinaria já testada
  * do painel Apoios (`scripts/lib/apoios-data.ts`) —
@@ -128,13 +128,20 @@ export const APOIADOR_ALLOWLIST_KV_KEY = "emails";
  * Conselho/Núcleo desde sempre — esta constante é o que faz web e e-mail
  * finalmente concordarem.
  *
- * Mudar o limiar é mudar ESTA lista, e nada mais.
+ * **Desceu para o Clube (R$10+) em 01/12/2026 (#12613).** O redesenho dos
+ * níveis de apoio, lançado no Dia de Doar da apoia.se, passou a Retrospectiva
+ * do Mês para a recompensa do Clube (o Conselho ganhou o Guia do mês no lugar).
+ * O canal de e-mail acompanha: `APOIADORES_MENSAL_NIVEIS`
+ * (`lib/mensal/apoiadores-kit-channel.ts`) tem os mesmos três níveis, e
+ * `test/retrospectiva-clube-12613.test.ts` trava as duas listas juntas.
+ *
+ * Mudar o limiar é mudar ESTA lista e a do canal de e-mail, e nada mais.
  */
-export const RETROSPECTIVA_DO_MES_NIVEIS: readonly RewardGroup[] = ["mantenedor", "patrono"];
+export const RETROSPECTIVA_DO_MES_NIVEIS: readonly RewardGroup[] = ["apoiador", "mantenedor", "patrono"];
 
 /**
  * Pure: filtra contatos com status "apoiando" no mês corrente E nível dentro
- * de `RETROSPECTIVA_DO_MES_NIVEIS` (Conselho/Núcleo, R$25+). Cada contato pode ter
+ * de `RETROSPECTIVA_DO_MES_NIVEIS` (Clube/Conselho/Núcleo, R$10+). Cada contato pode ter
  * múltiplos e-mails cadastrados (#3500) — TODOS entram na allowlist, não só
  * o e-mail que casou com a apoia.se, pra que o apoiador consiga logar com
  * qualquer um dos e-mails que ele mesmo cadastrou.

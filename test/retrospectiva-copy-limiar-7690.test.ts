@@ -76,8 +76,8 @@ const SUPERFICIES: Array<[string, () => string]> = [
 ];
 
 describe("#7690 — a copy do gate cita o limiar REAL, nas 3 superfícies", () => {
-  it("o piso derivado da constante é R$25 hoje (Conselho)", () => {
-    assert.equal(PISO, 25);
+  it("o piso derivado da constante é R$10 hoje (Clube, desde o #12613)", () => {
+    assert.equal(PISO, 10);
   });
 
   for (const [nome, render] of SUPERFICIES) {

@@ -1,7 +1,7 @@
 /**
  * scripts/lib/mensal/monthly-apoiadores-kit-render.ts (#7633)
  *
- * Variante KIT do envio extra pra apoiadores Mantenedor/Patrono — sucessora
+ * Variante KIT do envio extra pra apoiadores Clube/Conselho/Núcleo (#12613) — sucessora
  * de `monthly-apoiadores-brevo-render.ts` (#4593), que por sua vez sucedeu o
  * módulo Beehiiv do #4482. É o TERCEIRO canal da mesma audiência e do mesmo
  * conteúdo. O Beehiiv nunca saiu do papel (bloqueio de plano, #4572); o Brevo
@@ -104,7 +104,7 @@ export function draftToEmailApoiadoresKit(
 // Até aqui o canal herdava `_internal/02-chosen-subject.txt`, compartilhado
 // com o envio Clarice — cujo formato é `diar.ia.br | {Mês} {Ano} — {ângulo}`,
 // pensado pro produto Clarice, não pro produto "Retrospectiva do Mês" que
-// este canal vende aos apoiadores Mantenedor/Patrono. Editor reescreveu à
+// este canal vende aos apoiadores (Clube+ desde o #12613). Editor reescreveu à
 // mão no painel do Kit em 2608-09 exatamente por esse descompasso.
 //
 // Formato novo, gerado sem depender do arquivo compartilhado:

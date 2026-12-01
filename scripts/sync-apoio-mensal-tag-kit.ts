@@ -5,7 +5,8 @@
  *
  * Converge a membresia da TAG de audiência do envio extra mensal pros
  * apoiadores (`platform.config.json` → `kit_apoiadores.audience_tag`) com quem
- * tem `apoio_nivel` Mantenedor/Patrono no Kit.
+ * tem `apoio_nivel` Clube/Conselho/Núcleo no Kit (ids `apoiador`/`mantenedor`/
+ * `patrono`; o Clube entrou no #12613, ver `APOIADORES_MENSAL_NIVEIS`).
  *
  * CLI fino: toda a lógica está em `scripts/lib/kit-apoio-tag-sync.ts` (I/O
  * genérico — paginação, verificação por releitura, abort em falha sistêmica) e

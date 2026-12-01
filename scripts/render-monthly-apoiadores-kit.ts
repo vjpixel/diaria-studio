@@ -2,7 +2,7 @@
 /**
  * scripts/render-monthly-apoiadores-kit.ts (#7633)
  *
- * Renderiza a variante KIT do envio extra pra apoiadores Mantenedor/Patrono —
+ * Renderiza a variante KIT do envio extra pra apoiadores Clube/Conselho/Núcleo (#12613) —
  * sucessor de `scripts/render-monthly-apoiadores-brevo.ts` (#4593, apagado no #14049), que por
  * sua vez sucedeu o render Beehiiv (#4482, removido em #7121). Reusa o MESMO
  * `draft.md` e as MESMAS imagens já publicadas pro envio Clarice: não faz

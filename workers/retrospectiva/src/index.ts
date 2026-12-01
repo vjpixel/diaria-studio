@@ -6,7 +6,7 @@
  *
  *   | path               | conteúdo                  | gate            |
  *   |--------------------|---------------------------|-----------------|
- *   | `/AAMM`            | Retrospectiva do Mês      | apoio R$25+     |
+ *   | `/AAMM`            | Retrospectiva do Mês      | apoio R$10+     |
  *   | `/AAAA`            | retrospectiva anual       | cadastro grátis |
  *   | `/aniversarioAAAA` | retrospectiva de aniversário | cadastro grátis |
  *
@@ -32,7 +32,8 @@
  *   - `gate: "cadastro"` → verificação contra o Kit (assinante `active`),
  *     `gate-cadastro.ts` + `render-anual.ts`. Rate-limit por IP no caminho
  *     que consulta o Kit.
- *   - `gate: "apoio-mantenedor"` → allowlist de e-mails de Mantenedor/Patrono
+ *   - `gate: "apoio-mantenedor"` → allowlist de e-mails de Clube/Conselho/Núcleo
+ *     (o nome do gate é histórico; o Clube entrou no #12613)
  *     no KV (`ALLOWLIST["emails"]`, populada por
  *     `scripts/build-apoiador-allowlist.ts`), `gate-apoio.ts` +
  *     `render-mensal.ts`.
@@ -106,7 +107,7 @@ export interface Env {
    *  `article:{path}:teaser` — namespace ÚNICO desde o #7658: a chave já
    *  distingue mensal de anual pelo próprio formato do path. */
   ARTICLES: KVNamespace;
-  /** Allowlist de e-mails com apoio Mantenedor/Patrono (`emails`, JSON array).
+  /** Allowlist de e-mails com apoio Clube/Conselho/Núcleo (`emails`, JSON array).
    *  Só o gate de `/AAMM` consulta. */
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
@@ -317,7 +318,7 @@ async function handleCadastro(
  * quem já apoia (`?entrar=1`), e mostrá-lo como primeira tela troca a página
  * que VENDE por um campo de login — inversão que o #7580 tratou de desfazer.
  *
- * `/AAMM` é o produto PAGO do domínio (apoio Mantenedor R$25+) — JSON-LD leva
+ * `/AAMM` é o produto PAGO do domínio (apoio Clube R$10+, #12613) — JSON-LD leva
  * `isAccessibleForFree: false` + `hasPart` marcando `#retrospectiva-paywall`
  * (#7720, ver `retrospectiva-seo.ts` sobre por que esse selector, não o texto
  * pago em si — que nunca chega neste HTML).
