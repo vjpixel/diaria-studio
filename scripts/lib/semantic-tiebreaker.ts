@@ -125,10 +125,8 @@ const TIEBREAKER_INSTRUCTIONS =
   "Classifique o objetivo principal do link. USE MELHOR exige ensinar uma tarefa " +
   "prática com passos, prompts ou configuração; menção a uso, explicação conceitual " +
   "ou hands_on isolado não bastam. type_hint e hands_on são pistas, não ordens. " +
-  "Este link anuncia o LANÇAMENTO de um produto, feature ou modelo de IA que " +
-  "o leitor pode usar diretamente, ou é notícia/cobertura de imprensa/" +
-  "relatório/marco institucional/parceria de negócio/opinião sobre a " +
-  "empresa ou produto?";
+  "Escolha entre lancamento (anúncio oficial de produto usável), use_melhor " +
+  "(guia prático) e radar (notícia, análise ou explicação sem tarefa prática).";
 
 const TIEBREAKER_CRITERIA: Record<string, string> = {
   lancamento:
@@ -202,7 +200,8 @@ async function classifyOneViaTypeSafe(
       },
       body: JSON.stringify({
         model: TYPESAFE_MODEL,
-        state: { ...item },
+        state: { url: item.url, title: item.title, summary: item.summary,
+          type_hint: item.type_hint, hands_on: item.hands_on },
         questions: {
           bucket: {
             type: "choice",

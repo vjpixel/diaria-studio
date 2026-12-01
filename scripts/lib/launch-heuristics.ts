@@ -1611,9 +1611,7 @@ const TUTORIAL_ACTION_VERBS_PT =
 // proteger" (g1, 261014, type_hint=noticia, USE MELHOR) segue positivo.
 // transcrever|resumir (#9958) ficam de fora do guard — escopo do #10163 só.
 const TITLE_HOWTO_EXTRA_10163_RE = /(?<!,\s*)\bcomo\s+(?:gravar|obter|passar|salvar|se\s+proteger)\b/i;
-// #14531: analisar extratos e desligar/ativar/configurar assistentes são
-// ações do leitor. Só no título, inclusive após dois-pontos; não ampliar summary.
-const TITLE_HOWTO_EXTRA_PRE_9958_RE = /(?<!,\s*)\bcomo\s+(?:transcrever|resumir|analisar|desligar|desligá-la|ativar|configurar)\b/i;
+const TITLE_HOWTO_EXTRA_PRE_9958_RE = /(?<!,\s*)\bcomo\s+(?:transcrever|resumir)\b/i;
 const TITLE_HOWTO_READER_MARKER_RE =
   /(?<!,\s*)\b(?:saiba|veja|entenda|descubra|aprenda|confira|e)\s+como\s+(?:gravar|obter|passar|salvar|se\s+proteger)\b/i;
 
@@ -1848,9 +1846,13 @@ function hasHowToSlug(url: string, typeHint: string | null | undefined): boolean
 
 function isTutorialByKeyword(article: Article): boolean {
   const hay = `${article.title ?? ""}\n${article.summary ?? ""}`;
+  // #14531: ação no título com chamada ao leitor; deliberação jornalística
+  // ("Governo discute como configurar") não é instrução prática. Hint isolado
+  // fica para o desempate semântico, junto com hands_on.
   return (
-    article.type_hint === "tutorial" ||
-    TUTORIAL_KEYWORDS_RE.test(hay) ||
+    (!SLUG_NEWS_DELIBERATION_RE.test(article.title ?? "") &&
+      /(?:^|:\s*|[;!?]\s*|\be\s+)como\s+(?:analisar|desligar|desligá-la|ativar|configurar)\b/i.test(article.title ?? "")) ||
+    TUTORIAL_KEYWORDS_RE.test(hay.replace(new RegExp(SLUG_NEWS_DELIBERATION_RE.source, "gi"), "")) ||
     DISCOVERY_LISTICLE_RE.test(hay) ||
     isUsageGuideTitle(article.title ?? "", article.type_hint) ||
     hasTitleHowToExtra(article.title ?? "", article.type_hint) ||

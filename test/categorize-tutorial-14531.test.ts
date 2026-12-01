@@ -14,12 +14,12 @@ for (const title of [
       summary: "Novos agentes de inteligência artificial conseguem executar atividades", type_hint: "noticia" }).category, "tutorial");
   });
 }
-for (const title of ["Como a IA está mudando os bancos", "ChatGPT: como funciona a memória das IAs", "Empresas discutem configuração de agentes"]) {
+for (const title of ["Como a IA está mudando os bancos", "ChatGPT: como funciona a memória das IAs", "Empresas discutem configuração de agentes", "Governo discute como configurar regras para IA", "Empresas discutem como ativar agentes"]) {
   it(`#14531: explicação sem ação continua notícia: ${title}`, () => {
     assert.equal(categorizeWithRule({ url: "https://exame.com/tecnologia/memoria", title, type_hint: "noticia", hands_on: true }).category, "noticias");
   });
 }
-it("#14531: hint tutorial é sinal prático, sem superar anúncio oficial", () => {
-  assert.equal(categorizeWithRule({ url: "https://example.com/pratica", title: "Seu primeiro fluxo de trabalho", type_hint: "tutorial" }).category, "tutorial");
+it("#14531: hint tutorial isolado não decide categoria, sem superar anúncio oficial", () => {
+  assert.equal(categorizeWithRule({ url: "https://example.com/pratica", title: "Governo debate regras de IA", type_hint: "tutorial" }).category, "noticias");
   assert.equal(categorizeWithRule({ url: "https://openai.com/index/introducing-gpt-6", title: "Introducing GPT-6", type_hint: "lancamento", hands_on: true }).category, "lancamento");
 });

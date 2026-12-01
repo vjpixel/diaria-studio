@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   applySemanticTiebreaker,
+  classifyBatchViaTypeSafe,
   composeWithOfficialDomainGate,
   parseTypeSafeAnswer,
   readSemanticTiebreakerConfig,
@@ -454,4 +455,15 @@ describe("#14531 — USE MELHOR no desempate", () => {
     assert.equal(composeWithOfficialDomainGate("use_melhor", fallback.url), "use_melhor");
     assert.equal(composeWithOfficialDomainGate("lancamento", fallback.url), "radar");
   });
+});
+
+it("#14531: transporte limita campos do state e oferece uma decisão de três vias", async () => {
+  const item = { url: "https://example.com/item", title: "Guia", summary: "Passos", type_hint: "tutorial", hands_on: true, internal: "não transmitir" };
+  await classifyBatchViaTypeSafe({ apiKey: "k", items: [item], fetchImpl: (async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.state, { url: item.url, title: item.title, summary: item.summary, type_hint: "tutorial", hands_on: true });
+    assert.match(body.questions.bucket.instructions, /Escolha entre lancamento.*use_melhor.*radar/);
+    assert.doesNotMatch(body.questions.bucket.instructions, /ou é notícia/);
+    return typeSafeOk("use_melhor");
+  }) as typeof fetch });
 });
