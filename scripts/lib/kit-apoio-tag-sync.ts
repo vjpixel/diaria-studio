@@ -56,6 +56,8 @@ import {
   type TagMembershipDiff,
 } from "./shared/kit-apoio-tag.ts";
 import type { ApoioNivel } from "./shared/apoio-nivel-types.ts";
+import { excludeOptedOut } from "./shared/apoio-preferencias.ts";
+import type { SyncOptOut } from "./apoio-preferencias-store.ts";
 
 /**
  * Pure: a falha é SISTÊMICA (credencial revogada, rate limit,
@@ -167,6 +169,10 @@ export interface KitApoioTagSyncOptions {
   config?: KitConfig;
   log: (msg: string) => void;
   deps?: KitApoioTagSyncDeps;
+  /** #14537: opt-outs da central de preferências do apoio para o e-mail
+   *  desta tag. Quem está aqui sai do conjunto desejado (e, se já tinha a
+   *  tag, entra em `toRemove`). Ausente = comportamento de antes. */
+  optOut?: SyncOptOut;
 }
 
 export interface KitApoioTagSyncResult {
@@ -194,8 +200,14 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   const deps = options.deps ?? defaultSyncDeps;
 
   log(`lendo assinantes do Kit (níveis alvo: ${niveis.join(", ")})…`);
-  const desired = await deps.fetchDesiredMembers(niveis, config);
+  let desired = await deps.fetchDesiredMembers(niveis, config);
   log(`${desired.length} assinante(s) ativo(s) com nível alvo.`);
+  if (options.optOut) {
+    const { kept, excluded } = await excludeOptedOut(desired, options.optOut.hashes);
+    desired = kept;
+    log(`${excluded.length} fora por preferência (opt-out de "${options.optOut.kind}").`);
+    for (const m of excluded) log(`  opt-out: ${m.email}`);
+  }
 
   let tagId = await deps.findTagId(tagName, config);
   if (tagId === null) {

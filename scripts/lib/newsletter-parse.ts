@@ -2901,6 +2901,18 @@ export function joinMultilineLinks(md: string): string {
 }
 
 /**
+ * Palavras-gancho temporais que marcam um parágrafo como referência à edição
+ * anterior (fallback do reveal, #1859). Exportado (#14512) para o
+ * `intentional-error-reveal-check` reconhecer no e-mail as MESMAS aberturas
+ * que o renderer aceita. Sem `\b`: o `\b` do JS é ASCII-only e não cria
+ * boundary antes do "ú" acentuado.
+ */
+export const REVEAL_HINT_RE = /[úu]ltim[ao]|anterior|passad[ao]|ontem|edi[çc][õo]es/i;
+
+/** Abertura explícita do reveal (caminho feliz do renderer, #1279). */
+export const REVEAL_EXPLICIT_OPENING_RE = /^Na última edição/i;
+
+/**
  * #1279: filtra o parágrafo reveal do bloco ERRO INTENCIONAL. Exportado pra
  * teste e reutilizado pelo render module.
  *
@@ -2923,7 +2935,7 @@ export function pickErroIntencionalReveal(text: string): string | null {
     /^Nessa\s+edi[çc][ãa]o/i.test(p) ||
     /^Esta\s+edi[çc][ãa]o\s+tem\s+um\s+erro/i.test(p) ||
     /\{PREENCHER/i.test(p);
-  const explicit = paragraphs.find((p) => /^Na última edição/i.test(p));
+  const explicit = paragraphs.find((p) => REVEAL_EXPLICIT_OPENING_RE.test(p));
   if (explicit) return explicit;
   // Fallback só dispara pra parágrafo que referencia a edição ANTERIOR
   // (temporal). Assim um reveal reescrito pelo editor ("Na edição de ontem…",
@@ -2933,7 +2945,6 @@ export function pickErroIntencionalReveal(text: string): string | null {
   // Sem `\b`: o JS `\b` é ASCII-only e NÃO cria boundary antes do "ú" acentuado
   // (U+00FA), então `\b[úu]ltim` jamais casava "última" — a palavra mais comum
   // num reveal. Estas palavras são distintivas o bastante pra dispensar boundary.
-  const REVEAL_HINT_RE = /[úu]ltim[ao]|anterior|passad[ao]|ontem|edi[çc][õo]es/i;
   const fallback = paragraphs.find(
     (p) => !isTeaserOrBoilerplate(p) && REVEAL_HINT_RE.test(p),
   );
