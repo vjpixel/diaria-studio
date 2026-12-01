@@ -53,3 +53,60 @@ test('#14530: different sample, single shared number, non-study and future editi
   assert.deepEqual(findStaleHighlightRepeats([{ label: 'D1', ...article }], [past], '261126'), []);
   assert.equal(findStaleHighlightRepeats([{ label: 'D1', ...article, url: 'https://outroveiculo.com/noticia' }], [past], '261201')[0]?.kind, 'study');
 });
+
+test('#14530: grouped thousands never match a numeric suffix; equivalent counts match', () => {
+  for (const count of ['1.679', '1,679', '21.679']) {
+    const h = { label: 'D1', ...article, summary: article.summary.replace('679', count) };
+    assert.deepEqual(findStaleHighlightRepeats([h], [past], '261201'), []);
+  }
+  const h = { label: 'D1', ...article, summary: article.summary.replace('679', '1.679') };
+  const p = { ...past, summary: past.summary.replace('679', '1679') };
+  assert.equal(findStaleHighlightRepeats([h], [p], '261201')[0]?.kind, 'study');
+});
+
+test('#14530: signal contains only measurements shared with latest match', () => {
+  const h = { label: 'D1', ...article, summary: article.summary + ' Pesquisa com 999 vítimas.' };
+  const w = findStaleHighlightRepeats([h], [past], '261201')[0];
+  assert.match(w.signal, /679 jovens, 11 estados/);
+  assert.doesNotMatch(w.signal, /999/);
+});
+
+test('#14530: study scope ends at minDays and respects windowDays', () => {
+  const h = [{ label: 'D1', ...article }];
+  const p = (aammdd: string) => [{ ...past, aammdd }];
+  assert.equal(findStaleHighlightRepeats(h, p('261101'), '261201')[0]?.kind, 'study');
+  assert.deepEqual(findStaleHighlightRepeats(h, p('261031'), '261201'), []);
+  assert.deepEqual(findStaleHighlightRepeats(h, p('261127'), '261201', { minDays: 3 }), []);
+  assert.deepEqual(findStaleHighlightRepeats(h, p('261127'), '261201', { windowDays: 3 }), []);
+});
+
+test('#14530: override requires matching URL, edition and nonempty fact; warning stays visible', () => {
+  const root = mkdtempSync(join(tmpdir(), 'study-override-'));
+  try {
+    for (const [edition, item] of [['261127', past], ['261201', article]] as const) {
+      mkdirSync(join(root, edition, '_internal'), { recursive: true });
+      writeFileSync(join(root, edition, '02-reviewed.md'), `**DESTAQUE 2 | SEGURANÇA**\n\n[${item.title}](${item.url})\n\n${item.summary}\n\n---\n`);
+    }
+    const file = join(root, '261201', '_internal', 'study-repeat-overrides.json');
+    const valid = { url: article.url, matched_edition: '261127', new_fact: 'Decisão judicial publicada hoje.' };
+    for (const entry of [{ ...valid, url: 'https://example.com' }, { ...valid, matched_edition: '261126' }, { ...valid, new_fact: ' ' }]) {
+      writeFileSync(file, JSON.stringify([entry]));
+      assert.equal(checkStaleHighlightRepeat(join(root, '261201'), root)[0].severity, 'error');
+    }
+    writeFileSync(file, '{');
+    assert.equal(checkStaleHighlightRepeat(join(root, '261201'), root)[0].severity, 'error');
+    writeFileSync(file, JSON.stringify([valid]));
+    const [w] = checkStaleHighlightRepeat(join(root, '261201'), root);
+    assert.equal(w.severity, 'warning');
+    assert.match(w.message, /Override de fato novo: Decisão judicial/);
+    assert.doesNotMatch(w.message, /Bloqueado/);
+    rmSync(file);
+    writeFileSync(join(root, '261127', '02-reviewed.md'), '');
+    mkdirSync(join(root, '261116'), { recursive: true });
+    writeFileSync(join(root, '261116', '02-reviewed.md'), `**DESTAQUE 2**\n\n[${past.title}](${past.url})\n\n${past.summary}\n\n---\n`);
+    const [older] = checkStaleHighlightRepeat(join(root, '261201'), root);
+    assert.equal(older.severity, 'warning');
+    assert.match(older.message, /Heurístico/);
+    assert.doesNotMatch(older.message, /Bloqueado/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

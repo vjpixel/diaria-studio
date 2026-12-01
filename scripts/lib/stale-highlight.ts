@@ -23,7 +23,7 @@
  *           grupo de termo no item passado e >= 2 entidades em comum, ao
  *           menos uma que não seja empresa de IA/produto dela.
  *        c. mesmo estudo com >= 2 contagens e unidades em comum (amostra,
- *           vítimas, estados…), inclusive dentro dos primeiros 30 dias (#14530).
+ *           vítimas, estados…), somente de 1 a minDays (30 por padrão), dentro de windowDays (#14530).
  *   2. `findSourceStaleDate` — data de atualização/publicação declarada no
  *      texto da fonte ("Update on September 29, 2026", "Atualizado em
  *      29/09/2026") mais de `STALE_SOURCE_DATE_MAX_DAYS` dias antes da edição.
@@ -205,8 +205,8 @@ function itemText(it: StoryItem): string {
 function studyMeasurements(text: string): Set<string> {
   const t = normalize(text);
   if (!/\b(estudo|pesquisa|levantamento|relatorio|study|survey|report)\b/.test(t)) return new Set();
-  return new Set([...t.matchAll(/\b(\d{2,})\s+(jovens|adolescentes|entrevistados|participantes|vitimas|estados|escolas)\b/g)]
-    .map((m) => `${Number(m[1])} ${m[2]}`));
+  return new Set([...t.matchAll(/(?<![\w.,])((?:\d{1,3}(?:[.,]\d{3})+)|\d{2,})\s+(jovens|adolescentes|entrevistados|participantes|vitimas|estados|escolas)\b/g)]
+    .map((m) => `${Number(m[1].replace(/[.,]/g, ""))} ${m[2]}`));
 }
 
 /**
@@ -240,11 +240,15 @@ export function findStaleHighlightRepeats(
     // URL dedup and stale incidents. Shared cohort + geography survives a new URL.
     const measurements = studyMeasurements(itemText(h));
     const byStudy = inWindow.filter((x) => {
+      if (x.days > minDays) return false;
       const previous = studyMeasurements(itemText(x.p));
       return [...measurements].filter((m) => previous.has(m)).length >= 2;
     });
     if (byStudy.length > 0) {
-      out.push(build("study", h, byStudy, `mesmo estudo; amostra: ${[...measurements].join(", ")}`));
+      const latest = byStudy.reduce((a, b) => (a.days <= b.days ? a : b));
+      const previous = studyMeasurements(itemText(latest.p));
+      const shared = [...measurements].filter((m) => previous.has(m));
+      out.push(build("study", h, byStudy, `mesmo estudo; amostra: ${shared.join(", ")}`));
       continue;
     }
     // O incidente precisa estar na MANCHETE do destaque: termo de incidente só
@@ -297,11 +301,11 @@ function build(
   };
 }
 
-export function formatStaleHighlightWarning(w: StaleHighlightWarning): string {
+export function formatStaleHighlightWarning(w: StaleHighlightWarning, studyOverride = false): string {
   const count = w.matched_editions.length;
   const others = count > 1 ? ` (${count} edições na janela: ${w.matched_editions.join(", ")})` : "";
   if (w.kind === "study") {
-    return `🚨 Mesmo estudo já publicado: [${w.item_label}] “${w.item_title}” repete ${w.matched_edition} ${w.matched_label} “${w.matched_title}” (${w.signal}). Exige fato novo explícito para voltar a destaque.`;
+    return `🚨 Mesmo estudo já publicado: [${w.item_label}] “${w.item_title}” repete ${w.matched_edition} ${w.matched_label} “${w.matched_title}” (${w.signal}). ${w.days <= 14 && !studyOverride ? "Bloqueado: trocar o destaque ou registrar fato novo em docs/study-repeat-override.md." : "Heurístico: conferir no gate se há fato novo."}`;
   }
   if (w.kind === "url") {
     return `🚨 Destaque com notícia velha: [${w.item_label}] “${w.item_title}” (${w.item_url}) já saiu em ${w.matched_edition} ` +

@@ -422,7 +422,8 @@ export function checkStoryContinuation(
  * publicada há 31-84 dias (o dedup por URL só olha 30) ou o mesmo incidente
  * contado de novo depois de 30 dias. Caso 261117: D2 com a URL do D2 de
  * 260923, D3 repetindo o caso dos agentes da OpenAI de 260928. Warning: o
- * editor troca o destaque no gate.
+ * editor troca o destaque no gate. Estudos de 1–30 dias também entram; até
+ * 14 dias bloqueiam, salvo override (docs/study-repeat-override.md).
  */
 export function checkStaleHighlightRepeat(
   editionDir: string,
@@ -434,10 +435,23 @@ export function checkStaleHighlightRepeat(
   if (highlights.length === 0) return [];
   const aammdd = basename(editionDir);
   const past = readPastStoryItems(editionsRoot, aammdd, 0, STALE_HIGHLIGHT_WINDOW_DAYS);
-  return findStaleHighlightRepeats(highlights, past, aammdd).map((w) => ({
-    rule: "stale-highlight-repeat", source_issue: "#13313", severity: w.kind === "study" && w.days <= 14 ? "error" as const : "warning" as const, file,
-    message: formatStaleHighlightWarning(w),
-  }));
+  // Override local à edição e à URL; motivo vazio/inválido não libera.
+  const overrides = readJsonSafe(resolve(editionDir, "_internal", "study-repeat-overrides.json"));
+  const entries = Array.isArray(overrides) ? overrides : [];
+  return findStaleHighlightRepeats(highlights, past, aammdd).map((w) => {
+    const override = w.kind === "study" ? entries.find((entry) =>
+      entry && typeof entry.url === "string" && urlsMatch(entry.url, w.item_url) &&
+      entry.matched_edition === w.matched_edition &&
+      typeof entry.new_fact === "string" && entry.new_fact.trim().length > 0) : undefined;
+    return {
+      rule: "stale-highlight-repeat", source_issue: "#13313",
+      severity: w.kind === "study" && w.days <= 14 && !override ? "error" as const : "warning" as const,
+      file,
+      message: override
+        ? formatStaleHighlightWarning(w, true) + ` Override de fato novo: ${override.new_fact.trim()}`
+        : formatStaleHighlightWarning(w),
+    };
+  });
 }
 
 /**
