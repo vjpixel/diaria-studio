@@ -54,6 +54,7 @@ const el = {
   editId: document.getElementById("edit-id"),
   editName: document.getElementById("edit-name"),
   editEmails: document.getElementById("edit-emails"),
+  editNucleoStartedOn: document.getElementById("edit-nucleo-started-on"),
   editNotes: document.getElementById("edit-notes"),
   editError: document.getElementById("edit-contact-error"),
   editCancelBtn: document.getElementById("edit-cancel-btn"),
@@ -349,6 +350,7 @@ function renderContacts() {
       </div>
       ${valueField ? `<div class="contact-value">${valueField}</div>` : ""}
       <div class="contact-emails">${c.emails.map(escapeHtml).join(", ")}</div>
+      ${c.nucleoMug ? `<div class="contact-notes" role="status">Caneca do Núcleo: apoio contado desde ${escapeHtml(c.nucleoMug.startedOn)}. ${c.nucleoMug.due ? "Completou 6 meses: providenciar caneca." : "Completa 6 meses em " + escapeHtml(c.nucleoMug.dueOn) + "."}</div>` : c.rewardLevel === "patrono" ? '<div class="contact-notes" role="alert">Caneca do Núcleo: cadastre a data de entrada em Editar para acompanhar os 6 meses.</div>' : ""}
       ${c.notes ? `<div class="contact-notes">${escapeHtml(c.notes)}</div>` : ""}
       <div class="contact-actions">
         <button type="button" data-action="edit" data-id="${escapeHtml(c.id)}">Editar</button>
@@ -436,6 +438,7 @@ function openEditDialog(contact) {
   el.editId.value = contact.id;
   el.editName.value = contact.name;
   el.editEmails.value = contact.emails.join(", ");
+  el.editNucleoStartedOn.value = contact.nucleoStartedOn ?? "";
   el.editNotes.value = contact.notes;
   el.editDialog.showModal();
 }
@@ -449,6 +452,7 @@ el.editForm.addEventListener("submit", async (ev) => {
   const body = {
     name: el.editName.value,
     emails: parseEmailsInput(el.editEmails.value),
+    nucleoStartedOn: el.editNucleoStartedOn.value,
     notes: el.editNotes.value,
   };
   try {
