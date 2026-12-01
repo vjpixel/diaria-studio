@@ -135,3 +135,22 @@ manual); se existir, EDITAR. Gravar o resultado com
   tentativas; parar e pedir ao editor pra navegar manualmente até o
   composer, então continuar a automação a partir de onde ele parou —
   registrar o caminho novo neste arquivo antes de finalizar a sessão.
+
+## Caneca do Núcleo (decisão de 1/12/2026, #14546)
+
+O sorteio mensal entre apoiadores do Núcleo terminou. Cada pessoa ganha uma
+caneca após seis meses de apoio, contados desde 1/12/2026 para quem já estava
+no Núcleo; entradas posteriores contam da data de entrada. Não é retroativo.
+O sorteio do erro intencional (`raffle.sorteio_do_mes`) continua separado.
+
+No Studio, em Apoios → Editar, registre “Início no Núcleo para a caneca”.
+A data fica em `data/apoia-se/contacts.jsonl` (`nucleoStartedOn`), e o card
+avisa quando completar seis meses (primeiros casos em 1/6/2027, calendário
+BRT). O aviso permanece para o editor providenciar a entrega. Não envia
+e-mail automaticamente. Datas anteriores ao marco são limitadas a 1/12.
+
+No próprio dia 1/12, o painel registra automaticamente o marco para contatos
+já cadastrados e confirmados como Núcleo. Depois disso, confira a entrada
+real e cadastre a data: a API da apoia.se só informa pagamento do mês, não
+a data de adesão nem de mudança de nível. Sem data, o card pede o cadastro;
+não confunde a criação do contato no CRM com entrada no Núcleo.

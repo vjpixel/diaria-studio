@@ -154,6 +154,8 @@ import {
   loadContacts,
   saveContacts,
   upsertContact,
+  validateNucleoDate,
+  nucleoMugDueOn,
   type ApoioContact,
   type CreateContactInput,
   type CreateContactOptions,
@@ -296,6 +298,7 @@ export type SegmentsCache = Record<string, SegmentsInfo>;
 
 export interface ContactWithStatus extends ApoioContact {
   status: ContactBackerStatus;
+  nucleoMug?: { startedOn: string; dueOn: string; due: boolean };
   /** `null` sempre que o cache está ausente/corrompido ou nenhum email do
    * contato tem entrada nele — independente do status de apoio (#3612). */
   openRate: OpenRateInfo | null;
@@ -930,6 +933,33 @@ function toSemDados(
   }));
 }
 
+function attachNucleoMugs(
+  rootDir: string, contacts: ApoioContact[], withStatus: ContactWithStatus[],
+  currentStatuses: Record<string, BackerStatus>, now: Date, persist: boolean,
+): void {
+  // Registra o marco inicial apenas na data de lançamento, com Núcleo confirmado.
+  // A API não informa data de adesão: entradas posteriores são cadastradas no painel.
+  let mugDatesChanged = false;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now);
+  for (const c of withStatus) {
+    const wasNucleo = c.emails.some((email) => {
+      const paid = currentStatuses[email.trim().toLowerCase()];
+      return paid?.isPaidThisMonth && computeRewardGroup(paid.thisMonthPaidValue) === "patrono";
+    });
+    if (!c.nucleoStartedOn && wasNucleo && today === "2026-12-01" && c.createdAt.slice(0, 10) <= "2026-12-01") {
+      c.nucleoStartedOn = "2026-12-01";
+      const original = contacts.find((entry) => entry.id === c.id)!;
+      original.nucleoStartedOn = c.nucleoStartedOn;
+      mugDatesChanged = true;
+    }
+    if (c.nucleoStartedOn) {
+      const dueOn = nucleoMugDueOn(c.nucleoStartedOn);
+      c.nucleoMug = { startedOn: c.nucleoStartedOn, dueOn, due: today >= dueOn };
+    }
+  }
+  if (mugDatesChanged && persist) saveContacts(rootDir, contacts);
+}
+
 /**
  * Monta o snapshot completo pro painel "Apoios": contatos + status cruzado +
  * agregação de campanha. Fail-soft em 3 camadas (nunca lança): (1) `data/`
@@ -1022,6 +1052,8 @@ export async function buildApoiosData(rootDir: string, opts: BuildApoiosDataOpti
       segments: deriveSegments(c, segmentsCache),
     };
   });
+
+  attachNucleoMugs(rootDir, contacts, withStatus, currentStatuses, now, !opts.contacts);
 
   return {
     contacts: withStatus,
@@ -1219,6 +1251,8 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
     };
   });
 
+  attachNucleoMugs(rootDir, contacts, withStatus, currentStatuses, now, !opts.contacts);
+
   return {
     contacts: withStatus,
     campaign: computeCampaignSummary(withStatus),
@@ -1265,6 +1299,11 @@ export function parseUpdateContactBody(raw: string): ParseResult<UpdateContactPa
   }
   const b = body as Record<string, unknown>;
   const patch: UpdateContactPatch = {};
+  if (b.nucleoStartedOn !== undefined && b.nucleoStartedOn !== "") {
+    if (typeof b.nucleoStartedOn !== "string") return { ok: false, error: "Início no Núcleo precisa ser string" };
+    try { patch.nucleoStartedOn = validateNucleoDate(b.nucleoStartedOn); }
+    catch (e) { return { ok: false, error: (e as Error).message }; }
+  }
   if (b.name !== undefined) {
     if (typeof b.name !== "string") return { ok: false, error: "'name' precisa ser string" };
     patch.name = b.name;
