@@ -112,6 +112,9 @@ describe("intake CLI and gate #12188", () => {
     assert.equal(run.status, 0, run.stderr);
     const report = JSON.parse(readFileSync(resolve(internal,"newsletter-link-scores.json"),"utf8"));
     assert.equal(report.links.length, 2);
+    const consensusGate = readFileSync(resolve(internal, "newsletter-consensus-gate.md"), "utf8");
+    assert.ok(consensusGate.includes("| Assunto | Newsletters | Score | Na edição |"));
+    assert.ok(!consensusGate.includes("| Onde está | URL |"));
     assert.equal(report.links[1].destino, "LANÇAMENTOS");
     assert.ok(report.warnings.some((w: string) => w.includes("total no inbox")));
     assert.ok(readFileSync(resolve(internal,"newsletter-intake-gate.md"),"utf8").includes(urls[1]));
