@@ -118,9 +118,9 @@ export interface Env {
    *  `article:{path}:teaser` — namespace ÚNICO desde o #7658: a chave já
    *  distingue mensal de anual pelo próprio formato do path. */
   ARTICLES: KVNamespace;
-  /** Allowlist de e-mails com apoio Clube/Conselho/Núcleo (`emails`, JSON array).
-   *  O gate de `/AAMM` consulta `emails`; o do Manual de Bolso (#14545),
-   *  `emails-manual-de-bolso` (só Conselho e Núcleo). */
+  /** Allowlists de e-mails de apoiadores — um namespace, duas chaves (JSON array
+   *  cada): `emails` (Clube/Conselho/Núcleo, gate de `/AAMM`) e
+   *  `emails-manual-de-bolso` (só Conselho e Núcleo, gate do Manual de Bolso, #14545). */
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
    *  só desliga o rate-limit (fail-open no MECANISMO de defesa, nunca no
@@ -413,15 +413,24 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   } catch (e) {
     console.error(`[retrospectiva] falha lendo ALLOWLIST/${MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY}: ${e instanceof Error ? e.message : e}`);
   }
-  if (decideApoioGate(normalized, parseAllowlist(raw)).state !== "allowed") {
+  const allowlist = parseAllowlist(raw);
+  if (allowlist === null) {
+    // Segue fechado (ninguém passa), mas visível no log: chave ausente ou
+    // corrompida tranca todos os apoiadores, e isso não pode ser silencioso.
+    console.error(`[retrospectiva] ALLOWLIST/${MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY} ausente ou ilegível — gate fechado para todos`);
+  }
+  if (decideApoioGate(normalized, allowlist).state !== "allowed") {
     return htmlResponse(manual.renderManualPaywall(aamm));
   }
 
-  let value: string | null = null;
+  // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo) e PDF
+  // corrompido é 500 (problema nosso), para o monitoramento não confundir os três.
+  let value: string | null;
   try {
     value = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, formato));
   } catch (e) {
     console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
+    return htmlResponse(manual.renderManualUnavailable(), 503);
   }
   if (!value) return htmlResponse(manual.renderManualNotFound(aamm), 404);
 
@@ -429,7 +438,7 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
     const bytes = decodeManualDeBolsoPdf(value);
     if (!bytes) {
       console.error(`[retrospectiva] manual-de-bolso:${aamm}:pdf não decodifica como PDF`);
-      return htmlResponse(manual.renderManualNotFound(aamm), 404);
+      return htmlResponse(manual.renderManualUnavailable(), 500);
     }
     // `bytes` nasce de `new Uint8Array(n)` em `decodeManualDeBolsoPdf`: o
     // buffer é exatamente o PDF, e o cast só acerta o tipo do BodyInit.

@@ -36,12 +36,15 @@ import { getBroadcast } from "./lib/kit-client.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
 import {
+  MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
   MANUAL_DE_BOLSO_PUBLICO_NIVEIS,
   MANUAL_DE_BOLSO_TAG_SYNC_COMMAND,
   ManualDeBolsoGuardError,
   buildManualDeBolsoBroadcastInput,
+  manualDeBolsoTagConfigPath,
   parseManualDeBolsoPublico,
   readManualDeBolsoConfig,
+  verifyManualDeBolsoAudience,
   type ManualDeBolsoPublico,
 } from "./lib/manual-de-bolso-channel.ts";
 
@@ -63,16 +66,28 @@ export function stateFilePath(rootDir: string, aamm: string): string {
 }
 
 /**
- * Pura: lê o estado gravado. Ausente = `{}`. Conteúdo que não é objeto LANÇA:
- * tratar lixo como "nada criado" abriria caminho pro rascunho duplicado.
+ * Pura: lê o estado gravado. Ausente = `{}`. JSON inválido, conteúdo que não é
+ * objeto ou entrada sem `broadcastId` numérico LANÇA `ManualDeBolsoGuardError`
+ * (exit 2): tratar lixo como "nada criado" abriria caminho pro rascunho duplicado.
  *
  * @pure
  */
 export function parseManualDeBolsoKitState(raw: string | null): ManualDeBolsoKitState {
   if (raw === null || !raw.trim()) return {};
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    throw new ManualDeBolsoGuardError(`estado do Manual de Bolso corrompido (JSON inválido: ${(e as Error).message})`);
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new ManualDeBolsoGuardError("estado do Manual de Bolso corrompido (não é um objeto JSON)");
+  }
+  for (const [publico, entry] of Object.entries(parsed as Record<string, unknown>)) {
+    const id = (entry as { broadcastId?: unknown } | null)?.broadcastId;
+    if (typeof id !== "number" || !Number.isInteger(id)) {
+      throw new ManualDeBolsoGuardError(`estado do Manual de Bolso corrompido (entrada "${publico}" sem broadcastId numérico)`);
+    }
   }
   return parsed as ManualDeBolsoKitState;
 }
@@ -115,8 +130,8 @@ async function main(): Promise<void> {
   if (!idem.ok) throw new ManualDeBolsoGuardError(idem.reason);
 
   const config = readManualDeBolsoConfig(ROOT);
-  const rawTag = publico === "guia" ? config.audience_tag : config.hora_pratica_audience_tag;
-  const configPath = `platform.config.json → kit_manual_de_bolso.${publico === "guia" ? "audience_tag" : "hora_pratica_audience_tag"}`;
+  const rawTag = config[MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY[publico]];
+  const configPath = manualDeBolsoTagConfigPath(publico);
   const syncCommand = MANUAL_DE_BOLSO_TAG_SYNC_COMMAND.replace("{publico}", publico);
 
   if (!push) {
@@ -154,8 +169,9 @@ async function main(): Promise<void> {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
       const reread = await getBroadcast(created.id, kitConfig);
-      confirmed = JSON.stringify(reread.subscriber_filter) === JSON.stringify(filter);
-      reason = confirmed ? "" : `subscriber_filter divergente: recebido ${JSON.stringify(reread.subscriber_filter)}.`;
+      const check = verifyManualDeBolsoAudience(reread.subscriber_filter, filter);
+      confirmed = check.verified === true;
+      reason = check.verified === true ? "" : check.reason;
       break;
     } catch (e) {
       reason = `releitura falhou (tentativa ${tentativa}): ${(e as Error).message}`;

@@ -9,7 +9,7 @@
  * Diferente da Retrospectiva, o guia não tem trecho público: quem não passou
  * no gate vê só o convite. A copy cita R$ 25 porque é o limiar da allowlist
  * `emails-manual-de-bolso` (`MANUAL_DE_BOLSO_NIVEIS`,
- * `scripts/build-apoiador-allowlist.ts`); `test/manual-de-bolso-14545.test.ts`
+ * `scripts/lib/shared/manual-de-bolso.ts`); `test/manual-de-bolso-14545.test.ts`
  * trava os dois juntos.
  */
 import { GATE_MOBILE_CSS } from "./render-mensal.ts";
@@ -117,6 +117,15 @@ export function renderManualNotFound(aamm: string): string {
     <p>Não há um Manual de Bolso publicado para <strong>${escHtml(aamm)}</strong>.</p>
   `;
   return shell("diar.ia.br — Manual de Bolso não encontrado", body);
+}
+
+/** 503/500: o guia existe, mas não deu para ler ou está corrompido. */
+export function renderManualUnavailable(): string {
+  const body = `
+    <h1>Guia indisponível no momento</h1>
+    <p>Não conseguimos abrir o Manual de Bolso agora. Tente de novo em alguns minutos.</p>
+  `;
+  return shell("diar.ia.br — Manual de Bolso indisponível", body);
 }
 
 /** 400: path do Manual de Bolso fora do formato `/manual-de-bolso/AAMM`. */

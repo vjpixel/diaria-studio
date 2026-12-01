@@ -9,8 +9,8 @@ O **Manual de Bolso** (guia mensal com prompts, fluxos e modelos) é a
 recompensa de Conselho (R$ 25) e Núcleo (R$ 50); a **Hora Prática** (oficina
 ao vivo de 1h por mês) é do Núcleo. Os dois estrearam em 01/12/2026, feitos à
 mão (#14545); esta skill é a rotina mensal. O tema do mês sai da votação de
-Conselho e Núcleo, que desde o #14533 escolhe o tema do mês em vez do Artigo
-Especial (`/diaria-voto-tema`).
+Conselho e Núcleo (`/diaria-voto-tema`; a troca dela do Artigo Especial para o
+tema do mês está em andamento na #14533), ou do editor quando não há votação.
 
 ## Classificação de execução
 
@@ -25,7 +25,7 @@ navegador, a skill só fecha de ponta a ponta com `--skip apoiase`.
 |---|---|
 | Onde o guia fica | **Atrás do gate de apoio R$ 25+, no molde da Retrospectiva** (editor, 01/12/2026, #14545), não mais PDF no Drive com "qualquer pessoa com o link". URL: `https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}` (HTML) e `.../{AAMM}.pdf`. AAMM = mês de ENTREGA (`2612` = dezembro de 2026). |
 | Mecanismo do gate | O MESMO da Retrospectiva: Worker `workers/retrospectiva`, allowlist de e-mails no KV `ALLOWLIST`, fail-closed (`gate-apoio.ts`). Chave própria `emails-manual-de-bolso` (Conselho + Núcleo), porque a da Retrospectiva (`emails`) é Clube+ e entregaria o guia a quem paga R$ 10. Paths/chaves: `scripts/lib/shared/manual-de-bolso.ts`. |
-| Quem lê | `MANUAL_DE_BOLSO_NIVEIS` (`scripts/build-apoiador-allowlist.ts`) = `mantenedor`/`patrono`. E-mails de `apoio_gate_editor_emails` entram sempre (o editor confere a página). |
+| Quem lê | `MANUAL_DE_BOLSO_NIVEIS` (`scripts/lib/shared/manual-de-bolso.ts`) = `mantenedor`/`patrono`. E-mails de `apoio_gate_editor_emails` entram sempre (o editor confere a página). |
 | Post apoia.se | **Restrito a R$ 25+** (`Quem pode ver?` = `25`). Chamada curta, URL do guia no `Link externo`, nunca o guia inteiro. Fluxo em `context/publishers/apoia-se.md` §"Manual de Bolso". |
 | E-mail | Kit, audiência por **TAG** (`kit_manual_de_bolso.audience_tag`), nunca segmento (#6126: filtro não resolvido = base inteira). Sempre rascunho; test send e disparo pelo editor no painel. |
 | Hora Prática | Só o Núcleo (`patrono`), tag `kit_manual_de_bolso.hora_pratica_audience_tag`. |
@@ -51,14 +51,14 @@ sala da Hora Prática. Nunca escolher sozinho.
    `buildApoiosData`).
 2. O Worker `retrospectiva` com a rota `/manual-de-bolso/` no ar (sai no
    deploy automático do merge da #14545, `deploy-retrospectiva.yml`).
-3. Python e o `gerar.py` da pasta do curso (fora deste repo; o editor indica o
-   caminho na 1ª vez e a skill registra no resumo).
+3. Python e o `gerar.py` da pasta do curso (fora deste repo e sem caminho
+   versionado; o editor indica o caminho a cada execução, e o resumo do
+   Passo 9 o registra).
 
 ## Passo 0 — preflight
 
-1. **Banner de data** (acima) e diretório do mês:
-   `data/manual-de-bolso/{AAMM}-{slug}/` (o de dezembro é
-   `data/manual-de-bolso/2612-guia-de-prompts/`). O slug vem do tema (Passo 1).
+1. **Banner de data** (acima). O diretório do mês só é criado no fim do
+   Passo 1, quando o tema dá o slug.
 2. **Navegador:** `npx tsx scripts/lib/browser-capability.ts`.
    `unavailable`/`unknown` sem `--skip apoiase` → halt banner:
    ```
@@ -68,28 +68,36 @@ sala da Hora Prática. Nunca escolher sozinho.
      --action "rode na máquina do editor (Claude in Chrome logado), ou passe --skip apoiase"
    ```
    Aguardar resposta explícita (#738/#3938).
-3. **O que já existe do mês:** pasta do guia (md/html/PDF), estado do Kit em
-   `data/manual-de-bolso/_state/{AAMM}.json` (rascunhos já criados por
-   público) e a página: abrir
-   `https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}?email={e-mail de
-   apoio_gate_editor_emails}` (guia no ar = o HTML do guia; "Guia não
-   encontrado" = falta o Passo 5).
+3. **O que já existe do mês:** pasta `data/manual-de-bolso/{AAMM}-*`
+   (md/html/PDF), estado do Kit em `data/manual-de-bolso/_state/{AAMM}.json`
+   (rascunhos já criados por público) e o guia no KV, conferido direto na
+   chave (como o `/diaria-mensal-apoiadores` faz com `article:{AAMM}`):
+   `npx tsx scripts/publish-manual-de-bolso.ts --aamm {AAMM} --check` (exit 0 =
+   `manual-de-bolso:{AAMM}` e `:pdf` presentes; exit 1 = falta o Passo 5.2).
+   A allowlist é conferida à parte: abrir a página com um e-mail de
+   `apoio_gate_editor_emails` e ver o paywall significa allowlist ainda não
+   publicada (Passo 5.1), mesmo com o guia no KV.
 4. **Mural do apoia.se ANTES de criar post** (`Posts no Mural`): se já há post
    do Manual de Bolso do mês (o de dezembro foi feito à mão), o Passo 7
    **edita** aquele, nunca cria outro.
 
 ## Passo 1 — tema do mês
 
-Procurar a votação mais recente fechada para o mês:
-`data/artigo-especial/votacao/*/result.json` (gravado por
-`voto-tema-close.ts`; os paths seguem com o nome antigo, #14533). Resultado de
-um ciclo que antecede o AAMM e ainda não usado num guia → é o tema. Votação
-em aberto → `npx tsx scripts/voto-tema-stats.ts --ciclo {ciclo}` e informar
-o placar parcial.
+Critério: a votação do mês é a de **ciclo == AAMM**, com o resultado em
+`data/artigo-especial/votacao/{AAMM}/result.json` (gravado por
+`voto-tema-close.ts`; os paths seguem com o nome antigo). Existe → é o tema.
+Votação do ciclo ainda aberta → `npx tsx scripts/voto-tema-stats.ts --ciclo
+{AAMM}` e levar o placar parcial ao gate. Em qualquer dúvida (outro ciclo
+recente, empate, resultado que não parece tema de guia), o editor confirma o
+tema no gate do Passo 4.
 
 **Sem votação registrada para o mês: o editor informa o tema** (pergunta
 legítima, critério 4 de "Perguntar é exceção": sem tema não há guia). Registrar
-no resumo de onde o tema veio (votação {ciclo} ou "informado pelo editor").
+no resumo de onde o tema veio (votação {AAMM} ou "informado pelo editor").
+
+Com o tema definido, criar a pasta do mês `data/manual-de-bolso/{AAMM}-{slug}/`
+(slug curto do tema; o de dezembro é `2612-guia-de-prompts`). O tema de cada
+mês fica registrado pelo nome dessa pasta.
 
 ## Passo 2 — produção do guia
 
@@ -138,12 +146,12 @@ para terceiros. Um `AskUserQuestion` só, com tudo junto:
 ```
 📘 Manual de Bolso de {mês} — tema: {tema} ({votação {ciclo} | informado pelo editor})
 Guia: {pasta}/{arquivo}.pdf + .html ({N} páginas) — URL: https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}
-Página (Passo 5): {já no ar | vai publicar} — allowlist R$ 25+: {diff do dry-run do Passo 5.1}
+Página (Passo 5): {guia no KV | vai publicar} — allowlist R$ 25+: {N} e-mails (dry-run do Passo 5.1; o diff contra o KV só sai no --push)
 
 E-mail do guia (Kit, tag {audience_tag}, rascunho):
   formato? {opções propostas}   assunto: {…}   corpo: divulgacao/email-guia.html
 
-Apoia.se (R$ 25+, publica AGORA se aprovado; {criar | editar post existente}):
+Apoia.se (R$ 25+, {criar | editar post existente}; aprovado, o editor dá o clique final no Passo 7):
 {apoiase.md}
 
 Hora Prática ({data} {hora}, sala {link | faltando}) — convite ao Núcleo por:
@@ -163,13 +171,14 @@ Pulado com `--skip pagina`.
 
 1. **Allowlist R$ 25+** (o gate web não lê tag do Kit):
    ```bash
-   npx tsx scripts/build-apoiador-allowlist.ts --manual-de-bolso            # dry-run (rodar já no Passo 4)
-   npx tsx scripts/build-apoiador-allowlist.ts --manual-de-bolso --push
+   npx tsx scripts/build-apoiador-allowlist.ts --manual-de-bolso            # dry-run (rodar já no Passo 4): só conta, sem diff
+   npx tsx scripts/build-apoiador-allowlist.ts --manual-de-bolso --push     # lê a chave atual, imprime o diff e grava
    ```
    Mesmos guards da Retrospectiva: dado faltando ou falha transiente recusam
    o push (`--allow-partial` só por decisão do editor), queda >30% recusa
-   (`--force-blast-radius`). No 1º push a chave não existe: o diff é só de
-   entradas. Rodar a cada mês: quem desceu do Conselho perde o acesso.
+   (`--force-blast-radius`), e zero apoiadores também recusa (no 1º push a
+   chave não existe e o blast radius não teria contra o que comparar). Rodar
+   a cada mês: quem desceu do Conselho perde o acesso.
 2. **Guia no KV** (só KV, sem deploy):
    ```bash
    npx tsx scripts/publish-manual-de-bolso.ts --aamm {AAMM} --dir data/manual-de-bolso/{AAMM}-{slug}          # dry-run
@@ -213,10 +222,12 @@ outros canais.
 
 Pulado com `--skip hora-pratica`. Pelo canal escolhido no gate:
 
-- **E-mail ao Núcleo:** mesmo par do Passo 6 com `--publico hora-pratica`
-  (`sync-apoio-manual-de-bolso-tag-kit.ts --publico hora-pratica --push`,
-  depois `publish-manual-de-bolso-kit.ts --publico hora-pratica --assunto …
-  --corpo …/convite-hora-pratica.html --push`).
+- **E-mail ao Núcleo:** a mesma sequência do Passo 6, dry-run → `--push` em
+  cada script, com `--publico hora-pratica`:
+  `sync-apoio-manual-de-bolso-tag-kit.ts --publico hora-pratica` (dry-run) e
+  `--push`; depois `publish-manual-de-bolso-kit.ts --aamm {AAMM} --publico
+  hora-pratica --assunto … --corpo …/divulgacao/convite-hora-pratica.html`
+  (dry-run) e o mesmo com `--push`.
 - **Post no apoia.se:** fluxo do Passo 7 com `Quem pode ver?` = `50`.
 
 Agenda: a entrada no calendário do editor é manual (em 01/12/2026 o MCP

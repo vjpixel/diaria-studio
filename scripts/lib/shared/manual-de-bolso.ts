@@ -29,6 +29,17 @@
  * `retrospectiva-path.ts`: se as duas divergirem, o publisher grava numa chave
  * que o Worker nunca lê.
  */
+import type { ApoioNivel } from "./apoio-nivel-types.ts";
+
+/**
+ * Níveis com direito ao Manual de Bolso: Conselho (`mantenedor`, R$ 25) e Núcleo
+ * (`patrono`, R$ 50), a recompensa que o redesenho dos níveis (#12613) deu ao
+ * Conselho. Fonte única: a allowlist do gate web (`build-apoiador-allowlist.ts
+ * --manual-de-bolso`) e a tag Kit do aviso (`manual-de-bolso-channel.ts`) derivam
+ * daqui, e a copy do gate (`render-manual.ts`) cita R$ 25 — mudar o limiar é
+ * mudar esta lista e a copy, travadas juntas em `test/manual-de-bolso-14545.test.ts`.
+ */
+export const MANUAL_DE_BOLSO_NIVEIS: readonly ApoioNivel[] = ["mantenedor", "patrono"];
 
 /** Primeiro segmento do path no host da Retrospectiva. */
 export const MANUAL_DE_BOLSO_PATH_PREFIX = "manual-de-bolso";

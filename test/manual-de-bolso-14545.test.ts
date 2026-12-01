@@ -24,24 +24,28 @@ import {
   manualDeBolsoKvKey,
   manualDeBolsoUrl,
   MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
+  MANUAL_DE_BOLSO_NIVEIS,
 } from "../scripts/lib/shared/manual-de-bolso.ts";
 import { classifyRetrospectivaPath } from "../scripts/lib/shared/retrospectiva-path.ts";
 import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
 import { injectManualPdfLink, renderManualPaywall, renderManualEmailForm } from "../workers/retrospectiva/src/render-manual.ts";
 import {
   APOIADOR_ALLOWLIST_KV_KEY,
-  MANUAL_DE_BOLSO_NIVEIS,
   RETROSPECTIVA_DO_MES_NIVEIS,
   computeApoiadorAllowlist,
+  decideAllowlistPush,
+  parseCurrentAllowlist,
   resolveAllowlistTarget,
 } from "../scripts/build-apoiador-allowlist.ts";
 import { computeRewardGroup, type ContactWithStatus } from "../scripts/lib/apoios-data.ts";
 import {
+  MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
   MANUAL_DE_BOLSO_PUBLICO_NIVEIS,
   ManualDeBolsoGuardError,
   buildManualDeBolsoBroadcastInput,
   parseManualDeBolsoPublico,
   resolveManualDeBolsoTagName,
+  verifyManualDeBolsoAudience,
 } from "../scripts/lib/manual-de-bolso-channel.ts";
 import { buildTagFilter } from "../scripts/lib/kit-broadcasts.ts";
 import {
@@ -105,7 +109,7 @@ const PDF = Buffer.from("%PDF-1.7\nMARCADOR-DO-PDF");
 const CONSELHO = "conselho@x.com";
 const CLUBE = "clube@x.com";
 
-function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; guia?: string | null; pdf?: string | null } = {}): Env {
+function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; throwArticles?: boolean; guia?: string | null; pdf?: string | null } = {}): Env {
   const allow: Record<string, string | null> = {
     // A Retrospectiva (Clube+) tem as duas pessoas; o guia, só o Conselho.
     emails: JSON.stringify([CLUBE, CONSELHO]),
@@ -116,7 +120,12 @@ function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; 
     "manual-de-bolso:2612:pdf": opts.pdf === undefined ? PDF.toString("base64") : opts.pdf,
   };
   return {
-    ARTICLES: { async get(k: string) { return articles[k] ?? null; } },
+    ARTICLES: {
+      async get(k: string) {
+        if (opts.throwArticles) throw new Error("KV fora do ar");
+        return articles[k] ?? null;
+      },
+    },
     ALLOWLIST: {
       async get(k: string) {
         if (opts.throwAllowlist) throw new Error("KV fora do ar");
@@ -170,11 +179,12 @@ describe("#14545 — gate do Manual de Bolso no Worker da Retrospectiva", () => 
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), PDF);
   });
 
-  it("guia ausente ou PDF corrompido no KV: 404, nunca bytes quebrados", async () => {
+  it("404 só para chave ausente; leitura que falha é 503 e PDF corrompido é 500, nunca bytes quebrados", async () => {
     assert.equal((await get(`/manual-de-bolso/2612?email=${CONSELHO}`, env({ guia: null }))).status, 404);
+    assert.equal((await get(`/manual-de-bolso/2612?email=${CONSELHO}`, env({ throwArticles: true }))).status, 503);
     const corrompido = env({ pdf: Buffer.from("<html>").toString("base64") });
     const res = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, corrompido);
-    assert.equal(res.status, 404);
+    assert.equal(res.status, 500);
     assert.notEqual(res.headers.get("Content-Type"), "application/pdf");
   });
 
@@ -227,6 +237,23 @@ describe("#14545 — allowlist do Manual de Bolso (Conselho e Núcleo)", () => {
     assert.deepEqual(r.niveis, RETROSPECTIVA_DO_MES_NIVEIS);
   });
 
+  it("zero apoiadores (só editor, ou vazia) recusa o push sem --force-blast-radius, mesmo com a chave ausente", async () => {
+    const semLeitura = async () => null;
+    for (const next of [[], ["editor@x.com"]]) {
+      const d = await decideAllowlistPush({ next, force: false, editors: ["editor@x.com"], readCurrent: semLeitura });
+      assert.equal(d.action, "refuse", JSON.stringify(next));
+    }
+    const forcado = await decideAllowlistPush({ next: ["editor@x.com"], force: true, editors: ["editor@x.com"], readCurrent: semLeitura });
+    assert.equal(forcado.action, "push");
+    const ok = await decideAllowlistPush({ next: ["conselho@x.com"], force: false, readCurrent: semLeitura });
+    assert.equal(ok.action, "push");
+  });
+
+  it("a recusa por KV ilegível cita a chave lida, não 'emails' fixo", () => {
+    assert.throws(() => parseCurrentAllowlist("{lixo", MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY), /emails-manual-de-bolso/);
+    assert.throws(() => parseCurrentAllowlist("{lixo"), /'emails'/);
+  });
+
   it("a copy do gate cita o limiar real da allowlist (R$ 25 = menor nível do guia)", () => {
     assert.equal(computeRewardGroup(25), "mantenedor");
     assert.notEqual(computeRewardGroup(24.99), "mantenedor");
@@ -244,6 +271,23 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
   it("o público do guia é o mesmo conjunto do gate web; a Hora Prática é só o Núcleo", () => {
     assert.deepEqual([...MANUAL_DE_BOLSO_PUBLICO_NIVEIS.guia], [...MANUAL_DE_BOLSO_NIVEIS]);
     assert.deepEqual([...MANUAL_DE_BOLSO_PUBLICO_NIVEIS["hora-pratica"]], ["patrono"]);
+  });
+
+  it("o mapa público → chave do config é único e não está invertido", () => {
+    assert.equal(MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY.guia, "audience_tag");
+    assert.equal(MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY["hora-pratica"], "hora_pratica_audience_tag");
+    const cfg = { audience_tag: "tag-do-guia", hora_pratica_audience_tag: "tag-do-nucleo" };
+    const hora = resolveManualDeBolsoTagName(cfg, "hora-pratica");
+    assert.ok(hora.ok && hora.tagName === "tag-do-nucleo");
+    const guia = resolveManualDeBolsoTagName(cfg, "guia");
+    assert.ok(guia.ok && guia.tagName === "tag-do-guia");
+  });
+
+  it("releitura do filtro em três estados: não ecoado ≠ divergente", () => {
+    const f = buildTagFilter(42);
+    assert.deepEqual(verifyManualDeBolsoAudience(JSON.parse(JSON.stringify(f)), f), { verified: true });
+    assert.equal(verifyManualDeBolsoAudience(undefined, f).verified, null);
+    assert.equal(verifyManualDeBolsoAudience(buildTagFilter(7), f).verified, false);
   });
 
   it("público desconhecido é erro, nunca default", () => {
@@ -277,6 +321,8 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
     assert.equal(checkIdempotency(state, "hora-pratica", false).ok, true);
     assert.deepEqual(parseManualDeBolsoKitState(null), {});
     assert.throws(() => parseManualDeBolsoKitState("[]"), ManualDeBolsoGuardError);
+    assert.throws(() => parseManualDeBolsoKitState("{lixo"), ManualDeBolsoGuardError);
+    assert.throws(() => parseManualDeBolsoKitState(JSON.stringify({ guia: { broadcastId: "7" } })), /broadcastId/);
   });
 });
 
@@ -292,7 +338,8 @@ describe("#14545 — publicação do guia no KV", () => {
 
   it("monta as 2 gravações e o PDF volta igual pelo decodificador do Worker", () => {
     const pdf = new Uint8Array(Buffer.from("%PDF-1.4 bytes"));
-    const [html, pdfUp] = planManualDeBolsoUpload("2612", GUIA, pdf);
+    // A ordem do plano é a ordem de upload: PDF antes do HTML.
+    const [pdfUp, html] = planManualDeBolsoUpload("2612", GUIA, pdf);
     assert.equal(html.key, "manual-de-bolso:2612");
     assert.equal(html.value, GUIA);
     assert.equal(pdfUp.key, "manual-de-bolso:2612:pdf");

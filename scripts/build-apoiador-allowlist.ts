@@ -87,7 +87,7 @@ import {
   APOIO_TAG_BLAST_RADIUS_THRESHOLD,
 } from "./lib/shared/kit-apoio-tag.ts";
 import { mergeEditorEmails, normalizeGateEmail, readApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
-import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY } from "./lib/shared/manual-de-bolso.ts";
+import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY, MANUAL_DE_BOLSO_NIVEIS } from "./lib/shared/manual-de-bolso.ts";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
@@ -147,17 +147,9 @@ export const APOIADOR_ALLOWLIST_KV_KEY = "emails";
 export const RETROSPECTIVA_DO_MES_NIVEIS: readonly RewardGroup[] = ["apoiador", "mantenedor", "patrono"];
 
 /**
- * Níveis com direito ao **Manual de Bolso** (#14545): Conselho (`mantenedor`,
- * R$ 25) e Núcleo (`patrono`, R$ 50), a recompensa que o redesenho dos níveis
- * (#12613) deu ao Conselho no lugar da Retrospectiva. A copy do gate
- * (`workers/retrospectiva/src/render-manual.ts`) cita R$ 25; mudar o limiar é
- * mudar esta lista e a copy, travadas juntas em `test/manual-de-bolso-14545.test.ts`.
- */
-export const MANUAL_DE_BOLSO_NIVEIS: readonly RewardGroup[] = ["mantenedor", "patrono"];
-
-/**
  * Pure: filtra contatos com status "apoiando" no mês corrente E nível dentro
- * de `RETROSPECTIVA_DO_MES_NIVEIS` (Clube/Conselho/Núcleo, R$10+). Cada contato pode ter
+ * de `niveis` — por padrão `RETROSPECTIVA_DO_MES_NIVEIS` (Clube/Conselho/Núcleo,
+ * R$10+); o Manual de Bolso passa `MANUAL_DE_BOLSO_NIVEIS` (R$ 25+, #14545). Cada contato pode ter
  * múltiplos e-mails cadastrados (#3500) — TODOS entram na allowlist, não só
  * o e-mail que casou com a apoia.se, pra que o apoiador consiga logar com
  * qualquer um dos e-mails que ele mesmo cadastrou.
@@ -210,7 +202,7 @@ export function findTransientFailureContacts(contacts: ContactWithStatus[]): Con
  *
  * @pure
  */
-export function parseCurrentAllowlist(raw: string | null): string[] {
+export function parseCurrentAllowlist(raw: string | null, kvKey: string = APOIADOR_ALLOWLIST_KV_KEY): string[] {
   if (raw === null) return [];
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -220,13 +212,13 @@ export function parseCurrentAllowlist(raw: string | null): string[] {
   } catch (e) {
     throw new Error(
       `a allowlist atual no KV não é JSON válido (${(e as Error).message}) — recusando comparar contra ela. ` +
-        "Conferir a chave 'emails' no namespace ALLOWLIST antes de sobrescrever.",
+        `Conferir a chave '${kvKey}' no namespace ALLOWLIST antes de sobrescrever.`,
     );
   }
   if (!Array.isArray(parsed) || parsed.some((e) => typeof e !== "string")) {
     throw new Error(
       "a allowlist atual no KV não é um array de strings — recusando comparar contra ela. " +
-        "Conferir a chave 'emails' no namespace ALLOWLIST antes de sobrescrever.",
+        `Conferir a chave '${kvKey}' no namespace ALLOWLIST antes de sobrescrever.`,
     );
   }
   return parsed as string[];
@@ -317,15 +309,31 @@ export type AllowlistPushDecision =
 export async function decideAllowlistPush(opts: {
   next: readonly string[];
   force: boolean;
-  /** Produto citado na recusa ("Retrospectivas do Mês" por padrão; #14545). */
-  produto?: string;
+  /** Chave lida (`emails` por padrão; `emails-manual-de-bolso` no #14545) — citada nas mensagens. */
+  kvKey?: string;
+  /** Objeto da perda de acesso na recusa, com o artigo ("às Retrospectivas do Mês já publicadas" por padrão; #14545). */
+  perdaDeAcesso?: string;
   /** E-mails de editor/QA (#9491) — ver `evaluateAllowlistBlastRadius`. */
   editors?: readonly string[];
   readCurrent: () => Promise<string | null>;
 }): Promise<AllowlistPushDecision> {
+  // #14545: zero apoiadores (só e-mails de editor, ou nada) recusa sem
+  // --force-blast-radius. Numa chave que ainda não existe (1ª escrita da
+  // allowlist do Manual de Bolso) o blast radius não tem contra o que comparar,
+  // e uma leitura vazia do apoia.se seria gravada como "ninguém tem acesso".
+  const editorSet = new Set((opts.editors ?? []).map(normalizeGateEmail).filter(Boolean));
+  const apoiadores = opts.next.filter((e) => !editorSet.has(normalizeGateEmail(e)));
+  if (apoiadores.length === 0 && !opts.force) {
+    return {
+      action: "refuse",
+      reason:
+        "a allowlist calculada não tem nenhum apoiador (só e-mails de editor, ou vazia). Isso costuma ser " +
+        "leitura vazia do apoia.se, e gravar trancaria todo mundo fora. Se for real, use --force-blast-radius.",
+    };
+  }
   let current: string[];
   try {
-    current = parseCurrentAllowlist(await opts.readCurrent());
+    current = parseCurrentAllowlist(await opts.readCurrent(), opts.kvKey);
   } catch (e) {
     if (!opts.force) {
       return {
@@ -350,8 +358,8 @@ export async function decideAllowlistPush(opts: {
       action: "refuse",
       reason:
         `${blast.saem.length}/${blast.currentCount} remoções (${(blast.ratio * 100).toFixed(1)}%) — acima do ` +
-        `limiar de ${(APOIO_TAG_BLAST_RADIUS_THRESHOLD * 100).toFixed(0)}%. Quem sai perde acesso às ` +
-        `${opts.produto ?? "Retrospectivas do Mês"} já publicadas, então uma queda desse tamanho precisa ser confirmada, não ` +
+        `limiar de ${(APOIO_TAG_BLAST_RADIUS_THRESHOLD * 100).toFixed(0)}%. Quem sai perde acesso ` +
+        `${opts.perdaDeAcesso ?? "às Retrospectivas do Mês já publicadas"}, então uma queda desse tamanho precisa ser confirmada, não ` +
         "aplicada por inércia: confira se não é leitura parcial do apoia.se/virada de mês. Se a queda for " +
         "REAL (ex: mudança de limiar), use --force-blast-radius.",
     };
@@ -361,6 +369,8 @@ export async function decideAllowlistPush(opts: {
 
 export interface AllowlistTarget {
   produto: string;
+  /** Objeto da perda de acesso na mensagem de recusa, com o artigo certo. */
+  perdaDeAcesso: string;
   niveis: readonly RewardGroup[];
   kvKey: string;
 }
@@ -375,9 +385,9 @@ export interface AllowlistTarget {
  */
 export function resolveAllowlistTarget(argv: readonly string[]): AllowlistTarget {
   if (argv.includes("--manual-de-bolso")) {
-    return { produto: "Manual de Bolso", niveis: MANUAL_DE_BOLSO_NIVEIS, kvKey: MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY };
+    return { produto: "Manual de Bolso", perdaDeAcesso: "aos Manuais de Bolso já publicados", niveis: MANUAL_DE_BOLSO_NIVEIS, kvKey: MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY };
   }
-  return { produto: "Retrospectivas do Mês", niveis: RETROSPECTIVA_DO_MES_NIVEIS, kvKey: APOIADOR_ALLOWLIST_KV_KEY };
+  return { produto: "Retrospectiva do Mês", perdaDeAcesso: "às Retrospectivas do Mês já publicadas", niveis: RETROSPECTIVA_DO_MES_NIVEIS, kvKey: APOIADOR_ALLOWLIST_KV_KEY };
 }
 
 async function main(): Promise<void> {
@@ -453,7 +463,8 @@ async function main(): Promise<void> {
     const decision = await decideAllowlistPush({
       next: allowlist,
       force: hasFlag(argv, "force-blast-radius"),
-      produto: target.produto,
+      kvKey: target.kvKey,
+      perdaDeAcesso: target.perdaDeAcesso,
       // Só quem NÃO é apoiador conta como editor no diff: editor que também
       // apoia segue no diff de apoiadores (achado do review da PR #9494).
       editors: editorsOnly,

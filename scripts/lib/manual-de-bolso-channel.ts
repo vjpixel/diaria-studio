@@ -23,13 +23,15 @@ import { resolveAudienceTagName, type TagNameResolution } from "./shared/kit-apo
 import type { ApoioNivel } from "./shared/apoio-nivel-types.ts";
 import type { CreateBroadcastInput, KitSubscriberFilter } from "./kit-broadcasts.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./shared/apoio-preview-text.ts";
+import { MANUAL_DE_BOLSO_NIVEIS } from "./shared/manual-de-bolso.ts";
+import { verifyDiariaAudienceFilter } from "./kit-diaria-audience.ts";
 
 export type ManualDeBolsoPublico = "guia" | "hora-pratica";
 
-/** Níveis de cada público. O do guia é o mesmo de `MANUAL_DE_BOLSO_NIVEIS`
- *  (gate web, `build-apoiador-allowlist.ts`); o teste da #14545 trava os dois. */
+/** Níveis de cada público. O do guia É `MANUAL_DE_BOLSO_NIVEIS` (o mesmo do
+ *  gate web, `scripts/lib/shared/manual-de-bolso.ts`); a Hora Prática é só o Núcleo. */
 export const MANUAL_DE_BOLSO_PUBLICO_NIVEIS: Readonly<Record<ManualDeBolsoPublico, readonly ApoioNivel[]>> = {
-  guia: ["mantenedor", "patrono"],
+  guia: MANUAL_DE_BOLSO_NIVEIS,
   "hora-pratica": ["patrono"],
 };
 
@@ -38,6 +40,21 @@ export const MANUAL_DE_BOLSO_TAG_SYNC_COMMAND = "npx tsx scripts/sync-apoio-manu
 export interface KitManualDeBolsoConfig {
   audience_tag?: unknown;
   hora_pratica_audience_tag?: unknown;
+}
+
+/**
+ * Mapa ÚNICO público → chave do config da tag. O publisher e o sync leem a tag
+ * só por aqui: trocar os dois lados mandaria o convite do Núcleo ao Conselho
+ * (ou o aviso do guia só ao Núcleo), e o teste da #14545 trava o mapa.
+ */
+export const MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY: Readonly<Record<ManualDeBolsoPublico, keyof KitManualDeBolsoConfig>> = {
+  guia: "audience_tag",
+  "hora-pratica": "hora_pratica_audience_tag",
+};
+
+/** Caminho legível da chave no config, para as mensagens de recusa. */
+export function manualDeBolsoTagConfigPath(publico: ManualDeBolsoPublico): string {
+  return `platform.config.json → kit_manual_de_bolso.${MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY[publico]}`;
 }
 
 export class ManualDeBolsoGuardError extends Error {}
@@ -73,12 +90,7 @@ export function resolveManualDeBolsoTagName(
   config: KitManualDeBolsoConfig,
   publico: ManualDeBolsoPublico,
 ): TagNameResolution {
-  return publico === "guia"
-    ? resolveAudienceTagName(config.audience_tag, "platform.config.json → kit_manual_de_bolso.audience_tag")
-    : resolveAudienceTagName(
-        config.hora_pratica_audience_tag,
-        "platform.config.json → kit_manual_de_bolso.hora_pratica_audience_tag",
-      );
+  return resolveAudienceTagName(config[MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY[publico]], manualDeBolsoTagConfigPath(publico));
 }
 
 /**
@@ -107,4 +119,24 @@ export function buildManualDeBolsoBroadcastInput(opts: {
     subscriber_filter: opts.filter,
     public: false,
   };
+}
+
+/**
+ * Pura: confere o `subscriber_filter` relido em TRÊS estados. `null` = a
+ * releitura não ecoou o campo (não confirmável, diferente de divergente);
+ * `true`/`false` pela comparação canônica de `verifyDiariaAudienceFilter`
+ * (tipo + ids ordenados, por grupo). Os dois desfechos não-`true` fazem o
+ * publisher sair com erro: só muda a mensagem.
+ *
+ * @pure
+ */
+export function verifyManualDeBolsoAudience(
+  reread: unknown,
+  expected: KitSubscriberFilter,
+): { verified: true } | { verified: false | null; reason: string } {
+  if (reread === undefined || reread === null) {
+    return { verified: null, reason: "a releitura do broadcast não trouxe 'subscriber_filter' — audiência não confirmável." };
+  }
+  const check = verifyDiariaAudienceFilter(reread, expected);
+  return check.ok ? { verified: true } : { verified: false, reason: check.reason };
 }

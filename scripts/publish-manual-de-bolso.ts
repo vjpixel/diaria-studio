@@ -3,12 +3,15 @@
  * scripts/publish-manual-de-bolso.ts (#14545)
  *
  * Publica o **Manual de Bolso** do mês atrás do gate de apoio R$ 25+, no mesmo
- * Worker da Retrospectiva (`workers/retrospectiva`, decisão do editor de
- * 01/12/2026: "atrás do gate de apoio, como a Retrospectiva; não mais Drive
- * por link"). Grava no KV `ARTICLES`:
+ * Worker da Retrospectiva (`workers/retrospectiva`; decisão do editor de
+ * 01/12/2026: o guia fica atrás do gate de apoio, como a Retrospectiva, e não
+ * mais no Drive por link). Grava no KV `ARTICLES`, nesta ordem:
  *
- *   - `manual-de-bolso:AAMM`      → o HTML do guia (o mesmo da produção)
  *   - `manual-de-bolso:AAMM:pdf`  → o PDF, em base64
+ *   - `manual-de-bolso:AAMM`      → o HTML do guia (o mesmo da produção)
+ *
+ * O PDF sobe ANTES: o HTML servido já traz o link do PDF, e um upload de PDF
+ * que falhasse depois do HTML deixaria o guia no ar com o link quebrado.
  *
  * e confere por releitura que o KV guardou exatamente o que foi enviado (o 2xx
  * do upload não é prova). URL pública: `retrospectiva.diar.ia.br/manual-de-bolso/AAMM`.
@@ -19,8 +22,11 @@
  * Uso:
  *   npx tsx scripts/publish-manual-de-bolso.ts --aamm 2612 --dir data/manual-de-bolso/2612-guia-de-prompts          # dry-run
  *   npx tsx scripts/publish-manual-de-bolso.ts --aamm 2612 --dir data/manual-de-bolso/2612-guia-de-prompts --push
+ *   npx tsx scripts/publish-manual-de-bolso.ts --aamm 2612 --check       # só lê: as 2 chaves estão no KV?
  *
  * A pasta precisa ter exatamente 1 `.html` e 1 `.pdf` (a saída do `gerar.py`).
+ *
+ * `--check` (read-only) sai 0 com as duas chaves presentes, 1 com alguma ausente.
  *
  * Exit: 0 ok (dry-run ou push conferido) · 1 erro de execução/releitura
  * divergente · 2 entrada inválida (AAMM, pasta, arquivos).
@@ -92,18 +98,19 @@ export function planManualDeBolsoUpload(aamm: string, html: string, pdf: Uint8Ar
   if (head !== "%PDF-") {
     throw new ManualDeBolsoInputError("o arquivo .pdf não começa com a assinatura %PDF- (arquivo corrompido ou errado)");
   }
+  // Ordem = ordem de upload: PDF primeiro (ver cabeçalho).
   return [
-    {
-      key: manualDeBolsoKvKey(aamm, "html"),
-      value: html,
-      contentType: "text/html; charset=utf-8",
-      sourceBytes: Buffer.byteLength(html, "utf-8"),
-    },
     {
       key: manualDeBolsoKvKey(aamm, "pdf"),
       value: Buffer.from(pdf).toString("base64"),
       contentType: "text/plain; charset=utf-8",
       sourceBytes: pdf.byteLength,
+    },
+    {
+      key: manualDeBolsoKvKey(aamm, "html"),
+      value: html,
+      contentType: "text/html; charset=utf-8",
+      sourceBytes: Buffer.byteLength(html, "utf-8"),
     },
   ];
 }
@@ -124,6 +131,19 @@ export function folderMonthMismatch(aamm: string, dir: string): string | null {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const aamm = getArg(argv, "aamm");
+  if (hasFlag(argv, "check")) {
+    if (!aamm || !parseManualDeBolsoAamm(aamm)) throw new ManualDeBolsoInputError(`--aamm inválido: "${aamm ?? ""}"`);
+    loadProjectEnv(REPO_ROOT);
+    const kvNamespaceId = readRetrospectivaNamespaceId("ARTICLES");
+    const presentes: Record<string, boolean> = {};
+    for (const formato of ["html", "pdf"] as const) {
+      const key = manualDeBolsoKvKey(aamm, formato);
+      presentes[key] = (await getTextFromWorkerKV(key, { kvNamespaceId })) !== null;
+    }
+    console.log(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), presentes }));
+    if (Object.values(presentes).some((p) => !p)) process.exit(1);
+    return;
+  }
   const dirArg = getArg(argv, "dir");
   if (!aamm || !dirArg) {
     throw new ManualDeBolsoInputError("uso: --aamm AAMM --dir <pasta do guia> [--push]");
@@ -157,7 +177,13 @@ async function main(): Promise<void> {
   // Releitura: o 2xx do upload não prova o que ficou gravado.
   const divergentes: string[] = [];
   for (const u of uploads) {
-    const lido = await getTextFromWorkerKV(u.key, { kvNamespaceId });
+    let lido: string | null;
+    try {
+      lido = await getTextFromWorkerKV(u.key, { kvNamespaceId });
+    } catch (e) {
+      divergentes.push(`${u.key} (releitura falhou: ${(e as Error).message})`);
+      continue;
+    }
     if (lido !== u.value) divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.length} chars`})`);
   }
   if (divergentes.length > 0) {
