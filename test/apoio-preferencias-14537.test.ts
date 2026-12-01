@@ -20,6 +20,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  APOIO_EMAIL_KIND_INFO,
   APOIO_EMAIL_KINDS,
   buildPrefRecord,
   computePrefToken,
@@ -351,5 +352,27 @@ describe("#14537 — tokens só para o piloto", () => {
     );
     assert.deepEqual(calls, []);
     assert.equal(r.failed, 1);
+  });
+});
+
+describe("APOIO_EMAIL_KIND_INFO (tabela dos e-mails da página)", () => {
+  it("cobre todo kind, com rótulo e descrição", () => {
+    assert.deepEqual(Object.keys(APOIO_EMAIL_KIND_INFO).sort(), [...APOIO_EMAIL_KINDS].sort());
+    for (const k of APOIO_EMAIL_KINDS) {
+      assert.ok(APOIO_EMAIL_KIND_INFO[k].label.trim(), `label vazio em ${k}`);
+      assert.ok(APOIO_EMAIL_KIND_INFO[k].descricao.trim(), `descricao vazia em ${k}`);
+    }
+  });
+
+  it("todo syncScript existe e lê o opt-out do próprio kind", () => {
+    for (const k of APOIO_EMAIL_KINDS) {
+      const script = APOIO_EMAIL_KIND_INFO[k].syncScript;
+      if (script === null) continue;
+      const src = readFileSync(join(ROOT, script), "utf8");
+      assert.ok(
+        src.includes(`loadSyncOptOut(rootDir, "${k}"`),
+        `${script} deveria chamar loadSyncOptOut com o kind "${k}"`,
+      );
+    }
   });
 });
