@@ -102,3 +102,65 @@ describe("runLints — reveal (#14512)", () => {
     assert.equal(result.summary.blockers, 0);
   });
 });
+
+describe("review pré-merge do #14512", () => {
+  it("achado 1: valor curto não casa dentro de outro número ('8'/'9' × '1990 … 1998')", () => {
+    const errors: IntentionalError[] = [
+      { edition: "261127", error_type: "factual", is_feature: true, wrong_value: "8", correct_value: "9" },
+    ];
+    const email = "<p>Na última edição, escrevi 1990 onde o correto é 1998.</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", errors);
+    assert.equal(r.status, "mismatch");
+  });
+
+  it("achado 1: o mesmo valor curto como termo inteiro confirma", () => {
+    const errors: IntentionalError[] = [
+      { edition: "261127", error_type: "factual", is_feature: true, wrong_value: "8", correct_value: "9" },
+    ];
+    const email = "<p>Na última edição, escrevi 8 modelos onde o correto é 9.</p>";
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", errors).status, "confirmed");
+  });
+
+  it("achado 2: abertura 'Na edição de ontem' (aceita pelo renderer) é conferida", () => {
+    const email = "<p>Na edição de ontem, escrevi ChatPGT onde o correto é ChatGPT.</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", JSONL);
+    assert.equal(r.status, "confirmed");
+    assert.equal(r.previous_edition, "261127");
+  });
+
+  it("achado 2: 'Há duas edições, escrevi…' também é conferido", () => {
+    const email = "<p>Há duas edições, escrevi ChatPGT quando o correto era ChatGPT.</p>";
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", JSONL).status, "confirmed");
+  });
+
+  it("achado 2: reveal com abertura não reconhecida é unverifiable, nunca no_reveal", () => {
+    const email = "<p>Escrevi ChatPGT onde o correto é ChatGPT, desculpe.</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", JSONL);
+    assert.equal(r.status, "unverifiable");
+  });
+
+  it("achado 3: entrada is_feature: false da edição anterior não confirma", () => {
+    const errors: IntentionalError[] = [
+      { edition: "261127", error_type: "ortografico", is_feature: false, wrong_value: "ChatPGT", correct_value: "ChatGPT" },
+      { edition: "261127", error_type: "ortografico", is_feature: true, wrong_value: "Gemnini", correct_value: "Gemini" },
+    ];
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", errors);
+    assert.equal(r.status, "mismatch");
+  });
+
+  it("achado 3: entrada no_error da edição anterior não confirma", () => {
+    const errors: IntentionalError[] = [
+      { edition: "261127", error_type: "ortografico", is_feature: true, no_error: true, wrong_value: "ChatPGT", correct_value: "ChatGPT" },
+    ];
+    assert.equal(checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", errors).status, "unverifiable");
+  });
+
+  it("achado 4: o trecho conferido para no fim do bloco do reveal", () => {
+    const email =
+      "<div><p>Na última edição, escrevi Claudi onde o correto é Claude.</p></div>" +
+      "<p>PARA ENCERRAR: o ChatGPT ganhou memória.</p>";
+    const w = extractRevealWindow(email);
+    assert.equal(w, "Na última edição, escrevi Claudi onde o correto é Claude.");
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", JSONL).status, "mismatch");
+  });
+});

@@ -16,9 +16,10 @@
  */
 
 import type { IntentionalError } from "./intentional-errors.ts";
+import { REVEAL_EXPLICIT_OPENING_RE, REVEAL_HINT_RE } from "./newsletter-parse.ts";
 
-/** Janela de texto, a partir do início do reveal, em que os valores são procurados. */
-const REVEAL_WINDOW_CHARS = 300;
+/** Teto do trecho conferido: o reveal é um parágrafo só, nunca o e-mail inteiro. */
+const REVEAL_MAX_CHARS = 600;
 
 /**
  * Pure: entradas do jsonl da edição registrada imediatamente ANTES de
@@ -54,19 +55,75 @@ function decodeBasicEntities(s: string): string {
 }
 
 /**
- * Pure: acha o reveal do erro intencional no texto do e-mail entregue (HTML ou
- * texto) e devolve a janela de texto que começa nele, com tags removidas e
- * espaços colapsados. Sem reveal → null.
- *
- * Reconhece as aberturas que `extractRevealParagraph` (newsletter-parse) aceita
- * como referência à edição anterior: "Na última edição", "Na edição anterior".
+ * Pure: parágrafos do e-mail (HTML ou texto). Fim de bloco HTML (`</p>`,
+ * `</div>`, `</td>`, `<br>`, cabeçalhos, itens) vira quebra de parágrafo, para
+ * o reveal nunca se juntar ao texto do bloco seguinte (#14512, achado 4).
  */
+function emailParagraphs(emailText: string): string[] {
+  const withBreaks = emailText
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n\n")
+    .replace(/<\/(?:p|div|td|th|tr|table|li|ul|ol|h[1-6]|blockquote|section)\s*>/gi, "\n\n")
+    .replace(/<[^>]*>/g, " ");
+  return decodeBasicEntities(withBreaks)
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+/** Mecânica do reveal: "escrevi X onde/quando o correto é Y". */
+const REVEAL_MECHANICS_RE = /\bescrevi\b[\s\S]*\bcorret[oa]s?\b|\bo\s+(?:correto|certo)\s+(?:é|era|seria)(?![\p{L}\p{N}])/iu;
+
+/** Abertura que o renderer reconhece: a explícita ou a de fallback (#1859). */
+const EXPLICIT_OPENING_RE = new RegExp(
+  `${REVEAL_EXPLICIT_OPENING_RE.source}|^Na edi[çc][ãa]o anterior`,
+  "i",
+);
+
+export interface RevealParagraph {
+  text: string;
+  /**
+   * true quando a abertura é uma das que o renderer aceita
+   * (`pickErroIntencionalReveal`: "Na última edição" ou palavra-gancho temporal,
+   * `REVEAL_HINT_RE`). false: o parágrafo tem a mecânica do reveal ("escrevi X
+   * onde o correto é Y") mas a abertura não foi reconhecida — conferir contra a
+   * edição anterior seria chute, então o check devolve `unverifiable`.
+   */
+  recognized: boolean;
+}
+
+/**
+ * Pure: acha o parágrafo do reveal do erro intencional no texto do e-mail
+ * entregue (HTML ou texto), com tags removidas e espaços colapsados. Sem
+ * reveal → null.
+ *
+ * Reconhece as mesmas aberturas que `pickErroIntencionalReveal`
+ * (newsletter-parse) aceita: prefixo "Na última edição"/"Na edição anterior",
+ * ou parágrafo com palavra-gancho temporal (`REVEAL_HINT_RE`: "ontem", "duas
+ * edições", "passada"…) e a mecânica do reveal. A mecânica é exigida no
+ * fallback porque no e-mail o parágrafo não vem isolado no bloco ERRO
+ * INTENCIONAL: sem ela, "Resultado da última edição: 40%" passaria por reveal.
+ */
+export function findRevealParagraph(emailText: string): RevealParagraph | null {
+  const paragraphs = emailParagraphs(emailText);
+  const cap = (t: string) => t.slice(0, REVEAL_MAX_CHARS);
+  const explicit = paragraphs.find((p) => EXPLICIT_OPENING_RE.test(p));
+  if (explicit) return { text: cap(explicit), recognized: true };
+  const hinted = paragraphs.find(
+    (p) => REVEAL_HINT_RE.test(p) && REVEAL_MECHANICS_RE.test(p) && !/^Nessa\s+edi[çc][ãa]o/i.test(p),
+  );
+  if (hinted) return { text: cap(hinted), recognized: true };
+  const unrecognized = paragraphs.find(
+    (p) => /\bescrevi\b/i.test(p) && REVEAL_MECHANICS_RE.test(p) && !/^Nessa\s+edi[çc][ãa]o/i.test(p),
+  );
+  if (unrecognized) return { text: cap(unrecognized), recognized: false };
+  return null;
+}
+
+/** Compat: texto do parágrafo do reveal reconhecido, ou null. */
 export function extractRevealWindow(emailText: string): string | null {
-  const plain = decodeBasicEntities(emailText.replace(/<[^>]*>/g, " "))
-    .replace(/\s+/g, " ");
-  const m = /\bNa (?:última|ultima) edição\b|\bNa edição anterior\b/i.exec(plain);
-  if (!m) return null;
-  return plain.slice(m.index, m.index + REVEAL_WINDOW_CHARS).trim();
+  const r = findRevealParagraph(emailText);
+  return r && r.recognized ? r.text : null;
 }
 
 export type RevealCheckStatus =
@@ -90,26 +147,54 @@ function norm(s: string): string {
   return s.normalize("NFC").toLowerCase().replace(/[“”"]/g, '"').replace(/\s+/g, " ").trim();
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Pure: `value` aparece em `haystack` como termo inteiro — sem letra ou número
+ * colado dos dois lados. Sem a fronteira, "9" casava dentro de "1990" (#14512,
+ * achado 1).
+ */
+export function containsTerm(haystack: string, value: string): boolean {
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(norm(value))}(?![\\p{L}\\p{N}])`, "u");
+  return re.test(norm(haystack));
+}
+
 /**
  * Pure: confere o reveal do e-mail contra a entrada da edição ANTERIOR do
  * jsonl. A entrada da edição atual (`edition`) nunca participa: o erro dela
  * mora no corpo, e confundir os dois foi o falso positivo do #14512.
  *
  * Bate quando o `wrong_value` ou o `correct_value` de alguma entrada anterior
- * aparece na janela do reveal (case-insensitive).
+ * do concurso (`is_feature` e não `no_error`) aparece no parágrafo do reveal
+ * como termo inteiro (case-insensitive).
  */
 export function checkRevealAgainstPreviousEdition(
   emailText: string,
   edition: string,
   errors: IntentionalError[],
 ): RevealCheck {
-  const reveal = extractRevealWindow(emailText);
-  if (reveal === null) {
+  const found = findRevealParagraph(emailText);
+  if (found === null) {
     return { status: "no_reveal", previous_edition: null, detail: "e-mail sem reveal do erro intencional" };
   }
+  if (!found.recognized) {
+    return {
+      status: "unverifiable",
+      previous_edition: null,
+      detail:
+        "e-mail tem parágrafo com cara de reveal mas a abertura não é reconhecida " +
+        `como referência à edição anterior; trecho: "${found.text.slice(0, 160)}"`,
+    };
+  }
+  const reveal = found.text;
   const prev = previousEditionEntries(errors, edition);
   const values: string[] = [];
+  // Só a entrada do concurso conta (#14512, achado 3): linhas `is_feature:
+  // false` (erro acidental registrado) e `no_error` não são o erro revelado.
   for (const e of prev.entries) {
+    if (e.is_feature !== true || e.no_error === true) continue;
     for (const v of [e.wrong_value, e.correct_value]) {
       if (typeof v === "string" && v.trim().length > 0) values.push(v.trim());
     }
@@ -121,11 +206,10 @@ export function checkRevealAgainstPreviousEdition(
       detail:
         prev.edition === null
           ? "nenhuma edição anterior registrada em intentional-errors.jsonl para conferir o reveal"
-          : `entrada da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
+          : `entrada do concurso da edição anterior ${prev.edition} sem wrong_value/correct_value para conferir o reveal`,
     };
   }
-  const haystack = norm(reveal);
-  const hit = values.find((v) => haystack.includes(norm(v)));
+  const hit = values.find((v) => containsTerm(reveal, v));
   if (hit) {
     return {
       status: "confirmed",
