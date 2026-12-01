@@ -1,0 +1,104 @@
+/**
+ * #14512: o reveal ("Na última edição, ...") conta o erro da edição ANTERIOR.
+ * Regressão da 261130: comparado com a entrada da edição atual ("Claudi"), o
+ * reveal da 261127 ("ChatPGT") virou um mismatch falso.
+ */
+
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  previousEditionEntries,
+  extractRevealWindow,
+  checkRevealAgainstPreviousEdition,
+} from "../scripts/lib/intentional-error-reveal-check.ts";
+import { runLints } from "../scripts/lint-test-email.ts";
+import type { IntentionalError } from "../scripts/lib/intentional-errors.ts";
+
+// Cenário real da 261130 (segunda): anterior registrada é a 261127 (sexta).
+const JSONL: IntentionalError[] = [
+  { edition: "261126", error_type: "ortografico", destaque: 2, is_feature: true, wrong_value: "Gemnini", correct_value: "Gemini" },
+  { edition: "261127", error_type: "ortografico", destaque: 1, is_feature: true, wrong_value: "ChatPGT", correct_value: "ChatGPT" },
+  { edition: "261130", error_type: "ortografico", destaque: 3, is_feature: true, wrong_value: "Claudi", correct_value: "Claude" },
+];
+
+const EMAIL_261130 = `<html><body>
+<h2>DESTAQUE 3</h2><p>O Claudi ganhou um modo novo.</p>
+<div class="reveal"><p>Na última edição, escrevi &quot;ChatPGT&quot; onde o correto é &quot;ChatGPT&quot;.</p></div>
+<p>PARA ENCERRAR</p>
+</body></html>`;
+
+describe("previousEditionEntries (#14512)", () => {
+  it("pega a maior edição registrada antes da atual, pulando o fim de semana", () => {
+    const prev = previousEditionEntries(JSONL, "261130");
+    assert.equal(prev.edition, "261127");
+    assert.deepEqual(prev.entries.map((e) => e.wrong_value), ["ChatPGT"]);
+  });
+
+  it("nunca devolve a própria edição", () => {
+    assert.equal(previousEditionEntries(JSONL, "261127").edition, "261126");
+  });
+
+  it("sem anterior → edition null", () => {
+    assert.deepEqual(previousEditionEntries(JSONL, "261126"), { edition: null, entries: [] });
+  });
+});
+
+describe("extractRevealWindow (#14512)", () => {
+  it("acha o reveal no HTML, com entidades decodificadas", () => {
+    const w = extractRevealWindow(EMAIL_261130);
+    assert.ok(w);
+    assert.match(w!, /^Na última edição, escrevi "ChatPGT"/);
+  });
+
+  it("sem reveal → null (e 'Resultado da última edição' não conta)", () => {
+    assert.equal(extractRevealWindow("<p>Resultado da última edição: 40% acertaram</p>"), null);
+  });
+});
+
+describe("checkRevealAgainstPreviousEdition (#14512)", () => {
+  it("cenário 261130: reveal da 261127 confere, apesar de o erro de hoje ser outro", () => {
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", JSONL);
+    assert.equal(r.status, "confirmed");
+    assert.equal(r.previous_edition, "261127");
+  });
+
+  it("reveal que cita só o erro de HOJE é mismatch contra a anterior", () => {
+    const email = "<p>Na última edição, escrevi Claudi onde o correto é Claude.</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", JSONL);
+    assert.equal(r.status, "mismatch");
+    assert.equal(r.previous_edition, "261127");
+  });
+
+  it("anterior sem wrong_value/correct_value → unverifiable", () => {
+    const errors: IntentionalError[] = [
+      { edition: "261127", error_type: "factual", is_feature: true, detail: "x" },
+    ];
+    const r = checkRevealAgainstPreviousEdition(EMAIL_261130, "261130", errors);
+    assert.equal(r.status, "unverifiable");
+  });
+
+  it("sem reveal → no_reveal", () => {
+    const r = checkRevealAgainstPreviousEdition("<p>corpo</p>", "261130", JSONL);
+    assert.equal(r.status, "no_reveal");
+  });
+});
+
+describe("runLints — reveal (#14512)", () => {
+  it("cenário 261130 vira info confirmado, sem blocker nem warning de reveal", () => {
+    const result = runLints(EMAIL_261130, "DESTAQUE 3\n\nO Claudi ganhou um modo novo.", "261130", JSONL);
+    const revealIssues = result.issues.filter((i) => i.category.startsWith("reveal_previous_edition"));
+    assert.equal(revealIssues.length, 1);
+    assert.equal(revealIssues[0].category, "reveal_previous_edition_confirmed");
+    assert.equal(revealIssues[0].type, "info");
+    assert.equal(result.summary.blockers, 0);
+  });
+
+  it("mismatch real é warning, nunca blocker", () => {
+    const email = "<p>Na última edição, escrevi Claudi onde o correto é Claude.</p>";
+    const result = runLints(email, "", "261130", JSONL);
+    const r = result.issues.find((i) => i.category === "reveal_previous_edition_mismatch");
+    assert.ok(r);
+    assert.equal(r!.type, "warning");
+    assert.equal(result.summary.blockers, 0);
+  });
+});
