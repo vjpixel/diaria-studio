@@ -205,6 +205,7 @@ export interface SwapResult {
     deleted: string[];
   };
   rerenders_needed: string[];
+  next_steps?: string[]; // #14542: alias compatível com os demais comandos do gate
   /**
    * #11529: para onde foram os artefatos do rebaixado (`dir: null` = não havia
    * nada a guardar). Restaurar com `--restore dN`.
@@ -543,8 +544,11 @@ export function buildSwapDestaqueSteps(
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, position === 1)].filter((x): x is string => x !== null),
     `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova)`,
+    `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`,
+    `Depois do texto final: recomputar WhatsApp e meta description em §4c.1b/§4c.1c se D1 mudou; re-renderizar a newsletter para atualizar o bloco WhatsApp. D2/D3 não mudam os valores derivados exclusivamente do D1.`,
     `fact-checker completo antes do gate (destaque novo, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
+    `Antes de reapresentar o gate: recomputar os blocos afetados de §4c e regravar _internal/04-pregate-summary.md (títulos/URLs, hooks, fact-check, violações e crop atuais); descartar os blocos antigos também da sessão. Para reutilizar o pré-gate, fazer snapshot + write de stage4-pregate.ts somente depois de concluir as pendências.`,
   ];
 }
 
@@ -1458,6 +1462,8 @@ function main(): void {
     ],
   };
 
+  result.next_steps = result.rerenders_needed;
+
   const projected = JSON.parse(JSON.stringify(approvedData)) as Record<string, unknown>;
   swapInApprovedJson(projected, promote.bucket, promote.idx, demotePos, drop, demoteTo);
   if (Array.isArray(projected.radar) && projected.radar.length > 13) {
@@ -1772,6 +1778,16 @@ function main(): void {
   if (keepArt.warning) {
     console.error(`AVISO: ${keepArt.warning}`);
     (result.warnings ??= []).push(keepArt.warning);
+  }
+
+  // #14542: o resumo e seus selos não podem sobreviver a uma troca de história.
+  // Só no caminho de escrita (dry-run já retornou), sem tocar o conteúdo editorial.
+  for (const name of ["04-pregate-summary.md", ".step-4-pregate.json", ".step-4-pregate-snapshot.json"]) {
+    const path = resolve(internalDir, name);
+    if (existsSync(path)) {
+      unlinkSync(path);
+      result.modified.deleted.push(path);
+    }
   }
 
   // 8. D1 trocado: zera whatsappUrl/metaDescriptionSuggestion do §4c.1b/§4c.1c
