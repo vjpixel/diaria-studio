@@ -255,7 +255,7 @@ describe("convite para apoiar fora do eleitorado (#11201)", () => {
       assert.equal(res.status, 403);
       assert.match(res.headers.get("Content-Type") ?? "", /text\/html/);
       assert.match(body, /Esta votação é exclusiva para apoiadores\./);
-      assert.match(body, /R\$25\/mês escolhe o tema dos Artigos Especiais/);
+      assert.match(body, /R\$25\/mês escolhe o tema do mês, que vira o Manual de Bolso e a Hora Prática/);
       assert.match(body, /href="https:\/\/apoia.se\/diaria\?utm_source=voto-tema"/);
       assert.match(body, /Temas em disputa/);
       assert.match(body, /Placar parcial/);

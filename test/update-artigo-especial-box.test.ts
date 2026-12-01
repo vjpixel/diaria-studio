@@ -217,6 +217,7 @@ describe("update-artigo-especial-box.ts CLI (--dry-run, integração leve)", () 
         "G",
         "--mes",
         "Agosto",
+        "--forcar-descontinuado", // #14533: exercita o fluxo legado
         "--snippets-file",
         snippetsFile,
         "--config",
@@ -250,6 +251,7 @@ describe("update-artigo-especial-box.ts CLI (--dry-run, integração leve)", () 
         "G",
         "--mes",
         "Agosto",
+        "--forcar-descontinuado", // #14533: exercita o fluxo legado
         "--snippets-file",
         snippetsFile,
         "--config",

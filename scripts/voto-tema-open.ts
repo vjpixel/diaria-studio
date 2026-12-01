@@ -162,7 +162,7 @@ async function runUnlocked(options: RunOptions): Promise<void> {
   const ciclo = parseCicloVotacao(rawCiclo);
   if (!ciclo) {
     throw new VotoTemaGuardError(
-      `--ciclo "${rawCiclo}" inválido — precisa ser AAMM (4 dígitos, mês de publicação do artigo). Nunca AAMMDD nem YYMM-MM.`,
+      `--ciclo "${rawCiclo}" inválido — precisa ser AAMM (4 dígitos, mês do tema votado). Nunca AAMMDD nem YYMM-MM.`,
     );
   }
 

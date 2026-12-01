@@ -127,9 +127,9 @@ export function renderVotoTemaEmailHtml(ciclo: string, ballot: BallotTema): stri
       `<tr><td style="padding:12px 16px;${sans}font-size:16px;line-height:24px;${ink}"><strong>Prazo para votar: ${htmlEscapeVotoTema(prazoFmt)}.</strong></td></tr></table>`
     : "";
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:${LAYOUT.containerWidth}px;margin:0 auto;"><tr><td>
-${kicker("Artigo Especial · Votação")}
+${kicker("Tema do mês · Votação")}
 <h1 style="margin:0 0 16px;${serif}font-size:26px;line-height:32px;font-weight:700;${ink}">${htmlEscapeVotoTema(ballot.titulo)}</h1>
-<p style="margin:0 0 20px;${sans}font-size:16px;line-height:24px;${ink}">Você escolhe o tema do próximo Artigo Especial. É só clicar no botão da opção que preferir. Se mudar de ideia, clique em outra: vale o último voto.</p>${prazoBox}
+<p style="margin:0 0 20px;${sans}font-size:16px;line-height:24px;${ink}">Você escolhe o tema do mês, que vira o Manual de Bolso e a Hora Prática. É só clicar no botão da opção que preferir. Se mudar de ideia, clique em outra: vale o último voto.</p>${prazoBox}
 ${cards}
 <p style="margin:12px 0 0;${sans}font-size:16px;line-height:24px;${ink}">Quer acompanhar? <a href="${ARTIGOS_BASE_URL}/votacao/${ciclo}" style="color:${COLORS.brand};font-weight:600;">Ver placar parcial</a></p>
 </td></tr></table>`;
@@ -192,7 +192,7 @@ export async function runTestSend(
 
   const filter = buildTestSendFilter(tagId);
   const created = await deps.createBroadcast({
-    subject: `[TESTE] Vote no tema do próximo Artigo Especial`,
+    subject: `[TESTE] Vote no tema do mês`,
     content: renderVotoTemaEmailHtml(ciclo, ballot),
     preview_text: APOIO_EXCLUSIVE_PREVIEW_TEXT,
     description: `diar.ia.br votação de tema — ciclo ${ciclo} (test-send da merge tag voto_token, #9261)`,
@@ -314,8 +314,8 @@ export async function run(options: RunOptions): Promise<void> {
   const html = renderVotoTemaEmailHtml(ciclo, ballot);
   const subject =
     audience === "eleitorado"
-      ? `Vote no tema do próximo Artigo Especial`
-      : `Ainda dá tempo de votar no tema do próximo Artigo Especial`;
+      ? `Vote no tema do mês`
+      : `Ainda dá tempo de votar no tema do mês`;
 
   if (dryRun) {
     log(`[DRY RUN] assunto: ${subject}`);

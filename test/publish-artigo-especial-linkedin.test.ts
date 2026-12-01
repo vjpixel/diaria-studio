@@ -557,7 +557,7 @@ describe("publish-artigo-especial-linkedin.ts CLI — fail-fast sem Worker (main
     const scriptPath = join(import.meta.dirname, "..", "scripts", "publish-artigo-especial-linkedin.ts");
     return spawnSync(
       process.execPath,
-      ["--import", "tsx", scriptPath, "--dir", artigoDir, "--at", "2099-01-01T17:30:00-03:00"],
+      ["--import", "tsx", scriptPath, "--dir", artigoDir, "--at", "2099-01-01T17:30:00-03:00", "--forcar-descontinuado"] /* #14533 */,
       {
         encoding: "utf8",
         env: {
