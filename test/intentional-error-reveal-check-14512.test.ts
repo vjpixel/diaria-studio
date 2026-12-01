@@ -133,6 +133,18 @@ describe("review pré-merge do #14512", () => {
     assert.equal(checkRevealAgainstPreviousEdition(email, "261130", JSONL).status, "confirmed");
   });
 
+  it("re-review: 'Na edição de ontem, coloquei X onde deveria ser Y' (forma do template) é conferido", () => {
+    const email = "<p>Na edição de ontem, coloquei ChatPGT onde deveria ser ChatGPT.</p>";
+    const r = checkRevealAgainstPreviousEdition(email, "261130", JSONL);
+    assert.equal(r.status, "confirmed");
+    assert.equal(r.previous_edition, "261127");
+  });
+
+  it("re-review: 'coloquei … deveria ser' sem abertura reconhecida é unverifiable", () => {
+    const email = "<p>Coloquei ChatPGT onde deveria ser ChatGPT.</p>";
+    assert.equal(checkRevealAgainstPreviousEdition(email, "261130", JSONL).status, "unverifiable");
+  });
+
   it("achado 2: reveal com abertura não reconhecida é unverifiable, nunca no_reveal", () => {
     const email = "<p>Escrevi ChatPGT onde o correto é ChatGPT, desculpe.</p>";
     const r = checkRevealAgainstPreviousEdition(email, "261130", JSONL);

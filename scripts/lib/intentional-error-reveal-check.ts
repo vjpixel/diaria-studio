@@ -71,8 +71,16 @@ function emailParagraphs(emailText: string): string[] {
     .filter(Boolean);
 }
 
-/** Mecânica do reveal: "escrevi X onde/quando o correto é Y". */
-const REVEAL_MECHANICS_RE = /\bescrevi\b[\s\S]*\bcorret[oa]s?\b|\bo\s+(?:correto|certo)\s+(?:é|era|seria)(?![\p{L}\p{N}])/iu;
+/** Verbo de 1ª pessoa com que o reveal conta o erro ("escrevi", "coloquei"). */
+const REVEAL_VERB_RE = /\b(?:escrevi|coloquei|afirmei)\b/i;
+
+/**
+ * Mecânica do reveal, nas formas que o template prevê
+ * (`context/templates/newsletter.md`, seção ERRO INTENCIONAL): "escrevi X
+ * onde/quando o correto é Y", "coloquei X onde deveria ser Y".
+ */
+const REVEAL_MECHANICS_RE =
+  /\b(?:escrevi|coloquei|afirmei)\b[\s\S]*(?:\bcorret[oa]s?\b|\bcerto\b|\bdeveria\s+ser\b)|\bo\s+(?:correto|certo)\s+(?:é|era|seria)(?![\p{L}\p{N}])/iu;
 
 /** Abertura que o renderer reconhece: a explícita ou a de fallback (#1859). */
 const EXPLICIT_OPENING_RE = new RegExp(
@@ -114,7 +122,7 @@ export function findRevealParagraph(emailText: string): RevealParagraph | null {
   );
   if (hinted) return { text: cap(hinted), recognized: true };
   const unrecognized = paragraphs.find(
-    (p) => /\bescrevi\b/i.test(p) && REVEAL_MECHANICS_RE.test(p) && !/^Nessa\s+edi[çc][ãa]o/i.test(p),
+    (p) => REVEAL_VERB_RE.test(p) && REVEAL_MECHANICS_RE.test(p) && !/^Nessa\s+edi[çc][ãa]o/i.test(p),
   );
   if (unrecognized) return { text: cap(unrecognized), recognized: false };
   return null;

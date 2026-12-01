@@ -2904,7 +2904,7 @@ export function joinMultilineLinks(md: string): string {
  * Palavras-gancho temporais que marcam um parágrafo como referência à edição
  * anterior (fallback do reveal, #1859). Exportado (#14512) para o
  * `intentional-error-reveal-check` reconhecer no e-mail as MESMAS aberturas
- * que o renderer aceita. Sem ``: o `` do JS é ASCII-only e não cria
+ * que o renderer aceita. Sem `\b`: o `\b` do JS é ASCII-only e não cria
  * boundary antes do "ú" acentuado.
  */
 export const REVEAL_HINT_RE = /[úu]ltim[ao]|anterior|passad[ao]|ontem|edi[çc][õo]es/i;
