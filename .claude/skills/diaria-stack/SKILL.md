@@ -1,6 +1,6 @@
 ---
 name: diaria-stack
-description: Escreve o texto PRÓPRIO do post semanal do Radar de Notícias Stack (comunidade Circle da Stack, #11184) — abertura e descrição de cada item de Lançamentos, Use melhor e Radar, no ângulo de quem constrói com Lovable, Cursor, Claude Code, n8n e Replit, partindo da seleção da semana e das fontes oficiais dessas ferramentas (#10952). Agente `stack-writer` + humanizador + Clarice + validação mecânica, gravado na seleção que `scripts/publish-circle-stack.ts` publica. Termina APROVANDO o ciclo, com confirmação do editor, para o envio automático de segunda 06:00 BRT (task `Diaria-Circle-Stack-Weekly-Publish`, #11778); `--publish` envia na hora (o post sai PUBLICADO, sem rascunho), também só depois da confirmação do editor sobre a prévia. Uso — `/diaria-stack [AAMMDD-da-segunda] [--publish] [--reselect]`.
+description: Escreve o texto PRÓPRIO do post semanal do Radar de Notícias Stack (comunidade Circle da Stack, #11184) — abertura e descrição de cada item de Lançamentos, Use melhor e Radar, no ângulo de quem constrói com Lovable, Cursor, Claude Code, n8n e Replit, partindo da seleção da semana e das fontes oficiais dessas ferramentas (#10952). Agente `stack-writer` + humanizador + Clarice + validação mecânica, gravado na seleção que `scripts/publish-circle-stack.ts` publica. Termina APROVANDO o ciclo, com confirmação do editor, para o envio automático de segunda 06:00 BRT (task `Diaria-Circle-Stack-Weekly-Publish`, #11778), que manda o mesmo post por e-mail aos apoiadores do Clube para cima (recompensa "Atualiza AI" no apoia.se, tag `apoio-stack`, #14544); `--publish` envia na hora (o post sai PUBLICADO, sem rascunho), também só depois da confirmação do editor sobre a prévia. Uso — `/diaria-stack [AAMMDD-da-segunda] [--publish] [--reselect]`.
 disable-model-invocation: true
 ---
 
@@ -131,7 +131,7 @@ Na ordem da diária. `{C}` = o `circle-stack-copy.json`.
 
 1. Humanizador, passe completo, sobre os textos:
    ```
-   Skill("humanizador", "Leia {C}, humanize SÓ os campos opening, notes[].stackNote e videoDescription (se existir) (passe completo), calibrando a voz com data/past-editions-recent.md, e salve no mesmo arquivo sem tocar cycle nem url. Tetos: opening curta, alvo ~200 e no máximo 280 caracteres, uma ideia por frase e sem aposto longo; cada stackNote 240 caracteres e no máximo 2 frases; videoDescription 280 caracteres, sem fato novo. Sem markdown, sem URL, sem emoji, sem seta, sem conselho ao leitor (deveria/vale/precisa).")
+   Skill("humanizador", "Leia {C}, humanize SÓ os campos opening, notes[].stackNote e videoDescription (se existir) (passe completo), calibrando a voz com data/past-editions-recent.md, e salve no mesmo arquivo sem tocar cycle, url nem notes[].planoGratuito (o selo de plano gratuito, cujo trecho é cópia literal da fonte, #14538). Tetos: opening curta, alvo ~200 e no máximo 280 caracteres, uma ideia por frase e sem aposto longo; cada stackNote 240 caracteres e no máximo 2 frases; videoDescription 280 caracteres, sem fato novo. Sem markdown, sem URL, sem emoji, sem seta, sem conselho ao leitor (deveria/vale/precisa).")
    ```
 2. Clarice: `mcp__clarice__correct_text` sobre a abertura, sobre cada
    `stackNote` e sobre a `videoDescription`, uma chamada por vez (serial, #4952). Filtrar as sugestões com
