@@ -55,6 +55,8 @@
  *   GET /{path}            → sem `?email=`: trecho + convite (cadastro ou apoio)
  *   GET /{path}?email=...  → passou no gate: edição completa do KV
  *   GET /{path}?entrar=1   → form "já é cadastrado/apoiador? entre com seu e-mail"
+ *   GET /manual-de-bolso/AAMM[.pdf][?email=] → Manual de Bolso (#14545), gate de
+ *                            apoio R$ 25+ (allowlist `emails-manual-de-bolso`), sem trecho
  *   GET /                  → índice público das retrospectivas publicadas (#12032; era 400)
  *   GET /sitemap.xml       → índice + paths com trecho publicado
  *   GET /robots.txt        → robots.txt próprio (#4777)
@@ -64,6 +66,15 @@ import { normalizeEmail, decideCadastroGate } from "./gate-cadastro.ts";
 import { parseAllowlist, decideApoioGate } from "./gate-apoio.ts";
 import * as anual from "./render-anual.ts";
 import * as mensal from "./render-mensal.ts";
+import * as manual from "./render-manual.ts"; // #14545
+import {
+  isManualDeBolsoPath,
+  classifyManualDeBolsoPath,
+  manualDeBolsoKvKey,
+  decodeManualDeBolsoPdf,
+  MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
+  type ManualDeBolsoPath,
+} from "../../../scripts/lib/shared/manual-de-bolso.ts"; // #14545
 import {
   classifyRetrospectivaPath,
   anualPathFromSlug,
@@ -107,8 +118,9 @@ export interface Env {
    *  `article:{path}:teaser` — namespace ÚNICO desde o #7658: a chave já
    *  distingue mensal de anual pelo próprio formato do path. */
   ARTICLES: KVNamespace;
-  /** Allowlist de e-mails com apoio Clube/Conselho/Núcleo (`emails`, JSON array).
-   *  Só o gate de `/AAMM` consulta. */
+  /** Allowlists de e-mails de apoiadores — um namespace, duas chaves (JSON array
+   *  cada): `emails` (Clube/Conselho/Núcleo, gate de `/AAMM`) e
+   *  `emails-manual-de-bolso` (só Conselho e Núcleo, gate do Manual de Bolso, #14545). */
   ALLOWLIST?: KVNamespace;
   /** Rate-limit do gate por IP. Opcional — ausência nunca bloqueia a request,
    *  só desliga o rate-limit (fail-open no MECANISMO de defesa, nunca no
@@ -376,6 +388,72 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
   return htmlResponse(article);
 }
 
+/**
+ * Manual de Bolso (#14545): mesmo gate de apoio da Retrospectiva do Mês
+ * (`decideApoioGate` sobre uma allowlist do KV `ALLOWLIST`, fail-closed), com a
+ * chave `emails-manual-de-bolso` (Conselho e Núcleo, R$ 25+) em vez de
+ * `emails` (Clube+). Sem trecho público: quem não passou vê o form (sem
+ * e-mail) ou o paywall (e-mail fora da allowlist, ou allowlist ilegível).
+ *
+ * O PDF (`.pdf`) passa pelo MESMO gate; o HTML aprovado ganha o link para ele
+ * com o e-mail já validado (`injectManualPdfLink`).
+ */
+async function handleManualDeBolso(request: Request, env: Env, manualPath: ManualDeBolsoPath): Promise<Response> {
+  const url = new URL(request.url);
+  const { aamm, formato } = manualPath;
+  const normalized = normalizeEmail(url.searchParams.get("email"));
+
+  if (!normalized || url.searchParams.has("entrar")) {
+    return htmlResponse(manual.renderManualEmailForm(aamm));
+  }
+
+  let raw: string | null = null;
+  try {
+    raw = env.ALLOWLIST ? await env.ALLOWLIST.get(MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY) : null;
+  } catch (e) {
+    console.error(`[retrospectiva] falha lendo ALLOWLIST/${MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY}: ${e instanceof Error ? e.message : e}`);
+  }
+  const allowlist = parseAllowlist(raw);
+  if (allowlist === null) {
+    // Segue fechado (ninguém passa), mas visível no log: chave ausente ou
+    // corrompida tranca todos os apoiadores, e isso não pode ser silencioso.
+    console.error(`[retrospectiva] ALLOWLIST/${MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY} ausente ou ilegível — gate fechado para todos`);
+  }
+  if (decideApoioGate(normalized, allowlist).state !== "allowed") {
+    return htmlResponse(manual.renderManualPaywall(aamm));
+  }
+
+  // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo) e PDF
+  // corrompido é 500 (problema nosso), para o monitoramento não confundir os três.
+  let value: string | null;
+  try {
+    value = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, formato));
+  } catch (e) {
+    console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
+    return htmlResponse(manual.renderManualUnavailable(), 503);
+  }
+  if (!value) return htmlResponse(manual.renderManualNotFound(aamm), 404);
+
+  if (formato === "pdf") {
+    const bytes = decodeManualDeBolsoPdf(value);
+    if (!bytes) {
+      console.error(`[retrospectiva] manual-de-bolso:${aamm}:pdf não decodifica como PDF`);
+      return htmlResponse(manual.renderManualUnavailable(), 500);
+    }
+    // `bytes` nasce de `new Uint8Array(n)` em `decodeManualDeBolsoPdf`: o
+    // buffer é exatamente o PDF, e o cast só acerta o tipo do BodyInit.
+    return new Response(bytes.buffer as ArrayBuffer, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `inline; filename="manual-de-bolso-${aamm}.pdf"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+  return htmlResponse(manual.injectManualPdfLink(value, aamm, normalized));
+}
+
 export async function handleGet(request: Request, env: Env, fetchImpl: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   // #12032: a raiz é o índice público das retrospectivas (era 400). Só a
@@ -387,6 +465,15 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
       headers: { ...HTML_HEADERS, "Cache-Control": "public, max-age=3600" },
     });
   }
+  // #14545: o Manual de Bolso mora neste host, com gate próprio (R$ 25+). Vem
+  // ANTES do classificador das retrospectivas: um path malformado do guia
+  // nunca cai no gate de outra coisa.
+  if (isManualDeBolsoPath(url.pathname)) {
+    const manualPath = classifyManualDeBolsoPath(url.pathname);
+    if (!manualPath) return htmlResponse(manual.renderManualBadPath(), 400);
+    return handleManualDeBolso(request, env, manualPath);
+  }
+
   const classified = classifyRetrospectivaPath(url.pathname);
 
   if (!classified) {
