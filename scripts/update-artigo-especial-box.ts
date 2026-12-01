@@ -98,6 +98,7 @@ import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { applyBoxPin, serializeConfigSurgically, isBoxSlotOwnedBy, type BoxesDivulgacaoConfig } from "./lib/box-slot-pin.ts";
 import { parseArgs, isMainModule, getIntArg } from "./lib/cli-args.ts";
+import { exitIfArtigoEspecialDescontinuado } from "./lib/artigo-especial-descontinuado.ts"; // #14533
 import { upsertBoxHeaderField } from "./lib/shared/snippet-header.ts";
 import {
   artigoEspecialStatePath,
@@ -410,6 +411,8 @@ async function main(): Promise<void> {
   const dryRun = flags.has("dry-run");
   const force = flags.has("force");
   const unpin = flags.has("unpin");
+  // #14533: só o `--unpin` (limpeza do pin que sobrou) segue livre.
+  if (!unpin) exitIfArtigoEspecialDescontinuado("update-artigo-especial-box", process.argv.slice(2));
   const pin = unpin ? false : !flags.has("no-pin");
 
   runUpdateArtigoEspecialBox({

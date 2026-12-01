@@ -38,12 +38,12 @@ export interface StaleDateHighlight extends HighlightLike {
 }
 
 /**
- * Repetição de notícia já publicada há 31-84 dias (#13662): o mesmo sinal do
+ * Repetição de notícia (#13662) ou estudo (#14530): o mesmo sinal do
  * `stale-highlight-repeat` do gate 4 (`findStaleHighlightRepeats`), antecipado
  * para o Stage 1.
  */
 export interface StaleRepeat {
-  kind: "url" | "incident";
+  kind: "url" | "incident" | "study";
   matched_edition: string;
   matched_title: string;
   signal: string;
@@ -129,7 +129,7 @@ export function staleDateCandidates<H extends StaleDateHighlight>(highlights: H[
  * O texto do Stage 1 é título + resumo da fonte, mais os fornecedores citados
  * no slug da URL (`vendorHintsFromUrl`). `past` = itens publicados
  * (`readPastStoryItems` com janela por data); itens fora de 31-84 dias são
- * ignorados por `findStaleHighlightRepeats`.
+ * ignorados para URL/incidente; estudos também cobrem os primeiros 30 dias (#14530).
  */
 export function staleRepeatHits<H extends StaleDateHighlight>(
   highlights: H[],
@@ -308,7 +308,7 @@ export function formatStaleDateNote(d: StaleDateDemotion): string {
   if (d.repeat) {
     return (
       `⬇️ NOTÍCIA REPETIDA — "${d.title}" rebaixado de D${d.from_rank} (ficou no pool${d.bucket ? `, ${d.bucket}` : ""}): ` +
-      `conta de novo ${d.repeat.kind === "url" ? "a URL" : "o incidente"} de ${d.repeat.matched_edition} ` +
+      `conta de novo ${d.repeat.kind === "url" ? "a URL" : d.repeat.kind === "study" ? "o estudo" : "o incidente"} de ${d.repeat.matched_edition} ` +
       `("${d.repeat.matched_title}", ${d.days} dias atrás; ${d.repeat.signal}); subiu ${riser}. Promova de volta se houver fato novo.`
     );
   }

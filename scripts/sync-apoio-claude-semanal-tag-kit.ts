@@ -5,7 +5,7 @@
  * Converge a membresia da TAG de audiência do e-mail semanal "Claude na
  * semana" (`platform.config.json` → `kit_claude_semanal.audience_tag`) com
  * quem tem `apoio_nivel` nos níveis de `kit_claude_semanal.audience_niveis`
- * (Clube+ desde 30/11/2026, #12613; antes, só Núcleo). Mesmo runner genérico
+ * (Conselho e Núcleo, #14544; antes, teste só com o Núcleo). Mesmo runner genérico
  * (`runKitApoioTagSync`) dos outros syncs de tag de apoio; racional (por que
  * TAG e não segmento, por que é PROJEÇÃO) em `scripts/lib/shared/kit-apoio-tag.ts`.
  *
@@ -29,6 +29,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync } from "./lib/kit-apoio-tag-sync.ts";
+import { loadSyncOptOut } from "./lib/apoio-preferencias-store.ts";
 import { ClaudeSemanalGuardError } from "./lib/claude-semanal.ts";
 import { loadClaudeSemanalConfig } from "./lib/claude-semanal-store.ts";
 
@@ -50,6 +51,9 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   }
 
   log(`tag "${config.audienceTag}" ← apoio_nivel ${config.audienceNiveis.join("/")}`);
+  // #14537: opt-outs da central de preferências (só lidos com o piloto ligado).
+  const optOut = await loadSyncOptOut(rootDir, "claude-semanal", log);
+
   const result = await runKitApoioTagSync({
     tagName: config.audienceTag,
     niveis: config.audienceNiveis,
@@ -57,6 +61,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     forceBlastRadius: hasFlag(argv, "force-blast-radius"),
     config: kitConfigResult.config,
     log,
+    optOut,
   });
 
   if (result.blastRadiusBlocked || result.failed > 0) process.exit(1);

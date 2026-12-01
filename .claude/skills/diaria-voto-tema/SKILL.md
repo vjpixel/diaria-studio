@@ -1,15 +1,25 @@
 ---
 name: diaria-voto-tema
-description: Votação do tema do próximo Artigo Especial pelos apoiadores Conselho e Núcleo (#8371, #11200) — 1 clique, link único por pessoa, resultado parcial visível. Substitui o voto manual por e-mail (BCC + resposta), que media 1-2 votos em 5-10 destinatários. Uso — `/diaria-voto-tema abrir|enviar|placar|lembrete|fechar --ciclo AAMM [--dry-run|--push] [...]`.
+description: Votação do tema do mês (vira o Manual de Bolso e a Hora Prática) pelos apoiadores Conselho e Núcleo (#8371, #11200, #14533) — 1 clique, link único por pessoa, resultado parcial visível. Substitui o voto manual por e-mail (BCC + resposta), que media 1-2 votos em 5-10 destinatários. Uso — `/diaria-voto-tema abrir|enviar|placar|lembrete|fechar --ciclo AAMM [--dry-run|--push] [...]`.
 ---
 
 # /diaria-voto-tema
 
-Fecha a recompensa "voto no tema do próximo Artigo Especial" já vendida no
-nível Conselho (descrita na antiga página `/apoiar`, removida no #8498; a campanha do Apoia.se é a fonte) e nunca implementada
-antes da #8371 — até aqui o editor coletava votos por e-mail (BCC +
-resposta), com 1-2 votos em 5-10 destinatários nas duas rodadas que
-existiram.
+Fecha a recompensa "voto no tema do mês" do nível Conselho (e do Núcleo,
+que inclui o Conselho). **Desde 01/12/2026 (#14533, decisão do editor) o
+voto escolhe o tema do mês, que define o Manual de Bolso e a Hora Prática
+(#14545)**, não mais o tema do próximo Artigo Especial, que saiu dos níveis
+de apoio (#12613) e cuja skill `/diaria-artigo-especial` foi desligada. A
+sugestão de temas pelo Núcleo também saiu. Mecânica, eleitorado (tag
+`apoio-voto-tema`, Conselho + Núcleo) e scripts seguem os mesmos; os paths
+`data/artigo-especial/votacao/` e as rotas `especial.diar.ia.br/votacao/`
+ficam com o nome antigo (renomear quebraria links e ciclos já gravados).
+
+Histórico: a recompensa nasceu como "voto no tema do próximo Artigo
+Especial" (antiga página `/apoiar`, removida no #8498; a campanha do
+Apoia.se é a fonte) e só foi implementada na #8371 — até ali o editor
+coletava votos por e-mail (BCC + resposta), com 1-2 votos em 5-10
+destinatários nas duas rodadas que existiram.
 
 **Requer a máquina com credenciais Cloudflare (`CLOUDFLARE_ACCOUNT_ID`/
 `CLOUDFLARE_WORKERS_TOKEN`) e Kit (`KIT_API_KEY`)** — nenhum passo usa
@@ -27,7 +37,7 @@ editor.
 | Troca de voto | Permitida — último clique vence |
 | Visibilidade do placar | Contagem pública, nunca quem votou |
 | Empate | NÃO resolvido automaticamente — `voto-tema-close.ts` recusa declarar vencedor e sai com exit 3; decisão editorial via `--forcar-vencedor N` |
-| Ciclo | `AAMM` (mês de publicação do artigo) — formato de 4 dígitos, nunca `AAMMDD` (diária) nem `YYMM-MM` (mensal) |
+| Ciclo | `AAMM` (mês do tema votado, o do Manual de Bolso, desde #14533; antes, mês de publicação do artigo) — formato de 4 dígitos, nunca `AAMMDD` (diária) nem `YYMM-MM` (mensal) |
 
 Arquitetura completa (KV, rotas do worker, diagrama): corpo da issue #8371 e
 docstrings de `workers/artigos/src/voto-tema-core.ts`/`voto-tema.ts`.

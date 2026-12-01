@@ -1,7 +1,26 @@
 ---
 name: diaria-artigo-especial
-description: Produz e divulga um Artigo Especial (`especial.diar.ia.br/{ano}/{slug}/`). Produção (#9099, Etapas A-E, gate humano entre elas) — tema da votação dos apoiadores, briefing (fontes, estrutura, tese), rascunho em `data/artigo-especial/{ano}-{slug}/draft.md` iterado no chat com passada do humanizador, HTML no template dos artigos (`articles-src/{slug}.html` + registros), PR, deploy pelo `deploy-artigos.yml` e probe da URL. Divulgação (Passos 0-6) — post teaser no apoia.se, posts agendados no LinkedIn (página diar.ia.br D+1 09:30 BRT + perfil pessoal D+2 09:30 BRT — #6014), atualização + pin do box "Artigo Especial" (slot 2, desde #6748 — era slot 3, eliminado) da diária, e e-mail pros apoiadores R$10+ via Kit (#7659). Resumível pelo state file. A divulgação requer a máquina do editor (Claude in Chrome logado) — não roda no `300`. Uso — `/diaria-artigo-especial --slug {slug} [--ano AAAA] [--ciclo AAMM | --tema "..."] [--so-divulgacao] [--at ISO] [--skip apoiase,linkedin,box,email] [--dry-run] [--unpin]`.
+description: DESCONTINUADA em 01/12/2026 (#14533) — o Artigo Especial saiu dos níveis de apoio (#12613); os artigos publicados seguem no ar, mas produção e divulgação de artigo novo estão desligadas e os scripts de divulgação recusam sem `--forcar-descontinuado`. Histórico — produzia e divulgava um Artigo Especial (`especial.diar.ia.br/{ano}/{slug}/`). Produção (#9099, Etapas A-E, gate humano entre elas) — tema da votação dos apoiadores, briefing (fontes, estrutura, tese), rascunho em `data/artigo-especial/{ano}-{slug}/draft.md` iterado no chat com passada do humanizador, HTML no template dos artigos (`articles-src/{slug}.html` + registros), PR, deploy pelo `deploy-artigos.yml` e probe da URL. Divulgação (Passos 0-6) — post teaser no apoia.se, posts agendados no LinkedIn (página diar.ia.br D+1 09:30 BRT + perfil pessoal D+2 09:30 BRT — #6014), atualização + pin do box "Artigo Especial" (slot 2, desde #6748 — era slot 3, eliminado) da diária, e e-mail pros apoiadores R$10+ via Kit (#7659). Resumível pelo state file. A divulgação requer a máquina do editor (Claude in Chrome logado) — não roda no `300`. Uso — `/diaria-artigo-especial --slug {slug} [--ano AAAA] [--ciclo AAMM | --tema "..."] [--so-divulgacao] [--at ISO] [--skip apoiase,linkedin,box,email] [--dry-run] [--unpin]`.
 ---
+
+> **DESCONTINUADA (#14533, 01/12/2026).** Decisão do editor de 30/11/2026
+> (#12613): o Artigo Especial saiu dos níveis de apoio, junto com a sugestão
+> de temas do Núcleo. **Não rodar esta skill.** Se for invocada, parar e
+> informar isso ao editor, sem executar nenhum passo abaixo.
+>
+> - **Artigos publicados:** continuam acessíveis em especial.diar.ia.br
+>   (decisão do editor de 01/12/2026). O gate (`workers/artigos`,
+>   `ARTIGOS_ESPECIAIS_APOIO_THRESHOLD`) e o deploy (`deploy-artigos.yml`)
+>   seguem como estão.
+> - **Votação do tema:** continua, agora para o tema do mês (Manual de Bolso
+>   e Hora Prática), em `/diaria-voto-tema`.
+> - **Guard mecânico:** `publish-artigo-especial-kit.ts`,
+>   `publish-artigo-especial-linkedin.ts`, `update-artigo-especial-box.ts`
+>   (exceto `--unpin`) e `sync-apoio-especial-tag-kit.ts` saem com exit 2
+>   (`scripts/lib/artigo-especial-descontinuado.ts`). `--forcar-descontinuado`
+>   só com pedido explícito do editor.
+>
+> O texto abaixo fica como registro do fluxo antigo.
 
 ## Agenda de divulgação ciente da grade (#10819)
 

@@ -95,12 +95,24 @@
     "note": "#9491 (02/10/2026) — e-mails de editor/QA que entram SEMPRE nas allowlists dos gates de apoio, pra conferir o que o apoiador vê: Retrospectiva do Mês (KV ALLOWLIST do workers/retrospectiva, via scripts/build-apoiador-allowlist.ts --push) e Artigo Especial (KV ARTIGOS_APOIO_NIVEL do workers/artigos, via scripts/sync-artigos-apoio-kv.ts, gravado com nível patrono). Nunca hardcoded no Worker: ele só lê o KV. Fora do cálculo de blast radius; o diff do push marca como (editor). Mudar a lista exige rodar os dois scripts de novo pra valer em produção. Lógica: scripts/lib/apoio-gate-editor-emails.ts."
   },
   "kit_artigo_especial": {
+    "note_14533": "#14533 (01/12/2026) — DESCONTINUADO: o Artigo Especial saiu dos níveis de apoio (#12613). /diaria-artigo-especial desligada; publish-artigo-especial-kit.ts e sync-apoio-especial-tag-kit.ts recusam com exit 2 sem --forcar-descontinuado (scripts/lib/artigo-especial-descontinuado.ts). Chave mantida porque os scripts ainda a leem; a tag apoio-especial fica parada no Kit. Os artigos publicados seguem acessíveis em especial.diar.ia.br.",
     "audience_tag": "apoio-especial",
     "audience_tag_note": "#7659 (08/09/2026) — audiência do e-mail do Artigo Especial (canal `email` de /diaria-artigo-especial): quem apoia a partir de R$10/mês, ou seja apoio_nivel em {apoiador, mantenedor, patrono} — o MESMO conjunto de ARTIGOS_ESPECIAIS_APOIO_THRESHOLD (workers/artigos/src/apoio-gate-config.ts), que é o gate da web em especial.diar.ia.br; o código importa aquela constante em vez de repetir a lista aqui, pra que e-mail e web não possam discordar sobre quem tem direito ao artigo. TAG SEPARADA de kit_apoiadores.audience_tag (`apoio-retrospectiva`, R$25+ até o #12613, R$10+ desde 01/12/2026) de propósito: os conjuntos hoje coincidem, mas mudam por motivos diferentes, e colapsar as duas tags amarraria uma recompensa à outra em silêncio. Por que TAG e não segmento: a membresia de segmento do Kit não é legível pela API (GET /v4/subscribers?segment_id=X ignora o parâmetro em silêncio, medido ao vivo em 24/08/2026), então mirar segmento é enviar sem poder conferir a audiência antes nem depois — ver scripts/lib/shared/kit-apoio-tag.ts. ⚠️ A tag é PROJEÇÃO do custom field apoio_nivel, não uma 2ª fonte de verdade: quem decide nível (com carência de 1 mês) é scripts/sync-apoio-nivel-kit.ts (#6049); scripts/sync-apoio-especial-tag-kit.ts só projeta, nessa ordem. A tag ainda NÃO existe na conta — o 1º --push do sync é quem a cria e popula; enquanto isso, publish-artigo-especial-kit.ts recusa criar broadcast (tag não resolvida ou vazia = falha segura, nunca fallback pra base inteira, #6126)."
   },
   "kit_votacao": {
+    "note_14533": "#14533 (01/12/2026) — a votação continua, com o mesmo eleitorado (Conselho + Núcleo, R$25+), mas escolhe o tema do mês (Manual de Bolso e Hora Prática, #14545) em vez do tema do próximo Artigo Especial, que saiu dos níveis de apoio (#12613). O audience_tag_note abaixo é de 18/09/2026.",
     "audience_tag": "apoio-voto-tema",
     "audience_tag_note": "#8371 (18/09/2026) — audiência da votação do tema do próximo Artigo Especial: Mantenedor + Patrono (R$25+), o conjunto que kit_apoiadores.audience_tag (Retrospectiva do Mês) teve até o #12613, que desceu a Retrospectiva para o Clube. TAG SEPARADA de propósito (não reusa apoio-retrospectiva) — amarrar as duas faria uma mudança de tier na Retrospectiva mexer no eleitorado da votação em silêncio, e apoio-retrospectiva ainda carrega um rename manual pendente no painel do Kit. A tag ainda NÃO existe na conta — o 1º --push de scripts/sync-apoio-voto-tema-tag-kit.ts é quem a cria e popula; enquanto isso, voto-tema-open.ts recusa abrir uma votação (tag não resolvida ou vazia = falha segura, nunca fallback pra base inteira, #6126)."
+  },
+  "kit_manual_de_bolso": {
+    "audience_tag": "apoio-manual-de-bolso",
+    "hora_pratica_audience_tag": "apoio-hora-pratica",
+    "audience_tag_note": "#14545 (01/12/2026) — audiências Kit da rotina mensal /diaria-manual-bolso. audience_tag = aviso do Manual de Bolso, Conselho + Núcleo (apoio_nivel mantenedor/patrono, R$ 25+), o mesmo limiar do gate web (allowlist emails-manual-de-bolso em retrospectiva.diar.ia.br/manual-de-bolso/AAMM). hora_pratica_audience_tag = convite da Hora Prática, só Núcleo (patrono). TAGS e não segmentos pelo mesmo motivo de kit_apoiadores.audience_tag_note (membresia de segmento não é legível pela API, #6126), e separadas das tags das outras recompensas de propósito. Projeção de apoio_nivel: rodar scripts/sync-apoio-nivel-kit.ts --push antes de scripts/sync-apoio-manual-de-bolso-tag-kit.ts --publico guia|hora-pratica --push. As tags ainda NÃO existem na conta — o 1º --push do sync é quem as cria e popula; enquanto isso, publish-manual-de-bolso-kit.ts recusa criar o rascunho (tag não resolvida ou vazia = falha segura, nunca base inteira)."
+  },
+  "apoio_preferencias": {
+    "enabled": false,
+    "piloto_niveis": ["patrono"],
+    "note": "#14537 (01/12/2026) — central de preferências dos e-mails do apoio: quem apoia escolhe quais recebe (Ligando os Tokens/retrospectiva, Claude em Dia/claude-semanal, Atualiza AI/stack, Manual de Bolso/guia). A edição diária fica fora. piloto_niveis é o ÚNICO lugar que define quem recebe o link e pode gravar escolha (fase 1, decisão do editor 30/11 e briefing 261201b: só o Núcleo, `patrono`); ampliar = editar esta lista e rodar scripts/apoio-preferencias-tokens.ts --push. A escolha fica no KV POLL (`apoiopref:{sha256(email)}`, tabela reversa `preftoken:{token}`) e os sync-apoio-{mensal,stack,claude-semanal}-tag-kit.ts a aplicam na projeção da tag (opt-out sai do conjunto desejado). enabled = false até a página do Worker estar no ar: desligado, os syncs não leem o store e o script dos tokens recusa --push; ligado, falha ao ler o store derruba o sync (sem ele, quem saiu voltaria para a tag)."
   },
   "kit_stack": {
     "audience_tag": "apoio-stack",
@@ -108,14 +120,14 @@
   },
   "kit_claude_semanal": {
     "audience_tag": "claude-semanal",
-    "audience_niveis": ["apoiador", "mantenedor", "patrono"],
-    "audience_note": "#14329 (27/11/2026) — e-mail semanal 'Claude na semana' (/diaria-claude-semanal) para assinantes do Claude. Público definido pelo editor em 30/11/2026 (#12613): Clube e acima (apoio_nivel `apoiador`, `mantenedor`, `patrono`); a Comunidade (`amigo`) fica fora. Até ali era fase de teste só com o Núcleo (`patrono`). Trocar o público = editar audience_niveis (e, se for o caso, audience_tag, preview_text e footer_note) e rodar scripts/sync-apoio-claude-semanal-tag-kit.ts --push; nenhum código muda. Nome da tag não amarra a um nível de apoio de propósito. TAG e não segmento pelo motivo de kit_apoiadores.audience_tag_note. Projeção de apoio_nivel: rodar scripts/sync-apoio-nivel-kit.ts --push antes do sync da tag. A tag ainda NÃO existe na conta: o 1º --push do sync é quem a cria; até lá publish-claude-semanal-kit.ts recusa o envio (tag não resolvida ou vazia = falha segura, nunca a base inteira, #6126).",
+    "audience_niveis": ["mantenedor", "patrono"],
+    "audience_note": "#14329 (27/11/2026) — e-mail semanal 'Claude na semana' (/diaria-claude-semanal) para assinantes do Claude. Nome público na página do apoia.se: Claude em Dia. Público: Conselho e Núcleo (apoio_nivel `mantenedor`, `patrono`), decisão do editor de 30/11/2026 publicada no apoia.se e nos e-mails de 01/12 (#14544, #12613); Clube (`apoiador`) e Comunidade (`amigo`) ficam fora. Antes era fase de teste só com o Núcleo e, entre o #14534 e o #14544, a config ficou em Clube e acima. Trocar o público = editar audience_niveis (e, se for o caso, audience_tag, preview_text e footer_note) e rodar scripts/sync-apoio-claude-semanal-tag-kit.ts --push; nenhum código muda. Nome da tag não amarra a um nível de apoio de propósito. TAG e não segmento pelo motivo de kit_apoiadores.audience_tag_note. Projeção de apoio_nivel: rodar scripts/sync-apoio-nivel-kit.ts --push antes do sync da tag. A tag ainda NÃO existe na conta: o 1º --push do sync é quem a cria; até lá publish-claude-semanal-kit.ts recusa o envio (tag não resolvida ou vazia = falha segura, nunca a base inteira, #6126).",
     "send_weekday": 0,
     "send_time_brt": "08:00",
     "min_items": 8,
     "max_items": 15,
     "preview_text": "Exclusivo para apoiadores",
-    "footer_note": "Você recebe este e-mail porque apoia a diar.ia.br a partir do Clube. Obrigado por sustentar o projeto.",
+    "footer_note": "Você recebe este e-mail porque apoia a diar.ia.br no Conselho ou no Núcleo. Obrigado por sustentar o projeto.",
     "sources_note": "Só fontes oficiais da Anthropic/Claude (decisão do editor, 27/11/2026). URLs conferidas ao vivo em 27/11/2026: claude.com/blog redireciona para claude.com/resources/articles (RSS em /rss.xml); anthropic.com/news e /engineering não têm RSS (404 em /news/rss.xml); o feed de releases do Claude Code é o mesmo que seed/sources.csv já cadastra (#10952); a Academy está em academy.claude.com. Fontes `page` são lidas pela skill (WebFetch) e mescladas com claude-semanal-collect.ts --merge.",
     "sources": [
       { "name": "Blog do Claude", "url": "https://claude.com/resources/articles/rss.xml", "kind": "rss", "section_hint": "dia-a-dia", "coverage_page": "https://claude.com/resources/articles" },
@@ -272,6 +284,11 @@
     "reasoning_effort": "low",
     "timeout_seconds": 300,
     "fallback": "gemini"
+  },
+  "geo_citation_monitor_codex": {
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "low",
+    "timeout_seconds": 300
   },
   "openai": {
     "model": "gpt-image-2",

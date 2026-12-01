@@ -53,6 +53,7 @@ import {
   type IntentionalError,
 } from "./lib/intentional-errors.ts";
 import { decodeKitClickUrl } from "./lib/kit-click-url.ts";
+import { checkRevealAgainstPreviousEdition } from "./lib/intentional-error-reveal-check.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -62,7 +63,10 @@ export type IssueCategory =
   | "semantic_drift"
   | "intentional_error_confirmed"
   | "subject_mismatch"
-  | "vote_merge_tag_unresolved";
+  | "vote_merge_tag_unresolved"
+  | "reveal_previous_edition_confirmed"
+  | "reveal_previous_edition_unverifiable"
+  | "reveal_previous_edition_mismatch";
 
 export interface LintIssue {
   type: IssueType;
@@ -234,6 +238,21 @@ export function runLints(
   // Check 0b (#11403): merge tag do voto do É IA? expandida no e-mail do Kit.
   const voteIssue = checkKitVoteMergeTag(emailText);
   if (voteIssue) issues.push(voteIssue);
+
+  // Check 0c (#14512): o reveal ("Na última edição, escrevi X...") conta o erro
+  // da edição ANTERIOR — confere contra a entrada anterior do jsonl, nunca
+  // contra a de `edition` (cujo erro mora no corpo). Independe do bypass
+  // `intentional_error: none`, que é da edição atual. Mismatch é warning, não
+  // blocker: o jsonl antigo nem sempre tem wrong_value/correct_value.
+  const reveal = checkRevealAgainstPreviousEdition(emailText, edition, intentionalErrors);
+  if (reveal.status !== "no_reveal") {
+    issues.push({
+      type: reveal.status === "mismatch" ? "warning" : "info",
+      category: `reveal_previous_edition_${reveal.status}`,
+      destaque: "(reveal)",
+      detail: reveal.detail,
+    });
+  }
 
   // Check 8: version consistency intra-destaque (no email).
   // Detectamos no email — divergência V4 vs V5 dentro do mesmo destaque é o caso.

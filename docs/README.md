@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (187 arquivos)
+## Índice (188 arquivos)
 
-### `docs/` (170)
+### `docs/` (171)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -167,6 +167,7 @@
 | [`studio-review-conflict-guard.md`](./studio-review-conflict-guard.md) | Conflito editor(Studio)×pipeline em `02-reviewed.md`/`03-social.md` | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real vive em código (`scripts/studio-ui/studio-review.ts`, `server.ts`… |
 | [`studio-ui-remote-setup.md`](./studio-ui-remote-setup.md) | Studio UI — acesso remoto (Cloudflare Tunnel + Access) | Expõe o `studio-server` (hoje só `http://127.0.0.1:4174`, ver `scripts/studio-ui/server.ts`) num hostname público dedicado (ex: `studio.diar.ia.br`), acessível… |
 | [`studio-ui-ux-guidelines.md`](./studio-ui-ux-guidelines.md) | Studio UI — Guidelines de UX (#3866) | Regras acionáveis para telas do Studio (`scripts/studio-ui/`), destiladas de: lições já pagas neste repo (#2622, #2379/#2688, #573, #738, #3617), auditoria das… |
+| [`study-repeat-override.md`](./study-repeat-override.md) | Repetição de estudo: fato novo (#14530) | O sinal exige duas contagens com unidades compartilhadas. Aplica-se de 1 a `minDays` dias (30 por padrão), dentro de `windowDays`. Acima de `minDays`, seguem… |
 | [`subscribe-redirect-drift-check-setup.md`](./subscribe-redirect-drift-check-setup.md) | Smoke-test do destino do redirect `/subscribe` (perfil hospedado Kit) | O Worker `diaria-site` faz `/subscribe` retornar 302 pra `https://diar-ia-br.kit.com/` (o perfil hospedado padrão da conta Kit — não há landing page própria… |
 | [`sync-conflict-restore.md`](./sync-conflict-restore.md) | Restaurar arquivos da edição após `.conflictN` do sync (#13545) | O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que chama o `gdrive-bisync.sh`) roda com `--conflict-resolve newer --conflict-loser… |
 | [`sync-data-alternativas.md`](./sync-data-alternativas.md) | Alternativas ao Google Drive para sincronizar `data/` entre máquinas (#13851) | Documento pedido no comentário do editor na #13851 (23/11/2026). Recomenda, não migra: cada migração vira issue própria. |

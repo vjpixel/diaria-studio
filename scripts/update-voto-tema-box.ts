@@ -21,7 +21,7 @@ export function boxExpiry(prazo: string): string {
 export function buildVotoBox(ciclo: string, input: Input): string {
   const valid = validarCedula(input, { exigirPrazo: true });
   if (!valid.ok) throw new Error(valid.reason);
-  return `<!--\nnome: Votação do Artigo Especial\naudience: diaria\nciclo: ${ciclo}\nexpires: ${boxExpiry(input.prazo!)}\n-->\n\n**Qual tema você quer ler no próximo Artigo Especial?**\n\nOs temas desta votação são: ${input.opcoes.map(o => o.titulo).join("; ")}.\n\nQuem apoia nos níveis Conselho e Núcleo pode votar. O prazo da votação é ${formatPrazo(input.prazo)}. A entrada no eleitorado depende da confirmação do apoio e do envio do link individual antes do prazo.\n\n[Apoie e participe da escolha](${VOTO_CTA})\n`;
+  return `<!--\nnome: Votação do tema do mês\naudience: diaria\nciclo: ${ciclo}\nexpires: ${boxExpiry(input.prazo!)}\n-->\n\n**Qual deve ser o tema do mês?**\n\nO tema escolhido vira o Manual de Bolso e a Hora Prática.\n\nOs temas desta votação são: ${input.opcoes.map(o => o.titulo).join("; ")}.\n\nQuem apoia nos níveis Conselho e Núcleo pode votar. O prazo da votação é ${formatPrazo(input.prazo)}. A entrada no eleitorado depende da confirmação do apoio e do envio do link individual antes do prazo.\n\n[Apoie e participe da escolha](${VOTO_CTA})\n`;
 }
 export function validateVotoCopy(copy: string, input: Input): void {
   const body = copy.replace(/<!--[\s\S]*?-->/g, "");
