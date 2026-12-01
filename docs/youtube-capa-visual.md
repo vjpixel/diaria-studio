@@ -124,6 +124,14 @@ As capas são geradas como hoje (`gen-youtube-thumb.ts`) e trocadas com
 `publish-youtube.ts --thumbnail-only` (#12134) quando o teste for antes e
 depois em vez do "Testar e comparar".
 
+**Desde 01/12/2026 o teste é no lançamento.** Os testes nos vídeos já
+publicados (#13237) terminaram sem vencedor por falta de impressões. Enquanto
+a #13192 estiver aberta, o `/diaria-publica` gera as 3 capas (atual, Van Gogh,
+Van Gogh + logo) no Passo A2 e sobe o "Testar e comparar" logo depois do
+upload (Passo A3b), com o registro e a releitura em 14 dias pelo
+`scripts/youtube-thumb-ab-test.ts`. Passo a passo em
+`.claude/skills/diaria-publica/reference/capa-teste-van-gogh.md`.
+
 ## Refazer o levantamento
 
 Rodar de novo o script daqui a alguns meses e comparar. Os canais estão no
