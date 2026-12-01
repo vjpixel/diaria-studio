@@ -13,7 +13,7 @@
  *     Austrália) já tinha saído em 260925, 260928 e 261006, todos fora da
  *     janela de 30 dias do `fact-recurrence`/`study-source-recurrence`.
  *
- * Três sinais, todos warning-only (o editor decide no gate 4):
+ * Sinais de notícia antiga; estudo repetido há até 14 dias bloqueia no gate 4 (#14530).
  *   1. `findStaleHighlightRepeats` — destaque × itens publicados nas últimas
  *      `STALE_HIGHLIGHT_WINDOW_DAYS` (84, ~12 semanas):
  *        a. mesma URL canônica publicada há mais de `DEDUP_URL_WINDOW_DAYS`
@@ -22,8 +22,8 @@
  *           (invasão, vazamento, golpe…) na manchete do destaque, o mesmo
  *           grupo de termo no item passado e >= 2 entidades em comum, ao
  *           menos uma que não seja empresa de IA/produto dela.
- *      Até 30 dias, `fact-recurrence`, `story-twice-in-edition` e o dedup
- *      por URL já cobrem; repetir o aviso só somaria ruído.
+ *        c. mesmo estudo com >= 2 contagens e unidades em comum (amostra,
+ *           vítimas, estados…), somente de 1 a minDays (30 por padrão), dentro de windowDays (#14530).
  *   2. `findSourceStaleDate` — data de atualização/publicação declarada no
  *      texto da fonte ("Update on September 29, 2026", "Atualizado em
  *      29/09/2026") mais de `STALE_SOURCE_DATE_MAX_DAYS` dias antes da edição.
@@ -51,7 +51,7 @@ export const STALE_SOURCE_DATE_MAX_DAYS = 30;
 export const STALE_INCIDENT_MIN_SHARED = 2;
 
 export interface StaleHighlightWarning {
-  kind: "url" | "incident";
+  kind: "url" | "incident" | "study";
   item_label: string;
   item_title: string;
   item_url: string;
@@ -198,6 +198,17 @@ function itemText(it: StoryItem): string {
   return `${it.title}\n${it.summary ?? ""}`;
 }
 
+/** Same study cohort across headlines: counts retain their unit, never dates.
+ * Two shared measurements avoid matching unrelated studies about the same topic.
+ * Works with short source summaries that omit the research institution (#14530).
+ */
+function studyMeasurements(text: string): Set<string> {
+  const t = normalize(text);
+  if (!/\b(estudo|pesquisa|levantamento|relatorio|study|survey|report)\b/.test(t)) return new Set();
+  return new Set([...t.matchAll(/(?<![\w.,])((?:\d{1,3}(?:[.,]\d{3})+)|\d{2,})\s+(jovens|adolescentes|entrevistados|participantes|vitimas|estados|escolas)\b/g)]
+    .map((m) => `${Number(m[1].replace(/[.,]/g, ""))} ${m[2]}`));
+}
+
 /**
  * Compara cada destaque com os itens publicados (destaques e pool, fora das
  * seções de formato deliberado) nas últimas `windowDays`. No máximo 1 aviso
@@ -223,6 +234,21 @@ export function findStaleHighlightRepeats(
     const byUrl = inWindow.filter((x) => x.days > minDays && canonicalize(x.p.url) === canon);
     if (byUrl.length > 0) {
       out.push(build("url", h, byUrl, "url"));
+      continue;
+    }
+    // Recent repeated studies must not fall through the 30-day gap between
+    // URL dedup and stale incidents. Shared cohort + geography survives a new URL.
+    const measurements = studyMeasurements(itemText(h));
+    const byStudy = inWindow.filter((x) => {
+      if (x.days > minDays) return false;
+      const previous = studyMeasurements(itemText(x.p));
+      return [...measurements].filter((m) => previous.has(m)).length >= 2;
+    });
+    if (byStudy.length > 0) {
+      const latest = byStudy.reduce((a, b) => (a.days <= b.days ? a : b));
+      const previous = studyMeasurements(itemText(latest.p));
+      const shared = [...measurements].filter((m) => previous.has(m));
+      out.push(build("study", h, byStudy, `mesmo estudo; amostra: ${shared.join(", ")}`));
       continue;
     }
     // O incidente precisa estar na MANCHETE do destaque: termo de incidente só
@@ -275,9 +301,12 @@ function build(
   };
 }
 
-export function formatStaleHighlightWarning(w: StaleHighlightWarning): string {
+export function formatStaleHighlightWarning(w: StaleHighlightWarning, studyOverride = false): string {
   const count = w.matched_editions.length;
   const others = count > 1 ? ` (${count} edições na janela: ${w.matched_editions.join(", ")})` : "";
+  if (w.kind === "study") {
+    return `🚨 Mesmo estudo já publicado: [${w.item_label}] “${w.item_title}” repete ${w.matched_edition} ${w.matched_label} “${w.matched_title}” (${w.signal}). ${w.days <= 14 && !studyOverride ? "Bloqueado: trocar o destaque ou registrar fato novo em docs/study-repeat-override.md." : "Heurístico: conferir no gate se há fato novo."}`;
+  }
   if (w.kind === "url") {
     return `🚨 Destaque com notícia velha: [${w.item_label}] “${w.item_title}” (${w.item_url}) já saiu em ${w.matched_edition} ` +
       `(${w.matched_label} “${w.matched_title}”, ${w.days} dias atrás)${others}. A URL passa no dedup de ${DEDUP_URL_WINDOW_DAYS} dias, ` +
