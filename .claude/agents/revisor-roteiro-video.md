@@ -1,6 +1,6 @@
 ---
 name: revisor-roteiro-video
-description: "Revisor somente leitura do roteiro de fala do vídeo (/diaria-video-roteiro, Passo 5a, #13131). Lê o roteiro-falas.json e a fonte do D1, critica cada vídeo (horizontal, vertical 1, vertical 2) como peça inteira e devolve problemas e reescritas pontuais por id de fala, um bloco por vídeo. Nunca edita, publica nem roda scripts. Model/effort fixos no frontmatter, dentro do mix aprovado (#9003): claude-opus-5-5 + medium, numa sessão própria, sem o contexto da conversa que escreveu o roteiro."
+description: "Revisor somente leitura do roteiro de fala do vídeo (/diaria-video-roteiro, Passo 5a, #13131) — critica cada vídeo (horizontal, vertical 1, vertical 2) como peça inteira e devolve problemas e reescritas por id de fala. Nunca edita, publica nem roda scripts. claude-opus-5-5 + medium, sessão própria."
 model: claude-opus-5-5
 effort: medium
 tools: Read, Grep, Glob

@@ -1,6 +1,6 @@
 ---
 name: stack-writer
-description: "Post semanal do Radar de Notícias Stack (#11184, skill `/diaria-stack`): escreve o texto PRÓPRIO do post para o público da Stack (alunos dos cursos de Lovable, Cursor, Claude Code, n8n e Replit) — a abertura, a descrição de cada item de Lançamentos, Use melhor e Radar, no ângulo de quem constrói, e a descrição do vídeo da semana (só fatos do destaque comentado, #12549). Lê o insumo de `circle-stack-copy.ts --manifest` e grava `_internal/circle-stack-copy.json`. Destaques ficam como na diária. Não publica nada."
+description: "Post semanal do Radar de Notícias Stack (#11184, `/diaria-stack`) — escreve a abertura, a descrição de cada item de Lançamentos, Use melhor e Radar (ângulo de quem constrói) e a do vídeo da semana. Lê `circle-stack-copy.ts --manifest` e grava `_internal/circle-stack-copy.json`. Não publica nada."
 model: claude-opus-5-5
 effort: low
 tools: Read, Write

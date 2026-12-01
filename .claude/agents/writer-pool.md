@@ -1,6 +1,6 @@
 ---
 name: writer-pool
-description: Etapa 2 (#13884) — reescreve a descrição de cada item de LANÇAMENTOS, RADAR, USE MELHOR e VÍDEOS a partir do texto LIDO da página (`_internal/pool-sources/`), em vez de só do `summary` do Stage 1. Lê `_internal/02-pool-descriptions-input.json` (gerado por `scripts/pool-descriptions.ts --input`) e grava `_internal/02-pool-descriptions.json`; quem aplica no `02-draft.md` é `scripts/pool-descriptions.ts --apply`. Não toca destaques nem o resto da newsletter.
+description: Etapa 2 (#13884) — reescreve a descrição de cada item de LANÇAMENTOS, RADAR, USE MELHOR e VÍDEOS a partir do texto lido da página. Lê `_internal/02-pool-descriptions-input.json` e grava `_internal/02-pool-descriptions.json` (aplicado por `scripts/pool-descriptions.ts --apply`). Não toca destaques.
 model: claude-opus-5-5
 effort: low
 tools: Read, Write
