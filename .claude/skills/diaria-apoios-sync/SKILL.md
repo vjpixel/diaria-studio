@@ -70,12 +70,17 @@ As tags de audiência são projeção de `apoio_nivel`. Em dry-run primeiro, com
 
 ```
 npx tsx scripts/sync-apoio-mensal-tag-kit.ts [--push]
-npx tsx scripts/sync-apoio-especial-tag-kit.ts [--push]
 npx tsx scripts/sync-apoio-voto-tema-tag-kit.ts [--push]
 npx tsx scripts/sync-apoio-stack-tag-kit.ts [--push]
 ```
 
-A última é a audiência do e-mail do post semanal da Stack (só Núcleo, #12538).
+A última é a audiência do e-mail do post semanal da Stack (Clube e acima desde o #12613; era só Núcleo, #12538).
+A do voto (`apoio-voto-tema`, Conselho + Núcleo) é o eleitorado do tema do mês
+(Manual de Bolso e Hora Prática, #14533).
+
+`sync-apoio-especial-tag-kit.ts` (tag `apoio-especial`) saiu deste passo em
+01/12/2026 (#14533): o Artigo Especial deixou os níveis de apoio e o script
+recusa com exit 2. A tag fica parada no Kit, sem nenhum envio que a use.
 
 ## Passo 5 — atualizar o painel Apoios
 

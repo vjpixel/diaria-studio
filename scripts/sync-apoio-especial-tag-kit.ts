@@ -43,6 +43,7 @@ import {
   readPlatformConfig,
   resolveArtigoEspecialTagName,
 } from "./lib/artigo-especial-kit-channel.ts";
+import { exitIfArtigoEspecialDescontinuado } from "./lib/artigo-especial-descontinuado.ts"; // #14533
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[sync-apoio-especial-tag-kit]";
@@ -52,6 +53,7 @@ const log = (msg: string) => process.stderr.write(`${LOG_PREFIX} ${msg}\n`);
 export async function main(rootDir: string = ROOT): Promise<void> {
   loadProjectEnv(rootDir);
   const argv = process.argv.slice(2);
+  exitIfArtigoEspecialDescontinuado("sync-apoio-especial-tag-kit", argv);
   const push = hasFlag(argv, "push");
   const forceBlastRadius = hasFlag(argv, "force-blast-radius");
 

@@ -109,7 +109,7 @@ export function renderConviteApoioPage(ballot: BallotTema, apuracao: Apuracao): 
   const barras = apuracao.opcoes.map((o) => barraHtml(o, apuracao.total, null)).join("\n");
   return shell("Escolha os próximos temas", `<h1>Escolha os próximos temas</h1>
     <p>Esta votação é exclusiva para apoiadores.</p>
-    <p>Seu voto não foi registrado. Quem apoia a partir de R$25/mês escolhe o tema dos Artigos Especiais.</p>
+    <p>Seu voto não foi registrado. Quem apoia a partir de R$25/mês escolhe o tema do mês, que vira o Manual de Bolso e a Hora Prática.</p>
     <p><a class="cta" href="https://apoia.se/diaria?utm_source=voto-tema">Apoiar no apoia.se</a></p>
     <h2>Temas em disputa</h2>
     ${temas}
