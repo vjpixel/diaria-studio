@@ -1,5 +1,9 @@
 # Playbook: apoia.se (post de anúncio do Artigo Especial e da Retrospectiva do Mês)
 
+> **Artigo Especial descontinuado (#14533, 01/12/2026):** o post de anúncio
+> do Artigo Especial não é mais feito. As instruções dele ficam como registro;
+> a parte da Retrospectiva do Mês segue valendo.
+
 Roteiro semântico para o TOP-LEVEL (nunca um subagente — só o top-level tem
 `mcp__claude-in-chrome__*`) operar o painel de posts da campanha apoia.se via
 Claude in Chrome, no Passo 3 da skill `/diaria-artigo-especial` (#5979).

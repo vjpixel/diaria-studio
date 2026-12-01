@@ -1,5 +1,12 @@
 # Artigo Especial — Playbook
 
+> **DESCONTINUADO (#14533, 01/12/2026).** O Artigo Especial saiu dos níveis
+> de apoio (decisão do editor de 30/11, #12613) e `/diaria-artigo-especial`
+> foi desligada. Os artigos publicados continuam acessíveis em
+> especial.diar.ia.br (decisão de 01/12) e a votação de tema segue para o
+> tema do mês (Manual de Bolso e Hora Prática, `/diaria-voto-tema`). Este
+> playbook fica como registro.
+
 > Superfície de referência para o artigo especial mensal da diar.ia.br
 > (`especial.diar.ia.br/{ano}/{slug}`). **Correção (#8371, 19/09/2026):**
 > ao contrário do que esta seção afirmava antes, o artigo NÃO é gerado pela
