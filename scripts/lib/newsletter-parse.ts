@@ -244,6 +244,12 @@ export interface NewsletterContent {
    * título serif mesmo com imagem horizontal de slot (que por padrão o
    * suprime). `titulo: false` (acima) continua vencendo. */
   boxDivulgacaoTitulo?: { 0?: boolean; 1?: boolean; 2?: boolean; 3?: boolean };
+  /** #14550: título escrito no próprio `02-reviewed.md` pelo marcador
+   * `<!-- titulo: ... -->` dentro do bloco do box (ver `splitBoxOverrides`).
+   * Presente -> sai como título serif 26px no topo do box, em qualquer
+   * formato (com ou sem botão CTA, com ou sem imagem), e o 1º parágrafo do
+   * box deixa de virar título. Ausente/`null` -> renderiza como hoje. */
+  boxDivulgacaoTituloTexto?: { 0?: string | null; 1?: string | null; 2?: string | null; 3?: string | null };
   /** Mesmo contrato de `boxDivulgacao1Bold`, pro slot 3. */
   boxDivulgacao3Bold?: boolean;
   /** #3981: mesmo contrato de `boxDivulgacao1Categoria`, pro slot 3. */
@@ -1135,6 +1141,16 @@ function splitByGapSeparator(region: string): GapBlock[] {
   return blocks;
 }
 
+/** Box localizado num slot: conteúdo formatado + faixa crua no `.md`. */
+interface LocatedBox {
+  inner: string;
+  bold: boolean;
+  /** #14550: `<!-- categoria/titulo: ... -->` escritos no bloco do box. */
+  overrides: BoxOverrides;
+  matchStart: number;
+  matchEnd: number;
+}
+
 /**
  * #3204: infere o FORMATO do box pelo conteúdo, não pelo marcador. Um bloco
  * inteiramente embrulhado em `**...**` (do 1º ao último char não-whitespace)
@@ -1149,9 +1165,57 @@ function splitByGapSeparator(region: string): GapBlock[] {
  * do box de 1 parágrafo (editor escreve `**...**` pra negrito, texto plano
  * pra peso normal — editorial 260712).
  */
-function formatBoxInner(trimmed: string): { inner: string; bold: boolean } {
+function formatBoxInner(raw: string): { inner: string; bold: boolean; overrides: BoxOverrides } {
+  // #14550: os marcadores de override saem ANTES da detecção do bold-wrap —
+  // senão `<!-- categoria: X -->` na 1ª linha impediria o `**...**` de casar.
+  const { text: trimmed, overrides } = splitBoxOverrides(raw);
   const boldWrap = /^\*\*\s*([\s\S]+?)\*\*$/.exec(trimmed);
-  return boldWrap ? { inner: boldWrap[1].trim(), bold: true } : { inner: trimmed, bold: false };
+  return boldWrap
+    ? { inner: boldWrap[1].trim(), bold: true, overrides }
+    : { inner: trimmed, bold: false, overrides };
+}
+
+/** #14550: overrides de rótulo/título escritos no bloco do box no `.md`. */
+export interface BoxOverrides {
+  /** Texto do kicker acima do box; vence o `categoria:` do snippet. */
+  categoria: string | null;
+  /** Título serif 26px no topo do box, independente do formato do box. */
+  titulo: string | null;
+}
+
+const EMPTY_BOX_OVERRIDES: BoxOverrides = { categoria: null, titulo: null };
+
+/** Uma linha inteira `<!-- categoria: X -->` ou `<!-- titulo: X -->`. */
+const BOX_OVERRIDE_LINE_RE = /^[ \t]*<!--[ \t]*(categoria|t[ií]tulo)[ \t]*:[ \t]*([^\r\n]*?)[ \t]*-->[ \t]*$/gimu;
+
+/**
+ * #14550: o editor escreve o rótulo e o título de um box direto no
+ * `02-reviewed.md`, sem criar snippet nem mexer em `platform.config.json`
+ * (config compartilhada): uma linha `<!-- categoria: Apoio -->` e/ou
+ * `<!-- titulo: Campeões -->` dentro do bloco do box (entre os `---` que o
+ * delimitam; no slot 0, depois do `<!-- box0 -->`). Os marcadores nunca
+ * entram no conteúdo do box nem no HTML. Valor vazio é ignorado; com o mesmo
+ * marcador repetido, vale o primeiro. Mesmo saneamento de markdown do
+ * `categoria:` do snippet (`readBoxDivulgacaoCategoriaForFile`).
+ */
+export function splitBoxOverrides(raw: string): { text: string; overrides: BoxOverrides } {
+  let categoria: string | null = null;
+  let titulo: string | null = null;
+  const re = new RegExp(BOX_OVERRIDE_LINE_RE.source, BOX_OVERRIDE_LINE_RE.flags);
+  if (!re.test(raw)) return { text: raw.trim(), overrides: { ...EMPTY_BOX_OVERRIDES } };
+  re.lastIndex = 0;
+  const text = raw.replace(re, (_m, key: string, value: string) => {
+    const clean = value.replace(/[*#]/g, "").replace(/^-+\s*/, "").trim();
+    if (clean) {
+      if (key.toLowerCase() === "categoria") categoria ??= clean;
+      else titulo ??= clean;
+    }
+    return "";
+  });
+  // Linha do marcador removida pode deixar parágrafo vazio no topo/fim ou
+  // 3+ quebras seguidas no meio — colapsar pra manter o split por `\n\n`.
+  const collapsed = text.replace(/\r?\n(?:[ \t]*\r?\n){2,}/g, "\n\n").trim();
+  return { text: collapsed, overrides: { categoria, titulo } };
 }
 
 interface ParaSpan {
@@ -1230,7 +1294,7 @@ function locateGluedBoxInBlock(block: GapBlock): ParaSpan | null {
 function locateBoxInGap(
   text: string,
   gapIndex: number,
-): { inner: string; bold: boolean; matchStart: number; matchEnd: number } | null {
+): LocatedBox | null {
   const gap = interDestaqueGaps(text).find((g) => g.gapIndex === gapIndex);
   if (!gap) return null;
   const region = text.slice(gap.start, gap.end);
@@ -1254,7 +1318,7 @@ function locateBoxInGap(
     const matchStart = gap.start + block.rawStart + leadingWs;
     const matchEnd = gap.start + block.rawEnd - trailingWs;
     const formatted = formatBoxInner(trimmed);
-    return { inner: formatted.inner, bold: formatted.bold, matchStart, matchEnd };
+    return { inner: formatted.inner, bold: formatted.bold, overrides: formatted.overrides, matchStart, matchEnd };
   }
   // Nenhum bloco isolado — tenta o fallback de box colado ao destaque.
   const glued = locateGluedBoxInBlock(blocks[0]);
@@ -1263,6 +1327,7 @@ function locateBoxInGap(
     return {
       inner: formatted.inner,
       bold: formatted.bold,
+      overrides: formatted.overrides,
       matchStart: gap.start + blocks[0].rawStart + glued.start,
       matchEnd: gap.start + blocks[0].rawStart + glued.end,
     };
@@ -1406,7 +1471,7 @@ export function findEiaAnchorSection(text: string): number | null {
  */
 function locateBoxAfterLastDestaque(
   text: string,
-): { inner: string; bold: boolean; matchStart: number; matchEnd: number } | null {
+): LocatedBox | null {
   const markers = [...text.matchAll(/^\*\*DESTAQUE/gm)].map((m) => m.index ?? -1)
     .filter((i) => i >= 0);
   if (markers.length === 0) return null;
@@ -1426,7 +1491,7 @@ function locateBoxAfterLastDestaque(
     const matchStart = lastMarkerStart + block.rawStart + leadingWs;
     const matchEnd = lastMarkerStart + block.rawEnd - trailingWs;
     const formatted = formatBoxInner(trimmed);
-    return { inner: formatted.inner, bold: formatted.bold, matchStart, matchEnd };
+    return { inner: formatted.inner, bold: formatted.bold, overrides: formatted.overrides, matchStart, matchEnd };
   }
   // Nenhum bloco isolado — tenta o fallback de box colado ao final do último destaque.
   const glued = locateGluedBoxInBlock(blocks[0]);
@@ -1435,6 +1500,7 @@ function locateBoxAfterLastDestaque(
     return {
       inner: formatted.inner,
       bold: formatted.bold,
+      overrides: formatted.overrides,
       matchStart: lastMarkerStart + blocks[0].rawStart + glued.start,
       matchEnd: lastMarkerStart + blocks[0].rawStart + glued.end,
     };
@@ -1631,12 +1697,12 @@ export function locateBoxDivulgacaoRange(text: string, slot: 1 | 2): { start: nu
  * destaque (começam com `[`) nem headers de seção.
  */
 export function extractBoxDivulgacao1(text: string): string | null {
-  return locateBoxInGap(text, 0)?.inner ?? null;
+  return locateBoxInGap(text, 0)?.inner || null; // #14550: bloco só com marcadores = sem box
 }
 
 /** Box de divulgação posicionado ENTRE o 2º e o 3º destaque (slot 2, gap D2/D3). */
 export function extractBoxDivulgacao2(text: string): string | null {
-  return locateBoxInGap(text, 1)?.inner ?? null;
+  return locateBoxInGap(text, 1)?.inner || null; // #14550: bloco só com marcadores = sem box
 }
 
 /**
@@ -1696,7 +1762,7 @@ export const BOX0_SENTINEL = "<!-- box0 -->";
  */
 function locateBoxAtIntro(
   text: string,
-): { inner: string; bold: boolean; matchStart: number; matchEnd: number } | null {
+): LocatedBox | null {
   const firstMarkerMatch = /^\*\*DESTAQUE/m.exec(text);
   if (!firstMarkerMatch) return null;
   const region = text.slice(0, firstMarkerMatch.index);
@@ -1715,7 +1781,7 @@ function locateBoxAtIntro(
   const matchStart = sentinelIdx + BOX0_SENTINEL.length + leadingWs;
   const matchEnd = sentinelIdx + BOX0_SENTINEL.length + rawContent.length - trailingWs;
   const formatted = formatBoxInner(trimmed);
-  return { inner: formatted.inner, bold: formatted.bold, matchStart, matchEnd };
+  return { inner: formatted.inner, bold: formatted.bold, overrides: formatted.overrides, matchStart, matchEnd };
 }
 
 /**
@@ -1724,7 +1790,7 @@ function locateBoxAtIntro(
  * lógica de desambiguação vs. `introCallout`/agradecimento.
  */
 export function extractBoxDivulgacao0(text: string): string | null {
-  return locateBoxAtIntro(text)?.inner ?? null;
+  return locateBoxAtIntro(text)?.inner || null; // #14550: bloco só com marcadores = sem box
 }
 
 /** Mesma lógica de `isBoxDivulgacao1Bold`, pro slot 0 (introdução). */
@@ -1739,7 +1805,21 @@ export function isBoxDivulgacao0Bold(text: string): boolean {
  * pós-destaques — ver `locateBoxAfterLastDestaque`.
  */
 export function extractBoxDivulgacao3(text: string): string | null {
-  return locateBoxAfterLastDestaque(text)?.inner ?? null;
+  return locateBoxAfterLastDestaque(text)?.inner || null; // #14550: bloco só com marcadores = sem box
+}
+
+/**
+ * #14550: `<!-- categoria: ... -->`/`<!-- titulo: ... -->` escritos no bloco
+ * do box do slot (ver `splitBoxOverrides`). Sem box no slot, ou sem
+ * marcador, devolve os dois campos `null` — o render segue o snippet.
+ */
+export function extractBoxOverrides(text: string, slot: 0 | 1 | 2 | 3): BoxOverrides {
+  const loc = slot === 0
+    ? locateBoxAtIntro(text)
+    : slot === 3
+    ? locateBoxAfterLastDestaque(text)
+    : locateBoxInGap(text, slot - 1);
+  return loc?.overrides ?? { ...EMPTY_BOX_OVERRIDES };
 }
 
 /** Mesma lógica de `isBoxDivulgacao1Bold`, pro slot 3 (região pós-destaques). */
@@ -2725,9 +2805,17 @@ export function extractContent(
   const boxDivulgacao0 = writtenBox0 ?? videoBox0;
   const boxDivulgacao0Image = videoBox0 ? null : readBoxDivulgacao0Image(editionDir, boxDivulgacao0);
   const boxDivulgacao0Bold = videoBox0 ? false : isBoxDivulgacao0Bold(reviewedText);
+  // #14550: `<!-- categoria/titulo: ... -->` no bloco de cada box vencem o
+  // snippet do slot (rótulo e título pontuais, sem mexer na config).
+  const boxOverrides = {
+    0: writtenBox0 ? extractBoxOverrides(reviewedText, 0) : null,
+    1: extractBoxOverrides(reviewedText, 1),
+    2: extractBoxOverrides(reviewedText, 2),
+    3: extractBoxOverrides(reviewedText, 3),
+  };
   const boxDivulgacao0Categoria = videoBox0
     ? VIDEO_BOX0_CATEGORIA
-    : boxDivulgacao0 ? readBoxDivulgacaoCategoriaForSlot(0) : null;
+    : boxDivulgacao0 ? (boxOverrides[0]?.categoria ?? readBoxDivulgacaoCategoriaForSlot(0)) : null;
   // #10638: marcador opcional que tira o kicker de cima do box0.
   const boxDivulgacao0SemRotulo = writtenBox0 ? isBoxDivulgacao0SemRotulo(reviewedText) : false;
   // #2978: box de divulgação slot 1 (gap D1/D2) e slot 2 (gap D2/D3) — cada
@@ -2748,7 +2836,7 @@ export function extractContent(
   // — mesmo fix que #5457 já tinha aplicado só ao invariant check de Stage 4
   // (aviso), nunca ao render real do e-mail.
   const boxDivulgacao1Categoria = boxDivulgacao1
-    ? resolveBoxDivulgacaoCategoriaForSlot(1, editionDir, undefined, boxDivulgacao1)
+    ? (boxOverrides[1].categoria ?? resolveBoxDivulgacaoCategoriaForSlot(1, editionDir, undefined, boxDivulgacao1))
     : null;
   const boxDivulgacao2 = extractBoxDivulgacao2(reviewedText);
   // #2978-slot2-parity: mesmo tratamento do slot 1 — a imagem livros_promo só
@@ -2756,7 +2844,7 @@ export function extractContent(
   const boxDivulgacao2Image = readBoxDivulgacao2Image(editionDir, boxDivulgacao2);
   const boxDivulgacao2Bold = isBoxDivulgacao2Bold(reviewedText);
   const boxDivulgacao2Categoria = boxDivulgacao2
-    ? resolveBoxDivulgacaoCategoriaForSlot(2, editionDir, undefined, boxDivulgacao2)
+    ? (boxOverrides[2].categoria ?? resolveBoxDivulgacaoCategoriaForSlot(2, editionDir, undefined, boxDivulgacao2))
     : null;
   // #3476: box de divulgação slot 3 — região pós-último-destaque (D3 em
   // edições de 3, D2 em edições de 2), antes de USE MELHOR/É IA?.
@@ -2764,7 +2852,7 @@ export function extractContent(
   const boxDivulgacao3Image = readBoxDivulgacao3Image(editionDir, boxDivulgacao3);
   const boxDivulgacao3Bold = isBoxDivulgacao3Bold(reviewedText);
   const boxDivulgacao3Categoria = boxDivulgacao3
-    ? resolveBoxDivulgacaoCategoriaForSlot(3, editionDir, undefined, boxDivulgacao3)
+    ? (boxOverrides[3].categoria ?? resolveBoxDivulgacaoCategoriaForSlot(3, editionDir, undefined, boxDivulgacao3))
     : null;
   const boxDivulgacaoImageExplicit = {
     0: !videoBox0 && readBoxSlotImage(editionDir, 0) !== null, // #12073: box do vídeo não tem imagem
@@ -2794,6 +2882,12 @@ export function extractContent(
     1: resolveBoxDivulgacaoTituloForSlot(1, editionDir, undefined, boxDivulgacao1),
     2: resolveBoxDivulgacaoTituloForSlot(2, editionDir, undefined, boxDivulgacao2),
     3: resolveBoxDivulgacaoTituloForSlot(3, editionDir, undefined, boxDivulgacao3),
+  };
+  const boxDivulgacaoTituloTexto = {
+    0: boxOverrides[0]?.titulo ?? null,
+    1: boxDivulgacao1 ? boxOverrides[1].titulo : null,
+    2: boxDivulgacao2 ? boxOverrides[2].titulo : null,
+    3: boxDivulgacao3 ? boxOverrides[3].titulo : null,
   };
   const boxDivulgacaoImagePortrait = {
     0: boxDivulgacaoImageExplicit[0] && isBoxSlotImagePortrait(editionDir, 0),
@@ -2849,6 +2943,7 @@ export function extractContent(
     boxDivulgacaoImageAlt,
     boxDivulgacaoNoTitulo,
     boxDivulgacaoTitulo,
+    boxDivulgacaoTituloTexto,
   };
 }
 
