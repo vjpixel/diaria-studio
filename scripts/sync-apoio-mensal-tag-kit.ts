@@ -43,6 +43,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync } from "./lib/kit-apoio-tag-sync.ts";
+import { loadSyncOptOut } from "./lib/apoio-preferencias-store.ts";
 import {
   APOIADORES_MENSAL_NIVEIS,
   resolveApoiadoresTagName,
@@ -76,6 +77,9 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     return;
   }
 
+  // #14537: opt-outs da central de preferências (só lidos com o piloto ligado).
+  const optOut = await loadSyncOptOut(rootDir, "retrospectiva", log);
+
   const result = await runKitApoioTagSync({
     tagName: tagNameResolution.tagName,
     niveis: APOIADORES_MENSAL_NIVEIS,
@@ -83,6 +87,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     forceBlastRadius: hasFlag(argv, "force-blast-radius"),
     config: kitConfigResult.config,
     log,
+    optOut,
   });
 
   if (result.blastRadiusBlocked || result.failed > 0) process.exit(1);
