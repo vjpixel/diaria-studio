@@ -18,14 +18,14 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { brutoWav, defaultBrutoLookup, type BrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
+import { brutoWav, defaultBrutoLookup, xmlVsFinalScratchDir, type BrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
 import { DEFAULT_MOUNT } from "../scripts/archive-video-brutos.ts";
 import { brutoFileName, brutoParts, brutoSearchDirs, brutoTimelineMatches, mergeEditionRecord, type EditionRecord } from "../scripts/lib/diaria/video-xml-vs-final.ts";
 import { editionsOfFolder } from "../scripts/lib/diaria/video-bruto-archive.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "xml-vs-final-bruto-13196-"));
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
-/** Edição falsa e única por teste: o áudio montado fica em `tmpdir()/diaria-video-xml-vs-final/{AAMMDD}` e seria reaproveitado. */
+/** Edição falsa por teste. O isolamento vem do `scratchRoot` próprio de cada teste (#14590): o sorteio sozinho colidia entre testes. */
 const fakeEdition = () => `9${String(Math.floor(Math.random() * 99999)).padStart(5, "0")}`;
 
 /** WAV de tom com `seconds` de duração (o bruto de teste: só precisa de `0:a:0`). */
@@ -115,7 +115,7 @@ describe("#13196 resíduo: brutoWav acha o bruto fora do caminho do plan.json", 
     const archive = join(dir, "arquivo-video");
     mkdirSync(join(archive, ed), { recursive: true });
     tone(join(archive, ed, "20261103_194228.MP4.wav"), 0.5);
-    const lookup: BrutoLookup = { archiveRoot: archive, montageEditionCache: () => null };
+    const lookup: BrutoLookup = { archiveRoot: archive, montageEditionCache: () => null, scratchRoot: join(dir, "scratch") };
     const pf: PlanFileLite = { plans: [], source: { fps: 30, path: "G:/Meu Drive/YouTube/261904/20261103_194228.mp4.wav" } };
     const res = await brutoWav(ed, join(dir, "work"), pf, noDrive, lookup);
     assert.ok(res.wav, JSON.stringify(res));
@@ -139,7 +139,7 @@ describe("#13196 resíduo: brutoWav acha o bruto fora do caminho do plan.json", 
       asked.push(name);
       return name === "c.wav" ? join(drive, name) : null;
     });
-    const lookup: BrutoLookup = { archiveRoot: archive, montageEditionCache: () => cache };
+    const lookup: BrutoLookup = { archiveRoot: archive, montageEditionCache: () => cache, scratchRoot: join(dir, "scratch") };
     const pf: PlanFileLite = {
       plans: [],
       source: {
@@ -162,7 +162,7 @@ describe("#13196 resíduo: brutoWav acha o bruto fora do caminho do plan.json", 
     const ed = fakeEdition();
     const dir = tmp();
     const pf: PlanFileLite = { plans: [], source: { fps: 30, path: "I:/x/a.wav", files: [{ path: "I:/x/a.wav", frames: 30, offsetFrames: 0 }, { path: "I:/x/z.wav", frames: 30, offsetFrames: 30 }] } };
-    const res = await brutoWav(ed, join(dir, "work"), pf, noDrive, { archiveRoot: null, montageEditionCache: () => null });
+    const res = await brutoWav(ed, join(dir, "work"), pf, noDrive, { archiveRoot: null, montageEditionCache: () => null, scratchRoot: join(dir, "scratch") });
     assert.equal(res.wav, null);
     assert.ok(res.wav === null && /a\.wav não achado/.test(res.reason), JSON.stringify(res));
   });
@@ -173,8 +173,32 @@ describe("#13196 resíduo: brutoWav acha o bruto fora do caminho do plan.json", 
     const finder = finderWith(async () => {
       throw new Error("401 invalid_grant");
     });
-    const res = await brutoWav(ed, join(dir, "work"), { plans: [], source: { path: "I:/x/a.wav" } }, finder, { archiveRoot: null, montageEditionCache: () => null });
+    const res = await brutoWav(ed, join(dir, "work"), { plans: [], source: { path: "I:/x/a.wav" } }, finder, { archiveRoot: null, montageEditionCache: () => null, scratchRoot: join(dir, "scratch") });
     assert.equal(res.wav, null);
     assert.ok(res.wav === null && /^drive-indisponivel: bruto a\.wav: 401/.test(res.reason), JSON.stringify(res));
+  });
+
+  it("bruto-16k.wav de outro teste com a mesma edição não é lido: o scratchRoot isola (#14590)", async () => {
+    // O flake da #14590: a mesma edição sorteada por dois testes, e o 2º lia o bruto-16k.wav do 1º no cache comum.
+    const ed = "999999";
+    const dir = tmp();
+    const outro: BrutoLookup = { archiveRoot: null, montageEditionCache: () => null, scratchRoot: join(dir, "scratch-outro-teste") };
+    mkdirSync(xmlVsFinalScratchDir(ed, outro), { recursive: true });
+    tone(join(xmlVsFinalScratchDir(ed, outro), "bruto-16k.wav"), 0.5);
+    const finder = finderWith(async () => {
+      throw new Error("401 invalid_grant");
+    });
+    const res = await brutoWav(ed, join(dir, "work"), { plans: [], source: { path: "I:/x/a.wav" } }, finder, { archiveRoot: null, montageEditionCache: () => null, scratchRoot: join(dir, "scratch") });
+    assert.ok(res.wav === null && /^drive-indisponivel/.test(res.reason), JSON.stringify(res));
+    // Contraprova: com o scratchRoot do outro teste, o arquivo dele é devolvido sem consultar o Drive.
+    const mesmo = await brutoWav(ed, join(dir, "work"), { plans: [], source: { path: "I:/x/a.wav" } }, finder, outro);
+    assert.equal(mesmo.wav, join(dir, "scratch-outro-teste", ed, "bruto-16k.wav"));
+  });
+});
+
+describe("#14590: raiz do áudio de 16 kHz", () => {
+  it("default em tmpdir()/diaria-video-xml-vs-final/{AAMMDD}; scratchRoot troca a raiz", () => {
+    assert.equal(xmlVsFinalScratchDir("261201"), join(tmpdir(), "diaria-video-xml-vs-final", "261201"));
+    assert.equal(xmlVsFinalScratchDir("261201", { scratchRoot: "/x" }), join("/x", "261201"));
   });
 });
