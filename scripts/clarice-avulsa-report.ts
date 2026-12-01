@@ -87,6 +87,20 @@ export function resolveSentAt(brevoSentDate: unknown, registrySentDate: string):
   return { iso: `${registrySentDate}T03:00:00.000Z`, fromBrevo: false };
 }
 
+/**
+ * Valida `--diaria-sent-at`: ISO normalizado, `null` quando ausente, ou
+ * `{ error }` com a mensagem que nomeia a flag (o `RangeError` cru de
+ * `toISOString()` não dizia qual argumento estava errado). Pura.
+ */
+export function parseDiariaSentAtArg(raw: string | undefined | null): { iso: string | null } | { error: string } {
+  if (raw == null || raw === "") return { iso: null };
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    return { error: `erro: --diaria-sent-at "${raw}" não é uma data ISO 8601 válida (ex.: 2026-11-30T09:00:00Z).` };
+  }
+  return { iso: new Date(ms).toISOString() };
+}
+
 /** O GET da campanha também devolve `sentDate` (ISO), que o tipo do client não declara. */
 interface BrevoCampaignWithSentDate {
   statistics?: { globalStats?: Record<string, unknown> } | null;
@@ -104,7 +118,14 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const coupon = (getStringArg(argv, "coupon", { example: "NEWS65" }) ?? "NEWS65").toUpperCase();
   const couponsJson = getStringArg(argv, "coupons-json", { example: "coupons.json" });
-  const diariaSentAt = getStringArg(argv, "diaria-sent-at", { example: "2026-11-30T09:00:00Z" });
+  const diariaSentAtArg = parseDiariaSentAtArg(
+    getStringArg(argv, "diaria-sent-at", { example: "2026-11-30T09:00:00Z" }),
+  );
+  if ("error" in diariaSentAtArg) {
+    console.error(diariaSentAtArg.error);
+    process.exit(2);
+  }
+  const diariaSentAt = diariaSentAtArg.iso;
   const write = hasFlag(argv, "write");
 
   const avulsas = avulsasForCoupon(coupon);
@@ -146,7 +167,7 @@ async function main(): Promise<void> {
   }
 
   for (const extra of EXTRA_SENDS_BY_COUPON[coupon] ?? []) {
-    const sentAt = diariaSentAt ? new Date(diariaSentAt).toISOString() : extra.sentAt;
+    const sentAt = diariaSentAt ?? extra.sentAt;
     sends.push({ ...extra, sentAt });
     assumptions.push(
       `${extra.label}: envio em ${sentAt}` +

@@ -20,7 +20,7 @@ import {
   windowFor,
   type AttributionSend,
 } from "../scripts/lib/clarice-avulsa-report.ts";
-import { avulsasForCoupon, reportSessionId, resolveSentAt } from "../scripts/clarice-avulsa-report.ts";
+import { avulsasForCoupon, parseDiariaSentAtArg, reportSessionId, resolveSentAt } from "../scripts/clarice-avulsa-report.ts";
 import { COUPON_EXPIRES_AT, type RedemptionRow } from "../scripts/lib/stripe-coupons.ts";
 import { isAvulsoSessionId } from "../scripts/lib/reports-registry.ts";
 
@@ -175,6 +175,33 @@ describe("#14339 markdown do relatório", () => {
     assert.doesNotMatch(md, /@example\.com/);
   });
 
+  it("razão resgates/cliques conta só as janelas das campanhas Brevo medidas (sem a diária)", () => {
+    const md2 = renderAvulsaReportMarkdown({
+      title: "t",
+      generatedAt: "2026-12-01T12:00:00.000Z",
+      coupon: "NEWS65",
+      couponExpiresAt: EXPIRES,
+      comparisonCoupon: null,
+      campaigns: [
+        parseCampaignGlobalStats(438, "#438", null, { sent: 1000, delivered: 980, uniqueClicks: 20 }),
+        parseCampaignGlobalStats(439, "#439", null, undefined),
+      ],
+      windows,
+      couponTally: tallyRedemptionsByWindow(
+        [
+          row("2026-11-27T20:00:00Z"), // janela #438 (medida): conta
+          row("2026-11-29T20:00:00Z"), // janela #439 (não medida): fora
+          row("2026-11-30T12:00:00Z"), // janela da diária: fora
+          row("2026-11-30T13:00:00Z"), // janela da diária: fora
+        ],
+        windows,
+      ),
+      comparisonTally: null,
+      assumptions: [],
+    });
+    assert.match(md2, /nas janelas das campanhas Brevo sobre cliques únicos delas: 1 \/ 20 \(5,00%\)/);
+  });
+
   it("formata BRL", () => {
     assert.equal(fmtBRLCents(15715), "R$ 157,15");
     assert.equal(fmtBRLCents(123456789), "R$ 1.234.567,89");
@@ -195,6 +222,14 @@ describe("#14339 CLI do relatório", () => {
       fromBrevo: true,
     });
     assert.deepEqual(resolveSentAt(undefined, "2026-11-27"), { iso: "2026-11-27T03:00:00.000Z", fromBrevo: false });
+  });
+
+  it("--diaria-sent-at inválido vira erro que nomeia a flag, nunca RangeError cru", () => {
+    assert.deepEqual(parseDiariaSentAtArg(undefined), { iso: null });
+    assert.deepEqual(parseDiariaSentAtArg("2026-11-30T06:00:00-03:00"), { iso: "2026-11-30T09:00:00.000Z" });
+    const bad = parseDiariaSentAtArg("30/11 06h");
+    assert.ok("error" in bad);
+    assert.match(bad.error, /--diaria-sent-at/);
   });
 
   it("id do relatório é um sessionId avulso válido (#14069)", () => {

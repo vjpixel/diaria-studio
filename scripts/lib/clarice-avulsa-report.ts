@@ -336,11 +336,16 @@ export function renderAvulsaReportMarkdown(input: AvulsaReportInput): string {
   lines.push(`Horários em BRT. ${input.coupon} venceu em ${input.couponExpiresAt}.`, "");
 
   if (total.measured && total.uniqueClicks > 0) {
+    // Numerador e denominador do mesmo universo: só as janelas das campanhas
+    // Brevo MEDIDAS (a chave da janela é o id da campanha). A janela da diária
+    // e a de campanha sem `globalStats` ficam fora, senão os resgates delas
+    // inflariam a razão sobre cliques que não as incluem.
+    const measuredKeys = new Set(input.campaigns.filter((c) => c.measured).map((c) => String(c.id)));
     const inCampaigns = input.couponTally
-      .filter((t) => t.key !== "antes" && t.key !== "pos-vencimento")
+      .filter((t) => measuredKeys.has(t.key))
       .reduce((a, t) => a + t.redemptions, 0);
     lines.push(
-      `Resgates do ${input.coupon} no período dos envios sobre cliques únicos das campanhas: ` +
+      `Resgates do ${input.coupon} nas janelas das campanhas Brevo sobre cliques únicos delas: ` +
         `${fmtInt(inCampaigns)} / ${fmtInt(total.uniqueClicks)} (${fmtPct(pct(inCampaigns, total.uniqueClicks))}).`,
       "",
     );
