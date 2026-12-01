@@ -158,7 +158,7 @@ sem `social` se o texto não mudou.
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
 
-O rebaixado vai para RADAR por padrão: tudo que passa no dedup deve permanecer na edição (#14503). Quando a edição projetada passa do cap do RADAR (`capRadar`, #1629, o mesmo do `section-counts`) ou do teto de 13 conteúdos da edição inteira (#9785, o mesmo do `max-content-items`), os scripts avisam sem descartar (#14539); o corte, se houver, é decisão do editor. Use `--drop` somente quando o editor pedir explicitamente o descarte. `--restore --from` substitui o slot mesmo com outra URL; arquivos existentes ainda exigem `--force`.
+O rebaixado vai para RADAR por padrão: tudo que passa no dedup deve permanecer na edição (#14503). Acima do cap do RADAR (#1629) ou de 13 conteúdos na edição (#9785), os scripts avisam sem descartar (#14539). Use `--drop` somente quando o editor pedir explicitamente o descarte. `--restore --from` substitui o slot mesmo com outra URL; arquivos existentes ainda exigem `--force`.
 
 Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
 `next_steps`/`rerenders_needed` do JSON NA ORDEM:
