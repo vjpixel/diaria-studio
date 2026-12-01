@@ -321,9 +321,9 @@ describe("applySemanticTiebreaker — reclassificação real via fetch stubado (
     const buckets = emptyBuckets({
       lancamento: [article({ url, category: "lancamento", category_rule: "lancamento-default" })],
     });
-    // choice não bate nenhuma das TIEBREAKER_CRITERIA (lancamento/radar) —
+    // choice não bate nenhuma das TIEBREAKER_CRITERIA (lancamento/radar/use_melhor) —
     // parseTypeSafeAnswer devolve null, item fica sem verdict.
-    const fakeFetch = (async () => typeSafeOk("use_melhor")) as unknown as typeof fetch;
+    const fakeFetch = (async () => typeSafeOk("unknown")) as unknown as typeof fetch;
 
     const out = await applySemanticTiebreaker(buckets, { configPath, apiKey: "k", fetchImpl: fakeFetch, rootDir: tmpDir });
 
@@ -405,7 +405,7 @@ describe("parseTypeSafeAnswer (#8211, contrato confirmado em #8219)", () => {
   });
 
   it("choice não reconhecida devolve null (sem lançar)", () => {
-    assert.equal(parseTypeSafeAnswer({ answers: { bucket: { choice: "use_melhor" } } }), null);
+    assert.equal(parseTypeSafeAnswer({ answers: { bucket: { choice: "unknown" } } }), null);
   });
 
   it("normaliza variantes de texto (lançamento/launch, notícias/news)", () => {
@@ -427,5 +427,31 @@ describe("parseTypeSafeAnswer (#8211, contrato confirmado em #8219)", () => {
       usage: { input_tokens: 513, output_tokens: 46 },
     };
     assert.equal(parseTypeSafeAnswer(raw), "lancamento");
+  });
+});
+
+describe("#14531 — USE MELHOR no desempate", () => {
+  it("aceita use_melhor, preserva regras fortes e transmite pistas sem tratá-las como decisão", async () => {
+    const fallback = article({ url: "https://blog.cora.com.br/fluxo-caixa", category_rule: "noticias-default", type_hint: "noticia", bonuses_applied: ["hands_on:+8"] });
+    const strong = article({ url: "https://example.com/strong", category_rule: "noticias-business-deal" });
+    const existing = article({ url: "https://example.com/tutorial", category: "tutorial" });
+    const buckets = emptyBuckets({ radar: [fallback, strong], use_melhor: [existing] });
+    const fetchImpl = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.state.type_hint, "noticia");
+      assert.equal(body.state.hands_on, true);
+      assert.match(body.questions.bucket.criteria.use_melhor, /passo a passo/);
+      return typeSafeOk("use_melhor");
+    }) as typeof fetch;
+    const out = await applySemanticTiebreaker(buckets, { configPath: writeConfig(true), apiKey: "k", rootDir: tmpDir, fetchImpl });
+    assert.equal(out.reclassified, 1);
+    assert.deepEqual(out.result.radar, [strong]);
+    assert.equal(out.result.use_melhor[0], existing);
+    assert.equal(out.result.use_melhor[1].category, "tutorial");
+    assert.equal(out.result.use_melhor[1].category_rule, "semantic-tiebreaker-use_melhor");
+    assert.equal(fallback.category, "noticias");
+    assert.equal(parseTypeSafeAnswer({ answers: { bucket: { choice: "use_melhor" } } }), "use_melhor");
+    assert.equal(composeWithOfficialDomainGate("use_melhor", fallback.url), "use_melhor");
+    assert.equal(composeWithOfficialDomainGate("lancamento", fallback.url), "radar");
   });
 });

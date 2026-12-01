@@ -151,3 +151,12 @@ describe("resolveCliOptions — --replay/--all são flags booleanas", () => {
     assert.equal(o.replayAll, false);
   });
 });
+
+it("#14531: replay preserva veredito semântico use_melhor no fallback", () => {
+  const fallback: CategorizeFn = () => ({ category: "noticias", rule: "noticias-default" });
+  const [item] = replayEdition("261201", {
+    use_melhor: [{ url: "https://example.com/guia", category_rule: "semantic-tiebreaker-use_melhor" }],
+  }, { use_melhor: [{ url: "https://example.com/guia" }] }, fallback);
+  assert.equal(item.replay, "use_melhor");
+  assert.equal(item.tiebreakerReused, true);
+});

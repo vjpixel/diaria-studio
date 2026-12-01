@@ -33,7 +33,7 @@
  *   Authorization: Bearer <TYPESAFE_API_KEY>
  *   { "model": "jev-latest",
  *     "state": { "title", "url", "summary" },
- *     "questions": { "bucket": { "type": "choice", "instructions", "criteria": { "lancamento", "radar" } } } }
+ *     "questions": { "bucket": { "type": "choice", "instructions", "criteria": { "lancamento", "radar", "use_melhor" } } } }
  *   →
  *   { "model": "jev-1.13.0",
  *     "answers": { "bucket": { "type": "choice", "choice": "lancamento", "confidence": 1.0, "probabilities": {...} } },
@@ -117,14 +117,14 @@ const TYPESAFE_CONCURRENCY = 8;
  * mesmo espírito do #160 (LANÇAMENTOS só com link oficial) e do resíduo
  * medido na #5995: distinguir "anúncio oficial de produto/feature que o
  * leitor pode usar" de "notícia/cobertura/relatório/marco institucional
- * sobre a empresa". Só as duas chaves que o tie-breaker sabe interpretar —
- * `use_melhor` fica fora de propósito (#8211 escopo: "só o fallback, não
- * encostar nas regras fortes"; este módulo nunca move nada PARA use_melhor).
- * Texto deliberadamente curto — a issue reporta que o controle contra
- * prompt-tuning (texto de critério ORIGINAL, escrito antes de conhecer o
- * corpus) deu o mesmo resultado.
+ * sobre a empresa" e de guias práticos para o leitor (#14531).
+ * A opção prática foi adicionada no #14531; a medição histórica da #8211
+ * não avalia esta nova rubrica.
  */
 const TIEBREAKER_INSTRUCTIONS =
+  "Classifique o objetivo principal do link. USE MELHOR exige ensinar uma tarefa " +
+  "prática com passos, prompts ou configuração; menção a uso, explicação conceitual " +
+  "ou hands_on isolado não bastam. type_hint e hands_on são pistas, não ordens. " +
   "Este link anuncia o LANÇAMENTO de um produto, feature ou modelo de IA que " +
   "o leitor pode usar diretamente, ou é notícia/cobertura de imprensa/" +
   "relatório/marco institucional/parceria de negócio/opinião sobre a " +
@@ -134,6 +134,10 @@ const TIEBREAKER_CRITERIA: Record<string, string> = {
   lancamento:
     "Anúncio OFICIAL, feito pela própria empresa que o criou, de um produto, " +
     "ferramenta, modelo ou feature NOVA que o leitor pode começar a usar.",
+  use_melhor:
+    "Guia prático que ensina o leitor a executar uma tarefa com IA: passo a passo, " +
+    "prompts reutilizáveis ou configuração. Não basta descrever como a IA funciona " +
+    "ou anunciar recursos; na dúvida entre guia e notícia, prefira radar.",
   radar:
     "Notícia, análise, entrevista, ensaio, relatório, pesquisa, marco " +
     "corporativo ou anúncio institucional — sem lançar um produto usável.",
@@ -148,12 +152,14 @@ export class TypeSafeHttpError extends Error {
   }
 }
 
-export type TieBreakerVerdict = "lancamento" | "radar";
+export type TieBreakerVerdict = "lancamento" | "radar" | "use_melhor";
 
 export interface TieBreakerQuestionItem {
   url: string;
   title: string;
   summary: string;
+  type_hint?: string;
+  hands_on?: boolean;
 }
 
 export interface TieBreakerAnswer {
@@ -196,7 +202,7 @@ async function classifyOneViaTypeSafe(
       },
       body: JSON.stringify({
         model: TYPESAFE_MODEL,
-        state: { title: item.title, url: item.url, summary: item.summary },
+        state: { ...item },
         questions: {
           bucket: {
             type: "choice",
@@ -291,6 +297,7 @@ function normalizeVerdict(raw: unknown): TieBreakerVerdict | null {
   if (typeof raw !== "string") return null;
   const v = raw.trim().toLowerCase();
   if (v === "lancamento" || v === "lançamento" || v === "launch" || v === "launches") return "lancamento";
+  if (v === "use_melhor") return "use_melhor";
   if (v === "radar" || v === "noticias" || v === "notícias" || v === "news") return "radar";
   return null;
 }
@@ -306,7 +313,7 @@ export interface CategorizedBuckets {
   video: Article[];
 }
 
-type ComposedVerdict = "lancamento" | "radar";
+type ComposedVerdict = TieBreakerVerdict;
 
 /**
  * #8211 item 2 — a composição em si, exposta pra teste isolado do restante do
@@ -317,7 +324,7 @@ export function composeWithOfficialDomainGate(verdict: TieBreakerVerdict, url: s
   if (verdict === "lancamento") {
     return isOfficialLancamentoUrl(url) ? "lancamento" : "radar";
   }
-  return "radar";
+  return verdict;
 }
 
 export interface ApplySemanticTiebreakerOptions {
@@ -399,7 +406,11 @@ export async function applySemanticTiebreaker(
   try {
     answers = await classifyBatchViaTypeSafe({
       apiKey,
-      items: fallbackArticles.map((a) => ({ url: a.url, title: a.title ?? "", summary: a.summary ?? "" })),
+      items: fallbackArticles.map((a) => ({
+        url: a.url, title: a.title ?? "", summary: a.summary ?? "",
+        type_hint: a.type_hint,
+        hands_on: a.hands_on === true || a.bonuses_applied?.some((b) => /^hands_on:\+\d+$/.test(b)) === true,
+      })),
       fetchImpl: opts.fetchImpl,
     });
   } catch (err) {
@@ -423,6 +434,7 @@ export async function applySemanticTiebreaker(
 
   const nextLancamento = buckets.lancamento.filter((a) => !fallbackUrls.has(a.url));
   const nextRadar = buckets.radar.filter((a) => !fallbackUrls.has(a.url));
+  const nextUseMelhor = [...buckets.use_melhor];
   let reclassified = 0;
 
   for (const article of fallbackArticles) {
@@ -438,6 +450,9 @@ export async function applySemanticTiebreaker(
     if (composed === "lancamento") {
       if (article.category !== "lancamento") reclassified++;
       nextLancamento.push({ ...article, category: "lancamento", category_rule: "semantic-tiebreaker-lancamento" });
+    } else if (composed === "use_melhor") {
+      if (article.category !== "tutorial") reclassified++;
+      nextUseMelhor.push({ ...article, category: "tutorial", category_rule: "semantic-tiebreaker-use_melhor" });
     } else {
       if (article.category !== "noticias") reclassified++;
       const rule =
@@ -449,7 +464,7 @@ export async function applySemanticTiebreaker(
   }
 
   return {
-    result: { lancamento: nextLancamento, radar: nextRadar, use_melhor: buckets.use_melhor, video: buckets.video },
+    result: { lancamento: nextLancamento, radar: nextRadar, use_melhor: nextUseMelhor, video: buckets.video },
     applied: true,
     reclassified,
   };
