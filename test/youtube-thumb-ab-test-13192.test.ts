@@ -21,6 +21,9 @@ import {
   parseThumbAbTestRecord,
   planThumbAbTest,
   readAfterDate,
+  canTransition,
+  expireStalePending,
+  THUMB_AB_PENDING_MAX_DAYS,
 } from "../scripts/lib/diaria/youtube-thumb-ab-test.ts";
 import { main } from "../scripts/youtube-thumb-ab-test.ts";
 
@@ -48,6 +51,20 @@ test("sem logo do protagonista o teste sai com 2 capas (nota, não problema)", (
   assert.deepEqual(p.variants, ["atual", "van-gogh"]);
   assert.equal(p.problems.length, 0);
   assert.match(p.notes[0], /2 capas/);
+});
+
+test("logo acima de 2 MB ou vazio sai do teste, que segue com 2 capas", () => {
+  for (const bytes of [THUMB_MAX_BYTES + 1, 0]) {
+    const p = planThumbAbTest([
+      { key: "atual", bytes: 200_000 },
+      { key: "van-gogh", bytes: 250_000 },
+      { key: "van-gogh-logo", bytes },
+    ]);
+    assert.equal(p.ready, true);
+    assert.deepEqual(p.variants, ["atual", "van-gogh"]);
+    assert.equal(p.problems.length, 0);
+    assert.match(p.notes[0], /2 capas/);
+  }
 });
 
 test("falta a Van Gogh ou arquivo acima de 2 MB: não pronto", () => {
@@ -106,7 +123,7 @@ test("comentário da #13192 traz vídeo, capas e a data da releitura", () => {
   assert.match(c, new RegExp(VID));
   assert.match(c, /Releitura a partir de 2026-12-16/);
   assert.match(c, /Abrir relatório do teste/);
-  assert.match(c, /data\/editions\/2612\/261202\/capa-teste-13192\//);
+  assert.match(c, /capa-teste-13192\/` na pasta da edição/);
 });
 
 test("parse recusa schema e status desconhecidos", () => {
@@ -192,4 +209,143 @@ test("CLI: record pending sem motivo falha; com motivo grava sem releitura", asy
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("transições: active só vai para read (ou active com --force); read é final", () => {
+  assert.equal(canTransition(null, "active").ok, true);
+  assert.equal(canTransition("pending", "active").ok, true);
+  assert.equal(canTransition("failed", "pending").ok, true);
+  assert.equal(canTransition("active", "read").ok, true);
+  assert.equal(canTransition("active", "failed").ok, false);
+  assert.equal(canTransition("active", "pending").ok, false);
+  assert.equal(canTransition("active", "active").ok, false);
+  assert.equal(canTransition("active", "active", { force: true }).ok, true);
+  for (const to of ["active", "pending", "failed", "read"] as const) assert.equal(canTransition("read", to).ok, false);
+  assert.equal(canTransition("pending", "read").ok, false);
+});
+
+test("virada de mês e de ano em BRT", () => {
+  assert.equal(readAfterDate(new Date("2026-12-20T12:00:00Z")), "2027-01-03");
+  assert.equal(brtDateOf(new Date("2027-01-01T02:00:00Z")), "2026-12-31");
+});
+
+test("comentário da issue: ramos read, pending e failed", () => {
+  const a = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "active", variants: ["atual", "van-gogh"], now: NOW });
+  assert.match(buildThumbAbIssueComment(applyThumbAbResult(a, "none", "Não há impressões suficientes", NOW)), /vencedora \*\*nenhuma\*\*.*impressões/);
+  assert.match(buildThumbAbIssueComment(applyThumbAbResult(a, "van-gogh", "58%", NOW)), /fórmula Van Gogh/);
+  const p = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "pending", variants: ["atual", "van-gogh"], reason: "agendado", now: NOW });
+  assert.match(buildThumbAbIssueComment(p), /Teste pendente: agendado/);
+  const f = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "failed", variants: ["atual", "van-gogh"], reason: "sem Chrome", now: NOW });
+  assert.match(buildThumbAbIssueComment(f), /não aplicado: sem Chrome/);
+});
+
+test("pendente com mais de 7 dias expira como failed; pending_since sobrevive a pendentes seguidos", () => {
+  const p1 = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "pending", variants: ["atual", "van-gogh"], reason: "agendado", now: NOW });
+  const later = new Date(NOW.getTime() + 3 * 86_400_000);
+  const p2 = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "pending", variants: ["atual", "van-gogh"], reason: "ainda agendado", now: later, previous: p1 });
+  assert.equal(p2.pending_since, NOW.toISOString());
+  assert.equal(expireStalePending(p2, new Date(NOW.getTime() + THUMB_AB_PENDING_MAX_DAYS * 86_400_000)), null);
+  const exp = expireStalePending(p2, new Date(NOW.getTime() + (THUMB_AB_PENDING_MAX_DAYS + 1) * 86_400_000));
+  assert.equal(exp?.status, "failed");
+  assert.match(exp!.reason, /expirou sem aplicar/);
+});
+
+test("parse valida as invariantes por status", () => {
+  const a = buildThumbAbTestRecord({ edition: "261202", videoId: VID, status: "active", variants: ["atual", "van-gogh"], now: NOW });
+  const j = JSON.parse(JSON.stringify(a));
+  assert.throws(() => parseThumbAbTestRecord({ ...j, read_after: null }), /read_after/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, read_after: "16/12/2026" }), /read_after/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, started_at: null }), /started_at/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, status: "read" }), /result/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, edition: "2612" }), /edition/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, video_id: "x" }), /video_id/);
+  assert.throws(() => parseThumbAbTestRecord({ ...j, status: "pending", reason: null }), /reason/);
+});
+
+test("CLI: transições recusadas sobre active, --force preserva as datas, status", async () => {
+  const { root, dir } = tmpEdition();
+  try {
+    let c = cap();
+    assert.equal(await main(["record", "261202", "--status", "active", "--video-id", VID, "--variants", "atual,van-gogh", "--edition-dir", dir], c.deps), 0);
+    const first = JSON.parse(readFileSync(join(dir, THUMB_AB_TEST_FILE), "utf8"));
+    for (const st of ["failed", "pending"]) {
+      c = cap();
+      assert.equal(await main(["record", "261202", "--status", st, "--video-id", VID, "--reason", "Chrome caiu", "--edition-dir", dir], c.deps), 1, `active → ${st} recusado`);
+      assert.match(c.err.join("\n"), /teste ativo/);
+    }
+    c = cap();
+    assert.equal(await main(["record", "261202", "--status", "active", "--video-id", VID, "--variants", "atual,van-gogh", "--edition-dir", dir], c.deps), 1, "active repetido sem --force");
+    c = cap();
+    c.deps.now = () => new Date("2026-12-05T12:00:00Z");
+    assert.equal(await main(["record", "261202", "--status", "active", "--video-id", VID, "--variants", "atual,van-gogh,van-gogh-logo", "--force", "--edition-dir", dir], c.deps), 0);
+    const forced = JSON.parse(readFileSync(join(dir, THUMB_AB_TEST_FILE), "utf8"));
+    assert.equal(forced.started_at, first.started_at);
+    assert.equal(forced.read_after, first.read_after);
+    assert.equal(forced.variants.length, 3);
+    c = cap();
+    assert.equal(await main(["status", "261202", "--edition-dir", dir], c.deps), 0);
+    assert.equal(JSON.parse(c.out.join("\n")).record.status, "active");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI: códigos de saída de uso (2), recusa (1) e registro ilegível (3, com o caminho)", async () => {
+  const { root, dir } = tmpEdition();
+  try {
+    let c = cap();
+    assert.equal(await main(["plan"], c.deps), 2);
+    c = cap();
+    assert.equal(await main(["record", "261202", "--edition-dir", dir], c.deps), 2, "sem --status");
+    c = cap();
+    assert.equal(await main(["result", "261202", "--winner", "talvez", "--edition-dir", dir], c.deps), 2);
+    c = cap();
+    assert.equal(await main(["record", "261202", "--status", "active", "--edition-dir", dir], c.deps), 1, "sem video id");
+    c = cap();
+    assert.equal(await main(["result", "261202", "--winner", "none", "--detail", "x", "--edition-dir", dir], c.deps), 1, "sem registro");
+    writeFileSync(join(dir, THUMB_AB_TEST_FILE), "{ quebrado");
+    c = cap();
+    assert.equal(await main(["status", "261202", "--edition-dir", dir], c.deps), 3);
+    assert.match(c.err.join("\n"), /youtube-thumb-ab-test\.json/);
+    c = cap();
+    assert.equal(await main(["due", "--editions-root", root], c.deps), 1, "unreadable no due sai 1");
+    assert.equal(JSON.parse(c.out.join("\n")).unreadable.length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI: due grava como failed o pendente expirado", async () => {
+  const { root, dir } = tmpEdition();
+  try {
+    let c = cap();
+    assert.equal(await main(["record", "261202", "--status", "pending", "--video-id", VID, "--variants", "atual,van-gogh", "--reason", "agendado", "--edition-dir", dir], c.deps), 0);
+    c = cap();
+    c.deps.now = () => new Date(NOW.getTime() + 10 * 86_400_000);
+    assert.equal(await main(["due", "--editions-root", root], c.deps), 0);
+    const out = JSON.parse(c.out.join("\n"));
+    assert.equal(out.expired.length, 1);
+    assert.equal(out.pending.length, 0);
+    assert.equal(JSON.parse(readFileSync(join(dir, THUMB_AB_TEST_FILE), "utf8")).status, "failed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("SKILL.md e reference travam o Passo A3b e as variantes", () => {
+  const skill = readFileSync(".claude/skills/diaria-publica/SKILL.md", "utf8");
+  const ref = readFileSync(".claude/skills/diaria-publica/reference/capa-teste-van-gogh.md", "utf8");
+  const a3b = skill.indexOf("### Passo A3b");
+  const a4 = skill.indexOf("### Passo A4");
+  const a5 = skill.indexOf("### Passo A5");
+  assert.ok(a4 > 0 && a3b > a4 && a5 > a3b, "A3b fica entre o A4 e o A5");
+  const sec = skill.slice(a3b, a5);
+  assert.match(sec, /depois do Stage 6/);
+  assert.match(sec, /antes do 1º `start --phase vertical-guiado`/);
+  assert.match(sec, /Falha do Chrome não bloqueia a publicação/);
+  assert.match(sec, /npx tsx scripts\/youtube-thumb-ab-test\.ts due/);
+  assert.match(skill, /não espera as variantes/);
+  for (const out of ["--out {edição}/capa-teste-13192/capa-van-gogh.jpg", "--out {edição}/capa-teste-13192/capa-van-gogh-logo.jpg"]) assert.ok(ref.includes(out), out);
+  assert.match(ref, /O `--out` é obrigatório nas duas variantes/);
+  assert.match(ref, /`\{AAMMDD\}` = a `edition` do item/);
 });
