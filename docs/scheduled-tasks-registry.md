@@ -416,3 +416,22 @@ O que faz: atualiza as vendas da Hotmart no banco (ArtifactData) do dashboard de
 - `fluxo-vendas-watchdog.timer` + `.service`: `watchdog.sh` 2 min depois do boot e a cada 10 min. Religa a sessão tmux se ela sumiu e alarma por Telegram (`hermes send -t telegram`) quando o último sucesso (`~/fluxo-vendas/state/last-success.json`) tem mais de 5 h.
 
 Dependência da sessão tmux: o `claude -p` headless (2.1.310 no `300` em 29/10/2026) não tem ArtifactData, então o trabalho roda numa sessão interativa permanente. O cron dela é da sessão e expira em 7 dias; a própria sessão o recria quando ele passa de 5 dias (`tick.sh arm-age`), e o `boot-prompt.md` o recria se o claude reabrir. Não pare, não reinicie e não mate a sessão tmux `fluxo-vendas`: é produção. Credenciais só via `doppler run -p diaria-studio -c dev` no `passo1.sh`, que mapeia `HOTMART_BASIC_TOKEN` (nome no Doppler) para `HOTMART_BASIC` (nome que o coletor lê). **Monitoramento:** só o `watchdog.sh` das próprias units. Nenhum alarme do studio cobre estas units (`task-never-armed-alarm`, `diaria-task-registry-prose-drift-alarm`, `scheduled-tasks.ts --list`). O envio real do alarme no Telegram foi testado em 29/10/2026 (#11467) rodando à mão o `hermes send -t telegram` com o PATH que o `watchdog.sh` exporta, fora da unit. A cada upgrade do Claude Code no `300`, revalidar se o `claude -p` ganhou ArtifactData (acompanhamento na #11536): quando tiver, a sessão tmux pode virar um timer comum.
+
+### Diaria-Data-Conflict-Alarm (#14566)
+
+A cada hora no `300`, `scripts/data-conflict-alarm.ts` lista apenas metadados
+sob o `data/` local, incluindo edições, sem seguir links internos nem entrar
+em diretórios `_conflitos-*`. Recusa executar em outro hostname (inclusive Neo);
+`failover: skip`. Não chama rclone, não lê conteúdos e não resolve conflitos.
+Agrupa `*.conflict[0-9]*` por origem, ordenando stores/controle primeiro e depois
+quantidade. Alarme ESTADO P2 via `alarm-issues.ts`, com uma issue agregada e
+assinatura do conjunto de caminhos para comentar mudanças. Fecha após duas
+varreduras completas sem cópias. Erro de leitura falha a task e preserva estado.
+
+Premissas: na primeira execução todas as cópias são novas; depois, “nova” é
+caminho ausente da última varredura entregue (não mtime, que o bisync preserva).
+Removida e observada novamente conta como nova. Snapshot e controle da issue
+ficam em `~/.cache/diaria/data-conflict-alarm/`, fora do sync. Falha de entrega
+não avança snapshot; `--dry-run` não escreve estado nem chama GitHub. O registro
+declarativo alimenta a instalação usual dos timers; esta alteração não arma o
+timer diretamente no host.
