@@ -2535,4 +2535,26 @@ describe("remoção do Aprofunde #14529", () => {
     assert.equal(removeAprofundeBlocks("Texto\n  APROFUNDE:"), "Texto\n");
     assert.equal(removeAprofundeBlocks("Texto\r\n\r\nAprofunde:\r\n\r\n* [Extra](https://extra.org) - Fonte"), "Texto\r\n\r\n");
   });
+  it("remove fonte na mesma linha do cabeçalho e itens sem marcador (P3 do review da #14532)", () => {
+    const body = "[Título](https://primary.org)\n\nCorpo.\n\nPor que isso importa:\n\nImpacto.\n\n";
+    const tail = "---\n\n**DESTAQUE 2 | IA**";
+    assert.equal(removeAprofundeBlocks(body + "Aprofunde: [Primária](https://primary.org) - Fonte\n\n" + tail), body + tail);
+    assert.equal(
+      removeAprofundeBlocks(body + "Aprofunde:\n\n[Primária](https://primary.org) - Fonte\n[Extra](https://extra.org)\nhttps://crua.org/x\n\n" + tail),
+      body + tail,
+    );
+    assert.equal(removeAprofundeBlocks(body + "**Aprofunde:**\n\n- [Extra](https://extra.org)\n\n" + tail), body + tail);
+    // CRLF com item sem marcador
+    assert.equal(
+      removeAprofundeBlocks("Texto\r\n\r\nAprofunde: [x](https://x.org)\r\n[y](https://y.org)\r\n\r\n---"),
+      "Texto\r\n\r\n---",
+    );
+  });
+  it("não consome a prosa nem o hub que vêm depois de um bloco sem marcador", () => {
+    const tail = "Saiba mais:\n\n[Hub](https://hub.org)\n\n---\n\nTexto comum que segue.";
+    assert.equal(removeAprofundeBlocks("Corpo.\n\nAprofunde:\n[Extra](https://extra.org)\n\n" + tail), "Corpo.\n\n" + tail);
+    // "Aprofunde" no meio de uma frase não é cabeçalho
+    const prosa = "Quem quiser, Aprofunde: o texto segue.\n";
+    assert.equal(removeAprofundeBlocks(prosa), prosa);
+  });
 });

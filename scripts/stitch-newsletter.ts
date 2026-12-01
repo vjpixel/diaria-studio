@@ -59,9 +59,18 @@ import { selectRelatedEditions, renderRelatedEditionsMarkdown, loadRecentRelated
 
 /** #14529: remove o bloco aposentado apenas dos drafts montados, nunca do reviewed.
  * Preserva os separadores, o link de hub e as demais seções.
+ *
+ * Reconhece o cabeçalho sozinho na linha (`Aprofunde:`), em negrito
+ * (`**Aprofunde:**`) ou com a fonte na mesma linha (`Aprofunde: [x](url)`), e
+ * os itens com marcador (`*`/`-`) ou sem marcador, desde que a linha comece com
+ * link markdown ou URL crua. O bloco termina na 1ª linha que não é item nem
+ * branca (`Saiba mais:`, `---`, próximo destaque).
  */
+const APROFUNDE_BLOCK_RE =
+  /^[ \t]*(?:\*\*)?Aprofunde:(?:\*\*)?[^\n]*(?:\n|$)(?:[ \t]*\r?\n|[ \t]*(?:[*-][ \t]+|(?=\[[^\]\n]*\]\(|https?:\/\/))[^\n]*(?:\n|$))*/gim;
+
 export function removeAprofundeBlocks(md: string): string {
-  return md.replace(/^[ \t]*Aprofunde:[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n|[ \t]*[*-][ \t]+[^\n]*(?:\n|$))*/gim, "");
+  return md.replace(APROFUNDE_BLOCK_RE, "");
 }
 
 interface ArticleLike {
