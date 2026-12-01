@@ -243,7 +243,8 @@ function shellReadsStdin(words, k) {
     if (!isSource && /^[-+]/.test(w)) {
       if (/^-[A-Za-z]*c/.test(w)) return false;
       if (/^-[A-Za-z]*s/.test(w)) return true;
-      if (SHELL_OPTS_WITH_VALUE.has(w)) i++;
+      // `-o pipefail`, e o grupo que termina em `o`/`O` (`-euo pipefail`).
+      if (SHELL_OPTS_WITH_VALUE.has(w) || /^[-+][A-Za-z]*[oO]$/.test(w)) i++;
       continue;
     }
     return false;
@@ -383,8 +384,19 @@ function shellBodyText(body) {
       i = nl === -1 ? n : nl;
       continue;
     }
-    if (ch === "'" || ch === '"' || (ch === "$" && text[i + 1] === "'")) {
-      const q = ch === '"' ? '"' : "'";
+    if (ch === '"') {
+      // Aspas duplas podem conter `$( … )` com aspas próprias dentro
+      // (`"$(printf "it's")"`): o fim vem de `skipDoubleQuoted`, e as aspas
+      // de dentro saem, porque o tokenizer não conhece `$(`.
+      const j = skipDoubleQuoted(text, i + 1);
+      if (j === -1) return `${out}\n`;
+      const inner = text.slice(i + 1, j);
+      out += `"${inner.includes("$(") ? inner.replace(/["'\\`]/g, "") : inner}"`;
+      i = j + 1;
+      continue;
+    }
+    if (ch === "'" || (ch === "$" && text[i + 1] === "'")) {
+      const q = "'";
       const escapes = ch !== "'";
       let j = ch === "$" ? i + 2 : i + 1;
       while (j < n && text[j] !== q) j += escapes && text[j] === "\\" ? 2 : 1;
@@ -397,6 +409,47 @@ function shellBodyText(body) {
     i++;
   }
   return out.endsWith("\n") || out === "" ? out : `${out}\n`;
+}
+
+/** Índice da `"` que fecha a string aberta antes de `i`, ou -1. Pula
+ * escapes e `$( … )` aninhado (`skipCommandSubst`). */
+function skipDoubleQuoted(text, i) {
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") i += 2;
+    else if (ch === "$" && text[i + 1] === "(") {
+      i = skipCommandSubst(text, i + 2);
+      if (i === -1) return -1;
+    } else if (ch === '"') return i;
+    else i++;
+  }
+  return -1;
+}
+
+/** Índice logo depois do `)` que fecha a `$(` aberta antes de `i`, ou -1.
+ * Dentro dela valem aspas simples, duplas (com `$(` aninhado) e parênteses. */
+function skipCommandSubst(text, i) {
+  let depth = 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") i += 2;
+    else if (ch === "'") {
+      const j = text.indexOf("'", i + 1);
+      if (j === -1) return -1;
+      i = j + 1;
+    } else if (ch === '"') {
+      const j = skipDoubleQuoted(text, i + 1);
+      if (j === -1) return -1;
+      i = j + 1;
+    } else if (ch === "(") {
+      depth++;
+      i++;
+    } else if (ch === ")") {
+      i++;
+      if (--depth === 0) return i;
+    } else i++;
+  }
+  return -1;
 }
 
 /** Tokenizer de `shellEntries`, sem o tratamento de heredoc. */

@@ -192,6 +192,22 @@ describe("#14495: corpo de heredoc que alimenta um shell é comando", () => {
     assert.equal(commandHasGitCommit("bash -o pipefail <<'EOF'\ngit commit -m x\nEOF"), true);
     assert.equal(commandHasGitCommit("bash /dev/stdin <<'EOF'\ngit commit -m x\nEOF"), true);
     assert.equal(commandHasGitCommit("env -u X bash <<'EOF'\ngit commit -m x\nEOF"), true);
+    // `-o` agrupado (`-euo pipefail`) consome o nome da opção (re-review).
+    const wt = [resolve(base, "../wt")];
+    for (const flags of ["-euo pipefail", "-eo pipefail", "-o pipefail", "+o history"]) {
+      assert.deepEqual(commitTargetDirs(`bash ${flags} <<'EOF'\ngit -C ../wt commit -m x\nEOF`, base), wt, flags);
+    }
+  });
+
+  it("re-review #14562: aspas dentro de $( … ) numa string dupla não cortam o corpo", () => {
+    const wt = [resolve(base, "../wt")];
+    assert.deepEqual(commitTargetDirs("bash <<'EOF'\necho \"$(printf \"it's\")\"\ngit -C ../wt commit -m x\nEOF", base), wt);
+    assert.deepEqual(
+      commitTargetDirs("bash <<'EOF'\necho \"a $(echo \"$(printf 'b')\") c\"\ngit -C ../wt commit -m x\nEOF", base),
+      wt,
+    );
+    // Aspa realmente aberta continua cortando, e o commit de fora segue visto.
+    assert.deepEqual(commitTargetDirs("bash <<'EOF'\necho \"$(printf x\nEOF\ngit -C ../wt commit -m y", base), wt);
   });
 
   it("review pré-merge #14562 P3: dois heredocs na linha, o 1º de shell, o corpo dele é comando", () => {
