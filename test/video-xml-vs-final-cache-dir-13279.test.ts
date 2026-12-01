@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { brutoWav, defaultBrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
-/** Edição falsa e única por teste: o áudio montado fica em `tmpdir()/diaria-video-xml-vs-final/{AAMMDD}` e seria reaproveitado. */
+/** Edição falsa por teste. O isolamento vem do `scratchRoot` próprio de cada teste (#14590): o sorteio sozinho colidia entre testes. */
 const fakeEdition = () => `9${String(Math.floor(Math.random() * 99999)).padStart(5, "0")}`;
 
 function tone(path: string, seconds: number): void {
@@ -57,7 +57,7 @@ describe("#13279: --cache-dir custom vale na busca do bruto", { skip: !hasFfmpeg
     };
     // Sem arquivo do HD e sem DIARIA_VIDEO_CACHE_DIR: só o --cache-dir aponta para o bruto.
     const env = { VIDEO_ARCHIVE_ROOT: join(dir, "sem-hd") };
-    const res = await brutoWav(ed, join(dir, "work"), pf, finder, defaultBrutoLookup(cacheRoot, env));
+    const res = await brutoWav(ed, join(dir, "work"), pf, finder, { ...defaultBrutoLookup(cacheRoot, env), scratchRoot: join(dir, "scratch") });
     assert.ok(res.wav, JSON.stringify(res));
     assert.ok(Math.abs(durationS(res.wav) - 1.5) < 1 / 30, `duração ${durationS(res.wav)}`);
     assert.deepEqual(asked, [], "o Drive não é consultado quando o bruto está no cache do --cache-dir");
@@ -67,7 +67,7 @@ describe("#13279: --cache-dir custom vale na busca do bruto", { skip: !hasFfmpeg
     mkdirSync(join(cacheRoot, ed2, "bruto"), { recursive: true });
     tone(join(cacheRoot, ed2, "bruto", "a.wav"), 1);
     tone(join(cacheRoot, ed2, "bruto", "b.wav"), 0.5);
-    const semFlag = await brutoWav(ed2, join(dir, "work2"), pf, finder, defaultBrutoLookup(undefined, { ...env, DIARIA_VIDEO_CACHE_DIR: join(dir, "outro-cache") }));
+    const semFlag = await brutoWav(ed2, join(dir, "work2"), pf, finder, { ...defaultBrutoLookup(undefined, { ...env, DIARIA_VIDEO_CACHE_DIR: join(dir, "outro-cache") }), scratchRoot: join(dir, "scratch") });
     assert.equal(semFlag.wav, null);
   });
 });

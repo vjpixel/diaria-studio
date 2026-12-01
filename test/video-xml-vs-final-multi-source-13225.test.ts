@@ -17,8 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brutoWav, compareEdition, type BrutoLookup, type Finder, type PlanFileLite } from "../scripts/video-xml-vs-final.ts";
 
-/** Nada fora do teste: sem arquivo do HD, sem cache da montagem. */
-const NO_LOOKUP: BrutoLookup = { archiveRoot: null, montageEditionCache: () => null };
+/** Sem arquivo do HD nem cache da montagem; áudio de 16 kHz num diretório novo a cada chamada (#14590). */
+const noLookup = (): BrutoLookup => ({ archiveRoot: null, montageEditionCache: () => null, scratchRoot: tmp() });
 const noDrive: Finder["brutoFile"] = async () => null;
 
 const tmp = () => mkdtempSync(join(tmpdir(), "xml-vs-final-13225-"));
@@ -38,7 +38,7 @@ describe("#13225: fallback do áudio do bruto em vários arquivos", () => {
   it("bruto em 2 arquivos sem frames no plan.json e sem audio.wav no cache: pula, sem extrair só o 1º", async () => {
     const dir = tmp();
     const finder: Finder = { mode: "local", list: async () => [], workDir: () => dir, brutoFile: noDrive };
-    const res = await brutoWav("261110", join(dir, "work-sem-cache"), multiPlan(dir), finder, NO_LOOKUP);
+    const res = await brutoWav("261110", join(dir, "work-sem-cache"), multiPlan(dir), finder, noLookup());
     assert.equal(res.wav, null);
     assert.ok(res.wav === null && /vários arquivos sem caminho ou frames/.test(res.reason), JSON.stringify(res));
   });
@@ -62,13 +62,13 @@ describe("#13225: fallback do áudio do bruto em vários arquivos", () => {
     for (let i = 0; i < 1600; i++) pcm.writeInt16LE(100 + (i % 7), 44 + 2 * i);
     writeFileSync(join(dir, "audio.wav"), pcm);
     const finder: Finder = { mode: "local", list: async () => [], workDir: () => dir, brutoFile: noDrive };
-    const res = await brutoWav("261110", dir, multiPlan(dir), finder, NO_LOOKUP);
+    const res = await brutoWav("261110", dir, multiPlan(dir), finder, noLookup());
     assert.deepEqual(res, { wav: join(dir, "audio.wav") });
   });
 
   it("bruto único que não está em lugar nenhum: pula dizendo onde procurou", async () => {
     const finder: Finder = { mode: "local", list: async () => [], workDir: () => "/nao-existe", brutoFile: noDrive };
-    const res = await brutoWav("261110", "/nao-existe", { plans: [], source: { fps: 30, path: "/nao-existe/bruto.mp4" } }, finder, NO_LOOKUP);
+    const res = await brutoWav("261110", "/nao-existe", { plans: [], source: { fps: 30, path: "/nao-existe/bruto.mp4" } }, finder, noLookup());
     assert.equal(res.wav, null);
     assert.ok(res.wav === null && /bruto\.mp4 não achado \(caminho do plan\.json, arquivo do HD, cache da montagem, Drive\)/.test(res.reason), JSON.stringify(res));
   });
@@ -78,7 +78,7 @@ describe("#13225: fallback do áudio do bruto em vários arquivos", () => {
     const finalPath = join(dir, "261110_Youtube_V1.mp4");
     writeFileSync(finalPath, "nao-e-video");
     const finder: Finder = { mode: "local", list: async () => [], workDir: () => join(dir, "work-sem-cache"), brutoFile: noDrive };
-    const rec = await compareEdition("261110", finder, { plan: multiPlan(dir), finalPath, seq: "youtube", brutoLookup: NO_LOOKUP });
+    const rec = await compareEdition("261110", finder, { plan: multiPlan(dir), finalPath, seq: "youtube", brutoLookup: noLookup() });
     assert.ok(rec);
     assert.equal(rec.sequences.length, 0);
     assert.equal(rec.skipped.length, 1);
