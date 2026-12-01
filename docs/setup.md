@@ -267,3 +267,19 @@ mesmo conteúdo operacional, com achados ao vivo (#7106, #4823 etc.) que o
 8. **Config do Claude Code entre máquinas (#4804).** `~/.claude` (settings, comandos, agentes, CLAUDE.md global) é sincronizado via repo privado `github.com/vjpixel/claude-config`, não via OneDrive — nova máquina roda `git clone https://github.com/vjpixel/claude-config.git ~/claude-config && ~/claude-config/bootstrap.sh` (`bootstrap.ps1` no Windows). **A propagação é automática desde o #6310** — antes nada puxava, e config commitada valia só na máquina de origem, em silêncio. Conservador por padrão (nunca força, nunca resolve conflito sozinho); estado do último check em `~/claude-config/.sync-state.json`. Ver `docs/claude-config-sync.md` para o mecanismo completo, o que fica de fora de propósito (credenciais) e o estado pendente do rollout. **`memory/` NÃO fica mais de fora** — a política de "nunca commitar" foi revertida em 06/09/2026 (#7533): sincroniza via repo git próprio e privado (distinto do `claude-config`), `MEMORY.md` passa a ser gerado (nunca editado à mão) por `scripts/extract-memory-index.ts`/`scripts/regenerate-memory-index.ts`, e `scripts/memory-sync.ts` faz o auto-commit + `pull --rebase` — ver `docs/claude-config-sync.md` §"Política de `memory/`" para o setup manual 1x do repo remoto.
 
    **⚠️ Máquina nova no Windows: ligar o Modo Desenvolvedor e RELOGAR ANTES do bootstrap** — o privilégio de symlink só entra no token no próximo logon, e sem ele o bootstrap cai num fallback de cópia que faz o `git pull` atualizar o repo sem o conteúdo nunca chegar a `~/.claude`. A falha é silenciosa: a máquina roda config velha indefinidamente (era o estado do Neo até 06/09). Conferir depois, sem confiar no "sucesso" que o bootstrap imprime — comando e diagnóstico em `docs/claude-config-sync.md`.
+
+### Neo: exclusões do Microsoft Defender e medição de disco (#14525)
+
+Passo manual do editor no Neo: em Segurança do Windows → Proteção contra vírus
+e ameaças → Gerenciar configurações → Exclusões, avaliar e adicionar os caminhos
+locais de `node_modules` deste checkout, do cache do tsx (`%TEMP%\tsx-*`,
+selecionando os diretórios reais existentes) e do `content_cache` do Google
+DriveFS (identificar o diretório da conta em `%LOCALAPPDATA%\Google\DriveFS`).
+Exclusões reduzem a inspeção desses arquivos; o editor decide e aplica a mudança.
+Os scripts do projeto não alteram a configuração do Defender. Os logs continuam
+em `data/`, sincronizados pelo Drive.
+
+Depois do merge, o editor roda uma edição completa no Neo e compara os contadores
+`ReadTransferCount` do GoogleDriveFS e MsMpEng (`Get-CimInstance Win32_Process`)
+antes/depois, além do tempo ativo do disco durante os Stages 1 e 4 (meta: abaixo
+de 50% sustentados). Não há medição Windows validada pelos testes Linux.
