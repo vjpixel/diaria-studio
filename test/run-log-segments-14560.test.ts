@@ -119,6 +119,30 @@ describe("rotateRunLogIfNeeded (#14560)", () => {
     }
   });
 
+  it("carimbo sempre depois do segmento mais novo: relógio atrasado e mesmo ms não invertem a ordem de leitura", () => {
+    const { logPath, cleanup } = setup();
+    try {
+      // Cenário do CI da PR #14600: um processo lê o relógio, espera o lock e
+      // rotaciona DEPOIS de outro que leu um instante posterior. Com o
+      // carimbo lido fora do lock, o segmento mais novo ganhava o nome mais
+      // velho e as linhas do mesmo escritor saíam fora de ordem.
+      const later = new Date("2026-12-01T10:00:00.500Z");
+      const earlier = new Date("2026-12-01T10:00:00.100Z");
+      writeFileSync(logPath, line("velho"));
+      const r1 = rotateRunLogIfNeeded(logPath, 1000, { maxBytes: 100, now: later, tag: 99999 });
+      writeFileSync(logPath, line("novo"));
+      const r2 = rotateRunLogIfNeeded(logPath, 1000, { maxBytes: 100, now: earlier, tag: 11111 });
+      // Mesmo ms do anterior, com pid que ordena antes como texto.
+      writeFileSync(logPath, line("mais-novo"));
+      const r3 = rotateRunLogIfNeeded(logPath, 1000, { maxBytes: 100, now: later, tag: 1 });
+      assert.ok(r1.rotated && r2.rotated && r3.rotated);
+      assert.deepEqual(listRunLogSegments(logPath), [r1.segmentPath, r2.segmentPath, r3.segmentPath]);
+      assert.deepEqual(messages(readRunLogLines(logPath)), ["velho", "novo", "mais-novo"]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("rename que falha (EBUSY no Windows) não lança e não perde o ativo", () => {
     const { logPath, cleanup } = setup();
     try {
@@ -365,10 +389,16 @@ describe("escritores concorrentes (#14560)", () => {
       assert.ok(listRunLogSegments(logPath).length > 1, "houve rotação");
       const segDir = runLogSegmentsDir(logPath);
       assert.ok(!readdirSync(segDir).includes(".rotate.lock"), "lock solto no fim");
-      // Teto com concorrência: no máximo os eventos em voo dos outros escritores.
-      const lineMax = 80;
+      // Teto com concorrência: o arquivo passa do teto, mas pouco. Enquanto um
+      // processo segura o .rotate.lock, os outros recebem "locked" e gravam no
+      // ativo sem rotacionar (fail-soft: log nunca espera lock), então o
+      // excesso cresce com o tempo em que o dono do lock ficou fora da CPU, não
+      // só com 1 evento em voo por escritor. No CI (shard 3/4 da PR #14600) um
+      // segmento saiu com 1905 bytes contra um teto de 1500 + 4×80: o limite
+      // antigo era timing, não invariante. 3× o teto ainda pega o defeito que
+      // importa (ativo que nunca rotaciona chegaria a ~35 KB aqui).
       for (const f of listRunLogFiles(logPath)) {
-        assert.ok(statSync(f).size <= 1500 + writers.length * lineMax, `${f}: ${statSync(f).size} bytes`);
+        assert.ok(statSync(f).size <= 1500 * 3, `${f}: ${statSync(f).size} bytes`);
       }
     } finally {
       cleanup();

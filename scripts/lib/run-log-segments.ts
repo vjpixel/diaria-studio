@@ -28,8 +28,9 @@
  * segmento quando `tamanho atual + evento novo` passaria do teto. Com um
  * escritor por vez o segmento nunca passa do teto, salvo um evento sozinho
  * maior que ele. Com escritores concorrentes, cada um pode acrescentar o seu
- * evento depois da checagem do outro, então o excesso é limitado ao que
- * estava em voo. Escritores que não chamam a rotação (hooks em `.claude/`)
+ * evento depois da checagem do outro, e quem encontra o lock ocupado grava
+ * sem rotacionar, então o ativo passa do teto pelo que foi gravado enquanto o
+ * dono do lock trabalhava (pouco, mas sem limite fixo). Escritores que não chamam a rotação (hooks em `.claude/`)
  * só acrescentam ao ativo; a próxima chamada de `logEvent` ou `log-event.ts`
  * rotaciona. O arquivo legado (14,6 MB antes da #14560) vira um segmento
  * único na primeira rotação, acima do teto por construção.
@@ -211,6 +212,25 @@ function acquireLock(lockPath: string, nowMs: number): number | null {
 }
 
 /**
+ * Carimbo da rotação, lido SOB o lock: estritamente depois do segmento mais
+ * novo que já existe. A ordem de leitura é a ordem dos nomes, então o carimbo
+ * tem de crescer a cada rotação. Duas armadilhas que isso fecha (#14560, CI
+ * da PR #14600): (1) carimbo lido antes do lock deixa um processo que esperou
+ * nomear o segmento mais novo com um instante anterior ao do segmento que o
+ * outro acabou de criar, e as linhas do mesmo escritor saem fora de ordem;
+ * (2) duas rotações no mesmo milissegundo seriam ordenadas pelo pid, que não
+ * é cronológico. Empurrar 1 ms para frente mantém o invariante do `sinceMs`
+ * (todo evento do segmento é anterior ao carimbo).
+ */
+function rotationStamp(logPath: string, now: Date): Date {
+  const segs = listRunLogSegments(logPath);
+  if (segs.length === 0) return now;
+  const lastMs = segmentRotatedAtMs(logPath, basename(segs[segs.length - 1]));
+  if (lastMs === null || now.getTime() > lastMs) return now;
+  return new Date(lastMs + 1);
+}
+
+/**
  * Move o ativo para um segmento quando `tamanho + incomingBytes` passaria de
  * `maxBytes`. Chamar ANTES do append. Nunca lança.
  */
@@ -226,7 +246,6 @@ export function rotateRunLogIfNeeded(
   if (size === 0) return { rotated: false, reason: "empty" };
   if (size + incomingBytes <= maxBytes) return { rotated: false, reason: "below-cap" };
 
-  const now = deps.now ?? new Date();
   const dir = runLogSegmentsDir(logPath);
   try {
     mkdirSync(dir, { recursive: true });
@@ -234,7 +253,7 @@ export function rotateRunLogIfNeeded(
     return { rotated: false, reason: "rename-failed" };
   }
   const lockPath = join(dir, ".rotate.lock");
-  const fd = acquireLock(lockPath, now.getTime());
+  const fd = acquireLock(lockPath, (deps.now ?? new Date()).getTime());
   if (fd === null) return { rotated: false, reason: "locked" };
   try {
     // Rechecagem sob o lock: outro processo pode ter rotacionado entre o
@@ -243,6 +262,7 @@ export function rotateRunLogIfNeeded(
     if (again === null) return { rotated: false, reason: "missing" };
     if (again === 0) return { rotated: false, reason: "empty" };
     if (again + incomingBytes <= maxBytes) return { rotated: false, reason: "below-cap" };
+    const now = rotationStamp(logPath, deps.now ?? new Date());
     let target = join(dir, segmentFileName(logPath, now, deps.tag ?? process.pid));
     // Nunca sobrescrever: no POSIX o rename substitui o destino em silêncio.
     for (let i = 1; existsSync(target); i++) {
