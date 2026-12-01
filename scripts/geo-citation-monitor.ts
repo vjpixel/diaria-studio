@@ -35,7 +35,18 @@
  *
  * Uso:
  *   npx tsx scripts/geo-citation-monitor.ts [--dry-run] [--out <path>] [--panel geral|hubs|acervo|entidades]
- *     [--max-monthly-usd <n>] [--history-report]
+ *     [--max-monthly-usd <n>] [--history-report] [--with-codex] [--compare-codex]
+ *
+ * `--with-codex` (#14555): além dos provedores com API key, roda o provedor
+ * `codex` (Codex CLI na assinatura ChatGPT, `scripts/lib/geo-codex-provider.ts`)
+ * em série, numa série própria do `history.jsonl` (`provider: "codex"`,
+ * `model: "codex:<modelo>"`). Modelo/esforço/timeout em `platform.config.json
+ * → geo_citation_monitor_codex`. Teste em paralelo ao `openai`, antes de
+ * qualquer decisão de desligar a chave. Sem a flag, nada muda.
+ *
+ * `--compare-codex` (#14555, passo 3): sem rede, lê o `history.jsonl` e
+ * imprime, por pergunta, as citações do `openai` e do `codex` nas datas em
+ * que os dois rodaram.
  *
  * `--dry-run`: não faz nenhuma chamada de rede nem escreve o log — só
  * imprime quais providers estão configurados (key presente) e as perguntas
@@ -140,6 +151,47 @@ import {
   type HistoryReportInputRecord,
 } from "./lib/geo-citation-monitor.ts";
 import type { GeoCitationRecord } from "./lib/geo-citation-monitor.ts";
+import {
+  compareProvidersByQuestion,
+  readCodexGeoConfig,
+  runCodexGeoCitations,
+  CODEX_GEO_PROVIDER_ID,
+  type CodexRunner,
+} from "./lib/geo-codex-provider.ts";
+
+/**
+ * Runner do Codex injetável em teste (#14555): `main()` nunca recebe
+ * argumento, então os testes trocam o runner por aqui em vez de deixar a
+ * rodada com `--with-codex` chamar o `codex` real. `undefined` = runner real.
+ */
+let codexRunnerOverride: CodexRunner | undefined;
+export function setCodexRunnerForTest(run: CodexRunner | undefined): void {
+  codexRunnerOverride = run;
+}
+
+/** Lê os registros crus do `history.jsonl` pra `--compare-codex`. Linha
+ * ilegível é pulada; arquivo ausente devolve lista vazia. */
+function readHistoryRecordsForCompare(historyPath: string): GeoCitationRecord[] {
+  if (!existsSync(historyPath)) return [];
+  let raw: string;
+  try {
+    raw = readFileSync(historyPath, "utf8");
+  } catch {
+    return [];
+  }
+  const out: GeoCitationRecord[] = [];
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line) as Partial<GeoCitationRecord>;
+      if (typeof r.provider !== "string" || typeof r.question !== "string" || typeof r.date !== "string") continue;
+      out.push({ ...(r as GeoCitationRecord), cited: Boolean(r.cited), panel: normalizeHistoryPanel(r.panel) });
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
 
 /** Normaliza `panel` (campo cru, possivelmente ausente/legado/desconhecido)
  * pro conjunto atual de painéis válidos — mesma regra de leitura repetida
@@ -527,11 +579,11 @@ export function listSafeBackupConflictFiles(logPath: string): string[] {
  */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/geo-citation-monitor.ts",
-  booleans: ["dry-run", "strict", "history-report"],
+  booleans: ["dry-run", "strict", "history-report", "with-codex", "compare-codex"],
   values: ["out", "panel", "max-monthly-usd"],
   usage: [
     "uso: npx tsx scripts/geo-citation-monitor.ts [--dry-run] [--strict] [--history-report] [--out <path>]",
-    "  [--panel geral|hubs|acervo|entidades] [--max-monthly-usd <n>] [--help | -h]",
+    "  [--panel geral|hubs|acervo|entidades] [--max-monthly-usd <n>] [--with-codex] [--compare-codex] [--help | -h]",
     "",
     "Sem --dry-run consulta as APIs pagas dos providers com key configurada.",
     "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 2 sem rodar nada (#12528).",
@@ -546,6 +598,8 @@ async function main(): Promise<number> {
   // Ver docstring do topo: rigidez é opt-in porque na mão "sem key" é estado
   // válido (#4616), mas no caminho agendado exit 0 sem medição é mentira.
   const strict = flags.has("strict");
+  // #14555: provedor `codex` (assinatura ChatGPT) só com a flag explícita.
+  const withCodex = flags.has("with-codex");
   const outPath = values["out"] ?? DEFAULT_GEO_CITATIONS_LOG_PATH;
   // #4900 item a / #8334 / #8344: painel "geral" (default, GEO_QUESTIONS),
   // "hubs" (GEO_HUB_QUESTIONS), "acervo" (GEO_ACERVO_QUESTIONS) ou
@@ -615,6 +669,24 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  // #14555 (passo 3): comparação openai × codex por pergunta, sem rede.
+  if (flags.has("compare-codex")) {
+    const { dates, rows } = compareProvidersByQuestion(readHistoryRecordsForCompare(outPath));
+    console.log(
+      `[geo-citation-monitor] comparação openai × codex por pergunta em ${outPath} — ` +
+        (dates.length ? `datas pareadas: ${dates.join(", ")}` : "nenhuma data em que os dois rodaram") +
+        ". Erro conta como erro, nunca como \"não citado\".",
+    );
+    for (const row of rows) {
+      console.log(
+        `  [${row.panel}] ${row.question}\n` +
+          `      openai: ${row.a.cited}/${row.a.valid} citaram (${row.a.errors} erro(s)) | ` +
+          `codex: ${row.b.cited}/${row.b.valid} citaram, ${row.b.citedInSources} com o domínio nas buscas (${row.b.errors} erro(s))`,
+      );
+    }
+    return 0;
+  }
+
   const configured = GEO_PROVIDERS.filter((p) => Boolean(process.env[p.envKey]));
   const missing = GEO_PROVIDERS.filter((p) => !process.env[p.envKey]);
 
@@ -625,6 +697,13 @@ async function main(): Promise<number> {
   if (missing.length > 0) {
     console.log(
       `[geo-citation-monitor] providers SEM API key (pulados, fail-soft): ${missing.map((p) => `${p.label} (${p.envKey})`).join(", ")}.`,
+    );
+  }
+  const codexCfg = withCodex ? readCodexGeoConfig() : undefined;
+  if (codexCfg) {
+    console.log(
+      `[geo-citation-monitor] provider codex LIGADO (--with-codex, #14555): assinatura ChatGPT, modelo ${codexCfg.model}, ` +
+        `esforço ${codexCfg.reasoningEffort}, timeout ${codexCfg.timeoutSeconds}s por pergunta, em série.`,
     );
   }
 
@@ -652,7 +731,7 @@ async function main(): Promise<number> {
   // é o modo de falha que deixou este monitor inerte desde o #4616. Na mão,
   // continua sendo 0 — "sem key configurada" é estado válido, decisão
   // deliberada do #4616 que esta PR não reverte. Achado do fleet review #4754.
-  if (configured.length === 0) {
+  if (configured.length === 0 && !codexCfg) {
     const msg =
       "[geo-citation-monitor] nenhum provider configurado — nenhuma medição foi feita. " +
       "Configure ANTHROPIC_API_KEY/OPENAI_API_KEY/GEMINI_API_KEY/PERPLEXITY_API_KEY (ver .env.example) e rode de novo.";
@@ -690,6 +769,12 @@ async function main(): Promise<number> {
 
   const priorErrorHistory = readHistoryErrorsForPanel(outPath, panel);
   const records = await runGeoCitationMonitor(process.env, questions, undefined, undefined, undefined, undefined, panel);
+  if (codexCfg) {
+    const codexStart = Date.now();
+    records.push(...(await runCodexGeoCitations(questions, panel, codexCfg, codexRunnerOverride)));
+    // Medir a duração é parte do teste (#14555, "Custos e limites conhecidos").
+    console.log(`[geo-citation-monitor] codex: ${questions.length} perguntas em ${((Date.now() - codexStart) / 1000).toFixed(0)}s.`);
+  }
   appendGeoCitationLog(records, outPath);
 
   const summary = summarizeGeoCitationRecords(records);
@@ -755,7 +840,7 @@ async function main(): Promise<number> {
   // history.jsonl. Não é fatal (nunca muda o exit code) — é um aviso, no
   // molde do aviso de 429 acima, capturado pelo mesmo `.monitor.log`.
   if (previousRound) {
-    const currentProviderIds = configured.map((p) => p.id);
+    const currentProviderIds = [...configured.map((p) => p.id), ...(codexCfg ? [CODEX_GEO_PROVIDER_ID] : [])];
     const dropCheck = detectProviderDrop(previousRound.providers, currentProviderIds);
     if (dropCheck.dropped) {
       console.warn(
