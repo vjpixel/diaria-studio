@@ -126,7 +126,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * Audiência-alvo do envio extra (decisão 2 do #4482 — só Mantenedor/Patrono,
- * nunca a base inteira), gravada no state só como METADADO de auditoria.
+ * nunca a base inteira; o Clube entrou no #12613, junto com
+ * `APOIADORES_MENSAL_NIVEIS`), gravada no state só como METADADO de auditoria.
  *
  * #7633: derivada do catálogo de segmentos do KIT (era o da Beehiiv), pra que
  * o registro cite a plataforma em que o envio de fato acontece. Continua sendo

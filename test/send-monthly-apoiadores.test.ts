@@ -4,9 +4,10 @@
  * `APOIADORES_TARGET_SEGMENT_NAMES` é derivado de `APOIO_SEGMENTS_CANONICAL`
  * (`scripts/lib/apoio-segments-canonical-kit.ts`, #4436) em vez de strings
  * hardcoded de novo — este teste trava que o filtro continua pegando
- * EXATAMENTE os 2 segmentos-alvo (decisão 2 do #4482: só Mantenedor/Patrono,
- * nunca Amigo/Apoiador/Todos/Nenhum nem a base inteira) mesmo se a lista
- * canônica for reordenada ou ganhar segmentos novos no futuro.
+ * EXATAMENTE os 3 segmentos-alvo (Apoiador/Mantenedor/Patrono desde o #12613,
+ * que desceu a Retrospectiva para o Clube; antes, decisão 2 do #4482, só
+ * Mantenedor/Patrono), nunca Amigo/Todos/Nenhum nem a base inteira, mesmo se
+ * a lista canônica for reordenada ou ganhar segmentos novos no futuro.
  *
  * Não testamos `main()`/`renderMonthlyApoiadoresBrevoEmail` fim-a-fim aqui
  * (#7121 trocou o render de Beehiiv pra Brevo — mesma limitação, nome
@@ -21,12 +22,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { APOIADORES_TARGET_SEGMENT_NAMES } from "../scripts/send-monthly-apoiadores.ts";
 
-test("APOIADORES_TARGET_SEGMENT_NAMES: exatamente Mantenedor + Patrono (decisão 2 do #4482)", () => {
-  assert.deepEqual([...APOIADORES_TARGET_SEGMENT_NAMES].sort(), ["Apoio — Mantenedor", "Apoio — Patrono"]);
+test("APOIADORES_TARGET_SEGMENT_NAMES: exatamente Apoiador + Mantenedor + Patrono (Clube+, #12613)", () => {
+  assert.deepEqual([...APOIADORES_TARGET_SEGMENT_NAMES].sort(), [
+    "Apoio — Apoiador",
+    "Apoio — Mantenedor",
+    "Apoio — Patrono",
+  ]);
 });
 
-test("APOIADORES_TARGET_SEGMENT_NAMES: nunca inclui Amigo/Apoiador/Todos/Nenhum", () => {
-  for (const forbidden of ["Apoio — Amigo", "Apoio — Apoiador", "Apoio — Todos", "Apoio — Nenhum"]) {
+test("APOIADORES_TARGET_SEGMENT_NAMES: nunca inclui Amigo/Todos/Nenhum", () => {
+  for (const forbidden of ["Apoio — Amigo", "Apoio — Todos", "Apoio — Nenhum"]) {
     assert.ok(!APOIADORES_TARGET_SEGMENT_NAMES.includes(forbidden), `${forbidden} não deveria estar no envio extra`);
   }
 });

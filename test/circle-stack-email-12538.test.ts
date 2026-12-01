@@ -243,8 +243,9 @@ const notFound = new KitApiError("/broadcasts/901", 404, "not found");
 const record = (paths: { publishedPath: string }) => JSON.parse(readFileSync(paths.publishedPath, "utf8"));
 
 describe("publish-circle-stack-email-kit (#12538)", () => {
-  it("audiência é só Núcleo (patrono)", () => {
-    assert.deepEqual([...STACK_EMAIL_NIVEIS], ["patrono"]);
+  it("audiência é Clube e acima; Comunidade fica fora (#12613)", () => {
+    assert.deepEqual([...STACK_EMAIL_NIVEIS], ["apoiador", "mantenedor", "patrono"]);
+    assert.ok(!STACK_EMAIL_NIVEIS.includes("amigo"));
   });
 
   it("dry-run grava a prévia, lista o que recusaria e não chama o Kit", async () => {

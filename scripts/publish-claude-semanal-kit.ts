@@ -3,8 +3,8 @@
  * scripts/publish-claude-semanal-kit.ts (#14329)
  *
  * Envio do e-mail semanal "Claude na semana" pelo Kit, à audiência da tag
- * `platform.config.json` → `kit_claude_semanal.audience_tag` (fase de teste:
- * Núcleo). Lê o rascunho do writer (`data/claude-semanal/{AAMMDD}/_internal/02-draft.json`),
+ * `platform.config.json` → `kit_claude_semanal.audience_tag` (Clube+ desde
+ * 30/11/2026, #12613; antes, fase de teste com o Núcleo). Lê o rascunho do writer (`data/claude-semanal/{AAMMDD}/_internal/02-draft.json`),
  * renderiza com `lib/claude-semanal.ts` e cria o broadcast AGENDADO para o
  * horário configurado (default domingo 08:00 BRT). Em `/diaria-claude-semanal`,
  * o dry-run e o `--check-audience` rodam no Passo 5 (prévia) e o `--send` só no

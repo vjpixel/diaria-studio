@@ -244,7 +244,7 @@ export function buildMensalApoiadoresKitCampaign(ciclo: string, posicao: string)
  *
  * Fonte própria pelo motivo de sempre: não misturar a atribuição deste envio
  * (raro, audiência de apoiadores) com a da diária (`kit`) nem com a do digest
- * mensal de apoiadores (`mensal-apoiadores-kit`, R$25+). Consumido por
+ * mensal de apoiadores (`mensal-apoiadores-kit`, R$10+ desde o #12613). Consumido por
  * `scripts/lib/artigo-especial-email-render.ts`.
  */
 export const ARTIGO_ESPECIAL_EMAIL_UTM_SOURCE = "artigo-especial-email";
@@ -1260,7 +1260,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
   },
   {
     id: "stack-email",
-    label: "Post semanal da Stack (e-mail, apoio Núcleo)",
+    label: "Post semanal da Stack (e-mail, apoio Clube+)",
     source: STACK_EMAIL_UTM_SOURCE,
     medium: STACK_EMAIL_UTM_MEDIUM,
     campaignPattern: "stack-{cycle}",

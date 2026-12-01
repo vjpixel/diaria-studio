@@ -9,8 +9,8 @@
  * `sync-apoio-claude-semanal-tag-kit.ts`.
  *
  * Decisões do editor (27/11/2026, issue #14329):
- *   - Fase de teste só com o Núcleo (`patrono`). O público definitivo não foi
- *     decidido: a audiência é CONFIG (`kit_claude_semanal.audience_niveis` +
+ *   - Público: Clube e acima desde 30/11/2026 (#12613; antes, fase de teste só
+ *     com o Núcleo). A audiência é CONFIG (`kit_claude_semanal.audience_niveis` +
  *     `audience_tag`), nunca constante de código. Trocar o público é editar o
  *     config e rodar o sync da tag.
  *   - Só fontes oficiais da Anthropic/Claude, nada de comunidade/terceiros

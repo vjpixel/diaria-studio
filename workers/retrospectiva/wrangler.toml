@@ -42,7 +42,7 @@ custom_domain = true
 binding = "ARTICLES"
 id = "bcdffe6c2daf452d95824429231f9dd3"
 
-# Allowlist de e-mails com apoio Mantenedor/Patrono (R$25+), chave `emails`
+# Allowlist de e-mails com apoio Clube/Conselho/Núcleo (R$10+, #12613), chave `emails`
 # (JSON array), populada por `scripts/build-apoiador-allowlist.ts --push`. É o
 # MESMO namespace que o `artigo-mensal` usava — só o gate de `/AAMM` consulta.
 # Fail-closed: namespace ausente/vazio/corrompido = ninguém passa.

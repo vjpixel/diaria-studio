@@ -163,7 +163,7 @@ npx tsx scripts/publish-circle-stack.ts --publish-monday {AAMMDD}
 ```
 
 Re-renderiza com o texto novo (a seleção é reusada). Rodar também o dry-run do
-e-mail aos apoiadores Núcleo (#12538), que grava
+e-mail aos apoiadores Clube+ (#12538, #12613), que grava
 `_internal/circle-stack-email-preview.html` e não chama o Kit:
 
 ```bash
@@ -238,7 +238,7 @@ depois da aprovação a invalida (a task não envia e manda "Não enviado"):
 aprovar de novo. Desfazer: `--revoke --publish-monday {AAMMDD}`.
 
 Na segunda às 06:00 a task envia ao Circle, depois envia o mesmo post por
-e-mail aos apoiadores Núcleo pelo Kit (#12538, tag `kit_stack.audience_tag`,
+e-mail aos apoiadores Clube+ pelo Kit (#12538, tag `kit_stack.audience_tag`,
 só com o ciclo aprovado, mesmo se o Circle falhar) e manda e-mail ao editor com o resultado:
 Publicado, Ambíguo (conferir no Radar), Falhou (erro literal) ou Não enviado
 (sem aprovação, fora da segunda ou trava da seleção). Ela nunca repete o envio
@@ -249,14 +249,14 @@ nem usa `--force`.
 Publicar é irreversível para terceiros (critério 1 de "Perguntar é exceção"),
 então a skill para UMA vez: `AskUserQuestion` com a prévia do Passo 5 à mão —
 "Publicar agora no Radar de Notícias Stack e enviar o e-mail aos apoiadores
-Núcleo?" (opções: publicar / não publicar). `AskUserQuestion` falhando = halt banner (#3938), nunca publicar
+do Clube para cima?" (opções: publicar / não publicar). `AskUserQuestion` falhando = halt banner (#3938), nunca publicar
 sem a resposta. Com o "publicar":
 
 ```bash
 npx tsx scripts/publish-circle-stack.ts --publish-monday {AAMMDD} --publish
 ```
 
-Depois, o e-mail aos apoiadores Núcleo (#12538), mesmo se o envio ao Circle
+Depois, o e-mail aos apoiadores Clube+ (#12538), mesmo se o envio ao Circle
 falhar por erro de entrega (a confirmação do editor cobre os dois). Ele
 reaplica as travas de conteúdo do Circle (`circle_stack.enabled`, link fora das
 regras, título não revisado): se o Circle recusou o conteúdo, o e-mail recusa

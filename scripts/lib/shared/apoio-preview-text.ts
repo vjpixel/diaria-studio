@@ -2,7 +2,8 @@
  * scripts/lib/shared/apoio-preview-text.ts (#7867 item 2)
  *
  * Preview text fixo dos DOIS canais pagos de apoio (Retrospectiva do Mês —
- * Mantenedor/Patrono, R$25+ — e Artigo Especial — Apoiador, R$10+). Decisão
+ * Clube/Conselho/Núcleo, R$10+ desde o #12613 — e Artigo Especial — Clube,
+ * R$10+). Decisão
  * do editor, 09/09/2026: nestes dois canais o `preview_text` deixa de ser
  * teaser derivado do conteúdo e passa a ser sinalização de exclusividade no
  * inbox — o assinante identifica a recompensa paga antes de abrir.

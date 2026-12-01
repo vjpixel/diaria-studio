@@ -1,7 +1,7 @@
 /**
  * scripts/lib/circle-stack-email-render.ts (#12538)
  *
- * Render PURO do e-mail do post semanal da Stack aos apoiadores Núcleo:
+ * Render PURO do e-mail do post semanal da Stack aos apoiadores (Clube+, #12613):
  * assunto, preview e HTML a partir da MESMA seleção aprovada que vai ao
  * Circle (`circle-stack-selection.json`).
  *
