@@ -81,7 +81,7 @@ export const STAGE5_PROBLEM_ACTIONS: Record<Stage5ProblemKind, string> = {
   no_hash:
     "sentinel do Stage 4 sem hash (código defasado no host que aprovou): atualizar o código lá e re-rodar a Etapa 4 para regravar o sentinel",
   diverged:
-    "conteúdo diferente do aprovado: aguardar o sync; se o editor ajustou depois do gate de propósito, ele confirma --force, ou re-rodar a Etapa 4",
+    "conteúdo diferente do aprovado: aguardar o sync; se o editor ajustou depois do gate de propósito, usar pipeline-sentinel.ts refresh-hashes --edition AAMMDD --step 4 --reason \"ajuste editorial confirmado\", ou ele confirma --force",
   edition_url_invalid:
     "_internal/05-edition-url.txt inválido: conferir/regravar com resolve-edition-url.ts e re-rodar",
 };
