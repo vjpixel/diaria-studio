@@ -67,7 +67,7 @@
  * @see scripts/aggregate-session-tokens.ts (consumidor — categoria coordinator)
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { logEvent, resolveRunLogPath } from "./lib/run-log.ts";
@@ -79,6 +79,7 @@ import {
 } from "./lib/session-transcript.ts";
 import { findTranscript } from "./lib/effective-model-probe.ts";
 import { editionMatches, resolveEmitterEdition } from "./lib/overnight-round-edition.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 /** Kinds que têm coordenador e emitem `coordinator_tokens_estimate`. */
 export const COORDINATOR_KINDS = ["overnight", "develop", "continuo"] as const;
@@ -295,7 +296,7 @@ export function estimateCoordinatorUsage(opts: {
 
   const logPath = resolveRunLogPath(rootDir);
   const lastFiniteTokens = lastCoordinatorCumulativeBase(
-    existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [],
+    readRunLogLines(logPath),
     edition,
     agent,
     sessionId,

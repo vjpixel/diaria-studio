@@ -8,6 +8,7 @@ import { run as checkReplicatedAbsence } from "./check-replicated-absence.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { readRunLogText } from "./lib/run-log-segments.ts";
 
 interface Expected { cycle: string; publishMonday: string; fireAt: string }
 type Row = Record<string, unknown>;
@@ -81,7 +82,7 @@ export async function run(root: string, dryRun: boolean, now = new Date(), send 
     if (!dryRun && readJson(statePath)?.fireAt === expected.fireAt) continue;
     const paths = ["ln-feed-post-mention.json", "ln-article-mention.json"].map(p => resolve(internal, p));
     const rotationPath = resolve(root, "data/social-schedule-rotation.jsonl");
-    const problems = evaluate(expected, paths.map(readJson), readLines(rotationPath), readLines(resolve(root, "data/run-log.jsonl")), now);
+    const problems = evaluate(expected, paths.map(readJson), readLines(rotationPath), jsonLines(readRunLogText(resolve(root, "data/run-log.jsonl"))), now);
     if (!problems.length) continue;
     const evidence = [...paths, rotationPath].filter(p => !existsSync(p)).map(p => checkReplicatedAbsence(["--file", p], root).output);
     const body = [

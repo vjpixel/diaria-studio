@@ -145,6 +145,7 @@ import {
   CI_WAIT_TIMEOUT_MIN,
   OVERNIGHT_STALL_THRESHOLD_MIN,
 } from "./lib/overnight-stall-threshold.ts";
+import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
 
 // ---------------------------------------------------------------------------
 // Pure / injectable helpers (exported for tests — #633)
@@ -704,11 +705,11 @@ function scanRunLogLastTs(
   accept: (event: RunLogScanEvent, ts: number) => boolean,
 ): number | null {
   const logPath = resolveRunLogPath(rootDir);
-  if (!existsSync(logPath)) return null;
+  if (!runLogExists(logPath)) return null;
 
   let content: string;
   try {
-    content = readFileSync(logPath, "utf-8");
+    content = readRunLogText(logPath);
   } catch {
     return null;
   }
