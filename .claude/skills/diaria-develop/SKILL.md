@@ -1,6 +1,6 @@
 ---
 name: diaria-develop
-description: Sessão de desenvolvimento SUPERVISIONADA, com o editor presente — trabalha o backlog aberto inteiro em 4 ondas (#4319, o padrão) ou só o bloqueado (`goal_policy=blocked_only`), desbloqueia ao vivo e leva ao merge em paralelo. Uso — `/diaria-develop [AAMMDD] [--issues N,M] [--only A-E] [--dry-run] [--serial]`.
+description: Sessão de desenvolvimento SUPERVISIONADA, com o editor presente — trabalha o backlog aberto inteiro em 4 ondas (#4319, o padrão) ou só o bloqueado (`goal_policy=blocked_only`), desbloqueia ao vivo e leva ao merge em paralelo. Uso — `/diaria-develop [AAMMDD] [--issues N,M] [--only A-E] [--bugs] [--priority P0,P1,P2,P3] [--track overnight|develop|agendada|bloqueada|fora-de-rodada] [--wave-policy auto|per_wave] [--dry-run] [--no-implement] [--serial]`.
 disable-model-invocation: true
 model: claude-opus-5-5
 effort: medium

@@ -1,6 +1,6 @@
 ---
 name: diaria-manual-bolso
-description: Rotina mensal do Manual de Bolso e da Hora Prática (#14545) — produz o guia do tema do mês, publica atrás do gate de apoio R$ 25+, posta no apoia.se, avisa por e-mail Kit e convida o Núcleo. Gate único antes de publicar; requer a máquina do editor. Uso — `/diaria-manual-bolso [AAMM] [--skip ...] [--dry-run]`.
+description: Rotina mensal do Manual de Bolso e da Hora Prática (#14545) — produz o guia do tema do mês, publica atrás do gate de apoio R$ 25+, posta no apoia.se, avisa por e-mail Kit e convida o Núcleo. Gate único antes de publicar. Standalone, não encadeia; requer a máquina do editor. Uso — `/diaria-manual-bolso [AAMM] [--skip pagina,email,apoiase,hora-pratica] [--dry-run]`.
 ---
 
 # /diaria-manual-bolso
