@@ -104,7 +104,8 @@ it("--restore --from: warnings do swap filho e passo do 4º post social chegam a
     assert.equal(restored.status, 0, restored.stderr);
     const out = JSON.parse(restored.stdout);
     assert.ok(Array.isArray(out.warnings), `restore sem warnings: ${restored.stdout}`);
-    assert.match(out.warnings.join("\n"), /RADAR com \d+ itens/);
+    // Só "RADAR": a redação do aviso muda com a #14540 ("RADAR com N itens" → "RADAR: N > cap M").
+    assert.match(out.warnings.join("\n"), /RADAR/);
     assert.ok(
       out.next_steps.some((s: string) => s.startsWith("O item promovido era o do 4º post social")),
       `next_steps sem o passo do 4º post: ${JSON.stringify(out.next_steps)}`,
