@@ -290,6 +290,12 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
     assert.equal(verifyManualDeBolsoAudience(buildTagFilter(7), f).verified, false);
   });
 
+  it("o sync da tag do guia aplica o opt-out do kind \"guia\" da central de preferências (#14537)", () => {
+    const src = readFileSync(resolve(ROOT, "scripts/sync-apoio-manual-de-bolso-tag-kit.ts"), "utf8");
+    assert.match(src, /loadSyncOptOut\(rootDir, "guia", log\)/);
+    assert.match(src, /^\s+optOut,$/m);
+  });
+
   it("público desconhecido é erro, nunca default", () => {
     assert.equal(parseManualDeBolsoPublico("guia"), "guia");
     assert.throws(() => parseManualDeBolsoPublico("conselho"), ManualDeBolsoGuardError);

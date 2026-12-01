@@ -25,6 +25,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { runKitApoioTagSync } from "./lib/kit-apoio-tag-sync.ts";
+import { loadSyncOptOut } from "./lib/apoio-preferencias-store.ts";
 import {
   MANUAL_DE_BOLSO_PUBLICO_NIVEIS,
   ManualDeBolsoGuardError,
@@ -53,6 +54,11 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     return;
   }
 
+  // #14537: o aviso do guia é o kind "guia" da central de preferências do
+  // apoio (só lido com o piloto ligado). O convite da Hora Prática não é um
+  // kind da central, então não há opt-out para ele.
+  const optOut = publico === "guia" ? await loadSyncOptOut(rootDir, "guia", log) : undefined;
+
   const niveis = MANUAL_DE_BOLSO_PUBLICO_NIVEIS[publico];
   log(`público ${publico}: tag "${tag.tagName}" ← apoio_nivel ${niveis.join("/")}`);
   const result = await runKitApoioTagSync({
@@ -62,6 +68,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     forceBlastRadius: hasFlag(argv, "force-blast-radius"),
     config: kitConfigResult.config,
     log,
+    optOut,
   });
 
   if (result.blastRadiusBlocked || result.failed > 0) process.exit(1);

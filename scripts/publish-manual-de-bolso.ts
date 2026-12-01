@@ -34,7 +34,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { uploadTextToWorkerKV, getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
@@ -130,7 +130,7 @@ export function folderMonthMismatch(aamm: string, dir: string): string | null {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  const aamm = getArg(argv, "aamm");
+  const aamm = getStringArg(argv, "aamm", { example: "2612" });
   if (hasFlag(argv, "check")) {
     if (!aamm || !parseManualDeBolsoAamm(aamm)) throw new ManualDeBolsoInputError(`--aamm inválido: "${aamm ?? ""}"`);
     loadProjectEnv(REPO_ROOT);
@@ -144,7 +144,7 @@ async function main(): Promise<void> {
     if (Object.values(presentes).some((p) => !p)) process.exit(1);
     return;
   }
-  const dirArg = getArg(argv, "dir");
+  const dirArg = getStringArg(argv, "dir", { example: "data/manual-de-bolso/2612-guia-de-prompts" });
   if (!aamm || !dirArg) {
     throw new ManualDeBolsoInputError("uso: --aamm AAMM --dir <pasta do guia> [--push]");
   }
