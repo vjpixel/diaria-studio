@@ -120,8 +120,9 @@ cada parágrafo.
 
 **Alarme de conferência pós-publicação do LinkedIn semanal (#14427):** task
 `Diaria-LinkedIn-Weekly-Postpublish-Alarm`, a cada 2h (era segunda 14:00 até o #14447),
-`scripts/linkedin-weekly-postpublish-alarm.ts`. **DECLARADA — não armada nesta
-implementação.** Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
+`scripts/linkedin-weekly-postpublish-alarm.ts`. **ARMADO** em `300` (confirmado
+ao vivo em 01/12/2026, #14497: timer `enabled`, `OnCalendar=*-*-* 0/2:00:00
+America/Sao_Paulo`, último disparo 19:00 UTC com `Result=success`). Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
 espera pelo menos 3h após `fireAt`, exige os dois resultados com `em` posterior
 e o registro `linkedin_article` da segunda; erro do agent no mesmo ciclo também
 alarma. Consulta `check-replicated-absence.ts`: ausência no 300 é inconclusiva
@@ -129,7 +130,7 @@ até conferir o Neo/sync. E-mail direto ao editor, deduplicado por `fireAt`
 só após envio bem-sucedido; falha sai 1 e permite retry. `--dry-run` não envia
 nem grava. Caminho manual no Neo: roteiro
 `.claude/skills/diaria-linkedin-semanal/postpublish-check-task.md`.
-Arme no 300 após integrar esta PR e #14425: gerar com
+Para rearmar (ex.: em máquina nova): gerar com
 `npx tsx scripts/setup-systemd-timers.ts --task Diaria-LinkedIn-Weekly-Postpublish-Alarm`,
 copiar as units para `~/.config/systemd/user/`, criar o carimbo do timer antes
 de habilitar (evita catch-up de `Persistent=true`, receita impressa pelo gerador),
