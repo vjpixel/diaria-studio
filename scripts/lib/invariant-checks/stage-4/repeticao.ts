@@ -435,7 +435,7 @@ export function checkStaleHighlightRepeat(
   const aammdd = basename(editionDir);
   const past = readPastStoryItems(editionsRoot, aammdd, 0, STALE_HIGHLIGHT_WINDOW_DAYS);
   return findStaleHighlightRepeats(highlights, past, aammdd).map((w) => ({
-    rule: "stale-highlight-repeat", source_issue: "#13313", severity: "warning" as const, file,
+    rule: "stale-highlight-repeat", source_issue: "#13313", severity: w.kind === "study" && w.days <= 14 ? "error" as const : "warning" as const, file,
     message: formatStaleHighlightWarning(w),
   }));
 }
