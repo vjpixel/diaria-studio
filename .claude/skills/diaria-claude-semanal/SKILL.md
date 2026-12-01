@@ -1,6 +1,6 @@
 ---
 name: diaria-claude-semanal
-description: E-mail semanal "Claude na semana" (#14329) para quem ASSINA o Claude tirar o máximo da ferramenta — coleta as atualizações OFICIAIS da semana (Anthropic News, blog do Claude, release notes dos apps e da plataforma, releases do Claude Code, Engineering, Academy), escreve de 8 a 15 itens com resumo + "como usar" (agente `claude-semanal-writer`, humanizador, Clarice), valida (fonte oficial, dedup entre semanas, volume, cópia), mostra a prévia com a contagem da tag e o horário num gate, e só com a aprovação do editor agenda o broadcast Kit (não público) para domingo 08:00 BRT. Público — Clube e acima (desde 30/11/2026), em `platform.config.json` → `kit_claude_semanal`. Nunca pula semana. Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
+description: E-mail semanal "Claude na semana" (#14329) para quem ASSINA o Claude tirar o máximo da ferramenta — coleta as atualizações OFICIAIS da semana (Anthropic News, blog do Claude, release notes dos apps e da plataforma, releases do Claude Code, Engineering, Academy), escreve de 8 a 15 itens com resumo + "como usar" (agente `claude-semanal-writer`, humanizador, Clarice), valida (fonte oficial, dedup entre semanas, volume, cópia), mostra a prévia com a contagem da tag e o horário num gate, e só com a aprovação do editor agenda o broadcast Kit (não público) para domingo 08:00 BRT. Público — Conselho e Núcleo (#14544; nome público "Claude em Dia"), em `platform.config.json` → `kit_claude_semanal`. Nunca pula semana. Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
 disable-model-invocation: true
 ---
 
@@ -11,8 +11,11 @@ apps web, desktop e mobile, Claude Code) e quer tirar o máximo da ferramenta.
 Critério de entrada de cada item: **isso muda o que um assinante consegue fazer
 com o Claude?** Decisões do editor em 27/11/2026 (#14329):
 
-- **Público:** Clube e acima (`apoiador`, `mantenedor`, `patrono`), decisão do
-  editor de 30/11/2026 (#12613; até ali, fase de teste só com o Núcleo). É
+- **Público:** Conselho e Núcleo (`mantenedor`, `patrono`), decisão do editor
+  de 30/11/2026 publicada no apoia.se e nos e-mails de 01/12 (#14544, #12613),
+  onde a recompensa se chama **Claude em Dia**. O Clube recebe o Atualiza AI
+  (e-mail da Stack, `/diaria-stack`). Antes era fase de teste só com o Núcleo
+  e, entre o #14534 e o #14544, a config ficou em Clube e acima. É
   config, não código:
   `platform.config.json` → `kit_claude_semanal.audience_niveis` /
   `audience_tag` (+ `preview_text`, `footer_note`). Trocar o público é editar o
@@ -21,6 +24,11 @@ com o Claude?** Decisões do editor em 27/11/2026 (#14329):
   (`isOfficialClaudeUrl` em `scripts/lib/claude-semanal.ts` barra o resto).
 - **Formato:** resumo de 2 a 3 frases + uma linha "como usar" por item, nas
   seções Lançamentos, No dia a dia, Claude Code e Aprenda.
+- **Selo "Plano gratuito: sim/não"** (#14538): por item, só quando o candidato
+  diz em que planos o recurso vale, com o trecho literal da fonte no campo
+  `plano_gratuito`. Selo sem trecho, ou com trecho que não está no candidato,
+  aparece como problema na prévia (Passo 5) e trava o `--send`. Regra:
+  `context/selo-plano-gratuito.md`.
 - **Rotina própria,** fora do `/diaria-pacote-semanal`.
 - **Nunca pula semana.** Semana fraca completa com No dia a dia, Claude Code e
   Aprenda e, se faltar, amplia a coleta nas fontes oficiais. O gate não tem
@@ -138,7 +146,7 @@ Igual à diária, sobre `02-draft.json` ({D}): este passo roda o humanizador e
 chama a Clarice; nenhum script faz isso sozinho.
 
 1. Humanizador, passe completo:
-   Skill("humanizador", "Leia {D}, humanize SÓ os campos intro, subject_options, subject e, em cada item de sections[].items, title, resumo e como_usar (passe completo), e salve no mesmo arquivo sem tocar week, id nem url. Tetos: subject e cada subject_option até 52 caracteres; intro 320; title 120; resumo 2 a 3 frases e 480 caracteres; como_usar uma linha e 220 caracteres. Sem markdown, sem URL, sem emoji, sem seta, sem bajulação. Nomes de produto e de recurso ficam como estão.")
+   Skill("humanizador", "Leia {D}, humanize SÓ os campos intro, subject_options, subject e, em cada item de sections[].items, title, resumo e como_usar (passe completo), e salve no mesmo arquivo sem tocar week, id, url nem plano_gratuito (o trecho é cópia literal da fonte, #14538). Tetos: subject e cada subject_option até 52 caracteres; intro 320; title 120; resumo 2 a 3 frases e 480 caracteres; como_usar uma linha e 220 caracteres. Sem markdown, sem URL, sem emoji, sem seta, sem bajulação. Nomes de produto e de recurso ficam como estão.")
 2. Clarice: `mcp__clarice__correct_text` sobre a intro, o assunto e o resumo e
    o "como usar" de cada item; filtrar com
    `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`

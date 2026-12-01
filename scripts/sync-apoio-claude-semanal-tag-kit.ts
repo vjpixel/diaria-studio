@@ -5,7 +5,7 @@
  * Converge a membresia da TAG de audiência do e-mail semanal "Claude na
  * semana" (`platform.config.json` → `kit_claude_semanal.audience_tag`) com
  * quem tem `apoio_nivel` nos níveis de `kit_claude_semanal.audience_niveis`
- * (Clube+ desde 30/11/2026, #12613; antes, só Núcleo). Mesmo runner genérico
+ * (Conselho e Núcleo, #14544; antes, teste só com o Núcleo). Mesmo runner genérico
  * (`runKitApoioTagSync`) dos outros syncs de tag de apoio; racional (por que
  * TAG e não segmento, por que é PROJEÇÃO) em `scripts/lib/shared/kit-apoio-tag.ts`.
  *

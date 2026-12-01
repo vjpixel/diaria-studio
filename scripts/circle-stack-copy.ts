@@ -140,7 +140,8 @@ export async function runCircleStackCopy(argv: string[], rootDir: string = ROOT)
   // #12549 review: sem descrição do vídeo, a linha OK diz por quê.
   const videoPart = copy.videoDescription !== undefined ? " + descrição do vídeo" : `; sem descrição do vídeo: ${video.reason ?? "?"}`;
   if (!apply) {
-    console.log(`OK: abertura + ${copy.notes.length} descrição(ões)${videoPart}, válidas para o ciclo ${copy.cycle}.`);
+    const selos = copy.notes.filter((n) => n.planoGratuito).length; // #14538
+    console.log(`OK: abertura + ${copy.notes.length} descrição(ões)${videoPart}${selos ? ` + ${selos} selo(s) de plano gratuito` : ""}, válidas para o ciclo ${copy.cycle}.`);
     return 0;
   }
   // Grava sobre o JSON cru (não sobre o objeto validado) para preservar campos que
