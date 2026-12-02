@@ -261,61 +261,49 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
 })()`;
 
 /**
- * #14621: confere a menção pelo href do link "{name}" lido no post JÁ
- * PUBLICADO, em modo leitura (`find`/`read_page` do Claude in Chrome na
- * página do próprio post). Substitui, na task desktop de conferência
- * pós-publicação, o diálogo "Editar post": abrir o menu do post exige a
- * ferramenta `computer`, que pede permissão e travou a run de 30/11 sem
- * ninguém para aprovar.
+ * #14621: snippet para o `javascript_tool` na página do post JÁ PUBLICADO
+ * (permalink `/feed/update/...`), em modo leitura. Substitui, na task desktop
+ * de conferência pós-publicação, o diálogo "Editar post": abrir o menu do
+ * post exige a ferramenta `computer`, que pede permissão e travou a run de
+ * 30/11 (26w48) sem ninguém para aprovar.
  *
- * O href é o destino que o leitor de fato abre: `linkedin.com/company/{name}`
- * (ou `/company/{id da organização}`) é a menção real. Link para o site
- * (`{name}`, `lnkd.in`) é o sintoma do #13261. `null` (o texto "{name}" não é
- * link no post) também reprova: com a menção escolhida, o LinkedIn renderiza
- * o nome como link para a página. Href relativo (`/company/...`) é lido
- * contra `https://www.linkedin.com`, a página de onde ele foi tirado.
- *
- * Não tem a proteção de campo errado do `auditFeedPostMention` (não há texto
- * lido para comparar): o roteiro manda ler o link no TEXTO do post, na página
- * do próprio post, onde o corpo do artigo (que também tem a âncora para
- * /company/) não está.
+ * Gerado por ciclo: leva embutido o trecho distintivo do texto revisado
+ * (`feedPostExcerpt`) e acha o elemento MAIS INTERNO cujo texto normalizado
+ * contém esse trecho (e o nome da página, quando o texto pede menção). Esse
+ * é o contêiner do texto do post; dali devolve `{text, anchors, mentions}`,
+ * o mesmo formato do snippet do diálogo, que o `--dom-json` julga com
+ * `auditFeedPostMention` (com a proteção `wrong-field`). Assim a menção de
+ * OUTRO post (os verticais diários também levam "Siga a diar.ia.br") nunca
+ * aprova este: o contêiner escolhido tem que ter o texto deste post.
+ * Sem contêiner, devolve `{error: "post nao encontrado na pagina"}`.
  */
-export function auditFeedPostMentionFromHref(input: {
-  href: string | null;
-  target: FeedMentionTarget;
-  /** Texto revisado (`_internal/ln-feed-post.txt`); sem "@{name}" nele, nada a conferir. */
-  sourceText?: string;
-}): FeedMentionAudit {
-  const { target } = input;
-  const name = target.name;
-  if (input.sourceText !== undefined && !feedPostWantsMention(input.sourceText, name)) {
-    return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
-  }
-  const fix =
-    `Correção: no post publicado, Editar post, apagar "${name}", digitar "@${name.split(".")[0]}" ` +
-    `e escolher a página ${name} na lista de menções, Salvar.`;
-  const href = input.href?.trim() ?? "";
-  if (!href) {
-    return { ok: false, status: "missing", message: `"${name}" não é link no post publicado: a menção não foi escolhida. ${fix}` };
-  }
-  let host: string;
-  let path: string;
-  try {
-    const u = new URL(href, "https://www.linkedin.com");
-    host = u.hostname.toLowerCase().replace(/^www\./, "");
-    path = u.pathname;
-  } catch {
-    return { ok: false, status: "unverified", message: `href "${href}" do link "${name}" não é URL legível: conferir à vista. ${fix}` };
-  }
-  const slug = (path.match(/^\/company\/([^/]+)/)?.[1] ?? "").toLowerCase();
-  const id = orgId(target.urn);
-  const isLinkedin = host === "linkedin.com" || host.endsWith(".linkedin.com");
-  if (isLinkedin && slug && (slug === name.toLowerCase() || (id !== null && slug === id))) {
-    return { ok: true, status: "mention", message: `menção à página ${name} confirmada pelo link do post publicado (${host}${path}).` };
-  }
-  return {
-    ok: false,
-    status: "site-link",
-    message: `"${name}" no post publicado aponta para ${host}${path}, não para a página ${name} no LinkedIn. ${fix}`,
-  };
+export function buildPublishedPostSnippet(sourceText: string, target: FeedMentionTarget): string {
+  const excerpt = feedPostExcerpt(sourceText, target.name);
+  const name = normalizeFeedText(target.name);
+  const wantName = feedPostWantsMention(sourceText, target.name);
+  return `(() => {
+  const ex = ${JSON.stringify(excerpt)};
+  const name = ${JSON.stringify(name)};
+  const wantName = ${JSON.stringify(wantName)};
+  const norm = (s) => String(s || "").toLowerCase().replace(/@/g, "").replace(/\\s+/g, " ").trim();
+  const strip = (s) => norm(s).split(name).join(" ").replace(/\\s+/g, " ").trim();
+  if (!ex) return JSON.stringify({ error: "texto revisado vazio" });
+  const hits = [...document.querySelectorAll("body *")].filter((e) => {
+    const t = e.innerText || "";
+    return strip(t).includes(ex) && (!wantName || norm(t).includes(name));
+  });
+  const inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  if (!inner.length) return JSON.stringify({ error: "post nao encontrado na pagina" });
+  const box = inner[0];
+  const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
+  return JSON.stringify({
+    text: box.innerText,
+    anchors: [...box.querySelectorAll("a")].map((a) => ({ text: a.textContent, base: base(a.getAttribute("href") || "") })),
+    mentions: [...box.querySelectorAll('[data-entity-urn], [data-mention], [class*="mention"]')].map((e) => ({
+      text: e.textContent,
+      urn: e.getAttribute("data-entity-urn") || e.getAttribute("data-mention") || null,
+    })),
+    containers: inner.length,
+  });
+})()`;
 }

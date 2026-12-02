@@ -28,28 +28,29 @@ Grava `data/weekly/{CICLO}/_internal/ln-postpublish-started.json`. É por ele qu
 
 1. Carregue as ferramentas do Claude in Chrome numa chamada só: `ToolSearch` com `select:mcp__claude-in-chrome__tabs_context_mcp,mcp__claude-in-chrome__tabs_create_mcp,mcp__claude-in-chrome__navigate,mcp__claude-in-chrome__read_page,mcp__claude-in-chrome__find,mcp__claude-in-chrome__get_page_text,mcp__claude-in-chrome__javascript_tool` (sem `computer`, de propósito). Chrome indisponível ou desconectado: problema "Chrome indisponível, conferência não feita" e vá ao Passo 5.
 2. Abra uma aba nova com `tabs_create_mcp` (nunca reaproveite aba do editor) e faça `navigate` para `https://www.linkedin.com/in/me/recent-activity/all/`. Tela de login ou pedido de senha: pare sem digitar nada, problema "LinkedIn deslogado no Chrome do Neo", Passo 5.
-3. Ache o post do artigo de `SEGUNDA` (o post que compartilha o artigo da newsletter, publicado há menos de 1 h) com `get_page_text`/`find`. Com `read_page` (ou `find` pedindo o link de data/permalink do post), leia o href do permalink do post (`https://www.linkedin.com/feed/update/urn:li:activity:...`) e faça `navigate` até ele: os Passos 2 e 3 leem a página do próprio post, onde não há outros posts nem o corpo do artigo. Sem permalink legível, siga na página de atividade, lendo só dentro do post certo.
+3. Ache o post do artigo de `SEGUNDA` (o post que compartilha o artigo da newsletter, publicado há menos de 1 h) com `get_page_text`/`find`. Com `read_page` (ou `find` pedindo o link de data/permalink do post), leia o href do permalink do post (`https://www.linkedin.com/feed/update/urn:li:activity:...`) e faça `navigate` até ele: os Passos 2 e 3 leem a página do próprio post, onde não há outros posts nem o corpo do artigo. **Sem permalink legível, a menção fica "não conferida"**: nunca confira na página de atividade, onde os posts diários do vertical também têm a menção "Siga a diar.ia.br" e um deles aprovaria este. Anote o problema "permalink do post do ciclo {CICLO} não encontrado, menção não conferida" e pule os Passos 2 e 4 (o Passo 3 ainda pode achar o artigo por `/article/manage/published/`).
    **Se o post ainda não aparecer:** espere 10 minutos (pela ferramenta Bash, `sleep 600` com `timeout: 660000`), faça `navigate` de novo para a mesma URL e procure outra vez, no máximo 6 vezes (cerca de 1 h). Se mesmo assim não aparecer, faça `navigate` para `https://www.linkedin.com/article/manage/scheduled/` e leia com `get_page_text`: artigo ainda agendado para mais tarde significa que o editor mudou o horário; anote o horário real e espere até ele (+20 min), no mesmo limite de 6 esperas a partir dali. Sem post ao fim das esperas: problema "artigo do ciclo {CICLO} não apareceu publicado até {hora}", Passo 5.
 4. Guarde o horário real de publicação quando ele divergir de `HORARIO` (o do agendamento lido em `/article/manage/scheduled/` no item 3). Sem evidência de divergência, o horário é `HORARIO`.
 
 ## Passo 2: conferir a menção @diar.ia.br do post de feed
 
-No post publicado, em modo leitura (sem abrir menu nem diálogo):
+Na página do permalink do post (Passo 1, item 3), em modo leitura (sem abrir menu nem diálogo):
 
-1. Com `find` ("link diar.ia.br no texto do post") ou `read_page`, ache o link cujo texto é "diar.ia.br" **no texto do post** (o comentário do editor acima do card do artigo). Não vale o card do artigo, o cabeçalho do autor nem os comentários. Leia o href dele.
-2. Rode:
+1. Rode `npx tsx scripts/weekly-feed-post-mention-audit.ts --post-snippet --cycle {CICLO}`. Ele imprime um JavaScript que leva o trecho do texto revisado do ciclo (`_internal/ln-feed-post.txt`) e devolve só o contêiner do texto DESTE post, com os links dele.
+2. Execute o JavaScript impresso pelo `javascript_tool` na aba do post, grave o JSON devolvido (Write) num arquivo do scratchpad com nome único (ex. `ln-post-14621-{CICLO}-{número aleatório}.json`) e rode:
 
    ```bash
-   npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle {CICLO} --post-href "{href lido}"
+   npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle {CICLO} --dom-json {arquivo}
    ```
 
-   Se "diar.ia.br" aparece no texto do post mas não é link, rode com `--post-href none`. O resultado fica em `data/weekly/{CICLO}/_internal/ln-feed-post-mention.json` (com `fonte: "post-href"`).
-3. Leitura do resultado:
-   - exit 0: menção confirmada (o href aponta para `linkedin.com/company/diar.ia.br` ou para o id da página), ou o texto revisado não pede menção. Siga.
-   - exit 2: problema com a mensagem do stderr, que já traz a correção ("no post publicado, Editar post, apagar o @diar.ia.br, digitar @diar.ia.br de novo e escolher a página diar.ia.br na lista de menções, Salvar"). Vale para link para o site (`site-link`), nome sem link (`missing`) e href ilegível (`unverified`).
-   - exit 1: problema "conferência da menção falhou: {stderr}".
+3. Leitura do resultado (gravado em `data/weekly/{CICLO}/_internal/ln-feed-post-mention.json`):
+   - exit 0: menção confirmada (o nome é link para a página `linkedin.com/company/diar.ia.br` ou elemento de menção), ou o texto revisado não pede menção. Siga.
+   - exit 1 com "post nao encontrado na pagina": o texto deste post não está na página aberta (outro post, página errada ou post ainda carregando). Espere 30 s (`sleep 30` pelo Bash), faça `navigate` de novo para o permalink e repita uma vez; repetindo, problema "post do ciclo {CICLO} não encontrado no permalink, menção não conferida".
+   - exit 2 com `wrong-field`: idem, leitura do lugar errado; nunca aprovação.
+   - exit 2 nos demais casos (`plain-text`, `site-link`, `missing`, `unverified`): problema com a mensagem do stderr e a correção "no post publicado, Editar post, apagar o @diar.ia.br, digitar @diar.ia.br de novo e escolher a página diar.ia.br na lista de menções, Salvar". Aqui `unverified` (nome sem link nem sinal de menção) é problema: não há editor olhando para confirmar à vista.
+   - exit 1 nos demais casos: problema "conferência da menção falhou: {stderr}".
 
-O caminho antigo, pelo diálogo "Editar post" com `--snippet` + `--dom-json`, segue no `weekly-feed-post-mention-audit.ts` para o Passo 9 interativo do `/diaria-linkedin-semanal` (diálogo do Next antes de agendar), mas **não** é usado nesta task: abrir o menu do post exige `computer`.
+O `--snippet` (sem `post-`) lê o diálogo "Editar post"/Next e segue para o Passo 9 interativo do `/diaria-linkedin-semanal`, antes de agendar. **Não** é usado nesta task: abrir o menu do post exige `computer`.
 
 ## Passo 3: conferir a âncora "diar.ia.br" da abertura do artigo
 
@@ -73,7 +74,7 @@ Só com a menção do Passo 2 confirmada (exit 0). **Sempre com `--time`**: o ho
 npx tsx scripts/social-schedule-rotation.ts --record --date {SEGUNDA} --kind linkedin_article --time {HH:MM real, ou HORARIO}
 ```
 
-A menção confirmada pelo href do post publicado grava status `mention`, que o `--record` aceita sem `--mention-visual-ok`. Exit 1 do `--record` (linha já gravada com outro horário, trava do #13286): problema com a mensagem do erro e a correção "corrigir à mão a linha do artigo de {SEGUNDA} em `data/social-schedule-rotation.jsonl`". Com a menção reprovada, **não** grave: anote no resumo "registro pendente: menção reprovada".
+A menção confirmada no post publicado grava status `mention`, que o `--record` aceita sem `--mention-visual-ok` (nunca use `--mention-visual-ok` nesta task: ninguém confirmou à vista). Exit 1 do `--record` (linha já gravada com outro horário, trava do #13286): problema com a mensagem do erro e a correção "corrigir à mão a linha do artigo de {SEGUNDA} em `data/social-schedule-rotation.jsonl`". Com a menção reprovada, **não** grave: anote no resumo "registro pendente: menção reprovada".
 
 ## Passo 5: e-mail ao editor (só se a lista de problemas não estiver vazia)
 
