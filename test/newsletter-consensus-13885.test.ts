@@ -185,8 +185,8 @@ describe("resumo consolidado do gate 4 #14498", () => {
     const original = structuredClone(groups);
     const rows = renderNewsletterConsensusSummary(groups).filter((l) => l.startsWith("| Assunto ") && !l.includes("Newsletters"));
     assert.equal(rows.length, 10);
-    assert.match(rows[0], /Assunto 10.*99.*—/);
-    assert.match(rows[1], /Assunto 11.*99.*✅ D2, RADAR/);
+    assert.match(rows[0], /Assunto 10.*99.*Saiu: desconhecido/);
+    assert.match(rows[1], /Assunto 11.*99.*Entrou \(DESTAQUE, RADAR\)/);
     assert.match(rows[9], /Assunto 2/);
     assert.deepEqual(groups, original);
     assert.match(renderNewsletterConsensus(groups).join("\n"), /Assunto 0/);
@@ -200,9 +200,9 @@ describe("resumo consolidado do gate 4 #14498", () => {
     ], [{url: "https://a.test/x", destination: "USE MELHOR"}]);
     const solo = {...groups[0], count: 1, title: "Solo", the_news: true};
     const text = renderNewsletterConsensusSummary([...groups, solo]).join("\n");
-    assert.match(text, /\| Assunto \| Newsletters \| Score \| Na edição \|/);
-    assert.match(text, /\| A, B \| 90 \| ✅ USE MELHOR \|/);
-    assert.match(text, /\| untitled.test \|.*PENDENTE \| — \|/);
+    assert.match(text, /\| Assunto \| Newsletters \| Score \| Status \|/);
+    assert.match(text, /\| A, B \| 90 \| Entrou \(USE MELHOR\) \|/);
+    assert.match(text, /\| untitled.test \|.*PENDENTE \| Saiu: desconhecido \|/);
     assert.doesNotMatch(text, /Solo|título pendente|\/path/);
     assert.match(renderNewsletterConsensusSummary([]).join("\n"), /Nenhum assunto/);
   });
