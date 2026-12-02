@@ -19,7 +19,7 @@ import {
 } from "./lib/newsletter-senders.ts";
 import { computeIntakeFingerprint, reviewedEntries } from "./lib/newsletter-intake-fingerprint.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { buildNewsletterConsensus, consensusUnscoredArticles, renderNewsletterConsensus, renderNewsletterConsensusSummary } from "./lib/newsletter-consensus.ts";
+import { buildNewsletterConsensus, consensusUnscoredArticles, renderNewsletterConsensus, renderNewsletterConsensusSummary, type ConsensusFunnel, type ConsensusFunnelItem } from "./lib/newsletter-consensus.ts";
 import { buildMultiCited, renderMultiCitedSection } from "./lib/newsletter-multi-cited.ts";
 import { linkMissing, linkMissingBlocks, linkMissingScore, linkMissingTitle, OUT_OF_EDITION } from "./lib/newsletter-intake-link-rules.ts";
 
@@ -201,6 +201,19 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
   return {rows, links, newsletter_consensus: consensus, cited_multi: citedMulti, pending_senders: [...pendingSenders].sort(), discovery, fingerprint_keys: [...fingerprintKeys].sort()};
 }
 function json(path: string): unknown { return JSON.parse(readFileSync(path, "utf8")); }
+/** #14615: funil do Stage 1 para o Status do resumo do gate 4; ausente/ilegível vira aviso, nunca erro. */
+export function readConsensusFunnel(path: string): ConsensusFunnel {
+  if (!existsSync(path)) return {status: "missing"};
+  try {
+    const items = (json(path) as {items?: unknown} | null)?.items;
+    if (!Array.isArray(items)) return {status: "invalid", detail: "sem items[]"};
+    return {status: "ok", items: items as ConsensusFunnelItem[]};
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error(`[audit-newsletter-intake] WARN stage1-funnel.json ilegível: ${detail}`);
+    return {status: "invalid", detail};
+  }
+}
 function optional(path: string): unknown { return existsSync(path) ? json(path) : undefined; }
 function cache(path: string): unknown {
   try { return optional(path); } catch (error) {
@@ -419,7 +432,8 @@ export function main(argv = process.argv.slice(2)): void {
   writeFileSync(resolve(internal, "newsletter-link-scores.json"), JSON.stringify({...result, warnings, input_fingerprint: fingerprint, registry_path: portableRegistryPath(registryPath)}, null, 2) + "\n");
   const cell = (value: unknown) => String(value).replace(/[\r\n|]/g, " ");
   const scoreCell = (l: LinkAudit) => l.score ?? (l.fetch_error ? `FALHA FETCH (${cell(l.fetch_error)})` : "PENDENTE");
-  writeFileSync(resolve(internal, "newsletter-consensus-gate.md"), renderNewsletterConsensusSummary(result.newsletter_consensus).join("\n") + "\n");
+  writeFileSync(resolve(internal, "newsletter-consensus-gate.md"),
+    renderNewsletterConsensusSummary(result.newsletter_consensus, readConsensusFunnel(resolve(internal, "stage1-funnel.json")), joinKey).join("\n") + "\n");
   const consensusUnscored = consensusUnscoredArticles(result.newsletter_consensus, metadataItems, joinKey);
   writeFileSync(resolve(internal, "newsletter-consensus-unscored.json"), JSON.stringify({articles: consensusUnscored,
     categorized: {radar: consensusUnscored, lancamento: [], use_melhor: [], video: []}}, null, 2) + "\n");
