@@ -609,7 +609,8 @@ const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
  * Antes do binário pula atribuições `NOME=valor`, `env` (com `-i`, `-u NOME`,
  * `--unset=…`; o `-C dir`/`--chdir` do env entra como primeiro `-C`) e
  * `command [-p]`. O binário vale pelo basename (`/usr/bin/git`,
- * `C:\...\git.exe`). Fora de escopo, declarado: `bash -c "git commit"`,
+ * `C:\...\git.exe`). Depois de `--` de `npx`/`tsx`/`publica-phase.ts run`
+ * (#14611) o git repassado também conta. Fora de escopo, declarado: `bash -c "git commit"`,
  * `env -S`, `sudo`/`xargs` e afins (devolve `null`, o guard não vê o commit).
  */
 export function parseGitInvocation(words) {
@@ -647,7 +648,19 @@ export function parseGitInvocation(words) {
     break;
   }
   const bin = words[start]?.split(/[\\/]/).pop()?.toLowerCase();
-  if (bin !== "git" && bin !== "git.exe") return null;
+  if (bin !== "git" && bin !== "git.exe") {
+    // #14611: `npx tsx scripts/publica-phase.ts run … -- git -C ../wt commit`
+    // roda o `git` direto, sem shell. O comando depois de cada `--` de um
+    // lançador conhecido (`runsArgvAfterDoubleDash`, #14582) é lido de novo,
+    // inteiro (`npx -- tsx … run … -- git` chega ao `--` de dentro pela
+    // recursão). O `-C` do `env` antes do lançador vale para o git filho.
+    if (!runsArgvAfterDoubleDash(words, start)) return null;
+    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
+      const inner = parseGitInvocation(words.slice(k + 1));
+      if (inner) return { ...inner, cDirs: [...cDirs, ...inner.cDirs] };
+    }
+    return null;
+  }
   let workTree = null;
   let i = start + 1;
   while (i < words.length && words[i].startsWith("-")) {
