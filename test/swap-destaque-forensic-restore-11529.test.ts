@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   backupDemotedDestaque,
   brtStamp,
@@ -283,20 +283,103 @@ it("displacedRestoreInfo: stdout ilegível cai no RADAR com aviso; dropped não 
   assert.deepEqual(dropped.steps, []);
 });
 
-it("avisa RADAR acima de 13 sem descartar (#14503)", () => {
+it("avisa RADAR acima do cap e edição acima de 13 conteúdos sem descartar (#14503, #14539)", () => {
   const dir = makeEdition();
   try {
     const path = join(dir, "_internal/01-approved.json");
     const data = JSON.parse(readFileSync(path, "utf8"));
     data.radar = Array.from({length: 14}, (_, n) => ({url: `https://example.com/r${n}`, title: `R${n}`}));
     writeFileSync(path, JSON.stringify(data));
+    // #14539: a contagem é medida no capped (o que o writer usa); aqui ele também passa do cap.
+    writeFileSync(join(dir, "_internal/01-approved-capped.json"), JSON.stringify(data));
     const out = runSwap(["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3"]);
     assert.equal(out.status, 0, out.stderr);
-    assert.match(JSON.parse(out.stdout).warnings.join("\n"), /RADAR com 14 itens/);
+    // 3 destaques, 0 lançamentos → capRadar = 9; total = 3 + 14 = 17.
+    const single = JSON.parse(out.stdout).warnings.join("\n");
+    assert.match(single, /RADAR: 14 > cap 9/);
+    assert.match(single, /edição com 17 conteúdos depois do swap, teto é 13/);
     const multi = runSwap(["--edition", "261130", "--edition-dir", dir, "--d2-url", "https://example.com/new", "--d2-title", "Novo", "--dry-run"], "swap-destaques.ts");
     assert.equal(multi.status, 0, multi.stderr);
-    assert.match(JSON.parse(multi.stdout).warnings.join("\n"), /RADAR com 15 itens/);
+    const multiW = JSON.parse(multi.stdout).warnings.join("\n");
+    assert.match(multiW, /RADAR: 15 > cap 9/);
+    assert.match(multiW, /edição com 18 conteúdos/);
     assert.equal(JSON.parse(readFileSync(path, "utf8")).radar.length, 14);
     assert.ok(radarIndexOf(dir, ANDROID) >= 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("cenário da #14539: RADAR 7 com 2 lançamentos vira 8 > cap 7 e o swap avisa (antes só avisava acima de 13)", () => {
+  const dir = makeEdition();
+  try {
+    const path = join(dir, "_internal/01-approved.json");
+    const data = JSON.parse(readFileSync(path, "utf8"));
+    data.lancamento = [0, 1].map((n) => ({ url: `https://openai.com/l${n}`, title: `L${n}` }));
+    data.radar = Array.from({ length: 7 }, (_, n) => ({ url: `https://example.com/r${n}`, title: `R${n}` }));
+    const cappedPath = join(dir, "_internal/01-approved-capped.json");
+    writeFileSync(path, JSON.stringify(data));
+    writeFileSync(cappedPath, JSON.stringify(data));
+    const args = ["--edition", "261130", "--edition-dir", dir, "--d3-url", "https://example.com/nova", "--d3-title", "Nova", "--dry-run"];
+    const out = runSwap(args, "swap-destaques.ts");
+    assert.equal(out.status, 0, out.stderr);
+    const warnings: string[] = JSON.parse(out.stdout).warnings;
+    assert.ok(warnings.some((w) => /RADAR: 8 > cap 7/.test(w)), warnings.join("\n"));
+    // 3 + 2 + 8 = 13: no teto global, sem o aviso de conteúdos.
+    assert.ok(!warnings.some((w) => /conteúdos depois do swap/.test(w)), warnings.join("\n"));
+
+    // Dentro do cap: RADAR 6 → 7, nenhum aviso de contagem.
+    data.radar = data.radar.slice(0, 6);
+    writeFileSync(path, JSON.stringify(data));
+    writeFileSync(cappedPath, JSON.stringify(data));
+    const ok = runSwap(args, "swap-destaques.ts");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.ok(!JSON.parse(ok.stdout).warnings.some((w: string) => /cap|conteúdos/.test(w)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it("#14539: conta no 01-approved-capped.json, não no pool pré-caps do 01-approved.json", () => {
+  const dir = makeEdition();
+  try {
+    const approvedPath = join(dir, "_internal/01-approved.json");
+    const cappedPath = join(dir, "_internal/01-approved-capped.json");
+    const base = JSON.parse(readFileSync(approvedPath, "utf8"));
+    const radar = (n: number) => Array.from({ length: n }, (_, i) => ({ url: `https://example.com/r${i}`, title: `R${i}` }));
+    // Pool aprovado no gate 1 (antes dos caps), como nas edições reais: RADAR com 80.
+    writeFileSync(approvedPath, JSON.stringify({ ...base, radar: radar(80) }));
+    const run = (script: string, args: string[]) =>
+      spawnSync(process.execPath, ["--import", "tsx", resolve(ROOT, "scripts", script), ...args], {
+        encoding: "utf8",
+        cwd: ROOT,
+      });
+    const single = ["--edition", "261130", "--edition-dir", dir, "--promote", "radar:0", "--demote", "d3", "--dry-run"];
+    const multi = ["--edition", "261130", "--edition-dir", dir, "--d3-url", "https://example.com/nova", "--d3-title", "Nova", "--dry-run"];
+    const countWarnings = (stdout: string) =>
+      (JSON.parse(stdout).warnings ?? []).filter((w: string) => /> cap|conteúdos depois do swap/.test(w));
+
+    // Capped dentro do cap (RADAR 5 → 5 no single, 6 no multi; cap 9): nenhum aviso.
+    writeFileSync(cappedPath, JSON.stringify({ ...base, radar: radar(5) }));
+    for (const [script, args] of [["swap-destaque.ts", single], ["swap-destaques.ts", multi]] as const) {
+      const r = run(script, [...args]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(countWarnings(r.stdout), [], `${script}: aviso falso com o approved de 80 itens`);
+    }
+
+    // Capped acima do cap (RADAR 10 → 10/11 > cap 9): avisa.
+    writeFileSync(cappedPath, JSON.stringify({ ...base, radar: radar(10) }));
+    for (const [script, args, n] of [["swap-destaque.ts", single, 10], ["swap-destaques.ts", multi, 11]] as const) {
+      const r = run(script, [...args]);
+      assert.equal(r.status, 0, r.stderr);
+      const w = countWarnings(r.stdout).join("\n");
+      assert.match(w, new RegExp(`RADAR: ${n} > cap 9`), `${script}: ${w}`);
+      assert.doesNotMatch(w, /RADAR: 8\d/, `${script}: contou o approved`);
+    }
+
+    // Sem capped (antes da Etapa 2): nenhum aviso de contagem, nota em stderr, swap segue.
+    rmSync(cappedPath);
+    for (const [script, args] of [["swap-destaque.ts", single], ["swap-destaques.ts", multi]] as const) {
+      const r = run(script, [...args]);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(countWarnings(r.stdout), []);
+      assert.match(r.stderr, /01-approved-capped\.json ausente/);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

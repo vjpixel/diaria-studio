@@ -99,6 +99,10 @@ it("--restore --from: warnings do swap filho e passo do 4º post social chegam a
     const data = JSON.parse(readFileSync(path, "utf8"));
     data.radar = [...data.radar, ...Array.from({ length: 13 }, (_, n) => ({ url: `https://example.com/r${n}`, title: `R${n}` }))];
     writeFileSync(path, JSON.stringify(data, null, 2));
+    // #14539/#14540: o aviso de contagem é medido no 01-approved-capped.json
+    // projetado (o 01-approved.json é o pool antes dos caps), então o RADAR
+    // inflado precisa estar também no capped.
+    writeFileSync(join(dir, "_internal/01-approved-capped.json"), JSON.stringify(data, null, 2));
 
     const restored = runSwap(["--restore", "d3", "--edition-dir", dir, "--from", backup]);
     assert.equal(restored.status, 0, restored.stderr);

@@ -97,6 +97,7 @@ import {
   removeDestaqueBlockFromMd,
   removeUrlFromPoolBuckets,
   POOL_BUCKETS,
+  swapCappedCountWarnings, // #14539
   type SourceBucket,
 } from "./swap-destaque.ts";
 import {
@@ -473,8 +474,26 @@ function main(): void {
     next_steps: [],
   };
 
-  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
-    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+  // #14539: mesmos tetos do resto do pipeline (capRadar #1629, total #9785),
+  // medidos no 01-approved-capped.json projetado — nunca no 01-approved.json
+  // (`projected` acima), que é o pool antes dos caps.
+  let cappedForCheck: Record<string, unknown> | null = null;
+  let cappedReadNote: string | undefined;
+  if (existsSync(approvedCappedPath)) {
+    try {
+      cappedForCheck = readJson(approvedCappedPath);
+    } catch (e) {
+      cappedReadNote = `01-approved-capped.json ilegível (${(e as Error).message}) — contagens do pool não conferidas (#14539).`;
+    }
+  }
+  const capCheck = cappedReadNote
+    ? { warnings: [] as string[], note: cappedReadNote }
+    : swapCappedCountWarnings(
+        cappedForCheck,
+        (capped) => Array.isArray(capped.highlights) && swapManualInApprovedJson(capped, slots, drop, demoteTo).ok,
+      );
+  if (capCheck.note) console.error(`swap-destaques: ${capCheck.note}`);
+  for (const warning of capCheck.warnings) {
     console.error(`AVISO: ${warning}`);
     result.warnings.push(warning);
   }

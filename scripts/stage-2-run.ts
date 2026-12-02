@@ -100,6 +100,7 @@
  *   (prosa de cada passo, lida só no fallback, #14113), .claude/skills/diaria-2-escrita/SKILL.md
  * @see scripts/stage-3-run.ts (molde mais próximo)
  */
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -128,6 +129,8 @@ export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => 
 
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
+    const logged = tryStageRunLog(scriptRelPath, args, rootDir);
+    if (logged) return logged;
     const abs = resolve(rootDir, ...scriptRelPath.split("/"));
     const result = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
       cwd: rootDir,
