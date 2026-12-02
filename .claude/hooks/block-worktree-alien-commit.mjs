@@ -653,8 +653,9 @@ const LOCAL_GIT_WRAPPERS = new Map([
   [
     "sudo",
     {
-      short: "ugpChrtUTRD",
-      long: ["--user", "--group", "--prompt", "--close-from", "--host", "--role", "--type", "--other-user", "--command-timeout", "--chroot", "--chdir"],
+      short: "ugpCchrtUTRD",
+      long: ["--user", "--group", "--prompt", "--close-from", "--login-class", "--host", "--role", "--type", "--other-user", "--command-timeout", "--chroot", "--chdir"],
+      envAssignments: true,
       chdirShort: "D",
       chdirLong: ["--chdir"],
       operands: 0,
@@ -674,8 +675,15 @@ function skipLocalGitWrapper(words, start, cDirs) {
   const spec = LOCAL_GIT_WRAPPERS.get(binName(words[start]));
   if (!spec) return -1;
   let i = start + 1;
-  while (i < words.length && typeof words[i] === "string" && words[i].startsWith("-") && words[i] !== "-") {
+  while (i < words.length && typeof words[i] === "string") {
     const w = words[i];
+    // sudo accepts environment words beyond shell identifiers and keeps
+    // parsing options after them (parse_args.c, #14674).
+    if (spec.envAssignments && !w.startsWith("-") && !w.startsWith("/") && w.includes("=")) {
+      i++;
+      continue;
+    }
+    if (!w.startsWith("-") || w === "-") break;
     if (w === "--") {
       i++;
       break;

@@ -437,6 +437,21 @@ describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes
     assert.deepEqual(commitTargetDirs("sudo --chdir=.. git -C wt commit -m x", base), wt);
   });
 
+  it("#14674: sudo aceita atribuições antes das opções e nomes fora de ASSIGNMENT_RE", () => {
+    for (const c of [
+      "sudo X=1 -c x git -C ../wt commit -m x",
+      "sudo a-b=1 git -C ../wt commit -m x",
+      "sudo X=1 -D .. Y=2 git -C wt commit -m x",
+      "sudo X=1 --login-class=x git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    assert.equal(commandHasGitCommit("sudo /a=b git -C ../wt commit -m x"), false);
+    assert.equal(commandHasGitCommit("sudo X=1 -c x git status"), false);
+    assert.equal(commandHasGitCommit("nohup a-b=1 git -C ../wt commit -m x"), false);
+  });
+
   it("mesmo critério fora do `--`: wrapper local na frente do git é commit", () => {
     for (const c of ["nohup git -C ../wt commit -m x", "timeout 300 git -C ../wt commit -m x", "time git -C ../wt commit -m x"]) {
       assert.equal(commandHasGitCommit(c), true, c);
@@ -459,6 +474,8 @@ describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes
         `npx tsx -- scripts/x.ts -- git -C "${wtDir}" commit -m x`,
         `npx tsx scripts/x.ts -- -- git -C "${wtDir}" commit -m x`,
         `doas -a x git -C "${wtDir}" commit -m x`,
+        `sudo X=1 -c x git -C "${wtDir}" commit -m x`,
+        `sudo a-b=1 git -C "${wtDir}" commit -m x`,
       ]) {
         assert.equal(denyReason(hook(c, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM, c);
         assert.equal(denyReason(hook(c, mainRepo, "sessao-dona")), undefined, c);
