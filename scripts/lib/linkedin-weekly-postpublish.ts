@@ -95,6 +95,14 @@ export function isMondayAAMMDD(aammdd: string): boolean {
 export const POSTPUBLISH_EXPECTED_REL = "_internal/ln-postpublish-expected.json";
 
 /**
+ * #14621: marcador de início gravado pela própria task (Passo 0 do roteiro,
+ * `--mark-started`), antes de qualquer ferramenta do Chrome. Com ele, o alarme
+ * separa "a task começou e parou no meio" (prompt de permissão, Chrome, erro)
+ * de "a task nem começou" (app fechado, Neo desligado, task não criada).
+ */
+export const POSTPUBLISH_STARTED_REL = "_internal/ln-postpublish-started.json";
+
+/**
  * Pure: definição completa da task de conferência de um ciclo. O prompt
  * aponta para o roteiro versionado (padrão do `DESKTOP_SCHEDULED_TASKS`,
  * #10811): os passos ficam no repo, o prompt leva só o que a execução sem
@@ -128,9 +136,9 @@ export function buildPostPublishTaskSpec(opts: {
   const prompt = [
     `Task única da diar.ia.br (#14421): conferência pós-publicação do artigo semanal do LinkedIn do ciclo ${cycle}, publicado na segunda ${dd} às ${publishTime} BRT.`,
     "",
-    `Trabalhe no checkout C:\\Users\\vjpix\\Projects\\diaria-studio (todos os comandos a partir dele). Leia o arquivo ${POSTPUBLISH_TASK_PLAYBOOK.replace(/\//g, "\\")} inteiro e siga-o à risca, com CICLO=${cycle}, SEGUNDA=${publishMonday} e HORARIO=${publishTime}. Ele é a fonte canônica dos passos: conferir a menção @diar.ia.br do post de feed publicado (weekly-feed-post-mention-audit.ts), conferir o link da âncora "diar.ia.br" da abertura do artigo (linkedin-weekly-postpublish-check.ts), registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e, se algo reprovar, mandar e-mail ao editor com a correção exata (linkedin-weekly-postpublish-check.ts --alert).`,
+    `Trabalhe no checkout C:\\Users\\vjpix\\Projects\\diaria-studio (todos os comandos a partir dele). Leia o arquivo ${POSTPUBLISH_TASK_PLAYBOOK.replace(/\//g, "\\")} inteiro e siga-o à risca, com CICLO=${cycle}, SEGUNDA=${publishMonday} e HORARIO=${publishTime}. Ele é a fonte canônica dos passos: marcar o início da run (linkedin-weekly-postpublish-check.ts --mark-started), conferir a menção @diar.ia.br do post de feed publicado (weekly-feed-post-mention-audit.ts), conferir o link da âncora "diar.ia.br" da abertura do artigo (linkedin-weekly-postpublish-check.ts), registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e, se algo reprovar, mandar e-mail ao editor com a correção exata (linkedin-weekly-postpublish-check.ts --alert).`,
     "",
-    "Regras: use o Claude in Chrome numa aba nova, nunca numa aba do editor; nunca publique, agende, apague nem edite conteúdo no LinkedIn (o modo de edição do post serve só para LER o campo, saia sem salvar); nunca digite senha; nunca pergunte nada (ninguém está olhando): na dúvida, mande o e-mail ao editor. Termine com um resumo de uma linha: ciclo, menção do post, âncora do artigo, registro do horário e se houve e-mail.",
+    "Regras: use o Claude in Chrome numa aba nova, nunca numa aba do editor; use só as ferramentas do Chrome que não pedem permissão (abas, navigate, find, read_page, get_page_text, javascript_tool) e nunca a ferramenta computer nem clique algum (#14621: o prompt de permissão dela trava a task sem ninguém para aprovar; passo que exigir clique vira problema no e-mail); nunca publique, agende, apague nem edite conteúdo no LinkedIn; nunca digite senha; nunca pergunte nada (ninguém está olhando): na dúvida, mande o e-mail ao editor. Termine com um resumo de uma linha: ciclo, menção do post, âncora do artigo, registro do horário e se houve e-mail.",
   ].join("\n");
   return {
     taskId: postPublishTaskId(cycle),

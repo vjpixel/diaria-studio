@@ -259,3 +259,63 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
     })),
   });
 })()`;
+
+/**
+ * #14621: confere a menção pelo href do link "{name}" lido no post JÁ
+ * PUBLICADO, em modo leitura (`find`/`read_page` do Claude in Chrome na
+ * página do próprio post). Substitui, na task desktop de conferência
+ * pós-publicação, o diálogo "Editar post": abrir o menu do post exige a
+ * ferramenta `computer`, que pede permissão e travou a run de 30/11 sem
+ * ninguém para aprovar.
+ *
+ * O href é o destino que o leitor de fato abre: `linkedin.com/company/{name}`
+ * (ou `/company/{id da organização}`) é a menção real. Link para o site
+ * (`{name}`, `lnkd.in`) é o sintoma do #13261. `null` (o texto "{name}" não é
+ * link no post) também reprova: com a menção escolhida, o LinkedIn renderiza
+ * o nome como link para a página. Href relativo (`/company/...`) é lido
+ * contra `https://www.linkedin.com`, a página de onde ele foi tirado.
+ *
+ * Não tem a proteção de campo errado do `auditFeedPostMention` (não há texto
+ * lido para comparar): o roteiro manda ler o link no TEXTO do post, na página
+ * do próprio post, onde o corpo do artigo (que também tem a âncora para
+ * /company/) não está.
+ */
+export function auditFeedPostMentionFromHref(input: {
+  href: string | null;
+  target: FeedMentionTarget;
+  /** Texto revisado (`_internal/ln-feed-post.txt`); sem "@{name}" nele, nada a conferir. */
+  sourceText?: string;
+}): FeedMentionAudit {
+  const { target } = input;
+  const name = target.name;
+  if (input.sourceText !== undefined && !feedPostWantsMention(input.sourceText, name)) {
+    return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
+  }
+  const fix =
+    `Correção: no post publicado, Editar post, apagar "${name}", digitar "@${name.split(".")[0]}" ` +
+    `e escolher a página ${name} na lista de menções, Salvar.`;
+  const href = input.href?.trim() ?? "";
+  if (!href) {
+    return { ok: false, status: "missing", message: `"${name}" não é link no post publicado: a menção não foi escolhida. ${fix}` };
+  }
+  let host: string;
+  let path: string;
+  try {
+    const u = new URL(href, "https://www.linkedin.com");
+    host = u.hostname.toLowerCase().replace(/^www\./, "");
+    path = u.pathname;
+  } catch {
+    return { ok: false, status: "unverified", message: `href "${href}" do link "${name}" não é URL legível: conferir à vista. ${fix}` };
+  }
+  const slug = (path.match(/^\/company\/([^/]+)/)?.[1] ?? "").toLowerCase();
+  const id = orgId(target.urn);
+  const isLinkedin = host === "linkedin.com" || host.endsWith(".linkedin.com");
+  if (isLinkedin && slug && (slug === name.toLowerCase() || (id !== null && slug === id))) {
+    return { ok: true, status: "mention", message: `menção à página ${name} confirmada pelo link do post publicado (${host}${path}).` };
+  }
+  return {
+    ok: false,
+    status: "site-link",
+    message: `"${name}" no post publicado aponta para ${host}${path}, não para a página ${name} no LinkedIn. ${fix}`,
+  };
+}
