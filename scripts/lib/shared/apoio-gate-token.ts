@@ -58,9 +58,6 @@ export const APOIO_GATE_TOKEN_KIT_FIELD = "apoio_token";
 /** Merge tag Liquid do Kit que o link do e-mail usa. */
 export const APOIO_GATE_TOKEN_MERGE_TAG = `{{ subscriber.${APOIO_GATE_TOKEN_KIT_FIELD} }}`;
 
-/** Var do Worker que mantém (ou desliga) o `?email=` antigo. */
-export const APOIO_GATE_ACCEPT_EMAIL_VAR = "APOIO_GATE_ACCEPT_EMAIL";
-
 /** Prefixo da entrada reversa token → e-mail no KV `ALLOWLIST`. */
 export const APOIO_GATE_TOKEN_KV_PREFIX = "apoiotoken:";
 
