@@ -27,7 +27,8 @@
 #     ticks ANTERIORES deste job que morreram sem `end` (sem claims,
 #     heartbeat além de 6h — #10017 —, só esta máquina, nunca a sessão
 #     atual; ou, #10064, run do cron que já terminou com `## Error`, sem
-#     esperar as 6h). O sweep grava `"swept-without-end"` no log de lifecycle, não
+#     esperar as 6h; #14610, esse run morto com claim e heartbeat parado há
+#     mais de 90min também é encerrado, soltando a claim). O sweep grava `"swept-without-end"` no log de lifecycle, não
 #     `"ended"`. Fail-soft como o registro.
 #   - FAZ (#14355): grava cada linha que imprime no stderr também num log
 #     próprio ($PRE_SCRIPT_LOG, default `pre-script.log` no diretório de
