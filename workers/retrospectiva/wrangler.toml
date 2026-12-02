@@ -54,6 +54,16 @@ id = "9b06bf0af3b042cdb9670d9a0726f2f0"
 binding = "RATE_LIMIT"
 id = "132c0969a2cf4dfda0a9e7fb511695a4"
 
+# #14576: link mágico do gate de APOIO (`/AAMM` e `/manual-de-bolso/AAMM`).
+# `"true"` = o `?email=` antigo continua aceito ao lado do `?t=TOKEN` (janela de
+# transição: o form "já apoia? entre com seu e-mail" e o link do mural do
+# apoia.se ainda não levam token). `"false"` = só o token abre; o `?email=` é
+# ignorado e o `?entrar=1` manda usar o link do e-mail. Valor ilegível conta
+# como `"false"` (`parseAcceptEmailFlag`, `scripts/lib/shared/apoio-gate-token.ts`).
+# Não afeta o gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`), que verifica no Kit.
+[vars]
+APOIO_GATE_ACCEPT_EMAIL = "true"
+
 [observability]
 enabled = true
 head_sampling_rate = 1

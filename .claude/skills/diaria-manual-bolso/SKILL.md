@@ -188,7 +188,9 @@ Pulado com `--skip pagina`.
    (base64) no KV `ARTICLES` e confere por releitura (exit 1 se divergir).
 3. **Conferir de fora:** sem `?email=` → form de entrada; com o e-mail de
    editor → o guia, com "Baixar o guia em PDF" no fim; o `.pdf` abre. Página
-   que não abre **bloqueia os Passos 6-8** (todos levam até ela).
+   que não abre **bloqueia os Passos 6-8** (todos levam até ela). Com
+   `APOIO_GATE_ACCEPT_EMAIL = "false"` no Worker o `?email=` não abre mais:
+   conferir com `?t=` do token do editor (#14576).
 
 ## Passo 6 — e-mail do guia (canal `email`, Kit)
 
@@ -198,11 +200,19 @@ Pulado com `--skip email`.
 npx tsx scripts/sync-apoio-nivel-kit.ts --push                                    # apoia.se → apoio_nivel (se ainda não rodou no mês)
 npx tsx scripts/sync-apoio-manual-de-bolso-tag-kit.ts --publico guia              # dry-run
 npx tsx scripts/sync-apoio-manual-de-bolso-tag-kit.ts --publico guia --push
+npx tsx scripts/apoio-gate-tokens.ts                                              # dry-run (#14576)
+npx tsx scripts/apoio-gate-tokens.ts --push                                       # token do link mágico: KV + custom field apoio_token
 npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm {AAMM} --publico guia \
   --assunto "{assunto aprovado}" --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html          # dry-run
 npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm {AAMM} --publico guia \
   --assunto "{assunto aprovado}" --corpo data/manual-de-bolso/{AAMM}-{slug}/divulgacao/email-guia.html --push
 ```
+
+Link mágico (#14576): o publisher reescreve todo link do corpo para
+`retrospectiva.diar.ia.br/manual-de-bolso/…` (ou `/AAMM`) com
+`?t={{ subscriber.apoio_token }}`, no lugar de `?email=` ou de URL seca. O
+`apoio-gate-tokens.ts --push` antes dele preenche esse campo para quem entrou
+no nível desde o último mês; sem ele, o link sai com o token vazio e cai no form.
 
 O publisher resolve a tag por nome (nunca cria), recusa tag vazia, cria
 **rascunho** `public: false` e relê o `subscriber_filter` (audiência não
