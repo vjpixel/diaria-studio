@@ -44,6 +44,7 @@
  */
 
 import { isApoioNivel, type ApoioNivel } from "./apoio-nivel-types.ts";
+import { applyDarkModeClasses } from "./email-dark-mode.ts";
 import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 
 // ── os e-mails cobertos ───────────────────────────────────────────────────
@@ -59,9 +60,8 @@ export interface ApoioEmailKindInfo {
   label: string;
   /** Linha curta do que é o e-mail, para a página. */
   descricao: string;
-  /** Script de sync que projeta a audiência deste e-mail e lê o opt-out.
-   *  `null` quando o e-mail ainda não tem envio próprio pelo Kit. */
-  syncScript: string | null;
+  /** Script de sync que projeta a audiência deste e-mail e lê o opt-out. */
+  syncScript: string;
 }
 
 export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKindInfo>> = {
@@ -82,10 +82,10 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
   },
   guia: {
     label: "Manual de Bolso",
-    descricao: "O guia do mês.",
-    // Ainda sem envio por e-mail: a escolha fica gravada e passa a valer
-    // quando o envio existir (resíduo da #14537).
-    syncScript: null,
+    descricao: "O aviso do guia do mês.",
+    // O aviso do guia sai pelo Kit desde a #14545 (`publish-manual-de-bolso-kit.ts
+    // --publico guia`); o sync com `--publico guia` aplica o opt-out.
+    syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
   },
 };
 
@@ -287,4 +287,87 @@ export function countOptOutsByKind(records: readonly ApoioPrefRecord[]): Record<
   const out = Object.fromEntries(APOIO_EMAIL_KINDS.map((k) => [k, 0])) as Record<ApoioEmailKind, number>;
   for (const r of records) for (const k of r.optouts) out[k]++;
   return out;
+}
+
+// ── a página e o link no rodapé (fatia 2) ─────────────────────────────────
+
+/** Origem do Worker `diaria-artigos`, onde a página mora (mesmo host da
+ *  votação de tema). */
+export const APOIO_PREF_PAGE_ORIGIN = "https://especial.diar.ia.br";
+export const APOIO_PREF_PAGE_PATH = "/preferencias";
+
+/** Merge tag Liquid do Kit que leva o token ao link. Só quem está no piloto
+ *  tem o custom field preenchido (`apoio-preferencias-tokens.ts`). */
+export const KIT_PREF_TOKEN_MERGE_TAG = `{{ subscriber.${KIT_PREF_TOKEN_FIELD} }}`;
+
+/**
+ * Pure: o parágrafo do rodapé com o link da página, dentro de um `{% if %}`
+ * Liquid. O gate do piloto no e-mail é o próprio custom field: quem não está
+ * no piloto não tem `pref_token`, e o bloco inteiro some para essa pessoa
+ * (nada de link com `?t=` vazio). O mesmo broadcast vai para todos os níveis
+ * da tag; na fase 1 só o Núcleo vê o link.
+ */
+export function buildApoioPrefFooterHtml(): string {
+  const href = `${APOIO_PREF_PAGE_ORIGIN}${APOIO_PREF_PAGE_PATH}?t=${KIT_PREF_TOKEN_MERGE_TAG}`;
+  // #14537 (review da PR #14635): o bloco entra DEPOIS da passada de
+  // `applyDarkModeClasses` dos renders (a Retrospectiva passa por ela dentro
+  // de `draftToEmail`), então marca as próprias cores aqui. Sem isso, no Mail
+  // do iOS em modo escuro o texto `#171411` ficaria escuro sobre o cartão
+  // escurecido (#13525). Nos e-mails sem as regras `dm-*` a classe é inerte.
+  return applyDarkModeClasses(
+    `{% if subscriber.${KIT_PREF_TOKEN_FIELD} != blank %}` +
+    `<p style="margin:16px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.6;color:#171411;opacity:.7;">` +
+    `Não quer receber algum destes e-mails do apoio? <a href="${href}" style="color:#00A0A0;text-decoration:underline;">Escolha quais e-mails você recebe</a>.` +
+    `</p>{% endif %}`
+  );
+}
+
+export type ApoioPrefFooterPlacement = "card" | "body" | "end" | "skipped";
+
+/**
+ * Pure: acrescenta o rodapé de preferências ao HTML de um e-mail do apoio.
+ * Com o piloto desligado devolve o HTML intacto: nenhum e-mail muda antes do
+ * rollout.
+ *
+ * Onde entra: os e-mails do apoio (Stack, Claude em Dia, Retrospectiva) são um
+ * cartão (tabela interna de 600px) dentro de uma tabela externa de canvas. O
+ * bloco vai no fim da célula do cartão, antes do último `</td>` que precede o
+ * penúltimo `</table>`, para herdar o fundo do cartão. HTML sem essa forma (o
+ * corpo livre do Manual de Bolso) recebe o bloco antes do `</body>`, ou no
+ * fim. Nunca lança: o rodapé é acessório e não pode derrubar o envio. HTML
+ * que já tem o bloco volta intacto (não duplica numa segunda passada).
+ */
+export function appendApoioPrefFooter(
+  html: string,
+  config: Pick<ApoioPreferenciasConfig, "enabled">,
+): { html: string; placement: ApoioPrefFooterPlacement } {
+  if (!config.enabled) return { html, placement: "skipped" };
+  if (html.includes(`subscriber.${KIT_PREF_TOKEN_FIELD}`)) return { html, placement: "skipped" };
+  const block = buildApoioPrefFooterHtml();
+  const lastTable = html.lastIndexOf("</table>");
+  const innerTable = lastTable > 0 ? html.lastIndexOf("</table>", lastTable - 1) : -1;
+  if (innerTable > 0) {
+    const cardCell = html.lastIndexOf("</td>", innerTable);
+    if (cardCell > 0) {
+      return { html: `${html.slice(0, cardCell)}${block}\n${html.slice(cardCell)}`, placement: "card" };
+    }
+  }
+  const body = html.lastIndexOf("</body>");
+  if (body >= 0) return { html: `${html.slice(0, body)}${block}\n${html.slice(body)}`, placement: "body" };
+  return { html: `${html}\n${block}`, placement: "end" };
+}
+
+/** Pure: o `?t=` ainda é a merge tag crua (prévia do Kit, test send para quem
+ *  não tem o campo)? Diagnóstico separado do token desconhecido. */
+export function isUnsubstitutedPrefToken(raw: string): boolean {
+  return raw.includes("{{") || raw.includes("}}") || raw.includes("subscriber.");
+}
+
+/** Pure: mascara o e-mail para a página confirmar de quem são as escolhas sem
+ *  mostrar o endereço inteiro a quem abriu um link encaminhado. */
+export function maskEmail(email: string): string {
+  const [user, domain] = normalizeEmail(email).split("@");
+  if (!user || !domain) return "***";
+  const visible = user.slice(0, user.length > 2 ? 2 : 1);
+  return `${visible}***@${domain}`;
 }

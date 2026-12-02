@@ -20,6 +20,9 @@ import { resolve } from "node:path";
 import { getTextFromWorkerKV, listWorkerKVKeys, type CloudflareKVConfig } from "./cloudflare-kv-upload.ts";
 import {
   APOIO_PREF_RECORD_PREFIX,
+  KIT_PREF_TOKEN_FIELD,
+  appendApoioPrefFooter,
+  countOptOutsByKind,
   hashFromPrefRecordKey,
   parsePrefRecord,
   resolveApoioPreferenciasConfig,
@@ -139,4 +142,37 @@ export async function loadSyncOptOut(
   const hashes = optOutHashesFor(snapshot, kind);
   log(`preferências do apoio: ${hashes.size} opt-out(s) para "${kind}" (${snapshot.records.size} registro(s) lidos).`);
   return { kind, hashes };
+}
+
+/**
+ * O que os publicadores dos e-mails do apoio chamam logo depois de montar o
+ * HTML (#14537, fatia 2): com o piloto ligado, acrescenta o link da página de
+ * preferências no rodapé (`appendApoioPrefFooter`, visível só para quem tem
+ * `pref_token` no Kit); desligado, devolve o HTML intacto. Config inválida
+ * lança `ApoioPreferenciasError`, como nos syncs.
+ */
+export function withApoioPrefFooter(rootDir: string, html: string, log: (msg: string) => void): string {
+  const config = loadApoioPreferenciasConfig(rootDir);
+  const { html: out, placement } = appendApoioPrefFooter(html, config);
+  if (config.enabled) {
+    log(
+      placement === "skipped"
+        ? "preferências do apoio: o HTML já tem o link de preferências, nada acrescentado."
+        : `preferências do apoio: link no rodapé (${placement}), visível só para quem tem ${KIT_PREF_TOKEN_FIELD}.`,
+    );
+  }
+  return out;
+}
+
+/** Contagem de opt-outs por e-mail (a medição da issue), com os registros
+ *  ilegíveis à parte. Só leitura do KV. */
+export async function readOptOutReport(
+  deps: PrefStoreDeps,
+): Promise<{ total: number; porEmail: Record<ApoioEmailKind, number>; invalid: string[] }> {
+  const snapshot = await readPrefStore(deps);
+  return {
+    total: snapshot.records.size,
+    porEmail: countOptOutsByKind([...snapshot.records.values()]),
+    invalid: snapshot.invalid,
+  };
 }

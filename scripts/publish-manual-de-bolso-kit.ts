@@ -41,6 +41,7 @@ import {
 import { getBroadcast } from "./lib/kit-client.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
+import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
   MANUAL_DE_BOLSO_PUBLICO_NIVEIS,
@@ -184,6 +185,20 @@ export async function runPublishManualDeBolsoKit(argv: string[], deps: PublishMa
   }
 }
 
+/**
+ * #14537: o aviso do guia é o kind `guia` da central de preferências; com o
+ * piloto ligado leva o link da página no rodapé. O convite da Hora Prática
+ * não é um dos e-mails da central e sai como veio.
+ */
+function withGuiaPrefFooter(publico: ManualDeBolsoPublico, html: string, deps: PublishManualDeBolsoKitDeps): string {
+  if (publico !== "guia") return html;
+  try {
+    return withApoioPrefFooter(deps.rootDir, html, deps.log);
+  } catch (e) {
+    throw new ManualDeBolsoGuardError((e as Error).message);
+  }
+}
+
 async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBolsoKitDeps): Promise<void> {
   deps.loadEnv();
   const aamm = guardArg(argv, "aamm", "2612");
@@ -192,7 +207,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   const subject = guardArg(argv, "assunto", "Manual de Bolso de dezembro") ?? "";
   const corpoPath = guardArg(argv, "corpo", "/tmp/email.html");
   if (!corpoPath || !deps.exists(corpoPath)) throw new ManualDeBolsoGuardError(`--corpo ausente ou inexistente: "${corpoPath ?? ""}"`);
-  const html = deps.readText(corpoPath);
+  const html = withGuiaPrefFooter(publico, deps.readText(corpoPath), deps);
   const push = hasFlag(argv, "push");
 
   const statePath = stateFilePath(deps.rootDir, aamm);

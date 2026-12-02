@@ -42,6 +42,12 @@
  *   npx tsx scripts/inject-champions-callout.ts --edition AAMMDD [--edition-dir path] \
  *     [--leaderboard-json path] [--reviewed path] [--past-editions path] [--platform-config path] \
  *     [--editions-dir path]  # override do editions root — só para testes (#3491)
+ *     [--force-month-gate]   # #14617: injeta mesmo fora da 1ª edição do mês
+ *
+ * `--force-month-gate` (#14617): pedido explícito do editor ("inclua o box do
+ * sorteio") numa edição que não é a 1ª do mês. Pula SÓ o gate "1ª edição do
+ * mês"; a precedência do callout existente e o abort de
+ * `raffle.sorteio_do_mes.mes` divergente continuam valendo iguais.
  *
  * Exit codes:
  *   0  sucesso — injetado, OU no-op gracioso (motivo no stdout)
@@ -82,7 +88,7 @@ interface PlatformConfigShape {
 const SEP_BEFORE_DESTAQUE = /\n\n---\n\n(?=\*\*DESTAQUE)/;
 
 export function parseCliArgs(argv: string[]) {
-  const { values } = parseArgs(argv);
+  const { values, flags } = parseArgs(argv);
   const edition = values.edition ?? "";
   if (!edition) return null;
   // #3491: sem --edition-dir, o default construía `data/editions/{AAMMDD}`
@@ -106,6 +112,7 @@ export function parseCliArgs(argv: string[]) {
     reviewedPath: values.reviewed ?? join(editionDir, "02-reviewed.md"),
     pastEditions: values["past-editions"] ?? join("data", "past-editions-raw.json"),
     platformConfig: values["platform-config"] ?? "platform.config.json",
+    forceMonthGate: flags.has("force-month-gate"),
   };
 }
 
@@ -175,7 +182,7 @@ export function insertChampionsCallout(
 async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args) {
-    console.error("Uso: inject-champions-callout.ts --edition AAMMDD [--edition-dir path] [--leaderboard-json path] [--reviewed path] [--past-editions path] [--platform-config path]");
+    console.error("Uso: inject-champions-callout.ts --edition AAMMDD [--edition-dir path] [--leaderboard-json path] [--reviewed path] [--past-editions path] [--platform-config path] [--force-month-gate]");
     process.exit(2);
   }
 
@@ -189,8 +196,13 @@ async function main(): Promise<void> {
   // pódio no box do É IA? usa a janela das 3 primeiras, #9236).
   const publishedAt = readPublishedDates(resolve(ROOT, args.pastEditions));
   if (!isFirstEditionOfMonth(args.edition, publishedAt)) {
-    console.log(`[inject-champions-callout] edição ${args.edition} não é a 1ª do mês — callout do sorteio não é aplicável. No-op.`);
-    return;
+    if (!args.forceMonthGate) {
+      console.log(`[inject-champions-callout] edição ${args.edition} não é a 1ª do mês — callout do sorteio não é aplicável. No-op. (Use --force-month-gate para injetar mesmo assim, #14617.)`);
+      return;
+    }
+    // #14617: só o gate de 1ª edição é pulado; precedência do callout
+    // existente e abort de mês divergente abaixo seguem valendo.
+    console.log(`[inject-champions-callout] edição ${args.edition} não é a 1ª do mês, mas --force-month-gate foi passado — seguindo com a injeção.`);
   }
 
   const platformConfig = readJsonGraceful<PlatformConfigShape>(resolve(ROOT, args.platformConfig));

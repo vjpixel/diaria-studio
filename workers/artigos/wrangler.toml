@@ -93,6 +93,11 @@ id = "5c23c8b443e94c95bfcc3ae7d42a880a"
 # voto) e é exatamente o que a resolução de identidade do voto de tema
 # precisa — ver `src/voto-tema.ts`/`src/voto-tema-core.ts` e o corpo da
 # #8371 pro diagrama completo.
+#
+# #14537: a central de preferências dos e-mails do apoio (`/preferencias`,
+# `src/preferencias.ts`) usa o mesmo namespace, sob `preftoken:` (token ->
+# e-mail, gravado por `scripts/apoio-preferencias-tokens.ts`) e `apoiopref:`
+# (a escolha, lida pelos `sync-apoio-*-tag-kit.ts`). Nada novo a provisionar.
 [[kv_namespaces]]
 binding = "POLL"
 id = "72784da4ae39444481eb422ebac357c6"
