@@ -41,6 +41,7 @@ on:
       - 'scripts/lib/shared/apoio-gate-config.ts'
       - 'scripts/lib/shared/apoio-level-verify.ts'
       - 'scripts/lib/shared/apoio-nivel-types.ts'
+      - 'scripts/lib/shared/apoio-preferencias.ts'
       - 'scripts/lib/shared/rate-limit.ts'
       - 'scripts/lib/shared/session-cookie.ts'
       - 'scripts/lib/shared/subscriber-verify.ts'

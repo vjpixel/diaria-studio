@@ -1,0 +1,324 @@
+/**
+ * #14537, fatia 2 — a página de preferências no Worker `diaria-artigos`, o
+ * link no rodapé dos e-mails do apoio e o relatório de opt-outs.
+ *
+ * O cenário da issue ponta a ponta: a pessoa do piloto abre o link do rodapé,
+ * desmarca um e-mail, e o próximo sync daquele e-mail lê a escolha no mesmo
+ * formato que a página gravou (sem isso, a página gravaria algo que nenhum
+ * sync respeita). Mais os guards: GET nunca grava, token fora do piloto não
+ * grava, e o rodapé só aparece com o piloto ligado e só para quem tem token.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
+import {
+  APOIO_EMAIL_KINDS,
+  APOIO_PREF_PAGE_ORIGIN,
+  APOIO_PREF_PAGE_PATH,
+  KIT_PREF_TOKEN_MERGE_TAG,
+  appendApoioPrefFooter,
+  buildApoioPrefFooterHtml,
+  computePrefToken,
+  isUnsubstitutedPrefToken,
+  maskEmail,
+  prefRecordKvKey,
+  prefTokenKvKey,
+  prefEmailHash,
+} from "../scripts/lib/shared/apoio-preferencias.ts";
+import {
+  optOutHashesFor,
+  readOptOutReport,
+  readPrefStore,
+  withApoioPrefFooter,
+  type PrefStoreDeps,
+} from "../scripts/lib/apoio-preferencias-store.ts";
+import { handlePreferenciasGet, handlePreferenciasPost, prefTokenGuardError } from "../workers/artigos/src/preferencias.ts";
+import worker, { type Env } from "../workers/artigos/src/index.ts";
+import { renderStackEmail } from "../scripts/lib/circle-stack-email-render.ts";
+import { formatOptOutReport, main as relatorioMain } from "../scripts/apoio-preferencias-relatorio.ts";
+import { resolveStackEmailPaths, runCircleStackEmail, type StackEmailDeps } from "../scripts/publish-circle-stack-email-kit.ts";
+import { buildTagFilter, type CreateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
+import { resolveWeeklyLinkedinCycle } from "../scripts/lib/weekly-linkedin-cycle.ts";
+import type { CircleStackSelection } from "../scripts/lib/circle-stack-render.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const SECRET = "segredo-de-teste";
+const EMAIL = "Patrono.Nucleo@Example.com";
+
+async function seededKv(email = EMAIL) {
+  const token = await computePrefToken(SECRET, email);
+  const POLL = makeTrackedKvNamespace({ [prefTokenKvKey(token)]: email.toLowerCase() });
+  return { POLL, token, env: { POLL } };
+}
+
+function formPost(token: string, receber: string[], enviado = true): Request {
+  const body = new URLSearchParams();
+  if (enviado) body.set("enviado", "1");
+  for (const k of receber) body.append("receber", k);
+  return new Request(`https://especial.diar.ia.br/preferencias?t=${token}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+}
+
+/** O que os syncs usam para ler o store, por cima do KV fake da página. */
+function storeDepsFrom(POLL: { _map: Map<string, string> }): PrefStoreDeps {
+  return {
+    listKeys: async (prefix) => [...POLL._map.keys()].filter((k) => k.startsWith(prefix)),
+    getText: async (key) => POLL._map.get(key) ?? null,
+  };
+}
+
+describe("página /preferencias no Worker (#14537)", () => {
+  it("cenário da issue: desmarcar um e-mail na página vira opt-out que o sync daquele e-mail lê", async () => {
+    const { POLL, token, env } = await seededKv();
+    const res = await handlePreferenciasPost(
+      formPost(token, ["retrospectiva", "stack", "guia"]),
+      env,
+      () => new Date("2026-12-02T10:00:00Z"),
+    );
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Escolhas salvas/);
+
+    const raw = POLL._map.get(await prefRecordKvKey(EMAIL));
+    assert.deepEqual(JSON.parse(raw!), { optouts: ["claude-semanal"], updated_at: "2026-12-02T10:00:00.000Z" });
+
+    const snapshot = await readPrefStore(storeDepsFrom(POLL));
+    const hash = await prefEmailHash(EMAIL);
+    assert.ok(optOutHashesFor(snapshot, "claude-semanal").has(hash));
+    assert.ok(!optOutHashesFor(snapshot, "stack").has(hash));
+  });
+
+  it("GET mostra as caixas pelo estado gravado e nunca grava (scanner de link)", async () => {
+    const { POLL, token, env } = await seededKv();
+    await POLL.put(await prefRecordKvKey(EMAIL), JSON.stringify({ optouts: ["stack"], updated_at: "x" }));
+    const before = [...POLL._map];
+    const res = await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env);
+    const body = await res.text();
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual([...POLL._map], before);
+    for (const k of APOIO_EMAIL_KINDS) assert.ok(body.includes(`value="${k}"`), `caixa de ${k}`);
+    assert.match(body, /value="stack">/);
+    assert.match(body, /value="retrospectiva" checked>/);
+    assert.match(body, /name="enviado" value="1"/);
+    assert.ok(body.includes(`action="${APOIO_PREF_PAGE_PATH}?t=${token}"`));
+    assert.ok(body.includes("pa***@example.com"));
+    assert.ok(!body.toLowerCase().includes("patrono.nucleo@"), "a página nunca mostra o e-mail inteiro");
+    assert.doesNotMatch(body, /→|←/);
+  });
+
+  it("desmarcar tudo é escolha legítima, mas POST sem o campo do formulário não grava", async () => {
+    const { POLL, token, env } = await seededKv();
+    const semForm = await handlePreferenciasPost(formPost(token, [], false), env);
+    assert.equal(semForm.status, 400);
+    assert.equal(POLL._map.has(await prefRecordKvKey(EMAIL)), false);
+
+    const tudo = await handlePreferenciasPost(formPost(token, []), env);
+    assert.equal(tudo.status, 200);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, [...APOIO_EMAIL_KINDS]);
+  });
+
+  it("valor desconhecido no form é ignorado, nunca vira opt-out de algo que a página não mostrou", async () => {
+    const { POLL, token, env } = await seededKv();
+    await handlePreferenciasPost(formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia", "diaria"]), env);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, []);
+  });
+
+  for (const method of ["GET", "POST"] as const) {
+    it(`${method}: token fora do piloto, merge tag crua e token malformado não gravam nada`, async () => {
+      const { POLL, env } = await seededKv();
+      const before = [...POLL._map];
+      const fora = await computePrefToken(SECRET, "comunidade@example.com");
+      for (const [token, status, msg] of [
+        [fora, 403, /não é reconhecido/],
+        [KIT_PREF_TOKEN_MERGE_TAG, 400, /tag de e-mail não resolvida/],
+        ["xyz", 400, /malformado/],
+      ] as const) {
+        const req =
+          method === "GET"
+            ? new Request(`https://x/preferencias?t=${encodeURIComponent(token)}`)
+            : formPost(encodeURIComponent(token), ["stack"]);
+        const res = await (method === "GET" ? handlePreferenciasGet(req, env) : handlePreferenciasPost(req, env));
+        assert.equal(res.status, status, `${token}`);
+        assert.match(await res.text(), msg);
+      }
+      assert.deepEqual([...POLL._map], before);
+    });
+  }
+
+  it("sem ?t= é 400 com a mensagem de link sem identificação", () => {
+    assert.match(prefTokenGuardError(null) ?? "", /falta a identificação/);
+    assert.equal(isUnsubstitutedPrefToken("{{ subscriber.pref_token }}"), true);
+    assert.equal(isUnsubstitutedPrefToken("a".repeat(24)), false);
+  });
+
+  it("o roteador do Worker entrega /preferencias às rotas novas (GET e POST)", async () => {
+    const { POLL, token } = await seededKv();
+    const env = {
+      POLL,
+      ASSETS: { fetch: async () => new Response("asset", { status: 404 }) },
+      ARTIGOS_APOIO_NIVEL: makeTrackedKvNamespace(),
+      COOKIE_HMAC_SECRET: "c",
+    } as unknown as Env;
+    const get = await worker.fetch(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env);
+    assert.equal(get.status, 200);
+    assert.match(await get.text(), /Seus e-mails do apoio/);
+    const post = await worker.fetch(formPost(token, ["stack"]), env);
+    assert.equal(post.status, 200);
+    assert.ok(POLL._map.has(await prefRecordKvKey(EMAIL)));
+  });
+
+  it("maskEmail não expõe o endereço inteiro", () => {
+    assert.equal(maskEmail(" Ana.Silva@Exemplo.com "), "an***@exemplo.com");
+    assert.equal(maskEmail("ab@x.com"), "a***@x.com");
+    assert.equal(maskEmail("semarroba"), "***");
+  });
+});
+
+// ── link no rodapé dos e-mails do apoio ────────────────────────────────────
+
+const CYCLE = resolveWeeklyLinkedinCycle("261109")!.cycle;
+function selection(): CircleStackSelection {
+  return {
+    cycle: CYCLE,
+    contentWindow: ["261102", "261103", "261104", "261105", "261106"],
+    destaques: [
+      {
+        editionDate: "261102",
+        url: "https://openai.com/index/anuncio",
+        title: "Modelo novo chega com preço menor",
+        body: "A OpenAI lançou um modelo. Ele custa menos.",
+        why: "Muda a conta de quem constrói.",
+        destaqueN: 1,
+      },
+    ],
+    lancamentos: [],
+    useMelhor: [],
+    radar: [
+      {
+        editionDate: "261103",
+        url: "https://exemplo.com.br/noticia",
+        title: "Cursor ganha agentes em segundo plano",
+        body: "texto da newsletter",
+        why: "",
+        stackNote: "Agora o agente roda em segundo plano.",
+      },
+    ],
+    weeklyEditions: [{ editionDate: "261104", url: "https://diar.ia.br/p/edicao-x", destaques: ["Outro assunto"] }],
+    video: { title: "Vídeo da semana", url: "https://www.youtube.com/watch?v=abc", editionDate: "261102" },
+  };
+}
+
+describe("rodapé de preferências nos e-mails do apoio (#14537)", () => {
+  it("o bloco é Liquid condicional ao pref_token e aponta para a página com a merge tag", () => {
+    const block = buildApoioPrefFooterHtml();
+    assert.ok(block.startsWith("{% if subscriber.pref_token != blank %}"));
+    assert.ok(block.endsWith("{% endif %}"));
+    assert.ok(block.includes(`href="${APOIO_PREF_PAGE_ORIGIN}${APOIO_PREF_PAGE_PATH}?t={{ subscriber.pref_token }}"`));
+    assert.doesNotMatch(block, /→|←/);
+  });
+
+  it("piloto desligado: HTML intacto", () => {
+    const html = renderStackEmail(selection()).html;
+    assert.deepEqual(appendApoioPrefFooter(html, { enabled: false }), { html, placement: "skipped" });
+  });
+
+  it("piloto ligado: o bloco entra dentro do cartão do e-mail real da Stack, uma vez só", () => {
+    const html = renderStackEmail(selection()).html;
+    const out = appendApoioPrefFooter(html, { enabled: true });
+    assert.equal(out.placement, "card");
+    const at = out.html.indexOf("{% if subscriber.pref_token");
+    const lastTable = out.html.lastIndexOf("</table>");
+    const innerTable = out.html.lastIndexOf("</table>", lastTable - 1);
+    assert.ok(at > 0 && at < innerTable, "dentro da tabela do cartão");
+    assert.ok(at > out.html.indexOf("Obrigado por sustentar"), "depois do texto do rodapé existente");
+    assert.deepEqual(appendApoioPrefFooter(out.html, { enabled: true }), { html: out.html, placement: "skipped" });
+  });
+
+  it("HTML sem cartão (corpo livre do Manual de Bolso) cai antes do </body>, ou no fim", () => {
+    const body = appendApoioPrefFooter("<html><body><p>oi</p></body></html>", { enabled: true });
+    assert.equal(body.placement, "body");
+    assert.match(body.html, /<p>oi<\/p>\{% if [\s\S]*\{% endif %\}\n<\/body>/);
+    assert.equal(appendApoioPrefFooter("<p>oi</p>", { enabled: true }).placement, "end");
+  });
+
+  it("withApoioPrefFooter lê a config do repo: hoje (enabled = false) nenhum e-mail muda", () => {
+    const html = renderStackEmail(selection()).html;
+    assert.equal(withApoioPrefFooter(ROOT, html, () => {}), html);
+  });
+
+  it("os publicadores dos e-mails cobertos passam pelo rodapé", () => {
+    for (const f of [
+      "scripts/publish-circle-stack-email-kit.ts",
+      "scripts/publish-claude-semanal-kit.ts",
+      "scripts/render-monthly-apoiadores-kit.ts",
+      "scripts/publish-manual-de-bolso-kit.ts",
+    ]) {
+      assert.match(readFileSync(join(ROOT, f), "utf8"), /withApoioPrefFooter\(/, f);
+    }
+  });
+
+  it("e-mail da Stack com o piloto ligado: o broadcast criado leva o link com a merge tag intacta", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pref-stack-"));
+    writeFileSync(
+      join(root, "platform.config.json"),
+      JSON.stringify({ kit_stack: { audience_tag: "apoio-stack" }, apoio_preferencias: { enabled: true, piloto_niveis: ["patrono"] } }),
+    );
+    const paths = resolveStackEmailPaths(root, "261109");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(paths.selectionPath, ".."), { recursive: true });
+    writeFileSync(paths.selectionPath, JSON.stringify(selection()));
+    const created: CreateBroadcastInput[] = [];
+    const deps: Partial<StackEmailDeps> = {
+      findTagId: async () => 42,
+      countTagMembers: async () => 3,
+      createBroadcast: async (input) => {
+        created.push(input);
+        return { id: 901 };
+      },
+      getBroadcast: async () => ({ subscriber_filter: buildTagFilter(42), status: "scheduled", send_at: "2026-11-09T09:05:00.000Z" }),
+      deleteBroadcast: async () => {},
+      resolveKitConfig: () => ({ ok: true, config: { apiKey: "k" } }) as ReturnType<StackEmailDeps["resolveKitConfig"]>,
+      sleep: async () => {},
+    };
+    const res = await runCircleStackEmail({
+      rootDir: root,
+      dataRoot: root,
+      publishMonday: "261109",
+      mode: { kind: "send", force: false },
+      log: () => {},
+      now: () => new Date("2026-11-09T09:00:00.000Z"),
+      deps,
+    });
+    assert.equal(res.kind, "enviado");
+    assert.equal(created.length, 1);
+    assert.ok(created[0].content.includes("?t={{ subscriber.pref_token }}"));
+    assert.ok(created[0].content.includes("{% if subscriber.pref_token != blank %}"));
+  });
+});
+
+// ── medição ────────────────────────────────────────────────────────────────
+
+describe("relatório de opt-outs (#14537)", () => {
+  it("conta por e-mail a partir do que a página gravou, com ilegíveis à parte", async () => {
+    const POLL = makeTrackedKvNamespace({
+      [await prefRecordKvKey("a@x.com")]: JSON.stringify({ optouts: ["stack", "claude-semanal"], updated_at: "t" }),
+      [await prefRecordKvKey("b@x.com")]: JSON.stringify({ optouts: ["stack"], updated_at: "t" }),
+      [await prefRecordKvKey("c@x.com")]: "{quebrado",
+    });
+    const report = await readOptOutReport(storeDepsFrom(POLL));
+    assert.equal(report.total, 2);
+    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0 });
+    assert.equal(report.invalid.length, 1);
+
+    const text = formatOptOutReport(report);
+    assert.match(text, /Atualiza AI \| 2/);
+    assert.match(text, /Registros ilegíveis \(ignorados\): 1/);
+    assert.deepEqual(JSON.parse(await relatorioMain(["--json"], storeDepsFrom(POLL))).porEmail.stack, 2);
+  });
+});
