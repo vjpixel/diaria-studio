@@ -39,8 +39,19 @@
  * O filtro de repetição dos últimos 30 dias continua valendo: entidade vetada
  * pelo histórico não vira candidato, e o motivo sai em `no_candidate`.
  *
- * Uso: npx tsx scripts/replant-intentional-error.ts --edition-dir data/editions/AAMMDD/ [--entity Marca] [--section SEÇÃO] [--jsonl path] [--dry-run] [--allow-elsewhere]
- * Stdout: JSON `{ action: "replanted"|"no_candidate"|"invalid"|"old_error_still_present"|"old_error_maybe_moved"|"md_changed"|..., ... }`.
+ * Plant manual (#14618): `--entity <Marca> --manual [--wrong <grafia>] [--kind ia|tecnologia]`
+ * planta a marca escolhida mesmo fora do catálogo #5742 (ex.: Telegram, na
+ * 261202, quando todas as marcas do catálogo estavam vetadas pelo histórico).
+ * `--wrong` é obrigatório para marca fora do catálogo; para marca do catálogo,
+ * o default é a 1ª grafia ainda não usada. `--kind` muda só a narrativa
+ * ("marca de IA" × "marca de tecnologia"; default: o tipo do catálogo, ou
+ * `tecnologia` fora dele). Grava os mesmos 3 lugares (MD com a dica "Nessa
+ * edição, …", `_internal/intentional-error.json` e o JSONL) pelo mesmo lote
+ * verificado, depois das mesmas validações (presença no final e repetição de
+ * 30 dias) — o manual não fura o histórico, só o catálogo.
+ *
+ * Uso: npx tsx scripts/replant-intentional-error.ts --edition-dir data/editions/AAMMDD/ [--entity Marca] [--section SEÇÃO] [--manual [--wrong Grafia] [--kind ia|tecnologia]] [--jsonl path] [--dry-run] [--allow-elsewhere]
+ * Stdout: JSON `{ action: "replanted"|"no_candidate"|"manual_invalid"|"invalid"|"old_error_still_present"|"old_error_maybe_moved"|"md_changed"|..., ... }`.
  * Exit: 0 = replantado (ou dry-run ok); 1 = sem candidato / validação falhou / recusa; 2 = uso inválido.
  */
 
@@ -48,7 +59,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { listIntentionalErrorCandidates } from "./lib/propose-intentional-error-candidate.ts";
+import {
+  brandKindLabel,
+  catalogEntryFor,
+  listIntentionalErrorCandidates,
+  type BrandKind,
+  type IntentionalErrorCandidate,
+} from "./lib/propose-intentional-error-candidate.ts";
+import { findRecentRepeats } from "./lib/intentional-error-repeat.ts";
 import {
   frontmatterToEntry,
   intentionalErrorJsonPath,
@@ -180,6 +198,60 @@ export function candidateMatchesChoice(
   return true;
 }
 
+/** Seções secundárias onde o plant manual procura a menção, na ordem do documento padrão. */
+const MANUAL_SECTIONS = ["LANÇAMENTOS", "RADAR", "USE MELHOR", "VÍDEOS", "É IA?"] as const;
+
+export interface ManualChoice {
+  entity: string;
+  wrong?: string;
+  section?: string;
+  kind?: BrandKind;
+}
+
+/**
+ * (#14618) Candidatos do plant manual: a marca escolhida pelo editor, dentro
+ * ou fora do catálogo #5742, uma tentativa por seção secundária (ou só a
+ * `section` pedida). Devolve `{ error }` quando falta dado para montar o
+ * candidato (grafia errada de marca fora do catálogo, seção desconhecida).
+ */
+export function buildManualCandidates(
+  choice: ManualChoice,
+  history: IntentionalError[] = [],
+  edition = "",
+): { candidates: IntentionalErrorCandidate[]; kind: BrandKind } | { error: string } {
+  const entry = catalogEntryFor(choice.entity);
+  const correct = entry?.correct ?? choice.entity.trim();
+  const wrong =
+    choice.wrong?.trim() ||
+    entry?.wrongs.find(
+      (w) => findRecentRepeats({ wrong_value: w }, history, edition, { windowDays: Infinity }).length === 0,
+    );
+  if (!wrong) {
+    return {
+      error: entry
+        ? `todas as grafias erradas de "${correct}" no catálogo já foram usadas — passe --wrong <grafia>.`
+        : `"${correct}" está fora do catálogo #5742 — passe --wrong <grafia errada> junto com --manual.`,
+    };
+  }
+  if (norm(wrong) === norm(correct)) return { error: `--wrong ("${wrong}") é igual à marca ("${correct}").` };
+  let sections: readonly string[] = MANUAL_SECTIONS;
+  if (choice.section) {
+    const hit = MANUAL_SECTIONS.find((s) => norm(s) === norm(choice.section!));
+    if (!hit) return { error: `seção "${choice.section}" desconhecida — use uma de: ${MANUAL_SECTIONS.join(", ")}.` };
+    sections = [hit];
+  }
+  const kind: BrandKind = choice.kind ?? entry?.kind ?? "tecnologia";
+  const candidates = sections.map((sec) => ({
+    description: `Uma ${brandKindLabel(kind)} muito conhecida do público da newsletter aparece com o nome grafado errado numa menção lateral do texto.`,
+    location: `${sec} (menção a "${correct}")`,
+    category: "ortografico" as const,
+    correct_value: correct,
+    wrong_value: wrong,
+    reveal: `Na última edição, escrevi "${wrong}" onde o correto é "${correct}".`,
+  }));
+  return { candidates, kind };
+}
+
 function jsonRecordBody(record: IntentionalErrorJson): string {
   // Mesmo formato de `writeIntentionalErrorJson`.
   return JSON.stringify(record, null, 2) + "\n";
@@ -218,10 +290,21 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const allowElsewhere = values["allow-elsewhere"] === "true" || argv.includes("--allow-elsewhere");
   const editionDirArg = values["edition-dir"]?.replace(/[\\/]+$/, "");
   const choice = { entity: values["entity"]?.trim() || undefined, section: values["section"]?.trim() || undefined };
-  if (!editionDirArg || editionDirArg === "true" || ["entity", "section", "jsonl"].some((k) => values[k] === "true")) {
-    console.error(
-      "Uso: npx tsx scripts/replant-intentional-error.ts --edition-dir data/editions/AAMMDD/ [--entity Marca] [--section SEÇÃO] [--dry-run] [--allow-elsewhere]",
-    );
+  const manual = values["manual"] === "true" || argv.includes("--manual");
+  const kindArg = values["kind"]?.trim();
+  const usage =
+    "Uso: npx tsx scripts/replant-intentional-error.ts --edition-dir data/editions/AAMMDD/ [--entity Marca] [--section SEÇÃO] [--manual [--wrong Grafia] [--kind ia|tecnologia]] [--dry-run] [--allow-elsewhere]";
+  if (!editionDirArg || editionDirArg === "true" || ["entity", "section", "jsonl", "wrong", "kind"].some((k) => values[k] === "true")) {
+    console.error(usage);
+    return 2;
+  }
+  // (#14618) --manual exige a marca; --wrong/--kind só fazem sentido com --manual.
+  if ((manual && !choice.entity) || (!manual && (values["wrong"] || kindArg))) {
+    console.error(`${usage}\n--manual exige --entity; --wrong e --kind só valem com --manual.`);
+    return 2;
+  }
+  if (kindArg && kindArg !== "ia" && kindArg !== "tecnologia") {
+    console.error(`${usage}\n--kind aceita só "ia" ou "tecnologia".`);
     return 2;
   }
   const editionDir = resolve(editionDirArg);
@@ -336,10 +419,27 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const tried: string[] = [];
   const invalid: string[] = [];
   const filtered = !!(choice.entity || choice.section);
-  for (const c of listIntentionalErrorCandidates(md, { history, edition })) {
-    if (filtered && !candidateMatchesChoice(c, choice)) continue;
+  // (#14618) Plant manual: a marca do editor, dentro ou fora do catálogo.
+  let manualKind: BrandKind | undefined;
+  let candidates: Iterable<IntentionalErrorCandidate> = listIntentionalErrorCandidates(md, { history, edition });
+  if (manual) {
+    const built = buildManualCandidates(
+      { entity: choice.entity!, wrong: values["wrong"], section: choice.section, kind: kindArg as BrandKind | undefined },
+      history,
+      edition,
+    );
+    if ("error" in built) {
+      console.log(JSON.stringify({ action: "manual_invalid", choice, error: built.error }));
+      console.error(`replant-intentional-error: ${built.error} Nada gravado.`);
+      return 2;
+    }
+    candidates = built.candidates;
+    manualKind = built.kind;
+  }
+  for (const c of candidates) {
+    if (!manual && filtered && !candidateMatchesChoice(c, choice)) continue;
     tried.push(c.location);
-    const planted = plantIntentionalError(md, c);
+    const planted = plantIntentionalError(md, c, manualKind);
     if (!planted) continue;
     const newMd = planted.md.replace(CURRENT_NARRATIVE_LINE_RE, () => planted.narrative);
     // Record só do candidato: campos do record antigo (reveal etc.) descreveriam o erro velho.
@@ -350,7 +450,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       continue;
     }
     if (dryRun) {
-      console.log(JSON.stringify({ action: "replanted", dry_run: true, validated: true, section: planted.section, candidate: c, old_error_elsewhere: elsewhereInfo }, null, 2));
+      console.log(JSON.stringify({ action: "replanted", dry_run: true, validated: true, manual, section: planted.section, candidate: c, old_error_elsewhere: elsewhereInfo }, null, 2));
       return 0;
     }
 
@@ -373,11 +473,19 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     }
     for (const w of writes) mkdirSync(dirname(w.path), { recursive: true });
     writeFilesVerified(writes, "replant-intentional-error");
-    console.log(JSON.stringify({ action: "replanted", dry_run: false, jsonl_synced: !!jsonlPath, section: planted.section, candidate: c, old_error_elsewhere: elsewhereInfo }, null, 2));
+    console.log(JSON.stringify({ action: "replanted", dry_run: false, manual, jsonl_synced: !!jsonlPath, section: planted.section, candidate: c, old_error_elsewhere: elsewhereInfo }, null, 2));
     return 0;
   }
   if (invalid.length > 0) {
     console.log(JSON.stringify({ action: "invalid", violations: invalid, tried }));
+    return 1;
+  }
+  const manualHint = `--entity <Marca> --wrong <Grafia> --manual`;
+  if (manual) {
+    console.log(JSON.stringify({ action: "no_candidate", choice, manual: true, reason: "sem_mencao_plantavel", tried }));
+    console.error(
+      `replant-intentional-error: "${choice.entity}" não aparece fora de URL ${choice.section ? `na seção ${choice.section}` : "em nenhuma seção secundária"} do texto atual. Nada gravado.`,
+    );
     return 1;
   }
   if (filtered) {
@@ -387,20 +495,22 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const available = [...listIntentionalErrorCandidates(md, { history, edition })].map((c) => c.location);
     const unfiltered = [...listIntentionalErrorCandidates(md, { edition })].filter((c) => candidateMatchesChoice(c, choice));
     const reason = unfiltered.length > 0 ? "vetado_pelo_historico" : "fora_do_catalogo_ou_sem_mencao";
-    console.log(JSON.stringify({ action: "no_candidate", choice, reason, tried, available }));
+    console.log(JSON.stringify({ action: "no_candidate", choice, reason, tried, available, manual_hint: manualHint }));
     console.error(
       `replant-intentional-error: nenhum candidato com ${JSON.stringify(choice)} — ` +
         (reason === "vetado_pelo_historico"
           ? "a escolha repete erro dos últimos 30 dias (ou grafia já usada) no data/intentional-errors.jsonl. "
           : "a marca não aparece numa seção secundária do texto atual ou não está no catálogo #5742. ") +
-        `Disponíveis: ${available.join("; ") || "nenhum"}. Nada gravado.`,
+        `Disponíveis: ${available.join("; ") || "nenhum"}. Nada gravado. ` +
+        `Para plantar uma marca/plataforma citada no texto fora do catálogo (ex.: Telegram), rode com ${manualHint} (#14618).`,
     );
     return 1;
   }
-  console.log(JSON.stringify({ action: "no_candidate", tried }));
+  console.log(JSON.stringify({ action: "no_candidate", tried, manual_hint: manualHint }));
   console.error(
     "replant-intentional-error: nenhuma menção plantável do catálogo #5742 em seção secundária — " +
-      "replante à mão ou declare {\"no_error\": true} em _internal/intentional-error.json.",
+      `escolha uma marca/plataforma citada numa seção secundária e rode com ${manualHint} (#14618), ` +
+      "ou declare {\"no_error\": true} em _internal/intentional-error.json.",
   );
   return 1;
 }
