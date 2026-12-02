@@ -86,15 +86,25 @@ function normalizeForMatch(s: string): string {
  * "todos os planos pagos"/"all paid plans". Saem do texto antes do teste.
  */
 const NOT_FREE_PLAN_RE =
-  /\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b|\b(all|every)\s+paid\s+(users?|plans?)\b|\btodos\s+os\s+(planos|usu[áa]rios)\s+pag(os|antes)\b/gi;
+  /\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b|\b(all|every)\s+(users?|plans?|customers?|subscribers?)?\s*(?:[^\s,.;]+\s+){0,4}?paid\s*(users?|plans?|subscribers?)?\b|\btodos\s+os\s+(planos|usu[áa]rios|assinantes)\s+(?:[^\s,.;]+\s+){0,4}?pag(os|antes)\b/gi;
 /** "sim": a fonte menciona o plano gratuito (ou todos os planos/usuários). */
 const FREE_PLAN_RE = /\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\ball (users|plans)\b|\bevery (user|plan)\b|\btodos os (planos|usu[áa]rios)\b/i;
 /**
  * O gratuito EXCLUÍDO, com a negação antes ("not available on the Free plan",
- * "exceto no plano gratuito") ou depois ("Free plan users cannot access").
+ * "exceto no plano gratuito", "no longer available to free users") ou depois
+ * ("Free plan users cannot access", "Free users lose access", "Free users must
+ * upgrade"). Gratuito no FUTURO ou condicional ("coming soon to Free", "free
+ * users will get it later", "terão acesso em breve", "can join the waitlist",
+ * "can upgrade") também não é incluído: conta como excluído.
  */
-const FREE_PLAN_NEGATED_RE =
-  /\b(not|isn't|aren't|n[ãa]o|except|excluding|exceto|menos)\b[^.;]{0,40}\b(free|gratuit[oa]s?|gr[áa]tis)\b|\b(free|gratuit[oa]s?|gr[áa]tis)\b[^.;]{0,40}\b(cannot|can't|can ?not|not|don't|doesn't|isn't|aren't|won't|n[ãa]o|nem|excluded|exclu[íi]dos?|unavailable|indispon[íi]vel)\b/i;
+const FREE_WORD = String.raw`(free|gratuit[oa]s?|gr[áa]tis)`;
+// Sem "no" solto: em português é preposição ("no plano gratuito").
+const FREE_NEG_BEFORE = String.raw`(not|isn't|aren't|n[ãa]o|no\s+longer|except|excluding|exceto|menos|coming|soon|then|later|em\s+breve)`;
+const FREE_NEG_AFTER = String.raw`(cannot|can't|can\s?not|not|don't|doesn't|isn't|aren't|won't|n[ãa]o|nem|no\s+longer|lose|loses|losing|perder[ãa]o|must\s+upgrade|need\s+to\s+upgrade|needs\s+to\s+upgrade|will\s+need|can\s+upgrade|upgrade|precisa(m)?\s+assinar|podem\s+assinar|excluded|exclu[íi]dos?|unavailable|indispon[íi]vel|coming|soon|later|em\s+breve|ter[ãa]o|will\s+get|will\s+have|waitlist|wait\s*list|lista\s+de\s+espera)`;
+const FREE_PLAN_NEGATED_RE = new RegExp(
+  String.raw`\b${FREE_NEG_BEFORE}\b[^.;]{0,40}\b${FREE_WORD}\b|\b${FREE_WORD}\b[^.;]{0,60}\b${FREE_NEG_AFTER}\b`,
+  "i",
+);
 /** "não": a fonte menciona plano pago. Nome de plano só com maiúscula ("Pro", não "pro" coloquial) ou "plano Pro". */
 const PAID_PLAN_NAME_RE = /\b(Pro|Max|Ultra|Team|Teams|Enterprise|Business|Plus|Premium)\b|\bplanos?\s+(pro|max|ultra|team|plus|premium)\b/;
 const PAID_PLAN_WORD_RE = /\b(paid|pagos?|assinantes? pagantes?|enterprise)\b/i;
@@ -205,8 +215,29 @@ const VALOR_END = String.raw`(sim|n[ãa]o)(?=\s*(?:$|[(\[—–.,;:-]|fonte\b|ht
 const GUIDE_SELO_RE = new RegExp(`${LINE_PREFIX}plano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
 /** Alternativa gratuita de um passo, com o selo no fim. */
 const GUIDE_ALT_SELO_RE = new RegExp(`${LINE_PREFIX}alternativa\\s+gratuita\\s*:.*\\bplano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
-/** Linha que começa com "Alternativa gratuita:" (frase corrida com "alternativa gratuita" não conta). */
-const GUIDE_ALT_LINE_RE = new RegExp(`${LINE_PREFIX}alternativa\\s+gratuita\\s*:`, "i");
+/**
+ * Linha que começa com "Alternativa gratuita:" (frase corrida com "alternativa
+ * gratuita" não conta). Heading (`## Alternativa gratuita: …`) também conta:
+ * heading nunca carrega selo, então cai em "sem o selo".
+ */
+const GUIDE_ALT_LINE_RE = new RegExp(`${LINE_PREFIX}(?:#{1,6}\\s+)?alternativa\\s+gratuita\\s*:`, "i");
+/**
+ * "Plano gratuito: sim/não" em QUALQUER posição, seguido de algo que não é
+ * palavra ("Plano gratuito: não há…" fica de fora). Casa aqui e não é selo de
+ * linha própria = selo fora do formato (meio de frase, heading, tabela,
+ * `código`), que o lint não confere e por isso recusa.
+ */
+const SELO_ANYWHERE_RE = /\bplano\s+gratuito\s*:\s*(sim|n[ãa]o)(?![\p{L}\p{N}])(?!\s+[\p{L}\p{N}])/iu;
+
+/**
+ * Pure: a linha traz "Plano gratuito: sim/não" fora de uma linha própria de
+ * selo (meio de frase, heading, célula de tabela, código)?
+ *
+ * @pure
+ */
+export function isSeloForaDeLinhaPropria(line: string): boolean {
+  return SELO_ANYWHERE_RE.test(plainLine(line)) && matchSeloLine(line) === null;
+}
 /** Linha "Fonte:" (aceita citação, lista e negrito, que `plainLine` já tirou). */
 const GUIDE_FONTE_LINE_RE = new RegExp(`${LINE_PREFIX}fonte\\b`, "i");
 const URL_RE = /https?:\/\/[^\s)>\]"“”]+/g;
@@ -339,6 +370,9 @@ export function guideSeloProblems(
     if (GUIDE_ALT_LINE_RE.test(p) && !GUIDE_ALT_SELO_RE.test(p)) {
       out.push(`linha ${i + 1}: "Alternativa gratuita:" sem o selo "${formatPlanoGratuitoSelo("sim")}" no fim da linha (a alternativa também só entra com fonte oficial)`);
     }
+    if (isSeloForaDeLinhaPropria(line)) {
+      out.push(`linha ${i + 1}: selo de plano gratuito fora de linha própria (meio de frase, heading, tabela ou código): ponha "Plano gratuito: sim/não" numa linha só dele, com a Fonte logo abaixo`);
+    }
   });
   for (const s of parseGuideSelos(markdown)) {
     const where = `linha ${s.line}`;
@@ -428,16 +462,33 @@ export function countGuideSelos(markdown: string): number {
  * @pure
  */
 export function htmlSeloValores(html: string): PlanoGratuitoValor[] {
-  const blocks = html
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<br\s*\/?>|<\/?(p|div|li|ul|ol|h[1-6]|tr|td|blockquote|pre|section|article|header|footer)\b[^>]*>/gi, "\n")
-    .split("\n");
   const out: PlanoGratuitoValor[] = [];
-  for (const b of blocks) {
-    const s = matchSeloLine(planoGratuitoSourceText(b));
+  for (const b of htmlTextLines(html)) {
+    const s = matchSeloLine(b);
     if (s) out.push(s.valor);
   }
   return out;
+}
+
+/** O HTML em linhas de texto: cada bloco (`<p>`, `<li>`, `<td>`, `<br>`…) vira uma linha. */
+function htmlTextLines(html: string): string[] {
+  return html
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<br\s*\/?>|<\/?(p|div|li|ul|ol|h[1-6]|tr|td|th|blockquote|pre|section|article|header|footer)\b[^>]*>/gi, "\n")
+    .split("\n")
+    .map(planoGratuitoSourceText)
+    .filter(Boolean);
+}
+
+/**
+ * Pure: linhas do HTML com "Plano gratuito: sim/não" fora de linha própria
+ * (meio de frase): selo que nem o `.md` nem a sequência de valores enxergam,
+ * e que por isso o gate recusa.
+ *
+ * @pure
+ */
+export function htmlSelosForaDeLinha(html: string): string[] {
+  return htmlTextLines(html).filter(isSeloForaDeLinhaPropria);
 }
 
 /** Pure: quantos selos há no HTML gerado (mesma leitura de `htmlSeloValores`). */

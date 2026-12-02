@@ -27,6 +27,8 @@ import {
   guideSeloProblems,
   guideSeloSourceUrls,
   htmlSeloValores,
+  htmlSelosForaDeLinha,
+  isSeloForaDeLinhaPropria,
   parseGuideSelos,
   planoGratuitoSeloProblems,
   planoGratuitoSourceText,
@@ -97,6 +99,42 @@ describe("direção do trecho na lib comum (#14538, fleet #14672)", () => {
     assert.match(check("sim", "Free plan users cannot access Projects").join("\n"), /exclui o plano gratuito/);
     assert.equal(trechoIncluiPlanoGratuito("Free plan includes chat on web"), true);
     assert.equal(trechoIncluiPlanoGratuito("Disponível em todos os planos, inclusive o gratuito"), true);
+  });
+
+  it("re-review 2: perda de acesso, 'no longer' e upgrade obrigatório excluem o gratuito", () => {
+    for (const t of [
+      "No longer available to free users",
+      "Free users will no longer have access",
+      "Free users lose access starting today",
+      "Free users must upgrade to Pro to access",
+      "Free tier users will need to upgrade",
+      "Free users need to upgrade to use it",
+      "Usuários gratuitos precisam assinar o Pro",
+    ]) {
+      assert.equal(trechoIncluiPlanoGratuito(t), false, t);
+      assert.notDeepEqual(check("sim", t), [], t);
+    }
+  });
+
+  it("re-review 3: gratuito futuro ou condicional não derruba um 'não' legítimo", () => {
+    for (const t of [
+      "Available for Pro and Max users, coming soon to Free",
+      "Now available on Pro, Max, Team and Enterprise plans, with Free plan support coming later",
+      "Disponível para assinantes Pro; usuários gratuitos terão acesso em breve",
+      "Available in beta for Max users. Free and Pro users can join the waitlist",
+      "Exclusive to Max subscribers; free users will get it later",
+      "Claude Code is available on Pro and Max plans; Free users can upgrade",
+      "Coming to Pro users first, then free users",
+    ]) {
+      assert.deepEqual(check("nao", t), [], t);
+      assert.notDeepEqual(check("sim", t), [], t);
+    }
+  });
+
+  it("P3: 'all users on paid plans' e 'todos os usuários de planos pagos' não são o gratuito", () => {
+    assert.equal(trechoIncluiPlanoGratuito("Available to all users on paid plans"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Disponível para todos os usuários de planos pagos"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Available on all plans, including Free, and paid add-ons"), true);
   });
 
   it("B: 'pro' coloquial não é plano pago; 'Pro' e 'plano Pro' são", () => {
@@ -202,6 +240,27 @@ describe("Manual de Bolso: lint do guia (#14538)", () => {
   it("trecho na direção errada é recusado", () => {
     assert.match(lint(`Plano gratuito: sim (fonte: ${PRICING}, "${PAID_TRECHO}")`).join("\n"), /não menciona o plano gratuito/);
     assert.match(lint(`Plano gratuito: não (fonte: ${PRICING}, "${FREE_TRECHO}")`).join("\n"), /não menciona plano pago/);
+  });
+
+  it("re-review 1: selo fora de linha própria é recusado (meio de frase, heading, tabela, código)", () => {
+    const f = `\nFonte: ${PRICING} "${FREE_TRECHO}"`;
+    for (const l of [
+      "Este passo vale. Plano gratuito: sim",
+      "Este passo vale. Plano gratuito: sim (fonte: x)",
+      "### Plano gratuito: sim",
+      `| Plano gratuito: sim | ${PRICING} |`,
+      "Rode `Plano gratuito: sim` no prompt",
+    ]) {
+      assert.ok(isSeloForaDeLinhaPropria(l), l);
+      assert.match(lint(l + f, { [PRICING]: PAGE_HTML }).join("\n"), /fora de linha própria/, l);
+    }
+    assert.equal(isSeloForaDeLinhaPropria("Plano gratuito: sim"), false);
+    assert.equal(isSeloForaDeLinhaPropria("No plano gratuito: não há Projects."), false);
+    assert.equal(isSeloForaDeLinhaPropria(`Alternativa gratuita: X. Plano gratuito: sim`), false);
+  });
+
+  it("P3: heading '## Alternativa gratuita:' não escapa", () => {
+    assert.match(lint("## Alternativa gratuita: o app").join("\n"), /Alternativa gratuita:" sem o selo/);
   });
 
   it("F: 'Alternativa gratuita:' sem selo, ou com 'não', é recusada; frase corrida passa", () => {
@@ -338,6 +397,17 @@ describe("Manual de Bolso: gate do selo em publish-manual-de-bolso (#14538)", ()
     assert.match(extra.problems.join("\n"), /HTML \(sim\) não batem com os do \.md \(nenhum\)/);
     const trocado = await checkManualDeBolsoSelos(GUIA_OK, htmlFrom(GUIA_OK.replace("Plano gratuito: não", "Plano gratuito: sim")), okFetch);
     assert.match(trocado.problems.join("\n"), /HTML \(sim, sim, sim\) não batem com os do \.md \(sim, nao, sim\)/);
+  });
+
+  it("re-review 1: selo no meio de frase do HTML recusa, com ou sem .md", async () => {
+    const html = "<html><body><p>Este passo vale. Plano gratuito: sim</p></body></html>";
+    assert.deepEqual(htmlSelosForaDeLinha(html), ["Este passo vale. Plano gratuito: sim"]);
+    assert.match((await checkManualDeBolsoSelos("# Guia\n", html, okFetch)).problems.join("\n"), /fora de linha própria/);
+    assert.match((await checkManualDeBolsoSelos(null, html, okFetch)).problems.join("\n"), /fora de linha própria/);
+    const md = "# Guia\n\nEste passo vale. Plano gratuito: sim\n";
+    const t = pubDeps({ files: ["guia.md", "guia.html", "guia.pdf"], md, html: htmlFrom(md) });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], t.deps), 2);
+    assert.ok(!t.calls.some((c) => c.startsWith("upload")));
   });
 
   it("sem .md: HTML com selo é recusado; HTML sem selo só avisa", async () => {

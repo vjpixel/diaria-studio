@@ -25,11 +25,15 @@ contam.
 - **sim**: a fonte cita o plano gratuito ("Free", "gratuito", "todos os planos",
   "all users") como incluído. Não sustentam "sim": frase que exclui o gratuito,
   com a negação antes ("not available on the Free plan") ou depois ("Free plan
-  users cannot access"); teste grátis de plano pago ("Start a free trial of
-  Claude Max"); "todos os planos pagos"/"all paid plans".
+  users cannot access", "Free users lose access", "Free users must upgrade",
+  "no longer available to free users"); gratuito no futuro ou condicional
+  ("coming soon to Free", "usuários gratuitos terão acesso em breve", "can
+  join the waitlist", "can upgrade"); teste grátis de plano pago ("Start a
+  free trial of Claude Max"); "todos os planos pagos"/"all users on paid plans".
 - **não**: a fonte restringe a planos pagos ("Pro, Max, Team e Enterprise",
   "paid plans"; nome de plano com maiúscula, ou "plano Pro"). Frase que inclui
-  o gratuito ("Available on Free, Pro and Max plans") não sustenta "não".
+  o gratuito ("Available on Free, Pro and Max plans") não sustenta "não";
+  gratuito só no futuro ou condicional ("coming soon to Free") não atrapalha.
 
 As duas recusas valem nos três canais (a conferência é a mesma,
 `planoGratuitoSeloProblems` em `scripts/lib/plano-gratuito-selo.ts`).
@@ -51,7 +55,9 @@ passaria por fora da conferência da fonte.
 O guia não tem campo estruturado: o selo é uma linha do `.md` que É o selo
 (começa com `Plano gratuito:`, aceitando `>`, marcador de lista e negrito, e
 termina no valor, na pontuação, em `Fonte` ou no link). Frase corrida como "No
-plano gratuito: não há Projects" não é selo. `Fonte:` é a próxima linha não
+plano gratuito: não há Projects" não é selo. "Plano gratuito: sim/não" fora de
+linha própria (meio de frase, heading, célula de tabela, `código`) é recusado,
+no `.md` e no HTML: o lint não conferiria a fonte dele. `Fonte:` é a próxima linha não
 vazia depois do selo (aceita `- Fonte:` e `**Fonte:**`). O trecho vai entre
 aspas (retas ou tipográficas) na linha `Fonte:` ou, na linha do selo, depois do
 link: aspas antes do link são texto do guia (nome de botão, prompt) e não

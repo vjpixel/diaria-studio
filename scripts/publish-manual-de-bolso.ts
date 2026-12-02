@@ -52,7 +52,7 @@ import {
   parseManualDeBolsoAamm,
 } from "./lib/shared/manual-de-bolso.ts";
 import { checkGuideSelos, defaultFetchSourceHtml, type FetchSourceHtml } from "./lib/plano-gratuito-guia.ts";
-import { guideSeloValores, htmlSeloValores } from "./lib/plano-gratuito-selo.ts";
+import { guideSeloValores, htmlSeloValores, htmlSelosForaDeLinha } from "./lib/plano-gratuito-selo.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[publish-manual-de-bolso]";
@@ -166,6 +166,10 @@ export async function checkManualDeBolsoSelos(
   fetchHtml: FetchSourceHtml,
 ): Promise<ManualDeBolsoSeloCheck> {
   const htmlValores = htmlSeloValores(html);
+  const foraDeLinha = htmlSelosForaDeLinha(html).map(
+    (l) => `o HTML tem selo de plano gratuito fora de linha própria ("${l.slice(0, 80)}"): o lint não confere selo assim; ponha-o numa linha só dele no .md e gere o HTML de novo`,
+  );
+  if (foraDeLinha.length > 0) return { problems: foraDeLinha, warnings: [] };
   if (markdown === null) {
     if (htmlValores.length > 0) {
       return {
