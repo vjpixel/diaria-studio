@@ -13,8 +13,9 @@
  * estar no repo para que `wrangler deploy` funcione sem depender de Node.js em
  * tempo de build no ambiente do Cloudflare (que não tem tsx disponível no step
  * de bundle). Commitado = CI lê direto sem regenerar; wrangler deploy usa o
- * arquivo já presente. O teste `brevo-dashboard-ds-drift.test.ts` garante que o
- * arquivo commitado não drifta de `design-tokens.ts` nem do template aqui.
+ * arquivo já presente. Os testes `brevo-dashboard-ds-drift.test.ts` e
+ * `poll-ds-tokens.test.ts` garantem que os arquivos commitados não driftam de
+ * `design-tokens.ts` nem do template aqui.
  *
  * Executado:
  *   - Automaticamente via `[build]` no wrangler.toml de cada worker (garante
@@ -42,9 +43,10 @@ import { isMainModule } from "./lib/cli-args.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 
-// Workers que recebem ds-tokens.generated.ts
-const DEFAULT_OUT_DIRS = [
-  "workers/brevo-dashboard/src",
+// Workers que recebem ds-tokens.generated.ts. O brevo-dashboard saiu (#14613):
+// desde o #13994 o render do painel mora em scripts/lib/shared/ e lê
+// design-tokens.ts direto, sem importador para o arquivo gerado.
+export const DEFAULT_OUT_DIRS = [
   "workers/diaria-dashboard/src",
   "workers/poll/src", // #3111: poll importava valores hardcoded inline, agora usa o mesmo codegen
 ];

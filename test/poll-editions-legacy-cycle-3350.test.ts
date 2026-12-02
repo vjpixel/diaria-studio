@@ -5,7 +5,7 @@
  * scan bruto das chaves KV `stats:` e devolve o sufixo literal armazenado —
  * nunca normaliza uma chave legada AAMMDD (marcador de ciclo mensal
  * pré-#2115, ver #3261) de volta pro slug de ciclo `YYMM-MM`.
- * `fetchClariceEditions` (workers/brevo-dashboard/src/eia-refresh.ts) filtra
+ * `fetchClariceEditions` (scripts/lib/shared/brevo-dashboard-eia-refresh.ts) filtra
  * essa lista só pro formato de ciclo, descartando silenciosamente qualquer
  * entrada em formato legado.
  *
