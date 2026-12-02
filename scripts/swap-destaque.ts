@@ -122,6 +122,7 @@ import { d1NoVideoSwapStep } from "./lib/diaria/d1-video-invite-status.ts"; // #
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
 import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
+import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -539,7 +540,7 @@ export function buildSwapDestaqueSteps(
   const poolStep = demotedPoolSteps(dir, demotedTo);
   return [
     `Re-baixar a fonte do destaque promovido (d${position}) e invalidar o manifest do fact-check: npx tsx scripts/refresh-destaque-sources.ts --edition-dir ${dir} --pool-sources — antes do writer-destaque (#9102); o --pool-sources baixa também o texto do item que desceu ao pool (#13884).`,
-    `writer-destaque DESTAQUE ${position} (novo item: "${promotedTitle}", source_text_path = path da entrada de sources com destaque === ${position} no stdout do refresh)`,
+    `writer-destaque DESTAQUE ${position} (novo item: "${promotedTitle}", source_text_path = path da entrada de sources com destaque === ${position} no stdout do refresh)${stripAprofundeHint(dir, position)}`,
     `Depois de integrar o texto do writer-destaque: trocar no TÍTULO/SUBTÍTULO o título provisório "${toProvisionalTitulo(promotedTitle)}" pelo título final do D${position} — npx tsx scripts/swap-destaque.ts --finalize-titulo --edition-dir ${dir} (até lá o invariante titulo-subtitulo-not-provisional do Stage 4 barra o gate, #9601)`,
     ...poolStep,
     `social-writer + social-curto em escopo reduzido (d${position}), gravando _internal/03-social.tmp.md e _internal/03-curto.tmp.md; splice em 03-social.md (## d${position} e ## d${position}-cards em # Social, #12094) com npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque d${position} (remove os comentários HTML como o merge do Stage 2, #13431)`,

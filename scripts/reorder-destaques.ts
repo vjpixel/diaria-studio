@@ -93,7 +93,8 @@
  *   `stitch-newsletter.ts` não produz, só edição manual) ainda viaja junto;
  *   `reorderDestaquesInMd` emite um `console.warn` best-effort
  *   (`detectTrailingNonDestaqueContent`) quando encontra conteúdo sobrando
- *   após a seção "Aprofunde:" — heurística estrutural, não garantia.
+ *   após o parágrafo do "Por que isso importa:" (ou após a seção "Aprofunde:",
+ *   em edição anterior ao #14529; #14657) — heurística estrutural, não garantia.
  */
 
 import {
@@ -511,30 +512,61 @@ export function reorderHighlightsInJson(
  * destaque anterior e vai viajar junto no reorder (ver docstring do topo do
  * arquivo).
  *
- * Ancora na seção "Aprofunde:" — última seção canônica ESCRITA de um bloco
- * DESTAQUE no template (`context/templates/newsletter.md`: título →
- * parágrafos → "Por que isso importa:" → "Aprofunde:" + bullets
- * `* [Título](URL) - Fonte`). Qualquer texto não-vazio depois da lista de
- * bullets, dentro do mesmo chunk, não pertence ao destaque em si — COM UMA
- * exceção mecânica reconhecida explicitamente: o bloco "Saiba mais:" + link
- * do hub temático (#4907), injetado automaticamente por `stitch-newsletter.ts`
- * como o último elemento do destaque quando exatamente 1 hub casa. Sem essa
- * exceção, toda edição com hub matched dispararia falso positivo — o link do
- * hub é conteúdo legítimo do destaque, não um box solto na lacuna seguinte.
+ * Ancora na última seção canônica ESCRITA do bloco DESTAQUE. No template
+ * atual (`context/templates/newsletter.md`: título → parágrafos → "Por que
+ * isso importa:" + 1 parágrafo) é o "Por que isso importa:" (#14657); em
+ * edição anterior ao #14529 é o "Aprofunde:" + bullets `* [Título](URL) -
+ * Fonte`, que vinha depois dele e segue reconhecido quando presente. Depois
+ * da âncora, sobrar texto além do parágrafo (ou dos bullets), dentro do mesmo
+ * chunk, é sinal de conteúdo que não pertence ao destaque — COM UMA exceção
+ * mecânica reconhecida explicitamente: o bloco "Saiba mais:" + link do hub
+ * temático (#4907), injetado por `stitch-newsletter.ts` como o último
+ * elemento do destaque quando exatamente 1 hub casa. Sem essa exceção, toda
+ * edição com hub matched dispararia falso positivo.
  *
- * Deliberadamente conservador: se "Aprofunde:" não for encontrado (formato
- * legado, ou destaque sem essa seção), retorna `false` — sem esse âncora não
- * há como distinguir corpo-do-destaque de conteúdo extra sem arriscar falso
- * positivo. Silêncio (`false`) NUNCA significa "confirmado sem box" — só
- * "não detectado por esta heurística".
+ * Até o #14657 a âncora era só o "Aprofunde:": com a seção fora do template,
+ * a função devolvia `false` sempre e o aviso ficou mudo.
+ *
+ * Deliberadamente conservador: sem nenhuma das duas âncoras (formato
+ * legado), retorna `false`. "Por que isso importa:" com 2 parágrafos (fora do
+ * template, que pede 1) avisa: o aviso é best-effort, e o falso positivo custa
+ * só um `console.warn`. Silêncio (`false`) NUNCA significa "confirmado sem
+ * box" — só "não detectado por esta heurística".
  */
 export function detectTrailingNonDestaqueContent(block: string): boolean {
-  const marker = "\nAprofunde:";
-  const idx = block.indexOf(marker);
-  if (idx === -1) return false;
+  const aprofundeMarker = "\nAprofunde:";
+  const aprofundeIdx = block.indexOf(aprofundeMarker);
+  if (aprofundeIdx !== -1) {
+    return hasContentAfterTail(block.slice(aprofundeIdx + aprofundeMarker.length).split("\n"), "bullets");
+  }
 
-  const lines = block.slice(idx + marker.length).split("\n");
+  // #14657: última linha "Por que isso importa:" (com ou sem negrito); o
+  // parágrafo pode vir na mesma linha ou depois de uma linha em branco.
+  const lines = block.split("\n");
+  let anchor = -1;
+  for (let k = lines.length - 1; k >= 0; k--) {
+    if (/^(?:\*\*)?Por que isso importa:/i.test(lines[k].trim())) {
+      anchor = k;
+      break;
+    }
+  }
+  if (anchor === -1) return false;
+  const inline = lines[anchor].trim().replace(/^(?:\*\*)?Por que isso importa:(?:\*\*)?/i, "").trim();
+  // Parágrafo na mesma linha da âncora: ele começa nela mesma.
+  return hasContentAfterTail(lines.slice(inline === "" ? anchor + 1 : anchor), "paragraph");
+}
+
+/**
+ * Consome o fim canônico do destaque depois da âncora (`bullets` do
+ * "Aprofunde:", ou 1 `paragraph` do "Por que isso importa:") e o "Saiba
+ * mais:" + link do hub (#4907). Devolve se sobrou texto.
+ */
+function hasContentAfterTail(lines: string[], tail: "bullets" | "paragraph"): boolean {
   let i = 0;
+  if (tail === "paragraph") {
+    while (i < lines.length && lines[i].trim() === "") i++;
+    while (i < lines.length && lines[i].trim() !== "") i++;
+  }
   while (i < lines.length) {
     const line = lines[i].trim();
     // Bullet item de "Aprofunde:" é "* [Título](URL) - Fonte" ou "- ...":
@@ -542,7 +574,7 @@ export function detectTrailingNonDestaqueContent(block: string): boolean {
     // formato bold-line ("**Título...**") também começa com "*" (é "**"),
     // e seria confundido com bullet, mascarando o próprio caso que este
     // detector existe pra pegar.
-    if (line === "" || /^[*-]\s/.test(line)) {
+    if (line === "" || (tail === "bullets" && /^[*-]\s/.test(line))) {
       i++;
       continue;
     }
