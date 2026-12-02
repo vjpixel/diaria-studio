@@ -441,7 +441,7 @@ export function envioMonthYear(contentYear: number, contentMonth: number): { yea
  * Motivação (issue #3350): `handleEditions` (vote.ts) enumera edições via
  * scan bruto das chaves KV `stats:` e devolvia o sufixo literal armazenado —
  * uma chave AAMMDD legada nunca era normalizada de volta pro slug de ciclo.
- * `fetchClariceEditions` (workers/brevo-dashboard/src/eia-refresh.ts) filtra
+ * `fetchClariceEditions` (scripts/lib/shared/brevo-dashboard-eia-refresh.ts) filtra
  * essa lista só pro formato de ciclo (`/^\d{4}-\d{2}$/`), descartando
  * silenciosamente qualquer entrada em formato legado — um ciclo com votos
  * reais só sob a chave AAMMDD (ex: `2605-06` sob `260531`, ver #3261)

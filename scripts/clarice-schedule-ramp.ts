@@ -17,7 +17,7 @@
  *                  lógica PURA do worker — `selectMatureDayCampaigns`/
  *                  `aggregateHealth`/`decideSemaphore`/`baseVolumeFromLastSendDay`/
  *                  `computeWeekPlan`, IMPORTADAS diretamente de
- *                  `workers/brevo-dashboard/src/weekly-plan.ts`, não duplicadas
+ *                  `scripts/lib/shared/brevo-dashboard-weekly-plan.ts`, não duplicadas
  *                  — typecheck confirmado limpo via o shim ambiente de
  *                  `scripts/studio-ui/workers-ambient.d.ts`, ver PR #3593).
  *   2. --build-audience:  segmenta `ramp-warm` do store local (mesmo predicado
@@ -389,7 +389,7 @@ export async function fetchPostmasterSpamEntry(
 
 /**
  * Recomputa a recomendação de volume a partir das campanhas Brevo — MESMA
- * lógica pura do worker (`workers/brevo-dashboard/src/weekly-plan.ts`,
+ * lógica pura do worker (`scripts/lib/shared/brevo-dashboard-weekly-plan.ts`,
  * aba "Rampa"), não duplicada aqui. Espelha `computeWeeklySendState` do
  * worker (não exportada de lá) numa forma que devolve um resultado
  * discriminado (ok/erro) em vez de renderizar HTML.
@@ -452,7 +452,7 @@ export function deriveRampVolumes(
       "[clarice-schedule-ramp] aviso: semáforo vermelho mas describeBreachedMetrics() não " +
         "identificou nenhuma métrica rompida — decideSemaphore/describeBreachedMetrics " +
         "divergiram (métrica ou threshold mudou só em um dos dois). Mensagem de abort vai " +
-        "sair genérica. Ver workers/brevo-dashboard/src/weekly-plan.ts.",
+        "sair genérica. Ver scripts/lib/shared/brevo-dashboard-weekly-plan.ts.",
     );
   }
   return { ok: true, plan: { volumes: plan.volumes, semaphore: plan.semaphore, flagged: plan.flagged, baseVolume, breachedMetrics } };

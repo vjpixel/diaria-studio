@@ -384,7 +384,7 @@ export interface PostmasterCampaignSpamRecord {
  * nunca colide com a chave legada (que não tem `:` depois de `spam`).
  *
  * Fonte única entre o produtor (`postmaster-spam-sync.ts`) e o consumidor
- * (`workers/brevo-dashboard/src/brevo-diaria.ts`) — os dois importam esta
+ * (`scripts/lib/shared/brevo-dashboard-diaria-tab.ts`) — os dois importam esta
  * função em vez de cada um hardcodar o formato da chave separadamente,
  * eliminando o risco de drift (mesmo racional de `PostmasterProducer`, acima,
  * pro par produtor/consumidor de `producedBy`).

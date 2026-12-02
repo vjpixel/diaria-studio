@@ -5,7 +5,7 @@
  * Guard de entregabilidade da skill `/diaria-clarice-novos`: reusa a MESMA
  * lógica pura já usada pela rampa (`deriveRampVolumes` em
  * clarice-schedule-ramp.ts → `aggregateHealth`/`decideSemaphore` em
- * `workers/brevo-dashboard/src/weekly-plan.ts`, sobre `GET
+ * `scripts/lib/shared/brevo-dashboard-weekly-plan.ts`, sobre `GET
  * {dashboard-url}/api/campaigns`) — não duplica a lógica de circuit breaker,
  * só decide o que fazer com o resultado no contexto da rodada `novos`:
  *

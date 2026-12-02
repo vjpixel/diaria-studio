@@ -45,6 +45,9 @@ function issueRowLabel(issue: PlanIssue): string {
 
 export interface IssueTimeline {
   dispatch?: string;        // ISO — subagente lançado
+  /** ISO — início gravado por `plan-record-merge.ts dispatch` (#14196);
+   *  fallback de `dispatch` no renderer (#14630). */
+  started?: string;
   pr_opened?: string;       // ISO — PR aberto
   /** fix_iteration_N (N ≥ 1) — ISO — N-ésima tentativa de fix (CI vermelho).
    *  Campos nomeados fix_iteration_1, fix_iteration_2, ... são suportados
@@ -135,9 +138,14 @@ function countFixIterations(tl: IssueTimeline | undefined): number {
   return n;
 }
 
-/** Retorna o timestamp de início da unidade (dispatch ou started_at fallback). */
+/**
+ * Retorna o timestamp de início da unidade: `dispatch` (overnight) ou, como
+ * fallback, `started` — o campo que `plan-record-merge.ts dispatch` grava
+ * (#14196). Sem o fallback o relatório do develop saía com Início/Duração
+ * em "—" (#14630).
+ */
 function getStart(tl: IssueTimeline | undefined): string | undefined {
-  return tl?.dispatch;
+  return tl?.dispatch ?? tl?.started;
 }
 
 /** Retorna o timestamp de fim da unidade (merged | draft | pulada). */
@@ -190,8 +198,8 @@ function getEndLabel(tl: IssueTimeline | undefined, status?: string): string {
   if (tl?.merged) return "mergeado";
   if (tl?.draft) return "draft";
   if (tl?.pulada) return "pulada";
-  if (!tl?.dispatch && status === EPIC_DEFERRED_STATUS) return "concluída (fora do timeline)";
-  if (!tl?.dispatch) return "—";
+  if (!getStart(tl) && status === EPIC_DEFERRED_STATUS) return "concluída (fora do timeline)";
+  if (!getStart(tl)) return "—";
   return "em andamento";
 }
 
@@ -303,7 +311,7 @@ export function buildTimelineRows(plan: Plan): TimelineRow[] {
 
       // Representante: 1ª com dispatch, ou a 1ª do lote
       const representative =
-        batchIssues.find((i) => i.timeline?.dispatch) ?? batchIssues[0];
+        batchIssues.find((i) => getStart(i.timeline)) ?? batchIssues[0];
 
       // fix-iterations: máximo entre as issues do lote (por conservadorismo)
       const maxFix = batchIssues.reduce(

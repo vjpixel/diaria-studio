@@ -1,7 +1,7 @@
 /**
  * test/eia-refresh-3257.test.ts (#3257)
  *
- * Regressão (#633) para workers/brevo-dashboard/src/eia-refresh.ts — o botão
+ * Regressão (#633) para scripts/lib/shared/brevo-dashboard-eia-refresh.ts — o botão
  * "Atualizar" da aba Engajamento (É IA?), que reimplementa DENTRO do worker
  * o mesmo pipeline mensal de `scripts/build-poll-eia-data.ts --push`, mas
  * descobrindo os ciclos via `GET /editions?brand=clarice` (endpoint novo do

@@ -1,7 +1,7 @@
 /**
  * test/brevo-dashboard-chart-svg-5593.test.ts (#5593)
  *
- * Testa `workers/brevo-dashboard/src/chart-svg.ts` — gráfico SVG inline
+ * Testa `scripts/lib/shared/brevo-dashboard-chart-svg.ts` — gráfico SVG inline
  * (duas séries, spline + área com gradiente) pra "Open rate por dia"
  * (`renderOpenRateByDaySection`, sections-core.ts). Funções puras, sem
  * dependência de Worker/KV/fixture de campanha — a integração com a seção
