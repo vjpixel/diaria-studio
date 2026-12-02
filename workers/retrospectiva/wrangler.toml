@@ -61,6 +61,11 @@ id = "132c0969a2cf4dfda0a9e7fb511695a4"
 # ignorado e o `?entrar=1` manda usar o link do e-mail. Valor ilegível conta
 # como `"false"` (`parseAcceptEmailFlag`, `scripts/lib/shared/apoio-gate-token.ts`).
 # Não afeta o gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`), que verifica no Kit.
+# #14648: NÃO trocar para `"false"` enquanto o aviso do guia (Manual de Bolso)
+# for a única porta com token. Quem desmarca o aviso na página de preferências
+# (kind `guia`) sai da tag e nunca mais recebe o `?t=`; com o `?email=` ligado
+# ainda entra pelo form, desligado fica sem acesso mesmo pagando. Antes de
+# desligar, criar outra porta com token para quem saiu do aviso.
 [vars]
 APOIO_GATE_ACCEPT_EMAIL = "true"
 
