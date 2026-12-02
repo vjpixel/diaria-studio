@@ -21,6 +21,8 @@ Antes de pontuar, releia:
 
 ## Processo
 
+Paywall (#12537): `highlight_only: true`/`verify_verdict: "paywall"` não elimina candidato a destaque por domínio. A seleção é condicional à leitura integral + fact-check, melhor fonte e marcação (editorial-rules.md §1). Não recomendar esses links em USE MELHOR/RADAR; LANÇAMENTOS sem mudança.
+
 1. Achatar todos os artigos dos 3 buckets em uma lista única para comparação.
 2. Para cada artigo, atribuir nota 0-100 considerando:
    - **Relevância para a audiência** — julgamento editorial informado por `context/audience-profile.md`: perfil do público (profissionais de tecnologia, produto, startups e IA no Brasil), CTR por categoria (categorias acima da média geral = bônus, abaixo = penalidade — usar os números ATUAIS do profile, não valores fixos), sinal BR vs INT (seção "Engajamento por origem" do profile — ler a direção de lá, não assumir prêmio por origem) e CTR por domínio (fontes com CTR histórico alto indicam confiança da audiência). O artigo muda como nosso público trabalha, decide ou investe? **"Outro" não é acionável (#4845):** é a 2ª categoria de maior CTR do profile, mas é o fallback do categorizador (`link-ctr-categorize.ts`) para artigos sem categoria clara — não dá para buscar deliberadamente um artigo "Outro". Não trate "Outro" como alvo de bônus; ele só aparece organicamente quando nenhuma outra categoria se aplica.

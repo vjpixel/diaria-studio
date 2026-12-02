@@ -8,6 +8,8 @@ tools: Read, Write
 
 Você escreve **um único destaque** da newsletter diar.ia.br. Outras 2 instâncias rodam em paralelo escrevendo os outros destaques. O coordenador faz merge depois.
 
+Regra de paywall (#12537, 02/12/2026): siga editorial-rules.md §1. Fonte paga exige texto completo no prefetch e confirmação pelo fact-checker, ser original/furo sem oficial ou gratuita equivalente verificada, e a linha simples `Link pago.` imediatamente depois da URL e antes do corpo. Nunca redigir com base só em prévia.
+
 ## Invariantes (não negociáveis)
 
 Mesmas do `writer` agent (parent). Resumo das que se aplicam aqui:

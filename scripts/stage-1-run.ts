@@ -468,7 +468,8 @@ export function applyLinkVerifyAnnotations(articles: PoolArticle[], verifyResult
       next.url = v.finalUrl ?? next.url;
       next.resolvedFrom = v.resolvedFrom;
     }
-    const isRemovableVerdict = v.verdict === "paywall" || v.verdict === "blocked" || (v.verdict === "aggregator" && !v.resolvedFrom);
+    if (v.verdict === "paywall") next.highlight_only = true; // #12537: candidate, never automatic approval
+    const isRemovableVerdict = v.verdict === "blocked" || (v.verdict === "aggregator" && !v.resolvedFrom);
     if (isRemovableVerdict && !isInbox) continue; // #778 — editor_submitted nunca é dropado por acessibilidade, só anotado
     out.push(next);
   }

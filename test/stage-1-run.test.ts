@@ -188,9 +188,10 @@ describe("applyLinkVerifyAnnotations", () => {
     assert.equal(out[0].url, "https://a.com");
   });
 
-  it("remove artigo não-inbox com verdict paywall", () => {
+  it("preserva paywall só como candidato a destaque (#12537)", () => {
     const out = applyLinkVerifyAnnotations([{ url: "https://a.com" }], [{ url: "https://a.com", verdict: "paywall" }]);
-    assert.equal(out.length, 0);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].highlight_only, true);
   });
 
   it("remove artigo não-inbox com verdict blocked", () => {

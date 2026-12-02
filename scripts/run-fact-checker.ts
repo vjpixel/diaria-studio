@@ -99,6 +99,10 @@ export function destaqueLabel(destaque: ClaimDestaque): string {
 }
 
 export interface FactClaim {
+  /** #12537: attestation on the headline, after reading the full primary text. */
+  paywall_full_text_read?: boolean;
+  paywall_best_source?: boolean;
+  paywall_source_reason?: string;
   destaque: ClaimDestaque;
   claim_type: ClaimType;
   text: string;
