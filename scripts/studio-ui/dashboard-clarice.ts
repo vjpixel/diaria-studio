@@ -70,8 +70,9 @@
 import { loadProjectEnv } from "../lib/env-loader.ts";
 loadProjectEnv();
 
-import { DatabaseSync } from "node:sqlite";
-import { DEFAULT_DB_PATH } from "../lib/clarice-db.ts";
+// #14649: nada de import de VALOR de node:sqlite aqui — num Node sem o builtin
+// o módulo quebraria ao carregar; `openClariceDbReadOnly` checa a versão antes.
+import { DEFAULT_DB_PATH, openClariceDbReadOnly } from "../lib/clarice-db.ts";
 import { computeStoreSummary } from "../clarice-db-summary.ts";
 import {
   fetchRecentCampaigns,
@@ -239,8 +240,9 @@ export function _buildEnvForTest(): Env {
  * O path explícito permite testes isolados com fixtures temporárias. */
 export function buildContactsSummaryLocal(dbPath: string = DEFAULT_DB_PATH): ContactsSummary | null {
   try {
-    // Studio must not initialize/migrate the store or switch its journal mode (#14559).
-    const db = new DatabaseSync(dbPath, { readOnly: true });
+    // Studio must not initialize/migrate the store or switch its journal mode (#14559);
+    // the read-only opener keeps busy_timeout and the Node version check (#14649).
+    const db = openClariceDbReadOnly(dbPath);
     try {
       const summary = computeStoreSummary(db);
       return { generated_at: new Date().toISOString(), ...summary };
