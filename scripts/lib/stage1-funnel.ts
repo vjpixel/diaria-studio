@@ -108,6 +108,12 @@ export interface FunnelItem {
   score: number | null;
   /** `true` quando há etapa ausente/stale entre `last_stage` e `exit_stage`: o ponto exato de saída é incerto. */
   ambiguous: boolean;
+  /**
+   * #14629: URLs de origem que viraram esta (`resolvedFrom` da verificação:
+   * redirect/shortener resolvido). Só presente quando houve troca; quem casa
+   * link de newsletter com o funil (Status do consenso no gate 4) usa as duas.
+   */
+  source_urls?: string[];
 }
 
 /**
@@ -263,6 +269,21 @@ export function buildStage1Funnel(
     const c = canonicalize(u);
     return alias.get(c) ?? c;
   };
+  // #14629: URL de origem crua por chave final, pro consenso casar o link da newsletter.
+  const origins = new Map<string, Set<string>>();
+  for (const inp of inputs) {
+    const arr = Array.isArray(inp.json) ? inp.json : Array.isArray(asObj(inp.json)?.articles) ? asObj(inp.json)!.articles : [];
+    for (const a of arr) {
+      if (typeof a?.resolvedFrom !== "string" || typeof a?.url !== "string" || a.resolvedFrom === a.url) continue;
+      const k = key(a.url);
+      if (!origins.has(k)) origins.set(k, new Set());
+      origins.get(k)!.add(a.resolvedFrom);
+    }
+  }
+  const withSources = (it: FunnelItem, k: string): FunnelItem => {
+    const src = origins.get(k);
+    return src && src.size ? { ...it, source_urls: [...src].sort() } : it;
+  };
 
   const extracted = FUNNEL_STAGES.map((s, i) => (inputs[i].json === null ? null : extractStage(s.id, inputs[i].json, key)));
 
@@ -341,7 +362,7 @@ export function buildStage1Funnel(
     for (let i = 0; i < FUNNEL_STAGES.length; i++) if (used[i] && extracted[i]!.urls.has(k)) last = i;
     const score = scores.get(k) ?? null;
     if (last === gateIdx) {
-      items.push({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "approved", exit_stage: null, reason: null, score, ambiguous: false });
+      items.push(withSources({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "approved", exit_stage: null, reason: null, score, ambiguous: false }, k));
       continue;
     }
     let exit = last + 1;
@@ -352,7 +373,7 @@ export function buildStage1Funnel(
     }
     if (exit >= FUNNEL_STAGES.length) {
       // Só acontece se o gate1 estiver ausente — sem referência final.
-      items.push({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "dropped", exit_stage: null, reason: "referência final (01-approved) ausente", score, ambiguous: true });
+      items.push(withSources({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "dropped", exit_stage: null, reason: "referência final (01-approved) ausente", score, ambiguous: true }, k));
       continue;
     }
     const exitDef = FUNNEL_STAGES[exit];
@@ -362,7 +383,7 @@ export function buildStage1Funnel(
       else if ((exitDef.id === "finalize" || exitDef.id === "post_select") && score !== null) reason = `${exitDef.label} — score ${score}`;
       else reason = exitDef.label;
     }
-    items.push({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "dropped", exit_stage: exitDef.id, reason, score, ambiguous });
+    items.push(withSources({ url: meta.url, title: meta.title, last_stage: FUNNEL_STAGES[last].id, outcome: "dropped", exit_stage: exitDef.id, reason, score, ambiguous }, k));
   }
   items.sort((a, b) => a.url.localeCompare(b.url));
 

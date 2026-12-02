@@ -101,6 +101,34 @@ function readEditionUrl(editionDir: string): { url: string | null; problem?: Sta
 }
 
 /**
+ * URLs da edição que a Etapa 5/6 pode ter gravado no `03-social.md`: a de
+ * `_internal/05-edition-url.txt` e, com troca de URL em curso (#11751), a de
+ * destino do marcador. Mesmas candidatas que a freshness reverte; o
+ * `refresh-hashes` usa a lista para gravar o hash na forma com
+ * `{edition_url}` (#14653). `problem` = o `.txt` existe mas é inválido.
+ */
+export function editionUrlCandidates(editionDir: string): { urls: string[]; problem?: Stage5Problem } {
+  const { url, problem } = readEditionUrl(editionDir);
+  const transition = readEditionUrlTransition(editionDir);
+  const urls = [...new Set([url, transition?.to].filter((u): u is string => !!u))];
+  return problem ? { urls, problem } : { urls };
+}
+
+/**
+ * `03-social.md` com cada URL da edição revertida a `{edition_url}`: a forma
+ * em que o gate 4 grava o hash (antes do §5c-2 resolver a URL). Outros
+ * arquivos voltam sem mudança. Usado pelo `refresh-hashes` (#14653): sem a
+ * reversão, o hash recarimbado guarda a URL A e, depois que a Etapa 6 troca
+ * para B, nem o conteúdo cru nem B revertido batem.
+ */
+export function normalizeForApprovedHash(rel: string, content: Buffer, editionUrls: readonly string[]): Buffer {
+  if (rel !== URL_REWRITTEN) return content;
+  let text = content.toString("utf8");
+  for (const url of editionUrls) if (url.length > 0) text = text.replaceAll(url, "{edition_url}");
+  return Buffer.from(text, "utf8");
+}
+
+/**
  * O conteúdo local bate com o hash aprovado? Em `03-social.md`, aceita também
  * a versão com a URL resolvida pelo Stage 5 revertida ao placeholder.
  *
@@ -165,12 +193,10 @@ export function checkStage5Freshness(editionDir: string): Stage5FreshnessResult 
     problems.push({ file: sentinelRel, kind: "sentinel_malformed", message: "sentinel do Stage 4 com `output_hashes` inválido" });
   }
 
-  const { url: editionUrl, problem: urlProblem } = readEditionUrl(editionDir);
-  if (urlProblem) problems.push(urlProblem);
   // #11751: queda no meio da troca de URL do Stage 6 deixa `03-social.md` com
   // a URL de destino e `05-edition-url.txt` com a anterior; o marcador diz qual.
-  const transition = readEditionUrlTransition(editionDir);
-  const editionUrls = [...new Set([editionUrl, transition?.to].filter((u): u is string => !!u))];
+  const { urls: editionUrls, problem: urlProblem } = editionUrlCandidates(editionDir);
+  if (urlProblem) problems.push(urlProblem);
 
   const watched = [...new Set<string>([...STAGE5_ALWAYS_WATCHED, ...outputs])];
   for (const rel of watched) {

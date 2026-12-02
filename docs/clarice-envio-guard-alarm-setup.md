@@ -2,9 +2,9 @@
 
 Issue: [#5220](https://github.com/vjpixel/diaria-studio/issues/5220).
 
-`scripts/clarice-envio-guard-alarm.ts` + `scripts/lib/clarice-envio-guard-alarm.ts` cobrem o Gap 2 achado ao vivo na mesma issue que introduziu o retry/fallback do guard (ver "Retry e fallback do guard" em `docs/clarice-envio-daily-setup.md`): `Diaria-Clarice-Envio-Alarm` (20:30 BRT, #5058) lê `envio-{aammdd}*.md` do **dia inteiro** e escolhe o **mais recente por mtime** — às 20:30 o relatório do run das 19:00 é sempre ~15h mais novo que o do guard daquela MESMA manhã e vence, então um problema do guard das 05:00 (retry esgotado, cancelamento incompleto, erro duro) ficava **invisível**. No sentido inverso, um `-guard-ok` normal (desfecho esperado) viraria alarme falso-positivo se o guard fosse por algum motivo o mais recente, já que os sufixos `-guard-*` nunca estiveram na `OK_SUFFIXES` daquele alarme (que só conhece a família do RUN).
+`scripts/clarice-envio-guard-alarm.ts` + `scripts/lib/clarice-envio-guard-alarm.ts` cobrem o Gap 2 achado ao vivo na mesma issue que introduziu o retry/fallback do guard (ver "Retry e fallback do guard" em `docs/clarice-envio-daily-setup.md`): `Diaria-Clarice-Envio-Alarm` (22:45 BRT desde o #6831, antes 20:30; #5058) lê `envio-{aammdd}*.md` do **dia inteiro** e escolhe o **mais recente por mtime** — às 22:45 o relatório do run das 19:10 é sempre ~14h mais novo que o do guard daquela MESMA manhã e vence, então um problema do guard das 05:00 (retry esgotado, cancelamento incompleto, erro duro) ficava **invisível**. No sentido inverso, um `-guard-ok` normal (desfecho esperado) viraria alarme falso-positivo se o guard fosse por algum motivo o mais recente, já que os sufixos `-guard-*` nunca estiveram na `OK_SUFFIXES` daquele alarme (que só conhece a família do RUN).
 
-Esta task é **isolada**: lê só a família `envio-{aammdd}-guard-*`, nunca compete com o relatório do run das 19:00 por "mais recente", e nunca é lida por `Diaria-Clarice-Envio-Alarm`.
+Esta task é **isolada**: lê só a família `envio-{aammdd}-guard-*`, nunca compete com o relatório do run das 19:10 por "mais recente", e nunca é lida por `Diaria-Clarice-Envio-Alarm`.
 
 ## O que ela checa
 
@@ -32,7 +32,7 @@ Depois do guard das 05:00 (o orçamento de retry+fallback do #5220 cabe folgado 
 
 ## Idempotência
 
-`data/clarice-subscribers/envio-guard-alarm-state.json` guarda só `lastAlarmedAammdd` — 1 alarme por dia, mesmo que esta task rode mais de 1x (ex: retry manual de debug). **Estado DEDICADO**, separado de `envio-alarm-state.json` (o alarme do run das 19:00) — um alarme de um não "consome" o slot do outro.
+`data/clarice-subscribers/envio-guard-alarm-state.json` guarda só `lastAlarmedAammdd` — 1 alarme por dia, mesmo que esta task rode mais de 1x (ex: retry manual de debug). **Estado DEDICADO**, separado de `envio-alarm-state.json` (o alarme do run das 19:10) — um alarme de um não "consome" o slot do outro.
 
 ## Como o editor confere o alarme
 

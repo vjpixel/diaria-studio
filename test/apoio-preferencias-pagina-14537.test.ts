@@ -95,6 +95,16 @@ describe("página /preferencias no Worker (#14537)", () => {
     assert.ok(!optOutHashesFor(snapshot, "stack").has(hash));
   });
 
+  it("#14648: a caixa do Manual de Bolso avisa que desmarcar tira o link do guia", async () => {
+    const { token, env } = await seededKv();
+    const res = await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env);
+    const html = await res.text();
+    const caixaGuia = html.slice(html.indexOf('value="guia"'));
+    assert.ok(html.includes('value="guia"'));
+    assert.match(caixaGuia.slice(0, 400), /link que abre o guia/);
+    assert.match(caixaGuia.slice(0, 400), /deixa de receber esse link/);
+  });
+
   it("GET mostra as caixas pelo estado gravado e nunca grava (scanner de link)", async () => {
     const { POLL, token, env } = await seededKv();
     await POLL.put(await prefRecordKvKey(EMAIL), JSON.stringify({ optouts: ["stack"], updated_at: "x" }));
