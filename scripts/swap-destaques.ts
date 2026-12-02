@@ -106,6 +106,7 @@ import {
   type BackupResult,
 } from "./lib/swap-destaque-forensic.ts"; // #11573
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
+import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 
@@ -285,7 +286,7 @@ export function buildSwapNextSteps(editionDir: string, slots: SlotSwap[]): strin
     `Re-baixar a fonte dos destaques novos (${ds}) e invalidar o manifest do fact-check: npx tsx scripts/refresh-destaque-sources.ts --edition-dir ${dir} --pool-sources — rodar UMA vez, antes dos writer-destaque (#9102); o --pool-sources baixa também o texto do item que desceu ao pool (#13884).`,
     ...slots.map(
       (s) =>
-        `Escrever DESTAQUE ${s.position} em 02-reviewed.md (writer-destaque, item: "${s.title}", source_text_path = path da entrada de sources com destaque === ${s.position} no stdout do refresh)`,
+        `Escrever DESTAQUE ${s.position} em 02-reviewed.md (writer-destaque, item: "${s.title}", source_text_path = path da entrada de sources com destaque === ${s.position} no stdout do refresh)${stripAprofundeHint(dir, s.position)}`,
     ),
     `social-writer + social-curto em escopo reduzido (${ds}), gravando _internal/03-social.tmp.md e _internal/03-curto.tmp.md; splice em 03-social.md (## d{N} e ## d{N}-cards em # Social, #12094) com npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque ${slots.map((s) => `d${s.position}`).join(",")} (remove os comentários HTML como o merge do Stage 2, #13431)`,
     `Só DEPOIS do splice: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9149)`,

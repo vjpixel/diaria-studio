@@ -323,6 +323,58 @@ Saiba mais:
     assert.equal(detectTrailingNonDestaqueContent(block), true);
   });
 
+  // #14657: o template não tem mais "Aprofunde:" (#14529); com a âncora só
+  // nele, a função devolvia false sempre e o aviso do #5585 ficou mudo.
+  const SEM_APROFUNDE = `**DESTAQUE 1 | 🚀 LANÇAMENTO**
+
+**[Opus](https://x.com)**
+
+Texto Opus.
+
+Por que isso importa:
+
+Impacto prático para o leitor.
+Segunda linha do mesmo parágrafo.
+`;
+
+  it("#14657: bloco do template atual (termina no 'Por que isso importa:') → false", () => {
+    assert.equal(detectTrailingNonDestaqueContent(SEM_APROFUNDE), false);
+  });
+
+  it("#14657: box colado depois do 'Por que isso importa:', sem 'Aprofunde:' → true", () => {
+    const block = SEM_APROFUNDE + "\n**Confira nossa curadoria de livros sobre IA [aqui](https://livros.diar.ia.br)**\n";
+    assert.equal(detectTrailingNonDestaqueContent(block), true);
+  });
+
+  it("#14657: 'Saiba mais:' + hub depois do 'Por que isso importa:' → false; box depois dele → true", () => {
+    const hub = "\nSaiba mais:\n\n[Tudo sobre Claude/Anthropic](https://arquivo.diar.ia.br/temas/anthropic-claude)\n";
+    assert.equal(detectTrailingNonDestaqueContent(SEM_APROFUNDE + hub), false);
+    assert.equal(detectTrailingNonDestaqueContent(SEM_APROFUNDE + hub + "\n**Box [link](https://x.com)**\n"), true);
+  });
+
+  it("#14657: parágrafo na mesma linha da âncora (e em negrito) → false; box depois → true", () => {
+    const block = "**DESTAQUE 1 | X**\n\nTexto.\n\n**Por que isso importa:** impacto\ncontinua aqui.\n";
+    assert.equal(detectTrailingNonDestaqueContent(block), false);
+    assert.equal(detectTrailingNonDestaqueContent(block + "\n**Box [link](https://x.com)**\n"), true);
+  });
+
+  it("#14657: reorderDestaquesInMd volta a avisar sobre box colado no destaque que se move", () => {
+    const md = [
+      "**DESTAQUE 1 | A**\n\nTexto A.\n\nPor que isso importa:\n\nImpacto A.\n\n**Box colado [link](https://x.com)**",
+      "**DESTAQUE 2 | B**\n\nTexto B.\n\nPor que isso importa:\n\nImpacto B.",
+      "**DESTAQUE 3 | C**\n\nTexto C.\n\nPor que isso importa:\n\nImpacto C.\n",
+    ].join("\n\n---\n\n");
+    const warns: string[] = [];
+    const orig = console.warn;
+    console.warn = (...a: unknown[]) => void warns.push(a.join(" "));
+    try {
+      reorderDestaquesInMd(md, [2, 1, 3]);
+    } finally {
+      console.warn = orig;
+    }
+    assert.equal(warns.length, 1, warns.join("\n"));
+  });
+
   it("reorderDestaquesInMd NÃO avisa sobre bloco cuja posição não muda (ex: D3 parado num swap D1<->D2)", () => {
     // Review PR #5588: newOrder=[2,1,3] move D1 e D2, mas D3 permanece na
     // posição 3 — mesmo que D3 carregue um box na lacuna seguinte (antes de

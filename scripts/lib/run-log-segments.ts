@@ -133,18 +133,36 @@ export function listRunLogFiles(logPath: string, opts: ListRunLogOptions = {}): 
 }
 
 /**
- * Texto do run-log inteiro (segmentos + ativo), na ordem em que foi gravado.
- * Substitui `readFileSync(logPath, "utf8")` nos leitores de histórico. Arquivo
- * que some entre a listagem e a leitura (rotação concorrente) é pulado; se o
- * ativo sumiu porque acabou de virar segmento, a releitura pega o segmento.
- * Devolve `""` quando não há nada, como um arquivo vazio.
+ * Identidade do arquivo ativo (inode + criação), `null` se ele não existe.
+ * Rotação é um `rename`: o arquivo antigo leva o inode para o segmento e o
+ * próximo append cria um ativo novo, com outro inode. `birthtimeMs` cobre a
+ * plataforma que devolve `ino` 0.
  */
-export function readRunLogText(logPath: string, opts: ListRunLogOptions = {}): string {
+function activeIdentity(logPath: string): string | null {
+  try {
+    const st = statSync(logPath);
+    return `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Deps de teste de `readRunLogText`. */
+export interface ReadRunLogDeps {
+  /** Leitura de um arquivo (default `readFileSync(p, "utf8")`). */
+  readFile?: (p: string) => string;
+}
+
+function readRunLogTextOnce(
+  logPath: string,
+  opts: ListRunLogOptions,
+  readFile: (p: string) => string,
+): string {
   const parts: string[] = [];
   for (const file of listRunLogFiles(logPath, opts)) {
     let text: string;
     try {
-      text = readFileSync(file, "utf8");
+      text = readFile(file);
     } catch {
       continue;
     }
@@ -152,6 +170,32 @@ export function readRunLogText(logPath: string, opts: ListRunLogOptions = {}): s
     parts.push(text.endsWith("\n") ? text : text + "\n");
   }
   return parts.join("");
+}
+
+/**
+ * Texto do run-log inteiro (segmentos + ativo), na ordem em que foi gravado.
+ * Substitui `readFileSync(logPath, "utf8")` nos leitores de histórico.
+ *
+ * Rotação concorrente (#14656): a listagem dos segmentos é um retrato. Se
+ * outro processo rotaciona depois dela, o segmento novo fica fora da lista e
+ * o ativo lido já é o arquivo novo, quase vazio: até ~2 MB dos eventos mais
+ * recentes sumiriam da leitura. Por isso a identidade do ativo é guardada
+ * ANTES de listar e conferida depois de ler; se ela mudou (o ativo sumiu,
+ * apareceu ou é outro arquivo), a leitura inteira é refeita uma vez. Uma
+ * segunda rotação dentro da releitura (~2 MB de append no meio) não é
+ * tratada. Arquivo que falha na leitura é pulado. Devolve `""` quando não há
+ * nada, como um arquivo vazio.
+ */
+export function readRunLogText(
+  logPath: string,
+  opts: ListRunLogOptions = {},
+  deps: ReadRunLogDeps = {},
+): string {
+  const readFile = deps.readFile ?? ((p: string) => readFileSync(p, "utf8"));
+  const before = activeIdentity(logPath);
+  const text = readRunLogTextOnce(logPath, opts, readFile);
+  if (activeIdentity(logPath) === before) return text;
+  return readRunLogTextOnce(logPath, opts, readFile);
 }
 
 /**

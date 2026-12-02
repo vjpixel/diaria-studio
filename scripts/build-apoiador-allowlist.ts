@@ -399,7 +399,8 @@ async function main(): Promise<void> {
     `[build-apoiador-allowlist] alvo: ${target.produto} — níveis ${target.niveis.join("/")}, chave KV "${target.kvKey}".`,
   );
 
-  const data = await buildApoiosData(REPO_ROOT);
+  // #14654: só lê o CRM — nunca reescreve `contacts.jsonl` com o marco da caneca.
+  const data = await buildApoiosData(REPO_ROOT, { persistNucleoMugs: false });
   const apoiadores = computeApoiadorAllowlist(data.contacts, target.niveis);
   // #9491: e-mails de editor/QA (config) entram sempre — ver cabeçalho.
   const editors = readApoioGateEditorEmails(REPO_ROOT);

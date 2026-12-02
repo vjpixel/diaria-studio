@@ -4,6 +4,10 @@
  * O prompt dos writers já proíbe o bloco; esta remoção só pega o que escapar.
  * Roda sobre os drafts por destaque (`stitch-newsletter.ts`) e sobre o draft
  * devolvido pelo `swap-destaque.ts --restore` (backup de antes da mudança).
+ * No swap/promoção do gate 4, o draft do `writer-destaque` é colado à mão no
+ * `02-reviewed.md`: o `next_steps` desses scripts manda passar
+ * `scripts/strip-aprofunde.ts --file` no draft antes, e o invariante
+ * `reviewed-no-aprofunde-block` do Stage 4 barra o bloco que escapar (#14657).
  * Nunca roda sobre o `02-reviewed.md`.
  *
  * Cabeçalho: linha que começa com `Aprofunde:` (ou `**Aprofunde:**`,
@@ -69,4 +73,28 @@ export function removeAprofundeBlocksCounted(md: string): AprofundeRemoval {
 
 export function removeAprofundeBlocks(md: string): string {
   return removeAprofundeBlocksCounted(md).text;
+}
+
+/**
+ * Sufixo do passo "writer-destaque" no `next_steps` de swap/promoção do gate 4
+ * (#14657): o draft é colado à mão no `02-reviewed.md`, sem o stitch da
+ * Etapa 2, então a limpeza do bloco aposentado vem antes da integração. @pure
+ */
+export function stripAprofundeHint(editionDir: string, position: number): string {
+  const dir = editionDir.replace(/\/+$/, "");
+  return ` — antes de integrar, tirar o bloco "Aprofunde:" aposentado (#14529): npx tsx scripts/strip-aprofunde.ts --file ${dir}/_internal/02-d${position}-draft.md (#14657)`;
+}
+
+/**
+ * Linhas (1-based) dos cabeçalhos "Aprofunde:" que `removeAprofundeBlocks`
+ * removeria. Mesmo critério de cabeçalho: prosa que só começa com a palavra
+ * não conta. Usado pelo invariante `reviewed-no-aprofunde-block` (#14657). @pure
+ */
+export function findAprofundeHeaderLines(md: string): number[] {
+  const out: number[] = [];
+  const lines = md.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (isHeader(lines[i])) out.push(i + 1);
+  }
+  return out;
 }

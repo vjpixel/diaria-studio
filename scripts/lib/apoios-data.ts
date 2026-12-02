@@ -914,6 +914,11 @@ export interface BuildApoiosDataOptions {
   /** Injetável pra testes — evita I/O de `kit-segments.json` real
    * (#4437 Entrega 2). Default: `loadSegmentsCache(rootDir)`. */
   segmentsCache?: SegmentsCache;
+  /** Grava em `contacts.jsonl` o marco da caneca do Núcleo derivado nesta
+   * chamada (#14654). Default `true` quando `contacts` não é injetado. Quem só
+   * LÊ o CRM (ex.: `build-apoiador-allowlist.ts`) passa `false`: o marco
+   * continua calculado em memória, sem reescrever o arquivo. */
+  persistNucleoMugs?: boolean;
 }
 
 function toSemDados(
@@ -933,21 +938,61 @@ function toSemDados(
   }));
 }
 
+/** Data de lançamento da caneca do Núcleo (#14546): marco inicial fixo de quem
+ * já estava no Núcleo nesse dia. */
+export const NUCLEO_MUG_LAUNCH_DATE = "2026-12-01";
+/** Último mês fechado antes do lançamento e o mês do lançamento (#14654). */
+const NUCLEO_MUG_PRIOR_MONTH = "2026-11";
+const NUCLEO_MUG_LAUNCH_MONTH = "2026-12";
+
+/**
+ * Mapas de status (por e-mail) que provam "estava no Núcleo no lançamento"
+ * (#14654). Antes, o marco só era gravado se algo rodasse exatamente em
+ * 2026-12-01 com dezembro já pago — no dia 1 quase ninguém pagou, porque o
+ * nível zera na virada do mês, e o caminho virou código morto no dia 2.
+ *
+ * Agora conta, em qualquer dia de execução a partir do lançamento:
+ * - pagamento Núcleo em novembro/2026 (último mês fechado, snapshot do cache);
+ * - pagamento Núcleo em dezembro/2026 (status corrente se o mês corrente é
+ *   dezembro, ou o snapshot de dezembro depois da virada).
+ * Pagamento de meses posteriores (janeiro/2027 em diante) nunca dá o marco
+ * fixo: entrada nova continua sendo cadastrada no painel.
+ */
+export function nucleoLaunchStatusMaps(
+  currentMonth: string,
+  currentStatuses: Record<string, BackerStatus>,
+  pastSnapshots: MonthSnapshot[],
+): Record<string, BackerStatus>[] {
+  const maps: Record<string, BackerStatus>[] = [];
+  for (const snap of pastSnapshots) {
+    if (snap.month === NUCLEO_MUG_PRIOR_MONTH || snap.month === NUCLEO_MUG_LAUNCH_MONTH) maps.push(snap.statuses);
+  }
+  if (currentMonth === NUCLEO_MUG_LAUNCH_MONTH) maps.push(currentStatuses);
+  return maps;
+}
+
 function attachNucleoMugs(
   rootDir: string, contacts: ApoioContact[], withStatus: ContactWithStatus[],
-  currentStatuses: Record<string, BackerStatus>, now: Date, persist: boolean,
+  launchStatusMaps: Record<string, BackerStatus>[], now: Date, persist: boolean,
 ): void {
-  // Registra o marco inicial apenas na data de lançamento, com Núcleo confirmado.
-  // A API não informa data de adesão: entradas posteriores são cadastradas no painel.
+  // Marco inicial fixo (data de lançamento) para quem já existia como contato
+  // e pagou Núcleo no mês anterior ou no mês do lançamento (#14654). A API não
+  // informa data de adesão: entradas posteriores são cadastradas no painel.
   let mugDatesChanged = false;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now);
   for (const c of withStatus) {
     const wasNucleo = c.emails.some((email) => {
-      const paid = currentStatuses[email.trim().toLowerCase()];
-      return paid?.isPaidThisMonth && computeRewardGroup(paid.thisMonthPaidValue) === "patrono";
+      const key = email.trim().toLowerCase();
+      return launchStatusMaps.some((statuses) => {
+        const paid = statuses[key];
+        return paid?.isPaidThisMonth && computeRewardGroup(paid.thisMonthPaidValue) === "patrono";
+      });
     });
-    if (!c.nucleoStartedOn && wasNucleo && today === "2026-12-01" && c.createdAt.slice(0, 10) <= "2026-12-01") {
-      c.nucleoStartedOn = "2026-12-01";
+    if (
+      !c.nucleoStartedOn && wasNucleo && today >= NUCLEO_MUG_LAUNCH_DATE &&
+      c.createdAt.slice(0, 10) <= NUCLEO_MUG_LAUNCH_DATE
+    ) {
+      c.nucleoStartedOn = NUCLEO_MUG_LAUNCH_DATE;
       const original = contacts.find((entry) => entry.id === c.id)!;
       original.nucleoStartedOn = c.nucleoStartedOn;
       mugDatesChanged = true;
@@ -1053,7 +1098,10 @@ export async function buildApoiosData(rootDir: string, opts: BuildApoiosDataOpti
     };
   });
 
-  attachNucleoMugs(rootDir, contacts, withStatus, currentStatuses, now, !opts.contacts);
+  attachNucleoMugs(
+    rootDir, contacts, withStatus, nucleoLaunchStatusMaps(currentMonth, currentStatuses, pastSnapshots), now,
+    !opts.contacts && opts.persistNucleoMugs !== false,
+  );
 
   return {
     contacts: withStatus,
@@ -1251,7 +1299,10 @@ export async function refreshApoiosData(rootDir: string, opts: RefreshApoiosData
     };
   });
 
-  attachNucleoMugs(rootDir, contacts, withStatus, currentStatuses, now, !opts.contacts);
+  attachNucleoMugs(
+    rootDir, contacts, withStatus, nucleoLaunchStatusMaps(currentMonth, currentStatuses, pastSnapshots), now,
+    !opts.contacts && opts.persistNucleoMugs !== false,
+  );
 
   return {
     contacts: withStatus,

@@ -28,6 +28,7 @@ const EXPECTED_RULES: Array<[id: string, sourceIssue: string]> = [
   ["max-content-items", "#9785"],
   ["titulo-subtitulo-not-provisional", "#9601"],
   ["reviewed-no-pending-placeholder", "#12259"],
+  ["reviewed-no-aprofunde-block", "#14657"],
   ["reviewed-onedrive-conflict-copy", "#12259"],
   ["source-not-read", "#12258"],
   ["use-melhor-sentinel", "#2464"],

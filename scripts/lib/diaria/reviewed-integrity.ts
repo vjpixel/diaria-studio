@@ -1,7 +1,8 @@
 /**
  * reviewed-integrity.ts (#12259)
  *
- * Dois guards do Stage 4 sobre a integridade de `02-reviewed.md`:
+ * Guards do Stage 4 sobre a integridade de `02-reviewed.md` (o 3º,
+ * `reviewed-no-aprofunde-block`, é do #14657 e está documentado na função):
  *
  * 1. `reviewed-no-pending-placeholder` (error): o arquivo não chega ao gate com
  *    os placeholders do swap/promote (`[RASCUNHO PENDENTE ...]`,
@@ -23,7 +24,8 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
+import { findAprofundeHeaderLines } from "../aprofunde-removal.ts"; // #14657
 import type { InvariantViolation } from "../invariant-checks/types.ts";
 
 /** Placeholders escritos por `swap-destaque.ts`/`swap-destaques.ts`/`promote-to-destaque.ts`. */
@@ -64,6 +66,49 @@ export function checkReviewedNoPendingPlaceholder(editionDir: string): Invariant
       severity: "error",
       file: path,
       line: found[0].line,
+    },
+  ];
+}
+
+/**
+ * 1ª edição sem o bloco "Aprofunde:" (#14529, PR #14532 mergeada em
+ * 2026-12-01). Edições anteriores têm o bloco por desenho e o render ainda o
+ * mostra (compatibilidade), então o invariante não olha para elas.
+ */
+export const APROFUNDE_RETIRED_FROM_EDITION = "261202";
+
+/** O invariante vale para a edição? Diretório sem nome AAMMDD (fixture, replay) entra. @pure */
+export function aprofundeRetiredForEdition(editionDir: string): boolean {
+  const name = basename(resolve(editionDir));
+  if (!/^\d{6}$/.test(name)) return true;
+  return name >= APROFUNDE_RETIRED_FROM_EDITION;
+}
+
+/**
+ * `reviewed-no-aprofunde-block` (error, #14657): o bloco "Aprofunde:" saiu do
+ * template no #14529, mas o parser e o render seguem lendo-o (edições
+ * antigas). O `stitch-newsletter.ts` o remove na Etapa 2; no swap/promoção do
+ * gate 4 o draft do `writer-destaque` é colado direto no `02-reviewed.md`, e
+ * este invariante é a barreira para o bloco não chegar ao leitor.
+ */
+export function checkReviewedNoAprofundeBlock(editionDir: string): InvariantViolation[] {
+  if (!aprofundeRetiredForEdition(editionDir)) return [];
+  const path = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(path)) return [];
+  const lines = findAprofundeHeaderLines(readFileSync(path, "utf8"));
+  if (lines.length === 0) return [];
+  return [
+    {
+      rule: "reviewed-no-aprofunde-block",
+      message:
+        `02-reviewed.md tem ${lines.length} bloco(s) "Aprofunde:" (linha(s) ${lines.join(", ")}), aposentado(s) no #14529. ` +
+        `Remover cada bloco (cabeçalho e links) com Edit cirúrgico no 02-reviewed.md. Veio de um draft do writer-destaque ` +
+        `colado no swap/promoção: rodar npx tsx scripts/strip-aprofunde.ts --file {EDITION_DIR}/_internal/02-d{N}-draft.md ` +
+        `antes de integrar (#14657).`,
+      source_issue: "#14657",
+      severity: "error",
+      file: path,
+      line: lines[0],
     },
   ];
 }

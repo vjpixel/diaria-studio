@@ -56,6 +56,7 @@ import {
   planManualDeBolsoUpload,
 } from "../scripts/publish-manual-de-bolso.ts";
 import {
+  checkGateTokensReady,
   checkIdempotency,
   parseManualDeBolsoKitState,
   runPublishManualDeBolsoKit,
@@ -238,7 +239,7 @@ describe("#14545 — gate do Manual de Bolso no Worker da Retrospectiva", () => 
   });
 
   it("injectManualPdfLink sem </body> devolve o HTML intacto", () => {
-    assert.equal(injectManualPdfLink("<p>sem body</p>", "2612", "a@b.c"), "<p>sem body</p>");
+    assert.equal(injectManualPdfLink("<p>sem body</p>", "2612", { via: "email", email: "a@b.c" }), "<p>sem body</p>");
   });
 });
 
@@ -545,7 +546,19 @@ describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () =>
   });
 });
 
-function kitDeps(opts: { state?: string; tagId?: number | null; members?: number; reread?: "ok" | "throw" | "diverge" } = {}) {
+type KitSub = { id: number; email_address: string; state?: string; fields?: Record<string, string> };
+
+function kitDeps(
+  opts: {
+    state?: string;
+    tagId?: number | null;
+    members?: number;
+    reread?: "ok" | "throw" | "diverge";
+    body?: string;
+    subs?: KitSub[];
+    tagEmails?: string[];
+  } = {},
+) {
   const calls: string[] = [];
   const written: { path: string; content: string }[] = [];
   const logs: string[] = [];
@@ -555,7 +568,7 @@ function kitDeps(opts: { state?: string; tagId?: number | null; members?: number
     rootDir: "/repo",
     loadEnv: () => {},
     exists: (p) => p === "/tmp/email.html" || (p === statePath && opts.state !== undefined),
-    readText: (p) => (p === statePath ? (opts.state ?? "") : "<p>corpo</p>"),
+    readText: (p) => (p === statePath ? (opts.state ?? "") : (opts.body ?? "<p>corpo</p>")),
     writeState: (path, content) => {
       written.push({ path, content });
     },
@@ -578,6 +591,14 @@ function kitDeps(opts: { state?: string; tagId?: number | null; members?: number
       calls.push("reread");
       if (opts.reread === "throw") throw new Error("503");
       return { subscriber_filter: opts.reread === "diverge" ? buildTagFilter(7) : JSON.parse(JSON.stringify(createdFilter)) };
+    },
+    listKitSubscribers: async () => {
+      calls.push("listSubs");
+      return (opts.subs ?? []) as never;
+    },
+    listTagSubscriberEmails: async () => {
+      calls.push("listTag");
+      return opts.tagEmails ?? [];
     },
     now: () => new Date("2026-12-01T12:00:00.000Z"),
     log: (m) => logs.push(m),
@@ -662,5 +683,61 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
       assert.equal(await runPublishManualDeBolsoKit(argv, t.deps), 2, argv.join(" "));
       assert.deepEqual(t.calls, []);
     }
+  });
+});
+
+describe("#14647 — --push confere campo apoio_token e tokens da tag antes do rascunho", () => {
+  const LINK_BODY = '<p><a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612">abrir</a></p>';
+  const sub = (id: number, email: string, nivel: string, token: string | null): KitSub => ({
+    id,
+    email_address: email,
+    state: "active",
+    fields: { apoio_nivel: nivel, ...(token === null ? {} : { apoio_token: token }) },
+  });
+  const OK_SUBS = [sub(1, "Ana@x.com", "mantenedor", "tok1"), sub(2, "bia@x.com", "patrono", "tok2")];
+
+  it("campo e tokens em dia: cria o rascunho, 0", async () => {
+    const t = kitDeps({ body: LINK_BODY, subs: OK_SUBS, tagEmails: ["ana@x.com", "BIA@x.com"] });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 0);
+    assert.deepEqual(t.calls, ["findTag tag-do-guia", "count", "listSubs", "listTag", "create", "reread"]);
+  });
+
+  it("campo apoio_token inexistente no Kit: 2, sem criar broadcast nem gravar estado", async () => {
+    const subs = [sub(1, "ana@x.com", "mantenedor", null), sub(2, "bia@x.com", "patrono", null)];
+    const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", "bia@x.com"] });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    assert.ok(!t.calls.includes("create"));
+    assert.deepEqual(t.written, []);
+    assert.match(t.logs.join("\n"), /custom field "apoio_token" não existe/);
+  });
+
+  it("membro da tag sem token (vazio ou fora do nível do gate): 2, nomeia o e-mail e o comando", async () => {
+    const subs = [...OK_SUBS, sub(3, "caio@x.com", "mantenedor", ""), sub(4, "duda@x.com", "assinante", "velho")];
+    for (const falta of ["caio@x.com", "duda@x.com", "nunca-listado@x.com"]) {
+      const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", falta] });
+      assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2, falta);
+      assert.ok(!t.calls.includes("create"), falta);
+      assert.deepEqual(t.written, [], falta);
+      const msg = t.logs.join("\n");
+      assert.ok(msg.includes(falta), falta);
+      assert.match(msg, /apoio-gate-tokens\.ts --push/);
+    }
+  });
+
+  it("corpo sem link do gate: não consulta tokens (convite sem link mágico segue livre)", async () => {
+    const t = kitDeps({ subs: [], tagEmails: [] });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 0);
+    assert.ok(!t.calls.includes("listSubs"));
+  });
+
+  it("dry-run com link do gate: nada lido do Kit", async () => {
+    const t = kitDeps({ body: LINK_BODY });
+    assert.equal(await runPublishManualDeBolsoKit(KIT_ARGV, t.deps), 0);
+    assert.deepEqual(t.calls, []);
+  });
+
+  it("checkGateTokensReady é pura e normaliza e-mail", () => {
+    assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "]), { ok: true });
+    assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"]).ok, false);
   });
 });

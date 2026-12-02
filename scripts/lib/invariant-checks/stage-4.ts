@@ -22,9 +22,10 @@ import {
 } from "../crop-review-entry.ts"; // #13997
 import { checkTituloSubtituloNotProvisional } from "../titulo-provisional.ts"; // #9601 review PR #9666
 import {
+  checkReviewedNoAprofundeBlock,
   checkReviewedNoPendingPlaceholder,
   checkReviewedOnedriveConflictCopy,
-} from "../diaria/reviewed-integrity.ts"; // #12259
+} from "../diaria/reviewed-integrity.ts"; // #12259, #14657
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
@@ -302,6 +303,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#12259",
     stage: 4,
     run: checkReviewedNoPendingPlaceholder,
+  },
+  {
+    id: "reviewed-no-aprofunde-block",
+    description:
+      "02-reviewed.md sem o bloco \"Aprofunde:\" aposentado no #14529 (edição >= 261202) — pega o draft do writer-destaque colado no swap/promoção do gate 4 (#14657)",
+    source_issue: "#14657",
+    stage: 4,
+    run: checkReviewedNoAprofundeBlock,
   },
   {
     id: "reviewed-onedrive-conflict-copy",
