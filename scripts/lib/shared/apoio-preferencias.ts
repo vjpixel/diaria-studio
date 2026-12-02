@@ -44,6 +44,7 @@
  */
 
 import { isApoioNivel, type ApoioNivel } from "./apoio-nivel-types.ts";
+import { applyDarkModeClasses } from "./email-dark-mode.ts";
 import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 
 // ── os e-mails cobertos ───────────────────────────────────────────────────
@@ -308,7 +309,12 @@ export const KIT_PREF_TOKEN_MERGE_TAG = `{{ subscriber.${KIT_PREF_TOKEN_FIELD} }
  */
 export function buildApoioPrefFooterHtml(): string {
   const href = `${APOIO_PREF_PAGE_ORIGIN}${APOIO_PREF_PAGE_PATH}?t=${KIT_PREF_TOKEN_MERGE_TAG}`;
-  return (
+  // #14537 (review da PR #14635): o bloco entra DEPOIS da passada de
+  // `applyDarkModeClasses` dos renders (a Retrospectiva passa por ela dentro
+  // de `draftToEmail`), então marca as próprias cores aqui. Sem isso, no Mail
+  // do iOS em modo escuro o texto `#171411` ficaria escuro sobre o cartão
+  // escurecido (#13525). Nos e-mails sem as regras `dm-*` a classe é inerte.
+  return applyDarkModeClasses(
     `{% if subscriber.${KIT_PREF_TOKEN_FIELD} != blank %}` +
     `<p style="margin:16px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.6;color:#171411;opacity:.7;">` +
     `Não quer receber algum destes e-mails do apoio? <a href="${href}" style="color:#00A0A0;text-decoration:underline;">Escolha quais e-mails você recebe</a>.` +

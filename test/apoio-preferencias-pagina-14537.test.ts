@@ -43,6 +43,8 @@ import { resolveStackEmailPaths, runCircleStackEmail, type StackEmailDeps } from
 import { buildTagFilter, type CreateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
 import { resolveWeeklyLinkedinCycle } from "../scripts/lib/weekly-linkedin-cycle.ts";
 import type { CircleStackSelection } from "../scripts/lib/circle-stack-render.ts";
+import { renderClaudeSemanalEmail, resolveClaudeSemanalWeek, type ClaudeSemanalDraft } from "../scripts/lib/claude-semanal.ts";
+import { draftToEmailApoiadoresKit } from "../scripts/lib/mensal/monthly-apoiadores-kit-render.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const SECRET = "segredo-de-teste";
@@ -238,6 +240,59 @@ describe("rodapé de preferências nos e-mails do apoio (#14537)", () => {
     assert.ok(at > 0 && at < innerTable, "dentro da tabela do cartão");
     assert.ok(at > out.html.indexOf("Obrigado por sustentar"), "depois do texto do rodapé existente");
     assert.deepEqual(appendApoioPrefFooter(out.html, { enabled: true }), { html: out.html, placement: "skipped" });
+  });
+
+  // Review da PR #14635: a posição "dentro do cartão" só era testada na Stack.
+  function assertInsideCard(html: string, lastContent: string) {
+    const out = appendApoioPrefFooter(html, { enabled: true });
+    assert.equal(out.placement, "card");
+    const at = out.html.indexOf("{% if subscriber.pref_token");
+    const lastTable = out.html.lastIndexOf("</table>");
+    const innerTable = out.html.lastIndexOf("</table>", lastTable - 1);
+    assert.ok(at > 0 && at < innerTable, "dentro da tabela do cartão");
+    assert.ok(at > out.html.lastIndexOf(lastContent, at), "depois do último conteúdo do cartão");
+    assert.ok(out.html.lastIndexOf(lastContent) < at, "nenhum conteúdo do cartão depois do bloco");
+    return out.html;
+  }
+
+  it("piloto ligado: o bloco entra dentro do cartão do e-mail real do Claude em Dia", () => {
+    const items = Array.from({ length: 8 }, (_, i) => ({
+      title: `Recurso novo ${i + 1}`,
+      resumo: "O app ganhou um recurso.",
+      como_usar: "Abra um projeto e ative o recurso.",
+      url: `https://claude.com/blog/item-${i + 1}`,
+    }));
+    const d: ClaudeSemanalDraft = {
+      week: "261129",
+      subject: "Claude ganha memória nos projetos",
+      subject_options: ["Claude ganha memória nos projetos"],
+      intro: "A semana trouxe memória nos projetos.",
+      sections: [
+        { id: "lancamentos", items: items.slice(0, 4) },
+        { id: "aprenda", items: items.slice(4) },
+      ],
+    };
+    const footer = "Rodapé de teste do Claude em Dia.";
+    const html = renderClaudeSemanalEmail(d, resolveClaudeSemanalWeek("261129", 0), { previewText: null, footerNote: footer }).html;
+    assertInsideCard(html, footer);
+  });
+
+  it("piloto ligado: o bloco entra dentro do cartão da Retrospectiva real, com a cor do modo escuro", () => {
+    const draft = [
+      "**ASSUNTO (3 OPÇÕES)**", "1. Assunto", "", "**PREVIEW**", "", "Preview.", "",
+      "**INTRO**", "", "Resumo do mês.", "",
+      "**DESTAQUE 1 | BRASIL**", "", "Título do destaque", "", "Parágrafo com [fonte](https://exemplo.com/a).", "",
+      "**PARA ENCERRAR**", "", "Até o mês que vem, com a diar.ia.br.",
+    ].join("\n");
+    const html = draftToEmailApoiadoresKit(draft, "Assunto", "2607").html;
+    const out = assertInsideCard(html, "Até o mês que vem");
+    // A Retrospectiva passa por applyDarkModeClasses ANTES do rodapé entrar
+    // (#13525): o bloco precisa trazer as próprias classes dm-*, senão o texto
+    // #171411 fica escuro sobre o cartão escurecido no Mail do iOS.
+    assert.ok(out.includes(".dm-c-171411"), "a Retrospectiva emite as regras de modo escuro");
+    const block = out.slice(out.indexOf("{% if subscriber.pref_token"), out.indexOf("{% endif %}") + "{% endif %}".length);
+    assert.match(block, /<p [^>]*class="[^"]*dm-c-171411/);
+    assert.match(block, /<a [^>]*class="[^"]*dm-c-00a0a0/);
   });
 
   it("HTML sem cartão (corpo livre do Manual de Bolso) cai antes do </body>, ou no fim", () => {
