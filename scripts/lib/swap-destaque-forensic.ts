@@ -29,6 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { urlsMatch } from "./url-utils.ts";
 import { publicImageKeysForPosition } from "./public-images-invalidate.ts";
 import { writeFilesVerified } from "./write-files-verified.ts";
+import { removeAprofundeBlocksCounted } from "./aprofunde-removal.ts";
 
 export const SWAP_BACKUP_MANIFEST = "manifest.json";
 
@@ -233,6 +234,12 @@ export interface RestoreResult {
   public_images_restored: string[];
   /** Chaves que já existiam em `06-public-images.json` e ficaram como estavam. */
   public_images_kept: string[];
+  /**
+   * Drafts restaurados de onde saiu um bloco "Aprofunde:" (#14607 item 3):
+   * backup anterior ao #14529 ainda traz o bloco, e o texto restaurado é colado
+   * no `02-reviewed.md` sem passar pelo stitch.
+   */
+  aprofunde_removed: string[];
 }
 
 /** Arquivos do backup que já existem no destino. */
@@ -290,9 +297,18 @@ export function restoreSwapBackup(
     }
   }
 
+  const aprofundeRemoved: string[] = [];
   for (const rel of backup.manifest.files) {
     const to = resolve(editionDir, rel);
     mkdirSync(dirname(to), { recursive: true });
+    if (/(?:^|\/)02-d[123]-draft\.md$/.test(rel.replace(/\\/g, "/"))) {
+      const { text, removed } = removeAprofundeBlocksCounted(readFileSync(join(backup.dir, rel), "utf8"));
+      if (removed > 0) {
+        writes.push({ path: to, content: text });
+        aprofundeRemoved.push(rel);
+        continue;
+      }
+    }
     copyFileSync(join(backup.dir, rel), to);
   }
   const manifest: SwapBackupManifest = {
@@ -307,5 +323,6 @@ export function restoreSwapBackup(
     files_overwritten: conflicts,
     public_images_restored: restoredKeys,
     public_images_kept: keptKeys,
+    aprofunde_removed: aprofundeRemoved,
   };
 }

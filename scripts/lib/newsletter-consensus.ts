@@ -7,6 +7,7 @@ import { isNonDescriptiveTitle } from "./placeholder-title-guard.ts";
 import { categorizeWithRule, isArticleAIRelevant } from "./launch-heuristics.ts";
 import { isNonAITopic } from "./ai-relevance.ts";
 import { CONFIG } from "./config.ts";
+import { FUNNEL_STAGES } from "./stage1-funnel.ts";
 
 export interface ConsensusLink {
   url: string; title: string; score: number | null; newsletter: string; destino: string;
@@ -203,7 +204,11 @@ export function renderNewsletterConsensus(items: NewsletterConsensus[]): string[
 }
 
 /** Item do `_internal/stage1-funnel.json` (#9372) que o Status do gate lê. */
-export interface ConsensusFunnelItem { url: string; outcome?: string; exit_stage?: string | null; reason?: string | null }
+export interface ConsensusFunnelItem {
+  url: string; outcome?: string; exit_stage?: string | null; reason?: string | null;
+  /** #14629: URLs de origem (redirect resolvido na verificação) que o funil registrou. */
+  source_urls?: string[];
+}
 /**
  * #14615: funil do Stage 1 para o motivo de saída. `missing`/`invalid` não quebram
  * o gate: todo item fora da edição sai "Saiu: desconhecido" e o bloco ganha um aviso.
@@ -236,9 +241,12 @@ export const UNKNOWN_EXIT_WORD = "desconhecido";
 /** Aprovado no gate 1 e fora da edição final: saiu depois do Stage 1 (Etapas 2-4). */
 export const REMOVED_AFTER_GATE1_WORD = "removido";
 
-/** Ordem do funil, para escolher a saída mais adiantada quando o grupo tem várias URLs. */
-const EXIT_ORDER = ["verify", "aggregator_expand", "dedup", "categorize", "cluster", "date_window", "date_review",
-  "scoring_pool", "scored", "finalize", "post_select", "gate1"];
+/**
+ * Ordem do funil, para escolher a saída mais adiantada quando o grupo tem várias URLs.
+ * #14629: derivada de `FUNNEL_STAGES` (a coleta nunca é etapa de saída), para uma etapa
+ * nova do funil entrar na posição certa sem edição aqui.
+ */
+export const EXIT_ORDER: readonly string[] = FUNNEL_STAGES.map((s) => s.id).filter((id) => id !== "collected");
 
 /**
  * #14619: na etapa `verify`, o veredito gravado no motivo do funil
@@ -278,8 +286,11 @@ export function consensusStatus(i: NewsletterConsensus, funnel: ConsensusFunnel,
   if (!i.destino.startsWith(outside)) return `Entrou (${sectionLabel(i.destino)})`;
   if (funnel.status !== "ok") return `Saiu: ${UNKNOWN_EXIT_WORD}`;
   const keys = new Set([i.url, ...i.urls].map(keyOf));
-  const hits = funnel.items.filter((f) => typeof f?.url === "string" && keys.has(keyOf(f.url)));
-  const best = hits.find((f) => keyOf(f.url) === keyOf(i.url));
+  // #14629: o link da newsletter pode ser a URL de origem (redirect) que o funil resolveu.
+  const funnelKeys = (f: ConsensusFunnelItem) => [f.url, ...(Array.isArray(f.source_urls) ? f.source_urls : [])]
+    .filter((u): u is string => typeof u === "string").map(keyOf);
+  const hits = funnel.items.filter((f) => typeof f?.url === "string" && funnelKeys(f).some((k) => keys.has(k)));
+  const best = hits.find((f) => funnelKeys(f).includes(keyOf(i.url)));
   const rank = (f: ConsensusFunnelItem) => f.outcome === "approved" ? EXIT_ORDER.length : EXIT_ORDER.indexOf(f.exit_stage ?? "");
   const chosen = best ?? [...hits].sort((a, b) => rank(b) - rank(a))[0];
   return `Saiu: ${exitWord(chosen)}`;
