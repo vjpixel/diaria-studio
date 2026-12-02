@@ -198,7 +198,8 @@ export function renderNewsletterConsensus(items: NewsletterConsensus[]): string[
   return ["## Consenso de assuntos das newsletters (informativo, não bloqueia)",
     "| Assunto | Nº | Newsletters | Score do melhor link | Onde está | URL |", "| --- | --- | --- | --- | --- | --- |",
     ...items.map((i) => `| ${cell(i.title)} | ${i.count} | ${cell(i.newsletters.join(", "))}${i.the_news ? " (IA no The News)" : ""} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE — pontuar com scorer")} | ${cell(i.destino)} | ${cell(i.url)} |`),
-    ...(!items.length ? ["Nenhum assunto de 2+ newsletters ou de IA do The News identificado."] : []), ""];
+    // Linha em branco antes do texto solto: em GFM, linha sem pipe colada na tabela vira linha da tabela.
+    ...(!items.length ? ["", "Nenhum assunto de 2+ newsletters ou de IA do The News identificado."] : []), ""];
 }
 
 /** Item do `_internal/stage1-funnel.json` (#9372) que o Status do gate lê. */
@@ -285,9 +286,10 @@ export function renderNewsletterConsensusSummary(items: NewsletterConsensus[],
     catch { return "domínio indisponível"; }
   };
   const funnelWarning = funnel.status === "ok" || !top.some((i) => i.destino.startsWith(outside)) ? []
-    : [`⚠️ Funil do Stage 1 ${funnel.status === "missing" ? "ausente" : "ilegível"} (_internal/stage1-funnel.json${funnel.detail ? `: ${cell(funnel.detail)}` : ""}): motivo de saída "${UNKNOWN_EXIT_WORD}".`];
+    : ["", `⚠️ Funil do Stage 1 ${funnel.status === "missing" ? "ausente" : "ilegível"} (_internal/stage1-funnel.json${funnel.detail ? `: ${cell(funnel.detail)}` : ""}): motivo de saída "${UNKNOWN_EXIT_WORD}".`];
   return ["## Assuntos citados em 2+ newsletters (top 10 por score)",
     "| Assunto | Newsletters | Score | Status |", "| --- | --- | --- | --- |",
     ...top.map((i) => `| ${cell(subject(i))} | ${cell(i.newsletters.join(", "))} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE")} | ${cell(consensusStatus(i, funnel, keyOf))} |`),
-    ...(!top.length ? ["Nenhum assunto citado em 2+ newsletters identificado."] : []), ...funnelWarning, ""];
+    // Texto solto separado da tabela por linha em branco (senão o GFM o lê como linha da tabela).
+    ...(!top.length ? ["", "Nenhum assunto citado em 2+ newsletters identificado."] : []), ...funnelWarning, ""];
 }

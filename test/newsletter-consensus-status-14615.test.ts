@@ -80,6 +80,15 @@ describe("Status Entrou/Saiu #14615", () => {
     assert.match(text, /\| Assunto \| A, B \| 80 \| Saiu: desconhecido \|/);
     assert.match(text, /\| Outro \| A, B \| 80 \| Entrou \(DESTAQUE\) \|/);
     assert.match(text, /⚠️ Funil do Stage 1 ausente/);
+    // Linha em branco antes do aviso: colado na tabela, o GFM o leria como linha da tabela.
+    const lines = text.split("\n"); const w = lines.findIndex((l) => l.startsWith("⚠️ Funil"));
+    assert.equal(lines[w - 1], "");
+  });
+  it("sem nenhum grupo, o 'Nenhum assunto' sai separado da tabela por linha em branco", () => {
+    const lines = renderNewsletterConsensusSummary([]);
+    const n = lines.findIndex((l) => l.startsWith("Nenhum assunto"));
+    assert.ok(n > 0);
+    assert.equal(lines[n - 1], "");
   });
   it("sem nenhum item fora da edição, funil ausente não gera aviso", () => {
     const text = renderNewsletterConsensusSummary([group({destino: "RADAR"})], {status: "missing"}).join("\n");
