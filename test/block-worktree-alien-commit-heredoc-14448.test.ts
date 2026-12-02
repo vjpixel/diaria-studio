@@ -308,3 +308,53 @@ describe("#14582: `--` seguido de shell depois de lançador (publica-phase.ts ru
     }
   });
 });
+
+describe("#14611: `git` direto depois de `--` de lançador (sem shell)", () => {
+  const base = resolve(tmpdir(), "base-14611");
+  const wt = [resolve(base, "../wt")];
+  const run = "npx tsx scripts/publica-phase.ts run 261201 --phase capa --part horizontal --background --";
+
+  it("`publica-phase.ts run … -- git -C ../wt commit` é commit no ../wt", () => {
+    const cmd = `${run} git -C ../wt commit -m x`;
+    assert.equal(commandHasGitCommit(cmd), true);
+    assert.deepEqual(commitTargetDirs(cmd, base), wt);
+    for (const c of [
+      "npx tsx scripts/x.ts -- git -C ../wt commit -m x",
+      "tsx scripts/x.ts -- /usr/bin/git -C ../wt commit -m x",
+      "npx -- git -C ../wt commit -m x",
+      "node scripts/publica-phase.ts run 261201 --phase capa -- git -C ../wt commit -m x",
+      "npx -- tsx scripts/publica-phase.ts run 261201 --phase capa -- git -C ../wt commit -m x",
+      `${run} env GIT_AUTHOR_NAME=x git -C ../wt commit -m x`,
+    ]) {
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    // O `-C` do `env` antes do lançador vale para o git filho.
+    assert.deepEqual(commitTargetDirs("env -C .. npx tsx scripts/x.ts -- git -C wt commit -m x", base), wt);
+  });
+
+  it("casos legítimos seguem livres", () => {
+    // Git que não é commit, depois do `--`.
+    assert.equal(commandHasGitCommit(`${run} git status`), false);
+    assert.equal(commandHasGitCommit(`${run} git commit-graph write`), false);
+    // `git commit` como argumento de outro comando depois do `--`.
+    assert.equal(commandHasGitCommit(`${run} echo git commit`), false);
+    // Sem lançador conhecido, `-- git commit` é argumento.
+    assert.equal(commandHasGitCommit("python x.py -- git commit -m x"), false);
+    // `git` antes do `--` é argumento do script, não o comando repassado.
+    assert.equal(commandHasGitCommit("npx tsx scripts/y.ts git commit -- status"), false);
+    // Commit no próprio cwd, sem -C, continua julgado no cwd.
+    assert.deepEqual(commitTargetDirs(`${run} git commit -m x`, base), [base]);
+  });
+
+  it("hook: commit no worktree alheio repassado pelo run é negado; pela dona, liberado", () => {
+    const { tmp, mainRepo, wt: wtDir, toplevel } = setup();
+    try {
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14448");
+      const cmd = `${run} git -C "${wtDir}" commit -m x`;
+      assert.equal(denyReason(hook(cmd, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM);
+      assert.equal(denyReason(hook(cmd, mainRepo, "sessao-dona")), undefined);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
