@@ -100,11 +100,11 @@
  *   (prosa de cada passo, lida só no fallback, #14113), .claude/skills/diaria-2-escrita/SKILL.md
  * @see scripts/stage-3-run.ts (molde mais próximo)
  */
-import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";

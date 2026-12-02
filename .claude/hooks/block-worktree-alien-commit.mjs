@@ -653,8 +653,51 @@ const LOCAL_GIT_WRAPPERS = new Map([
   [
     "sudo",
     {
-      short: "ugpChrtUTRD",
-      long: ["--user", "--group", "--prompt", "--close-from", "--host", "--role", "--type", "--other-user", "--command-timeout", "--chroot", "--chdir"],
+      // getopt do sudo 1.9 (`parse_args.c`): "+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv".
+      // `-c class` e `-a type` levam valor (#14631). `-h` tem valor OPCIONAL
+      // (`-hhost` colado). Caso especial do `case 'h'` (`got_host_flag`): a palavra
+      // EXATAMENTE `-h` seguida de palavra que não começa com `-` e não é `NOME=valor`
+      // consome essa palavra como host (`sudo -h foo git …` roda o git);
+      // `sudo -h` no fim é o help.
+      short: "aucgpCrtUTRD",
+      optionalShort: "h",
+      optionalSeparate: "-h",
+      // Longas SEM valor: entram só para resolver abreviação (getopt_long aceita
+      // prefixo único; nome exato vence, `--login` não é `--login-class`).
+      longNoValue: [
+        "--askpass",
+        "--background",
+        "--bell",
+        "--preserve-env",
+        "--edit",
+        "--set-home",
+        "--help",
+        "--login",
+        "--remove-timestamp",
+        "--reset-timestamp",
+        "--list",
+        "--non-interactive",
+        "--preserve-groups",
+        "--stdin",
+        "--shell",
+        "--version",
+        "--validate",
+      ],
+      long: [
+        "--user",
+        "--group",
+        "--prompt",
+        "--close-from",
+        "--host",
+        "--role",
+        "--type",
+        "--other-user",
+        "--command-timeout",
+        "--chroot",
+        "--chdir",
+        "--login-class",
+        "--auth-type",
+      ],
       chdirShort: "D",
       chdirLong: ["--chdir"],
       operands: 0,
@@ -662,6 +705,19 @@ const LOCAL_GIT_WRAPPERS = new Map([
   ],
   ["doas", { short: "auC", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
 ]);
+
+/**
+ * Nome canônico de uma opção longa (#14631): exato vence; senão, prefixo único
+ * entre `long` e `longNoValue` (abreviação do getopt_long, `--us root`). Sem
+ * `longNoValue` no spec, ou prefixo ambíguo/desconhecido, devolve o nome como veio.
+ */
+function resolveLongOption(spec, name) {
+  if (!spec.longNoValue) return name;
+  const all = [...spec.long, ...spec.longNoValue];
+  if (all.includes(name)) return name;
+  const matches = all.filter((opt) => opt.startsWith(name));
+  return matches.length === 1 ? matches[0] : name;
+}
 
 /**
  * Pula o wrapper local em `words[start]` (com as opções e operandos dele) e
@@ -682,7 +738,7 @@ function skipLocalGitWrapper(words, start, cDirs) {
     }
     if (w.startsWith("--")) {
       const eq = w.indexOf("=");
-      const name = eq > 0 ? w.slice(0, eq) : w;
+      const name = resolveLongOption(spec, eq > 0 ? w.slice(0, eq) : w);
       let value = eq > 0 ? w.slice(eq + 1) : undefined;
       if (eq < 0 && spec.long.includes(name)) {
         value = words[i + 1];
@@ -692,8 +748,16 @@ function skipLocalGitWrapper(words, start, cDirs) {
       i++;
       continue;
     }
+    if (spec.optionalSeparate === w) {
+      const next = words[i + 1];
+      if (typeof next === "string" && !next.startsWith("-") && !ASSIGNMENT_RE.test(next)) i++;
+      i++;
+      continue;
+    }
     for (let j = 1; j < w.length; j++) {
       const letter = w[j];
+      // Valor opcional (getopt `h::`): o resto do cacho é o valor, nunca a palavra seguinte.
+      if (spec.optionalShort && spec.optionalShort.includes(letter)) break;
       if (!spec.short.includes(letter)) continue;
       let value;
       if (j + 1 < w.length) value = w.slice(j + 1);

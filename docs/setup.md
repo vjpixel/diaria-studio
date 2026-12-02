@@ -276,6 +276,10 @@ locais de `node_modules` deste checkout, do cache do tsx (`%TEMP%\tsx-*`,
 selecionando os diretórios reais existentes) e do `content_cache` do Google
 DriveFS (identificar o diretório da conta em `%LOCALAPPDATA%\Google\DriveFS`).
 Exclusões reduzem a inspeção desses arquivos; o editor decide e aplica a mudança.
+O custo é de segurança: o Defender deixa de inspecionar o que for baixado ou
+executado nesses caminhos (pacote npm, código compilado pelo tsx, arquivo vindo
+do Drive), então um arquivo malicioso ali não é barrado pela varredura em tempo
+real (#14631).
 Os scripts do projeto não alteram a configuração do Defender. Os logs continuam
 em `data/`, sincronizados pelo Drive.
 
