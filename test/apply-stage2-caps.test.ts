@@ -1317,6 +1317,8 @@ describe("swapProjectedCapWarnings (#14539)", () => {
 
   it("não avisa dentro dos tetos e tolera bucket ausente ou não-array", () => {
     assert.deepEqual(swapProjectedCapWarnings({ highlights: hl(3), radar: items(9, "r") }), []);
-    assert.deepEqual(swapProjectedCapWarnings({ highlights: hl(3), radar: "x" as never }), []);
+    // String no lugar de array não conta caracteres (12 > cap 9 se contasse).
+    assert.deepEqual(swapProjectedCapWarnings({ highlights: hl(3), radar: "xxxxxxxxxxxx" as never }), []);
+    assert.deepEqual(swapProjectedCapWarnings({ highlights: "dddd" as never, lancamento: "llllll" as never }), []);
   });
 });

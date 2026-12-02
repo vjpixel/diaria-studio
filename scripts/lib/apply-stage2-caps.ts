@@ -782,8 +782,9 @@ export function checkStage2Caps(
 }
 
 /**
- * Pure (#14539): avisos de contagem do `01-approved.json` PROJETADO por um
- * swap de destaque (`swap-destaque.ts`/`swap-destaques.ts`). Usa os mesmos
+ * Pure (#14539): avisos de contagem do `01-approved-capped.json` PROJETADO por
+ * um swap de destaque (`swap-destaque.ts`/`swap-destaques.ts`; nunca o
+ * `01-approved.json`, que é o pool antes dos caps). Usa os mesmos
  * tetos do resto do pipeline, em vez do 13-no-RADAR que o #14503 inventou:
  *
  *   - cap por seção de `checkStage2Caps` (RADAR = `capRadar`, #1629) — é o
@@ -797,8 +798,16 @@ export function checkStage2Caps(
  */
 export function swapProjectedCapWarnings(approved: ApprovedJson): string[] {
   const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const arr = <T>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
   const warnings: string[] = [];
-  const { violations } = checkStage2Caps(approved);
+  // Bucket não-array (string, objeto) conta 0: `.length` de string contaria caracteres.
+  const { violations } = checkStage2Caps({
+    highlights: arr(approved.highlights),
+    lancamento: arr(approved.lancamento),
+    radar: arr(approved.radar),
+    use_melhor: arr(approved.use_melhor),
+    video: arr(approved.video),
+  });
   for (const v of violations) {
     warnings.push(`${v} depois do swap (caps do Stage 2, #1629); nenhum item foi descartado automaticamente.`);
   }
