@@ -124,7 +124,10 @@ a cada 2h (era segunda 14:00 até o #14447), `OnCalendar=*-*-* 0/2:00:00 America
 `scripts/linkedin-weekly-postpublish-alarm.ts`. Lê `ln-postpublish-expected.json` da #14421 (PR #14425),
 espera pelo menos 3h após `fireAt`, exige os dois resultados com `em` posterior
 e o registro `linkedin_article` da segunda; erro do agent no mesmo ciclo também
-alarma. Consulta `check-replicated-absence.ts`: ausência no 300 é inconclusiva
+alarma. O e-mail traz um diagnóstico (#14621): com o marcador de início da task
+(`ln-postpublish-started.json`, Passo 0 do roteiro) posterior à publicação e
+resultado faltando, a run começou e parou no meio (prompt de permissão, Chrome,
+erro); sem o marcador, a task não rodou ou o marcador não replicou. Consulta `check-replicated-absence.ts`: ausência no 300 é inconclusiva
 até conferir o Neo/sync. E-mail direto ao editor, deduplicado por `fireAt`
 só após envio bem-sucedido; falha sai 1 e permite retry. `--dry-run` não envia
 nem grava. Caminho manual no Neo: roteiro

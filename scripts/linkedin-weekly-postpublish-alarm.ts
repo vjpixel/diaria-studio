@@ -9,7 +9,7 @@ import { sendPushNotification } from "./lib/push-notify.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { readRunLogText } from "./lib/run-log-segments.ts";
-import { brtFireAt } from "./lib/linkedin-weekly-postpublish.ts";
+import { brtFireAt, POSTPUBLISH_STARTED_REL, postPublishTaskId } from "./lib/linkedin-weekly-postpublish.ts";
 
 interface Expected { cycle: string; publishMonday: string; fireAt: string; publishTime?: unknown }
 type Row = Record<string, unknown>;
@@ -68,6 +68,38 @@ export function evaluate(expected: Expected, results: (Row | null)[], rotation: 
   return problems;
 }
 
+/**
+ * #14621: diz ao editor POR QUE os resultados faltam, com o sinal que o 300 tem: o marcador de
+ * início que a task grava no Passo 0 (`ln-postpublish-started.json`, antes do Chrome) e os
+ * dois resultados. Em 30/11 (26w48) a task morreu no prompt de permissão do `computer` e o
+ * e-mail só dizia "resultado ausente". Só chamada quando `evaluate` achou problema.
+ */
+export function diagnoseRun(expected: Expected, started: Row | null, results: (Row | null)[]): string {
+  const fire = Date.parse(expected.fireAt);
+  const since = freshSince(expected, fire);
+  const fresh = (r: Row | null) => !!r && Date.parse(String(r.em)) > since;
+  const [feed, article] = results.map(fresh);
+  if (feed && article) return "Diagnóstico: a task rodou e gravou os dois resultados; o problema está nos itens acima.";
+  const where = `Conferir no app Claude desktop do Neo (tasks agendadas, histórico da ${postPublishTaskId(expected.cycle)}) como a run terminou.`;
+  if (fresh(started)) {
+    const at = String(started!.em);
+    const stop = feed
+      ? "conferiu a menção e parou antes de gravar a âncora do artigo"
+      : "parou antes de gravar a conferência da menção";
+    return [
+      `Diagnóstico: a task COMEÇOU (${at}) e ${stop}.`,
+      "Causas prováveis: run interrompida em prompt de permissão (ferramenta do Chrome fora da allowlist; ninguém para aprovar), Chrome desconectado ou deslogado, ou erro no meio.",
+      "Se o artigo não tinha saído, a task manda e-mail próprio (\"não apareceu publicado\"): confira a caixa antes.",
+      where,
+    ].join(" ");
+  }
+  return [
+    "Diagnóstico: sem marcador de início da task (ln-postpublish-started.json) posterior à publicação.",
+    "Causas prováveis: a task não rodou (app desktop fechado, Neo desligado ou dormindo, task não criada) ou o marcador ainda não replicou para o 300.",
+    where,
+  ].join(" ");
+}
+
 function readJson(path: string): Row | null {
   if (!existsSync(path)) return null;
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
@@ -98,11 +130,13 @@ export async function run(root: string, dryRun: boolean, now = new Date(), send 
     if (!dryRun && readJson(statePath)?.fireAt === expected.fireAt) continue;
     const paths = ["ln-feed-post-mention.json", "ln-article-mention.json"].map(p => resolve(internal, p));
     const rotationPath = resolve(root, "data/social-schedule-rotation.jsonl");
-    const problems = evaluate(expected, paths.map(readJson), readLines(rotationPath), jsonLines(readRunLogText(resolve(root, "data/run-log.jsonl"))), now);
+    const results = paths.map(readJson);
+    const problems = evaluate(expected, results, readLines(rotationPath), jsonLines(readRunLogText(resolve(root, "data/run-log.jsonl"))), now);
     if (!problems.length) continue;
     const evidence = [...paths, rotationPath].filter(p => !existsSync(p)).map(p => checkReplicatedAbsence(["--file", p], root).output);
     const body = [
       `Ciclo ${cycle}, task esperada em ${expected.fireAt}.`, ...problems,
+      diagnoseRun(expected, readJson(resolve(weekly, cycle, POSTPUBLISH_STARTED_REL)), results),
       ...evidence,
       "O 300 recebe data/ por sync: falta local não prova que a task não rodou no Neo. Confirme os arquivos no Neo e o sync antes de concluir ausência.",
       "Caminho manual no Neo: abrir o LinkedIn logado e seguir .claude/skills/diaria-linkedin-semanal/postpublish-check-task.md; conferir post de feed e artigo, registrar o horário com social-schedule-rotation.ts --record --kind linkedin_article e repetir --alert se necessário.",

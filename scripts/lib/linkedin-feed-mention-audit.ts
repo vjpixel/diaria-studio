@@ -259,3 +259,63 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
     })),
   });
 })()`;
+
+/** Teto de crescimento do contêiner ao subir à procura do nome: 1,3× o texto revisado normalizado. */
+export const PUBLISHED_POST_MAX_GROWTH = 1.3;
+
+/**
+ * #14621: snippet para o `javascript_tool` na página do post JÁ PUBLICADO
+ * (permalink `/feed/update/...`), em modo leitura. Substitui, na task desktop
+ * de conferência pós-publicação, o diálogo "Editar post": abrir o menu do
+ * post exige a ferramenta `computer`, que pede permissão e travou a run de
+ * 30/11 (26w48) sem ninguém para aprovar.
+ *
+ * Gerado por ciclo: leva embutido o trecho distintivo do texto revisado
+ * (`feedPostExcerpt`) e acha o elemento MAIS INTERNO cujo texto normalizado
+ * contém esse trecho. Quando o texto pede menção e o nome não está nele,
+ * sobe pelos pais só enquanto o texto ficar até `PUBLISHED_POST_MAX_GROWTH`
+ * vezes o do texto revisado (re-review da #14621): com o nome apagado do
+ * post, subir sem limite chegava ao card com comentários ou ao `main`, cuja
+ * menção de OUTRO elemento aprovava. Fora do limite, devolve o contêiner sem
+ * o nome, e o auditor dá `missing`. Esse é o contêiner do texto do post;
+ * dali devolve `{text, anchors, mentions}`,
+ * o mesmo formato do snippet do diálogo, que o `--dom-json` julga com
+ * `auditFeedPostMention` (com a proteção `wrong-field`). Assim a menção de
+ * OUTRO post (os verticais diários também levam "Siga a diar.ia.br") nunca
+ * aprova este: o contêiner escolhido tem que ter o texto deste post.
+ * Sem contêiner, devolve `{error: "post nao encontrado na pagina"}`.
+ */
+export function buildPublishedPostSnippet(sourceText: string, target: FeedMentionTarget): string {
+  const excerpt = feedPostExcerpt(sourceText, target.name);
+  const name = normalizeFeedText(target.name);
+  const wantName = feedPostWantsMention(sourceText, target.name);
+  return `(() => {
+  const ex = ${JSON.stringify(excerpt)};
+  const name = ${JSON.stringify(name)};
+  const wantName = ${JSON.stringify(wantName)};
+  const srcLen = ${JSON.stringify(normalizeFeedText(sourceText).length)};
+  const norm = (s) => String(s || "").toLowerCase().replace(/@/g, "").replace(/\\s+/g, " ").trim();
+  const strip = (s) => norm(s).split(name).join(" ").replace(/\\s+/g, " ").trim();
+  if (!ex) return JSON.stringify({ error: "texto revisado vazio" });
+  const hits = [...document.querySelectorAll("body *")].filter((e) => strip(e.innerText || "").includes(ex));
+  const inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  if (!inner.length) return JSON.stringify({ error: "post nao encontrado na pagina" });
+  let box = inner[0];
+  const maxLen = Math.ceil(srcLen * ${PUBLISHED_POST_MAX_GROWTH});
+  while (wantName && !norm(box.innerText).includes(name)) {
+    const up = box.parentElement;
+    if (!up || norm(up.innerText).length > maxLen) break;
+    box = up;
+  }
+  const base = (h) => { try { const u = new URL(h, location.href); return u.origin + u.pathname; } catch { return null; } };
+  return JSON.stringify({
+    text: box.innerText,
+    anchors: [...box.querySelectorAll("a")].map((a) => ({ text: a.textContent, base: base(a.getAttribute("href") || "") })),
+    mentions: [...box.querySelectorAll('[data-entity-urn], [data-mention], [class*="mention"]')].map((e) => ({
+      text: e.textContent,
+      urn: e.getAttribute("data-entity-urn") || e.getAttribute("data-mention") || null,
+    })),
+    containers: inner.length,
+  });
+})()`;
+}
