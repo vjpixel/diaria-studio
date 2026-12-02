@@ -121,6 +121,7 @@ import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"
 import { d1NoVideoSwapStep } from "./lib/diaria/d1-video-invite-status.ts"; // #12946
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
+import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -937,6 +938,81 @@ export function mirrorCappedSwapFallback(
   };
 }
 
+/**
+ * #11497 + #2521: aplica o swap em `01-approved-capped.json` (muta in-place).
+ * O índice do `--promote` é do 01-approved.json; no capped o bucket tem outro
+ * tamanho e outra ordem, então o item é localizado pela URL. Ausente do bucket
+ * (o capped corta itens) ou bucket curto: espelha o swap com o item do
+ * 01-approved.json (`mirrorCappedSwapFallback`).
+ *
+ * Fonte única do swap no capped: o run real grava o resultado e a projeção de
+ * contagens (#14539) roda numa cópia. Devolve os avisos em vez de imprimir.
+ */
+export function applySwapToCapped(
+  approvedCappedData: Record<string, unknown>,
+  bucket: SourceBucket,
+  promotedUrl: string,
+  promotedItem: Record<string, unknown>,
+  promotedTitle: string,
+  demotePos: number,
+  drop: boolean,
+  demoteTo?: SourceBucket,
+): { synced: boolean; warnings: string[] } {
+  const warnings: string[] = [];
+  const cappedIdx = findBucketIndexByUrl(approvedCappedData, bucket, promotedUrl);
+  const cappedSwap =
+    cappedIdx >= 0
+      ? swapInApprovedJson(approvedCappedData, bucket, cappedIdx, demotePos, drop, demoteTo)
+      : null;
+  if (cappedSwap?.ok === true) return { synced: true, warnings };
+  if (cappedIdx < 0) {
+    warnings.push(
+      `"${promotedTitle}" (${promotedUrl}) não está no bucket "${bucket}" de ` +
+        `01-approved-capped.json — o destaque do capped recebe o item do 01-approved.json (#11497).`,
+    );
+    // Cópia do promovido em outro bucket do capped sairia duplicada (destaque + pool).
+    removeUrlFromPoolBuckets(approvedCappedData, promotedUrl);
+  }
+  const mirrored = mirrorCappedSwapFallback(approvedCappedData, bucket, demotePos, drop, promotedItem, demoteTo);
+  if (mirrored.warning) warnings.push(mirrored.warning);
+  return { synced: mirrored.synced, warnings };
+}
+
+/**
+ * #14539: avisos de contagem do swap, medidos no `01-approved-capped.json`
+ * projetado. O `01-approved.json` é o pool aprovado no gate 1 ANTES dos caps
+ * (RADAR com 75-112 itens nas edições reais); o que writer, lint
+ * `section-counts` e newsletter usam é o capped. Medir no approved dava aviso
+ * falso em todo swap ("RADAR: 87 > cap 7").
+ *
+ * `cappedData` null (edição antes da Etapa 2, sem capped) ou swap que não
+ * sincroniza no capped: nenhum aviso de contagem, e `note` diz por quê
+ * (o chamador imprime em stderr; o swap segue).
+ *
+ * @pure — não muta `cappedData`.
+ */
+export function swapCappedCountWarnings(
+  cappedData: Record<string, unknown> | null,
+  project: (capped: Record<string, unknown>) => boolean,
+): { warnings: string[]; note?: string } {
+  if (!cappedData) {
+    return {
+      warnings: [],
+      note:
+        "01-approved-capped.json ausente (edição antes da Etapa 2) — contagens do pool não conferidas " +
+        "neste swap; o 01-approved.json é o pool antes dos caps e não serve de medida (#14539).",
+    };
+  }
+  const projected = JSON.parse(JSON.stringify(cappedData)) as Record<string, unknown>;
+  if (!project(projected)) {
+    return {
+      warnings: [],
+      note: "swap não sincronizou no 01-approved-capped.json projetado — contagens do pool não conferidas (#14539).",
+    };
+  }
+  return { warnings: swapProjectedCapWarnings(projected) };
+}
+
 // ---------------------------------------------------------------------------
 // CLI arg parsing
 // ---------------------------------------------------------------------------
@@ -1521,10 +1597,17 @@ function main(): void {
 
   result.next_steps = result.rerenders_needed;
 
-  const projected = JSON.parse(JSON.stringify(approvedData)) as Record<string, unknown>;
-  swapInApprovedJson(projected, promote.bucket, promote.idx, demotePos, drop, demoteTo);
-  if (Array.isArray(projected.radar) && projected.radar.length > 13) {
-    const warning = `RADAR com ${projected.radar.length} itens (acima de 13); nenhum item foi descartado automaticamente.`;
+  // #14539: mesmos tetos do resto do pipeline (capRadar #1629, total #9785),
+  // medidos no 01-approved-capped.json projetado — nunca no 01-approved.json,
+  // que é o pool antes dos caps.
+  const capCheck = swapCappedCountWarnings(
+    approvedCappedData,
+    (capped) =>
+      applySwapToCapped(capped, promote.bucket, promotedUrl, promotedItem, promotedTitle, demotePos, drop, demoteTo)
+        .synced,
+  );
+  if (capCheck.note) console.error(`swap-destaque: ${capCheck.note}`);
+  for (const warning of capCheck.warnings) {
     console.error(`AVISO: ${warning}`);
     (result.warnings ??= []).push(warning);
   }
@@ -1633,36 +1716,21 @@ function main(): void {
     // tem outro tamanho e outra ordem, então o item é localizado pela URL do
     // promovido — reaproveitar o índice promovia OUTRA matéria no capped (que é
     // o que o writer-destaque lê), sem nada acusar.
-    const cappedIdx = findBucketIndexByUrl(approvedCappedData, promote.bucket, promotedUrl);
-    const cappedSwap =
-      cappedIdx >= 0
-        ? swapInApprovedJson(approvedCappedData, promote.bucket, cappedIdx, demotePos, drop, demoteTo)
-        : null;
-    let cappedSynced = cappedSwap?.ok === true;
-    if (!cappedSynced) {
-      // Item ausente do bucket no capped (o capped corta itens), ou bucket
-      // ausente/curto (#2521): espelhar o swap com o item do 01-approved.json via
-      // helper testável (mirrorCappedSwapFallback). Fail-loud se highlights[] for
-      // curto demais pro demotePos (slot inexistente).
-      if (cappedIdx < 0) {
-        console.error(
-          `AVISO: "${promotedTitle}" (${promotedUrl}) não está no bucket "${promote.bucket}" de ` +
-            `01-approved-capped.json — o destaque do capped recebe o item do 01-approved.json (#11497).`,
-        );
-        // Cópia do promovido em outro bucket do capped sairia duplicada (destaque + pool).
-        removeUrlFromPoolBuckets(approvedCappedData, promotedUrl);
-      }
-      const mirrored = mirrorCappedSwapFallback(
-        approvedCappedData,
-        promote.bucket,
-        demotePos,
-        drop,
-        promotedItem,
-        demoteTo,
-      );
-      if (mirrored.warning) console.error(`AVISO: ${mirrored.warning}`);
-      cappedSynced = mirrored.synced;
-    }
+    // Item ausente do bucket no capped, ou bucket ausente/curto (#2521): o
+    // helper espelha o swap com o item do 01-approved.json; fail-loud se
+    // highlights[] for curto demais pro demotePos (slot inexistente).
+    const cappedApplied = applySwapToCapped(
+      approvedCappedData,
+      promote.bucket,
+      promotedUrl,
+      promotedItem,
+      promotedTitle,
+      demotePos,
+      drop,
+      demoteTo,
+    );
+    for (const w of cappedApplied.warnings) console.error(`AVISO: ${w}`);
+    const cappedSynced = cappedApplied.synced;
     // #11497: com o capped sincronizado, os dois highlights[] têm que bater em
     // URL e posição. Divergência aborta antes de gravar qualquer arquivo.
     if (cappedSynced) {
