@@ -172,6 +172,7 @@
  * @see scripts/stage-0-run.ts (padrão de referência — 2 fases, MCP probes)
  * @see scripts/stage-3-run.ts (padrão de referência — discovery + pendingAgentDispatch)
  */
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -208,6 +209,8 @@ export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => 
 
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
+    const logged = tryStageRunLog(scriptRelPath, args, rootDir);
+    if (logged) return logged;
     const abs = resolve(rootDir, ...scriptRelPath.split("/"));
     const result = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
       cwd: rootDir,

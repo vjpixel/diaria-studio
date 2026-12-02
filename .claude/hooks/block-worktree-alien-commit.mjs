@@ -185,6 +185,24 @@ const SHELL_WRAPPER_BINS = new Set([
 // `xargs` fica de fora: ele mesmo lê o stdin, como argumentos
 // (`cat <<EOF | xargs echo bash`), nunca o repassa como script.
 
+/** Lançadores que rodam o comando escrito depois de `--` (#14582):
+ * `npx tsx scripts/publica-phase.ts run … -- bash <<'EOF'` executa o corpo
+ * do heredoc num shell. Valem `npx`, `tsx` e o `publica-phase.ts run` em
+ * qualquer posição (`node scripts/publica-phase.ts run … -- sh`). Na dúvida
+ * (um script que só recebe `-- bash` como argumento), o corpo é lido como
+ * comando: o guard falha fechado, nunca aberto. */
+const ARGV_DASHDASH_LAUNCHER_BINS = new Set(["npx", "tsx"]);
+
+function runsArgvAfterDoubleDash(words, start) {
+  if (!words.slice(start + 1).includes("--")) return false;
+  if (ARGV_DASHDASH_LAUNCHER_BINS.has(binName(words[start]))) return true;
+  const dd = words.indexOf("--", start + 1);
+  for (let i = start; i < dd - 1; i++) {
+    if (binName(words[i]) === "publica-phase.ts" && words[i + 1] === "run") return true;
+  }
+  return false;
+}
+
 function binName(word) {
   if (typeof word !== "string") return "";
   return (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.exe$/, "");
@@ -206,6 +224,18 @@ function segmentRunsShell(words) {
   }
   const bin = binName(words[start]);
   if (SHELL_BINS.has(bin)) return shellReadsStdin(words, start);
+  if (runsArgvAfterDoubleDash(words, start)) {
+    // O comando depois de cada `--` é julgado de novo, inteiro (review da PR
+    // #14592): `-- env bash`, `-- nohup bash`, `-- timeout 300 bash` passam
+    // pelo tratamento de env/wrappers, e `npx -- tsx … run … -- bash` chega
+    // ao `--` de dentro pela recursão. Só nome nu ou caminho de bin do
+    // sistema logo depois do `--`: `-- /tmp/bash` é arquivo, não shell.
+    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
+      const w = words[k + 1];
+      const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
+      if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(k + 1))) return true;
+    }
+  }
   if (!SHELL_WRAPPER_BINS.has(bin)) return false;
   for (let i = start + 1; i < words.length; i++) {
     const w = words[i];
@@ -579,7 +609,8 @@ const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
  * Antes do binário pula atribuições `NOME=valor`, `env` (com `-i`, `-u NOME`,
  * `--unset=…`; o `-C dir`/`--chdir` do env entra como primeiro `-C`) e
  * `command [-p]`. O binário vale pelo basename (`/usr/bin/git`,
- * `C:\...\git.exe`). Fora de escopo, declarado: `bash -c "git commit"`,
+ * `C:\...\git.exe`). Depois de `--` de `npx`/`tsx`/`publica-phase.ts run`
+ * (#14611) o git repassado também conta. Fora de escopo, declarado: `bash -c "git commit"`,
  * `env -S`, `sudo`/`xargs` e afins (devolve `null`, o guard não vê o commit).
  */
 export function parseGitInvocation(words) {
@@ -617,7 +648,19 @@ export function parseGitInvocation(words) {
     break;
   }
   const bin = words[start]?.split(/[\\/]/).pop()?.toLowerCase();
-  if (bin !== "git" && bin !== "git.exe") return null;
+  if (bin !== "git" && bin !== "git.exe") {
+    // #14611: `npx tsx scripts/publica-phase.ts run … -- git -C ../wt commit`
+    // roda o `git` direto, sem shell. O comando depois de cada `--` de um
+    // lançador conhecido (`runsArgvAfterDoubleDash`, #14582) é lido de novo,
+    // inteiro (`npx -- tsx … run … -- git` chega ao `--` de dentro pela
+    // recursão). O `-C` do `env` antes do lançador vale para o git filho.
+    if (!runsArgvAfterDoubleDash(words, start)) return null;
+    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
+      const inner = parseGitInvocation(words.slice(k + 1));
+      if (inner) return { ...inner, cDirs: [...cDirs, ...inner.cDirs] };
+    }
+    return null;
+  }
   let workTree = null;
   let i = start + 1;
   while (i < words.length && words[i].startsWith("-")) {

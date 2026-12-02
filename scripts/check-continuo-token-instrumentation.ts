@@ -41,10 +41,10 @@
  *      escopo "rodada" em vez de "dia rotacionado")
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 /** Os 2 tipos de evento mandatados pelo SKILL.md do `continuo` (escopo diário — ver docstring). */
 export const TRACKED_CONTINUO_TOKEN_INSTRUMENTATION_MESSAGES = [
@@ -168,7 +168,7 @@ export function checkContinuoTokenInstrumentation(
   rootDir: string = process.cwd(),
 ): ContinuoTokenInstrumentationResult {
   const logPath = resolveRunLogPath(rootDir);
-  const lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+  const lines = readRunLogLines(logPath);
   const counts = countContinuoTokenInstrumentationEvents(lines, edition);
   const verdict = resolveContinuoTokenInstrumentationVerdict(counts);
   const section = buildContinuoTokenInstrumentationSection(edition, counts, verdict);

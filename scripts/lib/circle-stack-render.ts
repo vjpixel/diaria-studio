@@ -37,6 +37,7 @@
  * utm_campaign=stack-{cycle}&utm_content=edicao|cta-fim` — só nos links
  * para a diar.ia.br. Link de fonte (só no e-mail, #14420) sai sem UTM, como na newsletter.
  */
+import { formatPlanoGratuitoSelo, type PlanoGratuitoSelo } from "./plano-gratuito-selo.ts";
 
 export const CIRCLE_STACK_UTM_SOURCE = "stack";
 export const CIRCLE_STACK_UTM_MEDIUM = "circle";
@@ -89,6 +90,12 @@ export interface CircleStackItem {
   body: string;
   why: string;
   stackNote?: string;
+  /**
+   * #14538: selo "Plano gratuito: sim/não" do item, gravado pelo `/diaria-stack`
+   * só com o trecho literal da fonte oficial (`parseStackCopy` confere). Sai
+   * no fim da descrição, no Circle e no e-mail (Atualiza AI).
+   */
+  planoGratuito?: PlanoGratuitoSelo;
   /**
    * Posição do destaque na edição de origem (1..3). Quando presente, o link
    * "Edição de DD/MM" do Circle (#14420) vai direto ao destaque (`/p/{slug}#dN`, #11003) em
@@ -423,7 +430,10 @@ function listSection(heading: string, items: CircleStackItem[], sel: CircleStack
   if (items.length === 0) return [];
   const toSource = Boolean(opts.channel?.linkTitlesToSource);
   const lines = items.map((it) => {
-    const desc = (it.stackNote?.trim() || it.body.trim()).replace(/\s*\n+\s*/g, " ");
+    const base = (it.stackNote?.trim() || it.body.trim()).replace(/\s*\n+\s*/g, " ");
+    // #14538: selo só com o trecho da fonte gravado (a seleção é validada antes do envio).
+    const selo = it.planoGratuito?.trecho?.trim() ? formatPlanoGratuitoSelo(it.planoGratuito.valor) : null;
+    const desc = selo ? `${base}${base && !/[.!?]$/.test(base) ? "." : ""}${base ? " " : ""}${selo}.` : base;
     if (toSource) return `- ${link(it.url, it.title)}${desc ? `: ${desc}` : ""}`;
     // #14420: no Circle o título não linka a fonte; a data leva à edição da diar.ia.br.
     // Título em negrito marca onde a descrição começa; o link da edição vem solto no fim,

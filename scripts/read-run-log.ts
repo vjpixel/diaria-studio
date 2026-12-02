@@ -22,10 +22,10 @@
  * `platform.config.json > logging.path`, mesmo helper usado por `logEvent`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs as parseCliArgs, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath, type LogLevel } from "./lib/run-log.ts";
+import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
 
 // ─── Tipos ──────────────────────────────────────────────────────────────────
 
@@ -183,7 +183,7 @@ function main(): number {
   }
 
   const logPath = resolveRunLogPath(resolve(process.cwd()));
-  if (!existsSync(logPath)) {
+  if (!runLogExists(logPath)) {
     if (json) {
       process.stdout.write(JSON.stringify({ empty: true, path: logPath, events: [] }, null, 2) + "\n");
     } else {
@@ -194,7 +194,7 @@ function main(): number {
     return 0;
   }
 
-  const content = readFileSync(logPath, "utf8");
+  const content = readRunLogText(logPath);
   const view = buildRunLogView(content, { edition, levels, limit: MAX_EVENTS });
 
   if (json) {

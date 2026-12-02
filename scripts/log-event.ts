@@ -26,6 +26,7 @@
 import { mkdirSync, existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
+import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
 import { isTimelineEvent, recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
@@ -138,7 +139,10 @@ mkdirSync(dirname(logPath), { recursive: true });
 // tem o arquivo locked. Se persistir, degrada pra warn no stderr sem lançar
 // (log nunca deve derrutar o stage).
 try {
-  appendFileWithRetry(logPath, JSON.stringify(event) + "\n");
+  const line = JSON.stringify(event) + "\n";
+  // #14560: mesmo teto de ~2 MB do `logEvent` (scripts/lib/run-log.ts).
+  rotateRunLogIfNeeded(logPath, Buffer.byteLength(line, "utf8"));
+  appendFileWithRetry(logPath, line);
 } catch (err) {
   console.warn(`[log-event] falha persistente ao gravar em ${logPath}: ${err instanceof Error ? err.message : String(err)} — evento perdido (não bloqueia stage)`);
 }

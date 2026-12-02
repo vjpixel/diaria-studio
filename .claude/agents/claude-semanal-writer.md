@@ -1,6 +1,6 @@
 ---
 name: claude-semanal-writer
-description: "E-mail semanal 'Claude na semana' (#14329, skill `/diaria-claude-semanal`): escolhe entre os candidatos oficiais da semana (Anthropic/Claude) de 8 a 15 itens e escreve, para quem ASSINA o Claude, título em português, resumo de 2 a 3 frases e uma linha 'como usar' por item, nas seções Lançamentos, No dia a dia, Claude Code e Aprenda, mais a intro e 3 opções de assunto. Lê `_internal/01-candidates.json` e grava `_internal/02-draft.json`. Não publica nada."
+description: "E-mail semanal 'Claude na semana' (#14329) — escolhe de 8 a 15 itens oficiais da semana e escreve, para quem assina o Claude, título, resumo e uma linha 'como usar' por item, mais a intro e 3 assuntos. Lê `_internal/01-candidates.json` e grava `_internal/02-draft.json`. Não publica nada."
 model: claude-opus-5-5
 effort: low
 tools: Read, Write
@@ -36,7 +36,7 @@ Grave em `02-draft.json` exatamente esta forma:
   "subject_options": ["Claude ganha memória nos projetos", "…", "…"],
   "intro": "…",
   "sections": [
-    { "id": "lancamentos", "items": [ { "title": "…", "resumo": "…", "como_usar": "…", "url": "…" } ] },
+    { "id": "lancamentos", "items": [ { "title": "…", "resumo": "…", "como_usar": "…", "url": "…", "plano_gratuito": { "valor": "sim", "trecho": "…" } } ] },
     { "id": "dia-a-dia", "items": [] },
     { "id": "claude-code", "items": [] },
     { "id": "aprenda", "items": [] }
@@ -65,6 +65,7 @@ O e-mail sai toda semana, sem exceção. Escolha de 8 a 15 itens. Se os candidat
 - `title`: em português, até 120 caracteres. Título vindo em inglês é traduzido; nome de produto e de recurso fica como está (Claude Code, Projects, Artifacts, Opus).
 - `resumo`: 2 a 3 frases, até 480 caracteres, sobre o que mudou, com o fato concreto (o recurso, o plano em que vale, a data em que chega, o limite novo).
 - `como_usar`: uma linha só, até 220 caracteres, prática, dizendo onde e como o assinante usa aquilo: "No app, abra um projeto e …", "No Claude Code, rode /…", "Em Configurações, ative …". Só o que o candidato sustenta: se a fonte não diz onde fica o recurso, diga o que dá para fazer com ele, sem inventar o caminho na interface.
+- `plano_gratuito` (opcional, #14538): o selo "Plano gratuito: sim/não". Grave `{ "valor": "sim", "trecho": "…" }` ou `{ "valor": "nao", "trecho": "…" }` **só quando o `title` ou o `summary` do candidato disserem em que planos o recurso vale** (ex.: "Available on Free, Pro, Max and Ultra plans" sustenta "sim"; "Available for Pro and Max users" sustenta "não"). `trecho` é essa frase copiada literal do candidato, sem traduzir nem resumir. Sem a informação na fonte, omita o campo: nunca deduza. Nunca escreva "Plano gratuito:" no `resumo` nem no `como_usar`; o selo sai só por este campo. O script recusa selo sem trecho, com trecho que não está no candidato ou com trecho que não fala de plano. Regra completa: `context/selo-plano-gratuito.md`.
 
 ## Regras
 

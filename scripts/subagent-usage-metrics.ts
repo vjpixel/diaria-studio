@@ -111,6 +111,7 @@ import { logEvent, resolveRunLogPath } from "./lib/run-log.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import { COORDINATOR_KINDS, locateSessionTranscriptsDir, type CoordinatorKind } from "./coordinator-usage-estimate.ts";
 import { editionMatches, resolveEmitterEdition } from "./lib/overnight-round-edition.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 export const SUBAGENT_METRICS_MESSAGE = "subagent_metrics";
 export const REVIEW_METRICS_MESSAGE = "review_metrics";
@@ -652,7 +653,7 @@ export function collectSubagentMetrics(opts: {
   const logPath = resolveRunLogPath(rootDir);
   let lines: string[] = [];
   try {
-    lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+    lines = readRunLogLines(logPath);
   } catch {
     lines = [];
   }

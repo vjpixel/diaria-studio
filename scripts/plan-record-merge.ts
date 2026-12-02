@@ -69,28 +69,61 @@ export function recordMerge(rows: Entry[], pull: Pull, review: string): void {
 function gh(args: string[]): unknown {
   return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', timeout: 30000 }));
 }
+function readPlan(path: string): Plan {
+  return JSON.parse(readFileSync(path, 'utf8')) as Plan;
+}
 function savePlan(path: string, plan: Plan): void {
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(plan, null, 2) + '\n');
   renameSync(tmp, path);
 }
+/**
+ * Read-modify-write with the read right before the write (#14584). The `gh`
+ * queries and the usage-estimate subprocess can take minutes, and the
+ * coordinator edits the same plan.json meanwhile: saving a copy read at the
+ * start silently drops those edits. Every write goes through here and applies
+ * only this command's fields to a fresh read.
+ */
+export function updatePlan(path: string, mutate: (plan: Plan) => void): void {
+  const fresh = readPlan(path);
+  mutate(fresh);
+  savePlan(path, fresh);
+}
+/**
+ * Wave checkpoint: the estimate runs first (a failed estimate records no
+ * checkpoint) and outside the read-modify-write, which touches only
+ * `wave_checkpoints[wave]` of a fresh read (#14584).
+ */
+export function recordWaveEnd(path: string, wave: string, runEstimate: () => unknown, at: () => string = () => new Date().toISOString()): void {
+  runEstimate();
+  const stamp = at();
+  updatePlan(path, fresh => {
+    fresh.wave_checkpoints = { ...(fresh.wave_checkpoints as Record<string, string> ?? {}), [wave]: stamp };
+  });
+}
+function unitGroups(rows: Entry[]): Map<string, Entry[]> {
+  const groups = new Map<string, Entry[]>();
+  for (const row of rows) {
+    const repo = planEntryRef(row)?.repo;
+    if (!row.branch || !repo) continue;
+    const key = `${repo}|${row.branch}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  return groups;
+}
 function main(): void {
   const { values, positional } = parseArgs(process.argv.slice(2));
   if (!values.plan) throw new Error('Passe --plan caminho');
   const path = resolve(values.plan);
-  const plan = JSON.parse(readFileSync(path, 'utf8')) as Plan;
   const action = positional[0] ?? 'merge';
   if (action === 'dispatch') {
-    recordDispatch(plan, (values.issues ?? '').split(',').filter(Boolean), values.branch, values.wave, new Date().toISOString());
+    const at = new Date().toISOString();
+    updatePlan(path, plan => recordDispatch(plan, (values.issues ?? '').split(',').filter(Boolean), values.branch, values.wave, at));
   } else {
+    // Snapshot for validation only, never written back (#14584).
+    const plan = readPlan(path);
     const rows = entries(plan);
-    const groups = new Map<string, Entry[]>();
-    for (const row of rows) {
-      const repo = planEntryRef(row)?.repo;
-      if (!row.branch || !repo) continue;
-      const key = `${repo}|${row.branch}`;
-      groups.set(key, [...(groups.get(key) ?? []), row]);
-    }
+    const groups = unitGroups(rows);
     if (action === 'check' || action === 'wave-end') {
       const findings: string[] = [];
       for (const [key, unit] of groups) {
@@ -123,10 +156,9 @@ function main(): void {
         if (!unit.length || !unit.every(isTerminalUnit)) {
           throw new Error('Onda ainda tem unidade em voo ou não existe');
         }
-        execFileSync(process.execPath, ['--import', 'tsx', resolve(import.meta.dirname, 'coordinator-usage-estimate.ts'),
-          '--plan', path, '--agent', 'develop', '--phase', `onda ${values.wave}`], { stdio: 'inherit' });
-        plan.wave_checkpoints = { ...(plan.wave_checkpoints as Record<string, string> ?? {}), [values.wave]: new Date().toISOString() };
-        savePlan(path, plan);
+        const wave = values.wave;
+        recordWaveEnd(path, wave, () => execFileSync(process.execPath, ['--import', 'tsx', resolve(import.meta.dirname, 'coordinator-usage-estimate.ts'),
+          '--plan', path, '--agent', 'develop', '--phase', `onda ${wave}`], { stdio: 'inherit' }));
       }
       console.log('plan-record-merge: registros de merge completos');
       return;
@@ -134,9 +166,9 @@ function main(): void {
     if (action !== 'merge' || !/^\d+$/.test(values.pr ?? '')) throw new Error('Use dispatch, check ou merge --pr N');
     const repo = values.repo ?? 'vjpixel/diaria-studio';
     const pull = gh(['pr', 'view', values.pr, '-R', repo, '--json', 'number,headRefName,mergedAt']) as Pull;
-    recordMerge(groups.get(`${repo}|${values.branch ?? pull.headRefName}`) ?? [], pull, values['fleet-review'] ?? '');
+    const key = `${repo}|${values.branch ?? pull.headRefName}`;
+    updatePlan(path, fresh => recordMerge(unitGroups(entries(fresh)).get(key) ?? [], pull, values['fleet-review'] ?? ''));
   }
-  savePlan(path, plan);
 }
 if (isMainModule(import.meta.url)) {
   try { main(); } catch (error) { console.error(`plan-record-merge: ${(error as Error).message}`); process.exitCode = 1; }

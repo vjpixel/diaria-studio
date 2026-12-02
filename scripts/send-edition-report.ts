@@ -48,6 +48,7 @@ import {
   STAGE_LABELS,
   loadDoc,
 } from "./update-stage-status.ts";
+import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
 import { computeBraveCreditStats, type BraveCreditStats } from "./lib/brave-credits.ts"; // #1558
 import { registerReport, reportId } from "./lib/reports-registry.ts"; // #3714
 import {
@@ -261,14 +262,14 @@ function loadRunLogEntries(
   runStartedAt: string | undefined,
 ): { warnings: LogEntry[]; errors: LogEntry[] } {
   const logPath = resolve(ROOT, "data", "run-log.jsonl");
-  if (!existsSync(logPath)) return { warnings: [], errors: [] };
+  if (!runLogExists(logPath)) return { warnings: [], errors: [] };
 
   const sinceMs = runStartedAt ? new Date(runStartedAt).getTime() : 0;
   const warnings: LogEntry[] = [];
   const errors: LogEntry[] = [];
 
   try {
-    const lines = readFileSync(logPath, "utf8").split("\n");
+    const lines = readRunLogLines(logPath);
     for (const line of lines) {
       if (!line.trim()) continue;
       let entry: LogEntry;

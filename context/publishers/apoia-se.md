@@ -1,4 +1,4 @@
-# Playbook: apoia.se (post de anúncio do Artigo Especial e da Retrospectiva do Mês)
+# Playbook: apoia.se (post de anúncio do Artigo Especial, da Retrospectiva do Mês e do Manual de Bolso)
 
 > **Artigo Especial descontinuado (#14533, 01/12/2026):** o post de anúncio
 > do Artigo Especial não é mais feito. As instruções dele ficam como registro;
@@ -130,6 +130,34 @@ mesmo mês (o editor pode ter postado à mão — o envio de 02/10/2026 foi todo
 manual); se existir, EDITAR. Gravar o resultado com
 `npx tsx scripts/mark-retrospectiva-channel.ts --cycle {ciclo} --channel apoiase --status done --url {URL estável do post}`
 (ou `--status failed --reason "..."`) — nunca editando o JSON à mão.
+
+## Manual de Bolso e Hora Prática (`/diaria-manual-bolso`, #14545)
+
+Mesmo fluxo de UI acima (passos 1-7 e a armadilha do post manual), com estas
+diferenças:
+
+- **`Quem pode ver?` = `25`** (`R$ 25 ou +`). O Manual de Bolso é recompensa
+  de Conselho e Núcleo (ids internos mantenedor/patrono) desde o redesenho dos
+  níveis (#12613); `10` entregaria o anúncio ao Clube, e o gate da página
+  negaria o acesso a essa mesma pessoa. Nunca cair pra público em silêncio.
+- **`Link externo` = URL do guia atrás do gate**
+  (`https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}`, AAMM = mês de
+  entrega, `2612` = dezembro de 2026). Decisão do editor de 01/12/2026: o guia
+  fica atrás do gate de apoio R$ 25+, como a Retrospectiva, e não mais no
+  Drive com "qualquer pessoa com o link". Não repetir a URL no corpo e nunca
+  anexar o PDF ao post (o anexo vazaria o guia para fora do gate).
+- **Título + corpo** = `data/manual-de-bolso/{AAMM}-{slug}/divulgacao/apoiase.md`
+  (título + 2 parágrafos curtos de chamada, sem CTA de conversão).
+- **Convite da Hora Prática**, quando o editor escolher o apoia.se como canal:
+  post separado, **`Quem pode ver?` = `50`** (`R$ 50 ou +`, só o Núcleo),
+  com data, horário e link da sala no corpo.
+
+O post de dezembro de 2026 foi feito à mão, com o link do Drive
+(`apoia.se/diaria/contents/view/Manual-de-Bolso-de-dezembro:-guia-de-prompts-p2C5Cm7gL`):
+na transição para o gate, **editar** esse post trocando o `Link externo`, não
+criar outro. Não há script de state por canal para o apoia.se nesta rotina: a
+URL estável do post vai no resumo da skill, e a aba `Posts no Mural` é a
+conferência de idempotência antes de cada post.
 
 ## Erros recuperáveis
 

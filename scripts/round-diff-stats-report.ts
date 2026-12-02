@@ -56,6 +56,7 @@ import {
   type AlarmIssuesState,
 } from "./lib/alarm-issues.ts";
 import { formatRatio } from "./lib/diff-line-stats.ts";
+import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
 
 const LOG_PREFIX = "[round-diff-stats-report]";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -76,10 +77,10 @@ export function readRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStat
 /** Como `readRoundDiffStatsRecords`, mas SEM filtrar invalidados. */
 export function readAllRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffStatsRecord[] {
   const logPath = resolveRunLogPath(rootDir);
-  if (!existsSync(logPath)) return [];
+  if (!runLogExists(logPath)) return [];
   let raw: string;
   try {
-    raw = readFileSync(logPath, "utf8");
+    raw = readRunLogText(logPath);
   } catch {
     return [];
   }

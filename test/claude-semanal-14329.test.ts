@@ -96,9 +96,12 @@ describe("resolveClaudeSemanalConfig (#14329)", () => {
     const r = resolveClaudeSemanalConfig(cfg.kit_claude_semanal);
     assert.equal(r.ok, true, r.ok ? "" : r.reason);
     if (!r.ok) return;
-    assert.deepEqual(r.config.audienceNiveis, ["apoiador", "mantenedor", "patrono"], "Clube e acima (#12613)");
+    // #14544: Claude em Dia é do Conselho e do Núcleo (o Clube recebe o Atualiza AI).
+    assert.deepEqual(r.config.audienceNiveis, ["mantenedor", "patrono"], "Conselho e Núcleo (#14544)");
+    assert.ok(!r.config.audienceNiveis.includes("apoiador"), "Clube fica fora (#14544)");
     assert.ok(!r.config.audienceNiveis.includes("amigo"), "Comunidade fica fora");
-    assert.match(cfg.kit_claude_semanal.footer_note, /a partir do Clube/);
+    assert.match(cfg.kit_claude_semanal.footer_note, /no Conselho ou no Núcleo/);
+    assert.doesNotMatch(cfg.kit_claude_semanal.footer_note, /Clube/);
     assert.equal(r.config.sendWeekday, 0);
     assert.equal(r.config.sendTimeBrt, "08:00");
     assert.equal(r.config.minItems, 8);

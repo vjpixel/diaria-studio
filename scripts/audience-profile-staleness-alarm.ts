@@ -60,6 +60,7 @@ import {
   loadAlarmIssuesState,
   saveAlarmIssuesState,
 } from "./lib/alarm-issues.ts";
+import { readRunLogText } from "./lib/run-log-segments.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HISTORY_DIR = resolve(ROOT, "docs", "audience-history");
@@ -82,7 +83,8 @@ function readRunLogEntries(logPath: string): { entries: AudienceStalenessLogEntr
     try {
       // Pré-filtro barato: ~160 MB somados nas cópias; só linhas que citam o
       // tag passam pelo JSON.parse (o match continua estrutural).
-      const lines = readFileSync(resolve(dir, f), "utf8")
+      // #14560: o canônico inclui os segmentos rotacionados (`run-log-segments/`).
+      const lines = (f === canonical ? readRunLogText(logPath) : readFileSync(resolve(dir, f), "utf8"))
         .split("\n")
         .filter((l) => l.includes(DUPLICATE_ARCHIVE_ISSUE_TAG));
       const entries = findDuplicateArchiveEntries(lines);
