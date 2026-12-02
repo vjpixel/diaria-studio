@@ -54,6 +54,9 @@
  * Rotas (no host canônico):
  *   GET /{path}            → sem `?email=`: trecho + convite (cadastro ou apoio)
  *   GET /{path}?email=...  → passou no gate: edição completa do KV
+ *   GET /{path}?t=TOKEN    → link mágico (#14576): gates de APOIO resolvem o token
+ *                            (`apoiotoken:` no KV `ALLOWLIST`) e conferem a allowlist;
+ *                            `?email=` nos gates de apoio só com `APOIO_GATE_ACCEPT_EMAIL`
  *   GET /{path}?entrar=1   → form "já é cadastrado/apoiador? entre com seu e-mail"
  *   GET /manual-de-bolso/AAMM[.pdf][?email=] → Manual de Bolso (#14545), gate de
  *                            apoio R$ 25+ (allowlist `emails-manual-de-bolso`), sem trecho
@@ -97,6 +100,12 @@ import {
   injectOutrasRetrospectivasNav,
   renderRetrospectivaIndexPage,
 } from "../../../scripts/lib/shared/retrospectiva-index.ts"; // #12032
+import {
+  APOIO_GATE_TOKEN_QUERY_PARAM,
+  apoioGateTokenKvKey,
+  isValidApoioGateTokenFormat,
+  parseAcceptEmailFlag,
+} from "../../../scripts/lib/shared/apoio-gate-token.ts"; // #14576
 
 /** Host canônico — usado na `Sitemap:` do robots.txt, no `canonical`/`og:url`
  *  das páginas, e como destino dos redirects (legado e `.workers.dev`).
@@ -127,6 +136,58 @@ export interface Env {
    *  conteúdo servido — os gates continuam fail-closed). */
   RATE_LIMIT?: KVNamespace;
   KIT_API_KEY?: string;
+  /** #14576: `"true"` mantém o `?email=` antigo aceito nos gates de APOIO
+   *  (transição do link mágico); `"false"` o desliga. Ausente = aceito.
+   *  Valor ilegível = desligado (`parseAcceptEmailFlag`). Declarada em
+   *  `[vars]` no `wrangler.toml`. */
+  APOIO_GATE_ACCEPT_EMAIL?: string;
+}
+
+/**
+ * Quem o leitor é, para os gates de APOIO (#14576). `via: "token"` veio do
+ * link mágico (`?t=`), resolvido pela entrada reversa `apoiotoken:{token}` no
+ * KV `ALLOWLIST`; `via: "email"` veio do `?email=` antigo, aceito só enquanto
+ * `APOIO_GATE_ACCEPT_EMAIL` permitir. `email: null` = não identificado.
+ *
+ * O e-mail resolvido passa pela MESMA allowlist de antes: o token prova que o
+ * link saiu do nosso e-mail, a allowlist decide o nível.
+ */
+export type ApoioIdentity =
+  | { email: null; via: null }
+  | { email: string; via: "token"; token: string }
+  | { email: string; via: "email" };
+
+/** `?email=` está liberado neste deploy? Valor ilegível fecha e loga. */
+export function acceptsEmailParam(env: Pick<Env, "APOIO_GATE_ACCEPT_EMAIL">): boolean {
+  const flag = parseAcceptEmailFlag(env.APOIO_GATE_ACCEPT_EMAIL);
+  if (!flag.recognized) {
+    console.error(`[retrospectiva] APOIO_GATE_ACCEPT_EMAIL ilegível ("${env.APOIO_GATE_ACCEPT_EMAIL}") — ?email= desligado (fail-closed)`);
+  }
+  return flag.accept;
+}
+
+/**
+ * Resolve a identidade do leitor. O token vem primeiro: com `?t=` válido e
+ * conhecido, o `?email=` da mesma URL é ignorado. Token malformado, ausente
+ * do KV ou erro de leitura NUNCA identifica ninguém (fail-closed); daí cai no
+ * `?email=`, se liberado.
+ */
+export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIdentity> {
+  const rawToken = url.searchParams.get(APOIO_GATE_TOKEN_QUERY_PARAM);
+  if (rawToken !== null) {
+    const token = rawToken.trim().toLowerCase();
+    if (isValidApoioGateTokenFormat(token) && env.ALLOWLIST) {
+      try {
+        const email = normalizeEmail(await env.ALLOWLIST.get(apoioGateTokenKvKey(token)));
+        if (email) return { email, via: "token", token };
+      } catch (e) {
+        console.error(`[retrospectiva] falha lendo ALLOWLIST/apoiotoken: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
+  const email = normalizeEmail(url.searchParams.get("email"));
+  if (!email || !acceptsEmailParam(env)) return { email: null, via: null };
+  return { email, via: "email" };
 }
 
 const HTML_HEADERS = { "Content-Type": "text/html; charset=utf-8" } as const;
@@ -352,17 +413,23 @@ async function apoioTeaserResponse(env: Env, path: string, canonical: string): P
 async function handleApoio(request: Request, env: Env, classified: RetrospectivaPath, canonical: string): Promise<Response> {
   const url = new URL(request.url);
   const path = classified.slug;
-  const normalized = normalizeEmail(url.searchParams.get("email"));
+  // #14576: token do link mágico primeiro; `?email=` só na transição.
+  const identity = await resolveApoioIdentity(url, env);
+  const normalized = identity.email;
 
   const querEntrar = url.searchParams.has("entrar");
+  // Com o `?email=` desligado, o form (que submete `?email=`) viraria um laço
+  // de volta ao trecho: no lugar dele, a página manda usar o link do e-mail.
+  const entrada = () =>
+    htmlResponse(acceptsEmailParam(env) ? mensal.renderEmailForm(path) : mensal.renderUseEmailLink(path));
 
   // Sem e-mail: trecho + bloco de conversão. `?entrar=1` é a porta explícita
   // do form (senão o link "já apoia?" cairia no trecho de novo).
   if (!normalized) {
-    if (querEntrar) return htmlResponse(mensal.renderEmailForm(path));
+    if (querEntrar) return entrada();
     return apoioTeaserResponse(env, path, canonical);
   }
-  if (querEntrar) return htmlResponse(mensal.renderEmailForm(path));
+  if (querEntrar) return entrada();
 
   // Allowlist fail-closed: ausente/corrompida/binding não configurado → `null`
   // → NINGUÉM passa. Nunca serve a edição paga por erro de leitura.
@@ -401,10 +468,12 @@ async function handleApoio(request: Request, env: Env, classified: Retrospectiva
 async function handleManualDeBolso(request: Request, env: Env, manualPath: ManualDeBolsoPath): Promise<Response> {
   const url = new URL(request.url);
   const { aamm, formato } = manualPath;
-  const normalized = normalizeEmail(url.searchParams.get("email"));
+  // #14576: token do link mágico primeiro; `?email=` só na transição.
+  const identity = await resolveApoioIdentity(url, env);
+  const normalized = identity.email;
 
   if (!normalized || url.searchParams.has("entrar")) {
-    return htmlResponse(manual.renderManualEmailForm(aamm));
+    return htmlResponse(acceptsEmailParam(env) ? manual.renderManualEmailForm(aamm) : manual.renderManualUseEmailLink(aamm));
   }
 
   let raw: string | null = null;
@@ -451,7 +520,9 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
       },
     });
   }
-  return htmlResponse(manual.injectManualPdfLink(value, aamm, normalized));
+  const credencial: manual.ManualPdfCredencial =
+    identity.via === "token" ? { via: "token", token: identity.token } : { via: "email", email: normalized };
+  return htmlResponse(manual.injectManualPdfLink(value, aamm, credencial));
 }
 
 export async function handleGet(request: Request, env: Env, fetchImpl: typeof fetch = fetch): Promise<Response> {

@@ -24,6 +24,16 @@ Os dois são 4 dígitos: `2607` é julho/2026, `2026` é o ano de 2026. A desamb
 
 Qualquer ambiguidade — KV fora do ar, Kit indisponível, allowlist ausente ou corrompida, e-mail vazio — **nunca** serve a edição completa. O gate de cadastro é, além disso, **anti-probing**: não-cadastrado, estado desconhecido e falha de verificação devolvem a mesma resposta, então testar e-mails em massa não distingue os três.
 
+## Link mágico nos gates de apoio (#14576)
+
+Os gates de APOIO (`/AAMM` e `/manual-de-bolso/AAMM[.pdf]`) aceitam `?t=TOKEN`, o **link mágico** do e-mail de entrega (decisão do editor no briefing overnight 261202). O token é `HMAC-SHA256(POLL_SECRET, "apoiogate:v1:" + e-mail)` em 32 hex, gerado por `scripts/apoio-gate-tokens.ts --push`, que grava a entrada reversa `apoiotoken:{token}` → e-mail no KV `ALLOWLIST` e o custom field `apoio_token` no Kit. O link usa a merge tag `{{ subscriber.apoio_token }}`; `publish-manual-de-bolso-kit.ts` reescreve sozinho os links do corpo (`withApoioGateTokenLinks`, `scripts/lib/shared/apoio-gate-token.ts`).
+
+O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allowlist** de antes: o token prova que o link saiu do nosso e-mail, a allowlist decide o nível. Token malformado, desconhecido ou com KV fora do ar não identifica ninguém (fail-closed). O Worker não calcula HMAC, então **não ganhou secret novo**; o segredo fica no script.
+
+**Transição do `?email=`:** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"true"` e mantém o `?email=` antigo aceito, porque o form "já apoia? entre com seu e-mail" e o link do mural do apoia.se ainda não levam token. Trocar para `"false"` e deployar desliga: o `?email=` passa a ser ignorado e o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. Valor ilegível conta como `"false"`. O gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`) não muda.
+
+Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gate-tokens.ts --push` (pressupõe o custom field `apoio_token` criado no Kit; sem ele o script recusa o `--push`).
+
 ## Hosts antigos
 
 `anual.diar.ia.br` e `artigo.diar.ia.br` continuam respondendo — por este mesmo Worker — com **301** pro path novo, preservando a query. Os links antigos já saíram em e-mail com UTM; quebrar perde clique e mede errado. A tradução usa as mesmas funções puras dos publishers (`anualPathFromSlug`, `mensalPathFromCycle`), não um mapa à mão por edição.
@@ -59,7 +69,7 @@ Nunca deploye este Worker com rota comentada esperando que isso "adie" alguma co
 | binding | uso |
 |---|---|
 | `ARTICLES` | HTML pré-renderizado, `article:{path}` (completo) e `article:{path}:teaser` (trecho). Namespace **único** — a chave já distingue mensal de anual pelo formato do path. |
-| `ALLOWLIST` | `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Só `/AAMM` consulta. |
+| `ALLOWLIST` | `apoiotoken:{token}` → e-mail (entrada reversa do link mágico, #14576, gravada por `scripts/apoio-gate-tokens.ts --push`); `emails` (JSON array) — apoio Clube/Conselho/Núcleo (#12613) + e-mails de editor/QA de `platform.config.json` → `apoio_gate_editor_emails` (#9491), populada por `scripts/build-apoiador-allowlist.ts --push`. Só `/AAMM` consulta. |
 | `RATE_LIMIT` | contadores do rate-limit por IP do gate de cadastro. |
 
 Os ids vivem no `wrangler.toml` e são lidos pelos publishers via `scripts/lib/shared/retrospectiva-kv-namespaces.ts` — uma fonte só, a mesma que o `wrangler deploy` consome.

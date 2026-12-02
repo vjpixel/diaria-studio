@@ -7,6 +7,9 @@
  *   --publico guia          → aviso do guia a Conselho + Núcleo
  *   --publico hora-pratica  → convite da Hora Prática ao Núcleo
  *
+ * Links do corpo para o gate de apoio (`retrospectiva.diar.ia.br/manual-de-bolso/…`
+ * ou `/AAMM`) saem como link mágico, `?t={{ subscriber.apoio_token }}` (#14576).
+ *
  * Sempre rascunho (`send_at: null`) e `public: false`; test send e
  * Send/Schedule são do editor no painel do Kit. Assunto e corpo vêm do gate da
  * skill `/diaria-manual-bolso` (o formato do e-mail é decisão do editor no
@@ -41,6 +44,7 @@ import {
 import { getBroadcast } from "./lib/kit-client.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
+import { APOIO_GATE_TOKEN_MERGE_TAG, withApoioGateTokenLinks } from "./lib/shared/apoio-gate-token.ts";
 import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
@@ -207,7 +211,18 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   const subject = guardArg(argv, "assunto", "Manual de Bolso de dezembro") ?? "";
   const corpoPath = guardArg(argv, "corpo", "/tmp/email.html");
   if (!corpoPath || !deps.exists(corpoPath)) throw new ManualDeBolsoGuardError(`--corpo ausente ou inexistente: "${corpoPath ?? ""}"`);
-  const html = withGuiaPrefFooter(publico, deps.readText(corpoPath), deps);
+  // #14576: link para o guia (ou a Retrospectiva) sai como link mágico, com
+  // `?t={{ subscriber.apoio_token }}` no lugar de `?email=` ou de URL seca —
+  // quem escreveu o corpo não precisa lembrar da merge tag. Roda antes do
+  // rodapé de preferências (#14537), que é acrescentado ao corpo já reescrito.
+  const magic = withApoioGateTokenLinks(deps.readText(corpoPath));
+  if (magic.rewritten > 0) {
+    deps.log(
+      `${magic.rewritten} link(s) para o gate de apoio com o token (${APOIO_GATE_TOKEN_MERGE_TAG}). ` +
+        "Rodar `npx tsx scripts/apoio-gate-tokens.ts --push` antes do envio, para o campo estar preenchido.",
+    );
+  }
+  const html = withGuiaPrefFooter(publico, magic.html, deps);
   const push = hasFlag(argv, "push");
 
   const statePath = stateFilePath(deps.rootDir, aamm);

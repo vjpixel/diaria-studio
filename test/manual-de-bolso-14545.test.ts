@@ -238,7 +238,7 @@ describe("#14545 — gate do Manual de Bolso no Worker da Retrospectiva", () => 
   });
 
   it("injectManualPdfLink sem </body> devolve o HTML intacto", () => {
-    assert.equal(injectManualPdfLink("<p>sem body</p>", "2612", "a@b.c"), "<p>sem body</p>");
+    assert.equal(injectManualPdfLink("<p>sem body</p>", "2612", { via: "email", email: "a@b.c" }), "<p>sem body</p>");
   });
 });
 
