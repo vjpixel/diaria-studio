@@ -45,6 +45,7 @@ import { getBroadcast } from "./lib/kit-client.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
 import { APOIO_GATE_TOKEN_MERGE_TAG, withApoioGateTokenLinks } from "./lib/shared/apoio-gate-token.ts";
+import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
   MANUAL_DE_BOLSO_PUBLICO_NIVEIS,
@@ -188,6 +189,20 @@ export async function runPublishManualDeBolsoKit(argv: string[], deps: PublishMa
   }
 }
 
+/**
+ * #14537: o aviso do guia é o kind `guia` da central de preferências; com o
+ * piloto ligado leva o link da página no rodapé. O convite da Hora Prática
+ * não é um dos e-mails da central e sai como veio.
+ */
+function withGuiaPrefFooter(publico: ManualDeBolsoPublico, html: string, deps: PublishManualDeBolsoKitDeps): string {
+  if (publico !== "guia") return html;
+  try {
+    return withApoioPrefFooter(deps.rootDir, html, deps.log);
+  } catch (e) {
+    throw new ManualDeBolsoGuardError((e as Error).message);
+  }
+}
+
 async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBolsoKitDeps): Promise<void> {
   deps.loadEnv();
   const aamm = guardArg(argv, "aamm", "2612");
@@ -198,15 +213,16 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   if (!corpoPath || !deps.exists(corpoPath)) throw new ManualDeBolsoGuardError(`--corpo ausente ou inexistente: "${corpoPath ?? ""}"`);
   // #14576: link para o guia (ou a Retrospectiva) sai como link mágico, com
   // `?t={{ subscriber.apoio_token }}` no lugar de `?email=` ou de URL seca —
-  // quem escreveu o corpo não precisa lembrar da merge tag.
+  // quem escreveu o corpo não precisa lembrar da merge tag. Roda antes do
+  // rodapé de preferências (#14537), que é acrescentado ao corpo já reescrito.
   const magic = withApoioGateTokenLinks(deps.readText(corpoPath));
-  const html = magic.html;
   if (magic.rewritten > 0) {
     deps.log(
       `${magic.rewritten} link(s) para o gate de apoio com o token (${APOIO_GATE_TOKEN_MERGE_TAG}). ` +
         "Rodar `npx tsx scripts/apoio-gate-tokens.ts --push` antes do envio, para o campo estar preenchido.",
     );
   }
+  const html = withGuiaPrefFooter(publico, magic.html, deps);
   const push = hasFlag(argv, "push");
 
   const statePath = stateFilePath(deps.rootDir, aamm);

@@ -495,10 +495,14 @@ describe("buildUpdatedCommand (#5156)", () => {
     assert.equal(buildUpdatedCommand(`${cmd} --session-id ja`, "sess-abc"), null);
   });
 
-  it("route-issue.ts encadeado → sem injeção e SEM negação (flag opcional, #13671)", () => {
+  it("route-issue.ts encadeado → injeção colada no script e SEM negação (flag opcional, #13671, #14608)", () => {
     const chained = "git fetch && npx tsx scripts/route-issue.ts --issue 1 --track develop --reason x";
     assert.equal(needsSessionId(chained), false);
-    assert.equal(buildUpdatedCommand(chained, "sess-abc"), null);
+    // #14608: a flag entra logo depois do caminho do script, nunca no fim do bloco.
+    assert.equal(
+      buildUpdatedCommand(chained, "sess-abc"),
+      "git fetch && npx tsx scripts/route-issue.ts --session-id 'sess-abc' --issue 1 --track develop --reason x",
+    );
     assert.equal(detectChainedSessionIdRisk(chained), null);
     // Encadeado com outro alvo obrigatório continua negado, citando só ele.
     const mixed = "npx tsx scripts/route-issue.ts --issue 1 --track develop --reason x && npx tsx scripts/session-close-check.ts";

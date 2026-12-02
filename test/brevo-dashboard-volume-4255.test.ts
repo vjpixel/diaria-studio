@@ -4,7 +4,7 @@
  * Regressão: "Volume enviado no ciclo" mostrava "97.459 envios de 135.191
  * créditos do plano (72,1%)" quando o real (verificado ao vivo contra a
  * Brevo em 260728) era "112.268 de 150.000 (74,8%)". Causa raiz:
- * `classifyClariceAudience` (workers/brevo-dashboard/src/sections-core.ts)
+ * `classifyClariceAudience` (scripts/lib/shared/brevo-dashboard-sections-core.ts)
  * não reconhecia o naming `Clarice {yymm} grupo:{key}` produzido pelo fluxo
  * `--group` (`scripts/clarice-schedule-group.ts:162`, `campaignNameFor`) --
  * ex: "Clarice 2606 grupo:envio11" (8.005 envios) e "Clarice 2606

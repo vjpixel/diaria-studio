@@ -637,6 +637,7 @@ Task fora do systemd: `diaria-short-video-relacionado` (Neo, `5 6 * * 1-5`,
 | Diaria-Editorial-Concentration-Monthly-Measure | monthly day 2 09:00 | armada | `scripts/measure-editorial-concentration.ts` | `editorial-concentration/.measure.log` |  | G10 |
 | Diaria-On-Hold-Vencimento-Alarm | weekly Sunday 11:00 | armada | `scripts/on-hold-vencimento-alarm.ts` | `on-hold-vencimento-alarm/.alarm.log` |  | G10 |
 | Diaria-OneDrive-Sync-Alarm | interval 4h | armada | `scripts/onedrive-sync-alarm.ts` | `onedrive-sync-alarm/.alarm.log` |  | G13, G10 |
+| Diaria-Data-Conflict-Alarm | interval 1h | registro (#14566) | `scripts/data-conflict-alarm.ts` | `data-conflict-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-GDrive-Sync-Alarm | interval 1h | armada | `scripts/gdrive-sync-alarm.ts` | `gdrive-sync-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-Systemd-Failed-Units-Alarm | interval 2h | armada | `scripts/systemd-failed-units-alarm.ts` | `systemd-failed-units-alarm/.alarm.log` |  | G10 |
 | Diaria-Studio-Liveness-Alarm | interval 1h | armada | `scripts/studio-liveness-alarm.ts` | `studio-liveness-alarm/.alarm.log` |  | G10 |

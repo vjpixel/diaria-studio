@@ -43,12 +43,9 @@ preview_id = "2f87d65d735c499ab8f465774d0167e2" # mesma namespace -- ok para dev
 binding = "POLL_WORKER"
 service = "poll"
 
-# Build step (#2107): gera ds-tokens.generated.ts a partir de design-tokens.ts
-# antes de compilar o Worker. Garante que tokens nunca ficam stale no bundle.
-# `npx tsx ../../scripts/generate-worker-tokens.ts` lê a fonte canônica no
-# repo raiz e escreve src/ds-tokens.generated.ts aqui no worker.
-[build]
-command = "npx tsx ../../scripts/generate-worker-tokens.ts"
+# Sem build step desde o #14613: o render do painel (#13994) lê
+# scripts/lib/shared/design-tokens.ts direto, que o wrangler empacota como
+# qualquer import; o antigo src/ds-tokens.generated.ts ficou sem importador.
 
 # #3553 (parte B): Cron Trigger REMOVIDO (era #3079, cadência revisada em
 # #3256). O refresh de campanhas Brevo agora acontece em REQUEST-TIME na rota
