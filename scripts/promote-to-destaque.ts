@@ -101,6 +101,7 @@ import {
   type PendingTitulo,
 } from "./lib/titulo-provisional.ts"; // #9755
 import { useMelhorPostReselectStep } from "./lib/use-melhor-post.ts"; // #9755
+import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
 
 /** Pure: newOrder que insere o slot vazio (3) na `position` (1..3). */
@@ -539,7 +540,7 @@ export function promoteToDestaque(
   const nextSteps = [
     // #9102: sem isto o writer-destaque escreve sem texto-fonte e o fact-checker lê manifest defasado.
     `Re-baixar a fonte do destaque novo e invalidar o manifest do fact-check: npx tsx scripts/refresh-destaque-sources.ts --edition-dir ${editionDir}/ --pool-sources — rodar UMA vez (o --pool-sources mantém em dia o texto do pool, #13884); passar o path da entrada de sources com destaque === ${position} como source_text_path ao writer-destaque.`,
-    `Escrever o bloco **DESTAQUE ${position}** em 02-reviewed.md (writer-destaque) a partir do item promovido, substituindo o placeholder [RASCUNHO PENDENTE].`,
+    `Escrever o bloco **DESTAQUE ${position}** em 02-reviewed.md (writer-destaque) a partir do item promovido, substituindo o placeholder [RASCUNHO PENDENTE]${stripAprofundeHint(editionDir, position)}.`,
     `Depois de integrar o texto do writer-destaque: trocar no TÍTULO/SUBTÍTULO o título provisório pelo final — npx tsx scripts/swap-destaque.ts --finalize-titulo --edition-dir ${editionDir} (até lá o invariante titulo-subtitulo-not-provisional do Stage 4 barra o gate, #9755)`,
     `Escrever a seção ## ${d} em 03-social.md (# Social e # Curto) e a ## ${d}-cards em # Social (texto dos cards do carrossel, #12094).`,
     `Humanizar e passar a Clarice na seção nova ## ${d}, registrar cada passo com check-humanizer-social.ts --record-run (§4d.1 passo 6, #11534) e gravar o selo: npx tsx scripts/check-humanizer-social.ts --write --bypass-reason "seção ${d} nova (promote)" --edition-dir ${editionDir}` +
