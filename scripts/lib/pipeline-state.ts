@@ -36,8 +36,19 @@ export interface StepSentinel {
    * mesma sessão que aprovou o gate 4 (#6171).
    */
   session_id?: string;
-  /** Último ajuste pós-gate explícito; mantém a proveniência do gate (#14551). */
-  hash_refresh?: { refreshed_at: string; reason: string; previous_hashes: Record<string, string> };
+  /**
+   * Último ajuste pós-gate explícito; mantém a proveniência do gate (#14551).
+   * `previous_hashes` são os hashes do gate ORIGINAL, preservados em todo
+   * refresh seguinte (#14653); `earlier_refreshes` lista os refreshes
+   * anteriores ao último; `bypass_reason` = invariantes da Etapa 4 ignorados.
+   */
+  hash_refresh?: {
+    refreshed_at: string;
+    reason: string;
+    previous_hashes: Record<string, string>;
+    earlier_refreshes?: Array<{ refreshed_at: string; reason: string; bypass_reason?: string }>;
+    bypass_reason?: string;
+  };
 }
 
 /** sha256 hex de um conteúdo. Fonte única do hash de `output_hashes` (#11698). */
@@ -97,8 +108,22 @@ export function writeSentinel(
   writeFileSync(sentinelPath(editionDir, step), JSON.stringify(sentinel, null, 2) + "\n", "utf8");
 }
 
-/** Explicit post-gate editorial adjustment (#14551); never creates a gate. Throws on failure. */
-export function refreshStage4Hashes(editionDir: string, reason: string): void {
+/**
+ * Explicit post-gate editorial adjustment (#14551); never creates a gate. Throws on failure.
+ *
+ * `opts.normalize` (#14653) transforma o conteúdo antes do hash; o CLI passa a
+ * reversão da URL da edição no `03-social.md` (`normalizeForApprovedHash` de
+ * `stage5-freshness.ts`, injetada para não criar import circular). Os
+ * invariantes da Etapa 4 rodam no CLI (`runRefreshHashes`), não aqui.
+ *
+ * `hash_refresh.previous_hashes` guarda os hashes do gate ORIGINAL: num 2º
+ * refresh ele é mantido, e o refresh anterior vai para `earlier_refreshes`.
+ */
+export function refreshStage4Hashes(
+  editionDir: string,
+  reason: string,
+  opts: { normalize?: (rel: string, content: Buffer) => Buffer; bypassReason?: string } = {},
+): void {
   if (!reason.trim()) throw new Error("--reason é obrigatório para refresh-hashes");
   const result = assertSentinel(editionDir, 4);
   if (!result.ok) throw new Error(`gate 4 não pode ser atualizado: ${result.reason}`);
@@ -111,12 +136,28 @@ export function refreshStage4Hashes(editionDir: string, reason: string): void {
   for (const rel of watched) {
     const content = readFileSync(resolve(editionDir, rel));
     if (!content.length) throw new Error(`output vazio: ${rel}`);
-    hashes[rel] = sha256Hex(content);
+    hashes[rel] = sha256Hex(opts.normalize ? opts.normalize(rel, content) : content);
   }
-  const updated = {
+  const prior = sentinel.hash_refresh;
+  const bypass = opts.bypassReason?.trim();
+  const updated: StepSentinel = {
     ...sentinel,
     output_hashes: hashes,
-    hash_refresh: { refreshed_at: new Date().toISOString(), reason: reason.trim(), previous_hashes: sentinel.output_hashes ?? {} },
+    hash_refresh: {
+      refreshed_at: new Date().toISOString(),
+      reason: reason.trim(),
+      // #14653: os hashes do gate original sobrevivem a refreshes sucessivos.
+      previous_hashes: prior?.previous_hashes ?? sentinel.output_hashes ?? {},
+      ...(prior
+        ? {
+            earlier_refreshes: [
+              ...(prior.earlier_refreshes ?? []),
+              { refreshed_at: prior.refreshed_at, reason: prior.reason, ...(prior.bypass_reason ? { bypass_reason: prior.bypass_reason } : {}) },
+            ],
+          }
+        : {}),
+      ...(bypass ? { bypass_reason: bypass } : {}),
+    },
   };
   writeFileSync(sentinelPath(editionDir, 4), JSON.stringify(updated, null, 2) + "\n", "utf8");
 }

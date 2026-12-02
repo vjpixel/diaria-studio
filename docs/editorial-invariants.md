@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 157 invariants.
+**Total**: 158 invariants.
 
 ## Static (estrutura do repo)
 
@@ -128,6 +128,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `public-images-populated` | 06-public-images.json com URLs d1/d2/d3 (#999) | #999 |
 | `render-warnings-consumed` | eventos estruturados de render-newsletter-html.ts (divulgacao_box_dropped_no_gap / whatsapp_share_no_d1 / whatsapp_share_d1_mismatch / convite_amigo_snippet_missing) surfaced no gate (#4673, warning-only) | #4673 |
 | `reviewed-duplicate-closing-block` | 02-reviewed.md com o parágrafo "Nesta edição da diar.ia.br, usei..." mais de uma vez — bloco Para encerrar duplicado (#13252) | #13252 |
+| `reviewed-no-aprofunde-block` | 02-reviewed.md sem o bloco "Aprofunde:" aposentado no #14529 (edição >= 261202) — pega o draft do writer-destaque colado no swap/promoção do gate 4 (#14657) | #14657 |
 | `reviewed-no-pending-placeholder` | 02-reviewed.md sem placeholder de destaque não integrado ([RASCUNHO PENDENTE …]/[TEXTO PENDENTE …] do swap/promote) (#12259) | #12259 |
 | `reviewed-onedrive-conflict-copy` | avisa quando o OneDrive deixou cópia de conflito (*-safeBackup-*.md) de 02-reviewed.md/03-social.md — o principal pode ter perdido uma edição (#12259) | #12259 |
 | `reviewed-unknown-template-marker` | 02-reviewed.md com {{...}} que não é merge tag conhecida do ESP (ex.: {{OPENING}} do snippet de encerramento) — o leitor veria o marcador cru (#13252) | #13252 |
