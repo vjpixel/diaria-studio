@@ -23,8 +23,9 @@
  *   npx tsx scripts/apoio-preferencias-tokens.ts --push
  *
  * Env (só no --push): POLL_SECRET, CLOUDFLARE_ACCOUNT_ID,
- * CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY. Pressupõe o custom field `pref_token`
- * já criado no Kit (este script só preenche).
+ * CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY. O custom field `pref_token` precisa
+ * existir no Kit (este script só preenche): sem ele o `--push` aborta antes de
+ * gravar, porque o Kit descarta campo desconhecido em silêncio (#14655).
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,6 +120,66 @@ export async function writePrefTokens(
   return { written, skipped, failed };
 }
 
+/**
+ * Pure: o custom field `pref_token` existe no Kit? O Kit devolve TODOS os
+ * custom fields da conta em `fields` de cada assinante (com `null` quando
+ * vazio), então a chave ausente em todos os assinantes listados quer dizer que
+ * o campo não foi criado, e o PATCH seria descartado em silêncio (#9663,
+ * #14655). Lista vazia não prova nada: devolve `true` e deixa o resto decidir.
+ * Mesmo guard de `kitHasGateTokenField` (`apoio-gate-tokens.ts`).
+ */
+export function kitHasPrefTokenField(subs: readonly SelectableKitSubscriber[]): boolean {
+  if (subs.length === 0) return true;
+  return subs.some((s) => s.fields !== undefined && Object.prototype.hasOwnProperty.call(s.fields, KIT_PREF_TOKEN_FIELD));
+}
+
+export interface PrefTokensRunInput {
+  push: boolean;
+  config: ApoioPreferenciasConfig;
+  /** Todos os assinantes do Kit (não só o piloto): o guard do campo olha a lista inteira. */
+  subs: readonly SelectableKitSubscriber[];
+  secret: string | undefined;
+  /** Chamado só depois dos guards, para nenhuma escrita (nem resolver o KV) antes deles. */
+  makeDeps: () => TokenDeps;
+  logFn?: (msg: string) => void;
+}
+
+/**
+ * Orquestra dry-run e --push a partir da lista do Kit já lida. `null` no
+ * dry-run; guard violado lança `ApoioPreferenciasError` antes de qualquer
+ * escrita no KV ou no Kit.
+ */
+export async function runPrefTokens(input: PrefTokensRunInput): Promise<TokenRunResult | null> {
+  const logFn = input.logFn ?? log;
+  const { config } = input;
+  const members = selectPilotMembers(input.subs, config);
+  logFn(`piloto: níveis ${config.pilotoNiveis.join("/") || "(nenhum)"} → ${members.length} assinante(s) ativo(s).`);
+  for (const m of members) logFn(`  ${m.email}${m.currentToken ? " (já tem token)" : ""}`);
+
+  if (!input.push) {
+    logFn("dry-run (default) — nada gravado. Use --push para gravar.");
+    return null;
+  }
+  if (!config.enabled) {
+    throw new ApoioPreferenciasError(
+      "apoio_preferencias.enabled = false — recusando --push. Ligar só com a página de preferências no ar: " +
+        "token gravado sem página leva o apoiador a um link que não funciona.",
+    );
+  }
+  if (!kitHasPrefTokenField(input.subs)) {
+    throw new ApoioPreferenciasError(
+      `custom field "${KIT_PREF_TOKEN_FIELD}" não existe no Kit — o PATCH seria descartado em silêncio (#9663). ` +
+        "Criar o campo no painel do Kit (Subscribers > Custom fields) e rodar de novo.",
+    );
+  }
+  const secret = input.secret;
+  if (!secret) throw new ApoioPreferenciasError("POLL_SECRET ausente — necessário para calcular o token.");
+
+  const result = await writePrefTokens(members, secret, input.makeDeps(), logFn);
+  logFn(`concluído: ${result.written} gravado(s), ${result.skipped} já em dia, ${result.failed} falha(s).`);
+  return result;
+}
+
 export async function main(rootDir: string = ROOT): Promise<void> {
   loadProjectEnv(rootDir);
   const push = hasFlag(process.argv.slice(2), "push");
@@ -127,32 +188,22 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const kit = resolveKitConfig();
   if (!kit.ok) throw new ApoioPreferenciasError(kit.reason);
 
-  const members = selectPilotMembers(await listAllKitSubscribers(kit.config), config);
-  log(`piloto: níveis ${config.pilotoNiveis.join("/") || "(nenhum)"} → ${members.length} assinante(s) ativo(s).`);
-  for (const m of members) log(`  ${m.email}${m.currentToken ? " (já tem token)" : ""}`);
-
-  if (!push) {
-    log("dry-run (default) — nada gravado. Use --push para gravar.");
-    return;
-  }
-  if (!config.enabled) {
-    throw new ApoioPreferenciasError(
-      "apoio_preferencias.enabled = false — recusando --push. Ligar só com a página de preferências no ar: " +
-        "token gravado sem página leva o apoiador a um link que não funciona.",
-    );
-  }
-  const secret = process.env.POLL_SECRET;
-  if (!secret) throw new ApoioPreferenciasError("POLL_SECRET ausente — necessário para calcular o token.");
-
-  const kv = resolveApoioPrefKvConfig();
-  const result = await writePrefTokens(members, secret, {
-    putReverse: (token, email) => putTextToWorkerKV(prefTokenKvKey(token), email, kv),
-    patchKit: async (id, token) => {
-      await updateSubscriberFields(id, { [KIT_PREF_TOKEN_FIELD]: token }, kit.config);
+  const result = await runPrefTokens({
+    push,
+    config,
+    subs: await listAllKitSubscribers(kit.config),
+    secret: process.env.POLL_SECRET,
+    makeDeps: () => {
+      const kv = resolveApoioPrefKvConfig();
+      return {
+        putReverse: (token, email) => putTextToWorkerKV(prefTokenKvKey(token), email, kv),
+        patchKit: async (id, token) => {
+          await updateSubscriberFields(id, { [KIT_PREF_TOKEN_FIELD]: token }, kit.config);
+        },
+      };
     },
   });
-  log(`concluído: ${result.written} gravado(s), ${result.skipped} já em dia, ${result.failed} falha(s).`);
-  if (result.failed > 0) process.exit(1);
+  if (result && result.failed > 0) process.exit(1);
 }
 
 if (isMainModule(import.meta.url)) {
