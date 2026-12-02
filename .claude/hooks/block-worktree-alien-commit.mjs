@@ -188,10 +188,39 @@ const SHELL_WRAPPER_BINS = new Set([
 /** Lançadores que rodam o comando escrito depois de `--` (#14582):
  * `npx tsx scripts/publica-phase.ts run … -- bash <<'EOF'` executa o corpo
  * do heredoc num shell. Valem `npx`, `tsx` e o `publica-phase.ts run` em
- * qualquer posição (`node scripts/publica-phase.ts run … -- sh`). Na dúvida
- * (um script que só recebe `-- bash` como argumento), o corpo é lido como
- * comando: o guard falha fechado, nunca aberto. */
+ * qualquer posição (`node scripts/publica-phase.ts run … -- sh`). O comando
+ * repassado começa depois do primeiro `--` do lançador, com duas exceções
+ * (`forwardedArgvStart`, #14626): `--` consecutivos são pulados (`-- -- git`)
+ * e, quando a palavra depois do `--` é um caminho de script (`npx tsx --
+ * scripts/x.ts -- git`), aquele `--` separa as opções do próprio lançador e o
+ * comando repassado começa depois do `--` seguinte. Um `--` posterior ao
+ * comando repassado é argumento dele (`-- echo -- git commit` não roda git) e
+ * não é relido; o `--` de um lançador repassado (`npx -- tsx … -- git`) é
+ * alcançado pela recursão. Um script que só recebe `-- bash` como argumento
+ * é lido como comando: nesse caso o guard falha fechado. */
 const ARGV_DASHDASH_LAUNCHER_BINS = new Set(["npx", "tsx"]);
+
+/** Caminho de bin do sistema (`/bin/bash`, `/usr/local/bin/git`): conta como
+ * nome de comando, não como arquivo de script. */
+const SYSTEM_BIN_PATH_RE = /^(?:\/usr)?(?:\/local)?\/s?bin\//;
+
+/**
+ * Índice em que começa o comando repassado pelo lançador em `words[start]`
+ * (já confirmado por `runsArgvAfterDoubleDash`). Linear: cada `--` é visto no
+ * máximo uma vez, e só a recursão do chamador desce a um lançador repassado.
+ */
+function forwardedArgvStart(words, start) {
+  let k = words.indexOf("--", start + 1);
+  for (;;) {
+    let j = k + 1;
+    while (words[j] === "--") j++;
+    const w = words[j];
+    if (typeof w !== "string" || !/[\\/]/.test(w) || SYSTEM_BIN_PATH_RE.test(w)) return j;
+    const next = words.indexOf("--", j + 1);
+    if (next === -1) return j;
+    k = next;
+  }
+}
 
 function runsArgvAfterDoubleDash(words, start) {
   if (!words.slice(start + 1).includes("--")) return false;
@@ -234,10 +263,12 @@ function segmentRunsShell(words) {
     // ali, e um `--` posterior é argumento dele (`-- echo -- bash`) ou é
     // alcançado pela recursão quando o repassado é outro lançador. Reler
     // cada `--` tornava o custo exponencial numa cadeia de lançadores.
-    const k = words.indexOf("--", start + 1);
-    const w = words[k + 1];
-    const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
-    if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(k + 1))) return true;
+    // `forwardedArgvStart` pula `--` consecutivos e o `--` de opções do
+    // próprio lançador (`npx tsx -- scripts/x.ts -- bash`).
+    const j = forwardedArgvStart(words, start);
+    const w = words[j];
+    const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || SYSTEM_BIN_PATH_RE.test(w));
+    if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(j))) return true;
   }
   if (!SHELL_WRAPPER_BINS.has(bin)) return false;
   for (let i = start + 1; i < words.length; i++) {
@@ -629,7 +660,7 @@ const LOCAL_GIT_WRAPPERS = new Map([
       operands: 0,
     },
   ],
-  ["doas", { short: "uC", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["doas", { short: "auC", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
 ]);
 
 /**
@@ -747,8 +778,10 @@ export function parseGitInvocation(words) {
     // Só o PRIMEIRO `--` (#14626): um `--` posterior é argumento do comando
     // repassado (`-- echo -- git commit` não roda git), e reler cada `--`
     // deixava o custo exponencial numa cadeia de lançadores.
+    // `forwardedArgvStart` pula `--` consecutivos (`-- -- git`) e o `--` de
+    // opções do lançador (`npx tsx -- scripts/x.ts -- git`).
     if (!runsArgvAfterDoubleDash(words, start)) return null;
-    const inner = parseGitInvocation(words.slice(words.indexOf("--", start + 1) + 1));
+    const inner = parseGitInvocation(words.slice(forwardedArgvStart(words, start)));
     return inner ? { ...inner, cDirs: [...cDirs, ...inner.cDirs] } : null;
   }
   let workTree = null;

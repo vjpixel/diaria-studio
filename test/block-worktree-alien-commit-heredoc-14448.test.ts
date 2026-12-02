@@ -370,6 +370,7 @@ describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes
       "npx -- ".repeat(n) + "git -C ../wt commit -m x",
       "npx -- ".repeat(n) + "cat <<'EOF'\ngit commit -m x\nEOF",
       "npx -- ".repeat(n) + "bash <<'EOF'\ngit -C ../wt commit -m x\nEOF",
+      "npx tsx -- s/x.ts -- -- ".repeat(n) + "git -C ../wt commit -m x",
     ]) {
       const t0 = performance.now();
       commandHasGitCommit(cmd);
@@ -389,6 +390,31 @@ describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes
     assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- echo -- bash <<'EOF'\ngit commit -m x\nEOF"), false);
     // O 2º `--` de um lançador repassado segue alcançado pela recursão.
     assert.equal(commandHasGitCommit("npx -- tsx scripts/x.ts -- git commit -m x"), true);
+  });
+
+  it("`--` de opções do lançador e `--` consecutivos não escondem o git (review da PR #14628)", () => {
+    for (const c of [
+      "npx tsx -- scripts/x.ts -- git -C ../wt commit -m x",
+      "tsx -- scripts/x.ts -- git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- -- git -C ../wt commit -m x",
+      "npx tsx -- scripts/x.ts -- -- git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    assert.equal(commandHasGitCommit("npx tsx -- scripts/x.ts -- bash <<'EOF'\ngit -C ../wt commit -m x\nEOF"), true);
+    assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- -- bash <<'EOF'\ngit -C ../wt commit -m x\nEOF"), true);
+    // O `--` depois do script segue argumento do comando repassado.
+    assert.equal(commandHasGitCommit("npx tsx -- scripts/x.ts -- echo -- git commit -m x"), false);
+    // `-- /tmp/bash` segue arquivo, não shell.
+    assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- /tmp/bash <<'EOF'\ngit commit -m x\nEOF"), false);
+  });
+
+  it("`doas -a style` consome o valor antes do git", () => {
+    for (const c of ["doas -a x git -C ../wt commit -m x", "npx tsx scripts/x.ts -- doas -a x git -C ../wt commit -m x"]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
   });
 
   it("wrapper local depois do `--` é pulado antes de procurar o git", () => {
@@ -429,6 +455,14 @@ describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes
     const { tmp, mainRepo, wt: wtDir, toplevel } = setup();
     try {
       claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14448");
+      for (const c of [
+        `npx tsx -- scripts/x.ts -- git -C "${wtDir}" commit -m x`,
+        `npx tsx scripts/x.ts -- -- git -C "${wtDir}" commit -m x`,
+        `doas -a x git -C "${wtDir}" commit -m x`,
+      ]) {
+        assert.equal(denyReason(hook(c, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(hook(c, mainRepo, "sessao-dona")), undefined, c);
+      }
       for (const wrap of ["nohup", "timeout 300"]) {
         const cmd = `npx tsx scripts/x.ts -- ${wrap} git -C "${wtDir}" commit -m x`;
         assert.equal(denyReason(hook(cmd, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM, wrap);
