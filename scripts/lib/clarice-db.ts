@@ -241,6 +241,30 @@ export function openClariceDb(dbPath: string = DEFAULT_DB_PATH): DatabaseSync {
 }
 
 /**
+ * Abre um store EXISTENTE só para leitura (#14559/#14649): sem criar o arquivo,
+ * sem `SCHEMA`/`migrateSchema` e sem trocar o journal mode — o que o painel do
+ * Studio precisa para não reescrever o store compartilhado. Mantém as duas
+ * proteções de `openClariceDb`: a checagem de versão do Node antes de carregar
+ * `node:sqlite` por `createRequire` (#4823) e o `PRAGMA busy_timeout`
+ * (#3021/#6035), que vale em conexão read-only e faz a leitura esperar o
+ * checkpoint de uma task Clarice-Sync em vez de receber `SQLITE_BUSY` na hora.
+ */
+export function openClariceDbReadOnly(dbPath: string = DEFAULT_DB_PATH): DatabaseSync {
+  assertSupportedNodeVersion();
+  const { DatabaseSync: DatabaseSyncCtor } = createRequire(import.meta.url)(
+    "node:sqlite",
+  ) as { DatabaseSync: typeof DatabaseSync };
+  const db = new DatabaseSyncCtor(dbPath, { readOnly: true });
+  try {
+    db.exec(`PRAGMA busy_timeout = ${resolveBusyTimeoutMs()};`);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  return db;
+}
+
+/**
  * Migrações idempotentes pra stores existentes criados ANTES de uma coluna
  * nova entrar no SCHEMA acima — `CREATE TABLE IF NOT EXISTS` não adiciona
  * colunas a uma tabela já existente, e SQLite não tem `ADD COLUMN IF NOT

@@ -58,7 +58,10 @@ test("the dashboard connection rejects SQL writes and executes no initialization
     const prepare = DatabaseSync.prototype.prepare;
     let checked = false;
     const initializationSql: string[] = [];
-    t.mock.method(DatabaseSync.prototype, "exec", function (sql: string) {
+    const exec = DatabaseSync.prototype.exec;
+    t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+      // #14649: busy_timeout is a connection setting, not initialization — allowed.
+      if (/^PRAGMA busy_timeout = \d+;$/.test(sql)) return exec.call(this, sql);
       initializationSql.push(sql);
       throw new Error("dashboard must not execute initialization SQL");
     });

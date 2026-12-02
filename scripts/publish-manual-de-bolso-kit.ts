@@ -25,7 +25,13 @@
  *   npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm 2612 --publico guia --assunto "..." --corpo /caminho/email.html            # dry-run
  *   npx tsx scripts/publish-manual-de-bolso-kit.ts --aamm 2612 --publico guia --assunto "..." --corpo /caminho/email.html --push
  *
- * Exit: 0 ok · 1 erro de execução / audiência não confirmada · 2 guard (entrada, tag, idempotência).
+ * Link mágico (#14647): com link do gate no corpo, o `--push` confere no Kit,
+ * só leitura, ANTES de criar o rascunho, que o custom field `apoio_token`
+ * existe e que todo membro da tag do público tem o token preenchido. Faltando
+ * qualquer um, recusa (exit 2) e manda rodar `apoio-gate-tokens.ts --push`:
+ * sem isso o e-mail sairia com `?t=` vazio e o assinante cairia no form.
+ *
+ * Exit: 0 ok · 1 erro de execução / audiência não confirmada · 2 guard (entrada, tag, idempotência, token).
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -39,12 +45,21 @@ import {
   countKitTagMembers,
   createBroadcast,
   findTagIdByName,
+  listAllTagSubscriberEmails,
   type CreateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
+import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
+import { kitHasGateTokenField, selectGateTokenMembers } from "./apoio-gate-tokens.ts";
+import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
-import { APOIO_GATE_TOKEN_MERGE_TAG, withApoioGateTokenLinks } from "./lib/shared/apoio-gate-token.ts";
+import {
+  APOIO_GATE_TOKEN_KIT_FIELD,
+  APOIO_GATE_TOKEN_MERGE_TAG,
+  normalizeApoioGateEmail,
+  withApoioGateTokenLinks,
+} from "./lib/shared/apoio-gate-token.ts";
 import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   MANUAL_DE_BOLSO_PUBLICO_CONFIG_KEY,
@@ -124,6 +139,45 @@ export function checkIdempotency(
   };
 }
 
+export const APOIO_GATE_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoio-gate-tokens.ts --push";
+
+/**
+ * Pura (#14647): o link mágico do corpo vai funcionar para a tag inteira? Recusa
+ * quando o custom field `apoio_token` não existe no Kit (`kitHasGateTokenField`)
+ * ou quando algum membro da tag não está entre os `selectGateTokenMembers` com
+ * token preenchido — fora do nível do gate conta como sem token, porque o
+ * `apoio-gate-tokens.ts` só grava token para esses níveis.
+ *
+ * @pure
+ */
+export function checkGateTokensReady(
+  subs: readonly SelectableKitSubscriber[],
+  tagEmails: readonly string[],
+): { ok: true } | { ok: false; reason: string } {
+  if (!kitHasGateTokenField(subs)) {
+    return {
+      ok: false,
+      reason:
+        `custom field "${APOIO_GATE_TOKEN_KIT_FIELD}" não existe no Kit — o link mágico sairia com ?t= vazio (#14647, #9663). ` +
+        `Criar o campo no painel do Kit (Subscribers > Custom fields), rodar \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` e repetir.`,
+    };
+  }
+  const comToken = new Set(
+    selectGateTokenMembers(subs)
+      .filter((m) => m.currentToken !== "")
+      .map((m) => m.email),
+  );
+  const semToken = tagEmails.map(normalizeApoioGateEmail).filter((e) => e !== "" && !comToken.has(e));
+  if (semToken.length === 0) return { ok: true };
+  const amostra = semToken.slice(0, 5).join(", ");
+  return {
+    ok: false,
+    reason:
+      `${semToken.length} membro(s) da tag sem "${APOIO_GATE_TOKEN_KIT_FIELD}" no Kit (${amostra}${semToken.length > 5 ? ", …" : ""}) — ` +
+      `o link mágico sairia com ?t= vazio para eles (#14647). Rodar \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` e repetir.`,
+  };
+}
+
 /** `getStringArg` lança `Error` comum (flag sem valor/repetida): aqui é
  *  entrada inválida, exit 2 como o cabeçalho promete. */
 function guardArg(argv: string[], key: string, example: string): string | undefined {
@@ -147,6 +201,10 @@ export interface PublishManualDeBolsoKitDeps {
   countKitTagMembers: (tagId: number, config: KitConfig) => Promise<number>;
   createBroadcast: (input: CreateBroadcastInput, config: KitConfig) => Promise<{ id: number }>;
   getBroadcast: (id: number, config: KitConfig) => Promise<{ subscriber_filter?: unknown }>;
+  /** Só leitura (#14647): assinantes ativos, com os custom fields. */
+  listKitSubscribers: (config: KitConfig) => Promise<SelectableKitSubscriber[]>;
+  /** Só leitura (#14647): e-mails de quem tem a tag do público. */
+  listTagSubscriberEmails: (tagId: number, config: KitConfig) => Promise<string[]>;
   now: () => Date;
   log: (msg: string) => void;
   out: (line: string) => void;
@@ -168,6 +226,8 @@ export function defaultPublishManualDeBolsoKitDeps(): PublishManualDeBolsoKitDep
     countKitTagMembers,
     createBroadcast,
     getBroadcast,
+    listKitSubscribers: (config) => listAllKitSubscribers(config),
+    listTagSubscriberEmails: (tagId, config) => listAllTagSubscriberEmails(tagId, config),
     now: () => new Date(),
     log,
     out: (line) => console.log(line),
@@ -219,7 +279,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   if (magic.rewritten > 0) {
     deps.log(
       `${magic.rewritten} link(s) para o gate de apoio com o token (${APOIO_GATE_TOKEN_MERGE_TAG}). ` +
-        "Rodar `npx tsx scripts/apoio-gate-tokens.ts --push` antes do envio, para o campo estar preenchido.",
+        `O --push confere o campo e os tokens da tag antes do rascunho (#14647); \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` preenche.`,
     );
   }
   const html = withGuiaPrefFooter(publico, magic.html, deps);
@@ -259,6 +319,16 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
     MANUAL_DE_BOLSO_PUBLICO_NIVEIS[publico],
   );
   if (!audience.ok) throw new ManualDeBolsoGuardError(audience.reason);
+
+  if (magic.rewritten > 0) {
+    const [subs, tagEmails] = await Promise.all([
+      deps.listKitSubscribers(kitConfig),
+      deps.listTagSubscriberEmails(audience.audience.tagId, kitConfig),
+    ]);
+    const tokens = checkGateTokensReady(subs, tagEmails);
+    if (!tokens.ok) throw new ManualDeBolsoGuardError(tokens.reason);
+    deps.log(`link mágico: campo "${APOIO_GATE_TOKEN_KIT_FIELD}" presente e ${tagEmails.length} membro(s) da tag com token.`);
+  }
 
   const filter = buildTagFilter(audience.audience.tagId);
   const input = buildManualDeBolsoBroadcastInput({ aamm, publico, subject, html, filter });
