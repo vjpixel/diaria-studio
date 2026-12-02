@@ -19,6 +19,9 @@ const TEAL = "#00A0A0";
 const PAPER = "#FBFAF6";
 const BEGE = "#EBE5D0";
 
+/** Credencial com que o leitor passou no gate (#14576), repassada ao link do PDF. */
+export type ManualPdfCredencial = { via: "token"; token: string } | { via: "email"; email: string };
+
 /** URL canônica de apoio (espelha `DIARIA_APOIASE_URL`, `scripts/lib/canonical-urls.ts`). */
 const APOIASE_URL = "https://apoia.se/diaria";
 
@@ -99,6 +102,20 @@ export function renderManualEmailForm(aamm: string): string {
   return shell(`diar.ia.br — Manual de Bolso ${mesExtenso(aamm)}`, body);
 }
 
+/**
+ * #14576: substitui o form quando o `?email=` foi desligado
+ * (`APOIO_GATE_ACCEPT_EMAIL = "false"`). A entrada é o link mágico do e-mail
+ * de entrega do guia, que já leva o token.
+ */
+export function renderManualUseEmailLink(aamm: string): string {
+  const body = `
+    <h1>Manual de Bolso ${escHtml(mesExtenso(aamm))}</h1>
+    <p>O Manual de Bolso é a recompensa de quem apoia a diar.ia.br no Conselho e no Núcleo, a partir de R$ 25/mês. Para abrir, use o link do e-mail do guia que a diar.ia.br mandou para você: ele já identifica o seu apoio, sem senha.</p>
+    <p class="muted">Ainda não apoia? <a href="${APOIASE_URL}">Conheça o apoia.se da diar.ia.br</a>.</p>
+  `;
+  return shell(`diar.ia.br — Manual de Bolso ${mesExtenso(aamm)}`, body);
+}
+
 /** Página de quem informou um e-mail fora da allowlist (ou allowlist indisponível). */
 export function renderManualPaywall(aamm: string): string {
   const body = `
@@ -139,17 +156,22 @@ export function renderManualBadPath(): string {
 
 /**
  * Injeta, antes do ÚLTIMO `</body>`, o link para baixar o PDF do mesmo mês,
- * carregando o e-mail já validado (o PDF passa pelo mesmo gate). Sem `</body>`
- * devolve o HTML intacto: o guia sem o link ainda é o guia, e falhar aqui
- * negaria o conteúdo a quem já passou no gate.
+ * carregando a MESMA credencial com que o leitor passou no gate (o PDF passa
+ * pelo mesmo gate): o token do link mágico (`?t=`, #14576) quando ele entrou
+ * por token, o e-mail (`?email=`) quando entrou pelo caminho antigo, na
+ * transição. Nunca troca token por e-mail: o link do PDF não pode reexpor o
+ * e-mail cru que o link mágico deixou de levar. Sem `</body>` devolve o HTML
+ * intacto: o guia sem o link ainda é o guia, e falhar aqui negaria o conteúdo
+ * a quem já passou no gate.
  *
  * @pure
  */
-export function injectManualPdfLink(html: string, aamm: string, email: string): string {
+export function injectManualPdfLink(html: string, aamm: string, credencial: ManualPdfCredencial): string {
   const ocorrencias = [...html.matchAll(/<\/body\s*>/gi)];
   const ultima = ocorrencias.at(-1);
   if (ultima?.index === undefined) return html;
-  const href = `/manual-de-bolso/${encodeURIComponent(aamm)}.pdf?email=${encodeURIComponent(email)}`;
+  const query = credencial.via === "token" ? `t=${encodeURIComponent(credencial.token)}` : `email=${encodeURIComponent(credencial.email)}`;
+  const href = `/manual-de-bolso/${encodeURIComponent(aamm)}.pdf?${query}`;
   const bloco = `
 <div id="manual-de-bolso-pdf" style="max-width:720px;margin:32px auto;padding:16px 20px;border-top:1px solid ${BEGE};font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:15px;">
   <a href="${escHtml(href)}" style="color:${INK};font-weight:bold;text-decoration-color:${TEAL};">Baixar o guia em PDF</a>
