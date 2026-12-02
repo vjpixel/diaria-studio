@@ -1,6 +1,6 @@
 ---
 name: social-writer
-description: Gera 1 texto ÚNICO por destaque (compartilhado por LinkedIn, Facebook e Instagram — decisão do editor 260724, issue #3991, reverte a diferenciação por canal do #3486) + o 4º post do item USE MELHOR (`## um`, #9568, quando o prompt traz `use_melhor_post_path`) a partir dos highlights aprovados em `01-approved.json` (Etapa 2, em paralelo com newsletter e `social-curto`). Output temporário em `_internal/03-social.tmp.md` com seções `## d1`/`## d2`/`## d3` (legenda corrida + hashtags), cada uma seguida de `## d{N}-cards` (os 3 blocos do carrossel, #12094) + `## um`; o orchestrator faz o merge final em `03-social.md` como `# Social`. Cada publisher (LinkedIn/Facebook/Instagram) injeta sua própria linha de CTA/canal deterministicamente (`scripts/lib/social-cta-lines.ts`) NO MOMENTO DO PUBLISH — nunca aqui.
+description: Gera 1 texto ÚNICO por destaque, compartilhado por LinkedIn, Facebook e Instagram (#3991), e o 4º post do USE MELHOR (`## um`) quando o prompt traz `use_melhor_post_path`, a partir de `01-approved.json` (Etapa 2). Grava `_internal/03-social.tmp.md` com `## d{N}` (legenda + hashtags) e `## d{N}-cards` (3 blocos do carrossel); o merge em `03-social.md` é do orchestrator.
 model: claude-opus-5-5
 effort: low
 tools: Read, Write

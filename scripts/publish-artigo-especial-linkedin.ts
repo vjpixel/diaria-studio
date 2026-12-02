@@ -101,6 +101,7 @@ import {
 } from "./lib/artigo-especial-state.ts";
 import { resolveArtigoEspecialScheduledAts, validateExplicitAt } from "./lib/artigo-especial-schedule.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { exitIfArtigoEspecialDescontinuado } from "./lib/artigo-especial-descontinuado.ts"; // #14533
 import { readArtigoMeta } from "./lib/artigo-especial-meta.ts";
 import { resolveSocialWorkerToken, resolveSocialWorkerUrl } from "./lib/worker-queue-client.ts"; // #14062
 
@@ -530,6 +531,7 @@ export function planArtigoEspecialLinkedinSchedule(params: {
 }
 
 async function main(): Promise<void> {
+  exitIfArtigoEspecialDescontinuado("publish-artigo-especial-linkedin", process.argv.slice(2));
   const parsed = parseCliArgs(process.argv.slice(2));
   if ("error" in parsed) {
     console.error(`Erro: ${parsed.error}`);

@@ -1,6 +1,6 @@
 ---
 name: diaria-remover-votos-pixel
-description: Remove os votos do editor (pixel@memelab.com.br + vjpixel@gmail.com) do leaderboard do "É IA?". Os votos de teste/curadoria do próprio editor não devem competir no ranking público. Usa `scripts/purge-leaderboard.ts` (imprime o plano via dry-run e executa direto — a invocação explícita é a confirmação, #1890). Uso — `/diaria-remover-votos-pixel`.
+description: Remove os votos do editor (pixel@memelab.com.br e vjpixel@gmail.com) do leaderboard do "É IA?", para que testes e curadoria dele não entrem no ranking público. Usa `scripts/purge-leaderboard.ts` (plano via dry-run e execução direta; a invocação é a confirmação). Uso — `/diaria-remover-votos-pixel`.
 ---
 
 # /diaria-remover-votos-pixel

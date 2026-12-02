@@ -1,6 +1,6 @@
 ---
 name: diaria-anual
-description: Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses — N temas variáveis (3-7), "o que mudou" e previsões derivadas só do período. Sai 2x por ano — no aniversário (agosto, cobre ago-jul, com bloco de aniversário) e em janeiro (cobre o ano civil). Uso — `/diaria-anual [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`. Etapas 0-5 espelhando a mensal, gate único na Etapa 4, mais a Etapa 6 — um post por tema e um das previsões em LinkedIn, Facebook, Instagram, Threads e X, um por dia, sempre no mesmo horário (gate próprio). Canal — base própria (Kit), envio EXTRA (a diária do dia sai normal). Sem Use Melhor, sem Radar, sem "É IA?" (#7569).
+description: Gera a retrospectiva ANUAL da diar.ia.br a partir das edições diárias de 12-13 meses (3 a 7 temas, o que mudou, previsões), 2x por ano — aniversário (agosto) e janeiro. Etapas 0-6, gate na Etapa 4, envio EXTRA pelo Kit (#7569). Uso — `/diaria-anual [--tipo aniversario|janeiro] [--desde YYMM] [--ate YYMM] [--no-gate]`.
 ---
 
 ## Agenda de divulgação ciente da grade (#10819)

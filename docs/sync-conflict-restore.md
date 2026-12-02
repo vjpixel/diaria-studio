@@ -6,7 +6,7 @@ O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que c
 
 Invariante `edition-sync-conflicts` (Stage 4, `error`): roda em `check-invariants.ts --stage 4` (passo 5 do §4b do playbook, depois do upload das imagens e do pré-render, antes do gate) e no `pipeline-sentinel.ts write --step 4` (fim, recusa o sentinel). Acusa:
 
-- qualquer `*.conflictN` dentro da pasta da edição, fora de `_conflitos-*`;
+- qualquer `*.conflictN` dentro da pasta da edição, fora de `_conflitos-*`, exceto as cópias de `stage-status.md` e `_internal/stage-status.json` (status derivados, #14551);
 - ausência de `02-reviewed.md`, `_internal/01-approved.json` ou `06-public-images.json`.
 
 Aviso antecipado (#13614): um aborto do bisync de `data/` no meio de uma rodada (`Bisync aborted`) com edição em curso vira o achado `alarm-data-bisync-aborted-during-edition` do `Diaria-GDrive-Sync-Alarm` (issue P1 + e-mail), porque é a rodada seguinte ao aborto que gera os `.conflictN`. Ao receber esse aviso, rode a invariante acima na edição em curso antes de seguir.
@@ -24,3 +24,7 @@ Nunca apague uma cópia `.conflictN`: ela pode ser a única versão de algo (#97
 ## Limite do diagnóstico
 
 A causa raiz (qual escritor concorrente gera o conflito: Drive/bisync no Neo, outra sessão ou o `sync-code`) não é observável a partir deste repositório: depende do log do bisync e do histórico de revisões do Drive. Fica pendente na issue.
+
+## Ajuste editorial depois do gate 4 (#14551)
+
+Após confirmar que o conteúdo local é o ajuste intencional do editor (e não uma versão antiga ainda sincronizando), use `npx tsx scripts/pipeline-sentinel.ts refresh-hashes --edition AAMMDD --step 4 --reason "ajuste editorial confirmado: descrição"`. O comando exige um gate existente e válido, outputs não vazios e ausência de conflitos editoriais. Atualiza os hashes, registra motivo, horário e hashes anteriores em `hash_refresh`, preservando `session_id`, `completed_at` e a lista de outputs do gate original. Não reexecuta o gate nem os efeitos de `write`. Depois, rode `stage5-freshness.ts` novamente.

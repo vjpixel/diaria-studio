@@ -15,21 +15,21 @@
  * Só LÊ. Nunca escreve no run-log nem em lugar nenhum — é relatório.
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { buildStage4TimingReport, renderStage4TimingReport, type RunLogEntry } from "./lib/stage4-timing-report.ts";
+import { readRunLogLines, runLogExists } from "./lib/run-log-segments.ts";
 
 /** Lê o run-log linha a linha. Linha inválida é pulada em silêncio: o
  *  arquivo é append-only e escrito por dezenas de produtores concorrentes,
  *  então uma linha meio-escrita (leitura durante um append) não pode
  *  derrubar um relatório de leitura. */
 export function readRunLog(path: string): RunLogEntry[] {
-  if (!existsSync(path)) return [];
+  if (!runLogExists(path)) return [];
   const out: RunLogEntry[] = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of readRunLogLines(path)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {

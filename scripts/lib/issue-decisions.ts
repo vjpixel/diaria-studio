@@ -260,10 +260,10 @@ export function latestDecisionFor(commentsBodies: readonly string[]): IssueDecis
 // Por que NÃO existe uma 3ª variante `aguardando_ate` (proposta original da
 // issue): uma condição "esta issue desbloqueia numa DATA específica" é,
 // por definição, o critério exato que separa `agendada` de `bloqueada` no
-// #7288/CLAUDE.md ("Agendada = data específica, nada mais"). Adicionar uma
-// 3ª via de data DENTRO do bloqueio reabriria a mesma ambiguidade que o
-// #7288 mediu (55% das `agendada` sendo estacionamento disfarçado) — só que
-// no sentido inverso. Uma issue genuinamente bloqueada por evento externo
+// #7288/`docs/claude-md-merge-e-review.md` ("Agendada = data específica,
+// nada mais"). Adicionar uma 3ª via de data DENTRO do bloqueio reabriria a
+// mesma ambiguidade que o #7288 mediu (55% das `agendada` sendo
+// estacionamento disfarçado) — só que no sentido inverso. Uma issue genuinamente bloqueada por evento externo
 // COM data conhecida é `--track agendada`, não `bloqueada` com uma data
 // embutida no motivo.
 export type BlockUnblockCondition =
@@ -715,8 +715,55 @@ export function acaoAdiadaMarkerFromArgs(
   };
 }
 
+/**
+ * #14557 — monta o marcador `decisao-editor` a partir de argv
+ * (`--print-decision-marker --pergunta "..." --resposta "..." [--sessao develop]`),
+ * para decisão que não fala de toggle. O caminho com toggle segue em
+ * `check-decision-state-drift.ts --print-marker --toggle ...` (#10105). Pura:
+ * devolve o marcador ou uma mensagem de erro de uso. `decided_at` = `now`.
+ */
+export function decisionMarkerFromArgs(
+  args: readonly string[],
+  now: Date = new Date(),
+): { marker: string } | { error: string } {
+  const val = (flag: string): string | undefined => {
+    const i = args.indexOf(flag);
+    if (i === -1) return undefined;
+    const v = args[i + 1];
+    // Flag seguida de outra flag (ou de nada) não tem valor — `--pergunta
+    // --resposta x` não pode gravar "--resposta" como pergunta.
+    return v === undefined || v.startsWith("--") ? "" : v;
+  };
+  const pergunta = (val("--pergunta") ?? "").trim();
+  if (!pergunta) return { error: "--pergunta é obrigatório e não-vazio" };
+  const resposta = (val("--resposta") ?? "").trim();
+  if (!resposta) return { error: "--resposta é obrigatório e não-vazio" };
+  const sessao = val("--sessao") ?? "develop";
+  if (!(KNOWN_DECISION_SESSION_KINDS as readonly string[]).includes(sessao)) {
+    return { error: `--sessao inválido: ${sessao || "(vazio)"} (${KNOWN_DECISION_SESSION_KINDS.join("|")})` };
+  }
+  return {
+    marker: formatDecisionMarker({
+      decided_at: now.toISOString(),
+      pergunta,
+      resposta,
+      sessao: sessao as SessionKind,
+    }),
+  };
+}
+
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes("--print-decision-marker")) {
+    const r = decisionMarkerFromArgs(args);
+    if ("error" in r) {
+      process.stderr.write(`${r.error}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(r.marker + "\n");
+    return;
+  }
   if (args.includes("--print-acao-adiada-marker")) {
     const r = acaoAdiadaMarkerFromArgs(args);
     if ("error" in r) {

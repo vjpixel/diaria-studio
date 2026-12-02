@@ -212,6 +212,8 @@ export function checkEditionSyncConflicts(editionDir: string): InvariantViolatio
   const base = { rule: "edition-sync-conflicts", source_issue: "#13545", severity: "error" as const };
   for (const copy of findConflictCopies(editionDir)) {
     const rel = relative(editionDir, copy).split(sep).join("/");
+    // Status é derivado; suas cópias antigas não representam conflito editorial (#14551).
+    if (/^(?:stage-status\.md|_internal\/stage-status\.json)\.conflict\d+$/.test(rel)) continue;
     out.push({
       ...base,
       file: rel,

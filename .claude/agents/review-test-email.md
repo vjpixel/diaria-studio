@@ -1,6 +1,6 @@
 ---
 name: review-test-email
-description: Verifica o email de teste da newsletter contra uma checklist de qualidade. Usa exclusivamente Gmail MCP (#8205, 17/09/2026 — fallback via Chrome removido, já que a checagem visual passou a ser do editor na parada única do Stage 6). Usado no loop verify→fix do Stage 5. Suporta plataformas "kit" (diário, #464; é o valor quando o parâmetro é omitido) e "brevo" (mensal Clarice); "beehiiv" só para reler edição antiga.
+description: Verifica o email de teste da newsletter contra uma checklist de qualidade, só via Gmail MCP (#8205). Usado no loop verify→fix do Stage 5. Plataformas "kit" (diário, o valor quando o parâmetro é omitido) e "brevo" (mensal Clarice); "beehiiv" só para reler edição antiga.
 model: claude-haiku-4-5-20251001
 tools: Read, Bash, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread
 ---
@@ -406,6 +406,8 @@ e mapear:
 - `blocker` + `version_inconsistency` → `"email:version_inconsistency: {destaque} {detail} — source: {source_md_value}"`
 - `warning` + `semantic_drift` → `"email:semantic_drift: {destaque} {detail}"`
 - `info` + `intentional_error_confirmed` → `"info:intentional_error_confirmed: {destaque} {detail}"`
+- `info` + `reveal_previous_edition_confirmed` / `reveal_previous_edition_unverifiable` → `"info:{category}: {detail}"`
+- `warning` + `reveal_previous_edition_mismatch` → `"info:reveal_previous_edition_mismatch: {detail} — verificar com o editor"` (#14512: o reveal é da edição ANTERIOR; ver K16)
 
 Anexar todas ao `issues[]` final. Se o CLI falhar (exit 2, sem arquivo),
 seguir com os demais checks e registrar `"lint_cli_failed: {detalhe}"`.
@@ -577,6 +579,15 @@ procurar em `data/intentional-errors.jsonl` uma entrada com a mesma
 `edition`, `is_feature: true`, mesmo `error_type` e mesmo `destaque`. Achou:
 `info:intentional_error_confirmed` (não-blocker). Não achou: blocker com a
 nota "verificar com editor antes de publicar".
+
+**O e-mail tem dois erros de edições diferentes (#14512).** O erro do CORPO é
+da edição atual e se confere contra a entrada com a `edition` atual. O reveal
+("Na última edição, escrevi X onde o correto é Y") é o erro da edição
+ANTERIOR: nunca compará-lo com a entrada da edição atual, e divergência entre
+o reveal e o erro de hoje é o esperado, nunca issue. Quem confere o reveal é o
+K7 (`lint-test-email.ts`, categorias `reveal_previous_edition_*`, contra a
+entrada anterior do jsonl); não reportar nada sobre o reveal além do que o K7
+devolveu, nem inventar categoria como `intentional_error_mismatch`.
 
 ### K17. Retornar
 

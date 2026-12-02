@@ -1846,8 +1846,13 @@ function hasHowToSlug(url: string, typeHint: string | null | undefined): boolean
 
 function isTutorialByKeyword(article: Article): boolean {
   const hay = `${article.title ?? ""}\n${article.summary ?? ""}`;
+  // #14531: ação no título com chamada ao leitor; deliberação jornalística
+  // ("Governo discute como configurar") não é instrução prática. Hint isolado
+  // fica para o desempate semântico, junto com hands_on.
   return (
-    TUTORIAL_KEYWORDS_RE.test(hay) ||
+    (!SLUG_NEWS_DELIBERATION_RE.test(article.title ?? "") &&
+      /(?:^|:\s*|[;!?]\s*|\be\s+)como\s+(?:analisar|desligar|desligá-la|ativar|configurar)\b/i.test(article.title ?? "")) ||
+    TUTORIAL_KEYWORDS_RE.test(hay.replace(new RegExp(SLUG_NEWS_DELIBERATION_RE.source, "gi"), "")) ||
     DISCOVERY_LISTICLE_RE.test(hay) ||
     isUsageGuideTitle(article.title ?? "", article.type_hint) ||
     hasTitleHowToExtra(article.title ?? "", article.type_hint) ||

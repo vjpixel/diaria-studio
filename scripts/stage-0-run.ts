@@ -141,6 +141,7 @@
  * @see scripts/clarice-novos-run.ts (padrão de referência, #4941)
  * @see scripts/audience-run.ts (padrão de 2 fases pra dependência MCP-only, #5192)
  */
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, win32 as pathWin32 } from "node:path";
@@ -180,6 +181,8 @@ export type AsyncExecFn = (scriptRelPath: string, args: string[], label?: string
 
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
+    const logged = tryStageRunLog(scriptRelPath, args, rootDir);
+    if (logged) return logged;
     const abs = resolve(rootDir, ...scriptRelPath.split("/"));
     const result = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
       cwd: rootDir,

@@ -107,6 +107,9 @@ function indexApproved(approved: ReplayBucketsInput): Map<string, Bucket> {
  * `-radar` = disse radar). Recompõe só o gate de domínio oficial.
  */
 function recomposeTiebreaker(frozenRule: string, url: string): { bucket: Bucket; rule: string } {
+  if (frozenRule === `${TIEBREAKER_RULE_PREFIX}use_melhor`) {
+    return { bucket: "use_melhor", rule: frozenRule };
+  }
   const verdict: TieBreakerVerdict = frozenRule === `${TIEBREAKER_RULE_PREFIX}radar` ? "radar" : "lancamento";
   const composed = composeWithOfficialDomainGate(verdict, url);
   if (composed === "lancamento") return { bucket: "lancamento", rule: `${TIEBREAKER_RULE_PREFIX}lancamento` };

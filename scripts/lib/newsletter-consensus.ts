@@ -200,3 +200,19 @@ export function renderNewsletterConsensus(items: NewsletterConsensus[]): string[
     ...items.map((i) => `| ${cell(i.title)} | ${i.count} | ${cell(i.newsletters.join(", "))}${i.the_news ? " (IA no The News)" : ""} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE — pontuar com scorer")} | ${cell(i.destino)} | ${cell(i.url)} |`),
     ...(!items.length ? ["Nenhum assunto de 2+ newsletters ou de IA do The News identificado."] : []), ""];
 }
+
+/** #14498: resumo do gate; a auditoria completa mantém todos os grupos e motivos. */
+export function renderNewsletterConsensusSummary(items: NewsletterConsensus[]): string[] {
+  const top = items.filter((i) => i.count >= 2)
+    .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || b.count - a.count)
+    .slice(0, 10);
+  const subject = (i: NewsletterConsensus) => {
+    if (!i.title_pending) return i.title;
+    try { return new URL(i.url).hostname.replace(/^www\./, ""); }
+    catch { return "domínio indisponível"; }
+  };
+  return ["## Assuntos citados em 2+ newsletters (top 10 por score)",
+    "| Assunto | Newsletters | Score | Na edição |", "| --- | --- | --- | --- |",
+    ...top.map((i) => `| ${cell(subject(i))} | ${cell(i.newsletters.join(", "))} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE")} | ${i.destino.startsWith(outside) ? "—" : `✅ ${cell(i.destino)}`} |`),
+    ...(!top.length ? ["Nenhum assunto citado em 2+ newsletters identificado."] : []), ""];
+}

@@ -1,6 +1,6 @@
 ---
 name: diaria-video-montagem
-description: Monta o vídeo diário da diar.ia.br (série "notícias de IA") do dia a partir do bruto no Drive (`{AAMMDD}/` da pasta de vídeo) — transcrição por palavra, decupagem sem parada (banner de premissas; para só numa exceção, #13600), fact-check da fala em paralelo (#13597), roteiro das 2 versões (gate 2, o único gate), XML FCP7 (xmeml v4) com as 2 sequências para o Premiere, SRTs das verticais (o do horizontal só depois do export final, `srt --seq youtube --from-final`, #13212), prévia vertical 720x1280 e autorrevisão da prévia. Roda depois do gate da Etapa 4 (o vídeo é gravado depois dele) e antes do `/diaria-publica` (o editor exporta do Premiere para `{AAMMDD}/Final/`), standalone, sem encadear. Roda no Neo (Drive da diaria.editor em `I:`) ou no 300 (pasta da edição pela API do Drive, #11643); faster-whisper e ffmpeg nos dois. Uso — `/diaria-video-montagem [AAMMDD]`.
+description: Monta o vídeo diário da diar.ia.br (série "notícias de IA") a partir do bruto no Drive — transcrição, decupagem sem parada, fact-check da fala, roteiro das 2 versões (gate 2, o único), XML para o Premiere, SRTs e prévia vertical. Roda depois do gate da Etapa 4 e antes do `/diaria-publica`, standalone, no Neo ou no 300. Uso — `/diaria-video-montagem [AAMMDD]`.
 model: claude-opus-5-5
 effort: medium
 ---

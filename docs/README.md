@@ -13,15 +13,16 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (186 arquivos)
+## Índice (193 arquivos)
 
-### `docs/` (170)
+### `docs/` (176)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
 | [`6343-arquitetura-alvo.md`](./6343-arquitetura-alvo.md) | Referência: Migração diar.ia.br (issue #6343) — estado verificado | Status: REATIVADA (24/08/2026, decisão do editor confirmada ao vivo na edição 260827). Esta não é a migração completa — é o registro de arquitetura alvo e… |
 | [`acquisition-health-alarm-setup.md`](./acquisition-health-alarm-setup.md) | Alarme semanal de saúde de aquisição por canal | Não existia nenhuma tarefa vigiando degradação de canal de aquisição. Este alarme roda semanalmente — a fonte depende de… |
 | [`ads-confirmation-secondary-actions.md`](./ads-confirmation-secondary-actions.md) | Confirmação (DOI) como ação SECUNDÁRIA nas plataformas de anúncio (#8387) | Runbook do que resta da Etapa 1 do #8387. Nenhuma meta primária muda antes de 27/09/2026 (fim da janela do teste 2608); ações novas nascem secundárias. |
+| [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
@@ -56,7 +57,11 @@
 | [`clarice-sync-daily-setup.md`](./clarice-sync-daily-setup.md) | Sync incremental diário do store Clarice | Mantém o store SQLite de contatos Clarice (usado por `clarice-build-segment.ts` e vizinhos) e a dashboard sincronizados com a Brevo, sem pagar o custo de um… |
 | [`clarice-unified-db.md`](./clarice-unified-db.md) | Store único de usuários da Clarice (#2647) | Um SQLite local (`data/clarice-subscribers/clarice-users.db`, keyed por email) que consolida o que antes vivia fragmentado e lossy em CSVs de tier, arquivos MV… |
 | [`claude-config-sync.md`](./claude-config-sync.md) | Sync de configuração do Claude Code entre máquinas (#4804) | O editor usa Claude Code em mais de uma máquina. `~/.claude` é local por máquina — sem isso, preferências (modelo, hooks, statusline, comandos, skills… |
+| [`claude-md-email-e-publicacao.md`](./claude-md-email-e-publicacao.md) | Publicação, e-mail e Clarice (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-md-historical-incidents.md`](./claude-md-historical-incidents.md) | Histórico narrativo extraído do CLAUDE.md (#7127) | Este arquivo agrega narrativa histórica — relatos de incidente, "achado ao vivo", "caso concreto que motivou", trajetória de decisão — extraída da seção… |
+| [`claude-md-merge-e-review.md`](./claude-md-merge-e-review.md) | Merge, review e classificação de issues (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
+| [`claude-md-operacao.md`](./claude-md-operacao.md) | Operação do pipeline (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
+| [`claude-md-uso-e-sessoes.md`](./claude-md-uso-e-sessoes.md) | Como usar e sessões (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
 | [`claude-pilot-design.md`](./claude-pilot-design.md) | Piloto: newsletter focada em Claude (Anthropic ecossistema) — Design (#60) | Versão: draft 2026-05-08 · Owner: Pixel · Status: pre-launch experiment design |
 | [`claude-session-version-drift-alarm-setup.md`](./claude-session-version-drift-alarm-setup.md) | Alarme de drift de versão em sessão Claude Code de vida longa | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor). Ele não reinicia sessão nenhuma, não desliga o auto-update, e não escolhe entre as duas… |
 | [`codex-image-setup.md`](./codex-image-setup.md) | Codex como gerador de imagens (#9088) | `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo Codex CLI, que usa a assinatura ChatGPT — sem… |
@@ -167,6 +172,7 @@
 | [`studio-review-conflict-guard.md`](./studio-review-conflict-guard.md) | Conflito editor(Studio)×pipeline em `02-reviewed.md`/`03-social.md` | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real vive em código (`scripts/studio-ui/studio-review.ts`, `server.ts`… |
 | [`studio-ui-remote-setup.md`](./studio-ui-remote-setup.md) | Studio UI — acesso remoto (Cloudflare Tunnel + Access) | Expõe o `studio-server` (hoje só `http://127.0.0.1:4174`, ver `scripts/studio-ui/server.ts`) num hostname público dedicado (ex: `studio.diar.ia.br`), acessível… |
 | [`studio-ui-ux-guidelines.md`](./studio-ui-ux-guidelines.md) | Studio UI — Guidelines de UX (#3866) | Regras acionáveis para telas do Studio (`scripts/studio-ui/`), destiladas de: lições já pagas neste repo (#2622, #2379/#2688, #573, #738, #3617), auditoria das… |
+| [`study-repeat-override.md`](./study-repeat-override.md) | Repetição de estudo: fato novo (#14530) | O sinal exige duas contagens com unidades compartilhadas. Aplica-se de 1 a `minDays` dias (30 por padrão), dentro de `windowDays`. Acima de `minDays`, seguem… |
 | [`subscribe-redirect-drift-check-setup.md`](./subscribe-redirect-drift-check-setup.md) | Smoke-test do destino do redirect `/subscribe` (perfil hospedado Kit) | O Worker `diaria-site` faz `/subscribe` retornar 302 pra `https://diar-ia-br.kit.com/` (o perfil hospedado padrão da conta Kit — não há landing page própria… |
 | [`sync-conflict-restore.md`](./sync-conflict-restore.md) | Restaurar arquivos da edição após `.conflictN` do sync (#13545) | O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que chama o `gdrive-bisync.sh`) roda com `--conflict-resolve newer --conflict-loser… |
 | [`sync-data-alternativas.md`](./sync-data-alternativas.md) | Alternativas ao Google Drive para sincronizar `data/` entre máquinas (#13851) | Documento pedido no comentário do editor na #13851 (23/11/2026). Recomenda, não migra: cada migração vira issue própria. |
@@ -217,10 +223,11 @@
 |---|---|---|
 | [`experiments/cta-ab-mensal-2606-07.md`](./experiments/cta-ab-mensal-2606-07.md) | Experimento CTA-01 — copy do CTA do topo (digest mensal Clarice, ciclo 2606-07) | Status: ENCERRADO em 26/07/2026 sem vencedor; decisão final em 27/07/2026 — braço A permanece, não haverá novo round. O braço B teve entrega degradada… |
 
-### `docs/measurements/` (2)
+### `docs/measurements/` (3)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
+| [`measurements/categorizer-tutorials-14531.md`](./measurements/categorizer-tutorials-14531.md) | Categorizador: tutoriais PT-BR (#14531) | Medição local em 01/12/2026 contra o checkout base `c10c00113`, sem chamadas à API nem alterações em `data/`. |
 | [`measurements/writer-cost-replay-11034.md`](./measurements/writer-cost-replay-11034.md) | writer-destaque: replay de custo do candidato #11007 | Medição de 24/10/2026 para a issue #11034. Nenhum prompt foi alterado e nenhum gasto recorrente foi aprovado. |
 | [`measurements/youtube-capa-texto-benchmark-2026-11-17.json`](./measurements/youtube-capa-texto-benchmark-2026-11-17.json) |  |  |
 

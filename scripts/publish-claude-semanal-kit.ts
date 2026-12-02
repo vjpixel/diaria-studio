@@ -3,8 +3,8 @@
  * scripts/publish-claude-semanal-kit.ts (#14329)
  *
  * Envio do e-mail semanal "Claude na semana" pelo Kit, à audiência da tag
- * `platform.config.json` → `kit_claude_semanal.audience_tag` (Clube+ desde
- * 30/11/2026, #12613; antes, fase de teste com o Núcleo). Lê o rascunho do writer (`data/claude-semanal/{AAMMDD}/_internal/02-draft.json`),
+ * `platform.config.json` → `kit_claude_semanal.audience_tag` (Conselho e
+ * Núcleo, #14544). Lê o rascunho do writer (`data/claude-semanal/{AAMMDD}/_internal/02-draft.json`),
  * renderiza com `lib/claude-semanal.ts` e cria o broadcast AGENDADO para o
  * horário configurado (default domingo 08:00 BRT). Em `/diaria-claude-semanal`,
  * o dry-run e o `--check-audience` rodam no Passo 5 (prévia) e o `--send` só no
@@ -88,6 +88,7 @@ import {
   resolveClaudeSemanalSendAt,
   resolveClaudeSemanalWeek,
   candidateInfoIndex,
+  candidateSourceTextIndex,
   normalizeClaudeSemanalUrl,
   resolveClaudeSemanalTagName,
   type ClaudeSemanalSentItem,
@@ -404,8 +405,11 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
   logClaudeSemanalDedupGaps(dedup, log);
   // Data e título da fonte vêm dos candidatos da semana: alimentam as chaves de
   // dedup que não dependem da URL exata, aqui e no registro (#14353).
-  const candidateInfo = candidateInfoIndex(readClaudeSemanalCandidates(dataRoot, week.week, log));
-  const problems = claudeSemanalDraftProblems(draft, { sent: dedup.sent, candidateInfo });
+  const candidates = readClaudeSemanalCandidates(dataRoot, week.week, log);
+  const candidateInfo = candidateInfoIndex(candidates);
+  // #14538: título e resumo de cada candidato, contra os quais o selo de plano gratuito é conferido.
+  const candidateSources = candidateSourceTextIndex(candidates);
+  const problems = claudeSemanalDraftProblems(draft, { sent: dedup.sent, candidateInfo, candidateSources });
   const items: ClaudeSemanalSentItem[] = draftItems(draft).map(({ url, title, section }) => ({
     url,
     title,

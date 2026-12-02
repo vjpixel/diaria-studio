@@ -55,6 +55,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule, getStringArg, parseArgs } from "./lib/cli-args.ts";
+import { exitIfArtigoEspecialDescontinuado } from "./lib/artigo-especial-descontinuado.ts"; // #14533
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
@@ -519,6 +520,7 @@ async function runPublishArtigoEspecialKitInner(options: RunOptions): Promise<vo
 async function main(): Promise<void> {
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
+  exitIfArtigoEspecialDescontinuado("publish-artigo-especial-kit", argv);
   const { values } = parseArgs(argv);
   const ano = getStringArg(argv, "ano", { example: "2026" });
   const slug = getStringArg(argv, "slug", { example: "o-agente" });

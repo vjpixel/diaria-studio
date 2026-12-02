@@ -36,7 +36,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, realpathSync, renameSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { assertSentinel as assertSentinelImpl, type AssertResult } from "./pipeline-state.ts";
 import { logEvent, resolveRunLogPath } from "./run-log.ts";
@@ -52,6 +52,7 @@ import { loadDoc, saveDoc, applyUpdate, type CliRunLogEntry, type StageRow, type
 import { checkStage4Pregate } from "./stage4-pregate.ts";
 import { readEditionLock } from "./edition-lock.ts";
 import { randomUUID } from "node:crypto";
+import { readRunLogLines as readRunLogSegmentLines } from "./run-log-segments.ts";
 
 /** Um stage do pipeline e a skill que o executa. */
 export interface EditionStage {
@@ -429,11 +430,12 @@ export function collectMcpPermissionFailures(jsonlLines: string[]): string[] {
   return [...servers];
 }
 
-/** Lê as linhas do run-log (fail-soft: arquivo ausente/ilegível → vazio). */
+/** Lê as linhas do run-log inteiro, segmentos rotacionados incluídos (#14560;
+ *  fail-soft: ausente/ilegível → vazio). Sem os segmentos, uma rotação entre o
+ *  antes e o depois faria o diff ler só o ativo novo. */
 function readRunLogLines(runLogPath: string): string[] {
   try {
-    if (!existsSync(runLogPath)) return [];
-    return readFileSync(runLogPath, "utf8").split("\n");
+    return readRunLogSegmentLines(runLogPath);
   } catch {
     return [];
   }

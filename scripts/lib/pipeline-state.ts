@@ -3,7 +3,7 @@
  *
  * Sentinel path: {editionDir}/_internal/.step-{N}-done.json
  *
- * Nunca lança exceção — retorna resultados estruturados para que o CLI
+ * Leitores retornam resultados estruturados para que o CLI
  * decida o exit code. Logging é responsabilidade do caller.
  */
 
@@ -36,6 +36,8 @@ export interface StepSentinel {
    * mesma sessão que aprovou o gate 4 (#6171).
    */
   session_id?: string;
+  /** Último ajuste pós-gate explícito; mantém a proveniência do gate (#14551). */
+  hash_refresh?: { refreshed_at: string; reason: string; previous_hashes: Record<string, string> };
 }
 
 /** sha256 hex de um conteúdo. Fonte única do hash de `output_hashes` (#11698). */
@@ -93,6 +95,30 @@ export function writeSentinel(
     ...(sessionId ? { session_id: sessionId } : {}),
   };
   writeFileSync(sentinelPath(editionDir, step), JSON.stringify(sentinel, null, 2) + "\n", "utf8");
+}
+
+/** Explicit post-gate editorial adjustment (#14551); never creates a gate. Throws on failure. */
+export function refreshStage4Hashes(editionDir: string, reason: string): void {
+  if (!reason.trim()) throw new Error("--reason é obrigatório para refresh-hashes");
+  const result = assertSentinel(editionDir, 4);
+  if (!result.ok) throw new Error(`gate 4 não pode ser atualizado: ${result.reason}`);
+  const sentinel = readSentinel(editionDir, 4);
+  if (!sentinel || sentinel.step !== 4 || !Number.isFinite(Date.parse(sentinel.completed_at))) {
+    throw new Error("metadados do gate 4 inválidos");
+  }
+  const watched = [...new Set([...sentinel.outputs, "02-reviewed.md", "03-social.md"])];
+  const hashes: Record<string, string> = {};
+  for (const rel of watched) {
+    const content = readFileSync(resolve(editionDir, rel));
+    if (!content.length) throw new Error(`output vazio: ${rel}`);
+    hashes[rel] = sha256Hex(content);
+  }
+  const updated = {
+    ...sentinel,
+    output_hashes: hashes,
+    hash_refresh: { refreshed_at: new Date().toISOString(), reason: reason.trim(), previous_hashes: sentinel.output_hashes ?? {} },
+  };
+  writeFileSync(sentinelPath(editionDir, 4), JSON.stringify(updated, null, 2) + "\n", "utf8");
 }
 
 export function sentinelExists(editionDir: string, step: number): boolean {

@@ -1,10 +1,9 @@
 import { describe, it } from "node:test";
-import { validateDomainDiversity } from "../scripts/validate-domain-diversity.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { limitAprofundeLinks, renderSection, renderUseMelhorSection, stitchNewsletter, loadClariceCallout, loadDailyCallout, loadDivulgacaoSnippet, loadAgradecimentoSnippet, buildParaEncerrar, loadParaEncerrarConfig, type ParaEncerrarConfig, type UseMelhorTempoInstrumentationEntry } from "../scripts/stitch-newsletter.ts";
+import { removeAprofundeBlocks, renderSection, renderUseMelhorSection, stitchNewsletter, loadClariceCallout, loadDailyCallout, loadDivulgacaoSnippet, loadAgradecimentoSnippet, buildParaEncerrar, loadParaEncerrarConfig, type ParaEncerrarConfig, type UseMelhorTempoInstrumentationEntry } from "../scripts/stitch-newsletter.ts";
 import { extractBoxDivulgacao0, extractBoxDivulgacao1, extractBoxDivulgacao2, extractBoxDivulgacao3, BOX0_SENTINEL } from "../scripts/render-newsletter-html.ts";
 import { stripHtml } from "../scripts/lib/clean-summary.ts";
 import { SOCIAL_INVITE } from "../scripts/lib/shared/encerramento-snippet.ts"; // #4413: convite social é bloco fixo
@@ -248,7 +247,7 @@ describe("stitchNewsletter (#1463)", () => {
         editionDir: dir,
         sponsor: false, // #5227 — evita ler boxes_divulgacao real (teste não é sobre boxes)
       });
-      assert.equal((result.match(/docs\.lovable\.dev\/changelog/g) ?? []).length, 1);
+      assert.doesNotMatch(result, /Aprofunde:|docs\.lovable\.dev\/changelog/);
       assert.match(result, /body2/);
       // Ordem canonical (#2546, VÍDEO/RADAR trocados em #3100, VÍDEO subiu pra
       // antes de LANÇAMENTOS em #3820, USE MELHOR > LANÇAMENTOS > É IA? em
@@ -2523,46 +2522,39 @@ describe("#10832 stitch não regenera mais o box rotativo de hubs", () => {
   });
 });
 
-describe("Aprofunde #12328", () => {
-  const link = (url: string) => `* [Fonte](${url}) - Lovable`;
-  it("deduplica quatro âncoras do changelog, preservando a primeira e os fatos", () => {
-    const primary = "https://docs.lovable.dev/changelog#nov-1";
-    const body = `[D2](${primary})\n\nFatos das quatro atualizações.\n\nPor que isso importa:\nImpacto.\n\n`;
-    const md = body + "Aprofunde:\n\n" + [1, 2, 3, 4].map(n => link(`https://docs.lovable.dev/changelog#nov-${n}`)).join("\n");
-    const out = limitAprofundeLinks(md);
-    assert.equal(out, body + "Aprofunde:\n\n" + link(primary));
-    assert.equal(validateDomainDiversity(out).ok, true);
-    assert.equal(limitAprofundeLinks(out), out);
+describe("remoção do Aprofunde #14529", () => {
+  it("retira todas as fontes sem tocar body, why, hub ou próxima seção", () => {
+    const body = "[Título](https://primary.org)\n\nCorpo.\n\nPor que isso importa:\n\nImpacto.\n\n";
+    const tail = "Saiba mais:\n\n[Hub](https://hub.org)\n\n---\n\n**DESTAQUE 2 | IA**";
+    const md = body + "Aprofunde:\n\n* [Primária](https://primary.org) - Fonte\n- [Extra](https://extra.org) - Outra\n\n" + tail;
+    assert.equal(removeAprofundeBlocks(md), body + tail);
+    assert.equal(removeAprofundeBlocks(body + tail), body + tail);
   });
-  it("reserva URLs de toda a edição e soma subdomínios no limite de dois", () => {
-    const body = "[D1](https://lovable.dev/main)\nFatos preservados.\n";
-    const block = "Aprofunde:\n" + ["https://docs.lovable.dev/guide", "https://blog.lovable.dev/news", "https://other.org/source"].map(link).join("\n");
-    const out = limitAprofundeLinks(body + block);
-    assert.equal(out, body + "Aprofunde:\n" + link("https://docs.lovable.dev/guide") + "\n" + link("https://other.org/source"));
-    assert.equal(validateDomainDiversity(out).ok, true);
-    const radar = "\n\n---\n[Radar](https://blog.lovable.dev/radar)";
-    assert.equal(limitAprofundeLinks(body + block + radar), body + "Aprofunde:\n" + link("https://other.org/source") + radar);
+  it("remove bloco vazio e bloco no fim do draft, inclusive CRLF", () => {
+    assert.equal(removeAprofundeBlocks("Texto\n\nAprofunde:\n"), "Texto\n\n");
+    assert.equal(removeAprofundeBlocks("Texto\n  APROFUNDE:"), "Texto\n");
+    assert.equal(removeAprofundeBlocks("Texto\r\n\r\nAprofunde:\r\n\r\n* [Extra](https://extra.org) - Fonte"), "Texto\r\n\r\n");
   });
-  it("compartilha o saldo entre blocos e omite cabeçalho que ficaria vazio", () => {
-    const first = "Aprofunde:\n" + link("https://lovable.dev/a") + "\n" + link("https://docs.lovable.dev/b");
-    const second = "\n\n---\nAprofunde:\n" + link("https://lovable.dev/c");
-    const out = limitAprofundeLinks(first + second);
-    assert.equal(out, first + "\n\n---");
-    assert.equal(validateDomainDiversity(out).ok, true);
+  it("remove fonte na mesma linha do cabeçalho e itens sem marcador (P3 do review da #14532)", () => {
+    const body = "[Título](https://primary.org)\n\nCorpo.\n\nPor que isso importa:\n\nImpacto.\n\n";
+    const tail = "---\n\n**DESTAQUE 2 | IA**";
+    assert.equal(removeAprofundeBlocks(body + "Aprofunde: [Primária](https://primary.org) - Fonte\n\n" + tail), body + tail);
+    assert.equal(
+      removeAprofundeBlocks(body + "Aprofunde:\n\n[Primária](https://primary.org) - Fonte\n[Extra](https://extra.org)\nhttps://crua.org/x\n\n" + tail),
+      body + tail,
+    );
+    assert.equal(removeAprofundeBlocks(body + "**Aprofunde:**\n\n- [Extra](https://extra.org)\n\n" + tail), body + tail);
+    // CRLF com item sem marcador
+    assert.equal(
+      removeAprofundeBlocks("Texto\r\n\r\nAprofunde: [x](https://x.org)\r\n[y](https://y.org)\r\n\r\n---"),
+      "Texto\r\n\r\n---",
+    );
   });
-  it("deduplica páginas entre blocos sem confundir a contagem de URLs do gate", () => {
-    const first = "Aprofunde:\n" + link("https://lovable.dev/a#one");
-    const second = "\n\n---\nAprofunde:\n" + link("https://lovable.dev/a#two");
-    assert.equal(limitAprofundeLinks(first + second), first + "\n\n---");
-    // O gate conta URLs completas: âncoras novas também consomem saldo.
-    const body = "[A](https://lovable.dev/a)\n[B](https://lovable.dev/b)\n";
-    const out = limitAprofundeLinks(body + "Aprofunde:\n" + link("https://lovable.dev/a#one"));
-    assert.equal(out, body.trimEnd());
-    assert.equal(validateDomainDiversity(out).ok, true);
-  });
-  it("não corta conteúdo fora do Aprofunde mesmo quando excede o limite", () => {
-    const md = [1, 2, 3].map(n => `[Item](https://lovable.dev/${n})`).join("\n");
-    assert.equal(limitAprofundeLinks(md), md);
-    assert.equal(validateDomainDiversity(md).ok, false);
+  it("não consome a prosa nem o hub que vêm depois de um bloco sem marcador", () => {
+    const tail = "Saiba mais:\n\n[Hub](https://hub.org)\n\n---\n\nTexto comum que segue.";
+    assert.equal(removeAprofundeBlocks("Corpo.\n\nAprofunde:\n[Extra](https://extra.org)\n\n" + tail), "Corpo.\n\n" + tail);
+    // "Aprofunde" no meio de uma frase não é cabeçalho
+    const prosa = "Quem quiser, Aprofunde: o texto segue.\n";
+    assert.equal(removeAprofundeBlocks(prosa), prosa);
   });
 });

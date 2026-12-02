@@ -17,7 +17,13 @@
  * resolvido pra a lista de e-mails que qualificam.
  *
  * Uso:
- *   npx tsx scripts/build-apoiador-allowlist.ts [--out <path>] [--push] [--allow-partial] [--force-blast-radius]
+ *   npx tsx scripts/build-apoiador-allowlist.ts [--manual-de-bolso] [--out <path>] [--push] [--allow-partial] [--force-blast-radius]
+ *
+ * `--manual-de-bolso` (#14545): monta a allowlist do **Manual de Bolso**
+ * (Conselho e Núcleo, R$ 25+, `MANUAL_DE_BOLSO_NIVEIS`) e grava na chave
+ * `emails-manual-de-bolso` do MESMO namespace `ALLOWLIST`, que o Worker lê em
+ * `/manual-de-bolso/AAMM`. Guards (dado faltando, falha transiente, blast
+ * radius contra a chave atual, e-mails de editor) valem iguais.
  *
  * Sem `--out`: imprime o JSON (array de e-mails) em stdout.
  * `--push` (+ credenciais Cloudflare no env): grava no KV `ALLOWLIST` via
@@ -81,6 +87,7 @@ import {
   APOIO_TAG_BLAST_RADIUS_THRESHOLD,
 } from "./lib/shared/kit-apoio-tag.ts";
 import { mergeEditorEmails, normalizeGateEmail, readApoioGateEditorEmails } from "./lib/apoio-gate-editor-emails.ts";
+import { MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY, MANUAL_DE_BOLSO_NIVEIS } from "./lib/shared/manual-de-bolso.ts";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dir, "..");
@@ -141,7 +148,8 @@ export const RETROSPECTIVA_DO_MES_NIVEIS: readonly RewardGroup[] = ["apoiador", 
 
 /**
  * Pure: filtra contatos com status "apoiando" no mês corrente E nível dentro
- * de `RETROSPECTIVA_DO_MES_NIVEIS` (Clube/Conselho/Núcleo, R$10+). Cada contato pode ter
+ * de `niveis` — por padrão `RETROSPECTIVA_DO_MES_NIVEIS` (Clube/Conselho/Núcleo,
+ * R$10+); o Manual de Bolso passa `MANUAL_DE_BOLSO_NIVEIS` (R$ 25+, #14545). Cada contato pode ter
  * múltiplos e-mails cadastrados (#3500) — TODOS entram na allowlist, não só
  * o e-mail que casou com a apoia.se, pra que o apoiador consiga logar com
  * qualquer um dos e-mails que ele mesmo cadastrou.
@@ -149,12 +157,15 @@ export const RETROSPECTIVA_DO_MES_NIVEIS: readonly RewardGroup[] = ["apoiador", 
  * Retorna lista ordenada, deduplicada, sem I/O — caller decide o que fazer
  * com o resultado (imprimir, gravar em arquivo, ou push pro KV).
  */
-export function computeApoiadorAllowlist(contacts: ContactWithStatus[]): string[] {
+export function computeApoiadorAllowlist(
+  contacts: ContactWithStatus[],
+  niveis: readonly RewardGroup[] = RETROSPECTIVA_DO_MES_NIVEIS,
+): string[] {
   const emails = new Set<string>();
   for (const c of contacts) {
     if (c.status.label !== "apoiando") continue;
     const group = computeRewardGroup(c.status.monthlyValue);
-    if (group === null || !RETROSPECTIVA_DO_MES_NIVEIS.includes(group)) continue;
+    if (group === null || !niveis.includes(group)) continue;
     for (const email of c.emails) emails.add(email);
   }
   return [...emails].sort();
@@ -191,7 +202,7 @@ export function findTransientFailureContacts(contacts: ContactWithStatus[]): Con
  *
  * @pure
  */
-export function parseCurrentAllowlist(raw: string | null): string[] {
+export function parseCurrentAllowlist(raw: string | null, kvKey: string = APOIADOR_ALLOWLIST_KV_KEY): string[] {
   if (raw === null) return [];
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -201,13 +212,13 @@ export function parseCurrentAllowlist(raw: string | null): string[] {
   } catch (e) {
     throw new Error(
       `a allowlist atual no KV não é JSON válido (${(e as Error).message}) — recusando comparar contra ela. ` +
-        "Conferir a chave 'emails' no namespace ALLOWLIST antes de sobrescrever.",
+        `Conferir a chave '${kvKey}' no namespace ALLOWLIST antes de sobrescrever.`,
     );
   }
   if (!Array.isArray(parsed) || parsed.some((e) => typeof e !== "string")) {
     throw new Error(
       "a allowlist atual no KV não é um array de strings — recusando comparar contra ela. " +
-        "Conferir a chave 'emails' no namespace ALLOWLIST antes de sobrescrever.",
+        `Conferir a chave '${kvKey}' no namespace ALLOWLIST antes de sobrescrever.`,
     );
   }
   return parsed as string[];
@@ -298,13 +309,31 @@ export type AllowlistPushDecision =
 export async function decideAllowlistPush(opts: {
   next: readonly string[];
   force: boolean;
+  /** Chave lida (`emails` por padrão; `emails-manual-de-bolso` no #14545) — citada nas mensagens. */
+  kvKey?: string;
+  /** Objeto da perda de acesso na recusa, com o artigo ("às Retrospectivas do Mês já publicadas" por padrão; #14545). */
+  perdaDeAcesso?: string;
   /** E-mails de editor/QA (#9491) — ver `evaluateAllowlistBlastRadius`. */
   editors?: readonly string[];
   readCurrent: () => Promise<string | null>;
 }): Promise<AllowlistPushDecision> {
+  // #14545: zero apoiadores (só e-mails de editor, ou nada) recusa sem
+  // --force-blast-radius. Numa chave que ainda não existe (1ª escrita da
+  // allowlist do Manual de Bolso) o blast radius não tem contra o que comparar,
+  // e uma leitura vazia do apoia.se seria gravada como "ninguém tem acesso".
+  const editorSet = new Set((opts.editors ?? []).map(normalizeGateEmail).filter(Boolean));
+  const apoiadores = opts.next.filter((e) => !editorSet.has(normalizeGateEmail(e)));
+  if (apoiadores.length === 0 && !opts.force) {
+    return {
+      action: "refuse",
+      reason:
+        "a allowlist calculada não tem nenhum apoiador (só e-mails de editor, ou vazia). Isso costuma ser " +
+        "leitura vazia do apoia.se, e gravar trancaria todo mundo fora. Se for real, use --force-blast-radius.",
+    };
+  }
   let current: string[];
   try {
-    current = parseCurrentAllowlist(await opts.readCurrent());
+    current = parseCurrentAllowlist(await opts.readCurrent(), opts.kvKey);
   } catch (e) {
     if (!opts.force) {
       return {
@@ -329,8 +358,8 @@ export async function decideAllowlistPush(opts: {
       action: "refuse",
       reason:
         `${blast.saem.length}/${blast.currentCount} remoções (${(blast.ratio * 100).toFixed(1)}%) — acima do ` +
-        `limiar de ${(APOIO_TAG_BLAST_RADIUS_THRESHOLD * 100).toFixed(0)}%. Quem sai perde acesso às ` +
-        "Retrospectivas do Mês já publicadas, então uma queda desse tamanho precisa ser confirmada, não " +
+        `limiar de ${(APOIO_TAG_BLAST_RADIUS_THRESHOLD * 100).toFixed(0)}%. Quem sai perde acesso ` +
+        `${opts.perdaDeAcesso ?? "às Retrospectivas do Mês já publicadas"}, então uma queda desse tamanho precisa ser confirmada, não ` +
         "aplicada por inércia: confira se não é leitura parcial do apoia.se/virada de mês. Se a queda for " +
         "REAL (ex: mudança de limiar), use --force-blast-radius.",
     };
@@ -338,12 +367,40 @@ export async function decideAllowlistPush(opts: {
   return { action: "push", blast };
 }
 
+export interface AllowlistTarget {
+  produto: string;
+  /** Objeto da perda de acesso na mensagem de recusa, com o artigo certo. */
+  perdaDeAcesso: string;
+  niveis: readonly RewardGroup[];
+  kvKey: string;
+}
+
+/**
+ * Pura: qual allowlist esta execução monta. Sem flag, a da Retrospectiva do Mês
+ * (chave `emails`, Clube+); `--manual-de-bolso` (#14545), a do Manual de Bolso
+ * (chave `emails-manual-de-bolso`, Conselho e Núcleo). As duas vivem no mesmo
+ * namespace `ALLOWLIST` e nunca se sobrescrevem.
+ *
+ * @pure
+ */
+export function resolveAllowlistTarget(argv: readonly string[]): AllowlistTarget {
+  if (argv.includes("--manual-de-bolso")) {
+    return { produto: "Manual de Bolso", perdaDeAcesso: "aos Manuais de Bolso já publicados", niveis: MANUAL_DE_BOLSO_NIVEIS, kvKey: MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY };
+  }
+  return { produto: "Retrospectiva do Mês", perdaDeAcesso: "às Retrospectivas do Mês já publicadas", niveis: RETROSPECTIVA_DO_MES_NIVEIS, kvKey: APOIADOR_ALLOWLIST_KV_KEY };
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   loadProjectEnv(REPO_ROOT);
 
+  const target = resolveAllowlistTarget(argv);
+  console.error(
+    `[build-apoiador-allowlist] alvo: ${target.produto} — níveis ${target.niveis.join("/")}, chave KV "${target.kvKey}".`,
+  );
+
   const data = await buildApoiosData(REPO_ROOT);
-  const apoiadores = computeApoiadorAllowlist(data.contacts);
+  const apoiadores = computeApoiadorAllowlist(data.contacts, target.niveis);
   // #9491: e-mails de editor/QA (config) entram sempre — ver cabeçalho.
   const editors = readApoioGateEditorEmails(REPO_ROOT);
   const { merged: allowlist, editorsOnly } = mergeEditorEmails(apoiadores, editors);
@@ -406,10 +463,12 @@ async function main(): Promise<void> {
     const decision = await decideAllowlistPush({
       next: allowlist,
       force: hasFlag(argv, "force-blast-radius"),
+      kvKey: target.kvKey,
+      perdaDeAcesso: target.perdaDeAcesso,
       // Só quem NÃO é apoiador conta como editor no diff: editor que também
       // apoia segue no diff de apoiadores (achado do review da PR #9494).
       editors: editorsOnly,
-      readCurrent: () => getTextFromWorkerKV(APOIADOR_ALLOWLIST_KV_KEY, { kvNamespaceId }),
+      readCurrent: () => getTextFromWorkerKV(target.kvKey, { kvNamespaceId }),
     });
 
     if (decision.action === "refuse") {
@@ -439,7 +498,7 @@ async function main(): Promise<void> {
     console.error(
       `[build-apoiador-allowlist] --push: enviando ${allowlist.length} e-mail(s) pro KV ALLOWLIST...`,
     );
-    await uploadTextToWorkerKV(payload, APOIADOR_ALLOWLIST_KV_KEY, {
+    await uploadTextToWorkerKV(payload, target.kvKey, {
       kvNamespaceId,
       contentType: "application/json",
     });

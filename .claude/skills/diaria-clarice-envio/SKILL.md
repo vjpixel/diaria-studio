@@ -1,6 +1,6 @@
 ---
 name: diaria-clarice-envio
-description: Caminho MANUAL/ad-hoc do envio Clarice News — desde #5026 os scripts existem pra rodar automaticamente todo dia às 19:00 BRT via a task `Diaria-Clarice-Envio` (arme da task, #5027 — até lá, este é o único caminho); esta skill invoca o MESMO orquestrador (`scripts/clarice-envio-run.ts`), nunca reimplementa. Uso — `/diaria-clarice-envio` (sem args — ciclo e data são resolvidos deterministicamente, nunca digitados). Desde #5985, o caminho manual roda `--plan-only` primeiro e apresenta a proposta de volume ao editor antes de escrever.
+description: Caminho MANUAL/ad-hoc do envio Clarice News; a task agendada `Diaria-Clarice-Envio` (19:10 BRT) usa o mesmo orquestrador, `scripts/clarice-envio-run.ts` (#5026). Roda `--plan-only` primeiro e mostra a proposta de volume ao editor antes de escrever (#5985). Uso — `/diaria-clarice-envio` (sem args; ciclo e data saem do script).
 ---
 
 # /diaria-clarice-envio
@@ -9,15 +9,15 @@ Decide **pra quem** a edição mensal já pronta vai, e agenda. Complementa
 `/diaria-mensal` (que produz a edição e para no rascunho da campanha) —
 esta skill distribui a mesma edição em ondas sucessivas pela base.
 
-**Desde #5026 o orquestrador existe pra rodar todo dia às 19:00 BRT** via a
-task `Diaria-Clarice-Envio` (planeja + agenda a onda do dia seguinte,
-06:00 BRT) com o par `Diaria-Clarice-Envio-Guard` (05:00 BRT, reavalia o
-freio na véspera imediata do disparo) — **o ARME dessas duas tasks é o
-#5027, que pode não ter mergeado ainda** (checar `scripts/lib/scheduled-tasks.ts`
-por uma entrada `Diaria-Clarice-Envio` antes de assumir que a automação já
-está em produção). Até lá, `npx tsx scripts/clarice-envio-run.ts` (abaixo) é
-o único caminho — o mesmo comando que a task vai rodar quando armada. **Esta
-skill é o caminho manual/ad-hoc**: rodar fora do horário, investigar um
+**Desde #5026 o orquestrador roda sozinho todo dia às 19:10 BRT** pela
+task `Diaria-Clarice-Envio` (planeja e agenda a onda do dia seguinte,
+06:00 BRT; o horário saiu de 19:00 no #5826), com o par
+`Diaria-Clarice-Envio-Guard` (05:00 BRT, reavalia o freio na véspera
+imediata do disparo). As duas foram armadas pelo #5027 e rodam no `300`,
+assim como os alarmes `Diaria-Clarice-Envio-Alarm` (22:45) e
+`Diaria-Clarice-Envio-Guard-Alarm` (06:15). Estado e horários vigentes:
+`docs/scheduled-tasks-registry.md` e `npx tsx scripts/lib/scheduled-tasks.ts
+--list`. **Esta skill é o caminho manual/ad-hoc**: rodar fora do horário, investigar um
 abort, ou destravar um cenário que a automação recusa por decisão de design
 (ver tabela abaixo).
 
@@ -80,7 +80,7 @@ guard não passar", com reversibilidade real como rede de segurança: campanha
 agendada na Brevo NÃO é imutável (#4935, 260810) — dá pra cancelar via API
 (`PUT /emailCampaigns/{id}/status`, `status: "suspended"`) até o disparo, e
 é exatamente isso que `Diaria-Clarice-Envio-Guard` faz quando o risco piora
-entre 19:00 e 06:00.
+entre 19:10 e 06:00.
 
 ## O que mudou em relação ao fluxo descrito no resto deste documento
 

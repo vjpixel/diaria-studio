@@ -33,9 +33,9 @@
  * ambígua (mesmo princípio de #6634: ausência de evento não é "0 gasto").
  */
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { readRunLogLines } from "./lib/run-log-segments.ts";
 
 interface MergeTrainCiRunsEvent {
   timestamp?: string;
@@ -127,7 +127,7 @@ export function measureMergeTrainCiRuns(
   opts: { since?: string | null; kind?: string | null } = {},
 ): MergeTrainCiRunsSummary {
   const logPath = resolveRunLogPath(rootDir);
-  const lines = existsSync(logPath) ? readFileSync(logPath, "utf8").split("\n") : [];
+  const lines = readRunLogLines(logPath);
   return summarizeMergeTrainCiRunsEvents(lines, opts);
 }
 

@@ -206,6 +206,7 @@ export interface SwapResult {
     deleted: string[];
   };
   rerenders_needed: string[];
+  next_steps?: string[]; // #14542: alias compatível com os demais comandos do gate
   /**
    * #11529: para onde foram os artefatos do rebaixado (`dir: null` = não havia
    * nada a guardar). Restaurar com `--restore dN`.
@@ -369,6 +370,9 @@ function normUrl(u: string): string {
   return u.trim().replace(/\/+$/, "");
 }
 
+/** Prefixo dos passos que barram o gate e abrem `next_steps` (#9961; restore: #14558). */
+export const GATE_BLOCKING_STEP_PREFIX = "CORRIGIR ANTES DO GATE";
+
 /**
  * #9961: pós-check do swap — roda o mesmo `url-bucket` do gate (#165/#5757)
  * contra o approved recém-mutado e devolve uma linha por URL presente em >1
@@ -387,7 +391,7 @@ export function urlBucketDuplicateWarnings(
     .errors.filter((e) => e.found_in_bucket === "duplicate")
     .map(
       (e) =>
-        `CORRIGIR ANTES DO GATE (#9961): url-bucket acusa ${e.url} duplicada em ${label} ` +
+        `${GATE_BLOCKING_STEP_PREFIX} (#9961): url-bucket acusa ${e.url} duplicada em ${label} ` +
         `(buckets: ${(e.duplicate_buckets ?? []).join(", ")}) — remover a cópia do bucket errado.`,
     );
 }
@@ -502,13 +506,6 @@ export function syncIntroCountInMd(md: string): {
 }
 
 /**
- * Re-renders impressos após a troca, em ORDEM de execução (#9169, espelho do
- * `buildSwapNextSteps` do swap-destaques.ts, #9149): 1º o refresh de fontes do
- * #9102 (sem ele o writer-destaque escreve só do título e o fact-checker lê o
- * manifest do destaque ANTIGO); o recarimbo do hash social vem DEPOIS do
- * splice do `03-social.md`, nunca antes — e nunca no próprio swap.
- */
-/**
  * #9601: passos para o rebaixado ganhar linha na seção de pool de destino do
  * `02-reviewed.md` (o swap só mexe nos JSONs e no bloco do destaque).
  * Reusado pelo `--restore --from` (#14519), cujo swap filho rebaixa o slot atual.
@@ -524,6 +521,13 @@ export function demotedPoolSteps(editionDir: string, demotedTo: SourceBucket | n
   ];
 }
 
+/**
+ * Re-renders impressos após a troca, em ORDEM de execução (#9169, espelho do
+ * `buildSwapNextSteps` do swap-destaques.ts, #9149): 1º o refresh de fontes do
+ * #9102 (sem ele o writer-destaque escreve só do título e o fact-checker lê o
+ * manifest do destaque ANTIGO); o recarimbo do hash social vem DEPOIS do
+ * splice do `03-social.md`, nunca antes — e nunca no próprio swap.
+ */
 export function buildSwapDestaqueSteps(
   editionDir: string,
   position: 1 | 2 | 3,
@@ -544,8 +548,11 @@ export function buildSwapDestaqueSteps(
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, position === 1)].filter((x): x is string => x !== null),
     `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova)`,
+    `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`,
+    `Depois do texto final: recomputar WhatsApp e meta description em §4c.1b/§4c.1c se D1 mudou; re-renderizar a newsletter para atualizar o bloco WhatsApp. D2/D3 não mudam os valores derivados exclusivamente do D1.`,
     `fact-checker completo antes do gate (destaque novo, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
+    `Antes de reapresentar o gate: recomputar os blocos afetados de §4c e regravar _internal/04-pregate-summary.md (títulos/URLs, hooks, fact-check, violações e crop atuais); descartar os blocos antigos também da sessão. Para reutilizar o pré-gate, fazer snapshot + write de stage4-pregate.ts somente depois de concluir as pendências.`,
   ];
 }
 
@@ -1188,7 +1195,8 @@ function finalizeTituloMain(argv: string[]): void {
 /**
  * #11529: próximos passos depois do `--restore dN`. O `02-reviewed.md` não é
  * tocado (o bloco do D{N} segue com o placeholder do swap de volta): o texto
- * está no `02-dN-draft.md` restaurado.
+ * está no `02-dN-draft.md` restaurado. Os avisos `CORRIGIR ANTES DO GATE`
+ * vindos do swap filho abrem a lista, como no swap normal (#14558).
  *
  * @pure
  */
@@ -1200,12 +1208,15 @@ export function buildRestoreSteps(
   displacedSteps: readonly string[] = [],
 ): string[] {
   const dir = editionDir.replace(/\/+$/, "");
+  const urgent = displacedSteps.filter((s) => s.startsWith(GATE_BLOCKING_STEP_PREFIX));
+  const rest = displacedSteps.filter((s) => !s.startsWith(GATE_BLOCKING_STEP_PREFIX));
   return [
+    ...urgent,
     hasDraft
       ? `Trocar o placeholder do DESTAQUE ${position} em 02-reviewed.md pelo texto de _internal/02-d${position}-draft.md (restaurado) — sem re-rodar o writer-destaque`
       : `Backup sem _internal/02-d${position}-draft.md: re-rodar o writer-destaque DESTAQUE ${position}`,
     `Trocar o título provisório pelo final no TÍTULO/SUBTÍTULO: npx tsx scripts/swap-destaque.ts --finalize-titulo --edition-dir ${dir}`,
-    ...displacedSteps,
+    ...rest,
     `Re-upload das imagens restauradas: npx tsx scripts/upload-images-public.ts --mode newsletter e --mode social (o cache reaproveita as chaves devolvidas quando o md5 bate)`,
     `Splice do ## d${position} e do ## d${position}-cards em 03-social.md (se o social já foi reescrito pro item que saiu): npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque d${position} (#13431), depois npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir}`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
@@ -1216,7 +1227,10 @@ export function buildRestoreSteps(
 export interface DisplacedRestoreInfo {
   displaced: { url: string; title: string; to_bucket: SourceBucket | null; backup_dir: string | null } | null;
   steps: string[];
+  /** Stdout do swap filho ilegível (cai no default RADAR). */
   warning?: string;
+  /** #14558: `warnings[]` do swap filho, repassados ao JSON do restore. */
+  child_warnings: string[];
 }
 
 /**
@@ -1239,13 +1253,14 @@ export function displacedRestoreInfo(editionDir: string, position: 1 | 2 | 3, ch
       displaced: null,
       steps: demotedPoolSteps(editionDir, "radar"),
       warning: `saída do swap filho ilegível (${(e as Error).message}); assumido o rebaixado do D${position} em radar (#14519)`,
+      child_warnings: [],
     };
   }
   const demoted = parsed.demoted;
   const toBucket = demoted && !demoted.dropped ? (demoted.to_bucket ?? null) : null;
   const backupDir = parsed.backup?.dir ?? null;
   const carried = (parsed.rerenders_needed ?? []).filter(
-    (s) => s.startsWith("CORRIGIR ANTES DO GATE") || s.startsWith("O item promovido era o do 4º post social"),
+    (s) => s.startsWith(GATE_BLOCKING_STEP_PREFIX) || s.startsWith("O item promovido era o do 4º post social"),
   );
   const steps = [
     ...carried,
@@ -1257,7 +1272,32 @@ export function displacedRestoreInfo(editionDir: string, position: 1 | 2 | 3, ch
   return {
     displaced: demoted ? { url: demoted.url, title: demoted.title, to_bucket: toBucket, backup_dir: backupDir } : null,
     steps,
+    child_warnings: Array.isArray(parsed.warnings) ? parsed.warnings.filter((w): w is string => typeof w === "string") : [],
   };
+}
+
+/**
+ * #14558: desfaz o seed do `--restore --from` no `01-approved.json` depois de
+ * o swap filho falhar. Só reverte se o arquivo ainda é o que o seed gravou:
+ * se o filho chegou a escrever, reverter apagaria a escrita dele, então o
+ * arquivo fica e a mensagem diz isso. Devolve a linha para o stderr.
+ */
+export function rollbackRestoreSeed(
+  approvedPath: string,
+  seed: { original: string; seeded: string } | null,
+): string {
+  if (!seed) return "01-approved.json não foi tocado pelo restore (item do backup já estava no pool).";
+  let current: string;
+  try {
+    current = readFileSync(approvedPath, "utf8");
+  } catch (e) {
+    return `AVISO: 01-approved.json ilegível depois da falha (${(e as Error).message}); o seed no RADAR pode ter ficado — conferir à mão.`;
+  }
+  if (current !== seed.seeded) {
+    return "AVISO: o swap filho alterou o 01-approved.json antes de falhar; o seed no RADAR NÃO foi desfeito — conferir o arquivo à mão.";
+  }
+  writeFilesVerified([{ path: approvedPath, content: seed.original }], "restore seed rollback");
+  return "Seed do item do backup no RADAR desfeito: 01-approved.json voltou ao estado anterior.";
 }
 
 /** Lê o manifest de um diretório de backup passado em `--from`. */
@@ -1360,20 +1400,40 @@ function restoreMain(argv: string[]): void {
     }
     let bucket = POOL_BUCKETS.find((b) => Array.isArray(approved[b]) &&
       (approved[b] as Record<string, unknown>[]).some((item) => urlsMatch(extractUrl(item), backup.manifest.url)));
+    // #14558: o seed vai só no 01-approved.json de propósito. No capped o swap
+    // filho localiza o promovido pela URL e, ausente, cai no
+    // `mirrorCappedSwapFallback`, que leva o item do 01-approved.json ao slot.
+    // Se o filho falhar, o seed é desfeito (abaixo) para não sobrar no RADAR.
+    let seed: { original: string; seeded: string } | null = null;
     if (!bucket) {
       bucket = "radar";
       approved.radar = [{ url: backup.manifest.url, title: backup.manifest.title },
         ...(Array.isArray(approved.radar) ? approved.radar : [])];
-      writeFilesVerified([{ path: approvedPath, content: JSON.stringify(approved, null, 2) + "\n" }], "restore seed");
+      const original = readFileSync(approvedPath, "utf8");
+      const seeded = JSON.stringify(approved, null, 2) + "\n";
+      writeFilesVerified([{ path: approvedPath, content: seeded }], "restore seed");
+      seed = { original, seeded };
     }
     const idx = (approved[bucket] as Record<string, unknown>[]).findIndex((item) => urlsMatch(extractUrl(item), backup.manifest.url));
-    const childStdout = execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
-      "--edition", edition ?? "000000", "--edition-dir", editionDir,
-      "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+    let childStdout: string;
+    try {
+      childStdout = execFileSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url),
+        "--edition", edition ?? "000000", "--edition-dir", editionDir,
+        "--promote", `${bucket}:${idx}`, "--demote", `d${position}`], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+    } catch (e) {
+      console.error(`Erro: o swap filho do --restore --from falhou (${(e as Error).message.split("\n")[0]}); nada foi restaurado.`);
+      console.error(rollbackRestoreSeed(approvedPath, seed));
+      process.exit(1);
+    }
     displacedInfo = displacedRestoreInfo(editionDir, position, childStdout);
     if (displacedInfo.warning) console.error(`AVISO: ${displacedInfo.warning}`);
   }
   const r = restoreSwapBackup(editionDir, backup, { force });
+  // #14558: avisos do swap filho (RADAR acima do teto, fonte ilegível...) não
+  // podem ficar só no stderr dele: o JSON do restore é o que o gate lê.
+  const restoreWarnings = displacedInfo
+    ? [...(displacedInfo.warning ? [displacedInfo.warning] : []), ...displacedInfo.child_warnings]
+    : [];
   const out = {
     restored_from: backup.dir,
     position: `d${position}`,
@@ -1381,6 +1441,7 @@ function restoreMain(argv: string[]): void {
     title: backup.manifest.title,
     ...r,
     ...(displacedInfo ? { displaced: displacedInfo.displaced } : {}),
+    ...(restoreWarnings.length > 0 ? { warnings: restoreWarnings } : {}),
     next_steps: buildRestoreSteps(
       editionDir,
       position,
@@ -1533,6 +1594,8 @@ function main(): void {
       ...[useMelhorPostReselectStep(editionDir, promotedUrl)].filter((x): x is string => x !== null),
     ],
   };
+
+  result.next_steps = result.rerenders_needed;
 
   // #14539: mesmos tetos do resto do pipeline (capRadar #1629, total #9785),
   // medidos no 01-approved-capped.json projetado — nunca no 01-approved.json,
@@ -1840,6 +1903,16 @@ function main(): void {
   if (keepArt.warning) {
     console.error(`AVISO: ${keepArt.warning}`);
     (result.warnings ??= []).push(keepArt.warning);
+  }
+
+  // #14542: o resumo e seus selos não podem sobreviver a uma troca de história.
+  // Só no caminho de escrita (dry-run já retornou), sem tocar o conteúdo editorial.
+  for (const name of ["04-pregate-summary.md", ".step-4-pregate.json", ".step-4-pregate-snapshot.json"]) {
+    const path = resolve(internalDir, name);
+    if (existsSync(path)) {
+      unlinkSync(path);
+      result.modified.deleted.push(path);
+    }
   }
 
   // 8. D1 trocado: zera whatsappUrl/metaDescriptionSuggestion do §4c.1b/§4c.1c

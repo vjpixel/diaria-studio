@@ -73,6 +73,8 @@ describe("buildRaffleCallout (#2725 → #9236: callout de intro só com o Sortei
       /dia 2 de julho, das 13h30 às 14h, no \[Google Meet\]\(https:\/\/meet\.google\.com\/nbs-jcut-ojj\)/,
     );
     assert.match(text, /Apareça para ver quem vai ganhar caneca/);
+    assert.doesNotMatch(text, /Núcleo|outra entre/);
+    assert.match(text, /Será uma caneca entre quem encontrou o erro intencional/);
     // não vaza `**` de wrap externo — quem envelopa é o injetor; e nenhum `**`
     // interno (#6869: negrito aninhado disparava stacked-intro-callouts).
     assert.ok(!text.includes("**"));

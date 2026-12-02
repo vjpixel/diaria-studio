@@ -353,7 +353,10 @@ export const GEO_ENTITY_QUESTIONS: readonly string[] = [
 /** Domínio checado nas respostas (sem protocolo/path — substring match). */
 export const GEO_TARGET_DOMAIN = "diar.ia.br";
 
-export type GeoProviderId = "anthropic" | "openai" | "google" | "perplexity";
+/** `codex` (#14555) não está em `GEO_PROVIDERS`: não é HTTP com API key, roda
+ * pelo Codex CLI na assinatura ChatGPT (`scripts/lib/geo-codex-provider.ts`),
+ * só com `--with-codex`. */
+export type GeoProviderId = "anthropic" | "openai" | "google" | "perplexity" | "codex";
 
 /**
  * Usage bruto de UMA chamada, extraído da resposta (#4904). Todos os campos
@@ -1270,6 +1273,13 @@ export interface GeoCitationRecord {
    * `docs/geo-citation-monitor-setup.md` § "Captura de usage e teto de
    * custo" pro raciocínio completo. */
   estimatedCostUsd?: number;
+  /** Só no provider `codex` (#14555): o domínio apareceu nas buscas/páginas
+   * que o Codex abriu (itens `web_search` do `--json`), citado ou não na
+   * resposta. `cited` segue sendo a citação NA RESPOSTA, comparável aos
+   * demais provedores. */
+  citedInSources?: boolean;
+  /** Snippet do domínio nas buscas do `codex`, quando `citedInSources`. */
+  sourcesSnippet?: string;
 }
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;

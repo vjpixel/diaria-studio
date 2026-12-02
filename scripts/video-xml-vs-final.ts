@@ -311,6 +311,17 @@ export interface BrutoLookup {
   archiveRoot: string | null;
   /** `{cache}/{AAMMDD}` da montagem; `null` = sem cache configurado nesta máquina. */
   montageEditionCache(edition: string): string | null;
+  /**
+   * Raiz do áudio de 16 kHz que esta comparação grava (`{raiz}/{AAMMDD}/bruto-16k.wav` e o wav do final).
+   * Ausente = `tmpdir()/diaria-video-xml-vs-final`. Teste passa um diretório próprio, para dois testes
+   * com a mesma edição nunca lerem o arquivo um do outro (#14590).
+   */
+  scratchRoot?: string;
+}
+
+/** Diretório do áudio de 16 kHz de uma edição: `{scratchRoot}/{AAMMDD}` (#14590). */
+export function xmlVsFinalScratchDir(edition: string, lookup?: Pick<BrutoLookup, "scratchRoot">): string {
+  return join(lookup?.scratchRoot ?? join(tmpdir(), "diaria-video-xml-vs-final"), edition);
 }
 
 export function defaultBrutoLookup(cacheFlag?: string, env: NodeJS.ProcessEnv = process.env): BrutoLookup {
@@ -463,7 +474,7 @@ export async function brutoWav(
   const montageConcat = join(workDir, MULTI_AUDIO_FILE);
   if ((pf.source.files?.length ?? 0) > 1 && existsSync(montageConcat)) {
     // Já está na linha do tempo global (a montagem conferiu a duração): só baixa para 16 kHz mono.
-    const fromMontage = join(tmpdir(), "diaria-video-xml-vs-final", edition, "bruto-16k-concat-montagem.wav");
+    const fromMontage = join(xmlVsFinalScratchDir(edition, lookup), "bruto-16k-concat-montagem.wav");
     const reusable = existsSync(fromMontage) && (bp.parts === null || validateOrEvictCachedBruto(fromMontage, bp.parts, pf.source.fps) === null);
     if (!reusable) {
       mkdirSync(dirname(fromMontage), { recursive: true });
@@ -480,7 +491,7 @@ export async function brutoWav(
   }
   if (bp.parts === null) return { wav: null, reason: `áudio do bruto ausente (${cached}) e ${bp.reason}` };
   const parts = bp.parts;
-  const own = join(tmpdir(), "diaria-video-xml-vs-final", edition, parts.length > 1 ? "bruto-multi-16k.wav" : "bruto-16k.wav");
+  const own = join(xmlVsFinalScratchDir(edition, lookup), parts.length > 1 ? "bruto-multi-16k.wav" : "bruto-16k.wav");
   if (existsSync(own) && validateOrEvictCachedBruto(own, parts, pf.source.fps) === null) return { wav: own };
   const local: string[] = [];
   for (const part of parts) {
@@ -604,7 +615,7 @@ export async function compareEdition(
     try {
       const finalPath = await fin.fetch();
       const tag = basename(finalPath).replace(/[^\w.-]+/g, "_");
-      const fwav = join(tmpdir(), "diaria-video-xml-vs-final", edition, `${tag}.16k.wav`);
+      const fwav = join(xmlVsFinalScratchDir(edition, opts.brutoLookup), `${tag}.16k.wav`);
       mkdirSync(dirname(fwav), { recursive: true });
       sh("ffmpeg", ["-hide_banner", "-v", "error", "-y", "-i", finalPath, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", fwav]);
       const loud = parseLoudnormJson(sh("ffmpeg", ["-hide_banner", "-nostats", "-i", finalPath, "-vn", "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"]).stderr);

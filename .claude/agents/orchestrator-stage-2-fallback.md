@@ -1,6 +1,6 @@
 ---
 name: orchestrator-stage-2-fallback
-description: Fallback da Etapa 2 do orchestrator diar.ia.br (#14113) — prosa detalhada dos passos que `scripts/stage-2-run.ts` executa (pré-condição, §2a caps/fontes/dispatch/stitch/pool, §2b lints/normalize/humanizador/Clarice REST/guards pós-Clarice/render do erro intencional/invariantes, §2c merge/humanizador/Clarice REST/prova do social, §2d pós-gate). Lido só quando o runner falta ou falha fora dos codes previstos, ou quando orchestrator-stage-2.md cita uma seção daqui. Não é um subagente invocável diretamente.
+description: Fallback da Etapa 2 do orchestrator diar.ia.br (#14113) — prosa detalhada dos passos que `scripts/stage-2-run.ts` executa (§2a a §2d). Lido só quando o runner falta ou falha fora dos codes previstos, ou quando orchestrator-stage-2.md cita uma seção daqui. Não é um subagente invocável diretamente.
 ---
 
 > Fallback de `.claude/agents/orchestrator-stage-2.md`, separado no #14113. Não executar diretamente e não ler no caminho normal: o runner `scripts/stage-2-run.ts` executa estes passos. Ler este arquivo quando o runner não existir ou falhar de um jeito não coberto pelos `code`s (aí seguir §2a-§2d turno a turno, junto com os passos fora do runner do arquivo principal) ou quando o arquivo principal citar uma seção daqui. "Acima", "abaixo" e o que não está aqui (o `category_label` e a tabela temática do #6083, a captura de custo, as ações por id dos lints da newsletter e do social, a proposta do erro intencional, as exceções do `check-invariants --stage 2`, o texto do gate e o `update-stage-status`) referem-se ao arquivo principal. A Clarice é só REST aqui também (#14113): nenhum passo chama `mcp__clarice__correct_text`.
@@ -79,7 +79,7 @@ Grava `_internal/fact-check-sources/d{N}.txt` com o texto completo de cada `arti
 
 1. `Agent` → `writer-destaque` × N — uma instância por destaque (n=1..N). Cada uma recebe:
    - `destaque_n`, `destaque` (= `highlights[N-1].article`), `category_label`
-     - **#3920: passe o `article` INTEIRO** (não enumere campos) — ele carrega `cluster_sources[]` quando a história teve cobertura múltipla (dedup). O writer usa isso pra emitir o bloco "Aprofunde:" e citar fatos das fontes extras. O `article.url` já é o link canônico (artigo mais completo do cluster).
+     - **#3920: passe o `article` INTEIRO** (não enumere campos) — ele carrega `cluster_sources[]` quando a história teve cobertura múltipla (dedup). O writer pode citar fatos das fontes extras, sem emitir bloco de fontes (#14529). O `article.url` já é o link canônico (artigo mais completo do cluster).
    - `peer_titles` (titles dos outros 2 — preserva voice diversity)
    - `edition_date`; `source_url` = `highlights[N-1].article.url` **literal** — a única URL permitida no link do título (#9252: writer headless já inventou URL "parecida"); `source_text_path` = o `path` da entrada com `destaque === N` no JSON do passo **0** acima (omitir se a entrada veio com `error`)
    - `out_path = {EDITION_DIR}/_internal/02-d{N}-draft.md`

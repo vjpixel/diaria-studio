@@ -32,6 +32,8 @@ export interface ApoioContact {
   /** Múltiplos emails — mitiga a ressalva de match exato da apoia.se. */
   emails: string[];
   notes: string;
+  /** Início do apoio no Núcleo para a caneca (#14546). */
+  nucleoStartedOn?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,6 +80,7 @@ export function parseContactsJsonl(raw: string): ApoioContact[] {
       name: String(parsed.name ?? ""),
       emails: normalizeEmailList(parsed.emails),
       notes: String(parsed.notes ?? ""),
+      ...(parsed.nucleoStartedOn ? { nucleoStartedOn: validateNucleoDate(parsed.nucleoStartedOn) } : {}),
       createdAt: String(parsed.createdAt ?? new Date(0).toISOString()),
       updatedAt: String(parsed.updatedAt ?? new Date(0).toISOString()),
     });
@@ -121,7 +124,26 @@ export function createContact(input: CreateContactInput, opts: CreateContactOpti
   };
 }
 
+export function validateNucleoDate(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
+    throw new Error("Início no Núcleo precisa ser uma data válida (AAAA-MM-DD)");
+  }
+  return value < "2026-12-01" ? "2026-12-01" : value;
+}
+
+/** Seis meses de calendário, limitando o dia ao último do mês de destino. */
+export function nucleoMugDueOn(start: string): string {
+  const date = new Date(validateNucleoDate(start));
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 6);
+  const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, last));
+  return date.toISOString().slice(0, 10);
+}
+
 export interface UpdateContactPatch {
+  nucleoStartedOn?: string;
   name?: string;
   emails?: string[];
   notes?: string;
@@ -144,6 +166,7 @@ export function applyContactUpdate(
   if (!name) throw new Error("apoios: campo 'name' não pode ficar vazio");
   return {
     ...contact,
+    ...(patch.nucleoStartedOn !== undefined ? { nucleoStartedOn: validateNucleoDate(patch.nucleoStartedOn) } : {}),
     name,
     emails,
     notes: patch.notes !== undefined ? patch.notes : contact.notes,
