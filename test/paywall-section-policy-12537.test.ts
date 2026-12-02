@@ -1,4 +1,8 @@
 import { describe, it } from "node:test";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { validateDomains, type PaywallEvidence } from "../scripts/validate-domains.ts";
 import { parseDestaques } from "../scripts/lib/destaques-parse.ts";
@@ -80,5 +84,49 @@ describe("#12537 — paywall por seção", () => {
     const source = "https://crescendo.ai/story";
     const text = md.replace(url, source);
     assert.equal(validateDomains(text, evidence(text, source)).ok, false);
+  });
+});
+
+describe("#12537 — candidato pago não chega ao pool", () => {
+  it("bloqueia Radar/Use Melhor após categorização, perda de flags e demotion", async () => {
+    const { applyLinkVerifyAnnotations, enforceHighlightOnlyPool } = await import("../scripts/stage-1-run.ts");
+    const source = "https://publisher.test/paid";
+    const verified = [{ url: source, finalUrl: `${source}-canonical`, verdict: "paywall" }];
+    const [paid] = applyLinkVerifyAnnotations([{ url: source, title: "Furo", flag: "editor_submitted" }], verified);
+    assert.equal(paid.highlight_only, true);
+    const free = { url: "https://openai.com/news" };
+    const data = enforceHighlightOnlyPool({
+      highlights: [{ article: paid }], runners_up: [{ article: paid }],
+      radar: [paid, { url: source }, free],
+      use_melhor: [{ url: verified[0].finalUrl }, paid, free],
+      video: [paid], lancamento: [free],
+    }, verified);
+    assert.deepEqual(data.radar, [free]);
+    assert.deepEqual(data.use_melhor, [free]);
+    assert.deepEqual(data.video, []);
+    assert.equal(data.highlights[0].article, paid);
+    assert.equal(data.runners_up[0].article, paid);
+    assert.deepEqual(data.lancamento, [free]);
+    assert.deepEqual(enforceHighlightOnlyPool({ radar: [paid] }, []).radar, []);
+  });
+  it("CLI rejeita retomada sem link-verify-all e URL paga fora de paywalls.ts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "paywall-missing-verification-"));
+    try {
+      const path = join(dir, "02-reviewed.md");
+      writeFileSync(path, "RADAR\nhttps://unknown-publisher.test/paid\n");
+      const result = spawnSync(process.execPath, ["--import", "tsx", resolve("scripts/validate-domains.ts"), path], { encoding: "utf8" });
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(JSON.parse(result.stdout).ok, false);
+      assert.equal(JSON.parse(result.stdout).paywall_violations[0].url, "https://unknown-publisher.test/paid");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("fail-closed sem link-verify-all para URL paga desconhecida e sem marcação", () => {
+    const source = "https://unknown-publisher.test/paid";
+    for (const section of ["RADAR", "USE MELHOR"]) {
+      assert.equal(validateDomains(`${section}\n${source}`, { requireVerification: true }).ok, false);
+    }
+    assert.equal(validateDomains(`RADAR\n${source}`, {
+      requireVerification: true, verified: [{ url: source, verdict: "accessible" }],
+    }).ok, true);
   });
 });

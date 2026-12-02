@@ -67,6 +67,8 @@ export function extractUrlsWithLines(md: string): Array<{ url: string; line: num
 }
 
 export interface PaywallEvidence {
+  /** CLI fails closed for URLs without an accessibility verdict. */
+  requireVerification?: boolean;
   manifest?: ManifestEntry[];
   factCheck?: FactCheckResult;
   verified?: Array<{ url: string; finalUrl?: string; verdict: string }>;
@@ -109,7 +111,8 @@ export function validateDomains(md: string, evidence: PaywallEvidence = {}): Dom
   const aggregator_violations: DomainViolation[] = [];
 
   for (const { url, line } of urls) {
-    if ((isPaywall(url) || paidUrls.has(url)) && !permitted(url, line)) {
+    if (((isPaywall(url) || paidUrls.has(url)) && !permitted(url, line))
+      || (evidence.requireVerification && !evidence.verified?.some(v => v.url === url || v.finalUrl === url) && !permitted(url, line))) {
       paywall_violations.push({ url, line, reason: "paywall" });
     } else if (isAggregator(url)) {
       // else-if: paywall tem precedência se ambos casarem (não acontece hoje
@@ -144,6 +147,7 @@ function main(): void {
     return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined;
   };
   const report = validateDomains(md, {
+    requireVerification: true,
     manifest: load("fact-check-sources/manifest.json"),
     factCheck: load("fact-check.json"),
     verified: load("link-verify-all.json"),

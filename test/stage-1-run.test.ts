@@ -1512,8 +1512,29 @@ describe("runStage1 --phase post-gate", () => {
     };
   }
 
+  it("#12537 post-gate remove paywall do pool mesmo sem flags após categorização", async () => {
+    return withTmpRoot("stage-1-paywall-pool-", async (root, editionDir) => {
+      const paid = { url: "https://unknown-publisher.test/paid" };
+      const free = { url: "https://openai.com/news" };
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {
+        highlights: [{ article: paid }], radar: [paid, free], use_melhor: [paid, free], lancamento: [free],
+      });
+      writeJson(root, `${editionDir}/_internal/link-verify-all.json`, [{ ...paid, verdict: "paywall" }]);
+      const { exec } = makeFakeExec(happyHandlers());
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+      const result = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps);
+      assert.equal(result.code, 0);
+      const approved = JSON.parse(readFileSync(resolve(root, editionDir, "_internal/01-approved.json"), "utf8"));
+      assert.deepEqual(approved.radar, [free]);
+      assert.deepEqual(approved.use_melhor, [free]);
+      assert.deepEqual(approved.highlights, [{ article: paid }]);
+      assert.deepEqual(approved.lancamento, [free]);
+    });
+  });
+
   it("--auto: aplica gate sem edição humana, pula re-render/validate-lancamentos", async () => {
     return withTmpRoot("stage-1-run-p5-auto-", (root, editionDir) => {
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
       writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo do inbox", "utf8");
       const { exec, calls } = makeFakeExec(happyHandlers());
       const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec, now: () => new Date("2026-04-23T08:00:00Z") }) } as Stage1RunDeps;
@@ -1557,6 +1578,7 @@ describe("runStage1 --phase post-gate", () => {
 
   it("--md: aplica gate + re-renderiza MD + valida lançamentos", async () => {
     return withTmpRoot("stage-1-run-p5-md-", (root, editionDir) => {
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
       writeFileSync(resolve(root, "data", "inbox.md"), "conteúdo", "utf8");
       const { exec, calls } = makeFakeExec(happyHandlers());
       const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec, now: () => new Date("2026-04-23T08:00:00Z") }) } as Stage1RunDeps;
@@ -1578,6 +1600,7 @@ describe("runStage1 --phase post-gate", () => {
   for (const mode of ["--auto", "--md"] as const) {
     it(`#14030 ${mode}: roda derive-editor-requests derive-stage1 antes do sentinel; falha não bloqueia`, async () => {
       return withTmpRoot(`stage-1-run-p5-derive-${mode.slice(2)}-`, (root, editionDir) => {
+        writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
         const { exec, calls } = makeFakeExec(happyHandlers({ "derive-editor-requests.ts": () => fail(1, "boom") }));
         const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
         const argv = ["--phase", "post-gate", "--edition", "260423", ...(mode === "--auto" ? ["--auto"] : ["--md", `${editionDir}/01-categorized.md`])];
@@ -1596,6 +1619,7 @@ describe("runStage1 --phase post-gate", () => {
 
   it("check-invariants pós-gate falha -> warn, NÃO bloqueia (sentinel ainda escrito)", async () => {
     return withTmpRoot("stage-1-run-p5-inv-", (root, editionDir) => {
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
       const { exec, calls } = makeFakeExec(happyHandlers({ "check-invariants.ts": () => fail(1, "bug downstream") }));
       const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
       return runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps).then((result) => {
@@ -1609,6 +1633,7 @@ describe("runStage1 --phase post-gate", () => {
   // sentinel); o aviso sobe pro relatório do post-gate.
   it("#11748 --auto: warning lancamento-has-product-signal vira nota e o sentinel é escrito", async () => {
     return withTmpRoot("stage-1-run-p5-lanc-signal-", (root, editionDir) => {
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
       const { exec, calls } = makeFakeExec(
         happyHandlers({
           "check-invariants.ts": () =>
@@ -1639,6 +1664,7 @@ describe("runStage1 --phase post-gate", () => {
 
   it("sentinel write falha -> warn, não bloqueia", async () => {
     return withTmpRoot("stage-1-run-p5-sentinel-", (root, editionDir) => {
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {});
       const { exec } = makeFakeExec(
         happyHandlers({ "pipeline-sentinel.ts": (args) => (args[0] === "write" ? fail(1, "erro") : ok("{}")) }),
       );

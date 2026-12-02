@@ -476,6 +476,27 @@ export function applyLinkVerifyAnnotations(articles: PoolArticle[], verifyResult
   return out;
 }
 
+/** #12537: preserve paid highlight candidates, exclude them from reader pool buckets.
+ * Verification URLs survive categorizer rewrites and highlight demotions.
+ */
+export function enforceHighlightOnlyPool<T extends Record<string, unknown>>(data: T, verified: LinkVerifyResult[]): T {
+  const paid = new Set(verified.filter(v => v.verdict === "paywall").flatMap(v => [v.url, v.finalUrl ?? v.url]));
+  for (const bucket of ["radar", "use_melhor", "video"]) {
+    const articles = data[bucket];
+    if (Array.isArray(articles)) (data as Record<string, unknown>)[bucket] = articles.filter(a =>
+      !a || typeof a !== "object" || !(a.highlight_only === true || a.verify_verdict === "paywall" || paid.has(a.url)));
+  }
+  return data;
+}
+
+function enforceStoredHighlightOnlyPool(deps: Stage1RunDeps, editionDir: string, path: string): void {
+  const absolute = resolve(deps.rootDir, path);
+  const data = JSON.parse(deps.readFile(absolute));
+  const verifyPath = resolve(deps.rootDir, internalPath(editionDir, "link-verify-all.json"));
+  const verified = deps.existsSync(verifyPath) ? JSON.parse(deps.readFile(verifyPath)) : [];
+  deps.writeFile(absolute, JSON.stringify(enforceHighlightOnlyPool(data, verified), null, 2) + "\n");
+}
+
 // ---------------------------------------------------------------------------
 // §1r — promover runners_up até 6 highlights (pura).
 // ---------------------------------------------------------------------------
@@ -1567,6 +1588,8 @@ async function runPostSelectRender(deps: Stage1RunDeps, opts: Stage1RunOptions, 
   // --- §1u-ter dedup evergreen ---
   step(deps, report, "dedup-evergreen-buckets (1u-ter)", "scripts/dedup-evergreen-buckets.ts", ["--in", categorizedPath, "--out", categorizedPath, "--past-editions", "data/past-editions.md"]);
 
+  enforceStoredHighlightOnlyPool(deps, editionDir, categorizedPath);
+
   // --- §1v renderizar MD ---
   const mdPath = `${editionDir}/01-categorized.md`;
   step(deps, report, "render-categorized-md (1v)", "scripts/render-categorized-md.ts", ["--in", categorizedPath, "--out", mdPath, "--edition", opts.edition, "--source-health", "data/source-health.json"]);
@@ -1722,6 +1745,8 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
       report.note("⚠️  validate-lancamentos pós-gate: URLs não-oficiais OU sem sinal de produto em LANÇAMENTOS — não bloqueia automaticamente.");
     }
   }
+
+  enforceStoredHighlightOnlyPool(deps, editionDir, approvedPath);
 
   // --- pós-gate-apply invariants (warn, nunca bloqueia — sentinel ainda é escrito) ---
   // #13844: final selection (including manual gate edits), in both modes.
