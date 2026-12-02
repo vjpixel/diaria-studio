@@ -32,6 +32,8 @@ O Worker resolve o token pela entrada reversa e passa o e-mail pela **mesma allo
 
 **Transição do `?email=`:** a var `APOIO_GATE_ACCEPT_EMAIL` (`[vars]` no `wrangler.toml`) vale `"true"` e mantém o `?email=` antigo aceito, porque o form "já apoia? entre com seu e-mail" e o link do mural do apoia.se ainda não levam token. Trocar para `"false"` e deployar desliga: o `?email=` passa a ser ignorado e o `?entrar=1` mostra "abra pelo link do e-mail" no lugar do form. Valor ilegível conta como `"false"`. O gate de CADASTRO (`/AAAA`, `/aniversarioAAAA`) não muda.
 
+**Pré-requisito para desligar o `?email=` (#14648):** hoje o aviso do guia é o único e-mail que leva o `?t=`, e ele é opcional: quem desmarca "Manual de Bolso" na página de preferências (kind `guia`, `scripts/lib/shared/apoio-preferencias.ts`) sai da tag do aviso (`scripts/sync-apoio-manual-de-bolso-tag-kit.ts`) e não recebe mais o link. Com o `?email=` ligado essa pessoa ainda entra pelo form; com `"false"`, ela continua pagando e vê só "abra pelo link do e-mail". Só trocar para `"false"` depois de existir outra porta com token para quem saiu do aviso (ex.: o token no e-mail da Retrospectiva, ou um reenvio do link sob demanda). A página de preferências já avisa, na descrição do Manual de Bolso, que desmarcar tira o link.
+
 Antes de cada e-mail de entrega com link para o gate: `npx tsx scripts/apoio-gate-tokens.ts --push` (pressupõe o custom field `apoio_token` criado no Kit; sem ele o script recusa o `--push`).
 
 ## Hosts antigos

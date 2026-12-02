@@ -287,6 +287,11 @@ describe("#14576 — links do e-mail de entrega levam o token", () => {
         return { id: 900 };
       },
       getBroadcast: async () => ({ subscriber_filter: JSON.parse(JSON.stringify(filter ?? buildTagFilter(42))) }),
+      // #14647: o --push confere campo e tokens da tag antes do rascunho.
+      listKitSubscribers: async () => [
+        { id: 1, email_address: "x@y.z", state: "active", fields: { apoio_nivel: "mantenedor", [APOIO_GATE_TOKEN_KIT_FIELD]: "tok" } },
+      ],
+      listTagSubscriberEmails: async () => ["x@y.z"],
       now: () => new Date("2026-12-02T12:00:00.000Z"),
       log: (m) => logs.push(m),
       out: () => {},

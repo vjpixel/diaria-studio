@@ -82,7 +82,9 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
   },
   guia: {
     label: "Manual de Bolso",
-    descricao: "O aviso do guia do mês.",
+    // #14648: o aviso é o e-mail que leva o link mágico (`?t=`) do guia;
+    // quem desmarca precisa saber que deixa de receber esse link.
+    descricao: "O aviso do guia do mês, com o link que abre o guia. Desmarcando, você deixa de receber esse link.",
     // O aviso do guia sai pelo Kit desde a #14545 (`publish-manual-de-bolso-kit.ts
     // --publico guia`); o sync com `--publico guia` aplica o opt-out.
     syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
