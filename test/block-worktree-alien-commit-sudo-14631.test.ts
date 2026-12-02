@@ -78,17 +78,38 @@ describe("#14631: opções do sudo que levam valor", () => {
     }
   });
 
-  it("`sudo -h` sozinho é help: não consome a palavra seguinte nem quebra", () => {
+  it("`sudo -h`: help no fim; `-h palavra` consome a palavra como host (got_host_flag)", () => {
     assert.equal(commandHasGitCommit("sudo -h"), false);
     assert.deepEqual(commitTargetDirs("sudo -h", base), []);
-    // `-h` sem valor colado: o git logo depois segue sendo o comando.
-    assert.equal(commandHasGitCommit("sudo -h git -C ../wt commit -m x"), true);
-    assert.deepEqual(commitTargetDirs("sudo -h git -C ../wt commit -m x", base), wt);
+    // No sudo real `git` vira o host e nenhum git roda.
+    assert.equal(commandHasGitCommit("sudo -h git -C ../wt commit -m x"), false);
+    // Discriminante do review: `foo` é o host e o git roda.
+    assert.equal(commandHasGitCommit("sudo -h foo git -C ../wt commit -m x"), true);
+    assert.deepEqual(commitTargetDirs("sudo -h foo git -C ../wt commit -m x", base), wt);
+    // Palavra seguinte com `-` ou `NOME=valor` não é host: segue o parse normal.
+    assert.equal(commandHasGitCommit("sudo -h -u root git -C ../wt commit -m x"), true);
+    assert.equal(commandHasGitCommit("sudo -h X=1 git -C ../wt commit -m x"), true);
     // `-hhost`: o valor vem colado, e o `t` de "host" não é lido como `-t type`.
     assert.equal(commandHasGitCommit("sudo -hhost git -C ../wt commit -m x"), true);
     assert.deepEqual(commitTargetDirs("sudo -hhost git -C ../wt commit -m x", base), wt);
     // Forma longa leva valor obrigatório.
     assert.deepEqual(commitTargetDirs("sudo --host h git -C ../wt commit -m x", base), wt);
+  });
+
+  it("opção longa abreviada por prefixo único (getopt_long)", () => {
+    for (const c of [
+      "sudo --us root git -C ../wt commit -m x",
+      "sudo --login-c x git -C ../wt commit -m x",
+      "sudo --au x git -C ../wt commit -m x",
+      "sudo --chd=.. git -C wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    // Nome exato sem valor vence o prefixo: `--login` não é `--login-class`.
+    assert.equal(commandHasGitCommit("sudo --login git -C ../wt commit -m x"), true);
+    // `--chdir` abreviado ainda troca o diretório do git.
+    assert.deepEqual(commitTargetDirs("sudo --chd .. git -C wt commit -m x", base), wt);
   });
 
   it("hook: `sudo -c x git -C <wt-alheio> commit` é negado", () => {

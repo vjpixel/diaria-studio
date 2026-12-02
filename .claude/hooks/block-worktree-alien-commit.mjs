@@ -654,10 +654,35 @@ const LOCAL_GIT_WRAPPERS = new Map([
     "sudo",
     {
       // getopt do sudo 1.9 (`parse_args.c`): "+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv".
-      // `-c class` e `-a type` levam valor (#14631). `-h` tem valor OPCIONAL, só
-      // colado (`-hhost`): `sudo -h` sozinho é o help e não consome a palavra seguinte.
+      // `-c class` e `-a type` levam valor (#14631). `-h` tem valor OPCIONAL
+      // (`-hhost` colado). Caso especial do `case 'h'` (`got_host_flag`): a palavra
+      // EXATAMENTE `-h` seguida de palavra que não começa com `-` e não é `NOME=valor`
+      // consome essa palavra como host (`sudo -h foo git …` roda o git);
+      // `sudo -h` no fim é o help.
       short: "aucgpCrtUTRD",
       optionalShort: "h",
+      optionalSeparate: "-h",
+      // Longas SEM valor: entram só para resolver abreviação (getopt_long aceita
+      // prefixo único; nome exato vence, `--login` não é `--login-class`).
+      longNoValue: [
+        "--askpass",
+        "--background",
+        "--bell",
+        "--preserve-env",
+        "--edit",
+        "--set-home",
+        "--help",
+        "--login",
+        "--remove-timestamp",
+        "--reset-timestamp",
+        "--list",
+        "--non-interactive",
+        "--preserve-groups",
+        "--stdin",
+        "--shell",
+        "--version",
+        "--validate",
+      ],
       long: [
         "--user",
         "--group",
@@ -682,6 +707,19 @@ const LOCAL_GIT_WRAPPERS = new Map([
 ]);
 
 /**
+ * Nome canônico de uma opção longa (#14631): exato vence; senão, prefixo único
+ * entre `long` e `longNoValue` (abreviação do getopt_long, `--us root`). Sem
+ * `longNoValue` no spec, ou prefixo ambíguo/desconhecido, devolve o nome como veio.
+ */
+function resolveLongOption(spec, name) {
+  if (!spec.longNoValue) return name;
+  const all = [...spec.long, ...spec.longNoValue];
+  if (all.includes(name)) return name;
+  const matches = all.filter((opt) => opt.startsWith(name));
+  return matches.length === 1 ? matches[0] : name;
+}
+
+/**
  * Pula o wrapper local em `words[start]` (com as opções e operandos dele) e
  * devolve o índice do comando repassado; os diretórios de `sudo -D` vão para
  * `cDirs`. `-1` quando `words[start]` não é wrapper local. Cacho de opções
@@ -700,13 +738,19 @@ function skipLocalGitWrapper(words, start, cDirs) {
     }
     if (w.startsWith("--")) {
       const eq = w.indexOf("=");
-      const name = eq > 0 ? w.slice(0, eq) : w;
+      const name = resolveLongOption(spec, eq > 0 ? w.slice(0, eq) : w);
       let value = eq > 0 ? w.slice(eq + 1) : undefined;
       if (eq < 0 && spec.long.includes(name)) {
         value = words[i + 1];
         i++;
       }
       if (spec.chdirLong.includes(name) && typeof value === "string") cDirs.push(value);
+      i++;
+      continue;
+    }
+    if (spec.optionalSeparate === w) {
+      const next = words[i + 1];
+      if (typeof next === "string" && !next.startsWith("-") && !ASSIGNMENT_RE.test(next)) i++;
       i++;
       continue;
     }
