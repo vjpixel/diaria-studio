@@ -267,10 +267,22 @@ export function partitionByCheckoutDivergence(
 }
 
 /** Pure: arquivos de run-log a ler em `data/` — o canônico + as cópias de conflito do OneDrive (`run-log-{Máquina}[-N].jsonl`, `run-log-predator-safeBackup-NNNN.jsonl`), onde um evento perdido no canônico pode ter sobrevivido (#9232). */
-export function selectRunLogFiles(dataDirEntries: string[], canonicalName = "run-log.jsonl"): string[] {
+export function selectRunLogFiles(
+  dataDirEntries: string[],
+  canonicalName = "run-log.jsonl",
+  /**
+   * `runLogExists(logPath)` (#14612): o histórico canônico existe mesmo sem o
+   * ativo no diretório — entre a rotação e o próximo append só há segmentos
+   * em `run-log-segments/`. `true` inclui o canônico (que `readRunLogText`
+   * lê com os segmentos) mesmo ausente da listagem.
+   */
+  canonicalHasHistory = false,
+): string[] {
   const stem = canonicalName.replace(/\.jsonl$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const copyRe = new RegExp(`^${stem}-.+\\.jsonl$`);
-  return dataDirEntries
+  const entries =
+    canonicalHasHistory && !dataDirEntries.includes(canonicalName) ? [canonicalName, ...dataDirEntries] : dataDirEntries;
+  return entries
     .filter((f) => f === canonicalName || copyRe.test(f))
     .sort((a, b) => (a === canonicalName ? -1 : b === canonicalName ? 1 : a < b ? -1 : a > b ? 1 : 0));
 }

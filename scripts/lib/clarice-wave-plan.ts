@@ -17,7 +17,7 @@
  * REUSO DELIBERADO — este módulo NÃO reimplementa nenhuma das duas máquinas
  * que já decidem coisas neste projeto:
  *   - Volume: `decideSemaphore`/`computeWeekPlan`/`baseVolumeFromLastSendDay`
- *     de `workers/brevo-dashboard/src/weekly-plan.ts`. Herda de graça o gate
+ *     de `scripts/lib/shared/brevo-dashboard-weekly-plan.ts`. Herda de graça o gate
  *     de spam do Postmaster (`resolveSpamSignal`, breaker 0,30%) — que é o
  *     que a #4428 pedia e que já está de pé, apesar da issue ter sido
  *     fechada como "aberta cedo demais".

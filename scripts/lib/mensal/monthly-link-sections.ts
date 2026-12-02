@@ -4,7 +4,7 @@
  * Parser de `data/monthly/{ciclo}/prioritized.md` pra extrair, por seção
  * editorial, quais URLs apareceram nela — fonte que alimenta a coluna
  * "Seção" nas tabelas de link do dashboard Clarice
- * (`workers/brevo-dashboard/src/render-links.ts`).
+ * (`scripts/lib/shared/brevo-dashboard-render-links.ts`).
  *
  * Formato real (conferido nos 4 ciclos existentes em `data/monthly/` —
  * correção feita na 2ª rodada da #4184 depois de generalizar errado a partir

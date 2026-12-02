@@ -1527,7 +1527,7 @@ export async function buildLinkTitlesByCycleForFallback(
 /**
  * #13994: assinatura do render do painel que os fallbacks recebem por
  * parâmetro — a mesma ordem posicional de `renderDashboardHtml`
- * (workers/brevo-dashboard/src/sections-core.ts), que é atribuível a este tipo.
+ * (scripts/lib/shared/brevo-dashboard-sections-core.ts), que é atribuível a este tipo.
  */
 export type DashboardFallbackRenderer = (
   campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number; linksStats?: BrevoLinksStats }>,

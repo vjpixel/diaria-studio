@@ -24,7 +24,7 @@
  * MÉDIA, não último dia isolado (260730, pedido do editor): a leitura é a
  * MÉDIA sobre os últimos `HEALTH_SAMPLE_DAYS` (mesma janela usada por TODAS
  * as outras métricas da aba Rampa — abertura, bounce, unsub — ver
- * `workers/brevo-dashboard/src/weekly-plan.ts`), não o dia mais recente
+ * `scripts/lib/shared/brevo-dashboard-weekly-plan.ts`), não o dia mais recente
  * isolado. Um dia isolado é ruidoso; a mesma janela das outras métricas
  * mantém a leitura comparável e consistente com o resto da tabela.
  *
@@ -161,7 +161,7 @@
  * `postmaster:spam` (`POSTMASTER_SPAM_KV_KEY`, INTOCADA — o breaker da Rampa,
  * `resolveSpamSignal`, não muda nada) — só domínios novos usam
  * `additionalPostmasterSpamKvKey(domain)` (`postmaster:spam:{domain}`, fonte
- * única com o consumidor em `workers/brevo-dashboard/src/brevo-diaria.ts`).
+ * única com o consumidor em `scripts/lib/shared/brevo-dashboard-diaria-tab.ts`).
  *
  * `diar.ia.br` tem 2 particularidades, ambas confirmadas ao vivo na sondagem
  * da #4973: (1) cobertura RALA (3 dias publicados em 21) é o caso NORMAL, não

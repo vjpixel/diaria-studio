@@ -5,7 +5,7 @@
  * Empurra o mapa CONTEÚDO→SEÇÃO editorial (Destaques/Use Melhor/Radar) de um
  * ciclo mensal pro KV do worker `clarice-dashboard`, sob a chave `secao:{ciclo}`
  * — fonte que alimenta a coluna "Seção" nas tabelas de link do dashboard
- * público (workers/brevo-dashboard/src/render-links.ts).
+ * público (scripts/lib/shared/brevo-dashboard-render-links.ts).
  *
  * Deliberadamente um script EXPLÍCITO, NUNCA chamado pelo caminho de render
  * do painel (decisão do editor, #4184) — o #4186 já documenta que abrir o

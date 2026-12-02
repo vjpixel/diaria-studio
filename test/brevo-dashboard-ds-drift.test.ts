@@ -4,15 +4,12 @@
  * Garante que os tokens DS no worker não driftem dos valores canônicos em
  * scripts/lib/shared/design-tokens.ts.
  *
- * Arquitetura pós-#2107: o arquivo `workers/brevo-dashboard/src/ds-tokens.generated.ts`
- * é GERADO por `scripts/generate-worker-tokens.ts` a partir de design-tokens.ts.
- * O Worker importa desse arquivo gerado em vez de duplicar valores manualmente.
- *
- * Este teste valida o arquivo gerado contra a fonte canônica — é a rede de CI
- * que falha se alguém esqueceu de regenerar após atualizar design-tokens.ts.
- * (O `pretest` e o `wrangler.toml [build]` garantem geração automática, mas o
- * teste continua como guard explícito para o caso de regeneração manual esquecida
- * num commit que inclui apenas a mudança de design-tokens.ts sem o generated.)
+ * Arquitetura pós-#13994/#14613: o render do painel mora em
+ * `scripts/lib/shared/brevo-dashboard-render-links.ts` e lê design-tokens.ts
+ * direto; o `ds-tokens.generated.ts` do brevo-dashboard foi removido (#14613).
+ * Este teste trava a paridade de DS/DS_TOKENS/DS_FONTS do render-links com a
+ * fonte canônica, e o sync do `ds-tokens.generated.ts` que o diaria-dashboard
+ * ainda importa.
  *
  * Também testa o formato da coluna "Enviado" com dia da semana (#2085).
  */
@@ -22,13 +19,13 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COLORS, FONTS } from "../scripts/lib/shared/design-tokens.ts";
-import { DS_COLORS, DS_FONTS } from "../workers/brevo-dashboard/src/ds-tokens.generated.ts";
+import { DS_TOKENS as DS_COLORS, DS_FONTS } from "../workers/brevo-dashboard/src/render-links.ts";
 import { DS_TOKENS, DS_FONTS as DS_FONTS_INDEX, renderDashboardHtml } from "../workers/brevo-dashboard/src/index.ts";
 import { generateTokensContent } from "../scripts/generate-worker-tokens.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-describe("ds-tokens.generated.ts — paridade com design-tokens.ts (#2084, #2107)", () => {
+describe("render-links DS_TOKENS — paridade com design-tokens.ts (#2084, #2107, #14613)", () => {
   test("DS_COLORS.brand espelha COLORS.brand (teal)", () => {
     assert.equal(DS_COLORS.brand, COLORS.brand);
   });
@@ -50,18 +47,18 @@ describe("ds-tokens.generated.ts — paridade com design-tokens.ts (#2084, #2107
   });
 });
 
-describe("ds-tokens.generated.ts DS_FONTS — paridade com design-tokens.ts (#2084, #2107)", () => {
+describe("render-links DS_FONTS — paridade com design-tokens.ts (#2084, #2107, #14613)", () => {
   test("DS_FONTS.sans espelha FONTS.sans (Geist → system sans)", () => {
     assert.equal(DS_FONTS.sans, FONTS.sans);
   });
 });
 
-describe("index.ts re-exporta tokens gerados sem drift (#2107)", () => {
-  test("DS_TOKENS (re-export do index) é idêntico a DS_COLORS do generated", () => {
+describe("index.ts re-exporta os tokens do render-links sem drift (#2107)", () => {
+  test("DS_TOKENS (re-export do index) é idêntico ao do render-links", () => {
     assert.deepEqual(DS_TOKENS, DS_COLORS);
   });
 
-  test("DS_FONTS do index é idêntico ao DS_FONTS do generated", () => {
+  test("DS_FONTS do index é idêntico ao DS_FONTS do render-links", () => {
     assert.deepEqual(DS_FONTS_INDEX, DS_FONTS);
   });
 });
@@ -220,7 +217,8 @@ describe("renderDashboardHtml: coluna Enviado inclui dia da semana (#2085)", () 
 describe("ds-tokens.generated.ts: sync gerado×fonte (#2125)", () => {
   const expectedContent = generateTokensContent(COLORS, FONTS);
 
-  for (const worker of ["brevo-dashboard", "diaria-dashboard"]) {
+  // brevo-dashboard saiu da lista no #14613 (arquivo gerado removido).
+  for (const worker of ["diaria-dashboard"]) {
     test(`workers/${worker}/src/ds-tokens.generated.ts está em sync com generate-worker-tokens.ts`, () => {
       const generatedPath = resolve(__dirname, `../workers/${worker}/src/ds-tokens.generated.ts`);
       const actualContent = readFileSync(generatedPath, "utf8");
