@@ -328,25 +328,43 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
     assert.equal(verifyManualDeBolsoAudience(buildTagFilter(7), f).verified, false);
   });
 
-  it("o sync da tag do guia aplica o opt-out do kind \"guia\"; a Hora Prática não tem opt-out (#14537, #14579)", async () => {
+  it("o sync de cada tag aplica o opt-out do próprio kind: \"guia\" e \"hora-pratica\" (#14537, #14579)", async () => {
     const root = rootWith({ enabled: true, piloto_niveis: ["patrono"] });
-    const prefStore = await prefStoreWith({ "saiu@x.com": ["guia"], "outro@x.com": ["stack"] });
-    let lido = false;
-    const espiao: PrefStoreDeps = {
-      listKeys: async (p) => {
-        lido = true;
-        return prefStore.listKeys(p);
-      },
-      getText: prefStore.getText,
-    };
+    const prefStore = await prefStoreWith({ "saiu@x.com": ["guia"], "outro@x.com": ["stack"], "sem-aula@x.com": ["hora-pratica"] });
 
-    const hora = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "hora-pratica", push: false, forceBlastRadius: false, log: silent, prefStore: espiao });
-    assert.equal(hora.optOut, undefined);
-    assert.equal(lido, false, "Hora Prática não lê o store");
+    // A aula ao vivo entrou na central em 02/12/2026: quem desmarcou sai do
+    // conjunto desejado da tag do Núcleo, e só quem desmarcou ELA.
+    const hora = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "hora-pratica", push: true, forceBlastRadius: false, log: silent, prefStore });
+    assert.equal(hora.optOut?.kind, "hora-pratica");
+    assert.deepEqual([...(hora.optOut?.hashes ?? [])], [await prefEmailHash("sem-aula@x.com")]);
     assert.equal(hora.tagName, "tag-do-nucleo");
     assert.deepEqual([...hora.niveis], ["patrono"]);
+    const regHora = { added: [] as string[], removed: [] as string[] };
+    const rHora = await runKitApoioTagSync({
+      ...hora,
+      forceBlastRadius: true,
+      deps: {
+        findTagId: async () => 8,
+        createTag: async () => ({ id: 8 }),
+        fetchTagMembers: async () => [{ id: 1, email: "sem-aula@x.com" }, { id: 2, email: "saiu@x.com" }],
+        fetchDesiredMembers: async () => [
+          { id: 1, email: "sem-aula@x.com" },
+          { id: 2, email: "saiu@x.com" },
+          { id: 3, email: "nova@x.com" },
+        ],
+        applyAdd: async (m) => {
+          regHora.added.push(m.email);
+        },
+        applyRemove: async (m) => {
+          regHora.removed.push(m.email);
+        },
+      },
+    });
+    assert.equal(rHora.failed, 0);
+    assert.deepEqual(regHora.removed, ["sem-aula@x.com"], "quem desmarcou a aula sai da tag; quem desmarcou só o guia fica");
+    assert.deepEqual(regHora.added, ["nova@x.com"]);
 
-    const guia = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "guia", push: true, forceBlastRadius: false, log: silent, prefStore: espiao });
+    const guia = await buildManualDeBolsoTagSyncOptions({ rootDir: root, publico: "guia", push: true, forceBlastRadius: false, log: silent, prefStore });
     assert.equal(guia.tagName, "tag-do-guia");
     assert.equal(guia.optOut?.kind, "guia");
     assert.deepEqual([...(guia.optOut?.hashes ?? [])], [await prefEmailHash("saiu@x.com")]);
@@ -385,6 +403,15 @@ describe("#14545 — audiências Kit do guia e da Hora Prática", () => {
       prefStore: { listKeys: async () => assert.fail("store lido com o piloto desligado"), getText: async () => null },
     });
     assert.equal(guia.optOut, undefined);
+    const hora = await buildManualDeBolsoTagSyncOptions({
+      rootDir: root,
+      publico: "hora-pratica",
+      push: false,
+      forceBlastRadius: false,
+      log: silent,
+      prefStore: { listKeys: async () => assert.fail("store lido com o piloto desligado"), getText: async () => null },
+    });
+    assert.equal(hora.optOut, undefined);
   });
 
   it("público desconhecido é erro, nunca default", () => {
@@ -620,6 +647,27 @@ function kitDeps(
 const KIT_ARGV = ["--aamm", "2612", "--publico", "guia", "--assunto", "Manual de dezembro", "--corpo", "/tmp/email.html"];
 
 describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", () => {
+  it("#14537: o rodapé da central de preferências entra no convite da Hora Prática e no aviso do guia, só com o piloto ligado", async () => {
+    for (const publico of ["hora-pratica", "guia"] as const) {
+      for (const enabled of [true, false]) {
+        const t = kitDeps();
+        let html = "";
+        t.deps.rootDir = rootWith({ enabled, piloto_niveis: ["patrono"] });
+        const create = t.deps.createBroadcast;
+        t.deps.createBroadcast = async (input, config) => {
+          html = input.content;
+          return create(input, config);
+        };
+        const argv = [...KIT_ARGV, "--push"];
+        argv[3] = publico;
+        assert.equal(await runPublishManualDeBolsoKit(argv, t.deps), 0, `${publico} enabled=${enabled}`);
+        assert.equal(html.includes("{% if subscriber.pref_token != blank %}"), enabled, `${publico} enabled=${enabled}`);
+        assert.equal(html.includes("/preferencias?t={{ subscriber.pref_token }}"), enabled, `${publico} enabled=${enabled}`);
+        assert.ok(html.includes("<p>corpo</p>"));
+      }
+    }
+  });
+
   it("dry-run: 0 sem tocar no Kit nem gravar estado", async () => {
     const t = kitDeps();
     assert.equal(await runPublishManualDeBolsoKit(KIT_ARGV, t.deps), 0);

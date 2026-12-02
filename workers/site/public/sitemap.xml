@@ -1319,14 +1319,6 @@
   <url>
     <loc>https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao</loc>
     <lastmod>2026-11-30</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-11-30T00:00:00.000Z</news:publication_date>
-      <news:title>Seu Claude sabota tarefas? A Anthropic diz que não</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos</loc>
@@ -1350,6 +1342,18 @@
       </news:publication>
       <news:publication_date>2026-12-02T00:00:00.000Z</news:publication_date>
       <news:title>Sua empresa foi invadida? Pode faltar socorro</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes</loc>
+    <lastmod>2026-12-03</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-03T00:00:00.000Z</news:publication_date>
+      <news:title>Amazon lança Ergo, modelo aberto para programar com agentes</news:title>
     </news:news>
   </url>
 </urlset>

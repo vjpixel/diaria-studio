@@ -3,7 +3,8 @@
  *
  * Núcleo PURO da central de preferências dos e-mails do apoio: quem apoia
  * escolhe quais e-mails de recompensa recebe (Retrospectiva do Mês, Claude em
- * Dia, Atualiza AI, Manual de Bolso). Decisão do editor no briefing 261201b:
+ * Dia, Atualiza AI, Manual de Bolso e o convite da Hora Prática, a aula ao
+ * vivo do mês). Decisão do editor no briefing 261201b:
  * página em Worker, token por assinante no padrão do `voto_token`, store
  * próprio lido pelos `sync-apoio-*-tag-kit.ts`, piloto só no Núcleo
  * (`patrono`), com a lista de níveis num lugar só (`platform.config.json` →
@@ -52,7 +53,7 @@ import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 /** Ids estáveis dos e-mails do apoio que a pessoa pode deixar de receber. A
  *  edição diária fica fora de propósito: não é recompensa de apoio, e o
  *  descadastro dela é o normal do Kit. */
-export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia"] as const;
+export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica"] as const;
 export type ApoioEmailKind = (typeof APOIO_EMAIL_KINDS)[number];
 
 export interface ApoioEmailKindInfo {
@@ -87,6 +88,17 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
     descricao: "O aviso do guia do mês, com o link que abre o guia. Desmarcando, você deixa de receber esse link.",
     // O aviso do guia sai pelo Kit desde a #14545 (`publish-manual-de-bolso-kit.ts
     // --publico guia`); o sync com `--publico guia` aplica o opt-out.
+    syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
+  },
+  // #14537 (pedido do editor, 02/12/2026): a PR #14635 deixou o convite da
+  // aula ao vivo de fora; entra como kind próprio. Registro gravado antes
+  // deste kind não o tem em `optouts`, então quem já escolheu segue
+  // recebendo o convite (o default é receber).
+  "hora-pratica": {
+    label: "Hora Prática",
+    descricao: "O convite da aula ao vivo do mês, com o link da sala. Desmarcando, você deixa de receber o convite.",
+    // O convite sai pelo Kit (`publish-manual-de-bolso-kit.ts --publico
+    // hora-pratica`); o sync com `--publico hora-pratica` aplica o opt-out.
     syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
   },
 };
