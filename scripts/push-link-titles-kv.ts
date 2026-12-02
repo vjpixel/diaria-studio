@@ -7,7 +7,7 @@
  * `scripts/push-link-sections-kv.ts` (#4184), mesma estrutura, trocando o
  * mapa de SEÇÃO pelo de TÍTULO. Fonte que alimenta o rótulo legível da coluna
  * "Conteúdo" nas tabelas de link do dashboard público
- * (workers/brevo-dashboard/src/render-links.ts) — substitui rótulos opacos
+ * (scripts/lib/shared/brevo-dashboard-render-links.ts) — substitui rótulos opacos
  * derivados de URL (ex: "B0249coGp (link.amazon)") pelo título editorial já
  * escrito em `prioritized.md` (ex: "Como ter acesso à Alexa+").
  *

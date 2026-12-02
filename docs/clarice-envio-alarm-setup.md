@@ -2,7 +2,7 @@
 
 Issue: [#5058](https://github.com/vjpixel/diaria-studio/issues/5058).
 
-`scripts/clarice-envio-alarm.ts` + `scripts/lib/clarice-envio-alarm.ts` fecham o buraco de observabilidade encontrado ao vivo em 260811: a task `Diaria-Clarice-Envio` (19:00 BRT, planeja e agenda a onda Clarice do dia seguinte) falhou em rate limit transitório da Brevo e o único sinal foi um unit systemd vermelho que ninguém olha — a onda de 12/08 só existiu porque o editor montou à mão.
+`scripts/clarice-envio-alarm.ts` + `scripts/lib/clarice-envio-alarm.ts` fecham o buraco de observabilidade encontrado ao vivo em 260811: a task `Diaria-Clarice-Envio` (hoje 19:10 BRT, 19:00 até o #5826; planeja e agenda a onda Clarice do dia seguinte) falhou em rate limit transitório da Brevo e o único sinal foi um unit systemd vermelho que ninguém olha — a onda de 12/08 só existiu porque o editor montou à mão.
 
 ## O que ele checa
 
@@ -17,9 +17,9 @@ Issue: [#5058](https://github.com/vjpixel/diaria-studio/issues/5058).
 
 Reconsultar `GET /api/campaigns` ao vivo seria uma 2ª fonte de verdade — e uma 2ª chance de bater no mesmo rate limit que motivou a issue. O relatório que `runEnvio` já escreve é local, determinístico, e cobre os dois modos de falha que a issue pede: "morreu com erro" (`-abort`) e "rodou, saiu exit 0, mas não agendou nada" (qualquer pausa fora da lista OK, ou um bug futuro que produza um `reportId` inesperado).
 
-## Horário: 20:30 BRT
+## Horário: 22:45 BRT (20:30 até o #6831)
 
-1h30 depois da task das 19:00 — folga suficiente pro retry-com-backoff embutido em `clarice-envio-run.ts` (#5058, até 3 tentativas, cap de 35min cada, ~1h10 no pior caso) esgotar **antes** desta checagem rodar. Rodar cedo demais alarmaria em cima de um retry ainda em curso que teria sucesso minutos depois.
+Desde o #6831 (02/09/2026) o alarme roda às 22:45, 3h35 depois da task das 19:10: o teto por tentativa do retry de `clarice-envio-run.ts` subiu de 35min para 70min e o pior caso passou de ~1h10. Detalhe em `docs/scheduled-tasks-registry.md`. O raciocínio original, que vale com os números novos: 20:30 era 1h30 depois da task (então às 19:00) — folga suficiente pro retry-com-backoff embutido em `clarice-envio-run.ts` (#5058, até 3 tentativas, cap de 35min cada, ~1h10 no pior caso) esgotar **antes** desta checagem rodar. Rodar cedo demais alarmaria em cima de um retry ainda em curso que teria sucesso minutos depois.
 
 ## Idempotência
 
@@ -39,7 +39,7 @@ Reconsultar `GET /api/campaigns` ao vivo seria uma 2ª fonte de verdade — e um
 
 1. Abra o relatório citado no e-mail (`data/clarice-subscribers/envio-reports/{reportId}.md`, também na superfície de Relatórios do Studio, `/relatorios`) — a causa exata está lá.
 2. Se for algo que só o editor resolve (crédito Brevo, store desatualizado, teste A/B/C precisa de assunto novo), monte a onda manualmente via `/diaria-clarice-envio` (skill manual) — não espere a task de amanhã sozinha, ela só monta a onda de 1 dia à frente.
-3. Se o e-mail disser que **nenhum relatório foi encontrado** (em vez de citar um `reportId`), a task de 19:00 nem chegou a rodar — verifique `systemctl --user status diaria-clarice-envio.service` / `journalctl --user -u diaria-clarice-envio.service -n 100`.
+3. Se o e-mail disser que **nenhum relatório foi encontrado** (em vez de citar um `reportId`), a task de 19:10 nem chegou a rodar — verifique `systemctl --user status diaria-clarice-envio.service` / `journalctl --user -u diaria-clarice-envio.service -n 100`.
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 

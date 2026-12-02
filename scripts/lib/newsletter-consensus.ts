@@ -7,6 +7,7 @@ import { isNonDescriptiveTitle } from "./placeholder-title-guard.ts";
 import { categorizeWithRule, isArticleAIRelevant } from "./launch-heuristics.ts";
 import { isNonAITopic } from "./ai-relevance.ts";
 import { CONFIG } from "./config.ts";
+import { FUNNEL_STAGES } from "./stage1-funnel.ts";
 
 export interface ConsensusLink {
   url: string; title: string; score: number | null; newsletter: string; destino: string;
@@ -198,11 +199,106 @@ export function renderNewsletterConsensus(items: NewsletterConsensus[]): string[
   return ["## Consenso de assuntos das newsletters (informativo, não bloqueia)",
     "| Assunto | Nº | Newsletters | Score do melhor link | Onde está | URL |", "| --- | --- | --- | --- | --- | --- |",
     ...items.map((i) => `| ${cell(i.title)} | ${i.count} | ${cell(i.newsletters.join(", "))}${i.the_news ? " (IA no The News)" : ""} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE — pontuar com scorer")} | ${cell(i.destino)} | ${cell(i.url)} |`),
-    ...(!items.length ? ["Nenhum assunto de 2+ newsletters ou de IA do The News identificado."] : []), ""];
+    // Linha em branco antes do texto solto: em GFM, linha sem pipe colada na tabela vira linha da tabela.
+    ...(!items.length ? ["", "Nenhum assunto de 2+ newsletters ou de IA do The News identificado."] : []), ""];
+}
+
+/** Item do `_internal/stage1-funnel.json` (#9372) que o Status do gate lê. */
+export interface ConsensusFunnelItem {
+  url: string; outcome?: string; exit_stage?: string | null; reason?: string | null;
+  /** #14629: URLs de origem (redirect resolvido na verificação) que o funil registrou. */
+  source_urls?: string[];
+}
+/**
+ * #14615: funil do Stage 1 para o motivo de saída. `missing`/`invalid` não quebram
+ * o gate: todo item fora da edição sai "Saiu: desconhecido" e o bloco ganha um aviso.
+ */
+export type ConsensusFunnel =
+  | { status: "ok"; items: ConsensusFunnelItem[] }
+  | { status: "missing" | "invalid"; detail?: string };
+
+/**
+ * #14615: `exit_stage` do funil → motivo em 1 palavra (mapeamento do editor na issue).
+ * `aggregator_expand`, `scored` e `finalize` não estavam na tabela da issue: `finalize` é o
+ * corte por score/cap de seção e `scored` é a pontuação, então caem em "score";
+ * `aggregator_expand` é o agregador do inbox trocado pelos links dele.
+ */
+export const EXIT_STAGE_WORD: Readonly<Record<string, string>> = {
+  verify: "inacessível",
+  aggregator_expand: "agregador",
+  dedup: "repetido",
+  cluster: "duplicado",
+  date_window: "antigo",
+  date_review: "antigo",
+  categorize: "descartado",
+  scoring_pool: "score",
+  scored: "score",
+  finalize: "score",
+  post_select: "score",
+  gate1: "cortado",
+};
+export const UNKNOWN_EXIT_WORD = "desconhecido";
+/** Aprovado no gate 1 e fora da edição final: saiu depois do Stage 1 (Etapas 2-4). */
+export const REMOVED_AFTER_GATE1_WORD = "removido";
+
+/**
+ * Ordem do funil, para escolher a saída mais adiantada quando o grupo tem várias URLs.
+ * #14629: derivada de `FUNNEL_STAGES` (a coleta nunca é etapa de saída), para uma etapa
+ * nova do funil entrar na posição certa sem edição aqui.
+ */
+export const EXIT_ORDER: readonly string[] = FUNNEL_STAGES.map((s) => s.id).filter((id) => id !== "collected");
+
+/**
+ * #14619: na etapa `verify`, o veredito gravado no motivo do funil
+ * ("verificação de acessibilidade: paywall (known-paywall domain)") separa paywall
+ * e agregador de site inacessível. Sem veredito no motivo (funil antigo), "inacessível".
+ */
+const VERIFY_VERDICT_WORD: Readonly<Record<string, string>> = { paywall: "paywall", aggregator: "agregador", blocked: "inacessível" };
+
+export function exitWord(item: ConsensusFunnelItem | undefined): string {
+  if (!item) return UNKNOWN_EXIT_WORD;
+  if (item.outcome === "approved") return REMOVED_AFTER_GATE1_WORD;
+  if (item.exit_stage === "verify" && typeof item.reason === "string") {
+    const verdict = /: ([a-z_]+)(?: \(|$)/.exec(item.reason)?.[1];
+    if (verdict && VERIFY_VERDICT_WORD[verdict]) return VERIFY_VERDICT_WORD[verdict];
+  }
+  return (item.exit_stage && EXIT_STAGE_WORD[item.exit_stage]) || UNKNOWN_EXIT_WORD;
+}
+
+const SECTION_LABEL: Readonly<Record<string, string>> = {
+  destaque: "DESTAQUE", radar: "RADAR", lancamento: "LANÇAMENTOS", "lançamento": "LANÇAMENTOS", "lançamentos": "LANÇAMENTOS",
+  lancamentos: "LANÇAMENTOS", use_melhor: "USE MELHOR", "use melhor": "USE MELHOR", video: "VÍDEOS", "vídeo": "VÍDEOS",
+  "vídeos": "VÍDEOS", videos: "VÍDEOS",
+};
+/** `destino` do consenso ("D2, RADAR", "use_melhor") → seção do leitor ("DESTAQUE, RADAR", "USE MELHOR"). */
+export function sectionLabel(destino: string): string {
+  const parts = destino.split(",").map((p) => p.trim()).filter(Boolean).map((p) =>
+    /^d\d+$/i.test(p) ? "DESTAQUE" : SECTION_LABEL[p.toLowerCase()] ?? p.toUpperCase());
+  return [...new Set(parts)].join(", ");
+}
+
+/**
+ * #14615: coluna Status do resumo do gate 4. Na edição → `Entrou (SEÇÃO)`; fora →
+ * `Saiu: {palavra}` pelo funil. Grupo com várias URLs: vale a do melhor link, senão a
+ * saída mais adiantada no funil (a que chegou mais perto da edição).
+ */
+export function consensusStatus(i: NewsletterConsensus, funnel: ConsensusFunnel, keyOf: (url: string) => string = (u) => u): string {
+  if (!i.destino.startsWith(outside)) return `Entrou (${sectionLabel(i.destino)})`;
+  if (funnel.status !== "ok") return `Saiu: ${UNKNOWN_EXIT_WORD}`;
+  const keys = new Set([i.url, ...i.urls].map(keyOf));
+  // #14629: o link da newsletter pode ser a URL de origem (redirect) que o funil resolveu.
+  const funnelKeys = (f: ConsensusFunnelItem) => [f.url, ...(Array.isArray(f.source_urls) ? f.source_urls : [])]
+    .filter((u): u is string => typeof u === "string").map(keyOf);
+  const hits = funnel.items.filter((f) => typeof f?.url === "string" && funnelKeys(f).some((k) => keys.has(k)));
+  const best = hits.find((f) => funnelKeys(f).includes(keyOf(i.url)));
+  const rank = (f: ConsensusFunnelItem) => f.outcome === "approved" ? EXIT_ORDER.length : EXIT_ORDER.indexOf(f.exit_stage ?? "");
+  const chosen = best ?? [...hits].sort((a, b) => rank(b) - rank(a))[0];
+  return `Saiu: ${exitWord(chosen)}`;
 }
 
 /** #14498: resumo do gate; a auditoria completa mantém todos os grupos e motivos. */
-export function renderNewsletterConsensusSummary(items: NewsletterConsensus[]): string[] {
+export function renderNewsletterConsensusSummary(items: NewsletterConsensus[],
+  funnel: ConsensusFunnel = {status: "missing"}, keyOf: (url: string) => string = (u) => u): string[] {
   const top = items.filter((i) => i.count >= 2)
     .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || b.count - a.count)
     .slice(0, 10);
@@ -211,8 +307,11 @@ export function renderNewsletterConsensusSummary(items: NewsletterConsensus[]): 
     try { return new URL(i.url).hostname.replace(/^www\./, ""); }
     catch { return "domínio indisponível"; }
   };
+  const funnelWarning = funnel.status === "ok" || !top.some((i) => i.destino.startsWith(outside)) ? []
+    : ["", `⚠️ Funil do Stage 1 ${funnel.status === "missing" ? "ausente" : "ilegível"} (_internal/stage1-funnel.json${funnel.detail ? `: ${cell(funnel.detail)}` : ""}): motivo de saída "${UNKNOWN_EXIT_WORD}".`];
   return ["## Assuntos citados em 2+ newsletters (top 10 por score)",
-    "| Assunto | Newsletters | Score | Na edição |", "| --- | --- | --- | --- |",
-    ...top.map((i) => `| ${cell(subject(i))} | ${cell(i.newsletters.join(", "))} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE")} | ${i.destino.startsWith(outside) ? "—" : `✅ ${cell(i.destino)}`} |`),
-    ...(!top.length ? ["Nenhum assunto citado em 2+ newsletters identificado."] : []), ""];
+    "| Assunto | Newsletters | Score | Status |", "| --- | --- | --- | --- |",
+    ...top.map((i) => `| ${cell(subject(i))} | ${cell(i.newsletters.join(", "))} | ${i.score ?? (i.score_warning ? `FALHA FETCH: ${cell(i.score_warning)}` : "PENDENTE")} | ${cell(consensusStatus(i, funnel, keyOf))} |`),
+    // Texto solto separado da tabela por linha em branco (senão o GFM o lê como linha da tabela).
+    ...(!top.length ? ["", "Nenhum assunto citado em 2+ newsletters identificado."] : []), ...funnelWarning, ""];
 }

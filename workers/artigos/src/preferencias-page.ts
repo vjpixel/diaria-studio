@@ -1,0 +1,95 @@
+/**
+ * workers/artigos/src/preferencias-page.ts (#14537, fatia 2)
+ *
+ * HTML da central de preferências dos e-mails do apoio: o formulário (uma
+ * caixa por e-mail, marcada = "quero receber") e a tela de erro. Mesmo estilo
+ * mínimo de `voto-tema-page.ts`: sem framework, CSS inline, `noindex`.
+ */
+import {
+  APOIO_EMAIL_KINDS,
+  APOIO_EMAIL_KIND_INFO,
+  type ApoioEmailKind,
+} from "../../../scripts/lib/shared/apoio-preferencias.ts";
+
+function htmlEscape(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+const BASE_STYLE = `
+  :root { --teal: #00A0A0; --ink: #171411; --paper: #FBFAF6; --rule: #EBE5D0; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; margin: 0; background: var(--paper); color: var(--ink); line-height: 1.55; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .sub { color: #6b6558; margin: 0 0 24px; }
+  .opcao { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; cursor: pointer; }
+  .opcao input { margin-top: 5px; width: 18px; height: 18px; accent-color: var(--teal); flex: none; }
+  .opcao span { display: block; color: #6b6558; font-size: 0.9rem; }
+  .cta { display: inline-block; background: var(--teal); color: #fff; padding: 12px 22px; border-radius: 8px; font-weight: 600; border: none; font-size: 1rem; cursor: pointer; margin-top: 8px; }
+  .salvo { background: #eafafa; border: 1px solid var(--teal); padding: 10px 14px; border-radius: 8px; margin-bottom: 20px; font-size: 0.95rem; }
+  .nota { color: #6b6558; font-size: 0.85rem; margin-top: 24px; }
+  .erro { background: #fdeceb; border: 1px solid #e08a80; padding: 16px; border-radius: 8px; }
+`;
+
+function shell(title: string, body: string): string {
+  return `<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${htmlEscape(title)} · diar.ia.br</title>
+<style>${BASE_STYLE}</style>
+</head>
+<body>
+<main>${body}</main>
+</body>
+</html>`;
+}
+
+export interface PreferenciasPageOptions {
+  /** E-mail já mascarado (`maskEmail`), nunca o endereço inteiro. */
+  emailMascarado: string;
+  optouts: readonly ApoioEmailKind[];
+  /** Path relativo do POST (`/preferencias?t=...`). */
+  actionPath: string;
+  /** `true` na resposta do POST: mostra a confirmação acima do formulário. */
+  salvo: boolean;
+}
+
+export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
+  const optouts = new Set(opts.optouts);
+  const caixas = APOIO_EMAIL_KINDS.map((k) => {
+    const info = APOIO_EMAIL_KIND_INFO[k];
+    const checked = optouts.has(k) ? "" : " checked";
+    return `<label class="opcao"><input type="checkbox" name="receber" value="${htmlEscape(k)}"${checked}>
+      <div><strong>${htmlEscape(info.label)}</strong><span>${htmlEscape(info.descricao)}</span></div></label>`;
+  }).join("\n");
+  const salvo = opts.salvo
+    ? `<div class="salvo">Escolhas salvas. Elas valem para os próximos envios.</div>`
+    : "";
+  return shell(
+    "Seus e-mails do apoio",
+    `<h1>Seus e-mails do apoio</h1>
+     <p class="sub">Marque o que você quer receber. Preferências de ${htmlEscape(opts.emailMascarado)}.</p>
+     ${salvo}
+     <form method="POST" action="${htmlEscape(opts.actionPath)}">
+       <input type="hidden" name="enviado" value="1">
+       ${caixas}
+       <button class="cta" type="submit">Salvar escolhas</button>
+     </form>
+     <p class="nota">A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha.</p>`,
+  );
+}
+
+export function renderPreferenciasErroPage(mensagem: string): string {
+  return shell(
+    "Preferências",
+    `<h1>Não foi possível abrir suas preferências</h1><div class="erro">${htmlEscape(mensagem)}</div>`,
+  );
+}

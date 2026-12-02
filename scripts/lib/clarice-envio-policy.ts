@@ -832,7 +832,7 @@ export interface SendDayLike {
 /**
  * Chave de dia-calendário BRT (`YYYY-MM-DD`) de um timestamp de envio.
  *
- * Mesma fórmula de `brtDayKey` em `workers/brevo-dashboard/src/weekly-plan.ts`
+ * Mesma fórmula de `brtDayKey` em `scripts/lib/shared/brevo-dashboard-weekly-plan.ts`
  * (`toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })`) —
  * reimplementada aqui, e não importada, por 2 motivos: a do worker é privada
  * (não exportada) e `groupByBrtDay`, que a expõe indiretamente, é tipada em

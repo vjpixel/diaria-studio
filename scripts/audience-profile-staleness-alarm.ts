@@ -60,7 +60,7 @@ import {
   loadAlarmIssuesState,
   saveAlarmIssuesState,
 } from "./lib/alarm-issues.ts";
-import { readRunLogText } from "./lib/run-log-segments.ts";
+import { readRunLogText, runLogExists } from "./lib/run-log-segments.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HISTORY_DIR = resolve(ROOT, "docs", "audience-history");
@@ -73,11 +73,13 @@ const LOG_PREFIX = "[audience-profile-staleness-alarm]";
  * `clarice-guardrail-alarm.ts`). */
 const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
 
-/** I/O: entradas do guard #4366 em `data/run-log.jsonl` + copias de conflito `run-log-*.jsonl` (#9232). */
-function readRunLogEntries(logPath: string): { entries: AudienceStalenessLogEntry[]; filesRead: number } {
+/** I/O: entradas do guard #4366 em `data/run-log.jsonl` (+ segmentos) + copias de conflito `run-log-*.jsonl` (#9232). Exportada para teste (#14612). */
+export function readRunLogEntries(logPath: string): { entries: AudienceStalenessLogEntry[]; filesRead: number } {
   const dir = dirname(logPath);
   if (!existsSync(dir)) return { entries: [], filesRead: 0 };
-  const files = selectRunLogFiles(readdirSync(dir), basename(logPath));
+  // #14612: entre a rotação e o próximo append o ativo não existe, só os
+  // segmentos; `runLogExists` mantém o canônico na lista nesse intervalo.
+  const files = selectRunLogFiles(readdirSync(dir), basename(logPath), runLogExists(logPath));
   const canonical = basename(logPath);
   const perFile = files.map((f) => {
     try {

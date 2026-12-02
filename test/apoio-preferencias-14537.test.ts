@@ -367,7 +367,6 @@ describe("APOIO_EMAIL_KIND_INFO (tabela dos e-mails da página)", () => {
   it("todo syncScript existe e lê o opt-out do próprio kind", () => {
     for (const k of APOIO_EMAIL_KINDS) {
       const script = APOIO_EMAIL_KIND_INFO[k].syncScript;
-      if (script === null) continue;
       const src = readFileSync(join(ROOT, script), "utf8");
       assert.ok(
         src.includes(`loadSyncOptOut(rootDir, "${k}"`),

@@ -1450,6 +1450,10 @@ function restoreMain(argv: string[]): void {
     ),
   };
   console.log(JSON.stringify(out, null, 2));
+  if (r.aprofunde_removed.length > 0) {
+    // #14607: backup de antes do #14529 — o bloco não volta ao 02-reviewed.md.
+    console.error(`[swap-destaque] Aprofunde removido do draft restaurado: ${r.aprofunde_removed.join(", ")}`);
+  }
   if (r.public_images_kept.length > 0) {
     console.error(
       `AVISO: chave(s) já presentes em 06-public-images.json mantidas como estavam: ${r.public_images_kept.join(", ")}`,

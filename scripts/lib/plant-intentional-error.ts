@@ -127,12 +127,17 @@ export interface PlantResult {
  * Retorna `null` quando não dá pra plantar (seção desconhecida ou menção
  * ausente fora de URL) — o chamador NÃO grava nada nesse caso.
  */
-export function plantIntentionalError(md: string, candidate: IntentionalErrorCandidate): PlantResult | null {
+export function plantIntentionalError(
+  md: string,
+  candidate: IntentionalErrorCandidate,
+  /** (#14618) Tipo da marca fora do catálogo (plant manual); ausente = `brandKindFor`. */
+  kind?: BrandKind,
+): PlantResult | null {
   const section = sectionFromLocation(candidate.location);
   if (!section) return null;
   const planted = plantWrongValue(md, section, candidate.correct_value, candidate.wrong_value);
   if (planted === null) return null;
-  const narrative = buildCurrentNarrative(section, brandKindFor(candidate.correct_value));
+  const narrative = buildCurrentNarrative(section, kind ?? brandKindFor(candidate.correct_value));
   const narrativeLineRe = new RegExp(`^.*${escapeRegExp(NARRATIVE_PLACEHOLDER)}.*$`, "m");
   const withNarrative = narrativeLineRe.test(planted) ? planted.replace(narrativeLineRe, () => narrative) : planted;
   return { md: withNarrative, section, narrative };

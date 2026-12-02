@@ -6,7 +6,7 @@
  * (`data/clarice-hour-test.json`, `scripts/lib/clarice-hour-test.ts`) pro KV
  * do worker `brevo-dashboard`, sob a chave singleton `HOUR_TEST_KV_KEY`
  * (`clarice:hourtest:state`) — fonte que `aggregateHourTest`
- * (workers/brevo-dashboard/src/sections-core.ts) usa pra escopar a leitura à
+ * (scripts/lib/shared/brevo-dashboard-sections-core.ts) usa pra escopar a leitura à
  * janela do teste ATIVO/mais recente, em vez de acumular TODA a história de
  * campanhas H0N já enviadas.
  *

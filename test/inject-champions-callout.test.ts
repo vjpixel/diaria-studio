@@ -338,6 +338,104 @@ describe("main() CLI (#2725 integração)", () => {
     }
   });
 
+  it("#14617: --force-month-gate injeta o sorteio numa edição que NÃO é a 1ª do mês", () => {
+    const { dir, reviewedPath, platformConfig } = setup();
+    try {
+      const pastEditions = join(dir, "past-editions-raw.json");
+      writeFileSync(
+        pastEditions,
+        JSON.stringify([{ published_at: "2026-07-01T09:00:00.000Z" }]),
+      );
+      const stdout = runCli([
+        "--edition", "260702",
+        "--reviewed", reviewedPath,
+        "--past-editions", pastEditions,
+        "--platform-config", platformConfig,
+        "--force-month-gate",
+      ]);
+      assert.match(stdout, /--force-month-gate/);
+      assert.match(stdout, /injetado em/);
+      const written = readFileSync(reviewedPath, "utf8");
+      assert.match(written, /\*\*🎉 Sorteio/);
+      assert.match(written, /dia 2 de julho/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#14617: --force-month-gate mantém o abort de sorteio_do_mes.mes divergente (exit 1)", () => {
+    const { dir, reviewedPath } = setup();
+    try {
+      const pastEditions = join(dir, "past-editions-raw.json");
+      writeFileSync(
+        pastEditions,
+        JSON.stringify([{ published_at: "2026-07-01T09:00:00.000Z" }]),
+      );
+      const staleConfig = join(dir, "stale-platform.config.json");
+      writeFileSync(
+        staleConfig,
+        JSON.stringify({
+          raffle: {
+            meet_url: "https://meet.google.com/nbs-jcut-ojj",
+            sorteio_do_mes: { mes: "2026-06", dia: 2 },
+            hora_inicio: "13:30",
+            hora_fim: "14:00",
+          },
+        }),
+      );
+      const before = readFileSync(reviewedPath, "utf8");
+      let status: number | null | undefined;
+      try {
+        runCli([
+          "--edition", "260702",
+          "--reviewed", reviewedPath,
+          "--past-editions", pastEditions,
+          "--platform-config", staleConfig,
+          "--force-month-gate",
+        ]);
+      } catch (err) {
+        status = (err as { status?: number | null }).status;
+      }
+      assert.equal(status, 1);
+      assert.equal(readFileSync(reviewedPath, "utf8"), before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#14617: --force-month-gate mantém a precedência do callout existente", () => {
+    const { dir, reviewedPath, platformConfig } = setup();
+    try {
+      const pastEditions = join(dir, "past-editions-raw.json");
+      writeFileSync(
+        pastEditions,
+        JSON.stringify([{ published_at: "2026-07-01T09:00:00.000Z" }]),
+      );
+      const withSponsor = REVIEWED_BASE.replace(
+        /\n\n---\n\n(?=\*\*DESTAQUE)/,
+        "\n\n---\n\n**📣 Patrocínio\n\nTexto do patrocinador.**\n\n---\n\n",
+      );
+      assert.notEqual(withSponsor, REVIEWED_BASE, "fixture precisa ter o callout de patrocínio");
+      writeFileSync(reviewedPath, withSponsor);
+      const stdout = runCli([
+        "--edition", "260702",
+        "--reviewed", reviewedPath,
+        "--past-editions", pastEditions,
+        "--platform-config", platformConfig,
+        "--force-month-gate",
+      ]);
+      assert.match(stdout, /precedência/);
+      assert.equal(readFileSync(reviewedPath, "utf8"), withSponsor);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parseCliArgs: --force-month-gate é flag booleana (default false)", () => {
+    assert.equal(parseCliArgs(["--edition", "260702", "--edition-dir", "/x"])!.forceMonthGate, false);
+    assert.equal(parseCliArgs(["--edition", "260702", "--edition-dir", "/x", "--force-month-gate"])!.forceMonthGate, true);
+  });
+
   it("bloco 'raffle' ausente em platform.config.json → no-op", () => {
     const { dir, reviewedPath } = setup();
     try {

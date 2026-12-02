@@ -113,7 +113,7 @@ describe("intake CLI and gate #12188", () => {
     const report = JSON.parse(readFileSync(resolve(internal,"newsletter-link-scores.json"),"utf8"));
     assert.equal(report.links.length, 2);
     const consensusGate = readFileSync(resolve(internal, "newsletter-consensus-gate.md"), "utf8");
-    assert.ok(consensusGate.includes("| Assunto | Newsletters | Score | Na edição |"));
+    assert.ok(consensusGate.includes("| Assunto | Newsletters | Score | Status |")); // #14615: era "Na edição"
     assert.ok(!consensusGate.includes("| Onde está | URL |"));
     assert.equal(report.links[1].destino, "LANÇAMENTOS");
     assert.ok(report.warnings.some((w: string) => w.includes("total no inbox")));
@@ -125,6 +125,28 @@ describe("intake CLI and gate #12188", () => {
     // Missing report never silently passes when captured threads exist.
     writeFileSync(resolve(internal,"newsletter-link-scores.json"), "bad");
     assert.ok(checkNewsletterIntake(editionDir).some((v) => v.severity === "error"));
+  }));
+  it("#14615: Status do gate lê o stage1-funnel.json do CLI, com a mesma chave de URL (joinKey)", () => temp((dir) => {
+    const editionDir = resolve(dir, "edition"); const internal = resolve(editionDir, "_internal"); mkdirSync(internal, {recursive: true});
+    const registryPath = resolve(dir, "senders.json");
+    writeFileSync(registryPath, JSON.stringify({version: 1, senders: {...registry.senders,
+      "ai2@example.com": {status: "aprovado", reason: "Editor aprovou", decided_at: "2026-11-04"}}}));
+    const write = (file: string, value: unknown) => writeFileSync(resolve(internal, file), JSON.stringify(value));
+    // Duas newsletters aprovadas citando os mesmos 2 links: os dois grupos entram no resumo (2+ newsletters).
+    write("captured-newsletters.json", [thread("a"), thread("b", "AI2 <ai2@example.com>")]);
+    write("tmp-allscored.json", scored);
+    write("tmp-articles-raw.json", urls.map((url) => ({url})));
+    // urls[1] no funil com http:// — só casa pela joinKey (http → https), não pela string crua.
+    write("stage1-funnel.json", {items: [{url: urls[1].replace("https://", "http://"), outcome: "dropped", exit_stage: "dedup", reason: "dedup: x"}]});
+    writeFileSync(resolve(editionDir, "02-reviewed.md"), `**🚀 LANÇAMENTOS**\n\n**[One](${urls[0]})**\nDescrição.\n`);
+    const args = ["--edition", "261105", "--edition-dir", editionDir, "--data-dir", dir, "--registry", registryPath, "--require-scores"];
+    const run = spawnSync(process.execPath, ["--import", "tsx", "scripts/audit-newsletter-intake.ts", ...args], {encoding: "utf8"});
+    assert.equal(run.status, 0, run.stderr);
+    const gate = readFileSync(resolve(internal, "newsletter-consensus-gate.md"), "utf8");
+    assert.match(gate, /\| Assunto \| Newsletters \| Score \| Status \|/);
+    assert.match(gate, /\| 95 \| Saiu: repetido \|/);
+    assert.match(gate, /\| 80 \| Entrou \(LANÇAMENTOS\) \|/);
+    assert.doesNotMatch(gate, /Funil do Stage 1/); // funil lido: sem aviso
   }));
   it("require-scores exits nonzero until all captured IA links have scores", () => temp((dir) => {
     const internal = resolve(dir, "_internal"); mkdirSync(internal);

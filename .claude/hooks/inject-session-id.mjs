@@ -620,6 +620,151 @@ export function shellSingleQuote(value) {
 }
 
 /**
+ * #14608: máscara "código de topo" de `command` — `true` no caractere que o
+ * shell lê como código (fora de aspas simples/duplas, fora de escape e fora
+ * do corpo de heredoc). Mesmas regras de aspas/escape de `isChainedCommand`
+ * (#8346). Corpo de heredoc (`<<TAG`, `<<-TAG`, `<<'TAG'`, `<<"TAG"`) vai da
+ * linha seguinte à do operador até a linha que é só `TAG` (com tabs à
+ * esquerda no `<<-`) e é dado, nunca código. Aspa não fechada, heredoc sem
+ * terminador ou crase (substituição antiga, aninhamento que esta leitura não
+ * acompanha) → `null`: na dúvida, nada é injetado.
+ */
+export function topLevelCodeMask(command) {
+  if (typeof command !== "string") return null;
+  if (command.includes("`")) return null;
+  const mask = new Array(command.length).fill(false);
+  const pendingHeredocs = [];
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<" && command[i - 1] !== "<") {
+      const m = /^<<(-?)[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(command.slice(i));
+      if (m) {
+        pendingHeredocs.push({ tag: m[3], stripTabs: m[1] === "-" });
+        for (let k = 0; k < m[0].length; k++) mask[i + k] = true;
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    if (ch === "\n" && pendingHeredocs.length > 0) {
+      mask[i] = true;
+      // Pula os corpos, na ordem em que os operadores apareceram na linha.
+      let pos = i + 1;
+      for (const h of pendingHeredocs) {
+        let found = false;
+        while (pos <= command.length) {
+          const nl = command.indexOf("\n", pos);
+          const lineEnd = nl === -1 ? command.length : nl;
+          const line = command.slice(pos, lineEnd);
+          const bare = h.stripTabs ? line.replace(/^\t+/, "") : line;
+          pos = lineEnd + 1;
+          if (bare === h.tag) {
+            found = true;
+            break;
+          }
+          if (nl === -1) break;
+        }
+        if (!found) return null;
+      }
+      pendingHeredocs.length = 0;
+      // O `\n` que fecha a linha do terminador volta a ser código.
+      i = pos - 2;
+      continue;
+    }
+    mask[i] = true;
+  }
+  if (inSingle || inDouble || pendingHeredocs.length > 0) return null;
+  return mask;
+}
+
+/** Separadores de comando no código de topo (início de comando logo depois). */
+const CHAINED_COMMAND_START = /[;&|\n(]/;
+
+/**
+ * #14608 — injeta `--session-id` em cada `route-issue.ts` de um comando
+ * ENCADEADO, logo depois do caminho do script (nunca no fim do bloco).
+ *
+ * Incidente: o overnight `e88d1eda` (300, 01/12/2026) roteou a #14432 para
+ * develop com `npx tsx scripts/read-issue-thread.ts … && T=$(date …) && npx
+ * tsx scripts/route-issue.ts … | head -6; gh issue create …`. Encadeado, o
+ * hook não injetava (#13671 decidiu "sem flag, nenhuma claim sai, lado
+ * seguro"), a claim `overnight` ficou no GitHub por 2h10 e o
+ * `check-pre-dispatch-claim --announce` da sessão develop deu `ocupada` duas
+ * vezes, na issue que a própria overnight lhe tinha mandado.
+ *
+ * Por que aqui dá para injetar e nos outros alvos não (#5751 item 18): a
+ * flag não vai para o fim da string, vai colada no caminho do script, dentro
+ * do mesmo comando simples. Só conta a invocação no código de topo
+ * (`topLevelCodeMask`): executor (`npx tsx`/`tsx`/`node`, com atribuições de
+ * ambiente antes) abrindo um comando — início da string ou depois de
+ * `;`/`&&`/`||`/`|`/quebra de linha/`(`. Menção dentro de aspas, de heredoc
+ * ou de `$(…)` entre aspas fica como está. O comando simples que já traz
+ * `--session-id` não recebe outra. Devolve o comando novo, ou `null` quando
+ * nada muda.
+ */
+export function injectSessionIdIntoChainedRouteIssue(command, sessionId) {
+  if (!sessionId || typeof command !== "string") return null;
+  if (!isChainedCommand(command)) return null;
+  const mask = topLevelCodeMask(command);
+  if (!mask) return null;
+  const invocation =
+    /(?:env[ \t]+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*[ \t]+)*(?:npx[ \t]+tsx|tsx|node)[ \t]+\S*route-issue\.ts(?=[ \t]|$|[;&|)\n])/g;
+  const inserts = [];
+  let m;
+  while ((m = invocation.exec(command)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    let allCode = true;
+    for (let k = start; k < end; k++) {
+      if (!mask[k]) {
+        allCode = false;
+        break;
+      }
+    }
+    if (!allCode) continue;
+    // Abre um comando: só espaço entre o separador de topo (ou o início) e o executor.
+    let p = start - 1;
+    while (p >= 0 && (command[p] === " " || command[p] === "\t")) p--;
+    if (p >= 0 && !(mask[p] && CHAINED_COMMAND_START.test(command[p]))) continue;
+    // Fim do comando simples: próximo separador de topo.
+    let q = end;
+    while (q < command.length && !(mask[q] && /[;&|\n)]/.test(command[q]))) q++;
+    if (/--session-id\b/.test(command.slice(end, q))) continue;
+    inserts.push(end);
+  }
+  if (inserts.length === 0) return null;
+  let out = command;
+  const flag = ` --session-id ${shellSingleQuote(sessionId)}`;
+  for (const pos of inserts.reverse()) out = out.slice(0, pos) + flag + out.slice(pos);
+  return out;
+}
+
+/**
  * Função pura (mesmo padrão dos hooks irmãos, #4450/#3322) — decide o comando
  * modificado, ou `null` quando nenhuma injeção deve ocorrer. Sem I/O,
  * 100% testável.
@@ -636,7 +781,11 @@ export function shellSingleQuote(value) {
 export function buildUpdatedCommand(command, sessionId, pid) {
   const wantsSessionId = Boolean(sessionId) && needsSessionId(command) && !alreadyHasSessionId(command);
   const wantsPid = (pid !== undefined && pid !== null) && needsPid(command) && !alreadyHasPid(command);
-  if (!wantsSessionId && !wantsPid) return null;
+  if (!wantsSessionId && !wantsPid) {
+    // #14608: encadeado não recebe a flag no FIM, mas o `route-issue.ts` do
+    // meio do bloco recebe logo depois do próprio caminho.
+    return sessionId ? injectSessionIdIntoChainedRouteIssue(command, sessionId) : null;
+  }
   let updated = command;
   if (wantsSessionId) updated += ` --session-id ${shellSingleQuote(sessionId)}`;
   if (wantsPid) updated += ` --pid ${pid}`;

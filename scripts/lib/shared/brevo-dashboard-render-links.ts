@@ -1,9 +1,9 @@
 import type { BrevoCampaign, BrevoLinksStats } from "./brevo-dashboard-types.ts";
 import { COLORS, FONTS } from "./design-tokens.ts";
 // #13994: este módulo saiu de workers/brevo-dashboard/src/ e lê a fonte
-// canônica direto, sem o ds-tokens.generated.ts do Worker. Os subconjuntos
-// abaixo repetem as chaves que o generated emite, para DS/DS_TOKENS/DS_FONTS
-// continuarem com o mesmo formato (test/brevo-dashboard-ds-drift.test.ts).
+// canônica direto; o ds-tokens.generated.ts do Worker foi removido (#14613).
+// Os subconjuntos abaixo mantêm o formato de DS/DS_TOKENS/DS_FONTS
+// (paridade travada em test/brevo-dashboard-ds-drift.test.ts).
 const DS_COLORS = {
   brand: COLORS.brand,
   ink: COLORS.ink,

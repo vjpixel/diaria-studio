@@ -234,7 +234,7 @@ export function listNameFor(wave: WaveDef, label: string): string {
  * CÉLULA do fluxo `--group` (teste A/B/C mensal) — irmão de `campaignNameFor`
  * (`clarice-schedule-group.ts`), mas pro lado da LISTA de destinatários, que é
  * a ÚNICA fonte de ciclo+célula que `parseAbcAudienceCampaign`
- * (workers/brevo-dashboard/src/sections-core.ts) consegue ler pra esse fluxo
+ * (scripts/lib/shared/brevo-dashboard-sections-core.ts) consegue ler pra esse fluxo
  * (#4447) — o nome da CAMPANHA não carrega nem ciclo mensal "AAMM-MM" nem
  * célula reconhecível.
  *

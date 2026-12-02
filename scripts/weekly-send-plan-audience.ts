@@ -4,7 +4,7 @@
  * de rampa de envio cold.
  *
  * Split de arquitetura obrigatório (comentário do editor na issue): o worker
- * (`workers/brevo-dashboard/src/weekly-plan.ts`, aba "Rampa") decide os 3
+ * (`scripts/lib/shared/brevo-dashboard-weekly-plan.ts`, aba "Rampa") decide os 3
  * volumes (maturação >48h → agregado de saúde → semáforo → plano) porque só
  * ele acessa o Brevo ao vivo; este script NÃO recalcula essa decisão — recebe
  * os 3 volumes já decididos como INPUT e só executa a seleção de audiência

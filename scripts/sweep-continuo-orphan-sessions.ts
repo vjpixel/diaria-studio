@@ -22,7 +22,12 @@
  *      encerrar nunca libera uma claim. Vale a
  *      UNIÃO do arquivo real com as cópias de conflito do grupo (`-safeBackup-`
  *      do OneDrive ou `.conflictN` do rclone, #12380) (#10015,
- *      mesma semântica do registry, #6623): claim só no backup também mantém;
+ *      mesma semântica do registry, #6623): claim só no backup também mantém.
+ *      **Exceção (#14610):** tick com prova de morte (`## Error`, abaixo) e
+ *      heartbeat parado há mais de `DEAD_TICK_CLAIM_RELEASE_MIN_AGE_MS`
+ *      (90min) é encerrado mesmo com claims — sem isso a claim de um tick
+ *      que morreu no provider logo depois do `claim-issue` travava a issue
+ *      por até 24h (caso da #14543, 01/12/2026);
  *   4. heartbeat mais recente (`lastHeartbeat ?? startedAt`, também da união) mais velho que
  *      `ORPHAN_SWEEP_MIN_AGE_MS` (6h) — DE PROPÓSITO bem acima do
  *      `SOFT_STALE_MS` (90min) do registry (#10017). Um tick vivo só renova o
@@ -67,6 +72,7 @@ import {
   machineTag,
   readEffectiveSessionRecord,
   sessionsDir,
+  SOFT_STALE_MS,
   type SessionRecord,
 } from "./lib/session-registry.ts";
 
@@ -74,6 +80,19 @@ import {
  *  (#10017). Ver critério 4 no docblock do módulo — maior que `SOFT_STALE_MS`
  *  de propósito, nunca igual. */
 export const ORPHAN_SWEEP_MIN_AGE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * #14610 — idade mínima do heartbeat para o sweep encerrar um tick MORTO
+ * (`deadTickSessionIds`, run do cron com `## Error`) que ainda segura claim.
+ * É o `SOFT_STALE_MS` (90min) do registry, mas aqui ele não está sozinho: a
+ * prova de morte vem do output do cron, e o heartbeat parado só descarta um
+ * processo que tenha sobrevivido ao run. A delegação ao harness é a única
+ * chamada longa do tick e tem teto de 40min (`--timeout 2400`), com o
+ * renovador batendo heartbeat a cada 3min (SKILL.md do contínuo, passo 2):
+ * 90min sem heartbeat depois de um run encerrado não deixa nada vivo.
+ * Sem a prova de morte, a claim segue até `CLAIM_RELEASE_MS` (24h, #7227).
+ */
+export const DEAD_TICK_CLAIM_RELEASE_MIN_AGE_MS = SOFT_STALE_MS;
 
 export interface SweepCandidate {
   sessionId: string;
@@ -121,6 +140,23 @@ export function planContinuoOrphanSweep(
       ...(Array.isArray(r.claimed_foreign_issues) ? r.claimed_foreign_issues : []),
     ];
     if (claims.length > 0) {
+      // #14610: tick com prova de morte (run do cron terminou com `## Error`)
+      // e heartbeat parado há mais de `SOFT_STALE_MS` não tem processo vivo
+      // segurando a claim — encerrar e soltá-la é o que destrava a issue.
+      if (opts.deadTickSessionIds?.has(r.sessionId)) {
+        const hbDead = Date.parse(r.lastHeartbeat ?? r.startedAt ?? "");
+        const ageDead = opts.now - hbDead;
+        if (Number.isFinite(hbDead) && ageDead > DEAD_TICK_CLAIM_RELEASE_MIN_AGE_MS) {
+          out.push({
+            sessionId: r.sessionId,
+            action: "end",
+            reason:
+              `run do cron terminou com erro do provider (## Error) e heartbeat parado há ${Math.round(ageDead / 60_000)}min ` +
+              `(> ${DEAD_TICK_CLAIM_RELEASE_MIN_AGE_MS / 60_000}min): solta claimed_issues (${claims.join(", ")})`,
+          });
+          continue;
+        }
+      }
       keep(`tem claimed_issues (${claims.join(", ")}) — encerrar liberaria claim`);
       continue;
     }
