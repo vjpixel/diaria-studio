@@ -118,6 +118,18 @@ const EXTENDED_ENTITY_MISSPELLINGS: readonly EntityMisspelling[] = [
   { correct: "Qualcomm", wrongs: ["Qualcom", "Qualcoom"], kind: "tecnologia" },
   { correct: "Huawei", wrongs: ["Huawey", "Hauwei"], kind: "tecnologia" },
   { correct: "Alibaba", wrongs: ["Alibabba", "Alibada"], kind: "tecnologia" },
+  // #14618: plataformas citadas com frequência no RADAR/USE MELHOR. Na 261202
+  // o catálogo inteiro estava vetado pelo histórico e o editor plantou
+  // "Telegran" à mão (fora do catálogo).
+  { correct: "Telegram", wrongs: ["Telegran", "Telegramm", "Telgram"], kind: "tecnologia" },
+  { correct: "TikTok", wrongs: ["TikTook", "TikTk", "TickTok"], kind: "tecnologia" },
+  { correct: "Reddit", wrongs: ["Redit", "Reddt", "Reddict"], kind: "tecnologia" },
+  { correct: "Discord", wrongs: ["Discorde", "Dyscord", "Discrod"], kind: "tecnologia" },
+  { correct: "Adobe", wrongs: ["Adobi", "Addobe"], kind: "tecnologia" },
+  { correct: "Figma", wrongs: ["Figmma", "Fygma"], kind: "tecnologia" },
+  { correct: "Canva", wrongs: ["Canvva", "Kanva"], kind: "tecnologia" },
+  { correct: "Notion", wrongs: ["Notiom", "Notionn"], kind: "tecnologia" },
+  { correct: "Slack", wrongs: ["Slakc", "Slackk"], kind: "tecnologia" },
 ];
 
 /** Tiers do catálogo, na ordem em que são tentados (#12612). */
@@ -133,6 +145,16 @@ export function brandKindFor(correct: string): BrandKind {
     if (hit) return hit.kind;
   }
   return "ia";
+}
+
+/** (#14618) Entrada do catálogo (qualquer tier) pelo `correct_value`, sem diferenciar caixa/acento. */
+export function catalogEntryFor(correct: string): { correct: string; wrongs: readonly string[]; kind: BrandKind } | null {
+  const n = (x: string) => x.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+  for (const tier of CATALOG_TIERS) {
+    const hit = tier.find((e) => n(e.correct) === n(correct));
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /** Rótulo em prosa do tipo da marca ("marca de IA" / "marca de tecnologia"). */
