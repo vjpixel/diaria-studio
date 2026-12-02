@@ -240,9 +240,20 @@ export const REMOVED_AFTER_GATE1_WORD = "removido";
 const EXIT_ORDER = ["verify", "aggregator_expand", "dedup", "categorize", "cluster", "date_window", "date_review",
   "scoring_pool", "scored", "finalize", "post_select", "gate1"];
 
+/**
+ * #14619: na etapa `verify`, o veredito gravado no motivo do funil
+ * ("verificação de acessibilidade: paywall (known-paywall domain)") separa paywall
+ * e agregador de site inacessível. Sem veredito no motivo (funil antigo), "inacessível".
+ */
+const VERIFY_VERDICT_WORD: Readonly<Record<string, string>> = { paywall: "paywall", aggregator: "agregador", blocked: "inacessível" };
+
 export function exitWord(item: ConsensusFunnelItem | undefined): string {
   if (!item) return UNKNOWN_EXIT_WORD;
   if (item.outcome === "approved") return REMOVED_AFTER_GATE1_WORD;
+  if (item.exit_stage === "verify" && typeof item.reason === "string") {
+    const verdict = /: ([a-z_]+)(?: \(|$)/.exec(item.reason)?.[1];
+    if (verdict && VERIFY_VERDICT_WORD[verdict]) return VERIFY_VERDICT_WORD[verdict];
+  }
   return (item.exit_stage && EXIT_STAGE_WORD[item.exit_stage]) || UNKNOWN_EXIT_WORD;
 }
 

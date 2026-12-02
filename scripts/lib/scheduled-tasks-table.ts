@@ -2371,6 +2371,15 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#5548, #12923",
   },
   {
+    name: "Diaria-Data-Conflict-Alarm",
+    failover: "skip",
+    description: "alarme ESTADO de copias .conflictN em data/, agrupadas por origem; stores e checkpoints primeiro (#14566)",
+    steps: [{ key: "alarm", script: "scripts/data-conflict-alarm.ts" }],
+    logPath: "data-conflict-alarm/.alarm.log",
+    schedule: { kind: "interval", hours: 1 },
+    issue: "#14566",
+  },
+  {
     name: "Diaria-GDrive-Sync-Alarm",
     failover: "skip",
     description:

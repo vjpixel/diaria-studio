@@ -40,6 +40,8 @@ import { canonicalize } from "./url-utils.ts";
 
 export const GATE1_SNAPSHOT_FILE = "_internal/01-approved.gate1.json";
 export const FUNNEL_MANIFEST_FILE = "_internal/stage1-funnel.json";
+/** Saída do `verify-accessibility.ts` (§1i): o veredito por URL que explica a saída na etapa `verify` (#14619). */
+export const VERIFY_RESULTS_FILE = "_internal/link-verify-all.json";
 export const FUNNEL_SCHEMA_VERSION = 1;
 
 const POOL_BUCKETS = ["lancamento", "radar", "use_melhor", "video"] as const;
@@ -208,6 +210,26 @@ function extractStage(id: string, json: unknown, key: (u: string) => string): Ex
   return out;
 }
 
+/**
+ * #14619: motivo da saída na etapa `verify` a partir do `link-verify-all.json`.
+ * Sem isso a saída aparecia só como "verificação de acessibilidade", e um
+ * descarte por paywall de domínio (`known-paywall domain`, Business Insider)
+ * parecia um site fora do ar. Indexa pela URL pedida e pela `finalUrl`.
+ */
+export function verifyReasonsFromResults(results: unknown, key: (u: string) => string): Map<string, string> {
+  const out = new Map<string, string>();
+  const label = FUNNEL_STAGES.find((s) => s.id === "verify")!.label;
+  for (const r of Array.isArray(results) ? results : []) {
+    if (typeof r?.verdict !== "string" || r.verdict === "") continue;
+    const note = typeof r?.note === "string" && r.note.trim() !== "" ? ` (${r.note.trim()})` : "";
+    const reason = `${label}: ${r.verdict}${note}`;
+    for (const u of [r?.url, r?.finalUrl]) {
+      if (typeof u === "string" && u !== "" && !out.has(key(u))) out.set(key(u), reason);
+    }
+  }
+  return out;
+}
+
 /** Tolerância de mtime pra `stale_order` — escritas da mesma etapa no mesmo segundo não contam. */
 const STALE_ORDER_TOLERANCE_MS = 1000;
 
@@ -219,7 +241,7 @@ const STALE_ORDER_TOLERANCE_MS = 1000;
 export function buildStage1Funnel(
   edition: string,
   inputs: readonly FunnelStageInput[],
-  opts: { now?: Date; trigger?: FunnelTrigger; gate1Frozen?: boolean } = {},
+  opts: { now?: Date; trigger?: FunnelTrigger; gate1Frozen?: boolean; verifyResults?: unknown } = {},
 ): Stage1FunnelManifest {
   const now = opts.now ?? new Date();
   if (inputs.length !== FUNNEL_STAGES.length) {
@@ -243,6 +265,12 @@ export function buildStage1Funnel(
   };
 
   const extracted = FUNNEL_STAGES.map((s, i) => (inputs[i].json === null ? null : extractStage(s.id, inputs[i].json, key)));
+
+  // #14619: o veredito do verificador explica a saída na etapa `verify`.
+  const verifyIdx = FUNNEL_STAGES.findIndex((s) => s.id === "verify");
+  if (opts.verifyResults !== undefined && extracted[verifyIdx]) {
+    for (const [k, r] of verifyReasonsFromResults(opts.verifyResults, key)) extracted[verifyIdx]!.reasons.set(k, r);
+  }
 
   // stale_order: arquivo mais novo que a próxima etapa presente = reescrito
   // depois dela (ex.: `tmp-categorized.json` regravado pelo pós-seleção).
@@ -401,7 +429,8 @@ export function buildStage1FunnelFromDisk(
     if (s.id === "gate1" && gate1Frozen) return readStageInput(editionDir, GATE1_SNAPSHOT_FILE, readWarnings);
     return readStageInput(editionDir, s.file, readWarnings);
   });
-  const manifest = buildStage1Funnel(edition, inputs, { now: opts.now, trigger: opts.trigger, gate1Frozen });
+  const verifyResults = readStageInput(editionDir, VERIFY_RESULTS_FILE, readWarnings).json ?? undefined;
+  const manifest = buildStage1Funnel(edition, inputs, { now: opts.now, trigger: opts.trigger, gate1Frozen, verifyResults });
   if (!gate1Frozen) {
     readWarnings.push(
       `${GATE1_SNAPSHOT_FILE} ausente — gate 1 lido do 01-approved.json vivo, que o Stage 4 reescreve (manifesto pós-Stage 4 = reconstrução, não registro).`,
