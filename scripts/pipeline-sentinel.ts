@@ -6,7 +6,9 @@
  *   write  --edition AAMMDD --step N --outputs "file1,file2" [--session-id ID]
  *          (grava `session_id` = `--session-id` ou `CLAUDE_CODE_SESSION_ID`, #14038)
  *   refresh-hashes --edition AAMMDD --step 4 --reason "ajuste editorial confirmado"
- *          (preserva sessão/horário do gate; exige outputs presentes e sem conflitos editoriais)
+ *          [--bypass-reason "<falso-positivo conhecido>"]
+ *          (preserva sessão/horário do gate; exige outputs presentes e sem conflitos editoriais;
+ *          roda os invariantes `error` da Etapa 4 como o `write`, #14653)
  *   assert --edition AAMMDD --step N [--outputs "file1,file2"] [--sync-hint]
  *   exists --edition AAMMDD --step N
  *
@@ -89,6 +91,7 @@ import {
   refreshStage4Hashes,
   type AssertResult,
 } from "./lib/pipeline-state.js";
+import { editionUrlCandidates, normalizeForApprovedHash } from "./lib/stage5-freshness.ts";
 import {
   applyUpdate,
   blockReasonForMarkingStageDone,
@@ -337,6 +340,58 @@ export function checkBackendOutputsForWrite(
 }
 
 /**
+ * #14653: `refresh-hashes --step 4` com os mesmos gates do `write`.
+ *
+ * 1. Conflito de sync na pasta da edição recusa sempre.
+ * 2. Com `runInvariants` (layout da diária, mesma restrição do `write`), os
+ *    invariantes `error` da Etapa 4 rodam antes de recarimbar: sem isso, um
+ *    swap pós-`sim` deixava placeholder/título provisório no `02-reviewed.md`
+ *    e o `refresh-hashes` (ação sugerida para `diverged` na Etapa 5) aprovava
+ *    o texto que o gate mecânico do #6009 barraria. `bypassReason` espelha o
+ *    `--bypass-reason` do `write` e fica gravado em `hash_refresh`.
+ * 3. O hash do `03-social.md` é gravado com a URL da edição revertida a
+ *    `{edition_url}`, a forma que a freshness da Etapa 5 espera.
+ *
+ * Lança em toda recusa; devolve as violações ignoradas por bypass.
+ * `checkInvariants` é injetável para teste.
+ */
+export function runRefreshHashes(
+  editionDir: string,
+  opts: {
+    reason: string;
+    runInvariants: boolean;
+    bypassReason?: string;
+    checkInvariants?: (editionDir: string, step: number) => { passed: boolean; errors: InvariantViolation[] };
+  },
+): { bypassed: InvariantViolation[] } {
+  const conflicts = checkEditionSyncConflicts(editionDir);
+  if (conflicts.length) throw new Error(conflicts.map((v) => v.message).join("\n"));
+  let bypassed: InvariantViolation[] = [];
+  const bypassReason = opts.bypassReason?.trim() || undefined;
+  if (opts.runInvariants) {
+    const result = (opts.checkInvariants ?? checkStageInvariantsForWrite)(editionDir, 4);
+    if (!result.passed) {
+      if (!bypassReason) {
+        const lines = result.errors.map((v) => `  ❌ [${v.rule}/${v.source_issue}] ${v.message}`);
+        throw new Error(
+          `hashes do gate 4 NÃO atualizados — check-invariants --stage 4 reportou ${result.errors.length} violação(ões) de severity=error:\n` +
+            `${lines.join("\n")}\n` +
+            `Corrija as violações (ou re-rode a Etapa 4), ou passe --bypass-reason "<motivo>" se for um falso-positivo conhecido.`,
+        );
+      }
+      bypassed = result.errors;
+    }
+  }
+  const { urls, problem } = editionUrlCandidates(editionDir);
+  if (problem) throw new Error(problem.message);
+  refreshStage4Hashes(editionDir, opts.reason, {
+    normalize: (rel, content) => normalizeForApprovedHash(rel, content, urls),
+    ...(bypassed.length && bypassReason ? { bypassReason } : {}),
+  });
+  return { bypassed };
+}
+
+/**
  * #9356: no write do sentinel do Stage 2, grava o baseline `stage2-post-gate`
  * (saída da pipeline, antes de qualquer edição humana do Stage 4) — imutável:
  * reexecução/retomada é no-op. Só no layout da diária (`02-reviewed.md`
@@ -523,9 +578,18 @@ function main(): void {
     case "refresh-hashes": {
       try {
         if (step !== 4) throw new Error("refresh-hashes aceita apenas --step 4");
-        const conflicts = checkEditionSyncConflicts(editionDir);
-        if (conflicts.length) throw new Error(conflicts.map((v) => v.message).join("\n"));
-        refreshStage4Hashes(editionDir, args.reason ?? "");
+        // #14653: invariantes da Etapa 4 com a mesma restrição de layout do `write`.
+        const runInvariants = !args.dir && /^\d{6}$/.test(args.edition);
+        const { bypassed } = runRefreshHashes(editionDir, {
+          reason: args.reason ?? "",
+          runInvariants,
+          bypassReason: args["bypass-reason"],
+        });
+        if (bypassed.length) {
+          console.warn(
+            `[warn] hashes do gate 4 atualizados com --bypass-reason apesar de ${bypassed.length} violação(ões) de invariantes: "${args["bypass-reason"]}"`,
+          );
+        }
         console.log("hashes do gate 4 atualizados; sessão e horário originais preservados");
       } catch (e) {
         console.error(`[error] ${e instanceof Error ? e.message : String(e)}`);
