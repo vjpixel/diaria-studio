@@ -5,8 +5,13 @@ import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyAlarmReconciliation, loadAlarmIssuesState, saveAlarmIssuesState, saveState } from "./lib/alarm-issues.ts";
-import { applyCliAction, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { dataConflictFindings, scanDataConflicts } from "./lib/data-conflict-alarm.ts";
+
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/data-conflict-alarm.ts",
+  booleans: ["dry-run"],
+};
 
 export function loadConflictSnapshot(path: string): string[] {
   try {
@@ -20,7 +25,7 @@ export function loadConflictSnapshot(path: string): string[] {
 }
 
 export function main(argv = process.argv.slice(2)): void {
-  const exit = applyCliAction(argv, { script: "scripts/data-conflict-alarm.ts", booleans: ["dry-run"] });
+  const exit = applyCliAction(argv, CLI_SPEC);
   if (exit !== null) { process.exitCode = exit; return; }
   if (hostname().toLowerCase() !== "300") { console.log("data-conflict-alarm: somente no 300"); return; }
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
