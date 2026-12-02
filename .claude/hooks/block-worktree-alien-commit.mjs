@@ -225,16 +225,19 @@ function segmentRunsShell(words) {
   const bin = binName(words[start]);
   if (SHELL_BINS.has(bin)) return shellReadsStdin(words, start);
   if (runsArgvAfterDoubleDash(words, start)) {
-    // O comando depois de cada `--` é julgado de novo, inteiro (review da PR
+    // O comando depois do `--` é julgado de novo, inteiro (review da PR
     // #14592): `-- env bash`, `-- nohup bash`, `-- timeout 300 bash` passam
     // pelo tratamento de env/wrappers, e `npx -- tsx … run … -- bash` chega
     // ao `--` de dentro pela recursão. Só nome nu ou caminho de bin do
     // sistema logo depois do `--`: `-- /tmp/bash` é arquivo, não shell.
-    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
-      const w = words[k + 1];
-      const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
-      if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(k + 1))) return true;
-    }
+    // Só o PRIMEIRO `--` do lançador (#14626): o comando repassado começa
+    // ali, e um `--` posterior é argumento dele (`-- echo -- bash`) ou é
+    // alcançado pela recursão quando o repassado é outro lançador. Reler
+    // cada `--` tornava o custo exponencial numa cadeia de lançadores.
+    const k = words.indexOf("--", start + 1);
+    const w = words[k + 1];
+    const plainOrSystem = typeof w === "string" && (!/[\\/]/.test(w) || /^(?:\/usr)?(?:\/local)?\/s?bin\//.test(w));
+    if (plainOrSystem && binName(w) !== "." && segmentRunsShell(words.slice(k + 1))) return true;
   }
   if (!SHELL_WRAPPER_BINS.has(bin)) return false;
   for (let i = start + 1; i < words.length; i++) {
@@ -599,6 +602,83 @@ const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
 ]);
 
 /**
+ * Wrappers LOCAIS que rodam o comando seguinte na mesma máquina (#14626):
+ * `nohup git -C <wt> commit`, `timeout 300 git …`, `sudo -u x git …`. É o
+ * subconjunto local de `SHELL_WRAPPER_BINS`: `ssh`, `docker`, `podman`,
+ * `kubectl` e `wsl` rodam o git em outro host/contêiner (o worktree reivindicado
+ * não é o dele) e `script` recebe o comando como string (`-c "…"`), então
+ * ficam de fora. Para cada um: as opções curtas e longas que consomem a
+ * palavra seguinte, as que trocam o diretório (`sudo -D dir`, entra como
+ * `-C` do git) e quantos operandos vêm antes do comando (`timeout DURAÇÃO`).
+ */
+const LOCAL_GIT_WRAPPERS = new Map([
+  ["nohup", { short: "", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["nice", { short: "n", long: ["--adjustment"], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["timeout", { short: "sk", long: ["--signal", "--kill-after"], chdirShort: "", chdirLong: [], operands: 1 }],
+  ["time", { short: "fo", long: ["--format", "--output"], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["stdbuf", { short: "ioe", long: ["--input", "--output", "--error"], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["setsid", { short: "", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
+  ["exec", { short: "a", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
+  [
+    "sudo",
+    {
+      short: "ugpChrtUTRD",
+      long: ["--user", "--group", "--prompt", "--close-from", "--host", "--role", "--type", "--other-user", "--command-timeout", "--chroot", "--chdir"],
+      chdirShort: "D",
+      chdirLong: ["--chdir"],
+      operands: 0,
+    },
+  ],
+  ["doas", { short: "uC", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
+]);
+
+/**
+ * Pula o wrapper local em `words[start]` (com as opções e operandos dele) e
+ * devolve o índice do comando repassado; os diretórios de `sudo -D` vão para
+ * `cDirs`. `-1` quando `words[start]` não é wrapper local. Cacho de opções
+ * curtas segue o getopt: `-n10`/`-sKILL` trazem o valor colado, `-nu root`
+ * consome a palavra seguinte só na última letra.
+ */
+function skipLocalGitWrapper(words, start, cDirs) {
+  const spec = LOCAL_GIT_WRAPPERS.get(binName(words[start]));
+  if (!spec) return -1;
+  let i = start + 1;
+  while (i < words.length && typeof words[i] === "string" && words[i].startsWith("-") && words[i] !== "-") {
+    const w = words[i];
+    if (w === "--") {
+      i++;
+      break;
+    }
+    if (w.startsWith("--")) {
+      const eq = w.indexOf("=");
+      const name = eq > 0 ? w.slice(0, eq) : w;
+      let value = eq > 0 ? w.slice(eq + 1) : undefined;
+      if (eq < 0 && spec.long.includes(name)) {
+        value = words[i + 1];
+        i++;
+      }
+      if (spec.chdirLong.includes(name) && typeof value === "string") cDirs.push(value);
+      i++;
+      continue;
+    }
+    for (let j = 1; j < w.length; j++) {
+      const letter = w[j];
+      if (!spec.short.includes(letter)) continue;
+      let value;
+      if (j + 1 < w.length) value = w.slice(j + 1);
+      else {
+        value = words[i + 1];
+        i++;
+      }
+      if (letter === spec.chdirShort && typeof value === "string") cDirs.push(value);
+      break;
+    }
+    i++;
+  }
+  return i + spec.operands;
+}
+
+/**
  * Lê uma invocação do git a partir das palavras de um comando simples
  * (#14321): pula as opções globais antes do subcomando (`-C <dir>`,
  * `-c chave=valor`, `--git-dir`, `--no-pager`, `--git-dir=x`…) e devolve o
@@ -610,8 +690,11 @@ const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
  * `--unset=…`; o `-C dir`/`--chdir` do env entra como primeiro `-C`) e
  * `command [-p]`. O binário vale pelo basename (`/usr/bin/git`,
  * `C:\...\git.exe`). Depois de `--` de `npx`/`tsx`/`publica-phase.ts run`
- * (#14611) o git repassado também conta. Fora de escopo, declarado: `bash -c "git commit"`,
- * `env -S`, `sudo`/`xargs` e afins (devolve `null`, o guard não vê o commit).
+ * (#14611) o git repassado também conta, e os wrappers locais
+ * (`LOCAL_GIT_WRAPPERS`: `nohup`, `nice`, `timeout`, `time`, `stdbuf`,
+ * `setsid`, `exec`, `sudo`, `doas`) são pulados antes e depois do `--`
+ * (#14626). Fora de escopo, declarado: `bash -c "git commit"`, `env -S`,
+ * `xargs`, `ssh`/`docker`/`wsl` e afins (devolve `null`, o guard não vê o commit).
  */
 export function parseGitInvocation(words) {
   if (!Array.isArray(words) || words.length === 0) return null;
@@ -645,21 +728,28 @@ export function parseGitInvocation(words) {
       }
       continue;
     }
+    // #14626: `nohup git …`, `timeout 300 git …`, `sudo -u x git …`, aqui e
+    // depois do `--` de um lançador (a recursão abaixo passa por este laço).
+    const next = skipLocalGitWrapper(words, start, cDirs);
+    if (next !== -1) {
+      start = next;
+      continue;
+    }
     break;
   }
   const bin = words[start]?.split(/[\\/]/).pop()?.toLowerCase();
   if (bin !== "git" && bin !== "git.exe") {
     // #14611: `npx tsx scripts/publica-phase.ts run … -- git -C ../wt commit`
-    // roda o `git` direto, sem shell. O comando depois de cada `--` de um
+    // roda o `git` direto, sem shell. O comando depois do `--` de um
     // lançador conhecido (`runsArgvAfterDoubleDash`, #14582) é lido de novo,
     // inteiro (`npx -- tsx … run … -- git` chega ao `--` de dentro pela
     // recursão). O `-C` do `env` antes do lançador vale para o git filho.
+    // Só o PRIMEIRO `--` (#14626): um `--` posterior é argumento do comando
+    // repassado (`-- echo -- git commit` não roda git), e reler cada `--`
+    // deixava o custo exponencial numa cadeia de lançadores.
     if (!runsArgvAfterDoubleDash(words, start)) return null;
-    for (let k = words.indexOf("--", start + 1); k !== -1; k = words.indexOf("--", k + 1)) {
-      const inner = parseGitInvocation(words.slice(k + 1));
-      if (inner) return { ...inner, cDirs: [...cDirs, ...inner.cDirs] };
-    }
-    return null;
+    const inner = parseGitInvocation(words.slice(words.indexOf("--", start + 1) + 1));
+    return inner ? { ...inner, cDirs: [...cDirs, ...inner.cDirs] } : null;
   }
   let workTree = null;
   let i = start + 1;

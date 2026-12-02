@@ -358,3 +358,84 @@ describe("#14611: `git` direto depois de `--` de lançador (sem shell)", () => {
     }
   });
 });
+
+describe("#14626: releitura só do 1º `--` do lançador e wrappers locais antes do git", () => {
+  const base = resolve(tmpdir(), "base-14626");
+  const wt = [resolve(base, "../wt")];
+
+  it("cadeia de 30 lançadores termina rápido (custo linear, não exponencial)", () => {
+    const n = 30;
+    for (const cmd of [
+      "npx -- ".repeat(n) + "echo",
+      "npx -- ".repeat(n) + "git -C ../wt commit -m x",
+      "npx -- ".repeat(n) + "cat <<'EOF'\ngit commit -m x\nEOF",
+      "npx -- ".repeat(n) + "bash <<'EOF'\ngit -C ../wt commit -m x\nEOF",
+    ]) {
+      const t0 = performance.now();
+      commandHasGitCommit(cmd);
+      commitTargetDirs(cmd, base);
+      const ms = performance.now() - t0;
+      assert.ok(ms < 200, `${cmd.slice(-40)}: ${ms.toFixed(0)} ms`);
+    }
+    // A cadeia ainda chega ao git/shell do fim pela recursão.
+    assert.deepEqual(commitTargetDirs("npx -- ".repeat(n) + "git -C ../wt commit -m x", base), wt);
+    assert.deepEqual(commitTargetDirs("npx -- ".repeat(n) + "bash <<'EOF'\ngit -C ../wt commit -m x\nEOF", base), wt);
+    assert.equal(commandHasGitCommit("npx -- ".repeat(n) + "cat <<'EOF'\ngit commit -m x\nEOF"), false);
+  });
+
+  it("`--` interno é argumento do comando repassado, não comando novo", () => {
+    assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- echo -- git commit -m x"), false);
+    assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- grep -- git commit"), false);
+    assert.equal(commandHasGitCommit("npx tsx scripts/x.ts -- echo -- bash <<'EOF'\ngit commit -m x\nEOF"), false);
+    // O 2º `--` de um lançador repassado segue alcançado pela recursão.
+    assert.equal(commandHasGitCommit("npx -- tsx scripts/x.ts -- git commit -m x"), true);
+  });
+
+  it("wrapper local depois do `--` é pulado antes de procurar o git", () => {
+    for (const c of [
+      "npx tsx scripts/x.ts -- nohup git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- timeout 300 git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- timeout -s KILL -k 5 300 git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- timeout --signal=KILL 300 git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- sudo -u root git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- nice -n 10 nohup git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- stdbuf -oL git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- nohup env GIT_AUTHOR_NAME=x git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- nohup npx -- git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    // `sudo -D dir` troca o diretório do git filho.
+    assert.deepEqual(commitTargetDirs("npx tsx scripts/x.ts -- sudo -D .. git -C wt commit -m x", base), wt);
+    assert.deepEqual(commitTargetDirs("sudo --chdir=.. git -C wt commit -m x", base), wt);
+  });
+
+  it("mesmo critério fora do `--`: wrapper local na frente do git é commit", () => {
+    for (const c of ["nohup git -C ../wt commit -m x", "timeout 300 git -C ../wt commit -m x", "time git -C ../wt commit -m x"]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+    // Remoto/contêiner e não-commit seguem fora.
+    assert.equal(commandHasGitCommit("ssh host git commit -m x"), false);
+    assert.equal(commandHasGitCommit("docker exec c git commit -m x"), false);
+    assert.equal(commandHasGitCommit("timeout 300 git status"), false);
+    assert.equal(commandHasGitCommit("nohup echo git commit"), false);
+    // A duração do timeout é operando, não o comando.
+    assert.equal(commandHasGitCommit("timeout git commit"), false);
+  });
+
+  it("hook: `-- nohup git -C <wt-alheio> commit` e `-- timeout 300 git …` negados", () => {
+    const { tmp, mainRepo, wt: wtDir, toplevel } = setup();
+    try {
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14448");
+      for (const wrap of ["nohup", "timeout 300"]) {
+        const cmd = `npx tsx scripts/x.ts -- ${wrap} git -C "${wtDir}" commit -m x`;
+        assert.equal(denyReason(hook(cmd, mainRepo, "outra-sessao")), BLOCK_REASON_CLAIM, wrap);
+        assert.equal(denyReason(hook(cmd, mainRepo, "sessao-dona")), undefined, wrap);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
