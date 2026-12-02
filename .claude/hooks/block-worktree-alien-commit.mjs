@@ -653,8 +653,26 @@ const LOCAL_GIT_WRAPPERS = new Map([
   [
     "sudo",
     {
-      short: "ugpChrtUTRD",
-      long: ["--user", "--group", "--prompt", "--close-from", "--host", "--role", "--type", "--other-user", "--command-timeout", "--chroot", "--chdir"],
+      // getopt do sudo 1.9 (`parse_args.c`): "+Aa:BbC:c:D:Eeg:Hh::iKklNnPp:R:r:SsT:t:U:u:Vv".
+      // `-c class` e `-a type` levam valor (#14631). `-h` tem valor OPCIONAL, só
+      // colado (`-hhost`): `sudo -h` sozinho é o help e não consome a palavra seguinte.
+      short: "aucgpCrtUTRD",
+      optionalShort: "h",
+      long: [
+        "--user",
+        "--group",
+        "--prompt",
+        "--close-from",
+        "--host",
+        "--role",
+        "--type",
+        "--other-user",
+        "--command-timeout",
+        "--chroot",
+        "--chdir",
+        "--login-class",
+        "--auth-type",
+      ],
       chdirShort: "D",
       chdirLong: ["--chdir"],
       operands: 0,
@@ -694,6 +712,8 @@ function skipLocalGitWrapper(words, start, cDirs) {
     }
     for (let j = 1; j < w.length; j++) {
       const letter = w[j];
+      // Valor opcional (getopt `h::`): o resto do cacho é o valor, nunca a palavra seguinte.
+      if (spec.optionalShort && spec.optionalShort.includes(letter)) break;
       if (!spec.short.includes(letter)) continue;
       let value;
       if (j + 1 < w.length) value = w.slice(j + 1);
