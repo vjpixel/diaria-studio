@@ -133,11 +133,24 @@ describe("#14618 replant sem candidato no catálogo de IA", () => {
   it("--manual --kind ia muda a narrativa", () => {
     const { root, dir, jsonlPath } = setup();
     try {
-      const { result } = captured(() =>
+      const { result, stdout } = captured(() =>
         main(["--edition-dir", dir, "--jsonl", jsonlPath, "--entity", "Signal", "--wrong", "Signall", "--kind", "ia", "--manual", "--dry-run"]),
       );
-      assert.equal(result, 0);
+      assert.equal(result, 0, stdout);
+      const out = JSON.parse(stdout);
+      assert.equal(out.dry_run, true);
+      assert.match(out.candidate.description, /marca de IA/);
+      assert.doesNotMatch(out.candidate.description, /marca de tecnologia/);
       assert.equal(readFileSync(join(dir, "02-reviewed.md"), "utf8"), MD, "dry-run não grava");
+      // Sem dry-run, a dica "Nessa edição…" plantada no MD usa a narrativa de IA.
+      const real = captured(() =>
+        main(["--edition-dir", dir, "--jsonl", jsonlPath, "--entity", "Signal", "--wrong", "Signall", "--kind", "ia", "--manual"]),
+      );
+      assert.equal(real.result, 0, real.stdout);
+      assert.match(
+        readFileSync(join(dir, "02-reviewed.md"), "utf8"),
+        /Nessa edição, o nome de uma marca de IA bem conhecida saiu grafado errado na seção RADAR\./,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
