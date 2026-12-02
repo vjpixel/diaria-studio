@@ -56,21 +56,19 @@ import { findDuplicateSnippetUrls, formatDuplicateSnippetUrlWarnings, loadSnippe
 import { resolveBoxesForEdition } from "./select-boxes-by-clicks.ts"; // #4626: seleção automática de boxes 1/2/3 por cliques+tendência+anti-repetição — só afeta main() (CLI), stitchNewsletter() em si permanece pura/sem I/O de auto-seleção
 import { matchEditionHub, extractBoldLinkTitles } from "./lib/hub-match.ts"; // #4907: link contextual pro hub temático quando as manchetes do dia casam HUB_KEYWORD_PATTERNS
 import { selectRelatedEditions, renderRelatedEditionsMarkdown, loadRecentRelatedEditionUrls } from "./lib/related-editions.ts"; // #5122/#5181: aresta edição->edição no fim do corpo — independente do #4907 acima (não exige match único edição-wide), exclusão mútua aplicada abaixo
+import { removeAprofundeBlocksCounted } from "./lib/aprofunde-removal.ts"; // #14607
 
-/** #14529: remove o bloco aposentado apenas dos drafts montados, nunca do reviewed.
- * Preserva os separadores, o link de hub e as demais seções.
- *
- * Reconhece o cabeçalho sozinho na linha (`Aprofunde:`), em negrito
- * (`**Aprofunde:**`) ou com a fonte na mesma linha (`Aprofunde: [x](url)`), e
- * os itens com marcador (`*`/`-`) ou sem marcador, desde que a linha comece com
- * link markdown ou URL crua. O bloco termina na 1ª linha que não é item nem
- * branca (`Saiba mais:`, `---`, próximo destaque).
- */
-const APROFUNDE_BLOCK_RE =
-  /^[ \t]*(?:\*\*)?Aprofunde:(?:\*\*)?[^\n]*(?:\n|$)(?:[ \t]*\r?\n|[ \t]*(?:[*-][ \t]+|(?=\[[^\]\n]*\]\(|https?:\/\/))[^\n]*(?:\n|$))*/gim;
+// #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/
+// para o `swap-destaque.ts --restore` reusar. Só nos drafts, nunca no reviewed.
+export { removeAprofundeBlocks } from "./lib/aprofunde-removal.ts";
 
-export function removeAprofundeBlocks(md: string): string {
-  return md.replace(APROFUNDE_BLOCK_RE, "");
+/** #14607 item 2: remove o bloco e registra quando a rede pegou algo. */
+function readDraftWithoutAprofunde(path: string, label: string): string {
+  const { text, removed } = removeAprofundeBlocksCounted(readFileSync(path, "utf8"));
+  if (removed > 0) {
+    console.error(`[stitch-newsletter] Aprofunde removido de ${label}${removed > 1 ? ` (${removed} blocos)` : ""}`);
+  }
+  return text;
 }
 
 interface ArticleLike {
@@ -734,11 +732,11 @@ export function stitchNewsletter(input: StitchInput): string {
       throw new Error(`stitch: input ausente: ${p}`);
     }
   }
-  const d1 = removeAprofundeBlocks(readFileSync(input.d1Path, "utf8")).trim();
-  const d2 = removeAprofundeBlocks(readFileSync(input.d2Path, "utf8")).trim();
+  const d1 = readDraftWithoutAprofunde(input.d1Path, "d1").trim();
+  const d2 = readDraftWithoutAprofunde(input.d2Path, "d2").trim();
   // #2343: D3 is present only for 3-destaque editions.
   const d3: string | null = (input.d3Path != null && existsSync(input.d3Path))
-    ? removeAprofundeBlocks(readFileSync(input.d3Path, "utf8")).trim()
+    ? readDraftWithoutAprofunde(input.d3Path, "d3").trim()
     : null;
   // If d3Path is provided but missing, crash loudly (caller passed wrong path).
   if (input.d3Path != null && d3 === null) {
