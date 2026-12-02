@@ -468,10 +468,11 @@ function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: bo
   const outs: string[] = [];
   const deps: PublishManualDeBolsoDeps = {
     rootDir: "/repo",
-    exists: (p) => p === DIR,
+    exists: (p) => p.replace(/\\/g, "/").endsWith(DIR),
     listDir: () => opts.files ?? ["guia.html", "guia.pdf"],
     readText: () => GUIA,
     readBytes: () => new Uint8Array(PDF),
+    fetchSourceHtml: async () => ({ html: "" }),
     loadEnv: () => calls.push("env"),
     namespaceId: () => "ns",
     upload: async (value, key) => {
@@ -490,6 +491,15 @@ function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: bo
 }
 
 describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () => {
+  it("#14673: o I/O falso reconhece caminhos POSIX e Windows e não busca fontes na rede", async () => {
+    const { deps } = kvDeps();
+    for (const path of [DIR, "C:\\guias\\2612-guia-de-prompts"]) {
+      assert.equal(deps.exists(path), true, path);
+    }
+    assert.equal(deps.exists("C:\\guias\\outro-guia"), false);
+    assert.deepEqual(await deps.fetchSourceHtml!("https://example.com"), { html: "" });
+  });
+
   it("dry-run: 0, sem env, sem upload", async () => {
     const t = kvDeps();
     assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR], t.deps), 0);
