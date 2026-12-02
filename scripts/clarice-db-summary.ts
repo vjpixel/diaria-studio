@@ -21,7 +21,9 @@
  * Stdout: o JSON do sumário. Stderr: progresso.
  */
 
-import { DatabaseSync } from "node:sqlite";
+// #14649: só tipo — o painel do Studio importa este módulo, e um import de
+// valor de node:sqlite quebraria o carregamento num Node sem o builtin (#4823).
+import type { DatabaseSync } from "node:sqlite";
 import { uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { parseArgs } from "node:util";
