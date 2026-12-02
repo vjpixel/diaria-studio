@@ -28,6 +28,9 @@
  *
  * Flags:
  *   --root DIR      raiz varrida (default: `data/` do repo)
+ *   --edition-dir DIR  varre só este diretório (incompatível com --root/--edition)
+ *   --edition AAMMDD   varre só a edição sob --root/editions (nested ou flat)
+ *   --help          imprime uso sem acessar data/
  *   --out FILE      grava o plano em JSON
  *   --json          imprime o plano em JSON no stdout (em vez do resumo)
  *   --list QUAIS    `review,keep` (default), `all`, ou lista de vereditos
@@ -40,7 +43,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findUnknownFlags, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import {
@@ -52,8 +55,10 @@ import {
   type Verdict,
 } from "./lib/conflict-copy-triage.ts";
 
+import { resolveEditionDir } from "./lib/find-current-edition.ts";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const KNOWN_FLAGS = ["root", "out", "json", "list", "stamp", "apply", "plan"] as const;
+const KNOWN_FLAGS = ["root", "edition-dir", "edition", "help", "out", "json", "list", "stamp", "apply", "plan"] as const;
 const VERDICTS: readonly Verdict[] = ["archive", "review", "keep"];
 
 function resolveRoot(raw: string | undefined): string {
@@ -97,6 +102,20 @@ export function renderReport(plan: TriagePlan, list: Set<Verdict>): string {
 }
 
 export function main(argv: string[]): number {
+  if (hasFlag(argv, "help")) {
+    console.log(`Uso: npx tsx scripts/triage-conflict-copies.ts [opções]
+  --root DIR          raiz de dados (default: data/ do repo)
+  --edition-dir DIR   varre só DIR; incompatível com --root e --edition
+  --edition AAMMDD    varre só a edição em <root>/editions (nested ou flat)
+  --out FILE          grava plano JSON para revisão do editor
+  --json              imprime plano JSON
+  --list QUAIS        review,keep (default), all ou archive,review,keep
+  --stamp AAMMDD      sufixo de _conflitos-* (default: hoje em BRT)
+  --apply --plan FILE arquiva só archive do plano revisado; repita o escopo
+  --help              mostra esta ajuda
+Sem --apply: dry-run, nada é movido.`);
+    return 0;
+  }
   const unknown = findUnknownFlags(argv, KNOWN_FLAGS);
   if (unknown.length) {
     console.error(`triage-conflict-copies: flag desconhecida: ${unknown.join(", ")}`);
@@ -109,6 +128,16 @@ export function main(argv: string[]): number {
   let planPath: string | undefined;
   try {
     rootArg = getStringArg(argv, "root");
+    const editionDirArg = getStringArg(argv, "edition-dir");
+    const edition = getStringArg(argv, "edition");
+    if (editionDirArg && (rootArg || edition)) {
+      throw new Error("--edition-dir é incompatível com --root e --edition");
+    }
+    if (edition !== undefined && !/^\d{6}$/.test(edition)) {
+      throw new Error("--edition exige AAMMDD (6 dígitos)");
+    }
+    if (editionDirArg) rootArg = editionDirArg;
+    else if (edition) rootArg = resolveEditionDir(join(resolve(rootArg ?? `${ROOT}/data`), "editions"), edition);
     out = getStringArg(argv, "out");
     listRaw = getStringArg(argv, "list");
     stamp = getStringArg(argv, "stamp");
@@ -129,7 +158,7 @@ export function main(argv: string[]): number {
       return 2;
     }
     if (out || stamp || listRaw || hasFlag(argv, "json")) {
-      console.error("triage-conflict-copies: --apply só aceita --plan e --root (o stamp vem do plano)");
+      console.error("triage-conflict-copies: --apply só aceita --plan e escopo (--root, --edition ou --edition-dir; o stamp vem do plano)");
       return 2;
     }
     let root: string;
