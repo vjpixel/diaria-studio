@@ -6,7 +6,21 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 30 Nov 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 02 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Sua empresa foi invadida? Pode faltar socorro</title>
+      <link>https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro</guid>
+      <pubDate>Wed, 02 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Controle parental por conversa: você confiaria? | Compras no ChatGPT crescem 190% no Brasil</description>
+    </item>
+    <item>
+      <title>Amodei propõe freio legal ao ritmo dos modelos</title>
+      <link>https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos</guid>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Regras do TSE não barraram deepfakes na eleição, diz Lupa | Google deixa você vetar treino de IA com suas buscas</description>
+    </item>
     <item>
       <title>Seu Claude sabota tarefas? A Anthropic diz que não</title>
       <link>https://diar.ia.br/p/seu-claude-sabota-tarefas-a-anthropic-diz-que-nao</link>
@@ -342,20 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/openai-cria-regra-para-revelar-erros-da-propria-ia</guid>
       <pubDate>Fri, 18 Sep 2026 09:00:00 GMT</pubDate>
       <description>iFood manda robô cuidar do seu restaurante | Google DeepMind lança instituto para pensar a AGI</description>
-    </item>
-    <item>
-      <title>Funcionários leem suas conversas no ChatGPT</title>
-      <link>https://diar.ia.br/p/funcionarios-leem-suas-conversas-no-chatgpt</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/funcionarios-leem-suas-conversas-no-chatgpt</guid>
-      <pubDate>Thu, 17 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Claude funde chat e Cowork num só produto | Startup de ex-OpenAI cria modelo que não alucina</description>
-    </item>
-    <item>
-      <title>DeepSeek quase iguala GPT-6 Astra por 1,4% do custo</title>
-      <link>https://diar.ia.br/p/deepseek-quase-iguala-gpt-6-astra-por-1-4-do-custo</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/deepseek-quase-iguala-gpt-6-astra-por-1-4-do-custo</guid>
-      <pubDate>Wed, 16 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Bastam 10 segundos para clonar sua voz | Seu time programa com IA sem rede de segurança</description>
     </item>
   </channel>
 </rss>
