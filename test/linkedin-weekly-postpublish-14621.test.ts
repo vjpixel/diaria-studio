@@ -48,6 +48,7 @@ class El {
   add(...c: El[]): this { for (const x of c) { x.parent = this; this.children.push(x); } return this; }
   get innerText(): string { return [this.ownText, ...this.children.map((c) => c.innerText)].filter(Boolean).join(" "); }
   get textContent(): string { return this.innerText; }
+  get parentElement(): El | null { return this.parent; }
   getAttribute(n: string): string | null { return this.attrs[n] ?? null; }
   descendants(): El[] { return this.children.flatMap((c) => [c, ...c.descendants()]); }
   contains(o: El): boolean { return o === this || this.descendants().includes(o); }
@@ -119,6 +120,26 @@ describe("#14621: snippet do post publicado", () => {
     const a = judge(page(null));
     assert.equal(a.ok, false);
     assert.equal(a.status, "unverified");
+  });
+  it("re-review: post que PERDEU o nome, com menção em outro elemento do card, reprova (missing)", () => {
+    const textBox = new El("span", {}, "Saiu a edição da semana da newsletter, com o que importou em IA nestes sete dias. Siga para receber mais.");
+    const comments = new El("div").add(
+      new El("span", {}, "Comentário: ótima edição, sigam a").add(mentionLink("https://www.linkedin.com/company/diar.ia.br/")),
+      new El("span", {}, "Outro comentário longo sobre o tema da semana, com bastante texto para inflar o card inteiro e passar do teto."),
+    );
+    const card = new El("article").add(new El("div").add(textBox), comments);
+    const body = new El("body").add(new El("main").add(card));
+    const a = judge(body);
+    assert.equal(a.ok, false);
+    assert.equal(a.status, "missing");
+  });
+  it("texto do post em linhas separadas: sobe até o contêiner que tem o nome", () => {
+    const post = new El("div").add(
+      new El("span", {}, "Saiu a edição da semana da newsletter, com o que importou em IA nestes sete dias."),
+      new El("span", {}, "Siga a").add(mentionLink("https://www.linkedin.com/company/diar.ia.br/"), new El("span", {}, "para receber mais.")),
+    );
+    const a = judge(new El("body").add(new El("main").add(post)));
+    assert.deepEqual([a.ok, a.status], [true, "mention"]);
   });
   it("link para o site neste post reprova", () => {
     const a = judge(page(mentionLink("https://diar.ia.br/")));
