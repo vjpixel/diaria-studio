@@ -34,11 +34,35 @@ contam.
 |---|---|---|
 | Claude em Dia (`/diaria-claude-semanal`) | campo `plano_gratuito: { "valor": "sim" \| "nao", "trecho": "…" }` do item em `02-draft.json` (agente `claude-semanal-writer`) | `claudeSemanalDraftProblems` (`scripts/lib/claude-semanal.ts`), no dry-run da prévia e no `--send` de `publish-claude-semanal-kit.ts`: o trecho tem de estar literal no título ou no resumo do candidato |
 | Atualiza AI (e-mail da Stack, `/diaria-stack`) | campo `planoGratuito: { "valor", "trecho" }` da nota do item em `circle-stack-copy.json` (agente `stack-writer`), aplicado na seleção | `parseStackCopy` (`scripts/lib/circle-stack-copy.ts`) e a leitura da seleção em `publish-circle-stack.ts`: o trecho tem de estar literal no título, no corpo ou no "por que importa" do item, e o link tem de ser oficial |
-| Manual de Bolso (guia mensal em PDF) | linha `Plano gratuito: sim` ou `Plano gratuito: não` no topo do guia (e, quando houver, ao lado da alternativa gratuita de cada passo), com o link oficial na mesma linha ou numa linha `Fonte:` logo abaixo | `npx tsx scripts/check-plano-gratuito-selo.ts --file {guia}.md`, antes de gerar o PDF (a rotina mensal é a #14545) |
+| Manual de Bolso (`/diaria-manual-bolso`, guia mensal em HTML + PDF) | linha `Plano gratuito: sim` ou `Plano gratuito: não` no topo do guia `{slug}.md` e, nos passos que pedem plano pago, a linha `Alternativa gratuita: …` com o próprio selo; link oficial e trecho entre aspas na mesma linha ou numa linha `Fonte:` logo abaixo (formato abaixo) | `npx tsx scripts/check-plano-gratuito-selo.ts --file {guia}.md` durante a escrita (Passo 2 da skill) e, como gate mecânico, `publish-manual-de-bolso.ts` no dry-run e no `--push` (Passo 5.2): busca a página de cada fonte, confere o trecho contra ela e recusa (exit 2, nada no KV) selo sem fonte, trecho fora da página ou HTML com selo que o `.md` não tem |
 
 Nos dois e-mails o selo sai pelo render, nunca escrito no texto corrido: "Plano
 gratuito:" dentro do resumo, do "como usar" ou da descrição é recusado, porque
 passaria por fora da conferência da fonte.
+
+## Manual de Bolso: formato no guia
+
+O guia não tem campo estruturado: o selo é uma linha do `.md`, e o trecho vai
+entre aspas (retas ou tipográficas) na própria linha ou na linha `Fonte:` logo
+abaixo.
+
+```
+Plano gratuito: sim
+Fonte: https://claude.com/pricing — "frase literal da página que cita o plano gratuito"
+```
+
+- **Topo do guia** (antes da primeira seção `##`): diz se o guia inteiro roda
+  no plano gratuito. Sem fonte oficial que confirme, o guia sai sem selo (o
+  lint só avisa, não recusa).
+- **Alternativa gratuita de um passo**: quando o passo pede recurso pago e
+  existe um caminho gratuito, `Alternativa gratuita: {o que fazer}. Plano
+  gratuito: sim`, com a sua própria `Fonte:`. A linha "Alternativa gratuita"
+  sem o selo "sim" e a fonte é recusada: a alternativa também é afirmação
+  sobre plano gratuito. Sem fonte para a alternativa, o passo fica sem ela.
+- O lint busca a página de cada link e procura o trecho nela. Página que não
+  abre por GET (só renderiza com JavaScript, ou fora do ar) deixa o selo sem
+  fonte verificável: troque por outra página oficial que traga a frase (a
+  central de ajuda costuma abrir), ou tire o selo.
 
 ## Por que o trecho literal
 
