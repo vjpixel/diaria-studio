@@ -113,13 +113,19 @@ checklist. Texto ao leitor passa pelo **humanizador** antes do gate.
 
 - **Topo do guia** (antes da primeira seção `##`): `Plano gratuito: sim` ou
   `Plano gratuito: não`, dizendo se o guia inteiro roda no plano gratuito da
-  ferramenta.
-- **Cada passo que pede recurso pago**: quando houver caminho gratuito, a
-  linha `Alternativa gratuita: {o que fazer}. Plano gratuito: sim`.
+  ferramenta. **Só quando o guia usa uma única ferramenta e a frase da fonte
+  cobre todos os passos**; guia com várias ferramentas, ou com passo que a
+  frase não cobre, fica sem selo no topo e leva selo por passo.
+- **Cada passo que pede recurso pago**: o selo do passo numa linha própria e,
+  quando houver caminho gratuito, a linha `Alternativa gratuita: {o que
+  fazer}. Plano gratuito: sim`.
 - Cada selo leva o link da página oficial do fabricante e, entre aspas, a
-  frase **literal** dessa página que o sustenta, na mesma linha ou numa linha
-  `Fonte:` logo abaixo. Ler a página antes de escrever; nunca supor ("é
-  recurso novo, deve ser pago") nem resumir a frase.
+  frase **literal** dessa página que o sustenta, numa linha `Fonte:` logo
+  abaixo (ou na linha do selo, depois do link). Ler a página antes de
+  escrever; nunca supor ("é recurso novo, deve ser pago") nem resumir a frase.
+- **Qualquer afirmação sobre plano gratuito vai no formato do selo**, nunca
+  em paráfrase no texto corrido ("funciona no gratuito", "só no Pro"): o gate
+  não vê a paráfrase. Sem fonte, a afirmação sai do guia.
 - **Sem fonte oficial que confirme: sem selo** (no topo e no passo). A
   ausência não quer dizer "não". O guia sem selo no topo só gera aviso.
 - Conferir o `.md` antes de gerar o HTML/PDF:
@@ -209,8 +215,9 @@ Pulado com `--skip pagina`.
    (base64) no KV `ARTICLES` e confere por releitura (exit 1 se divergir).
    Antes de gravar, no dry-run e no `--push`, roda o gate do selo de plano
    gratuito (#14538) sobre o `.md` da pasta (no máximo 1): busca a página de
-   cada fonte e recusa com exit 2, sem tocar o KV, selo sem fonte, trecho que
-   não está na página ou HTML com selo que o `.md` não tem (selo escrito à
+   cada fonte e recusa com exit 2, sem tocar o KV, selo sem fonte, fonte que
+   não abre (com a URL e o motivo), trecho que não está na página ou HTML
+   cujos selos (sequência sim/não) não batem com os do `.md` (selo escrito à
    mão no HTML). Recusa → corrigir o `.md`, gerar o HTML/PDF de novo e voltar
    ao gate do Passo 4. Rodar o dry-run já no Passo 4 para o gate mostrar o
    resultado.

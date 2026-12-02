@@ -2,14 +2,19 @@
  * test/plano-gratuito-selo-manual-bolso-14538.test.ts (#14538)
  *
  * Selo "Plano gratuito: sim/não" no Manual de Bolso (o 3º formato; Claude em
- * Dia e Atualiza AI estão em `plano-gratuito-selo-14538.test.ts`):
- *   - lint do guia (`guideSeloProblems`): link oficial, trecho literal entre
- *     aspas, trecho que fala do plano na direção do valor e, com o texto da
- *     página, trecho presente na fonte; "Alternativa gratuita" sem selo;
- *   - CLI `check-plano-gratuito-selo.ts` (busca da página injetada, `--offline`);
- *   - gate da publicação (`publish-manual-de-bolso.ts`): selo sem fonte, trecho
- *     fora da página ou HTML com selo a mais recusam ANTES de gravar no KV,
- *     também no dry-run.
+ * Dia e Atualiza AI estão em `plano-gratuito-selo-14538.test.ts`), mais a
+ * direção do trecho na lib comum (fleet da PR #14672):
+ *   - direção: "não" com trecho que inclui o gratuito, "sim" com teste grátis,
+ *     "todos os planos pagos" ou negação depois de "free", "pro" coloquial;
+ *   - leitura do selo no guia: ênfase markdown, âncora de linha (texto
+ *     corrido não é selo), "Alternativa gratuita:" só no começo da linha,
+ *     trecho da linha Fonte ou do que vem depois do link, `- Fonte:` em lista;
+ *   - lint do guia (`guideSeloProblems`): link oficial, trecho literal,
+ *     direção, trecho presente na página, fonte que não abre com URL e motivo;
+ *   - `checkGuideSelos`: busca só link oficial, modo "offline" explícito;
+ *   - CLI `check-plano-gratuito-selo.ts`;
+ *   - gate da publicação (`publish-manual-de-bolso.ts`): recusa antes de
+ *     gravar, também no dry-run; sequência de valores HTML × .md.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -21,11 +26,16 @@ import {
   guideHasTopSelo,
   guideSeloProblems,
   guideSeloSourceUrls,
+  htmlSeloValores,
   parseGuideSelos,
+  planoGratuitoSeloProblems,
   planoGratuitoSourceText,
+  trechoCitaPlanoPago,
+  trechoIncluiPlanoGratuito,
+  type GuideSourceText,
 } from "../scripts/lib/plano-gratuito-selo.ts";
 import { isPlanoGratuitoSourceUrl } from "../scripts/lib/plano-gratuito-fontes.ts";
-import { checkGuideSelos } from "../scripts/lib/plano-gratuito-guia.ts";
+import { checkGuideSelos, type FetchSourceHtml } from "../scripts/lib/plano-gratuito-guia.ts";
 import { main as checkGuideMain } from "../scripts/check-plano-gratuito-selo.ts";
 import {
   checkManualDeBolsoSelos,
@@ -35,11 +45,16 @@ import {
 } from "../scripts/publish-manual-de-bolso.ts";
 
 const PRICING = "https://claude.com/pricing";
+const HELP = "https://support.claude.com/en/articles/1";
 const FREE_TRECHO = "Free plan includes chat on web, iOS and Android";
 const PAID_TRECHO = "Projects are available on Pro and Max plans";
 const PAGE_HTML = `<html><body><script>var x = "lixo";</script><h1>Plans</h1><p>${FREE_TRECHO}.</p><p>${PAID_TRECHO}.</p></body></html>`;
+const okFetch: FetchSourceHtml = async () => ({ html: PAGE_HTML });
 
-const pages = (map: Record<string, string | null>) => new Map(Object.entries(map).map(([u, h]) => [u, h === null ? null : planoGratuitoSourceText(h)]));
+const pages = (map: Record<string, string | { erro: string }>) =>
+  new Map<string, GuideSourceText>(
+    Object.entries(map).map(([u, h]) => [u, typeof h === "string" ? { texto: planoGratuitoSourceText(h) } : h]),
+  );
 
 const GUIA_OK = [
   "# Guia de prompts",
@@ -49,92 +64,175 @@ const GUIA_OK = [
   "",
   "## Passo 1",
   "",
-  `Use Projetos. Plano gratuito: não (fonte: ${PRICING}, "${PAID_TRECHO}")`,
+  "Use Projetos.",
+  `Plano gratuito: não (fonte: ${PRICING}, "${PAID_TRECHO}")`,
   "",
   `Alternativa gratuita: colar o contexto no início da conversa. Plano gratuito: sim`,
   `Fonte: ${PRICING} "${FREE_TRECHO}"`,
   "",
 ].join("\n");
 
+const lint = (md: string, map?: Record<string, string | { erro: string }>) =>
+  guideSeloProblems(md, isPlanoGratuitoSourceUrl, map ? { sourceTextsByUrl: pages(map) } : {});
+
+describe("direção do trecho na lib comum (#14538, fleet #14672)", () => {
+  const check = (valor: "sim" | "nao", trecho: string) =>
+    planoGratuitoSeloProblems({ valor, trecho }, { url: PRICING, isOfficialUrl: () => true, sourceTexts: [trecho], where: "item" });
+
+  it("A: 'não' com trecho que inclui o plano gratuito é recusado", () => {
+    assert.match(check("nao", "Available on Free, Pro and Max plans").join("\n"), /inclui o plano gratuito/);
+    assert.deepEqual(check("nao", "Not available on the Free plan; requires Pro or Max"), []);
+  });
+
+  it("B: teste grátis e 'todos os planos pagos' não sustentam 'sim'", () => {
+    assert.equal(trechoIncluiPlanoGratuito("Start a free trial of Claude Max today"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Disponível em todos os planos pagos"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Available to all paid plans"), false);
+    assert.match(check("sim", "Start a free trial of Claude Max today").join("\n"), /não menciona o plano gratuito/);
+    assert.notDeepEqual(check("sim", "Disponível em todos os planos pagos"), []);
+  });
+
+  it("B: negação depois de 'free' também exclui o gratuito", () => {
+    assert.equal(trechoIncluiPlanoGratuito("Free plan users cannot access Projects"), false);
+    assert.match(check("sim", "Free plan users cannot access Projects").join("\n"), /exclui o plano gratuito/);
+    assert.equal(trechoIncluiPlanoGratuito("Free plan includes chat on web"), true);
+    assert.equal(trechoIncluiPlanoGratuito("Disponível em todos os planos, inclusive o gratuito"), true);
+  });
+
+  it("B: 'pro' coloquial não é plano pago; 'Pro' e 'plano Pro' são", () => {
+    assert.equal(trechoCitaPlanoPago("a pro tip for better prompts"), false);
+    assert.equal(trechoCitaPlanoPago("Available for Pro users"), true);
+    assert.equal(trechoCitaPlanoPago("exclusivo do plano pro"), true);
+    assert.equal(trechoCitaPlanoPago("only on paid plans"), true);
+    assert.match(check("nao", "a pro tip for better prompts here").join("\n"), /não menciona plano pago/);
+  });
+});
+
 describe("Manual de Bolso: leitura dos selos do guia (#14538)", () => {
-  it("lê valor, trecho, links e alternativa, na linha do selo ou na linha Fonte", () => {
-    const s = parseGuideSelos(GUIA_OK);
-    assert.equal(s.length, 3);
+  it("lê valor, trecho, links e alternativa", () => {
     assert.deepEqual(
-      s.map((x) => [x.line, x.valor, x.trecho, x.urls, x.alternativa]),
+      parseGuideSelos(GUIA_OK).map((x) => [x.line, x.valor, x.trecho, x.urls, x.alternativa]),
       [
         [3, "sim", FREE_TRECHO, [PRICING], false],
-        [8, "nao", PAID_TRECHO, [PRICING], false],
-        [10, "sim", FREE_TRECHO, [PRICING], true],
+        [9, "nao", PAID_TRECHO, [PRICING], false],
+        [11, "sim", FREE_TRECHO, [PRICING], true],
       ],
     );
     assert.deepEqual(guideSeloSourceUrls(GUIA_OK), [PRICING]);
   });
 
-  it("selo no topo = antes da primeira seção ##", () => {
+  it("E: ênfase markdown no selo é lida", () => {
+    for (const l of ["**Plano gratuito:** sim", "Plano gratuito: **sim**", "*Plano gratuito*: sim", "_Plano gratuito:_ não"]) {
+      assert.equal(parseGuideSelos(l).length, 1, l);
+    }
+    assert.match(lint("**Plano gratuito:** sim\n\nTexto.").join("\n"), /sem fonte/);
+  });
+
+  it("G: texto corrido com 'plano gratuito:' não é selo", () => {
+    assert.deepEqual(parseGuideSelos("No plano gratuito: não há Projects."), []);
+    assert.deepEqual(parseGuideSelos("Plano gratuito: não há Projects."), []);
+    assert.deepEqual(lint("No plano gratuito: não há Projects."), []);
+    assert.equal(parseGuideSelos("> Plano gratuito: sim").length, 1);
+    assert.equal(parseGuideSelos("- Plano gratuito: não (fonte: x)").length, 1);
+  });
+
+  it("H: trecho vem da linha Fonte; na linha do selo, só depois do link", () => {
+    const md = `Plano gratuito: sim — use o botão "Novo projeto"\nFonte: ${PRICING} "${FREE_TRECHO}"`;
+    assert.equal(parseGuideSelos(md)[0].trecho, FREE_TRECHO);
+    const soBotao = `Plano gratuito: sim — clique em "Novo projeto agora" (${PRICING})`;
+    assert.equal(parseGuideSelos(soBotao)[0].trecho, "");
+    assert.equal(parseGuideSelos(`Plano gratuito: sim (${PRICING}, "${FREE_TRECHO}")`)[0].trecho, FREE_TRECHO);
+  });
+
+  it("H: '- Fonte:' em lista e '**Fonte:**' são aceitos", () => {
+    assert.equal(parseGuideSelos(`- Plano gratuito: sim\n- Fonte: ${PRICING} "${FREE_TRECHO}"`)[0].trecho, FREE_TRECHO);
+    assert.deepEqual(parseGuideSelos(`Plano gratuito: sim\n**Fonte:** ${PRICING} "${FREE_TRECHO}"`)[0].urls, [PRICING]);
+  });
+
+  it("selo no topo = antes da primeira seção ##, e alternativa não conta", () => {
     assert.equal(guideHasTopSelo(GUIA_OK), true);
     assert.equal(guideHasTopSelo("# Guia\n\n## Passo 1\n\nPlano gratuito: sim"), false);
+    assert.equal(guideHasTopSelo("# Guia\nAlternativa gratuita: x. Plano gratuito: sim\n## Passo"), false);
   });
 
-  it("o texto da página tira script, tags e entidades", () => {
-    const t = planoGratuitoSourceText("<p>Free&nbsp;plan &amp; Pro&#8217;s</p><script>x</script>");
-    assert.equal(t, "Free plan & Pro’s");
+  it("o texto da página tira script, tags e entidades (inclusive Latin-1)", () => {
+    assert.equal(planoGratuitoSourceText("<p>Free&nbsp;plan &amp; Pro&#8217;s</p><script>x</script>"), "Free plan & Pro’s");
+    assert.equal(planoGratuitoSourceText("<p>Dispon&iacute;vel no plano gratuito, sem cart&atilde;o</p>"), "Disponível no plano gratuito, sem cartão");
+    assert.equal(planoGratuitoSourceText("&amp;lt;"), "&lt;");
   });
 
-  it("conta os selos do HTML gerado", () => {
-    assert.equal(countHtmlSelos("<p>Plano gratuito: sim</p><li>x <b>Plano gratuito:</b> não</li>"), 2);
-    assert.equal(countHtmlSelos("<p>sem selo</p>"), 0);
+  it("valores do HTML com a mesma regra de linha do .md", () => {
+    assert.deepEqual(htmlSeloValores("<p>Plano gratuito: sim</p><li>x</li><li><b>Plano gratuito:</b> não</li>"), ["sim", "nao"]);
+    assert.equal(countHtmlSelos("<p>No plano gratuito: não há Projects.</p>"), 0);
+    // Markdown com quebra simples junta selo e Fonte num <p>: ainda é 1 selo.
+    assert.deepEqual(htmlSeloValores(`<p>Plano gratuito: sim Fonte: ${PRICING} "x"</p>`), ["sim"]);
   });
 });
 
 describe("Manual de Bolso: lint do guia (#14538)", () => {
   it("guia com link oficial e trecho literal da página passa", () => {
-    assert.deepEqual(guideSeloProblems(GUIA_OK, isPlanoGratuitoSourceUrl, { sourceTextsByUrl: pages({ [PRICING]: PAGE_HTML }) }), []);
+    assert.deepEqual(lint(GUIA_OK, { [PRICING]: PAGE_HTML }), []);
   });
 
   it("selo sem link, ou com link não oficial, é recusado", () => {
-    assert.match(guideSeloProblems("Plano gratuito: sim\n\nTexto do guia.", isPlanoGratuitoSourceUrl)[0], /sem fonte/);
-    assert.match(guideSeloProblems(`Plano gratuito: sim (fonte: https://techcrunch.com/x, "${FREE_TRECHO}")`, isPlanoGratuitoSourceUrl)[0], /não é oficial/);
+    assert.match(lint("Plano gratuito: sim\n\nTexto do guia.")[0], /sem fonte/);
+    assert.match(lint(`Plano gratuito: sim (fonte: https://techcrunch.com/x, "${FREE_TRECHO}")`)[0], /não é oficial/);
   });
 
-  it("selo com link oficial mas sem o trecho entre aspas é recusado (selo sem fonte)", () => {
-    const p = guideSeloProblems(`Plano gratuito: sim (fonte: ${PRICING})`, isPlanoGratuitoSourceUrl);
+  it("selo com link oficial mas sem o trecho entre aspas é recusado", () => {
+    const p = lint(`Plano gratuito: sim (fonte: ${PRICING})`);
     assert.ok(p.some((x) => /sem fonte \(falta o trecho/.test(x)), p.join("\n"));
   });
 
   it("trecho que não está na página é recusado (suposição)", () => {
-    const md = `Plano gratuito: sim\nFonte: ${PRICING} "Free users get everything for free forever"`;
-    const p = guideSeloProblems(md, isPlanoGratuitoSourceUrl, { sourceTextsByUrl: pages({ [PRICING]: PAGE_HTML }) });
+    const p = lint(`Plano gratuito: sim\nFonte: ${PRICING} "Free users get everything for free forever"`, { [PRICING]: PAGE_HTML });
     assert.ok(p.some((x) => /não está na fonte/.test(x)), p.join("\n"));
   });
 
-  it("fonte que não abriu deixa o selo sem fonte verificável", () => {
-    const p = guideSeloProblems(GUIA_OK, isPlanoGratuitoSourceUrl, { sourceTextsByUrl: pages({ [PRICING]: null }) });
-    assert.ok(p.some((x) => /sem fonte verificável/.test(x)), p.join("\n"));
+  it("J: fonte que não abriu sai com URL e motivo", () => {
+    const p = lint(GUIA_OK, { [PRICING]: { erro: "HTTP 403" } });
+    assert.ok(p.some((x) => x.includes(`não consegui abrir ${PRICING}: HTTP 403`)), p.join("\n"));
+  });
+
+  it("selo com 2 links: um que não abre e outro que abre vale pelo que abriu", () => {
+    const md = `Plano gratuito: sim\nFonte: ${HELP} e ${PRICING} "${FREE_TRECHO}"`;
+    assert.deepEqual(lint(md, { [HELP]: { erro: "timeout de 20s" }, [PRICING]: PAGE_HTML }), []);
   });
 
   it("trecho na direção errada é recusado", () => {
-    const sim = guideSeloProblems(`Plano gratuito: sim (fonte: ${PRICING}, "${PAID_TRECHO}")`, isPlanoGratuitoSourceUrl);
-    assert.ok(sim.some((x) => /não menciona o plano gratuito/.test(x)), sim.join("\n"));
-    const nao = guideSeloProblems(`Plano gratuito: não (fonte: ${PRICING}, "${FREE_TRECHO}")`, isPlanoGratuitoSourceUrl);
-    assert.ok(nao.some((x) => /não menciona plano pago/.test(x)), nao.join("\n"));
+    assert.match(lint(`Plano gratuito: sim (fonte: ${PRICING}, "${PAID_TRECHO}")`).join("\n"), /não menciona o plano gratuito/);
+    assert.match(lint(`Plano gratuito: não (fonte: ${PRICING}, "${FREE_TRECHO}")`).join("\n"), /não menciona plano pago/);
   });
 
-  it("alternativa gratuita sem selo, ou com selo 'não', é recusada", () => {
-    const semSelo = guideSeloProblems("## Passo 1\n\nAlternativa gratuita: usar o Gemini.", isPlanoGratuitoSourceUrl);
-    assert.match(semSelo[0], /Alternativa gratuita" sem o selo/);
-    const comNao = guideSeloProblems(`Alternativa gratuita: X. Plano gratuito: não (fonte: ${PRICING}, "${PAID_TRECHO}")`, isPlanoGratuitoSourceUrl);
-    assert.ok(comNao.some((x) => /precisa ser "Plano gratuito: sim"/.test(x)), comNao.join("\n"));
+  it("F: 'Alternativa gratuita:' sem selo, ou com 'não', é recusada; frase corrida passa", () => {
+    assert.match(lint("## Passo 1\n\nAlternativa gratuita: usar o Gemini.")[0], /Alternativa gratuita:" sem o selo/);
+    assert.match(lint(`Alternativa gratuita: X. Plano gratuito: não (fonte: ${PRICING}, "${PAID_TRECHO}")`).join("\n"), /precisa ser "Plano gratuito: sim"/);
+    assert.deepEqual(lint("Não há alternativa gratuita para este passo."), []);
   });
+});
 
-  it("checkGuideSelos busca cada fonte uma vez e confere o trecho contra a página", async () => {
+describe("checkGuideSelos (#14538)", () => {
+  it("busca cada fonte oficial uma vez e confere o trecho contra a página", async () => {
     const buscadas: string[] = [];
     const r = await checkGuideSelos(GUIA_OK, async (u) => {
       buscadas.push(u);
-      return PAGE_HTML;
+      return { html: PAGE_HTML };
     });
-    assert.deepEqual(r, { problems: [], semSeloNoTopo: false });
+    assert.deepEqual(r, { problems: [], semSeloNoTopo: false, verificadoNaFonte: true });
     assert.deepEqual(buscadas, [PRICING]);
+  });
+
+  it("link não oficial nunca é buscado", async () => {
+    const r = await checkGuideSelos(`Plano gratuito: sim (fonte: https://techcrunch.com/x, "${FREE_TRECHO}")`, async (u) =>
+      assert.fail(`buscou ${u}`),
+    );
+    assert.match(r.problems.join("\n"), /não é oficial/);
+  });
+
+  it("K: 'offline' é explícito no resultado", async () => {
+    const r = await checkGuideSelos(`Plano gratuito: sim\nFonte: ${PRICING} "Free users get everything for free forever"`, "offline");
+    assert.deepEqual(r.problems, []);
+    assert.equal(r.verificadoNaFonte, false);
   });
 });
 
@@ -147,19 +245,20 @@ describe("Manual de Bolso: CLI check-plano-gratuito-selo (#14538)", () => {
     writeFileSync(bad, "# Guia\nPlano gratuito: sim\n");
     writeFileSync(good, GUIA_OK);
     writeFileSync(fora, `# Guia\nPlano gratuito: sim\nFonte: ${PRICING} "Free users get everything for free forever"\n`);
-    const page = async () => PAGE_HTML;
     const err = console.error;
     const log = console.log;
-    console.error = () => {};
+    const avisos: string[] = [];
+    console.error = (m: string) => avisos.push(String(m));
     console.log = () => {};
     try {
-      assert.equal(await checkGuideMain(["--file", bad], page), 1);
-      assert.equal(await checkGuideMain(["--file", good], page), 0);
-      assert.equal(await checkGuideMain(["--file", fora], page), 1);
-      // --offline não busca a página: o trecho fora dela passa (com aviso), o resto segue travado.
+      assert.equal(await checkGuideMain(["--file", bad], okFetch), 1);
+      assert.equal(await checkGuideMain(["--file", good], okFetch), 0);
+      assert.equal(await checkGuideMain(["--file", fora], okFetch), 1);
+      avisos.length = 0;
       assert.equal(await checkGuideMain(["--file", fora, "--offline"], async () => assert.fail("não devia buscar")), 0);
-      assert.equal(await checkGuideMain(["--file", bad, "--offline"], page), 1);
-      assert.equal(await checkGuideMain([], page), 2);
+      assert.ok(avisos.some((a) => /NÃO foi conferido/.test(a)), avisos.join("\n"));
+      assert.equal(await checkGuideMain(["--file", bad, "--offline"], okFetch), 1);
+      assert.equal(await checkGuideMain([], okFetch), 2);
     } finally {
       console.error = err;
       console.log = log;
@@ -173,9 +272,10 @@ const DIR = "/guias/2612-guia-de-prompts";
 const PDF = Buffer.from("%PDF-1.4 fake");
 const htmlFrom = (md: string) => `<html><body>${md.split("\n").map((l) => `<p>${l}</p>`).join("")}</body></html>`;
 
-function pubDeps(opts: { files: string[]; md?: string; html: string; page?: string | null }) {
+function pubDeps(opts: { files: string[]; md?: string; html: string; fetch?: FetchSourceHtml }) {
   const calls: string[] = [];
   const logs: string[] = [];
+  const kv = new Map<string, string>();
   const deps: PublishManualDeBolsoDeps = {
     rootDir: "/repo",
     // `resolve` vira `C:\guias\...` no Windows: compara pelo fim do caminho.
@@ -185,13 +285,14 @@ function pubDeps(opts: { files: string[]; md?: string; html: string; page?: stri
     readBytes: () => new Uint8Array(PDF),
     loadEnv: () => calls.push("env"),
     namespaceId: () => "ns",
-    upload: async (_v, key) => {
+    upload: async (v, key) => {
       calls.push(`upload ${key}`);
+      kv.set(key, v);
     },
-    read: async () => null,
+    read: async (key) => kv.get(key) ?? null,
     fetchSourceHtml: async (u) => {
       calls.push(`fetch ${u}`);
-      return opts.page === undefined ? PAGE_HTML : opts.page;
+      return (opts.fetch ?? okFetch)(u);
     },
     log: (m) => logs.push(m),
     out: () => {},
@@ -206,6 +307,12 @@ describe("Manual de Bolso: gate do selo em publish-manual-de-bolso (#14538)", ()
     assert.deepEqual(t.calls, [`fetch ${PRICING}`]);
   });
 
+  it("--push aprovado com .md: confere o selo e só então grava", async () => {
+    const t = pubDeps({ files: ["guia.md", "guia.html", "guia.pdf"], md: GUIA_OK, html: htmlFrom(GUIA_OK) });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], t.deps), 0, t.logs.join("\n"));
+    assert.deepEqual(t.calls, [`fetch ${PRICING}`, "env", "upload manual-de-bolso:2612:pdf", "upload manual-de-bolso:2612"]);
+  });
+
   it("selo sem fonte recusa com exit 2 antes de qualquer gravação, também no --push", async () => {
     const md = "# Guia\n\nPlano gratuito: sim\n\n## Passo 1\n";
     const t = pubDeps({ files: ["guia.md", "guia.html", "guia.pdf"], md, html: htmlFrom(md) });
@@ -214,22 +321,29 @@ describe("Manual de Bolso: gate do selo em publish-manual-de-bolso (#14538)", ()
     assert.match(t.logs.join("\n"), /selo de plano gratuito recusado/);
   });
 
-  it("trecho que não está na página recusa o --push", async () => {
-    const md = `Plano gratuito: sim\nFonte: ${PRICING} "Free users get everything for free forever"`;
-    const t = pubDeps({ files: ["guia.md", "guia.html", "guia.pdf"], md, html: htmlFrom(md) });
+  it("fonte que não abre recusa o --push com URL e motivo", async () => {
+    const t = pubDeps({
+      files: ["guia.md", "guia.html", "guia.pdf"],
+      md: GUIA_OK,
+      html: htmlFrom(GUIA_OK),
+      fetch: async () => ({ erro: "HTTP 503" }),
+    });
     assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], t.deps), 2);
+    assert.match(t.logs.join("\n"), /não consegui abrir https:\/\/claude\.com\/pricing: HTTP 503/);
     assert.ok(!t.calls.some((c) => c.startsWith("upload")));
   });
 
-  it("HTML com selo a mais que o .md (escrito à mão) é recusado", async () => {
-    const r = await checkManualDeBolsoSelos("# Guia\n", "<html><body><p>Plano gratuito: sim</p></body></html>", async () => PAGE_HTML);
-    assert.match(r.problems.join("\n"), /HTML tem 1 selo.*\.md tem 0/);
+  it("I: HTML com selo a mais, ou com valor trocado, é recusado", async () => {
+    const extra = await checkManualDeBolsoSelos("# Guia\n", "<html><body><p>Plano gratuito: sim</p></body></html>", okFetch);
+    assert.match(extra.problems.join("\n"), /HTML \(sim\) não batem com os do \.md \(nenhum\)/);
+    const trocado = await checkManualDeBolsoSelos(GUIA_OK, htmlFrom(GUIA_OK.replace("Plano gratuito: não", "Plano gratuito: sim")), okFetch);
+    assert.match(trocado.problems.join("\n"), /HTML \(sim, sim, sim\) não batem com os do \.md \(sim, nao, sim\)/);
   });
 
   it("sem .md: HTML com selo é recusado; HTML sem selo só avisa", async () => {
-    const comSelo = await checkManualDeBolsoSelos(null, "<p>Plano gratuito: sim</p>", async () => PAGE_HTML);
+    const comSelo = await checkManualDeBolsoSelos(null, "<p>Plano gratuito: sim</p>", okFetch);
     assert.match(comSelo.problems[0], /não tem o \.md fonte/);
-    const semSelo = await checkManualDeBolsoSelos(null, "<p>guia</p>", async () => PAGE_HTML);
+    const semSelo = await checkManualDeBolsoSelos(null, "<p>guia</p>", okFetch);
     assert.deepEqual(semSelo.problems, []);
     assert.match(semSelo.warnings[0], /não foi conferido/);
   });

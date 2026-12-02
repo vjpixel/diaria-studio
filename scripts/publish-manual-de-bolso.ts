@@ -52,7 +52,7 @@ import {
   parseManualDeBolsoAamm,
 } from "./lib/shared/manual-de-bolso.ts";
 import { checkGuideSelos, defaultFetchSourceHtml, type FetchSourceHtml } from "./lib/plano-gratuito-guia.ts";
-import { countGuideSelos, countHtmlSelos } from "./lib/plano-gratuito-selo.ts";
+import { guideSeloValores, htmlSeloValores } from "./lib/plano-gratuito-selo.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[publish-manual-de-bolso]";
@@ -153,8 +153,9 @@ export interface ManualDeBolsoSeloCheck {
  * Gate do selo "Plano gratuito: sim/não" no guia (#14538). Roda no dry-run e
  * no `--push`, antes de qualquer gravação:
  *   - com o `.md`: `checkGuideSelos` (link oficial, trecho entre aspas que
- *     fala do plano e está na página buscada) e a mesma contagem de selos no
- *     HTML gerado (selo a mais no HTML foi escrito à mão, por fora do lint);
+ *     fala do plano e está na página buscada) e a mesma SEQUÊNCIA de valores
+ *     (sim/não) no HTML gerado, lida com a mesma regra de linha (selo a mais
+ *     ou trocado no HTML foi escrito à mão, por fora do lint);
  *   - sem o `.md`: HTML com selo é recusado (não há fonte para conferir).
  * Guia sem selo no topo só gera aviso: sem fonte oficial que confirme, o selo
  * fica de fora (`context/selo-plano-gratuito.md`).
@@ -164,21 +165,23 @@ export async function checkManualDeBolsoSelos(
   html: string,
   fetchHtml: FetchSourceHtml,
 ): Promise<ManualDeBolsoSeloCheck> {
-  const htmlSelos = countHtmlSelos(html);
+  const htmlValores = htmlSeloValores(html);
   if (markdown === null) {
-    if (htmlSelos > 0) {
+    if (htmlValores.length > 0) {
       return {
-        problems: [`o HTML tem ${htmlSelos} selo(s) de plano gratuito, mas a pasta não tem o .md fonte para conferir a fonte de cada um`],
+        problems: [`o HTML tem ${htmlValores.length} selo(s) de plano gratuito, mas a pasta não tem o .md fonte para conferir a fonte de cada um`],
         warnings: [],
       };
     }
     return { problems: [], warnings: ["a pasta não tem o .md fonte do guia: o selo de plano gratuito não foi conferido"] };
   }
   const { problems, semSeloNoTopo } = await checkGuideSelos(markdown, fetchHtml);
-  const mdSelos = countGuideSelos(markdown);
+  const mdValores = guideSeloValores(markdown);
   const out = [...problems];
-  if (htmlSelos !== mdSelos) {
-    out.push(`o HTML tem ${htmlSelos} selo(s) de plano gratuito e o .md tem ${mdSelos}: gere o HTML de novo a partir do .md conferido`);
+  if (htmlValores.join(",") !== mdValores.join(",")) {
+    out.push(
+      `os selos de plano gratuito do HTML (${htmlValores.join(", ") || "nenhum"}) não batem com os do .md (${mdValores.join(", ") || "nenhum"}): gere o HTML de novo a partir do .md conferido`,
+    );
   }
   return {
     problems: out,

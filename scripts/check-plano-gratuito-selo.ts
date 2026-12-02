@@ -59,7 +59,7 @@ export async function main(
     return 2;
   }
   const offline = hasFlag(argv, "offline");
-  const { problems, semSeloNoTopo } = await checkGuideSelos(md, offline ? undefined : fetchHtml);
+  const { problems, semSeloNoTopo, verificadoNaFonte } = await checkGuideSelos(md, offline ? "offline" : fetchHtml);
   if (problems.length > 0) {
     console.error(`Selo de plano gratuito recusado em ${file}:`);
     for (const p of problems) console.error(`  - ${p}`);
@@ -68,7 +68,7 @@ export async function main(
   if (semSeloNoTopo) {
     console.error(`AVISO: o guia não diz no topo se roda no plano gratuito. Sem fonte oficial que confirme, fica sem selo (#14538).`);
   }
-  if (offline && countGuideSelos(md) > 0) {
+  if (!verificadoNaFonte && countGuideSelos(md) > 0) {
     console.error("AVISO: --offline: o trecho de cada selo NÃO foi conferido contra a página da fonte.");
   }
   console.log(`OK: ${countGuideSelos(md)} selo(s) de plano gratuito com fonte oficial em ${file}.`);

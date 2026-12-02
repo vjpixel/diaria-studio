@@ -16,8 +16,9 @@
  *     `isOfficialClaudeUrl` no Claude em Dia, `isPlanoGratuitoSourceUrl` na
  *     Stack e no Manual de Bolso);
  *   - o `trecho` tem de falar de plano, e na direção do valor: "sim" pede
- *     menção ao plano gratuito ("Free", "gratuito", "todos os planos"), "não"
- *     pede menção a plano pago ("Pro", "Max", "Team", "pago");
+ *     o plano gratuito INCLUÍDO ("Free", "gratuito", "todos os planos"; nunca
+ *     teste grátis, "todos os planos pagos" ou gratuito negado), "não" pede
+ *     plano pago ("Pro", "Max", "Team", "pago") sem o gratuito incluído;
  *   - nenhum texto corrido do item pode trazer "Plano gratuito:" escrito à mão,
  *     que passaria por fora destas travas.
  *
@@ -79,12 +80,44 @@ function normalizeForMatch(s: string): string {
     .trim();
 }
 
+/**
+ * Menções a "grátis" que NÃO falam do plano gratuito (#14538, fleet da PR
+ * #14672): teste grátis de plano pago ("Start a free trial of Claude Max"),
+ * "todos os planos pagos"/"all paid plans". Saem do texto antes do teste.
+ */
+const NOT_FREE_PLAN_RE =
+  /\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b|\b(all|every)\s+paid\s+(users?|plans?)\b|\btodos\s+os\s+(planos|usu[áa]rios)\s+pag(os|antes)\b/gi;
 /** "sim": a fonte menciona o plano gratuito (ou todos os planos/usuários). */
 const FREE_PLAN_RE = /\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\ball (users|plans)\b|\bevery (user|plan)\b|\btodos os (planos|usu[áa]rios)\b/i;
-/** "sim" contradito: a fonte EXCLUI o gratuito ("not available on the Free plan", "exceto no plano gratuito"). */
-const FREE_PLAN_NEGATED_RE = /\b(not|isn't|n[ãa]o|except|excluding|exceto|menos)\b[^.;]{0,40}\b(free|gratuit[oa]s?|gr[áa]tis)\b/i;
-/** "não": a fonte menciona plano pago. */
-const PAID_PLAN_RE = /\b(pro|max|ultra|team|teams|enterprise|business|plus|premium|paid|pagos?|assinantes? pagantes?)\b/i;
+/**
+ * O gratuito EXCLUÍDO, com a negação antes ("not available on the Free plan",
+ * "exceto no plano gratuito") ou depois ("Free plan users cannot access").
+ */
+const FREE_PLAN_NEGATED_RE =
+  /\b(not|isn't|aren't|n[ãa]o|except|excluding|exceto|menos)\b[^.;]{0,40}\b(free|gratuit[oa]s?|gr[áa]tis)\b|\b(free|gratuit[oa]s?|gr[áa]tis)\b[^.;]{0,40}\b(cannot|can't|can ?not|not|don't|doesn't|isn't|aren't|won't|n[ãa]o|nem|excluded|exclu[íi]dos?|unavailable|indispon[íi]vel)\b/i;
+/** "não": a fonte menciona plano pago. Nome de plano só com maiúscula ("Pro", não "pro" coloquial) ou "plano Pro". */
+const PAID_PLAN_NAME_RE = /\b(Pro|Max|Ultra|Team|Teams|Enterprise|Business|Plus|Premium)\b|\bplanos?\s+(pro|max|ultra|team|plus|premium)\b/;
+const PAID_PLAN_WORD_RE = /\b(paid|pagos?|assinantes? pagantes?|enterprise)\b/i;
+
+/**
+ * Pure: o trecho diz que o plano gratuito está INCLUÍDO? Menção ao gratuito
+ * (fora de teste grátis e de "todos os planos pagos") sem negação dos dois lados.
+ *
+ * @pure
+ */
+export function trechoIncluiPlanoGratuito(trecho: string): boolean {
+  const t = trecho.replace(NOT_FREE_PLAN_RE, " ");
+  return FREE_PLAN_RE.test(t) && !FREE_PLAN_NEGATED_RE.test(t);
+}
+
+/**
+ * Pure: o trecho cita plano pago?
+ *
+ * @pure
+ */
+export function trechoCitaPlanoPago(trecho: string): boolean {
+  return PAID_PLAN_NAME_RE.test(trecho) || PAID_PLAN_WORD_RE.test(trecho);
+}
 
 export interface PlanoGratuitoSeloCheck {
   /** Link do item (o selo vale para o que esse link anuncia). */
@@ -122,13 +155,17 @@ export function planoGratuitoSeloProblems(selo: PlanoGratuitoSelo, c: PlanoGratu
   } else if (!sources.some((s) => s.includes(normalizeForMatch(selo.trecho)))) {
     out.push(`${w}: o trecho do selo não está na fonte ("${selo.trecho.slice(0, 80)}") — copie a frase literal, nunca resuma nem suponha (#14538)`);
   }
-  if (selo.valor === "sim" && !FREE_PLAN_RE.test(selo.trecho)) {
-    out.push(`${w}: "${formatPlanoGratuitoSelo("sim")}" com trecho que não menciona o plano gratuito ("${selo.trecho.slice(0, 80)}")`);
-  } else if (selo.valor === "sim" && FREE_PLAN_NEGATED_RE.test(selo.trecho)) {
-    out.push(`${w}: "${formatPlanoGratuitoSelo("sim")}" com trecho que exclui o plano gratuito ("${selo.trecho.slice(0, 80)}")`);
+  const t80 = selo.trecho.slice(0, 80);
+  const semTesteGratis = selo.trecho.replace(NOT_FREE_PLAN_RE, " ");
+  if (selo.valor === "sim" && !FREE_PLAN_RE.test(semTesteGratis)) {
+    out.push(`${w}: "${formatPlanoGratuitoSelo("sim")}" com trecho que não menciona o plano gratuito ("${t80}")`);
+  } else if (selo.valor === "sim" && !trechoIncluiPlanoGratuito(selo.trecho)) {
+    out.push(`${w}: "${formatPlanoGratuitoSelo("sim")}" com trecho que exclui o plano gratuito ("${t80}")`);
   }
-  if (selo.valor === "nao" && !PAID_PLAN_RE.test(selo.trecho)) {
-    out.push(`${w}: "${formatPlanoGratuitoSelo("nao")}" com trecho que não menciona plano pago ("${selo.trecho.slice(0, 80)}")`);
+  if (selo.valor === "nao" && !trechoCitaPlanoPago(selo.trecho)) {
+    out.push(`${w}: "${formatPlanoGratuitoSelo("nao")}" com trecho que não menciona plano pago ("${t80}")`);
+  } else if (selo.valor === "nao" && trechoIncluiPlanoGratuito(selo.trecho)) {
+    out.push(`${w}: "${formatPlanoGratuitoSelo("nao")}" com trecho que inclui o plano gratuito ("${t80}")`);
   }
   return out;
 }
@@ -149,26 +186,61 @@ export function hasPlanoGratuitoSeloLiteral(text: string): boolean {
 // Formato no guia (regra em `context/selo-plano-gratuito.md` §Manual de Bolso):
 //
 //   Plano gratuito: sim
-//   Fonte: https://claude.com/pricing — "Free plan includes chat on web, iOS and Android"
+//   Fonte: https://{página oficial} — "{frase literal da página}"
 //
 // e, num passo que pede plano pago, a alternativa gratuita com o próprio selo:
 //
-//   Alternativa gratuita: Gemini no navegador. Plano gratuito: sim
-//   Fonte: https://gemini.google/… — "…"
+//   Alternativa gratuita: {o que fazer}. Plano gratuito: sim
+//   Fonte: https://{página oficial} — "{frase literal da página}"
 //
-// O link e o trecho entre aspas podem estar na mesma linha do selo ou numa
-// linha "Fonte:" logo abaixo.
+// "Fonte:" é a próxima linha não vazia depois do selo. O trecho vem da linha
+// "Fonte:" ou, na linha do selo, do que está depois do link. Ênfase markdown
+// (`**Plano gratuito:** sim`, `Plano gratuito: **sim**`) é aceita.
 
-/** Linha com o selo num guia: "Plano gratuito: sim" ou "Plano gratuito: não". */
-const GUIDE_SELO_LINE_RE = /\bplano\s+gratuito\s*:\s*(sim|n[ãa]o)\b/i;
-const GUIDE_SELO_LINE_RE_G = /\bplano\s+gratuito\s*:\s*(sim|n[ãa]o)\b/gi;
-/** "Alternativa gratuita" num passo: só entra com o próprio selo "sim" na linha. */
-const GUIDE_ALTERNATIVA_RE = /\balternativa\s+gratuita\b/i;
-/** Linha "Fonte:" logo abaixo do selo (aceita citação `>` e negrito). */
-const GUIDE_FONTE_LINE_RE = /^\s*(>\s*)?(\*\*|__)?fonte/i;
+/** Prefixo de linha aceito: citação `>`, marcador de lista. */
+const LINE_PREFIX = String.raw`^\s*(?:>\s*)*(?:[-+]\s+|\d+[.)]\s+)?`;
+/** O valor fecha o selo: fim de linha, pontuação, "Fonte" ou link. "Plano gratuito: não há…" não é selo. */
+const VALOR_END = String.raw`(sim|n[ãa]o)(?=\s*(?:$|[(\[—–.,;:-]|fonte\b|https?:))`;
+/** Selo do guia/passo: a linha É o selo. */
+const GUIDE_SELO_RE = new RegExp(`${LINE_PREFIX}plano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
+/** Alternativa gratuita de um passo, com o selo no fim. */
+const GUIDE_ALT_SELO_RE = new RegExp(`${LINE_PREFIX}alternativa\\s+gratuita\\s*:.*\\bplano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
+/** Linha que começa com "Alternativa gratuita:" (frase corrida com "alternativa gratuita" não conta). */
+const GUIDE_ALT_LINE_RE = new RegExp(`${LINE_PREFIX}alternativa\\s+gratuita\\s*:`, "i");
+/** Linha "Fonte:" (aceita citação, lista e negrito, que `plainLine` já tirou). */
+const GUIDE_FONTE_LINE_RE = new RegExp(`${LINE_PREFIX}fonte\\b`, "i");
 const URL_RE = /https?:\/\/[^\s)>\]"“”]+/g;
 /** Trecho literal da fonte, entre aspas retas ou tipográficas. */
 const QUOTED_RE = /“([^”]+)”|"([^"]+)"/;
+
+/** Tira ênfase markdown para ler o selo (os links saem da linha original). */
+function plainLine(line: string): string {
+  return line.replace(/[*_]/g, "");
+}
+
+function lineUrls(line: string): string[] {
+  return (line.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
+}
+
+/** Pure: lê uma linha como selo; `null` quando a linha não é selo. */
+function matchSeloLine(line: string): { valor: PlanoGratuitoValor; alternativa: boolean } | null {
+  const p = plainLine(line);
+  const alt = GUIDE_ALT_SELO_RE.exec(p);
+  const m = alt ?? GUIDE_SELO_RE.exec(p);
+  if (!m) return null;
+  return { valor: m[1].toLowerCase() === "sim" ? "sim" : "nao", alternativa: alt !== null };
+}
+
+function quoted(s: string): string {
+  const m = QUOTED_RE.exec(s.replace(URL_RE, " "));
+  return (m?.[1] ?? m?.[2] ?? "").trim();
+}
+
+/** O que vem depois do 1º link da linha (aspas antes dele são do texto do guia, não da fonte). */
+function afterFirstUrl(line: string): string {
+  const m = /https?:\/\/[^\s)>\]"“”]+/.exec(line);
+  return m ? line.slice(m.index + m[0].length) : "";
+}
 
 /** Um selo de guia, como o lint lê. */
 export interface GuideSelo {
@@ -183,11 +255,6 @@ export interface GuideSelo {
   alternativa: boolean;
 }
 
-function quoted(line: string): string {
-  const m = QUOTED_RE.exec(line.replace(URL_RE, " "));
-  return (m?.[1] ?? m?.[2] ?? "").trim();
-}
-
 /**
  * Pure: os selos de um guia em Markdown, na ordem do texto.
  *
@@ -197,17 +264,16 @@ export function parseGuideSelos(markdown: string): GuideSelo[] {
   const lines = markdown.split(/\r?\n/);
   const out: GuideSelo[] = [];
   lines.forEach((line, i) => {
-    const m = GUIDE_SELO_LINE_RE.exec(line);
-    if (!m) return;
+    const sel = matchSeloLine(line);
+    if (!sel) return;
     const next = lines.slice(i + 1).find((l) => l.trim() !== "") ?? "";
-    const fonte = GUIDE_FONTE_LINE_RE.test(next) ? next : "";
-    const urls = [...new Set([...(line.match(URL_RE) ?? []), ...(fonte.match(URL_RE) ?? [])].map((u) => u.replace(/[.,;:!?]+$/, "")))];
+    const fonte = GUIDE_FONTE_LINE_RE.test(plainLine(next)) ? next : "";
     out.push({
       line: i + 1,
-      valor: m[1].toLowerCase() === "sim" ? "sim" : "nao",
-      trecho: quoted(line) || quoted(fonte),
-      urls,
-      alternativa: GUIDE_ALTERNATIVA_RE.test(line),
+      valor: sel.valor,
+      trecho: quoted(fonte) || quoted(afterFirstUrl(line)),
+      urls: [...new Set([...lineUrls(line), ...lineUrls(fonte)])],
+      alternativa: sel.alternativa,
     });
   });
   return out;
@@ -234,17 +300,23 @@ export function guideHasTopSelo(markdown: string): boolean {
   const lines = markdown.split(/\r?\n/);
   const firstSection = lines.findIndex((l) => /^##\s/.test(l));
   const top = firstSection === -1 ? lines : lines.slice(0, firstSection);
-  return top.some((l) => GUIDE_SELO_LINE_RE.test(l));
+  return top.some((l) => {
+    const s = matchSeloLine(l);
+    return s !== null && !s.alternativa;
+  });
 }
+
+/** Texto de uma fonte buscada, ou o motivo de não ter aberto. */
+export type GuideSourceText = { texto: string } | { erro: string };
 
 export interface GuideSeloOptions {
   /**
-   * Texto de cada fonte citada (URL → texto da página; `null` = não deu para
-   * ler). Presente: o trecho de cada selo tem de estar, literal, no texto de
-   * um dos links do selo. Ausente: a conferência contra a página não roda
-   * (modo offline do lint); as demais travas rodam igual.
+   * Texto de cada fonte citada (URL → texto da página, ou motivo de não ter
+   * aberto). Presente: o trecho de cada selo tem de estar, literal, no texto
+   * de um dos links do selo. Ausente: modo offline, sem a conferência contra
+   * a página (o chamador tem de dizer isso, ver `checkGuideSelos`).
    */
-  sourceTextsByUrl?: ReadonlyMap<string, string | null>;
+  sourceTextsByUrl?: ReadonlyMap<string, GuideSourceText>;
 }
 
 /**
@@ -252,7 +324,7 @@ export interface GuideSeloOptions {
  * Cada selo precisa de link oficial (na linha do selo ou na linha "Fonte:"
  * logo abaixo) e do trecho literal da fonte entre aspas, que tem de falar do
  * plano na direção do valor e, com `sourceTextsByUrl`, estar na página. Linha
- * de "Alternativa gratuita" sem o próprio selo "sim" também é recusada.
+ * "Alternativa gratuita:" sem o próprio selo "sim" também é recusada.
  *
  * @pure
  */
@@ -263,8 +335,9 @@ export function guideSeloProblems(
 ): string[] {
   const out: string[] = [];
   markdown.split(/\r?\n/).forEach((line, i) => {
-    if (GUIDE_ALTERNATIVA_RE.test(line) && !GUIDE_SELO_LINE_RE.test(line)) {
-      out.push(`linha ${i + 1}: "Alternativa gratuita" sem o selo "${formatPlanoGratuitoSelo("sim")}" na mesma linha (a alternativa também só entra com fonte oficial)`);
+    const p = plainLine(line);
+    if (GUIDE_ALT_LINE_RE.test(p) && !GUIDE_ALT_SELO_RE.test(p)) {
+      out.push(`linha ${i + 1}: "Alternativa gratuita:" sem o selo "${formatPlanoGratuitoSelo("sim")}" no fim da linha (a alternativa também só entra com fonte oficial)`);
     }
   });
   for (const s of parseGuideSelos(markdown)) {
@@ -279,11 +352,20 @@ export function guideSeloProblems(
     const naoOficiais = s.urls.filter((u) => !isOfficialUrl(u));
     for (const u of naoOficiais) out.push(`${where}: fonte do selo não é oficial (${u})`);
     if (naoOficiais.length > 0) continue;
-    // Sem mapa de textos (offline), a "fonte" é o próprio trecho: a busca
-    // literal passa e só valem as travas de existência, tamanho e direção.
-    const sourceTexts = opts.sourceTextsByUrl
-      ? s.urls.map((u) => opts.sourceTextsByUrl?.get(u) ?? "").filter(Boolean)
-      : [s.trecho];
+    // Offline, a "fonte" é o próprio trecho: a busca literal passa e só valem
+    // as travas de existência, tamanho e direção.
+    let sourceTexts: string[] = [s.trecho];
+    if (opts.sourceTextsByUrl) {
+      const lidos = s.urls.map((u) => ({ u, r: opts.sourceTextsByUrl?.get(u) ?? { erro: "não buscada" } }));
+      const textos = lidos.flatMap(({ r }) => ("texto" in r ? [r.texto] : []));
+      if (textos.length > 0) {
+        sourceTexts = textos;
+      } else {
+        for (const { u, r } of lidos) {
+          if ("erro" in r) out.push(`${where}: não consegui abrir ${u}: ${r.erro} (sem a página, o trecho do selo não é conferido)`);
+        }
+      }
+    }
     out.push(
       ...planoGratuitoSeloProblems({ valor: s.valor, trecho: s.trecho }, { url: s.urls[0], isOfficialUrl, sourceTexts, where }),
     );
@@ -291,43 +373,75 @@ export function guideSeloProblems(
   return out;
 }
 
+/** Entidades nomeadas comuns em páginas em português e inglês. */
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ", quot: '"', apos: "'", lt: "<", gt: ">",
+  rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', mdash: "—", ndash: "–", hellip: "…",
+  aacute: "á", eacute: "é", iacute: "í", oacute: "ó", uacute: "ú",
+  Aacute: "Á", Eacute: "É", Iacute: "Í", Oacute: "Ó", Uacute: "Ú",
+  agrave: "à", Agrave: "À", acirc: "â", ecirc: "ê", ocirc: "ô", Acirc: "Â", Ecirc: "Ê", Ocirc: "Ô",
+  atilde: "ã", otilde: "õ", Atilde: "Ã", Otilde: "Õ", ccedil: "ç", Ccedil: "Ç", uuml: "ü", Uuml: "Ü",
+};
+
+/** Decodifica entidades; `&amp;` por último, para `&amp;lt;` não virar `<`. */
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&([a-zA-Z]+);/g, (all, name: string) => NAMED_ENTITIES[name] ?? all)
+    .replace(/&amp;/g, "&");
+}
+
 /**
  * Pure: texto de uma página da fonte oficial, para a busca literal do trecho.
- * Tira script/style, tags e entidades (inclusive numéricas, como `&#8217;`).
+ * Tira script/style, tags e entidades (nomeadas e numéricas, como `&#8217;`).
  *
  * @pure
  */
 export function planoGratuitoSourceText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
-    .replace(/&nbsp;/g, " ")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&rsquo;|&lsquo;/g, "'")
-    .replace(/&rdquo;|&ldquo;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
+  return decodeEntities(
+    html.replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]+>/g, " "),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
 
-/** Pure: quantos selos há num Markdown. */
-export function countGuideSelos(markdown: string): number {
-  return parseGuideSelos(markdown).length;
-}
-
 /**
- * Pure: quantos selos há no HTML gerado (texto sem tags). Serve para conferir
- * que o HTML publicado saiu do `.md` conferido: contagem diferente = selo
- * escrito à mão no HTML, por fora do lint.
+ * Pure: os valores dos selos de um guia em Markdown, na ordem do texto.
  *
  * @pure
  */
+export function guideSeloValores(markdown: string): PlanoGratuitoValor[] {
+  return parseGuideSelos(markdown).map((s) => s.valor);
+}
+
+/** Pure: quantos selos há num Markdown. */
+export function countGuideSelos(markdown: string): number {
+  return guideSeloValores(markdown).length;
+}
+
+/**
+ * Pure: os valores dos selos do HTML gerado, na ordem, lidos linha a linha
+ * (cada bloco `<p>`/`<li>`/`<br>` é uma linha) com a MESMA regra do `.md`.
+ * Serve para conferir que o HTML publicado saiu do `.md` conferido.
+ *
+ * @pure
+ */
+export function htmlSeloValores(html: string): PlanoGratuitoValor[] {
+  const blocks = html
+    .replace(/<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<br\s*\/?>|<\/?(p|div|li|ul|ol|h[1-6]|tr|td|blockquote|pre|section|article|header|footer)\b[^>]*>/gi, "\n")
+    .split("\n");
+  const out: PlanoGratuitoValor[] = [];
+  for (const b of blocks) {
+    const s = matchSeloLine(planoGratuitoSourceText(b));
+    if (s) out.push(s.valor);
+  }
+  return out;
+}
+
+/** Pure: quantos selos há no HTML gerado (mesma leitura de `htmlSeloValores`). */
 export function countHtmlSelos(html: string): number {
-  return (planoGratuitoSourceText(html).match(GUIDE_SELO_LINE_RE_G) ?? []).length;
+  return htmlSeloValores(html).length;
 }
 
