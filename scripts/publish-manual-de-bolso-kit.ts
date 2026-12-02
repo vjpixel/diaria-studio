@@ -250,12 +250,11 @@ export async function runPublishManualDeBolsoKit(argv: string[], deps: PublishMa
 }
 
 /**
- * #14537: o aviso do guia é o kind `guia` da central de preferências; com o
- * piloto ligado leva o link da página no rodapé. O convite da Hora Prática
- * não é um dos e-mails da central e sai como veio.
+ * #14537: os dois públicos são e-mails da central de preferências (o aviso do
+ * guia, kind `guia`; o convite da Hora Prática, kind `hora-pratica`, desde
+ * 02/12/2026). Com o piloto ligado, levam o link da página no rodapé.
  */
-function withGuiaPrefFooter(publico: ManualDeBolsoPublico, html: string, deps: PublishManualDeBolsoKitDeps): string {
-  if (publico !== "guia") return html;
+function withManualPrefFooter(html: string, deps: PublishManualDeBolsoKitDeps): string {
   try {
     return withApoioPrefFooter(deps.rootDir, html, deps.log);
   } catch (e) {
@@ -282,7 +281,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
         `O --push confere o campo e os tokens da tag antes do rascunho (#14647); \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` preenche.`,
     );
   }
-  const html = withGuiaPrefFooter(publico, magic.html, deps);
+  const html = withManualPrefFooter(magic.html, deps);
   const push = hasFlag(argv, "push");
 
   const statePath = stateFilePath(deps.rootDir, aamm);

@@ -79,7 +79,7 @@ describe("página /preferencias no Worker (#14537)", () => {
   it("cenário da issue: desmarcar um e-mail na página vira opt-out que o sync daquele e-mail lê", async () => {
     const { POLL, token, env } = await seededKv();
     const res = await handlePreferenciasPost(
-      formPost(token, ["retrospectiva", "stack", "guia"]),
+      formPost(token, ["retrospectiva", "stack", "guia", "hora-pratica"]),
       env,
       () => new Date("2026-12-02T10:00:00Z"),
     );
@@ -103,6 +103,42 @@ describe("página /preferencias no Worker (#14537)", () => {
     assert.ok(html.includes('value="guia"'));
     assert.match(caixaGuia.slice(0, 400), /link que abre o guia/);
     assert.match(caixaGuia.slice(0, 400), /deixa de receber esse link/);
+  });
+
+  it("aula ao vivo (Hora Prática): a caixa aparece no GET e desmarcá-la grava o opt-out que o sync dela lê", async () => {
+    const { POLL, token, env } = await seededKv();
+    const get = await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env);
+    const html = await get.text();
+    assert.match(html, /value="hora-pratica" checked>/, "sem registro, a caixa vem marcada");
+    const caixa = html.slice(html.indexOf('value="hora-pratica"'));
+    assert.match(caixa.slice(0, 400), /Hora Prática/);
+    assert.match(caixa.slice(0, 400), /aula ao vivo/);
+
+    const post = await handlePreferenciasPost(
+      formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia"]),
+      env,
+      () => new Date("2026-12-02T11:00:00Z"),
+    );
+    assert.equal(post.status, 200);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, ["hora-pratica"]);
+    const snapshot = await readPrefStore(storeDepsFrom(POLL));
+    assert.ok(optOutHashesFor(snapshot, "hora-pratica").has(await prefEmailHash(EMAIL)));
+    assert.ok(!optOutHashesFor(snapshot, "guia").has(await prefEmailHash(EMAIL)));
+
+    // E o GET seguinte mostra a caixa desmarcada.
+    const depois = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env)).text();
+    assert.match(depois, /value="hora-pratica">/);
+  });
+
+  it("registro gravado antes da Hora Prática existir: o GET mostra a caixa dela marcada (default = recebe)", async () => {
+    const { POLL, token, env } = await seededKv();
+    await POLL.put(
+      await prefRecordKvKey(EMAIL),
+      JSON.stringify({ optouts: ["retrospectiva", "claude-semanal", "stack", "guia"], updated_at: "2026-12-01T10:00:00.000Z" }),
+    );
+    const html = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env)).text();
+    assert.match(html, /value="hora-pratica" checked>/);
+    assert.match(html, /value="guia">/);
   });
 
   it("GET mostra as caixas pelo estado gravado e nunca grava (scanner de link)", async () => {
@@ -137,7 +173,7 @@ describe("página /preferencias no Worker (#14537)", () => {
 
   it("valor desconhecido no form é ignorado, nunca vira opt-out de algo que a página não mostrou", async () => {
     const { POLL, token, env } = await seededKv();
-    await handlePreferenciasPost(formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia", "diaria"]), env);
+    await handlePreferenciasPost(formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "diaria"]), env);
     assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, []);
   });
 
@@ -312,9 +348,12 @@ describe("rodapé de preferências nos e-mails do apoio (#14537)", () => {
     assert.equal(appendApoioPrefFooter("<p>oi</p>", { enabled: true }).placement, "end");
   });
 
-  it("withApoioPrefFooter lê a config do repo: hoje (enabled = false) nenhum e-mail muda", () => {
+  it("withApoioPrefFooter lê a config do repo: ligado desde 02/12/2026, o e-mail ganha o rodapé uma vez só", () => {
     const html = renderStackEmail(selection()).html;
-    assert.equal(withApoioPrefFooter(ROOT, html, () => {}), html);
+    const out = withApoioPrefFooter(ROOT, html, () => {});
+    assert.notEqual(out, html);
+    assert.equal(out.split("{% if subscriber.pref_token != blank %}").length, 2);
+    assert.equal(withApoioPrefFooter(ROOT, out, () => {}), out, "segunda passada não duplica");
   });
 
   it("os publicadores dos e-mails cobertos passam pelo rodapé", () => {
@@ -378,7 +417,7 @@ describe("relatório de opt-outs (#14537)", () => {
     });
     const report = await readOptOutReport(storeDepsFrom(POLL));
     assert.equal(report.total, 2);
-    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0 });
+    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0, "hora-pratica": 0 });
     assert.equal(report.invalid.length, 1);
 
     const text = formatOptOutReport(report);
