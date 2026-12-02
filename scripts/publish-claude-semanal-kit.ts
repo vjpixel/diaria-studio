@@ -104,6 +104,7 @@ import {
   type ClaudeSemanalPaths,
 } from "./lib/claude-semanal-store.ts";
 import { formatStackEmailBrt as formatBrt } from "./lib/circle-stack-email-render.ts";
+import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   verifyAudienceFilter,
   type AudienceVerification,
@@ -418,7 +419,14 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
   }));
   const volume = evaluateClaudeSemanalVolume(draftItems(draft).length, config.minItems, config.maxItems);
   if (volume.kind !== "ok") log(`AVISO de volume (não bloqueia, a semana não é pulada): ${volume.instrucao}`);
-  const email = renderClaudeSemanalEmail(draft, week, { previewText: config.previewText, footerNote: config.footerNote });
+  const rendered = renderClaudeSemanalEmail(draft, week, { previewText: config.previewText, footerNote: config.footerNote });
+  // #14537: link da central de preferências no rodapé (só com o piloto ligado).
+  let email: typeof rendered;
+  try {
+    email = { ...rendered, html: withApoioPrefFooter(rootDir, rendered.html, log) };
+  } catch (e) {
+    throw new ClaudeSemanalGuardError((e as Error).message);
+  }
   const { sendAt, late } = resolveClaudeSemanalSendAt(week.week, config.sendTimeBrt, now());
 
   if (mode.kind === "dry-run") {

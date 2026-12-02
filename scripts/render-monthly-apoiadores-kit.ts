@@ -61,6 +61,7 @@ import { parseMonthlyCycleArg, cycleToYymm, monthlyDir as resolveMonthlyDir } fr
 import { readPublicImages, missingImageKeys } from "./lib/mensal/monthly-public-images.ts"; // #14049
 import { monthlyDraftIntentionalErrors } from "./lint-monthly-draft.ts"; // #13105 item 3
 import { formatIntentionalErrorAdvisory, formatIntentionalErrorLeaks } from "./lib/intentional-error-scrub.ts";
+import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -187,6 +188,8 @@ export function renderMonthlyApoiadoresKitEmail(cycle: string): RenderedMonthlyA
   subject = deriveApoiadoresKitSubject(draft, yymm);
 
   html = relinkApoiadoresKitHtml(html, monthlyDir);
+  // #14537: link da central de preferências no rodapé (só com o piloto ligado).
+  html = withApoioPrefFooter(ROOT, html, (msg) => console.error(`[render-monthly-apoiadores-kit] ${msg}`));
 
   const internalDir = resolve(monthlyDir, "_internal");
   mkdirSync(internalDir, { recursive: true });

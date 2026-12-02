@@ -19,6 +19,8 @@
  *   GET  /gate?article={slug}       → tela de gate (gate-page.ts)
  *   POST /gate/verify               → { email } → verifica apoio, seta cookie
  *   POST /gate/logout               → limpa cookie
+ *   GET  /preferencias?t=tok        → central de preferências do apoio (#14537)
+ *   POST /preferencias?t=tok        → grava a escolha (preferencias.ts)
  *   *                               → fallback pro asset estático (env.ASSETS)
  *
  * Secrets (via `wrangler secret put`, ver PR body pro passo-a-passo):
@@ -33,6 +35,8 @@ import { clearSessionCookieHeader, issueSessionCookie, readSessionEmail } from "
 import { articleForPath, articlePathForSlug, gatedArticlePaths, type GatedArticle } from "./gated-articles.ts";
 import { parseCicloVotacao } from "./voto-tema-core.ts";
 import { handleVotacaoOpcaoGet, handleVotacaoPlacar, handleVotoPost, type VotoTemaEnv } from "./voto-tema.ts";
+import { handlePreferenciasGet, handlePreferenciasPost } from "./preferencias.ts";
+import { APOIO_PREF_PAGE_PATH } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 
 export interface Env extends VotoTemaEnv {
   ASSETS: Fetcher;
@@ -148,6 +152,12 @@ export default {
       if (votacao.n !== null && request.method === "POST") {
         return handleVotoPost(request, env, votacao.ciclo, votacao.n);
       }
+    }
+
+    // #14537: central de preferências dos e-mails do apoio (mesmo KV `POLL`).
+    if (url.pathname === APOIO_PREF_PAGE_PATH || url.pathname === `${APOIO_PREF_PAGE_PATH}/`) {
+      if (request.method === "GET") return handlePreferenciasGet(request, env);
+      if (request.method === "POST") return handlePreferenciasPost(request, env);
     }
 
     const article = articleForPath(url.pathname);

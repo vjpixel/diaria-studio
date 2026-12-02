@@ -86,6 +86,7 @@ import {
   segmentTextByEdition,
 } from "./lib/intentional-error-scrub.ts";
 import { readUtf8WithContext } from "./lib/read-file-with-context.ts"; // #12554
+import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
 import {
   STACK_EMAIL_NIVEIS,
   STACK_EMAIL_TAG_SYNC_COMMAND,
@@ -377,7 +378,14 @@ export async function runCircleStackEmail(options: StackEmailRunOptions): Promis
   }
 
   const problems = stackEmailContentProblems(selection, platformConfig as Record<string, unknown>);
-  const email = renderStackEmail(selection);
+  const rendered = renderStackEmail(selection);
+  // #14537: link da central de preferências no rodapé (só com o piloto ligado).
+  let email: RenderedStackEmail;
+  try {
+    email = { ...rendered, html: withApoioPrefFooter(rootDir, rendered.html, log) };
+  } catch (e) {
+    throw new StackEmailGuardError((e as Error).message);
+  }
   // #13051: o erro intencional de qualquer edição da semana não sai no e-mail.
   // #13105: escopado ao item da mesma edição; número/palavra curta só avisa.
   const editionsRoot = join(dataRoot, "data", "editions");
