@@ -228,6 +228,56 @@ describe("CLI triage-conflict-copies (#13423)", () => {
       console.error = err;
     }
   }
+  it("--help imprime uso sem acessar uma raiz ausente", () => {
+    const log = console.log;
+    const lines: string[] = [];
+    console.log = (text) => { lines.push(String(text)); };
+    try {
+      assert.equal(main(["--help", "--root", join(root, "ausente")]), 0);
+    } finally {
+      console.log = log;
+    }
+    assert.match(lines.join("\n"), /Uso:.*triage-conflict-copies/);
+    for (const flag of ["--edition-dir", "--edition", "--apply", "--plan"]) {
+      assert.ok(lines.join("\n").includes(flag));
+    }
+  });
+  for (const layout of ["nested", "flat"]) {
+    it(`--edition isola a edição no layout ${layout} e permite aplicar o plano`, () => {
+      const dir = layout === "nested" ? "editions/2612/261201" : "editions/261201";
+      put(`${dir}/note.md`, "igual");
+      put(`${dir}/note.md.conflict1`, "igual");
+      put("editions/2612/261202/other.md.conflict1", "não tocar");
+      const planFile = join(root, "plan.json");
+      const before = allFiles(root);
+      assert.equal(quiet(() => main(["--root", root, "--edition", "261201", "--out", planFile])), 0);
+      const plan = JSON.parse(readFileSync(planFile, "utf8"));
+      assert.equal(plan.root, realpathSync(join(root, dir)));
+      assert.deepEqual(plan.entries.map((e: { rel: string }) => e.rel), ["note.md.conflict1"]);
+      assert.deepEqual(allFiles(root).filter((p) => p !== "plan.json"), before);
+      assert.equal(quiet(() => main(["--edition-dir", join(root, dir), "--apply", "--plan", planFile])), 0);
+      assert.ok(!existsSync(join(root, dir, "note.md.conflict1")));
+      assert.ok(existsSync(join(root, "editions/2612/261202/other.md.conflict1")));
+    });
+  }
+  it("--edition-dir gera plano só da pasta selecionada", () => {
+    put("selected/a.md.conflict1", "revisar");
+    const planFile = join(root, "plan.json");
+    assert.equal(quiet(() => main(["--edition-dir", join(root, "selected"), "--out", planFile])), 0);
+    const plan = JSON.parse(readFileSync(planFile, "utf8"));
+    assert.deepEqual(plan.entries.map((e: { rel: string }) => e.rel), ["a.md.conflict1"]);
+  });
+  it("recusa escopos ambíguos, edição inválida e pasta ausente", () => {
+    for (const args of [
+      ["--edition-dir", root, "--root", root],
+      ["--edition-dir", root, "--edition", "261201"],
+      ["--edition", "../261201"],
+      ["--edition"],
+      ["--edition-dir"],
+    ]) assert.equal(quiet(() => main(args)), 2);
+    assert.equal(quiet(() => main(["--edition-dir", join(root, "ausente")])), 1);
+    assert.equal(quiet(() => main(["--root", root, "--edition", "261299"])), 1);
+  });
   it("dry-run é o default e não move nada", () => {
     const before = allFiles(root);
     assert.equal(quiet(() => main(["--root", root])), 0);
