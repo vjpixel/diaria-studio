@@ -334,7 +334,7 @@ if (isMainModule(import.meta.url)) {
 
   if (missingLabel.length > 0) {
     console.error(
-      `cobertura de label faltando (#5844): ${missingLabel.join(", ")} — aplique a label esperada (gh issue edit N [-R owner/repo] --add-label ...) antes de fechar a rodada`,
+      `cobertura de label faltando (#5844): ${missingLabel.join(", ")} — aplique a label esperada (gh issue edit N [-R owner/repo] --add-label ...) antes de fechar a rodada; para not-this-week, vale também o marcador aguardando-ate futuro (route-issue.ts --track agendada --until AAAA-MM-DD, #14684)`,
     );
   }
 

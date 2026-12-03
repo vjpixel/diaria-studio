@@ -77,6 +77,10 @@
  * presente na issue, ou o próprio `exec-mode.ts` detectando sessão cloud) e
  * nenhuma label obrigatória única cobre as duas, então checá-la aqui daria
  * falso-positivo sistemático.
+ *
+ * Exceção (#14684): o motivo `not-this-week` também se cobre com a issue
+ * AGENDADA (marcador `aguardando-ate` futuro no corpo, avaliado na hora do
+ * gate) — ver `SCHEDULE_EQUIVALENT_MOTIVOS`/`isScheduledByWaitUntil`.
  */
 
 import { parseWaitUntil, type ExecTrack } from "./issue-exec-track.ts";
