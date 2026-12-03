@@ -24,6 +24,7 @@
  * (box ausente ou link sem destino = FATAL) mora em `lint-monthly-draft.ts`.
  */
 
+import { isSectionLabel } from "./monthly-render.ts";
 import { parseBoxHeaderField, stripHeaderBlock, evaluateSnippetExpiry, type SnippetExpiry } from "../shared/snippet-header.ts";
 
 /** Label do box de produto no draft. */
@@ -88,7 +89,7 @@ export function parseProdutoBoxSnippet(raw: string): ProdutoBoxSnippet {
   let body: string;
   if (DIVULGACAO_LABEL_RE.test(label)) {
     body = [PRODUTO_BOX_LABEL_LINE, ...lines.slice(1)].join("\n");
-  } else if (/^\*\*[^*]+\*\*$/.test(lines[0].trim()) && label === label.toUpperCase() && /[A-ZÀ-Ú]/.test(label)) {
+  } else if (isSectionLabel(lines[0].trim())) {
     throw new Error(`snippet do box de produto abre com o label "${label}"; o slot entre D2 e D3 usa ${PRODUTO_BOX_LABEL_LINE}`);
   } else {
     body = `${PRODUTO_BOX_LABEL_LINE}\n\n${content}`;

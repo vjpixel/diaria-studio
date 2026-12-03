@@ -115,6 +115,8 @@ describe("#14703 — snippet do box de produto", () => {
   it("snippet sem label ganha **DIVULGAÇÃO**; outro label é recusado", () => {
     assert.ok(parseProdutoBoxSnippet("Título\n\n→ [x](https://a.com)").body.startsWith("**DIVULGAÇÃO**\n\nTítulo"));
     assert.throws(() => parseProdutoBoxSnippet(CADASTRO), /CADASTRO/);
+    // título em negrito e caixa alta não é label de seção: vira o título do box
+    assert.ok(parseProdutoBoxSnippet("**NOVO CURSO**\n\n→ [x](https://a.com)").body.startsWith("**DIVULGAÇÃO**\n\n**NOVO CURSO**"));
   });
 
   it("link sem destino, placeholder e box sem link são problemas", () => {
