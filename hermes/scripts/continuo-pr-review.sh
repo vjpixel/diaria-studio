@@ -416,6 +416,17 @@ record_review_session_failure() {
 $tail_out"
 }
 
+# #14667: apaga o arquivo temporário da saída da sessão de review. Chamada
+# no fluxo normal e pelo trap armado em volta da sessão (scheduler matando o
+# script no meio dela não deixa o `mktemp` órfão em /tmp).
+REVIEW_OUT_FILE=""
+cleanup_review_out_file() {
+  if [ -n "$REVIEW_OUT_FILE" ] && [ "$REVIEW_OUT_FILE" != /dev/null ]; then
+    rm -f "$REVIEW_OUT_FILE"
+  fi
+  REVIEW_OUT_FILE=""
+}
+
 # #6934: adquire o merge-lock cross-sessão com um número pequeno e FIXO de
 # retries (`MERGE_LOCK_MAX_RETRIES`/`MERGE_LOCK_RETRY_DELAY_S` acima) — lock
 # negado significa "outra coordenadora (overnight/develop/continuo, ou este
@@ -1155,27 +1166,36 @@ VOCÊ NUNCA MERGEIA NADA. Não tente \`gh pr merge\` — não está nas ferramen
   # #10900: cwd no checkout do repo da PR (`REVIEW_CWD`) — o diff do prompt
   # precisa dos commits dela; `GH_REPO` (exportado na vez do design) faz o
   # `gh pr comment`/`gh pr view` da sessão mirar o mesmo repo.
-  # #14667: stdout+stderr da sessão vão pra um arquivo temporário (e depois
-  # pro stderr do script, como antes) pra que, em falha, o fim da saída seja
-  # gravado por `record_review_session_failure` em vez de se perder.
+  # #14667: stdout+stderr da sessão passam por `tee` — seguem pro stderr do
+  # script em tempo real, como antes, e ficam num arquivo temporário pra que,
+  # em falha, o fim da saída seja gravado por `record_review_session_failure`
+  # em vez de se perder. rc da sessão: sob `pipefail` o pipeline devolve o
+  # último status não-zero, e `tee` sai 0, então é o do `claude -p`.
+  # O trap (EXIT + TERM/INT) apaga o arquivo se o scheduler matar o script no
+  # meio da sessão; é desarmado logo depois, antes do trap do merge lock
+  # (#6934) que este mesmo loop arma mais abaixo.
   REVIEW_OUT_FILE=$(mktemp) || REVIEW_OUT_FILE=/dev/null
+  trap 'cleanup_review_out_file' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
   (cd "$REVIEW_CWD" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
     timeout 1800 claude -p \
     --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)" \
-    --model claude-opus-5-5 --effort low >"$REVIEW_OUT_FILE" 2>&1)
+    --model claude-opus-5-5 --effort low 2>&1 | tee "$REVIEW_OUT_FILE" >&2)
   CLAUDE_RC=$?
-  cat "$REVIEW_OUT_FILE" >&2
   set -e
 
   if [ "$CLAUDE_RC" -ne 0 ]; then
     echo "[continuo-pr-review] PR #$PR: sessão de review saiu com rc=$CLAUDE_RC — não conta como revisada, tenta de novo no próximo tick" >&2
     FAILED=$((FAILED + 1))
     record_review_session_failure "$PR" "$CLAUDE_RC" "$REVIEW_OUT_FILE"
-    [ "$REVIEW_OUT_FILE" = /dev/null ] || rm -f "$REVIEW_OUT_FILE"
+    cleanup_review_out_file
+    trap - EXIT TERM INT
     continue
   fi
-  [ "$REVIEW_OUT_FILE" = /dev/null ] || rm -f "$REVIEW_OUT_FILE"
+  cleanup_review_out_file
+  trap - EXIT TERM INT
   echo "[continuo-pr-review] PR #$PR: revisada — veredito/comentário na PR no GitHub" >&2
   REVIEWED=$((REVIEWED + 1))
 
@@ -1268,7 +1288,7 @@ fi
 # #14667: falha da sessão de review (FAILED) também carrega o motivo, gravado
 # por `record_review_session_failure` no mesmo resumo.
 if [ "$INFRA_ERRORS" -gt 0 ] || [ "$FAILED" -gt 0 ]; then
-  echo "[continuo-pr-review] motivo(s) do(s) erro(s) de infra desta rodada:"
+  echo "[continuo-pr-review] motivo(s) do(s) erro(s) de infra / falha(s) da sessão de review desta rodada:"
   printf '%s' "$INFRA_ERROR_SUMMARY"
   echo "[continuo-pr-review] log completo: $INFRA_ERROR_LOG"
 fi

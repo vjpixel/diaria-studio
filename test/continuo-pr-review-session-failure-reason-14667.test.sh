@@ -89,8 +89,39 @@ assert_true "saída grande: log corta o começo (teto de REVIEW_OUTPUT_TAIL_BYTE
 # stdout entregue também abre quando só FAILED>0.
 assert_true "script real: o ramo CLAUDE_RC!=0 chama record_review_session_failure" \
   "$(grep -q 'record_review_session_failure "\$PR" "\$CLAUDE_RC" "\$REVIEW_OUT_FILE"' "$SCRIPT" && echo 1 || echo 0)"
-assert_true "script real: a saída da sessão vai pro arquivo (não só pro stderr)" \
-  "$(grep -q -- '--effort low >"\$REVIEW_OUT_FILE" 2>&1' "$SCRIPT" && echo 1 || echo 0)"
+assert_true "script real: a saída da sessão vai pro arquivo E pro stderr em tempo real (tee)" \
+  "$(grep -q -- '--effort low 2>&1 | tee "\$REVIEW_OUT_FILE" >&2)' "$SCRIPT" && echo 1 || echo 0)"
+assert_true "script real: trap apaga o arquivo temporário se o script morrer na sessão" \
+  "$(grep -q "trap 'cleanup_review_out_file' EXIT" "$SCRIPT" && grep -q 'trap - EXIT TERM INT' "$SCRIPT" && echo 1 || echo 0)"
+
+# Caso 5: `tail -c` cortando um caractere UTF-8 multibyte no início do trecho
+# não pode perder a linha do JSONL (o `jq --arg` troca o byte inválido por
+# U+FFFD em vez de recusar).
+OUT5="$TMPDIR/out5.txt"
+# 'AAA' + 'ç' (2 bytes) + 3988 'y' + '\nERRO-UTF8\n' (11 bytes): do 2º byte
+# do 'ç' até o fim são exatamente 4000 bytes, então o `tail -c` começa no
+# meio do caractere.
+{ printf 'AAA\xc3\xa7'; printf 'y%.0s' $(seq 1 3988); printf '\nERRO-UTF8\n'; } > "$OUT5"
+BEFORE5=$(wc -l < "$INFRA_ERROR_LOG")
+record_review_session_failure "500" "1" "$OUT5"
+AFTER5=$(wc -l < "$INFRA_ERROR_LOG")
+assert_true "UTF-8 cortado no início: a linha do JSONL ainda é gravada" \
+  "$([ "$AFTER5" -eq $((BEFORE5 + 1)) ] && echo 1 || echo 0)"
+# Reason capturado antes do grep: `jq | grep -q` sob pipefail dá SIGPIPE no jq.
+REASON5=$(tail -n 1 "$INFRA_ERROR_LOG" | jq -r '.reason')
+assert_true "UTF-8 cortado no início: reason ainda tem o fim (ERRO-UTF8)" \
+  "$(case "$REASON5" in *ERRO-UTF8*) echo 1 ;; *) echo 0 ;; esac)"
+
+# Caso 6: cleanup_review_out_file apaga o arquivo e é idempotente.
+CLEAN_SRC=$(awk '/^cleanup_review_out_file\(\) \{/,/^\}/' "$SCRIPT")
+[ -n "$CLEAN_SRC" ] || { echo "FAIL: não conseguiu extrair cleanup_review_out_file"; exit 1; }
+eval "$CLEAN_SRC"
+REVIEW_OUT_FILE="$TMPDIR/out6.txt"
+: > "$REVIEW_OUT_FILE"
+cleanup_review_out_file
+cleanup_review_out_file
+assert_true "cleanup_review_out_file apaga o arquivo e pode rodar 2x" \
+  "$([ ! -e "$TMPDIR/out6.txt" ] && [ -z "$REVIEW_OUT_FILE" ] && echo 1 || echo 0)"
 assert_true "script real: bloco de motivos abre com FAILED>0" \
   "$(grep -q 'if \[ "\$INFRA_ERRORS" -gt 0 \] || \[ "\$FAILED" -gt 0 \]; then' "$SCRIPT" && echo 1 || echo 0)"
 
