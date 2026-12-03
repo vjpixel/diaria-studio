@@ -51,6 +51,7 @@ import {
   checkNewsletterIntake,
   checkNoTrailingEllipsisInvariant,
   checkReviewedDuplicateClosingBlock,
+  checkReviewedHtmlEntityLeak,
   checkReviewedUnknownTemplateMarkers,
   checkTitleIaAsAgentInvariant,
   checkTitleMentionsIaInvariant,
@@ -149,6 +150,7 @@ export {
   checkLancamentoSemFabricante,
   checkReviewedUnknownTemplateMarkers,
   checkReviewedDuplicateClosingBlock,
+  checkReviewedHtmlEntityLeak,
 } from "./stage-4/conteudo.ts";
 export {
   checkSponsoredSourceMarkers,
@@ -689,6 +691,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#13252",
     stage: 4,
     run: checkReviewedDuplicateClosingBlock,
+  },
+  {
+    id: "reviewed-html-entity-leak",
+    description: "02-reviewed.md com entidade HTML literal no texto (&#215;, &#x27;, &amp;) — título/resumo da fonte sem decode; URLs de link ficam de fora (#14680, warning-only)",
+    source_issue: "#14680",
+    stage: 4,
+    run: checkReviewedHtmlEntityLeak,
   },
   {
     id: "render-warnings-consumed",
