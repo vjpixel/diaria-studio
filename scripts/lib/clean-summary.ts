@@ -33,6 +33,17 @@ const NAMED_ENTITIES: Record<string, string> = {
   lsquo: "‘",
   rdquo: "”",
   ldquo: "“",
+  // símbolos comuns em título de notícia (#14680: `24&times;7`)
+  times: "×",
+  middot: "·",
+  bull: "•",
+  laquo: "«",
+  raquo: "»",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  deg: "°",
+  euro: "€",
   // latin-1 PT-BR accented (lowercase)
   aacute: "á",
   agrave: "à",
