@@ -2,7 +2,7 @@
 /**
  * scripts/session-lifecycle-report.ts (#6624)
  *
- * Lê `data/session-lifecycle.jsonl` (instrumentação escrita por
+ * Mescla `data/session-lifecycle.<hostname>.jsonl`, legado e conflitos (#14698; instrumentação escrita por
  * `endSession`/`garbageCollectSessions` em `scripts/lib/session-registry.ts`)
  * e imprime o resumo que responde à pergunta da issue: sessões coordenadoras
  * (`overnight`/`develop`/`continuo`) terminam sem chamar `end` com que
@@ -16,7 +16,7 @@
  * instrumentação só grava dali pra frente, não há como reconstruir histórico
  * (ver docstring de `scripts/lib/session-lifecycle-report.ts`).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readSessionLifecycleLog } from "./lib/session-lifecycle-io.ts";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
@@ -35,7 +35,8 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   const root = resolveRoot(argv);
   const logPath = join(root, "data", "session-lifecycle.jsonl");
 
-  if (!existsSync(logPath)) {
+  const content = readSessionLifecycleLog(logPath);
+  if (!content) {
     console.log(
       `${LOG_PREFIX} ${logPath} ainda não existe — nenhuma sessão coordenadora terminou (via end ou GC) desde ` +
         `que a instrumentação (#6624) foi mergeada. Isto é esperado logo após o merge, não é falha.`,
@@ -43,7 +44,6 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     return;
   }
 
-  const content = readFileSync(logPath, "utf8");
   const events = parseSessionLifecycleLog(content);
   const summary = summarizeSessionLifecycle(events);
 
