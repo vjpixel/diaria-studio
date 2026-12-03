@@ -1,3 +1,4 @@
+import { sessionLifecycleLogPath as localLifecyclePath } from "../scripts/lib/session-registry.ts";
 /**
  * test/session-resurrected-after-end-13114.test.ts (#13114)
  *
@@ -144,7 +145,7 @@ describe("#13114 — real ressuscitado pelo sync depois do end", () => {
     garbageCollectSessions(root, { now: WATCH_NOW, localMachineTag: "300", isPidAlive: () => false });
     assert.equal(existsSync(real), false);
     assert.equal(existsSync(copy), false);
-    const logPath = join(root, "data", "session-lifecycle.jsonl");
+    const logPath = localLifecyclePath(root);
     const events = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
     assert.doesNotMatch(events, /gc-removed-without-end/);
   });
