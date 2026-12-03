@@ -10,8 +10,17 @@
  * rede de segurança automática. `verify-accessibility.ts` checa HTTP
  * status, não domínio.
  *
+ * Paywall por seção (#12537, decisão do editor de 02/12/2026): fora de
+ * DESTAQUE segue proibido; em DESTAQUE é aceito só com a linha "Link pago." no
+ * bloco e o texto completo da mesma URL no prefetch do fact-check
+ * (`scripts/lib/diaria/paywall-section-policy.ts`). Sem manifest = violação,
+ * como antes.
+ *
  * Uso:
- *   npx tsx scripts/validate-domains.ts <md-path>
+ *   npx tsx scripts/validate-domains.ts <md-path> [--manifest <manifest.json>]
+ *
+ * `--manifest` default: `{dir do md}/_internal/fact-check-sources/manifest.json`
+ * quando existir.
  *
  * Exit codes:
  *   0  Nenhum paywall ou agregador encontrado
@@ -22,11 +31,18 @@
  */
 
 import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPaywall } from "./lib/paywalls.ts";
 import { isAggregator } from "./lib/aggregators.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import {
+  evaluatePaywallPlacement,
+  extractUrlsWithSections,
+  paidLinkMarkedDestaques,
+  type NewsletterSectionKind,
+  type PrefetchManifestEntry,
+} from "./lib/diaria/paywall-section-policy.ts";
 
 const URL_RE = /https?:\/\/[^\s)\]>]+/g;
 
@@ -34,6 +50,15 @@ export interface DomainViolation {
   url: string;
   line: number;
   reason: "paywall" | "aggregator";
+  /** (#12537) Seção onde a URL apareceu. */
+  section?: NewsletterSectionKind;
+  /** (#12537) O que faltou para o paywall ser aceito (só em `reason: "paywall"`). */
+  detail?: string;
+}
+
+export interface ValidateDomainsOptions {
+  /** (#12537) `fact-check-sources/manifest.json` do prefetch dos destaques. */
+  manifest?: readonly PrefetchManifestEntry[] | null;
 }
 
 export interface DomainReport {
@@ -63,18 +88,29 @@ export function extractUrlsWithLines(md: string): Array<{ url: string; line: num
   return out;
 }
 
-export function validateDomains(md: string): DomainReport {
-  const urls = extractUrlsWithLines(md);
+export function validateDomains(md: string, opts: ValidateDomainsOptions = {}): DomainReport {
+  // (#12537) Por ocorrência em cada bloco: a mesma URL num destaque e no RADAR
+  // é avaliada nas duas seções — liberar no destaque não libera no RADAR.
+  const urls = extractUrlsWithSections(md);
+  const markedDestaques = paidLinkMarkedDestaques(md);
   const paywall_violations: DomainViolation[] = [];
   const aggregator_violations: DomainViolation[] = [];
+  const aggregatorSeen = new Set<string>();
 
-  for (const { url, line } of urls) {
+  for (const entry of urls) {
+    const { url, line, section } = entry;
     if (isPaywall(url)) {
-      paywall_violations.push({ url, line, reason: "paywall" });
+      const placement = evaluatePaywallPlacement(entry, { markedDestaques, manifest: opts.manifest });
+      if (!placement.allowed) {
+        paywall_violations.push({ url, line, reason: "paywall", section, detail: placement.detail });
+      }
     } else if (isAggregator(url)) {
       // else-if: paywall tem precedência se ambos casarem (não acontece hoje
-      // mas evita double-count se algum dia entrar overlap).
-      aggregator_violations.push({ url, line, reason: "aggregator" });
+      // mas evita double-count se algum dia entrar overlap). Agregador é
+      // proibido em qualquer seção: conta 1 vez por URL, como antes do #12537.
+      if (aggregatorSeen.has(url)) continue;
+      aggregatorSeen.add(url);
+      aggregator_violations.push({ url, line, reason: "aggregator", section });
     }
   }
 
@@ -85,11 +121,30 @@ export function validateDomains(md: string): DomainReport {
   };
 }
 
+/**
+ * (#12537) Lê o manifest do prefetch. Ausente → null (destaque com paywall
+ * fica sem evidência e vira violação). Ilegível ou fora do formato → lança:
+ * o chamador decide se é erro (path explícito) ou ausência (default).
+ */
+export function readPrefetchManifest(path: string): PrefetchManifestEntry[] | null {
+  if (!existsSync(path)) return null;
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
+  if (!Array.isArray(parsed)) throw new Error(`manifest não é um array: ${path}`);
+  return parsed as PrefetchManifestEntry[];
+}
+
 function main(): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const mdArg = process.argv[2];
+  const args = process.argv.slice(2);
+  const manifestFlag = args.indexOf("--manifest");
+  const manifestArg = manifestFlag >= 0 ? args[manifestFlag + 1] : undefined;
+  if (manifestFlag >= 0 && !manifestArg) {
+    console.error("Uso: validate-domains.ts <md-path> [--manifest <manifest.json>]");
+    process.exit(2);
+  }
+  const mdArg = args.find((a, i) => !a.startsWith("--") && (manifestFlag < 0 || i !== manifestFlag + 1));
   if (!mdArg) {
-    console.error("Uso: validate-domains.ts <md-path>");
+    console.error("Uso: validate-domains.ts <md-path> [--manifest <manifest.json>]");
     process.exit(2);
   }
   const mdPath = resolve(ROOT, mdArg);
@@ -98,14 +153,38 @@ function main(): void {
     process.exit(2);
   }
   const md = readFileSync(mdPath, "utf8");
-  const report = validateDomains(md);
+
+  let manifest: PrefetchManifestEntry[] | null = null;
+  if (manifestArg) {
+    const manifestPath = resolve(ROOT, manifestArg);
+    if (!existsSync(manifestPath)) {
+      console.error(`Manifest não existe: ${manifestPath}`);
+      process.exit(2);
+    }
+    try {
+      manifest = readPrefetchManifest(manifestPath);
+    } catch (e) {
+      console.error(`Manifest ilegível: ${(e as Error).message}`);
+      process.exit(2);
+    }
+  } else {
+    const defaultPath = join(dirname(mdPath), "_internal", "fact-check-sources", "manifest.json");
+    try {
+      manifest = readPrefetchManifest(defaultPath);
+    } catch (e) {
+      // Default ilegível = sem evidência: destaque com paywall segue violação.
+      console.error(`⚠️  ${defaultPath} ilegível, ignorado (${(e as Error).message})`);
+    }
+  }
+
+  const report = validateDomains(md, { manifest });
   console.log(JSON.stringify(report, null, 2));
 
   if (!report.ok) {
     if (report.paywall_violations.length > 0) {
       console.error(`\n❌ ${report.paywall_violations.length} URL(s) atrás de paywall hard:`);
       for (const v of report.paywall_violations) {
-        console.error(`  linha ${v.line}: ${v.url}`);
+        console.error(`  linha ${v.line}: ${v.url}${v.detail ? ` — ${v.detail}` : ""}`);
       }
     }
     if (report.aggregator_violations.length > 0) {
