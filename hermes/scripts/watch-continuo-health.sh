@@ -927,7 +927,7 @@ $REG_DETAILS
 
 **O que isso significa**: o passo \`session-registry.ts register --kind continuo\` (SKILL.md, passo 1.3) não rodou cedo o suficiente nesse tick, provavelmente porque o tick falhou antes de chegar lá (credencial, rede, guard de colisão). **Risco concreto**: sem registro, o detector de fabricação de conclusão (checagem 11, #7537) correlaciona a sessão ERRADA (a mais recente de outro tick) contra o que este tick alega — foi exatamente o que aconteceu no #7641, custando uma investigação extra pra descartar como falso positivo.
 
-**Ação**: conferir o log do tick correlacionado (bracket do sidecar acima) no 300 pra entender por que o registro não aconteceu — tipicamente uma falha cedo no passo 1 (ver checagem de parada por auth abaixo). Não é uma correção automática por design — item 1 da proposta original (wrapper no cron do Hermes que registra ANTES de invocar o modelo) foi avaliado e adiado por tocar o contrato do protocolo do tick e o wrapper genérico \`claude-delegate.sh\` (reusado por outras skills do Hermes); reconsiderar se este alarme disparar com frequência."
+**Ação**: conferir no 300 o \`~/.hermes/cron/output/5d791ef6fc2c/pre-script.log\` (#14355) na hora do tick: o registro roda no pré-script do cron (\`hermes/scripts/register-continuo-tick.sh\`, #8740), e o checker já lê esse log como 3ª fonte (#14666) — então o alarme só sai quando o pré-script também não mostra \`register ... exit=0\` na janela. Depois, o log do tick correlacionado (bracket do sidecar acima) para entender por que o registro não aconteceu."
 else
   note "[watch] registro de sessão continuo: ok (todo tick recente com sessão registrada; #7890)"
 fi
