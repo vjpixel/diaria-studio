@@ -208,7 +208,7 @@ na fala). Ouvir antes de abrir a chave.
 
 ## Envio como `@diar.ia.br` no Gmail (Cloudflare + Resend, #14725)
 
-O envio pelo Gmail usando **Enviar como** `pixel@diar.ia.br` sai pelo SMTP
+O envio pelo Gmail usando **Enviar como** com o alias `@diar.ia.br` sai pelo SMTP
 da Resend (`smtp.resend.com:587`). Este registro traz o comportamento observado
 do setup existente; credenciais ficam fora do repositório.
 
@@ -221,7 +221,7 @@ entrega para qualquer mensagem com até 10 destinatários. A memória do setup
 também registra **100 e-mails/dia no plano grátis**; considerar a cota diária
 além do limite por segundo.
 
-Para mais de ~10 destinatários, enviar pelo `vjpixel@gmail.com`, dividir em
+Para mais de ~10 destinatários, enviar pelo Gmail pessoal do editor, dividir em
 lotes de **até 10 destinatários com intervalo de mais de 1 segundo entre
 lotes** (sem outros envios simultâneos pelo mesmo caminho), ou usar um ESP
 (Kit/Brevo). No incidente, os reenvios pelo Gmail pessoal para 12 e 30
