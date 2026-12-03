@@ -391,6 +391,31 @@ log_infra_error() {
   INFRA_ERROR_SUMMARY="${INFRA_ERROR_SUMMARY}PR ${TARGET_REPO:+$TARGET_REPO}#$pr ($code): $truncated"$'\n'
 }
 
+# #14667: a sessão de review (`claude -p`) que saía não-zero deixava só o
+# contador `falhas=1` no resumo. A saída dela ia pro stderr do script, e o
+# scheduler do Hermes só devolve o stderr quando o SCRIPT sai não-zero — este
+# script sai 0 por desenho (entrega silenciosa), então o motivo (auth, rede,
+# limite, timeout) sumia e o `re-review-esgotado` do #8445 ficou sem causa
+# recuperável. Esta função grava rc + fim da saída da sessão no mesmo log
+# append-only do #6910 (fora do GitHub; o repo é público) e no resumo que vai
+# pro stdout entregue. Não mexe em INFRA_ERRORS: quem conta é o FAILED.
+REVIEW_OUTPUT_TAIL_BYTES=4000
+record_review_session_failure() {
+  local pr="$1" rc="$2" out_file="$3"
+  local hint="" tail_out="" last_line=""
+  [ "$rc" = "124" ] && hint=" (timeout de 1800s)"
+  if [ -s "$out_file" ]; then
+    # `|| true`: chamada sob `set -euo pipefail`; saída só com linhas em
+    # branco faz o grep sair 1, e isso não pode derrubar o tick.
+    tail_out=$(tail -c "$REVIEW_OUTPUT_TAIL_BYTES" "$out_file") || true
+    last_line=$(printf '%s\n' "$tail_out" | grep -v '^[[:space:]]*$' | tail -n 1) || true
+  fi
+  [ -n "$last_line" ] || last_line="(sessão não produziu saída)"
+  log_infra_error "$pr" "review_session_rc=$rc" "sessão de review saiu com rc=$rc$hint; última linha: $last_line
+--- fim da saída da sessão (até $REVIEW_OUTPUT_TAIL_BYTES bytes) ---
+$tail_out"
+}
+
 # #6934: adquire o merge-lock cross-sessão com um número pequeno e FIXO de
 # retries (`MERGE_LOCK_MAX_RETRIES`/`MERGE_LOCK_RETRY_DELAY_S` acima) — lock
 # negado significa "outra coordenadora (overnight/develop/continuo, ou este
@@ -1130,20 +1155,28 @@ VOCÊ NUNCA MERGEIA NADA. Não tente \`gh pr merge\` — não está nas ferramen
   # #10900: cwd no checkout do repo da PR (`REVIEW_CWD`) — o diff do prompt
   # precisa dos commits dela; `GH_REPO` (exportado na vez do design) faz o
   # `gh pr comment`/`gh pr view` da sessão mirar o mesmo repo.
+  # #14667: stdout+stderr da sessão vão pra um arquivo temporário (e depois
+  # pro stderr do script, como antes) pra que, em falha, o fim da saída seja
+  # gravado por `record_review_session_failure` em vez de se perder.
+  REVIEW_OUT_FILE=$(mktemp) || REVIEW_OUT_FILE=/dev/null
   (cd "$REVIEW_CWD" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
     timeout 1800 claude -p \
     --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)" \
-    --model claude-opus-5-5 --effort low 1>&2)
+    --model claude-opus-5-5 --effort low >"$REVIEW_OUT_FILE" 2>&1)
   CLAUDE_RC=$?
+  cat "$REVIEW_OUT_FILE" >&2
   set -e
-  echo "[continuo-pr-review] PR #$PR: revisada — veredito/comentário na PR no GitHub" >&2
 
   if [ "$CLAUDE_RC" -ne 0 ]; then
     echo "[continuo-pr-review] PR #$PR: sessão de review saiu com rc=$CLAUDE_RC — não conta como revisada, tenta de novo no próximo tick" >&2
     FAILED=$((FAILED + 1))
+    record_review_session_failure "$PR" "$CLAUDE_RC" "$REVIEW_OUT_FILE"
+    [ "$REVIEW_OUT_FILE" = /dev/null ] || rm -f "$REVIEW_OUT_FILE"
     continue
   fi
+  [ "$REVIEW_OUT_FILE" = /dev/null ] || rm -f "$REVIEW_OUT_FILE"
+  echo "[continuo-pr-review] PR #$PR: revisada — veredito/comentário na PR no GitHub" >&2
   REVIEWED=$((REVIEWED + 1))
 
   # #6926: portão de merge — SÓ depois da sessão de review já ter saído
@@ -1232,7 +1265,9 @@ fi
 # "erros-de-infra=1" chegava sem nenhum rastro de causa. Log completo
 # (não-truncado, todas as ocorrências, não só as desta rodada) sempre em
 # $INFRA_ERROR_LOG.
-if [ "$INFRA_ERRORS" -gt 0 ]; then
+# #14667: falha da sessão de review (FAILED) também carrega o motivo, gravado
+# por `record_review_session_failure` no mesmo resumo.
+if [ "$INFRA_ERRORS" -gt 0 ] || [ "$FAILED" -gt 0 ]; then
   echo "[continuo-pr-review] motivo(s) do(s) erro(s) de infra desta rodada:"
   printf '%s' "$INFRA_ERROR_SUMMARY"
   echo "[continuo-pr-review] log completo: $INFRA_ERROR_LOG"
