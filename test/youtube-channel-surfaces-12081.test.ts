@@ -25,7 +25,7 @@ import { renderCircleStackPost, CIRCLE_STACK_VIDEO_LEAD, type CircleStackSelecti
 import { circleStackVideoField, parseStoredCircleStackSelection } from "../scripts/publish-circle-stack.ts";
 import { renderLinkedinWeeklyHtml } from "../scripts/lib/weekly-linkedin-render.ts";
 import { ensureWeeklyVideo } from "../scripts/render-linkedin-weekly.ts";
-import { insertVideoDoMesLine, VIDEO_DO_MES_LEAD } from "../scripts/lib/mensal/monthly-video-do-mes.ts";
+import { insertVideoDoMesSection, VIDEO_DO_MES_SECTION_LABEL } from "../scripts/lib/mensal/monthly-video-do-mes.ts";
 import { runVideoDoMes } from "../scripts/monthly-video-do-mes.ts";
 
 const A = "aaaaaaaaaaa";
@@ -221,17 +221,23 @@ describe("#12081 — newsletter semanal do LinkedIn", () => {
 });
 
 describe("#12081 — vídeo do mês na mensal", () => {
-  const DRAFT = "**DESTAQUE 1**\n\nTexto.\n\n**PARA ENCERRAR**\n\nQuer sugerir um tema? Responda.\n\nSiga a **diar.ia.br**: [YouTube](https://www.youtube.com/@diariabr)\n";
+  const DRAFT =
+    "**INTRO**\n\nResumo.\n\n---\n\n**DESTAQUE 1 | X**\n\nTexto.\n\n**PARA ENCERRAR**\n\nQuer sugerir um tema? Responda.\n\nSiga a **diar.ia.br**: [YouTube](https://www.youtube.com/@diariabr)\n";
 
-  it("insere como 1º parágrafo do PARA ENCERRAR; idempotente; troca se o vídeo mudou", () => {
-    const r = insertVideoDoMesLine(DRAFT, { title: "Vídeo do mês", url: `https://youtu.be/${A}` });
+  it("insere a seção antes do DESTAQUE 1 (#14708); idempotente; troca se o vídeo mudou", () => {
+    const r = insertVideoDoMesSection(DRAFT, { title: "Vídeo do mês", url: `https://youtu.be/${A}` });
     assert.ok(r.changed);
-    assert.match(r.draft, /\*\*PARA ENCERRAR\*\*\n\nO vídeo mais assistido do mês no canal da diar\.ia\.br foi \[Vídeo do mês\]\(https:\/\/youtu\.be\/aaaaaaaaaaa\)\.\n\nQuer sugerir/);
-    assert.equal(insertVideoDoMesLine(r.draft, { title: "Vídeo do mês", url: `https://youtu.be/${A}` }).changed, false);
-    const swapped = insertVideoDoMesLine(r.draft, { title: "Outro", url: `https://youtu.be/${B}` });
+    assert.ok(
+      r.draft.includes(`Resumo.\n\n---\n\n**VÍDEO DO MÊS**\n\n[Vídeo do mês](https://youtu.be/${A})\n\n---\n\n**DESTAQUE 1`),
+      r.draft,
+    );
+    assert.equal(insertVideoDoMesSection(r.draft, { title: "Vídeo do mês", url: `https://youtu.be/${A}` }).changed, false);
+    const swapped = insertVideoDoMesSection(r.draft, { title: "Outro", url: `https://youtu.be/${B}` });
     assert.ok(swapped.changed);
-    assert.equal(swapped.draft.split(VIDEO_DO_MES_LEAD).length - 1, 1, "uma linha só");
-    assert.equal(insertVideoDoMesLine("sem bloco", { title: "x", url: "u" }).changed, false);
+    assert.equal(swapped.draft.split(VIDEO_DO_MES_SECTION_LABEL).length - 1, 1, "uma seção só");
+    assert.ok(swapped.draft.includes(`[Outro](https://youtu.be/${B})`));
+    assert.ok(!swapped.draft.includes(`youtu.be/${A}`));
+    assert.equal(insertVideoDoMesSection("sem destaque", { title: "x", url: "u" }).changed, false);
   });
 
   it("runVideoDoMes: edições do mês de conteúdo, grava o registro e o draft", async () => {
@@ -256,7 +262,8 @@ describe("#12081 — vídeo do mês na mensal", () => {
       assert.deepEqual(seen, ["261029"], "só o mês de conteúdo (2610)");
       assert.equal(rec?.title, "Vídeo 261029");
       assert.equal(JSON.parse(readFileSync(join(monthly, "_internal", "video-do-mes.json"), "utf8")).views, 176);
-      assert.ok(readFileSync(join(monthly, "draft.md"), "utf8").includes(VIDEO_DO_MES_LEAD));
+      const draft = readFileSync(join(monthly, "draft.md"), "utf8");
+      assert.ok(draft.indexOf(VIDEO_DO_MES_SECTION_LABEL) < draft.indexOf("**DESTAQUE 1"), "seção antes do D1 (#14708)");
     });
   });
 });
