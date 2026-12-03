@@ -59,7 +59,9 @@ export function checkLinkedinArticleMentionGate(opts: {
   }
   const { cycle } = res;
   const path = join(opts.weeklyRoot, cycle, FEED_POST_MENTION_REL);
-  const rerun = `rode a conferência (weekly-feed-post-mention-audit.ts --cycle ${cycle} --dom-json ...) com o post aberto, Passo 9 item 4 do /diaria-linkedin-semanal`;
+  const rerun =
+    `rode a conferência (weekly-feed-post-mention-audit.ts --cycle ${cycle} --dom-json ...): antes de agendar, com o --snippet no diálogo do post ` +
+    `(Passo 9 item 4 do /diaria-linkedin-semanal); com o post já publicado, com o --post-snippet --cycle ${cycle} na página do post, em modo leitura (#14621)`;
   if (!existsSync(path)) {
     return { ok: false, cycle, path, reason: `conferência da menção @diar.ia.br ausente para o ciclo ${cycle} (${path}): ${rerun}.` };
   }

@@ -15,6 +15,10 @@
  *   # com o fireAt da definição guardada pelo --task-spec (não recalcula pelo config)
  *   npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-expected --date 261130 [--time 09:30]
  *
+ *   # 1º passo da task (#14621): marca o início da run (_internal/ln-postpublish-started.json),
+ *   # para o alarme separar "começou e parou no meio" de "nem começou"
+ *   npx tsx scripts/linkedin-weekly-postpublish-check.ts --mark-started --date 261130
+ *
  *   # JavaScript para o javascript_tool na página do artigo publicado
  *   npx tsx scripts/linkedin-weekly-postpublish-check.ts --article-snippet
  *
@@ -48,6 +52,7 @@ import {
   ARTICLE_MENTION_DOM_SNIPPET,
   ARTICLE_MENTION_REL,
   POSTPUBLISH_EXPECTED_REL,
+  POSTPUBLISH_STARTED_REL,
   articleAuditExitCode,
   auditArticleMentionAnchor,
   buildPostPublishTaskSpec,
@@ -169,6 +174,14 @@ export function writeExpectedMarker(cycleDir: string, spec: PostPublishTaskSpec,
   return path;
 }
 
+/** Grava o marcador de início da task (#14621), lido pelo alarme para dizer se a run começou. */
+export function writeStartedMarker(cycleDir: string, cycle: string, publishMonday: string, now: Date): string {
+  const path = resolve(cycleDir, POSTPUBLISH_STARTED_REL);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileAtomic(path, JSON.stringify({ cycle, publishMonday, em: now.toISOString() }, null, 2) + "\n");
+  return path;
+}
+
 /** Lê o HTML do render e o DOM do snippet, julga a âncora e grava o resultado no ciclo. */
 export function runArticleAudit(opts: { cycleDir: string; cycle: string; domJsonPath: string; now: Date }): ArticleMentionAudit {
   const htmlPath = resolve(opts.cycleDir, `ln-${opts.cycle}.html`);
@@ -205,7 +218,7 @@ async function main(): Promise<number> {
   const res = date ? resolveWeeklyLinkedinCycle(date) : null;
   if (!date || !res) {
     process.stderr.write(
-      "Uso: npx tsx scripts/linkedin-weekly-postpublish-check.ts (--article-snippet | (--task-spec | --mark-expected) --date AAMMDD [--time HH:MM] | --date AAMMDD --article-dom-json ARQUIVO | --alert --date AAMMDD --note TEXTO)\n",
+      "Uso: npx tsx scripts/linkedin-weekly-postpublish-check.ts (--article-snippet | (--task-spec | --mark-expected | --mark-started) --date AAMMDD [--time HH:MM] | --date AAMMDD --article-dom-json ARQUIVO | --alert --date AAMMDD --note TEXTO)\n",
     );
     return 1;
   }
@@ -213,6 +226,11 @@ async function main(): Promise<number> {
   const cycleDir = resolve(ROOT, weeklyLinkedinRelDir(cycle));
 
   try {
+    if (hasFlag(argv, "mark-started")) {
+      const path = writeStartedMarker(cycleDir, cycle, date, new Date());
+      process.stderr.write(`${LOG_PREFIX} início da conferência gravado: ${path}\n`);
+      return 0;
+    }
     if (hasFlag(argv, "task-spec") || hasFlag(argv, "mark-expected")) {
       const now = new Date();
       const build = () => {

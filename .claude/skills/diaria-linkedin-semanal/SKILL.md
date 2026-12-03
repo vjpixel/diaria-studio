@@ -955,8 +955,10 @@ editor, nesta ordem:
    `_internal/ln-feed-post-mention.json`, e o `--record` do item 6 recusa
    (exit 1, nada gravado) sem esse arquivo ou com a conferência reprovada
    (#13286); `unverified` confirmado à vista pelo editor passa com
-   `--mention-visual-ok` no `--record`. O mesmo snippet serve no post já
-   publicado (aberto em modo de edição), se a conferência ficou para depois.
+   `--mention-visual-ok` no `--record`. No post já publicado, a task do
+   item 7 confere na página do próprio post, em modo leitura, com o
+   `--post-snippet --cycle {cycle}` (#14621) e o mesmo `--dom-json`, sem
+   abrir o "Editar post".
 5. **Pedido de ajuste manual da âncora da menção (#10385, decisão do
    editor de 18/10/2026; href no perfil desde o #13049)**, só quando o
    `ln-{cycle}.html` tiver a âncora da menção
@@ -1024,7 +1026,8 @@ editor, nesta ordem:
    `title`, `description`, `fireAt` e `prompt` exatamente como o JSON
    imprime (`fireAt` = 20 min depois do horário, em BRT). O prompt aponta
    para o roteiro `.claude/skills/diaria-linkedin-semanal/postpublish-check-task.md`:
-   a task abre o post de feed publicado e roda a conferência da menção,
+   a task marca o início (`--mark-started`), abre o post de feed publicado
+   e confere a menção em modo leitura (`--post-snippet` + `--dom-json`),
    abre o artigo e confere a âncora (`--article-snippet` +
    `--article-dom-json`), roda o `--record` com a menção confirmada e, se
    algo reprovar, manda e-mail ao editor com a correção exata (`--alert`).

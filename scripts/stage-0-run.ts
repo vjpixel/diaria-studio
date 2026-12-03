@@ -141,11 +141,11 @@
  * @see scripts/clarice-novos-run.ts (padrão de referência, #4941)
  * @see scripts/audience-run.ts (padrão de 2 fases pra dependência MCP-only, #5192)
  */
-import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, win32 as pathWin32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { type FacebookCredentialsFile, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts";

@@ -172,11 +172,11 @@
  * @see scripts/stage-0-run.ts (padrão de referência — 2 fases, MCP probes)
  * @see scripts/stage-3-run.ts (padrão de referência — discovery + pendingAgentDispatch)
  */
-import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { tryStageRunLog } from "./lib/stage-run-log.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CAPTURE_EMPTY_MESSAGE, evaluateCaptureYield } from "./lib/newsletter-capture-yield.ts";

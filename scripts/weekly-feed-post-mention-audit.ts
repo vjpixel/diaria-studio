@@ -15,8 +15,16 @@
  * `publishing.shorts.diaria_profiles.linkedin` no `platform.config.json`.
  * O resultado fica em `_internal/ln-feed-post-mention.json`.
  *
+ * `--post-snippet --cycle X` (#14621): no post JÁ publicado, a task desktop
+ * de conferência roda este snippet na página do próprio post (permalink), em
+ * modo leitura, sem abrir o diálogo "Editar post" (que exige a ferramenta
+ * `computer` e trava a task no prompt de permissão). O snippet leva o trecho
+ * do texto revisado do ciclo e devolve o contêiner do texto DESTE post; o
+ * JSON vai para o mesmo `--dom-json`, com a proteção `wrong-field`.
+ *
  * Uso:
  *   npx tsx scripts/weekly-feed-post-mention-audit.ts --snippet
+ *   npx tsx scripts/weekly-feed-post-mention-audit.ts --post-snippet --cycle 26w47
  *   npx tsx scripts/weekly-feed-post-mention-audit.ts --cycle 26w47 --dom-json /tmp/x/dom-13261.json
  *
  * Exit: 0 menção confirmada (ou o texto não pede menção) · 1 argumento ou
@@ -34,6 +42,7 @@ import { loadDiariaProfiles } from "./lib/diaria/short-video.ts";
 import { FEED_POST_MENTION_REL } from "./lib/linkedin-article-mention-gate.ts";
 import {
   auditFeedPostMention,
+  buildPublishedPostSnippet,
   FEED_MENTION_DOM_SNIPPET,
   type FeedMentionAudit,
   type FeedMentionDom,
@@ -74,6 +83,13 @@ export function loadMentionTarget(configPath: string): FeedMentionTarget {
   return { name: li.name, urn: li.urn };
 }
 
+/** #14621: snippet do post publicado para o ciclo (lê o texto revisado do ciclo). */
+export function publishedPostSnippetFor(cycleDir: string, target: FeedMentionTarget): string {
+  const textPath = feedPostPath(cycleDir);
+  if (!existsSync(textPath)) throw new MentionAuditInputError(`${textPath} ausente: rode o Passo 8d antes.`);
+  return buildPublishedPostSnippet(readFileSync(textPath, "utf8"), target);
+}
+
 export function runMentionAudit(opts: {
   cycleDir: string;
   domJsonPath: string;
@@ -107,19 +123,21 @@ function main(): void {
     process.stderr.write(`${LOG_PREFIX} ${(e as Error).message}\n`);
     process.exit(1);
   }
-  if (!cycle || !isValidWeeklyCycle(cycle) || !domJson) {
+  const postSnippet = hasFlag(argv, "post-snippet");
+  if (!cycle || !isValidWeeklyCycle(cycle) || (postSnippet ? !!domJson : !domJson)) {
     process.stderr.write(
-      "Uso: npx tsx scripts/weekly-feed-post-mention-audit.ts (--snippet | --cycle {YY}w{WW} --dom-json ARQUIVO)\n",
+      "Uso: npx tsx scripts/weekly-feed-post-mention-audit.ts (--snippet | --post-snippet --cycle {YY}w{WW} | --cycle {YY}w{WW} --dom-json ARQUIVO)\n",
     );
     process.exit(1);
   }
   try {
-    const audit = runMentionAudit({
-      cycleDir: resolve(ROOT, weeklyLinkedinRelDir(cycle)),
-      domJsonPath: resolve(domJson),
-      target: loadMentionTarget(resolve(ROOT, "platform.config.json")),
-      now: new Date(),
-    });
+    const cycleDir = resolve(ROOT, weeklyLinkedinRelDir(cycle));
+    const target = loadMentionTarget(resolve(ROOT, "platform.config.json"));
+    if (postSnippet) {
+      process.stdout.write(`${publishedPostSnippetFor(cycleDir, target)}\n`);
+      return;
+    }
+    const audit = runMentionAudit({ cycleDir, domJsonPath: resolve(domJson!), target, now: new Date() });
     const complete = audit.textComplete === undefined ? "" : ` (texto completo: ${audit.textComplete ? "sim" : "não"})`;
     process.stderr.write(`${LOG_PREFIX} ${audit.status}: ${audit.message}${complete}\n`);
     process.exit(audit.ok ? 0 : 2);

@@ -27,6 +27,7 @@ import {
   countOptOutsByKind,
   excludeOptedOut,
   hashFromPrefRecordKey,
+  isApoioEmailKind,
   isNivelNoPiloto,
   isValidPrefTokenFormat,
   parsePrefRecord,
@@ -75,8 +76,33 @@ function rootWithConfig(apoioPreferencias: unknown): string {
 describe("#14537 — registro de escolha", () => {
   it("buildPrefRecord grava como opt-out tudo que ficou desmarcado e ignora valor desconhecido", () => {
     const r = buildPrefRecord(["stack", "retrospectiva", "edicao-diaria", 42], NOW);
-    assert.deepEqual(r.optouts, ["claude-semanal", "guia"]);
+    assert.deepEqual(r.optouts, ["claude-semanal", "guia", "hora-pratica"]);
     assert.equal(r.updated_at, NOW.toISOString());
+  });
+
+  it("Hora Prática é um kind da central (aula ao vivo, pedido do editor 02/12) com rótulo e sync próprios", () => {
+    assert.ok(isApoioEmailKind("hora-pratica"));
+    const info = APOIO_EMAIL_KIND_INFO["hora-pratica"];
+    assert.equal(info.label, "Hora Prática");
+    assert.match(info.descricao, /aula ao vivo/);
+    assert.doesNotMatch(info.descricao, /→|←/);
+    assert.equal(info.syncScript, "scripts/sync-apoio-manual-de-bolso-tag-kit.ts");
+  });
+
+  it("registro gravado antes do kind hora-pratica continua válido e não tira ninguém do convite", async () => {
+    // Formato do que a página gravou até 02/12 (4 kinds): sem "hora-pratica".
+    const antigo = parsePrefRecord(JSON.stringify({ optouts: ["stack", "guia"], updated_at: "2026-12-01T10:00:00.000Z" }));
+    assert.deepEqual(antigo, { optouts: ["stack", "guia"], updated_at: "2026-12-01T10:00:00.000Z" });
+    const tudoDesmarcadoAntes = parsePrefRecord(
+      JSON.stringify({ optouts: ["retrospectiva", "claude-semanal", "stack", "guia"], updated_at: "t" }),
+    );
+    assert.ok(!tudoDesmarcadoAntes!.optouts.includes("hora-pratica"), "default = recebe");
+    const store = fakeStore({
+      [await prefRecordKvKey("antigo@x.com")]: JSON.stringify({ optouts: ["retrospectiva", "claude-semanal", "stack", "guia"], updated_at: "t" }),
+    });
+    const snapshot = await readPrefStore(store);
+    assert.equal(optOutHashesFor(snapshot, "hora-pratica").size, 0);
+    assert.ok(optOutHashesFor(snapshot, "guia").has(await prefEmailHash("antigo@x.com")));
   });
 
   it("nada marcado = opt-out de todos; tudo marcado = nenhum", () => {
@@ -109,7 +135,7 @@ describe("#14537 — registro de escolha", () => {
       { optouts: ["stack"], updated_at: "" },
       { optouts: ["stack", "guia"], updated_at: "" },
     ]);
-    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1 });
+    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1, "hora-pratica": 0 });
   });
 });
 
@@ -156,12 +182,13 @@ describe("#14537 — config do piloto", () => {
     assert.equal(isNivelNoPiloto(r.config, undefined), false);
   });
 
-  it("platform.config.json real: piloto só no Núcleo (patrono), desligado até a página estar no ar", () => {
+  it("platform.config.json real: piloto só no Núcleo (patrono), ligado desde 02/12/2026", () => {
     const raw = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")).apoio_preferencias;
     const r = resolveApoioPreferenciasConfig(raw);
     assert.ok(r.ok, r.ok ? "" : r.reason);
     assert.deepEqual(r.config.pilotoNiveis, ["patrono"]);
-    assert.equal(r.config.enabled, false);
+    // Rollout autorizado pelo editor depois do teste da merge tag (02/12).
+    assert.equal(r.config.enabled, true);
   });
 });
 

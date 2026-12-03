@@ -24,7 +24,15 @@
  *   npx tsx scripts/publish-manual-de-bolso.ts --aamm 2612 --dir data/manual-de-bolso/2612-guia-de-prompts --push
  *   npx tsx scripts/publish-manual-de-bolso.ts --aamm 2612 --check       # só lê: as 2 chaves estão no KV?
  *
- * A pasta precisa ter exatamente 1 `.html` e 1 `.pdf` (a saída do `gerar.py`).
+ * A pasta precisa ter exatamente 1 `.html` e 1 `.pdf` (a saída do `gerar.py`),
+ * e no máximo 1 `.md` (a fonte do guia).
+ *
+ * Gate do selo "Plano gratuito: sim/não" (#14538), no dry-run e no `--push`,
+ * antes de gravar: o `.md` passa pelo lint de `check-plano-gratuito-selo.ts`
+ * (link oficial, trecho literal entre aspas que fala do plano e está na página
+ * da fonte, buscada por GET) e o HTML tem de ter o mesmo número de selos que o
+ * `.md`. Problema = exit 2, nada publicado. Regra:
+ * `context/selo-plano-gratuito.md`.
  *
  * `--check` (read-only) sai 0 com as duas chaves presentes, 1 com alguma ausente.
  *
@@ -43,6 +51,8 @@ import {
   manualDeBolsoUrl,
   parseManualDeBolsoAamm,
 } from "./lib/shared/manual-de-bolso.ts";
+import { checkGuideSelos, defaultFetchSourceHtml, type FetchSourceHtml } from "./lib/plano-gratuito-guia.ts";
+import { guideSeloValores, htmlSeloValores, htmlSelosForaDeLinha } from "./lib/plano-gratuito-selo.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[publish-manual-de-bolso]";
@@ -116,6 +126,74 @@ export function planManualDeBolsoUpload(aamm: string, html: string, pdf: Uint8Ar
 }
 
 /**
+ * Pura (#14538): o `.md` fonte do guia na pasta, se houver. Mais de um é erro
+ * (o lint do selo conferiria o arquivo errado); nenhum devolve `null`.
+ * `divulgacao/` é subpasta e não aparece como `.md` aqui.
+ *
+ * @pure
+ */
+export function pickManualDeBolsoMarkdown(fileNames: readonly string[]): string | null {
+  const md = fileNames.filter((f) => extname(f).toLowerCase() === ".md");
+  if (md.length > 1) {
+    throw new ManualDeBolsoInputError(
+      `a pasta tem ${md.length} arquivos .md (${md.join(", ")}): deixe só a fonte do guia, para o lint do selo de plano gratuito conferir o arquivo certo`,
+    );
+  }
+  return md[0] ?? null;
+}
+
+export interface ManualDeBolsoSeloCheck {
+  /** Recusas: com qualquer uma, o guia não é publicado. */
+  problems: string[];
+  /** Avisos que não bloqueiam. */
+  warnings: string[];
+}
+
+/**
+ * Gate do selo "Plano gratuito: sim/não" no guia (#14538). Roda no dry-run e
+ * no `--push`, antes de qualquer gravação:
+ *   - com o `.md`: `checkGuideSelos` (link oficial, trecho entre aspas que
+ *     fala do plano e está na página buscada) e a mesma SEQUÊNCIA de valores
+ *     (sim/não) no HTML gerado, lida com a mesma regra de linha (selo a mais
+ *     ou trocado no HTML foi escrito à mão, por fora do lint);
+ *   - sem o `.md`: HTML com selo é recusado (não há fonte para conferir).
+ * Guia sem selo no topo só gera aviso: sem fonte oficial que confirme, o selo
+ * fica de fora (`context/selo-plano-gratuito.md`).
+ */
+export async function checkManualDeBolsoSelos(
+  markdown: string | null,
+  html: string,
+  fetchHtml: FetchSourceHtml,
+): Promise<ManualDeBolsoSeloCheck> {
+  const htmlValores = htmlSeloValores(html);
+  const foraDeLinha = htmlSelosForaDeLinha(html).map(
+    (l) => `o HTML tem selo de plano gratuito fora de linha própria ("${l.slice(0, 80)}"): o lint não confere selo assim; ponha-o numa linha só dele no .md e gere o HTML de novo`,
+  );
+  if (foraDeLinha.length > 0) return { problems: foraDeLinha, warnings: [] };
+  if (markdown === null) {
+    if (htmlValores.length > 0) {
+      return {
+        problems: [`o HTML tem ${htmlValores.length} selo(s) de plano gratuito, mas a pasta não tem o .md fonte para conferir a fonte de cada um`],
+        warnings: [],
+      };
+    }
+    return { problems: [], warnings: ["a pasta não tem o .md fonte do guia: o selo de plano gratuito não foi conferido"] };
+  }
+  const { problems, semSeloNoTopo } = await checkGuideSelos(markdown, fetchHtml);
+  const mdValores = guideSeloValores(markdown);
+  const out = [...problems];
+  if (htmlValores.join(",") !== mdValores.join(",")) {
+    out.push(
+      `os selos de plano gratuito do HTML (${htmlValores.join(", ") || "nenhum"}) não batem com os do .md (${mdValores.join(", ") || "nenhum"}): gere o HTML de novo a partir do .md conferido`,
+    );
+  }
+  return {
+    problems: out,
+    warnings: semSeloNoTopo ? ["o guia não diz no topo se roda no plano gratuito (sem fonte oficial que confirme, fica sem selo)"] : [],
+  };
+}
+
+/**
  * Pura: aviso quando o nome da pasta começa com outro AAMM (ex.: `--aamm 2701`
  * apontando para `2612-guia-de-prompts`). Aviso, não erro: a pasta pode ter
  * nome livre, mas o descompasso costuma ser engano de mês.
@@ -151,6 +229,8 @@ export interface PublishManualDeBolsoDeps {
   namespaceId: () => string;
   upload: (value: string, key: string, cfg: { kvNamespaceId: string; contentType: string }) => Promise<void>;
   read: (key: string, cfg: { kvNamespaceId: string }) => Promise<string | null>;
+  /** GET da página da fonte oficial de cada selo (#14538). Ausente = `defaultFetchSourceHtml`. */
+  fetchSourceHtml?: FetchSourceHtml;
   /** stderr */
   log: (msg: string) => void;
   /** stdout (JSON de resultado) */
@@ -212,10 +292,25 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   const mismatch = folderMonthMismatch(aamm, dir);
   if (mismatch) deps.log(`AVISO: ${mismatch}`);
 
-  const files = pickManualDeBolsoFiles(deps.listDir(dir));
+  const fileNames = deps.listDir(dir);
+  const files = pickManualDeBolsoFiles(fileNames);
+  const mdName = pickManualDeBolsoMarkdown(fileNames);
   const html = deps.readText(join(dir, files.html));
   const pdf = deps.readBytes(join(dir, files.pdf));
   const uploads = planManualDeBolsoUpload(aamm, html, pdf);
+
+  // Selo "Plano gratuito" (#14538): recusa antes de qualquer gravação, também no dry-run.
+  const selo = await checkManualDeBolsoSelos(
+    mdName === null ? null : deps.readText(join(dir, mdName)),
+    html,
+    deps.fetchSourceHtml ?? defaultFetchSourceHtml,
+  );
+  for (const w of selo.warnings) deps.log(`AVISO: ${w}`);
+  if (selo.problems.length > 0) {
+    deps.log(`ERRO: selo de plano gratuito recusado (context/selo-plano-gratuito.md), nada publicado:`);
+    for (const p of selo.problems) deps.log(`  - ${p}`);
+    return 2;
+  }
 
   for (const u of uploads) {
     deps.log(`${u.key} ← ${u.sourceBytes} bytes (${u.value.length} no KV)`);

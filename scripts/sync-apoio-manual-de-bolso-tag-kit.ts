@@ -58,10 +58,15 @@ export async function buildManualDeBolsoTagSyncOptions(args: {
   const tag = resolveManualDeBolsoTagName(readManualDeBolsoConfig(rootDir), publico);
   if (!tag.ok) throw new ManualDeBolsoGuardError(tag.reason);
 
-  // #14537: o aviso do guia é o kind "guia" da central de preferências do
-  // apoio (só lido com o piloto ligado). O convite da Hora Prática não é um
-  // kind da central, então não há opt-out para ele.
-  const optOut = publico === "guia" ? await loadSyncOptOut(rootDir, "guia", log, args.prefStore) : undefined;
+  // #14537: cada público é um kind da central de preferências do apoio (o
+  // aviso do guia é "guia"; o convite da Hora Prática, "hora-pratica", desde
+  // 02/12/2026), lido só com o piloto ligado. As duas chamadas ficam com o
+  // kind literal de propósito: o teste do #14537 confere que o sync de cada
+  // kind lê o opt-out DAQUELE kind.
+  const optOut =
+    publico === "guia"
+      ? await loadSyncOptOut(rootDir, "guia", log, args.prefStore)
+      : await loadSyncOptOut(rootDir, "hora-pratica", log, args.prefStore);
 
   return {
     tagName: tag.tagName,

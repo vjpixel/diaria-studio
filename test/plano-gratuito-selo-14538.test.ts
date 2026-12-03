@@ -9,22 +9,16 @@
  *   - Atualiza AI (`circle-stack-copy.ts`, `circle-stack-render.ts`,
  *     `publish-circle-stack.ts`): campo `planoGratuito` na nota, aplicado na
  *     seleção, recusado na leitura da seleção quando posto à mão sem fonte;
- *   - Manual de Bolso (`check-plano-gratuito-selo.ts`): linha do selo sem link
- *     oficial ao lado é recusada.
+ *   - Manual de Bolso: em `test/plano-gratuito-selo-manual-bolso-14538.test.ts`.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   formatPlanoGratuitoSelo,
-  guideSeloProblems,
   hasPlanoGratuitoSeloLiteral,
   parsePlanoGratuitoSelo,
   planoGratuitoSeloProblems,
 } from "../scripts/lib/plano-gratuito-selo.ts";
-import { isPlanoGratuitoSourceUrl } from "../scripts/lib/plano-gratuito-fontes.ts";
 import {
   ClaudeSemanalGuardError,
   candidateSourceTextIndex,
@@ -37,7 +31,6 @@ import {
 import { applyStackCopy, buildStackWriterInput, parseStackCopy } from "../scripts/lib/circle-stack-copy.ts";
 import { renderCircleStackPost, type CircleStackItem, type CircleStackSelection } from "../scripts/lib/circle-stack-render.ts";
 import { parseStoredCircleStackSelection } from "../scripts/publish-circle-stack.ts";
-import { main as checkGuideMain } from "../scripts/check-plano-gratuito-selo.ts";
 
 const FREE_TRECHO = "Available on Free, Pro, Max and Ultra plans";
 const PAID_TRECHO = "Available for Pro and Max users";
@@ -238,39 +231,5 @@ describe("Atualiza AI: selo na nota do item (#14538)", () => {
     assert.doesNotThrow(() =>
       parseStoredCircleStackSelection(raw({ valor: "sim", trecho: "em todos os planos, inclusive o gratuito" }), "/x.json", "26w44"),
     );
-  });
-});
-
-// ── Manual de Bolso ───────────────────────────────────────────────────────
-
-describe("Manual de Bolso: lint do guia (#14538)", () => {
-  it("selo com link oficial na mesma linha ou na linha Fonte passa", () => {
-    assert.deepEqual(guideSeloProblems("# Guia\n\nPlano gratuito: sim (fonte: https://claude.com/pricing)\n", isPlanoGratuitoSourceUrl), []);
-    assert.deepEqual(guideSeloProblems("Plano gratuito: não\nFonte: https://support.claude.com/en/articles/1\n", isPlanoGratuitoSourceUrl), []);
-  });
-
-  it("selo sem link, ou com link não oficial, é recusado", () => {
-    assert.match(guideSeloProblems("Plano gratuito: sim\n\nTexto do guia.", isPlanoGratuitoSourceUrl)[0], /sem fonte/);
-    assert.match(guideSeloProblems("Plano gratuito: sim (fonte: https://techcrunch.com/x)", isPlanoGratuitoSourceUrl)[0], /não é oficial/);
-  });
-
-  it("CLI sai 1 com selo sem fonte e 0 com fonte oficial", () => {
-    const dir = mkdtempSync(join(tmpdir(), "selo-guia-"));
-    const bad = join(dir, "bad.md");
-    const good = join(dir, "good.md");
-    writeFileSync(bad, "# Guia\nPlano gratuito: sim\n");
-    writeFileSync(good, "# Guia\nPlano gratuito: sim (fonte: https://claude.com/pricing)\n");
-    const err = console.error;
-    const log = console.log;
-    console.error = () => {};
-    console.log = () => {};
-    try {
-      assert.equal(checkGuideMain(["--file", bad]), 1);
-      assert.equal(checkGuideMain(["--file", good]), 0);
-      assert.equal(checkGuideMain([]), 2);
-    } finally {
-      console.error = err;
-      console.log = log;
-    }
   });
 });

@@ -163,7 +163,10 @@ describe("buildPostPublishTaskSpec", () => {
     assert.ok(existsSync(p));
     const md = readFileSync(p, "utf8");
     for (const s of [
-      "weekly-feed-post-mention-audit.ts --snippet",
+      // #14621: menção pelo href do post publicado, sem o diálogo "Editar post".
+      "weekly-feed-post-mention-audit.ts --post-snippet --cycle {CICLO}",
+      "weekly-feed-post-mention-audit.ts --cycle {CICLO} --dom-json",
+      "--mark-started --date {SEGUNDA}",
       "--article-snippet",
       "--article-dom-json",
       "--record --date {SEGUNDA} --kind linkedin_article",
