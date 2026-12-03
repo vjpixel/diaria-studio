@@ -1323,14 +1323,6 @@
   <url>
     <loc>https://diar.ia.br/p/amodei-propoe-freio-legal-ao-ritmo-dos-modelos</loc>
     <lastmod>2026-12-01</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-01T00:00:00.000Z</news:publication_date>
-      <news:title>Amodei propõe freio legal ao ritmo dos modelos</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro</loc>
@@ -1354,6 +1346,18 @@
       </news:publication>
       <news:publication_date>2026-12-03T00:00:00.000Z</news:publication_date>
       <news:title>Amazon lança Ergo, modelo aberto para programar com agentes</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco</loc>
+    <lastmod>2026-12-04</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-04T00:00:00.000Z</news:publication_date>
+      <news:title>NSA e big techs alertam: a criptografia atual está em risco</news:title>
     </news:news>
   </url>
 </urlset>
