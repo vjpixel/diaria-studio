@@ -830,7 +830,7 @@ describe("#10618 fatia 4 — gates de fim de rodada avaliam a entrada do design 
       issues: { [`${DESIGN}#21`]: { status: "pulada", motivo: "bloqueio-externo" } },
     });
     const { env, calls } = fakeGh(root, {
-      [`issue_view_${DESIGN}_21_comments,labels`]: { comments: [], labels: [] },
+      [`issue_view_${DESIGN}_21_comments,labels,body`]: { comments: [], labels: [] },
     });
     const r = runCli(root, env, "check-overnight-comment-coverage.ts", ["--plan", planPath]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -940,8 +940,8 @@ describe("#10618 fatia 4 (review) — falha num repo extra nunca descarta o vere
       },
     });
     const { env } = fakeGh(root, {
-      "issue_view_default_5_comments,labels": { comments: [], labels: [] },
-      [`issue_view_${DESIGN}_21_comments,labels`]: PF,
+      "issue_view_default_5_comments,labels,body": { comments: [], labels: [] },
+      [`issue_view_${DESIGN}_21_comments,labels,body`]: PF,
     });
     const r = runCli(root, env, "check-overnight-comment-coverage.ts", ["--plan", planPath]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -955,7 +955,7 @@ describe("#10618 fatia 4 (review) — falha num repo extra nunca descarta o vere
     const planPath = writePlan(root, {
       issues: { [`${DESIGN}#21`]: { status: "pulada", motivo: "outro" } },
     });
-    const { env } = fakeGh(root, { [`issue_view_${DESIGN}_21_comments,labels`]: PF });
+    const { env } = fakeGh(root, { [`issue_view_${DESIGN}_21_comments,labels,body`]: PF });
     const r = runCli(root, env, "check-overnight-comment-coverage.ts", ["--plan", planPath]);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^ok PARCIAL .*NÃO avaliados: vjpixel\/diaria-design \(gh falhou\)/);
@@ -1015,7 +1015,7 @@ describe("#10618 fatia 4 (review) — falha num repo extra nunca descarta o vere
     });
     const { env, calls } = fakeGh(root, {
       [`pr_view_${DESIGN}_23_body`]: { body: "REFS #21, NÃO CLOSES (parcial)" },
-      [`issue_view_${DESIGN}_21_comments,labels`]: { comments: [], labels: [] },
+      [`issue_view_${DESIGN}_21_comments,labels,body`]: { comments: [], labels: [] },
     });
     const r = runCli(root, env, "check-overnight-comment-coverage.ts", ["--plan", planPath]);
     assert.equal(r.status, 1, r.stdout + r.stderr);

@@ -34,6 +34,7 @@ import {
   checkLabelCoverage,
   deriveCandidateIssues,
   deriveLabelCandidates,
+  isScheduledByWaitUntil,
   sessionKindFromPlanPath,
   type CandidateIssue,
   type IssueCommentLike,
@@ -83,9 +84,11 @@ function fetchIssueComments(
   issue: number,
   cwd: string,
   repo?: string,
-): GhFetchResult<{ comments: IssueCommentLike[]; labels: Array<{ name?: string }> }> {
-  return ghJson<{ comments: IssueCommentLike[]; labels: Array<{ name?: string }> }>(
-    ["issue", "view", String(issue), ...repoArgs(repo), "--json", "comments,labels"],
+): GhFetchResult<{ comments: IssueCommentLike[]; labels: Array<{ name?: string }>; body?: string | null }> {
+  // #14684: `body` no mesmo fetch — o marcador `aguardando-ate:` cobre o
+  // motivo `not-this-week` sem a label (ver SCHEDULE_EQUIVALENT_MOTIVOS).
+  return ghJson<{ comments: IssueCommentLike[]; labels: Array<{ name?: string }>; body?: string | null }>(
+    ["issue", "view", String(issue), ...repoArgs(repo), "--json", "comments,labels,body"],
     cwd,
   );
 }
@@ -210,6 +213,7 @@ if (isMainModule(import.meta.url)) {
     // (#5844 — mesmo fetch cobre os dois gates, ver docstring de fetchIssueComments).
     const commentsByIssue = new Map<number, IssueCommentLike[] | null>();
     const labelsByIssue = new Map<number, string[]>();
+    const scheduledIssues = new Set<number>();
     // #5844 (achado do self-review): fetch falho não pode virar "label ausente"
     // — mesma disciplina fail-soft do gate de comentário (#738). Guarda quem
     // falhou pra excluir da checagem de label abaixo, em vez de reportar como
@@ -235,6 +239,7 @@ if (isMainModule(import.meta.url)) {
           candidate.number,
           (fetched.value?.labels ?? []).map((l) => l.name).filter((n): n is string => typeof n === "string"),
         );
+        if (isScheduledByWaitUntil(fetched.value?.body)) scheduledIssues.add(candidate.number);
       }
     }
     if (ghUnavailable) break;
@@ -258,7 +263,7 @@ if (isMainModule(import.meta.url)) {
       (c) => !labelFetchFailed.has(c.number),
     );
     labelCandidatesTotal += labelCandidates.length;
-    const labelVerdict = checkLabelCoverage(labelCandidates, labelsByIssue);
+    const labelVerdict = checkLabelCoverage(labelCandidates, labelsByIssue, scheduledIssues);
 
     if (verdict.status === "missing") {
       missingComment.push(
@@ -329,7 +334,7 @@ if (isMainModule(import.meta.url)) {
 
   if (missingLabel.length > 0) {
     console.error(
-      `cobertura de label faltando (#5844): ${missingLabel.join(", ")} — aplique a label esperada (gh issue edit N [-R owner/repo] --add-label ...) antes de fechar a rodada`,
+      `cobertura de label faltando (#5844): ${missingLabel.join(", ")} — aplique a label esperada (gh issue edit N [-R owner/repo] --add-label ...) antes de fechar a rodada; para not-this-week, vale também o marcador aguardando-ate futuro (route-issue.ts --track agendada --until AAAA-MM-DD, #14684)`,
     );
   }
 

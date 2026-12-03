@@ -77,9 +77,13 @@
  * presente na issue, ou o próprio `exec-mode.ts` detectando sessão cloud) e
  * nenhuma label obrigatória única cobre as duas, então checá-la aqui daria
  * falso-positivo sistemático.
+ *
+ * Exceção (#14684): o motivo `not-this-week` também se cobre com a issue
+ * AGENDADA (marcador `aguardando-ate` futuro no corpo, avaliado na hora do
+ * gate) — ver `SCHEDULE_EQUIVALENT_MOTIVOS`/`isScheduledByWaitUntil`.
  */
 
-import type { ExecTrack } from "./issue-exec-track.ts";
+import { parseWaitUntil, type ExecTrack } from "./issue-exec-track.ts";
 
 // Record exaustivo: um novo ExecTrack exige decisão explícita neste gate.
 const OUTSIDE_ROUND_TRACKS = {
@@ -349,6 +353,28 @@ export function deriveLabelCandidates(issues: PlanIssueLike[]): LabelCandidateIs
   return out;
 }
 
+/**
+ * #14684: motivos cuja cobertura de label também se satisfaz com a issue
+ * AGENDADA — marcador `<!-- aguardando-ate: AAAA-MM-DD -->` com data futura
+ * no corpo, o que `route-issue.ts --track agendada --until ...` grava. O
+ * `route-issue` não aplica a label `not-this-week` (e nem deveria:
+ * `classifyExecTrack` faz `agendada` vencer o deferimento vago), então exigir
+ * a label ali obrigava a coordenadora a um `gh issue edit --add-label` à mão
+ * sem efeito no roteamento. A issue agendada já sai da fila por um sinal
+ * durável e mais preciso que a label — o que o #5844 pede.
+ */
+export const SCHEDULE_EQUIVALENT_MOTIVOS: ReadonlySet<string> = new Set(["not-this-week"]);
+
+/**
+ * Pure (#14684): `true` se o corpo traz o marcador `aguardando-ate:` com data
+ * ainda futura em `now` — o mesmo critério de `classifyExecTrack` pro track
+ * `agendada` (marcador vencido não conta: a issue já voltou pra fila).
+ */
+export function isScheduledByWaitUntil(body: string | null | undefined, now: Date = new Date()): boolean {
+  const waitUntil = parseWaitUntil(body);
+  return waitUntil !== null && waitUntil.getTime() > now.getTime();
+}
+
 export type LabelCoverageVerdictStatus = "ok" | "missing" | "not-evaluated";
 
 export interface LabelCoverageVerdict {
@@ -369,10 +395,15 @@ export interface LabelCoverageVerdict {
 export function checkLabelCoverage(
   candidates: LabelCandidateIssue[],
   labelsByIssue: Map<number, string[]>,
+  scheduledIssues: ReadonlySet<number> = new Set(),
 ): LabelCoverageVerdict {
   if (candidates.length === 0) return { status: "not-evaluated", missing: [] };
 
-  const missing = candidates.filter((c) => !(labelsByIssue.get(c.number) ?? []).includes(c.requiredLabel));
+  const missing = candidates.filter(
+    (c) =>
+      !(labelsByIssue.get(c.number) ?? []).includes(c.requiredLabel) &&
+      !(SCHEDULE_EQUIVALENT_MOTIVOS.has(c.motivo) && scheduledIssues.has(c.number)),
+  );
 
   if (missing.length > 0) {
     return { status: "missing", missing: missing.sort((a, b) => a.number - b.number) };
