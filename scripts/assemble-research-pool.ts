@@ -46,6 +46,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { decodeTextEntities } from "./lib/decode-text-entities.ts"; // #14680
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -92,6 +93,10 @@ export function flattenRunRecords(runs: RunRecordLike[]): PoolArticle[] {
       if (typeof a.url !== "string" || a.url.length === 0) continue;
       out.push({
         ...a,
+        // #14680: título de qualquer caminho (agents Haiku, Brave, RSS) entra
+        // no pool sem entidade HTML (`&#215;`, `&#x27;`). Rede única antes do
+        // 1º snapshot do pool; os demais campos seguem verbatim (#4955).
+        ...(typeof a.title === "string" ? { title: decodeTextEntities(a.title) } : {}),
         url: a.url,
         source: typeof a.source === "string" && a.source.length > 0 ? a.source : run.source,
       } as PoolArticle);
