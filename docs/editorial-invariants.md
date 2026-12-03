@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 158 invariants.
+**Total**: 160 invariants.
 
 ## Static (estrutura do repo)
 
@@ -59,6 +59,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `por-que-isso-importa-separate-line` | 'Por que isso importa:' em linha separada (editorial-rules) | #editorial-rules |
 | `reveal-temporal-prefix` | intentional-error.json.reveal (quando preenchido) começa com prefixo temporal reconhecido pelo renderer da edição seguinte (#6337, #6139) | #6337 |
 | `reviewed-duplicate-closing-block` | 02-reviewed.md com o bloco Para encerrar duplicado — mesma checagem do Stage 4, rodada logo após o stitch (#13252) | #13252 |
+| `reviewed-html-entity-leak` | 02-reviewed.md com entidade HTML literal no texto (&#215;, &#x27;) — mesma checagem do Stage 4, rodada logo após o stitch (#14680, warning-only) | #14680 |
 | `reviewed-passes-all-lints` | 02-reviewed.md passa lint-newsletter-md granulares, incl. destaque sem categoria NOTÍCIAS (#964, #8200/#9105), resumos do pool completos/traduzidos (#9358) e itens de seção com URL resolvível pelo parser real (#3821/#10311) | #964 |
 | `reviewed-titles-per-highlight` | 02-reviewed.md tem 1 título por destaque depois do gate/title-picker (#159); fora do pré-gate (`--phase pre-gate`), onde 3 opções são o esperado (#14266) | #159 |
 | `reviewed-unknown-template-marker` | 02-reviewed.md com {{...}} que não é merge tag conhecida do ESP — mesma checagem do Stage 4, rodada logo após o stitch (#13252) | #13252 |
@@ -128,6 +129,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `public-images-populated` | 06-public-images.json com URLs d1/d2/d3 (#999) | #999 |
 | `render-warnings-consumed` | eventos estruturados de render-newsletter-html.ts (divulgacao_box_dropped_no_gap / whatsapp_share_no_d1 / whatsapp_share_d1_mismatch / convite_amigo_snippet_missing) surfaced no gate (#4673, warning-only) | #4673 |
 | `reviewed-duplicate-closing-block` | 02-reviewed.md com o parágrafo "Nesta edição da diar.ia.br, usei..." mais de uma vez — bloco Para encerrar duplicado (#13252) | #13252 |
+| `reviewed-html-entity-leak` | 02-reviewed.md com entidade HTML literal no texto (&#215;, &#x27;, &amp;) — título/resumo da fonte sem decode; URLs de link ficam de fora (#14680, warning-only) | #14680 |
 | `reviewed-no-aprofunde-block` | 02-reviewed.md sem o bloco "Aprofunde:" aposentado no #14529 (edição >= 261202) — pega o draft do writer-destaque colado no swap/promoção do gate 4 (#14657) | #14657 |
 | `reviewed-no-pending-placeholder` | 02-reviewed.md sem placeholder de destaque não integrado ([RASCUNHO PENDENTE …]/[TEXTO PENDENTE …] do swap/promote) (#12259) | #12259 |
 | `reviewed-onedrive-conflict-copy` | avisa quando o OneDrive deixou cópia de conflito (*-safeBackup-*.md) de 02-reviewed.md/03-social.md — o principal pode ter perdido uma edição (#12259) | #12259 |
