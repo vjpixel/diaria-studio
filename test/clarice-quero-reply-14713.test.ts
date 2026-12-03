@@ -39,9 +39,13 @@ describe("#14713 confirmação do quero", () => {
   it("playbook usa template aprovado, replyToMessageId e gate sem envio automático", () => {
     const playbook = readFileSync(".claude/agents/orchestrator-stage-0-replies.md", "utf8");
     const template = readFileSync("context/templates/clarice-quero-reply.md", "utf8");
+    const procedure = readFileSync("context/templates/clarice-quero-reply-procedure.md", "utf8");
+    assert.match(playbook, /ler e executar `context\/templates\/clarice-quero-reply-procedure.md` antes do passo 4/);
+    assert.match(procedure, /reutilizar e listar no gate, sem duplicar/);
+    assert.match(procedure, /priority_optin não verificado/);
     assert.match(playbook, /result\.clariceDraftReplies/);
-    assert.match(playbook, /replyToMessageId: item.message_id/);
-    assert.match(playbook, /context\/templates\/clarice-quero-reply.md/);
+    assert.match(procedure, /replyToMessageId: item.message_id/);
+    assert.match(procedure, /context\/templates\/clarice-quero-reply.md/);
     assert.match(playbook, /Nunca `send`/);
     assert.match(template, /Olá\{nome\}!/);
     assert.match(template, /utm_source=clarice&utm_campaign=prioridade/);
