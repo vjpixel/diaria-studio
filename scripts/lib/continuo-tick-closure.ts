@@ -60,6 +60,7 @@ export function hasUncommittedWork(porcelain: string): boolean {
 export const REVIEW_SCRATCH_PATTERNS: readonly RegExp[] = [
   /^\.re?v[^/]*\.md$/, // .rv11490.md, .rev9801.md, .review-i1.md
   /^\.dr-[^/]*$/,
+  /^\.daily-review-issue-body\.md$/, // #14700: corpo já consumido pelo daily-review
 ];
 
 /** `true` quando o path (relativo à raiz, como o porcelain imprime) é rascunho
