@@ -692,6 +692,24 @@ export function renderIntro(body: string): string {
   return renderKicker("Resumo do mês") + bodyHtml;
 }
 
+/** Kicker da seção do vídeo do mês (#14708). */
+export const VIDEO_DO_MES_KICKER = "Vídeo do mês";
+
+/**
+ * Seção do vídeo do mês (#14708, modelo da Stack): kicker + título linkado do
+ * vídeo + descrição, logo depois do resumo e antes do D1.
+ */
+export function renderVideoDoMes(body: string): string {
+  const paras = body.split(/\n\n+/).filter((p) => p.trim());
+  const bodyHtml = paras
+    .map((p) => {
+      const inline = renderInline(p.trim().replace(/\n/g, " "));
+      return `<p style="margin:0 0 16px 0;font-family:${FONT_SANS};font-size:16px;color:${INK};line-height:1.62;">${inline}</p>`;
+    })
+    .join("\n");
+  return renderKicker(VIDEO_DO_MES_KICKER) + bodyHtml;
+}
+
 /**
  * CTA "→ ..." dentro dos boxes Clarice/Laboratório → botão teal (fundo #00A0A0,
  * texto branco bold), como o CTA da diária. O label é o texto visível da linha
@@ -899,6 +917,14 @@ export function parseDivulgacaoChunk(chunk: string): { chunk: string; imageUrl?:
  */
 export function renderClarice(chunk: string): string {
   return renderClariceBox(chunk, "Desconto exclusivo");
+}
+
+/** Rótulo (kicker) do box CLARICE — TUTORIAL. */
+export const CLARICE_TUTORIAL_BOX_KICKER = "Clarice Lab";
+
+/** Renderiza o box CLARICE — TUTORIAL, mesmo box da divulgação com o kicker "Clarice Lab". */
+export function renderClariceTutorial(chunk: string): string {
+  return renderClariceBox(chunk, CLARICE_TUTORIAL_BOX_KICKER);
 }
 
 /**
@@ -1530,7 +1556,7 @@ export function wrapEmail(subject: string, bodyParts: string[]): string {
 //      o label `PREVIEW`; sem essa restrição um teste real capturou esse
 //      exato colapso — 3 seções em vez de 2 porque "Preview" virou boundary).
 const FIXED_LABEL_RE_NO_BOLD =
-  /^(REMETENTE|ASSUNTO(\s*\(\s*3\s*OP[ÇC][ÕO]ES\s*\))?|PREVIEW|APRESENTA[ÇC][ÃA]O|INTRO|DIVULGA[ÇC][ÃA]O|LIVROS|CADASTRO|LIVRO( DO M[ÊE]S)?|LABORAT[ÓO]RIO CLARICE|USE MELHOR( DO M[ÊE]S)?|RADAR( DO M[ÊE]S)?|OUTRAS NOT[ÍI]CIAS DO M[ÊE]S|ENCERRAMENTO|PARA ENCERRAR)$/;
+  /^(REMETENTE|ASSUNTO(\s*\(\s*3\s*OP[ÇC][ÕO]ES\s*\))?|PREVIEW|APRESENTA[ÇC][ÃA]O|INTRO|V[ÍI]DEO DO M[ÊE]S|DIVULGA[ÇC][ÃA]O|LIVROS|CADASTRO|LIVRO( DO M[ÊE]S)?|LABORAT[ÓO]RIO CLARICE|USE MELHOR( DO M[ÊE]S)?|RADAR( DO M[ÊE]S)?|OUTRAS NOT[ÍI]CIAS DO M[ÊE]S|ENCERRAMENTO|PARA ENCERRAR)$/;
 // "É IA?" não-bold só é label quando é a linha INTEIRA ("É IA?") ou seguido de
 // travessão ("É IA? — DESTAQUE DO MÊS") — NUNCA prosa que começa com a pergunta
 // ("É IA? do mês: duas versões..."), que senão vira 2ª seção e renderiza o card
@@ -1552,7 +1578,7 @@ export function isSectionLabel(line: string): boolean {
     // pra "USE MELHOR"/"RADAR" (igual ao diário). Sufixo opcional cobre ambos.
     // "RADAR"/"USE MELHOR" são ancorados ao fim ($) porque são palavras comuns:
     // sem o $, uma linha 100%-bold tipo **RADAR DA OPENAI** viraria seção espúria.
-    return /^(REMETENTE|ASSUNTO|PREVIEW|APRESENTAÇÃO|APRESENTACAO|INTRO|DIVULGAÇÃO$|LIVROS$|CADASTRO$|LIVRO(\s+DO\s+M[ÊE]S)?$|DESTAQUE\s+\d+|CLARICE\s+—|LABORAT[ÓO]RIO\s+CLARICE|USE\s+MELHOR(\s+DO\s+M[ÊE]S)?$|RADAR(\s+DO\s+M[ÊE]S)?$|OUTRAS\s+NOTÍCIAS\s+DO\s+M[ÊE]S|É\s+IA\?|ENCERRAMENTO|PARA\s+ENCERRAR)/i.test(
+    return /^(REMETENTE|ASSUNTO|PREVIEW|APRESENTAÇÃO|APRESENTACAO|INTRO|V[ÍI]DEO\s+DO\s+M[ÊE]S$|DIVULGAÇÃO$|LIVROS$|CADASTRO$|LIVRO(\s+DO\s+M[ÊE]S)?$|DESTAQUE\s+\d+|CLARICE\s+—|LABORAT[ÓO]RIO\s+CLARICE|USE\s+MELHOR(\s+DO\s+M[ÊE]S)?$|RADAR(\s+DO\s+M[ÊE]S)?$|OUTRAS\s+NOTÍCIAS\s+DO\s+M[ÊE]S|É\s+IA\?|ENCERRAMENTO|PARA\s+ENCERRAR)/i.test(
       normalized
     );
   }
@@ -1604,6 +1630,7 @@ export type SectionKind =
   | { kind: "assunto" }
   | { kind: "preview" }
   | { kind: "intro" }
+  | { kind: "video-do-mes" }
   | { kind: "apresentacao" }
   | { kind: "divulgacao" }
   | { kind: "livros" }
@@ -1611,6 +1638,7 @@ export type SectionKind =
   | { kind: "livro" }
   | { kind: "destaque"; n: number }
   | { kind: "clarice" }
+  | { kind: "clarice-tutorial" }
   | { kind: "laboratorio" }
   | { kind: "use-melhor" }
   | { kind: "radar" }
@@ -1626,6 +1654,8 @@ export function classifySection(label: string): SectionKind {
   if (label === "ASSUNTO" || /^ASSUNTO\b/i.test(label)) return { kind: "assunto" };
   if (label === "PREVIEW") return { kind: "preview" };
   if (label === "INTRO") return { kind: "intro" };
+  // #14708: seção própria do vídeo do mês, logo depois do resumo (modelo da Stack).
+  if (/^V[ÍI]DEO\s+DO\s+M[ÊE]S$/i.test(label)) return { kind: "video-do-mes" };
   if (["APRESENTAÇÃO", "APRESENTACAO"].includes(label)) return { kind: "apresentacao" };
   if (label === "DIVULGAÇÃO") return { kind: "divulgacao" };
   if (label === "LIVROS") return { kind: "livros" };
@@ -1634,6 +1664,8 @@ export function classifySection(label: string): SectionKind {
   // DESTAQUE — aceita `DESTAQUE N | TEMA` antigo E `DESTAQUE N\] TEMA` novo.
   const destaqueMatch = label.match(/^DESTAQUE\s+(\d+)/);
   if (destaqueMatch) return { kind: "destaque", n: Number(destaqueMatch[1]) };
+  // Box do tutorial: kicker "Clarice Lab" (pedido do editor, 03/12/2026); a divulgação segue "Desconto exclusivo".
+  if (/^CLARICE\s+—\s+TUTORIAL$/.test(label)) return { kind: "clarice-tutorial" };
   if (label.startsWith("CLARICE —")) return { kind: "clarice" };
   if (label === "LABORATÓRIO CLARICE") return { kind: "laboratorio" };
   // #1904-followup: tolerante ao rótulo curto ("USE MELHOR DO MÊS" → "USE MELHOR").
@@ -1751,6 +1783,11 @@ export function draftToEmail(
         if (body) bodyParts.push(renderIntro(body));
         break;
       }
+      case "video-do-mes": {
+        const body = chunkBody(chunk);
+        if (body) bodyParts.push(renderVideoDoMes(body));
+        break;
+      }
       case "apresentacao": {
         const body = chunkBody(chunk);
         if (body) bodyParts.push(renderParagraphs(body));
@@ -1786,6 +1823,9 @@ export function draftToEmail(
         break;
       case "clarice":
         bodyParts.push(renderClarice(chunk));
+        break;
+      case "clarice-tutorial":
+        bodyParts.push(renderClariceTutorial(chunk));
         break;
       case "laboratorio":
         bodyParts.push(renderLaboratorio(chunk));

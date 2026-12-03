@@ -207,7 +207,7 @@ O agente escreve `draft.md` + gera `_internal/02-d1-prompt.md` (prompt Van Gogh 
 npx tsx scripts/monthly-video-do-mes.ts --cycle $CYCLE
 ```
 
-Mede na YouTube Data API as views dos horizontais do D1 das edições do mês e põe "O vídeo mais assistido do mês no canal da diar.ia.br foi [título](link)." como 1º parágrafo do `**PARA ENCERRAR**` do `draft.md` (registro em `_internal/video-do-mes.json`). Idempotente: re-rodar troca a linha se o mais visto mudou. Fail-soft (exit 0): sem credencial do YouTube ou sem vídeo no mês, o draft fica sem a linha. O editor pode editar ou apagar a linha no gate da Etapa 4.
+Mede na YouTube Data API as views dos horizontais do D1 das edições do mês e põe a seção `**VÍDEO DO MÊS**` logo antes do `**DESTAQUE 1`, depois do resumo (#14708, modelo do "Principal vídeo da semana" da Stack): título do vídeo linkado + descrição de 1 a 3 frases (até 280 caracteres) tirada do 1º parágrafo do D1 da edição do vídeo. Registro em `_internal/video-do-mes.json`. Idempotente: re-rodar com o mesmo vídeo não toca a seção (nem a descrição reescrita pelo editor); se o mais visto mudou, troca a seção. Draft antigo com a linha "O vídeo mais assistido do mês…" no PARA ENCERRAR (#12081) perde a linha na mesma rodada. Fail-soft (exit 0): sem credencial do YouTube ou sem vídeo no mês, o draft fica sem a seção. O editor pode editar ou apagar a seção no gate da Etapa 4.
 
 ### 2b. Lint de chars
 

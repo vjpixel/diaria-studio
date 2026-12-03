@@ -17,11 +17,11 @@ import { COLORS, FONTS } from "../shared/design-tokens.ts";
 import { escHtml } from "../html-escape.ts";
 import { breakBrandDomainAutolink } from "../shared/brand-wordmark.ts";
 import { DIARIA_YOUTUBE_SUBSCRIBE_URL } from "../canonical-urls.ts";
-import { renderKicker } from "./monthly-render.ts";
+import { renderKicker, VIDEO_DO_MES_KICKER } from "./monthly-render.ts";
 
 export const VIDEO_DO_MES_START = "<!-- video-do-mes:start (#12092) -->";
 export const VIDEO_DO_MES_END = "<!-- video-do-mes:end -->";
-export const VIDEO_DO_MES_KICKER = "Vídeo do mês";
+export { VIDEO_DO_MES_KICKER };
 
 /** Shorts vão até 3 min; acima disso é horizontal. */
 export const SHORT_MAX_SECONDS = 180;
@@ -205,6 +205,11 @@ export function injectVideoDoMes(html: string, block: string): { html: string; r
     if (html[after] === "\n") after += 1;
     base = html.slice(0, start) + html.slice(after);
     replaced = true;
+  }
+  // #14708: o render da mensal já põe a seção VÍDEO DO MÊS no mesmo lugar;
+  // injetar por cima duplicaria o vídeo.
+  if (base.includes(`&nbsp;${VIDEO_DO_MES_KICKER}</td>`)) {
+    throw new Error('o HTML já traz a seção "Vídeo do mês" do render (#14708): nada a injetar');
   }
   const resumo = base.indexOf(RESUMO_KICKER_TEXT);
   if (resumo < 0) throw new Error('kicker "Resumo do mês" não encontrado no HTML: não sei onde pôr o bloco');
