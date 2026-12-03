@@ -491,6 +491,30 @@ export function extractPreviousEditionRevealFromPublishedContent(
   return { description: reveal };
 }
 
+export interface RaffleLookupResult {
+  /** Entradas com (cycle, number) — o esperado é 0 ou 1; 2+ é colisão no registro. */
+  matches: RaffleEntry[];
+  /** Outros ciclos em que o mesmo número existe (ordenados) — o número se repete entre ciclos. */
+  otherCycles: string[];
+}
+
+/**
+ * (#14686) Pure: resolve "número sorteado → dono" num ciclo. O número é
+ * sequencial DENTRO do ciclo (`nextRaffleNumber`), então o mesmo número
+ * existe em vários ciclos — o ciclo é obrigatório e nunca inferido.
+ */
+export function lookupRaffleNumber(
+  entries: RaffleEntry[],
+  cycle: string,
+  number: number,
+): RaffleLookupResult {
+  const matches = entries.filter((e) => e.cycle === cycle && e.number === number);
+  const otherCycles = [
+    ...new Set(entries.filter((e) => e.cycle !== cycle && e.number === number).map((e) => e.cycle)),
+  ].sort();
+  return { matches, otherCycles };
+}
+
 /** Pure: próximo número sequencial disponível no ciclo (max + 1, default 1). */
 export function nextRaffleNumber(entries: RaffleEntry[], cycle: string): number {
   const inCycle = entries.filter((e) => e.cycle === cycle);
