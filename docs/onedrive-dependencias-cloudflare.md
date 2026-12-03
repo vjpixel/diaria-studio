@@ -107,7 +107,7 @@ Cópias de conflito em `data/`, agrupadas pelo arquivo de origem (fora
 | `brave-credits.jsonl` | 4 | 0 | Etapa 1 de qualquer máquina |
 | `.credentials.json` | 0 | 3 | refresh do token Google em qualquer máquina |
 | `reports/index.jsonl` | 2 | 1 | registro de relatório de qualquer máquina |
-| `session-lifecycle.jsonl` | 1 | 1 | `session-registry.ts` de qualquer máquina |
+| `session-lifecycle.{host}.jsonl` (legado: `session-lifecycle.jsonl`) | 1 por host | 1 | `session-registry.ts` da máquina local (#14698) |
 | `continuo/last-tick-report.md` | 2 | 0 | `300` |
 | `past-editions.md` | 1 | 0 | Etapa 0 de qualquer máquina |
 
@@ -365,8 +365,11 @@ orçamento.
 
 ### G9. Logs append-only escritos por mais de uma máquina
 
-- **Caminhos:** `data/session-lifecycle.jsonl`
-  (`logSessionLifecycleEvent()` em `scripts/lib/sessions/registry.ts`), `data/reports/index.jsonl`
+- **Caminhos:** `data/session-lifecycle.{host}.jsonl`
+  (`logSessionLifecycleEvent()` em `scripts/lib/sessions/registry.ts`; **resolvido no
+  #14698:** cada máquina grava só seu shard; registro, relatório e checker unem
+  os shards, o `session-lifecycle.jsonl` legado e cópias `.conflictN`, sem migrar
+  nem reescrever o histórico), `data/reports/index.jsonl`
   (`scripts/register-report.ts`; lido pela superfície de Relatórios do Studio
   e por `scripts/calibration-allowlist-growth-report.ts`; **resolvido no
   #14135:** cada máquina grava `data/reports/index.{host}.jsonl` e
