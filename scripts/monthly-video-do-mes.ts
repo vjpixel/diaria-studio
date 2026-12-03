@@ -30,6 +30,7 @@ import { cycleToYymm, isValidMonthlyCycle, monthlyDir } from "./lib/mensal/month
 import {
   d1FirstParagraph,
   insertVideoDoMesSection,
+  NO_D1_REASON,
   videoDoMesDescriptionFromParagraph,
   type VideoDoMes,
 } from "./lib/mensal/monthly-video-do-mes.ts";
@@ -67,6 +68,12 @@ export function videoDoMesRecord(
     measured_at: now.toISOString(),
   };
 }
+
+const ACTION_LOG: Record<"inserted" | "replaced" | "legacy-dropped", string> = {
+  inserted: "seção VÍDEO DO MÊS inserida antes do DESTAQUE 1",
+  replaced: "seção VÍDEO DO MÊS trocada",
+  "legacy-dropped": "seção VÍDEO DO MÊS já trazia este vídeo; linha antiga do PARA ENCERRAR removida",
+};
 
 function readD1Reviewed(editionDir: string): string | null {
   const p = join(editionDir, "02-reviewed.md");
@@ -126,7 +133,9 @@ export async function runVideoDoMes(o: RunVideoDoMesOptions): Promise<VideoDoMes
     const res = insertVideoDoMesSection(readFileSync(draftPath, "utf8"), record);
     if (res.changed) {
       writeFileSync(draftPath, res.draft, "utf8");
-      log(`[video-do-mes] draft.md: seção VÍDEO DO MÊS ${res.action === "inserted" ? "inserida antes do DESTAQUE 1" : "trocada"}`);
+      log(`[video-do-mes] draft.md: ${ACTION_LOG[res.action]}`);
+    } else if (res.reason === NO_D1_REASON) {
+      log(`[video-do-mes] aviso: ${res.reason} — draft.md sem a seção; conferir o rótulo do D1 e re-rodar`);
     } else {
       log(`[video-do-mes] draft.md sem mudança: ${res.reason}`);
     }

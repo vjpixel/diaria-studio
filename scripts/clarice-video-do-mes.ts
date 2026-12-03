@@ -24,6 +24,12 @@
  * envios ainda não agendados e o grupo `novos` leem o arquivo na hora.
  * Re-renderizar a mensal (`monthly-preview-cloudflare.ts`) apaga o bloco:
  * rodar o `--inject --write` de novo.
+ *
+ * #14708: quando o HTML já traz a seção "Vídeo do mês" do render (o `draft.md`
+ * tem `**VÍDEO DO MÊS**`), ela substitui este bloco: o `--inject` sai 0 com
+ * `[ok]` e não injeta nada (com `--write`, só tira um bloco injetado antes,
+ * que duplicaria o vídeo). Para mudar o vídeo, editar a seção no draft e
+ * re-renderizar.
  */
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -162,7 +168,24 @@ async function main(): Promise<number> {
     : resolve(monthlyDir(cycle, { allowLegacyFallback: false }), "_internal", "cloudflare-preview.html");
   if (!existsSync(htmlPath)) throw new Error(`HTML não encontrado: ${htmlPath}`);
   const before = readFileSync(htmlPath, "utf8");
-  const { html, replaced } = injectVideoDoMes(before, block);
+  const { html, replaced, fromRender } = injectVideoDoMes(before, block);
+
+  if (fromRender) {
+    const why = "[ok] a seção do vídeo do mês já vem do draft.md (#14708); para mudar, edite **VÍDEO DO MÊS** no draft e re-renderize";
+    if (html === before) {
+      console.error(`${why}. Nada a injetar em ${htmlPath}.`);
+      return 0;
+    }
+    if (!args.flags.has("write")) {
+      console.error(`${why}. [dry-run] tiraria o bloco injetado antes (duplicaria o vídeo) de ${htmlPath}. --write grava.`);
+      return 0;
+    }
+    const backup = htmlPath.replace(/\.html$/, ".pre-video-do-mes.html");
+    if (!existsSync(backup)) copyFileSync(htmlPath, backup);
+    writeFileAtomic(htmlPath, html);
+    console.error(`${why}. Bloco injetado antes removido de ${htmlPath} (backup: ${backup}).`);
+    return 0;
+  }
 
   if (!args.flags.has("write")) {
     console.log(block);

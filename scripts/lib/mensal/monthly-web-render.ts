@@ -372,6 +372,11 @@ export function draftToWebArticle(input: MonthlyWebRenderInput): { subject: stri
         case "fallback":
           parts.push(`<section class="prose">\n${paragraphs(chunk)}\n</section>`);
           break;
+        default: {
+          // Guard de exaustividade: SectionKind novo sem case aqui não compila (#14708).
+          const unhandled: never = kind;
+          throw new Error(`SectionKind sem render na página web: ${JSON.stringify(unhandled)}`);
+        }
       }
     }
   } finally {

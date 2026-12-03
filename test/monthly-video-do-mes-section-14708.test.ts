@@ -14,15 +14,21 @@ import {
   insertVideoDoMesSection,
   VIDEO_DO_MES_DESCRIPTION_MAX_CHARS,
   VIDEO_DO_MES_LEAD,
+  NO_D1_REASON,
   VIDEO_DO_MES_SECTION_LABEL,
   videoDoMesDescriptionFromParagraph,
 } from "../scripts/lib/mensal/monthly-video-do-mes.ts";
 import { videoDoMesRecord } from "../scripts/monthly-video-do-mes.ts";
-import { draftToEmail, splitByLabels } from "../scripts/lib/mensal/monthly-render.ts";
+import { draftToEmail, htmlHasKicker, renderKicker, splitByLabels } from "../scripts/lib/mensal/monthly-render.ts";
 import { draftToWebArticle } from "../scripts/lib/mensal/monthly-web-render.ts";
 import { APOIADORES_KIT_UTM_PROFILE } from "../scripts/lib/mensal/monthly-apoiadores-kit-render.ts";
 import { checkOptionalSectionIntegrity } from "../scripts/lint-monthly-draft.ts";
-import { buildVideoDoMesHtml, injectVideoDoMes } from "../scripts/lib/mensal/clarice-video-do-mes.ts";
+import {
+  buildVideoDoMesHtml,
+  injectVideoDoMes,
+  VIDEO_DO_MES_END,
+  VIDEO_DO_MES_START,
+} from "../scripts/lib/mensal/clarice-video-do-mes.ts";
 
 const URL_A = "https://youtu.be/aaaaaaaaaaa";
 const URL_B = "https://youtu.be/bbbbbbbbbbb";
@@ -166,9 +172,113 @@ describe("#14708 — renders e lint reconhecem a seção", () => {
     assert.deepEqual(checkOptionalSectionIntegrity(withSection).missing, []);
   });
 
-  it("injetor da Clarice News recusa HTML que já traz a seção do render", () => {
+  it("injetor da Clarice News não injeta em HTML que já traz a seção do render (sai ok, sem erro)", () => {
     const { html } = draftToEmail(withSection, null, "2611");
     const block = buildVideoDoMesHtml({ cycle: "2611-12", videoId: "bbbbbbbbbbb", title: "Vídeo X", frase: "Frase." });
-    assert.throws(() => injectVideoDoMes(html, block), /#14708/);
+    const r = injectVideoDoMes(html, block);
+    assert.equal(r.fromRender, true);
+    assert.equal(r.replaced, false);
+    assert.equal(r.html, html, "nada injetado");
+  });
+
+  it("injetor da Clarice News tira o bloco injetado antes quando o render já traz a seção", () => {
+    const { html } = draftToEmail(withSection, null, "2611");
+    const block = buildVideoDoMesHtml({ cycle: "2611-12", videoId: "bbbbbbbbbbb", title: "Vídeo X", frase: "Frase." });
+    assert.ok(block.startsWith(VIDEO_DO_MES_START) && block.trimEnd().endsWith(VIDEO_DO_MES_END), "o bloco já traz os marcadores");
+    const withOld = html.replace("<body", `${block}\n<body`);
+    assert.notEqual(withOld, html);
+    const r = injectVideoDoMes(withOld, block);
+    assert.equal(r.fromRender, true);
+    assert.equal(r.replaced, true);
+    assert.equal(r.html, html, "só a seção do render fica");
+  });
+
+  it("htmlHasKicker usa o mesmo trecho que o renderKicker gera", () => {
+    assert.ok(htmlHasKicker(renderKicker("Vídeo do mês"), "Vídeo do mês"));
+    assert.ok(!htmlHasKicker(renderKicker("Resumo do mês"), "Vídeo do mês"));
+  });
+
+  it("guard de exaustividade: os renders não lançam com o draft completo", () => {
+    assert.doesNotThrow(() => draftToEmail(withSection, null, "2611"));
+    assert.doesNotThrow(() => draftToWebArticle({ draft: withSection, yymm: "2611", utmProfile: APOIADORES_KIT_UTM_PROFILE, leaderboardBrand: "clarice" }));
+  });
+});
+
+describe("#14716 — review: descrição não perde o começo em ponto sem espaço", () => {
+  const cases: Array<[string, string]> = [
+    ["A OpenAI lançou o GPT-5.5 com contexto maior. Segunda frase.", "A OpenAI lançou o GPT-5.5 com contexto maior. Segunda frase."],
+    ["O Claude 4.5 chegou ao Brasil. Custa menos.", "O Claude 4.5 chegou ao Brasil. Custa menos."],
+    ["Foram 12.000 inscritos em uma semana. Recorde.", "Foram 12.000 inscritos em uma semana. Recorde."],
+    ["O plano custa R$ 1.200 por ano. Há desconto.", "O plano custa R$ 1.200 por ano. Há desconto."],
+    ["A diar.ia.br cobriu o caso. Veja o vídeo.", "A diar.ia.br cobriu o caso. Veja o vídeo."],
+    ["O exército dos U.S. Army comprou modelos. Outra.", "O exército dos U.S. Army comprou modelos. Outra."],
+    ["O Sr. Altman falou ao Congresso. Dois. Três. Quatro.", "O Sr. Altman falou ao Congresso. Dois. Três."],
+  ];
+  for (const [input, expected] of cases) {
+    it(JSON.stringify(input.slice(0, 30)), () => {
+      const out = videoDoMesDescriptionFromParagraph(input, () => assert.fail("não devia avisar"));
+      assert.equal(out, expected);
+      assert.ok(input.startsWith(out), "sempre prefixo do texto");
+    });
+  }
+
+  it("frase com aspas de fecho termina na aspa", () => {
+    assert.equal(
+      videoDoMesDescriptionFromParagraph("Ele disse “basta.” Depois saiu. Fim. Extra."),
+      "Ele disse “basta.” Depois saiu. Fim.",
+    );
+  });
+});
+
+describe("#14716 — review: d1FirstParagraph não atravessa para o D2", () => {
+  it("D1 sem título linkado não pega o parágrafo do D2", () => {
+    const md = [
+      "**DESTAQUE 1 | MERCADO**",
+      "",
+      "Título sem link",
+      "",
+      "**DESTAQUE 2 | BRASIL**",
+      "",
+      "**[Título do D2](https://x.y)**",
+      "",
+      "Parágrafo do D2.",
+    ].join("\n");
+    assert.equal(d1FirstParagraph(md), null);
+  });
+
+  it("D1 com título mas sem parágrafo antes do D2 dá null", () => {
+    const md = ["**DESTAQUE 1 | MERCADO**", "", "**[Título](https://x.y)**", "", "**DESTAQUE 2 | BRASIL**", "", "Parágrafo do D2."].join("\n");
+    assert.equal(d1FirstParagraph(md), null);
+  });
+
+  it("parágrafo que começa com negrito é corpo, não fim", () => {
+    const md = [
+      "**DESTAQUE 1 | MERCADO**",
+      "",
+      "**[Título](https://x.y)**",
+      "",
+      "**OpenAI** lançou um modelo novo. Ele é rápido.",
+      "",
+      "**Por que isso importa:**",
+    ].join("\n");
+    assert.equal(d1FirstParagraph(md), "**OpenAI** lançou um modelo novo. Ele é rápido.");
+  });
+});
+
+describe("#14716 — review: P3 da inserção", () => {
+  it("seção já com o vídeo + linha legada: action legacy-dropped", () => {
+    const first = insertVideoDoMesSection(DRAFT, { title: "V", url: URL_B });
+    assert.ok(first.changed);
+    const legacy = first.draft.replace("Quer sugerir um tema?", `${VIDEO_DO_MES_LEAD} [V](${URL_B}).\n\nQuer sugerir um tema?`);
+    const r = insertVideoDoMesSection(legacy, { title: "V", url: URL_B });
+    assert.ok(r.changed);
+    assert.equal(r.changed && r.action, "legacy-dropped");
+    assert.ok(!r.draft.includes(VIDEO_DO_MES_LEAD));
+  });
+
+  it("draft sem DESTAQUE 1 devolve NO_D1_REASON (a CLI loga aviso)", () => {
+    const r = insertVideoDoMesSection("**INTRO**\n\nTexto.\n", { title: "V", url: URL_B });
+    assert.equal(r.changed, false);
+    assert.equal(!r.changed && r.reason, NO_D1_REASON);
   });
 });

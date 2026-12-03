@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { classifySection, renderClariceTutorial, renderClarice, renderVideoDoMes } from "../scripts/lib/mensal/monthly-render.ts";
+import { classifySection, renderClariceTutorial, renderClarice, renderVideoDoMes, splitByLabels } from "../scripts/lib/mensal/monthly-render.ts";
+import { draftToWebArticle } from "../scripts/lib/mensal/monthly-web-render.ts";
+import { APOIADORES_KIT_UTM_PROFILE } from "../scripts/lib/mensal/monthly-apoiadores-kit-render.ts";
 
 const chunk = [
   "Diagnosticar o estado do texto antes de revisar",
@@ -24,6 +26,20 @@ describe("box CLARICE — TUTORIAL: kicker Clarice Lab", () => {
 
   it("divulgação continua com 'Desconto exclusivo'", () => {
     assert.match(renderClarice(chunk), /Desconto exclusivo/);
+  });
+
+  it("aceita meia-risca, hífen e sufixo depois de TUTORIAL", () => {
+    for (const l of ["CLARICE – TUTORIAL", "CLARICE - TUTORIAL", "CLARICE — TUTORIAL DO MÊS"]) {
+      assert.deepEqual(classifySection(l), { kind: "clarice-tutorial" }, l);
+    }
+    assert.equal(splitByLabels(`**INTRO**\n\nx\n\n**CLARICE - TUTORIAL**\n\n${chunk}`).length, 2, "rótulo com hífen abre seção");
+  });
+
+  it("página web: tutorial com kicker 'Clarice Lab'", () => {
+    const draft = `**INTRO**\n\nResumo.\n\n**CLARICE — TUTORIAL**\n\n${chunk}\n`;
+    const { bodyHtml } = draftToWebArticle({ draft, yymm: "2611", utmProfile: APOIADORES_KIT_UTM_PROFILE, leaderboardBrand: "clarice" });
+    assert.match(bodyHtml, /Clarice Lab/);
+    assert.ok(!bodyHtml.includes("Desconto exclusivo"));
   });
 });
 

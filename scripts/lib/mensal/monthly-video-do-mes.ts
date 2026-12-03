@@ -31,7 +31,11 @@ export const VIDEO_DO_MES_LEAD = "O vídeo mais assistido do mês no canal da di
 /** Rótulo da seção no `draft.md` (#14708). */
 export const VIDEO_DO_MES_SECTION_LABEL = "**VÍDEO DO MÊS**";
 
-/** Teto da descrição, o mesmo da descrição do vídeo da Stack (`STACK_COPY_VIDEO_DESCRIPTION_MAX_CHARS`). */
+/**
+ * Teto da descrição, o mesmo da descrição do vídeo da Stack
+ * (`STACK_COPY_VIDEO_DESCRIPTION_MAX_CHARS`). A 1ª frase entra inteira mesmo
+ * acima dele (ver `videoDoMesDescriptionFromParagraph`).
+ */
 export const VIDEO_DO_MES_DESCRIPTION_MAX_CHARS = 280;
 
 /** Até quantas frases a descrição derivada do D1 leva (a issue pede 1 a 3). */
@@ -40,7 +44,11 @@ const DESCRIPTION_MAX_SENTENCES = 3;
 export interface VideoDoMes {
   title: string;
   url: string;
-  /** Descrição de 1 a 3 frases; ausente, a seção sai só com o título linkado. */
+  /**
+   * Descrição de 1 a 3 frases, até `VIDEO_DO_MES_DESCRIPTION_MAX_CHARS`
+   * caracteres, salvo 1ª frase mais longa (entra inteira); ausente, a seção
+   * sai só com o título linkado.
+   */
   description?: string;
 }
 
@@ -55,15 +63,31 @@ function cleanTitle(title: string): string {
  * Stack), junta as linhas e fica com as frases inteiras que cabem no teto, no
  * máximo 3. A 1ª frase entra mesmo acima do teto: frase cortada no meio é
  * pior que uma descrição longa, e o editor revê no gate.
+ *
+ * Fim de frase é `.`/`!`/`?` (com aspas ou parêntese de fecho opcionais)
+ * seguido de espaço: ponto sem espaço depois ("GPT-5.5", "12.000",
+ * "diar.ia.br") nunca separa, e ponto de abreviação comum ("Sr.", "Dr.",
+ * "U.S.") também não. Antes da #14716 um casamento por regex PULAVA o trecho
+ * antes de um ponto sem espaço e a descrição perdia o começo. Rede de
+ * segurança: a descrição é sempre prefixo do parágrafo sem markdown; se não
+ * for, sai vazia (o editor escreve no gate) e `warn` recebe o motivo.
  */
-export function videoDoMesDescriptionFromParagraph(paragraph: string): string {
+export function videoDoMesDescriptionFromParagraph(
+  paragraph: string,
+  warn: (m: string) => void = (m) => console.error(m),
+): string {
   const plain = paragraph
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!plain) return "";
-  const sentences = plain.match(/[^.!?]+[.!?]+(?:["”’)]+)?(?=\s|$)|[^.!?]+$/g) ?? [plain];
+  const sentences: string[] = [];
+  for (const piece of plain.split(/(?<=[.!?]["”’)]*)\s+/)) {
+    const prev = sentences.length - 1;
+    if (prev >= 0 && ABBREVIATION_END_RE.test(sentences[prev])) sentences[prev] += ` ${piece}`;
+    else sentences.push(piece);
+  }
   let out = "";
   let count = 0;
   for (const raw of sentences) {
@@ -75,18 +99,41 @@ export function videoDoMesDescriptionFromParagraph(paragraph: string): string {
     count++;
     if (count >= DESCRIPTION_MAX_SENTENCES) break;
   }
+  if (!plain.startsWith(out)) {
+    warn(`[video-do-mes] aviso: descrição derivada não é prefixo do 1º parágrafo do D1 — seção sai sem descrição; escrever no gate da Etapa 4`);
+    return "";
+  }
   return out;
 }
 
 /**
+ * Frase que termina numa abreviação comum não fecha: "Sr. Altman", "Dr. Silva",
+ * "U.S. Army". Lista curta de propósito (falso positivo só junta 2 frases).
+ */
+const ABBREVIATION_END_RE = /(?:^|\s)(?:Sr|Sra|Srs|Sras|Dr|Dra|Drs|Prof|Profa|Pres|Gov|Sen|Dep|Min|Gen|Cel|St|Mr|Mrs|Ms|Jr|Inc|Ltd|Co|vs|p\.ex|U\.S|U\.K|E\.U\.A)\.$/;
+
+/** Linha do título linkado de um destaque (`**[Título](url)**`). */
+const LINKED_TITLE_RE = /^\*\*\[[^\]]+\]\(/;
+
+/**
  * Pure: 1º parágrafo de corpo do D1 num `02-reviewed.md` (o que vem depois da
- * linha do título linkado), ou null.
+ * linha do título linkado), ou null. Nunca atravessa para outra seção: o D1
+ * sem título linkado, ou sem parágrafo antes do rótulo seguinte (`**DESTAQUE
+ * 2`, qualquer `isSectionLabel`), dá null. Parágrafo que só COMEÇA com negrito
+ * (`**OpenAI** lançou…`) é corpo, não fim.
  */
 export function d1FirstParagraph(reviewedMd: string): string | null {
   const lines = reviewedMd.replace(/\r\n/g, "\n").split("\n");
   const d1 = lines.findIndex((l) => /^\*\*DESTAQUE\s+1\b/.test(l.trim()));
   if (d1 < 0) return null;
-  const titleIdx = lines.findIndex((l, i) => i > d1 && /^\*\*\[[^\]]+\]\(/.test(l.trim()));
+  let titleIdx = -1;
+  for (let i = d1 + 1; i < lines.length; i++) {
+    if (isSectionLabel(lines[i])) return null;
+    if (LINKED_TITLE_RE.test(lines[i].trim())) {
+      titleIdx = i;
+      break;
+    }
+  }
   if (titleIdx < 0) return null;
   const para: string[] = [];
   for (let i = titleIdx + 1; i < lines.length; i++) {
@@ -95,7 +142,7 @@ export function d1FirstParagraph(reviewedMd: string): string | null {
       if (para.length > 0) break;
       continue;
     }
-    if (t === "---" || /^\*\*/.test(t) || /^Por que isso importa/i.test(t)) break;
+    if (t === "---" || isSectionLabel(t) || LINKED_TITLE_RE.test(t) || /^(?:\*\*)?Por que isso importa/i.test(t)) break;
     para.push(t);
   }
   return para.length > 0 ? para.join(" ") : null;
@@ -110,8 +157,12 @@ export function videoDoMesSection(video: VideoDoMes): string {
 }
 
 export type InsertVideoDoMesResult =
-  | { changed: true; draft: string; action: "inserted" | "replaced" }
+  /** `legacy-dropped`: a seção já trazia este vídeo; só a linha antiga do PARA ENCERRAR saiu. */
+  | { changed: true; draft: string; action: "inserted" | "replaced" | "legacy-dropped" }
   | { changed: false; draft: string; reason: string };
+
+/** Motivo de `changed: false` quando o draft não tem onde receber a seção (a CLI loga como aviso). */
+export const NO_D1_REASON = "draft sem **DESTAQUE 1**: não sei onde pôr a seção";
 
 const SECTION_LABEL_RE = /^\**\s*V[ÍI]DEO\s+DO\s+M[ÊE]S\s*\**$/i;
 const D1_LABEL_RE = /^\*\*\\?\[?DESTAQUE\s+1\b/;
@@ -149,7 +200,7 @@ export function insertVideoDoMesSection(draft: string, video: VideoDoMes): Inser
     const current = lines.slice(existing, end).join("\n");
     if (current.includes(`](${video.url})`)) {
       return dropped
-        ? { changed: true, draft: join(lines), action: "replaced" }
+        ? { changed: true, draft: join(lines), action: "legacy-dropped" }
         : { changed: false, draft, reason: "o draft já traz este vídeo do mês" };
     }
     const next = [...lines.slice(0, existing), ...section, "", ...lines.slice(end)];
@@ -157,7 +208,7 @@ export function insertVideoDoMesSection(draft: string, video: VideoDoMes): Inser
   }
 
   const d1 = lines.findIndex((l) => D1_LABEL_RE.test(l.trim()));
-  if (d1 < 0) return { changed: false, draft, reason: "draft sem **DESTAQUE 1**: não sei onde pôr a seção" };
+  if (d1 < 0) return { changed: false, draft, reason: NO_D1_REASON };
   const next = [...lines.slice(0, d1), ...section, "", "---", "", ...lines.slice(d1)];
   return { changed: true, draft: join(next), action: "inserted" };
 }
