@@ -52,7 +52,7 @@
  * @see test/check-continuo-session-registration.test.ts
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   evaluateSessionRegistration,
@@ -61,7 +61,7 @@ import {
   type SessionRegistrationCheckResult,
   type TickWindow,
 } from "./lib/continuo-session-registration-check.ts";
-import { rcloneConflictOriginalName } from "./lib/sync-conflict-copy.ts";
+import { readSessionLifecycleLog } from "./lib/session-lifecycle-io.ts";
 import { parseSessionLifecycleLog } from "./lib/session-lifecycle-report.ts";
 
 /** Repo root a partir deste arquivo (`scripts/` -> repo root). */
@@ -167,25 +167,7 @@ function readContinuoSessionWindows(sessionsDir: string): { windows: RegisteredS
  *  ADICIONAL, opcional por natureza (instrumentação do #6624, não a fonte
  *  primária de verdade sobre sessões ainda vivas). */
 function readContinuoLifecycleWindows(lifecycleLogPath: string): RegisteredSessionWindow[] {
-  // #14521: bisync pode preservar o único evento ended em .conflictN.
-  // Ler cada fonte isoladamente: canônico ausente/ilegível não apaga cópias.
-  const paths = [lifecycleLogPath];
-  try {
-    for (const name of readdirSync(dirname(lifecycleLogPath))) {
-      if (rcloneConflictOriginalName(name) === basename(lifecycleLogPath)) {
-        paths.push(resolve(dirname(lifecycleLogPath), name));
-      }
-    }
-  } catch {
-    // Diretório ausente: evidência adicional indisponível.
-  }
-  const events = paths.flatMap((path) => {
-    try {
-      return parseSessionLifecycleLog(readFileSync(path, "utf8"));
-    } catch {
-      return [];
-    }
-  });
+  const events = parseSessionLifecycleLog(readSessionLifecycleLog(lifecycleLogPath));
   const windows: RegisteredSessionWindow[] = [];
   for (const event of events) {
     if (event.kind !== "continuo") continue;

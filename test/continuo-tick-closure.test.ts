@@ -650,3 +650,44 @@ describe("#11544 rascunhos de review (.rv*.md) nunca viram PR de rescue", () => 
     assert.equal(nested.status, 1, "padrão deve ser ancorado na raiz");
   });
 });
+
+describe("#14700 scratch consumido pelo daily-review", () => {
+  it("scratch sozinho não cria branch nem commit", () => {
+    const { spawn, calls } = makeFakeSpawn({
+      "git status": [ok("?? .daily-review-issue-body.md\n")],
+    });
+    const result = rescueOrphanedWork(spawn, "2026-12-03T14:13:09.000Z", NOOP_LOCK);
+    assert.equal(result.outcome, "clean");
+    assert.equal(calls.length, 1);
+  });
+
+  it("filtra somente o nome conhecido untracked na raiz e preserva o resto", () => {
+    const work = [
+      " M .daily-review-issue-body.md",
+      "A  .daily-review-issue-body.md",
+      "?? docs/.daily-review-issue-body.md",
+      "?? .daily-review-notes.md",
+      "?? .daily-review-issue-body.md.bak",
+      "?? scripts/novo.ts",
+    ];
+    const split = splitReviewScratch(["?? .daily-review-issue-body.md", ...work].join("\n"));
+    assert.deepEqual(split.scratch, [".daily-review-issue-body.md"]);
+    assert.deepEqual(split.work, work);
+  });
+
+  it("trabalho misturado é resgatado sem incluir o scratch no commit", () => {
+    const { spawn, calls } = makeFakeSpawn({
+      "git status": [ok(" M scripts/foo.ts\n?? .daily-review-issue-body.md\n")],
+      "git grep": [fail()],
+      "git checkout": [ok(), ok()],
+      "git add": [ok()],
+      "git reset": [ok()],
+      "git commit": [ok()],
+    });
+    const result = rescueOrphanedWork(spawn, "2026-12-03T14:13:09.000Z", NOOP_LOCK);
+    assert.equal(result.outcome, "rescued");
+    const resetIdx = calls.findIndex((c) => c[1] === "reset");
+    assert.deepEqual(calls[resetIdx], ["git", "reset", "-q", "--", ".daily-review-issue-body.md"]);
+    assert.ok(resetIdx < calls.findIndex((c) => c[1] === "commit"));
+  });
+});

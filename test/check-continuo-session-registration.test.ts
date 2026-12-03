@@ -9,9 +9,11 @@
  */
 import assert from "node:assert/strict";
 import { describe, it, before, after } from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultPreScriptLogPath, runCheck } from "../scripts/check-continuo-session-registration.ts";
 import { parsePreScriptRegistrations } from "../scripts/lib/continuo-session-registration-check.ts";
 
@@ -236,6 +238,10 @@ describe("check-continuo-session-registration CLI", () => {
         const after = runCheck(rootSidecarDir, rootSessionsDir, "2026-09-17T20:30:00.000Z");
         assert.equal(after.status, "ok", after.reason);
         assert.equal(after.unregisteredTicks.length, 0);
+        // #14698: após rollout, só há shard da máquina, sem log legado.
+        renameSync(join(root, "session-lifecycle.jsonl"), join(root, "session-lifecycle.Neo.jsonl"));
+        const sharded = runCheck(rootSidecarDir, rootSessionsDir, "2026-09-17T20:30:00.000Z");
+        assert.equal(sharded.status, "ok", sharded.reason);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -518,5 +524,66 @@ describe("#14666 — pre-script.log do cron como 3ª fonte de registro", () => {
       join("/h", ".hermes", "cron", "output", "5d791ef6fc2c", "pre-script.log"),
     );
     assert.equal(defaultPreScriptLogPath({}), undefined);
+  });
+});
+
+// Review do PR #14696 (finding média/P3): a regex do parser acopla o checker
+// ao texto que `register-continuo-tick.sh` grava. Este teste roda o script
+// REAL (com `npx` fake no PATH, como o register-continuo-tick.test.sh) e passa
+// o log gerado pelo parser: se o shell mudar o formato da linha, o parser
+// deixa de achar o registro e este teste quebra, em vez de o checker voltar
+// ao falso alarme em silêncio.
+describe("#14666 — contrato do pre-script.log com register-continuo-tick.sh", () => {
+  const REGISTER_SCRIPT = fileURLToPath(new URL("../hermes/scripts/register-continuo-tick.sh", import.meta.url));
+  const skip = process.platform === "win32" ? "script real roda no 300 (Linux); npx fake exige bash POSIX" : false;
+
+  function runRegister(registerRc: number): { log: string; sessionId: string } {
+    const root = mkdtempSync(join(tmpdir(), "registration-contract-14666-"));
+    try {
+      const bin = join(root, "bin");
+      const repo = join(root, "repo");
+      mkdirSync(bin);
+      mkdirSync(repo);
+      const npx = join(bin, "npx");
+      writeFileSync(
+        npx,
+        `#!/usr/bin/env bash\ncase "$*" in *" register "*) echo "session-registry: fake"; exit ${registerRc};; esac\nexit 0\n`,
+      );
+      chmodSync(npx, 0o755);
+      const log = join(root, "pre-script.log");
+      const result = spawnSync("bash", [REGISTER_SCRIPT], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          REPO_ROOT_OVERRIDE: repo,
+          SESSION_ID_FILE_OVERRIDE: join(root, "session-id"),
+          SESSION_TS_OVERRIDE: "20261201T171644Z",
+          HERMES_CONTINUO_PRE_SCRIPT_LOG: log,
+          HERMES_CRON_OUTPUT_DIR: join(root, "cron-output"),
+          HERMES_CONTINUO_JOB_ID: "5d791ef6fc2c",
+          REGISTER_RETRY_DELAY_OVERRIDE: "0",
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return { log: readFileSync(log, "utf8"), sessionId: result.stdout.trim() };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it("register exit=0 do script real vira exatamente 1 janela no parser", { skip }, () => {
+    const { log, sessionId } = runRegister(0);
+    assert.equal(sessionId, "hermes-cron-5d791ef6fc2c-20261201T171644Z");
+    const windows = parsePreScriptRegistrations(log);
+    assert.equal(windows.length, 1, log);
+    assert.equal(windows[0].sessionId, sessionId);
+    assert.match(windows[0].startedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  });
+
+  it("register que falha nas 2 tentativas do script real nunca vira janela", { skip }, () => {
+    const { log } = runRegister(1);
+    assert.match(log, /register tentativa 2\/2 exit=1/);
+    assert.deepEqual(parsePreScriptRegistrations(log), []);
   });
 });
