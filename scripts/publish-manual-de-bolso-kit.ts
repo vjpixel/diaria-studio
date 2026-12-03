@@ -145,14 +145,21 @@ export const APOIO_GATE_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoio-gate-tokens
  * Pura (#14647): o link mágico do corpo vai funcionar para a tag inteira? Recusa
  * quando o custom field `apoio_token` não existe no Kit (`kitHasGateTokenField`)
  * ou quando algum membro da tag não está entre os `selectGateTokenMembers` com
- * token preenchido — fora do nível do gate conta como sem token, porque o
- * `apoio-gate-tokens.ts` só grava token para esses níveis.
+ * token preenchido.
+ *
+ * A recusa separa dois grupos (#14658), porque o conserto de cada um é outro
+ * comando:
+ * - fora dos níveis do gate (caiu de nível, inativo, ou não listado): a TAG
+ *   está defasada, e o `apoio-gate-tokens.ts` nunca grava token para ele —
+ *   manda rodar o `syncCommand` (sync da tag do público);
+ * - no nível certo, sem token: manda rodar `apoio-gate-tokens.ts --push`.
  *
  * @pure
  */
 export function checkGateTokensReady(
   subs: readonly SelectableKitSubscriber[],
   tagEmails: readonly string[],
+  syncCommand: string = MANUAL_DE_BOLSO_TAG_SYNC_COMMAND.replace("{publico}", "guia"),
 ): { ok: true } | { ok: false; reason: string } {
   if (!kitHasGateTokenField(subs)) {
     return {
@@ -162,20 +169,28 @@ export function checkGateTokensReady(
         `Criar o campo no painel do Kit (Subscribers > Custom fields), rodar \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` e repetir.`,
     };
   }
-  const comToken = new Set(
-    selectGateTokenMembers(subs)
-      .filter((m) => m.currentToken !== "")
-      .map((m) => m.email),
-  );
-  const semToken = tagEmails.map(normalizeApoioGateEmail).filter((e) => e !== "" && !comToken.has(e));
-  if (semToken.length === 0) return { ok: true };
-  const amostra = semToken.slice(0, 5).join(", ");
-  return {
-    ok: false,
-    reason:
-      `${semToken.length} membro(s) da tag sem "${APOIO_GATE_TOKEN_KIT_FIELD}" no Kit (${amostra}${semToken.length > 5 ? ", …" : ""}) — ` +
-      `o link mágico sairia com ?t= vazio para eles (#14647). Rodar \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` e repetir.`,
-  };
+  const gateMembers = selectGateTokenMembers(subs);
+  const noNivel = new Set(gateMembers.map((m) => m.email));
+  const comToken = new Set(gateMembers.filter((m) => m.currentToken !== "").map((m) => m.email));
+  const emails = tagEmails.map(normalizeApoioGateEmail).filter((e) => e !== "");
+  const foraDoNivel = emails.filter((e) => !noNivel.has(e));
+  const semToken = emails.filter((e) => noNivel.has(e) && !comToken.has(e));
+  if (foraDoNivel.length === 0 && semToken.length === 0) return { ok: true };
+  const amostra = (lista: readonly string[]) => `${lista.slice(0, 5).join(", ")}${lista.length > 5 ? ", …" : ""}`;
+  const partes: string[] = [];
+  if (foraDoNivel.length > 0) {
+    partes.push(
+      `${foraDoNivel.length} membro(s) da tag fora dos níveis do gate (${amostra(foraDoNivel)}) — a tag está defasada ` +
+        `e o \`apoio-gate-tokens.ts\` não grava token para eles (#14658). Rodar \`${syncCommand}\` e repetir.`,
+    );
+  }
+  if (semToken.length > 0) {
+    partes.push(
+      `${semToken.length} membro(s) da tag sem "${APOIO_GATE_TOKEN_KIT_FIELD}" no Kit (${amostra(semToken)}) — ` +
+        `o link mágico sairia com ?t= vazio para eles (#14647). Rodar \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` e repetir.`,
+    );
+  }
+  return { ok: false, reason: partes.join(" ") };
 }
 
 /** `getStringArg` lança `Error` comum (flag sem valor/repetida): aqui é
@@ -324,7 +339,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
       deps.listKitSubscribers(kitConfig),
       deps.listTagSubscriberEmails(audience.audience.tagId, kitConfig),
     ]);
-    const tokens = checkGateTokensReady(subs, tagEmails);
+    const tokens = checkGateTokensReady(subs, tagEmails, syncCommand);
     if (!tokens.ok) throw new ManualDeBolsoGuardError(tokens.reason);
     deps.log(`link mágico: campo "${APOIO_GATE_TOKEN_KIT_FIELD}" presente e ${tagEmails.length} membro(s) da tag com token.`);
   }
