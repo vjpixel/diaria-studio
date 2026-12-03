@@ -1,3 +1,4 @@
+import { sessionLifecycleLogPath as localLifecyclePath } from "../scripts/lib/session-registry.ts";
 /**
  * test/session-registry.test.ts (#5156)
  *
@@ -511,7 +512,7 @@ describe("heartbeatAutoRegistering — sessão já encerrada não é ressuscitad
 
 describe("instrumentação de ciclo de vida (#6624)", () => {
   function lifecycleLogPath(root: string): string {
-    return join(root, "data", "session-lifecycle.jsonl");
+    return localLifecyclePath(root);
   }
   function readLifecycleEvents(root: string): Array<Record<string, unknown>> {
     if (!existsSync(lifecycleLogPath(root))) return [];

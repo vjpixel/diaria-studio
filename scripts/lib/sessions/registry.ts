@@ -14,6 +14,7 @@
 import { basename, join } from "node:path";
 import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { readSessionLifecycleLog } from "../session-lifecycle-io.ts";
 import { withFileLock } from "../file-lock.ts";
 import { probeSessionsDir } from "../sessions-dir-probe.mjs";
 import { conflictCopyBelongsToStem, isSyncConflictCopyName } from "../sync-conflict-copy.ts";
@@ -490,8 +491,8 @@ export function snapshotClaimedIssuesEver(record: SessionRecord): number[] {
   );
 }
 
-export function sessionLifecycleLogPath(repoRoot: string): string {
-  return join(repoRoot, "data", "session-lifecycle.jsonl");
+export function sessionLifecycleLogPath(repoRoot: string, writerTag: string = machineTag()): string {
+  return join(repoRoot, "data", `session-lifecycle.${encodeURIComponent(writerTag)}.jsonl`);
 }
 
 /** Best-effort, nunca lança — instrumentação não pode derrubar o caminho
@@ -509,14 +510,14 @@ export function logSessionLifecycleEvent(repoRoot: string, event: SessionLifecyc
 }
 
 /**
- * Lê `data/session-lifecycle.jsonl` (#11299). Fail-soft: arquivo ausente ou
+ * Lê o legado e os shards `data/session-lifecycle.<hostname>.jsonl` (#14698). Fail-soft: arquivo ausente ou
  * ilegível vira `[]`, linha corrompida é pulada — a leitura alimenta só a nota
  * diagnóstica de `list-active`, nunca uma decisão.
  */
 export function readSessionLifecycleEvents(repoRoot: string): SessionLifecycleEvent[] {
   let raw: string;
   try {
-    raw = readFileSync(sessionLifecycleLogPath(repoRoot), "utf8");
+    raw = readSessionLifecycleLog(join(repoRoot, "data", "session-lifecycle.jsonl"));
   } catch {
     return [];
   }
@@ -529,7 +530,7 @@ export function readSessionLifecycleEvents(repoRoot: string): SessionLifecycleEv
         out.push(ev);
       }
     } catch {
-      // linha corrompida (append concorrente via OneDrive) — pula.
+      // linha corrompida ou append parcial — pula.
     }
   }
   return out;

@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it, before, after } from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCheck } from "../scripts/check-continuo-session-registration.ts";
@@ -235,6 +235,10 @@ describe("check-continuo-session-registration CLI", () => {
         const after = runCheck(rootSidecarDir, rootSessionsDir, "2026-09-17T20:30:00.000Z");
         assert.equal(after.status, "ok", after.reason);
         assert.equal(after.unregisteredTicks.length, 0);
+        // #14698: após rollout, só há shard da máquina, sem log legado.
+        renameSync(join(root, "session-lifecycle.jsonl"), join(root, "session-lifecycle.Neo.jsonl"));
+        const sharded = runCheck(rootSidecarDir, rootSessionsDir, "2026-09-17T20:30:00.000Z");
+        assert.equal(sharded.status, "ok", sharded.reason);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
