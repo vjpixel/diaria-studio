@@ -86,19 +86,23 @@ export function validateDomains(md: string, evidence: PaywallEvidence = {}): Dom
     ...(evidence.manifest ?? []).filter(e => e.paywall_signals?.length).map(e => e.url),
     ...(evidence.verified ?? []).filter(e => e.verdict === "paywall").flatMap(e => [e.url, e.finalUrl ?? e.url]),
   ]);
+  // Resolve section boundaries once; every URL occurrence uses its own line.
+  let slot: number | undefined;
+  const slots = lines.map(text => {
+    const header = text.match(/^(?:\*\*)?DESTAQUE\s+([123])\s*\|/);
+    if (header) slot = Number(header[1]);
+    else if (/^---\s*$/.test(text) || /^\s*#{1,6}\s/.test(text)
+      || /^\s*(?:\*\*)?(?:[^\p{L}\n]*)(?:RADAR|USE MELHOR|LANÇAMENTOS?|PESQUISAS?|OUTRAS NOTÍCIAS|VÍDEOS|É IA\?)(?:\b|(?=\s|\*|$))/u.test(text)) slot = undefined;
+    return slot;
+  });
   const permitted = (url: string, line: number): boolean => {
-    // Scope every occurrence independently: the same URL in Radar stays forbidden.
-    let slot: number | undefined;
-    for (const text of lines.slice(0, line)) {
-      const header = text.match(/^(?:\*\*)?DESTAQUE\s+([123])\s*\|/);
-      if (header) slot = Number(header[1]);
-      else if (/^---\s*$/.test(text) || /^\s*(?:\*\*)?(?:[^\p{L}\n]*)(?:RADAR|USE MELHOR|LANÇAMENTOS?|PESQUISAS?|OUTRAS NOTÍCIAS|VÍDEOS)\b/u.test(text)) slot = undefined;
-    }
+    const slot = slots[line - 1];
     const highlight = highlights.find(d => d.n === slot && d.url === url);
     if (!highlight || !/^Link pago\.(?:\r?\n|$)/.test(highlight.body)) return false;
     const source = evidence.manifest?.find(e => e.destaque === slot && e.url === url);
     if (source?.status !== "ok" || source.completeness !== "full") return false;
     const check = evidence.factCheck;
+    // Edits after fact-check (including gate edits) require a fresh check.
     if (check?.content_hash?.newsletter !== hashContent(md)) return false;
     const claims = check.claims.filter(c => c.destaque === slot && c.sources.includes("newsletter"));
     return claims.length > 0 && claims.every(c => c.verdict === "SUSTAINED" && c.source_url === url && !c.primary_status)

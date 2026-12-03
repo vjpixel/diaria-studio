@@ -66,8 +66,8 @@ describe("#12537 — paywall por seção", () => {
     assert.equal(validateDomains(md, e).ok, false);
   });
   it("não deixa ocorrência permitida ocultar a mesma URL no Radar ou Use Melhor", () => {
-    for (const section of ["RADAR", "**🛠 USE MELHOR**", "LANÇAMENTOS", "OUTRAS NOTÍCIAS"]) {
-      const text = md + `\n${section}\n${url}\nLink pago.\n`;
+    for (const section of ["RADAR", "**🛠 USE MELHOR**", "LANÇAMENTOS", "OUTRAS NOTÍCIAS", "É IA?", "**🎨 É IA?**", "## Divulgação"]) {
+      const text = md.slice(0, md.indexOf("---")) + `\n${section}\n${url}\nLink pago.\n`;
       assert.equal(validateDomains(text, evidence(text)).paywall_violations.length, 1);
     }
   });
@@ -99,14 +99,14 @@ describe("#12537 — candidato pago não chega ao pool", () => {
       highlights: [{ article: paid }], runners_up: [{ article: paid }],
       radar: [paid, { url: source }, free],
       use_melhor: [{ url: verified[0].finalUrl }, paid, free],
-      video: [paid], lancamento: [free],
+      video: [paid], lancamento: [paid, free],
     }, verified);
     assert.deepEqual(data.radar, [free]);
     assert.deepEqual(data.use_melhor, [free]);
     assert.deepEqual(data.video, []);
     assert.equal(data.highlights[0].article, paid);
     assert.equal(data.runners_up[0].article, paid);
-    assert.deepEqual(data.lancamento, [free]);
+    assert.deepEqual(data.lancamento, [paid, free]);
     assert.deepEqual(enforceHighlightOnlyPool({ radar: [paid] }, []).radar, []);
   });
   it("CLI rejeita retomada sem link-verify-all e URL paga fora de paywalls.ts", () => {
