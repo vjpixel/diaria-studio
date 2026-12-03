@@ -11,6 +11,8 @@
  * Fetcher injectable (fetchFn) pra testes.
  */
 
+import { decodeTextEntities } from "./decode-text-entities.ts"; // #14680
+
 export interface OgMetadata {
   title: string | null;
   description: string | null;
@@ -58,22 +60,12 @@ export function extractOgFromBody(body: string): OgMetadata {
 }
 
 /**
- * Pure: decode HTML entities comuns em title/description scraping.
- * Cobre &amp;, &quot;, &#39;, &lt;, &gt;, &nbsp;, &mdash;, &ndash;, &hellip;
- * + numeric entities (&#NNN;).
+ * Pure: decode HTML entities em title/description scraping. Delegado ao
+ * decoder compartilhado (#14680): o anterior não cobria hex (`&#x27;`), e
+ * `Google&#x27;s` chegou literal ao pool da edição 261203.
  */
 function decodeEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&mdash;/g, "—")
-    .replace(/&ndash;/g, "–")
-    .replace(/&hellip;/g, "…")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
+  return decodeTextEntities(s);
 }
 
 const BROWSER_UA =
