@@ -144,6 +144,43 @@ describe("direção do trecho na lib comum (#14538, fleet #14672)", () => {
     assert.equal(trechoCitaPlanoPago("only on paid plans"), true);
     assert.match(check("nao", "a pro tip for better prompts here").join("\n"), /não menciona plano pago/);
   });
+
+  it("#14689: 'all free and paid users' não engole o 'free'; 'não' é recusado, 'sim' aceito", () => {
+    for (const t of [
+      "Available to all free and paid users",
+      "Available on all plans including Free and paid tiers",
+      "Disponível para todos os usuários gratuitos e pagos",
+      "Disponível em todos os planos, gratuitos e pagos",
+    ]) {
+      assert.equal(trechoIncluiPlanoGratuito(t), true, t);
+      assert.match(check("nao", t).join("\n"), /inclui o plano gratuito/, t);
+      assert.deepEqual(check("sim", t), [], t);
+    }
+    // O ramo segue tirando o "todos os planos pagos" de verdade.
+    assert.equal(trechoIncluiPlanoGratuito("Available to all users on paid plans"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Disponível em todos os planos pagos"), false);
+  });
+
+  it("#14679 item 5: negação que não exclui o gratuito não recusa o 'sim'", () => {
+    for (const t of [
+      "Free plan users don't need to pay for it",
+      "Free users don't need to upgrade to use it",
+      "Usuários gratuitos não precisam pagar nada",
+      "Free users, not just paid ones, can use it",
+      "Usuários gratuitos, não só os pagantes, podem usar",
+    ]) {
+      assert.equal(trechoIncluiPlanoGratuito(t), true, t);
+      assert.deepEqual(check("sim", t), [], t);
+    }
+    // A negação de verdade continua excluindo, também ao lado de uma benigna.
+    for (const t of [
+      "Free users need to upgrade to use it",
+      "Free users don't need to wait: it is not available on the Free plan",
+      "Usuários gratuitos não podem usar, só os pagantes",
+    ]) {
+      assert.equal(trechoIncluiPlanoGratuito(t), false, t);
+    }
+  });
 });
 
 describe("Manual de Bolso: leitura dos selos do guia (#14538)", () => {

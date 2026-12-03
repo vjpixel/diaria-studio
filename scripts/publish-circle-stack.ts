@@ -539,8 +539,8 @@ export function parseStoredCircleStackSelection(
       // #14538: selo de plano gratuito (posto pelo /diaria-stack ou à mão) só com o trecho da fonte oficial.
       if (rec.planoGratuito !== undefined) {
         const selo = parsePlanoGratuitoSelo(rec.planoGratuito);
-        if (selo.error !== null) fail(`${section}[${i}].planoGratuito: ${selo.error}`);
-        if (selo.selo && typeof rec.url === "string" && typeof rec.title === "string" && typeof rec.body === "string" && typeof rec.why === "string") {
+        if (selo.kind === "erro") fail(`${section}[${i}].planoGratuito: ${selo.error}`);
+        if (selo.kind === "ok" && typeof rec.url === "string" && typeof rec.title === "string" && typeof rec.body === "string" && typeof rec.why === "string") {
           const problems = stackPlanoGratuitoProblems(
             selo.selo,
             {
