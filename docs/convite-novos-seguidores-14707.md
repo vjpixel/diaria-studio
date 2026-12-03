@@ -112,7 +112,9 @@ regra de automação diz que seguir não é pedir mensagem.
   diz que admin de página só manda mensagem a quem escreveu para a página
   antes.
   Fontes: <https://learn.microsoft.com/en-us/linkedin/shared/integrations/communications/messages>,
-  <https://www.linkedin.com/help/linkedin/answer/a1356464>
+  <https://www.linkedin.com/help/linkedin/answer/a1356464> (esta página da
+  central de ajuda não foi aberta direto: o trecho veio do índice de busca; o
+  veredito não depende dela)
 
 ### X
 
@@ -198,12 +200,23 @@ Nenhuma rede permite o gatilho "seguiu". O que os termos permitem é o convite
 `GET /webhook` e valida `X-Hub-Signature-256` com o app secret, fail-closed;
 o Worker de comentário reaproveita esse padrão. A publicação no Instagram já
 usa `instagram_manage_comments` (`scripts/lib/instagram-comment-scope.ts`).
-Falta o escopo de mensagens (`instagram_business_manage_messages` ou
-`instagram_manage_messages`, e `pages_messaging` no Facebook), que pede App
-Review da Meta.
+O escopo necessário depende da peça e do tipo de login:
+
+- *Private reply* no Instagram: com Instagram Login, a página de private
+  replies pede só `instagram_business_basic` +
+  `instagram_business_manage_comments`; com Facebook Login, `instagram_basic`,
+  `instagram_manage_comments` e `pages_read_engagement`. Pode bastar o escopo
+  de comentários que o repo já usa; o Unified Login exige também
+  `instagram_manage_messages`. Confirmar no token real antes de implementar.
+- Ice breaker do Instagram: exige `instagram_business_manage_messages`.
+- Mensagens pelo Messenger da Página: exige `pages_messaging`.
+
+Escopo de mensagens que o app ainda não tem passa pelo App Review da Meta.
 
 **Custo recorrente estimado:** zero nas redes da Meta (API sem cobrança,
-Worker no plano Workers Paid que a conta já tem). No X, ~US$ 0,025 por
+Worker no plano Workers Paid que a conta já tem, segundo a memória do
+projeto; não conferido nesta consulta, e pelo volume esperado o free tier
+também caberia). No X, ~US$ 0,025 por
 seguidor novo, se um dia a política permitir.
 
 ## O que fica para o editor decidir
