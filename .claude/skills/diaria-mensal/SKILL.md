@@ -201,13 +201,13 @@ Disparar `writer-monthly` via `Agent`:
 
 O agente escreve `draft.md` + gera `_internal/02-d1-prompt.md` (prompt Van Gogh impasto do D1 para Etapa 3).
 
-### 2a-3. Vídeo do mês (#12081)
+### 2a-3. Vídeo do mês (#12081, #14708)
 
 ```bash
 npx tsx scripts/monthly-video-do-mes.ts --cycle $CYCLE
 ```
 
-Mede na YouTube Data API as views dos horizontais do D1 das edições do mês e põe "O vídeo mais assistido do mês no canal da diar.ia.br foi [título](link)." como 1º parágrafo do `**PARA ENCERRAR**` do `draft.md` (registro em `_internal/video-do-mes.json`). Idempotente: re-rodar troca a linha se o mais visto mudou. Fail-soft (exit 0): sem credencial do YouTube ou sem vídeo no mês, o draft fica sem a linha. O editor pode editar ou apagar a linha no gate da Etapa 4.
+Mede na YouTube Data API as views dos horizontais do D1 das edições do mês e põe a seção `**VÍDEO DO MÊS**` logo antes do `**DESTAQUE 1`, depois do resumo (#14708, modelo do "Principal vídeo da semana" da Stack): título do vídeo linkado + descrição de 1 a 3 frases (até 280 caracteres, salvo 1ª frase mais longa, que entra inteira) tirada do 1º parágrafo do D1 da edição do vídeo. Registro em `_internal/video-do-mes.json`. Idempotente: re-rodar com o mesmo vídeo não toca a seção (nem a descrição reescrita pelo editor); se o mais visto mudou, troca a seção. Draft antigo com a linha "O vídeo mais assistido do mês…" no PARA ENCERRAR (#12081) perde a linha na mesma rodada. Fail-soft (exit 0): sem credencial do YouTube ou sem vídeo no mês, o draft fica sem a seção. O editor pode editar ou apagar a seção no gate da Etapa 4. Com a seção no draft, o injetor da Clarice News (`clarice-video-do-mes.ts --inject`, #12092) não injeta nada e sai `[ok]`: a seção do render substitui o bloco dele.
 
 ### 2b. Lint de chars
 
@@ -789,8 +789,8 @@ Teste enviado para: {test_email}
 Próximos passos manuais (Etapa Clarice):
   1. Abrir o dashboard Brevo acima
   2. Conferir que renderizaram automaticamente (#1916/#1918): imagens 2x1 de
-     D1/D2/D3, imagens do É IA?, e os boxes "Desconto exclusivo" + "Laboratório
-     Clarice" (vêm do draft, não precisam mais ser preenchidos/adicionados à mão)
+     D1/D2/D3, imagens do É IA?, e os boxes "Desconto exclusivo" + "Clarice
+     Lab" (tutorial, #14704; vêm do draft, não precisam mais ser preenchidos/adicionados à mão)
   3. Revisar e enviar para a lista de contatos da Clarice — ação manual do
      editor no dashboard Brevo, fora deste pipeline.
 

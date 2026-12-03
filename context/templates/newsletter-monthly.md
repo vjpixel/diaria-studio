@@ -29,6 +29,19 @@ Não cita os 3 destaques explicitamente — abre cena.]
 
 ---
 
+**VÍDEO DO MÊS**
+
+[Título do vídeo mais visto do mês](https://youtu.be/...)
+
+[1 a 3 frases sobre o D1 que o vídeo comenta, até 280 caracteres, sem link no corpo.]
+
+(Seção inserida por `scripts/monthly-video-do-mes.ts` depois do writer, #14708,
+no modelo do "Principal vídeo da semana" da Stack: o writer NÃO a escreve. A
+descrição sai do 1º parágrafo do D1 da edição do vídeo; o editor revê no gate
+da Etapa 4. Sem vídeo no mês, a seção não existe.)
+
+---
+
 **DESTAQUE 1 | [TEMA]**
 
 [Título narrativo do tema — máx. 60 chars]
