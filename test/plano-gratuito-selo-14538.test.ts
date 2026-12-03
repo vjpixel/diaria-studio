@@ -49,10 +49,15 @@ describe("miolo do selo (#14538)", () => {
   });
 
   it("parse: ausente = sem selo; valor fora de sim/não é erro; 'não' com til vale", () => {
-    assert.deepEqual(parsePlanoGratuitoSelo(undefined), { selo: null, error: null });
-    assert.match(parsePlanoGratuitoSelo({ valor: "talvez", trecho: "x" }).error ?? "", /inválido/);
-    assert.equal(parsePlanoGratuitoSelo({ valor: "não", trecho: PAID_TRECHO }).selo?.valor, "nao");
-    assert.equal(parsePlanoGratuitoSelo({ valor: "sim" }).selo?.trecho, "", "trecho ausente vira vazio e é recusado depois");
+    assert.deepEqual(parsePlanoGratuitoSelo(undefined), { kind: "ausente" });
+    assert.deepEqual(parsePlanoGratuitoSelo(null), { kind: "ausente" });
+    const invalido = parsePlanoGratuitoSelo({ valor: "talvez", trecho: "x" });
+    assert.equal(invalido.kind, "erro");
+    assert.match(invalido.kind === "erro" ? invalido.error : "", /inválido/);
+    const nao = parsePlanoGratuitoSelo({ valor: "não", trecho: PAID_TRECHO });
+    assert.equal(nao.kind === "ok" ? nao.selo.valor : null, "nao");
+    const semTrecho = parsePlanoGratuitoSelo({ valor: "sim" });
+    assert.equal(semTrecho.kind === "ok" ? semTrecho.selo.trecho : null, "", "trecho ausente vira vazio e é recusado depois");
   });
 
   it("selo sem fonte é recusado", () => {

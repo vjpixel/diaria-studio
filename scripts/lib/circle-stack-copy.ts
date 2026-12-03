@@ -421,12 +421,12 @@ export function parseStackCopy(
         problems.push(`notes[${i}] (${nr.url}): "Plano gratuito:" escrito na descrição — o selo vai só no campo planoGratuito, com o trecho da fonte (#14538)`);
       }
       const selo = parsePlanoGratuitoSelo(nr.planoGratuito);
-      if (selo.error !== null) problems.push(`notes[${i}] (${nr.url}): planoGratuito: ${selo.error}`);
+      if (selo.kind === "erro") problems.push(`notes[${i}] (${nr.url}): planoGratuito: ${selo.error}`);
       const item = itemByUrl.get(nr.url);
-      if (selo.selo && item) {
+      if (selo.kind === "ok" && item) {
         problems.push(...stackPlanoGratuitoProblems(selo.selo, item, `notes[${i}] (${nr.url})`));
       }
-      notes.push({ url: nr.url, stackNote: nr.stackNote.trim(), ...(selo.selo ? { planoGratuito: selo.selo } : {}) });
+      notes.push({ url: nr.url, stackNote: nr.stackNote.trim(), ...(selo.kind === "ok" ? { planoGratuito: selo.selo } : {}) });
     });
   }
   for (const url of expected) if (!seen.has(url)) problems.push(`sem stackNote para ${url}`);
