@@ -16,6 +16,7 @@ import {
   deriveLabelCandidates,
   hasOvernightComment,
   isRefsNotClosesBody,
+  isScheduledByWaitUntil,
   requiredLabelForMotivo,
   sessionKindFromPlanPath,
   type CandidateIssue,
@@ -459,5 +460,41 @@ describe("exclusão por track", () => {
       assert.equal(deriveCandidateIssues(issues, new Map()).length, 1);
       assert.equal(deriveLabelCandidates(issues).length, 1);
     }
+  });
+});
+
+describe("#14684 — issue agendada (marcador aguardando-ate) cobre o motivo not-this-week", () => {
+  const now = new Date("2026-12-03T03:00:00Z");
+  const futureBody = "<!-- aguardando-ate: 2026-12-10 -->\n\ncorpo da issue";
+  const pastBody = "<!-- aguardando-ate: 2026-11-01 -->\n\ncorpo da issue";
+
+  it("isScheduledByWaitUntil: só marcador em linha própria com data futura", () => {
+    assert.equal(isScheduledByWaitUntil(futureBody, now), true);
+    assert.equal(isScheduledByWaitUntil(pastBody, now), false);
+    assert.equal(isScheduledByWaitUntil("cita `<!-- aguardando-ate: 2026-12-10 -->` em prosa", now), false);
+    assert.equal(isScheduledByWaitUntil(null, now), false);
+  });
+
+  it("cenário real: route-issue --track agendada sem label not-this-week não reprova o gate", () => {
+    const issues = [{ number: 14600, status: "pulada", motivo: "not-this-week" }];
+    const labels = deriveLabelCandidates(issues);
+    assert.equal(labels.length, 1);
+    const verdict = checkLabelCoverage(labels, new Map([[14600, ["triada-overnight", "P3"]]]), new Set([14600]));
+    assert.equal(verdict.status, "ok");
+  });
+
+  it("sem marcador ativo, not-this-week segue exigindo a label", () => {
+    const labels = deriveLabelCandidates([{ number: 7, status: "pulada", motivo: "not-this-week" }]);
+    assert.equal(checkLabelCoverage(labels, new Map([[7, []]]), new Set()).status, "missing");
+    assert.equal(checkLabelCoverage(labels, new Map([[7, []]])).status, "missing");
+  });
+
+  it("agendada NÃO cobre outros motivos (bloqueio-externo, ambigua)", () => {
+    const labels = deriveLabelCandidates([
+      { number: 8, status: "pulada", motivo: "bloqueio-externo" },
+      { number: 9, status: "pulada", motivo: "ambigua" },
+    ]);
+    const verdict = checkLabelCoverage(labels, new Map([[8, []], [9, []]]), new Set([8, 9]));
+    assert.deepEqual(verdict.missing.map((c) => c.number), [8, 9]);
   });
 });
