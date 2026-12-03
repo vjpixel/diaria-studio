@@ -159,6 +159,43 @@ export function findUnregisteredTicks(
   return recent.filter((t) => !sessions.some((s) => windowsOverlap(t, s, bufferMinutes)));
 }
 
+/**
+ * #14666 — 3ª fonte de prova de registro: o log do pré-script do cron do
+ * Hermes (`~/.hermes/cron/output/{job}/pre-script.log`, gravado por
+ * `hermes/scripts/register-continuo-tick.sh` desde o #14355).
+ *
+ * Por que não bastam `data/sessions/` + `data/session-lifecycle.jsonl`: os
+ * dois vivem em `data/`, sincronizado entre máquinas, e o log de lifecycle é
+ * append de VÁRIAS máquinas no mesmo arquivo. No tick
+ * `cron_5d791ef6fc2c_20261201_141645` o pré-script registrou
+ * `hermes-cron-5d791ef6fc2c-20261201T171644Z` às 17:16:45Z (`exit=0`), o
+ * arquivo da sessão sumiu de `data/sessions/` e nenhum evento
+ * (`ended`/`gc-removed-without-end`/`swept-without-end`) chegou ao
+ * `session-lifecycle.jsonl` — a linha do 300 se perdeu (o Neo tinha anexado
+ * a dele às 17:47Z na mesma janela), e o checker alarmou "tick sem registro"
+ * para um tick que registrou. O `pre-script.log` é local da máquina que
+ * executa o tick (fora de `data/`), então não sofre esse conflito.
+ *
+ * Só a linha de `register tentativa N/2 exit=0` conta: tentativa com exit
+ * não-zero não prova registro. A janela vira um ponto (`startedAt` = hora da
+ * linha, sem heartbeat) — o registro acontece no início do tick, e o ponto
+ * cai dentro da folga de `DEFAULT_CORRELATION_BUFFER_MINUTES`. Linha
+ * ilegível é pulada, nunca vira registro.
+ */
+const PRE_SCRIPT_REGISTER_OK_RE =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (\S+) \[register-continuo-tick\] register tentativa \d+\/\d+ exit=0:/;
+
+export function parsePreScriptRegistrations(text: string): RegisteredSessionWindow[] {
+  const out: RegisteredSessionWindow[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = PRE_SCRIPT_REGISTER_OK_RE.exec(line);
+    if (!m) continue;
+    if (!Number.isFinite(Date.parse(m[1]))) continue;
+    out.push({ sessionId: m[2], startedAt: m[1], lastHeartbeat: null });
+  }
+  return out;
+}
+
 export type SessionRegistrationStatus = "ok" | "alarm" | "indeterminate";
 
 export interface SessionRegistrationCheckResult {

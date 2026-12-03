@@ -29,6 +29,11 @@
  *     --lifecycle-log-path /path/to/data/session-lifecycle.jsonl --json
  *     # (#8378) sem a flag, default é o irmão de --sessions-dir —
  *     # {sessions-dir}/../session-lifecycle.jsonl
+ *   npx tsx scripts/check-continuo-session-registration.ts \
+ *     --pre-script-log ~/.hermes/cron/output/5d791ef6fc2c/pre-script.log --json
+ *     # (#14666) 3ª fonte: linhas `register ... exit=0` do pré-script do
+ *     # cron. Sem a flag, o default vem de HERMES_CONTINUO_PRE_SCRIPT_LOG /
+ *     # HERMES_CRON_OUTPUT_DIR / ~/.hermes/cron/output/{job}/pre-script.log.
  *
  * Exit code é SEMPRE 0 — mesma disciplina de `check-continuo-auth-stall.ts`:
  * este script só correlaciona e reporta `status`; quem decide alarmar (e
@@ -47,10 +52,11 @@
  * @see test/check-continuo-session-registration.test.ts
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   evaluateSessionRegistration,
+  parsePreScriptRegistrations,
   type RegisteredSessionWindow,
   type SessionRegistrationCheckResult,
   type TickWindow,
@@ -179,11 +185,35 @@ export interface SessionRegistrationCliResult extends SessionRegistrationCheckRe
   readonly readErrors: readonly string[];
 }
 
+/** #14666: `pre-script.log` do cron do Hermes, local da máquina que roda o
+ *  tick. Ausente/ilegível → lista vazia (evidência adicional, como o log de
+ *  lifecycle). */
+function readPreScriptWindows(preScriptLogPath: string | undefined): RegisteredSessionWindow[] {
+  if (!preScriptLogPath) return [];
+  try {
+    return parsePreScriptRegistrations(readFileSync(preScriptLogPath, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+/** Default do CLI (nunca do `runCheck`, para os testes não lerem o log real
+ *  da máquina): mesmo path que `register-continuo-tick.sh` grava. */
+export function defaultPreScriptLogPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.HERMES_CONTINUO_PRE_SCRIPT_LOG) return env.HERMES_CONTINUO_PRE_SCRIPT_LOG;
+  const outputDir = env.HERMES_CRON_OUTPUT_DIR;
+  if (outputDir) return join(outputDir, "pre-script.log");
+  const home = env.HOME ?? env.USERPROFILE;
+  if (!home) return undefined;
+  const job = env.HERMES_CONTINUO_JOB_ID || "5d791ef6fc2c";
+  return join(home, ".hermes", "cron", "output", job, "pre-script.log");
+}
+
 export function runCheck(
   sidecarDir: string,
   sessionsDir: string,
   nowIso: string,
-  opts: { lookbackHours?: number; bufferMinutes?: number; lifecycleLogPath?: string } = {},
+  opts: { lookbackHours?: number; bufferMinutes?: number; lifecycleLogPath?: string; preScriptLogPath?: string } = {},
 ): SessionRegistrationCliResult {
   const sidecarExisted = existsSync(sidecarDir);
   const sessionsExisted = existsSync(sessionsDir);
@@ -195,7 +225,7 @@ export function runCheck(
   // pra isolar teste sem depender da convenção de diretório.
   const lifecycleLogPath = opts.lifecycleLogPath ?? resolve(sessionsDir, "..", LIFECYCLE_LOG_FILENAME);
   const lifecycleSessions = readContinuoLifecycleWindows(lifecycleLogPath);
-  const sessions = [...liveSessions, ...lifecycleSessions];
+  const sessions = [...liveSessions, ...lifecycleSessions, ...readPreScriptWindows(opts.preScriptLogPath)];
   const readErrors = [...tickErrors, ...sessionErrors];
 
   // Diretório de sidecars ausente: normal em checkout fresco/máquina sem
@@ -236,9 +266,15 @@ function main(): void {
   const lookbackHours = values["lookback-hours"] ? Number(values["lookback-hours"]) : undefined;
   const bufferMinutes = values["buffer-minutes"] ? Number(values["buffer-minutes"]) : undefined;
   const lifecycleLogPath = values["lifecycle-log-path"];
+  const preScriptLogPath = values["pre-script-log"] ?? defaultPreScriptLogPath();
   const asJson = flags.has("json");
 
-  const result = runCheck(sidecarDir, sessionsDir, nowIso, { lookbackHours, bufferMinutes, lifecycleLogPath });
+  const result = runCheck(sidecarDir, sessionsDir, nowIso, {
+    lookbackHours,
+    bufferMinutes,
+    lifecycleLogPath,
+    preScriptLogPath,
+  });
 
   if (asJson) {
     console.log(JSON.stringify(result));
