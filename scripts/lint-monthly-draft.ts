@@ -33,12 +33,16 @@
  *   npx tsx scripts/lint-monthly-draft.ts --cycle YYMM-MM
  *   npx tsx scripts/lint-monthly-draft.ts 2604   (legado, --cycle preferido)
  *
+ * #14709/#14710: o bloco ASSUNTO traz 1 assunto só, sem mês e ano e com até
+ * 70 caracteres (`checkSubjectLine`); fora disso é falha crítica.
+ *
  * Exit codes:
  *   0  Draft íntegro (warnings de char-limit, se houver, são advisory)
  *   1  FALHA CRÍTICA de render (#2794): label(s) esperado(s) não reconhecido(s)
  *      pelo parser, ou o render simulado produziria uma edição sem imagem —
  *      nunca deve passar silencioso; desde o #14703 também box de produto
- *      ausente entre D2 e D3 ou com link sem destino
+ *      ausente entre D2 e D3 ou com link sem destino; desde o #14709 também
+ *      ASSUNTO fora do formato
  *   2  Erro de I/O (draft não encontrado)
  */
 
@@ -364,6 +368,55 @@ export function checkImageRenderProbe(draft: string, yymm: string): ImageRenderP
   return { ok: imgCount >= 3, imgCount };
 }
 
+// ─── Assunto (#14709, #14710) ──────────────────────────────────────────────
+
+/** Limite do assunto: mesmo teto de 70 caracteres que o writer-monthly já seguia. */
+export const MONTHLY_SUBJECT_MAX_CHARS = 70;
+
+/** Mês por extenso seguido do ano ("Novembro 2026", "novembro de 2026",
+ * "Novembro/2026"). Mês sozinho não conta: o pedido é tirar o par mês + ano. */
+const MONTH_YEAR_RE =
+  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+|\s*\/\s*|\s+)20\d{2}(?!\d)/iu;
+
+export interface SubjectLineCheckResult {
+  ok: boolean;
+  /** Assuntos lidos do bloco ASSUNTO (itens numerados, ou as linhas não vazias). */
+  subjects: string[];
+  problems: string[];
+}
+
+/**
+ * Pure: o bloco ASSUNTO do draft traz UM assunto só (#14710: sem teste de
+ * assunto, o writer gera 1 em vez de 3), sem mês e ano (#14709: o formato é
+ * `diar.ia.br | {ângulo}`, não `diar.ia.br | Novembro 2026 — {ângulo}`) e com
+ * no máximo 70 caracteres. Qualquer problema é falha: o assunto vai igual para
+ * todo envio do ciclo.
+ */
+export function checkSubjectLine(draft: string): SubjectLineCheckResult {
+  const section = splitByLabels(draft).find((s) => /^ASSUNTO\b/i.test(normalizeLabel(s.split("\n")[0] ?? "")));
+  if (!section) return { ok: false, subjects: [], problems: ["bloco ASSUNTO não encontrado"] };
+  const lines = section
+    .split("\n")
+    .slice(1)
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && l !== "---");
+  const numbered = lines.map((l) => l.match(/^\d+\.\s+(.+)$/)?.[1]?.trim()).filter((s): s is string => !!s);
+  const subjects = numbered.length > 0 ? numbered : lines;
+  const problems: string[] = [];
+  if (subjects.length === 0) problems.push("bloco ASSUNTO vazio");
+  if (subjects.length > 1) {
+    problems.push(`${subjects.length} opções de assunto; o ciclo leva 1 assunto só, sem teste A/B/C (#14710)`);
+  }
+  for (const s of subjects) {
+    const m = s.match(MONTH_YEAR_RE);
+    if (m) problems.push(`assunto com mês e ano ("${m[0]}"): ${JSON.stringify(s)} — usar \`diar.ia.br | {ângulo}\` (#14709)`);
+    if (s.length > MONTHLY_SUBJECT_MAX_CHARS) {
+      problems.push(`assunto com ${s.length} caracteres (máx. ${MONTHLY_SUBJECT_MAX_CHARS}): ${JSON.stringify(s)}`);
+    }
+  }
+  return { ok: problems.length === 0, subjects, problems };
+}
+
 function extractBody(section: string): string {
   const lines = section.trim().split("\n");
   // line 0: "DESTAQUE N | TEMA", line 1: blank, line 2: título — skip both
@@ -441,7 +494,13 @@ function main(): void {
   const footerLabelsCheck = checkFooterLabels(text);
   const sendingCreditCheck = checkMonthlySendingCredit(text);
   const produtoBoxCheck = checkProdutoBox(text);
+  const subjectCheck = checkSubjectLine(text);
   let hasFatal = false;
+
+  if (!subjectCheck.ok) {
+    hasFatal = true;
+    console.error(`[lint-monthly] FATAL: ASSUNTO fora do formato — ${subjectCheck.problems.join("; ")}.`);
+  }
 
   if (!sectionCheck.ok) {
     hasFatal = true;

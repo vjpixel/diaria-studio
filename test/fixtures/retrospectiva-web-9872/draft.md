@@ -1,8 +1,6 @@
-**ASSUNTO (3 OPÇÕES)**
+**ASSUNTO**
 
-1. diar.ia.br | Setembro 2026 — Agentes saem do teste
-2. Segunda opção de assunto
-3. Terceira opção de assunto
+diar.ia.br | Agentes saem do teste
 
 **PREVIEW**
 
