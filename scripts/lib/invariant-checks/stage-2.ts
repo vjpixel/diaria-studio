@@ -34,7 +34,8 @@ import {
   checkBoxDivulgacaoExpiry,
   checkReviewedUnknownTemplateMarkers,
   checkReviewedDuplicateClosingBlock,
-} from "./stage-4.ts"; // #6439; #10174; #13252
+  checkReviewedHtmlEntityLeak,
+} from "./stage-4.ts"; // #6439; #10174; #13252; #14680
 import { checkIntentionalErrorNotRecentRepeat } from "../intentional-error-repeat.ts"; // #9101
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -864,6 +865,13 @@ export const STAGE_2_RULES: InvariantRule[] = [
     source_issue: "#13252",
     stage: 2,
     run: checkReviewedDuplicateClosingBlock,
+  },
+  {
+    id: "reviewed-html-entity-leak",
+    description: "02-reviewed.md com entidade HTML literal no texto (&#215;, &#x27;) — mesma checagem do Stage 4, rodada logo após o stitch (#14680, warning-only)",
+    source_issue: "#14680",
+    stage: 2,
+    run: checkReviewedHtmlEntityLeak,
   },
 ];
 

@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Wed, 02 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 03 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Amazon lança Ergo, modelo aberto para programar com agentes</title>
+      <link>https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes</guid>
+      <pubDate>Thu, 03 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Google Tradutor passa a traduzir voz em menos de 2 s | Seu rosto num nude falso? A UE proibiu os apps</description>
+    </item>
     <item>
       <title>Sua empresa foi invadida? Pode faltar socorro</title>
       <link>https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/claude-ajudou-a-invadir-a-openai-em-menos-de-3-dias</guid>
       <pubDate>Mon, 21 Sep 2026 09:00:00 GMT</pubDate>
       <description>IA quase levou os EUA a interceptar navio chinês | Gemini invadiu três empresas reais em um teste</description>
-    </item>
-    <item>
-      <title>OpenAI cria regra para revelar erros da própria IA</title>
-      <link>https://diar.ia.br/p/openai-cria-regra-para-revelar-erros-da-propria-ia</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/openai-cria-regra-para-revelar-erros-da-propria-ia</guid>
-      <pubDate>Fri, 18 Sep 2026 09:00:00 GMT</pubDate>
-      <description>iFood manda robô cuidar do seu restaurante | Google DeepMind lança instituto para pensar a AGI</description>
     </item>
   </channel>
 </rss>

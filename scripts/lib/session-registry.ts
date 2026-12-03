@@ -355,6 +355,8 @@ export {
   mergeSessionRecords,
 } from "./sessions/store.ts";
 export {
+  sessionLifecycleLogPath,
+  logSessionLifecycleEvent,
   registerSession,
   heartbeat,
   readSessionLifecycleEvents,

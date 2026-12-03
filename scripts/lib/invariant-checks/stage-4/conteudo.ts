@@ -13,6 +13,7 @@ import {
   findClosingCreditsLines,
 } from "../../lint-checks/reviewed-md-template-leaks.ts"; // #13252
 import type { InvariantViolation } from "../types.ts";
+import { findHtmlEntityLeaks } from "../../decode-text-entities.ts"; // #14680
 import { readMarker } from "../../pipeline-state.ts";
 import { computeIntakeFingerprint } from "../../newsletter-intake-fingerprint.ts"; // #12188
 import { linkScoreBlocks, linkTitleBlocks } from "../../newsletter-intake-link-rules.ts"; // #12593
@@ -544,4 +545,28 @@ export function checkReviewedDuplicateClosingBlock(editionDir: string): Invarian
       line: lines[1],
     },
   ];
+}
+
+/**
+ * #14680: entidade HTML literal (`&#215;`, `&#x27;`, `&amp;`) no texto de
+ * `02-reviewed.md` — título de link ou resumo que veio da fonte sem decode. Na
+ * edição 261203 `24&#215;7` chegou ao RADAR e só o editor viu no gate. O decode
+ * mora na ingestão (`decode-text-entities.ts`); este check é a rede. URL de
+ * link fica de fora. Warning: o editor vê no gate, sem bloquear por um
+ * caractere; roda também no Stage 2.
+ */
+export function checkReviewedHtmlEntityLeak(editionDir: string): InvariantViolation[] {
+  const path = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(path)) return [];
+  return findHtmlEntityLeaks(readFileSync(path, "utf8")).map((hit) => ({
+    rule: "reviewed-html-entity-leak",
+    message:
+      `02-reviewed.md linha ${hit.line}: entidade HTML literal \`${hit.entity}\` — o leitor veria o ` +
+      `código cru. Fix: trocar pelo caractere (\`&#215;\` → ×, \`&#x27;\` → ') em 02-reviewed.md e no ` +
+      `_internal/01-approved.json (#14680).`,
+    source_issue: "#14680",
+    severity: "warning" as const,
+    file: path,
+    line: hit.line,
+  }));
 }
