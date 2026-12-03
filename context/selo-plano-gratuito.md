@@ -90,6 +90,17 @@ Fonte: https://{página oficial} — "{frase literal da página que cita o plano
   e o motivo: troque por outra página oficial que traga a frase (a central de
   ajuda costuma abrir), ou tire o selo. Com dois links no selo, basta a frase
   estar num dos que abriram.
+- **A URL fixa o idioma da frase copiada (#14679 item 3).** A busca pede
+  `accept-language: en,pt-BR`, então página que troca de idioma pelo cabeçalho
+  (central de ajuda do Google sem `hl=`, por exemplo) volta em inglês, e um
+  trecho copiado da versão em português não é achado. Copie o trecho da
+  versão que a URL entrega sem cabeçalho de idioma, ou use a URL que fixa o
+  idioma do trecho: `?hl=pt-BR` no Google, `/pt-BR/` ou `/pt/` no caminho
+  quando o site tiver.
+- **A fonte é do fabricante da ferramenta daquele passo (#14679 item 4).** O
+  lint aceita a página oficial de qualquer fabricante da lista
+  (`isPlanoGratuitoSourceUrl`): um selo do Gemini com fonte em `claude.com`
+  passa nele. Essa conferência é humana, no gate do Passo 4 da skill.
 - No gate da publicação, o HTML gerado tem de trazer a MESMA sequência de
   valores (sim/não) que o `.md`: selo a mais ou trocado no HTML foi escrito à
   mão, por fora do lint.

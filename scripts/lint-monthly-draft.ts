@@ -133,6 +133,8 @@ export const OPTIONAL_SECTION_CHECKS: ReadonlyArray<{ name: string; presentRe: R
   { name: "PREVIEW", presentRe: /^\**PREVIEW\**\s*$/m, re: /^PREVIEW\b/i },
   { name: "LIVROS", presentRe: /^\**LIVROS\**\s*$/m, re: /^LIVROS\b/i },
   { name: "CADASTRO", presentRe: /^\**CADASTRO\**\s*$/m, re: /^CADASTRO\b/i }, // #12040
+  // #14708: seção do vídeo do mês, inserida por monthly-video-do-mes.ts antes do DESTAQUE 1.
+  { name: "VÍDEO DO MÊS", presentRe: /^\**V[ÍI]DEO\s+DO\s+M[ÊE]S\**\s*$/m, re: /^V[ÍI]DEO\s+DO\s+M[ÊE]S\b/i },
   // #8824: label puro "DIVULGAÇÃO" (ex: box da imersão, context/templates/
   // newsletter-monthly.md) — distinto de "CLARICE — DIVULGAÇÃO" (checado
   // abaixo por "CLARICE —"). presentRe exige que a linha comece com

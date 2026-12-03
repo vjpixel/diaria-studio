@@ -50,6 +50,16 @@ export function formatPlanoGratuitoSelo(valor: PlanoGratuitoValor): string {
 }
 
 /**
+ * Resultado da leitura do campo (#14679 item 2): união discriminada, sem os
+ * estados impossíveis do antigo `{ selo, error }` (os dois preenchidos, ou os
+ * dois `null`).
+ */
+export type ParsedPlanoGratuitoSelo =
+  | { kind: "ausente" }
+  | { kind: "ok"; selo: PlanoGratuitoSelo }
+  | { kind: "erro"; error: string };
+
+/**
  * Pure: lê o campo do rascunho. Ausente (`undefined`/`null`) = item sem selo.
  * Forma errada (valor fora de sim/não, trecho que não é texto) é erro de
  * estrutura; trecho vazio NÃO é erro aqui, é o "selo sem fonte" que
@@ -57,15 +67,15 @@ export function formatPlanoGratuitoSelo(valor: PlanoGratuitoValor): string {
  *
  * @pure
  */
-export function parsePlanoGratuitoSelo(raw: unknown): { selo: PlanoGratuitoSelo | null; error: string | null } {
-  if (raw === undefined || raw === null) return { selo: null, error: null };
-  if (typeof raw !== "object" || Array.isArray(raw)) return { selo: null, error: 'esperado { "valor": "sim" | "nao", "trecho": "…" }' };
+export function parsePlanoGratuitoSelo(raw: unknown): ParsedPlanoGratuitoSelo {
+  if (raw === undefined || raw === null) return { kind: "ausente" };
+  if (typeof raw !== "object" || Array.isArray(raw)) return { kind: "erro", error: 'esperado { "valor": "sim" | "nao", "trecho": "…" }' };
   const r = raw as Record<string, unknown>;
   const valorRaw = typeof r.valor === "string" ? r.valor.trim().toLowerCase() : r.valor;
   const valor = valorRaw === "não" ? "nao" : valorRaw;
-  if (valor !== "sim" && valor !== "nao") return { selo: null, error: `valor ${JSON.stringify(r.valor)} inválido (use "sim" ou "nao")` };
-  if (r.trecho !== undefined && typeof r.trecho !== "string") return { selo: null, error: "trecho não é texto" };
-  return { selo: { valor, trecho: typeof r.trecho === "string" ? r.trecho.trim() : "" }, error: null };
+  if (valor !== "sim" && valor !== "nao") return { kind: "erro", error: `valor ${JSON.stringify(r.valor)} inválido (use "sim" ou "nao")` };
+  if (r.trecho !== undefined && typeof r.trecho !== "string") return { kind: "erro", error: "trecho não é texto" };
+  return { kind: "ok", selo: { valor, trecho: typeof r.trecho === "string" ? r.trecho.trim() : "" } };
 }
 
 /** Normaliza para a busca literal: caixa, aspas tipográficas e espaços. */
@@ -84,9 +94,27 @@ function normalizeForMatch(s: string): string {
  * Menções a "grátis" que NÃO falam do plano gratuito (#14538, fleet da PR
  * #14672): teste grátis de plano pago ("Start a free trial of Claude Max"),
  * "todos os planos pagos"/"all paid plans". Saem do texto antes do teste.
+ *
+ * As até 4 palavras entre "all"/"todos os" e "paid"/"pagos" nunca são uma
+ * palavra de gratuito (#14689): "all free and paid users" inclui o gratuito, e
+ * engolir o "free" ali fazia `Plano gratuito: não` passar com essa fonte.
  */
-const NOT_FREE_PLAN_RE =
-  /\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b|\b(all|every)\s+(users?|plans?|customers?|subscribers?)?\s*(?:[^\s,.;]+\s+){0,4}?paid\s*(users?|plans?|subscribers?)?\b|\btodos\s+os\s+(planos|usu[áa]rios|assinantes)\s+(?:[^\s,.;]+\s+){0,4}?pag(os|antes)\b/gi;
+const NOT_FREE_WORD_GAP = String.raw`(?:(?!free\b|gratuit|gr[áa]tis\b)[^\s,.;]+\s+){0,4}?`;
+const NOT_FREE_PLAN_RE = new RegExp(
+  String.raw`\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b` +
+    String.raw`|\b(all|every)\s+(users?|plans?|customers?|subscribers?)?\s*${NOT_FREE_WORD_GAP}paid\s*(users?|plans?|subscribers?)?\b` +
+    String.raw`|\btodos\s+os\s+(planos|usu[áa]rios|assinantes)\s+${NOT_FREE_WORD_GAP}pag(os|antes)\b`,
+  "gi",
+);
+/**
+ * Negações que NÃO excluem o gratuito (#14679 item 5): "Free plan users don't
+ * need to pay", "Usuários gratuitos não precisam pagar nada", "Free users, not
+ * just paid ones, can use it". Saem do texto antes do teste de negação. O
+ * verbo depois de "need to" (upgrade, pay, subscribe…) sai junto, para que um
+ * "don't need to upgrade" não caia no "upgrade" de `FREE_NEG_AFTER`.
+ */
+const BENIGN_NEGATION_RE =
+  /\b(?:don't|do\s+not|doesn't|does\s+not|won't|will\s+not|n[ãa]o)\s+(?:need|needs|precisa(?:m|r[ãa]o)?)(?:\s+(?:to|de))?(?:\s+(?:upgrade|pay|subscribe|sign\s+up|pagar|assinar|fazer\s+upgrade))?\b|\bnot\s+(?:just|only)\b|\bn[ãa]o\s+(?:s[óo](?=[\s,.;]|$)|apenas\b|somente\b)/gi;
 /** "sim": a fonte menciona o plano gratuito (ou todos os planos/usuários). */
 const FREE_PLAN_RE = /\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\ball (users|plans)\b|\bevery (user|plan)\b|\btodos os (planos|usu[áa]rios)\b/i;
 /**
@@ -117,7 +145,7 @@ const PAID_PLAN_WORD_RE = /\b(paid|pagos?|assinantes? pagantes?|enterprise)\b/i;
  */
 export function trechoIncluiPlanoGratuito(trecho: string): boolean {
   const t = trecho.replace(NOT_FREE_PLAN_RE, " ");
-  return FREE_PLAN_RE.test(t) && !FREE_PLAN_NEGATED_RE.test(t);
+  return FREE_PLAN_RE.test(t) && !FREE_PLAN_NEGATED_RE.test(t.replace(BENIGN_NEGATION_RE, " "));
 }
 
 /**

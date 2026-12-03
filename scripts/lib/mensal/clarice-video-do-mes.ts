@@ -10,6 +10,13 @@
  * Re-renderizar a mensal a partir do `draft.md` apaga a injeção: rodar o
  * injetor de novo depois (é idempotente).
  *
+ * Desde a #14708 o render da mensal já traz a seção "Vídeo do mês" quando o
+ * `draft.md` tem `**VÍDEO DO MÊS**` (passo 2a-3 da `/diaria-mensal`). Nesse
+ * caso a seção do render SUBSTITUI este bloco: o injetor não injeta nada (e
+ * tira um bloco injetado antes, que duplicaria o vídeo) e devolve
+ * `fromRender: true`. Para mudar o vídeo, editar a seção no draft e
+ * re-renderizar. O bloco próprio segue valendo para HTML sem a seção.
+ *
  * Sem I/O: a CLI (`scripts/clarice-video-do-mes.ts`) faz a chamada à YouTube
  * Data API e a leitura/escrita do arquivo.
  */
@@ -17,11 +24,11 @@ import { COLORS, FONTS } from "../shared/design-tokens.ts";
 import { escHtml } from "../html-escape.ts";
 import { breakBrandDomainAutolink } from "../shared/brand-wordmark.ts";
 import { DIARIA_YOUTUBE_SUBSCRIBE_URL } from "../canonical-urls.ts";
-import { renderKicker } from "./monthly-render.ts";
+import { htmlHasKicker, renderKicker, VIDEO_DO_MES_KICKER } from "./monthly-render.ts";
 
 export const VIDEO_DO_MES_START = "<!-- video-do-mes:start (#12092) -->";
 export const VIDEO_DO_MES_END = "<!-- video-do-mes:end -->";
-export const VIDEO_DO_MES_KICKER = "Vídeo do mês";
+export { VIDEO_DO_MES_KICKER };
 
 /** Shorts vão até 3 min; acima disso é horizontal. */
 export const SHORT_MAX_SECONDS = 180;
@@ -193,8 +200,15 @@ const KICKER_PREFIX = renderKicker("\u0000").split("\u0000")[0];
  * onde estiver e reinserido no lugar certo, nunca duplicado. Sem o kicker do
  * resumo ou sem seção depois dele, lança: injetar num lugar arbitrário seria
  * pior que parar.
+ *
+ * HTML que já traz a seção "Vídeo do mês" do render (#14708): nada é
+ * injetado, `fromRender: true`, e `html` sai sem o bloco injetado antigo, se
+ * havia (`replaced: true` nesse caso).
  */
-export function injectVideoDoMes(html: string, block: string): { html: string; replaced: boolean } {
+export function injectVideoDoMes(
+  html: string,
+  block: string,
+): { html: string; replaced: boolean; fromRender: boolean } {
   let base = html;
   let replaced = false;
   const start = html.indexOf(VIDEO_DO_MES_START);
@@ -206,9 +220,12 @@ export function injectVideoDoMes(html: string, block: string): { html: string; r
     base = html.slice(0, start) + html.slice(after);
     replaced = true;
   }
+  // #14708: o render da mensal já põe a seção VÍDEO DO MÊS no mesmo lugar;
+  // injetar por cima duplicaria o vídeo. A seção do render vence.
+  if (htmlHasKicker(base, VIDEO_DO_MES_KICKER)) return { html: base, replaced, fromRender: true };
   const resumo = base.indexOf(RESUMO_KICKER_TEXT);
   if (resumo < 0) throw new Error('kicker "Resumo do mês" não encontrado no HTML: não sei onde pôr o bloco');
   const tableStart = base.indexOf(KICKER_PREFIX, resumo + RESUMO_KICKER_TEXT.length);
   if (tableStart < 0) throw new Error('nenhuma seção depois do "Resumo do mês": não sei onde pôr o bloco');
-  return { html: base.slice(0, tableStart) + block + "\n" + base.slice(tableStart), replaced };
+  return { html: base.slice(0, tableStart) + block + "\n" + base.slice(tableStart), replaced, fromRender: false };
 }

@@ -41,6 +41,7 @@ import { containsAITerms } from "./lib/ai-relevance.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { isNonEditorialForSource } from "./lib/non-editorial-paths.ts"; // #1559 A, #11338
 import { fetchOgMetadata } from "./lib/extract-og.ts"; // #1559 B
+import { decodeTextEntities } from "./lib/decode-text-entities.ts"; // #14680
 import { recordBraveCredit } from "./lib/brave-credits.ts"; // #1558
 import { getHowToDiscoveryQueries } from "./lib/use-melhor-curation.ts"; // #2278
 import { getNegativeImpactDiscoveryQueries } from "./lib/negative-impact-curation.ts"; // #3916, #3918
@@ -171,8 +172,10 @@ export function processResult(
   return {
     kept: {
       url: r.url,
-      title: r.title.replace(/<\/?strong>/g, ""), // Brave às vezes adiciona highlight tags
-      summary: r.description.replace(/<\/?strong>/g, ""),
+      // Brave às vezes adiciona highlight tags e devolve entidades HTML
+      // (`&#x27;`, `&#215;`) no título/snippet — decodifica aqui (#14680).
+      title: decodeTextEntities(r.title.replace(/<\/?strong>/g, "")),
+      summary: decodeTextEntities(r.description.replace(/<\/?strong>/g, "")),
       source: sourceName,
       ...(date ? { date } : {}),
       type_hint: "noticia",

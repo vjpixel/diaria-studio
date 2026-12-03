@@ -51,6 +51,8 @@ Exemplo negativo real (ciclo 2606-07, #2794): o writer emitiu `DESTAQUE 1 | BRAS
 
 3. **Intro (2-3 frases).** Label `**INTRO**` em negrito (#2794). Abre cena — o que dominou o mês? Tom geral? Não cita os 3 destaques explicitamente. Sem endereçamento direto ao leitor ("Para profissionais de…").
 
+   **Vídeo do mês (#14708): não escrever.** A seção `**VÍDEO DO MÊS**` (título do vídeo linkado + 1 a 3 frases) entra entre o INTRO e o D1 depois de você, por `scripts/monthly-video-do-mes.ts` (passo 2a-3 do `/diaria-mensal`). Não emitir o rótulo nem citar o vídeo no INTRO ou no PARA ENCERRAR.
+
 4. **Para cada destaque (D1, D2, D3)** — estrutura fixa:
    - Cabeçalho (#2794 — SEMPRE em negrito): `**DESTAQUE N | [CATEGORIA]**` + título narrativo (máx. 60 chars). `[CATEGORIA]` deve ser uma **categoria editorial** do mesmo vocabulário do diário diar.ia.br — nunca o nome de uma empresa ou país: `PESQUISA`, `LANÇAMENTO`, `MERCADO`, `CONCEITO`, `FERRAMENTA`, `PRODUTO`, `TENDÊNCIA`, `INDÚSTRIA`, `CULTURA`, `BRASIL`, `OPINIÃO`, `DADOS`, `REGULAÇÃO`. Exemplos: um destaque sobre Anthropic → `INDÚSTRIA`; sobre impacto no emprego brasileiro → `BRASIL`; sobre novo modelo → `LANÇAMENTO`; sobre captação/valuation → `MERCADO`. **Evitar "IA"/"inteligência artificial"/"AI" no título narrativo sempre que a frase continuar clara sem o termo (#4825)** — nomear o agente concreto em vez da categoria. Exceções legítimas: o destaque é sobre a categoria em si, ambiguidade real sem o termo, ou nome próprio/citação/nome de produto.
    - Corpo narrativo (3–4 parágrafos): (1) evento mais marcante; (2) desenvolvimento conectando outras fontes do mês; (3) atores, dados, números — só do `body`/`why` dos inputs, nunca inventados; quando o limite de chars apertar, fundir P3 e P4 em um único parágrafo conclusivo em vez de cortar o fio condutor.
@@ -158,6 +160,7 @@ Da diar.ia.br:
    - `**APRESENTAÇÃO**` presente entre PREVIEW e INTRO, texto literal do boilerplate, com os 3 links corretos (#2913)
    - Intro 2-3 frases sem citar destaques
    - 3 destaques completos (cabeçalho + parágrafos + fio condutor); sem bloco "Para aprofundar"
+   - Nenhum `**VÍDEO DO MÊS**` no seu output: a seção é inserida depois, antes do D1 (#14708)
    - Ordem das seções (#6881, #12040): D1 → CLARICE—DIVULGAÇÃO → D2 → CADASTRO → D3 → CLARICE—TUTORIAL → USE MELHOR → RADAR → É IA? → PARA ENCERRAR — `**CADASTRO**` presente entre D2 e D3, texto fixo literal, CTA com `→`; nenhum `**LIVROS**`
    - D1 ≤ 1.500 chars (prosa + fio); D2/D3 ≤ 1.200 chars cada
    - Use Melhor (até 3) + Radar (até 7), formato `título URL\ndescrição 1-2 frases` (warning se menos; Use Melhor pode estar vazio)

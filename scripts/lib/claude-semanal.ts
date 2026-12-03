@@ -956,13 +956,13 @@ export function parseClaudeSemanalDraft(raw: unknown, expectedWeek: string): Cla
         if (!x || typeof x[f] !== "string" || !(x[f] as string).trim()) fail(`${id}.items[${j}].${f} ausente`);
       }
       const selo = parsePlanoGratuitoSelo(x!.plano_gratuito);
-      if (selo.error !== null) fail(`${id}.items[${j}].plano_gratuito: ${selo.error}`);
+      if (selo.kind === "erro") fail(`${id}.items[${j}].plano_gratuito: ${selo.error}`);
       return {
         title: (x!.title as string).trim(),
         resumo: (x!.resumo as string).trim(),
         como_usar: (x!.como_usar as string).trim(),
         url: (x!.url as string).trim(),
-        ...(selo.selo ? { plano_gratuito: selo.selo } : {}),
+        ...(selo.kind === "ok" ? { plano_gratuito: selo.selo } : {}),
       };
     });
     return { id, items };

@@ -38,6 +38,8 @@ import { FAVICON_DATA_URI } from "../shared/seo-meta.ts";
 import type { Brand } from "../shared/poll-core.ts";
 import {
   CADASTRO_BOX_KICKER,
+  CLARICE_TUTORIAL_BOX_KICKER,
+  VIDEO_DO_MES_KICKER,
   classifySection,
   eiaCreditContent,
   eiaEditionFromYymm,
@@ -116,6 +118,16 @@ function paragraphs(text: string): string {
     })
     .filter(Boolean)
     .join("\n");
+}
+
+/** Seção do vídeo do mês (#14708): mesmo kicker do e-mail, logo depois do resumo. */
+function renderVideoDoMesWeb(body: string): string {
+  const paras = body
+    .split(/\n\n+/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${inline(p.trim().replace(/\n/g, " "))}</p>`)
+    .join("\n");
+  return `<section class="intro">\n${kicker(VIDEO_DO_MES_KICKER)}\n${paras}\n</section>`;
 }
 
 function renderIntroWeb(body: string): string {
@@ -291,6 +303,11 @@ export function draftToWebArticle(input: MonthlyWebRenderInput): { subject: stri
           if (body) parts.push(renderIntroWeb(body));
           break;
         }
+        case "video-do-mes": {
+          const body = chunkBody(chunk);
+          if (body) parts.push(renderVideoDoMesWeb(body));
+          break;
+        }
         case "apresentacao": {
           const body = chunkBody(chunk);
           if (body) parts.push(`<section class="prose">\n${paragraphs(body)}\n</section>`);
@@ -318,6 +335,9 @@ export function draftToWebArticle(input: MonthlyWebRenderInput): { subject: stri
           break;
         case "clarice":
           parts.push(renderBoxWeb(chunk, "Desconto exclusivo"));
+          break;
+        case "clarice-tutorial":
+          parts.push(renderBoxWeb(chunk, CLARICE_TUTORIAL_BOX_KICKER));
           break;
         case "laboratorio":
           parts.push(renderBoxWeb(chunk, "LABORATÓRIO CLARICE"));
@@ -352,6 +372,11 @@ export function draftToWebArticle(input: MonthlyWebRenderInput): { subject: stri
         case "fallback":
           parts.push(`<section class="prose">\n${paragraphs(chunk)}\n</section>`);
           break;
+        default: {
+          // Guard de exaustividade: SectionKind novo sem case aqui não compila (#14708).
+          const unhandled: never = kind;
+          throw new Error(`SectionKind sem render na página web: ${JSON.stringify(unhandled)}`);
+        }
       }
     }
   } finally {
