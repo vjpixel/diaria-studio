@@ -823,7 +823,7 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
   });
 
   it("checkGateTokensReady é pura e normaliza e-mail", () => {
-    assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "]), { ok: true });
-    assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"]).ok, false);
+    assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "], "SYNC"), { ok: true });
+    assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"], "SYNC").ok, false);
   });
 });

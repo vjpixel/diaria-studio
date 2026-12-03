@@ -159,7 +159,7 @@ export const APOIO_GATE_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoio-gate-tokens
 export function checkGateTokensReady(
   subs: readonly SelectableKitSubscriber[],
   tagEmails: readonly string[],
-  syncCommand: string = MANUAL_DE_BOLSO_TAG_SYNC_COMMAND.replace("{publico}", "guia"),
+  syncCommand: string,
 ): { ok: true } | { ok: false; reason: string } {
   if (!kitHasGateTokenField(subs)) {
     return {
