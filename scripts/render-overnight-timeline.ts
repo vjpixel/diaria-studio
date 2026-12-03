@@ -203,6 +203,28 @@ function getEndLabel(tl: IssueTimeline | undefined, status?: string): string {
   return "em andamento";
 }
 
+/** Status gravado pela exclusão por track antes do despacho (#12170). */
+export const OUT_OF_ROUND_BY_TRACK_STATUS = "fora-da-rodada-por-track";
+
+/**
+ * #14683: entrada que a rodada mantém no plano só para a convergência — status
+ * `fora-da-rodada-por-track` (#12170) ou `in_round: false` — e que não tem
+ * nenhum evento no `timeline`. Nunca foi despachada, então a row sairia
+ * `| #N | — | — | — | — |`; com ~70 delas (rodada 261202) a tabela útil
+ * ficava enterrada. Entrada fora da rodada COM evento gravado (ex.: `pulada`
+ * com timestamp) continua na tabela: há dado real a mostrar.
+ */
+export function isOmittedFromTimeline(issue: PlanIssue): boolean {
+  const outOfRound =
+    issue.status === OUT_OF_ROUND_BY_TRACK_STATUS || issue.in_round === false;
+  return outOfRound && getLastEventISO(issue.timeline) === null;
+}
+
+/** Quantas entradas do plano `buildTimelineRows` omite (#14683). */
+export function countOmittedFromTimeline(plan: Plan): number {
+  return normalizeIssues(plan).filter(isOmittedFromTimeline).length;
+}
+
 // ─── core ────────────────────────────────────────────────────────────────────
 
 export interface TimelineRow {
@@ -231,9 +253,11 @@ export interface TimelineRow {
  * tiver dispatch (representante do lote).
  *
  * Uma única passagem sobre plan.issues (agrupamento via Map por batch).
+ * Entradas fora da rodada sem evento no timeline não viram row (#14683,
+ * `isOmittedFromTimeline`); `renderTimeline` cita só a contagem.
  */
 export function buildTimelineRows(plan: Plan): TimelineRow[] {
-  const issues = normalizeIssues(plan);
+  const issues = normalizeIssues(plan).filter((i) => !isOmittedFromTimeline(i));
 
   // ── Passo 1: agrupar issues por batch (manter Set de batches já emitidos) ──
   const batchMap = new Map<string, PlanIssue[]>();
@@ -362,9 +386,14 @@ export function renderTimeline(plan: Plan, opts: RenderTimelineOpts = {}): strin
   const totalLabel = opts.totalLabel ?? "Total da rodada";
 
   const rows = buildTimelineRows(plan);
+  const omitted = countOmittedFromTimeline(plan);
+  const omittedNote =
+    omitted > 0
+      ? `_${omitted} ${omitted === 1 ? "issue fora da rodada (por track) omitida" : "issues fora da rodada (por track) omitidas"} da tabela._`
+      : null;
 
   if (rows.length === 0) {
-    return `## ${title}\n\n_(nenhuma unidade registrada)_\n`;
+    return `## ${title}\n\n_(nenhuma unidade registrada)_\n${omittedNote ? `\n${omittedNote}\n` : ""}`;
   }
 
   const lines: string[] = [];
@@ -379,6 +408,10 @@ export function renderTimeline(plan: Plan, opts: RenderTimelineOpts = {}): strin
   }
 
   lines.push("");
+  if (omittedNote) {
+    lines.push(omittedNote);
+    lines.push("");
+  }
 
   // Total da sessão/rodada
   const total = buildRodadaTotal(plan);
