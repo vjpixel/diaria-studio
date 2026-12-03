@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkSubjectLine, MONTHLY_SUBJECT_MAX_CHARS } from "../scripts/lint-monthly-draft.ts";
+import { findSubjectMonthYear } from "../scripts/lib/mensal/monthly-subject.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
@@ -88,6 +89,21 @@ describe("checkSubjectLine (#14709, #14710)", () => {
   it("o fixture de draft atual da retrospectiva passa", () => {
     const r = checkSubjectLine(read("test/fixtures/retrospectiva-web-9872/draft.md"));
     assert.equal(r.ok, true, r.problems.join("; "));
+  });
+});
+
+describe("assunto ditado em 02-chosen-subject.txt (#14709)", () => {
+  it("findSubjectMonthYear acha o par mês + ano e ignora o mês sozinho", () => {
+    assert.equal(findSubjectMonthYear("diar.ia.br | Novembro 2026 — Anthropic vai à bolsa"), "Novembro 2026");
+    assert.equal(findSubjectMonthYear("diar.ia.br | O que novembro trouxe"), null);
+  });
+
+  it("publish-monthly confere o assunto resolvido (que inclui o 02-chosen-subject.txt) antes de criar a campanha", () => {
+    const src = read("scripts/publish-monthly.ts");
+    const render = src.indexOf("draftToEmail(draft, chosenSubject");
+    const guard = src.indexOf("findSubjectMonthYear(subject)");
+    const campaign = src.indexOf("let campaignName");
+    assert.ok(render > 0 && guard > render && campaign > guard, "guard fora da ordem render → guard → campanha");
   });
 });
 

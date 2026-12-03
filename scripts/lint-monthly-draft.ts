@@ -61,6 +61,7 @@ import {
   cycleToYymm,
 } from "./lib/mensal/monthly-paths.ts";
 import { splitByLabels, normalizeLabel, draftToEmail } from "./lib/mensal/monthly-render.ts";
+import { findSubjectMonthYear } from "./lib/mensal/monthly-subject.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
 import { RESIDUO_BEEHIIV_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
@@ -373,11 +374,6 @@ export function checkImageRenderProbe(draft: string, yymm: string): ImageRenderP
 /** Limite do assunto: mesmo teto de 70 caracteres que o writer-monthly já seguia. */
 export const MONTHLY_SUBJECT_MAX_CHARS = 70;
 
-/** Mês por extenso seguido do ano ("Novembro 2026", "novembro de 2026",
- * "Novembro/2026"). Mês sozinho não conta: o pedido é tirar o par mês + ano. */
-const MONTH_YEAR_RE =
-  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+|\s*\/\s*|\s+)20\d{2}(?!\d)/iu;
-
 export interface SubjectLineCheckResult {
   ok: boolean;
   /** Assuntos lidos do bloco ASSUNTO (itens numerados, ou as linhas não vazias). */
@@ -408,8 +404,8 @@ export function checkSubjectLine(draft: string): SubjectLineCheckResult {
     problems.push(`${subjects.length} opções de assunto; o ciclo leva 1 assunto só, sem teste A/B/C (#14710)`);
   }
   for (const s of subjects) {
-    const m = s.match(MONTH_YEAR_RE);
-    if (m) problems.push(`assunto com mês e ano ("${m[0]}"): ${JSON.stringify(s)} — usar \`diar.ia.br | {ângulo}\` (#14709)`);
+    const m = findSubjectMonthYear(s);
+    if (m) problems.push(`assunto com mês e ano ("${m}"): ${JSON.stringify(s)} — usar \`diar.ia.br | {ângulo}\` (#14709)`);
     if (s.length > MONTHLY_SUBJECT_MAX_CHARS) {
       problems.push(`assunto com ${s.length} caracteres (máx. ${MONTHLY_SUBJECT_MAX_CHARS}): ${JSON.stringify(s)}`);
     }
