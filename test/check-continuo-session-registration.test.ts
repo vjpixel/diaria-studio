@@ -12,7 +12,8 @@ import { describe, it, before, after } from "node:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCheck } from "../scripts/check-continuo-session-registration.ts";
+import { defaultPreScriptLogPath, runCheck } from "../scripts/check-continuo-session-registration.ts";
+import { parsePreScriptRegistrations } from "../scripts/lib/continuo-session-registration-check.ts";
 
 const NOW = "2026-09-10T06:00:00.000Z";
 
@@ -435,3 +436,87 @@ for (const canonical of [true, false]) {
     }
   });
 }
+
+// #14666: o tick cron_5d791ef6fc2c_20261201_141645 registrou pelo pré-script
+// (17:16:45Z, exit=0), mas o evento de fim se perdeu no lifecycle log
+// compartilhado entre máquinas. O pre-script.log local prova o registro.
+describe("#14666 — pre-script.log do cron como 3ª fonte de registro", () => {
+  const PRE_SCRIPT = [
+    "2026-12-01T17:16:44Z hermes-cron-5d791ef6fc2c-20261201T171644Z [register-continuo-tick] início job=5d791ef6fc2c repo=/home/vjpixel/diaria-studio",
+    "2026-12-01T17:16:45Z hermes-cron-5d791ef6fc2c-20261201T171644Z [register-continuo-tick] register tentativa 1/2 exit=0: npm notice run diaria-studio@0.1.0 npx",
+    "npm notice run 'tsx' scripts/lib/session-registry.ts register --kind continuo --session-id hermes-cron-5d791ef6fc2c-20261201T171644Z",
+    "session-registry: registered /home/vjpixel/diaria-studio/data/sessions/continuo-300-hermes-cron-5d791ef6fc2c-20261201T171644Z.json",
+    "",
+  ].join("\n");
+  const NOW_14666 = "2026-12-02T16:30:00.000Z";
+
+  function setup(): { root: string; ticks: string; sessions: string } {
+    const root = mkdtempSync(join(tmpdir(), "registration-prescript-14666-"));
+    const ticks = join(root, "tick-sidecars");
+    const sessions = join(root, "sessions");
+    mkdirSync(ticks);
+    mkdirSync(sessions);
+    writeFileSync(join(ticks, "cron_5d791ef6fc2c_20261201_141645.json"), JSON.stringify({
+      sessionId: "cron_5d791ef6fc2c_20261201_141645",
+      firstAt: "2026-12-01T17:16:52.870Z",
+      lastAt: "2026-12-01T18:00:17.362Z",
+    }));
+    // lifecycle log presente, sem o evento do tick (a linha perdida).
+    writeFileSync(join(root, "session-lifecycle.jsonl"), "");
+    return { root, ticks, sessions };
+  }
+
+  it("sem pre-script.log o caso real alarma (reprodução do falso alarme)", () => {
+    const { root, ticks, sessions } = setup();
+    try {
+      assert.equal(runCheck(ticks, sessions, NOW_14666).status, "alarm");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("com o register exit=0 no pre-script.log o tick conta como registrado", () => {
+    const { root, ticks, sessions } = setup();
+    try {
+      const log = join(root, "pre-script.log");
+      writeFileSync(log, PRE_SCRIPT);
+      const result = runCheck(ticks, sessions, NOW_14666, { preScriptLogPath: log });
+      assert.equal(result.status, "ok", result.reason);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("register com exit não-zero (ou log ausente) nunca prova registro", () => {
+    const { root, ticks, sessions } = setup();
+    try {
+      const log = join(root, "pre-script.log");
+      writeFileSync(log, PRE_SCRIPT.replace("exit=0", "exit=1"));
+      assert.equal(runCheck(ticks, sessions, NOW_14666, { preScriptLogPath: log }).status, "alarm");
+      assert.equal(
+        runCheck(ticks, sessions, NOW_14666, { preScriptLogPath: join(root, "ausente.log") }).status,
+        "alarm",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("parsePreScriptRegistrations só aceita a linha de register exit=0", () => {
+    assert.deepEqual(parsePreScriptRegistrations(PRE_SCRIPT), [{
+      sessionId: "hermes-cron-5d791ef6fc2c-20261201T171644Z",
+      startedAt: "2026-12-01T17:16:45Z",
+      lastHeartbeat: null,
+    }]);
+  });
+
+  it("defaultPreScriptLogPath segue a precedência do register-continuo-tick.sh", () => {
+    assert.equal(defaultPreScriptLogPath({ HERMES_CONTINUO_PRE_SCRIPT_LOG: "/x/p.log", HOME: "/h" }), "/x/p.log");
+    assert.equal(defaultPreScriptLogPath({ HERMES_CRON_OUTPUT_DIR: "/o", HOME: "/h" }), join("/o", "pre-script.log"));
+    assert.equal(
+      defaultPreScriptLogPath({ HOME: "/h" }),
+      join("/h", ".hermes", "cron", "output", "5d791ef6fc2c", "pre-script.log"),
+    );
+    assert.equal(defaultPreScriptLogPath({}), undefined);
+  });
+});
