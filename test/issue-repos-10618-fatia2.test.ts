@@ -1,3 +1,4 @@
+import { sessionLifecycleLogPath as localLifecyclePath } from "../scripts/lib/session-registry.ts";
 /**
  * #10618, fatia 2 — issues do vjpixel/diaria-design nas rodadas:
  *   1. `session-registry`: claim/is-claimed/unclaim de `owner/repo#N` de repo
@@ -514,7 +515,7 @@ describe("#10618 fatia 2 (fleet itens 5, 12, 13) — sweep, lifecycle e janela d
     registerSession(root, "develop", "sess-l", { tag: "host", startedAt: now });
     claimIssueCheckAndSet(root, "develop", "sess-l", { repo: DESIGN, number: 21 }, "host", now);
     endSession(root, "develop", "sess-l", "host");
-    const lines = readFileSync(join(root, "data", "session-lifecycle.jsonl"), "utf8").trim().split("\n");
+    const lines = readFileSync(localLifecyclePath(root), "utf8").trim().split("\n");
     const ev = lines.map((l) => JSON.parse(l)).find((e) => e.sessionId === "sess-l");
     assert.deepEqual(ev.claimed_foreign_issues, ["vjpixel/diaria-design#21"]);
     assert.deepEqual(ev.claimed_foreign_issues_ever, ["vjpixel/diaria-design#21"]);

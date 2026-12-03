@@ -1,3 +1,4 @@
+import { sessionLifecycleLogPath as localLifecyclePath } from "../scripts/lib/session-registry.ts";
 /**
  * test/sweep-continuo-orphan-sessions.test.ts (#10002)
  *
@@ -191,7 +192,7 @@ describe("sweepContinuoOrphanSessions — I/O num repo temporário (#10002)", ()
   });
 
   it("encerramento grava \"swept-without-end\" no lifecycle, nunca \"ended\" (#10020)", () => {
-    const logPath = join(root, "data", "session-lifecycle.jsonl");
+    const logPath = localLifecyclePath(root);
     rmSync(logPath, { force: true });
     write(rec("lifecycle"));
     const r = sweepContinuoOrphanSessions(root, { ...opts });
