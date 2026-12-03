@@ -127,7 +127,7 @@ function renderVideoDoMesWeb(body: string): string {
     .filter((p) => p.trim())
     .map((p) => `<p>${inline(p.trim().replace(/\n/g, " "))}</p>`)
     .join("\n");
-  return `<section class="intro">\n${kicker("Vídeo do mês")}\n${paras}\n</section>`;
+  return `<section class="intro">\n${kicker(VIDEO_DO_MES_KICKER)}\n${paras}\n</section>`;
 }
 
 function renderIntroWeb(body: string): string {
