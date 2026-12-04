@@ -416,6 +416,38 @@ record_review_session_failure() {
 $tail_out"
 }
 
+# #14667: review transportado. O `update-branch` do #13641 cria um HEAD que só
+# traz a base mergeada; `check-continuo-review-stale.ts` sai 11 quando o diff
+# da PR contra a base é o mesmo (patch-id) do SHA que já teve approve, e manda
+# no JSON o corpo do comentário com o marcador `continuo-review` do HEAD atual.
+# Sem isto, cada merge da base custava uma sessão de review paga sobre o mesmo
+# diff, a cada tick, e duas falhas de sessão num desses SHAs esgotavam o teto do
+# #8445 (`re-review-esgotado`, PR #14614). Retorna 1 se não postou: o chamador
+# pula a PR neste tick (no próximo o checker sai 11 de novo, sem tentativa
+# consumida). `>&2` no `gh pr comment` pelo mesmo motivo do #8532.
+post_review_carry_over() {
+  local pr="$1" stale_out="$2" body="" post_out="" post_rc=0
+  body=$(printf '%s' "$stale_out" | jq -r '.carryOverComment // empty' 2>/dev/null) || body=""
+  if [ -z "$body" ]; then
+    echo "[continuo-pr-review] PR #$pr: transporte de review sem corpo no JSON do checker — pulando esta rodada" >&2
+    INFRA_ERRORS=$((INFRA_ERRORS + 1))
+    log_infra_error "$pr" "review_carry_over_body" "JSON do check-continuo-review-stale.ts sem carryOverComment: $stale_out"
+    return 1
+  fi
+  set +e
+  post_out=$(gh pr comment "$pr" --body "$body" 2>&1)
+  post_rc=$?
+  set -e
+  if [ "$post_rc" -ne 0 ]; then
+    echo "[continuo-pr-review] PR #$pr: falha ao postar o review transportado (rc=$post_rc) — pulando esta rodada: $post_out" >&2
+    INFRA_ERRORS=$((INFRA_ERRORS + 1))
+    log_infra_error "$pr" "review_carry_over_rc=$post_rc" "$post_out"
+    return 1
+  fi
+  echo "[continuo-pr-review] PR #$pr: HEAD só com a base mergeada — review approve transportado, sem sessão nova (#14667): $post_out" >&2
+  return 0
+}
+
 # #14667: apaga o arquivo temporário da saída da sessão de review. Chamada
 # no fluxo normal e pelo trap armado em volta da sessão (scheduler matando o
 # script no meio dela não deixa o `mktemp` órfão em /tmp).
@@ -1041,7 +1073,9 @@ for PR_ITEM in $PR_ITEMS; do
     # outro resultado (fresh/unknown/falha de infra) mantém o caminho de
     # sempre, então o custo extra é 1 review por push real, nunca por tick.
     set +e
-    npx tsx scripts/check-continuo-review-stale.ts --pr "$PR" >/dev/null 2>&1
+    # #14667: `--git-cwd` aponta o checkout do repo da PR (o design tem o seu),
+    # onde o checker compara o diff da PR no SHA revisado e no HEAD atual.
+    STALE_OUT=$(npx tsx scripts/check-continuo-review-stale.ts --pr "$PR" --git-cwd "$REVIEW_CWD" 2>/dev/null)
     STALE_RC=$?
     set -e
     # 10 (STALE_EXIT_CODE), nunca 1: Node/tsx saem 1 em qualquer exceção não tratada,
@@ -1051,6 +1085,12 @@ for PR_ITEM in $PR_ITEMS; do
       echo "[continuo-pr-review] PR #$PR: review cobre um SHA anterior ao HEAD atual — re-revisando (#8445)" >&2
       AUTH_RC=1
     else
+      # #14667: 11 = HEAD novo só com a base mergeada sobre um SHA com approve.
+      # Posta o marcador transportado ANTES do gate, que o lê como review do HEAD
+      # atual. Falha ao postar pula a PR neste tick (sem gate, que escalaria).
+      if [ "$STALE_RC" -eq 11 ] && ! post_review_carry_over "$PR" "$STALE_OUT"; then
+        continue
+      fi
       # #6926: deixou de ser skip incondicional. Já existe review independente
       # — pular a REVISÃO (não revisar de novo à toa), mas ir direto ao
       # portão de merge. `check-continuo-merge-gate.ts` auto-deriva o SHA
