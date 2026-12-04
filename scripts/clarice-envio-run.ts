@@ -17,14 +17,13 @@
  *   - O freio de volume é o motor NOVO (`clarice-envio-risk.ts` +
  *     `scripts/lib/clarice-envio-policy.ts`, #5025) — NUNCA o semáforo
  *     antigo do dashboard, que inclui abertura.
- *   - O teste A/B/C decide sozinho pra `continuar`/`travar`
- *     (`recommendAbcAction`, já determinístico); `iniciar` (abrir teste
- *     novo, exige 3 assuntos que só o editor escreve) ABORTA — decisão do
- *     editor 260811. **#5055:** quando o editor ENCERROU o teste
- *     (`data/clarice-abc-state.json`), esse cálculo nem corre — o estado
- *     gravado força `travar` e o teste NUNCA reabre por recálculo.
- *   - Assunto(s) são HERDADOS da onda anterior do mesmo ciclo
- *     (`resolveInheritedSubjects`), nunca digitados.
+ *   - Assunto ÚNICO por ciclo, sem teste A/B/C de assunto (#14710, decisão
+ *     do editor de 03/12/2026): a onda sai com o assunto do ciclo que a
+ *     prontidão resolveu (`resolveSubjectForCycle`: campanhas do ciclo, ou
+ *     `_internal/02-chosen-subject.txt` na 1ª onda), nunca digitado, nunca
+ *     herdado de outro ciclo. Sem ele o ciclo não fica "pronto" e a rodada
+ *     pausa. O estado global `data/clarice-abc-state.json` (#5055) não é
+ *     mais lido.
  *   - `--send-test`/`review-test-email` são REMOVIDOS do caminho — decisão
  *     do editor 260811 (o HTML é o mesmo da edição inteira do ciclo, já
  *     revisado na Etapa 4 do `/diaria-mensal`; era o último LLM no caminho
@@ -60,7 +59,7 @@
  *
  * Exit codes:
  *   0 — sucesso (agendado / rodada sem ação legítima — pausado, ciclo não
- *       pronto, fila insuficiente, sem volume, abc "iniciar")
+ *       pronto, fila insuficiente, sem volume)
  *   1 — erro duro (guard abortou, sub-script falhou, exceção inesperada,
  *       lock já detido por outra rodada)
  *   2 — agendamento INCERTO em pelo menos 1 célula (POST aceito, GET-verify
@@ -109,12 +108,6 @@ import {
   type ClariceEnvioBaseCollapseState,
 } from "./lib/clarice-envio-halt.ts";
 import { RAMP_BASE_COLLAPSE_MIN_FRACTION } from "./lib/shared/clarice-weekly-plan.ts";
-import {
-  readClariceAbcState,
-  lockedSubjectFromState,
-  describeAbcState,
-  type ClariceAbcStateRead,
-} from "./lib/clarice-abc-state.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { acquireEnvioLock, releaseEnvioLock, LockHeldError } from "./lib/clarice-envio-lock.ts";
 import { computeExpectedEnvioCycle } from "./lib/clarice-envio-cycle.ts";
@@ -322,19 +315,13 @@ export interface EnvioRunDeps {
   isEnabled: () => boolean;
   execMode: () => "local" | "cloud";
   resolveLatestCycle: () => ResolveLatestMonthlyCycleResult;
-  /** #5055 — estado durável do teste A/B/C. Injetado (e não lido de
-   * `rootDir` no meio da rodada) pelo mesmo motivo de `isEnabled`: sem o
-   * seam, os testes de integração desta função leriam o `data/` REAL da
-   * máquina e o assunto travado em produção vazaria pras asserções. */
-  readAbcState: () => ClariceAbcStateRead;
   /** #5058 — sleep injetável (mesmo padrão de `_sleep` em brevo-client.ts).
    * Usado só pelo retry de falha TRANSITÓRIA de `clarice-plan-wave` — sem o
    * seam, os testes de retry esperariam de verdade (minutos). */
   sleep: (ms: number) => Promise<void>;
   /** #9308 — config do teste A/B de CONTEÚDO do ciclo
    * (`data/monthly/{ciclo}/_internal/ab-test.json`), ou `null`. Opcional:
-   * ausente = sem teste (mesmo seam de `readAbcState` — teste nunca lê o
-   * `data/` real). Config presente mas inválida LANÇA → rodada aborta. */
+   * ausente = sem teste (teste nunca lê o `data/` real). Config presente mas inválida LANÇA → rodada aborta. */
   readAbTest?: (cycle: string) => ClariceAbTestConfig | null;
   /** #9333 — `true` se o manifest `{key}-manifest.json` da onda já existe em disco no ciclo. */
   waveManifestExists?: (cycle: string, key: string) => boolean;
@@ -413,8 +400,8 @@ export interface EnvioPlanProposal {
   queueAvailable: number;
   brevoCredits: number | null;
   mvOnDemand: { deficit: number; estimatedCostUsd: number; backlogAvailable: boolean };
-  abcAction: "continuar" | "travar";
-  subjects: InheritedSubjects;
+  /** #14710 — o assunto único do ciclo que a onda vai usar. */
+  subject: string;
 }
 
 /**
@@ -446,7 +433,6 @@ export function productionDeps(rootDir: string = ROOT): EnvioRunDeps {
     isEnabled: () => isClariceEnvioEnabled(rootDir),
     execMode: () => detectExecMode({ projectRoot: rootDir }),
     resolveLatestCycle: () => resolveLatestMonthlyCycleFromDisk(),
-    readAbcState: () => readClariceAbcState(rootDir),
     sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
     readAbTest: (cycle: string) => readClariceAbTest(resolveMonthlyDir(cycle)),
     waveManifestExists: (cycle: string, key: string) =>
@@ -687,135 +673,6 @@ async function stepWithTransientRetry<T = unknown>(
     },
     makeAbort: (message) => new EnvioAbort(message),
   });
-}
-
-// ---------------------------------------------------------------------------
-// Herança de assunto — decisão do editor 260811 (nunca digitado).
-// ---------------------------------------------------------------------------
-
-interface ParsedWaveKey {
-  n: number;
-  cell: "A" | "B" | "C" | null;
-}
-
-/** `waveKey()` de clarice-wave-plan.ts é `d{n}-{3 letras}{dd}(-{cell})?` — parse inverso pra extrair `n`/célula sem reimplementar a geração. */
-function parseWave(key: string): ParsedWaveKey | null {
-  const m = /^d(\d+)-[a-z]{3}\d{2}(?:-([ABC]))?$/.exec(key);
-  if (!m) return null;
-  return { n: Number(m[1]), cell: (m[2] as "A" | "B" | "C" | undefined) ?? null };
-}
-
-// União discriminada por `mode` (achado do type-design-analyzer no review da
-// PR): a versão anterior tinha `single`/`byCell` como opcionais INDEPENDENTES
-// dentro do mesmo `ok:true` — permitia estados impossíveis (`{ok:true}` vazio,
-// os dois presentes ao mesmo tempo) e obrigava o call site a usar `!` (non-null
-// assertion) reconstruindo a correlação certa/errada a partir de `abcAction`
-// em vez de deixar o PRÓPRIO tipo garantir isso. Com `mode`, o call site troca
-// os dois `!` por um `switch`/ternário exaustivo sobre `inherited.mode`.
-export type InheritedSubjects =
-  | { ok: true; mode: "single"; subject: string }
-  | { ok: true; mode: "byCell"; subjects: Record<"A" | "B" | "C", string> }
-  | { ok: false; reason: string };
-
-/**
- * Herda o(s) assunto(s) da onda MAIS RECENTE do mesmo ciclo — nunca digitado
- * (achado do review da #5025: SKILL.md afirmava que `renderWaveProposal`
- * mostra "todo valor que vira escrita na Brevo", mas o assunto nunca
- * aparecia ali; aqui ele tem fonte determinística única).
- *
- * `travar` — pega o assunto da onda SEM célula (key sem sufixo -A/-B/-C) de
- * maior `n`. Se não houver NENHUMA onda sem célula ainda (ver `winner`
- * abaixo), cai pro assunto da CÉLULA VENCEDORA. `continuar` — pega, POR
- * CÉLULA, a onda com aquela célula de maior `n`; se QUALQUER célula não
- * tiver precedente, falha (não inventa).
- *
- * `lockedSubject` (#5055) — quando o editor ENCERROU o teste
- * (`data/clarice-abc-state.json`), o assunto travado ali tem precedência
- * sobre qualquer herança: ele é a decisão explícita, e herdar seria
- * reconstruir por inferência algo que já está escrito. É também a única
- * escrita legítima de um assunto "digitado" no fluxo — feita 1× pelo editor,
- * num comando dedicado, não a cada rodada.
- *
- * `winner` — achado HIGH do code-reviewer no review da PR: sem este
- * fallback, a automação TRAVA PRA SEMPRE no exato momento em que um teste
- * A/B/C conclui POR CÁLCULO (sem estado gravado). A 1ª vez que
- * `recommendAbcAction` devolve `"travar"`, `state.waves` só tem entradas
- * `-A/-B/-C` (o não-célula que este ramo procura só existe DEPOIS de uma
- * rodada `travar` bem-sucedida), e o dia seguinte recalcularia o MESMO
- * `travar` e falharia da MESMA forma outra vez: um deadlock de bootstrap,
- * não um erro de 1 dia. `winner` (`proposal.abc.winner`) é um precedente
- * REAL e testado — a célula que já provou ser a vencedora — então usar o
- * assunto dela pra "destravar" o teste é consistente com a decisão #4657 (o
- * cálculo já é determinístico; só a ESCRITA de um assunto NOVO exige o
- * editor). Continua valendo pro caminho calculado; o `lockedSubject` acima
- * simplesmente torna o deadlock impossível quando há estado gravado.
- */
-export interface InheritedSubjectsInput {
-  waves: ReadonlyArray<Pick<WaveState, "key" | "subject">>;
-  abcAction: "continuar" | "travar";
-  /** Célula vencedora calculada, quando houver. Ver `winner` na docstring. */
-  winner?: "A" | "B" | "C" | null;
-  /** Assunto travado no estado durável (#5055). Ver acima. */
-  lockedSubject?: string | null;
-}
-
-// Objeto de opções e não 4 posicionais (achado MEDIUM do type-design-analyzer
-// no review da PR #5057): `winner` e `lockedSubject` são ambos
-// nulláveis-e-parecidos, e `f(waves, "travar", "B", "Assunto...")` obrigava a
-// consultar a assinatura pra saber qual é qual. É também a convenção local —
-// `proposeNextVolume({...})` neste mesmo arquivo e `recommendAbcAction(t, {...})`
-// no módulo vizinho já usam opções nomeadas.
-export function resolveInheritedSubjects(input: InheritedSubjectsInput): InheritedSubjects {
-  const { waves, abcAction, winner = null, lockedSubject = null } = input;
-
-  if (abcAction === "travar") {
-    if (lockedSubject) return { ok: true, mode: "single", subject: lockedSubject };
-
-    let best: { n: number; subject: string } | null = null;
-    for (const w of waves) {
-      const parsed = parseWave(w.key);
-      if (!parsed || parsed.cell !== null || !w.subject) continue;
-      if (!best || parsed.n > best.n) best = { n: parsed.n, subject: w.subject };
-    }
-    if (best) return { ok: true, mode: "single", subject: best.subject };
-
-    if (winner) {
-      let bestCell: { n: number; subject: string } | null = null;
-      for (const w of waves) {
-        const parsed = parseWave(w.key);
-        if (!parsed || parsed.cell !== winner || !w.subject) continue;
-        if (!bestCell || parsed.n > bestCell.n) bestCell = { n: parsed.n, subject: w.subject };
-      }
-      if (bestCell) return { ok: true, mode: "single", subject: bestCell.subject };
-    }
-
-    return {
-      ok: false,
-      reason:
-        `travar: nenhuma onda anterior SEM célula, nem da célula vencedora ` +
-        `(${winner ?? "desconhecida"}), encontrada neste ciclo pra herdar assunto.`,
-    };
-  }
-
-  const bestByCell: Record<"A" | "B" | "C", { n: number; subject: string } | null> = { A: null, B: null, C: null };
-  for (const w of waves) {
-    const parsed = parseWave(w.key);
-    if (!parsed || !parsed.cell || !w.subject) continue;
-    const cur = bestByCell[parsed.cell];
-    if (!cur || parsed.n > cur.n) bestByCell[parsed.cell] = { n: parsed.n, subject: w.subject };
-  }
-  const missing = (["A", "B", "C"] as const).filter((c) => !bestByCell[c]);
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      reason: `continuar: sem assunto herdável pra célula(s) ${missing.join(", ")} neste ciclo — 1ª onda de um teste A/B/C precisa do editor (abc.action="iniciar", fora do escopo desta automação).`,
-    };
-  }
-  return {
-    ok: true,
-    mode: "byCell",
-    subjects: { A: bestByCell.A!.subject, B: bestByCell.B!.subject, C: bestByCell.C!.subject },
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,7 +932,10 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     // que `mvOnDemandPlan` já saia dimensionado contra o volume que o editor
     // pediu, não só contra o que a política proporia sozinha — inclusive no
     // `--plan-only` (JSON que a skill mostra ANTES de rodar MV de verdade).
+    // #14710 — `--subject`: a prévia mostra o MESMO assunto do ciclo que a
+    // onda vai usar (o de `readiness`, validado no Passo 2).
     const planWaveArgs = ["--cycle", cycle, "--dates", sendDate, "--json"];
+    if (readiness.subject) planWaveArgs.push("--subject", readiness.subject);
     if (requestedVolume !== undefined) planWaveArgs.push("--target-volume", String(requestedVolume));
     const planStep = await stepWithTransientRetry<WaveProposal>(
       deps,
@@ -1248,92 +1108,28 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
       }
     }
 
-    // --- Teste A/B/C — decide sozinha continuar/travar; iniciar exige o editor. ---
-    report.section("Passo 2 — Teste A/B/C");
-    // #5055: o estado durável é lido AQUI só pra relatar e pra alimentar
-    // `resolveInheritedSubjects`. Quem já o aplicou na RECOMENDAÇÃO foi o
-    // `clarice-plan-wave.ts` acima (que lê o mesmo arquivo) — não há duas
-    // fontes de verdade, há um arquivo e dois leitores.
-    const abcState = deps.readAbcState();
-    if (abcState.invalidReason) report.note(`⚠️  estado do teste A/B/C ilegível (${abcState.invalidReason}) — tratando como ABERTO.`);
-    report.note(describeAbcState(abcState));
-    if (abcState.rationale) report.note(`motivo registrado pelo editor: ${abcState.rationale}`);
-    // #14732: o estado A/B/C é global e pode carregar o assunto de um ciclo
-    // anterior (#14710); o assunto do ciclo (`readiness.subject`) é o que
-    // destravou a prontidão. Divergência é só aviso — o estado gravado segue
-    // sendo o assunto enviado, como antes.
-    const stateLock = lockedSubjectFromState(abcState);
-    if (stateLock && readiness.subject && stateLock !== readiness.subject) {
-      report.note(
-        `⚠️  assunto travado no estado A/B/C ("${stateLock}") difere do assunto resolvido para o ciclo ${cycle} ` +
-          `("${readiness.subject}"). A onda sai com o do estado; se ele for de um ciclo anterior, rode ` +
-          `\`npx tsx scripts/lib/clarice-abc-state.ts --close --subject "..."\` antes do disparo.`,
-      );
-    }
-    report.note(`recomendação: ${proposal.abc.action} (métrica: ${proposal.abc.metric}). ${proposal.abc.rationale}`);
-    // #5055 — divergência entre os DOIS leitores do mesmo arquivo é BUG, não
-    // estado normal, e o guard é BIDIRECIONAL de propósito (achado do review
-    // da PR #5057).
-    //
-    // Há duas leituras separadas no tempo: `clarice-plan-wave.ts` lê cedo, no
-    // início do seu `main()`, e assa a decisão no JSON que devolve; este
-    // processo lê de novo alguns segundos depois (acima). Os DOIS resolvem a
-    // raiz por `import.meta.url` e o spawn fixa `cwd: rootDir`, então a raiz
-    // nunca diverge — o que PODE divergir é o CONTEÚDO, se o editor rodar
-    // `--close`/`--reopen` exatamente na janela entre as duas leituras.
-    //
-    // Checar só "encerrado ⇒ travar" cobria uma direção. A outra é pior de
-    // enxergar: um `--reopen` que cai no meio da rodada deixa o proposal com
-    // `travar` (da leitura velha) e o estado com `aberto` (da nova); sem
-    // `lockedSubject`, `resolveInheritedSubjects` cairia na busca de
-    // precedente e reusaria em silêncio o assunto que o editor ACABOU de
-    // destravar. Por isso comparamos a INTENÇÃO dos dois lados.
-    //
-    // `metric === "nenhuma"` com `action === "travar"` identifica exatamente o
-    // ramo `lockedSubject` de `recommendAbcAction` — um `travar` CALCULADO
-    // sempre declara `metric: "clique"`, e `iniciar` nunca é `travar`.
-    const planWaveUsedLock = proposal.abc.action === "travar" && proposal.abc.metric === "nenhuma";
-    const stateSaysClosed = abcState.status === "encerrado";
-    if (planWaveUsedLock !== stateSaysClosed) {
+    // --- Passo 2: assunto ÚNICO do ciclo (#14710). Sem teste A/B/C de
+    // assunto: o assunto é o que a prontidão do ciclo resolveu
+    // (`resolveSubjectForCycle` — campanhas do ciclo, ou o
+    // `_internal/02-chosen-subject.txt` na 1ª onda), nunca um estado global
+    // que pode carregar o assunto de um ciclo anterior. `readiness` só chega
+    // aqui com `cycle` não-nulo, e aí `subject` também é (ver
+    // `resolveLatestMonthlyCycle`); o guard abaixo é defesa contra uma deps
+    // injetada que quebre esse contrato. ---
+    report.section("Passo 2 — Assunto do ciclo");
+    const subject = typeof readiness.subject === "string" ? readiness.subject.trim() : "";
+    if (!subject) {
       throw new EnvioAbort(
-        stateSaysClosed
-          ? `❌ estado gravado diz teste A/B/C ENCERRADO (assunto "${abcState.subject}"), mas clarice-plan-wave ` +
-              `devolveu abc.action="${proposal.abc.action}" (métrica "${proposal.abc.metric}") — não aplicou a trava. ` +
-              `Não vou mandar 3 assuntos depois de o teste ter sido encerrado. Verifique ` +
-              `data/clarice-abc-state.json e rode de novo (#5055).`
-          : `❌ clarice-plan-wave travou o assunto, mas o estado lido agora diz teste A/B/C ABERTO — o arquivo ` +
-              `mudou no meio da rodada (--close/--reopen concorrente) ou ficou ilegível. Não vou reusar por ` +
-              `inferência um assunto que pode ter acabado de ser destravado. Rode de novo (#5055).`,
+        `❌ assunto do ciclo ${cycle} desconhecido — a onda nunca sai com assunto herdado de outro ciclo nem inventado (#14710). ` +
+          `Grave data/monthly/${cycle}/_internal/02-chosen-subject.txt (Etapa 2 do /diaria-mensal) e rode de novo.`,
       );
     }
-
-    if (proposal.abc.action === "iniciar") {
-      report.note("abc.action=\"iniciar\" exige 3 assuntos novos que só o editor escreve — automação não decide sozinha (#4657/decisão 260811). Pausando.");
-      const reportId = `envio-${aammdd}-abc-iniciar`;
-      writeAndRegisterReport(deps, reportId, `diar.ia.br Clarice envio ${aammdd} — teste A/B/C precisa do editor`, report.build());
-      return { code: 0, reportId, reportMarkdown: report.build() };
+    report.note(`assunto único do ciclo ${cycle}: "${subject}" (sem teste A/B/C de assunto, #14710).`);
+    if (proposal.subject && proposal.subject !== subject) {
+      report.note(
+        `⚠️  a prévia do clarice-plan-wave mostrou outro assunto ("${proposal.subject}") — a onda sai com o do ciclo acima.`,
+      );
     }
-
-    const abcAction = proposal.abc.action; // "continuar" | "travar"
-    // #7555: ressalva do teste A/B/C (ex.: "Poder baixo") é sobre
-    // significância estatística do TESTE, não sobre segurança de crescer a
-    // BASE — a #6888 decidiu passo fixo de 10%/dia SEMPRE, e este freio não
-    // estava no escopo dela. `abcCaveatNote` é só observação no relatório;
-    // não entra em `effectiveStep` (ver abaixo).
-    let abcCaveatNote: string | null = null;
-    if (proposal.abc.caveats.length > 0) {
-      abcCaveatNote = `ressalvas no teste A/B/C: ${proposal.abc.caveats.join("; ")}`;
-      report.note(`⚠️  ${abcCaveatNote} — passo fixo de crescimento da base (#6888) segue aplicado normalmente; a ressalva afeta só a leitura do teste A/B/C em si.`);
-    }
-
-    // --- Assunto(s) herdado(s). ---
-    const inherited = resolveInheritedSubjects({
-      waves: proposal.state.waves,
-      abcAction,
-      winner: proposal.abc.winner,
-      lockedSubject: lockedSubjectFromState(abcState),
-    });
-    if (!inherited.ok) throw new EnvioAbort(`❌ ${inherited.reason}`);
 
     // --- Passo 3: risco de ISP (motor novo — abertura NUNCA freia, #5025). ---
     report.section("Passo 3 — Risco de ISP (freio + acelerador)");
@@ -1386,11 +1182,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     if (risk.staleNote) report.note(`⚠️  ${risk.staleNote}`);
 
     // #7555: só "onda perdida" (`missed`) zera o passo fixo — é o único
-    // motivo real de segurança (agendamento não confirmado). Ressalvas do
-    // teste A/B/C (`abcCaveatNote`) NUNCA zeram: são sobre o TESTE, não
-    // sobre o freio de crescimento da #6888 (issue original desse freio,
-    // #6793/#6888, tratava só do risco de ISP — o A/B/C é mecanismo
-    // separado que ninguém revisou à luz da decisão "crescer sempre").
+    // motivo real de segurança (agendamento não confirmado).
     const effectiveStep = missed ? 0 : risk.step;
     if (missed && risk.step > 0) report.note(`passo fixo calculado seria +${(risk.step * 100).toFixed(1)}%, zerado por onda perdida (ver acima).`);
 
@@ -1456,8 +1248,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
           estimatedCostUsd: proposal.mvOnDemandPlan.estimatedCostUsd,
           backlogAvailable: proposal.mvOnDemandPlan.byCohort.length > 0,
         },
-        abcAction,
-        subjects: inherited,
+        subject,
       };
       return { code: 0, reportId: "", reportMarkdown: "", plan };
     }
@@ -1663,44 +1454,29 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
       return { code: 1, reportId, reportMarkdown: report.build() };
     }
     const waveKeyBase = waveKey(n, sendDate);
-    report.note(`onda d${n} · ${sendDate} · chave base "${waveKeyBase}" · teste A/B/C: ${abcAction}.`);
+    report.note(`onda d${n} · ${sendDate} · chave base "${waveKeyBase}" · assunto único do ciclo.`);
 
     // #9314 — validações de teste (horário / A/B de conteúdo, incl. leitura do
     // ab-test.json) rodam ANTES do build-segment: ele grava os selecionados em
     // sent-or-queued.json, e abortar depois deixaria esses contatos presos até o
     // desbloqueio de órfãos (#8038).
-    // #5140 — teste de HORÁRIO. Só entra quando o de ASSUNTO está travado:
-    // as duas dimensões dividem a MESMA onda, e rodar as duas juntas produz
-    // 3×N células pequenas demais pra qualquer leitura, com os dois efeitos
-    // confundidos. `abcAction === "travar"` é o sinal de que o A/B/C acabou
-    // (hoje vindo do `clarice-abc-state.json` `encerrado`, #5055).
+    // #5140 — teste de HORÁRIO: N células, mesmo assunto (o do ciclo — não há
+    // mais teste A/B/C de assunto pra disputar a mesma onda, #14710).
     const hourTest = readClariceHourTestState(deps.rootDir);
     if (hourTest.degraded) {
       report.note(`⚠️  estado do teste de horário ilegível — seguindo SEM teste de horário. ${hourTest.degradedReason}`);
     }
-    const hourCells = hourTest.status === "ativo" && abcAction === "travar" ? hourTest.hoursBrt : null;
-    if (hourTest.status === "ativo" && abcAction !== "travar") {
-      report.note(
-        "⚠️  teste de horário ATIVO mas o A/B/C de assunto não está travado — teste de horário PULADO nesta onda. " +
-          "Duas dimensões na mesma onda confundem os efeitos e fragmentam a base; encerre o de assunto primeiro " +
-          "(`npx tsx scripts/lib/clarice-abc-state.ts --close ...`).",
-      );
-    }
+    const hourCells = hourTest.status === "ativo" ? hourTest.hoursBrt : null;
 
     // #9308 — teste A/B de CONTEÚDO (caixa): 2 células VA/VB, mesmo assunto
-    // e horário, HTML por braço. Não combina com A/B/C de assunto nem com o
-    // de horário (efeitos confundidos) — aborta em vez de escolher um.
+    // e horário, HTML por braço. Não combina com o de horário (efeitos
+    // confundidos) — aborta em vez de escolher um.
     const abTest = deps.readAbTest ? deps.readAbTest(cycle) : null;
     if (abTest) {
       if (hourCells) {
         throw new EnvioAbort(
           `❌ teste A/B de conteúdo ("${abTest.label}", ab-test.json) e teste de HORÁRIO ativos ao mesmo tempo — ` +
             "duas dimensões na mesma onda confundem os efeitos. Encerre um dos dois.",
-        );
-      }
-      if (abcAction !== "travar") {
-        throw new EnvioAbort(
-          `❌ teste A/B de conteúdo ("${abTest.label}", ab-test.json) exige o A/B/C de assunto travado (abcAction="${abcAction}").`,
         );
       }
       report.note(`teste A/B de CONTEÚDO ativo ("${abTest.label}") — células VA × VB, 50/50, HTML por braço (#9308).`);
@@ -1760,7 +1536,7 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     } else if (hourCells) {
       splitArgs.push("--hour-cells", hourCells.join(","));
       report.note(`teste de horário ATIVO — células ${hourCells.map((h) => `${String(h).padStart(2, "0")}:00`).join(" × ")} BRT (#5140).`);
-    } else if (abcAction === "travar") {
+    } else {
       splitArgs.push("--no-cells");
     }
     const label = `${cycle} ${waveKeyBase}`;
@@ -1858,31 +1634,20 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     // --- Passo 7: criar + agendar cada célula (ou a onda única). ---
     report.section("Passo 7 — Criar e agendar");
     const scheduledAt = scheduledAtForDate(sendDate);
-    // Narrado por `inherited.mode` (não mais por `abcAction`) — achado do
-    // type-design-analyzer: o tipo discriminado elimina os `!` non-null
-    // assertions que existiam aqui antes.
-    //
     // `scheduleAt` é POR CÉLULA (#5140): no teste de horário é ELE que
-    // carrega a variável independente do experimento. As 3 formas possíveis:
+    // carrega a variável independente do experimento. As 3 formas possíveis,
+    // todas com o MESMO assunto (o do ciclo, #14710 — sem células de assunto):
     //
-    //   hourCells != null  → N células, MESMO assunto, horários distintos.
-    //   mode "single"      → 1 onda, 1 horário (o canônico).
-    //   senão              → A/B/C de assunto, 3 assuntos, MESMO horário.
-    //
-    // O assunto é o MESMO nas duas células — senão os braços divergiriam em
-    // duas variáveis e o teste não mediria horário nenhum. Quando `hourCells`
-    // é truthy o A/B/C está travado (guard no Passo 6) e
-    // `resolveInheritedSubjects` devolve `mode: "single"`, então o ramo
-    // `.subjects.A` é inalcançável hoje — está ali porque a correlação
-    // "hourCells ⇒ single" vive no fluxo, não no tipo, e um `subjects[c]`
-    // solto seria pior que um fallback explícito se alguém afrouxar o guard.
+    //   abTest != null     → VA/VB, mesmo horário, HTML por braço (#9308).
+    //   hourCells != null  → N células, horários distintos.
+    //   senão              → 1 onda, 1 horário (o canônico).
     const cells: Array<{ key: string; cell: WaveCell | null; subject: string; scheduleAt: string }> =
       abTest
         ? VARIANT_CELLS.map((c) => ({
             key: `${waveKeyBase}-${c}`,
             cell: c,
             // Mesmo assunto nos dois braços — a única variável é o HTML.
-            subject: inherited.mode === "single" ? inherited.subject : inherited.subjects.A,
+            subject,
             scheduleAt: scheduledAt,
           }))
         : hourCells
@@ -1891,21 +1656,14 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
             return {
               key: `${waveKeyBase}-${label}`,
               cell: label,
-              subject: inherited.mode === "single" ? inherited.subject : inherited.subjects.A,
+              subject,
               // `brtHourToUtcHourSameDay` e não `(h + 3) % 24`: o módulo
               // silenciosamente agendaria 22:00 BRT como 01:00 UTC do MESMO
               // `sendDate`, ou seja 24h antes do pretendido.
               scheduleAt: scheduledAtForDate(sendDate, brtHourToUtcHourSameDay(hourBrt)),
             };
           })
-        : inherited.mode === "single"
-          ? [{ key: waveKeyBase, cell: null, subject: inherited.subject, scheduleAt: scheduledAt }]
-          : (["A", "B", "C"] as const).map((c) => ({
-              key: `${waveKeyBase}-${c}`,
-              cell: c,
-              subject: inherited.subjects[c],
-              scheduleAt: scheduledAt,
-            }));
+        : [{ key: waveKeyBase, cell: null, subject, scheduleAt: scheduledAt }];
 
     // #10209 item 1 — onda agendada com volume CORTADO por crédito: registra
     // o dia, pra a próxima rodada não ler o corte deliberado como colapso.

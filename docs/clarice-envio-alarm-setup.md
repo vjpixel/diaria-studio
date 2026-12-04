@@ -9,7 +9,7 @@ Issue: [#5058](https://github.com/vjpixel/diaria-studio/issues/5058).
 `scripts/clarice-envio-run.ts` (`Diaria-Clarice-Envio`) escreve **exatamente 1 relatório** em `data/clarice-subscribers/envio-reports/envio-{aammdd}*.md` em TODO caminho de saída — sucesso, pausa legítima (kill switch, ciclo não pronto, teste A/B/C precisa do editor, onda já existe pra amanhã, fila insuficiente, sem volume) ou falha (`EnvioAbort`, lock detido). Esta task lê o relatório **mais recente de HOJE** (mtime, em caso de retry manual no mesmo dia) e classifica pelo sufixo do `reportId`:
 
 - sem sufixo (`envio-{aammdd}`) — sucesso ou agendamento incerto-reconciliável (code 0/2). Onda foi criada. **OK, sem alarme.**
-- `-paused`, `-sem-ciclo-elegivel`, `-abc-iniciar`, `-onda-ja-existe`, `-fila-insuficiente`, `-freio-stop`, `-sem-volume` — pausas **esperadas e documentadas**. **OK, sem alarme.**
+- `-paused`, `-sem-ciclo-elegivel`, `-onda-ja-existe`, `-fila-insuficiente`, `-freio-stop`, `-sem-volume` — pausas **esperadas e documentadas**. **OK, sem alarme.**
 - qualquer outro sufixo (`-abort`, `-lock-held`, ou um motivo de pausa futuro ainda não listado) — **ALARME**. Fail-toward-alarming de propósito: um sufixo desconhecido prefere alarmar à toa a deixar uma falha nova passar despercebida.
 - **nenhum relatório encontrado** pra hoje — a task nem chegou a rodar (systemd não disparou, máquina desligada/hibernando, crash antes do `try`). **ALARME** — este é o caso que uma alarme baseado só em `OnFailure=` de unit NÃO cobriria sozinho tão bem quanto uma checagem explícita "existe relatório de hoje?".
 

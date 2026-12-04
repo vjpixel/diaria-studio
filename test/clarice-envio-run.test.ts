@@ -16,7 +16,6 @@ import {
   runEnvio,
   normalizeTargetVolume,
   parseStepJson,
-  resolveInheritedSubjects,
   detectMissedWaveToday,
   detectExistingWaveForSendDate,
   sendDateBrt,
@@ -31,7 +30,6 @@ import {
 import { SCHEDULE_AT_WARNING_PREFIX } from "../scripts/clarice-schedule-group.ts"; // #7042 (achado 7 do silent-failure-hunter)
 import type { WaveProposal, WaveState } from "../scripts/lib/clarice-wave-plan.ts";
 import type { ResolveLatestMonthlyCycleResult } from "../scripts/lib/mensal/monthly-paths.ts";
-import type { ClariceAbcStateRead } from "../scripts/lib/clarice-abc-state.ts";
 import { acquireEnvioLock, lockPathForCycle } from "../scripts/lib/clarice-envio-lock.ts";
 import { appendSentOrQueuedEmails, sentOrQueuedFilePath } from "../scripts/clarice-build-segment.ts"; // #9761
 import { isWaveReleased } from "../scripts/lib/clarice-wave-released.ts"; // #9761
@@ -82,6 +80,8 @@ function makeFakeExec(handlers: Record<string, Handler>): { exec: ExecFn; calls:
 const NOW = new Date("2026-08-11T22:00:00.000Z"); // 19:00 BRT, 11/08/2026
 const CYCLE = "2607-08";
 const SEND_DATE = "2026-08-12"; // amanhã BRT
+/** #14710 — assunto único do ciclo, o que a prontidão (`resolveLatestCycle`) resolve. */
+const CYCLE_SUBJECT = "Assunto do ciclo";
 
 function wave(over: Partial<WaveState> & { key: string }): WaveState {
   return { listId: 1, subject: "Assunto Y", status: "sent", scheduledAt: "2026-08-05T09:00:00.000Z", volume: 100, ...over };
@@ -93,7 +93,7 @@ function goldenProposal(over: Partial<WaveProposal> = {}): WaveProposal {
     cycle: CYCLE,
     dates: [SEND_DATE],
     volumes: { perDay: [3450], total: 3450, semaphore: "green", flagged: false, baseVolume: 3005, health: {} as any, spamSignal: {} as any },
-    abc: { action: "travar", metric: "abertura", winner: "A", caveats: [], rationale: "vencedor claro" },
+    subject: CYCLE_SUBJECT,
     state: {
       cycle: CYCLE,
       waves: [wave({ key: "d11-qua12", subject: "Assunto travado", status: "sent", scheduledAt: "2026-08-11T13:45:00.000Z" })],
@@ -177,34 +177,12 @@ function baseDeps(rootDir: string, overrides: Partial<EnvioRunDeps> = {}): Envio
     },
     isEnabled: () => true,
     execMode: () => "local",
-    resolveLatestCycle: () => ({ cycle: CYCLE, subject: "x", fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
-    // #5055 — default ABERTO (o do arquivo ausente). Injetado em vez de lido
-    // de `rootDir`: sem este seam, estes testes leriam `data/clarice-abc-state.json`
-    // da máquina real e o assunto travado em produção vazaria pras asserções.
-    readAbcState: () => abcAberto(),
+    resolveLatestCycle: () => ({ cycle: CYCLE, subject: CYCLE_SUBJECT, fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
     // #5058 — sleep FAKE que não espera de verdade: resolve na hora, mas
     // registra a chamada (via override em cada teste que precisa inspecionar
     // quanto tempo o retry pediu pra esperar).
     sleep: () => Promise.resolve(),
     ...overrides,
-  };
-}
-
-/** Estado "teste A/B/C aberto" — o default de arquivo ausente. */
-function abcAberto(): ClariceAbcStateRead {
-  return { status: "aberto", subject: null, winner: null, decidedAt: null, decidedBy: null, rationale: null, invalidReason: null };
-}
-
-/** Estado "teste A/B/C encerrado" com o assunto travado pelo editor. */
-function abcEncerrado(subject: string): ClariceAbcStateRead {
-  return {
-    status: "encerrado",
-    subject,
-    winner: null,
-    decidedAt: "2026-08-12T00:00:00.000Z",
-    decidedBy: "editor",
-    rationale: "encerrado no chat",
-    invalidReason: null,
   };
 }
 
@@ -234,97 +212,6 @@ describe("clarice-envio-run (#5026)", () => {
 
   it("parseStepJson extrai JSON mesmo com log antes", () => {
     assert.deepEqual(parseStepJson('log\n{"a":1}'), { a: 1 });
-  });
-
-  describe("resolveInheritedSubjects", () => {
-    it("travar: herda da onda SEM célula de maior n", () => {
-      const waves = [
-        wave({ key: "d10-seg10", subject: "Antigo" }),
-        wave({ key: "d11-ter11-A", subject: "Nunca (é célula)" }),
-        wave({ key: "d12-qua12", subject: "Mais recente sem célula" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "travar" });
-      assert.deepEqual(r, { ok: true, mode: "single", subject: "Mais recente sem célula" });
-    });
-
-    it("travar: sem onda anterior sem célula E sem winner => falha (nunca inventa)", () => {
-      const r = resolveInheritedSubjects({ waves: [wave({ key: "d10-seg10-A", subject: "x" })], abcAction: "travar" });
-      assert.equal(r.ok, false);
-    });
-
-    it("REGRESSÃO (achado do code-reviewer): travar SEM precedente sem-célula, mas COM winner, herda da célula vencedora (destrava o bootstrap do teste A/B/C)", () => {
-      // Cenário exato do deadlock: a 1ª vez que abc.action vira 'travar',
-      // state.waves só tem entradas -A/-B/-C (o não-célula que o ramo
-      // 'travar' normalmente procura só existiria DEPOIS de uma rodada
-      // 'travar' bem-sucedida) — sem este fallback, a automação abortaria
-      // pra sempre nesse ponto.
-      const waves = [
-        wave({ key: "d5-seg05-A", subject: "Perdedor A" }),
-        wave({ key: "d5-seg05-B", subject: "Vencedor B" }),
-        wave({ key: "d5-seg05-C", subject: "Perdedor C" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "travar", winner: "B" });
-      assert.deepEqual(r, { ok: true, mode: "single", subject: "Vencedor B" });
-    });
-
-    it("#5055: lockedSubject do estado gravado vence TUDO — não herda por inferência o que já está escrito", () => {
-      const waves = [
-        wave({ key: "d5-seg05-B", subject: "Assunto da célula B" }),
-        wave({ key: "d7-qui07", subject: "Assunto herdado da onda sem célula" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "travar", winner: "B", lockedSubject: "Assunto travado pelo editor" });
-      assert.deepEqual(r, { ok: true, mode: "single", subject: "Assunto travado pelo editor" });
-    });
-
-    it('#5055: lockedSubject é IGNORADO no ramo "continuar" — pinado porque o guard de divergência é a única defesa', () => {
-      // Achado do pr-test-analyzer no review da PR #5057: esta combinação é
-      // inalcançável em produção (o guard bidirecional de `runEnvio` aborta
-      // antes), mas se alguém enfraquecer o guard num refactor, esta função
-      // NÃO é um segundo backstop — ela devolve 3 assuntos por célula mesmo
-      // com o teste encerrado. Pinar isso deixa a rede de proteção visível:
-      // quem mudar o guard tem que ler este teste.
-      const waves = [
-        wave({ key: "d5-seg05-A", subject: "Sub A" }),
-        wave({ key: "d5-seg05-B", subject: "Sub B" }),
-        wave({ key: "d5-seg05-C", subject: "Sub C" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "continuar", lockedSubject: "Assunto travado" });
-      assert.deepEqual(r, { ok: true, mode: "byCell", subjects: { A: "Sub A", B: "Sub B", C: "Sub C" } });
-    });
-
-    it("#5055: com lockedSubject, travar NUNCA falha por falta de precedente (deadlock de bootstrap impossível)", () => {
-      // Sem estado gravado este mesmo input falha (teste acima). Com o estado,
-      // não há o que herdar — o assunto já é conhecido.
-      const r = resolveInheritedSubjects({ waves: [], abcAction: "travar", lockedSubject: "Assunto travado pelo editor" });
-      assert.deepEqual(r, { ok: true, mode: "single", subject: "Assunto travado pelo editor" });
-      assert.equal(resolveInheritedSubjects({ waves: [], abcAction: "travar" }).ok, false, "pré-condição: sem trava, falharia");
-    });
-
-    it("travar: onda sem-célula (mais recente) vence sobre o winner quando os dois existem", () => {
-      const waves = [
-        wave({ key: "d5-seg05-B", subject: "Assunto da célula B (antigo)" }),
-        wave({ key: "d7-qui07", subject: "Assunto travado mais recente" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "travar", winner: "B" });
-      assert.deepEqual(r, { ok: true, mode: "single", subject: "Assunto travado mais recente" });
-    });
-
-    it("continuar: herda por CÉLULA, cada uma da sua onda de maior n", () => {
-      const waves = [
-        wave({ key: "d5-seg05-A", subject: "A velho" }),
-        wave({ key: "d6-ter06-A", subject: "A novo" }),
-        wave({ key: "d6-ter06-B", subject: "B novo" }),
-        wave({ key: "d6-ter06-C", subject: "C novo" }),
-      ];
-      const r = resolveInheritedSubjects({ waves, abcAction: "continuar" });
-      assert.deepEqual(r, { ok: true, mode: "byCell", subjects: { A: "A novo", B: "B novo", C: "C novo" } });
-    });
-
-    it("continuar: falta 1 célula (ex: C nunca rodou) => falha, nunca inventa a 3ª", () => {
-      const waves = [wave({ key: "d6-ter06-A", subject: "A" }), wave({ key: "d6-ter06-B", subject: "B" })];
-      const r = resolveInheritedSubjects({ waves, abcAction: "continuar" });
-      assert.equal(r.ok, false);
-    });
   });
 
   describe("detectMissedWaveToday (#4975)", () => {
@@ -477,15 +364,19 @@ describe("clarice-envio-run (#5026)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
-    it("abc.action='iniciar' => pausa (code 0), nunca decide sozinha", async () => {
+    it("#14710: assunto do ciclo vazio vindo da prontidão => aborta (code 1) antes de montar, nunca herda nem inventa", async () => {
       const root = freshRoot();
-      const { exec } = makeFakeExec({
-        "scripts/clarice-check-derived-stale.ts": textResult("fresh"),
-        "scripts/clarice-plan-wave.ts": jsonResult(goldenProposal({ abc: { action: "iniciar", metric: "nenhuma", winner: null, caveats: [], rationale: "sem teste em curso" } })),
-      });
-      const r = await runEnvio(baseDeps(root, { exec }));
-      assert.equal(r.code, 0);
-      assert.match(r.reportMarkdown, /iniciar/);
+      const { exec, calls } = makeFakeExec(goldenHandlers());
+      const r = await runEnvio(
+        baseDeps(root, {
+          exec,
+          resolveLatestCycle: () => ({ cycle: CYCLE, subject: "  ", fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
+        }),
+      );
+      assert.equal(r.code, 1, r.reportMarkdown);
+      assert.match(r.reportMarkdown, /assunto do ciclo 2607-08 desconhecido/);
+      assert.ok(!calls.some((c) => c.script === "scripts/clarice-build-segment.ts"), "nada selecionado");
+      assert.ok(!calls.some((c) => c.script === "scripts/clarice-schedule-group.ts"), "nada criado/agendado");
       rmSync(root, { recursive: true, force: true });
     });
 
@@ -921,7 +812,7 @@ describe("clarice-envio-run (#5026)", () => {
   });
 
   describe("runEnvio — caminho feliz completo", () => {
-    it("travar (1 célula): monta a onda e agenda com sucesso (code 0)", async () => {
+    it("onda única: monta a onda e agenda com sucesso (code 0)", async () => {
       const root = freshRoot();
       const { exec, calls } = makeFakeExec(goldenHandlers());
       const r = await runEnvio(baseDeps(root, { exec }));
@@ -930,8 +821,14 @@ describe("clarice-envio-run (#5026)", () => {
       const create = calls.find((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
       assert.ok(create, "deveria ter chamado --create");
       assert.ok(create!.args.includes("--subject"));
-      assert.equal(create!.args[create!.args.indexOf("--subject") + 1], "Assunto travado", "assunto herdado da onda anterior, nunca digitado");
-      assert.ok(!create!.args.includes("--key"), "travar (sem célula) não precisa de --key");
+      assert.equal(
+        create!.args[create!.args.indexOf("--subject") + 1],
+        CYCLE_SUBJECT,
+        "#14710: assunto do CICLO (prontidão), nunca o da onda anterior ('Assunto travado') nem digitado",
+      );
+      assert.ok(!create!.args.includes("--key"), "onda única (sem célula) não precisa de --key");
+      const plan = calls.find((c) => c.script === "scripts/clarice-plan-wave.ts");
+      assert.equal(plan!.args[plan!.args.indexOf("--subject") + 1], CYCLE_SUBJECT, "a prévia recebe o mesmo assunto do ciclo");
 
       const schedule = calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--schedule") && !c.args.includes("--create"));
       assert.equal(schedule.length, 1, "1 célula = 1 chamada --schedule");
@@ -959,7 +856,7 @@ describe("clarice-envio-run (#5026)", () => {
 
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
       assert.ok(split);
-      assert.ok(split!.args.includes("--no-cells"), "travar => 1 lista só, --no-cells presente");
+      assert.ok(split!.args.includes("--no-cells"), "#14710: sem teste A/B/C => 1 lista só, --no-cells presente");
       assert.deepEqual(split!.args, ["--cycle", CYCLE, "--wave", "12", "--date", SEND_DATE, "--from", "segments/daily.csv", "--no-cells"]);
 
       const importCall = calls.find((c) => c.script === "scripts/clarice-import-waves.ts");
@@ -1167,66 +1064,47 @@ describe("clarice-envio-run (#5026)", () => {
     });
 
     // -----------------------------------------------------------------------
-    // #5055 — estado durável do teste A/B/C no orquestrador
+    // #14710 — assunto único do ciclo, sem teste A/B/C
     // -----------------------------------------------------------------------
 
-    it("#5055: teste ENCERRADO => assunto do estado vence a herança, e a onda sai com --no-cells", async () => {
-      // `metric: "nenhuma"` não é detalhe do fixture: é a ASSINATURA do ramo
-      // `lockedSubject` de `recommendAbcAction`, e é justamente o que o guard
-      // bidirecional compara contra o estado. Um `travar` com `metric:
-      // "clique"` (calculado) junto de um estado encerrado é a divergência que
-      // o guard existe pra pegar — testada logo abaixo.
+    it("#14710 (caso real 2611-12): ondas anteriores do ciclo com OUTRO assunto e células A/B/C => onda nova sai com o assunto do ciclo, 1 lista", async () => {
+      // O estado global `clarice-abc-state.json` carregava o assunto de um
+      // ciclo anterior ("Agentes invadem governos e empresas", 2609-10) e
+      // ele saía nos envios do ciclo novo. Agora a única fonte é o assunto do
+      // ciclo que a prontidão resolveu — nem estado, nem herança das ondas.
       const root = freshRoot();
       const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado em ciclos anteriores" },
-      });
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        "scripts/clarice-plan-wave.ts": jsonResult(proposal),
-      });
+        state: {
+          cycle: CYCLE,
+          waves: [
+            wave({ key: "d10-seg10", subject: "Notícias do mês sobre IA: Agentes invadem governos e empresas" }),
+            wave({ key: "d11-ter11-A", subject: "Sub A" }),
+            wave({ key: "d11-ter11-B", subject: "Sub B" }),
+            wave({ key: "d11-ter11-C", subject: "Sub C" }),
+          ],
+          volumeSum: 1, volumeComplete: true, sentCount: 4, scheduledCount: 0, unscopedCount: 0,
+        },
+        subject: "Prévia defasada",
+      } as Partial<WaveProposal>);
+      const cycleSubject = "Notícias do mês sobre IA: Anthropic vai à bolsa";
+      const { exec, calls } = makeFakeExec({ ...goldenHandlers(), "scripts/clarice-plan-wave.ts": jsonResult(proposal) });
       const r = await runEnvio(
-        baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado pelo editor") }),
+        baseDeps(root, {
+          exec,
+          resolveLatestCycle: () => ({ cycle: CYCLE, subject: cycleSubject, fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
+        }),
       );
       assert.equal(r.code, 0, r.reportMarkdown);
-
-      const create = calls.find((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
-      assert.equal(
-        create!.args[create!.args.indexOf("--subject") + 1],
-        "Assunto travado pelo editor",
-        "o assunto do ESTADO vence o herdado da onda anterior ('Assunto travado')",
-      );
-      assert.ok(!create!.args.includes("--key"), "onda única não precisa de --key (simetria com o teste 'travar (1 célula)')");
+      const creates = calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
+      assert.equal(creates.length, 1, "1 campanha, nunca 3 células de assunto");
+      assert.equal(creates[0].args[creates[0].args.indexOf("--subject") + 1], cycleSubject);
+      assert.ok(!creates[0].args.includes("--key"));
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
-      assert.ok(split!.args.includes("--no-cells"), "teste encerrado => 1 lista só");
-      assert.match(r.reportMarkdown, /ENCERRADO/, "o relatório precisa dizer de onde veio a decisão (item 5 da #5055)");
-      assert.match(
-        r.reportMarkdown,
-        /encerrado no chat/,
-        "o MOTIVO registrado pelo editor precisa chegar ao relatório verbatim, não só a palavra ENCERRADO",
-      );
+      assert.ok(split!.args.includes("--no-cells"));
+      assert.match(r.reportMarkdown, /assunto único do ciclo 2607-08: "Notícias do mês sobre IA: Anthropic vai à bolsa"/);
+      assert.match(r.reportMarkdown, /a prévia do clarice-plan-wave mostrou outro assunto \("Prévia defasada"\)/);
+      assert.doesNotMatch(r.reportMarkdown, /teste A\/B\/C: (continuar|travar|iniciar)|ENCERRADO|ABERTO/);
       rmSync(root, { recursive: true, force: true });
-    });
-
-    it("#14732: assunto travado no estado diferente do assunto do ciclo => aviso no relatório, onda segue com o do estado", async () => {
-      const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
-      });
-      for (const [cycleSubject, expectWarning] of [["Assunto do ciclo novo", true], ["Assunto travado", false]] as const) {
-        const root = freshRoot();
-        const { exec, calls } = makeFakeExec({ ...goldenHandlers(), "scripts/clarice-plan-wave.ts": jsonResult(proposal) });
-        const r = await runEnvio(
-          baseDeps(root, {
-            exec,
-            readAbcState: () => abcEncerrado("Assunto travado"),
-            resolveLatestCycle: () => ({ cycle: CYCLE, subject: cycleSubject, fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
-          }),
-        );
-        assert.equal(r.code, 0, r.reportMarkdown);
-        assert.equal(/difere do assunto resolvido para o ciclo/.test(r.reportMarkdown), expectWarning, cycleSubject);
-        const create = calls.find((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
-        assert.equal(create!.args[create!.args.indexOf("--subject") + 1], "Assunto travado", "o estado segue sendo o assunto enviado");
-        rmSync(root, { recursive: true, force: true });
-      }
     });
 
     // -----------------------------------------------------------------------
@@ -1238,14 +1116,12 @@ describe("clarice-envio-run (#5026)", () => {
       // passou a mexer numa onda real de ~4.000 destinatários sem ninguém ter
       // ligado nada.
       const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
-      });
+      const proposal = goldenProposal();
       const { exec, calls } = makeFakeExec({
         ...goldenHandlers(),
         "scripts/clarice-plan-wave.ts": jsonResult(proposal),
       });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado") }));
+      const r = await runEnvio(baseDeps(root, { exec }));
       assert.equal(r.code, 0, r.reportMarkdown);
 
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
@@ -1263,16 +1139,14 @@ describe("clarice-envio-run (#5026)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
-    it("#5140: teste ATIVO com A/B/C travado => 2 células, MESMO assunto, horários distintos", async () => {
+    it("#5140: teste ATIVO => 2 células, MESMO assunto (o do ciclo), horários distintos", async () => {
       const root = freshRoot();
       writeFileSync(
         resolve(root, "data", "clarice-hour-test.json"),
         JSON.stringify({ status: "ativo", hoursBrt: [6, 10], startedAt: "2026-08-13T00:00:00.000Z", startedBy: "editor" }),
         "utf8",
       );
-      const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
-      });
+      const proposal = goldenProposal();
       const scheduleGroupHandler = (args: string[]) => {
         const key = args[args.indexOf("--key") + 1] ?? "?";
         if (args.includes("--create")) return jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" });
@@ -1283,7 +1157,7 @@ describe("clarice-envio-run (#5026)", () => {
         "scripts/clarice-plan-wave.ts": jsonResult(proposal),
         "scripts/clarice-schedule-group.ts": scheduleGroupHandler,
       });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado") }));
+      const r = await runEnvio(baseDeps(root, { exec }));
       assert.equal(r.code, 0, r.reportMarkdown);
 
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
@@ -1306,8 +1180,7 @@ describe("clarice-envio-run (#5026)", () => {
     // -----------------------------------------------------------------------
 
     const AB_TEST = { label: "caixa", arms: { a: "/x/caixa-a.html", b: "/x/caixa-b.html" } };
-    const travadoProposal = () =>
-      goldenProposal({ abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" } });
+    const travadoProposal = () => goldenProposal();
     const perKeyScheduleGroup = (args: string[]) => {
       const key = args[args.indexOf("--key") + 1] ?? "?";
       if (args.includes("--create")) return jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" });
@@ -1325,7 +1198,6 @@ describe("clarice-envio-run (#5026)", () => {
       const r = await runEnvio(
         baseDeps(root, {
           exec,
-          readAbcState: () => abcEncerrado("Assunto travado"),
           readAbTest: (c: string) => {
             seen.push(c);
             return AB_TEST;
@@ -1355,7 +1227,7 @@ describe("clarice-envio-run (#5026)", () => {
         ...goldenHandlers(),
         "scripts/clarice-plan-wave.ts": jsonResult(travadoProposal()),
       });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado"), readAbTest: () => null }));
+      const r = await runEnvio(baseDeps(root, { exec, readAbTest: () => null }));
       assert.equal(r.code, 0, r.reportMarkdown);
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
       assert.ok(split!.args.includes("--no-cells"));
@@ -1375,27 +1247,12 @@ describe("clarice-envio-run (#5026)", () => {
         "scripts/clarice-plan-wave.ts": jsonResult(travadoProposal()),
       });
       const r = await runEnvio(
-        baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado"), readAbTest: () => AB_TEST }),
+        baseDeps(root, { exec, readAbTest: () => AB_TEST }),
       );
       assert.equal(r.code, 1, r.reportMarkdown);
       assert.ok(!calls.some((c) => c.script === "scripts/clarice-split-group-cells.ts"), "nada dividido");
       // #9314 — abortar ANTES do build-segment: ele grava sent-or-queued.json.
       assert.ok(!calls.some((c) => c.script === "scripts/clarice-build-segment.ts"), "build-segment não pode rodar antes da validação do ab-test");
-      assert.ok(!calls.some((c) => c.script === "scripts/clarice-schedule-group.ts"), "nada criado/agendado");
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("#9308: ab-test.json + A/B/C de assunto ABERTO => aborta antes de montar/agendar", async () => {
-      const root = freshRoot();
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        "scripts/clarice-plan-wave.ts": jsonResult(
-          goldenProposal({ abc: { action: "continuar", metric: "abertura", winner: null, caveats: [], rationale: "em curso" } }),
-        ),
-      });
-      const r = await runEnvio(baseDeps(root, { exec, readAbTest: () => AB_TEST }));
-      assert.equal(r.code, 1, r.reportMarkdown);
-      assert.ok(!calls.some((c) => c.script === "scripts/clarice-split-group-cells.ts"), "nada dividido");
       assert.ok(!calls.some((c) => c.script === "scripts/clarice-schedule-group.ts"), "nada criado/agendado");
       rmSync(root, { recursive: true, force: true });
     });
@@ -1409,7 +1266,6 @@ describe("clarice-envio-run (#5026)", () => {
       const r = await runEnvio(
         baseDeps(root, {
           exec,
-          readAbcState: () => abcEncerrado("Assunto travado"),
           readAbTest: () => {
             throw new Error("ab-test.json: \"label\" obrigatório");
           },
@@ -1422,65 +1278,15 @@ describe("clarice-envio-run (#5026)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
-    it("#5140: teste ATIVO com A/B/C ABERTO => horário PULADO com aviso, nunca 3×N células", async () => {
-      // Duas dimensões na mesma onda fragmentariam a base e confundiriam os
-      // efeitos. O guard tem que PULAR e dizer por quê — pular calado seria
-      // indistinguível de a feature não existir.
-      const root = freshRoot();
-      writeFileSync(
-        resolve(root, "data", "clarice-hour-test.json"),
-        JSON.stringify({ status: "ativo", hoursBrt: [6, 10], startedAt: "2026-08-13T00:00:00.000Z", startedBy: "editor" }),
-        "utf8",
-      );
-      // A/B/C aberto => a onda sai com 3 células, então o handler precisa
-      // responder N vezes (mesma forma do teste "continuar (3 células)").
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        // `goldenProposal()` default é `travar` — aqui o ponto é justamente o
-        // A/B/C EM CURSO, então a ação precisa ser explícita.
-        "scripts/clarice-plan-wave.ts": jsonResult(
-          goldenProposal({
-            abc: { action: "continuar", metric: "abertura", winner: null, caveats: [], rationale: "teste em curso" },
-            // `continuar` exige assunto herdável por célula — mesmo fixture do
-            // teste "continuar (3 células)" logo abaixo.
-            state: {
-              cycle: CYCLE,
-              waves: [
-                wave({ key: "d11-ter11-A", subject: "Sub A" }),
-                wave({ key: "d11-ter11-B", subject: "Sub B" }),
-                wave({ key: "d11-ter11-C", subject: "Sub C" }),
-              ],
-              volumeSum: 1, volumeComplete: true, sentCount: 3, scheduledCount: 0, unscopedCount: 0,
-            },
-            waves: [{ n: 12, date: SEND_DATE, scheduledAt: `${SEND_DATE}T09:00:00.000Z`, volume: 3450, keys: ["d12-qua12-A", "d12-qua12-B", "d12-qua12-C"] }],
-          }),
-        ),
-        "scripts/clarice-schedule-group.ts": (args: string[]) => {
-          const key = args[args.indexOf("--key") + 1] ?? "?";
-          if (args.includes("--create")) return jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" });
-          return jsonResult({ key, listId: 1, campaignId: 1, phase: "schedule", status: "scheduled" });
-        },
-      });
-      const r = await runEnvio(baseDeps(root, { exec }));
-      assert.equal(r.code, 0, r.reportMarkdown);
-
-      const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
-      assert.ok(!split!.args.includes("--hour-cells"), "A/B/C aberto => teste de horário não entra");
-      assert.match(r.reportMarkdown, /teste de horário ATIVO mas o A\/B\/C/i, "o relatório precisa dizer por que pulou");
-      rmSync(root, { recursive: true, force: true });
-    });
-
     it("#5140: estado corrompido => segue SEM teste de horário e AVISA", async () => {
       const root = freshRoot();
       writeFileSync(resolve(root, "data", "clarice-hour-test.json"), "{ nao é json", "utf8");
-      const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
-      });
+      const proposal = goldenProposal();
       const { exec, calls } = makeFakeExec({
         ...goldenHandlers(),
         "scripts/clarice-plan-wave.ts": jsonResult(proposal),
       });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado") }));
+      const r = await runEnvio(baseDeps(root, { exec }));
       assert.equal(r.code, 0, r.reportMarkdown);
       const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
       assert.ok(split!.args.includes("--no-cells"), "fail-soft aponta pro lado que NÃO divide a onda");
@@ -1488,182 +1294,21 @@ describe("clarice-envio-run (#5026)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
-    it('#5055: estado ENCERRADO + planejador devolvendo "iniciar" => ABORTA com diagnóstico, não pausa em silêncio', async () => {
-      // Achado HIGH do silent-failure-hunter no review da PR #5057: o ramo
-      // `iniciar` retornava code 0 ANTES do guard, e `iniciar` é justamente o
-      // que `recommendAbcAction` devolve quando o lock não foi aplicado E o
-      // ciclo ainda não tem 2 células amostradas (estado NORMAL no começo de
-      // um ciclo). A pausa sai com a mesma mensagem da espera rotineira pelo
-      // editor — divergência disfarçada de operação normal. O guard agora
-      // roda ANTES do ramo `iniciar`.
+    it("#10274: corte por crédito é registrado mesmo quando a 2ª célula falha depois da 1ª já agendada", async () => {
+      // Células do teste de HORÁRIO (#5140) — desde o #14710 não há mais
+      // células de assunto A/B/C; o cenário (1ª agendada, 2ª falha) é o mesmo.
       const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "iniciar", metric: "nenhuma", winner: null, caveats: [], rationale: "nenhuma célula amostrada" },
-      });
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        "scripts/clarice-plan-wave.ts": jsonResult(proposal),
-      });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado") }));
-      assert.equal(r.code, 1, "divergência é erro duro, não pausa limpa");
-      assert.match(r.reportMarkdown, /ENCERRADO/);
-      assert.doesNotMatch(r.reportMarkdown, /Pausando/, "não pode sair pela mensagem de espera rotineira");
-      assert.equal(calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts").length, 0);
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("#5055: planejador travou o assunto mas o estado agora diz ABERTO (reopen concorrente) => ABORTA", async () => {
-      // A outra direção do TOCTOU (achado do code-reviewer): sem este ramo,
-      // `lockedSubject` viria null, o guard antigo não dispararia, e
-      // `resolveInheritedSubjects` reusaria em silêncio o assunto que o editor
-      // ACABOU de destravar.
-      const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
-      });
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        "scripts/clarice-plan-wave.ts": jsonResult(proposal),
-      });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcAberto() }));
-      assert.equal(r.code, 1, r.reportMarkdown);
-      assert.match(r.reportMarkdown, /ABERTO/);
-      assert.equal(calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts").length, 0);
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it('#5055: estado ENCERRADO mas planejador devolveu "continuar" => ABORTA, nunca manda 3 assuntos', async () => {
-      // Divergência = bug (cwd errado no spawn, script defasado). Seguir seria
-      // reabrir o teste depois de o editor tê-lo encerrado — a falha exata que
-      // a issue existe pra impedir.
-      const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "continuar", metric: "clique", winner: null, caveats: [], rationale: "p 0,27" },
-        state: {
-          cycle: CYCLE,
-          waves: [
-            wave({ key: "d11-ter11-A", subject: "Sub A" }),
-            wave({ key: "d11-ter11-B", subject: "Sub B" }),
-            wave({ key: "d11-ter11-C", subject: "Sub C" }),
-          ],
-          generatedAt: NOW.toISOString(),
-        } as unknown as WaveProposal["state"],
-      });
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers(),
-        "scripts/clarice-plan-wave.ts": jsonResult(proposal),
-      });
-      const r = await runEnvio(baseDeps(root, { exec, readAbcState: () => abcEncerrado("Assunto travado") }));
-      assert.equal(r.code, 1, r.reportMarkdown);
-      assert.match(r.reportMarkdown, /ENCERRADO/);
-      assert.equal(
-        calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts").length,
-        0,
-        "nenhuma campanha pode ser criada quando o estado diverge",
+      writeFileSync(
+        resolve(root, "data", "clarice-hour-test.json"),
+        JSON.stringify({ status: "ativo", hoursBrt: [6, 10], startedAt: "2026-08-13T00:00:00.000Z", startedBy: "editor" }),
+        "utf8",
       );
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("#5055: estado ILEGÍVEL => segue como ABERTO, mas registra o aviso no relatório", async () => {
-      const root = freshRoot();
-      const { exec } = makeFakeExec(goldenHandlers());
-      const r = await runEnvio(
-        baseDeps(root, {
-          exec,
-          readAbcState: () => ({ ...abcAberto(), invalidReason: "JSON inválido (data/clarice-abc-state.json)" }),
-        }),
-      );
-      assert.equal(r.code, 0, r.reportMarkdown);
-      assert.match(r.reportMarkdown, /ileg[íi]vel/i, "queda pro default nunca pode ser silenciosa");
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("continuar (3 células): --no-cells AUSENTE em clarice-split-group-cells.ts", async () => {
-      const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "continuar", metric: "abertura", winner: null, caveats: [], rationale: "teste em curso" },
-        state: {
-          cycle: CYCLE,
-          waves: [
-            wave({ key: "d11-ter11-A", subject: "Sub A" }),
-            wave({ key: "d11-ter11-B", subject: "Sub B" }),
-            wave({ key: "d11-ter11-C", subject: "Sub C" }),
-          ],
-          volumeSum: 1, volumeComplete: true, sentCount: 3, scheduledCount: 0, unscopedCount: 0,
-        },
-        waves: [{ n: 12, date: SEND_DATE, scheduledAt: `${SEND_DATE}T09:00:00.000Z`, volume: 3450, keys: ["d12-qua12-A", "d12-qua12-B", "d12-qua12-C"] }],
-      });
-      const scheduleGroupHandler: Handler = (args) => {
-        const key = args[args.indexOf("--key") + 1] ?? "?";
-        return args.includes("--create")
-          ? jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" })
-          : jsonResult({ key, listId: 1, campaignId: 1, phase: "schedule", status: "scheduled" });
-      };
-      const { exec, calls } = makeFakeExec({ ...goldenHandlers({ proposal }), "scripts/clarice-schedule-group.ts": scheduleGroupHandler });
-      const r = await runEnvio(baseDeps(root, { exec }));
-      assert.equal(r.code, 0, r.reportMarkdown);
-      const split = calls.find((c) => c.script === "scripts/clarice-split-group-cells.ts");
-      assert.ok(split && !split.args.includes("--no-cells"), "continuar (3 células) NUNCA passa --no-cells");
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("continuar (3 células): agenda A, B e C cada uma com seu assunto herdado", async () => {
-      const root = freshRoot();
-      const proposal = goldenProposal({
-        abc: { action: "continuar", metric: "abertura", winner: null, caveats: [], rationale: "teste em curso" },
-        state: {
-          cycle: CYCLE,
-          waves: [
-            wave({ key: "d11-ter11-A", subject: "Sub A" }),
-            wave({ key: "d11-ter11-B", subject: "Sub B" }),
-            wave({ key: "d11-ter11-C", subject: "Sub C" }),
-          ],
-          volumeSum: 1, volumeComplete: true, sentCount: 3, scheduledCount: 0, unscopedCount: 0,
-        },
-        waves: [{ n: 12, date: SEND_DATE, scheduledAt: `${SEND_DATE}T09:00:00.000Z`, volume: 3450, keys: ["d12-qua12-A", "d12-qua12-B", "d12-qua12-C"] }],
-      });
-      const scheduleGroupHandler: Handler = (args) => {
-        const key = args[args.indexOf("--key") + 1] ?? "?";
-        if (args.includes("--create")) return jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" });
-        return jsonResult({ key, listId: 1, campaignId: 1, phase: "schedule", status: "scheduled" });
-      };
-      const { exec, calls } = makeFakeExec({
-        ...goldenHandlers({ proposal }),
-        "scripts/clarice-schedule-group.ts": scheduleGroupHandler,
-      });
-      const r = await runEnvio(baseDeps(root, { exec }));
-      assert.equal(r.code, 0, r.reportMarkdown);
-
-      const creates = calls.filter((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
-      assert.equal(creates.length, 3);
-      const subjects = creates.map((c) => c.args[c.args.indexOf("--subject") + 1]).sort();
-      assert.deepEqual(subjects, ["Sub A", "Sub B", "Sub C"]);
-      for (const c of creates) assert.ok(c.args.includes("--key"), "continuar (com célula) sempre passa --key");
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    it("#10274: corte por crédito é registrado mesmo quando a célula B falha depois da A já agendada", async () => {
-      const root = freshRoot();
       const caps: Array<{ day: string; volume: number }> = [];
-      const proposal = goldenProposal({
-        availableFirstSend: 5000,
-        brevoCredits: 2000,
-        abc: { action: "continuar", metric: "abertura", winner: null, caveats: [], rationale: "teste em curso" },
-        state: {
-          cycle: CYCLE,
-          waves: [
-            wave({ key: "d11-ter11-A", subject: "Sub A" }),
-            wave({ key: "d11-ter11-B", subject: "Sub B" }),
-            wave({ key: "d11-ter11-C", subject: "Sub C" }),
-          ],
-          volumeSum: 1, volumeComplete: true, sentCount: 3, scheduledCount: 0, unscopedCount: 0,
-        },
-        waves: [{ n: 12, date: SEND_DATE, scheduledAt: `${SEND_DATE}T09:00:00.000Z`, volume: 3450, keys: ["d12-qua12-A", "d12-qua12-B", "d12-qua12-C"] }],
-      });
+      const proposal = goldenProposal({ availableFirstSend: 5000, brevoCredits: 2000 });
       const scheduleGroupHandler: Handler = (args) => {
         const key = args[args.indexOf("--key") + 1] ?? "?";
         if (args.includes("--create")) return jsonResult({ key, listId: 1, campaignId: 1, phase: "create", status: "draft" });
-        if (key.endsWith("-B")) return { code: 1, stdout: "", stderr: "boom B" };
+        if (key.endsWith("-H10")) return { code: 1, stdout: "", stderr: "boom H10" };
         return jsonResult({ key, listId: 1, campaignId: 1, phase: "schedule", status: "scheduled" });
       };
       const { exec } = makeFakeExec({
@@ -1673,7 +1318,7 @@ describe("clarice-envio-run (#5026)", () => {
       const r = await runEnvio(baseDeps(root, { exec, recordCreditCap: (c) => void caps.push(c) }));
       assert.equal(r.code, 1, r.reportMarkdown);
       assert.match(r.reportMarkdown, /ONDA PARCIALMENTE MONTADA/);
-      assert.deepEqual(caps, [{ day: SEND_DATE, volume: 2000 }], "A foi agendada com volume cortado: o corte precisa ser persistido");
+      assert.deepEqual(caps, [{ day: SEND_DATE, volume: 2000 }], "H06 foi agendada com volume cortado: o corte precisa ser persistido");
       rmSync(root, { recursive: true, force: true });
     });
 
@@ -2258,7 +1903,7 @@ describe("clarice-envio-run (#5026)", () => {
         // chamada introduzida pela flag ausente.
         const create = calls.find((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
         assert.ok(create, `${label}: deveria ter chamado --create`);
-        assert.equal(create!.args[create!.args.indexOf("--subject") + 1], "Assunto travado", label);
+        assert.equal(create!.args[create!.args.indexOf("--subject") + 1], CYCLE_SUBJECT, label);
         const segment = calls.find((c) => c.script === "scripts/clarice-build-segment.ts");
         assert.deepEqual(
           segment!.args,
@@ -2281,8 +1926,7 @@ describe("clarice-envio-run (#5026)", () => {
       assert.equal(r.plan!.baseVolume, 3005);
       assert.equal(r.plan!.cycle, CYCLE);
       assert.equal(r.plan!.sendDate, SEND_DATE);
-      assert.equal(r.plan!.abcAction, "travar");
-      assert.deepEqual(r.plan!.subjects, { ok: true, mode: "single", subject: "Assunto travado" });
+      assert.equal(r.plan!.subject, CYCLE_SUBJECT, "#14710: a proposta mostra o assunto único do ciclo");
       assert.equal(r.plan!.brake.level, "ok");
       assert.equal(r.plan!.queueAvailable, 5000);
       assert.equal(r.plan!.brevoCredits, 100000);
@@ -2321,27 +1965,9 @@ describe("clarice-envio-run (#5026)", () => {
     });
 
     // -----------------------------------------------------------------------
-    // #7555 — ressalvas do teste A/B/C NUNCA zeram o passo fixo (#6888)
+    // #7555 — só onda perdida zera o passo fixo (#6888); a ressalva do teste
+    // A/B/C que motivava a #7555 saiu junto com o teste no #14710.
     // -----------------------------------------------------------------------
-    it("#7555: ressalva do teste A/B/C (abc.caveats não-vazio) NÃO zera o passo fixo — só onda perdida zera", async () => {
-      const root = freshRoot();
-      const { exec } = makeFakeExec(
-        goldenHandlers({
-          proposal: {
-            abc: { action: "travar", metric: "abertura", winner: "A", caveats: ["Poder baixo: a amostra atual só detectaria..."], rationale: "vencedor claro" },
-          },
-        }),
-      );
-      const r = await runEnvio(baseDeps(root, { exec }), { planOnly: true });
-
-      assert.equal(r.code, 0, r.reportMarkdown);
-      assert.ok(r.plan, "plan-only deveria devolver a proposta em `plan`");
-      // healthyRisk().step === 0.15 — ANTES do fix, ressalva do A/B/C zerava
-      // isso pra 0 mesmo sem nenhuma onda perdida (bug da #7555).
-      assert.equal(r.plan!.step, 0.15, "passo fixo (#6888) deve sobreviver a ressalvas do teste A/B/C");
-      rmSync(root, { recursive: true, force: true });
-    });
-
     it("#7555: onda perdida (`missed`) continua zerando o passo fixo — o freio de segurança real não regrediu", async () => {
       const root = freshRoot();
       const { exec } = makeFakeExec(

@@ -34,8 +34,10 @@
  *                   do texto do gate.
  *   --db PATH       override do store (default DEFAULT_DB_PATH).
  *   --dashboard-url override do dashboard.
- *   --locked-subject "…"  assunto único já travado em ciclo anterior — força
- *                   a recomendação A/B/C pra "travar" sem recalcular.
+ *   --subject "…"   assunto do ciclo a mostrar na prévia (#14710). Sem ele,
+ *                   sai de `resolveSubjectForCycle(cycle)` — nunca de um
+ *                   estado global herdado de outro ciclo. Só exibição: o
+ *                   assunto enviado é o que `clarice-envio-run.ts` resolve.
  *   --target-volume N  (#6075) override do volume-alvo do MV sob demanda —
  *                   usado por `clarice-envio-run.ts` quando `--volume N`
  *                   (editor) é maior que o volume que a política propôs.
@@ -77,7 +79,7 @@ import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
 import { readClariceEnvioBaseAck, readClariceEnvioCreditCaps } from "./lib/clarice-envio-halt.ts";
 import { readListArchiveMeta } from "./lib/clarice-list-consolidation.ts"; // #9532
 import { resolve } from "node:path";
-import { readClariceAbcState, lockedSubjectFromState, describeAbcState } from "./lib/clarice-abc-state.ts";
+import { resolveSubjectForCycle } from "./lib/mensal/monthly-paths.ts";
 import { readNovosState } from "./lib/clarice-novos-state.ts";
 import { readNovosCutoff } from "./lib/clarice-novos-cutoff.ts";
 import { readNovosRunStatus } from "./lib/clarice-novos-run-status.ts";
@@ -93,7 +95,6 @@ import {
   measureNovosFreshness,
   mergeCampaignSources,
   proposeVolumes,
-  recommendAbcAction,
   renderWaveProposal,
   summarizeAvailableFirstSendByCohort,
   summarizeCycleSends,
@@ -107,7 +108,6 @@ import {
   DEFAULT_DASHBOARD_URL,
   DEFAULT_DASHBOARD_LIMIT,
 } from "./clarice-schedule-ramp.ts";
-import { aggregateAbcByAudience } from "./lib/shared/clarice-abc-audience.ts"; // #13994
 import { extractPlanCredits } from "./lib/shared/brevo-plan-credits.ts"; // #13994
 import type { BrevoCampaign } from "./lib/shared/brevo-dashboard-types.ts";
 
@@ -216,7 +216,12 @@ export interface PlanWaveOptions {
   dates: string[];
   dbPath: string;
   dashboardUrl: string;
-  lockedSubject: string | null;
+  /**
+   * #14710 — assunto ÚNICO do ciclo, só para a prévia. `undefined` = resolve
+   * por `resolveSubjectForCycle(cycle)` (falha de leitura vira `null`, que a
+   * proposta mostra como aviso); `null` explícito = não resolver (teste).
+   */
+  subject?: string | null;
   /** #4664 — override de teste da raiz de `novos-state.json` (mesmo padrão
    *  `--data-root` do resto do projeto). Default = `CLARICE_BASE` (produção). */
   novosStateBaseDir?: string;
@@ -301,10 +306,9 @@ export async function planWave(opts: PlanWaveOptions): Promise<WaveProposal> {
   }
   const campaigns = await enrichWithLists(apiKey, mergeCampaignSources(rawCampaigns, draftCampaigns));
 
-  // 2. Estado do ciclo + teste A/B/C (ambos reusam máquina existente).
+  // 2. Estado do ciclo + assunto único do ciclo (#14710: sem teste A/B/C).
   const state = summarizeCycleSends(campaigns, opts.cycle, now);
-  const abcTables = aggregateAbcByAudience(campaigns, opts.cycle);
-  const abc = recommendAbcAction(abcTables.aggregate, { lockedSubject: opts.lockedSubject });
+  const subject = opts.subject !== undefined ? opts.subject : resolveCycleSubjectSafe(opts.cycle);
 
   // 3. Volume — delega ao semáforo do dashboard (herda o gate de spam).
   const spamEntry = await fetchPostmasterSpamEntry(opts.dashboardUrl, fetch);
@@ -480,7 +484,7 @@ export async function planWave(opts: PlanWaveOptions): Promise<WaveProposal> {
     cycle: opts.cycle,
     dates: opts.dates,
     volumes: volumeResult.proposal,
-    abc,
+    subject,
     state,
     hourCellsBrt: hourTest.status === "ativo" ? hourTest.hoursBrt : undefined,
     availableFirstSend,
@@ -500,6 +504,20 @@ export async function planWave(opts: PlanWaveOptions): Promise<WaveProposal> {
     novosPending,
     targetVolume: opts.targetVolume,
   });
+}
+
+/**
+ * #14710 — assunto do ciclo para a prévia. Falha de leitura dos arquivos de
+ * campanha (JSON corrompido) vira `null` com aviso em stderr: a prévia segue
+ * e mostra o assunto como desconhecido; quem decide o envio é o orquestrador.
+ */
+function resolveCycleSubjectSafe(cycle: string): string | null {
+  try {
+    return resolveSubjectForCycle(cycle) ?? null;
+  } catch (err) {
+    console.error(`⚠️  assunto do ciclo ${cycle} ilegível: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 /**
@@ -524,20 +542,10 @@ export function parseTargetVolumeArg(argv: string[]): number | undefined {
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   const cycle = requireCycleArg(argv);
   const dates = parseDatesArg(getArg(argv, "dates"));
-  // #5055: `--locked-subject` continua existindo (override pontual, ex:
-  // simular o encerramento antes de gravá-lo), mas o caminho NORMAL é o
-  // estado durável em `data/clarice-abc-state.json`. Sem esse fallback, a
-  // decisão "o teste acabou" continuaria morrendo no fim de cada invocação —
-  // era exatamente o buraco da #5055.
-  // Raiz do REPO (não `process.cwd()`): este script é spawnado por
-  // `clarice-envio-run.ts`, e um cwd diferente faria a leitura cair pro
-  // default `aberto` — o orquestrador então abortaria por divergência com o
-  // próprio estado que ele acabou de ler. `REPO_ROOT` (já importado de
-  // `./lib/clarice-paths.ts`) resolve pro mesmo path absoluto que o `ROOT`
-  // computado inline em `clarice-envio-run.ts`/`clarice-envio-guard.ts`
-  // (mesmo padrão fileURLToPath, achado do review da PR do fix Windows).
-  const abcState = readClariceAbcState(REPO_ROOT);
-  const lockedSubject = getArg(argv, "locked-subject") || lockedSubjectFromState(abcState);
+  // #14710: assunto único do ciclo. `--subject` vem do orquestrador
+  // (`clarice-envio-run.ts`, o mesmo assunto que ele vai enviar); sem ele,
+  // `planWave` resolve pelo ciclo. Nunca de `data/clarice-abc-state.json`.
+  const subjectArg = getArg(argv, "subject").trim();
 
   let targetVolume: number | undefined;
   try {
@@ -554,7 +562,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     dates,
     dbPath: getArg(argv, "db") || DEFAULT_DB_PATH,
     dashboardUrl: getArg(argv, "dashboard-url") || DEFAULT_DASHBOARD_URL,
-    lockedSubject,
+    subject: subjectArg || undefined,
     targetVolume,
   });
 
@@ -562,11 +570,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     console.log(JSON.stringify(proposal, null, 2));
   } else {
     console.log(renderWaveProposal(proposal));
-    // #5055 item 5 — o gate mostra de ONDE veio a recomendação A/B/C, com data
-    // e motivo, pra que "por que isso saiu com 1 assunto?" não vire arqueologia.
-    console.log(`\n── Estado do teste A/B/C (#5055) ──\n  ${describeAbcState(abcState)}`);
-    if (abcState.rationale) console.log(`  motivo: ${abcState.rationale}`);
-    if (abcState.invalidReason) console.log(`  ⚠️  estado ilegível (${abcState.invalidReason}) — recalculando como ABERTO.`);
   }
   // Exit 2 com bloqueio de pé — a skill checa o código, não o texto, pra
   // decidir se pode oferecer "sim" no gate.

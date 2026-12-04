@@ -15,7 +15,6 @@ import {
   MV_BACKLOG_NO_COHORT_LABEL,
   planMvOnDemand,
   proposeVolumes,
-  recommendAbcAction,
   renderWaveProposal,
   scheduledAtForDate,
   sliceCohortComposition,
@@ -42,7 +41,6 @@ import { resolveListName } from "../scripts/clarice-import-waves.ts";
 import { parseDatesArg } from "../scripts/clarice-plan-wave.ts";
 import { groupCellListNameFor } from "../scripts/clarice-import-waves.ts";
 import { parseAbcAudienceCampaign } from "../workers/brevo-dashboard/src/index.ts";
-import type { AbcAudienceTable } from "../workers/brevo-dashboard/src/sections-core.ts";
 import type { BrevoCampaign } from "../workers/brevo-dashboard/src/types.ts";
 
 // ---------------------------------------------------------------------------
@@ -467,156 +465,6 @@ describe("buildGroupCells (#4657 — fecha o item 3 da #4449)", () => {
 
   it("lista vazia não estoura — 3 células vazias", () => {
     assert.deepEqual(manifestOf(buildGroupCells([], 6, "2026-08-06")).map((m) => m.count), [0, 0, 0]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Recomendação A/B/C — conservadora por design
-// ---------------------------------------------------------------------------
-
-function cell(over: Record<string, unknown> = {}) {
-  return {
-    cell: "A" as const,
-    campaignCount: 1,
-    sent: 1000,
-    delivered: 1000,
-    opens: 200,
-    clicksAttributed: 50,
-    clicksTotal: 50,
-    unattributedCampaignCount: 0,
-    unsubscriptions: 5,
-    openRate: 20,
-    ctor: 25,
-    clickRate: 5,
-    unsubRate: 0.5,
-    bounceRate: 1,
-    spamRate: 0.05,
-    ...over,
-  };
-}
-
-function table(over: Partial<AbcAudienceTable> = {}): AbcAudienceTable {
-  return {
-    cells: [cell(), cell({ cell: "B" }), cell({ cell: "C" })],
-    leaderOpenRate: "A",
-    leaderClickRate: "A",
-    significantClick: true,
-    pValue: 0.001,
-    minDetectableLiftRelative: 0.10,
-    suspectedDriftDays: [],
-    attributionUnknown: false,
-    ...over,
-  } as AbcAudienceTable;
-}
-
-describe("recommendAbcAction (#4657)", () => {
-  it("sem célula amostrada → iniciar", () => {
-    const r = recommendAbcAction(table({ cells: [] }));
-    assert.equal(r.action, "iniciar");
-    assert.equal(r.metric, "nenhuma");
-  });
-
-  it("tabela nula → iniciar (não estoura)", () => {
-    assert.equal(recommendAbcAction(null).action, "iniciar");
-  });
-
-  it("assunto já travado → travar, sem recalcular nada", () => {
-    const r = recommendAbcAction(table(), { lockedSubject: "Vencedor" });
-    assert.equal(r.action, "travar");
-    assert.match(r.rationale, /assunto único/);
-  });
-
-  // -------------------------------------------------------------------------
-  // #5055 — o teste encerrado NÃO REABRE por recálculo, e não congela o volume
-  // -------------------------------------------------------------------------
-
-  it('#5055: encerrado + tabela que sozinha diria "continuar" (p ≥ 0,05) → travar mesmo assim', () => {
-    // Este é o coração da #5055. Sem o estado durável, a onda de 12/08/2026
-    // saiu com 3 assuntos porque o recálculo devolveu `continuar` (p 0,2715)
-    // DEPOIS de o editor já ter encerrado o teste. Se alguém remover o ramo
-    // do `lockedSubject`, este teste quebra.
-    const naoSignificativa = table({ significantClick: false, pValue: 0.2715, leaderClickRate: "A" });
-    assert.equal(recommendAbcAction(naoSignificativa).action, "continuar", "pré-condição: sem trava, reabriria");
-
-    const r = recommendAbcAction(naoSignificativa, { lockedSubject: "Assunto travado" });
-    assert.equal(r.action, "travar");
-    assert.equal(r.winner, null, "encerramento editorial não inventa vencedora estatística");
-    assert.match(r.rationale, /Assunto travado/);
-  });
-
-  it("#5055: encerrado + poder baixo → SEM ressalva, pra que o passo de volume não seja zerado", () => {
-    // `clarice-envio-run.ts` zera o passo (fixo desde #6888) quando `caveats` não é
-    // vazio. Com o teste encerrado não existe teste pra ter poder nenhum, então
-    // a ressalva de poder baixo (#4559) não pode sobreviver — era ela que
-    // fechava o laço "base pequena → poder baixo → passo zerado → base nunca
-    // cresce". Uma `minDetectableLiftRelative` altíssima aqui é justamente o
-    // caso que geraria a ressalva se o teste estivesse aberto.
-    const poderBaixo = table({ minDetectableLiftRelative: 0.9, attributionUnknown: true, suspectedDriftDays: ["2026-08-04"] });
-    assert.ok(recommendAbcAction(poderBaixo).caveats.length > 0, "pré-condição: aberto, esta tabela gera ressalvas");
-
-    const r = recommendAbcAction(poderBaixo, { lockedSubject: "Assunto travado" });
-    assert.equal(r.action, "travar");
-    assert.deepEqual(r.caveats, [], "teste encerrado não tem ressalva de poder — nada zera o passo");
-    assert.equal(r.metric, "nenhuma", "nenhuma métrica sustenta a decisão: ela é editorial, não estatística");
-  });
-
-  it("#5055: assunto travado vazio/nulo não trava — cai no cálculo normal", () => {
-    // Espelha a invariante do lado do estado (`encerrado` sem subject é
-    // inválido): mesmo que um caller passe string vazia, o comportamento é o
-    // pré-#5055, nunca "travar num assunto vazio".
-    for (const vazio of [null, undefined, ""]) {
-      const r = recommendAbcAction(table({ significantClick: false, pValue: 0.5 }), { lockedSubject: vazio });
-      assert.equal(r.action, "continuar", `lockedSubject=${JSON.stringify(vazio)} não pode travar`);
-    }
-  });
-
-  it("significativo e SEM ressalva → travar, declarando a métrica", () => {
-    const r = recommendAbcAction(table());
-    assert.equal(r.action, "travar");
-    assert.equal(r.metric, "clique");
-    assert.equal(r.winner, "A");
-    assert.deepEqual(r.caveats, []);
-  });
-
-  it("#4559: significativo COM atribuição desconhecida → travar, mas com a ressalva explícita", () => {
-    // Decisão do editor (05/08): a skill dá a leitura e o editor pesa a
-    // ressalva no gate. Rebaixar pra "continuar" sempre que houvesse
-    // ressalva fazia o teste nunca terminar — no 2607-08, concluir por
-    // clique exigiria ~217k envios contra uma fila de ~26k.
-    const r = recommendAbcAction(table({ attributionUnknown: true }));
-    assert.equal(r.action, "travar");
-    assert.equal(r.winner, "A");
-    assert.equal(r.caveats.length, 1);
-    assert.match(r.caveats[0], /NÃO-VERIFICADA/);
-    // A ressalva NUNCA some — some do veredito, não do gate.
-    assert.match(r.rationale, /ressalva/);
-  });
-
-  it("#4559: significativo com PODER BAIXO → travar, ressalva nos avisos", () => {
-    const r = recommendAbcAction(table({ minDetectableLiftRelative: 0.9 }));
-    assert.equal(r.action, "travar");
-    assert.match(r.caveats.join(" "), /Poder baixo/);
-  });
-
-  it("REGRESSÃO #4449: dia com drift de naming continua virando ressalva visível", () => {
-    const r = recommendAbcAction(table({ suspectedDriftDays: ["2026-08-04"] }));
-    assert.equal(r.action, "travar");
-    assert.match(r.caveats.join(" "), /DRIFT DE NAMING/);
-  });
-
-  it("não significativo → continuar e acumular amostra", () => {
-    const r = recommendAbcAction(table({ significantClick: false, pValue: 0.4 }));
-    assert.equal(r.action, "continuar");
-    assert.equal(r.winner, null);
-    assert.match(r.rationale, /NÃO é significativa/);
-  });
-
-  it("abertura DISCORDANDO do clique é reportada, nunca promovida a critério", () => {
-    const r = recommendAbcAction(
-      table({ significantClick: false, pValue: 0.4, leaderOpenRate: "B", leaderClickRate: "A" }),
-    );
-    assert.match(r.rationale, /líder por ABERTURA é a B/);
-    assert.equal(r.metric, "clique");
   });
 });
 
@@ -1692,7 +1540,7 @@ function proposalInput(over: Partial<WaveProposalInput> = {}): WaveProposalInput
       health: { openRate: 20, hardBounceRate: 0.2, bounceRate: 1.5, spamRate: 0, unsubRate: 0.9, delivered: 1000, sent: 1000 },
       spamSignal: { source: "postmaster", ratePct: 0.1, breach: false },
     },
-    abc: { action: "continuar", metric: "clique", winner: "A", caveats: [], rationale: "…" },
+    subject: "Notícias do mês sobre IA: assunto do ciclo",
     state: { cycle: "2607-08", waves: [], volumeSum: 0, volumeComplete: false, sentCount: 0, scheduledCount: 0, unscopedCount: 0 },
     availableFirstSend: 50_000,
     // #4787: vazio por default — testes que exercitam composição/inversão de
@@ -1710,14 +1558,14 @@ function proposalInput(over: Partial<WaveProposalInput> = {}): WaveProposalInput
 }
 
 describe("buildWaveProposal (#4657)", () => {
-  it("gera 3 listas por dia quando o teste continua, 1 quando trava", () => {
-    const withTest = buildWaveProposal(proposalInput());
-    assert.deepEqual(withTest.waves[0].keys, ["d6-qui06-A", "d6-qui06-B", "d6-qui06-C"]);
+  it("#14710: 1 lista por dia, sem células A/B/C de assunto — com ou sem assunto conhecido", () => {
+    assert.deepEqual(buildWaveProposal(proposalInput()).waves[0].keys, ["d6-qui06"]);
+    assert.deepEqual(buildWaveProposal(proposalInput({ subject: null })).waves[0].keys, ["d6-qui06"]);
+  });
 
-    const locked = buildWaveProposal(
-      proposalInput({ abc: { action: "travar", metric: "clique", winner: "A", caveats: [], rationale: "…" } }),
-    );
-    assert.deepEqual(locked.waves[0].keys, ["d6-qui06"]);
+  it("#14710: teste de horário ativo => 1 lista por horário, nunca células de assunto", () => {
+    const p = buildWaveProposal(proposalInput({ hourCellsBrt: [6, 10] }));
+    assert.deepEqual(p.waves[0].keys, ["d6-qui06-H06", "d6-qui06-H10"]);
   });
 
   it("numera as ondas continuando o ciclo, nunca reiniciando", () => {
@@ -1872,13 +1720,12 @@ describe("buildWaveProposal (#4657)", () => {
     assert.match(p.warnings.join(" "), /cancelar via API\/painel Brevo e recriar/);
   });
 
-  it("propaga as ressalvas do A/B/C pros avisos", () => {
-    const p = buildWaveProposal(
-      proposalInput({
-        abc: { action: "continuar", metric: "clique", winner: "A", caveats: ["ressalva X"], rationale: "…" },
-      }),
-    );
-    assert.match(p.warnings.join(" "), /Teste A\/B\/C: ressalva X/);
+  it("#14710: assunto do ciclo desconhecido vira aviso (o envio não sai sem ele); conhecido, nenhum aviso de assunto", () => {
+    const sem = buildWaveProposal(proposalInput({ subject: null }));
+    assert.match(sem.warnings.join(" "), /Assunto do ciclo 2607-08 desconhecido/);
+    const com = buildWaveProposal(proposalInput());
+    assert.doesNotMatch(com.warnings.join(" "), /Assunto do ciclo/);
+    assert.doesNotMatch(com.warnings.join(" "), /Teste A\/B\/C/);
   });
 });
 
@@ -1914,7 +1761,11 @@ describe("renderWaveProposal (#4657)", () => {
   it("mostra TODO valor que vira escrita na Brevo, e oferece 'sim' só sem bloqueio", () => {
     const out = renderWaveProposal(buildWaveProposal(proposalInput()));
     assert.match(out, /2026-08-06 06:00 BRT/);
-    assert.match(out, /Clarice 2607-08 d6-qui06-A — célula A/);
+    assert.match(out, /Clarice 2607-08 d6-qui06\n/);
+    // #14710: a prévia mostra o assunto único do ciclo, nunca a recomendação A/B/C.
+    assert.match(out, /Assunto do ciclo \(único, sem teste A\/B\/C, #14710\)/);
+    assert.match(out, /"Notícias do mês sobre IA: assunto do ciclo"/);
+    assert.doesNotMatch(out, /célula [ABC]|Recomendação:/);
     assert.match(out, /Crédito Brevo/);
     assert.match(out, /Confirmar e agendar\? sim \/ ajustar \/ abortar/);
   });
