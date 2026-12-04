@@ -353,7 +353,7 @@ describe("#12537 Stage 2: destaque pago marcado não é 'URL suspeita'", () => {
       writeFileSync(join(dir, "02-reviewed.md"), `${destaqueBlock(1, BBG)}\n\n---\n\n${destaqueBlock(2, FREE)}\n`);
       const r = await checkUrlsAccessible(dir, cache);
       assert.equal(r.ok, false);
-      assert.match(r.label, /verdict=paywall/);
+      assert.match(r.label ?? "", /verdict=paywall/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
