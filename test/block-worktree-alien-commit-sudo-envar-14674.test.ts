@@ -161,6 +161,97 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     }
   });
 
+  it("#14798: `!` e `coproc` na posição de comando são palavras reservadas, o git roda", () => {
+    // Conferido no bash do Git Bash: `! X=1 sh -c 'echo $X'` imprime 1,
+    // `coproc X=2 sh -c 'echo $X'` imprime 2, `time ! true` sai 1.
+    for (const c of [
+      "! git commit -m x",
+      "! nohup git commit -m x",
+      "! X=1 git commit -m x",
+      "! git -C ../wt commit -m x",
+      "! nohup git -C ../wt commit -m x",
+      "! X=1 git -C ../wt commit -m x",
+      "! ! git -C ../wt commit -m x",
+      "! { git -C ../wt commit -m x; }",
+      "time ! git -C ../wt commit -m x",
+      "time -p ! X=1 git -C ../wt commit -m x",
+      "true && ! git -C ../wt commit -m x",
+      "echo a | ! X=1 git -C ../wt commit -m x",
+      "coproc git -C ../wt commit -m x",
+      "coproc X=1 git -C ../wt commit -m x",
+      "coproc nohup git -C ../wt commit -m x",
+      "coproc NOME { git -C ../wt commit -m x; }",
+      "coproc { git -C ../wt commit -m x; }",
+      "coproc NOME ( git -C ../wt commit -m x )",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      // Os casos sem `-C` caem no próprio `base`; os com `-C ../wt`, no alvo.
+      assert.deepEqual(commitTargetDirs(c, base), c.includes("../wt") ? wt : [base], c);
+    }
+  });
+
+  it("#14798: `! cd <dir>` muda o diretório do resto da cadeia", () => {
+    assert.deepEqual(commitTargetDirs("! cd ../wt; git commit -m x", base), wt);
+    assert.deepEqual(commitTargetDirs("! cd ../wt; ! git commit -m x", base), wt);
+  });
+
+  it("#14798 controles: `!` fora da posição de comando não é reservada, e `!` em argumento não é commit", () => {
+    for (const c of [
+      // `X=1 !` executa o comando `!` (`!: command not found`).
+      "X=1 ! git commit -m x",
+      // Wrapper que é programa faz execvp de `!` (`nohup: failed to run command '!'`).
+      "nohup ! git commit -m x",
+      "timeout 5 ! git -C ../wt commit -m x",
+      // Depois do `--` de um lançador não há shell: `!`/`coproc` são programas.
+      "npx tsx scripts/x.ts -- ! git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- coproc git -C ../wt commit -m x",
+      // `!` como argumento ou texto.
+      "echo !",
+      "echo ! git commit",
+      "git log -m '!'",
+      "printf '%s' '! git commit'",
+      // `coproc` com comando que não é git.
+      "coproc NOME { echo git commit; }",
+      "coproc echo git commit",
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, c);
+      assert.deepEqual(commitTargetDirs(c, base), [], c);
+    }
+    // `!` dentro da mensagem do commit não muda nada: segue commit, no alvo certo.
+    assert.equal(commandHasGitCommit('git -C ../wt commit -m "!"'), true);
+    assert.deepEqual(commitTargetDirs('git -C ../wt commit -m "! fix"', base), wt);
+  });
+
+  it("hook: `! git -C <wt-alheio> commit` e `coproc X=1 git -C <wt-alheio> commit` são negados (#14798)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14798-"));
+    try {
+      const mainRepo = join(tmp, "main");
+      const wtDir = join(tmp, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      git(["init", "-q"], mainRepo);
+      git(["config", "user.email", "test@example.com"], mainRepo);
+      git(["config", "user.name", "Test"], mainRepo);
+      writeFileSync(join(mainRepo, "README.md"), "x");
+      git(["add", "."], mainRepo);
+      git(["commit", "-q", "-m", "init"], mainRepo);
+      git(["branch", "develop/fix-14798"], mainRepo);
+      git(["worktree", "add", "-q", wtDir, "develop/fix-14798"], mainRepo);
+      const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14798");
+      for (const c of [
+        `! git -C "${wtDir}" commit -m x`,
+        `! X=1 git -C "${wtDir}" commit -m x`,
+        `! nohup git -C "${wtDir}" commit -m x`,
+        `coproc X=1 git -C "${wtDir}" commit -m x`,
+      ]) {
+        assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, mainRepo, "sessao-dona"), undefined, c);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("hook: `sudo X=1 -c x git -C <wt-alheio> commit` é negado", () => {
     const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14674-"));
     try {
