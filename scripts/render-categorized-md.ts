@@ -46,6 +46,8 @@ import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { DESTAQUE_ONLY_FIELD, formatPastPublications, readDestaqueOnlyOrigin } from "./lib/destaque-upgrade.ts"; // #13883
 import { readSourceDownloads, readSourceReadability, type SourceDownloads } from "./lib/diaria/source-readability.ts"; // #13884
+import { isPaidHighlightArticle } from "./lib/diaria/paywall-section-policy.ts"; // #14790
+import { isPaywall } from "./lib/paywalls.ts"; // #14790
 
 // #658 review: paths consistentes contra ROOT (não cwd) — caller invocando
 // de outro diretório não quebra resolução de inbox.md / platform.config.json.
@@ -204,6 +206,19 @@ export function sourceNotReadMarker(article: Article, downloads?: SourceDownload
   return `📄❌ (fonte não lida: ${reason || "motivo desconhecido"})`;
 }
 
+/** #14790: texto do marcador de link pago no gate 1 (sem travessão: o parser
+ * do gate acha a URL pelo 1º " — https://" da linha). */
+export const PAID_LINK_GATE_MARKER = "🔒 (link pago: só entra como destaque, no pool sai depois do gate)";
+
+/**
+ * #14790: marcador de link pago (#12537) para a linha do gate 1, ou null.
+ * Pago = `highlight_only`/`verify_verdict: "paywall"` gravados pelo Stage 1
+ * ou domínio de `paywalls.ts` (`isPaidHighlightArticle`).
+ */
+export function paidLinkMarker(article: Article): string | null {
+  return isPaidHighlightArticle(article, { isPaywallUrl: isPaywall }) ? PAID_LINK_GATE_MARKER : null;
+}
+
 /**
  * Monta linha: `{N}. [score] Título ⭐|✨ 🇧🇷 [inbox] (descoberta) ⚠️ — https://url — YYYY-MM-DD`
  * Usa lista numerada pra facilitar referência no gate humano (#322).
@@ -262,6 +277,12 @@ export function renderLine(
     const note = article.verify_note ? `: ${article.verify_note}` : "";
     markers.push(`${icon} (não checado: ${article.verify_verdict}${note})`);
   }
+  // #14790: link pago que não é submissão do editor (essa já leva o 🔒 do
+  // #778 acima). No pré-gate o candidato a destaque pago fica no bucket do
+  // pool (`enforceHighlightOnlyPool` com `keepSelectedCandidates`) e o passe
+  // pós-gate o tira de lá; sem o marcador o editor não sabe que ele some.
+  const paidMarker = verifyMarkerShown ? null : paidLinkMarker(article);
+  if (paidMarker) markers.push(paidMarker);
   // #13884: fonte não lida, com o motivo. Sem download registrado, o item
   // que já levou o marcador #778 acima não repete o mesmo veredito.
   if (!verifyMarkerShown || (article.url && downloads?.has(article.url))) {
