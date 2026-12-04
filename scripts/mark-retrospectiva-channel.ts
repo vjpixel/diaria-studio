@@ -20,6 +20,8 @@
  *     --channel apoiase --status done --url https://apoia.se/diaria/contents/view/...
  *   npx tsx scripts/mark-retrospectiva-channel.ts --cycle 2609-10 \
  *     --channel linkedin_perfil --status failed --reason "composer recusou a imagem"
+ *   npx tsx scripts/mark-retrospectiva-channel.ts --cycle 2611-12 \
+ *     --channel apoiase --status skipped --reason "editor preferiu o e-mail Kit no gate"
  *   npx tsx scripts/mark-retrospectiva-channel.ts --cycle 2609-10 --sync-email
  */
 
@@ -29,7 +31,13 @@ import { isMainModule, getStringArg, hasFlag } from "./lib/cli-args.ts";
 import { loadResolvedFacebookPages } from "./lib/facebook-pages.ts";
 import { monthlyDir, requireMonthlyCycleArg } from "./lib/mensal/monthly-paths.ts";
 import { readApoiadoresState } from "./lib/mensal/monthly-apoiadores-state.ts";
-import { buildDoneChannelState, buildFailedChannelState, withChannelState } from "./lib/artigo-especial-state.ts";
+import {
+  buildDoneChannelState,
+  buildFailedChannelState,
+  buildSkippedChannelState,
+  type ChannelStatus,
+  withChannelState,
+} from "./lib/artigo-especial-state.ts";
 import {
   RETROSPECTIVA_DIVULGACAO_CHANNELS,
   type RetrospectivaStateKey,
@@ -88,31 +96,47 @@ function configuredFacebookPageSlugs(root: string): string[] {
   return loadResolvedFacebookPages(root, config).pages.map((p) => p.slug);
 }
 
+export const MARKABLE_STATUSES = ["done", "failed", "skipped"] as const;
+export type MarkableStatus = (typeof MARKABLE_STATUSES)[number];
+
+export function isMarkableStatus(v: string): v is MarkableStatus {
+  return (MARKABLE_STATUSES as readonly string[]).includes(v);
+}
+
 export interface MarkRetrospectivaChannelOptions {
   cycle: string;
   cycleDir: string;
   channel: RetrospectivaStateKey;
-  status: "done" | "failed";
+  /** `skipped` (#14734): canal pulado de propósito pelo editor, terminal como `done`. */
+  status: MarkableStatus;
   url?: string;
   reason?: string;
 }
 
-/** Corpo testável: grava 1 canal. `failed` exige `reason`. */
+/** Corpo testável: grava 1 canal. `failed` e `skipped` exigem `reason`. */
 export function runMarkRetrospectivaChannel(o: MarkRetrospectivaChannelOptions): { statePath: string } {
   if (o.status === "failed" && !o.reason) {
     throw new Error("--status failed exige --reason (é o que o próximo run/editor lê pra decidir se retenta).");
   }
+  if (o.status === "skipped" && !o.reason) {
+    throw new Error("--status skipped exige --reason (a decisão do editor que tirou o canal desta rodada).");
+  }
   const statePath = retrospectivaDivulgacaoStatePath(o.cycleDir);
   const state = readRetrospectivaDivulgacaoState(statePath, o.cycle);
   const at = new Date().toISOString();
-  const ch = o.status === "done" ? buildDoneChannelState(at, o.url ?? null) : buildFailedChannelState(at, o.reason!);
+  const ch =
+    o.status === "done"
+      ? buildDoneChannelState(at, o.url ?? null)
+      : o.status === "skipped"
+        ? buildSkippedChannelState(at, o.reason!)
+        : buildFailedChannelState(at, o.reason!);
   // `facebook@diaria:dN` grava em `facebook:dN`, a chave que o publisher lê pra página default (#10458).
   writeRetrospectivaDivulgacaoState(statePath, withChannelState(state, normalizeRetrospectivaStateKey(o.channel), ch));
   return { statePath };
 }
 
 export type SyncEmailResult =
-  | { action: "written"; status: "done" | "failed" | "pending"; reason: string | null }
+  | { action: "written"; status: ChannelStatus; reason: string | null }
   | { action: "kept-manual-done" }
   | { action: "nothing" };
 
@@ -162,7 +186,7 @@ function main(): void {
   const statusArg = getStringArg(argv, "status", { example: "done" });
   if (!channelArg || !statusArg) {
     console.error(
-      `Uso: --cycle YYMM-MM --channel {${RETROSPECTIVA_DIVULGACAO_CHANNELS.join("|")}} --status {done|failed} ` +
+      `Uso: --cycle YYMM-MM --channel {${RETROSPECTIVA_DIVULGACAO_CHANNELS.join("|")}} --status {${MARKABLE_STATUSES.join("|")}} ` +
         '[--url https://...] [--reason "..."]  |  --cycle YYMM-MM --sync-email',
     );
     process.exit(2);
@@ -181,8 +205,8 @@ function main(): void {
     );
     process.exit(2);
   }
-  if (statusArg !== "done" && statusArg !== "failed") {
-    console.error(`--status inválido: "${statusArg}" — esperado "done" ou "failed".`);
+  if (!isMarkableStatus(statusArg)) {
+    console.error(`--status inválido: "${statusArg}" — esperado um de {${MARKABLE_STATUSES.join(", ")}}.`);
     process.exit(2);
   }
   const { statePath } = runMarkRetrospectivaChannel({

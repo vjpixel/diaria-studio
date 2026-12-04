@@ -27,7 +27,7 @@ import {
 import { decideChannelAction, withChannelState, buildDoneChannelState } from "../scripts/lib/artigo-especial-state.ts";
 import { normalizeBaseDate } from "../scripts/lib/artigo-especial-schedule.ts";
 import { resolveRetrospectivaScheduledAts, ruleBaseDateForCycle } from "../scripts/lib/mensal/retrospectiva-schedule.ts";
-import { runMarkRetrospectivaChannel, runSyncEmailChannel } from "../scripts/mark-retrospectiva-channel.ts";
+import { isMarkableStatus, runMarkRetrospectivaChannel, runSyncEmailChannel } from "../scripts/mark-retrospectiva-channel.ts";
 import { classifyPublicBody, decidePageVerdict, verifyRetrospectivaPage } from "../scripts/verify-retrospectiva-page.ts";
 import { checkRetrospectivaDivulgacaoTexts } from "../scripts/check-retrospectiva-divulgacao.ts";
 import type { ApoiadoresState } from "../scripts/lib/mensal/monthly-apoiadores-state.ts";
@@ -245,6 +245,20 @@ describe("mark-retrospectiva-channel", () => {
     const s = readRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(tmp), "2609-10");
     assert.equal(s.channels.apoiase?.url, "https://apoia.se/diaria/contents/view/x");
     assert.throws(() => runMarkRetrospectivaChannel({ cycle: "2609-10", cycleDir: tmp, channel: "linkedin_perfil", status: "failed" }), /--reason/);
+  });
+
+  it("#14734 skipped: canal pulado pelo editor é terminal (sobrevive à releitura), exige reason, --force refaz", () => {
+    assert.throws(() => runMarkRetrospectivaChannel({ cycle: "2611-12", cycleDir: tmp, channel: "apoiase", status: "skipped" }), /--reason/);
+    runMarkRetrospectivaChannel({ cycle: "2611-12", cycleDir: tmp, channel: "apoiase", status: "skipped", reason: "editor preferiu o e-mail Kit" });
+    const s = readRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(tmp), "2611-12");
+    assert.equal(s.channels.apoiase?.status, "skipped", "parseChannelStates não descarta skipped como status inválido");
+    assert.equal(s.channels.apoiase?.reason, "editor preferiu o e-mail Kit");
+    const d = decideChannelAction(s, "apoiase", false);
+    assert.equal(d.action, "skip");
+    assert.match(d.action === "skip" ? d.reason : "", /pulado pelo editor.*e-mail Kit/);
+    assert.equal(decideChannelAction(s, "apoiase", true).action, "run");
+    assert.equal(isMarkableStatus("skipped"), true);
+    assert.equal(isMarkableStatus("pending"), false);
   });
 
   it("--sync-email preserva o done marcado à mão quando a releitura só diz 'não confirmável'; divergência sobrescreve", () => {
