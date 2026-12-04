@@ -123,6 +123,10 @@ checklist. Texto ao leitor passa pelo **humanizador** antes do gate.
   frase **literal** dessa página que o sustenta, numa linha `Fonte:` logo
   abaixo (ou na linha do selo, depois do link). Ler a página antes de
   escrever; nunca supor ("é recurso novo, deve ser pago") nem resumir a frase.
+- **A fonte é do fabricante da ferramenta DAQUELE passo (#14679 item 4).** O
+  lint aceita a página oficial de qualquer fabricante da lista: um selo do
+  Gemini com fonte em `claude.com` passa nele. Essa conferência é humana,
+  feita por quem escreve e de novo no gate do Passo 4.
 - **Qualquer afirmação sobre plano gratuito vai no formato do selo**, nunca
   em paráfrase no texto corrido ("funciona no gratuito", "só no Pro"): o gate
   não vê a paráfrase. Sem fonte, a afirmação sai do guia.
@@ -172,7 +176,7 @@ para terceiros. Um `AskUserQuestion` só, com tudo junto:
 ```
 📘 Manual de Bolso de {mês} — tema: {tema} ({votação {ciclo} | informado pelo editor})
 Guia: {pasta}/{arquivo}.pdf + .html ({N} páginas) — URL: https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}
-Plano gratuito (topo): {sim | não | sem selo, sem fonte oficial} — {N} alternativa(s) gratuita(s) nos passos — gate do selo: {ok | recusado: …}
+Plano gratuito (topo): {sim | não | sem selo, sem fonte oficial} — {N} alternativa(s) gratuita(s) nos passos — gate do selo: {ok | recusado: …} — fonte de cada selo é do fabricante do passo: {conferido | divergente: …}
 Página (Passo 5): {guia no KV | vai publicar} — allowlist R$ 25+: {N} e-mails (dry-run do Passo 5.1; o diff contra o KV só sai no --push)
 
 E-mail do guia (Kit, tag {audience_tag}, rascunho):

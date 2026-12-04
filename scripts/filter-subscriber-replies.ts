@@ -117,6 +117,7 @@ import {
 } from "./lib/clarice-replies-classify.ts";
 
 export interface CapturedReply {
+  message_id?: string;
   thread_id?: string;
   from?: string;
   subject?: string;
@@ -264,6 +265,9 @@ export function isClariceNewsReply(msg: { to?: string; subject?: string }): bool
 
 /** #12947: resumo de uma resposta à Clarice News, já classificada pelas regras de `clarice-replies-classify.ts`. */
 export interface ClariceNewsReply {
+  message_id?: string;
+  displayFrom?: string;
+  alreadyRepliedByEditor?: boolean;
   thread_id?: string;
   from: string;
   subject: string;
@@ -365,7 +369,8 @@ function toClariceNewsReply(t: CapturedReply): ClariceNewsReply {
   const from = extractEmail(t.from ?? "");
   // Sem corpo capturado, o classificador diria `ruido` ("resposta vazia") e um
   // pedido de saída sumiria na contagem — fica `ambiguo`, para conferir.
-  const base = { thread_id: t.thread_id, from, subject: t.subject ?? "", date: t.date };
+  const base = { thread_id: t.thread_id, message_id: t.message_id, displayFrom: t.from,
+    alreadyRepliedByEditor: t.alreadyRepliedByEditor, from, subject: t.subject ?? "", date: t.date };
   if (!(t.body ?? "").trim()) {
     return { ...base, kind: "ambiguo", reason: "corpo não capturado — conferir no Gmail", data_deletion: false };
   }
@@ -665,6 +670,8 @@ export interface FilterResult {
    * (`clarice-replies-triage.ts`), e `main()` destaca os pedidos de saída.
    */
   clariceReplies: ClariceNewsReply[];
+  /** #14713: candidatos a rascunho, nunca envio; não depende da triagem do opt-in. */
+  clariceDraftReplies: ClariceNewsReply[];
 }
 
 /**
@@ -782,6 +789,7 @@ export function filterSubscriberReplies(
     droppedByToSenders,
     alreadyProcessedCount,
     clariceReplies,
+    clariceDraftReplies: selectClariceDraftReplies(clariceReplies),
   };
 }
 
@@ -795,15 +803,26 @@ export function filterSubscriberReplies(
  * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme, para a
  * mesma linha não reaparecer por toda a janela de 14 dias.
  */
+/** #14713: mesma proteção SENT da diária; demais classes seguem só na triagem. */
+export function selectClariceDraftReplies(replies: readonly ClariceNewsReply[]): ClariceNewsReply[] {
+  return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true);
+}
+
 export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): string[] {
   if (clariceReplies.length === 0) return [];
   const byKind = new Map<ReplyKind, number>();
   for (const r of clariceReplies) byKind.set(r.kind, (byKind.get(r.kind) ?? 0) + 1);
   const summary = [...byKind.entries()].map(([k, n]) => `${n} ${k}`).join(", ");
   const lines = [
-    `  📮 ${clariceReplies.length} resposta(s) à Clarice News (reply-to de campanha, não é a diária — sem rascunho aqui): ${summary}. ` +
+    `  📮 ${clariceReplies.length} resposta(s) à Clarice News (reply-to de campanha, não é a diária — rascunho só para quero não respondido): ${summary}. ` +
       "Triagem: npx tsx scripts/clarice-replies-triage.ts (lista o plano; aplicar com --apply --confirm {lote}).",
   ];
+  for (const r of selectClariceDraftReplies(clariceReplies)) {
+    lines.push(`  📝 Rascunhar confirmação de prioridade: ${r.from} — ${r.subject}`);
+    if (!r.triaged_in) lines.push(
+      `  ⚠️ ${r.from}: priority_optin não confirmado pela triagem; conferir o store e, se ausente, aplicar clarice-replies-triage.ts antes de enviar.`,
+    );
+  }
   const pending = clariceReplies.filter((r) => !r.triaged_in);
   const triaged = clariceReplies.filter((r) => r.triaged_in);
   const subj = (r: ClariceNewsReply) => `"${r.subject.slice(0, 60)}"`;

@@ -93,7 +93,8 @@ export function urlKey(url: string): string {
   }
 }
 
-function clusterUrlsOf(h: unknown): string[] {
+/** URLs do `cluster_sources[]` de um highlight (flat ou nested). @pure */
+export function clusterUrlsOf(h: unknown): string[] {
   const obj = (h ?? {}) as { cluster_sources?: unknown; article?: { cluster_sources?: unknown } };
   const list = Array.isArray(obj.article?.cluster_sources)
     ? obj.article!.cluster_sources

@@ -19,6 +19,7 @@
 import {
   APOIO_PREF_PAGE_PATH,
   buildPrefRecord,
+  isApoioEmailKind,
   isUnsubstitutedPrefToken,
   isValidPrefTokenFormat,
   maskEmail,
@@ -113,7 +114,20 @@ export async function handlePreferenciasPost(
     return html(renderPreferenciasErroPage("Não recebi o formulário. Volte e clique em Salvar escolhas."), 400);
   }
 
-  const record = buildPrefRecord(form.getAll("receber"), now());
+  // #14679 item 6: o opt-out é "mostrados menos marcados". Formulário sem o
+  // campo `mostrado` veio de uma página servida pelo Worker antigo: recusar e
+  // pedir para recarregar, em vez de virar opt-out de caixa que a pessoa não viu.
+  const mostrados = form.getAll("mostrado");
+  if (!mostrados.some(isApoioEmailKind)) {
+    return html(
+      renderPreferenciasErroPage("A página mudou desde que você a abriu. Recarregue o link e salve suas escolhas de novo."),
+      409,
+    );
+  }
+  const record = buildPrefRecord(form.getAll("receber"), now(), {
+    mostrados,
+    anteriores: await readOptouts(env, resolved.email),
+  });
   await env.POLL.put(await prefRecordKvKey(resolved.email), JSON.stringify(record));
   return html(
     renderPreferenciasPage({
