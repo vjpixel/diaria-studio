@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 03 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 04 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>NSA e big techs alertam: a criptografia atual está em risco</title>
+      <link>https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco</guid>
+      <pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Meta lança Muse no Brasil ligado a Magalu e Shopee | Você deixaria o ChatGPT comprar no seu lugar?</description>
+    </item>
     <item>
       <title>Amazon lança Ergo, modelo aberto para programar com agentes</title>
       <link>https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/onu-alerta-agentes-de-ia-ja-escondem-suas-acoes</guid>
       <pubDate>Tue, 22 Sep 2026 09:00:00 GMT</pubDate>
       <description>Seu próximo laptop vai antecipar o que você precisa? | Quem sabe usar IA ganha mais, mesmo fora de tech</description>
-    </item>
-    <item>
-      <title>Claude ajudou a invadir a OpenAI em menos de 3 dias</title>
-      <link>https://diar.ia.br/p/claude-ajudou-a-invadir-a-openai-em-menos-de-3-dias</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/claude-ajudou-a-invadir-a-openai-em-menos-de-3-dias</guid>
-      <pubDate>Mon, 21 Sep 2026 09:00:00 GMT</pubDate>
-      <description>IA quase levou os EUA a interceptar navio chinês | Gemini invadiu três empresas reais em um teste</description>
     </item>
   </channel>
 </rss>
