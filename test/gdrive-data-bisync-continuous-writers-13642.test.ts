@@ -51,6 +51,10 @@ const CONTINUOUS_WRITERS: { path: string; writer: string }[] = [
   { path: `${LIVE_LOG_REL}${LIVE_LOG_PREV_SUFFIX}`, writer: "run-nightly-chain.ts (rotação do live log)" },
   // opus-daily-diff-review.sh: tee do stream-json do review
   { path: "continuo/last-daily-review-output.jsonl", writer: "opus-daily-diff-review.sh (tee)" },
+  // clarice-sync-brevo.ts: checkpoint de retomada regravado a cada lote (#13400)
+  { path: "clarice-subscribers/.brevo-sync-checkpoint.json", writer: "clarice-sync-brevo.ts (saveCheckpoint, full)" },
+  { path: "clarice-subscribers/.brevo-sync-checkpoint-inc.json", writer: "clarice-sync-brevo.ts (saveCheckpoint, incremental)" },
+  { path: "clarice-subscribers/.brevo-sync-checkpoint-inc.json.conflict1", writer: "cópia de conflito do checkpoint" },
   // publish-edition-site-page.ts: waiter destacado, até 35 min (#13649)
   {
     path: "editions/2611/261119/_internal/site-page-merge-waiter.log",
@@ -83,6 +87,17 @@ describe("filtro do bisync de data/: escritores contínuos (#13642, #13649)", ()
     for (const r of ["- *-merge-waiter.log", "- *-merge-waiter.log.*"]) {
       assert.ok(rules.includes(r), `falta '${r}' no gdrive-data-bisync-filters.txt`);
     }
+  });
+
+  it("o checkpoint de retomada do sync da Brevo sai; a marca d'água e o store seguem (#13400)", () => {
+    const rules = ruleLines();
+    for (const r of [
+      "- /clarice-subscribers/.brevo-sync-checkpoint.json",
+      "- /clarice-subscribers/.brevo-sync-checkpoint-inc.json",
+    ]) {
+      assert.ok(rules.includes(r), `falta '${r}' no gdrive-data-bisync-filters.txt`);
+    }
+    assert.ok(!rules.some((r) => /watermark|clarice-users\.db$/.test(r)), "marca d'água e store não podem sair do sync");
   });
 
   it("o waiter ainda grava onde o filtro espera (editions/.../_internal/site-page-merge-waiter.log)", () => {

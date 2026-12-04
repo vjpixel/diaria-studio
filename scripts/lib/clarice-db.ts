@@ -265,6 +265,44 @@ export function openClariceDbReadOnly(dbPath: string = DEFAULT_DB_PATH): Databas
 }
 
 /**
+ * Adia os checkpoints do WAL desta conexão até `checkpointWal` (#13400).
+ *
+ * O `clarice-users.db` (~196 MB) mora em `data/`, que o bisync do Google Drive
+ * sincroniza a cada minuto. Com o `wal_autocheckpoint` padrão (1000 páginas),
+ * o `Diaria-Clarice-Sync` (horas de upsert em lotes) copia páginas do WAL para
+ * o `.db` principal o tempo todo: o rclone vê o arquivo mudar no meio do upload
+ * ("source file is being updated"), esgota as 3 tentativas do `--resilient` e
+ * aborta com "Must run --resync", ~12 vezes por dia na janela do sync, e cada
+ * aborto arma `.conflictN` na rodada seguinte. Com o checkpoint adiado, o
+ * `.db` principal fica parado durante o run (o `-wal`/`-shm` não sincronizam,
+ * ver `gdrive-data-bisync-filters.txt`) e muda uma vez só, no fim.
+ *
+ * Os commits continuam duráveis (vão para o WAL), e leitores da mesma máquina
+ * enxergam tudo pelo WAL. Só o processo de escrita longa deve chamar isto.
+ */
+export function deferWalCheckpoints(db: DatabaseSync): void {
+  db.exec("PRAGMA wal_autocheckpoint = 0;");
+}
+
+/**
+ * Checkpoint PASSIVE explícito do WAL (par de `deferWalCheckpoints`, #13400).
+ * Nunca lança: com leitor ou escritor concorrente o checkpoint pode ficar
+ * parcial, e o próximo escritor com autocheckpoint (ou o fechamento da última
+ * conexão) termina o serviço. Devolve `true` quando o WAL inteiro foi copiado.
+ */
+export function checkpointWal(db: DatabaseSync): boolean {
+  try {
+    const r = db.prepare("PRAGMA wal_checkpoint(PASSIVE)").get() as
+      | { busy: number; log: number; checkpointed: number }
+      | undefined;
+    return !!r && r.busy === 0 && r.log === r.checkpointed;
+  } catch (e) {
+    console.error(`⚠️  checkpoint do WAL falhou (${(e as Error).message}) — fica para o próximo escritor.`);
+    return false;
+  }
+}
+
+/**
  * Migrações idempotentes pra stores existentes criados ANTES de uma coluna
  * nova entrar no SCHEMA acima — `CREATE TABLE IF NOT EXISTS` não adiciona
  * colunas a uma tabela já existente, e SQLite não tem `ADD COLUMN IF NOT

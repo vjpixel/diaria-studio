@@ -72,6 +72,8 @@ import {
   makeBrevoUpsert,
   recomputeDerived,
   DEFAULT_DB_PATH,
+  deferWalCheckpoints,
+  checkpointWal,
 } from "./lib/clarice-db.ts";
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { retryOnSqliteBusy } from "./lib/sqlite-busy-retry.ts";
@@ -1185,6 +1187,9 @@ export async function main(
     checkpointPathsForDb(dbPath);
 
   const db = openClariceDb(dbPath);
+  // #13400: o run dura horas; sem isto o checkpoint automático reescreve o
+  // `.db` principal a cada lote e o bisync de data/ aborta no meio do upload.
+  deferWalCheckpoints(db);
   const upsertBrevo = makeBrevoUpsert(db);
 
   // #2928: modo incremental — --modified-since <ISO> explícito, ou --incremental
@@ -1319,6 +1324,7 @@ export async function main(
       `⚠️  sync interrompido (${(e as Error).message}). ${done.size}/${cp.ids.length} ` +
         `salvos no DB + checkpoint. Re-rode pra continuar de onde parou.`,
     );
+    checkpointWal(db);
     db.close();
     // Windows fix (#4689, mesma classe do #4651/#4638/#1401): este catch só é
     // alcançado depois de pelo menos um `await brevoGet(...)` (pool acima) —
@@ -1417,6 +1423,7 @@ export async function main(
       .prepare("SELECT COUNT(*) AS n FROM clarice_users WHERE send_eligible = 0")
       .get() as { n: number }
   ).n;
+  checkpointWal(db);
   db.close();
 
   console.log(
