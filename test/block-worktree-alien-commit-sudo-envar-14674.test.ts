@@ -1,0 +1,115 @@
+/**
+ * #14674 — atribuição `NOME=valor` no meio das opções do `sudo`
+ * (`.claude/hooks/block-worktree-alien-commit.mjs`, `LOCAL_GIT_WRAPPERS`).
+ *
+ * No laço do `parse_args.c` do sudo, palavra que o getopt não lê como opção,
+ * não começa com `/` e contém `=` (`is_envar`) entra no ambiente, e a leitura
+ * de opções continua. O hook parava no primeiro argumento que não era opção:
+ * `sudo X=1 -c x git -C ../wt commit` e `sudo a-b=1 git -C ../wt commit`
+ * saíam `commandHasGitCommit false` e o commit alheio passava.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { claimWorktree } from "../scripts/lib/session-registry.ts";
+
+const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const HOOK = join(REPO, ".claude", "hooks", "block-worktree-alien-commit.mjs");
+// Import dinâmico por URL: o hook é `.mjs` sem declaração de tipos (TS7016).
+const hookModule: {
+  commandHasGitCommit: (command: string) => boolean;
+  commitTargetDirs: (command: string, baseCwd: string, platform?: string) => string[];
+  BLOCK_REASON_CLAIM: string;
+} = await import(pathToFileURL(HOOK).href);
+const { commandHasGitCommit, commitTargetDirs, BLOCK_REASON_CLAIM } = hookModule;
+
+const base = resolve(tmpdir(), "base-14674");
+const wt = [resolve(base, "../wt")];
+
+function git(args: string[], cwd: string): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+function denyReason(command: string, cwd: string, sessionId: string): string | undefined {
+  const res = spawnSync(process.execPath, [HOOK], {
+    input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, session_id: sessionId, cwd }),
+    encoding: "utf8",
+  });
+  const out = (res.stdout ?? "").trim();
+  return out ? JSON.parse(out).hookSpecificOutput?.permissionDecisionReason : undefined;
+}
+
+describe("#14674: sudo com NOME=valor antes das opções", () => {
+  it("os dois casos da issue são commit no worktree", () => {
+    for (const c of [
+      "sudo X=1 -c x git -C ../wt commit -m x",
+      "sudo a-b=1 git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+  });
+
+  it("variações: várias atribuições, intercaladas com opções, e `-D` depois delas", () => {
+    for (const c of [
+      "sudo X=1 Y=2 git -C ../wt commit -m x",
+      "sudo -u root X=1 -c x git -C ../wt commit -m x",
+      "sudo X=a=b -E git -C ../wt commit -m x",
+      "sudo 1x=y git -C ../wt commit -m x",
+      "sudo X=1 -D .. git -C wt commit -m x",
+      "npx tsx scripts/x.ts -- sudo a-b=1 git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+  });
+
+  it("palavra com `/` inicial ou sem `=` é o comando, não ambiente", () => {
+    // `/usr/bin/x=y` não é `is_envar`: vira o comando repassado e nenhum git roda.
+    assert.equal(commandHasGitCommit("sudo /usr/bin/x=y git -C ../wt commit -m x"), false);
+    assert.equal(commandHasGitCommit("sudo foo git -C ../wt commit -m x"), false);
+  });
+
+  it("depois de `--` acabou a leitura de ambiente (got_end_of_args)", () => {
+    // `a-b=1` depois de `--` é o comando repassado; o git não roda.
+    assert.equal(commandHasGitCommit("sudo -- a-b=1 git -C ../wt commit -m x"), false);
+  });
+
+  it("`-h NOME=valor` não consome a atribuição como host, também com `-` no nome", () => {
+    assert.equal(commandHasGitCommit("sudo -h a-b=1 git -C ../wt commit -m x"), true);
+    assert.deepEqual(commitTargetDirs("sudo -h a-b=1 git -C ../wt commit -m x", base), wt);
+  });
+
+  it("wrapper sem `envAssignments` (doas, nohup) segue parando na 1ª palavra", () => {
+    assert.equal(commandHasGitCommit("nohup a-b=1 git -C ../wt commit -m x"), false);
+  });
+
+  it("hook: `sudo X=1 -c x git -C <wt-alheio> commit` é negado", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14674-"));
+    try {
+      const mainRepo = join(tmp, "main");
+      const wtDir = join(tmp, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      git(["init", "-q"], mainRepo);
+      git(["config", "user.email", "test@example.com"], mainRepo);
+      git(["config", "user.name", "Test"], mainRepo);
+      writeFileSync(join(mainRepo, "README.md"), "x");
+      git(["add", "."], mainRepo);
+      git(["commit", "-q", "-m", "init"], mainRepo);
+      git(["branch", "develop/fix-14674"], mainRepo);
+      git(["worktree", "add", "-q", wtDir, "develop/fix-14674"], mainRepo);
+      const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14674");
+      for (const c of [`sudo X=1 -c x git -C "${wtDir}" commit -m x`, `sudo a-b=1 git -C "${wtDir}" commit -m x`]) {
+        assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, mainRepo, "sessao-dona"), undefined, c);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
