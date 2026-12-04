@@ -195,6 +195,33 @@ describe("rotateRunLogIfNeeded (#14560)", () => {
       cleanup();
     }
   });
+
+  it("lock ocupado: grava sem rotacionar e o ativo passa do teto sem limite fixo; solto o lock, a próxima chamada rotaciona (#14733)", () => {
+    // Versão determinística do que o teste de 4 processos via por timing: o
+    // excesso sobre o teto depende só de quanto tempo o lock ficou preso.
+    const { logPath, cleanup } = setup();
+    try {
+      const maxBytes = 500;
+      mkdirSync(runLogSegmentsDir(logPath), { recursive: true });
+      const lock = join(runLogSegmentsDir(logPath), ".rotate.lock");
+      writeFileSync(lock, "");
+      const expected: string[] = [];
+      for (let i = 0; i < 60; i++) {
+        const l = line(`l${i}`);
+        assert.equal(rotateRunLogIfNeeded(logPath, Buffer.byteLength(l), { maxBytes }).rotated, false);
+        appendFileSync(logPath, l);
+        expected.push(`l${i}`);
+      }
+      assert.ok(statSync(logPath).size > maxBytes * 5, `ativo com ${statSync(logPath).size} B: o lock preso não limita o excesso`);
+      assert.equal(listRunLogSegments(logPath).length, 0);
+      rmSync(lock);
+      const r = rotateRunLogIfNeeded(logPath, 10, { maxBytes });
+      assert.equal(r.rotated, true);
+      assert.deepEqual(messages(readRunLogLines(logPath)), expected, "nenhuma linha perdida");
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe("logEvent rotaciona no teto padrão (#14560)", () => {
@@ -386,20 +413,23 @@ describe("escritores concorrentes (#14560)", () => {
         const mine = msgs.filter((m) => m.startsWith(id + ":")).map((m) => Number(m.split(":")[1]));
         assert.deepEqual(mine, [...Array(N).keys()], `ordem de ${id}`);
       }
-      assert.ok(listRunLogSegments(logPath).length > 1, "houve rotação");
+      // Rotação com ~48 KB gravados contra um teto de 1500: sempre há pelo
+      // menos uma (quem pega o lock com o ativo acima do teto rotaciona; quem
+      // não pega, só não pega porque outro está rotacionando). "Ativo que
+      // nunca rotaciona" não passa daqui.
+      assert.ok(listRunLogSegments(logPath).length >= 1, "houve rotação");
       const segDir = runLogSegmentsDir(logPath);
       assert.ok(!readdirSync(segDir).includes(".rotate.lock"), "lock solto no fim");
-      // Teto com concorrência: o arquivo passa do teto, mas pouco. Enquanto um
-      // processo segura o .rotate.lock, os outros recebem "locked" e gravam no
-      // ativo sem rotacionar (fail-soft: log nunca espera lock), então o
-      // excesso cresce com o tempo em que o dono do lock ficou fora da CPU, não
-      // só com 1 evento em voo por escritor. No CI (shard 3/4 da PR #14600) um
-      // segmento saiu com 1905 bytes contra um teto de 1500 + 4×80: o limite
-      // antigo era timing, não invariante. 3× o teto ainda pega o defeito que
-      // importa (ativo que nunca rotaciona chegaria a ~35 KB aqui).
-      for (const f of listRunLogFiles(logPath)) {
-        assert.ok(statSync(f).size <= 1500 * 3, `${f}: ${statSync(f).size} bytes`);
-      }
+      // Sem teto de bytes por arquivo aqui (#14733): enquanto um processo
+      // segura o .rotate.lock, os outros recebem "locked" e gravam no ativo sem
+      // rotacionar (fail-soft: log nunca espera lock), então o excesso cresce
+      // com o tempo em que o dono do lock ficou fora da CPU, sem limite fixo
+      // (docblock de run-log-segments.ts). Todo limite de bytes neste teste
+      // mediu o escalonador do runner, não o código: 1905 B contra 1820 na
+      // PR #14600, 7661 B contra 4500 (3× o teto) na PR #14721. O teto vale
+      // de forma determinística para um escritor por vez ("append sequencial
+      // nunca cresce um segmento além do teto") e o lock ocupado tem teste
+      // próprio ("lock ocupado: grava sem rotacionar...").
     } finally {
       cleanup();
     }

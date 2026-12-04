@@ -98,6 +98,7 @@ import {
 } from "./lib/hub-staleness-check.ts";
 import { applyCliAction, type CliSpec, isMainModule, hasFlag, getArg } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { ignoreStdoutEpipe } from "./lib/stdout-epipe.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import {
@@ -209,6 +210,9 @@ export const CLI_SPEC: CliSpec = {
 };
 
 async function main(): Promise<void> {
+  // #14740: `hub-staleness-check.ts | head -n 5` (6b-9 do Stage 6) cortava o
+  // stdout e o EPIPE sem listener derrubava o processo antes do snapshot.
+  ignoreStdoutEpipe();
   const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
   if (cliExit !== null) {
     process.exitCode = cliExit;
