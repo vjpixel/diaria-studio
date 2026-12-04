@@ -479,7 +479,8 @@ describe("#12537 fleet P2: invariante do Stage 4", () => {
     try {
       const v = checkPaywallDestaqueConditions(dir);
       assert.deepEqual(v.map((x) => x.severity), ["warning"], JSON.stringify(v));
-      assert.match(v[0].message, /oficial sem veredito/);
+      // #14790: a mensagem passou a citar o veredito de cada fonte.
+      assert.match(v[0].message, /oficial sem acessibilidade confirmada .*sem-veredito: sem veredito/);
     } finally {
       cleanup();
     }
