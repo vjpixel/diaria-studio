@@ -19,6 +19,51 @@ export interface SyncCodeMarker {
   up_to_date: boolean;
 }
 
+/**
+ * #14739: resultado do guard de código defasado (#9821/#9828) que
+ * `publish-edition-site-page.ts` grava em `_internal/site-page-published.json`
+ * sob esta chave. `stale: false` com `behind_by > 0` = o checkout estava
+ * atrás, mas nenhum dos commits pendentes toca o gerador da página.
+ */
+export const SITE_PAGE_CODE_FRESHNESS_FIELD = "code_freshness";
+
+export interface SitePageCodeFreshnessRecord {
+  checked_at: string;
+  stale: boolean;
+  /** Commits em `origin/master` ausentes de `HEAD`; `-1` = não mediu. */
+  behind_by: number;
+  generator_files_changed?: string[];
+}
+
+/**
+ * #14739: a medição do #9828 gravada pela página do site, quando ela prova
+ * que a defasagem não afeta o gerador: `stale: false`, medição real
+ * (`behind_by >= 0`) e feita DEPOIS do sync-code (`checked_at >= ran_at`),
+ * então descreve o mesmo checkout (ou um mais novo). Qualquer outra coisa
+ * (state ausente, ilegível, sem o campo, medição antiga) = `null`.
+ */
+export function readSitePageCodeFreshnessClearance(
+  editionDir: string,
+  syncRanAt: string | undefined,
+): SitePageCodeFreshnessRecord | null {
+  const path = resolve(editionDir, "_internal", "site-page-published.json");
+  if (!existsSync(path)) return null;
+  let rec: Partial<SitePageCodeFreshnessRecord> | undefined;
+  try {
+    const state = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    rec = state?.[SITE_PAGE_CODE_FRESHNESS_FIELD] as Partial<SitePageCodeFreshnessRecord> | undefined;
+  } catch {
+    return null;
+  }
+  if (!rec || typeof rec !== "object") return null;
+  if (rec.stale !== false) return null;
+  if (typeof rec.behind_by !== "number" || rec.behind_by < 0) return null;
+  const checkedMs = typeof rec.checked_at === "string" ? Date.parse(rec.checked_at) : NaN;
+  const ranMs = typeof syncRanAt === "string" ? Date.parse(syncRanAt) : NaN;
+  if (!Number.isFinite(checkedMs) || !Number.isFinite(ranMs) || checkedMs < ranMs) return null;
+  return rec as SitePageCodeFreshnessRecord;
+}
+
 export function syncCodeMarkerPath(editionDir: string): string {
   return resolve(editionDir, "_internal", SYNC_CODE_MARKER_FILENAME);
 }
@@ -88,6 +133,28 @@ export function checkSyncCodeMarker(
   }
   const behind = typeof marker.commits_behind === "number" && marker.commits_behind > 0;
   if (behind || marker.outcome === "protected_config_dirty") {
+    // #14739: no Stage 6 o `error` existe porque a página do site sai do
+    // código em disco. Se a própria publicação da página mediu DEPOIS do sync
+    // que nenhum commit pendente toca o gerador (#9828), essa razão não vale:
+    // vira warning, com o rastro da medição.
+    const clearance = opts.staleIsError === true ? readSitePageCodeFreshnessClearance(editionDir, marker.ran_at) : null;
+    if (clearance) {
+      return [
+        {
+          rule: "sync-code-ran",
+          message:
+            (behind
+              ? `sync-code.ts rodou mas o checkout ficou ${marker.commits_behind} commit(s) atrás de ` +
+                `origin/master (outcome '${marker.outcome}')`
+              : `sync-code.ts saiu '${marker.outcome}' (#9276)`) +
+            ` — a publicação da página do site mediu em ${clearance.checked_at} que os ` +
+            `${clearance.behind_by} commit(s) pendentes não tocam o gerador (#9828); aviso, não bloqueio (#14739).`,
+          source_issue: "#14739",
+          severity: "warning",
+          file: path,
+        },
+      ];
+    }
     const staleError = opts.staleIsError === true;
     return [
       {

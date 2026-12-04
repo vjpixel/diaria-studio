@@ -12,6 +12,33 @@ import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { acquireLock, releaseLock } from "./file-lock.ts";
 
 /**
+ * #14738: espera máxima pelo lock de `06-social-published.json`. Era o
+ * default de 10 s do `file-lock`; com 4 publishers concorrentes gravando
+ * entradas uma a uma, 30 s dá folga sem esconder um lock preso por muito
+ * tempo.
+ */
+export const SOCIAL_PUBLISHED_LOCK_TIMEOUT_MS = 30_000;
+
+/**
+ * #14738: lock de outro host/namespace de PID com mais que isto de idade é
+ * tratado como órfão e reclamado. A seção crítica deste store é só
+ * leitura + escrita local do JSON (sem rede, milissegundos), então nenhum
+ * dono vivo segura o lock por 15 s. Sem o teto, um `.lock` deixado por um
+ * publisher morto noutra chamada do Bash (no `300` cada uma tem namespace de
+ * PID próprio, e o `file-lock` não confere pid de outro namespace) derrubava
+ * os 4 publishers sociais por timeout (edição 261204). Menor que o timeout
+ * acima de propósito: um órfão recém-criado ainda é reclamado dentro da
+ * espera.
+ */
+export const SOCIAL_PUBLISHED_FOREIGN_LOCK_STALE_MS = 15_000;
+
+function acquireSocialPublishedLock(lockPath: string): void {
+  acquireLock(lockPath, SOCIAL_PUBLISHED_LOCK_TIMEOUT_MS, {
+    foreignHostStaleMs: SOCIAL_PUBLISHED_FOREIGN_LOCK_STALE_MS,
+  });
+}
+
+/**
  * Entrada canônica de post social na pipeline (#650 Tier C).
  *
  * Status union inclui `"published"` pra cobrir verify-facebook-posts (que
@@ -120,7 +147,7 @@ export function appendSocialPosts(publishedPath: string, posts: PostEntry[]): vo
   if (posts.length === 0) return;
   const lockPath = publishedPath + ".lock";
 
-  acquireLock(lockPath);
+  acquireSocialPublishedLock(lockPath);
   try {
     const current: SocialPublished = existsSync(publishedPath)
       ? JSON.parse(readFileSync(publishedPath, "utf8"))
@@ -164,7 +191,7 @@ export function appendSocialPosts(publishedPath: string, posts: PostEntry[]): vo
  */
 export function rewriteSocialPosts(publishedPath: string, transform: (posts: PostEntry[]) => PostEntry[]): void {
   const lockPath = publishedPath + ".lock";
-  acquireLock(lockPath);
+  acquireSocialPublishedLock(lockPath);
   try {
     const current: SocialPublished = existsSync(publishedPath)
       ? JSON.parse(readFileSync(publishedPath, "utf8"))
