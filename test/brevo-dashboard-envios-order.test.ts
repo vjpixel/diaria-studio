@@ -5,8 +5,7 @@
  *
  * Fix: renderDashboardHtml agora ordena por sentDate (fallback scheduledAt
  * quando sentDate for null) em ordem decrescente — mais recente primeiro —
- * antes de montar as <tr>, mesmo padrão de comparação usado em
- * groupMonthlyAbcTests.
+ * antes de montar as <tr>.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -47,8 +46,7 @@ test("renderDashboardHtml ordena a tabela Envios por sentDate decrescente (#3017
 
 test("renderDashboardHtml usa scheduledAt como fallback quando sentDate é null (#3017)", () => {
   // Campanha sem sentDate (ainda não processado no fetch, ou dado ausente)
-  // deve cair pro scheduledAt na hora de ordenar — mesmo padrão de fallback
-  // usado em groupMonthlyAbcTests.
+  // deve cair pro scheduledAt na hora de ordenar.
   const campaigns = [
     { ...baseCampaign, id: 1, sentDate: "2026-06-01T10:00:00Z", scheduledAt: null },
     { ...baseCampaign, id: 2, sentDate: null, scheduledAt: "2026-06-15T10:00:00Z" }, // mais recente via fallback

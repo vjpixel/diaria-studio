@@ -65,7 +65,7 @@ npx tsx scripts/lib/clarice-hour-test.ts --close --winner none \
 
 **Por que sufixo próprio (`H06`/`H10`) e não `A`/`B`:**
 
-1. `parseAbcAudienceCampaign` (dashboard) casa `([ABC])\b`. Reusar `A`/`B` faria o painel exibir o teste de horário rotulado como teste de **assunto** — passaria a afirmar algo falso sobre o que está sendo medido.
+1. `A`/`B`/`C` foi a célula do teste de **assunto** (encerrado; o painel deixou de ler essa célula no #14710). Reusar o sufixo misturaria as campanhas do teste de horário com as do teste antigo.
 
 **Faixa suportada: 00:00–20:00 BRT.** A partir de 21:00 BRT o horário cai no dia seguinte em UTC, e `brtHourToUtcHourSameDay` **lança** em vez de montar o ISO no dia errado — o modo de falha seria uma campanha agendada 24h antes do pretendido, visível só depois do disparo. A janela útil do teste é diurna de qualquer forma.
 

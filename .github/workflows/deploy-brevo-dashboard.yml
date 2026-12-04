@@ -67,10 +67,10 @@ on:
       - 'scripts/lib/shared/brevo-link-section.ts'
       - 'scripts/lib/shared/brevo-plan-credits.ts'
       - 'scripts/lib/shared/brt.ts'
-      - 'scripts/lib/shared/clarice-abc-audience.ts'
       - 'scripts/lib/shared/clarice-avulsa.ts'
       - 'scripts/lib/shared/clarice-weekly-plan.ts'
       - 'scripts/lib/shared/design-tokens.ts'
+      - 'scripts/lib/shared/two-proportion-test.ts'
       - 'scripts/lib/stripe-coupons.ts'
   workflow_dispatch:
 

@@ -258,8 +258,13 @@ export function listNameFor(wave: WaveDef, label: string): string {
  * existente, e reimporta este helper daqui pra manter compatibilidade com
  * quem já usava esse caminho.
  *
- * Formato gerado (round-trip testado contra `parseAbcAudienceCampaign` em
- * test/clarice-import-waves.test.ts): "Clarice {cycle} {key} — célula {X}"
+ * Nota (#14710): o Resumo A/B/C e o `parseAbcAudienceCampaign` saíram do
+ * painel; as menções ao parser aqui e em `resolveListName` são o histórico
+ * do formato, que segue estável (o ciclo da lista ainda alimenta
+ * `summarizeCycleSends`).
+ *
+ * Formato gerado (travado em test/clarice-import-waves.test.ts):
+ * "Clarice {cycle} {key} — célula {X}"
  * — `cycle` aqui é o ciclo MENSAL completo "AAMM-MM" (ex: "2607-08"), não o
  * `cycleToYymm` que `campaignNameFor` usa pro nome da campanha (a lista
  * carrega o ciclo completo — é dela que o parser extrai `cycle`).

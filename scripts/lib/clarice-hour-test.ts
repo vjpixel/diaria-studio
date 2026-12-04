@@ -25,10 +25,10 @@
  * ===========================================================================
  * Seria mais barato, e está errado por dois motivos independentes:
  *
- *   1. `parseAbcAudienceCampaign` (dashboard) casa `([ABC])\b`. Células
- *      nomeadas `A`/`B` apareceriam no painel como um teste de ASSUNTO em
- *      curso — o painel passaria a afirmar algo falso sobre o que está sendo
- *      testado.
+ *   1. (Histórico) o parser do Resumo A/B/C do painel casava `([ABC])\b`.
+ *      Células nomeadas `A`/`B` apareceriam como um teste de ASSUNTO em
+ *      curso. O resumo saiu do painel no #14710; o sufixo `H{HH}` continua
+ *      separando as duas dimensões no naming.
  *   2. (Histórico) o estado `clarice-abc-state.json` do teste de assunto
  *      (#5055) carregava a ressalva de poder baixo do #4559, que chegou a
  *      zerar o passo de volume. O teste de assunto e esse estado saíram no

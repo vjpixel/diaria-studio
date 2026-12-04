@@ -32,7 +32,6 @@
  * e 0 chamadas adicionais nos 4min seguintes ao primeiro load).
  *
  * #2086 Fase 2 mínima:
- *   - Resumo A/B/C da S1 (checkpoint 17/jun)
  *   - trackableViewsRate por campanha (coluna na tabela)
  *   - Volume cumulativo vs plano 40k
  *   - Tabela de totais por mês (#2369)

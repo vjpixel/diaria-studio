@@ -17,8 +17,8 @@ import type { BrevoCampaign, BrevoGlobalStats, BrevoCampaignStats } from "./brev
  * Retorna null para campanhas que não seguem o padrão.
  *
  * #2360: sufixo de célula (-A/-B/-C) é OPCIONAL. Envios únicos (sem A/B/C) têm
- * cell: null e são incluídos em calcCumulativeSent / detectActiveCycle. Não
- * participam do resumo A/B/C (aggregateAbcSummary filtra cell === null).
+ * cell: null e são incluídos em calcCumulativeSent. A célula só identifica as
+ * campanhas do antigo teste de assunto (encerrado e removido do painel, #14710).
  */
 export function parseClariceCampaignKey(campaignName: string): {
   cycle: string;
@@ -32,10 +32,9 @@ export function parseClariceCampaignKey(campaignName: string): {
     return { cycle: m[1], dayNum: parseInt(m[2], 10), cell, monthly: false };
   }
   // #2889: naming do digest MENSAL — "Clarice News AAMM-MM — X: subject" (ciclo
-  // conteúdo-envio, célula A/B/C, sem dayNum). O teste ABC mensal é 1 campanha
-  // por célula (não S1/dias), então não tem dNN. `monthly: true` faz
-  // aggregateAbcSummary pular o corte de dia e detectActiveCycle ignorar (o
-  // diário e o mensal são testes distintos, cada um com seu Resumo A/B/C).
+  // conteúdo-envio, célula A/B/C, sem dayNum). O teste ABC mensal era 1
+  // campanha por célula (não S1/dias), então não tem dNN; `monthly: true`
+  // separa esse naming do diário.
   const mm = campaignName.match(/Clarice News (\d{4}-\d{2})\s*[—–-]\s*([ABC])\b/i);
   if (mm) {
     return { cycle: mm[1], dayNum: 0, cell: mm[2].toUpperCase() as "A" | "B" | "C", monthly: true };
@@ -47,7 +46,7 @@ export function parseClariceCampaignKey(campaignName: string): {
  * #2254: fonte única da escolha de stats reais de uma campanha — globalStats
  * (primário, bate com a UI da Brevo) quando `sent > 0`, senão campaignStats[0].
  * Centraliza o padrão `gsIsReal ? gs : cs` que estava duplicado em vários lugares
- * (renderDashboardHtml, aggregateByWeekday, calcCumulativeSent, aggregateAbcSummary). Retorna `null` quando não há stats reais (sent>0).
+ * (renderDashboardHtml, aggregateByWeekday, calcCumulativeSent). Retorna `null` quando não há stats reais (sent>0).
  * `!(... .sent > 0)` cobre sent=0, undefined e null sem NaN.
  *
  * #2258 (semântica de MPP, verificada empiricamente 2026-06-14 contra a API
@@ -88,4 +87,31 @@ export function monthKeyBRT(iso: string): string | null {
   const year = parts.find((p) => p.type === "year")?.value ?? "";
   const month = parts.find((p) => p.type === "month")?.value ?? "";
   return `${year}-${month}`; // "2026-06"
+}
+
+export type ClariceAudience = "cold" | "warm";
+
+/**
+ * Classifica o naming de uma campanha Clarice em fria (cold, nunca recebeu a
+ * newsletter) ou quente (já engajada). `null` = naming fora de qualquer padrão
+ * conhecido (vira a nota "não classificadas" do painel). Consumida pela
+ * contagem de volume do ciclo de cobrança (`calcCumulativeSentInBillingWindow`)
+ * e por `findUnclassifiedCampaignNames`. Morava em `clarice-abc-audience.ts`,
+ * removido com o Resumo A/B/C do painel (#14710).
+ *
+ * Padrões: "cold ..." → fria; "Clarice News ..." (`parseClariceCampaignKey`)
+ * → quente; #3376: Digest Mensal "Diar.ia Mensal {AAMM} — ..." → quente;
+ * #4255: fluxo `--group` "Clarice {yymm} grupo:{key}" → quente. O último
+ * espelha `campaignNameFor` de `scripts/clarice-schedule-group.ts` (que este
+ * módulo, por entrar no bundle do Worker, não importa): o teste que fixa a
+ * string exata e o teste deste regex devem quebrar juntos. Sem o padrão
+ * `grupo:`, 14.809 envios sumiam do Volume do ciclo sem sinal (#4255).
+ */
+export function classifyClariceAudience(campaignName: string): ClariceAudience | null {
+  const trimmed = campaignName.trim();
+  if (/^cold\b/i.test(trimmed)) return "cold";
+  if (parseClariceCampaignKey(trimmed)) return "warm";
+  if (/^Diar\.ia Mensal \d{4}\s*[—–-]\s*/i.test(trimmed)) return "warm";
+  if (/^Clarice \d{4} grupo:/.test(trimmed)) return "warm";
+  return null;
 }
