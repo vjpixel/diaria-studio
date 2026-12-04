@@ -41,6 +41,14 @@ não recebem a caixa (o `pinned_slots` comum entra no ar no merge e fica
 preso até alguém despinar, #10303). O `expires:` do header continua valendo
 por cima. Registro: `mode: "scheduled-pin"` em `_internal/box-selection.json`.
 
+**Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
+espaço entre o D2 e o D3 da edição mensal é sempre um box `**DIVULGAÇÃO**`
+de produto nosso, lido do snippet que essa chave aponta e posto no draft por
+`scripts/monthly-produto-box.ts`. No header: `expires: AAAA-MM-DD` (último
+dia do cupom/oferta, obrigatório quando há cupom), `cupom:` e `preco:`
+opcionais. Cupom que vence antes da data de envio do ciclo vira aviso no
+gate 4; link sem destino reprova o lint da mensal.
+
 **A anti-repetição vale só pros candidatos automáticos, não pro fallback
 (#9217, decisão do editor).** Quando nenhum candidato sobra, o slot cai em
 `boxes_divulgacao.slotN` — e esse fallback PODE repetir a caixa (ou o

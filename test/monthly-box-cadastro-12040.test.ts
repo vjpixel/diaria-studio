@@ -33,15 +33,21 @@ const BASE = readFileSync(resolve(__dir, "fixtures/publish-monthly/2604/draft.md
 const TEMPLATE = readFileSync(resolve(ROOT, "context/templates/newsletter-monthly.md"), "utf-8");
 const WRITER = readFileSync(resolve(ROOT, ".claude/agents/writer-monthly.md"), "utf-8");
 
-/** Bloco `**CADASTRO**` do template, do label até o CTA (sem o `---`). */
-function templateCadastroBlock(): string {
-  const m = TEMPLATE.match(/\*\*CADASTRO\*\*\n[\s\S]*?\n→ \[[^\]]+\]\([^)]+\)/);
-  assert.ok(m, "template sem bloco **CADASTRO**");
-  return m[0];
-}
+/**
+ * Bloco `**CADASTRO**` dos ciclos 2611 e anteriores. Desde o #14703 o template
+ * não o emite mais (o slot é do box de produto), mas drafts antigos seguem
+ * renderizando e sendo cortados no canal dos apoiadores.
+ */
+const CADASTRO_BLOCK = `**CADASTRO**
+
+Receba a diar.ia.br de segunda a sexta
+
+Você recebe esta curadoria uma vez por mês. Se quiser mais, a diar.ia.br, que produz esta newsletter conosco, publica uma edição diária e gratuita: 5 minutos para se manter atualizado e usar melhor as IAs. É só se cadastrar no site.
+
+→ [Assinar a edição diária](https://diar.ia.br/?utm_source=clarice)`;
 
 function draftWithCadastro(): string {
-  return BASE.replace("**PARA ENCERRAR**", `${templateCadastroBlock()}\n\n---\n\n**PARA ENCERRAR**`);
+  return BASE.replace("**PARA ENCERRAR**", `${CADASTRO_BLOCK}\n\n---\n\n**PARA ENCERRAR**`);
 }
 
 /** `href` do botão cujo rótulo é `label`. */
@@ -56,16 +62,11 @@ describe("#12040 — box CADASTRO no lugar do LIVROS", () => {
     assert.equal(classifySection("CADASTRO").kind, "cadastro");
   });
 
-  it("template emite CADASTRO e não emite mais LIVROS", () => {
-    assert.match(TEMPLATE, /^\*\*CADASTRO\*\*$/m);
+  it("template e writer-monthly não emitem LIVROS (nem CADASTRO, desde o #14703)", () => {
     assert.doesNotMatch(TEMPLATE, /^\*\*LIVROS\*\*$/m);
-  });
-
-  it("writer-monthly carrega o mesmo texto fixo do template", () => {
-    const block = templateCadastroBlock();
-    const indented = block.split("\n").map((l) => (l ? `   ${l}` : "")).join("\n");
-    assert.ok(WRITER.includes(indented), "bloco CADASTRO do writer diverge do template");
+    assert.doesNotMatch(TEMPLATE, /^\*\*CADASTRO\*\*$/m);
     assert.doesNotMatch(WRITER, /^\s*\*\*LIVROS\*\*$/m);
+    assert.doesNotMatch(WRITER, /^\s*\*\*CADASTRO\*\*$/m);
   });
 
   it("e-mail Clarice: box com kicker, botão e utm_campaign próprio", () => {

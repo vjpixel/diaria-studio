@@ -1258,6 +1258,18 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     if (abcState.invalidReason) report.note(`⚠️  estado do teste A/B/C ilegível (${abcState.invalidReason}) — tratando como ABERTO.`);
     report.note(describeAbcState(abcState));
     if (abcState.rationale) report.note(`motivo registrado pelo editor: ${abcState.rationale}`);
+    // #14732: o estado A/B/C é global e pode carregar o assunto de um ciclo
+    // anterior (#14710); o assunto do ciclo (`readiness.subject`) é o que
+    // destravou a prontidão. Divergência é só aviso — o estado gravado segue
+    // sendo o assunto enviado, como antes.
+    const stateLock = lockedSubjectFromState(abcState);
+    if (stateLock && readiness.subject && stateLock !== readiness.subject) {
+      report.note(
+        `⚠️  assunto travado no estado A/B/C ("${stateLock}") difere do assunto resolvido para o ciclo ${cycle} ` +
+          `("${readiness.subject}"). A onda sai com o do estado; se ele for de um ciclo anterior, rode ` +
+          `\`npx tsx scripts/lib/clarice-abc-state.ts --close --subject "..."\` antes do disparo.`,
+      );
+    }
     report.note(`recomendação: ${proposal.abc.action} (métrica: ${proposal.abc.metric}). ${proposal.abc.rationale}`);
     // #5055 — divergência entre os DOIS leitores do mesmo arquivo é BUG, não
     // estado normal, e o guard é BIDIRECIONAL de propósito (achado do review
