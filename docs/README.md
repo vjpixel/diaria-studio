@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (194 arquivos)
+## Índice (195 arquivos)
 
-### `docs/` (177)
+### `docs/` (178)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -55,6 +55,7 @@
 | [`clarice-opens-catchup-alarm-setup.md`](./clarice-opens-catchup-alarm-setup.md) | Alarme de falha sustentada do catch-up de opens da Clarice | O catch-up de opens (`#4688`) roda dentro de todo `clarice-sync-brevo.ts --incremental` (inclusive a task diária `Diaria-Clarice-Sync`, 08:30) e é fail-soft… |
 | [`clarice-rest-timeout-13888.md`](./clarice-rest-timeout-13888.md) | Clarice REST: diagnóstico de 24/11/2026 (#13888) | Fonte: registros `clarice_rest_attempt` em `data/run-log.jsonl`, edição 261124, Stage 4. Horários UTC; bytes são o payload registrado pelo cliente. |
 | [`clarice-sync-daily-setup.md`](./clarice-sync-daily-setup.md) | Sync incremental diário do store Clarice | Mantém o store SQLite de contatos Clarice (usado por `clarice-build-segment.ts` e vizinhos) e a dashboard sincronizados com a Brevo, sem pagar o custo de um… |
+| [`clarice-teste-abc-assunto-historico.md`](./clarice-teste-abc-assunto-historico.md) | Teste A/B/C de assunto da Clarice News: histórico (2605 a 2609-10) | O envio Clarice testou 3 assuntos por ciclo (células A, B e C) de maio a outubro de 2026. Em 03/12/2026 o editor decidiu parar (#14710): cada ciclo sai com um… |
 | [`clarice-unified-db.md`](./clarice-unified-db.md) | Store único de usuários da Clarice (#2647) | Um SQLite local (`data/clarice-subscribers/clarice-users.db`, keyed por email) que consolida o que antes vivia fragmentado e lossy em CSVs de tier, arquivos MV… |
 | [`claude-config-sync.md`](./claude-config-sync.md) | Sync de configuração do Claude Code entre máquinas (#4804) | O editor usa Claude Code em mais de uma máquina. `~/.claude` é local por máquina — sem isso, preferências (modelo, hooks, statusline, comandos, skills… |
 | [`claude-md-email-e-publicacao.md`](./claude-md-email-e-publicacao.md) | Publicação, e-mail e Clarice (texto integral) | Texto integral das regras que o `CLAUDE.md` resume (#14042). O `CLAUDE.md` é carregado em toda sessão e todo dispatch de subagente; ele guarda a regra em 1-3… |
