@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { addItemToReviewedMd, addPoolItem, findLateRefreshCandidate } from "../scripts/add-pool-item.ts";
 import { lintNewsletter } from "../scripts/lib/lint-checks/url-bucket.ts";
 import { lintIntroCount } from "../scripts/lib/newsletter-count.ts";
-import { checkUseMelhorTempo } from "../scripts/lib/lint-checks/use-melhor-tempo.ts";
+import { checkUseMelhorSemTempo } from "../scripts/lib/lint-checks/use-melhor-tempo.ts";
 
 const L1 = "https://openai.com/index/x";
 const R1 = "https://exemplo.com/radar-1";
@@ -82,7 +82,7 @@ describe("addItemToReviewedMd (#12945)", () => {
     const r = addItemToReviewedMd(MD, { ...ITEM, summary: `${ITEM.summary} (4 min)` }, "use_melhor");
     assert.ok(r.md.includes(`${ITEM.summary}\n`), r.md);
     assert.ok(!r.md.includes("(4 min)"));
-    const novo = checkUseMelhorTempo(r.md).errors.map((e) => e.excerpt);
+    const novo = checkUseMelhorSemTempo(r.md).errors.map((e) => e.excerpt);
     assert.ok(!novo.some((e) => e.includes("videochamadas")), "o item novo não aparece no check de tempo");
   });
 

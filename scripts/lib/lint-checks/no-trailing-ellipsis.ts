@@ -51,9 +51,9 @@ import { forEachSecondaryItem, type SecondaryItemFound } from "./secondary-item-
  * testing for a trailing ellipsis.
  *
  * Kept narrow (parenthetical shape only) since that's the canonical Stage-4
- * shape — mirrors `USE_MELHOR_TEMPO_RE` (use-melhor-tempo.ts). The dash form
- * (`— 5 min`) is normalized to parens upstream by `normalizeDashToParens`
- * (stitch-newsletter.ts) before Stage 4, so it's out of scope here.
+ * shape — mirrors `USE_MELHOR_TEMPO_RE` (use-melhor-tempo.ts). Since #14718 the
+ * stitch strips any time estimate (`stripUseMelhorTempo`, dash form included)
+ * before Stage 4, so only a hand-edited parenthetical can reach this check.
  */
 export const TRAILING_TIME_SUFFIX_RE = /\s*\(\s*~?\s*\d+\s*min\b[^)]*\)\s*$/iu;
 
