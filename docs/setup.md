@@ -206,6 +206,36 @@ DeepFilterNet sem teto e com teto de 18 dB, Adobe) e `ab-chave.json` com a
 chave e as medidas (piso nas pausas, nível da fala, LUFS, energia acima de 5 kHz
 na fala). Ouvir antes de abrir a chave.
 
+## Envio como `@diar.ia.br` no Gmail (Cloudflare + Resend, #14725)
+
+O envio pelo Gmail usando **Enviar como** com o alias `@diar.ia.br` sai pelo SMTP
+da Resend (`smtp.resend.com:587`). Este registro traz o comportamento observado
+do setup existente; credenciais ficam fora do repositório.
+
+**Não usar esse caminho para envio com mais de ~10 destinatários de uma vez.**
+Em 03/12/2026, um envio para 57 pessoas em Cco devolveu 42: o Gmail tentou
+entregar aos destinatários no mesmo segundo e a Resend recusou o excedente com
+`550 Too many requests. You can only make 10 requests per second.`
+O limite observado é de **10 requisições por segundo**, não uma garantia de
+entrega para qualquer mensagem com até 10 destinatários. A memória do setup
+também registra **100 e-mails/dia no plano grátis**; considerar a cota diária
+além do limite por segundo.
+
+Para mais de ~10 destinatários, enviar pelo Gmail pessoal do editor, dividir em
+lotes de **até 10 destinatários com intervalo de mais de 1 segundo entre
+lotes** (sem outros envios simultâneos pelo mesmo caminho), ou usar um ESP
+(Kit/Brevo). No incidente, os reenvios pelo Gmail pessoal para 12 e 30
+destinatários saíram sem devoluções.
+
+Ao investigar uma devolução, ler o **`Diagnostic-Code`** completo: o aviso do
+Gmail pode dizer que o **Enviar como** está mal configurado (`CustomFromDenied`),
+embora a causa real seja o limite da Resend. Os avisos podem chegar aos poucos;
+reler a thread inteira após alguns minutos para contar as falhas, sem confiar
+na primeira listagem. Para reenviar, identificar os destinatários que falharam
+e usar uma das alternativas acima, evitando duplicar o envio aos demais.
+Respostas por thread, com um destinatário por vez (#14713), não são afetadas
+pelo problema de múltiplos destinatários simultâneos descrito aqui.
+
 ## Demais dependências
 
 > Gerador de imagens via assinatura ChatGPT (Codex CLI, sem custo por uso): ver `docs/codex-image-setup.md` (#9088).
