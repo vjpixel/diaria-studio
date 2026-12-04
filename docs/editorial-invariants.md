@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 160 invariants.
+**Total**: 161 invariants.
 
 ## Static (estrutura do repo)
 
@@ -127,6 +127,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `no-trailing-ellipsis` | descrição de item secundário não termina em reticências herdadas da fonte (#2881) | #2881 |
 | `public-images-md5-matches-local` | hero 2:1 do e-mail (cover/d1_play/d2_2x1/d3_2x1) em 06-public-images.json tem o md5 do arquivo local — troca de destaque não deixa imagem antiga no e-mail (#11252) | #11252 |
 | `public-images-populated` | 06-public-images.json com URLs d1/d2/d3 (#999) | #999 |
+| `raffle-winner-announced` | 1ª edição depois do sorteio ao vivo do erro intencional (raffle.sorteio_do_mes) sem anúncio do ganhador em 02-reviewed.md (#14686, warning-only) | #14686 |
 | `render-warnings-consumed` | eventos estruturados de render-newsletter-html.ts (divulgacao_box_dropped_no_gap / whatsapp_share_no_d1 / whatsapp_share_d1_mismatch / convite_amigo_snippet_missing) surfaced no gate (#4673, warning-only) | #4673 |
 | `reviewed-duplicate-closing-block` | 02-reviewed.md com o parágrafo "Nesta edição da diar.ia.br, usei..." mais de uma vez — bloco Para encerrar duplicado (#13252) | #13252 |
 | `reviewed-html-entity-leak` | 02-reviewed.md com entidade HTML literal no texto (&#215;, &#x27;, &amp;) — título/resumo da fonte sem decode; URLs de link ficam de fora (#14680, warning-only) | #14680 |

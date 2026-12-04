@@ -98,6 +98,85 @@ export function validateDomainDiversity(
   return { ok: violations.length === 0, max_per_domain: maxPerDomain, violations };
 }
 
+export interface DestaqueChangeDiversityInput {
+  /** `02-reviewed.md` como fica DEPOIS da troca (o que o gate do Stage 4 vai ler). */
+  md: string;
+  edition: string;
+  position: 1 | 2 | 3;
+  /** URL que a troca pôs no destaque. */
+  newUrl: string;
+  /** Outras fontes da mesma história (`cluster_sources`, `extras.json`) — candidatas a link alternativo. */
+  alternatives?: string[];
+  /** Caminho do MD, só para o comando de conferência. */
+  mdPath: string;
+  maxPerDomain?: number;
+}
+
+function urlCompareKey(url: string): string {
+  return url.trim().replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * #14727: passos gate-blocking de diversidade de domínio (#5735) a anunciar
+ * logo depois de promover/trocar um destaque (`swap-destaque.ts`,
+ * `swap-destaque-link.ts`), em vez de o editor só descobrir no
+ * `stage4-post-edit-checks.ts`, já depois do `sim`. Vazio quando o MD passa.
+ *
+ * Para o domínio da URL nova, sugere a 1ª fonte alternativa da mesma história
+ * (`alternatives`) cujo domínio não estoura o limite com a troca, com o
+ * comando `swap-destaque-link.ts` pronto.
+ * @pure
+ */
+export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiversityInput): string[] {
+  const max = input.maxPerDomain ?? DEFAULT_MAX_PER_DOMAIN;
+  const report = validateDomainDiversity(input.md, max);
+  if (report.ok) return [];
+
+  const counts = new Map<string, number>();
+  for (const { url } of extractUrlsWithLines(input.md)) {
+    const d = editorialDomain(url);
+    if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+  const newDomain = editorialDomain(input.newUrl);
+  const newKey = urlCompareKey(input.newUrl);
+  const check = `Conferir depois: npx tsx scripts/validate-domain-diversity.ts ${input.mdPath}`;
+
+  return report.violations.map((v) => {
+    const head =
+      `Diversidade de domínio (#5735, gate-blocking no Stage 4): ${v.domain} aparece ${v.urls.length}× na edição ` +
+      `(limite ${max}) — linhas ${v.urls.map((u) => u.line).join(", ")}.`;
+    if (v.domain !== newDomain) {
+      return `${head} Substituir um dos excedentes por link de outro domínio. ${check}`;
+    }
+    const seen = new Set<string>([newKey]);
+    const viable: string[] = [];
+    for (const alt of input.alternatives ?? []) {
+      const key = urlCompareKey(alt);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const d = editorialDomain(alt);
+      if (!d || d === v.domain) continue;
+      if ((counts.get(d) ?? 0) + 1 > max) continue;
+      viable.push(alt);
+    }
+    if (viable.length === 0) {
+      return (
+        `${head} A troca do D${input.position} (${input.newUrl}) pôs a edição acima do limite e não há fonte da mesma ` +
+        `história em outro domínio no cluster/extras — trocar o link do D${input.position} por outra fonte ` +
+        `(swap-destaque-link.ts) ou substituir outro item de ${v.domain}. ${check}`
+      );
+    }
+    const others = viable.slice(1, 3);
+    return (
+      `${head} A troca do D${input.position} (${input.newUrl}) pôs a edição acima do limite. Fonte da mesma história ` +
+      `em outro domínio: ${viable[0]} — npx tsx scripts/swap-destaque-link.ts --edition ${input.edition} ` +
+      `--destaque d${input.position} --url ${viable[0]}` +
+      (others.length > 0 ? ` (outras: ${others.join(", ")})` : "") +
+      `. ${check}`
+    );
+  });
+}
+
 function main(): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { values, positional } = parseCliArgs(process.argv.slice(2));
