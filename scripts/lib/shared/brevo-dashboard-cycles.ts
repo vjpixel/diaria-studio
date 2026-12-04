@@ -7,7 +7,7 @@
  * Sem I/O, Workers-safe.
  */
 import type { BrevoCampaign } from "./brevo-dashboard-types.ts";
-import { classifyClariceAudience } from "./clarice-abc-audience.ts";
+import { classifyClariceAudience } from "./brevo-campaign-stats.ts";
 import { isClariceAvulsaCampaign } from "./clarice-avulsa.ts"; // #14339
 import { isInBillingWindow, type BillingCycleWindow } from "./brevo-billing-cycle.ts";
 import { pickStats } from "./brevo-campaign-stats.ts";

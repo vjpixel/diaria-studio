@@ -157,12 +157,10 @@ export function parseDatesArg(raw: string | undefined): string[] {
 }
 
 /**
- * Enriquece as campanhas com `listName`/`listSize` — `parseAbcAudienceCampaign`
- * DEPENDE do nome da lista pra extrair ciclo+célula do fluxo `--group`
- * (#4447: o nome da campanha não carrega nenhum dos dois). Sem esse
- * enriquecimento o Resumo A/B/C sai vazio e a recomendação viraria "iniciar"
- * mesmo com um teste em curso — falha silenciosa exatamente na direção
- * errada (recomeçar um teste já maduro).
+ * Enriquece as campanhas com `listName`/`listSize` — o ciclo do fluxo
+ * `--group` só existe no nome da LISTA (#4447: o nome da campanha não o
+ * carrega), e `summarizeCycleSends` precisa dele pra atribuir a campanha ao
+ * ciclo. (Antes também alimentava o Resumo A/B/C, removido no #14710.)
  */
 export async function enrichWithLists(
   apiKey: string | undefined,

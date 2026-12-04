@@ -449,9 +449,9 @@ export function compareCohortEntriesByRecency(
 // cohortDisplayLabel — rótulo pt-BR pro dashboard
 // ---------------------------------------------------------------------------
 
-// #3092: exportado — reusado por scripts/lib/shared/brevo-dashboard-sections-core.ts
-// (formatCycleEnvioLabel) pra não duplicar o mesmo array de abreviações
-// pt-BR. cohorts.ts é dependency-free/Workers-safe (mesmo padrão documentado
+// #3092: exportado pra não duplicar o mesmo array de abreviações pt-BR (o
+// primeiro consumidor, formatCycleEnvioLabel do painel, saiu no #14710).
+// cohorts.ts é dependency-free/Workers-safe (mesmo padrão documentado
 // em sections-kv.ts) — importar direto daqui não introduz node:fs/sqlite.
 export const PT_MONTHS_ABBR = [
   "jan", "fev", "mar", "abr", "mai", "jun",

@@ -3,10 +3,9 @@
  *
  * Regressão (#633) para a reorganização da aba "Visão Geral" pedida pelo
  * editor:
- *  1. Resumo A/B/C na Visão Geral mostra só a tabela Agregada (Fria + Quente
- *     combinadas) — sem os headers "Fria (nunca recebeu)"/"Quente (já
- *     engajada)". A aba Engajamento continua com as 3 sub-tabelas, sem
- *     nenhuma regressão. (#3408, sem mudança)
+ *  1. (#3408) A Visão Geral mostrava só a tabela Agregada do Resumo A/B/C;
+ *     o resumo saiu do painel inteiro no #14710 e o teste agora trava a
+ *     ausência dele nas duas abas.
  *  2. #3415: 3 blocos narrativos (Passado/Presente/Futuro), cada um com as
  *     seções na ordem certa — a aba Agendamento não é mais reaproveitada
  *     inteira (id="weekly-plan"); "Saúde"/"Recomendação"/"Envios agendados"/
@@ -60,7 +59,7 @@ function makeCampaign(id: number, name: string, sentDate: string, gsOverrides: P
 // Mesmo padrão de test/brevo-dashboard-fase2.test.ts (mensalSexta) — naming
 // "Clarice News {ciclo} — {cell}: ..." classifica como audiência QUENTE, 3
 // células com campaignCount=1 cada → satisfaz o corte de >=2 amostradas.
-// "cold {ciclo} — {cell}: ..." (parseAbcAudienceCampaign) classifica como
+// "cold {ciclo} — {cell}: ..." (parser do antigo Resumo A/B/C) classificava como
 // FRIA — precisamos das 2 audiências populadas pra exercitar a Fria/Quente
 // na aba Engajamento (regressão) além da Agregada na Visão Geral.
 const monthlyAbcWarm = [
@@ -103,28 +102,19 @@ function extractPanel(html: string, panelId: string, nextPanelId: string): strin
   return html.match(re)?.[0] ?? "";
 }
 
-describe("#3408: Visão Geral — resumo A/B/C só Agregada", () => {
-  test("panel-visaogeral contém 'Agregada (Fria + Quente)' mas NÃO os headers Fria/Quente", () => {
+describe("#14710: Visão Geral e Engajamento sem o resumo A/B/C", () => {
+  test("nem a Visão Geral nem a aba Engajamento mostram tabela A/B/C, mesmo com campanhas de célula", () => {
     const html = renderDashboardHtml(monthlyAbcWarm, [], null, null, null, syntheticCouponUsage);
-    const panel = extractPanel(html, "panel-visaogeral", "panel-envios");
-    assert.ok(panel.length > 0, "panel-visaogeral deve existir");
-    assert.match(panel, /Agregada \(Fria \+ Quente\)/, "tabela Agregada deve aparecer na Visão Geral");
-    assert.doesNotMatch(panel, /Fria \(nunca recebeu\)/, "sub-tabela Fria NÃO deve aparecer na Visão Geral (#3408)");
-    assert.doesNotMatch(panel, /Quente \(já engajada\)/, "sub-tabela Quente NÃO deve aparecer na Visão Geral (#3408)");
-  });
-
-  test("panel-engajamento continua com as 3 sub-tabelas (Agregada/Fria/Quente) — sem regressão", () => {
-    const html = renderDashboardHtml(monthlyAbcWarm, [], null, null, null, syntheticCouponUsage);
-    const panel = extractPanel(html, "panel-engajamento", "panel-links");
-    assert.ok(panel.length > 0, "panel-engajamento deve existir");
-    assert.match(panel, /Agregada \(Fria \+ Quente\)/, "tabela Agregada deve continuar na aba Engajamento");
-    assert.match(panel, /Fria \(nunca recebeu\)/, "sub-tabela Fria deve continuar na aba Engajamento");
-    assert.match(panel, /Quente \(já engajada\)/, "sub-tabela Quente deve continuar na aba Engajamento");
+    for (const [id, next] of [["panel-visaogeral", "panel-envios"], ["panel-engajamento", "panel-links"]] as const) {
+      const panel = extractPanel(html, id, next);
+      assert.ok(panel.length > 0, `${id} deve existir`);
+      assert.doesNotMatch(panel, /Agregada \(Fria \+ Quente\)|Resumo A\/B\/C/, `${id} sem resumo A/B/C (#14710)`);
+    }
   });
 });
 
 describe("#3415: Visão Geral — reorg Passado/Presente/Futuro", () => {
-  test("ordem posicional dentro de panel-visaogeral: totais < saúde < volume < cupons < abc < recomendação", () => {
+  test("ordem posicional dentro de panel-visaogeral: totais < saúde < volume < cupons < recomendação", () => {
     const html = renderDashboardHtml(monthlyAbcWarm, [], null, null, null, syntheticCouponUsage);
     const panel = extractPanel(html, "panel-visaogeral", "panel-envios");
     assert.ok(panel.length > 0, "panel-visaogeral deve existir");
@@ -133,21 +123,18 @@ describe("#3415: Visão Geral — reorg Passado/Presente/Futuro", () => {
     const healthIdx = panel.indexOf('id="weekly-plan-health"');
     const volumeIdx = panel.indexOf('id="volume-ciclo"');
     const couponsIdx = panel.indexOf('id="coupon-monthly"');
-    const abcIdx = panel.indexOf('id="abc-audience-aggregate-2607-08"');
     const recommendationIdx = panel.indexOf('id="weekly-plan-recommendation"');
 
     assert.ok(monthlyIdx > -1, "monthly-totals deve existir");
     assert.ok(healthIdx > -1, "weekly-plan-health (Saúde) deve existir");
     assert.ok(volumeIdx > -1, "volume-ciclo deve existir");
     assert.ok(couponsIdx > -1, "coupon-monthly deve existir");
-    assert.ok(abcIdx > -1, "abc-audience-aggregate-2607-08 deve existir");
     assert.ok(recommendationIdx > -1, "weekly-plan-recommendation deve existir");
 
     assert.ok(monthlyIdx < healthIdx, "totais por mês vem antes de Saúde (Passado)");
     assert.ok(healthIdx < volumeIdx, "Saúde (Passado) vem antes de volume (Presente)");
     assert.ok(volumeIdx < couponsIdx, "volume vem antes de cupons (Presente)");
-    assert.ok(couponsIdx < abcIdx, "cupons vem antes do resumo A/B/C (Presente)");
-    assert.ok(abcIdx < recommendationIdx, "resumo A/B/C (Presente) vem antes da recomendação (Futuro)");
+    assert.ok(couponsIdx < recommendationIdx, "cupons (Presente) vem antes da recomendação (Futuro)");
 
     // "Melhores dias" (weekly-plan-weekdays) é condicional — só renderiza com
     // ≥2 dias de envio maduros (>48h) relativo ao `now` real (renderDashboardHtml
@@ -155,7 +142,7 @@ describe("#3415: Visão Geral — reorg Passado/Presente/Futuro", () => {
     // relativa (dentro do Presente, antes da Futuro) sem exigir que exista.
     const weekdaysIdx = panel.indexOf('id="weekly-plan-weekdays"');
     if (weekdaysIdx > -1) {
-      assert.ok(abcIdx < weekdaysIdx, "melhores dias, quando presente, vem depois do resumo A/B/C (Presente)");
+      assert.ok(couponsIdx < weekdaysIdx, "melhores dias, quando presente, vem depois de cupons (Presente)");
       assert.ok(weekdaysIdx < recommendationIdx, "melhores dias, quando presente, vem antes da recomendação (Futuro)");
     }
   });
