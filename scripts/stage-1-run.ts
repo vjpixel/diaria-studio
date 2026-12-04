@@ -188,6 +188,8 @@ import { formatHighlightSameFactNotes } from "./lib/same-fact-check.ts"; // #959
 import { formatStudySourceNotes } from "./lib/study-source-recurrence.ts"; // #11763
 import { formatSecondaryPossibleRepeatNotes } from "./lib/secondary-theme-repeat.ts"; // #13143
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts"; // #14032
+import { isPaywall } from "./lib/paywalls.ts"; // #12537
+import { isPaidHighlightArticle, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 
 // Mesma disciplina do #4983 — carregar .env ANTES de qualquer outro código.
 loadProjectEnv();
@@ -468,11 +470,114 @@ export function applyLinkVerifyAnnotations(articles: PoolArticle[], verifyResult
       next.url = v.finalUrl ?? next.url;
       next.resolvedFrom = v.resolvedFrom;
     }
-    const isRemovableVerdict = v.verdict === "paywall" || v.verdict === "blocked" || (v.verdict === "aggregator" && !v.resolvedFrom);
+    // #12537 (decisão do editor de 02/12/2026, regra por seção): paywall deixa
+    // de ser descartado aqui. Fica como candidato SÓ a destaque
+    // (`highlight_only`), sem virar "acessível"; `enforceHighlightOnlyPool`
+    // tira esses itens do pool (RADAR, USE MELHOR, VÍDEOS, LANÇAMENTOS) antes
+    // do gate e de novo depois dele.
+    if (v.verdict === "paywall") next.highlight_only = true;
+    const isRemovableVerdict = v.verdict === "blocked" || (v.verdict === "aggregator" && !v.resolvedFrom);
     if (isRemovableVerdict && !isInbox) continue; // #778 — editor_submitted nunca é dropado por acessibilidade, só anotado
     out.push(next);
   }
   return out;
+}
+
+/** #12537: buckets do pool onde link pago nunca entra (Use Melhor e Radar por
+ * decisão do editor; Lançamentos sem mudança = continua sem paywall; Vídeos
+ * idem, por conservadorismo). */
+export const NO_PAYWALL_POOL_BUCKETS = ["radar", "use_melhor", "video", "lancamento"] as const;
+
+function isEditorSubmitted(a: Record<string, unknown>): boolean {
+  return a.flag === "editor_submitted" || a.source === "inbox";
+}
+
+/** URLs (normalizadas) de `highlights[]` e `runners_up[]` (`url` ou `article.url`). */
+function selectedCandidateUrls(data: Record<string, unknown>): Set<string> {
+  const out = new Set<string>();
+  for (const key of ["highlights", "runners_up"] as const) {
+    const list = data[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const it = item as { url?: unknown; article?: { url?: unknown } | null };
+      for (const u of [it.url, it.article?.url]) if (typeof u === "string" && u !== "") out.add(normalizeUrlForMatch(u));
+    }
+  }
+  return out;
+}
+
+/**
+ * #12537: tira dos buckets do pool todo artigo pago (`isPaidHighlightArticle`:
+ * `highlight_only`/`verify_verdict: "paywall"`, domínio de `paywalls.ts` ou
+ * URL original/final que o `link-verify-all.json` deu como `paywall`, o que
+ * cobre o categorizer que perdeu as flags). Destaques, `runners_up` e o resto
+ * do JSON ficam intactos. Submissão do editor (#778) nunca é removida: segue
+ * anotada, e o `validate-domains` e o invariante `paywall-destaque-conditions`
+ * do Stage 4 a acusam se ficar no pool.
+ *
+ * `keepSelectedCandidates` (pré-gate, `01-categorized.json`): o artigo pago
+ * que é candidato a destaque (`highlights[]`/`runners_up[]`) FICA no bucket,
+ * porque o `apply-gate-edits.ts` (`resolveDestaques`/`findArticle`) só monta
+ * destaque a partir dos buckets; sem isso o pago nunca vira destaque. O
+ * passe pós-gate (`01-approved.json`, sem a opção) o tira do pool depois que
+ * o destaque já foi montado. Retorna o objeto novo e o que saiu. @pure
+ */
+export function enforceHighlightOnlyPool<T extends Record<string, unknown>>(
+  data: T,
+  verified: readonly LinkVerifyResult[],
+  opts: { keepSelectedCandidates?: boolean } = {},
+): { data: T; removed: Array<{ bucket: string; url: string }> } {
+  const paid = new Set<string>();
+  for (const v of verified) {
+    if (v?.verdict !== "paywall") continue;
+    for (const u of [v.url, v.finalUrl]) if (typeof u === "string") paid.add(normalizeUrlForMatch(u));
+  }
+  const paidDeps = { isPaywallUrl: isPaywall, verdictOf: (u: string) => (paid.has(normalizeUrlForMatch(u)) ? "paywall" : undefined) };
+  const keep = opts.keepSelectedCandidates ? selectedCandidateUrls(data) : new Set<string>();
+  const out: Record<string, unknown> = { ...data };
+  const removed: Array<{ bucket: string; url: string }> = [];
+  for (const bucket of NO_PAYWALL_POOL_BUCKETS) {
+    const articles = data[bucket];
+    if (!Array.isArray(articles)) continue;
+    out[bucket] = articles.filter((a) => {
+      if (!a || typeof a !== "object") return true;
+      const art = a as Record<string, unknown>;
+      if (isEditorSubmitted(art)) return true;
+      const url = typeof art.url === "string" ? art.url : "";
+      if (url !== "" && keep.has(normalizeUrlForMatch(url))) return true;
+      const isPaid = isPaidHighlightArticle(art, paidDeps);
+      if (isPaid) removed.push({ bucket, url });
+      return !isPaid;
+    });
+  }
+  return { data: out as T, removed };
+}
+
+/** #12537: aplica `enforceHighlightOnlyPool` num JSON do Stage 1 em disco.
+ * Fail-soft (warn no relatório): JSON ausente/ilegível não derruba o runner. */
+function enforceStoredHighlightOnlyPool(
+  deps: Stage1RunDeps,
+  report: ReportBuilder,
+  editionDir: string,
+  path: string,
+  opts: { keepSelectedCandidates?: boolean } = {},
+): void {
+  const label = "paywall fora do pool (#12537)";
+  try {
+    const absolute = resolve(deps.rootDir, path);
+    if (!deps.existsSync(absolute)) return;
+    const data = JSON.parse(deps.readFile(absolute)) as Record<string, unknown>;
+    const verifyPath = resolve(deps.rootDir, internalPath(editionDir, "link-verify-all.json"));
+    const verifiedRaw: unknown = deps.existsSync(verifyPath) ? JSON.parse(deps.readFile(verifyPath)) : [];
+    const verified = Array.isArray(verifiedRaw) ? (verifiedRaw as LinkVerifyResult[]) : [];
+    const { data: next, removed } = enforceHighlightOnlyPool(data, verified, opts);
+    if (removed.length === 0) return;
+    deps.writeFile(absolute, JSON.stringify(next, null, 2) + "\n");
+    report.note(`${label}: ${removed.length} item(ns) pago(s) fora de ${[...new Set(removed.map((r) => r.bucket))].join("/")} em ${path}`);
+  } catch (e) {
+    report.note(`⚠️  ${label}: falhou em ${path} (${(e as Error).message})`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1566,6 +1671,11 @@ async function runPostSelectRender(deps: Stage1RunDeps, opts: Stage1RunOptions, 
   // --- §1u-ter dedup evergreen ---
   step(deps, report, "dedup-evergreen-buckets (1u-ter)", "scripts/dedup-evergreen-buckets.ts", ["--in", categorizedPath, "--out", categorizedPath, "--past-editions", "data/past-editions.md"]);
 
+  // --- #12537: link pago só como candidato a destaque, nunca no pool ---
+  // Pré-gate: candidato a destaque pago fica no bucket (o apply-gate-edits só
+  // monta destaque a partir dos buckets); o passe pós-gate o tira do pool.
+  enforceStoredHighlightOnlyPool(deps, report, editionDir, categorizedPath, { keepSelectedCandidates: true });
+
   // --- §1v renderizar MD ---
   const mdPath = `${editionDir}/01-categorized.md`;
   step(deps, report, "render-categorized-md (1v)", "scripts/render-categorized-md.ts", ["--in", categorizedPath, "--out", mdPath, "--edition", opts.edition, "--source-health", "data/source-health.json"]);
@@ -1699,6 +1809,7 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
 
   if (opts.auto) {
     step(deps, report, "apply-gate-edits --auto (1y)", "scripts/apply-gate-edits.ts", ["--auto", "--json", categorizedJsonPath, "--out", approvedPath]);
+    enforceStoredHighlightOnlyPool(deps, report, editionDir, approvedPath); // #12537
     report.note("ℹ️  1y: --auto — sem edição humana, pulando re-render/validate-lancamentos (nada mudou vs 01-categorized.md).");
     // #9386: sem gate 1, MESMO FATO em RADAR/LANÇAMENTOS sai do pool aqui
     // (lista vai para o gate 4). Destaques ficam só com aviso. Fail-soft.
@@ -1715,6 +1826,8 @@ async function runPostGate(deps: Stage1RunDeps, opts: Stage1RunOptions, report: 
     for (const line of highlightSameFactNotes(deps, editionDir, approvedPath)) report.note(line);
   } else {
     step(deps, report, "apply-gate-edits (1y)", "scripts/apply-gate-edits.ts", ["--md", opts.md as string, "--json", categorizedJsonPath, "--out", approvedPath]);
+    // #12537: destaque pago que o editor rebaixou no gate não fica no pool.
+    enforceStoredHighlightOnlyPool(deps, report, editionDir, approvedPath);
     step(deps, report, "render-categorized-md pós-gate (1y)", "scripts/render-categorized-md.ts", ["--in", approvedPath, "--out", mdPath, "--edition", opts.edition, "--source-health", "data/source-health.json"]);
     const lancamentosResult = deps.exec("scripts/validate-lancamentos.ts", [mdPath]);
     if (lancamentosResult.code !== 0) {

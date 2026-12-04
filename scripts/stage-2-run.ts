@@ -1208,7 +1208,9 @@ function runPostChecks(ctx: Ctx, st: RunState): Stage2RunResult {
     // #14244: a receita antiga rodava validate-domains no draft sem regra de
     // re-dispatch (ao contrário dos lints vizinhos); aqui vira aviso no gate,
     // como validate-lancamentos. Exit 1 = paywall/agregador; outro = não leu.
-    const doms = ctx.run("validate-domains (reviewed)", "scripts/validate-domains.ts", [reviewed]);
+    // #12537: --pre-fact-check — destaque pago com "Link pago." passa aqui;
+    // texto completo + fact-check são cobrados no Stage 4.
+    const doms = ctx.run("validate-domains (reviewed)", "scripts/validate-domains.ts", [reviewed, "--pre-fact-check"]);
     if (doms.code === 1) {
       ctx.gateNotes.push(`⚠️  link de paywall/agregador no 02-reviewed.md (#701), trocar por fonte primária: ${(doms.stderr || doms.stdout).trim().slice(0, 600)}`);
       ctx.log("warn", "validate-domains: paywall/agregador no 02-reviewed.md", { stdout: doms.stdout.trim().slice(0, 600) });

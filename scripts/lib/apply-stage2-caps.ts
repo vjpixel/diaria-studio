@@ -31,6 +31,8 @@
 import { curatePool, isEditorPinned } from "./pool-quality.ts";
 import type { PublishedDestaque } from "./same-fact-demotion.ts";
 import { canonicalize } from "./url-utils.ts";
+import { isPaywall } from "./paywalls.ts"; // #12537
+import { isPaidHighlightArticle } from "./diaria/paywall-section-policy.ts"; // #12537
 import { dropMirrorClusterSources, type ClusterSource } from "./cluster-sources.ts";
 import { selectDomainExcess, editorialDomain, DEFAULT_MAX_PER_DOMAIN, type DomainLimitCandidate } from "./domain-diversity.ts";
 import { selectUseMelhorSplit, rootDomain, classifyAudienceClass } from "./use-melhor-curation.ts";
@@ -308,6 +310,9 @@ export function promoteUseMelhorToMinimum(
       if (!url) continue;
       const canon = canonicalize(url);
       if (seen.has(canon) || highlightUrlsCanon.has(canon)) continue;
+      // #12537: link pago só entra em DESTAQUE (regra por seção); runner-up
+      // pago nunca é promovido para USE MELHOR.
+      if (isPaidHighlightArticle(r, { isPaywallUrl: isPaywall })) continue;
       // #2353: skip runner-up whose rootDomain is already represented in kept.
       // Mirrors the cap=1 in dedupeUseMelhorBucket so promotion doesn't re-add
       // a same-domain item that the bucket-level dedup just removed.

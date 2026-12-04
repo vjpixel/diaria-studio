@@ -17,7 +17,12 @@
  * como antes.
  *
  * Uso:
- *   npx tsx scripts/validate-domains.ts <md-path> [--manifest <manifest.json>]
+ *   npx tsx scripts/validate-domains.ts <md-path> [--manifest <manifest.json>] [--pre-fact-check]
+ *
+ * `--pre-fact-check` (#12537): no Stage 2, destaque pago passa só com a linha
+ * "Link pago."; texto completo e fact-check são cobrados no Stage 4. Link pago
+ * = domínio de `paywalls.ts` ou veredito `paywall` em
+ * `{dir do md}/_internal/link-verify-all.json`.
  *
  * `--manifest` default: `{dir do md}/_internal/fact-check-sources/manifest.json`
  * quando existir.
@@ -39,10 +44,12 @@ import { isMainModule } from "./lib/cli-args.ts";
 import {
   evaluatePaywallPlacement,
   extractUrlsWithSections,
+  isPaidUrl,
   paidLinkMarkedDestaques,
   type NewsletterSectionKind,
   type PrefetchManifestEntry,
 } from "./lib/diaria/paywall-section-policy.ts";
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts";
 
 const URL_RE = /https?:\/\/[^\s)\]>]+/g;
 
@@ -59,6 +66,19 @@ export interface DomainViolation {
 export interface ValidateDomainsOptions {
   /** (#12537) `fact-check-sources/manifest.json` do prefetch dos destaques. */
   manifest?: readonly PrefetchManifestEntry[] | null;
+  /**
+   * (#12537, resíduo) Veredito do Stage 1 por URL (`link-verify-all.json`):
+   * `paywall` conta como link pago mesmo fora de `paywalls.ts` (paywall
+   * detectado por marcador na página, ex. wired.com).
+   */
+  verdictOf?: (url: string) => string | undefined;
+  /**
+   * (#12537, resíduo) Antes do fact-check (Stage 2): destaque pago passa só
+   * com a linha `Link pago.`; o texto completo e a confirmação dos fatos são
+   * cobrados no Stage 4 (invariante `paywall-destaque-conditions`). Fora de
+   * destaque segue violação.
+   */
+  preFactCheck?: boolean;
 }
 
 export interface DomainReport {
@@ -99,8 +119,12 @@ export function validateDomains(md: string, opts: ValidateDomainsOptions = {}): 
 
   for (const entry of urls) {
     const { url, line, section } = entry;
-    if (isPaywall(url)) {
-      const placement = evaluatePaywallPlacement(entry, { markedDestaques, manifest: opts.manifest });
+    if (isPaidUrl(url, { isPaywallUrl: isPaywall, verdictOf: opts.verdictOf })) {
+      const placement = evaluatePaywallPlacement(entry, {
+        markedDestaques,
+        manifest: opts.manifest,
+        requireFullText: !opts.preFactCheck,
+      });
       if (!placement.allowed) {
         paywall_violations.push({ url, line, reason: "paywall", section, detail: placement.detail });
       }
@@ -143,6 +167,7 @@ function main(): void {
     process.exit(2);
   }
   const mdArg = args.find((a, i) => !a.startsWith("--") && (manifestFlag < 0 || i !== manifestFlag + 1));
+  // --pre-fact-check (#12537): Stage 2, antes do prefetch/fact-check do Stage 4.
   if (!mdArg) {
     console.error("Uso: validate-domains.ts <md-path> [--manifest <manifest.json>]");
     process.exit(2);
@@ -177,7 +202,15 @@ function main(): void {
     }
   }
 
-  const report = validateDomains(md, { manifest });
+  // #12537: link-verify-all.json ilegível vira warning explícito (um veredito
+  // paywall perdido deixaria link pago passar como aberto); ausente = sem veredito.
+  const verdicts = loadVerdictLookup(join(dirname(mdPath), "_internal", "link-verify-all.json"));
+  if (verdicts.error) console.error(`⚠️  ${verdicts.error}`);
+  const report = validateDomains(md, {
+    manifest,
+    verdictOf: verdicts.lookup,
+    preFactCheck: args.includes("--pre-fact-check"),
+  });
   console.log(JSON.stringify(report, null, 2));
 
   if (!report.ok) {

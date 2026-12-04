@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { escHtml as esc } from "./html-escape.ts"; // #1990
+import { PAID_LINK_MARKER } from "./shared/paid-link-marker.ts"; // #12537
 import { COLORS, FONTS, LAYOUT } from "./shared/design-tokens.ts"; // #1936; LAYOUT #5176
 import { applyBrandWordmark, breakBrandDomainAutolink } from "./shared/brand-wordmark.ts"; // #4797 — extraído daqui, re-exportado abaixo (back-compat)
 import { buildDiariaStyleBlock, buildDarkCanvasStyleBlock } from "./shared/newsletter-styles.ts"; // #2635 — CSS base compartilhado; #3104 — dark mode (fullDocument-only)
@@ -626,6 +627,17 @@ export function renderHeadlineInner(title: string, url: string): string {
   // tipografia (família/tamanho/entrelinha) fica no `<h2>`, com `color:inherit`
   // pra herdar do `<a>` em vez de reafirmar a cor 2x.
   return `<a class="headline" href="${esc(url)}" style="display:inline-block;margin:18px 0 0;color:${TEXT_COLOR};text-decoration:underline;text-decoration-color:${TEAL};text-decoration-thickness:2px;text-underline-offset:3px;" target="_blank" rel="noopener noreferrer nofollow"><h2 style="margin:0;padding:0;font-family:${FONT_HEADING};font-size:26px;line-height:1.2;font-weight:normal;color:inherit;">${esc(title)}</h2></a>`;
+}
+
+/**
+ * #12537: aviso de link pago, logo abaixo da manchete do destaque (regra por
+ * seção: fonte paga só em destaque, marcada para o leitor). Texto puro, sem
+ * seta nem ícone, no corpo sans de 12px (mesma escala do crédito da imagem,
+ * `{12,16,22,26}px`). "" quando o destaque não traz a linha `Link pago.`.
+ */
+export function renderPaidLinkNoteInner(paidLink?: boolean): string {
+  if (!paidLink) return "";
+  return `<p class="paid-link" style="margin:6px 0 0;font-family:${FONT_BODY};font-size:12px;line-height:1.5;color:${TEXT_COLOR};">${esc(PAID_LINK_MARKER)}</p>`;
 }
 
 /**
@@ -1554,6 +1566,7 @@ export function renderDestaque(d: RenderDestaque, whatsappShareHtml = "", esp: E
   const inner = [
     renderKicker(d.category),
     renderHeadlineInner(d.title, d.url),
+    renderPaidLinkNoteInner(d.paidLink), // #12537
     renderHeroImageInner(heroFile, video ? d1HeroAlt(d.title) : d.title, imageGeneratorCredit(d.imageGenerator), video?.href), // #9095, #10784
     renderBodyParasInner(d.body, esp), // #5176: pPad/margem condicionais ao ESP
     renderWhyBoxInner(d.why),

@@ -52,6 +52,9 @@ import { resolveBoxesForEdition } from "./select-boxes-by-clicks.ts"; // #4626: 
 import { matchEditionHub, extractBoldLinkTitles } from "./lib/hub-match.ts"; // #4907: link contextual pro hub temático quando as manchetes do dia casam HUB_KEYWORD_PATTERNS
 import { selectRelatedEditions, renderRelatedEditionsMarkdown, loadRecentRelatedEditionUrls } from "./lib/related-editions.ts"; // #5122/#5181: aresta edição->edição no fim do corpo — independente do #4907 acima (não exige match único edição-wide), exclusão mútua aplicada abaixo
 import { removeAprofundeBlocksCounted } from "./lib/aprofunde-removal.ts"; // #14607
+import { isPaywall } from "./lib/paywalls.ts"; // #12537
+import { destaqueTitleUrl, ensurePaidLinkMarker, isPaidHighlightArticle, isPaidUrl, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #12537
 
 // #14529/#14607: remoção do bloco "Aprofunde:" aposentado — lógica em lib/
 // para o `swap-destaque.ts --restore` reusar. Só nos drafts, nunca no reviewed.
@@ -79,7 +82,7 @@ interface ArticleLike {
 
 interface ApprovedJsonShape {
   coverage?: { line?: string };
-  highlights?: Array<{ article: ArticleLike }>;
+  highlights?: Array<{ article: ArticleLike & { verify_verdict?: string; highlight_only?: boolean } }>;
   lancamento?: ArticleLike[];
   // #1629: buckets renomeados
   radar?: ArticleLike[];
@@ -809,9 +812,26 @@ export function stitchNewsletter(input: StitchInput): string {
     if (!hubMatch || hubMatch.destaqueIndex !== idx) return draft;
     return `${draft}\n\nSaiba mais:\n\n[${hubMatch.label}](${hubMatch.url})`;
   }
-  const d1Final = withHubLink(d1, 0);
-  const d2Final = withHubLink(d2, 1);
-  const d3Final = d3 !== null ? withHubLink(d3, 2) : null;
+  // #12537: destaque com fonte paga sai com a linha `Link pago.` logo após os
+  // títulos, mesmo que o writer-destaque a tenha esquecido (determinístico; o
+  // invariante `paywall-destaque-conditions` do Stage 4 cobra as 3 condições).
+  // A decisão segue a URL do TÍTULO do draft (o link que o leitor clica); o
+  // artigo do 01-approved.json só conta quando é a mesma URL (flags
+  // highlight_only/verify_verdict) ou quando o draft não tem título em link.
+  const paidVerdicts = loadVerdictLookup(join(input.editionDir, "_internal", "link-verify-all.json"));
+  if (paidVerdicts.error) console.warn(`[stitch] ⚠️  #12537: ${paidVerdicts.error}`);
+  const paidDeps = { isPaywallUrl: isPaywall, verdictOf: paidVerdicts.lookup };
+  function withPaidMarker(draft: string, idx: number): string {
+    const h = approved.highlights?.[idx];
+    const titleUrl = destaqueTitleUrl(draft);
+    const articleUrl = h?.article?.url;
+    const sameUrl = titleUrl === null || (typeof articleUrl === "string" && normalizeUrlForMatch(articleUrl) === normalizeUrlForMatch(titleUrl));
+    const paid = (titleUrl !== null && isPaidUrl(titleUrl, paidDeps)) || (sameUrl && isPaidHighlightArticle(h, paidDeps));
+    return paid ? ensurePaidLinkMarker(draft) : draft;
+  }
+  const d1Final = withHubLink(withPaidMarker(d1, 0), 0);
+  const d2Final = withHubLink(withPaidMarker(d2, 1), 1);
+  const d3Final = d3 !== null ? withHubLink(withPaidMarker(d3, 2), 2) : null;
 
   const parts: string[] = [
     coverageLine,
