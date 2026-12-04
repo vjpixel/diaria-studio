@@ -123,6 +123,8 @@ import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib
 import { DESTAQUE_ONLY_FIELD } from "./lib/destaque-upgrade.ts"; // #14502
 import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
+import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
+import { clusterUrlsOf } from "./lib/fact-check-extra-sources.ts"; // #14727
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -1630,7 +1632,30 @@ function main(): void {
 
   const keepArtSwapOperation = `swap trocou a história de d${demotePosition} (remover essa chave)`;
 
+  // #14727: diversidade de domínio (#5735) medida já na troca — antes só o
+  // stage4-post-edit-checks acusava, depois do `sim` do editor. Vai à FRENTE
+  // de rerenders_needed (gate-blocking); no dry-run, sobre o MD projetado.
+  const reviewedMdPath = resolve(editionDir, "02-reviewed.md");
+  const pushDiversitySteps = (md: string): void => {
+    const steps = domainDiversityStepsAfterDestaqueChange({
+      md,
+      edition,
+      position: demotePosition,
+      newUrl: promotedUrl,
+      alternatives: clusterUrlsOf(promotedItem),
+      mdPath: reviewedMdPath,
+    });
+    if (steps.length === 0) return;
+    result.rerenders_needed.unshift(...steps);
+    for (const s of steps) console.error(`AVISO: ${s}`);
+  };
+
   if (dryRun) {
+    if (existsSync(reviewedMdPath)) {
+      pushDiversitySteps(
+        applySwapToReviewedMd(readFileSync(reviewedMdPath, "utf8"), demotePosition, promotedTitle, promotedUrl).md,
+      );
+    }
     // #10335: só anuncia "zerado" quando havia estado da posição — o run real
     // é no-op com arquivo ausente/sem a posição. dryRun=true não grava nada.
     const estiloPlan = updateEstiloRegenStateFile(
@@ -1854,6 +1879,7 @@ function main(): void {
       result.rerenders_needed.unshift(...dupWarnings);
       for (const w of dupWarnings) console.error(`AVISO: ${w}`);
     }
+    if (finalMd) pushDiversitySteps(finalMd); // #14727
   }
 
   // 4+5. Tira da posição as imagens e os prompts/rascunho do rebaixado (os do

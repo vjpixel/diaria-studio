@@ -70,6 +70,8 @@ import { hashHighlights } from "./lib/social-source-hash.ts";
 import { verify as verifyUrl, BROWSER_UA, detectSoft404Title } from "./verify-accessibility.ts";
 import type { VerifyOptions } from "./lib/verify-options.ts";
 import { refreshDestaqueSources, type RefreshResult } from "./refresh-destaque-sources.ts";
+import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
+import { clusterUrlsOf, readExtrasManifest } from "./lib/fact-check-extra-sources.ts"; // #14727
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -117,6 +119,25 @@ export interface SwapLinkResult {
   fact_check_sources?:
     | { refetched: boolean; failed: number[]; source_path?: string }
     | { error: string };
+  /**
+   * (#14727) Passos gate-blocking a fazer depois da troca — hoje, a diversidade
+   * de domínio (#5735) com a URL nova, com a fonte alternativa sugerida.
+   * Ausente quando não há nada a fazer.
+   */
+  next_steps?: string[];
+}
+
+/**
+ * (#14727) Outras fontes da MESMA história do destaque, candidatas a link
+ * alternativo quando a URL nova estoura a diversidade de domínio: as extras do
+ * fact-check com download ok (`extras.json`; editor e Aprofunde primeiro) e
+ * o `cluster_sources[]` do highlight. Fail-soft: manifest ausente = só o cluster.
+ */
+export function sameStoryAlternatives(internalDir: string, position: number, highlight: unknown): string[] {
+  const extras = readExtrasManifest(resolve(internalDir, "fact-check-sources"))
+    .filter((e) => e.destaque === position && e.status === "ok" && typeof e.url === "string")
+    .map((e) => e.url);
+  return [...extras, ...clusterUrlsOf(highlight)];
 }
 
 /** Same "accessible enough to publish" bar used by verify-accessibility.ts main(). */
@@ -465,10 +486,20 @@ export async function runSwapLink(
     verification,
   };
 
+  // (#14727) Diversidade de domínio (#5735) com a URL nova, medida já na troca
+  // (antes só o stage4-post-edit-checks acusava, depois do `sim` do editor).
+  // Alternativas lidas ANTES do refresh das fontes, que reescreve o manifest.
+  const alternatives = sameStoryAlternatives(internalDir, position, highlights[position - 1]);
+  const addDiversitySteps = (md: string): void => {
+    const steps = domainDiversityStepsAfterDestaqueChange({ md, edition, position, newUrl, alternatives, mdPath });
+    if (steps.length > 0) result.next_steps = [...(result.next_steps ?? []), ...steps];
+  };
+
   if (dryRun) {
     result.modified = [mdPath, approvedPath, cappedPath, hashPath, promptPath, sdPromptPath].filter((p) =>
       existsSync(p),
     );
+    if (existsSync(mdPath)) addDiversitySteps(replaceDestaqueLinkInMd(readFileSync(mdPath, "utf8"), position, newUrl).updated);
     return result;
   }
 
@@ -481,6 +512,7 @@ export async function runSwapLink(
     if (mdResult.changed) {
       writeFileSync(mdPath, mdResult.updated, "utf8");
       result.modified.push(mdPath);
+      addDiversitySteps(mdResult.updated);
     } else {
       result.skipped.push({ file: mdPath, reason: mdResult.reason ?? "sem mudança" });
     }
@@ -619,6 +651,9 @@ async function main(): Promise<number | void> {
                     : ""),
               "  Re-rodar o fact-checker (§4c.6): o fact-check.json anterior checou o texto com o link antigo.",
             ]
+          : []),
+        ...(result.next_steps
+          ? ["", "  Próximos passos (gate-blocking):", ...result.next_steps.map((s) => `    • ${s}`)]
           : []),
       ].join("\n"),
     );
