@@ -491,3 +491,98 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     }
   });
 });
+
+describe("#14807: git commit em crase e em `$( )` entre aspas duplas", () => {
+  it("os casos da issue são commit, no diretório de partida", () => {
+    for (const c of [
+      "echo `git commit -m x`",
+      "case `git commit` in a) ;; esac",
+      'echo "$(git commit -m x)"',
+      'x="$(git commit -m x)"',
+      'echo "`git commit -m x`"',
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), [base], JSON.stringify(c));
+    }
+  });
+
+  it("o alvo do `-C` e o `cd` de fora valem dentro da substituição", () => {
+    for (const c of [
+      "echo `git -C ../wt commit -m x`",
+      'x="$(git -C ../wt commit -m x)"',
+      'echo "`git -C ../wt commit -m x`"',
+      "case `git -C ../wt commit` in a) ;; esac",
+      // `cd` de dentro vale para o commit de dentro.
+      "echo `cd ../wt; git commit -m x`",
+      'echo "$(cd ../wt && git commit -m x)"',
+      // `cd` de fora, antes do segmento que contém a substituição.
+      'cd ../wt && echo "$(git commit -m x)"',
+      "cd ../wt; echo `git commit -m x`",
+      // Aninhadas: crase em `$( )`, `$( )` em crase, crase escapada em crase.
+      "echo $(echo `git -C ../wt commit -m x`)",
+      'echo "$(echo `git -C ../wt commit -m x`)"',
+      "echo `echo $(git -C ../wt commit -m x)`",
+      "echo `echo \\`git -C ../wt commit -m x\\``",
+      // Aspas próprias dentro do `$( )` entre aspas.
+      'echo "$(printf "it\'s"; git -C ../wt commit -m x)"',
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), wt, JSON.stringify(c));
+    }
+  });
+
+  it("o `cd` de dentro da substituição não vaza para fora", () => {
+    for (const c of [
+      "echo `cd ../wt`; git commit -m x",
+      'echo "$(cd ../wt)"; git commit -m x',
+      'echo "`cd ../wt`" && git commit -m x',
+      "x=`cd ../wt; pwd` && git commit -m x",
+    ]) {
+      assert.deepEqual(commitTargetDirs(c, base), [base], JSON.stringify(c));
+    }
+    assert.deepEqual(commitTargetDirs('echo "$(cd ../wt; git commit -m x)"; git commit -m y', base), [...wt, base]);
+  });
+
+  it("controles: aspas simples e escape não expandem", () => {
+    for (const c of [
+      "echo '$(git commit -m x)'",
+      "'$(git commit)'",
+      'echo "\\$(git commit -m x)"',
+      "echo '`git commit -m x`'",
+      "echo \\`git commit -m x\\`",
+      'echo "\\`git commit -m x\\`"',
+      "git log -m '`commit`'",
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+  });
+
+  it("hook: crase e `\"$( )\"` com commit no worktree alheio são negados", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14807-"));
+    try {
+      const mainRepo = join(tmp, "main");
+      const wtDir = join(tmp, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      git(["init", "-q"], mainRepo);
+      git(["config", "user.email", "test@example.com"], mainRepo);
+      git(["config", "user.name", "Test"], mainRepo);
+      writeFileSync(join(mainRepo, "README.md"), "x");
+      git(["add", "."], mainRepo);
+      git(["commit", "-q", "-m", "init"], mainRepo);
+      git(["branch", "develop/fix-14807"], mainRepo);
+      git(["worktree", "add", "-q", wtDir, "develop/fix-14807"], mainRepo);
+      const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14807");
+      for (const c of [
+        `echo \`git -C "${wtDir}" commit -m x\``,
+        `echo "$(git -C '${wtDir}' commit -m x)"`,
+        `x="$(cd '${wtDir}' && git commit -m x)"`,
+      ]) {
+        assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, mainRepo, "sessao-dona"), undefined, c);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

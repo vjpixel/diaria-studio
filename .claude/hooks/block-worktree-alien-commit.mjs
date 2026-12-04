@@ -170,7 +170,7 @@ export function splitHeredocCloseParen(command) {
  */
 export function shellEntries(rawCommand) {
   if (typeof rawCommand !== "string") return [];
-  return tokenizeShell(stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(rawCommand))));
+  return tokenizeShell(stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(rawCommand))), true);
 }
 
 /** Nomes (basename, sem `.exe`) de interpretadores que executam o que leem
@@ -516,6 +516,23 @@ function skipCommandSubst(text, i) {
   return -1;
 }
 
+/** Índice da crase que fecha a substituição aberta antes de `i`, ou -1.
+ * `\x` (inclusive a crase escapada) é pulado. */
+function skipBacktick(text, i) {
+  while (i < text.length) {
+    if (text[i] === "\\") i += 2;
+    else if (text[i] === "`") return i;
+    else i++;
+  }
+  return -1;
+}
+
+/** Texto de dentro da crase como o bash o executa: `\$`, `` \` `` e `\\`
+ * perdem a barra; entre aspas duplas, `\"` também. */
+function backtickBody(raw, inDoubleQuotes) {
+  return raw.replace(inDoubleQuotes ? /\\([$`\\"])/g : /\\([$`\\])/g, "$1");
+}
+
 /**
  * Palavras que, antes de `case`, ainda deixam o `case` na posição de comando
  * (#14804): as reservadas que abrem lista (`LIST_OPENING_RESERVED`), a
@@ -541,9 +558,26 @@ const CASE_PREFIX_WORDS = new Set(["!", "{", "time", "if", "then", "elif", "else
  * (comando malformado) fecha o `case` e a subshell que o contém, como o
  * tokenizador fazia antes. `case`, `in` e `esac` entre aspas ou com escape
  * são palavras comuns, como no bash.
+ *
+ * Substituição por crase e `$( … )` entre aspas duplas (#14807), com
+ * `expandSubst`: o bash executa o comando de dentro (`` echo `git commit` ``,
+ * `echo "$(git commit)"`, `` case `git commit` in … ``), então o conteúdo é
+ * tokenizado à parte (recursão) e entra como subshell (`open` … `close`)
+ * logo ANTES do segmento que a contém: roda antes dele, herda o diretório
+ * corrente e um `cd` de dentro não vaza. A palavra de fora guarda o texto cru
+ * (com `$`/crase), e `commitTargetDirs` não resolve diretório com eles.
+ * Aspas simples (`'$(x)'`, `` '`x`' ``) e `\$(`/`` \` `` não expandem. O
+ * `$( … )` sem aspas segue o caminho de antes (corta o segmento no `(`).
+ * `expandSubst` fica desligado no `keepShellHeredocBodies`, que procura o
+ * pipeline do marcador de heredoc e não deve ver segmentos intercalados.
  */
-function tokenizeShell(command) {
+function tokenizeShell(command, expandSubst = false) {
   const entries = [];
+  /** Entradas das substituições do segmento corrente, emitidas antes dele. */
+  let pending = [];
+  const addSubst = (inner) => {
+    pending.push({ type: "open" }, ...tokenizeShell(inner, true), { type: "close" });
+  };
   let words = [];
   let word = "";
   let inWord = false;
@@ -602,6 +636,10 @@ function tokenizeShell(command) {
   };
   const pushSeg = (sep = "") => {
     pushWord();
+    if (pending.length > 0) {
+      entries.push(...pending);
+      pending = [];
+    }
     if (words.length > 0) entries.push({ type: "seg", words, sep });
     words = [];
   };
@@ -652,12 +690,41 @@ function tokenizeShell(command) {
           j += 2;
           continue;
         }
+        if (expandSubst && command[j] === "$" && command[j + 1] === "(") {
+          const end = skipCommandSubst(command, j + 2);
+          if (end !== -1) {
+            addSubst(command.slice(j + 2, end - 1));
+            word += command.slice(j, end);
+            j = end;
+            continue;
+          }
+        }
+        if (expandSubst && command[j] === "`") {
+          const end = skipBacktick(command, j + 1);
+          if (end !== -1) {
+            addSubst(backtickBody(command.slice(j + 1, end), true));
+            word += command.slice(j, end + 1);
+            j = end + 1;
+            continue;
+          }
+        }
         word += command[j];
         j++;
       }
       inWord = true;
       i = j + 1;
       continue;
+    }
+    if (expandSubst && ch === "`") {
+      const end = skipBacktick(command, i + 1);
+      if (end !== -1) {
+        addSubst(backtickBody(command.slice(i + 1, end), false));
+        word += command.slice(i, end + 1);
+        inWord = true;
+        wordQuoted = true;
+        i = end + 1;
+        continue;
+      }
     }
     // `&` de redirecionamento: `2>&1`/`>&2`/`<&3` (depois de `>`/`<`) e `&>arq`.
     if (ch === "&" && ((inWord && /[<>]$/.test(word)) || next === ">")) {
