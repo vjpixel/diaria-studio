@@ -13,6 +13,7 @@
 
 import { looksLikeTitleOption } from './title-heuristic.ts';
 import { parseInlineLink, isInlineLinkLine } from './inline-link.ts';
+import { PAID_LINK_MARKER, isPaidLinkMarkerLine } from './shared/paid-link-marker.ts'; // #12537
 
 // ── Shared types & parsing (also used by render-newsletter-html.ts) ───
 
@@ -44,7 +45,14 @@ export interface Destaque {
   // no char-limit do destaque (mesma regra do Aprofunde, ver stripHubLink em
   // measure-highlights.ts).
   hubLink?: HubLink;
+  // #12537: o destaque traz a linha `Link pago.` (fonte paga, regra por
+  // seção). A linha sai do `body` (não conta como parágrafo nem no
+  // char-limit) e o render a mostra sob o título.
+  paidLink?: boolean;
 }
+
+/** #12537: linha que marca o link pago do destaque (alias de `PAID_LINK_MARKER`, fonte única em `shared/paid-link-marker.ts`). */
+export const PAID_LINK_LINE = PAID_LINK_MARKER;
 
 // #3920: header + item do bloco "Aprofunde:".
 //   Aprofunde:
@@ -249,7 +257,11 @@ export function parseDestaques(raw: string): Destaque[] {
     // PR) podia vazar em NFD pro campo de meta description sugerida, o EXATO
     // defeito que a normalização de título existe pra eliminar. Idempotente,
     // mesmo raciocínio.
-    const body = lines.slice(bodyStart, bodyEnd).join('\n').trim().normalize("NFC");
+    // #12537: a linha `Link pago.` (logo após os títulos) é metadado do link,
+    // não parágrafo do corpo — sai do body e vira `paidLink`.
+    const bodyLines = lines.slice(bodyStart, bodyEnd);
+    const paidLink = bodyLines.some(isPaidLinkMarkerLine);
+    const body = bodyLines.filter((l) => !isPaidLinkMarkerLine(l)).join('\n').trim().normalize("NFC");
 
     // Why end: até URL legacy (se existe e está depois do whyIdx) OU fim.
     let whyEnd = (urlIdx !== -1 && !isNewFormat && urlIdx > whyIdx) ? urlIdx : lines.length;
@@ -305,6 +317,7 @@ export function parseDestaques(raw: string): Destaque[] {
       n, category, title, body, why, url,
       ...(aprofunde ? { aprofunde } : {}),
       ...(hubLink ? { hubLink } : {}),
+      ...(paidLink ? { paidLink: true } : {}),
     });
   }
 
