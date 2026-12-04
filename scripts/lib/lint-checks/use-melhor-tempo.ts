@@ -212,9 +212,3 @@ export function checkUseMelhorSemTempo(md: string): UseMelhorTempoReport {
 
   return { ok: errors.length === 0, errors, checked: itemNum };
 }
-
-/**
- * @deprecated #14777: nome antigo de `checkUseMelhorSemTempo`, de quando o
- * check EXIGIA o tempo (#2372). Mantido como alias pros chamadores antigos.
- */
-export const checkUseMelhorTempo = checkUseMelhorSemTempo;

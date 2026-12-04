@@ -4,7 +4,8 @@
  *   1. os estimadores de tempo (`estimateUseMelhorTempo*`, `normalizeDashToParens`,
  *      `countTutorialSteps`...) ficaram sem chamador e saíram;
  *   2. o check que acusa tempo AINDA presente ganhou o nome que diz isso
- *      (`checkUseMelhorSemTempo`, id `use-melhor-sem-tempo`), com alias;
+ *      (`checkUseMelhorSemTempo`, id `use-melhor-sem-tempo`); o nome antigo saiu
+ *      sem alias (o knip barra export duplicado);
  *   3. a tradução da capa que não cabe no card não é gravada (o Stage 3 pularia
  *      o carrossel inteiro);
  *   4. o `move-pool-item` separa o link com a URL inteira, parênteses no path
@@ -18,10 +19,9 @@ import { join } from "node:path";
 
 import * as curation from "../scripts/lib/use-melhor-curation.ts";
 import {
-  checkUseMelhorSemTempo,
-  checkUseMelhorTempo,
   splitInlineLinkLine,
 } from "../scripts/lib/lint-checks/use-melhor-tempo.ts";
+import * as useMelhorTempo from "../scripts/lib/lint-checks/use-melhor-tempo.ts";
 import { getRulesForStage } from "../scripts/lib/invariant-checks/index.ts";
 import {
   USE_MELHOR_COVER_TITLE_MAX_CHARS,
@@ -55,11 +55,11 @@ describe("#14777 item 1: estimadores de tempo do USE MELHOR removidos", () => {
 describe("#14777 item 2: o nome do check diz o que ele checa", () => {
   const MD = "**🛠️ USE MELHOR**\n\n**[Guia](https://example.com/g)** Passo a passo. (5 min)\n\n---\n";
 
-  it("checkUseMelhorSemTempo acusa o item que ainda mostra tempo; o alias antigo é a mesma função", () => {
-    const r = checkUseMelhorSemTempo(MD);
+  it("checkUseMelhorSemTempo acusa o item que ainda mostra tempo; o nome antigo não é mais exportado", () => {
+    const r = useMelhorTempo.checkUseMelhorSemTempo(MD);
     assert.equal(r.ok, false);
     assert.equal(r.errors.length, 1);
-    assert.equal(checkUseMelhorTempo, checkUseMelhorSemTempo);
+    assert.equal("checkUseMelhorTempo" in useMelhorTempo, false);
   });
 
   it("o invariante do Stage 4 tem o id novo e o antigo não está mais registrado", () => {

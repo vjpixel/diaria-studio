@@ -229,8 +229,7 @@ export {
   type SectionItemFormatReport,
 } from "./lib/lint-checks/section-item-format.ts";
 export {
-  checkUseMelhorSemTempo, // #14777 (nome novo)
-  checkUseMelhorTempo, // alias @deprecated (#14777)
+  checkUseMelhorSemTempo, // #14777 (era checkUseMelhorTempo; alias removido — knip duplicate export)
   stripUseMelhorTempo,
   USE_MELHOR_TEMPO_RE,
   type UseMelhorTempoError,
