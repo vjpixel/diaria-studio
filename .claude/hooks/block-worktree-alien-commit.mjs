@@ -701,6 +701,11 @@ const LOCAL_GIT_WRAPPERS = new Map([
       chdirShort: "D",
       chdirLong: ["--chdir"],
       operands: 0,
+      // #14674: no laço do `parse_args.c`, palavra que o getopt não lê como
+      // opção, não começa com `/` e tem `=` (`is_envar`) entra no ambiente, e
+      // a leitura de opções continua (`sudo X=1 -c x git …`, `sudo a-b=1 git …`).
+      // Depois de `--` isso acaba (`got_end_of_args`).
+      envAssignments: true,
     },
   ],
   ["doas", { short: "auC", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
@@ -729,9 +734,20 @@ function resolveLongOption(spec, name) {
 function skipLocalGitWrapper(words, start, cDirs) {
   const spec = LOCAL_GIT_WRAPPERS.get(binName(words[start]));
   if (!spec) return -1;
+  // `is_envar` do sudo (#14674): sem `/` inicial e com `=`. Só vale para palavra
+  // que o getopt não leu como opção, por isso o teste do `-` vem antes no laço.
+  const isEnvAssignment = (w) =>
+    spec.envAssignments === true && typeof w === "string" && !w.startsWith("/") && w.includes("=");
   let i = start + 1;
-  while (i < words.length && typeof words[i] === "string" && words[i].startsWith("-") && words[i] !== "-") {
+  while (i < words.length && typeof words[i] === "string") {
     const w = words[i];
+    if (!w.startsWith("-") || w === "-") {
+      if (isEnvAssignment(w)) {
+        i++;
+        continue;
+      }
+      break;
+    }
     if (w === "--") {
       i++;
       break;
@@ -750,7 +766,8 @@ function skipLocalGitWrapper(words, start, cDirs) {
     }
     if (spec.optionalSeparate === w) {
       const next = words[i + 1];
-      if (typeof next === "string" && !next.startsWith("-") && !ASSIGNMENT_RE.test(next)) i++;
+      const nextIsEnv = spec.envAssignments ? isEnvAssignment(next) : ASSIGNMENT_RE.test(next);
+      if (typeof next === "string" && !next.startsWith("-") && !nextIsEnv) i++;
       i++;
       continue;
     }
