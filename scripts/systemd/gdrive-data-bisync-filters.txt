@@ -97,3 +97,17 @@
 # test/gdrive-data-bisync-continuous-writers-13642.test.ts trava os dois lados).
 - *-merge-waiter.log
 - *-merge-waiter.log.*
+#
+# Checkpoint de retomada do sync da Brevo (#13400). O clarice-sync-brevo.ts
+# regrava o checkpoint (ids listados + feitos, ~5 MB) a cada lote de 200
+# contatos durante as horas do Diaria-Clarice-Sync, e o apaga no fim. O rclone
+# pegava o arquivo mudando no meio do upload ("corrupted on transfer",
+# "source file is being updated") e o bisync abortava ~12 vezes por dia na
+# janela do sync. So serve para retomar o run na maquina que o rodou (o `300`);
+# a marca d'agua (.brevo-sync-watermark.json), gravada uma vez no fim, segue
+# sincronizando. O .db do store continua no sync: o proprio sync adia o
+# checkpoint do WAL ate o fim (deferWalCheckpoints em scripts/lib/clarice-db.ts).
+- /clarice-subscribers/.brevo-sync-checkpoint.json
+- /clarice-subscribers/.brevo-sync-checkpoint.json.*
+- /clarice-subscribers/.brevo-sync-checkpoint-inc.json
+- /clarice-subscribers/.brevo-sync-checkpoint-inc.json.*
