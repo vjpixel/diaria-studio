@@ -7,11 +7,17 @@
  * revisão é de um SHA anterior ao HEAD atual, a PR precisa de review novo em
  * vez de ir direto ao portão de merge (que só vai escalar por "HEAD mudou").
  *
- * Uso: npx tsx scripts/check-continuo-review-stale.ts --pr 8381
+ * Uso: npx tsx scripts/check-continuo-review-stale.ts --pr 8381 [--git-cwd DIR] [--base-ref origin/master]
  *
  * Saída: JSON `{pr, verdict, reason, currentHeadSha, reviewedHeadSha}`.
  * Exit: 0 = fresh, unknown ou stale-com-tentativas-esgotadas (manter o caminho de sempre),
- *       10 = stale (re-revisar), 2 = uso inválido, 3 = gh falhou/payload ruim.
+ *       10 = stale (re-revisar), 2 = uso inválido, 3 = gh falhou/payload ruim,
+ *       11 = stale só por merge da base (#14667): o diff da PR contra a base
+ *            (`--base-ref`, default `origin/<baseRefName>`, no checkout
+ *            `--git-cwd`, default cwd) tem o mesmo patch-id no SHA revisado com
+ *            approve e no HEAD atual. O JSON traz `carryOverComment`, o corpo
+ *            com o marcador transportado que o chamador posta. Não consome
+ *            tentativa.
  *       NUNCA 1 pra stale: exceção não tratada do Node sai 1 (review da PR #8451).
  *       O chamador só re-revisa em 10; qualquer outro código mantém o caminho seguro.
  *       Teto de MAX_RE_REVIEW_ATTEMPTS por PR+SHA (estado em --attempts-file).
@@ -23,14 +29,41 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   attemptsFilePath,
+  buildCarryOverCommentBody,
+  CARRY_OVER_EXIT_CODE,
   consumeReReviewAttempt,
+  decideReviewCarryOver,
   evaluateReviewStaleness,
+  parsePatchIdOutput,
   STALE_EXIT_CODE,
   type ReReviewAttempts,
 } from "./lib/continuo-review-staleness.ts";
-import { extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
+import { extractIndependentReviewHeadSha, extractIndependentReviewVerdict } from "./lib/pr-review-authenticity.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** #14667: `git patch-id --stable` do diff da PR (`<base>...<sha>`, três
+ *  pontos) no checkout `cwd`. `null` em qualquer falha: commit ausente,
+ *  base ausente, diff vazio. Falha aqui só desliga o transporte (re-review
+ *  de sempre), nunca vira merge. */
+export function prDiffPatchId(cwd: string, baseRef: string, sha: string): string | null {
+  const diff = spawnSync("git", ["diff", `${baseRef}...${sha}`], {
+    cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (diff.error || diff.status !== 0 || !diff.stdout) return null;
+  const pid = spawnSync("git", ["patch-id", "--stable"], {
+    cwd,
+    input: diff.stdout,
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 1024 * 1024,
+  });
+  if (pid.error || pid.status !== 0) return null;
+  return parsePatchIdOutput(pid.stdout);
+}
 
 function main(): void {
   const { values } = parseArgs(process.argv.slice(2));
@@ -39,7 +72,7 @@ function main(): void {
     console.error("[check-continuo-review-stale] uso: --pr N");
     process.exit(2);
   }
-  const res = spawnSync("gh", ["pr", "view", String(pr), "--json", "headRefOid,comments"], {
+  const res = spawnSync("gh", ["pr", "view", String(pr), "--json", "headRefOid,baseRefName,comments"], {
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -47,7 +80,7 @@ function main(): void {
     console.error(`[check-continuo-review-stale] gh pr view falhou: ${res.error?.message ?? res.stderr}`);
     process.exit(3);
   }
-  let payload: { headRefOid?: unknown; comments?: unknown };
+  let payload: { headRefOid?: unknown; baseRefName?: unknown; comments?: unknown };
   try {
     payload = JSON.parse(res.stdout);
   } catch {
@@ -60,6 +93,35 @@ function main(): void {
   if (result.verdict !== "stale" || !currentHeadSha) {
     console.log(JSON.stringify({ pr, ...result, currentHeadSha, reviewedHeadSha }));
     process.exit(0);
+  }
+  // #14667: HEAD novo que só traz a base mergeada (update-branch do #13641)
+  // não precisa de sessão de review: o diff da PR é o mesmo que já teve approve.
+  // Decidido ANTES do teto de tentativas, e sem consumir tentativa.
+  if (reviewedHeadSha) {
+    const baseRefName = typeof payload.baseRefName === "string" && payload.baseRefName ? payload.baseRefName : null;
+    const baseRef = values["base-ref"] ?? (baseRefName ? `origin/${baseRefName}` : null);
+    const gitCwd = resolve(values["git-cwd"] ?? process.cwd());
+    const reviewedPatchId = baseRef ? prDiffPatchId(gitCwd, baseRef, reviewedHeadSha) : null;
+    const currentPatchId = baseRef ? prDiffPatchId(gitCwd, baseRef, currentHeadSha) : null;
+    const carry = decideReviewCarryOver({
+      reviewedVerdict: extractIndependentReviewVerdict(payload.comments),
+      reviewedPatchId,
+      currentPatchId,
+    });
+    if (carry.carry && currentPatchId) {
+      const runId = `${Math.floor(Date.now() / 1000)}-${process.pid}-carry${Math.floor(Math.random() * 1e6)}`;
+      const at = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+      const carryOverComment = buildCarryOverCommentBody({
+        currentHeadSha,
+        reviewedHeadSha,
+        patchId: currentPatchId,
+        runId,
+        at,
+      });
+      console.log(JSON.stringify({ pr, ...result, carryOver: true, carryReason: carry.reason, patchId: currentPatchId, currentHeadSha, reviewedHeadSha, carryOverComment }));
+      process.exit(CARRY_OVER_EXIT_CODE);
+    }
+    result.reason += ` — sem transporte: ${carry.reason}`;
   }
   // stale: só re-revisa se ainda há tentativa pra este PR+SHA, e só se conseguir
   // GRAVAR o consumo — sem persistência não há teto, e sem teto o laço de custo volta.

@@ -38,7 +38,8 @@ describe("#8445 — PR com review de SHA antigo é re-revisada, não empurrada p
     assert.match(review, /if \[ "\$STALE_RC" -eq 10 \]; then[\s\S]{0,500}AUTH_RC=1/);
     assert.doesNotMatch(review, /"\$STALE_RC" -eq 1 \]/, "reagir a exit 1 confunde crash do checker com stale");
     // o atalho vive no `else` — fresh/unknown/infra não re-revisam (sem laço de custo)
-    assert.match(review, /AUTH_RC=1\s*\n\s*else[\s\S]{0,700}try_merge_gate "\$PR"\s*\n\s*continue/);
+    // janela de 1200: o `else` também abriga o transporte de review do #14667
+    assert.match(review, /AUTH_RC=1\s*\n\s*else[\s\S]{0,1200}try_merge_gate "\$PR"\s*\n\s*continue/);
   });
 
   it("o caminho de review real não tem filtro de label que anule o re-review de PR já escalada/rejeitada", () => {
