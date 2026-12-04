@@ -322,6 +322,7 @@ import { buildEditionArchivePost, type EditionPageInputs } from "./lib/edition-s
 import { readEditionVideoMeta } from "./lib/edition-video-meta.ts"; // #12080
 import type { WebVideoInput } from "./lib/site-page-video.ts"; // #12080
 import { SITE_PAGE_VIDEO_URL_FIELD } from "./lib/site-page-video-republish.ts"; // #12080
+import { SITE_PAGE_CODE_FRESHNESS_FIELD, type SitePageCodeFreshnessRecord } from "./lib/sync-code-marker.ts"; // #14739
 import { buildHomeFeed, buildIndexHtml, buildVideoFeed, ARCHIVE_CARD_LIMIT, HOME_VIDEO_LIMIT } from "./lib/site-home-page.ts";
 // #10160: `--slug-from-d1` (§5b-site, antes de existir qualquer slug de post).
 import { parseDestaques } from "./extract-destaques.ts";
@@ -3535,7 +3536,25 @@ function safeSourceDigest(editionDirAbs: string): string | undefined {
  * Fail-soft: uma falha ao ESCREVER este arquivo de estado nunca pode mascarar
  * o `result` real já computado — loga em stderr e segue, nunca lança.
  */
-export function writeSitePageState(editionDirAbs: string, result: PublishPageResult): void {
+/**
+ * #14739: a medição do guard de código defasado vira registro no state da
+ * página — o invariant `sync-code-ran` do Stage 6 lê para não bloquear o
+ * sentinel quando os commits pendentes não tocam o gerador (#9828).
+ */
+export function codeFreshnessRecord(f: CodeFreshness, checkedAt: string = new Date().toISOString()): SitePageCodeFreshnessRecord {
+  return {
+    checked_at: checkedAt,
+    stale: f.stale,
+    behind_by: f.behindBy,
+    ...(f.generatorFilesChanged ? { generator_files_changed: f.generatorFilesChanged } : {}),
+  };
+}
+
+export function writeSitePageState(
+  editionDirAbs: string,
+  result: PublishPageResult,
+  opts: { codeFreshness?: SitePageCodeFreshnessRecord } = {},
+): void {
   const path = join(editionDirAbs, "_internal", "site-page-published.json");
   // #10198: o último par confirmado sobrevive a tentativas falhas — ver
   // `SITE_PAGE_LAST_PUBLISHED_FIELD`. Publicação confirmada AGORA vira o novo
@@ -3609,6 +3628,8 @@ export function writeSitePageState(editionDirAbs: string, result: PublishPageRes
       "published" in result && result.published === true ? safeVideoUrl(editionDirAbs) ?? null : undefined,
     [SITE_PAGE_LAST_PUBLISHED_FIELD]: lastPublished ?? undefined,
     [SITE_PAGE_PUBLISHED_SLUGS_FIELD]: publishedSlugs.length > 0 ? publishedSlugs : undefined,
+    // #14739: medição do #9828 DESTA chamada (ausente com --skip-publish/--allow-stale-code).
+    [SITE_PAGE_CODE_FRESHNESS_FIELD]: opts.codeFreshness,
     checked_at: new Date().toISOString(),
   };
   try {
@@ -3633,6 +3654,7 @@ export function codeFreshnessPreflight(
   rootDir: string,
   git: GitRunner = defaultGitRunner,
   generatorPaths?: readonly string[],
+  onChecked?: (freshness: CodeFreshness) => void,
 ): { code: 3; reason: string } | null {
   if (hasFlag(argv, "skip-publish")) return null;
   if (hasFlag(argv, "allow-stale-code")) {
@@ -3640,6 +3662,7 @@ export function codeFreshnessPreflight(
     return null;
   }
   const freshness = checkCodeFreshness(rootDir, git, generatorPaths);
+  onChecked?.(freshness);
   if (!freshness.stale && freshness.behindBy > 0) {
     // #9828: atrás, mas nada do gerador mudou — segue, com rastro no stderr.
     process.stderr.write(
@@ -3718,7 +3741,10 @@ export async function main(): Promise<void> {
   }
   // #9821: recusa ANTES de gerar qualquer coisa quando o código em disco está
   // defasado — o worktree do #8636 não protege os geradores (ver CodeFreshness).
-  const staleRefusal = codeFreshnessPreflight(argv, ROOT);
+  let codeFreshness: SitePageCodeFreshnessRecord | undefined;
+  const staleRefusal = codeFreshnessPreflight(argv, ROOT, undefined, undefined, (f) => {
+    codeFreshness = codeFreshnessRecord(f);
+  });
   if (staleRefusal && !hasFlag(argv, NO_FRESH_CODE_FALLBACK_FLAG)) {
     // #9963: em vez de devolver code 3 e deixar a página sem publicar, re-roda
     // a partir de um worktree limpo em origin/master. O filho grava o state e
@@ -3731,7 +3757,7 @@ export async function main(): Promise<void> {
     staleRefusal.reason += ` Fallback automático em worktree limpo de origin/master (#9963) não rodou: ${fb.reason}.`;
   }
   if (staleRefusal) {
-    writeSitePageState(editionDirAbs, staleRefusal);
+    writeSitePageState(editionDirAbs, staleRefusal, { codeFreshness });
     console.log(JSON.stringify(staleRefusal, null, 2));
     process.exitCode = staleRefusal.code;
     return;
@@ -3810,7 +3836,7 @@ export async function main(): Promise<void> {
   // ausente não tem onde escrever, `--slug` malformado é erro de invocação,
   // não resultado de publish desta edição) — nunca depende de o orchestrator
   // lembrar de logar certo. Ver docblock de writeSitePageState.
-  writeSitePageState(editionDirAbs, result);
+  writeSitePageState(editionDirAbs, result, { codeFreshness });
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.code;
 }
