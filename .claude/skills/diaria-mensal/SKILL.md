@@ -217,6 +217,14 @@ npx tsx scripts/monthly-produto-box.ts --cycle $CYCLE
 
 Põe o box `**DIVULGAÇÃO**` de produto nosso entre o D2 e o D3, com o texto do snippet de `platform.config.json` → `monthly_produto_box.snippet` (`data/snippets/`). Troca um `**CADASTRO**` antigo no slot (#12040; o convite à diária fica no APRESENTAÇÃO e no PARA ENCERRAR) e mantém um `**DIVULGAÇÃO**` que já esteja lá; `--force` troca pelo snippet atual. Registro em `_internal/produto-box.json` com cupom, preço, `expires:` do snippet e a data de envio do ciclo. Cupom que vence antes do envio é aviso (exit 0) que o lint repete no gate 4. **Exit 1** (sem `monthly_produto_box.snippet`, snippet ausente ou com link sem destino): o draft fica sem o box e o lint (2b/4c) reprova; escolher o produto do ciclo (snippet + chave no config) e rodar de novo. Nunca escrever o box à mão a partir de memória.
 
+### 2a-5. Ferramenta de imagem no PARA ENCERRAR (#14723)
+
+```bash
+npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE
+```
+
+O parágrafo de ferramentas vem do snippet `encerramento-social-apoio.md` com o nome da ferramenta de imagem fixo ("Gemini para criar imagens"). O passo troca esse nome (e o marcador `{{IMAGE_TOOL}}`) pelo gerador real, só dentro do `PARA ENCERRAR`: sidecars `_internal/04-d{N}-generator.json` quando existem, senão `platform.config.json` → `image_generator`, a mesma resolução do render (#10826). Assim o draft do gate diz o mesmo que o e-mail. Idempotente, sempre exit 0; roda de novo no 4a, já com os sidecars da Etapa 3.
+
 ### 2b. Lint de chars
 
 ```bash
@@ -509,6 +517,12 @@ npx tsx scripts/drive-sync.ts --mode pull --edition-dir data/monthly/$CYCLE/ --s
 ```
 
 Warning se falhar, nunca bloqueia.
+
+Depois do pull, realinhar o crédito da ferramenta de imagem com o gerador que de fato fez as imagens na Etapa 3 (#14723, mesmo passo do 2a-5):
+
+```bash
+npx tsx scripts/monthly-image-tool-credit.ts --cycle $CYCLE
+```
 
 ### 4b. Pré-render completo (reusa Etapa 3c)
 
