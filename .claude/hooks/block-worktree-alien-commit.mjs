@@ -816,18 +816,50 @@ function skipLocalGitWrapper(words, start, cDirs) {
  * `setsid`, `exec`, `sudo`, `doas`) são pulados antes e depois do `--`
  * (#14626). Fora de escopo, declarado: `bash -c "git commit"`, `env -S`,
  * `xargs`, `ssh`/`docker`/`wsl` e afins (devolve `null`, o guard não vê o commit).
+ *
+ * `forwardedArgv` marca o argv repassado depois do `--` de um lançador: ali
+ * não há shell, então `!`/`coproc` são o nome do programa, nunca palavra
+ * reservada (#14798).
  */
-export function parseGitInvocation(words) {
+export function parseGitInvocation(words, forwardedArgv = false) {
   if (!Array.isArray(words) || words.length === 0) return null;
   const cDirs = [];
   let start = 0;
+  // #14798: `!` e `coproc` são palavras reservadas só na posição de comando
+  // (início do pipeline, depois de `{`, de outra reservada ou de `time`). Ali
+  // não executam nada: `! X=1 git commit` e `coproc X=1 git commit` têm
+  // `X=1` como atribuição de verdade e o git RODA. Fora dessa posição (`X=1 !
+  // git`, `nohup ! git`, `echo !`) o `!` é palavra comum e cai no fluxo normal.
+  let atCommandPosition = !forwardedArgv;
   for (;;) {
     const w = words[start];
-    // `{ git commit; }`: a chave do agrupamento é palavra própria no bash.
-    if (w === "{" || w === "}" || (typeof w === "string" && ASSIGNMENT_RE.test(w))) {
+    if (atCommandPosition && w === "!") {
       start++;
       continue;
     }
+    if (atCommandPosition && w === "coproc") {
+      start++;
+      // Forma composta `coproc NOME { …; }`: o NOME só existe antes de comando
+      // composto. Na forma simples (`coproc git commit`) a 1ª palavra já é o
+      // comando. `coproc NOME ( … )` não precisa disso: o `(` abre outra
+      // entrada no tokenizador e o git dentro dela é lido sozinho.
+      if (typeof words[start] === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(words[start]) && words[start + 1] === "{") {
+        start++;
+      }
+      continue;
+    }
+    // `{ git commit; }`: a chave do agrupamento é palavra própria no bash.
+    if (w === "{" || w === "}") {
+      start++;
+      continue;
+    }
+    if (typeof w === "string" && ASSIGNMENT_RE.test(w)) {
+      atCommandPosition = false;
+      start++;
+      continue;
+    }
+    const wasAtCommandPosition = atCommandPosition;
+    atCommandPosition = false;
     if (w === "command") {
       start++;
       while (words[start] === "-p") start++;
@@ -867,6 +899,10 @@ export function parseGitInvocation(words) {
       if (!spec.assignmentsBeforeCommand && typeof words[next] === "string" && ASSIGNMENT_RE.test(words[next])) {
         return null;
       }
+      // `time ! git commit` (#14798): a palavra reservada `time` deixa a
+      // seguinte na posição de comando. Só a palavra nua, e só se ela mesma
+      // estava nessa posição (`nohup time` é o binário).
+      if (wasAtCommandPosition && w === "time") atCommandPosition = true;
       start = next;
       continue;
     }
@@ -885,7 +921,7 @@ export function parseGitInvocation(words) {
     // `forwardedArgvStart` pula `--` consecutivos (`-- -- git`) e o `--` de
     // opções do lançador (`npx tsx -- scripts/x.ts -- git`).
     if (!runsArgvAfterDoubleDash(words, start)) return null;
-    const inner = parseGitInvocation(words.slice(forwardedArgvStart(words, start)));
+    const inner = parseGitInvocation(words.slice(forwardedArgvStart(words, start)), true);
     return inner ? { ...inner, cDirs: [...cDirs, ...inner.cDirs] } : null;
   }
   let workTree = null;
@@ -970,7 +1006,8 @@ export function commitTargetDirs(command, baseCwd, platform = process.platform) 
     }
     const words = entry.words;
     let start = 0;
-    while (words[start] === "{" || words[start] === "}") start++;
+    // `! cd x` (#14798): a negação não abre subshell, o `cd` vale para o resto.
+    while (words[start] === "{" || words[start] === "}" || words[start] === "!") start++;
     const bin = words[start];
     if (bin === "cd" || bin === "pushd" || bin === "popd") {
       const target = words.slice(start + 1).find((w) => !w.startsWith("-") || w === "-");
