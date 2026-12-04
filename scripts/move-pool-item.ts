@@ -55,7 +55,12 @@ import {
   stripEmojiPrefix,
   type SectionBucket,
 } from "./lib/section-naming.ts";
-import { USE_MELHOR_TEMPO_RE, stripUseMelhorTempo } from "./lib/lint-checks/use-melhor-tempo.ts";
+import {
+  MD_LINK_URL_PATTERN,
+  USE_MELHOR_TEMPO_RE,
+  splitInlineLinkLine,
+  stripUseMelhorTempo,
+} from "./lib/lint-checks/use-melhor-tempo.ts";
 import { countSelectedItems, lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts";
 import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.ts";
 import { readUseMelhorPostState, USE_MELHOR_MOVED_FROM_KEY } from "./lib/use-melhor-post.ts";
@@ -206,7 +211,9 @@ const SECTION_HEADER_RES = SECTIONS.map((s) => ({
   re: sectionHeaderRegex(s.pattern, { flags: "u" }),
 }));
 
-const ITEM_URL_RE = /\]\((https?:\/\/[^\s)]*(?:\([^\s)]*\)[^\s)]*)*)\)/;
+// #14777: `[^\s)]*` engolia o `(` do path e o `)` de dentro fechava o link —
+// URL `..._(model)` saía cortada e o item nunca era achado pela URL inteira.
+const ITEM_URL_RE = new RegExp(String.raw`\]\((${MD_LINK_URL_PATTERN})\)`);
 
 export interface SectionRange {
   bucket: SectionBucket;
@@ -425,14 +432,14 @@ export function moveItemInReviewedMd(md: string, url: string, to: SectionBucket)
       }
     }
     // Formato inline (link + descrição na mesma linha): a 1ª linha também.
-    if (USE_MELHOR_TEMPO_RE.test(block[0].replace(/^.*?\]\([^)]*\)\**/, ""))) {
-      const m = block[0].match(/^(.*?\]\([^)]*\)\**)(.*)$/);
-      if (m) {
-        const rest = stripUseMelhorTempo(m[2]);
-        if (rest !== m[2]) {
-          block[0] = m[1] + rest;
-          tempoRemoved = true;
-        }
+    // #14777: o link é separado com a URL inteira, parênteses no path incluídos
+    // (Wikipedia `..._(model)`), pra o strip nunca alcançar a cauda da URL.
+    const head = splitInlineLinkLine(block[0]);
+    if (head && USE_MELHOR_TEMPO_RE.test(head.rest)) {
+      const rest = stripUseMelhorTempo(head.rest);
+      if (rest !== head.rest) {
+        block[0] = head.link + rest;
+        tempoRemoved = true;
       }
     }
   }

@@ -123,7 +123,7 @@ import {
   checkUseMelhorPublicImageKeysHaveFiles,
   checkUseMelhorSentinel,
   checkUseMelhorSocialSource,
-  checkUseMelhorTempoConsistent,
+  checkUseMelhorSemTempoConsistent,
 } from "./stage-4/use-melhor.ts";
 
 export {
@@ -348,11 +348,11 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: checkUseMelhorSentinel,
   },
   {
-    id: "use-melhor-tempo",
-    description: "nenhum item USE MELHOR mostra tempo estimado \"(N min)\" — warning-only (#14718, antes exigia, #2372)",
+    id: "use-melhor-sem-tempo",
+    description: "nenhum item USE MELHOR mostra tempo estimado \"(N min)\" — warning-only (#14718, antes exigia, #2372; id renomeado no #14777)",
     source_issue: "#14718",
     stage: 4,
-    run: checkUseMelhorTempoConsistent,
+    run: checkUseMelhorSemTempoConsistent,
   },
   {
     id: "narrative-not-generic-placeholder",

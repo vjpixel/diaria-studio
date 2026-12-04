@@ -84,7 +84,7 @@ const HANDLERS: Array<[string, string, string]> = [
   ["coverage-line-format", "coverage-line-format", "runCli"],
   ["multiline-links", "multiline-links", "runCli"],
   ["relative-time", "relative-time", "runCli"],
-  ["use-melhor-tempo", "use-melhor-tempo", "runCli"],
+  ["use-melhor-sem-tempo", "use-melhor-tempo", "runCli"],
   ["secondary-items-have-summary", "secondary-items-have-summary", "runCli"],
   ["title-publisher-suffix", "title-publisher-suffix", "runCli"],
   ["title-trailing-period", "title-trailing-period", "runCli"],

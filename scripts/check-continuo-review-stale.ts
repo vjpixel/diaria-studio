@@ -7,7 +7,7 @@
  * revisão é de um SHA anterior ao HEAD atual, a PR precisa de review novo em
  * vez de ir direto ao portão de merge (que só vai escalar por "HEAD mudou").
  *
- * Uso: npx tsx scripts/check-continuo-review-stale.ts --pr 8381 [--git-cwd DIR] [--base-ref origin/master]
+ * Uso: npx tsx scripts/check-continuo-review-stale.ts --pr 8381 [--git-cwd DIR] [--base-ref origin/master] [--carry-over-only]
  *
  * Saída: JSON `{pr, verdict, reason, currentHeadSha, reviewedHeadSha}`.
  * Exit: 0 = fresh, unknown ou stale-com-tentativas-esgotadas (manter o caminho de sempre),
@@ -21,6 +21,8 @@
  *       NUNCA 1 pra stale: exceção não tratada do Node sai 1 (review da PR #8451).
  *       O chamador só re-revisa em 10; qualquer outro código mantém o caminho seguro.
  *       Teto de MAX_RE_REVIEW_ATTEMPTS por PR+SHA (estado em --attempts-file).
+ *       `--carry-over-only` (#14773): stale sem transporte sai 0 em vez de 10 e
+ *       não consome tentativa (a volta no mesmo tick só quer o 11).
  */
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
@@ -68,7 +70,7 @@ export function prDiffPatchId(cwd: string, baseRef: string, sha: string): string
 }
 
 function main(): void {
-  const { values } = parseArgs(process.argv.slice(2));
+  const { values, flags } = parseArgs(process.argv.slice(2));
   const pr = Number(values["pr"]);
   if (!Number.isInteger(pr) || pr <= 0) {
     console.error("[check-continuo-review-stale] uso: --pr N");
@@ -124,6 +126,14 @@ function main(): void {
       process.exit(CARRY_OVER_EXIT_CODE);
     }
     result.reason += ` — sem transporte: ${carry.reason}`;
+  }
+  // #14773: `--carry-over-only` (volta no mesmo tick do continuo-pr-review.sh
+  // depois do update-branch) só quer saber se o approve transporta. Sem
+  // transporte, sai 0 SEM consumir tentativa de re-review: quem consome é o
+  // fluxo normal do próximo tick, que de fato roda a sessão de review.
+  if (flags.has("carry-over-only")) {
+    console.log(JSON.stringify({ pr, ...result, carryOver: false, reReview: false, currentHeadSha, reviewedHeadSha }));
+    process.exit(0);
   }
   // stale: só re-revisa se ainda há tentativa pra este PR+SHA, e só se conseguir
   // GRAVAR o consumo — sem persistência não há teto, e sem teto o laço de custo volta.

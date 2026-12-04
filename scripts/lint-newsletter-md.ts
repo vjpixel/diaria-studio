@@ -64,9 +64,6 @@ import { checkIntentionalError, checkIntentionalErrorSafety } from "./lib/lint-c
 // (nem runStage2/4LintReport) usa esses símbolos.
 import { checkSectionItemFormat } from "./lib/lint-checks/section-item-format.ts";
 import {
-  checkUseMelhorTempo,
-} from "./lib/lint-checks/use-melhor-tempo.ts";
-import {
   checkSecondaryItemsHaveSummary,
   type SecondaryItemSummaryError,
   type SecondaryItemSummaryReport,
@@ -232,7 +229,7 @@ export {
   type SectionItemFormatReport,
 } from "./lib/lint-checks/section-item-format.ts";
 export {
-  checkUseMelhorTempo,
+  checkUseMelhorSemTempo, // #14777 (era checkUseMelhorTempo; alias removido — knip duplicate export)
   stripUseMelhorTempo,
   USE_MELHOR_TEMPO_RE,
   type UseMelhorTempoError,
@@ -900,7 +897,8 @@ const CHECK_HANDLERS: Record<string, (args: Record<string, string>, root: string
   "coverage-line-format": run_coverageLineFormat,
   "multiline-links": run_multilineLinks,
   "relative-time": run_relativeTime,
-  "use-melhor-tempo": run_useMelhorTempo,
+  "use-melhor-sem-tempo": run_useMelhorTempo, // #14777 (nome novo)
+  "use-melhor-tempo": run_useMelhorTempo, // alias do nome antigo (#14777)
   "secondary-items-have-summary": run_secondaryItemsHaveSummary,
   "secondary-item-coherence": run_secondaryItemCoherence,
   "title-publisher-suffix": run_titlePublisherSuffix,
@@ -986,7 +984,7 @@ function main(): void {
         "  ou: lint-newsletter-md.ts --check why-matters-length --md <md-path>\n" +
         "  ou: lint-newsletter-md.ts --check erro-intencional-placeholder --md <md-path>\n" +
         "  ou: lint-newsletter-md.ts --check erro-intencional-narrative-generico --md <md-path>\n" +
-        "  ou: lint-newsletter-md.ts --check use-melhor-tempo --md <md-path>\n" +
+        "  ou: lint-newsletter-md.ts --check use-melhor-sem-tempo --md <md-path>   (alias: use-melhor-tempo)\n" +
         "  ou: lint-newsletter-md.ts --check secondary-items-have-summary --md <md-path>\n" +
         "  ou: lint-newsletter-md.ts --check title-publisher-suffix --md <md-path>\n" +
         "  ou: lint-newsletter-md.ts --check title-trailing-period --md <md-path>\n" +
