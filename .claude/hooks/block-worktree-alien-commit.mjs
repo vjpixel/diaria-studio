@@ -552,6 +552,8 @@ function tokenizeShell(command) {
    * `state` é `subject` (espera a palavra), `in`, `pattern` ou `body`. */
   const ctx = [];
   const top = () => ctx[ctx.length - 1];
+  /** Índice do último `$` sem aspas nem escape, para reconhecer `$(` no padrão. */
+  let rawDollarAt = -1;
   const pushWord = () => {
     if (!inWord) {
       word = "";
@@ -672,6 +674,17 @@ function tokenizeShell(command) {
       i++;
       continue;
     }
+    if (inPattern && ch === "(" && rawDollarAt === i - 1) {
+      // `$( … )` no padrão: o bash expande o padrão, e os comandos de dentro
+      // rodam. Abre a substituição como fora do `case`; a palavra do padrão
+      // até o `$` é descartada (conta em `patternWords`), e o `)` que fecha a
+      // substituição volta ao estado de padrão.
+      pushSeg(ch);
+      ctx.push({ type: "paren" });
+      entries.push({ type: "open" });
+      i++;
+      continue;
+    }
     if (inPattern && ch === "(") {
       // `(a)`: o `(` opcional antes do padrão é pulado; dentro do padrão
       // (`@(a|b)`, extglob) ele é texto e conta para o `)` correspondente.
@@ -738,6 +751,7 @@ function tokenizeShell(command) {
       i++;
       continue;
     }
+    if (ch === "$") rawDollarAt = i;
     word += ch;
     inWord = true;
     i++;

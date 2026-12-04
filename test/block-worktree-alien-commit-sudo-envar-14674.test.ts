@@ -410,6 +410,36 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     }
   });
 
+  it("#14804: `$( )` no padrão de `case` roda e é lido como comando", () => {
+    // O bash expande o padrão (substituição de comando inclusive): o git roda.
+    for (const c of [
+      "case x in $(git commit -m x)) ;; esac",
+      "case x in a$(git commit -m x)) ;; esac",
+      "case x in a) ;; $(git commit -m x)) ;; esac",
+      "case x in a|$(git commit -m x)b) ;; esac",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), [base], JSON.stringify(c));
+    }
+    for (const c of [
+      "(cd ../wt; case x in $(git commit -m x)) ;; esac)",
+      "(cd ../wt; case x in a$(git commit -m x)) ;; esac)",
+      "(cd ../wt; case x in a) ;; $(git commit -m x)) ;; esac)",
+      "case x in $(cd ../wt; git commit -m x)) ;; esac",
+      // Depois da substituição o padrão segue: o `)` ainda abre o ramo.
+      "(cd ../wt; case x in a$(true)b) git commit -m x;; esac)",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), wt, JSON.stringify(c));
+    }
+    // A substituição não vaza o `cd` dela para o ramo.
+    assert.deepEqual(commitTargetDirs("case x in $(cd ../wt)) git commit -m x;; esac", base), [base]);
+    // `$` escapado ou entre aspas no padrão é texto.
+    for (const c of ["case x in \\$(git) echo commit;; esac", "case x in '$'(git) echo commit;; esac"]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+  });
+
   it("#14804 controles: subshell real ainda restaura o cwd, com e sem `case`", () => {
     for (const c of [
       "(cd ../wt && ls); git commit -m x",
