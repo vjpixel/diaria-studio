@@ -516,16 +516,87 @@ function skipCommandSubst(text, i) {
   return -1;
 }
 
-/** Tokenizer de `shellEntries`, sem o tratamento de heredoc. */
+/**
+ * Palavras que, antes de `case`, ainda deixam o `case` na posição de comando
+ * (#14804): as reservadas que abrem lista (`LIST_OPENING_RESERVED`), a
+ * negação `!`, a chave `{` e o `time`.
+ */
+const CASE_PREFIX_WORDS = new Set(["!", "{", "time", "if", "then", "elif", "else", "while", "until", "do"]);
+
+/**
+ * Tokenizer de `shellEntries`, sem o tratamento de heredoc.
+ *
+ * `case … in … esac` (#14804): o `)` que fecha o padrão de um ramo (`a)`,
+ * `a|b)`, `*)`, `(a)` com o `(` opcional) não é fim de subshell. Antes ele
+ * virava `{ type: "close" }`, e em `(cd ../wt; case x in a) git commit;;
+ * esac)` o `commitTargetDirs` desempilhava o `cd` antes do commit, que era
+ * julgado no diretório de partida (lado de liberar). Aqui uma pilha de
+ * contexto (`ctx`) acompanha subshells e `case`: dentro de um `case`, as
+ * palavras do padrão são descartadas (o padrão só é comparado, nunca roda),
+ * o `(` opcional antes dele é pulado, o `|` separa alternativas sem virar
+ * pipe e o `)` final só fecha o segmento. `;;`, `;&` e `;;&` voltam ao
+ * padrão; `esac` na posição de comando (ou no lugar do padrão) fecha o
+ * `case`. Parênteses dentro do padrão (`@(a|b))`, extglob) são contados para
+ * o `)` deles não fechar o padrão. Um `)` no corpo de um `case` sem `esac`
+ * (comando malformado) fecha o `case` e a subshell que o contém, como o
+ * tokenizador fazia antes. `case`, `in` e `esac` entre aspas ou com escape
+ * são palavras comuns, como no bash.
+ */
 function tokenizeShell(command) {
   const entries = [];
   let words = [];
   let word = "";
   let inWord = false;
+  let wordQuoted = false;
+  /** Pilha de `{ type: "paren" }` e `{ type: "case", state, patternWords, depth }`;
+   * `state` é `subject` (espera a palavra), `in`, `pattern` ou `body`. */
+  const ctx = [];
+  const top = () => ctx[ctx.length - 1];
   const pushWord = () => {
-    if (inWord) words.push(word);
+    if (!inWord) {
+      word = "";
+      wordQuoted = false;
+      return;
+    }
+    const w = word;
+    const bare = !wordQuoted;
     word = "";
     inWord = false;
+    wordQuoted = false;
+    const t = top();
+    if (t?.type === "case") {
+      if (t.state === "subject") {
+        t.state = "in";
+        words.push(w);
+        return;
+      }
+      if (t.state === "in") {
+        t.state = "pattern";
+        t.patternWords = 0;
+        t.depth = 0;
+        words.push(w);
+        return;
+      }
+      if (t.state === "pattern") {
+        if (bare && w === "esac" && t.patternWords === 0 && t.depth === 0) {
+          ctx.pop();
+          words.push(w);
+          return;
+        }
+        // Palavra do padrão: só é comparada, nunca vira comando.
+        t.patternWords++;
+        return;
+      }
+      if (bare && w === "esac" && words.length === 0) {
+        ctx.pop();
+        words.push(w);
+        return;
+      }
+    }
+    words.push(w);
+    if (bare && w === "case" && words.slice(0, -1).every((p) => CASE_PREFIX_WORDS.has(p))) {
+      ctx.push({ type: "case", state: "subject", patternWords: 0, depth: 0 });
+    }
   };
   const pushSeg = (sep = "") => {
     pushWord();
@@ -541,11 +612,13 @@ function tokenizeShell(command) {
       if (next !== "\n") {
         word += next;
         inWord = true;
+        wordQuoted = true;
       }
       i += 2;
       continue;
     }
     if (ch === "$" && next === "'") {
+      wordQuoted = true;
       let j = i + 2;
       while (j < n && command[j] !== "'") {
         if (command[j] === "\\" && j + 1 < n) {
@@ -561,6 +634,7 @@ function tokenizeShell(command) {
       continue;
     }
     if (ch === "'") {
+      wordQuoted = true;
       let j = i + 1;
       while (j < n && command[j] !== "'") word += command[j++];
       inWord = true;
@@ -568,6 +642,7 @@ function tokenizeShell(command) {
       continue;
     }
     if (ch === '"') {
+      wordQuoted = true;
       let j = i + 1;
       while (j < n && command[j] !== '"') {
         if (command[j] === "\\" && j + 1 < n && '"\\$`'.includes(command[j + 1])) {
@@ -589,6 +664,53 @@ function tokenizeShell(command) {
       i++;
       continue;
     }
+    const t = top();
+    const inPattern = t?.type === "case" && t.state === "pattern";
+    if (inPattern && ch === "|") {
+      // `a|b)`: alternativa do padrão, não pipe.
+      pushWord();
+      i++;
+      continue;
+    }
+    if (inPattern && ch === "(") {
+      // `(a)`: o `(` opcional antes do padrão é pulado; dentro do padrão
+      // (`@(a|b)`, extglob) ele é texto e conta para o `)` correspondente.
+      if (inWord || t.patternWords > 0 || t.depth > 0) {
+        t.depth++;
+        word += ch;
+        inWord = true;
+      }
+      i++;
+      continue;
+    }
+    if (inPattern && ch === ")") {
+      if (t.depth > 0) {
+        t.depth--;
+        word += ch;
+        inWord = true;
+        i++;
+        continue;
+      }
+      pushWord();
+      if (top() === t) {
+        // Fim do padrão: só separa, sem desempilhar subshell.
+        pushSeg(ch);
+        t.state = "body";
+        i++;
+        continue;
+      }
+      // `esac)`: o `esac` fechou o `case`, e este `)` é de subshell (abaixo).
+    }
+    if (ch === ";" && t?.type === "case" && t.state === "body" && (next === ";" || next === "&")) {
+      // `;;`, `;&`, `;;&`: fim do ramo, volta ao padrão.
+      pushSeg(ch);
+      i += 2;
+      if (next === ";" && command[i] === "&") i++;
+      t.state = "pattern";
+      t.patternWords = 0;
+      t.depth = 0;
+      continue;
+    }
     if ((ch === "&" && next === "&") || (ch === "|" && (next === "|" || next === "&"))) {
       pushSeg(ch === "&" ? "&&" : next === "|" ? "||" : "|");
       i += 2;
@@ -601,6 +723,12 @@ function tokenizeShell(command) {
     }
     if (ch === "(" || ch === ")") {
       pushSeg(ch);
+      if (ch === "(") ctx.push({ type: "paren" });
+      else {
+        // `case` sem `esac` antes do `)`: este só pode fechar a subshell de fora.
+        while (top()?.type === "case") ctx.pop();
+        ctx.pop();
+      }
       entries.push({ type: ch === "(" ? "open" : "close" });
       i++;
       continue;
