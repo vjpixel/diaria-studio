@@ -14,8 +14,8 @@
  *      `writer-pool`, que grava `_internal/02-pool-descriptions.json`.
  *   2. `applyPoolDescriptions` troca, no `02-draft.md`, a linha de descrição de
  *      cada item pela que o `writer-pool` escreveu, depois de validar a forma
- *      (tamanho, sem markdown, sem seta, sem URL). Para USE MELHOR preserva a
- *      estimativa de tempo da descrição anterior quando a nova não traz uma.
+ *      (tamanho, sem markdown, sem seta, sem URL). Para USE MELHOR tira o
+ *      tempo estimado "(N min)" (#14718).
  *   3. Cada URL aplicada vai para `pool-sources/descriptions-applied.json`, que
  *      é o que faz o `source-not-read` contar a página como LIDA
  *      (`readSourceDownloads`). URL rejeitada ou fora do registro segue na
@@ -27,7 +27,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { USE_MELHOR_TEMPO_RE } from "../lint-checks/use-melhor-tempo.ts";
+import { stripUseMelhorTempo } from "../lint-checks/use-melhor-tempo.ts"; // #14718
 import {
   POOL_DESCRIPTIONS_APPLIED,
   POOL_SOURCES_DIR,
@@ -163,12 +163,9 @@ export function applyPoolDescriptions(
       rejected.push({ url, reason: bad });
       continue;
     }
-    if (item.bucket === "use_melhor" && !USE_MELHOR_TEMPO_RE.test(desc)) {
-      // Estimativa da descrição anterior (medida do body ou heurística, #6739),
-      // no formato canônico `(X min)` (#2450).
-      const minutes = item.current_description.match(USE_MELHOR_TEMPO_RE)?.[0].match(/\d+/)?.[0];
-      if (minutes) desc = `${desc.trimEnd()} (${minutes} min)`;
-    }
+    // #14718: USE MELHOR sai sem tempo estimado — nem o que o agente escrever,
+    // nem o da descrição anterior (até o #14718 o tempo antigo era reaproveitado).
+    if (item.bucket === "use_melhor") desc = stripUseMelhorTempo(desc);
     const idx = itemLineIndex(lines, url);
     if (idx < 0) {
       rejected.push({ url, reason: "item não encontrado no draft" });

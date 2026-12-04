@@ -2050,7 +2050,7 @@ describe("Stage 4 invariants", () => {
     });
   });
 
-  describe("use-melhor-tempo (#2372)", () => {
+  describe("use-melhor-tempo (#2372, invertido no #14718)", () => {
     function getTempoRule() {
       const rule = getRulesForStage(4).find((r) => r.id === "use-melhor-tempo");
       assert.ok(rule, "use-melhor-tempo deve estar registrado no Stage 4");
@@ -2062,30 +2062,26 @@ describe("Stage 4 invariants", () => {
       assert.ok(!getRulesForStage(2).some((r) => r.id === "use-melhor-tempo"));
     });
 
-    it("falha quando item USE MELHOR sem estimativa de tempo (severity=error, gate-blocking — #2447)", () => {
-      // REGRESSÃO #2447 (opção a): regra promovida de warning→error.
-      // stitch-newsletter.ts injeta `(X min)` automaticamente (#2447 opção b),
-      // então um item sem tempo no Stage 4 indica edição manual que removeu a estimativa.
-      // severity=error garante que o pipeline TRAVA nesse caso — a rede de segurança.
+    it("#14718: item USE MELHOR SEM tempo passa (o tempo saiu da newsletter)", () => {
       writeFileSync(
         join(fixture, "02-reviewed.md"),
         `**🛠️ USE MELHOR**\n\n**[Tutorial](https://x.com/t)**\nComo usar ChatGPT no trabalho\n\n---\n`,
       );
       const v = getTempoRule().run(fixture);
-      assert.equal(v.length, 1);
-      assert.equal(v[0].rule, "use-melhor-tempo");
-      assert.equal(v[0].severity, "error", "use-melhor-tempo deve ser error (gate-blocking) — #2447");
-      assert.match(v[0].message, /sem estimativa de tempo/);
+      assert.equal(v.length, 0, JSON.stringify(v));
       rmSync(fixture, { recursive: true, force: true });
     });
 
-    it("passa com tempo em parênteses '(N min)' (formato canônico)", () => {
+    it("#14718: item que ainda mostra '(N min)' vira warning (não bloqueia o gate)", () => {
       writeFileSync(
         join(fixture, "02-reviewed.md"),
         `**🛠️ USE MELHOR**\n\n**[Tutorial](https://x.com/t)**\nComo usar ChatGPT no trabalho (5 min)\n\n---\n`,
       );
       const v = getTempoRule().run(fixture);
-      assert.equal(v.length, 0, JSON.stringify(v));
+      assert.equal(v.length, 1);
+      assert.equal(v[0].rule, "use-melhor-tempo");
+      assert.equal(v[0].severity, "warning");
+      assert.match(v[0].message, /ainda mostram o tempo estimado/);
       rmSync(fixture, { recursive: true, force: true });
     });
 
@@ -2313,26 +2309,7 @@ describe("Stage 4 invariants", () => {
     });
   });
 
-  describe("e2e: check-invariants --stage 4 use-melhor-tempo é gate-blocking + narrative-not-generic-placeholder (#2447/#2377)", () => {
-    // #2447 (opção a): use-melhor-tempo promovida para error (gate-blocking).
-    // stitch injeta (X min) automaticamente — item sem tempo no Stage 4 = edição manual removeu.
-    // narrative-not-generic-placeholder permanece warning (não bloqueia).
-    it("exit 1 quando única violation é use-melhor-tempo (error, gate-blocking — #2447)", () => {
-      const fixture2 = makeFixtureEdition();
-      // Escrever 02-reviewed.md com item USE MELHOR sem tempo (dispara a regra)
-      // e sem narrative genérica (para isolar o caso de use-melhor-tempo).
-      writeFileSync(
-        join(fixture2, "02-reviewed.md"),
-        `**🛠️ USE MELHOR**\n\n**[Tutorial](https://x.com/t)**\nComo usar ChatGPT no trabalho\n\n---\n`,
-      );
-      // Invocar checkUseMelhorTempoConsistent via a regra registrada
-      const rule = getRulesForStage(4).find((r) => r.id === "use-melhor-tempo")!;
-      const v = rule.run(fixture2);
-      assert.equal(v.length, 1);
-      assert.equal(v[0].severity, "error", "use-melhor-tempo deve ser error (gate-blocking) → causa exit 1 — #2447");
-      rmSync(fixture2, { recursive: true, force: true });
-    });
-
+  describe("e2e: check-invariants --stage 4 narrative-not-generic-placeholder (#2377; use-melhor-tempo saiu do gate no #14718)", () => {
     it("exit 0 quando única violation é narrative-not-generic-placeholder (warning, não error)", () => {
       const fixture2 = makeFixtureEdition();
       const genericNarrative = "responda este e-mail com a correção para concorrer ao sorteio mensal";

@@ -86,6 +86,7 @@ import {
 } from "./lib/mensal/monthly-image-upload.ts"; // #1914 #1916 #2802
 import { fetchMonthlyEiaPrevResultLine as fetchMonthlyEiaPrevResultLineDefault } from "./lib/mensal/monthly-eia-prev-result.ts"; // #2948
 import { DIARIA_EIA_URL } from "./lib/canonical-urls.ts"; // #3904
+import { findSubjectMonthYear } from "./lib/mensal/monthly-subject.ts"; // #14709
 // #1844: camada de render (md → HTML do email) extraída pra módulo dedicado.
 // main() usa só eiaEditionFromYymm + draftToEmail + parseEiaLegend; o resto vai no re-export.
 import {
@@ -675,6 +676,19 @@ export async function main(
     process.stderr.write(
       "Não foi possível extrair subject do draft.\n" +
       "Verifique a seção ASSUNTO em draft.md ou crie _internal/02-chosen-subject.txt.\n"
+    );
+    return 1;
+  }
+
+  // #14709: o assunto nunca leva mês e ano. O lint do draft já confere o bloco
+  // ASSUNTO, mas o texto ditado pelo editor em 02-chosen-subject.txt tem
+  // precedência e não passa pelo lint — conferir aqui, antes de criar a campanha.
+  const subjectMonthYear = findSubjectMonthYear(subject);
+  if (subjectMonthYear) {
+    process.stderr.write(
+      `Assunto com mês e ano ("${subjectMonthYear}"): ${subject}\n` +
+      "O formato é `diar.ia.br | {ângulo}`, sem mês nem ano (#14709). Corrija " +
+      (chosenSubject ? "_internal/02-chosen-subject.txt" : "a seção ASSUNTO do draft.md") + ".\n",
     );
     return 1;
   }

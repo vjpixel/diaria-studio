@@ -67,6 +67,12 @@ import {
 import { parseArgs } from "node:util";
 import { isMainModule } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
+import {
+  agentUseMelhorCoverTitleTranslator,
+  describeEnsureCoverTitlePt,
+  ensureUseMelhorCoverTitlePt,
+  type UseMelhorCoverTitleTranslator,
+} from "./lib/use-melhor-cover-title-pt.ts"; // #14720
 import { readDestaqueCount } from "./lib/invariant-checks/stage-3.ts";
 import { extractSection, extractCarouselCardsBlock } from "./lib/extract-section.ts"; // #12094
 import { readCoverOverride } from "./gen-social-card-4x5.ts";
@@ -130,6 +136,12 @@ export async function genCarouselCards(
     /** #9568: estado do config do 4º post (default: lido de `platform.config.json`). */
     useMelhorConfig?: UseMelhorPostConfigState;
     renderUseMelhor?: RenderUseMelhorSlidesFn;
+    /**
+     * #14720: tradutor da capa do 4º post (título em inglês → português),
+     * rodado antes do render. Ausente = não traduz (testes); o `main()` passa
+     * o agente `stack-title-translator`.
+     */
+    translateUseMelhorCoverTitle?: UseMelhorCoverTitleTranslator;
   } = {},
 ): Promise<GenCarouselCardsResult> {
   const render = opts.render ?? renderCarouselSlides;
@@ -310,6 +322,10 @@ export async function genCarouselCards(
   // novo, nenhum arquivo novo (D1/D2/D3 seguem exatamente como antes).
   const umConfig = opts.useMelhorConfig ?? loadUseMelhorPostConfigState(REPO_ROOT);
   if (umConfig.enabled) {
+    if (opts.translateUseMelhorCoverTitle) {
+      const line = describeEnsureCoverTitlePt(ensureUseMelhorCoverTitlePt(editionDir, opts.translateUseMelhorCoverTitle));
+      if (line) console.error(`gen-carousel-cards: ${line}`);
+    }
     result.use_melhor = await genUseMelhorCarousel(editionDir, socialMd, {
       force: opts.force,
       ctaOverride,
@@ -384,7 +400,10 @@ async function main(): Promise<void> {
   }
   const force = args.values.force ?? false;
 
-  const result = await genCarouselCards(editionDir, { force });
+  const result = await genCarouselCards(editionDir, {
+    force,
+    translateUseMelhorCoverTitle: agentUseMelhorCoverTitleTranslator({ rootDir: REPO_ROOT }), // #14720
+  });
   console.log(JSON.stringify(result, null, 2));
 }
 

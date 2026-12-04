@@ -206,15 +206,17 @@ export interface TranslateStackTitlesResult<T> {
 }
 
 /**
- * Traduz os títulos da seleção pelo agente. Sem candidato, não chama nada.
- * Falha (CLI, timeout, resposta inválida) mantém os títulos originais e vira aviso.
+ * Traduz `items` pelo agente `stack-title-translator` e devolve `url → título em
+ * português`, já validado por `parseStackTitleResponse`. LANÇA em qualquer
+ * falha (CLI, timeout, resposta inválida): o chamador decide o fail-soft.
+ * Mesmo sandbox do #11134 (sem ferramentas, sem MCP, cwd temporário vazio).
+ * Reusado pela capa do 4º post do USE MELHOR (#14720).
  */
-export function translateCircleStackTitles<T extends SelectionSections>(
-  sel: T,
+export function translateTitlesViaAgent(
+  items: readonly StackTitleInput[],
   opts: TranslateStackTitlesOptions,
-): TranslateStackTitlesResult<T> {
-  const items = stackTitleTranslationCandidates(sel);
-  if (items.length === 0) return { selection: sel, warnings: [], translated: 0, failed: false };
+): Map<string, string> {
+  if (items.length === 0) return new Map();
   let sandboxDir: string | undefined;
   try {
     const md = opts.agentMarkdown ?? readFileSync(join(opts.rootDir, ".claude", "agents", `${STACK_TITLE_TRANSLATOR_AGENT}.md`), "utf8");
@@ -232,7 +234,24 @@ export function translateCircleStackTitles<T extends SelectionSections>(
       tools: [],
       strictMcpConfig: true,
     });
-    const translations = parseStackTitleResponse(text, items);
+    return parseStackTitleResponse(text, items);
+  } finally {
+    if (sandboxDir) rmSync(sandboxDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Traduz os títulos da seleção pelo agente. Sem candidato, não chama nada.
+ * Falha (CLI, timeout, resposta inválida) mantém os títulos originais e vira aviso.
+ */
+export function translateCircleStackTitles<T extends SelectionSections>(
+  sel: T,
+  opts: TranslateStackTitlesOptions,
+): TranslateStackTitlesResult<T> {
+  const items = stackTitleTranslationCandidates(sel);
+  if (items.length === 0) return { selection: sel, warnings: [], translated: 0, failed: false };
+  try {
+    const translations = translateTitlesViaAgent(items, opts);
     const { selection, changed } = applyStackTitleTranslations(sel, translations);
     const warnings = changed.map((c) => stackTitleTranslatedWarning(c.to, c.from));
     return { selection, warnings, translated: changed.length, failed: false };
@@ -247,7 +266,5 @@ export function translateCircleStackTitles<T extends SelectionSections>(
       translated: 0,
       failed: true,
     };
-  } finally {
-    if (sandboxDir) rmSync(sandboxDir, { recursive: true, force: true });
   }
 }
