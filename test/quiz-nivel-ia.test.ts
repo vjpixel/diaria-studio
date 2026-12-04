@@ -1,0 +1,150 @@
+/**
+ * test/quiz-nivel-ia.test.ts
+ *
+ * Quiz "Qual seu nível no uso de IA?" (`/quiz/nivel-ia`): o POST grava só os
+ * campos da allowlist, com a data e a hora do servidor; corpo inválido ou
+ * nível que não bate com os acertos é recusado; a leitura autenticada separa
+ * os testes do editor (`dono: true`) dos demais.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildQuizNivelRecord,
+  nivelPorAcertos,
+  brtHora,
+  QUIZ_NIVEL_KV_PREFIX,
+  QUIZ_NIVEL_RESULTADO_PATH,
+  QUIZ_NIVEL_RESULTADOS_PATH,
+} from "../scripts/lib/shared/quiz-nivel.ts";
+import worker from "../workers/site/src/index.ts";
+import type { Env } from "../workers/site/src/index.ts";
+import { makeTrackedKv, type TrackedKv } from "./_helpers/make-tracked-kv.ts";
+
+const TOKEN = "token-do-quiz";
+// 04/12/2026 23h30 em Brasília = 05/12 02h30 UTC.
+const NOW = Date.UTC(2026, 11, 5, 2, 30);
+
+const corpo = (over: Record<string, unknown> = {}) => ({
+  nivel: 2,
+  acertos: 5,
+  total: 8,
+  rodada: 1,
+  sessao: "a1b2c3d4e5f60718",
+  dono: false,
+  ...over,
+});
+
+function envWith(kv: TrackedKv | undefined, overrides: Partial<Env> = {}): Env {
+  return {
+    ASSETS: { fetch: async () => new Response("asset", { status: 404 }) } as unknown as Env["ASSETS"],
+    POLL: { get: async () => null } as unknown as Env["POLL"],
+    CURSOS_SUBSCRIBERS: kv as unknown as KVNamespace,
+    QUIZ_RESULTADOS_TOKEN: TOKEN,
+    ...overrides,
+  };
+}
+
+const post = (body: unknown) =>
+  new Request(`https://diar.ia.br${QUIZ_NIVEL_RESULTADO_PATH}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const get = (query: string, token: string | null = TOKEN) =>
+  new Request(`https://diar.ia.br${QUIZ_NIVEL_RESULTADOS_PATH}${query}`, {
+    headers: token === null ? {} : { Authorization: `Bearer ${token}` },
+  });
+
+describe("quiz nível: buildQuizNivelRecord", () => {
+  it("monta o registro com dia e hora de Brasília", () => {
+    const r = buildQuizNivelRecord(corpo(), NOW);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.deepEqual(r.record, {
+      v: 1,
+      criado_em: "2026-12-05T02:30:00.000Z",
+      dia: "2026-12-04",
+      hora: "23:30",
+      nivel: 2,
+      acertos: 5,
+      total: 8,
+      rodada: 1,
+      sessao: "a1b2c3d4e5f60718",
+      dono: false,
+    });
+  });
+
+  it("campo a mais no corpo não entra no registro", () => {
+    const r = buildQuizNivelRecord(corpo({ email: "fulana@example.com" }), NOW);
+    assert.ok(r.ok);
+    if (r.ok) assert.ok(!JSON.stringify(r.record).includes("fulana"));
+  });
+
+  it("recusa nível que não bate com os acertos e corpos malformados", () => {
+    for (const over of [
+      { nivel: 3 },
+      { acertos: 9 },
+      { total: 0 },
+      { rodada: 0 },
+      { sessao: "curta" },
+      { sessao: "<script>" },
+      { dono: "sim" },
+      { acertos: 2.5 },
+    ]) {
+      assert.equal(buildQuizNivelRecord(corpo(over), NOW).ok, false, JSON.stringify(over));
+    }
+    assert.equal(buildQuizNivelRecord([1, 2], NOW).ok, false);
+    assert.equal(buildQuizNivelRecord(null, NOW).ok, false);
+  });
+
+  it("nível pela proporção, como na página", () => {
+    assert.equal(nivelPorAcertos(3, 8), 1);
+    assert.equal(nivelPorAcertos(4, 8), 1);
+    assert.equal(nivelPorAcertos(5, 8), 2);
+    assert.equal(nivelPorAcertos(6, 8), 2);
+    assert.equal(nivelPorAcertos(7, 8), 3);
+    assert.equal(nivelPorAcertos(12, 16), 2);
+    assert.equal(brtHora(Date.UTC(2026, 11, 7, 3, 5)), "00:05");
+  });
+});
+
+describe("quiz nível: rotas do Worker", () => {
+  it("POST grava no KV com o prefixo e responde 204", async () => {
+    const kv = makeTrackedKv();
+    const res = await worker.fetch(post(corpo()), envWith(kv));
+    assert.equal(res.status, 204);
+    const keys = [...kv._map.keys()];
+    assert.equal(keys.length, 1);
+    assert.ok(keys[0].startsWith(QUIZ_NIVEL_KV_PREFIX));
+  });
+
+  it("POST inválido responde 400 e não grava", async () => {
+    const kv = makeTrackedKv();
+    for (const body of ["não é json", corpo({ nivel: 1, acertos: 8 }), "x".repeat(2000)]) {
+      const res = await worker.fetch(post(body), envWith(kv));
+      assert.equal(res.status, 400);
+    }
+    assert.equal(kv._map.size, 0);
+  });
+
+  it("leitura exige o token e separa os testes do editor", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const env = envWith(kv);
+    await worker.fetch(post(corpo()), env);
+    await worker.fetch(post(corpo({ dono: true, nivel: 3, acertos: 8 })), env);
+    await worker.fetch(post(corpo({ rodada: 2, acertos: 10, total: 16, nivel: 2 })), env);
+
+    assert.equal((await worker.fetch(get("", null), env)).status, 401);
+    assert.equal((await worker.fetch(get("", "errado"), env)).status, 401);
+    assert.equal((await worker.fetch(get(""), envWith(kv, { QUIZ_RESULTADOS_TOKEN: undefined }))).status, 503);
+
+    const hoje = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const res = await worker.fetch(get(`?de=${hoje}&ate=${hoje}`), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { total: number; total_testes_do_dono: number; registros: { dono: boolean }[] };
+    assert.equal(body.total, 2);
+    assert.equal(body.total_testes_do_dono, 1);
+    assert.ok(body.registros.every((r) => !r.dono));
+  });
+});
