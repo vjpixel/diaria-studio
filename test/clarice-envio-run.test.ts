@@ -1207,6 +1207,28 @@ describe("clarice-envio-run (#5026)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
+    it("#14732: assunto travado no estado diferente do assunto do ciclo => aviso no relatório, onda segue com o do estado", async () => {
+      const proposal = goldenProposal({
+        abc: { action: "travar", metric: "nenhuma", winner: null, caveats: [], rationale: "assunto travado" },
+      });
+      for (const [cycleSubject, expectWarning] of [["Assunto do ciclo novo", true], ["Assunto travado", false]] as const) {
+        const root = freshRoot();
+        const { exec, calls } = makeFakeExec({ ...goldenHandlers(), "scripts/clarice-plan-wave.ts": jsonResult(proposal) });
+        const r = await runEnvio(
+          baseDeps(root, {
+            exec,
+            readAbcState: () => abcEncerrado("Assunto travado"),
+            resolveLatestCycle: () => ({ cycle: CYCLE, subject: cycleSubject, fallback: false, checked: [] }) as ResolveLatestMonthlyCycleResult,
+          }),
+        );
+        assert.equal(r.code, 0, r.reportMarkdown);
+        assert.equal(/difere do assunto resolvido para o ciclo/.test(r.reportMarkdown), expectWarning, cycleSubject);
+        const create = calls.find((c) => c.script === "scripts/clarice-schedule-group.ts" && c.args.includes("--create"));
+        assert.equal(create!.args[create!.args.indexOf("--subject") + 1], "Assunto travado", "o estado segue sendo o assunto enviado");
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     // -----------------------------------------------------------------------
     // #5140 — teste de HORÁRIO no orquestrador
     // -----------------------------------------------------------------------
