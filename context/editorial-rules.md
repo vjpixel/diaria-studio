@@ -246,7 +246,7 @@ Stage 1 deve garantir **mínimo 3 candidatos** no bucket `use_melhor` (#1629, ex
 🛠️ USE MELHOR
 
 [Título acionável do item](url)
-Frase descritiva curta (1 linha) — ferramenta/técnica, tempo estimado entre parênteses.
+Frase descritiva curta (1 linha) — ferramenta/técnica. Sem tempo estimado "(N min)" (pedido do editor, #14718).
 ```
 
 Exemplo:
@@ -254,7 +254,7 @@ Exemplo:
 🛠️ USE MELHOR
 
 [Prompt chaining com Claude para tarefas complexas](https://simonwillison.net/2024/prompt-chaining/)
-Técnica de encadear chamadas de LLM com exemplo em Python (15 min).
+Técnica de encadear chamadas de LLM com exemplo em Python.
 ```
 
 ### Posição na newsletter

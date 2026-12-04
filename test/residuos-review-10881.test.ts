@@ -2,8 +2,8 @@
  * test/residuos-review-10881.test.ts — resíduos P3 do review noturno 261022.
  *
  * Item 1 — `move-pool-item.ts`: tempo "N min" no meio da linha sem parênteses
- *   era reportado como trocado sem o texto mudar; `--dry-run` gravava o corpo
- *   baixado no cache forense.
+ *   era reportado como trocado sem o texto mudar. Desde o #14718 o tempo é
+ *   removido (não trocado), e a medição com `--dry-run` deixou de existir.
  * Item 2 — `link-video-d1.ts` ignorava `audit_blocked` do registro do upload;
  *   a mensagem sugeria agendar (não resolve sem auditoria, #10866); depois de
  *   `--upload --force` o link do vídeo substituído não era trocado pelo novo
@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { measureTempoForMove, moveItemInReviewedMd, replaceInlineTempo } from "../scripts/move-pool-item.ts";
+import { moveItemInReviewedMd } from "../scripts/move-pool-item.ts";
 import { gateVideoLink, readYouTubeRecordSummary, videoLinkRemedy } from "../scripts/lib/diaria/youtube-video-link-gate.ts";
 import { YOUTUBE_PUBLISHED_FILE } from "../scripts/lib/diaria/youtube-upload.ts";
 import { D1_VIDEO_URL_FILE } from "../scripts/lib/diaria/d1-video-link.ts";
@@ -39,56 +39,24 @@ function tmp(prefix: string): string {
 // Item 1
 // ---------------------------------------------------------------------------
 
-describe("#10881 item 1: move-pool-item troca o tempo no meio da linha em qualquer forma", () => {
+// #14718: o tempo saiu do USE MELHOR — a troca virou remoção, em qualquer forma.
+describe("#10881 item 1 / #14718: move-pool-item tira o tempo no meio da linha em qualquer forma", () => {
   const md = (desc: string) =>
-    ["**📰 RADAR**", "", "**[Item](https://a.com/item)**  ", desc, "", "---", "", "**🛠️ USE MELHOR**", "", "**[Outro](https://a.com/outro)**  ", "desc (5 min)"].join(
+    ["**📰 RADAR**", "", "**[Item](https://a.com/item)**  ", desc, "", "---", "", "**🛠️ USE MELHOR**", "", "**[Outro](https://a.com/outro)**  ", "desc"].join(
       "\n",
     );
 
   for (const [desc, esperado] of [
-    ["Guia rápido – 3 min de leitura, com exemplos.", "Guia rápido – 10 min de leitura, com exemplos."],
-    ["Guia rápido ~3 min, com exemplos.", "Guia rápido 10 min, com exemplos."],
-    ["Guia (3 min) com exemplos.", "Guia (10 min) com exemplos."],
+    ["Guia rápido – 3 min de leitura, com exemplos.", "Guia rápido, com exemplos."],
+    ["Guia rápido ~3 min, com exemplos.", "Guia rápido, com exemplos."],
+    ["Guia (3 min) com exemplos.", "Guia com exemplos."],
   ] as const) {
     it(`"${desc}" → "${esperado}"`, () => {
-      const r = moveItemInReviewedMd(md(desc), "https://a.com/item", "use_melhor", { tempo: 10, replaceTempo: true });
+      const r = moveItemInReviewedMd(md(desc), "https://a.com/item", "use_melhor");
       assert.ok(r.md.includes(esperado), r.md);
-      assert.equal(r.tempo_added, "(10 min)");
+      assert.equal(r.tempo_removed, true);
     });
   }
-
-  it("replaceInlineTempo preserva a forma e não toca linha sem tempo", () => {
-    assert.equal(replaceInlineTempo("a — 4 min b", 7), "a — 7 min b");
-    assert.equal(replaceInlineTempo("sem tempo", 7), "sem tempo");
-  });
-
-  it("--dry-run: mede sem gravar o corpo baixado no cache forense", async () => {
-    const d = tmp("mpi-10881-");
-    try {
-      writeFileSync(join(d, "02-reviewed.md"), md("Descrição"), "utf8");
-      const chamadas: boolean[] = [];
-      const body = `<html lang="pt"><body><p>${new Array(2000).fill("palavra").join(" ")}</p></body></html>`;
-      const r = await measureTempoForMove(d, "https://a.com/item", {
-        dryRun: true,
-        fetchBody: async (_dir, _url, persist = true) => {
-          chamadas.push(persist);
-          return body;
-        },
-      });
-      assert.equal(r.tempo, 10);
-      assert.deepEqual(chamadas, [false]);
-      assert.ok(!existsSync(join(d, "_internal", "_forensic")));
-      await measureTempoForMove(d, "https://a.com/item", {
-        fetchBody: async (_dir, _url, persist = true) => {
-          chamadas.push(persist);
-          return body;
-        },
-      });
-      assert.deepEqual(chamadas, [false, true]);
-    } finally {
-      rmSync(d, { recursive: true, force: true });
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------

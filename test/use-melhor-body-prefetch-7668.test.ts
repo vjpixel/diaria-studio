@@ -1,7 +1,7 @@
 /**
  * #7668 — cobertura DIRETA das três peças novas do fix (review da PR #7735,
- * P2): `fetchBodyForCache`, `prefetchUseMelhorBodies` e o invariant
- * `checkUseMelhorTempoTitleHeuristicShare`. Os 2 testes originais da PR
+ * P2): `fetchBodyForCache` e `prefetchUseMelhorBodies` (o invariant
+ * `checkUseMelhorTempoTitleHeuristicShare` saiu no #14718, com o tempo). Os 2 testes originais da PR
  * exercitavam só `estimateUseMelhorTempoDetailed` contra cache pré-populado
  * — o GET de rede, o fail-soft, o "não refetch o que já está cacheado" e o
  * check de Stage 4 ficavam sem rede alguma.
@@ -12,13 +12,12 @@
 
 import { describe, it, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { fetchBodyForCache, prefetchUseMelhorBodies } from "../scripts/stitch-newsletter.ts";
 import { loadCachedBody, saveCachedBody, bodyCachePath } from "../scripts/lib/url-body-cache.ts";
-import { checkUseMelhorTempoTitleHeuristicShare } from "../scripts/lib/invariant-checks/stage-4.ts";
 
 const realFetch = globalThis.fetch;
 const roots: string[] = [];
@@ -115,81 +114,5 @@ describe("#7668 prefetchUseMelhorBodies — só busca o que falta", () => {
     );
     assert.equal(loadCachedBody(dir, good), LONG);
     assert.equal(loadCachedBody(dir, bad), null);
-  });
-});
-
-describe("#7668 checkUseMelhorTempoTitleHeuristicShare — invariant warning-only do Stage 4", () => {
-  function editionWithArtifact(content: string | null): string {
-    const ed = tmp("stage4-tempo-");
-    mkdirSync(join(ed, "_internal"), { recursive: true });
-    if (content !== null) writeFileSync(join(ed, "_internal", "use-melhor-tempo-source.json"), content, "utf8");
-    return ed;
-  }
-
-  it("artifact ausente → sem violação (ausência de instrumentação não é erro)", () => {
-    assert.deepEqual(checkUseMelhorTempoTitleHeuristicShare(editionWithArtifact(null)), []);
-  });
-
-  it("artifact inválido (JSON quebrado / não-array) → sem violação, nunca lança", () => {
-    assert.deepEqual(checkUseMelhorTempoTitleHeuristicShare(editionWithArtifact("{ nope")), []);
-    assert.deepEqual(checkUseMelhorTempoTitleHeuristicShare(editionWithArtifact('{"a":1}')), []);
-  });
-
-  it("todos por wordcount/youtube → sem violação", () => {
-    const ed = editionWithArtifact(JSON.stringify([{ source: "wordcount" }, { source: "youtube" }]));
-    assert.deepEqual(checkUseMelhorTempoTitleHeuristicShare(ed), []);
-  });
-
-  it("1 de 3 por title-heuristic → 1 violação warning com contagem e percentual na mensagem", () => {
-    const ed = editionWithArtifact(
-      JSON.stringify([{ source: "wordcount" }, { source: "title-heuristic" }, { source: "youtube" }]),
-    );
-    const v = checkUseMelhorTempoTitleHeuristicShare(ed);
-    assert.equal(v.length, 1);
-    assert.equal(v[0].severity, "warning", "é sinal de qualidade, nunca reprova o gate");
-    assert.equal(v[0].rule, "use-melhor-tempo-title-heuristic-share");
-    assert.match(v[0].message, /1 de 3 item/);
-    assert.match(v[0].message, /33%/);
-  });
-
-  // --- #8992: contagem fica stale após "ajustar" podar itens de USE MELHOR ---
-  describe("#8992: filtra entries cujo URL não está mais em 02-reviewed.md", () => {
-    it("edição podada de 4→1 itens: só o item que sobrou entra na contagem", () => {
-      const ed = editionWithArtifact(
-        JSON.stringify([
-          { source: "title-heuristic", url: "https://a.com/sobrevive" },
-          { source: "title-heuristic", url: "https://a.com/podado-1" },
-          { source: "wordcount", url: "https://a.com/podado-2" },
-          { source: "youtube", url: "https://a.com/podado-3" },
-        ]),
-      );
-      writeFileSync(
-        join(ed, "02-reviewed.md"),
-        "**🛠️ USE MELHOR**\n\n**[Item](https://a.com/sobrevive)** desc (5 min)\n",
-        "utf8",
-      );
-      const v = checkUseMelhorTempoTitleHeuristicShare(ed);
-      assert.equal(v.length, 1);
-      assert.match(v[0].message, /1 de 1 item/, "contagem deve refletir só o item que sobreviveu à poda, não o snapshot original de 4");
-      assert.match(v[0].message, /100%/);
-    });
-
-    it("todos os itens do artifact foram removidos de 02-reviewed.md → sem violação (nada a contar)", () => {
-      const ed = editionWithArtifact(
-        JSON.stringify([{ source: "title-heuristic", url: "https://a.com/removido" }]),
-      );
-      writeFileSync(ed + "/02-reviewed.md", "**🛠️ USE MELHOR**\n\n(seção esvaziada pelo editor)\n", "utf8");
-      assert.deepEqual(checkUseMelhorTempoTitleHeuristicShare(ed), []);
-    });
-
-    it("02-reviewed.md ausente → fallback pro snapshot cru (comportamento pré-#8992 preservado)", () => {
-      const ed = editionWithArtifact(
-        JSON.stringify([{ source: "title-heuristic", url: "https://a.com/x" }, { source: "wordcount", url: "https://a.com/y" }]),
-      );
-      // sem writeFileSync de 02-reviewed.md — ausente de propósito
-      const v = checkUseMelhorTempoTitleHeuristicShare(ed);
-      assert.equal(v.length, 1);
-      assert.match(v[0].message, /1 de 2 item/);
-    });
   });
 });

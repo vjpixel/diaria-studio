@@ -7,11 +7,14 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { loadUseMelhorPostConfigState } from "./lib/use-melhor-post.ts";
 import { runSelectionWithSteps } from "./select-use-melhor-post.ts";
 import { useMelhorUmShapeInstruction } from "./lib/use-melhor-isca.ts";
-import { refreshUseMelhorTempo } from "./lib/use-melhor-tempo-refresh.ts";
-import { fetchBodyForCache } from "./stitch-newsletter.ts";
 import { genUseMelhorCarousel } from "./gen-carousel-cards.ts";
 import { renderUseMelhorSlides } from "./lib/use-melhor-carousel.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
+import {
+  agentUseMelhorCoverTitleTranslator,
+  describeEnsureCoverTitlePt,
+  ensureUseMelhorCoverTitlePt,
+} from "./lib/use-melhor-cover-title-pt.ts"; // #14720
 
 export async function swapUseMelhorPost(editionDir: string, url: string) {
   const config = loadUseMelhorPostConfigState(resolve(import.meta.dirname, ".."), basename(resolve(editionDir)));
@@ -23,12 +26,15 @@ export async function swapUseMelhorPost(editionDir: string, url: string) {
     "Reescreva # Social ## um e # Curto ## um para a nova fonte; depois regenere carrossel e preview e rode refresh-use-melhor-post.ts --done. " +
       useMelhorUmShapeInstruction(selected.state.item, basename(resolve(editionDir))),
   );
-  const tempo = await refreshUseMelhorTempo(editionDir, fetchBodyForCache, { write: true });
   await assertBrandSerifAvailable("swap-use-melhor-post");
+  // #14720: capa do 4º post sempre em português (item novo, título novo).
+  const coverPt = ensureUseMelhorCoverTitlePt(editionDir, agentUseMelhorCoverTitleTranslator({ rootDir: resolve(import.meta.dirname, "..") }));
+  const coverLine = describeEnsureCoverTitlePt(coverPt);
+  if (coverLine) console.error(`swap-use-melhor-post: ${coverLine}`);
   const carousel = await genUseMelhorCarousel(editionDir, readFileSync(resolve(editionDir, "03-social.md"), "utf8"), {
     force: true, render: renderUseMelhorSlides,
   });
-  return { selected: selected.state, tempo, carousel };
+  return { selected: selected.state, cover_title_pt: coverPt, carousel };
 }
 
 if (isMainModule(import.meta.url)) {
