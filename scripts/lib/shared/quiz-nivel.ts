@@ -25,7 +25,6 @@
 
 import { brtDay, type AbandonoKvReader } from "./hotmart-abandono.ts";
 
-export const QUIZ_NIVEL_PAGE_PATH = "/quiz/nivel-ia";
 export const QUIZ_NIVEL_RESULTADO_PATH = "/quiz/nivel-ia/resultado";
 export const QUIZ_NIVEL_RESULTADOS_PATH = "/quiz/nivel-ia/resultados";
 
