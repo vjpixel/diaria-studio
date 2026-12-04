@@ -844,6 +844,16 @@ export function parseGitInvocation(words) {
     // depois do `--` de um lançador (a recursão abaixo passa por este laço).
     const next = skipLocalGitWrapper(words, start, cDirs);
     if (next !== -1) {
+      // #14781: o laço do sudo já consome toda atribuição antes do `--`; a que
+      // sobra aqui veio depois do `--` e é o COMANDO (`sudo -- X=1 git commit`
+      // executa `X=1`), então nenhum git roda.
+      if (
+        LOCAL_GIT_WRAPPERS.get(binName(words[start]))?.envAssignments &&
+        typeof words[next] === "string" &&
+        ASSIGNMENT_RE.test(words[next])
+      ) {
+        return null;
+      }
       start = next;
       continue;
     }
