@@ -61,7 +61,7 @@ import {
   cycleToYymm,
 } from "./lib/mensal/monthly-paths.ts";
 import { splitByLabels, normalizeLabel, draftToEmail } from "./lib/mensal/monthly-render.ts";
-import { findSubjectMonthYear } from "./lib/mensal/monthly-subject.ts";
+import { findSubjectMonthYear, MONTHLY_SUBJECT_MAX_CHARS } from "./lib/mensal/monthly-subject.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
 import { RESIDUO_BEEHIIV_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
@@ -372,7 +372,7 @@ export function checkImageRenderProbe(draft: string, yymm: string): ImageRenderP
 // ─── Assunto (#14709, #14710) ──────────────────────────────────────────────
 
 /** Limite do assunto: mesmo teto de 70 caracteres que o writer-monthly já seguia. */
-export const MONTHLY_SUBJECT_MAX_CHARS = 70;
+export { MONTHLY_SUBJECT_MAX_CHARS };
 
 export interface SubjectLineCheckResult {
   ok: boolean;
