@@ -123,7 +123,9 @@ test("resolveSubjectForCycle: campaigns-summary.json presente -> precedência in
 test("resolveSubjectForCycle: sem campaigns-summary.json e sem group-campaigns.json -> undefined", () => {
   const root = mkdtempSync(join(tmpdir(), "monthly-nenhum-arquivo-"));
   try {
-    assert.equal(resolveSubjectForCycle("2607-08", root), undefined);
+    // `monthlyBaseDir` isolado: sem campanha no ciclo, o fallback do #14732
+    // leria o `02-chosen-subject.txt` do `data/monthly/` real.
+    assert.equal(resolveSubjectForCycle("2607-08", root, { monthlyBaseDir: root }), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

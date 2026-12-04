@@ -117,6 +117,8 @@ function normalizeSectionKey(raw: string): string {
     .replace(/\s+/g, "-")
     .trim();
 }
+/** #14735: singular do cabeçalho (1 item) → chave canônica da seção. */
+const SECTION_KEY_ALIASES: Readonly<Record<string, string>> = { lancamento: "lancamentos", videos: "video" };
 /** Chave normalizada de "É IA?" — computada, nunca hardcoded separadamente (#7974). */
 const EIA_SECTION_KEY = normalizeSectionKey("É IA?");
 
@@ -549,13 +551,23 @@ export function classifyNewsletterDiff(
         }
         // Normalize section name: "DESTAQUE 1 | 🚀 LANÇAMENTO" -> "destaque-1"
         const rawSection = headerMatch[1];
+        let headerLine = line;
         if (rawSection.startsWith("DESTAQUE ")) {
           const numMatch = rawSection.match(/DESTAQUE (\d+)/);
           currentSection = numMatch ? `destaque-${numMatch[1]}` : rawSection.toLowerCase().replace(/\s+/g, "-");
         } else {
-          currentSection = normalizeSectionKey(rawSection);
+          // #14735: o render escreve `LANÇAMENTO` no singular quando sobra 1
+          // item (e `VÍDEO`/`VÍDEOS` varia igual). Sem a chave canônica, a
+          // seção do gate 2 (plural) e a do gate 4 (singular) viravam seções
+          // distintas: o resto só com o cabeçalho saía `link-swap` (261126,
+          // 261203, 261204) e o corte dos outros itens sumia. O cabeçalho
+          // também vai pro número canônico, senão a pluralização sozinha
+          // contava como texto editado da seção.
+          const key = normalizeSectionKey(rawSection);
+          currentSection = SECTION_KEY_ALIASES[key] ?? key;
+          headerLine = line.replace(/LANÇAMENTO\*\*$/u, "LANÇAMENTOS**").replace(/VÍDEOS\*\*$/u, "VÍDEO**");
         }
-        currentContent = [line];
+        currentContent = [headerLine];
       } else {
         currentContent.push(line);
       }
@@ -603,6 +615,9 @@ export function classifyNewsletterDiff(
   for (const [section, newSectionText] of newSections) {
     const oldSectionText = oldSections.get(section) ?? "";
     if (oldSectionText === newSectionText) continue;
+    // #14735: só espaço no fim de linha (quebra `  ` do markdown) não é pedido.
+    const trimEnds = (t: string) => t.split("\n").map((l) => l.trimEnd()).join("\n");
+    if (trimEnds(oldSectionText) === trimEnds(newSectionText)) continue;
 
     // #9879/#9880: numa seção de pool, mudança no CONJUNTO de itens (por URL)
     // é corte/adição/troca de item e vence o "length-cut" por tamanho da seção.
@@ -697,7 +712,9 @@ export function classifyNewsletterDiff(
     // Verificar se título mudou (linha do título do destaque - primeira linha após header que começa com ** e tem link)
     const oldTitleLine = oldLines.find(l => l.trim().startsWith("**[") && l.includes("]("));
     const newTitleLine = newLines.find(l => l.trim().startsWith("**[") && l.includes("]("));
-    const titleChanged = !!(oldTitleLine && newTitleLine && oldTitleLine !== newTitleLine);
+    // #14735: espaço no fim da linha (quebra `  ` do markdown) não é mudança
+    // de título nem de link — em 261130 só isso virava `link-swap` no d3.
+    const titleChanged = !!(oldTitleLine && newTitleLine && oldTitleLine.trimEnd() !== newTitleLine.trimEnd());
     // #9879: "title-choice" só existe em destaque (3 opções de título → 1).
     // Seção de pool tem um título por item; a 1ª linha `**[` mudar ali é item
     // cortado/trocado, não escolha de título (dado real: radar de 261001 e
@@ -770,7 +787,7 @@ export function classifyNewsletterDiff(
     // Verificar se URL mudou
     const oldUrlLine = oldLines.find(l => l.trim().startsWith("http"));
     const newUrlLine = newLines.find(l => l.trim().startsWith("http"));
-    const urlChanged = !!(oldUrlLine && newUrlLine && oldUrlLine !== newUrlLine);
+    const urlChanged = !!(oldUrlLine && newUrlLine && oldUrlLine.trim() !== newUrlLine.trim());
     if (urlChanged) {
       requestType = "link-swap";
     }

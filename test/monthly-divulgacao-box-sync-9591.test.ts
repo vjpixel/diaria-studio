@@ -52,7 +52,16 @@ describe("#9591 — box DIVULGAÇÃO: template mensal × prompt do writer-monthl
   const tpl = extractTemplateBox(TEMPLATE);
   const prompt = extractPromptBox(PROMPT);
 
+  // #14703: o `**DIVULGAÇÃO**` do template passou a ser o slot do box de
+  // produto entre D2 e D3, posto por `scripts/monthly-produto-box.ts` a partir
+  // de um snippet — o writer não o emite. Esse box no template é só descrição.
+  const tplIsProdutoSlot = tpl !== null && tpl.includes("monthly-produto-box.ts");
+
   it("as duas cópias existem juntas, ou nenhuma (remoção tem que ser simultânea)", () => {
+    if (tplIsProdutoSlot) {
+      assert.equal(prompt, null, "box de produto (#14703) é do script: o writer-monthly não pode trazer cópia literal");
+      return;
+    }
     assert.equal(
       tpl === null,
       prompt === null,

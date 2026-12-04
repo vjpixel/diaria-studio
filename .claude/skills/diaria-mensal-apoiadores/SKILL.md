@@ -107,7 +107,11 @@ fecha de ponta a ponta com `--skip apoiase`.
   `facebook@{página}` / `facebook@{página}:dN` (ex: `facebook@memelab`) pulam
   só aquela página. Token desconhecido (ou página fora de
   `publishing.social.facebook.pages`) é erro (`parseRetrospectivaSkip`),
-  nunca "não pulou nada".
+  nunca "não pulou nada". Canal que o editor decidiu NÃO fazer neste ciclo
+  (decisão no gate, não só nesta invocação) é gravado como `skipped` (#14734):
+  `mark-retrospectiva-channel.ts --channel {canal} --status skipped --reason
+  "{decisão}"`. É terminal como `done` (nova rodada não o refaz, sem precisar
+  repetir o `--skip`; `--force {canal}` refaz).
 - `--dry-run` — roda o preflight, gera os textos e mostra tudo no gate;
   **para no gate**, sem publicar/agendar/gravar nada.
 - `--force canal[,canal]` — reexecuta SÓ os canais nomeados que já estão
@@ -692,7 +696,8 @@ fluxo de branch/PR quando houver diff.
 
 - `logEvent` (`scripts/lib/run-log.ts`) por canal, `edition: "{ciclo}"`
   (os scripts de página e dos posts públicos já registram o seu).
-- Resumo no terminal: estado final de cada canal (`divulgacao-published.json`),
+- Resumo no terminal: estado final de cada canal (`divulgacao-published.json`;
+  `skipped` aparece como "pulado pelo editor" com o motivo, nunca como pendente),
   URL da página, id do broadcast + status (rascunho/agendado), URL do post
   apoia.se, horário a agendar no perfil, tabela história × rede dos 15 posts
   com horário + id (`worker_queue_key`/`fb_post_id`/`buffer_post_id`), o
