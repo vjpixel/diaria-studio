@@ -14,9 +14,14 @@
  *      destaque) é oficial ou gratuita acessível — se houver, ela vence.
  *   3. Link marcado: linha `Link pago.` no bloco do destaque.
  *
- * Link pago = domínio de `paywalls.ts`, veredito `paywall` do Stage 1
- * (`link-verify-all.json`) ou artigo marcado `verify_verdict: "paywall"`/
- * `highlight_only` no `01-approved.json`.
+ * Link pago = `isPaidUrl` (domínio de `paywalls.ts` ou veredito `paywall` do
+ * Stage 1 em `link-verify-all.json`) ou `isPaidHighlightArticle` do artigo do
+ * `01-approved.json` (`verify_verdict: "paywall"`/`highlight_only`): o mesmo
+ * predicado do Stage 1, Etapa 2 e stitch.
+ *
+ * Arquivo presente e ilegível nunca é engolido: vira warning explícito, e o
+ * `01-approved.json` ausente/ilegível com destaque pago reprova a condição 2
+ * (`cluster_sources` não verificável).
  *
  * Severidade `error`: pausa o gate (mesma mecânica de `source-not-read`); o
  * editor troca o link, tira o item ou completa a condição que falta. A
@@ -30,12 +35,14 @@ import type { InvariantViolation } from "../types.ts";
 import { isPaywall } from "../../paywalls.ts";
 import { isOfficialLancamentoUrl } from "../../launch-heuristics.ts";
 import { computeUnitHashes, parseUnitHashes, readUnitSourceInputs } from "../../fact-check-units.ts";
+import { loadVerdictLookup } from "../../diaria/paywall-verdicts.ts";
 import {
   evaluateFactCheckConfirmation,
   extractUrlsWithSections,
   findBetterSources,
   hasFullTextEvidence,
   isPaidHighlightArticle,
+  isPaidUrl,
   normalizeUrlForMatch,
   paidLinkMarkedDestaques,
   PAID_LINK_MARKER,
@@ -46,12 +53,13 @@ import {
 const RULE = "paywall-destaque-conditions";
 const SOURCE_ISSUE = "#12537";
 
-function readJson(path: string): unknown {
-  if (!existsSync(path)) return undefined;
+/** `value` undefined + `error` null = arquivo ausente; `error` = presente e ilegível. */
+function readJson(path: string): { value: unknown; error: string | null } {
+  if (!existsSync(path)) return { value: undefined, error: null };
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as unknown;
-  } catch {
-    return undefined;
+    return { value: JSON.parse(readFileSync(path, "utf8")) as unknown, error: null };
+  } catch (e) {
+    return { value: undefined, error: `${path} ilegível (${(e as Error).message})` };
   }
 }
 
@@ -71,35 +79,40 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
   if (!existsSync(reviewedPath)) return [];
   const md = readFileSync(reviewedPath, "utf8");
   const internal = join(editionDir, "_internal");
+  const violations: InvariantViolation[] = [];
+  const unreadable = (detail: string) =>
+    violations.push({
+      rule: RULE,
+      severity: "warning",
+      source_issue: SOURCE_ISSUE,
+      file: "_internal",
+      message: `${detail}: a checagem de link pago rodou sem esse arquivo (conferir o link pago à mão ou regenerar o arquivo).`,
+    });
 
   // Vereditos do Stage 1 (url e finalUrl).
-  const verdicts = new Map<string, string>();
-  const verifyRaw = readJson(join(internal, "link-verify-all.json"));
-  if (Array.isArray(verifyRaw)) {
-    for (const v of verifyRaw as Array<{ url?: unknown; finalUrl?: unknown; verdict?: unknown }>) {
-      if (!v || typeof v.verdict !== "string") continue;
-      for (const u of [v.url, v.finalUrl]) if (typeof u === "string") verdicts.set(normalizeUrlForMatch(u), v.verdict);
-    }
-  }
-  const verdictOf = (url: string) => verdicts.get(normalizeUrlForMatch(url));
+  const verdicts = loadVerdictLookup(join(internal, "link-verify-all.json"));
+  if (verdicts.error) unreadable(verdicts.error);
+  const verdictOf = verdicts.lookup;
+  const paidDeps = { isPaywallUrl: isPaywall, verdictOf };
 
-  const approved = readJson(join(internal, "01-approved.json")) as { highlights?: ApprovedHighlight[] } | undefined;
-  const highlights = Array.isArray(approved?.highlights) ? approved!.highlights! : [];
+  const approvedRead = readJson(join(internal, "01-approved.json"));
+  if (approvedRead.error) unreadable(approvedRead.error);
+  const approved = approvedRead.value as { highlights?: ApprovedHighlight[] } | undefined;
+  const approvedOk = Array.isArray(approved?.highlights);
+  const highlights = approvedOk ? approved!.highlights! : [];
   const highlightByUrl = new Map<string, ApprovedHighlight>();
   for (const h of highlights) {
     const u = highlightUrl(h);
     if (u) highlightByUrl.set(normalizeUrlForMatch(u), h);
   }
 
-  const isPaidUrl = (url: string): boolean => {
+  const isPaidEntryUrl = (url: string): boolean => {
     const h = highlightByUrl.get(normalizeUrlForMatch(url));
-    if (h && isPaidHighlightArticle(h, { isPaywallUrl: isPaywall, verdictOf })) return true;
-    return isPaywall(url) || verdictOf(url) === "paywall";
+    return (h !== undefined && isPaidHighlightArticle(h, paidDeps)) || isPaidUrl(url, paidDeps);
   };
 
   const entries = extractUrlsWithSections(md);
   const marked = paidLinkMarkedDestaques(md);
-  const violations: InvariantViolation[] = [];
 
   // Evidências do Stage 4, lidas só se houver destaque pago.
   let manifest: PrefetchManifestEntry[] | null | undefined;
@@ -108,9 +121,11 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
   const loadEvidence = () => {
     if (manifest !== undefined) return;
     const m = readJson(join(internal, "fact-check-sources", "manifest.json"));
-    manifest = Array.isArray(m) ? (m as PrefetchManifestEntry[]) : null;
+    if (m.error) unreadable(m.error);
+    manifest = Array.isArray(m.value) ? (m.value as PrefetchManifestEntry[]) : null;
     const fc = readJson(join(internal, "fact-check.json"));
-    factCheck = fc && typeof fc === "object" ? (fc as { claims?: FactCheckClaimLike[]; unit_hashes?: unknown }) : null;
+    if (fc.error) unreadable(fc.error);
+    factCheck = fc.value && typeof fc.value === "object" ? (fc.value as { claims?: FactCheckClaimLike[]; unit_hashes?: unknown }) : null;
     try {
       const socialPath = join(editionDir, "03-social.md");
       const social = existsSync(socialPath) ? readFileSync(socialPath, "utf8") : null;
@@ -121,9 +136,13 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
   };
 
   const reportedPool = new Set<string>();
+  // Chave n+URL: cada link pago distinto do destaque é avaliado (as 3 opções
+  // de título repetem a mesma URL e contam 1 vez); um 2º link pago no corpo
+  // passa pelas mesmas condições.
+  const evaluated = new Set<string>();
   const paidDestaques = new Set<number>();
   for (const e of entries) {
-    if (!isPaidUrl(e.url)) continue;
+    if (!isPaidEntryUrl(e.url)) continue;
     if (e.section !== "destaque" || e.destaque === null) {
       const key = `${e.section}\u0000${normalizeUrlForMatch(e.url)}`;
       if (reportedPool.has(key)) continue;
@@ -139,7 +158,9 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
       continue;
     }
     const n = e.destaque;
-    if (paidDestaques.has(n)) continue; // 1 avaliação por destaque (3 opções de título repetem a URL)
+    const evalKey = `${n}\u0000${normalizeUrlForMatch(e.url)}`;
+    if (evaluated.has(evalKey)) continue;
+    evaluated.add(evalKey);
     paidDestaques.add(n);
     loadEvidence();
     const missing: string[] = [];
@@ -156,15 +177,35 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
         missing.push(`condição 1: fact-check.json defasado para d${n} (texto ou fonte mudou depois da checagem); re-rodar o fact-check`);
       }
     }
-    const h = highlightByUrl.get(normalizeUrlForMatch(e.url)) ?? highlights[n - 1];
-    const cluster = [...(h?.article?.cluster_sources ?? []), ...(h?.cluster_sources ?? [])]
-      .map((c) => c?.url)
-      .filter((u): u is string => typeof u === "string" && normalizeUrlForMatch(u) !== normalizeUrlForMatch(e.url));
-    const better = findBetterSources(cluster, { isPaywallUrl: isPaywall, isOfficialUrl: isOfficialLancamentoUrl, verdictOf });
-    if (better.length > 0) {
+    if (!approvedOk) {
       missing.push(
-        `condição 2: a mesma história tem fonte ${better.map((b) => `${b.kind} ${b.url}`).join(", ")}, que vence a paga (trocar o link do destaque)`,
+        `condição 2: sem 01-approved.json legível (${approvedRead.error ?? "ausente ou sem highlights"}), não dá para conferir as outras fontes da mesma história`,
       );
+    } else {
+      const h = highlightByUrl.get(normalizeUrlForMatch(e.url)) ?? highlights[n - 1];
+      const cluster = [...(h?.article?.cluster_sources ?? []), ...(h?.cluster_sources ?? [])]
+        .map((c) => c?.url)
+        .filter((u): u is string => typeof u === "string" && normalizeUrlForMatch(u) !== normalizeUrlForMatch(e.url));
+      const { better, unverifiedOfficial } = findBetterSources(cluster, {
+        isPaywallUrl: isPaywall,
+        isOfficialUrl: isOfficialLancamentoUrl,
+        verdictOf,
+      });
+      if (better.length > 0) {
+        missing.push(
+          `condição 2: a mesma história tem fonte ${better.map((b) => `${b.kind} ${b.url}`).join(", ")}, que vence a paga (trocar o link do destaque)`,
+        );
+      }
+      if (unverifiedOfficial.length > 0) {
+        violations.push({
+          rule: RULE,
+          severity: "warning",
+          source_issue: SOURCE_ISSUE,
+          file: "02-reviewed.md",
+          line: e.line,
+          message: `D${n} com link pago (${e.url}): a mesma história tem fonte oficial sem veredito de acessibilidade do Stage 1 (${unverifiedOfficial.join(", ")}). Se ela abrir sem paywall, vence a paga (condição 2).`,
+        });
+      }
     }
     if (missing.length > 0) {
       violations.push({
@@ -180,6 +221,9 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
 
   for (const n of marked) {
     if (paidDestaques.has(n)) continue;
+    // O artigo do destaque no approved é pago (ex.: editor trocou a URL do
+    // título por outra da mesma história): a marcação está certa.
+    if (isPaidHighlightArticle(highlights[n - 1], paidDeps)) continue;
     violations.push({
       rule: RULE,
       severity: "warning",

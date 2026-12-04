@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { escHtml as esc } from "./html-escape.ts"; // #1990
+import { PAID_LINK_MARKER } from "./shared/paid-link-marker.ts"; // #12537
 import { COLORS, FONTS, LAYOUT } from "./shared/design-tokens.ts"; // #1936; LAYOUT #5176
 import { applyBrandWordmark, breakBrandDomainAutolink } from "./shared/brand-wordmark.ts"; // #4797 — extraído daqui, re-exportado abaixo (back-compat)
 import { buildDiariaStyleBlock, buildDarkCanvasStyleBlock } from "./shared/newsletter-styles.ts"; // #2635 — CSS base compartilhado; #3104 — dark mode (fullDocument-only)
@@ -636,7 +637,7 @@ export function renderHeadlineInner(title: string, url: string): string {
  */
 export function renderPaidLinkNoteInner(paidLink?: boolean): string {
   if (!paidLink) return "";
-  return `<p class="paid-link" style="margin:6px 0 0;font-family:${FONT_BODY};font-size:12px;line-height:1.5;color:${TEXT_COLOR};">Link pago.</p>`;
+  return `<p class="paid-link" style="margin:6px 0 0;font-family:${FONT_BODY};font-size:12px;line-height:1.5;color:${TEXT_COLOR};">${esc(PAID_LINK_MARKER)}</p>`;
 }
 
 /**

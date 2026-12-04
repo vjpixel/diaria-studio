@@ -303,6 +303,24 @@ function loadEditionVerdicts(editionDir: string): Map<string, string> {
 }
 
 /**
+ * #12537: URLs (normalizadas) cujas ocorrências estão TODAS em blocos de
+ * destaque que trazem a linha `Link pago.`. A mesma URL no RADAR/USE MELHOR
+ * fica fora do conjunto (lá paywall nunca entra). @pure
+ */
+export function paidMarkedDestaqueOnlyUrls(md: string): Set<string> {
+  const marked = paidLinkMarkedDestaques(md);
+  const ok = new Set<string>();
+  const bad = new Set<string>();
+  for (const e of extractUrlsWithSections(md)) {
+    const key = normalizeUrlForMatch(e.url);
+    if (e.section === "destaque" && e.destaque !== null && marked.has(e.destaque)) ok.add(key);
+    else bad.add(key);
+  }
+  for (const k of bad) ok.delete(k);
+  return ok;
+}
+
+/**
  * (#1456, async desde #4730): valida que todas as URLs editoriais no
  * `02-reviewed.md` estão marcadas como `accessible` no cache cross-edition
  * de verify-accessibility.
@@ -339,24 +357,6 @@ function loadEditionVerdicts(editionDir: string): Map<string, string> {
  *   `data/link-verify-cache.json`). Quando ausente/inválido, skip silencioso
  *   (não bloqueia stage 2 mas perde a defesa).
  */
-/**
- * #12537: URLs (normalizadas) cujas ocorrências estão TODAS em blocos de
- * destaque que trazem a linha `Link pago.`. A mesma URL no RADAR/USE MELHOR
- * fica fora do conjunto (lá paywall nunca entra). @pure
- */
-export function paidMarkedDestaqueOnlyUrls(md: string): Set<string> {
-  const marked = paidLinkMarkedDestaques(md);
-  const ok = new Set<string>();
-  const bad = new Set<string>();
-  for (const e of extractUrlsWithSections(md)) {
-    const key = normalizeUrlForMatch(e.url);
-    if (e.section === "destaque" && e.destaque !== null && marked.has(e.destaque)) ok.add(key);
-    else bad.add(key);
-  }
-  for (const k of bad) ok.delete(k);
-  return ok;
-}
-
 export async function checkUrlsAccessible(
   editionDir: string,
   cachePath: string,

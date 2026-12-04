@@ -18,18 +18,23 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyLinkVerifyAnnotations, enforceHighlightOnlyPool } from "../scripts/stage-1-run.ts";
 import {
+  destaqueTitleUrl,
   ensurePaidLinkMarker,
   evaluateFactCheckConfirmation,
   findBetterSources,
   isPaidHighlightArticle,
+  isPaidUrl,
   PAID_LINK_MARKER,
 } from "../scripts/lib/diaria/paywall-section-policy.ts";
-import { parseDestaques } from "../scripts/lib/destaques-parse.ts";
+import { loadVerdictLookup } from "../scripts/lib/diaria/paywall-verdicts.ts";
+import { promoteUseMelhorToMinimum } from "../scripts/lib/apply-stage2-caps.ts";
+import { PAID_LINK_LINE, parseDestaques } from "../scripts/lib/destaques-parse.ts";
 import { renderPaidLinkNoteInner } from "../scripts/lib/newsletter-render-html.ts";
 import { parseHighlights } from "../scripts/lib/measure-highlights.ts";
 import { stitchNewsletter } from "../scripts/stitch-newsletter.ts";
@@ -199,11 +204,21 @@ describe("#12537 condições 1 e 2 (puras)", () => {
       isOfficialUrl: (u: string) => u.startsWith("https://openai.com/"),
       verdictOf: (u: string) => verdicts[u],
     };
-    assert.deepEqual(findBetterSources([FREE, OFFICIAL, WIRED, BBG, "https://x.test/unknown"], deps), [
-      { url: FREE, kind: "gratuita" },
-      { url: OFFICIAL, kind: "oficial" },
-    ]);
-    assert.deepEqual(findBetterSources([WIRED, BBG], deps), []);
+    // Fleet review (#12537): oficial SEM veredito não vence a paga (vira
+    // `unverifiedOfficial`, warning no gate); só `accessible` conta.
+    verdicts[OFFICIAL] = "accessible";
+    assert.deepEqual(findBetterSources([FREE, OFFICIAL, WIRED, BBG, "https://x.test/unknown"], deps), {
+      better: [
+        { url: FREE, kind: "gratuita" },
+        { url: OFFICIAL, kind: "oficial" },
+      ],
+      unverifiedOfficial: [],
+    });
+    delete verdicts[OFFICIAL];
+    assert.deepEqual(findBetterSources([OFFICIAL], deps), { better: [], unverifiedOfficial: [OFFICIAL] });
+    verdicts[OFFICIAL] = "blocked";
+    assert.deepEqual(findBetterSources([OFFICIAL], deps), { better: [], unverifiedOfficial: [] });
+    assert.deepEqual(findBetterSources([WIRED, BBG], deps), { better: [], unverifiedOfficial: [] });
   });
 });
 
@@ -366,5 +381,222 @@ describe("#12537 Stage 2: destaque pago marcado não é 'URL suspeita'", () => {
     assert.deepEqual(pre.paywall_violations.map((v) => [v.url, v.section]), [[WIRED, "radar"]]);
     const full = validateDomains(md, { verdictOf });
     assert.equal(full.paywall_violations.length, 2, "sem --pre-fact-check o destaque exige o manifest");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fleet review da PR #14782 (#12537): regressões dos achados P1/P2/P3.
+// ---------------------------------------------------------------------------
+
+describe("#12537 fleet P1: destaque pago sobrevive ao gate do Stage 1", () => {
+  function runApplyGateEdits(args: string[]) {
+    const projectRoot = join(import.meta.dirname, "..");
+    return spawnSync(process.execPath, ["--import", "tsx", join(projectRoot, "scripts", "apply-gate-edits.ts"), ...args], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      timeout: 30000,
+    });
+  }
+
+  it("pré-gate mantém o candidato pago no bucket e o apply-gate-edits --auto o monta como destaque", () => {
+    const dir = mkdtempSync(join(tmpdir(), "paywall-gate-12537-"));
+    try {
+      const paid = { url: WIRED, title: "Furo pago", score: 95, highlight_only: true, verify_verdict: "paywall" };
+      const free2 = { url: FREE, title: "Gratuito", score: 90 };
+      const free3 = { url: "https://r.test/3", title: "Terceiro", score: 85 };
+      const runnerPaid = { url: BBG, title: "Runner pago", score: 70 };
+      const categorized = {
+        highlights: [
+          { rank: 1, score: 95, bucket: "radar", url: WIRED, article: paid },
+          { rank: 2, score: 90, bucket: "radar", url: FREE, article: free2 },
+          { rank: 3, score: 85, bucket: "radar", url: free3.url, article: free3 },
+        ],
+        runners_up: [{ score: 70, bucket: "radar", url: BBG, article: runnerPaid }],
+        lancamento: [],
+        radar: [paid, free2, free3, runnerPaid],
+        use_melhor: [],
+        video: [],
+      };
+      const verified = [{ url: WIRED, verdict: "paywall" }];
+      // Sem a opção (comportamento da PR antes do fleet), o pago some do bucket
+      // e o apply-gate-edits nunca o acha: o destaque cai.
+      const { data: pre, removed } = enforceHighlightOnlyPool(categorized, verified, { keepSelectedCandidates: true });
+      assert.deepEqual(removed, [], "candidatos (highlights/runners_up) ficam no bucket antes do gate");
+      const jsonPath = join(dir, "01-categorized.json");
+      const outPath = join(dir, "01-approved.json");
+      writeFileSync(jsonPath, JSON.stringify(pre));
+      const r = runApplyGateEdits(["--auto", "--json", jsonPath, "--out", outPath]);
+      assert.equal(r.status, 0, r.stderr);
+      const approved = JSON.parse(readFileSync(outPath, "utf8"));
+      assert.deepEqual(approved.highlights.map((h: { url: string }) => h.url), [WIRED, FREE, free3.url]);
+      assert.equal(approved.highlights[0].article.highlight_only, true);
+      // Passe pós-gate (sem a opção): o pago sai do pool, o destaque fica.
+      const { data: post } = enforceHighlightOnlyPool(approved, verified);
+      assert.ok(!(post.radar as Array<{ url: string }>).some((a) => a.url === WIRED || a.url === BBG));
+      assert.equal((post.highlights as Array<{ url: string }>)[0].url, WIRED);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#12537 fleet P2: runner-up pago nunca vira USE MELHOR", () => {
+  it("promoteUseMelhorToMinimum pula runner-up pago (flag, verdict ou domínio)", () => {
+    const runners = [
+      { bucket: "use_melhor", score: 99, url: "https://a.test/1", article: { url: "https://a.test/1", highlight_only: true } },
+      { bucket: "use_melhor", score: 98, url: BBG, article: { url: BBG } },
+      { bucket: "use_melhor", score: 97, url: "https://c.test/3", article: { url: "https://c.test/3", verify_verdict: "paywall" } },
+      { bucket: "use_melhor", score: 50, url: "https://free.test/ok", article: { url: "https://free.test/ok" } },
+    ];
+    const r = promoteUseMelhorToMinimum([], runners, new Set(), 2);
+    assert.deepEqual(r.kept.map((a) => a.url), ["https://free.test/ok"]);
+    assert.equal(r.promoted, 1);
+  });
+});
+
+describe("#12537 fleet P2: invariante do Stage 4", () => {
+  it("2º link pago no MESMO destaque é avaliado (chave destaque+URL)", () => {
+    const { dir, cleanup } = setupStage4();
+    try {
+      const path = join(dir, "02-reviewed.md");
+      const md = readFileSync(path, "utf8").replace(
+        "Parágrafo um do destaque 1 com o fato.",
+        `Parágrafo um do destaque 1 com o fato, como contou a [Wired](${WIRED}).`,
+      );
+      writeFileSync(path, md);
+      // (o carimbo do BBG fica defasado porque o texto mudou: erro à parte)
+      const v = checkPaywallDestaqueConditions(dir).filter((x) => x.severity === "error" && x.message.includes(WIRED));
+      assert.equal(v.length, 1, JSON.stringify(v));
+      assert.match(v[0].message, /^D1 com link pago \(https:\/\/www\.wired\.com/);
+      assert.match(v[0].message, /condição 1: o prefetch/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("oficial sem veredito na mesma história: warning, não error", () => {
+    const { dir, cleanup } = setupStage4({ cluster: ["https://openai.com/index/sem-veredito"] });
+    try {
+      const v = checkPaywallDestaqueConditions(dir);
+      assert.deepEqual(v.map((x) => x.severity), ["warning"], JSON.stringify(v));
+      assert.match(v[0].message, /oficial sem veredito/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("01-approved.json ilegível com destaque pago reprova a condição 2 e avisa", () => {
+    const { dir, cleanup } = setupStage4();
+    try {
+      writeFileSync(join(dir, "_internal", "01-approved.json"), "{ quebrado");
+      const v = checkPaywallDestaqueConditions(dir);
+      const err = v.find((x) => x.severity === "error");
+      assert.ok(err, JSON.stringify(v));
+      assert.match(err!.message, /condição 2: sem 01-approved\.json legível/);
+      assert.ok(v.some((x) => x.severity === "warning" && /01-approved\.json ilegível/.test(x.message)), JSON.stringify(v));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("01-approved.json ausente com destaque pago reprova a condição 2", () => {
+    const { dir, cleanup } = setupStage4();
+    try {
+      rmSync(join(dir, "_internal", "01-approved.json"));
+      const v = checkPaywallDestaqueConditions(dir);
+      assert.ok(v.some((x) => x.severity === "error" && /condição 2: sem 01-approved\.json legível/.test(x.message)), JSON.stringify(v));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("link-verify-all.json ilegível vira warning explícito", () => {
+    const { dir, cleanup } = setupStage4();
+    try {
+      writeFileSync(join(dir, "_internal", "link-verify-all.json"), "nao-json");
+      const v = checkPaywallDestaqueConditions(dir);
+      assert.ok(v.some((x) => x.severity === "warning" && /link-verify-all\.json ilegível/.test(x.message)), JSON.stringify(v));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("marcação num destaque cujo artigo do approved é pago não gera warning", () => {
+    const { dir, cleanup } = setupStage4({ markerOnFree: true });
+    try {
+      const approvedPath = join(dir, "_internal", "01-approved.json");
+      const approved = JSON.parse(readFileSync(approvedPath, "utf8"));
+      approved.highlights[1] = { article: { url: "https://paid-elsewhere.test/x", highlight_only: true } };
+      writeFileSync(approvedPath, JSON.stringify(approved));
+      assert.deepEqual(checkPaywallDestaqueConditions(dir), []);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe("#12537 fleet P2: loadVerdictLookup não engole arquivo ilegível", () => {
+  it("ausente = sem erro; ilegível ou não-array = error", () => {
+    const dir = mkdtempSync(join(tmpdir(), "paywall-verdicts-12537-"));
+    try {
+      const p = join(dir, "link-verify-all.json");
+      assert.equal(loadVerdictLookup(p).error, null);
+      writeFileSync(p, "{");
+      assert.match(loadVerdictLookup(p).error ?? "", /ilegível/);
+      writeFileSync(p, "{}");
+      assert.match(loadVerdictLookup(p).error ?? "", /não é um array/);
+      writeFileSync(p, JSON.stringify([{ url: `${WIRED}/`, verdict: "paywall" }]));
+      const ok = loadVerdictLookup(p);
+      assert.equal(ok.error, null);
+      assert.equal(ok.lookup(WIRED), "paywall");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#12537 fleet P3: stitch e constante única", () => {
+  it("stitch decide pela URL do título do draft, não pelo artigo do approved", () => {
+    const dir = mkdtempSync(join(tmpdir(), "paywall-stitch-title-12537-"));
+    try {
+      const internal = join(dir, "_internal");
+      mkdirSync(internal, { recursive: true });
+      // D1: título pago (Bloomberg), approved aponta para artigo gratuito.
+      writeFileSync(join(internal, "02-d1-draft.md"), destaqueBlock(1, BBG));
+      // D2: título gratuito, approved aponta para OUTRO artigo, marcado pago.
+      writeFileSync(join(internal, "02-d2-draft.md"), destaqueBlock(2, FREE));
+      writeFileSync(join(internal, "01-approved-capped.json"), JSON.stringify({
+        coverage: { line: "Cobertura." },
+        highlights: [{ article: { url: "https://free.test/a" } }, { article: { url: "https://other.test/b", highlight_only: true } }],
+        radar: [{ title: "R1", url: "https://r.test/1", summary: "rdesc" }],
+      }));
+      const out = stitchNewsletter({
+        d1Path: join(internal, "02-d1-draft.md"),
+        d2Path: join(internal, "02-d2-draft.md"),
+        d3Path: null,
+        approvedCappedPath: join(internal, "01-approved-capped.json"),
+        editionDir: dir,
+        sponsor: false,
+      });
+      const ds = parseDestaques(out);
+      assert.equal(ds.find((d) => d.n === 1)?.paidLink, true);
+      assert.equal(ds.find((d) => d.n === 2)?.paidLink, undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("PAID_LINK_LINE do parser é a mesma constante da política", () => {
+    assert.equal(PAID_LINK_LINE, PAID_LINK_MARKER);
+    assert.equal(destaqueTitleUrl(destaqueBlock(1, BBG, { options: 3 })), BBG);
+    assert.equal(destaqueTitleUrl("sem header"), null);
+  });
+
+  it("isPaidUrl é o predicado por URL (domínio ou veredito)", () => {
+    const deps = { isPaywallUrl: isPaywall, verdictOf: (u: string) => (u === WIRED ? "paywall" : undefined) };
+    assert.equal(isPaidUrl(BBG, deps), true);
+    assert.equal(isPaidUrl(WIRED, deps), true);
+    assert.equal(isPaidUrl(FREE, deps), false);
+    assert.equal(isPaidUrl("", deps), false);
   });
 });

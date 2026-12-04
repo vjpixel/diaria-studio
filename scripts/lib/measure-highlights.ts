@@ -16,6 +16,8 @@
  * Pura — sem I/O, testável com fixtures inline.
  */
 
+import { isPaidLinkMarkerLine } from "./shared/paid-link-marker.ts"; // #12537
+
 /**
  * Tamanho de um destaque individual.
  */
@@ -197,7 +199,7 @@ export function parseHighlights(reviewedMd: string): MeasureResult {
     // #12537: a linha "Link pago." é metadado do link, não corpo.
     const body = stripHubLink(stripAprofunde(stripTitleOptions(m[3])))
       .split("\n")
-      .filter((l) => l.trim() !== "Link pago.")
+      .filter((l) => !isPaidLinkMarkerLine(l))
       .join("\n");
 
     // Remove URLs antes de medir

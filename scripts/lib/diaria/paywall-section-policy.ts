@@ -4,52 +4,64 @@
  * Regra de paywall POR SEÇÃO, decidida pelo editor em 02/12/2026 (comentário
  * na #12537): link atrás de paywall (`scripts/lib/paywalls.ts`) continua
  * proibido em USE MELHOR, RADAR, LANÇAMENTOS, VÍDEOS e fora de seção; em
- * DESTAQUE passa a ser permitido, desde que:
+ * DESTAQUE passa a ser permitido, desde que cumpra as 3 condições (mesma
+ * numeração do invariante `paywall-destaque-conditions` do Stage 4):
  *
- *   1. o link venha marcado para o leitor com a linha literal
- *      `PAID_LINK_MARKER` ("Link pago.") dentro do bloco do destaque
- *      (sem markdown e sem seta, restrições do corpo da issue); e
- *   2. o prefetch do fact-check (`prefetchHighlightSources`,
- *      `_internal/fact-check-sources/manifest.json`) tenha baixado o artigo
- *      INTEIRO dessa mesma URL para esse mesmo destaque: entrada `status: "ok"`
- *      com `completeness: "full"`. Prévia de paywall (`"preview"`), entrada
- *      sem `completeness` (manifest anterior ao detector do #12648/#12817),
- *      URL diferente ou manifest ausente não liberam (fail-closed).
+ *   1. Lido inteiro: o prefetch do fact-check (`prefetchHighlightSources`,
+ *      `_internal/fact-check-sources/manifest.json`) baixou o artigo INTEIRO
+ *      dessa mesma URL para esse mesmo destaque (`status: "ok"` +
+ *      `completeness: "full"`, `hasFullTextEvidence`) e o fact-checker
+ *      confirmou os fatos contra ele (`evaluateFactCheckConfirmation`).
+ *      Prévia de paywall (`"preview"`), entrada sem `completeness` (manifest
+ *      anterior ao detector do #12648/#12817), URL diferente ou manifest
+ *      ausente não liberam (fail-closed).
+ *   2. Melhor fonte: nenhuma fonte da mesma história é oficial ou gratuita
+ *      com veredito `accessible` (`findBetterSources`).
+ *   3. Link marcado: a linha literal `PAID_LINK_MARKER` ("Link pago.") dentro
+ *      do bloco do destaque (sem markdown e sem seta, restrições do corpo da
+ *      issue).
  *
- * Resíduo (PR do `develop/fix-12537`): o Stage 1 mantém o artigo pago como
- * candidato a destaque (`highlight_only`) e o tira do pool; o stitch garante a
- * marcação (`ensurePaidLinkMarker`); a condição 1 ganhou a confirmação do
- * fact-checker (`evaluateFactCheckConfirmation`) e a condição 2, a melhor
- * fonte (`findBetterSources`), ambas cobradas no invariante
- * `paywall-destaque-conditions` do Stage 4.
+ * "Pago" tem uma definição só: `isPaidUrl` (URL) e `isPaidHighlightArticle`
+ * (artigo/highlight), usados pelo Stage 1, Etapa 2, stitch, validate-domains
+ * e o invariante do Stage 4. O Stage 1 mantém o artigo pago como candidato a
+ * destaque (`highlight_only`) e o tira do pool; o stitch garante a marcação
+ * (`ensurePaidLinkMarker`).
  *
  * Puro (sem I/O): `scripts/validate-domains.ts` e o invariante lêem os
  * arquivos e chamam daqui.
  */
 
 import { ALL_SECTION_NAMES_PATTERN, SECTIONS, sectionHeaderRegex } from "../section-naming.ts";
-import { isInlineLinkLine } from "../inline-link.ts";
+import { isInlineLinkLine, parseInlineLink } from "../inline-link.ts";
+import { PAID_LINK_MARKER, isPaidLinkMarkerLine } from "../shared/paid-link-marker.ts";
 
-/** Linha que marca, para o leitor, que o link do destaque é pago (#12537). */
-export const PAID_LINK_MARKER = "Link pago.";
+export { PAID_LINK_MARKER, isPaidLinkMarkerLine };
 
-/** true se a linha (sem espaços nas pontas) é a marcação `Link pago.`. */
-export function isPaidLinkMarkerLine(line: string): boolean {
-  return line.trim() === PAID_LINK_MARKER;
+/** Sinais externos de "pago" por URL (injetados: a lib não lê arquivo). */
+export interface PaidLinkDeps {
+  /** Domínio de paywall hard (`paywalls.ts`: `isPaywall`). */
+  isPaywallUrl: (url: string) => boolean;
+  /** Veredito do Stage 1 por URL (`link-verify-all.json`). */
+  verdictOf?: (url: string) => string | undefined;
 }
 
 /**
- * (#12537, resíduo) O artigo de um destaque é pago? Fontes do sinal, qualquer
- * uma basta: domínio de paywall hard (`isPaywallUrl`, injetado para a lib não
- * depender de `paywalls.ts`), veredito `paywall` do `verify-accessibility`
- * gravado no artigo (`verify_verdict`), a marca `highlight_only` que o Stage 1
- * põe nesses artigos, ou o veredito da URL em `link-verify-all.json`
- * (`verdictOf`). Aceita o artigo cru ou o item de highlight (`{ article }`).
+ * (#12537) A URL é paga? Domínio de `paywalls.ts` ou veredito `paywall` do
+ * Stage 1. Predicado único por URL: Stage 1, validate-domains, stitch e o
+ * invariante do Stage 4 chamam daqui.
  */
-export function isPaidHighlightArticle(
-  item: unknown,
-  deps: { isPaywallUrl: (url: string) => boolean; verdictOf?: (url: string) => string | undefined },
-): boolean {
+export function isPaidUrl(url: string, deps: PaidLinkDeps): boolean {
+  if (typeof url !== "string" || url === "") return false;
+  return deps.isPaywallUrl(url) || deps.verdictOf?.(url) === "paywall";
+}
+
+/**
+ * (#12537) O artigo é pago? A marca `highlight_only` do Stage 1, o veredito
+ * `paywall` gravado no artigo (`verify_verdict`) ou `isPaidUrl` da URL dele.
+ * Aceita o artigo cru, o item de highlight ou o runner-up (`{ article }`, com
+ * fallback para o `url` de fora).
+ */
+export function isPaidHighlightArticle(item: unknown, deps: PaidLinkDeps): boolean {
   if (!item || typeof item !== "object") return false;
   const wrapped = (item as { article?: unknown }).article;
   const a = (wrapped && typeof wrapped === "object" ? wrapped : item) as {
@@ -59,8 +71,7 @@ export function isPaidHighlightArticle(
   };
   if (a.verify_verdict === "paywall" || a.highlight_only === true) return true;
   const url = typeof a.url === "string" ? a.url : typeof (item as { url?: unknown }).url === "string" ? (item as { url: string }).url : "";
-  if (!url) return false;
-  return deps.isPaywallUrl(url) || deps.verdictOf?.(url) === "paywall";
+  return isPaidUrl(url, deps);
 }
 
 /**
@@ -92,6 +103,22 @@ export function ensurePaidLinkMarker(draft: string): string {
   const afterIdx = lastTitle + 3;
   if (afterIdx < out.length && out[afterIdx].trim() !== "") out.splice(afterIdx, 0, "");
   return out.join("\n");
+}
+
+/**
+ * (#12537) URL do título de UM destaque no draft: o 1º `[Título](URL)` depois
+ * do header `DESTAQUE N`. null se não houver header ou título em link.
+ */
+export function destaqueTitleUrl(draft: string): string | null {
+  const lines = draft.split("\n");
+  const headerIdx = lines.findIndex((l) => DESTAQUE_HEADER_RE.test(l.trim()));
+  if (headerIdx === -1) return null;
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === "") continue;
+    return parseInlineLink(t)?.url ?? null;
+  }
+  return null;
 }
 
 /** Claim do `fact-check.json` no recorte que a condição 1 lê. */
@@ -148,13 +175,26 @@ export interface BetterSource {
   kind: "oficial" | "gratuita";
 }
 
+/** Resultado da condição 2: quem vence a paga e quem ficou sem veredito. */
+export interface BetterSourcesResult {
+  /** Fontes com veredito `accessible` que vencem a paga. Vazio = a paga é a melhor. */
+  better: BetterSource[];
+  /**
+   * Fontes oficiais (#10162) da mesma história SEM veredito do Stage 1: não
+   * vencem a paga (acessibilidade não provada), mas o gate mostra como
+   * warning para o editor conferir.
+   */
+  unverifiedOfficial: string[];
+}
+
 /**
  * (#12537, condição 2) Fontes da MESMA história (`cluster_sources` do
- * destaque) que vencem a paga: oficial (#10162) que não esteja marcada como
- * paga nem bloqueada, ou cobertura gratuita com veredito `accessible`. Lista
- * vazia = a paga é a melhor fonte disponível. Conservador: o cluster já é
- * "mesma história" (`cluster-sources.ts`), então qualquer gratuita acessível
- * conta como equivalente; o editor decide no gate se não for.
+ * destaque) que vencem a paga: oficial ou cobertura gratuita, as duas só com
+ * veredito `accessible` (oficial sem veredito vai para `unverifiedOfficial`,
+ * nunca conta como vencedora). `better` vazio = a paga é a melhor fonte
+ * disponível. Conservador: o cluster já é "mesma história"
+ * (`cluster-sources.ts`), então qualquer gratuita acessível conta como
+ * equivalente; o editor decide no gate se não for.
  */
 export function findBetterSources(
   clusterUrls: readonly string[],
@@ -163,24 +203,22 @@ export function findBetterSources(
     isOfficialUrl: (url: string) => boolean;
     verdictOf: (url: string) => string | undefined;
   },
-): BetterSource[] {
-  const out: BetterSource[] = [];
+): BetterSourcesResult {
+  const better: BetterSource[] = [];
+  const unverifiedOfficial: string[] = [];
   const seen = new Set<string>();
   for (const url of clusterUrls) {
     if (typeof url !== "string" || !/^https?:\/\//.test(url)) continue;
     const key = normalizeUrlForMatch(url);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (deps.isPaywallUrl(url)) continue;
+    if (isPaidUrl(url, deps)) continue;
     const verdict = deps.verdictOf(url);
-    if (verdict === "paywall") continue;
-    if (deps.isOfficialUrl(url) && verdict !== "blocked" && verdict !== "error") {
-      out.push({ url, kind: "oficial" });
-    } else if (verdict === "accessible") {
-      out.push({ url, kind: "gratuita" });
-    }
+    const official = deps.isOfficialUrl(url);
+    if (verdict === "accessible") better.push({ url, kind: official ? "oficial" : "gratuita" });
+    else if (official && verdict === undefined) unverifiedOfficial.push(url);
   }
-  return out;
+  return { better, unverifiedOfficial };
 }
 
 export type NewsletterSectionKind =

@@ -13,6 +13,7 @@
 
 import { looksLikeTitleOption } from './title-heuristic.ts';
 import { parseInlineLink, isInlineLinkLine } from './inline-link.ts';
+import { PAID_LINK_MARKER, isPaidLinkMarkerLine } from './shared/paid-link-marker.ts'; // #12537
 
 // ── Shared types & parsing (also used by render-newsletter-html.ts) ───
 
@@ -50,8 +51,8 @@ export interface Destaque {
   paidLink?: boolean;
 }
 
-/** #12537: linha que marca o link pago do destaque (espelha `PAID_LINK_MARKER`). */
-export const PAID_LINK_LINE = "Link pago.";
+/** #12537: linha que marca o link pago do destaque (alias de `PAID_LINK_MARKER`, fonte única em `shared/paid-link-marker.ts`). */
+export const PAID_LINK_LINE = PAID_LINK_MARKER;
 
 // #3920: header + item do bloco "Aprofunde:".
 //   Aprofunde:
@@ -259,8 +260,8 @@ export function parseDestaques(raw: string): Destaque[] {
     // #12537: a linha `Link pago.` (logo após os títulos) é metadado do link,
     // não parágrafo do corpo — sai do body e vira `paidLink`.
     const bodyLines = lines.slice(bodyStart, bodyEnd);
-    const paidLink = bodyLines.some((l) => l.trim() === PAID_LINK_LINE);
-    const body = bodyLines.filter((l) => l.trim() !== PAID_LINK_LINE).join('\n').trim().normalize("NFC");
+    const paidLink = bodyLines.some(isPaidLinkMarkerLine);
+    const body = bodyLines.filter((l) => !isPaidLinkMarkerLine(l)).join('\n').trim().normalize("NFC");
 
     // Why end: até URL legacy (se existe e está depois do whyIdx) OU fim.
     let whyEnd = (urlIdx !== -1 && !isNewFormat && urlIdx > whyIdx) ? urlIdx : lines.length;

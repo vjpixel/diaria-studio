@@ -44,11 +44,12 @@ import { isMainModule } from "./lib/cli-args.ts";
 import {
   evaluatePaywallPlacement,
   extractUrlsWithSections,
-  normalizeUrlForMatch,
+  isPaidUrl,
   paidLinkMarkedDestaques,
   type NewsletterSectionKind,
   type PrefetchManifestEntry,
 } from "./lib/diaria/paywall-section-policy.ts";
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts";
 
 const URL_RE = /https?:\/\/[^\s)\]>]+/g;
 
@@ -118,7 +119,7 @@ export function validateDomains(md: string, opts: ValidateDomainsOptions = {}): 
 
   for (const entry of urls) {
     const { url, line, section } = entry;
-    if (isPaywall(url) || opts.verdictOf?.(url) === "paywall") {
+    if (isPaidUrl(url, { isPaywallUrl: isPaywall, verdictOf: opts.verdictOf })) {
       const placement = evaluatePaywallPlacement(entry, {
         markedDestaques,
         manifest: opts.manifest,
@@ -154,28 +155,6 @@ export function readPrefetchManifest(path: string): PrefetchManifestEntry[] | nu
   const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
   if (!Array.isArray(parsed)) throw new Error(`manifest não é um array: ${path}`);
   return parsed as PrefetchManifestEntry[];
-}
-
-/**
- * (#12537) Veredito por URL do `link-verify-all.json` (url e finalUrl).
- * Ausente/ilegível = sem veredito (o domínio de `paywalls.ts` segue valendo).
- */
-export function readVerdictLookup(path: string): (url: string) => string | undefined {
-  const map = new Map<string, string>();
-  try {
-    if (existsSync(path)) {
-      const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
-      if (Array.isArray(raw)) {
-        for (const v of raw as Array<{ url?: unknown; finalUrl?: unknown; verdict?: unknown }>) {
-          if (!v || typeof v.verdict !== "string") continue;
-          for (const u of [v.url, v.finalUrl]) if (typeof u === "string") map.set(normalizeUrlForMatch(u), v.verdict);
-        }
-      }
-    }
-  } catch {
-    // sem veredito
-  }
-  return (url: string) => map.get(normalizeUrlForMatch(url));
 }
 
 function main(): void {
@@ -223,9 +202,13 @@ function main(): void {
     }
   }
 
+  // #12537: link-verify-all.json ilegível vira warning explícito (um veredito
+  // paywall perdido deixaria link pago passar como aberto); ausente = sem veredito.
+  const verdicts = loadVerdictLookup(join(dirname(mdPath), "_internal", "link-verify-all.json"));
+  if (verdicts.error) console.error(`⚠️  ${verdicts.error}`);
   const report = validateDomains(md, {
     manifest,
-    verdictOf: readVerdictLookup(join(dirname(mdPath), "_internal", "link-verify-all.json")),
+    verdictOf: verdicts.lookup,
     preFactCheck: args.includes("--pre-fact-check"),
   });
   console.log(JSON.stringify(report, null, 2));
