@@ -47,6 +47,9 @@ case "$script" in
     esac; exit 0 ;;
   scripts/gh-pr-update-branch.ts)
     echo "update-branch:$*" >> "$EVENTS_LOG"
+    # #14808: o `npx` pode escrever `npm notice` no stderr, intermitente.
+    [ -f "$WORKDIR_FAKE/npm-notice" ] && echo "npm notice New minor version of npm available! 10.8.2 -> 10.9.0" >&2
+    [ -f "$WORKDIR_FAKE/garbage-stdout" ] && { echo "saída que não é JSON"; exit 0; }
     case " $* " in
       *" --no-wait "*) echo '{"outcome":"accepted"}' ;;
       *) echo '{"outcome":"updated","headBefore":"old","headAfter":"newhead"}' ;;
@@ -113,7 +116,7 @@ run_pr() {
   )
 }
 reset() {
-  : > "$EVENTS_LOG"; : > "$WORKDIR/infra.jsonl"; rm -f "$WORKDIR/fetch-fail"
+  : > "$EVENTS_LOG"; : > "$WORKDIR/infra.jsonl"; rm -f "$WORKDIR/fetch-fail" "$WORKDIR/npm-notice" "$WORKDIR/garbage-stdout"
   echo "head-of-7" > "$WORKDIR/reviewed"; echo 11 > "$WORKDIR/stale-rc"
   printf '2\n0\n' > "$WORKDIR/behind"; printf '2\n0\n' > "$WORKDIR/checks-rcs"
   unset T_WAIT_S T_BUDGET_S T_POLL_S T_WAITED_S
@@ -175,6 +178,23 @@ reset; T_BUDGET_S=100 T_WAITED_S=100; export T_BUDGET_S T_WAITED_S
 run_pr 7
 assert_eq "orçamento esgotado: update-branch --no-wait, sem checks" "$(events)" \
   "gate acquire release update-branch:--pr 7 --expected-head head-of-7 --no-wait "
+
+# 8. (#14808) `npm notice` no stderr do `npx` com JSON válido no stdout: a volta
+#    no mesmo tick roda igual ao caminho feliz. Com `2>&1` o aviso entrava no
+#    texto que o `jq` lê, o outcome saía vazio e a volta sumia sem log.
+reset; touch "$WORKDIR/npm-notice"
+run_pr 7
+assert_eq "npm notice no stderr: sequência completa no mesmo tick" "$(events)" \
+  "gate acquire release update-branch:--pr 7 --expected-head head-of-7 checks checks fetch stale:--pr 7 --git-cwd $WORKDIR --carry-over-only comment:7 gate acquire merge:7:newhead release "
+assert_eq "npm notice no stderr: mergeada, sem erro de infra" "$(cat "$WORKDIR/counters.txt")" "RC=0 MERGED=1 BASE_REFRESHED=1 RETRIED=1 INFRA=0"
+
+# 9. (#14808) rc 0 sem outcome legível: sem volta, mas o motivo vai pro log.
+reset; touch "$WORKDIR/garbage-stdout" "$WORKDIR/npm-notice"
+run_pr 7
+assert_eq "outcome ilegível: sem espera de CI nem merge" "$(grep -c '^checks$\|^merge:' "$EVENTS_LOG")" "0"
+assert_eq "outcome ilegível: base_refresh_outcome_unreadable no log" \
+  "$(grep -c 'base_refresh_outcome_unreadable' "$WORKDIR/infra.jsonl")" "1"
+assert_eq "outcome ilegível: stderr do npx citado no log" "$(grep -c 'npm notice New minor' "$WORKDIR/infra.jsonl")" "1"
 
 [ "$FAILED" -eq 0 ] || { echo FALHOU; exit 1; }
 echo "TODOS OS TESTES PASSARAM"

@@ -821,11 +821,20 @@ try_merge_gate() {
           if declare -F base_refresh_retry_available >/dev/null && base_refresh_retry_available; then
             upd_wait_flag=""
           fi
+          # #14808: stdout (o JSON `{ outcome, headAfter }`) e stderr
+          # SEPARADOS, como em `register_pending_data_writes` e no bloco de
+          # escalada (#6932, review do #7449): com `2>&1`, um `npm notice` do
+          # `npx` no stderr quebrava o `jq` abaixo, `upd_outcome` saía vazio e
+          # a volta no mesmo tick (#14773) sumia sem log.
+          local upd_stderr_tmp upd_err
+          upd_stderr_tmp="$(mktemp)"
           set +e
           UPD_OUT=$(npx tsx scripts/gh-pr-update-branch.ts --pr "$pr" --expected-head "$REVIEWED_HEAD_SHA" \
-            ${upd_wait_flag:+"$upd_wait_flag"} ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>&1)
+            ${upd_wait_flag:+"$upd_wait_flag"} ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>"$upd_stderr_tmp")
           UPD_RC=$?
           set -e
+          upd_err=$(cat "$upd_stderr_tmp" 2>/dev/null || true)
+          rm -f "$upd_stderr_tmp"
           if [ "$UPD_RC" -eq 0 ]; then
             BASE_REFRESHED=$((${BASE_REFRESHED:-0} + 1))
             echo "[continuo-pr-review] PR #$pr: base trazida pra branch (update-branch, #13641) — re-review e CI rodam sobre a base nova: $UPD_OUT" >&2
@@ -835,11 +844,16 @@ try_merge_gate() {
               upd_head_after=$(printf '%s' "$UPD_OUT" | jq -r '.headAfter // empty' 2>/dev/null) || upd_head_after=""
               if [ "$upd_outcome" = "updated" ] && [ -n "$upd_head_after" ]; then
                 retry_merge_after_base_refresh "$pr" "$upd_head_after"
+              elif [ -z "$upd_outcome" ]; then
+                # #14808: rc 0 sem `outcome` legível — a volta no mesmo tick
+                # não roda e o merge fica pro tick seguinte; o motivo vai pro
+                # log em vez de sumir.
+                log_infra_error "$pr" "base_refresh_outcome_unreadable" "update-branch saiu 0 sem outcome legível; volta no mesmo tick (#14773) não roda. stdout: ${UPD_OUT:0:300} stderr: ${upd_err:0:300}"
               fi
             fi
           else
-            echo "[continuo-pr-review] PR #$pr: update-branch falhou (rc=$UPD_RC, #13641) — PR segue atrás da base: $UPD_OUT" >&2
-            log_infra_error "$pr" "base_refresh_rc=$UPD_RC" "update-branch após recusa por base velha falhou: $UPD_OUT"
+            echo "[continuo-pr-review] PR #$pr: update-branch falhou (rc=$UPD_RC, #13641) — PR segue atrás da base: $UPD_OUT $upd_err" >&2
+            log_infra_error "$pr" "base_refresh_rc=$UPD_RC" "update-branch após recusa por base velha falhou: $UPD_OUT $upd_err"
           fi
         fi
         return
