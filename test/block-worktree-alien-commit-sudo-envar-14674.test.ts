@@ -107,6 +107,60 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     assert.equal(commandHasGitCommit("nohup a-b=1 git -C ../wt commit -m x"), false);
   });
 
+  it("#14794: `NOME=valor` logo depois de um wrapper que é programa é o comando, nenhum git roda", () => {
+    // Casos da issue e os demais wrappers locais: `nohup`/`timeout`/`nice`/
+    // `stdbuf`/`setsid`/`doas` fazem execvp de `X=1`; o builtin `exec` sai
+    // `exec: X=1: not found` (a atribuição só é lida antes do nome do comando).
+    for (const c of [
+      "nohup X=1 git commit -m x",
+      "nohup X=1 git -C ../wt commit -m x",
+      "timeout 5 X=1 git -C ../wt commit -m x",
+      "timeout -s KILL 5 X=1 git commit -m x",
+      "doas X=1 git -C ../wt commit -m x",
+      "doas -u root X=1 git commit -m x",
+      "nice X=1 git commit -m x",
+      "nice -n 10 X=1 git commit -m x",
+      "stdbuf -o0 X=1 git commit -m x",
+      "setsid X=1 git commit -m x",
+      "exec X=1 git commit -m x",
+      "exec -a nome X=1 git commit -m x",
+      "nohup X=1 Y=2 git commit -m x",
+      "time nohup X=1 git commit -m x",
+      "npx tsx scripts/x.ts -- nohup X=1 git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- timeout 5 X=1 git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, c);
+      assert.deepEqual(commitTargetDirs(c, base), [], c);
+    }
+  });
+
+  it("#14794 controles: atribuição de verdade (time, env, sudo, início da linha) e wrapper sem atribuição seguem commit", () => {
+    for (const c of [
+      // `time` é palavra reservada do bash: `X=1` é atribuição e o git roda.
+      "time X=1 git -C ../wt commit -m x",
+      "time -p X=1 git -C ../wt commit -m x",
+      "time X=1 Y=2 git -C ../wt commit -m x",
+      // `env` lê atribuições.
+      "env X=1 git -C ../wt commit -m x",
+      "nohup env X=1 git -C ../wt commit -m x",
+      // `sudo` antes do `--` (#14674).
+      "sudo X=1 git -C ../wt commit -m x",
+      // Sem wrapper.
+      "X=1 git -C ../wt commit -m x",
+      "X=1 nohup git -C ../wt commit -m x",
+      // Wrapper sem atribuição.
+      "nohup git -C ../wt commit -m x",
+      "timeout 5 git -C ../wt commit -m x",
+      "doas git -C ../wt commit -m x",
+      "nice -n 10 git -C ../wt commit -m x",
+      "exec git -C ../wt commit -m x",
+      "time git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, c);
+      assert.deepEqual(commitTargetDirs(c, base), wt, c);
+    }
+  });
+
   it("hook: `sudo X=1 -c x git -C <wt-alheio> commit` é negado", () => {
     const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14674-"));
     try {
