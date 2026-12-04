@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
-  checkUseMelhorTempo,
+  checkUseMelhorSemTempo,
   stripUseMelhorTempo,
   USE_MELHOR_TEMPO_RE,
 } from "../scripts/lint-newsletter-md.ts";
@@ -103,7 +103,7 @@ describe("USE_MELHOR_TEMPO_RE (#2372)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// checkUseMelhorTempo — helper puro
+// checkUseMelhorSemTempo — helper puro
 // ---------------------------------------------------------------------------
 
 describe("stripUseMelhorTempo (#14718)", () => {
@@ -131,16 +131,16 @@ describe("stripUseMelhorTempo (#14718)", () => {
   });
 });
 
-describe("checkUseMelhorTempo (#14718) — acusa item que AINDA mostra tempo", () => {
+describe("checkUseMelhorSemTempo (#14718) — acusa item que AINDA mostra tempo", () => {
   it("item sem tempo passa (formato 2 linhas)", () => {
     const md = wrapInUseMelhor(makeUseMelhorItem("Guia", "https://example.com/g", "Como usar ChatGPT no trabalho"));
-    const r = checkUseMelhorTempo(md);
+    const r = checkUseMelhorSemTempo(md);
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.checked, 1);
   });
   it("item sem tempo passa (formato inline canônico)", () => {
     const md = wrapInUseMelhor(makeUseMelhorItemInline("Guia", "https://example.com/g", "Como usar ChatGPT no trabalho"));
-    assert.equal(checkUseMelhorTempo(md).ok, true);
+    assert.equal(checkUseMelhorSemTempo(md).ok, true);
   });
   it("item com '(30 min)' falha — formato 2 linhas", () => {
     const md = wrapInUseMelhor(
@@ -148,7 +148,7 @@ describe("checkUseMelhorTempo (#14718) — acusa item que AINDA mostra tempo", (
         "\n" +
         makeUseMelhorItem("Outro", "https://example.com/o", "Descrição sem tempo."),
     );
-    const r = checkUseMelhorTempo(md);
+    const r = checkUseMelhorSemTempo(md);
     assert.equal(r.ok, false);
     assert.equal(r.checked, 2);
     assert.deepEqual(r.errors.map((e) => e.item), [1]);
@@ -156,28 +156,28 @@ describe("checkUseMelhorTempo (#14718) — acusa item que AINDA mostra tempo", (
   });
   it("item com '— 5 min' falha — formato inline", () => {
     const md = wrapInUseMelhor(makeUseMelhorItemInline("Guia", "https://example.com/g", "Tutorial rápido — 5 min"));
-    const r = checkUseMelhorTempo(md);
+    const r = checkUseMelhorSemTempo(md);
     assert.equal(r.ok, false);
     assert.equal(r.errors[0].titleLine, r.errors[0].descLine);
   });
   it("tempo em item de OUTRA seção não conta (escopo é só o USE MELHOR)", () => {
     const md = `${wrapInUseMelhor(makeUseMelhorItem("Guia", "https://example.com/g", "Sem tempo."))}\n**🚀 LANÇAMENTOS**\n\n**[Lançamento](https://example.com/l)** Vídeo de demonstração (5 min)\n`;
-    const r = checkUseMelhorTempo(md);
+    const r = checkUseMelhorSemTempo(md);
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.checked, 1);
   });
   it("seção termina no próximo header mesmo sem '---' (#2396 section-bleed)", () => {
     const md = `**🛠️ USE MELHOR**\n\n**[Guia](https://example.com/g)**\nSem tempo.\n\n**📡 RADAR**\n\n**[Radar](https://example.com/r)**\nNotícia (5 min)\n`;
-    assert.equal(checkUseMelhorTempo(md).ok, true);
+    assert.equal(checkUseMelhorSemTempo(md).ok, true);
   });
   it("item sem descrição não é problema deste check", () => {
     const md = `**🛠️ USE MELHOR**\n\n**[Tutorial GPT-4](https://en.wikipedia.org/wiki/GPT-4_(model))**\n\n---\n`;
-    const r = checkUseMelhorTempo(md);
+    const r = checkUseMelhorSemTempo(md);
     assert.equal(r.ok, true);
     assert.equal(r.checked, 1);
   });
   it("md sem seção USE MELHOR → ok, 0 itens", () => {
-    const r = checkUseMelhorTempo("**📡 RADAR**\n\n**[X](https://example.com/x)** Algo (5 min)\n");
+    const r = checkUseMelhorSemTempo("**📡 RADAR**\n\n**[X](https://example.com/x)** Algo (5 min)\n");
     assert.deepEqual(r, { ok: true, errors: [], checked: 0 });
   });
 });
@@ -226,5 +226,18 @@ describe("--check use-melhor-tempo CLI (#14718)", () => {
   it("exit 2 sem --md", () => {
     const r = runCli(["--check", "use-melhor-tempo"]);
     assert.equal(r.status, 2);
+  });
+
+  it("#14777: o nome novo `use-melhor-sem-tempo` faz o mesmo check que o alias antigo", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lint-sem-tempo-14777-"));
+    try {
+      const mdPath = join(dir, "02-reviewed.md");
+      writeFileSync(mdPath, wrapInUseMelhor(makeUseMelhorItem("ChatGPT", "https://example.com/cg", "Como usar ChatGPT (5 min)")), "utf8");
+      const r = runCli(["--check", "use-melhor-sem-tempo", "--md", mdPath]);
+      assert.equal(r.status, 1, "deve falhar com exit 1");
+      assert.match(r.stderr, /use-melhor-sem-tempo: 1 item\(ns\) USE MELHOR ainda mostram o tempo estimado/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

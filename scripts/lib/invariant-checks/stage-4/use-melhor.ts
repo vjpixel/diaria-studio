@@ -27,7 +27,7 @@ import { readUseMelhorCarouselStamp, staleUseMelhorImageKeys } from "../../use-m
 import { lintUseMelhorIsca } from "../../use-melhor-isca.ts"; // #11667
 import { gatherUseMelhorStatusInput } from "../../use-melhor-status.ts"; // #10879
 import { type CarouselCtaOverride } from "../../instagram-test-override.ts"; // #8681
-import { checkUseMelhorTempo } from "../../lint-checks/use-melhor-tempo.ts";
+import { checkUseMelhorSemTempo } from "../../lint-checks/use-melhor-tempo.ts";
 import { looksEnglishTitle } from "../../circle-stack-select.ts"; // #14720
 import { isNonEditorialHost } from "../../ctr-utils.ts"; // #8993
 import { detectSponsoredMarkers } from "../../lint-checks/sponsored-source-markers.ts"; // #10169
@@ -149,20 +149,21 @@ export function checkUseMelhorSentinel(editionDir: string): InvariantViolation[]
  * #14718 (antes #2372/#2447): o USE MELHOR NÃO mostra mais o tempo estimado
  * (pedido do editor, edição 261204). O stitch e os scripts de pool já tiram o
  * "(N min)"; isto acusa o item que ainda o traz (editado à mão, re-stitch
- * antigo). Warning: não bloqueia o gate.
+ * antigo). Warning: não bloqueia o gate. Id `use-melhor-sem-tempo` desde o
+ * #14777 (era `use-melhor-tempo`, nome de quando o invariante exigia o tempo).
  */
-export function checkUseMelhorTempoConsistent(editionDir: string): InvariantViolation[] {
+export function checkUseMelhorSemTempoConsistent(editionDir: string): InvariantViolation[] {
   const path = resolve(editionDir, "02-reviewed.md");
   if (!existsSync(path)) return [];
   const md = readFileSync(path, "utf8");
-  const result = checkUseMelhorTempo(md);
+  const result = checkUseMelhorSemTempo(md);
   if (result.ok) return [];
   const items = result.errors
     .map((e) => `item ${e.item} (linha ${e.titleLine}): "${e.excerpt}"`)
     .join("; ");
   return [
     {
-      rule: "use-melhor-tempo",
+      rule: "use-melhor-sem-tempo",
       message:
         `${result.errors.length} item(ns) de USE MELHOR ainda mostram o tempo estimado: ${items}. ` +
         `Fix: tirar o "(N min)" do fim da descrição em ${path} (#14718).`,

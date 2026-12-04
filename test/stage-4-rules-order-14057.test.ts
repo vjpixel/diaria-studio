@@ -33,7 +33,7 @@ const EXPECTED_RULES: Array<[id: string, sourceIssue: string]> = [
   ["source-not-read", "#12258"],
   ["paywall-destaque-conditions", "#12537"],
   ["use-melhor-sentinel", "#2464"],
-  ["use-melhor-tempo", "#14718"],
+  ["use-melhor-sem-tempo", "#14718"],
   ["narrative-not-generic-placeholder", "#2377"],
   ["intentional-error-present-in-final", "#7243"],
   ["intentional-error-not-recent-repeat-final", "#9101"],
