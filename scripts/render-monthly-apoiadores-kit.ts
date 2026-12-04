@@ -28,7 +28,8 @@
  * ## Subject próprio, não herdado (#7867 item 3)
  *
  * Este canal NÃO lê mais `_internal/02-chosen-subject.txt` (compartilhado
- * com o envio Clarice, formato `diar.ia.br | {Mês} {Ano} — {ângulo}`).
+ * com o envio Clarice, formato `diar.ia.br | {ângulo}`, sem mês nem ano desde
+ * o #14709).
  * `deriveApoiadoresKitSubject` (`lib/mensal/monthly-apoiadores-kit-render.ts`)
  * gera `"Retrospectiva de {mês}: {título do Destaque 1}"` a partir do próprio
  * `draft.md` — reflete o nome do produto pago ("Retrospectiva do Mês"), não
@@ -182,8 +183,8 @@ export function renderMonthlyApoiadoresKitEmail(cycle: string): RenderedMonthlyA
 
   // #7867 item 3: subject GERADO por este canal — "Retrospectiva de {mês}:
   // {título do D1}" — não herdado de `_internal/02-chosen-subject.txt`
-  // (compartilhado com o envio Clarice, formato "diar.ia.br | {Mês} {Ano} —
-  // ..."). Lança se o D1 não puder ser localizado — subject vazio/genérico
+  // (compartilhado com o envio Clarice, formato "diar.ia.br | {ângulo}",
+  // #14709). Lança se o D1 não puder ser localizado — subject vazio/genérico
   // num canal pago não é caso pra fallback silencioso.
   subject = deriveApoiadoresKitSubject(draft, yymm);
 

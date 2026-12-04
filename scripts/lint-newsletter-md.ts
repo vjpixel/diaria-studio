@@ -233,6 +233,7 @@ export {
 } from "./lib/lint-checks/section-item-format.ts";
 export {
   checkUseMelhorTempo,
+  stripUseMelhorTempo,
   USE_MELHOR_TEMPO_RE,
   type UseMelhorTempoError,
   type UseMelhorTempoReport,

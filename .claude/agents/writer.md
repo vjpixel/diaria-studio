@@ -118,7 +118,7 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
    Frase descritiva em 1 linha — ferramenta/técnica, tempo estimado entre parênteses.
    ```
 
-   Tempo estimado é obrigatório no fim da descrição **entre parênteses**: `(5 min)`, `(15 min)`, `(30 min)` — formato canônico (#2450). Heurística: setup rápido/artigo curto → `(5 min)`; tutorial/guia/passo-a-passo → `(15 min)`; curso/trilha/bootcamp → `(30 min)`. No fluxo `writer-destaque×3` o `stitch-newsletter.ts` injeta automaticamente a estimativa (#2447) — só usar esta regra no fallback single-writer. Sem subscription paga obrigatória; se houver, sinalizar: `(15 min, requer plano pago)`. **Enforçado pelo lint `--check use-melhor-tempo` (#2372/#2447)** — gate-blocking (error) no Stage 4: cada item USE MELHOR precisa de `(N min)` na descrição.
+   **Sem tempo estimado (#14718, pedido do editor em 03/12/2026):** a descrição NÃO termina com `(N min)` nem `— N min`. O `stitch-newsletter.ts` tira o tempo que vier no `summary`, e o lint `--check use-melhor-tempo` (warning no Stage 4) acusa o item que ainda o traga. Sem subscription paga obrigatória; se houver, sinalizar na frase: "requer plano pago".
 
    **Exemplo literal (#909) — copiar formato exato:**
 

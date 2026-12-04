@@ -282,30 +282,27 @@ Drive sync push: `npx tsx scripts/drive-sync.ts --mode push --edition-dir data/m
 
 Drive sync pull antes de seguir (o editor pode ter editado no Drive após o push): `--mode pull --files draft.md` — idem, warning se falhar.
 
-**Subject: default = opção 1 (#5321)** — o `writer-monthly` já ordena as 3 opções por preferência; sem intervenção do editor, assumir a opção 1 automaticamente (mesmo padrão do `title-picker` na diária — escolha entre opções já escritas é mecânico, não holístico). Imprimir banner e seguir:
+**Subject: 1 só, sem escolha (#14710)** — o `writer-monthly` gera um assunto único no formato `diar.ia.br | {ângulo}`, sem mês nem ano (#14709), e o `lint-monthly-draft.ts` falha se vier mais de 1 opção, mês + ano ou mais de 70 chars. Não há teste de assunto. Imprimir banner e seguir:
 ```
 📄 draft.md gerado.
-Opções de subject:
-  1. {opção 1}  ← assumida
-  2. {opção 2}
-  3. {opção 3}
+Subject: {assunto}
 
 Etapa 2 concluída — avançando para Etapa 3 (Imagens). Pra trocar o subject,
-diga "usa a opção N do subject" a qualquer momento antes da Etapa 5 (a troca
-reescreve 02-chosen-subject.txt e reaplica o invariante do ASSUNTO abaixo).
+diga o novo texto a qualquer momento antes da Etapa 5 (a troca reescreve
+02-chosen-subject.txt e reaplica o invariante do ASSUNTO abaixo).
 ```
 
-**Ao escolher o subject** (pelo default da opção 1, ou por pedido explícito do editor informando o número — ex: "2"), extrair a linha completa do draft e salvar em `data/monthly/$CYCLE/_internal/02-chosen-subject.txt`:
+**Ao fixar o subject** (o do writer, ou o texto novo do editor, que segue o mesmo formato sem mês nem ano), salvar a linha completa em `data/monthly/$CYCLE/_internal/02-chosen-subject.txt`:
 ```bash
-CHOICE=2  # número informado pelo editor
 MONTHLY_DIR="data/monthly/$CYCLE"
 node -e "
-  const t = require('fs').readFileSync('$MONTHLY_DIR/draft.md','utf8');
-  const m = t.match(/^ASSUNTO[\s\S]*?\n${CHOICE}\. (.+)/m);
-  if (m) require('fs').writeFileSync('$MONTHLY_DIR/_internal/02-chosen-subject.txt', m[1].trim());
+  const { readFileSync, writeFileSync } = require('fs');
+  const t = readFileSync('$MONTHLY_DIR/draft.md','utf8');
+  const m = t.match(/^\**ASSUNTO[^\n]*\n+\s*(?:\d+\.\s+)?(.+)/m);
+  if (m) writeFileSync('$MONTHLY_DIR/_internal/02-chosen-subject.txt', m[1].trim());
 "
 ```
-Isso salva o texto completo (ex: `diar.ia.br | Abril 2026 — 30 milhões de empregos em risco`), não só o número. Qualquer reescrita posterior restaura exatamente essa linha no ASSUNTO.
+Isso salva o texto completo (ex: `diar.ia.br | 30 milhões de empregos em risco`). Qualquer reescrita posterior restaura exatamente essa linha no ASSUNTO.
 
 **Invariante do ASSUNTO:** qualquer passo posterior que modifique `draft.md` (humanizador, Clarice, ajustes de formato) deve usar `Edit` (substituição pontual), nunca `Write` (overwrite completo). Se `Write` for inevitável, ler `02-chosen-subject.txt` antes e restaurar o ASSUNTO correto imediatamente após. O ASSUNTO escolhido pelo editor nunca pode ser sobrescrito silenciosamente.
 
@@ -764,7 +761,7 @@ npx tsx scripts/publish-monthly.ts --cycle $CYCLE --send-test
 
 O script:
 - Converte `draft.md` para HTML de email
-- Usa o subject de `_internal/02-chosen-subject.txt` (se existir) ou a opção 1 do ASSUNTO
+- Usa o subject de `_internal/02-chosen-subject.txt` (se existir) ou o assunto do bloco ASSUNTO (1º item numerado, em draft antigo de 3 opções)
 - Cria campanha Brevo como rascunho
 - Envia email de teste para `platform.config.json → brevo_monthly.test_email`
 - Salva `_internal/05-published.json`

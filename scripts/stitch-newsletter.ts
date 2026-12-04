@@ -22,20 +22,15 @@
  *   2 — uso inválido (args)
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { cleanSummary } from "./lib/clean-summary.ts";
 import { looksEnglish } from "./lib/lang-detect.ts"; // #1790 (era inline divergente)
-import {
-  estimateUseMelhorTempoDetailed, // #6739
-  normalizeDashToParens,
-  type UseMelhorTempoSource, // #6739
-} from "./lib/use-melhor-curation.ts"; // #2447/#2450
 import { loadCachedBody, saveCachedBody } from "./lib/url-body-cache.ts"; // #6739 — body cacheado do Stage 1
-import { USE_MELHOR_TEMPO_RE } from "./lib/lint-checks/use-melhor-tempo.ts"; // #2464 finding 5 — evitar cópia de regex
+import { stripUseMelhorTempo } from "./lib/lint-checks/use-melhor-tempo.ts"; // #14718
 import {
   renderEncerramentoSocialApoio,
   ENCERRAMENTO_OPENING_DAILY,
@@ -492,56 +487,20 @@ export function renderSection(
   return lines.join("\n");
 }
 
-/** #6739: instrumentação por item — de onde veio a estimativa de tempo injetada. */
-export interface UseMelhorTempoInstrumentationEntry {
-  url: string;
-  title: string;
-  estimate: string;
-  source: UseMelhorTempoSource;
-}
-
 /**
- * #2447/#2450/#6739: Renderiza a seção USE MELHOR com injeção automática de estimativa
- * de tempo `(X min)` quando a descrição ainda não tem tempo.
- *
- * Diferenças em relação a `renderSection` genérico:
- *   1. Detecta se a descrição já contém tempo → não injeta duplicata.
- *   2. Se não tem tempo → appenda a estimativa ao fim, preferindo conteúdo real
- *      (body cacheado em `opts.bodiesDir`, #6739) sobre a heurística de título
- *      (ver `estimateUseMelhorTempoDetailed`).
- *   3. Normaliza `— X min` → `(X min)` (formato canônico, #2450).
- *
- * O editor pode ajustar a estimativa no gate Stage 2 → Stage 4. O lint
- * `use-melhor-tempo` (Stage 4, error) garante que nenhum item chegue sem tempo.
+ * Renderiza a seção USE MELHOR. Desde o #14718 (pedido do editor, edição
+ * 261204) a descrição NÃO leva mais o tempo estimado "(N min)": o que vier
+ * no `summary` é removido (`stripUseMelhorTempo`) e nada é injetado. Até o
+ * #14718 esta função injetava a estimativa (#2447/#2450/#6739).
  *
  * Finding 3 (#2464): retorna "" quando TODOS os items são inválidos (sem url/title).
  * Sem esse guard, o header "🛠️ USE MELHOR" seria emitido órfão sem itens.
- *
- * @param opts.bodiesDir Diretório do cache de bodies HTML intra-edição
- *   (`_internal/_forensic/link-verify-bodies`, #717/#6739). Ausente/null →
- *   comportamento pré-#6739 (só heurística de título). Lookup é por `a.url`
- *   exato — best-effort: quando o body foi cacheado sob a `final_url`
- *   pós-redirect, o lookup erra o cache e cai pro fallback de título (mesma
- *   degradação fail-soft de qualquer cache miss aqui, nunca bloqueia).
- * @param opts.instrumentation Array (mutado in-place) que recebe 1 entry por
- *   item processado — `{ url, title, estimate, source }`. Caller decide se
- *   persiste (`_internal/use-melhor-tempo-source.json`, #6739) pra medir
- *   depois quanto ainda sai de `title-heuristic`.
  */
-export function renderUseMelhorSection(
-  items: ArticleLike[],
-  opts: { bodiesDir?: string | null; instrumentation?: UseMelhorTempoInstrumentationEntry[] } = {},
-): string {
+export function renderUseMelhorSection(items: ArticleLike[]): string {
   if (items.length === 0) return "";
   const header = `**🛠️ USE MELHOR**`;
   const lines: string[] = [header, ""];
   let validCount = 0;
-  const estimateFor = (title: string, url: string): { estimate: string; source: UseMelhorTempoSource } => {
-    const bodyHtml = opts.bodiesDir ? loadCachedBody(opts.bodiesDir, url) : null;
-    const result = estimateUseMelhorTempoDetailed(title, url, bodyHtml);
-    opts.instrumentation?.push({ url, title, estimate: result.estimate, source: result.source });
-    return result;
-  };
   for (const a of items) {
     if (!a.url || !a.title) continue;
     validCount++;
@@ -550,25 +509,11 @@ export function renderUseMelhorSection(
       const summaryIsEn = a.summary_lang === "en" || looksEnglish(a.summary, { minWords: 4 });
       const descPrefix = summaryIsEn ? "[TRADUZIR] " : "";
       // #2464 finding 4: cleanSummary pode retornar "" — evitar espaço à esquerda.
-      const cleanedSummary = cleanSummary(a.summary, a.title);
-      let desc = cleanedSummary ? descPrefix + cleanedSummary : "";
-
-      // #2450: normalizar `— X min` → `(X min)` primeiro (atalho editorial)
-      desc = normalizeDashToParens(desc);
-
-      // #2447/#6739: injetar estimativa auto se não tiver nenhuma.
-      // USE_MELHOR_TEMPO_RE importado do lint (finding 5 #2464 — sem cópia duplicada).
-      if (!USE_MELHOR_TEMPO_RE.test(desc)) {
-        const { estimate } = estimateFor(a.title, a.url);
-        desc = desc ? `${desc.trimEnd()} ${estimate}` : estimate;
-      }
-
-      lines.push(desc);
+      const cleanedSummary = stripUseMelhorTempo(cleanSummary(a.summary, a.title));
+      lines.push(cleanedSummary ? descPrefix + cleanedSummary : "[DESCRIÇÃO PENDENTE]");
     } else {
-      // Sem summary: injetar placeholder de tempo mínimo para o lint não bloquear.
-      // O editor vai preencher a descrição + ajustar o tempo no gate.
-      const { estimate } = estimateFor(a.title, a.url);
-      lines.push(`[DESCRIÇÃO PENDENTE] ${estimate}`);
+      // Sem summary: sentinel pro editor preencher no gate (`use-melhor-sentinel`, #2464).
+      lines.push("[DESCRIÇÃO PENDENTE]");
     }
     lines.push("");
   }
@@ -581,36 +526,13 @@ export function renderUseMelhorSection(
 }
 
 /**
- * #6739: persiste `_internal/use-melhor-tempo-source.json` com a fonte de
- * cada estimativa injetada (`wordcount` | `youtube` | `title-heuristic`) —
- * instrumentação pra medir depois quanto do USE MELHOR ainda sai de
- * placeholder de título em vez de estimativa real. Best-effort: nunca lança
- * (mesmo padrão fail-soft de qualquer `_internal/*` derivado — write falhar
- * não deve derrubar o stitch).
- */
-function writeUseMelhorTempoInstrumentation(
-  editionDir: string,
-  entries: UseMelhorTempoInstrumentationEntry[],
-): void {
-  try {
-    const internalDir = join(editionDir, "_internal");
-    mkdirSync(internalDir, { recursive: true });
-    writeFileSync(
-      join(internalDir, "use-melhor-tempo-source.json"),
-      JSON.stringify(entries, null, 2),
-      "utf8",
-    );
-  } catch {
-    // best-effort — instrumentação não deve bloquear o stitch.
-  }
-}
-
-/**
  * #7668 item 2: busca sob demanda pro USE MELHOR item que veio sem body
  * cacheado. Chamado apenas em cache miss (1 GET por item, 3–4 por edição).
+ * Desde o #14718 o body não mede mais tempo de leitura; segue servindo os
+ * checks que leem o body cacheado do USE MELHOR (marcador de patrocínio, #10169).
  *
- * Fail-soft invariável: qualquer falha de rede/status/timeout vira `null` —
- * o item cai na heurística de título e o stitch continua. Reusa
+ * Fail-soft invariável: qualquer falha de rede/status/timeout vira `null` e
+ * o stitch continua. Reusa
  * `saveCachedBody` pra que execuções seguintes reutilizem o body (evita
  * refetch repetido entre `stitch` e `verify-dates`).
  *
@@ -650,13 +572,10 @@ export async function fetchBodyForCache(
 
 /**
  * #7668 item 2: prefetch sob demanda dos bodies dos itens USE MELHOR que
- * ainda não estão cacheados. Chamado no caller (`stitchNewsletter`) antes do
- * `renderUseMelhorSection` síncrono — o body precisa estar no cache quando
- * `estimateFor` ler, e `renderUseMelhorSection` não pode ser async sem
- * quebrar `stitchNewsletter` e seus testes.
+ * ainda não estão cacheados, no `main()` do CLI antes do stitch.
  *
  * Fail-soft total: cada item é independente — um que falhar de rede/status/
- * timeout simplesmente cai na heurística de título e o stitch continua. Os
+ * timeout fica sem body e o stitch continua. Os
  * bodies que chegam são salvos via `saveCachedBody` pra que execuções
  * seguintes (verify-dates, re-stitch) reutilizem, sem refetch repetido.
  */
@@ -769,33 +688,8 @@ export function stitchNewsletter(input: StitchInput): string {
   // #1855: tutoriais EN agora aparecem (revert do PT-only #1632) — mesma regra
   // [TRADUZIR]-na-descrição das demais seções. O mínimo de 2 itens é garantido
   // upstream pelo promoteUseMelhorToMinimum em apply-stage2-caps.
-  // #2447/#2450: USE MELHOR recebe tratamento especial — injetar estimativa de
-  // tempo auto-gerada `(X min)` quando a descrição ainda não tem tempo, e
-  // normalizar `— X min` → `(X min)` para garantir formato canônico de parênteses.
-  // #6739: prefere tempo real (word count / duração de vídeo) sobre a heurística
-  // de título quando o body cacheado do Stage 1 está disponível — instrumentado
-  // em `_internal/use-melhor-tempo-source.json` pra medir depois quanto ainda
-  // sai de `title-heuristic`.
-  const useMelhorTempoInstrumentation: UseMelhorTempoInstrumentationEntry[] = [];
-  const useMelhorBodiesDir = join(input.editionDir, "_internal", "_forensic", "link-verify-bodies");
-  // #7668 item 2: fallback de busca sob demanda ANTES do render. O body
-  // cacheado do Stage 1 é a fonte primária, mas URLs que passaram pelo browser
-  // fallback (ou por paths HEAD-only) podem sair sem body — e o cache miss
-  // caía silenciosamente na heurística de título, saindo `(5 min)` para tudo.
-  // 1 GET por item de USE MELHOR (3–4 por edição) é barato perto de publicar
-  // um número errado. `fetchBodyForCache` é fail-soft e reusa `saveCachedBody`
-  // pra que execuções seguintes reutilizem o body (evita refetch repetido).
-  // O prefetch (`prefetchUseMelhorBodies`, async) roda no `main()` do CLI,
-  // ANTES desta função — não aqui: `stitchNewsletter` é SÍNCRONA e 55 arquivos
-  // de teste dependem dessa assinatura. A versão anterior desta PR tinha o
-  // `await` aqui dentro (TS1308, `await` fora de função async), o que fazia o
-  // tsx nem compilar o módulo e derrubava os 5 arquivos de teste que o
-  // importam — o "test: fail" do CI era isso, não os testes em si.
-  const useMelhor = renderUseMelhorSection(approved.use_melhor ?? [], {
-    bodiesDir: useMelhorBodiesDir,
-    instrumentation: useMelhorTempoInstrumentation,
-  });
-  writeUseMelhorTempoInstrumentation(input.editionDir, useMelhorTempoInstrumentation);
+  // #14718: sem tempo estimado nas descrições (antes #2447/#2450/#6739).
+  const useMelhor = renderUseMelhorSection(approved.use_melhor ?? []);
   const lancamentos = renderSection("🚀", "LANÇAMENTO", "LANÇAMENTOS", approved.lancamento ?? []);
   // #1569 / #1629: RADAR é bucket único (Pesquisas + Outras Notícias fundidos
   // no categorize.ts). Editor pode re-ordenar no gate Stage 2.
@@ -1097,9 +991,9 @@ async function main(): Promise<number | void> {
     });
 
     // #7668 item 2: fallback de busca sob demanda dos bodies de USE MELHOR,
-    // ANTES do stitch. Aqui, no caller assíncrono, porque `stitchNewsletter`
-    // é síncrona por contrato (ver comentário lá). Fail-soft: item sem body
-    // continua caindo na heurística de título, como antes.
+    // ANTES do stitch (`stitchNewsletter` é síncrona). Desde o #14718 o body
+    // não mede tempo; serve aos checks do Stage 4 que leem o body cacheado
+    // (marcador de patrocínio, #10169). Fail-soft: item sem body segue.
     const approvedForPrefetch = JSON.parse(readFileSync(approvedCappedPath, "utf8")) as { use_melhor?: ArticleLike[] };
     await prefetchUseMelhorBodies(
       approvedForPrefetch.use_melhor ?? [],
