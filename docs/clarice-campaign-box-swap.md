@@ -13,7 +13,9 @@ suspender, atualizar HTML, verificar e reagendar. Este exemplo é ilustrativo;
 a campanha deve ainda estar queued/scheduled. Não se aplica a campanhas enviadas.
 
 `--swap-box` aceita título exato (sensível a maiúsculas/minúsculas) ou posição a partir de
-1 entre TODOS os painéis de box do HTML mensal, incluindo livros e cadastro.
+1 entre TODOS os painéis de box do HTML mensal, incluindo livros, cadastro (ciclos
+antigos) e o box de produto entre D2 e D3 (#14703). A troca é por painel
+renderizado, não pelo label do draft.
 Títulos duplicados exigem posição. Erros mostram as posições e títulos disponíveis.
 O snippet usa o formato habitual: título bold, corpo e link de CTA. É renderizado
 com o layout mensal de Divulgação; tags Amazon são reescritas para Clarice.

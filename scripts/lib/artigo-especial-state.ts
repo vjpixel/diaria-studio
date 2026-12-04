@@ -20,7 +20,12 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 
-export type ChannelStatus = "pending" | "done" | "failed";
+/**
+ * `skipped` (#14734): canal pulado DE PROPÓSITO pelo editor (decisão no gate),
+ * terminal como `done` — sem ele o canal ficava `pending` para sempre,
+ * indistinguível de "ainda falta fazer" numa nova rodada.
+ */
+export type ChannelStatus = "pending" | "done" | "failed" | "skipped";
 
 /**
  * Canais do artigo especial. `email` (#7659) é o 5º — o broadcast Kit pros
@@ -42,7 +47,7 @@ export interface ChannelState {
    *  publish-linkedin.ts — usam null aqui e confiam no worker_queue_key gravado
    *  no store próprio, não neste arquivo). */
   url: string | null;
-  /** Motivo da falha, quando `status === "failed"`. */
+  /** Motivo da falha (`status === "failed"`) ou do pulo (`status === "skipped"`). */
   reason: string | null;
 }
 
@@ -136,7 +141,7 @@ export function parseChannelStates<C extends string>(
     const raw = rawChannels[ch];
     if (raw && typeof raw === "object") {
       const r = raw as Partial<ChannelState>;
-      if (r.status === "pending" || r.status === "done" || r.status === "failed") {
+      if (r.status === "pending" || r.status === "done" || r.status === "failed" || r.status === "skipped") {
         channels[ch] = {
           status: r.status,
           attemptedAt: typeof r.attemptedAt === "string" ? r.attemptedAt : "",
@@ -173,6 +178,8 @@ export type ChannelDecision = { action: "run" } | { action: "skip"; reason: stri
  *     (falha é sempre retentável, sem precisar de `--force`).
  *   - `status === "done"` sem `force` → skip (já feito — idempotência real).
  *   - `status === "done"` com `force` → roda de novo.
+ *   - `status === "skipped"` (#14734, pulado pelo editor) → skip, terminal como
+ *     `done`; `force` roda de novo (o editor mudou de ideia).
  */
 export function decideChannelAction<C extends string>(
   state: { channels: Partial<Record<C, ChannelState>> },
@@ -187,6 +194,12 @@ export function decideChannelAction<C extends string>(
       reason: `Canal "${channel}" já está marcado como concluído (${ch.attemptedAt}${ch.url ? `, ${ch.url}` : ""}). Use --force para refazer.`,
     };
   }
+  if (ch.status === "skipped" && !force) {
+    return {
+      action: "skip",
+      reason: `Canal "${channel}" foi pulado pelo editor (${ch.attemptedAt}${ch.reason ? `: ${ch.reason}` : ""}). Use --force para fazer mesmo assim.`,
+    };
+  }
   return { action: "run" };
 }
 
@@ -198,6 +211,11 @@ export function buildDoneChannelState(attemptedAt: string, url: string | null): 
 /** Pura: monta o `ChannelState` de falha (não bloqueia os demais canais — fail-soft por canal). */
 export function buildFailedChannelState(attemptedAt: string, reason: string): ChannelState {
   return { status: "failed", attemptedAt, url: null, reason };
+}
+
+/** Pura (#14734): canal pulado de propósito pelo editor — terminal, com o motivo. */
+export function buildSkippedChannelState(attemptedAt: string, reason: string): ChannelState {
+  return { status: "skipped", attemptedAt, url: null, reason };
 }
 
 /**
