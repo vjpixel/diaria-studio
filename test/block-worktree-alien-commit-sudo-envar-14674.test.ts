@@ -377,4 +377,117 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("#14804: o `)` do padrão de `case` não fecha a subshell, o `cd` vale para o ramo", () => {
+    for (const c of [
+      // O caso da issue.
+      "(cd ../wt; case x in a) git commit -m x;; esac)",
+      // Formas do padrão: alternativa, `(` opcional, curinga, extglob.
+      "(cd ../wt; case x in a|b) git commit -m x;; esac)",
+      "(cd ../wt; case x in (a) git commit -m x;; esac)",
+      "(cd ../wt; case x in (a|b) git commit -m x;; esac)",
+      "(cd ../wt; case x in *) git commit -m x;; esac)",
+      "(cd ../wt; case x in @(a|b)) git commit -m x;; esac)",
+      "(cd ../wt; case x in a) true;; b|c) false;; *) git commit -m x;; esac)",
+      // `;&`, `;;&` e último ramo sem `;;`.
+      "(cd ../wt; case x in a) true;& b) git commit -m x;;& esac)",
+      "(cd ../wt; case x in a) git commit -m x; esac)",
+      "(cd ../wt; case x in a) git commit -m x\nesac)",
+      // Multilinha, com `in` em linha própria.
+      "(cd ../wt\ncase x\nin\n  a)\n    git commit -m x\n    ;;\nesac\n)",
+      // `case` aninhado em ramo, e git depois do `esac` interno.
+      "(cd ../wt; case x in a) case y in b) git commit -m x;; esac;; esac)",
+      "(cd ../wt; case x in a) case y in b) true;; esac; git commit -m x;; esac)",
+      // `case` depois de palavra reservada e dentro de `$( )`.
+      "(cd ../wt; if true; then case x in a) git commit -m x;; esac; fi)",
+      "out=$(cd ../wt; case x in a) git commit -m x;; esac)",
+      // Subshell dentro do ramo.
+      "case x in a) (cd ../wt; git commit -m x);; esac",
+      "case x in a) (cd ../wt && git commit -m x);; *) true;; esac",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), wt, JSON.stringify(c));
+    }
+  });
+
+  it("#14804: `$( )` no padrão de `case` roda e é lido como comando", () => {
+    // O bash expande o padrão (substituição de comando inclusive): o git roda.
+    for (const c of [
+      "case x in $(git commit -m x)) ;; esac",
+      "case x in a$(git commit -m x)) ;; esac",
+      "case x in a) ;; $(git commit -m x)) ;; esac",
+      "case x in a|$(git commit -m x)b) ;; esac",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), [base], JSON.stringify(c));
+    }
+    for (const c of [
+      "(cd ../wt; case x in $(git commit -m x)) ;; esac)",
+      "(cd ../wt; case x in a$(git commit -m x)) ;; esac)",
+      "(cd ../wt; case x in a) ;; $(git commit -m x)) ;; esac)",
+      "case x in $(cd ../wt; git commit -m x)) ;; esac",
+      // Depois da substituição o padrão segue: o `)` ainda abre o ramo.
+      "(cd ../wt; case x in a$(true)b) git commit -m x;; esac)",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), wt, JSON.stringify(c));
+    }
+    // A substituição não vaza o `cd` dela para o ramo.
+    assert.deepEqual(commitTargetDirs("case x in $(cd ../wt)) git commit -m x;; esac", base), [base]);
+    // `$` escapado ou entre aspas no padrão é texto.
+    for (const c of ["case x in \\$(git) echo commit;; esac", "case x in '$'(git) echo commit;; esac"]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+  });
+
+  it("#14804 controles: subshell real ainda restaura o cwd, com e sem `case`", () => {
+    for (const c of [
+      "(cd ../wt && ls); git commit -m x",
+      "(cd ../wt; case x in a) true;; esac); git commit -m x",
+      "(cd ../wt; case x in a) true;; esac) ; git commit -m x",
+      "(cd ../wt; case x in (a) true;; esac)\ngit commit -m x",
+      "out=$(cd ../wt; case x in a) true;; esac); git commit -m x",
+      // Subshell dentro do ramo: o `cd` dele não vaza para o ramo.
+      "case x in a) (cd ../wt); git commit -m x;; esac",
+      "cd ../wt; case x in a) (cd ..; true); git commit -m x;; esac",
+      // `case` entre aspas é palavra comum: o `)` segue fechando a subshell.
+      '(cd ../wt; echo "case" x in a); git commit -m x',
+      "(cd ../wt; echo case x in a); git commit -m x",
+    ]) {
+      const expected = c.startsWith("cd ../wt;") ? wt : [base];
+      assert.deepEqual(commitTargetDirs(c, base), expected, JSON.stringify(c));
+    }
+    // Padrão e palavra do `case` nunca viram comando.
+    for (const c of ["case x in git|commit) echo;; esac", "case x in (git) echo commit;; esac", "case git in commit) echo x;; esac"]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+  });
+
+  it("hook: `(cd <wt-alheio>; case x in a) git commit;; esac)` é negado (#14804)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14804-"));
+    try {
+      const mainRepo = join(tmp, "main");
+      const wtDir = join(tmp, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      git(["init", "-q"], mainRepo);
+      git(["config", "user.email", "test@example.com"], mainRepo);
+      git(["config", "user.name", "Test"], mainRepo);
+      writeFileSync(join(mainRepo, "README.md"), "x");
+      git(["add", "."], mainRepo);
+      git(["commit", "-q", "-m", "init"], mainRepo);
+      git(["branch", "develop/fix-14804"], mainRepo);
+      git(["worktree", "add", "-q", wtDir, "develop/fix-14804"], mainRepo);
+      const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14804");
+      for (const c of [
+        `(cd "${wtDir}"; case x in a) git commit -m x;; esac)`,
+        `(cd "${wtDir}"; case x in (a|b) git commit -m x;; *) true;; esac)`,
+      ]) {
+        assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, mainRepo, "sessao-dona"), undefined, c);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
