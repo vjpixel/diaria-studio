@@ -42,10 +42,12 @@ import { extractIndependentReviewHeadSha, extractIndependentReviewVerdict } from
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** #14667: `git patch-id --stable` do diff da PR (`<base>...<sha>`, três
- *  pontos) no checkout `cwd`. `null` em qualquer falha: commit ausente,
- *  base ausente, diff vazio. Falha aqui só desliga o transporte (re-review
- *  de sempre), nunca vira merge. */
+/** #14667: `git patch-id --verbatim` do diff da PR (`<base>...<sha>`, três
+ *  pontos) no checkout `cwd`. `--verbatim`, não `--stable`: o `--stable`
+ *  descarta espaço em branco, e um push só de espaço (string literal,
+ *  indentação de YAML/Python) herdaria o approve de um conteúdo diferente.
+ *  `null` em qualquer falha: commit ausente, base ausente, diff vazio. Falha
+ *  aqui só desliga o transporte (re-review de sempre), nunca vira merge. */
 export function prDiffPatchId(cwd: string, baseRef: string, sha: string): string | null {
   const diff = spawnSync("git", ["diff", `${baseRef}...${sha}`], {
     cwd,
@@ -54,7 +56,7 @@ export function prDiffPatchId(cwd: string, baseRef: string, sha: string): string
     maxBuffer: 256 * 1024 * 1024,
   });
   if (diff.error || diff.status !== 0 || !diff.stdout) return null;
-  const pid = spawnSync("git", ["patch-id", "--stable"], {
+  const pid = spawnSync("git", ["patch-id", "--verbatim"], {
     cwd,
     input: diff.stdout,
     encoding: "utf8",

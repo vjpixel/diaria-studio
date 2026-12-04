@@ -67,10 +67,11 @@ export const STALE_EXIT_CODE = 10;
 // SHAs esgotavam o teto e escalavam a PR (#14614, `re-review-esgotado`).
 //
 // Transporte = o diff da PR contra a base (`git diff <base>...<sha>`, três
-// pontos, mesmo diff do prompt de review) tem o MESMO `git patch-id --stable`
+// pontos, mesmo diff do prompt de review) tem o MESMO `git patch-id --verbatim`
 // no SHA revisado e no HEAD atual. Qualquer diferença de conteúdo (push novo,
-// resolução de conflito no merge, mudança vinda no próprio commit de merge)
-// muda o patch-id e cai no re-review de sempre.
+// inclusive só de espaço em branco, resolução de conflito no merge, mudança
+// vinda no próprio commit de merge) muda o patch-id e cai no re-review de
+// sempre. `--stable` não serve: ignora espaço em branco.
 
 /** Exit de `check-continuo-review-stale.ts` para "stale, mas o review cobre o
  *  mesmo diff": o chamador posta o marcador transportado e segue pro gate, sem
@@ -78,7 +79,7 @@ export const STALE_EXIT_CODE = 10;
  *  motivo de {@link STALE_EXIT_CODE}. */
 export const CARRY_OVER_EXIT_CODE = 11;
 
-/** Primeiro campo da saída de `git patch-id --stable` (`<patch-id> <commit>`);
+/** Primeiro campo da saída de `git patch-id --verbatim` (`<patch-id> <commit>`);
  *  `null` para saída vazia (diff vazio) ou fora do formato. */
 export function parsePatchIdOutput(stdout: string): string | null {
   const first = stdout.trim().split(/\s+/)[0] ?? "";

@@ -132,6 +132,17 @@ describe("#14667 — patch-id do diff da PR num repo git real", () => {
       const pushed = git(dir, "rev-parse", "HEAD");
       assert.notEqual(prDiffPatchId(dir, "master", pushed), pReviewed);
 
+      // push só de espaço em branco (fim de linha, indentação) → sem transporte.
+      // `--stable` daria o mesmo patch-id aqui; `--verbatim` não (review do #14776).
+      git(dir, "reset", "-q", "--hard", merged);
+      writeFileSync(join(dir, "a.txt"), "a\nmudança da PR \n");
+      git(dir, "commit", "-q", "-am", "só espaço no fim");
+      assert.notEqual(prDiffPatchId(dir, "master", git(dir, "rev-parse", "HEAD")), pReviewed, "espaço no fim de linha não pode herdar o approve");
+      git(dir, "reset", "-q", "--hard", merged);
+      writeFileSync(join(dir, "a.txt"), "a\n  mudança da PR\n");
+      git(dir, "commit", "-q", "-am", "só indentação");
+      assert.notEqual(prDiffPatchId(dir, "master", git(dir, "rev-parse", "HEAD")), pReviewed, "indentação não pode herdar o approve");
+
       // merge que também muda arquivo da PR (amend no commit de merge) → sem transporte
       git(dir, "reset", "-q", "--hard", merged);
       writeFileSync(join(dir, "c.txt"), "entrou escondido no merge\n");
