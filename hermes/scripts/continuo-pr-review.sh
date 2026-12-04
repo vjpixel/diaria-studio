@@ -585,6 +585,95 @@ register_pending_data_writes() {
   return 0
 }
 
+# #14773: volta no MESMO tick depois do update-branch do #13641. Antes, o
+# update-branch deixava o merge pro tick seguinte (2h depois); nesse intervalo
+# o master quase sempre recebia outro commit (regen da home, hubs, trens), o
+# tick seguinte achava a PR atrás de novo, fazia outro update-branch, e a PR
+# nunca mergeava pelo contínuo (#14721: 7 HEADs novos em 12h; 144 entradas
+# `base_not_fresh` no log). Agora, com o HEAD novo em mãos: espera o CI dele
+# (teto por PR e orçamento por tick), traz o approve pelo transporte do #14667
+# (`--carry-over-only`, que nunca consome tentativa de re-review) e roda o
+# portão de novo, frescor incluído. A janela entre o update e o merge cai de
+# 2h pra duração do CI. Uma volta só por PR por tick
+# (`BASE_REFRESH_RETRY_ACTIVE`): se a base andar de novo durante o CI, o
+# portão aninhado faz o update-branch `--no-wait` de antes e o merge fica pro
+# próximo tick. Qualquer coisa fora do caminho feliz (CI vermelho ou ainda
+# rodando no teto, fetch falhando, diff mudou e precisa de review de verdade)
+# só registra e devolve a PR ao fluxo normal do tick seguinte. A opção 3 da
+# issue (tolerar base que andou em arquivos disjuntos) ficou de fora de
+# propósito: é o risco que o #13470 fechou.
+# Teto por PR e orçamento do tick em segundos; 0 desliga a volta.
+BASE_REFRESH_WAIT_S="${BASE_REFRESH_WAIT_S:-1200}"
+BASE_REFRESH_WAIT_BUDGET_S="${BASE_REFRESH_WAIT_BUDGET_S:-2700}"
+BASE_REFRESH_POLL_S="${BASE_REFRESH_POLL_S:-60}"
+BASE_REFRESH_WAITED_S=0
+BASE_REFRESH_RETRY_ACTIVE=0
+BASE_REFRESH_RETRIED=0
+base_refresh_retry_available() {
+  [ "${BASE_REFRESH_RETRY_ACTIVE:-0}" -eq 0 ] || return 1
+  [ "${BASE_REFRESH_WAIT_S:-0}" -gt 0 ] || return 1
+  [ "$(( ${BASE_REFRESH_WAIT_BUDGET_S:-0} - ${BASE_REFRESH_WAITED_S:-0} ))" -gt 0 ] || return 1
+  return 0
+}
+retry_merge_after_base_refresh() {
+  local pr="$1" new_head="$2"
+  local remaining wait_s start now checks_out="" checks_rc=2 fetch_out="" fetch_rc=0 stale_out="" stale_rc=0
+  remaining=$(( ${BASE_REFRESH_WAIT_BUDGET_S:-0} - ${BASE_REFRESH_WAITED_S:-0} ))
+  wait_s="${BASE_REFRESH_WAIT_S:-0}"
+  [ "$remaining" -lt "$wait_s" ] && wait_s="$remaining"
+  if [ "$wait_s" -le 0 ]; then
+    return 0
+  fi
+  echo "[continuo-pr-review] PR #$pr: esperando o CI do HEAD novo ${new_head:0:12} no mesmo tick (até ${wait_s}s, #14773)" >&2
+  start=$(date +%s)
+  while :; do
+    set +e
+    checks_out=$(npx tsx scripts/check-pr-checks-gate.ts --pr "$pr" ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>&1)
+    checks_rc=$?
+    set -e
+    [ "$checks_rc" -eq 2 ] || break
+    now=$(date +%s)
+    [ $(( now - start )) -lt "$wait_s" ] || break
+    sleep "${BASE_REFRESH_POLL_S:-60}"
+  done
+  now=$(date +%s)
+  BASE_REFRESH_WAITED_S=$(( ${BASE_REFRESH_WAITED_S:-0} + now - start ))
+  if [ "$checks_rc" -ne 0 ]; then
+    echo "[continuo-pr-review] PR #$pr: CI do HEAD novo não ficou verde no mesmo tick (check-pr-checks-gate rc=$checks_rc, #14773) — merge fica pro próximo tick: ${checks_out:0:300}" >&2
+    log_infra_error "$pr" "base_refresh_ci_rc=$checks_rc" "volta no mesmo tick sem merge: CI do HEAD novo ${new_head:0:12} não ficou verde: ${checks_out:0:300}"
+    return 0
+  fi
+  # O HEAD novo nasceu no GitHub depois do `git fetch` do início do tick: sem
+  # buscá-lo, o patch-id do transporte sai nulo e o approve não é transportado.
+  set +e
+  fetch_out=$(git -C "${REVIEW_CWD:-.}" fetch origin -q 2>&1)
+  fetch_rc=$?
+  set -e
+  if [ "$fetch_rc" -ne 0 ]; then
+    echo "[continuo-pr-review] PR #$pr: fetch do HEAD novo falhou (rc=$fetch_rc, #14773) — merge fica pro próximo tick: $fetch_out" >&2
+    INFRA_ERRORS=$((INFRA_ERRORS + 1))
+    log_infra_error "$pr" "base_refresh_fetch_rc=$fetch_rc" "$fetch_out"
+    return 0
+  fi
+  set +e
+  stale_out=$(npx tsx scripts/check-continuo-review-stale.ts --pr "$pr" --git-cwd "${REVIEW_CWD:-.}" --carry-over-only 2>/dev/null)
+  stale_rc=$?
+  set -e
+  if [ "$stale_rc" -ne 11 ]; then
+    echo "[continuo-pr-review] PR #$pr: HEAD novo sem transporte de review (rc=$stale_rc, #14773) — fica pro fluxo normal do próximo tick: ${stale_out:0:300}" >&2
+    log_infra_error "$pr" "base_refresh_no_carry_rc=$stale_rc" "volta no mesmo tick sem merge: ${stale_out:0:300}"
+    return 0
+  fi
+  if ! post_review_carry_over "$pr" "$stale_out"; then
+    return 0
+  fi
+  BASE_REFRESH_RETRIED=$(( ${BASE_REFRESH_RETRIED:-0} + 1 ))
+  BASE_REFRESH_RETRY_ACTIVE=1
+  try_merge_gate "$pr"
+  BASE_REFRESH_RETRY_ACTIVE=0
+  return 0
+}
+
 # #6926: portão de merge — chama scripts/check-continuo-merge-gate.ts
 # (lógica pura em scripts/lib/continuo-merge-gate.ts) e age no veredito.
 # NUNCA invocado de dentro do `--allowedTools` da sessão do modelo (essa
@@ -722,14 +811,32 @@ try_merge_gate() {
         # aborta o tick: vira log append-only + linha no stderr, e o
         # resolvedor de travadas cuida do conflito parado como sempre.
         if [ "$FRESH_BEHIND" -eq 1 ]; then
+          # #14773: com a volta no mesmo tick disponível (ver
+          # `retry_merge_after_base_refresh`), o update-branch ESPERA o HEAD
+          # novo (sem `--no-wait`, até 90s) — a espera do CI precisa do SHA
+          # novo. Já dentro da volta, ou sem orçamento, segue o `--no-wait`
+          # de antes: o merge fica pro tick seguinte. `declare -F`: os testes
+          # que extraem só `try_merge_gate` (#13470/#13641) seguem no `--no-wait`.
+          local upd_wait_flag="--no-wait"
+          if declare -F base_refresh_retry_available >/dev/null && base_refresh_retry_available; then
+            upd_wait_flag=""
+          fi
           set +e
           UPD_OUT=$(npx tsx scripts/gh-pr-update-branch.ts --pr "$pr" --expected-head "$REVIEWED_HEAD_SHA" \
-            --no-wait ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>&1)
+            ${upd_wait_flag:+"$upd_wait_flag"} ${TARGET_REPO:+--repo "$TARGET_REPO"} 2>&1)
           UPD_RC=$?
           set -e
           if [ "$UPD_RC" -eq 0 ]; then
             BASE_REFRESHED=$((${BASE_REFRESHED:-0} + 1))
             echo "[continuo-pr-review] PR #$pr: base trazida pra branch (update-branch, #13641) — re-review e CI rodam sobre a base nova: $UPD_OUT" >&2
+            if [ -z "$upd_wait_flag" ]; then
+              local upd_outcome upd_head_after
+              upd_outcome=$(printf '%s' "$UPD_OUT" | jq -r '.outcome // empty' 2>/dev/null) || upd_outcome=""
+              upd_head_after=$(printf '%s' "$UPD_OUT" | jq -r '.headAfter // empty' 2>/dev/null) || upd_head_after=""
+              if [ "$upd_outcome" = "updated" ] && [ -n "$upd_head_after" ]; then
+                retry_merge_after_base_refresh "$pr" "$upd_head_after"
+              fi
+            fi
           else
             echo "[continuo-pr-review] PR #$pr: update-branch falhou (rc=$UPD_RC, #13641) — PR segue atrás da base: $UPD_OUT" >&2
             log_infra_error "$pr" "base_refresh_rc=$UPD_RC" "update-branch após recusa por base velha falhou: $UPD_OUT"
@@ -1289,6 +1396,8 @@ NOTIFY=0
 LOCK_NOTE=""
 [ "$LOCK_BLOCKED" -gt 0 ] 2>/dev/null && LOCK_NOTE=" bloqueadas-por-lock=$LOCK_BLOCKED"
 [ "${BASE_REFRESHED:-0}" -gt 0 ] 2>/dev/null && LOCK_NOTE="$LOCK_NOTE base-trazida=$BASE_REFRESHED"
+# #14773: voltas ao portão no mesmo tick depois do update-branch.
+[ "${BASE_REFRESH_RETRIED:-0}" -gt 0 ] 2>/dev/null && LOCK_NOTE="$LOCK_NOTE volta-no-tick=$BASE_REFRESH_RETRIED"
 
 SUMMARY="[continuo-pr-review] fim — revisadas=$REVIEWED mergeadas=$MERGED escaladas=$ESCALATED rejeitadas=$REJECTED falhas=$((FAILED+INFRA_ERRORS))$LOCK_NOTE"
 # O resumo sempre vai pro log (stderr), mesmo em rodada silenciosa — o
