@@ -8,20 +8,18 @@
  * Por que existe: na edição 261006 mover um item do RADAR pro USE MELHOR foi
  * feito à mão e quebrou 3 checks em sequência: `url-bucket` (gate-blocking —
  * o objeto precisa mudar de bucket em `01-approved.json` E em
- * `01-approved-capped.json`), `use-melhor-tempo` (USE MELHOR exige "(N min)")
- * e `intro-count-consistent` (intro "selecionei os N").
+ * `01-approved-capped.json`), o tempo de leitura (então exigido no USE MELHOR;
+ * aposentado no #14718) e `intro-count-consistent` (intro "selecionei os N").
  *
  * O que ESTE script faz (mecânico, num lote verificado — #9188):
  *   1. `02-reviewed.md`: tira o bloco do item (linha do link + descrição) da
  *      seção de origem e o anexa ao fim da seção de destino; seção de origem
  *      que fica vazia é removida (header + `---`); headers singular/plural
  *      ajustados à contagem nova (LANÇAMENTO/LANÇAMENTOS, VÍDEO/VÍDEOS);
- *   2. tempo de leitura: indo pro USE MELHOR sem "(N min)" na descrição, exige
- *      `--tempo N` (minutos) e anexa " (N min)". Sem `--tempo` (#10765), o CLI
- *      busca o corpo da página e MEDE (`measureTempoForMove`: wordcount/
- *      youtube/passos), registrando a fonte pro gate; sem corpo, cai na
- *      heurística de título COM aviso (nunca silencioso). Saindo do USE MELHOR, o "(N min)" do
- *      fim da descrição é removido (as outras seções não usam);
+ *   2. tempo de leitura (#14718): nenhuma seção mostra mais "(N min)". Entrando
+ *      no USE MELHOR ou saindo dele, o tempo que a descrição ainda trouxer é
+ *      removido (`stripUseMelhorTempo`). `--tempo` foi aposentado: é aceito e
+ *      ignorado, com aviso;
  *   3. intro "selecionei os N": recalculada se a contagem real mudou
  *      (`replaceIntroClaimedCount`, mesma fonte do invariante);
  *   4. `_internal/01-approved.json` e `01-approved-capped.json`: objeto movido
@@ -41,7 +39,7 @@
  *
  * Uso:
  *   npx tsx scripts/move-pool-item.ts --edition-dir data/editions/2610/261006 \
- *     --url https://exemplo.com/guia --to use_melhor --tempo 8 [--dry-run]
+ *     --url https://exemplo.com/guia --to use_melhor [--dry-run]
  *
  * Exit: 0 ok; 2 uso errado ou movimento recusado (nada gravado).
  */
@@ -57,14 +55,10 @@ import {
   stripEmojiPrefix,
   type SectionBucket,
 } from "./lib/section-naming.ts";
-import { USE_MELHOR_TEMPO_RE } from "./lib/lint-checks/use-melhor-tempo.ts";
+import { USE_MELHOR_TEMPO_RE, stripUseMelhorTempo } from "./lib/lint-checks/use-melhor-tempo.ts";
 import { countSelectedItems, lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts";
 import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.ts";
 import { readUseMelhorPostState, USE_MELHOR_MOVED_FROM_KEY } from "./lib/use-melhor-post.ts";
-import { estimateUseMelhorTempoDetailed } from "./lib/use-melhor-curation.ts";
-import { loadCachedBody } from "./lib/url-body-cache.ts";
-import { fetchBodyForCache } from "./stitch-newsletter.ts";
-import { readTempoArtifact, writeTempoArtifact } from "./lib/use-melhor-tempo-refresh.ts";
 import { intentionalErrorJsonPath, isIntentionalErrorPlaceholder, loadIntentionalErrorJson } from "./lib/intentional-errors.ts";
 import { sectionKeyFromLocation, sectionTexts } from "./lib/intentional-error-sections.ts";
 import { countWholeWord } from "./replant-intentional-error.ts";
@@ -262,23 +256,6 @@ function itemBlocks(lines: string[], sec: SectionRange): Array<{ start: number; 
 }
 
 /**
- * #10881 item 1: troca o PRIMEIRO tempo de leitura da linha por `N`,
- * preservando a forma em que ele aparece — "(N min…)" vira "(N min)",
- * "– N min" vira "– N min", "~N min" vira "N min". Sem tempo reconhecível,
- * devolve a linha intacta. @pure
- */
-const INLINE_TEMPO_RE = /\(\s*~?\s*\d+\s*min[^)]*\)|([–—])\s*~?\s*\d+\s*min\b|~\s*\d+\s*min\b/;
-
-export function replaceInlineTempo(line: string, minutes: number): string {
-  return line.replace(
-    INLINE_TEMPO_RE,
-    (_m, dash: string | undefined) => (_m.startsWith("(") ? `(${minutes} min)` : dash ? `${dash} ${minutes} min` : `${minutes} min`),
-  );
-}
-
-const TEMPO_SUFFIX_RE = /\s*(?:\(\s*~?\s*\d+\s*min[^)]*\)|[–—]\s*~?\s*\d+\s*min(?:\s+de\s+leitura)?)\s*$/;
-
-/**
  * `wrong_value` verificável do erro intencional da edição, ou `null` quando não
  * há o que conferir: JSON ausente, `no_error`, valor vazio ou placeholder
  * `{PREENCHER ...}` (#14278 — o placeholder nunca aparece no texto, e o
@@ -341,7 +318,7 @@ export function intentionalErrorMovedNextSteps(
 export interface MdMoveResult {
   md: string;
   from: SectionBucket;
-  tempo_added: string | null;
+  /** #14718: o bloco trazia "(N min)" e ele foi removido (entrando ou saindo do USE MELHOR). */
   tempo_removed: boolean;
   source_section_removed: boolean;
   intro_count: { before: number; after: number } | null;
@@ -418,15 +395,9 @@ export function reconcileIntroCount(md: string): { md: string; intro_count: { be
 
 /**
  * Pure: move o bloco do item com `url` pra seção `to`. Lança (sem efeito) se
- * o item não está numa seção do pool, já está em `to`, a seção `to` não existe,
- * ou vai pro USE MELHOR sem tempo e sem `tempo`.
+ * o item não está numa seção do pool, já está em `to` ou a seção `to` não existe.
  */
-export function moveItemInReviewedMd(
-  md: string,
-  url: string,
-  to: SectionBucket,
-  opts: { tempo?: number; replaceTempo?: boolean } = {},
-): MdMoveResult {
+export function moveItemInReviewedMd(md: string, url: string, to: SectionBucket): MdMoveResult {
   const eol = md.includes("\r\n") ? "\r\n" : "\n";
   const lines = md.replace(/\r\n/g, "\n").split("\n");
 
@@ -442,49 +413,27 @@ export function moveItemInReviewedMd(
   }
 
   const block = lines.slice(found.block.start, found.block.end);
-  let tempoAdded: string | null = null;
+  // #14718: o tempo estimado saiu da newsletter — entrando no USE MELHOR ou
+  // saindo dele, o "(N min)" que a descrição ainda trouxer é removido.
   let tempoRemoved = false;
-  const hasTempo = USE_MELHOR_TEMPO_RE.test(block.join(" "));
-  if (to === "use_melhor" && (!hasTempo || (opts.replaceTempo && opts.tempo !== undefined))) {
-    if (opts.tempo === undefined) {
-      throw new Error(
-        `o item vai pro USE MELHOR sem tempo de leitura na descrição — passe --tempo N (minutos) ` +
-          `(o CLI mede sozinho quando --tempo é omitido; lint use-melhor-tempo, #2372).`,
-      );
-    }
-    tempoAdded = `(${opts.tempo} min)`;
-    if (hasTempo) {
-      // #10765: tempo manual pré-existente é SUBSTITUÍDO pelo medido (sufixo ou inline).
-      const last = block.length - 1;
-      const stripped = block[last].replace(TEMPO_SUFFIX_RE, "");
-      if (stripped !== block[last]) block[last] = stripped;
-      else {
-        // #10881 item 1: tempo no MEIO da linha, em qualquer das 3 formas
-        // que USE_MELHOR_TEMPO_RE aceita ("(N min)", "– N min", "~N min").
-        // A troca antiga só cobria a forma entre parênteses: nas outras o
-        // texto não mudava, mas `tempo_added` e o `md_tempo` registrado
-        // diziam o valor novo.
-        const i = block.findIndex((l) => USE_MELHOR_TEMPO_RE.test(l));
-        const antes = block[i];
-        block[i] = replaceInlineTempo(antes, opts.tempo);
-        if (!INLINE_TEMPO_RE.test(antes)) {
-          throw new Error(
-            `não consegui substituir o tempo de leitura existente no item (${antes.trim()}) — ajuste à mão ou passe --tempo igual ao do texto.`,
-          );
-        }
-        tempoAdded = null;
+  if (to === "use_melhor" || from === "use_melhor") {
+    for (let k = 1; k < block.length; k++) {
+      const stripped = stripUseMelhorTempo(block[k]);
+      if (stripped !== block[k] && stripped.trim() !== "") {
+        block[k] = stripped;
+        tempoRemoved = true;
       }
     }
-    if (tempoAdded) {
-      const last = block.length - 1;
-      block[last] = `${block[last].replace(/\s+$/, "")} ${tempoAdded}`;
-    } else tempoAdded = `(${opts.tempo} min)`;
-  } else if (from === "use_melhor" && to !== "use_melhor") {
-    const last = block.length - 1;
-    const stripped = block[last].replace(TEMPO_SUFFIX_RE, "");
-    if (stripped !== block[last] && stripped.trim() !== "") {
-      block[last] = stripped;
-      tempoRemoved = true;
+    // Formato inline (link + descrição na mesma linha): a 1ª linha também.
+    if (USE_MELHOR_TEMPO_RE.test(block[0].replace(/^.*?\]\([^)]*\)\**/, ""))) {
+      const m = block[0].match(/^(.*?\]\([^)]*\)\**)(.*)$/);
+      if (m) {
+        const rest = stripUseMelhorTempo(m[2]);
+        if (rest !== m[2]) {
+          block[0] = m[1] + rest;
+          tempoRemoved = true;
+        }
+      }
     }
   }
 
@@ -506,7 +455,6 @@ export function moveItemInReviewedMd(
   return {
     md: eol === "\r\n" ? out.replace(/\n/g, "\r\n") : out,
     from,
-    tempo_added: tempoAdded,
     tempo_removed: tempoRemoved,
     source_section_removed: sourceRemoved,
     intro_count: introCount,
@@ -521,7 +469,6 @@ export interface MovePoolItemResult {
   to: SectionBucket;
   dry_run: boolean;
   rewritten: string[];
-  tempo_added: string | null;
   tempo_removed: boolean;
   source_section_removed: boolean;
   intro_count: { before: number; after: number } | null;
@@ -533,7 +480,7 @@ export function movePoolItem(
   editionDir: string,
   url: string,
   to: SectionBucket,
-  opts: { tempo?: number; replaceTempo?: boolean; dryRun?: boolean } = {},
+  opts: { dryRun?: boolean } = {},
 ): MovePoolItemResult {
   if (!POOL_BUCKETS.includes(to)) {
     throw new Error(`--to precisa ser um de ${POOL_BUCKETS.join("|")} (recebido: ${to})`);
@@ -544,7 +491,7 @@ export function movePoolItem(
   if (!existsSync(mdPath)) throw new Error(`02-reviewed.md não encontrado em ${editionDir}`);
 
   // 0. Tudo validado em memória antes de gravar qualquer coisa.
-  const mdResult = moveItemInReviewedMd(readFileSync(mdPath, "utf8"), url, to, { tempo: opts.tempo, replaceTempo: opts.replaceTempo });
+  const mdResult = moveItemInReviewedMd(readFileSync(mdPath, "utf8"), url, to);
 
   const approvedFiles = ["01-approved.json", "01-approved-capped.json"]
     .map((f) => resolve(internalDir, f))
@@ -613,50 +560,12 @@ export function movePoolItem(
     to,
     dry_run: dryRun,
     rewritten: writes.map((w) => w.path),
-    tempo_added: mdResult.tempo_added,
     tempo_removed: mdResult.tempo_removed,
     source_section_removed: mdResult.source_section_removed,
     intro_count: mdResult.intro_count,
     warnings,
     next_steps: nextSteps,
   };
-}
-
-/**
- * #10765 item 1: ao entrar no USE MELHOR, SEMPRE busca o corpo da página e MEDE
- * (wordcount/youtube/steps) — inclusive quando o item já traz "(N min)" manual
- * (caso Cowork). Sem `--tempo` o medido SUBSTITUI o texto existente; com
- * `--tempo` explícito a escolha manual é preservada e a medição só é
- * registrada pra comparação (`md_tempo` ≠ `estimate`), nunca passando por medida.
- * Fail-soft: sem corpo, `title-heuristic` (sinalizado no gate). Grava só o
- * corpo baixado no cache forense (nunca em `--dry-run`, #10881 item 1); a
- * medição quem grava é `recordTempoMeasurement`, depois do move bem-sucedido.
- */
-export async function measureTempoForMove(
-  editionDir: string,
-  url: string,
-  /** #10881 item 1: `--dry-run` não grava nada, nem o corpo baixado no cache forense. */
-  opts: { dryRun?: boolean; fetchBody?: typeof fetchBodyForCache } = {},
-): Promise<{ tempo: number; source: string; title: string; estimate: string }> {
-  const md = readFileSync(resolve(editionDir, "02-reviewed.md"), "utf8").replace(/\r\n/g, "\n").split("\n");
-  const found = locatePoolItem(md, url);
-  const title = md[found.block.start].match(/\[([^\]]+)\]\(/)?.[1] ?? "";
-  const bodiesDir = resolve(editionDir, "_internal", "_forensic", "link-verify-bodies");
-  const fetchBody = opts.fetchBody ?? fetchBodyForCache;
-  const body = loadCachedBody(bodiesDir, url) ?? (await fetchBody(bodiesDir, url, opts.dryRun !== true));
-  const { estimate, source } = estimateUseMelhorTempoDetailed(title, url, body);
-  return { tempo: Number(estimate.match(/\d+/)![0]), source, title, estimate };
-}
-
-/** Registra a medição no artifact lido pelo gate (`md_tempo` = o que o texto passa a dizer). */
-export function recordTempoMeasurement(
-  editionDir: string,
-  m: { url: string; title: string; estimate: string; source: string },
-  mdTempo: number,
-): void {
-  const entries = readTempoArtifact(editionDir).filter((e) => e.url !== m.url);
-  entries.push({ url: m.url, title: m.title, estimate: m.estimate, source: m.source, md_tempo: mdTempo });
-  writeTempoArtifact(editionDir, entries);
 }
 
 async function main(): Promise<void> {
@@ -667,40 +576,15 @@ async function main(): Promise<void> {
   const tempoRaw = args.tempo;
   if (!editionDir || !url || !to) {
     console.error(
-      "Uso: move-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--tempo N] [--dry-run]",
+      "Uso: move-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--dry-run]",
     );
     process.exit(2);
   }
-  let tempo: number | undefined;
-  if (tempoRaw !== undefined) {
-    tempo = Number(tempoRaw);
-    if (!Number.isInteger(tempo) || tempo <= 0) {
-      console.error(`move-pool-item: --tempo precisa ser inteiro positivo (minutos), recebido: ${tempoRaw}`);
-      process.exit(2);
-    }
-  }
   try {
     const dryRun = args["dry-run"] === "true";
-    const measureWarnings: string[] = [];
-    let measured: Awaited<ReturnType<typeof measureTempoForMove>> | null = null;
-    let replaceTempo = false;
-    if (to === "use_melhor") {
-      measured = await measureTempoForMove(resolve(editionDir), url, { dryRun });
-      if (tempo === undefined) {
-        tempo = measured.tempo;
-        replaceTempo = true;
-        if (measured.source === "title-heuristic") {
-          measureWarnings.push(`tempo (${tempo} min) ESTIMADO POR TÍTULO — corpo da página não mediu; confira no gate.`);
-        }
-      } else if (measured.source === "title-heuristic") {
-        measureWarnings.push(`--tempo ${tempo} mantido; corpo não mediu (só heurística de título: ${measured.tempo} min).`);
-      } else if (measured.tempo !== tempo) {
-        measureWarnings.push(`--tempo ${tempo} mantido (escolha manual); medido: ${measured.tempo} min (${measured.source}).`);
-      }
-    }
-    const result = movePoolItem(resolve(editionDir), url, to, { tempo, replaceTempo, dryRun });
-    if (measured && !dryRun) recordTempoMeasurement(resolve(editionDir), { url, ...measured }, tempo!);
-    for (const w of measureWarnings) console.error(`⚠️  ${w}`);
+    // #14718: o tempo estimado saiu da newsletter; `--tempo` é aceito e ignorado.
+    if (tempoRaw !== undefined) console.error(`⚠️  --tempo ignorado: o USE MELHOR não mostra mais o tempo estimado (#14718).`);
+    const result = movePoolItem(resolve(editionDir), url, to, { dryRun });
     for (const w of result.warnings) console.error(`⚠️  ${w}`);
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {

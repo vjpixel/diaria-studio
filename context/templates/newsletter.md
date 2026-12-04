@@ -52,7 +52,7 @@ Por que isso importa:
 **🛠️ USE MELHOR** (opcional, #1568 — omitir bloco inteiro se editor não selecionou candidato no gate. Posição #1633: antes de LANÇAMENTOS)
 
 **[Título acionável do item](URL)**
-[Frase descritiva curta em 1 linha — ferramenta/técnica, tempo estimado entre parênteses. #1634: título no idioma original, nunca traduzir]
+[Frase descritiva curta em 1 linha — ferramenta/técnica, SEM tempo estimado "(N min)" (#14718). #1634: título no idioma original, nunca traduzir]
 
 ---
 

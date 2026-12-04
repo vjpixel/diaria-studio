@@ -30,7 +30,7 @@ Regras:
 - **Texto puro:** sem markdown (`**`, `#`, `- `, link `[..](..)`), sem URL, sem emoji, sem seta (`→`, `←`), sem `[TRADUZIR]`.
 - **Não repetir o título.** O título já aparece na linha de cima; a descrição acrescenta.
 - **Nome próprio no original** (produto, empresa, modelo). O resto em português, mesmo quando a página é em inglês.
-- **USE MELHOR:** termine com a estimativa de tempo no formato `(X min)`, copiada de `current_description` quando ela trouxer uma. Se não trouxer, não invente: o script reaproveita a que existia.
+- **USE MELHOR:** sem estimativa de tempo. Não escreva `(X min)`, nem copie o de `current_description` (pedido do editor, #14718); o script tira o que sobrar.
 - **VÍDEOS:** diga do que o vídeo trata e quem fala, se o texto disser.
 - Sem as estruturas vetadas da casa: nada de "Não é X, é Y", abertura cenográfica, vocabulário inflado ("crucial", "revolucionário"), regra de três decorativa, gerúndio em cascata.
 

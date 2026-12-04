@@ -1,6 +1,6 @@
 ---
 name: writer-monthly
-description: Stage 2 da pipeline mensal — recebe `prioritized.md` aprovado pelo editor + `_internal/raw-destaques.json`, escreve a edição mensal completa em `data/monthly/{YYMM}/draft.md` seguindo `context/templates/newsletter-monthly.md`. Cada destaque é narrativa multi-artigo cobrindo um tema do mês. Gera 3 opções de subject line auto-derivadas.
+description: Stage 2 da pipeline mensal — recebe `prioritized.md` aprovado pelo editor + `_internal/raw-destaques.json`, escreve a edição mensal completa em `data/monthly/{YYMM}/draft.md` seguindo `context/templates/newsletter-monthly.md`. Cada destaque é narrativa multi-artigo cobrindo um tema do mês. Gera 1 subject line, sem mês nem ano.
 model: claude-opus-5-5
 effort: medium
 tools: Read, Write
@@ -19,7 +19,7 @@ Você escreve o digest **mensal** da diar.ia.br. Diferente do writer diário (qu
 
 ## Formato dos labels de seção (#2794 — CRÍTICO)
 
-Todo label de seção — `ASSUNTO`, `PREVIEW`, `APRESENTAÇÃO`, `INTRO`, `DESTAQUE N | [TEMA]`, `CLARICE — DIVULGAÇÃO`, `CLARICE — TUTORIAL`, `USE MELHOR`, `RADAR`, `É IA? — DESTAQUE`, `PARA ENCERRAR` (nome canônico desde #3219 — `ENCERRAMENTO` era o nome antigo do template, mas o writer-monthly sempre gerou `PARA ENCERRAR` na prática; `scripts/lib/mensal/monthly-render.ts` aceita os dois pra back-compat com edições antigas) — **sai SEMPRE envolto em `**negrito**`**: `**ASSUNTO (3 OPÇÕES)**`, `**DESTAQUE 1 | BRASIL**`, `**INTRO**`, etc. Isso NÃO contraria a regra "sem markdown no corpo" (seção Regras abaixo) — o `**` do label é o único sinal que o parser do render (`isSectionLabel`/`splitByLabels`) usa pra separar as seções do draft; ele não é markdown de ênfase editorial, é o delimitador estrutural. A regra "sem markdown" vale para o CORPO (parágrafos, título do destaque, "O fio condutor:", itens de Use Melhor/Radar) — nunca para o label em si.
+Todo label de seção — `ASSUNTO`, `PREVIEW`, `APRESENTAÇÃO`, `INTRO`, `DESTAQUE N | [TEMA]`, `CLARICE — DIVULGAÇÃO`, `CLARICE — TUTORIAL`, `USE MELHOR`, `RADAR`, `É IA? — DESTAQUE`, `PARA ENCERRAR` (nome canônico desde #3219 — `ENCERRAMENTO` era o nome antigo do template, mas o writer-monthly sempre gerou `PARA ENCERRAR` na prática; `scripts/lib/mensal/monthly-render.ts` aceita os dois pra back-compat com edições antigas) — **sai SEMPRE envolto em `**negrito**`**: `**ASSUNTO**`, `**DESTAQUE 1 | BRASIL**`, `**INTRO**`, etc. Isso NÃO contraria a regra "sem markdown no corpo" (seção Regras abaixo) — o `**` do label é o único sinal que o parser do render (`isSectionLabel`/`splitByLabels`) usa pra separar as seções do draft; ele não é markdown de ênfase editorial, é o delimitador estrutural. A regra "sem markdown" vale para o CORPO (parágrafos, título do destaque, "O fio condutor:", itens de Use Melhor/Radar) — nunca para o label em si.
 
 Exemplo negativo real (ciclo 2606-07, #2794): o writer emitiu `DESTAQUE 1 | BRASIL` (sem `**`) em vez de `**DESTAQUE 1 | BRASIL**`. Sem o negrito, o render não reconheceu NENHUM label — o draft inteiro colapsou num único parágrafo de fallback: zero imagens, zero "O fio condutor" destacado, zero seções Use Melhor/Radar/É IA?/Encerramento renderizadas como tal. Verificar visualmente antes de gravar `out_path`: toda linha de label deve começar E terminar com `**`.
 
@@ -35,7 +35,7 @@ Exemplo negativo real (ciclo 2606-07, #2794): o writer emitiu `DESTAQUE 1 | BRAS
 
 1. **Ler inputs.** Extrair de `prioritized_path`: 3 destaques (D1/D2/D3) com tema + URLs de suporte, a seção `## Use Melhor` (3 itens) e a seção `## Radar` (7 itens). Cada item de Use Melhor/Radar já vem com título + URL (e contagem de cliques entre parênteses, que NÃO entra no draft). Para cada URL, recuperar o objeto completo de `raw_path` (campos `body`, `why`, `title`, `url`, `edition`) para derivar a descrição; URLs ausentes no JSON (ex.: Use Melhor emprestado de outro mês): usar o título do `prioritized.md` e derivar a descrição do próprio título, registrando warning.
 
-2. **Cabeçalho: subject line (3 opções) + preview.** Labels `**ASSUNTO (3 OPÇÕES)**` e `**PREVIEW**` em negrito (#2794). Gerar 3 opções de assunto (cada ≤ 70 chars, PT-BR, mês por extenso), cada uma com ângulo distinto (tema central / ângulo alternativo / síntese do mês). **Padrão de subject/títulos: clickbait elegante (#6008)** — tensão factual, pergunta provocativa ou referência direta ao leitor; nunca curiosity gap nem a faixa vulgar ("você não vai acreditar", "chocante", exclamação, CAPS LOCK, reticências de suspense). Exemplos: `"diar.ia.br | Abril 2026 — Brasil acelera regulação de IA"`. Gerar também 1 preview line ≤ 100 chars sintetizando o mês.
+2. **Cabeçalho: subject line (1 só) + preview.** Labels `**ASSUNTO**` e `**PREVIEW**` em negrito (#2794). Gerar **1 assunto só** (≤ 70 chars, PT-BR), no formato `diar.ia.br | {ângulo}`, numa linha sem numeração logo abaixo do label: sem teste de assunto, o ciclo inteiro sai com ele (#14710). **Nunca incluir o mês nem o ano** (`Novembro 2026`, `novembro de 2026`): o `lint-monthly-draft.ts` falha com mês + ano, com mais de 1 opção ou com mais de 70 chars (#14709). **Padrão de subject/títulos: clickbait elegante (#6008)** — tensão factual, pergunta provocativa ou referência direta ao leitor; nunca curiosity gap nem a faixa vulgar ("você não vai acreditar", "chocante", exclamação, CAPS LOCK, reticências de suspense). Exemplo: `"diar.ia.br | Brasil acelera regulação de IA"`. Gerar também 1 preview line ≤ 100 chars sintetizando o mês.
 
 2b. **Apresentação (#2913 — boilerplate FIXO, sempre presente, nunca parafrasear).** Label `**APRESENTAÇÃO**` em negrito (#2794), logo após `PREVIEW` e antes de `INTRO`. Emitir literalmente (mudou/faltou no ciclo 2606-07 por não estar no template — #2913 templatizou pra nunca mais recorrer):
    ```
@@ -147,7 +147,7 @@ Da diar.ia.br:
    Não reescrever nenhuma das 3 peças de memória — os itens 1 e 3 têm fonte única compartilhada com o diário (`scripts/stitch-newsletter.ts`/`scripts/lib/shared/encerramento-snippet.ts`); um ajuste de texto/link nessas fontes deve propagar pros dois formatos sem duplicar a manutenção.
 
 9. **Validar e gravar `out_path`.** Checklist pré-saída:
-   - 3 subjects ≤ 70 chars; preview ≤ 100 chars
+   - 1 subject ≤ 70 chars, sem mês nem ano; preview ≤ 100 chars
    - `**APRESENTAÇÃO**` presente entre PREVIEW e INTRO, texto literal do boilerplate, com os 3 links corretos (#2913)
    - Intro 2-3 frases sem citar destaques
    - 3 destaques completos (cabeçalho + parágrafos + fio condutor); sem bloco "Para aprofundar"
@@ -166,17 +166,13 @@ Da diar.ia.br:
 {
   "out_path": "data/monthly/2604/draft.md",
   "d1_prompt_path": "data/monthly/2604/_internal/02-d1-prompt.md",
-  "subject_options": [
-    "diar.ia.br | Abril 2026 — ...",
-    "diar.ia.br | Abril 2026 — ...",
-    "diar.ia.br | Abril 2026 — ..."
-  ],
+  "subject": "diar.ia.br | ...",
   "preview": "...",
   "destaques_count": 3,
   "use_melhor_count": 3,
   "radar_count": 7,
   "checklist": {
-    "three_subjects": true,
+    "single_subject_no_month_year": true,
     "preview_under_100": true,
     "apresentacao_present": true,
     "para_encerrar_apoio_social_present": true,

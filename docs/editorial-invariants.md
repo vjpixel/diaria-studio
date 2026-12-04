@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 162 invariants.
+**Total**: 161 invariants.
 
 ## Static (estrutura do repo)
 
@@ -158,13 +158,12 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `top3-merit-warning` | item fora do top-3 com score ≥ maior do trio (warning-only) | #10792 |
 | `truncated-secondary-item-summary` | descrição de item secundário não termina em reticências de truncamento (#2596) | #2596 |
 | `use-melhor-carousel-stale` | carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — a regeração do pré-render falhou (ex.: Georgia ausente) e o Stage 5 pularia o 4º post (#10879, warning-only) | #10879 |
+| `use-melhor-cover-title-en` | capa do carrossel do 4º post (USE MELHOR) com título em inglês — sai sempre em português (#14720, warning-only) | #14720 |
 | `use-melhor-image-key-without-file` | 06-public-images.json com chave um_carousel_* de slide que não existe mais no disco — sobra de carrossel do 4º post com mais slides (#9795, warning-only) | #9795 |
 | `use-melhor-post-item-rendered` | item do 4º post (USE MELHOR) gravado em _internal/use-melhor-post.json saiu do USE MELHOR final — bloqueia o gate até realinhar seleção e ## um (#12898) | #9592 |
 | `use-melhor-sentinel` | itens USE MELHOR sem descrição real (sentinel [DESCRIÇÃO PENDENTE] presente, #2464) | #2464 |
 | `use-melhor-social-source` | Link do ## um corresponde à fonte selecionada (#13927) | #13927 |
-| `use-melhor-tempo` | cada item USE MELHOR tem estimativa de tempo na descrição (#2372) | #2372 |
-| `use-melhor-tempo-item-sem-medicao` | warning individual por item USE MELHOR com tempo estimado por título ou sem fonte de medição (#10765) | #10765 |
-| `use-melhor-tempo-title-heuristic-share` | itens USE MELHOR cuja estimativa veio de title-heuristic (body não cacheado) — sinal de qualidade, warning-only (#7668) | #7668 |
+| `use-melhor-tempo` | nenhum item USE MELHOR mostra tempo estimado "(N min)" — warning-only (#14718, antes exigia, #2372) | #14718 |
 | `use-melhor-um-isca` | 4º post (## um, USE MELHOR) fora do padrão de isca — diz quantos itens faltam, promete a lista inteira, chamada sem data ou fora do fim do 3º parágrafo, ou item com marcador de publieditorial sem confirmação no gate — warning-only (#11667) | #11667 |
 
 ## Stage 5 — Publicação (pós-dispatch)

@@ -117,14 +117,13 @@ import {
 } from "./stage-4/social.ts";
 import {
   checkUseMelhorCarouselStaleAtGate,
+  checkUseMelhorCoverTitlePt,
   checkUseMelhorIsca,
   checkUseMelhorPostItemRendered,
   checkUseMelhorPublicImageKeysHaveFiles,
   checkUseMelhorSentinel,
   checkUseMelhorSocialSource,
   checkUseMelhorTempoConsistent,
-  checkUseMelhorTempoItemSemMedicao,
-  checkUseMelhorTempoTitleHeuristicShare,
 } from "./stage-4/use-melhor.ts";
 
 export {
@@ -139,7 +138,6 @@ export {
 } from "./stage-4/social.ts";
 export {
   checkUseMelhorIsca,
-  checkUseMelhorTempoItemSemMedicao,
   checkUseMelhorSocialSource,
 } from "./stage-4/use-melhor.ts";
 export {
@@ -351,24 +349,10 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "use-melhor-tempo",
-    description: "cada item USE MELHOR tem estimativa de tempo na descrição (#2372)",
-    source_issue: "#2372",
+    description: "nenhum item USE MELHOR mostra tempo estimado \"(N min)\" — warning-only (#14718, antes exigia, #2372)",
+    source_issue: "#14718",
     stage: 4,
     run: checkUseMelhorTempoConsistent,
-  },
-  {
-    id: "use-melhor-tempo-title-heuristic-share",
-    description: "itens USE MELHOR cuja estimativa veio de title-heuristic (body não cacheado) — sinal de qualidade, warning-only (#7668)",
-    source_issue: "#7668",
-    stage: 4,
-    run: checkUseMelhorTempoTitleHeuristicShare,
-  },
-  {
-    id: "use-melhor-tempo-item-sem-medicao",
-    description: "warning individual por item USE MELHOR com tempo estimado por título ou sem fonte de medição (#10765)",
-    source_issue: "#10765",
-    stage: 4,
-    run: checkUseMelhorTempoItemSemMedicao,
   },
   {
     id: "narrative-not-generic-placeholder",
@@ -664,6 +648,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: (editionDir) => checkUseMelhorPostItemRendered(editionDir),
   },
   {
+    id: "use-melhor-cover-title-en",
+    description: "capa do carrossel do 4º post (USE MELHOR) com título em inglês — sai sempre em português (#14720, warning-only)",
+    source_issue: "#14720",
+    stage: 4,
+    run: (editionDir) => checkUseMelhorCoverTitlePt(editionDir),
+  },
+  {
     id: "use-melhor-carousel-stale",
     description: "carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — a regeração do pré-render falhou (ex.: Georgia ausente) e o Stage 5 pularia o 4º post (#10879, warning-only)",
     source_issue: "#10879",
@@ -823,13 +814,13 @@ export {
   checkCarouselTextOverflow,
   checkCurtoXWeightInvariant,
   checkUseMelhorPostItemRendered,
+  checkUseMelhorCoverTitlePt,
   checkUseMelhorPublicImageKeysHaveFiles,
   checkUseMelhorCarouselStaleAtGate,
   checkInstagramCommentDeliveryPromise,
   checkBoxDivulgacaoRuntimeExcluded,
   checkRenderWarnings,
   checkKitFixtureAudit,
-  checkUseMelhorTempoTitleHeuristicShare,
   checkApprovedItemRemoval,
   checkClaricePending,
   checkClaricePendingFooterCredit,
