@@ -127,6 +127,15 @@ import {
   saldoLiquido,
 } from "../../../scripts/lib/shared/hotmart-vendas.ts";
 import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
+import {
+  QUIZ_NIVEL_RESULTADO_PATH,
+  QUIZ_NIVEL_RESULTADOS_PATH,
+  QUIZ_NIVEL_BODY_MAX_BYTES,
+  QUIZ_NIVEL_TTL_SECONDS,
+  buildQuizNivelRecord,
+  quizNivelKvKey,
+  lerQuizNivel,
+} from "../../../scripts/lib/shared/quiz-nivel.ts";
 // #12735: `/video`, o link fixo da bio até o horizontal mais recente.
 import {
   LATEST_VIDEO_KV_KEY,
@@ -191,6 +200,12 @@ export interface Env {
    *  HOTMART_VENDAS_TOKEN --name diaria-site`. Ausente = a leitura recusa
    *  tudo (503). */
   HOTMART_VENDAS_TOKEN?: string;
+  /** Quiz "Qual seu nível no Claude?": token da leitura
+   *  `GET /quiz/nivel-claude/resultados` (cabeçalho `Authorization: Bearer
+   *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name
+   *  diaria-site` (cópia no Doppler). Ausente = a leitura recusa tudo (503);
+   *  a gravação dos resultados não depende dele. */
+  QUIZ_RESULTADOS_TOKEN?: string;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -401,6 +416,79 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
 }
 
 /**
+ * Quiz "Qual seu nível no Claude?": `POST /quiz/nivel-claude/resultado` grava
+ * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
+ * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
+ * Público e sem autenticação, como um formulário: o corpo é pequeno e
+ * validado por allowlist. Resposta 204 em sucesso; 400 para corpo inválido;
+ * 503/500 quando o KV falha (a página ignora a resposta).
+ */
+async function handleQuizNivelResultado(request: Request, env: Env): Promise<Response> {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > QUIZ_NIVEL_BODY_MAX_BYTES) {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  const built = buildQuizNivelRecord(body, Date.now());
+  if (!built.ok) return jsonResponse({ ok: false, error: built.reason }, 400);
+  if (!env.CURSOS_SUBSCRIBERS) {
+    console.error("quiz-nivel: KV CURSOS_SUBSCRIBERS indisponível (503)");
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const record = built.record;
+  const key = quizNivelKvKey(record, crypto.randomUUID().slice(0, 8));
+  try {
+    await env.CURSOS_SUBSCRIBERS.put(key, JSON.stringify(record), {
+      metadata: record,
+      expirationTtl: QUIZ_NIVEL_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error(`quiz-nivel: falha ao gravar ${key}: ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 500);
+  }
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * `GET /quiz/nivel-claude/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
+ * resultados do período (mesmas regras de período da leitura de abandonos),
+ * com os testes do editor à parte em `testes_do_dono`. Autenticada por
+ * `Authorization: Bearer <QUIZ_RESULTADOS_TOKEN>`, fail-closed.
+ */
+async function handleQuizNivelResultados(request: Request, env: Env, reqUrl: URL): Promise<Response> {
+  if (!env.QUIZ_RESULTADOS_TOKEN) return jsonResponse({ ok: false, error: "not_configured" }, 503);
+  const bearer = (request.headers.get("Authorization") ?? "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!(await secretMatches(bearer, env.QUIZ_RESULTADOS_TOKEN))) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  }
+  const periodo = resolvePeriodo(reqUrl.searchParams.get("de"), reqUrl.searchParams.get("ate"), Date.now());
+  if (!periodo.ok) return jsonResponse({ ok: false, error: periodo.reason, mensagem: PERIODO_ERROS[periodo.reason] }, 400);
+  if (!env.CURSOS_SUBSCRIBERS) return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  let lidos;
+  try {
+    lidos = await lerQuizNivel(env.CURSOS_SUBSCRIBERS, periodo.dias);
+  } catch (err) {
+    console.error(`quiz-nivel: falha ao ler o KV (${periodo.de} a ${periodo.ate}): ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 502);
+  }
+  return jsonResponse({
+    ok: true,
+    de: periodo.de,
+    ate: periodo.ate,
+    total: lidos.registros.length,
+    registros: lidos.registros,
+    total_testes_do_dono: lidos.testes_do_dono.length,
+    testes_do_dono: lidos.testes_do_dono,
+    ignorados: lidos.ignorados,
+  });
+}
+
+/**
  * #8982: `POST /evento/agente-ia/clique` — beacon do clique em
  * `.checkout-link` (ver `workers/site/public/evento/agente-ia/script.js`).
  * SEMPRE responde 204, mesmo em corpo malformado/variante inválida/Meta
@@ -588,6 +676,8 @@ export default {
       if (pathname === HOTMART_WEBHOOK_PATH && request.method === "POST") return handleHotmartWebhook(request, env);
       if (pathname === HOTMART_ABANDONOS_PATH && request.method === "GET") return handleHotmartAbandonos(request, env, hotmartUrl);
       if (pathname === HOTMART_VENDAS_PATH && request.method === "GET") return handleHotmartVendas(request, env, hotmartUrl);
+      if (pathname === QUIZ_NIVEL_RESULTADO_PATH && request.method === "POST") return handleQuizNivelResultado(request, env);
+      if (pathname === QUIZ_NIVEL_RESULTADOS_PATH && request.method === "GET") return handleQuizNivelResultados(request, env, hotmartUrl);
     }
     // #8062: mesmo par de blocos fail-soft de workers/arquivo/src/index.ts —
     // log de Referer de assistente + contador de fetch por bot nomeado.
