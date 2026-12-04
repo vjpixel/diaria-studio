@@ -1,8 +1,9 @@
 /** Read-only evidence for /diaria-encerra (#11524). Unknown checks block closure. */
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { listActiveSessions, resolveRepoRoot, type SessionRecord } from "./lib/session-registry.ts";
+import { beaconPathsOverlap, normalizeBeaconPath } from "./lib/sessions/conflicts.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   hashPath, isUnchangedSinceSnapshot, normalizeCheckoutPath, readSnapshot, snapshotFilePath, type DirtySnapshot,
@@ -23,6 +24,11 @@ export interface CloseReport {
   ignored: string[];
   /** Dirt that was already in the checkout when the session started (#11785): never affects canClose, stays visible. */
   preExisting: string[];
+  /**
+   * Dirt that appeared during the session but is attributed to ANOTHER active session (#14743): never affects
+   * canClose, stays visible, nothing is cleaned. See `foreignOwner` for the criterion.
+   */
+  foreign: string[];
   /** How preExisting was attributed per checked worktree (#11785): start-of-session snapshot, or mtime fallback. */
   attribution: string[];
   /** Worth reporting, never affects canClose (#13991): e.g. a branch behind its upstream. */
@@ -92,14 +98,46 @@ function checkPushState(path: string, branch: string, report: CloseReport, query
   if (local && local !== "0") report.pending.push(`commits só locais (${why}, em nenhum remoto): ${path} (${local})`);
 }
 
+const beaconPathsOf = (s: SessionRecord): string[] => [...(s.touched_paths ?? []), ...(s.dirty_paths ?? [])];
+
+/**
+ * Attribution by authorship, not by time (#14743), the criterion of `session-registry end` (#6168,
+ * `evaluateEndGuard`) made stricter because this check certifies "nothing forgotten". `rootRel` is the entry path
+ * relative to the repo root (the form the beacon records). Returns the reason when the entry is someone else's dirt,
+ * `null` when it stays blocking:
+ *  - this session's own beacon (`touched_paths`/`dirty_paths`) covers the path: blocking, always;
+ *  - an active peer session declares the path in its beacon: foreign, naming the probable owner;
+ *  - nobody declares it (the peer may have written it through a script, which the beacon does not see): foreign only
+ *    if this session HAS a beacon (so its own Edit/Write would be listed), the entry is unstaged (staging is a
+ *    session action) and another session is active on this machine. Otherwise blocking, as before.
+ * Writes this session made through Bash are invisible to the beacon too; the summary keeps `foreign` visible so the
+ * agent can still claim one back.
+ */
+export function foreignOwner(rootRel: string, code: string, session: SessionRecord, peers: SessionRecord[]): string | null {
+  const path = normalizeBeaconPath(rootRel);
+  if (path === "" || path.startsWith("..")) return null;
+  if (beaconPathsOf(session).some(p => beaconPathsOverlap(p, path))) return null;
+  const label = (p: SessionRecord): string => `${p.kind} ${p.sessionId}`;
+  const owners = peers.filter(p => beaconPathsOf(p).some(q => beaconPathsOverlap(q, path)));
+  if (owners.length) return `declarado por outra sessão ativa: ${owners.map(label).join(", ")}`;
+  const hasBeacon = session.touched_paths !== undefined || session.dirty_paths !== undefined;
+  const unstaged = code[0] === " " || code === "??";
+  if (hasBeacon && unstaged && peers.length) {
+    return `fora do beacon desta sessão; dono não declarado, sessões ativas: ${peers.map(label).join(", ")}`;
+  }
+  return null;
+}
+
 /** Does not infer process liveness from registry.pid (an ephemeral beacon PID). */
 export function checkSessionClose(root: string, session: SessionRecord | undefined,
   extraWorktrees: string[] = [], run: Run = runCommand,
   mtimeMs: (abs: string) => number | undefined = fileMtimeMs,
   loadSnapshot: SnapshotLoader = loadSnapshotFromTmp,
-  hash: (abs: string) => string | null = hashPath): CloseReport {
+  hash: (abs: string) => string | null = hashPath,
+  /** Other active sessions on this machine (#14743), for `foreignOwner`. */
+  peers: SessionRecord[] = []): CloseReport {
   const report: CloseReport = { canClose: false, pending: [], errors: [], checkedWorktrees: [], ignored: [],
-    preExisting: [], attribution: [], warnings: [], manualChecks: ["tasks/agents em segundo plano", "promessas e follow-ups no transcript"] };
+    preExisting: [], foreign: [], attribution: [], warnings: [], manualChecks: ["tasks/agents em segundo plano", "promessas e follow-ups no transcript"] };
   if (!session) {
     report.errors.push("Sessão não encontrada no registry; confirme a identidade antes de encerrar.");
     return report;
@@ -166,7 +204,12 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
           report.ignored.push(`só fim de linha (CRLF/LF, não bloqueia): ${path}: ${entry.line}`);
         } else if (preExisting(entry)) {
           report.preExisting.push(`${path}: ${entry.line}`);
-        } else blocking.push(entry.line);
+        } else {
+          const owner = entry.path.startsWith("\"") || entry.path.endsWith("/") ? null
+            : foreignOwner(relative(root, resolve(path, entry.path)), entry.code, session, peers);
+          if (owner) report.foreign.push(`${path}: ${entry.line} (${owner})`);
+          else blocking.push(entry.line);
+        }
       }
       if (blocking.length) report.pending.push(`mudanças não commitadas: ${path}\n${blocking.join("\n")}`);
       report.attribution.push(snapshot
@@ -213,8 +256,12 @@ if (isMainModule(import.meta.url)) {
     const sessionId = values["session-id"] ?? process.env.DIARIA_INJECTED_SESSION_ID ?? process.env.CLAUDE_SESSION_ID;
     if (!sessionId) throw new Error("Informe o ID real da sessão com --session-id; não invente uma identidade.");
     const root = resolveRepoRoot();
-    const session = listActiveSessions(root).find(s => s.sessionId === sessionId);
-    const report = checkSessionClose(root, session, values.worktree ? [values.worktree] : []);
+    const active = listActiveSessions(root);
+    const session = active.find(s => s.sessionId === sessionId);
+    // #14743: peers on the same machine can share this checkout; other machines cannot.
+    const peers = active.filter(s => s.sessionId !== sessionId && s.machineTag === session?.machineTag);
+    const report = checkSessionClose(root, session, values.worktree ? [values.worktree] : [], undefined, undefined,
+      undefined, undefined, peers);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.canClose ? 0 : 1;
   } catch (error) { console.error(String(error)); process.exitCode = 1; }

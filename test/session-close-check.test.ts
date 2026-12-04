@@ -367,3 +367,43 @@ describe("#12307 session-close-check lista PRs pela REST, não pelo gh pr list (
     }
   });
 });
+
+describe("#14743 sujeira criada durante a sessão por OUTRA sessão ativa não trava o encerramento", () => {
+  // Cenário da issue: o checkout principal é /repo, esta sessão editou scripts/x.ts (beacon ativo), outra sessão
+  // interativa ativa no mesmo checkout modificou platform.config.json depois da foto de início desta.
+  const own: SessionRecord = { ...session, worktrees: [{ path: "/repo" }], touched_paths: ["scripts/x.ts"], dirty_paths: [] };
+  const peer: SessionRecord = { ...session, sessionId: "peer", branch: "master", worktrees: [], touched_paths: [] };
+  const { touched_paths: _t, dirty_paths: _d, ...noBeacon } = own;
+  const run = (status: string) => (cmd: string, args: string[]): string => {
+    if (args[0] === "status") return status;
+    if (args[0] === "diff") return status.split("\n").filter(Boolean).map(l => l.slice(3)).join("\n");
+    return clean(cmd, args);
+  };
+  const check = (s: SessionRecord, status: string, peers: SessionRecord[]) =>
+    checkSessionClose("/repo", s, [], run(status), () => undefined, () => null, () => null, peers);
+
+  it("arquivo fora do beacon desta sessão, com outra sessão ativa: foreign, sem bloquear", () => {
+    const result = check(own, " M platform.config.json\n", [peer]);
+    assert.equal(result.canClose, true, JSON.stringify(result));
+    assert.equal(result.foreign.length, 1);
+    assert.match(result.foreign[0], /platform\.config\.json .*dono não declarado.*interactive peer/);
+    assert.ok(!result.pending.some(p => p.startsWith("mudanças não commitadas")));
+  });
+  it("outra sessão declarou o caminho no beacon: foreign com o dono provável, mesmo sem beacon próprio", () => {
+    const declared = { ...peer, dirty_paths: ["platform.config.json"] };
+    const result = check(noBeacon, "M  platform.config.json\n", [declared]);
+    assert.equal(result.canClose, true, JSON.stringify(result));
+    assert.match(result.foreign[0], /declarado por outra sessão ativa: interactive peer/);
+  });
+  it("caminho no beacon desta sessão continua bloqueando, mesmo declarado por outra", () => {
+    const declared = { ...peer, dirty_paths: ["scripts/x.ts"] };
+    const result = check(own, " M scripts/x.ts\n", [declared]);
+    assert.equal(result.canClose, false);
+    assert.deepEqual(result.foreign, []);
+  });
+  it("sem outra sessão ativa, sem beacon próprio ou com entrada staged não declarada: bloqueia como antes", () => {
+    assert.equal(check(own, "?? forgotten.txt\n", []).canClose, false, "sem peer");
+    assert.equal(check(noBeacon, "?? forgotten.txt\n", [peer]).canClose, false, "sem beacon próprio");
+    assert.equal(check(own, "A  staged.txt\n", [peer]).canClose, false, "staged é ação de sessão");
+  });
+});
