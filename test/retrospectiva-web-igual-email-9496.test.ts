@@ -91,9 +91,9 @@ const CLARICE_ONLY = [
 const enche = (s: string) => `${s} ${"Texto editorial de enchimento com tamanho realista. ".repeat(10)}`;
 
 const DRAFT = [
-  "**ASSUNTO (3 OPÇÕES)**",
+  "**ASSUNTO**",
   "",
-  "1. diar.ia.br | Setembro 2026 — Agentes saem do teste",
+  "diar.ia.br | Agentes saem do teste",
   "",
   "**PREVIEW**",
   "",
