@@ -67,7 +67,10 @@ export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
   const caixas = APOIO_EMAIL_KINDS.map((k) => {
     const info = APOIO_EMAIL_KIND_INFO[k];
     const checked = optouts.has(k) ? "" : " checked";
-    return `<label class="opcao"><input type="checkbox" name="receber" value="${htmlEscape(k)}"${checked}>
+    // `mostrado` diz ao POST quais caixas a pessoa viu (#14679 item 6): só
+    // elas viram opt-out quando desmarcadas.
+    return `<input type="hidden" name="mostrado" value="${htmlEscape(k)}">
+      <label class="opcao"><input type="checkbox" name="receber" value="${htmlEscape(k)}"${checked}>
       <div><strong>${htmlEscape(info.label)}</strong><span>${htmlEscape(info.descricao)}</span></div></label>`;
   }).join("\n");
   const salvo = opts.salvo

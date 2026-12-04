@@ -62,11 +62,21 @@ export async function buildManualDeBolsoTagSyncOptions(args: {
   // aviso do guia é "guia"; o convite da Hora Prática, "hora-pratica", desde
   // 02/12/2026), lido só com o piloto ligado. As duas chamadas ficam com o
   // kind literal de propósito: o teste do #14537 confere que o sync de cada
-  // kind lê o opt-out DAQUELE kind.
-  const optOut =
-    publico === "guia"
-      ? await loadSyncOptOut(rootDir, "guia", log, args.prefStore)
-      : await loadSyncOptOut(rootDir, "hora-pratica", log, args.prefStore);
+  // kind lê o opt-out DAQUELE kind. O switch é exaustivo (#14679 item 6): um
+  // terceiro público quebra o `tsc` aqui, em vez de ler o kind "hora-pratica".
+  let optOut: Awaited<ReturnType<typeof loadSyncOptOut>>;
+  switch (publico) {
+    case "guia":
+      optOut = await loadSyncOptOut(rootDir, "guia", log, args.prefStore);
+      break;
+    case "hora-pratica":
+      optOut = await loadSyncOptOut(rootDir, "hora-pratica", log, args.prefStore);
+      break;
+    default: {
+      const semKind: never = publico;
+      throw new ManualDeBolsoGuardError(`público ${JSON.stringify(semKind)} sem kind na central de preferências.`);
+    }
+  }
 
   return {
     tagName: tag.tagName,
