@@ -7,7 +7,6 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { parseUseMelhorItems, readTempoArtifact, estimateMinutes } from "../../use-melhor-tempo-refresh.ts"; // #10765
 import { resolve, basename } from "node:path";
 import type { InvariantViolation } from "../types.ts";
 import { extractSection, extractDestaqueBlock } from "../../extract-section.ts"; // #6064, #12094
@@ -29,6 +28,7 @@ import { lintUseMelhorIsca } from "../../use-melhor-isca.ts"; // #11667
 import { gatherUseMelhorStatusInput } from "../../use-melhor-status.ts"; // #10879
 import { type CarouselCtaOverride } from "../../instagram-test-override.ts"; // #8681
 import { checkUseMelhorTempo } from "../../lint-checks/use-melhor-tempo.ts";
+import { looksEnglishTitle } from "../../circle-stack-select.ts"; // #14720
 import { isNonEditorialHost } from "../../ctr-utils.ts"; // #8993
 import { detectSponsoredMarkers } from "../../lint-checks/sponsored-source-markers.ts"; // #10169
 import { loadCachedBody } from "../../url-body-cache.ts"; // #10169
@@ -146,16 +146,10 @@ export function checkUseMelhorSentinel(editionDir: string): InvariantViolation[]
 }
 
 /**
- * #2372/#2415/#2447: cada item de USE MELHOR precisa de estimativa de tempo na
- * descrição (`(15 min)` — formato canônico, ou `— 15 min` como atalho aceito).
- *
- * severity: "error" (gate-blocking, #2447 opção a) — `stitch-newsletter.ts` agora
- * injeta `(X min)` automaticamente (#2447 opção b), então o editor só chega aqui
- * sem tempo se editou a seção no Drive e removeu a estimativa.
- *
- * Roda no Stage 4 (PÓS-gate) onde o 02-reviewed.md já tem a estimativa injetada
- * pelo stitch. PRÉ-gate (Stage 2) o check permanece fora da STAGE_2_RULES porque
- * edições manuais do editor no Drive ou re-stitch podem alterar o conteúdo.
+ * #14718 (antes #2372/#2447): o USE MELHOR NÃO mostra mais o tempo estimado
+ * (pedido do editor, edição 261204). O stitch e os scripts de pool já tiram o
+ * "(N min)"; isto acusa o item que ainda o traz (editado à mão, re-stitch
+ * antigo). Warning: não bloqueia o gate.
  */
 export function checkUseMelhorTempoConsistent(editionDir: string): InvariantViolation[] {
   const path = resolve(editionDir, "02-reviewed.md");
@@ -170,132 +164,13 @@ export function checkUseMelhorTempoConsistent(editionDir: string): InvariantViol
     {
       rule: "use-melhor-tempo",
       message:
-        `${result.errors.length} item(ns) de USE MELHOR sem estimativa de tempo: ${items}. ` +
-        `Fix: adicionar "(X min)" ao fim de cada descrição em ${path} ` +
-        `(stitch injeta automaticamente — pode ter sido removido na edição manual).`,
-      source_issue: "#2447",
-      severity: "error",
-      file: path,
-    },
-  ];
-}
-
-/**
- * #7668 item 3: observabilidade de cache miss do body do USE MELHOR.
- *
- * `stitch-newsletter.ts` escreve `_internal/use-melhor-tempo-source.json` com a
- * fonte real de cada estimativa injetada (`wordcount` | `youtube` |
- * `title-heuristic`). Este check lê esse artifact e sinaliza quando QUALQUER
- * item ainda cai no fallback de title-heuristic — sem piso percentual, de
- * propósito: é warning-only, e a contagem/percentual vai na mensagem pra quem
- * lê decidir. É o sintoma silencioso do bug: body não cacheado no Stage 1 →
- * estimativa de `(5 min)` em vez da real.
- *
- * severity: "warning" (não bloqueia o gate, #7668 — é um sinal de qualidade,
- * não uma reprovação do conteúdo). O editor cura o conteúdo; este check diz
- * se a curadoria está sendo feita com dados reais ou com o placeholder.
- *
- * Fail-soft: artifact ausente/inválido → sem violação (não é erro; é só ausência
- * de instrumentação, igual ao padrão dos outros checks que leem `_internal/*`).
- */
-export function checkUseMelhorTempoTitleHeuristicShare(editionDir: string): InvariantViolation[] {
-  const path = resolve(editionDir, "_internal", "use-melhor-tempo-source.json");
-  if (!existsSync(path)) return [];
-  let entries: { source?: string; url?: string }[];
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
-    if (!Array.isArray(parsed)) return [];
-    entries = parsed;
-  } catch {
-    return [];
-  }
-
-  /**
-   * #8992: `use-melhor-tempo-source.json` só é regravado quando `stitch-newsletter.ts`
-   * roda de novo (Stage 2) — um "ajustar" que poda a seção USE MELHOR no gate do
-   * Stage 4 (ex: 4→1 itens, achado ao vivo edição 260929) não regenera esse
-   * artifact, então a contagem "N de M" fica com M = tamanho ANTES da poda,
-   * relatando itens que nem aparecem mais em 02-reviewed.md. Filtrar `entries`
-   * pelas URLs que ainda constam no documento atual corrige a contagem sem
-   * exigir que o orchestrator dispare uma regeneração completa do stitch só
-   * para atualizar esta instrumentação (warning-only, #7668).
-   */
-  const reviewedPath = resolve(editionDir, "02-reviewed.md");
-  if (existsSync(reviewedPath)) {
-    try {
-      const reviewedMd = readFileSync(reviewedPath, "utf8");
-      entries = entries.filter((e) => !e.url || reviewedMd.includes(e.url));
-    } catch {
-      // fail-soft — se não der pra ler 02-reviewed.md, segue com o snapshot cru
-      // (mesma degradação de antes do #8992, melhor que travar o check).
-    }
-  }
-
-  const total = entries.length;
-  if (total === 0) return [];
-  const heuristic = entries.filter((e) => e.source === "title-heuristic").length;
-  if (heuristic === 0) return [];
-  const pct = Math.round((heuristic / total) * 100);
-  return [
-    {
-      rule: "use-melhor-tempo-title-heuristic-share",
-      message:
-        `${heuristic} de ${total} item(ns) de USE MELHOR (${pct}%) foram estimados por ` +
-        `title-heuristic em vez de wordcount/youtube — bodies não cacheados no Stage 1 ` +
-        `(browser fallback não persistiu o HTML, ou fetchBodyForCache não correu). ` +
-        `Estimação real exige '_internal/_forensic/link-verify-bodies/<sha1>.html' para ` +
-        `cada URL. Verifique ` +
-        `scripts/verify-accessibility.ts (saveCachedBody no browser fallback) e ` +
-        `scripts/stitch-newsletter.ts (prefetchUseMelhorBodies antes do render).`,
-      source_issue: "#7668",
+        `${result.errors.length} item(ns) de USE MELHOR ainda mostram o tempo estimado: ${items}. ` +
+        `Fix: tirar o "(N min)" do fim da descrição em ${path} (#14718).`,
+      source_issue: "#14718",
       severity: "warning",
       file: path,
     },
   ];
-}
-
-/**
- * #10765 itens 4 e 6: warning INDIVIDUAL por item USE MELHOR sem tempo medido —
- * (a) estimado por título (`title-heuristic` no artifact) ou (b) sem fonte de
- * medição nenhuma (item inserido/movido à mão no gate, ausente do artifact).
- * O agregado `use-melhor-tempo-title-heuristic-share` só dava contagem; aqui o
- * editor vê QUAIS títulos conferir. Warning-only, fail-soft (mesma disciplina
- * do #7668).
- */
-export function checkUseMelhorTempoItemSemMedicao(editionDir: string): InvariantViolation[] {
-  const reviewedPath = resolve(editionDir, "02-reviewed.md");
-  if (!existsSync(reviewedPath)) return [];
-  let md: string;
-  try {
-    md = readFileSync(reviewedPath, "utf8");
-  } catch {
-    return [];
-  }
-  const items = parseUseMelhorItems(md);
-  if (items.length === 0) return [];
-  const entries = readTempoArtifact(editionDir);
-  const out: InvariantViolation[] = [];
-  const warn = (message: string) =>
-    out.push({ rule: "use-melhor-tempo-item-sem-medicao", message, source_issue: "#10765", severity: "warning", file: reviewedPath });
-  for (const it of items) {
-    const e = entries.find((x) => x.url === it.url);
-    const measured = estimateMinutes(e?.estimate);
-    if (!e?.source) {
-      warn(
-        `USE MELHOR "${it.title}": sem fonte de medição do tempo (item inserido/movido à mão) — ` +
-          `rode refresh-use-melhor-tempo.ts ou re-meça com move-pool-item.ts sem --tempo.`,
-      );
-    } else if (e.source === "title-heuristic") {
-      warn(`USE MELHOR "${it.title}": tempo ESTIMADO POR TÍTULO (corpo não medido) — conferir o "(N min)" no gate.`);
-    } else if (measured !== null && it.mdTempo !== measured) {
-      warn(
-        e.md_tempo === it.mdTempo
-          ? `USE MELHOR "${it.title}": texto diz ${it.mdTempo ?? "?"} min, medido ${measured} min (${e.source}) — escolha manual preservada, confira.`
-          : `USE MELHOR "${it.title}": o "(N min)" mudou desde a última medição (${measured} min, ${e.source}) — rode refresh-use-melhor-tempo.ts.`,
-      );
-    }
-  }
-  return out;
 }
 
 /**
@@ -467,6 +342,42 @@ export function checkUseMelhorSocialSource(
  * bloqueia o gate: um warning permitia perder o post nos cinco canais.
  * Item de score maior na edição final NÃO é violação — a escolha gravada vale.
  */
+/**
+ * #14720: a capa do carrossel do 4º post (e a 1ª linha da legenda) sai sempre
+ * em português. O Stage 3 traduz o título automático em inglês
+ * (`ensureUseMelhorCoverTitlePt`); isto acusa a capa que ainda parece inglês
+ * (tradução falhou, ou o editor trocou o título no gate). Warning: o 4º post é
+ * fail-soft (#9568), nunca bloqueia a edição.
+ */
+export function checkUseMelhorCoverTitlePt(
+  editionDir: string,
+  /** Injetável pra teste; default = `platform.config.json` do repo. */
+  useMelhorConfig?: UseMelhorPostConfigState,
+): InvariantViolation[] {
+  const config = useMelhorConfig ?? loadUseMelhorPostConfigState(ROOT);
+  if (!config.enabled) return [];
+  const state = readUseMelhorPostState(editionDir);
+  if (!state?.item) return [];
+  const reviewedPath = resolve(editionDir, "02-reviewed.md");
+  const title = resolveUseMelhorCoverTitle(state.item, {
+    reviewedMd: existsSync(reviewedPath) ? readFileSync(reviewedPath, "utf8") : null,
+    approved: readApprovedForUseMelhor(editionDir),
+  });
+  if (!looksEnglishTitle(title)) return [];
+  return [
+    {
+      rule: "use-melhor-cover-title-en",
+      message:
+        `capa do 4º post (USE MELHOR) com título em inglês: "${title}". Gravar "cover_title" em português no item de ` +
+        `${useMelhorPostStatePath(editionDir)} e regerar o carrossel ` +
+        `("npx tsx scripts/gen-carousel-cards.ts --edition-dir ${editionDir}"). Não bloqueia a edição (#14720).`,
+      source_issue: "#14720",
+      severity: "warning",
+      file: useMelhorPostStatePath(editionDir),
+    },
+  ];
+}
+
 export function checkUseMelhorPostItemRendered(
   editionDir: string,
   /** Injetável pra teste; default = `platform.config.json` do repo. */

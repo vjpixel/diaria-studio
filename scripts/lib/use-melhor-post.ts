@@ -213,6 +213,17 @@ export interface UseMelhorCandidate {
    * em `_internal/use-melhor-post.json`. Ver `resolveUseMelhorCoverTitle`.
    */
   cover_title?: string;
+  /**
+   * #14720: `"auto-pt"` quando `cover_title` foi traduzido pela pipeline
+   * (`ensureUseMelhorCoverTitlePt`), não escrito pelo editor. Ausente = manual.
+   */
+  cover_title_source?: typeof USE_MELHOR_COVER_TITLE_AUTO_PT;
+  /**
+   * #14720: título automático (inglês) de que a tradução `auto-pt` partiu. A
+   * tradução só vale enquanto o título automático for este: editor que muda o
+   * título no gate invalida a tradução velha sem precisar apagá-la.
+   */
+  cover_title_from?: string;
   /** #9585: passos do tutorial extraídos da fonte, na ordem. Ausente = fonte sem passos (formato atual). */
   steps?: string[];
   /** #9585: trecho do corpo da fonte (contexto pro writer; nunca fonte de fatos além dos passos). */
@@ -313,6 +324,13 @@ interface StepRun {
 }
 
 /**
+ * #14726: lista "curta" — até este número de passos, a lista pode ser só a
+ * mecânica de um sub-trecho do guia (ex.: "Allow access" no guia do dot).
+ */
+export const USE_MELHOR_SUBSECTION_MAX_STEPS = 4;
+
+
+/**
  * Pure (#10276): a lista numerada é um tutorial, não um sumário/lista de
  * requisitos/etapas de inscrição? Basta um sinal:
  *   - todos os itens marcados "Passo N"/"Etapa N"/"Step N";
@@ -368,6 +386,15 @@ export function countSubExerciseHeadings(text: string): number {
  * (`countSubExerciseHeadings`) → `[]`. Cada lista ali é a mecânica de um
  * sub-exercício (guia do n8n, edição 261126: 8 passos, todos do Exercício 5),
  * e nenhuma cobre o guia inteiro.
+ *
+ * #14726: lista CURTA (até `USE_MELHOR_SUBSECTION_MAX_STEPS` passos) num guia
+ * com 2+ listas-tutorial separadas → `[]`. Cada lista ali é um
+ * sub-procedimento (guia do dot, edição 261204: listas de 2-3 passos em
+ * "Texting", "reset" e "Troubleshooting"; a extraída era só o "Allow
+ * access"), e nenhuma representa o guia. Lista longa segue valendo (é o
+ * roteiro), e lista curta ÚNICA também, mesmo em página grande: medir pela
+ * fração do texto derrubava guias bons (261201: 4 passos num texto de 18 mil
+ * caracteres, com fontes e FAQ), então ficou de fora.
  */
 export function extractUseMelhorSteps(text: string): string[] {
   // #13976: guia dividido em exercícios/módulos/partes numerados — cada lista é a
@@ -403,9 +430,13 @@ export function extractUseMelhorSteps(text: string): string[] {
     recent.length = 0;
   }
   if (cur) runs.push(cur);
-  let best: string[] = [];
-  for (const r of runs) if (isTutorialRun(r) && r.items.length >= best.length) best = r.items;
-  return best.length >= 2 ? best : [];
+  const tutorialRuns = runs.filter((r) => r.items.length >= 2 && isTutorialRun(r));
+  let best: StepRun | null = null;
+  for (const r of tutorialRuns) if (best === null || r.items.length >= best.items.length) best = r;
+  if (best === null) return [];
+  // #14726: lista curta que é só um sub-procedimento entre vários → sem `steps` (texto corrido).
+  if (best.items.length <= USE_MELHOR_SUBSECTION_MAX_STEPS && tutorialRuns.length >= 2) return [];
+  return best.items;
 }
 
 /**
@@ -777,6 +808,40 @@ export function stripUseMelhorTitleFormatSuffix(title: string): string {
   return head;
 }
 
+/** #14720: marca de `cover_title` traduzido pela pipeline (não manual). */
+export const USE_MELHOR_COVER_TITLE_AUTO_PT = "auto-pt" as const;
+
+/**
+ * Pure (#14720): `cover_title` escrito pelo editor (não a tradução automática).
+ * `""` quando não há.
+ */
+export function manualUseMelhorCoverTitle(item: UseMelhorCandidate): string {
+  if (item.cover_title_source === USE_MELHOR_COVER_TITLE_AUTO_PT) return "";
+  return typeof item.cover_title === "string" ? item.cover_title.trim() : "";
+}
+
+/**
+ * Pure (#14720): título automático da capa, sem `cover_title` (passos 2-4 de
+ * `resolveUseMelhorCoverTitle`). É o que a tradução automática traduz.
+ */
+export function resolveUseMelhorAutoCoverTitle(
+  item: UseMelhorCandidate,
+  ctx: { reviewedMd: string | null; approved: unknown | null },
+): string {
+  const key = normalizeUseMelhorUrl(item.url);
+  if (ctx.approved !== null) {
+    const source = useMelhorCandidatesFromApproved(ctx.approved).find((c) => normalizeUseMelhorUrl(c.url) === key);
+    if (source && source.title.trim() && source.title.trim() !== item.title.trim()) return item.title;
+  }
+  if (ctx.reviewedMd !== null) {
+    const section = parseSections(ctx.reviewedMd).find((s) => s.name === "USE MELHOR");
+    const rendered = section?.items.find((i) => normalizeUseMelhorUrl(i.url) === key);
+    const t = rendered?.title.replace(/\*\*/g, "").trim();
+    if (t) return stripUseMelhorTitleFormatSuffix(t);
+  }
+  return stripUseMelhorTitleFormatSuffix(item.title);
+}
+
 /**
  * Pure (#9600): título da capa do carrossel do 4º post. Ordem:
  *   1. `item.cover_title` — gravado à mão em `use-melhor-post.json`;
@@ -793,25 +858,23 @@ export function stripUseMelhorTitleFormatSuffix(title: string): string {
  * #9789: nos passos 3 e 4 (títulos automáticos) o sufixo de formato do
  * veículo sai (`stripUseMelhorTitleFormatSuffix`); os passos 1 e 2 são
  * escolha do editor e voltam intactos.
+ *
+ * #14720: a capa sai sempre em português. `cover_title` com
+ * `cover_title_source: "auto-pt"` é a tradução que a pipeline gravou do
+ * título automático (`ensureUseMelhorCoverTitlePt`); ela substitui o título
+ * automático só enquanto ele for o mesmo de que a tradução partiu
+ * (`cover_title_from`). O `cover_title` manual continua vencendo tudo.
  */
 export function resolveUseMelhorCoverTitle(
   item: UseMelhorCandidate,
   ctx: { reviewedMd: string | null; approved: unknown | null },
 ): string {
-  const manual = typeof item.cover_title === "string" ? item.cover_title.trim() : "";
+  const manual = manualUseMelhorCoverTitle(item);
   if (manual) return manual;
-  const key = normalizeUseMelhorUrl(item.url);
-  if (ctx.approved !== null) {
-    const source = useMelhorCandidatesFromApproved(ctx.approved).find((c) => normalizeUseMelhorUrl(c.url) === key);
-    if (source && source.title.trim() && source.title.trim() !== item.title.trim()) return item.title;
-  }
-  if (ctx.reviewedMd !== null) {
-    const section = parseSections(ctx.reviewedMd).find((s) => s.name === "USE MELHOR");
-    const rendered = section?.items.find((i) => normalizeUseMelhorUrl(i.url) === key);
-    const t = rendered?.title.replace(/\*\*/g, "").trim();
-    if (t) return stripUseMelhorTitleFormatSuffix(t);
-  }
-  return stripUseMelhorTitleFormatSuffix(item.title);
+  const auto = resolveUseMelhorAutoCoverTitle(item, ctx);
+  const translated = item.cover_title_source === USE_MELHOR_COVER_TITLE_AUTO_PT && typeof item.cover_title === "string" ? item.cover_title.trim() : "";
+  if (translated && item.cover_title_from === auto) return translated;
+  return auto;
 }
 
 export interface UseMelhorPostState {

@@ -1,13 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeAprofundeBlocks, renderSection, renderUseMelhorSection, stitchNewsletter, loadClariceCallout, loadDailyCallout, loadDivulgacaoSnippet, loadAgradecimentoSnippet, buildParaEncerrar, loadParaEncerrarConfig, type ParaEncerrarConfig, type UseMelhorTempoInstrumentationEntry } from "../scripts/stitch-newsletter.ts";
+import { removeAprofundeBlocks, renderSection, renderUseMelhorSection, stitchNewsletter, loadClariceCallout, loadDailyCallout, loadDivulgacaoSnippet, loadAgradecimentoSnippet, buildParaEncerrar, loadParaEncerrarConfig, type ParaEncerrarConfig } from "../scripts/stitch-newsletter.ts";
 import { extractBoxDivulgacao0, extractBoxDivulgacao1, extractBoxDivulgacao2, extractBoxDivulgacao3, BOX0_SENTINEL } from "../scripts/render-newsletter-html.ts";
 import { stripHtml } from "../scripts/lib/clean-summary.ts";
 import { SOCIAL_INVITE } from "../scripts/lib/shared/encerramento-snippet.ts"; // #4413: convite social é bloco fixo
-import { saveCachedBody } from "../scripts/lib/url-body-cache.ts"; // #6739
 
 // ─── #4083 — fixtures ESTÁVEIS de boxes_divulgacao ─────────────────────────
 // Testes de MECANISMO de injeção não devem depender do que platform.config.json
@@ -1994,17 +1993,15 @@ describe("#2166 pass2 — stripHtml: 7 bugs corrigidos", () => {
 });
 
 // ---------------------------------------------------------------------------
-// renderUseMelhorSection (#2447/#2450)
+// renderUseMelhorSection — sem tempo estimado desde o #14718 (antes #2447/#2450/#6739)
 // ---------------------------------------------------------------------------
 
-describe("renderUseMelhorSection (#2447/#2450)", () => {
+describe("renderUseMelhorSection (#14718: sem tempo estimado)", () => {
   it("retorna string vazia para array vazio", () => {
     assert.equal(renderUseMelhorSection([]), "");
   });
 
-  it("injeta estimativa auto '(5 min)' quando summary sem tempo (regressão #2447)", () => {
-    // Regressão: edição 260622, itens vieram sem tempo — editor teve que pedir manual.
-    // Agora o stitch injeta automaticamente.
+  it("NÃO injeta estimativa quando summary sem tempo (#14718 — antes injetava, #2447)", () => {
     const out = renderUseMelhorSection([
       {
         url: "https://example.com/tutorial",
@@ -2012,48 +2009,32 @@ describe("renderUseMelhorSection (#2447/#2450)", () => {
         summary: "Guia prático para usar ChatGPT no dia a dia",
       },
     ]);
-    assert.match(out, /\(5 min\)/, "deve injetar '(5 min)' quando sem tempo");
-    assert.ok(!out.includes("— 5 min"), "não deve usar formato dash");
+    assert.ok(!/\d+\s*min\b/.test(out), `não deve ter tempo; got: ${out}`);
+    assert.match(out, /Guia prático para usar ChatGPT no dia a dia/);
   });
 
-  it("injeta '(15 min)' para tutorial/guia completo (sinal médio)", () => {
+  it("REMOVE o '(30 min)' que vier no summary — caso da 261204", () => {
     const out = renderUseMelhorSection([
       {
-        url: "https://realpython.com/python-tutorial",
-        title: "Tutorial passo a passo de Python para iniciantes",
-        summary: "Aprenda Python do zero com exemplos práticos.",
+        url: "https://example.com/dot",
+        title: "Getting started with your dot",
+        summary: "Guia de configuração do dot, da conta às aprovações (30 min)",
       },
     ]);
-    assert.match(out, /\(15 min\)/, "deve injetar '(15 min)' para tutorial médio");
+    assert.ok(!out.includes("30 min"), `não deve manter o tempo; got: ${out}`);
+    assert.match(out, /Guia de configuração do dot, da conta às aprovações\n?$/);
   });
 
-  it("NÃO injeta duplicata quando summary já tem '(N min)'", () => {
+  it("REMOVE '— X min' e '— X min' no meio do summary", () => {
     const out = renderUseMelhorSection([
-      {
-        url: "https://example.com/t",
-        title: "Tutorial de RAG",
-        summary: "Como construir RAG do zero com LangChain (30 min)",
-      },
+      { url: "https://example.com/a", title: "Guia A", summary: "Técnicas essenciais de prompt para ChatGPT — 10 min" },
+      { url: "https://example.com/b", title: "Guia B", summary: "Técnicas essenciais — 10 min para iniciantes avançados" },
     ]);
-    // Deve ter exatamente 1 ocorrência de "(N min)" — não duplicata
-    const matches = out.match(/\(\d+\s*min\)/g) ?? [];
-    assert.equal(matches.length, 1, `não deve duplicar o tempo; got: ${out}`);
-    assert.match(out, /\(30 min\)/, "deve preservar o tempo original do summary");
+    assert.ok(!/\d+\s*min\b/.test(out), `got: ${out}`);
+    assert.match(out, /Técnicas essenciais para iniciantes avançados/);
   });
 
-  it("normaliza '— X min' do summary para '(X min)' (#2450)", () => {
-    const out = renderUseMelhorSection([
-      {
-        url: "https://example.com/guia",
-        title: "Guia de Prompt Engineering",
-        summary: "Técnicas essenciais de prompt para ChatGPT — 10 min",
-      },
-    ]);
-    assert.match(out, /\(10 min\)/, "deve normalizar '— 10 min' → '(10 min)'");
-    assert.ok(!out.includes("— 10 min"), "não deve manter o formato dash");
-  });
-
-  it("injeta estimativa mesmo quando summary está em EN marcado [TRADUZIR]", () => {
+  it("summary em EN segue marcado [TRADUZIR], sem tempo", () => {
     const out = renderUseMelhorSection([
       {
         url: "https://cookbook.openai.com/examples/api",
@@ -2062,123 +2043,29 @@ describe("renderUseMelhorSection (#2447/#2450)", () => {
         summary_lang: "en",
       },
     ]);
-    // Deve ter [TRADUZIR] E estimativa de tempo
-    assert.match(out, /\[TRADUZIR\]/, "deve marcar EN summary com [TRADUZIR]");
-    assert.ok(/\(\d+\s*min\)/.test(out), `deve ter estimativa de tempo; got: ${out}`);
+    assert.match(out, /\[TRADUZIR\]/);
+    assert.ok(!/\(\d+\s*min\)/.test(out), `got: ${out}`);
   });
 
-  it("injeta '[DESCRIÇÃO PENDENTE] (N min)' quando item sem summary", () => {
-    const out = renderUseMelhorSection([
-      {
-        url: "https://example.com/t",
-        title: "Tutorial de RAG",
-      },
-    ]);
-    assert.match(out, /\[DESCRIÇÃO PENDENTE\]/, "deve ter placeholder de descrição");
-    assert.ok(/\(\d+\s*min\)/.test(out), `deve ter estimativa mesmo sem summary; got: ${out}`);
+  it("item sem summary leva só '[DESCRIÇÃO PENDENTE]' (sem tempo)", () => {
+    const out = renderUseMelhorSection([{ url: "https://example.com/t", title: "Tutorial de RAG" }]);
+    assert.match(out, /\[DESCRIÇÃO PENDENTE\]$/);
   });
 
   it("header 'USE MELHOR' presente na saída", () => {
     const out = renderUseMelhorSection([
-      {
-        url: "https://example.com/t",
-        title: "Tutorial ChatGPT",
-        summary: "Como usar ChatGPT (5 min)",
-      },
+      { url: "https://example.com/t", title: "Tutorial ChatGPT", summary: "Como usar ChatGPT" },
     ]);
-    assert.match(out, /🛠️ USE MELHOR/, "deve ter o header da seção");
+    assert.match(out, /🛠️ USE MELHOR/);
   });
 
   // #2464 finding 3: header órfão quando todos os items são inválidos
   it("#2464 finding 3: retorna string vazia quando TODOS os items são inválidos (sem url/title)", () => {
-    // Sem este guard, a função emitia "**🛠️ USE MELHOR**" sem itens abaixo.
     const out = renderUseMelhorSection([
-      { summary: "sem url e sem titulo" }, // inválido: sem url
-      { url: "https://x.com/t" }, // inválido: sem title
+      { summary: "sem url e sem titulo" },
+      { url: "https://x.com/t" },
     ] as Parameters<typeof renderUseMelhorSection>[0]);
-    assert.equal(out, "", `deve retornar string vazia quando todos inválidos; got: ${JSON.stringify(out)}`);
-    assert.ok(!out.includes("USE MELHOR"), "header orphan não deve aparecer quando sem itens válidos");
-  });
-
-  // #2464 finding 1 via renderUseMelhorSection: dash-tempo no meio do summary normalizado
-  it("#2464 finding 1: dash-tempo no meio do summary é normalizado para '(X min)'", () => {
-    const out = renderUseMelhorSection([
-      {
-        url: "https://example.com/guia",
-        title: "Guia de Prompt Engineering",
-        // dash-tempo no meio da frase, não no fim
-        summary: "Técnicas essenciais — 10 min para iniciantes avançados",
-      },
-    ]);
-    assert.match(out, /\(10 min\)/, "dash-tempo no meio deve ser normalizado para '(10 min)'");
-    assert.ok(!out.includes("— 10 min"), "não deve manter o formato dash");
-  });
-});
-
-// #6739: renderUseMelhorSection prefere tempo real (body cacheado) sobre a
-// heurística de título quando `opts.bodiesDir` está disponível.
-describe("renderUseMelhorSection — #6739 body cacheado sobre heurística de título", () => {
-  it("usa word count do body cacheado (não a heurística de título) quando o body está disponível e é substancial", () => {
-    const bodiesDir = mkdtempSync(join(tmpdir(), "stitch-use-melhor-bodies-"));
-    try {
-      const url = "https://example.com/threat-model";
-      // 3000 palavras / 200 ppm = 15 min — heurística de título (sem sinal de
-      // tutorial) daria "(5 min)" por default; o body real corrige pra "(15 min)".
-      const words = new Array(3000).fill("palavra").join(" ");
-      saveCachedBody(bodiesDir, url, `<html><body><p>${words}</p></body></html>`);
-      const instrumentation: UseMelhorTempoInstrumentationEntry[] = [];
-      const out = renderUseMelhorSection(
-        [
-          {
-            url,
-            title: "Using LLMs to Secure Source Code",
-            summary: "Um roteiro de threat model, varredura e correção.",
-          },
-        ],
-        { bodiesDir, instrumentation },
-      );
-      assert.match(out, /\(15 min\)/, `deve usar o tempo do word count, não o default de título; got: ${out}`);
-      assert.ok(!out.includes("(5 min)"), "não deve conter o placeholder de título quando body substancial está disponível");
-      assert.equal(instrumentation.length, 1);
-      assert.equal(instrumentation[0].source, "wordcount");
-    } finally {
-      rmSync(bodiesDir, { recursive: true, force: true });
-    }
-  });
-
-  it("sem bodiesDir (comportamento pré-#6739): usa a heurística de título e não instrumenta", () => {
-    const instrumentation: UseMelhorTempoInstrumentationEntry[] = [];
-    const out = renderUseMelhorSection(
-      [
-        {
-          url: "https://example.com/threat-model",
-          title: "Using LLMs to Secure Source Code",
-          summary: "Um roteiro de threat model, varredura e correção.",
-        },
-      ],
-      { instrumentation },
-    );
-    assert.match(out, /\(5 min\)/, "sem bodiesDir, cai na heurística de título (default)");
-    assert.equal(instrumentation[0]?.source, "title-heuristic");
-  });
-
-  it("cache miss (URL sem body salvo) cai pra heurística de título — fail-soft, nunca lança", () => {
-    const bodiesDir = mkdtempSync(join(tmpdir(), "stitch-use-melhor-bodies-miss-"));
-    try {
-      const out = renderUseMelhorSection(
-        [
-          {
-            url: "https://example.com/url-sem-cache",
-            title: "Tutorial de RAG",
-            summary: "Guia rápido.",
-          },
-        ],
-        { bodiesDir },
-      );
-      assert.match(out, /\(15 min\)/, "MEDIUM_TUTORIAL_RE ainda deve casar (título tem 'Tutorial')");
-    } finally {
-      rmSync(bodiesDir, { recursive: true, force: true });
-    }
+    assert.equal(out, "");
   });
 });
 
@@ -2298,8 +2185,8 @@ describe("#4274 — stitchNewsletter() end-to-end: override paraEncerrar via Sti
   });
 });
 
-describe("stitchNewsletter — #6739 instrumentação da fonte da estimativa de tempo do USE MELHOR", () => {
-  it("escreve _internal/use-melhor-tempo-source.json com 1 entry por item de use_melhor", () => {
+describe("stitchNewsletter — #14718 USE MELHOR sai sem tempo estimado", () => {
+  it("a newsletter costurada não traz '(N min)' no USE MELHOR e não grava mais use-melhor-tempo-source.json", () => {
     const dir = mkdtempSync(join(tmpdir(), "stitch-use-melhor-instrumentation-"));
     const internalDir = join(dir, "_internal");
     try {
@@ -2317,12 +2204,12 @@ describe("stitchNewsletter — #6739 instrumentação da fonte da estimativa de 
             {
               url: "https://example.com/tutorial",
               title: "Como usar ChatGPT no trabalho",
-              summary: "Guia prático para usar ChatGPT no dia a dia",
+              summary: "Guia prático para usar ChatGPT no dia a dia (30 min)",
             },
           ],
         }),
       );
-      stitchNewsletter({
+      const md = stitchNewsletter({
         d1Path: join(internalDir, "02-d1-draft.md"),
         d2Path: join(internalDir, "02-d2-draft.md"),
         d3Path: join(internalDir, "02-d3-draft.md"),
@@ -2330,14 +2217,9 @@ describe("stitchNewsletter — #6739 instrumentação da fonte da estimativa de 
         editionDir: dir,
         sponsor: false,
       });
-      const instrumentationPath = join(internalDir, "use-melhor-tempo-source.json");
-      const entries = JSON.parse(readFileSync(instrumentationPath, "utf8"));
-      assert.equal(entries.length, 1);
-      assert.equal(entries[0].url, "https://example.com/tutorial");
-      // Sem body cacheado nesta edição (fixture não popula link-verify-bodies)
-      // → cai pra heurística de título, fonte instrumentada corretamente.
-      assert.equal(entries[0].source, "title-heuristic");
-      assert.equal(entries[0].estimate, "(5 min)");
+      assert.match(md, /Guia prático para usar ChatGPT no dia a dia/);
+      assert.ok(!/\(\d+\s*min\)/.test(md), "nenhum item do USE MELHOR sai com '(N min)' (#14718)");
+      assert.equal(existsSync(join(internalDir, "use-melhor-tempo-source.json")), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

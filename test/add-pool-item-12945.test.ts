@@ -78,11 +78,12 @@ describe("addItemToReviewedMd (#12945)", () => {
     assert.equal(lintIntroCount(r.md).ok, true);
   });
 
-  it("USE MELHOR exige --tempo e anexa '(N min)'", () => {
-    assert.throws(() => addItemToReviewedMd(MD, ITEM, "use_melhor"), /--tempo/);
-    const r = addItemToReviewedMd(MD, ITEM, "use_melhor", { tempo: 4 });
-    assert.equal(r.tempo_added, "(4 min)");
-    assert.equal(checkUseMelhorTempo(r.md).ok, true);
+  it("#14718: USE MELHOR não exige tempo e tira o '(N min)' do summary", () => {
+    const r = addItemToReviewedMd(MD, { ...ITEM, summary: `${ITEM.summary} (4 min)` }, "use_melhor");
+    assert.ok(r.md.includes(`${ITEM.summary}\n`), r.md);
+    assert.ok(!r.md.includes("(4 min)"));
+    const novo = checkUseMelhorTempo(r.md).errors.map((e) => e.excerpt);
+    assert.ok(!novo.some((e) => e.includes("videochamadas")), "o item novo não aparece no check de tempo");
   });
 
   it("recusa URL que já está no MD e seção inexistente", () => {
