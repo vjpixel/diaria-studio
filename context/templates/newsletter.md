@@ -99,7 +99,7 @@ Você presta atenção ao conteúdo gerado por IA que consome? Para ajudar nesse
 
 **🙋🏼‍♀️ PARA ENCERRAR**
 
-Apoie a curadoria contribuindo a partir de R$5/mês em [apoia.se/diaria](https://apoia.se/diaria) para ganhar recompensas como **artigo especial do mês**, **sorteios** e **acesso antecipado a novos projetos**.
+Apoie a curadoria contribuindo a partir de R$5/mês em [apoia.se/diaria](https://apoia.se/diaria) para ganhar recompensas como **Claude em Dia**, **Atualiza AI**, **Manual de Bolso** e **Hora Prática**.
 
 Nesta edição da **diar.ia.br**, usei Claude Code para automatizar parte da pesquisa e criar resumos, ChatGPT para criar imagens e Wispr Flow para ganhar velocidade com comandos de voz ([ganhe um mês do plano Pro](https://wisprflow.ai/r?ANGELO492=)). A revisão foi feita pelo MCP da Clarice ([ganhe descontos com os cupons NEWS25 e NEWS50](https://clarice.ai/precos-planos?via=diaria)), dei o toque final e enviei via Beehiiv ([ganhe um mês grátis e 20% de desconto por 3 meses](https://www.beehiiv.com?via=Diaria)).
 

@@ -37,11 +37,12 @@
  *   0  Draft íntegro (warnings de char-limit, se houver, são advisory)
  *   1  FALHA CRÍTICA de render (#2794): label(s) esperado(s) não reconhecido(s)
  *      pelo parser, ou o render simulado produziria uma edição sem imagem —
- *      nunca deve passar silencioso
+ *      nunca deve passar silencioso; desde o #14703 também box de produto
+ *      ausente entre D2 e D3 ou com link sem destino
  *   2  Erro de I/O (draft não encontrado)
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   editionsFromRawDestaques,
@@ -57,6 +58,7 @@ import {
 } from "./lib/mensal/monthly-paths.ts";
 import { splitByLabels, normalizeLabel, draftToEmail } from "./lib/mensal/monthly-render.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
 import { RESIDUO_BEEHIIV_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
 
 const LIMITS: Record<string, number> = { D1: 1500, D2: 1200, D3: 1200 };
@@ -160,6 +162,55 @@ export function checkOptionalSectionIntegrity(draft: string): SectionIntegrityRe
     .filter((c) => !firstLines.some((l) => c.re.test(l)))
     .map((c) => c.name);
   return { ok: missing.length === 0, missing, sectionCount: sections.length };
+}
+
+// ─── Box de produto entre D2 e D3 — #14703 ──────────────────────────────────
+
+export interface ProdutoBoxCheckResult {
+  ok: boolean;
+  problems: string[];
+}
+
+/**
+ * #14703: o slot entre o D2 e o D3 é sempre um box de produto nosso
+ * (`**DIVULGAÇÃO**`, posto por `scripts/monthly-produto-box.ts` a partir do
+ * snippet de `platform.config.json` → `monthly_produto_box`). FATAL se o box
+ * faltar (inclusive quando o slot ainda tem o `**CADASTRO**` antigo, #12040)
+ * ou se tiver link sem destino. Draft sem D2/D3 reconhecidos não entra aqui:
+ * `checkSectionIntegrity` já acusa.
+ */
+export function checkProdutoBox(draft: string): ProdutoBoxCheckResult {
+  const sections = splitByLabels(draft.replace(/\r\n/g, "\n"));
+  const labels = sections.map((s) => normalizeLabel(s.split("\n")[0] ?? ""));
+  const iD2 = labels.findIndex((l) => /^DESTAQUE\s+2\b/i.test(l));
+  const iD3 = labels.findIndex((l) => /^DESTAQUE\s+3\b/i.test(l));
+  if (iD2 < 0 || iD3 < 0 || iD3 < iD2) return { ok: true, problems: [] };
+  const between = sections.slice(iD2 + 1, iD3);
+  const betweenLabels = labels.slice(iD2 + 1, iD3);
+  const idx = betweenLabels.findIndex((l) => /^DIVULGA[ÇC][ÃA]O$/i.test(l));
+  if (idx < 0) {
+    const cadastro = betweenLabels.some((l) => /^CADASTRO$/i.test(l));
+    return {
+      ok: false,
+      problems: [
+        `box de produto ausente entre D2 e D3${cadastro ? " (o slot ainda tem o CADASTRO antigo)" : ""}`,
+      ],
+    };
+  }
+  const problems = produtoBoxLinkProblems(between[idx]);
+  return { ok: problems.length === 0, problems };
+}
+
+/** #14703: aviso de validade gravado por `monthly-produto-box.ts`, ou `null`. */
+export function readProdutoBoxWarning(monthDir: string): string | null {
+  const p = join(monthDir, "_internal", PRODUTO_BOX_RECORD);
+  if (!existsSync(p)) return null;
+  try {
+    const w = (JSON.parse(readFileSync(p, "utf8")) as { warning?: unknown }).warning;
+    return typeof w === "string" && w ? w : null;
+  } catch {
+    return `_internal/${PRODUTO_BOX_RECORD} ilegível — rodar de novo scripts/monthly-produto-box.ts`;
+  }
 }
 
 // ─── Rótulos do rodapé (Curadorias:/Da diar.ia.br:) — #6881 item 4 ─────────
@@ -389,6 +440,7 @@ function main(): void {
   const imageCheck = checkImageRenderProbe(text, yymm);
   const footerLabelsCheck = checkFooterLabels(text);
   const sendingCreditCheck = checkMonthlySendingCredit(text);
+  const produtoBoxCheck = checkProdutoBox(text);
   let hasFatal = false;
 
   if (!sectionCheck.ok) {
@@ -431,6 +483,17 @@ function main(): void {
       `${sendingCreditCheck.offending.map((l) => JSON.stringify(l.slice(0, 160))).join(" | ")}. Ver #9307.`,
     );
   }
+  if (!produtoBoxCheck.ok) {
+    hasFatal = true;
+    console.error(
+      `[lint-monthly] FATAL: box de produto entre D2 e D3: ${produtoBoxCheck.problems.join("; ")}. ` +
+      "Rodar `npx tsx scripts/monthly-produto-box.ts --cycle " + cycle + "` (produto em " +
+      "platform.config.json → monthly_produto_box.snippet). Ver #14703.",
+    );
+  }
+  // #14703 item 4: cupom/oferta que vence antes do envio é aviso no gate 4.
+  const produtoBoxWarning = readProdutoBoxWarning(monthDir);
+  if (produtoBoxWarning) console.log(`[lint-monthly] ⚠  box de produto: ${produtoBoxWarning} (#14703)`);
   // #13105 item 3: o erro intencional de cada edição do mês nunca sai dela
   // (#13051). O insumo já vem limpo do collect-monthly; aqui o guard olha o
   // texto FINAL que o writer-monthly escreveu (o mesmo draft.md serve a

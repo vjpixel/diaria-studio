@@ -209,6 +209,14 @@ npx tsx scripts/monthly-video-do-mes.ts --cycle $CYCLE
 
 Mede na YouTube Data API as views dos horizontais do D1 das edições do mês e põe a seção `**VÍDEO DO MÊS**` logo antes do `**DESTAQUE 1`, depois do resumo (#14708, modelo do "Principal vídeo da semana" da Stack): título do vídeo linkado + descrição de 1 a 3 frases (até 280 caracteres, salvo 1ª frase mais longa, que entra inteira) tirada do 1º parágrafo do D1 da edição do vídeo. Registro em `_internal/video-do-mes.json`. Idempotente: re-rodar com o mesmo vídeo não toca a seção (nem a descrição reescrita pelo editor); se o mais visto mudou, troca a seção. Draft antigo com a linha "O vídeo mais assistido do mês…" no PARA ENCERRAR (#12081) perde a linha na mesma rodada. Fail-soft (exit 0): sem credencial do YouTube ou sem vídeo no mês, o draft fica sem a seção. O editor pode editar ou apagar a seção no gate da Etapa 4. Com a seção no draft, o injetor da Clarice News (`clarice-video-do-mes.ts --inject`, #12092) não injeta nada e sai `[ok]`: a seção do render substitui o bloco dele.
 
+### 2a-4. Box de produto entre D2 e D3 (#14703)
+
+```bash
+npx tsx scripts/monthly-produto-box.ts --cycle $CYCLE
+```
+
+Põe o box `**DIVULGAÇÃO**` de produto nosso entre o D2 e o D3, com o texto do snippet de `platform.config.json` → `monthly_produto_box.snippet` (`data/snippets/`). Troca um `**CADASTRO**` antigo no slot (#12040; o convite à diária fica no APRESENTAÇÃO e no PARA ENCERRAR) e mantém um `**DIVULGAÇÃO**` que já esteja lá; `--force` troca pelo snippet atual. Registro em `_internal/produto-box.json` com cupom, preço, `expires:` do snippet e a data de envio do ciclo. Cupom que vence antes do envio é aviso (exit 0) que o lint repete no gate 4. **Exit 1** (sem `monthly_produto_box.snippet`, snippet ausente ou com link sem destino): o draft fica sem o box e o lint (2b/4c) reprova; escolher o produto do ciclo (snippet + chave no config) e rodar de novo. Nunca escrever o box à mão a partir de memória.
+
 ### 2b. Lint de chars
 
 ```bash
@@ -538,7 +546,7 @@ Rodar em foreground com `--detach` (nunca em background nem com `&`, #9686 — m
 LIVROS_PROMO_PRESENT=$(node -e "try{const j=JSON.parse(require('fs').readFileSync('data/monthly/$CYCLE/_internal/public-images.json','utf8'));console.log(j.images && j.images.livros_promo ? '1':'0')}catch(e){console.log('0')}")
 LIVROS_IN_DRAFT=$(grep -cE '^\**LIVROS\**\s*$' data/monthly/$CYCLE/draft.md)
 ```
-`LIVROS_PROMO_PRESENT=0` alimenta o item de aviso do resumo consolidado (4e) — nunca bloqueia (o box degrada com elegância pra só-texto, título/descrição/link intactos, sem `<img>` quebrado). Desde o #12040 o template emite `**CADASTRO**` no lugar do `**LIVROS**`: o aviso só vale quando `LIVROS_IN_DRAFT` > 0 (ciclo antigo ou box colado à mão).
+`LIVROS_PROMO_PRESENT=0` alimenta o item de aviso do resumo consolidado (4e) — nunca bloqueia (o box degrada com elegância pra só-texto, título/descrição/link intactos, sem `<img>` quebrado). Desde o #12040 o slot do `**LIVROS**` deixou de ter livro (hoje é o box de produto, #14703): o aviso só vale quando `LIVROS_IN_DRAFT` > 0 (ciclo antigo ou box colado à mão).
 
 ### 4c. Lint do draft (sumarizado)
 
@@ -546,7 +554,7 @@ LIVROS_IN_DRAFT=$(grep -cE '^\**LIVROS\**\s*$' data/monthly/$CYCLE/draft.md)
 npx tsx scripts/lint-monthly-draft.ts --cycle $CYCLE
 ```
 
-Exit 1 = **guardrail crítico (#2794) disparou** (labels de seção não reconhecidos ou sonda de imagem < 3 `<img>`) — NÃO prosseguir pro gate; voltar pra Etapa 2 e corrigar o draft (reforçar `**negrito**` nos labels), re-rodar 2b→2c→2d→4a→4b→4c→4c-3. Exit 0 = ok (warnings de char-limit, se houver, são advisory — incluir no resumo do gate).
+Exit 1 = **guardrail crítico (#2794) disparou** (labels de seção não reconhecidos ou sonda de imagem < 3 `<img>`; desde o #14703 também box de produto ausente entre D2 e D3 ou com link sem destino, que se resolve rodando de novo o 2a-4) — NÃO prosseguir pro gate; voltar pra Etapa 2 e corrigar o draft (reforçar `**negrito**` nos labels), re-rodar 2b→2c→2d→4a→4b→4c→4c-3. Exit 0 = ok (warnings de char-limit, se houver, são advisory — incluir no resumo do gate).
 
 ### 4c-2. Lint de densidade de referência (#5926)
 
@@ -595,6 +603,9 @@ Lint (scripts/lint-monthly-draft.ts):
   D1: {chars} / 1.500 {✓|⚠}
   D2: {chars} / 1.200 {✓|⚠}
   D3: {chars} / 1.200 {✓|⚠}
+  Box de produto entre D2 e D3 (#14703): {snippet de _internal/produto-box.json}{, cupom X, preço Y, válido até Z}
+  [se o lint imprimiu "⚠  box de produto: ..." — cupom/oferta vence antes do envio]
+  ⚠️ {aviso do lint}: trocar o snippet ou a oferta antes de enviar.
 
 Guard de tag Amazon (scripts/validate-amazon-affiliate-tags.ts --audience diaria, #8059):
   {N} issue(s) — {✓ se 0, senão listar url + tipo}
