@@ -58,10 +58,15 @@ status e hash de cada entrada suja): só bloqueia o que apareceu ou mudou de has
 depois dela, inclusive edição num arquivo que já estava sujo e `git add` num
 arquivo alheio. Sem foto (sessão anterior ao hook, `resume` depois de reboot,
 hook que falhou), o script usa o mtime e diz isso em `attribution`; repasse essa
-limitação no resumo. Arquivo novo de outra sessão ativa no mesmo checkout
-continua bloqueando: confirme a autoria pelo histórico antes de tratá-lo como
-alheio. Liste o `preExisting` numa linha do resumo (sujeira órfã não pode sumir
-de vista), sem limpar nada.
+limitação no resumo. Sujeira que apareceu DURANTE a sessão, mas com autoria
+alheia, sai em `foreign`, sem bloquear `canClose` (#14743): o caminho não está
+no beacon desta sessão (`touched_paths`/`dirty_paths`) e outra sessão ativa na
+máquina o declarou no beacon dela, ou (sem dono declarado) esta sessão tem
+beacon, a entrada não está staged e há outra sessão ativa. O resto continua
+bloqueando. O beacon não vê escrita feita por script via Bash: se algum item de
+`foreign` foi gerado por esta sessão, trate-o como próprio. Liste o
+`preExisting` e o `foreign` numa linha do resumo ("sujeira de outra sessão"),
+sem limpar nada (sujeira órfã não pode sumir de vista).
 
 Confira explicitamente as `manualChecks`: tasks e agents disparados pela sessão
 nas ferramentas do runtime (não pelo PID efêmero do registry), promessas feitas,
