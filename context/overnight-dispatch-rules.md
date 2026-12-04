@@ -300,6 +300,12 @@ view` vier vazio, ler pelo REST com `npx tsx scripts/gh-failed-job-logs.ts
 --run R [--attempt A] [--repo owner/name] [--tail 100]`: imprime o fim do log
 de cada job `failure`/`timed_out` da run, sem a limpeza pós-job do runner.
 Vermelho que um rerun apagou é da tentativa anterior: passe `--attempt`.
+O mesmo script é o caminho quando o `gh run view --log` falha por rede (`no
+route to host`, rodada 261203b, #14769): o download do log vai para outro host
+que a API. Se o log também não baixar pelo script, ele imprime o fallback que
+a API ainda serve (steps com falha e annotations do check run, com arquivo,
+linha e mensagem) e sai `exit 2`. Leia as annotations antes de reproduzir
+local; `exit 3` (sem log e sem fallback) é que manda reproduzir.
 
 **Diff grande (>500 adições) exige também `removal-declaration:` no corpo — ver
 item 29.** Incluir já na criação evita uma volta de CI; esquecer é recuperável
