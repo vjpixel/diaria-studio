@@ -1,37 +1,23 @@
 /**
- * lint-checks/use-melhor-tempo.ts (#2372)
+ * lint-checks/use-melhor-tempo.ts (#2372, invertido no #14718)
  *
- * Verifica que cada item da seção USE MELHOR inclui estimativa de tempo de
- * leitura. Aceita os dois formatos editoriais usados em produção:
- *   - parênteses (formato canônico do writer.md): `(15 min)`, `(30 min)`
- *   - em/en dash (atalho aprovado 260612):         `— 5 min`, `– 8 min de leitura`
+ * Até o #14718 este check EXIGIA a estimativa de tempo ("(N min)") no fim da
+ * descrição de cada item do USE MELHOR. Pedido do editor (03/12/2026, edição
+ * 261204): o tempo não aparece mais. O check agora acusa o item que AINDA
+ * mostra tempo, e `stripUseMelhorTempo` é o que a pipeline usa pra tirá-lo
+ * (stitch, writer-pool, move/add-pool-item).
  *
- * Check BLOQUEANTE — forçar inclusão do tempo, padrão editorial desde 260612.
- * Roda no Stage 4 (PÓS-gate, via STAGE_4_RULES) — NÃO no Stage 2 pré-gate: o
- * `stitch-newsletter.ts` renderiza a descrição a partir do `summary` (sem tempo),
- * e é o editor quem adiciona "(N min)" ao curar a seção USE MELHOR no gate.
- * Também exposto via CLI `--check use-melhor-tempo` (exit 1) p/ writer fallback.
+ * Formatos reconhecidos (os mesmos que a pipeline já escreveu em produção):
+ *   - parênteses: `(15 min)`, `(~30 min)`, `(2 min de leitura)`
+ *   - em/en dash: `— 5 min`, `– 8 min de leitura`
+ *   - tilde solto: `~10 min`
  *
- * Regex: `/(\(\s*\d+\s*min\b|[–—]\s*\d+\s*min\b)/` na linha de descrição.
+ * Exposto via CLI `--check use-melhor-tempo` (exit 1 quando algum item ainda
+ * mostra o tempo) e pelo invariante `use-melhor-tempo` do Stage 4 (warning).
  *
- * Formatos aceitos de item USE MELHOR (ambos suportados):
- *
- *   Formato canônico de produção (mesma linha — validado em 260615–260619):
- *     **[Título](URL)** Descrição em 1 frase plain text (15 min)
- *
- *   Formato legado de 2 linhas (ainda suportado para compat):
- *     **[Título](URL)**
- *     Descrição em 1 frase plain text (15 min)
- *
- * Algoritmo (#2396 — fix do no-op no formato real):
- *   1. Detectar início da seção USE MELHOR (header regex).
- *   2a. Linha com link + descrição inline (formato canônico produção):
- *       extrair o texto após o link e checar presença de tempo nele.
- *   2b. Linha com link sozinho (formato legado 2 linhas):
- *       olhar a próxima linha não-vazia como a linha de descrição e checar.
- *   3. Encerrar a seção em `---` OU em qualquer header de seção seguinte
- *      (cobre input malformado sem `---`, evitando section-bleed).
- *   4. Acumular erros; retornar { ok, errors[], checked }.
+ * Formatos de item suportados: link + descrição na mesma linha (canônico) e o
+ * legado de 2 linhas (link numa linha, descrição na seguinte). A seção acaba
+ * em `---` ou no próximo header de seção (#2396).
  */
 
 import { sectionHeaderRegex, ALL_SECTION_NAMES_PATTERN } from "../section-naming.ts";
@@ -97,7 +83,7 @@ const INLINE_LINK_WITH_DESC_RE = new RegExp(
 );
 
 export interface UseMelhorTempoError {
-  /** Número sequencial do item na seção (1-based). */
+  /** Item que AINDA mostra estimativa de tempo (#14718). Número sequencial do item na seção (1-based). */
   item: number;
   /** Número de linha do item (título ou linha combinada), 1-based. */
   titleLine: number;
@@ -115,12 +101,30 @@ export interface UseMelhorTempoReport {
 }
 
 /**
- * #2372/#2396: Verifica que cada item da seção USE MELHOR inclui estimativa de
- * tempo (`(N min)` ou `— N min`) na descrição. Retorna erros para os itens que
- * não têm.
- *
- * Suporta o formato CANÔNICO de produção (link+descrição na mesma linha) e o
- * formato legado de 2 linhas (título em linha, descrição na seguinte).
+ * Remove a estimativa de tempo em qualquer dos formatos reconhecidos (#14718).
+ * Captura o espaço antes do marcador pra não deixar espaço duplo.
+ */
+const USE_MELHOR_TEMPO_STRIP_RE =
+  /\s*(?:\(\s*~?\s*\d+\s*min[^)]*\)|[–—]\s*~?\s*\d+\s*min\b(?:\s+de\s+(?:leitura|v[ií]deo|execu[cç][aã]o|pr[aá]tica))?|~\s*\d+\s*min\b)/g;
+
+/**
+ * Pure (#14718): tira de uma descrição do USE MELHOR a estimativa de tempo
+ * ("(30 min)", "— 5 min de leitura", "~10 min"), em qualquer posição.
+ * Texto sem tempo volta intacto.
+ */
+export function stripUseMelhorTempo(text: string): string {
+  if (!USE_MELHOR_TEMPO_RE.test(text)) return text;
+  return text
+    .replace(USE_MELHOR_TEMPO_STRIP_RE, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .trimEnd();
+}
+
+/**
+ * #14718 (antes #2372/#2396): acusa cada item da seção USE MELHOR cuja
+ * descrição AINDA traz estimativa de tempo. Item sem descrição não é
+ * problema deste check (`secondary-items-have-summary` cuida disso).
  */
 export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
@@ -132,100 +136,47 @@ export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
     const raw = lines[i];
     const t = raw.trim();
 
-    // Detectar início da seção USE MELHOR
     if (USE_MELHOR_HEADER_RE.test(t)) {
       inUseMelhor = true;
       itemNum = 0;
       continue;
     }
-
     if (!inUseMelhor) continue;
-
-    // Fim da seção: `---` separator OU próximo header de seção (#2396).
-    // O check de header cobre input malformado sem `---` entre seções — sem
-    // ele, itens de LANÇAMENTOS/RADAR vazariam para a contagem de USE MELHOR.
+    // Fim da seção: `---` OU próximo header de seção (#2396, section-bleed).
     if (t === "---" || ANY_SECTION_HEADER_RE.test(t)) {
       inUseMelhor = false;
       continue;
     }
 
-    // Formato CANÔNICO de produção (#2396): link + descrição na MESMA linha
-    // Ex: `**[Título](URL)** Descrição... (5 min)`
-    // Verificado em 260615–260619: este é o formato real de 100% das edições.
+    // Formato canônico: link + descrição na mesma linha.
     const inlineMatch = INLINE_LINK_WITH_DESC_RE.exec(raw);
     if (inlineMatch) {
       itemNum++;
-      const desc = inlineMatch[1]; // texto após o link bold
-      if (!USE_MELHOR_TEMPO_RE.test(desc)) {
-        errors.push({
-          item: itemNum,
-          titleLine: i + 1,
-          descLine: i + 1, // mesma linha
-          excerpt: desc.slice(0, 80),
-        });
+      const desc = inlineMatch[1];
+      if (USE_MELHOR_TEMPO_RE.test(desc)) {
+        errors.push({ item: itemNum, titleLine: i + 1, descLine: i + 1, excerpt: desc.slice(0, 80) });
       }
       continue;
     }
 
-    // Formato LEGADO de 2 linhas: título (link sozinho) numa linha,
-    // descrição na próxima linha não-vazia.
+    // Formato legado de 2 linhas: descrição na próxima linha não-vazia.
     if (INLINE_LINK_ONLY_RE.test(raw)) {
       itemNum++;
-      const titleLineNum = i + 1;
-
-      // Encontrar próxima linha não-vazia como descrição
       let j = i + 1;
       while (j < lines.length && lines[j].trim() === "") j++;
-
-      if (j >= lines.length) {
-        // EOF sem descrição
-        errors.push({
-          item: itemNum,
-          titleLine: titleLineNum,
-          descLine: -1,
-          excerpt: "(sem descrição)",
-        });
-        continue;
-      }
-
+      if (j >= lines.length) continue;
       const descLine = lines[j];
-      const descLineNum = j + 1;
-      const nextNonEmpty = descLine.trim();
-
-      // Se a próxima linha é outro link (novo item), separador, ou header de
-      // seção → sem descrição. O check de section header (#2413 finding #10)
-      // cobre input malformado sem `---` entre USE MELHOR e a próxima seção:
-      // sem ele, o header "**🚀 LANÇAMENTOS**" seria tratado como descrição e
-      // checar a ausência de tempo no texto do header (diagnostic confuso).
+      const next = descLine.trim();
       if (
         INLINE_LINK_ONLY_RE.test(descLine) ||
         INLINE_LINK_WITH_DESC_RE.test(descLine) ||
-        nextNonEmpty === "---" ||
-        ANY_SECTION_HEADER_RE.test(nextNonEmpty)
+        next === "---" ||
+        ANY_SECTION_HEADER_RE.test(next)
       ) {
-        errors.push({
-          item: itemNum,
-          titleLine: titleLineNum,
-          descLine: descLineNum,
-          excerpt: "(sem descrição)",
-        });
         continue;
       }
-
-      // FP fix (#2396 finding #2): descrição que começa com bold (`**OpenAI** lança...`)
-      // NÃO deve ser tratada como header de seção. A verificação anterior usava
-      // `/^\*\*[A-ZÁÀÂÃÉÈÊÍÏÓÔÕÚÜÇ]/` que casava bold-leading legítimo. Agora só
-      // consideramos fim de seção se for `---`, INLINE_LINK_*, ou header canônico (#2413).
-      // Uma linha de descrição pode começar com bold sem ser header.
-
-      // Verificar presença de tempo na descrição
-      if (!USE_MELHOR_TEMPO_RE.test(descLine)) {
-        errors.push({
-          item: itemNum,
-          titleLine: titleLineNum,
-          descLine: descLineNum,
-          excerpt: nextNonEmpty.slice(0, 80),
-        });
+      if (USE_MELHOR_TEMPO_RE.test(descLine)) {
+        errors.push({ item: itemNum, titleLine: i + 1, descLine: j + 1, excerpt: next.slice(0, 80) });
       }
     }
   }

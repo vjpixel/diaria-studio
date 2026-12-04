@@ -16,8 +16,8 @@
  *   1. `02-reviewed.md`: anexa o bloco `**[Título](url)**` + descrição (linhas
  *      adjacentes, formato do template) ao fim da seção de destino; header
  *      singular/plural ajustado (LANÇAMENTO → LANÇAMENTOS);
- *   2. USE MELHOR exige tempo de leitura: sem "(N min)" na descrição, exige
- *      `--tempo N` e anexa " (N min)" (lint use-melhor-tempo, #2372);
+ *   2. USE MELHOR sem tempo de leitura (#14718): "(N min)" que vier no
+ *      `--summary` é removido; `--tempo` é aceito e ignorado, com aviso;
  *   3. intro "selecionei os N": recalculada pela contagem real;
  *   4. `_internal/01-approved.json` e `01-approved-capped.json`: item FLAT no
  *      bucket de destino, com `flag: "editor_added_at_gate"` (mesma forma do
@@ -44,7 +44,7 @@
  * Uso:
  *   npx tsx scripts/add-pool-item.ts --edition-dir data/editions/2611/261113 \
  *     --url https://claude.com/resources/articles/claude-meetings --to lancamento \
- *     [--title "..."] [--summary "..."] [--tempo N] [--force] [--past-editions <path>] [--dry-run]
+ *     [--title "..."] [--summary "..."] [--force] [--past-editions <path>] [--dry-run]
  *
  * Exit: 0 ok; 2 uso errado ou inclusão recusada (nada gravado).
  */
@@ -54,7 +54,7 @@ import { resolve } from "node:path";
 import { parseArgsWithTrueDefault, isMainModule } from "./lib/cli-args.ts";
 import { writeFilesVerified, type VerifiedWrite } from "./lib/write-files-verified.ts";
 import { SECTIONS, type SectionBucket } from "./lib/section-naming.ts";
-import { USE_MELHOR_TEMPO_RE } from "./lib/lint-checks/use-melhor-tempo.ts";
+import { stripUseMelhorTempo } from "./lib/lint-checks/use-melhor-tempo.ts"; // #14718
 import { lintNewsletter, type ApprovedJson } from "./lib/lint-checks/url-bucket.ts";
 import { editionFromDir } from "./lib/diaria/d1-video-hero.ts";
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
@@ -117,20 +117,14 @@ export function buildApprovedItem(item: NewPoolItem, to: SectionBucket): Record<
 
 export interface MdAddResult {
   md: string;
-  tempo_added: string | null;
   intro_count: { before: number; after: number } | null;
 }
 
 /**
  * Pure: anexa o item ao fim da seção `to`. Lança (sem efeito) se a URL já está
- * no MD, a seção não existe, ou vai pro USE MELHOR sem tempo e sem `tempo`.
+ * no MD ou a seção não existe.
  */
-export function addItemToReviewedMd(
-  md: string,
-  item: NewPoolItem,
-  to: SectionBucket,
-  opts: { tempo?: number } = {},
-): MdAddResult {
+export function addItemToReviewedMd(md: string, item: NewPoolItem, to: SectionBucket): MdAddResult {
   const eol = md.includes("\r\n") ? "\r\n" : "\n";
   const lines = md.replace(/\r\n/g, "\n").split("\n");
 
@@ -153,16 +147,8 @@ export function addItemToReviewedMd(
 
   const title = item.title.replace(/\s+/g, " ").trim().replace(/[[\]]/g, "");
   let summary = item.summary.replace(/\s+/g, " ").trim();
-  let tempoAdded: string | null = null;
-  if (to === "use_melhor" && !USE_MELHOR_TEMPO_RE.test(summary)) {
-    if (opts.tempo === undefined) {
-      throw new Error(
-        `o item vai pro USE MELHOR sem tempo de leitura na descrição — passe --tempo N (minutos) (lint use-melhor-tempo, #2372).`,
-      );
-    }
-    tempoAdded = `(${opts.tempo} min)`;
-    summary = `${summary} ${tempoAdded}`;
-  }
+  // #14718: o USE MELHOR não mostra mais o tempo estimado.
+  if (to === "use_melhor") summary = stripUseMelhorTempo(summary);
 
   let lastNonBlank = sec.end - 1;
   while (lastNonBlank > sec.header && lines[lastNonBlank].trim() === "") lastNonBlank--;
@@ -170,7 +156,7 @@ export function addItemToReviewedMd(
 
   fixSectionHeaderPlurals(lines, [to]);
   const { md: out, intro_count } = reconcileIntroCount(lines.join("\n"));
-  return { md: eol === "\r\n" ? out.replace(/\n/g, "\r\n") : out, tempo_added: tempoAdded, intro_count };
+  return { md: eol === "\r\n" ? out.replace(/\n/g, "\r\n") : out, intro_count };
 }
 
 export interface AddPoolItemResult {
@@ -180,7 +166,6 @@ export interface AddPoolItemResult {
   dry_run: boolean;
   from_late_refresh: boolean;
   rewritten: string[];
-  tempo_added: string | null;
   intro_count: { before: number; after: number } | null;
   warnings: string[];
   next_steps: string[];
@@ -190,7 +175,7 @@ export function addPoolItem(
   editionDir: string,
   input: { url: string; title?: string; summary?: string },
   to: SectionBucket,
-  opts: { tempo?: number; dryRun?: boolean; force?: boolean; pastEditionsPath?: string } = {},
+  opts: { dryRun?: boolean; force?: boolean; pastEditionsPath?: string } = {},
 ): AddPoolItemResult {
   if (!POOL_BUCKETS.includes(to)) {
     throw new Error(`--to precisa ser um de ${POOL_BUCKETS.join("|")} (recebido: ${to})`);
@@ -233,7 +218,7 @@ export function addPoolItem(
   }
 
   // 0. Tudo validado em memória antes de gravar.
-  const mdResult = addItemToReviewedMd(readFileSync(mdPath, "utf8"), item, to, { tempo: opts.tempo });
+  const mdResult = addItemToReviewedMd(readFileSync(mdPath, "utf8"), item, to);
 
   const approvedFiles = ["01-approved.json", "01-approved-capped.json"]
     .map((f) => resolve(internalDir, f))
@@ -278,7 +263,6 @@ export function addPoolItem(
     dry_run: dryRun,
     from_late_refresh: late !== null,
     rewritten: writes.map((w) => w.path),
-    tempo_added: mdResult.tempo_added,
     intro_count: mdResult.intro_count,
     warnings,
     next_steps: nextSteps,
@@ -292,21 +276,14 @@ function main(): void {
   const to = args.to as SectionBucket | undefined;
   if (!editionDir || !url || !to) {
     console.error(
-      'Uso: add-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--title "..."] [--summary "..."] [--tempo N] [--force] [--past-editions <path>] [--dry-run]',
+      'Uso: add-pool-item.ts --edition-dir <dir> --url <url> --to <lancamento|radar|use_melhor|video> [--title "..."] [--summary "..."] [--force] [--past-editions <path>] [--dry-run]',
     );
     process.exit(2);
   }
-  let tempo: number | undefined;
-  if (args.tempo !== undefined) {
-    tempo = Number(args.tempo);
-    if (!Number.isInteger(tempo) || tempo <= 0) {
-      console.error(`add-pool-item: --tempo precisa ser inteiro positivo (minutos), recebido: ${args.tempo}`);
-      process.exit(2);
-    }
-  }
+  // #14718: o tempo estimado saiu da newsletter; `--tempo` é aceito e ignorado.
+  if (args.tempo !== undefined) console.error(`⚠️  --tempo ignorado: o USE MELHOR não mostra mais o tempo estimado (#14718).`);
   try {
     const result = addPoolItem(resolve(editionDir), { url, title: args.title, summary: args.summary }, to, {
-      tempo,
       dryRun: args["dry-run"] === "true",
       force: args.force === "true",
       pastEditionsPath: args["past-editions"],

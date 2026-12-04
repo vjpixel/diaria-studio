@@ -139,11 +139,11 @@ describe("#9872 — página web: HTML semântico, sem tabela de layout", () => {
     const head = page.slice(0, page.indexOf("</head>"));
     const preview = "Agentes de IA saíram do laboratório e entraram em governos, bancos e escritórios.";
     assert.match(head, /<meta charset="utf-8">/);
-    assert.match(head, /<title>diar\.ia\.br \| Setembro 2026 — Agentes saem do teste<\/title>/, "title = ASSUNTO (#3940/#7719)");
+    assert.match(head, /<title>diar\.ia\.br \| Agentes saem do teste<\/title>/, "title = ASSUNTO (#3940/#7719)");
     assert.ok(head.includes(`<meta name="description" content="${preview}">`));
     assert.match(head, /<link rel="canonical" href="https:\/\/retrospectiva\.diar\.ia\.br\/2609">/);
     assert.match(head, /<meta property="og:type" content="article">/);
-    assert.match(head, /<meta property="og:title" content="diar\.ia\.br \| Setembro 2026/);
+    assert.match(head, /<meta property="og:title" content="diar\.ia\.br \| Agentes saem do teste"/);
     assert.ok(head.includes(`<meta property="og:description" content="${preview}">`));
     assert.match(head, /<meta property="og:url" content="https:\/\/retrospectiva\.diar\.ia\.br\/2609">/);
     assert.match(head, /<meta name="twitter:card" content="summary">/);

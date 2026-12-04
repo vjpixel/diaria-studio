@@ -769,17 +769,45 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
     assert.match(t.logs.join("\n"), /custom field "apoio_token" não existe/);
   });
 
-  it("membro da tag sem token (vazio ou fora do nível do gate): 2, nomeia o e-mail e o comando", async () => {
-    const subs = [...OK_SUBS, sub(3, "caio@x.com", "mantenedor", ""), sub(4, "duda@x.com", "assinante", "velho")];
-    for (const falta of ["caio@x.com", "duda@x.com", "nunca-listado@x.com"]) {
+  it("membro da tag no nível do gate sem token: 2, nomeia o e-mail e manda rodar apoio-gate-tokens", async () => {
+    const subs = [...OK_SUBS, sub(3, "caio@x.com", "mantenedor", "")];
+    const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", "caio@x.com"] });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    assert.ok(!t.calls.includes("create"));
+    assert.deepEqual(t.written, []);
+    const msg = t.logs.join("\n");
+    assert.ok(msg.includes("caio@x.com"));
+    assert.match(msg, /apoio-gate-tokens\.ts --push/);
+    assert.doesNotMatch(t.logs.filter((l) => l.startsWith("ERRO")).join("\n"), /sync-apoio-manual-de-bolso-tag-kit/);
+  });
+
+  // #14658: quem caiu de nível (ou não está ativo/listado) segue na tag até o
+  // sync rodar; o apoio-gate-tokens.ts nunca grava token para ele, então mandar
+  // rodá-lo trava o editor num laço. A recusa precisa mandar rodar o sync da tag.
+  it("membro da tag fora do nível do gate (tag defasada): 2, manda rodar o sync da tag, não o apoio-gate-tokens", async () => {
+    const subs = [...OK_SUBS, sub(4, "duda@x.com", "assinante", "velho")];
+    for (const falta of ["duda@x.com", "nunca-listado@x.com"]) {
       const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", falta] });
       assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2, falta);
       assert.ok(!t.calls.includes("create"), falta);
       assert.deepEqual(t.written, [], falta);
-      const msg = t.logs.join("\n");
-      assert.ok(msg.includes(falta), falta);
-      assert.match(msg, /apoio-gate-tokens\.ts --push/);
+      // Só a linha da recusa: o log informativo do dry-run cita o apoio-gate-tokens de propósito.
+      const erro = t.logs.filter((l) => l.startsWith("ERRO")).join("\n");
+      assert.ok(erro.includes(falta), falta);
+      assert.match(erro, /sync-apoio-manual-de-bolso-tag-kit\.ts --publico guia --push/, falta);
+      assert.doesNotMatch(erro, /apoio-gate-tokens\.ts --push/, falta);
     }
+  });
+
+  it("os dois grupos juntos: a recusa traz os dois comandos, cada um com o seu e-mail", () => {
+    const subs = [...OK_SUBS, sub(3, "caio@x.com", "mantenedor", ""), sub(4, "duda@x.com", "assinante", "velho")];
+    const r = checkGateTokensReady(subs, ["caio@x.com", "duda@x.com"], "SYNC-HORA");
+    assert.equal(r.ok, false);
+    const reason = r.ok ? "" : r.reason;
+    const [fora, sem] = [reason.indexOf("duda@x.com"), reason.indexOf("caio@x.com")];
+    assert.ok(fora >= 0 && sem >= 0);
+    assert.ok(reason.indexOf("SYNC-HORA") > fora && reason.indexOf("SYNC-HORA") < sem, reason);
+    assert.ok(reason.indexOf("apoio-gate-tokens.ts --push") > sem, reason);
   });
 
   it("corpo sem link do gate: não consulta tokens (convite sem link mágico segue livre)", async () => {
@@ -795,7 +823,7 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
   });
 
   it("checkGateTokensReady é pura e normaliza e-mail", () => {
-    assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "]), { ok: true });
-    assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"]).ok, false);
+    assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "], "SYNC"), { ok: true });
+    assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"], "SYNC").ok, false);
   });
 });

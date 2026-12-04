@@ -108,15 +108,12 @@ Manter a arte do carrossel por pedido explícito do editor: chave
 
 ```bash
 npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url {url}                                            # corte
-npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url {url} --to {lancamento|radar|use_melhor|video} [--tempo N]   # mudança de seção
+npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url {url} --to {lancamento|radar|use_melhor|video}   # mudança de seção
 ```
 
-Nunca `Edit` à mão no `02-reviewed.md` para isso. Indo para USE MELHOR sem
-"(N min)", `--tempo` com os minutos que o editor informar. Seguir o
-`next_steps` do JSON. Depois, receita B a partir do passo 3.
-
-Moveu, adicionou ou alterou tempo no USE MELHOR:
-`npx tsx scripts/refresh-use-melhor-tempo.ts --edition-dir {EDITION_DIR}/ --write`.
+Nunca `Edit` à mão no `02-reviewed.md` para isso. O USE MELHOR não mostra
+mais tempo estimado (#14718): o script tira o "(N min)" de quem entra ou sai
+da seção. Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
 
 Item que ENTROU no pool (pesquisa nova, refresh tardio, destaque rebaixado,
 link colado), já integrado em `01-approved.json`:

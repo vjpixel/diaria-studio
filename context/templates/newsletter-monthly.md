@@ -5,10 +5,8 @@ Formato exato do digest mensal. Cada destaque é uma narrativa multi-artigo cobr
 **Todo label de seção (linha isolada tipo `ASSUNTO`, `DESTAQUE 1 | TEMA`, `INTRO` etc.) DEVE sair envolto em `**negrito**`** — é o único sinal que o render (`isSectionLabel`/`splitByLabels` em `scripts/lib/mensal/monthly-render.ts`) usa pra separar as seções do draft. Um label em texto plano (sem `**`) faz o draft inteiro colapsar num único bloco de prosa no email final — zero imagens, zero seções (#2794, causa raiz do ciclo 2606-07). O render tem uma tolerância de emergência para alguns labels sem negrito, mas ela é rede de segurança, não licença — sempre emitir com `**`.
 
 ```
-**ASSUNTO (3 OPÇÕES)**
-1. [opção 1 — máx. 70 chars, destaca o tema central do mês]
-2. [opção 2 — outro ângulo do mês]
-3. [opção 3 — terceira via]
+**ASSUNTO**
+diar.ia.br | [ângulo do mês — 1 assunto só, máx. 70 chars, SEM mês nem ano (#14709, #14710)]
 
 **PREVIEW**
 
@@ -245,7 +243,7 @@ Contados do primeiro parágrafo de prosa até o fim do "O fio condutor:", **excl
 
 ## Diferenças vs template diário (`newsletter.md`)
 
-- 3 opções de **subject line** auto-geradas (em vez de ficar no nível dos destaques).
+- 1 **subject line** só, no formato `diar.ia.br | {ângulo}`, sem mês nem ano e sem teste A/B/C de assunto (#14709, #14710; antes eram 3 opções `diar.ia.br | {Mês} {Ano} — ...`).
 - Sem "Por que isso importa:" → vira "O fio condutor:" (síntese do tema, não justificativa de pauta).
 - **Sem bloco "Para aprofundar"** (diferente de versões anteriores do template).
 - Use Melhor e Radar têm **descrição** após título+URL (igual ao diário, diferente de versões anteriores).

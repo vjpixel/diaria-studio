@@ -1,7 +1,7 @@
 /**
  * #9680 — mover item do pool entre seções no gate do Stage 4 (caso 261006:
  * RADAR → USE MELHOR). À mão quebrava url-bucket (approved + capped),
- * use-melhor-tempo e intro-count-consistent.
+ * o tempo de leitura (aposentado no #14718) e intro-count-consistent.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { moveInApprovedJson, moveItemInReviewedMd, movePoolItem } from "../scripts/move-pool-item.ts";
 import { lintNewsletter } from "../scripts/lib/lint-checks/url-bucket.ts";
-import { checkUseMelhorTempo } from "../scripts/lib/lint-checks/use-melhor-tempo.ts";
 import { lintIntroCount } from "../scripts/lib/newsletter-count.ts";
 
 const R1 = "https://exemplo.com/radar-1";
@@ -91,14 +90,20 @@ function approved() {
 }
 
 describe("moveItemInReviewedMd (#9680)", () => {
-  it("RADAR → USE MELHOR exige --tempo e anexa '(N min)' (lint use-melhor-tempo passa)", () => {
-    assert.throws(() => moveItemInReviewedMd(MD, R1, "use_melhor"), /--tempo/);
-    const r = moveItemInReviewedMd(MD, R1, "use_melhor", { tempo: 7 });
+  it("RADAR → USE MELHOR não exige nem anexa tempo (#14718; antes exigia --tempo, #2372)", () => {
+    const r = moveItemInReviewedMd(MD, R1, "use_melhor");
     assert.equal(r.from, "radar");
-    assert.equal(r.tempo_added, "(7 min)");
-    assert.match(r.md, /\*\*\[Guia\][^\n]*\nPasso a passo[^\n]*\(5 min\)\n\n\*\*\[Radar um\]\([^)]*\)\*\* *\nDescrição do radar um\. \(7 min\)\n\n---/);
+    assert.equal(r.tempo_removed, false);
+    assert.match(r.md, /\*\*\[Radar um\]\([^)]*\)\*\* *\nDescrição do radar um\.\n\n---/);
     assert.ok(!/RADAR\*\*[\s\S]*Radar um/.test(r.md), "saiu do RADAR");
-    assert.equal(checkUseMelhorTempo(r.md).ok, true);
+  });
+
+  it("#14718: item que entra no USE MELHOR com '(N min)' na descrição perde o tempo", () => {
+    const md = MD.replace("Descrição do radar um.", "Descrição do radar um. (12 min)");
+    const r = moveItemInReviewedMd(md, R1, "use_melhor");
+    assert.equal(r.tempo_removed, true);
+    assert.match(r.md, /\nDescrição do radar um\.\n/);
+    assert.ok(!r.md.includes("12 min"));
   });
 
   it("USE MELHOR → RADAR remove o '(N min)' e some com a seção que ficou vazia", () => {
@@ -163,7 +168,7 @@ describe("movePoolItem CLI-level (#9680, cenário 261006)", () => {
         JSON.stringify({ enabled: true, item: { url: U1, title: "Guia" } }),
       );
 
-      const res = movePoolItem(dir, R1, "use_melhor", { tempo: 6 });
+      const res = movePoolItem(dir, R1, "use_melhor");
       assert.equal(res.from, "radar");
       const md = readFileSync(join(dir, "02-reviewed.md"), "utf8");
       for (const f of ["01-approved.json", "01-approved-capped.json"]) {

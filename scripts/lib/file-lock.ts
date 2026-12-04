@@ -310,15 +310,37 @@ export interface AcquireDeps {
  * Windows). Esgotada a sequência, lança com o mesmo `code` e o erro
  * original em `cause`. Qualquer outro erro propaga imediatamente (#6952).
  */
-export function acquireLock(lockPath: string, timeoutMs = 10_000): void {
-  acquireLockWithDeps(lockPath, timeoutMs, { platform: process.platform, openWx: (p) => openSync(p, "wx") });
+export function acquireLock(lockPath: string, timeoutMs = 10_000, opts: AcquireLockOptions = {}): void {
+  acquireLockWithDeps(lockPath, timeoutMs, { platform: process.platform, openWx: (p) => openSync(p, "wx") }, opts);
+}
+
+/**
+ * Opções de `acquireLock`/`withFileLock` (#14738).
+ *
+ * `foreignHostStaleMs`: teto de idade (mtime) para roubar lock cujo dono é de
+ * OUTRO host/namespace de PID (o mesmo opt-in do #9220 em `tryStealOrphan`).
+ * Default `null` = nunca rouba, como antes. Só passe quando a seção crítica do
+ * caller é curta e conhecida (I/O local, sem rede): no `300` cada chamada do
+ * Bash do Claude Code roda num namespace de PID próprio (sandbox), então um
+ * `.lock` deixado por um processo morto de OUTRA chamada parece "de outro
+ * host" e, sem este teto, nunca é reclamado — todo caller seguinte gira até o
+ * timeout (incidente 261204, 4 publishers sociais derrubados).
+ */
+export interface AcquireLockOptions {
+  foreignHostStaleMs?: number | null;
 }
 
 /**
  * @internal Seam de teste (#9194): injeta plataforma e o `open(wx)`.
  * Não usar fora de teste — produção chama `acquireLock`.
  */
-export function acquireLockWithDeps(lockPath: string, timeoutMs: number, deps: AcquireDeps): void {
+export function acquireLockWithDeps(
+  lockPath: string,
+  timeoutMs: number,
+  deps: AcquireDeps,
+  opts: AcquireLockOptions = {},
+): void {
+  const foreignHostStaleMs = opts.foreignHostStaleMs ?? null;
   const deadline = Date.now() + timeoutMs;
   let pendingStreak = 0;
   while (true) {
@@ -386,7 +408,9 @@ export function acquireLockWithDeps(lockPath: string, timeoutMs: number, deps: A
       }
       pendingStreak = 0;
       // #9185: dono morto → remove o órfão e tenta de novo sem esperar.
-      if (tryStealOrphan(lockPath)) continue;
+      // #14738: `foreignHostStaleMs` (opt-in) estende o roubo a dono de outro
+      // host/namespace de PID acima do teto de idade.
+      if (tryStealOrphan(lockPath, LEGACY_STALE_MS, Date.now(), foreignHostStaleMs)) continue;
       if (Date.now() >= deadline) {
         throw new Error(`[file-lock] lock timeout after ${timeoutMs}ms: ${lockPath}`);
       }
@@ -410,8 +434,8 @@ export function releaseLock(lockPath: string): void {
  * `fn` lançar. Açúcar sintático pro padrão acquire→try→finally-release usado
  * em todo call site — reduz a chance de esquecer o `finally`.
  */
-export function withFileLock<T>(lockPath: string, fn: () => T, timeoutMs = 10_000): T {
-  acquireLock(lockPath, timeoutMs);
+export function withFileLock<T>(lockPath: string, fn: () => T, timeoutMs = 10_000, opts: AcquireLockOptions = {}): T {
+  acquireLock(lockPath, timeoutMs, opts);
   try {
     return fn();
   } finally {
