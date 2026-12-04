@@ -170,7 +170,13 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
       (typeof item.title === "string" && !isRootUrl(item.url) && sameTitle(repTitle, item.title)));
     const destinations = final.filter(matches).map((item) => String(item.destination ?? "seção"));
     if (!destinations.length) destinations.push(...group.filter((l) => l.destino !== outside).map((l) => l.destino));
-    const reasons = removals.filter(matches).map((item) => String(item.reason ?? item.dedup_note ?? item.match_type ?? "dedup"));
+    // #14728: um corte de outra cobertura não explica a saída da URL exibida.
+    // Preserve a evidência do grupo com a URL de origem, separada do motivo dela.
+    const removalReason = (item: Item) => String(item.reason ?? item.dedup_note ?? item.match_type ?? "dedup");
+    const matchedRemovals = removals.filter(matches);
+    const reasons = matchedRemovals.filter((item) => keyOf(String(item.url)) === keyOf(best.url)).map(removalReason);
+    const otherReasons = matchedRemovals.filter((item) => keyOf(String(item.url)) !== keyOf(best.url))
+      .map((item) => `${item.url}: ${removalReason(item)}`);
     const reason = reasons.length ? [...new Set(reasons)].join("; ") : group.some((l) => l.in_pool === true)
       ? "não selecionado após scoring (corte por score/seleção; motivo específico não registrado)"
       : "removido antes do pool; motivo não registrado";
@@ -178,7 +184,7 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
     return [{title: shown || pendingTitleLabel(best.url), ...(shown ? {} : {title_pending: true}),
       url: best.url, urls: [...new Set(group.map((l) => l.url))].sort(),
       count: senders.size, newsletters: [...senders.values()].sort(), score: best.score,
-      destino: destinations.length ? [...new Set(destinations)].join(", ") : `${outside}: ${reason}`,
+      destino: destinations.length ? [...new Set(destinations)].join(", ") : `${outside}: ${reason}${otherReasons.length ? `; cortes de outras URLs associadas: ${[...new Set(otherReasons)].join("; ")}` : ""}`,
       the_news: theNews, score_warning: group.find((l) => l.fetch_error)?.fetch_error}];
   }).sort((a, b) => b.count - a.count || (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.url.localeCompare(b.url));
 }
