@@ -56,9 +56,15 @@ async function seededKv(email = EMAIL) {
   return { POLL, token, env: { POLL } };
 }
 
-function formPost(token: string, receber: string[], enviado = true): Request {
+function formPost(
+  token: string,
+  receber: string[],
+  enviado = true,
+  mostrados: readonly string[] = APOIO_EMAIL_KINDS,
+): Request {
   const body = new URLSearchParams();
   if (enviado) body.set("enviado", "1");
+  for (const k of mostrados) body.append("mostrado", k);
   for (const k of receber) body.append("receber", k);
   return new Request(`https://especial.diar.ia.br/preferencias?t=${token}`, {
     method: "POST",
@@ -175,6 +181,34 @@ describe("página /preferencias no Worker (#14537)", () => {
     const { POLL, token, env } = await seededKv();
     await handlePreferenciasPost(formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "diaria"]), env);
     assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, []);
+  });
+
+  it("kind que a página não mostrou nunca vira opt-out e o opt-out anterior dele fica (#14679 item 6)", async () => {
+    const { POLL, token, env } = await seededKv();
+    // Escolha anterior: saiu da aula ao vivo.
+    await handlePreferenciasPost(formPost(token, ["retrospectiva", "claude-semanal", "stack", "guia"]), env);
+    // Página "antiga" mostrou só 3 caixas e a pessoa desmarcou o stack: guia
+    // (não mostrado) não vira opt-out, hora-pratica (não mostrado) segue fora.
+    const r = await handlePreferenciasPost(
+      formPost(token, ["retrospectiva", "claude-semanal"], true, ["retrospectiva", "claude-semanal", "stack"]),
+      env,
+    );
+    assert.equal(r.status, 200);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, ["stack", "hora-pratica"]);
+  });
+
+  it("POST sem o campo mostrado (página do Worker antigo) não grava e pede para recarregar (#14679 item 6)", async () => {
+    const { POLL, token, env } = await seededKv();
+    const r = await handlePreferenciasPost(formPost(token, ["stack"], true, []), env);
+    assert.equal(r.status, 409);
+    assert.match(await r.text(), /Recarregue/);
+    assert.equal(POLL._map.has(await prefRecordKvKey(EMAIL)), false);
+  });
+
+  it("a página manda um campo mostrado por caixa exibida (#14679 item 6)", async () => {
+    const { token, env } = await seededKv();
+    const body = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env)).text();
+    for (const k of APOIO_EMAIL_KINDS) assert.ok(body.includes(`name="mostrado" value="${k}"`), `falta mostrado ${k}`);
   });
 
   for (const method of ["GET", "POST"] as const) {
