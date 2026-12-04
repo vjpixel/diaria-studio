@@ -46,13 +46,16 @@ describe("#4482 — isClariceOnlySection", () => {
     assert.equal(isClariceOnlySection("CLARICE — TUTORIAL"), true);
   });
 
-  // #4510: hífen ASCII NÃO é reconhecido (era código morto até este PR — o
-  // parser real, `isSectionLabel`/`splitByLabels` em monthly-render.ts, só
-  // reconhece em-dash "—", então esta função nunca era chamada com essa
-  // forma via `filterDraftForApoiadores`). Ver teste de integração abaixo
-  // (`filterDraftForApoiadores`) que prova o comportamento real ponta a ponta.
-  it("CLARICE - com hífen ASCII NÃO é reconhecida (só a forma canônica em-dash é suportada)", () => {
-    assert.equal(isClariceOnlySection("CLARICE - DIVULGAÇÃO"), false);
+  // #14758: mesmo casamento do parser (`CLARICE\s*[—–-]`, sem caixa). Desde a
+  // PR #14716 o parser abre seção em `CLARICE - TUTORIAL` com hífen; o filtro
+  // que só aceitava travessão (#4510) deixava esse box passar.
+  it("CLARICE com meia-risca, hífen ASCII ou caixa mista é Clarice-only (#14758)", () => {
+    assert.equal(isClariceOnlySection("CLARICE - TUTORIAL"), true);
+    assert.equal(isClariceOnlySection("CLARICE – TUTORIAL"), true);
+    assert.equal(isClariceOnlySection("CLARICE-TUTORIAL DO MÊS"), true);
+    assert.equal(isClariceOnlySection("Clarice - Tutorial"), true);
+    assert.equal(isClariceOnlySection("CLARICE - DIVULGAÇÃO"), true);
+    assert.equal(isClariceOnlySection("CLARICE NEWS"), false);
   });
 
   it("seções normais (DESTAQUE, RADAR, USE MELHOR, PARA ENCERRAR) não são Clarice-only", () => {
@@ -218,8 +221,8 @@ describe("#4482 — filterDraftForApoiadores", () => {
   // #4510 (achado comment-analyzer, review pré-merge): teste de INTEGRAÇÃO
   // provando o limite real e documentado de `isClariceOnlySection` — um
   // header `CLARICE - DIVULGAÇÃO` (hífen ASCII) NUNCA vira boundary de seção
-  // pro parser real (`splitByLabels`/`isSectionLabel`, que só reconhece
-  // em-dash), então o conteúdo Clarice-only é absorvido como corpo da seção
+  // pro parser real (`splitByLabels`/`isSectionLabel`, que só aceita hífen em
+  // `CLARICE - TUTORIAL`, #14758), então o conteúdo Clarice-only é absorvido como corpo da seção
   // ANTERIOR e vaza inteiro no email Beehiiv. Ponta a ponta via
   // `filterDraftForApoiadores`, não a função pura isolada.
   it("header CLARICE — DIVULGAÇÃO com hífen ASCII vaza (limite documentado, não é boundary pro parser real)", () => {
@@ -248,6 +251,40 @@ describe("#4482 — filterDraftForApoiadores", () => {
     // forma canônica (em-dash); este é o comportamento real, não o desejável.
     assert.match(filtered, /Você se cadastrou na Clarice/);
     assert.match(filtered, /Assine grátis/);
+  });
+
+  // #14758: cenário real da issue. Com a PR #14716 o parser abre seção em
+  // `CLARICE - TUTORIAL` (hífen); o box tem que sair inteiro, e o D3 anterior
+  // e o RADAR seguinte ficam intactos.
+  it("CLARICE - TUTORIAL com hífen vira seção e é cortado inteiro (#14758)", () => {
+    const draft = [
+      "**DESTAQUE 3 | BRASIL**",
+      "",
+      "Título do D3",
+      "",
+      "Parágrafo do D3 com [fonte](https://exemplo.com/d3).",
+      "",
+      "**CLARICE - TUTORIAL**",
+      "",
+      "Use a Clarice para revisar seu texto. Cupom CLARICE63.",
+      "",
+      "[Assine agora e ganhe até 63% de desconto](https://clarice.ai)",
+      "",
+      "**RADAR**",
+      "",
+      "Descrição do item do radar.",
+    ].join("\n");
+
+    // Pré-condição: o parser de fato separa o tutorial em chunk próprio.
+    const labels = splitByLabels(draft).map((c) => normalizeLabel(c.trim().split("\n")[0]));
+    assert.ok(labels.includes("CLARICE - TUTORIAL"), labels.join(","));
+
+    const filtered = filterDraftForApoiadores(draft);
+    assert.doesNotMatch(filtered, /CLARICE - TUTORIAL/);
+    assert.doesNotMatch(filtered, /CLARICE63/);
+    assert.doesNotMatch(filtered, /63% de desconto/);
+    assert.match(filtered, /Parágrafo do D3/);
+    assert.match(filtered, /Descrição do item do radar/);
   });
 });
 
