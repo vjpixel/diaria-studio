@@ -56,6 +56,79 @@ export function evaluateReviewStaleness(input: {
  */
 export const STALE_EXIT_CODE = 10;
 
+// ── #14667: review transportado sobre merge da base ────────────────────────────
+//
+// O `update-branch` do #13641 (base andou → merge da base na branch da PR) muda
+// o HEAD sem mudar o conteúdo da PR. Sem o transporte abaixo, cada merge da
+// base deixava o review `stale` e custava uma sessão de review paga no tick
+// seguinte, sobre o MESMO diff. Num master que anda mais de uma vez a cada 2h
+// isso virava esteira (medido em 03-04/12/2026: PR #14721 com 7 merges da base
+// e 7 re-reviews em 12h, todos `approve`), e duas falhas de sessão num desses
+// SHAs esgotavam o teto e escalavam a PR (#14614, `re-review-esgotado`).
+//
+// Transporte = o diff da PR contra a base (`git diff <base>...<sha>`, três
+// pontos, mesmo diff do prompt de review) tem o MESMO `git patch-id --verbatim`
+// no SHA revisado e no HEAD atual. Qualquer diferença de conteúdo (push novo,
+// inclusive só de espaço em branco, resolução de conflito no merge, mudança
+// vinda no próprio commit de merge) muda o patch-id e cai no re-review de
+// sempre. `--stable` não serve: ignora espaço em branco.
+
+/** Exit de `check-continuo-review-stale.ts` para "stale, mas o review cobre o
+ *  mesmo diff": o chamador posta o marcador transportado e segue pro gate, sem
+ *  sessão nova e sem consumir tentativa. Distinto de 10 e de 1 pelo mesmo
+ *  motivo de {@link STALE_EXIT_CODE}. */
+export const CARRY_OVER_EXIT_CODE = 11;
+
+/** Primeiro campo da saída de `git patch-id --verbatim` (`<patch-id> <commit>`);
+ *  `null` para saída vazia (diff vazio) ou fora do formato. */
+export function parsePatchIdOutput(stdout: string): string | null {
+  const first = stdout.trim().split(/\s+/)[0] ?? "";
+  return /^[0-9a-f]{40}$/.test(first) ? first : null;
+}
+
+export interface ReviewCarryOverDecision {
+  carry: boolean;
+  reason: string;
+}
+
+/** Puro. Só transporta `approve`: um `reject` sobre o mesmo diff continua
+ *  reject, e quem destrava reject é push novo (patch-id muda). */
+export function decideReviewCarryOver(input: {
+  reviewedVerdict: "approve" | "reject" | null;
+  reviewedPatchId: string | null;
+  currentPatchId: string | null;
+}): ReviewCarryOverDecision {
+  const { reviewedVerdict, reviewedPatchId, currentPatchId } = input;
+  if (reviewedVerdict !== "approve") {
+    return { carry: false, reason: `veredito do review anterior é ${reviewedVerdict ?? "ausente"}, só approve é transportado` };
+  }
+  if (!reviewedPatchId || !currentPatchId) {
+    return { carry: false, reason: "patch-id do diff da PR ilegível em um dos SHAs (commit ausente no checkout, diff vazio ou git falhou)" };
+  }
+  if (reviewedPatchId !== currentPatchId) {
+    return { carry: false, reason: "o diff da PR contra a base mudou entre o SHA revisado e o HEAD atual" };
+  }
+  return { carry: true, reason: "o HEAD atual só traz a base mergeada: diff da PR idêntico ao revisado" };
+}
+
+/** Corpo do comentário com o marcador transportado. A linha do marcador é a
+ *  mesma forma que `continuo-pr-review.sh` pede à sessão de review (#6849,
+ *  #6926), com `head=` do HEAD atual e o veredito do review que ela cobre. */
+export function buildCarryOverCommentBody(input: {
+  currentHeadSha: string;
+  reviewedHeadSha: string;
+  patchId: string;
+  runId: string;
+  at: string;
+}): string {
+  const { currentHeadSha, reviewedHeadSha, patchId, runId, at } = input;
+  return [
+    `Review transportado (#14667): o HEAD \`${currentHeadSha.slice(0, 12)}\` só traz a base mergeada sobre \`${reviewedHeadSha.slice(0, 12)}\`, que já tinha review approve. O diff da PR contra a base é o mesmo (patch-id \`${patchId.slice(0, 12)}\`), então não houve sessão de review nova.`,
+    "",
+    `<!-- continuo-review: run=${runId} at=${at} verdict=approve head=${currentHeadSha} -->`,
+  ].join("\n");
+}
+
 /** Teto de re-reviews por par PR+SHA: se a sessão sai 0 sem postar marcador
  *  válido, o review antigo continua o mais recente e a PR seguiria `stale`
  *  pra sempre. */
