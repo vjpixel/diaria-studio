@@ -646,7 +646,16 @@ const LOCAL_GIT_WRAPPERS = new Map([
   ["nohup", { short: "", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
   ["nice", { short: "n", long: ["--adjustment"], chdirShort: "", chdirLong: [], operands: 0 }],
   ["timeout", { short: "sk", long: ["--signal", "--kill-after"], chdirShort: "", chdirLong: [], operands: 1 }],
-  ["time", { short: "fo", long: ["--format", "--output"], chdirShort: "", chdirLong: [], operands: 0 }],
+  // #14794: `time` é palavra reservada do bash (prefixa o pipeline, não é um
+  // programa que faz execvp do argumento), então `time X=1 git commit` é
+  // atribuição de verdade e o git RODA. `/usr/bin/time` e `time` no meio de
+  // outro wrapper (`nohup time X=1 git`) executariam `X=1`, mas o guard não
+  // separa a palavra reservada do binário e fica do lado conservador (conta
+  // como commit).
+  [
+    "time",
+    { short: "fo", long: ["--format", "--output"], chdirShort: "", chdirLong: [], operands: 0, assignmentsBeforeCommand: true },
+  ],
   ["stdbuf", { short: "ioe", long: ["--input", "--output", "--error"], chdirShort: "", chdirLong: [], operands: 0 }],
   ["setsid", { short: "", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
   ["exec", { short: "a", long: [], chdirShort: "", chdirLong: [], operands: 0 }],
@@ -844,14 +853,18 @@ export function parseGitInvocation(words) {
     // depois do `--` de um lançador (a recursão abaixo passa por este laço).
     const next = skipLocalGitWrapper(words, start, cDirs);
     if (next !== -1) {
-      // #14781: o laço do sudo já consome toda atribuição antes do `--`; a que
-      // sobra aqui veio depois do `--` e é o COMANDO (`sudo -- X=1 git commit`
-      // executa `X=1`), então nenhum git roda.
-      if (
-        LOCAL_GIT_WRAPPERS.get(binName(words[start]))?.envAssignments &&
-        typeof words[next] === "string" &&
-        ASSIGNMENT_RE.test(words[next])
-      ) {
+      // #14781/#14794: `NOME=valor` logo depois de um wrapper é o COMANDO que
+      // ele executa (execvp de `X=1`), então nenhum git roda. Vale para os
+      // wrappers que são programas: `nohup`, `nice`, `timeout N`, `stdbuf`,
+      // `setsid`, `doas` (`nohup: failed to run command 'X=1'`) e o builtin
+      // `exec` (`exec X=1 git` sai `exec: X=1: not found`: atribuição só é
+      // lida antes do nome do comando, e o nome aqui é `exec`). No `sudo` o
+      // laço já consumiu toda atribuição antes do `--`; a que sobra veio
+      // depois dele (`sudo -- X=1 git commit` executa `X=1`). Exceção: `time`
+      // (`assignmentsBeforeCommand`), palavra reservada do bash, em que
+      // `time X=1 git commit` é atribuição de verdade e o git roda.
+      const spec = LOCAL_GIT_WRAPPERS.get(binName(words[start]));
+      if (!spec.assignmentsBeforeCommand && typeof words[next] === "string" && ASSIGNMENT_RE.test(words[next])) {
         return null;
       }
       start = next;
