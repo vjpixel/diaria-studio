@@ -180,18 +180,23 @@ export interface BetterSourcesResult {
   /** Fontes com veredito `accessible` que vencem a paga. Vazio = a paga é a melhor. */
   better: BetterSource[];
   /**
-   * Fontes oficiais (#10162) da mesma história SEM veredito do Stage 1: não
-   * vencem a paga (acessibilidade não provada), mas o gate mostra como
-   * warning para o editor conferir.
+   * Fontes oficiais (#10162) da mesma história sem veredito `accessible` do
+   * Stage 1 (sem veredito ou com veredito inconclusivo, como `anti_bot` e
+   * `uncertain`, #14790): não vencem a paga (acessibilidade não provada), mas
+   * o gate mostra como warning para o editor conferir. `blocked`/`error` não
+   * entram.
    */
   unverifiedOfficial: string[];
 }
 
+/** #14790: vereditos de fonte oficial que não abre; não geram warning. */
+const OFFICIAL_DEAD_VERDICTS: ReadonlySet<string> = new Set(["blocked", "error"]);
+
 /**
  * (#12537, condição 2) Fontes da MESMA história (`cluster_sources` do
  * destaque) que vencem a paga: oficial ou cobertura gratuita, as duas só com
- * veredito `accessible` (oficial sem veredito vai para `unverifiedOfficial`,
- * nunca conta como vencedora). `better` vazio = a paga é a melhor fonte
+ * veredito `accessible` (oficial sem veredito, ou com veredito inconclusivo,
+ * vai para `unverifiedOfficial`, nunca conta como vencedora). `better` vazio = a paga é a melhor fonte
  * disponível. Conservador: o cluster já é "mesma história"
  * (`cluster-sources.ts`), então qualquer gratuita acessível conta como
  * equivalente; o editor decide no gate se não for.
@@ -216,7 +221,10 @@ export function findBetterSources(
     const verdict = deps.verdictOf(url);
     const official = deps.isOfficialUrl(url);
     if (verdict === "accessible") better.push({ url, kind: official ? "oficial" : "gratuita" });
-    else if (official && verdict === undefined) unverifiedOfficial.push(url);
+    // #14790: oficial com veredito inconclusivo (`anti_bot`, `uncertain`,
+    // `video`, ...) também vai para o warning. Só `blocked`/`error` (fonte que
+    // de fato não abre) ficam de fora; antes ela sumia sem aviso.
+    else if (official && !OFFICIAL_DEAD_VERDICTS.has(verdict ?? "")) unverifiedOfficial.push(url);
   }
   return { better, unverifiedOfficial };
 }
