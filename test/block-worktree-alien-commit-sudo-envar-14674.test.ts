@@ -79,6 +79,25 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     assert.equal(commandHasGitCommit("sudo -- a-b=1 git -C ../wt commit -m x"), false);
   });
 
+  it("#14781: `NOME=valor` depois de `--` é o comando, não ambiente", () => {
+    // Casos da issue: no sudo real `X=1` vira o executável e nenhum git roda.
+    for (const c of [
+      "sudo -- X=1 git -C ../wt commit -m x",
+      "sudo -u root -- X=1 git commit -m x",
+      "sudo -u root -- X=1 Y=2 git -C ../wt commit -m x",
+      "npx tsx scripts/x.ts -- sudo -- X=1 git -C ../wt commit -m x",
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, c);
+      assert.deepEqual(commitTargetDirs(c, base), [], c);
+    }
+    // Controle: sem `--`, a atribuição entra no ambiente e o git roda (#14674).
+    assert.equal(commandHasGitCommit("sudo X=1 git commit -m x"), true);
+    assert.equal(commandHasGitCommit("sudo X=1 -- git -C ../wt commit -m x"), true);
+    assert.deepEqual(commitTargetDirs("sudo X=1 -- git -C ../wt commit -m x", base), wt);
+    // Controle: `--` seguido do git direto continua sendo commit.
+    assert.equal(commandHasGitCommit("sudo -u root -- git -C ../wt commit -m x"), true);
+  });
+
   it("`-h NOME=valor` não consome a atribuição como host, também com `-` no nome", () => {
     assert.equal(commandHasGitCommit("sudo -h a-b=1 git -C ../wt commit -m x"), true);
     assert.deepEqual(commitTargetDirs("sudo -h a-b=1 git -C ../wt commit -m x", base), wt);
