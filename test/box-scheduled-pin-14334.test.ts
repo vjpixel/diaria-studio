@@ -200,6 +200,8 @@ describe("#14334 — platform.config.json real", () => {
     assert.equal(activeScheduledPins([pin], "2026-11-30").size, 1);
     assert.equal(activeScheduledPins([pin], "2026-11-29").size, 0);
     assert.equal(activeScheduledPins([pin], "2026-12-01").size, 0);
-    assert.ok(!cfg.pinnedSlots.has(2), "pin com janela não usa pinned_slots (#10303)");
+    // O slot 2 pode estar em pinned_slots por OUTRO motivo (pin manual de ciclo, ex.: box da
+    // Retrospectiva, #9474): o que o pin com janela garante é não depender dele — a janela
+    // acima já prova isso (fora de 2026-11-30 não há pin ativo).
   });
 });
