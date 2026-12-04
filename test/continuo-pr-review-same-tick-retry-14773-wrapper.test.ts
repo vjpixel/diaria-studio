@@ -15,10 +15,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fakeGhEnv, writeFakeGh } from "./_helpers/fake-gh.ts";
 
 /** #11243: pulado só no Windows (Neo); no CI Linux e no `300` roda normal. */
 const SKIP_WIN32 = process.platform === "win32" && "#11243: executa script bash do continuo/hermes, que só roda no 300 (Linux); no Git Bash do Windows symlink, chmod e jq não se comportam igual";
@@ -60,15 +61,14 @@ describe("check-continuo-review-stale.ts --carry-over-only (#14773)", { skip: SK
         ],
       });
       writeFileSync(join(dir, "payload.json"), payload);
-      const ghPath = join(dir, "gh");
-      writeFileSync(ghPath, `#!/usr/bin/env bash\ncat "${join(dir, "payload.json")}"\n`);
-      chmodSync(ghPath, 0o755);
+      // #11487: gh falso só via helper (sonda + credencial neutralizada).
+      writeFakeGh(dir, `#!/usr/bin/env bash\ncat "${join(dir, "payload.json")}"\n`);
       const attempts = join(dir, "attempts.json");
       // `--git-cwd` num diretório sem git: patch-id nulo, o approve não transporta.
       const r = spawnSync(
         process.execPath,
         ["--import", "tsx", STALE_CLI, "--pr", "7", "--git-cwd", dir, "--attempts-file", attempts, ...extra],
-        { cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` } },
+        { cwd: ROOT, encoding: "utf8", env: fakeGhEnv(dir) },
       );
       return { status: r.status, stdout: r.stdout, attemptsWritten: existsSync(attempts) };
     } finally {
