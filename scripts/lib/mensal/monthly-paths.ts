@@ -421,10 +421,48 @@ export function resolveSubjectFromGroupCampaigns(cycle: string, baseDir?: string
  * (produção) — mantém as duas funções de leitura acima testáveis/chamáveis
  * isoladamente.
  *
+ * 1ª onda de ciclo novo (#14732): sem nenhum envio ainda, os dois arquivos
+ * acima não existem e o ciclo ficava "assunto desconhecido" — o envio
+ * diário pausava como "ciclo ainda não pronto" até alguém semear
+ * `campaigns-summary.json` à mão. Último recurso: o assunto escolhido na
+ * Etapa 2 do `/diaria-mensal` (`data/monthly/{ciclo}/_internal/02-chosen-subject.txt`,
+ * ver `resolveSubjectFromChosenSubject`). Só entra quando o ciclo ainda não
+ * tem NENHUMA campanha registrada nos dois arquivos: com campanha registrada,
+ * o assunto vem só delas — inclusive o `undefined` do empate A/B/C (#4621),
+ * que o fallback não pode desempatar por fora.
+ *
  * `baseDir` opcional — ver docstring de `resolveSubjectFromCampaignsSummary`.
+ * `opts.monthlyBaseDir` (default `MONTHLY_BASE`) — só pra teste isolar o
+ * `data/monthly/` real.
  */
-export function resolveSubjectForCycle(cycle: string, baseDir?: string): string | undefined {
+export function resolveSubjectForCycle(
+  cycle: string,
+  baseDir?: string,
+  opts: { monthlyBaseDir?: string } = {},
+): string | undefined {
+  const summaryPath = resolve(clariceCycleDir(cycle, baseDir), "sends", "cells", "campaigns-summary.json");
+  const groupPath = resolve(clariceSegmentsDir(cycle, baseDir), "group-campaigns.json");
+  const summary = readCampaignEntriesOrThrow(summaryPath);
+  const group = readCampaignEntriesOrThrow(groupPath);
+  if ((summary?.length ?? 0) === 0 && (group?.length ?? 0) === 0) {
+    return resolveSubjectFromChosenSubject(cycle, opts.monthlyBaseDir);
+  }
   return resolveSubjectFromCampaignsSummary(cycle, baseDir) ?? resolveSubjectFromGroupCampaigns(cycle, baseDir);
+}
+
+/**
+ * Assunto escolhido para o ciclo na Etapa 2 do `/diaria-mensal`
+ * (`data/monthly/{ciclo}/_internal/02-chosen-subject.txt`, #14732). É
+ * específico do ciclo, ao contrário do `data/clarice-abc-state.json`, que é
+ * global e pode carregar o assunto de um ciclo anterior (#14710) — por isso
+ * é esta a fonte da 1ª onda, não o estado A/B/C. Arquivo ausente ou vazio →
+ * `undefined` (o caller mantém o "assunto desconhecido").
+ */
+export function resolveSubjectFromChosenSubject(cycle: string, monthlyBaseDir: string = MONTHLY_BASE): string | undefined {
+  const path = resolve(monthlyBaseDir, cycle, "_internal", "02-chosen-subject.txt");
+  if (!existsSync(path)) return undefined;
+  const subject = readFileSync(path, "utf8").trim();
+  return subject || undefined;
 }
 
 export interface MonthlyCycleReadiness {
@@ -481,7 +519,7 @@ export function resolveLatestMonthlyCycle(
     const reasons: string[] = [];
     if (!hasPreview) reasons.push("cloudflare-preview.html ausente/vazio/sem {{ unsubscribe }}");
     if (!hasEia) reasons.push("gabarito É IA? não gravado");
-    if (!subject) reasons.push("assunto desconhecido (sem --subject, sem campanha prévia em campaigns-summary.json, e group-campaigns.json sem vencedor por pluralidade estrita)");
+    if (!subject) reasons.push("assunto desconhecido (sem --subject, sem campanha prévia em campaigns-summary.json, group-campaigns.json sem vencedor por pluralidade estrita, e — ciclo sem campanha — sem _internal/02-chosen-subject.txt)");
     const ready = hasPreview && hasEia && !!subject;
     checked.push({ cycle, ready, hasPreview, hasEiaGabarito: hasEia, subject, reasons });
     if (ready) {
