@@ -203,7 +203,7 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
           source_issue: SOURCE_ISSUE,
           file: "02-reviewed.md",
           line: e.line,
-          message: `D${n} com link pago (${e.url}): a mesma história tem fonte oficial sem veredito de acessibilidade do Stage 1 (${unverifiedOfficial.join(", ")}). Se ela abrir sem paywall, vence a paga (condição 2).`,
+          message: `D${n} com link pago (${e.url}): a mesma história tem fonte oficial sem acessibilidade confirmada pelo Stage 1 (${unverifiedOfficial.map((u) => `${u}: ${verdictOf(u) ?? "sem veredito"}`).join(", ")}). Se ela abrir sem paywall, vence a paga (condição 2).`,
         });
       }
     }

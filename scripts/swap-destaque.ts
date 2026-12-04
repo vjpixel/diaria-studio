@@ -125,6 +125,9 @@ import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
 import { clusterUrlsOf } from "./lib/fact-check-extra-sources.ts"; // #14727
+import { isPaidHighlightArticle, type PaidLinkDeps } from "./lib/diaria/paywall-section-policy.ts"; // #14790
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14790
+import { isPaywall } from "./lib/paywalls.ts"; // #14790
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -366,6 +369,30 @@ function renumberRanks(highlights: unknown[]): void {
  */
 export function defaultDemoteBucket(_promoteBucket: SourceBucket): SourceBucket {
   return "radar";
+}
+
+/**
+ * #14790: recusa rebaixar destaque PAGO (#12537, `isPaidHighlightArticle`)
+ * para um bucket do pool. Link pago nunca fica em RADAR, LANÇAMENTOS, USE
+ * MELHOR ou VÍDEOS; o invariante `paywall-destaque-conditions` do Stage 4
+ * barraria depois, e aqui o editor fica sabendo antes de mutar nada. `--drop`
+ * e `--demote-to runners_up` (candidato, não pool publicado) passam. Devolve
+ * a mensagem de erro, ou null.
+ *
+ * @pure
+ */
+export function paidDemoteToPoolRefusal(
+  demotedItem: Record<string, unknown>,
+  demoteTo: SourceBucket,
+  drop: boolean,
+  deps: PaidLinkDeps,
+): string | null {
+  if (drop || demoteTo === "runners_up") return null;
+  if (!isPaidHighlightArticle(demotedItem, deps)) return null;
+  return (
+    `o destaque rebaixado (${extractUrl(demotedItem)}) é link pago (#12537) e link pago não entra no pool ` +
+    `(--demote-to ${demoteTo}). Use --drop, --demote-to runners_up ou troque a URL por uma fonte aberta antes.`
+  );
 }
 
 /** Normalização mínima pra comparar URL do MD com a do JSON. */
@@ -1564,6 +1591,20 @@ function main(): void {
     );
     process.exit(1);
   }
+
+  // #14790: destaque pago rebaixado para o pool recusa antes de mutar nada.
+  // Arquivo de vereditos ilegível não derruba: o domínio de paywalls.ts e as
+  // flags do artigo seguem valendo, e o Stage 4 barra o resto.
+  const verdicts = loadVerdictLookup(resolve(internalDir, "link-verify-all.json"));
+  const paidRefusal = paidDemoteToPoolRefusal(demotedItem, demoteTo, drop, {
+    isPaywallUrl: isPaywall,
+    verdictOf: verdicts.lookup,
+  });
+  if (paidRefusal) {
+    console.error(`Erro: ${paidRefusal}`);
+    process.exit(1);
+  }
+  if (verdicts.error) console.error(`⚠️  ${verdicts.error}`);
 
   // #14502: promovido com URL já publicada na janela de dedup recusa sem
   // --force. Item com o marcador do upgrade do #12193 já foi liberado pelo

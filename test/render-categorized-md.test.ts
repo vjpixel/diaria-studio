@@ -333,14 +333,16 @@ describe("renderLine", () => {
 
   it("sem marker de verdict quando artigo NÃO é editor_submitted", () => {
     // Artigos não editor_submitted com verdict != accessible são removidos
-    // antes (per orchestrator spec 1i); o renderer não emite marker pra eles.
+    // antes (per orchestrator spec 1i); o renderer não emite o marker do #778.
+    // Exceção desde o #12537: o pago fica como candidato a destaque e, desde
+    // o #14790, leva o marcador de link pago (não o "não checado").
     const line = renderLine({
       url: "https://example.com/x",
       title: "T",
       editor_submitted: false,
       verify_verdict: "paywall",
     });
-    assert.ok(!line.includes("🔒"));
+    assert.ok(line.includes("🔒 (link pago"));
     assert.ok(!line.includes("(não checado"));
   });
 
