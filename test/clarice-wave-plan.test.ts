@@ -40,7 +40,6 @@ import {
 import { resolveListName } from "../scripts/clarice-import-waves.ts";
 import { parseDatesArg } from "../scripts/clarice-plan-wave.ts";
 import { groupCellListNameFor } from "../scripts/clarice-import-waves.ts";
-import { parseAbcAudienceCampaign } from "../workers/brevo-dashboard/src/index.ts";
 import type { BrevoCampaign } from "../workers/brevo-dashboard/src/types.ts";
 
 // ---------------------------------------------------------------------------
@@ -132,18 +131,13 @@ describe("waveKey (#4657 — fecha o item 3 da #4449)", () => {
     assert.throws(() => waveKey(-1, "2026-08-06"), /inteiro > 0/);
   });
 
-  it("PARIDADE gerador↔parser: a chave gerada sobrevive ao round-trip do painel", () => {
-    // Esta é a regressão que a #4449 item 3 pedia: o formato de nome de lista
-    // era digitado à mão, e uma variação de digitação quebrava o parser em
-    // silêncio — 3 incidentes (#3081 → #3128 → #4447). Gerar a chave aqui e
-    // parsear com o MESMO parser do painel trava os dois lados juntos.
+  it("a chave gerada vira o nome de lista com ciclo e célula", () => {
+    // #4449 item 3: o formato de nome de lista era digitado à mão (#3081 →
+    // #3128 → #4447). O parser do painel que lia esse nome saiu com o Resumo
+    // A/B/C (#14710); o formato gerado segue travado aqui.
     for (const cell of ["A", "B", "C"] as const) {
       const key = waveKey(6, "2026-08-06", cell);
-      const listName = groupCellListNameFor("2607-08", key);
-      const parsed = parseAbcAudienceCampaign(`Clarice 2608 grupo:${key}`, listName);
-      assert.ok(parsed, `não parseou: ${listName}`);
-      assert.equal(parsed.cycle, "2607-08");
-      assert.equal(parsed.cell, cell);
+      assert.equal(groupCellListNameFor("2607-08", key), `Clarice 2607-08 ${key} — célula ${cell}`);
     }
   });
 });
@@ -345,16 +339,14 @@ describe("buildGroupCells (#4657 — fecha o item 3 da #4449)", () => {
     assert.equal(cellManifestFileName(groupKey), "d6-qui06-manifest.json");
   });
 
-  it("PARIDADE ponta a ponta: chave gerada → nome de lista → parser do painel", () => {
-    // Este é o teste que faltava pra "o nome da lista nunca é digitado" ser
-    // verdade: antes, o manifest de 3 entradas era escrito à mão (era esse o
-    // "digitado à mão" da #4449, que sobreviveu ao #4471).
+  it("ponta a ponta: chave gerada → nome de lista com a célula da chave", () => {
+    // Antes, o manifest de 3 entradas era escrito à mão (o "digitado à mão"
+    // da #4449, que sobreviveu ao #4471).
     for (const entry of manifestOf(buildGroupCells(rows, 6, "2026-08-06"))) {
-      const listName = groupCellListNameFor("2607-08", entry.key);
-      const parsed = parseAbcAudienceCampaign(`Clarice 2608 grupo:${entry.key}`, listName);
-      assert.ok(parsed, `não parseou: ${listName}`);
-      assert.equal(parsed.cycle, "2607-08");
-      assert.equal(parsed.cell, entry.key.slice(-1));
+      assert.equal(
+        groupCellListNameFor("2607-08", entry.key),
+        `Clarice 2607-08 ${entry.key} — célula ${entry.key.slice(-1)}`,
+      );
     }
   });
 

@@ -148,10 +148,9 @@ export function waveDateFragment(date: string): string {
  * Célula do teste de HORÁRIO (#5140) — `H` + hora BRT zero-padded (`H06`,
  * `H10`). Dimensão distinta do A/B/C **de propósito**, não por estética:
  *
- *   - `parseAbcAudienceCampaign` (dashboard) casa `([ABC])\b`, então `H06`
- *     nunca é lido como célula de assunto. Sem isso, um teste de horário
- *     apareceria no painel rotulado como teste de assunto — a confusão que a
- *     #5140 lista como guardrail.
+ *   - `H06` nunca se confunde com a célula `A/B/C` do antigo teste de assunto
+ *     (o parser do painel que lia essa célula saiu no #14710) — a confusão
+ *     que a #5140 lista como guardrail.
  */
 export type HourCell = `H${string}`;
 

@@ -2,8 +2,7 @@
  * test/brevo-dashboard-v2.test.ts (#2207, #2211, #2212)
  *
  * Regressões e features do lote dashboard-v2:
- *  - #2207: NaN em aggregateAbcSummary com uniqueViews/delivered undefined;
- *           colspan no-stats testado só no <thead> (não na tabela interna de links);
+ *  - #2207: colspan no-stats testado só no <thead> (não na tabela interna de links);
  *           dead fallback linksStats top-level documentado.
  *  - #2211: Opens antes de Open rate no header E nas linhas de renderWeekdaySection.
  *  - #2212: aggregateLinksAcrossCampaigns + renderAggregatedLinksSection.
@@ -11,7 +10,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  aggregateAbcSummary,
   aggregateByWeekday,
   renderWeekdaySection,
   renderDashboardHtml,
@@ -96,120 +94,6 @@ const fixtureLinksStats: BrevoLinksStats = {
   "https://r.brevo.com/links/unsubscribe/abc123": 5,
   "https://example.com/email/preferences?token=xyz": 3,
 };
-
-// ─── #2207-1: NaN em aggregateAbcSummary ──────────────────────────────────────
-
-describe("#2207-1: aggregateAbcSummary NaN guard com ?? 0", () => {
-  test("gs.uniqueViews=undefined com gs.sent>0 → não produz NaN (usa ?? 0)", () => {
-    // Cenário: objeto Brevo parcial — sent preenchido mas uniqueViews ausente.
-    // Antes do fix: `cells[cell].views += undefined` → NaN.
-    // Após fix: `cells[cell].views += undefined ?? 0` → 0.
-    const partialGsCampaign = {
-      id: 96,
-      name: "Clarice News 2605 d03-A (sex)",
-      subject: "Test",
-      status: "sent",
-      sentDate: "2026-06-13T09:00:00Z",
-      scheduledAt: null as null,
-      createdAt: "2026-06-13T09:00:00Z",
-      recipients: { lists: [196] },
-      listName: "List 96",
-      listSize: 100,
-      statistics: {
-        globalStats: {
-          sent: 120,                                   // > 0 → não filtrado pelo guard
-          delivered: 118,
-          hardBounces: 1,
-          softBounces: 1,
-          uniqueViews: undefined as unknown as number, // parcial — campo ausente
-          viewed: 30,
-          trackableViews: 20,
-          uniqueClicks: 5,
-          clickers: 5,
-          unsubscriptions: 0,
-          complaints: 0,
-          appleMppOpens: 5,
-        },
-      },
-    };
-    // #3123: aggregateAbcSummary agora deriva a JANELA de dias dos dados — um
-    // dia só entra na agregação quando ≥2 células distintas têm campanha com
-    // stats reais naquele dia (evita viés de dias solo pós-drop/consolidação,
-    // ver test/brevo-dashboard-fase2.test.ts). d03 aqui só teria a célula A
-    // (partialGsCampaign) — pra não disparar essa exclusão incidentalmente
-    // (o alvo deste teste é o guard de NaN, não a janela), adiciona uma
-    // companheira de célula B no mesmo dia com stats reais quaisquer.
-    const day3CompanionB = makeCampaign(97, "Clarice News 2605 d03-B (sex)", "2026-06-13T09:01:00Z", {
-      sent: 120, delivered: 118, uniqueViews: 25,
-    });
-    const campaigns = [partialGsCampaign, day3CompanionB, ...cycle2605Campaigns];
-    const result = aggregateAbcSummary(campaigns, "2605");
-
-    // Nenhuma célula deve ter openRate NaN
-    for (const row of result) {
-      assert.ok(!isNaN(row.openRate),
-        `openRate da célula ${row.cell} não deve ser NaN (foi ${row.openRate})`);
-      assert.ok(isFinite(row.openRate),
-        `openRate da célula ${row.cell} deve ser finito`);
-      assert.ok(!isNaN(row.totalViews),
-        `totalViews da célula ${row.cell} não deve ser NaN`);
-    }
-    // Célula A: d03-A com uniqueViews=undefined contribui com 0 views (não NaN)
-    const cellA = result.find((r) => r.cell === "A")!;
-    assert.equal(cellA.campaignCount, 3, "d03-A deve ser contabilizada (sent>0)");
-    assert.ok(!isNaN(cellA.totalViews), "totalViews de A não deve ser NaN");
-    // MPP-incl (#2258): d01-A (20) + d02-A (35) + d03-A (0 por uniqueViews undefined→0) = 55
-    assert.equal(cellA.totalViews, 20 + 35, "totalViews = 55 (d03-A contribui 0, não NaN)");
-  });
-
-  test("gs.delivered=undefined com gs.sent>0 → não produz NaN em openRate", () => {
-    // Cenário: delivered ausente → openRate = opens/0 → mas com ?? 0, delivered=0 e openRate=0.
-    const partialDelivered = {
-      id: 97,
-      name: "Clarice News 2605 d03-B (sex)",
-      subject: "Test",
-      status: "sent",
-      sentDate: "2026-06-13T09:05:00Z",
-      scheduledAt: null as null,
-      createdAt: "2026-06-13T09:05:00Z",
-      recipients: { lists: [197] },
-      listName: "List 97",
-      listSize: 100,
-      statistics: {
-        globalStats: {
-          sent: 100,
-          delivered: undefined as unknown as number, // parcial — campo ausente
-          hardBounces: 1,
-          softBounces: 1,
-          uniqueViews: 30,
-          viewed: 35,
-          trackableViews: 20,
-          uniqueClicks: 3,
-          clickers: 3,
-          unsubscriptions: 0,
-          complaints: 0,
-          appleMppOpens: 5,
-        },
-      },
-    };
-    // #3123 self-review (mesmo motivo do teste irmão acima): sem uma 2ª célula
-    // no mesmo dia (d03), a janela derivada trataria d03 como "dia solo" e
-    // excluiria `partialDelivered` do agregado ANTES do guard de NaN rodar —
-    // o teste passaria vazio (sem nunca exercitar `delivered ?? 0`).
-    const day3CompanionC = makeCampaign(98, "Clarice News 2605 d03-C (sex)", "2026-06-13T09:02:00Z", {
-      sent: 100, delivered: 98, uniqueViews: 22,
-    });
-    const result = aggregateAbcSummary([partialDelivered, day3CompanionC, ...cycle2605Campaigns], "2605");
-    for (const row of result) {
-      assert.ok(!isNaN(row.openRate),
-        `openRate da célula ${row.cell} não deve ser NaN (foi ${row.openRate})`);
-    }
-    // Confirma que partialDelivered de fato entrou no agregado (não foi excluído
-    // pela janela) — célula B deve ter 3 campanhas (d01, d02, d03), não 2.
-    const cellB = result.find((r) => r.cell === "B")!;
-    assert.equal(cellB.campaignCount, 3, "d03-B (partialDelivered) deve contar — não é mais dia solo");
-  });
-});
 
 // ─── #2207-2: colspan no-stats testado escopo <thead> ─────────────────────────
 

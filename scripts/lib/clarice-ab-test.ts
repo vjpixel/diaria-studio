@@ -16,9 +16,9 @@
  * terminada em `-VA` e o do B pra `-VB`. Ausente → comportamento de sempre
  * (`_internal/cloudflare-preview.html` pra tudo).
  *
- * Sufixo `V{A,B}` (variante) e não `-A`/`-B`: `-A/-B/-C` já é a célula do
- * teste de ASSUNTO, que o dashboard (`parseAbcAudienceCampaign`) lê como tal
- * — reusar o sufixo rotularia este teste como teste de assunto.
+ * Sufixo `V{A,B}` (variante) e não `-A`/`-B`: `-A/-B/-C` era a célula do
+ * teste de ASSUNTO (encerrado; o painel deixou de lê-la no #14710) — reusar
+ * o sufixo confundiria as campanhas antigas com este teste.
  *
  * PURO exceto `readClariceAbTest` (lê disco, sem rede).
  */

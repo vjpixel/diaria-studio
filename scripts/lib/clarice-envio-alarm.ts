@@ -241,7 +241,7 @@ export function buildEnvioAlarmEmail(
       `backoff embutido em clarice-envio-run.ts, #5058, já esgotou até 3 tentativas antes ` +
       `de desistir — se isto chegou até aqui, não foi um blip de rate limit passageiro). ` +
       `Leia o relatório pra causa exata; se for algo que só o editor resolve (crédito Brevo, ` +
-      `store desatualizado, teste A/B/C precisa de assunto novo), monte manualmente via ` +
+      `store desatualizado, assunto do ciclo ausente), monte manualmente via ` +
       `/diaria-clarice-envio — não espere a task de amanhã sozinha.` +
       issueLine,
   };

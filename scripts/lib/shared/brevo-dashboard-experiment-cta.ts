@@ -19,10 +19,11 @@
  * proxy, igual a todo o resto do dashboard que já lê `linksStats`.
  */
 import type { BrevoCampaign } from "./brevo-dashboard-types.ts";
-// #2976: `twoProportionZTest`/`ZTestResult` já existem em sections-core.ts
-// (usados hoje pelo Resumo A/B/C por audiência) — reusados aqui como
+// #2976: `twoProportionZTest`/`ZTestResult` vivem em two-proportion-test.ts
+// (#14710; também usados pelo teste de horário) — reusados aqui como
 // primitiva estatística, em vez de duplicar erf/normCdf/z-test.
-import { escHtml, pickStats, twoProportionZTest, type ZTestResult } from "./brevo-dashboard-sections-core.ts";
+import { escHtml, pickStats } from "./brevo-dashboard-sections-core.ts";
+import { twoProportionZTest, type ZTestResult } from "./two-proportion-test.ts";
 import { pct, cellClass, getCampaignLinksStats, brevoReportLink, STATUS_COLOR } from "./brevo-dashboard-render-links.ts";
 import { evaluateArmGuardrails, type ArmMetrics } from "./brevo-arm-guardrails.ts";
 // #13994: ArmMetrics e os guardrails por braço moram em
@@ -286,8 +287,8 @@ export interface ExperimentDecisionResult {
 /**
  * Avalia a regra de decisão pré-registrada de um experimento A/B sobre a
  * métrica de decisão (numerador = `decisionClicks`, denominador = `delivered`)
- * de 2 braços. Reusa `twoProportionZTest` (#2976, já definido/testado em
- * sections-core.ts pro Resumo A/B/C por audiência) como primitiva estatística
+ * de 2 braços. Reusa `twoProportionZTest` (#2976, em two-proportion-test.ts)
+ * como primitiva estatística
  * — sem duplicar erf/normCdf/z-test aqui — e adiciona a semântica de
  * "lift relativo ≥ threshold E p < alpha" específica desta avaliação.
  *
