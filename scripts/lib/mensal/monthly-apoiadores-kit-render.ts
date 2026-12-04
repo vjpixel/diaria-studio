@@ -102,7 +102,8 @@ export function draftToEmailApoiadoresKit(
 // ── Subject próprio (#7867 item 3) ──────────────────────────────────────
 //
 // Até aqui o canal herdava `_internal/02-chosen-subject.txt`, compartilhado
-// com o envio Clarice — cujo formato é `diar.ia.br | {Mês} {Ano} — {ângulo}`,
+// com o envio Clarice — cujo formato é `diar.ia.br | {ângulo}` (até #14709 levava
+// `{Mês} {Ano} —` antes do ângulo),
 // pensado pro produto Clarice, não pro produto "Retrospectiva do Mês" que
 // este canal vende aos apoiadores (Clube+ desde o #12613). Editor reescreveu à
 // mão no painel do Kit em 2608-09 exatamente por esse descompasso.

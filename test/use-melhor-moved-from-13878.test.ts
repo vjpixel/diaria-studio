@@ -87,7 +87,7 @@ const inUseMelhor = (j: { use_melhor: Array<Record<string, unknown>> }) => j.use
 describe("#13878 — teto de score vale para o item movido por move-pool-item.ts", () => {
   it("REGRESSÃO: RADAR 105 movido para use_melhor não vence o nativo 80 (--reviewed --force)", () => {
     const dir = edition();
-    movePoolItem(dir, RADAR.url, "use_melhor", { tempo: 3 });
+    movePoolItem(dir, RADAR.url, "use_melhor");
     // Estado pós-move: o item está no bucket use_melhor dos dois JSONs, com o score do RADAR.
     for (const f of ["01-approved.json", "01-approved-capped.json"]) {
       const j = readJson(dir, f);
@@ -101,7 +101,7 @@ describe("#13878 — teto de score vale para o item movido por move-pool-item.ts
 
   it("nativo de maior score cortado: o teto passa ao maior nativo em disputa e o empate fica com o nativo", () => {
     const dir = edition();
-    movePoolItem(dir, RADAR.url, "use_melhor", { tempo: 3 });
+    movePoolItem(dir, RADAR.url, "use_melhor");
     // Editor cortou o nativo 80 do USE MELHOR final: o teto passa a ser o 50 do que sobrou;
     // 105 limitado a 50 empata e perde para o nativo.
     const md = readFileSync(join(dir, "02-reviewed.md"), "utf8").replace(
@@ -125,7 +125,7 @@ describe("#13878 — teto de score vale para o item movido por move-pool-item.ts
 
   it("arquivo que não tinha o item (capped sem o RADAR) recebe a cópia com moved_from", () => {
     const dir = edition({ cappedHasRadar: false });
-    movePoolItem(dir, RADAR.url, "use_melhor", { tempo: 3 });
+    movePoolItem(dir, RADAR.url, "use_melhor");
     assert.equal(inUseMelhor(readJson(dir, "01-approved-capped.json"))?.[USE_MELHOR_MOVED_FROM_KEY], "radar");
     const r = runSelection(dir, ON, { useReviewed: true, forceReselect: true, discontinuationTopics: [] });
     assert.equal(r.state.item?.url, NATIVE.url);

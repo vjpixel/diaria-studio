@@ -220,7 +220,9 @@ describe("descrição do pool a partir do texto lido (#13884 item 2)", () => {
       assert.deepEqual(r.applied.map((a) => a.url), [MS, TUT]);
       assert.deepEqual(r.rejected, [{ url: BLOCKED, reason: "URL sem texto lido no input do writer-pool" }]);
       assert.ok(r.md.includes(`**[Seven new world-class models](${MS})**  \n${MS_DESC}\n`));
-      assert.ok(r.md.includes(`${TUT_DESC} (5 min)`), "USE MELHOR herda a estimativa da descrição anterior");
+      // #14718: USE MELHOR não herda mais o tempo da descrição anterior.
+      assert.ok(r.md.includes(`${TUT_DESC}\n`), "USE MELHOR fica com a descrição nova");
+      assert.ok(!/\(\d+ min\)/.test(r.md), "nenhum item sai com '(N min)' (#14718)");
       assert.ok(!r.md.includes("Microsoft lança modelos."));
       assert.ok(r.md.includes(`**[Bloqueado](${BLOCKED})**  \n${LONG}`), "item rejeitado fica como estava");
     } finally {
