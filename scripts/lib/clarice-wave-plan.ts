@@ -21,17 +21,16 @@
  *     de spam do Postmaster (`resolveSpamSignal`, breaker 0,30%) — que é o
  *     que a #4428 pedia e que já está de pé, apesar da issue ter sido
  *     fechada como "aberta cedo demais".
- *   - Teste A/B/C: `aggregateAbcByAudience` de `shared/clarice-abc-audience.ts`
- *     (reexportado por `sections-core.ts`), que já
- *     calcula p-value, poder (`minDetectableLiftRelative`) e as ressalvas de
- *     atribuição da #4559/#4567. Aqui só se TRADUZ essa tabela numa
- *     recomendação de AÇÃO (iniciar/continuar/travar) — nunca se recalcula a
- *     estatística.
  *
- * O que é genuinamente novo aqui: (a) traduzir a tabela A/B/C em ação, (b)
- * medir o backlog do MillionVerifier por cohort, (c) tornar visível o
- * não-abridor reincidente que o sunset nunca cortou, (d) montar as chaves/
- * datas da onda de forma determinística.
+ * Assunto: um por ciclo, sem teste A/B/C (#14710, decisão do editor de
+ * 03/12/2026). O assunto vem do ciclo (`resolveSubjectForCycle`), nunca de um
+ * estado global herdado de ciclo anterior; a recomendação
+ * iniciar/continuar/travar (`recommendAbcAction`, #4657) e o estado
+ * `clarice-abc-state.json` (#5055) saíram junto.
+ *
+ * O que é genuinamente novo aqui: (a) medir o backlog do MillionVerifier por
+ * cohort, (b) tornar visível o não-abridor reincidente que o sunset nunca
+ * cortou, (c) montar as chaves/datas da onda de forma determinística.
  */
 
 import {
@@ -49,11 +48,6 @@ import {
   resolveSpamSignal,
   type SpamSignal,
 } from "./shared/brevo-health-thresholds.ts";
-import {
-  aggregateAbcByAudience,
-  LOW_POWER_MDE_THRESHOLD,
-  type AbcAudienceTable,
-} from "./shared/clarice-abc-audience.ts"; // #13994
 import type { BrevoCampaign } from "./shared/brevo-dashboard-types.ts";
 import type { StoreRow } from "./clarice-segment.ts";
 import { hasMeasuredOpens } from "./clarice-segment.ts";
@@ -158,16 +152,11 @@ export function waveDateFragment(date: string): string {
  *     nunca é lido como célula de assunto. Sem isso, um teste de horário
  *     apareceria no painel rotulado como teste de assunto — a confusão que a
  *     #5140 lista como guardrail.
- *   - `clarice-abc-state.json` continua `encerrado` sem que este teste o
- *     toque. Reabri-lo traria de volta a ressalva de poder baixo do #4559,
- *     que zera o passo de volume (fixo desde #6888, ver docs/clarice-envio-daily-setup.md).
  */
 export type HourCell = `H${string}`;
 
-/** Célula de assunto (`A`/`B`/`C`, #4449) ou de horário (`H06`…, #5140).
- *  O nome `AbcCell` NÃO é reexportado aqui de propósito — ele já é dono de
- *  `clarice-abc-state.ts`, e dois tipos homônimos em módulos irmãos é a
- *  espécie de ambiguidade que faz alguém importar do lugar errado. */
+/** Célula de assunto (`A`/`B`/`C`, #4449 — só em ondas antigas; o envio não
+ *  cria mais células de assunto desde o #14710) ou de horário (`H06`…, #5140). */
 export type WaveCell = "A" | "B" | "C" | HourCell | VariantCell;
 
 /** #9308 — célula do teste A/B de CONTEÚDO (ex: caixa): `VA`/`VB`. Ver
@@ -425,124 +414,6 @@ export function computeNextWaveNumber(waves: Array<Pick<WaveState, "key">>): num
     if (n) max = Math.max(max, Number(n));
   }
   return max + 1;
-}
-
-// ---------------------------------------------------------------------------
-// Teste A/B/C — TRADUZ a tabela já calculada numa AÇÃO recomendada
-// ---------------------------------------------------------------------------
-
-export type AbcAction = "iniciar" | "continuar" | "travar";
-
-export interface AbcRecommendation {
-  action: AbcAction;
-  /**
-   * A métrica que sustenta a recomendação. Obrigatório declarar (#4657):
-   * `clique` é a métrica que decide o teste por design (#2976), mas é
-   * também a contaminada pela #4559 — o editor precisa saber qual foi usada
-   * pra pesar a confiança.
-   */
-  metric: "clique" | "abertura" | "nenhuma";
-  /** Célula vencedora quando `action === "travar"`. */
-  winner: "A" | "B" | "C" | null;
-  /** Ressalvas que rebaixam a confiança. Vazio = recomendação limpa. */
-  caveats: string[];
-  rationale: string;
-}
-
-/**
- * Traduz `AbcAudienceTable` (já calculada por `aggregateAbcByAudience`) numa
- * ação. NUNCA decide sozinha — quem chama apresenta isto como RECOMENDAÇÃO
- * num gate de confirmação (decisão do editor, #4657).
- *
- * Significativo recomenda `travar`, COM as ressalvas de confiança aparecendo
- * como AVISO no gate — decisão do editor (05/08): a skill dá a leitura, o
- * editor pesa a ressalva. A alternativa (rebaixar pra `continuar` sempre que
- * houvesse ressalva) foi descartada porque, na prática, ressalva quase sempre
- * existe e o efeito era um teste que nunca terminava.
- *
- * O caso 2607-08 mostra por que isso é razoável: continuar o teste até
- * concluir por CLIQUE exigiria ~217k envios adicionais contra uma fila de
- * ~26k — 8× toda a base disponível. Segurar a decisão "até ter certeza" não
- * é o lado seguro quando a certeza é inalcançável; é só gastar a fila em 3
- * braços em vez de 1.
- */
-export function recommendAbcAction(
-  table: AbcAudienceTable | null,
-  opts: { lockedSubject?: string | null } = {},
-): AbcRecommendation {
-  if (opts.lockedSubject) {
-    return {
-      action: "travar",
-      metric: "nenhuma",
-      winner: null,
-      caveats: [],
-      rationale: `Vencedor já travado em ciclos anteriores — as próximas ondas saem com assunto único ("${opts.lockedSubject}").`,
-    };
-  }
-
-  const sampled = table?.cells.filter((c) => c.campaignCount > 0) ?? [];
-  if (sampled.length < 2) {
-    return {
-      action: "iniciar",
-      metric: "nenhuma",
-      winner: null,
-      caveats: [],
-      rationale:
-        sampled.length === 0
-          ? "Nenhuma célula amostrada neste ciclo — não há teste em curso."
-          : "Só 1 célula amostrada — não há comparação possível. Iniciar o teste com 3 células.",
-    };
-  }
-
-  const t = table!;
-  const caveats: string[] = [];
-  if (t.attributionUnknown) {
-    caveats.push(
-      "Célula líder ou 2ª colocada teve campanha SEM `campaignStats` — parte do clique que decide este teste é NÃO-VERIFICADA (#4567).",
-    );
-  }
-  const mde = t.minDetectableLiftRelative;
-  if (typeof mde === "number" && mde > LOW_POWER_MDE_THRESHOLD) {
-    caveats.push(
-      `Poder baixo: a amostra atual só detectaria com confiança um lift relativo de ${(mde * 100).toFixed(0)}% ou mais (acima da âncora de ${(LOW_POWER_MDE_THRESHOLD * 100).toFixed(0)}%) — um "significativo" nessa faixa pode ser winner's curse (#4559).`,
-    );
-  }
-  if (t.suspectedDriftDays && t.suspectedDriftDays.length > 0) {
-    caveats.push(
-      `${t.suspectedDriftDays.length} dia(s) excluído(s) por suspeita de DRIFT DE NAMING (${t.suspectedDriftDays.join(", ")}) — o teste pode estar comparando menos dado do que parece (#4449).`,
-    );
-  }
-
-  const p = t.pValue;
-  const pTxt = p !== null ? p.toFixed(4) : "?";
-
-  if (t.significantClick && t.leaderClickRate) {
-    return {
-      action: "travar",
-      metric: "clique",
-      winner: t.leaderClickRate,
-      caveats,
-      rationale:
-        caveats.length === 0
-          ? `Célula ${t.leaderClickRate} vence por CLIQUE com diferença significativa (p ${pTxt} < 0,05) e sem ressalva de confiança. Travar o assunto vencedor nas próximas ondas.`
-          : `Célula ${t.leaderClickRate} vence por CLIQUE com p ${pTxt} < 0,05, mas com ${caveats.length} ressalva(s) de confiança listada(s) nos avisos — pesar antes de confirmar.`,
-    };
-  }
-
-  // Sem significância no clique. A abertura DISCORDANDO do clique já
-  // aconteceu (ver memória `teste-abc-subject-2606-07`) — reportar, nunca
-  // promover a abertura a critério de decisão por conta própria.
-  const openNote =
-    t.leaderOpenRate && t.leaderOpenRate !== t.leaderClickRate
-      ? ` (atenção: a líder por ABERTURA é a ${t.leaderOpenRate}, diferente da líder por clique — as duas métricas já discordaram em ciclos anteriores)`
-      : "";
-  return {
-    action: "continuar",
-    metric: "clique",
-    winner: null,
-    caveats,
-    rationale: `Diferença de clique ainda NÃO é significativa (p ${pTxt} ≥ 0,05)${openNote}. Manter as 3 células e acumular amostra.`,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1253,7 +1124,7 @@ export interface PlannedWave {
   date: string;
   scheduledAt: string;
   volume: number;
-  /** Chaves das listas a criar — 3 (A/B/C) quando há teste, 1 quando não. */
+  /** Chaves das listas a criar — 1 por dia, ou 1 por horário no teste de horário (#5140). */
   keys: string[];
 }
 
@@ -1262,7 +1133,13 @@ export interface WaveProposalInput {
   /** Datas explícitas, uma por dia de envio (YYYY-MM-DD). */
   dates: string[];
   volumes: VolumeProposal;
-  abc: AbcRecommendation;
+  /**
+   * #14710 — o assunto ÚNICO do ciclo (`resolveSubjectForCycle`), só para a
+   * prévia mostrar o que vai sair. `null` = ciclo sem assunto conhecido, que
+   * vira aviso: o envio (`clarice-envio-run.ts`) não sai sem ele. Sem teste
+   * A/B/C de assunto: nunca 3 assuntos, nunca herdado de outro ciclo.
+   */
+  subject: string | null;
   state: CycleSendState;
   /** Fila de 1º envio disponível AGORA (pós-exclusão de comprometidos). */
   availableFirstSend: number;
@@ -1319,7 +1196,7 @@ export interface WaveProposalInput {
    * proposta sai como sempre.
    *
    * Existe pra que a PRÉVIA não minta: sem isto, `buildWaveProposal` derivava
-   * as chaves só de `abc.action` e, num dia com o teste ligado, mostraria
+   * as chaves sem olhar o teste e, num dia com o teste ligado, mostraria
    * "1 lista" enquanto a execução criaria 2 campanhas em 2 horários. É a
    * mesma classe do #5025 ("`renderWaveProposal` mostra todo valor que vira
    * escrita na Brevo", mas o assunto nunca aparecia ali) — o editor aprova
@@ -1446,22 +1323,14 @@ export function buildWaveProposal(input: WaveProposalInput): WaveProposal {
     );
   }
 
-  const withCells = input.abc.action !== "travar";
-  // #5140: o teste de HORÁRIO só vale com o de assunto travado — mesma
-  // pré-condição que `clarice-envio-run.ts` aplica na execução. Replicada
-  // aqui de propósito: se a PRÉVIA e a EXECUÇÃO discordassem sobre quantas
-  // listas saem, a prévia viraria exatamente o tipo de mentira que o #5025
-  // corrigiu (o editor aprova lendo isto).
-  const hourCells = !withCells && input.hourCellsBrt && input.hourCellsBrt.length >= 2
-    ? input.hourCellsBrt
-    : null;
+  // #5140: mesma regra que `clarice-envio-run.ts` aplica na execução — se a
+  // PRÉVIA e a EXECUÇÃO discordassem sobre quantas listas saem, a prévia
+  // viraria exatamente o tipo de mentira que o #5025 corrigiu (o editor
+  // aprova lendo isto). Sem células de assunto desde o #14710.
+  const hourCells = input.hourCellsBrt && input.hourCellsBrt.length >= 2 ? input.hourCellsBrt : null;
   const waves: PlannedWave[] = input.dates.map((date, i) => {
     const n = input.startingWaveNumber + i;
-    const keys = hourCells
-      ? hourCells.map((h) => waveKey(n, date, hourCellLabel(h)))
-      : withCells
-        ? (["A", "B", "C"] as const).map((cell) => waveKey(n, date, cell))
-        : [waveKey(n, date)];
+    const keys = hourCells ? hourCells.map((h) => waveKey(n, date, hourCellLabel(h))) : [waveKey(n, date)];
     return { n, date, scheduledAt: scheduledAtForDate(date), volume: input.volumes.perDay[i], keys };
   });
 
@@ -1625,7 +1494,12 @@ export function buildWaveProposal(input: WaveProposalInput): WaveProposal {
         `confira no painel da Brevo antes de confirmar.`,
     );
   }
-  for (const c of input.abc.caveats) warnings.push(`Teste A/B/C: ${c}`);
+  if (!input.subject) {
+    warnings.push(
+      `Assunto do ciclo ${input.cycle} desconhecido (sem campanha registrada nem data/monthly/${input.cycle}/_internal/02-chosen-subject.txt) — ` +
+        "o envio não sai sem ele e nunca herda o assunto de outro ciclo (#14710).",
+    );
+  }
 
   return { ...input, waves, blockers, warnings, mvOnDemandPlan, consumedByCohort, cohortInversion } as WaveProposal;
 }
@@ -1638,12 +1512,6 @@ const SEMAPHORE_LABEL: Record<Semaphore, string> = {
   green: "🟢 verde",
   yellow: "🟡 amarelo",
   red: "🔴 vermelho",
-};
-
-const ACTION_LABEL: Record<AbcAction, string> = {
-  iniciar: "INICIAR teste A/B/C (3 células)",
-  continuar: "CONTINUAR teste A/B/C (3 células)",
-  travar: "TRAVAR no vencedor (assunto único)",
 };
 
 /**
@@ -1700,10 +1568,8 @@ export function renderWaveProposal(p: WaveProposal): string {
   }
   L.push("");
 
-  L.push("── Teste de assunto A/B/C ──");
-  L.push(`  Recomendação: ${ACTION_LABEL[p.abc.action]}`);
-  L.push(`  Métrica: ${p.abc.metric}${p.abc.winner ? ` · líder: célula ${p.abc.winner}` : ""}`);
-  L.push(`  ${p.abc.rationale}`);
+  L.push("── Assunto do ciclo (único, sem teste A/B/C, #14710) ──");
+  L.push(p.subject ? `  "${p.subject}"` : "  ⚠️  desconhecido — o envio não sai sem ele.");
   L.push("");
 
   L.push("── Saúde e volume ──");
@@ -1746,9 +1612,8 @@ export function renderWaveProposal(p: WaveProposal): string {
       : `  d${w.n} · ${w.date} 06:00 BRT · ${fmt(w.volume)} contatos`;
     L.push(header);
     for (const k of w.keys) {
-      const abc = k.match(/-([ABC])$/);
       const hour = k.match(/-H(\d{2})$/);
-      const anota = abc ? ` — célula ${abc[1]}` : hour ? ` — hora ${hour[1]}:00 BRT` : "";
+      const anota = hour ? ` — hora ${hour[1]}:00 BRT` : "";
       L.push(`       lista: Clarice ${p.cycle} ${k}${anota}`);
     }
   }

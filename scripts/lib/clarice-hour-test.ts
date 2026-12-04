@@ -2,8 +2,8 @@
  * clarice-hour-test.ts (#5140)
  *
  * Estado DURÁVEL do teste de HORÁRIO da onda `ramp-warm` da Clarice News.
- * Mesmo papel que `clarice-abc-state.ts` cumpre pro teste de ASSUNTO, e
- * deliberadamente um ARQUIVO SEPARADO — ver "por que não reusar o A/B/C".
+ * Arquivo próprio, separado da máquina do antigo teste A/B/C de ASSUNTO
+ * (removido no #14710) — ver "por que não reusar o A/B/C".
  *
  * ===========================================================================
  * O QUE O TESTE MEDE
@@ -29,14 +29,10 @@
  *      nomeadas `A`/`B` apareceriam no painel como um teste de ASSUNTO em
  *      curso — o painel passaria a afirmar algo falso sobre o que está sendo
  *      testado.
- *   2. `clarice-abc-state.json` está `encerrado` desde 11/08/2026 (#5055).
- *      Reabri-lo devolve a ressalva de poder baixo do #4559, e
- *      `clarice-envio-run.ts` ZERA o passo de volume (fixo desde #6888) quando há
- *      ressalva — o laço auto-alimentado "base pequena → poder baixo → passo
- *      zerado → base nunca cresce" documentado em
- *      docs/clarice-envio-daily-setup.md. Um teste de horário que, de efeito
- *      colateral, congela o volume da rampa mediria a coisa errada com a
- *      base errada.
+ *   2. (Histórico) o estado `clarice-abc-state.json` do teste de assunto
+ *      (#5055) carregava a ressalva de poder baixo do #4559, que chegou a
+ *      zerar o passo de volume. O teste de assunto e esse estado saíram no
+ *      #14710; o envio agora tem um assunto só por ciclo.
  *
  * Daí o sufixo próprio (`H06`/`H10`, `hourCellLabel` em clarice-wave-plan.ts)
  * e este arquivo de estado separado.
@@ -82,7 +78,6 @@
  * excluir o dia inteiro da comparação entre braços, independente de quantas
  * campanhas/ondas tocaram aquele dia.
  *
- * @see scripts/lib/clarice-abc-state.ts (mesmo padrão, teste de assunto)
  * @see #5140
  * @see #5887 (dias inválidos)
  */

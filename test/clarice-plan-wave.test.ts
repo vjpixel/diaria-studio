@@ -24,7 +24,7 @@ const BASE_OPTS: Omit<PlanWaveOptions, "fetchImpl"> = {
   dates: ["2026-08-12"],
   dbPath: ":memory:", // nunca alcançado — o fetch falha antes de abrir o DB
   dashboardUrl: "https://clarice-dashboard.diaria.workers.dev",
-  lockedSubject: null,
+  subject: null,
 };
 
 describe("planWave: falha TRANSITÓRIA do dashboard (#5058)", () => {

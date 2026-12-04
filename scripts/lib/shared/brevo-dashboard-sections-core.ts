@@ -2219,8 +2219,8 @@ export function renderAbcAudienceAggregateSection(
 //      "qual HORÁRIO converte mais" — sobrecarregar a mesma seção deixaria o
 //      painel ambíguo sobre o que está sendo medido (exatamente o risco que
 //      motivou o sufixo `H06`/`H10` próprio na #5140, nunca `A`/`B`/`C`).
-//   3. Estado: `clarice-abc-state.json` está `encerrado` (#5055) e este teste
-//      não deve reabri-lo nem se misturar com o histórico dele.
+//   3. Histórico: o teste A/B/C de assunto acabou (#5055, removido do envio
+//      no #14710) e este teste não deve se misturar com o histórico dele.
 //
 // Sem cold/warm (o teste só roda na audiência `ramp-warm`, já quente) —
 // portanto UMA tabela basta; a mesma serve tanto o detalhe da aba Engajamento
