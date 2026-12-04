@@ -130,7 +130,7 @@ describe("planWave(): availableFirstSend aplica o MESMO guard sent-or-queued.jso
         dates: ["2026-09-01"],
         dbPath,
         dashboardUrl: "https://fake-dashboard.example",
-        lockedSubject: "assunto travado",
+        subject: "assunto do ciclo",
         novosStateBaseDir: "/tmp/clarice-novos-state-inexistente-5395",
         segmentsBaseDir: dir,
         fetchImpl: fetchImplDashboard,

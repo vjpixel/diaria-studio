@@ -38,7 +38,7 @@ npx tsx scripts/clarice-envio-run.ts --plan-only
 
 Isso imprime um JSON (`volume`, `baseVolume`, `step`, `note`, `brake`,
 `overrideApplied`, `queueAvailable`, `brevoCredits`, `mvOnDemand`, `cycle`,
-`sendDate`, `abcAction`, `subjects`) — a proposta de volume da política, ANTES
+`sendDate`, `subject`) — a proposta de volume da política, ANTES
 de qualquer chamada que gaste crédito. **Apresentar isso ao editor via
 `AskUserQuestion`**: confirmar o número proposto (`volume`), informar outro
 número, ou abortar. Falha do `AskUserQuestion` cai na regra do #3938 (halt
@@ -95,8 +95,8 @@ resolve tudo isso sozinho:
 | `--cycle` digitado | `computeExpectedEnvioCycle(hoje)` (calendário) comparado contra `resolveLatestMonthlyCycleFromDisk()` (conteúdo pronto) — só prossegue se baterem; senão PARA (nunca cai pro ciclo antigo em silêncio, decisão do editor 260811). |
 | `--dates` digitado, horizonte de N dias | Sempre **1 data** = hoje+1 BRT — uma rodada planeja um dia, com dado fresco a cada execução. |
 | Volume: semáforo do dashboard (inclui abertura) | Motor novo (#5025, `scripts/lib/clarice-envio-policy.ts`) — abertura NUNCA freia. **#6793 "Faixa B" item 2 (01/09/2026, decisão do editor): o freio automático de risco de ISP (`decideBrake`) foi REMOVIDO** — `level` é sempre `"ok"`, `stop`/`hold` nunca mais são produzidos sozinhos; `reasons`/`maxUtil` continuam calculados e reportados (observabilidade preservada). `adaptiveStep` (escalada adaptativa pela folga) é função SEPARADA, intocada — seu próprio guard contra escalar sobre dado ausente/risco alto continua ativo. |
-| Teste A/B/C: skill propõe, editor confirma (#4657) | Decide sozinha pra `continuar`/`travar` (cálculo já determinístico); `iniciar` (exige 3 assuntos novos) PARA e pede o editor — não foi revogado, só automatizado onde já era mecânico. |
-| `--subject`/assunto digitado | Herdado da onda anterior do mesmo ciclo (`resolveInheritedSubjects`) — nunca digitado. |
+| Teste A/B/C de assunto (#4657, #5055) | **Removido (#14710, decisão do editor de 03/12/2026).** Um assunto por ciclo, sem células A/B/C. |
+| `--subject`/assunto digitado | O assunto do CICLO que a prontidão resolve (`resolveSubjectForCycle`: campanhas do ciclo, ou `_internal/02-chosen-subject.txt` na 1ª onda) — nunca digitado, nunca herdado de outro ciclo. |
 | `--send-test` + agente `review-test-email` | Removido do caminho (decisão do editor 260811) — o HTML é o mesmo da edição inteira do ciclo, já revisado na Etapa 4 do `/diaria-mensal`; era o último LLM no caminho de um envio irreversível. |
 | `close-poll.ts` rodado aqui | Fora do caminho — o guard `checkEiaGuard` (dentro de `clarice-schedule-group.ts --schedule`) só CONFERE que o marker existe; populá-lo é responsabilidade do `/diaria-mensal`, 1× por ciclo. |
 | Passo 7 — gate humano `sim/ajustar/abortar` | Substituído pelos guards determinísticos abaixo — nenhum é aviso, todos abortam (exit ≠ 0) fora dos caminhos de parada limpa (exit 0). **#5985 reintroduz um gate, mas só de VOLUME e só no caminho MANUAL** — `--plan-only` + `AskUserQuestion` + `--volume N`, ver "Uso" acima; a task agendada nunca vê essas flags. |
@@ -117,11 +117,10 @@ decisão automática (a maioria PARA limpo com `exit 0`; só uma minoria é erro
 | `committedLookupFailed` | consulta de campanhas comprometidas na Brevo falhou. | `1` |
 | `novosFreshness` | `never-run`/`blocker` (>48h) aborta; `warning` (12-48h) segue, registrado. | `1`/— |
 | `brevoCredits === null` | crédito não consultado. | `1` |
-| `abc.action === "iniciar"` | exige 3 assuntos do editor. | `0` |
-| Assunto não herdável | `travar` sem onda-base NEM onda da célula vencedora (`abc.winner`); `continuar` faltando o precedente de alguma célula. | `1` |
+| Assunto do ciclo | vazio (o ciclo sem assunto nem chega a "pronto"; se chegar, a rodada aborta em vez de herdar ou inventar). | `1` |
 | Fila insuficiente pós-MV | mesmo após MV sob demanda, fila não cobre o volume desejado — nunca troca de público, nunca envia menos sem avisar antes. | `0` |
 | Agendamento incerto | POST aceito, GET-verify não confirma em ≥1 célula. | `2` |
-| Onda parcialmente montada | falha no meio do loop de células (`continuar`) — as já confirmadas SÃO campanhas reais e disparam; relatório torna isso explícito. | `1` |
+| Onda parcialmente montada | falha no meio do loop de células (teste de horário ou A/B de conteúdo) — as já confirmadas SÃO campanhas reais e disparam; relatório torna isso explícito. | `1` |
 | Agendamento incerto | POST aceito, GET-verify não confirma → `exit 2` (não é erro nem sucesso; reconciliável na próxima rodada). |
 
 **Zero volume final** (base ≤ 0, ou freio `stop` — **#6793 item 2, 01/09/2026:
@@ -212,59 +211,19 @@ sobre estado desatualizado é como se manda duas vezes pra mesma pessoa.
 
 ---
 
-## Passo 2 — Avaliar o teste A/B/C de assunto
+## Passo 2 — Assunto do ciclo (um só, sem teste A/B/C)
 
-Já vem calculado em `abc` na saída do Passo 1. A skill **propõe, o editor
-confirma** (decisão do editor, #4657) — nunca decidir sozinha.
+Desde o #14710 (decisão do editor de 03/12/2026) não há teste de assunto: a
+onda sai com o assunto ÚNICO do ciclo (`subject` na saída do Passo 1), o
+mesmo que `resolveSubjectForCycle` resolve — campanhas já registradas do
+ciclo e, na 1ª onda, `data/monthly/{ciclo}/_internal/02-chosen-subject.txt`.
+O Passo 2 é só relatar esse assunto ao editor. Ciclo sem assunto não fica
+"pronto": a correção é gravar o `02-chosen-subject.txt` (Etapa 2 do
+`/diaria-mensal`), nunca digitar `--subject` nem reaproveitar o assunto de
+outro ciclo. O estado `data/clarice-abc-state.json` (#5055) não é mais lido.
 
-| `abc.action` | significa |
-|---|---|
-| `iniciar` | Não há teste em curso. Onda sai com 3 células. |
-| `continuar` | Teste em curso sem conclusão confiável. Mantém 3 células. |
-| `travar` | Vencedor claro e sem ressalva. Ondas seguintes com assunto único. |
-
-**Antes de tudo isso, checar o estado durável (#5055):** se
-`data/clarice-abc-state.json` disser `encerrado`, não há teste pra avaliar —
-`abc.action` já vem `travar`, o assunto travado vem do arquivo, e o Passo 2
-vira só um relato ("teste encerrado em {data} pelo editor: {assunto}").
-**Recálculo nunca reabre um teste encerrado**; só
-`clarice-abc-state.ts --reopen --confirm`, ato explícito do editor. Se o
-editor pedir pra reabrir no gate, é esse comando — não basta responder
-`ajustar`.
-
-**Sempre declarar a métrica** (`abc.metric`) ao apresentar. O clique é a
-métrica que decide o teste por design (#2976), mas é também a contaminada
-pela #4559 — o editor precisa saber qual sustentou a recomendação.
-
-**Significativo recomenda `travar`; a ressalva vira aviso** (decisão do
-editor, 05/08) — a skill dá a leitura, o editor pesa a ressalva no gate.
-Rebaixar pra `continuar` sempre que houvesse ressalva fazia o teste nunca
-terminar. As ressalvas que aparecem nos avisos:
-
-- `attributionUnknown` — clique parcialmente não-verificado (#4567).
-- `minDetectableLiftRelative` acima de 30% — poder baixo, risco de winner's
-  curse (#4559).
-- `suspectedDriftDays` — dia excluído por drift de naming (#4449).
-
-Se `abc.metric` for clique e a líder por **abertura** for outra célula, o
-`rationale` diz isso. As duas métricas já discordaram (memória
-`teste-abc-subject-2606-07`) — apresentar, não esconder.
-
-**Antes de recomendar `continuar`, checar se a conclusão é alcançável.**
-Aprendizado do 2607-08 (05/08): o teste estava em p=0,34 por clique, e
-concluir exigiria ~217.000 envios adicionais contra uma fila de ~26.000 —
-8× toda a base disponível. Continuar teria gastado 2/3 da fila remanescente
-perseguindo o inalcançável.
-
-O diagnóstico veio de olhar a métrica certa: **abertura** estava em
-23,73%/23,98%/24,04% com ~9,4k por célula — espalhamento de 0,32pp (p≈0,61)
-com poder pra detectar 7,3% de lift relativo. Isso não é "ainda não sei", é
-"os assuntos são equivalentes", com amostra pra afirmar. Assunto move
-abertura; clique é dirigido pelo conteúdo, idêntico nas 3 células — a
-diferença de 10 cliques media a coisa errada.
-
-Regra prática: se a abertura está empatada COM poder suficiente, o teste
-respondeu. Encerrar não é desistir.
+Os resultados dos testes A/B/C de 2605 a 2609-10 ficaram em
+`docs/clarice-teste-abc-assunto-historico.md`.
 
 ---
 
@@ -463,14 +422,14 @@ oferecer "sim"**. Os bloqueios são:
   em silêncio pra leads frios.
 
 Avisos (fila apertando, não-abridores, dado stale, campanha agendada,
-ressalvas do A/B/C, `/diaria-clarice-novos` rodou entre 12h e 48h atrás)
+assunto do ciclo desconhecido, `/diaria-clarice-novos` rodou entre 12h e 48h atrás)
 o editor **pesa**, não impedem.
 
 ```
 Confirmar e agendar? sim / ajustar / abortar
 ```
 
-- `ajustar` → editor muda datas/volume/decisão A/B/C; voltar ao Passo 1.
+- `ajustar` → editor muda datas/volume; voltar ao Passo 1.
 - `abortar` → encerrar sem escrever nada.
 
 Se o `AskUserQuestion` falhar sem exibir a pergunta, tratar como #3938:
@@ -489,10 +448,10 @@ por execução ao vivo** — a versão anterior tinha 2 comandos que não rodava
 fluxo abaixo é o que de fato funcionou (onda `d6-qui06`, ciclo 2607-08).
 
 **Atenção ao `--group`:** ele nomeia o MANIFEST a ler
-(`{grupo}-manifest.json`), não uma lista individual. Numa onda com teste
-A/B/C o `--group` é a chave do **dia** (`d6-qui06`), e o manifest dela
-contém as 3 entradas de célula (`d6-qui06-A/B/C`) — `--key {dia}-A` desambigua
-QUAL das 3. **`--key` sozinho não seleciona nada** — `clarice-schedule-group.ts`
+(`{grupo}-manifest.json`), não uma lista individual. Numa onda com células
+(teste de horário `H06`/`H10`, ou A/B de conteúdo `VA`/`VB`) o `--group` é a
+chave do **dia** (`d6-qui06`), e o manifest dela contém uma entrada por célula
+— `--key {dia}-H06` desambigua QUAL delas. **`--key` sozinho não seleciona nada** — `clarice-schedule-group.ts`
 exige `--group NOME` (ou `--list-id N`) sempre; `--key` é só o desambiguador
 quando `--group` resolve mais de uma lista.
 
@@ -502,42 +461,40 @@ vira meia-noite UTC = 21:00 BRT do dia anterior, o incidente da campanha #119).
 Use sempre `{YYYY-MM-DD}T09:00:00Z` (09:00 UTC = 06:00 BRT, o horário
 canônico) a menos que o horário pretendido seja outro de propósito.
 
-**Antes de escolher entre os dois fluxos abaixo, checar o teste de HORÁRIO
-(#5140) — é independente do teste de assunto e pode estar rodando mesmo
-quando o A/B/C já está `travado`:**
+**Antes de seguir o fluxo abaixo, checar o teste de HORÁRIO (#5140):**
 
 ```bash
 npx tsx scripts/lib/clarice-hour-test.ts   # imprime "ativo"/"inativo"/"encerrado"
 ```
 
-Achado ao vivo 260820: segui direto pro fluxo "sem teste A/B/C" (assunto
-travado) sem checar isto, e a onda saiu inteira numa campanha única às 06:00
-— zerando a amostra do dia pro braço das 10:00 de um teste que estava `ativo`
-desde 16/08. Quando o teste de horário está `ativo` **e** o A/B/C está
-`travar`, `clarice-envio-run.ts` (o caminho automático) já resolve isso
-sozinho (`--hour-cells` em `clarice-split-group-cells.ts`, mesma lista/
-assunto, metade agendada em cada hora) — mas o fluxo MANUAL abaixo não
-verifica isso por conta própria. Se o teste de horário estiver `ativo`, usar
+Achado ao vivo 260820: segui direto pro fluxo de lista única sem checar
+isto, e a onda saiu inteira numa campanha única às 06:00 — zerando a amostra
+do dia pro braço das 10:00 de um teste que estava `ativo` desde 16/08.
+`clarice-envio-run.ts` (o caminho automático) já resolve isso sozinho
+(`--hour-cells` em `clarice-split-group-cells.ts`, mesmo assunto, metade
+agendada em cada hora) — mas o fluxo MANUAL abaixo não verifica isso por
+conta própria. Se o teste de horário estiver `ativo`, usar
 `--hour-cells {h1},{h2}` no passo 2 de `clarice-split-group-cells.ts` no
-lugar de `--no-cells`, mesmo com o A/B/C de assunto travado. Ver #5824.
+lugar de `--no-cells`, e repetir os passos 4-7 por célula com
+`--key {dia}-H{hh}`. Ver #5824.
 
-Com teste A/B/C (recomendação `iniciar`/`continuar` do Passo 2), para cada
-onda `d{N}` da proposta:
+Fluxo manual — 1 lista só, assunto único do ciclo (sem teste A/B/C de
+assunto desde o #14710), validado ao vivo em 05/08/2026:
 
 ```bash
-# 1. Segmentar (dry-run primeiro, sempre)
+# 1. Segmentar
 npx tsx scripts/clarice-build-segment.ts --group ramp-warm --cycle $CYCLE --budget {volume}
 
-# 2. Dividir em células A/B/C e gerar o manifest do dia.
-#    Escreve {dia}-A/B/C.csv + {dia}-manifest.json com as chaves GERADAS.
+# 2. Gerar a chave do dia SEM célula (1 lista, assunto do ciclo)
 npx tsx scripts/clarice-split-group-cells.ts --cycle $CYCLE --wave {N} --date {YYYY-MM-DD} \
-  --from segments/ramp-warm.csv
+  --from segments/ramp-warm.csv --no-cells
 
-# 3. Importar — --group é a chave do DIA. `--execute` AGUARDA o processo
-#    assíncrono e RECONCILIA a contagem (#4577/#4602: a Brevo dropa linha em
-#    silêncio; um contato foi perdido assim em 04/08). Processo failed/timeout
-#    ou contagem menor abortam a invocação inteira. A contagem importada pode
-#    sair MAIOR que a segmentada (ver nota EDITOR_SEED_EMAILS abaixo).
+# 3. Importar — --group é a chave do DIA (1 lista só, --key não é necessário).
+#    `--execute` AGUARDA o processo assíncrono e RECONCILIA a contagem
+#    (#4577/#4602: a Brevo dropa linha em silêncio; um contato foi perdido
+#    assim em 04/08). Processo failed/timeout ou contagem menor abortam a
+#    invocação inteira. A contagem importada pode sair MAIOR que a segmentada
+#    (ver nota EDITOR_SEED_EMAILS abaixo).
 npx tsx scripts/clarice-import-waves.ts --cycle $CYCLE --group {dia} --label "{label}" --execute
 
 # 3b. Auditar a onda contra a Brevo AO VIVO (#7880, defesa em profundidade —
@@ -547,12 +504,12 @@ npx tsx scripts/clarice-import-waves.ts --cycle $CYCLE --group {dia} --label "{l
 #     ENVIO do ciclo; passe --month explícito se a onda cai na virada do mês.
 npx tsx scripts/audit-wave-no-duplicate-sends.ts --cycle $CYCLE --group ramp-warm
 
-# 4. Criar a campanha como RASCUNHO — uma por célula (--group + --key, hora EXPLÍCITA)
-npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --key {dia}-A \
-  --subject "{assunto A}" --schedule-at {YYYY-MM-DD}T09:00:00Z --create
+# 4. Criar rascunho — --group basta (1 lista só), hora EXPLÍCITA
+npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} \
+  --subject "{assunto do ciclo}" --schedule-at {YYYY-MM-DD}T09:00:00Z --create
 
 # 5. E-mail de teste + verificação
-npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --key {dia}-A --send-test
+npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --send-test
 # (dispatchar o agente review-test-email, platform: brevo)
 
 # 6. Gabarito É IA? — OBRIGATÓRIO antes de agendar. Confira
@@ -560,40 +517,6 @@ npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --key {di
 #    guard só roda neste passo 6 (--schedule), não no --create acima.
 #    --edition é o CICLO (o mesmo $CYCLE), nunca AAMMDD — o close-poll recusa
 #    AAMMDD com --brand clarice (#11809). --answer é obrigatório com essa brand.
-npx tsx scripts/close-poll.ts --brand clarice --cycle $CYCLE --edition $CYCLE --answer {A|B}
-
-# 7. Agendar (--group + --key, SEM --schedule-at — a data já foi fixada no --create)
-npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --key {dia}-A --schedule
-```
-
-Repita os passos 4-7 pra cada célula (`--key {dia}-A`, `-B`, `-C`).
-
-Sem teste A/B/C (recomendação `travar` do Passo 2) — 1 lista só, assunto
-único, validado ao vivo em 05/08/2026:
-
-```bash
-# 1. Segmentar
-npx tsx scripts/clarice-build-segment.ts --group ramp-warm --cycle $CYCLE --budget {volume}
-
-# 2. Gerar a chave do dia SEM célula (1 lista, assunto travado)
-npx tsx scripts/clarice-split-group-cells.ts --cycle $CYCLE --wave {N} --date {YYYY-MM-DD} \
-  --from segments/ramp-warm.csv --no-cells
-
-# 3. Importar — --group é a chave do DIA (1 lista só, --key não é necessário)
-npx tsx scripts/clarice-import-waves.ts --cycle $CYCLE --group {dia} --label "{label}" --execute
-
-# 3b. Auditar a onda contra a Brevo AO VIVO (#7880, defesa em profundidade —
-#     NÃO-BLOQUEANTE, só reporta). Ver nota do fluxo com A/B/C acima.
-npx tsx scripts/audit-wave-no-duplicate-sends.ts --cycle $CYCLE --group ramp-warm
-
-# 4. Criar rascunho — --group basta (1 lista só), hora EXPLÍCITA
-npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} \
-  --subject "{assunto travado}" --schedule-at {YYYY-MM-DD}T09:00:00Z --create
-
-# 5. E-mail de teste + verificação
-npx tsx scripts/clarice-schedule-group.ts --cycle $CYCLE --group {dia} --send-test
-
-# 6. Gabarito É IA?
 npx tsx scripts/close-poll.ts --brand clarice --cycle $CYCLE --edition $CYCLE --answer {A|B}
 
 # 7. Agendar

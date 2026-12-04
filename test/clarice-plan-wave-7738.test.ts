@@ -122,7 +122,7 @@ describe("planWave(): availableDailyQueue conta engajados de ciclo anterior que 
         dates: ["2026-09-01"],
         dbPath,
         dashboardUrl: "https://fake-dashboard.example",
-        lockedSubject: "assunto travado",
+        subject: "assunto do ciclo",
         novosStateBaseDir: "/tmp/clarice-novos-state-inexistente-7738",
         segmentsBaseDir: dir,
         fetchImpl: fetchImplDashboard,
