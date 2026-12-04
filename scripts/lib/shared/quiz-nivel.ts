@@ -1,19 +1,19 @@
 /**
  * scripts/lib/shared/quiz-nivel.ts
  *
- * Registro dos resultados do quiz "Qual seu nível no Claude?"
- * (`/quiz/nivel-claude`, porta de entrada da aula gratuita de 17/12/2026 do
+ * Registro dos resultados do quiz "Qual seu nível no uso de IA?"
+ * (`/quiz/nivel-ia`, porta de entrada da aula gratuita de 17/12/2026 do
  * curso Delegue ao Claude). Pedido do editor em 04/12/2026: gravar o nível de
  * quem fez, com data e hora, e marcar à parte os testes do próprio editor.
  *
- * A página manda `POST /quiz/nivel-claude/resultado` ao mostrar cada
+ * A página manda `POST /quiz/nivel-ia/resultado` ao mostrar cada
  * resultado (inclusive o das rodadas extras). Nada pessoal é gravado: o
  * registro é montado por ALLOWLIST (nível, acertos, total, rodada, um id de
  * sessão aleatório gerado no navegador e a marca de teste do editor). A data
  * e a hora são as do servidor, não as do navegador.
  *
  * A marca `dono` vem da própria página (o editor abre uma vez
- * `/quiz/nivel-claude?teste=1`, que marca aquele navegador). Qualquer pessoa
+ * `/quiz/nivel-ia?teste=1`, que marca aquele navegador). Qualquer pessoa
  * que descubra o parâmetro pode marcar o próprio navegador: a marca só serve
  * para separar os testes do editor na leitura, não é autenticação.
  *
@@ -25,12 +25,12 @@
 
 import { brtDay, type AbandonoKvReader } from "./hotmart-abandono.ts";
 
-export const QUIZ_NIVEL_PAGE_PATH = "/quiz/nivel-claude";
-export const QUIZ_NIVEL_RESULTADO_PATH = "/quiz/nivel-claude/resultado";
-export const QUIZ_NIVEL_RESULTADOS_PATH = "/quiz/nivel-claude/resultados";
+export const QUIZ_NIVEL_PAGE_PATH = "/quiz/nivel-ia";
+export const QUIZ_NIVEL_RESULTADO_PATH = "/quiz/nivel-ia/resultado";
+export const QUIZ_NIVEL_RESULTADOS_PATH = "/quiz/nivel-ia/resultados";
 
-/** Chave completa: `quiz:nivel-claude:{AAAA-MM-DD}:{ms}-{aleatório}`. */
-export const QUIZ_NIVEL_KV_PREFIX = "quiz:nivel-claude:";
+/** Chave completa: `quiz:nivel-ia:{AAAA-MM-DD}:{ms}-{aleatório}`. */
+export const QUIZ_NIVEL_KV_PREFIX = "quiz:nivel-ia:";
 
 /** ~13 meses, como os abandonos. */
 export const QUIZ_NIVEL_TTL_SECONDS = 400 * 24 * 60 * 60;

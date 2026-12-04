@@ -200,8 +200,8 @@ export interface Env {
    *  HOTMART_VENDAS_TOKEN --name diaria-site`. Ausente = a leitura recusa
    *  tudo (503). */
   HOTMART_VENDAS_TOKEN?: string;
-  /** Quiz "Qual seu nível no Claude?": token da leitura
-   *  `GET /quiz/nivel-claude/resultados` (cabeçalho `Authorization: Bearer
+  /** Quiz "Qual seu nível no uso de IA?": token da leitura
+   *  `GET /quiz/nivel-ia/resultados` (cabeçalho `Authorization: Bearer
    *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name
    *  diaria-site` (cópia no Doppler). Ausente = a leitura recusa tudo (503);
    *  a gravação dos resultados não depende dele. */
@@ -416,7 +416,7 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
 }
 
 /**
- * Quiz "Qual seu nível no Claude?": `POST /quiz/nivel-claude/resultado` grava
+ * Quiz "Qual seu nível no uso de IA?": `POST /quiz/nivel-ia/resultado` grava
  * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
  * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
  * Público e sem autenticação, como um formulário: o corpo é pequeno e
@@ -455,7 +455,7 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
 }
 
 /**
- * `GET /quiz/nivel-claude/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
+ * `GET /quiz/nivel-ia/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
  * resultados do período (mesmas regras de período da leitura de abandonos),
  * com os testes do editor à parte em `testes_do_dono`. Autenticada por
  * `Authorization: Bearer <QUIZ_RESULTADOS_TOKEN>`, fail-closed.

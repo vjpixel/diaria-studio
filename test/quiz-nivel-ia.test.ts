@@ -1,7 +1,7 @@
 /**
- * test/quiz-nivel-claude.test.ts
+ * test/quiz-nivel-ia.test.ts
  *
- * Quiz "Qual seu nível no Claude?" (`/quiz/nivel-claude`): o POST grava só os
+ * Quiz "Qual seu nível no uso de IA?" (`/quiz/nivel-ia`): o POST grava só os
  * campos da allowlist, com a data e a hora do servidor; corpo inválido ou
  * nível que não bate com os acertos é recusado; a leitura autenticada separa
  * os testes do editor (`dono: true`) dos demais.
