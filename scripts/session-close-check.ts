@@ -108,12 +108,14 @@ const beaconPathsOf = (s: SessionRecord): string[] => [...(s.touched_paths ?? []
  *  - this session's own beacon (`touched_paths`/`dirty_paths`) covers the path: blocking, always;
  *  - an active peer session declares the path in its beacon: foreign, naming the probable owner;
  *  - nobody declares it (the peer may have written it through a script, which the beacon does not see): foreign only
- *    if this session HAS a beacon (so its own Edit/Write would be listed), the entry is unstaged (staging is a
- *    session action) and another session is active on this machine. Otherwise blocking, as before.
+ *    in the MAIN checkout (`inMainCheckout`, the only one peers share; a `.claude/worktrees/x` of this session is
+ *    nobody else's, #14757), if this session HAS a beacon (so its own Edit/Write would be listed), the entry is
+ *    unstaged (staging is a session action) and another session is active on this machine. Otherwise blocking.
  * Writes this session made through Bash are invisible to the beacon too; the summary keeps `foreign` visible so the
  * agent can still claim one back.
  */
-export function foreignOwner(rootRel: string, code: string, session: SessionRecord, peers: SessionRecord[]): string | null {
+export function foreignOwner(rootRel: string, code: string, session: SessionRecord, peers: SessionRecord[],
+  inMainCheckout = true): string | null {
   const path = normalizeBeaconPath(rootRel);
   if (path === "" || path.startsWith("..")) return null;
   if (beaconPathsOf(session).some(p => beaconPathsOverlap(p, path))) return null;
@@ -122,7 +124,7 @@ export function foreignOwner(rootRel: string, code: string, session: SessionReco
   if (owners.length) return `declarado por outra sessão ativa: ${owners.map(label).join(", ")}`;
   const hasBeacon = session.touched_paths !== undefined || session.dirty_paths !== undefined;
   const unstaged = code[0] === " " || code === "??";
-  if (hasBeacon && unstaged && peers.length) {
+  if (inMainCheckout && hasBeacon && unstaged && peers.length) {
     return `fora do beacon desta sessão; dono não declarado, sessões ativas: ${peers.map(label).join(", ")}`;
   }
   return null;
@@ -167,8 +169,11 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
     if (path && branch && branches.has(branch)) addPath(resolve(path));
   }
   if (!paths.size) report.errors.push("Nenhum worktree atribuído; informe --worktree pelo histórico da sessão.");
+  const mainKey = normalizeCheckoutPath(resolve(root));
   for (const path of paths.values()) {
     report.checkedWorktrees.push(path);
+    // #14757: only the main checkout is shared with peers; the 3rd criterion of foreignOwner does not apply elsewhere.
+    const inMainCheckout = normalizeCheckoutPath(path) === mainKey;
     const snapshot = loadSnapshot(session.sessionId, path);
     // With a snapshot, untracked files are listed one by one (as in the snapshot), so each is matched by hash.
     const status = query("git", ["status", "--porcelain=v1", `--untracked-files=${snapshot ? "all" : "normal"}`], path);
@@ -206,7 +211,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
           report.preExisting.push(`${path}: ${entry.line}`);
         } else {
           const owner = entry.path.startsWith("\"") || entry.path.endsWith("/") ? null
-            : foreignOwner(relative(root, resolve(path, entry.path)), entry.code, session, peers);
+            : foreignOwner(relative(root, resolve(path, entry.path)), entry.code, session, peers, inMainCheckout);
           if (owner) report.foreign.push(`${path}: ${entry.line} (${owner})`);
           else blocking.push(entry.line);
         }

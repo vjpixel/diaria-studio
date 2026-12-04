@@ -105,6 +105,18 @@ describe("#14537 — registro de escolha", () => {
     assert.ok(optOutHashesFor(snapshot, "guia").has(await prefEmailHash("antigo@x.com")));
   });
 
+  it("opt-out = mostrados menos marcados; kind não mostrado mantém a escolha anterior (#14679 item 6)", () => {
+    // A página mostrou 4 caixas (sem hora-pratica), a pessoa desmarcou o guia,
+    // e antes já tinha saído do stack (mostrado e agora marcado: volta) e da aula.
+    const r = buildPrefRecord(["retrospectiva", "claude-semanal", "stack"], NOW, {
+      mostrados: ["retrospectiva", "claude-semanal", "stack", "guia", "inventado"],
+      anteriores: ["stack", "hora-pratica"],
+    });
+    assert.deepEqual(r.optouts, ["guia", "hora-pratica"]);
+    // Kind novo não mostrado e sem escolha anterior: segue recebendo.
+    assert.deepEqual(buildPrefRecord([], NOW, { mostrados: ["stack"], anteriores: [] }).optouts, ["stack"]);
+  });
+
   it("nada marcado = opt-out de todos; tudo marcado = nenhum", () => {
     assert.deepEqual(buildPrefRecord([], NOW).optouts, [...APOIO_EMAIL_KINDS]);
     assert.deepEqual(buildPrefRecord([...APOIO_EMAIL_KINDS], NOW).optouts, []);

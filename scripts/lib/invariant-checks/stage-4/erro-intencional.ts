@@ -7,8 +7,15 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, basename } from "node:path";
 import type { InvariantViolation } from "../types.ts";
+import { ROOT } from "./_shared.ts";
+import {
+  assessRaffleWinnerAnnouncement,
+  formatDayMonth,
+  hasWinnerAnnouncement,
+  type RaffleConfigLike,
+} from "../../raffle-winner-announcement.ts"; // #14686
 import {
   pickErroIntencionalReveal, // #6734 — MESMA função que o renderer/check-stage2-invariants usam
 } from "../../newsletter-parse.ts";
@@ -421,4 +428,63 @@ export function checkIntentionalErrorPresentInFinal(
   }
 
   return [];
+}
+
+/**
+ * #14686 (item 1): na 1ª edição depois do sorteio ao vivo do erro intencional
+ * (`platform.config.json` → `raffle.sorteio_do_mes`), avisa quando
+ * `02-reviewed.md` não anuncia o ganhador. Incidente 261203: o sorteio de 2/12
+ * saiu sem anúncio e o editor só percebeu depois do dispatch (Kit, teste e
+ * página do site tiveram de ser refeitos). Warning-only: o número sorteado só
+ * existe depois da live e quem decide o texto é o editor; o aviso garante que
+ * a pergunta chega no gate 4, antes de qualquer publicação. Lógica pura em
+ * `scripts/lib/raffle-winner-announcement.ts`.
+ *
+ * `rootDir` é injetável (testes): lê `platform.config.json` e
+ * `data/past-editions-raw.json` dali. Config ilegível ou ausente → sem aviso.
+ */
+export function checkRaffleWinnerAnnounced(
+  editionDir: string,
+  rootDir: string = ROOT,
+): InvariantViolation[] {
+  const edition = basename(editionDir);
+  if (!/^\d{6}$/.test(edition)) return [];
+  const reviewedPath = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(reviewedPath)) return [];
+  let raffle: RaffleConfigLike | null = null;
+  try {
+    const cfg = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8"));
+    raffle = cfg?.raffle ?? null;
+  } catch {
+    return [];
+  }
+  let publishedAt: string[] = [];
+  try {
+    const raw = JSON.parse(readFileSync(resolve(rootDir, "data", "past-editions-raw.json"), "utf8"));
+    if (Array.isArray(raw)) {
+      publishedAt = raw
+        .map((p) => (p && typeof p === "object" ? (p as Record<string, unknown>).published_at : null))
+        .filter((d): d is string => typeof d === "string");
+    }
+  } catch {
+    // ausente/ilegível: o teto de dias de assessRaffleWinnerAnnouncement limita o aviso
+  }
+  const verdict = assessRaffleWinnerAnnouncement({ edition, raffle, publishedAt });
+  if (verdict.kind !== "announce") return [];
+  if (hasWinnerAnnouncement(readFileSync(reviewedPath, "utf8"))) return [];
+  return [
+    {
+      rule: "raffle-winner-announced",
+      message:
+        `Esta edição (${edition}) é a 1ª depois do sorteio ao vivo de ${formatDayMonth(verdict.raffleDate)} ` +
+        `(platform.config.json → raffle.sorteio_do_mes) e 02-reviewed.md não anuncia o ganhador. ` +
+        `Pedir ao editor o número sorteado, resolver o nome com ` +
+        `\`npx tsx scripts/raffle-numbers.ts --cycle ${verdict.cycle} --number N\` e inserir o callout de ` +
+        `resultado no intro (modelo: "🎉 Sorteio" da 261203, "O número sorteado foi o N, e quem ganhou foi …"). ` +
+        `Se a live ainda não aconteceu, perguntar depois dela e antes do Schedule da Etapa 6.`,
+      source_issue: "#14686",
+      severity: "warning",
+      file: reviewedPath,
+    },
+  ];
 }

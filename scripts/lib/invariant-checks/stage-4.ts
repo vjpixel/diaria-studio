@@ -69,6 +69,7 @@ import {
 import {
   checkIntentionalErrorPresentInFinal,
   checkNarrativeNotGenericPlaceholder,
+  checkRaffleWinnerAnnounced,
 } from "./stage-4/erro-intencional.ts";
 import {
   KIT_HTML_SIZE_ERROR_BYTES,
@@ -141,6 +142,7 @@ export {
   checkUseMelhorSocialSource,
 } from "./stage-4/use-melhor.ts";
 export {
+  checkRaffleWinnerAnnounced,
   replantCommand,
 } from "./stage-4/erro-intencional.ts";
 export {
@@ -381,6 +383,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     stage: 4,
     run: (editionDir) =>
       checkIntentionalErrorNotRecentRepeat(editionDir, { ruleId: "intentional-error-not-recent-repeat-final" }),
+  },
+  {
+    id: "raffle-winner-announced",
+    description:
+      "1ª edição depois do sorteio ao vivo do erro intencional (raffle.sorteio_do_mes) sem anúncio do ganhador em 02-reviewed.md (#14686, warning-only)",
+    source_issue: "#14686",
+    stage: 4,
+    run: (editionDir: string) => checkRaffleWinnerAnnounced(editionDir),
   },
   {
     id: "truncated-secondary-item-summary",

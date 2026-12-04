@@ -108,33 +108,25 @@ const RECOMENDACAO_DIARIA_TITLE = "Recomendação da equipe da Clarice";
  * audiência) e qualquer seção `CLARICE — *` (DIVULGAÇÃO, TUTORIAL — inventário
  * do produto Clarice, redundante pra quem já é leitor da diária).
  *
- * #4510 (achado comment-analyzer, review pré-merge): só a forma canônica com
- * EM-DASH (`—`, U+2014) é reconhecida — de propósito, não por descuido. O
- * parser real que decide onde uma seção COMEÇA (`isSectionLabel`/
- * `splitByLabels`, `monthly-render.ts`) só reconhece `CLARICE —` com esse
- * caractere; um header escrito com hífen ASCII (`CLARICE - DIVULGAÇÃO`)
- * NUNCA vira boundary de seção pra `splitByLabels` — o texto inteiro é
- * absorvido como corpo da seção ANTERIOR, e esta função nunca chega a ser
- * chamada com esse label (`firstLine` de um chunk nunca é essa linha).
- * Um branch aqui aceitando hífen ASCII seria código morto (nunca dispara via
- * `filterDraftForApoiadores`) — a versão antiga deste comentário chegou a
- * alegar "nenhum risco de discordância" entre este helper e o parser real,
- * o que SUBESTIMAVA o risco de verdade: a garantia desta função é limitada à
- * forma canônica; um `CLARICE - DIVULGAÇÃO` em hífen ASCII vaza inteiro
- * (conteúdo Clarice-only, incluindo "você se cadastrou na Clarice") no email
- * Beehiiv, sem passar por aqui — ver teste de integração em
- * `test/monthly-draft-filter.test.ts` que prova esse comportamento real
- * ponta a ponta via `filterDraftForApoiadores`. Alinhar `isSectionLabel` pra
- * aceitar as duas formas de traço (opção B, não escolhida aqui) exigiria
- * mexer em código compartilhado com o caminho Clarice — risco maior que o
- * ganho pra um caso que o template/editor não produz hoje (o vocabulário
- * fixo é sempre em-dash). @pure
+ * Traço: aceita travessão (`—`), meia-risca (`–`) e hífen ASCII (`-`) depois
+ * de `CLARICE`, o mesmo casamento do parser (#14758). Desde a PR #14716,
+ * `isSectionLabel`/`classifySection` (`monthly-render.ts`) reconhecem
+ * `CLARICE - TUTORIAL` com qualquer dos três traços como seção própria, e o
+ * chunk passa por `filterDraftForApoiadores`; com o corte só em travessão,
+ * esse box (CTA e cupom Clarice) vazava no e-mail Kit dos apoiadores e na
+ * página. Até ali, aceitar hífen aqui era código morto (#4510): o parser não
+ * abria seção nesse label. `CLARICE - DIVULGAÇÃO` com hífen segue sem virar
+ * seção no parser (só `CLARICE\s+—` e `CLARICE\s*[—–-]\s*TUTORIAL`) e é
+ * absorvido pelo chunk anterior; o teste de integração em
+ * `test/monthly-draft-filter.test.ts` registra esse limite. Casar aqui um
+ * prefixo mais largo que o parser é inofensivo; mais estreito, vaza. @pure
  */
 export function isClariceOnlySection(label: string): boolean {
   return (
     label === "APRESENTAÇÃO" ||
     label === "APRESENTACAO" ||
-    label.startsWith("CLARICE —") ||
+    // Sem caixa, como `isSectionLabel` (#14758).
+    /^CLARICE\s*[—–-]/i.test(label) ||
     // #9496: nome antigo do tutorial Clarice (ciclos até 2607-08, antes do
     // `CLARICE — TUTORIAL`) — o parser já o reconhece como seção própria
     // (`isSectionLabel`), então dá para cortá-lo pelo label como os demais.

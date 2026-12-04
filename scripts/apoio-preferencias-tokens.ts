@@ -26,7 +26,10 @@
  * broadcast `[TESTE]` filtrado só nessa tag com o rodapé de
  * `appendApoioPrefFooter` (forçado aqui, mesmo com `enabled = false`), relê o
  * `subscriber_filter` e, só se ele bater, agenda o envio para daqui a 2 min.
- * Não exige `enabled = true` e não lê a base inteira do Kit. Sem `--push` é
+ * Não exige `enabled = true` e não lê a base inteira do Kit. É a única
+ * exceção ao gate do piloto (#14679 item 1): os membros da tag de teste ganham
+ * entrada reversa e podem gravar escolha, e o opt-out gravado por um endereço
+ * de teste que também apoie vale na tag real dele. Sem `--push` é
  * dry-run: lê a tag de teste e mostra o que faria, sem gravar nada. Resultado
  * esperado no e-mail: o rodapé aparece e o link abre a página com o e-mail
  * mascarado. Rodapé ausente = o campo não foi preenchido; página "tag de
@@ -338,7 +341,7 @@ export async function runPrefTestSend(input: PrefTestSendInput): Promise<PrefTes
     reread = await deps.getBroadcast(created.id);
   } catch (e) {
     throw new Error(
-      `broadcast de teste id=${created.id} criado como RASCUNHO, mas a releitura falhou (${(e as Error).message}) — NÃO foi agendado.`,
+      `broadcast de teste id=${created.id} criado como RASCUNHO, mas a releitura falhou (${(e as Error).message}) — NÃO foi agendado. Apague-o no painel do Kit.`,
     );
   }
   if (JSON.stringify(reread.subscriber_filter) !== JSON.stringify(filter)) {
