@@ -188,9 +188,10 @@ describe("applyLinkVerifyAnnotations", () => {
     assert.equal(out[0].url, "https://a.com");
   });
 
-  it("remove artigo não-inbox com verdict paywall", () => {
+  it("#12537: paywall não-inbox fica só como candidato a destaque (highlight_only)", () => {
     const out = applyLinkVerifyAnnotations([{ url: "https://a.com" }], [{ url: "https://a.com", verdict: "paywall" }]);
-    assert.equal(out.length, 0);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].highlight_only, true);
   });
 
   it("remove artigo não-inbox com verdict blocked", () => {
@@ -1510,6 +1511,26 @@ describe("runStage1 --phase post-gate", () => {
       ...overrides,
     };
   }
+
+  it("#12537 post-gate: link pago sai do pool mesmo sem flags; destaque e lançamento gratuito ficam", async () => {
+    return withTmpRoot("stage-1-paywall-pool-12537-", async (root, editionDir) => {
+      const paid = { url: "https://unknown-publisher.test/paid" };
+      const free = { url: "https://openai.com/news" };
+      writeJson(root, `${editionDir}/_internal/01-approved.json`, {
+        highlights: [{ article: paid }], radar: [paid, free], use_melhor: [paid, free], lancamento: [free],
+      });
+      writeJson(root, `${editionDir}/_internal/link-verify-all.json`, [{ ...paid, verdict: "paywall" }]);
+      const { exec } = makeFakeExec(happyHandlers());
+      const deps = { ...baseDeps(), ...tmpDeps(root, editionDir, { exec }) } as Stage1RunDeps;
+      const result = await runStage1(["--phase", "post-gate", "--edition", "260423", "--auto"], deps);
+      assert.equal(result.code, 0);
+      const approved = JSON.parse(readFileSync(resolve(root, editionDir, "_internal/01-approved.json"), "utf8"));
+      assert.deepEqual(approved.radar, [free]);
+      assert.deepEqual(approved.use_melhor, [free]);
+      assert.deepEqual(approved.highlights, [{ article: paid }]);
+      assert.deepEqual(approved.lancamento, [free]);
+    });
+  });
 
   it("--auto: aplica gate sem edição humana, pula re-render/validate-lancamentos", async () => {
     return withTmpRoot("stage-1-run-p5-auto-", (root, editionDir) => {
