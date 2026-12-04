@@ -70,7 +70,7 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .nota{font-size:13px;color:var(--mute);margin-top:36px}
 .nota a{color:var(--teal)}
 a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;background:var(--teal);color:#fff}
-.oferta{border:1.5px solid var(--teal)}.oferta p{font-size:17px}
+.oferta{border:1.5px solid var(--teal)}.cta{display:inline-flex;flex-direction:column;align-items:center;gap:6px;text-align:center}@media(max-width:600px){.cta{width:100%}}.oferta p{font-size:17px}
 .campo{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px}
 .campo input{flex:1 1 220px;font:inherit;font-size:16px;padding:12px 18px;min-height:50px;border:1.5px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink)}
 .campo input:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
@@ -238,7 +238,7 @@ function resultado(){
       <h2 style="font-size:clamp(24px,4vw,30px)">Aula gratuita e ao vivo: quinta, 17 de dezembro, às 19h</h2>
       <p>Em 2 horas, você vê na prática como passar uma tarefa do seu trabalho para a IA: do pedido em uma linha à conferência antes de mandar o resultado ao cliente. A demonstração é no Claude, e o método vale para a IA que você usa.</p>
       ${foco ? `<p>Leve a sua dúvida sobre ${AREAS_TXT[foco.t]}, o ponto em que você mais errou aqui: as perguntas ficam para o fim da aula.</p>` : ""}
-      <div class="row"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div>
+      <div class="row"><div class="cta"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div></div>
     </div>`;
   if (taxa <= 4/8){
     nivel = 1; titulo = "Nível básico";
@@ -279,8 +279,8 @@ function resultado(){
           </div>`).join('') +
         `</div>
       </div>
-      ${mais}
       ${oferta}
+      ${mais}
       <div class="row"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
       <p class="nota">Guardamos só o nível, os acertos, a data e a hora deste resultado, sem nenhum dado seu.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
     </div>`;
