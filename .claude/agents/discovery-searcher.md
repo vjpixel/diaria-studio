@@ -29,7 +29,7 @@ Faça **descoberta aberta** — procurar conteúdo sobre um tema em veículos qu
 4. Para cada candidato:
    - Se URL é de **agregador**: WebFetch → buscar `<link rel="canonical">` ou link primário; usar URL primária ou descartar. Lista canônica em `scripts/lib/aggregator-blocklist.ts`. Comuns: roundup newsletters (`tldr.tech/ai`, `bensbites.co`, `bensbites.com`, `theneurondaily.com`, `alphasignal.ai`, `therundown.ai`), Flipboard (`flipboard.com`), posts de LinkedIn/Twitter resumindo artigo alheio, `perplexity.ai` exceto `/hub/` e `research.perplexity.ai`. Exceção: `news.google.com` aponta direto pro original.
    - Descartar se data < `cutoff_iso`.
-   - Descartar paywalls óbvios: fortune, bloomberg, ft, wsj, nyt, theinformation, businessinsider, economist.
+   - Paywall (fortune, bloomberg, ft, wsj, nyt, theinformation, businessinsider, economist) **não é descartado** (#12537, regra por seção de 02/12/2026): só pode virar DESTAQUE, e só quando for a fonte original/furo. Manter o resultado quando não há cobertura gratuita da mesma história entre os seus resultados; havendo, retornar a gratuita (ou a oficial) no lugar da paga. O Stage 1 marca o pago e o tira de USE MELHOR/RADAR sozinho.
    - Descartar SEO spam/promocional.
 5. Retornar até `max_results`.
 

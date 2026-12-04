@@ -17,7 +17,12 @@
  * como antes.
  *
  * Uso:
- *   npx tsx scripts/validate-domains.ts <md-path> [--manifest <manifest.json>]
+ *   npx tsx scripts/validate-domains.ts <md-path> [--manifest <manifest.json>] [--pre-fact-check]
+ *
+ * `--pre-fact-check` (#12537): no Stage 2, destaque pago passa só com a linha
+ * "Link pago."; texto completo e fact-check são cobrados no Stage 4. Link pago
+ * = domínio de `paywalls.ts` ou veredito `paywall` em
+ * `{dir do md}/_internal/link-verify-all.json`.
  *
  * `--manifest` default: `{dir do md}/_internal/fact-check-sources/manifest.json`
  * quando existir.
@@ -39,6 +44,7 @@ import { isMainModule } from "./lib/cli-args.ts";
 import {
   evaluatePaywallPlacement,
   extractUrlsWithSections,
+  normalizeUrlForMatch,
   paidLinkMarkedDestaques,
   type NewsletterSectionKind,
   type PrefetchManifestEntry,
@@ -59,6 +65,19 @@ export interface DomainViolation {
 export interface ValidateDomainsOptions {
   /** (#12537) `fact-check-sources/manifest.json` do prefetch dos destaques. */
   manifest?: readonly PrefetchManifestEntry[] | null;
+  /**
+   * (#12537, resíduo) Veredito do Stage 1 por URL (`link-verify-all.json`):
+   * `paywall` conta como link pago mesmo fora de `paywalls.ts` (paywall
+   * detectado por marcador na página, ex. wired.com).
+   */
+  verdictOf?: (url: string) => string | undefined;
+  /**
+   * (#12537, resíduo) Antes do fact-check (Stage 2): destaque pago passa só
+   * com a linha `Link pago.`; o texto completo e a confirmação dos fatos são
+   * cobrados no Stage 4 (invariante `paywall-destaque-conditions`). Fora de
+   * destaque segue violação.
+   */
+  preFactCheck?: boolean;
 }
 
 export interface DomainReport {
@@ -99,8 +118,12 @@ export function validateDomains(md: string, opts: ValidateDomainsOptions = {}): 
 
   for (const entry of urls) {
     const { url, line, section } = entry;
-    if (isPaywall(url)) {
-      const placement = evaluatePaywallPlacement(entry, { markedDestaques, manifest: opts.manifest });
+    if (isPaywall(url) || opts.verdictOf?.(url) === "paywall") {
+      const placement = evaluatePaywallPlacement(entry, {
+        markedDestaques,
+        manifest: opts.manifest,
+        requireFullText: !opts.preFactCheck,
+      });
       if (!placement.allowed) {
         paywall_violations.push({ url, line, reason: "paywall", section, detail: placement.detail });
       }
@@ -133,6 +156,28 @@ export function readPrefetchManifest(path: string): PrefetchManifestEntry[] | nu
   return parsed as PrefetchManifestEntry[];
 }
 
+/**
+ * (#12537) Veredito por URL do `link-verify-all.json` (url e finalUrl).
+ * Ausente/ilegível = sem veredito (o domínio de `paywalls.ts` segue valendo).
+ */
+export function readVerdictLookup(path: string): (url: string) => string | undefined {
+  const map = new Map<string, string>();
+  try {
+    if (existsSync(path)) {
+      const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
+      if (Array.isArray(raw)) {
+        for (const v of raw as Array<{ url?: unknown; finalUrl?: unknown; verdict?: unknown }>) {
+          if (!v || typeof v.verdict !== "string") continue;
+          for (const u of [v.url, v.finalUrl]) if (typeof u === "string") map.set(normalizeUrlForMatch(u), v.verdict);
+        }
+      }
+    }
+  } catch {
+    // sem veredito
+  }
+  return (url: string) => map.get(normalizeUrlForMatch(url));
+}
+
 function main(): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const args = process.argv.slice(2);
@@ -143,6 +188,7 @@ function main(): void {
     process.exit(2);
   }
   const mdArg = args.find((a, i) => !a.startsWith("--") && (manifestFlag < 0 || i !== manifestFlag + 1));
+  // --pre-fact-check (#12537): Stage 2, antes do prefetch/fact-check do Stage 4.
   if (!mdArg) {
     console.error("Uso: validate-domains.ts <md-path> [--manifest <manifest.json>]");
     process.exit(2);
@@ -177,7 +223,11 @@ function main(): void {
     }
   }
 
-  const report = validateDomains(md, { manifest });
+  const report = validateDomains(md, {
+    manifest,
+    verdictOf: readVerdictLookup(join(dirname(mdPath), "_internal", "link-verify-all.json")),
+    preFactCheck: args.includes("--pre-fact-check"),
+  });
   console.log(JSON.stringify(report, null, 2));
 
   if (!report.ok) {

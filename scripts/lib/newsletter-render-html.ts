@@ -629,6 +629,17 @@ export function renderHeadlineInner(title: string, url: string): string {
 }
 
 /**
+ * #12537: aviso de link pago, logo abaixo da manchete do destaque (regra por
+ * seção: fonte paga só em destaque, marcada para o leitor). Texto puro, sem
+ * seta nem ícone, no corpo sans de 12px (mesma escala do crédito da imagem,
+ * `{12,16,22,26}px`). "" quando o destaque não traz a linha `Link pago.`.
+ */
+export function renderPaidLinkNoteInner(paidLink?: boolean): string {
+  if (!paidLink) return "";
+  return `<p class="paid-link" style="margin:6px 0 0;font-family:${FONT_BODY};font-size:12px;line-height:1.5;color:${TEXT_COLOR};">Link pago.</p>`;
+}
+
+/**
  * Legenda de crédito da imagem. #9095: `effectiveGenerator` (lido do sidecar
  * `_internal/04-d{N}-generator.json` por `extractContent`) tem precedência
  * sobre `image_generator` do config — senão o fallback do Codex publicava
@@ -1554,6 +1565,7 @@ export function renderDestaque(d: RenderDestaque, whatsappShareHtml = "", esp: E
   const inner = [
     renderKicker(d.category),
     renderHeadlineInner(d.title, d.url),
+    renderPaidLinkNoteInner(d.paidLink), // #12537
     renderHeroImageInner(heroFile, video ? d1HeroAlt(d.title) : d.title, imageGeneratorCredit(d.imageGenerator), video?.href), // #9095, #10784
     renderBodyParasInner(d.body, esp), // #5176: pPad/margem condicionais ao ESP
     renderWhyBoxInner(d.why),

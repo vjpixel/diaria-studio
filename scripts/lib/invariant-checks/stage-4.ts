@@ -27,6 +27,7 @@ import {
   checkReviewedOnedriveConflictCopy,
 } from "../diaria/reviewed-integrity.ts"; // #12259, #14657
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
+import { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
 import {
@@ -194,6 +195,7 @@ export {
   EDITION_REQUIRED_FILES,
   checkEditionSyncConflicts,
 } from "./stage-4/edicao.ts";
+export { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 
 // #13997: helpers do veredito de crop moram em lib/crop-review-entry.ts
 // (módulo-folha), para que run-image-crop-reviewer.ts não puxe este arquivo
@@ -331,6 +333,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#12258",
     stage: 4,
     run: checkSourceNotRead,
+  },
+  {
+    id: "paywall-destaque-conditions",
+    description:
+      "link pago só em DESTAQUE, com as 3 condições (texto completo lido e confirmado pelo fact-check atual, melhor fonte, linha 'Link pago.'); error fora delas e em qualquer outra seção (#12537)",
+    source_issue: "#12537",
+    stage: 4,
+    run: checkPaywallDestaqueConditions,
   },
   {
     id: "use-melhor-sentinel",

@@ -44,7 +44,14 @@ export interface Destaque {
   // no char-limit do destaque (mesma regra do Aprofunde, ver stripHubLink em
   // measure-highlights.ts).
   hubLink?: HubLink;
+  // #12537: o destaque traz a linha `Link pago.` (fonte paga, regra por
+  // seção). A linha sai do `body` (não conta como parágrafo nem no
+  // char-limit) e o render a mostra sob o título.
+  paidLink?: boolean;
 }
+
+/** #12537: linha que marca o link pago do destaque (espelha `PAID_LINK_MARKER`). */
+export const PAID_LINK_LINE = "Link pago.";
 
 // #3920: header + item do bloco "Aprofunde:".
 //   Aprofunde:
@@ -249,7 +256,11 @@ export function parseDestaques(raw: string): Destaque[] {
     // PR) podia vazar em NFD pro campo de meta description sugerida, o EXATO
     // defeito que a normalização de título existe pra eliminar. Idempotente,
     // mesmo raciocínio.
-    const body = lines.slice(bodyStart, bodyEnd).join('\n').trim().normalize("NFC");
+    // #12537: a linha `Link pago.` (logo após os títulos) é metadado do link,
+    // não parágrafo do corpo — sai do body e vira `paidLink`.
+    const bodyLines = lines.slice(bodyStart, bodyEnd);
+    const paidLink = bodyLines.some((l) => l.trim() === PAID_LINK_LINE);
+    const body = bodyLines.filter((l) => l.trim() !== PAID_LINK_LINE).join('\n').trim().normalize("NFC");
 
     // Why end: até URL legacy (se existe e está depois do whyIdx) OU fim.
     let whyEnd = (urlIdx !== -1 && !isNewFormat && urlIdx > whyIdx) ? urlIdx : lines.length;
@@ -305,6 +316,7 @@ export function parseDestaques(raw: string): Destaque[] {
       n, category, title, body, why, url,
       ...(aprofunde ? { aprofunde } : {}),
       ...(hubLink ? { hubLink } : {}),
+      ...(paidLink ? { paidLink: true } : {}),
     });
   }
 

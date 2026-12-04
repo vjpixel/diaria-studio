@@ -27,6 +27,7 @@ import { intentionalErrorJsonPath, loadIntentionalErrorJson } from "./lib/intent
 import { isVideoUrl } from "./lib/video-youtube-resolve.ts"; // #4263
 import { verify as verifyUrl } from "./verify-accessibility.ts"; // #4730
 import { isCacheableVerdict } from "./lib/url-verify-cache.ts"; // #9106
+import { extractUrlsWithSections, paidLinkMarkedDestaques, normalizeUrlForMatch } from "./lib/diaria/paywall-section-policy.ts"; // #12537
 import {
   extractRevealFromFrontmatter,
   narrativeIsCatalogShaped,
@@ -338,6 +339,24 @@ function loadEditionVerdicts(editionDir: string): Map<string, string> {
  *   `data/link-verify-cache.json`). Quando ausente/inválido, skip silencioso
  *   (não bloqueia stage 2 mas perde a defesa).
  */
+/**
+ * #12537: URLs (normalizadas) cujas ocorrências estão TODAS em blocos de
+ * destaque que trazem a linha `Link pago.`. A mesma URL no RADAR/USE MELHOR
+ * fica fora do conjunto (lá paywall nunca entra). @pure
+ */
+export function paidMarkedDestaqueOnlyUrls(md: string): Set<string> {
+  const marked = paidLinkMarkedDestaques(md);
+  const ok = new Set<string>();
+  const bad = new Set<string>();
+  for (const e of extractUrlsWithSections(md)) {
+    const key = normalizeUrlForMatch(e.url);
+    if (e.section === "destaque" && e.destaque !== null && marked.has(e.destaque)) ok.add(key);
+    else bad.add(key);
+  }
+  for (const k of bad) ok.delete(k);
+  return ok;
+}
+
 export async function checkUrlsAccessible(
   editionDir: string,
   cachePath: string,
@@ -407,9 +426,18 @@ export async function checkUrlsAccessible(
     editionVerdicts.get(`${stripTrailingSlash(url)}/`);
   const reverify = opts.reverify ?? ((url: string) => verifyUrl(url));
   const suspicious: { url: string; reason: string }[] = [];
+  // #12537: URL paga que só aparece em destaque com a linha `Link pago.` é a
+  // exceção da regra por seção — as 3 condições são cobradas no Stage 4
+  // (invariante `paywall-destaque-conditions`, depois do fact-check). Aqui só
+  // o veredito `paywall` sai da lista; qualquer outro segue suspeito.
+  const paidOnlyInMarkedDestaque = paidMarkedDestaqueOnlyUrls(md);
   for (const url of urls) {
     if (FOOTER_DOMAINS.some((d) => url.includes(d))) continue;
     if (isVideoUrl(url)) continue; // #4263: video verdict nunca é cacheado, por design — não é not_in_cache
+    if (paidOnlyInMarkedDestaque.has(normalizeUrlForMatch(url))) {
+      const v = lookupEditionVerdict(url) ?? lookupCacheEntry(url)?.verdict;
+      if (v === "paywall") continue;
+    }
     if (lookupEditionVerdict(url) === "needs_reverify") {
       const fresh = await reverify(url);
       if (fresh.verdict !== "accessible" && fresh.verdict !== "video") {

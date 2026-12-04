@@ -194,7 +194,11 @@ export function parseHighlights(reviewedMd: string): MeasureResult {
     // #1709: mede o CORPO sozinho (sem as opções de título — validadas à parte
     // por title-length: card 4x5 + assunto ≤70, #11254). Casa com o que o
     // writer escreve → alvo estável.
-    const body = stripHubLink(stripAprofunde(stripTitleOptions(m[3])));
+    // #12537: a linha "Link pago." é metadado do link, não corpo.
+    const body = stripHubLink(stripAprofunde(stripTitleOptions(m[3])))
+      .split("\n")
+      .filter((l) => l.trim() !== "Link pago.")
+      .join("\n");
 
     // Remove URLs antes de medir
     const bodyNoUrls = body.replace(URL_RE, "");

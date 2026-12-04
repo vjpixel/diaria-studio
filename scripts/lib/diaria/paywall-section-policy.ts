@@ -16,19 +16,172 @@
  *      sem `completeness` (manifest anterior ao detector do #12648/#12817),
  *      URL diferente ou manifest ausente não liberam (fail-closed).
  *
- * Fora desta fatia (resíduo declarado na PR): a confirmação dos fatos pelo
- * fact-checker contra o texto completo, a condição de "melhor fonte" e a
- * mudança do Stage 1/prompts que hoje descartam paywall antes de chegar aos
- * destaques. Enquanto o Stage 1 descartar, esta regra não muda nenhuma edição:
- * ela só deixa o validador pronto para a política nova.
+ * Resíduo (PR do `develop/fix-12537`): o Stage 1 mantém o artigo pago como
+ * candidato a destaque (`highlight_only`) e o tira do pool; o stitch garante a
+ * marcação (`ensurePaidLinkMarker`); a condição 1 ganhou a confirmação do
+ * fact-checker (`evaluateFactCheckConfirmation`) e a condição 2, a melhor
+ * fonte (`findBetterSources`), ambas cobradas no invariante
+ * `paywall-destaque-conditions` do Stage 4.
  *
- * Puro (sem I/O): `scripts/validate-domains.ts` lê os arquivos e chama daqui.
+ * Puro (sem I/O): `scripts/validate-domains.ts` e o invariante lêem os
+ * arquivos e chamam daqui.
  */
 
 import { ALL_SECTION_NAMES_PATTERN, SECTIONS, sectionHeaderRegex } from "../section-naming.ts";
+import { isInlineLinkLine } from "../inline-link.ts";
 
 /** Linha que marca, para o leitor, que o link do destaque é pago (#12537). */
 export const PAID_LINK_MARKER = "Link pago.";
+
+/** true se a linha (sem espaços nas pontas) é a marcação `Link pago.`. */
+export function isPaidLinkMarkerLine(line: string): boolean {
+  return line.trim() === PAID_LINK_MARKER;
+}
+
+/**
+ * (#12537, resíduo) O artigo de um destaque é pago? Fontes do sinal, qualquer
+ * uma basta: domínio de paywall hard (`isPaywallUrl`, injetado para a lib não
+ * depender de `paywalls.ts`), veredito `paywall` do `verify-accessibility`
+ * gravado no artigo (`verify_verdict`), a marca `highlight_only` que o Stage 1
+ * põe nesses artigos, ou o veredito da URL em `link-verify-all.json`
+ * (`verdictOf`). Aceita o artigo cru ou o item de highlight (`{ article }`).
+ */
+export function isPaidHighlightArticle(
+  item: unknown,
+  deps: { isPaywallUrl: (url: string) => boolean; verdictOf?: (url: string) => string | undefined },
+): boolean {
+  if (!item || typeof item !== "object") return false;
+  const wrapped = (item as { article?: unknown }).article;
+  const a = (wrapped && typeof wrapped === "object" ? wrapped : item) as {
+    url?: unknown;
+    verify_verdict?: unknown;
+    highlight_only?: unknown;
+  };
+  if (a.verify_verdict === "paywall" || a.highlight_only === true) return true;
+  const url = typeof a.url === "string" ? a.url : typeof (item as { url?: unknown }).url === "string" ? (item as { url: string }).url : "";
+  if (!url) return false;
+  return deps.isPaywallUrl(url) || deps.verdictOf?.(url) === "paywall";
+}
+
+/**
+ * (#12537, resíduo) Garante a linha `Link pago.` no draft de UM destaque,
+ * logo depois do bloco de títulos (`[Título](URL)`, 1 ou 3 opções) e antes do
+ * 1º parágrafo do corpo, separada por linha em branco (template #245).
+ * Idempotente: draft que já traz a linha em qualquer posição volta igual.
+ * Draft sem header de destaque ou sem título em link volta igual (o stitch não
+ * inventa estrutura; o invariante do Stage 4 pega a falta da marcação).
+ */
+export function ensurePaidLinkMarker(draft: string): string {
+  const lines = draft.split("\n");
+  if (lines.some(isPaidLinkMarkerLine)) return draft;
+  const headerIdx = lines.findIndex((l) => DESTAQUE_HEADER_RE.test(l.trim()));
+  if (headerIdx === -1) return draft;
+  let lastTitle = -1;
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === "") continue;
+    if (isInlineLinkLine(t)) {
+      lastTitle = i;
+      continue;
+    }
+    break;
+  }
+  if (lastTitle === -1) return draft;
+  const out = [...lines.slice(0, lastTitle + 1), "", PAID_LINK_MARKER, ...lines.slice(lastTitle + 1)];
+  // Mantém exatamente 1 linha em branco entre a marcação e o corpo.
+  const afterIdx = lastTitle + 3;
+  if (afterIdx < out.length && out[afterIdx].trim() !== "") out.splice(afterIdx, 0, "");
+  return out.join("\n");
+}
+
+/** Claim do `fact-check.json` no recorte que a condição 1 lê. */
+export interface FactCheckClaimLike {
+  destaque: number | string;
+  verdict: string;
+  sources?: readonly string[];
+  source_url?: string;
+  primary_status?: string;
+}
+
+/**
+ * (#12537, condição 1) O fact-checker confirmou os fatos do destaque `n`
+ * contra o texto completo da URL paga? Exige ao menos 1 claim da newsletter
+ * desse destaque e TODOS `SUSTAINED`, com `source_url` = a própria URL paga
+ * (claim sustentado só por fonte adicional não conta: o leitor clica na paga)
+ * e sem ressalva `primary_status`. Conservador por desenho: INFERRED,
+ * DIVERGENT, NOT_FOUND e SOURCE_UNREACHABLE reprovam.
+ */
+export function evaluateFactCheckConfirmation(
+  claims: readonly FactCheckClaimLike[] | null | undefined,
+  destaque: number,
+  url: string,
+): PaywallPlacement {
+  if (!claims) return { allowed: false, detail: "sem fact-check.json da edição" };
+  const target = normalizeUrlForMatch(url);
+  const own = claims.filter(
+    (c) =>
+      c != null &&
+      Number(c.destaque) === destaque &&
+      (!Array.isArray(c.sources) || c.sources.length === 0 || c.sources.includes("newsletter")),
+  );
+  if (own.length === 0) return { allowed: false, detail: `fact-check sem claim do destaque ${destaque}` };
+  const bad = own.filter(
+    (c) =>
+      c.verdict !== "SUSTAINED" ||
+      typeof c.source_url !== "string" ||
+      normalizeUrlForMatch(c.source_url) !== target ||
+      (c.primary_status !== undefined && c.primary_status !== null),
+  );
+  if (bad.length > 0) {
+    const verdicts = [...new Set(bad.map((c) => c.verdict))].join(", ");
+    return {
+      allowed: false,
+      detail: `${bad.length} de ${own.length} claim(s) do destaque ${destaque} sem confirmação contra o texto completo da URL paga (${verdicts})`,
+    };
+  }
+  return { allowed: true };
+}
+
+/** Fonte alternativa da mesma história (cluster) que vence a paga. */
+export interface BetterSource {
+  url: string;
+  kind: "oficial" | "gratuita";
+}
+
+/**
+ * (#12537, condição 2) Fontes da MESMA história (`cluster_sources` do
+ * destaque) que vencem a paga: oficial (#10162) que não esteja marcada como
+ * paga nem bloqueada, ou cobertura gratuita com veredito `accessible`. Lista
+ * vazia = a paga é a melhor fonte disponível. Conservador: o cluster já é
+ * "mesma história" (`cluster-sources.ts`), então qualquer gratuita acessível
+ * conta como equivalente; o editor decide no gate se não for.
+ */
+export function findBetterSources(
+  clusterUrls: readonly string[],
+  deps: {
+    isPaywallUrl: (url: string) => boolean;
+    isOfficialUrl: (url: string) => boolean;
+    verdictOf: (url: string) => string | undefined;
+  },
+): BetterSource[] {
+  const out: BetterSource[] = [];
+  const seen = new Set<string>();
+  for (const url of clusterUrls) {
+    if (typeof url !== "string" || !/^https?:\/\//.test(url)) continue;
+    const key = normalizeUrlForMatch(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (deps.isPaywallUrl(url)) continue;
+    const verdict = deps.verdictOf(url);
+    if (verdict === "paywall") continue;
+    if (deps.isOfficialUrl(url) && verdict !== "blocked" && verdict !== "error") {
+      out.push({ url, kind: "oficial" });
+    } else if (verdict === "accessible") {
+      out.push({ url, kind: "gratuita" });
+    }
+  }
+  return out;
+}
 
 export type NewsletterSectionKind =
   | "destaque"
@@ -181,14 +334,19 @@ export type PaywallPlacement =
  */
 export function evaluatePaywallPlacement(
   entry: SectionedUrl,
-  ctx: { markedDestaques: ReadonlySet<number>; manifest?: readonly PrefetchManifestEntry[] | null },
+  ctx: {
+    markedDestaques: ReadonlySet<number>;
+    manifest?: readonly PrefetchManifestEntry[] | null;
+    /** false = só a marcação (Stage 2, antes do fact-check). Default true. */
+    requireFullText?: boolean;
+  },
 ): PaywallPlacement {
   if (entry.section !== "destaque" || entry.destaque === null) {
     return { allowed: false, detail: `paywall proibido na seção ${entry.section} (#12537)` };
   }
   const missing: string[] = [];
   if (!ctx.markedDestaques.has(entry.destaque)) missing.push(`linha "${PAID_LINK_MARKER}" no destaque`);
-  if (!hasFullTextEvidence(ctx.manifest, entry.destaque, entry.url)) {
+  if (ctx.requireFullText !== false && !hasFullTextEvidence(ctx.manifest, entry.destaque, entry.url)) {
     missing.push("texto completo da mesma URL no prefetch do fact-check");
   }
   if (missing.length === 0) return { allowed: true };
