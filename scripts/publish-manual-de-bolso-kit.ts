@@ -154,6 +154,7 @@ export const APOIO_GATE_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoio-gate-tokens
  *   manda rodar o `syncCommand` (sync da tag do público);
  * - no nível certo, sem token: manda rodar `apoio-gate-tokens.ts --push`.
  *
+ * `syncCommand` é obrigatório: não há público padrão para a recuperação (#14770).
  * @pure
  */
 export function checkGateTokensReady(

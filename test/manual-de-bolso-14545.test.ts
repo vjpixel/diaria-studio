@@ -784,20 +784,32 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
   // #14658: quem caiu de nível (ou não está ativo/listado) segue na tag até o
   // sync rodar; o apoio-gate-tokens.ts nunca grava token para ele, então mandar
   // rodá-lo trava o editor num laço. A recusa precisa mandar rodar o sync da tag.
-  it("membro da tag fora do nível do gate (tag defasada): 2, manda rodar o sync da tag, não o apoio-gate-tokens", async () => {
-    const subs = [...OK_SUBS, sub(4, "duda@x.com", "assinante", "velho")];
-    for (const falta of ["duda@x.com", "nunca-listado@x.com"]) {
-      const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", falta] });
-      assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2, falta);
-      assert.ok(!t.calls.includes("create"), falta);
-      assert.deepEqual(t.written, [], falta);
-      // Só a linha da recusa: o log informativo do dry-run cita o apoio-gate-tokens de propósito.
-      const erro = t.logs.filter((l) => l.startsWith("ERRO")).join("\n");
-      assert.ok(erro.includes(falta), falta);
-      assert.match(erro, /sync-apoio-manual-de-bolso-tag-kit\.ts --publico guia --push/, falta);
-      assert.doesNotMatch(erro, /apoio-gate-tokens\.ts --push/, falta);
-    }
+  it("#14770: syncCommand é obrigatório, sem default de público", () => {
+    const requiresSyncCommand: Parameters<typeof checkGateTokensReady> extends [unknown, unknown, string] ? true : false = true;
+    assert.equal(requiresSyncCommand, true);
+    assert.equal(checkGateTokensReady.length, 3);
   });
+
+  for (const publico of ["guia", "hora-pratica"] as const) {
+    it(`membro da tag fora do nível do gate (${publico}): 2, manda rodar o sync do próprio público`, async () => {
+      const subs = [...OK_SUBS, sub(4, "duda@x.com", "assinante", "velho")];
+      for (const falta of ["duda@x.com", "nunca-listado@x.com"]) {
+        const t = kitDeps({ body: LINK_BODY, subs, tagEmails: ["ana@x.com", falta] });
+        const argv = [...KIT_ARGV, "--push"];
+        argv[3] = publico;
+        assert.equal(await runPublishManualDeBolsoKit(argv, t.deps), 2, falta);
+        assert.ok(!t.calls.includes("create"), falta);
+        assert.deepEqual(t.written, [], falta);
+        // Só a linha da recusa: o log informativo do dry-run cita o apoio-gate-tokens de propósito.
+        const erro = t.logs.filter((l) => l.startsWith("ERRO")).join("\n");
+        assert.ok(erro.includes(falta), falta);
+        assert.ok(erro.includes(`sync-apoio-manual-de-bolso-tag-kit.ts --publico ${publico} --push`), falta);
+        const outroPublico = publico === "guia" ? "hora-pratica" : "guia";
+        assert.ok(!erro.includes(`--publico ${outroPublico}`), erro);
+        assert.doesNotMatch(erro, /apoio-gate-tokens\.ts --push/, falta);
+      }
+    });
+  }
 
   it("os dois grupos juntos: a recusa traz os dois comandos, cada um com o seu e-mail", () => {
     const subs = [...OK_SUBS, sub(3, "caio@x.com", "mantenedor", ""), sub(4, "duda@x.com", "assinante", "velho")];
