@@ -154,6 +154,18 @@ describe("#14537 — runPrefTestSend --push", () => {
     assert.equal(rec.scheduled.length, 0);
   });
 
+  it("releitura que lança: a mensagem manda apagar o rascunho órfão, como no filtro divergente (#14679 item 1)", async () => {
+    const { deps, rec } = makeDeps();
+    deps.getBroadcast = async () => {
+      throw new Error("HTTP 502");
+    };
+    await assert.rejects(
+      runPrefTestSend({ push: true, secret: "s", deps, logFn: silent }),
+      (e: unknown) => /HTTP 502/.test((e as Error).message) && /NÃO foi agendado\. Apague-o no painel do Kit\./.test((e as Error).message),
+    );
+    assert.equal(rec.scheduled.length, 0);
+  });
+
   it("campo pref_token ausente no Kit: aborta antes de qualquer escrita", async () => {
     const semCampo: Record<number, SelectableKitSubscriber> = {
       10: { id: 10, email_address: "teste@x.com", state: "active", fields: {} },

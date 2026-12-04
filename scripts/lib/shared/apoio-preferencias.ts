@@ -244,13 +244,22 @@ export interface ApoioPrefRecord {
 
 /**
  * Pure: monta o registro a partir das caixas marcadas na página ("quero
- * receber"). O opt-out é tudo que ficou desmarcado. Valor desconhecido no
- * form é ignorado, nunca vira opt-out de algo que a página não mostrou.
+ * receber"). O opt-out é o que a página MOSTROU e ficou desmarcado
+ * (`mostrados`, o campo oculto do formulário; default: todos os kinds). Kind
+ * que a página não mostrou (Worker antigo servindo a página, kind novo que
+ * entrou depois) nunca vira opt-out: fica como estava em `anteriores`
+ * (#14679 item 6). Valor desconhecido no form é ignorado.
  */
-export function buildPrefRecord(receberKinds: readonly unknown[], now: Date): ApoioPrefRecord {
+export function buildPrefRecord(
+  receberKinds: readonly unknown[],
+  now: Date,
+  opts: { mostrados?: readonly unknown[]; anteriores?: readonly ApoioEmailKind[] } = {},
+): ApoioPrefRecord {
   const receber = new Set(receberKinds.filter(isApoioEmailKind));
+  const mostrados = new Set(opts.mostrados === undefined ? APOIO_EMAIL_KINDS : opts.mostrados.filter(isApoioEmailKind));
+  const anteriores = new Set(opts.anteriores ?? []);
   return {
-    optouts: APOIO_EMAIL_KINDS.filter((k) => !receber.has(k)),
+    optouts: APOIO_EMAIL_KINDS.filter((k) => (mostrados.has(k) ? !receber.has(k) : anteriores.has(k))),
     updated_at: now.toISOString(),
   };
 }
