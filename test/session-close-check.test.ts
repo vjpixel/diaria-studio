@@ -406,4 +406,22 @@ describe("#14743 sujeira criada durante a sessão por OUTRA sessão ativa não t
     assert.equal(check(noBeacon, "?? forgotten.txt\n", [peer]).canClose, false, "sem beacon próprio");
     assert.equal(check(own, "A  staged.txt\n", [peer]).canClose, false, "staged é ação de sessão");
   });
+  it("#14757: no worktree da própria sessão, arquivo fora do beacon com peers ativos bloqueia", () => {
+    // Escrita por Bash (codegen, sed -i) no .claude/worktrees/foo da sessão não entra no beacon; nenhum peer
+    // compartilha esse checkout, então o critério "ninguém declarou" não vale ali.
+    const inWorktree: SessionRecord = { ...own, worktrees: [{ path: "/repo/.claude/worktrees/foo" }] };
+    for (const status of ["?? gerado.ts\n", " M scripts/y.ts\n"]) {
+      const result = check(inWorktree, status, [peer]);
+      assert.equal(result.canClose, false, JSON.stringify(result));
+      assert.deepEqual(result.foreign, []);
+      assert.ok(result.pending.some(p => p.startsWith("mudanças não commitadas") && p.includes("foo")), status);
+    }
+  });
+  it("#14757: no worktree da própria sessão, caminho declarado por outra sessão ativa segue foreign", () => {
+    const inWorktree: SessionRecord = { ...own, worktrees: [{ path: "/repo/.claude/worktrees/foo" }] };
+    const declared = { ...peer, dirty_paths: [".claude/worktrees/foo/gerado.ts"] };
+    const result = check(inWorktree, "?? gerado.ts\n", [declared]);
+    assert.equal(result.canClose, true, JSON.stringify(result));
+    assert.match(result.foreign[0], /declarado por outra sessão ativa/);
+  });
 });
