@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+/**
+ * scripts/monthly-image-tool-credit.ts (#14723)
+ *
+ * Alinha o crédito da ferramenta de imagem no PARA ENCERRAR do `draft.md` da
+ * mensal ("…, Gemini para criar imagens…", texto fixo do snippet
+ * `encerramento-social-apoio.md`) com o gerador real das imagens. O render já
+ * fazia esse ajuste na saída (#10826); este passo faz o draft que o editor
+ * revisa no gate da Etapa 4 dizer o mesmo que o leitor recebe.
+ *
+ * Gerador: o mesmo do render (`publish-monthly.ts`,
+ * `monthly-preview-cloudflare.ts`) — sidecars `_internal/04-d{N}-generator.json`
+ * da Etapa 3 quando existem, senão `platform.config.json → image_generator`.
+ * Rodado na Etapa 2 (sem sidecars ainda: vale o config) e de novo na Etapa 4,
+ * depois do pull do Drive (já com os sidecars). Miolo puro em
+ * `lib/mensal/monthly-image-tool-draft.ts`.
+ *
+ * Uso:
+ *   npx tsx scripts/monthly-image-tool-credit.ts --cycle 2611-12 [--dry-run]
+ *     [--monthly-dir DIR] [--config PATH]
+ *
+ * Exit codes:
+ *   0  draft alinhado (alterado ou já correto), ou draft ainda inexistente
+ *   2  argumento inválido
+ */
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
+import { applyImageToolToMonthlyDraft } from "./lib/mensal/monthly-image-tool-draft.ts";
+import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts";
+import { imageToolName } from "./lib/shared/image-tool-name.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export interface RunImageToolCreditOptions {
+  monthlyDir: string;
+  config: unknown;
+  dryRun: boolean;
+  log?: (m: string) => void;
+}
+
+/** Roda o passo; devolve o exit code. */
+export function runImageToolCredit(o: RunImageToolCreditOptions): number {
+  const log = o.log ?? ((m: string) => console.log(m));
+  const configured =
+    (o.config as { image_generator?: unknown } | null)?.image_generator;
+  // Mesmo fallback do render (`publish-monthly.ts`): config sem a chave = gemini.
+  const generator = resolveEditionImageGenerator(
+    o.monthlyDir,
+    typeof configured === "string" && configured ? configured : "gemini",
+  );
+  const name = imageToolName(generator);
+
+  const draftPath = join(o.monthlyDir, "draft.md");
+  if (!existsSync(draftPath)) {
+    log("[image-tool-credit] draft.md ainda não existe — rodar de novo depois do writer-monthly");
+    return 0;
+  }
+  const res = applyImageToolToMonthlyDraft(readFileSync(draftPath, "utf8"), generator);
+  if (!res.hasEncerramento) {
+    log("[image-tool-credit] draft.md sem seção PARA ENCERRAR — nada a alinhar");
+    return 0;
+  }
+  if (!res.changed) {
+    log(`[image-tool-credit] draft.md já credita ${name} (gerador ${generator})`);
+    return 0;
+  }
+  if (o.dryRun) {
+    log(`[image-tool-credit] --dry-run: ${res.linesChanged} linha(s) do PARA ENCERRAR passariam a creditar ${name}`);
+    return 0;
+  }
+  writeFileSync(draftPath, res.draft, "utf8");
+  log(`[image-tool-credit] draft.md: ${res.linesChanged} linha(s) do PARA ENCERRAR agora creditam ${name} (gerador ${generator})`);
+  return 0;
+}
+
+function main(): void {
+  const argv = process.argv.slice(2);
+  const cycle = getArg(argv, "cycle");
+  if (!isValidMonthlyCycle(cycle)) {
+    console.error("uso: monthly-image-tool-credit.ts --cycle YYMM-MM [--dry-run] [--monthly-dir DIR] [--config PATH]");
+    process.exitCode = 2;
+    return;
+  }
+  const configPath = resolve(getArg(argv, "config") || join(ROOT, "platform.config.json"));
+  const config: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+  process.exitCode = runImageToolCredit({
+    monthlyDir: resolve(getArg(argv, "monthly-dir") || monthlyDir(cycle)),
+    config,
+    dryRun: hasFlag(argv, "dry-run"),
+  });
+}
+
+if (isMainModule(import.meta.url)) main();
