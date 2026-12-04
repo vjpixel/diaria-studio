@@ -621,6 +621,20 @@ function tokenizeShell(command) {
 /** Atribuição de variável antes do comando (`GIT_AUTHOR_NAME=x git commit`). */
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+/**
+ * Palavras reservadas de controle de fluxo que, na posição de comando, abrem
+ * uma lista de comandos (#14801): o que vem depois delas volta à posição de
+ * comando. `if git commit; then …; fi`, `while ! git commit; do …; done`,
+ * `until X=1 git -C ../wt commit; do …; done`, `for i in 1; do git commit;
+ * done`: o tokenizador corta em `;`/newline, e cada segmento começa com uma
+ * delas. `fi`/`done`/`esac` não entram: depois delas só vem separador ou
+ * redirecionamento, nunca comando.
+ */
+const LIST_OPENING_RESERVED = new Set(["if", "then", "elif", "else", "while", "until", "do"]);
+
+/** Nome de variável do bash (o NOME de `for NOME`/`select NOME`/`coproc NOME`). */
+const SHELL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /** Opções globais do git que consomem o argumento seguinte (`-C dir`, `-c k=v`). */
 const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
   "-C",
@@ -843,11 +857,36 @@ export function parseGitInvocation(words, forwardedArgv = false) {
       // composto. Na forma simples (`coproc git commit`) a 1ª palavra já é o
       // comando. `coproc NOME ( … )` não precisa disso: o `(` abre outra
       // entrada no tokenizador e o git dentro dela é lido sozinho.
-      if (typeof words[start] === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(words[start]) && words[start + 1] === "{") {
+      if (typeof words[start] === "string" && SHELL_NAME_RE.test(words[start]) && words[start + 1] === "{") {
         start++;
       }
       continue;
     }
+    // #14801: `if`/`then`/`elif`/`else`/`while`/`until`/`do` na posição de
+    // comando são palavras reservadas e deixam a seguinte na mesma posição
+    // (`if ! X=1 git commit` roda o git). Fora dela são palavras comuns:
+    // `echo if git commit` e `X=1 if git commit` (o bash executa `if`) não
+    // são commit.
+    if (atCommandPosition && LIST_OPENING_RESERVED.has(w)) {
+      start++;
+      continue;
+    }
+    // `for NOME in palavras` / `select NOME in palavras` (#14801): a lista
+    // depois do `in` vai até o `;`/newline e não é comando. Sem `in`, a forma
+    // `for NOME do git commit; done` é válida e o `do` abre a lista de
+    // comandos. `for ((…))` não passa aqui: o `(` abre outra entrada no
+    // tokenizador e o `do` chega no segmento seguinte.
+    if (atCommandPosition && (w === "for" || w === "select")) {
+      if (typeof words[start + 1] === "string" && SHELL_NAME_RE.test(words[start + 1]) && words[start + 2] === "do") {
+        start += 3;
+        continue;
+      }
+      return null;
+    }
+    // `case PALAVRA in` (#14801): a palavra é só comparada. Os padrões e os
+    // comandos de cada ramo chegam em segmentos próprios (o `)` e o `;;`
+    // cortam no tokenizador), então o git de um ramo é lido sozinho.
+    if (atCommandPosition && w === "case") return null;
     // `{ git commit; }`: a chave do agrupamento é palavra própria no bash.
     if (w === "{" || w === "}") {
       start++;
@@ -1007,7 +1046,11 @@ export function commitTargetDirs(command, baseCwd, platform = process.platform) 
     const words = entry.words;
     let start = 0;
     // `! cd x` (#14798): a negação não abre subshell, o `cd` vale para o resto.
-    while (words[start] === "{" || words[start] === "}" || words[start] === "!") start++;
+    // `if cd x; then git commit; fi` (#14801): o `if`/`while`/… também não
+    // abre subshell, e o `cd` da condição vale para o corpo.
+    while (words[start] === "{" || words[start] === "}" || words[start] === "!" || LIST_OPENING_RESERVED.has(words[start])) {
+      start++;
+    }
     const bin = words[start];
     if (bin === "cd" || bin === "pushd" || bin === "popd") {
       const target = words.slice(start + 1).find((w) => !w.startsWith("-") || w === "-");

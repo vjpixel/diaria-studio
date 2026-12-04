@@ -252,6 +252,107 @@ describe("#14674: sudo com NOME=valor antes das opções", () => {
     }
   });
 
+  it("#14801: `if`/`then`/`elif`/`else`/`while`/`until`/`do` na posição de comando, o git roda", () => {
+    for (const c of [
+      // Os três casos da issue.
+      "if git commit -m x; then :; fi",
+      "if ! git commit -m x; then :; fi",
+      "while ! git commit -m x; do sleep 1; done",
+      // Com o alvo `-C`.
+      "if git -C ../wt commit -m x; then :; fi",
+      "if ! git -C ../wt commit -m x; then :; fi",
+      "if ! X=1 git -C ../wt commit -m x; then :; fi",
+      "while ! git -C ../wt commit -m x; do sleep 1; done",
+      "until git -C ../wt commit -m x; do sleep 1; done",
+      "until nohup git -C ../wt commit -m x; do sleep 1; done",
+      "if true; then git -C ../wt commit -m x; fi",
+      "if false; then :; elif git -C ../wt commit -m x; then :; fi",
+      "if false; then :; else X=1 git -C ../wt commit -m x; fi",
+      "while true; do git -C ../wt commit -m x; done",
+      "for i in 1 2; do git -C ../wt commit -m x; done",
+      "for i in 1 2\ndo git -C ../wt commit -m x\ndone",
+      // `for NOME do …` sem `in` é válido no bash.
+      "for i do git -C ../wt commit -m x; done",
+      "select i do git -C ../wt commit -m x; done",
+      "for ((i=0;i<1;i++)); do git -C ../wt commit -m x; done",
+      "case x in a) git -C ../wt commit -m x;; esac",
+      // Encadeadas com `!`, `{`, `time` e entre si.
+      "! if git -C ../wt commit -m x; then :; fi",
+      "{ if git -C ../wt commit -m x; then :; fi; }",
+      "time if git -C ../wt commit -m x; then :; fi",
+      "if true; then if git -C ../wt commit -m x; then :; fi; fi",
+      "true && if git -C ../wt commit -m x; then :; fi",
+    ]) {
+      assert.equal(commandHasGitCommit(c), true, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), c.includes("../wt") ? wt : [base], JSON.stringify(c));
+    }
+  });
+
+  it("#14801: `cd` na condição de `if`/`while` vale para o corpo (sem subshell)", () => {
+    assert.deepEqual(commitTargetDirs("if cd ../wt; then git commit -m x; fi", base), wt);
+    assert.deepEqual(commitTargetDirs("while cd ../wt; do git commit -m x; done", base), wt);
+    assert.deepEqual(commitTargetDirs("if true; then cd ../wt; git commit -m x; fi", base), wt);
+    assert.deepEqual(commitTargetDirs("if ! cd ../wt; then exit 1; fi; git commit -m x", base), wt);
+  });
+
+  it("#14801 controles: palavra reservada fora da posição de comando, lista do `for`/`case` e texto não são commit", () => {
+    for (const c of [
+      // Fora da posição de comando são palavras comuns.
+      "echo if git commit",
+      "echo while git commit",
+      // `X=1 if` executa o comando `if` (`if: command not found`).
+      "X=1 if git commit -m x",
+      "nohup if git commit -m x",
+      // Depois do `--` de um lançador não há shell.
+      "npx tsx scripts/x.ts -- if git -C ../wt commit -m x",
+      // A lista do `for … in` e a palavra do `case` não executam nada.
+      "for i in git commit; do echo $i; done",
+      "select i in git commit; do echo $i; done",
+      "case git in commit) echo x;; esac",
+      // Corpo sem git.
+      "if true; then echo git commit; fi",
+      "while true; do echo git commit; done",
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, base), [], JSON.stringify(c));
+    }
+    // Palavra reservada na mensagem do commit não muda nada.
+    assert.equal(commandHasGitCommit('git -C ../wt commit -m "if"'), true);
+    assert.deepEqual(commitTargetDirs('git -C ../wt commit -m "while do done"', base), wt);
+  });
+
+  it("hook: `if ! git -C <wt-alheio> commit` e `while`/`until`/`for` são negados (#14801)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14801-"));
+    try {
+      const mainRepo = join(tmp, "main");
+      const wtDir = join(tmp, "wt");
+      mkdirSync(mainRepo, { recursive: true });
+      git(["init", "-q"], mainRepo);
+      git(["config", "user.email", "test@example.com"], mainRepo);
+      git(["config", "user.name", "Test"], mainRepo);
+      writeFileSync(join(mainRepo, "README.md"), "x");
+      git(["add", "."], mainRepo);
+      git(["commit", "-q", "-m", "init"], mainRepo);
+      git(["branch", "develop/fix-14801"], mainRepo);
+      git(["worktree", "add", "-q", wtDir, "develop/fix-14801"], mainRepo);
+      const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
+      claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14801");
+      for (const c of [
+        `if git -C "${wtDir}" commit -m x; then :; fi`,
+        `if ! git -C "${wtDir}" commit -m x; then :; fi`,
+        `while ! git -C "${wtDir}" commit -m x; do sleep 1; done`,
+        `until git -C "${wtDir}" commit -m x; do sleep 1; done`,
+        `for i in 1; do git -C "${wtDir}" commit -m x; done`,
+        `if cd "${wtDir}"; then git commit -m x; fi`,
+      ]) {
+        assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, mainRepo, "sessao-dona"), undefined, c);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("hook: `sudo X=1 -c x git -C <wt-alheio> commit` é negado", () => {
     const tmp = mkdtempSync(join(tmpdir(), "alien-commit-14674-"));
     try {
