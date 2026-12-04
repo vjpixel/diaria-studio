@@ -100,7 +100,8 @@ describe("quiz nível: buildQuizNivelRecord", () => {
 
   it("nível pela proporção, como na página", () => {
     assert.equal(nivelPorAcertos(3, 8), 1);
-    assert.equal(nivelPorAcertos(4, 8), 2);
+    assert.equal(nivelPorAcertos(4, 8), 1);
+    assert.equal(nivelPorAcertos(5, 8), 2);
     assert.equal(nivelPorAcertos(6, 8), 2);
     assert.equal(nivelPorAcertos(7, 8), 3);
     assert.equal(nivelPorAcertos(12, 16), 2);

@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Qual seu nível no uso de IA? · diar.ia.br</title>
-<meta name="description" content="Oito situações de trabalho para descobrir se você usa a IA como conversa, como método ou como delegação, e em que ponto tem mais a ganhar.">
+<meta name="description" content="Oito situações de trabalho para descobrir se o seu uso de IA é básico, intermediário ou avançado, e em que ponto tem mais a ganhar.">
 <link rel="canonical" href="https://diar.ia.br/quiz/nivel-ia">
 <meta property="og:title" content="Qual seu nível no uso de IA?">
-<meta property="og:description" content="Oito situações de trabalho para descobrir se você usa a IA como conversa, como método ou como delegação.">
+<meta property="og:description" content="Oito situações de trabalho para descobrir se o seu uso de IA é básico, intermediário ou avançado.">
 <meta property="og:url" content="https://diar.ia.br/quiz/nivel-ia">
 <meta property="og:image" content="https://diar.ia.br/og-default.png">
 <meta property="og:type" content="website">
@@ -240,16 +240,16 @@ function resultado(){
       ${foco ? `<p>Leve a sua dúvida sobre ${AREAS_TXT[foco.t]}, o ponto em que você mais errou aqui: as perguntas ficam para o fim da aula.</p>` : ""}
       <div class="row"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div>
     </div>`;
-  if (taxa <= 3/8){
-    nivel = 1; titulo = "Nível 1: conversa";
+  if (taxa <= 4/8){
+    nivel = 1; titulo = "Nível básico";
     texto = "Você usa a IA como um chat: pergunta, recebe a resposta e ajusta na mão. Funciona, mas cada tarefa começa do zero, porque a IA não sabe o seu jeito de trabalhar nem conhece os seus clientes." + ganho;
     oferta = curso;
   } else if (taxa <= 6/8){
-    nivel = 2; titulo = "Nível 2: método";
+    nivel = 2; titulo = "Nível intermediário";
     texto = "Você já sabe pedir e conferir, mas ainda repete instruções e corrige os mesmos erros. O próximo passo é deixar o seu jeito de fazer guardado na IA, para pedir uma tarefa inteira em uma linha." + ganho;
     oferta = curso;
   } else {
-    nivel = 3; titulo = "Nível 3: delegação";
+    nivel = 3; titulo = "Nível avançado";
     texto = "Você domina o que importa para delegar com segurança: pedido claro, conferência pela fonte e configuração revisada quando o trabalho muda. O teste agora é ter uma tarefa rodando toda semana, no mesmo padrão, sem explicar tudo de novo.";
     oferta = `<p class="nota" style="margin-top:28px">Se ainda falta essa tarefa rodando toda semana, a <a href="${LINK_AULA}" target="_blank" rel="noopener">aula gratuita de 17 de dezembro, às 19h,</a> mostra ao vivo como montar uma.</p>`;
   }

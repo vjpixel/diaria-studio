@@ -48,7 +48,7 @@ export interface QuizNivelRecord {
   dia: string;
   /** Hora em Brasília (HH:MM). */
   hora: string;
-  /** 1 conversa, 2 método, 3 delegação. */
+  /** 1 básico, 2 intermediário, 3 avançado. */
   nivel: 1 | 2 | 3;
   acertos: number;
   total: number;
@@ -78,7 +78,7 @@ export function brtHora(ms: number): string {
 /** Nível pela proporção de acertos, a mesma regra da página. */
 export function nivelPorAcertos(acertos: number, total: number): 1 | 2 | 3 {
   const taxa = acertos / total;
-  if (taxa <= 3 / 8) return 1;
+  if (taxa <= 4 / 8) return 1;
   if (taxa <= 6 / 8) return 2;
   return 3;
 }
