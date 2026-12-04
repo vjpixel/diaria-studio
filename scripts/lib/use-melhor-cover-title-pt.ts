@@ -36,6 +36,8 @@ import {
   type UseMelhorCandidate,
 } from "./use-melhor-post.ts";
 import { hasPortugueseSignal } from "./circle-stack-select.ts";
+import { USE_MELHOR_COVER_LAYOUT } from "./use-melhor-carousel.ts"; // #14777
+import { measureFlatCardBody } from "./weekly-flat-card.ts"; // #14777
 import { translateTitlesViaAgent, type TranslateStackTitlesOptions } from "./circle-stack-translate.ts";
 
 /** Tradutor injetável: recebe o título em inglês e devolve o título em português (lança em falha). */
@@ -57,6 +59,26 @@ export type EnsureCoverTitlePtOutcome =
  */
 export function useMelhorCoverTitleNeedsPt(title: string): boolean {
   return title.trim() !== "" && !hasPortugueseSignal(title);
+}
+
+/**
+ * #14777: teto de caracteres do título traduzido da capa. É o mesmo do prompt do
+ * `stack-title-translator` ("até 90 caracteres"), mais apertado que o
+ * `STACK_TITLE_MAX_CHARS` (120) que a validação do post da Stack aceita. Medido
+ * na capa (`USE_MELHOR_COVER_LAYOUT`, 84px): 90 caracteres cabem com folga; a
+ * partir de ~125 o texto já transborda.
+ */
+export const USE_MELHOR_COVER_TITLE_MAX_CHARS = 90;
+
+/**
+ * Pure (#14777): o título traduzido cabe na capa do 4º post? Exige os dois: o
+ * teto de caracteres acima e a medição real do card (a mesma de
+ * `findOverflowingUseMelhorSlides`), porque palavra longa quebra linha antes.
+ */
+export function useMelhorCoverTitleFits(title: string): boolean {
+  const t = title.trim();
+  if (t.length > USE_MELHOR_COVER_TITLE_MAX_CHARS) return false;
+  return !measureFlatCardBody(t, USE_MELHOR_COVER_LAYOUT).overflows;
 }
 
 /**
@@ -96,6 +118,16 @@ export function ensureUseMelhorCoverTitlePt(
     }
     if (!pt || !hasPortugueseSignal(pt)) {
       return { status: "failed", title: auto, reason: `tradução sem sinal de português: "${pt}"` };
+    }
+    // #14777: o tradutor é o do post da Stack, que aceita título de até 120
+    // caracteres; a capa tem tamanho fixo e, se o título não cabe, o Stage 3
+    // pula o carrossel inteiro (fail-soft). Tradução que não cabe não é gravada.
+    if (!useMelhorCoverTitleFits(pt)) {
+      return {
+        status: "failed",
+        title: auto,
+        reason: `tradução não cabe na capa (${pt.length} caracteres; teto de referência ${USE_MELHOR_COVER_TITLE_MAX_CHARS}): "${pt}"`,
+      };
     }
     writeUseMelhorPostState(editionDir, { ...state, item: withAutoPtCoverTitle(item, pt, auto) });
     return { status: "translated", title: pt, from: auto };

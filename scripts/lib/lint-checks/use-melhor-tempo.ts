@@ -12,8 +12,11 @@
  *   - em/en dash: `— 5 min`, `– 8 min de leitura`
  *   - tilde solto: `~10 min`
  *
- * Exposto via CLI `--check use-melhor-tempo` (exit 1 quando algum item ainda
- * mostra o tempo) e pelo invariante `use-melhor-tempo` do Stage 4 (warning).
+ * Exposto via CLI `--check use-melhor-sem-tempo` (exit 1 quando algum item
+ * ainda mostra o tempo; `--check use-melhor-tempo` segue como alias) e pelo
+ * invariante `use-melhor-sem-tempo` do Stage 4 (warning). O nome antigo
+ * (`use-melhor-tempo`, `checkUseMelhorTempo`) dizia o contrário do que o check
+ * faz desde o #14718; renomeado no #14777, com alias pros chamadores antigos.
  *
  * Formatos de item suportados: link + descrição na mesma linha (canônico) e o
  * legado de 2 linhas (link numa linha, descrição na seguinte). A seção acaba
@@ -82,6 +85,32 @@ const INLINE_LINK_WITH_DESC_RE = new RegExp(
   String.raw`^\s*\*{0,2}\s*\[[^\]]+\]\(${URL_WITH_BALANCED_PARENS}\)\*{0,2}\s+(\S.*)$`,
 );
 
+/**
+ * #14777: URL de link markdown que consome os parênteses do path como par
+ * (`..._(model)`) antes de aceitar um `(` solto. Diferente de
+ * `URL_WITH_BALANCED_PARENS`, cujo `[^\s)]*` engole o `(` e para no 1º `)`:
+ * lá o `\s+` que vem depois força o backtrack, mas numa regex que aceita
+ * qualquer resto (`(.*)`) a URL sai cortada no `)` de dentro.
+ */
+export const MD_LINK_URL_PATTERN = String.raw`https?:\/\/(?:[^\s()]|\([^\s()]*\)|\()*`;
+
+/**
+ * #14777: separa a linha de item em `[link]` + resto. O `\]\([^)]*\)` que o
+ * `move-pool-item.ts` usava parava no 1º `)` da URL e deixava a cauda dela no
+ * "resto", onde o strip do tempo podia comê-la (URL com `(5min)` no path).
+ */
+const INLINE_LINK_PREFIX_RE = new RegExp(String.raw`^(.*?\]\(${MD_LINK_URL_PATTERN}\)\**)(.*)$`);
+
+/**
+ * Pure (#14777): `{ link, rest }` da 1ª linha de um item (`**[T](URL)** desc`),
+ * com a URL inteira em `link` mesmo quando ela tem parênteses no path. `null`
+ * quando a linha não começa por um link markdown com URL http(s).
+ */
+export function splitInlineLinkLine(line: string): { link: string; rest: string } | null {
+  const m = INLINE_LINK_PREFIX_RE.exec(line);
+  return m ? { link: m[1], rest: m[2] } : null;
+}
+
 export interface UseMelhorTempoError {
   /** Item que AINDA mostra estimativa de tempo (#14718). Número sequencial do item na seção (1-based). */
   item: number;
@@ -126,7 +155,7 @@ export function stripUseMelhorTempo(text: string): string {
  * descrição AINDA traz estimativa de tempo. Item sem descrição não é
  * problema deste check (`secondary-items-have-summary` cuida disso).
  */
-export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
+export function checkUseMelhorSemTempo(md: string): UseMelhorTempoReport {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
   const errors: UseMelhorTempoError[] = [];
   let inUseMelhor = false;
@@ -183,3 +212,9 @@ export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
 
   return { ok: errors.length === 0, errors, checked: itemNum };
 }
+
+/**
+ * @deprecated #14777: nome antigo de `checkUseMelhorSemTempo`, de quando o
+ * check EXIGIA o tempo (#2372). Mantido como alias pros chamadores antigos.
+ */
+export const checkUseMelhorTempo = checkUseMelhorSemTempo;

@@ -118,7 +118,7 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
    Frase descritiva em 1 linha — ferramenta/técnica, tempo estimado entre parênteses.
    ```
 
-   **Sem tempo estimado (#14718, pedido do editor em 03/12/2026):** a descrição NÃO termina com `(N min)` nem `— N min`. O `stitch-newsletter.ts` tira o tempo que vier no `summary`, e o lint `--check use-melhor-tempo` (warning no Stage 4) acusa o item que ainda o traga. Sem subscription paga obrigatória; se houver, sinalizar na frase: "requer plano pago".
+   **Sem tempo estimado (#14718, pedido do editor em 03/12/2026):** a descrição NÃO termina com `(N min)` nem `— N min`. O `stitch-newsletter.ts` tira o tempo que vier no `summary`, e o lint `--check use-melhor-sem-tempo` (warning no Stage 4) acusa o item que ainda o traga. Sem subscription paga obrigatória; se houver, sinalizar na frase: "requer plano pago".
 
    **Exemplo literal (#909) — copiar formato exato:**
 

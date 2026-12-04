@@ -227,4 +227,17 @@ describe("--check use-melhor-tempo CLI (#14718)", () => {
     const r = runCli(["--check", "use-melhor-tempo"]);
     assert.equal(r.status, 2);
   });
+
+  it("#14777: o nome novo `use-melhor-sem-tempo` faz o mesmo check que o alias antigo", () => {
+    const dir = mkdtempSync(join(tmpdir(), "lint-sem-tempo-14777-"));
+    try {
+      const mdPath = join(dir, "02-reviewed.md");
+      writeFileSync(mdPath, wrapInUseMelhor(makeUseMelhorItem("ChatGPT", "https://example.com/cg", "Como usar ChatGPT (5 min)")), "utf8");
+      const r = runCli(["--check", "use-melhor-sem-tempo", "--md", mdPath]);
+      assert.equal(r.status, 1, "deve falhar com exit 1");
+      assert.match(r.stderr, /use-melhor-sem-tempo: 1 item\(ns\) USE MELHOR ainda mostram o tempo estimado/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
