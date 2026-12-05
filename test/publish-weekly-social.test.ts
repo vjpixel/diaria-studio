@@ -2824,7 +2824,7 @@ describe("main(): dispatch mockado", () => {
   });
 
   describe("#8052: LinkedIn — wiring real do dispatch (mecanismo já existia desde #8083)", () => {
-    it("sucesso — LinkedIn recebe o MESMO carrossel do Instagram/Facebook/Threads, reusando LITERALMENTE fbCaption (nenhum formatLinkedInWeekly)", async () => {
+    it("sucesso — LinkedIn recebe o MESMO carrossel do Instagram/Facebook/Threads, reusando fbCaption com só a URL do arquivo trocada (toLinkedInWeeklyCaption)", async () => {
       const saturday = new Date(2027, 11, 25);
       const saturdayStr = aammddOf(saturday);
       const dir = setupEdition(editionsRoot, "271220", [{ n: 1, title: "Único", url: "https://exemplo.com/unico" }]);
