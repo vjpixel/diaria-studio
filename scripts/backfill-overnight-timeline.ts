@@ -22,7 +22,7 @@
  * "PR sem merge").
  */
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { extractTrainPr } from "./lib/overnight-report-reconcile.ts";
 import {
@@ -133,7 +133,7 @@ export function backfillPlanTimeline(params: { planPath: string; gh: GhJson; dry
   const fresh = readPlanJson(params.planPath, { warn: params.warn });
   if (fresh.status !== "ok") return { exitCode: 2, messages: [...messages, fresh.message], filled: [] };
   const { plan, filled } = backfillTimelineFromPrFacts(fresh.plan, facts);
-  if (filled.length > 0 && !params.dryRun) writeFileAtomic(params.planPath, JSON.stringify(plan, null, 2) + "\n");
+  if (filled.length > 0 && !params.dryRun) writePlanJsonAtomic(params.planPath, JSON.stringify(plan, null, 2) + "\n");
   messages.push(
     filled.length === 0
       ? "nada a preencher"

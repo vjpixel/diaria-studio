@@ -74,6 +74,14 @@
  *   `status` não fazia nenhuma passar), e nenhuma cópia fica à frente do
  *   final. A ordem entre os dois lados continua vindo só de `timeline`/`pr`.
  *
+ * **Reversão pelo sync (#14813, rodada 261204):** o bisync pode gravar por
+ * cima do `plan.json` vivo uma versão ANTIGA que esta mesma máquina escreveu;
+ * aí as cópias de conflito guardam o lado antigo e as escritas perdidas não
+ * ficam em lugar nenhum do `data/`. Antes do contrato acima, o plano vivo é
+ * conferido contra a sombra local (`plan-local-shadow.ts`, fora do `data/`):
+ * vivo idêntico a um estado já visto, mesma sessão e com menos progresso →
+ * o estado mais recente da sombra volta, `status: "shadow-restored"`.
+ *
  * Fail-soft: erro de I/O ao listar o diretório → `clean` (o leitor segue com
  * o comportamento de antes, que já trata ausência).
  */
@@ -83,6 +91,7 @@ import { basename, dirname, join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { issueKeyOfPlanEntry } from "./issue-key.ts";
 import { normalizeIssues } from "./plan-issues-normalize.ts";
+import { reconcilePlanWithLocalShadow } from "./plan-local-shadow.ts";
 import { RCLONE_CONFLICT_SUFFIX_RE, rcloneConflictOriginalName } from "./sync-conflict-copy.ts";
 
 /** `plan-300-safeBackup-0001.json` → captura o número da cópia. Aceita
@@ -143,7 +152,8 @@ export type PlanSafeBackupRecovery =
   | { status: "restored"; from: string; backups: string[] }
   | { status: "unrecoverable"; backups: string[] }
   | { status: "backup-alongside"; backups: string[] }
-  | { status: "promoted"; from: string; demotedTo: string; backups: string[] };
+  | { status: "promoted"; from: string; demotedTo: string; backups: string[] }
+  | { status: "shadow-restored"; shadowPath: string; backups: string[] };
 
 /** Marcos por issue que a dominância compara (#13687): `timeline` e `pr`. */
 interface PlanProgressFacts {
@@ -379,8 +389,15 @@ function isValidPlanJson(path: string): string | null {
 export function recoverPlanFromSafeBackup(planPath: string): PlanSafeBackupRecovery {
   if (basename(planPath) !== "plan.json") return { status: "clean" };
   const backups = findPlanSafeBackups(dirname(planPath));
-  if (backups.length === 0) return { status: "clean" };
   const backupPaths = backups.map((b) => b.path);
+  // #14813: o sync pode reverter o plano vivo a um estado antigo que esta
+  // máquina mesma escreveu; as escritas perdidas não estão em cópia nenhuma,
+  // só na sombra local (fora do data/). Roda antes do contrato das cópias.
+  const shadow = reconcilePlanWithLocalShadow(planPath);
+  if (shadow.action === "restored") {
+    return { status: "shadow-restored", shadowPath: shadow.shadowPath, backups: backupPaths };
+  }
+  if (backups.length === 0) return { status: "clean" };
 
   if (existsSync(planPath)) return promoteCopyAheadOrWarn(planPath, backups, backupPaths);
 
@@ -557,6 +574,13 @@ export function describePlanSafeBackupRecovery(planPath: string, r: PlanSafeBack
       return (
         `[plan-safe-backup] ${planPath} estava ATRÁS de uma cópia de conflito de sync (timeline/pr) — ` +
         `promovida ${r.from}; o plano anterior foi guardado em ${r.demotedTo} (#13687).`
+      );
+    case "shadow-restored":
+      return (
+        `[plan-safe-backup] ${planPath} tinha VOLTADO a um estado antigo já visto nesta máquina (reversão do sync) — ` +
+        `restaurado o estado mais recente da sombra local ${r.shadowPath}` +
+        (r.backups.length > 0 ? `; cópias de conflito ao lado: ${r.backups.join(", ")}` : "") +
+        ` (#14813).`
       );
   }
 }

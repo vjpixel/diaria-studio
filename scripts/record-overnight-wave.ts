@@ -31,7 +31,7 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import { COORDINATOR_ESTIMATE_MESSAGE, estimateCoordinatorUsage, estimateToDetails } from "./coordinator-usage-estimate.ts";
-import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
 import {
   appendWave,
@@ -189,7 +189,7 @@ if (isMainModule(import.meta.url)) {
     // Also repair waves recorded before automatic timeline persistence (#12011).
     const next = recordUnitTimeline(plan, dup.units.flatMap((u) => u.issues), "dispatch", dup.composed_at);
     const repaired = JSON.stringify(next) !== JSON.stringify(plan);
-    if (repaired) writeFileAtomic(values.plan, JSON.stringify(next, null, 2) + "\n");
+    if (repaired) writePlanJsonAtomic(values.plan, JSON.stringify(next, null, 2) + "\n");
     // Contrato da mensagem preservado: nenhuma 2ª onda é gravada, então segue
     // sendo "no-op idempotente"; o reparo de timeline é sinalizado à parte.
     console.log(
@@ -219,7 +219,7 @@ if (isMainModule(import.meta.url)) {
     console.error(`[record-overnight-wave] plan.waves existente inválido, nada gravado: ${check.problems.join("; ")}`);
     process.exit(1);
   }
-  writeFileAtomic(values.plan, JSON.stringify(next, null, 2) + "\n");
+  writePlanJsonAtomic(values.plan, JSON.stringify(next, null, 2) + "\n");
   console.log(
     `[record-overnight-wave] onda registrada: ${record.unit_count} unidade(s), cap_hit=${record.cap_hit}`,
   );
