@@ -69,6 +69,16 @@ details p{margin-top:10px;color:var(--cinza)}
 .passos{list-style:none;display:grid;gap:16px;margin-top:24px}
 .passos li{border:1px solid var(--linha);border-radius:14px;padding:22px;background:#fff}
 .passos .botao{margin-top:14px;max-width:320px}
+.faixa{position:sticky;top:0;z-index:10;background:var(--tinta);color:var(--papel);font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 16px}.faixa b{color:var(--teal);font-weight:500}
+@media(max-width:600px){.faixa{font-size:11px;letter-spacing:.04em}}
+.hero .wrap{max-width:1080px}
+.hero-grid{display:grid;gap:8px 48px}
+@media(min-width:900px){.hero-grid{grid-template-columns:1.25fr 1fr}.h-texto{grid-column:1;grid-row:1}.h-mais{grid-column:1;grid-row:2}.h-form{grid-column:2;grid-row:1/3;align-self:start;position:sticky;top:64px}}
+.h-form .form{margin-top:0;box-shadow:0 10px 30px rgba(23,20,17,.08)}
+.form h3{font-size:24px;margin-bottom:4px}
+.form .onde{font-size:15px;color:var(--cinza);margin-bottom:18px}
+.tarefas{background:var(--bege);border-top:0}.tarefas h2 em{color:var(--tinta)}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}.chips span{background:var(--papel);border:1px solid var(--linha);border-radius:999px;padding:10px 18px;font-size:16px}.chips s{color:var(--teal);text-decoration-thickness:2px;margin-right:4px}
 footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border-top:1px solid var(--linha)}
 @media(max-width:600px){body{font-size:17px}section{padding:48px 0}.etapas li{padding-left:64px}}
 </style>
@@ -76,30 +86,29 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <body>
 
 
+<div class="faixa">Aula <b>ao vivo</b> e gratuita · quinta, 17/12 · 19h</div>
 <div class="topo"><div class="wrap">diar.<span>ia</span>.br</div></div>
 
 <section class="hero">
-<div class="wrap">
-<img class="pintura" src="assets/pintura-topo.jpg" alt="Pintura em estilo impasto de uma escrivaninha ao entardecer, com o notebook aberto, um bilhete preso no quadro e uma pilha de documentos prontos para enviar" style="width:100%;object-fit:cover;border-radius:14px;display:block">
+<div class="wrap hero-grid">
+<div class="h-texto">
 <span class="rotulo">Aula gratuita ao vivo</span>
-<h1>A IA erra porque você explica <em>tudo de novo</em>.</h1>
+<h1>Pare de perder horas com <em>tarefa repetida</em>. Deixa a IA fazer.</h1>
 <p class="sub">Na quinta, 17/12, às 19h, eu mostro ao vivo como ensinar ao Claude uma tarefa que você repete toda semana (um orçamento, um relatório, uma resposta de e-mail) e depois pedir em uma linha, na conta gratuita.</p>
 <div class="data"><span><b>QUI</b> 17/12</span><span><b>19h</b> horário de Brasília</span><span>ao vivo e gratuita</span></div>
-<div class="video"><div class="play"></div><small>Espaço para o vídeo (30 a 45 segundos)</small></div>
-<ul class="bullets">
-<li>Por que a resposta volta genérica toda vez, e o que muda quando o Claude já sabe a tarefa antes do pedido</li>
-<li>Como fazer a mesma tarefa para clientes, projetos ou pessoas diferentes trocando só uma ficha, com o mesmo pedido</li>
-<li>O que conferir antes de mandar (preço, prazo, nome e escopo), para o erro da IA nunca chegar a quem recebe</li>
-</ul>
+</div>
+<div class="h-form">
 <!-- Formulário "Aula 17/12 - Delegue ao Claude" na conta do Kit dos cursos (opt-in duplo). -->
 <form class="form" id="inscricao" action="https://app.kit.com/forms/10285964/subscriptions" method="post">
+<h3>Garanta sua vaga na aula</h3>
+<p class="onde">O link da aula chega no seu e-mail e no grupo de avisos.</p>
 <label for="nome">Nome</label>
 <input id="nome" name="fields[first_name]" type="text" autocomplete="given-name" required>
 <label for="email">E-mail</label>
 <input id="email" name="email_address" type="email" autocomplete="email" required>
 <button class="botao" type="submit">Quero participar da aula</button>
 <p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
-<p class="nota">Gratuita, ao vivo, com 2 horas de duração. As perguntas ficam no fim.</p>
+<p class="nota">Gratuita, com 2 horas de duração e perguntas no fim. Seu e-mail fica só com a diar.ia.br.</p>
 </form>
 <script>
 (function(){
@@ -117,10 +126,33 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 </script>
 <div class="selo"><img class="foto" src="assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
 </div>
+<div class="h-mais">
+<!-- Exemplo de conversa no lugar do vídeo de 30 a 45 segundos, até o vídeo ficar pronto. -->
+<figure class="chat" style="background:#fff;border:1px solid var(--linha)">
+<div class="msg eu"><span class="anexo">email-cliente-padaria-sao-jorge.pdf</span>Faça o orçamento do e-mail anexo.</div>
+<div class="msg ia" style="background:var(--papel)"><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
+<figcaption>Exemplo ilustrativo. Na aula, a demonstração é ao vivo, com uma tarefa de verdade.</figcaption>
+</figure>
+<ul class="bullets">
+<li>Por que a resposta volta genérica toda vez, e o que muda quando o Claude já sabe a tarefa antes do pedido</li>
+<li>Como fazer a mesma tarefa para clientes, projetos ou pessoas diferentes trocando só uma ficha, com o mesmo pedido</li>
+<li>O que conferir antes de mandar (preço, prazo, nome e escopo), para o erro da IA nunca chegar a quem recebe</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="tarefas">
+<div class="wrap">
+<span class="rotulo">Tarefas que saem da sua frente</span>
+<h2>O que se repete toda semana, <em>com cada cliente</em>.</h2>
+<div class="chips"><span><s>montar</s> o orçamento de cada pedido</span><span><s>escrever</s> a proposta do zero</span><span><s>fechar</s> o relatório do mês</span><span><s>responder</s> o pedido de orçamento</span><span><s>cobrar</s> o cliente que sumiu</span><span><s>explicar</s> o tom de novo para a IA</span></div>
+</div>
 </section>
 
 <section class="escuro">
 <div class="wrap">
+<img class="pintura" src="assets/pintura-topo.jpg" alt="Pintura em estilo impasto de uma escrivaninha ao entardecer, com o notebook aberto, um bilhete preso no quadro e uma pilha de documentos prontos para enviar" style="width:100%;object-fit:cover;border-radius:14px;display:block">
 <span class="rotulo">O problema</span>
 <h2>A explicação some <em>quando a conversa fecha</em>.</h2>
 <p>Toda conversa nova com a IA começa do zero. Você explica para quem é, o tom e o formato. A resposta volta genérica, você corrige, e no fim levou o mesmo tempo que levaria para escrever.</p>
@@ -129,11 +161,6 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <div class="antes"><h3>Do jeito de sempre</h3><ol><li>Abre uma conversa nova</li><li>Explica para quem é, o tom e o formato</li><li>Recebe um texto genérico</li><li>Corrige, pede de novo, corrige outra vez</li></ol></div>
 <div class="depois"><h3>Com a tarefa ensinada</h3><ol><li>Pede em uma linha, com o material anexado</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
 </div>
-<figure class="chat">
-<div class="msg eu"><span class="anexo">email-cliente-padaria-sao-jorge.pdf</span>Faça o orçamento do e-mail anexo.</div>
-<div class="msg ia"><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
-<figcaption>Exemplo ilustrativo. Na aula, a demonstração é ao vivo, com uma tarefa de verdade.</figcaption>
-</figure>
 </div>
 </section>
 
@@ -181,6 +208,7 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <h2>O que costumam perguntar antes de se inscrever</h2>
 <details><summary>Preciso pagar o Claude?</summary><p>Não. Tudo o que mostro funciona na conta gratuita. Ela tem limite de uso, e na aula explico como trabalhar dentro dele.</p></details>
 <details><summary>Preciso saber programar?</summary><p>Não. A aula toda acontece no chat do Claude.</p></details>
+<details><summary>Serve para a minha área?</summary><p>Serve para quem atende clientes e repete a mesma tarefa toda semana: social media, designer, redator, consultor, advogado, contador, arquiteto, fotógrafo. A demonstração usa uma tarefa de atendimento a cliente, e o caminho é o mesmo para a sua.</p></details>
 <details><summary>Já uso o ChatGPT. Serve para mim?</summary><p>A aula usa o Claude, mas o problema que ela resolve é parar de explicar tudo de novo a cada pedido. Ele aparece em qualquer IA.</p></details>
 <details><summary>Vai ter venda?</summary><p>Vai. Depois do conteúdo e da demonstração, apresento em 15 minutos o curso de janeiro para quem quiser continuar. Quem não quiser sai da aula com a demonstração completa.</p></details>
 <details><summary>Onde é a aula?</summary><p>O link chega no seu e-mail e no grupo de avisos.</p></details>
@@ -191,7 +219,7 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <section class="final">
 <div class="wrap">
 <span class="rotulo">Quinta, 17/12, às 19h</span>
-<h2>Gratuita e <em>ao vivo</em>.</h2>
+<h2>Venha ver o Claude fazer uma tarefa de cliente <em>em uma linha</em>.</h2>
 <a class="botao" href="#inscricao">Quero participar da aula</a>
 </div>
 </section>
