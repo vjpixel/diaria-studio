@@ -91,15 +91,30 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <li>Como fazer a mesma tarefa para clientes, projetos ou pessoas diferentes trocando só uma ficha, com o mesmo pedido</li>
 <li>O que conferir antes de mandar (preço, prazo, nome e escopo), para o erro da IA nunca chegar a quem recebe</li>
 </ul>
-<!-- TODO: ligar ao formulário do Kit (double opt-in); depois do envio, ir para ./confirme/ -->
-<form class="form" id="inscricao" action="./confirme/" method="get">
+<!-- Formulário "Aula 17/12 - Delegue ao Claude" na conta do Kit dos cursos (opt-in duplo). -->
+<form class="form" id="inscricao" action="https://app.kit.com/forms/10285964/subscriptions" method="post">
 <label for="nome">Nome</label>
-<input id="nome" type="text" autocomplete="given-name">
+<input id="nome" name="fields[first_name]" type="text" autocomplete="given-name" required>
 <label for="email">E-mail</label>
-<input id="email" type="email" autocomplete="email">
+<input id="email" name="email_address" type="email" autocomplete="email" required>
 <button class="botao" type="submit">Quero participar da aula</button>
+<p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
 <p class="nota">Gratuita, ao vivo, com 2 horas de duração. As perguntas ficam no fim.</p>
 </form>
+<script>
+(function(){
+  var f=document.getElementById('inscricao'), b=f.querySelector('button'), erro=document.getElementById('inscricao-erro');
+  f.addEventListener('submit',function(e){
+    e.preventDefault(); erro.hidden=true; b.disabled=true; b.textContent='Enviando...';
+    fetch(f.action,{method:'POST',body:new FormData(f),headers:{Accept:'application/json'}})
+      .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
+        if(!r.ok||j.status==='failed') throw new Error('kit');
+        location.href='./confirme/';
+      });})
+      .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});
+  });
+})();
+</script>
 <div class="selo"><img class="foto" src="assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
 </div>
 </section>
