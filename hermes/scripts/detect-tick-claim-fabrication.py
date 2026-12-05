@@ -142,9 +142,10 @@ FAIL-SOFT/graduada — uma checagem indeterminada não derruba as outras:
          minutos depois, não durante). Diferente do #7537 (a sessão nunca
          chegou a rodar `session-registry.ts end` de verdade — ficou viva
          no registro, não some), aqui a ausência só existe porque comandos
-         REAIS rodaram até o fim. `data/session-lifecycle.jsonl`
-         (append-only, `logSessionLifecycleEvent`, nunca reescrito)
-         registra o evento `"ended"` com `sessionId`/`startedAt`/
+         REAIS rodaram até o fim. `data/session-lifecycle.jsonl` (+ shards
+         por máquina `session-lifecycle.<host>.jsonl`, #14762; append-only,
+         `logSessionLifecycleEvent`, nunca reescrito) registra o evento
+         `"ended"` com `sessionId`/`startedAt`/
          `lastHeartbeat` mesmo depois do registro em `data/sessions/`
          sumir — só que esse evento não carrega `claimed_issues` (o
          lifecycle log não guarda isso hoje). Mitigação adotada:
@@ -1403,7 +1404,9 @@ def check_claimed_issues(
     `ended_session_in_window` (#8521, default `False` — parâmetro
     retrocompatível, testes existentes que chamam sem ele preservam o
     comportamento antigo): `True` quando `ended_continuo_events_in_window`
-    achou um evento `"ended"` REAL (`data/session-lifecycle.jsonl`) cuja
+    achou um evento `"ended"` REAL (`data/session-lifecycle.jsonl` + shards
+    por máquina `session-lifecycle.<host>.jsonl` e cópias `.conflictN`,
+    #14762) cuja
     janela se sobrepõe à do tick sendo checado. Ver docstring do módulo,
     seção (c), "Falso positivo #8521" — `endSession` apaga o registro
     INTEIRO (não só `claimed_issues`, diferente de `unclaimIssue`), então
@@ -1463,7 +1466,8 @@ def check_claimed_issues(
                 "details": (
                     f"issue(s) {fabricated} citada(s) como reivindicada(s) no relatorio mas "
                     "ausentes tanto de `data/sessions/continuo-*.json` quanto do historico "
-                    "`claimed_issues_ever` do evento 'ended' real (data/session-lifecycle.jsonl) — "
+                    "`claimed_issues_ever` do evento 'ended' real (data/session-lifecycle.jsonl "
+                    "+ shards por maquina, #14762) — "
                     "`end` rodou, mas o mecanismo de claim nunca rodou para esse(s) numero(s)."
                 ),
             }
@@ -1492,7 +1496,8 @@ def check_claimed_issues(
                 "details": (
                     f"issue(s) {missing_held} citada(s) como reivindicada(s) no relatorio mas "
                     "ausente(s) de todo registro `data/sessions/continuo-*.json` — HA um evento "
-                    "'ended' real (data/session-lifecycle.jsonl) sobrepondo a janela do tick, "
+                    "'ended' real (data/session-lifecycle.jsonl + shards por maquina, #14762) "
+                    "sobrepondo a janela do tick, "
                     "que so existe se `session-registry.ts end` rodou de verdade (nao texto "
                     "livre do modelo). `endSession` apaga o registro INTEIRO ao terminar um "
                     "tick que completou o protocolo, entao uma claim real e ainda ativa "
@@ -1877,7 +1882,9 @@ def main() -> int:
     ap.add_argument("--sessions-dir", type=str, default=None,
                     help="override do dir de sessoes (default: {repo}/data/sessions)")
     ap.add_argument("--lifecycle-log-path", type=str, default=None,
-                    help="override do log append-only de lifecycle (default: {repo}/data/session-lifecycle.jsonl, #8521)")
+                    help="override do log append-only de lifecycle (default: {repo}/data/session-lifecycle.jsonl, #8521); "
+                         "a leitura une esse legado, os shards por maquina session-lifecycle.<host>.jsonl "
+                         "do mesmo diretorio e as copias .conflictN (#14762)")
     ap.add_argument("--tick-window-min", type=int, default=DEFAULT_TICK_WINDOW_MIN,
                     help=f"janela de frescor do relatorio, em minutos (default: {DEFAULT_TICK_WINDOW_MIN})")
     ap.add_argument("--now-iso", type=str, default=None,
