@@ -239,6 +239,43 @@ SESSIONS_REL_DIR = Path("data") / "sessions"
 # — sobrevive à remoção do registro `data/sessions/continuo-*.json` que o
 # próprio `endSession` faz (`rmSync`, ver `all_continuo_claimed_issues`).
 LIFECYCLE_LOG_REL_PATH = Path("data") / "session-lifecycle.jsonl"
+# #14762: desde o #14698 cada máquina grava o próprio shard
+# (`session-lifecycle.<host>.jsonl`) e o arquivo acima virou só o legado.
+# Rclone marca as cópias de conflito com `.conflictN` no fim do nome.
+_RCLONE_CONFLICT_SUFFIX_RE = re.compile(r"\.conflict(\d+)$")
+
+
+def read_lifecycle_log_text(lifecycle_log_path: Path) -> str:
+    """#14762: espelho de `readSessionLifecycleLog`
+    (`scripts/lib/session-lifecycle-io.ts`). Une o arquivo legado, os shards
+    por máquina (`{stem}.*.jsonl`) e as cópias de conflito do rclone de
+    qualquer um deles, com dedup por linha. Fonte ausente ou ilegível é
+    ignorada (fail-soft, nunca lança); nada legível devolve ``""``."""
+    base = lifecycle_log_path.name
+    stem = base[: -len(".jsonl")] if base.endswith(".jsonl") else base
+    paths: list[Path] = [lifecycle_log_path]
+    try:
+        names = sorted(p.name for p in lifecycle_log_path.parent.iterdir())
+    except OSError:
+        names = []
+    for name in names:
+        m = _RCLONE_CONFLICT_SUFFIX_RE.search(name)
+        original = name[: m.start()] if m and m.start() > 0 else name
+        if original == base or (original.startswith(f"{stem}.") and original.endswith(".jsonl")):
+            candidate = lifecycle_log_path.parent / name
+            if candidate not in paths:
+                paths.append(candidate)
+    seen: dict[str, None] = {}
+    for path in paths:
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in raw.splitlines():
+            line = line.strip()
+            if line:
+                seen.setdefault(line, None)
+    return "\n".join(seen)
 
 # #10064: saída do cron e log do agente do Hermes no `300` — fonte do
 # diagnóstico "tick morreu/ignorou o prompt no provider".
@@ -1227,12 +1264,10 @@ def ended_continuo_events_in_window(
     window_end: dt.datetime,
 ) -> list[dict]:
     """#8521: TODOS os eventos `ended` de `continuo` sobrepostos a janela
-    (duas sessoes podem se sobrepor). Fail-soft, nunca lanca."""
+    (duas sessoes podem se sobrepor). Le legado + shards por maquina
+    (#14762). Fail-soft, nunca lanca."""
     out: list[dict] = []
-    try:
-        raw = lifecycle_log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return out
+    raw = read_lifecycle_log_text(lifecycle_log_path)
     for line in raw.splitlines():
         try:
             event = json.loads(line.strip())
@@ -1261,12 +1296,9 @@ def other_kind_claims_in_window(
     issue reivindicada por uma sessao concorrente ("pulada, reivindicada pelo
     overnight"); a claim e real (passou por `claimIssueCheckAndSet`), so nao e
     do continuo. Evento sem `claimed_issues_ever` e ignorado (nunca afirma
-    ausencia). Fail-soft, nunca lanca."""
+    ausencia). Le legado + shards por maquina (#14762). Fail-soft, nunca lanca."""
     out: set[int | str] = set()
-    try:
-        raw = lifecycle_log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return out
+    raw = read_lifecycle_log_text(lifecycle_log_path)
     for line in raw.splitlines():
         try:
             event = json.loads(line.strip())
