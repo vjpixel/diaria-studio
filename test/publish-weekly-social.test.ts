@@ -2860,7 +2860,10 @@ describe("main(): dispatch mockado", () => {
       // fbCaption inclui link CLICÁVEL no corpo (diferente da convenção do
       // publisher diário do LinkedIn, que nunca coloca URL no corpo) —
       // divergência aceita explicitamente pelo editor.
-      assert.match(capturedByChannel.linkedin.text, /diar\.ia\.br\/\?utm_source=facebook/);
+      // #14846: o texto é o do Facebook, mas o link de arquivo leva o UTM
+      // do LinkedIn — clique do LinkedIn nunca pode cair na conta do Facebook.
+      assert.match(capturedByChannel.linkedin.text, /diar\.ia\.br\/\?utm_source=linkedin&utm_medium=organic_social&utm_campaign=weekly-archive/);
+      assert.doesNotMatch(capturedByChannel.linkedin.text, /utm_source=facebook/);
       // MESMO carrossel de imagens que Instagram/Threads recebem.
       assert.deepEqual(capturedByChannel.linkedin.image_urls, capturedByChannel.instagram.image_urls);
       assert.equal(capturedByChannel.linkedin.image_url, null);
