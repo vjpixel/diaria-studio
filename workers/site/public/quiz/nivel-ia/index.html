@@ -207,10 +207,10 @@ function mostrar(){
     p.op.map((t,k) => `<button class="op" data-k="${k}"><b>${"ABCD"[k]}</b><span>${esc(t)}</span></button>`).join('') +
     `</div><div id="retorno"><div class="row"><button class="btn" id="confirmar" disabled>Confirmar resposta</button><span class="hint">Escolha uma alternativa e confirme</span></div></div>`;
   sel = -1;
-  document.querySelectorAll(".op").forEach(b => b.addEventListener("click", () => escolher(+b.dataset.k)));
+  document.querySelectorAll("#cartao .op").forEach(b => b.addEventListener("click", () => escolher(+b.dataset.k)));
   $("#confirmar").addEventListener("click", () => { if (sel >= 0) responder(sel); });
   $("#cartao").scrollIntoView({block:"nearest"});
-  document.querySelector(".op").focus({preventScroll:true});
+  document.querySelector("#cartao .op").focus({preventScroll:true});
 }
 
 // Toque só seleciona; a resposta vale ao confirmar (evita resposta sem querer ao rolar a tela no celular).
@@ -218,7 +218,7 @@ let sel = -1;
 function escolher(k){
   if (acertos.length > i) return;
   sel = k;
-  document.querySelectorAll(".op").forEach((b,j) => { b.classList.toggle("sel", j === k); b.setAttribute("aria-pressed", j === k ? "true" : "false"); });
+  document.querySelectorAll("#cartao .op").forEach((b,j) => { b.classList.toggle("sel", j === k); b.setAttribute("aria-pressed", j === k ? "true" : "false"); });
   $("#confirmar").disabled = false;
 }
 
@@ -228,7 +228,7 @@ function responder(k){
   const certo = k === p.c;
   acertos.push(certo);
   respostas.push([p.n, k, certo ? 1 : 0]);
-  document.querySelectorAll(".op").forEach((b,j) => {
+  document.querySelectorAll("#cartao .op").forEach((b,j) => {
     b.disabled = true;
     b.classList.remove("sel"); b.removeAttribute("aria-pressed");
     if (j === p.c) b.classList.add("certa");
