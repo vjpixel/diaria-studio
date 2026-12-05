@@ -130,10 +130,8 @@ const embaralha = a => { a = a.slice(); for (let i=a.length-1;i>0;i--){const j=M
 
 const vizinhos = n => GRUPOS.filter(g => g.includes(n)).flat();
 const bloqueadas = usadas => { const s = new Set(); usadas.forEach(n => { s.add(n); vizinhos(n).forEach(v => s.add(v)); }); return s; };
-const preparar = lista => lista.sort((a,b) => a.t-b.t || a.n-b.n).map(p => {
-  const ordem = embaralha([0,1,2,3]);
-  return {...p, op: ordem.map(i => p.op[i]), c: ordem.indexOf(p.c)};
-});
+// As alternativas ficam na ordem do pool: as explicações citam as letras (A a D).
+const preparar = lista => lista.sort((a,b) => a.t-b.t || a.n-b.n).map(p => ({...p}));
 
 function montarRodada(usadas = []){
   const base = bloqueadas(usadas);
