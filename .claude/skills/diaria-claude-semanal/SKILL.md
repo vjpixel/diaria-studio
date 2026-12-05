@@ -56,7 +56,7 @@ item publicado no sábado ou no domingo do envio entra na semana seguinte. Sem `
 desse envio − 7 dias − 48h; sem nenhum envio anterior, 14 dias antes do envio.
 O `feedsFetchedAt` só muda quando os feeds são lidos: um `--merge` tardio
 atualiza o `collectedAt`, não a âncora. O `min` com o fim da janela anterior
-cobre a coleta atrasada (na segunda), e as 48h cobrem item datado antes da
+cobre a coleta feita depois da sexta (sábado, domingo ou segunda), e as 48h cobrem item datado antes da
 coleta mas publicado depois, ou datado só pelo dia; a sobreposição é segura
 porque o dedup casa por várias chaves. Depois de uma semana perdida, nada entre
 a última coleta enviada e agora some. Se o domingo anterior não tem envio
@@ -65,7 +65,8 @@ a última coleta enviada e agora some. Se o domingo anterior não tem envio
 até a sexta anterior ao envio (`window.displayFirstDay` a `window.lastDay`; envio
 06/12 → `28/nov a 4/dez`, #14844), e o writer escolhe só itens com
 `published_at` nesse intervalo; o editor pode abrir exceção para aviso com
-prazo publicado fora dele.
+prazo publicado fora dele. Depois de semana perdida (`previousWeekSent: false`)
+os candidatos dela também entram, para nada sumir.
 
 O dedup entre semanas não depende só da URL exata: casa também pelo título
 normalizado (24+ caracteres e não só uma data, para um título genérico não

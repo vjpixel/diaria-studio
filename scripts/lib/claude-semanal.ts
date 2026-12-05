@@ -337,9 +337,10 @@ function toAammdd(t: number): string {
  *   - `feedsFetchedAt` (e não `collectedAt`): um `--merge` tardio atualiza o
  *     `collectedAt` sem reler os feeds, e moveria a âncora para depois de
  *     itens que ninguém viu;
- *   - o `min` com o fim da janela da semana anterior cobre a coleta atrasada
- *     (na segunda, `late`): item de segunda de manhã ficou FORA da janela
- *     daquela semana mesmo tendo sido lido;
+ *   - o `min` com o fim da janela da semana anterior cobre a coleta feita
+ *     depois da sexta (no sábado, no domingo ou atrasada na segunda, `late`):
+ *     item publicado depois da sexta ficou FORA da janela daquela semana
+ *     mesmo tendo sido lido (#14844);
  *   - as 48h de folga cobrem item datado antes da coleta mas publicado
  *     depois, e item datado só pelo dia. A sobreposição é segura porque o
  *     dedup casa por várias chaves (`claudeSemanalDedupKeys`), não só a URL.
