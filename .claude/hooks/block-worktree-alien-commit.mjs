@@ -475,14 +475,25 @@ function shellBodyText(body) {
   return out.endsWith("\n") || out === "" ? out : `${out}\n`;
 }
 
+/**
+ * Teto de aninhamento de `$( … )` lido por recursão (#14812, review): acima
+ * dele, `skipCommandSubst` lê o `$(` como `(` (contagem de parênteses, sem
+ * recursão) e `tokenizeShell` deixa de expandir a substituição em subshell.
+ * Sem o teto, ~4000 níveis estouravam a pilha (`RangeError`), e o `runHook`
+ * captura a exceção e PERMITE o comando, até um `git commit` de antes do
+ * aninhamento.
+ */
+const MAX_SUBST_DEPTH = 32;
+
 /** Índice da `"` que fecha a string aberta antes de `i`, ou -1. Pula
- * escapes e `$( … )` aninhado (`skipCommandSubst`). */
-function skipDoubleQuoted(text, i) {
+ * escapes e `$( … )` aninhado (`skipCommandSubst`); `level` e `memo` são os
+ * de `skipCommandSubst`. */
+function skipDoubleQuoted(text, i, level = 0, memo = null) {
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") i += 2;
-    else if (ch === "$" && text[i + 1] === "(") {
-      i = skipCommandSubst(text, i + 2);
+    else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
+      i = skipCommandSubst(text, i + 2, level + 1, memo);
       if (i === -1) return -1;
     } else if (ch === '"') return i;
     else i++;
@@ -506,8 +517,28 @@ function skipDoubleQuoted(text, i) {
  * fecha o padrão, `;;`/`;&`/`;;&` voltam ao padrão e `esac` (no lugar do
  * padrão ou na posição de comando do corpo) fecha o `case`. Palavra com
  * aspas, escape ou substituição nunca é palavra reservada.
+ *
+ * `level` é o aninhamento corrente: a partir de `MAX_SUBST_DEPTH`, o `$(`
+ * de dentro não abre outra recursão e conta como parêntese, o que acha o
+ * mesmo `)`. `memo` (`Map` início → resultado, de um mesmo texto) guarda os
+ * resultados já calculados, inclusive os dos `$(` contados como parêntese
+ * (`opened`): sem ele, cada `$(` não fechado de `$(a $(a $(a …` varria o
+ * texto até o fim de novo (custo quadrático).
  */
-function skipCommandSubst(text, i) {
+function skipCommandSubst(text, i, level = 0, memo = null) {
+  if (memo?.has(i)) return memo.get(i);
+  /** `$(` contados como parêntese ainda abertos: `{ start, depth }`. */
+  const opened = [];
+  const result = scanCommandSubst(text, i, level, memo, opened);
+  if (memo) {
+    memo.set(i, result);
+    // Sem fim achado, os `$(` de dentro ainda abertos também não têm fim.
+    if (result === -1) for (const o of opened) memo.set(o.start, -1);
+  }
+  return result;
+}
+
+function scanCommandSubst(text, i, level, memo, opened) {
   let depth = 1;
   /** `{ depth, state: "head"|"pattern"|"body", head, patternWords }` */
   const cases = [];
@@ -564,7 +595,7 @@ function skipCommandSubst(text, i) {
       quoted = true;
       i = j + 1;
     } else if (ch === '"') {
-      const j = skipDoubleQuoted(text, i + 1);
+      const j = skipDoubleQuoted(text, i + 1, level, memo);
       if (j === -1) return -1;
       inWord = true;
       quoted = true;
@@ -575,13 +606,22 @@ function skipCommandSubst(text, i) {
       inWord = true;
       quoted = true;
       i = j + 1;
-    } else if (ch === "$" && next === "(") {
+    } else if (ch === "$" && next === "(" && level < MAX_SUBST_DEPTH) {
       // Substituição aninhada (ou `$((…))`): pulada inteira, como uma palavra.
-      const j = skipCommandSubst(text, i + 2);
+      const j = skipCommandSubst(text, i + 2, level + 1, memo);
       if (j === -1) return -1;
       inWord = true;
       quoted = true;
       i = j;
+    } else if (ch === "$" && next === "(") {
+      // Acima do teto: conta como parêntese, sem recursão.
+      inWord = true;
+      quoted = true;
+      endWord();
+      depth++;
+      opened.push({ start: i + 2, depth });
+      segWords = [];
+      i += 2;
     } else if (ch === " " || ch === "\t" || ch === "\r") {
       endWord();
       i++;
@@ -626,6 +666,7 @@ function skipCommandSubst(text, i) {
       }
       // `case` sem `esac` antes do `)`: este fecha o que está por fora dele.
       while (here()) cases.pop();
+      if (opened.length > 0 && opened[opened.length - 1].depth === depth) memo?.set(opened.pop().start, i);
       if (--depth === 0) return i;
     } else {
       word += ch;
@@ -672,7 +713,11 @@ function isCasePrefix(words) {
     const w = words[k++];
     if (w === "time") {
       while (words[k] === "-p" || words[k] === "--") k++;
-    } else if (w !== "coproc" && !CASE_PREFIX_WORDS.has(w)) return false;
+    } else if (w === "coproc") {
+      // `coproc NOME case …` (#14812): o NOME só existe antes de comando
+      // composto, e aqui a palavra seguinte é o `case`.
+      if (k === words.length - 1 && typeof words[k] === "string" && SHELL_NAME_RE.test(words[k])) k++;
+    } else if (!CASE_PREFIX_WORDS.has(w)) return false;
   }
   return true;
 }
@@ -709,14 +754,20 @@ function isCasePrefix(words) {
  * antes (corta o segmento no `(`).
  * `expandSubst` fica desligado no `keepShellHeredocBodies`, que procura o
  * pipeline do marcador de heredoc e não deve ver segmentos intercalados.
+ * `level` conta as recursões de substituição: a partir de `MAX_SUBST_DEPTH`
+ * a expansão para (o `$(` sem aspas volta a cortar o segmento no `(`, e o
+ * de dentro de aspas fica só na palavra), sem estourar a pilha.
  */
-function tokenizeShell(command, expandSubst = false) {
+function tokenizeShell(command, expandSubst = false, level = 0) {
+  if (level >= MAX_SUBST_DEPTH) expandSubst = false;
   const entries = [];
   /** Entradas das substituições do segmento corrente, emitidas antes dele. */
   let pending = [];
   const addSubst = (inner) => {
-    pending.push({ type: "open" }, ...tokenizeShell(inner, true), { type: "close" });
+    pending.push({ type: "open" }, ...tokenizeShell(inner, true, level + 1), { type: "close" });
   };
+  const memo = new Map();
+  const skipSubst = (at) => skipCommandSubst(command, at, 0, memo);
   let words = [];
   let word = "";
   let inWord = false;
@@ -830,7 +881,7 @@ function tokenizeShell(command, expandSubst = false) {
           continue;
         }
         if (expandSubst && command[j] === "$" && command[j + 1] === "(") {
-          const end = skipCommandSubst(command, j + 2);
+          const end = skipSubst(j + 2);
           if (end !== -1) {
             addSubst(command.slice(j + 2, end - 1));
             word += command.slice(j, end);
@@ -952,7 +1003,7 @@ function tokenizeShell(command, expandSubst = false) {
       // alvo indeterminado e volta ao `baseCwd` (`commitTargetDirs`), como
       // `-C "$(pwd)"` e `-C "$VAR"`. `$((…))` (aritmética) segue o caminho
       // de baixo.
-      const end = skipCommandSubst(command, i + 1);
+      const end = skipSubst(i + 1);
       if (end !== -1) {
         addSubst(command.slice(i + 1, end - 1));
         word += command.slice(i, end);

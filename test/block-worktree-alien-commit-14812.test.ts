@@ -91,6 +91,31 @@ describe("#14812: resíduos do tokenizador", () => {
     assertCommitAt("(cd ../wt; time -p -- case x in a) git commit;; esac)", wt);
     assertCommitAt("(cd ../wt; coproc case x in a) git commit;; esac)", wt);
     assertCommitAt("(cd ../wt; ! time -p case x in a) git commit;; esac)", wt);
+    // `coproc NOME case …`: o NOME antes do `case` (review da PR #14865).
+    assertCommitAt("(cd ../wt; coproc C case x in a) git commit;; esac)", wt);
+    assertCommitAt('(cd ../wt; echo "$(coproc C case x in a) :;; esac)"; git commit)', wt);
+  });
+
+  it("6. `$(` aninhado fundo não estoura a pilha e o commit de antes segue visto", () => {
+    // Antes: ~4000 níveis davam `RangeError`, o `runHook` capturava e
+    // PERMITIA o comando, com o `git -C ../wt commit` do início junto.
+    for (const n of [4000, 5000]) {
+      const nested = "$(".repeat(n) + "x" + ")".repeat(n);
+      assertCommitAt(`git -C ../wt commit -m x; echo ${nested}`, wt);
+      assertCommitAt(`git -C ../wt commit -m x; echo "${nested}"`, wt);
+    }
+    // Dentro do teto, o commit no fundo da substituição continua visto.
+    assertCommitAt(`echo ${"$(".repeat(10)}git -C ../wt commit${")".repeat(10)}`, wt);
+  });
+
+  it("7. `$(` não fechado repetido não tem custo quadrático", () => {
+    for (const c of ["git commit " + "$(a ".repeat(5000), 'git commit "' + "$(a ".repeat(5000)]) {
+      const t0 = performance.now();
+      assertCommitAt(c, [base]);
+      const ms = performance.now() - t0;
+      // Antes: ~4,3 s na branch da PR; 11 ms no master.
+      assert.ok(ms < 200, `${ms.toFixed(0)} ms`);
+    }
   });
 
   it("5. `git -C $(…) commit` sem aspas é commit, no diretório de partida", () => {
