@@ -21,7 +21,7 @@
  *                  daquele exit (CLI exit 0).
  * Erro de leitura/escrita do plano → CLI exit 2 (nunca vira `reawait` mudo).
  */
-import { writeFileAtomic } from "./atomic-write.ts";
+import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
 import { isMainModule, parseArgs } from "./cli-args.ts";
 import { readPlanJson } from "./plan-safe-backup.ts";
 
@@ -81,7 +81,7 @@ export function applyQueueReawait(planPath: string, pr: number, exitCode: number
     raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as ReawaitCounters) : {};
   const { decision, counters: next } = decideQueueReawait(counters, pr, exitCode);
   plan.ci_queue_reawaits = next;
-  writeFileAtomic(planPath, `${JSON.stringify(plan, null, 2)}\n`);
+  writePlanJsonAtomic(planPath, `${JSON.stringify(plan, null, 2)}\n`);
   return decision;
 }
 
