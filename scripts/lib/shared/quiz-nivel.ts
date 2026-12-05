@@ -1,7 +1,7 @@
 /**
  * scripts/lib/shared/quiz-nivel.ts
  *
- * Registro dos resultados do quiz "Qual seu nível no uso de IA?"
+ * Registro dos resultados do quiz "Qual seu nível no uso de chatbots de IA?"
  * (`/quiz/nivel-ia`, porta de entrada da aula gratuita de 17/12/2026 do
  * curso Delegue ao Claude). Pedido do editor em 04/12/2026: gravar o nível de
  * quem fez, com data e hora, e marcar à parte os testes do próprio editor.
@@ -9,7 +9,8 @@
  * A página manda `POST /quiz/nivel-ia/resultado` ao mostrar cada
  * resultado (inclusive o das rodadas extras). Nada pessoal é gravado: o
  * registro é montado por ALLOWLIST (nível, acertos, total, rodada, um id de
- * sessão aleatório gerado no navegador e a marca de teste do editor). A data
+ * sessão aleatório gerado no navegador, a marca de teste do editor e, desde
+ * 05/12/2026, a autoavaliação e as respostas da rodada). A data
  * e a hora são as do servidor, não as do navegador.
  *
  * A marca `dono` vem da própria página (o editor abre uma vez
@@ -57,7 +58,38 @@ export interface QuizNivelRecord {
   sessao: string;
   /** Teste do editor (navegador marcado com `?teste=1`). */
   dono: boolean;
+  /** Autoavaliação feita antes da primeira pergunta (1 básico, 2
+   * intermediário, 3 avançado). Pedido do editor em 05/12/2026, para medir a
+   * dificuldade do teste. Ausente nos registros de antes disso. */
+  auto?: 1 | 2 | 3;
+  /** Respostas DESTA rodada: [número da pergunta no pool, alternativa
+   * escolhida (0 = A … 3 = D), 1 se acertou]. Mede a dificuldade de cada
+   * pergunta. Ausente nos registros de antes de 05/12/2026. */
+  respostas?: QuizNivelResposta[];
 }
+
+export type QuizNivelResposta = [number, number, 0 | 1];
+
+/** Maior número de respostas numa rodada (a página manda até 8). */
+export const QUIZ_NIVEL_MAX_RESPOSTAS = 10;
+
+function parseRespostas(v: unknown): QuizNivelResposta[] | null {
+  if (!Array.isArray(v) || v.length < 1 || v.length > QUIZ_NIVEL_MAX_RESPOSTAS) return null;
+  const out: QuizNivelResposta[] = [];
+  const vistas = new Set<number>();
+  for (const r of v) {
+    if (!Array.isArray(r) || r.length !== 3) return null;
+    const [n, k, ok] = r;
+    if (!isInt(n) || n < 1 || n > 999 || vistas.has(n)) return null;
+    if (!isInt(k) || k < 0 || k > 3) return null;
+    if (ok !== 0 && ok !== 1) return null;
+    vistas.add(n);
+    out.push([n, k, ok]);
+  }
+  return out;
+}
+
+const isAuto = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
 
 const SESSAO_RE = /^[a-z0-9]{8,32}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -94,13 +126,21 @@ export type QuizNivelBuild =
 export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBuild {
   const o = obj(body);
   if (!o) return { ok: false, reason: "invalid_body" };
-  const { nivel, acertos, total, rodada, sessao, dono } = o;
+  const { nivel, acertos, total, rodada, sessao, dono, auto, respostas } = o;
   if (!isInt(total) || total < 1 || total > 100) return { ok: false, reason: "invalid_body" };
   if (!isInt(acertos) || acertos < 0 || acertos > total) return { ok: false, reason: "invalid_body" };
   if (!isInt(rodada) || rodada < 1 || rodada > 20) return { ok: false, reason: "invalid_body" };
   if (typeof sessao !== "string" || !SESSAO_RE.test(sessao)) return { ok: false, reason: "invalid_body" };
   if (typeof dono !== "boolean") return { ok: false, reason: "invalid_body" };
   if (nivel !== nivelPorAcertos(acertos, total)) return { ok: false, reason: "invalid_body" };
+  // Campos novos (05/12/2026) são opcionais: a página antiga em cache não manda.
+  if (auto !== undefined && !isAuto(auto)) return { ok: false, reason: "invalid_body" };
+  let resp: QuizNivelResposta[] | undefined;
+  if (respostas !== undefined) {
+    const r = parseRespostas(respostas);
+    if (!r || r.length > total) return { ok: false, reason: "invalid_body" };
+    resp = r;
+  }
   return {
     ok: true,
     record: {
@@ -114,6 +154,8 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
       rodada,
       sessao,
       dono,
+      ...(auto !== undefined ? { auto } : {}),
+      ...(resp ? { respostas: resp } : {}),
     },
   };
 }
@@ -137,6 +179,7 @@ export function parseQuizNivelRecord(x: unknown): QuizNivelRecord | null {
   if (o.nivel !== 1 && o.nivel !== 2 && o.nivel !== 3) return null;
   if (!isInt(o.acertos) || !isInt(o.total) || !isInt(o.rodada)) return null;
   if (typeof o.sessao !== "string" || typeof o.dono !== "boolean") return null;
+  const resp = o.respostas === undefined ? undefined : parseRespostas(o.respostas);
   return {
     v: QUIZ_NIVEL_RECORD_VERSION,
     criado_em: o.criado_em,
@@ -148,6 +191,8 @@ export function parseQuizNivelRecord(x: unknown): QuizNivelRecord | null {
     rodada: o.rodada,
     sessao: o.sessao,
     dono: o.dono,
+    ...(isAuto(o.auto) ? { auto: o.auto } : {}),
+    ...(resp ? { respostas: resp } : {}),
   };
 }
 
