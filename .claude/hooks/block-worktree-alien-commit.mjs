@@ -490,28 +490,148 @@ function skipDoubleQuoted(text, i) {
   return -1;
 }
 
-/** Índice logo depois do `)` que fecha a `$(` aberta antes de `i`, ou -1.
- * Dentro dela valem aspas simples, duplas (com `$(` aninhado) e parênteses. */
+/**
+ * Índice logo depois do `)` que fecha a `$(` aberta antes de `i`, ou -1.
+ * Dentro dela valem aspas simples, duplas (com `$(` aninhado), crase e
+ * parênteses.
+ *
+ * `case … esac` dentro da substituição (#14812): o `)` que fecha o padrão de
+ * um ramo não fecha a substituição. Antes, em `echo "$(case x in a) echo;;
+ * esac; git -C ../wt commit)"`, a busca parava no `)` de `a)` e o commit
+ * ficava de fora. Aqui uma pilha de `case` abertos (com a profundidade de
+ * parênteses em que cada um vive) segue as mesmas regras do `tokenizeShell`:
+ * `case` na posição de comando (`isCasePrefix`) abre, as duas palavras
+ * seguintes são o sujeito e o `in`, as palavras do padrão são só comparadas,
+ * o `(` opcional antes do padrão é pulado, `|` separa alternativas, o `)`
+ * fecha o padrão, `;;`/`;&`/`;;&` voltam ao padrão e `esac` (no lugar do
+ * padrão ou na posição de comando do corpo) fecha o `case`. Palavra com
+ * aspas, escape ou substituição nunca é palavra reservada.
+ */
 function skipCommandSubst(text, i) {
   let depth = 1;
+  /** `{ depth, state: "head"|"pattern"|"body", head, patternWords }` */
+  const cases = [];
+  /** Palavras do comando corrente (desde o último separador); `null` = com aspas. */
+  let segWords = [];
+  let word = "";
+  let inWord = false;
+  let quoted = false;
+  const top = () => cases[cases.length - 1];
+  const here = () => top()?.depth === depth;
+  const endWord = () => {
+    if (!inWord) return;
+    const w = quoted ? null : word;
+    word = "";
+    inWord = false;
+    quoted = false;
+    const c = here() ? top() : null;
+    if (c?.state === "head") {
+      // Sujeito e `in`.
+      if (++c.head === 2) c.state = "pattern";
+      segWords.push(w);
+      return;
+    }
+    if (c?.state === "pattern") {
+      if (w === "esac" && c.patternWords === 0) {
+        cases.pop();
+        segWords = ["esac"];
+        return;
+      }
+      c.patternWords++;
+      return;
+    }
+    if (c?.state === "body" && w === "esac" && segWords.length === 0) {
+      cases.pop();
+      segWords.push(w);
+      return;
+    }
+    if (w === "case" && isCasePrefix(segWords)) {
+      cases.push({ depth, state: "head", head: 0, patternWords: 0 });
+    }
+    segWords.push(w);
+  };
   while (i < text.length) {
     const ch = text[i];
-    if (ch === "\\") i += 2;
-    else if (ch === "'") {
+    const next = text[i + 1];
+    if (ch === "\\") {
+      inWord = true;
+      quoted = true;
+      i += 2;
+    } else if (ch === "'") {
       const j = text.indexOf("'", i + 1);
       if (j === -1) return -1;
+      inWord = true;
+      quoted = true;
       i = j + 1;
     } else if (ch === '"') {
       const j = skipDoubleQuoted(text, i + 1);
       if (j === -1) return -1;
+      inWord = true;
+      quoted = true;
       i = j + 1;
+    } else if (ch === "`") {
+      const j = skipBacktick(text, i + 1);
+      if (j === -1) return -1;
+      inWord = true;
+      quoted = true;
+      i = j + 1;
+    } else if (ch === "$" && next === "(") {
+      // Substituição aninhada (ou `$((…))`): pulada inteira, como uma palavra.
+      const j = skipCommandSubst(text, i + 2);
+      if (j === -1) return -1;
+      inWord = true;
+      quoted = true;
+      i = j;
+    } else if (ch === " " || ch === "\t" || ch === "\r") {
+      endWord();
+      i++;
+    } else if (ch === ";") {
+      endWord();
+      const c = here() ? top() : null;
+      i++;
+      if (c?.state === "body" && (next === ";" || next === "&")) {
+        // `;;`, `;&`, `;;&`: fim do ramo, volta ao padrão.
+        i++;
+        if (next === ";" && text[i] === "&") i++;
+        c.state = "pattern";
+        c.patternWords = 0;
+      }
+      segWords = [];
+    } else if (ch === "|") {
+      endWord();
+      // `a|b)`: alternativa do padrão, não pipe.
+      if (!(here() && top().state === "pattern")) segWords = [];
+      i++;
+    } else if (ch === "&" || ch === "\n") {
+      endWord();
+      segWords = [];
+      i++;
     } else if (ch === "(") {
-      depth++;
+      const hadWord = inWord;
+      endWord();
+      const c = here() ? top() : null;
+      // `(a)`: o `(` opcional antes do padrão é pulado.
+      if (!(c?.state === "pattern" && !hadWord && c.patternWords === 0)) depth++;
+      segWords = [];
       i++;
     } else if (ch === ")") {
+      endWord();
+      const c = here() ? top() : null;
       i++;
+      segWords = [];
+      if (c?.state === "pattern") {
+        // Fim do padrão: o corpo do ramo começa na posição de comando.
+        c.state = "body";
+        continue;
+      }
+      // `case` sem `esac` antes do `)`: este fecha o que está por fora dele.
+      while (here()) cases.pop();
       if (--depth === 0) return i;
-    } else i++;
+    } else {
+      word += ch;
+      inWord = true;
+      i++;
+    }
   }
   return -1;
 }
@@ -541,6 +661,23 @@ function backtickBody(raw, inDoubleQuotes) {
 const CASE_PREFIX_WORDS = new Set(["!", "{", "time", "if", "then", "elif", "else", "while", "until", "do"]);
 
 /**
+ * `true` quando as palavras antes de um `case` o deixam na posição de comando:
+ * só `CASE_PREFIX_WORDS`, mais `coproc` e as opções `-p`/`--` logo depois de
+ * `time` (#14812: `time -p case …` e `coproc case …` eram lidos como argumento,
+ * e o `)` do padrão fechava a subshell de fora).
+ */
+function isCasePrefix(words) {
+  let k = 0;
+  while (k < words.length) {
+    const w = words[k++];
+    if (w === "time") {
+      while (words[k] === "-p" || words[k] === "--") k++;
+    } else if (w !== "coproc" && !CASE_PREFIX_WORDS.has(w)) return false;
+  }
+  return true;
+}
+
+/**
  * Tokenizer de `shellEntries`, sem o tratamento de heredoc.
  *
  * `case … in … esac` (#14804): o `)` que fecha o padrão de um ramo (`a)`,
@@ -567,7 +704,9 @@ const CASE_PREFIX_WORDS = new Set(["!", "{", "time", "if", "then", "elif", "else
  * corrente e um `cd` de dentro não vaza. A palavra de fora guarda o texto cru
  * (com `$`/crase), e `commitTargetDirs` não resolve diretório com eles.
  * Aspas simples (`'$(x)'`, `` '`x`' ``) e `\$(`/`` \` `` não expandem. O
- * `$( … )` sem aspas segue o caminho de antes (corta o segmento no `(`).
+ * `$( … )` sem aspas (#14812) também entra assim quando colado a uma palavra
+ * fora do padrão de `case`; sem fim achado, e no padrão, segue o caminho de
+ * antes (corta o segmento no `(`).
  * `expandSubst` fica desligado no `keepShellHeredocBodies`, que procura o
  * pipeline do marcador de heredoc e não deve ver segmentos intercalados.
  */
@@ -630,7 +769,7 @@ function tokenizeShell(command, expandSubst = false) {
       }
     }
     words.push(w);
-    if (bare && w === "case" && words.slice(0, -1).every((p) => CASE_PREFIX_WORDS.has(p))) {
+    if (bare && w === "case" && isCasePrefix(words.slice(0, -1))) {
       ctx.push({ type: "case", state: "subject", patternWords: 0, depth: 0 });
     }
   };
@@ -733,6 +872,10 @@ function tokenizeShell(command, expandSubst = false) {
       i++;
       continue;
     }
+    // `esac` colado a um operador (`esac|git`, `esac;;`, #14812): fecha o
+    // `case` ANTES de o contexto do operador ser lido. Sem isso o `|` virava
+    // alternativa de padrão e o `;;` de um `case` de fora não era visto.
+    if (inWord && !wordQuoted && word === "esac" && "|&;()\n".includes(ch)) pushWord();
     const t = top();
     const inPattern = t?.type === "case" && t.state === "pattern";
     if (inPattern && ch === "|") {
@@ -800,6 +943,22 @@ function tokenizeShell(command, expandSubst = false) {
       pushSeg(ch);
       i++;
       continue;
+    }
+    if (expandSubst && ch === "(" && inWord && rawDollarAt === i - 1 && next !== "(") {
+      // `$( … )` sem aspas (#14812): como entre aspas, o conteúdo entra como
+      // subshell antes do segmento, e a palavra fica com o texto cru. Antes o
+      // `(` cortava o segmento: em `git -C $(pwd) commit` o git ficava sem
+      // subcomando e o commit passava sem checagem. Agora o `-C` com `$` é
+      // alvo indeterminado e volta ao `baseCwd` (`commitTargetDirs`), como
+      // `-C "$(pwd)"` e `-C "$VAR"`. `$((…))` (aritmética) segue o caminho
+      // de baixo.
+      const end = skipCommandSubst(command, i + 1);
+      if (end !== -1) {
+        addSubst(command.slice(i + 1, end - 1));
+        word += command.slice(i, end);
+        i = end;
+        continue;
+      }
     }
     if (ch === "(" || ch === ")") {
       pushSeg(ch);
