@@ -196,7 +196,7 @@ describe("buildFlatCardTexts (#5330 — textos dos slides sem foto, por modo)", 
     // do último slide dos carrosséis diários.
     const { cta } = buildFlatCardTexts("highlights", ["260810"]);
     assert.deepEqual(cta, buildDailyCarouselCtaText());
-    assert.equal(cta.kicker, "Assine grátis, direto no seu e-mail");
+    assert.equal(cta.kicker, "Newsletter grátis"); // #14841
   });
 });
 
