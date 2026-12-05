@@ -50,6 +50,8 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .op.certa{border-color:var(--teal);background:var(--tealbg)}.op.certa b{background:var(--teal);border-color:var(--teal);color:var(--bg)}
 .op.errada{border-color:var(--err);background:var(--errbg)}.op.errada b{background:var(--err);border-color:var(--err);color:var(--bg)}
 .op.apaga{opacity:.55}
+.op.sel{border-color:var(--ink);background:var(--tealbg)}.op.sel b{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.btn:disabled{opacity:.4;cursor:default}
 .fb{margin-top:20px;padding:16px 18px;border-radius:12px;background:var(--bg);border-left:4px solid var(--teal)}
 .fb.no{border-left-color:var(--err)}
 .fb strong{display:block;margin-bottom:4px}
@@ -130,10 +132,8 @@ const embaralha = a => { a = a.slice(); for (let i=a.length-1;i>0;i--){const j=M
 
 const vizinhos = n => GRUPOS.filter(g => g.includes(n)).flat();
 const bloqueadas = usadas => { const s = new Set(); usadas.forEach(n => { s.add(n); vizinhos(n).forEach(v => s.add(v)); }); return s; };
-const preparar = lista => lista.sort((a,b) => a.t-b.t || a.n-b.n).map(p => {
-  const ordem = embaralha([0,1,2,3]);
-  return {...p, op: ordem.map(i => p.op[i]), c: ordem.indexOf(p.c)};
-});
+// As alternativas ficam na ordem do pool: as explicações citam as letras (A a D).
+const preparar = lista => lista.sort((a,b) => a.t-b.t || a.n-b.n).map(p => ({...p}));
 
 function montarRodada(usadas = []){
   const base = bloqueadas(usadas);
@@ -191,10 +191,21 @@ function mostrar(){
      <p class="q" id="enunciado">${esc(p.q)}</p>
      <div class="ops" role="group" aria-labelledby="enunciado">` +
     p.op.map((t,k) => `<button class="op" data-k="${k}"><b>${"ABCD"[k]}</b><span>${esc(t)}</span></button>`).join('') +
-    `</div><div id="retorno"></div>`;
-  document.querySelectorAll(".op").forEach(b => b.addEventListener("click", () => responder(+b.dataset.k)));
+    `</div><div id="retorno"><div class="row"><button class="btn" id="confirmar" disabled>Confirmar resposta</button><span class="hint">Escolha uma alternativa e confirme</span></div></div>`;
+  sel = -1;
+  document.querySelectorAll(".op").forEach(b => b.addEventListener("click", () => escolher(+b.dataset.k)));
+  $("#confirmar").addEventListener("click", () => { if (sel >= 0) responder(sel); });
   $("#cartao").scrollIntoView({block:"nearest"});
   document.querySelector(".op").focus({preventScroll:true});
+}
+
+// Toque só seleciona; a resposta vale ao confirmar (evita resposta sem querer ao rolar a tela no celular).
+let sel = -1;
+function escolher(k){
+  if (acertos.length > i) return;
+  sel = k;
+  document.querySelectorAll(".op").forEach((b,j) => { b.classList.toggle("sel", j === k); b.setAttribute("aria-pressed", j === k ? "true" : "false"); });
+  $("#confirmar").disabled = false;
 }
 
 function responder(k){
@@ -204,6 +215,7 @@ function responder(k){
   acertos.push(certo);
   document.querySelectorAll(".op").forEach((b,j) => {
     b.disabled = true;
+    b.classList.remove("sel"); b.removeAttribute("aria-pressed");
     if (j === p.c) b.classList.add("certa");
     else if (j === k) b.classList.add("errada");
     else b.classList.add("apaga");
@@ -293,7 +305,8 @@ $("#comecar").addEventListener("click", iniciar);
 document.addEventListener("keydown", e => {
   if ($("#quiz").hidden) return;
   const k = "abcd1234".indexOf(e.key.toLowerCase());
-  if (k >= 0 && acertos.length === i){ e.preventDefault(); responder(k % 4); }
+  if (k >= 0 && acertos.length === i){ e.preventDefault(); escolher(k % 4); }
+  else if (e.key === "Enter" && acertos.length === i && sel >= 0 && document.activeElement?.id !== "confirmar"){ e.preventDefault(); responder(sel); }
   else if (e.key === "Enter" && acertos.length > i && document.activeElement?.id !== "seguir"){ e.preventDefault(); seguir(); }
 });
 }
