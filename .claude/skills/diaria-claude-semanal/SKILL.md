@@ -51,7 +51,8 @@ Peças: `scripts/claude-semanal-collect.ts` (coleta), `.claude/agents/claude-sem
 A janela de coleta começa 48h antes do menor entre o `feedsFetchedAt` da
 coleta (`01-candidates.json`) da última semana `sent` (o instante em que os
 feeds daquela semana foram lidos de fato) e o fim da janela daquela semana, e
-vai até o fim do dia do envio. Sem `feedsFetchedAt` legível, recua para o dia
+vai até o fim da sexta anterior ao envio (envio − 2 dias, 23:59 BRT, #14844):
+item publicado no sábado ou no domingo do envio entra na semana seguinte. Sem `feedsFetchedAt` legível, recua para o dia
 desse envio − 7 dias − 48h; sem nenhum envio anterior, 14 dias antes do envio.
 O `feedsFetchedAt` só muda quando os feeds são lidos: um `--merge` tardio
 atualiza o `collectedAt`, não a âncora. O `min` com o fim da janela anterior
@@ -60,8 +61,11 @@ coleta mas publicado depois, ou datado só pelo dia; a sobreposição é segura
 porque o dedup casa por várias chaves. Depois de uma semana perdida, nada entre
 a última coleta enviada e agora some. Se o domingo anterior não tem envio
 `sent` (ou a coleta dele não tem `feedsFetchedAt`), o collect imprime um banner
-(`banner` no JSON); repassar ao editor. O e-mail exibe só a semana do envio (os
-7 dias até o domingo).
+(`banner` no JSON); repassar ao editor. O e-mail exibe só a semana de sábado
+até a sexta anterior ao envio (`window.displayFirstDay` a `window.lastDay`; envio
+06/12 → `28/nov a 4/dez`, #14844), e o writer escolhe só itens com
+`published_at` nesse intervalo; o editor pode abrir exceção para aviso com
+prazo publicado fora dele.
 
 O dedup entre semanas não depende só da URL exata: casa também pelo título
 normalizado (24+ caracteres e não só uma data, para um título genérico não
