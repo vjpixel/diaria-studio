@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isMainModule, parseArgs } from './lib/cli-args.ts';
 import { normalizeIssues } from './lib/plan-issues-normalize.ts';
+import { notePlanWrite, reconcilePlanWithLocalShadow } from './lib/plan-local-shadow.ts';
 import { planEntryKey, planEntryRef } from './lib/plan-issue-ref.ts';
 import { PR_ACCOUNTED_STATUSES } from './lib/pr-terminal-state.ts';
 
@@ -70,12 +71,16 @@ function gh(args: string[]): unknown {
   return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', timeout: 30000 }));
 }
 function readPlan(path: string): Plan {
+  // #14813: desfaz a reversão do sync antes de ler (sombra local).
+  reconcilePlanWithLocalShadow(path);
   return JSON.parse(readFileSync(path, 'utf8')) as Plan;
 }
 function savePlan(path: string, plan: Plan): void {
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(plan, null, 2) + '\n');
+  const raw = JSON.stringify(plan, null, 2) + '\n';
+  writeFileSync(tmp, raw);
   renameSync(tmp, path);
+  notePlanWrite(path, raw);
 }
 /**
  * Read-modify-write with the read right before the write (#14584). The `gh`
