@@ -24,7 +24,7 @@
 --bg:light-dark(#FBFAF6,#171411);--ink:light-dark(#171411,#F3EFE6);--mute:light-dark(#5d564c,#b9b1a3);
 --teal:light-dark(#00807F,#3cc4c4);--tealbg:light-dark(#E3F3F2,#10302f);
 --bege:light-dark(#EBE5D0,#262019);--line:light-dark(#d9d2bd,#3a3328);
---err:light-dark(#a6402c,#e58a75);--errbg:light-dark(#f7e6e0,#3a1f19)}
+--err:light-dark(#a6402c,#e58a75);--warn:light-dark(#b08400,#e2b93b);--errbg:light-dark(#f7e6e0,#3a1f19)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
@@ -69,7 +69,7 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .noite span:last-of-type{color:var(--mute);white-space:nowrap}
 .trilho{grid-column:1/-1;height:10px;border-radius:5px;background:var(--line);overflow:hidden}
 .trilho i{display:block;height:100%;background:var(--teal);border-radius:5px}
-.noite.foco{font-weight:600}.noite.foco .trilho i{background:var(--err)}
+.noite.parcial .trilho i{background:var(--warn)}.noite.foco{font-weight:600}.noite.foco .trilho i{background:var(--err)}
 .nota{font-size:13px;color:var(--mute);margin-top:36px}
 .nota a{color:var(--teal)}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--teal);text-decoration:underline;cursor:pointer}
@@ -297,7 +297,7 @@ function resultado(){
       <div class="card">
         <p class="count" style="margin-bottom:0">Seus acertos em cada área${total > TOTAL ? `, com ${total} respostas` : ""}</p>
         <div class="noites">` +
-        porArea.map(x => `<div class="noite ${x.t===destacar?'foco':''}">
+        porArea.map(x => `<div class="noite ${x.t===destacar?'foco':(x.certas<x.total?'parcial':'')}">
             <span>${AREAS[x.t]}</span><span>${x.certas} de ${x.total}</span>
             <div class="trilho"><i style="width:${x.total ? Math.round(100*x.certas/x.total) : 0}%"></i></div>
           </div>`).join('') +
