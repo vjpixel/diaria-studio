@@ -1,7 +1,7 @@
 /**
  * scripts/lib/shared/quiz-nivel.ts
  *
- * Registro dos resultados do quiz "Qual seu nível no uso de IA?"
+ * Registro dos resultados do quiz "Qual seu nível no uso de chatbots de IA?"
  * (`/quiz/nivel-ia`, porta de entrada da aula gratuita de 17/12/2026 do
  * curso Delegue ao Claude). Pedido do editor em 04/12/2026: gravar o nível de
  * quem fez, com data e hora, e marcar à parte os testes do próprio editor.
