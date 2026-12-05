@@ -20,8 +20,8 @@
  *      (`splitIntoParagraphCards`), quebrado em
  *      até 2 blocos visuais DENTRO do mesmo card quando houver ponto de corte
  *      viável (`splitParagraphIntoTwoBlocks`, #6136 item 2).
- *   5. CTA — texto puro, mesmo copy de `INSTAGRAM_CTA_LINE`
- *      (`social-cta-lines.ts`) pra não divergir do texto que a legenda já usa.
+ *   5. CTA — texto puro, `DAILY_CAROUSEL_CTA_TITLE` (#14841; até 05/12/2026 era o copy de `INSTAGRAM_CTA_LINE`)
+ *      — a legenda segue com `INSTAGRAM_CTA_LINE` (`social-cta-lines.ts`), o card não.
  *
  * Os 4 slides SEM foto (2-5) reusam o layout `buildFlatCardSvg`/`renderFlatCard`
  * de `weekly-flat-card.ts` (paleta clara canônica; título/corpo em TAMANHO
@@ -51,7 +51,7 @@ import {
   type FlatCardText,
   type FlatCardLayout,
 } from "./weekly-flat-card.ts";
-import { INSTAGRAM_CTA_LINE, splitBodyAndTags } from "./social-cta-lines.ts";
+import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
 import type { CarouselCtaOverride } from "./instagram-test-override.ts"; // #8681
 import { acquireLock, releaseLock } from "./file-lock.ts";
@@ -276,7 +276,21 @@ export const DAILY_CAROUSEL_MICRO_CTA = "Segue pra não perder amanhã";
  * pequena, no topo, cor de marca — não compete visualmente com o texto
  * principal (mesma classe de risco que a issue pede pra evitar).
  */
-export const DAILY_CAROUSEL_CTA_KICKER = "Assine grátis, direto no seu e-mail";
+export const DAILY_CAROUSEL_CTA_KICKER = "Newsletter grátis";
+
+/**
+ * (#14841) Corpo do slide de CTA final, desde 05/12/2026: UM pedido só
+ * (assinar), o motivo (o que chega, com que frequência, quanto tempo) e o @ em
+ * negrito, porque quem recebe o carrossel por DM/Stories vê o card sem a
+ * legenda. Substitui `INSTAGRAM_CTA_LINE` no CARD (a legenda segue com ela):
+ * o card antigo fazia três pedidos ao mesmo tempo (assine, link da bio,
+ * segue). Sem linha secundária de "salvar" (decisão do editor no gate do
+ * 26w49). Já vem com a quebra de parágrafo explícita, então não passa por
+ * `splitParagraphIntoTwoBlocks`. Vale pro diário e pra retro semanal (fonte
+ * única desde 25/10/2026).
+ */
+export const DAILY_CAROUSEL_CTA_TITLE =
+  "As notícias de IA que importam, no seu e-mail todo dia útil. 5 minutos de leitura.\n\nAssine pelo link no perfil **@diar.ia.br**.";
 
 /**
  * (#9790) Tamanho mínimo, em caracteres visíveis (sem os `**` de marcação),
@@ -470,7 +484,9 @@ export function buildCarouselSlideTexts(
 export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | null): FlatCardText {
   return {
     kicker: ctaOverride?.kicker ?? DAILY_CAROUSEL_CTA_KICKER,
-    title: splitParagraphIntoTwoBlocks(ctaOverride?.title ?? INSTAGRAM_CTA_LINE),
+    // #14841: override de teste (#8681) segue passando pela quebra em 2 blocos;
+    // o texto padrão já traz a quebra explícita.
+    title: ctaOverride?.title ? splitParagraphIntoTwoBlocks(ctaOverride.title) : DAILY_CAROUSEL_CTA_TITLE,
     footer: "diar.ia.br",
   };
 }
