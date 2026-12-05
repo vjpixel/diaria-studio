@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildQuizNivelRecord,
+  parseQuizNivelRecord,
   nivelPorAcertos,
   brtHora,
   QUIZ_NIVEL_KV_PREFIX,
@@ -96,6 +97,31 @@ describe("quiz nível: buildQuizNivelRecord", () => {
     }
     assert.equal(buildQuizNivelRecord([1, 2], NOW).ok, false);
     assert.equal(buildQuizNivelRecord(null, NOW).ok, false);
+  });
+
+  it("grava autoavaliação e respostas da rodada (opcionais)", () => {
+    const respostas = [[38, 2, 1], [7, 0, 0]];
+    const r = buildQuizNivelRecord(corpo({ auto: 3, respostas }), NOW);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.equal(r.record.auto, 3);
+    assert.deepEqual(r.record.respostas, respostas);
+    // A leitura do KV mantém os campos novos.
+    assert.deepEqual(parseQuizNivelRecord(JSON.parse(JSON.stringify(r.record))), r.record);
+    const sem = buildQuizNivelRecord(corpo(), NOW);
+    assert.ok(sem.ok && !("auto" in sem.record) && !("respostas" in sem.record));
+    for (const over of [
+      { auto: 0 },
+      { auto: "3" },
+      { respostas: [] },
+      { respostas: [[38, 4, 1]] },
+      { respostas: [[38, 2, 2]] },
+      { respostas: [[38, 2, 1], [38, 1, 0]] },
+      { respostas: [[38, 2]] },
+      { respostas: Array.from({ length: 9 }, (_, k) => [k + 1, 0, 1]) },
+    ]) {
+      assert.equal(buildQuizNivelRecord(corpo(over), NOW).ok, false, JSON.stringify(over));
+    }
   });
 
   it("nível pela proporção, como na página", () => {

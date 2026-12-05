@@ -90,7 +90,15 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
     <h1>Qual seu nível no uso de IA?</h1>
     <p class="lead">Oito situações de trabalho, como montar uma proposta, fechar o relatório do mês ou responder um cliente. Escolha o que você faria. No fim, você vê o seu nível e o ponto em que está o seu maior ganho. Se quiser, depois do resultado dá para responder até mais duas rodadas de 8 perguntas, e o nível passa a considerar todas as respostas.</p>
     <p class="meta">Cerca de 4 minutos · sem cadastro · você vê a resposta certa a cada pergunta</p>
-    <div class="row"><button class="btn" id="comecar">Começar</button></div>
+    <div class="card">
+      <p class="q" id="auto-q">Antes de começar: como você descreve o seu uso de IA hoje?</p>
+      <div class="ops" role="radiogroup" aria-labelledby="auto-q">
+        <button class="op auto" data-a="1" role="radio" aria-checked="false"><b>1</b><span><strong>Básico:</strong> uso como um chat. Pergunto e ajusto a resposta na mão.</span></button>
+        <button class="op auto" data-a="2" role="radio" aria-checked="false"><b>2</b><span><strong>Intermediário:</strong> sei pedir bem e conferir, mas repito as instruções a cada tarefa.</span></button>
+        <button class="op auto" data-a="3" role="radio" aria-checked="false"><b>3</b><span><strong>Avançado:</strong> deixo o meu jeito de trabalhar guardado na IA e peço tarefas inteiras.</span></button>
+      </div>
+      <div class="row"><button class="btn" id="comecar" disabled>Começar</button><span class="hint" id="auto-hint">Escolha uma opção para começar</span></div>
+    </div>
     <p class="nota">O teste avalia o uso de IA em conversa, como no ChatGPT, no Gemini e no Claude. Ferramentas que trabalham direto nos arquivos do seu computador, como o Codex e o Claude Code, ficam de fora.</p>
   </section>
 
@@ -118,10 +126,14 @@ try {
 const DONO = (() => { try { return localStorage.getItem(MARCA) === "1"; } catch (e) { return false; } })();
 const novaSessao = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, "0")).join("");
 let sessao = novaSessao(), rodadaN = 1;
+// Autoavaliação (1 a 3), escolhida na tela inicial; serve para medir a dificuldade do teste.
+let auto = 0;
+// Respostas da rodada atual: [número da pergunta no pool, alternativa escolhida, 1 se acertou].
+let respostas = [];
 function registrar(nivel, acertos, total){
   try {
     fetch("/quiz/nivel-ia/resultado", {method:"POST", headers:{"Content-Type":"application/json"}, keepalive:true,
-      body: JSON.stringify({nivel, acertos, total, rodada: rodadaN, sessao, dono: DONO})}).catch(() => {});
+      body: JSON.stringify({nivel, acertos, total, rodada: rodadaN, sessao, dono: DONO, ...(auto ? {auto} : {}), respostas})}).catch(() => {});
   } catch (e) {}
 }
 const PESO = {D1:15,D2:20,D3:15,D4:18,D5:15,D6:17};
@@ -173,7 +185,7 @@ let historico = [], rodada = [], i = 0, acertos = [];
 const restantes = () => P.filter(p => !bloqueadas(historico.map(h => h.p.n)).has(p.n)).length;
 
 function abrirRodada(){
-  i = 0; acertos = [];
+  i = 0; acertos = []; respostas = [];
   $("#inicio").hidden = true; $("#resultado").hidden = true; $("#quiz").hidden = false;
   mostrar();
 }
@@ -215,6 +227,7 @@ function responder(k){
   if (acertos.length > i) return;
   const certo = k === p.c;
   acertos.push(certo);
+  respostas.push([p.n, k, certo ? 1 : 0]);
   document.querySelectorAll(".op").forEach((b,j) => {
     b.disabled = true;
     b.classList.remove("sel"); b.removeAttribute("aria-pressed");
@@ -293,14 +306,19 @@ function resultado(){
       ${oferta}
       ${mais}
       <div class="row"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
-      <p class="nota">Guardamos só o nível, os acertos, a data e a hora deste resultado, sem nenhum dado seu.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
+      <p class="nota">Guardamos só a sua autoavaliação, as respostas, o nível, a data e a hora deste resultado, sem nenhum dado seu.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
     </div>`;
   $("#refazer").addEventListener("click", iniciar);
   $("#mais")?.addEventListener("click", maisPerguntas);
   r.scrollIntoView({block:"start"});
 }
 
-$("#comecar").addEventListener("click", iniciar);
+document.querySelectorAll(".op.auto").forEach(b => b.addEventListener("click", () => {
+  auto = +b.dataset.a;
+  document.querySelectorAll(".op.auto").forEach(x => { x.classList.toggle("sel", x === b); x.setAttribute("aria-checked", x === b ? "true" : "false"); });
+  $("#comecar").disabled = false; $("#auto-hint").hidden = true;
+}));
+$("#comecar").addEventListener("click", () => { if (auto) iniciar(); });
 document.addEventListener("keydown", e => {
   if ($("#quiz").hidden) return;
   const k = "abcd1234".indexOf(e.key.toLowerCase());
