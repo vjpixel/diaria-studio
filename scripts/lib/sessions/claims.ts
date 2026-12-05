@@ -12,7 +12,7 @@
  */
 
 import { dirname, join, resolve } from "node:path";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { withFileLock } from "../file-lock.ts";
 import { formatIssueRef, type IssueRef, legacyIssueNumber, normalizeRepoSlug } from "../issue-repos.ts";
@@ -36,7 +36,8 @@ import {
   writeJsonSafe,
   writeJsonSafeWithCas,
 } from "./store.ts";
-import { heartbeat, listActiveSessions, registerSession, sessionLifecycleLogPath } from "./registry.ts";
+import { heartbeat, listActiveSessions, registerSession } from "./registry.ts";
+import { readSessionLifecycleLog } from "../session-lifecycle-io.ts";
 
 /**
  * Motivo do resultado de `claimIssueCheckAndSet` (#6236). `ok: true` cobre
@@ -727,9 +728,11 @@ export function sessionHasEndedEvent(
   tag: string = machineTag(),
 ): boolean {
   try {
-    const logPath = sessionLifecycleLogPath(repoRoot);
-    if (!existsSync(logPath)) return false;
-    for (const line of readFileSync(logPath, "utf8").split("\n")) {
+    // #14762: o `ended` pode estar no shard de OUTRA máquina (`end` grava no
+    // shard do host executor, #14698) ou no legado anterior à migração. Ler só
+    // o shard local deixava o heartbeat da máquina dona ressuscitar a sessão.
+    const raw = readSessionLifecycleLog(join(repoRoot, "data", "session-lifecycle.jsonl"));
+    for (const line of raw.split("\n")) {
       if (!line.includes(sessionId)) continue;
       try {
         const ev = JSON.parse(line) as Partial<SessionLifecycleEvent>;
