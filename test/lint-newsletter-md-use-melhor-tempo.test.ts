@@ -17,6 +17,7 @@ import {
   stripUseMelhorTempo,
   USE_MELHOR_TEMPO_RE,
 } from "../scripts/lint-newsletter-md.ts";
+import { hasUseMelhorTempoEstimate } from "../scripts/lib/lint-checks/use-melhor-tempo.ts"; // #14822
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -124,6 +125,46 @@ describe("stripUseMelhorTempo (#14718)", () => {
   it("tira '(2 min de leitura)' e '(~30 min)'", () => {
     assert.equal(stripUseMelhorTempo("Resumo (2 min de leitura)"), "Resumo");
     assert.equal(stripUseMelhorTempo("Guia (~30 min)"), "Guia");
+  });
+  it("tira o tilde que fecha oração no meio do texto (formatos reais de 260617/260618)", () => {
+    assert.equal(
+      stripUseMelhorTempo("Casual, ~10 min. Do acesso básico a truques de prompt."),
+      "Casual. Do acesso básico a truques de prompt.",
+    );
+    assert.equal(
+      stripUseMelhorTempo("Tutorial passo a passo para montar um classificador, ~40 min."),
+      "Tutorial passo a passo para montar um classificador.",
+    );
+  });
+});
+
+describe("stripUseMelhorTempo (#14822) — duração que é conteúdo fica intacta", () => {
+  const CONTEUDO = [
+    "Curso com aulas de ~10 min sobre prompts.",
+    "Série de vídeos — 5 min cada, sobre agentes.",
+    "Monte um agente em 4 etapas (15 min cada) no Claude.",
+    "Monte um agente em 4 etapas (15 min cada).",
+    "Em ~5 min você configura o agente.",
+    "A latência caiu para ~2 min",
+    "A latência caiu para ~2 min, segundo a empresa.",
+  ];
+  for (const t of CONTEUDO) {
+    it(`não mexe em: ${t}`, () => {
+      assert.equal(stripUseMelhorTempo(t), t);
+      assert.equal(hasUseMelhorTempoEstimate(t), false);
+    });
+  }
+  it("tira a estimativa do fim e preserva a duração do meio no mesmo texto", () => {
+    assert.equal(
+      stripUseMelhorTempo("Curso com aulas de ~10 min sobre prompts (30 min)."),
+      "Curso com aulas de ~10 min sobre prompts.",
+    );
+  });
+  it("checkUseMelhorSemTempo não acusa item cuja duração é conteúdo", () => {
+    const md = wrapInUseMelhor(
+      makeUseMelhorItemInline("Curso", "https://example.com/c", "Curso com aulas de ~10 min sobre prompts."),
+    );
+    assert.equal(checkUseMelhorSemTempo(md).ok, true);
   });
   it("texto sem tempo volta intacto (inclusive 'minutos' por extenso)", () => {
     const t = "Em 10 minutos você configura o agente.  ";
