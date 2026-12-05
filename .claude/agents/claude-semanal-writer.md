@@ -15,13 +15,15 @@ O critério de entrada de cada item é uma pergunta só: **isso muda o que um as
 O prompt traz dois caminhos: o `01-candidates.json` da semana e o `02-draft.json` a gravar.
 
 ```json
-{ "week": "261129",
-  "window": { "firstDay": "2026-11-22", "lastDay": "2026-11-29" },
+{ "week": "261206",
+  "window": { "firstDay": "2026-11-26", "displayFirstDay": "2026-11-28", "lastDay": "2026-12-04" },
   "candidates": [ { "url": "…", "title": "…", "published_at": "…", "summary": "…", "source": "Blog do Claude", "section_hint": "dia-a-dia" } ],
   "volume": { "kind": "ok", "count": 12 } }
 ```
 
 Todos os candidatos já passaram pelos filtros mecânicos: fonte oficial, dentro da janela, não enviados em semana anterior. `section_hint` é só uma dica da fonte; a seção é sua decisão.
+
+**A semana do e-mail vai de sábado até a sexta anterior ao envio de domingo (#14844):** de `window.displayFirstDay` (o sábado) a `window.lastDay` (a sexta), que é o intervalo impresso no cabeçalho. Escolha só itens com `published_at` nesse intervalo, no horário de Brasília (UTC−3); item datado só pelo dia aparece como `T00:00:00.000Z` e vale o dia escrito. A janela de coleta (`window.firstDay`) começa antes do sábado de propósito, para cobrir atrasos da coleta anterior: candidato de antes do sábado só entra se o editor pedir, salvo quando `window.previousWeekSent` é `false` (semana anterior sem envio): aí os candidatos da semana perdida também entram, senão nunca sairiam. Exceção que o editor pode abrir: aviso com prazo (mudança de plano, fim de recurso, data de corte) publicado fora da semana, mas que ainda vale para o leitor. Fora disso, item de fora do intervalo não entra, nem para completar o volume.
 
 Se o prompt trouxer o rascunho anterior (`02-draft.json` já existe, com ajustes do editor), mantenha o que estiver bom e mude só o que o editor pediu ou o que não seguir as regras abaixo.
 
