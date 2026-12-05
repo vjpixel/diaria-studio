@@ -2,7 +2,7 @@
 import { normalizeIssues } from "./plan-issues-normalize.ts";
 import { isStudioIssueKey, issueKeyOfPlanEntry, toIssueKey } from "./issue-key.ts";
 import { readPlanJson } from "./plan-safe-backup.ts";
-import { writeFileAtomic } from "./atomic-write.ts";
+import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
 
 /**
  * Marcos de timeline que `recordUnitTimeline` grava (#12011). Fonte ÚNICA: o
@@ -59,5 +59,5 @@ export function recordTrainMergedTimeline(planPath: string, prs: readonly number
     .map(issueKeyOfPlanEntry)
     .filter((k): k is NonNullable<typeof k> => k !== null && isStudioIssueKey(k));
   const next = recordUnitTimeline(read.plan, ids, "merged", timestamp);
-  if (JSON.stringify(next) !== JSON.stringify(read.plan)) writeFileAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
+  if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
 }
