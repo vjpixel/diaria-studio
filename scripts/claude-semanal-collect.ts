@@ -10,8 +10,9 @@
  *
  * Janela: de min(`feedsFetchedAt` da coleta da última semana `sent`, fim da
  * janela dela) − 48h (fallback: dia desse envio − 7 dias − 48h; sem envio
- * anterior: envio − 14 dias) até o fim do dia do envio
- * (`resolveClaudeSemanalWeek`). Semana anterior sem `sent`, ou coleta anterior
+ * anterior: envio − 14 dias) até o fim da sexta anterior ao envio (envio − 2
+ * dias, 23:59 BRT, #14844; `resolveClaudeSemanalWeek`). A semana exibida no
+ * e-mail é de sábado a sexta (`window.displayFirstDay` a `window.lastDay`). Semana anterior sem `sent`, ou coleta anterior
  * sem `feedsFetchedAt` legível, sai num banner.
  *
  * `feedsFetchedAt` é gravado só quando os feeds são lidos de fato; um
@@ -82,6 +83,8 @@ export interface CandidatesFile {
     end: string;
     firstDay: string;
     lastDay: string;
+    /** Sábado da semana exibida (#14844): o e-mail cobre `displayFirstDay` a `lastDay` (a sexta). */
+    displayFirstDay: string;
     anchor: ClaudeSemanalWeek["windowAnchor"];
     lastSentWeek: string | null;
     previousWeekSent: boolean;
@@ -226,6 +229,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
       end: week.windowEnd,
       firstDay: week.firstDay,
       lastDay: week.lastDay,
+      displayFirstDay: week.displayFirstDay,
       anchor: week.windowAnchor,
       lastSentWeek: week.lastSentWeek,
       previousWeekSent: week.previousWeekSent,

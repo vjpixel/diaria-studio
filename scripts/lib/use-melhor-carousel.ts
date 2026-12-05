@@ -70,8 +70,8 @@ export const USE_MELHOR_COVER_KICKER = "USE MELHOR";
  * convite a compartilhar a dica — mais amplo que "mande para alguém", serve
  * tanto pra enviar a uma pessoa quanto pra repostar no próprio perfil. A frase
  * de follow fica (`INSTAGRAM_FOLLOW_SENTENCE`, fonte única com a legenda).
- * Vale SÓ pro slide: a legenda do 4º post e os carrosséis D1/D2/D3 seguem com
- * `INSTAGRAM_CTA_LINE`. O override de teste (#8681, `cta_slide.title`) continua
+ * Vale SÓ pro slide: a legenda do 4º post segue com `INSTAGRAM_CTA_LINE`, e o
+ * card final dos carrosséis D1/D2/D3 usa `DAILY_CAROUSEL_CTA_TITLE` (#14841). O override de teste (#8681, `cta_slide.title`) continua
  * vencendo quando presente.
  */
 export const USE_MELHOR_CAROUSEL_CTA_TITLE =

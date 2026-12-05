@@ -24,7 +24,7 @@
 --bg:light-dark(#FBFAF6,#171411);--ink:light-dark(#171411,#F3EFE6);--mute:light-dark(#5d564c,#b9b1a3);
 --teal:light-dark(#00807F,#3cc4c4);--tealbg:light-dark(#E3F3F2,#10302f);
 --bege:light-dark(#EBE5D0,#262019);--line:light-dark(#d9d2bd,#3a3328);
---err:light-dark(#a6402c,#e58a75);--errbg:light-dark(#f7e6e0,#3a1f19)}
+--err:light-dark(#a6402c,#e58a75);--warn:light-dark(#b08400,#e2b93b);--errbg:light-dark(#f7e6e0,#3a1f19)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
@@ -57,7 +57,7 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .fb strong{display:block;margin-bottom:4px}
 .fb p{margin:0}
 .fb .fonte{margin-top:8px;font-size:14px;color:var(--mute)}.fb .fonte a{color:inherit}
-.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:24px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:24px}.row.centro{justify-content:center}
 .btn{font:inherit;font-weight:600;font-size:17px;border:0;border-radius:999px;padding:14px 28px;min-height:50px;cursor:pointer;background:var(--ink);color:var(--bg)}
 .btn.sec{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
 .hint,.res .hint{font-size:13px;color:var(--mute)}
@@ -69,7 +69,7 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .noite span:last-of-type{color:var(--mute);white-space:nowrap}
 .trilho{grid-column:1/-1;height:10px;border-radius:5px;background:var(--line);overflow:hidden}
 .trilho i{display:block;height:100%;background:var(--teal);border-radius:5px}
-.noite.foco{font-weight:600}.noite.foco .trilho i{background:var(--err)}
+.noite.parcial .trilho i{background:var(--warn)}.noite.foco{font-weight:600}.noite.foco .trilho i{background:var(--err)}
 .nota{font-size:13px;color:var(--mute);margin-top:36px}
 .nota a{color:var(--teal)}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--teal);text-decoration:underline;cursor:pointer}
@@ -265,7 +265,7 @@ function resultado(){
       <h2 style="font-size:clamp(24px,4vw,30px)">Aula gratuita e ao vivo: quinta, 17 de dezembro, às 19h</h2>
       <p>Em 2 horas, você vê na prática como passar uma tarefa do seu trabalho para a IA: do pedido em uma linha à conferência antes de mandar o resultado ao cliente. A demonstração é no Claude, e o método vale para a IA que você usa.</p>
       ${foco ? `<p>Leve a sua dúvida sobre ${AREAS_TXT[foco.t]}, o ponto em que você mais errou aqui: as perguntas ficam para o fim da aula.</p>` : ""}
-      <div class="row"><div class="cta"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div></div>
+      <div class="row centro"><div class="cta"><a class="btn" href="${LINK_AULA}" target="_blank" rel="noopener">Quero me inscrever</a><span class="hint">Inscrição gratuita.</span></div></div>
     </div>`;
   if (taxa <= 4/8){
     nivel = 1; titulo = "Nível básico";
@@ -285,7 +285,7 @@ function resultado(){
   const sobra = restantes(), proxima = Math.min(TOTAL, sobra);
   // Rodadas extras: convite discreto depois da oferta, com o limite à vista (até MAX_RODADAS).
   const mais = rodadaN < MAX_RODADAS && sobra >= 4
-    ? `<p class="nota" style="margin-top:28px">Quer testar com outras situações? <button class="link" id="mais">Responder mais ${proxima} perguntas</button> (rodada ${rodadaN + 1} de ${MAX_RODADAS}). O nível passa a considerar as ${total + proxima} respostas.</p>`
+    ? `<p class="nota" style="margin-top:28px">Quer testar com outras situações? <button class="link" id="mais">Responder mais ${proxima} perguntas</button> (rodada ${rodadaN + 1} de ${MAX_RODADAS}). O nível passa a considerar as ${total + proxima} respostas e você tem um diagnóstico mais preciso de cada área.</p>`
     : (rodadaN > 1 ? `<p class="nota" style="margin-top:28px">Você fez ${rodadaN} rodadas. Este é o seu resultado final, com ${total} respostas.</p>` : "");
 
   $("#quiz").hidden = true;
@@ -297,7 +297,7 @@ function resultado(){
       <div class="card">
         <p class="count" style="margin-bottom:0">Seus acertos em cada área${total > TOTAL ? `, com ${total} respostas` : ""}</p>
         <div class="noites">` +
-        porArea.map(x => `<div class="noite ${x.t===destacar?'foco':''}">
+        porArea.map(x => `<div class="noite ${x.t===destacar?'foco':(x.certas<x.total?'parcial':'')}">
             <span>${AREAS[x.t]}</span><span>${x.certas} de ${x.total}</span>
             <div class="trilho"><i style="width:${x.total ? Math.round(100*x.certas/x.total) : 0}%"></i></div>
           </div>`).join('') +
@@ -305,7 +305,7 @@ function resultado(){
       </div>
       ${oferta}
       ${mais}
-      <div class="row"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
+      <div class="row centro"><button class="btn sec" id="refazer">Recomeçar do zero</button></div>
       <p class="nota">Guardamos só a sua autoavaliação, as respostas, o nível, a data e a hora deste resultado, sem nenhum dado seu.${DONO ? " Este navegador está marcado como teste do editor." : ""}</p>
     </div>`;
   $("#refazer").addEventListener("click", iniciar);

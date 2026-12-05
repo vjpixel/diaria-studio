@@ -114,8 +114,11 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
         { url: "https://claude.com/blog/depois-da-coleta-anterior", published_at: "2026-11-29T05:00:00Z" },
       ]),
     });
-    assert.equal(out.window.start, "2026-11-26T20:00:00.000Z");
+    assert.equal(out.window.start, "2026-11-26T03:00:00.000Z", "coleta de sábado ancora no fim da sexta (#14844)");
     assert.equal(out.window.anchor, "coleta-do-ultimo-envio");
+    assert.equal(out.window.end, "2026-12-05T03:00:00.000Z", "janela fecha no fim da sexta 04/12 (#14844)");
+    assert.equal(out.window.displayFirstDay, "2026-11-28", "o writer recebe o sábado da semana exibida (#14844)");
+    assert.equal(out.window.lastDay, "2026-12-04");
     assert.deepEqual(out.candidates.map((c) => c.url), ["https://claude.com/blog/depois-da-coleta-anterior"]);
     assert.deepEqual(out.already_sent.map((c) => c.url), [VISTO], "a sobreposição de 48h é coberta pelo dedup");
   });
@@ -171,9 +174,9 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
 
   it("a âncora usa o fim da janela anterior quando a coleta veio muito depois dele (min), com 48h de folga", () => {
     // Coleta da semana 261129 lida só na quarta 12-02: sem o min, a janela nova começaria na segunda 12:00Z
-    // e perderia o item de segunda 08:00 BRT (11:00Z).
+    // e perderia o item de segunda 08:00 BRT (11:00Z). Desde o #14844 o fim da janela de 261129 é a sexta 27/11.
     const w = resolveClaudeSemanalWeek(NEXT, 0, [WEEK], (wk) => (wk === WEEK ? "2026-12-02T12:00:00.000Z" : null));
-    assert.equal(w.windowStart, "2026-11-28T03:00:00.000Z");
+    assert.equal(w.windowStart, "2026-11-26T03:00:00.000Z", "fim da sexta 27/11 (#14844) − 48h");
     assert.ok(Date.parse(w.windowStart) <= Date.parse("2026-11-30T11:00:00Z"));
   });
 
@@ -187,7 +190,7 @@ describe("A1 — janela ancorada na coleta do último envio", () => {
       now: () => new Date("2026-12-12T15:00:00.000Z"),
       deps: feed([{ url: "https://claude.com/blog/semana-perdida", published_at: "2026-12-01T12:00:00Z" }]),
     });
-    assert.equal(out.window.start, "2026-11-26T20:00:00.000Z");
+    assert.equal(out.window.start, "2026-11-26T03:00:00.000Z", "coleta de sábado ancora no fim da sexta (#14844)");
     assert.deepEqual(out.candidates.map((c) => c.url), ["https://claude.com/blog/semana-perdida"]);
     assert.match(out.banner ?? "", /semana anterior não tem envio registrado/);
   });
