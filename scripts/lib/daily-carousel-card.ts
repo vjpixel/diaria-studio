@@ -251,7 +251,7 @@ export function carouselCardsParagraphCountProblem(destaque: string, sectionId: 
  * Handle + micro-CTA dos slides de PARÁGRAFO do carrossel diário (#6086
  * itens a/b — padrões 7/8 de `context/instagram-benchmarks-5815.md`, que o
  * #6005 Parte B não implementou). Nunca aplicados ao slide de CTA — lá o
- * handle já aparece no `INSTAGRAM_CTA_LINE`/footer do slide, e um segundo
+ * handle já aparece no corpo (`DAILY_CAROUSEL_CTA_TITLE`, #14841), e um segundo
  * convite a seguir seria redundante (a própria issue #6086 pede isso).
  *
  * Copy do micro-CTA é autoral deste projeto (não copiado de nenhuma conta de
@@ -263,18 +263,10 @@ export const DAILY_CAROUSEL_HANDLE = "@diar.ia.br";
 export const DAILY_CAROUSEL_MICRO_CTA = "Segue pra não perder amanhã";
 
 /**
- * (#6136 item 3) Kicker do slide de CTA final — upgrade de "Newsletter
- * grátis" pra uma chamada explícita de ASSINATURA. O COPY desse slide
- * (`INSTAGRAM_CTA_LINE`) é deliberadamente mantido intacto — mesmo texto da
- * legenda, decisão original do #6005 Parte B pra não divergir — e por
- * design nunca usa a palavra "assine" (o texto do Instagram evita CTA de
- * e-mail explícito no corpo, ver `social-cta-lines.ts`). "Intacto" é sobre
- * as PALAVRAS, não a apresentação: desde o #7676 o `title` renderizado passa
- * por `splitParagraphIntoTwoBlocks` (mesma quebra visual dos slides de
- * parágrafo) — o texto não muda, só ganha respiro entre as 2 frases. O
- * kicker é a única linha do slide livre pra dizer isso sem tocar no corpo:
- * pequena, no topo, cor de marca — não compete visualmente com o texto
- * principal (mesma classe de risco que a issue pede pra evitar).
+ * Kicker do slide de CTA final. #14841 (05/12/2026): volta a ser só o rótulo
+ * "Newsletter grátis"; o pedido de assinatura foi para o corpo
+ * (`DAILY_CAROUSEL_CTA_TITLE`). De #6136 item 3 até ali o kicker era
+ * "Assine grátis, direto no seu e-mail" e o corpo repetia `INSTAGRAM_CTA_LINE`.
  */
 export const DAILY_CAROUSEL_CTA_KICKER = "Newsletter grátis";
 
@@ -466,10 +458,8 @@ export function buildCarouselSlideTexts(
   return {
     ...(Object.fromEntries(entries) as Record<"p1" | "p2" | "p3", FlatCardText>),
     // CTA final: sem handle/microCta — redundante ali (ver comentário acima).
-    // #6136 item 3: kicker upgradado pra chamada explícita de assinatura.
-    // #7676: título também passa por splitParagraphIntoTwoBlocks — antes ia
-    // cru, e as 2 frases de INSTAGRAM_CTA_LINE saíam coladas num bloco só,
-    // com o wrap quebrando a 2ª frase no meio sem respiro nenhum entre elas.
+    // #14841: corpo próprio (DAILY_CAROUSEL_CTA_TITLE, já em 2 blocos); só o
+    // override de teste (#8681) passa por splitParagraphIntoTwoBlocks (#7676).
     cta: buildDailyCarouselCtaText(ctaOverride),
   };
 }
@@ -485,7 +475,9 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
   return {
     kicker: ctaOverride?.kicker ?? DAILY_CAROUSEL_CTA_KICKER,
     // #14841: override de teste (#8681) segue passando pela quebra em 2 blocos;
-    // o texto padrão já traz a quebra explícita.
+    // o texto padrão já traz a quebra explícita. Teste truthy (não `??`): o
+    // parser do override já recusa title vazio; chamador direto com "" cai no
+    // padrão em vez de card vazio. O kicker segue com `??` ("" remove a faixa).
     title: ctaOverride?.title ? splitParagraphIntoTwoBlocks(ctaOverride.title) : DAILY_CAROUSEL_CTA_TITLE,
     footer: "diar.ia.br",
   };

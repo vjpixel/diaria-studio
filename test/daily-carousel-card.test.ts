@@ -83,6 +83,8 @@ describe("buildCarouselSlideTexts (pure)", () => {
     assert.match(cta.title, /Assine pelo link no perfil \*\*@diar\.ia\.br\*\*/);
     assert.doesNotMatch(cta.title, /link da bio|Segue|[Ss]alve/);
     assert.equal((cta.title.match(/\*\*[^*]+\*\*/g) ?? []).length, 1, "um trecho em negrito só");
+    // o texto padrão cabe no card de 62px (invariante carousel-text-overflow)
+    assert.deepEqual(findOverflowingCarouselSlides("Um.\n\nDois.\n\nTrês."), []);
   });
 
   it("#14841: override de teste do CTA (#8681) ainda vence e passa pela quebra em 2 blocos", () => {
