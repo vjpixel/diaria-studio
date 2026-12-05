@@ -265,12 +265,12 @@ export interface ClaudeSemanalWeek {
   windowStart: string;
   /** De onde veio o início da janela. */
   windowAnchor: "coleta-do-ultimo-envio" | "ultimo-envio-menos-7d" | "sem-envio-anterior";
-  /** Fim (exclusivo) da janela: meia-noite BRT do dia seguinte ao envio, em ISO UTC. */
+  /** Fim (exclusivo) da janela: meia-noite BRT da sexta para o sábado véspera do envio (fim da sexta, envio − 2 dias), em ISO UTC (#14844). */
   windowEnd: string;
-  /** 1º e último dia da janela de COLETA, AAAA-MM-DD. */
+  /** 1º e último dia da janela de COLETA, AAAA-MM-DD. `lastDay` é a sexta (envio − 2 dias), último dia também da semana exibida. */
   firstDay: string;
   lastDay: string;
-  /** 1º dia da semana EXIBIDA no e-mail (envio − 6 dias); a coleta pode começar antes. */
+  /** 1º dia da semana EXIBIDA no e-mail: o sábado (envio − 8 dias), #14844; a coleta pode começar antes. */
   displayFirstDay: string;
   /** Semana do último envio `sent` anterior a esta (a que ancora a janela), ou null. */
   lastSentWeek: string | null;
@@ -283,6 +283,19 @@ export const CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS = 14;
 
 /** Folga da janela antes da âncora da coleta anterior (o dedup multi-chave cobre a sobreposição). */
 export const CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS = 48;
+
+/**
+ * A semana do e-mail vai de sábado até a sexta anterior ao envio de domingo
+ * (#14844): último dia = envio − 2 dias, primeiro = envio − 8 dias. Item do
+ * sábado/domingo do envio entra na semana seguinte.
+ */
+export const CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND = 2;
+export const CLAUDE_SEMANAL_WEEK_FIRST_DAY_BEFORE_SEND = 8;
+
+/** Fim (exclusivo) da janela de coleta de um envio: meia-noite BRT do dia seguinte à sexta (#14844). */
+function claudeSemanalWindowEndMs(sendDayUtcMidnight: number): number {
+  return sendDayUtcMidnight - (CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND - 1) * DAY_MS + BRT_OFFSET_H * 3_600_000;
+}
 
 function parseAammdd(s: string): { y: number; mo: number; d: number } | null {
   if (!/^\d{6}$/.test(s)) return null;
@@ -312,7 +325,8 @@ function toAammdd(t: number): string {
  * Janela de coleta: começa em
  *   min(`feedsFetchedAt` da coleta da última semana `sent`, fim da janela
  *   daquela semana) − `CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS` (48h)
- * e vai até o fim do dia do envio. Sem `feedsFetchedAt` legível: dia do
+ * e vai até o fim da sexta anterior ao envio (envio − 2 dias, 23:59 BRT,
+ * #14844). Sem `feedsFetchedAt` legível: dia do
  * último envio − 7 dias − 48h. Sem nenhum envio anterior: envio − 14 dias.
  *
  * Por quê (reviews do #14353):
@@ -323,9 +337,10 @@ function toAammdd(t: number): string {
  *   - `feedsFetchedAt` (e não `collectedAt`): um `--merge` tardio atualiza o
  *     `collectedAt` sem reler os feeds, e moveria a âncora para depois de
  *     itens que ninguém viu;
- *   - o `min` com o fim da janela da semana anterior cobre a coleta atrasada
- *     (na segunda, `late`): item de segunda de manhã ficou FORA da janela
- *     daquela semana mesmo tendo sido lido;
+ *   - o `min` com o fim da janela da semana anterior cobre a coleta feita
+ *     depois da sexta (no sábado, no domingo ou atrasada na segunda, `late`):
+ *     item publicado depois da sexta ficou FORA da janela daquela semana
+ *     mesmo tendo sido lido (#14844);
  *   - as 48h de folga cobrem item datado antes da coleta mas publicado
  *     depois, e item datado só pelo dia. A sobreposição é segura porque o
  *     dedup casa por várias chaves (`claudeSemanalDedupKeys`), não só a URL.
@@ -353,14 +368,14 @@ export function resolveClaudeSemanalWeek(
   const earlier = sentWeeks.filter((w) => w < week && parseAammdd(w)).sort();
   const lastSentWeek = earlier.length > 0 ? earlier[earlier.length - 1] : null;
   const previousWeek = toAammdd(day - 7 * DAY_MS);
-  const endMs = day + DAY_MS + BRT_OFFSET_H * 3_600_000;
+  const endMs = claudeSemanalWindowEndMs(day);
   let startMs: number;
   let windowAnchor: ClaudeSemanalWeek["windowAnchor"];
   const overlapMs = CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS * 3_600_000;
   if (lastSentWeek) {
     const ls = parseAammdd(lastSentWeek)!;
     const lastSentDay = Date.UTC(ls.y, ls.mo - 1, ls.d);
-    const lastSentWindowEnd = lastSentDay + DAY_MS + BRT_OFFSET_H * 3_600_000;
+    const lastSentWindowEnd = claudeSemanalWindowEndMs(lastSentDay);
     const fetched = feedsFetchedAtOf(lastSentWeek);
     const t = fetched ? Date.parse(fetched) : NaN;
     if (!Number.isNaN(t) && t < endMs) {
@@ -380,8 +395,8 @@ export function resolveClaudeSemanalWeek(
     windowAnchor,
     windowEnd: new Date(endMs).toISOString(),
     firstDay: isoDay(startMs - BRT_OFFSET_H * 3_600_000),
-    lastDay: isoDay(day),
-    displayFirstDay: isoDay(day - 6 * DAY_MS),
+    lastDay: isoDay(day - CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND * DAY_MS),
+    displayFirstDay: isoDay(day - CLAUDE_SEMANAL_WEEK_FIRST_DAY_BEFORE_SEND * DAY_MS),
     lastSentWeek,
     previousWeekSent: sentWeeks.includes(previousWeek),
   };
@@ -1139,7 +1154,7 @@ function escHtml(s: string): string {
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
-/** Pure: "22/nov a 29/nov" a partir dos dias AAAA-MM-DD da janela. */
+/** Pure: "28/nov a 4/dez" a partir dos dias AAAA-MM-DD da semana exibida (sábado a sexta, #14844). */
 export function formatClaudeSemanalRange(firstDay: string, lastDay: string): string {
   const f = (iso: string) => `${Number(iso.slice(8, 10))}/${MESES[Number(iso.slice(5, 7)) - 1]}`;
   return `${f(firstDay)} a ${f(lastDay)}`;
@@ -1168,7 +1183,7 @@ export function renderClaudeSemanalEmail(
   const subject = buildClaudeSemanalSubject(draft.subject);
   const previewText = copy.previewText ?? draft.intro.split(/(?<=[.!?])\s/)[0].slice(0, 140);
   const footer = copy.footerNote ?? "Você recebe este e-mail da diar.ia.br.";
-  // A semana exibida é a do envio (7 dias); a janela de coleta pode ser maior.
+  // A semana exibida vai de sábado à sexta anterior ao envio (#14844); a janela de coleta pode começar antes.
   const range = formatClaudeSemanalRange(week.displayFirstDay, week.lastDay);
 
   const htmlSections: string[] = [];

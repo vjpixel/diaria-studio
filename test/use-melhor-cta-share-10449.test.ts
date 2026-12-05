@@ -16,6 +16,7 @@ import {
   buildCarouselSlideTexts,
   splitParagraphIntoTwoBlocks,
   DAILY_CAROUSEL_CTA_KICKER,
+  DAILY_CAROUSEL_CTA_TITLE,
 } from "../scripts/lib/daily-carousel-card.ts";
 import { INSTAGRAM_CTA_LINE, INSTAGRAM_FOLLOW_SENTENCE } from "../scripts/lib/social-cta-lines.ts";
 import { measureFlatCardBody } from "../scripts/lib/weekly-flat-card.ts";
@@ -33,8 +34,8 @@ describe("#10449 — CTA do carrossel USE MELHOR convida a compartilhar", () => 
     const daily = buildCarouselSlideTexts(TEXTO_UM).cta;
     assert.equal(cta().slot, "cta");
     assert.notEqual(cta().text.title, daily.title);
-    // D1/D2/D3 intactos: seguem com INSTAGRAM_CTA_LINE (o que a legenda também usa).
-    assert.equal(daily.title, splitParagraphIntoTwoBlocks(INSTAGRAM_CTA_LINE));
+    // D1/D2/D3: card com corpo próprio desde #14841; a legenda segue com INSTAGRAM_CTA_LINE.
+    assert.equal(daily.title, DAILY_CAROUSEL_CTA_TITLE);
     assert.equal(INSTAGRAM_CTA_LINE, "Edição completa no link da bio. Segue @diar.ia.br pra não perder a próxima.");
   });
 
