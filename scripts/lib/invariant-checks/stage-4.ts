@@ -33,6 +33,7 @@ import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"
 import {
   checkBoxDivulgacaoAltMissing,
   checkBoxDivulgacaoExpiry,
+  checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxSelectionConfigDrift,
@@ -176,6 +177,7 @@ export {
   checkDedupRecurrence,
 } from "./stage-4/repeticao.ts";
 export {
+  checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxSelectionConfigDrift,
   BOX_EXPIRY_INVARIANT_WARN_DAYS,
@@ -688,6 +690,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#12202",
     stage: 4,
     run: checkBoxDivulgacaoRawHtml,
+  },
+  {
+    id: "box-divulgacao-private-claude-link",
+    description: "box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825)",
+    source_issue: "#14825",
+    stage: 4,
+    run: checkBoxDivulgacaoPrivateClaudeLink,
   },
   {
     id: "reviewed-unknown-template-marker",
