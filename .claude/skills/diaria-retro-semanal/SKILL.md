@@ -1,6 +1,6 @@
 ---
 name: diaria-retro-semanal
-description: DOIS carrosséis semanais — "clicked" (itens mais clicados da semana, publica domingo) e "highlights" (os 5 D1 da semana, publica sábado), com capa e CTA de assinatura, em Instagram, Facebook, Threads e LinkedIn. Post social, nunca e-mail; o recap newsletter do LinkedIn é `/diaria-linkedin-semanal`. `--mode both` é o default. Uso — `/diaria-retro-semanal [AAMMDD-do-sabado] [--mode clicked|highlights|both] [--schedule] [--no-gates]`.
+description: DOIS carrosséis semanais — "clicked" (itens mais clicados da semana, publica domingo) e "highlights" (os 5 D1 da semana, publica sábado), com capa e CTA de assinatura, em Instagram, Facebook, Threads, LinkedIn e TikTok. Post social, nunca e-mail; o recap newsletter do LinkedIn é `/diaria-linkedin-semanal`. `--mode both` é o default. Uso — `/diaria-retro-semanal [AAMMDD-do-sabado] [--mode clicked|highlights|both] [--schedule] [--no-gates]`.
 disable-model-invocation: true
 ---
 
@@ -608,6 +608,35 @@ No LinkedIn os mesmos 7 slides saem encadernados num documento PDF
 
 **O MESMO `--schedule` acima já dispara Facebook E Threads (#5348) — não é
 preciso passo/flag adicional.** Ver seção dedicada logo abaixo.
+
+<!-- anchor: passo-4b-tiktok -->
+### Passo 4b — TikTok pela Buffer (#14859)
+
+Depois do `--schedule` de cada modo (ou dos dois), com
+`publishing.social.tiktok.enabled` ligado. O `--schedule` (e o
+`--images-only`) grava em `data/weekly/{saturday}-{mode}/_internal/06-carousel-urls.json`
+a variante do TikTok: os mesmos 7 slides, com o último trocado pelo CTA
+"Assine em diar.ia.br" (a bio do TikTok não tem link, decisão do editor de
+06/12/2026, #13709), e a legenda do Instagram com "link da bio" trocado por
+"em diar.ia.br". Falha dessa variante só tira o TikTok.
+
+1. `npx tsx scripts/prep-weekly-tiktok.ts --saturday {AAMMDD-do-sabado} --mode {clicked|highlights|both}`
+   → `{enabled, reason?, channel_id, out_path, posts: [{destaque, text, title, dueAt, images}], skipped}`.
+   `enabled: false` ou `posts` vazio → pular 2-3 e levar `reason`/`skipped` ao
+   resumo. `deferred_lead` (mais de 36 h até o `dueAt`, fila do plano free da
+   Buffer): rodar o Passo 4b de novo depois do horário do `reason`.
+2. Por item de `posts`: Buffer MCP `create_post` com `channelId` = `channel_id`,
+   `text` sem editar, `mode: "customScheduled"`, `dueAt`, `schedulingType: "automatic"`,
+   `assets` = `{ image: { url } }` por item de `images`, na ordem, e
+   `metadata: { tiktok: { title } }`. Sem `isAiGenerated`; nunca `shareNow`.
+3. Após cada chamada: `npx tsx scripts/append-tiktok-published.ts --published-path {out_path} --destaque {destaque} --status scheduled --buffer-post-id {id} --scheduled-at {dueAt}`.
+   Recusa explícita da Buffer → `--status failed --reason "{erro}"`; timeout ou
+   desconexão → `--status send_unknown --reason "{erro}"` (conferir com
+   `list_posts` antes de repostar). `published` só com `--url` do link público
+   do post.
+
+Conferência depois do horário: `npx tsx scripts/verify-tiktok-posts.ts --published-path {out_path}`
+(só lê a Buffer). O `--reschedule` não mexe no TikTok: reagende-o à parte.
 
 ## #5348: expansão pra Facebook e Threads
 

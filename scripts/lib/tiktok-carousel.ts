@@ -50,7 +50,7 @@
  * está em `RESUME_SKIP_STATUSES`), loga WARN no run-log e diz a partir de
  * quando rodar de novo (`dueAt − 36 h`, `tiktokDeferredUntil`).
  */
-import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, resolveCarouselImageUrls } from "./daily-carousel-card.ts";
+import { carouselImageKeys, TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./daily-carousel-card.ts";
 import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { toSocialPostText } from "./social-post-text.ts";
 import { TIKTOK_CAPTION_MAX_CHARS, TIKTOK_TITLE_MAX_CHARS } from "./diaria/short-video.ts";
@@ -124,6 +124,30 @@ export function buildTikTokCarouselCaption(rawBlock: string, opts: { titleLine?:
   return caption;
 }
 
+/**
+ * Pure (#14859): legenda do carrossel SEMANAL no TikTok a partir da legenda do
+ * Instagram semanal (`formatInstagramWeekly`), como no post feito à mão em
+ * 05/12/2026: "link da bio" vira "em diar.ia.br" (#13709) e as quebras de
+ * linha seguem a mesma normalização da diária (pontuação final por linha,
+ * linha em branco entre blocos). Sem `TIKTOK_CAROUSEL_CTA_LINE`: a última
+ * linha da legenda semanal já aponta o site depois da troca. Lança se o
+ * corpo ficar vazio ou passar do teto: nunca corta em silêncio.
+ */
+export function buildTikTokWeeklyCaption(instagramCaption: string): string {
+  const plain = replaceBioLink(toSocialPostText(instagramCaption.replace(/\r\n/g, "\n")));
+  const blocks: string[] = [];
+  for (const para of plain.split(/\n\s*\n/)) {
+    const lines = para.split("\n").map(ensureTerminalPunctuation).filter(Boolean);
+    if (lines.length) blocks.push(lines.join(TIKTOK_LINE_SEPARATOR));
+  }
+  if (blocks.length === 0) throw new Error("legenda semanal vazia");
+  const caption = blocks.join(TIKTOK_BLOCK_SEPARATOR);
+  if (Array.from(caption).length > TIKTOK_CAPTION_MAX_CHARS) {
+    throw new Error(`legenda semanal com ${Array.from(caption).length} caracteres passa do teto do TikTok (${TIKTOK_CAPTION_MAX_CHARS}) — sem corte silencioso`);
+  }
+  return caption;
+}
+
 /** Pure: `metadata.tiktok.title` (≤ 90 caracteres, corta em palavra com "…"). */
 export function buildTikTokTitle(title: string): string {
   const clean = toSocialPostText(title).replace(/\s+/g, " ").trim();
@@ -136,21 +160,28 @@ export function buildTikTokTitle(title: string): string {
 }
 
 /**
- * Pure, tudo-ou-nada: os 5 slides (capa + p1..p3 + cta) do destaque em
- * `06-public-images.json`. Faltando qualquer um, devolve o motivo com as
- * chaves ausentes: o TikTok é pulado (sem fallback de imagem única).
+ * Pure, tudo-ou-nada: os 5 slides do destaque em `06-public-images.json`, na
+ * ordem capa → p1 → p2 → p3 → CTA. O CTA é o da variante do TikTok
+ * (`TIKTOK_CAROUSEL_CTA_IMAGE_KEY`, "Assine em diar.ia.br", decisão do editor
+ * de 06/12/2026, #13709), nunca o `{d}_carousel_cta` do Instagram, que manda
+ * para o "link no perfil" que a bio do TikTok não tem. Faltando qualquer um,
+ * devolve o motivo com as chaves ausentes: o TikTok é pulado (sem fallback de
+ * imagem única nem de CTA do Instagram).
  */
 export function resolveTikTokCarouselImages(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
-  const urls = resolveCarouselImageUrls(images, destaque);
-  if (urls) return { ok: true, urls };
   const { cover, slides } = carouselImageKeys(destaque);
-  const missing = [cover, ...CAROUSEL_SLIDE_SLOTS.map((s) => slides[s])].filter((k) => !images?.[k]?.url);
+  const keys = [cover, slides.p1, slides.p2, slides.p3, TIKTOK_CAROUSEL_CTA_IMAGE_KEY];
+  const missing = keys.filter((k) => !images?.[k]?.url);
+  if (missing.length === 0) return { ok: true, urls: keys.map((k) => images![k].url as string) };
+  const ctaHint = missing.includes(TIKTOK_CAROUSEL_CTA_IMAGE_KEY)
+    ? "; o slide de CTA do TikTok sai de gen-carousel-cards.ts/upload-images-public.ts --mode social"
+    : "";
   return {
     ok: false,
-    reason: `carrossel incompleto em 06-public-images.json (faltam ${missing.join(", ")}): TikTok pulado, sem fallback de imagem única (#14859)`,
+    reason: `carrossel incompleto em 06-public-images.json (faltam ${missing.join(", ")}${ctaHint}): TikTok pulado, sem fallback de imagem única (#14859)`,
   };
 }
 

@@ -229,6 +229,12 @@ export function imageSpecsFor(
     // (tudo-ou-nada em `resolveUseMelhorCarouselImageUrls`) e nunca pode
     // bloquear o upload dos destaques.
     ...useMelhorSlideSpecs(opts.useMelhorSlots ?? []),
+    // #14859: slide de CTA do carrossel no TikTok ("Assine em diar.ia.br"), um
+    // por edição. Nomes literais porque `daily-carousel-card.ts` fecharia o
+    // ciclo via weekly-flat-card.ts; `test/tiktok-carousel-followups-14859.test.ts`
+    // trava a igualdade com `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`/`_FILENAME`.
+    // optional: sem ele, só o TikTok é pulado.
+    { key: "carousel_cta_tiktok", filename: "04-carousel-cta-tiktok-4x5.jpg", optional: true },
   ];
 
   const eaiSpecs = (() => {
@@ -398,6 +404,14 @@ export interface UploadOptions {
    * (import dinâmico — sharp + fonte de marca só carregam no modo social).
    */
   refreshUseMelhorCarousel?: (editionDir: string) => Promise<UseMelhorCarouselRefresh>;
+  /**
+   * #14859: seam da geração do slide de CTA do TikTok quando ele falta no disco
+   * (edição cujo Stage 3 rodou antes do slide existir). Default: o real
+   * (`ensureTikTokCarouselCtaSlide`, com o guard da fonte de marca) só com os
+   * uploaders reais e o TikTok ligado; com uploaders injetados (testes) e sem
+   * este seam, não gera nada.
+   */
+  ensureTikTokCtaSlide?: (editionDir: string) => Promise<{ status: string; reason?: string }>;
   /** #10784: seam da geração da cópia do hero do D1 com play (default: sharp real). */
   ensureD1PlayImage?: (editionDir: string) => Promise<D1PlayImageResult>;
   /**
@@ -564,6 +578,35 @@ export async function uploadPublicImages(
     }
     const { freshUseMelhorCarouselSlots } = await import("./use-melhor-dispatch.ts");
     useMelhorSlots = freshUseMelhorCarouselSlots(editionDir);
+
+    // #14859: slide de CTA do TikTok — fail-soft, só o TikTok depende dele.
+    const ensureTikTok =
+      opts.ensureTikTokCtaSlide ??
+      (opts.uploaders
+        ? null
+        : async (dir: string) => {
+            const cta = await import("./tiktok-carousel-cta.ts");
+            const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+            const cfg = JSON.parse(readFileSync(resolve(repoRoot, "platform.config.json"), "utf8"));
+            if (!cta.tiktokCarouselEnabled(cfg)) return { status: "disabled" };
+            const { assertBrandSerifAvailable } = await import("./shared/assert-brand-font.ts");
+            return cta.ensureTikTokCarouselCtaSlide(dir, { assertFont: assertBrandSerifAvailable });
+          });
+    if (ensureTikTok) {
+      let tk: { status: string; reason?: string };
+      try {
+        tk = await ensureTikTok(editionDir);
+      } catch (e) {
+        tk = { status: "failed", reason: (e as Error).message };
+      }
+      if (tk.status === "failed") {
+        const msg = `slide de CTA do TikTok NÃO gerado (${tk.reason ?? "sem motivo"}) — o carrossel no TikTok vai ser pulado (#14859)`;
+        console.error(`upload-images-public: ${msg}`);
+        warnings.push(msg);
+      } else if (tk.status === "generated") {
+        console.error("upload-images-public: slide de CTA do TikTok gerado (#14859).");
+      }
+    }
   }
   specs = imageSpecsFor(mode, editionDir, { useMelhorSlots });
 

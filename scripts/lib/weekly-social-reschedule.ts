@@ -55,10 +55,11 @@ export const WORKER_QUEUE_PLATFORMS = ["instagram", "threads", "linkedin"] as co
 /**
  * #12397: plataformas que gravam no MESMO `06-weekly-published.json` mas que
  * este script não agenda — o X (`twitter`) vem de `prep-weekly-twitter.ts`,
- * cujo guard de re-agendamento lê justamente essa entrada. O `--reschedule`
+ * cujo guard de re-agendamento lê justamente essa entrada; o TikTok
+ * (`tiktok`, #14859) vem de `prep-weekly-tiktok.ts`, mesmo caso. O `--reschedule`
  * não cancela, não apaga e não redespacha nada delas: só avisa.
  */
-export const OUT_OF_SCOPE_PLATFORMS = ["twitter"] as const;
+export const OUT_OF_SCOPE_PLATFORMS = ["twitter", "tiktok"] as const;
 
 /**
  * #12397: status de entrada que prova (ou pode provar) que o post já saiu —
