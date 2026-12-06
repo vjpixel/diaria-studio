@@ -37,6 +37,7 @@ import { isOfficialLancamentoUrl } from "../../launch-heuristics.ts";
 import { computeUnitHashes, parseUnitHashes, readUnitSourceInputs } from "../../fact-check-units.ts";
 import { loadVerdictLookup } from "../../diaria/paywall-verdicts.ts";
 import {
+  destaqueTitleUrls,
   evaluateFactCheckConfirmation,
   extractUrlsWithSections,
   findBetterSources,
@@ -73,8 +74,18 @@ function highlightUrl(h: ApprovedHighlight): string {
   return (h?.article?.url ?? h?.url ?? "") as string;
 }
 
+/** Recalcula o carimbo `unit_hashes` do conteúdo atual (injetável em teste, #14823). */
+export type ComputeCurrentUnits = (md: string, social: string | null, internal: string) => Record<string, string>;
+
+const defaultComputeCurrentUnits: ComputeCurrentUnits = (md, social, internal) =>
+  computeUnitHashes(md, social, readUnitSourceInputs(internal)).units;
+
 /** Leitura do disco + avaliação. Exportado para teste com diretório fixture. */
-export function checkPaywallDestaqueConditions(editionDir: string): InvariantViolation[] {
+export function checkPaywallDestaqueConditions(
+  editionDir: string,
+  deps: { computeCurrentUnits?: ComputeCurrentUnits } = {},
+): InvariantViolation[] {
+  const computeCurrentUnits = deps.computeCurrentUnits ?? defaultComputeCurrentUnits;
   const reviewedPath = join(editionDir, "02-reviewed.md");
   if (!existsSync(reviewedPath)) return [];
   const md = readFileSync(reviewedPath, "utf8");
@@ -118,6 +129,9 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
   let manifest: PrefetchManifestEntry[] | null | undefined;
   let factCheck: { claims?: FactCheckClaimLike[]; unit_hashes?: unknown } | null | undefined;
   let currentUnits: Record<string, string> | undefined;
+  // #14823: falha ao recalcular o carimbo atual não é "fact-check defasado";
+  // a mensagem real vai na violação para o editor não re-rodar o fact-check à toa.
+  let currentUnitsError: string | null = null;
   const loadEvidence = () => {
     if (manifest !== undefined) return;
     const m = readJson(join(internal, "fact-check-sources", "manifest.json"));
@@ -129,9 +143,10 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
     try {
       const socialPath = join(editionDir, "03-social.md");
       const social = existsSync(socialPath) ? readFileSync(socialPath, "utf8") : null;
-      currentUnits = computeUnitHashes(md, social, readUnitSourceInputs(internal)).units;
-    } catch {
+      currentUnits = computeCurrentUnits(md, social, internal);
+    } catch (err) {
       currentUnits = undefined;
+      currentUnitsError = err instanceof Error ? err.message : String(err);
     }
   };
 
@@ -173,7 +188,11 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
     else {
       const stamped = parseUnitHashes(factCheck?.unit_hashes);
       const key = `d${n}`;
-      if (!stamped || !currentUnits || stamped.units[key] === undefined || stamped.units[key] !== currentUnits[key]) {
+      if (!currentUnits && currentUnitsError !== null) {
+        missing.push(
+          `condição 1: não deu para recalcular o carimbo do conteúdo atual de d${n} (${currentUnitsError}); a falha é de leitura dos insumos, não do fact-check (re-rodar o fact-check não resolve)`,
+        );
+      } else if (!stamped || !currentUnits || stamped.units[key] === undefined || stamped.units[key] !== currentUnits[key]) {
         missing.push(`condição 1: fact-check.json defasado para d${n} (texto ou fonte mudou depois da checagem); re-rodar o fact-check`);
       }
     }
@@ -219,11 +238,17 @@ export function checkPaywallDestaqueConditions(editionDir: string): InvariantVio
     }
   }
 
+  const titleUrls = destaqueTitleUrls(md);
   for (const n of marked) {
     if (paidDestaques.has(n)) continue;
-    // O artigo do destaque no approved é pago (ex.: editor trocou a URL do
-    // título por outra da mesma história): a marcação está certa.
-    if (isPaidHighlightArticle(highlights[n - 1], paidDeps)) continue;
+    // Mesmo critério do stitch (`withPaidMarker`, #14823): manda a URL do
+    // TÍTULO; o artigo do approved só conta quando é a MESMA URL ou quando o
+    // título não tem link. Editor que trocou o link pago por um aberto deixa a
+    // linha "Link pago." enganosa, e ela tem que aparecer.
+    const titleUrl = titleUrls.get(n) ?? null;
+    const articleUrl = highlightUrl(highlights[n - 1]);
+    const sameUrl = titleUrl === null || (articleUrl !== "" && normalizeUrlForMatch(articleUrl) === normalizeUrlForMatch(titleUrl));
+    if (sameUrl && isPaidHighlightArticle(highlights[n - 1], paidDeps)) continue;
     violations.push({
       rule: RULE,
       severity: "warning",

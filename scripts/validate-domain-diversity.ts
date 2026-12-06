@@ -73,7 +73,14 @@ export function validateDomainDiversity(
   md: string,
   maxPerDomain: number = DEFAULT_MAX_PER_DOMAIN,
 ): DomainDiversityReport {
-  const urls = extractUrlsWithLines(md);
+  return groupDomainViolations(extractUrlsWithLines(md), maxPerDomain);
+}
+
+/** Agrupamento de `validateDomainDiversity` sobre entradas já extraídas. @pure */
+function groupDomainViolations(
+  urls: Array<{ url: string; line: number }>,
+  maxPerDomain: number,
+): DomainDiversityReport {
   const byDomain = new Map<string, Array<{ url: string; line: number }>>();
 
   for (const entry of urls) {
@@ -110,7 +117,22 @@ export interface DestaqueChangeDiversityInput {
   /** Caminho do MD, só para o comando de conferência. */
   mdPath: string;
   maxPerDomain?: number;
+  /**
+   * #14824: URLs que ainda vão entrar no MD (o destaque rebaixado, que o swap
+   * manda incluir na seção de pool depois). Contam na diversidade como se já
+   * estivessem lá; sem isso o estouro só aparece no Stage 4, depois do `sim`.
+   */
+  pendingUrls?: string[];
+  /**
+   * #14824: link pago (`isPaidUrl` de `paywall-section-policy.ts`). Fonte
+   * alternativa paga nunca é sugerida: seguir a sugestão dispararia o
+   * `paywall-destaque-conditions` no Stage 4.
+   */
+  isPaidUrl?: (url: string) => boolean;
 }
+
+/** Linha das URLs projetadas (`pendingUrls`), que ainda não estão no MD. */
+const PENDING_LINE = 0;
 
 function urlCompareKey(url: string): string {
   return url.trim().replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase();
@@ -129,14 +151,24 @@ function urlCompareKey(url: string): string {
  */
 export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiversityInput): string[] {
   const max = input.maxPerDomain ?? DEFAULT_MAX_PER_DOMAIN;
-  const report = validateDomainDiversity(input.md, max);
+  const entries = extractUrlsWithLines(input.md);
+  const inMd = new Set(entries.map((e) => urlCompareKey(e.url)));
+  for (const url of input.pendingUrls ?? []) {
+    const key = urlCompareKey(url);
+    if (inMd.has(key)) continue; // já está no MD: não conta 2×
+    inMd.add(key);
+    entries.push({ url, line: PENDING_LINE });
+  }
+  const report = groupDomainViolations(entries, max);
   if (report.ok) return [];
 
   const counts = new Map<string, number>();
-  for (const { url } of extractUrlsWithLines(input.md)) {
+  for (const { url } of entries) {
     const d = editorialDomain(url);
     if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
   }
+  const where = (u: { url: string; line: number }): string =>
+    u.line === PENDING_LINE ? `${u.url} (rebaixado, ainda a incluir no pool)` : String(u.line);
   const newDomain = editorialDomain(input.newUrl);
   const newKey = urlCompareKey(input.newUrl);
   const check = `Conferir depois: npx tsx scripts/validate-domain-diversity.ts ${input.mdPath}`;
@@ -144,7 +176,7 @@ export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiv
   return report.violations.map((v) => {
     const head =
       `Diversidade de domínio (#5735, gate-blocking no Stage 4): ${v.domain} aparece ${v.urls.length}× na edição ` +
-      `(limite ${max}) — linhas ${v.urls.map((u) => u.line).join(", ")}.`;
+      `(limite ${max}) — linhas ${v.urls.map(where).join(", ")}.`;
     if (v.domain !== newDomain) {
       return `${head} Substituir um dos excedentes por link de outro domínio. ${check}`;
     }
@@ -157,12 +189,13 @@ export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiv
       const d = editorialDomain(alt);
       if (!d || d === v.domain) continue;
       if ((counts.get(d) ?? 0) + 1 > max) continue;
+      if (input.isPaidUrl?.(alt)) continue; // #14824: fonte paga nunca é sugerida
       viable.push(alt);
     }
     if (viable.length === 0) {
       return (
         `${head} A troca do D${input.position} (${input.newUrl}) pôs a edição acima do limite e não há fonte da mesma ` +
-        `história em outro domínio no cluster/extras — trocar o link do D${input.position} por outra fonte ` +
+        `história em outro domínio no cluster/extras (aberta) — trocar o link do D${input.position} por outra fonte ` +
         `(swap-destaque-link.ts) ou substituir outro item de ${v.domain}. ${check}`
       );
     }
