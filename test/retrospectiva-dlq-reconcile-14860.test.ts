@@ -256,6 +256,53 @@ describe("#14860 — reconciliação pré-dispatch contra a DLQ do Worker", () =
     assert.match(r.warnings.join("\n"), /PODE ter saído/);
   });
 
+  it("gravação parcial: store gravado e state falhou — a mensagem diz por arquivo o que foi gravado e o que falhou", async () => {
+    seedDoneWithScheduledIg();
+    const { o } = opts({
+      dlqReconcileWriters: {
+        store: (p, pub) => writeFileSync(p, JSON.stringify(pub)),
+        state: () => {
+          throw new Error("EACCES state");
+        },
+      },
+    });
+    const r = await runRetrospectivaSocialDispatch(o);
+    assert.equal(r.dlqReconciled[0].persisted, false);
+    const msg = r.stateWriteErrors.join("\n");
+    assert.match(msg, /d1: reconciliação com a DLQ gravada só em parte/);
+    assert.match(msg, /store \S+divulgacao-social-d1-published\.json: gravado/);
+    assert.match(msg, /state \S+divulgacao-published\.json: NÃO gravado \(EACCES state\)/);
+    assert.doesNotMatch(msg, /store[^;]*segue dizendo "agendado"/, "o store foi gravado: não pode dizer que segue agendado");
+  });
+
+  it("gravação parcial inversa e falha total: cada arquivo reportado pelo que de fato aconteceu", async () => {
+    seedDoneWithScheduledIg();
+    const inv = opts({
+      dlqReconcileWriters: {
+        store: () => {
+          throw new Error("EIO store");
+        },
+        state: () => {},
+      },
+    });
+    const r = await runRetrospectivaSocialDispatch(inv.o);
+    assert.match(r.stateWriteErrors.join(), /só em parte — store \S+: NÃO gravado \(EIO store\) — segue dizendo "agendado"; state \S+: gravado/);
+
+    seedDoneWithScheduledIg(); // o reenvio acima trocou a entry do store
+    const none = opts({
+      dlqReconcileWriters: {
+        store: () => {
+          throw new Error("EIO store");
+        },
+        state: () => {
+          throw new Error("EIO state");
+        },
+      },
+    });
+    const r2 = await runRetrospectivaSocialDispatch(none.o);
+    assert.match(r2.stateWriteErrors.join(), /gravada em nenhum arquivo — store .*NÃO gravado \(EIO store\).*state .*NÃO gravado \(EIO state\)/);
+  });
+
   it("sem post do Worker agendado no store: não consulta a DLQ", async () => {
     const { o, dlqFetches } = opts({ dryRun: true });
     await runRetrospectivaSocialDispatch(o);

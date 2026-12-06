@@ -344,6 +344,11 @@ export interface RunRetrospectivaSocialOptions {
    * credencial (aviso, comportamento de antes).
    */
   fetchWorkerDlq?: () => Promise<ReadonlyArray<{ key: string; last_error?: unknown }>>;
+  /** #14860 — escrita da reconciliação pré-dispatch (store da história, state). Ausente = disco; injetável pra testar falha parcial. */
+  dlqReconcileWriters?: {
+    store: (path: string, published: SocialPublished) => void;
+    state: (path: string, state: RetrospectivaDivulgacaoState) => void;
+  };
   now?: number;
   /** Relógio da re-checagem de antecedência por post (default: `now` fixo, senão `Date.now`). */
   clock?: () => number;
@@ -1201,13 +1206,27 @@ async function reconcileStoresWithWorkerDlq(
     }
     let persisted = false;
     if (!o.dryRun) {
-      try {
-        const publishedPath = retrospectivaSocialPublishedPath(o.cycleDir, h);
-        writeFileSync(publishedPath, JSON.stringify(updatedStore, null, 2) + "\n", "utf8");
-        writeRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(o.cycleDir), state);
-        persisted = true;
-      } catch (e) {
-        writeErrors.push(`${h}: reconciliação com a DLQ não gravada (${(e as Error).message}) — o store segue dizendo "agendado" (#14860).`);
+      // Cada arquivo é tentado e reportado por si: falha parcial (um gravado,
+      // o outro não) não pode virar "nada gravado" na mensagem.
+      const writers = o.dlqReconcileWriters ?? {
+        store: (p: string, pub: SocialPublished) => writeFileSync(p, JSON.stringify(pub, null, 2) + "\n", "utf8"),
+        state: (p: string, st: RetrospectivaDivulgacaoState) => writeRetrospectivaDivulgacaoState(p, st),
+      };
+      const storePath = retrospectivaSocialPublishedPath(o.cycleDir, h);
+      const statePath = retrospectivaDivulgacaoStatePath(o.cycleDir);
+      const attempt = (label: string, path: string, write: () => void, unchanged: string): { ok: boolean; line: string } => {
+        try {
+          write();
+          return { ok: true, line: `${label} ${path}: gravado` };
+        } catch (e) {
+          return { ok: false, line: `${label} ${path}: NÃO gravado (${(e as Error).message}) — ${unchanged}` };
+        }
+      };
+      const st = attempt("store", storePath, () => writers.store(storePath, updatedStore), 'segue dizendo "agendado"');
+      const sa = attempt("state", statePath, () => writers.state(statePath, state), "segue como estava antes da reconciliação");
+      persisted = st.ok && sa.ok;
+      if (!persisted) {
+        writeErrors.push(`${h}: reconciliação com a DLQ gravada ${st.ok || sa.ok ? "só em parte" : "em nenhum arquivo"} — ${st.line}; ${sa.line} (#14860).`);
       }
     }
     for (const f of found) {
