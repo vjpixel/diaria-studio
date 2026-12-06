@@ -29,10 +29,19 @@ const hookModule: {
   commitTargetDirs: (command: string, baseCwd: string, platform?: string) => string[];
   neutralizeQuotedHeredocMarkers: (command: string) => string;
   splitHeredocCloseParen: (command: string) => string;
+  arithmeticProbe: (text: string) => (index: number) => boolean;
+  insideArithmetic: (command: string, index: number) => boolean;
   BLOCK_REASON_CLAIM: string;
 } = await import(pathToFileURL(HOOK).href);
-const { commandHasGitCommit, commitTargetDirs, neutralizeQuotedHeredocMarkers, splitHeredocCloseParen, BLOCK_REASON_CLAIM } =
-  hookModule;
+const {
+  commandHasGitCommit,
+  commitTargetDirs,
+  neutralizeQuotedHeredocMarkers,
+  splitHeredocCloseParen,
+  arithmeticProbe,
+  insideArithmetic,
+  BLOCK_REASON_CLAIM,
+} = hookModule;
 
 const base = resolve(tmpdir(), "base-14876");
 const wt = [resolve(base, "../wt")];
@@ -137,20 +146,124 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
   });
 
   it("2. custo linear com milhares de marcadores na mesma linha", () => {
-    const N = 4000;
-    for (const c of [
-      "cat " + "<<\\A ".repeat(N) + "\nx\nA\ngit -C ../wt commit -m a",
-      "cat " + "<<A ".repeat(N) + "\nx\nA\ngit -C ../wt commit -m a",
-      "cat " + Array.from({ length: N }, (_, i) => `<<A${i} `).join("") + "\nx\nA0\ngit -C ../wt commit -m a",
-      "bash " + "<<A ".repeat(N) + "\nx\nA\ngit -C ../wt commit -m a",
-      'echo "' + "<<\\A ".repeat(N) + '"\ngit -C ../wt commit -m a\nA',
-      "echo " + "$((1<<2)) ".repeat(N) + "\ngit -C ../wt commit -m a",
-    ]) {
-      const t0 = performance.now();
-      commitTargetDirs(c, base);
-      const ms = performance.now() - t0;
-      // ~20-40 ms locais; o teto folgado é contra o caminho quadrático (~4 s).
-      assert.ok(ms < 500, `${ms.toFixed(0)} ms para ${JSON.stringify(c.slice(0, 30))}`);
+    /** `[construtor por N, resultado esperado]`. */
+    const cases: Array<[(n: number) => string, string[]]> = [
+      [(n) => "cat " + "<<\\A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", wt],
+      [(n) => "cat " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
+      [(n) => "cat " + Array.from({ length: n }, (_, i) => `<<A${i} `).join("") + "\nx\nA0\ngit -C ../wt commit -m a", []],
+      [(n) => "bash " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
+      [(n) => 'echo "' + "<<\\A ".repeat(n) + '"\ngit -C ../wt commit -m a\nA', wt],
+      [(n) => "echo " + "$((1<<2)) ".repeat(n) + "\ngit -C ../wt commit -m a", wt],
+    ];
+    /** Melhor de 3 (o 1º roda também aquece o JIT). */
+    const time = (c: string): number => {
+      let best = Infinity;
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        commitTargetDirs(c, base);
+        best = Math.min(best, performance.now() - t0);
+      }
+      return best;
+    };
+    for (const [make, expected] of cases) {
+      const small = make(1000);
+      const big = make(4000);
+      assert.deepEqual(commitTargetDirs(big, base), expected, JSON.stringify(big.slice(0, 30)));
+      const tSmall = time(small);
+      const tBig = time(big);
+      // 4× a entrada: linear dá razão ~4, quadrático ~16 (4000 marcadores
+      // levavam ~4 s). Abaixo de 100 ms a razão é ruído de relógio.
+      assert.ok(
+        tBig < 100 || tBig < 8 * tSmall,
+        `${tSmall.toFixed(1)} ms (N=1000) → ${tBig.toFixed(1)} ms (N=4000) para ${JSON.stringify(big.slice(0, 30))}`,
+      );
+    }
+  });
+
+  it("corpo de heredoc real é pulado: o `'` dele não abre aspa", () => {
+    const C = "git -C ../wt commit -m a";
+    assertCommitAt(`cat <<E\nit's\nE\necho "<<X"\n${C}\nX`, wt);
+    // `<<-`: o fim recuado por tab fecha.
+    assertCommitAt(`cat <<-E\n\tit's\n\tE\necho "<<X"\n${C}\nX`, wt);
+    // Dois heredocs na mesma linha: o corpo do 2º também é dado.
+    assertCommitAt(`cat <<A <<B\nx\nA\nit's\nB\necho "<<X"\n${C}\nX`, wt);
+    // `EOF)` colado no fecho de `"$( … )"`.
+    assertCommitAt(`x="$(cat <<EOF\nit's\nEOF)"; echo "<<X"\n${C}\nX`, wt);
+    // `#` no meio da palavra não abre comentário: o heredoc real segue lido.
+    assertCommitAt(`echo a#b <<E\nit's\nE\necho "<<X"\n${C}\nX`, wt);
+  });
+
+  it("`$'…'` com `\\'` e `\\<<X` dentro de aspas duplas", () => {
+    const C = "git -C ../wt commit -m a";
+    assertCommitAt(`echo $'it\\'s <<X'\n${C}\nX`, wt);
+    assertCommitAt(`echo "\\<<X"\n${C}\nX`, wt);
+  });
+
+  it("`case` dentro de `\"$( … )\"`: o `)` do padrão não fecha a substituição", () => {
+    const C = "git -C ../wt commit -m a";
+    // Com o `case` perdido, o `a)` fecharia a `$(`, o `'` viraria literal e
+    // o `"` de dentro fecharia as aspas de fora.
+    assertCommitAt(`x="$(true; case y in a) echo '"';; esac)"; echo "<<X"\n${C}\nX`, wt);
+    assertCommitAt(`x="$(if true; then case y in a) echo '"';; esac; fi)"; echo "<<X"\n${C}\nX`, wt);
+    assertCommitAt(`x="$(case y in (a) echo '"';; esac)"; echo "<<X"\n${C}\nX`, wt);
+    // `case` fora da posição de comando é palavra comum.
+    assertCommitAt(`x="$(echo case a; echo '"')"; echo "<<X"\n${C}\nX`, wt);
+    // Crase no nível de comando.
+    assertCommitAt("x=`echo ')'`; echo \"<<X\"\n" + C + "\nX", wt);
+  });
+
+  it("`<<` quebrado antes de uma aspa sem par continua quebrado", () => {
+    const C = "git -C ../wt commit -m a";
+    assertCommitAt(`echo "<<X"\n${C}\nX\necho 'oops`, wt);
+    assertCommitAt(`echo "<<X"\n${C}\nX\necho "oops`, wt);
+    assert.equal(neutralizeQuotedHeredocMarkers(`echo "<<X"; echo 'a`), `echo "<\x01<X"; echo 'a`);
+    assert.equal(neutralizeQuotedHeredocMarkers(`echo "<<X"; echo "a <<Y`), `echo "<\x01<X"; echo "a <<Y`);
+  });
+
+  // Review da PR #14883, F1: em `"${ … }"` o `'` é literal no bash; ler como
+  // aspa simples engolia o heredoc real seguinte e o commit sumia.
+  it("F1: `'` dentro de `\"${ … }\"` não abre aspa", () => {
+    assertCommitAt(`echo "\${MSG:-don't}" ; cat > f <<'EOF'\nit's {fine} "ok"\nEOF\ngit -C ../wt commit -m y`, wt);
+    assertCommitAt(`echo "\${x:-it's}"; cat <<X\nit's}"\nX\ngit -C ../wt commit -m y`, wt);
+    // Fora de aspas duplas o `'` de `${ … }` segue abrindo aspa.
+    assertCommitAt(`echo \${x:-'a<<X'}\nX\ngit -C ../wt commit -m z`, wt);
+  });
+
+  // F2: `$'…'` só é ANSI-C com o `$` livre; `\$'` e `$$'` abrem aspa simples
+  // comum, onde `\'` fecha.
+  it("F2: `\\$'` e `$$'` não são ANSI-C", () => {
+    assertCommitAt(`echo \\$'a\\'; cat <<X\nit's\nX\ngit -C ../wt commit -m y`, wt);
+    assertCommitAt(`echo $$'a\\'; cat <<A\nit's\nA\ngit -C ../wt commit -m z # '`, wt);
+    // ANSI-C de verdade: `\'` não fecha.
+    assertCommitAt(`echo $'a\\'b' <<X\nX\ngit -C ../wt commit -m z`, wt);
+    assertCommitAt(`echo $$$'use <<X here'\ngit -C ../wt commit -m a\nX`, wt);
+  });
+
+  it("`arithmeticProbe` responde igual a `insideArithmetic` em todo índice", () => {
+    const strings = [
+      "echo $((1<<2)) <<X\nX",
+      "((a<<b)) ; cat <<A\n((x\ny))<<B))",
+      "(((a<<1)))<<X (( ))<<Y\n)) ((<<Z",
+      "a((b))c((d<<e\n<<f))g)))((((h",
+      "\n\n((\n))\n(((\n)))",
+      ")(()((()))(",
+    ];
+    // Entradas geradas (PRNG com semente fixa: falha reproduzível).
+    let seed = 14883;
+    const rand = (k: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      // Bits altos: os baixos de uma LCG módulo 2^31 têm período curto.
+      return (seed >>> 16) % k;
+    };
+    const ALPHABET = ["(", ")", "((", "))", "\n", "<<", "a", " "];
+    for (let s = 0; s < 300; s++) {
+      strings.push(Array.from({ length: 1 + rand(24) }, () => ALPHABET[rand(ALPHABET.length)]).join(""));
+    }
+    for (const s of strings) {
+      const probe = arithmeticProbe(s);
+      for (let i = 0; i <= s.length; i++) {
+        assert.equal(probe(i), insideArithmetic(s, i), `${JSON.stringify(s)} @ ${i}`);
+      }
     }
   });
 

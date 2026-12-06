@@ -161,6 +161,10 @@ function arithmeticProbe(text) {
   };
 }
 
+// Exportadas só para o teste de propriedade (`arithmeticProbe` responde igual
+// a `insideArithmetic` em todo índice, #14876).
+export { arithmeticProbe, insideArithmetic };
+
 /**
  * Fim de heredoc colado no `)` da substituição de comando (#14448, review):
  * `x=$(cat <<EOF\nbody\nEOF)\ngit -C ../wt commit` — o bash fecha o heredoc
@@ -316,9 +320,10 @@ const NEUTRALIZE_CASE_PREFIX_RE = /(?:^|[;&|(\n]|(?:^|[\s;&|(])(?:then|do|else|e
  * `keepShellHeredocBodies`; `splitHeredocCloseParen`) procuram o marcador
  * por regex, sem ver aspas: com uma linha `X` mais adiante, tudo entre as
  * duas sumia da checagem, inclusive um `git -C ../wt commit`. Este passe, só
- * deste hook, roda antes deles e quebra esses `<<` com `LT_BREAK`, que fica
- * dentro da palavra citada (o texto de dentro de aspas não decide diretório
- * nem comando).
+ * deste hook, roda antes deles e quebra esses `<<` com `LT_BREAK`, inserido
+ * entre os dois `<` (entre aspas, em comentário, em `\<<X` ou em `${ … }`).
+ * Texto entre aspas pode decidir diretório (`git -C "…"`), mas `<<` dentro de
+ * caminho ou de nome de comando não ocorre na prática.
  *
  * É um leitor aproximado do bash, linear: contextos aninhados de comando
  * (topo, `$( … )`, crase), aspas duplas e `${ … }`; aspas simples e `$'…'`
@@ -326,11 +331,16 @@ const NEUTRALIZE_CASE_PREFIX_RE = /(?:^|[;&|(\n]|(?:^|[\s;&|(])(?:then|do|else|e
  * apóstrofo nele não abre aspa), com o fim lido como em
  * `normalizeHeredocDelimiters` (aceita `EOF)`); o corpo de heredoc de shell
  * é tratado de novo em `shellBodyText`. `$((a<<b))`/`((a<<b))` ficam como
- * estão (`insideArithmetic`). `case … in a) … esac` dentro de `$( … )` é
- * acompanhado de forma simples (`case` na posição de comando abre, `esac`
- * fecha), para o `)` do padrão não fechar a substituição. Aspa sem par para
- * o passe ali: o que vem depois fica como estava, sem quebra nenhuma (na
- * dúvida, o comportamento de antes).
+ * estão (`arithmeticProbe`, mesma regra de `insideArithmetic`). `case … in
+ * a) … esac` dentro de `$( … )` é acompanhado de forma simples (`case` na
+ * posição de comando abre, `esac` fecha), para o `)` do padrão não fechar a
+ * substituição. `'` dentro de `"${ … }"` é literal, como no bash; `$'…'` só
+ * é ANSI-C quando o `$` não foi escapado (`\$'`) nem fecha um `$$`.
+ *
+ * Na dúvida, o comportamento de antes: aspa simples sem par no nível de
+ * comando para o passe ali (o que vem depois fica sem quebra); contexto
+ * ainda aberto no fim (aspa, `$(`, crase, `${`) descarta TODAS as quebras
+ * feitas desde a abertura do contexto mais externo não fechado.
  */
 export function neutralizeQuotedHeredocMarkers(command) {
   if (typeof command !== "string" || !command.includes("<<")) return command;
@@ -344,15 +354,22 @@ export function neutralizeQuotedHeredocMarkers(command) {
   const markSpan = (a, b) => {
     for (let p = command.indexOf("<<", a); p !== -1 && p + 1 < b; p = command.indexOf("<<", p + 1)) hits.push(p);
   };
-  /** `{ type: "cmd", end: null|")"|"`", start, depth, cases: number[] }`,
-   * `{ type: "dq" }` ou `{ type: "param" }`. */
+  /** Frames: `{ type: "cmd", end: null|")"|"`", start, depth, cases: number[] }`,
+   * `{ type: "dq" }` ou `{ type: "param", inDq }` (`inDq`: o `${` está dentro
+   * de aspas duplas, onde `'` é literal). Todo frame fora a raiz tem `at`, o
+   * índice onde o contexto abriu (usado no desfazer do fim). */
   const stack = [{ type: "cmd", end: null, start: 0, depth: 0, cases: [] }];
+  /** `${` aberto em `i`, dentro do contexto `ctx`. */
+  const pushParam = (ctx, i) => {
+    stack.push({ type: "param", at: i, inDq: ctx.type === "dq" || (ctx.type === "param" && ctx.inDq) });
+  };
   /** Heredocs abertos na linha corrente: `{ delim, dash }`. */
   let pending = [];
   const inArith = arithmeticProbe(command);
-  /** Índice logo depois do `'` que fecha a aspa simples aberta em `i`, ou -1. */
-  const skipSingle = (i) => {
-    const ansiC = command[i - 1] === "$";
+  /** Índice logo depois do `'` que fecha a aspa simples aberta em `i`, ou -1.
+   * `ansiC`: é `$'…'`, onde `\'` não fecha (quem chama já viu o `$`; ler
+   * `command[i - 1]` errava em `\$'` e em `$$'`). */
+  const skipSingle = (i, ansiC) => {
     let j = i + 1;
     while (j < n) {
       if (ansiC && command[j] === "\\") j += 2;
@@ -397,14 +414,18 @@ export function neutralizeQuotedHeredocMarkers(command) {
       const atWordStart = i === ctx.start || /[\s;&|()<>]/.test(command[i - 1]);
       if (ch === "\\") {
         // `\<<X`: o 1º `<` é literal, o resto é `<X` (redireção). `\<<<X`
-        // fica: o `<<<` de depois é here-string.
+        // fica: é `<` literal + heredoc `<<X`, que o ramo do `<` lê adiante.
         if (command[i + 1] === "<" && command[i + 2] === "<" && command[i + 3] !== "<") hits.push(i + 1);
         i += 2;
-      } else if (ch === "'") {
-        const j = skipSingle(i);
+      } else if (ch === "'" || (ch === "$" && command[i + 1] === "'")) {
+        const q = ch === "'" ? i : i + 1;
+        const j = skipSingle(q, ch === "$");
         if (j === -1) break scan;
-        markSpan(i + 1, j - 1);
+        markSpan(q + 1, j - 1);
         i = j;
+      } else if (ch === "$" && command[i + 1] === "$") {
+        // `$$` (PID): o 2º `$` não abre `$'…'` nem `$(`.
+        i += 2;
       } else if (ch === '"') {
         stack.push({ type: "dq", at: i });
         i++;
@@ -418,7 +439,7 @@ export function neutralizeQuotedHeredocMarkers(command) {
         stack.push({ type: "cmd", end: ")", at: i, start: i + 2, depth: 0, cases: [] });
         i += 2;
       } else if (ch === "$" && command[i + 1] === "{") {
-        stack.push({ type: "param", at: i });
+        pushParam(ctx, i);
         i += 2;
       } else if (ch === "#" && atWordStart) {
         const nl = command.indexOf("\n", i);
@@ -475,11 +496,16 @@ export function neutralizeQuotedHeredocMarkers(command) {
       } else if (ch === '"') {
         stack.push({ type: "dq", at: i });
         i++;
-      } else if (ch === "'" && ctx.type === "param") {
-        const j = skipSingle(i);
+      } else if (ctx.type === "param" && !ctx.inDq && (ch === "'" || (ch === "$" && command[i + 1] === "'"))) {
+        // Aspa simples só abre em `${ … }` fora de aspas duplas; em
+        // `"${x:-don't}"` o `'` é literal.
+        const q = ch === "'" ? i : i + 1;
+        const j = skipSingle(q, ch === "$");
         if (j === -1) break scan;
-        markSpan(i + 1, j - 1);
+        markSpan(q + 1, j - 1);
         i = j;
+      } else if (ch === "$" && command[i + 1] === "$") {
+        i += 2;
       } else if (ch === "`") {
         stack.push({ type: "cmd", end: "`", at: i, start: i + 1, depth: 0, cases: [] });
         i++;
@@ -487,14 +513,16 @@ export function neutralizeQuotedHeredocMarkers(command) {
         stack.push({ type: "cmd", end: ")", at: i, start: i + 2, depth: 0, cases: [] });
         i += 2;
       } else if (ch === "$" && command[i + 1] === "{") {
-        stack.push({ type: "param", at: i });
+        pushParam(ctx, i);
         i += 2;
       } else i++;
     }
   }
-  // Aspa (ou `${`, crase, `$(`) sem par no fim: as quebras feitas desde que o
-  // contexto mais externo ainda aberto começou saem, para nada mudar onde a
-  // leitura é incerta.
+  // Contexto ainda aberto no fim (aspa, `$(`, crase, `${`): saem TODAS as
+  // quebras desde a abertura do contexto mais externo não fechado
+  // (`stack[1].at`), para nada mudar onde a leitura é incerta. Aspa simples
+  // sem par no nível de comando já parou o passe (`break scan`) e mantém as
+  // quebras de antes dela.
   const limit = stack.length > 1 ? stack[1].at : n;
   const keep = hits.filter((p) => p < limit).sort((a, b) => a - b);
   if (keep.length === 0) return command;
@@ -776,9 +804,9 @@ export function keepShellHeredocBodies(command) {
   // Uma tokenização por LINHA, não por marcador (#14876): com milhares de
   // marcadores na mesma linha, refazer a linha inteira para cada um tinha
   // custo quadrático (4000 `<<A` levavam ~4 s, e o hook roda em todo Bash).
-  // Cada marcador da linha vira um sentinela numerado (os `<<` que o regex
-  // não pegou, como os de `$((a<<b))`, viram espaço, como antes), e o
-  // pipeline de cada um sai de uma passada só.
+  // Cada marcador da linha vira um sentinela numerado (os `<<` fora de `ms`,
+  // como os de `$((a<<b))`, que o filtro `inArith` acima pulou, viram espaço,
+  // como antes), e o pipeline de cada um sai de uma passada só.
   for (const { lineStart, nl, ms } of lines) {
     const line = command.slice(lineStart, nl === -1 ? command.length : nl);
     const ids = new Map(ms.map((mm, k) => [mm.index - lineStart, k]));
@@ -1332,6 +1360,14 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
         inWord = true;
         wordQuoted = true;
       }
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && next === "$") {
+      // `$$` (PID): o 2º `$` não abre `$'…'` (#14876, review da PR #14883).
+      word += "$$";
+      inWord = true;
+      rawDollarAt = i + 1;
       i += 2;
       continue;
     }
