@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="robots" content="noindex">
+<link rel="canonical" href="https://diar.ia.br/evento/delegueclaude/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aula gratuita ao vivo, 17/12: delegue ao Claude a tarefa que você repete | diar.ia.br</title>
 <meta name="description" content="Na quinta, 17/12, às 19h, aula gratuita ao vivo: como ensinar ao Claude uma tarefa que você repete toda semana e depois pedir em uma linha, na conta gratuita.">
@@ -82,6 +82,25 @@ details p{margin-top:10px;color:var(--cinza)}
 footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border-top:1px solid var(--linha)}
 @media(max-width:600px){body{font-size:17px}section{padding:48px 0}.etapas li{padding-left:64px}}
 </style>
+<!-- #10080: modo interno (?interno=1 liga, ?interno=0 desliga). Ligado, a página não inicializa o pixel. -->
+<script>(function(){try{var key="diaria_interno";var q=new URLSearchParams(window.location.search).get("interno");if(q==='1')window.localStorage.setItem(key,'1');else if(q==='0')window.localStorage.removeItem(key);window.__DIA_INTERNO__=window.localStorage.getItem(key)==='1';}catch(e){window.__DIA_INTERNO__=false;}})();</script>
+<!-- #8978: ID first-party (_dia_vid) + _fbc em .diar.ia.br antes do pixel. -->
+<script>try{var COOKIE="_dia_vid";var DOMAIN=".diar.ia.br";var MAXAGE=63072000;var VIDRE=new RegExp("^[0-9a-fA-F-]{16,64}$");var m=document.cookie.match(new RegExp('(?:^|; )'+COOKIE+'=([^;]+)'));var vid=m&&VIDRE.test(m[1])?m[1]:null;if(!vid){vid=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.replace(/x/g,function(){return(Math.random()*16|0).toString(16);});if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){document.cookie=COOKIE+'='+vid+'; Max-Age='+MAXAGE+'; Domain='+DOMAIN+'; Path=/; SameSite=Lax';}}window.__DIA_VID__=vid;}catch(e){}</script>
+<script>try{if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){var fbclid=new URLSearchParams(window.location.search).get('fbclid');var FBCLIDRE=new RegExp("^[A-Za-z0-9_.-]+$");if(fbclid&&FBCLIDRE.test(fbclid)&&!/(?:^|; )_fbc=/.test(document.cookie)){document.cookie='_fbc=fb.1.'+Date.now()+'.'+fbclid+'; Max-Age=7776000; Domain=.diar.ia.br; Path=/; SameSite=Lax';}}}catch(e){}</script>
+<!-- Meta Pixel (Diar.ia). Só dispara em diar.ia.br: teste local e prévia não entram no conjunto de dados. Sem o GTM aqui: o container também carrega o pixel base fora de /evento/agente-ia e /produto/, e o PageView sairia duas vezes. -->
+<script>
+if (/(^|\.)diar\.ia\.br$/.test(window.location.hostname) && !window.__DIA_INTERNO__) {
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '1285191740325112', { external_id: window.__DIA_VID__ });
+fbq('track', 'PageView');
+}
+</script>
+<noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=1285191740325112&ev=PageView&noscript=1"></noscript>
+<script src="assets/medicao.js" data-pagina="Visita" defer></script>
 </head>
 <body>
 
@@ -106,6 +125,7 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 <input id="nome" name="fields[first_name]" type="text" autocomplete="given-name" required>
 <label for="email">E-mail</label>
 <input id="email" name="email_address" type="email" autocomplete="email" required>
+<input type="hidden" name="referrer" id="inscricao-referrer">
 <button class="botao" type="submit">Quero participar da aula</button>
 <p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
 <p class="nota">Gratuita, com 2 horas de duração e perguntas no fim. Seu e-mail fica só com a diar.ia.br.</p>
@@ -114,11 +134,11 @@ footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border
 (function(){
   var f=document.getElementById('inscricao'), b=f.querySelector('button'), erro=document.getElementById('inscricao-erro');
   f.addEventListener('submit',function(e){
-    e.preventDefault(); erro.hidden=true; b.disabled=true; b.textContent='Enviando...';
+    e.preventDefault(); erro.hidden=true; document.getElementById('inscricao-referrer').value=location.href; b.disabled=true; b.textContent='Enviando...';
     fetch(f.action,{method:'POST',body:new FormData(f),headers:{Accept:'application/json'}})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
         if(!r.ok||j.status==='failed') throw new Error('kit');
-        location.href='./confirme/';
+        if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='./confirme/'+location.search;},300);
       });})
       .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});
   });

@@ -72,6 +72,25 @@ details p{margin-top:10px;color:var(--cinza)}
 footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border-top:1px solid var(--linha)}
 @media(max-width:600px){body{font-size:17px}section{padding:48px 0}.etapas li{padding-left:64px}}
 </style>
+<!-- #10080: modo interno (?interno=1 liga, ?interno=0 desliga). Ligado, a página não inicializa o pixel. -->
+<script>(function(){try{var key="diaria_interno";var q=new URLSearchParams(window.location.search).get("interno");if(q==='1')window.localStorage.setItem(key,'1');else if(q==='0')window.localStorage.removeItem(key);window.__DIA_INTERNO__=window.localStorage.getItem(key)==='1';}catch(e){window.__DIA_INTERNO__=false;}})();</script>
+<!-- #8978: ID first-party (_dia_vid) + _fbc em .diar.ia.br antes do pixel. -->
+<script>try{var COOKIE="_dia_vid";var DOMAIN=".diar.ia.br";var MAXAGE=63072000;var VIDRE=new RegExp("^[0-9a-fA-F-]{16,64}$");var m=document.cookie.match(new RegExp('(?:^|; )'+COOKIE+'=([^;]+)'));var vid=m&&VIDRE.test(m[1])?m[1]:null;if(!vid){vid=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.replace(/x/g,function(){return(Math.random()*16|0).toString(16);});if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){document.cookie=COOKIE+'='+vid+'; Max-Age='+MAXAGE+'; Domain='+DOMAIN+'; Path=/; SameSite=Lax';}}window.__DIA_VID__=vid;}catch(e){}</script>
+<script>try{if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){var fbclid=new URLSearchParams(window.location.search).get('fbclid');var FBCLIDRE=new RegExp("^[A-Za-z0-9_.-]+$");if(fbclid&&FBCLIDRE.test(fbclid)&&!/(?:^|; )_fbc=/.test(document.cookie)){document.cookie='_fbc=fb.1.'+Date.now()+'.'+fbclid+'; Max-Age=7776000; Domain=.diar.ia.br; Path=/; SameSite=Lax';}}}catch(e){}</script>
+<!-- Meta Pixel (Diar.ia). Só dispara em diar.ia.br: teste local e prévia não entram no conjunto de dados. Sem o GTM aqui: o container também carrega o pixel base fora de /evento/agente-ia e /produto/, e o PageView sairia duas vezes. -->
+<script>
+if (/(^|\.)diar\.ia\.br$/.test(window.location.hostname) && !window.__DIA_INTERNO__) {
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '1285191740325112', { external_id: window.__DIA_VID__ });
+fbq('track', 'PageView');
+}
+</script>
+<noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=1285191740325112&ev=PageView&noscript=1"></noscript>
+<script src="../assets/medicao.js" data-pagina="Confirmado" defer></script>
 </head>
 <body>
 <div class="topo"><div class="wrap">diar.<span>ia</span>.br</div></div>
