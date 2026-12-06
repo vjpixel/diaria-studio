@@ -28,6 +28,14 @@
  * dele (`coverage_page`) vai para `pages_to_fetch`. Sem raspagem frágil de
  * HTML de terceiro.
  *
+ * Volume (#14855): conta só os candidatos com data na semana EXIBIDA
+ * (`display_week_count`); os da sobreposição de 48h da janela de coleta não
+ * contam, porque o writer não os usa.
+ *
+ * Candidato cujo link é o changelog/release notes do Claude sai em
+ * `changelog_to_resolve` (#14845): o changelog só serve para descobrir o que
+ * saiu, e cada novidade entra com o link da página própria dela.
+ *
  * Candidato com `summary` vazio ou curto (o feed do blog do Claude chega sem
  * texto, #14854) sai em `summaries_to_fetch`: a skill lê a página dele e
  * remescla na mesma URL com o resumo e, quando a página disser, a frase dos
@@ -57,7 +65,9 @@ import { fetchRss, type FetchResult } from "./fetch-rss.ts";
 import {
   CLAUDE_SEMANAL_FEED_LOOKBACK_EXTRA_DAYS,
   ClaudeSemanalGuardError,
+  candidatesInDisplayWeek,
   candidatesNeedingSummary,
+  changelogCandidatesToResolve,
   claudeSemanalWindowBanner,
   defaultClaudeSemanalWeek,
   evaluateClaudeSemanalVolume,
@@ -66,6 +76,7 @@ import {
   selectWeekCandidates,
   type CandidateSelection,
   type ClaudeSemanalCandidate,
+  type ClaudeSemanalChangelogToResolve,
   type ClaudeSemanalConfig,
   type ClaudeSemanalSummaryToFetch,
   type ClaudeSemanalVolume,
@@ -107,8 +118,19 @@ export interface CandidatesFile {
   feed_errors: { source: string; error: string }[];
   already_sent: CandidateSelection["alreadySent"];
   rejected: CandidateSelection["rejected"];
+  /**
+   * Candidatos cujo link é o changelog/release notes do Claude (#14845): a
+   * skill acha a página própria de cada novidade da entrada e mescla com essa
+   * URL; o rascunho com o link do changelog é recusado.
+   */
+  changelog_to_resolve: ClaudeSemanalChangelogToResolve[];
   /** Itens fora da janela só entram nesta contagem (não são listados). */
   out_of_window_count: number;
+  /**
+   * Candidatos com data na semana EXIBIDA (sábado a sexta, #14844), a base do
+   * `volume` (#14855). Os demais vêm da sobreposição de 48h da janela de coleta.
+   */
+  display_week_count: number;
   volume: ClaudeSemanalVolume;
   banner: string | null;
 }
@@ -229,7 +251,10 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
   }
 
   const sel = selectWeekCandidates(raw, week, dedup.sent);
-  const volume = evaluateClaudeSemanalVolume(sel.candidates.length, config.minItems, config.maxItems);
+  // #14855: o volume conta só o que o writer pode exibir (semana de sábado a
+  // sexta), não os candidatos da sobreposição de 48h da janela de coleta.
+  const displayWeekCount = candidatesInDisplayWeek(sel.candidates, week).length;
+  const volume = evaluateClaudeSemanalVolume(displayWeekCount, config.minItems, config.maxItems);
   const failed = new Set(feedErrors.map((f) => f.source));
 
   const out: CandidatesFile = {
@@ -260,13 +285,16 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
     feed_errors: feedErrors,
     already_sent: sel.alreadySent,
     rejected: sel.rejected,
+    changelog_to_resolve: changelogCandidatesToResolve(sel.candidates),
     out_of_window_count: sel.outOfWindow.length,
+    display_week_count: displayWeekCount,
     volume,
     banner,
   };
   deps.writeFile(paths.candidatesPath, JSON.stringify(out, null, 2) + "\n");
   log(
-    `semana ${week.week} (janela ${week.firstDay} a ${week.lastDay}): ${sel.candidates.length} candidato(s), ` +
+    `semana ${week.week} (janela ${week.firstDay} a ${week.lastDay}): ${sel.candidates.length} candidato(s) ` +
+      `(${displayWeekCount} na semana exibida ${week.displayFirstDay} a ${week.lastDay}), ` +
       `${sel.alreadySent.length} já enviado(s), ${sel.rejected.length} rejeitado(s), ${sel.outOfWindow.length} fora da janela. ` +
       `Gravado em ${paths.candidatesPath}.`,
   );
@@ -274,6 +302,12 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
     log(
       `${out.summaries_to_fetch.length} candidato(s) com resumo vazio ou curto (summaries_to_fetch): ` +
         `a skill lê cada página e remescla com --merge na mesma URL (#14854).`,
+    );
+  }
+  if (out.changelog_to_resolve.length > 0) {
+    log(
+      `${out.changelog_to_resolve.length} candidato(s) com link de changelog/release notes (changelog_to_resolve): ` +
+        "a skill acha a página própria de cada novidade e mescla com essa URL; o changelog nunca é o link do item (#14845).",
     );
   }
   if (volume.kind === "abaixo") log(`volume: ${volume.instrucao}`);
@@ -310,6 +344,8 @@ async function main(): Promise<void> {
         feed_errors: res.feed_errors,
         pages_to_fetch: res.pages_to_fetch,
         summaries_to_fetch: res.summaries_to_fetch,
+        changelog_to_resolve: res.changelog_to_resolve,
+        display_week_count: res.display_week_count,
       }),
     );
   } catch (e) {

@@ -66,10 +66,11 @@ import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   buildTagFilter,
-  countKitTagMembers,
   createBroadcast,
   deleteBroadcast,
   findTagIdByName,
+  listSubscriberTags,
+  listTagSubscribersPage,
   type CreateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
 import { getBroadcast, KitApiError } from "./lib/kit-client.ts";
@@ -91,6 +92,9 @@ import {
   candidateSourceTextIndex,
   normalizeClaudeSemanalUrl,
   resolveClaudeSemanalTagName,
+  resolveClaudeSemanalAudienceCount,
+  type ClaudeSemanalAudienceCount,
+  type ClaudeSemanalAudienceCountResolution,
   type ClaudeSemanalSentItem,
   type ClaudeSemanalVolume,
   type RenderedClaudeSemanalEmail,
@@ -123,7 +127,12 @@ export interface ClaudeSemanalSent {
   late: boolean;
   audienceTag: string;
   audienceTagId: number;
+  /** Contagem conferida por assinante quando possível (#14856); ver `audienceCountSource`. */
   audienceMemberCount: number;
+  /** De onde veio `audienceMemberCount` (#14856). Ausente em registros anteriores. */
+  audienceCountSource?: ClaudeSemanalAudienceCountResolution["source"];
+  /** Contagem da listagem agregada do Kit, só quando diverge da conferida (#14856). */
+  audienceListedCount?: number;
   /** Só a audiência CONFIRMADA chega a `sent`; os outros casos cancelam antes. */
   audienceVerification: { status: "confirmed" };
   /** Volume do rascunho aprovado (fora de min..max é aviso, não bloqueio). */
@@ -261,7 +270,11 @@ export interface ClaudeSemanalDeps {
   removeFile: (path: string) => void;
   acquireLock: (path: string) => () => void;
   findTagId: (name: string, config?: KitConfig) => Promise<number | null>;
-  countTagMembers: (tagId: number, config?: KitConfig) => Promise<number>;
+  /**
+   * Membros da tag. Default: listagem agregada conferida pelo GET singular de
+   * cada assinante (#14856). Um `number` cru é tratado como listagem agregada.
+   */
+  countTagMembers: (tagId: number, config?: KitConfig) => Promise<number | ClaudeSemanalAudienceCount>;
   createBroadcast: (input: CreateBroadcastInput, config?: KitConfig) => Promise<{ id: number }>;
   getBroadcast: (
     id: number,
@@ -299,12 +312,63 @@ function acquireExclusiveLock(lockPath: string): () => void {
   return () => rmSync(lockPath, { force: true });
 }
 
+/** Acima disto a conferência por assinante não roda (custo de GETs): a contagem fica a agregada, rotulada. */
+export const CLAUDE_SEMANAL_AUDIENCE_CONFIRM_MAX = 200;
+
+/**
+ * I/O (#14856): lista a tag pela rota agregada e confere cada membro pelo GET
+ * singular `/subscribers/{id}/tags`. A listagem agregada segue mostrando por
+ * horas quem o sync acabou de remover; o GET singular não tem esse atraso
+ * (`kit-apoio-tag-sync.ts`). Limite conhecido: quem o sync acabou de ADICIONAR
+ * e a listagem ainda não mostra não entra na conta (fica para menos, nunca
+ * para mais).
+ */
+export async function countConfirmedTagMembers(tagId: number, config?: KitConfig): Promise<ClaudeSemanalAudienceCount> {
+  const members: { id: number; email: string }[] = [];
+  let after: string | undefined;
+  for (;;) {
+    const page = await listTagSubscribersPage(tagId, { perPage: 500, after, config });
+    for (const s of page.subscribers) members.push({ id: s.id, email: s.email_address });
+    if (!page.pagination.has_next_page || !page.pagination.end_cursor) break;
+    after = page.pagination.end_cursor;
+  }
+  if (members.length > CLAUDE_SEMANAL_AUDIENCE_CONFIRM_MAX) {
+    return {
+      listed: members.length,
+      confirmed: null,
+      unverifiedReason: `${members.length} membros, acima do teto de ${CLAUDE_SEMANAL_AUDIENCE_CONFIRM_MAX} para conferir um a um`,
+    };
+  }
+  let confirmed = 0;
+  const notConfirmed: string[] = [];
+  for (const m of members) {
+    let tags: { id: number }[];
+    try {
+      tags = await listSubscriberTags(m.id, config);
+    } catch (e) {
+      return { listed: members.length, confirmed: null, unverifiedReason: `GET singular falhou em ${m.email}: ${(e as Error).message}` };
+    }
+    if (tags.some((t) => t.id === tagId)) confirmed++;
+    else notConfirmed.push(m.email);
+  }
+  return { listed: members.length, confirmed, ...(notConfirmed.length > 0 ? { notConfirmed } : {}) };
+}
+
+/** Campos de contagem do registro `sent` (#14856). */
+function audienceCountFields(c: ClaudeSemanalAudienceCountResolution): Pick<ClaudeSemanalSent, "audienceMemberCount" | "audienceCountSource" | "audienceListedCount"> {
+  return {
+    audienceMemberCount: c.count,
+    audienceCountSource: c.source,
+    ...(c.divergent ? { audienceListedCount: c.listed } : {}),
+  };
+}
+
 const defaultDeps: ClaudeSemanalDeps = {
   writeFile: (p, c) => writeFileAtomic(p, c),
   removeFile: (p) => rmSync(p, { force: true }),
   acquireLock: acquireExclusiveLock,
   findTagId: findTagIdByName,
-  countTagMembers: countKitTagMembers,
+  countTagMembers: countConfirmedTagMembers,
   createBroadcast,
   getBroadcast,
   deleteBroadcast,
@@ -336,8 +400,14 @@ export type ClaudeSemanalResult =
       sendAt: string;
       late: boolean;
       audienceTag: string;
-      /** Só com `--check-audience`: membros da tag lidos no Kit. */
+      /** Só com `--check-audience`: membros da tag lidos no Kit (conferidos por assinante, #14856). */
       audienceMemberCount?: number;
+      /** Só com `--check-audience` (#14856): de onde veio a contagem. */
+      audienceCountSource?: ClaudeSemanalAudienceCountResolution["source"];
+      /** Só quando a listagem agregada diverge da conferida (#14856). */
+      audienceListedCount?: number;
+      /** Aviso de contagem para o gate (divergência ou contagem não conferida), #14856. */
+      audienceCountNote?: string;
       /** Aviso, nunca bloqueio. */
       volume: ClaudeSemanalVolumeRecord;
       problems: string[];
@@ -351,8 +421,9 @@ async function resolveAudience(
   niveis: Parameters<typeof resolveVerifiedAudience>[4],
   deps: ClaudeSemanalDeps,
   kitConfig: KitConfig,
-): Promise<ResolvedAudience> {
+): Promise<{ audience: ResolvedAudience; count: ClaudeSemanalAudienceCountResolution }> {
   let r: Awaited<ReturnType<typeof resolveVerifiedAudience>>;
+  let count: ClaudeSemanalAudienceCountResolution | null = null;
   try {
     r = await resolveVerifiedAudience(
       rawTag,
@@ -360,7 +431,10 @@ async function resolveAudience(
       CLAUDE_SEMANAL_TAG_SYNC_COMMAND,
       async (name) => {
         const tagId = await deps.findTagId(name, kitConfig);
-        return { tagId, memberCount: tagId === null ? 0 : await deps.countTagMembers(tagId, kitConfig) };
+        if (tagId === null) return { tagId, memberCount: 0 };
+        // #14856: a contagem conferida por assinante, não a listagem agregada defasada.
+        count = resolveClaudeSemanalAudienceCount(await deps.countTagMembers(tagId, kitConfig));
+        return { tagId, memberCount: count.count };
       },
       niveis,
     );
@@ -368,7 +442,8 @@ async function resolveAudience(
     throw new ClaudeSemanalGuardError(`não foi possível conferir a audiência no Kit (${(e as Error).message}).`);
   }
   if (!r.ok) throw new ClaudeSemanalGuardError(r.reason);
-  return r.audience;
+  if (count === null) throw new ClaudeSemanalGuardError("contagem da audiência não lida (tag resolvida sem contagem).");
+  return { audience: r.audience, count };
 }
 
 /**
@@ -432,13 +507,14 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
   if (mode.kind === "dry-run") {
     deps.writeFile(paths.previewHtmlPath, email.html);
     deps.writeFile(paths.previewTextPath, email.text);
-    let audienceMemberCount: number | undefined;
+    let audienceCount: ClaudeSemanalAudienceCountResolution | undefined;
     if (mode.checkAudience) {
       const kit = deps.resolveKitConfig();
       if (!kit.ok) throw new ClaudeSemanalGuardError(kit.reason);
-      const audience = await resolveAudience(raw.audience_tag, config.audienceNiveis, deps, kit.config);
-      audienceMemberCount = audience.memberCount;
-      log(`[DRY RUN] audiência: tag "${audience.tagName}" id=${audience.tagId}, ${audience.memberCount} membro(s).`);
+      const { audience, count } = await resolveAudience(raw.audience_tag, config.audienceNiveis, deps, kit.config);
+      audienceCount = count;
+      log(`[DRY RUN] audiência: tag "${audience.tagName}" id=${audience.tagId}, ${audience.memberCount} membro(s) (${count.source}).`);
+      if (count.note) log(`[DRY RUN] AVISO de audiência: ${count.note}`);
     }
     log(`[DRY RUN] assunto: ${email.subject}`);
     log(`[DRY RUN] ${draftItems(draft).length} item(ns) · prévia em ${paths.previewHtmlPath}`);
@@ -455,7 +531,14 @@ export async function runClaudeSemanal(options: ClaudeSemanalRunOptions): Promis
       sendAt,
       late,
       audienceTag: config.audienceTag,
-      ...(audienceMemberCount !== undefined ? { audienceMemberCount } : {}),
+      ...(audienceCount
+        ? {
+            audienceMemberCount: audienceCount.count,
+            audienceCountSource: audienceCount.source,
+            ...(audienceCount.divergent ? { audienceListedCount: audienceCount.listed } : {}),
+            ...(audienceCount.note ? { audienceCountNote: audienceCount.note } : {}),
+          }
+        : {}),
       volume: toVolumeRecord(volume),
       problems,
     };
@@ -554,7 +637,8 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
   // Itens de envios anteriores desta semana que este --force sobrescreve:
   // continuam no dedup das próximas semanas (gravados em `previousItems`).
   const previousItems = priorRaw === null ? [] : previousItemsFromRaw(priorRaw);
-  const audience = await resolveAudience(a.rawTag, a.niveis, deps, kitConfig);
+  const { audience, count: audienceCount } = await resolveAudience(a.rawTag, a.niveis, deps, kitConfig);
+  if (audienceCount.note) log(`AVISO de audiência: ${audienceCount.note}`);
 
   const writeRecord = (r: ClaudeSemanalRecord) => deps.writeFile(paths.publishedPath, JSON.stringify(r, null, 2) + "\n");
   try {
@@ -605,7 +689,7 @@ async function sendLocked(a: SendArgs): Promise<ClaudeSemanalResult> {
     late: a.late,
     audienceTag: audience.tagName,
     audienceTagId: audience.tagId,
-    audienceMemberCount: audience.memberCount,
+    ...audienceCountFields(audienceCount),
     audienceVerification: { status: "confirmed" },
     volume: a.volume,
     items: a.items,
@@ -797,11 +881,11 @@ async function markSent(a: MarkSentArgs): Promise<ClaudeSemanalResult> {
   if (!tagName.ok) throw new ClaudeSemanalGuardError(tagName.reason);
   let tagId: number | null;
   let reread: Awaited<ReturnType<ClaudeSemanalDeps["getBroadcast"]>>;
-  let memberCount: number;
+  let memberCount: ClaudeSemanalAudienceCountResolution;
   try {
     tagId = await deps.findTagId(tagName.tagName, kitConfig);
     if (tagId === null) throw new ClaudeSemanalGuardError(`tag "${tagName.tagName}" não existe no Kit.`);
-    memberCount = await deps.countTagMembers(tagId, kitConfig);
+    memberCount = resolveClaudeSemanalAudienceCount(await deps.countTagMembers(tagId, kitConfig));
     reread = await deps.getBroadcast(a.broadcastId, kitConfig);
   } catch (e) {
     if (e instanceof ClaudeSemanalGuardError) throw e;
@@ -823,7 +907,7 @@ async function markSent(a: MarkSentArgs): Promise<ClaudeSemanalResult> {
     late: false,
     audienceTag: tagName.tagName,
     audienceTagId: tagId,
-    audienceMemberCount: memberCount,
+    ...audienceCountFields(memberCount),
     audienceVerification: { status: "confirmed" },
     volume: a.volume,
     items: recordItems,
