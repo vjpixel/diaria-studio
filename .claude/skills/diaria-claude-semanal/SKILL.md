@@ -172,9 +172,21 @@ chama a Clarice; nenhum script faz isso sozinho.
    campo, um campo por parágrafo separado por linha em branco, em
    `{S}-texto.txt` (`{S}` = `data/claude-semanal/{AAMMDD}/_internal/clarice-semanal`,
    o mesmo prefixo das sugestões acima), rodar
-   `npx tsx scripts/clarice-correct.ts --in {S}-texto.txt --out {S}.json --retry`
-   (Bash com `timeout: 600000`) e seguir com o mesmo `clarice-filter.ts` e a
-   aplicação acima, campo a campo. Halt banner (#738) só quando o REST também
+   `npx tsx scripts/clarice-correct.ts --in {S}-texto.txt --out {S}.json --corrected-out {S}-corrigido.txt --retry`
+   (Bash com `timeout: 600000`) e o mesmo
+   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`.
+   O `--out` é lista plana `{from, to}` sem o campo de origem (e acima de 4.500
+   caracteres o script divide em blocos com âncoras locais), então não se
+   aplica à mão: o `--corrected-out` já traz o texto inteiro com as sugestões
+   aplicadas e preserva as linhas em branco (sugestão que injeta quebra de
+   linha é descartada como ruído). Se o filtro não descartou nada (`dropped`
+   vazio no stdout) e `{S}-corrigido.txt` separado por linha em branco der o
+   mesmo número de parágrafos que `{S}-texto.txt`, cada parágrafo volta ao seu
+   campo, na ordem. Se o filtro descartou alguma sugestão (o `--corrected-out`
+   não passa pelo filtro) ou a contagem não bater, rodar o REST um campo por
+   vez (`--in {S}-campo.txt --out {S}-campo.json --retry`, um campo por
+   arquivo, filtrar com o `clarice-filter.ts` e aplicar as filtradas só
+   naquele campo). Halt banner (#738) só quando o REST também
    falha (exit ≠ 0: 2 sem `CLARICE_API_KEY`, 3 HTTP/timeout/rede, 6 teto de
    tempo estourado); nunca seguir em silêncio.
 

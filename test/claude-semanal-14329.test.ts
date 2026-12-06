@@ -367,7 +367,17 @@ describe("volume — a semana nunca é pulada (#14329)", () => {
     const skill = readFileSync(join(ROOT, ".claude/skills/diaria-claude-semanal/SKILL.md"), "utf8");
     const passo4 = skill.slice(skill.indexOf("## Passo 4"), skill.indexOf("## Passo 5"));
     assert.ok(passo4.length > 0, "Passo 4 ausente");
-    assert.match(passo4, /scripts\/clarice-correct\.ts --in \{S\}-texto\.txt --out \{S\}\.json --retry/);
+    assert.match(
+      passo4,
+      /scripts\/clarice-correct\.ts --in \{S\}-texto\.txt --out \{S\}\.json --corrected-out \{S\}-corrigido\.txt --retry/,
+    );
+    // O --out é lista plana sem o campo de origem: o texto volta pelos parágrafos do
+    // --corrected-out, com contagem conferida, e cai pro REST um campo por vez
+    // quando o filtro descarta algo ou a contagem não bate (#14857 review).
+    assert.match(passo4, /mesmo número de parágrafos/);
+    assert.match(passo4, /dropped/);
+    assert.match(passo4, /REST um campo por\s+vez \(`--in \{S\}-campo\.txt --out \{S\}-campo\.json --retry`/);
+    assert.doesNotMatch(passo4, /aplicação acima, campo a campo/);
     assert.match(passo4, /scripts\/clarice-filter\.ts --suggestions \{S\}\.json --out \{S\}-filtrado\.json/);
     // O halt (#738) só vem depois de o REST também falhar, nunca direto na ausência da ferramenta MCP.
     assert.match(passo4, /Halt banner \(#738\) só quando o REST também\s+falha/);
