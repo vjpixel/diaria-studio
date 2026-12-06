@@ -188,17 +188,23 @@ export function buildDarkCanvasStyleBlock(darkCanvasBg: string, contentDarkRules
  *   design-tokens por princípio arquitetural (valores entram via argumento do
  *   caller) — default espelha COLORS.ink (#171411) pra callers que não passam
  *   explicitamente (ex: chamadas diretas em teste).
+ *   `null` (#14834) tira a regra do canvas: o e-mail declara `light only` e
+ *   não emite nenhum `@media (prefers-color-scheme: dark)`.
  * @param contentDarkRules — regras de dark mode do conteúdo (#13525), vazias
  *   por default (output idêntico ao de antes).
  */
-export function buildMensalStyleBlock(_reservedPageBg: string, darkCanvasBg: string = "#171411", contentDarkRules: string = ""): string {
+export function buildMensalStyleBlock(_reservedPageBg: string, darkCanvasBg: string | null = "#171411", contentDarkRules: string = ""): string {
   const content = contentDarkRules ? `\n  /* #13525: dark mode do conteúdo (card, texto, boxes). */\n  ${contentDarkRules}` : "";
+  // #14834: `darkCanvasBg: null` = e-mail só claro, sem nenhuma regra de dark mode.
+  const dark = darkCanvasBg === null
+    ? content
+    : `
+  /* #2645: dark theme — escurece o canvas externo ao card; conteúdo interno preservado. */
+  ${darkCanvasMediaRule(darkCanvasBg)}${content}`;
   return `<style>
   /* #1918: empilha as imagens A/B do É IA? em telas estreitas, como na diária. */
   @media only screen and (max-width: 480px) {
     .mob-stack { display:block !important; width:100% !important; padding:0 0 12px 0 !important; }
-  }
-  /* #2645: dark theme — escurece o canvas externo ao card; conteúdo interno preservado. */
-  ${darkCanvasMediaRule(darkCanvasBg)}${content}
+  }${dark}
 </style>`;
 }

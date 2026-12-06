@@ -26,6 +26,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { renderHTML } from "../scripts/lib/newsletter-render-html.ts";
 import type { NewsletterContent } from "../scripts/lib/newsletter-parse.ts";
+import { EMAIL_DARK_MODE_ENABLED } from "../scripts/lib/shared/email-dark-mode.ts";
+
+const SKIP_OFF = EMAIL_DARK_MODE_ENABLED ? false : "modo escuro desligado (#14834)";
 
 const FIXTURE: NewsletterContent = {
   title: "Edição teste",
@@ -48,7 +51,11 @@ const FIXTURE: NewsletterContent = {
 };
 
 describe("#3104 — dark mode: fullDocument ganha paridade com o mensal (#2645)", () => {
-  it("fullDocument: true emite meta color-scheme + supported-color-schemes com 'light dark' (não só 'light')", () => {
+  // #14834: o modo escuro dos e-mails foi desligado a pedido do editor — o
+  // fullDocument declara `light only` e não emite mais a regra de dark-canvas.
+  // Estes dois testes valem só com `EMAIL_DARK_MODE_ENABLED` ligado; o estado
+  // desligado é travado por test/email-light-only-14834.test.ts.
+  it("fullDocument: true emite meta color-scheme + supported-color-schemes com 'light dark' (não só 'light')", { skip: SKIP_OFF }, () => {
     // #3104 self-review: "light" sozinho faz o Apple Mail tratar o e-mail como
     // "só suporta claro" e IGNORAR a regra @media (prefers-color-scheme: dark)
     // autoral abaixo — teria zerado a paridade que esta issue pede. "light dark"
@@ -59,7 +66,7 @@ describe("#3104 — dark mode: fullDocument ganha paridade com o mensal (#2645)"
     assert.doesNotMatch(full, /content="light" \/>/, "não deve regredir pro valor single-scheme");
   });
 
-  it("fullDocument: true emite a regra de dark-canvas (@media prefers-color-scheme: dark)", () => {
+  it("fullDocument: true emite a regra de dark-canvas (@media prefers-color-scheme: dark)", { skip: SKIP_OFF }, () => {
     const full = renderHTML(FIXTURE, { fullDocument: true });
     assert.match(full, /@media \(prefers-color-scheme: dark\)/);
     assert.match(full, /body, \.ds-canvas \{ background:#171411 !important; \}/);
@@ -88,6 +95,6 @@ describe("#3104 — dark mode: fullDocument ganha paridade com o mensal (#2645)"
   it("fullDocument tem 2 <style> — DS_STYLE_BLOCK + dark-canvas standalone", () => {
     const full = renderHTML(FIXTURE, { fullDocument: true });
     const styleTagCount = (full.match(/<style>/g) || []).length;
-    assert.equal(styleTagCount, 2, "fullDocument deve ter DS_STYLE_BLOCK + o <style> de dark-canvas");
+    assert.equal(styleTagCount, 2, "fullDocument deve ter DS_STYLE_BLOCK + o <style> de color-scheme (dark-canvas, ou light only desde o #14834)");
   });
 });

@@ -45,7 +45,7 @@
  */
 
 import { isApoioNivel, type ApoioNivel } from "./apoio-nivel-types.ts";
-import { applyDarkModeClasses } from "./email-dark-mode.ts";
+import { markEmailDarkMode } from "./email-dark-mode.ts";
 import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 
 // ── os e-mails cobertos ───────────────────────────────────────────────────
@@ -337,7 +337,8 @@ export function buildApoioPrefFooterHtml(): string {
   // de `draftToEmail`), então marca as próprias cores aqui. Sem isso, no Mail
   // do iOS em modo escuro o texto `#171411` ficaria escuro sobre o cartão
   // escurecido (#13525). Nos e-mails sem as regras `dm-*` a classe é inerte.
-  return applyDarkModeClasses(
+  // #14834: modo escuro desligado, a marcação é identidade.
+  return markEmailDarkMode(
     `{% if subscriber.${KIT_PREF_TOKEN_FIELD} != blank %}` +
     `<p style="margin:16px 0 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.6;color:#171411;opacity:.7;">` +
     `Não quer receber algum destes e-mails do apoio? <a href="${href}" style="color:#00A0A0;text-decoration:underline;">Escolha quais e-mails você recebe</a>.` +

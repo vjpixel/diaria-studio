@@ -13,7 +13,7 @@ import { PAID_LINK_MARKER } from "./shared/paid-link-marker.ts"; // #12537
 import { COLORS, FONTS, LAYOUT } from "./shared/design-tokens.ts"; // #1936; LAYOUT #5176
 import { applyBrandWordmark, breakBrandDomainAutolink } from "./shared/brand-wordmark.ts"; // #4797 — extraído daqui, re-exportado abaixo (back-compat)
 import { buildDiariaStyleBlock, buildDarkCanvasStyleBlock } from "./shared/newsletter-styles.ts"; // #2635 — CSS base compartilhado; #3104 — dark mode (fullDocument-only)
-import { applyDarkModeClasses, darkModeMediaRules } from "./shared/email-dark-mode.ts"; // #13525 — modo escuro do conteúdo (fullDocument-only)
+import { EMAIL_DARK_MODE_ENABLED, emailColorSchemeMetaTags, emailDarkModeRules, emailLightOnlyRootRule, markEmailDarkMode } from "./shared/email-dark-mode.ts"; // #13525 modo escuro (fullDocument-only); desligado no #14834
 import { tealDot } from "./shared/email-components.ts"; // #3269 — 1º componente extraído pra shared/; re-exportado abaixo (back-compat: monthly-render.ts e outros importavam daqui)
 import { decideBoldLinkFusion, scanBalancedParenClose } from "./shared/markdown-primitives.ts"; // #7126 — item 6 do plano do #3269, extraído daqui; decisão de bold-link desde o #14056
 import { applyWordJoiner } from "./word-joiner.ts"; // #2018 — shared helper
@@ -425,7 +425,11 @@ export function extractRepeatedInlineStyles(
 
 // #3104: <style> de dark-canvas, fullDocument-only (ver renderHTML). Precomputado
 // uma vez — mesmo padrão de DS_STYLE_BLOCK acima, não recalculado por render.
-const DARK_CANVAS_STYLE_BLOCK = buildDarkCanvasStyleBlock(TEXT_COLOR, darkModeMediaRules()); // #13525: + conteúdo
+// #14834: com o modo escuro desligado, o <style> do fullDocument leva só
+// `:root { color-scheme: light only; }` — nenhum `@media (prefers-color-scheme: dark)`.
+const DARK_CANVAS_STYLE_BLOCK = EMAIL_DARK_MODE_ENABLED
+  ? buildDarkCanvasStyleBlock(TEXT_COLOR, emailDarkModeRules()) // #13525: + conteúdo
+  : `<style>\n  ${emailLightOnlyRootRule()}\n</style>`;
 
 /**
  * #4266 — provedor de destino do envio. Usado só pela merge tag de voto do
@@ -3087,14 +3091,16 @@ ${DS_STYLE_BLOCK}${KIT_FOOTER_STYLE_BLOCK}${buildKitInlineClassStyleBlock(usedCl
   // achado real, confirmado contra a documentação de dark mode em e-mail).
   // Risco prático de deixar o auto-dark-mode ligado é baixo hoje porque toda
   // cor do e-mail já é setada inline (nunca texto sem cor sobre fundo sem cor).
+  // #14834: o modo escuro foi desligado (`EMAIL_DARK_MODE_ENABLED`). As metas
+  // passam a `light only` e o documento sai branco no Mail do iOS em modo
+  // escuro, igual ao fragmento do Kit.
   return `<!doctype html>
 <html lang="pt-BR" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="x-apple-disable-message-reformatting" />
-<meta name="color-scheme" content="light dark" />
-<meta name="supported-color-schemes" content="light dark" />
+${emailColorSchemeMetaTags()}
 <title>diar.ia.br — Edição</title>
 ${DS_STYLE_BLOCK}
 ${DARK_CANVAS_STYLE_BLOCK}
@@ -3102,7 +3108,7 @@ ${DARK_CANVAS_STYLE_BLOCK}
 <body style="margin:0; padding:0; background:${PAGE_BG};">
 <div style="display:none; max-height:0; overflow:hidden; opacity:0;">${preheader}</div>
 <table role="presentation" class="ds-canvas" width="100%" cellpadding="0" cellspacing="0" style="background:${PAGE_BG};"><tr><td align="center" style="padding:0;">
-${applyDarkModeClasses(container)}
+${markEmailDarkMode(container)}
 </td></tr></table>
 </body>
 </html>`;

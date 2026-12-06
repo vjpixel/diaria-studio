@@ -23,7 +23,7 @@ import { tealDot } from "../shared/email-components.ts"; // #3269 — extraído 
 import { decideBoldLinkFusion, scanBalancedParenClose } from "../shared/markdown-primitives.ts"; // #7126 — item 6 do plano do #3269, antes duplicado aqui; decisão de bold-link desde o #14056
 import { parseSocialInviteIcons, renderSocialInviteIconsHtml } from "../shared/encerramento-snippet.ts"; // #11483 — convite social com ícones, mesmo render da diária
 import { buildMensalStyleBlock } from "../shared/newsletter-styles.ts"; // #2635 — CSS base compartilhado
-import { applyDarkModeClasses, darkModeMediaRules } from "../shared/email-dark-mode.ts"; // #13525 — modo escuro do conteúdo
+import { EMAIL_DARK_MODE_ENABLED, emailColorSchemeMetaTags, emailDarkModeRules, emailLightOnlyRootRule, markEmailDarkMode } from "../shared/email-dark-mode.ts"; // #13525 modo escuro; desligado no #14834
 import { imageCreditCaption, imageToolNameFromCaption, applyImageToolNameToCredits } from "../shared/image-tool-name.ts"; // #10826 — mesmo mapa slug → ferramenta da diária
 import type { Brand } from "../shared/poll-core.ts"; // #7633 — fonte única do vocabulário de brand (só o TIPO, sem runtime do worker)
 // #4040/#4041: fonte única dos valores de UTM + composição do sufixo de posição.
@@ -1521,20 +1521,24 @@ export function wrapEmail(subject: string, bodyParts: string[]): string {
   // theme (canvas), com o INK do DS explícito (o módulo não importa design-tokens).
   // #13525: o card, o texto e os boxes também ganham modo escuro — antes só o
   // canvas escurecia e o Mail do iOS deixava texto escuro sobre card escuro.
-  const styleBlock = buildMensalStyleBlock(SHELL, INK, darkModeMediaRules());
+  // #14834: modo escuro desligado (`EMAIL_DARK_MODE_ENABLED`) — o e-mail declara
+  // `light only` e sai branco no Mail do iOS em modo escuro, como a diária do
+  // Kit. Sem nenhuma regra de dark mode e sem as classes `dm-*`.
+  const styleBlock = buildMensalStyleBlock(SHELL, EMAIL_DARK_MODE_ENABLED ? INK : null, emailDarkModeRules());
+  const lightOnlyRule = emailLightOnlyRootRule();
+  const lightOnlyStyle = lightOnlyRule ? `\n  <style>\n    ${lightOnlyRule}\n  </style>` : "";
   // Header co-brand + footer social do shell #2645 REMOVIDOS a pedido do editor
   // (260703): a APRESENTAÇÃO já faz o co-brand textual no topo, e o footer social
   // era redundante. renderCobrandHeader/renderSocialFooter seguem exportadas pra
   // reuso futuro (ex: quando houver logo). Ver issue de remoção.
-  return applyDarkModeClasses(`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+  return markEmailDarkMode(`<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="color-scheme" content="light dark" />
-  <meta name="supported-color-schemes" content="light dark" />
+  ${emailColorSchemeMetaTags("  ")}
   <title>${escHtml(subject)}</title>
-  ${styleBlock}
+  ${styleBlock}${lightOnlyStyle}
 </head>
 <body style="margin:0;padding:0;background:${SHELL};">
   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" class="ds-canvas">
