@@ -207,15 +207,20 @@ describe("prepTikTokPosts (#14859)", () => {
     assert.match(String(d3?.reason), /^deferred_lead: /);
   });
 
-  it("REGRESSÃO #14897: D3 adiado (deferred_lead) e nunca reexecutado vira achado do check 0l depois do dueAt", () => {
+  it("REGRESSÃO #14897: D3 adiado (deferred_lead) e nunca reexecutado vira achado do check 0l a partir do horário de reexecução", () => {
     const morning = Date.parse("2027-01-14T08:00:00-03:00");
     const dir = makeEdition(ALL);
     const logRoot = mkdtempSync(join(tmpdir(), "tiktok-14897-log-"));
     prepTikTokPosts(dir, { now: morning, config: CONFIG, logRoot });
     const store = readStore(dir);
-    // antes do dueAt (21:00 BRT do dia 15) o adiado ainda pode ser refeito: sem achado
-    assert.deepEqual(analyzePrevSocial(store, new Date("2027-01-15T20:00:00-03:00")).findings, []);
-    // no Stage 0 seguinte, depois do dueAt, a entry ainda `skipped` é acusada
+    // antes do "rode de novo depois de" (09:00 BRT do dia 14) ainda não dava para refazer: sem achado
+    assert.deepEqual(analyzePrevSocial(store, new Date("2027-01-14T08:30:00-03:00")).findings, []);
+    // Stage 0 seguinte roda ANTES do dueAt (21:00 BRT do dia 15): já acusa, ainda dá para rodar o prep
+    assert.deepEqual(
+      analyzePrevSocial(store, new Date("2027-01-15T20:00:00-03:00")).findings.map((f) => [f.platform, f.destaque, f.reason]),
+      [["tiktok", "d3", "deferred-pending-rerun"]],
+    );
+    // depois do dueAt, a entry ainda `skipped` é acusada como post que não saiu
     const after = analyzePrevSocial(store, new Date("2027-01-16T08:00:00-03:00"));
     assert.deepEqual(
       after.findings.map((f) => [f.platform, f.destaque, f.reason]),

@@ -17,6 +17,7 @@ import {
   formatPrevSocialSummary,
   FIRE_AND_FORGET_PLATFORMS,
   parseDeferredLeadDueAt,
+  parseDeferredLeadRunAfter,
 } from "../scripts/lib/prev-social-status.ts";
 
 const NOW = new Date("2026-08-20T20:00:00-03:00");
@@ -249,7 +250,7 @@ describe("check-prev-social-status CLI (#5756, lacuna do review da PR #5762)", (
 
 describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
   const deferred = (dueAt: string) =>
-    `deferred_lead: dueAt ${dueAt} a mais de 36 h do dispatch (fila de 10 posts/canal do plano free da Buffer); rode de novo depois de 2026-08-19T09:00:00.000Z`;
+    `deferred_lead: dueAt ${dueAt} a mais de 36 h do dispatch (fila de 10 posts/canal do plano free da Buffer); rode de novo depois de ${new Date(Date.parse(dueAt) - 36 * 3_600_000).toISOString()}`;
 
   it("entry skipped com deferred_lead e dueAt vencido vira achado deferred-never-rerun", () => {
     const report = analyzePrevSocial(
@@ -262,9 +263,22 @@ describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
     assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*nunca reexecutado/);
   });
 
-  it("dueAt ainda no futuro: sem achado (a retomada ainda pode agendar)", () => {
+  it("Stage 0 roda antes do dueAt, já depois do 'rode de novo depois de': acusa deferred-pending-rerun", () => {
+    // FUTURE = NOW + 14 h → horário de reexecução (FUTURE - 36 h) já passou
     const report = analyzePrevSocial(
       [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(FUTURE) }],
+      NOW,
+    );
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].reason, "deferred-pending-rerun");
+    assert.equal(report.findings[0].scheduled_at, FUTURE);
+    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*ainda não reexecutado, rodar o prep/);
+  });
+
+  it("antes do horário de reexecução: sem achado (ainda não dava para rodar o prep)", () => {
+    const farDue = "2026-08-23T10:00:00-03:00"; // reexecução em 21/08 22:00, depois de NOW
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(farDue) }],
       NOW,
     );
     assert.deepEqual(report.findings, []);
@@ -284,6 +298,13 @@ describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
       NOW,
     );
     assert.equal(report.findings[0]?.reason, "deferred-never-rerun");
+  });
+
+  it("parseDeferredLeadRunAfter lê o 'rode de novo depois de' e cai para dueAt - 36 h", () => {
+    assert.equal(parseDeferredLeadRunAfter(deferred("2027-01-15T21:00:00-03:00")), "2027-01-14T12:00:00.000Z");
+    assert.equal(parseDeferredLeadRunAfter("deferred_lead: dueAt 2027-01-15T21:00:00-03:00 sem o trecho"), "2027-01-14T12:00:00.000Z");
+    assert.equal(parseDeferredLeadRunAfter("deferred_lead: formato antigo"), null);
+    assert.equal(parseDeferredLeadRunAfter("outro: rode de novo depois de 2027-01-14T12:00:00.000Z"), null);
   });
 
   it("parseDeferredLeadDueAt extrai o ISO e rejeita o que não casa", () => {
