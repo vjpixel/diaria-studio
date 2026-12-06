@@ -944,20 +944,42 @@ const MAX_SUBST_DEPTH = 32;
 /** Índice da `"` que fecha a string aberta antes de `i`, ou -1. Pula
  * escapes e `$( … )` aninhado (`skipCommandSubst`); `level` e `memo` são os
  * de `skipCommandSubst`. `onSubst(kind, a, b)`, quando dado (#14903), recebe
- * o texto de cada `$( … )` (sem `$((`) e de cada crase da string (kind
+ * o texto de cada `$( … )` (e `$(( … ))`, #14907) e de cada crase da string (kind
  * `` '"`' ``, para o corpo sair com `backtickBody(…, true)`), como no
  * `skipParamExpansion`: em `${x:-"$(git commit)"}` o bash executa o de
  * dentro. Só com `onSubst` a crase é pulada inteira (`skipBacktick`), como o
- * laço de aspas duplas do `tokenizeShell` faz com `expandSubst`. */
+ * laço de aspas duplas do `tokenizeShell` faz com `expandSubst`.
+ *
+ * #14907: `$(( … ))` também vai ao `onSubst`, com o corpo `( … )` (ler a
+ * aritmética como subshell é inofensivo e expõe o `$( … )` de dentro, como
+ * o caminho de cima já faz). `${ … }` de dentro da string vai ao
+ * `skipParamExpansion` em modo de aspas duplas (`inDq`), com o mesmo
+ * `onSubst`: em `"${y:-"'"}$(git commit)'"` o `"` de dentro do `${` abre
+ * outra string, e antes ele fechava esta cedo. Acima de `MAX_SUBST_DEPTH`, ou
+ * sem `}` que o feche (#14908 F1), o `${` volta a ser texto. */
 function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
+  // O `memo` guarda também se algum `${` deste texto não fechou
+  // (`PARAM_UNCLOSED`, posto pelo `skipParamExpansion`). Daí em diante o `${`
+  // entre aspas duplas é lido como texto, sem nova varredura: sem isso o
+  // recuo para texto refazia uma varredura até o fim a cada `${` e a cada
+  // nível de recursão (`"${x:-"` repetido, exponencial; `${x:-"${y:-"`,
+  // quadrático). Texto com `${` sem `}` é erro de sintaxe no bash.
+  memo ??= new Map();
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") i += 2;
     else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
       const j = skipCommandSubst(text, i + 2, level + 1, memo);
       if (j === -1) return -1;
-      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      onSubst?.("$(", i + 2, j - 1);
       i = j;
+    } else if (ch === "$" && text[i + 1] === "{" && memo.has(PARAM_UNCLOSED)) {
+      i += 2;
+    } else if (ch === "$" && text[i + 1] === "{" && level < MAX_SUBST_DEPTH) {
+      // `${` sem `}` volta a ser texto (como o `paramUnclosed` do
+      // `tokenizeShell`), em vez de propagar -1 para quem chamou (#14908 F1).
+      const j = skipParamExpansion(text, i + 2, level + 1, memo, onSubst, true);
+      i = j === -1 ? i + 2 : j;
     } else if (ch === "`" && onSubst) {
       const j = skipBacktick(text, i + 1);
       if (j === -1) i++;
@@ -971,19 +993,72 @@ function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
   return -1;
 }
 
+/** Reporta ao `onSubst` cada `$( … )` e cada crase fechada dentro de
+ * `text[a, b)`, o miolo de um `'…'` de `"${ … }"` (#14908 F2). A busca vê só
+ * o miolo (fatia e `memo` próprios): o `)` ou a crase de fora da aspa não
+ * fecham o que abriu dentro. Os índices voltam no sistema de `text`. */
+function reportSubstsInSpan(text, a, b, level, onSubst) {
+  const span = text.slice(a, b);
+  // `memo` próprio da fatia (as posições são dela, não colidem com as de
+  // `text`): sem ele cada `$(` não fechado da fatia varria até o fim de novo.
+  const spanMemo = new Map();
+  let k = 0;
+  while (k < span.length) {
+    const ch = span[k];
+    if (ch === "\\") k += 2;
+    else if (ch === "$" && span[k + 1] === "(" && level < MAX_SUBST_DEPTH) {
+      const j = skipCommandSubst(span, k + 2, level + 1, spanMemo);
+      if (j === -1) k += 2;
+      else {
+        onSubst("$(", a + k + 2, a + j - 1);
+        k = j;
+      }
+    } else if (ch === "`") {
+      const j = skipBacktick(span, k + 1);
+      if (j === -1) k++;
+      else {
+        onSubst('"`', a + k + 1, a + j);
+        k = j + 1;
+      }
+    } else k++;
+  }
+}
+
 /**
  * Índice logo depois do `}` que fecha o `${` aberto antes de `i`, ou -1
  * (#14870). Dentro da expansão de parâmetro, `)` é texto (`${x#)}`,
  * `${x%)*}`, `${x:-)}`), e antes ele fechava a `$( … )` de fora cedo. Valem
  * escape, aspas simples, aspas duplas (`skipDoubleQuoted`), crase, `$( … )`
  * aninhado e `${` aninhado (contador, sem recursão). `onSubst(kind, a, b)`,
- * quando dado, recebe o texto de cada `$( … )` (`"$("`, sem `$((`) e de cada
+ * quando dado, recebe o texto de cada `$( … )` (`"$("`) e de cada
  * crase (`` "`" ``): o bash os executa (`${x:-$(git commit)}`). Os de dentro
  * de aspas duplas (`${x:-"$(git commit)"}`, #14903) chegam pelo mesmo
  * callback, repassado ao `skipDoubleQuoted`; aspas simples não expandem.
- * `level` e `memo` são os de `skipCommandSubst`.
+ * `level` e `memo` são os de `skipCommandSubst`. `$(( … ))` também chega
+ * ao `onSubst` (#14907), com o corpo `( … )`. `inDq` (#14907): o `${` está
+ * dentro de aspas duplas e a crase sai com `backtickBody(…, true)`. Ali o
+ * `'…'` delimita como aspa, como no bash 5.3 (#14908 F2, que corrige a
+ * premissa da F1 da PR #14883 de que o `'` era literal), e o `$( … )` e a
+ * crase de dentro dele vão ao `onSubst` (`reportSubstsInSpan`).
  */
-function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
+function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null, inDq = false) {
+  // Só a falha vai ao `memo` (chave em string, separada das de
+  // `skipCommandSubst`): o acerto precisa rodar de novo para chamar o
+  // `onSubst`. Na falha, quem chamou lê o `${` como texto e acha o de dentro.
+  const key = `\${${i}${inDq ? "d" : ""}`;
+  if (memo?.get(key) === -1) return -1;
+  const r = scanParamExpansion(text, i, level, memo, onSubst, inDq);
+  if (r === -1) {
+    memo?.set(key, -1);
+    memo?.set(PARAM_UNCLOSED, true);
+  }
+  return r;
+}
+
+/** Chave do `memo`: algum `${` do texto não fechou (`skipDoubleQuoted`). */
+const PARAM_UNCLOSED = "${unclosed";
+
+function scanParamExpansion(text, i, level, memo, onSubst, inDq) {
   let depth = 1;
   while (i < text.length) {
     const ch = text[i];
@@ -991,6 +1066,11 @@ function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
     else if (ch === "'") {
       const j = text.indexOf("'", i + 1);
       if (j === -1) return -1;
+      // Entre aspas duplas (#14908 F2), o `'…'` delimita como aspa (bash
+      // 5.3: `"${x:-'}'}"` imprime `'}'`), mas o de dentro pode rodar
+      // (`"${x:-'$(git commit)'}"` executa; `"${x#'$(…)'}"` não). Reportar
+      // sempre é o lado conservador.
+      if (inDq && onSubst) reportSubstsInSpan(text, i + 1, j, level, onSubst);
       i = j + 1;
     } else if (ch === '"') {
       // #14903: `${x:-"$(git commit)"}` — a substituição entre aspas também roda.
@@ -1000,12 +1080,12 @@ function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
     } else if (ch === "`") {
       const j = skipBacktick(text, i + 1);
       if (j === -1) return -1;
-      onSubst?.("`", i + 1, j);
+      onSubst?.(inDq ? '"`' : "`", i + 1, j);
       i = j + 1;
     } else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
       const j = skipCommandSubst(text, i + 2, level + 1, memo);
       if (j === -1) return -1;
-      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      onSubst?.("$(", i + 2, j - 1);
       i = j;
     } else if (ch === "$" && text[i + 1] === "{") {
       depth++;
@@ -1436,6 +1516,23 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
             addSubst(backtickBody(command.slice(j + 1, end), true));
             word += command.slice(j, end + 1);
             j = end + 1;
+            continue;
+          }
+        }
+        if (expandSubst && command[j] === "$" && command[j + 1] === "{" && !paramUnclosed) {
+          // `"${y:-"'"}$(git commit)'"` (#14907): o `"` de dentro do `${`
+          // abre outra string e não fecha esta. O `'…'` delimita como aspa
+          // e o `$( … )` de dentro dele é reportado (`inDq`, #14908 F2).
+          // Sem `}`, segue o caminho de antes, sem nova varredura.
+          const found = [];
+          const end = skipParamExpansion(command, j + 2, 0, memo, (kind, a, b) => found.push([kind, a, b]), true);
+          if (end === -1) paramUnclosed = true;
+          else {
+            for (const [kind, a, b] of found) {
+              addSubst(kind === "$(" ? command.slice(a, b) : backtickBody(command.slice(a, b), kind === '"`'));
+            }
+            word += command.slice(j, end);
+            j = end;
             continue;
           }
         }
