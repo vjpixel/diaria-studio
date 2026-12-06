@@ -272,6 +272,15 @@ export interface ClaudeSemanalWeek {
   lastDay: string;
   /** 1º dia da semana EXIBIDA no e-mail: o sábado (envio − 8 dias), #14844; a coleta pode começar antes. */
   displayFirstDay: string;
+  /**
+   * Coleta do último envio feita ANTES do fim da janela dele (na sexta, antes
+   * das 23:59 BRT), em ISO UTC; null quando ela foi feita depois (ou não há
+   * âncora). Item publicado depois desse instante não foi lido naquela coleta,
+   * e por isso é exibível nesta semana mesmo com o dia BRT antes de
+   * `displayFirstDay` (#14902): sem isso, o item da sexta publicado depois da
+   * coleta de sexta não saía em nenhum e-mail.
+   */
+  displayFrom: string | null;
   /** Semana do último envio `sent` anterior a esta (a que ancora a janela), ou null. */
   lastSentWeek: string | null;
   /** A semana imediatamente anterior (envio − 7 dias) tem registro `sent`? */
@@ -371,6 +380,7 @@ export function resolveClaudeSemanalWeek(
   const endMs = claudeSemanalWindowEndMs(day);
   let startMs: number;
   let windowAnchor: ClaudeSemanalWeek["windowAnchor"];
+  let displayFromMs: number | null = null;
   const overlapMs = CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS * 3_600_000;
   if (lastSentWeek) {
     const ls = parseAammdd(lastSentWeek)!;
@@ -381,6 +391,8 @@ export function resolveClaudeSemanalWeek(
     if (!Number.isNaN(t) && t < endMs) {
       startMs = Math.min(t, lastSentWindowEnd) - overlapMs;
       windowAnchor = "coleta-do-ultimo-envio";
+      // #14902: coleta anterior feita antes do fim da sexta dela.
+      if (t < lastSentWindowEnd) displayFromMs = t;
     } else {
       startMs = lastSentDay - 7 * DAY_MS + BRT_OFFSET_H * 3_600_000 - overlapMs;
       windowAnchor = "ultimo-envio-menos-7d";
@@ -397,6 +409,7 @@ export function resolveClaudeSemanalWeek(
     firstDay: isoDay(startMs - BRT_OFFSET_H * 3_600_000),
     lastDay: isoDay(day - CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND * DAY_MS),
     displayFirstDay: isoDay(day - CLAUDE_SEMANAL_WEEK_FIRST_DAY_BEFORE_SEND * DAY_MS),
+    displayFrom: displayFromMs === null ? null : new Date(displayFromMs).toISOString(),
     lastSentWeek,
     previousWeekSent: sentWeeks.includes(previousWeek),
   };
@@ -883,16 +896,26 @@ export function claudeSemanalBrtDay(publishedAt: string): string | null {
  * Depois de semana perdida (`previousWeekSent: false`) os candidatos da semana
  * perdida também entram no e-mail (SKILL.md), então todos contam.
  *
+ * #14902: também conta o candidato publicado DEPOIS de `displayFrom` (a coleta
+ * do último envio, quando feita antes do fim da sexta dela), mesmo com o dia
+ * BRT antes do sábado: aquela coleta não o leu, e sem isso ele não saía em
+ * nenhum e-mail. Item datado só pelo dia vale a meia-noite BRT desse dia, então
+ * o do próprio dia da coleta anterior segue fora (ela pode tê-lo lido).
+ *
  * @pure
  */
 export function candidatesInDisplayWeek<T extends { published_at: string }>(
   candidates: readonly T[],
-  week: Pick<ClaudeSemanalWeek, "displayFirstDay" | "lastDay" | "previousWeekSent">,
+  week: Pick<ClaudeSemanalWeek, "displayFirstDay" | "lastDay" | "previousWeekSent"> &
+    Partial<Pick<ClaudeSemanalWeek, "displayFrom">>,
 ): T[] {
   if (!week.previousWeekSent) return [...candidates];
+  const fromMs = week.displayFrom ? Date.parse(week.displayFrom) : NaN;
   return candidates.filter((c) => {
     const day = claudeSemanalBrtDay(c.published_at);
-    return day !== null && day >= week.displayFirstDay && day <= week.lastDay;
+    if (day === null || day > week.lastDay) return false;
+    if (day >= week.displayFirstDay) return true;
+    return !Number.isNaN(fromMs) && parseClaudeSemanalPublishedAt(c.published_at) > fromMs;
   });
 }
 
