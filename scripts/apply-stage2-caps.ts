@@ -22,6 +22,7 @@ import {
   applyStage2Caps,
   STAGE_2_MIN_USE_MELHOR,
   STAGE_2_MAX_USE_MELHOR,
+  CAPS_REMOVED_FILE,
   type ApprovedJson,
 } from "./lib/apply-stage2-caps.ts";
 import {
@@ -162,6 +163,18 @@ function main(): void {
   const tmpPath = outPath + ".tmp";
   writeFileSync(tmpPath, JSON.stringify(capped, null, 2) + "\n", "utf8");
   renameSync(tmpPath, outPath);
+
+  // #14916: sidecar com o motivo de cada item que o Stage 2 tirou da edição.
+  // `audit-newsletter-intake.ts` lê como `removals`; sem ele o relatório do
+  // intake dizia "removido antes do pool; motivo não registrado".
+  const removedPath = resolve(dirname(outPath), CAPS_REMOVED_FILE);
+  writeFileSync(removedPath + ".tmp", JSON.stringify({ removed: report.removed_items }, null, 2) + "\n", "utf8");
+  renameSync(removedPath + ".tmp", removedPath);
+  for (const r of report.removed_items) {
+    if (r.reason === "radar-cap" || r.reason === "lancamento-cap") {
+      console.error(`[apply-stage2-caps] ${r.reason}: ${r.url} (score ${r.score ?? "?"}) — fora do cap por score (#14916)`);
+    }
+  }
 
   console.error(
     `[apply-stage2-caps] dest=${approved.highlights?.length ?? 0}, ` +

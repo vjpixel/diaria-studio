@@ -200,6 +200,9 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
     consensusAlwaysSenders(registry));
   return {rows, links, newsletter_consensus: consensus, cited_multi: citedMulti, pending_senders: [...pendingSenders].sort(), discovery, fingerprint_keys: [...fingerprintKeys].sort()};
 }
+/** Arquivos de `_internal/` lidos como `removals` (motivo de saída de cada link). */
+export const INTAKE_REMOVAL_FILES: readonly string[] = ["tmp-dedup-output.json", "tmp-filtered.json", "tmp-dates-reviewed.json",
+  "dedup-intra-edition-stats.json", "01-same-fact-removed.json", "02-caps-removed.json"];
 function json(path: string): unknown { return JSON.parse(readFileSync(path, "utf8")); }
 /** #14615: funil do Stage 1 para o Status do resumo do gate 4; ausente/ilegível vira aviso, nunca erro. */
 export function readConsensusFunnel(path: string): ConsensusFunnel {
@@ -394,7 +397,9 @@ export function main(argv = process.argv.slice(2)): void {
   const fetchFailures = readFetchFailures(internal);
   const result = buildIntake(threads, loadSenderRegistry(registryPath), scores, pool, final, config?.newsletter_auto_capture?.always_consider_senders, metadata,
     {discovered: discoveredRead.threads, bulkDomains, failedThreads, fetchFailures,
-      removals: ["tmp-dedup-output.json", "tmp-filtered.json", "tmp-dates-reviewed.json", "dedup-intra-edition-stats.json", "01-same-fact-removed.json"]
+      // #14916: 02-caps-removed.json (= CAPS_REMOVED_FILE de lib/apply-stage2-caps.ts) traz o motivo
+      // dos cortes do Stage 2 (radar-cap, model-card, domain-limit, global-cap...).
+      removals: [...INTAKE_REMOVAL_FILES]
         .flatMap((f) => { const data = optional(resolve(internal, f)) as {removed?: unknown} | undefined;
           return collectItems(Array.isArray(data) ? data : data?.removed); })});
   // #12188 item 3: depois do buildIntake — a impressão digital do 02-reviewed.md
