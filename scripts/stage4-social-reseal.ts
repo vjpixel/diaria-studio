@@ -29,7 +29,8 @@
  *   npx tsx scripts/stage4-social-reseal.ts prepare --edition-dir DIR
  *   npx tsx scripts/stage4-social-reseal.ts after-humanizer --edition-dir DIR [--sections a,b]
  *   npx tsx scripts/stage4-social-reseal.ts seal --edition-dir DIR --reason "motivo" \
- *     [--sections a,b] [--clarice-no-suggestions | --clarice-pending "exit e motivo"]
+ *     [--sections a,b] [--clarice-no-suggestions | --clarice-unavailable ["exit e motivo"]
+ *      | --clarice-pending "exit e motivo"]
  *
  * `--sections` vazio = fluxo FULL-FILE (sem `--sections` no `--record-run` e
  * sem verify). `after-humanizer` recusa `--note` (exit 6, nada roda): nota não
@@ -38,7 +39,10 @@
  * recusou); seção única mantida de fato vai para `--write --unproven-ok` à mão,
  * fora do composto. `--clarice-no-suggestions` registra a
  * Clarice com `--note "Clarice sem sugestões"` (#11674): só quando ela rodou de
- * fato. `--clarice-pending` é a Clarice fora do ar (#13848).
+ * fato. `--clarice-pending` é a Clarice fora do ar (#13848), com o desfecho
+ * obrigatório; `--clarice-unavailable` é o mesmo registro com o desfecho
+ * opcional (#14957). Registro da Clarice recusado por `noop_without_note`
+ * (pre = post sem nota) sai com `hint` citando as duas saídas legítimas.
  *
  * Saída: uma linha JSON no stdout. Exit codes:
  *   prepare:          0 = pronto (`state`: `sealed` nada a fazer, `changed`,
@@ -195,6 +199,7 @@ export function runAfterHumanizer(
 export interface SealOptions {
   reason: string;
   sections: string[];
+  /** Clarice fora do ar (#13848): o desfecho vira `--detail`; `""` = sem desfecho (#14957). */
   claricePending?: string;
   clariceNoSuggestions?: boolean;
 }
@@ -203,8 +208,21 @@ export interface SealReport {
   steps: StepRun[];
   /** Lints informativos do 6.7 que acusaram algo (vão ao resumo do gate). */
   warnings: string[];
+  /** Próximo passo quando o registro da Clarice recusou (#14957). */
+  hint?: string;
   exit: number;
 }
+
+/**
+ * #14957: com a Clarice fora do ar, o `seal` sem flag cai no `--record-run
+ * --step clarice` com pre = post e o filho recusa (`noop_without_note`). A
+ * saída que o filho sugere (`--note`) afirmaria que ela rodou; a certa é a
+ * pendência. Esta dica diz as duas.
+ */
+export const CLARICE_NOOP_HINT =
+  "Registro da Clarice recusado: --pre e --post idênticos (noop_without_note). " +
+  "Clarice fora do ar: repita o seal com --clarice-unavailable [\"<exit e motivo>\"] (grava a pendência, #13848) " +
+  "e não use --note. Clarice rodou e não sugeriu nada: --clarice-no-suggestions (#11674).";
 
 export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps): SealReport {
   const social = join(editionDir, "03-social.md");
@@ -214,7 +232,8 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
 
   let clariceArgs: string[];
   if (opts.claricePending !== undefined) {
-    clariceArgs = ["--record-clarice-pending", "--reason", "clarice_unavailable", "--detail", opts.claricePending];
+    clariceArgs = ["--record-clarice-pending", "--reason", "clarice_unavailable"];
+    if (opts.claricePending.trim()) clariceArgs.push("--detail", opts.claricePending);
     if (opts.sections.length) clariceArgs.push("--sections", opts.sections.join(","));
   } else {
     clariceArgs = ["--record-run", "--step", "clarice", "--pre", post, "--post", social];
@@ -223,7 +242,10 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
   clariceArgs.push("--edition-dir", editionDir);
   const c = deps.exec(HUMANIZER, clariceArgs);
   steps.push(step(opts.claricePending !== undefined ? "record-clarice-pending" : "record-run-clarice", c));
-  if (c.code !== 0) return { steps, warnings, exit: 2 };
+  if (c.code !== 0) {
+    const noop = opts.claricePending === undefined && !opts.clariceNoSuggestions && out(c).includes("noop_without_note");
+    return { steps, warnings, ...(noop ? { hint: CLARICE_NOOP_HINT } : {}), exit: 2 };
+  }
 
   const w = deps.exec(HUMANIZER, ["--write", "--bypass-reason", opts.reason, "--edition-dir", editionDir]);
   steps.push(step("write", w));
@@ -271,7 +293,7 @@ function splitSections(v: string | undefined): string[] {
 
 const USAGE =
   "Uso: stage4-social-reseal.ts prepare|after-humanizer|seal --edition-dir DIR " +
-  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-pending D]";
+  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-unavailable [D] | --clarice-pending D]";
 
 export function main(argv: string[], deps: ResealDeps = realDeps()): number {
   const { values, flags, positional } = parseArgs(argv);
@@ -303,25 +325,32 @@ export function main(argv: string[], deps: ResealDeps = realDeps()): number {
     }
     if (cmd === "seal") {
       const reason = values["reason"];
-      const pending = values["clarice-pending"];
+      const pendingArg = values["clarice-pending"];
+      // #14957: flag sem valor (desfecho opcional) ou com o desfecho como valor.
+      const unavailable = flags.has("clarice-unavailable") || values["clarice-unavailable"] !== undefined;
       if (!reason) {
         console.error("seal exige --reason (vai como --bypass-reason do --write).");
         return 6;
       }
-      if (pending !== undefined && flags.has("clarice-no-suggestions")) {
-        console.error("--clarice-pending e --clarice-no-suggestions são exclusivos.");
+      const modes = [pendingArg !== undefined || flags.has("clarice-pending"), unavailable, flags.has("clarice-no-suggestions")];
+      if (modes.filter(Boolean).length > 1) {
+        console.error("--clarice-pending, --clarice-unavailable e --clarice-no-suggestions são exclusivos.");
         return 6;
       }
       if (flags.has("clarice-pending")) {
-        console.error("--clarice-pending exige o desfecho (exit e motivo do stderr).");
+        console.error(
+          "--clarice-pending exige o desfecho (exit e motivo do stderr). Sem desfecho em mãos: --clarice-unavailable (#14957).",
+        );
         return 6;
       }
+      const pending = unavailable ? (values["clarice-unavailable"] ?? "") : pendingArg;
       const r = runSeal(
         editionDir,
         { reason, sections, claricePending: pending, clariceNoSuggestions: flags.has("clarice-no-suggestions") },
         deps,
       );
       console.log(JSON.stringify(r));
+      if (r.hint) console.error(`[stage4-social-reseal] ${r.hint}`);
       return r.exit;
     }
   } catch (e) {
