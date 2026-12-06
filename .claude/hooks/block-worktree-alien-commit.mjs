@@ -944,11 +944,19 @@ const MAX_SUBST_DEPTH = 32;
 /** Índice da `"` que fecha a string aberta antes de `i`, ou -1. Pula
  * escapes e `$( … )` aninhado (`skipCommandSubst`); `level` e `memo` são os
  * de `skipCommandSubst`. `onSubst(kind, a, b)`, quando dado (#14903), recebe
- * o texto de cada `$( … )` (sem `$((`) e de cada crase da string (kind
+ * o texto de cada `$( … )` (e `$(( … ))`, #14907) e de cada crase da string (kind
  * `` '"`' ``, para o corpo sair com `backtickBody(…, true)`), como no
  * `skipParamExpansion`: em `${x:-"$(git commit)"}` o bash executa o de
  * dentro. Só com `onSubst` a crase é pulada inteira (`skipBacktick`), como o
- * laço de aspas duplas do `tokenizeShell` faz com `expandSubst`. */
+ * laço de aspas duplas do `tokenizeShell` faz com `expandSubst`.
+ *
+ * #14907: `$(( … ))` também vai ao `onSubst`, com o corpo `( … )` (ler a
+ * aritmética como subshell é inofensivo e expõe o `$( … )` de dentro, como
+ * o caminho de cima já faz). `${ … }` de dentro da string vai ao
+ * `skipParamExpansion` em modo de aspas duplas (`'` literal), com o mesmo
+ * `onSubst`: em `"${y:-"'"}$(git commit)'"` o `"` de dentro do `${` abre
+ * outra string, e antes ele fechava esta cedo. Acima de `MAX_SUBST_DEPTH` o
+ * `${` volta a ser texto, sem recursão. */
 function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
   while (i < text.length) {
     const ch = text[i];
@@ -956,7 +964,11 @@ function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
     else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
       const j = skipCommandSubst(text, i + 2, level + 1, memo);
       if (j === -1) return -1;
-      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      onSubst?.("$(", i + 2, j - 1);
+      i = j;
+    } else if (ch === "$" && text[i + 1] === "{" && level < MAX_SUBST_DEPTH) {
+      const j = skipParamExpansion(text, i + 2, level + 1, memo, onSubst, true);
+      if (j === -1) return -1;
       i = j;
     } else if (ch === "`" && onSubst) {
       const j = skipBacktick(text, i + 1);
@@ -977,17 +989,21 @@ function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
  * `${x%)*}`, `${x:-)}`), e antes ele fechava a `$( … )` de fora cedo. Valem
  * escape, aspas simples, aspas duplas (`skipDoubleQuoted`), crase, `$( … )`
  * aninhado e `${` aninhado (contador, sem recursão). `onSubst(kind, a, b)`,
- * quando dado, recebe o texto de cada `$( … )` (`"$("`, sem `$((`) e de cada
+ * quando dado, recebe o texto de cada `$( … )` (`"$("`) e de cada
  * crase (`` "`" ``): o bash os executa (`${x:-$(git commit)}`). Os de dentro
  * de aspas duplas (`${x:-"$(git commit)"}`, #14903) chegam pelo mesmo
  * callback, repassado ao `skipDoubleQuoted`; aspas simples não expandem.
- * `level` e `memo` são os de `skipCommandSubst`.
+ * `level` e `memo` são os de `skipCommandSubst`. `$(( … ))` também chega
+ * ao `onSubst` (#14907), com o corpo `( … )`. `inDq` (#14907): o `${` está
+ * dentro de aspas duplas, onde o `'` é literal (F1 da PR #14883) e a crase
+ * sai com `backtickBody(…, true)`.
  */
-function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
+function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null, inDq = false) {
   let depth = 1;
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") i += 2;
+    else if (ch === "'" && inDq) i++;
     else if (ch === "'") {
       const j = text.indexOf("'", i + 1);
       if (j === -1) return -1;
@@ -1000,12 +1016,12 @@ function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
     } else if (ch === "`") {
       const j = skipBacktick(text, i + 1);
       if (j === -1) return -1;
-      onSubst?.("`", i + 1, j);
+      onSubst?.(inDq ? '"`' : "`", i + 1, j);
       i = j + 1;
     } else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
       const j = skipCommandSubst(text, i + 2, level + 1, memo);
       if (j === -1) return -1;
-      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      onSubst?.("$(", i + 2, j - 1);
       i = j;
     } else if (ch === "$" && text[i + 1] === "{") {
       depth++;
@@ -1436,6 +1452,22 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
             addSubst(backtickBody(command.slice(j + 1, end), true));
             word += command.slice(j, end + 1);
             j = end + 1;
+            continue;
+          }
+        }
+        if (expandSubst && command[j] === "$" && command[j + 1] === "{" && !paramUnclosed) {
+          // `"${y:-"'"}$(git commit)'"` (#14907): o `"` de dentro do `${`
+          // abre outra string e não fecha esta. O `'` é literal (`inDq`).
+          // Sem `}`, segue o caminho de antes, sem nova varredura.
+          const found = [];
+          const end = skipParamExpansion(command, j + 2, 0, memo, (kind, a, b) => found.push([kind, a, b]), true);
+          if (end === -1) paramUnclosed = true;
+          else {
+            for (const [kind, a, b] of found) {
+              addSubst(kind === "$(" ? command.slice(a, b) : backtickBody(command.slice(a, b), kind === '"`'));
+            }
+            word += command.slice(j, end);
+            j = end;
             continue;
           }
         }
