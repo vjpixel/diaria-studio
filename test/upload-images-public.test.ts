@@ -505,6 +505,8 @@ describe("imageSpecsFor (#192 — runtime detection A/B vs legacy)", () => {
         "d1_carousel_p1", "d1_carousel_p2", "d1_carousel_p3", "d1_carousel_cta",
         "d2_carousel_p1", "d2_carousel_p2", "d2_carousel_p3", "d2_carousel_cta",
         "d3_carousel_p1", "d3_carousel_p2", "d3_carousel_p3", "d3_carousel_cta",
+        // #14893: capa do carrossel com o indicador de deslize, opcional.
+        "d1_carousel_cover", "d2_carousel_cover", "d3_carousel_cover",
       ]);
       assert.ok(
         specs.filter((s) => s.key.endsWith("_4x5") || s.key.includes("_carousel_")).every((s) => s.optional),

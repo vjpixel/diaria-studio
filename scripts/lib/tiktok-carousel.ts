@@ -143,8 +143,10 @@ export function buildTikTokTitle(title: string): string {
 export function resolveTikTokCarouselImages(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
+  /** #14893: capa com o indicador de deslize (`{d}_carousel_cover`, fallback `{d}_4x5`). */
+  opts: { swipeCover?: boolean } = {},
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
-  const urls = resolveCarouselImageUrls(images, destaque);
+  const urls = resolveCarouselImageUrls(images, destaque, opts);
   if (urls) return { ok: true, urls };
   const { cover, slides } = carouselImageKeys(destaque);
   const missing = [cover, ...CAROUSEL_SLIDE_SLOTS.map((s) => slides[s])].filter((k) => !images?.[k]?.url);

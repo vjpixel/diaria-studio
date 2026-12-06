@@ -637,13 +637,22 @@ export async function resolveWeeklyImageUrls(
     }
     // RADAR/USE MELHOR — card 4:5 sob demanda (#4513), tamanho fixo do
     // carrossel repassado (#5330) quando disponível.
-    const resolved = await resolveOrGenerateSectionCardUrl(item, dir, sectionCardGenerator, opts.fontSize);
+    // #14893: slide do meio do carrossel — indicador de deslize com o flag ligado, sem regerar arte paga.
+    const resolved = await resolveOrGenerateSectionCardUrl(item, dir, sectionCardGenerator, opts.fontSize, {
+      swipeIndicator: isCarouselSwipeIndicatorEnabled(),
+    });
     if (!resolved.url) {
       return {
         ok: false,
         missingEditionDate: item.editionDate,
         onDemandError: resolved.error ?? "geração sob demanda não retornou URL nem erro",
       };
+    }
+    if (resolved.swipeFallback) {
+      console.warn(
+        `publish-weekly-social: card sob demanda de ${item.url} (${item.editionDate}) sai SEM o indicador de deslize — ` +
+          `a arte nativa não está no disco e recompor pediria arte paga nova (#14893).`,
+      );
     }
     urls.push(resolved.url);
   }

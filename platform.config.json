@@ -500,7 +500,7 @@
       "linkedin_weekly_article_time": "09:30",
       "carousel_swipe_indicator": {
         "enabled": false,
-        "note": "#14861: indicador de deslize (chevron duplo DESENHADO, nunca o glifo de seta) no canto inferior direito dos slides de carrossel, menos o último (CTA): parágrafos do diário/retrospectiva, capa e parágrafos do Use Melhor, capa e cards de notícia recompostos do semanal. Desligado até o editor aprovar a prévia (critério da issue): ligar = enabled true. A capa diária 04-dN-4x5.jpg fica de fora porque também sai como imagem única (X, Facebook, LinkedIn página). Lógica: scripts/lib/carousel-swipe-indicator.ts."
+        "note": "#14861: indicador de deslize (chevron duplo DESENHADO, nunca o glifo de seta) no canto inferior direito dos slides de carrossel, menos o último (CTA): parágrafos do diário/retrospectiva, capa e parágrafos do Use Melhor, capa e cards de notícia recompostos do semanal. Desligado até o editor aprovar a prévia (critério da issue): ligar = enabled true. A capa diária 04-dN-4x5.jpg fica sem o indicador porque também sai como imagem única (X, Facebook, LinkedIn página); os carrosséis que deslizam (Instagram, Threads, documento do LinkedIn, TikTok) abrem com a cópia 04-dN-carousel-cover-4x5.jpg (chave dN_carousel_cover), gerada junto dela, e o mesmo vale para a capa da retrospectiva (#14893). Os cards sob demanda de RADAR do semanal levam o indicador sem regerar arte paga (#14893). Lógica: scripts/lib/carousel-swipe-indicator.ts."
       },
       "rotation": {
         "enabled": false,

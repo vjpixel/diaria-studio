@@ -64,10 +64,10 @@ export function isExcludedPath(relPath: string): boolean {
   const p = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (EXCLUDED_DIR_PREFIXES.some((prefix) => p === prefix.slice(0, -1) || p.startsWith(prefix))) return true;
   if (/(^|\/)stripe-[^/]+\.csv$/i.test(p)) return true;
-  // 04-d{N}[-carousel-{p1,p2,p3,cta}]-{2x1,1x1,4x5}.jpg — capa + variantes
-  // sociais + slides do carrossel diário (#6005 Parte B), todos entregáveis
-  // publicados.
-  if (/(^|\/)04-d\d+(-carousel-(p1|p2|p3|cta))?-(2x1|1x1|4x5)\.jpg$/i.test(p)) return true;
+  // 04-d{N}[-carousel-{cover,p1,p2,p3,cta}]-{2x1,1x1,4x5}.jpg — capa + variantes
+  // sociais + slides do carrossel diário (#6005 Parte B) + capa do carrossel
+  // com o indicador de deslize (#14893), todos entregáveis publicados.
+  if (/(^|\/)04-d\d+(-carousel-(cover|p1|p2|p3|cta))?-(2x1|1x1|4x5)\.jpg$/i.test(p)) return true;
   return false;
 }
 

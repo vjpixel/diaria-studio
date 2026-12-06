@@ -12,7 +12,9 @@
  *   npx tsx scripts/gen-social-card-4x5.ts --edition-dir ... --destaque d2
  *
  * Saída: `04-d{N}-4x5.jpg` na raiz da edição (junto dos demais assets de
- * imagem). Imprime JSON com os paths gerados.
+ * imagem). Com `publishing.social.carousel_swipe_indicator.enabled`, também
+ * `04-d{N}-carousel-cover-4x5.jpg`, a capa dos canais em carrossel com o
+ * indicador de deslize (#14893). Imprime JSON com os paths gerados.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -22,6 +24,7 @@ import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./lib/daily-carousel-body-size.ts";
 import { computeCarouselTitleFontSize, dailyCardTitleFits, generateCard } from "./lib/social-card-4x5.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
 
 export * from "./lib/social-card-4x5.ts";
 
@@ -51,6 +54,7 @@ async function main(): Promise<void> {
   const sharedFontSize = computeCarouselTitleFontSize(
     destaques.map((d) => d.title ?? ""),
   );
+  const swipeIndicator = isCarouselSwipeIndicatorEnabled(); // #14893
   const generated: string[] = [];
   const generatedKeys: string[] = [];
   for (let i = 0; i < destaques.length; i++) {
@@ -63,7 +67,9 @@ async function main(): Promise<void> {
     }
     const out = await generateCard(
       editionDir, key, d.title ?? "", d.category ?? "", "4x5",
-      { fontSizeOverride: sharedFontSize },
+      // #14893: a capa do carrossel (com o indicador) nasce junto do card, do
+      // mesmo título; com o flag desligado a cópia velha é apagada.
+      { fontSizeOverride: sharedFontSize, carouselCover: { enabled: swipeIndicator } },
     );
     if (out) {
       generated.push(out);

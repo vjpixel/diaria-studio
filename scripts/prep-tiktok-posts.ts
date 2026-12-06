@@ -65,6 +65,7 @@ import {
   TIKTOK_MAX_LEAD_HOURS,
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
 import {
   finalizeUseMelhorTextChannelPostText,
   planUseMelhorDispatch,
@@ -221,7 +222,7 @@ export function prepTikTokPosts(
 
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
-      const imgs = resolveTikTokCarouselImages(publicImages, d);
+      const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
       if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };

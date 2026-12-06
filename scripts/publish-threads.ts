@@ -117,6 +117,7 @@ import {
   type UseMelhorReadyPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6095 — carrossel diário reusado (Instagram já usa este helper)
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { resolveEditionDirArgOrExit } from "./lib/resolve-edition-dir-arg.ts"; // #9427
 import {
   THREADS_API_VERSION,
@@ -1045,7 +1046,10 @@ async function main(): Promise<number | void> {
       // suportou imagem única, só o carrossel muda aqui). Tudo-ou-nada via
       // resolveCarouselImageUrls (mesmo helper que o Instagram já usa).
       // #9568: 4º post — carrossel tipográfico de N slides (ou só texto).
-      const carouselImageUrls = umReady ? umReady.carouselUrls : resolveCarouselImageUrls(publicImages.images, d);
+      // #14893: o carrossel do Threads desliza — capa com o indicador quando o flag está ligado.
+      const carouselImageUrls = umReady
+        ? umReady.carouselUrls
+        : resolveCarouselImageUrls(publicImages.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() });
 
       try {
         // #14010 — chave fixa por edição/canal/destaque (ver publish-instagram.ts).
