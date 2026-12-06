@@ -243,6 +243,25 @@ Sincronizar assinantes e apoiadores do Kit/apoia.se como contatos da NexTags
 não foi escolhido pelo editor e aumentaria a faixa de contatos (custo) sem
 ganho para a captação.
 
+## Implementado (#14918, etapa 2)
+
+Só o lado do repo, sem API da NexTags (opção A do caso 2):
+
+- `diar.ia.br/edicao` (Worker `workers/site`, miolo em
+  `scripts/lib/shared/latest-edition-redirect.ts`): 302 para o permalink do
+  primeiro item do `/feed.xml` do próprio site. Sem KV novo e sem passo novo na
+  pipeline. Feed ausente ou fora de `https://diar.ia.br/p/{slug}` cai na home.
+  Conta o clique por `utm_source` em `counter:edicao:{rede}:{dia}`.
+- UTMs registradas em `utm-registry.ts` (`UTM_EMITTERS`): `instagram` /
+  `nextags` / `captacao-comentario` (link de cadastro da DM) e `instagram` /
+  `nextags` / `edicao-chatbot` (mensagem "edição").
+- Links para colar no painel da NexTags: `nextagsCaptureLink()` e
+  `nextagsEditionLink()`.
+
+O que continua com o editor: configurar a automação no painel (palavra-chave,
+texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
+03/01/2027 com a métrica abaixo.
+
 ## Recomendação
 
 **Manter até o fim do teste, sem escrever integração por API, e cancelar antes

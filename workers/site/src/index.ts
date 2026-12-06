@@ -159,6 +159,15 @@ import {
   parseLatestVideoRecord,
   type LatestVideoRecord,
 } from "../../../scripts/lib/shared/latest-video-redirect.ts";
+// #14918: `/edicao`, o link fixo até a edição mais recente (chatbot NexTags AI).
+import {
+  LATEST_EDITION_FEED_PATH,
+  buildLatestEditionTarget,
+  isLatestEditionPath,
+  latestEditionClickCounterKey,
+  latestEditionClickSource,
+  parseLatestEditionLink,
+} from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -643,6 +652,20 @@ async function readEditionVideoRecord(env: Env, aammdd: string): Promise<LatestV
   }
 }
 
+/**
+ * #14918: permalink da edição mais recente, lido do `/feed.xml` que o próprio
+ * site serve (primeiro `<item>`). Qualquer falha vira `null`: o redirect cai na home.
+ */
+async function readLatestEditionLink(env: Env, reqUrl: URL): Promise<string | null> {
+  try {
+    const res = await env.ASSETS.fetch(new Request(new URL(LATEST_EDITION_FEED_PATH, reqUrl.origin)));
+    return res.ok ? parseLatestEditionLink(await res.text()) : null;
+  } catch (err) {
+    console.error(`[edicao] leitura de ${LATEST_EDITION_FEED_PATH} falhou — redirect cai na home (#14918):`, err);
+    return null;
+  }
+}
+
 /** Conta o clique do dia; `incrementApoiarCounter` já é fail-soft (nunca lança). */
 async function countApoiarClick(env: Env, keyFn: (day: string) => string = apoiarClickCounterKey): Promise<void> {
   const day = new Date().toISOString().slice(0, 10);
@@ -863,6 +886,19 @@ export default {
         await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, editionVideoClickCounterKey(editionVideoClickSource(reqUrl), day));
       }
       return Response.redirect(buildLatestVideoTarget(reqUrl, effectiveEditionVideoRecord(record, new Date())), 302);
+    }
+
+    // #14918: /edicao — link fixo da mensagem "edição" do chatbot da NexTags AI
+    // (e de qualquer superfície que precise de "a edição de hoje") até a
+    // página da edição mais recente. 302, nunca 301: o destino muda a cada
+    // edição. Conta o clique por rede (utm_source), fail-soft.
+    if ((request.method === "GET" || request.method === "HEAD") && isLatestEditionPath(reqUrl.pathname)) {
+      const link = await readLatestEditionLink(env, reqUrl);
+      if (request.method === "GET") {
+        const day = new Date().toISOString().slice(0, 10);
+        await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, latestEditionClickCounterKey(latestEditionClickSource(reqUrl), day));
+      }
+      return Response.redirect(buildLatestEditionTarget(reqUrl, link), 302);
     }
 
     const response = await env.ASSETS.fetch(request);
