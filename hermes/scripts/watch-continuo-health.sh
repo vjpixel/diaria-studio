@@ -592,7 +592,15 @@ QUEUE_AGE_H_THRESHOLD=12
 # #12460: draft do contínuo aberto SEM a label (PR #12351) contava aqui e abria
 # P1 falso (#12370). A label agora vem na criação (prompt do implementador) e,
 # se faltar, `continuo-resolve-stuck-prs.ts` (`needsDraftBlockLabel`) a aplica
-# no tick seguinte do merger. O filtro abaixo continua exigindo a label.
+# no tick seguinte do merger.
+#
+# #14835 (decisão do editor, 06/12/2026): o alarme aponta SÓ a fila que
+# deveria andar sozinha. Saem da contagem e da "PR mais velha" TODA PR draft
+# (com ou sem `bloqueio-execucao`; a exclusão do #8862 ficou contida nesta) e
+# toda PR com a label `retido-para-editor` (#10278), draft ou não: as duas
+# esperam o editor por definição, e as retidas já têm alarme próprio (#8808).
+# Medido: #14835 abriu P1 com 4 PRs, todas retidas/draft, depois que as verdes
+# da fila foram mergeadas.
 #
 # #9031: mesma classe pra label `continuo-escalado` (#7446 item 2) — ela já
 # significa "ganhou dono, notificado 1x, aguardando editor ou pickup do
@@ -620,7 +628,7 @@ QUEUE_AGE_H_THRESHOLD=12
 # ALARME: a PR conta (o pior caso é um alarme a mais, nunca uma fila travada
 # muda).
 QUEUE_RAW_JSON=$(gh pr list --state open --json number,headRefName,createdAt,isDraft,labels \
-  --jq '[.[] | select(.headRefName | startswith("bot/") | not) | select((.isDraft and (any(.labels[]; .name == "bloqueio-execucao"))) | not)]' 2>/dev/null)
+  --jq '[.[] | select(.headRefName | startswith("bot/") | not) | select(.isDraft | not) | select(any(.labels[]; .name == "retido-para-editor") | not)]' 2>/dev/null)
 QUEUE_GH_RC=$?
 QUEUE_JSON=""
 if [ "$QUEUE_GH_RC" -eq 0 ] && [ -n "$QUEUE_RAW_JSON" ]; then
@@ -698,7 +706,7 @@ except Exception:
       file_issue "[watch-continuo] fila de PRs sem merge" \
         "[watch-continuo] fila de PRs sem merge: $QUEUE_COUNT abertas, mais velha há ${QUEUE_OLDEST_H}h" \
         "bug,P1" \
-        "Detectado por watch-continuo-health.sh via \`gh pr list --state open\` — $QUEUE_COUNT PRs abertas (limiar: $QUEUE_COUNT_THRESHOLD), PR mais velha #$QUEUE_OLDEST_PR (\`$QUEUE_OLDEST_BRANCH\`) parada há ${QUEUE_OLDEST_H}h (limiar: ${QUEUE_AGE_H_THRESHOLD}h).
+        "Detectado por watch-continuo-health.sh via \`gh pr list --state open\` — $QUEUE_COUNT PRs abertas fora de draft, \`retido-para-editor\` e \`bot/*\` (#14835; limiar: $QUEUE_COUNT_THRESHOLD), PR mais velha #$QUEUE_OLDEST_PR (\`$QUEUE_OLDEST_BRANCH\`) parada há ${QUEUE_OLDEST_H}h (limiar: ${QUEUE_AGE_H_THRESHOLD}h).
 
 Primeiro check que falhou por PR (\`gh pr view <N> --json statusCheckRollup\`, #7832):
 
