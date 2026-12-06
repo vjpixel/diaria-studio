@@ -80,7 +80,8 @@ export function dlqItemTime(item: DlqAlarmItem): number | null {
 /**
  * Tira credencial do motivo antes de ir para uma issue pública. A Graph API
  * não devolve o token no erro, mas um `last_error` montado com a URL da
- * chamada levaria o `access_token=` junto. Também corta string longa de
+ * chamada levaria o parâmetro `access_token` junto (o literal com `=` é barrado em
+ * `scripts/` pelo guard do #7893). Também corta string longa de
  * aparência de token (≥ 40 caracteres sem espaço). IDs de mídia e
  * `fbtrace_id` são curtos e ficam.
  */
