@@ -44,14 +44,17 @@ export interface NewsCardRecomposeInput {
   title: string;
   category: string;
   fontSize: number;
+  /** #14861: indicador de deslize no card (slide do meio do carrossel). Entra na chave do cache só quando ligado. */
+  swipeIndicator?: boolean;
 }
 
 function newsCardsCachePath(dataRoot: string, carouselKey: string): string {
   return resolve(dataRoot, "weekly", carouselKey, "_internal", "06-news-cards.json");
 }
 
-function cacheKey(input: Pick<NewsCardRecomposeInput, "editionDate" | "destaque" | "fontSize">): string {
-  return `${input.editionDate}-${input.destaque}-${input.fontSize}`;
+function cacheKey(input: Pick<NewsCardRecomposeInput, "editionDate" | "destaque" | "fontSize" | "swipeIndicator">): string {
+  // #14861: sufixo só com o indicador ligado — desligado, a chave (e o cache) de antes vale igual.
+  return `${input.editionDate}-${input.destaque}-${input.fontSize}${input.swipeIndicator ? "-swipe" : ""}`;
 }
 
 function readNewsCardUrl(dataRoot: string, carouselKey: string, key: string): { url: string | null; corruptError?: string } {
@@ -89,10 +92,10 @@ export type NewsCardGenerator = (input: NewsCardRecomposeInput & { outPath: stri
  * arte-base do card diário) com `fontSizeOverride` + `outPath` customizado —
  * nunca sobrescreve `04-{destaque}-4x5.jpg`.
  */
-export const defaultNewsCardGenerator: NewsCardGenerator = async ({ editionDir, destaque, title, category, fontSize, outPath, kvKey }) => {
+export const defaultNewsCardGenerator: NewsCardGenerator = async ({ editionDir, destaque, title, category, fontSize, swipeIndicator, outPath, kvKey }) => {
   await assertBrandSerifAvailable("weekly-carousel-news-card");
 
-  const cardPath = await generateCard(editionDir, destaque, title, category, "4x5", { fontSizeOverride: fontSize, outPath, wrap: WEEKLY_OVERLAY_WRAP });
+  const cardPath = await generateCard(editionDir, destaque, title, category, "4x5", { fontSizeOverride: fontSize, outPath, wrap: WEEKLY_OVERLAY_WRAP, swipeIndicator });
   if (!cardPath) {
     throw new Error(`arte-base de ${destaque} ausente em ${editionDir} (nem -4x5-nativo.jpg, nem -master.jpg, nem -2x1.jpg)`);
   }

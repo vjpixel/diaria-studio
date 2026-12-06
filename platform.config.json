@@ -498,6 +498,10 @@
       },
       "use_melhor_time": "09:00",
       "linkedin_weekly_article_time": "09:30",
+      "carousel_swipe_indicator": {
+        "enabled": false,
+        "note": "#14861: indicador de deslize (chevron duplo DESENHADO, nunca o glifo de seta) no canto inferior direito dos slides de carrossel, menos o último (CTA): parágrafos do diário/retrospectiva, capa e parágrafos do Use Melhor, capa e cards de notícia recompostos do semanal. Desligado até o editor aprovar a prévia (critério da issue): ligar = enabled true. A capa diária 04-dN-4x5.jpg fica de fora porque também sai como imagem única (X, Facebook, LinkedIn página). Lógica: scripts/lib/carousel-swipe-indicator.ts."
+      },
       "rotation": {
         "enabled": false,
         "start_date": "2026-10-20",
