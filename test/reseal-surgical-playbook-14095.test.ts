@@ -17,7 +17,9 @@ describe("#14095: --reseal-surgical tem ponto de invocação no Stage 4", () => 
   it("o gate descreve o passo 6.0 com o comando, o desvio no exit 1 e quando não usar", () => {
     const gate = read(".claude/agents/orchestrator-stage-4-gate.md");
     const start = gate.indexOf("**6.0 — Atalho da edição pequena: `--reseal-surgical`");
-    const end = gate.indexOf("**6.1 — Detectar seções alteradas**");
+    // #14929: no arquivo do gate o 6.0 é seguido do resumo do composto; o 6.1
+    // comando a comando foi para o fallback.
+    const end = gate.indexOf("**Caminho padrão (fora do 6.0)");
     assert.ok(start !== -1 && end > start, "passo 6.0 ausente ou fora de ordem antes do 6.1");
     const step = gate.slice(start, end);
     assert.match(step, /check-humanizer-social\.ts --reseal-surgical --edition-dir \{EDITION_DIR\}\/ --reason/);

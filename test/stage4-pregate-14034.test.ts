@@ -669,8 +669,13 @@ describe("wiring dos playbooks (#14034)", () => {
 
   it("pré-gate grava resumo + marcador, solta a trava e não aprova o gate; a sessão interativa checa o marcador", () => {
     const pb = read(".claude", "agents", "orchestrator-stage-4.md");
-    assert.match(pb, /stage4-pregate\.ts write --edition-dir/);
-    assert.match(pb, /edition-lock\.ts release --edition-dir/);
+    // #14929: o passo a passo do pré-gate headless mora no fallback; o arquivo
+    // de turno manda lê-lo antes de qualquer passo e nomeia o passo final.
+    const headless = read("context", "orchestrator-stage-4-fallback.md");
+    assert.match(pb, /ler ANTES de qualquer passo `context\/orchestrator-stage-4-fallback\.md` §Pré-gate headless/);
+    assert.match(pb, /`stage4-pregate\.ts write`/);
+    assert.match(headless, /stage4-pregate\.ts write --edition-dir/);
+    assert.match(headless, /edition-lock\.ts release --edition-dir/);
     assert.match(pb, /stage4-pregate\.ts check --edition-dir/);
     assert.match(pb, /04-pregate-summary\.md/);
     const rev = read(".claude", "skills", "diaria-4-revisao", "SKILL.md");

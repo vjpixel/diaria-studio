@@ -6,7 +6,8 @@ playbook:** a regra completa (exit codes, exceções, o que é GATE-BLOCKING)
 está em `.claude/agents/orchestrator-stage-4-gate.md`, na seção citada em
 cada receita, e o playbook vence o cartão quando os dois divergirem. Ler o
 playbook do gate inteiro uma vez ao chegar no §4d; depois, voltar a ele só
-na seção que a receita cita.
+na seção que a receita cita (ponteiro `→ fallback §...` nela: detalhe em
+`context/orchestrator-stage-4-fallback.md`, #14929).
 
 Placeholders: `{EDITION_DIR}` (de `scripts/lib/find-current-edition.ts --resolve`),
 `{AAMMDD}`, `d{N}` (destaque afetado). Todo `npx tsx` abaixo roda com cwd na

@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage4Playbook, STAGE4_GATE_RECIPES_FILE } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4PlaybookWithFallback, STAGE4_GATE_RECIPES_FILE } from "../scripts/lib/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -75,7 +75,8 @@ function sourceProbe(flag: string): string {
 
 describe("#14033: flags do cartão de receitas batem com o script e com o playbook", () => {
   const recipes = readFileSync(resolve(ROOT, STAGE4_GATE_RECIPES_FILE), "utf8");
-  const playbook = readStage4Playbook(ROOT);
+  // #14944: o cartão aponta flags documentadas no turno OU no fallback (comando a comando).
+  const playbook = readStage4PlaybookWithFallback(ROOT);
   const playbookFlags = new Map<string, Set<string>>();
   const add = (script: string, flags: Iterable<string>) => {
     const set = playbookFlags.get(script) ?? new Set<string>();
