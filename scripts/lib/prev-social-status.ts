@@ -61,9 +61,14 @@
 /** Canais cujo `scheduled` é ESTADO TERMINAL — não há poll pós-dispatch.
  * Ver #5766/#6152 acima: LinkedIn/Instagram/Threads e (desde #6152) Twitter
  * saíram deste conjunto porque cada um tem reconciliador rodando no check 0k
- * antes deste check 0l. Vazio por enquanto — mantido como `Set` (não removido)
- * porque a forma (canal sem reconciliador ainda) pode voltar a existir. */
-export const FIRE_AND_FORGET_PLATFORMS = new Set<string>([]);
+ * antes deste check 0l. A forma "canal sem reconciliador ainda" voltou com o
+ * TikTok (#14859): o carrossel sai pela Buffer (`append-tiktok-published.ts`
+ * grava `scheduled` com o `buffer_post_id`) e nenhum check do Stage 0 consulta
+ * a Buffer depois, então a entry nunca sai de `scheduled` e acusá-la como
+ * vencida seria alarme falso todo dia. A conferência do post no ar é manual na
+ * primeira edição real (#14859, `classifyTikTokBufferPost`); sai daqui quando
+ * houver reconciliador automático rodando no check 0k. */
+export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok"]);
 
 export interface SocialPostLike {
   platform?: string;

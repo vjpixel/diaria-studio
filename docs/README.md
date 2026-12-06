@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (195 arquivos)
+## Índice (197 arquivos)
 
-### `docs/` (178)
+### `docs/` (180)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -171,6 +171,7 @@
 | [`social-signup-cta-test.md`](./social-signup-cta-test.md) | Preparação do teste de assinatura social (#12038) | Decisão do editor de 03/11/2026: testar por quatro semanas, prevalecendo sobre as duas semanas da proposta inicial. Este incremento prepara copy e tracking… |
 | [`stage-0-incident-history.md`](./stage-0-incident-history.md) | Histórico de incidentes — Stage 0 (Preflight) | Narrativa histórica extraída de `.claude/agents/orchestrator-stage-0-preflight.md` (#4816 — prova de conceito da separação narrativa/operacional). A instrução… |
 | [`stage-1-run-cutover-plan.md`](./stage-1-run-cutover-plan.md) | Plano de cutover — `scripts/stage-1-run.ts` (#5415, follow-up) | Este documento é a spec de como o playbook FUTURO (`.claude/agents/orchestrator-stage-1-research.md`) deve orquestrar `scripts/stage-1-run.ts`. Não é… |
+| [`stage-5-quarto-post-use-melhor.md`](./stage-5-quarto-post-use-melhor.md) | Etapa 5: 4º post (USE MELHOR) e grade de horários | Referência dos passos §5c-3c e §5c-3d de `.claude/agents/orchestrator-stage-5.md` (#9568, #10305). O playbook guarda o que o orchestrator precisa para ler os… |
 | [`studio-review-conflict-guard.md`](./studio-review-conflict-guard.md) | Conflito editor(Studio)×pipeline em `02-reviewed.md`/`03-social.md` | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real vive em código (`scripts/studio-ui/studio-review.ts`, `server.ts`… |
 | [`studio-ui-remote-setup.md`](./studio-ui-remote-setup.md) | Studio UI — acesso remoto (Cloudflare Tunnel + Access) | Expõe o `studio-server` (hoje só `http://127.0.0.1:4174`, ver `scripts/studio-ui/server.ts`) num hostname público dedicado (ex: `studio.diar.ia.br`), acessível… |
 | [`studio-ui-ux-guidelines.md`](./studio-ui-ux-guidelines.md) | Studio UI — Guidelines de UX (#3866) | Regras acionáveis para telas do Studio (`scripts/studio-ui/`), destiladas de: lições já pagas neste repo (#2622, #2379/#2688, #573, #738, #3617), auditoria das… |
@@ -179,6 +180,7 @@
 | [`sync-conflict-restore.md`](./sync-conflict-restore.md) | Restaurar arquivos da edição após `.conflictN` do sync (#13545) | O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que chama o `gdrive-bisync.sh`) roda com `--conflict-resolve newer --conflict-loser… |
 | [`sync-data-alternativas.md`](./sync-data-alternativas.md) | Alternativas ao Google Drive para sincronizar `data/` entre máquinas (#13851) | Documento pedido no comentário do editor na #13851 (23/11/2026). Recomenda, não migra: cada migração vira issue própria. |
 | [`systemd-env-divergence.md`](./systemd-env-divergence.md) | Aviso "já está definida no ambiente com um valor diferente" nas units do 300 (#12477) | O `env-loader` (`scripts/lib/env-loader.ts`) compara cada chave do `.env` com o que já está em `process.env` e avisa quando os valores diferem (#8237). O… |
+| [`tiktok-carrossel-buffer.md`](./tiktok-carrossel-buffer.md) | TikTok: carrosséis D1/D2/D3 pela Buffer (Etapa 5, #14859) | Referência do passo §5c-3e de `.claude/agents/orchestrator-stage-5.md`. O playbook guarda só o que o orchestrator executa (comandos, ramificação… |
 | [`token-reduction-analysis.md`](./token-reduction-analysis.md) | Token Reduction Analysis — Pipeline de Edição (#2452) | Status: análise + 1 corte implementado (0b-bis Gmail). Medição antes/depois deferida para a próxima edição de controle (ver Seção 6). |
 | [`token-usage-audit-260809.md`](./token-usage-audit-260809.md) | Auditoria de consumo de tokens — refresh de agosto (260809) | Status: levantamento concluído. Nenhum corte aplicado — este doc mede e prioriza; a execução vai nas issues abertas ao final. |
 | [`utm-superficies-externas.md`](./utm-superficies-externas.md) | UTM das superfícies externas (#4525) | Links pra `diar.ia.br` que não nascem de código: campo de bio, site de perfil, homepage de repositório. O inventário vive em… |

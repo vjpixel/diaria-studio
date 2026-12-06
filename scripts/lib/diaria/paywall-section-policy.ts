@@ -350,6 +350,35 @@ export function paidLinkMarkedDestaques(md: string): Set<number> {
 }
 
 /**
+ * URL do TÍTULO de cada destaque da edição inteira (`02-reviewed.md`): a 1ª
+ * linha não vazia depois do header `DESTAQUE N`, lida como `destaqueTitleUrl`
+ * lê um draft. `null` = título sem link. Destaque ausente fica fora do mapa.
+ * Usado pelo invariante do Stage 4 para decidir como o stitch (#14823).
+ */
+export function destaqueTitleUrls(md: string): Map<number, string | null> {
+  const out = new Map<number, string | null>();
+  let pending: number | null = null;
+  for (const raw of md.split("\n")) {
+    const t = raw.trim();
+    const dm = DESTAQUE_HEADER_RE.exec(t);
+    if (dm) {
+      pending = Number(dm[1]);
+      continue;
+    }
+    if (pending === null || t === "") continue;
+    if (SECTION_RULE_RE.test(t) || SECTION_HEADER_RE.test(t)) {
+      out.set(pending, null);
+      pending = null;
+      continue;
+    }
+    out.set(pending, parseInlineLink(t)?.url ?? null);
+    pending = null;
+  }
+  if (pending !== null) out.set(pending, null);
+  return out;
+}
+
+/**
  * true só se o manifest do prefetch tem o artigo INTEIRO desta URL para este
  * destaque (`status: "ok"` + `completeness: "full"`).
  */
