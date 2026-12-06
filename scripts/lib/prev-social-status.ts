@@ -201,7 +201,7 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
     // check 0l só olha a edição ANTERIOR, e o Stage 0 seguinte pode rodar
     // antes do `dueAt` do D3 (21:00 do dia da edição); esperar o `dueAt`
     // deixaria o post sumir em silêncio do mesmo jeito.
-    //   - antes do `dueAt`: `deferred-pending-rerun` (ainda dá para rodar o prep);
+    //   - antes do `dueAt`: `deferred-pending-rerun` (ainda dá para agendar pelo §5c-3e);
     //   - depois do `dueAt`: `deferred-never-rerun` (o post não saiu).
     // `dueAt` ilegível com o prefixo acusa como `never-rerun`: não há como
     // provar que ainda está no prazo.
@@ -246,13 +246,18 @@ const REASON_LABEL: Record<PrevSocialFinding["reason"], string> = {
   "send-unknown": "envio ambíguo, conferir o perfil antes de refazer",
   "absent-from-feed": "agendado e ausente do feed da conta",
   "published-absent-from-feed": "publicado, mas não está mais no feed da conta (removido?), conferir o perfil",
-  "deferred-pending-rerun": "adiado pelo horizonte da fila e ainda não reexecutado, rodar o prep-tiktok-posts.ts da edição agora",
+  // #14901: só o prep não agenda nada (devolve a lista e não grava entry para
+  // os posts dela); quem agenda é o §5c-3e inteiro. `{edicao}` vira o AAMMDD.
+  "deferred-pending-rerun":
+    "adiado pelo horizonte da fila e ainda não reexecutado, agendar agora com /diaria-5-publicacao social {edicao} ou o §5c-3e inteiro (prep + create_post da Buffer + append-tiktok-published.ts); só o prep-tiktok-posts.ts não agenda nada",
   "deferred-never-rerun": "adiado pelo horizonte da fila e nunca reexecutado, o post não saiu",
 };
 
 /** Resumo de uma linha para o log/terminal. `null` quando não há o que dizer. */
 export function formatPrevSocialSummary(report: PrevSocialReport, prevEdition: string): string | null {
   if (report.findings.length === 0) return null;
-  const parts = report.findings.map((f) => `${f.platform}/${f.destaque} (${REASON_LABEL[f.reason]})`);
+  const parts = report.findings.map(
+    (f) => `${f.platform}/${f.destaque} (${REASON_LABEL[f.reason].replaceAll("{edicao}", prevEdition)})`,
+  );
   return `edição anterior ${prevEdition}: ${report.findings.length} post(s) social(is) exigem atenção — ${parts.join(", ")}`;
 }
