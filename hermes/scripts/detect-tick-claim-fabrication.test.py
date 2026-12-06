@@ -1655,6 +1655,38 @@ def main() -> int:
         assert_true("22a ended overnight claim", 8515 in mod.other_kind_claims_in_window(lc22, w0, w1))
         assert_true("22b continuo ignorado", mod.other_kind_claims_in_window(
             lc22.parent / "x.jsonl", w0, w1) == set())
+        # #14762: desde o #14698 os eventos vivem em shards por maquina
+        # (`session-lifecycle.<host>.jsonl`); o legado deixa de receber linhas.
+        # O detector precisa unir legado + shards + copias `.conflictN`.
+        lc23 = td / "lc23" / "data" / "session-lifecycle.jsonl"
+        _write_lifecycle_event(lc23.parent / "session-lifecycle.300.jsonl", "c23",
+                               tick_start14, tick_end14)
+        _write_lifecycle_event(lc23.parent / "session-lifecycle.neo.jsonl", "o23",
+                               tick_start14, tick_end14, kind="overnight",
+                               claimed_issues=[], claimed_issues_ever=[14762])
+        assert_true("23a legado ausente: ended continuo so no shard e visto",
+                    len(mod.ended_continuo_events_in_window(lc23, w0, w1)) == 1)
+        assert_true("23b claim de outro kind so no shard de outra maquina e vista",
+                    14762 in mod.other_kind_claims_in_window(lc23, w0, w1))
+        _write_lifecycle_event(lc23, "legado23", tick_start14, tick_end14,
+                               kind="develop", claimed_issues=[], claimed_issues_ever=[14698])
+        _write_lifecycle_event(lc23.parent / "session-lifecycle.neo.jsonl.conflict1", "conf23",
+                               tick_start14, tick_end14, kind="develop",
+                               claimed_issues=[], claimed_issues_ever=[14711])
+        claims23 = mod.other_kind_claims_in_window(lc23, w0, w1)
+        assert_true("23c legado + copia de conflito tambem entram",
+                    {14762, 14698, 14711} <= claims23)
+        # linha identica em shard e copia de conflito nao duplica o evento
+        (lc23.parent / "session-lifecycle.300.jsonl.conflict2").write_text(
+            (lc23.parent / "session-lifecycle.300.jsonl").read_text())
+        assert_true("23d dedup por linha entre shard e copia",
+                    len(mod.ended_continuo_events_in_window(lc23, w0, w1)) == 1)
+        # arquivo de outro stem no mesmo diretorio nao entra
+        _write_lifecycle_event(lc23.parent / "session-lifecycle-report.jsonl", "x23",
+                               tick_start14, tick_end14)
+        assert_true("23e stem diferente ignorado",
+                    len(mod.ended_continuo_events_in_window(lc23, w0, w1)) == 1)
+
         sd22 = td / "sess22"; sd22.mkdir()
         (sd22 / "overnight-1.json").write_text(json.dumps({"kind": "overnight", "claimed_issues": [8515]}))
         (sd22 / "continuo-1.json").write_text(json.dumps({"kind": "continuo", "claimed_issues": [9]}))
