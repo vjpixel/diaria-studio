@@ -19,6 +19,21 @@
     }
   };
 
+  // Correspondência avançada: depois da inscrição, o pixel recebe e-mail, WhatsApp e nome (ele mesmo os criptografa
+  // antes de enviar), para a Meta reconhecer quem se inscreveu e montar públicos de remarketing.
+  window.delegueIdentify = function (dados) {
+    if (internalMode || typeof window.fbq !== "function") return;
+    try {
+      var ud = { external_id: window.__DIA_VID__ };
+      if (dados.em) ud.em = String(dados.em).trim().toLowerCase();
+      if (dados.ph) ud.ph = String(dados.ph).replace(/\D/g, "");
+      if (dados.fn) ud.fn = String(dados.fn).trim().split(/\s+/)[0].toLowerCase();
+      window.fbq("init", "1285191740325112", ud);
+    } catch (e) {
+      // fail-soft
+    }
+  };
+
   var pagina = document.currentScript && document.currentScript.dataset.pagina;
   if (pagina) window.delegueTrack(pagina);
 })();
