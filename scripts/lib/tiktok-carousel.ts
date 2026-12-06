@@ -5,7 +5,7 @@
  * Buffer no mesmo canal do vertical (`publishing.shorts.tiktok_buffer_channel_id`,
  * #11515). Como o X (#3994), a Buffer só é alcançável pelo MCP da sessão de
  * agente: `scripts/prep-tiktok-posts.ts` monta a lista determinística, o
- * orchestrator (Stage 5, §5c-3d) chama `create_post` e grava o resultado com
+ * orchestrator (Stage 5, §5c-3e) chama `create_post` e grava o resultado com
  * `scripts/append-tiktok-published.ts`.
  *
  * ## Fase 0 (comentários da #14859, 05/12/2026)
@@ -41,11 +41,14 @@
  * ## Fila do plano free da Buffer (10 posts agendados por canal)
  *
  * Por edição o canal recebe até 4 carrosséis (D1, D2, D3 e o 4º post do Use
- * Melhor) mais o vertical: 5. A Etapa 5 roda na véspera, então a fila só cabe
- * se nunca houver mais de uma edição à frente. `TIKTOK_MAX_LEAD_HOURS` pula
- * (com motivo) qualquer carrossel agendado a mais de 36 h do momento do
- * dispatch: Etapa 5 de uma edição com 2+ dias de antecedência não enche a
- * fila do canal.
+ * Melhor) mais o vertical: 5. A fila só cabe se nunca houver mais de uma
+ * edição à frente, e rodar a Etapa 5 na véspera NÃO garante isso sozinho: às
+ * 08:00 BRT da véspera o D3 (21:00 do dia da edição) já fica a 37 h. Por isso
+ * `TIKTOK_MAX_LEAD_HOURS` adia (não descarta) qualquer carrossel agendado a
+ * mais de 36 h do dispatch: o prep grava uma entry `skipped` com
+ * `reason: "deferred_lead: ..."` (que a retomada refaz, porque `skipped` não
+ * está em `RESUME_SKIP_STATUSES`), loga WARN no run-log e diz a partir de
+ * quando rodar de novo (`dueAt − 36 h`, `tiktokDeferredUntil`).
  */
 import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, resolveCarouselImageUrls } from "./daily-carousel-card.ts";
 import { splitBodyAndTags } from "./social-cta-lines.ts";
@@ -74,6 +77,8 @@ export const TIKTOK_MAX_LEAD_HOURS = 36;
 
 const BIO_LINK_RE = /\bno link (?:da|na) bio\b|\bpelo link (?:da|na|no) (?:bio|perfil)\b|\blink (?:da|na) bio\b/gi;
 const TERMINAL_PUNCT_RE = /[.!?…:;)"”»]$/u;
+/** Linha que termina em hashtag, URL ou emoji não ganha ponto (ponto colado quebra o link/a tag). */
+const NO_PUNCT_ENDING_RE = /(?:#[\p{L}\w-]+|https?:\/\/\S+|www\.\S+|\p{Extended_Pictographic}[\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}\p{Extended_Pictographic}]*)$/u;
 const HASHTAG_LINE_RE = /^(#[\p{L}\w-]+)(\s+#[\p{L}\w-]+)*$/u;
 
 /** Pure: troca "link da bio" (e variantes) por "em diar.ia.br" (#13709). */
@@ -81,10 +86,13 @@ export function replaceBioLink(text: string): string {
   return text.replace(BIO_LINK_RE, "em diar.ia.br");
 }
 
-/** Pure: pontuação final numa linha de texto (hashtags e linhas vazias ficam como estão). */
+/**
+ * Pure: pontuação final numa linha de texto. Linha vazia, só de hashtags, ou
+ * que termina em hashtag, URL ou emoji fica como está.
+ */
 export function ensureTerminalPunctuation(line: string): string {
   const t = line.trim();
-  if (!t || HASHTAG_LINE_RE.test(t) || TERMINAL_PUNCT_RE.test(t)) return t;
+  if (!t || HASHTAG_LINE_RE.test(t) || TERMINAL_PUNCT_RE.test(t) || NO_PUNCT_ENDING_RE.test(t)) return t;
   return `${t}.`;
 }
 
@@ -146,6 +154,11 @@ export function resolveTikTokCarouselImages(
   };
 }
 
+/** Pure: a partir de quando o post adiado cabe na fila (`dueAt − maxLeadHours`, ISO UTC). */
+export function tiktokDeferredUntil(dueAt: string, maxLeadHours = TIKTOK_MAX_LEAD_HOURS): string {
+  return new Date(Date.parse(dueAt) - maxLeadHours * 3_600_000).toISOString();
+}
+
 /** Pure: o `dueAt` passa do horizonte da fila do plano free? */
 export function exceedsTikTokLead(dueAt: string, now: number, maxLeadHours = TIKTOK_MAX_LEAD_HOURS): boolean {
   const due = Date.parse(dueAt);
@@ -165,7 +178,12 @@ export type TikTokPostVerdict =
   | { status: "scheduled"; note?: string }
   | { status: "failed"; reason: string };
 
-const TIKTOK_POST_URL_RE = /^https:\/\/(?:www\.|vm\.|m\.)?tiktok\.com\//i;
+/**
+ * Link de POST do TikTok: `tiktok.com/@conta/photo|video/<id>` ou o curto
+ * `vm.tiktok.com/<código>`. Link de perfil (`tiktok.com/@conta`) não conta.
+ */
+const TIKTOK_POST_URL_RE =
+  /^https:\/\/(?:(?:www\.|m\.)?tiktok\.com\/@[^/\s?#]+\/(?:photo|video)\/\d+(?:[/?#]\S*)?|vm\.tiktok\.com\/[A-Za-z0-9]+\/?)$/i;
 
 /**
  * Pure (#573, Fase 0 da #14859): estado do post a partir do `get_post` da
@@ -175,7 +193,7 @@ const TIKTOK_POST_URL_RE = /^https:\/\/(?:www\.|vm\.|m\.)?tiktok\.com\//i;
  */
 export function classifyTikTokBufferPost(post: BufferPostSnapshot): TikTokPostVerdict {
   const link = post.externalLink?.trim();
-  if (link && TIKTOK_POST_URL_RE.test(link)) return { status: "published", url: link };
+  if (link && isTikTokPostUrl(link)) return { status: "published", url: link };
   const s = post.status.toLowerCase();
   if (s === "error" || s === "failed") return { status: "failed", reason: post.error?.trim() || `Buffer status ${post.status}` };
   if (s === "sending" || s === "sent") {
@@ -184,7 +202,7 @@ export function classifyTikTokBufferPost(post: BufferPostSnapshot): TikTokPostVe
   return { status: "scheduled" };
 }
 
-/** Pure: aceita só link real de post do TikTok (nunca placeholder). */
+/** Pure: aceita só link real de POST do TikTok (nunca perfil nem placeholder). */
 export function isTikTokPostUrl(url: string): boolean {
   return TIKTOK_POST_URL_RE.test(url) && !/pending|placeholder/i.test(url);
 }

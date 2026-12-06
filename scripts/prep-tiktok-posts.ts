@@ -6,7 +6,7 @@
  * (`publishing.shorts.tiktok_buffer_channel_id`, #11515). Como no X
  * (`prep-twitter-posts.ts`, #3994), a Buffer só é alcançável pelo MCP da
  * sessão de agente: este script faz a parte determinística e devolve ao
- * orchestrator (Stage 5, §5c-3d) a lista exata de posts; o orchestrator chama
+ * orchestrator (Stage 5, §5c-3e) a lista exata de posts; o orchestrator chama
  * `mcp__claude_ai_Buffer__create_post` por item e grava cada resultado com
  * `append-tiktok-published.ts`.
  *
@@ -22,17 +22,24 @@
  *   adaptada: sem markdown, sem "link da bio", com a linha "Edição completa
  *   em diar.ia.br." e as quebras de linha normalizadas.
  * - `dueAt`: o mesmo `computeScheduledAt` dos demais canais
- *   (`publishing.social.fallback_schedule`); post a mais de
- *   `TIKTOK_MAX_LEAD_HOURS` do agora é pulado (fila de 10 do plano free).
+ *   (`publishing.social.fallback_schedule`); erro de agendamento grava
+ *   `failed` (`schedule_error: ...`), como no X. Post a menos de 2 h do
+ *   vertical no TikTok (mesmo canal da Buffer, #10819) desvia SÓ no TikTok
+ *   (`clearTikTokDueAtsFromVertical`; premissa registrada na PR #14874).
+ *   Post a mais de `TIKTOK_MAX_LEAD_HOURS` do agora é ADIADO: entry `skipped`
+ *   com `reason: "deferred_lead: ..."` (a retomada refaz) e WARN no run-log
+ *   (fila de 10 do plano free).
  * - Retomada: destaque com entry `tiktok` em `RESUME_SKIP_STATUSES`
- *   (scheduled/published/draft/send_unknown) não volta para `posts`.
+ *   (scheduled/published/draft/send_unknown) não volta para `posts`, e o prep
+ *   nunca grava `skipped`/`failed` por cima de uma entry dessas (nem com
+ *   `--no-skip-existing`, que só reabre o post em `posts`).
  *
  * Uso:
  *   npx tsx scripts/prep-tiktok-posts.ts --edition-dir data/editions/{AAMM}/{AAMMDD}/ [--no-skip-existing]
  *
  * Output (stdout, JSON): { enabled, reason?, channel_id, published_path,
  *   posts: [{ destaque, text, title, dueAt, images: [{url}] }], skipped: [{destaque, reason}],
- *   use_melhor }
+ *   use_melhor, notes? }
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -42,13 +49,16 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { assertNoScaffolding, extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
 import { parseDestaqueHeaders } from "./lint-social-md.ts";
+import { clearTikTokDueAtsFromVertical, tiktokVerticalTime } from "./lib/diaria/vertical-social-clearance.ts";
 import { tiktokPublishEnabled, type PublishConsent } from "./lib/publish-consent.ts";
+import { logEvent } from "./lib/run-log.ts";
 import { appendSocialPosts, readSocialPublished, RESUME_SKIP_STATUSES, type PostEntry } from "./lib/social-published-store.ts";
 import {
   buildTikTokCarouselCaption,
   buildTikTokTitle,
   exceedsTikTokLead,
   resolveTikTokCarouselImages,
+  tiktokDeferredUntil,
   TIKTOK_MAX_LEAD_HOURS,
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
@@ -82,6 +92,8 @@ export interface TikTokPrepResult {
   posts: TikTokPrepPost[];
   skipped: Array<{ destaque: string; reason: string }>;
   use_melhor?: UseMelhorDispatchSummary;
+  /** Desvios do vertical no TikTok e avisos (também no stderr). */
+  notes?: string[];
 }
 
 function readJson(path: string): unknown {
@@ -109,11 +121,12 @@ function socialBlock(socialMd: string, id: string): string | null {
 
 export function prepTikTokPosts(
   editionDir: string,
-  opts: { skipExisting?: boolean; editionDate?: string; now?: number; config?: unknown } = {},
+  opts: { skipExisting?: boolean; editionDate?: string; now?: number; config?: unknown; logRoot?: string } = {},
 ): TikTokPrepResult {
   const skipExisting = opts.skipExisting ?? true;
   const editionDate = opts.editionDate ?? deriveEditionDate(editionDir);
   const now = opts.now ?? Date.now();
+  const logRoot = opts.logRoot ?? ROOT;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const config: any = opts.config ?? readJson(resolve(ROOT, "platform.config.json"));
   const off = (reason: string): TikTokPrepResult => ({ enabled: false, reason, channel_id: null, published_path: null, posts: [], skipped: [] });
@@ -138,12 +151,19 @@ export function prepTikTokPosts(
   if (!existsSync(internalPath) && existsSync(rootPath)) publishedPath = rootPath;
   else if (!existsSync(internalPath)) mkdirSync(resolve(editionDir, "_internal"), { recursive: true });
 
+  // 06-public-images.json: ausente (ENOENT) e ilegível são motivos distintos
+  // no skip — JSON corrompido não pode virar "slides faltando".
   let publicImages: Record<string, { url?: string }> | undefined;
+  let publicImagesError: string | null = null;
   const publicImagesPath = resolve(editionDir, "06-public-images.json");
   try {
     publicImages = (readJson(publicImagesPath) as { images?: Record<string, { url?: string }> }).images;
-  } catch {
+  } catch (e) {
     publicImages = undefined;
+    publicImagesError =
+      (e as NodeJS.ErrnoException).code === "ENOENT"
+        ? "06-public-images.json ausente — rode upload-images-public.ts (TikTok pulado, #14859)"
+        : `06-public-images.json ilegível (${(e as Error).message}) — TikTok pulado, conferir o arquivo (#14859)`;
   }
 
   const reviewedPath = resolve(editionDir, "02-reviewed.md");
@@ -153,14 +173,20 @@ export function prepTikTokPosts(
   }
 
   const published = readSocialPublished(publishedPath);
-  const posts: TikTokPrepPost[] = [];
+  const candidates: TikTokPrepPost[] = [];
   const skipped: TikTokPrepResult["skipped"] = [];
-  const skipEntries: PostEntry[] = [];
+  const notes: string[] = [];
+  const storeEntries: PostEntry[] = [];
   const existingFor = (d: string) =>
     published.posts.find((p) => p.platform === "tiktok" && p.destaque === d && RESUME_SKIP_STATUSES.has(p.status));
-  const skip = (destaque: string, reason: string, record = true) => {
+  // `record`: grava a entry no store. Nunca por cima de uma entry em
+  // RESUME_SKIP_STATUSES (scheduled/published/...): com `--no-skip-existing`
+  // um skip apagaria o `buffer_post_id` e a próxima retomada repostaria.
+  const skip = (destaque: string, reason: string, record: false | "skipped" | "failed" = "skipped") => {
     skipped.push({ destaque, reason });
-    if (record) skipEntries.push({ platform: "tiktok", destaque, url: null, status: "skipped", scheduled_at: null, reason });
+    if (record && !existingFor(destaque)) {
+      storeEntries.push({ platform: "tiktok", destaque, url: null, status: record, scheduled_at: null, reason });
+    }
   };
 
   const tryPost = (destaque: string, build: () => { text: string; title: string; urls: string[] } | { skip: string }) => {
@@ -180,18 +206,16 @@ export function prepTikTokPosts(
     try {
       dueAt = computeScheduledAt({ config, editionDate, destaque: destaque as "d1" | "d2" | "d3" | "um", platform: "tiktok", now });
     } catch (e) {
-      return skip(destaque, `schedule_error: ${(e as Error).message}`);
+      // Erro de agendamento = falha real, como no X (prep-twitter-posts.ts): `failed` com motivo.
+      return skip(destaque, `schedule_error: ${(e as Error).message}`, "failed");
     }
-    if (exceedsTikTokLead(dueAt, now)) {
-      return skip(destaque, `dueAt ${dueAt} a mais de ${TIKTOK_MAX_LEAD_HOURS} h: fila do plano free da Buffer (10 posts/canal), rode de novo na véspera`, false);
-    }
-    posts.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })) });
+    candidates.push({ destaque, text: built.text, title: built.title, dueAt, images: built.urls.map((url) => ({ url })) });
   };
 
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
       const imgs = resolveTikTokCarouselImages(publicImages, d);
-      if (!imgs.ok) return { skip: existsSync(publicImagesPath) ? imgs.reason : "06-public-images.json ausente — rode upload-images-public.ts (TikTok pulado, #14859)" };
+      if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };
       const text = buildTikTokCarouselCaption(block);
@@ -204,22 +228,56 @@ export function prepTikTokPosts(
   const umPlan = planUseMelhorDispatch(editionDir, config);
   let useMelhor: UseMelhorDispatchSummary = summarizeUseMelhor(umPlan, null);
   if (umPlan.status === "ready") {
-    const before = skipped.length;
     tryPost("um", () => {
       const { carouselUrls } = resolveUseMelhorImages(publicImages, umPlan);
-      if (!carouselUrls) return { skip: umPlan.imageWarning ?? "carrossel do 4º post incompleto em 06-public-images.json: TikTok pulado, sem fallback de imagem única (#14859)" };
+      if (!carouselUrls) {
+        return { skip: publicImagesError ?? umPlan.imageWarning ?? "carrossel do 4º post incompleto em 06-public-images.json: TikTok pulado, sem fallback de imagem única (#14859)" };
+      }
       const block = socialBlock(socialMd, "um");
       if (!block) return { skip: "'## um' ausente em '# Social'" };
-      const text = buildTikTokCarouselCaption(finalizeUseMelhorTextChannelPostText(block), { titleLine: umPlan.captionTitle ?? null });
-      const title = buildTikTokTitle(umPlan.captionTitle ?? text.split("\n")[0]);
+      const captionTitle = umPlan.captionTitle ?? null;
+      // O título já vai no `title` do TikTok: não repetir na 1ª linha da legenda.
+      const text = buildTikTokCarouselCaption(finalizeUseMelhorTextChannelPostText(block));
+      const title = buildTikTokTitle(captionTitle ?? text.split("\n")[0]);
       return { text, title, urls: carouselUrls };
     });
-    const umSkip = skipped.slice(before).find((s) => s.destaque === "um");
+  }
+
+  // #14859 (premissa do item 2 da PR #14874): o carrossel divide o canal da
+  // Buffer com o vertical; só o post do TikTok a < 2 h do vertical desvia.
+  const editionIso = `20${editionDate.slice(0, 2)}-${editionDate.slice(2, 4)}-${editionDate.slice(4, 6)}`;
+  const occupied = published.posts
+    .filter((p) => p.platform === "tiktok" && RESUME_SKIP_STATUSES.has(p.status) && typeof p.scheduled_at === "string")
+    .filter((p) => !candidates.some((c) => c.destaque === p.destaque))
+    .map((p) => p.scheduled_at as string);
+  const cleared = clearTikTokDueAtsFromVertical(candidates, tiktokVerticalTime(config, editionDate), editionIso, { now, occupied });
+
+  const posts: TikTokPrepPost[] = [];
+  cleared.forEach((c, i) => {
+    const post = { ...candidates[i], dueAt: c.dueAt };
+    if (c.shifted) notes.push(`tiktok/${c.destaque} ${c.original} → ${c.dueAt}: a menos de 2 h do vertical no TikTok (mesmo canal da Buffer, #10819)`);
+    if (c.warning) notes.push(`WARN ${c.warning}`);
+    if (exceedsTikTokLead(post.dueAt, now)) {
+      const after = tiktokDeferredUntil(post.dueAt);
+      const reason = `deferred_lead: dueAt ${post.dueAt} a mais de ${TIKTOK_MAX_LEAD_HOURS} h do dispatch (fila de 10 posts/canal do plano free da Buffer); rode de novo depois de ${after}`;
+      skip(post.destaque, reason, "skipped");
+      logEvent(
+        { edition: editionDate, stage: 5, agent: "prep-tiktok-posts", level: "warn", message: `tiktok/${post.destaque} adiado: ${reason}`, details: { destaque: post.destaque, dueAt: post.dueAt, run_after: after } },
+        logRoot,
+      );
+      return;
+    }
+    posts.push(post);
+  });
+
+  if (umPlan.status === "ready") {
+    const umSkip = skipped.find((s) => s.destaque === "um");
     if (umSkip && !umSkip.reason.startsWith("already ")) useMelhor = { status: "skip", reason: umSkip.reason };
   }
 
-  if (skipEntries.length) appendSocialPosts(publishedPath, skipEntries);
-  return { enabled: true, channel_id: channelId, published_path: publishedPath, posts, skipped, use_melhor: useMelhor };
+  for (const n of notes) console.error(`[prep-tiktok] ${n}`);
+  if (storeEntries.length) appendSocialPosts(publishedPath, storeEntries);
+  return { enabled: true, channel_id: channelId, published_path: publishedPath, posts, skipped, use_melhor: useMelhor, ...(notes.length ? { notes } : {}) };
 }
 
 function main() {

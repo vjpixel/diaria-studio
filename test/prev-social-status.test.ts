@@ -47,16 +47,29 @@ describe("prev-social-status — o falso alarme diário (#5756)", () => {
 
     // Antes do #5756 este mesmo input produzia "12 posts sociais com
     // status=scheduled e scheduled_at já passado" — todo dia, para sempre.
-    // Pós-#6152, FIRE_AND_FORGET_PLATFORMS está vazio (Twitter ganhou
-    // reconciliador próprio, `verify-twitter-posts.ts`) — nenhum canal fica
-    // terminal-by-design, todos os 4 chegam aqui já `published`.
+    // Pós-#6152 o Twitter ganhou reconciliador próprio
+    // (`verify-twitter-posts.ts`); o único canal terminal por desenho é o
+    // TikTok (#14859), ausente desta edição — todos chegam aqui `published`.
     assert.deepEqual(r.findings, []);
     assert.equal(r.terminalByDesign, 0);
     assert.equal(r.total, 15);
   });
 
-  it("#6152 — FIRE_AND_FORGET_PLATFORMS está vazio, Twitter não é mais exceção", () => {
-    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], []);
+  it("#6152 — Twitter não é mais exceção; #14859 — só o TikTok (sem reconciliador) é terminal por desenho", () => {
+    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], ["tiktok"]);
+  });
+
+  it("REGRESSÃO #14859: carrossel do TikTok vencido em 'scheduled' não vira alarme falso diário", () => {
+    const posts = ["d1", "d2", "d3", "um"].map((destaque) => ({
+      platform: "tiktok",
+      destaque,
+      status: "scheduled",
+      scheduled_at: PAST,
+      buffer_post_id: "6b14",
+    }));
+    const r = analyzePrevSocial(posts, NOW);
+    assert.deepEqual(r.findings, []);
+    assert.equal(r.terminalByDesign, 4);
   });
 
   it("#5766/#6152 LinkedIn/Instagram/Threads/Twitter vencidos em 'scheduled' AGORA são achado — reconciliação não rodou/falhou", () => {
@@ -190,8 +203,8 @@ describe("check-prev-social-status CLI (#5756, lacuna do review da PR #5762)", (
       // O playbook decide entre alertar e seguir pelo texto desta linha —
       // se ela mudar, o §0l passa a interpretar errado.
       assert.match(r.stdout, /nenhum post social exige atenção/);
-      // #6152 — FIRE_AND_FORGET_PLATFORMS vazio: nenhum canal fica terminal
-      // por desenho numa edição saudável (todos já reconciliados a published).
+      // #6152 — nenhum canal desta edição fica terminal por desenho (o TikTok,
+      // #14859, não está nela; os demais já reconciliados a published).
       assert.match(r.stdout, /0 em estado terminal por desenho, 15 no total/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

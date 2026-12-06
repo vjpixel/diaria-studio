@@ -285,9 +285,14 @@ describe("hasAnyAutoChannel (#1238)", () => {
   it("false quando tudo manual ou skipped", () => {
     assert.equal(hasAnyAutoChannel(defaultManualConsent()), false);
     assert.equal(
-      hasAnyAutoChannel({ newsletter: "skipped", linkedin: "skipped", facebook: "manual", instagram: "manual", threads: "manual", source: "x" }),
+      hasAnyAutoChannel({ newsletter: "skipped", linkedin: "skipped", facebook: "manual", instagram: "manual", threads: "manual", tiktok: "manual", source: "x" }),
       false,
     );
+  });
+  it("#14859: consent sem a chave tiktok conta o TikTok como auto (tiktokPublishEnabled)", () => {
+    const legacy = { ...defaultManualConsent() };
+    delete legacy.tiktok;
+    assert.equal(hasAnyAutoChannel(legacy), true);
   });
 });
 

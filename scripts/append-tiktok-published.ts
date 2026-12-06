@@ -2,21 +2,26 @@
  * append-tiktok-published.ts (#14859)
  *
  * Grava o resultado de UM carrossel no TikTok (criado pela Buffer MCP no
- * Stage 5, §5c-3d — ver `prep-tiktok-posts.ts`) em `06-social-published.json`,
+ * Stage 5, §5c-3e — ver `prep-tiktok-posts.ts`) em `06-social-published.json`,
  * no mesmo store atômico dos demais canais (#758).
  *
  * Uso:
  *   npx tsx scripts/append-tiktok-published.ts \
  *     --published-path {edition-dir}/_internal/06-social-published.json \
  *     --destaque d1 \
- *     --status scheduled|published|failed \
+ *     --status scheduled|published|failed|send_unknown \
  *     [--buffer-post-id 6b1499e31c202fc1dc31f58d] \
  *     [--scheduled-at 2026-12-07T18:00:00-03:00] \
  *     [--url https://www.tiktok.com/@diar.ia.br/photo/...] \
  *     [--reason "erro da Buffer"]
  *
- * `scheduled` exige `--buffer-post-id` (o id do `create_post`); `failed` exige
- * `--reason`. `published` exige `--url` com o link público do TikTok: o
+ * `scheduled` exige `--buffer-post-id` (o id do `create_post`); `failed` e
+ * `send_unknown` exigem `--reason`. `failed` = a Buffer RECUSOU o post de forma
+ * explícita (erro na resposta do `create_post`). `send_unknown` = o envio foi
+ * AMBÍGUO (timeout, desconexão do MCP, sem resposta): o post pode existir na
+ * Buffer, então a retomada NÃO o reposta (`send_unknown` está em
+ * `RESUME_SKIP_STATUSES`) até alguém conferir com `list_posts` da Buffer e
+ * regravar como `scheduled` (com o id) ou `failed`. `published` exige `--url` com o link público do TikTok: o
  * `status` da Buffer sozinho não prova publicação (fica em `sending` com o
  * post no ar, Fase 0 da #14859; `classifyTikTokBufferPost`). Placeholder é
  * recusado.
@@ -25,7 +30,7 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { appendSocialPosts, type PostEntry } from "./lib/social-published-store.ts";
 import { isTikTokPostUrl } from "./lib/tiktok-carousel.ts";
 
-const VALID_STATUSES = new Set(["scheduled", "published", "failed"]);
+const VALID_STATUSES = new Set(["scheduled", "published", "failed", "send_unknown"]);
 
 export function buildTikTokEntry(values: Record<string, string | undefined>): { ok: true; entry: PostEntry } | { ok: false; error: string } {
   const { destaque, status, url, reason } = values;
@@ -33,7 +38,7 @@ export function buildTikTokEntry(values: Record<string, string | undefined>): { 
   if (!destaque || !status) return { ok: false, error: "--destaque e --status são obrigatórios" };
   if (!VALID_STATUSES.has(status)) return { ok: false, error: `--status inválido: ${status}. Use: ${[...VALID_STATUSES].join(", ")}` };
   if (status === "scheduled" && !bufferId) return { ok: false, error: "--status scheduled exige --buffer-post-id (id do create_post)" };
-  if (status === "failed" && !reason) return { ok: false, error: "--status failed exige --reason" };
+  if ((status === "failed" || status === "send_unknown") && !reason) return { ok: false, error: `--status ${status} exige --reason` };
   if (status === "published" && (!url || !isTikTokPostUrl(url))) {
     return { ok: false, error: "--status published exige --url com o link público do post no TikTok (o status 'sending'/'sent' da Buffer não prova publicação, #14859)" };
   }

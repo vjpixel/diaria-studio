@@ -29,7 +29,7 @@ export interface PublishConsent {
    *  Fora de `hasAnyAutoChannel`/`allChannelsSkipped` (não depende de imagem
    *  pública nem encerra a Etapa 5 sozinho). */
   youtube?: Mode;
-  /** #14859 — carrosséis no TikTok pela Buffer (§5c-3d do Stage 5). Opcional
+  /** #14859 — carrosséis no TikTok pela Buffer (§5c-3e do Stage 5). Opcional
    *  pela leitura de consent gravado antes do #14859: ausente = "auto"
    *  (`tiktokPublishEnabled`). Fora de `allChannelsSkipped`. */
   tiktok?: Mode;
@@ -269,7 +269,8 @@ export function hasAnyAutoChannel(consent: PublishConsent): boolean {
     consent.instagram === "auto" ||
     consent.threads === "auto" ||
     consent.twitter === "auto" ||
-    consent.tiktok === "auto" ||
+    // #14859: consent gravado antes do TikTok não tem a chave = auto.
+    tiktokPublishEnabled(consent) ||
     consent.brevo === "auto"
   );
 }
@@ -286,7 +287,7 @@ export function youtubeUploadEnabled(consent: PublishConsent): boolean {
 }
 
 /**
- * #14859: gate do TikTok (§5c-3d). `auto` explícito ou chave AUSENTE (consent
+ * #14859: gate do TikTok (§5c-3e). `auto` explícito ou chave AUSENTE (consent
  * gravado antes do #14859) liga; `manual` (`--skip tiktok`) e `skipped` desligam.
  */
 export function tiktokPublishEnabled(consent: PublishConsent): boolean {
