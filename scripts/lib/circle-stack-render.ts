@@ -102,6 +102,8 @@ export interface CircleStackItem {
    * vez do topo da página. Ausente (seleção antiga, item de seção) = topo.
    */
   destaqueN?: number;
+  /** Item posto pelo editor com `publish-circle-stack.ts --swap/--with` (#14851), não pela seleção automática. */
+  manual?: boolean;
 }
 
 export interface CircleStackEdition {
