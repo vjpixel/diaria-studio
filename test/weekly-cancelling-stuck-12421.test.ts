@@ -63,7 +63,8 @@ describe("conciliador: entrada cancelling (#12421 item 1)", () => {
     const r = reconcileWorkerEntry(
       entry({ platform: "instagram" }),
       new Set(),
-      new Map([["uuid-1", { key: `dlq:${PAST}:uuid-1`, last_error: "send_unknown: timeout no media_publish" }]]),
+      // #14860: o índice é lista por uuid (mesmo uuid pode falhar em mais de um horário).
+      new Map([["uuid-1", [{ key: `dlq:${PAST}:uuid-1`, last_error: "send_unknown: timeout no media_publish" }]]]),
       NOW,
     );
     assert.equal(r.updated.status, "send_unknown");
