@@ -315,6 +315,8 @@ Exit code do guard:
 - `0` → **sempre** (#3277 — o guard nao bloqueia mais o dispatch). `{edition_url}` resolvido e ja substituido em 03-social.md (o script reescreve o arquivo); prosseguir pro dispatch do social em qualquer caso.
 - Se o guard imprimir `AVISO (#3277 guard anti-placeholder — não-fatal)` no stdout/stderr, um placeholder `{snake_case}` diferente de `{edition_url}`/`{outros_count}` sobreviveu a substituicao — **isso NAO bloqueia o dispatch** (prosseguir normalmente pro passo 5c-3). O caso e ambiguo (pode ser bug real do writer/stitch, pode ser prosa legitima citando um exemplo entre chaves) — mencionar o aviso no resumo pro editor (ex: no relatorio da edicao) para revisao humana posterior; o evento tambem fica persistido em `data/run-log.jsonl` (nivel warn, agent `resolve-edition-url`) e pode ser inspecionado depois via `/diaria-log {edicao} warn`.
 
+**Passo 5c-2b (opcional, fail-soft, #14918): link da edicao no chatbot da NexTags AI.** Depois da URL resolvida, rodar `npx tsx scripts/nextags-set-edition.ts --edition-dir {EDITION_DIR} --apply`. Grava o permalink no campo de conta da NexTags que a mensagem pronta "edicao" do Instagram le. Sem `NEXTAGS_API_KEY` ou `NEXTAGS_EDITION_FIELD_ID` (Doppler) ou com a API fora do ar o script avisa e sai 0 (`status: skipped`): nunca bloqueia a publicacao nem entra no halt banner; citar o `skipped` no resumo so se a chave estiver configurada. O `diar.ia.br/edicao` (sem API) cobre o caso mesmo sem este passo.
+
 **Passo 5c-3: Dispatch social — APOS a URL estar resolvida.**
 
 **Precondicao defensiva (#3388) — header de plataforma unico.** Antes de dispatchar, rodar (barato, backstop mesmo se a variante do fluxo mudar e pular o lint do fim do Stage 2):
