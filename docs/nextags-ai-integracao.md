@@ -128,8 +128,8 @@ Termos (última atualização 15/10/2026,
 - **Cancelamento:** a qualquer momento em configurações > faturamento. A issue
   cita o portal da Stripe (billing.stripe.com), por onde veio o recibo; os
   termos não citam a Stripe.
-- **Reembolso:** direito de arrependimento em 7 dias (CDC), por e-mail a
-  suporte@nextags.com.br com assunto "REEMBOLSO". No caso do editor, assinado
+- **Reembolso:** direito de arrependimento em 7 dias (CDC), por e-mail ao
+  suporte indicado nos termos, com assunto "REEMBOLSO". No caso do editor, assinado
   em 03/12/2026, o prazo vai até ~10/12/2026 e só cobre o R$ 1,00 pago;
   irrelevante na prática.
 - **Período de teste:** os termos não falam de teste; o site anuncia "teste
