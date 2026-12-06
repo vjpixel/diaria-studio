@@ -80,6 +80,14 @@ export interface LinkedinPasteAuditResult {
   ok: boolean;
   /** Mensagens em pt-BR, uma por achado — vazio quando `ok === true`. */
   issues: string[];
+  /**
+   * Avisos que NÃO reprovam a auditoria (#14850): hoje, o auto-link que o
+   * LinkedIn cria ao colar um domínio escrito em texto puro na fonte
+   * ("muse.ai", "Keeper.AI"). O conteúdo colado está certo, mas o link não
+   * existe na fonte: cada aviso traz a instrução de remoção, pra repassar ao
+   * editor antes de agendar.
+   */
+  warnings: string[];
 }
 
 /**
@@ -276,6 +284,66 @@ export function isExpectedWordmarkAutoLink(a: LinkedinPasteAuditPastedAnchor): b
   }
 }
 
+/** Texto de âncora com forma de domínio nu ("muse.ai", "Keeper.AI", "www.ex.com.br"), sem esquema nem caminho. */
+const BARE_DOMAIN_TEXT_RE = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+
+function stripWww(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+/**
+ * Pure (#14850): se a âncora colada tem a cara do auto-link que o editor do
+ * LinkedIn cria sobre um domínio escrito em texto puro ("muse.ai" vira
+ * `<a href="http://muse.ai">muse.ai</a>`), devolve o domínio (minúsculo, sem
+ * `www.`); senão `null`. Exige as três coisas juntas: texto exatamente com
+ * forma de domínio, href http(s) cujo host é ESSE domínio, e href na raiz
+ * (sem caminho, query nem fragmento). Âncora com texto de domínio mas href
+ * pra outro lugar, ou com UTM, não é auto-link: continua contando como
+ * âncora a mais. O wordmark fica de fora, coberto por
+ * `isExpectedWordmarkAutoLink` (#12777).
+ */
+export function domainAutoLinkDomain(a: LinkedinPasteAuditPastedAnchor): string | null {
+  const text = normalizeText(a.text);
+  if (!BARE_DOMAIN_TEXT_RE.test(text)) return null;
+  const domain = stripWww(text);
+  if (domain === WORDMARK) return null;
+  try {
+    const u = new URL(a.href);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (stripWww(u.hostname) !== domain) return null;
+    if ((u.pathname !== "/" && u.pathname !== "") || u.search !== "" || u.hash !== "") return null;
+    return domain;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure (#14850): quantas vezes `domain` aparece em TEXTO PURO na fonte (fora
+ * de `<a>`), sem diferenciar maiúsculas ("Keeper.AI" conta pra "keeper.ai").
+ * Não conta o domínio dentro de um maior ("keeper.ai.com"), de URL com
+ * caminho ("muse.ai/x") nem de endereço de e-mail (domínio logo após arroba).
+ */
+export function countUnlinkedDomainMentions(sourceHtml: string, domain: string): number {
+  const text = stripHtmlToText(sourceHtml.replace(ANCHOR_RE, " "));
+  const esc = stripWww(domain).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[^\\w./@-])(?:www\\.)?${esc}(?![\\w/@-])(?!\\.[\\w])`, "gi");
+  return [...text.matchAll(re)].length;
+}
+
+/**
+ * Aviso (#14850) do auto-link de domínio tolerado. Mesmo cuidado de UI dos
+ * outros hints: nunca clicar direto sobre o link colado.
+ */
+export function domainAutoLinkWarning(a: LinkedinPasteAuditPastedAnchor): string {
+  return (
+    `Auto-link do LinkedIn em "${normalizeText(a.text)}" (${a.href}): o domínio está em texto puro na fonte e ` +
+    `o editor do LinkedIn criou o link ao colar (#14850). O texto está certo; remover só o link na UI antes de ` +
+    `agendar, selecionando o texto por teclado e usando o popup "Edit link" da toolbar, NUNCA clicando direto ` +
+    `sobre o link colado.`
+  );
+}
+
 /**
  * Hint anexado (#10385) a toda âncora de wordmark cuja UTM não sobreviveu ao
  * paste, ou que sumiu do colado sem continuação a dividir. Exportado pra
@@ -325,7 +393,9 @@ export const TRAILING_WORDMARK_SPLIT_HINT =
  *   0. `sourceHtml` produziu ao menos 1 âncora? Se não, o input provavelmente
  *      está errado (ver docstring do guard) — falha alto em vez de validar
  *      um conjunto vazio como "tudo ok".
- *   1. Contagem de âncoras — fonte vs colado.
+ *   1. Contagem de âncoras — fonte vs colado, descontados os auto-links do
+ *      LinkedIn sobre o wordmark (#12777) e sobre outros domínios em texto
+ *      puro na fonte (#14850; estes saem em `warnings`, sem reprovar).
  *   2. Pra CADA âncora da fonte (com ou sem UTM — #5988 review: o link do
  *      Use Melhor, `um.url`, nunca carrega UTM e por isso ficava INTEIRAMENTE
  *      fora das checagens 2-3 antes desta correção): existe uma âncora colada
@@ -449,10 +519,27 @@ export function auditLinkedinPaste(input: LinkedinPasteAuditInput): LinkedinPast
     unusedPasted.filter((a) => isExpectedWordmarkAutoLink(a)).length,
     countUnlinkedWordmarkMentions(input.sourceHtml),
   );
-  if (sourceAnchors.length !== pasted.length - toleratedAutoLinks) {
+  // #14850: auto-link do LinkedIn sobre outro domínio escrito em texto puro
+  // na fonte ("muse.ai", "Keeper.AI" no 26w49). Descontado da contagem até o
+  // número de menções daquele domínio em texto puro, e reportado à parte em
+  // `warnings` com a instrução de remoção — não reprova.
+  const warnings: string[] = [];
+  const domainAutoLinksSeen = new Map<string, number>();
+  let toleratedDomainAutoLinks = 0;
+  for (const a of unusedPasted) {
+    const domain = domainAutoLinkDomain(a);
+    if (domain === null) continue;
+    const seen = domainAutoLinksSeen.get(domain) ?? 0;
+    if (seen >= countUnlinkedDomainMentions(input.sourceHtml, domain)) continue;
+    domainAutoLinksSeen.set(domain, seen + 1);
+    toleratedDomainAutoLinks++;
+    warnings.push(domainAutoLinkWarning(a));
+  }
+  if (sourceAnchors.length !== pasted.length - toleratedAutoLinks - toleratedDomainAutoLinks) {
     issues.push(
       `Contagem de âncoras diverge: fonte tem ${sourceAnchors.length}, colado tem ${pasted.length}` +
         (toleratedAutoLinks > 0 ? ` (${toleratedAutoLinks} auto-link(s) do wordmark descontado(s))` : "") +
+        (toleratedDomainAutoLinks > 0 ? ` (${toleratedDomainAutoLinks} auto-link(s) de domínio em texto puro descontado(s))` : "") +
         `. Diferença sugere link perdido, duplicado ou dividido no paste.`,
     );
   }
@@ -483,5 +570,5 @@ export function auditLinkedinPaste(input: LinkedinPasteAuditInput): LinkedinPast
     }
   }
 
-  return { ok: issues.length === 0, issues };
+  return { ok: issues.length === 0, issues, warnings };
 }
