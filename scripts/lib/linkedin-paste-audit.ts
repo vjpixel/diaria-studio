@@ -322,7 +322,7 @@ export function domainAutoLinkDomain(a: LinkedinPasteAuditPastedAnchor): string 
  * Pure (#14850): quantas vezes `domain` aparece em TEXTO PURO na fonte (fora
  * de `<a>`), sem diferenciar maiúsculas ("Keeper.AI" conta pra "keeper.ai").
  * Não conta o domínio dentro de um maior ("keeper.ai.com"), de URL com
- * caminho ("muse.ai/x") nem de e-mail ("x@muse.ai").
+ * caminho ("muse.ai/x") nem de endereço de e-mail (domínio logo após arroba).
  */
 export function countUnlinkedDomainMentions(sourceHtml: string, domain: string): number {
   const text = stripHtmlToText(sourceHtml.replace(ANCHOR_RE, " "));
