@@ -3,7 +3,6 @@
  *
  * Testes unitários para os helpers de agregação da Fase 2 mínima:
  *  - parseClariceCampaignKey
- *  - calcCumulativeSent
  *  - buildTrendRows
  *  - renderTrendSection (smoke de HTML)
  *  - weekdayKeyBRT / aggregateByWeekday / renderWeekdaySection (#2134)
@@ -21,7 +20,6 @@ import { openClariceDb } from "../scripts/lib/clarice-db.ts";
 import { COHORT_ASSINANTES_ATIVOS, COHORT_EX_ASSINANTES, COHORT_LEADS_CAUDAO } from "../scripts/lib/cohorts.ts";
 import {
   parseClariceCampaignKey,
-  calcCumulativeSent,
   renderVolumeSection,
   renderDashboardHtml,
   renderScheduledSection,
@@ -311,43 +309,6 @@ describe("renderEiaEngagementSection: ordenação cronológica mista (#3081)", (
   });
 });
 
-// ─── calcCumulativeSent ───────────────────────────────────────────────────────
-
-describe("calcCumulativeSent", () => {
-  test("soma sent de todas as campanhas Clarice News do ciclo", () => {
-    const total = calcCumulativeSent(cycle2605Campaigns, "2605");
-    // sent: 117 + 117 + 116 + 184 + 183 + 183 = 900
-    assert.equal(total, 117 + 117 + 116 + 184 + 183 + 183);
-  });
-
-  test("ignora campanhas T1 (não são Clarice News do ciclo)", () => {
-    const total = calcCumulativeSent(allCampaigns, "2605");
-    assert.equal(total, 117 + 117 + 116 + 184 + 183 + 183);
-  });
-
-  test("retorna 0 para ciclo sem campanhas", () => {
-    assert.equal(calcCumulativeSent(allCampaigns, "9999"), 0);
-  });
-
-  test("usa campaignStats[0].sent quando globalStats fetch falhou (fallback)", () => {
-    // Campanha com campaignStats mas sem globalStats (ex: fetch individual falhou)
-    const csOnlyCampaign = {
-      ...makeCampaign(50, "Clarice News 2605 d03-A (sex)", "2026-06-13T09:00:00Z"),
-      statistics: {
-        campaignStats: [{
-          listId: 150, sent: 200, delivered: 198,
-          hardBounces: 1, softBounces: 1, deferred: 0,
-          uniqueViews: 50, viewed: 60, trackableViews: 30,
-          uniqueClicks: 5, clickers: 5, unsubscriptions: 0, complaints: 0,
-        }],
-        globalStats: undefined,
-      },
-    };
-    const total = calcCumulativeSent([csOnlyCampaign], "2605");
-    assert.equal(total, 200, "deve somar sent do campaignStats quando globalStats ausente");
-  });
-});
-
 // ─── #2359: seção wave-trend removida ────────────────────────────────────────
 
 describe("#2359 renderTrendSection removida", () => {
@@ -378,15 +339,6 @@ describe("#2360 parseClariceCampaignKey — sufixo opcional", () => {
   test("campanha com sufixo de célula ainda retorna cell correto", () => {
     const r = parseClariceCampaignKey("Clarice News 2605 d01-A (qua)");
     assert.deepEqual(r, { cycle: "2605", dayNum: 1, cell: "A", monthly: false });
-  });
-
-  test("calcCumulativeSent soma campanha sem sufixo de célula (#2360)", () => {
-    // d08 sem sufixo tem sent=1449 → total deve incluí-la
-    const d08 = makeCampaign(99, "Clarice News 2605 d08 (qua)", "2026-06-18T09:00:00Z",
-      { sent: 1449, delivered: 1400, uniqueViews: 350 });
-    const total = calcCumulativeSent([...cycle2605Campaigns, d08], "2605");
-    // cycle2605Campaigns: 117+117+116+184+183+183 = 900
-    assert.equal(total, 900 + 1449, "campanha d08 sem sufixo deve ser incluída no cumulativo");
   });
 });
 

@@ -132,10 +132,15 @@ import {
   QUIZ_NIVEL_RESULTADOS_PATH,
   QUIZ_NIVEL_BODY_MAX_BYTES,
   QUIZ_NIVEL_TTL_SECONDS,
+  QUIZ_NIVEL_RATE_LIMIT,
+  QUIZ_NIVEL_RATE_WINDOW_SEC,
   buildQuizNivelRecord,
+  checkQuizNivelRequest,
   quizNivelKvKey,
+  quizNivelRateLimitKey,
   lerQuizNivel,
 } from "../../../scripts/lib/shared/quiz-nivel.ts";
+import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 // #12735: `/video`, o link fixo da bio até o horizontal mais recente.
 import {
   LATEST_VIDEO_KV_KEY,
@@ -420,10 +425,15 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
  * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
  * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
  * Público e sem autenticação, como um formulário: o corpo é pequeno e
- * validado por allowlist. Resposta 204 em sucesso; 400 para corpo inválido;
+ * validado por allowlist. Desde o #14826 exige `Origin` do apex e
+ * `Content-Type: application/json` (403/415), recusa pelo `Content-Length`
+ * antes de ler, limita por IP (429) e grava numa chave por sessão e rodada
+ * (repetir sobrescreve). Resposta 204 em sucesso; 400 para corpo inválido;
  * 503/500 quando o KV falha (a página ignora a resposta).
  */
 async function handleQuizNivelResultado(request: Request, env: Env): Promise<Response> {
+  const pre = checkQuizNivelRequest(request.headers);
+  if (!pre.ok) return jsonResponse({ ok: false, error: pre.reason }, pre.status);
   const raw = await request.text();
   if (new TextEncoder().encode(raw).length > QUIZ_NIVEL_BODY_MAX_BYTES) {
     return jsonResponse({ ok: false, error: "invalid_body" }, 400);
@@ -441,7 +451,20 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
     return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
   }
   const record = built.record;
-  const key = quizNivelKvKey(record, crypto.randomUUID().slice(0, 8));
+  // #14826: teto por IP antes de gravar. Falha do contador não derruba o
+  // registro (a métrica vale mais que o teto num soluço do KV).
+  try {
+    const rl = await checkKvRateLimit(
+      env.CURSOS_SUBSCRIBERS,
+      quizNivelRateLimitKey(clientIpFromRequest(request)),
+      QUIZ_NIVEL_RATE_LIMIT,
+      QUIZ_NIVEL_RATE_WINDOW_SEC,
+    );
+    if (!rl.allowed) return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  } catch (err) {
+    console.warn(`quiz-nivel: rate limit indisponível: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const key = quizNivelKvKey(record);
   try {
     await env.CURSOS_SUBSCRIBERS.put(key, JSON.stringify(record), {
       metadata: record,

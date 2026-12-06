@@ -16,6 +16,11 @@ import {
   QUIZ_NIVEL_KV_PREFIX,
   QUIZ_NIVEL_RESULTADO_PATH,
   QUIZ_NIVEL_RESULTADOS_PATH,
+  QUIZ_NIVEL_ALLOWED_ORIGIN,
+  QUIZ_NIVEL_RATE_LIMIT,
+  QUIZ_NIVEL_BODY_MAX_BYTES,
+  checkQuizNivelRequest,
+  quizNivelRateLimitKey,
 } from "../scripts/lib/shared/quiz-nivel.ts";
 import worker from "../workers/site/src/index.ts";
 import type { Env } from "../workers/site/src/index.ts";
@@ -45,10 +50,10 @@ function envWith(kv: TrackedKv | undefined, overrides: Partial<Env> = {}): Env {
   };
 }
 
-const post = (body: unknown) =>
+const post = (body: unknown, headers: Record<string, string> = {}) =>
   new Request(`https://diar.ia.br${QUIZ_NIVEL_RESULTADO_PATH}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: QUIZ_NIVEL_ALLOWED_ORIGIN, ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 
@@ -158,7 +163,9 @@ describe("quiz nível: rotas do Worker", () => {
     const kv = makeTrackedKv({}, { listPageSize: 1 });
     const env = envWith(kv);
     await worker.fetch(post(corpo()), env);
-    await worker.fetch(post(corpo({ dono: true, nivel: 3, acertos: 8 })), env);
+    // Sessão própria: desde o #14826 a chave é sessão+rodada, e o teste do
+    // editor vem de outro navegador.
+    await worker.fetch(post(corpo({ dono: true, nivel: 3, acertos: 8, sessao: "d0n0d0n0d0n0" })), env);
     await worker.fetch(post(corpo({ rodada: 2, acertos: 10, total: 16, nivel: 2 })), env);
 
     assert.equal((await worker.fetch(get("", null), env)).status, 401);
@@ -172,5 +179,80 @@ describe("quiz nível: rotas do Worker", () => {
     assert.equal(body.total, 2);
     assert.equal(body.total_testes_do_dono, 1);
     assert.ok(body.registros.every((r) => !r.dono));
+  });
+});
+
+// #14826: o POST era público sem checagem de origem, sem teto e acumulava uma
+// chave nova por envio. Agora: Origin do apex, Content-Type JSON,
+// Content-Length conferido antes de ler, rate limit por IP e chave por
+// sessão+rodada (repetir sobrescreve).
+describe("quiz nível: proteção do POST (#14826)", () => {
+  it("checkQuizNivelRequest: origem, tipo e tamanho", () => {
+    const h = (o: Record<string, string>) => new Headers(o);
+    const okHeaders = { Origin: QUIZ_NIVEL_ALLOWED_ORIGIN, "Content-Type": "application/json; charset=utf-8" };
+    assert.deepEqual(checkQuizNivelRequest(h(okHeaders)), { ok: true });
+    assert.deepEqual(checkQuizNivelRequest(h({ "Content-Type": "application/json" })), {
+      ok: false, status: 403, reason: "forbidden_origin",
+    });
+    assert.deepEqual(checkQuizNivelRequest(h({ ...okHeaders, Origin: "https://evil.example" })), {
+      ok: false, status: 403, reason: "forbidden_origin",
+    });
+    assert.deepEqual(checkQuizNivelRequest(h({ ...okHeaders, "Content-Type": "text/plain" })), {
+      ok: false, status: 415, reason: "unsupported_media_type",
+    });
+    assert.deepEqual(
+      checkQuizNivelRequest(h({ ...okHeaders, "Content-Length": String(QUIZ_NIVEL_BODY_MAX_BYTES + 1) })),
+      { ok: false, status: 400, reason: "invalid_body" },
+    );
+    assert.deepEqual(checkQuizNivelRequest(h({ ...okHeaders, "Content-Length": "120" })), { ok: true });
+  });
+
+  it("POST de outra origem, sem Origin ou como text/plain é recusado e não grava", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    assert.equal((await worker.fetch(post(corpo(), { Origin: "https://evil.example" }), env)).status, 403);
+    const semOrigin = new Request(`https://diar.ia.br${QUIZ_NIVEL_RESULTADO_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(corpo()),
+    });
+    assert.equal((await worker.fetch(semOrigin, env)).status, 403);
+    assert.equal((await worker.fetch(post(corpo(), { "Content-Type": "text/plain" }), env)).status, 415);
+    assert.equal(kv._map.size, 0);
+  });
+
+  it("o mesmo envio repetido sobrescreve a mesma chave (sessão + rodada)", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    for (let i = 0; i < 5; i++) assert.equal((await worker.fetch(post(corpo()), env)).status, 204);
+    await worker.fetch(post(corpo({ rodada: 2 })), env);
+    const registros = [...kv._map.keys()].filter((k) => k.startsWith(QUIZ_NIVEL_KV_PREFIX));
+    assert.equal(registros.length, 2);
+    assert.ok(registros.every((k) => /:a1b2c3d4e5f60718-[12]$/.test(k)), registros.join(","));
+  });
+
+  it("rate limit por IP: acima do teto responde 429 e não grava registro novo", async () => {
+    const kv = makeTrackedKv();
+    const env = envWith(kv);
+    const ip = { "CF-Connecting-IP": "203.0.113.7" };
+    for (let i = 0; i < QUIZ_NIVEL_RATE_LIMIT; i++) {
+      const sessao = `sessao${String(i).padStart(4, "0")}`;
+      assert.equal((await worker.fetch(post(corpo({ sessao }), ip), env)).status, 204);
+    }
+    const antes = [...kv._map.keys()].filter((k) => k.startsWith(QUIZ_NIVEL_KV_PREFIX)).length;
+    assert.equal(antes, QUIZ_NIVEL_RATE_LIMIT);
+    const res = await worker.fetch(post(corpo({ sessao: "sessaoextra1" }), ip), env);
+    assert.equal(res.status, 429);
+    const depois = [...kv._map.keys()].filter((k) => k.startsWith(QUIZ_NIVEL_KV_PREFIX)).length;
+    assert.equal(depois, antes);
+    assert.ok(kv._map.has(quizNivelRateLimitKey("203.0.113.7")));
+    // Outro IP segue livre.
+    const outro = await worker.fetch(post(corpo({ sessao: "sessaoextra1" }), { "CF-Connecting-IP": "198.51.100.2" }), env);
+    assert.equal(outro.status, 204);
+  });
+
+  it("a chave do contador fica fora do prefixo que a leitura lista", () => {
+    assert.ok(!quizNivelRateLimitKey("1.2.3.4").startsWith(QUIZ_NIVEL_KV_PREFIX));
+    assert.equal(quizNivelRateLimitKey(""), "");
   });
 });
