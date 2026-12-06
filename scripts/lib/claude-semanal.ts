@@ -847,6 +847,46 @@ export function selectWeekCandidates(
   return out;
 }
 
+/**
+ * Resumo abaixo deste tamanho não serve de fonte ao writer (#14854): o feed do
+ * blog do Claude chega com `summary` vazio, e sem o texto não há o que resumir
+ * nem o trecho literal de planos que o selo "Plano gratuito" exige (#14538).
+ */
+export const CLAUDE_SEMANAL_SUMMARY_MIN_CHARS = 80;
+
+export interface ClaudeSemanalSummaryToFetch {
+  url: string;
+  title: string;
+  source: string;
+  published_at: string;
+  summary_chars: number;
+  section_hint?: ClaudeSemanalSectionId;
+}
+
+/**
+ * Pure (#14854): candidatos cujo `summary` é curto demais para o writer. A
+ * skill lê a página de cada um e remescla com `--merge` na MESMA URL (o merge
+ * vence na mesma URL), com o resumo e, quando a página disser, a frase literal
+ * dos planos em que o recurso vale.
+ *
+ * @pure
+ */
+export function candidatesNeedingSummary(
+  candidates: readonly ClaudeSemanalCandidate[],
+  minChars: number = CLAUDE_SEMANAL_SUMMARY_MIN_CHARS,
+): ClaudeSemanalSummaryToFetch[] {
+  return candidates
+    .filter((c) => c.summary.trim().length < minChars)
+    .map((c) => ({
+      url: c.url,
+      title: c.title,
+      source: c.source,
+      published_at: c.published_at,
+      summary_chars: c.summary.trim().length,
+      ...(c.section_hint ? { section_hint: c.section_hint } : {}),
+    }));
+}
+
 /** Dias de folga, antes do início da janela, pedidos ao feed para medir se ele alcança a janela. */
 export const CLAUDE_SEMANAL_FEED_LOOKBACK_EXTRA_DAYS = 30;
 

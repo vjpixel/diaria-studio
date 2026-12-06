@@ -28,6 +28,11 @@
  * dele (`coverage_page`) vai para `pages_to_fetch`. Sem raspagem frágil de
  * HTML de terceiro.
  *
+ * Candidato com `summary` vazio ou curto (o feed do blog do Claude chega sem
+ * texto, #14854) sai em `summaries_to_fetch`: a skill lê a página dele e
+ * remescla na mesma URL com o resumo e, quando a página disser, a frase dos
+ * planos (selo "Plano gratuito", #14538). Mesma regra: nada de raspagem aqui.
+ *
  * `--merge` soma à coleta já gravada. Sem `01-candidates.json` legível, busca
  * os feeds de novo antes de mesclar: nunca grava só as páginas como se fosse
  * a coleta completa.
@@ -52,6 +57,7 @@ import { fetchRss, type FetchResult } from "./fetch-rss.ts";
 import {
   CLAUDE_SEMANAL_FEED_LOOKBACK_EXTRA_DAYS,
   ClaudeSemanalGuardError,
+  candidatesNeedingSummary,
   claudeSemanalWindowBanner,
   defaultClaudeSemanalWeek,
   evaluateClaudeSemanalVolume,
@@ -61,6 +67,7 @@ import {
   type CandidateSelection,
   type ClaudeSemanalCandidate,
   type ClaudeSemanalConfig,
+  type ClaudeSemanalSummaryToFetch,
   type ClaudeSemanalVolume,
   type ClaudeSemanalWeek,
   type RawCandidate,
@@ -95,6 +102,8 @@ export interface CandidatesFile {
   feedsFetchedAt: string | null;
   candidates: ClaudeSemanalCandidate[];
   pages_to_fetch: { name: string; url: string; section_hint?: string }[];
+  /** Candidatos com `summary` curto demais para o writer (#14854): a skill lê cada página e remescla. */
+  summaries_to_fetch: ClaudeSemanalSummaryToFetch[];
   feed_errors: { source: string; error: string }[];
   already_sent: CandidateSelection["alreadySent"];
   rejected: CandidateSelection["rejected"];
@@ -179,8 +188,9 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
   const raw: RawCandidate[] = [];
   let feedErrors: { source: string; error: string }[] = [];
 
-  // Mesclados ANTES de tudo: na mesma URL vence o do merge (ex.: o release do
-  // Claude Code relido com o texto completo, que o feed trunca).
+  // Mesclados ANTES de tudo: na mesma URL vence o do merge (ex.: o post do
+  // blog relido com o resumo que o feed não traz, #14854, ou o release do
+  // Claude Code relido com os itens que o feed trunca).
   if (options.mergePath) raw.push(...readMergeFile(options.mergePath, deps));
 
   // A coleta anterior entra inteira (recoleta sem --merge não apaga as
@@ -246,6 +256,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
         url: s.kind === "rss" ? (s.coverage_page ?? s.url) : s.url,
         ...(s.section_hint ? { section_hint: s.section_hint } : {}),
       })),
+    summaries_to_fetch: candidatesNeedingSummary(sel.candidates),
     feed_errors: feedErrors,
     already_sent: sel.alreadySent,
     rejected: sel.rejected,
@@ -259,6 +270,12 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
       `${sel.alreadySent.length} já enviado(s), ${sel.rejected.length} rejeitado(s), ${sel.outOfWindow.length} fora da janela. ` +
       `Gravado em ${paths.candidatesPath}.`,
   );
+  if (out.summaries_to_fetch.length > 0) {
+    log(
+      `${out.summaries_to_fetch.length} candidato(s) com resumo vazio ou curto (summaries_to_fetch): ` +
+        `a skill lê cada página e remescla com --merge na mesma URL (#14854).`,
+    );
+  }
   if (volume.kind === "abaixo") log(`volume: ${volume.instrucao}`);
   return out;
 }
@@ -292,6 +309,7 @@ async function main(): Promise<void> {
         volume: res.volume,
         feed_errors: res.feed_errors,
         pages_to_fetch: res.pages_to_fetch,
+        summaries_to_fetch: res.summaries_to_fetch,
       }),
     );
   } catch (e) {
