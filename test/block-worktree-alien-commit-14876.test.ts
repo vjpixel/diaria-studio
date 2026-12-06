@@ -220,10 +220,18 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
     assert.equal(neutralizeQuotedHeredocMarkers(`echo "<<X"; echo "a <<Y`), `echo "<\x01<X"; echo "a <<Y`);
   });
 
-  // Review da PR #14883, F1: em `"${ … }"` o `'` é literal no bash; ler como
-  // aspa simples engolia o heredoc real seguinte e o commit sumia.
-  it("F1: `'` dentro de `\"${ … }\"` não abre aspa", () => {
+  // Review da PR #14883, F1: o `'` de `"${ … }"` engolia o heredoc real
+  // seguinte e o commit sumia. A premissa de lá ("o `'` é literal") estava
+  // errada para a delimitação (#14908 F2): no bash 5.3 o `'…'` de dentro de
+  // `"${ … }"` delimita como aspa, e as expectativas abaixo foram conferidas
+  // no bash real com um `git` falso no PATH.
+  it("F1: `'` dentro de `\"${ … }\"` não esconde o commit seguinte", () => {
+    // bash: `'}'` é aspa, `s}` fecha o `${`; o heredoc e o commit rodam.
+    assertCommitAt(`echo "\${MSG:-it'}'s}" ; cat > f <<'EOF'\nit's {fine} "ok"\nEOF\ngit -C ../wt commit -m y`, wt);
+    // bash: o `'` de `don't` abre aspa que nunca fecha, erro de sintaxe e
+    // nada roda. O guard detecta assim mesmo (lado conservador, aceito).
     assertCommitAt(`echo "\${MSG:-don't}" ; cat > f <<'EOF'\nit's {fine} "ok"\nEOF\ngit -C ../wt commit -m y`, wt);
+    // bash: `'s}"; cat <<X\nit'` é a aspa; o commit roda.
     assertCommitAt(`echo "\${x:-it's}"; cat <<X\nit's}"\nX\ngit -C ../wt commit -m y`, wt);
     // Fora de aspas duplas o `'` de `${ … }` segue abrindo aspa.
     assertCommitAt(`echo \${x:-'a<<X'}\nX\ngit -C ../wt commit -m z`, wt);

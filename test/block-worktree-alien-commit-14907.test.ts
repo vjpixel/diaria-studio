@@ -138,9 +138,11 @@ describe("#14907 (2): `${ … \"…\" }` aninhado entre aspas duplas", () => {
   });
 
   it("o que as PRs anteriores cobrem segue igual", () => {
-    // F1 da PR #14883: em `"${…}"` o `'` é literal e a substituição roda.
+    // F1 da PR #14883: em `"${…}"` a substituição de dentro do `'…'` roda.
     assertCommitAt(`echo "\${x:-'$(${C})'}"`, wt);
     assertCommitAt(`echo "\${x:-'${B}'}"`, wt);
+    // bash: o `'` de `don't` delimita e não fecha, erro de sintaxe e nada
+    // roda (#14908 F2); o guard detecta assim mesmo (lado conservador).
     assertCommitAt(`echo "\${MSG:-don't}" ; ${C}`, wt);
     // #14870: `)` dentro de `${…}` é texto.
     assertCommitAt(`echo \${y#)}; ${C}`, wt);
@@ -148,6 +150,57 @@ describe("#14907 (2): `${ … \"…\" }` aninhado entre aspas duplas", () => {
     // #14903.
     assertCommitAt(`echo \${x:-"$(${C})"}`, wt);
     assertCommitAt(`echo \${x:-"\`${C}\`"}`, wt);
+  });
+});
+
+// Review pré-merge da PR #14908. Cada caso foi conferido no bash 5.3 real
+// com um `git` falso no PATH: o commit roda em todos os positivos.
+describe("#14908 F1: `${` sem `}` dentro de `\"…\"` não propaga -1", () => {
+  // O `'` lido como literal deixava a crase de `'`'` sem par, o
+  // `skipParamExpansion` devolvia -1 e o -1 subia pelo `skipDoubleQuoted`
+  // até quem chamou sem callback (`scanCommandSubst`, `shellBodyText`).
+  it("as 3 formas do review: `$( … )` de fora, heredoc de shell e `\"$( … )\"`", () => {
+    assertCommitAt(`out="$(printf '%s' "\${msg//'\`'/}"; ${C})"`, wt);
+    assertCommitAt(`bash <<'E'\necho "\${msg//'\`'/}"\n${C}\nE`, wt);
+    assertCommitAt(`echo "$(echo "\${y/'\`'}"; ${C})"`, wt);
+  });
+
+  it("`${` que não fecha volta a ser texto, sem esconder o commit", () => {
+    // bash: erro de sintaxe, nada roda; o guard detecta a mais (aceito).
+    assertCommitAt(`echo "a \${b"; ${C}`, wt);
+    assertCommitAt(`echo "$(echo "a \${b"; ${C})"`, wt);
+  });
+});
+
+describe("#14908 F2: `'…'` de `\"${ … }\"` delimita como aspa", () => {
+  it("formas do review: `\"` e `}` dentro do `'…'` não fecham nada", () => {
+    assertCommitAt(`echo "\${x//'"'/}"; ${C}`, wt);
+    assertCommitAt(`echo "\${x:-'a"b'}"; ${C}; echo '"'`, wt);
+    assertCommitAt(`echo "\${x:-'}'}"; ${C}`, wt);
+    // `)` dentro do `'…'` não fecha a `$( … )` de fora.
+    assertCommitAt(`echo "$(echo "\${x:-'a)'}"; ${C})"`, wt);
+    assertCommitAt(`echo "\${x:-'a)'}$(${C})"`, wt);
+  });
+
+  it("o `$( … )` e a crase de dentro do `'…'` seguem reportados", () => {
+    assertCommitAt(`x=; echo "\${x:-'$(${C})'}"`, wt);
+    assertCommitAt(`x=; echo "\${x:-'${B}'}"`, wt);
+    // `)` entre aspas dentro da substituição de dentro do `'…'`.
+    assertCommitAt(`x=; echo "\${x:-'$(echo ")" && ${C})'}"`, wt);
+    // bash não roda o de `${x#'…'}` (padrão); o guard detecta a mais.
+    assertCommitAt(`x=; echo "\${x#'$(${C})'}"`, wt);
+  });
+
+  it("controles: texto sem substituição dentro do `'…'` não vira commit", () => {
+    for (const c of [
+      `echo "\${x:-'git commit'}"`,
+      `echo "\${x:-'\\$(${C})'}"`,
+      `echo "\${x//'"'/}"`,
+      `echo "\${msg//'\`'/}"`,
+    ]) {
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+    assertCommitAt('git commit -m "${x:-\'a"b\'}"', [base]);
   });
 });
 
@@ -206,6 +259,9 @@ describe("#14907: hook", () => {
         `echo \${x:-$(( $(${cmd}) ))}`,
         `echo \${x:-"\${y:-"'"}$(${cmd})'"}`,
         `echo \${x:-"\${y:-"'"}\`${cmd}\`'"}`,
+        // #14908 F1 e F2.
+        `bash <<'E'\necho "\${msg//'\`'/}"\n${cmd}\nE`,
+        `echo "\${x//'"'/}"; ${cmd}`,
       ];
       for (const c of cases) {
         assert.equal(denyReason(c, mainRepo, "outra-sessao"), BLOCK_REASON_CLAIM, c);
