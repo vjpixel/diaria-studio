@@ -166,8 +166,17 @@ chama a Clarice; nenhum script faz isso sozinho.
    o "como usar" de cada item; filtrar com
    `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`
    (#11798), aplicar as filtradas (aceitar as sugestões da Clarice é o padrão do
-   projeto) e regravar {D}. Clarice indisponível = halt banner (#738), nunca
-   seguir em silêncio.
+   projeto) e regravar {D}. **Fallback REST (#14857, #1329):** se a ferramenta
+   `mcp__clarice__correct_text` não estiver na sessão (MCP fora do ar, ou
+   conectado sem a ferramenta aparecer no `ToolSearch`), montar o texto por
+   campo, um campo por parágrafo separado por linha em branco, em
+   `{S}-texto.txt` (`{S}` = `data/claude-semanal/{AAMMDD}/_internal/clarice-semanal`,
+   o mesmo prefixo das sugestões acima), rodar
+   `npx tsx scripts/clarice-correct.ts --in {S}-texto.txt --out {S}.json --retry`
+   (Bash com `timeout: 600000`) e seguir com o mesmo `clarice-filter.ts` e a
+   aplicação acima, campo a campo. Halt banner (#738) só quando o REST também
+   falha (exit ≠ 0: 2 sem `CLARICE_API_KEY`, 3 HTTP/timeout/rede, 6 teto de
+   tempo estourado); nunca seguir em silêncio.
 
 ## Passo 5 — Audiência e prévia
 
