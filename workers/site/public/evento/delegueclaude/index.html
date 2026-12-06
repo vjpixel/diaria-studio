@@ -67,7 +67,7 @@ details p{margin-top:10px;color:var(--cinza)}
 .seta{display:flex;justify-content:center;color:var(--teal)}.seta svg{width:30px;height:30px}
 .volta{display:flex;gap:10px;align-items:flex-start;color:#e6e1d4;font-size:16px;margin:0 0 36px}.volta svg{flex:none;width:22px;height:22px;color:var(--teal);margin-top:2px}
 @media(max-width:820px){.esquema{grid-template-columns:minmax(0,1fr)}.seta svg{transform:rotate(90deg)}}
-.chat .skill{display:inline-flex;align-items:center;gap:6px;font-family:"Geist Mono",monospace;font-size:12px;color:var(--teal);margin-bottom:8px}
+.cmd{font-family:"Geist Mono",monospace;font-size:.9em;color:var(--teal)}
 .print{aspect-ratio:16/10;margin-top:24px}
 .autor{display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:start}.autor .ph{aspect-ratio:4/5}
 .posts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}.posts .ph{aspect-ratio:4/5;font-size:11px}
@@ -168,8 +168,8 @@ fbq('track', 'PageView');
 <div class="h-mais">
 <!-- Exemplo de conversa no lugar do vídeo de 30 a 45 segundos, até o vídeo ficar pronto. -->
 <figure class="chat" style="background:#fff;border:1px solid var(--linha)">
-<div class="msg eu"><span class="anexo">email-cliente-padaria-sao-jorge.pdf</span>Faça o orçamento do e-mail anexo.</div>
-<div class="msg ia" style="background:var(--papel)"><span class="skill">Usando a skill: Orçamento de cliente</span><br><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
+<div class="msg eu"><span class="cmd">/orcamento-de-cliente</span> faça o orçamento para o último pedido em minha inbox do Gmail</div>
+<div class="msg ia" style="background:var(--papel)"><span class="anexo">Último pedido: e-mail da Padaria São Jorge, de hoje</span><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
 <figcaption>A skill foi criada uma vez, por isso o pedido cabe em uma linha. Exemplo ilustrativo: na aula, a demonstração é ao vivo, com uma tarefa de verdade.</figcaption>
 </figure>
 <ul class="bullets">
@@ -199,14 +199,14 @@ fbq('track', 'PageView');
 <div class="esquema" role="img" aria-label="Esquema: a skill Orçamento de cliente guarda o que entregar, como fazer e como se comportar; com ela, o pedido em uma linha vira o orçamento pronto no seu padrão">
 <div class="eq"><span class="etq">Crie uma vez</span><h3>Skill: Orçamento de cliente</h3><dl><dt>O que entregar</dt><dd>Escopo, preço, parcelas e prazo, nessa ordem.</dd><dt>Como fazer</dt><dd>Preço pela sua tabela; prazo a partir da data do pedido.</dd><dt>Como se comportar</dt><dd>No tom da sua marca. Se faltar dado, pergunta antes.</dd></dl></div>
 <div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
-<div class="eq"><span class="etq">Use toda semana</span><h3>Pedido em uma linha</h3><p class="pedido">Faça o orçamento do e-mail anexo.</p></div>
+<div class="eq"><span class="etq">Use toda semana</span><h3>Pedido em uma linha</h3><p class="pedido"><span class="cmd">/orcamento-de-cliente</span> faça o orçamento para o último pedido em minha inbox do Gmail</p></div>
 <div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
 <div class="eq"><span class="etq">Confira e mande</span><h3>Orçamento no seu padrão</h3><ul><li>Preço</li><li>Prazo</li><li>Nome do cliente</li><li>Escopo</li></ul></div>
 </div>
 <p class="volta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span><b>Melhore quando errar:</b> você corrige a skill, não o pedido. A próxima volta já sai certa, para todo cliente.</span></p>
 <div class="compara">
 <div class="antes"><h3>Do jeito de sempre</h3><ol><li>Abre uma conversa nova</li><li>Explica para quem é, o tom e o formato</li><li>Recebe um texto genérico</li><li>Corrige, pede de novo, corrige outra vez</li></ol></div>
-<div class="depois"><h3>Com a skill</h3><ol><li>Pede em uma linha, com o material anexado</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
+<div class="depois"><h3>Com a skill</h3><ol><li>Pede em uma linha</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
 </div>
 </div>
 </section>
