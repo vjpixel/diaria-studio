@@ -122,12 +122,12 @@ describe("wrapEmail — shell de marca co-brand Clarice × diar.ia.br (#2645)", 
     assert.doesNotMatch(html, /Facebook|Instagram|Threads/, "pills sociais do footer não devem aparecer");
   });
 
-  it("wrapEmail declara suporte a dark theme (@media prefers-color-scheme + metas color-scheme)", () => {
+  it("wrapEmail declara color-scheme (metas) e, desde o #14834, fica só claro (light only, sem @media dark)", () => {
     const html = wrapEmail("Assunto teste", ["<p>corpo</p>"]);
-    assert.ok(html.includes("prefers-color-scheme: dark"), "media query de dark theme ausente");
-    assert.ok(html.includes('name="color-scheme"'), "meta color-scheme ausente");
-    assert.ok(html.includes('name="supported-color-schemes"'), "meta supported-color-schemes ausente");
-    assert.ok(html.includes('class="ds-canvas"'), "classe ds-canvas (alvo do dark mode) ausente no canvas externo");
+    assert.ok(html.includes('name="color-scheme" content="light only"'), "meta color-scheme light only ausente");
+    assert.ok(html.includes('name="supported-color-schemes" content="light only"'), "meta supported-color-schemes light only ausente");
+    assert.ok(!html.includes("prefers-color-scheme"), "#14834: nenhuma media query de dark theme");
+    assert.ok(html.includes('class="ds-canvas"'), "classe ds-canvas no canvas externo");
   });
 
   it("dark theme escurece só o canvas — card (#FFFFFF) e conteúdo interno preservados (sem regressão #1955)", () => {
