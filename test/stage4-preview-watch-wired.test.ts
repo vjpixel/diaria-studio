@@ -45,7 +45,10 @@ const ROOT = resolve(import.meta.dirname, "..");
  *  esta lista, não criar um teste irmão, quando uma nova superfície ganhar
  *  preview local próprio. */
 const PLAYBOOKS: { label: string; path: string; minInvocations: number }[] = [
-  { label: "diário (Stage 4)", path: ".claude/agents/orchestrator-stage-4.md", minInvocations: 4 },
+  // #14929: as 2 de re-serve pós-autofix (§4c.6b) foram, com os comandos
+  // exatos, para o fallback; ficam no arquivo de turno as 2 do pré-render.
+  { label: "diário (Stage 4)", path: ".claude/agents/orchestrator-stage-4.md", minInvocations: 2 },
+  { label: "diário (Stage 4, fallback)", path: "context/orchestrator-stage-4-fallback.md", minInvocations: 2 },
   // #14033: o `--ensure` de §4d (2 invocações) mora no arquivo do gate.
   { label: "diário (Stage 4, gate)", path: ".claude/agents/orchestrator-stage-4-gate.md", minInvocations: 2 },
   { label: "mensal", path: ".claude/skills/diaria-mensal/SKILL.md", minInvocations: 2 },

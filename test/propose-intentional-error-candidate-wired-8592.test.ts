@@ -14,7 +14,9 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { readStage4Playbook, readStage4TurnPlaybook, STAGE4_FALLBACK_FILE } from "../scripts/lib/stage4-playbook.ts";
 
 describe("#8592: orchestrator-stage-4.md chama o gerador determinístico antes do fallback manual", () => {
   const playbook = ".claude/agents/orchestrator-stage-4.md";
@@ -33,16 +35,23 @@ describe("#8592: orchestrator-stage-4.md chama o gerador determinístico antes d
   });
 
   it("a invocação do CLI vem ANTES da instrução de fallback manual (candidate: null)", () => {
-    const callIdx = text.indexOf(
-      "npx tsx scripts/propose-intentional-error-candidate.ts --edition-dir {EDITION_DIR}/",
-    );
+    // #14929: o passo a passo mora no fallback; o arquivo de turno resume a
+    // regra numa linha que também cita o gerador antes do `candidate: null`.
     const fallbackMarker = "`candidate: null`";
-    const fallbackIdx = text.indexOf(fallbackMarker);
-    assert.ok(callIdx > -1 && fallbackIdx > -1, "marcadores ausentes no playbook");
-    assert.ok(
-      callIdx < fallbackIdx,
-      `${playbook}: chamada do CLI (offset ${callIdx}) deve vir antes do fallback manual (offset ${fallbackIdx})`,
-    );
+    const fb = readFileSync(resolve(import.meta.dirname, "..", STAGE4_FALLBACK_FILE), "utf8");
+    const turn = readStage4TurnPlaybook();
+    for (const [where, src, call] of [
+      [STAGE4_FALLBACK_FILE, fb, "npx tsx scripts/propose-intentional-error-candidate.ts --edition-dir {EDITION_DIR}/"],
+      [playbook, turn, "propose-intentional-error-candidate.ts"],
+    ] as const) {
+      const callIdx = src.indexOf(call);
+      const fallbackIdx = src.indexOf(fallbackMarker);
+      assert.ok(callIdx > -1 && fallbackIdx > -1, `marcadores ausentes em ${where}`);
+      assert.ok(
+        callIdx < fallbackIdx,
+        `${where}: chamada do CLI (offset ${callIdx}) deve vir antes do fallback manual (offset ${fallbackIdx})`,
+      );
+    }
   });
 
   it("instrui apresentar o candidato não-null direto ao editor, sem reaplicar o filtro manualmente", () => {

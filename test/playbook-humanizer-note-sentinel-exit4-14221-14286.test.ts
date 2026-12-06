@@ -15,7 +15,9 @@ const ROOT = resolve(import.meta.dirname, "..");
 const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");
 
 describe("#14286 — gate da Etapa 4 sem --note para o humanizador", () => {
-  const gate = read(".claude/agents/orchestrator-stage-4-gate.md");
+  // #14929: o caminho comando a comando do passo 6 mora no fallback; a
+  // proibição vale para os dois arquivos.
+  const gate = read(".claude/agents/orchestrator-stage-4-gate.md") + "\n" + read("context/orchestrator-stage-4-fallback.md");
 
   it("nenhuma instrução de after-humanizer ou --record-run --step humanizador leva --note", () => {
     // Por trecho entre crases: o comando instruído. A proibição em prosa
@@ -48,7 +50,10 @@ describe("#14221 — exit 4 do pipeline-sentinel assert em todo call site", () =
     [".claude/skills/diaria-publica/SKILL.md", "4"],
   ] as const) {
     it(`${file} tem ramo para o exit 4 do assert --step ${step}`, () => {
-      const md = read(file);
+      // #14929: o ramo detalhado do exit 4 do Stage 4 mora no fallback, citado por ponteiro.
+      const md = file === ".claude/agents/orchestrator-stage-4.md"
+        ? read(file) + "\n" + read("context/orchestrator-stage-4-fallback.md")
+        : read(file);
       assert.match(md, /pipeline-sentinel\.ts assert/);
       const re = new RegExp(
         "- (?:`4`|exit 4) → sentinel do Stage " + step + " presente mas malformado \\(#14133/#14221",

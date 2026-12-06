@@ -49,6 +49,8 @@ const COPY = [
   // #14030: orchestrator-prompt.test.ts lê os playbooks 0/1 por este helper.
   "scripts/lib/stage01-playbook.ts",
   "scripts/lib/stage4-playbook.ts",
+  // #14929: readStage4Playbook() também lê o fallback do Stage 4 em context/.
+  "context/orchestrator-stage-4-fallback.md",
   "package.json",
   "tsconfig.json",
 ];

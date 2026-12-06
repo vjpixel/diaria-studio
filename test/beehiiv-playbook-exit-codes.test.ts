@@ -150,7 +150,11 @@ describe("#2341: beehiiv-playbook.md rules — #1500 primeiro, 2-step só como f
     // usados antes, daí o corte por marcador de seção em vez de offset).
     const blockStart = stage4Src.indexOf("Re-render newsletter HTML");
     assert.ok(blockStart >= 0, "bloco §4c.6b de re-render não encontrado");
-    const blockEnd = stage4Src.indexOf("**4c.6c —", blockStart);
+    // #14929: os comandos exatos do re-render moram no fallback, numa seção
+    // `## §4c.6b — re-render ...` seguida da `## §4c.6c — ...`.
+    const blockEnd = Math.min(
+      ...["**4c.6c —", "\n## §4c.6c"].map((m) => stage4Src.indexOf(m, blockStart)).filter((i) => i > blockStart),
+    );
     assert.ok(blockEnd > blockStart, "início do §4c.6c não encontrado após o bloco §4c.6b");
     const block = stage4Src.slice(blockStart, blockEnd);
 
