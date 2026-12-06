@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <link rel="canonical" href="https://diar.ia.br/evento/delegueclaude">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1080 1080'%3E%3Ccircle cx='540' cy='540' r='540' fill='%2300A0A0'/%3E%3Cg transform='translate(540 540) scale(1.2000) translate(-540 -540)'%3E%3Cpath transform='translate(310 700) scale(0.229492 -0.229492)' d='M1351 21 858 -8 843 6V98L836 100Q787 47 703.5 7.5Q620 -32 535 -32Q333 -32 202.0 118.0Q71 268 71 506Q71 717 217.5 868.0Q364 1019 572 1019Q654 1019 726.0 1000.5Q798 982 841 957V1284Q841 1321 826.0 1353.5Q811 1386 786 1404Q755 1426 708.5 1435.5Q662 1445 615 1449V1522L1155 1548L1170 1532V221Q1170 183 1182.5 157.0Q1195 131 1223 116Q1244 105 1284.5 100.0Q1325 95 1351 94ZM841 199V764Q834 787 821.5 815.0Q809 843 787 868Q767 889 733.5 905.0Q700 921 658 921Q558 921 494.0 808.0Q430 695 430 489Q430 408 441.5 343.5Q453 279 482 226Q511 173 556.5 143.0Q602 113 666 113Q727 113 767.0 136.5Q807 160 841 199Z' fill='%23FFFFFF'/%3E%3Ccircle cx='699' cy='662' r='45' fill='%23FFFFFF'/%3E%3Ccircle cx='824' cy='662' r='45' fill='%23FFFFFF'/%3E%3C/g%3E%3C/svg%3E">
+<meta property="og:title" content="Aula gratuita ao vivo, 17/12: delegue ao Claude a tarefa que você repete">
+<meta property="og:description" content="Na quinta, 17/12, às 19h, aula gratuita ao vivo: como ensinar ao Claude uma tarefa que você repete toda semana e depois pedir em uma linha, na conta gratuita.">
+<meta property="og:url" content="https://diar.ia.br/evento/delegueclaude">
+<meta property="og:image" content="https://diar.ia.br/og-default.png">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aula gratuita ao vivo, 17/12: delegue ao Claude a tarefa que você repete | diar.ia.br</title>
 <meta name="description" content="Na quinta, 17/12, às 19h, aula gratuita ao vivo: como ensinar ao Claude uma tarefa que você repete toda semana e depois pedir em uma linha, na conta gratuita.">
@@ -67,7 +75,7 @@ details p{margin-top:10px;color:var(--cinza)}
 .seta{display:flex;justify-content:center;color:var(--teal)}.seta svg{width:30px;height:30px}
 .volta{display:flex;gap:10px;align-items:flex-start;color:#e6e1d4;font-size:16px;margin:0 0 36px}.volta svg{flex:none;width:22px;height:22px;color:var(--teal);margin-top:2px}
 @media(max-width:820px){.esquema{grid-template-columns:minmax(0,1fr)}.seta svg{transform:rotate(90deg)}}
-.chat .skill{display:inline-flex;align-items:center;gap:6px;font-family:"Geist Mono",monospace;font-size:12px;color:var(--teal);margin-bottom:8px}
+.cmd{font-family:"Geist Mono",monospace;font-size:.9em;color:var(--teal)}
 .print{aspect-ratio:16/10;margin-top:24px}
 .autor{display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:start}.autor .ph{aspect-ratio:4/5}
 .posts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}.posts .ph{aspect-ratio:4/5;font-size:11px}
@@ -121,8 +129,8 @@ fbq('track', 'PageView');
 <div class="wrap hero-grid">
 <div class="h-texto">
 <span class="rotulo">Aula gratuita ao vivo</span>
-<h1>Pare de perder horas com <em>tarefa repetida</em>. Deixa a IA fazer.</h1>
-<p class="sub">Na quinta, 17/12, às 19h, eu mostro ao vivo como criar uma skill no Claude (as instruções que ele guarda e segue toda vez) para uma tarefa que você repete toda semana, como um orçamento, um relatório ou uma resposta de e-mail. Depois, você pede em uma linha, na conta gratuita. Sem programar: tudo acontece no chat do Claude, onde você já escreve hoje.</p>
+<h1>Pare de perder horas com <em>tarefa repetida</em>. Deixe a IA fazer.</h1>
+<p class="sub">Na quinta, 17/12, às 19h, eu mostro ao vivo como criar uma skill no Claude (as instruções que ele guarda e segue toda vez) para uma tarefa que você repete toda semana, como um orçamento, um relatório ou uma resposta de e-mail. Depois, você pede em uma linha, na conta gratuita. Sem programar: tudo acontece num chat, como o que você já usa com a IA.</p>
 <div class="data"><span><b>QUI</b> 17/12</span><span><b>19h</b> horário de Brasília</span><span>ao vivo e gratuita</span><span><b>sem</b> programar</span></div>
 </div>
 <div class="h-form">
@@ -130,7 +138,7 @@ fbq('track', 'PageView');
 <form class="form" id="inscricao" action="https://app.kit.com/forms/10285964/subscriptions" method="post">
 <span class="rotulo" style="margin-bottom:10px">Passo 1 de 3</span>
 <h3>Garanta sua vaga na aula</h3>
-<p class="onde">O link da aula chega no seu e-mail e no grupo de avisos.</p>
+<p class="onde">O link da aula chega no grupo de avisos no WhatsApp.</p>
 <label for="nome">Nome</label>
 <input id="nome" name="fields[first_name]" type="text" autocomplete="given-name" required>
 <label for="email">E-mail</label>
@@ -163,18 +171,19 @@ fbq('track', 'PageView');
   });
 })();
 </script>
-<div class="selo"><img class="foto" src="/evento/delegueclaude/assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
+<div class="selo"><img class="foto" src="/evento/delegueclaude/assets/pixel-avatar.webp" width="48" height="48" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
 </div>
 <div class="h-mais">
 <!-- Exemplo de conversa no lugar do vídeo de 30 a 45 segundos, até o vídeo ficar pronto. -->
 <figure class="chat" style="background:#fff;border:1px solid var(--linha)">
-<div class="msg eu"><span class="anexo">email-cliente-padaria-sao-jorge.pdf</span>Faça o orçamento do e-mail anexo.</div>
-<div class="msg ia" style="background:var(--papel)"><span class="skill">Usando a skill: Orçamento de cliente</span><br><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
+<div class="msg eu"><span class="cmd">/orcamento-de-cliente</span> faça o orçamento para o último pedido na minha caixa de entrada do Gmail</div>
+<div class="msg ia" style="background:var(--papel)"><span class="anexo">Último pedido: e-mail da Padaria São Jorge, de hoje</span><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
 <figcaption>A skill foi criada uma vez, por isso o pedido cabe em uma linha. Exemplo ilustrativo: na aula, a demonstração é ao vivo, com uma tarefa de verdade.</figcaption>
 </figure>
-<ul class="bullets">
-<li>Por que a resposta volta genérica toda vez, e o que muda quando uma skill já guarda a tarefa antes do pedido</li>
-<li>Como fazer a mesma tarefa para clientes, projetos ou pessoas diferentes trocando só uma ficha, com o mesmo pedido</li>
+<span class="rotulo" style="display:block;margin-top:36px">Na aula, você vai ver</span>
+<ul class="bullets" style="margin-top:12px">
+<li>Por que a resposta da IA volta genérica toda vez, e o que muda quando uma skill já guarda a tarefa antes do pedido</li>
+<li>Como fazer a mesma tarefa para cada cliente com o mesmo pedido, trocando só os dados dele</li>
 <li>O que conferir antes de mandar (preço, prazo, nome e escopo), para o erro da IA nunca chegar a quem recebe</li>
 </ul>
 </div>
@@ -199,14 +208,14 @@ fbq('track', 'PageView');
 <div class="esquema" role="img" aria-label="Esquema: a skill Orçamento de cliente guarda o que entregar, como fazer e como se comportar; com ela, o pedido em uma linha vira o orçamento pronto no seu padrão">
 <div class="eq"><span class="etq">Crie uma vez</span><h3>Skill: Orçamento de cliente</h3><dl><dt>O que entregar</dt><dd>Escopo, preço, parcelas e prazo, nessa ordem.</dd><dt>Como fazer</dt><dd>Preço pela sua tabela; prazo a partir da data do pedido.</dd><dt>Como se comportar</dt><dd>No tom da sua marca. Se faltar dado, pergunta antes.</dd></dl></div>
 <div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
-<div class="eq"><span class="etq">Use toda semana</span><h3>Pedido em uma linha</h3><p class="pedido">Faça o orçamento do e-mail anexo.</p></div>
+<div class="eq"><span class="etq">Use toda semana</span><h3>Pedido em uma linha</h3><p class="pedido"><span class="cmd">/orcamento-de-cliente</span> faça o orçamento para o último pedido na minha caixa de entrada do Gmail</p></div>
 <div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
 <div class="eq"><span class="etq">Confira e mande</span><h3>Orçamento no seu padrão</h3><ul><li>Preço</li><li>Prazo</li><li>Nome do cliente</li><li>Escopo</li></ul></div>
 </div>
-<p class="volta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span><b>Melhore quando errar:</b> você corrige a skill, não o pedido. A próxima volta já sai certa, para todo cliente.</span></p>
+<p class="volta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span><b>Melhore quando errar:</b> você corrige a skill, não o pedido. A próxima volta sai com a correção, para todo cliente.</span></p>
 <div class="compara">
 <div class="antes"><h3>Do jeito de sempre</h3><ol><li>Abre uma conversa nova</li><li>Explica para quem é, o tom e o formato</li><li>Recebe um texto genérico</li><li>Corrige, pede de novo, corrige outra vez</li></ol></div>
-<div class="depois"><h3>Com a skill</h3><ol><li>Pede em uma linha, com o material anexado</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
+<div class="depois"><h3>Com a skill</h3><ol><li>Pede em uma linha</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
 </div>
 </div>
 </section>
@@ -215,10 +224,10 @@ fbq('track', 'PageView');
 <div class="wrap">
 <span class="rotulo">Quem ensina</span>
 <h2>Uso isso <em>todo dia</em>.</h2>
-<div class="autor"><figure style="margin:0"><img src="/evento/delegueclaude/assets/pixel-spiw.jpg" alt="Pixel palestrando no SPIW, com microfone na mão" style="width:100%;border-radius:14px;display:block"><figcaption style="font-size:13px;color:var(--cinza);margin-top:6px">Pixel no SPIW. Foto: Bruna Quevedo</figcaption></figure><div><p>Eu sou o Pixel. Faço a diar.ia.br, newsletter diária de inteligência artificial que publica todos os dias uma edição e 20 posts feitos com o Claude, com o mesmo método que vou mostrar na aula.</p>
+<div class="autor"><figure style="margin:0"><img src="/evento/delegueclaude/assets/pixel-spiw.webp" width="480" height="600" loading="lazy" decoding="async" alt="Pixel palestrando no SPIW, com microfone na mão" style="width:100%;height:auto;border-radius:14px;display:block"><figcaption style="font-size:13px;color:var(--cinza);margin-top:6px">Pixel no SPIW. Foto: Bruna Quevedo</figcaption></figure><div><p>Eu sou o Pixel. Faço a diar.ia.br, newsletter diária de inteligência artificial que publica todos os dias uma edição e 20 posts feitos com o Claude, com o mesmo método que vou mostrar na aula.</p>
 <p>Fui selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. São 20 anos de carreira, mais de 150 palestras em cinco países, IA desde 2020 e um produto que somou US$ 11 milhões ao lucro anual da Amazon Brasil.</p>
-<p class="pendente">Espaço para a sua história de origem: o que você enfrentava antes de usar o Claude assim e qual foi a virada.</p></div></div>
-<div class="posts"><img src="/evento/delegueclaude/assets/post-1.jpg" alt="Post da diar.ia.br: Amazon lança Ergo, modelo aberto para programar com agentes" style="width:100%;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-2.jpg" alt="Post da diar.ia.br: Google Tradutor passa a traduzir voz em menos de 2 s" style="width:100%;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-3.jpg" alt="Post da diar.ia.br: Meta lança Muse no Brasil ligado a Magalu e Shopee" style="width:100%;border-radius:10px;display:block"></div>
+</div></div>
+<div class="posts"><img src="/evento/delegueclaude/assets/post-1.webp" width="360" height="450" loading="lazy" decoding="async" alt="Post da diar.ia.br: Amazon lança Ergo, modelo aberto para programar com agentes" style="width:100%;height:auto;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-2.webp" width="360" height="450" loading="lazy" decoding="async" alt="Post da diar.ia.br: Google Tradutor passa a traduzir voz em menos de 2 s" style="width:100%;height:auto;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-3.webp" width="360" height="450" loading="lazy" decoding="async" alt="Post da diar.ia.br: Meta lança Muse no Brasil ligado a Magalu e Shopee" style="width:100%;height:auto;border-radius:10px;display:block"></div>
 <p class="nota" style="text-align:left">Posts da diar.ia.br de 03 e 04/12/2026, feitos com o Claude.</p>
 </div>
 </section>
@@ -253,12 +262,12 @@ fbq('track', 'PageView');
 <div class="wrap">
 <span class="rotulo">Perguntas frequentes</span>
 <h2>O que costumam perguntar antes de se inscrever</h2>
-<details><summary>Preciso saber programar?</summary><p>Não. A aula toda acontece no chat do Claude, a mesma tela em que você já faz perguntas para a IA. Você escreve o passo a passo da tarefa em português, como explicaria para uma pessoa da equipe, ele vira uma skill, e o Claude segue. Nenhum código aparece na aula.</p></details>
+<details><summary>Preciso saber programar?</summary><p>Não. A aula toda acontece no chat do Claude, um chat como o que você já usa com a IA. Você escreve o passo a passo da tarefa em português, como explicaria para uma pessoa da equipe, ele vira uma skill, e o Claude segue. Nenhum código aparece na aula.</p></details>
 <details><summary>Preciso pagar o Claude?</summary><p>Não. Tudo o que mostro funciona na conta gratuita. Ela tem limite de uso, e na aula explico como trabalhar dentro dele.</p></details>
 <details><summary>Serve para a minha área?</summary><p>Serve para quem atende clientes e repete a mesma tarefa toda semana: social media, designer, redator, consultor, advogado, contador, arquiteto, fotógrafo. A demonstração usa uma tarefa de atendimento a cliente, e o caminho é o mesmo para a sua.</p></details>
-<details><summary>Já uso o ChatGPT. Serve para mim?</summary><p>A aula usa o Claude, mas o problema que ela resolve é parar de explicar tudo de novo a cada pedido. Ele aparece em qualquer IA.</p></details>
+<details><summary>Já uso o ChatGPT. Serve para mim?</summary><p>A aula usa o Claude, mas o problema que ela resolve é parar de explicar tudo de novo a cada pedido. Esse problema aparece em qualquer IA.</p></details>
 <details><summary>Vai ter venda?</summary><p>Vai. Depois do conteúdo e da demonstração, apresento em 10 minutos o curso de janeiro para quem quiser continuar. Quem não quiser sai da aula com a demonstração completa.</p></details>
-<details><summary>Onde é a aula?</summary><p>O link chega no seu e-mail e no grupo de avisos.</p></details>
+<details><summary>Onde é a aula?</summary><p>Ao vivo, pela internet. O link chega no grupo de avisos no WhatsApp, que você encontra depois de se inscrever.</p></details>
 <details><summary>Vai ficar gravada?</summary><p>Vai, mas a demonstração com perguntas ao vivo só acontece na quinta.</p></details>
 </div>
 </section>
