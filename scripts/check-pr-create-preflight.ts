@@ -14,6 +14,8 @@
  *    commitada não deixa conferir o commit (aviso).
  * 2. diff `BASE...HEAD` (merge-base, como o gate do CI, #9403) acima de 500
  *    adições sem `removal-declaration:` no corpo (#7115).
+ * 3. (#14928) arquivo sujo em `test/__snapshots__/` vira aviso: o
+ *    `NODE_TEST_SNAPSHOTS=1` reescreve o snapshot e ele fica fora do commit.
  *
  * Decisão pura em `scripts/lib/pr-create-preflight.ts`.
  *
@@ -39,7 +41,9 @@ import { getDiffLineStats, type DiffLineStats } from "./lib/diff-line-stats.ts";
 import {
   INVARIANTS_DOC_PATH,
   INVARIANTS_REGISTRY_PATHS,
+  SNAPSHOTS_DIR,
   assessInvariantsDoc,
+  parsePorcelainPaths,
   decidePrCreatePreflight,
   type InvariantsDocStatus,
   type PrCreatePreflightResult,
@@ -124,8 +128,12 @@ export async function runPreflight(
     statsError = (e as Error).message.slice(0, 300);
   }
 
+  const snap = git(["status", "--porcelain", "--untracked-files=all", "--", SNAPSHOTS_DIR], root);
+  const dirtySnapshots = snap.status === 0 ? parsePorcelainPaths(snap.stdout) : null;
+
   const result = decidePrCreatePreflight({
     invariants: await invariantsStatus(root),
+    dirtySnapshots,
     stats,
     statsError,
     body,
