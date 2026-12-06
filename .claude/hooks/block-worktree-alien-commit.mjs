@@ -144,6 +144,121 @@ export function splitHeredocCloseParen(command) {
   return out;
 }
 
+/** Delimitador que o regex dos helpers de heredoc (`stripHeredocSpans`,
+ * `keepShellHeredocBodies`, `splitHeredocCloseParen`) lê inteiro. */
+const FRIENDLY_HEREDOC_WORD_RE = /^(['"]?)[A-Za-z_][A-Za-z0-9_]*\1$/;
+
+/**
+ * Palavra do delimitador de heredoc que começa em `line[i]`, como o bash a lê
+ * (#14870): vai até espaço ou metacaractere sem aspas, e o delimitador é a
+ * palavra sem as aspas e sem as barras (`\EOF` → `EOF`, `"E O"` → `E O`,
+ * `E'O'F` → `EOF`). `null` se não há palavra ou se uma aspa fica aberta.
+ */
+function readHeredocWord(line, i) {
+  let delim = "";
+  let j = i;
+  while (j < line.length) {
+    const c = line[j];
+    if (/[\s;&|()<>]/.test(c)) break;
+    if (c === "\\") {
+      if (j + 1 < line.length) delim += line[j + 1];
+      j += 2;
+    } else if (c === "'") {
+      const k = line.indexOf("'", j + 1);
+      if (k === -1) return null;
+      delim += line.slice(j + 1, k);
+      j = k + 1;
+    } else if (c === '"') {
+      let k = j + 1;
+      while (k < line.length && line[k] !== '"') {
+        if (line[k] === "\\" && k + 1 < line.length && '"\\$`'.includes(line[k + 1])) {
+          delim += line[k + 1];
+          k += 2;
+        } else delim += line[k++];
+      }
+      if (k >= line.length) return null;
+      j = k + 1;
+    } else {
+      delim += c;
+      j++;
+    }
+  }
+  if (j === i || delim === "") return null;
+  return { end: Math.min(j, line.length), raw: line.slice(i, Math.min(j, line.length)), delim };
+}
+
+/**
+ * Delimitador de heredoc fora do formato que os helpers leem (#14870):
+ * `<<\EOF`, `<<EOF-1`, `<<"E O"`, `<<E'O'F`. O regex compartilhado
+ * (`stripHeredocSpans`, idêntico às cópias irmãs, paridade #7896) só aceita
+ * um identificador, opcionalmente entre aspas: com `<<\EOF` o corpo não saía,
+ * e com `<<EOF-1` o fim `EOF` nunca era achado e o resto do comando sumia.
+ * Dentro de `"$( … )"`, um `)` do corpo fechava a substituição cedo e o `git
+ * commit` de depois do heredoc ficava fora da checagem. Este passe, só deste
+ * hook, troca a palavra do marcador e a linha do fim por um identificador
+ * sintético, antes dos outros helpers. Segue a ordem do bash: os corpos da
+ * linha vêm em sequência depois dela, e marcador dentro de corpo é texto
+ * (o corpo de heredoc que alimenta shell é normalizado por `shellBodyText`).
+ * Sem fim achado, nada é trocado e o corpo vai até o fim do comando, como
+ * nos helpers.
+ */
+export function normalizeHeredocDelimiters(command) {
+  if (typeof command !== "string" || !command.includes("<<")) return command;
+  const lines = command.split("\n");
+  let synthCount = 0;
+  let changed = false;
+  for (let li = 0; li < lines.length; ) {
+    const line = lines[li];
+    const markers = [];
+    const re = /(?<!<)<<(-?)[ \t]*/g;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      if (insideArithmetic(line, m.index)) continue;
+      const w = readHeredocWord(line, re.lastIndex);
+      if (!w) continue;
+      markers.push({
+        start: re.lastIndex,
+        end: w.end,
+        delim: w.delim,
+        dash: m[1] === "-",
+        synth: FRIENDLY_HEREDOC_WORD_RE.test(w.raw) ? null : `__diaria_hd_14870_${synthCount++}__`,
+      });
+      re.lastIndex = w.end;
+    }
+    const lineIndex = li;
+    li++;
+    const rewritten = [];
+    for (const mk of markers) {
+      let found = -1;
+      for (let j = li; j < lines.length; j++) {
+        const body = mk.dash ? lines[j].replace(/^[ \t]*/, "") : lines[j];
+        if (body.startsWith(mk.delim) && /^[ \t]*(?:\).*)?$/.test(body.slice(mk.delim.length))) {
+          found = j;
+          break;
+        }
+      }
+      if (found === -1) {
+        li = lines.length;
+        break;
+      }
+      if (mk.synth) {
+        const t = lines[found];
+        const lead = mk.dash ? t.length - t.replace(/^[ \t]*/, "").length : 0;
+        lines[found] = t.slice(0, lead) + mk.synth + t.slice(lead + mk.delim.length);
+        rewritten.push(mk);
+      }
+      li = found + 1;
+    }
+    if (rewritten.length > 0) {
+      let out = line;
+      for (const mk of rewritten.reverse()) out = out.slice(0, mk.start) + mk.synth + out.slice(mk.end);
+      lines[lineIndex] = out;
+      changed = true;
+    }
+  }
+  return changed ? lines.join("\n") : command;
+}
+
 /**
  * Comando shell em entradas na ordem em que aparecem (#14321):
  * `{ type: "seg", words, sep }` para cada comando simples (separados por
@@ -170,7 +285,10 @@ export function splitHeredocCloseParen(command) {
  */
 export function shellEntries(rawCommand) {
   if (typeof rawCommand !== "string") return [];
-  return tokenizeShell(stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(rawCommand))), true);
+  return tokenizeShell(
+    stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(normalizeHeredocDelimiters(rawCommand)))),
+    true,
+  );
 }
 
 /** Nomes (basename, sem `.exe`) de interpretadores que executam o que leem
@@ -372,7 +490,16 @@ export function keepShellHeredocBodies(command) {
     }
     keep.push({ m, kept: found && pipeline.some(segmentRunsShell), lineStart, nl });
   }
-  if (!keep.some((k) => k.kept)) return command;
+  // Sem nenhum corpo de shell, as linhas com 2+ heredocs ainda passam por
+  // aqui (#14870): `stripHeredocSpans` (idêntico às cópias irmãs) só tira o
+  // corpo do 1º marcador da linha, e o do 2º (`cat <<A <<B`), com um `)`,
+  // fechava a `"$( … )"` de fora cedo. Linha com 1 heredoc de dado fica para
+  // ele, como antes.
+  if (!keep.some((k) => k.kept)) {
+    const perLine = new Map();
+    for (const k of keep) perLine.set(k.lineStart, (perLine.get(k.lineStart) ?? 0) + 1);
+    if (![...perLine.values()].some((c) => c > 1)) return command;
+  }
   // Edições `[início, fim, texto]` sobre `command`, aplicadas em ordem. Toda
   // linha com heredoc é tratada aqui, com os corpos em sequência (o do 2º
   // heredoc da linha começa depois do terminador do 1º): o corpo de shell
@@ -432,7 +559,7 @@ export function keepShellHeredocBodies(command) {
 function shellBodyText(body) {
   // O marcador aninhado sai também: sobrando no texto, o `stripHeredocSpans`
   // de fora o leria de novo e apagaria o que vem depois do `)`.
-  const text = stripHeredocSpans(keepShellHeredocBodies(body)).replace(/(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g, " ");
+  const text = stripHeredocSpans(keepShellHeredocBodies(normalizeHeredocDelimiters(body))).replace(/(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g, " ");
   const n = text.length;
   let out = "";
   let i = 0;
@@ -497,6 +624,50 @@ function skipDoubleQuoted(text, i, level = 0, memo = null) {
       if (i === -1) return -1;
     } else if (ch === '"') return i;
     else i++;
+  }
+  return -1;
+}
+
+/**
+ * Índice logo depois do `}` que fecha o `${` aberto antes de `i`, ou -1
+ * (#14870). Dentro da expansão de parâmetro, `)` é texto (`${x#)}`,
+ * `${x%)*}`, `${x:-)}`), e antes ele fechava a `$( … )` de fora cedo. Valem
+ * escape, aspas simples, aspas duplas (`skipDoubleQuoted`), crase, `$( … )`
+ * aninhado e `${` aninhado (contador, sem recursão). `onSubst(kind, a, b)`,
+ * quando dado, recebe o texto de cada `$( … )` (`"$("`, sem `$((`) e de cada
+ * crase (`` "`" ``) de fora de aspas: o bash os executa
+ * (`${x:-$(git commit)}`). `level` e `memo` são os de `skipCommandSubst`.
+ */
+function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
+  let depth = 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") i += 2;
+    else if (ch === "'") {
+      const j = text.indexOf("'", i + 1);
+      if (j === -1) return -1;
+      i = j + 1;
+    } else if (ch === '"') {
+      const j = skipDoubleQuoted(text, i + 1, level, memo);
+      if (j === -1) return -1;
+      i = j + 1;
+    } else if (ch === "`") {
+      const j = skipBacktick(text, i + 1);
+      if (j === -1) return -1;
+      onSubst?.("`", i + 1, j);
+      i = j + 1;
+    } else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
+      const j = skipCommandSubst(text, i + 2, level + 1, memo);
+      if (j === -1) return -1;
+      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      i = j;
+    } else if (ch === "$" && text[i + 1] === "{") {
+      depth++;
+      i += 2;
+    } else if (ch === "}") {
+      i++;
+      if (--depth === 0) return i;
+    } else i++;
   }
   return -1;
 }
@@ -613,6 +784,20 @@ function scanCommandSubst(text, i, level, memo, opened) {
       inWord = true;
       quoted = true;
       i = j;
+    } else if (ch === "$" && next === "{") {
+      // `${x#)}` (#14870): o `)` da expansão de parâmetro é texto.
+      const j = skipParamExpansion(text, i + 2, level, memo);
+      if (j === -1) return -1;
+      inWord = true;
+      quoted = true;
+      i = j;
+    } else if (ch === "#" && !inWord) {
+      // Comentário (#14870): `$(true # a)\n git commit)` — o `)` do
+      // comentário não fecha a substituição. `#` só abre comentário no
+      // início de palavra (`$#`, `a#b` e `${#x}` não).
+      const nl = text.indexOf("\n", i);
+      if (nl === -1) return -1;
+      i = nl;
     } else if (ch === "$" && next === "(") {
       // Acima do teto: conta como parêntese, sem recursão.
       inWord = true;
@@ -778,6 +963,8 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
   const top = () => ctx[ctx.length - 1];
   /** Índice do último `$` sem aspas nem escape, para reconhecer `$(` no padrão. */
   let rawDollarAt = -1;
+  /** Um `${` sem `}` já foi visto: os seguintes não são varridos de novo. */
+  let paramUnclosed = false;
   const pushWord = () => {
     if (!inWord) {
       word = "";
@@ -915,6 +1102,33 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
         i = end + 1;
         continue;
       }
+    }
+    if (ch === "$" && next === "{" && !paramUnclosed) {
+      // `${x#)}`, `${x:-)}` (#14870): a expansão de parâmetro inteira é uma
+      // parte da palavra, e o `)` de dentro não fecha subshell. Com
+      // `expandSubst`, `$( … )` e crase de dentro (`${x:-$(git commit)}`)
+      // entram como subshell, como fora dela. Sem `}` (erro de sintaxe no
+      // bash), o `${` e os seguintes voltam ao caminho de antes, sem nova
+      // varredura até o fim (custo linear).
+      const found = [];
+      const end = skipParamExpansion(command, i + 2, 0, memo, expandSubst ? (kind, a, b) => found.push([kind, a, b]) : null);
+      if (end === -1) paramUnclosed = true;
+      else {
+        for (const [kind, a, b] of found) {
+          addSubst(kind === "`" ? backtickBody(command.slice(a, b), false) : command.slice(a, b));
+        }
+        word += command.slice(i, end);
+        inWord = true;
+        i = end;
+        continue;
+      }
+    }
+    if (ch === "#" && !inWord) {
+      // Comentário (#14870): vai até o fim da linha, e um `)` ou `;` de
+      // dentro não é operador. `#` no meio da palavra (`$#`, `a#b`) é texto.
+      const nl = command.indexOf("\n", i);
+      i = nl === -1 ? n : nl;
+      continue;
     }
     // `&` de redirecionamento: `2>&1`/`>&2`/`<&3` (depois de `>`/`<`) e `&>arq`.
     if (ch === "&" && ((inWord && /[<>]$/.test(word)) || next === ">")) {
