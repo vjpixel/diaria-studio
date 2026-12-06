@@ -103,6 +103,12 @@ export interface CandidatesFile {
     lastDay: string;
     /** Sábado da semana exibida (#14844): o e-mail cobre `displayFirstDay` a `lastDay` (a sexta). */
     displayFirstDay: string;
+    /**
+     * #14902: coleta do último envio feita antes do fim da sexta dela (ISO UTC),
+     * ou null. Candidato publicado depois deste instante também é da semana
+     * exibida, mesmo com o dia antes de `displayFirstDay` (a coleta anterior não o leu).
+     */
+    displayFrom: string | null;
     anchor: ClaudeSemanalWeek["windowAnchor"];
     lastSentWeek: string | null;
     previousWeekSent: boolean;
@@ -265,6 +271,7 @@ export async function runClaudeSemanalCollect(options: CollectOptions): Promise<
       firstDay: week.firstDay,
       lastDay: week.lastDay,
       displayFirstDay: week.displayFirstDay,
+      displayFrom: week.displayFrom,
       anchor: week.windowAnchor,
       lastSentWeek: week.lastSentWeek,
       previousWeekSent: week.previousWeekSent,

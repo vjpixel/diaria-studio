@@ -540,7 +540,7 @@ SERVER_STATE_FILE = "diaria-whisper-server.json"
 SERVER_IDLE_DEFAULT_S = 900
 SERVER_WAIT_DEFAULT_S = 180
 SERVER_MAX_REQUEST = 1024 * 1024
-SERVER_HEARTBEAT_S = 2
+SERVER_HEARTBEAT_S = 2  # `DIARIA_WHISPER_RESIDENT_HEARTBEAT_S` troca a cadência (o teste do #14915 encurta)
 SERVER_HEARTBEAT_STALE_DEFAULT_S = 20
 # Espera do cliente pela resposta de um job (#13644): piso + fator x duração do áudio. Duração
 # desconhecida (ffprobe ausente, áudio ilegível) usa o teto fixo. `DIARIA_WHISPER_RESIDENT_JOB_TIMEOUT_S`
@@ -814,7 +814,8 @@ def serve_main(argv) -> int:
 
     def heartbeat() -> None:
         # Enquanto o modelo carrega: o cliente que espera vê o processo vivo e progredindo (#13530 review).
-        while not hb_stop.wait(SERVER_HEARTBEAT_S):
+        interval = _env_float("DIARIA_WHISPER_RESIDENT_HEARTBEAT_S", SERVER_HEARTBEAT_S)
+        while not hb_stop.wait(interval):
             if not owns_state():
                 return
             try:

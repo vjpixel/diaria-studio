@@ -132,10 +132,15 @@ import {
   QUIZ_NIVEL_RESULTADOS_PATH,
   QUIZ_NIVEL_BODY_MAX_BYTES,
   QUIZ_NIVEL_TTL_SECONDS,
+  QUIZ_NIVEL_RATE_LIMIT,
+  QUIZ_NIVEL_RATE_WINDOW_SEC,
   buildQuizNivelRecord,
+  checkQuizNivelRequest,
   quizNivelKvKey,
+  quizNivelRateLimitKey,
   lerQuizNivel,
 } from "../../../scripts/lib/shared/quiz-nivel.ts";
+import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 // #12735: `/video`, o link fixo da bio até o horizontal mais recente.
 import {
   LATEST_VIDEO_KV_KEY,
@@ -154,6 +159,15 @@ import {
   parseLatestVideoRecord,
   type LatestVideoRecord,
 } from "../../../scripts/lib/shared/latest-video-redirect.ts";
+// #14918: `/edicao`, o link fixo até a edição mais recente (chatbot NexTags AI).
+import {
+  LATEST_EDITION_FEED_PATH,
+  buildLatestEditionTarget,
+  isLatestEditionPath,
+  latestEditionClickCounterKey,
+  latestEditionClickSource,
+  parseLatestEditionLink,
+} from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -420,10 +434,15 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
  * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
  * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
  * Público e sem autenticação, como um formulário: o corpo é pequeno e
- * validado por allowlist. Resposta 204 em sucesso; 400 para corpo inválido;
+ * validado por allowlist. Desde o #14826 exige `Origin` do apex e
+ * `Content-Type: application/json` (403/415), recusa pelo `Content-Length`
+ * antes de ler, limita por IP (429) e grava numa chave por sessão e rodada
+ * (repetir sobrescreve). Resposta 204 em sucesso; 400 para corpo inválido;
  * 503/500 quando o KV falha (a página ignora a resposta).
  */
 async function handleQuizNivelResultado(request: Request, env: Env): Promise<Response> {
+  const pre = checkQuizNivelRequest(request.headers);
+  if (!pre.ok) return jsonResponse({ ok: false, error: pre.reason }, pre.status);
   const raw = await request.text();
   if (new TextEncoder().encode(raw).length > QUIZ_NIVEL_BODY_MAX_BYTES) {
     return jsonResponse({ ok: false, error: "invalid_body" }, 400);
@@ -441,7 +460,20 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
     return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
   }
   const record = built.record;
-  const key = quizNivelKvKey(record, crypto.randomUUID().slice(0, 8));
+  // #14826: teto por IP antes de gravar. Falha do contador não derruba o
+  // registro (a métrica vale mais que o teto num soluço do KV).
+  try {
+    const rl = await checkKvRateLimit(
+      env.CURSOS_SUBSCRIBERS,
+      quizNivelRateLimitKey(clientIpFromRequest(request)),
+      QUIZ_NIVEL_RATE_LIMIT,
+      QUIZ_NIVEL_RATE_WINDOW_SEC,
+    );
+    if (!rl.allowed) return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  } catch (err) {
+    console.warn(`quiz-nivel: rate limit indisponível: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const key = quizNivelKvKey(record);
   try {
     await env.CURSOS_SUBSCRIBERS.put(key, JSON.stringify(record), {
       metadata: record,
@@ -616,6 +648,20 @@ async function readEditionVideoRecord(env: Env, aammdd: string): Promise<LatestV
     return buf ? parseEditionVideoRecord(new TextDecoder().decode(buf)) : null;
   } catch (err) {
     console.error(`[video] leitura de ${key} falhou — redirect cai na lista do canal (#13709):`, err);
+    return null;
+  }
+}
+
+/**
+ * #14918: permalink da edição mais recente, lido do `/feed.xml` que o próprio
+ * site serve (primeiro `<item>`). Qualquer falha vira `null`: o redirect cai na home.
+ */
+async function readLatestEditionLink(env: Env, reqUrl: URL): Promise<string | null> {
+  try {
+    const res = await env.ASSETS.fetch(new Request(new URL(LATEST_EDITION_FEED_PATH, reqUrl.origin)));
+    return res.ok ? parseLatestEditionLink(await res.text()) : null;
+  } catch (err) {
+    console.error(`[edicao] leitura de ${LATEST_EDITION_FEED_PATH} falhou — redirect cai na home (#14918):`, err);
     return null;
   }
 }
@@ -840,6 +886,19 @@ export default {
         await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, editionVideoClickCounterKey(editionVideoClickSource(reqUrl), day));
       }
       return Response.redirect(buildLatestVideoTarget(reqUrl, effectiveEditionVideoRecord(record, new Date())), 302);
+    }
+
+    // #14918: /edicao — link fixo da mensagem "edição" do chatbot da NexTags AI
+    // (e de qualquer superfície que precise de "a edição de hoje") até a
+    // página da edição mais recente. 302, nunca 301: o destino muda a cada
+    // edição. Conta o clique por rede (utm_source), fail-soft.
+    if ((request.method === "GET" || request.method === "HEAD") && isLatestEditionPath(reqUrl.pathname)) {
+      const link = await readLatestEditionLink(env, reqUrl);
+      if (request.method === "GET") {
+        const day = new Date().toISOString().slice(0, 10);
+        await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, latestEditionClickCounterKey(latestEditionClickSource(reqUrl), day));
+      }
+      return Response.redirect(buildLatestEditionTarget(reqUrl, link), 302);
     }
 
     const response = await env.ASSETS.fetch(request);

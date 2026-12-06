@@ -77,6 +77,8 @@ export interface SocialPostLike {
   scheduled_at?: string | null;
   url?: string | null;
   failure_reason?: string | null;
+  /** #14897 — motivo de uma entry `skipped` (ex.: `deferred_lead: dueAt ...` do TikTok). */
+  reason?: string | null;
   /** #13076 — `published` com prova de disparo que a reconciliação não achou no feed (#13074). */
   feed_absent_at?: string | null;
   feed_absent_reason?: string | null;
@@ -87,7 +89,50 @@ export interface PrevSocialFinding {
   destaque: string;
   status: string;
   scheduled_at: string | null;
-  reason: "failed" | "overdue-pollable" | "send-unknown" | "absent-from-feed" | "published-absent-from-feed";
+  reason:
+    | "failed"
+    | "overdue-pollable"
+    | "send-unknown"
+    | "absent-from-feed"
+    | "published-absent-from-feed"
+    | "deferred-pending-rerun"
+    | "deferred-never-rerun";
+}
+
+/** Prefixo do `reason` que `prep-tiktok-posts.ts` grava no post adiado pelo horizonte da fila da Buffer (#14859). */
+export const DEFERRED_LEAD_PREFIX = "deferred_lead:";
+
+/**
+ * #14897 — extrai o `dueAt` de um `reason` `deferred_lead: dueAt <ISO> ...`.
+ * A entry adiada é gravada com `scheduled_at: null`; o horário só vive no
+ * texto do motivo. `null` quando o formato não casa ou a data não é válida.
+ */
+export function parseDeferredLeadDueAt(reason: string | null | undefined): string | null {
+  if (typeof reason !== "string" || !reason.startsWith(DEFERRED_LEAD_PREFIX)) return null;
+  const m = reason.match(/\bdueAt\s+(\S+)/);
+  if (!m) return null;
+  const iso = m[1].replace(/[,;]$/, "");
+  return Number.isFinite(Date.parse(iso)) ? iso : null;
+}
+
+/**
+ * #14897 — horário a partir do qual o post adiado já pode ser reexecutado
+ * (`rode de novo depois de <ISO>` no motivo, que o prep grava com
+ * `tiktokDeferredUntil` = `dueAt - 36 h`). Sem esse trecho legível, deriva de
+ * `dueAt - DEFERRED_LEAD_RERUN_FALLBACK_HOURS`. `null` se nem o `dueAt` é legível.
+ */
+export const DEFERRED_LEAD_RERUN_FALLBACK_HOURS = 36;
+
+export function parseDeferredLeadRunAfter(reason: string | null | undefined): string | null {
+  if (typeof reason !== "string" || !reason.startsWith(DEFERRED_LEAD_PREFIX)) return null;
+  const m = reason.match(/rode de novo depois de\s+(\S+)/);
+  if (m) {
+    const iso = m[1].replace(/[,;.]$/, "");
+    if (Number.isFinite(Date.parse(iso))) return iso;
+  }
+  const dueAt = parseDeferredLeadDueAt(reason);
+  if (dueAt === null) return null;
+  return new Date(Date.parse(dueAt) - DEFERRED_LEAD_RERUN_FALLBACK_HOURS * 3_600_000).toISOString();
 }
 
 export interface PrevSocialReport {
@@ -148,6 +193,33 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
       continue;
     }
 
+    // #14897: o prep do TikTok grava como `skipped` (`deferred_lead: ...`) o
+    // post cujo horário está além do horizonte da fila da Buffer e pede para
+    // rodar de novo depois de `dueAt - 36 h`. Nenhuma etapa faz essa 2ª
+    // rodada, e uma retomada que agendasse faria upsert por cima da entry.
+    // Acusa a partir do horário de reexecução, não só depois do `dueAt`: o
+    // check 0l só olha a edição ANTERIOR, e o Stage 0 seguinte pode rodar
+    // antes do `dueAt` do D3 (21:00 do dia da edição); esperar o `dueAt`
+    // deixaria o post sumir em silêncio do mesmo jeito.
+    //   - antes do `dueAt`: `deferred-pending-rerun` (ainda dá para agendar pelo §5c-3e);
+    //   - depois do `dueAt`: `deferred-never-rerun` (o post não saiu).
+    // `dueAt` ilegível com o prefixo acusa como `never-rerun`: não há como
+    // provar que ainda está no prazo.
+    if (status === "skipped") {
+      const reasonText = typeof post.reason === "string" ? post.reason : "";
+      if (reasonText.startsWith(DEFERRED_LEAD_PREFIX)) {
+        const dueAt = parseDeferredLeadDueAt(reasonText);
+        const runAfter = parseDeferredLeadRunAfter(reasonText);
+        const nowMs = now.getTime();
+        if (dueAt === null || Date.parse(dueAt) <= nowMs) {
+          findings.push({ platform, destaque, status, scheduled_at: dueAt ?? scheduledAt, reason: "deferred-never-rerun" });
+        } else if (runAfter !== null && Date.parse(runAfter) <= nowMs) {
+          findings.push({ platform, destaque, status, scheduled_at: dueAt, reason: "deferred-pending-rerun" });
+        }
+      }
+      continue;
+    }
+
     if (status !== "scheduled") continue;
 
     if (FIRE_AND_FORGET_PLATFORMS.has(platform)) {
@@ -174,11 +246,18 @@ const REASON_LABEL: Record<PrevSocialFinding["reason"], string> = {
   "send-unknown": "envio ambíguo, conferir o perfil antes de refazer",
   "absent-from-feed": "agendado e ausente do feed da conta",
   "published-absent-from-feed": "publicado, mas não está mais no feed da conta (removido?), conferir o perfil",
+  // #14901: só o prep não agenda nada (devolve a lista e não grava entry para
+  // os posts dela); quem agenda é o §5c-3e inteiro. `{edicao}` vira o AAMMDD.
+  "deferred-pending-rerun":
+    "adiado pelo horizonte da fila e ainda não reexecutado, agendar agora com /diaria-5-publicacao social {edicao} ou o §5c-3e inteiro (prep + create_post da Buffer + append-tiktok-published.ts); só o prep-tiktok-posts.ts não agenda nada",
+  "deferred-never-rerun": "adiado pelo horizonte da fila e nunca reexecutado, o post não saiu",
 };
 
 /** Resumo de uma linha para o log/terminal. `null` quando não há o que dizer. */
 export function formatPrevSocialSummary(report: PrevSocialReport, prevEdition: string): string | null {
   if (report.findings.length === 0) return null;
-  const parts = report.findings.map((f) => `${f.platform}/${f.destaque} (${REASON_LABEL[f.reason]})`);
+  const parts = report.findings.map(
+    (f) => `${f.platform}/${f.destaque} (${REASON_LABEL[f.reason].replaceAll("{edicao}", prevEdition)})`,
+  );
   return `edição anterior ${prevEdition}: ${report.findings.length} post(s) social(is) exigem atenção — ${parts.join(", ")}`;
 }

@@ -9,6 +9,7 @@ import {
   hasAnyAutoChannel,
   allChannelsSkipped,
   youtubeUploadEnabled,
+  tiktokPublishEnabled,
 } from "../scripts/lib/publish-consent.ts";
 
 describe("autoApproveConsent (#1238)", () => {
@@ -289,10 +290,52 @@ describe("hasAnyAutoChannel (#1238)", () => {
       false,
     );
   });
-  it("#14859: consent sem a chave tiktok conta o TikTok como auto (tiktokPublishEnabled)", () => {
-    const legacy = { ...defaultManualConsent() };
+  it("#14859: consent auto sem a chave tiktok conta o TikTok como auto (tiktokPublishEnabled)", () => {
+    const legacy = { ...parseSkipFlag("newsletter,linkedin,facebook,instagram,threads,twitter,brevo")! };
     delete legacy.tiktok;
     assert.equal(hasAnyAutoChannel(legacy), true);
+  });
+  it("#14898: consent manual sem a chave tiktok NÃO conta o TikTok como auto", () => {
+    const legacy = { ...defaultManualConsent() };
+    delete legacy.tiktok;
+    assert.equal(hasAnyAutoChannel(legacy), false);
+  });
+});
+
+describe("tiktokPublishEnabled com consent antigo sem a chave tiktok (#14898)", () => {
+  const withoutTiktok = (c: ReturnType<typeof defaultAutoConsent>) => {
+    const legacy = { ...c };
+    delete legacy.tiktok;
+    return legacy;
+  };
+
+  it("resposta numérica do editor (editor_response_1_3) sem a chave = manual, não liga o canal", () => {
+    const c = withoutTiktok(parseEditorResponse("1,3")!);
+    assert.equal(c.source, "editor_response_1_3");
+    assert.equal(tiktokPublishEnabled(c), false);
+  });
+
+  it("editor_response_all e editor_response_none antigos seguem a resposta", () => {
+    assert.equal(tiktokPublishEnabled(withoutTiktok(parseEditorResponse("all")!)), true);
+    assert.equal(tiktokPublishEnabled(withoutTiktok(parseEditorResponse("none")!)), false);
+  });
+
+  it("default_auto, auto_approve_default e skip_flag_* sem a chave = auto", () => {
+    assert.equal(tiktokPublishEnabled(withoutTiktok(defaultAutoConsent())), true);
+    assert.equal(tiktokPublishEnabled(withoutTiktok(autoApproveConsent())), true);
+    assert.equal(tiktokPublishEnabled(withoutTiktok(parseSkipFlag("twitter")!)), true);
+    assert.equal(tiktokPublishEnabled(withoutTiktok(parseSkipFlag("")!)), true);
+  });
+
+  it("default_manual e origem desconhecida sem a chave = manual", () => {
+    assert.equal(tiktokPublishEnabled(withoutTiktok(defaultManualConsent())), false);
+    assert.equal(tiktokPublishEnabled({ ...withoutTiktok(defaultAutoConsent()), source: "origem-nova" }), false);
+  });
+
+  it("chave presente vale por si, independente da origem", () => {
+    assert.equal(tiktokPublishEnabled({ ...parseEditorResponse("1,3")!, tiktok: "auto" }), true);
+    assert.equal(tiktokPublishEnabled({ ...defaultAutoConsent(), tiktok: "manual" }), false);
+    assert.equal(tiktokPublishEnabled({ ...defaultAutoConsent(), tiktok: "skipped" }), false);
   });
 });
 

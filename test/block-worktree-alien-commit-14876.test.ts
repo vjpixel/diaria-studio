@@ -151,6 +151,12 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
       [(n) => "cat " + "<<\\A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", wt],
       [(n) => "cat " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
       [(n) => "cat " + Array.from({ length: n }, (_, i) => `<<A${i} `).join("") + "\nx\nA0\ngit -C ../wt commit -m a", []],
+      // #14909: com vários heredocs no stdin vale o ÚLTIMO, que aqui não tem
+      // terminador e vai até o fim, e o bash executa `git -C ../wt commit -m
+      // a` (conferido no bash 5.3 com um `git` falso no PATH). Com poucos
+      // marcadores a AST lê isso (teste da #14909); com milhares, acima do
+      // teto de `<<` da AST (`MAX_AST_HEREDOCS`, o `unbash` fica quadrático),
+      // só o tokenizador lê, e ele não vê o commit, como antes.
       [(n) => "bash " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
       [(n) => 'echo "' + "<<\\A ".repeat(n) + '"\ngit -C ../wt commit -m a\nA', wt],
       [(n) => "echo " + "$((1<<2)) ".repeat(n) + "\ngit -C ../wt commit -m a", wt],
@@ -159,8 +165,11 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
     const time = (c: string): number => {
       let best = Infinity;
       for (let k = 0; k < 3; k++) {
+        // Texto diferente a cada rodada: o memo de uma entrada do hook
+        // (#14913) não pode responder pela 2ª rodada.
+        const fresh = c + " ".repeat(k + 1);
         const t0 = performance.now();
-        commitTargetDirs(c, base);
+        commitTargetDirs(fresh, base);
         best = Math.min(best, performance.now() - t0);
       }
       return best;
@@ -220,10 +229,18 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
     assert.equal(neutralizeQuotedHeredocMarkers(`echo "<<X"; echo "a <<Y`), `echo "<\x01<X"; echo "a <<Y`);
   });
 
-  // Review da PR #14883, F1: em `"${ … }"` o `'` é literal no bash; ler como
-  // aspa simples engolia o heredoc real seguinte e o commit sumia.
-  it("F1: `'` dentro de `\"${ … }\"` não abre aspa", () => {
+  // Review da PR #14883, F1: o `'` de `"${ … }"` engolia o heredoc real
+  // seguinte e o commit sumia. A premissa de lá ("o `'` é literal") estava
+  // errada para a delimitação (#14908 F2): no bash 5.3 o `'…'` de dentro de
+  // `"${ … }"` delimita como aspa, e as expectativas abaixo foram conferidas
+  // no bash real com um `git` falso no PATH.
+  it("F1: `'` dentro de `\"${ … }\"` não esconde o commit seguinte", () => {
+    // bash: `'}'` é aspa, `s}` fecha o `${`; o heredoc e o commit rodam.
+    assertCommitAt(`echo "\${MSG:-it'}'s}" ; cat > f <<'EOF'\nit's {fine} "ok"\nEOF\ngit -C ../wt commit -m y`, wt);
+    // bash: o `'` de `don't` abre aspa que nunca fecha, erro de sintaxe e
+    // nada roda. O guard detecta assim mesmo (lado conservador, aceito).
     assertCommitAt(`echo "\${MSG:-don't}" ; cat > f <<'EOF'\nit's {fine} "ok"\nEOF\ngit -C ../wt commit -m y`, wt);
+    // bash: `'s}"; cat <<X\nit'` é a aspa; o commit roda.
     assertCommitAt(`echo "\${x:-it's}"; cat <<X\nit's}"\nX\ngit -C ../wt commit -m y`, wt);
     // Fora de aspas duplas o `'` de `${ … }` segue abrindo aspa.
     assertCommitAt(`echo \${x:-'a<<X'}\nX\ngit -C ../wt commit -m z`, wt);

@@ -1,0 +1,269 @@
+/**
+ * stage4-newsletter-blocks.ts (#14917)
+ *
+ * Os dois blocos de newsletters do gate da Etapa 4, sempre como CÓPIA LITERAL
+ * dos arquivos que `scripts/audit-newsletter-intake.ts` grava, e a checagem
+ * mecânica de que a apresentação do gate os trouxe.
+ *
+ * **O que aconteceu na 261207.** O dado existia (`_internal/04-pregate-summary.md`
+ * tinha a seção `## newsletter_consensus_block`), mas a sessão apresentou um
+ * resumo em prosa e pulou a tabela; o intake completo nem tinha placeholder; e
+ * o bloco que o pré-gate headless copiou trocou a coluna `Newsletters` por
+ * contagens e reescreveu títulos. Nada conferia nenhuma das três coisas.
+ *
+ * **Os dois blocos:**
+ *   - `{newsletter_consensus_block}` = `_internal/newsletter-consensus-gate.md`
+ *     (top 10 assuntos de 2+ newsletters, #14498/#14615), byte a byte;
+ *   - `{newsletter_intake_block}` = `_internal/newsletter-intake-gate-block.md`
+ *     (contagens, `## Citados em 2+ newsletters`, remetentes pendentes e o
+ *     caminho da tabela COMPLETA em `newsletter-intake-gate.md`), byte a byte.
+ *     Edição auditada antes do #14917 só tem a tabela completa: o bloco vira o
+ *     ponteiro para ela.
+ *
+ * **Onde entra.** `stage4-pregate.ts write` chama `injectNewsletterBlocks` antes
+ * de gravar o marcador: as duas seções do resumo do pré-gate passam a ser a
+ * cópia do arquivo do script, seja lá o que o agente headless tenha escrito
+ * nelas. No gate, a sessão grava o texto que vai apresentar em
+ * `_internal/04-gate-presentation.md` e roda `check`: cada linha não vazia de
+ * cada bloco precisa aparecer no texto (espaços colapsados). O resultado vai
+ * para o run-log (`info` com os dois presentes, `warn`
+ * `gate_newsletter_blocks_missing` com o que faltou) e o exit diz à sessão se
+ * precisa completar antes de apresentar.
+ *
+ * CLI:
+ *   npx tsx scripts/lib/stage4-newsletter-blocks.ts render --edition-dir DIR
+ *   npx tsx scripts/lib/stage4-newsletter-blocks.ts inject --edition-dir DIR
+ *   npx tsx scripts/lib/stage4-newsletter-blocks.ts check --edition-dir DIR [--presented FILE] [--edition AAMMDD]
+ *
+ * `render` imprime os dois blocos prontos (cada um sob `## {placeholder}`).
+ * `inject` reescreve as duas seções de `_internal/04-pregate-summary.md`.
+ * `check` sai 0 com os dois blocos presentes, 1 com algum faltando (warn no
+ * run-log; o stdout traz o JSON com as linhas que faltaram) e 2 em uso
+ * inválido ou arquivo de apresentação ausente (default de `--presented`:
+ * `_internal/04-gate-presentation.md`). Logging nunca derruba o check.
+ */
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { isMainModule } from "./cli-args.ts";
+import { logEvent, type RunLogEvent } from "./run-log.ts";
+
+/** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
+const SUMMARY_REL = "_internal/04-pregate-summary.md";
+
+/** Texto que a sessão do gate apresentou (ou vai apresentar), para o `check`. */
+export const GATE_PRESENTATION_REL = "_internal/04-gate-presentation.md";
+
+/** Tabela completa do intake, gravada pelo `audit-newsletter-intake.ts` (#12188). */
+export const INTAKE_FULL_TABLE_REL = "_internal/newsletter-intake-gate.md";
+
+export interface NewsletterGateBlock {
+  /** Nome do placeholder do template do gate (sem chaves) e da seção do resumo. */
+  placeholder: "newsletter_consensus_block" | "newsletter_intake_block";
+  /** Arquivo gravado pelo `audit-newsletter-intake.ts`, relativo à edição. */
+  source: string;
+}
+
+export const NEWSLETTER_GATE_BLOCKS: readonly NewsletterGateBlock[] = [
+  { placeholder: "newsletter_consensus_block", source: "_internal/newsletter-consensus-gate.md" },
+  { placeholder: "newsletter_intake_block", source: "_internal/newsletter-intake-gate-block.md" },
+] as const;
+
+/**
+ * Bloco do intake para o gate (#14917): o que cabe no resumo sem virar a
+ * tabela inteira, mais o caminho da tabela completa (o editor pediu a tabela
+ * completa OU o link para ela, nunca só top-N, `context/newsletter-intake-gate.md`).
+ */
+export function renderNewsletterIntakeGateBlock(input: {
+  threads: number;
+  links: number;
+  multiCitedLines: string[];
+  pendingSenders: string[];
+  fullTablePath: string;
+}): string[] {
+  return [
+    `## Intake de newsletters (${input.threads} newsletter(s), ${input.links} link(s))`,
+    ...input.multiCitedLines,
+    `Remetentes novos pendentes (decidir em um lote): ${input.pendingSenders.join(", ") || "nenhum"}`,
+    `Tabela completa (score, título, newsletter, destino e URL dos ${input.links} links): ${input.fullTablePath}`,
+    "",
+  ];
+}
+
+/**
+ * Texto literal de um bloco, lido do arquivo do script. Arquivo ausente nunca
+ * lança: vira uma linha de aviso (o gate mostra a falta em vez de omitir o
+ * bloco em silêncio). O intake sem o arquivo do bloco (edição auditada antes
+ * do #14917) cai no ponteiro para a tabela completa, se ela existir.
+ */
+export function readNewsletterGateBlock(editionDir: string, block: NewsletterGateBlock): string {
+  const p = resolve(editionDir, block.source);
+  if (existsSync(p)) return readFileSync(p, "utf8").replace(/\s+$/, "");
+  if (block.placeholder === "newsletter_intake_block") {
+    const full = resolve(editionDir, INTAKE_FULL_TABLE_REL);
+    if (existsSync(full)) return `Intake de newsletters, tabela completa: ${full}`;
+  }
+  return `⚠️ ${block.source} ausente: rodar \`npx tsx scripts/audit-newsletter-intake.ts\` (context/newsletter-intake-gate.md)`;
+}
+
+/** Os dois blocos, na ordem do template. */
+export function readNewsletterGateBlocks(editionDir: string): Array<NewsletterGateBlock & { text: string }> {
+  return NEWSLETTER_GATE_BLOCKS.map((b) => ({ ...b, text: readNewsletterGateBlock(editionDir, b) }));
+}
+
+/**
+ * Cabeçalho de seção do resumo do pré-gate: `## nome_em_snake_case` sozinho
+ * na linha. Os títulos de DENTRO dos blocos ("## Assuntos citados em 2+
+ * newsletters (top 10 por score)") têm espaço/maiúscula e não casam, então o
+ * conteúdo copiado nunca é lido como seção nova.
+ */
+const SECTION_HEADER_RE = /^## ([a-z0-9_]+)\s*$/;
+
+/**
+ * Reescreve as seções dos dois blocos no texto do resumo: tira as que existem
+ * (com o conteúdo até a próxima seção) e acrescenta as cópias literais no fim.
+ * As demais seções ficam intactas.
+ */
+export function injectNewsletterBlocksIntoSummary(
+  summary: string,
+  blocks: Array<{ placeholder: string; text: string }>,
+): string {
+  const names = new Set(blocks.map((b) => b.placeholder));
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of summary.split(/\r?\n/)) {
+    const m = SECTION_HEADER_RE.exec(line);
+    if (m) skipping = names.has(m[1]);
+    if (!skipping) kept.push(line);
+  }
+  const head = kept.join("\n").replace(/\s+$/, "");
+  const tail = blocks.map((b) => `## ${b.placeholder}\n${b.text}`).join("\n\n");
+  return `${head === "" ? "" : `${head}\n\n`}${tail}\n`;
+}
+
+/** Grava as cópias literais no resumo do pré-gate. Resumo ausente = nada a fazer (`false`). */
+export function injectNewsletterBlocks(editionDir: string): boolean {
+  const p = resolve(editionDir, SUMMARY_REL);
+  if (!existsSync(p)) return false;
+  const before = readFileSync(p, "utf8");
+  const after = injectNewsletterBlocksIntoSummary(before, readNewsletterGateBlocks(editionDir));
+  if (after !== before) writeFileSync(p, after, "utf8");
+  return true;
+}
+
+const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+
+export interface BlockPresence {
+  placeholder: string;
+  present: boolean;
+  /** Linhas do bloco que não aparecem no texto apresentado. */
+  missing_lines: string[];
+}
+
+/**
+ * Cada linha não vazia do bloco precisa aparecer no texto apresentado (com
+ * espaços colapsados nos dois lados). É a definição de "copiou sem reescrever":
+ * trocar a coluna Newsletters por contagens, ou reescrever um título, deixa a
+ * linha da tabela de fora e o bloco conta como ausente.
+ */
+export function checkBlocksPresented(
+  presented: string,
+  blocks: Array<{ placeholder: string; text: string }>,
+): BlockPresence[] {
+  const hay = presented.split(/\r?\n/).map(norm).join("\n");
+  return blocks.map((b) => {
+    const missing = b.text.split(/\r?\n/).map(norm).filter((l) => l !== "" && !hay.includes(l));
+    return { placeholder: b.placeholder, present: missing.length === 0, missing_lines: missing };
+  });
+}
+
+/** Edição a partir do diretório (`.../261207`), quando o nome é AAMMDD. */
+function editionFromDir(editionDir: string): string | null {
+  const b = basename(resolve(editionDir));
+  return /^\d{6}$/.test(b) ? b : null;
+}
+
+/**
+ * Confere a apresentação e registra no run-log. Nunca lança por falha de log.
+ * `log` é injetável para teste.
+ */
+export function checkGatePresentation(
+  editionDir: string,
+  presented: string,
+  opts: { edition?: string | null; log?: (e: RunLogEvent) => unknown } = {},
+): { ok: boolean; blocks: BlockPresence[] } {
+  const blocks = checkBlocksPresented(presented, readNewsletterGateBlocks(editionDir));
+  const ok = blocks.every((b) => b.present);
+  const missing = blocks.filter((b) => !b.present).map((b) => b.placeholder);
+  const log = opts.log ?? ((e: RunLogEvent) => logEvent(e));
+  try {
+    log({
+      edition: opts.edition ?? editionFromDir(editionDir),
+      stage: 4,
+      agent: "orchestrator",
+      level: ok ? "info" : "warn",
+      message: ok
+        ? "gate revisao: blocos de newsletter apresentados (newsletter_consensus_block, newsletter_intake_block)"
+        : `gate_newsletter_blocks_missing: ${missing.join(", ")}`,
+      details: { blocks: blocks.map((b) => ({ placeholder: b.placeholder, present: b.present, missing_lines: b.missing_lines.length })) },
+    });
+  } catch {
+    // logging nunca derruba o check
+  }
+  return { ok, blocks };
+}
+
+const USAGE =
+  "Uso: stage4-newsletter-blocks.ts render --edition-dir DIR\n" +
+  "     stage4-newsletter-blocks.ts inject --edition-dir DIR\n" +
+  "     stage4-newsletter-blocks.ts check --edition-dir DIR [--presented FILE] [--edition AAMMDD]";
+
+export function main(
+  argv: string[],
+  out: (s: string) => void = console.log,
+  err: (s: string) => void = console.error,
+  log?: (e: RunLogEvent) => unknown,
+): number {
+  const [sub, ...rest] = argv;
+  const vals: Record<string, string> = {};
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    const v = rest[i + 1];
+    if (!["--edition-dir", "--presented", "--edition"].includes(a)) {
+      err(`argumento desconhecido: ${a}\n${USAGE}`);
+      return 2;
+    }
+    if (v === undefined || v.startsWith("--")) {
+      err(`${a} exige valor.\n${USAGE}`);
+      return 2;
+    }
+    vals[a.slice(2)] = v;
+    i++;
+  }
+  const editionDir = vals["edition-dir"];
+  if (!editionDir || !["render", "inject", "check"].includes(sub)) {
+    err(USAGE);
+    return 2;
+  }
+  if (sub === "render") {
+    out(readNewsletterGateBlocks(editionDir).map((b) => `## ${b.placeholder}\n${b.text}`).join("\n\n"));
+    return 0;
+  }
+  if (sub === "inject") {
+    const done = injectNewsletterBlocks(editionDir);
+    out(JSON.stringify({ injected: done, summary: SUMMARY_REL }));
+    return done ? 0 : 2;
+  }
+  const presentedPath = vals["presented"] ?? resolve(editionDir, GATE_PRESENTATION_REL);
+  if (!existsSync(presentedPath)) {
+    err(`texto da apresentação ausente: ${presentedPath}`);
+    return 2;
+  }
+  const r = checkGatePresentation(editionDir, readFileSync(presentedPath, "utf8"), { edition: vals["edition"] ?? null, log });
+  out(JSON.stringify(r));
+  return r.ok ? 0 : 1;
+}
+
+if (isMainModule(import.meta.url)) {
+  process.exit(main(process.argv.slice(2)));
+}
