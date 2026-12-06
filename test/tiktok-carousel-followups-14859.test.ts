@@ -28,15 +28,15 @@ import {
   TIKTOK_CAROUSEL_CTA_IMAGE_KEY,
 } from "../scripts/lib/daily-carousel-card.ts";
 import { measureFlatCardBody } from "../scripts/lib/weekly-flat-card.ts";
-import { imageSpecsFor } from "../scripts/lib/public-images-upload.ts";
+import { imageSpecsFor, uploadPublicImages } from "../scripts/lib/public-images-upload.ts";
 import { buildTikTokWeeklyCaption, resolveTikTokCarouselImages } from "../scripts/lib/tiktok-carousel.ts";
 import { ensureTikTokCarouselCtaSlide, hashTikTokCtaSlide, tiktokCarouselEnabled, tiktokCtaStampPath } from "../scripts/lib/tiktok-carousel-cta.ts";
 import { genCarouselCards } from "../scripts/gen-carousel-cards.ts";
 import { buildWeeklyTikTokVariant } from "../scripts/publish-weekly-social.ts";
 import { formatInstagramWeekly } from "../scripts/lib/format-weekly-social.ts";
 import { prepWeeklyTikTok, weeklyCarouselManifestPath } from "../scripts/prep-weekly-tiktok.ts";
-import { planWeeklyReschedule } from "../scripts/lib/weekly-social-reschedule.ts";
-import { reconcileTikTokPost, verifyTikTokPublished } from "../scripts/verify-tiktok-posts.ts";
+import { outOfScopeRescheduleWarning, planWeeklyReschedule } from "../scripts/lib/weekly-social-reschedule.ts";
+import { mergeReconciledTikTok, reconcileTikTokPost, summarizeVerifyTikTok, verifyTikTokPublished } from "../scripts/verify-tiktok-posts.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
 import type { UseMelhorPostConfigState } from "../scripts/lib/use-melhor-post.ts";
 
@@ -353,5 +353,135 @@ describe("verify-tiktok-posts (#14859, conferência pós-envio)", () => {
     assert.equal(changes, 1);
     assert.equal(updated.posts[0].status, "published");
     assert.equal(updated.posts[1].status, "scheduled");
+  });
+});
+
+describe("follow-ups do review da PR #14941 (#14859)", () => {
+  const entry: PostEntry = { platform: "tiktok", destaque: "d1", url: null, status: "scheduled", scheduled_at: "2026-12-07T18:00:00-03:00", buffer_post_id: "b1" };
+  const tmp: string[] = [];
+  afterEach(() => {
+    while (tmp.length) rmSync(tmp.pop()!, { recursive: true, force: true });
+  });
+
+  it("REGRESSÃO: Buffer com 401 → exit 2 'Buffer inacessível (HTTP 401)', nunca '✓ N atualizados'", async () => {
+    const r = await verifyTikTokPublished({ posts: [entry, { ...entry, destaque: "d2", buffer_post_id: "b2" }] }, "t", async () => ({
+      queryError: "HTTP 401: unauthorized",
+    }));
+    assert.equal(r.changes, 0, "só nota não é mudança de status");
+    assert.equal(r.notes, 2);
+    assert.equal(r.queryErrors, 2);
+    assert.equal(r.authError, 401);
+    const s = summarizeVerifyTikTok(r);
+    assert.equal(s.code, 2);
+    assert.match(s.message, /Buffer inacessível \(HTTP 401\) — token expirado\?/);
+  });
+
+  it("todas as consultas falhando (exceção de rede) → exit 2; falha parcial → exit 0 com a contagem separada", async () => {
+    const all = await verifyTikTokPublished({ posts: [entry] }, "t", async () => {
+      throw new Error("fetch failed");
+    });
+    assert.equal(all.queryErrors, 1);
+    assert.equal(summarizeVerifyTikTok(all).code, 2);
+
+    const partial = await verifyTikTokPublished(
+      { posts: [entry, { ...entry, destaque: "d2", buffer_post_id: "b2" }] },
+      "t",
+      async (id) => (id === "b1" ? { status: "sent", externalLink: "https://www.tiktok.com/@diar.ia.br/photo/1" } : { queryError: "HTTP 500: x" }),
+    );
+    assert.equal(partial.changes, 1);
+    assert.equal(partial.notes, 1);
+    const s = summarizeVerifyTikTok(partial);
+    assert.equal(s.code, 0);
+    assert.match(s.message, /1 post\(s\) do TikTok com status atualizado/);
+    assert.match(s.message, /1 consulta\(s\) à Buffer falharam/);
+  });
+
+  it("draft/needs_approval ganham nota explícita; status vazio é erro de consulta", () => {
+    for (const st of ["draft", "needs_approval"] as const) {
+      const r = reconcileTikTokPost(entry, { status: st });
+      assert.equal(r.status, "scheduled");
+      assert.match(String(r.verification_note), new RegExp(`'${st}'.*não sai sozinho`));
+    }
+    assert.match(String(reconcileTikTokPost(entry, {}).verification_note), /^buffer_query_error: .*sem status/);
+  });
+
+  it("merge sob lock: só troca a entry que ainda está scheduled (escrita concorrente vence)", () => {
+    const reconciled = [{ ...entry, status: "published" as const, url: "https://www.tiktok.com/@diar.ia.br/photo/1" }];
+    const kept = mergeReconciledTikTok([{ ...entry, status: "failed", failure_reason: "x" }], reconciled);
+    assert.equal(kept[0].status, "failed");
+    const swapped = mergeReconciledTikTok([entry, { ...entry, platform: "twitter" }], reconciled);
+    assert.equal(swapped[0].status, "published");
+    assert.equal(swapped[1].platform, "twitter");
+    assert.equal(swapped[1].status, "scheduled");
+  });
+
+  it("legenda semanal: sobra de 'bio'/'link no perfil' depois da troca lança (vira { error } só no TikTok)", () => {
+    assert.throws(() => buildTikTokWeeklyCaption("Resumo da semana.\n\nVeja tudo na nossa bio."), /bio/);
+    assert.throws(() => buildTikTokWeeklyCaption("Resumo.\n\nAcesse o link no perfil."), /link no perfil/);
+    // "biologia" não é "bio": palavra inteira só.
+    assert.doesNotThrow(() => buildTikTokWeeklyCaption("Avanços em biologia.\n\nAssine pelo link da bio."));
+  });
+
+  it("aviso do --reschedule nomeia só as plataformas presentes", () => {
+    assert.equal(outOfScopeRescheduleWarning("weekly-highlights", []), null);
+    const x = outOfScopeRescheduleWarning("weekly-highlights", ["twitter (scheduled)"])!;
+    assert.match(x, /o X segue no horário antigo/);
+    assert.doesNotMatch(x, /TikTok/);
+    assert.match(x, /prep-weekly-twitter\.ts/);
+    const tk = outOfScopeRescheduleWarning("weekly-highlights", ["tiktok (scheduled)"])!;
+    assert.match(tk, /o TikTok \(Buffer\) segue/);
+    assert.doesNotMatch(tk, /o X/);
+    const both = outOfScopeRescheduleWarning("weekly-highlights", ["twitter (scheduled)", "tiktok (scheduled)"])!;
+    assert.match(both, /o X e o TikTok \(Buffer\) seguem/);
+  });
+
+  it("REGRESSÃO: CTA do TikTok com geração falha sai do cache, mesmo com URL de upload anterior", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-14941-"));
+    tmp.push(dir);
+    for (const d of ["d1", "d2", "d3"]) writeFileSync(join(dir, `04-${d}-4x5.jpg`), d);
+    writeFileSync(
+      join(dir, "06-public-images.json"),
+      JSON.stringify({
+        images: {
+          [TIKTOK_CAROUSEL_CTA_IMAGE_KEY]: { file_id: "old", url: "https://kv.test/old-cta", mime_type: "image/jpeg", filename: TIKTOK_CAROUSEL_CTA_FILENAME },
+        },
+      }),
+    );
+    const uploaded: string[] = [];
+    const out = await uploadPublicImages({
+      editionDir: dir,
+      mode: "social",
+      target: "cloudflare",
+      uploaders: {
+        uploadToCloudflare: async (p, key) => {
+          uploaded.push(p);
+          return `https://kv.test/${key}`;
+        },
+      },
+      refreshUseMelhorCarousel: async () => ({ status: "skipped", reason: "sem 4º post no teste" }),
+      ensureTikTokCtaSlide: async () => ({ status: "failed", reason: "fonte ausente" }),
+    });
+    assert.equal(out.images[TIKTOK_CAROUSEL_CTA_IMAGE_KEY], undefined, "URL antiga não pode ser reaproveitada");
+    const cache = JSON.parse(readFileSync(join(dir, "06-public-images.json"), "utf8"));
+    assert.equal(cache.images[TIKTOK_CAROUSEL_CTA_IMAGE_KEY], undefined, "sai de 06-public-images.json");
+    assert.ok(cache.images.d1_4x5 || cache.images.d1, "os outros slides seguem");
+    assert.ok(out.warnings.some((w) => /CTA do TikTok NÃO gerado/.test(w)), out.warnings.join("\n"));
+    assert.ok(!uploaded.some((p) => p.endsWith(TIKTOK_CAROUSEL_CTA_FILENAME)));
+  });
+
+  it("CTA do TikTok com falha apaga também o carimbo (não sobra 'fresh' sem arte)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "diaria-14941-"));
+    tmp.push(dir);
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    writeFileSync(join(dir, TIKTOK_CAROUSEL_CTA_FILENAME), "velho");
+    writeFileSync(tiktokCtaStampPath(dir), JSON.stringify({ hash: "divergente" }));
+    const r = await ensureTikTokCarouselCtaSlide(dir, {
+      render: async () => {
+        throw new Error("sharp quebrou");
+      },
+    });
+    assert.equal(r.status, "failed");
+    assert.ok(!existsSync(join(dir, TIKTOK_CAROUSEL_CTA_FILENAME)));
+    assert.ok(!existsSync(tiktokCtaStampPath(dir)));
   });
 });

@@ -234,7 +234,7 @@ export function imageSpecsFor(
     // ciclo via weekly-flat-card.ts; `test/tiktok-carousel-followups-14859.test.ts`
     // trava a igualdade com `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`/`_FILENAME`.
     // optional: sem ele, só o TikTok é pulado.
-    { key: "carousel_cta_tiktok", filename: "04-carousel-cta-tiktok-4x5.jpg", optional: true },
+    { key: TIKTOK_CTA_KEY, filename: "04-carousel-cta-tiktok-4x5.jpg", optional: true },
   ];
 
   const eaiSpecs = (() => {
@@ -530,6 +530,9 @@ export function assertCacheCompleteness(
   }
 }
 
+/** #14859: chave do slide de CTA do TikTok (= `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`, literal pelo ciclo de módulos). */
+const TIKTOK_CTA_KEY = "carousel_cta_tiktok";
+
 export async function uploadPublicImages(
   opts: UploadOptions,
 ): Promise<PublicImagesOutput> {
@@ -544,6 +547,9 @@ export async function uploadPublicImages(
   let useMelhorSlots: string[] = [];
   let useMelhorCarousel: UseMelhorCarouselRefresh | undefined;
   const warnings: string[] = [];
+  // #14859: geração do CTA do TikTok falhou nesta rodada — a URL antiga do
+  // cache não pode ser reaproveitada (seria a arte de outro texto/layout).
+  let tiktokCtaFailed = false;
   // #9568: slots do 4º post só quando o carimbo do Stage 3 bate com o texto
   // atual (import dinâmico — o estático fecharia ciclo de módulos, ver
   // `useMelhorSlideSpecs`). Modo newsletter não sobe slides sociais.
@@ -600,6 +606,7 @@ export async function uploadPublicImages(
         tk = { status: "failed", reason: (e as Error).message };
       }
       if (tk.status === "failed") {
+        tiktokCtaFailed = true;
         const msg = `slide de CTA do TikTok NÃO gerado (${tk.reason ?? "sem motivo"}) — o carrossel no TikTok vai ser pulado (#14859)`;
         console.error(`upload-images-public: ${msg}`);
         warnings.push(msg);
@@ -662,6 +669,12 @@ export async function uploadPublicImages(
   const images: Record<string, PublicImage> = { ...existing }; // base mutável do merge
   // #11125: sem vídeo, a URL da cópia com o convite não pode sobrar no cache.
   if (noVideo) delete images[D1_PLAY_IMAGE_KEY];
+  // #14859: CTA do TikTok não gerado agora — sai do cache e não sobe (sem o
+  // slide, o prep pula o TikTok; nunca publica a arte velha como atual).
+  if (tiktokCtaFailed) {
+    delete images[TIKTOK_CTA_KEY];
+    specs = specs.filter((s) => s.key !== TIKTOK_CTA_KEY);
+  }
 
   // #1865: uploaders injetáveis (default = reais). Testes stubbam pra exercitar
   // o merge sem rede.

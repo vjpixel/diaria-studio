@@ -99,7 +99,12 @@ do semanal trata o TikTok como o X: não cancela, só avisa.
 semanal, com `--published-path`). Para cada entry `scheduled` com
 `buffer_post_id`, consulta a Buffer e aplica `classifyTikTokBufferPost`: link
 público do post → `published`; erro na Buffer → `failed` (vira achado no 0l);
-`sending`/`sent` sem link → segue `scheduled` com nota. O `tiktok` continua em
+`sending`/`sent` sem link → segue `scheduled` com nota; `draft`/`needs_approval`
+→ nota explícita (o post não sai sozinho); resposta sem status → erro de
+consulta. Sai `2` com "Buffer inacessível" quando alguma consulta deu 401/403
+(token) ou TODAS falharam: "nada mudou" nesse caso não é conferência. O resumo
+separa status mudado, só nota e consulta falha. A escrita é por
+`rewriteSocialPosts` (lock), com a rede fora do lock. O `tiktok` continua em
 `FIRE_AND_FORGET_PLATFORMS` até uma edição real confirmar que a Buffer devolve
 o `externalLink` dos posts de foto: sem ele, todo `scheduled` vencido viraria
 alarme falso.
@@ -109,3 +114,9 @@ alarme falso.
 Conferir na conta, na primeira edição real, o carrossel diário e o semanal
 (quebras de linha, 4:5 com faixas, título do 4º post, CTA novo) e se o
 `externalLink` vem preenchido.
+
+O check 0k só confere a edição ANTERIOR (`find-last-edition-with-fb.ts`):
+carrossel de edição mais antiga que ficou `scheduled` (0k falhou naquele dia,
+Buffer fora) não é reconferido sozinho. Até haver varredura de janela, rodar
+`verify-tiktok-posts.ts --edition-dir` à mão na edição em questão (achado do
+review da PR #14941; não implementado).

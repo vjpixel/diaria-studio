@@ -76,6 +76,8 @@ export const TIKTOK_PHOTO_MAX_IMAGES = 35;
 export const TIKTOK_MAX_LEAD_HOURS = 36;
 
 const BIO_LINK_RE = /\bno link (?:da|na) bio\b|\bpelo link (?:da|na|no) (?:bio|perfil)\b|\blink (?:da|na) bio\b/gi;
+/** Sobra de "bio"/"link no perfil" na legenda semanal depois de `replaceBioLink`. */
+const WEEKLY_BIO_LEFTOVER_RE = /\b(bio|link no perfil)\b/i;
 const TERMINAL_PUNCT_RE = /[.!?…:;)"”»]$/u;
 /** Linha que termina em hashtag, URL ou emoji não ganha ponto (ponto colado quebra o link/a tag). */
 const NO_PUNCT_ENDING_RE = /(?:#[\p{L}\w-]+|https?:\/\/\S+|www\.\S+|\p{Extended_Pictographic}[\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}\p{Extended_Pictographic}]*)$/u;
@@ -135,6 +137,10 @@ export function buildTikTokCarouselCaption(rawBlock: string, opts: { titleLine?:
  */
 export function buildTikTokWeeklyCaption(instagramCaption: string): string {
   const plain = replaceBioLink(toSocialPostText(instagramCaption.replace(/\r\n/g, "\n")));
+  // Variante de "link da bio" que `BIO_LINK_RE` não cobre (ex.: copy nova do
+  // Instagram) mandaria o leitor a uma bio sem link (#13709): erro, nunca post.
+  const leftover = WEEKLY_BIO_LEFTOVER_RE.exec(plain);
+  if (leftover) throw new Error(`legenda semanal ainda cita "${leftover[0]}" depois da troca — a bio do TikTok não tem link (#13709)`);
   const blocks: string[] = [];
   for (const para of plain.split(/\n\s*\n/)) {
     const lines = para.split("\n").map(ensureTerminalPunctuation).filter(Boolean);

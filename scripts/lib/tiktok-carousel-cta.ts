@@ -82,6 +82,7 @@ export async function ensureTikTokCarouselCtaSlide(
 
   const failed = (cause: NonNullable<TikTokCtaSlideResult["cause"]>, reason: string): TikTokCtaSlideResult => {
     rmSync(path, { force: true });
+    rmSync(tiktokCtaStampPath(editionDir), { force: true });
     return { status: "failed", path, cause, reason };
   };
   const text = buildTikTokCarouselCtaText();

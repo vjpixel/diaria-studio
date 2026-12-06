@@ -295,6 +295,7 @@ import {
   cancelAndRecordReschedule,
   deleteFacebookScheduledPost,
   dropWeekendRotationLines,
+  outOfScopeRescheduleWarning,
   planWeeklyReschedule,
   targetLabel,
   type RescheduleTarget,
@@ -2156,12 +2157,8 @@ async function runOneMode(
     );
     // #12397: o X grava no mesmo registro, mas quem o agenda é
     // prep-weekly-twitter.ts — o --reschedule não toca na entrada dele.
-    if (plan.outOfScope.length > 0) {
-      console.warn(
-        `AVISO ${destaqueKey}: --reschedule não mexe em ${plan.outOfScope.join(", ")} — o X e o TikTok (Buffer) seguem no horário antigo; ` +
-          `reagende-os à parte (prep-weekly-twitter.ts, prep-weekly-tiktok.ts) se precisar.`,
-      );
-    }
+    const outOfScopeWarning = outOfScopeRescheduleWarning(destaqueKey, plan.outOfScope);
+    if (outOfScopeWarning) console.warn(outOfScopeWarning);
   }
   const skipFacebook = fbPendingPages.length === 0;
   // #10458: entrada de falha do Facebook = uma por página pendente.
@@ -2818,7 +2815,6 @@ async function runOneMode(
   return true;
 }
 
-/** Pure (#12375): data de publicação do modo (AAAA-MM-DD) = `saturday` + `dayOffset`. */
 /**
  * #14859: variante do carrossel semanal para o TikTok, gravada em
  * `06-carousel-urls.json` → `tiktok` e lida por `prep-weekly-tiktok.ts`.
@@ -2853,6 +2849,7 @@ export async function buildWeeklyTikTokVariant(o: {
   }
 }
 
+/** Pure (#12375): data de publicação do modo (AAAA-MM-DD) = `saturday` + `dayOffset`. */
 export function publishIsoDateOf(saturday: string, dayOffset: number): string {
   const { year, month, day } = parseEditionDate(saturday);
   return new Date(Date.UTC(year, month - 1, day + dayOffset)).toISOString().slice(0, 10);

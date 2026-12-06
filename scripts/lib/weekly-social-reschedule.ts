@@ -61,6 +61,32 @@ export const WORKER_QUEUE_PLATFORMS = ["instagram", "threads", "linkedin"] as co
  */
 export const OUT_OF_SCOPE_PLATFORMS = ["twitter", "tiktok"] as const;
 
+/** Nome no aviso e script que reagenda cada plataforma fora do escopo. */
+const OUT_OF_SCOPE_INFO: Record<(typeof OUT_OF_SCOPE_PLATFORMS)[number], { name: string; script: string }> = {
+  twitter: { name: "o X", script: "prep-weekly-twitter.ts" },
+  tiktok: { name: "o TikTok (Buffer)", script: "prep-weekly-tiktok.ts" },
+};
+
+/**
+ * Pure (#14859): aviso do `--reschedule` com os nomes derivados das
+ * plataformas presentes em `outOfScope` (rótulos `plataforma (status)`), em
+ * vez de citar sempre o X e o TikTok. `null` quando não há nada fora do escopo.
+ */
+export function outOfScopeRescheduleWarning(destaqueKey: string, outOfScope: readonly string[]): string | null {
+  if (outOfScope.length === 0) return null;
+  const platforms = [...new Set(outOfScope.map((o) => o.split(" ")[0]))];
+  const infos = platforms.map(
+    (p) => OUT_OF_SCOPE_INFO[p as keyof typeof OUT_OF_SCOPE_INFO] ?? { name: p, script: "" },
+  );
+  const names = infos.map((i) => i.name).join(" e ");
+  const scripts = infos.map((i) => i.script).filter(Boolean);
+  const verb = infos.length > 1 ? "seguem" : "segue";
+  return (
+    `AVISO ${destaqueKey}: --reschedule não mexe em ${outOfScope.join(", ")} — ${names} ${verb} no horário antigo; ` +
+    `reagende à parte${scripts.length ? ` (${scripts.join(", ")})` : ""} se precisar.`
+  );
+}
+
 /**
  * #12397: status de entrada que prova (ou pode provar) que o post já saiu —
  * `verify-weekly-worker-dispatch.ts` promove `scheduled` para eles depois do
