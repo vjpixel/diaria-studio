@@ -36,6 +36,7 @@ import {
   type SocialDispatchInput,
 } from "../scripts/publish-retrospectiva-social.ts";
 import { readSocialPublished } from "../scripts/lib/social-published-store.ts";
+import { verifyWorkerDispatch, type FetchJsonFn } from "../scripts/verify-social-worker-dispatch.ts";
 
 process.env.DIARIA_QUIET_SCHEDULE_LOG = "1";
 
@@ -72,6 +73,13 @@ const cardsFor = (h: string) => ({
 const QUEUE_KEY = "queue:2026-12-05T12:00:00.000Z:60d2a8e7-969a-c0f1-264a-f54306fc00ef";
 const DLQ_KEY = "dlq:2026-12-05T12:00:00.000Z:60d2a8e7-969a-c0f1-264a-f54306fc00ef";
 const LAST_ERROR = "Instagram carrossel: media_publish HTTP 400: Media ID is not available (parent_id=18142870876757373)";
+const UUID = "60d2a8e7-969a-c0f1-264a-f54306fc00ef";
+/**
+ * Key do reenvio como o Worker a monta: o uuid vem da `idempotency_key`
+ * (rede + ciclo + história), então é o MESMO da entry que caiu na DLQ; só o
+ * horário muda.
+ */
+const reenvioKey = (scheduledAt: string) => `queue:${new Date(scheduledAt).toISOString()}:${UUID}`;
 
 let tmp: string;
 beforeEach(() => {
@@ -133,7 +141,7 @@ function opts(over: Partial<RunRetrospectivaSocialOptions> = {}) {
       },
       worker: async (ch, input) => {
         calls.push({ ch, input });
-        return { platform: ch, destaque: RETROSPECTIVA_SOCIAL_DESTAQUE, url: null, status: "scheduled", scheduled_at: input.scheduledAt, worker_queue_key: `queue:new-${ch}-${input.historia}` };
+        return { platform: ch, destaque: RETROSPECTIVA_SOCIAL_DESTAQUE, url: null, status: "scheduled", scheduled_at: input.scheduledAt, worker_queue_key: reenvioKey(input.scheduledAt) };
       },
       cancelWorker: async (key) => {
         cancels.push(key);
@@ -201,7 +209,7 @@ describe("#14860 — reconciliação pré-dispatch contra a DLQ do Worker", () =
       state: { status: "failed", reason: `reconciliação pré-dispatch (#14860): worker_dlq: ${LAST_ERROR}` },
     });
     const posts = readSocialPublished(retrospectivaSocialPublishedPath(tmp, "d1")).posts.filter((p) => p.platform === "instagram");
-    assert.ok(posts.some((p) => p.worker_queue_key === "queue:new-instagram-d1" && p.status === "scheduled"));
+    assert.ok(posts.some((p) => p.worker_queue_key === reenvioKey(SCHEDULE.d1.instagram) && p.status === "scheduled"));
     // Depois do reenvio o state volta a `done`.
     assert.equal(readRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(tmp), CICLO).channels["instagram:d1"]?.status, "done");
   });
@@ -301,6 +309,45 @@ describe("#14860 — reconciliação pré-dispatch contra a DLQ do Worker", () =
     });
     const r2 = await runRetrospectivaSocialDispatch(none.o);
     assert.match(r2.stateWriteErrors.join(), /gravada em nenhum arquivo — store .*NÃO gravado \(EIO store\).*state .*NÃO gravado \(EIO state\)/);
+  });
+
+  it("reenvio com o MESMO uuid: o verify pós-dispatch não casa a entry nova com a DLQ antiga, e a execução seguinte não a marca failed", async () => {
+    seedDoneWithScheduledIg();
+    const newKey = reenvioKey(SCHEDULE.d1.instagram);
+    // Worker real depois do reenvio: a entry nova na fila, a falha antiga ainda na DLQ (nunca é apagada).
+    const fetchJson: FetchJsonFn = async (url) =>
+      url.endsWith("/list") ? { count: 1, items: [{ key: newKey }] } : { count: 1, items: [{ key: DLQ_KEY, last_error: LAST_ERROR }] };
+    const { o, calls } = opts({
+      verifyWorker: (p) => verifyWorkerDispatch(p, "https://w", "t", fetchJson, new Date(NOW), { maxAttempts: 1 }),
+    });
+    const r = await runRetrospectivaSocialDispatch(o);
+    assert.equal(calls.length, 1);
+    assert.equal(r.results[0].action, "dispatched");
+    assert.equal(r.verifyError, null);
+    const ig = () => readSocialPublished(retrospectivaSocialPublishedPath(tmp, "d1")).posts.find((p) => p.platform === "instagram");
+    assert.equal(ig()?.worker_queue_key, newKey);
+    assert.equal(ig()?.status, "scheduled", "a entry nova não pode herdar a falha da DLQ antiga");
+    assert.equal(readRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(tmp), CICLO).channels["instagram:d1"]?.status, "done");
+
+    // Próxima execução: a DLQ ainda tem a falha antiga, com o mesmo uuid.
+    const next = opts();
+    const r2 = await runRetrospectivaSocialDispatch(next.o);
+    assert.deepEqual(r2.dlqReconciled, []);
+    assert.deepEqual(r2.warnings, []);
+    assert.equal(r2.results[0].action, "skipped");
+    assert.equal(next.calls.length, 0);
+    assert.equal(ig()?.status, "scheduled");
+  });
+
+  it("mesmo uuid, horário diferente da DLQ: não casa (dry-run segue skipped)", async () => {
+    seedDoneWithScheduledIg();
+    const { o } = opts({
+      dryRun: true,
+      fetchWorkerDlq: async () => [{ key: `dlq:2026-12-04T12:00:00.000Z:${UUID}`, last_error: LAST_ERROR }],
+    });
+    const r = await runRetrospectivaSocialDispatch(o);
+    assert.equal(r.results[0].action, "skipped");
+    assert.deepEqual(r.dlqReconciled, []);
   });
 
   it("sem post do Worker agendado no store: não consulta a DLQ", async () => {

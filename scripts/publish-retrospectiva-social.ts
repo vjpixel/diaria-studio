@@ -142,7 +142,7 @@ import {
   formatVerifySummary,
   fetchWorkerDlq,
   buildDlqIndex,
-  workerKeyId,
+  findDlqItem,
   reconcileWorkerEntry,
   type DlqIndex,
 } from "./verify-social-worker-dispatch.ts";
@@ -1187,7 +1187,8 @@ async function reconcileStoresWithWorkerDlq(
     const found: DlqReconciledPost[] = [];
     const posts = store.posts.map((p) => {
       const key = keys.find((k) => isCandidate(p, splitPostKey(k).channel));
-      if (!key || !dlq.has(workerKeyId(p.worker_queue_key as string))) return p;
+      // Uuid E horário (#14860): o reenvio reaproveita o uuid da entry que caiu na DLQ.
+      if (!key || !findDlqItem(dlq, p.worker_queue_key as string, p.scheduled_at)) return p;
       const { updated, changed } = reconcileWorkerEntry(p, new Set(), dlq, nowDate);
       if (!changed || (updated.status !== "failed" && updated.status !== "send_unknown")) return p;
       const reason = typeof updated.failure_reason === "string" ? updated.failure_reason : "worker_dlq";
