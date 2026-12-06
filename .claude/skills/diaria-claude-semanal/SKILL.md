@@ -97,7 +97,9 @@ página de release notes/changelog, pela página sem fragmento + dia de
    `pages_to_fetch`: as fontes sem feed, mais a página de cobertura
    (`coverage_page`) de cada feed que falhou ou não cobre a janela inteira
    (entrada mais antiga posterior ao início da janela, inclusive por corte do
-   teto de itens), registrado em `feed_errors`.
+   teto de itens), registrado em `feed_errors`. Lista também
+   `summaries_to_fetch` (#14854): os candidatos cujo `summary` veio vazio ou
+   curto (menos de 80 caracteres; o feed do blog do Claude chega sem texto).
 2. Para cada página de `pages_to_fetch`, ler com WebFetch e extrair os itens
    **publicados ou atualizados dentro da janela** (`window` do JSON), com a URL
    oficial de cada um, título, data (`published_at` ISO) e um resumo curto do
@@ -108,9 +110,16 @@ página de release notes/changelog, pela página sem fragmento + dia de
    sem ele, a 1ª entrada enviada marcaria a página inteira como "já enviada".
    Release notes de API e Agent SDK: só o que chega ao assinante. Releases do
    Claude Code: o feed traz o resumo truncado; ler a página do release (ou
-   `https://code.claude.com/docs/en/changelog`) e passar o texto completo no
-   `summary` do candidato, para o writer fazer um item por mudança relevante
-   (nunca um por versão). Gravar a lista num arquivo do scratchpad com o número
+   `https://code.claude.com/docs/en/changelog`) e passar no `summary` do
+   candidato os itens de Added/Changed relevantes ao usuário (o changelog de
+   uma semana passa de 150 mil caracteres e o WebFetch não devolve o texto
+   inteiro, #14854), para o writer fazer um item por mudança relevante (nunca
+   um por versão). Para cada candidato de `summaries_to_fetch`, ler a página
+   da `url` com WebFetch e remesclar o candidato com a MESMA `url`, `title`,
+   `published_at`, `source` e `section_hint`, e um `summary` com o que a
+   página anuncia e, quando ela disser em que planos o recurso vale, essa
+   frase copiada literal (é o trecho que o selo "Plano gratuito" exige,
+   #14538); na mesma URL vence o item mesclado. Gravar a lista num arquivo do scratchpad com o número
    da issue e sufixo aleatório (ex.: `paginas-14329-{random}.json`) e mesclar:
    `npx tsx scripts/claude-semanal-collect.ts --week {AAMMDD} --merge {arquivo}`.
    O merge passa pelos mesmos filtros: item sem data ou não oficial sai em
@@ -119,7 +128,8 @@ página de release notes/changelog, pela página sem fragmento + dia de
    gravada; sem `01-candidates.json` legível, ele busca os feeds de novo antes
    de mesclar.
 3. Imprimir um resumo: candidatos por fonte, já enviados, rejeitados, fora da
-   janela, `feed_errors` e o `banner`, se houver.
+   janela, `feed_errors`, quantos seguem em `summaries_to_fetch` depois do
+   merge (página que não abriu) e o `banner`, se houver.
 
 ## Passo 2 — Volume: nunca pular semana
 
