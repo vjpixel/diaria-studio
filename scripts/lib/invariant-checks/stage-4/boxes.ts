@@ -12,6 +12,7 @@ import { detectBoxSelectionConfigDrift, formatBoxSelectionDrift } from "../../bo
 import { aammddToIsoDate, readSnippetExpiry } from "../../shared/snippet-header.ts"; // #10174
 import { readSnippetFileRaw } from "../../shared/snippet-loader.ts"; // #10174
 import { findRawHtmlTag } from "../../shared/non-box-snippets.ts"; // #12202
+import { findPrivateClaudeLink } from "../../shared/private-claude-link.ts"; // #14825
 import type { InvariantViolation } from "../types.ts";
 import {
   extractBoxDivulgacao0,
@@ -238,6 +239,46 @@ export function checkBoxDivulgacaoRawHtml(editionDir: string): InvariantViolatio
           : "") +
         `reescrever o box em markdown no 02-reviewed.md.`,
       source_issue: "#12202",
+      severity: "error",
+      file: path,
+    });
+  }
+  return violations;
+}
+
+/**
+ * #14825: box de divulgação (slot 0-3) no `02-reviewed.md` com link do
+ * claude.ai que só abre logado na conta do editor (conversa, projeto,
+ * artefato não publicado). O leitor cairia numa tela de login. Caso que
+ * motivou: a caixa do quiz da 261207 (#14819) nasceu apontando para um
+ * artefato privado do Claude antes de o quiz ir para diar.ia.br/quiz/nivel-ia
+ * (#14820); o snippet vive em `data/snippets/` (#5227), fora do review de PR.
+ * Error, gate-blocking: o fix é trocar o link, nunca publicar assim.
+ */
+export function checkBoxDivulgacaoPrivateClaudeLink(editionDir: string): InvariantViolation[] {
+  const path = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(path)) return [];
+  const md = readFileSync(path, "utf8");
+  const slots: Array<{ n: 0 | 1 | 2 | 3; extract: (text: string) => string | null }> = [
+    { n: 0, extract: extractBoxDivulgacao0 },
+    { n: 1, extract: extractBoxDivulgacao1 },
+    { n: 2, extract: extractBoxDivulgacao2 },
+    { n: 3, extract: extractBoxDivulgacao3 },
+  ];
+  const violations: InvariantViolation[] = [];
+  for (const { n, extract } of slots) {
+    const boxText = extract(md);
+    if (!boxText) continue;
+    const link = findPrivateClaudeLink(boxText);
+    if (!link) continue;
+    violations.push({
+      rule: "box-divulgacao-private-claude-link",
+      message:
+        `Box de divulgação do slot ${n} aponta para ${link}, endereço do claude.ai que só abre ` +
+        `logado na conta do editor — o leitor cai numa tela de login. Fix: trocar pelo link ` +
+        `público (página em diar.ia.br ou artefato publicado em claude.ai/public/artifacts/…) no ` +
+        `snippet em data/snippets/ e no 02-reviewed.md.`,
+      source_issue: "#14825",
       severity: "error",
       file: path,
     });
