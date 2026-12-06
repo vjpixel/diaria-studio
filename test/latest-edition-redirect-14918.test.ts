@@ -80,6 +80,7 @@ describe("#14918 miolo puro", () => {
 describe("#14918 Worker /edicao", () => {
   it("GET → 302 pra edição mais recente do feed, com UTM, e conta o clique por rede", async () => {
     const counters: Record<string, string> = {};
+    const day = new Date().toISOString().slice(0, 10);
     const res = await worker.fetch(new Request(nextagsEditionLink()), workerEnv(new Response(FEED), counters));
     assert.equal(res.status, 302);
     const loc = new URL(res.headers.get("Location") ?? "");
@@ -87,7 +88,6 @@ describe("#14918 Worker /edicao", () => {
     assert.equal(loc.searchParams.get("utm_source"), "instagram");
     assert.equal(loc.searchParams.get("utm_medium"), "nextags");
     assert.equal(loc.searchParams.get("utm_campaign"), "edicao-chatbot");
-    const day = new Date().toISOString().slice(0, 10);
     assert.equal(counters[latestEditionClickCounterKey("instagram", day)], "1");
   });
 

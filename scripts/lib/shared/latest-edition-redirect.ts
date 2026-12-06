@@ -15,6 +15,10 @@
  * na pipeline. Feed ausente, ilegível ou com link fora de `https://diar.ia.br/p/{slug}`
  * → o redirect cai na home: o link nunca responde 404 nem leva a destino
  * arbitrário vindo do feed.
+ *
+ * Limite conhecido: o `feed.xml` é asset estático, atualizado pelo regen da home
+ * e publicado pelo deploy do site; entre o envio e o fim desse deploy o link
+ * ainda aponta para a edição anterior.
  */
 
 import { NEXTAGS_CAPTACAO_UTM, NEXTAGS_EDICAO_UTM } from "./utm-registry.ts";
