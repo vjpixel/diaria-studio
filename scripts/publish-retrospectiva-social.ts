@@ -52,6 +52,19 @@ import { loadDivulgacaoGrid, planDivulgacao } from "./divulgacao-slot-planner.ts
  * a entry antiga na fila do Worker ANTES de reenviar; Facebook/X exigem que o
  * editor remova o anterior na rede e confirme com `--old-cancelled canal[:dN]`.
  *
+ * ## Post do Worker que caiu na DLQ (#14860)
+ *
+ * Antes de decidir o que despachar, os posts de LinkedIn/Instagram/Threads com
+ * entry `scheduled` no store são conferidos contra o `GET /dlq` do Worker
+ * (só leitura). Entry na DLQ vira `failed` no store (com o `last_error` em
+ * `failure_reason`) e no state, e o post sai de novo SEM `--force` e sem
+ * DELETE da entry antiga (que já saiu da fila). `send_unknown:` na DLQ vira
+ * `send_unknown` (o post pode ter saído: segue vivo, nada reenviado). Os
+ * reconciliados saem em `dlq_reconciled`, em `warnings` e no run-log. No
+ * `--dry-run` a reconciliação vale só em memória (nada gravado). Worker
+ * inacessível ou sem credencial: aviso, e o comportamento de antes (nunca
+ * supõe DLQ).
+ *
  * ## Facebook em mais de uma página (#10458)
  *
  * O Facebook publica em CADA página habilitada de
@@ -124,7 +137,15 @@ import {
   retrospectivaLinkedInIdempotencyKey,
   type LinkedInPdfUploader,
 } from "./lib/linkedin-daily-document.ts"; // #12584 item 5 — documento PDF na página LinkedIn
-import { verifyWorkerDispatch, formatVerifySummary } from "./verify-social-worker-dispatch.ts";
+import {
+  verifyWorkerDispatch,
+  formatVerifySummary,
+  fetchWorkerDlq,
+  buildDlqIndex,
+  workerKeyId,
+  reconcileWorkerEntry,
+  type DlqIndex,
+} from "./verify-social-worker-dispatch.ts";
 import { WORKER_DESTAQUE_RE } from "./publish-artigo-especial-linkedin.ts";
 import { TWITTER_IMAGE_LIMIT } from "./prep-twitter-posts.ts";
 import { decideChannelAction, buildDoneChannelState, buildFailedChannelState, withChannelState } from "./lib/artigo-especial-state.ts";
@@ -154,6 +175,7 @@ import {
   retrospectivaFacebookPageTarget,
   retrospectivaFacebookStateKey,
   writeRetrospectivaDivulgacaoState,
+  type RetrospectivaDivulgacaoState,
   type RetrospectivaFacebookPageKey,
   type RetrospectivaHistoria,
   type RetrospectivaPostChannel,
@@ -315,6 +337,13 @@ export interface RunRetrospectivaSocialOptions {
   /** Credencial/Worker ausente por rede → motivo (checado só fora do dry-run). */
   missingCredentials: Partial<Record<RetrospectivaPostChannel, string>>;
   verifyWorker?: (published: SocialPublished) => Promise<{ updated: SocialPublished; changes: number; inQueue?: number }>;
+  /**
+   * #14860 — itens do `GET /dlq` do Worker (só leitura), pra reconciliar ANTES
+   * do dispatch os posts do Worker que o store dá como `scheduled`. Ausente =
+   * nenhuma reconciliação (testes antigos); lançar = Worker inacessível ou sem
+   * credencial (aviso, comportamento de antes).
+   */
+  fetchWorkerDlq?: () => Promise<ReadonlyArray<{ key: string; last_error?: unknown }>>;
   now?: number;
   /** Relógio da re-checagem de antecedência por post (default: `now` fixo, senão `Date.now`). */
   clock?: () => number;
@@ -335,8 +364,21 @@ export interface RunRetrospectivaSocialOptions {
 
 const DEFAULT_PLANNED_CHANNELS: ReadonlySet<RetrospectivaPostChannel> = new Set<RetrospectivaPostChannel>(["linkedin_pagina", "instagram", "threads"]);
 
+/** #14860 — post do Worker que o store dava como agendado e o Worker tem na DLQ. */
+export interface DlqReconciledPost {
+  key: RetrospectivaPostKey;
+  workerQueueKey: string;
+  /** `failed` = retentável sem `--force`; `send_unknown` = o post pode ter saído (nada reenviado). */
+  status: "failed" | "send_unknown";
+  reason: string;
+  /** Store e state gravados (`false` no `--dry-run`, ou se a escrita falhou). */
+  persisted: boolean;
+}
+
 export interface RunRetrospectivaSocialResult {
   results: SocialPostResult[];
+  /** #14860 — posts reconciliados contra a DLQ antes do dispatch. */
+  dlqReconciled: DlqReconciledPost[];
   legacyLinkedin: LegacyLinkedinResult;
   /** Avisos que não barram (ex: dia útil sem edição diária ainda — #9508). */
   warnings: string[];
@@ -608,6 +650,16 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
     RETROSPECTIVA_HISTORIAS.map((h) => [h, readSocialPublished(retrospectivaSocialPublishedPath(o.cycleDir, h))]),
   );
   const results: SocialPostResult[] = [];
+  const warnings: string[] = [];
+  const stateWriteErrors: string[] = [];
+  const dlqReconciled: DlqReconciledPost[] = [];
+  if (o.fetchWorkerDlq) {
+    const r = await reconcileStoresWithWorkerDlq(o, stores, state, o.fetchWorkerDlq);
+    state = r.state;
+    dlqReconciled.push(...r.reconciled);
+    warnings.push(...r.warnings);
+    stateWriteErrors.push(...r.writeErrors);
+  }
   const active: DispatchUnit[] = [];
   // Indexado pelo `stateKey` da unidade (único por página no Facebook).
   const liveOnForce = new Map<RetrospectivaStateKey, PostEntry>();
@@ -665,13 +717,12 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
   const legacy = findLegacyLinkedinSingle(readSocialPublished(legacyPath));
   const linkedinActive = active.some((u) => u.channel === "linkedin_pagina");
   let legacyResult: LegacyLinkedinResult = { action: "none" };
-  if (active.length === 0) return { results, legacyLinkedin: legacyResult, verifyError: null, stateWriteErrors: [], warnings: [] };
+  if (active.length === 0) return { results, dlqReconciled, legacyLinkedin: legacyResult, verifyError: null, stateWriteErrors, warnings };
 
   const schedule = await o.resolveScheduledAts(active.map((u) => u.key));
   const clock = o.clock ?? (() => o.now ?? Date.now());
   const now = clock();
   const errors: string[] = [];
-  const warnings: string[] = [];
 
   // Pré-voo de TODOS os posts ativos — qualquer problema aborta antes do 1º
   // dispatch e antes do upload das imagens.
@@ -834,10 +885,9 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
           text: unitText(u),
         });
     }
-    return { results, legacyLinkedin: legacyResult, verifyError: null, stateWriteErrors: [], warnings };
+    return { results, dlqReconciled, legacyLinkedin: legacyResult, verifyError: null, stateWriteErrors, warnings };
   }
 
-  const stateWriteErrors: string[] = [];
   const record = (key: RetrospectivaStateKey, ok: boolean, reason: string | null, entry: PostEntry | null) => {
     const at = new Date().toISOString();
     try {
@@ -1065,7 +1115,114 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
       }
     }
   }
-  return { results, legacyLinkedin: legacyResult, verifyError: verifyErrors.length > 0 ? verifyErrors.join(" | ") : null, stateWriteErrors, warnings };
+  return {
+    results,
+    dlqReconciled,
+    legacyLinkedin: legacyResult,
+    verifyError: verifyErrors.length > 0 ? verifyErrors.join(" | ") : null,
+    stateWriteErrors,
+    warnings,
+  };
+}
+
+/**
+ * #14860 — reconcilia, ANTES do dispatch, os posts do Worker
+ * (LinkedIn/Instagram/Threads) pedidos nesta execução cuja entry o store dá
+ * como `scheduled`: entry que o Worker tem na DLQ vira `failed` no store (via
+ * `reconcileWorkerEntry`, com o `last_error` em `failure_reason`) e no state
+ * — retentável sem `--force`, e fora de `findLiveSocialDispatch`, então o
+ * reenvio não tenta cancelar a entry antiga. `send_unknown:` na DLQ vira
+ * `send_unknown` no store e o state fica como está (o post pode ter saído).
+ *
+ * Só a DLQ conta: ausência da fila NÃO vira `published` aqui (lag do KV,
+ * #6016; prova fraca, #13008). DLQ ilegível/inacessível = aviso e nada
+ * muda (nunca supõe DLQ). No dry-run a mudança fica só em memória.
+ */
+async function reconcileStoresWithWorkerDlq(
+  o: RunRetrospectivaSocialOptions,
+  stores: Map<RetrospectivaHistoria, SocialPublished>,
+  stateIn: RetrospectivaDivulgacaoState,
+  fetchDlq: () => Promise<ReadonlyArray<{ key: string; last_error?: unknown }>>,
+): Promise<{ state: RetrospectivaDivulgacaoState; reconciled: DlqReconciledPost[]; warnings: string[]; writeErrors: string[] }> {
+  let state = stateIn;
+  const reconciled: DlqReconciledPost[] = [];
+  const warnings: string[] = [];
+  const writeErrors: string[] = [];
+  const isCandidate = (p: PostEntry, ch: RetrospectivaPostChannel) =>
+    p.platform === RETROSPECTIVA_SOCIAL_PLATFORM[ch] &&
+    p.destaque === RETROSPECTIVA_SOCIAL_DESTAQUE &&
+    p.status === "scheduled" &&
+    typeof p.worker_queue_key === "string" &&
+    p.worker_queue_key.length > 0;
+  const candidates = o.posts.filter((k) => {
+    const { channel, historia } = splitPostKey(k);
+    return WORKER_CHANNELS.has(channel) && stores.get(historia)!.posts.some((p) => isCandidate(p, channel));
+  });
+  if (candidates.length === 0) return { state, reconciled, warnings, writeErrors };
+
+  let dlq: DlqIndex;
+  try {
+    const items = await fetchDlq();
+    if (!Array.isArray(items)) throw new Error("resposta do GET /dlq sem lista de itens");
+    dlq = buildDlqIndex(items);
+  } catch (e) {
+    warnings.push(
+      `reconciliação com a DLQ do Worker NÃO rodou (${(e as Error).message}) — ${candidates.join(", ")} seguem como o store registra ` +
+        "(agendados); se algum caiu na DLQ, não dá pra saber daqui (#14860)",
+    );
+    return { state, reconciled, warnings, writeErrors };
+  }
+
+  const nowDate = new Date(o.now ?? Date.now());
+  const at = nowDate.toISOString();
+  for (const h of RETROSPECTIVA_HISTORIAS) {
+    const keys = candidates.filter((k) => splitPostKey(k).historia === h);
+    if (keys.length === 0) continue;
+    const store = stores.get(h)!;
+    const found: DlqReconciledPost[] = [];
+    const posts = store.posts.map((p) => {
+      const key = keys.find((k) => isCandidate(p, splitPostKey(k).channel));
+      if (!key || !dlq.has(workerKeyId(p.worker_queue_key as string))) return p;
+      const { updated, changed } = reconcileWorkerEntry(p, new Set(), dlq, nowDate);
+      if (!changed || (updated.status !== "failed" && updated.status !== "send_unknown")) return p;
+      const reason = typeof updated.failure_reason === "string" ? updated.failure_reason : "worker_dlq";
+      found.push({ key, workerQueueKey: p.worker_queue_key as string, status: updated.status, reason, persisted: false });
+      return updated;
+    });
+    if (found.length === 0) continue;
+    const updatedStore: SocialPublished = { ...store, posts };
+    stores.set(h, updatedStore);
+    for (const f of found) {
+      const cur = state.channels[f.key];
+      // `skipped` é decisão do editor; `failed` já é retentável.
+      if (f.status === "failed" && cur?.status !== "skipped") {
+        state = withChannelState(state, f.key, buildFailedChannelState(at, `reconciliação pré-dispatch (#14860): ${f.reason}`));
+      }
+    }
+    let persisted = false;
+    if (!o.dryRun) {
+      try {
+        const publishedPath = retrospectivaSocialPublishedPath(o.cycleDir, h);
+        writeFileSync(publishedPath, JSON.stringify(updatedStore, null, 2) + "\n", "utf8");
+        writeRetrospectivaDivulgacaoState(retrospectivaDivulgacaoStatePath(o.cycleDir), state);
+        persisted = true;
+      } catch (e) {
+        writeErrors.push(`${h}: reconciliação com a DLQ não gravada (${(e as Error).message}) — o store segue dizendo "agendado" (#14860).`);
+      }
+    }
+    for (const f of found) {
+      f.persisted = persisted;
+      reconciled.push(f);
+      warnings.push(
+        f.status === "failed"
+          ? `${f.key}: o post agendado (${f.workerQueueKey}) caiu na DLQ do Worker e NÃO saiu — ${f.reason}. ` +
+              `Marcado failed${persisted ? "" : " (só nesta execução, nada gravado)"}: sai de novo nesta execução, sem --force (#14860)`
+          : `${f.key}: o post agendado (${f.workerQueueKey}) está na DLQ como envio ambíguo — ${f.reason}. ` +
+              "O post PODE ter saído: confira o perfil; nada reenviado (#14860)",
+      );
+    }
+  }
+  return { state, reconciled, warnings, writeErrors };
 }
 
 /**
@@ -1450,6 +1607,12 @@ async function main(): Promise<void> {
       cancelWorker: (key) => deleteFromWorkerQueue(workerUrl, workerToken, key, "publish-retrospectiva-social"),
     },
     verifyWorker: (p) => verifyWorkerDispatch(p, workerUrl, workerToken),
+    // #14860: só leitura (`GET /dlq`). Sem Worker configurado, lança: a
+    // reconciliação vira aviso e o comportamento é o de antes.
+    fetchWorkerDlq: async () => {
+      if (!workerUrl || !workerToken) throw new Error("Worker não configurado (DIARIA_LINKEDIN_CRON_URL/_TOKEN)");
+      return (await fetchWorkerDlq(workerUrl, workerToken)).items;
+    },
     // #10819: `resolveScheduledAts` acima planeja as 5 redes contra a grade.
     plannedChannels: new Set(RETROSPECTIVA_POST_CHANNELS),
     dailyEditionCheck: (aammdd) => {
@@ -1471,6 +1634,21 @@ async function main(): Promise<void> {
   for (const w of r.warnings) {
     console.error(`AVISO: ${w}`);
     logEvent({ edition: cycle, stage: null, agent: "publish-retrospectiva-social", level: "warn", message: w }, ROOT);
+  }
+  // #14860: post que o store dava como agendado e o Worker tem na DLQ — um
+  // evento por post, com a chave da fila e o motivo, pro /diaria-log achar.
+  for (const d of r.dlqReconciled) {
+    logEvent(
+      {
+        edition: cycle,
+        stage: null,
+        agent: "publish-retrospectiva-social",
+        level: "warn",
+        message: `${d.key} reconciliado como ${d.status} pela DLQ do Worker (#14860)`,
+        details: { worker_queue_key: d.workerQueueKey, reason: d.reason, persisted: d.persisted, dry_run: dryRun },
+      },
+      ROOT,
+    );
   }
   const sched = schedule as RetrospectivaPostSchedule | null;
   if (values["at"] && sched) {
@@ -1543,6 +1721,7 @@ async function main(): Promise<void> {
         preview_html: previewHtml,
         preview_error: previewError,
         warnings: r.warnings,
+        dlq_reconciled: r.dlqReconciled,
         results: r.results,
         verify_error: r.verifyError,
         state_write_errors: r.stateWriteErrors,
