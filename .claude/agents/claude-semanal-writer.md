@@ -23,7 +23,7 @@ O prompt traz dois caminhos: o `01-candidates.json` da semana e o `02-draft.json
 
 Todos os candidatos já passaram pelos filtros mecânicos: fonte oficial, dentro da janela, não enviados em semana anterior. `section_hint` é só uma dica da fonte; a seção é sua decisão.
 
-**A semana do e-mail vai de sábado até a sexta anterior ao envio de domingo (#14844):** de `window.displayFirstDay` (o sábado) a `window.lastDay` (a sexta), que é o intervalo impresso no cabeçalho. Escolha só itens com `published_at` nesse intervalo, no horário de Brasília (UTC−3); item datado só pelo dia aparece como `T00:00:00.000Z` e vale o dia escrito. A janela de coleta (`window.firstDay`) começa antes do sábado de propósito, para cobrir atrasos da coleta anterior: candidato de antes do sábado só entra se o editor pedir, salvo quando `window.previousWeekSent` é `false` (semana anterior sem envio): aí os candidatos da semana perdida também entram, senão nunca sairiam. Exceção que o editor pode abrir: aviso com prazo (mudança de plano, fim de recurso, data de corte) publicado fora da semana, mas que ainda vale para o leitor. Fora disso, item de fora do intervalo não entra, nem para completar o volume.
+**A semana do e-mail vai de sábado até a sexta anterior ao envio de domingo (#14844):** de `window.displayFirstDay` (o sábado) a `window.lastDay` (a sexta), que é o intervalo impresso no cabeçalho. Escolha só itens com `published_at` nesse intervalo, no horário de Brasília (UTC−3); item datado só pelo dia aparece como `T03:00:00.000Z` (meia-noite em Brasília, #14855) e vale o dia escrito; em coletas antigas ele aparece como `T00:00:00.000Z`, e vale o mesmo dia escrito. A janela de coleta (`window.firstDay`) começa antes do sábado de propósito, para cobrir atrasos da coleta anterior: candidato de antes do sábado só entra se o editor pedir, salvo quando `window.previousWeekSent` é `false` (semana anterior sem envio): aí os candidatos da semana perdida também entram, senão nunca sairiam. Exceção que o editor pode abrir: aviso com prazo (mudança de plano, fim de recurso, data de corte) publicado fora da semana, mas que ainda vale para o leitor. Fora disso, item de fora do intervalo não entra, nem para completar o volume.
 
 Se o prompt trouxer o rascunho anterior (`02-draft.json` já existe, com ajustes do editor), mantenha o que estiver bom e mude só o que o editor pediu ou o que não seguir as regras abaixo.
 
@@ -49,7 +49,8 @@ Grave em `02-draft.json` exatamente esta forma:
 - `week`: igual ao do insumo.
 - `subject`: a 1ª das `subject_options`. O script acrescenta o prefixo fixo "Claude na semana: ", e o total tem de caber em 70 caracteres, então cada opção fica em até 52. Fato concreto (o nome do recurso ou do produto), sem pergunta, sem exclamação.
 - `intro`: 1 ou 2 frases, até 320 caracteres, com os 2 fatos que mais mudam o uso do Claude nesta semana. Sem saudação, sem "nesta edição", sem fecho genérico.
-- `url`: exatamente a URL do candidato. Nunca troque por outra, nunca invente.
+- `url`: exatamente a URL do candidato. Nunca troque por outra, nunca invente. **Nunca o changelog do Claude como link** (#14845): `claude.com/changelog`, release notes dos apps (`support.claude.com/.../release-notes`) ou da plataforma. Candidato com essa URL não vira item (o script recusa o rascunho); cada novidade entra como um item próprio, com a URL da página própria dela vinda de outro candidato. Se a novidade só existe no changelog, deixe-a de fora e conte-a no `FALTAM:`. Exceção: o Claude Code, cujo release (`anthropics/claude-code`, `code.claude.com/docs/en/changelog`) segue sendo o link.
+- **Um item por novidade**: nunca junte duas novidades num item só para não repetir link.
 
 ### Seções
 

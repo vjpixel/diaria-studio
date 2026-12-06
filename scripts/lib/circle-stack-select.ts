@@ -242,9 +242,9 @@ function byScore(a: StackScoredCandidate, b: StackScoredCandidate): number {
  *   seção (`SECTION_BONUS`) — ou seja, que casaram pelo menos 1 termo de
  *   interesse; o bônus sozinho não basta.
  * - lançamentos / use melhor: só link do SITE DO FABRICANTE (#11004 —
- *   `isManufacturerUrl`, registro de `official-domains.ts`). Item dessas
- *   seções vindo de imprensa/blog pessoal/agregador é rebaixado ao radar,
- *   concorrendo sem o bônus de seção.
+ *   `isManufacturerUrl`, registro de `official-domains.ts`). Lançamento vindo
+ *   de imprensa/blog pessoal/agregador é rebaixado ao radar, concorrendo sem
+ *   o bônus de seção; item do Use Melhor nessa situação fica de fora (#14843).
  * - radar: itens com score > 0 e sinal de interesse (#12549: termo genérico só
  *   no corpo não basta; assunto de outro setor sem sinal específico fica fora);
  *   também recebe destaques que não entraram no topo.
@@ -292,15 +292,26 @@ export function selectCircleStack(
     all.filter((c) => c.section === "use_melhor" && c.score > SECTION_BONUS.use_melhor && isManufacturerUrl(c.url)),
     caps.useMelhor,
   );
-  // #11004: prático sem link do fabricante desce ao radar, sem o bônus da seção de origem.
+  // #11004: lançamento sem link do fabricante desce ao radar, sem o bônus da seção de origem.
+  // #14843 (pedido do editor, 05/12/2026): o Use Melhor da diária nunca desce ao
+  // Radar da Stack — entra no Use melhor (link do fabricante) ou fica de fora.
   const demoted = all
-    .filter((c) => practical(c) && c.kind !== "destaque" && !isManufacturerUrl(c.url))
+    .filter((c) => practical(c) && c.section !== "use_melhor" && c.kind !== "destaque" && !isManufacturerUrl(c.url))
     .map((c) => ({ ...c, score: c.score - (SECTION_BONUS[c.section] ?? 0) }));
+  // #14843: a mesma URL que saiu no Use Melhor de uma edição e no Radar de
+  // outra fica fora do Radar também (a dedup por URL acima guarda só uma versão).
+  const useMelhorUrls = new Set(
+    candidates.filter((c) => c.section === "use_melhor" && c.kind !== "destaque" && c.url).map((c) => normalizeUrl(c.url)),
+  );
   // #12549: o Radar exige sinal de interesse que não seja só termo genérico no
   // corpo, e fora assunto de outro setor sem sinal específico.
   const radar = take(
     [...all.filter((c) => c.section === "radar" || c.kind === "destaque"), ...demoted].filter(
-      (c) => c.score > 0 && c.signal !== "nenhum" && !c.offTopic,
+      (c) =>
+        c.score > 0 &&
+        c.signal !== "nenhum" &&
+        !c.offTopic &&
+        !(c.kind !== "destaque" && useMelhorUrls.has(normalizeUrl(c.url))),
     ),
     caps.radar,
   );

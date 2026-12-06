@@ -124,7 +124,9 @@ function mockGraph(opts: { publish?: PublishMode; containerStatus?: string; chil
         case "502": return new Response("<html>Bad Gateway</html>", { status: 502 });
         case "200-no-id": return new Response("{}", { status: 200 });
         case "200-not-json": return new Response("<html>", { status: 200 });
-        case "400": return new Response(JSON.stringify({ error: { message: "Media ID is not available" } }), { status: 400 });
+        // 400 definitivo genérico. O "Media ID is not available" repete o
+        // publish do carrossel desde o #14860 (ver instagram-threads-carousel-publish-not-ready-14860-14862.test.ts).
+        case "400": return new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100 } }), { status: 400 });
         default: return new Response(JSON.stringify({ id: `ig-media-${g.publishes}` }), { status: 200 });
       }
     }
