@@ -949,7 +949,7 @@ function failureLine(stdout: string): string {
 
 const CLARICE_HALT_REASON: Record<number, string> = {
   2: "CLARICE_API_KEY ausente",
-  3: "Clarice REST: HTTP non-2xx, timeout, rede ou TLS depois das tentativas",
+  3: "Clarice REST: HTTP non-2xx, timeout, rede ou TLS depois das tentativas, ou sonda de erro conhecido com 0 sugestões (#14849)",
   5: "Clarice REST: guard de staleness do --corrected-out (#5755)",
 };
 

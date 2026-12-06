@@ -162,7 +162,9 @@ describe("weekly-summaries-passes (#11065)", () => {
       const body = calls === 1 ? [{ from: "portugues", to: "português" }] : [];
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     }) as unknown as typeof fetch;
-    const r = await runClariceRest(d, { apiKey: "test", fetchImpl, policy: { maxAttempts: 1, timeoutMs: 1000, baseBackoffMs: 0 } });
+    // Sonda do #14849 desligada: este teste conta as chamadas POR RESUMO (a
+    // sonda tem teste próprio em test/clarice-probe-14849.test.ts).
+    const r = await runClariceRest(d, { apiKey: "test", fetchImpl, policy: { maxAttempts: 1, timeoutMs: 1000, baseBackoffMs: 0 }, probe: false });
     assert.equal(calls, 2);
     assert.ok(r.ok);
     assert.match(d.items[0].summary, /português/);

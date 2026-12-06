@@ -274,7 +274,8 @@ describe("#12693 — motivo da falha no REST da Clarice", () => {
     try {
       await main().catch((e: { __mockExit?: boolean }) => { if (!e.__mockExit) throw e; });
       assert.equal(code, 3);
-      assert.equal(calls.n, 3, "TLS recusado ganha as 3 tentativas do --retry");
+      // #14849: 1 sonda (falha de rede só vira warn, o lote segue) + as 3 tentativas.
+      assert.equal(calls.n, 4, "sonda + TLS recusado ganha as 3 tentativas do --retry");
       const failure = JSON.parse(stdout[stdout.length - 1]) as { failure: { kind: string; code: string } };
       assert.equal(failure.failure.kind, "tls");
       assert.equal(failure.failure.code, "SELF_SIGNED_CERT_IN_CHAIN");

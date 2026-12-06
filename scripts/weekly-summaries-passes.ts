@@ -23,6 +23,8 @@
  *                                      mantém o texto humanizado (sem halt — o
  *                                      texto é curto e o editor revisa no gate).
  *              --rest que falha também cai no registro de falha, sem abortar.
+ *              O --rest manda antes uma sonda com erro conhecido (#14849): 0
+ *              sugestões nela também é falha, nunca "resumos sem erro".
  *              Aborta (exit 2) se `summary` divergir da saída do último passe
  *              (ajuste manual): reaplicar sobre `summary_humanized` descartaria
  *              o ajuste. Recuperação: rodar `humanized` de novo, depois `clarice`.
@@ -59,7 +61,12 @@ import "dotenv/config";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { applyClariceSuggestions, type ClariceSuggestion } from "./clarice-apply.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
-import { withClariceRetry, type RetryPolicy, DEFAULT_RETRY_POLICY } from "./lib/diaria/clarice-correct-engine.ts";
+import {
+  withClariceRetry,
+  assertClariceProbeDetects,
+  type RetryPolicy,
+  DEFAULT_RETRY_POLICY,
+} from "./lib/diaria/clarice-correct-engine.ts";
 import { validateWeeklySummary, type WeeklySummariesFile } from "./lib/weekly-summaries.ts";
 
 export function loadSummariesFile(path: string): WeeklySummariesFile {
@@ -244,11 +251,24 @@ export function markClariceFailed(data: WeeklySummariesFile, reason: string): vo
  */
 export async function runClariceRest(
   data: WeeklySummariesFile,
-  opts: { apiKey: string; fetchImpl?: typeof fetch; policy?: RetryPolicy; sleepFn?: (ms: number) => Promise<void> },
+  opts: {
+    apiKey: string;
+    fetchImpl?: typeof fetch;
+    policy?: RetryPolicy;
+    sleepFn?: (ms: number) => Promise<void>;
+    /** #14849 — `false` pula a sonda de erro conhecido (default: ligada). */
+    probe?: boolean;
+  },
 ): Promise<{ ok: true; applied: number; skipped: number } | { ok: false; reason: string }> {
   requireHumanized(data);
   const byUrl: Record<string, ClariceSuggestion[]> = {};
   try {
+    // #14849 — sonda de erro conhecido antes do lote (só se há item a corrigir):
+    // 0 sugestões nela é o serviço respondendo sem revisar, e cai no registro
+    // de falha abaixo em vez de passar como "resumos sem erro".
+    if (opts.probe !== false && data.items.some((it) => !isFinalized(it))) {
+      await assertClariceProbeDetects({ apiKey: opts.apiKey, fetchImpl: opts.fetchImpl });
+    }
     for (const it of data.items) {
       if (isFinalized(it)) continue; // #11110: sem crédito de API pra item já corrigido
       const r = await withClariceRetry(
