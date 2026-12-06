@@ -120,6 +120,51 @@ function insideArithmetic(command, index) {
   return open !== -1 && before.indexOf("))", open) === -1;
 }
 
+/** Maior `i` com `arr[i] <= x` (`arr` crescente), ou -1. */
+function lastAtMost(arr, x) {
+  let lo = 0;
+  let hi = arr.length - 1;
+  let r = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] <= x) {
+      r = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return r;
+}
+
+/**
+ * Mesma resposta de `insideArithmetic(text, index)`, sem refazer a linha a
+ * cada chamada (#14876): com milhares de `<<` numa linha só, cada chamada
+ * cortava a linha do início até o marcador (custo quadrático). As posições
+ * de `\n`, `((` e `))` saem de uma passada; cada consulta é uma busca
+ * binária.
+ */
+function arithmeticProbe(text) {
+  const nls = [];
+  const opens = [];
+  const closes = [];
+  for (let p = text.indexOf("\n"); p !== -1; p = text.indexOf("\n", p + 1)) nls.push(p);
+  for (let p = text.indexOf("(("); p !== -1; p = text.indexOf("((", p + 1)) opens.push(p);
+  for (let p = text.indexOf("))"); p !== -1; p = text.indexOf("))", p + 1)) closes.push(p);
+  return (index) => {
+    const k = lastAtMost(nls, index - 1);
+    const lineStart = k === -1 ? 0 : nls[k] + 1;
+    // Último `((` inteiro antes de `index`, na mesma linha.
+    const o = lastAtMost(opens, index - 2);
+    if (o === -1 || opens[o] < lineStart) return false;
+    // Um `))` inteiro entre ele e `index` fecha a aritmética.
+    const c = lastAtMost(closes, index - 2);
+    return c === -1 || closes[c] < opens[o];
+  };
+}
+
+// Exportadas só para o teste de propriedade (`arithmeticProbe` responde igual
+// a `insideArithmetic` em todo índice, #14876).
+export { arithmeticProbe, insideArithmetic };
+
 /**
  * Fim de heredoc colado no `)` da substituição de comando (#14448, review):
  * `x=$(cat <<EOF\nbody\nEOF)\ngit -C ../wt commit` — o bash fecha o heredoc
@@ -131,17 +176,16 @@ function insideArithmetic(command, index) {
 export function splitHeredocCloseParen(command) {
   if (typeof command !== "string") return command;
   const startRe = /(?<!<)<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
-  const seen = new Set();
-  let out = command;
+  const plain = new Set();
+  const dashed = new Set();
   let m;
-  while ((m = startRe.exec(command)) !== null) {
-    const key = `${m[1]}${m[3]}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const indent = m[1] === "-" ? "[ \\t]*" : "";
-    out = out.replace(new RegExp(`^(${indent}${m[3]})[ \\t]*\\)`, "gm"), "$1\n)");
-  }
-  return out;
+  while ((m = startRe.exec(command)) !== null) (m[1] === "-" ? dashed : plain).add(m[3]);
+  if (plain.size === 0 && dashed.size === 0) return command;
+  // Uma passada só sobre as linhas (#14876): antes era um `replace` do texto
+  // inteiro por delimitador distinto, quadrático com milhares deles.
+  return command.replace(/^([ \t]*)([A-Za-z_][A-Za-z0-9_]*)[ \t]*\)/gm, (all, indent, word) =>
+    dashed.has(word) || (indent === "" && plain.has(word)) ? `${indent}${word}\n)` : all,
+  );
 }
 
 /** Delimitador que o regex dos helpers de heredoc (`stripHeredocSpans`,
@@ -211,9 +255,10 @@ export function normalizeHeredocDelimiters(command) {
     const line = lines[li];
     const markers = [];
     const re = /(?<!<)<<(-?)[ \t]*/g;
+    const inArith = line.includes("((") ? arithmeticProbe(line) : () => false;
     let m;
     while ((m = re.exec(line)) !== null) {
-      if (insideArithmetic(line, m.index)) continue;
+      if (inArith(m.index)) continue;
       const w = readHeredocWord(line, re.lastIndex);
       if (!w) continue;
       markers.push({
@@ -259,6 +304,238 @@ export function normalizeHeredocDelimiters(command) {
   return changed ? lines.join("\n") : command;
 }
 
+/** Caractere inserido entre os dois `<` de um `<<` que não é marcador de
+ * heredoc (#14876): nenhum helper casa `<\x01<`. */
+const LT_BREAK = "\x01";
+
+/** Palavras que, antes de `case`, ainda o deixam na posição de comando, na
+ * leitura aproximada de `neutralizeQuotedHeredocMarkers` (#14876). */
+const NEUTRALIZE_CASE_PREFIX_RE = /(?:^|[;&|(\n]|(?:^|[\s;&|(])(?:then|do|else|elif|if|while|until|time|!|\{))[ \t]*$/;
+
+/**
+ * `<<` que o bash não lê como heredoc (#14876): dentro de aspas simples ou
+ * duplas (`echo "use <<X here"`), de `$'…'`, de `${ … }`, de comentário, ou
+ * com o 1º `<` escapado (`\<<X`). Os helpers de heredoc (`stripHeredocSpans`,
+ * idêntico às cópias irmãs, paridade #7896; `normalizeHeredocDelimiters`;
+ * `keepShellHeredocBodies`; `splitHeredocCloseParen`) procuram o marcador
+ * por regex, sem ver aspas: com uma linha `X` mais adiante, tudo entre as
+ * duas sumia da checagem, inclusive um `git -C ../wt commit`. Este passe, só
+ * deste hook, roda antes deles e quebra esses `<<` com `LT_BREAK`, inserido
+ * entre os dois `<` (entre aspas, em comentário, em `\<<X` ou em `${ … }`).
+ * Texto entre aspas pode decidir diretório (`git -C "…"`), mas `<<` dentro de
+ * caminho ou de nome de comando não ocorre na prática.
+ *
+ * É um leitor aproximado do bash, linear: contextos aninhados de comando
+ * (topo, `$( … )`, crase), aspas duplas e `${ … }`; aspas simples e `$'…'`
+ * pulados de uma vez. Corpo de heredoc de verdade é pulado (é dado: um
+ * apóstrofo nele não abre aspa), com o fim lido como em
+ * `normalizeHeredocDelimiters` (aceita `EOF)`); o corpo de heredoc de shell
+ * é tratado de novo em `shellBodyText`. `$((a<<b))`/`((a<<b))` ficam como
+ * estão (`arithmeticProbe`, mesma regra de `insideArithmetic`). `case … in
+ * a) … esac` dentro de `$( … )` é acompanhado de forma simples (`case` na
+ * posição de comando abre, `esac` fecha), para o `)` do padrão não fechar a
+ * substituição. `'` dentro de `"${ … }"` é literal, como no bash; `$'…'` só
+ * é ANSI-C quando o `$` não foi escapado (`\$'`) nem fecha um `$$`.
+ *
+ * Na dúvida, o comportamento de antes: aspa simples sem par no nível de
+ * comando para o passe ali (o que vem depois fica sem quebra); contexto
+ * ainda aberto no fim (aspa, `$(`, crase, `${`) descarta TODAS as quebras
+ * feitas desde a abertura do contexto mais externo não fechado.
+ */
+export function neutralizeQuotedHeredocMarkers(command) {
+  if (typeof command !== "string" || !command.includes("<<")) return command;
+  const n = command.length;
+  /** Índices `p` com `command[p] === "<"` que recebem `LT_BREAK` depois. */
+  const hits = [];
+  const markPair = (p) => {
+    if (command[p] === "<" && command[p + 1] === "<") hits.push(p);
+  };
+  /** Quebra todo `<<` de `[a, b)`. */
+  const markSpan = (a, b) => {
+    for (let p = command.indexOf("<<", a); p !== -1 && p + 1 < b; p = command.indexOf("<<", p + 1)) hits.push(p);
+  };
+  /** Frames: `{ type: "cmd", end: null|")"|"`", start, depth, cases: number[] }`,
+   * `{ type: "dq" }` ou `{ type: "param", inDq }` (`inDq`: o `${` está dentro
+   * de aspas duplas, onde `'` é literal). Todo frame fora a raiz tem `at`, o
+   * índice onde o contexto abriu (usado no desfazer do fim). */
+  const stack = [{ type: "cmd", end: null, start: 0, depth: 0, cases: [] }];
+  /** `${` aberto em `i`, dentro do contexto `ctx`. */
+  const pushParam = (ctx, i) => {
+    stack.push({ type: "param", at: i, inDq: ctx.type === "dq" || (ctx.type === "param" && ctx.inDq) });
+  };
+  /** Heredocs abertos na linha corrente: `{ delim, dash }`. */
+  let pending = [];
+  const inArith = arithmeticProbe(command);
+  /** Índice logo depois do `'` que fecha a aspa simples aberta em `i`, ou -1.
+   * `ansiC`: é `$'…'`, onde `\'` não fecha (quem chama já viu o `$`; ler
+   * `command[i - 1]` errava em `\$'` e em `$$'`). */
+  const skipSingle = (i, ansiC) => {
+    let j = i + 1;
+    while (j < n) {
+      if (ansiC && command[j] === "\\") j += 2;
+      else if (command[j] === "'") return j + 1;
+      else j++;
+    }
+    return -1;
+  };
+  /** Pula os corpos dos heredocs pendentes, a partir do início de linha `pos`. */
+  const skipBodies = (pos) => {
+    const list = pending;
+    pending = [];
+    for (let k = 0; k < list.length; k++) {
+      const { delim, dash } = list[k];
+      let found = false;
+      while (pos <= n) {
+        const nl = command.indexOf("\n", pos);
+        const lineEnd = nl === -1 ? n : nl;
+        const line = command.slice(pos, lineEnd);
+        const lead = dash ? line.length - line.replace(/^[ \t]*/, "").length : 0;
+        const rest = line.slice(lead);
+        if (rest.startsWith(delim) && /^[ \t]*(?:\).*)?$/.test(rest.slice(delim.length))) {
+          found = true;
+          const after = rest.slice(delim.length);
+          if (k === list.length - 1 && after.includes(")")) return pos + lead + delim.length + after.indexOf(")");
+          pos = lineEnd + 1;
+          break;
+        }
+        if (nl === -1) return n;
+        pos = nl + 1;
+      }
+      if (!found) return n;
+    }
+    // `pos` é o início da linha depois do último fim; o `\n` dele já foi.
+    return pos;
+  };
+  let i = 0;
+  scan: while (i < n) {
+    const ctx = stack[stack.length - 1];
+    const ch = command[i];
+    if (ctx.type === "cmd") {
+      const atWordStart = i === ctx.start || /[\s;&|()<>]/.test(command[i - 1]);
+      if (ch === "\\") {
+        // `\<<X`: o 1º `<` é literal, o resto é `<X` (redireção). `\<<<X`
+        // fica: é `<` literal + heredoc `<<X`, que o ramo do `<` lê adiante.
+        if (command[i + 1] === "<" && command[i + 2] === "<" && command[i + 3] !== "<") hits.push(i + 1);
+        i += 2;
+      } else if (ch === "'" || (ch === "$" && command[i + 1] === "'")) {
+        const q = ch === "'" ? i : i + 1;
+        const j = skipSingle(q, ch === "$");
+        if (j === -1) break scan;
+        markSpan(q + 1, j - 1);
+        i = j;
+      } else if (ch === "$" && command[i + 1] === "$") {
+        // `$$` (PID): o 2º `$` não abre `$'…'` nem `$(`.
+        i += 2;
+      } else if (ch === '"') {
+        stack.push({ type: "dq", at: i });
+        i++;
+      } else if (ch === "`" && ctx.end === "`") {
+        stack.pop();
+        i++;
+      } else if (ch === "`") {
+        stack.push({ type: "cmd", end: "`", at: i, start: i + 1, depth: 0, cases: [] });
+        i++;
+      } else if (ch === "$" && command[i + 1] === "(") {
+        stack.push({ type: "cmd", end: ")", at: i, start: i + 2, depth: 0, cases: [] });
+        i += 2;
+      } else if (ch === "$" && command[i + 1] === "{") {
+        pushParam(ctx, i);
+        i += 2;
+      } else if (ch === "#" && atWordStart) {
+        const nl = command.indexOf("\n", i);
+        const end = nl === -1 ? n : nl;
+        markSpan(i, end);
+        i = end;
+      } else if (ch === "<" && command[i + 1] === "<") {
+        if (command[i + 2] === "<") {
+          i += 3;
+          continue;
+        }
+        if (inArith(i)) {
+          i += 2;
+          continue;
+        }
+        let j = i + 2;
+        const dash = command[j] === "-";
+        if (dash) j++;
+        while (command[j] === " " || command[j] === "\t") j++;
+        const w = readHeredocWord(command, j);
+        if (w) {
+          pending.push({ delim: w.delim, dash });
+          i = w.end;
+        } else i = j;
+      } else if (ch === "\n") {
+        i = pending.length > 0 ? skipBodies(i + 1) : i + 1;
+      } else if (ch === "(") {
+        ctx.depth++;
+        i++;
+      } else if (ch === ")") {
+        if (ctx.cases.length > 0 && ctx.cases[ctx.cases.length - 1] === ctx.depth) {
+          // `a)` do padrão de um `case`: não fecha nada.
+        } else if (ctx.depth === 0 && ctx.end === ")") stack.pop();
+        else if (ctx.depth > 0) ctx.depth--;
+        i++;
+      } else if ((ch === "c" || ch === "e") && atWordStart && /^(?:case|esac)(?=[\s;&|()]|$)/.test(command.slice(i, i + 5))) {
+        if (command.startsWith("case", i)) {
+          if (NEUTRALIZE_CASE_PREFIX_RE.test(command.slice(Math.max(ctx.start, i - 64), i))) ctx.cases.push(ctx.depth);
+        } else if (ctx.cases[ctx.cases.length - 1] === ctx.depth) ctx.cases.pop();
+        i += 4;
+      } else i++;
+    } else {
+      // Aspas duplas e `${ … }`: nenhum `<<` aqui é heredoc.
+      markPair(i);
+      if (ch === "\\") {
+        markPair(i + 1);
+        i += 2;
+      } else if (ch === '"' && ctx.type === "dq") {
+        stack.pop();
+        i++;
+      } else if (ch === "}" && ctx.type === "param") {
+        stack.pop();
+        i++;
+      } else if (ch === '"') {
+        stack.push({ type: "dq", at: i });
+        i++;
+      } else if (ctx.type === "param" && !ctx.inDq && (ch === "'" || (ch === "$" && command[i + 1] === "'"))) {
+        // Aspa simples só abre em `${ … }` fora de aspas duplas; em
+        // `"${x:-don't}"` o `'` é literal.
+        const q = ch === "'" ? i : i + 1;
+        const j = skipSingle(q, ch === "$");
+        if (j === -1) break scan;
+        markSpan(q + 1, j - 1);
+        i = j;
+      } else if (ch === "$" && command[i + 1] === "$") {
+        i += 2;
+      } else if (ch === "`") {
+        stack.push({ type: "cmd", end: "`", at: i, start: i + 1, depth: 0, cases: [] });
+        i++;
+      } else if (ch === "$" && command[i + 1] === "(") {
+        stack.push({ type: "cmd", end: ")", at: i, start: i + 2, depth: 0, cases: [] });
+        i += 2;
+      } else if (ch === "$" && command[i + 1] === "{") {
+        pushParam(ctx, i);
+        i += 2;
+      } else i++;
+    }
+  }
+  // Contexto ainda aberto no fim (aspa, `$(`, crase, `${`): saem TODAS as
+  // quebras desde a abertura do contexto mais externo não fechado
+  // (`stack[1].at`), para nada mudar onde a leitura é incerta. Aspa simples
+  // sem par no nível de comando já parou o passe (`break scan`) e mantém as
+  // quebras de antes dela.
+  const limit = stack.length > 1 ? stack[1].at : n;
+  const keep = hits.filter((p) => p < limit).sort((a, b) => a - b);
+  if (keep.length === 0) return command;
+  let out = "";
+  let last = 0;
+  for (const p of keep) {
+    if (p + 1 <= last) continue;
+    out += command.slice(last, p + 1) + LT_BREAK;
+    last = p + 1;
+  }
+  return out + command.slice(last);
+}
+
 /**
  * Comando shell em entradas na ordem em que aparecem (#14321):
  * `{ type: "seg", words, sep }` para cada comando simples (separados por
@@ -281,12 +558,16 @@ export function normalizeHeredocDelimiters(command) {
  * Exceção (#14495): heredoc que alimenta um shell (`bash <<EOF`, `sh <<EOF`,
  * `ssh h bash <<EOF`, `cat <<EOF | sh`, `source /dev/stdin <<EOF`) tem o corpo
  * EXECUTADO, então o corpo fica e é lido como comando
- * (`keepShellHeredocBodies`).
+ * (`keepShellHeredocBodies`). Antes de tudo, `<<` entre aspas, em comentário
+ * ou escapado deixa de parecer marcador (`neutralizeQuotedHeredocMarkers`,
+ * #14876).
  */
 export function shellEntries(rawCommand) {
   if (typeof rawCommand !== "string") return [];
   return tokenizeShell(
-    stripHeredocSpans(keepShellHeredocBodies(splitHeredocCloseParen(normalizeHeredocDelimiters(rawCommand)))),
+    stripHeredocSpans(
+      keepShellHeredocBodies(splitHeredocCloseParen(normalizeHeredocDelimiters(neutralizeQuotedHeredocMarkers(rawCommand)))),
+    ),
     true,
   );
 }
@@ -434,7 +715,49 @@ function shellReadsStdin(words, k) {
   return !isSource;
 }
 
-const HEREDOC_MARKER_SENTINEL = "__diaria_heredoc_14495__";
+const HEREDOC_MARKER_SENTINEL = "__diaria_heredoc_14495_";
+const HEREDOC_MARKER_SENTINEL_RE = /__diaria_heredoc_14495_(\d+)__/g;
+
+/**
+ * Para cada um dos `count` marcadores de `probe` (linha com o marcador `k`
+ * trocado pelo sentinela `k`), se o pipeline que o contém (comandos ligados
+ * por `|`/`|&`) tem um comando que executa o stdin como shell
+ * (`segmentRunsShell`). Uma passada só sobre a linha (#14876), com as mesmas
+ * regras da leitura por marcador de antes: entrada que não é segmento (`(`,
+ * `)`) e segmento que não termina em `|` reiniciam o pipeline enquanto o
+ * marcador não apareceu; depois dele, o pipeline vai até o 1º segmento que
+ * não termina em `|`.
+ */
+function shellHeredocMarkers(probe, count) {
+  const segs = [];
+  /** Índice do 1º segmento de cada pipeline em formação. */
+  let start = 0;
+  const firstSeg = new Array(count).fill(-1);
+  const startOf = [];
+  for (const e of tokenizeShell(probe)) {
+    if (e.type !== "seg") {
+      start = segs.length;
+      continue;
+    }
+    const s = segs.length;
+    startOf.push(start);
+    for (const w of e.words) {
+      for (const mm of w.matchAll(HEREDOC_MARKER_SENTINEL_RE)) {
+        const k = Number(mm[1]);
+        if (k < count && firstSeg[k] === -1) firstSeg[k] = s;
+      }
+    }
+    segs.push({ runs: segmentRunsShell(e.words.filter((w) => !w.includes(HEREDOC_MARKER_SENTINEL))), sep: e.sep });
+    if (e.sep !== "|") start = segs.length;
+  }
+  // `runsBefore[s]`: quantos dos segmentos `0..s-1` rodam shell.
+  const runsBefore = [0];
+  for (const seg of segs) runsBefore.push(runsBefore[runsBefore.length - 1] + (seg.runs ? 1 : 0));
+  // `endOf[s]`: último segmento do pipeline que passa por `s`.
+  const endOf = new Array(segs.length);
+  for (let s = segs.length - 1; s >= 0; s--) endOf[s] = segs[s].sep !== "|" || s === segs.length - 1 ? s : endOf[s + 1];
+  return firstSeg.map((s) => s !== -1 && runsBefore[endOf[s] + 1] - runsBefore[startOf[s]] > 0);
+}
 
 /**
  * #14495: tira o marcador `<<EOF` dos heredocs cujo corpo é EXECUTADO por um
@@ -463,32 +786,34 @@ export function keepShellHeredocBodies(command) {
   const startRe = /(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g;
   const markerRe = /(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g;
   const keep = [];
+  /** Marcadores de heredoc por linha, na ordem: `{ lineStart, nl, ms }`. */
+  const lines = [];
+  const inArith = arithmeticProbe(command);
   let m;
   while ((m = startRe.exec(command)) !== null) {
-    if (insideArithmetic(command, m.index)) continue;
-    const lineStart = command.lastIndexOf("\n", m.index - 1) + 1;
-    const nl = command.indexOf("\n", m.index);
-    const line = command.slice(lineStart, nl === -1 ? command.length : nl);
-    const rel = m.index - lineStart;
-    const probe = `${line.slice(0, rel).replace(markerRe, " ")} ${HEREDOC_MARKER_SENTINEL} ${line
-      .slice(rel + m[0].length)
-      .replace(markerRe, " ")}`;
-    // Pipeline (comandos ligados por `|`/`|&`) que contém o marcador.
-    let pipeline = [];
-    let found = false;
-    for (const e of tokenizeShell(probe)) {
-      if (e.type !== "seg") {
-        if (!found) pipeline = [];
-        continue;
-      }
-      pipeline.push(e.words.filter((w) => !w.includes(HEREDOC_MARKER_SENTINEL)));
-      if (e.words.some((w) => w.includes(HEREDOC_MARKER_SENTINEL))) found = true;
-      if (e.sep !== "|") {
-        if (found) break;
-        pipeline = [];
-      }
+    if (inArith(m.index)) continue;
+    const last = lines[lines.length - 1];
+    // Mesma linha do marcador anterior: nenhum `\n` entre os dois (sem
+    // `lastIndexOf` para trás a cada marcador, quadrático numa linha longa).
+    if (last && (last.nl === -1 || last.nl > m.index)) last.ms.push(m);
+    else {
+      const lineStart = command.lastIndexOf("\n", m.index - 1) + 1;
+      lines.push({ lineStart, nl: command.indexOf("\n", m.index), ms: [m] });
     }
-    keep.push({ m, kept: found && pipeline.some(segmentRunsShell), lineStart, nl });
+  }
+  // Uma tokenização por LINHA, não por marcador (#14876): com milhares de
+  // marcadores na mesma linha, refazer a linha inteira para cada um tinha
+  // custo quadrático (4000 `<<A` levavam ~4 s, e o hook roda em todo Bash).
+  // Cada marcador da linha vira um sentinela numerado (os `<<` fora de `ms`,
+  // como os de `$((a<<b))`, que o filtro `inArith` acima pulou, viram espaço,
+  // como antes), e o pipeline de cada um sai de uma passada só.
+  for (const { lineStart, nl, ms } of lines) {
+    const line = command.slice(lineStart, nl === -1 ? command.length : nl);
+    const ids = new Map(ms.map((mm, k) => [mm.index - lineStart, k]));
+    const probe = line.replace(markerRe, (s, _q, off) =>
+      ids.has(off) ? ` ${HEREDOC_MARKER_SENTINEL}${ids.get(off)}__ ` : " ",
+    );
+    for (const [k, kept] of shellHeredocMarkers(probe, ms.length).entries()) keep.push({ m: ms[k], kept, lineStart, nl });
   }
   // Sem nenhum corpo de shell, as linhas com 2+ heredocs ainda passam por
   // aqui (#14870): `stripHeredocSpans` (idêntico às cópias irmãs) só tira o
@@ -522,8 +847,12 @@ export function keepShellHeredocBodies(command) {
     for (const { m, kept } of onLine) {
       edits.push([m.index, m.index + m[0].length, " "]);
       const indent = m[0].startsWith("<<-") ? "[ \\t]*" : "";
-      const term = pos <= command.length ? new RegExp(`^${indent}${m[2]}[ \\t]*$`, "m").exec(command.slice(pos)) : null;
-      const bodyEnd = term ? pos + term.index : command.length;
+      // Busca a partir de `pos` sem copiar o resto do texto (#14876). `pos`
+      // é sempre início de linha, então o `^` multilinha casa igual.
+      const termRe = new RegExp(`^${indent}${m[2]}[ \\t]*$`, "gm");
+      termRe.lastIndex = pos;
+      const term = pos <= command.length ? termRe.exec(command) : null;
+      const bodyEnd = term ? term.index : command.length;
       const after = term ? bodyEnd + term[0].length : command.length;
       // O corpo de shell roda num processo filho: um `cd` lá dentro não muda
       // o diretório dos comandos depois do heredoc, daí o `( … )` (review da
@@ -559,7 +888,7 @@ export function keepShellHeredocBodies(command) {
 function shellBodyText(body) {
   // O marcador aninhado sai também: sobrando no texto, o `stripHeredocSpans`
   // de fora o leria de novo e apagaria o que vem depois do `)`.
-  const text = stripHeredocSpans(keepShellHeredocBodies(normalizeHeredocDelimiters(body))).replace(/(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g, " ");
+  const text = stripHeredocSpans(keepShellHeredocBodies(normalizeHeredocDelimiters(neutralizeQuotedHeredocMarkers(body)))).replace(/(?<!<)<<-?\s*(['"]?)[A-Za-z_][A-Za-z0-9_]*\1/g, " ");
   const n = text.length;
   let out = "";
   let i = 0;
@@ -1031,6 +1360,14 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
         inWord = true;
         wordQuoted = true;
       }
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && next === "$") {
+      // `$$` (PID): o 2º `$` não abre `$'…'` (#14876, review da PR #14883).
+      word += "$$";
+      inWord = true;
+      rawDollarAt = i + 1;
       i += 2;
       continue;
     }
