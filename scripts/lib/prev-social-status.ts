@@ -77,6 +77,8 @@ export interface SocialPostLike {
   scheduled_at?: string | null;
   url?: string | null;
   failure_reason?: string | null;
+  /** #14897 — motivo de uma entry `skipped` (ex.: `deferred_lead: dueAt ...` do TikTok). */
+  reason?: string | null;
   /** #13076 — `published` com prova de disparo que a reconciliação não achou no feed (#13074). */
   feed_absent_at?: string | null;
   feed_absent_reason?: string | null;
@@ -87,7 +89,29 @@ export interface PrevSocialFinding {
   destaque: string;
   status: string;
   scheduled_at: string | null;
-  reason: "failed" | "overdue-pollable" | "send-unknown" | "absent-from-feed" | "published-absent-from-feed";
+  reason:
+    | "failed"
+    | "overdue-pollable"
+    | "send-unknown"
+    | "absent-from-feed"
+    | "published-absent-from-feed"
+    | "deferred-never-rerun";
+}
+
+/** Prefixo do `reason` que `prep-tiktok-posts.ts` grava no post adiado pelo horizonte da fila da Buffer (#14859). */
+export const DEFERRED_LEAD_PREFIX = "deferred_lead:";
+
+/**
+ * #14897 — extrai o `dueAt` de um `reason` `deferred_lead: dueAt <ISO> ...`.
+ * A entry adiada é gravada com `scheduled_at: null`; o horário só vive no
+ * texto do motivo. `null` quando o formato não casa ou a data não é válida.
+ */
+export function parseDeferredLeadDueAt(reason: string | null | undefined): string | null {
+  if (typeof reason !== "string" || !reason.startsWith(DEFERRED_LEAD_PREFIX)) return null;
+  const m = reason.match(/\bdueAt\s+(\S+)/);
+  if (!m) return null;
+  const iso = m[1].replace(/[,;]$/, "");
+  return Number.isFinite(Date.parse(iso)) ? iso : null;
 }
 
 export interface PrevSocialReport {
@@ -148,6 +172,24 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
       continue;
     }
 
+    // #14897: o prep do TikTok grava como `skipped` (`deferred_lead: ...`) o
+    // post cujo horário está além do horizonte da fila da Buffer e pede para
+    // rodar de novo depois de `dueAt - 36 h`. Nenhuma etapa faz essa 2ª
+    // rodada; se o `dueAt` já passou e a entry continua `skipped` (uma
+    // retomada que agendasse faria upsert por cima), o post nunca saiu.
+    // `dueAt` ilegível com o prefixo também acusa: o post foi adiado e não há
+    // como provar que ainda está no prazo.
+    if (status === "skipped") {
+      const reasonText = typeof post.reason === "string" ? post.reason : "";
+      if (reasonText.startsWith(DEFERRED_LEAD_PREFIX)) {
+        const dueAt = parseDeferredLeadDueAt(reasonText);
+        if (dueAt === null || Date.parse(dueAt) < now.getTime()) {
+          findings.push({ platform, destaque, status, scheduled_at: dueAt ?? scheduledAt, reason: "deferred-never-rerun" });
+        }
+      }
+      continue;
+    }
+
     if (status !== "scheduled") continue;
 
     if (FIRE_AND_FORGET_PLATFORMS.has(platform)) {
@@ -174,6 +216,7 @@ const REASON_LABEL: Record<PrevSocialFinding["reason"], string> = {
   "send-unknown": "envio ambíguo, conferir o perfil antes de refazer",
   "absent-from-feed": "agendado e ausente do feed da conta",
   "published-absent-from-feed": "publicado, mas não está mais no feed da conta (removido?), conferir o perfil",
+  "deferred-never-rerun": "adiado pelo horizonte da fila e nunca reexecutado, o post não saiu",
 };
 
 /** Resumo de uma linha para o log/terminal. `null` quando não há o que dizer. */

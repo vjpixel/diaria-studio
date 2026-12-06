@@ -16,6 +16,7 @@ import {
   analyzePrevSocial,
   formatPrevSocialSummary,
   FIRE_AND_FORGET_PLATFORMS,
+  parseDeferredLeadDueAt,
 } from "../scripts/lib/prev-social-status.ts";
 
 const NOW = new Date("2026-08-20T20:00:00-03:00");
@@ -243,5 +244,52 @@ describe("check-prev-social-status CLI (#5756, lacuna do review da PR #5762)", (
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
+  const deferred = (dueAt: string) =>
+    `deferred_lead: dueAt ${dueAt} a mais de 36 h do dispatch (fila de 10 posts/canal do plano free da Buffer); rode de novo depois de 2026-08-19T09:00:00.000Z`;
+
+  it("entry skipped com deferred_lead e dueAt vencido vira achado deferred-never-rerun", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(PAST) }],
+      NOW,
+    );
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].reason, "deferred-never-rerun");
+    assert.equal(report.findings[0].scheduled_at, PAST);
+    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*nunca reexecutado/);
+  });
+
+  it("dueAt ainda no futuro: sem achado (a retomada ainda pode agendar)", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(FUTURE) }],
+      NOW,
+    );
+    assert.deepEqual(report.findings, []);
+  });
+
+  it("skipped com outro motivo segue sem achado", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d1", status: "skipped", scheduled_at: null, reason: "sem imagens do carrossel" }],
+      NOW,
+    );
+    assert.deepEqual(report.findings, []);
+  });
+
+  it("deferred_lead com dueAt ilegível acusa (não há como provar que segue no prazo)", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d2", status: "skipped", scheduled_at: null, reason: "deferred_lead: formato antigo" }],
+      NOW,
+    );
+    assert.equal(report.findings[0]?.reason, "deferred-never-rerun");
+  });
+
+  it("parseDeferredLeadDueAt extrai o ISO e rejeita o que não casa", () => {
+    assert.equal(parseDeferredLeadDueAt(deferred("2027-01-15T21:00:00-03:00")), "2027-01-15T21:00:00-03:00");
+    assert.equal(parseDeferredLeadDueAt("deferred_lead: dueAt lixo a mais"), null);
+    assert.equal(parseDeferredLeadDueAt("outro: dueAt 2027-01-15T21:00:00-03:00"), null);
+    assert.equal(parseDeferredLeadDueAt(null), null);
   });
 });
