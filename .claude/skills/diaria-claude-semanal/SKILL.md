@@ -166,8 +166,29 @@ chama a Clarice; nenhum script faz isso sozinho.
    o "como usar" de cada item; filtrar com
    `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`
    (#11798), aplicar as filtradas (aceitar as sugestões da Clarice é o padrão do
-   projeto) e regravar {D}. Clarice indisponível = halt banner (#738), nunca
-   seguir em silêncio.
+   projeto) e regravar {D}. **Fallback REST (#14857, #1329):** se a ferramenta
+   `mcp__clarice__correct_text` não estiver na sessão (MCP fora do ar, ou
+   conectado sem a ferramenta aparecer no `ToolSearch`), montar o texto por
+   campo, um campo por parágrafo separado por linha em branco, em
+   `{S}-texto.txt` (`{S}` = `data/claude-semanal/{AAMMDD}/_internal/clarice-semanal`,
+   o mesmo prefixo das sugestões acima), rodar
+   `npx tsx scripts/clarice-correct.ts --in {S}-texto.txt --out {S}.json --corrected-out {S}-corrigido.txt --retry`
+   (Bash com `timeout: 600000`) e o mesmo
+   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`.
+   O `--out` é lista plana `{from, to}` sem o campo de origem (e acima de 4.500
+   caracteres o script divide em blocos com âncoras locais), então não se
+   aplica à mão: o `--corrected-out` já traz o texto inteiro com as sugestões
+   aplicadas e preserva as linhas em branco (sugestão que injeta quebra de
+   linha é descartada como ruído). Se o filtro não descartou nada (`dropped`
+   vazio no stdout) e `{S}-corrigido.txt` separado por linha em branco der o
+   mesmo número de parágrafos que `{S}-texto.txt`, cada parágrafo volta ao seu
+   campo, na ordem. Se o filtro descartou alguma sugestão (o `--corrected-out`
+   não passa pelo filtro) ou a contagem não bater, rodar o REST um campo por
+   vez (`--in {S}-campo.txt --out {S}-campo.json --retry`, um campo por
+   arquivo, filtrar com o `clarice-filter.ts` e aplicar as filtradas só
+   naquele campo). Halt banner (#738) só quando o REST também
+   falha (exit ≠ 0: 2 sem `CLARICE_API_KEY`, 3 HTTP/timeout/rede, 6 teto de
+   tempo estourado); nunca seguir em silêncio.
 
 ## Passo 5 — Audiência e prévia
 
