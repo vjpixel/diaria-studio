@@ -580,7 +580,12 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    editor apaga o anterior na rede e confirma com `--old-cancelled
    {canal}:d{N}`, senão o pré-voo recusa (sairiam dois). Posts do Worker
    reconciliados por história (DLQ → `failed`; reconciliação que não roda
-   deixa `done` e sai com exit 1). Rede desligada no `platform.config.json`
+   deixa `done` e sai com exit 1). **Antes** do dispatch também (#14860):
+   post do Worker que o store dá como agendado e o Worker tem na DLQ vira
+   `failed` (store e state, com o `last_error`) e sai de novo na mesma
+   execução, sem `--force` e sem DELETE; aparece em `dlq_reconciled`, nos
+   avisos e no run-log (no `--dry-run`, só em memória). Worker inacessível:
+   aviso e nada muda. Rede desligada no `platform.config.json`
    (`publishing.social.{canal}.enabled: false`) é pulada com aviso.
 
    **Facebook em mais de uma página (#10458, decisão do editor 19/10/2026):**
