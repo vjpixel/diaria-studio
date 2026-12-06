@@ -40,6 +40,21 @@ export const REGENERATE_INVARIANTS_COMMAND = `npx tsx scripts/list-invariants.ts
  */
 export const INVARIANTS_REGISTRY_PATHS = ["scripts/lib/invariant-checks", "scripts/check-invariants.ts", "scripts/list-invariants.ts"] as const;
 
+/** Diretório dos snapshots que `NODE_TEST_SNAPSHOTS=1` reescreve em silêncio (#14928). */
+export const SNAPSHOTS_DIR = "test/__snapshots__";
+
+/** Pura: caminhos de `git status --porcelain` (o rename `a -> b` vale pelo destino). */
+export function parsePorcelainPaths(porcelain: string): string[] {
+  return porcelain
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== "")
+    .map((l) => {
+      const path = l.slice(3);
+      const arrow = path.indexOf(" -> ");
+      return (arrow >= 0 ? path.slice(arrow + 4) : path).replace(/^"|"$/g, "");
+    });
+}
+
 export type InvariantsDocStatus =
   | { status: "ok" }
   | { status: "stale" }
@@ -95,6 +110,11 @@ export interface PrCreatePreflightInput {
    * seria recusa vira aviso, com este motivo.
    */
   warnOnlyReason?: string | null;
+  /**
+   * Arquivos com mudança não commitada em `SNAPSHOTS_DIR` (`git status
+   * --porcelain`), ou `null` quando não deu para ler (#14928).
+   */
+  dirtySnapshots?: string[] | null;
 }
 
 export interface PrCreatePreflightResult {
@@ -125,6 +145,15 @@ export function decidePrCreatePreflight(input: PrCreatePreflightInput): PrCreate
     );
   } else if (inv.status === "unavailable") {
     warn.push(`[#14216] ${INVARIANTS_DOC_PATH} não conferido (${inv.detail}): rode ${REGENERATE_INVARIANTS_COMMAND.replace("--out", "--check")} antes do push`);
+  }
+
+  if (input.dirtySnapshots?.length) {
+    // Aviso, nunca recusa (mesma razão do "uncommitted" acima): a cadeia do
+    // comando pode commitar o snapshot antes do gh pr create.
+    warn.push(
+      `[#14928] snapshot com mudança fora do commit: ${input.dirtySnapshots.join(", ")}. ` +
+        "NODE_TEST_SNAPSHOTS=1 reescreve o snapshot em silêncio; se a mudança é da PR, ele entra no commit, senão o CI reprova",
+    );
   }
 
   let removal: RemovalDeclarationEvaluation | null = null;
