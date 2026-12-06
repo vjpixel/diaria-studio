@@ -28,6 +28,14 @@ describe("#9597 item 3 — ruído unrecognized_model fora do failureTail", () =>
     assert.equal(isCliNoiseLine("unrecognized option --foo"), false);
   });
 
+  it("#14930: aviso de deniedMcpServers ('blocked by enterprise policy') é ruído e sai do tail", () => {
+    const warn = "Warning: claude.ai MCP servers blocked by enterprise policy: claude.ai Granola, claude.ai Cornélia, claude.ai Meta Ads";
+    assert.equal(isCliNoiseLine(warn), true);
+    const tail = summarizeFailure(["Error: lint titles-per-highlight falhou", ...Array(FAILURE_TAIL_LINES + 2).fill(warn)].join("\n"));
+    assert.match(tail, /lint titles-per-highlight falhou/);
+    assert.doesNotMatch(tail, /enterprise policy/);
+  });
+
   it("summarizeFailure: causa real sobrevive a mais de FAILURE_TAIL_LINES linhas de ruído depois dela", () => {
     const raw = ["Error: lint titles-per-highlight falhou", ...Array(FAILURE_TAIL_LINES + 5).fill(NOISE)].join("\n");
     const tail = summarizeFailure(raw);
