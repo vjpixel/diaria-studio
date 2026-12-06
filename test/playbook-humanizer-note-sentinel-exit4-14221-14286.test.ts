@@ -50,10 +50,10 @@ describe("#14221 — exit 4 do pipeline-sentinel assert em todo call site", () =
     [".claude/skills/diaria-publica/SKILL.md", "4"],
   ] as const) {
     it(`${file} tem ramo para o exit 4 do assert --step ${step}`, () => {
-      // #14929: o ramo detalhado do exit 4 do Stage 4 mora no fallback, citado por ponteiro.
-      const md = file === ".claude/agents/orchestrator-stage-4.md"
-        ? read(file) + "\n" + read("context/orchestrator-stage-4-fallback.md")
-        : read(file);
+      // #14944: halt de sentinel é regra de turno; o Stage 4 também lê só o
+      // próprio arquivo (o ramo detalhado mora no fallback, citado por ponteiro).
+      const md = read(file);
+      if (file === ".claude/agents/orchestrator-stage-4.md") assert.match(md, /→ fallback §Pré-condição exit 4/);
       assert.match(md, /pipeline-sentinel\.ts assert/);
       const re = new RegExp(
         "- (?:`4`|exit 4) → sentinel do Stage " + step + " presente mas malformado \\(#14133/#14221",

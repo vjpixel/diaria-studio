@@ -19,9 +19,11 @@
 
   "orchestrator-stage-3.md": { "hash": "8ae1320d0c1ec2ff", "lines": 148 },
 
-  "orchestrator-stage-4.md": { "hash": "c218e4f67b440c1d", "lines": 369 },
+  "orchestrator-stage-4.md": { "hash": "a0aa40d2ac6d514f", "lines": 369 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "04c3ec43e24a6f57", "lines": 378 },
+  "orchestrator-stage-4-gate.md": { "hash": "b8363de6ae99d38b", "lines": 380 },
+
+  "orchestrator-stage-4-fallback.md": { "hash": "201ca39079bbee64", "lines": 531 },
 
   "orchestrator-stage-5.md": { "hash": "0cb4e57e3951468d", "lines": 564 },
 

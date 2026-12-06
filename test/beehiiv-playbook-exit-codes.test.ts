@@ -21,7 +21,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -140,7 +140,9 @@ describe("#2341: beehiiv-playbook.md rules — #1500 primeiro, 2-step só como f
   });
 
   it("orchestrator-stage-4.md §4c.6b: re-render pós-autofix usa flags que batem com o argv real (#2598 follow-up)", () => {
-    const stage4Src = readStage4Playbook();
+    // #14929/#14944: os comandos exatos do re-render moram no fallback; o turno
+    // aponta para a seção (ponteiro conferido pelo helper).
+    const stage4Src = readStage4FallbackViaPointer("4c.6b", "§4c.6b — re-render");
 
     // Isolar o bloco de re-render do §4c.6b (entre o marcador #2617 e o
     // início do §4c.6c que o segue). Garante que o assert mira nesse bloco,
@@ -150,12 +152,8 @@ describe("#2341: beehiiv-playbook.md rules — #1500 primeiro, 2-step só como f
     // usados antes, daí o corte por marcador de seção em vez de offset).
     const blockStart = stage4Src.indexOf("Re-render newsletter HTML");
     assert.ok(blockStart >= 0, "bloco §4c.6b de re-render não encontrado");
-    // #14929: os comandos exatos do re-render moram no fallback, numa seção
-    // `## §4c.6b — re-render ...` seguida da `## §4c.6c — ...`.
-    const blockEnd = Math.min(
-      ...["**4c.6c —", "\n## §4c.6c"].map((m) => stage4Src.indexOf(m, blockStart)).filter((i) => i > blockStart),
-    );
-    assert.ok(blockEnd > blockStart, "início do §4c.6c não encontrado após o bloco §4c.6b");
+    // A seção do fallback termina antes da `## §4c.6c`: o bloco vai até o fim dela.
+    const blockEnd = stage4Src.length;
     const block = stage4Src.slice(blockStart, blockEnd);
 
     // render-newsletter-html.ts: edition-dir é POSICIONAL + escreve em arquivo via --out.

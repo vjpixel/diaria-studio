@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { filterClariceSuggestions } from "../scripts/lib/diaria/clarice-suggestion-guard.ts";
-import { readStage4Playbook, STAGE4_FALLBACK_FILE } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
 const conditional = { from: "seria", to: "é" };
 const real = { from: "as empresa", to: "as empresas" };
@@ -49,12 +49,13 @@ test("CLI integra proteção, ignora log dry-run e recusa log inválido", () => 
 test("os dois fluxos do Stage 4 habilitam a proteção factual", () => {
   const text = readStage4Playbook();
   const commands = text.match(/scripts\/clarice-filter\.ts[^`]*`/g) ?? [];
-  // #14929: os dois fluxos (SCOPED e FULL-FILE) comando a comando moram no
-  // fallback; o arquivo do gate resume a regra numa invocação.
-  const fallback = readFileSync(join(import.meta.dirname, "..", STAGE4_FALLBACK_FILE), "utf8");
+  // #14929/#14944: o arquivo do gate resume a regra numa invocação (vale para
+  // os dois fluxos); SCOPED e FULL-FILE comando a comando moram na seção do
+  // fallback que o turno aponta.
+  assert.ok(commands.length >= 1, "arquivo do gate sem a invocação do clarice-filter");
+  const fallback = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
   const fallbackCommands = fallback.match(/scripts\/clarice-filter\.ts[^`]*`/g) ?? [];
-  assert.equal(fallbackCommands.length, 2);
-  assert.ok(commands.length > fallbackCommands.length, "arquivo do gate sem a invocação do clarice-filter");
-  for (const command of commands) assert.match(command, /--edition-dir \{EDITION_DIR\}/);
+  assert.equal(fallbackCommands.length, 2, "fallback §4d.1 passo 6 com os dois fluxos (SCOPED e FULL-FILE)");
+  for (const command of [...commands, ...fallbackCommands]) assert.match(command, /--edition-dir \{EDITION_DIR\}/);
   assert.match(text, /fact_check_protected/);
 });
