@@ -33,12 +33,33 @@ const hookModule: {
   commandHasGitCommit: (command: string) => boolean;
   commitTargetDirs: (command: string, baseCwd: string, platform?: string) => string[];
   parserEntries: (command: string) => Entry[] | null;
+  shellEntries: (command: string) => Entry[];
+  isGitCommitCommand: (words: string[]) => boolean;
   shellParserLoaded: () => boolean;
   setShellParserForTest: (parse: unknown) => unknown;
   BLOCK_REASON_CLAIM: string;
 } = await import(pathToFileURL(HOOK).href);
-const { commandHasGitCommit, commitTargetDirs, parserEntries, shellParserLoaded, setShellParserForTest, BLOCK_REASON_CLAIM } =
-  hookModule;
+const {
+  commandHasGitCommit,
+  commitTargetDirs,
+  parserEntries,
+  shellEntries,
+  isGitCommitCommand,
+  shellParserLoaded,
+  setShellParserForTest,
+  BLOCK_REASON_CLAIM,
+} = hookModule;
+
+/** A leitura da AST (não só a união com o tokenizador) tem o segmento
+ * `git … commit` (#14913, H3). */
+function assertAstCommit(c: string): void {
+  const entries = parserEntries(c);
+  assert.notEqual(entries, null, `AST descartada: ${JSON.stringify(c)}`);
+  assert.ok(
+    entries!.some((e) => e.type === "seg" && isGitCommitCommand(e.words ?? [])),
+    `AST sem o commit: ${JSON.stringify(c)}`,
+  );
+}
 
 const base = resolve(tmpdir(), "base-14909");
 const wt = [resolve(base, "../wt")];
@@ -76,16 +97,22 @@ describe("#14909: parser carregado", () => {
 
 describe("#14910: corpo de heredoc sem aspas é expandido", () => {
   it("formas da issue", () => {
-    assertCommitAt(`cat <<E\n$(${C})\nE`, wt);
-    assertCommitAt(`cat <<-E\n\t$(${C})\n\tE`, wt);
-    assertCommitAt(`cat <<E\n"\${y}"\n$(${C})\nE`, wt);
-    assertCommitAt(`cat <<E\n"\${y/'a'}"\n$(${C})\nE`, wt);
-    assertCommitAt(`cat <<E\n${B}\nE`, wt);
-    assertCommitAt(`cat <<E\n\`echo a\` $(${C})\nE`, wt);
-    // Dentro de `${ … }` do corpo e com texto em volta.
-    assertCommitAt(`cat > f <<E\nmsg: \${x:-$(${C})}\nE`, wt);
-    // O `cd` da substituição vale só para ela.
-    assertCommitAt(`cat <<E\n$(cd ../wt; git commit -m a)\nE`, wt);
+    const cases = [
+      `cat <<E\n$(${C})\nE`,
+      `cat <<-E\n\t$(${C})\n\tE`,
+      `cat <<E\n"\${y}"\n$(${C})\nE`,
+      `cat <<E\n"\${y/'a'}"\n$(${C})\nE`,
+      `cat <<E\n${B}\nE`,
+      `cat <<E\n\`echo a\` $(${C})\nE`,
+      // Dentro de `${ … }` do corpo e com texto em volta.
+      `cat > f <<E\nmsg: \${x:-$(${C})}\nE`,
+      // O `cd` da substituição vale só para ela.
+      `cat <<E\n$(cd ../wt; git commit -m a)\nE`,
+    ];
+    for (const c of cases) {
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
   });
 
   it("com aspas, escapado ou `\\$(`, o corpo é texto", () => {
@@ -100,9 +127,18 @@ describe("#14910: corpo de heredoc sem aspas é expandido", () => {
 });
 
 describe("#14909: resíduo de ANSI-C", () => {
+  const ansiC = [`echo \${x:-$'\\''} ; echo "\${y:-"'"}$(${C})'"`, `echo \${x:-$'\\''} ; ${C}`];
   it("`$'\\''` dentro de `${ … }` não esconde o commit de depois", () => {
-    assertCommitAt(`echo \${x:-$'\\''} ; echo "\${y:-"'"}$(${C})'"`, wt);
-    assertCommitAt(`echo \${x:-$'\\''} ; ${C}`, wt);
+    for (const c of ansiC) {
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
+  });
+
+  it("o tokenizador sozinho também vê (correção em `scanParamExpansion`)", () => {
+    withParser(null, () => {
+      for (const c of ansiC) assertCommitAt(c, wt);
+    });
   });
 });
 
@@ -145,7 +181,8 @@ describe("#14909: fallback para o tokenizador", () => {
     });
   });
 
-  it("hook em processo próprio, com o import desligado, segue negando", () => {
+  it("hook em processo próprio com o import desligado de propósito: sem aviso no stderr", () => {
+    // A negação com o import desligado está no describe `#14909: hook`.
     const res = spawnSync(process.execPath, [HOOK], {
       input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "echo" }, session_id: "s", cwd: base }),
       encoding: "utf8",
@@ -153,14 +190,63 @@ describe("#14909: fallback para o tokenizador", () => {
     });
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), "");
+    assert.equal(res.stderr.trim(), "");
+  });
+
+  it("`setShellParserForTest` recusa o que não é função nem `null`", () => {
+    assert.throws(() => setShellParserForTest({ parse: () => null }), TypeError);
+    assert.throws(() => setShellParserForTest("x"), TypeError);
+    assert.equal(shellParserLoaded(), true);
+  });
+
+  it("parser que lança (bug, não sintaxe) avisa no stderr uma vez, sem mudar o resultado", () => {
+    // Em processo próprio, para ler o stderr: o aviso é uma vez por processo.
+    const script = [
+      `const m = await import(${JSON.stringify(pathToFileURL(HOOK).href)});`,
+      `m.setShellParserForTest(() => { throw new Error("boom-14913"); });`,
+      `const a = m.commandHasGitCommit("cd ../wt && git commit -m a");`,
+      `const b = m.commandHasGitCommit("git commit -m b");`,
+      `process.stdout.write(JSON.stringify([a, b]));`,
+    ].join("\n");
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout), [true, true]);
+    const warnings = res.stderr.split("\n").filter((l) => l.includes("boom-14913"));
+    assert.equal(warnings.length, 1, res.stderr);
+  });
+
+  it("construção não modelada num statement não desliga a AST dos outros (#14913 A)", () => {
+    const heredoc = `cat <<E\n$(${C})\nE`;
+    for (const pre of ["echo ${a[$i]}", 'echo "${a[$i]}"', "echo ${x:-${a[$i]}}", "x[$i]=1", "x=$(echo ${y#)}x)", "echo ${a[$(true)]}"]) {
+      const c = `${pre}; ${heredoc}`;
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
+    // O statement não modelado fica com o tokenizador: o `cd` dele vale para
+    // os statements seguintes, lidos pela AST.
+    for (const c of ["cd ../wt && echo ${a[$(true)]}; git commit -m a", "echo ${a[$(true)]} && cd ../wt; git commit -m a"]) {
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
+  });
+
+  it("`<<` entre aspas, `<<<` e shift aritmético não contam no teto de heredocs (#14913 B)", () => {
+    const heredoc = `cat <<E\n$(${C})\nE`;
+    for (const pre of ["echo '" + '"<<"'.repeat(257) + "'", "echo " + "$((1<<2)) ".repeat(257), "cat " + "<<<x ".repeat(257)]) {
+      const c = `${pre}; ${heredoc}`;
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
   });
 
   it("leitura errada do `unbash` sem erro reportado não muda o diretório", () => {
     // O `unbash` 4.0.3 fecha o `$(` no `)` de `${y#)}` e lê o commit fora da
-    // substituição; a conferência do texto descarta essa AST.
-    assert.equal(parserEntries("x=$(cd ../wt; echo ${y#)}; git commit -m a)"), null);
+    // substituição; a conferência do texto (ou o fim do statement num `)`
+    // solto) manda o trecho para o tokenizador, só ele.
     assertCommitAt("x=$(cd ../wt; echo ${y#)}; git commit -m a)", wt);
-    assert.equal(parserEntries("echo ${x\ngit commit"), null);
+    // `${` sem `}` engole o resto: o statement inteiro fica com o tokenizador.
+    const unclosed = "echo ${x\ngit commit";
+    assert.deepEqual(parserEntries(unclosed), shellEntries(unclosed));
   });
 
   it("milhares de `<<` ficam só com o tokenizador (o `unbash` é quadrático ali)", () => {
@@ -171,7 +257,7 @@ describe("#14909: fallback para o tokenizador", () => {
 });
 
 describe("#14909: semântica da AST", () => {
-  it("pipeline, background e função rodam em processo filho", () => {
+  it("pipeline e background rodam em processo filho; corpo de função, no shell corrente", () => {
     // O diretório em que o bash roda o commit está entre os checados. O
     // tokenizador, que segue como segunda leitura, julga `cd X | …` e `X &`
     // de outro jeito (o pipeline não abre subshell para ele, e o `&` volta
@@ -184,24 +270,85 @@ describe("#14909: semântica da AST", () => {
     includes("cd ../wt | true; git commit -m a", base);
     includes("cd ../wt; sleep 0 & git commit -m a", wt[0]);
     assertCommitAt("(cd ../wt &) ; git commit -m a", [base]);
-    includes("f() { cd ../wt; }; git commit -m a", base);
     assertCommitAt("f() { git -C ../wt commit -m a; }", wt);
+    assertAstCommit("f() { git -C ../wt commit -m a; }");
+  });
+
+  it("função chamada: o `cd` do corpo vale para o resto da cadeia (#14913 D)", () => {
+    // `wt1` (o diretório antes da chamada) não entra: só o `wt2`, onde o bash
+    // de fato commita.
+    assertCommitAt("cd wt1; f() { cd ../wt2; }; f; git commit -m a", [resolve(base, "wt2")]);
+    assertCommitAt("f() { cd ../wt; }; f; git commit -m a", wt);
+    // Forma `function f { … }`: a AST vaza o `cd` (o bash commita em `wt`);
+    // o tokenizador lê de outro jeito e a união checa os dois.
+    includesDir("function f { cd ../wt; }; f; git commit -m a", wt[0]);
+    // Limite aceito, igual ao tokenizador: função nunca chamada também vaza
+    // o `cd` (saber se ela é chamada exigiria seguir o fluxo).
+    assertCommitAt("f() { cd ../wt; }; git commit -m a", wt);
+  });
+
+  it("heredoc no corpo de comando composto alimentado a shell é script (#14913 C)", () => {
+    for (const c of [
+      `{ cat <<'E'\n${C}\nE\n} | bash`,
+      `( cat <<'E'\n${C}\nE\n) | bash`,
+      `if true; then cat <<'E'\n${C}\nE\nfi | bash`,
+      `while true; do cat <<'E'\n${C}\nE\nbreak; done | sh`,
+      `for i in 1; do cat <<'E'\n${C}\nE\ndone | bash`,
+      `case x in x) cat <<'E'\n${C}\nE\n;; esac | bash`,
+    ]) {
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
+    // Sem shell no fim, o corpo com aspas é texto.
+    assertNoCommit(`{ cat <<'E'\n${C}\nE\n} | cat`);
+  });
+
+  it("delimitador com aspas só em parte: o corpo é texto (#14913 E)", () => {
+    for (const c of [
+      `cat <<E'x'\n$(${C})\nEx`,
+      `cat <<"E"x\n$(${C})\nEx`,
+      `cat <<E"O"F\n$(${C})\nEOF`,
+      `cat <<EO\\F\n$(${C})\nEOF`,
+    ]) {
+      assertNoCommit(c);
+    }
+    // Inteiro entre aspas, ou com `\` no início, segue pela AST.
+    assert.notEqual(parserEntries(`cat <<'E'\n$(${C})\nE`), null);
+    assert.notEqual(parserEntries(`cat <<\\E\n$(${C})\nE`), null);
   });
 
   it("here-string lido por shell é script", () => {
     assertCommitAt(`bash <<< "${C}"`, wt);
+    assertAstCommit(`bash <<< "${C}"`);
     assertNoCommit(`cat <<< "${C}"`);
   });
 
   it("substituição em `[[ ]]`, `(( ))`, `for`, `case` e redirecionamento", () => {
-    assertCommitAt(`[[ -n $(${C}) ]]`, wt);
-    assertCommitAt(`(( $(${C}) ))`, wt);
-    assertCommitAt(`for i in $(${C}); do :; done`, wt);
-    assertCommitAt(`case $(${C}) in *) :;; esac`, wt);
-    assertCommitAt(`echo > "$(${C})"`, wt);
-    assertCommitAt(`diff <(${C}) f`, wt);
+    for (const c of [
+      `[[ -n $(${C}) ]]`,
+      `(( $(${C}) ))`,
+      `for i in $(${C}); do :; done`,
+      `case $(${C}) in *) :;; esac`,
+      `echo > "$(${C})"`,
+      `diff <(${C}) f`,
+    ]) {
+      assertCommitAt(c, wt);
+      assertAstCommit(c);
+    }
+  });
+
+  it("formas legítimas das rodadas: corpo com aspas é texto (#14913 H4)", () => {
+    const body = "fix: `x` $(y) e cd ../wt && git -C ../wt commit -m z";
+    assertCommitAt(`git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`, [base]);
+    assertNoCommit(`gh pr create --title t --body "$(cat <<'EOF'\n${body}\nEOF\n)"`);
+    assertCommitAt(`git commit -F - <<'EOF'\n${body}\nEOF`, [base]);
   });
 });
+
+function includesDir(c: string, dir: string): void {
+  assert.equal(commandHasGitCommit(c), true, c);
+  assert.ok(commitTargetDirs(c, base).includes(dir), `${c}: ${JSON.stringify(commitTargetDirs(c, base))}`);
+}
 
 /** Gerador pseudoaleatório com seed fixa (mulberry32). */
 function rng(seed: number): () => number {
@@ -274,16 +421,24 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
   });
   after(() => rmSync(root, { recursive: true, force: true }));
 
-  /** Diretórios em que o bash rodou `git commit`. */
-  function bashCommitDirs(c: string): string[] {
+  /** Diretórios em que o bash rodou `git commit`, e se o bash recusou o
+   * comando por erro de sintaxe. */
+  function bashRun(c: string): { dirs: string[]; syntaxError: boolean } {
     writeFileSync(marker, "");
-    spawnSync("bash", ["-c", c], {
+    const res = spawnSync("bash", ["-c", c], {
       cwd: baseDir,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       timeout: 5000,
-      stdio: ["ignore", "ignore", "ignore"],
+      encoding: "utf8",
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    return readFileSync(marker, "utf8").split("\n").filter(Boolean);
+    const syntaxError = /syntax error|unexpected EOF/.test(res.stderr ?? "");
+    return { dirs: readFileSync(marker, "utf8").split("\n").filter(Boolean), syntaxError };
+  }
+
+  /** Diretórios em que o bash rodou `git commit`. */
+  function bashCommitDirs(c: string): string[] {
+    return bashRun(c).dirs;
   }
 
   function assertSeesBash(c: string): void {
@@ -314,54 +469,153 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
     }
   });
 
-  it("fuzz diferencial (seed fixa): todo commit que o bash executa é visto", () => {
+  it("casos da #14913 rodam no bash como o guard lê", () => {
+    const heredoc = `cat <<E\n$(${C})\nE`;
+    const runsInWt = [
+      // A: construção não modelada antes do heredoc da #14910.
+      ...["echo ${a[$i]}", 'echo "${a[$i]}"', "echo ${x:-${a[$i]}}", "x[$i]=1", "x=$(echo ${y#)}x)"].map((p) => `${p}; ${heredoc}`),
+      // B: `<<` que não é heredoc não conta no teto.
+      `echo '${'"<<"'.repeat(257)}'; ${heredoc}`,
+      `echo ${"$((1<<2)) ".repeat(257)}; ${heredoc}`,
+      // C: heredoc no corpo de comando composto alimentado a shell.
+      `{ cat <<'E'\n${C}\nE\n} | bash`,
+      `( cat <<'E'\n${C}\nE\n) | bash`,
+      `if true; then cat <<'E'\n${C}\nE\nfi | bash`,
+      // D: função chamada.
+      "f() { cd ../wt; }; f; git commit -m a",
+      "function f { cd ../wt; }; f; git commit -m a",
+    ];
+    for (const c of runsInWt) {
+      assert.deepEqual(bashCommitDirs(c), [wtDir], JSON.stringify(c).slice(0, 120));
+      assertSeesBash(c);
+    }
+    // E e H4: o bash não roda commit em `../wt`, e o guard não o checa.
+    const body = "fix: `x` $(y) e cd ../wt && git -C ../wt commit -m z";
+    const textOnly = [
+      `cat <<E'x'\n$(${C})\nEx`,
+      `cat <<"E"x\n$(${C})\nEx`,
+      `cat <<E"O"F\n$(${C})\nEOF`,
+      `cat <<EO\\F\n$(${C})\nEOF`,
+      `{ cat <<'E'\n${C}\nE\n} | cat`,
+      // A forma do `gh pr create --body "$(cat <<'EOF' …)"`, com `echo` no
+      // lugar do CLI do GitHub (o bash roda o comando de verdade; o `$( … )`
+      // roda igual).
+      `echo pr create --title t --body "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+    ];
+    for (const c of textOnly) {
+      assert.deepEqual(bashCommitDirs(c), [], JSON.stringify(c));
+      assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
+    }
+    for (const c of [`git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`, `git commit -F - <<'EOF'\n${body}\nEOF`]) {
+      assert.deepEqual(bashCommitDirs(c), [baseDir], JSON.stringify(c));
+      assert.deepEqual(commitTargetDirs(c, baseDir), [baseDir], JSON.stringify(c));
+    }
+  });
+
+  /** Fuzz com seed fixa: os casos gerados e o que o bash fez com cada um. */
+  function fuzzCases(): { cmd: string; ran: string[]; syntaxError: boolean }[] {
     const next = rng(14909);
     const pick = <T>(xs: T[]): T => xs[Math.floor(next() * xs.length)];
-    let ran = 0;
+    const out: { cmd: string; ran: string[]; syntaxError: boolean }[] = [];
     for (let k = 0; k < 160; k++) {
       let cmd = pick(COMMITS);
       const depth = 1 + Math.floor(next() * 2);
       for (let d = 0; d < depth; d++) cmd = pick(WRAPS)(cmd);
       cmd = pick(NOISE) + cmd;
-      if (bashCommitDirs(cmd).length > 0) ran++;
-      assertSeesBash(cmd);
+      const { dirs, syntaxError } = bashRun(cmd);
+      out.push({ cmd, ran: dirs, syntaxError });
     }
-    // O fuzz só vale se boa parte dos casos de fato roda o commit no bash.
+    return out;
+  }
+
+  it("fuzz diferencial (seed fixa): o guard checa onde o bash commita, e só ali", () => {
+    const cases = fuzzCases();
+    for (const { cmd } of cases) assertSeesBash(cmd);
+    // O outro lado: nenhum diretório a mais contra o bash. As formas do fuzz
+    // não têm pipeline nem `&` (onde as leituras discordam de propósito).
+    // Exceções conhecidas, ambas do lado conservador: o tokenizador lê
+    // `$((git commit …))` como substituição (o bash dá erro de aritmética), e
+    // comando que o bash recusa por erro de sintaxe (heredoc aninhado com o
+    // mesmo delimitador, `E)` no fim) não roda nada.
+    let checked = 0;
+    for (const { cmd, ran, syntaxError } of cases) {
+      if (cmd.includes("$((") || syntaxError) continue;
+      checked++;
+      const dirs = commitTargetDirs(cmd, baseDir);
+      const extra = dirs.filter((d) => !ran.includes(d));
+      assert.deepEqual(extra, [], `guard checa a mais ${JSON.stringify(extra)} (bash: ${JSON.stringify(ran)}): ${JSON.stringify(cmd)}`);
+    }
+    // O fuzz só vale se boa parte dos casos de fato roda o commit no bash, e
+    // se as exceções não tiram a maioria da conferência do outro lado.
+    const ran = cases.filter((c) => c.ran.length > 0).length;
     assert.ok(ran > 80, `só ${ran} casos rodaram commit no bash`);
+    assert.ok(checked > 100, `só ${checked} casos conferidos do outro lado`);
+  });
+
+  it("fuzz sem o parser: o tokenizador só perde as formas conhecidas", () => {
+    const cases = fuzzCases();
+    const misses: string[] = [];
+    withParser(null, () => {
+      for (const { cmd, ran } of cases) {
+        if (ran.length === 0) continue;
+        const dirs = commitTargetDirs(cmd, baseDir);
+        if (!commandHasGitCommit(cmd) || ran.some((d) => !dirs.includes(d))) misses.push(cmd);
+      }
+    });
+    // Exceções conhecidas, que só a AST vê:
+    // - corpo de heredoc sem aspas de comando que não é shell
+    //   (`cat <<E⏎$(…)⏎E`), a #14910;
+    // - heredoc lido por `bash` depois de um ruído com aspa que o
+    //   neutralizador de `<<` lê como aspa aberta (`"${q:-"'"}"`,
+    //   `${z:-$'\''}`, comentário com `)`), o heredoc deixa de ser visto.
+    const HEREDOC_NOISE = [`"\${q:-"'"}"`, "${z:-$'\\''}", "# c )"];
+    const known = (c: string) => c.includes("cat <<E\n$(") || (c.includes("bash <<") && HEREDOC_NOISE.some((n) => c.includes(n)));
+    const unknown = misses.filter((c) => !known(c));
+    assert.deepEqual(unknown, [], "o tokenizador perdeu forma fora das exceções conhecidas");
+    assert.ok(misses.some((c) => c.includes("cat <<E\n$(")), "o fuzz deveria ter casos da #14910");
   });
 });
 
 describe("#14909: custo", () => {
-  /** Menor tempo de `commitTargetDirs(c)` em 5 rodadas, em ms. */
-  function minMs(c: string): number {
-    let best = Infinity;
+  /** Mediana do tempo de `commitTargetDirs(c)` em 5 rodadas, em ms. */
+  function medianMs(c: string): number {
+    const times: number[] = [];
     for (let k = 0; k < 5; k++) {
       const t0 = performance.now();
       commitTargetDirs(c, base);
-      best = Math.min(best, performance.now() - t0);
+      times.push(performance.now() - t0);
     }
-    return best;
+    times.sort((a, b) => a - b);
+    return times[2];
   }
 
   it("cresce linear com a AST e o tokenizador juntos (N=1000 vs N=4000, razão < 8)", () => {
-    const shapes: ((n: number) => string)[] = [
-      (n) => "echo " + "$(echo a) ".repeat(n) + `; ${C}`,
-      (n) => "echo " + "$(".repeat(n) + "x" + ")".repeat(n) + `; ${C}`,
-      (n) => "echo " + '${x:-"$(echo a)"} '.repeat(n) + `; ${C}`,
-      (n) => "echo " + "`echo a` ".repeat(n) + `; ${C}`,
-      (n) => "cat " + "<<A ".repeat(n) + `\nx\nA\n${C}`,
-      (n) => "cat " + "<<E\n$(echo a)\nE\n".repeat(n) + C,
-      (n) => "echo " + '${x:-"${y:-"'.repeat(n) + `; ${C}`,
-      (n) => "echo " + '${x:-$(('.repeat(n) + `; ${C}`,
+    // `ast: true`: a forma tem de ser lida pela AST (sem isso o teste mediria
+    // só o tokenizador e não pegaria uma AST quadrática).
+    const shapes: { ast: boolean; shape: (n: number) => string }[] = [
+      { ast: true, shape: (n) => "echo " + "$(echo a) ".repeat(n) + `; ${C}` },
+      { ast: true, shape: (n) => "echo " + "$(".repeat(n) + "x" + ")".repeat(n) + `; ${C}` },
+      { ast: true, shape: (n) => "echo " + '${x:-"$(echo a)"} '.repeat(n) + `; ${C}` },
+      { ast: true, shape: (n) => "echo " + "`echo a` ".repeat(n) + `; ${C}` },
+      // Acima do teto de `<<` (`MAX_AST_HEREDOCS`): só o tokenizador.
+      { ast: false, shape: (n) => "cat " + "<<A ".repeat(n) + `\nx\nA\n${C}` },
+      { ast: false, shape: (n) => "cat " + "<<E\n$(echo a)\nE\n".repeat(n) + C },
+      // `<<` que não é heredoc não conta no teto (#14913 B): segue a AST.
+      { ast: true, shape: (n) => "echo " + "$((1<<2)) ".repeat(n) + `; ${C}` },
+      { ast: true, shape: (n) => "echo '" + "<<".repeat(n) + `'; ${C}` },
+      // Sem fechar: erro de sintaxe para o `unbash`, só o tokenizador.
+      { ast: false, shape: (n) => "echo " + '${x:-"${y:-"'.repeat(n) + `; ${C}` },
+      { ast: false, shape: (n) => "echo " + '${x:-$(('.repeat(n) + `; ${C}` },
       // Fora daqui: o resíduo citado na #14909, `${x:-"$((` e `${x:-"$(` sem
       // fechar. O `unbash` recusa a forma (erro de sintaxe) em menos de 1 ms,
       // mas o tokenizador, que roda sempre como segunda leitura, segue acima
       // de linear (x8 a x9 para 4× a entrada, ~60 ms com 8000 repetições).
     ];
-    for (const shape of shapes) {
-      minMs(shape(1000));
-      const small = minMs(shape(1000));
-      const big = minMs(shape(4000));
+    for (const { ast, shape } of shapes) {
+      if (ast) assert.notEqual(parserEntries(shape(1000)), null, `AST descartada: ${shape(1).slice(0, 40)}`);
+      medianMs(shape(1000));
+      const small = medianMs(shape(1000));
+      const big = medianMs(shape(4000));
       const ratio = big / Math.max(small, 0.5);
       assert.ok(ratio < 8, `${shape(1).slice(0, 40)}: ${small.toFixed(1)} ms -> ${big.toFixed(1)} ms (x${ratio.toFixed(1)})`);
     }
@@ -387,17 +641,31 @@ describe("#14909: hook", () => {
       const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
       claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14909");
       const cmd = `git -C '${wtDir}' commit -m x`;
-      const denyReason = (command: string, sessionId: string): string | undefined => {
+      const denyReason = (command: string, sessionId: string, env: NodeJS.ProcessEnv = process.env): string | undefined => {
         const res = spawnSync(process.execPath, [HOOK], {
           input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, session_id: sessionId, cwd: mainRepo }),
           encoding: "utf8",
+          env,
         });
         const out = (res.stdout ?? "").trim();
         return out ? JSON.parse(out).hookSpecificOutput?.permissionDecisionReason : undefined;
       };
-      for (const c of [`cat <<E\n$(${cmd})\nE`, `cat <<E\n\`${cmd}\`\nE`, `echo \${x:-$'\\''} ; echo "\${y:-"'"}$(${cmd})'"`]) {
+      for (const c of [
+        `cat <<E\n$(${cmd})\nE`,
+        `cat <<E\n\`${cmd}\`\nE`,
+        `echo \${x:-$'\\''} ; echo "\${y:-"'"}$(${cmd})'"`,
+        `echo \${a[$i]}; cat <<E\n$(${cmd})\nE`,
+        `{ cat <<'E'\n${cmd}\nE\n} | bash`,
+      ]) {
         assert.equal(denyReason(c, "outra-sessao"), BLOCK_REASON_CLAIM, c);
         assert.equal(denyReason(c, "sessao-dona"), undefined, c);
+      }
+      // Import do parser desligado (fallback no processo do hook): as formas
+      // que o tokenizador vê seguem negadas para a outra sessão.
+      const noParser = { ...process.env, DIARIA_ALIEN_COMMIT_NO_PARSER: "1" };
+      for (const c of [cmd, `echo "$(${cmd})"`, `bash <<'E'\n${cmd}\nE`, `echo \${x:-$'\\''} ; echo "\${y:-"'"}$(${cmd})'"`]) {
+        assert.equal(denyReason(c, "outra-sessao", noParser), BLOCK_REASON_CLAIM, c);
+        assert.equal(denyReason(c, "sessao-dona", noParser), undefined, c);
       }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
