@@ -716,8 +716,14 @@ Menção a "diar.ia.br" em texto puro (era o caso da frase da seção do
 vídeo, #12777, até o #13821 tirar o domínio dela) vira auto-link do
 LinkedIn para a home: a auditoria desconta essas
 âncoras a mais da contagem, até o número de menções em texto puro da fonte.
+O mesmo vale para outro domínio escrito em texto puro no corpo ("muse.ai",
+"Keeper.AI", #14850): o auto-link que o LinkedIn cria nele é descontado e
+sai em `result.warnings`, sem reprovar; o link não existe na fonte e deve
+ser removido antes de agendar.
 
-- **`result.ok === true`:** prosseguir pro Passo 8d.
+- **`result.ok === true`:** prosseguir pro Passo 8d. Se `result.warnings`
+  não estiver vazio, repassar cada aviso no Passo 9 como ajuste manual do
+  editor (remover o link, manter o texto).
 - **Exceção, a reescrita esperada da menção (#10385, decisão do editor de
   18/10/2026; href da menção no perfil desde o #13049):** se os ÚNICOS
   issues forem `WORDMARK_HREF_REWRITE_HINT` de href divergente na âncora
