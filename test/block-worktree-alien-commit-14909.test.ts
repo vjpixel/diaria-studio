@@ -230,6 +230,41 @@ describe("#14909: fallback para o tokenizador", () => {
     }
   });
 
+  it("statement no tokenizador não lê o corpo do heredoc de um statement anterior (#14913, 2º review)", () => {
+    // O corpo `cd b` é do `cat > s.sh <<'E'`, não do `x[$(…)]=1`: o bash
+    // commita no diretório de partida.
+    assertCommitAt("cat > s.sh <<'E'; x[$(echo 1)]=1\ncd b\nE\ngit commit -m x", [base]);
+    assertNoCommit("cat > s.sh <<'E'; echo ${a[$(echo 1)]}\ngit commit -m x\nE");
+    // O corpo do próprio statement segue com ele.
+    assertCommitAt(`echo \${a[$(true)]} <<'E'; cat <<F\nq\nE\n$(${C})\nF`, wt);
+  });
+
+  it("recomeço da leitura nunca cai dentro de corpo de heredoc (#14913, 2º review)", () => {
+    assertNoCommit("time -p -- case a in a) cat <<'E'\ncd b; git commit -m h\nE\n;; esac");
+    // O statement seguinte ao trecho engolido segue pela AST (#14910).
+    const c = `time -p -- case a in a) cat <<'E'\ncd b; git commit -m h\nE\n;; esac; cat <<F\n$(${C})\nF`;
+    assertCommitAt(c, wt);
+    assertAstCommit(c);
+  });
+
+  it("as duas leituras do mesmo comando parseiam uma vez só (memo, #14913 2º review)", () => {
+    const real = setShellParserForTest(null) as (s: string) => unknown;
+    setShellParserForTest(real);
+    let calls = 0;
+    const counting = (s: string) => {
+      calls++;
+      return real(s);
+    };
+    withParser(counting, () => {
+      const c = `echo \${x:-$'\\''}; echo $(echo \${y#)}x) "${"a;".repeat(50)}"; ${C}`;
+      assert.equal(commandHasGitCommit(c), true);
+      const afterFirst = calls;
+      assert.ok(afterFirst > 0);
+      assert.deepEqual(commitTargetDirs(c, base), wt);
+      assert.equal(calls, afterFirst, "commitTargetDirs parseou de novo");
+    });
+  });
+
   it("`<<` entre aspas, `<<<` e shift aritmético não contam no teto de heredocs (#14913 B)", () => {
     const heredoc = `cat <<E\n$(${C})\nE`;
     for (const pre of ["echo '" + '"<<"'.repeat(257) + "'", "echo " + "$((1<<2)) ".repeat(257), "cat " + "<<<x ".repeat(257)]) {
@@ -405,6 +440,8 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
     baseDir = join(root, "base");
     wtDir = join(root, "wt");
     for (const d of [bin, baseDir, wtDir]) mkdirSync(d);
+    // `cd b` dos casos do 2º review da #14913 precisa existir no bash.
+    mkdirSync(join(baseDir, "b"));
     marker = join(root, "marker");
     // `git` falso: aplica os `-C` e grava o diretório em que o `commit` roda.
     writeFileSync(
@@ -484,6 +521,10 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
       // D: função chamada.
       "f() { cd ../wt; }; f; git commit -m a",
       "function f { cd ../wt; }; f; git commit -m a",
+      // 2º review: corpo do heredoc do próprio statement no tokenizador, e
+      // statement depois de um trecho engolido.
+      `echo \${a[$(true)]} <<'E'; cat <<F\nq\nE\n$(${C})\nF`,
+      `time -p -- case a in a) cat <<'E'\ncd b; git commit -m h\nE\n;; esac; cat <<F\n$(${C})\nF`,
     ];
     for (const c of runsInWt) {
       assert.deepEqual(bashCommitDirs(c), [wtDir], JSON.stringify(c).slice(0, 120));
@@ -501,12 +542,20 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
       // lugar do CLI do GitHub (o bash roda o comando de verdade; o `$( … )`
       // roda igual).
       `echo pr create --title t --body "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+      // 2º review: corpo de heredoc de outro statement / recomeço dentro de
+      // corpo de heredoc.
+      "cat > s.sh <<'E'; echo ${a[$(echo 1)]}\ngit commit -m x\nE",
+      "time -p -- case a in a) cat <<'E'\ncd b; git commit -m h\nE\n;; esac",
     ];
     for (const c of textOnly) {
       assert.deepEqual(bashCommitDirs(c), [], JSON.stringify(c));
       assert.equal(commandHasGitCommit(c), false, JSON.stringify(c));
     }
-    for (const c of [`git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`, `git commit -F - <<'EOF'\n${body}\nEOF`]) {
+    for (const c of [
+      `git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+      `git commit -F - <<'EOF'\n${body}\nEOF`,
+      "cat > s.sh <<'E'; x[$(echo 1)]=1\ncd b\nE\ngit commit -m x",
+    ]) {
       assert.deepEqual(bashCommitDirs(c), [baseDir], JSON.stringify(c));
       assert.deepEqual(commitTargetDirs(c, baseDir), [baseDir], JSON.stringify(c));
     }
@@ -581,8 +630,25 @@ describe("#14909: custo", () => {
   function medianMs(c: string): number {
     const times: number[] = [];
     for (let k = 0; k < 5; k++) {
+      // Texto diferente a cada rodada: o memo de uma entrada não vale.
+      const fresh = c + " ".repeat(k + 1);
       const t0 = performance.now();
-      commitTargetDirs(c, base);
+      commitTargetDirs(fresh, base);
+      times.push(performance.now() - t0);
+    }
+    times.sort((a, b) => a - b);
+    return times[2];
+  }
+
+  /** Mediana de `commandHasGitCommit` + `commitTargetDirs` (o par do hook),
+   * com o comando em cópia nova a cada rodada (o memo só vale dentro dela). */
+  function resyncMs(c: string): number {
+    const times: number[] = [];
+    for (let k = 0; k < 5; k++) {
+      const fresh = c + " ".repeat(k + 1);
+      const t0 = performance.now();
+      commandHasGitCommit(fresh);
+      commitTargetDirs(fresh, base);
       times.push(performance.now() - t0);
     }
     times.sort((a, b) => a - b);
@@ -611,6 +677,17 @@ describe("#14909: custo", () => {
       // mas o tokenizador, que roda sempre como segunda leitura, segue acima
       // de linear (x8 a x9 para 4× a entrada, ~60 ms com 8000 repetições).
     ];
+    // Leitura cortada pelo `unbash` (`${y#)}`) seguida de uma string longa
+    // cheia de `;` (#14913, 2º review): os `;` entre aspas não são ponto de
+    // recomeço, o reparo ANSI-C não repete as tentativas esgotadas e as duas
+    // leituras usam o mesmo memo. Antes: 1 MB em 5,1 s.
+    const resync = (n: number) => "echo ${x:-$'\\''}; echo $(echo ${y#)}x) \"" + "a;".repeat(n) + `"; ${C}`;
+    assertCommitAt(resync(10), wt);
+    resyncMs(resync(6750));
+    const small54 = resyncMs(resync(6750));
+    const big54 = resyncMs(resync(27000));
+    assert.ok(big54 < 300, `${resync(27000).length} bytes: ${big54.toFixed(1)} ms`);
+    assert.ok(big54 / Math.max(small54, 0.5) < 8, `recomeço: ${small54.toFixed(1)} ms -> ${big54.toFixed(1)} ms`);
     for (const { ast, shape } of shapes) {
       if (ast) assert.notEqual(parserEntries(shape(1000)), null, `AST descartada: ${shape(1).slice(0, 40)}`);
       medianMs(shape(1000));

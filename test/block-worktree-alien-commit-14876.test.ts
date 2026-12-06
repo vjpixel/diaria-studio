@@ -165,8 +165,11 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
     const time = (c: string): number => {
       let best = Infinity;
       for (let k = 0; k < 3; k++) {
+        // Texto diferente a cada rodada: o memo de uma entrada do hook
+        // (#14913) não pode responder pela 2ª rodada.
+        const fresh = c + " ".repeat(k + 1);
         const t0 = performance.now();
-        commitTargetDirs(c, base);
+        commitTargetDirs(fresh, base);
         best = Math.min(best, performance.now() - t0);
       }
       return best;

@@ -667,12 +667,38 @@ export function shellEntries(rawCommand) {
  */
 export function parserEntries(command) {
   if (!shellParse || typeof command !== "string") return null;
+  // Memo de uma entrada (#14913, 2º review): `appliesTo`, `commandHasGitCommit`
+  // e `commitTargetDirs` leem o mesmo comando no mesmo processo, e a leitura
+  // com recomeço custa até 16 parses do resto do comando.
+  if (parserMemo.parse === shellParse && parserMemo.command === command) return parserMemo.result;
+  const result = parserEntriesUncached(command);
+  parserMemo = { parse: shellParse, command, result };
+  return result;
+}
+
+let parserMemo = { parse: null, command: null, result: null };
+
+/** `shellEntries` do comando inteiro, com o mesmo memo de uma entrada (as
+ * duas leituras rodam em `commandHasGitCommit` e em `commitTargetDirs`). */
+function wholeCommandShellEntries(command) {
+  if (tokenizerMemo.command === command) return tokenizerMemo.result;
+  const result = shellEntries(command);
+  tokenizerMemo = { command, result };
+  return result;
+}
+
+let tokenizerMemo = { command: null, result: null };
+
+function parserEntriesUncached(command) {
   // O `unbash` 4.0.3 fica quadrático com milhares de heredocs na mesma linha
   // (`cat <<A <<A …`: 4000 levam ~25 ms, contra ~1,5 ms com 1000). Acima do
   // teto, só o tokenizador, que é linear nessa forma.
   if (countHeredocOperators(command) > MAX_AST_HEREDOCS) return null;
   const first = astEntriesOf(command);
   if (first !== null && !first.degraded) return first.entries;
+  // A 1ª leitura já gastou todas as tentativas de recomeço: a leitura
+  // reparada abaixo gastaria outras tantas sobre o mesmo texto.
+  if (first !== null && first.exhausted) return first.entries;
   // `unbash` 4.0.3 lê errado `\'` dentro de `$'…'` em `${ … }`
   // (`${x:-$'\''}` engole o resto do comando, o que a conferência de
   // `checkAstPartText` e o fim do statement acusam). Nova tentativa com o
@@ -722,7 +748,7 @@ function astEntriesOf(source) {
     const out = [];
     const state = { degraded: false, resyncs: 0 };
     emitAstTopLevel(ast, source, out, state);
-    return { entries: out, degraded: state.degraded };
+    return { entries: out, degraded: state.degraded, exhausted: state.resyncs >= MAX_AST_RESYNCS };
   } catch (err) {
     // `ShellAstUnsupported` fora de um statement (posição ausente na AST) e
     // erro de sintaxe já são o caminho esperado do fallback; o resto é bug
@@ -771,12 +797,25 @@ function astStatementEndsCleanly(src, st) {
 function emitAstTopLevel(ast, src, out, state) {
   const ctx = { src, depth: 0 };
   const sts = ast.commands;
+  const bodies = topLevelHeredocBodies(ast, src);
+  // Texto antes do 1º statement (ou o script inteiro, sem statement) que não
+  // é separador nem comentário: o `unbash` o pulou sem erro (`;; esac; …`
+  // parseia vazio). Vai para o tokenizador e a leitura recomeça depois dele.
+  const firstPos = sts.length > 0 ? astSpan(sts[0]).pos : src.length;
+  if (/[^\s;&|]/.test(src.slice(0, firstPos).replace(/(^|\s)#[^\n]*/g, "$1"))) {
+    state.degraded = true;
+    if (sts.length === 0) {
+      emitAstResync(src, 0, 0, bodies, out, state);
+      return;
+    }
+    out.push(...shellEntries(src.slice(0, firstPos)));
+  }
   for (let k = 0; k < sts.length; k++) {
     const st = astSpan(sts[k]);
     const last = k === sts.length - 1;
     if (last && !astStatementEndsCleanly(src, st)) {
       state.degraded = true;
-      emitAstResync(src, st.pos, st.end, out, state);
+      emitAstResync(src, st.pos, st.end, bodies, out, state);
       return;
     }
     const tmp = [];
@@ -785,10 +824,7 @@ function emitAstTopLevel(ast, src, out, state) {
     } catch (err) {
       if (!(err instanceof ShellAstUnsupported)) throw err;
       state.degraded = true;
-      // Até o próximo statement: o corpo de um heredoc do statement fica
-      // entre os dois (`cmd <<E⏎corpo⏎E⏎próximo`).
-      const end = last ? src.length : astSpan(sts[k + 1]).pos;
-      out.push(...shellEntries(src.slice(st.pos, end)));
+      out.push(...shellEntries(statementText(src, st.pos, st.end, bodies)));
       continue;
     }
     out.push(...tmp);
@@ -796,27 +832,193 @@ function emitAstTopLevel(ast, src, out, state) {
 }
 
 /**
- * O `unbash` parou no meio do statement que começa em `start`: o texto a
- * partir dali vai para o tokenizador até o primeiro separador (`;`, `&`,
- * `|`, quebra de linha) depois de `end` em que o resto do comando parseia
- * sem erro, e o resto segue pela AST. O separador é procurado no texto cru
- * (pode cair dentro de aspas do trecho engolido): o pior caso é a AST ler
- * como comando um texto que não roda, nunca deixar de ler o resto. Sem
- * ponto de recomeço, o texto inteiro fica com o tokenizador.
+ * Corpos dos heredocs de topo (fora de substituição), em ordem: `pos` do
+ * operador, `start`/`end` do corpo com a linha do delimitador. O `unbash`
+ * só dá a posição do corpo quando ele tem expansão (`r.body`); aqui ela sai
+ * da ordem do bash: os corpos dos heredocs de uma linha vêm um depois do
+ * outro, a partir da linha seguinte.
  */
-function emitAstResync(src, start, end, out, state) {
-  for (let i = end; i < src.length && state.resyncs < MAX_AST_RESYNCS; i++) {
-    if (!";&|\n".includes(src[i])) continue;
+function topLevelHeredocBodies(ast, src) {
+  const reds = [];
+  const walk = (n) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x);
+      return;
+    }
+    if (AST_HEREDOC_OPS.has(n.operator) && typeof n.pos === "number") reds.push(n);
+    // `script`: substituição (o corpo de um heredoc ali fica dentro dela).
+    for (const k of Object.keys(n)) if (k !== "script" && k !== "body" && k !== "target") walk(n[k]);
+  };
+  walk(ast.commands);
+  reds.sort((a, b) => a.pos - b.pos);
+  const out = [];
+  let cursor = 0;
+  for (const r of reds) {
+    let start;
+    if (r.pos < cursor) start = cursor;
+    else {
+      const nl = src.indexOf("\n", r.end);
+      start = nl === -1 ? src.length : nl + 1;
+    }
+    const delim = typeof r.target?.value === "string" ? r.target.value : "";
+    const dash = r.operator === "<<-";
+    let i = start;
+    let end = src.length;
+    while (i < src.length) {
+      const nl = src.indexOf("\n", i);
+      const lineEnd = nl === -1 ? src.length : nl;
+      let line = src.slice(i, lineEnd);
+      if (dash) line = line.replace(/^\t+/, "");
+      i = nl === -1 ? src.length : nl + 1;
+      if (line === delim) {
+        end = i;
+        break;
+      }
+    }
+    out.push({ pos: r.pos, start, end });
+    cursor = end;
+  }
+  return out;
+}
+
+/**
+ * Texto do trecho `[a, b)` para o tokenizador (#14913, 2º review): sem os
+ * corpos de heredocs abertos ANTES de `a` (de um statement anterior na mesma
+ * linha, que o tokenizador leria como comando), e com os corpos dos
+ * heredocs abertos no próprio trecho que ficam depois de `b`.
+ */
+function statementText(src, a, b, bodies) {
+  let text = "";
+  let i = a;
+  for (const h of bodies) {
+    if (h.pos < a && h.end > i && h.start < b) {
+      text += src.slice(i, Math.max(i, h.start));
+      i = Math.max(i, h.end);
+    }
+  }
+  text += src.slice(i, Math.max(i, b));
+  const own = bodies.filter((h) => h.pos >= a && h.pos < b && h.start >= b);
+  if (own.length > 0) text += "\n" + src.slice(own[0].start, own[own.length - 1].end);
+  return text;
+}
+
+/**
+ * Pontos de recomeço depois de `from` (ver `emitAstResync`): logo depois de
+ * um separador (`;`, `&`, `|`, quebra de linha) fora de aspas, de comentário
+ * e de corpo de heredoc, sem heredoc aberto na linha (o resto começaria
+ * antes do corpo) e depois de `minCut` (corpo de heredoc de statement
+ * anterior). Gerador: custo linear no texto percorrido.
+ */
+function* resyncCuts(src, from, minCut) {
+  const pending = [];
+  let i = from;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "\\") {
+      i += 2;
+    } else if (ch === "$" && src[i + 1] === "'") {
+      const j = ansiCEnd(src, i);
+      if (j === -1) return;
+      i = j;
+    } else if (ch === "'") {
+      const j = src.indexOf("'", i + 1);
+      if (j === -1) return;
+      i = j + 1;
+    } else if (ch === '"') {
+      let j = i + 1;
+      while (j < n && src[j] !== '"') j += src[j] === "\\" ? 2 : 1;
+      if (j >= n) return;
+      i = j + 1;
+    } else if (ch === "#" && (i === 0 || " \t\n;&|(".includes(src[i - 1]))) {
+      const nl = src.indexOf("\n", i);
+      if (nl === -1) return;
+      i = nl;
+    } else if (ch === "<" && src[i + 1] === "<" && src[i + 2] !== "<" && src[i - 1] !== "<") {
+      let j = i + 2;
+      const dash = src[j] === "-";
+      if (dash) j++;
+      while (src[j] === " " || src[j] === "\t") j++;
+      let word = "";
+      while (j < n && !" \t\n;&|<>()".includes(src[j])) {
+        const c = src[j];
+        if (c === "'" || c === '"') {
+          const k = src.indexOf(c, j + 1);
+          if (k === -1) return;
+          word += src.slice(j + 1, k);
+          j = k + 1;
+        } else if (c === "\\") {
+          word += src[j + 1] ?? "";
+          j += 2;
+        } else {
+          word += c;
+          j++;
+        }
+      }
+      if (word === "") return;
+      pending.push({ word, dash });
+      i = j;
+    } else if (ch === "\n") {
+      i++;
+      // Corpos dos heredocs abertos nesta linha, em ordem.
+      for (const h of pending) {
+        let found = false;
+        while (i < n) {
+          const nl = src.indexOf("\n", i);
+          const lineEnd = nl === -1 ? n : nl;
+          let line = src.slice(i, lineEnd);
+          if (h.dash) line = line.replace(/^\t+/, "");
+          i = nl === -1 ? n : nl + 1;
+          if (line === h.word) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) return;
+      }
+      pending.length = 0;
+      if (i >= minCut) yield i;
+    } else if (";&|".includes(ch)) {
+      i++;
+      if (pending.length === 0 && i >= minCut) yield i;
+    } else {
+      i++;
+    }
+  }
+}
+
+/** Fim (exclusivo) de `$'…'` em `i`, ou -1. */
+function ansiCEnd(src, i) {
+  let j = i + 2;
+  while (j < src.length && src[j] !== "'") j += src[j] === "\\" ? 2 : 1;
+  return j >= src.length ? -1 : j + 1;
+}
+
+/**
+ * O `unbash` parou no meio do statement que começa em `start`: o texto a
+ * partir dali vai para o tokenizador até o primeiro ponto de recomeço
+ * (`resyncCuts`: separador fora de aspas e de corpo de heredoc) em que o
+ * resto do comando parseia sem erro, e o resto segue pela AST. Sem ponto de
+ * recomeço (ou depois de `MAX_AST_RESYNCS` parses), o texto inteiro fica com
+ * o tokenizador.
+ */
+function emitAstResync(src, start, end, bodies, out, state) {
+  // O resto não pode começar antes do fim de um corpo de heredoc aberto por
+  // um statement anterior: a AST o leria como comando.
+  let minCut = end;
+  for (const h of bodies) if (h.pos < start && h.end > minCut) minCut = h.end;
+  for (const cut of resyncCuts(src, end, minCut)) {
+    if (state.resyncs >= MAX_AST_RESYNCS) break;
     state.resyncs++;
-    const cut = i + 1;
     const rest = src.slice(cut);
     const ast = parseShellScript(rest);
     if (ast === null) continue;
-    out.push(...shellEntries(src.slice(start, cut)));
+    out.push(...shellEntries(statementText(src, start, cut, bodies)));
     emitAstTopLevel(ast, rest, out, state);
     return;
   }
-  out.push(...shellEntries(src.slice(start)));
+  out.push(...shellEntries(statementText(src, start, src.length, bodies)));
 }
 
 /** Construção que o conversor da AST não modela: o comando volta ao
@@ -2761,7 +2963,7 @@ function entriesHaveGitCommit(entries) {
 export function commandHasGitCommit(command) {
   const ast = parserEntries(command);
   if (ast !== null && entriesHaveGitCommit(ast)) return true;
-  return entriesHaveGitCommit(shellEntries(command));
+  return entriesHaveGitCommit(wholeCommandShellEntries(command));
 }
 
 /** Caminho como o shell o entenderia: `~` expandido, `/c/...` do Git Bash. */
@@ -2796,7 +2998,7 @@ export function commitTargetDirs(command, baseCwd, platform = process.platform) 
   // concordam (o caso comum) o resultado é o de uma só; onde discordam, o
   // hook checa os dois, e a troca para o parser nunca checa menos do que o
   // tokenizador checava.
-  const tok = entriesTargetDirs(shellEntries(command), baseCwd, platform);
+  const tok = entriesTargetDirs(wholeCommandShellEntries(command), baseCwd, platform);
   const astEntries = parserEntries(command);
   if (astEntries === null) return tok;
   const ast = entriesTargetDirs(astEntries, baseCwd, platform);
