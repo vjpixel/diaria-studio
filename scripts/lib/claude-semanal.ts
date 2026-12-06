@@ -598,6 +598,59 @@ function isClaudeCodeUrl(u: URL): boolean {
   return host === "code.claude.com" || (host === "github.com" && /^\/anthropics\/claude-code(\/|$)/i.test(u.pathname));
 }
 
+/**
+ * Pure (#14845): a URL é uma página de changelog/release notes do Claude
+ * (`claude.com/changelog`, release notes dos apps em `support.claude.com`, as
+ * da plataforma em `docs.claude.com`/`platform.claude.com`…)? Essas páginas
+ * só servem para DESCOBRIR o que saiu: cada novidade entra no e-mail com o
+ * link da página própria dela (post do blog, artigo da central de ajuda,
+ * página de docs), nunca com o link do changelog.
+ *
+ * O Claude Code fica de fora, como antes: o release do GitHub
+ * (`anthropics/claude-code`) e o changelog de `code.claude.com` são a página
+ * da versão, e um item por mudança aponta para ela (writer, seção
+ * `claude-code`). Também ficam de fora as release notes de Claude Code
+ * hospedadas em outro host (`/claude-code` no caminho). GitHub de outros
+ * repositórios não entra nesta regra: não é página do Claude.
+ *
+ * @pure
+ */
+export function isClaudeChangelogUrl(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  if (!OFFICIAL_REGISTRABLE.some((d) => host === d || host.endsWith(`.${d}`))) return false;
+  if (isClaudeCodeUrl(u) || /\/claude-code(\/|$|-)/i.test(u.pathname)) return false;
+  return RELEASE_PATH_RE.test(u.pathname);
+}
+
+export interface ClaudeSemanalChangelogToResolve {
+  url: string;
+  title: string;
+  published_at: string;
+  source: string;
+}
+
+/**
+ * Pure (#14845): candidatos cuja URL é página de changelog/release notes do
+ * Claude. A skill lê cada entrada, acha a página oficial de CADA novidade
+ * dela e mescla a novidade com essa URL; o rascunho que usar o link do
+ * changelog é recusado (`claudeSemanalDraftProblems`).
+ *
+ * @pure
+ */
+export function changelogCandidatesToResolve(
+  candidates: readonly ClaudeSemanalCandidate[],
+): ClaudeSemanalChangelogToResolve[] {
+  return candidates
+    .filter((c) => isClaudeChangelogUrl(c.url))
+    .map((c) => ({ url: c.url, title: c.title, published_at: c.published_at, source: c.source }));
+}
+
 /** Pure: versão do Claude Code (`2.1.43`) no título ou na URL (`v2.1.43`, `#2-1-43`), ou null. */
 export function claudeCodeVersion(text: string): string | null {
   const m = /(?<![\d.\-])v?(\d{1,2})[.\-](\d{1,3})[.\-](\d{1,4})(?![\d.\-])/.exec(text);
@@ -788,6 +841,61 @@ export interface CandidateSelection {
   rejected: { url: string; reason: string }[];
 }
 
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Pure (#14855): instante de `published_at` em ms, ou NaN. Data só com o dia
+ * (`AAAA-MM-DD`, sem hora) é o DIA CIVIL em BRT: vira meia-noite BRT (03:00
+ * UTC). `Date.parse` a leria como meia-noite UTC, que é 21h do dia ANTERIOR em
+ * BRT: um item datado só "sábado" caía na sexta e entrava na janela que acaba
+ * no fim da sexta.
+ *
+ * @pure
+ */
+export function parseClaudeSemanalPublishedAt(pub: string | null | undefined): number {
+  if (typeof pub !== "string") return NaN;
+  const s = pub.trim();
+  const m = DATE_ONLY_RE.exec(s);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const t = Date.UTC(y, mo - 1, d);
+    const back = new Date(t);
+    if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return NaN;
+    return t + BRT_OFFSET_H * 3_600_000;
+  }
+  return Date.parse(s);
+}
+
+/** Pure: dia civil em BRT (AAAA-MM-DD) de um `published_at` já normalizado, ou null. */
+export function claudeSemanalBrtDay(publishedAt: string): string | null {
+  const t = parseClaudeSemanalPublishedAt(publishedAt);
+  return Number.isNaN(t) ? null : isoDay(t - BRT_OFFSET_H * 3_600_000);
+}
+
+/**
+ * Pure (#14855): candidatos que o writer pode usar no e-mail — os com
+ * `published_at` (dia civil BRT) na semana EXIBIDA, `displayFirstDay` a
+ * `lastDay` (#14844). A janela de coleta começa antes (sobreposição de 48h da
+ * âncora), e os candidatos dessa sobreposição não contam para o volume: sem
+ * este corte, o volume saía "ok" com menos itens exibíveis do que dizia.
+ * Depois de semana perdida (`previousWeekSent: false`) os candidatos da semana
+ * perdida também entram no e-mail (SKILL.md), então todos contam.
+ *
+ * @pure
+ */
+export function candidatesInDisplayWeek<T extends { published_at: string }>(
+  candidates: readonly T[],
+  week: Pick<ClaudeSemanalWeek, "displayFirstDay" | "lastDay" | "previousWeekSent">,
+): T[] {
+  if (!week.previousWeekSent) return [...candidates];
+  return candidates.filter((c) => {
+    const day = claudeSemanalBrtDay(c.published_at);
+    return day !== null && day >= week.displayFirstDay && day <= week.lastDay;
+  });
+}
+
 /**
  * Pure: filtra candidatos da semana — fonte oficial, data dentro da janela,
  * não enviado antes, sem URL repetida. Item sem data é rejeitado (sem data não
@@ -817,7 +925,8 @@ export function selectWeekCandidates(
       continue;
     }
     const pub = typeof c.published_at === "string" ? c.published_at : null;
-    const t = pub ? Date.parse(pub) : NaN;
+    // Data só com o dia é o dia civil BRT (#14855), nunca meia-noite UTC.
+    const t = parseClaudeSemanalPublishedAt(pub);
     if (Number.isNaN(t)) {
       out.rejected.push({ url, reason: "sem data de publicação legível" });
       continue;
@@ -1131,6 +1240,12 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
   for (const it of draftItems(draft)) {
     const where = `${it.section} "${it.title.slice(0, 60)}"`;
     if (!isOfficialClaudeUrl(it.url)) out.push(`${where}: link não é fonte oficial (${it.url})`);
+    if (isClaudeChangelogUrl(it.url)) {
+      out.push(
+        `${where}: link é o changelog/release notes do Claude (${it.url}) — use a página própria da novidade ` +
+          "(blog, central de ajuda, docs), um item por novidade (#14845)",
+      );
+    }
     const key = normalizeClaudeSemanalUrl(it.url);
     const info = opts.candidateInfo?.get(key);
     const prevWeek = findAlreadySent(opts.sent, { url: it.url, title: it.title, ...info });
@@ -1172,6 +1287,71 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
   // nunca bloqueio. A semana não é pulada, e a aprovação do editor no gate já é
   // o consentimento para sair com menos (ou mais) itens (#14329).
   return out;
+}
+
+// ── contagem da audiência ─────────────────────────────────────────────────
+
+/**
+ * Contagem da tag de audiência lida no Kit (#14856). `listed` vem da listagem
+ * agregada (`GET /tags/{id}/subscribers`), que fica defasada por horas depois
+ * de um sync (consistência eventual: 16 listados quando eram 9, edição
+ * 261206). `confirmed` é quantos desses têm a tag no GET singular
+ * `/subscribers/{id}/tags` (a direção sem atraso observado); null = conferência
+ * não feita (lista grande demais ou GET singular falhou).
+ */
+export interface ClaudeSemanalAudienceCount {
+  listed: number;
+  confirmed: number | null;
+  /** E-mails listados pela tag que o GET singular mostrou SEM a tag. */
+  notConfirmed?: string[];
+  /** Por que `confirmed` é null. */
+  unverifiedReason?: string;
+}
+
+export interface ClaudeSemanalAudienceCountResolution {
+  /** A contagem que o gate mostra e o registro grava. */
+  count: number;
+  listed: number;
+  source: "confirmada-por-assinante" | "listagem-agregada";
+  /** A listagem agregada diverge da conferida (defasagem do Kit depois do sync). */
+  divergent: boolean;
+  /** Frase para o log/gate, quando há algo a dizer. */
+  note: string | null;
+}
+
+/**
+ * Pure (#14856): qual contagem o gate mostra e o registro grava. A conferida
+ * por assinante vence; sem ela, a agregada, rotulada como tal. Um `number`
+ * cru (dep antiga) é tratado como listagem agregada.
+ *
+ * @pure
+ */
+export function resolveClaudeSemanalAudienceCount(
+  raw: number | ClaudeSemanalAudienceCount,
+): ClaudeSemanalAudienceCountResolution {
+  const c: ClaudeSemanalAudienceCount = typeof raw === "number" ? { listed: raw, confirmed: null } : raw;
+  if (c.confirmed === null) {
+    return {
+      count: c.listed,
+      listed: c.listed,
+      source: "listagem-agregada",
+      divergent: false,
+      note: c.unverifiedReason
+        ? `contagem da listagem agregada do Kit, sem conferência por assinante (${c.unverifiedReason}); pode estar defasada logo depois do sync.`
+        : null,
+    };
+  }
+  const divergent = c.confirmed !== c.listed;
+  return {
+    count: c.confirmed,
+    listed: c.listed,
+    source: "confirmada-por-assinante",
+    divergent,
+    note: divergent
+      ? `a listagem agregada do Kit diz ${c.listed} membro(s), mas só ${c.confirmed} têm a tag no GET por assinante ` +
+        `(defasagem da listagem depois do sync, #14856)${c.notConfirmed && c.notConfirmed.length > 0 ? `; sem a tag: ${c.notConfirmed.join(", ")}` : ""}.`
+      : null,
+  };
 }
 
 // ── render ────────────────────────────────────────────────────────────────

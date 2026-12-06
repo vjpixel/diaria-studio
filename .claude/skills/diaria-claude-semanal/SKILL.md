@@ -99,8 +99,27 @@ página de release notes/changelog, pela página sem fragmento + dia de
    (entrada mais antiga posterior ao início da janela, inclusive por corte do
    teto de itens), registrado em `feed_errors`. Lista também
    `summaries_to_fetch` (#14854): os candidatos cujo `summary` veio vazio ou
-   curto (menos de 80 caracteres; o feed do blog do Claude chega sem texto).
-2. Para cada página de `pages_to_fetch`, ler com WebFetch e extrair os itens
+   curto (menos de 80 caracteres; o feed do blog do Claude chega sem texto),
+   `changelog_to_resolve` (#14845, ver item 2) e `display_week_count`: os
+   candidatos com data na semana exibida (sábado a sexta), a base do `volume`
+   (#14855; os da sobreposição de 48h da janela não contam). Data só com o dia
+   (`AAAA-MM-DD`, sem hora) é o dia civil em BRT: um item datado só "sábado"
+   fica para a semana seguinte.
+2. **O changelog do Claude nunca é o link de um item (#14845).** O changelog
+   (`claude.com/changelog`), as release notes dos apps
+   (`support.claude.com/.../release-notes`) e as da plataforma servem só para
+   DESCOBRIR o que saiu. Para cada entrada dentro da janela (as de
+   `pages_to_fetch` e as de `changelog_to_resolve`), separar as novidades e
+   achar a página oficial de CADA uma (anúncio em `claude.com/blog` ou
+   `claude.com/resources`, artigo de `support.claude.com`, página de
+   `docs.claude.com`/`code.claude.com`), e mesclar cada novidade com a URL
+   dessa página, a data da entrada e o resumo da página. Novidade sem página
+   própria fica fora (ou vai ao gate para o editor decidir), nunca com o link
+   do changelog: o publicador recusa o rascunho que o use
+   (`isClaudeChangelogUrl`). Exceção: o Claude Code (releases de
+   `anthropics/claude-code` e `code.claude.com/docs/en/changelog`) segue com o
+   link do release, um item por mudança.
+3. Para cada página de `pages_to_fetch`, ler com WebFetch e extrair os itens
    **publicados ou atualizados dentro da janela** (`window` do JSON), com a URL
    oficial de cada um, título, data (`published_at` ISO) e um resumo curto do
    que a página diz. A URL é a do post; numa página de release notes (uma URL
@@ -108,6 +127,8 @@ página de release notes/changelog, pela página sem fragmento + dia de
    âncora da entrada se a página tiver, senão `#AAAA-MM-DD` da data dela. O
    fragmento é a chave do dedup entre semanas (`normalizeClaudeSemanalUrl`):
    sem ele, a 1ª entrada enviada marcaria a página inteira como "já enviada".
+   Fora do Claude Code, essa URL com fragmento é só candidato a resolver
+   (item 2): o item do e-mail leva a página própria da novidade.
    Release notes de API e Agent SDK: só o que chega ao assinante. Releases do
    Claude Code: o feed traz o resumo truncado; ler a página do release (ou
    `https://code.claude.com/docs/en/changelog`) e passar no `summary` do
@@ -127,8 +148,9 @@ página de release notes/changelog, pela página sem fragmento + dia de
    contagem `out_of_window_count` (não é listado). O merge soma à coleta
    gravada; sem `01-candidates.json` legível, ele busca os feeds de novo antes
    de mesclar.
-3. Imprimir um resumo: candidatos por fonte, já enviados, rejeitados, fora da
-   janela, `feed_errors`, quantos seguem em `summaries_to_fetch` depois do
+4. Imprimir um resumo: candidatos por fonte, já enviados, rejeitados, fora da
+   janela, `feed_errors`, quantos seguem em `summaries_to_fetch` e em
+   `changelog_to_resolve` depois do
    merge (página que não abriu) e o `banner`, se houver.
 
 ## Passo 2 — Volume: nunca pular semana
@@ -205,7 +227,10 @@ chama a Clarice; nenhum script faz isso sozinho.
    `npx tsx scripts/publish-claude-semanal-kit.ts --week {AAMMDD} --check-audience`
    (só GET no Kit). Grava a prévia em `_internal/claude-semanal-preview.html` e
    `.txt` e devolve `problems`, `volume`, `audienceMemberCount`, `sendAt` e
-   `late`. Exit 2 com tag vazia ou inexistente: voltar ao item 1, nunca seguir.
+   `late`. `audienceMemberCount` é conferido assinante por assinante (GET
+   singular da tag, #14856): a listagem agregada do Kit segue mostrando por
+   horas quem o sync acabou de tirar. Quando as duas divergem, sai
+   `audienceListedCount` e o aviso `audienceCountNote`; mostrar o aviso no gate. Exit 2 com tag vazia ou inexistente: voltar ao item 1, nunca seguir.
 3. Cada item de `problems` é consertado no rascunho (fonte não oficial ou item
    já enviado: trocar pelo próximo candidato; teto de caracteres: reescrever,
    nunca truncar; seta/markdown/URL no texto: tirar) e o item 2 roda de novo,
