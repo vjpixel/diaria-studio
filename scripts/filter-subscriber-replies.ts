@@ -793,6 +793,11 @@ export function filterSubscriberReplies(
   };
 }
 
+/** #14713: mesma proteção SENT da diária; demais classes seguem só na triagem. */
+export function selectClariceDraftReplies(replies: readonly ClariceNewsReply[]): ClariceNewsReply[] {
+  return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true);
+}
+
 /**
  * #12947/#12984: linhas de stderr do bloco Clarice News — vazio quando não há
  * resposta. O que não pode depender de alguém abrir o Gmail vem nomeado, um
@@ -800,14 +805,11 @@ export function filterSubscriberReplies(
  * `kind` (o classificador devolve `ambiguo` com `data_deletion` quando a
  * exclusão vem junto com suporte ou "quero"). Os `ambiguo` restantes saem
  * nomeados pelo remetente. Resposta já tratada por um plano aplicado da
- * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme, para a
- * mesma linha não reaparecer por toda a janela de 14 dias.
+ * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme de saída,
+ * exclusão ou ambígua. Exceção (#14713): um `quero` ainda sem resposta do
+ * editor (`alreadyRepliedByEditor` diferente de true) ganha uma linha
+ * `📝 Rascunhar` em toda rodada, triado ou não, até a resposta sair.
  */
-/** #14713: mesma proteção SENT da diária; demais classes seguem só na triagem. */
-export function selectClariceDraftReplies(replies: readonly ClariceNewsReply[]): ClariceNewsReply[] {
-  return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true);
-}
-
 export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): string[] {
   if (clariceReplies.length === 0) return [];
   const byKind = new Map<ReplyKind, number>();
