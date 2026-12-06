@@ -516,7 +516,9 @@ escopo automatizado e viram o Passo 9, manual, feito pelo editor. O Passo
 8 roda a auditoria pós-paste obrigatória antes de entregar ao editor —
 `auditLinkedinPaste()` em
 `scripts/lib/linkedin-paste-audit.ts` (módulo puro: recebe as âncoras +
-`textContent.length` já lidos do DOM e devolve `{ ok, issues }`) confere
+`textContent.length` já lidos do DOM e devolve `{ ok, issues, warnings }`;
+`warnings` traz o auto-link que o LinkedIn cria sobre domínio em texto puro,
+como "muse.ai", descontado da contagem e a remover à mão, #14850) confere
 contagem de âncoras, UTM preservada por âncora e tamanho do texto colado
 contra `ln-{cycle}.html`; `ok === false` pausa o fluxo pro editor em vez
 de agendar algo corrompido — é a mesma dupla de sinais (contagem de
