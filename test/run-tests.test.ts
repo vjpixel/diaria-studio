@@ -898,6 +898,104 @@ describe("runTestBatches — batch que TRAVA/MORRE produz exit != 0 (#6822, Defe
     assert.equal(calls, 1, "sem orçamento de bisecção sobrando, não deve gastar uma chamada extra tentando o retry");
   });
 
+  // #14816: no CI o teto por batch (900s, escalado pelo #7934) passa do
+  // orçamento de bisecção (600s). Com o orçamento contado como PRAZO desde o
+  // início da chamada, o 1º batch que estourava o teto já o encontrava
+  // vencido e o retry do #7387 nunca rodava ("falha ao spawnar" com 0 testes
+  // falhos, PR #14779). O relógio falso avança o tempo que cada spawn levaria
+  // de verdade (o teto inteiro quando dá ETIMEDOUT).
+  function withFakeClock<T>(fn: (advance: (ms: number) => void) => T): T {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      return fn((ms) => {
+        now += ms;
+      });
+    } finally {
+      Date.now = realNow;
+    }
+  }
+  const etimedout = () => ({ error: Object.assign(new Error("spawnSync node ETIMEDOUT"), { code: "ETIMEDOUT" }), status: null });
+
+  it("#14816: batch que estoura um teto MAIOR que o orçamento de bisecção ainda ganha o retry do #7387 (CI: 900s × 600s)", () => {
+    const timeouts: number[] = [];
+    const logs: string[] = [];
+    const exit = withFakeClock((advance) =>
+      runTestBatches({
+        files: ["/lento-sob-contencao.test.ts"],
+        batchTimeoutMs: 900_000,
+        bisectBudgetMs: 600_000,
+        spawn: ((_cmd: string, _args: string[], opts: { timeout: number }) => {
+          timeouts.push(opts.timeout);
+          if (timeouts.length === 1) {
+            advance(opts.timeout);
+            return etimedout();
+          }
+          advance(120_000);
+          return { status: 0, stdout: OK_SUMMARY, stderr: "" };
+        }) as unknown as typeof import("node:child_process").spawnSync,
+        stdout: { write: () => {} },
+        stderr: { write: (s: string) => void logs.push(s) },
+      }),
+    );
+    assert.equal(exit, 0, `retry limpo deve zerar o exit code, veio logs=${JSON.stringify(logs)}`);
+    assert.deepEqual(timeouts, [900_000, 600_000], "retry roda, com teto limitado pelo saldo do orçamento");
+    assert.ok(logs.some((s) => s.includes("retentando UMA vez") && s.includes("600000ms")));
+    assert.ok(!logs.some((s) => s.includes("falha ao spawnar")), "nada de 'falha ao spawnar' quando o retry passa");
+  });
+
+  it("#14816: o saldo do orçamento é consumido pelo retry — o retry do batch seguinte recebe só o que sobrou", () => {
+    const timeouts: number[] = [];
+    const exit = withFakeClock((advance) =>
+      runTestBatches({
+        files: ["/a.test.ts", "/b.test.ts"],
+        batchSize: 1,
+        batchTimeoutMs: 900_000,
+        bisectBudgetMs: 600_000,
+        spawn: ((_cmd: string, _args: string[], opts: { timeout: number }) => {
+          timeouts.push(opts.timeout);
+          const n = timeouts.length;
+          if (n === 1 || n === 3) {
+            advance(opts.timeout); // os dois batches estouram o teto na 1ª tentativa
+            return etimedout();
+          }
+          advance(n === 2 ? 400_000 : 50_000); // o 1º retry gasta 400s do saldo de 600s
+          return { status: 0, stdout: OK_SUMMARY, stderr: "" };
+        }) as unknown as typeof import("node:child_process").spawnSync,
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      }),
+    );
+    assert.equal(exit, 0);
+    assert.deepEqual(timeouts, [900_000, 600_000, 900_000, 200_000]);
+  });
+
+  it("#14816: saldo esgotado por um retry que também estourou → o batch seguinte não tenta retry (teto do worker preservado)", () => {
+    const timeouts: number[] = [];
+    const logs: string[] = [];
+    const exit = withFakeClock((advance) =>
+      runTestBatches({
+        files: ["/a.test.ts", "/b.test.ts"],
+        batchSize: 1,
+        batchTimeoutMs: 900_000,
+        bisectBudgetMs: 600_000,
+        spawn: ((_cmd: string, _args: string[], opts: { timeout: number }) => {
+          timeouts.push(opts.timeout);
+          advance(opts.timeout);
+          return etimedout();
+        }) as unknown as typeof import("node:child_process").spawnSync,
+        stdout: { write: () => {} },
+        stderr: { write: (s: string) => void logs.push(s) },
+      }),
+    );
+    assert.equal(exit, 1);
+    // batch 1: original + retry (gasta os 600s inteiros); bisecção sem saldo
+    // não spawna; batch 2: só a tentativa original.
+    assert.deepEqual(timeouts, [900_000, 600_000, 900_000]);
+    assert.ok(logs.some((s) => s.includes("mesmo após retry")));
+  });
+
   it("loga os arquivos do batch ANTES de despachar (#6822 Defeito B: instrumentação pra bissecar hang futuro)", () => {
     const written: string[] = [];
     let spawnCalled = false;

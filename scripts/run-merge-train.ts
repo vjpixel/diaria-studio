@@ -63,13 +63,17 @@
  *       threads retidas; num lote, só esse PR sai e o resto volta à fila,
  *       #12784), `threads-ilegiveis` (#12734 — a leitura das
  *       threads falhou na revalidação, sem lista confiável),
+ *       `gate2-pendente` (#14814 — o CI de um PR original ainda estava
+ *       pendente na revalidação do Gate 2; não é lock: reexecutar o trem
+ *       quando o CI fechar),
  *       `retido-ilegivel` (#10299 — sinal de retenção
  *       ilegível no instante do merge) OU `indeterminate` (falha real de
  *       merge, ou lote sem resolução — não
  *       "vermelho de CI", que sempre resolve via bisecção até o piso;
  *       `lock-blocked` é um lote que provou passar junto no CI mas não
  *       conseguiu a janela de merge lock após retries, ou falhou na
- *       revalidação de Gate 2 por motivo que não é a condição 2 (threads); `indeterminate` (#7064) é um lote cujas 2
+ *       revalidação de Gate 2 por motivo que não é a condição 2 (threads) nem
+ *       CI pendente; `indeterminate` (#7064) é um lote cujas 2
  *       execuções de reconfirmação discordaram — assinatura da corrida do
  *       #7060, nunca reprovação — precisa de nova invocação do trem, não
  *       de um fixer — ver `scripts/lib/merge-train-live.ts`)
@@ -546,6 +550,7 @@ async function main() {
   // lock-blocked (lote provou passar mas não conseguiu mergear) OU
   // threads-bloqueantes (#12734 — thread de review aberta barrou o merge) OU
   // threads-ilegiveis (#12734 — leitura das threads falhou na revalidação) OU
+  // gate2-pendente (#14814 — CI de um PR original ainda pendente) OU
   // indeterminate (#7064 — 2 execuções de reconfirmação discordaram; não é
   // "PR com defeito", mas também não é "resolvido" — precisa de nova
   // invocação do trem, então conta pro exit != 0 pelo mesmo motivo que

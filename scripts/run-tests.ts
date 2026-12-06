@@ -1136,16 +1136,35 @@ export function processChunkedBatches(
    *  que não produziu sumário — só roda se houver orçamento (`bisectBudgetMs
    *  > 0`); escreve o resultado formatado em `stderr` como uma linha extra,
    *  sem alterar `exitCode` (a falha do batch já foi decidida pelo caller).
-   *  Isolado numa closure porque os 3 call sites precisam do mesmo
-   *  `deadline` por CHAMADA (não por batch — um batch travado já consumiu
-   *  tempo real da suíte; não vale a pena dar orçamento cheio de novo pra
-   *  cada ocorrência dentro da mesma rodada de CI/worker). */
-  const bisectDeadline = Date.now() + bisectBudgetMs;
+   *  Isolado numa closure porque os 3 call sites (e o retry do #7387)
+   *  dividem o mesmo SALDO de orçamento por CHAMADA (não por batch — não vale
+   *  a pena dar orçamento cheio de novo pra cada ocorrência dentro da mesma
+   *  rodada de CI/worker). */
+  //
+  // #14816: o orçamento é um SALDO consumido só pelo tempo gasto em
+  // retry/bisecção, não um prazo contado do início da chamada. Com o prazo
+  // (`Date.now() + bisectBudgetMs` fixado aqui), o 1º batch que estourava o
+  // próprio teto já encontrava o orçamento vencido sempre que `batchTimeoutMs`
+  // ≥ `bisectBudgetMs` — no CI, 900s (já escalado, #7934) contra 600s —, e o
+  // retry do #7387 nunca rodava: "falha ao spawnar" com 0 testes falhos, só
+  // destravado por rerun manual (PR #14779, run 47352867952). O saldo é a
+  // mesma conta que `computeWorkerTimeoutMs` já faz (soma dos tetos dos
+  // batches + `bisectBudgetMs` inteiro pro diagnóstico), então o teto do
+  // worker continua valendo.
+  let bisectBudgetLeftMs = Math.max(0, bisectBudgetMs);
+  const spendBisectBudget = <T>(fn: () => T): T => {
+    const t0 = Date.now();
+    try {
+      return fn();
+    } finally {
+      bisectBudgetLeftMs = Math.max(0, bisectBudgetLeftMs - (Date.now() - t0));
+    }
+  };
   const tryBisect = (batch: string[]): string => {
     if (bisectBudgetMs <= 0) {
       return `candidatos ao hang (bisecção desligada — RUN_TESTS_BISECT_BUDGET_MS=0): ${batch.join(", ")}`;
     }
-    const result = bisectHangingBatch(batch, spawn, extraArgs, bisectTimeoutMs, bisectDeadline);
+    const result = spendBisectBudget(() => bisectHangingBatch(batch, spawn, extraArgs, bisectTimeoutMs, Date.now() + bisectBudgetLeftMs));
     return formatBisectResult(result);
   };
   let exitCode = 0;
@@ -1274,19 +1293,20 @@ export function processChunkedBatches(
       // infra do runner, não de teste" que #6495/#6857 já tratam pra
       // ERR_MODULE_NOT_FOUND — 1 retry automático da RODADA INTEIRA antes de
       // declarar falha dura, evitando o rerun manual quando é timing/
-      // contenção transiente. Orçamento vem do MESMO `bisectDeadline` que a
-      // bisecção usaria (nunca soma tempo novo ao teto do worker —
+      // contenção transiente. Orçamento vem do MESMO saldo que a
+      // bisecção usaria (`bisectBudgetLeftMs`, #14816; nunca soma tempo novo ao teto do worker —
       // `computeWorkerTimeoutMs` já reserva `bisectBudgetMs` pro pior caso de
       // diagnóstico de um batch travado; isto só troca "gastar tudo
       // bissecando" por "gastar um retry primeiro, bissecar só se ele também
       // falhar"). Sem orçamento sobrando (`bisectBudgetMs` já esgotado por
       // batches anteriores do mesmo grupo): pula direto pro caminho antigo.
-      const remainingBudgetMs = isTimeout ? bisectDeadline - Date.now() : 0;
+      const remainingBudgetMs = isTimeout ? bisectBudgetLeftMs : 0;
       if (isTimeout && remainingBudgetMs > 1000) {
+        const retryTimeoutMs = Math.min(batchTimeoutMs, remainingBudgetMs);
         stderr.write(
-          `\nrun-tests: ${label} spawn ETIMEDOUT (${batchTimeoutMs}ms) — retentando UMA vez (#7387, erro de infra do runner, não de teste) antes de bissecar...\n`,
+          `\nrun-tests: ${label} spawn ETIMEDOUT (${batchTimeoutMs}ms) — retentando UMA vez com teto de ${retryTimeoutMs}ms (#7387/#14816, erro de infra do runner, não de teste) antes de bissecar...\n`,
         );
-        const retry = runOne(batch, Math.min(batchTimeoutMs, remainingBudgetMs));
+        const retry = spendBisectBudget(() => runOne(batch, retryTimeoutMs));
         if (!retry.error) {
           // Retry limpo: segue o fluxo normal abaixo (emit + checks de
           // status/sinal/sumário) como se tivesse sido a única tentativa.
