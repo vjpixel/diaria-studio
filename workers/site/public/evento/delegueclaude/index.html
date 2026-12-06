@@ -109,7 +109,7 @@ fbq('track', 'PageView');
 }
 </script>
 <noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=1285191740325112&ev=PageView&noscript=1"></noscript>
-<script src="assets/medicao.js" data-pagina="Visita" defer></script>
+<script src="/evento/delegueclaude/assets/medicao.js" data-pagina="Visita" defer></script>
 </head>
 <body>
 
@@ -157,13 +157,13 @@ fbq('track', 'PageView');
     fetch(f.action,{method:'POST',body:dados,headers:{Accept:'application/json'}})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
         if(!r.ok||j.status==='failed') throw new Error('kit');
-        if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:'55'+d, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='./confirme/'+location.search;},300);
+        if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:'55'+d, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='/evento/delegueclaude/confirme'+location.search;},300);
       });})
       .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});
   });
 })();
 </script>
-<div class="selo"><img class="foto" src="assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
+<div class="selo"><img class="foto" src="/evento/delegueclaude/assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
 </div>
 <div class="h-mais">
 <!-- Exemplo de conversa no lugar do vídeo de 30 a 45 segundos, até o vídeo ficar pronto. -->
@@ -215,10 +215,10 @@ fbq('track', 'PageView');
 <div class="wrap">
 <span class="rotulo">Quem ensina</span>
 <h2>Uso isso <em>todo dia</em>.</h2>
-<div class="autor"><figure style="margin:0"><img src="assets/pixel-spiw.jpg" alt="Pixel palestrando no SPIW, com microfone na mão" style="width:100%;border-radius:14px;display:block"><figcaption style="font-size:13px;color:var(--cinza);margin-top:6px">Pixel no SPIW. Foto: Bruna Quevedo</figcaption></figure><div><p>Eu sou o Pixel. Faço a diar.ia.br, newsletter diária de inteligência artificial que publica todos os dias uma edição e 20 posts feitos com o Claude, com o mesmo método que vou mostrar na aula.</p>
+<div class="autor"><figure style="margin:0"><img src="/evento/delegueclaude/assets/pixel-spiw.jpg" alt="Pixel palestrando no SPIW, com microfone na mão" style="width:100%;border-radius:14px;display:block"><figcaption style="font-size:13px;color:var(--cinza);margin-top:6px">Pixel no SPIW. Foto: Bruna Quevedo</figcaption></figure><div><p>Eu sou o Pixel. Faço a diar.ia.br, newsletter diária de inteligência artificial que publica todos os dias uma edição e 20 posts feitos com o Claude, com o mesmo método que vou mostrar na aula.</p>
 <p>Fui selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. São 20 anos de carreira, mais de 150 palestras em cinco países, IA desde 2020 e um produto que somou US$ 11 milhões ao lucro anual da Amazon Brasil.</p>
 <p class="pendente">Espaço para a sua história de origem: o que você enfrentava antes de usar o Claude assim e qual foi a virada.</p></div></div>
-<div class="posts"><img src="assets/post-1.jpg" alt="Post da diar.ia.br: Amazon lança Ergo, modelo aberto para programar com agentes" style="width:100%;border-radius:10px;display:block"><img src="assets/post-2.jpg" alt="Post da diar.ia.br: Google Tradutor passa a traduzir voz em menos de 2 s" style="width:100%;border-radius:10px;display:block"><img src="assets/post-3.jpg" alt="Post da diar.ia.br: Meta lança Muse no Brasil ligado a Magalu e Shopee" style="width:100%;border-radius:10px;display:block"></div>
+<div class="posts"><img src="/evento/delegueclaude/assets/post-1.jpg" alt="Post da diar.ia.br: Amazon lança Ergo, modelo aberto para programar com agentes" style="width:100%;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-2.jpg" alt="Post da diar.ia.br: Google Tradutor passa a traduzir voz em menos de 2 s" style="width:100%;border-radius:10px;display:block"><img src="/evento/delegueclaude/assets/post-3.jpg" alt="Post da diar.ia.br: Meta lança Muse no Brasil ligado a Magalu e Shopee" style="width:100%;border-radius:10px;display:block"></div>
 <p class="nota" style="text-align:left">Posts da diar.ia.br de 03 e 04/12/2026, feitos com o Claude.</p>
 </div>
 </section>
