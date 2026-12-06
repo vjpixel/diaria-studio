@@ -19,6 +19,8 @@ import {
   SWIPE_INDICATOR_HEIGHT,
   SWIPE_INDICATOR_TEXT_GAP,
   SWIPE_INDICATOR_WIDTH,
+  isCarouselSwipeIndicatorEnabled,
+  resolveSwipeIndicatorEnabled,
   rightTextAnchorX,
   swipeIndicatorEnabledFromConfig,
   swipeIndicatorSvg,
@@ -207,6 +209,21 @@ describe("flag de platform.config.json (#14861)", () => {
     assert.equal(swipeIndicatorEnabledFromConfig({ publishing: { social: { carousel_swipe_indicator: { enabled: "true" } } } }), false);
     assert.equal(swipeIndicatorEnabledFromConfig({ publishing: { social: {} } }), false);
     assert.equal(swipeIndicatorEnabledFromConfig(null), false);
+  });
+
+  it("dentro do node:test o flag é sempre desligado, sem ler o config (testes alheios não mudam quando o editor ligar)", () => {
+    let reads = 0;
+    const onCfg = () => {
+      reads++;
+      return { publishing: { social: { carousel_swipe_indicator: { enabled: true } } } };
+    };
+    assert.equal(resolveSwipeIndicatorEnabled({ NODE_TEST_CONTEXT: "child-v8" }, onCfg), false);
+    assert.equal(reads, 0);
+    assert.equal(resolveSwipeIndicatorEnabled({}, onCfg), true);
+    assert.equal(reads, 1);
+    // este próprio arquivo roda sob o runner: o default dos builders é desligado mesmo se o config ligar
+    assert.ok(process.env.NODE_TEST_CONTEXT, "teste roda sob node --test");
+    assert.equal(isCarouselSwipeIndicatorEnabled(), false);
   });
 
   it("a chave existe no platform.config.json versionado, com valor booleano", () => {

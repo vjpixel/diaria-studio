@@ -79,17 +79,36 @@ export function swipeIndicatorEnabledFromConfig(cfg: unknown): boolean {
   return v === true;
 }
 
+/**
+ * Pure: o valor do flag para um processo. Dentro do runner do `node:test`
+ * (`NODE_TEST_CONTEXT` presente, herdado por todo arquivo de teste rodado com
+ * `--test`) o flag é SEMPRE desligado e `readConfig` nem é chamado: os testes
+ * que comparam texto/carimbo de slide (daily-carousel-card, use-melhor,
+ * buildFlatCardTexts) não podem mudar de veredito no dia em que o editor
+ * ligar o flag no `platform.config.json` versionado. Teste que quer o
+ * indicador passa `true` explícito ao builder.
+ */
+export function resolveSwipeIndicatorEnabled(env: NodeJS.ProcessEnv, readConfig: () => unknown): boolean {
+  if (env.NODE_TEST_CONTEXT) return false;
+  return swipeIndicatorEnabledFromConfig(readConfig());
+}
+
 let cached: boolean | undefined;
 
 /**
  * O indicador está ligado nesta máquina? Lê `platform.config.json` uma vez
- * por processo. Config ilegível = desligado (o card sai como antes do #14861,
- * nunca quebra o render por causa de um enfeite).
+ * por processo e guarda em cache: mudar o flag só vale para processos novos.
+ * Os geradores de carrossel rodam como CLI de vida curta (o Studio os dispara
+ * em subprocesso), então na prática a mudança vale na próxima geração.
+ * Config ilegível = desligado (o card sai como antes do #14861, nunca quebra
+ * o render por causa de um enfeite).
  */
 export function isCarouselSwipeIndicatorEnabled(): boolean {
   if (cached !== undefined) return cached;
   try {
-    cached = swipeIndicatorEnabledFromConfig(JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")));
+    cached = resolveSwipeIndicatorEnabled(process.env, () =>
+      JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")),
+    );
   } catch (err) {
     console.warn(
       `carousel-swipe-indicator: warn — platform.config.json não leu (${(err as Error).message}); indicador de deslize desligado (#14861).`,
@@ -97,9 +116,4 @@ export function isCarouselSwipeIndicatorEnabled(): boolean {
     cached = false;
   }
   return cached;
-}
-
-/** Só pra teste: esquece o valor lido. */
-export function resetCarouselSwipeIndicatorCacheForTest(): void {
-  cached = undefined;
 }
