@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="canonical" href="https://diar.ia.br/evento/delegueclaude">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aula gratuita ao vivo, 17/12: delegue ao Claude a tarefa que você repete | diar.ia.br</title>
+<meta name="description" content="Na quinta, 17/12, às 19h, aula gratuita ao vivo: como ensinar ao Claude uma tarefa que você repete toda semana e depois pedir em uma linha, na conta gratuita.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--papel:#FBFAF6;--tinta:#171411;--teal:#00A0A0;--bege:#EBE5D0;--cinza:#5c5650;--linha:#d9d2bd}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--papel);color:var(--tinta);font-family:Geist,system-ui,sans-serif;font-size:18px;line-height:1.6}
+.wrap{max-width:760px;margin:0 auto;padding:0 24px}
+.rotulo{font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;display:inline-flex;align-items:center;gap:8px;color:var(--tinta)}
+.rotulo::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--teal)}
+h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:700;line-height:1.15}
+h1{font-size:clamp(34px,6vw,54px);margin:18px 0 20px}
+h1 em,h2 em{font-style:italic;color:var(--teal)}
+h2{font-size:clamp(26px,4vw,36px);margin:12px 0 20px}
+h3{font-size:21px;margin-bottom:6px}
+p+p{margin-top:14px}
+section{padding:64px 0;border-top:1px solid var(--linha)}
+.topo{padding:12px 0;border-bottom:1px solid var(--linha);font-family:Georgia,serif;font-weight:700;font-size:20px}
+.topo span{color:var(--teal);font-style:italic}
+.hero{padding:56px 0 64px;border-top:0}
+.sub{font-size:20px;color:var(--cinza)}
+.bullets{list-style:none;margin:28px 0}
+.bullets li{padding:12px 0 12px 30px;position:relative;border-bottom:1px solid var(--linha)}
+.bullets li::before{content:"";position:absolute;left:4px;top:22px;width:10px;height:10px;border-radius:50%;background:var(--teal)}
+.form{background:var(--bege);border-radius:14px;padding:28px;margin-top:8px}
+.form label{display:block;font-size:15px;font-weight:500;margin:0 0 6px}
+.form input,.form textarea{width:100%;font:inherit;font-size:17px;padding:13px 14px;border:1px solid #cfc7ae;border-radius:10px;background:#fff;margin-bottom:16px}
+.botao{display:block;width:100%;border:0;border-radius:999px;background:var(--teal);color:#fff;font:600 18px Geist,sans-serif;padding:16px 24px;cursor:pointer;text-align:center;text-decoration:none}
+.botao:hover{background:#008c8c}
+.nota{font-size:15px;color:var(--cinza);margin-top:12px;text-align:center}
+.escuro{background:var(--tinta);color:var(--papel);border-top:0}
+.escuro .rotulo{color:var(--papel)}
+.escuro p{color:#e6e1d4}
+.etapas{list-style:none;counter-reset:e;display:grid;gap:16px}
+.etapas li{counter-increment:e;background:var(--bege);border-radius:14px;padding:22px 22px 22px 74px;position:relative}
+.etapas li::before{content:"0" counter(e);position:absolute;left:22px;top:20px;font-family:"Geist Mono",monospace;color:var(--teal);font-size:20px}
+.lista{list-style:none}
+.lista li{padding:10px 0 10px 30px;position:relative}
+.lista li::before{content:"✓";position:absolute;left:0;color:var(--teal);font-weight:600}
+details{border-bottom:1px solid var(--linha);padding:18px 0}
+summary{cursor:pointer;font-weight:600;list-style:none}
+summary::after{content:"+";float:right;color:var(--teal);font-size:22px;line-height:1}
+details[open] summary::after{content:"–"}
+details p{margin-top:10px;color:var(--cinza)}
+.final{text-align:center}
+.final .botao{max-width:420px;margin:28px auto 0}
+.data{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 6px}.data span{background:var(--tinta);color:var(--papel);border-radius:10px;padding:10px 16px;font-family:"Geist Mono",monospace;font-size:15px;letter-spacing:.04em}.data span b{color:var(--teal);font-weight:500}
+.compara{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:28px}.compara div{border-radius:14px;padding:22px}.compara .antes{background:#2a2520}.compara .depois{background:var(--papel);color:var(--tinta)}.compara h3{font-size:19px;margin-bottom:10px}.compara ol{padding-left:20px;font-size:16px}.compara li{margin:6px 0}.compara .depois li{color:var(--tinta)}.compara .antes li{color:#e6e1d4}@media(max-width:600px){.compara{grid-template-columns:1fr}}
+.video{margin:22px 0 4px;aspect-ratio:16/9;border-radius:14px;background:var(--tinta);color:var(--papel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}.video .play{width:64px;height:64px;border-radius:50%;background:var(--teal);position:relative}.video .play::after{content:"";position:absolute;left:26px;top:20px;border-left:18px solid #fff;border-top:12px solid transparent;border-bottom:12px solid transparent}.video small{font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#cfc8b8}
+.selo{display:flex;gap:14px;align-items:center;margin-top:18px;font-size:15px;color:var(--cinza)}.selo .foto{width:48px;height:48px;border-radius:50%;background:var(--bege);flex:none;display:flex;align-items:center;justify-content:center;font-size:10px;text-align:center;line-height:1.1}
+.ph{border:2px dashed var(--teal);border-radius:14px;background:rgba(0,160,160,.06);display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--cinza)}
+.escuro .ph{color:#cfc8b8;background:rgba(0,160,160,.12)}
+.pintura{aspect-ratio:16/7;margin-bottom:28px}
+.esquema{display:grid;grid-template-columns:minmax(0,1.35fr) 36px minmax(0,1fr) 36px minmax(0,1fr);gap:12px;align-items:center;margin:0 0 14px}
+.eq{background:var(--papel);color:var(--tinta);border-radius:14px;padding:18px 18px 16px;height:100%}
+.eq .etq{display:block;font-family:"Geist Mono",monospace;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--teal);margin-bottom:8px}
+.eq h3{font-size:19px;margin:0 0 10px}.eq dl{margin:0;font-size:15px}.eq dt{font-weight:600;margin-top:8px}.eq dd{margin:0;color:#5b544c}.eq li,.eq p,.eq dt{color:var(--tinta)}
+.eq .pedido{background:var(--bege);color:var(--tinta);margin:0;border-radius:10px;padding:10px 12px;font-size:15px}.eq ul{margin:0;padding-left:18px;font-size:15px}
+.seta{display:flex;justify-content:center;color:var(--teal)}.seta svg{width:30px;height:30px}
+.volta{display:flex;gap:10px;align-items:flex-start;color:#e6e1d4;font-size:16px;margin:0 0 36px}.volta svg{flex:none;width:22px;height:22px;color:var(--teal);margin-top:2px}
+@media(max-width:820px){.esquema{grid-template-columns:minmax(0,1fr)}.seta svg{transform:rotate(90deg)}}
+.chat .skill{display:inline-flex;align-items:center;gap:6px;font-family:"Geist Mono",monospace;font-size:12px;color:var(--teal);margin-bottom:8px}
+.print{aspect-ratio:16/10;margin-top:24px}
+.autor{display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:start}.autor .ph{aspect-ratio:4/5}
+.posts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}.posts .ph{aspect-ratio:4/5;font-size:11px}
+@media(max-width:600px){.autor{grid-template-columns:1fr}.autor .ph{max-width:220px}}
+.chat{margin-top:24px;background:var(--papel);border-radius:14px;padding:22px;color:var(--tinta)}.chat .msg{border-radius:12px;padding:14px 16px;font-size:16px;max-width:85%}.chat .eu{background:var(--bege);margin-left:auto}.chat .ia{background:#fff;border:1px solid var(--linha);margin-top:12px}.chat .anexo{display:block;font-family:"Geist Mono",monospace;font-size:12px;color:var(--cinza);margin-bottom:6px}.chat .confere{display:block;margin-top:10px;color:var(--teal);font-style:italic}.chat figcaption{font-size:13px;color:var(--cinza);margin-top:14px}
+.pendente{border:1px dashed var(--teal);border-radius:10px;padding:14px 16px;font-size:15px;color:var(--cinza);margin-top:18px}
+.divisor{background:var(--bege);text-align:center;padding:28px 24px;font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;border-top:0}
+.passos{list-style:none;display:grid;gap:16px;margin-top:24px}
+.passos li{border:1px solid var(--linha);border-radius:14px;padding:22px;background:#fff}
+.passos .botao{margin-top:14px;max-width:320px}
+.faixa{position:sticky;top:0;z-index:10;background:var(--tinta);color:var(--papel);font-family:"Geist Mono",monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:9px 16px}.faixa b{color:var(--teal);font-weight:500}
+@media(max-width:600px){.faixa{font-size:11px;letter-spacing:.04em}}
+.hero .wrap{max-width:1080px}
+.hero-grid{display:grid;gap:8px 48px}
+@media(min-width:900px){.hero-grid{grid-template-columns:1.25fr 1fr}.h-texto{grid-column:1;grid-row:1}.h-mais{grid-column:1;grid-row:2}.h-form{grid-column:2;grid-row:1/3;align-self:start;position:sticky;top:64px}}
+.h-form .form{margin-top:0;box-shadow:0 10px 30px rgba(23,20,17,.08)}
+.form h3{font-size:24px;margin-bottom:4px}
+.form .onde{font-size:15px;color:var(--cinza);margin-bottom:18px}
+.tarefas{background:var(--bege);border-top:0}.tarefas h2 em{color:var(--tinta)}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}.chips span{background:var(--papel);border:1px solid var(--linha);border-radius:999px;padding:10px 18px;font-size:16px}.chips s{color:var(--teal);text-decoration-thickness:2px;margin-right:4px}
+footer{padding:40px 0;font-size:14px;color:var(--cinza);text-align:center;border-top:1px solid var(--linha)}
+@media(max-width:600px){body{font-size:17px}section{padding:48px 0}.etapas li{padding-left:64px}}
+</style>
+<!-- #10080: modo interno (?interno=1 liga, ?interno=0 desliga). Ligado, a página não inicializa o pixel. -->
+<script>(function(){try{var key="diaria_interno";var q=new URLSearchParams(window.location.search).get("interno");if(q==='1')window.localStorage.setItem(key,'1');else if(q==='0')window.localStorage.removeItem(key);window.__DIA_INTERNO__=window.localStorage.getItem(key)==='1';}catch(e){window.__DIA_INTERNO__=false;}})();</script>
+<!-- #8978: ID first-party (_dia_vid) + _fbc em .diar.ia.br antes do pixel. -->
+<script>try{var COOKIE="_dia_vid";var DOMAIN=".diar.ia.br";var MAXAGE=63072000;var VIDRE=new RegExp("^[0-9a-fA-F-]{16,64}$");var m=document.cookie.match(new RegExp('(?:^|; )'+COOKIE+'=([^;]+)'));var vid=m&&VIDRE.test(m[1])?m[1]:null;if(!vid){vid=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'.replace(/x/g,function(){return(Math.random()*16|0).toString(16);});if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){document.cookie=COOKIE+'='+vid+'; Max-Age='+MAXAGE+'; Domain='+DOMAIN+'; Path=/; SameSite=Lax';}}window.__DIA_VID__=vid;}catch(e){}</script>
+<script>try{if(/(^|\.)diar\.ia\.br$/.test(window.location.hostname)){var fbclid=new URLSearchParams(window.location.search).get('fbclid');var FBCLIDRE=new RegExp("^[A-Za-z0-9_.-]+$");if(fbclid&&FBCLIDRE.test(fbclid)&&!/(?:^|; )_fbc=/.test(document.cookie)){document.cookie='_fbc=fb.1.'+Date.now()+'.'+fbclid+'; Max-Age=7776000; Domain=.diar.ia.br; Path=/; SameSite=Lax';}}}catch(e){}</script>
+<!-- Meta Pixel (Diar.ia). Só dispara em diar.ia.br: teste local e prévia não entram no conjunto de dados. Sem o GTM aqui: o container também carrega o pixel base fora de /evento/agente-ia e /produto/, e o PageView sairia duas vezes. -->
+<script>
+if (/(^|\.)diar\.ia\.br$/.test(window.location.hostname) && !window.__DIA_INTERNO__) {
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '1285191740325112', { external_id: window.__DIA_VID__ });
+fbq('track', 'PageView');
+}
+</script>
+<noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=1285191740325112&ev=PageView&noscript=1"></noscript>
+<script src="assets/medicao.js" data-pagina="Visita" defer></script>
+</head>
+<body>
+
+
+<div class="faixa">Aula <b>ao vivo</b> e gratuita · quinta, 17/12 · 19h · sem programar</div>
+<div class="topo"><div class="wrap">diar.<span>ia</span>.br</div></div>
+
+<section class="hero">
+<div class="wrap hero-grid">
+<div class="h-texto">
+<span class="rotulo">Aula gratuita ao vivo</span>
+<h1>Pare de perder horas com <em>tarefa repetida</em>. Deixa a IA fazer.</h1>
+<p class="sub">Na quinta, 17/12, às 19h, eu mostro ao vivo como criar uma skill no Claude (as instruções que ele guarda e segue toda vez) para uma tarefa que você repete toda semana, como um orçamento, um relatório ou uma resposta de e-mail. Depois, você pede em uma linha, na conta gratuita. Sem programar: tudo acontece no chat do Claude, onde você já escreve hoje.</p>
+<div class="data"><span><b>QUI</b> 17/12</span><span><b>19h</b> horário de Brasília</span><span>ao vivo e gratuita</span><span><b>sem</b> programar</span></div>
+</div>
+<div class="h-form">
+<!-- Formulário "Aula 17/12 - Delegue ao Claude" na conta do Kit dos cursos (opt-in duplo). -->
+<form class="form" id="inscricao" action="https://app.kit.com/forms/10285964/subscriptions" method="post">
+<span class="rotulo" style="margin-bottom:10px">Passo 1 de 3</span>
+<h3>Garanta sua vaga na aula</h3>
+<p class="onde">O link da aula chega no seu e-mail e no grupo de avisos.</p>
+<label for="nome">Nome</label>
+<input id="nome" name="fields[first_name]" type="text" autocomplete="given-name" required>
+<label for="email">E-mail</label>
+<input id="email" name="email_address" type="email" autocomplete="email" required>
+<label for="whatsapp">WhatsApp com DDD</label>
+<input id="whatsapp" name="fields[whatsapp]" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(11) 91234-5678" required aria-describedby="whatsapp-ajuda">
+<p class="nota" id="whatsapp-ajuda" style="margin:-10px 0 16px">Uso só para os avisos da aula.</p>
+<input type="hidden" name="referrer" id="inscricao-referrer">
+<button class="botao" type="submit">Quero participar da aula</button>
+<p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
+<p class="nota">Gratuita, com 1 hora de duração e perguntas no fim. Seus dados ficam só com a diar.ia.br.</p>
+</form>
+<script>
+(function(){
+  var f=document.getElementById('inscricao'), b=f.querySelector('button'), erro=document.getElementById('inscricao-erro');
+  f.addEventListener('submit',function(e){
+    e.preventDefault(); erro.hidden=true; erro.textContent='Não consegui registrar agora. Tente de novo em instantes.';
+    // WhatsApp: aceita com ou sem 55, parênteses, espaço e hífen; exige celular (DDD + 9 + 8 dígitos) e grava como 55DDXXXXXXXXX.
+    var w=f.querySelector('#whatsapp'), d=w.value.replace(/\D/g,'');
+    if(d.length===13&&d.indexOf('55')===0) d=d.slice(2);
+    if(!/^[1-9][1-9]9\d{8}$/.test(d)){erro.textContent='Confira o WhatsApp: DDD e celular com 9 dígitos, como (11) 91234-5678.'; erro.hidden=false; w.focus(); return;}
+    var dados=new FormData(f); dados.set('fields[whatsapp]','55'+d);
+    document.getElementById('inscricao-referrer').value=location.href; dados.set('referrer',location.href); b.disabled=true; b.textContent='Enviando...';
+    fetch(f.action,{method:'POST',body:dados,headers:{Accept:'application/json'}})
+      .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
+        if(!r.ok||j.status==='failed') throw new Error('kit');
+        if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:'55'+d, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='./confirme/'+location.search;},300);
+      });})
+      .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});
+  });
+})();
+</script>
+<div class="selo"><img class="foto" src="assets/pixel-spiw.jpg" alt="Pixel" style="object-fit:cover;object-position:50% 20%"><p>Com o Pixel, selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. Ele faz a diar.ia.br com o Claude todos os dias.</p></div>
+</div>
+<div class="h-mais">
+<!-- Exemplo de conversa no lugar do vídeo de 30 a 45 segundos, até o vídeo ficar pronto. -->
+<figure class="chat" style="background:#fff;border:1px solid var(--linha)">
+<div class="msg eu"><span class="anexo">email-cliente-padaria-sao-jorge.pdf</span>Faça o orçamento do e-mail anexo.</div>
+<div class="msg ia" style="background:var(--papel)"><span class="skill">Usando a skill: Orçamento de cliente</span><br><b>Orçamento · Padaria São Jorge</b><br>Escopo: 12 posts no Instagram em janeiro, com legenda e imagem.<br>Preço: R$ 1.800, em duas parcelas.<br>Prazo: primeira entrega em 08/01.<br><span class="confere">Conferir antes de mandar: preço, prazo, nome e escopo.</span></div>
+<figcaption>A skill foi criada uma vez, por isso o pedido cabe em uma linha. Exemplo ilustrativo: na aula, a demonstração é ao vivo, com uma tarefa de verdade.</figcaption>
+</figure>
+<ul class="bullets">
+<li>Por que a resposta volta genérica toda vez, e o que muda quando uma skill já guarda a tarefa antes do pedido</li>
+<li>Como fazer a mesma tarefa para clientes, projetos ou pessoas diferentes trocando só uma ficha, com o mesmo pedido</li>
+<li>O que conferir antes de mandar (preço, prazo, nome e escopo), para o erro da IA nunca chegar a quem recebe</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="tarefas">
+<div class="wrap">
+<span class="rotulo">Tarefas que saem da sua frente</span>
+<h2>O que se repete toda semana, <em>com cada cliente</em>.</h2>
+<div class="chips"><span><s>montar</s> o orçamento de cada pedido</span><span><s>escrever</s> a proposta do zero</span><span><s>fechar</s> o relatório do mês</span><span><s>responder</s> o pedido de orçamento</span><span><s>cobrar</s> o cliente que sumiu</span><span><s>explicar</s> o tom de novo para a IA</span></div>
+</div>
+</section>
+
+<section class="escuro">
+<div class="wrap">
+
+<span class="rotulo">O problema</span>
+<h2>A explicação some <em>quando a conversa fecha</em>.</h2>
+<p>Toda conversa nova com a IA começa do zero. Você explica para quem é, o tom e o formato. A resposta volta genérica, você corrige, e no fim levou o mesmo tempo que levaria para escrever.</p>
+<p>Pedir melhor não resolve, porque o problema está no momento em que a explicação acontece: ela é dada a cada pedido. Quando ela fica salva numa skill, a tarefa sai no mesmo padrão toda vez, e o tempo que ia para corrigir volta para o trabalho que você foi contratado para fazer.</p>
+<div class="esquema" role="img" aria-label="Esquema: a skill Orçamento de cliente guarda o que entregar, como fazer e como se comportar; com ela, o pedido em uma linha vira o orçamento pronto no seu padrão">
+<div class="eq"><span class="etq">Crie uma vez</span><h3>Skill: Orçamento de cliente</h3><dl><dt>O que entregar</dt><dd>Escopo, preço, parcelas e prazo, nessa ordem.</dd><dt>Como fazer</dt><dd>Preço pela sua tabela; prazo a partir da data do pedido.</dd><dt>Como se comportar</dt><dd>No tom da sua marca. Se faltar dado, pergunta antes.</dd></dl></div>
+<div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
+<div class="eq"><span class="etq">Use toda semana</span><h3>Pedido em uma linha</h3><p class="pedido">Faça o orçamento do e-mail anexo.</p></div>
+<div class="seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></div>
+<div class="eq"><span class="etq">Confira e mande</span><h3>Orçamento no seu padrão</h3><ul><li>Preço</li><li>Prazo</li><li>Nome do cliente</li><li>Escopo</li></ul></div>
+</div>
+<p class="volta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span><b>Melhore quando errar:</b> você corrige a skill, não o pedido. A próxima volta já sai certa, para todo cliente.</span></p>
+<div class="compara">
+<div class="antes"><h3>Do jeito de sempre</h3><ol><li>Abre uma conversa nova</li><li>Explica para quem é, o tom e o formato</li><li>Recebe um texto genérico</li><li>Corrige, pede de novo, corrige outra vez</li></ol></div>
+<div class="depois"><h3>Com a skill</h3><ol><li>Pede em uma linha, com o material anexado</li><li>Recebe no seu padrão</li><li>Confere preço, prazo, nome e escopo</li><li>Manda</li></ol></div>
+</div>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+<span class="rotulo">Quem ensina</span>
+<h2>Uso isso <em>todo dia</em>.</h2>
+<div class="autor"><figure style="margin:0"><img src="assets/pixel-spiw.jpg" alt="Pixel palestrando no SPIW, com microfone na mão" style="width:100%;border-radius:14px;display:block"><figcaption style="font-size:13px;color:var(--cinza);margin-top:6px">Pixel no SPIW. Foto: Bruna Quevedo</figcaption></figure><div><p>Eu sou o Pixel. Faço a diar.ia.br, newsletter diária de inteligência artificial que publica todos os dias uma edição e 20 posts feitos com o Claude, com o mesmo método que vou mostrar na aula.</p>
+<p>Fui selecionado pela Anthropic, empresa que criou o Claude, para o programa Claude for Open Source. São 20 anos de carreira, mais de 150 palestras em cinco países, IA desde 2020 e um produto que somou US$ 11 milhões ao lucro anual da Amazon Brasil.</p>
+<p class="pendente">Espaço para a sua história de origem: o que você enfrentava antes de usar o Claude assim e qual foi a virada.</p></div></div>
+<div class="posts"><img src="assets/post-1.jpg" alt="Post da diar.ia.br: Amazon lança Ergo, modelo aberto para programar com agentes" style="width:100%;border-radius:10px;display:block"><img src="assets/post-2.jpg" alt="Post da diar.ia.br: Google Tradutor passa a traduzir voz em menos de 2 s" style="width:100%;border-radius:10px;display:block"><img src="assets/post-3.jpg" alt="Post da diar.ia.br: Meta lança Muse no Brasil ligado a Magalu e Shopee" style="width:100%;border-radius:10px;display:block"></div>
+<p class="nota" style="text-align:left">Posts da diar.ia.br de 03 e 04/12/2026, feitos com o Claude.</p>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+<span class="rotulo">O que acontece na aula</span>
+<h2>Uma hora, do problema à tarefa <em>rodando</em>.</h2>
+<ol class="etapas">
+<li><h3>A dor de explicar tudo de novo</h3>E por que pedir melhor não resolve.</li>
+<li><h3>O método Crie, Use e Melhore</h3>Criar a skill uma vez, pedir em uma linha e corrigir a skill quando errar.</li>
+<li><h3>Demonstração ao vivo</h3>Uma tarefa de atendimento de verdade, do pedido em uma linha até a conferência antes de mandar ao cliente.</li>
+<li><h3>Teste na hora</h3>Você cria uma skill curta na sua conta gratuita do Claude e testa com um pedido.</li>
+</ol>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+<span class="rotulo">Para quem é</span>
+<h2>Para quem repete a mesma tarefa <em>toda semana</em>.</h2>
+<ul class="lista">
+<li>Freelancers e autônomos que atendem clientes: orçamento, proposta, relatório do mês</li>
+<li>Quem trabalha em empresa e refaz o mesmo e-mail, relatório ou resumo toda semana</li>
+<li>Quem já usa IA, mas explica tudo de novo a cada pedido</li>
+<li>Quem não programa e não quer aprender a programar</li>
+</ul>
+</div>
+</section>
+
+<section>
+<div class="wrap">
+<span class="rotulo">Perguntas frequentes</span>
+<h2>O que costumam perguntar antes de se inscrever</h2>
+<details><summary>Preciso saber programar?</summary><p>Não. A aula toda acontece no chat do Claude, a mesma tela em que você já faz perguntas para a IA. Você escreve o passo a passo da tarefa em português, como explicaria para uma pessoa da equipe, ele vira uma skill, e o Claude segue. Nenhum código aparece na aula.</p></details>
+<details><summary>Preciso pagar o Claude?</summary><p>Não. Tudo o que mostro funciona na conta gratuita. Ela tem limite de uso, e na aula explico como trabalhar dentro dele.</p></details>
+<details><summary>Serve para a minha área?</summary><p>Serve para quem atende clientes e repete a mesma tarefa toda semana: social media, designer, redator, consultor, advogado, contador, arquiteto, fotógrafo. A demonstração usa uma tarefa de atendimento a cliente, e o caminho é o mesmo para a sua.</p></details>
+<details><summary>Já uso o ChatGPT. Serve para mim?</summary><p>A aula usa o Claude, mas o problema que ela resolve é parar de explicar tudo de novo a cada pedido. Ele aparece em qualquer IA.</p></details>
+<details><summary>Vai ter venda?</summary><p>Vai. Depois do conteúdo e da demonstração, apresento em 10 minutos o curso de janeiro para quem quiser continuar. Quem não quiser sai da aula com a demonstração completa.</p></details>
+<details><summary>Onde é a aula?</summary><p>O link chega no seu e-mail e no grupo de avisos.</p></details>
+<details><summary>Vai ficar gravada?</summary><p>Vai, mas a demonstração com perguntas ao vivo só acontece na quinta.</p></details>
+</div>
+</section>
+
+<section class="final">
+<div class="wrap">
+<span class="rotulo">Quinta, 17/12, às 19h</span>
+<h2>Venha ver o Claude fazer uma tarefa de cliente <em>em uma linha</em>.</h2>
+<a class="botao" href="#inscricao">Quero participar da aula</a>
+</div>
+</section>
+
+<footer>diar.ia.br · Aula gratuita ao vivo, 17/12/2026</footer>
+</body>
+</html>
