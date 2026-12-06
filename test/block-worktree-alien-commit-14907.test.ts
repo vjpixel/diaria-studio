@@ -59,8 +59,11 @@ function assertCommitAt(c: string, dirs: string[]): void {
 function minMs(c: string): number {
   let best = Infinity;
   for (let k = 0; k < 7; k++) {
+    // Texto diferente a cada rodada: o memo de uma entrada do hook (#14913)
+    // não pode responder pela 2ª rodada.
+    const fresh = c + " ".repeat(k + 1);
     const t0 = performance.now();
-    commandHasGitCommit(c);
+    commandHasGitCommit(fresh);
     best = Math.min(best, performance.now() - t0);
   }
   return best;
