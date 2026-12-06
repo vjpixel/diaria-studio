@@ -96,10 +96,29 @@ export class ClariceNetworkError extends Error {
   }
 }
 
+/**
+ * #14849 — a sonda de erro conhecido (`probeClariceDetects`) voltou com HTTP
+ * 2xx e ZERO sugestões: o serviço respondeu, mas não revisou. Sem a sonda,
+ * esse estado passava como "texto limpo" (0 sugestões = sucesso) em todo o lote.
+ */
+export class ClariceProbeEmptyError extends Error {
+  constructor(elapsedMs: number) {
+    super(
+      "a Clarice respondeu sem revisar: a sonda com erro conhecido voltou com 0 sugestões " +
+        `(${elapsedMs} ms). Zero sugestões no lote não provaria texto limpo; ` +
+        "trate como falha (credencial, endpoint ou contrato da API, #14849)",
+    );
+    this.name = "ClariceProbeEmptyError";
+  }
+}
+
 /** Motivo de uma falha da chamada à Clarice, para log, marcador e gate (#12693). */
 export interface ClariceFailureReason {
-  /** `deadline` = o teto total do clarice-correct.ts (exit 6), não uma tentativa. */
-  kind: "timeout" | "tls" | "network" | "http" | "deadline" | "other";
+  /**
+   * `deadline` = o teto total do clarice-correct.ts (exit 6), não uma tentativa.
+   * `probe_empty` (#14849) = a sonda com erro conhecido voltou com 0 sugestões.
+   */
+  kind: "timeout" | "tls" | "network" | "http" | "deadline" | "probe_empty" | "other";
   code?: string;
   status?: number;
   message: string;
@@ -107,6 +126,7 @@ export interface ClariceFailureReason {
 
 export function classifyClariceError(e: unknown): ClariceFailureReason {
   const message = e instanceof Error ? e.message : String(e);
+  if (e instanceof ClariceProbeEmptyError) return { kind: "probe_empty", message };
   if (e instanceof ClariceTimeoutError) return { kind: "timeout", message };
   if (e instanceof ClariceNetworkError) {
     return { kind: e.tls ? "tls" : "network", ...(e.code ? { code: e.code } : {}), message };
@@ -443,4 +463,76 @@ function flatten(raw: unknown): unknown[] {
     if (Array.isArray(obj.results)) return obj.results;
   }
   return [];
+}
+
+// ---------------------------------------------------------------------------
+// Sonda de erro conhecido (#14849)
+// ---------------------------------------------------------------------------
+
+/**
+ * Texto da sonda (#14849): frase curta com erros que qualquer revisão do
+ * português aponta — concordância verbal ("Os aluno chegou"), concordância
+ * nominal ("as prova") e ortografia ("excessão", "concerteza"). Vários erros
+ * de propósito: o requisito é a Clarice apontar AO MENOS UM, e um erro só
+ * deixaria a sonda frágil a uma mudança de regra do serviço. Teste trava que
+ * o texto segue com os erros de ortografia.
+ */
+export const CLARICE_PROBE_TEXT =
+  "Os aluno chegou atrasado e o professor fez uma excessão, mas concerteza as prova vão ser difícil.";
+
+/** Timeout da sonda: o do fallback por parágrafo (texto curto, 1 tentativa). */
+export const CLARICE_PROBE_TIMEOUT_MS = 20_000;
+
+export type ClariceProbeOutcome =
+  /** A Clarice apontou erro na sonda: o serviço está revisando. */
+  | { status: "detected"; suggestionsCount: number; elapsedMs: number }
+  /** HTTP 2xx com 0 sugestões: o serviço respondeu sem revisar (#14849). */
+  | { status: "empty"; elapsedMs: number }
+  /**
+   * A sonda nem chegou a uma resposta válida (timeout, rede, HTTP non-2xx,
+   * corpo fora do schema). Não prova nada sobre o "zero silencioso": o lote
+   * segue e trata a falha com as próprias tentativas/fallbacks.
+   */
+  | { status: "error"; reason: ClariceFailureReason; elapsedMs: number };
+
+export interface ClariceProbeOptions {
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  /** Default: `CLARICE_PROBE_TEXT`. Injetável só para teste. */
+  text?: string;
+}
+
+/**
+ * Manda a sonda de erro conhecido ao REST da Clarice (1 tentativa, sem retry)
+ * e diz se o serviço está de fato revisando. Nunca lança: o desfecho vem em
+ * `status`. Quem transforma `empty` em falha é `assertClariceProbeDetects`.
+ */
+export async function probeClariceDetects(opts: ClariceProbeOptions): Promise<ClariceProbeOutcome> {
+  const t0 = Date.now();
+  try {
+    const suggestions = await correctTextViaREST({
+      apiKey: opts.apiKey,
+      text: opts.text ?? CLARICE_PROBE_TEXT,
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: opts.timeoutMs ?? CLARICE_PROBE_TIMEOUT_MS,
+    });
+    const elapsedMs = Date.now() - t0;
+    if (suggestions.length === 0) return { status: "empty", elapsedMs };
+    return { status: "detected", suggestionsCount: suggestions.length, elapsedMs };
+  } catch (e) {
+    return { status: "error", reason: classifyClariceError(e), elapsedMs: Date.now() - t0 };
+  }
+}
+
+/**
+ * Sonda antes do lote (#14849): `empty` vira `ClariceProbeEmptyError` (falha
+ * explícita, nunca "texto limpo"); `detected` e `error` devolvem o desfecho e
+ * o lote segue. No `error`, o lote falha ou se recupera pelos caminhos que já
+ * tem: a sonda não cria um modo de falha novo para rede lenta.
+ */
+export async function assertClariceProbeDetects(opts: ClariceProbeOptions): Promise<ClariceProbeOutcome> {
+  const outcome = await probeClariceDetects(opts);
+  if (outcome.status === "empty") throw new ClariceProbeEmptyError(outcome.elapsedMs);
+  return outcome;
 }

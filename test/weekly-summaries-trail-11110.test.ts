@@ -100,7 +100,9 @@ describe("weekly-summaries-passes: rastro sobrevive à reescrita parcial (#11110
       bodies.push(String(init?.body ?? ""));
       return new Response(JSON.stringify({ suggestions: [] }), { status: 200, headers: { "content-type": "application/json" } });
     }) as unknown as typeof fetch;
-    const r = await runClariceRest(d, { apiKey: "x", fetchImpl, sleepFn: async () => {} });
+    // Sonda do #14849 desligada: o mock zera tudo (o que a sonda trataria
+    // como serviço sem revisar), e este teste é só sobre não reenviar A.
+    const r = await runClariceRest(d, { apiKey: "x", fetchImpl, sleepFn: async () => {}, probe: false });
     assert.equal(r.ok, true);
     assert.ok(bodies.length >= 1);
     assert.ok(bodies.every((b) => !b.includes("Voxtral")), "A (finalizado) não foi enviado à Clarice");
