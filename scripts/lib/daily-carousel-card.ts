@@ -286,6 +286,26 @@ export const DAILY_CAROUSEL_CTA_TITLE =
   "As notícias de IA que importam, no seu e-mail todo dia útil. 5 minutos de leitura.\n\nAssine pelo link no perfil **@diar.ia.br**.";
 
 /**
+ * (#14859, decisão do editor de 06/12/2026) Corpo do slide de CTA na variante
+ * do TikTok: a bio do TikTok não tem link (#13709), então "pelo link no
+ * perfil" vira "em diar.ia.br". O 1º parágrafo (o motivo) sai de
+ * `DAILY_CAROUSEL_CTA_TITLE`, para as duas variantes nunca divergirem nele.
+ * Vale para o carrossel diário (D1/D2/D3) e para o semanal no TikTok;
+ * Instagram, Facebook e LinkedIn seguem com `DAILY_CAROUSEL_CTA_TITLE`.
+ */
+export const DAILY_CAROUSEL_CTA_TITLE_TIKTOK = `${DAILY_CAROUSEL_CTA_TITLE.split("\n\n")[0]}\n\nAssine em **diar.ia.br**.`;
+
+/**
+ * (#14859) Arquivo local (raiz da edição) do slide de CTA do TikTok. UM por
+ * edição, não por destaque: o texto não depende do destaque, então D1/D2/D3
+ * compartilham a mesma arte (e reordenar/trocar destaque não a invalida).
+ */
+export const TIKTOK_CAROUSEL_CTA_FILENAME = "04-carousel-cta-tiktok-4x5.jpg";
+
+/** (#14859) Chave do slide de CTA do TikTok em `06-public-images.json` (`images`). */
+export const TIKTOK_CAROUSEL_CTA_IMAGE_KEY = "carousel_cta_tiktok";
+
+/**
  * (#9790) Tamanho mínimo, em caracteres visíveis (sem os `**` de marcação),
  * de cada um dos 2 blocos que `splitParagraphIntoTwoBlocks` produz. Abaixo
  * disso o corte é descartado — rede de segurança contra qualquer "N." ou
@@ -490,6 +510,15 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
     title: ctaOverride?.title ? splitParagraphIntoTwoBlocks(ctaOverride.title) : DAILY_CAROUSEL_CTA_TITLE,
     footer: "diar.ia.br",
   };
+}
+
+/**
+ * (#14859) Texto do slide de CTA na variante do TikTok: mesmo kicker, rodapé
+ * e layout do CTA diário, corpo `DAILY_CAROUSEL_CTA_TITLE_TIKTOK`. Sem
+ * override de teste (#8681): o teste A/B do CTA é do Instagram.
+ */
+export function buildTikTokCarouselCtaText(): FlatCardText {
+  return { ...buildDailyCarouselCtaText(), title: DAILY_CAROUSEL_CTA_TITLE_TIKTOK };
 }
 
 /**

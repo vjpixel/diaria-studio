@@ -1247,6 +1247,9 @@ async function runContinue(deps: Stage0RunDeps, opts: Stage0RunOptions, report: 
     // skip mesmo com o token presente no `.env`, porque `hasEnv` também lê
     // `process.env` deste processo, que não carrega `.env` sozinho).
     softStep(deps, report, "verify-twitter-posts (0k)", "scripts/verify-twitter-posts.ts", ["--edition-dir", `${prevDir}/`]);
+    // #14859: carrosséis do TikTok pela Buffer — promove a `published` só com o
+    // link público do post, e a `failed` com o erro da Buffer (fail-soft).
+    softStep(deps, report, "verify-tiktok-posts (0k)", "scripts/verify-tiktok-posts.ts", ["--edition-dir", `${prevDir}/`]);
   }
 
   // --- 0l: status determinístico de social da edição anterior ---

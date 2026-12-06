@@ -253,7 +253,9 @@ import {
   type SectionCardGenerator,
 } from "./lib/weekly-instagram-ondemand-card.ts";
 import { resolveOrGenerateFlatCardUrl, WEEKLY_FLAT_CARD_LAYOUT, type FlatCardGenerator, type FlatCardText } from "./lib/weekly-flat-card.ts";
-import { buildDailyCarouselCtaText, DAILY_CAROUSEL_LAYOUT } from "./lib/daily-carousel-card.ts";
+import { buildDailyCarouselCtaText, buildTikTokCarouselCtaText, DAILY_CAROUSEL_LAYOUT } from "./lib/daily-carousel-card.ts";
+import { tiktokCarouselEnabled } from "./lib/tiktok-carousel-cta.ts"; // #14859
+import { buildTikTokTitle, buildTikTokWeeklyCaption } from "./lib/tiktok-carousel.ts"; // #14859
 import { resolveOrGenerateNewsCardUrl, type NewsCardGenerator } from "./lib/weekly-carousel-news-card.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14861
 import { WEEKLY_CAROUSEL_NEWS_CARD_SIZE } from "./lib/weekly-carousel-font-size.ts";
@@ -293,6 +295,7 @@ import {
   cancelAndRecordReschedule,
   deleteFacebookScheduledPost,
   dropWeekendRotationLines,
+  outOfScopeRescheduleWarning,
   planWeeklyReschedule,
   targetLabel,
   type RescheduleTarget,
@@ -2154,12 +2157,8 @@ async function runOneMode(
     );
     // #12397: o X grava no mesmo registro, mas quem o agenda é
     // prep-weekly-twitter.ts — o --reschedule não toca na entrada dele.
-    if (plan.outOfScope.length > 0) {
-      console.warn(
-        `AVISO ${destaqueKey}: --reschedule não mexe em ${plan.outOfScope.join(", ")} — o X segue no horário antigo; ` +
-          `reagende-o à parte (prep-weekly-twitter.ts) se precisar.`,
-      );
-    }
+    const outOfScopeWarning = outOfScopeRescheduleWarning(destaqueKey, plan.outOfScope);
+    if (outOfScopeWarning) console.warn(outOfScopeWarning);
   }
   const skipFacebook = fbPendingPages.length === 0;
   // #10458: entrada de falha do Facebook = uma por página pendente.
@@ -2386,6 +2385,24 @@ async function runOneMode(
   }
   const carouselImageUrls = [coverUrl, ...resolvedImages.urls, ctaUrl];
 
+  // #14859: variante do carrossel para o TikTok (`prep-weekly-tiktok.ts`): os
+  // mesmos slides com o CTA "Assine em diar.ia.br" no lugar do "link no
+  // perfil" (a bio do TikTok não tem link, #13709) e a legenda do Instagram
+  // com "link da bio" trocado. Fail-soft: falha aqui só tira o TikTok, nunca
+  // derruba Instagram/Facebook/Threads/LinkedIn. Vai para o manifesto
+  // `06-carousel-urls.json` abaixo, de onde o prep lê.
+  const tiktokVariant = await buildWeeklyTikTokVariant({
+    enabled: tiktokCarouselEnabled(platformConfig),
+    generateCta: () =>
+      resolveOrGenerateFlatCardUrl(dataRoot, carouselKey, "cta_tiktok", buildTikTokCarouselCtaText(), opts.flatCardGenerator, DAILY_CAROUSEL_LAYOUT),
+    coverUrl,
+    itemUrls: resolvedImages.urls,
+    instagramCaption: caption,
+    coverTitle: flatTexts.cover.title,
+    scheduledAt,
+  });
+  if ("error" in tiktokVariant) console.error(`AVISO ${destaqueKey}: variante do TikTok indisponível (${tiktokVariant.error}) — só o TikTok fica de fora (#14859).`);
+
   // #8055: registra a ORDEM REAL do carrossel. Sem isto, quem for reusar
   // estes slides depois (ex: `gen-weekly-carousel-pdf.ts`, que encaderna o
   // carrossel num PDF) só tem os caches `06-flat-cards.json`/
@@ -2407,7 +2424,7 @@ async function runOneMode(
     mkdirSync(dirname(orderPath), { recursive: true });
     writeFileSync(
       orderPath,
-      JSON.stringify({ carouselKey, mode, generated_at: new Date().toISOString(), urls: carouselImageUrls }, null, 2),
+      JSON.stringify({ carouselKey, mode, generated_at: new Date().toISOString(), urls: carouselImageUrls, tiktok: tiktokVariant }, null, 2),
       "utf8",
     );
   } catch (e) {
@@ -2796,6 +2813,40 @@ async function runOneMode(
 
   console.log(`\n[publish-weekly-social] out_path: ${publishedPath}`);
   return true;
+}
+
+/**
+ * #14859: variante do carrossel semanal para o TikTok, gravada em
+ * `06-carousel-urls.json` → `tiktok` e lida por `prep-weekly-tiktok.ts`.
+ * Mesmos slides do Instagram com o CTA próprio do TikTok no fim, legenda do
+ * Instagram adaptada (`buildTikTokWeeklyCaption`) e o título da capa como
+ * `metadata.tiktok.title`. Nunca lança: falha vira `{ error }`.
+ */
+export type WeeklyTikTokVariant =
+  | { urls: string[]; caption: string; title: string; scheduled_at: string }
+  | { error: string };
+
+export async function buildWeeklyTikTokVariant(o: {
+  enabled: boolean;
+  generateCta: () => Promise<string>;
+  coverUrl: string;
+  itemUrls: readonly string[];
+  instagramCaption: string;
+  coverTitle: string;
+  scheduledAt: string;
+}): Promise<WeeklyTikTokVariant> {
+  if (!o.enabled) return { error: "publishing.social.tiktok.enabled=false" };
+  try {
+    const ctaUrl = await o.generateCta();
+    return {
+      urls: [o.coverUrl, ...o.itemUrls, ctaUrl],
+      caption: buildTikTokWeeklyCaption(o.instagramCaption),
+      title: buildTikTokTitle(o.coverTitle),
+      scheduled_at: o.scheduledAt,
+    };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
 /** Pure (#12375): data de publicação do modo (AAAA-MM-DD) = `saturday` + `dayOffset`. */

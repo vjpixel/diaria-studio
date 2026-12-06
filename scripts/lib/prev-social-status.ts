@@ -66,8 +66,12 @@
  * grava `scheduled` com o `buffer_post_id`) e nenhum check do Stage 0 consulta
  * a Buffer depois, então a entry nunca sai de `scheduled` e acusá-la como
  * vencida seria alarme falso todo dia. A conferência do post no ar é manual na
- * primeira edição real (#14859, `classifyTikTokBufferPost`); sai daqui quando
- * houver reconciliador automático rodando no check 0k. */
+ * primeira edição real (#14859, `classifyTikTokBufferPost`). Desde o resíduo
+ * da #14859 o check 0k roda `verify-tiktok-posts.ts`, que promove a entry a
+ * `published` (com o link do post) ou `failed` (erro da Buffer); o `tiktok`
+ * só sai daqui depois que uma edição real confirmar que a Buffer devolve o
+ * `externalLink` dos posts de foto — sem ele, o post no ar fica em `sending`
+ * e o `scheduled` vencido viraria alarme falso diário. */
 export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok"]);
 
 export interface SocialPostLike {
