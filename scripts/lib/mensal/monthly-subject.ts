@@ -8,10 +8,12 @@
  * (esse arquivo tem precedência sobre o draft e não passa pelo lint).
  */
 
-/** Mês por extenso seguido do ano ("Novembro 2026", "novembro de 2026",
- * "Novembro/2026"). Mês sozinho não conta: o pedido é tirar o par mês + ano. */
+export const MONTHLY_SUBJECT_MAX_CHARS = 70;
+
+/** Mês por extenso ou abreviado seguido do ano ("Novembro 2026", "novembro de 2026",
+ * "Novembro/2026", "Nov 2026", "nov/26"). Mês sozinho não conta: o pedido é tirar o par mês + ano. */
 export const MONTH_YEAR_RE =
-  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+|\s*\/\s*|\s+)20\d{2}(?!\d)/iu;
+  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.?(?:\s+de\s+|\s*\/\s*|\s+)(?:20\d{2}|\d{2})(?![\p{L}\d])/iu;
 
 /** Trecho "mês ano" encontrado no assunto, ou `null` se não houver. */
 export function findSubjectMonthYear(subject: string): string | null {
