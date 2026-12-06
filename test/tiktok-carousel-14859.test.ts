@@ -130,7 +130,7 @@ describe("prepTikTokPosts (#14859)", () => {
     assert.deepEqual(prepTikTokPosts(dir2, { now: NOW, config: CONFIG }).posts.map((p) => p.destaque), ["d1", "d2", "d3"]);
   });
 
-  it("--skip tiktok no consent desliga o canal; consent antigo sem a chave = auto", () => {
+  it("--skip tiktok no consent desliga o canal; consent antigo sem a chave e origem auto = auto", () => {
     const consent = parseSkipFlag("tiktok");
     assert.ok(consent);
     assert.equal(consent.tiktok, "manual");
