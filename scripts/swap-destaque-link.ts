@@ -72,6 +72,9 @@ import type { VerifyOptions } from "./lib/verify-options.ts";
 import { refreshDestaqueSources, type RefreshResult } from "./refresh-destaque-sources.ts";
 import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
 import { clusterUrlsOf, readExtrasManifest } from "./lib/fact-check-extra-sources.ts"; // #14727
+import { isPaywall } from "./lib/paywalls.ts"; // #14824
+import { isPaidUrl } from "./lib/diaria/paywall-section-policy.ts"; // #14824
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14824
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -490,8 +493,20 @@ export async function runSwapLink(
   // (antes só o stage4-post-edit-checks acusava, depois do `sim` do editor).
   // Alternativas lidas ANTES do refresh das fontes, que reescreve o manifest.
   const alternatives = sameStoryAlternatives(internalDir, position, highlights[position - 1]);
+  // #14824: fonte alternativa paga nunca é sugerida (seguir a sugestão
+  // dispararia o paywall-destaque-conditions no Stage 4).
+  const verdicts = loadVerdictLookup(resolve(internalDir, "link-verify-all.json"));
+  const paidDeps = { isPaywallUrl: isPaywall, verdictOf: verdicts.lookup };
   const addDiversitySteps = (md: string): void => {
-    const steps = domainDiversityStepsAfterDestaqueChange({ md, edition, position, newUrl, alternatives, mdPath });
+    const steps = domainDiversityStepsAfterDestaqueChange({
+      md,
+      edition,
+      position,
+      newUrl,
+      alternatives,
+      mdPath,
+      isPaidUrl: (u) => isPaidUrl(u, paidDeps),
+    });
     if (steps.length > 0) result.next_steps = [...(result.next_steps ?? []), ...steps];
   };
 

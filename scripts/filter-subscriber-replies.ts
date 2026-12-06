@@ -92,10 +92,18 @@
  * `CAMPAIGN_REPLY_TO_ADDRESSES`) sai em `clariceReplies` (classificada pelas regras de
  * `lib/clarice-replies-classify.ts`), fora de `replies[]` e de `droppedByTo*`;
  * o stderr aponta `clarice-replies-triage.ts` e nomeia os pedidos de saída.
+ *
+ * #14764: o "quero" cuja confirmação já foi rascunhada sai de
+ * `clariceDraftReplies` (`alreadyDrafted: true`), lendo o ledger
+ * `data/clarice-replies/drafted.json` (`--clarice-drafted-ledger` troca o
+ * caminho). O ledger é gravado DEPOIS do rascunho, num modo separado:
+ *
+ *   npx tsx scripts/filter-subscriber-replies.ts --in pass.json --record-clarice-drafted data/clarice-replies/drafted.json --thread-ids a,b
+ *
  * Exit: 0 (sempre — é filtro, não gate; o draft+gate é no playbook).
  */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
@@ -282,6 +290,71 @@ export interface ClariceNewsReply {
    * de repetir o "PEDIDO DE SAÍDA" por toda a janela de 14 dias.
    */
   triaged_in?: string;
+  /**
+   * #14764: a confirmação desta resposta já foi rascunhada numa passada
+   * anterior (ledger `data/clarice-replies/drafted.json`, mesma
+   * `capturedReplyKey`). Fica fora de `clariceDraftReplies`: o rascunho
+   * descartado pelo editor não volta a cada edição da janela de 14 dias.
+   */
+  alreadyDrafted?: boolean;
+}
+
+/**
+ * #14764: entrada do ledger de rascunhos da Clarice. `key` é a
+ * `capturedReplyKey` (thread + data da mensagem do leitor): o leitor que
+ * escreve de novo gera chave nova e volta a ser candidato.
+ */
+export interface ClariceDraftLedgerEntry {
+  key: string;
+  thread_id: string;
+  from?: string;
+  recorded_at: string;
+}
+
+/** #14764: caminho default do ledger, relativo à raiz do repo. */
+export const CLARICE_DRAFT_LEDGER_DEFAULT = "data/clarice-replies/drafted.json";
+
+/**
+ * #14764: lê o ledger. Arquivo ausente devolve `[]` (nada rascunhado ainda).
+ * JSON inválido lança: o caller decide (o `main()` avisa e segue sem ledger).
+ */
+export function loadClariceDraftLedger(path: string): ClariceDraftLedgerEntry[] {
+  if (!existsSync(path)) return [];
+  const parsed = JSON.parse(readFileSync(path, "utf8"));
+  const entries = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.entries) ? parsed.entries : null;
+  if (entries === null) throw new Error("esperado um array JSON de entradas");
+  return entries.filter(
+    (e: unknown): e is ClariceDraftLedgerEntry =>
+      typeof e === "object" && e !== null && typeof (e as ClariceDraftLedgerEntry).key === "string",
+  );
+}
+
+/**
+ * #14764: acrescenta ao ledger as threads `threadIds` da passada `pass`, sem
+ * duplicar chave. Thread sem `capturedReplyKey` (sem `thread_id`) não entra.
+ * Puro: devolve o ledger novo e os ids pedidos que não estavam na passada.
+ */
+export function recordClariceDrafted(
+  existing: readonly ClariceDraftLedgerEntry[],
+  pass: readonly CapturedReply[],
+  threadIds: readonly string[],
+  now: Date = new Date(),
+): { ledger: ClariceDraftLedgerEntry[]; added: number; missing: string[] } {
+  const seen = new Set(existing.map((e) => e.key));
+  const ledger = [...existing];
+  const wanted = new Set(threadIds);
+  const found = new Set<string>();
+  let added = 0;
+  for (const t of pass) {
+    if (!t.thread_id || !wanted.has(t.thread_id)) continue;
+    found.add(t.thread_id);
+    const key = capturedReplyKey(t);
+    if (key === null || seen.has(key)) continue;
+    seen.add(key);
+    ledger.push({ key, thread_id: t.thread_id, from: extractEmail(t.from ?? ""), recorded_at: now.toISOString() });
+    added++;
+  }
+  return { ledger, added, missing: threadIds.filter((id) => !found.has(id)) };
 }
 
 /**
@@ -738,8 +811,11 @@ export function filterSubscriberReplies(
     previouslyCaptured?: CapturedReply[];
     /** #12984: planos da triagem da Clarice (`loadClariceTriagePlans`), para marcar as já triadas. */
     clariceTriagePlans?: readonly TriagePlan[];
+    /** #14764: chaves (`capturedReplyKey`) do ledger de rascunhos da Clarice (`loadClariceDraftLedger`). */
+    clariceDraftedKeys?: Iterable<string>;
   } = {},
 ): FilterResult {
+  const draftedKeys = new Set(opts.clariceDraftedKeys ?? []);
   const campaignSubjects = normalizeSubjectSet(opts.campaignSubjects);
   const seenKeys = new Set(
     (opts.previouslyCaptured ?? []).map(capturedReplyKey).filter((k): k is string => k !== null),
@@ -755,7 +831,10 @@ export function filterSubscriberReplies(
   const clariceReplies = markClariceRepliesTriaged(
     humanReplies.filter(isClariceNewsReply).map(toClariceNewsReply),
     opts.clariceTriagePlans ?? [],
-  );
+  ).map((r) => {
+    const k = capturedReplyKey(r);
+    return k !== null && draftedKeys.has(k) ? { ...r, alreadyDrafted: true } : r;
+  });
   const baseCandidates = humanReplies.filter((t) => !isClariceNewsReply(t));
   const droppedByTo = baseCandidates.filter((t) => isDroppedByTo(t, campaignSubjects));
   const droppedByToSenders = [...new Set(droppedByTo.map((t) => extractEmail(t.from ?? "")))].slice(
@@ -803,9 +882,12 @@ export function filterSubscriberReplies(
  * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme, para a
  * mesma linha não reaparecer por toda a janela de 14 dias.
  */
-/** #14713: mesma proteção SENT da diária; demais classes seguem só na triagem. */
+/**
+ * #14713: mesma proteção SENT da diária; demais classes seguem só na triagem.
+ * #14764: o que o ledger já registra como rascunhado também fica de fora.
+ */
 export function selectClariceDraftReplies(replies: readonly ClariceNewsReply[]): ClariceNewsReply[] {
-  return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true);
+  return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true && r.alreadyDrafted !== true);
 }
 
 export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): string[] {
@@ -821,6 +903,17 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
     lines.push(`  📝 Rascunhar confirmação de prioridade: ${r.from} — ${r.subject}`);
     if (!r.triaged_in) lines.push(
       `  ⚠️ ${r.from}: priority_optin não confirmado pela triagem; conferir o store e, se ausente, aplicar clarice-replies-triage.ts antes de enviar.`,
+    );
+  }
+  // #14764: rascunho já criado numa passada anterior — sem rascunho novo, numa linha só.
+  const drafted = clariceReplies.filter(
+    (r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true && r.alreadyDrafted === true,
+  );
+  if (drafted.length > 0) {
+    const untriaged = drafted.filter((r) => !r.triaged_in).length;
+    lines.push(
+      `  🗂️ ${drafted.length} "quero" com confirmação já rascunhada em passada anterior (${CLARICE_DRAFT_LEDGER_DEFAULT}), sem rascunho novo: ${drafted.map((r) => r.from).join(", ")}` +
+        (untriaged > 0 ? ` — ${untriaged} sem priority_optin confirmado pela triagem: conferir antes de enviar` : ""),
     );
   }
   const pending = clariceReplies.filter((r) => !r.triaged_in);
@@ -860,8 +953,9 @@ function main(): void {
   const inArg = values["in"];
   if (!inArg) {
     console.error(
-      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>]\n" +
-        "     filter-subscriber-replies.ts --in <pass.json> --record-processed <ledger.json> [--thread-ids <a,b>]",
+      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>]\n" +
+        "     filter-subscriber-replies.ts --in <pass.json> --record-processed <ledger.json> [--thread-ids <a,b>]\n" +
+        "     filter-subscriber-replies.ts --in <pass.json> --record-clarice-drafted <drafted.json> --thread-ids <a,b>",
     );
     process.exit(2);
   }
@@ -932,6 +1026,35 @@ function main(): void {
     return;
   }
 
+  // #14764: modo `--record-clarice-drafted` — roda DEPOIS de criar (ou
+  // reutilizar) os rascunhos do "quero" da Clarice. Grava só as threads
+  // listadas; as próximas passadas deixam de selecioná-las.
+  const draftedRecordArg = values["record-clarice-drafted"];
+  if (draftedRecordArg !== undefined || flags.has("record-clarice-drafted")) {
+    const idsArg = values["thread-ids"];
+    if (typeof draftedRecordArg !== "string" || !draftedRecordArg || typeof idsArg !== "string" || !idsArg) {
+      console.error("--record-clarice-drafted exige o caminho do ledger e --thread-ids <a,b> (as threads rascunhadas)");
+      process.exit(2);
+    }
+    const ledgerPath = resolve(ROOT, draftedRecordArg);
+    let existing: ClariceDraftLedgerEntry[];
+    try {
+      existing = loadClariceDraftLedger(ledgerPath);
+    } catch (err) {
+      console.error(`Falha ao parsear --record-clarice-drafted ${ledgerPath}: ${(err as Error).message}`);
+      process.exit(2);
+    }
+    const threadIds = idsArg.split(",").map((x) => x.trim()).filter(Boolean);
+    const { ledger, added, missing } = recordClariceDrafted(existing, threads, threadIds);
+    if (missing.length > 0) {
+      console.error(`⚠️  --thread-ids sem correspondência em ${inPath}: ${missing.join(", ")} — não gravadas no ledger.`);
+    }
+    mkdirSync(dirname(ledgerPath), { recursive: true });
+    writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2) + "\n", "utf8");
+    console.error(`🗂️ ledger ${ledgerPath}: ${added} rascunho(s) da Clarice registrado(s) (total ${ledger.length}).`);
+    return;
+  }
+
   // #9313: assuntos de campanhas com reply-to `CAMPAIGN_REPLY_TO_ADDRESSES` — sem eles,
   // toda resposta de assinante da Brevo diária/onboarding seria descartada.
   const campaignSubjects = [
@@ -975,7 +1098,27 @@ function main(): void {
   const triageDir =
     typeof triageDirArg === "string" && triageDirArg ? resolve(ROOT, triageDirArg) : resolve(ROOT, "data", "clarice-replies");
   const clariceTriagePlans = loadClariceTriagePlans(triageDir);
-  const result = filterSubscriberReplies(threads, { campaignSubjects, previouslyCaptured, clariceTriagePlans });
+  // #14764: ledger dos rascunhos da Clarice já criados. Ilegível vira aviso e
+  // segue sem ledger (pior caso: um rascunho repetido, que o editor revisa).
+  const draftedArg = values["clarice-drafted-ledger"];
+  const draftedPath = resolve(
+    ROOT,
+    typeof draftedArg === "string" && draftedArg ? draftedArg : CLARICE_DRAFT_LEDGER_DEFAULT,
+  );
+  let clariceDraftedKeys: string[] = [];
+  try {
+    clariceDraftedKeys = loadClariceDraftLedger(draftedPath).map((e) => e.key);
+  } catch (err) {
+    console.error(
+      `⚠️  ledger de rascunhos da Clarice ilegível (${draftedPath}): ${(err as Error).message} — seguindo sem ele; conferir DRAFT na thread antes de rascunhar.`,
+    );
+  }
+  const result = filterSubscriberReplies(threads, {
+    campaignSubjects,
+    previouslyCaptured,
+    clariceTriagePlans,
+    clariceDraftedKeys,
+  });
   console.log(JSON.stringify(result, null, 2));
   if (result.replies.length > 0) {
     // #8997: as duas contagens são mutuamente exclusivas (trivial tem
