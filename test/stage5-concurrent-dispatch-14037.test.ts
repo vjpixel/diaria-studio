@@ -151,6 +151,46 @@ describe("#14037 publish-social-concurrent: JSON final do publisher", () => {
 });
 
 describe("#14037 publish-social-concurrent: concorrência, pid e isolamento de falha", () => {
+  it("#14771: filho sem stdout gera status de erro por canal no resultado e no progresso", async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "social-empty-output-"));
+    try {
+      const script = resolve(dir, "empty.mjs");
+      writeFileSync(script, "process.exitCode = 7;\n");
+      const runner = realRunChild(process.cwd());
+      const snaps: ConcurrentProgress[] = [];
+      const result = await runConcurrent(planChannels(ALL_AUTO), dir,
+        (channel, _script, args, onSpawn) => runner(channel, script, args, onSpawn),
+        { onProgress: (s) => snaps.push(structuredClone(s)) });
+      assert.deepEqual(result.failed_channels, [...SOCIAL_CHANNELS]);
+      assert.equal(concurrentExitCode(result), 1);
+      for (const r of result.results) {
+        assert.equal(r.dispatched, true);
+        if (!r.dispatched) continue;
+        assert.equal(r.exit_code, 7);
+        assert.deepEqual(r.output, { status: "error", reason: "stdout sem JSON final parseável; exit_code=7" });
+        assert.equal(r.output_error, "stdout sem JSON final parseável");
+      }
+      assert.deepEqual(snaps.at(-1)!.results, result.results);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#14771: preserva o sinal e a exceção no motivo do erro sem JSON", async () => {
+    for (const throws of [false, true]) {
+      const result = await runConcurrent(planChannels(ALL_AUTO, ["threads"]), "ed/", async () => {
+        if (throws) throw new Error("spawn indisponível");
+        return { code: null, stdout: "", spawnError: "encerrado por sinal SIGTERM" };
+      });
+      const r = result.results[0];
+      assert.ok(r.dispatched);
+      assert.deepEqual(r.output, { status: "error", reason: throws
+        ? "runner lançou exceção: spawn indisponível"
+        : "stdout sem JSON final parseável; encerrado por sinal SIGTERM" });
+      assert.equal(concurrentExitCode(result), 1);
+    }
+  });
+
   it("os 4 canais iniciam antes de qualquer um terminar; um que falha não derruba os outros", async () => {
     const started: SocialChannel[] = [];
     const releases = new Map<SocialChannel, (r: ChildRun) => void>();
