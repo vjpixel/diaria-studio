@@ -943,14 +943,28 @@ const MAX_SUBST_DEPTH = 32;
 
 /** Índice da `"` que fecha a string aberta antes de `i`, ou -1. Pula
  * escapes e `$( … )` aninhado (`skipCommandSubst`); `level` e `memo` são os
- * de `skipCommandSubst`. */
-function skipDoubleQuoted(text, i, level = 0, memo = null) {
+ * de `skipCommandSubst`. `onSubst(kind, a, b)`, quando dado (#14903), recebe
+ * o texto de cada `$( … )` (sem `$((`) e de cada crase da string (kind
+ * `` '"`' ``, para o corpo sair com `backtickBody(…, true)`), como no
+ * `skipParamExpansion`: em `${x:-"$(git commit)"}` o bash executa o de
+ * dentro. Só com `onSubst` a crase é pulada inteira (`skipBacktick`), como o
+ * laço de aspas duplas do `tokenizeShell` faz com `expandSubst`. */
+function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") i += 2;
     else if (ch === "$" && text[i + 1] === "(" && level < MAX_SUBST_DEPTH) {
-      i = skipCommandSubst(text, i + 2, level + 1, memo);
-      if (i === -1) return -1;
+      const j = skipCommandSubst(text, i + 2, level + 1, memo);
+      if (j === -1) return -1;
+      if (text[i + 2] !== "(") onSubst?.("$(", i + 2, j - 1);
+      i = j;
+    } else if (ch === "`" && onSubst) {
+      const j = skipBacktick(text, i + 1);
+      if (j === -1) i++;
+      else {
+        onSubst('"`', i + 1, j);
+        i = j + 1;
+      }
     } else if (ch === '"') return i;
     else i++;
   }
@@ -964,8 +978,10 @@ function skipDoubleQuoted(text, i, level = 0, memo = null) {
  * escape, aspas simples, aspas duplas (`skipDoubleQuoted`), crase, `$( … )`
  * aninhado e `${` aninhado (contador, sem recursão). `onSubst(kind, a, b)`,
  * quando dado, recebe o texto de cada `$( … )` (`"$("`, sem `$((`) e de cada
- * crase (`` "`" ``) de fora de aspas: o bash os executa
- * (`${x:-$(git commit)}`). `level` e `memo` são os de `skipCommandSubst`.
+ * crase (`` "`" ``): o bash os executa (`${x:-$(git commit)}`). Os de dentro
+ * de aspas duplas (`${x:-"$(git commit)"}`, #14903) chegam pelo mesmo
+ * callback, repassado ao `skipDoubleQuoted`; aspas simples não expandem.
+ * `level` e `memo` são os de `skipCommandSubst`.
  */
 function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
   let depth = 1;
@@ -977,7 +993,8 @@ function skipParamExpansion(text, i, level = 0, memo = null, onSubst = null) {
       if (j === -1) return -1;
       i = j + 1;
     } else if (ch === '"') {
-      const j = skipDoubleQuoted(text, i + 1, level, memo);
+      // #14903: `${x:-"$(git commit)"}` — a substituição entre aspas também roda.
+      const j = skipDoubleQuoted(text, i + 1, level, memo, onSubst);
       if (j === -1) return -1;
       i = j + 1;
     } else if (ch === "`") {
@@ -1452,7 +1469,7 @@ function tokenizeShell(command, expandSubst = false, level = 0) {
       if (end === -1) paramUnclosed = true;
       else {
         for (const [kind, a, b] of found) {
-          addSubst(kind === "`" ? backtickBody(command.slice(a, b), false) : command.slice(a, b));
+          addSubst(kind === "$(" ? command.slice(a, b) : backtickBody(command.slice(a, b), kind === '"`'));
         }
         word += command.slice(i, end);
         inWord = true;
