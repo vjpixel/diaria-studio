@@ -30,6 +30,7 @@ import sharp from "sharp";
 import { COLORS, FONTS } from "./shared/design-tokens.ts";
 import { computeCarouselTitleFontSize } from "./weekly-carousel-font-size.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
+import { rightTextAnchorX, swipeIndicatorSvg } from "./carousel-swipe-indicator.ts"; // #14861
 import {
   CARD_4X5_PAD as PAD,
   CARD_4X5_WIDTH as W,
@@ -188,6 +189,15 @@ export function buildOverlaySvg(
   kicker = "",
   /** Quebra/razão do carrossel semanal (#8480); omitido = card diário, inalterado. */
   wrap?: OverlayWrap,
+  /**
+   * (#14861) Indicador de deslize (chevron duplo desenhado, branco sobre o
+   * gradiente escuro da base) no canto inferior direito; a data recua para a
+   * esquerda dele. Só para card que é slide do MEIO de um carrossel e nunca é
+   * publicado sozinho (os cards recompostos do carrossel semanal). O
+   * `04-d{N}-4x5.jpg` diário NÃO usa: ele também sai como imagem única (X,
+   * Facebook, LinkedIn página), onde a seta mentiria.
+   */
+  swipeIndicator = false,
 ): string {
   const { w: CW, h: CH } = dims;
   const available = CW - PAD * 2;
@@ -232,7 +242,9 @@ export function buildOverlaySvg(
   <rect x="${PAD}" y="${startY - size - 46}" width="64" height="6" rx="3" fill="${COLORS.brand}"/>
   ${titleLines}
   <text x="${PAD}" y="${CH - 62}" font-family="${FONTS.serif}" font-size="34" fill="#FFFFFF">diar<tspan fill="${COLORS.brand}">.</tspan>ia<tspan fill="${COLORS.brand}">.</tspan><tspan fill="${COLORS.brand}">br</tspan></text>
-  ${dateLabel ? `<text x="${CW - PAD}" y="${CH - 62}" text-anchor="end" font-family="${FONT_SANS}" font-size="24" font-weight="500" letter-spacing="1" fill="#FFFFFF" fill-opacity="0.75">${esc(dateLabel)}</text>` : ""}
+  ${dateLabel ? `<text x="${rightTextAnchorX(CW - PAD, swipeIndicator)}" y="${CH - 62}" text-anchor="end" font-family="${FONT_SANS}" font-size="24" font-weight="500" letter-spacing="1" fill="#FFFFFF" fill-opacity="0.75">${esc(dateLabel)}</text>` : ""}${
+    swipeIndicator ? `\n  ${swipeIndicatorSvg({ right: CW - PAD, baselineY: CH - 62, color: "#FFFFFF", opacity: 0.92 })}` : ""
+  }
 </svg>`;
 }
 
@@ -311,7 +323,8 @@ export async function generateCard(
    * partir do diretório do ciclo mensal). O `social-cover.json`, se houver,
    * vence.
    */
-  opts: { fontSizeOverride?: number; outPath?: string; wrap?: OverlayWrap; kicker?: string } = {},
+  /** `swipeIndicator` (#14861): ver `buildOverlaySvg`. Só os cards recompostos do carrossel semanal ligam. */
+  opts: { fontSizeOverride?: number; outPath?: string; wrap?: OverlayWrap; kicker?: string; swipeIndicator?: boolean } = {},
 ): Promise<string | null> {
   // Ordem de preferência da fonte (decisão editorial 260727 — gerar duas vezes):
   //   1. 4:5 NATIVO — arte composta pro card, entra sem recorte nenhum;
@@ -335,7 +348,7 @@ export async function generateCard(
   const full = await sharp(src).resize(dims.w, dims.h, { fit: "cover", position: "top" }).toBuffer();
   const outOverlay = opts.outPath ?? resolve(editionDir, `04-${destaque}-${ratio}.jpg`);
   await sharp(full)
-    .composite([{ input: Buffer.from(buildOverlaySvg(title, dateLabel, dims, opts.fontSizeOverride, cover?.kicker ?? opts.kicker ?? "", opts.wrap)), top: 0, left: 0 }])
+    .composite([{ input: Buffer.from(buildOverlaySvg(title, dateLabel, dims, opts.fontSizeOverride, cover?.kicker ?? opts.kicker ?? "", opts.wrap, opts.swipeIndicator === true)), top: 0, left: 0 }])
     .jpeg({ quality: 88 })
     .toFile(outOverlay);
   return outOverlay;

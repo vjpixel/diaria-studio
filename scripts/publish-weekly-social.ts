@@ -255,6 +255,7 @@ import {
 import { resolveOrGenerateFlatCardUrl, WEEKLY_FLAT_CARD_LAYOUT, type FlatCardGenerator, type FlatCardText } from "./lib/weekly-flat-card.ts";
 import { buildDailyCarouselCtaText, DAILY_CAROUSEL_LAYOUT } from "./lib/daily-carousel-card.ts";
 import { resolveOrGenerateNewsCardUrl, type NewsCardGenerator } from "./lib/weekly-carousel-news-card.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14861
 import { WEEKLY_CAROUSEL_NEWS_CARD_SIZE } from "./lib/weekly-carousel-font-size.ts";
 import { WEEKLY_OVERLAY_WRAP, overlayTitleOverflows } from "./gen-social-card-4x5.ts";
 import { formatInstagramWeekly, formatFacebookWeekly, formatThreadsWeekly, toLinkedInWeeklyCaption, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
@@ -461,7 +462,9 @@ export function weekRangeLabel(contentWindow: string[]): string {
 export function buildFlatCardTexts(
   mode: WeeklyInstagramMode,
   contentWindow: string[],
-): { cover: { kicker: string; title: string; footer: string }; cta: FlatCardText } {
+  /** #14861: indicador de deslize na capa (nunca no CTA, o último slide). Omitido = flag de `platform.config.json`. */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
+): { cover: FlatCardText; cta: FlatCardText } {
   const range = weekRangeLabel(contentWindow);
   // #7571: "Os mais clicados da semana" nomeava a metodologia (clique) em vez
   // do resultado — pouco convidativo pra quem não conhece a diar.ia.br e não
@@ -472,7 +475,13 @@ export function buildFlatCardTexts(
   // entre 6 alternativas propostas.
   const coverTitle = mode === "highlights" ? "Os principais destaques de IA da semana" : "As notícias de IA mais lidas da semana";
   return {
-    cover: { kicker: "Resumo semanal", title: coverTitle, footer: range ? `${range} · diar.ia.br` : "diar.ia.br" },
+    cover: {
+      kicker: "Resumo semanal",
+      title: coverTitle,
+      footer: range ? `${range} · diar.ia.br` : "diar.ia.br",
+      // #14861: só quando ligado — `flatCardStamp` hasheia o objeto, e o campo ausente mantém o carimbo de antes.
+      ...(swipeIndicator ? { swipeIndicator: true } : {}),
+    },
     // 25/10/2026, pedido do editor: o CTA final da retro é o MESMO card do
     // carrossel diário (texto, kicker e tamanho 62px) — `buildDailyCarouselCtaText`
     // é a fonte única. Substitui o texto próprio do #8055 ("A edição completa
@@ -598,6 +607,8 @@ export async function resolveWeeklyImageUrls(
             title: item.title,
             category: item.category,
             fontSize: opts.fontSize,
+            // #14861: o card recomposto é slide do MEIO (a capa vem antes, o CTA depois).
+            ...(isCarouselSwipeIndicatorEnabled() ? { swipeIndicator: true } : {}),
           },
           opts.newsCardGenerator,
         );
