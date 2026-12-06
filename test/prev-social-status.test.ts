@@ -272,7 +272,25 @@ describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
     assert.equal(report.findings.length, 1);
     assert.equal(report.findings[0].reason, "deferred-pending-rerun");
     assert.equal(report.findings[0].scheduled_at, FUTURE);
-    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*ainda não reexecutado, rodar o prep/);
+    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*ainda não reexecutado, agendar agora/);
+  });
+
+  it("REGRESSÃO #14901: o rótulo manda pelo caminho que AGENDA, nunca só pelo prep", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(FUTURE) }],
+      NOW,
+    );
+    const summary = formatPrevSocialSummary(report, "260820") ?? "";
+    // caminho acionável com a edição ANTERIOR já preenchida (não o placeholder)
+    assert.match(summary, /\/diaria-5-publicacao social 260820\b/);
+    assert.doesNotMatch(summary, /\{edicao\}/);
+    // o §5c-3e inteiro: prep + create_post da Buffer + append
+    assert.match(summary, /§5c-3e/);
+    assert.match(summary, /create_post/);
+    assert.match(summary, /append-tiktok-published\.ts/);
+    // a frase antiga, que levava a rodar só o prep e perder o post
+    assert.doesNotMatch(summary, /rodar o prep-tiktok-posts\.ts da edição agora/);
+    assert.match(summary, /só o prep-tiktok-posts\.ts não agenda nada/);
   });
 
   it("antes do horário de reexecução: sem achado (ainda não dava para rodar o prep)", () => {
