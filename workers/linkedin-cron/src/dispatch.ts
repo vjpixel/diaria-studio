@@ -1172,8 +1172,49 @@ async function publishInstagramContainer(
   base: string,
   creds: InstagramCreds,
   containerId: string,
-  opts: { label: string; idSuffix: string; definiteFailure: "failed" | "dlq"; firstComment?: string },
+  opts: {
+    label: string;
+    idSuffix: string;
+    definiteFailure: "failed" | "dlq";
+    firstComment?: string;
+    /** #14860 — carrossel: repete o publish no 400 "Media ID is not
+     * available" dentro do que resta deste orçamento. Ausente = 1 tentativa. */
+    notReadyBudget?: PrepublishBudget;
+  },
 ): Promise<FireOutcome> {
+  const { label, idSuffix, definiteFailure, firstComment, notReadyBudget } = opts;
+  const failures: string[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const r = await publishInstagramContainerOnce(base, creds, containerId, {
+      label,
+      idSuffix,
+      definiteFailure,
+      firstComment,
+      // A 1ª tentativa mantém o timeout de sempre; as repetições cabem no teto.
+      signal: attempt === 1 || !notReadyBudget ? undefined : notReadyBudget.fetchSignal(),
+    });
+    if (!r.notReady || !notReadyBudget) return withEarlierFailures(r.outcome, failures);
+    failures.push(`tentativa ${attempt}: ${r.notReady}`);
+    if (!canRetryNotReadyPublish(attempt, notReadyBudget)) {
+      return withEarlierFailures(r.outcome, failures.slice(0, -1));
+    }
+    console.warn(
+      `[instagram-carousel] media_publish ainda sem a mídia (tentativa ${attempt}/${CAROUSEL_PUBLISH_NOT_READY_MAX_ATTEMPTS}): ` +
+        `${r.notReady} ${idSuffix} — espera ${CAROUSEL_PUBLISH_NOT_READY_RETRY_MS} ms e repete (#14860).`,
+    );
+    await new Promise((res) => setTimeout(res, CAROUSEL_PUBLISH_NOT_READY_RETRY_MS));
+  }
+}
+
+/** Uma chamada de `media_publish` — o corpo de `publishInstagramContainer`
+ * antes do #14860. `notReady` vem preenchido (com o erro curto) quando a
+ * falha definitiva foi o 400 "Media ID is not available" (`isInstagramMediaNotReadyError`). */
+async function publishInstagramContainerOnce(
+  base: string,
+  creds: InstagramCreds,
+  containerId: string,
+  opts: { label: string; idSuffix: string; definiteFailure: "failed" | "dlq"; firstComment?: string; signal?: AbortSignal },
+): Promise<{ outcome: FireOutcome; notReady?: string }> {
   const { label, idSuffix, definiteFailure, firstComment } = opts;
   const ambiguous = async (reason: string, httpStatus?: number): Promise<FireOutcome> => {
     if (await containerWasPublished(base, containerId, creds.accessToken)) {
@@ -1198,16 +1239,16 @@ async function publishInstagramContainer(
     res = await fetch(`${base}/${creds.igUserId}/media_publish`, {
       method: "POST",
       body: params,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal: opts.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     text = await res.text();
   } catch (e) {
     const err = e as Error;
     const timeout = err.name === "AbortError" || err.name === "TimeoutError";
-    return ambiguous(`${label} fetch ${timeout ? "timeout" : "failed"}: ${err.message} ${idSuffix}`);
+    return { outcome: await ambiguous(`${label} fetch ${timeout ? "timeout" : "failed"}: ${err.message} ${idSuffix}`) };
   }
   const serverError = res.status >= 500;
-  let data: { id?: string; error?: { message?: string } } | null;
+  let data: { id?: string; error?: GraphErrorBody } | null;
   try {
     data = JSON.parse(text);
   } catch {
@@ -1215,20 +1256,84 @@ async function publishInstagramContainer(
   }
   if (!data || typeof data !== "object") {
     const reason = `${label} resposta não-JSON: HTTP ${res.status}: ${text.slice(0, 200)} ${idSuffix}`;
-    return res.ok || serverError
-      ? ambiguous(reason, res.status)
-      : { status: definiteFailure, containerId, httpStatus: res.status, reason };
+    return {
+      outcome: res.ok || serverError
+        ? await ambiguous(reason, res.status)
+        : { status: definiteFailure, containerId, httpStatus: res.status, reason },
+    };
   }
   if (!res.ok || data.error) {
-    const reason = `${label} HTTP ${res.status}: ${data.error?.message ?? text.slice(0, 200)} ${idSuffix}`;
-    return serverError
-      ? ambiguous(reason, res.status)
-      : { status: definiteFailure, containerId, httpStatus: res.status, reason };
+    const message = data.error?.message ?? text.slice(0, 200);
+    const reason = `${label} HTTP ${res.status}: ${message} ${idSuffix}`;
+    if (serverError) return { outcome: await ambiguous(reason, res.status) };
+    return {
+      outcome: { status: definiteFailure, containerId, httpStatus: res.status, reason },
+      ...(isInstagramMediaNotReadyError(data.error) && { notReady: summarizeThreadsHttpError(res.status, data.error) }),
+    };
   }
-  if (!data.id) return ambiguous(`${label} sem id: ${text.slice(0, 200)} ${idSuffix}`, res.status);
+  if (!data.id) return { outcome: await ambiguous(`${label} sem id: ${text.slice(0, 200)} ${idSuffix}`, res.status) };
   // #11724 — fail-soft: o outcome é `fired` com ou sem o comentário.
   if (firstComment) await postInstagramFirstComment(base, data.id, firstComment, creds);
-  return { status: "fired", postId: data.id, containerId, httpStatus: res.status };
+  return { outcome: { status: "fired", postId: data.id, containerId, httpStatus: res.status } };
+}
+
+/**
+ * #14860/#14862 — repetições do publish do CARROSSEL (Instagram e Threads)
+ * quando a Meta responde que o container ainda não está disponível, mesmo com
+ * o poll de status (#7630, #5348) já tendo devolvido `FINISHED` para os filhos
+ * e o pai. Foi o que levou à DLQ o `um` de 27/11 e o D1 da retrospectiva de
+ * 05/12 no Instagram (`media_publish HTTP 400: Media ID is not available`) e o
+ * `um` de 03/12 no Threads (`threads_publish HTTP 400 ... code=24 "The
+ * requested resource does not exist"`): o `FINISHED` do endpoint de status
+ * chega antes de o container ficar visível para o endpoint de publish. O 400
+ * é falha definitiva (nada saiu), então repetir o MESMO container não duplica
+ * o post — diferente de refazer o carrossel do zero, que o #4153 evita.
+ */
+export const CAROUSEL_PUBLISH_NOT_READY_MAX_ATTEMPTS = 4;
+/** #14860/#14862 — espera entre as tentativas de publish (ms). A doc do
+ * Threads recomenda ~30 s entre criar e publicar; com 3 esperas de 10 s a
+ * janela total chega a ~30 s depois do `FINISHED`. */
+export const CAROUSEL_PUBLISH_NOT_READY_RETRY_MS = 10_000;
+/** #14860/#14862 — tempo mínimo que precisa restar do teto pré-publish
+ * (`CAROUSEL_PREPUBLISH_DEADLINE_MS`) depois da espera para valer outra
+ * tentativa: o fetch da repetição é limitado ao que resta, e o disparo
+ * inteiro continua abaixo do `CLAIM_TTL_MS` (#14219). */
+const CAROUSEL_PUBLISH_RETRY_MIN_FETCH_MS = 10_000;
+
+function canRetryNotReadyPublish(attempt: number, budget: PrepublishBudget): boolean {
+  return (
+    attempt < CAROUSEL_PUBLISH_NOT_READY_MAX_ATTEMPTS &&
+    budget.left() >= CAROUSEL_PUBLISH_NOT_READY_RETRY_MS + CAROUSEL_PUBLISH_RETRY_MIN_FETCH_MS
+  );
+}
+
+/** Acrescenta ao `reason` da falha final as tentativas anteriores (#14860). */
+function withEarlierFailures(outcome: FireOutcome, earlier: string[]): FireOutcome {
+  if (earlier.length === 0 || !("reason" in outcome) || typeof outcome.reason !== "string") return outcome;
+  return { ...outcome, reason: `${outcome.reason} [após ${earlier.length + 1} tentativas; antes: ${earlier.join(" | ")}]` };
+}
+
+/**
+ * #14860 — o 400 do `media_publish` que significa "container ainda não
+ * disponível": code 9007 / subcode 2207027, ou a mensagem "Media ID is not
+ * available" (a DLQ guarda só a mensagem, sem code).
+ */
+export function isInstagramMediaNotReadyError(error: GraphErrorBody | undefined | null): boolean {
+  if (!error || typeof error !== "object") return false;
+  if (error.code === 9007 || error.error_subcode === 2207027) return true;
+  return typeof error.message === "string" && /media id is not available/i.test(error.message);
+}
+
+/**
+ * #14862 — o 400 do `threads_publish` que significa "container ainda não
+ * visível para o publish": code 24 ("The requested resource does not exist").
+ * Fora do carrossel (sem orçamento) segue falha definitiva sem repetição, como
+ * no #3995.
+ */
+export function isThreadsResourceNotReadyError(error: GraphErrorBody | undefined | null): boolean {
+  if (!error || typeof error !== "object") return false;
+  if (error.code === 24) return true;
+  return typeof error.message === "string" && /requested resource does not exist/i.test(error.message);
 }
 
 /**
@@ -1242,7 +1347,10 @@ async function publishInstagramContainer(
  * (`REELS_VERIFY_FETCH_TIMEOUT_MS`) ou ao 1º comentário (`FETCH_TIMEOUT_MS`),
  * o disparo inteiro fica em ≤ 260 s, abaixo do TTL. Estourar o teto acontece
  * sempre antes do publish (nada saiu): o desfecho é `dlq`, que nunca volta a
- * disparar (#14218).
+ * disparar (#14218). Desde o #14860/#14862 o que sobra do teto depois do 1º
+ * publish também limita as repetições do publish no 400 "ainda não
+ * disponível" (`CAROUSEL_PUBLISH_NOT_READY_MAX_ATTEMPTS`): o fetch de cada
+ * repetição termina até o teto, então o total segue abaixo do TTL.
  */
 export const CAROUSEL_PREPUBLISH_DEADLINE_MS = 200_000;
 
@@ -1970,11 +2078,13 @@ async function fireInstagramCarousel(
   // qualquer passo acima retornou cedo. #14218: resposta ambígua (timeout,
   // 5xx, 2xx sem id, corpo ilegível) vira `send_unknown`, nunca `dlq` — o
   // `dlq` deixava o cron redisparar o carrossel inteiro e duplicar o post.
+  // #14860: o 400 "Media ID is not available" repete o publish do MESMO pai.
   return publishInstagramContainer(base, creds, parentId, {
     label: "Instagram carrossel: media_publish",
     idSuffix: `(parent_id=${parentId})`,
     definiteFailure: "dlq",
     firstComment,
+    notReadyBudget: budget,
   });
 }
 
@@ -2083,10 +2193,48 @@ async function publishThreadsCreation(
   base: string,
   creds: ThreadsCreds,
   creationId: string,
-  opts: { label: string; idSuffix: string; definiteFailure: "failed" | "dlq" },
+  opts: {
+    label: string;
+    idSuffix: string;
+    definiteFailure: "failed" | "dlq";
+    /** #14862 — carrossel: repete o publish no 400 code 24 dentro do que
+     * resta deste orçamento. Ausente = 1 tentativa (texto, imagem única). */
+    notReadyBudget?: PrepublishBudget;
+  },
 ): Promise<FireOutcome> {
+  const { notReadyBudget } = opts;
+  const failures: string[] = [];
+  for (let attempt = 1; ; attempt++) {
+    const r = await publishThreadsCreationOnce(base, creds, creationId, {
+      ...opts,
+      signal: attempt === 1 || !notReadyBudget ? undefined : notReadyBudget.fetchSignal(),
+    });
+    if (!r.notReady || !notReadyBudget) return withEarlierFailures(r.outcome, failures);
+    failures.push(`tentativa ${attempt}: ${r.notReady}`);
+    if (!canRetryNotReadyPublish(attempt, notReadyBudget)) {
+      return withEarlierFailures(r.outcome, failures.slice(0, -1));
+    }
+    console.warn(
+      `[threads-carousel] threads_publish ainda sem o container (tentativa ${attempt}/${CAROUSEL_PUBLISH_NOT_READY_MAX_ATTEMPTS}): ` +
+        `${r.notReady} ${opts.idSuffix} — espera ${CAROUSEL_PUBLISH_NOT_READY_RETRY_MS} ms e repete (#14862).`,
+    );
+    await new Promise((res) => setTimeout(res, CAROUSEL_PUBLISH_NOT_READY_RETRY_MS));
+  }
+}
+
+/** Uma chamada de `threads_publish` — o corpo de `publishThreadsCreation`
+ * antes do #14862. `notReady` vem preenchido quando a falha definitiva foi o
+ * 400 code 24 (`isThreadsResourceNotReadyError`). */
+async function publishThreadsCreationOnce(
+  base: string,
+  creds: ThreadsCreds,
+  creationId: string,
+  opts: { label: string; idSuffix: string; definiteFailure: "failed" | "dlq"; signal?: AbortSignal },
+): Promise<{ outcome: FireOutcome; notReady?: string }> {
   const { label, idSuffix, definiteFailure } = opts;
-  const ambiguous = (reason: string): FireOutcome => ({ status: "send_unknown", reason: `${SEND_UNKNOWN_PREFIX} ${reason}` });
+  const ambiguous = (reason: string): { outcome: FireOutcome } => ({
+    outcome: { status: "send_unknown", reason: `${SEND_UNKNOWN_PREFIX} ${reason}` },
+  });
   let res: Response;
   let text: string;
   try {
@@ -2094,7 +2242,7 @@ async function publishThreadsCreation(
     res = await fetch(`${base}/${creds.userId}/threads_publish`, {
       method: "POST",
       body: params,
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal: opts.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     text = await res.text();
   } catch (e) {
@@ -2114,14 +2262,18 @@ async function publishThreadsCreation(
   // Trata como corpo sem JSON útil, igual ao laço do container pai.
   if (!data || typeof data !== "object") {
     const reason = `${label} resposta não-JSON: HTTP ${res.status}: ${text.slice(0, 200)} ${idSuffix}`;
-    return res.ok || serverError ? ambiguous(reason) : { status: definiteFailure, reason };
+    return res.ok || serverError ? ambiguous(reason) : { outcome: { status: definiteFailure, reason } };
   }
   if (!res.ok || data.error) {
     const reason = `${label} HTTP ${res.status}: ${describeThreadsError(data.error, text)} ${idSuffix}`;
-    return serverError ? ambiguous(reason) : { status: definiteFailure, reason };
+    if (serverError) return ambiguous(reason);
+    return {
+      outcome: { status: definiteFailure, reason },
+      ...(isThreadsResourceNotReadyError(data.error) && { notReady: summarizeThreadsHttpError(res.status, data.error) }),
+    };
   }
   if (!data.id) return ambiguous(`${label} sem id: ${text.slice(0, 200)} ${idSuffix}`);
-  return { status: "fired", postId: data.id, httpStatus: res.status };
+  return { outcome: { status: "fired", postId: data.id, httpStatus: res.status } };
 }
 
 /** Nº máximo de tentativas de poll do status de um container Threads antes
@@ -2616,10 +2768,12 @@ async function fireThreadsCarousel(
   }
 
   // Passo 3: publicar o container pai (#11106: resposta ambígua vira send_unknown).
+  // #14862: o 400 code 24 repete o publish do MESMO pai.
   return publishThreadsCreation(base, creds, parentId, {
     label: "Threads carrossel: threads_publish",
     idSuffix: `(parent_id=${parentId})`,
     definiteFailure: "dlq",
+    notReadyBudget: budget,
   });
 }
 
