@@ -151,6 +151,12 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
       [(n) => "cat " + "<<\\A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", wt],
       [(n) => "cat " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
       [(n) => "cat " + Array.from({ length: n }, (_, i) => `<<A${i} `).join("") + "\nx\nA0\ngit -C ../wt commit -m a", []],
+      // #14909: com vários heredocs no stdin vale o ÚLTIMO, que aqui não tem
+      // terminador e vai até o fim, e o bash executa `git -C ../wt commit -m
+      // a` (conferido no bash 5.3 com um `git` falso no PATH). Com poucos
+      // marcadores a AST lê isso (teste da #14909); com milhares, acima do
+      // teto de `<<` da AST (`MAX_AST_HEREDOCS`, o `unbash` fica quadrático),
+      // só o tokenizador lê, e ele não vê o commit, como antes.
       [(n) => "bash " + "<<A ".repeat(n) + "\nx\nA\ngit -C ../wt commit -m a", []],
       [(n) => 'echo "' + "<<\\A ".repeat(n) + '"\ngit -C ../wt commit -m a\nA', wt],
       [(n) => "echo " + "$((1<<2)) ".repeat(n) + "\ngit -C ../wt commit -m a", wt],
@@ -159,8 +165,11 @@ describe("#14876: `<<` que o bash não lê como heredoc", () => {
     const time = (c: string): number => {
       let best = Infinity;
       for (let k = 0; k < 3; k++) {
+        // Texto diferente a cada rodada: o memo de uma entrada do hook
+        // (#14913) não pode responder pela 2ª rodada.
+        const fresh = c + " ".repeat(k + 1);
         const t0 = performance.now();
-        commitTargetDirs(c, base);
+        commitTargetDirs(fresh, base);
         best = Math.min(best, performance.now() - t0);
       }
       return best;
