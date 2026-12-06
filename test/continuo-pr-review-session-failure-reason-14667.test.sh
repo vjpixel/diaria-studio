@@ -57,7 +57,7 @@ assert_true "log: exit_code=review_session_rc=1" \
 assert_true "log: reason guarda a saída da sessão (não só o contador)" \
   "$(echo "$LINE1" | jq -r '.reason' | grep -q 'iniciando review' && echo 1 || echo 0)"
 assert_true "resumo: cita PR, rc e a última linha não vazia da sessão" \
-  "$(echo "$INFRA_ERROR_SUMMARY" | grep -q 'PR #14614 (review_session_rc=1): .*última linha: API Error: 401' && echo 1 || echo 0)"
+  "$(grep -q 'PR #14614 (review_session_rc=1): .*última linha: API Error: 401' <<<"$INFRA_ERROR_SUMMARY" && echo 1 || echo 0)"
 
 # Caso 2: timeout (rc=124) sem saída nenhuma — hint de timeout e marcador de
 # saída vazia, sem derrubar o shell sob pipefail.
@@ -65,7 +65,7 @@ OUT2="$TMPDIR/out2.txt"
 : > "$OUT2"
 record_review_session_failure "200" "124" "$OUT2"
 assert_true "rc=124 vira hint de timeout + aviso de saída vazia" \
-  "$(echo "$INFRA_ERROR_SUMMARY" | grep -q 'PR #200 .*rc=124 (timeout de 1800s); última linha: (sessão não produziu saída)' && echo 1 || echo 0)"
+  "$(grep -q 'PR #200 .*rc=124 (timeout de 1800s); última linha: (sessão não produziu saída)' <<<"$INFRA_ERROR_SUMMARY" && echo 1 || echo 0)"
 
 # Caso 3: saída só com linhas em branco — o grep sem match não pode matar o
 # script (set -e + pipefail).
@@ -73,7 +73,7 @@ OUT3="$TMPDIR/out3.txt"
 printf '\n   \n\n' > "$OUT3"
 record_review_session_failure "300" "2" "$OUT3"
 assert_true "saída só em branco não derruba o shell e cai no aviso de saída vazia" \
-  "$(echo "$INFRA_ERROR_SUMMARY" | grep -q 'PR #300 .*última linha: (sessão não produziu saída)' && echo 1 || echo 0)"
+  "$(grep -q 'PR #300 .*última linha: (sessão não produziu saída)' <<<"$INFRA_ERROR_SUMMARY" && echo 1 || echo 0)"
 
 # Caso 4: saída maior que o teto — o log guarda só o FIM (é onde está o erro).
 OUT4="$TMPDIR/out4.txt"
@@ -81,7 +81,7 @@ OUT4="$TMPDIR/out4.txt"
 record_review_session_failure "400" "1" "$OUT4"
 REASON4=$(sed -n '4p' "$INFRA_ERROR_LOG" | jq -r '.reason')
 assert_true "saída grande: log mantém o fim (ERRO-FINAL)" \
-  "$(echo "$REASON4" | grep -q 'ERRO-FINAL' && echo 1 || echo 0)"
+  "$(grep -q 'ERRO-FINAL' <<<"$REASON4" && echo 1 || echo 0)"
 assert_true "saída grande: log corta o começo (teto de REVIEW_OUTPUT_TAIL_BYTES)" \
   "$([ "${#REASON4}" -lt 6000 ] && echo 1 || echo 0)"
 
