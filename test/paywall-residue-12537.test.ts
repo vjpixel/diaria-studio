@@ -522,14 +522,17 @@ describe("#12537 fleet P2: invariante do Stage 4", () => {
     }
   });
 
-  it("marcação num destaque cujo artigo do approved é pago não gera warning", () => {
+  it("marcação sobre título aberto avisa mesmo com o artigo do approved pago (#14823, critério do stitch)", () => {
     const { dir, cleanup } = setupStage4({ markerOnFree: true });
     try {
       const approvedPath = join(dir, "_internal", "01-approved.json");
       const approved = JSON.parse(readFileSync(approvedPath, "utf8"));
       approved.highlights[1] = { article: { url: "https://paid-elsewhere.test/x", highlight_only: true } };
       writeFileSync(approvedPath, JSON.stringify(approved));
-      assert.deepEqual(checkPaywallDestaqueConditions(dir), []);
+      const v = checkPaywallDestaqueConditions(dir);
+      assert.equal(v.length, 1, JSON.stringify(v));
+      assert.equal(v[0].severity, "warning");
+      assert.match(v[0].message, /^D2 traz a linha/);
     } finally {
       cleanup();
     }

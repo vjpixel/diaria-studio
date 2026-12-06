@@ -125,7 +125,7 @@ import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
 import { clusterUrlsOf } from "./lib/fact-check-extra-sources.ts"; // #14727
-import { isPaidHighlightArticle, type PaidLinkDeps } from "./lib/diaria/paywall-section-policy.ts"; // #14790
+import { isPaidHighlightArticle, isPaidUrl, type PaidLinkDeps } from "./lib/diaria/paywall-section-policy.ts"; // #14790, #14824
 import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14790
 import { isPaywall } from "./lib/paywalls.ts"; // #14790
 import {
@@ -548,6 +548,7 @@ export function demotedPoolSteps(editionDir: string, demotedTo: SourceBucket | n
   return [
     `Incluir o destaque rebaixado como item da seção ${demotedTo} em 02-reviewed.md (formato de item de pool, título da fonte) e re-sincronizar a intro: npx tsx scripts/sync-intro-count.ts --md ${dir}/02-reviewed.md (#9601)`,
     `Depois de incluir o item: conferir o url-bucket (gate-blocking) contra os 2 approved — npx tsx scripts/lint-newsletter-md.ts --md ${dir}/02-reviewed.md --approved ${dir}/_internal/01-approved.json e o mesmo com ${dir}/_internal/01-approved-capped.json (#9961: cópia da URL em outro bucket dá found_in_bucket: duplicate)`,
+    `E a diversidade de domínio com o rebaixado já no pool (gate-blocking no Stage 4, #5735): npx tsx scripts/validate-domain-diversity.ts ${dir}/02-reviewed.md (#14824)`,
   ];
 }
 
@@ -1685,6 +1686,10 @@ function main(): void {
       newUrl: promotedUrl,
       alternatives: clusterUrlsOf(promotedItem),
       mdPath: reviewedMdPath,
+      // #14824: o rebaixado só entra no pool do MD depois (demotedPoolSteps);
+      // conta já, senão o estouro só aparece no Stage 4, depois do `sim`.
+      pendingUrls: !drop && demoteTo !== "runners_up" ? [demotedUrl] : [],
+      isPaidUrl: (u) => isPaidUrl(u, { isPaywallUrl: isPaywall, verdictOf: verdicts.lookup }),
     });
     if (steps.length === 0) return;
     result.rerenders_needed.unshift(...steps);

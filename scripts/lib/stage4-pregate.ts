@@ -13,7 +13,9 @@
  * O spawn headless termina gravando duas coisas em `_internal/`:
  *   - `04-pregate-summary.md`: os blocos do resumo que o §4c produz
  *     (lints, fact-check, boxes, refresh tardio etc.), que o gate lê do disco
- *     em vez de recomputar;
+ *     em vez de recomputar; as seções `newsletter_consensus_block` e
+ *     `newsletter_intake_block` o `write` reescreve como cópia literal dos
+ *     arquivos do `audit-newsletter-intake.ts` (#14917);
  *   - `.step-4-pregate.json` (este módulo): o marcador.
  *
  * **Snapshot do conteúdo (`snapshot`, depois da última autocorreção do
@@ -61,6 +63,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./cli-args.ts";
+import { injectNewsletterBlocks } from "./stage4-newsletter-blocks.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -254,6 +257,15 @@ export function writeStage4Pregate(
   const summaryAbs = resolve(editionDir, PREGATE_SUMMARY_REL);
   if (!existsSync(summaryAbs) || readFileSync(summaryAbs, "utf8").trim() === "") {
     throw new Error(`resumo do pré-gate ausente ou vazio: ${summaryAbs}`);
+  }
+  // #14917: as seções `newsletter_consensus_block`/`newsletter_intake_block` do
+  // resumo viram cópia literal dos arquivos do `audit-newsletter-intake.ts`,
+  // seja lá o que o agente headless tenha escrito nelas. Fail-soft: falha
+  // aqui nunca impede o marcador (o `check` do gate acusa o bloco faltando).
+  try {
+    injectNewsletterBlocks(editionDir);
+  } catch (e) {
+    console.error(`[stage4-pregate] blocos de newsletter não copiados no resumo: ${(e as Error).message}`);
   }
   const snap = readSnapshot(editionDir);
   if (!snap) {

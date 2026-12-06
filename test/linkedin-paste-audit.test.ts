@@ -148,7 +148,7 @@ describe("auditLinkedinPaste — caso tudo ok", () => {
       pastedTextLength: stripHtmlToText(sourceHtml).length,
     };
     const result = auditLinkedinPaste(input);
-    assert.deepEqual(result, { ok: true, issues: [] });
+    assert.deepEqual(result, { ok: true, issues: [], warnings: [] });
   });
 
   it("ok:true contra o HTML gerado pelo renderer DE VERDADE (renderLinkedinWeeklyHtml), não uma fixture escrita à mão", () => {
@@ -159,7 +159,7 @@ describe("auditLinkedinPaste — caso tudo ok", () => {
       pastedAnchors,
       pastedTextLength: stripHtmlToText(sourceHtml).length,
     });
-    assert.deepEqual(result, { ok: true, issues: [] });
+    assert.deepEqual(result, { ok: true, issues: [], warnings: [] });
   });
 
   it("ok:true contra o artefato COMPLETO do renderer de verdade (useMelhor + weeklyEditions populados — #5988 fleet review)", () => {
@@ -174,7 +174,7 @@ describe("auditLinkedinPaste — caso tudo ok", () => {
       pastedAnchors,
       pastedTextLength: stripHtmlToText(sourceHtml).length,
     });
-    assert.deepEqual(result, { ok: true, issues: [] });
+    assert.deepEqual(result, { ok: true, issues: [], warnings: [] });
   });
 });
 

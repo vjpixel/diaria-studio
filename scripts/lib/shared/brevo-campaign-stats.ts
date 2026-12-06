@@ -17,7 +17,7 @@ import type { BrevoCampaign, BrevoGlobalStats, BrevoCampaignStats } from "./brev
  * Retorna null para campanhas que não seguem o padrão.
  *
  * #2360: sufixo de célula (-A/-B/-C) é OPCIONAL. Envios únicos (sem A/B/C) têm
- * cell: null e são incluídos em calcCumulativeSent. A célula só identifica as
+ * cell: null e contam como campanha do ciclo. A célula só identifica as
  * campanhas do antigo teste de assunto (encerrado e removido do painel, #14710).
  */
 export function parseClariceCampaignKey(campaignName: string): {
@@ -46,7 +46,7 @@ export function parseClariceCampaignKey(campaignName: string): {
  * #2254: fonte única da escolha de stats reais de uma campanha — globalStats
  * (primário, bate com a UI da Brevo) quando `sent > 0`, senão campaignStats[0].
  * Centraliza o padrão `gsIsReal ? gs : cs` que estava duplicado em vários lugares
- * (renderDashboardHtml, aggregateByWeekday, calcCumulativeSent). Retorna `null` quando não há stats reais (sent>0).
+ * (renderDashboardHtml, aggregateByWeekday). Retorna `null` quando não há stats reais (sent>0).
  * `!(... .sent > 0)` cobre sent=0, undefined e null sem NaN.
  *
  * #2258 (semântica de MPP, verificada empiricamente 2026-06-14 contra a API

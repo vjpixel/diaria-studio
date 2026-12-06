@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (195 arquivos)
+## Índice (199 arquivos)
 
-### `docs/` (178)
+### `docs/` (182)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -106,6 +106,7 @@
 | [`gtm-confirmation-secondary-import-proposal.json`](./gtm-confirmation-secondary-import-proposal.json) |  |  |
 | [`gtm-signup-container-import-proposal.json`](./gtm-signup-container-import-proposal.json) |  |  |
 | [`gtm-signup-tracking-setup.md`](./gtm-signup-tracking-setup.md) | GTM — material de importação: gatilho único de cadastro (#5546) | Preparado para a #5500 ("gatilho único de cadastro no GTM"), que carrega a label `windows` e exige interface logada — a importação, publicação e verificação em… |
+| [`headless-context-trim.md`](./headless-context-trim.md) | Corte do contexto fixo nos spawns headless (#14930) | Toda sessão de Claude Code carrega, antes da 1ª resposta, as definições dos conectores claude.ai e dos plugins sincronizados da conta. O app desktop do editor… |
 | [`home-meta-check-setup.md`](./home-meta-check-setup.md) | Smoke-test dos eixos de drift da home/edição pública | Nome herdado, escopo mudou (#6498, 28/08/2026). Até o cutover do apex (#467), a home `https://diar.ia.br/` era um tema Beehiiv — daí o nome original… |
 | [`http-retry-inventory.md`](./http-retry-inventory.md) | Inventário de retry HTTP — #14127 | Levantamento em 26/11/2026, antes da substituição. A estimativa de ~20 da issue não é um total confirmado: a busca abaixo encontra também polling, locks… |
 | [`hub-drift-check-setup.md`](./hub-drift-check-setup.md) | Smoke-test de drift entre HUB_META e o Worker `arquivo` publicado | `test/hub-registry-completeness.test.ts` cruza os 3 registries de hub temático (`HUB_LOADERS`, `HUB_REGISTRY`, `HUB_META`) entre si — 6 asserções, CI… |
@@ -132,6 +133,7 @@
 | [`meta-ads-mcp-tools.md`](./meta-ads-mcp-tools.md) | Meta Ads MCP — tools e política de escrita (#5238) | Conector conectado em claude.ai (sessão develop 260816c, 16/08/2026) — `mcp.facebook.com/ads`, OAuth via Meta Business. Não há escopo restrito a uma conta: o… |
 | [`microsoft-ads-encerramento.md`](./microsoft-ads-encerramento.md) | Microsoft Ads: canal encerrado (21/10/2026) | Decisão do editor, 21/10/2026 (`/diaria-develop 261021`, issue #10755): a diar.ia.br não usa mais o Microsoft Ads. Antes de reativar o canal, leia esta página. |
 | [`model-mix-historico.md`](./model-mix-historico.md) | Histórico do mix de modelos (Sonnet 5 #2745, Opus 5 #4042, #8941) | Movido do `CLAUDE.md` no #14002. O mix vigente (#9003, que revisa o #8941 onde diverge) segue no `CLAUDE.md`, seção "Otimização de tokens"; estes três… |
+| [`nextags-ai-integracao.md`](./nextags-ai-integracao.md) | NexTags AI: superfície de integração e decisão de custo (#14918) | Primeira etapa da #14918: levantar o que a NexTags AI (nextags.com.br) oferece de integração oficial, onde isso encaixa no código e qual métrica decide se a… |
 | [`npm-version-drift-alarm-setup.md`](./npm-version-drift-alarm-setup.md) | Alarme de defasagem de versão do Claude Code (disco × npm upstream) | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor — mesmo registers que o alarme irmão). Ele não atualiza o binário, não reinicia sessão… |
 | [`on-hold-vencimento-alarm-setup.md`](./on-hold-vencimento-alarm-setup.md) | Alarme semanal de vencimento das issues `on-hold` | Achado ao vivo na mesma sessão: 4 issues (#4556, #4469, #4554, #4549) carregavam a label `on-hold` com data de vencimento escrita só no título — nada no repo… |
 | [`onboarding-kit-cutover.md`](./onboarding-kit-cutover.md) | Corte e rollback: transporte do onboarding Brevo → Kit (#7922) | Status: FLIP AUTORIZADO pelo editor em 20/10/2026 ("pode ligar", sessão `/diaria-develop` 261020, depois de aprovar os e-mails do piloto). O PR do flip… |
@@ -171,6 +173,7 @@
 | [`social-signup-cta-test.md`](./social-signup-cta-test.md) | Preparação do teste de assinatura social (#12038) | Decisão do editor de 03/11/2026: testar por quatro semanas, prevalecendo sobre as duas semanas da proposta inicial. Este incremento prepara copy e tracking… |
 | [`stage-0-incident-history.md`](./stage-0-incident-history.md) | Histórico de incidentes — Stage 0 (Preflight) | Narrativa histórica extraída de `.claude/agents/orchestrator-stage-0-preflight.md` (#4816 — prova de conceito da separação narrativa/operacional). A instrução… |
 | [`stage-1-run-cutover-plan.md`](./stage-1-run-cutover-plan.md) | Plano de cutover — `scripts/stage-1-run.ts` (#5415, follow-up) | Este documento é a spec de como o playbook FUTURO (`.claude/agents/orchestrator-stage-1-research.md`) deve orquestrar `scripts/stage-1-run.ts`. Não é… |
+| [`stage-5-quarto-post-use-melhor.md`](./stage-5-quarto-post-use-melhor.md) | Etapa 5: 4º post (USE MELHOR) e grade de horários | Referência dos passos §5c-3c e §5c-3d de `.claude/agents/orchestrator-stage-5.md` (#9568, #10305). O playbook guarda o que o orchestrator precisa para ler os… |
 | [`studio-review-conflict-guard.md`](./studio-review-conflict-guard.md) | Conflito editor(Studio)×pipeline em `02-reviewed.md`/`03-social.md` | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real vive em código (`scripts/studio-ui/studio-review.ts`, `server.ts`… |
 | [`studio-ui-remote-setup.md`](./studio-ui-remote-setup.md) | Studio UI — acesso remoto (Cloudflare Tunnel + Access) | Expõe o `studio-server` (hoje só `http://127.0.0.1:4174`, ver `scripts/studio-ui/server.ts`) num hostname público dedicado (ex: `studio.diar.ia.br`), acessível… |
 | [`studio-ui-ux-guidelines.md`](./studio-ui-ux-guidelines.md) | Studio UI — Guidelines de UX (#3866) | Regras acionáveis para telas do Studio (`scripts/studio-ui/`), destiladas de: lições já pagas neste repo (#2622, #2379/#2688, #573, #738, #3617), auditoria das… |
@@ -179,6 +182,7 @@
 | [`sync-conflict-restore.md`](./sync-conflict-restore.md) | Restaurar arquivos da edição após `.conflictN` do sync (#13545) | O sync de `data/` (rclone bisync, `scripts/systemd/gdrive-data-bisync.sh`, que chama o `gdrive-bisync.sh`) roda com `--conflict-resolve newer --conflict-loser… |
 | [`sync-data-alternativas.md`](./sync-data-alternativas.md) | Alternativas ao Google Drive para sincronizar `data/` entre máquinas (#13851) | Documento pedido no comentário do editor na #13851 (23/11/2026). Recomenda, não migra: cada migração vira issue própria. |
 | [`systemd-env-divergence.md`](./systemd-env-divergence.md) | Aviso "já está definida no ambiente com um valor diferente" nas units do 300 (#12477) | O `env-loader` (`scripts/lib/env-loader.ts`) compara cada chave do `.env` com o que já está em `process.env` e avisa quando os valores diferem (#8237). O… |
+| [`tiktok-carrossel-buffer.md`](./tiktok-carrossel-buffer.md) | TikTok: carrosséis D1/D2/D3 pela Buffer (Etapa 5, #14859) | Referência do passo §5c-3e de `.claude/agents/orchestrator-stage-5.md`. O playbook guarda só o que o orchestrator executa (comandos, ramificação… |
 | [`token-reduction-analysis.md`](./token-reduction-analysis.md) | Token Reduction Analysis — Pipeline de Edição (#2452) | Status: análise + 1 corte implementado (0b-bis Gmail). Medição antes/depois deferida para a próxima edição de controle (ver Seção 6). |
 | [`token-usage-audit-260809.md`](./token-usage-audit-260809.md) | Auditoria de consumo de tokens — refresh de agosto (260809) | Status: levantamento concluído. Nenhum corte aplicado — este doc mede e prioriza; a execução vai nas issues abertas ao final. |
 | [`utm-superficies-externas.md`](./utm-superficies-externas.md) | UTM das superfícies externas (#4525) | Links pra `diar.ia.br` que não nascem de código: campo de bio, site de perfil, homepage de repositório. O inventário vive em… |

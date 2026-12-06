@@ -117,7 +117,9 @@
  * vai como comentário separado) — `fbCaption` inclui um link clicável no
  * corpo, então o post semanal do LinkedIn diverge dessa convenção. Decisão
  * explícita do editor foi aceitar essa divergência em vez de criar
- * `formatLinkedInWeekly` só pra omitir a URL.
+ * `formatLinkedInWeekly` só pra omitir a URL. #14846: o texto é o do
+ * Facebook, mas o UTM do link de arquivo é trocado pelo do LinkedIn
+ * (`toLinkedInWeeklyCaption`) — senão o clique do LinkedIn conta como Facebook.
  *
  * **LinkedIn como DOCUMENTO PDF (#8055):** no LinkedIn o carrossel sai como
  * documento (visualizador paginado no feed), não como post de imagens
@@ -253,9 +255,10 @@ import {
 import { resolveOrGenerateFlatCardUrl, WEEKLY_FLAT_CARD_LAYOUT, type FlatCardGenerator, type FlatCardText } from "./lib/weekly-flat-card.ts";
 import { buildDailyCarouselCtaText, DAILY_CAROUSEL_LAYOUT } from "./lib/daily-carousel-card.ts";
 import { resolveOrGenerateNewsCardUrl, type NewsCardGenerator } from "./lib/weekly-carousel-news-card.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14861
 import { WEEKLY_CAROUSEL_NEWS_CARD_SIZE } from "./lib/weekly-carousel-font-size.ts";
 import { WEEKLY_OVERLAY_WRAP, overlayTitleOverflows } from "./gen-social-card-4x5.ts";
-import { formatInstagramWeekly, formatFacebookWeekly, formatThreadsWeekly, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
+import { formatInstagramWeekly, formatFacebookWeekly, formatThreadsWeekly, toLinkedInWeeklyCaption, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
 import {
   readWeeklySummaries,
   readWeeklySummaryPasses,
@@ -459,7 +462,9 @@ export function weekRangeLabel(contentWindow: string[]): string {
 export function buildFlatCardTexts(
   mode: WeeklyInstagramMode,
   contentWindow: string[],
-): { cover: { kicker: string; title: string; footer: string }; cta: FlatCardText } {
+  /** #14861: indicador de deslize na capa (nunca no CTA, o último slide). Omitido = flag de `platform.config.json`. */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
+): { cover: FlatCardText; cta: FlatCardText } {
   const range = weekRangeLabel(contentWindow);
   // #7571: "Os mais clicados da semana" nomeava a metodologia (clique) em vez
   // do resultado — pouco convidativo pra quem não conhece a diar.ia.br e não
@@ -470,7 +475,13 @@ export function buildFlatCardTexts(
   // entre 6 alternativas propostas.
   const coverTitle = mode === "highlights" ? "Os principais destaques de IA da semana" : "As notícias de IA mais lidas da semana";
   return {
-    cover: { kicker: "Resumo semanal", title: coverTitle, footer: range ? `${range} · diar.ia.br` : "diar.ia.br" },
+    cover: {
+      kicker: "Resumo semanal",
+      title: coverTitle,
+      footer: range ? `${range} · diar.ia.br` : "diar.ia.br",
+      // #14861: só quando ligado — `flatCardStamp` hasheia o objeto, e o campo ausente mantém o carimbo de antes.
+      ...(swipeIndicator ? { swipeIndicator: true } : {}),
+    },
     // 25/10/2026, pedido do editor: o CTA final da retro é o MESMO card do
     // carrossel diário (texto, kicker e tamanho 62px) — `buildDailyCarouselCtaText`
     // é a fonte única. Substitui o texto próprio do #8055 ("A edição completa
@@ -596,6 +607,8 @@ export async function resolveWeeklyImageUrls(
             title: item.title,
             category: item.category,
             fontSize: opts.fontSize,
+            // #14861: o card recomposto é slide do MEIO (a capa vem antes, o CTA depois).
+            ...(isCarouselSwipeIndicatorEnabled() ? { swipeIndicator: true } : {}),
           },
           opts.newsCardGenerator,
         );
@@ -1974,6 +1987,9 @@ async function runOneMode(
   // (Facebook aceita link clicável no corpo, Instagram não). Mesmo
   // `scheduledAt`/`carouselImageUrls` que o Instagram — ver dispatch abaixo.
   const fbCaption = formatFacebookWeekly(captionItems, mode, introOverride);
+  // #14846: LinkedIn reusa o texto do Facebook (#8052), mas com o UTM do
+  // link de arquivo trocado pelo do LinkedIn (`utm_source=linkedin`).
+  const linkedInCaption = toLinkedInWeeklyCaption(fbCaption);
   // #5348 (unidade Threads): MESMO carrossel/itens/ordem, caption compacta
   // (orçamento de 500 chars da Threads API, ver format-weekly-social.ts) —
   // mesmo `scheduledAt`/`carouselImageUrls` dos outros 2 canais.
@@ -2017,7 +2033,7 @@ async function runOneMode(
     console.log(`── threads (${mode}) ──\n${threadsCaption}\n`);
     // #8052: LinkedIn reusa fbCaption (mesmo texto, sem formatter dedicado) —
     // ver nota no cabeçalho do arquivo.
-    console.log(`── linkedin (${mode}) ──\n${fbCaption}\n`);
+    console.log(`── linkedin (${mode}) ──\n${linkedInCaption}\n`);
     // #11062: status de cada resumo no stdout também (o Artifact do Passo 2b
     // é montado daqui) — item sem resumo válido sai marcado.
     console.log(`── resumos (${mode}) ──`);
@@ -2642,6 +2658,7 @@ async function runOneMode(
   // `image_urls.length > 1` (`fireLinkedInCarousel` em
   // `workers/linkedin-cron/src/dispatch.ts`). **Decisão do editor: reusa
   // `fbCaption` (MESMO texto do Facebook) — nunca um formatter próprio.**
+  // #14846: só o UTM do link de arquivo muda (`linkedInCaption`).
   // Ver nota no cabeçalho do arquivo sobre a divergência aceita da convenção
   // de "sem URL no corpo" que o publisher DIÁRIO do LinkedIn segue. Mesmo
   // racional de bookkeeping do Instagram/Threads: sucesso vs falha de
@@ -2663,7 +2680,7 @@ async function runOneMode(
         // (helper `enqueueWeeklyLinkedIn`, #10103).
         const range = weekRangeLabel(contentWindow);
         response = await enqueueWeeklyLinkedIn(workerUrl, workerToken, {
-          text: fbCaption,
+          text: linkedInCaption,
           carouselImageUrls,
           scheduledAt,
           destaque: destaqueKey,

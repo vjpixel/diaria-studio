@@ -16,6 +16,8 @@ import {
   analyzePrevSocial,
   formatPrevSocialSummary,
   FIRE_AND_FORGET_PLATFORMS,
+  parseDeferredLeadDueAt,
+  parseDeferredLeadRunAfter,
 } from "../scripts/lib/prev-social-status.ts";
 
 const NOW = new Date("2026-08-20T20:00:00-03:00");
@@ -47,16 +49,29 @@ describe("prev-social-status — o falso alarme diário (#5756)", () => {
 
     // Antes do #5756 este mesmo input produzia "12 posts sociais com
     // status=scheduled e scheduled_at já passado" — todo dia, para sempre.
-    // Pós-#6152, FIRE_AND_FORGET_PLATFORMS está vazio (Twitter ganhou
-    // reconciliador próprio, `verify-twitter-posts.ts`) — nenhum canal fica
-    // terminal-by-design, todos os 4 chegam aqui já `published`.
+    // Pós-#6152 o Twitter ganhou reconciliador próprio
+    // (`verify-twitter-posts.ts`); o único canal terminal por desenho é o
+    // TikTok (#14859), ausente desta edição — todos chegam aqui `published`.
     assert.deepEqual(r.findings, []);
     assert.equal(r.terminalByDesign, 0);
     assert.equal(r.total, 15);
   });
 
-  it("#6152 — FIRE_AND_FORGET_PLATFORMS está vazio, Twitter não é mais exceção", () => {
-    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], []);
+  it("#6152 — Twitter não é mais exceção; #14859 — só o TikTok (sem reconciliador) é terminal por desenho", () => {
+    assert.deepEqual([...FIRE_AND_FORGET_PLATFORMS], ["tiktok"]);
+  });
+
+  it("REGRESSÃO #14859: carrossel do TikTok vencido em 'scheduled' não vira alarme falso diário", () => {
+    const posts = ["d1", "d2", "d3", "um"].map((destaque) => ({
+      platform: "tiktok",
+      destaque,
+      status: "scheduled",
+      scheduled_at: PAST,
+      buffer_post_id: "6b14",
+    }));
+    const r = analyzePrevSocial(posts, NOW);
+    assert.deepEqual(r.findings, []);
+    assert.equal(r.terminalByDesign, 4);
   });
 
   it("#5766/#6152 LinkedIn/Instagram/Threads/Twitter vencidos em 'scheduled' AGORA são achado — reconciliação não rodou/falhou", () => {
@@ -190,8 +205,8 @@ describe("check-prev-social-status CLI (#5756, lacuna do review da PR #5762)", (
       // O playbook decide entre alertar e seguir pelo texto desta linha —
       // se ela mudar, o §0l passa a interpretar errado.
       assert.match(r.stdout, /nenhum post social exige atenção/);
-      // #6152 — FIRE_AND_FORGET_PLATFORMS vazio: nenhum canal fica terminal
-      // por desenho numa edição saudável (todos já reconciliados a published).
+      // #6152 — nenhum canal desta edição fica terminal por desenho (o TikTok,
+      // #14859, não está nela; os demais já reconciliados a published).
       assert.match(r.stdout, /0 em estado terminal por desenho, 15 no total/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -230,5 +245,90 @@ describe("check-prev-social-status CLI (#5756, lacuna do review da PR #5762)", (
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#14897: TikTok adiado por deferred_lead e nunca reexecutado", () => {
+  const deferred = (dueAt: string) =>
+    `deferred_lead: dueAt ${dueAt} a mais de 36 h do dispatch (fila de 10 posts/canal do plano free da Buffer); rode de novo depois de ${new Date(Date.parse(dueAt) - 36 * 3_600_000).toISOString()}`;
+
+  it("entry skipped com deferred_lead e dueAt vencido vira achado deferred-never-rerun", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(PAST) }],
+      NOW,
+    );
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].reason, "deferred-never-rerun");
+    assert.equal(report.findings[0].scheduled_at, PAST);
+    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*nunca reexecutado/);
+  });
+
+  it("Stage 0 roda antes do dueAt, já depois do 'rode de novo depois de': acusa deferred-pending-rerun", () => {
+    // FUTURE = NOW + 14 h → horário de reexecução (FUTURE - 36 h) já passou
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(FUTURE) }],
+      NOW,
+    );
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].reason, "deferred-pending-rerun");
+    assert.equal(report.findings[0].scheduled_at, FUTURE);
+    assert.match(formatPrevSocialSummary(report, "260820") ?? "", /tiktok\/d3 \(adiado .*ainda não reexecutado, agendar agora/);
+  });
+
+  it("REGRESSÃO #14901: o rótulo manda pelo caminho que AGENDA, nunca só pelo prep", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(FUTURE) }],
+      NOW,
+    );
+    const summary = formatPrevSocialSummary(report, "260820") ?? "";
+    // caminho acionável com a edição ANTERIOR já preenchida (não o placeholder)
+    assert.match(summary, /\/diaria-5-publicacao social 260820\b/);
+    assert.doesNotMatch(summary, /\{edicao\}/);
+    // o §5c-3e inteiro: prep + create_post da Buffer + append
+    assert.match(summary, /§5c-3e/);
+    assert.match(summary, /create_post/);
+    assert.match(summary, /append-tiktok-published\.ts/);
+    // a frase antiga, que levava a rodar só o prep e perder o post
+    assert.doesNotMatch(summary, /rodar o prep-tiktok-posts\.ts da edição agora/);
+    assert.match(summary, /só o prep-tiktok-posts\.ts não agenda nada/);
+  });
+
+  it("antes do horário de reexecução: sem achado (ainda não dava para rodar o prep)", () => {
+    const farDue = "2026-08-23T10:00:00-03:00"; // reexecução em 21/08 22:00, depois de NOW
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d3", status: "skipped", scheduled_at: null, reason: deferred(farDue) }],
+      NOW,
+    );
+    assert.deepEqual(report.findings, []);
+  });
+
+  it("skipped com outro motivo segue sem achado", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d1", status: "skipped", scheduled_at: null, reason: "sem imagens do carrossel" }],
+      NOW,
+    );
+    assert.deepEqual(report.findings, []);
+  });
+
+  it("deferred_lead com dueAt ilegível acusa (não há como provar que segue no prazo)", () => {
+    const report = analyzePrevSocial(
+      [{ platform: "tiktok", destaque: "d2", status: "skipped", scheduled_at: null, reason: "deferred_lead: formato antigo" }],
+      NOW,
+    );
+    assert.equal(report.findings[0]?.reason, "deferred-never-rerun");
+  });
+
+  it("parseDeferredLeadRunAfter lê o 'rode de novo depois de' e cai para dueAt - 36 h", () => {
+    assert.equal(parseDeferredLeadRunAfter(deferred("2027-01-15T21:00:00-03:00")), "2027-01-14T12:00:00.000Z");
+    assert.equal(parseDeferredLeadRunAfter("deferred_lead: dueAt 2027-01-15T21:00:00-03:00 sem o trecho"), "2027-01-14T12:00:00.000Z");
+    assert.equal(parseDeferredLeadRunAfter("deferred_lead: formato antigo"), null);
+    assert.equal(parseDeferredLeadRunAfter("outro: rode de novo depois de 2027-01-14T12:00:00.000Z"), null);
+  });
+
+  it("parseDeferredLeadDueAt extrai o ISO e rejeita o que não casa", () => {
+    assert.equal(parseDeferredLeadDueAt(deferred("2027-01-15T21:00:00-03:00")), "2027-01-15T21:00:00-03:00");
+    assert.equal(parseDeferredLeadDueAt("deferred_lead: dueAt lixo a mais"), null);
+    assert.equal(parseDeferredLeadDueAt("outro: dueAt 2027-01-15T21:00:00-03:00"), null);
+    assert.equal(parseDeferredLeadDueAt(null), null);
   });
 });

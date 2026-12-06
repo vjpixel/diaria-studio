@@ -593,6 +593,29 @@ export const EDITION_VIDEO_UTM = {
 export const EDITION_VIDEO_UTM_SOURCES = ["instagram", "threads"] as const;
 
 /**
+ * #14918: chatbot da NexTags AI no Instagram (comentário com palavra-chave →
+ * DM). `source`/`medium` decididos pelo editor na issue
+ * (`utm_source=instagram&utm_medium=nextags`); o `medium` fixo é o que separa
+ * os cadastros do chatbot dos do resto do Instagram na medição de CAC até
+ * 30/12/2026. Dois links, duas `campaign`: o de cadastro que a DM entrega
+ * (`NEXTAGS_CAPTACAO_UTM`) e o `/edicao` que a mensagem pronta "edição" entrega
+ * (`NEXTAGS_EDICAO_UTM`, `scripts/lib/shared/latest-edition-redirect.ts`).
+ * Os links moram no painel da NexTags, não num arquivo do repo: o editor cola o
+ * que `nextagsCaptureLink`/`nextagsEditionLink` imprimem.
+ */
+export const NEXTAGS_CAPTACAO_UTM = {
+  source: "instagram",
+  medium: "nextags",
+  campaign: "captacao-comentario",
+} as const;
+
+export const NEXTAGS_EDICAO_UTM = {
+  source: "instagram",
+  medium: "nextags",
+  campaign: "edicao-chatbot",
+} as const;
+
+/**
  * #13323: links pro YouTube da seção "Vídeos" da home e da página
  * `diar.ia.br/videos` ("Ver no YouTube" de cada card e o botão "Inscreva-se
  * no canal"). `source`/`medium` iguais aos da página da edição
@@ -951,6 +974,19 @@ export const TWITTER_WEEKLY_ARCHIVE_UTM = {
   campaign: "weekly-archive",
 } as const;
 
+/** MESMO link de arquivo do post semanal, mas no LINKEDIN (#14846). O post
+ * do LinkedIn reusa o texto do Facebook (`fbCaption`, decisão do #8052), e
+ * até aqui levava junto o `utm_source=facebook` — clique vindo do LinkedIn
+ * caía na conta do Facebook. `toLinkedInWeeklyCaption`
+ * (`scripts/lib/format-weekly-social.ts`) troca só a URL do arquivo pela
+ * deste triplo; o resto do texto segue o do Facebook. `medium`/`campaign`
+ * iguais aos dos siblings: só o `source` separa o canal. */
+export const LINKEDIN_WEEKLY_ARCHIVE_UTM = {
+  source: "linkedin",
+  medium: "organic_social",
+  campaign: "weekly-archive",
+} as const;
+
 /** Cadastro no gate inline do worker `cursos` (`workers/cursos/src/subscribe.ts`,
  * #4052) — fold-in do drift pré-existente apontado pelo #4295: o worker já
  * emitia este triplo com literais locais, ausente do registry/`/utms`. Move
@@ -1123,6 +1159,29 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     status: "ativo" as const,
     noSignupExpected: true as const,
   })),
+  {
+    id: "instagram-nextags-captacao-14918",
+    label: "instagram — DM do chatbot NexTags com o link de cadastro",
+    source: NEXTAGS_CAPTACAO_UTM.source,
+    medium: NEXTAGS_CAPTACAO_UTM.medium,
+    campaignPattern: NEXTAGS_CAPTACAO_UTM.campaign,
+    originFile: "scripts/lib/shared/latest-edition-redirect.ts",
+    description:
+      "Link de cadastro que a automação de comentário da NexTags AI manda por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. O link mora no painel da NexTags; `nextagsCaptureLink` monta a URL.",
+    status: "ativo" as const,
+  },
+  {
+    id: "instagram-nextags-edicao-14918",
+    label: "instagram — mensagem 'edição' do chatbot NexTags (/edicao)",
+    source: NEXTAGS_EDICAO_UTM.source,
+    medium: NEXTAGS_EDICAO_UTM.medium,
+    campaignPattern: NEXTAGS_EDICAO_UTM.campaign,
+    originFile: "scripts/lib/shared/latest-edition-redirect.ts",
+    description:
+      "Link fixo diar.ia.br/edicao (#14918) na mensagem pronta do chatbot: redireciona à página da edição mais recente. Leva à edição, não ao cadastro.",
+    status: "ativo" as const,
+    noSignupExpected: true as const,
+  },
   {
     id: "site-videos-13323",
     label: "Home e /videos — links pro YouTube (cards e inscrição no canal)",
@@ -1836,6 +1895,20 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "aqui a URL sai NUA no fim do tweet (sem o prefixo \"Arquivo completo em\" " +
       "dos outros 3 canais, orçamento de caracteres bem mais apertado) — source " +
       "PRÓPRIO (nunca reusa outro canal), mesmo racional de atribuição do Facebook/Threads.",
+    status: "ativo",
+  },
+  {
+    id: "linkedin-weekly-archive",
+    label: "LinkedIn — link de arquivo no post semanal",
+    source: LINKEDIN_WEEKLY_ARCHIVE_UTM.source,
+    medium: LINKEDIN_WEEKLY_ARCHIVE_UTM.medium,
+    campaignPattern: LINKEDIN_WEEKLY_ARCHIVE_UTM.campaign,
+    originFile: "scripts/lib/format-weekly-social.ts",
+    description:
+      "MESMO link \"arquivo completo\" do post semanal, no LinkedIn (#14846). O " +
+      "post reusa o texto do Facebook (#8052) e saía com utm_source=facebook; " +
+      "`toLinkedInWeeklyCaption` troca só a URL do arquivo por este triplo, " +
+      "source PRÓPRIO, mesmo racional de atribuição do Facebook/Threads/X.",
     status: "ativo",
   },
   {

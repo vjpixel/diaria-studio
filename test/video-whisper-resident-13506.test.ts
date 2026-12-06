@@ -199,12 +199,26 @@ describe("#13506 transcribe_words.py residente", { skip: PY ? false : "sem pytho
     assert.deepEqual(loads(env), ["cpu:int8"]);
   });
 
-  it("load lento (5 s) com heartbeat de 3 s: o heartbeat mantém o residente vivo e a chamada é atendida por ele", () => {
+  // #14915: com a cadência de produção (batida a cada 2 s) e limiar de 3 s, a folga era de 1 s e um
+  // runner de CI lento perdia uma batida. A cadência agora vem do env: batida a cada 0,25 s contra o
+  // limiar de 3 s dá 12 batidas por janela, e só uma pausa de ~2,75 s no runner derruba o teste. O
+  // load (5 s) segue maior que o limiar, e o controle abaixo prova que é a batida que segura o residente.
+  it("load lento (5 s) com limiar de heartbeat de 3 s: o heartbeat mantém o residente vivo e a chamada é atendida por ele", () => {
     const env = fakeEnv();
-    const r = run(env, [], { FW_LOAD_SLEEP: "5", DIARIA_WHISPER_RESIDENT_HEARTBEAT_STALE_S: "3" });
+    const r = run(env, [], { FW_LOAD_SLEEP: "5", DIARIA_WHISPER_RESIDENT_HEARTBEAT_STALE_S: "3", DIARIA_WHISPER_RESIDENT_HEARTBEAT_S: "0.25" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.last?.resident, true, r.stderr);
     assert.deepEqual(loads(env), ["cpu:int8"]);
+  });
+
+  it("controle do anterior (#14915): sem batida durante o load, o mesmo load lento é dado como parado e cai na carga local", () => {
+    const env = fakeEnv();
+    // Batida a cada 30 s (nenhuma durante o load de 4 s) e limiar de 1 s: o cliente desiste em ~1 s,
+    // 3 s antes de o residente ficar pronto. É o caminho que o teste acima seguiria se a batida não funcionasse.
+    const r = run(env, [], { FW_LOAD_SLEEP: "4", DIARIA_WHISPER_RESIDENT_HEARTBEAT_STALE_S: "1", DIARIA_WHISPER_RESIDENT_HEARTBEAT_S: "30" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /\[aviso\].*não ficou pronto/);
+    assert.equal(r.last?.resident, undefined, r.stderr);
   });
 
   it("estado de load com heartbeat já vencido na entrada: é tratado como morto e sobe um residente novo", () => {

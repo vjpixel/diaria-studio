@@ -26,6 +26,7 @@ import {
   DAILY_CAROUSEL_HANDLE,
   DAILY_CAROUSEL_MICRO_CTA,
   DAILY_CAROUSEL_CTA_KICKER,
+  DAILY_CAROUSEL_CTA_TITLE,
   hashCarouselSlideTexts,
   MIN_CAROUSEL_BLOCK_CHARS,
 } from "../scripts/lib/daily-carousel-card.ts";
@@ -74,7 +75,25 @@ describe("splitIntoParagraphCards (pure)", () => {
 });
 
 describe("buildCarouselSlideTexts (pure)", () => {
-  it("produz p1/p2/p3 (kicker de posição) + cta (INSTAGRAM_CTA_LINE)", () => {
+  it("#14841: CTA final faz UM pedido só (assinar), com o motivo e o @ em negrito; sem 'link da bio', 'Segue' nem 'Salve'", () => {
+    const { cta } = buildCarouselSlideTexts("Um.\n\nDois.\n\nTrês.");
+    assert.equal(cta.kicker, "Newsletter grátis");
+    assert.match(cta.title, /todo dia útil/);
+    assert.match(cta.title, /5 minutos de leitura/);
+    assert.match(cta.title, /Assine pelo link no perfil \*\*@diar\.ia\.br\*\*/);
+    assert.doesNotMatch(cta.title, /link da bio|Segue|[Ss]alve/);
+    assert.equal((cta.title.match(/\*\*[^*]+\*\*/g) ?? []).length, 1, "um trecho em negrito só");
+    // o texto padrão cabe no card de 62px (invariante carousel-text-overflow)
+    assert.deepEqual(findOverflowingCarouselSlides("Um.\n\nDois.\n\nTrês."), []);
+  });
+
+  it("#14841: override de teste do CTA (#8681) ainda vence e passa pela quebra em 2 blocos", () => {
+    const t = "Primeira frase do teste com algum tamanho. Segunda frase do teste com tamanho.";
+    const { cta } = buildCarouselSlideTexts("Um.\n\nDois.\n\nTrês.", { title: t });
+    assert.equal(cta.title, splitParagraphIntoTwoBlocks(t));
+  });
+
+  it("produz p1/p2/p3 (kicker de posição) + cta (DAILY_CAROUSEL_CTA_TITLE, #14841)", () => {
     // Parágrafos curtos demais pra ter ponto de corte viável (#6136 item 2)
     // -> splitParagraphIntoTwoBlocks devolve o texto inalterado, título
     // continua um match exato.
@@ -85,11 +104,11 @@ describe("buildCarouselSlideTexts (pure)", () => {
     assert.equal(texts.p3.title, "Três.");
     assert.equal(texts.p1.kicker, "01 / 03");
     assert.equal(texts.p3.kicker, "03 / 03");
-    // #7676: título do CTA passa por splitParagraphIntoTwoBlocks — as 2
-    // frases de INSTAGRAM_CTA_LINE agora saem em blocos separados, não mais
-    // coladas (antes iam cru, e o wrap quebrava a 2ª frase no meio).
-    assert.equal(texts.cta.title, splitParagraphIntoTwoBlocks(INSTAGRAM_CTA_LINE));
-    assert.match(texts.cta.title, /\n\n/, "CTA tem 2 frases — deve dividir em 2 blocos");
+    // #14841: o card final tem corpo próprio, já com a quebra explícita
+    // (motivo + pedido); a legenda segue com INSTAGRAM_CTA_LINE.
+    assert.equal(texts.cta.title, DAILY_CAROUSEL_CTA_TITLE);
+    assert.match(texts.cta.title, /\n\n/, "CTA em 2 blocos: motivo e pedido");
+    assert.notEqual(texts.cta.title, splitParagraphIntoTwoBlocks(INSTAGRAM_CTA_LINE));
     for (const slot of CAROUSEL_SLIDE_SLOTS) assert.equal(texts[slot].footer, "diar.ia.br");
   });
 
@@ -111,7 +130,7 @@ describe("buildCarouselSlideTexts (pure)", () => {
     assert.equal(texts.cta.compactHandle, undefined);
   });
 
-  it("#6136 item 3: kicker do CTA final é a chamada de assinatura, não 'Newsletter grátis'", () => {
+  it("#14841: kicker do CTA final é 'Newsletter grátis' (o pedido de assinatura foi para o corpo)", () => {
     const genericText = "Um.\n\nDois.\n\nTrês.\n\n#InteligenciaArtificial";
     const texts = buildCarouselSlideTexts(genericText);
     assert.equal(texts.cta.kicker, DAILY_CAROUSEL_CTA_KICKER);
@@ -488,7 +507,7 @@ describe("handle + micro-CTA no SVG do carrossel diário (#6086 itens a/b, rodap
     const texts = buildCarouselSlideTexts(genericText);
     // #6086: nada de FlatCardText.handle/microCta setado pro CTA — confirma
     // a fonte (buildCarouselSlideTexts), não só o SVG (o corpo do CTA, via
-    // INSTAGRAM_CTA_LINE, já menciona "@diar.ia.br" em texto corrido — não
+    // DAILY_CAROUSEL_CTA_TITLE, já menciona "@diar.ia.br" em negrito — não
     // confundir com o handle do RODAPÉ, que é o que este item cobre).
     assert.equal(texts.cta.handle, undefined);
     assert.equal(texts.cta.microCta, undefined);

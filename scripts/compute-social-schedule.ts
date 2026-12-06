@@ -70,8 +70,10 @@ export interface ComputeScheduleInput {
    *  o rótulo usado nos logs de non-zero dayOffset / past-slot shift abaixo.
    *  #4103: "twitter" adicionado — X via Buffer (`prep-twitter-posts.ts`) passa
    *  a usar o mesmo fallback_schedule (antes usava a fila própria da Buffer,
-   *  `mode: addToQueue`, dessincronizada dos demais canais). */
-  platform: "linkedin" | "facebook" | "instagram" | "threads" | "twitter";
+   *  `mode: addToQueue`, dessincronizada dos demais canais).
+   *  #14859: "tiktok" adicionado — carrossel no TikTok via Buffer
+   *  (`prep-tiktok-posts.ts`), mesma grade. */
+  platform: "linkedin" | "facebook" | "instagram" | "threads" | "twitter" | "tiktok";
   dayOffsetOverride?: number;
   /**
    * Injetável para testes (#2552). Defaults para `Date.now()`.

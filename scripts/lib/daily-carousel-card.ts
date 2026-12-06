@@ -20,8 +20,8 @@
  *      (`splitIntoParagraphCards`), quebrado em
  *      até 2 blocos visuais DENTRO do mesmo card quando houver ponto de corte
  *      viável (`splitParagraphIntoTwoBlocks`, #6136 item 2).
- *   5. CTA — texto puro, mesmo copy de `INSTAGRAM_CTA_LINE`
- *      (`social-cta-lines.ts`) pra não divergir do texto que a legenda já usa.
+ *   5. CTA — texto puro, `DAILY_CAROUSEL_CTA_TITLE` (#14841; até 05/12/2026 era o copy de `INSTAGRAM_CTA_LINE`)
+ *      — a legenda segue com `INSTAGRAM_CTA_LINE` (`social-cta-lines.ts`), o card não.
  *
  * Os 4 slides SEM foto (2-5) reusam o layout `buildFlatCardSvg`/`renderFlatCard`
  * de `weekly-flat-card.ts` (paleta clara canônica; título/corpo em TAMANHO
@@ -51,10 +51,11 @@ import {
   type FlatCardText,
   type FlatCardLayout,
 } from "./weekly-flat-card.ts";
-import { INSTAGRAM_CTA_LINE, splitBodyAndTags } from "./social-cta-lines.ts";
+import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
 import type { CarouselCtaOverride } from "./instagram-test-override.ts"; // #8681
 import { acquireLock, releaseLock } from "./file-lock.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #14861
 
 // `DAILY_CAROUSEL_BODY_SIZE` mora em `daily-carousel-body-size.ts` (#11329):
 // o critério do título do card 4x5 (`card-title-wrap.ts`) precisa dele sem
@@ -251,7 +252,7 @@ export function carouselCardsParagraphCountProblem(destaque: string, sectionId: 
  * Handle + micro-CTA dos slides de PARÁGRAFO do carrossel diário (#6086
  * itens a/b — padrões 7/8 de `context/instagram-benchmarks-5815.md`, que o
  * #6005 Parte B não implementou). Nunca aplicados ao slide de CTA — lá o
- * handle já aparece no `INSTAGRAM_CTA_LINE`/footer do slide, e um segundo
+ * handle já aparece no corpo (`DAILY_CAROUSEL_CTA_TITLE`, #14841), e um segundo
  * convite a seguir seria redundante (a própria issue #6086 pede isso).
  *
  * Copy do micro-CTA é autoral deste projeto (não copiado de nenhuma conta de
@@ -263,20 +264,26 @@ export const DAILY_CAROUSEL_HANDLE = "@diar.ia.br";
 export const DAILY_CAROUSEL_MICRO_CTA = "Segue pra não perder amanhã";
 
 /**
- * (#6136 item 3) Kicker do slide de CTA final — upgrade de "Newsletter
- * grátis" pra uma chamada explícita de ASSINATURA. O COPY desse slide
- * (`INSTAGRAM_CTA_LINE`) é deliberadamente mantido intacto — mesmo texto da
- * legenda, decisão original do #6005 Parte B pra não divergir — e por
- * design nunca usa a palavra "assine" (o texto do Instagram evita CTA de
- * e-mail explícito no corpo, ver `social-cta-lines.ts`). "Intacto" é sobre
- * as PALAVRAS, não a apresentação: desde o #7676 o `title` renderizado passa
- * por `splitParagraphIntoTwoBlocks` (mesma quebra visual dos slides de
- * parágrafo) — o texto não muda, só ganha respiro entre as 2 frases. O
- * kicker é a única linha do slide livre pra dizer isso sem tocar no corpo:
- * pequena, no topo, cor de marca — não compete visualmente com o texto
- * principal (mesma classe de risco que a issue pede pra evitar).
+ * Kicker do slide de CTA final. #14841 (05/12/2026): volta a ser só o rótulo
+ * "Newsletter grátis"; o pedido de assinatura foi para o corpo
+ * (`DAILY_CAROUSEL_CTA_TITLE`). De #6136 item 3 até ali o kicker era
+ * "Assine grátis, direto no seu e-mail" e o corpo repetia `INSTAGRAM_CTA_LINE`.
  */
-export const DAILY_CAROUSEL_CTA_KICKER = "Assine grátis, direto no seu e-mail";
+export const DAILY_CAROUSEL_CTA_KICKER = "Newsletter grátis";
+
+/**
+ * (#14841) Corpo do slide de CTA final, desde 05/12/2026: UM pedido só
+ * (assinar), o motivo (o que chega, com que frequência, quanto tempo) e o @ em
+ * negrito, porque quem recebe o carrossel por DM/Stories vê o card sem a
+ * legenda. Substitui `INSTAGRAM_CTA_LINE` no CARD (a legenda segue com ela):
+ * o card antigo fazia três pedidos ao mesmo tempo (assine, link da bio,
+ * segue). Sem linha secundária de "salvar" (decisão do editor no gate do
+ * 26w49). Já vem com a quebra de parágrafo explícita, então não passa por
+ * `splitParagraphIntoTwoBlocks`. Vale pro diário e pra retro semanal (fonte
+ * única desde 25/10/2026).
+ */
+export const DAILY_CAROUSEL_CTA_TITLE =
+  "As notícias de IA que importam, no seu e-mail todo dia útil. 5 minutos de leitura.\n\nAssine pelo link no perfil **@diar.ia.br**.";
 
 /**
  * (#9790) Tamanho mínimo, em caracteres visíveis (sem os `**` de marcação),
@@ -425,6 +432,13 @@ export function buildCarouselSlideTexts(
   genericText: string,
   /** #8681: override de TESTE do slide CTA por edição (`_internal/instagram-test.json`). */
   ctaOverride?: CarouselCtaOverride | null,
+  /**
+   * #14861: indicador de deslize nos slides de parágrafo (nunca no CTA, o
+   * último). Omitido = o flag de `platform.config.json`
+   * (`isCarouselSwipeIndicatorEnabled`), pra render, carimbo e overflow
+   * lerem sempre o mesmo valor.
+   */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
 ): Record<CarouselSlideSlot, FlatCardText> {
   const { body } = splitBodyAndTags(genericText);
   const paragraphs = splitIntoParagraphCards(body, 3);
@@ -446,16 +460,15 @@ export function buildCarouselSlideTexts(
       // wordmark + handle juntos, que repetia "diar.ia.br" na mesma linha.
       compactHandle: true,
       microCta: DAILY_CAROUSEL_MICRO_CTA,
+      ...(swipeIndicator ? { swipeIndicator: true } : {}),
     },
   ]);
 
   return {
     ...(Object.fromEntries(entries) as Record<"p1" | "p2" | "p3", FlatCardText>),
     // CTA final: sem handle/microCta — redundante ali (ver comentário acima).
-    // #6136 item 3: kicker upgradado pra chamada explícita de assinatura.
-    // #7676: título também passa por splitParagraphIntoTwoBlocks — antes ia
-    // cru, e as 2 frases de INSTAGRAM_CTA_LINE saíam coladas num bloco só,
-    // com o wrap quebrando a 2ª frase no meio sem respiro nenhum entre elas.
+    // #14841: corpo próprio (DAILY_CAROUSEL_CTA_TITLE, já em 2 blocos); só o
+    // override de teste (#8681) passa por splitParagraphIntoTwoBlocks (#7676).
     cta: buildDailyCarouselCtaText(ctaOverride),
   };
 }
@@ -470,7 +483,11 @@ export function buildCarouselSlideTexts(
 export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | null): FlatCardText {
   return {
     kicker: ctaOverride?.kicker ?? DAILY_CAROUSEL_CTA_KICKER,
-    title: splitParagraphIntoTwoBlocks(ctaOverride?.title ?? INSTAGRAM_CTA_LINE),
+    // #14841: override de teste (#8681) segue passando pela quebra em 2 blocos;
+    // o texto padrão já traz a quebra explícita. Teste truthy (não `??`): o
+    // parser do override já recusa title vazio; chamador direto com "" cai no
+    // padrão em vez de card vazio. O kicker segue com `??` ("" remove a faixa).
+    title: ctaOverride?.title ? splitParagraphIntoTwoBlocks(ctaOverride.title) : DAILY_CAROUSEL_CTA_TITLE,
     footer: "diar.ia.br",
   };
 }
@@ -498,16 +515,24 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
  * SÓ o negrito muda o hash e regenera a arte — exatamente o que se quer,
  * mesma classe do layoutTag abaixo.
  */
-export function hashCarouselSlideTexts(genericText: string, ctaOverride?: CarouselCtaOverride | null): string {
+export function hashCarouselSlideTexts(
+  genericText: string,
+  ctaOverride?: CarouselCtaOverride | null,
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do render
+): string {
   // #8681: o override entra via o texto RENDERIZADO do slide cta — mudar o
   // override muda o carimbo e regera a arte, sem caminho paralelo.
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const canonical = CAROUSEL_SLIDE_SLOTS.map(
     // #6086: handle/microCta entram no rasterizado (rodapé) mas não em
     // `body`/`title` — precisam estar no carimbo, senão a introdução dos
     // itens a/b não invalida a arte já gerada com o rodapé antigo (mesma
     // classe de silêncio que o `layoutTag` abaixo já corrige pro layout).
-    (slot) => `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}`,
+    // #14861: o indicador de deslize é pixel do card — entra no carimbo, mas
+    // SÓ quando ligado, pra que o flag desligado não invalide a arte já gerada.
+    (slot) =>
+      `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}` +
+      (texts[slot].swipeIndicator ? " || swipe" : ""),
   ).join(" ~~ ");
   // #6078: o carimbo precisa cobrir o LAYOUT também, não só o texto. Sem isto,
   // uma edição cujos slides foram rasterizados com o auto-size antigo tem
@@ -724,8 +749,9 @@ export async function renderCarouselSlides(
   genericText: string,
   outPaths: Record<CarouselSlideSlot, string>,
   ctaOverride?: CarouselCtaOverride | null, // #8681
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do carimbo
 ): Promise<Record<CarouselSlideSlot, string>> {
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const result = {} as Record<CarouselSlideSlot, string>;
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     result[slot] = await renderFlatCard(texts[slot], outPaths[slot], DAILY_CAROUSEL_LAYOUT);

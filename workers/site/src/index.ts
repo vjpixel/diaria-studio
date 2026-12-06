@@ -127,6 +127,20 @@ import {
   saldoLiquido,
 } from "../../../scripts/lib/shared/hotmart-vendas.ts";
 import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
+import {
+  QUIZ_NIVEL_RESULTADO_PATH,
+  QUIZ_NIVEL_RESULTADOS_PATH,
+  QUIZ_NIVEL_BODY_MAX_BYTES,
+  QUIZ_NIVEL_TTL_SECONDS,
+  QUIZ_NIVEL_RATE_LIMIT,
+  QUIZ_NIVEL_RATE_WINDOW_SEC,
+  buildQuizNivelRecord,
+  checkQuizNivelRequest,
+  quizNivelKvKey,
+  quizNivelRateLimitKey,
+  lerQuizNivel,
+} from "../../../scripts/lib/shared/quiz-nivel.ts";
+import { checkKvRateLimit, clientIpFromRequest } from "../../../scripts/lib/shared/rate-limit.ts";
 // #12735: `/video`, o link fixo da bio até o horizontal mais recente.
 import {
   LATEST_VIDEO_KV_KEY,
@@ -145,6 +159,15 @@ import {
   parseLatestVideoRecord,
   type LatestVideoRecord,
 } from "../../../scripts/lib/shared/latest-video-redirect.ts";
+// #14918: `/edicao`, o link fixo até a edição mais recente (chatbot NexTags AI).
+import {
+  LATEST_EDITION_FEED_PATH,
+  buildLatestEditionTarget,
+  isLatestEditionPath,
+  latestEditionClickCounterKey,
+  latestEditionClickSource,
+  parseLatestEditionLink,
+} from "../../../scripts/lib/shared/latest-edition-redirect.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -191,6 +214,12 @@ export interface Env {
    *  HOTMART_VENDAS_TOKEN --name diaria-site`. Ausente = a leitura recusa
    *  tudo (503). */
   HOTMART_VENDAS_TOKEN?: string;
+  /** Quiz "Qual seu nível no uso de chatbots de IA?": token da leitura
+   *  `GET /quiz/nivel-ia/resultados` (cabeçalho `Authorization: Bearer
+   *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name
+   *  diaria-site` (cópia no Doppler). Ausente = a leitura recusa tudo (503);
+   *  a gravação dos resultados não depende dele. */
+  QUIZ_RESULTADOS_TOKEN?: string;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -401,6 +430,97 @@ async function handleHotmartVendas(request: Request, env: Env, reqUrl: URL): Pro
 }
 
 /**
+ * Quiz "Qual seu nível no uso de chatbots de IA?": `POST /quiz/nivel-ia/resultado` grava
+ * um resultado (nível, acertos, total, rodada, sessão aleatória e a marca de
+ * teste do editor), sem nenhum dado pessoal, com a data e a hora do servidor.
+ * Público e sem autenticação, como um formulário: o corpo é pequeno e
+ * validado por allowlist. Desde o #14826 exige `Origin` do apex e
+ * `Content-Type: application/json` (403/415), recusa pelo `Content-Length`
+ * antes de ler, limita por IP (429) e grava numa chave por sessão e rodada
+ * (repetir sobrescreve). Resposta 204 em sucesso; 400 para corpo inválido;
+ * 503/500 quando o KV falha (a página ignora a resposta).
+ */
+async function handleQuizNivelResultado(request: Request, env: Env): Promise<Response> {
+  const pre = checkQuizNivelRequest(request.headers);
+  if (!pre.ok) return jsonResponse({ ok: false, error: pre.reason }, pre.status);
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > QUIZ_NIVEL_BODY_MAX_BYTES) {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  const built = buildQuizNivelRecord(body, Date.now());
+  if (!built.ok) return jsonResponse({ ok: false, error: built.reason }, 400);
+  if (!env.CURSOS_SUBSCRIBERS) {
+    console.error("quiz-nivel: KV CURSOS_SUBSCRIBERS indisponível (503)");
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const record = built.record;
+  // #14826: teto por IP antes de gravar. Falha do contador não derruba o
+  // registro (a métrica vale mais que o teto num soluço do KV).
+  try {
+    const rl = await checkKvRateLimit(
+      env.CURSOS_SUBSCRIBERS,
+      quizNivelRateLimitKey(clientIpFromRequest(request)),
+      QUIZ_NIVEL_RATE_LIMIT,
+      QUIZ_NIVEL_RATE_WINDOW_SEC,
+    );
+    if (!rl.allowed) return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  } catch (err) {
+    console.warn(`quiz-nivel: rate limit indisponível: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const key = quizNivelKvKey(record);
+  try {
+    await env.CURSOS_SUBSCRIBERS.put(key, JSON.stringify(record), {
+      metadata: record,
+      expirationTtl: QUIZ_NIVEL_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error(`quiz-nivel: falha ao gravar ${key}: ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 500);
+  }
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * `GET /quiz/nivel-ia/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
+ * resultados do período (mesmas regras de período da leitura de abandonos),
+ * com os testes do editor à parte em `testes_do_dono`. Autenticada por
+ * `Authorization: Bearer <QUIZ_RESULTADOS_TOKEN>`, fail-closed.
+ */
+async function handleQuizNivelResultados(request: Request, env: Env, reqUrl: URL): Promise<Response> {
+  if (!env.QUIZ_RESULTADOS_TOKEN) return jsonResponse({ ok: false, error: "not_configured" }, 503);
+  const bearer = (request.headers.get("Authorization") ?? "").match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!(await secretMatches(bearer, env.QUIZ_RESULTADOS_TOKEN))) {
+    return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  }
+  const periodo = resolvePeriodo(reqUrl.searchParams.get("de"), reqUrl.searchParams.get("ate"), Date.now());
+  if (!periodo.ok) return jsonResponse({ ok: false, error: periodo.reason, mensagem: PERIODO_ERROS[periodo.reason] }, 400);
+  if (!env.CURSOS_SUBSCRIBERS) return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  let lidos;
+  try {
+    lidos = await lerQuizNivel(env.CURSOS_SUBSCRIBERS, periodo.dias);
+  } catch (err) {
+    console.error(`quiz-nivel: falha ao ler o KV (${periodo.de} a ${periodo.ate}): ${err instanceof Error ? err.message : String(err)}`);
+    return jsonResponse({ ok: false, error: "storage_error" }, 502);
+  }
+  return jsonResponse({
+    ok: true,
+    de: periodo.de,
+    ate: periodo.ate,
+    total: lidos.registros.length,
+    registros: lidos.registros,
+    total_testes_do_dono: lidos.testes_do_dono.length,
+    testes_do_dono: lidos.testes_do_dono,
+    ignorados: lidos.ignorados,
+  });
+}
+
+/**
  * #8982: `POST /evento/agente-ia/clique` — beacon do clique em
  * `.checkout-link` (ver `workers/site/public/evento/agente-ia/script.js`).
  * SEMPRE responde 204, mesmo em corpo malformado/variante inválida/Meta
@@ -532,6 +652,20 @@ async function readEditionVideoRecord(env: Env, aammdd: string): Promise<LatestV
   }
 }
 
+/**
+ * #14918: permalink da edição mais recente, lido do `/feed.xml` que o próprio
+ * site serve (primeiro `<item>`). Qualquer falha vira `null`: o redirect cai na home.
+ */
+async function readLatestEditionLink(env: Env, reqUrl: URL): Promise<string | null> {
+  try {
+    const res = await env.ASSETS.fetch(new Request(new URL(LATEST_EDITION_FEED_PATH, reqUrl.origin)));
+    return res.ok ? parseLatestEditionLink(await res.text()) : null;
+  } catch (err) {
+    console.error(`[edicao] leitura de ${LATEST_EDITION_FEED_PATH} falhou — redirect cai na home (#14918):`, err);
+    return null;
+  }
+}
+
 /** Conta o clique do dia; `incrementApoiarCounter` já é fail-soft (nunca lança). */
 async function countApoiarClick(env: Env, keyFn: (day: string) => string = apoiarClickCounterKey): Promise<void> {
   const day = new Date().toISOString().slice(0, 10);
@@ -588,6 +722,8 @@ export default {
       if (pathname === HOTMART_WEBHOOK_PATH && request.method === "POST") return handleHotmartWebhook(request, env);
       if (pathname === HOTMART_ABANDONOS_PATH && request.method === "GET") return handleHotmartAbandonos(request, env, hotmartUrl);
       if (pathname === HOTMART_VENDAS_PATH && request.method === "GET") return handleHotmartVendas(request, env, hotmartUrl);
+      if (pathname === QUIZ_NIVEL_RESULTADO_PATH && request.method === "POST") return handleQuizNivelResultado(request, env);
+      if (pathname === QUIZ_NIVEL_RESULTADOS_PATH && request.method === "GET") return handleQuizNivelResultados(request, env, hotmartUrl);
     }
     // #8062: mesmo par de blocos fail-soft de workers/arquivo/src/index.ts —
     // log de Referer de assistente + contador de fetch por bot nomeado.
@@ -750,6 +886,19 @@ export default {
         await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, editionVideoClickCounterKey(editionVideoClickSource(reqUrl), day));
       }
       return Response.redirect(buildLatestVideoTarget(reqUrl, effectiveEditionVideoRecord(record, new Date())), 302);
+    }
+
+    // #14918: /edicao — link fixo da mensagem "edição" do chatbot da NexTags AI
+    // (e de qualquer superfície que precise de "a edição de hoje") até a
+    // página da edição mais recente. 302, nunca 301: o destino muda a cada
+    // edição. Conta o clique por rede (utm_source), fail-soft.
+    if ((request.method === "GET" || request.method === "HEAD") && isLatestEditionPath(reqUrl.pathname)) {
+      const link = await readLatestEditionLink(env, reqUrl);
+      if (request.method === "GET") {
+        const day = new Date().toISOString().slice(0, 10);
+        await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, latestEditionClickCounterKey(latestEditionClickSource(reqUrl), day));
+      }
+      return Response.redirect(buildLatestEditionTarget(reqUrl, link), 302);
     }
 
     const response = await env.ASSETS.fetch(request);

@@ -23,12 +23,19 @@ import {
   darkModeClassesForStyle,
   DARK_MODE_MAP,
   INK_ICON_CLASS,
+  EMAIL_DARK_MODE_ENABLED,
 } from "../scripts/lib/shared/email-dark-mode.ts";
 import { draftToEmail } from "../scripts/lib/mensal/monthly-render.ts";
 import { draftToEmailApoiadoresKit } from "../scripts/lib/mensal/monthly-apoiadores-kit-render.ts";
 import { renderHTML } from "../scripts/lib/newsletter-render-html.ts";
 import { injectPendingIntro } from "../scripts/lib/brevo-diaria-intro.ts";
 import type { NewsletterContent } from "../scripts/lib/newsletter-parse.ts";
+
+// #14834: o modo escuro dos e-mails foi desligado (`EMAIL_DARK_MODE_ENABLED`).
+// Os testes de integração abaixo só valem com o flag ligado; o mecanismo
+// (`applyDarkModeClasses`/`darkModeMediaRules`) segue testado sempre. O estado
+// desligado é travado por test/email-light-only-14834.test.ts.
+const SKIP_OFF = EMAIL_DARK_MODE_ENABLED ? false : "modo escuro desligado (#14834)";
 
 const DIR = resolve(import.meta.dirname, "fixtures/retrospectiva-web-9872");
 const DRAFT = readFileSync(resolve(DIR, "draft.md"), "utf8");
@@ -131,8 +138,8 @@ describe("#13525 — darkModeMediaRules", () => {
   });
 });
 
-describe("#13525 — mensal (Clarice/Brevo) ganha modo escuro no conteúdo", () => {
-  const html = mensal();
+describe("#13525 — mensal (Clarice/Brevo) ganha modo escuro no conteúdo", { skip: SKIP_OFF }, () => {
+  const html = EMAIL_DARK_MODE_ENABLED ? mensal() : "";
 
   it("o <style> tem regra de dark mode para o card e para o texto, não só para o canvas", () => {
     assert.ok(darkRuleFor(html, "dm-bg-ffffff"), "sem regra escura para o card");
@@ -154,7 +161,7 @@ describe("#13525 — mensal (Clarice/Brevo) ganha modo escuro no conteúdo", () 
   });
 });
 
-describe("#13525 — mensal dos apoiadores (Kit) herda o mesmo modo escuro", () => {
+describe("#13525 — mensal dos apoiadores (Kit) herda o mesmo modo escuro", { skip: SKIP_OFF }, () => {
   it("regras e classes presentes", () => {
     const html = draftToEmailApoiadoresKit(DRAFT, null, "2609", "https://img/a.jpg", "https://img/b.jpg", "Crédito.", IMGS, "Criada com ChatGPT", "https://img/livros.jpg").html;
     assert.ok(darkRuleFor(html, "dm-c-171411"));
@@ -182,7 +189,7 @@ const DAILY: NewsletterContent = {
 };
 
 describe("#13525 — diária, documento completo (Brevo diária + preview)", () => {
-  it("fullDocument: regras do conteúdo e cores marcadas", () => {
+  it("fullDocument: regras do conteúdo e cores marcadas", { skip: SKIP_OFF }, () => {
     const full = renderHTML(DAILY, { fullDocument: true });
     assert.ok(darkRuleFor(full, "dm-c-171411"), "sem regra escura para o texto");
     assert.ok(darkRuleFor(full, "dm-bg-ffffff"), "sem regra escura para o fundo do container");
@@ -195,7 +202,7 @@ describe("#13525 — diária, documento completo (Brevo diária + preview)", () 
     assert.doesNotMatch(frag, /prefers-color-scheme/);
   });
 
-  it("a intro injetada da Brevo diária também é marcada", () => {
+  it("a intro injetada da Brevo diária também é marcada", { skip: SKIP_OFF }, () => {
     const full = renderHTML(DAILY, { fullDocument: true });
     const out = injectPendingIntro(full, `<table style="background:#FFFFFF;"><tr><td style="color:#171411;">Oi</td></tr></table>`);
     assert.match(out, /<table style="background:#FFFFFF;" class="dm-bg-ffffff">/);

@@ -29,7 +29,7 @@ import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
 import { isTimelineEvent, recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
-import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
 
 type Level = "info" | "warn" | "error";
@@ -127,7 +127,7 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
       const read = readPlanJson(planPath);
       if (read.status !== "ok") throw new Error(read.message);
       const next = recordUnitTimeline(read.plan as Record<string, unknown>, d.issues, name, event.timestamp);
-      if (JSON.stringify(next) !== JSON.stringify(read.plan)) writeFileAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
+      if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
     } catch (err) {
       console.warn(`[log-event] timeline não persistida: ${err instanceof Error ? err.message : String(err)}`);
     }

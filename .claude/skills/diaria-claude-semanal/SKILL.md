@@ -51,17 +51,22 @@ Peças: `scripts/claude-semanal-collect.ts` (coleta), `.claude/agents/claude-sem
 A janela de coleta começa 48h antes do menor entre o `feedsFetchedAt` da
 coleta (`01-candidates.json`) da última semana `sent` (o instante em que os
 feeds daquela semana foram lidos de fato) e o fim da janela daquela semana, e
-vai até o fim do dia do envio. Sem `feedsFetchedAt` legível, recua para o dia
+vai até o fim da sexta anterior ao envio (envio − 2 dias, 23:59 BRT, #14844):
+item publicado no sábado ou no domingo do envio entra na semana seguinte. Sem `feedsFetchedAt` legível, recua para o dia
 desse envio − 7 dias − 48h; sem nenhum envio anterior, 14 dias antes do envio.
 O `feedsFetchedAt` só muda quando os feeds são lidos: um `--merge` tardio
 atualiza o `collectedAt`, não a âncora. O `min` com o fim da janela anterior
-cobre a coleta atrasada (na segunda), e as 48h cobrem item datado antes da
+cobre a coleta feita depois da sexta (sábado, domingo ou segunda), e as 48h cobrem item datado antes da
 coleta mas publicado depois, ou datado só pelo dia; a sobreposição é segura
 porque o dedup casa por várias chaves. Depois de uma semana perdida, nada entre
 a última coleta enviada e agora some. Se o domingo anterior não tem envio
 `sent` (ou a coleta dele não tem `feedsFetchedAt`), o collect imprime um banner
-(`banner` no JSON); repassar ao editor. O e-mail exibe só a semana do envio (os
-7 dias até o domingo).
+(`banner` no JSON); repassar ao editor. O e-mail exibe só a semana de sábado
+até a sexta anterior ao envio (`window.displayFirstDay` a `window.lastDay`; envio
+06/12 → `28/nov a 4/dez`, #14844), e o writer escolhe só itens com
+`published_at` nesse intervalo; o editor pode abrir exceção para aviso com
+prazo publicado fora dele. Depois de semana perdida (`previousWeekSent: false`)
+os candidatos dela também entram, para nada sumir.
 
 O dedup entre semanas não depende só da URL exata: casa também pelo título
 normalizado (24+ caracteres e não só uma data, para um título genérico não
@@ -92,8 +97,29 @@ página de release notes/changelog, pela página sem fragmento + dia de
    `pages_to_fetch`: as fontes sem feed, mais a página de cobertura
    (`coverage_page`) de cada feed que falhou ou não cobre a janela inteira
    (entrada mais antiga posterior ao início da janela, inclusive por corte do
-   teto de itens), registrado em `feed_errors`.
-2. Para cada página de `pages_to_fetch`, ler com WebFetch e extrair os itens
+   teto de itens), registrado em `feed_errors`. Lista também
+   `summaries_to_fetch` (#14854): os candidatos cujo `summary` veio vazio ou
+   curto (menos de 80 caracteres; o feed do blog do Claude chega sem texto),
+   `changelog_to_resolve` (#14845, ver item 2) e `display_week_count`: os
+   candidatos com data na semana exibida (sábado a sexta), a base do `volume`
+   (#14855; os da sobreposição de 48h da janela não contam). Data só com o dia
+   (`AAAA-MM-DD`, sem hora) é o dia civil em BRT: um item datado só "sábado"
+   fica para a semana seguinte.
+2. **O changelog do Claude nunca é o link de um item (#14845).** O changelog
+   (`claude.com/changelog`), as release notes dos apps
+   (`support.claude.com/.../release-notes`) e as da plataforma servem só para
+   DESCOBRIR o que saiu. Para cada entrada dentro da janela (as de
+   `pages_to_fetch` e as de `changelog_to_resolve`), separar as novidades e
+   achar a página oficial de CADA uma (anúncio em `claude.com/blog` ou
+   `claude.com/resources`, artigo de `support.claude.com`, página de
+   `docs.claude.com`/`code.claude.com`), e mesclar cada novidade com a URL
+   dessa página, a data da entrada e o resumo da página. Novidade sem página
+   própria fica fora (ou vai ao gate para o editor decidir), nunca com o link
+   do changelog: o publicador recusa o rascunho que o use
+   (`isClaudeChangelogUrl`). Exceção: o Claude Code (releases de
+   `anthropics/claude-code` e `code.claude.com/docs/en/changelog`) segue com o
+   link do release, um item por mudança.
+3. Para cada página de `pages_to_fetch`, ler com WebFetch e extrair os itens
    **publicados ou atualizados dentro da janela** (`window` do JSON), com a URL
    oficial de cada um, título, data (`published_at` ISO) e um resumo curto do
    que a página diz. A URL é a do post; numa página de release notes (uma URL
@@ -101,11 +127,20 @@ página de release notes/changelog, pela página sem fragmento + dia de
    âncora da entrada se a página tiver, senão `#AAAA-MM-DD` da data dela. O
    fragmento é a chave do dedup entre semanas (`normalizeClaudeSemanalUrl`):
    sem ele, a 1ª entrada enviada marcaria a página inteira como "já enviada".
+   Fora do Claude Code, essa URL com fragmento é só candidato a resolver
+   (item 2): o item do e-mail leva a página própria da novidade.
    Release notes de API e Agent SDK: só o que chega ao assinante. Releases do
    Claude Code: o feed traz o resumo truncado; ler a página do release (ou
-   `https://code.claude.com/docs/en/changelog`) e passar o texto completo no
-   `summary` do candidato, para o writer fazer um item por mudança relevante
-   (nunca um por versão). Gravar a lista num arquivo do scratchpad com o número
+   `https://code.claude.com/docs/en/changelog`) e passar no `summary` do
+   candidato os itens de Added/Changed relevantes ao usuário (o changelog de
+   uma semana passa de 150 mil caracteres e o WebFetch não devolve o texto
+   inteiro, #14854), para o writer fazer um item por mudança relevante (nunca
+   um por versão). Para cada candidato de `summaries_to_fetch`, ler a página
+   da `url` com WebFetch e remesclar o candidato com a MESMA `url`, `title`,
+   `published_at`, `source` e `section_hint`, e um `summary` com o que a
+   página anuncia e, quando ela disser em que planos o recurso vale, essa
+   frase copiada literal (é o trecho que o selo "Plano gratuito" exige,
+   #14538); na mesma URL vence o item mesclado. Gravar a lista num arquivo do scratchpad com o número
    da issue e sufixo aleatório (ex.: `paginas-14329-{random}.json`) e mesclar:
    `npx tsx scripts/claude-semanal-collect.ts --week {AAMMDD} --merge {arquivo}`.
    O merge passa pelos mesmos filtros: item sem data ou não oficial sai em
@@ -113,8 +148,10 @@ página de release notes/changelog, pela página sem fragmento + dia de
    contagem `out_of_window_count` (não é listado). O merge soma à coleta
    gravada; sem `01-candidates.json` legível, ele busca os feeds de novo antes
    de mesclar.
-3. Imprimir um resumo: candidatos por fonte, já enviados, rejeitados, fora da
-   janela, `feed_errors` e o `banner`, se houver.
+4. Imprimir um resumo: candidatos por fonte, já enviados, rejeitados, fora da
+   janela, `feed_errors`, quantos seguem em `summaries_to_fetch` e em
+   `changelog_to_resolve` depois do
+   merge (página que não abriu) e o `banner`, se houver.
 
 ## Passo 2 — Volume: nunca pular semana
 
@@ -151,8 +188,29 @@ chama a Clarice; nenhum script faz isso sozinho.
    o "como usar" de cada item; filtrar com
    `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`
    (#11798), aplicar as filtradas (aceitar as sugestões da Clarice é o padrão do
-   projeto) e regravar {D}. Clarice indisponível = halt banner (#738), nunca
-   seguir em silêncio.
+   projeto) e regravar {D}. **Fallback REST (#14857, #1329):** se a ferramenta
+   `mcp__clarice__correct_text` não estiver na sessão (MCP fora do ar, ou
+   conectado sem a ferramenta aparecer no `ToolSearch`), montar o texto por
+   campo, um campo por parágrafo separado por linha em branco, em
+   `{S}-texto.txt` (`{S}` = `data/claude-semanal/{AAMMDD}/_internal/clarice-semanal`,
+   o mesmo prefixo das sugestões acima), rodar
+   `npx tsx scripts/clarice-correct.ts --in {S}-texto.txt --out {S}.json --corrected-out {S}-corrigido.txt --retry`
+   (Bash com `timeout: 600000`) e o mesmo
+   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`.
+   O `--out` é lista plana `{from, to}` sem o campo de origem (e acima de 4.500
+   caracteres o script divide em blocos com âncoras locais), então não se
+   aplica à mão: o `--corrected-out` já traz o texto inteiro com as sugestões
+   aplicadas e preserva as linhas em branco (sugestão que injeta quebra de
+   linha é descartada como ruído). Se o filtro não descartou nada (`dropped`
+   vazio no stdout) e `{S}-corrigido.txt` separado por linha em branco der o
+   mesmo número de parágrafos que `{S}-texto.txt`, cada parágrafo volta ao seu
+   campo, na ordem. Se o filtro descartou alguma sugestão (o `--corrected-out`
+   não passa pelo filtro) ou a contagem não bater, rodar o REST um campo por
+   vez (`--in {S}-campo.txt --out {S}-campo.json --retry`, um campo por
+   arquivo, filtrar com o `clarice-filter.ts` e aplicar as filtradas só
+   naquele campo). Halt banner (#738) só quando o REST também
+   falha (exit ≠ 0: 2 sem `CLARICE_API_KEY`, 3 HTTP/timeout/rede, 6 teto de
+   tempo estourado); nunca seguir em silêncio.
 
 ## Passo 5 — Audiência e prévia
 
@@ -169,7 +227,10 @@ chama a Clarice; nenhum script faz isso sozinho.
    `npx tsx scripts/publish-claude-semanal-kit.ts --week {AAMMDD} --check-audience`
    (só GET no Kit). Grava a prévia em `_internal/claude-semanal-preview.html` e
    `.txt` e devolve `problems`, `volume`, `audienceMemberCount`, `sendAt` e
-   `late`. Exit 2 com tag vazia ou inexistente: voltar ao item 1, nunca seguir.
+   `late`. `audienceMemberCount` é conferido assinante por assinante (GET
+   singular da tag, #14856): a listagem agregada do Kit segue mostrando por
+   horas quem o sync acabou de tirar. Quando as duas divergem, sai
+   `audienceListedCount` e o aviso `audienceCountNote`; mostrar o aviso no gate. Exit 2 com tag vazia ou inexistente: voltar ao item 1, nunca seguir.
 3. Cada item de `problems` é consertado no rascunho (fonte não oficial ou item
    já enviado: trocar pelo próximo candidato; teto de caracteres: reescrever,
    nunca truncar; seta/markdown/URL no texto: tirar) e o item 2 roda de novo,

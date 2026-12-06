@@ -1,6 +1,10 @@
 /**
  * scripts/lib/shared/email-dark-mode.ts (#13525)
  *
+ * DESLIGADO desde o #14834 (`EMAIL_DARK_MODE_ENABLED`, no fim do arquivo): os
+ * e-mails declaram `light only` e saem brancos, como a diária do Kit. O que
+ * segue descreve o mecanismo, que volta inteiro se o flag for ligado.
+ *
  * Modo escuro de verdade para os e-mails (mensal Clarice/Kit apoiadores e o
  * documento completo da diária, que a Brevo diária envia).
  *
@@ -195,4 +199,58 @@ export function darkModeMediaRules(map: DarkModeMap = DARK_MODE_MAP): string {
 ${inMedia}
   }
 ${outlook}`;
+}
+
+// ── #14834: fundo branco em todos os e-mails (modo escuro desligado) ──────────
+//
+// A diária do Kit (fragmento, fora deste módulo) chega branca no Mail do iOS em
+// modo escuro; a Retrospectiva, a mensal Clarice, a diária Brevo e o e-mail de
+// preferências chegavam escuros (card #211D19), porque declaravam
+// `color-scheme: light dark` e traziam as regras acima. A pedido do editor,
+// todos ficam brancos: os documentos declaram `light only` (meta + `:root`), sem
+// nenhum `@media (prefers-color-scheme: dark)`, e o HTML não é marcado com as
+// classes `dm-*` (bytes a menos contra o corte de 102KB do Gmail).
+//
+// O mecanismo do #13525 fica aqui, atrás deste flag, para a alternativa que a
+// issue registra (levar o modo escuro também à diária do Kit). Ligar o flag
+// volta a emitir metas `light dark`, as regras do canvas e do conteúdo e as
+// classes, como antes.
+//
+// Gmail (iOS/Android) e Outlook aplicam inversão própria e ignoram `light only`
+// e as regras autorais: nada a fazer daqui.
+
+/** Liga o modo escuro dos e-mails (#13525). Desligado desde o #14834. */
+export const EMAIL_DARK_MODE_ENABLED: boolean = false;
+
+/** Valor de `color-scheme` que os documentos de e-mail declaram. */
+export function emailColorScheme(enabled: boolean = EMAIL_DARK_MODE_ENABLED): string {
+  return enabled ? "light dark" : "light only";
+}
+
+/**
+ * Metas `color-scheme` + `supported-color-schemes` (XHTML, `/>`), uma por linha.
+ * A 1ª sai sem indentação (o caller a posiciona); `indent` vai antes da 2ª.
+ */
+export function emailColorSchemeMetaTags(indent: string = "", enabled: boolean = EMAIL_DARK_MODE_ENABLED): string {
+  const v = emailColorScheme(enabled);
+  return `<meta name="color-scheme" content="${v}" />\n${indent}<meta name="supported-color-schemes" content="${v}" />`;
+}
+
+/**
+ * `:root { color-scheme: light only; }` (regra crua, sem `<style>`) quando o
+ * modo escuro está desligado: o Apple Mail lê a propriedade CSS além da meta.
+ * Vazio quando ligado.
+ */
+export function emailLightOnlyRootRule(enabled: boolean = EMAIL_DARK_MODE_ENABLED): string {
+  return enabled ? "" : ":root { color-scheme: light only; }";
+}
+
+/** Regras `dm-*` do conteúdo quando o modo escuro está ligado; vazio quando não. */
+export function emailDarkModeRules(enabled: boolean = EMAIL_DARK_MODE_ENABLED): string {
+  return enabled ? darkModeMediaRules() : "";
+}
+
+/** `applyDarkModeClasses` quando o modo escuro está ligado; identidade quando não. */
+export function markEmailDarkMode(html: string, enabled: boolean = EMAIL_DARK_MODE_ENABLED): string {
+  return enabled ? applyDarkModeClasses(html) : html;
 }

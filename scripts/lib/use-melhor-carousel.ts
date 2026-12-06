@@ -44,6 +44,7 @@ import {
   DAILY_CAROUSEL_MICRO_CTA,
 } from "./daily-carousel-card.ts";
 import type { CarouselCtaOverride } from "./instagram-test-override.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #14861
 import { splitBodyAndTags, INSTAGRAM_FOLLOW_SENTENCE } from "./social-cta-lines.ts";
 import { isUseMelhorCardBreakLine, stripUseMelhorCardBreaks } from "./use-melhor-card-break.ts"; // #9866
 import { USE_MELHOR_POST_ID, type UseMelhorUmFormat } from "./use-melhor-post.ts";
@@ -70,8 +71,8 @@ export const USE_MELHOR_COVER_KICKER = "USE MELHOR";
  * convite a compartilhar a dica — mais amplo que "mande para alguém", serve
  * tanto pra enviar a uma pessoa quanto pra repostar no próprio perfil. A frase
  * de follow fica (`INSTAGRAM_FOLLOW_SENTENCE`, fonte única com a legenda).
- * Vale SÓ pro slide: a legenda do 4º post e os carrosséis D1/D2/D3 seguem com
- * `INSTAGRAM_CTA_LINE`. O override de teste (#8681, `cta_slide.title`) continua
+ * Vale SÓ pro slide: a legenda do 4º post segue com `INSTAGRAM_CTA_LINE`, e o
+ * card final dos carrosséis D1/D2/D3 usa `DAILY_CAROUSEL_CTA_TITLE` (#14841). O override de teste (#8681, `cta_slide.title`) continua
  * vencendo quando presente.
  */
 export const USE_MELHOR_CAROUSEL_CTA_TITLE =
@@ -190,6 +191,8 @@ export function buildUseMelhorSlides(
    * dois CTAs (self-review #9572, finding 4).
    */
   ctaOverride?: CarouselCtaOverride | null,
+  /** #14861: indicador de deslize na capa e nos parágrafos (nunca no CTA). Omitido = flag de `platform.config.json`. */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
 ): UseMelhorSlide[] {
   const n = countUseMelhorParagraphs(genericText);
   if (n === 0) return [];
@@ -203,10 +206,11 @@ export function buildUseMelhorSlides(
   // quando traz `title`, igual ao carrossel diário.
   const dailyCta = buildCarouselSlideTexts("x", ctaOverride).cta;
   const ctaText = ctaOverride?.title ? dailyCta : { ...dailyCta, title: USE_MELHOR_CAROUSEL_CTA_TITLE };
+  const swipe = swipeIndicator ? { swipeIndicator: true } : {};
   return [
     {
       slot: "cover",
-      text: { kicker: USE_MELHOR_COVER_KICKER, title: itemTitle.trim(), footer: "diar.ia.br" },
+      text: { kicker: USE_MELHOR_COVER_KICKER, title: itemTitle.trim(), footer: "diar.ia.br", ...swipe },
       layout: USE_MELHOR_COVER_LAYOUT,
     },
     ...paragraphs.map(
@@ -219,6 +223,7 @@ export function buildUseMelhorSlides(
           handle: DAILY_CAROUSEL_HANDLE,
           compactHandle: true,
           microCta: DAILY_CAROUSEL_MICRO_CTA,
+          ...swipe,
         },
         layout: DAILY_CAROUSEL_LAYOUT,
       }),
@@ -421,7 +426,8 @@ export function hashUseMelhorSlides(slides: UseMelhorSlide[]): string {
   const canonical = slides
     .map((s) => {
       const layoutTag = s.layout.mode === "fixed" ? `fixed:${s.layout.size}` : "fill";
-      return `${s.slot} || ${s.text.kicker} || ${s.text.title} || ${s.text.handle ?? ""} || ${s.text.microCta ?? ""} || ${layoutTag}`;
+      // #14861: indicador de deslize só entra no carimbo quando ligado (flag desligado não invalida a arte já gerada).
+      return `${s.slot} || ${s.text.kicker} || ${s.text.title} || ${s.text.handle ?? ""} || ${s.text.microCta ?? ""} || ${layoutTag}${s.text.swipeIndicator ? " || swipe" : ""}`;
     })
     .join(" ~~ ");
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);

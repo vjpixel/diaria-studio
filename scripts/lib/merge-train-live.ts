@@ -379,6 +379,10 @@ export interface Gate2Result {
    * chamador rotula `threads-ilegiveis` (nem `threads-bloqueantes`, nem o
    * genérico `lock-blocked`). */
   threadsUnreadable?: true;
+  /** #14814: `true` quando a condição 1 (CI) reprovou só porque o CI do PR
+   * ainda está `pending` (rodando/na fila) — não é lock nem CI vermelho. O
+   * chamador rotula `gate2-pendente` (ação: reexecutar quando o CI fechar). */
+  ciPending?: true;
 }
 
 /**
@@ -407,7 +411,11 @@ export function revalidateGate2(runner: TrainRunner, prNumber: number, sessionId
   }
   const gate = evaluatePrChecksGate(rollup);
   if (gate.verdict !== "pass") {
-    return { ok: false, reason: `condição 1 (CI) não está pass — veredito atual: ${gate.verdict}` };
+    return {
+      ok: false,
+      reason: `condição 1 (CI) não está pass — veredito atual: ${gate.verdict}`,
+      ...(gate.verdict === "pending" ? { ciPending: true as const } : {}),
+    };
   }
 
   // Condição 2 (#11269): o MESMO gate do caminho serial
@@ -623,6 +631,9 @@ export interface MergeTrainBatchResult {
   /** PR do lote cuja condição 2 falhou por erro de leitura das threads —
    * `runMergeTrain` rotula o outcome como `threads-ilegiveis`. */
   threadsUnreadablePr?: number;
+  /** #14814: PR do lote cuja condição 1 (CI) estava `pending` na
+   * revalidação — `runMergeTrain` rotula o outcome como `gate2-pendente`. */
+  ciPendingPr?: number;
   /** #13461: com o merge lock em mãos, a base remota NÃO estava contida no
    * HEAD que ia ser mergeado — o CI verde desse HEAD é de uma base antiga e
    * não prova a combinação com o que entrou depois. Nada foi mergeado;
@@ -694,7 +705,8 @@ export function checkHeadContainsBase(runner: TrainRunner, headSha: string, base
 function gate2FailureFields(
   gate: Gate2Result,
   pr: number,
-): Pick<MergeTrainBatchResult, "retidoPr" | "retidoIlegivel" | "threadsBlockedPr" | "blockingThreads" | "threadsUnreadablePr"> {
+): Pick<MergeTrainBatchResult, "retidoPr" | "retidoIlegivel" | "threadsBlockedPr" | "blockingThreads" | "threadsUnreadablePr" | "ciPendingPr"> {
+  if (gate.ciPending) return { ciPendingPr: pr };
   if (gate.blockingThreads !== undefined) return { threadsBlockedPr: pr, blockingThreads: gate.blockingThreads };
   if (gate.threadsUnreadable) return { threadsUnreadablePr: pr };
   if (gate.retido === undefined) return {};
@@ -1152,6 +1164,13 @@ export interface TrainBatchOutcome {
    * Gate 2 falhou por ERRO de query/paginação das threads — não há lista
    * confiável, então não é `threads-bloqueantes` (nenhuma thread aberta foi
    * confirmada) nem lock. Terminal e conta como falha real (fail-closed).
+   *
+   * `"gate2-pendente"` (#14814): a revalidação do Gate 2 no instante do merge
+   * achou o CI de um PR ORIGINAL ainda `pending` (push recente, rerun em
+   * curso). Não é lock nem CI vermelho: a ação é reexecutar o trem quando o
+   * CI fechar. Antes saía como `lock-blocked` ("merge falhou (não-lock)") no
+   * lote e `solo-failed` no merge solo, e quem lia o resumo ia procurar lock
+   * preso. Terminal e conta como falha real (trabalho pendente).
    */
   status:
     | "merged"
@@ -1161,6 +1180,7 @@ export interface TrainBatchOutcome {
     | "lock-blocked"
     | "threads-bloqueantes"
     | "threads-ilegiveis"
+    | "gate2-pendente"
     | "indeterminate"
     | "retido"
     | "retido-ilegivel";
@@ -1180,7 +1200,7 @@ export interface TrainBatchOutcome {
 
 /**
  * Exit code do `run-merge-train.ts` (#10299): falha real = `solo-failed`,
- * `lock-blocked`, `threads-bloqueantes`/`threads-ilegiveis` (#12734), `indeterminate`,
+ * `lock-blocked`, `threads-bloqueantes`/`threads-ilegiveis` (#12734), `gate2-pendente` (#14814), `indeterminate`,
  * `retido-ilegivel`, ou sinal de retenção ilegível já na descoberta
  * (`retidoReadFailure`). `retido` de fato e `abandoned` (rastro de
  * bissecção) nunca contam.
@@ -1194,6 +1214,7 @@ export function trainHasRealFailure(outcomes: readonly TrainBatchOutcome[], reti
         o.status === "lock-blocked" ||
         o.status === "threads-bloqueantes" ||
         o.status === "threads-ilegiveis" ||
+        o.status === "gate2-pendente" ||
         o.status === "indeterminate" ||
         o.status === "retido-ilegivel",
     )
@@ -1227,6 +1248,20 @@ export function threadsBlockedOutcome(batch: TrainBatch, result: MergeTrainBatch
     };
   }
   return undefined;
+}
+
+/**
+ * Outcome `gate2-pendente` (#14814) a partir de um merge reprovado na
+ * condição 1 do Gate 2 com o CI do PR ainda `pending`; `undefined` quando a
+ * falha foi outra.
+ */
+export function gate2PendingOutcome(batch: TrainBatch, result: MergeTrainBatchResult): TrainBatchOutcome | undefined {
+  if (result.ok || result.ciPendingPr === undefined) return undefined;
+  return {
+    batch,
+    status: "gate2-pendente",
+    detail: `PR #${result.ciPendingPr}: CI ainda pendente na revalidação do Gate 2 (não é lock) — reexecutar o trem quando o CI fechar: ${result.error ?? "sem detalhe"}`,
+  };
 }
 
 const DEFAULT_CI_TIMEOUT_MS = 30 * 60 * 1000;
@@ -1352,7 +1387,7 @@ export async function runMergeTrain(
         queue.unshift(batch);
         continue;
       }
-      const threadsOutcome = threadsBlockedOutcome(batch, result); // #12734
+      const threadsOutcome = threadsBlockedOutcome(batch, result) ?? gate2PendingOutcome(batch, result); // #12734, #14814
       if (threadsOutcome) {
         outcomes.push({ ...threadsOutcome, ciRuns: 0 });
         continue;
@@ -1523,10 +1558,12 @@ export async function runMergeTrain(
         // review aberta (condição 2 do Gate 2) ganha rótulo próprio com os
         // IDs das threads (#12734): sob `lock-blocked`, quem lia só o status
         // ia investigar sessão concorrente; erro de leitura das threads vira
-        // `threads-ilegiveis`. O resto (CI regrediu, claims,
+        // `threads-ilegiveis`; CI de um PR original ainda pendente vira
+        // `gate2-pendente` (#14814). O resto (CI regrediu, claims,
         // gh pr merge falhou por outro motivo) segue no rótulo genérico.
         outcomes.push({
-          ...(threadsBlockedOutcome(batch, mergeResult) ?? { batch, status: "lock-blocked", detail: `merge falhou (não-lock): ${mergeResult.error}` }),
+          ...(threadsBlockedOutcome(batch, mergeResult) ??
+            gate2PendingOutcome(batch, mergeResult) ?? { batch, status: "lock-blocked", detail: `merge falhou (não-lock): ${mergeResult.error}` }),
           ciRuns: 1,
         });
       }
