@@ -53,6 +53,7 @@ import { checkStage4Pregate } from "./stage4-pregate.ts";
 import { readEditionLock } from "./edition-lock.ts";
 import { randomUUID } from "node:crypto";
 import { readRunLogLines as readRunLogSegmentLines } from "./run-log-segments.ts";
+import { EDITION_DENIED_CONNECTORS, headlessTrimSettingsArgs, listSyncedPluginNames } from "./headless-context-trim.ts";
 
 /** Um stage do pipeline e a skill que o executa. */
 export interface EditionStage {
@@ -827,6 +828,11 @@ export interface RunEditionStagesOptions {
   /** Subconjunto de `STAGE_PLAN` a executar. */
   plan?: ReadonlyArray<EditionStage>;
   /**
+   * #14930: plugins sincronizados da conta a desligar no spawn (default: lidos
+   * de `~/.claude/plugins/synced/` + a lista conhecida). Injetável nos testes.
+   */
+  syncedPlugins?: readonly string[];
+  /**
    * #6719: `true` quando a invocação ORIGINAL (não este spawn) tinha o
    * editor presente e supervisionando — isto é, a sessão-mãe NÃO recebeu
    * `--no-gates` do editor. Anexa `SESSION_SUPERVISED_FLAG` ao prompt do
@@ -953,8 +959,13 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     onProgress = () => {},
     nowMs = () => Date.now(),
     realpathFn = realpathSync,
+    syncedPlugins = listSyncedPluginNames(),
   } = opts;
   const addDirArgs = dataAddDirArgs(repoRootAbs, realpathFn);
+  // #14930: corte do contexto fixo só neste spawn. Conectores claude.ai ficam
+  // (o Stage 0 usa o Gmail); saem só os que o editor apontou e os plugins
+  // sincronizados, que nenhum stage usa.
+  const trimArgs = headlessTrimSettingsArgs({ syncedPlugins, deniedConnectors: EDITION_DENIED_CONNECTORS });
   const editionDirNote = editionDirDirective(editionDir, repoRootAbs, realpathFn);
 
   assertNoPublishStage(plan);
@@ -1064,6 +1075,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           // Escrita e revisão pré-gate exigem o processo completo do humanizador.
           ...(stage === 2 || preGate ? ["--allowedTools=Skill(humanizador)"] : []),
           ...sessionIdArgs,
+          ...trimArgs,
           ...addDirArgs,
           // `--` antes do prompt posicional (#9579, mesma classe do #9577):
           // prompt começando com `-` não vira opção do CLI.

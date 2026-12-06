@@ -70,6 +70,14 @@ import { hasActiveSessionOfKind } from "../lib/session-registry.ts";
 import { NO_BACKGROUND_DIRECTIVE, dataAddDirArgs } from "../lib/edition-stage-runner.ts";
 import { claudeCliEnv } from "../edicao-agendada/run-scheduled-edicao.ts";
 import {
+  DISABLE_CLAUDEAI_CONNECTORS_ENV,
+  OVERNIGHT_FIRST_TURN_CEILING,
+  evaluateFirstTurnContext,
+  headlessTrimSettingsArgs,
+  listSyncedPluginNames,
+  parseFirstTurnContext,
+} from "../lib/headless-context-trim.ts";
+import {
   EXIT_WORKSPACE_UNTRUSTED,
   checkWorkspaceTrust,
   stderrSaysWorkspaceUntrusted,
@@ -161,11 +169,14 @@ export function buildOvernightPrompt(): string {
 /**
  * Argumentos do `claude` pro overnight agendado. `--` antes do prompt (#9579).
  * `--add-dir` do alvo real de `data/` quando fora do repo (#10569/#9086) — na
- * forma `--add-dir=<path>` (#9348) e antes do `--`.
+ * forma `--add-dir=<path>` (#9348) e antes do `--`. `--settings` desliga os
+ * plugins sincronizados da conta só nesta sessão (#14930); os conectores
+ * claude.ai saem pelo env (`buildOvernightEnv`).
  */
 export function buildOvernightClaudeArgs(
   repoRootAbs: string,
   realpathFn: (p: string) => string = realpathSync,
+  syncedPlugins: readonly string[] = listSyncedPluginNames(),
 ): string[] {
   return [
     "--print",
@@ -178,15 +189,20 @@ export function buildOvernightClaudeArgs(
     "--output-format",
     "stream-json",
     "--verbose",
+    ...headlessTrimSettingsArgs({ syncedPlugins }),
     ...dataAddDirArgs(repoRootAbs, realpathFn),
     "--",
     buildOvernightPrompt(),
   ];
 }
 
-/** Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714) e sem auto-updater (#6891). */
+/**
+ * Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714), sem
+ * auto-updater (#6891) e sem os conectores claude.ai (#14930: o overnight não
+ * usa nenhum; corta ~39k tokens de contexto fixo por turno).
+ */
 export function buildOvernightEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1" };
+  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV };
 }
 
 /**
@@ -203,6 +219,8 @@ export function buildReviewEnv(env: NodeJS.ProcessEnv, claudeBin: string): NodeJ
   return {
     ...base,
     DISABLE_AUTOUPDATER: "1",
+    // #14930: o review de código não usa conector claude.ai.
+    ...DISABLE_CLAUDEAI_CONNECTORS_ENV,
     PATH: parts.includes(binDir) ? path : [binDir, ...parts].join(delimiter),
   };
 }
@@ -691,6 +709,8 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
   // "fila vazia" e "abortou cedo" eram a mesma linha `overnight=ok`.
   const result = parseStreamResult(r.stdout ?? "");
   deps.log(formatStreamResult(result));
+  // Guard do contexto do 1º turno (#14930): mede e avisa, nunca muda o desfecho.
+  deps.log(evaluateFirstTurnContext(parseFirstTurnContext(r.stdout ?? ""), OVERNIGHT_FIRST_TURN_CEILING, "overnight").line);
   // Aviso de fim do login no stderr (#14435), em qualquer exit.
   reportSignInWarning(repoRootAbs, "overnight", r.stderr, deps);
   // Defesa depois da run (#11383): o preflight leu o arquivo, mas quem decide
