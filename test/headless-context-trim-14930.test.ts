@@ -93,6 +93,12 @@ describe("#14930 buildHeadlessTrimSettings", () => {
     const s = JSON.parse(buildHeadlessTrimSettings({ syncedPlugins: [], deniedConnectors: ["claude.ai Granola"] }));
     assert.deepEqual(s.deniedMcpServers, [{ serverName: "claude.ai Granola" }]);
   });
+  it("Cornélia com acento em NFC (U+00E9), igual ao nome do system/init, e preservado no JSON", () => {
+    assert.ok(EDITION_DENIED_CONNECTORS.includes("claude.ai Cornélia"));
+    for (const n of EDITION_DENIED_CONNECTORS) assert.equal(n, n.normalize("NFC"), n);
+    const s = JSON.parse(buildHeadlessTrimSettings({ syncedPlugins: [], deniedConnectors: EDITION_DENIED_CONNECTORS }));
+    assert.ok(s.deniedMcpServers.some((d: { serverName: string }) => d.serverName === "claude.ai Cornélia"));
+  });
   it("a lista da edição nunca nega Gmail, Drive, Beehiiv nem Buffer (usados pelos agents)", () => {
     for (const n of EDITION_DENIED_CONNECTORS) {
       assert.ok(!/Gmail|Google Drive|Beehiiv|Buffer|Brevo/.test(n), n);

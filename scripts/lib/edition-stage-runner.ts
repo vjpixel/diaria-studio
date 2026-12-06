@@ -908,8 +908,11 @@ export function assertNoPublishStage(plan: ReadonlyArray<EditionStage>): void {
  * aprovado (`test/model-mix-no-sonnet-medium-8941.test.ts`). É o mesmo ruído
  * que `hermes/scripts/claude-delegate.sh` já filtra. No tail de falha ele
  * ocupa linhas que deveriam mostrar a causa real e induz diagnóstico errado.
+ * #14930: o `deniedMcpServers` do `--settings` faz todo spawn avisar
+ * "MCP servers blocked by enterprise policy", que induziria o diagnóstico
+ * "política da organização" num stage que falhou por outra causa.
  */
-const CLI_NOISE_LINE = /\[claude-code:unrecognized_model\]|not a model this version/;
+const CLI_NOISE_LINE = /\[claude-code:unrecognized_model\]|not a model this version|MCP servers blocked by enterprise policy/;
 
 export function isCliNoiseLine(line: string): boolean {
   return CLI_NOISE_LINE.test(line);
