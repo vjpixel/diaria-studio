@@ -995,16 +995,19 @@ function skipDoubleQuoted(text, i, level = 0, memo = null, onSubst = null) {
 
 /** Reporta ao `onSubst` cada `$( … )` e cada crase fechada dentro de
  * `text[a, b)`, o miolo de um `'…'` de `"${ … }"` (#14908 F2). A busca vê só
- * o miolo (fatia própria, sem `memo`): o `)` ou a crase de fora da aspa não
+ * o miolo (fatia e `memo` próprios): o `)` ou a crase de fora da aspa não
  * fecham o que abriu dentro. Os índices voltam no sistema de `text`. */
 function reportSubstsInSpan(text, a, b, level, onSubst) {
   const span = text.slice(a, b);
+  // `memo` próprio da fatia (as posições são dela, não colidem com as de
+  // `text`): sem ele cada `$(` não fechado da fatia varria até o fim de novo.
+  const spanMemo = new Map();
   let k = 0;
   while (k < span.length) {
     const ch = span[k];
     if (ch === "\\") k += 2;
     else if (ch === "$" && span[k + 1] === "(" && level < MAX_SUBST_DEPTH) {
-      const j = skipCommandSubst(span, k + 2, level + 1, null);
+      const j = skipCommandSubst(span, k + 2, level + 1, spanMemo);
       if (j === -1) k += 2;
       else {
         onSubst("$(", a + k + 2, a + j - 1);

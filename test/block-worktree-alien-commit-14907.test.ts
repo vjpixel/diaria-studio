@@ -212,6 +212,9 @@ describe("#14907: custo", () => {
       (n) => "echo " + '${x:-"${y:-"'.repeat(n) + `; ${C}`,
       (n) => "echo " + '"${x:-"'.repeat(n) + `; ${C}`,
       (n) => "echo " + '${x:-$(('.repeat(n) + `; ${C}`,
+      // 2º review da #14908: `$(` não fechados dentro do `'…'` de
+      // `"${ … }"` (`reportSubstsInSpan` sem `memo` era quadrático).
+      (n) => "echo \"${x:-'" + '$("${x:-"'.repeat(n) + `'}"; ${C}`,
       // Fora daqui: `${x:-"$((` (e `${x:-"$(`) sem fechar já crescia acima de
       // linear no master, pelo `skipSubst` refeito a cada `$(` além do teto
       // de profundidade; não é deste fix.
