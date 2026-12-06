@@ -1327,43 +1327,31 @@
   <url>
     <loc>https://diar.ia.br/p/sua-empresa-foi-invadida-pode-faltar-socorro</loc>
     <lastmod>2026-12-02</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-02T00:00:00.000Z</news:publication_date>
-      <news:title>Sua empresa foi invadida? Pode faltar socorro</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes</loc>
     <lastmod>2026-12-03</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-03T00:00:00.000Z</news:publication_date>
-      <news:title>Amazon lança Ergo, modelo aberto para programar com agentes</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco</loc>
     <lastmod>2026-12-04</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-04T00:00:00.000Z</news:publication_date>
-      <news:title>NSA e big techs alertam: a criptografia atual está em risco</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/quiz/nivel-ia</loc>
   </url>
   <url>
     <loc>https://diar.ia.br/evento/delegueclaude</loc>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china</loc>
+    <lastmod>2026-12-07</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-07T00:00:00.000Z</news:publication_date>
+      <news:title>Jensen Huang admite: chips da Nvidia foram à China</news:title>
+    </news:news>
   </url>
 </urlset>
