@@ -13,7 +13,10 @@
  * Regras (detalhe e Fase 0 em `scripts/lib/tiktok-carousel.ts`):
  * - Gate: `publishing.social.tiktok.enabled` (false = desligado) e o consent
  *   da Etapa 5 (`--skip tiktok` grava `tiktok: "manual"` em
- *   `_internal/05-publish-consent.json`; ausente = auto).
+ *   `_internal/05-publish-consent.json`). Chave `tiktok` ausente (consent
+ *   anterior ao #14859) segue a origem do consent (#14898,
+ *   `tiktokPublishEnabled`): liga só quando a origem trata canal não listado
+ *   como auto.
  * - Slides de `06-public-images.json`, tudo-ou-nada: faltando qualquer um dos
  *   5 (ou do carrossel do Use Melhor), o post vai para `skipped` com o motivo
  *   e uma entry `skipped` é gravada em `06-social-published.json`. Sem
