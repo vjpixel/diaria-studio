@@ -63,16 +63,16 @@ describe("#14764 ledger de rascunhos do quero da Clarice", () => {
     const ledgerPath = join(dir, "sub", "drafted.json");
     const triageDir = join(dir, "triage");
     writeFileSync(inPath, JSON.stringify([capture]));
-    const rec = spawnSync("npx", ["tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
+    const rec = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
       "--record-clarice-drafted", ledgerPath, "--thread-ids", "t-quero"], { encoding: "utf8" });
     assert.equal(rec.status, 0, rec.stderr);
     assert.ok(existsSync(ledgerPath));
     assert.equal(loadClariceDraftLedger(ledgerPath).length, 1);
-    const run = spawnSync("npx", ["tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
+    const run = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
       "--clarice-drafted-ledger", ledgerPath, "--clarice-triage-dir", triageDir], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(JSON.parse(run.stdout).clariceDraftReplies.length, 0);
-    const noIds = spawnSync("npx", ["tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
+    const noIds = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath,
       "--record-clarice-drafted", ledgerPath], { encoding: "utf8" });
     assert.equal(noIds.status, 2);
   });
