@@ -70,7 +70,7 @@ LINE2=$(sed -n '2p' "$INFRA_ERROR_LOG")
 REASON2=$(echo "$LINE2" | jq -r '.reason')
 assert_true \
   "linha 2: reason multi-linha com aspas sobrevive ao round-trip JSON (jq -cn escapa)" \
-  "$(echo "$REASON2" | grep -q 'linha 2 com "aspas"' && echo 1 || echo 0)"
+  "$(grep -q 'linha 2 com "aspas"' <<<"$REASON2" && echo 1 || echo 0)"
 
 assert_true \
   "INFRA_ERROR_SUMMARY acumula as 2 ocorrências (não sobrescreve)" \
@@ -78,7 +78,7 @@ assert_true \
 
 assert_true \
   "INFRA_ERROR_SUMMARY contém o motivo da PR #1234 (não só o contador)" \
-  "$(echo "$INFRA_ERROR_SUMMARY" | grep -q 'PR #1234.*gh: command not found' && echo 1 || echo 0)"
+  "$(grep -q 'PR #1234.*gh: command not found' <<<"$INFRA_ERROR_SUMMARY" && echo 1 || echo 0)"
 
 # O ponto central do #6910: a linha final de stdout (o que a entrega do cron
 # carrega) tem que citar o motivo quando INFRA_ERRORS>0 — checa que o script
@@ -104,7 +104,7 @@ STDERR_OUT=$(log_infra_error "9999" "test_failure" "motivo qualquer" 2>&1 1>/dev
 chmod 755 "$READONLY_PARENT"
 assert_true \
   "log_infra_error() avisa em stderr quando não consegue escrever o log (não engole em silêncio, P2 do review)" \
-  "$(echo "$STDERR_OUT" | grep -q 'log_infra_error' && echo 1 || echo 0)"
+  "$(grep -q 'log_infra_error' <<<"$STDERR_OUT" && echo 1 || echo 0)"
 
 if [ "$FAILED" -gt 0 ]; then
   echo ""

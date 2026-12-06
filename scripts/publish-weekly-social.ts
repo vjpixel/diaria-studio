@@ -117,7 +117,9 @@
  * vai como comentário separado) — `fbCaption` inclui um link clicável no
  * corpo, então o post semanal do LinkedIn diverge dessa convenção. Decisão
  * explícita do editor foi aceitar essa divergência em vez de criar
- * `formatLinkedInWeekly` só pra omitir a URL.
+ * `formatLinkedInWeekly` só pra omitir a URL. #14846: o texto é o do
+ * Facebook, mas o UTM do link de arquivo é trocado pelo do LinkedIn
+ * (`toLinkedInWeeklyCaption`) — senão o clique do LinkedIn conta como Facebook.
  *
  * **LinkedIn como DOCUMENTO PDF (#8055):** no LinkedIn o carrossel sai como
  * documento (visualizador paginado no feed), não como post de imagens
@@ -255,7 +257,7 @@ import { buildDailyCarouselCtaText, DAILY_CAROUSEL_LAYOUT } from "./lib/daily-ca
 import { resolveOrGenerateNewsCardUrl, type NewsCardGenerator } from "./lib/weekly-carousel-news-card.ts";
 import { WEEKLY_CAROUSEL_NEWS_CARD_SIZE } from "./lib/weekly-carousel-font-size.ts";
 import { WEEKLY_OVERLAY_WRAP, overlayTitleOverflows } from "./gen-social-card-4x5.ts";
-import { formatInstagramWeekly, formatFacebookWeekly, formatThreadsWeekly, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
+import { formatInstagramWeekly, formatFacebookWeekly, formatThreadsWeekly, toLinkedInWeeklyCaption, type WeeklyInstagramMode } from "./lib/format-weekly-social.ts";
 import {
   readWeeklySummaries,
   readWeeklySummaryPasses,
@@ -1974,6 +1976,9 @@ async function runOneMode(
   // (Facebook aceita link clicável no corpo, Instagram não). Mesmo
   // `scheduledAt`/`carouselImageUrls` que o Instagram — ver dispatch abaixo.
   const fbCaption = formatFacebookWeekly(captionItems, mode, introOverride);
+  // #14846: LinkedIn reusa o texto do Facebook (#8052), mas com o UTM do
+  // link de arquivo trocado pelo do LinkedIn (`utm_source=linkedin`).
+  const linkedInCaption = toLinkedInWeeklyCaption(fbCaption);
   // #5348 (unidade Threads): MESMO carrossel/itens/ordem, caption compacta
   // (orçamento de 500 chars da Threads API, ver format-weekly-social.ts) —
   // mesmo `scheduledAt`/`carouselImageUrls` dos outros 2 canais.
@@ -2017,7 +2022,7 @@ async function runOneMode(
     console.log(`── threads (${mode}) ──\n${threadsCaption}\n`);
     // #8052: LinkedIn reusa fbCaption (mesmo texto, sem formatter dedicado) —
     // ver nota no cabeçalho do arquivo.
-    console.log(`── linkedin (${mode}) ──\n${fbCaption}\n`);
+    console.log(`── linkedin (${mode}) ──\n${linkedInCaption}\n`);
     // #11062: status de cada resumo no stdout também (o Artifact do Passo 2b
     // é montado daqui) — item sem resumo válido sai marcado.
     console.log(`── resumos (${mode}) ──`);
@@ -2642,6 +2647,7 @@ async function runOneMode(
   // `image_urls.length > 1` (`fireLinkedInCarousel` em
   // `workers/linkedin-cron/src/dispatch.ts`). **Decisão do editor: reusa
   // `fbCaption` (MESMO texto do Facebook) — nunca um formatter próprio.**
+  // #14846: só o UTM do link de arquivo muda (`linkedInCaption`).
   // Ver nota no cabeçalho do arquivo sobre a divergência aceita da convenção
   // de "sem URL no corpo" que o publisher DIÁRIO do LinkedIn segue. Mesmo
   // racional de bookkeeping do Instagram/Threads: sucesso vs falha de
@@ -2663,7 +2669,7 @@ async function runOneMode(
         // (helper `enqueueWeeklyLinkedIn`, #10103).
         const range = weekRangeLabel(contentWindow);
         response = await enqueueWeeklyLinkedIn(workerUrl, workerToken, {
-          text: fbCaption,
+          text: linkedInCaption,
           carouselImageUrls,
           scheduledAt,
           destaque: destaqueKey,

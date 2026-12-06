@@ -951,6 +951,19 @@ export const TWITTER_WEEKLY_ARCHIVE_UTM = {
   campaign: "weekly-archive",
 } as const;
 
+/** MESMO link de arquivo do post semanal, mas no LINKEDIN (#14846). O post
+ * do LinkedIn reusa o texto do Facebook (`fbCaption`, decisão do #8052), e
+ * até aqui levava junto o `utm_source=facebook` — clique vindo do LinkedIn
+ * caía na conta do Facebook. `toLinkedInWeeklyCaption`
+ * (`scripts/lib/format-weekly-social.ts`) troca só a URL do arquivo pela
+ * deste triplo; o resto do texto segue o do Facebook. `medium`/`campaign`
+ * iguais aos dos siblings: só o `source` separa o canal. */
+export const LINKEDIN_WEEKLY_ARCHIVE_UTM = {
+  source: "linkedin",
+  medium: "organic_social",
+  campaign: "weekly-archive",
+} as const;
+
 /** Cadastro no gate inline do worker `cursos` (`workers/cursos/src/subscribe.ts`,
  * #4052) — fold-in do drift pré-existente apontado pelo #4295: o worker já
  * emitia este triplo com literais locais, ausente do registry/`/utms`. Move
@@ -1836,6 +1849,20 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "aqui a URL sai NUA no fim do tweet (sem o prefixo \"Arquivo completo em\" " +
       "dos outros 3 canais, orçamento de caracteres bem mais apertado) — source " +
       "PRÓPRIO (nunca reusa outro canal), mesmo racional de atribuição do Facebook/Threads.",
+    status: "ativo",
+  },
+  {
+    id: "linkedin-weekly-archive",
+    label: "LinkedIn — link de arquivo no post semanal",
+    source: LINKEDIN_WEEKLY_ARCHIVE_UTM.source,
+    medium: LINKEDIN_WEEKLY_ARCHIVE_UTM.medium,
+    campaignPattern: LINKEDIN_WEEKLY_ARCHIVE_UTM.campaign,
+    originFile: "scripts/lib/format-weekly-social.ts",
+    description:
+      "MESMO link \"arquivo completo\" do post semanal, no LinkedIn (#14846). O " +
+      "post reusa o texto do Facebook (#8052) e saía com utm_source=facebook; " +
+      "`toLinkedInWeeklyCaption` troca só a URL do arquivo por este triplo, " +
+      "source PRÓPRIO, mesmo racional de atribuição do Facebook/Threads/X.",
     status: "ativo",
   },
   {
