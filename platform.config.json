@@ -475,6 +475,10 @@
         "buffer_channel_id": "6a6679674b2d03035f46a4a3",
         "note": "#3994 (260726): publicação via Buffer (MCP claude_ai_Buffer, plano Free — X não tem mais free tier próprio, ~$0.20/post pay-per-usage direto). Canal @diariabr, mode addToQueue. orchestrator-stage-5.md chama create_post por destaque (prep-twitter-posts.ts extrai o texto, append-twitter-published.ts grava o resultado) — não é mais um script de dispatch (scripts/publish-twitter.ts + twitter-oauth1.ts foram removidos)."
       },
+      "tiktok": {
+        "enabled": true,
+        "note": "#14859: carrosséis D1/D2/D3 (+ 4º post do Use Melhor) no TikTok @diar.ia.br em photo mode pela Buffer (MCP claude_ai_Buffer, plano free), no mesmo canal do vertical (publishing.shorts.tiktok_buffer_channel_id, fonte única do id). orchestrator-stage-5.md §5c-3e: prep-tiktok-posts.ts monta os posts, o orchestrator chama create_post (customScheduled, dueAt da grade fallback_schedule) e append-tiktok-published.ts grava. Slides tudo-ou-nada, sem fallback de imagem única. Post a mais de 36 h é adiado (entry skipped com reason deferred_lead, que a retomada refaz depois de dueAt - 36 h; fila de 10 por canal no plano free). Post a menos de 2 h do vertical no TikTok desvia só no TikTok (#10819). Opt-out por edição: --skip tiktok; false aqui desliga o canal."
+      },
       "linkedin": {
         "make_webhook_url": "",
         "make_webhook_pixel_url": "",

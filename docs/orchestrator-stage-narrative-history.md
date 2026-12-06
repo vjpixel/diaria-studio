@@ -528,6 +528,21 @@ Facebook/LinkedIn/Instagram/Threads saíam 10:00/12:30/17:30 enquanto o X
 da fila saiu 08:55/09:10/10:57, produzindo dois destaques quase colados e
 fora de ordem de divulgação.
 
+### stage-5-x-via-buffer-conector
+
+Movido de §5c-3b no #14859 (teto de bytes do #14033). A X deixou de ter free
+tier próprio (pay-per-usage direto, ~$0.20/post com link) e a publicação
+passou a ir via Buffer (plano Free, $0), alcançável só de dentro da sessão de
+agente (MCP `claude_ai_Buffer`), não de um script Bash puro; por isso o passo
+fica fora do dispatch paralelo. Conector (#11564, 261029): expõe
+`create_post`, `edit_post`, `get_post`, `list_posts`, `delete_post`,
+`list_channels`, `get_channel` e `get_account`, sem
+`execute_mutation`/`execute_query`; o schema de `create_post` tipa `assets`
+como array e aceitou 4 imagens por post na edição 261029. O
+`execute_mutation` que o #8056 (260912) mandava usar só vale num conector
+que ainda o exponha: se o ToolSearch não o encontrar, ele não existe na
+sessão.
+
 ## Stage 6 (agendamento)
 
 (Sem narrativa de incidente extraída nesta rodada — ver diff do PR #4816
