@@ -19,7 +19,7 @@ import { escHtml } from "./html-escape.ts";
 
 const MD_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
-/** Primeiro nome confiável de um `From` ("Ana Souza <ana@x.com>"), ou "" quando não há. */
+/** Primeiro nome confiável de um `From` (`Ana Souza <endereço>`), ou "" quando não há. */
 export function firstNameFromDisplay(displayFrom: string | undefined): string {
   if (!displayFrom) return "";
   const m = displayFrom.match(/^\s*"?([^"<]*?)"?\s*<[^>]*>\s*$/);

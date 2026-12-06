@@ -4,7 +4,7 @@
  * Não toca o Gmail nem a rede: só lê o template aprovado.
  *
  * Uso:
- *   npx tsx scripts/render-clarice-quero-reply.ts --display-from "Ana Souza <ana@x.com>"
+ *   npx tsx scripts/render-clarice-quero-reply.ts --display-from "{item.displayFrom}"
  *   npx tsx scripts/render-clarice-quero-reply.ts --name Ana
  *   npx tsx scripts/render-clarice-quero-reply.ts            # sem nome: "Olá!"
  *
