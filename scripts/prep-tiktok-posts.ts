@@ -138,7 +138,11 @@ export function prepTikTokPosts(
   const consentPath = resolve(editionDir, "_internal", "05-publish-consent.json");
   if (existsSync(consentPath)) {
     const consent = readJson(consentPath) as PublishConsent;
-    if (!tiktokPublishEnabled(consent)) return off(`consent tiktok=${consent.tiktok} (--skip tiktok)`);
+    if (!tiktokPublishEnabled(consent)) return off(
+      consent.tiktok === undefined
+        ? `consent sem a chave tiktok (source=${consent.source}: canal não listado é manual, #14898)`
+        : `consent tiktok=${consent.tiktok} (--skip tiktok)`,
+    );
   }
 
   const socialMdPath = resolve(editionDir, "03-social.md");
