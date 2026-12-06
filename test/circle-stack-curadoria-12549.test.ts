@@ -160,7 +160,9 @@ describe("Radar do ciclo 26w45 (#12549)", () => {
   });
 
   it("os que o editor manteve continuam", () => {
-    assert.ok(radarTitles.includes(nemTodo.title));
+    // #14843 (05/12/2026): o Use Melhor da diária ("Nem todo processo…", que o
+    // editor manteve no 26w45) não desce mais ao Radar da Stack.
+    assert.ok(!radarTitles.includes(nemTodo.title));
     assert.ok(radarTitles.includes(googleAgente.title));
     assert.deepEqual(
       picks.destaques.map((c) => c.title).sort(),
@@ -169,7 +171,7 @@ describe("Radar do ciclo 26w45 (#12549)", () => {
   });
 
   it("o Radar fica mais curto em vez de completar com item fraco", () => {
-    assert.equal(picks.radar.length, 2);
+    assert.equal(picks.radar.length, 1); // 2 antes do #14843 (o Use Melhor saiu)
   });
 });
 

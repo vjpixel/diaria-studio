@@ -77,6 +77,10 @@
  *   npx tsx scripts/publish-circle-stack.ts --notify --next-monday   (prévia de sábado, #11778)
  *   npx tsx scripts/publish-circle-stack.ts --resolve-skill-default-monday
  *       (data padrão do /diaria-stack sem AAMMDD, em JSON; pula ciclo já publicado, #11784)
+ *   npx tsx scripts/publish-circle-stack.ts --publish-monday 261026 --swap URL_SAI --with URL_ENTRA
+ *       (#14851: troca um item da seleção gravada, na mesma seção e posição; o novo sai `manual: true`
+ *        e os avisos apontam o `circle-stack-copy.ts --manifest` quando a abertura ou o `stackNote`
+ *        precisam ser reescritos. Não roda com --publish nem --reselect.)
  *   (opcionais: --reselect, --opening-file <path>, --closing-file <path>, --force, --data-root <dir>)
  *   --closing-file: a ÚLTIMA linha do arquivo vira a cauda de "[Assine a diar.ia.br](url). {linha}";
  *   linhas anteriores saem como parágrafos antes dela.
@@ -141,6 +145,7 @@ import {
   circleStackSelectionViolations,
   circleStackUnreviewedTitles,
   isWeakStackDestaque,
+  scoreCandidate,
   selectCircleStack,
   parseInterestProfile,
   STACK_INTEREST_PROFILE,
@@ -164,6 +169,8 @@ import {
   refreshCircleStackWarnings,
 } from "./lib/circle-stack-warnings.ts";
 import { renderCircleStackPreviewHtml } from "./lib/circle-stack-preview-html.ts";
+import { swapCircleStackItem } from "./lib/circle-stack-swap.ts"; // #14851
+import { normalizeUrl } from "./lib/weekly-linkedin-clicks.ts";
 import { stackPlanoGratuitoProblems } from "./lib/circle-stack-copy.ts";
 import { parsePlanoGratuitoSelo } from "./lib/plano-gratuito-selo.ts";
 import { readUtf8WithContext } from "./lib/read-file-with-context.ts";
@@ -434,6 +441,54 @@ function toItem(
   };
 }
 
+/**
+ * Pure (#14851): o item que ENTRA num `--swap/--with`, procurado entre os
+ * candidatos da semana e montado pelo mesmo `toItem` da seleção automática.
+ * Mesma URL em 2 lugares: fica a versão destaque (texto mais rico), como em
+ * `selectCircleStack`. `null` = a URL não saiu em nenhuma edição da semana.
+ */
+export function circleStackSwapIncoming(
+  candidates: readonly WeeklyRawCandidate[],
+  url: string,
+  interests: readonly InterestTerm[],
+): CircleStackItem | null {
+  const key = normalizeUrl(url);
+  const matches = candidates.filter((c) => c.url && normalizeUrl(c.url) === key);
+  if (matches.length === 0) return null;
+  const pick = matches.find((c) => c.kind === "destaque") ?? matches[0];
+  return toItem(scoreCandidate(pick, interests));
+}
+
+/**
+ * #14851: aplica `--swap URL_SAI --with URL_ENTRA` na seleção JÁ gravada e
+ * regrava o arquivo. Devolve os avisos da troca; lança se a troca não cabe.
+ */
+function applyCircleStackSwapArgs(
+  argv: string[],
+  selectionPath: string,
+  dataRoot: string,
+  contentWindow: readonly string[],
+  interests: readonly InterestTerm[],
+): { warnings: string[] } | null {
+  const outUrl = (getStringArg(argv, "swap") ?? "").trim();
+  const inUrl = (getStringArg(argv, "with") ?? "").trim();
+  if (!outUrl && !inUrl) return null;
+  const editionsRoot = join(dataRoot, "data", "editions");
+  const candidates = contentWindow.flatMap((d) => {
+    const read = readEdition(editionsRoot, d);
+    return read && read !== "sem-edicao" ? read.candidates : [];
+  });
+  const incoming = circleStackSwapIncoming(candidates, inUrl, interests);
+  if (!incoming) {
+    throw new Error(`--with (#14851): ${inUrl} não saiu em nenhuma edição da semana (${contentWindow.join(", ")}) — confira a URL.`);
+  }
+  const stored = JSON.parse(readUtf8WithContext(selectionPath)) as CircleStackSelection;
+  const res = swapCircleStackItem(stored, outUrl, incoming);
+  writeFileAtomic(selectionPath, JSON.stringify(res.selection, null, 2));
+  console.log(`Item trocado (${res.section}): saiu "${res.removed.title}", entrou "${res.added.title}"`);
+  return { warnings: res.warnings };
+}
+
 /** Lê as edições da semana e monta a seleção (sem gravar). */
 export function buildCircleStackSelection(
   dataRoot: string,
@@ -558,6 +613,7 @@ export function parseStoredCircleStackSelection(
       if (rec.titleOriginal !== undefined && typeof rec.titleOriginal !== "string") fail(`${section}[${i}].titleOriginal não é texto`);
       if (rec.titleReviewed !== undefined && typeof rec.titleReviewed !== "boolean") fail(`${section}[${i}].titleReviewed precisa ser true ou false`);
       if (rec.titleTranslated !== undefined && typeof rec.titleTranslated !== "string") fail(`${section}[${i}].titleTranslated não é texto`);
+      if (rec.manual !== undefined && typeof rec.manual !== "boolean") fail(`${section}[${i}].manual precisa ser true ou false`);
       if (rec.destaqueN !== undefined && !(Number.isInteger(rec.destaqueN) && (rec.destaqueN as number) >= 1 && (rec.destaqueN as number) <= 3)) {
         fail(`${section}[${i}].destaqueN precisa ser 1, 2 ou 3`);
       }
@@ -1135,6 +1191,15 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
       "--video-auto com --publish exige --reselect (#13820): sem ele o vídeo da semana é apagado e não medido, e o post sairia sem a seção do vídeo.",
     );
   }
+  // #14851: a troca mexe na seleção GRAVADA e o editor confere a prévia antes do envio.
+  const swapOut = (getStringArg(argv, "swap") ?? "").trim();
+  const swapIn = (getStringArg(argv, "with") ?? "").trim();
+  if (swapOut || swapIn) {
+    if (!swapOut || !swapIn) throw new Error("--swap e --with andam juntos (URL que sai, URL que entra) (#14851).");
+    if (hasFlag(argv, "publish")) throw new Error("--swap não roda junto com --publish (#14851): troque, confira a prévia e publique depois.");
+    if (hasFlag(argv, "reselect")) throw new Error("--swap não roda junto com --reselect (#14851): o --reselect refaz a seleção e apagaria a troca.");
+    if (!existsSync(selectionPath)) throw new Error(`--swap (#14851): seleção ${selectionPath} ainda não existe — rode o dry-run primeiro.`);
+  }
   const previousStackVideo = videoIdentity(readStoredJson(selectionPath)?.video);
   let selection: CircleStackSelection;
   let warnings: string[];
@@ -1148,6 +1213,12 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
     if (swapped) {
       ({ selection, warnings } = parseStoredCircleStackSelection(readUtf8WithContext(selectionPath), selectionPath, cycle));
       warnings = [...warnings, ...swapped.warnings];
+    }
+    // #14851: --swap URL_SAI --with URL_ENTRA troca um item da seleção já gravada.
+    const itemSwap = applyCircleStackSwapArgs(argv, selectionPath, dataRoot, selection.contentWindow, cfg.interests);
+    if (itemSwap) {
+      ({ selection, warnings } = parseStoredCircleStackSelection(readUtf8WithContext(selectionPath), selectionPath, cycle));
+      warnings = [...warnings, ...itemSwap.warnings];
     }
     // #11005: --translate-titles traduz numa seleção já gravada (só o que segue sem
     // sinal de português; título reescrito à mão fica) e regrava o arquivo.
@@ -1379,10 +1450,11 @@ ${rendered.markdown}
 export const CLI_SPEC: CliSpec = {
   script: "scripts/publish-circle-stack.ts",
   booleans: ["publish", "notify", "next-monday", "hello", "force", "reselect", "translate-titles", "no-translate", "resolve-skill-default-monday", "video-auto"],
-  values: ["publish-monday", "data-root", "opening-file", "closing-file", "video-edition", "video-url"],
+  values: ["publish-monday", "data-root", "opening-file", "closing-file", "video-edition", "video-url", "swap", "with"],
   usage: [
     "uso: npx tsx scripts/publish-circle-stack.ts [--publish-monday AAMMDD | --next-monday] [--publish] [--notify]",
     "  [--reselect] [--translate-titles | --no-translate] [--opening-file <path>] [--closing-file <path>]",
+    "  [--swap URL_SAI --with URL_ENTRA]   (troca um item da seleção gravada; seção inferida do que sai, #14851)",
     "  [--video-edition AAMMDD | --video-url URL | --video-auto] [--force] [--data-root <dir>] [--hello] [--resolve-skill-default-monday] [--help | -h]",
     "",
     "Sem --publish só monta a seleção e a prévia (nada é enviado à Stack). --hello envia o post de teste.",
