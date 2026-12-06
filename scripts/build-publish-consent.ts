@@ -86,7 +86,7 @@ function usage(): string {
     "  --default-auto              tudo auto, default de Stage 5 (#1326) — source: default_auto",
     "  --default-manual            manual em todos os canais menos o youtube, que fica auto (LEGACY — source: default_manual, #12599)",
     "  --skip <channels>           tudo auto exceto canais listados (--skip newsletter,linkedin)",
-    "                              canais válidos: newsletter, linkedin, facebook, instagram, threads, twitter, brevo, youtube",
+    "                              canais válidos: newsletter, linkedin, facebook, instagram, threads, twitter, brevo, youtube, tiktok",
     "  --editor-response <input>   parse resposta do gate ('all', 'none', '1,3,5,7,9,11,13')",
     "                              9=Threads auto, 10=Threads manual, 11=Twitter/X auto, 12=Twitter/X manual",
     "                              13=Brevo diária auto, 14=Brevo diária manual",

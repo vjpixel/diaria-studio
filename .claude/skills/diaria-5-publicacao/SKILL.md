@@ -37,15 +37,16 @@ Stage 5 dispatcha, hoje, **7 canais** — lista completa em `.claude/agents/orch
 4. **Instagram** — `publish-instagram.ts --schedule` (mesmo Worker do LinkedIn, `channel: "instagram"`; carrossel de 5 slides quando disponível, senão post single-image).
 5. **Threads** — `publish-threads.ts --schedule` (mesmo Worker, `channel: "threads"`; só posts de 1 chunk ≤500 chars).
 6. **Twitter/X** — via Buffer MCP (`prep-twitter-posts.ts` + `mcp__claude_ai_Buffer__create_post`), conduzido pelo orchestrator diretamente (não é script Bash puro — só alcançável de dentro da sessão de agente).
+6b. **TikTok** (#14859) — carrosséis D1/D2/D3 (+ 4º post) em photo mode via Buffer MCP (`prep-tiktok-posts.ts` + `create_post` + `append-tiktok-published.ts`, §5c-3d do Stage 5), mesmo canal do vertical; slide ausente pula o destaque com motivo.
 7. **Brevo diária** — `brevo-diaria-stage5-dispatch.ts` (segmento Pending/reativação; cria só o RASCUNHO, agendamento é Stage 6).
 
 ## Argumentos
 
 - `/diaria-5-publicacao all AAMMDD` — roda publicação paralela (todos os canais acima) + auto-reporter
 - `/diaria-5-publicacao newsletter AAMMDD` — re-dispara só a newsletter (Kit); útil pra fix isolado após template errado
-- `/diaria-5-publicacao social AAMMDD` — re-dispara só os canais sociais (LinkedIn, Facebook, Instagram, Threads, Twitter/X); útil pra retry de social falhado sem regerar a newsletter
+- `/diaria-5-publicacao social AAMMDD` — re-dispara só os canais sociais (LinkedIn, Facebook, Instagram, Threads, Twitter/X, TikTok); útil pra retry de social falhado sem regerar a newsletter
 
-**Opt-out por canal (#1326):** flag `--skip {canal[,canal...]}` (CSV) ignora dispatch dos canais listados. Canais válidos: `newsletter`, `linkedin`, `facebook`, `instagram`, `threads`, `twitter`, `brevo`, `youtube` (#10659; desde o #12588 `--skip youtube` significa "publicar sem o link do vídeo no D1" — a Etapa 5 não sobe vídeo; ver `VALID` em `scripts/lib/publish-consent.ts`). Default = tudo auto. Exemplos:
+**Opt-out por canal (#1326):** flag `--skip {canal[,canal...]}` (CSV) ignora dispatch dos canais listados. Canais válidos: `newsletter`, `linkedin`, `facebook`, `instagram`, `threads`, `twitter`, `brevo`, `tiktok` (#14859), `youtube` (#10659; desde o #12588 `--skip youtube` significa "publicar sem o link do vídeo no D1" — a Etapa 5 não sobe vídeo; ver `VALID` em `scripts/lib/publish-consent.ts`). Default = tudo auto. Exemplos:
 - `/diaria-5-publicacao AAMMDD --skip newsletter` — só canais sociais/Brevo automáticos, newsletter manual
 - `/diaria-5-publicacao AAMMDD --skip linkedin,facebook,instagram,threads,twitter` — só newsletter (+Brevo) automático
 - `/diaria-5-publicacao AAMMDD --skip brevo` — pula o canal de reativação nesta edição. O token `kit` é recusado desde o #11225: o e-mail da diária é o canal `newsletter`
@@ -143,7 +144,7 @@ Threads e X saem agendados 24h+ à frente; Brevo diária sai
 como rascunho — tudo reversível no dashboard de cada plataforma antes de ir
 ao ar. Pra excluir um canal desta edição, rode de novo com
 --skip {canal[,canal...]} (newsletter, linkedin, facebook, instagram,
-threads, twitter, brevo, youtube).
+threads, twitter, brevo, youtube, tiktok).
 ```
 
 ## Passo 0b — Pré-requisito: link do vídeo no D1 (#10943, gate desde #12588)
@@ -183,6 +184,7 @@ npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode soci
 1. **Newsletter** — `publish-newsletter-kit.ts` (§5c-1-kit). Grava `_internal/05-edition-url.txt`.
 2. `publish-social-concurrent.ts` roda ao mesmo tempo, conforme o consent: `publish-facebook.ts --schedule` (Graph API), `publish-linkedin.ts --schedule` (Worker queue + Make webhook × 3), `publish-instagram.ts --schedule` (Worker, `channel: "instagram"`; carrossel de 5 slides quando disponível) e `publish-threads.ts --schedule` (Worker, `channel: "threads"`; só chunk único ≤500 chars).
 3. Twitter/X via Buffer MCP — `prep-twitter-posts.ts` + `mcp__claude_ai_Buffer__create_post` por post, conduzido pelo orchestrator diretamente (fora do dispatch de scripts Bash — só alcançável via sessão de agente)
+4. TikTok via Buffer MCP (#14859) — `prep-tiktok-posts.ts` + `create_post` por carrossel + `append-tiktok-published.ts`, mesmo molde do X (§5c-3d)
 
 Após todos retornarem, **loop de review-test-email** roda em cima do draft da newsletter (Kit) — só via Gmail MCP, sem fallback via Chrome (#8205).
 
@@ -195,7 +197,7 @@ Stage 5 encerra o dispatch (newsletter draft + todos os canais sociais agendados
 ## Output
 
 - `_internal/newsletter-kit-published.json` — `broadcast_id`, `subject`, `status` — e `_internal/05-review-kit.json` — `review_status` (newsletter)
-- `_internal/06-social-published.json` — posts com `platform`, `destaque`, `url`, `status`, `scheduled_at` (LinkedIn, Facebook, Instagram, Threads, Twitter/X)
+- `_internal/06-social-published.json` — posts com `platform`, `destaque`, `url`, `status`, `scheduled_at` (LinkedIn, Facebook, Instagram, Threads, Twitter/X, TikTok)
 - `_internal/brevo-diaria-published.json` — canal Brevo diária
 - `_internal/.step-5-done.json` — sentinel de conclusao do Stage 5
 - `_internal/.step-6-done.json` — sentinel de conclusao do Stage 6 (rodado na mesma sessão, #7983)
