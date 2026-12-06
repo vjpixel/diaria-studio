@@ -34,9 +34,13 @@ export interface SetEditionResult {
 /** Lê e valida a URL da edição de `_internal/05-edition-url.txt`; `null` se ausente ou fora de `https://diar.ia.br/p/{slug}`. */
 export function readEditionUrl(editionDir: string): string | null {
   const p = join(editionDir, "_internal", "05-edition-url.txt");
-  if (!existsSync(p)) return null;
-  const url = readFileSync(p, "utf8").trim();
-  return EDITION_URL_RE.test(url) ? url : null;
+  try {
+    if (!existsSync(p)) return null;
+    const url = readFileSync(p, "utf8").trim();
+    return EDITION_URL_RE.test(url) ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Núcleo testável: nunca lança; falha vira `skipped` com motivo. */
@@ -46,6 +50,7 @@ export async function setEditionField(opts: {
   fieldId: string | undefined;
   apply: boolean;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): Promise<SetEditionResult> {
   if (!opts.apiKey) return { status: "skipped", reason: "NEXTAGS_API_KEY ausente" };
   const fieldId = Number(opts.fieldId);
@@ -54,7 +59,7 @@ export async function setEditionField(opts: {
   if (!url) return { status: "skipped", reason: "05-edition-url.txt ausente ou fora de https://diar.ia.br/p/{slug}" };
   if (!opts.apply) return { status: "would_write", url };
   try {
-    const deps: NextagsDeps = { apiKey: opts.apiKey, fetchImpl: opts.fetchImpl };
+    const deps: NextagsDeps = { apiKey: opts.apiKey, fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs };
     await setAccountField(deps, fieldId, url);
     return { status: "written", url };
   } catch (err) {
@@ -72,13 +77,14 @@ async function main(): Promise<void> {
   if (argv.includes("--check")) {
     if (!apiKey) {
       console.error("[nextags] NEXTAGS_API_KEY ausente");
-      process.exit(0);
+      process.exit(1);
     }
     try {
       await getAccount({ apiKey });
       console.log("[nextags] conexão ok (GET /accounts/me)");
     } catch (err) {
       console.error(`[nextags] falha: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
     }
     return;
   }
@@ -89,6 +95,8 @@ async function main(): Promise<void> {
   }
   const r = await setEditionField({ editionDir, apiKey, fieldId: process.env.NEXTAGS_EDITION_FIELD_ID, apply: argv.includes("--apply") });
   console.log(JSON.stringify(r));
+  // Com a chave configurada, um skip é sinal de problema: vai pro stderr para o resumo da Etapa 5 citar.
+  if (r.status === "skipped" && apiKey) console.error(`[nextags] AVISO: skipped (${r.reason})`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

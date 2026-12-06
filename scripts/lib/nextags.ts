@@ -17,10 +17,15 @@
 
 export const NEXTAGS_API_BASE = "https://app.nextagsai.com.br/api";
 
+/** Teto por chamada, em ms. */
+export const NEXTAGS_TIMEOUT_MS = 15_000;
+
 export interface NextagsDeps {
   apiKey: string;
   fetchImpl?: typeof fetch;
   base?: string;
+  /** Teto por chamada (default `NEXTAGS_TIMEOUT_MS`); os testes baixam. */
+  timeoutMs?: number;
 }
 
 export class NextagsError extends Error {
@@ -39,7 +44,8 @@ async function call(deps: NextagsDeps, method: "GET" | "POST", path: string, for
     headers["Content-Type"] = "application/x-www-form-urlencoded";
     body = new URLSearchParams(form).toString();
   }
-  const res = await f(`${deps.base ?? NEXTAGS_API_BASE}${path}`, { method, headers, body });
+  // Timeout: API que aceita a conexão e não responde não pode prender a Etapa 5 (#738).
+  const res = await f(`${deps.base ?? NEXTAGS_API_BASE}${path}`, { method, headers, body, signal: AbortSignal.timeout(deps.timeoutMs ?? NEXTAGS_TIMEOUT_MS) });
   // Mensagem sem o corpo bruto: a resposta pode ecoar dados de contato.
   if (!res.ok) throw new NextagsError(`NexTags ${method} ${path} respondeu ${res.status}`, res.status);
   try {

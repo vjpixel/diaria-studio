@@ -278,8 +278,10 @@ que grava o permalink da edição no campo de conta. Precisa de `NEXTAGS_API_KEY
 
 ## Recomendação
 
-**Manter até o fim do teste, sem escrever integração por API, e cancelar antes
+**Manter até o fim do teste e cancelar antes
 de 03/01/2027, a não ser que a métrica abaixo mostre CAC competitivo.**
+
+(Nota de 06/12: a API virou opcional e fail-soft no passo 5c-2b da Etapa 5; a recomendação de cancelar sem a métrica segue valendo, e o passo não cria dependência obrigatória.)
 
 Por quê:
 

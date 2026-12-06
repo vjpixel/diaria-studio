@@ -48,6 +48,18 @@ describe("#14918 cliente NexTags", () => {
     await assert.rejects(setAccountField({ apiKey: "k", fetchImpl: fakeFetch(Response.json({ success: false })) }, 42, "x"), NextagsError);
   });
 
+  it("timeout: fetch que respeita o abort vira NextagsError e o passo vira skipped", async () => {
+    const hang = ((_u: string, init?: RequestInit) =>
+      new Promise((_r, rej) => init?.signal?.addEventListener("abort", () => rej(new Error("aborted"))))) as unknown as typeof fetch;
+    const dir = editionDir(URL_OK);
+    try {
+      const r = await setEditionField({ editionDir: dir, apiKey: "k", fieldId: "1", apply: true, fetchImpl: hang, timeoutMs: 20 });
+      assert.equal(r.status, "skipped");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("erro HTTP, sem chave e id inválido lançam sem vazar o corpo", async () => {
     await assert.rejects(getAccount({ apiKey: "k", fetchImpl: fakeFetch(new Response("segredo@x.com", { status: 401 })) }), (e: Error) => {
       assert.match(e.message, /401/);
@@ -78,7 +90,9 @@ describe("#14918 passo opcional da Etapa 5", () => {
     try {
       assert.equal((await setEditionField({ editionDir: dir, apiKey: undefined, fieldId: "1", apply: true })).status, "skipped");
       assert.equal((await setEditionField({ editionDir: dir, apiKey: "k", fieldId: undefined, apply: true })).status, "skipped");
-      assert.equal((await setEditionField({ editionDir: editionDir(null), apiKey: "k", fieldId: "1", apply: true })).status, "skipped");
+      const semUrl = editionDir(null);
+      assert.equal((await setEditionField({ editionDir: semUrl, apiKey: "k", fieldId: "1", apply: true })).status, "skipped");
+      rmSync(semUrl, { recursive: true, force: true });
       const down = await setEditionField({ editionDir: dir, apiKey: "k", fieldId: "1", apply: true, fetchImpl: fakeFetch(new Response("x", { status: 500 })) });
       assert.equal(down.status, "skipped");
     } finally {
