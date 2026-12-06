@@ -51,11 +51,10 @@ fail-safe, independente do default. A mesma regra vale pro review ad-hoc
 mid-sessão sem PR aberta.
 
 **Decisão provisória do editor** — reverter é trocar a constante
-`DEFAULT_EFFORT` por `"low"` no hook (uma linha; um único teste trava o
-valor). Desde o #14931 o primeiro botão de custo é o teto da faixa `high`
+`DEFAULT_EFFORT` por `"low"` no hook (uma linha; os testes de tamanho desconhecido
+travam o valor). Desde o #14931 o primeiro botão de custo é o teto da faixa `high`
 (`MAX_EFFORT_DIFF_LINE_THRESHOLD`); o `DEFAULT_EFFORT` só decide o tamanho
-desconhecido
-(histórico completo da trajetória `low`→`max`:
+desconhecido (histórico completo da trajetória `low`→`max`:
 `docs/claude-md-historical-incidents.md#princ-4234-effort-trajetoria`).
 
 ## Peso dos testes (#14112)

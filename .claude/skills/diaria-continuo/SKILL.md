@@ -430,8 +430,8 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   sessão `continuo`. **Consequência aceita, mesma situação do develop:** todo
   PR desta skill resolve pelo caminho geral do hook (#14931): < 500 linhas →
   `low` (1 agente), 500 a 1500 → `high` (2 agentes), > 1500 ou tamanho
-  desconhecido → `max` (fleet de 5) — não há desconto `low`
-  automático como no overnight, e isto NÃO foi mudado nesta unidade (fora de
+  desconhecido → `max` (fleet de 5) — não há o limiar de 1000
+  linhas do overnight, e isto NÃO foi mudado nesta unidade (fora de
   escopo do item 2, que tocou só `session-registry.ts`). **Toda citação desta
   Fase que envolva `npx tsx scripts/log-event.ts` troca `--agent overnight`
   por `--agent continuo`** — a citação "verbatim" é da MECÂNICA (worktree →

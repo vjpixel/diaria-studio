@@ -339,7 +339,8 @@ function listActiveMarkerPaths(repoRoot, tag) {
 export const DEFAULT_EFFORT = "max";
 
 /**
- * #4813 (260810): decide `low`/`max` para QUALQUER PR sem sinal de rodada
+ * #4813 (260810): decide `low`/`max` (desde o #14931, `low`/`high`; o teto
+ * `high`→`max` é `MAX_EFFORT_DIFF_LINE_THRESHOLD`) para QUALQUER PR sem sinal de rodada
  * overnight (branch sem prefixo `overnight/*` e sem sessão ativa nesta
  * máquina) — generaliza o "piso barato pro fleet" que o #4243 introduziu só
  * pra diffs triviais (<50 linhas). Motivação da issue: o fleet review por PR
