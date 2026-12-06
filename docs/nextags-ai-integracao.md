@@ -262,10 +262,26 @@ O que continua com o editor: configurar a automação no painel (palavra-chave,
 texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
 03/01/2027 com a métrica abaixo.
 
+## Referência da API (lida dentro da conta, 06/12/2026)
+
+Swagger 1.1 em `app.nextagsai.com.br/api/swagger/`. Base
+`https://app.nextagsai.com.br/api/`, auth por header `X-ACCESS-TOKEN`. Há
+contatos (criar, tags, campos, enviar texto ou fluxo), campos de conta
+(`POST /accounts/bot_fields/{id}` com `value` em form-data), pipelines, agentes,
+broadcasts e `GET /accounts/me`. **Não há webhooks de saída no Swagger**, e rate
+limit e paginação não são documentados.
+
+Implementado: `scripts/lib/nextags.ts` (cliente mínimo) e
+`scripts/nextags-set-edition.ts` (passo 5c-2b da Etapa 5, opcional e fail-soft),
+que grava o permalink da edição no campo de conta. Precisa de `NEXTAGS_API_KEY` e
+`NEXTAGS_EDITION_FIELD_ID` no Doppler; `--check` testa a conexão.
+
 ## Recomendação
 
-**Manter até o fim do teste, sem escrever integração por API, e cancelar antes
+**Manter até o fim do teste e cancelar antes
 de 03/01/2027, a não ser que a métrica abaixo mostre CAC competitivo.**
+
+(Nota de 06/12: a API virou opcional e fail-soft no passo 5c-2b da Etapa 5; a recomendação de cancelar sem a métrica segue valendo, e o passo não cria dependência obrigatória.)
 
 Por quê:
 

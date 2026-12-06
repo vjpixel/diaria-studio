@@ -55,6 +55,7 @@ import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
 import type { CarouselCtaOverride } from "./instagram-test-override.ts"; // #8681
 import { acquireLock, releaseLock } from "./file-lock.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #14861
 
 // `DAILY_CAROUSEL_BODY_SIZE` mora em `daily-carousel-body-size.ts` (#11329):
 // o critério do título do card 4x5 (`card-title-wrap.ts`) precisa dele sem
@@ -431,6 +432,13 @@ export function buildCarouselSlideTexts(
   genericText: string,
   /** #8681: override de TESTE do slide CTA por edição (`_internal/instagram-test.json`). */
   ctaOverride?: CarouselCtaOverride | null,
+  /**
+   * #14861: indicador de deslize nos slides de parágrafo (nunca no CTA, o
+   * último). Omitido = o flag de `platform.config.json`
+   * (`isCarouselSwipeIndicatorEnabled`), pra render, carimbo e overflow
+   * lerem sempre o mesmo valor.
+   */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
 ): Record<CarouselSlideSlot, FlatCardText> {
   const { body } = splitBodyAndTags(genericText);
   const paragraphs = splitIntoParagraphCards(body, 3);
@@ -452,6 +460,7 @@ export function buildCarouselSlideTexts(
       // wordmark + handle juntos, que repetia "diar.ia.br" na mesma linha.
       compactHandle: true,
       microCta: DAILY_CAROUSEL_MICRO_CTA,
+      ...(swipeIndicator ? { swipeIndicator: true } : {}),
     },
   ]);
 
@@ -506,16 +515,24 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
  * SÓ o negrito muda o hash e regenera a arte — exatamente o que se quer,
  * mesma classe do layoutTag abaixo.
  */
-export function hashCarouselSlideTexts(genericText: string, ctaOverride?: CarouselCtaOverride | null): string {
+export function hashCarouselSlideTexts(
+  genericText: string,
+  ctaOverride?: CarouselCtaOverride | null,
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do render
+): string {
   // #8681: o override entra via o texto RENDERIZADO do slide cta — mudar o
   // override muda o carimbo e regera a arte, sem caminho paralelo.
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const canonical = CAROUSEL_SLIDE_SLOTS.map(
     // #6086: handle/microCta entram no rasterizado (rodapé) mas não em
     // `body`/`title` — precisam estar no carimbo, senão a introdução dos
     // itens a/b não invalida a arte já gerada com o rodapé antigo (mesma
     // classe de silêncio que o `layoutTag` abaixo já corrige pro layout).
-    (slot) => `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}`,
+    // #14861: o indicador de deslize é pixel do card — entra no carimbo, mas
+    // SÓ quando ligado, pra que o flag desligado não invalide a arte já gerada.
+    (slot) =>
+      `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}` +
+      (texts[slot].swipeIndicator ? " || swipe" : ""),
   ).join(" ~~ ");
   // #6078: o carimbo precisa cobrir o LAYOUT também, não só o texto. Sem isto,
   // uma edição cujos slides foram rasterizados com o auto-size antigo tem
@@ -732,8 +749,9 @@ export async function renderCarouselSlides(
   genericText: string,
   outPaths: Record<CarouselSlideSlot, string>,
   ctaOverride?: CarouselCtaOverride | null, // #8681
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do carimbo
 ): Promise<Record<CarouselSlideSlot, string>> {
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const result = {} as Record<CarouselSlideSlot, string>;
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     result[slot] = await renderFlatCard(texts[slot], outPaths[slot], DAILY_CAROUSEL_LAYOUT);
