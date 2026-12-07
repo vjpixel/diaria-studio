@@ -46,6 +46,9 @@
  *                                     `--granularity paragraph` e sem `--retry`):
  *                                     corrida longa fora do harness sobe o teto aqui.
  *     [--no-probe]                   # (#14849) pula a sonda de erro conhecido antes do lote
+ *                                     (também desligável sem flag: env CLARICE_PROBE=off ou
+ *                                     platform.config.json → clarice_probe.enabled: false,
+ *                                     o que cobre Stage 2, clarice-pending e Stages 3/4)
  *
  * Sonda (#14849): antes do lote, manda `CLARICE_PROBE_TEXT` (frase com erros
  * de propósito) numa tentativa só. A Clarice apontar ≥1 erro prova que o
@@ -143,6 +146,11 @@ import {
   assertClariceProbeDetects,
   probeClariceDetects,
   CLARICE_PROBE_TEXT,
+  CLARICE_PROBE_ENV,
+  CLARICE_PROBE_CONFIG_KEY,
+  clariceProbeSwitch,
+  resolveClariceProbeSwitch,
+  type ClariceProbeSwitch,
   type ClariceProbeOutcome,
   type ClariceFailureReason,
   type CorrectOptions,
@@ -176,6 +184,11 @@ export {
   assertClariceProbeDetects,
   probeClariceDetects,
   CLARICE_PROBE_TEXT,
+  CLARICE_PROBE_ENV,
+  CLARICE_PROBE_CONFIG_KEY,
+  clariceProbeSwitch,
+  resolveClariceProbeSwitch,
+  type ClariceProbeSwitch,
   type ClariceProbeOutcome,
   type CorrectOptions,
   type AttemptLogEntry,
@@ -1117,17 +1130,29 @@ export async function main(): Promise<void> {
     // 0 sugestões nela lança ClariceProbeEmptyError (exit 3, kind
     // `probe_empty`), nunca "texto limpo". Sonda que nem respondeu (timeout,
     // rede, HTTP) só loga warn: o lote trata a falha pelos próprios caminhos.
-    if (!args.noProbe) {
+    const probeSwitch = clariceProbeSwitch({ noProbeFlag: args.noProbe });
+    if (!probeSwitch.enabled) {
+      logEvent({
+        edition: args.edition ?? null,
+        stage: args.stage ?? 2,
+        agent: args.agent ?? "clarice-correct-rest",
+        level: "info",
+        message: "clarice_probe",
+        details: { status: "disabled", source: probeSwitch.source },
+      });
+    } else {
       let probe: ClariceProbeOutcome | undefined;
       try {
         probe = await assertClariceProbeDetects({ apiKey });
       } catch (e) {
         if (!deadlineHit && e instanceof ClariceProbeEmptyError) {
+          // warn, não error: o mesmo incidente sai como error UMA vez, no
+          // `clarice_rest_failed` (kind probe_empty) do catch do main.
           logEvent({
             edition: args.edition ?? null,
             stage: args.stage ?? 2,
             agent: args.agent ?? "clarice-correct-rest",
-            level: "error",
+            level: "warn",
             message: "clarice_probe",
             details: { status: "empty" },
           });

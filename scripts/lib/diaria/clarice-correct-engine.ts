@@ -16,6 +16,9 @@
 
 import type { ClariceSuggestions } from "../schemas/clarice-suggestions.ts";
 import { parseClariceSuggestions } from "../schemas/clarice-suggestions.ts";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const CLARICE_ENDPOINT = "https://cortex.clarice.ai/api-correction";
 
@@ -106,7 +109,9 @@ export class ClariceProbeEmptyError extends Error {
     super(
       "a Clarice respondeu sem revisar: a sonda com erro conhecido voltou com 0 sugestões " +
         `(${elapsedMs} ms). Zero sugestões no lote não provaria texto limpo; ` +
-        "trate como falha (credencial, endpoint ou contrato da API, #14849)",
+        "trate como falha (credencial, endpoint ou contrato da API, #14849). " +
+        `Se for falso positivo da sonda, desligue com ${CLARICE_PROBE_ENV}=off no env ou ` +
+        `platform.config.json → ${CLARICE_PROBE_CONFIG_KEY}.enabled: false`,
     );
     this.name = "ClariceProbeEmptyError";
   }
@@ -482,6 +487,59 @@ export const CLARICE_PROBE_TEXT =
 
 /** Timeout da sonda: o do fallback por parágrafo (texto curto, 1 tentativa). */
 export const CLARICE_PROBE_TIMEOUT_MS = 20_000;
+
+/**
+ * Kill switch da sonda (#14849, review da PR #14892). A sonda nunca foi
+ * testada contra o serviço ao vivo: se ela zerar de forma determinística
+ * (falso positivo), todo chamador do `clarice-correct.ts` (Stage 2, o
+ * `clarice-pending.ts resume`, Stages 3/4, a retro semanal) para, e
+ * `--no-probe` só existe na CLI direta. O switch é lido pelo próprio
+ * `clarice-correct.ts` (e por `runClariceRest` da retro), então desligar num
+ * lugar cobre todos:
+ * - env `CLARICE_PROBE=off` (também `0`, `false`, `no`), por execução;
+ * - `platform.config.json` → `clarice_probe.enabled: false`, persistente.
+ * `--no-probe` segue valendo. Bloco ausente, malformado ou arquivo ilegível =
+ * sonda LIGADA (o default do #14849).
+ */
+export const CLARICE_PROBE_ENV = "CLARICE_PROBE";
+export const CLARICE_PROBE_CONFIG_KEY = "clarice_probe";
+
+const PLATFORM_CONFIG_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "platform.config.json");
+
+export type ClariceProbeSwitch = { enabled: true } | { enabled: false; source: "flag" | "env" | "config" };
+
+/** Decisão pura: flag > env > config; o que não desliga explicitamente deixa ligada. */
+export function resolveClariceProbeSwitch(input: {
+  noProbeFlag?: boolean;
+  envValue?: string;
+  config?: unknown;
+}): ClariceProbeSwitch {
+  if (input.noProbeFlag) return { enabled: false, source: "flag" };
+  const env = (input.envValue ?? "").trim().toLowerCase();
+  if (["off", "0", "false", "no"].includes(env)) return { enabled: false, source: "env" };
+  const block = (input.config as Record<string, unknown> | null | undefined)?.[CLARICE_PROBE_CONFIG_KEY];
+  if (block && typeof block === "object" && (block as { enabled?: unknown }).enabled === false) {
+    return { enabled: false, source: "config" };
+  }
+  return { enabled: true };
+}
+
+/** Lê env + `platform.config.json` (fail-soft: ilegível = sonda ligada). */
+export function clariceProbeSwitch(
+  opts: { noProbeFlag?: boolean; env?: NodeJS.ProcessEnv; configPath?: string } = {},
+): ClariceProbeSwitch {
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(opts.configPath ?? PLATFORM_CONFIG_PATH, "utf8"));
+  } catch {
+    config = undefined;
+  }
+  return resolveClariceProbeSwitch({
+    noProbeFlag: opts.noProbeFlag,
+    envValue: (opts.env ?? process.env)[CLARICE_PROBE_ENV],
+    config,
+  });
+}
 
 export type ClariceProbeOutcome =
   /** A Clarice apontou erro na sonda: o serviço está revisando. */
