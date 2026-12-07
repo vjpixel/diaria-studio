@@ -25,3 +25,19 @@ export function destaqueImageGenSteps(editionDir: string, position: number): str
     `Depois do 2:1 com exit 0: gerar a arte nativa 4:5 e compor o card 4:5 dela, num comando só — ${gen} --ratio 4x5 --force && npx tsx scripts/gen-social-card-4x5.ts --edition-dir ${dir}/ --destaque ${d} (#14955: sem isto não existe 04-${d}-4x5-nativo.jpg e o card 4:5 sai recortado da 2:1)`,
   ];
 }
+
+/**
+ * Passo de `next_steps` que refaz o `image-crop-reviewer` depois de gerar a
+ * arte e o card novos do destaque trocado (#14966) — fonte única para
+ * `swap-destaque.ts` e `promote-to-destaque.ts`. O parecer antigo em
+ * `04-crop-review.json` descreve a imagem que saiu da posição; sem a
+ * re-revisão o `d{N}:4x5` novo chega ao gate sem crop conferido.
+ *
+ * Vai DEPOIS de `destaqueImageGenSteps` (o card 4:5 precisa existir).
+ *
+ * @pure
+ */
+export function destaqueCropReviewStep(editionDir: string, position: number): string {
+  const dir = editionDir.replace(/\/+$/, "");
+  return `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`;
+}

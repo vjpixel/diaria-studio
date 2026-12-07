@@ -111,7 +111,7 @@ import { clearEstiloRegenDestaques, updateEstiloRegenStateFile } from "./lib/est
 import { planPublicImagesInvalidation, publicImagesInvalidatedWarning } from "./lib/public-images-invalidate.ts"; // #11252
 import { clearCarouselKeepArt, updateCarouselKeepArtFile } from "./lib/carousel-keep-art.ts"; // #11213
 import { invalidateStage4D1Capture } from "./lib/stage4-capture-state.ts"; // #12589
-import { destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955
+import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
 import { lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts"; // #9601
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-naming.ts"; // #9601
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
@@ -580,7 +580,7 @@ export function buildSwapDestaqueSteps(
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, position === 1)].filter((x): x is string => x !== null),
     `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova)`,
-    `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`,
+    destaqueCropReviewStep(dir, position), // #14966: fonte única com o promote
     `Depois do texto final: recomputar WhatsApp e meta description em §4c.1b/§4c.1c se D1 mudou; re-renderizar a newsletter para atualizar o bloco WhatsApp. D2/D3 não mudam os valores derivados exclusivamente do D1.`,
     `fact-checker completo antes do gate (destaque novo, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,

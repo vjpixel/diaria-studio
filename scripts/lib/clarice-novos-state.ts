@@ -289,6 +289,67 @@ export interface NovosSentCountReconciliation {
  */
 export const NOVOS_CAMPAIGN_NAME_PREFIX = "novos-";
 
+// ---------------------------------------------------------------------------
+// #14961 — cache local do `sent` por campanha `novos` já enviada. Antes, a
+// reconciliação acima fazia 1 GET `/emailCampaigns/{id}?statistics=globalStats`
+// por campanha `novos` do HISTÓRICO inteiro, a cada rodada; com ~2 campanhas
+// por dia, isso passou do teto de 100 req/hora da conta Brevo
+// (`docs/brevo-rate-limits.md`) e a reconciliação caía em 429 em quase toda
+// rodada. O `sent` de uma campanha já `sent` não muda mais, então basta
+// buscá-lo UMA vez: daí em diante a rodada só paga os GETs da listagem e o
+// detalhe das campanhas novas.
+// ---------------------------------------------------------------------------
+
+/** Entrada do cache: o que a reconciliação precisa de uma campanha já enviada. */
+export interface NovosSentStatsCacheEntry {
+  readonly name: string;
+  readonly sent: number;
+}
+
+/** Cache por id de campanha Brevo (chave = id como string, por ser JSON). */
+export interface NovosSentStatsCache {
+  version: 1;
+  campaigns: Record<string, NovosSentStatsCacheEntry>;
+}
+
+export function novosSentStatsCachePath(baseDir: string = CLARICE_BASE): string {
+  return resolve(baseDir, "novos-sent-stats-cache.json");
+}
+
+export function emptyNovosSentStatsCache(): NovosSentStatsCache {
+  return { version: 1, campaigns: {} };
+}
+
+/**
+ * Lê o cache. Tolerante: ausente, corrompido ou entrada com shape inesperado
+ * → ignorado (a entrada some e é buscada de novo na Brevo), nunca lança. O
+ * custo de perder o cache é só refazer GETs, nunca um número errado.
+ */
+export function readNovosSentStatsCache(baseDir: string = CLARICE_BASE): NovosSentStatsCache {
+  const path = novosSentStatsCachePath(baseDir);
+  if (!existsSync(path)) return emptyNovosSentStatsCache();
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as { campaigns?: unknown };
+    const out = emptyNovosSentStatsCache();
+    if (parsed?.campaigns && typeof parsed.campaigns === "object") {
+      for (const [id, raw] of Object.entries(parsed.campaigns as Record<string, unknown>)) {
+        const e = raw as Partial<NovosSentStatsCacheEntry> | null;
+        if (e && typeof e.name === "string" && typeof e.sent === "number" && e.sent > 0) {
+          out.campaigns[id] = { name: e.name, sent: e.sent };
+        }
+      }
+    }
+    return out;
+  } catch {
+    return emptyNovosSentStatsCache();
+  }
+}
+
+export function writeNovosSentStatsCache(cache: NovosSentStatsCache, baseDir: string = CLARICE_BASE): void {
+  mkdirSync(baseDir, { recursive: true });
+  writeFileAtomic(novosSentStatsCachePath(baseDir), JSON.stringify(cache, null, 2) + "\n");
+}
+
 /**
  * Reconcilia `sentCount` (acumulador local) contra a soma real das campanhas
  * do grupo `novos` já enviadas na Brevo (#4788). PURA — recebe a lista de
