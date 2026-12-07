@@ -118,6 +118,12 @@ export DIARIA_SESSION_KIND=continuo
 source "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib/claude-binary-preflight.sh"
 claude_binary_preflight
 
+# #14950: `--settings` que desliga os plugins sincronizados da conta só no
+# spawn do `claude -p` (o corte de conectores claude.ai é o
+# `ENABLE_CLAUDEAI_MCP_SERVERS=false` exportado DENTRO do subshell de cada elo).
+# shellcheck source=./lib/headless-context-trim.sh
+source "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib/headless-context-trim.sh"
+
 # shellcheck source=./lib/free-quota-exhaustion.sh
 source "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib/free-quota-exhaustion.sh"
 
@@ -669,9 +675,11 @@ for MODEL in "${MODELS[@]}"; do
           exit 97
         fi
       done
+      export ENABLE_CLAUDEAI_MCP_SERVERS=false  # #14950: só neste subshell
       timeout "$TIMEOUT" \
       claude -p \
         --model "$SUBSCRIPTION_LANE_CLAUDE_MODEL" \
+        --settings "$HEADLESS_TRIM_SETTINGS_JSON" \
         --allowedTools "$TOOLS" \
         ${ATTEMPT_EFFORT:+--effort "$ATTEMPT_EFFORT"} 2> "$ATTEMPT_LOG"
     ); exit "${PIPESTATUS[1]}")  # #12012: rc do claude, não do printf (ver ramo codex acima)
@@ -690,9 +698,11 @@ for MODEL in "${MODELS[@]}"; do
       # lembrar que ele está PROTEGENDO um caminho que não existe ainda.
       export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL"
       export CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000
+      export ENABLE_CLAUDEAI_MCP_SERVERS=false  # #14950: só neste subshell
       timeout "$TIMEOUT" \
       claude -p \
         --model "$MODEL" \
+        --settings "$HEADLESS_TRIM_SETTINGS_JSON" \
         --allowedTools "$TOOLS" \
         --max-budget-usd "$BUDGET" \
         ${EFFORT:+--effort "$EFFORT"} 2> "$ATTEMPT_LOG"

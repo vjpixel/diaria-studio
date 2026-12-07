@@ -129,7 +129,14 @@ export function planUseMelhorDispatchFrom(input: UseMelhorPlanInput): UseMelhorD
       level: "info",
     };
   }
-  if (!state.item) return { status: "skip", reason: state.reason ?? "sem item USE MELHOR elegível" };
+  if (!state.item) {
+    return {
+      status: "skip",
+      reason: state.reason ?? "sem item USE MELHOR elegível",
+      // #14956: omissão decidida pelo editor (`editor_off`) é esperada — info, não warn.
+      ...(state.editor_off === true && { level: "info" as const }),
+    };
+  }
   if (input.reviewedMd === null || input.approved === null) {
     return {
       status: "skip",
