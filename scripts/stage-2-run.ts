@@ -55,13 +55,19 @@
  * `resume`): as duas Clarices dividem um orçamento de 540 s por chamada (a
  * Bash tool corta em 10 min), e quando a da newsletter deixa menos de 480 s o
  * runner devolve exit 3 com `rerunArgs: ["--social-clarice-only"]`, e a do
- * social roda numa chamada própria (#14093). O runner usa só o caminho REST: script Node não chama o MCP
+ * social roda numa chamada própria (#14093) — o exit 6 dele vira pendência
+ * registrada (#15017, abaixo), não o `resume` da newsletter. O runner usa só o caminho REST: script Node não chama o MCP
  * `mcp__clarice__correct_text` (1.491 das 1.510 tentativas de 20/10-25/11 já
  * eram REST).
  *
- * Clarice do social: qualquer falha, inclusive o exit 6, é HALT (code 2) — o
- * `clarice-pending resume` do Stage 4 só cobre a newsletter, então o social
- * nunca segue sem Clarice em silêncio. Retomada: `--phase post-humanize
+ * Clarice do social (#15017): exit 6 (`clarice_unavailable`, inclusive o teto
+ * de 480 s estourado) vira PENDÊNCIA registrada, equivalente ao skip da
+ * newsletter: `check-humanizer-social.ts --record-clarice-pending` (#13848)
+ * grava a pendência no `.humanizer-run.json`, o texto fica o humanizado, o
+ * gate do Stage 2 recebe o aviso e o invariante `social-clarice-pending` o
+ * repete no gate do Stage 4. Nunca silencioso: se o registro falhar, é HALT.
+ * Exit 2/3/5 seguem HALT (code 2), como na newsletter. Retomada (halt, ou a
+ * API de volta com a pendência aberta): `--phase post-humanize
  * --social-clarice-only [--deadline-ms N]` (refaz só a Clarice do social, teto
  * normal ou o override). `--no-gates` do pre-dispatch fica gravado no estado e
  * vale nos re-runs.
@@ -930,8 +936,9 @@ export type SocialClaricePlan = { mode: "inline"; deadlineMs: number } | { mode:
  * na mesma chamada quando o que sobra do orçamento da fase ainda cabe o teto
  * inteiro (`baseDeadlineMs`, 480 s); senão vai para uma chamada Bash própria
  * (`--social-clarice-only`), com o teto inteiro, como antes do runner. Nunca
- * recebe uma sobra encolhida: o social não tem `resume` no Stage 4 e estourar
- * o teto é halt. No dia rápido (newsletter abaixo de 60 s) nada muda.
+ * recebe uma sobra encolhida: o social não tem `resume` automático no Stage 4
+ * e estourar o teto deixa a Clarice dele pendente (#15017). No dia rápido
+ * (newsletter abaixo de 60 s) nada muda.
  */
 export function planSocialClarice(baseDeadlineMs: number, newsletterElapsedMs: number): SocialClaricePlan {
   const remainingMs = CLARICE_PHASE_BUDGET_MS - Math.max(0, newsletterElapsedMs);
@@ -946,6 +953,9 @@ function failureLine(stdout: string): string {
   }
   return "";
 }
+
+/** Início do aviso de gate da Clarice pendente no social (#15017); sai do estado quando ela roda. */
+export const SOCIAL_CLARICE_PENDING_WARN = "⚠️  Clarice não rodou no social";
 
 const CLARICE_HALT_REASON: Record<number, string> = {
   2: "CLARICE_API_KEY ausente",
@@ -1107,6 +1117,9 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       String(socialDeadline),
     ]);
     let clariceNote: string | undefined;
+    /** Desfecho do exit 6 no social (#15017): vira pendência registrada, não halt. */
+    let socialPendingDetail: string | undefined;
+    const degradedHint = deadline.degraded ? " (o ping real da Clarice já tinha falhado no Stage 0: API degradada hoje)" : "";
     if (r.code === 0) {
       const corrected = readFileSync(ctx.p("_internal/03-clarice-corrected.md"), "utf8");
       if (!socialHeadersOk(corrected, st.destaqueCount)) {
@@ -1124,20 +1137,24 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
         ctx.e("_internal/03-social-clarice-diff.md"),
         ctx.e("_internal/03-social-pre-humanizador.md"),
       ]);
-    } else {
-      // Social sem Clarice nunca vira skip silencioso (review da #14084): o
-      // `clarice-pending resume` do Stage 4 cobre só a newsletter, então
-      // qualquer falha aqui — inclusive o exit 6 — é halt, como no playbook
-      // (retry 3x + abort). A newsletter já ficou resolvida acima; a retomada
-      // refaz só esta Clarice.
-      const why =
-        r.code === 6
-          ? `Clarice indisponível no social (clarice_unavailable, teto ${Math.round(socialDeadline / 1000)}s)`
-          : (CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`);
+    } else if (r.code === 6) {
+      // #15017: Clarice fora do ar no social (exit 6, `clarice_unavailable`,
+      // inclusive o teto de 480 s estourado) vira PENDÊNCIA registrada, como a
+      // da newsletter (`clarice-pending skip`), em vez de halt: o halt deixava
+      // o stage sem sentinel e as Etapas 3 e 4 por rodar. Não é skip
+      // silencioso (review da #14084): a pendência vai para o
+      // `.humanizer-run.json` (`--record-clarice-pending`, #13848), o
+      // invariante `social-clarice-pending` a leva ao gate do Stage 4 e a nota
+      // abaixo a leva ao gate do Stage 2. O texto fica o humanizado.
       const detail = failureLine(r.stdout);
-      // Dia degradado (#14093): o halt segue (o social nunca pula a Clarice em
-      // silêncio), mas o banner diz que o ping real do Stage 0 já tinha falhado.
-      const degradedHint = deadline.degraded ? " (o ping real da Clarice já tinha falhado no Stage 0: API degradada hoje)" : "";
+      socialPendingDetail = `exit 6 clarice_unavailable, teto ${Math.round(socialDeadline / 1000)}s${detail ? ` — ${detail}` : ""}`;
+    } else {
+      // Exit 2/3/5 (chave ausente, HTTP/rede/sonda vazia, staleness) segue
+      // halt, como na newsletter. A newsletter já ficou resolvida acima; a
+      // retomada refaz só esta Clarice.
+      const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;
+      const detail = failureLine(r.stdout);
+      // Dia degradado (#14093): o banner diz que o ping real do Stage 0 já tinha falhado.
       return halt(
         ctx,
         `social: ${why}${detail ? ` — ${detail}` : ""}${degradedHint}`,
@@ -1155,18 +1172,47 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       "--edition-dir",
       ctx.dirArg,
     ]);
-    ctx.soft("check-humanizer-social --record-run clarice", "scripts/check-humanizer-social.ts", [
-      "--record-run",
-      "--step",
-      "clarice",
-      "--pre",
-      ctx.e("_internal/03-social-post-humanizador.md"),
-      "--post",
-      ctx.e("03-social.md"),
-      "--edition-dir",
-      ctx.dirArg,
-      ...(clariceNote ? ["--note", clariceNote] : []),
-    ]);
+    if (socialPendingDetail !== undefined) {
+      // A pendência exige a prova do humanizador gravada logo acima; sem ela
+      // (ou com o registro recusado) não há pendência a mostrar no gate, e o
+      // social nunca segue sem Clarice em silêncio: volta a ser halt.
+      const rec = ctx.run("check-humanizer-social --record-clarice-pending", "scripts/check-humanizer-social.ts", [
+        "--record-clarice-pending",
+        "--reason",
+        "clarice_unavailable",
+        "--detail",
+        socialPendingDetail,
+        "--edition-dir",
+        ctx.dirArg,
+      ]);
+      if (rec.code !== 0) {
+        return halt(
+          ctx,
+          `social: Clarice indisponível (${socialPendingDetail}) e a pendência não foi registrada (check-humanizer-social --record-clarice-pending exit ${rec.code}: ${(rec.stderr || rec.stdout).trim().slice(0, 300)})${degradedHint}`,
+          `responder 'retry' (re-rodar npx tsx scripts/stage-2-run.ts --phase post-humanize --edition ${ctx.opts.edition} --social-clarice-only) ou 'abort'`,
+        );
+      }
+      clarice.social = "unavailable-skipped";
+      ctx.gateNotes.push(
+        `${SOCIAL_CLARICE_PENDING_WARN} (${socialPendingDetail})${degradedHint}: pendência registrada (#15017), texto humanizado mantido. ` +
+          `Com a API de volta: npx tsx scripts/stage-2-run.ts --phase post-humanize --edition ${ctx.opts.edition} --social-clarice-only; ` +
+          "o Stage 4 repete o aviso (social-clarice-pending).",
+      );
+      ctx.log("warn", "clarice_social_pending", { reason: "clarice_unavailable", detail: socialPendingDetail, resumable: true });
+    } else {
+      ctx.soft("check-humanizer-social --record-run clarice", "scripts/check-humanizer-social.ts", [
+        "--record-run",
+        "--step",
+        "clarice",
+        "--pre",
+        ctx.e("_internal/03-social-post-humanizador.md"),
+        "--post",
+        ctx.e("03-social.md"),
+        "--edition-dir",
+        ctx.dirArg,
+        ...(clariceNote ? ["--note", clariceNote] : []),
+      ]);
+    }
     ctx.soft("check-humanizer-social --write", "scripts/check-humanizer-social.ts", ["--write", "--edition-dir", ctx.dirArg]);
   }
 
@@ -1181,7 +1227,16 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
     },
     // Os avisos desta fase são todos da Clarice; somados aos de uma rodada
     // anterior (a retomada `--social-clarice-only` não refaz a newsletter).
-    clariceWarns: [...new Set([...(st.clariceWarns ?? []), ...ctx.gateNotes])],
+    // A pendência do social de uma rodada anterior sai quando a Clarice dele
+    // rodou agora (#15017): o gate não pode mostrar pendência já resolvida.
+    clariceWarns: [
+      ...new Set([
+        ...(st.clariceWarns ?? []).filter(
+          (w) => !(ctx.social && clarice.social && clarice.social !== "unavailable-skipped" && w.startsWith(SOCIAL_CLARICE_PENDING_WARN)),
+        ),
+        ...ctx.gateNotes,
+      ]),
+    ],
     postChecksDone: false,
   });
   return result(ctx, 0, { mode: st.mode, nextPhase: "post-checks", clarice });

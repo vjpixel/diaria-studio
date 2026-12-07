@@ -250,9 +250,22 @@ function isAutoReply(msg: ReplyMessage, normBody: string): string | null {
   return null;
 }
 
+/**
+ * Junta a quebra de linha SIMPLES (hard wrap de ~72 colunas do `text/plain`) com um espaço e mantém a
+ * quebra de parágrafo (linha em branco) como `\n\n` (#15024). As regras usam `[^.!?\n]` entre verbo e
+ * objeto; sem isso, "Favor deletar meu contato de todos os\nseus bancos de dados." perdia o
+ * `data_deletion` e "não quero mais\nreceber" deixava de ser saída.
+ */
+export function unwrapSoftLineBreaks(text: string): string {
+  return text
+    .split(/\n[ \t]*\n\s*/)
+    .map((p) => p.replace(/[ \t]*\n[ \t]*/g, " "))
+    .join("\n\n");
+}
+
 export function classifyReply(msg: ReplyMessage): ReplyClassification {
   const cleaned = stripQuoted(msg.body);
-  const norm = normalizeText(cleaned).trim();
+  const norm = unwrapSoftLineBreaks(normalizeText(cleaned).trim());
   const out = (kind: ReplyKind, reason: string, data_deletion = false): ReplyClassification => ({
     kind,
     reason,
