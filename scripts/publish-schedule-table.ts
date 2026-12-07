@@ -11,7 +11,8 @@
  *
  * Exit: 0 tabela sem aviso; 1 tabela com aviso de espaçamento; 2 uso/leitura.
  * Store ausente vira tabela sem aquelas células (o vertical ainda não
- * registrado sai com o horário configurado, `previsto`); store ilegível é erro.
+ * registrado sai com o horário configurado, `previsto`, exceto em edição sem
+ * vídeo, #15056); store ilegível é erro.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +21,7 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { buildScheduleTable, renderScheduleTableMarkdown } from "./lib/diaria/publish-schedule-table.ts";
 import { listShortsRegistryFiles, readShortsRegistry } from "./lib/diaria/shorts-published-store.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -57,7 +59,8 @@ function main(): void {
   const dir = i >= 0 && argv[i + 1] ? resolve(argv[i + 1]) : resolve(ROOT, editionDir(aammdd));
   try {
     const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
-    const table = buildScheduleTable({ aammdd, config, ...readScheduleTableStores(dir, aammdd) });
+    // #15056: edição sem vídeo não mostra o vertical previsto nem avisa espaçamento com ele.
+    const table = buildScheduleTable({ aammdd, config, ...readScheduleTableStores(dir, aammdd), noVideo: isNoVideoEdition(dir) });
     if (argv.includes("--json")) process.stdout.write(JSON.stringify(table, null, 2) + "\n");
     else process.stdout.write(renderScheduleTableMarkdown(table) + "\n");
     process.exit(table.warnings.length ? 1 : 0);

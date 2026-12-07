@@ -12,9 +12,11 @@ nada que seja do editor.
 
 **Consulta feita em 06/12/2026**, só em páginas públicas: site institucional,
 central de ajuda (GitBook, lida pela versão `.md` de cada artigo) e o
-repositório público da skill que a própria central de ajuda indica. Nada foi
-lido da área logada (`app.nextagsai.com.br`), por regra da unidade e pelo
-princípio de ToS do `CLAUDE.md`.
+repositório público da skill que a própria central de ajuda indica. Esse
+primeiro levantamento não leu a área logada (`app.nextagsai.com.br`), por
+regra da unidade e pelo princípio de ToS do `CLAUDE.md`. As leituras feitas
+depois dentro da conta estão datadas nas seções "Referência da API" (Swagger,
+06/12/2026) e "Comentários QUIZ e AULA" (estado do painel, 07/12/2026).
 
 ## Resumo
 
@@ -269,8 +271,11 @@ texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
 
 ## Comentários QUIZ e AULA (#15001)
 
-Quem comenta uma palavra-chave num post do Instagram ou do TikTok recebe por DM
-o link correspondente. Um emissor UTM por palavra e por rede em
+Quem comenta uma palavra-chave num post do Instagram recebe por DM o link
+correspondente. O TikTok ainda não tem essa automação: em 07/12/2026 o painel
+só oferecia automação de comentário do Instagram (ver o estado do painel
+abaixo), e os links de TikTok da tabela ficam prontos para quando houver. Um
+emissor UTM por palavra e por rede em
 `utm-registry.ts` (`UTM_EMITTERS`, ids `{rede}-nextags-{palavra}-15001`), com
 `utm_medium=nextags` e a palavra no `utm_campaign`, para não colapsar com a
 captação nem com a mensagem "edição". Links para colar no painel
@@ -293,12 +298,18 @@ saem com `noSignupExpected` e o `/utms` não acusa falta de conversão.
 
 Estado no painel (07/12/2026): as automações "QUIZ nivel-ia" e "AULA
 delegueclaude" estão ativas (qualquer post ou reel, "contém a palavra", DM com o
-link de Instagram). A genérica "Link diar.ia.br" ignora comentários com `quiz`
-ou `aula`, para não mandar duas DMs. O Instagram conectado na NexTags é o
-**@vjpixel**, não o @diar.ia.br: as três regras valem para os posts do @vjpixel,
-por decisão do editor. O canal TikTok aparece como conectado, mas Ferramentas só
-oferece automação de comentários do Instagram. Falta testar a DM a partir de
-outra conta.
+link de Instagram). A "Link diar.ia.br" é a automação genérica da captação
+(caso 1 acima: a DM com o link de cadastro, `captacao-comentario`); ela ignora
+comentários com `quiz` ou `aula`, para não mandar duas DMs. O Instagram
+conectado na NexTags é o **@vjpixel**, não o @diar.ia.br: as três regras valem
+para os posts do @vjpixel, por decisão do editor. O canal TikTok aparece como
+conectado, mas Ferramentas só oferece automação de comentários do Instagram.
+Falta testar a DM a partir de outra conta.
+
+O `utm_source=instagram` não separa @vjpixel de @diar.ia.br: o clique e o
+cadastro das três automações saem com o mesmo triplo nas duas contas. Se o
+canal passar para o @diar.ia.br, registrar aqui a data da troca, para a medição
+de antes e depois ser separada por data.
 
 ## Referência da API (lida dentro da conta, 06/12/2026)
 
@@ -363,7 +374,9 @@ Por quê:
 
 1. Testar as automações QUIZ e AULA (#15001) de outra conta e decidir se o
    canal Instagram passa para o @diar.ia.br.
-2. Escolher a palavra-chave e o texto da DM (mensagem pública da marca).
+2. Na captação (caso 1, automação "Link diar.ia.br"): revisar a palavra-chave
+   e o texto da DM, que são mensagem pública da marca. QUIZ e AULA já têm
+   palavra e texto definidos.
 3. Decidir se o CTA "comente X" entra na legenda diária e em quais posts.
 4. Decidir manter ou cancelar até 03/01/2027 com a métrica acima.
 
