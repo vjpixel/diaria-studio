@@ -218,11 +218,11 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
   }
 
   it("pondera apenas test/ pela metade nos dois limiares (#14112)", () => {
-    // #14931: no caminho geral, acima do limiar de 500 a faixa é `high`
-    // (até 1500); no overnight segue `max` a partir de 1000.
+    // #14931/#14984: acima do piso de cada caminho (500 geral, 1000
+    // overnight) a faixa é `high` até 1500 nos dois.
     for (const [branch, threshold, above] of [
       ["develop/fix-14112", EFFORT_DIFF_LINE_THRESHOLD, "high"],
-      ["overnight/fix-14112", OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD, "max"],
+      ["overnight/fix-14112", OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD, "high"],
     ] as const) {
       for (const [codeLines, testLines, expected] of [
         [200, (threshold - 200) * 2 - 1, "low"], // meia linha abaixo
@@ -378,21 +378,31 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
     assert.equal(diffChecked, true, "#6393: overnight passou a checar o diff, diferente do comportamento pré-#6393");
   });
 
-  it("#6393: branch overnight/* com diff GRANDE (>= limiar overnight) → max, reason branch_overnight_diff_grande", () => {
+  it("#14984: branch overnight/* com diff MÉDIO (1100, entre 1000 e 1500) → high, reason branch_overnight_diff_medio", () => {
     const execFn = (_cmd: string, args: string[]) => {
-      if (args.includes("additions,deletions,files")) return JSON.stringify({ additions: 700, deletions: 400 }); // 1100 >= 1000
+      if (args.includes("additions,deletions,files")) return JSON.stringify({ additions: 700, deletions: 400 }); // 1100
       return "overnight/fix-1234\n";
     };
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
-    assert.equal(result.effort, "max");
-    assert.equal(result.reason, "branch_overnight_diff_grande");
+    assert.equal(result.effort, "high");
+    assert.equal(result.reason, "branch_overnight_diff_medio");
   });
 
-  it("#6393: branch overnight/* com diff exatamente no limiar overnight (1000) → max (limiar é exclusivo, mesma semântica do geral)", () => {
+  it("#6393/#14984: branch overnight/* com diff exatamente no limiar overnight (1000) → high (piso exclusivo do low, mesma semântica do geral)", () => {
     const execFn = (_cmd: string, args: string[]) => {
       if (args.includes("additions,deletions,files")) {
         return JSON.stringify({ additions: OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD, deletions: 0 });
       }
+      return "overnight/fix-1234\n";
+    };
+    const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
+    assert.equal(result.effort, "high");
+    assert.equal(result.reason, "branch_overnight_diff_medio");
+  });
+
+  it("#6393/#14984: branch overnight/* com diff GRANDE (> 1500) → max, reason branch_overnight_diff_grande", () => {
+    const execFn = (_cmd: string, args: string[]) => {
+      if (args.includes("additions,deletions,files")) return JSON.stringify({ additions: 1200, deletions: 400 }); // 1600 > 1500
       return "overnight/fix-1234\n";
     };
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
@@ -425,9 +435,20 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
       assert.match(result.warning, /não usa o prefixo overnight\//);
     });
 
-    it("diff grande (>= limiar overnight) → max, reason sessao_overnight_ativa_diff_grande, COM warning", () => {
+    it("diff médio (1100) → high, reason sessao_overnight_ativa_diff_medio, COM warning (#14984)", () => {
       const execFn = (_cmd: string, args: string[]) => {
         if (args.includes("additions,deletions,files")) return JSON.stringify({ additions: 700, deletions: 400 });
+        return "fix-3321-branch-naming\n";
+      };
+      const result = resolveEffort("https://github.com/o/r/pull/1", execFn, activeRound);
+      assert.equal(result.effort, "high");
+      assert.equal(result.reason, "sessao_overnight_ativa_diff_medio");
+      assert.match(result.warning, /não usa o prefixo overnight\//);
+    });
+
+    it("diff grande (> 1500) → max, reason sessao_overnight_ativa_diff_grande, COM warning", () => {
+      const execFn = (_cmd: string, args: string[]) => {
+        if (args.includes("additions,deletions,files")) return JSON.stringify({ additions: 1200, deletions: 400 });
         return "fix-3321-branch-naming\n";
       };
       const result = resolveEffort("https://github.com/o/r/pull/1", execFn, activeRound);
@@ -465,10 +486,19 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
       assert.equal(result.effort, "low");
     });
 
-    it("overnight grande (1100 >= 1000) → max", () => {
+    it("overnight médio (1100 >= 1000) → high (#14984)", () => {
       const result = resolveEffort(
         "https://github.com/o/r/pull/1",
         execFnFor("overnight/fix-1\n", { additions: 1100, deletions: 0 }),
+        noActiveRound,
+      );
+      assert.equal(result.effort, "high");
+    });
+
+    it("overnight grande (1700 > 1500) → max (#14984)", () => {
+      const result = resolveEffort(
+        "https://github.com/o/r/pull/1",
+        execFnFor("overnight/fix-1\n", { additions: 1700, deletions: 0 }),
         noActiveRound,
       );
       assert.equal(result.effort, "max");
@@ -524,7 +554,8 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
 // < 500 → low (1 agente); 500 a 1500 inclusive → high (2 agentes); > 1500 ou
 // tamanho desconhecido → max (frota de 5). Bordas travadas com números
 // LITERAIS (não relativos às constantes), pra uma troca de constante não
-// mascarar regressão na regra. O overnight não muda (limiar 1000, low/max).
+// mascarar regressão na regra. O overnight ganhou a mesma faixa `high` a
+// partir do próprio piso de 1000 no #14984 (bloco final deste describe).
 describe("resolveEffort — três faixas do caminho geral (#14931)", () => {
   function execFnFor(branch: string, diff: Record<string, unknown> | null) {
     return (_cmd: string, args: string[]) => {
@@ -587,15 +618,46 @@ describe("resolveEffort — três faixas do caminho geral (#14931)", () => {
     assert.equal(result.reason, "default");
   });
 
-  it("overnight NÃO ganha a faixa high: 999 → low, 1000/1500 → max", () => {
-    const on = (lines: number) =>
-      resolveEffort("https://github.com/o/r/pull/1", execFnFor("overnight/fix-1\n", { additions: lines, deletions: 0 }), noActiveRound).effort;
-    assert.equal(on(999), "low");
-    assert.equal(on(1000), "max");
-    assert.equal(on(1500), "max");
-    // sessão overnight ativa (sem prefixo) segue a mesma regra
-    const ativa = resolveEffort("https://github.com/o/r/pull/1", execFnFor("fix-x\n", { additions: 1200, deletions: 0 }), activeRound);
-    assert.equal(ativa.effort, "max");
+  // #14984 (decisão do editor, 07/12/2026): o overnight ganha a faixa `high`
+  // de 1000 a 1500, restaurando a premissa do #6393 (overnight nunca mais
+  // caro que develop no mesmo tamanho de diff). Bordas com números literais.
+  for (const [lines, effort, reason] of [
+    [999, "low", "branch_overnight"],
+    [1000, "high", "branch_overnight_diff_medio"],
+    [1200, "high", "branch_overnight_diff_medio"],
+    [1500, "high", "branch_overnight_diff_medio"],
+    [1501, "max", "branch_overnight_diff_grande"],
+  ] as const) {
+    it(`#14984: overnight ${lines} linhas → ${effort} (${reason})`, () => {
+      const result = resolveEffort(
+        "https://github.com/o/r/pull/1",
+        execFnFor("overnight/fix-1\n", { additions: lines, deletions: 0 }),
+        noActiveRound,
+      );
+      assert.equal(result.effort, effort);
+      assert.equal(result.reason, reason);
+    });
+  }
+
+  it("#14984: sessão overnight ativa (sem prefixo) segue as mesmas bordas", () => {
+    const ativa = (lines: number) =>
+      resolveEffort("https://github.com/o/r/pull/1", execFnFor("fix-x\n", { additions: lines, deletions: 0 }), activeRound);
+    assert.equal(ativa(1200).effort, "high");
+    assert.equal(ativa(1200).reason, "sessao_overnight_ativa_diff_medio");
+    assert.equal(ativa(1501).effort, "max");
+    assert.equal(ativa(1501).reason, "sessao_overnight_ativa_diff_grande");
+  });
+
+  // O invariante do #6393 que o #14984 restaura: para todo tamanho conhecido,
+  // o overnight nunca recebe mais agentes que o caminho geral.
+  it("#14984: overnight nunca mais caro que o geral no mesmo diff (varredura 0..2000)", () => {
+    const rank: Record<string, number> = { low: 1, high: 2, max: 5 };
+    for (let lines = 0; lines <= 2000; lines += 50) {
+      const diff = { additions: lines, deletions: 0 };
+      const on = resolveEffort("https://github.com/o/r/pull/1", execFnFor("overnight/fix-1\n", diff), noActiveRound).effort;
+      const ge = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", diff), noActiveRound).effort;
+      assert.ok(rank[on] <= rank[ge], `${lines} linhas: overnight ${on} > geral ${ge}`);
+    }
   });
 });
 

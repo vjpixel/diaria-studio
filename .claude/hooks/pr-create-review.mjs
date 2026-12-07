@@ -67,8 +67,9 @@
 //     (260827) deixaram de resolver `low` incondicional: cada um passa por
 //     `resolveOvernightDiffEffort`, que compara o tamanho do diff contra
 //     `OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD` (1000, maior que o limiar geral
-//     de propósito — overnight continua mais barato que develop no mesmo
-//     tamanho de diff, só deixou de ser barato incondicional). O guard de
+//     de propósito — overnight nunca paga mais que develop no mesmo tamanho
+//     de diff, só deixou de ser barato incondicional; desde #14984, `high`
+//     de 1000 a 1500 e `max` acima, o mesmo teto do caminho geral). O guard de
 //     sessão ativa existe porque naming é convenção frágil (incidente #3321,
 //     260710: ~50 PRs, zero com o prefixo, gating nunca disparou a noite
 //     inteira);
@@ -385,8 +386,9 @@ export const EFFORT_DIFF_LINE_THRESHOLD = 500;
  *   - diff > 1500, ou tamanho desconhecido → `max` (frota de 5).
  * O limite é INCLUSIVO do lado do `high` (1500 → `high`, 1501 → `max`); o
  * peso 0,5 de `test/` (#14112) vale igual, então 1500,5 linhas ponderadas já
- * é `max`. O caminho overnight (`OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD`) NÃO
- * usa esta faixa: segue `low`/`max` com limiar 1000. A issue de
+ * é `max`. O caminho overnight usa o MESMO teto desde o #14984, com piso
+ * próprio: `low` abaixo de `OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD` (1000),
+ * `high` de 1000 a 1500, `max` acima. A issue de
  * acompanhamento (2 semanas de taxa de bugs pós-merge) decide se o teto volta.
  */
 export const MAX_EFFORT_DIFF_LINE_THRESHOLD = 1500;
@@ -409,6 +411,15 @@ export const MAX_EFFORT_DIFF_LINE_THRESHOLD = 1500;
  * dos PRs overnight reais (tipicamente pequenos: 1 issue, 1-2 arquivos) sem
  * abrir mão do gate pro PR grande mergeado sozinho de madrugada, que é
  * exatamente o buraco que a issue fecha.
+ *
+ * #14984 (261207): o #14931 deu ao caminho geral a faixa `high` (2 agentes)
+ * de 500 a 1500 e deixou o overnight em `max` a partir de 1000 — de 1000 a
+ * 1500 o overnight passou a pagar a frota de 5 enquanto o develop pagava 2,
+ * invertendo a premissa acima. Decisão do editor (07/12/2026): o overnight
+ * ganha a mesma faixa `high` de 1000 a `MAX_EFFORT_DIFF_LINE_THRESHOLD`
+ * (1500, inclusive), `max` só acima disso. Resultado: abaixo de 1000 o
+ * overnight segue mais barato que o develop (`low` contra `high` entre 500 e
+ * 999); de 1000 em diante os dois pagam igual.
  *
  * Fail-direction do caminho overnight continua deliberadamente mais barata
  * que a do caminho geral: tamanho de diff DESCONHECIDO (gh indisponível, JSON
@@ -463,12 +474,14 @@ function getDiffLineCount(num, execFn, timeoutMs = 10_000) {
 }
 
 /**
- * #6393: decide low/max para um caminho COM sinal de overnight (branch
+ * #6393: decide low/high/max (`high` desde o #14984) para um caminho COM sinal de overnight (branch
  * `overnight/*` ou sessão ativa), agora que esse caminho também olha o
  * tamanho do diff em vez de curto-circuitar sempre em `low`. Limiar PRÓPRIO
  * (`OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD`, ver docblock da constante) — maior
- * que o do caminho geral, de propósito. Diff CONHECIDO e ≥ limiar → `max`
- * (`reason` recebe o sufixo `_diff_grande`); diff pequeno OU tamanho
+ * que o do caminho geral, de propósito. Diff CONHECIDO de 1000 a
+ * `MAX_EFFORT_DIFF_LINE_THRESHOLD` (1500, inclusive) → `high`, sufixo
+ * `_diff_medio` (#14984); acima disso → `max`, sufixo `_diff_grande`;
+ * diff pequeno OU tamanho
  * DESCONHECIDO (`getDiffLineCount` retornou `null`) → `low`, com o `reason`
  * BASE inalterado — overnight preserva o viés histórico de "não sei o
  * tamanho, confia no desconto" que já tinha antes desta issue (diferente do
@@ -479,10 +492,15 @@ function getDiffLineCount(num, execFn, timeoutMs = 10_000) {
  * acima).
  */
 function resolveOvernightDiffEffort(diffLineCount, baseReason) {
-  if (diffLineCount !== null && diffLineCount >= OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD) {
-    return { effort: "max", reason: `${baseReason}_diff_grande` };
+  if (diffLineCount === null || diffLineCount < OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD) {
+    return { effort: "low", reason: baseReason };
   }
-  return { effort: "low", reason: baseReason };
+  // #14984: faixa `high` (2 agentes) de 1000 a 1500 inclusive, o mesmo teto
+  // do caminho geral — overnight nunca paga mais que develop no mesmo diff.
+  if (diffLineCount <= MAX_EFFORT_DIFF_LINE_THRESHOLD) {
+    return { effort: "high", reason: `${baseReason}_diff_medio` };
+  }
+  return { effort: "max", reason: `${baseReason}_diff_grande` };
 }
 
 /**
@@ -535,8 +553,10 @@ function resolveOvernightDiffEffort(diffLineCount, baseReason) {
  *
  * `reason` (#4252, ramos de tamanho reformulados em #4813; ramos de overnight
  * reformulados em #6393): código curto e estável identificando QUAL ramo
- * decidiu — `pr_sem_numero` | `branch_overnight` | `branch_overnight_diff_grande` |
- * `sessao_overnight_ativa` | `sessao_overnight_ativa_diff_grande` |
+ * decidiu — `pr_sem_numero` | `branch_overnight` |
+ * `branch_overnight_diff_medio` (#14984, effort `high`) | `branch_overnight_diff_grande` |
+ * `sessao_overnight_ativa` | `sessao_overnight_ativa_diff_medio` (#14984) |
+ * `sessao_overnight_ativa_diff_grande` |
  * `diff_pequeno` | `diff_medio` (#14931, effort `high`) | `diff_grande` |
  * `default` | `estado_indeterminado` |
  * `orcamento_esgotado` (#10457: o prazo do hook — `deadlineAt` — acabou antes
@@ -546,10 +566,10 @@ function resolveOvernightDiffEffort(diffLineCount, baseReason) {
  * limiar) substituem o antigo `diff_trivial`; `default` agora significa
  * especificamente "tamanho DESCONHECIDO, caiu no fallback" — distinção que
  * existe pra instrumentação (`logEffortDecision`) conseguir separar "grande
- * de propósito" de "desconhecido, caiu no fallback". Os dois sufixos
- * `_diff_grande` (#6393) preservam o `reason` BASE do ramo overnight que
- * decidiu (naming, ver `resolveOvernightDiffEffort`) em vez de reusar
- * `diff_grande` do caminho geral — a instrumentação continua distinguindo
+ * de propósito" de "desconhecido, caiu no fallback". Os sufixos
+ * `_diff_grande` (#6393) e `_diff_medio` (#14984) preservam o `reason` BASE do
+ * ramo overnight que decidiu (naming, ver `resolveOvernightDiffEffort`) em vez
+ * de reusar `diff_grande`/`diff_medio` do caminho geral — a instrumentação continua distinguindo
  * "PR overnight grande" de "PR geral grande" sem precisar cruzar com o
  * branch/marker separadamente. Campo aditivo: nenhum teste existente
  * inspeciona o objeto inteiro (só `.effort`/`.warning`), então adicioná-lo não
@@ -627,7 +647,7 @@ export function resolveEffort(
     if (checkRoundActive(sessionId, { timeoutMs })) {
       // #6393: mesmo tratamento de tamanho de diff do ramo `overnight/*`
       // acima — o warning de naming (#3321) é ortogonal ao tamanho, então
-      // sai igual independente de o diff ter resolvido `low` ou `max`.
+      // sai igual independente de o diff ter resolvido `low`, `high` ou `max`.
       const diffLineCount = measureDiff();
       if (diffLineCount === undefined) return BUDGET_EXHAUSTED;
       const { effort, reason } = resolveOvernightDiffEffort(diffLineCount, "sessao_overnight_ativa");
