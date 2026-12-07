@@ -15,6 +15,10 @@
  * normaliza por ação (corrigir o token/config), então a issue cai no track
  * overnight e não em `fora-de-rodada`.
  *
+ * #14983: o mesmo alarme cobre o D1 que nem chega a ser consultado —
+ * credencial ausente com banco configurado ou `platform.config.json`
+ * ilegível (`reportD1Unavailable` em `d1-locks.ts`).
+ *
  * Fail-soft, sempre: o fallback local continua permitido (nunca bloqueia merge
  * legítimo por falha do D1). Falha do `gh` vira um evento `warn` no run-log,
  * nunca exceção. Erro TRANSITÓRIO (rede, timeout, 5xx, 429) não chega aqui:
@@ -73,6 +77,7 @@ export function buildD1LocksPermanentFinding(f: D1PermanentFailure): AlarmFindin
       "",
       `- Rodar \`npx tsx scripts/d1-locks-setup.ts --check\` em \`${host}\`.`,
       "- HTTP 403 7403 costuma ser `CLOUDFLARE_D1_TOKEN` ausente do `.env` (cai no `CLOUDFLARE_API_TOKEN`): `npm run sync-env` traz do Doppler (#14953).",
+      "- Credencial ausente (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_TOKEN`/`CLOUDFLARE_API_TOKEN`) com o banco configurado, ou `platform.config.json` ilegível, também caem aqui: o D1 nem é consultado (#14983). Mesmo remédio: `npm run sync-env` ou corrigir o JSON.",
       "- Enquanto não corrigir, mergear com `gh pr merge --match-head-commit` depois de `git fetch origin master`.",
       "",
       "A issue é reaberta se o erro voltar depois de fechada. Eventos no run-log: `d1_locks_permanent_error`.",
