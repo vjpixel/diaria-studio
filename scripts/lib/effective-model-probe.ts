@@ -18,8 +18,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { getIntArg, getStringArg } from "./cli-args.ts";
+import { getIntArg, getStringArg, isMainModule } from "./cli-args.ts";
 
 /** Par-alvo do coordenador do /diaria-overnight (#9530, decisão do editor 03/10/2026). */
 export const EXPECTED_MODEL = "claude-sonnet-5-5";
@@ -143,4 +142,4 @@ function main(): void {
   process.exit(r.effective ? (r.ok ? 0 : 2) : 1);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (isMainModule(import.meta.url)) main();
