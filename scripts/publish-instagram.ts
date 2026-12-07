@@ -66,6 +66,7 @@ import { decideResumeOrRetry, formatRetryOutsideDispatch, parseRetryIdList, retr
 import { extractPlatformSection, parseDestaqueHeaders } from "./lint-social-md.ts";
 import { selectSocialCardImageFile, missingSocialCardReason } from "./lib/select-social-card-image.ts"; // #4090 item 5, #12226
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #6005 Parte B
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib/extract-section.ts"; // #2834 fonte única (era duplicada aqui/publish-threads.ts/lint-social-md.ts); #4309 — extração do `## dN` + guard de scaffolding
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Instagram não renderiza markdown; #10441 ponto único do texto de post
 import {
@@ -1035,7 +1036,10 @@ async function main(): Promise<number | void> {
     // post single-image de sempre (`[imageUrl]`) — nunca bloqueia o canal
     // por causa do carrossel.
     // #9568: 4º post — carrossel de N slides (capa → p1..pN → CTA) ou [capa].
-    const imageUrls = umReady ? umReady.imageUrls : resolveCarouselImageUrls(images, d) ?? [imageUrl];
+    // #14893: carrossel desliza — capa com o indicador quando o flag está ligado.
+    const imageUrls = umReady
+      ? umReady.imageUrls
+      : resolveCarouselImageUrls(images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }) ?? [imageUrl];
 
     // #3817 — modo --schedule: enfileira no Worker em vez de publicar agora.
     // scheduled_at vem da MESMA fonte usada por Facebook/LinkedIn

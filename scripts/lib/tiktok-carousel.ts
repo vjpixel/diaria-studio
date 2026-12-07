@@ -177,9 +177,15 @@ export function buildTikTokTitle(title: string): string {
 export function resolveTikTokCarouselImages(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
+  /** #14893: capa com o indicador de deslize (`{d}_carousel_cover`, fallback `{d}_4x5`). */
+  opts: { swipeCover?: boolean } = {},
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
-  const { cover, slides } = carouselImageKeys(destaque);
-  const keys = [cover, slides.p1, slides.p2, slides.p3, TIKTOK_CAROUSEL_CTA_IMAGE_KEY];
+  const { cover, swipeCover, slides } = carouselImageKeys(destaque);
+  // #14893: com a flag ligada, a capa com o indicador de deslize entra no lugar
+  // da capa normal quando existe; sem ela, cai em `{d}_4x5` (mesma regra de
+  // `resolveCarouselImageUrls`). O slide final segue o CTA próprio do TikTok (#14859).
+  const coverKey = opts.swipeCover && images?.[swipeCover]?.url ? swipeCover : cover;
+  const keys = [coverKey, slides.p1, slides.p2, slides.p3, TIKTOK_CAROUSEL_CTA_IMAGE_KEY];
   const missing = keys.filter((k) => !images?.[k]?.url);
   if (missing.length === 0) return { ok: true, urls: keys.map((k) => images![k].url as string) };
   const ctaHint = missing.includes(TIKTOK_CAROUSEL_CTA_IMAGE_KEY)

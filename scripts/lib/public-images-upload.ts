@@ -223,6 +223,14 @@ export function imageSpecsFor(
         optional: true,
       })),
     ),
+    // #14893: capa PRÓPRIA do carrossel, com o indicador de deslize
+    // (`gen-social-card-4x5.ts`, só com o flag ligado). optional: ausente, os
+    // canais em carrossel caem no `d{N}_4x5` (`resolveCarouselImageUrls`).
+    ...["d1", "d2", ...(destaqueCount === 3 ? ["d3"] : [])].map((d) => ({
+      key: `${d}_carousel_cover`,
+      filename: `04-${d}-carousel-cover-4x5.jpg`,
+      optional: true,
+    })),
     // #9568: carrossel tipográfico do 4º post (USE MELHOR) — N slides
     // variável (capa → p1..pN → cta), só os slots de carimbo em dia
     // (`opts.useMelhorSlots`). optional: o 4º post é fail-soft

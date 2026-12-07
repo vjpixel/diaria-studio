@@ -24,7 +24,7 @@
  * imagem). Imprime JSON com os paths gerados.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { COLORS, FONTS } from "./shared/design-tokens.ts";
@@ -195,7 +195,9 @@ export function buildOverlaySvg(
    * esquerda dele. Só para card que é slide do MEIO de um carrossel e nunca é
    * publicado sozinho (os cards recompostos do carrossel semanal). O
    * `04-d{N}-4x5.jpg` diário NÃO usa: ele também sai como imagem única (X,
-   * Facebook, LinkedIn página), onde a seta mentiria.
+   * Facebook, LinkedIn página), onde a seta mentiria; a capa dos canais em
+   * carrossel é a cópia própria `04-d{N}-carousel-cover-4x5.jpg` (#14893,
+   * `generateCard({ carouselCover })`).
    */
   swipeIndicator = false,
 ): string {
@@ -324,7 +326,23 @@ export async function generateCard(
    * vence.
    */
   /** `swipeIndicator` (#14861): ver `buildOverlaySvg`. Só os cards recompostos do carrossel semanal ligam. */
-  opts: { fontSizeOverride?: number; outPath?: string; wrap?: OverlayWrap; kicker?: string; swipeIndicator?: boolean } = {},
+  /**
+   * `carouselCover` (#14893): capa PRÓPRIA do carrossel, com o indicador de
+   * deslize, gravada da MESMA arte e do MESMO título na mesma chamada (nunca
+   * fica defasada do card de imagem única). `enabled: true` grava
+   * `outPath` (default `04-{destaque}-carousel-cover-{ratio}.jpg`, ao lado do
+   * card); `enabled: false` APAGA a cópia velha desse path, pra que desligar o
+   * flag não deixe uma capa com seta no disco. Ausente = nada muda (os cards
+   * do semanal não têm capa de carrossel).
+   */
+  opts: {
+    fontSizeOverride?: number;
+    outPath?: string;
+    wrap?: OverlayWrap;
+    kicker?: string;
+    swipeIndicator?: boolean;
+    carouselCover?: { enabled: boolean; outPath?: string };
+  } = {},
 ): Promise<string | null> {
   // Ordem de preferência da fonte (decisão editorial 260727 — gerar duas vezes):
   //   1. 4:5 NATIVO — arte composta pro card, entra sem recorte nenhum;
@@ -347,9 +365,31 @@ export async function generateCard(
   // Imagem ocupa o card INTEIRO; o texto vem por cima, sobre o gradiente.
   const full = await sharp(src).resize(dims.w, dims.h, { fit: "cover", position: "top" }).toBuffer();
   const outOverlay = opts.outPath ?? resolve(editionDir, `04-${destaque}-${ratio}.jpg`);
+  const kicker = cover?.kicker ?? opts.kicker ?? "";
+  const overlay = (swipe: boolean) =>
+    Buffer.from(buildOverlaySvg(title, dateLabel, dims, opts.fontSizeOverride, kicker, opts.wrap, swipe));
   await sharp(full)
-    .composite([{ input: Buffer.from(buildOverlaySvg(title, dateLabel, dims, opts.fontSizeOverride, cover?.kicker ?? opts.kicker ?? "", opts.wrap, opts.swipeIndicator === true)), top: 0, left: 0 }])
+    .composite([{ input: overlay(opts.swipeIndicator === true), top: 0, left: 0 }])
     .jpeg({ quality: 88 })
     .toFile(outOverlay);
+  if (opts.carouselCover) {
+    // #14893: capa do carrossel = o mesmo card, com o indicador de deslize.
+    const coverPath = opts.carouselCover.outPath ?? resolve(editionDir, carouselSwipeCoverFilename(destaque, ratio));
+    if (opts.carouselCover.enabled) {
+      await sharp(full).composite([{ input: overlay(true), top: 0, left: 0 }]).jpeg({ quality: 88 }).toFile(coverPath);
+    } else {
+      rmSync(coverPath, { force: true });
+    }
+  }
   return outOverlay;
+}
+
+/**
+ * (#14893) Nome da capa do carrossel com o indicador de deslize, ao lado de
+ * `04-{destaque}-{ratio}.jpg`. Mesmo padrão da capa do 4º post
+ * (`04-um-carousel-cover-4x5.jpg`, #9568). O card sem sufixo segue sendo a
+ * imagem única (X, Facebook, LinkedIn página), sem a seta.
+ */
+export function carouselSwipeCoverFilename(destaque: string, ratio: CardRatio = "4x5"): string {
+  return `04-${destaque}-carousel-cover-${ratio}.jpg`;
 }

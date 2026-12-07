@@ -830,11 +830,19 @@ export function findOverflowingCarouselSlides(
 /**
  * Chaves esperadas em `06-public-images.json` (`images`) pra um destaque com
  * carrossel completo: capa (`{destaque}_4x5`, já existente antes deste
- * módulo) + os 4 slides sem foto.
+ * módulo) + os 4 slides sem foto. `swipeCover` (#14893) é a capa PRÓPRIA do
+ * carrossel, com o indicador de deslize (`04-{destaque}-carousel-cover-4x5.jpg`):
+ * opcional, preferida só pelos canais que deslizam e só com o flag ligado
+ * (`resolveCarouselImageUrls`), sempre com fallback para `cover`.
  */
-export function carouselImageKeys(destaque: string): { cover: string; slides: Record<CarouselSlideSlot, string> } {
+export function carouselImageKeys(destaque: string): {
+  cover: string;
+  swipeCover: string;
+  slides: Record<CarouselSlideSlot, string>;
+} {
   return {
     cover: `${destaque}_4x5`,
+    swipeCover: `${destaque}_carousel_cover`,
     slides: Object.fromEntries(CAROUSEL_SLIDE_SLOTS.map((slot) => [slot, `${destaque}_carousel_${slot}`])) as Record<
       CarouselSlideSlot,
       string
@@ -850,14 +858,23 @@ export function carouselImageKeys(destaque: string): { cover: string; slides: Re
  * o prometido, ou faltando o CTA) é pior que cair pro post single-image de
  * sempre. O caller (`publish-instagram.ts`) trata `null` como "sem
  * carrossel disponível — fallback pro card 4:5 único", nunca como erro.
+ *
+ * `swipeCover` (#14893): o canal mostra o carrossel como slides que deslizam
+ * (Instagram, Threads, documento do LinkedIn, TikTok) e o indicador de deslize
+ * está ligado — a capa vem de `{destaque}_carousel_cover` (o card com a seta),
+ * caindo para `{destaque}_4x5` quando ela não subiu. Omitido/`false` = a capa
+ * de sempre, sem seta: grade de imagens (X, Facebook) e imagem única nunca
+ * levam o indicador. O carimbo do flag fica com o chamador, pra que uma capa
+ * velha no cache nunca saia com o flag desligado.
  */
 export function resolveCarouselImageUrls(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
+  opts: { swipeCover?: boolean } = {},
 ): string[] | null {
   if (!images) return null;
-  const { cover, slides } = carouselImageKeys(destaque);
-  const coverUrl = images[cover]?.url;
+  const { cover, swipeCover, slides } = carouselImageKeys(destaque);
+  const coverUrl = (opts.swipeCover ? images[swipeCover]?.url : undefined) ?? images[cover]?.url;
   if (!coverUrl) return null;
   const urls: string[] = [coverUrl];
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
