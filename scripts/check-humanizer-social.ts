@@ -778,7 +778,9 @@ function main(): void {
         step === "clarice"
           ? "[check-humanizer-social] RECUSADO — --pre e --post são idênticos em todo o escopo: nada prova que a Clarice rodou. " +
               'Se ela rodou e não sugeriu nada, repita com --note "<motivo>" (fica gravado no run e aparece como ' +
-              '"sem sugestões" no --provenance). Nada foi gravado (#11674).'
+              '"sem sugestões" no --provenance). Se a Clarice está FORA DO AR, não use --note: ' +
+              "--record-clarice-pending --reason clarice_unavailable (#13848), ou --clarice-unavailable no " +
+              "stage4-social-reseal.ts seal (#14957). Nada foi gravado (#11674)."
           : "[check-humanizer-social] RECUSADO — --pre e --post são idênticos em todo o escopo: nada prova que o humanizador rodou " +
               "(#11609). Nota não vale aqui (#13933): re-rodar a Skill no escopo, ou, se ela de fato rodou numa seção única e a " +
               'manteve, aceitar sem prova com --unproven-ok "<motivo>" no --write. Nada foi gravado.',
