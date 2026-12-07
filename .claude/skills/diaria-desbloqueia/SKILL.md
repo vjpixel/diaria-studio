@@ -132,7 +132,7 @@ pule direto pra `gh issue view` improvisado. Ele:
    engavetadas — a menos de `--incluir-engavetadas`.
 2. Pra cada candidata real, busca **corpo + TODOS os comentários** (não uma
    amostra, não os últimos N), resolve o estado de qualquer dependência
-   declarada (#7707) e classifica em 8 grupos —
+   declarada (#7707) e classifica em 9 grupos —
    `scripts/lib/desbloqueia-scan.ts`, testado em `test/desbloqueia-scan.test.ts`:
    - **`jaDestravadas`** — existe `decisao-editor` mais recente que o
      `updatedAt` da issue. A resposta já está na thread.
@@ -417,7 +417,7 @@ da política, aplicar o default e rotear, sem gastar turno de pergunta.
 Candidata `develop` que, lida a thread, não tem pergunta (a direção está dada
 e ela só exige a máquina do editor ou escrita em `.claude/`): comentar
 `Revisado por /diaria-desbloqueia (DD/MM): nada a perguntar.` — o prefixo
-exato é o que a manda para `revisadasSemMudanca` na próxima rodada (#15009).
+`Revisado por /diaria-desbloqueia`, como último comentário, é o que a manda para `revisadasSemMudanca` na próxima rodada (#15009).
 
 ## Passo 3b — pedir AÇÃO IMEDIATA (#7708)
 
