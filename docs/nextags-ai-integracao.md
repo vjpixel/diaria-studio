@@ -291,13 +291,14 @@ depois da inscrição, `/evento/delegueclaude/confirme` recebe a mesma query
 string. Nenhum dos dois links leva ao cadastro da diária, então os emissores
 saem com `noSignupExpected` e o `/utms` não acusa falta de conversão.
 
-Regras no painel (com o editor): uma automação comentário→DM por palavra, sem
-diferenciar maiúscula de minúscula, em todos os posts. A automação genérica
-"Link diar.ia.br" também vale para todos os posts; se o painel não der
-prioridade à palavra-chave, ela precisa excluir `QUIZ` e `AULA`, senão o
-comentário dispara as duas DMs. No TikTok falta confirmar se a NexTags
-automatiza comentário→DM e quanto custa o canal (ver "Pontos não
-confirmados").
+Estado no painel (07/12/2026): as automações "QUIZ nivel-ia" e "AULA
+delegueclaude" estão ativas (qualquer post ou reel, "contém a palavra", DM com o
+link de Instagram). A genérica "Link diar.ia.br" ignora comentários com `quiz`
+ou `aula`, para não mandar duas DMs. O Instagram conectado na NexTags é o
+**@vjpixel**, não o @diar.ia.br: as três regras valem para os posts do @vjpixel,
+por decisão do editor. O canal TikTok aparece como conectado, mas Ferramentas só
+oferece automação de comentários do Instagram. Falta testar a DM a partir de
+outra conta.
 
 ## Referência da API (lida dentro da conta, 06/12/2026)
 
@@ -360,8 +361,8 @@ Por quê:
 
 ## O que fica para o editor
 
-1. Configurar no painel as automações QUIZ e AULA (#15001) com os links da
-   seção acima, e conferir a convivência com a automação "Link diar.ia.br".
+1. Testar as automações QUIZ e AULA (#15001) de outra conta e decidir se o
+   canal Instagram passa para o @diar.ia.br.
 2. Escolher a palavra-chave e o texto da DM (mensagem pública da marca).
 3. Decidir se o CTA "comente X" entra na legenda diária e em quais posts.
 4. Decidir manter ou cancelar até 03/01/2027 com a métrica acima.
@@ -373,8 +374,8 @@ Por quê:
 - Webhooks de saída como recurso self-service: o Swagger não os tem; as fontes
   públicas só citam webhooks como item do plano e como serviço do time de
   integrações da NexTags.
-- TikTok (#15001): se a NexTags automatiza comentário→DM por palavra-chave no
-  TikTok e se o canal entra no plano Standard ou é cobrado à parte.
+- TikTok (#15001): não há automação de comentário para TikTok em Ferramentas;
+  se existe por outro caminho e se o canal é cobrado à parte.
 - Status da NexTags como Tech Provider da Meta e as permissões que o app dela
   pede no Instagram.
 - Preço das faixas acima de 2.500 contatos.
