@@ -88,13 +88,18 @@ Desde o #14950 o guard também alarma fora do log:
   issue, e fecha sozinha depois de 2 noites medidas sem o problema. Noite sem
   1º turno ou sem `system/init` não conta como resolução
   (`firstTurnUnmeasuredFingerprints`).
-- `teto`, `conectores` e `plugins` levam a cadeia a sair `8`
+- `conectores` e `plugins` levam a cadeia a sair `8`
   (`EXIT_FIRST_TURN_CONTEXT_ALARM`), fora de `successExitCodes`, para o
-  `Diaria-Systemd-Failed-Units-Alarm` avisar. É a precedência mais baixa:
-  qualquer outro desfecho ruim da run (overnight falhou, sem rastro, review
-  falhou) fica com o próprio exit.
+  `Diaria-Systemd-Failed-Units-Alarm` avisar: são regressão determinística do
+  corte. É a precedência mais baixa: qualquer outro desfecho ruim da run
+  (overnight falhou, sem rastro, review falhou) fica com o próprio exit.
+- `teto` só abre issue, sem mudar o exit: `OVERNIGHT_FIRST_TURN_CEILING` ainda
+  é estimado, e uma 1ª medição real acima dele sem regressão nenhuma faria a
+  cadeia sair `8` toda noite até alguém recalibrar. Passar o `teto` para o
+  exit `8` é decisão a tomar depois da calibração.
 - `sem-medicao` só abre issue, sem mudar o exit: é falha do próprio guard,
-  não custo medido. Quando a sessão do `claude` falhou, o achado nem é criado
+  não custo medido. Quando a sessão do `claude` falhou (exit ≠ 0, erro de
+  spawn, ou exit 0 com evento `result` em `is_error`), o achado nem é criado
   (a falha já sai `2`).
 
 ## Limites e resíduo

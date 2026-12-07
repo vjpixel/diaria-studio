@@ -237,7 +237,8 @@ export const FIRST_TURN_ALARM_FINGERPRINTS = {
 export interface FirstTurnAlarmOptions {
   ceiling: number;
   /**
-   * A sessão do `claude` falhou (exit ≠ 0 ou erro de spawn). Nesse caso a
+   * A sessão do `claude` falhou (exit ≠ 0, erro de spawn ou evento `result`
+   * com `is_error`). Nesse caso a
    * falta do 1º turno é consequência da falha, que a cadeia já alarma por
    * outro exit code: não vira achado `sem-medicao`, e a ausência dele não
    * conta como resolução.

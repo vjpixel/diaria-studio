@@ -150,9 +150,10 @@ export const EXIT_OVERNIGHT_DELIVERY_ALARM = 5;
 export const EXIT_OVERNIGHT_INCOMPLETE = 6;
 
 /**
- * Guard do 1º turno do overnight alarmou (#14950): contexto acima de
- * `OVERNIGHT_FIRST_TURN_CEILING`, ou conector claude.ai ou plugin `@synced`
- * de volta no init. 1º turno não medido abre issue mas não muda o exit.
+ * Guard do 1º turno do overnight alarmou (#14950): conector claude.ai ou
+ * plugin `@synced` de volta no init, regressão determinística do corte.
+ * Contexto acima de `OVERNIGHT_FIRST_TURN_CEILING` (teto ainda estimado, sem
+ * calibração) e 1º turno não medido abrem issue mas não mudam o exit.
  * A rodada em si rodou; o exit fica fora de `successExitCodes` para a unit
  * sair `failed` e o
  * `Diaria-Systemd-Failed-Units-Alarm` avisar, além da issue de alarme.
@@ -188,7 +189,7 @@ export interface ReviewOutcome {
 export interface OvernightOutcome {
   status: OvernightStatus;
   exitCode: number | null;
-  /** O guard do 1º turno achou problema medido nesta run (#14950): exit 8 se nada pior aconteceu. */
+  /** O guard do 1º turno achou conector ou plugin de volta nesta run (#14950): exit 8 se nada pior aconteceu. */
   contextAlarm?: boolean;
 }
 
@@ -730,8 +731,8 @@ export function defaultReconcileFirstTurnAlarm(
 
 /**
  * Guard do 1º turno (#14930): linha no log, achados de alarme reconciliados
- * como issue (#14950). Devolve true quando houve achado medido (teto,
- * conector ou plugin) nesta run. Falha da
+ * como issue (#14950). Devolve true quando houve achado `conectores` ou
+ * `plugins` nesta run (os que levam ao exit 8). Falha da
  * reconciliação vira linha no log, nunca derruba a cadeia.
  */
 function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFailed: boolean, deps: NightlyChainDeps): boolean {
@@ -746,10 +747,12 @@ function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFail
       deps.log(`overnight: alarme do 1º turno — reconciliação de issue falhou (${(e as Error).message}); exit ${EXIT_FIRST_TURN_CONTEXT_ALARM} segue valendo se houve achado`);
     }
   }
-  // `sem-medicao` só abre issue: é falha do próprio guard, não custo medido,
-  // e sem 1º turno não há o que dizer sobre o teto. O exit fica para o
-  // problema medido (teto, conector ou plugin de volta).
-  return findings.some((f) => f.fingerprint !== FIRST_TURN_ALARM_FINGERPRINTS.unmeasured);
+  // Só `conectores` e `plugins` mudam o exit: são regressão determinística
+  // do corte. `teto` só abre issue enquanto o teto for estimado (sem
+  // calibração, uma medição real acima dele sairia 8 toda noite sem
+  // regressão nenhuma); `sem-medicao` é falha do próprio guard, não custo.
+  const exitFingerprints: readonly string[] = [FIRST_TURN_ALARM_FINGERPRINTS.connectors, FIRST_TURN_ALARM_FINGERPRINTS.plugins];
+  return findings.some((f) => exitFingerprints.includes(f.fingerprint));
 }
 
 export const DEFAULT_DEPS: NightlyChainDeps = {
@@ -805,7 +808,10 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
   deps.log(formatStreamResult(result));
   // Guard do contexto do 1º turno (#14930): mede, avisa e, desde o #14950,
   // abre issue de alarme e marca o outcome (exit 8 se nada pior aconteceu).
-  const contextAlarm = reportFirstTurnContext(repoRootAbs, r.stdout ?? "", Boolean(r.error) || r.status !== 0, deps);
+  // Sessão falha inclui exit 0 com `result.is_error`: a cadeia já sai 2, e
+  // a falta do 1º turno não pode virar uma 2ª issue (`sem-medicao`).
+  const sessionFailed = Boolean(r.error) || r.status !== 0 || result?.isError === true;
+  const contextAlarm = reportFirstTurnContext(repoRootAbs, r.stdout ?? "", sessionFailed, deps);
   const done = (o: OvernightOutcome): OvernightOutcome => (contextAlarm ? { ...o, contextAlarm: true } : o);
   // Aviso de fim do login no stderr (#14435), em qualquer exit.
   reportSignInWarning(repoRootAbs, "overnight", r.stderr, deps);

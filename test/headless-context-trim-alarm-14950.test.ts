@@ -7,7 +7,7 @@
  * com exit 0 e sem issue. Aqui:
  *   1. os achados de alarme (`firstTurnAlarmFindings`) e os fingerprints não
  *      medidos, puros;
- *   2. o runner da cadeia sai `EXIT_FIRST_TURN_CONTEXT_ALARM` e entrega os
+ *   2. o runner da cadeia sai `EXIT_FIRST_TURN_CONTEXT_ALARM` (só conector/plugin) e entrega os
  *      achados à reconciliação de issue, com a precedência certa;
  *   3. a reconciliação real (`defaultReconcileFirstTurnAlarm`) com `gh` falso:
  *      cria a issue, grava o estado e não fecha por ausência não medida;
@@ -154,10 +154,30 @@ describe("#14950 — a cadeia sai com exit de alarme e entrega os achados", () =
     assert.ok(r.logs.some((l) => /alarme do 1º turno \(conectores\) — issue #1/.test(l)));
   });
 
-  it("1º turno acima do teto: exit 8", () => {
+  it("1º turno acima do teto (estimado): só a issue `teto`, exit 0", () => {
     const r = runChain([init(["kit"]), assistant(OVERNIGHT_FIRST_TURN_CEILING + 1), result].join("\n"));
-    assert.equal(r.code, EXIT_FIRST_TURN_CONTEXT_ALARM);
+    assert.equal(r.code, 0);
     assert.deepEqual(r.reconciled[0].findings.map((f) => f.fingerprint), [FP.ceiling]);
+  });
+
+  it("plugin `@synced` de volta: exit 8", () => {
+    const r = runChain([init(["kit"], ["cc-plugin-easel@synced"]), assistant(72_000), result].join("\n"));
+    assert.equal(r.code, EXIT_FIRST_TURN_CONTEXT_ALARM);
+    assert.deepEqual(r.reconciled[0].findings.map((f) => f.fingerprint), [FP.plugins]);
+  });
+
+  it("teto + conector: exit 8 pelo conector", () => {
+    const r = runChain([init(["claude.ai Gmail"]), assistant(OVERNIGHT_FIRST_TURN_CEILING + 1), result].join("\n"));
+    assert.equal(r.code, EXIT_FIRST_TURN_CONTEXT_ALARM);
+    assert.deepEqual(r.reconciled[0].findings.map((f) => f.fingerprint).sort(), [FP.ceiling, FP.connectors].sort());
+  });
+
+  it("exit 0 com result is_error e sem assistant: exit 2, sem issue `sem-medicao` duplicada", () => {
+    const errResult = ev({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, duration_ms: 10, result: "" });
+    const r = runChain([init(["kit"]), errResult].join("\n"));
+    assert.equal(r.code, EXIT_OVERNIGHT_FAILED);
+    assert.deepEqual(r.reconciled[0].findings, []);
+    assert.ok(r.reconciled[0].unmeasured.includes(FP.unmeasured));
   });
 
   it("sem evento assistant: issue `sem-medicao`, exit inalterado", () => {
