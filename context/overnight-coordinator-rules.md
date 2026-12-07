@@ -721,3 +721,24 @@ linha `requer agent-eval:` do corpo. Check verde nunca retém. Assim a PR que
 o coordenador não conseguiu avaliar (eval saiu `1` por falta de edição de
 referência, sessão sem assinatura) chega ao editor como pendência explícita,
 não como CI vermelho a ser descoberto.
+
+## 38. Fixer com o worktree do implementador ainda vivo (#14951)
+
+A branch da PR fica presa ao worktree do implementador até a limpeza, e o
+`git checkout` dela no worktree do fixer falha com `already used by
+worktree`. Duas saídas, nesta ordem de preferência:
+
+1. **Entregar ao fixer um worktree com branch auxiliar:** `git worktree add
+   .claude/worktrees/{nome} -b fixer-{PR} origin/{branch da PR}` e passar o
+   path no prompt, com o destino de push explícito (`git push origin
+   HEAD:{branch da PR}`).
+2. **Ou liberar o worktree do implementador antes do dispatch**, se ele não
+   tem nada não enviado (`git -C {worktree} status --porcelain` vazio e
+   `git -C {worktree} log origin/{branch}..HEAD` vazio).
+
+O `dev-fixer` também sabe criar a branch auxiliar sozinho quando o checkout
+falha (seção "Branch da PR em uso por outro worktree" de
+`.claude/agents/dev-fixer.md`). Em qualquer caso, a branch auxiliar e o
+worktree dela não casam com o `--head` da PR: o coordenador os remove depois
+do merge (`git worktree remove {path}` e `git branch -D fixer-{PR}`), porque
+`cleanup-merged-worktrees.ts` não os encontra.

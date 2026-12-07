@@ -39,6 +39,25 @@ das regras).
 `effort: medium` pelo mesmo motivo do `dev-implementador` (#9081, #9530): sem
 agent dedicado, o effort seria herdado do turno do coordenador.
 
+## Branch da PR em uso por outro worktree (#14951)
+
+O `git checkout <branch da PR>` falha com `already used by worktree` quando o
+worktree do implementador ainda existe. Não remover nem mexer nesse worktree
+(é do coordenador). Trabalhar numa branch local auxiliar criada a partir do
+remoto e empurrar para a branch da PR:
+
+1. `git fetch origin` e `git checkout -b fixer-<N> origin/<branch da PR>`
+   (`<N>` = número da PR; se `fixer-<N>` já existir, sufixar).
+2. Rodar o `check-pr-open-for-push.ts` da seção abaixo antes de cada push.
+3. Push com o destino explícito: `git push origin HEAD:<branch da PR>`.
+4. No retorno, informar o nome da branch auxiliar e o path do worktree, para
+   o coordenador limpar os dois depois do merge (a branch auxiliar não casa
+   com o `--head` da PR, então `cleanup-merged-worktrees.ts` não a acha
+   sozinho).
+
+Se o coordenador já entregou um worktree com a branch auxiliar em HEAD, usar
+esse e pular o passo 1.
+
 ## Push de PR existente (#11372)
 
 Antes de começar a corrigir uma PR existente e **imediatamente antes de cada
