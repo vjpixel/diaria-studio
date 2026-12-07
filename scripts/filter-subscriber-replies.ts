@@ -905,7 +905,7 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
   for (const r of selectClariceDraftReplies(clariceReplies)) {
     lines.push(`  📝 Rascunhar confirmação de prioridade: ${r.from} — ${r.subject}`);
     if (!r.triaged_in) lines.push(
-      `  ⚠️ ${r.from}: priority_optin não confirmado pela triagem; conferir o store e, se ausente, aplicar clarice-replies-triage.ts antes de enviar.`,
+      `  ⚠️ ${r.from}: priority_optin não confirmado pela triagem; gravar com clarice-quero-optin.ts antes de rascunhar (#15022) e nunca enviar sem ele.`,
     );
   }
   // #14764: rascunho já criado numa passada anterior — sem rascunho novo, numa linha só.
@@ -916,7 +916,7 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
     const untriaged = drafted.filter((r) => !r.triaged_in).length;
     lines.push(
       `  🗂️ ${drafted.length} "quero" com confirmação já rascunhada em passada anterior (${CLARICE_DRAFT_LEDGER_DEFAULT}), sem rascunho novo: ${drafted.map((r) => r.from).join(", ")}` +
-        (untriaged > 0 ? ` — ${untriaged} sem priority_optin confirmado pela triagem: conferir antes de enviar` : ""),
+        (untriaged > 0 ? ` — ${untriaged} sem priority_optin confirmado pela triagem: conferir com clarice-optin.ts list antes de enviar` : ""),
     );
   }
   const pending = clariceReplies.filter((r) => !r.triaged_in);
