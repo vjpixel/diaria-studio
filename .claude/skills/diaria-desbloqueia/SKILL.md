@@ -147,6 +147,9 @@ pule direto pra `gh issue view` improvisado. Ele:
      ÚNICA lista que vira pergunta. Inclui, desde #10122, as `fora-de-rodada`
      com `sem-direcao-acionavel`: o que falta nelas é um CRITÉRIO do editor,
      não uma ação no teclado — viram pergunta de direção no Passo 3.
+   - **`revisadasSemMudanca`** (#15009) — candidata `develop` sem marcador,
+     cujo último comentário já é a revisão desta skill e nada mudou depois.
+     **Não reler, não perguntar, não comentar**: só contar no relatório.
    - **`semSinalNaoTriadas`** (#7694) — candidata `·sem sinal` cuja thread
      não tem marcador nenhum. **Nunca vira pergunta**: não é "falta uma
      resposta do editor", é "ninguém leu esta issue ainda". Vira TRIAGEM
@@ -411,6 +414,11 @@ default (ambiguidade trivial, deferimento vago, confirmação pós-sucesso).
 Se uma issue `precisaPergunta` na verdade bate um dos defaults automáticos
 da política, aplicar o default e rotear, sem gastar turno de pergunta.
 
+Candidata `develop` que, lida a thread, não tem pergunta (a direção está dada
+e ela só exige a máquina do editor ou escrita em `.claude/`): comentar
+`Revisado por /diaria-desbloqueia (DD/MM): nada a perguntar.` — o prefixo
+exato é o que a manda para `revisadasSemMudanca` na próxima rodada (#15009).
+
 ## Passo 3b — pedir AÇÃO IMEDIATA (#7708)
 
 Pedido direto do editor (09/09/2026): quando existe uma ação que **ele**
@@ -617,6 +625,7 @@ Varridas: N candidatas (bloqueada/develop/·sem sinal/fora-de-rodada)
        {H2} adiadas (cooldown 7d), {H3} "não é isso" → re-roteadas
   {G} ·sem sinal triadas sem pergunta — {G1} confirmadas overnight (triada-overnight),
        {G2} viraram develop, {G3} viraram bloqueada
+  {J} develop já revisadas, sem mudança — nem relidas nem comentadas (#15009)
   {I} não perguntadas nesta rodada — cooldown de adiamento ativo (#...), ou editor dispensou o lote nesta rodada (#..., #...)
   {F} erro de leitura — não foi possível ler a thread, ninguém foi perguntado (rodar de novo: #...)
 

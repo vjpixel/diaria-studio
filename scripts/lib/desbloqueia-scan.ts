@@ -16,7 +16,7 @@
  * `scripts/lib/issue-decisions.ts`, #5373, existe pra evitar — mas só se
  * alguém consultar os marcadores ANTES de perguntar).
  *
- * ## As 8 saídas
+ * ## As 9 saídas
  *
  *   - `ja-destravada`      — existe `decisao-editor` e ela é o marcador MAIS
  *     RECENTE da thread (seu `decided_at` não é anterior ao `recorded_at`
@@ -30,6 +30,10 @@
  *     lembrando o estado e segue sem pergunta.
  *   - `precisa-pergunta`   — nem decisão nem bloqueio recentes cobrem o
  *     estado atual da issue. Candidata real à bateria de `AskUserQuestion`.
+ *   - `revisada-sem-mudanca` — SÓ pra candidata `develop` (#15009): seria
+ *     `precisa-pergunta`, mas o último comentário é a revisão desta skill e
+ *     nada mudou depois (`semMudancaDesdeUltimaRevisao`). Não pergunta nem
+ *     comenta; volta a `precisa-pergunta` quando a issue mudar.
  *   - `bloqueio-obsoleto`  — o bloqueio declarava `condicao.tipo:
  *     "depends_on"` e a issue apontada JÁ FECHOU (#7707). A condição foi
  *     satisfeita; o bloqueio não vale mais. O chamador roteia pra fora de
@@ -164,6 +168,7 @@ export type DesbloqueioStatus =
   | "bloqueio-confirmado"
   | "bloqueio-obsoleto"
   | "precisa-pergunta"
+  | "revisada-sem-mudanca"
   | "sem-sinal-nao-triada"
   | "acao-imediata-candidata"
   | "acao-adiada"
@@ -442,6 +447,13 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     jaRoteadaDesdeDecisao = false;
   }
 
+  const semMudanca = semMudancaDesdeUltimaRevisao(input, status);
+  // #15009 — `develop` já revisada e intocada não volta à bateria. Só esse
+  // escopo: nos outros, `precisa-pergunta` é bloqueio ou direção em aberto.
+  if (status === "precisa-pergunta" && escopo === "develop" && semMudanca) {
+    status = "revisada-sem-mudanca";
+  }
+
   return {
     number: input.number,
     title: input.title,
@@ -454,7 +466,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     executionBlock,
     commentsRead: input.comments.length,
     commentsFetchError: null,
-    semMudancaDesdeUltimaRevisao: semMudancaDesdeUltimaRevisao(input, status),
+    semMudancaDesdeUltimaRevisao: semMudanca,
     jaRoteadaDesdeDecisao,
   };
 }
@@ -534,6 +546,9 @@ export interface DesbloqueioScanReport {
   jaDestravadas: DesbloqueioCandidate[];
   bloqueioConfirmado: DesbloqueioCandidate[];
   precisaPergunta: DesbloqueioCandidate[];
+  /** #15009 — `develop` sem marcador, já revisada e sem mudança desde então.
+   * Não gera pergunta nem comentário. */
+  revisadasSemMudanca: DesbloqueioCandidate[];
   /** #7707 — o bloqueio declarava depender de outra issue, e essa issue já
    * FECHOU. A condição foi satisfeita; o bloqueio é obsoleto. O playbook
    * roteia pra fora de `bloqueada`, nunca comenta "segue valendo". */
@@ -579,7 +594,7 @@ export interface DesbloqueioScanReport {
 
 /**
  * Agrupa um lote de issues já buscadas (corpo + labels + TODOS os
- * comentários, ou o erro de por que não deu pra buscar) nos 8 destinos +
+ * comentários, ou o erro de por que não deu pra buscar) nos 9 destinos +
  * fora-de-escopo. Ordem de entrada preservada dentro de cada grupo.
  */
 /**
@@ -603,6 +618,7 @@ const STATUS_TO_GROUP = {
   "bloqueio-confirmado": "bloqueioConfirmado",
   "bloqueio-obsoleto": "bloqueioObsoleto",
   "precisa-pergunta": "precisaPergunta",
+  "revisada-sem-mudanca": "revisadasSemMudanca",
   "sem-sinal-nao-triada": "semSinalNaoTriadas",
   "acao-imediata-candidata": "acaoImediataCandidatas",
   "acao-adiada": "acaoAdiada",
@@ -614,6 +630,7 @@ export function scanDesbloqueioCandidates(inputs: readonly DesbloqueioIssueInput
     jaDestravadas: [],
     bloqueioConfirmado: [],
     precisaPergunta: [],
+    revisadasSemMudanca: [],
     bloqueioObsoleto: [],
     semSinalNaoTriadas: [],
     acaoImediataCandidatas: [],
