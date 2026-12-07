@@ -1277,9 +1277,15 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
   const stage4 = readStage4Playbook();
 
   it("§4b step 2b publica a variante embedded da newsletter como Artifact", () => {
+    // #15018: o `file_path` é o realpath do arquivo — `data/` é junção para
+    // o Drive e a tool Artifact recusa o caminho que passa por ela.
     assert.ok(
-      /Artifact\(file_path: "\{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html"/.test(stage4),
-      "step 2b precisa chamar Artifact() sobre newsletter-final-embedded.html (mesmo arquivo do preview local)",
+      /Artifact\(file_path: "\{newsletter_embedded_realpath\}"/.test(stage4),
+      "step 2b precisa chamar Artifact() sobre o realpath da newsletter embedded (#15018)",
+    );
+    assert.ok(
+      /realpathSync\.native\(process\.argv\[1\]\)\)" \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/.test(stage4),
+      "step 2b precisa resolver o realpath de newsletter-final-embedded.html (mesmo arquivo do preview local) antes do Artifact (#15018)",
     );
     assert.ok(
       stage4.includes("newsletter_artifact_url"),
@@ -1289,8 +1295,12 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
 
   it("§4b step 3 publica a variante embedded do social como Artifact", () => {
     assert.ok(
-      /Artifact\(file_path: "\{EDITION_DIR\}\/_internal\/social-preview-embedded\.html"/.test(stage4),
-      "step 3 precisa chamar Artifact() sobre social-preview-embedded.html (mesmo arquivo do preview local)",
+      /Artifact\(file_path: "\{social_embedded_realpath\}"/.test(stage4),
+      "step 3 precisa chamar Artifact() sobre o realpath do social embedded (#15018)",
+    );
+    assert.ok(
+      /`\{EDITION_DIR\}\/_internal\/social-preview-embedded\.html` → `\{social_embedded_realpath\}`/.test(stage4),
+      "step 3 precisa resolver o realpath de social-preview-embedded.html (mesmo arquivo do preview local) antes do Artifact (#15018)",
     );
     assert.ok(
       stage4.includes("social_artifact_url"),

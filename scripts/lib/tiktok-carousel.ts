@@ -36,7 +36,10 @@
  *    se o post real mostrar que o TikTok respeita outro separador (linha com
  *    caractere invisível, por exemplo), a troca é de uma constante.
  *
- * A conferência no post publicado fica pendente para a primeira edição real.
+ * Conferido em 07/12/2026 (#15003, `docs/tiktok-carrossel-buffer.md`): a Buffer
+ * guarda o `\n` até o envio e, depois dele, regrava o texto sem quebras; a
+ * legenda no TikTok sai num bloco só. Limitação da plataforma, sem formato
+ * conhecido que a contorne; a pontuação do item 2 é o que mantém a leitura.
  *
  * ## Fila do plano free da Buffer (10 posts agendados por canal)
  *

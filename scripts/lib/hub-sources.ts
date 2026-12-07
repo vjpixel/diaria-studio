@@ -98,7 +98,7 @@ import {
 import { findPrimarySourceUrl, stripTrackingParams } from "./hub-primary-source.ts";
 import { isSafeUrlScheme } from "./shared/markdown-links.ts";
 import type { RawCachedPost } from "./raw-cached-post.ts";
-import { isPublicEdition, loadUnifiedEditionCache } from "./shared/edition-cache-reader.ts";
+import { isPublicEdition, loadUnifiedEditionCache, nonPublicEditionReason } from "./shared/edition-cache-reader.ts";
 import { isKitTestBroadcast } from "./shared/kit-test-broadcast.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -569,6 +569,13 @@ export function collectHubSources(
     // sempre com warning (achado do fleet review: antes o drop era mudo).
     const where = post.slug ?? post.title ?? "(post sem slug nem title)";
     if (!post.slug) {
+      // #15027: broadcast Kit `public: false` sem slug nunca virou página e
+      // não é edição diária (Claude na semana, Retrospectiva dos apoiadores,
+      // cópia do semanal frio, Stack). Mesmo critério `kit-nao-publico` de
+      // `nonPublicEditionReason`: pular sem warning, como os `[teste]`
+      // (#8699). Sem slug E sem `public: false` segue o warning abaixo — é o
+      // caso suspeito de edição real que perdeu o slug.
+      if (nonPublicEditionReason(post) === "kit-nao-publico") continue;
       warnings.push(`post confirmado e casado, mas sem slug resolvível: "${where}"`);
       continue;
     }

@@ -268,7 +268,16 @@ export async function generateWithCodex(sd, outPath, userCfg = {}, run = default
 }
 
 function isMainModule() {
-  return process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  if (!process.argv[1]) return false;
+  const modulePath = fileURLToPath(import.meta.url);
+  if (path.resolve(process.argv[1]) === modulePath) return true;
+  // #15026: caminho de invocação com symlink/junction — `import.meta.url` já
+  // vem resolvido pelo Node, `process.argv[1]` não.
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(modulePath);
+  } catch {
+    return false;
+  }
 }
 
 if (isMainModule()) {
