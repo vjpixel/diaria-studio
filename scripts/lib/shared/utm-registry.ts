@@ -616,6 +616,27 @@ export const NEXTAGS_EDICAO_UTM = {
 } as const;
 
 /**
+ * #15001: comentário com palavra-chave (`QUIZ`, `AULA`) num post do Instagram
+ * ou do TikTok vira DM da NexTags com o link do quiz ou da aula. Um emissor por
+ * palavra e por rede: `utm_source` é a rede, `utm_medium` o mesmo `nextags` do
+ * #14918 e `utm_campaign` a palavra, para o clique não colapsar com a captação
+ * nem com a mensagem "edição". O link mora no painel da NexTags: o editor cola o
+ * que `nextagsKeywordLink` (`latest-edition-redirect.ts`) imprime.
+ */
+export const NEXTAGS_KEYWORD_MEDIUM = "nextags" as const;
+
+/** Redes onde a DM por palavra-chave pode rodar (o `utm_source` de cada uma). */
+export const NEXTAGS_KEYWORD_SOURCES = ["instagram", "tiktok"] as const;
+export type NextagsKeywordSource = (typeof NEXTAGS_KEYWORD_SOURCES)[number];
+
+/** Palavra-chave → página e `utm_campaign`. Chave em minúscula; o painel casa sem diferenciar caixa. */
+export const NEXTAGS_KEYWORD_LINKS = {
+  quiz: { path: "/quiz/nivel-ia", campaign: "quiz-nivel-ia" },
+  aula: { path: "/evento/delegueclaude", campaign: "aula-delegueclaude" },
+} as const;
+export type NextagsKeyword = keyof typeof NEXTAGS_KEYWORD_LINKS;
+
+/**
  * #13323: links pro YouTube da seção "Vídeos" da home e da página
  * `diar.ia.br/videos` ("Ver no YouTube" de cada card e o botão "Inscreva-se
  * no canal"). `source`/`medium` iguais aos da página da edição
@@ -1182,6 +1203,24 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     status: "ativo" as const,
     noSignupExpected: true as const,
   },
+  ...NEXTAGS_KEYWORD_SOURCES.flatMap((source) =>
+    (Object.keys(NEXTAGS_KEYWORD_LINKS) as NextagsKeyword[]).map((keyword) => ({
+      id: `${source}-nextags-${keyword}-15001`,
+      label: `${source} — DM da NexTags ao comentário ${keyword.toUpperCase()} (${NEXTAGS_KEYWORD_LINKS[keyword].path})`,
+      source,
+      medium: NEXTAGS_KEYWORD_MEDIUM,
+      campaignPattern: NEXTAGS_KEYWORD_LINKS[keyword].campaign,
+      originFile: "scripts/lib/shared/latest-edition-redirect.ts",
+      description:
+        `Link que a automação de comentário da NexTags manda por DM a quem comenta ${keyword.toUpperCase()} num post (#15001): ` +
+        `diar.ia.br${NEXTAGS_KEYWORD_LINKS[keyword].path}. O link mora no painel da NexTags; \`nextagsKeywordLink\` monta a URL. ` +
+        (keyword === "quiz"
+          ? "Leva ao quiz, não ao cadastro da diária; o quiz repassa as UTMs ao link da aula."
+          : "Leva à inscrição da aula (formulário do Kit dos cursos, que recebe a URL com as UTMs no referrer), não ao cadastro da diária."),
+      status: "ativo" as const,
+      noSignupExpected: true as const,
+    })),
+  ),
   {
     id: "site-videos-13323",
     label: "Home e /videos — links pro YouTube (cards e inscrição no canal)",

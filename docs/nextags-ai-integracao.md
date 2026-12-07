@@ -267,6 +267,38 @@ O que continua com o editor: configurar a automação no painel (palavra-chave,
 texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
 03/01/2027 com a métrica abaixo.
 
+## Comentários QUIZ e AULA (#15001)
+
+Quem comenta uma palavra-chave num post do Instagram ou do TikTok recebe por DM
+o link correspondente. Um emissor UTM por palavra e por rede em
+`utm-registry.ts` (`UTM_EMITTERS`, ids `{rede}-nextags-{palavra}-15001`), com
+`utm_medium=nextags` e a palavra no `utm_campaign`, para não colapsar com a
+captação nem com a mensagem "edição". Links para colar no painel
+(`nextagsKeywordLink(palavra, rede)` em
+`scripts/lib/shared/latest-edition-redirect.ts`):
+
+| Palavra | Rede | Link |
+|---|---|---|
+| `QUIZ` | Instagram | https://diar.ia.br/quiz/nivel-ia?utm_source=instagram&utm_medium=nextags&utm_campaign=quiz-nivel-ia |
+| `QUIZ` | TikTok | https://diar.ia.br/quiz/nivel-ia?utm_source=tiktok&utm_medium=nextags&utm_campaign=quiz-nivel-ia |
+| `AULA` | Instagram | https://diar.ia.br/evento/delegueclaude?utm_source=instagram&utm_medium=nextags&utm_campaign=aula-delegueclaude |
+| `AULA` | TikTok | https://diar.ia.br/evento/delegueclaude?utm_source=tiktok&utm_medium=nextags&utm_campaign=aula-delegueclaude |
+
+A UTM chega até a inscrição: o quiz repassa `utm_source`, `utm_medium` e
+`utm_campaign` ao link da aula (com `-quiz-nivel` no `utm_content`); o
+formulário da aula manda a URL inteira no `referrer` do Kit dos cursos; e,
+depois da inscrição, `/evento/delegueclaude/confirme` recebe a mesma query
+string. Nenhum dos dois links leva ao cadastro da diária, então os emissores
+saem com `noSignupExpected` e o `/utms` não acusa falta de conversão.
+
+Regras no painel (com o editor): uma automação comentário→DM por palavra, sem
+diferenciar maiúscula de minúscula, em todos os posts. A automação genérica
+"Link diar.ia.br" também vale para todos os posts; se o painel não der
+prioridade à palavra-chave, ela precisa excluir `QUIZ` e `AULA`, senão o
+comentário dispara as duas DMs. No TikTok falta confirmar se a NexTags
+automatiza comentário→DM e quanto custa o canal (ver "Pontos não
+confirmados").
+
 ## Referência da API (lida dentro da conta, 06/12/2026)
 
 Swagger 1.1 em `app.nextagsai.com.br/api/swagger/`. Base
@@ -279,7 +311,9 @@ limit e paginação não são documentados.
 Implementado: `scripts/lib/nextags.ts` (cliente mínimo) e
 `scripts/nextags-set-edition.ts` (passo §6e-nextags da Etapa 6, opcional e
 fail-soft), que grava o permalink da edição no campo de conta. Precisa de
-`NEXTAGS_API_KEY` e `NEXTAGS_EDITION_FIELD_ID` no Doppler; `--check` testa a
+`NEXTAGS_API_KEY` e `NEXTAGS_EDITION_FIELD_ID` no Doppler, que chegam ao
+script pelo `.env` do projeto (`loadProjectEnv`; até o #14980 o script não o
+carregava e, rodado direto, dizia "NEXTAGS_API_KEY ausente"); `--check` testa a
 conexão. Desde o #14980 o passo saiu da Etapa 5 (5c-2b): ali a página `/p/{slug}`
 ainda não existia e um `abortar` no gate da Etapa 6 deixava o campo apontando
 para uma edição que não sai. O script só grava com o broadcast Kit agendado e o
@@ -326,22 +360,21 @@ Por quê:
 
 ## O que fica para o editor
 
-1. Ler, dentro da conta, a referência da API ("Saber Mais" em Configurações >
-   Chave de API) só se a opção B do caso 2 ou a captura de e-mail no chat
-   interessarem. Sem isso, endpoints e webhooks seguem não confirmados.
+1. Configurar no painel as automações QUIZ e AULA (#15001) com os links da
+   seção acima, e conferir a convivência com a automação "Link diar.ia.br".
 2. Escolher a palavra-chave e o texto da DM (mensagem pública da marca).
 3. Decidir se o CTA "comente X" entra na legenda diária e em quais posts.
 4. Decidir manter ou cancelar até 03/01/2027 com a métrica acima.
 
 ## Pontos não confirmados
 
-- URL base, forma de autenticação (nome do header), endpoints, rate limit,
-  paginação e versionamento da API.
-- Webhooks de saída: existência como recurso self-service, eventos, formato
-  e assinatura. As fontes públicas só citam webhooks como item do plano e como
-  serviço do time de integrações da NexTags.
-- Se a API escreve campo de conta e dispara fluxo (necessário para a opção B
-  do caso 2).
+- Rate limit, paginação e versionamento da API (URL base, header e endpoints
+  foram lidos na conta em 06/12/2026: ver "Referência da API").
+- Webhooks de saída como recurso self-service: o Swagger não os tem; as fontes
+  públicas só citam webhooks como item do plano e como serviço do time de
+  integrações da NexTags.
+- TikTok (#15001): se a NexTags automatiza comentário→DM por palavra-chave no
+  TikTok e se o canal entra no plano Standard ou é cobrado à parte.
 - Status da NexTags como Tech Provider da Meta e as permissões que o app dela
   pede no Instagram.
 - Preço das faixas acima de 2.500 contatos.
