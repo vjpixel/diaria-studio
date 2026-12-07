@@ -798,6 +798,101 @@ export function hasLaunchVerb(article: Article): boolean {
 }
 
 /**
+ * #5995 (decisão do editor de 05/12/2026): sinal POSITIVO de produto/recurso
+ * novo disponível para o leitor. Gate do default do bloco de LANÇAMENTO em
+ * `categorizeWithRule`: post de domínio oficial que chegou até o fim do bloco
+ * sem nenhum destes sinais vai para RADAR (`lancamento-no-product-signal`)
+ * em vez de cair em LANÇAMENTO por exclusão.
+ *
+ * Gabarito cego `bucket-tiebreaker-8211` (40 itens, 05/12): as 5 discordâncias
+ * lancamento→radar vinham todas do antigo `lancamento-default` — parceria
+ * (Flo Health), infraestrutura (NVIDIA AI Cloud), resultado de pesquisa
+ * (OpenAI matemática), comunidade (OpenEnv) e conteúdo de evento (Ads
+ * Decoded). Nenhum era produto novo para o leitor usar.
+ *
+ * Diferente de `hasLaunchVerb` (permissivo de propósito, ver o AVISO lá):
+ *  - "meet X"/"say hello to X" só contam no INÍCIO do título — no meio,
+ *    "to Meet Global AI Compute Demand" (NVIDIA AI Cloud) casava como anúncio;
+ *  - "announces"/"presents"/"reveals" não contam: anunciam parceria,
+ *    resultado, evento ("Google Health announces new partnership").
+ *
+ * O caso que o AVISO de `hasLaunchVerb` protege (título só com nome de
+ * produto, "Gemini 2.0", "Claude 4 Sonnet", "Claude for Creative Work")
+ * continua passando por `hasProductNameTitle`.
+ */
+const PRODUCT_AVAILABILITY_VERB_RE =
+  /\b(introduc(?:ing|es|ed|e)|launch(?:es|ed|ing)?|(?:generally\s+)?available\s+(?:today|now|to|in|on|for)|now\s+(?:generally\s+)?available|general[ -]availability|in\s+(?:public\s+)?(?:beta|preview)|rolling\s+out|rolls?\s+out|unveil(?:s|ed|ing)?|releas(?:e|es|ed|ing)|debut(?:s|ed|ing)?|open[- ]sourc(?:ed|ing)|open[- ]weights?|coming\s+to|pre-?orders?|lan[çc]a(?:mos|m|r|do|da)?|disponibiliza(?:mos|m|r|do|da)?|dispon[íi]ve(?:l|is)|chega(?:m)?\s+(?:o|a|os|as)\s+nov[oa]s?|chegou\s+(?:o|a)\s+nov[oa])\b/i;
+
+/**
+ * Título que fala com o leitor sobre algo que ele pode usar: saudação de
+ * produto ("Meet X", "Welcome X", "Say hello to X"), imperativo de uso no
+ * início ("Try X", "Build ... with X", "Create ...") ou "now"/"can now"
+ * ("Code Review is now generally available", "Producers can now ...").
+ * Gerúndio ("Sharing AI progress ...") não é imperativo e não casa.
+ * "Announces" e "ganha"/"gets new" contam no TÍTULO ("NVIDIA Announces
+ * Jetson Spark", "Asset Studio ganha capacidades multimodais"); no resumo,
+ * "announces" anuncia parceria tanto quanto produto e fica de fora.
+ */
+const PRODUCT_READER_TITLE_RE =
+  /^\s*(meet|welcome|say\s+hello\s+to|try|build|create|transform|explore|get|run|use|pay|connect|securely|organize|generate|start|discover|turn|edit|write|ask|conhe[çc]a|experimente|crie)\b|\bnow\b|\banyone\s+can\b|\bannounc(?:es|ing|ed)\b|\bganha(?:m)?\b|\bgets?\s+new\b/i;
+
+const NEW_PRODUCT_FEATURE_RE =
+  /\bnew(?:est)?\b[^.]{0,60}?\b(features?|models?|tools?|apps?|capabilit(?:y|ies)|api|agents?|integrations?|extensions?|plugins?|chips?|tpus?|gpus?|devices?|ways\s+to)\b|\bnov[oa]s?\b[^.]{0,60}?\b(recursos?|features?|capacidades?|fun[çc](?:ão|ões|ao|oes)|modelos?|ferramentas?|apps?|aplicativos?)\b/i;
+
+/**
+ * Título que nomeia um produto: com versão ("Gemini 2.0", "GPT-5", "d1.2",
+ * "Nemotron-3.5", "TPU 8i"; ano de 4 dígitos 19xx/20xx não conta, "I/O
+ * 2026"), curto, de até 4 palavras ("Claude for Creative Work"), ou no
+ * formato "Nome: slogan" com o nome de até 4 palavras ("Googlebook: The
+ * laptop ...", "Fitbit Edge: Premium design ...").
+ */
+function hasProductNameTitle(title: string): boolean {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length > 0 && words.length <= 4) return true;
+  const colon = title.indexOf(":");
+  if (colon > 0) {
+    const head = title.slice(0, colon).trim().split(/\s+/).filter(Boolean);
+    // "Heart of the Matter: How a Major Children's Hospital Uses ..." é
+    // chamada de reportagem, não "Nome: slogan".
+    const tailIsExplainer = /^\s*(how|why|what|inside|behind|como|por\s?que)\b/i.test(title.slice(colon + 1));
+    if (head.length > 0 && head.length <= 4 && !tailIsExplainer) return true;
+  }
+  for (const m of title.matchAll(/[A-Za-z][-\s]?v?(\d+(?:\.\d+)*)[a-z]{0,3}\b/g)) {
+    if (!/^(19|20)\d{2}$/.test(m[1])) return true;
+  }
+  return false;
+}
+
+/** Página de repositório de modelo no Hugging Face (`huggingface.co/{org}/{repo}`). */
+const HF_NON_REPO_FIRST_SEGMENTS = new Set([
+  "blog", "papers", "spaces", "datasets", "docs", "learn", "posts", "collections",
+  "models", "tasks", "join", "pricing", "enterprise", "changelog", "settings", "organizations",
+]);
+function isModelRepoUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.hostname.replace(/^www\./, "") !== "huggingface.co") return false;
+    const segs = u.pathname.split("/").filter(Boolean);
+    return segs.length === 2 && !HF_NON_REPO_FIRST_SEGMENTS.has(segs[0].toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function hasProductAvailabilitySignal(article: Article): boolean {
+  const title = article.title ?? "";
+  const hay = `${title}\n${article.summary ?? ""}`;
+  // Sem título nem resumo não há texto para julgar: mantém o default (o
+  // gate rebaixa por AUSÊNCIA de sinal num texto lido, não por falta de texto).
+  if (!hay.trim()) return true;
+  if (PRODUCT_AVAILABILITY_VERB_RE.test(hay)) return true;
+  if (PRODUCT_READER_TITLE_RE.test(title)) return true;
+  if (NEW_PRODUCT_FEATURE_RE.test(hay)) return true;
+  if (article.url && (isLaunchSlug(article.url) || isModelRepoUrl(article.url))) return true;
+  return hasProductNameTitle(title);
+}
+
+/**
  * #1698: explainer/análise — título COMEÇA com prefixo de explicação
  * ("How X helps/works", "Why ...", "Beyond ...", "Understanding ...",
  * "A guide to ...", "What is ...", "The case for ...", "Lessons from ...").
@@ -2121,6 +2216,7 @@ const CATEGORIZATION_RULE_IDS = [
   "lancamento-technique-title",
   "lancamento-type-hint-pesquisa",
   "lancamento-type-hint-noticia",
+  "lancamento-no-product-signal",
   "lancamento-default",
   "reader-action",
   "type-hint-pesquisa-secondary",
@@ -2416,6 +2512,16 @@ export function categorizeWithRule(article: Article): CategorizationResult {
     // peças canônicas — preferimos os 3 detectores específicos (#1453:
     // research-result, logistics-milestone, customer-slug) pra zerar os
     // falso-positivos da 260522 sem quebrar produtos nome-only.
+    //
+    // #5995 (decisão do editor de 05/12/2026): o default só vale com sinal
+    // POSITIVO de produto/recurso novo disponível (`hasProductAvailabilitySignal`,
+    // que mantém os títulos nome-only acima). Sem sinal nenhum → RADAR.
+    // Não é fallback (`isFallbackCategorizationRule`): o tie-breaker #8211 não
+    // o reabre, senão o veredito `lancamento` dele devolveria a LANÇAMENTO
+    // justamente as 5 discordâncias do gabarito cego que motivaram a regra.
+    if (!hasProductAvailabilitySignal(article)) {
+      return { category: "noticias", rule: "lancamento-no-product-signal" };
+    }
     return { category: "lancamento", rule: "lancamento-default" };
   }
 

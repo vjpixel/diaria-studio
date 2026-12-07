@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 import {
   categorize,
+  categorizeWithRule,
   isVideoUrl,
   isArxivRelevant,
   categorizeArticles,
@@ -48,7 +49,14 @@ describe("categorize() — regras de domínio", () => {
       url: "https://claude.com/blog/claude-design-stays-on-brand-for-daily-work",
       title: "Claude design stays on brand for daily work",
     };
-    assert.equal(categorize(art), "lancamento");
+    // #5995 (05/12/2026): o bucket final do default do bloco oficial passou a
+    // depender de sinal de produto disponível; o que este teste trava é a
+    // entrada no bloco de domínio oficial (#2370), não o default.
+    assert.match(categorizeWithRule(art).rule, /^lancamento-(default|no-product-signal)$/);
+    assert.equal(
+      categorize({ ...art, summary: "Introducing Claude Design for daily work." }),
+      "lancamento",
+    );
   });
 
   it("#2370: claude.com/product/* (marketing estático) NÃO é lancamento", () => {
