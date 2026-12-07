@@ -15,6 +15,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import vm from "node:vm";
 import { nextagsKeywordLink } from "../scripts/lib/shared/latest-edition-redirect.ts";
 import {
   NEXTAGS_KEYWORD_LINKS,
@@ -91,8 +92,54 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
   const evento = readFileSync(join(ROOT, "workers/site/public/evento/delegueclaude/index.html"), "utf8");
   const quiz = readFileSync(join(ROOT, "workers/site/public/quiz/nivel-ia/index.html"), "utf8");
 
-  it("o formulário da aula manda a URL com as UTMs no referrer do Kit", () => {
-    assert.match(evento, /dados\.set\('referrer',location\.href\)/);
+  // #15043: desde a #15035 o referrer é `ref` (location.href, ou ele com as
+  // UTMs guardadas pelo quiz quando o endereço não traz utm_source/fbclid).
+  // Roda o código da própria página em vm, em vez de casar o texto.
+  const origemScript = (() => {
+    const i = evento.indexOf("window.__DIA_ORIGEM__=null");
+    const ini = evento.lastIndexOf("<script>", i) + "<script>".length;
+    return evento.slice(ini, evento.indexOf("</script>", i));
+  })();
+  const refLinha = (() => {
+    const m = evento.match(/var ref=location\.href,[^\n]*/);
+    assert.ok(m, "montagem do ref ausente no formulário da aula");
+    return m[0];
+  })();
+  const referrerPara = (href: string, guardado: Record<string, unknown> | null): string => {
+    const store: Record<string, string> = guardado ? { diaOrigemVisita: JSON.stringify(guardado) } : {};
+    const location = new URL(href);
+    const window: Record<string, unknown> = {
+      location,
+      localStorage: { getItem: (k: string) => store[k] ?? null },
+    };
+    const ctx = vm.createContext({ window, location, URL, URLSearchParams, JSON, Date });
+    vm.runInContext(origemScript, ctx);
+    vm.runInContext(`${refLinha}\nthis.__ref = ref;`, ctx);
+    return (ctx as { __ref: string }).__ref;
+  };
+
+  it("o formulário da aula manda `ref` no referrer do Kit", () => {
+    assert.match(evento, /dados\.set\('referrer',ref\)/);
+    assert.match(evento, /getElementById\('inscricao-referrer'\)\.value=ref/);
+  });
+
+  it("com UTMs no endereço, o referrer é a própria URL (as UTMs da visita vencem as guardadas)", () => {
+    const href =
+      "https://diar.ia.br/evento/delegueclaude?utm_source=instagram&utm_medium=nextags&utm_campaign=aula-delegueclaude";
+    const guardado = { t: Date.now(), utm_source: "tiktok", utm_campaign: "quiz-nivel-ia" };
+    assert.equal(referrerPara(href, guardado), href);
+    assert.equal(referrerPara(href, null), href);
+  });
+
+  it("sem UTMs no endereço, o referrer leva as UTMs guardadas pelo quiz (até 30 dias)", () => {
+    const href = "https://diar.ia.br/evento/delegueclaude";
+    const ref = new URL(referrerPara(href, { t: Date.now(), utm_source: "tiktok", utm_medium: "nextags", utm_campaign: "quiz-nivel-ia" }));
+    assert.equal(ref.searchParams.get("utm_source"), "tiktok");
+    assert.equal(ref.searchParams.get("utm_medium"), "nextags");
+    assert.equal(ref.searchParams.get("utm_campaign"), "quiz-nivel-ia");
+    const velho = { t: Date.now() - 31 * 864e5, utm_source: "tiktok" };
+    assert.equal(referrerPara(href, velho), href);
+    assert.equal(referrerPara(href, null), href);
   });
 
   it("depois da inscrição, /evento/delegueclaude/confirme recebe a mesma query string", () => {
@@ -100,7 +147,10 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
   });
 
   it("o quiz repassa utm_source, utm_medium e utm_campaign ao link da aula", () => {
-    const bloco = quiz.slice(quiz.indexOf("const LINK_AULA"), quiz.indexOf("const LINK_AULA") + 600);
+    // #15043: desde a #15035 o link da aula é montado por `linkAula(nivel)`.
+    const ini = quiz.indexOf("function linkAula(");
+    assert.ok(ini >= 0, "linkAula ausente no quiz");
+    const bloco = quiz.slice(ini, quiz.indexOf("\n}\n", ini));
     for (const k of ["utm_source", "utm_medium", "utm_campaign"]) assert.ok(bloco.includes(`"${k}"`), `${k} não repassado`);
     assert.match(bloco, /\/evento\/delegueclaude\//);
   });
