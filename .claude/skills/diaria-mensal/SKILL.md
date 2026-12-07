@@ -261,8 +261,8 @@ npx tsx scripts/clarice-mcp-chunks.ts split \
   --in data/monthly/$CYCLE/draft.md \
   --out-dir data/monthly/$CYCLE/_internal/clarice-chunks
 ```
-   O stdout lista os blocos a enviar (`send`), cada um com `file` e `suggestionsFile`.
-2. Para cada bloco, **um de cada vez** (nunca em paralelo, #4952): ler o `file`, chamar `mcp__clarice__correct_text` com esse conteúdo e gravar a resposta (array de `{from, to, ...}`) em `suggestionsFile` via `Write` com `JSON.stringify(sugestoes, null, 2)`. Bloco que estourar o tempo ou der erro: seguir para o próximo sem gravar o arquivo (o merge registra o bloco em `missing_chunks`). Se for repetido, `split --max-chars 1500` divide mais fino.
+   O stdout lista os blocos a enviar (`send`), cada um com `file` e `suggestionsFile`, e a sonda de erro conhecido (`probe`: `probe.md` → `probe.suggestions.json`, #15042).
+2. Para cada bloco, **um de cada vez** (nunca em paralelo, #4952): ler o `file`, chamar `mcp__clarice__correct_text` com esse conteúdo e gravar a resposta (array de `{from, to, ...}`) em `suggestionsFile` via `Write` com `JSON.stringify(sugestoes, null, 2)`. Bloco que estourar o tempo ou der erro: seguir para o próximo sem gravar o arquivo (o merge registra o bloco em `missing_chunks`). Se for repetido, `split --max-chars 1500` divide mais fino. Depois dos blocos, a sonda do mesmo jeito: `probe.md` pelo MCP, resposta em `probe.suggestions.json` (sem ela, 0 sugestões em tudo passaria como texto sem erro; regra do #14849).
 3. Juntar e aplicar (apply no próprio bloco, âncora única por bloco; o ruído de quebra de parágrafo e resto de código do #11798 é recusado sozinho):
 ```bash
 npx tsx scripts/clarice-mcp-chunks.ts merge \
@@ -272,7 +272,7 @@ npx tsx scripts/clarice-mcp-chunks.ts merge \
   --suggestions-out data/monthly/$CYCLE/_internal/02-clarice-suggestions.json \
   --report data/monthly/$CYCLE/_internal/02-clarice-report.json
 ```
-   Não re-aplicar `02-clarice-suggestions.json` com `clarice-apply.ts` no texto inteiro: âncora única no bloco pode ser ambígua no texto todo. Exit 3 = o `draft.md` mudou depois do split: refazer os passos 1-3.
+   Não re-aplicar `02-clarice-suggestions.json` com `clarice-apply.ts` no texto inteiro: âncora única no bloco pode ser ambígua no texto todo. Exit 3 = o `draft.md` mudou depois do split: refazer os passos 1-3. Exit 4 = sem a resposta da sonda: mandar `probe.md` e rodar o merge de novo (se a chamada da sonda falhar, é o MCP fora do ar, abaixo). Exit 5 = a sonda voltou com 0 sugestões: a Clarice respondeu sem revisar, nada foi gravado; warning ao editor e seguir com o arquivo original.
 
 Se o MCP falhar em todos os blocos, ou `clarice-mcp-chunks.ts` falhar: warning, seguir com o arquivo original (não bloqueia).
 

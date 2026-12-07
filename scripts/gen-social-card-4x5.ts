@@ -14,7 +14,8 @@
  * Saída: `04-d{N}-4x5.jpg` na raiz da edição (junto dos demais assets de
  * imagem). Com `publishing.social.carousel_swipe_indicator.enabled`, também
  * `04-d{N}-carousel-cover-4x5.jpg`, a capa dos canais em carrossel com o
- * indicador de deslize (#14893). Imprime JSON com os paths gerados.
+ * indicador de deslize (#14893). Imprime JSON com os paths gerados
+ * (`generated`, e `carousel_covers` com as capas do carrossel, #15052).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -23,10 +24,33 @@ import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { assertBrandSerifAvailable } from "./lib/shared/assert-brand-font.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./lib/daily-carousel-body-size.ts";
-import { computeCarouselTitleFontSize, dailyCardTitleFits, generateCard } from "./lib/social-card-4x5.ts";
+import {
+  carouselSwipeCoverFilename,
+  computeCarouselTitleFontSize,
+  dailyCardTitleFits,
+  generateCard,
+} from "./lib/social-card-4x5.ts";
 import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
 
 export * from "./lib/social-card-4x5.ts";
+
+/**
+ * #15052 item 6: JSON impresso pelo CLI. `carousel_covers` lista as capas do
+ * carrossel com o indicador gravadas nesta rodada (só com o flag ligado;
+ * ausente quando não houve nenhuma), ao lado dos cards de imagem única.
+ */
+export function buildGenSocialCardOutput(
+  generated: string[],
+  carouselCovers: string[],
+  cropReviewRerun: unknown,
+): Record<string, unknown> {
+  return {
+    generated,
+    count: generated.length,
+    ...(carouselCovers.length > 0 ? { carousel_covers: carouselCovers } : {}),
+    ...(cropReviewRerun ? { crop_review_rerun: cropReviewRerun } : {}),
+  };
+}
 
 async function main(): Promise<void> {
   // #4090: aborta se Georgia não resolve nesta máquina — sem isso o card sai
@@ -57,6 +81,8 @@ async function main(): Promise<void> {
   const swipeIndicator = isCarouselSwipeIndicatorEnabled(); // #14893
   const generated: string[] = [];
   const generatedKeys: string[] = [];
+  // #15052 item 6: capas do carrossel com o indicador gravadas nesta rodada.
+  const carouselCovers: string[] = [];
   for (let i = 0; i < destaques.length; i++) {
     const key = `d${i + 1}`;
     if (only && only !== key) continue;
@@ -74,6 +100,7 @@ async function main(): Promise<void> {
     if (out) {
       generated.push(out);
       generatedKeys.push(key);
+      if (swipeIndicator) carouselCovers.push(resolve(editionDir, carouselSwipeCoverFilename(key, "4x5")));
     } else console.error(`[gen-social-card-4x5] pulado ${key}: 04-${key}-2x1.jpg ausente`);
   }
   // #12109: card recomposto (troca de título no gate) deixa a revisão de crop
@@ -92,7 +119,7 @@ async function main(): Promise<void> {
   }
   console.log(
     JSON.stringify(
-      { generated, count: generated.length, ...(cropReviewRerun ? { crop_review_rerun: cropReviewRerun } : {}) },
+      buildGenSocialCardOutput(generated, carouselCovers, cropReviewRerun),
       null,
       2,
     ),

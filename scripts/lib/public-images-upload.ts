@@ -43,6 +43,7 @@ import {
 } from "./use-melhor-slide-files.ts"; // #9568 — slides do 4º post (módulo folha: use-melhor-carousel.ts fecharia ciclo via weekly-flat-card.ts)
 import { D1_PLAY_HERO_FILE, D1_PLAY_IMAGE_KEY, D1_PLAY_STAMP_FILE } from "./diaria/d1-video-hero.ts"; // #10784
 import type { D1PlayImageResult } from "./diaria/d1-play-image.ts"; // #10784 (sharp só carrega via import dinâmico)
+import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #15052 (módulo folha)
 
 export interface PublicImage {
   /** Cloudflare KV key (target=cloudflare). Entries legadas `target=drive` guardam o file_id do Drive. #1119 */
@@ -173,6 +174,15 @@ export function useMelhorSlideSpecs(slots: readonly string[]): ImageSpec[] {
     filename: useMelhorSlideFilename(slot),
     optional: true,
   }));
+}
+
+/**
+ * #15052 item 2: chave da capa do carrossel DIÁRIO com o indicador de deslize
+ * (`d{N}_carousel_cover`, #14893). Não casa a capa do 4º post
+ * (`um_carousel_cover`), que tem regra própria de slots (#9795).
+ */
+export function isDailySwipeCoverKey(key: string): boolean {
+  return /^d\d+_carousel_cover$/.test(key);
 }
 
 /**
@@ -429,6 +439,12 @@ export interface UploadOptions {
    * que o teste passe este seam.
    */
   logRunEvent?: (event: RunLogEvent) => void;
+  /**
+   * #15052 item 2: o flag do indicador de deslize como o upload o vê. Default:
+   * `isCarouselSwipeIndicatorEnabled()` (sempre `false` sob `node:test`).
+   * Desligado, a capa `d{N}_carousel_cover` não sobe e sai do cache.
+   */
+  swipeIndicator?: boolean;
 }
 
 export interface UploadDeps {
@@ -717,8 +733,18 @@ export async function uploadPublicImages(
     }
   }
 
+  const swipeIndicator = opts.swipeIndicator ?? isCarouselSwipeIndicatorEnabled();
   for (const spec of specs) {
     const imagePath = resolve(editionDir, spec.filename);
+    // #15052 item 2: a capa do carrossel com o indicador é DERIVADA do card
+    // 4:5 (`generateCard` grava com o flag ligado e apaga com ele desligado).
+    // Flag desligado, ou arquivo ausente (geração que não rodou), a URL velha
+    // sai do cache: senão o aviso do #5085 dispara à toa e, se o flag voltar
+    // sem regerar, a capa sairia com o título antigo.
+    if (isDailySwipeCoverKey(spec.key) && (!swipeIndicator || !existsSync(imagePath))) {
+      delete images[spec.key];
+      continue;
+    }
     if (!existsSync(imagePath)) {
       // #1701: specs best-effort (d2/d3 no newsletter mode) pulam quando ausentes
       // — não bloqueiam o upload do que o email de fato usa (cover/d1/eia).

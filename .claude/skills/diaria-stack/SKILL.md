@@ -134,9 +134,12 @@ Na ordem da diária. `{C}` = o `circle-stack-copy.json`.
    Skill("humanizador", "Leia {C}, humanize SÓ os campos opening, notes[].stackNote e videoDescription (se existir) (passe completo), calibrando a voz com data/past-editions-recent.md, e salve no mesmo arquivo sem tocar cycle, url nem notes[].planoGratuito (o selo de plano gratuito, cujo trecho é cópia literal da fonte, #14538). Tetos: opening curta, alvo ~200 e no máximo 280 caracteres, uma ideia por frase e sem aposto longo; cada stackNote 240 caracteres e no máximo 2 frases; videoDescription 280 caracteres, sem fato novo. Sem markdown, sem URL, sem emoji, sem seta, sem conselho ao leitor (deveria/vale/precisa).")
    ```
 2. Clarice: `mcp__clarice__correct_text` sobre a abertura, sobre cada
-   `stackNote` e sobre a `videoDescription`, uma chamada por vez (serial, #4952). Filtrar as sugestões com
-   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json` (ruído do MCP, #11798) e aplicar as filtradas
+   `stackNote` e sobre a `videoDescription`, uma chamada por vez (serial, #4952). Mais uma chamada, a
+   sonda de erro conhecido (#15042, regra do #14849): mandar pelo MCP o texto de
+   `npx tsx scripts/clarice-filter.ts --probe-text` e gravar o array devolvido em `{P}.json`. Filtrar as sugestões com
+   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json --probe {P}.json` (ruído do MCP, #11798) e aplicar as filtradas
    (aceitar as sugestões da Clarice é o padrão do projeto) e regravar `{C}`.
+   Exit 3 do filtro = a sonda voltou com 0 sugestões, a Clarice respondeu sem revisar: é Clarice indisponível.
    Clarice indisponível = halt banner (#738), nunca seguir em silêncio.
 
 <!-- anchor: passo-4 -->
