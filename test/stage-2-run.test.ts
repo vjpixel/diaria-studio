@@ -19,6 +19,8 @@ import {
   RunStateUnreadableError,
   CLARICE_PHASE_BUDGET_MS,
   STAGE2_SNAPSHOTS,
+  CLARICE_PROBE_EMPTY_HALT,
+  isClariceProbeEmpty,
   type StepResult,
   type Stage2RunDeps,
 } from "../scripts/stage-2-run.ts";
@@ -558,6 +560,43 @@ describe("--phase post-humanize", () => {
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
     assert.equal(r.code, 2);
     assert.match(r.haltRequired!.reason, /401/);
+  });
+
+  // #14849 (review da PR #14892): sonda zerada é determinística — o halt não
+  // pode só sugerir 'retry'; precisa dizer que retry não resolve e apontar o
+  // kill switch (env CLARICE_PROBE=off ou clarice_probe.enabled no config).
+  const probeEmptyOut = JSON.stringify({ failure: { kind: "probe_empty", message: "a Clarice respondeu sem revisar" } });
+
+  it("isClariceProbeEmpty lê só o kind probe_empty do stdout do clarice-correct", () => {
+    assert.equal(isClariceProbeEmpty(`log qualquer\n${probeEmptyOut}\n`), true);
+    assert.equal(isClariceProbeEmpty(JSON.stringify({ failure: { kind: "http", message: "401" } })), false);
+    assert.equal(isClariceProbeEmpty(""), false);
+  });
+
+  it("regressão: Clarice exit 3 probe_empty na newsletter → halt que diz que retry não resolve e como desligar a sonda", async () => {
+    await upToHumanize();
+    humanizeDone();
+    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(3, probeEmptyOut) });
+    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+    assert.equal(r.code, 2);
+    assert.equal(r.haltRequired!.reason, CLARICE_PROBE_EMPTY_HALT.reason);
+    assert.match(r.haltRequired!.reason, /retry' sozinho não resolve/);
+    assert.match(r.haltRequired!.action, /CLARICE_PROBE=off/);
+    assert.match(r.haltRequired!.action, /clarice_probe\.enabled: false/);
+  });
+
+  it("regressão: Clarice exit 3 probe_empty no social → halt específico, com a retomada só do social", async () => {
+    await upToHumanize();
+    humanizeDone();
+    const { deps } = makeDeps({
+      ...happyChecks,
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(3, probeEmptyOut) : writeCorrected(args)),
+    });
+    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+    assert.equal(r.code, 2);
+    assert.match(r.haltRequired!.reason, /^social: .*retry' sozinho não resolve/);
+    assert.match(r.haltRequired!.action, /CLARICE_PROBE=off/);
+    assert.match(r.haltRequired!.action, /--social-clarice-only/);
   });
 
   it("Clarice ok → 02-reviewed.md = texto corrigido; social aplicado com cabeçalhos", async () => {

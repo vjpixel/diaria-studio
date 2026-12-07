@@ -64,6 +64,7 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   withClariceRetry,
   assertClariceProbeDetects,
+  clariceProbeSwitch,
   type RetryPolicy,
   DEFAULT_RETRY_POLICY,
 } from "./lib/diaria/clarice-correct-engine.ts";
@@ -256,7 +257,11 @@ export async function runClariceRest(
     fetchImpl?: typeof fetch;
     policy?: RetryPolicy;
     sleepFn?: (ms: number) => Promise<void>;
-    /** #14849 — `false` pula a sonda de erro conhecido (default: ligada). */
+    /**
+     * #14849 — `false` pula a sonda de erro conhecido. Omitido = o kill switch
+     * (`CLARICE_PROBE=off` / `platform.config.json` → `clarice_probe.enabled`),
+     * ligado por default.
+     */
     probe?: boolean;
   },
 ): Promise<{ ok: true; applied: number; skipped: number } | { ok: false; reason: string }> {
@@ -266,7 +271,8 @@ export async function runClariceRest(
     // #14849 — sonda de erro conhecido antes do lote (só se há item a corrigir):
     // 0 sugestões nela é o serviço respondendo sem revisar, e cai no registro
     // de falha abaixo em vez de passar como "resumos sem erro".
-    if (opts.probe !== false && data.items.some((it) => !isFinalized(it))) {
+    const probeOn = opts.probe ?? clariceProbeSwitch().enabled;
+    if (probeOn && data.items.some((it) => !isFinalized(it))) {
       await assertClariceProbeDetects({ apiKey: opts.apiKey, fetchImpl: opts.fetchImpl });
     }
     for (const it of data.items) {
