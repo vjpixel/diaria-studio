@@ -6,6 +6,10 @@
   var internalMode = window.__DIA_INTERNO__ === true;
   var params = new URLSearchParams(window.location.search);
   var clean = function (key) { return (params.get(key) || "").trim().slice(0, 100).trim(); };
+  // Sem UTM nem fbclid no endereço, vale a origem guardada pelo quiz nos últimos 30 dias
+  // (window.__DIA_ORIGEM__, montada na página; vjpixel/fluxo-criativo#16).
+  var guardada = window.__DIA_ORIGEM__ || null;
+  if (guardada) clean = function (key) { return String(guardada[key] || "").trim().slice(0, 100).trim(); };
   var visit = { origem: clean("utm_source") || (clean("fbclid") ? "meta" : "direto") };
   if (clean("utm_campaign")) visit.utm_campaign = clean("utm_campaign");
   if (clean("utm_content")) visit.utm_content = clean("utm_content");
