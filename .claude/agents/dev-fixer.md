@@ -39,6 +39,31 @@ das regras).
 `effort: medium` pelo mesmo motivo do `dev-implementador` (#9081, #9530): sem
 agent dedicado, o effort seria herdado do turno do coordenador.
 
+## Branch da PR em uso por outro worktree (#14951)
+
+O `git checkout <branch da PR>` falha com `already used by worktree` quando o
+worktree do implementador ainda existe. Não remover nem mexer nesse worktree
+(é do coordenador). Trabalhar numa branch local auxiliar criada a partir do
+remoto e empurrar para a branch da PR:
+
+1. `git fetch origin` e `git checkout -b fixer-<N> origin/<branch da PR>`
+   (`<N>` = número da PR; se `fixer-<N>` já existir, sufixar). Logo depois do
+   checkout, rodar `npx tsx scripts/lib/session-registry.ts claim-worktree`
+   (item 3 das regras), ou `claim-worktree --rebind` se a claim foi feita
+   antes da troca de branch.
+2. Rodar o `check-pr-open-for-push.ts` da seção abaixo antes de cada push.
+3. Push com origem e destino nomeados: `git push origin fixer-<N>:<branch da PR>`
+   (`HEAD:<branch>` conta como push bare e é negado em worktree pelo hook
+   `block-worktree-bare-push`, #7722; mesmo formato do #13283).
+4. No retorno, informar o nome exato da branch auxiliar (com o sufixo, se
+   houve) e o path do worktree. O worktree sai pelo
+   `cleanup-merged-worktrees.ts` depois do merge (desde o #13283 ele confere
+   o merge pela branch remota que contém o HEAD); a branch local auxiliar
+   fica para o coordenador apagar com `git branch -D`.
+
+Se o coordenador já entregou um worktree com a branch auxiliar em HEAD, usar
+esse e pular o `git checkout` do passo 1 (a claim continua valendo).
+
 ## Push de PR existente (#11372)
 
 Antes de começar a corrigir uma PR existente e **imediatamente antes de cada

@@ -3,7 +3,7 @@
  *
  * Desde o #14043 `context/overnight-dispatch-rules.md` guarda só as regras do
  * subagente (`dev-implementador`, `dev-fixer`), e os critérios do coordenador
- * (itens 9, 11, 15-18, 21, 22, 24-26, 28, 32, 33, 35, 36, com a mesma
+ * (itens 9, 11, 15-18, 21, 22, 24-26, 28, 32, 33, 35, 36, 38, com a mesma
  * numeração) moram em `context/overnight-coordinator-rules.md`. Teste que
  * confere uma regra sem se importar com quem a lê usa `readDispatchRules()`;
  * teste que trava O LADO (o que o subagente lê, ou o que só o coordenador lê)
