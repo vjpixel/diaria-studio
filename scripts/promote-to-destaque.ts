@@ -102,7 +102,7 @@ import {
 } from "./lib/titulo-provisional.ts"; // #9755
 import { useMelhorPostReselectStep } from "./lib/use-melhor-post.ts"; // #9755
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
-import { destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955
+import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
 
 /** Pure: newOrder que insere o slot vazio (3) na `position` (1..3). */
@@ -551,6 +551,7 @@ export function promoteToDestaque(
     `Só DEPOIS do splice social: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${editionDir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9321)`,
     ...destaqueImageGenSteps(editionDir, position), // #14955: 2:1 + nativa 4:5 + card
     `Regerar cards/carrossel e subir as imagens: gen-carousel-cards.ts + upload-images-public.ts.`,
+    destaqueCropReviewStep(editionDir, position), // #14966: o parecer antigo é da imagem que saiu
     `Rodar check-invariants.ts --stage 4.`,
   ];
   // #9755: o item promovido era o do 4º post social → re-selecionar.
