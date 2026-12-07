@@ -361,15 +361,15 @@ Mesmo Bash do `schedule-daily-brevo.ts` (#14039), na forma do §6d-kit: `out=$(.
 
 Não arma mais nada. O post pessoal do LinkedIn (4º post no perfil vjpixel, #9568) foi desligado a pedido do editor em 27/10/2026 — ver a nota antes do gate de §6c. Intenção já armada por edição anterior (`_internal/06-linkedin-personal.json`) não é disparada: a task `Diaria-LinkedIn-Personal` não roda mais o `--fire-due` e a `-Catchup` está `enabled: false` em `scripts/lib/scheduled-tasks.ts`.
 
-### 6e-nextags. Link da edição no chatbot da NexTags AI (opcional, fail-soft, #14918, #14980)
+### 6e-nextags. Link da edição na NexTags (opcional, #14918, #14980)
 
-Roda depois do §6d-kit com exit 0 e do §6d-brevo, antes do §6f. `abortar` no gate não chega aqui, e com o §6d-kit bloqueado (exit ≠ 0) este passo não roda.
+Só depois do §6d-kit (exit 0) e do §6d-brevo.
 
 ```bash
 npx tsx scripts/nextags-set-edition.ts --edition-dir {EDITION_DIR} --apply
 ```
 
-Grava no campo de conta da NexTags, que a mensagem pronta "edição" do Instagram lê, o permalink `/p/{slug}` com a UTM `instagram` / `nextags` / `edicao-chatbot`. O próprio script confere o broadcast Kit agendado (`newsletter-kit-published.json`, `status: "scheduled"`) e o PR da página mergeado para o mesmo slug (`site-page-published.json`, `merged: true`); faltando um dos dois sai `status: skipped` e o campo fica com o link anterior, que funciona. Chave lida do `.env` (`NEXTAGS_API_KEY`, `NEXTAGS_EDITION_FIELD_ID`). Sem chave, sem id de campo ou com a API fora do ar, avisa e sai 0: nunca bloqueia o Stage 6 nem entra em halt banner. Citar o `skipped` no resumo só se o stderr trouxer `[nextags] AVISO` (chave configurada). O `diar.ia.br/edicao` (sem API) cobre o caso mesmo sem este passo.
+O script só grava com o Kit agendado e a página mergeada; senão `skipped`. Sai 0, nunca é halt. Citar o `skipped` só com `[nextags] AVISO`. Ver `docs/nextags-ai-integracao.md`.
 
 ### 6f. Escrever sentinel de conclusao
 
