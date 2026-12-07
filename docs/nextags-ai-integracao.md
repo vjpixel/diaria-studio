@@ -178,7 +178,9 @@ recorrente", então a manutenção precisa de métrica (abaixo).
 
 ## Encaixe sugerido no código, por caso de uso
 
-Nada disto foi implementado. É o mapa para a próxima etapa.
+Mapa escrito antes da implementação. O que de fato entrou está em
+"Implementado (#14918, etapa 2)" e em "Referência da API", abaixo: a opção A e
+a opção B do caso 2, esta última na Etapa 6 (#14980).
 
 ### Caso 1: comentário com palavra-chave vira DM com link de assinatura
 
@@ -226,13 +228,13 @@ Palavra-chave (ex.: "edição") disparando mensagem pronta com link.
   equivalente para edição hoje. Criar um (ex.: `/edicao`) deixa a mensagem da
   NexTags estática e o link serve também à bio. O link carrega a UTM do
   `nextags`, e o clique se mede no próprio Worker, como o `/video` faz.
-- **Opção B, com API:** passo opcional e fail-soft na Etapa 5 que grava o
-  permalink `/p/{slug}` do dia num campo de conta da NexTags, lido pela
-  mensagem pronta como `{{campo}}`. Depende de a API permitir escrever campo
-  de conta, o que **não está confirmado** em fonte pública. Exigiria chave
-  `nextags` em `platform.config.json`, segredo no Doppler e um script em
-  `scripts/` chamado pelo orchestrator da Etapa 5, sem derrubar a publicação
-  se falhar.
+- **Opção B, com API:** passo opcional e fail-soft que grava o permalink
+  `/p/{slug}` do dia num campo de conta da NexTags, lido pela mensagem pronta
+  como `{{campo}}`. Implementada (ver "Referência da API"): a API escreve campo
+  de conta, a configuração é só por variável de ambiente no Doppler
+  (`NEXTAGS_API_KEY`, `NEXTAGS_EDITION_FIELD_ID`, sem chave em
+  `platform.config.json`), e o passo roda na Etapa 6, depois do Schedule e do
+  merge da página (#14980), nunca na Etapa 5.
 
 A opção A não acopla a pipeline diária a um fornecedor que pode ser cancelado
 em 03/01/2027; a B só vale se a assinatura for mantida.
@@ -245,13 +247,16 @@ ganho para a captação.
 
 ## Implementado (#14918, etapa 2)
 
-Só o lado do repo, sem API da NexTags (opção A do caso 2):
+Opção A do caso 2, só no lado do repo, sem API da NexTags (a opção B, com
+API, veio depois e está em "Referência da API"):
 
 - `diar.ia.br/edicao` (Worker `workers/site`, miolo em
   `scripts/lib/shared/latest-edition-redirect.ts`): 302 para o permalink do
   primeiro item do `/feed.xml` do próprio site. Sem KV novo e sem passo novo na
   pipeline. Feed ausente ou fora de `https://diar.ia.br/p/{slug}` cai na home.
-  Conta o clique por `utm_source` em `counter:edicao:{rede}:{dia}`.
+  Conta o clique por `utm_source` em `counter:edicao:{rede}:{dia}`, com o dia
+  civil em BRT (#14980; até então era UTC e o clique das 21:00 às 23:59 BRT
+  caía no dia seguinte).
 - UTMs registradas em `utm-registry.ts` (`UTM_EMITTERS`): `instagram` /
   `nextags` / `captacao-comentario` (link de cadastro da DM) e `instagram` /
   `nextags` / `edicao-chatbot` (mensagem "edição").
@@ -272,16 +277,22 @@ broadcasts e `GET /accounts/me`. **Não há webhooks de saída no Swagger**, e r
 limit e paginação não são documentados.
 
 Implementado: `scripts/lib/nextags.ts` (cliente mínimo) e
-`scripts/nextags-set-edition.ts` (passo 5c-2b da Etapa 5, opcional e fail-soft),
-que grava o permalink da edição no campo de conta. Precisa de `NEXTAGS_API_KEY` e
-`NEXTAGS_EDITION_FIELD_ID` no Doppler; `--check` testa a conexão.
+`scripts/nextags-set-edition.ts` (passo §6e-nextags da Etapa 6, opcional e
+fail-soft), que grava o permalink da edição no campo de conta. Precisa de
+`NEXTAGS_API_KEY` e `NEXTAGS_EDITION_FIELD_ID` no Doppler; `--check` testa a
+conexão. Desde o #14980 o passo saiu da Etapa 5 (5c-2b): ali a página `/p/{slug}`
+ainda não existia e um `abortar` no gate da Etapa 6 deixava o campo apontando
+para uma edição que não sai. O script só grava com o broadcast Kit agendado e o
+PR da página mergeado para o mesmo slug (senão `skipped`, e o campo fica com o
+link anterior), e grava a URL com a UTM `instagram` / `nextags` /
+`edicao-chatbot`.
 
 ## Recomendação
 
 **Manter até o fim do teste e cancelar antes
 de 03/01/2027, a não ser que a métrica abaixo mostre CAC competitivo.**
 
-(Nota de 06/12: a API virou opcional e fail-soft no passo 5c-2b da Etapa 5; a recomendação de cancelar sem a métrica segue valendo, e o passo não cria dependência obrigatória.)
+(Nota de 06/12: a API virou opcional e fail-soft, hoje no passo §6e-nextags da Etapa 6 (#14980); a recomendação de cancelar sem a métrica segue valendo, e o passo não cria dependência obrigatória.)
 
 Por quê:
 

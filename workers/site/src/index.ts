@@ -168,6 +168,8 @@ import {
   latestEditionClickSource,
   parseLatestEditionLink,
 } from "../../../scripts/lib/shared/latest-edition-redirect.ts";
+// #14980: o contador de `/edicao` mede a decisão de CAC da NexTags por dia BRT.
+import { brtDayKey } from "../../../scripts/lib/shared/brt.ts";
 
 export interface Env {
   ASSETS: Fetcher;
@@ -895,7 +897,9 @@ export default {
     if ((request.method === "GET" || request.method === "HEAD") && isLatestEditionPath(reqUrl.pathname)) {
       const link = await readLatestEditionLink(env, reqUrl);
       if (request.method === "GET") {
-        const day = new Date().toISOString().slice(0, 10);
+        // #14980: dia civil BRT, não UTC — clique das 21:00 às 23:59 BRT
+        // caía no dia seguinte com `toISOString()`.
+        const day = brtDayKey();
         await incrementApoiarCounter(env.CURSOS_SUBSCRIBERS, latestEditionClickCounterKey(latestEditionClickSource(reqUrl), day));
       }
       return Response.redirect(buildLatestEditionTarget(reqUrl, link), 302);
