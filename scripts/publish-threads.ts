@@ -89,6 +89,7 @@ import { toSocialPostText } from "./lib/social-post-text.ts"; // #6862 — Threa
 import { parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834 — substitui parseArgs local
 import { runCli } from "./lib/cli-exit.ts";
 import { computeScheduledAt } from "./compute-social-schedule.ts"; // #3944 Parte B — mesmo fallback_schedule usado por LinkedIn/Facebook/Instagram
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import {
   dailyWorkerEnqueueFailure,
@@ -1024,6 +1025,7 @@ async function main(): Promise<number | void> {
           editionDate,
           destaque: d as "d1" | "d2" | "d3" | "um",
           platform: "threads",
+          noVideo: isNoVideoEdition(editionDir), // #15025
         });
       } catch (e: any) {
         console.error(`SKIP threads/${d}: schedule_error: ${e.message}`);

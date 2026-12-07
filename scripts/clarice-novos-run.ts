@@ -113,6 +113,7 @@ import { touchLastRunAt } from "./lib/clarice-novos-state.ts";
 import type { ResolveLatestMonthlyCycleResult } from "./lib/mensal/monthly-paths.ts";
 import { datePartsInTz, toAammdd, BRT_TIMEZONE, type DateParts } from "./lib/next-edition-date.ts";
 import { registerReport } from "./lib/reports-registry.ts";
+import { readProdutoBoxLiveWarning, todayIsoBrt } from "./monthly-produto-box.ts"; // #14962
 import type { InvocationSummary } from "./clarice-schedule-group.ts";
 import { describeQueroOutcome } from "./lib/clarice-quero-phrase.ts"; // #10179
 import type { ResolveFolderResult } from "./clarice-resolve-folder.ts";
@@ -309,6 +310,11 @@ export interface NovosRunDeps {
    * Roda ANTES do kill switch, então aparece também no relatório pausado.
    * Opcional: ausente = alarme não roda (testes). Só avisa, nunca bloqueia. */
   readDecisionDrift?: () => string[];
+  /** #14962 — aviso do box de produto da mensal em envio (venceu, vence hoje
+   * ou a agenda de `monthly_produto_box` já aponta outro snippet). Recebe o
+   * ciclo de CONTEÚDO e a data de envio (`AAAA-MM-DD`). `null` = nada a
+   * avisar. Opcional: ausente = não checa (testes). Só avisa, nunca bloqueia. */
+  readProdutoBoxWarning?: (cycle: string, sendIsoDate: string) => string | null;
 }
 
 export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
@@ -321,6 +327,7 @@ export function productionDeps(rootDir: string = ROOT): NovosRunDeps {
     execMode: () => detectExecMode({ projectRoot: rootDir }),
     readDecisionDrift: () =>
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
+    readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
   };
 }
 
@@ -662,6 +669,10 @@ export async function runNovos(argv: string[], deps: NovosRunDeps): Promise<Novo
     if (!cicloMensal || !assunto) throw new NovosAbort("❌ clarice-novos-resolve-cycle não devolveu 'cycle'/'subject' no resumo JSON.");
     if (cycleStep.json?.fallback) report.note(`⚠️  ciclo mais recente não estava pronto — caiu em ${cicloMensal} (D3, registrado).`);
     report.note(`ciclo mensal (conteúdo): ${cicloMensal} — assunto: "${assunto}"`);
+    // #14962: o novos dispara hoje com o HTML já renderizado; box vencido
+    // (ou trocado na agenda) sai igual sem este aviso.
+    const boxWarning = deps.readProdutoBoxWarning?.(cicloMensal, todayIsoBrt(now));
+    if (boxWarning) report.note(`⚠️  ${boxWarning}`);
 
     const contentCycleArgs = cicloMensal === cicloEnvio ? [] : ["--content-cycle", cicloMensal];
     step(

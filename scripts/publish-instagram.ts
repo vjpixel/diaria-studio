@@ -97,6 +97,7 @@ export {
   type InstagramCommentScopeProbe,
 } from "./lib/instagram-comment-scope.ts";
 import { computeScheduledAt } from "./compute-social-schedule.ts"; // #3817 — mesmo fallback_schedule usado por LinkedIn/Facebook
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import { USE_MELHOR_POST_ID } from "./lib/use-melhor-post.ts"; // #10201
 import {
@@ -1052,6 +1053,7 @@ async function main(): Promise<number | void> {
           editionDate,
           destaque: d as "d1" | "d2" | "d3" | "um",
           platform: "instagram",
+          noVideo: isNoVideoEdition(editionDir), // #15025
         });
       } catch (e: any) {
         console.error(`SKIP instagram/${d}: schedule_error: ${e.message}`);
