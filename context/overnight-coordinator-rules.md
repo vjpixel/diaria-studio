@@ -730,15 +730,20 @@ worktree`. Duas saídas, nesta ordem de preferência:
 
 1. **Entregar ao fixer um worktree com branch auxiliar:** `git worktree add
    .claude/worktrees/{nome} -b fixer-{PR} origin/{branch da PR}` e passar o
-   path no prompt, com o destino de push explícito (`git push origin
-   HEAD:{branch da PR}`).
-2. **Ou liberar o worktree do implementador antes do dispatch**, se ele não
-   tem nada não enviado (`git -C {worktree} status --porcelain` vazio e
-   `git -C {worktree} log origin/{branch}..HEAD` vazio).
+   path no prompt, com origem e destino de push nomeados (`git push origin
+   fixer-{PR}:{branch da PR}`; `HEAD:{branch}` é negado em worktree pelo
+   hook `block-worktree-bare-push`, #7722). Na rodada agendada, é a única
+   saída válida: a opção 2 depende de `git -C`, negado ali (item 9).
+2. **Ou liberar o worktree do implementador antes do dispatch**, só depois
+   que o implementador já retornou e se o worktree não tem nada não enviado:
+   `git -C {worktree} fetch origin`, e então `git -C {worktree} status
+   --porcelain` vazio e `git -C {worktree} log origin/{branch}..HEAD` vazio.
+   Liberar é `git worktree remove {worktree}`.
 
 O `dev-fixer` também sabe criar a branch auxiliar sozinho quando o checkout
 falha (seção "Branch da PR em uso por outro worktree" de
-`.claude/agents/dev-fixer.md`). Em qualquer caso, a branch auxiliar e o
-worktree dela não casam com o `--head` da PR: o coordenador os remove depois
-do merge (`git worktree remove {path}` e `git branch -D fixer-{PR}`), porque
-`cleanup-merged-worktrees.ts` não os encontra.
+`.claude/agents/dev-fixer.md`). Depois do merge, o worktree da branch
+auxiliar sai pelo `cleanup-merged-worktrees.ts` (desde o #13283 ele confere
+o merge pela branch remota que contém o HEAD); sobra só a branch local, que
+o coordenador apaga com `git branch -D {nome que o fixer informou no
+retorno}` (pode ter sufixo, não presumir `fixer-{PR}`).
