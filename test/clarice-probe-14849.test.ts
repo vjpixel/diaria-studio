@@ -25,6 +25,8 @@ import {
   ClariceProbeEmptyError,
   assertClariceProbeDetects,
   classifyClariceError,
+  clariceProbeSwitch,
+  resolveClariceProbeSwitch,
   main,
   probeClariceDetects,
 } from "../scripts/clarice-correct.ts";
@@ -173,6 +175,29 @@ describe("clarice-correct.ts CLI com a sonda (#14849)", () => {
     assert.equal(probe[0].level, "warn");
   });
 
+  it("regressão (review da PR #14892): env CLARICE_PROBE=off desliga a sonda sem a flag (cobre Stage 2 e clarice-pending)", async () => {
+    const prev = process.env.CLARICE_PROBE;
+    process.env.CLARICE_PROBE = "off";
+    try {
+      const sent: string[] = [];
+      const r = await runMain(routedFetch(() => jsonResponse([]), () => jsonResponse([]), sent));
+      assert.equal(r.code, 0, "sonda desligada: o lote zerado não para o pipeline");
+      assert.equal(sent.length, 1);
+      assert.notEqual(sent[0], CLARICE_PROBE_TEXT);
+      const probe = r.events.filter((e) => e.message === "clarice_probe");
+      assert.deepEqual(probe[0].details, { status: "disabled", source: "env" });
+    } finally {
+      if (prev === undefined) delete process.env.CLARICE_PROBE;
+      else process.env.CLARICE_PROBE = prev;
+    }
+  });
+
+  it("probe_empty sai como error UMA vez (clarice_rest_failed); o clarice_probe fica warn", async () => {
+    const r = await runMain(routedFetch(() => jsonResponse([]), () => jsonResponse([]), []));
+    assert.equal(r.code, 3);
+    assert.equal(r.events.filter((e) => e.level === "error").length, 1);
+  });
+
   it("--no-probe desliga a sonda", async () => {
     const sent: string[] = [];
     const r = await runMain(routedFetch(() => jsonResponse([]), () => jsonResponse([]), sent), ["--no-probe"]);
@@ -223,5 +248,68 @@ describe("weekly-summaries-passes --rest com a sonda (#14849)", () => {
     assert.equal(r.ok, true);
     assert.equal(sent.length, 3, "sonda + 1 chamada por resumo");
     assert.equal(d.passes?.clarice, "ok");
+  });
+});
+
+
+describe("kill switch da sonda (#14849, review da PR #14892)", () => {
+  it("default (nada configurado) = ligada", () => {
+    assert.deepEqual(resolveClariceProbeSwitch({}), { enabled: true });
+    assert.deepEqual(resolveClariceProbeSwitch({ config: { clarice_probe: { enabled: true } } }), { enabled: true });
+  });
+
+  it("flag --no-probe, env e config desligam, nessa precedência", () => {
+    assert.deepEqual(resolveClariceProbeSwitch({ noProbeFlag: true, envValue: "off" }), { enabled: false, source: "flag" });
+    for (const v of ["off", "OFF", "0", "false", "no", " off "]) {
+      assert.deepEqual(resolveClariceProbeSwitch({ envValue: v }), { enabled: false, source: "env" }, v);
+    }
+    assert.deepEqual(
+      resolveClariceProbeSwitch({ config: { clarice_probe: { enabled: false } } }),
+      { enabled: false, source: "config" },
+    );
+  });
+
+  it("env com outro valor e config malformado deixam a sonda ligada", () => {
+    assert.deepEqual(resolveClariceProbeSwitch({ envValue: "on" }), { enabled: true });
+    assert.deepEqual(resolveClariceProbeSwitch({ config: { clarice_probe: "off" } }), { enabled: true });
+    assert.deepEqual(resolveClariceProbeSwitch({ config: { clarice_probe: { enabled: "false" } } }), { enabled: true });
+    assert.deepEqual(resolveClariceProbeSwitch({ config: null }), { enabled: true });
+  });
+
+  it("clariceProbeSwitch lê o platform.config.json (enabled: false desliga; arquivo ilegível = ligada)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "clarice-14849-switch-"));
+    try {
+      const cfg = join(tmp, "platform.config.json");
+      writeFileSync(cfg, JSON.stringify({ clarice_probe: { enabled: false } }));
+      assert.deepEqual(clariceProbeSwitch({ env: {}, configPath: cfg }), { enabled: false, source: "config" });
+      writeFileSync(cfg, "{ não é json");
+      assert.deepEqual(clariceProbeSwitch({ env: {}, configPath: cfg }), { enabled: true });
+      assert.deepEqual(clariceProbeSwitch({ env: {}, configPath: join(tmp, "ausente.json") }), { enabled: true });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("o platform.config.json do repo declara clarice_probe com a sonda ligada", () => {
+    assert.deepEqual(clariceProbeSwitch({ env: {} }), { enabled: true });
+  });
+
+  it("runClariceRest da retro respeita o switch quando probe é omitido", async () => {
+    const prev = process.env.CLARICE_PROBE;
+    process.env.CLARICE_PROBE = "off";
+    try {
+      const d = summaries();
+      const sent: string[] = [];
+      const r = await runClariceRest(d, {
+        apiKey: "k",
+        fetchImpl: routedFetch(() => jsonResponse([]), () => jsonResponse([]), sent),
+        policy: FAST,
+      });
+      assert.equal(r.ok, true);
+      assert.ok(!sent.includes(CLARICE_PROBE_TEXT), "a sonda não foi enviada");
+    } finally {
+      if (prev === undefined) delete process.env.CLARICE_PROBE;
+      else process.env.CLARICE_PROBE = prev;
+    }
   });
 });
