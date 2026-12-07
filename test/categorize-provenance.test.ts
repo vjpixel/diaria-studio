@@ -281,6 +281,13 @@ const RULE_TRIGGERS: Record<Exclude<CategorizationRule, "use-melhor-specificity"
     title: "Some neutral post two",
     type_hint: "noticia",
   },
+  "lancamento-no-product-signal": {
+    // #5995 (gabarito cego 05/12): domínio oficial, nenhum override, e
+    // nenhum sinal de produto/recurso novo disponível → RADAR.
+    url: "https://openai.com/index/sharing-ai-progress-in-mathematics",
+    title: "Sharing AI progress in mathematics",
+    summary: "OpenAI publishes new results on open problems in mathematics from an internal frontier model and shares Lean proof formalizations and research details on GitHub.",
+  },
   "lancamento-default": {
     // Domínio oficial (blog.google) sem NENHUM override — path fora do
     // prefixo use_melhor=1 do "Blog do Google Brasil", então só "Google
@@ -315,12 +322,13 @@ describe("categorizeWithRule() — 1 gatilho verificado por regra (cobertura com
     });
   }
 
-  // 42, não 43: "use-melhor-specificity" ficou sem gatilho orgânico via seed
+  // 43, não 44: "use-melhor-specificity" ficou sem gatilho orgânico via seed
   // real após #8631 remover a única fonte que criava o par host-only vs
   // path-mais-específico — ver comentário acima de RULE_TRIGGERS. (#13845
-  // acrescentou "reader-action": 41 → 42.)
-  it("cobre exatamente os 42 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
-    assert.equal(Object.keys(RULE_TRIGGERS).length, 42);
+  // acrescentou "reader-action": 41 → 42; #5995 acrescentou
+  // "lancamento-no-product-signal": 42 → 43.)
+  it("cobre exatamente os 43 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
+    assert.equal(Object.keys(RULE_TRIGGERS).length, 43);
   });
 });
 
