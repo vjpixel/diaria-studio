@@ -4,9 +4,9 @@
  * Trava os cortes de token do overnight (#3453) e do develop (#3454):
  *   - overnight coordenador roda `claude-sonnet-5-5`/`medium` (histórico:
  *     xhigh→high→medium/sonnet→opus-5-5/low no #8941→sonnet-5-5/medium no #9530);
- *   - develop pina `model: claude-opus-5-5` + `effort: medium` (antes não
- *     pinava nada; #8941 trocou o modelo de sonnet, manteve o racional de
- *     effort moderado);
+ *   - develop pina `model: claude-sonnet-5-5` + `effort: medium` (antes não
+ *     pinava nada; #8941 trocou pra opus, #14963 voltou pra sonnet depois da
+ *     medição de tokens, mantendo o effort moderado);
  *   - checklist de dispatch compartilhado (`context/overnight-dispatch-rules.md`)
  *     existe e é citado pelas duas skills (dedup do boilerplate, #3453 Rec 4 /
  *     #3454 Rec 2);
@@ -60,10 +60,10 @@ describe("#3453/#5306/#8941/#9530 — overnight: coordenador em claude-sonnet-5-
   });
 });
 
-describe("#3454/#8941 — develop: coordenador pinado em claude-opus-5-5/medium", () => {
-  it("frontmatter pina model: claude-opus-5-5 + effort: medium", () => {
+describe("#3454/#8941/#14963 — develop: coordenador pinado em claude-sonnet-5-5/medium", () => {
+  it("frontmatter pina model: claude-sonnet-5-5 + effort: medium", () => {
     const fm = frontmatter(develop);
-    assert.match(fm, /^model:\s*claude-opus-5-5\s*$/m, "model deve ser claude-opus-5-5 (#8941)");
+    assert.match(fm, /^model:\s*claude-sonnet-5-5\s*$/m, "model deve ser claude-sonnet-5-5 (#14963)");
     assert.match(fm, /^effort:\s*medium\s*$/m, "effort deve ser medium");
   });
 
