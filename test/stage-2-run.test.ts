@@ -484,20 +484,32 @@ describe("--phase post-humanize", () => {
     assert.equal(r.code, 0);
   });
 
-  it("Clarice do social com exit 6 → halt (code 2), nunca skip silencioso; retomada só do social", async () => {
+  it("Clarice do social com exit 6 → pendência registrada, a fase segue para post-checks (#15017); retomada só do social", async () => {
     await upToHumanize();
     humanizeDone();
     const first = makeDeps({
       ...happyChecks,
-      "clarice-correct.ts": (args) => (isSocial(args) ? fail(6) : writeCorrected(args)),
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(6, JSON.stringify({ failure: { kind: "deadline", message: "480s" } })) : writeCorrected(args)),
     });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], first.deps);
-    assert.equal(r.code, 2);
-    assert.match(r.haltRequired!.reason, /social.*clarice_unavailable/);
-    assert.match(r.haltRequired!.action, /--social-clarice-only/);
-    assert.ok(!first.calls.some((c) => c.script.includes("check-humanizer-social")), "sem prova de Clarice gravada");
+    assert.equal(r.code, 0, "não é halt: o stage segue até o sentinel");
+    assert.equal(r.haltRequired, undefined);
+    assert.equal(r.nextPhase, "post-checks");
+    assert.equal(r.clarice?.social, "unavailable-skipped");
+    assert.match(readFileSync(join(dir, "03-social.md"), "utf8"), /A2/, "texto humanizado mantido");
+    const hs = first.calls.filter((c) => c.script.includes("check-humanizer-social"));
+    const iHum = hs.findIndex((c) => c.args.includes("--record-run") && argOf(c, "--step") === "humanizador");
+    const iPend = hs.findIndex((c) => c.args.includes("--record-clarice-pending"));
+    assert.ok(iHum >= 0 && iPend > iHum, "a prova do humanizador vem antes da pendência");
+    assert.equal(argOf(hs[iPend], "--reason"), "clarice_unavailable");
+    assert.match(argOf(hs[iPend], "--detail") ?? "", /exit 6.*480s/);
+    assert.ok(!hs.some((c) => argOf(c, "--step") === "clarice"), "sem prova de Clarice gravada");
+    assert.ok(r.gateNotes.some((n) => /Clarice não rodou no social.*--social-clarice-only/.test(n)), "o gate vê a pendência");
+    assert.ok(first.calls.some((c) => c.script.includes("log-event") && c.args.includes("clarice_social_pending")));
+    const st = readRunState(dir);
+    assert.deepEqual(st?.clariceDone, { newsletter: "applied", social: "unavailable-skipped" }, "post-checks não recusa");
+    assert.ok((st?.clariceWarns ?? []).some((n) => /Clarice não rodou no social/.test(n)), "o aviso volta no post-checks");
 
-    assert.equal(readRunState(dir)?.clariceDone?.newsletter, "applied", "a newsletter fica registrada mesmo com o halt do social");
     const retry = makeDeps({ ...happyChecks, "clarice-correct.ts": writeCorrected });
     const r2 = await runStage2(["--phase", "post-humanize", "--edition", E, "--social-clarice-only", "--deadline-ms", "300000"], retry.deps);
     assert.equal(r2.code, 0);
@@ -506,6 +518,37 @@ describe("--phase post-humanize", () => {
     assert.ok(isSocial(clariceCalls[0].args));
     assert.equal(argOf(clariceCalls[0], "--deadline-ms"), "300000", "override do teto na retomada");
     assert.equal(r2.clarice?.social, "applied");
+    assert.ok(retry.calls.some((c) => c.script.includes("check-humanizer-social") && argOf(c, "--step") === "clarice"), "a prova substitui a pendência");
+    assert.equal(readRunState(dir)?.clariceDone?.social, "applied");
+    assert.ok(!(readRunState(dir)?.clariceWarns ?? []).some((n) => /Clarice não rodou no social/.test(n)), "pendência resolvida sai do aviso do gate");
+  });
+
+  it("exit 6 no social com o registro da pendência recusado → halt, nunca segue sem Clarice em silêncio (#15017)", async () => {
+    await upToHumanize();
+    humanizeDone();
+    const { deps } = makeDeps({
+      ...happyChecks,
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(6) : writeCorrected(args)),
+      "check-humanizer-social.ts": (args) => (args.includes("--record-clarice-pending") ? fail(1, "", "nothing_to_record") : ok()),
+    });
+    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+    assert.equal(r.code, 2);
+    assert.match(r.haltRequired!.reason, /social.*clarice_unavailable.*não foi registrada/);
+    assert.match(r.haltRequired!.action, /--social-clarice-only/);
+    assert.equal(readRunState(dir)?.clariceDone?.social, undefined, "post-checks segue recusando");
+  });
+
+  it("Clarice do social com exit 3 → halt (code 2), sem pendência", async () => {
+    await upToHumanize();
+    humanizeDone();
+    const { deps, calls } = makeDeps({
+      ...happyChecks,
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(3, JSON.stringify({ failure: { kind: "probe_empty", message: "0" } })) : writeCorrected(args)),
+    });
+    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+    assert.equal(r.code, 2);
+    assert.match(r.haltRequired!.reason, /^social: .*probe_empty/);
+    assert.ok(!calls.some((c) => c.args.includes("--record-clarice-pending")));
   });
 
   it("retomada do social com ping real falho usa o teto normal, não 90 s (#14084 P1)", async () => {
@@ -659,7 +702,7 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
     assert.equal(readRunState(dir)?.clariceDone?.social, "applied");
   });
 
-  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; se falhar, halt que cita o ping (nunca skip)", async () => {
+  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; exit 6 vira pendência que cita o ping, exit 3 halt (#15017)", async () => {
     await upToHumanize();
     humanizeDone();
     write("_internal/preflight-state.json", JSON.stringify({ clariceRealProbe: false }));
@@ -680,9 +723,19 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
 
     const second = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(6), "clarice-pending.ts": pending });
     const r2 = await runStage2(["--phase", "post-humanize", "--edition", E, "--social-clarice-only"], second.deps);
-    assert.equal(r2.code, 2);
-    assert.match(r2.haltRequired!.reason, /clarice_unavailable.*ping real/);
-    assert.ok(!second.calls.some((c) => c.script.includes("clarice-pending") && c.args[0] === "skip"), "o social nunca vira skip");
+    assert.equal(r2.code, 0);
+    assert.equal(r2.clarice?.social, "unavailable-skipped");
+    assert.ok(r2.gateNotes.some((n) => /Clarice não rodou no social.*ping real/.test(n)));
+    assert.ok(!second.calls.some((c) => c.script.includes("clarice-pending") && c.args[0] === "skip"), "o social não usa o marcador da newsletter");
+    assert.ok(second.calls.some((c) => c.args.includes("--record-clarice-pending")));
+    const warns = readRunState(dir)?.clariceWarns ?? [];
+    assert.ok(warns.some((n) => /clarice-pending\.ts resume/.test(n)), "o aviso da newsletter continua");
+    assert.ok(warns.some((n) => /Clarice não rodou no social/.test(n)));
+
+    const third = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(3), "clarice-pending.ts": pending });
+    const r3 = await runStage2(["--phase", "post-humanize", "--edition", E, "--social-clarice-only"], third.deps);
+    assert.equal(r3.code, 2);
+    assert.match(r3.haltRequired!.reason, /ping real/);
   });
 });
 

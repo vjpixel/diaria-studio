@@ -24,6 +24,7 @@
 import { extractCompanyMentionsIntra, isIntraEditionDuplicate } from "../dedup-intra-edition.ts";
 import { findSameFactMatches, extractVersionedProducts, extractProductVariants } from "./same-fact-check.ts";
 import { canonicalize } from "./url-utils.ts";
+import { anchorOverlap, formatAnchorSignal } from "./story-anchor-overlap.ts"; // #15016
 
 export interface StoryItem {
   /** "D1".."D3" para destaque; nome da seção para item do pool. */
@@ -64,7 +65,8 @@ export const STORY_TWICE_EXCLUDED_SECTION_RE = /USE MELHOR|V[IÍ]DEO|PESQUISA/i;
 /**
  * Compara (1) cada destaque com os destaques anteriores, (2) cada item do
  * pool com os destaques e entre si (#12327) e (3) cada item da edição com os DESTAQUES publicados
- * nas edições passadas (só produto+versão no título — alta precisão; item de
+ * nas edições passadas (produto+versão no título, ou termos-âncora em
+ * título+slug da URL desde o #15016 — os dois de alta precisão; item de
  * seção passado fica de fora porque "Gemini 3.8" em dois LANÇAMENTOS seguidos
  * é, no acervo, quase sempre outro anúncio da mesma família). No máximo 1
  * aviso por item, o da própria edição antes do da edição passada.
@@ -130,16 +132,33 @@ export function findPoolStoryTwice(pool: StoryItem[]): StoryTwiceWarning[] {
     for (const other of eligible.slice(0, i)) {
       if (canonicalize(item.url) === canonicalize(other.url)) continue;
       const match = isIntraEditionDuplicate({ ...item }, [{ ...other }]);
-      if (!match && !sharedPoolTopics(item, other)) continue;
+      // #15016: termos-âncora em título+slug (caso 261208, Reuters × Axios
+      // sobre a NSA: “NSA” tem 3 letras e o entity-match pede 4+).
+      const topics = !match && sharedPoolTopics(item, other);
+      const anchor = !match && !topics ? anchorOverlap(item, other) : null;
+      if (!match && !topics && !anchor) continue;
       warnings.push({
         scope: "edition", item_label: item.label, item_title: item.title, item_url: item.url,
         matched_label: other.label, matched_title: other.title, matched_url: other.url,
-        signal: match?.match_type ?? "entity_topic",
+        signal: match?.match_type ?? (anchor ? formatAnchorSignal(anchor) : "entity_topic"),
       });
       break;
     }
   });
   return warnings;
+}
+
+/** #15016: termos-âncora em comum (título + slug da URL), ver `story-anchor-overlap.ts`. */
+function sharedAnchors(
+  item: StoryItem,
+  against: StoryItem[],
+): { match_type: string; matched_highlight: string } | null {
+  for (const h of against) {
+    if (canonicalize(h.url) === canonicalize(item.url)) continue;
+    const m = anchorOverlap(item, h);
+    if (m) return { match_type: formatAnchorSignal(m), matched_highlight: h.title };
+  }
+  return null;
 }
 
 export function findStoryTwice(
@@ -159,7 +178,7 @@ export function findStoryTwice(
     const m = isIntraEditionDuplicate(
       { url: item.url, title: item.title, summary: item.summary },
       against.map((h) => ({ url: h.url, title: h.title, summary: h.summary })),
-    ) ?? sharedVersionedProduct(item, against);
+    ) ?? sharedVersionedProduct(item, against) ?? sharedAnchors(item, against);
     if (!m) return;
     const other = hlByTitle.get(m.matched_highlight);
     warnings.push({
@@ -219,6 +238,33 @@ export function findStoryTwice(
         signal: `produto: ${w.shared_products.join(", ")}`,
       });
       warned.add(canonicalize(item.url));
+    }
+
+    // #15016: sem produto+versão, termos-âncora em título+slug contra os
+    // DESTAQUES passados. Caso 261208: RADAR “Joint statement from OpenAI and
+    // Anthropic on recent advances in cryptography” repetia o D1 de 261204,
+    // de título em português; a ponte é o slug em inglês da URL do D1
+    // (joint-statement-post-quantum-cryptography).
+    for (const item of all) {
+      if (warned.has(canonicalize(item.url))) continue;
+      for (const p of past) {
+        if (canonicalize(p.url) === canonicalize(item.url)) continue;
+        const m = anchorOverlap(item, p);
+        if (!m) continue;
+        warnings.push({
+          scope: "past",
+          item_label: item.label,
+          item_title: item.title,
+          item_url: item.url,
+          matched_label: p.label,
+          matched_title: p.title,
+          matched_url: p.url,
+          matched_edition: p.aammdd,
+          signal: formatAnchorSignal(m),
+        });
+        warned.add(canonicalize(item.url));
+        break;
+      }
     }
   }
   return warnings;

@@ -536,3 +536,21 @@ export async function assertClariceProbeDetects(opts: ClariceProbeOptions): Prom
   if (outcome.status === "empty") throw new ClariceProbeEmptyError(outcome.elapsedMs);
   return outcome;
 }
+
+/**
+ * #15007 — a mesma sonda no caminho MCP (`mcp__clarice__correct_text`). Script
+ * Node não chama MCP: o top-level manda `CLARICE_PROBE_TEXT` pela tool e grava
+ * as sugestões que voltaram sob esta chave no JSON de sugestões do lote.
+ */
+export const CLARICE_MCP_PROBE_KEY = "__probe__";
+
+/**
+ * Julga o que o MCP devolveu para `CLARICE_PROBE_TEXT`: `detected` (apontou
+ * algum erro), `empty` (lista vazia: o zero silencioso do #14849, falha
+ * explícita) ou `missing` (sem a chave ou fora do formato de lista: a sonda
+ * não foi feita, e o lote não pode passar como revisado).
+ */
+export function judgeMcpProbe(suggestions: unknown): "detected" | "empty" | "missing" {
+  if (!Array.isArray(suggestions)) return "missing";
+  return suggestions.length === 0 ? "empty" : "detected";
+}
