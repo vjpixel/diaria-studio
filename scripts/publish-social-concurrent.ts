@@ -37,6 +37,7 @@
  * O resumo do Stage 5 lê `results[i].output` exatamente como lia o stdout do
  * publisher (`summary`, `posts`, `use_melhor`, `pages`). Canal que sai 0 sem
  * JSON final parseável conta como falha (o resumo não teria o que ler).
+ * Sem JSON, `output` traz `{status: "error", reason}` com exit/sinal (#14771).
  *
  * Progresso: `_internal/05-social-concurrent.json` é regravado quando cada
  * filho inicia (com o pid) e quando termina (`run_id`, `state`, `running`,
@@ -373,7 +374,9 @@ export async function runConcurrent(
         ...(pid !== undefined ? { pid } : {}),
         exit_code: run.code,
         duration_ms: nowMs() - start,
-        output: split.output,
+        output: "error" in split
+          ? { status: "error", reason: `${split.error}; ${run.spawnError ?? `exit_code=${run.code}`}` }
+          : split.output,
         log: split.log,
         ...("error" in split ? { output_error: split.error } : {}),
         ...(run.spawnError ? { spawn_error: run.spawnError } : {}),
@@ -386,7 +389,7 @@ export async function runConcurrent(
         ...(pid !== undefined ? { pid } : {}),
         exit_code: null,
         duration_ms: nowMs() - start,
-        output: null,
+        output: { status: "error", reason: `runner lançou exceção: ${(e as Error)?.message ?? String(e)}` },
         log: "",
         output_error: "runner lançou exceção",
         spawn_error: (e as Error)?.message ?? String(e),
