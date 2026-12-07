@@ -30,6 +30,10 @@
 //     fail-CLOSED com mensagem explícita, NUNCA um erro críptico de `tsc`
 //     ausente (pedido explícito da issue #8482 — "cuidado com worktree sem
 //     node_modules").
+//   - sonda de disponibilidade estourou o tempo (máquina sob carga, #15051)
+//     → NÃO é "não resolvível": loga `tsc_pr_guard_probe_timeout` e segue
+//     para o typecheck, que decide (a saída "could not determine executable"
+//     do `npx --no-install` vira a mesma recusa de `tsc` ausente).
 //   - `tsc` genuinamente não executou (spawn falhou, binário ausente) →
 //     fail-OPEN (infra, não é sinal de erro de tipo real) — mas logado, nunca
 //     silencioso.
@@ -179,17 +183,54 @@ export function applyTscGuardBypass(command, { env = process.env, logRoot, logFn
  * exatamente no cenário legítimo mais comum. `--no-install` é o jeito
  * correto de perguntar "roda sem tocar rede/instalar nada?", que é a
  * pergunta real por trás do pedido da issue.
+ *
+ * **Timeout não é "não encontrado" (#15051).** No Neo sob carga a sonda de
+ * 15 s estourou num worktree com `tsc` instalado e o guard recusou a PR como
+ * "tsc não resolvível"; repetir com o cache quente passava. A sonda agora
+ * devolve `TSC_PROBE_TIMEOUT` (string, truthy) quando o processo não terminou
+ * no prazo: o chamador não recusa e segue para o typecheck de verdade, que tem
+ * teto próprio (60 s) e decide sozinho (erro de tipo, `tsc` ausente pela
+ * saída do `npx`, ou infra). `false` continua sendo só a resposta "o `npx`
+ * terminou e não achou o `tsc`" (ou o spawn falhou).
  */
 export function checkTscAvailable(cwd, spawnFn = spawnSync) {
   const result = spawnFn("npx", ["--no-install", "tsc", "--version"], {
     cwd,
     encoding: "utf8",
-    timeout: 15_000,
+    timeout: TSC_PROBE_TIMEOUT_MS,
     shell: true,
     windowsHide: true,
   });
-  if (!result || result.error) return false;
+  if (!result) return false;
+  if (isSpawnTimeout(result)) return TSC_PROBE_TIMEOUT;
+  if (result.error) return false;
   return result.status === 0;
+}
+
+/** Teto da sonda `npx --no-install tsc --version`, em ms. */
+export const TSC_PROBE_TIMEOUT_MS = 15_000;
+
+/** Retorno de `checkTscAvailable` quando a sonda estourou o tempo (#15051). */
+export const TSC_PROBE_TIMEOUT = "timeout";
+
+/**
+ * O `spawnSync` terminou por prazo, e não por saída do processo? O Node marca
+ * `error.code === "ETIMEDOUT"` (com `status: null` e o sinal do kill); sem
+ * `error`, `status: null` também é processo morto por sinal antes de sair.
+ */
+export function isSpawnTimeout(result) {
+  if (!result) return false;
+  if (result.error) return result.error.code === "ETIMEDOUT";
+  return result.status === null;
+}
+
+/**
+ * A saída do typecheck diz que o `npx --no-install` não achou o `tsc` (#15051)?
+ * É o caso em que a sonda estourou o tempo e o `tsc` de fato não existe: vira
+ * a recusa de "não resolvível", nunca a de erro de tipo.
+ */
+export function isTscNotFoundOutput(output) {
+  return typeof output === "string" && /could not determine executable to run/i.test(output);
 }
 
 /** `true` se o checkout em `cwd` tem `tsconfig.json` na raiz (#14418). */
@@ -342,7 +383,11 @@ function skipOutput(reason, cwd, { logFn, logRoot, warnFn }) {
  *     carrega o stdout+stderr combinado do `tsc`.
  */
 export function runTypecheck(cwd, spawnFn = spawnSync) {
-  const result = spawnFn("npx", ["tsc", "--noEmit"], {
+  // `--no-install` (#15051): depois de uma sonda que estourou o tempo, o `tsc`
+  // pode não existir, e sem a flag o `npx` (sem TTY assume `--yes`) baixaria o
+  // pacote `tsc` do registry, que não é o TypeScript. Com a sonda ok a flag não
+  // muda nada: o `tsc` já resolve sem instalar.
+  const result = spawnFn("npx", ["--no-install", "tsc", "--noEmit"], {
     cwd,
     encoding: "utf8",
     // 60s: ~20s medidos localmente + margem. Deliberadamente MENOR que o
@@ -500,13 +545,23 @@ export function handlePayload(payload, deps = {}) {
     logFn("tsc_pr_guard_diff_indeterminate", { cwd, reason: "diff indeterminado" }, { repoRoot: logRoot });
   }
 
-  if (!checkTscAvailableFn(cwd)) return denyOutput(buildTscUnavailableDenyMessage(cwd));
+  const available = checkTscAvailableFn(cwd);
+  if (available === TSC_PROBE_TIMEOUT) {
+    // #15051: sonda lenta não é `tsc` ausente; o typecheck decide.
+    logFn("tsc_pr_guard_probe_timeout", { cwd, timeout_ms: TSC_PROBE_TIMEOUT_MS }, { repoRoot: logRoot });
+  } else if (!available) {
+    return denyOutput(buildTscUnavailableDenyMessage(cwd));
+  }
 
   const result = runTypecheckFn(cwd);
 
   if (result.infra) {
     logFn("tsc_pr_guard_infra_error", { output: result.output?.slice?.(0, 500) ?? null }, { repoRoot: logRoot });
     return; // fail-open: tsc não rodou por motivo de ambiente, não bloqueia
+  }
+
+  if (!result.ok && isTscNotFoundOutput(result.output)) {
+    return denyOutput(buildTscUnavailableDenyMessage(cwd));
   }
 
   if (!result.ok) {

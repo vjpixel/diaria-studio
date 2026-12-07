@@ -571,3 +571,47 @@ describe("as duas definições de tokens, cache separado (#11568)", () => {
     assert.equal("tokens_definition" in events[0].details, false);
   });
 });
+
+describe("modelos usados pelo subagente (#15047)", () => {
+  // Cenário da issue: o commit do fixer da PR #14970 saiu assinado Sonnet 5.5
+  // com o `dev-fixer` pinado em Opus, e o `subagent_metrics` só tinha o
+  // `agent_type` — não dava para saber em que modelo o subagente rodou.
+  function lineWithModel(id: string, ts: string, model: string, stopReason: string | null = null): string {
+    const obj = JSON.parse(assistantLine({ id, ts, input: 10, stopReason })) as { message: { model: string } };
+    obj.message.model = model;
+    return JSON.stringify(obj);
+  }
+
+  it("summarizeTranscript coleta o conjunto ordenado de message.model, sem <synthetic>", () => {
+    const s = summarizeTranscript(
+      [
+        lineWithModel("m1", "2026-12-06T10:00:00.000Z", "claude-sonnet-5-5"),
+        lineWithModel("m2", "2026-12-06T10:00:01.000Z", "claude-opus-5-5"),
+        lineWithModel("m3", "2026-12-06T10:00:02.000Z", "claude-sonnet-5-5"),
+        lineWithModel("m4", "2026-12-06T10:00:03.000Z", "<synthetic>", "end_turn"),
+      ].join("\n"),
+    );
+    assert.deepEqual(s.models, ["claude-opus-5-5", "claude-sonnet-5-5"]);
+  });
+
+  it("subagent_metrics de um dev-fixer pinado em Opus expõe o Sonnet que de fato respondeu", () => {
+    const s = summarizeTranscript(lineWithModel("f1", "2026-12-06T10:00:00.000Z", "claude-sonnet-5-5", "end_turn"));
+    const { events } = planEvents(
+      [{ agentId: "fx", meta: { agentType: "dev-fixer", description: "Fixer PR #14970" }, summary: s }],
+      [],
+      "261206d",
+      undefined,
+      NOW,
+    );
+    assert.equal(events.length, 1);
+    assert.equal(events[0].details.agent_type, "dev-fixer");
+    assert.deepEqual(events[0].details.models, ["claude-sonnet-5-5"]);
+  });
+
+  it("transcript sem message.model: models vazio; registro legado sem o campo não ganha a chave", () => {
+    const s = summarizeTranscript(JSON.stringify({ type: "user", timestamp: "2026-10-18T18:00:00.000Z" }));
+    assert.deepEqual(s.models, []);
+    const { events } = planEvents([record("leg", "dev-implementador", "Implementar #1", 5)], [], "261206", undefined, NOW);
+    assert.equal("models" in events[0].details, false);
+  });
+});
