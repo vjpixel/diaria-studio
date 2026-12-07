@@ -276,7 +276,7 @@ describe("#10901 — desbloqueia-scan --repo", () => {
   it("#10935: cada candidata traz ref owner/repo#N do repo varrido (o playbook re-rotea por ela)", () => {
     type R = ReturnType<typeof runDesbloqueioScan>;
     const candidates = (r: R) => [
-      ...r.jaDestravadas, ...r.bloqueioConfirmado, ...r.precisaPergunta, ...r.bloqueioObsoleto,
+      ...r.jaDestravadas, ...r.bloqueioConfirmado, ...r.precisaPergunta, ...r.revisadasSemMudanca, ...r.bloqueioObsoleto,
       ...r.semSinalNaoTriadas, ...r.acaoImediataCandidatas, ...r.acaoAdiada, ...r.erroLeitura,
     ];
     const design = candidates(runDesbloqueioScan(".", { runGh: gh([]), repo: DESIGN }));

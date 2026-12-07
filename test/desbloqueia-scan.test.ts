@@ -490,13 +490,14 @@ describe("scanDesbloqueioCandidates", () => {
     assert.deepEqual(report.foraDoEscopo, [6]);
   });
 
-  it("lista vazia devolve os 9 grupos vazios", () => {
+  it("lista vazia devolve todos os grupos vazios", () => {
     const report = scanDesbloqueioCandidates([]);
     assert.deepEqual(report, {
       jaDestravadas: [],
       bloqueioConfirmado: [],
       bloqueioObsoleto: [],
       precisaPergunta: [],
+      revisadasSemMudanca: [],
       semSinalNaoTriadas: [],
       acaoImediataCandidatas: [],
       acaoAdiada: [],
@@ -1211,6 +1212,35 @@ describe("#12546 — semMudancaDesdeUltimaRevisao: não repetir o comentário de
       ),
     });
     assert.equal(comTerceiro.bloqueioConfirmado[0]?.semMudancaDesdeUltimaRevisao, false);
+  });
+});
+
+describe("#15009 — develop já revisada e sem mudança sai de precisaPergunta", () => {
+  const revisao = "Revisado por /diaria-desbloqueia (07/12): nada a perguntar.";
+  const input = (updatedAt: string, labels = ["develop-track"]) =>
+    baseInput({
+      number: 14977,
+      labels,
+      updatedAt,
+      comments: [revisao],
+      ultimoComentario: { body: revisao, createdAt: "2026-12-07T10:00:00Z", confiavel: true },
+    });
+
+  it("sem mudança → revisadasSemMudanca, fora de precisaPergunta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-07T10:00:01Z")]);
+    assert.deepEqual(report.precisaPergunta, []);
+    assert.deepEqual(report.revisadasSemMudanca.map((c) => c.number), [14977]);
+  });
+
+  it("algo mudou depois da revisão → volta a precisaPergunta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-08T10:00:00Z")]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [14977]);
+    assert.deepEqual(report.revisadasSemMudanca, []);
+  });
+
+  it("escopo bloqueada segue em precisaPergunta", () => {
+    const report = scanDesbloqueioCandidates([input("2026-12-07T10:00:01Z", ["external-blocker"])]);
+    assert.deepEqual(report.precisaPergunta.map((c) => c.number), [14977]);
   });
 });
 
