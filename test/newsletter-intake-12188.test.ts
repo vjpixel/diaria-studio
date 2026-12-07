@@ -118,6 +118,10 @@ describe("intake CLI and gate #12188", () => {
     assert.equal(report.links[1].destino, "LANÇAMENTOS");
     assert.ok(report.warnings.some((w: string) => w.includes("total no inbox")));
     assert.ok(readFileSync(resolve(internal,"newsletter-intake-gate.md"),"utf8").includes(urls[1]));
+    // #14917: bloco do gate para {newsletter_intake_block}, com o caminho da tabela completa.
+    const intakeBlock = readFileSync(resolve(internal,"newsletter-intake-gate-block.md"),"utf8");
+    assert.ok(intakeBlock.includes(`dos 2 links): ${resolve(internal, "newsletter-intake-gate.md")}`), intakeBlock);
+    assert.ok(intakeBlock.includes("Remetentes novos pendentes (decidir em um lote):"));
     const query = spawnSync(process.execPath, ["--import","tsx","scripts/audit-newsletter-intake.ts","--data-dir",dir,"--sender","AI@EXAMPLE.COM","--from","261105","--to","261105"],{encoding:"utf8"});
     assert.equal(query.status, 0, query.stderr);
     assert.equal(JSON.parse(query.stdout).length, 1);

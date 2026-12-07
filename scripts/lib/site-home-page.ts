@@ -523,6 +523,7 @@ export const KNOWN_STATIC_SITEMAP_PATHS: readonly (string | RegExp)[] = [
   "/produto/conteudo-autentico/b",
   "/guia/agente-ia",
   "/quiz/nivel-ia",
+  "/evento/delegueclaude",
   "/evento/agente-ia",
   // #13323: todos os vídeos horizontais (`gen-videos-page.ts`).
   "/videos",

@@ -1343,30 +1343,6 @@ export const ENVIOS_COLUMNS: Array<{ label: string; tooltip: string }> = [
 ];
 
 /**
- * Calcula volume enviado cumulativo de campanhas Clarice News de um ciclo.
- * Soma "sent" de todas as campanhas do ciclo (todos os dias, todas as células).
- * Usa globalStats como primário (com Apple MPP, bate com Brevo UI); cai pra
- * campaignStats[0].sent se globalStats fetch falhou — evita subcontagem quando
- * o fetch individual de stats não funcionou pra alguma campanha.
- * Exportado pra teste unitário.
- */
-export function calcCumulativeSent(
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
-  cycle: string,
-): number {
-  let total = 0;
-  for (const c of campaigns) {
-    const parsed = parseClariceCampaignKey(c.name);
-    if (!parsed || parsed.cycle !== cycle) continue;
-    const picked = pickStats(c); // #2254: fonte única (globalStats → campaignStats)
-    if (!picked) continue;
-    total += picked.stats.sent ?? 0;
-  }
-  return total;
-}
-
-
-/**
  * #3081: nomes de campanha que NÃO batem com nenhum naming Clarice conhecido
  * — nem warm (`Clarice News ...`, com ou sem célula) nem cold (`cold ...`,
  * com ou sem célula). Uma campanha nesta lista não é reconhecida por

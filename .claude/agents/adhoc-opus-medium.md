@@ -1,6 +1,6 @@
 ---
 name: adhoc-opus-medium
-description: "Subagente ad-hoc genérico (toolset do general-purpose) com model/effort fixos no frontmatter — claude-opus-5-5 + medium (#8941/#9081/#9526). Para dispatches de leitura/julgamento de texto descritos em prosa nas skills cujo coordenador roda em opus/medium (ex.: leitura/julgamento ad-hoc em overnight/develop), que antes usavam general-purpose e herdavam o effort do turno."
+description: "Subagente ad-hoc genérico (toolset do general-purpose) com model/effort fixos no frontmatter — claude-opus-5-5 + medium (#8941/#9081/#9526). Para dispatches de leitura/julgamento de texto descritos em prosa nas skills (ex.: leitura/julgamento ad-hoc em overnight/develop), que precisam de Opus/medium independente do modelo do coordenador e antes usavam general-purpose e herdavam o effort do turno."
 model: claude-opus-5-5
 effort: medium
 ---

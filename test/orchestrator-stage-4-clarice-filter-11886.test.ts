@@ -10,9 +10,11 @@ import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
-const PLAYBOOK = readStage4Playbook();
+// #14929/#14944: os dois fluxos comando a comando moram no fallback, na seção
+// que o turno aponta (ponteiro conferido pelo helper).
+const PLAYBOOK = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
 
 /** Trecho do playbook entre dois marcadores (o 1º inclusive, o 2º exclusive). */
 function between(start: string, end: string): string {

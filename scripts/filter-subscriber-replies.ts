@@ -873,16 +873,6 @@ export function filterSubscriberReplies(
 }
 
 /**
- * #12947/#12984: linhas de stderr do bloco Clarice News — vazio quando não há
- * resposta. O que não pode depender de alguém abrir o Gmail vem nomeado, um
- * por linha: pedido de saída e TODO pedido de exclusão de dados, de qualquer
- * `kind` (o classificador devolve `ambiguo` com `data_deletion` quando a
- * exclusão vem junto com suporte ou "quero"). Os `ambiguo` restantes saem
- * nomeados pelo remetente. Resposta já tratada por um plano aplicado da
- * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme, para a
- * mesma linha não reaparecer por toda a janela de 14 dias.
- */
-/**
  * #14713: mesma proteção SENT da diária; demais classes seguem só na triagem.
  * #14764: o que o ledger já registra como rascunhado também fica de fora.
  */
@@ -890,6 +880,19 @@ export function selectClariceDraftReplies(replies: readonly ClariceNewsReply[]):
   return replies.filter((r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true && r.alreadyDrafted !== true);
 }
 
+/**
+ * #12947/#12984: linhas de stderr do bloco Clarice News — vazio quando não há
+ * resposta. O que não pode depender de alguém abrir o Gmail vem nomeado, um
+ * por linha: pedido de saída e TODO pedido de exclusão de dados, de qualquer
+ * `kind` (o classificador devolve `ambiguo` com `data_deletion` quando a
+ * exclusão vem junto com suporte ou "quero"). Os `ambiguo` restantes saem
+ * nomeados pelo remetente. Resposta já tratada por um plano aplicado da
+ * triagem (`triaged_in`) sai agregada numa linha só, sem o alarme de saída,
+ * exclusão ou ambígua. Exceção (#14713): um `quero` ainda sem resposta do
+ * editor (`alreadyRepliedByEditor` diferente de true) ganha uma linha
+ * `📝 Rascunhar`, triado ou não, até o rascunho entrar no ledger; daí em
+ * diante (#14764) ele sai agregado na linha `🗂️` até a resposta sair.
+ */
 export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): string[] {
   if (clariceReplies.length === 0) return [];
   const byKind = new Map<ReplyKind, number>();

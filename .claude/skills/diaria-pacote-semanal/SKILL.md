@@ -484,7 +484,9 @@ inclusive a menção diar.ia.br (#10385, #13049), sem presumir que o paste
 preservou os links. Só WORDMARK_HREF_REWRITE_HINT na menção diar.ia.br
 (href linkedin.com/company/diar.ia.br) pode seguir como ajuste manual
 documentado; TRAILING_WORDMARK_SPLIT_HINT se corrige como no 8c; outros erros param a entrega,
-com no máximo 2 tentativas de correção conforme 8c. Não declarar auditado
+com no máximo 2 tentativas de correção conforme 8c. result.warnings (auto-link
+de domínio em texto puro, #14850) não para a entrega: repasse no Passo 9 como
+remoção manual do link. Não declarar auditado
 sem executar a auditoria. Preencha o título diretamente no campo.
 Pare no Passo 9: capa, imagem de vídeo quando houver e agendamento são
 manuais (#8031). Entregue o resultado da auditoria e o ajuste da menção,

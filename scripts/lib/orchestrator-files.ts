@@ -39,6 +39,23 @@ export const ORCHESTRATOR_FILES = [
   "orchestrator-stage-4.md",
   // #14033: §4d–§4e (gate humano + sentinel) separados do pré-gate.
   "orchestrator-stage-4-gate.md",
+  // #14929: prosa rara do Stage 4, lida só por ponteiro. Mora em context/
+  // (ORCHESTRATOR_FILE_DIRS), não em .claude/agents/.
+  "orchestrator-stage-4-fallback.md",
   "orchestrator-stage-5.md",
   "orchestrator-stage-6.md",
 ] as const;
+
+/**
+ * Diretório (relativo à raiz do repo) dos arquivos de ORCHESTRATOR_FILES que
+ * não moram em `.claude/agents/` (#14929). O fallback do Stage 4 fica em
+ * `context/` para não virar um agent listado no prompt de toda sessão.
+ */
+export const ORCHESTRATOR_FILE_DIRS: Readonly<Record<string, string>> = {
+  "orchestrator-stage-4-fallback.md": "context",
+};
+
+/** Caminho relativo à raiz do repo (com `/`) de um item de ORCHESTRATOR_FILES. */
+export function orchestratorFileRepoPath(file: string): string {
+  return `${ORCHESTRATOR_FILE_DIRS[file] ?? ".claude/agents"}/${file}`;
+}

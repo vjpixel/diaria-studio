@@ -19,7 +19,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SET_GUARDS, matchingSetGuards, formatReport } from "../scripts/which-set-guards.ts";
 import { matchesGlob } from "../scripts/lib/sensitive-path-guard.ts";
-import { ORCHESTRATOR_FILES } from "../scripts/lib/orchestrator-files.ts";
+import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "../scripts/lib/orchestrator-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -129,10 +129,10 @@ describe("regressão do #7277 — orchestrator-stage-*.md dispara o guard de sna
 
   it("cobre orchestrator.md (raiz, sem hífen) e todos os orchestrator-stage-{0..6}", () => {
     for (const file of ORCHESTRATOR_FILES) {
-      const report = matchingSetGuards([`.claude/agents/${file}`]);
+      const report = matchingSetGuards([orchestratorFileRepoPath(file)]);
       assert.ok(
         report.hits.some((h) => h.ruleId === "orchestrator-prompt-snapshot"),
-        `.claude/agents/${file} devia disparar orchestrator-prompt-snapshot`,
+        `${orchestratorFileRepoPath(file)} devia disparar orchestrator-prompt-snapshot`,
       );
     }
   });

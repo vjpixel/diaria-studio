@@ -127,12 +127,9 @@ describe("#8447 — PR bot/* não conta no alarme de fila parada", () => {
 describe("#8862 — PR de resgate (draft + bloqueio-execucao) não conta no alarme de fila parada", () => {
   it("sintaxe bash válida", () => bashSyntaxOk(WATCH_SH));
 
-  it("a consulta da fila (§9) exclui PR draft com label bloqueio-execucao via --jq", () => {
+  it("a consulta da fila (§9) exclui PR draft via --jq (desde o #14835, todo draft, o que cobre o de resgate)", () => {
     const section = watch.slice(watch.indexOf("QUEUE_COUNT_THRESHOLD=5"));
-    assert.match(
-      section,
-      /select\(\(\.isDraft and \(any\(\.labels\[\]; \.name == "bloqueio-execucao"\)\)\) \| not\)/,
-    );
+    assert.match(section, /select\(\.isDraft \| not\)/);
   });
 
   it("o jq real filtra uma PR draft+bloqueio-execucao (caso #8858), mantendo uma PR normal e removendo bot/*", { skip: SKIP_WIN32 }, () => {

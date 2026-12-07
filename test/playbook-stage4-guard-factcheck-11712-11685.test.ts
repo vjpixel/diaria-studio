@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, STAGE4_FALLBACK_FILE } from "../scripts/lib/stage4-playbook.ts";
 import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,15 +19,38 @@ const stage2 = readStage2Playbook(); // #14113: principal + fallback
 const stage4 = readStage4Playbook();
 const factChecker = read("scripts/run-fact-checker.ts");
 
-/** Linha do bullet de exit `n` da pré-condição do Stage 3 (antes do §4a). */
+const fallback = read(STAGE4_FALLBACK_FILE);
+
+/** Seção `## {title}...` do fallback da Etapa 4 (#14929), até a próxima `## `. */
+function fallbackSection(title: string): string {
+  const start = fallback.indexOf(`\n## ${title}`);
+  assert.ok(start >= 0, `seção "${title}" ausente do fallback`);
+  const end = fallback.indexOf("\n## ", start + 1);
+  return fallback.slice(start, end === -1 ? undefined : end);
+}
+
+/**
+ * Linha do bullet de exit `n` da pré-condição do Stage 3. #14929: o arquivo de
+ * turno junta os exits 1 e 2 numa linha com ponteiro; os bullets completos
+ * moram no fallback, seção "Pré-condição — exits 1 e 2".
+ */
 function stage3PreconditionBullet(n: number): string {
-  const pre = stage4.slice(0, stage4.indexOf("### 4a."));
-  const line = pre.split("\n").find((l) => l.startsWith(`- \`${n}\` →`));
+  const sec = fallbackSection("Pré-condição — exits 1 e 2");
+  const line = sec.split("\n").find((l) => l.startsWith(`- \`${n}\` →`));
   assert.ok(line, `bullet do exit ${n} da pré-condição do Stage 3 não encontrado`);
   return line;
 }
 
 describe("Stage 4: pré-condição do Stage 3 passa pelo guard antes do FATAL (#11712)", () => {
+  it("o arquivo de turno roda o guard antes do FATAL e aponta para o fallback", () => {
+    const pre = stage4.slice(0, stage4.indexOf("### 4a."));
+    const l = pre.split("\n").find((x) => x.startsWith("- `1` ou `2` →"));
+    assert.ok(l, "bullet dos exits 1/2 ausente no pré-gate");
+    const guard = l.indexOf("stale-edition-guard.ts check --edition-dir {EDITION_DIR} --step 3`");
+    assert.ok(guard >= 0 && l.indexOf("Re-rodar `/diaria-3-imagens") > guard, "FATAL antes do guard");
+    assert.match(l, /--outputs-missing/);
+    assert.match(l, /→ fallback §Pré-condição/);
+  });
   it("exit 1 roda o guard --step 3 antes de mandar re-rodar /diaria-3-imagens", () => {
     const l = stage3PreconditionBullet(1);
     const guard = l.indexOf("stale-edition-guard.ts check --edition-dir {EDITION_DIR} --step 3`");
@@ -73,7 +96,15 @@ describe("Stage 4 §4c.6: fact-check DEFASADO re-despacha o fact-checker (#11685
     assert.match(compound, /\bstale: 3,/, "composto não mapeia mais DEFASADO (stale) para o exit 3");
   });
   it("§4c.6 trata o DEFASADO (exit 3) como re-despacho, não como indisponível", () => {
-    const sec = stage4.slice(stage4.indexOf("**4c.6 — Fact-check"), stage4.indexOf("**4c.6b —"));
+    // #14929: o arquivo de turno resume os exits; o texto completo (bullets e
+    // parágrafo do --no-gates) mora no fallback, seção "§4c.6 — exits do composto".
+    const turn = stage4.slice(stage4.indexOf("**4c.6 — Fact-check"), stage4.indexOf("**4c.6b —"));
+    const turnExit3 = turn.split("\n").find((l) => l.startsWith("- `3`") && l.includes(marker));
+    assert.ok(turnExit3, "bullet do exit 3 DEFASADO ausente no arquivo de turno");
+    assert.match(turnExit3, /NÃO montar o gate ainda/);
+    assert.match(turnExit3, /uma única vez/);
+    assert.match(turn, /→ fallback §4c\.6/);
+    const sec = fallbackSection("§4c.6 — exits do composto");
     const lines = sec.split("\n");
     const bullet = lines.find((l) => l.startsWith("- `3`") && l.includes(marker));
     assert.ok(bullet, "bullet do exit 3 DEFASADO ausente em §4c.6");

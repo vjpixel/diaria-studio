@@ -428,9 +428,10 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   (`isOvernightRoundActive`, que lê `data/overnight/.active-session-*.json`,
   **não** `session-registry.ts`) — nenhum dos dois é verdadeiro para uma
   sessão `continuo`. **Consequência aceita, mesma situação do develop:** todo
-  PR desta skill resolve `max` (fleet de 5 agentes) no hook por padrão, salvo
-  diff pequeno o bastante pro heurístico de tamanho — não há desconto `low`
-  automático como no overnight, e isto NÃO foi mudado nesta unidade (fora de
+  PR desta skill resolve pelo caminho geral do hook (#14931): < 500 linhas →
+  `low` (1 agente), 500 a 1500 → `high` (2 agentes), > 1500 ou tamanho
+  desconhecido → `max` (fleet de 5) — não há o limiar de 1000
+  linhas do overnight, e isto NÃO foi mudado nesta unidade (fora de
   escopo do item 2, que tocou só `session-registry.ts`). **Toda citação desta
   Fase que envolva `npx tsx scripts/log-event.ts` troca `--agent overnight`
   por `--agent continuo`** — a citação "verbatim" é da MECÂNICA (worktree →
@@ -750,8 +751,8 @@ aqui.
    alto, migrações) ficam solo. **Aqui o agrupamento vale mais que no
    overnight, não menos:** `continuo` não pega o desconto `low` do hook de
    review (ver "Reuso da maquinaria" acima — todo PR desta skill resolve
-   `max` por padrão), então cada PR paga o fleet de 5 agentes quando o diff
-   passa do heurístico de tamanho; amortizar isso sobre mais issues por lote
+   pelo caminho geral), então cada PR paga 2 agentes a partir de 500 linhas
+   e o fleet de 5 acima de 1500 (#14931); amortizar isso sobre mais issues por lote
    é ganho direto de custo, não só de bootstrap.
 
    `batch_approval` é gravado em `plan.json` no mesmo campo que o overnight

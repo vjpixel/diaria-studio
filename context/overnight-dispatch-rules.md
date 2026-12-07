@@ -9,7 +9,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
-MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26 e 28 inteiros, o
+MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
 procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35 e 36.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
@@ -60,7 +60,8 @@ coordenador, declarada no corpo da PR (item 35).
 
 **Claim do worktree logo depois do checkout da branch de trabalho (#14214).**
 Com o cwd no worktree e a branch da unidade já em HEAD (implementador: a
-branch nova do item 2; fixer: a branch da PR), rodar pela ferramenta Bash
+branch nova do item 2; fixer: a branch da PR ou a auxiliar `fixer-<N>`,
+seção "Branch da PR em uso por outro worktree" de `.claude/agents/dev-fixer.md`), rodar pela ferramenta Bash
 (o hook que injeta `--session-id` só vê o Bash, não o PowerShell), como
 comando standalone (item 18):
 
@@ -147,6 +148,23 @@ acompanhe. Regra prática: se o diff toca **qualquer** arquivo dentro de
 antes do push — inclusive quando a mudança nasceu de sincronizar um
 `.claude/skills/*/SKILL.md` com o playbook (não é preciso ter editado o
 arquivo do orchestrator "de propósito" para o guard se aplicar).
+
+**O snapshot regenerado ENTRA no commit (#14928).** Com
+`NODE_TEST_SNAPSHOTS=1`, o teste passa e REESCREVE
+`test/__snapshots__/orchestrator-prompt.snap.json` em silêncio quando o
+playbook mudou. Logo depois, rodar `git status`: se o snapshot aparece
+modificado, ele vai no `git add` junto com o playbook. Esquecido, o CI
+reprova nos shards que rodam o teste sem a variável (PR #14904). O preflight
+do `gh pr create` (item 13) avisa quando há arquivo sujo em
+`test/__snapshots__/`, mas é aviso, não recusa: conferir o `git status`
+antes do commit continua sendo o passo.
+
+**Doc novo, renomeado ou apagado em `docs/` exige regenerar o índice
+(#14928).** `docs/README.md` é derivado (`scripts/docs-index.ts`) e o
+`Static invariants check` do CI roda `docs-index.ts --check`. Antes do
+commit, `npx tsx scripts/docs-index.ts --write` e `docs/README.md` no
+`git add` (PR #14923 ficou vermelha sem isso). Vale também para PR só de
+docs.
 
 **Guard de CONJUNTO (varre workers/hubs/seeds/tasks-agendadas/`scripts/lib`
 inteiros) pode mudar de veredito sem que seu arquivo de teste apareça no

@@ -30,8 +30,8 @@ export interface PublishConsent {
    *  pública nem encerra a Etapa 5 sozinho). */
   youtube?: Mode;
   /** #14859 — carrosséis no TikTok pela Buffer (§5c-3e do Stage 5). Opcional
-   *  pela leitura de consent gravado antes do #14859: ausente = "auto"
-   *  (`tiktokPublishEnabled`). Fora de `allChannelsSkipped`. */
+   *  pela leitura de consent gravado antes do #14859: ausente segue a origem
+   *  (`tiktokPublishEnabled`, #14898). Fora de `allChannelsSkipped`. */
   tiktok?: Mode;
   /** Origem da decisão pra rastreabilidade no run-log. */
   source: string;
@@ -269,7 +269,8 @@ export function hasAnyAutoChannel(consent: PublishConsent): boolean {
     consent.instagram === "auto" ||
     consent.threads === "auto" ||
     consent.twitter === "auto" ||
-    // #14859: consent gravado antes do TikTok não tem a chave = auto.
+    // #14859/#14898: consent gravado antes do TikTok não tem a chave; a
+    // origem decide (`tiktokPublishEnabled`).
     tiktokPublishEnabled(consent) ||
     consent.brevo === "auto"
   );
@@ -287,11 +288,32 @@ export function youtubeUploadEnabled(consent: PublishConsent): boolean {
 }
 
 /**
- * #14859: gate do TikTok (§5c-3e). `auto` explícito ou chave AUSENTE (consent
- * gravado antes do #14859) liga; `manual` (`--skip tiktok`) e `skipped` desligam.
+ * #14898: origens de consent em que um canal NÃO listado é `auto`. Com a chave
+ * `tiktok` ausente (consent gravado antes do #14859), só essas ligam o canal.
+ * Na resposta numérica do editor (`editor_response_1_3`, ...) canal não
+ * mencionado é manual (`parseEditorResponse`); `default_manual` e
+ * `editor_response_none` também não autorizam nada. Origem desconhecida fica
+ * manual: ligar sem o editor ter pedido é o erro que não se desfaz sozinho.
+ */
+function sourceDefaultsUnlistedToAuto(source: unknown): boolean {
+  if (typeof source !== "string") return false;
+  return (
+    source === "default_auto" ||
+    source === "auto_approve_default" ||
+    source === "editor_response_all" ||
+    source.startsWith("skip_flag_")
+  );
+}
+
+/**
+ * #14859: gate do TikTok (§5c-3e). `auto` explícito liga; `manual`
+ * (`--skip tiktok`) e `skipped` desligam. Chave AUSENTE (consent gravado antes
+ * do #14859) segue a regra da origem (#14898): liga só quando a origem trata
+ * canal não listado como auto (`sourceDefaultsUnlistedToAuto`).
  */
 export function tiktokPublishEnabled(consent: PublishConsent): boolean {
-  return consent.tiktok === undefined || consent.tiktok === "auto";
+  if (consent.tiktok === undefined) return sourceDefaultsUnlistedToAuto(consent.source);
+  return consent.tiktok === "auto";
 }
 
 /**

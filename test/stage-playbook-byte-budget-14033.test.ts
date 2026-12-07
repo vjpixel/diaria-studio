@@ -24,11 +24,10 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ORCHESTRATOR_FILES } from "../scripts/lib/orchestrator-files.ts";
-import { STAGE4_GATE_RECIPES_FILE, STAGE4_PLAYBOOK_FILES } from "../scripts/lib/stage4-playbook.ts";
+import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "../scripts/lib/orchestrator-files.ts";
+import { STAGE4_FALLBACK_FILE, STAGE4_GATE_RECIPES_FILE, STAGE4_PLAYBOOK_FILES } from "../scripts/lib/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const AGENTS_DIR = resolve(ROOT, ".claude/agents");
 
 const PER_FILE_BYTE_BUDGET: Record<string, number> = {
   "orchestrator.md": 18_500,
@@ -44,21 +43,80 @@ const PER_FILE_BYTE_BUDGET: Record<string, number> = {
   "orchestrator-stage-2.md": 32_500,
   "orchestrator-stage-2-fallback.md": 78_500,
   "orchestrator-stage-3.md": 23_000,
-  "orchestrator-stage-4.md": 113_000,
-  "orchestrator-stage-4-gate.md": 116_000,
+  // #14929: casos raros, histórico e fallback comando a comando foram para
+  // context/orchestrator-stage-4-fallback.md (lido só por ponteiro). Medido
+  // 46.533 + 59.391 bytes; os dois juntos são o custo fixo por turno do gate.
+  "orchestrator-stage-4.md": 48_500,
+  "orchestrator-stage-4-gate.md": 61_500,
+  // #14929: o fallback não é lido por turno; o teto só segura crescimento sem
+  // revisão (163,8 KB em 06/12/2026). Estourou: mover histórico para
+  // docs/orchestrator-stage-narrative-history.md antes de subir o teto.
+  "orchestrator-stage-4-fallback.md": 175_000,
   "orchestrator-stage-5.md": 92_000, // #14037 (PR #14082): wrapper concorrente + Brevo em background, ~87,5 KB
   "orchestrator-stage-6.md": 66_500,
 };
 
 const RECIPES_BYTE_BUDGET = 20 * 1024;
 
+/**
+ * #14929: pré-gate + gate são relidos a cada turno do gate; a soma dos dois
+ * fica em até 110 KB. Estourou: mover prosa (histórico, justificativa, ramo de
+ * exit raro) para `context/orchestrator-stage-4-fallback.md`, deixando no
+ * arquivo de turno a regra curta e um ponteiro `→ fallback §...`.
+ */
+const STAGE4_TURN_BYTE_BUDGET = 110_000;
+const MOVE_HINT = "mover prosa (histórico, justificativa, caso raro) para context/orchestrator-stage-4-fallback.md e deixar um ponteiro → fallback §... (#14929)";
+
+/**
+ * Ponteiros para o fallback da Etapa 4 num arquivo de turno (#14929/#14944):
+ * `fallback §X` (com ou sem `→`) e `orchestrator-stage-4-fallback.md` §X. O
+ * ponteiro vai até o 1º separador (`,` `;` `:` `(` `)` `*`, ponto seguido de
+ * espaço ou fim de linha, ` — `); `§a/§b` vira `a/b`.
+ */
+function extractFallbackPointers(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:fallback|orchestrator-stage-4-fallback\.md`?) §/g)) {
+    const start = m.index + m[0].length;
+    const eol = text.indexOf("\n", start);
+    const raw = text.slice(start, eol === -1 ? undefined : eol);
+    if (raw.startsWith("...")) continue; // nota do topo: explica o formato do ponteiro
+    const cut = raw.search(/[,;:()*]|\.(?:\s|$)|\s—\s/);
+    out.push((cut === -1 ? raw : raw.slice(0, cut)).replace(/\/§/g, "/").trim());
+  }
+  return out;
+}
+
+/** Palavras normalizadas (minúsculas, sem crase/aspas/chaves) de um ponteiro ou título. */
+function words(s: string): string[] {
+  return (s.toLowerCase().replace(/[`"{}§]/g, " ").match(/[\p{L}\p{N}_.\-]+/gu) ?? [])
+    .map((t) => t.replace(/^[.\-]+|[.\-]+$/g, ""))
+    .filter(Boolean);
+}
+
+/**
+ * O ponteiro inteiro casa com o título de uma seção `## ...` do fallback: a 1ª
+ * palavra é o id da seção (o que vem antes de ` — `, ou qualquer `§id` dele) e
+ * TODAS as demais palavras estão no título. `§4d.1 passo 6` não casa com uma
+ * seção `§4d.1 — ...` que não fale de "passo 6".
+ */
+function pointerMatchesSection(ptr: string, title: string): boolean {
+  const p = words(ptr);
+  if (p.length === 0) return false;
+  const idPart = title.split(" — ")[0];
+  const ids = new Set([words(idPart)[0], ...[...idPart.matchAll(/§(\S+)/g)].map((m) => words(m[1])[0])]);
+  if (!ids.has(p[0])) return false;
+  const titleWords = new Set(words(title));
+  return p.slice(1).every((w) => titleWords.has(w));
+}
+
 describe("#14033: teto de bytes dos playbooks de stage", () => {
   for (const file of ORCHESTRATOR_FILES) {
     it(`${file} cabe no teto de bytes`, () => {
       const budget = PER_FILE_BYTE_BUDGET[file];
       assert.ok(budget !== undefined, `${file} sem teto em PER_FILE_BYTE_BUDGET (#14033)`);
-      const bytes = statSync(resolve(AGENTS_DIR, file)).size;
-      assert.ok(bytes <= budget, `${file} tem ${bytes} bytes (teto ${budget}, #14033)`);
+      const bytes = statSync(resolve(ROOT, orchestratorFileRepoPath(file))).size;
+      const hint = file.startsWith("orchestrator-stage-4") ? `; ${MOVE_HINT}` : "";
+      assert.ok(bytes <= budget, `${file} tem ${bytes} bytes (teto ${budget}, #14033)${hint}`);
     });
   }
 
@@ -66,6 +124,14 @@ describe("#14033: teto de bytes dos playbooks de stage", () => {
     for (const file of Object.keys(PER_FILE_BYTE_BUDGET)) {
       assert.ok((ORCHESTRATOR_FILES as readonly string[]).includes(file), `${file} tem teto mas saiu de ORCHESTRATOR_FILES`);
     }
+  });
+
+  it(`#14929: pré-gate + gate somam até ${STAGE4_TURN_BYTE_BUDGET} bytes (custo fixo por turno do gate)`, () => {
+    // Exclusão explícita: se o fallback voltar à lista, a soma continua só do turno.
+    const turnFiles = (STAGE4_PLAYBOOK_FILES as readonly string[]).filter((p) => p !== STAGE4_FALLBACK_FILE);
+    assert.equal(turnFiles.length, 2, "esperados os 2 arquivos de turno (pré-gate + gate)");
+    const total = turnFiles.reduce((acc, p) => acc + statSync(resolve(ROOT, p)).size, 0);
+    assert.ok(total <= STAGE4_TURN_BYTE_BUDGET, `pré-gate + gate = ${total} bytes (teto ${STAGE4_TURN_BYTE_BUDGET}); ${MOVE_HINT}`);
   });
 
   it(`cartão de receitas do gate fica em até ${RECIPES_BYTE_BUDGET} bytes`, () => {
@@ -78,6 +144,7 @@ describe("#14033: divisão do playbook da Etapa 4", () => {
   const pre = readFileSync(resolve(ROOT, STAGE4_PLAYBOOK_FILES[0]), "utf8");
   const gate = readFileSync(resolve(ROOT, STAGE4_PLAYBOOK_FILES[1]), "utf8");
   const recipes = readFileSync(resolve(ROOT, STAGE4_GATE_RECIPES_FILE), "utf8");
+  const fallback = readFileSync(resolve(ROOT, STAGE4_FALLBACK_FILE), "utf8");
 
   it("pré-gate termina no §4c e manda ler o arquivo do gate, inclusive em auto_approve", () => {
     assert.ok(pre.includes("### 4c."), "pré-gate precisa ter o §4c");
@@ -86,6 +153,36 @@ describe("#14033: divisão do playbook da Etapa 4", () => {
     assert.match(pre, /orchestrator-stage-4-gate\.md/);
     assert.match(pre, /auto_approve = true[^\n]*§4e/);
     assert.match(pre, /stage-4-gate-receitas\.md/);
+  });
+
+  it("#14929/#14944: todo ponteiro → fallback § dos arquivos de turno nomeia uma seção que existe no fallback", () => {
+    const sections = [...fallback.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    assert.ok(sections.length >= 20, `fallback com só ${sections.length} seções`);
+    let checked = 0;
+    for (const [name, text] of [["pré-gate", pre], ["gate", gate]] as const) {
+      const pointers = extractFallbackPointers(text);
+      assert.ok(pointers.length > 0, `${name} sem ponteiro para o fallback`);
+      for (const ptr of pointers) {
+        for (const part of ptr.split("/")) {
+          checked++;
+          assert.ok(
+            sections.some((s) => pointerMatchesSection(part, s)),
+            `${name}: ponteiro "fallback §${ptr}" sem seção correspondente no fallback (id + todas as palavras no título)`,
+          );
+        }
+      }
+    }
+    assert.ok(checked >= 40, `só ${checked} ponteiros conferidos`);
+  });
+
+  it("#14944: menção ao fallback nos arquivos de turno sempre nomeia a seção (§)", () => {
+    for (const [name, text] of [["pré-gate", pre], ["gate", gate]] as const) {
+      const bare = [...text.matchAll(/→ fallback(?! §)|orchestrator-stage-4-fallback\.md`?(?! §)(?!`)/g)]
+        .map((m) => text.slice(Math.max(0, m.index - 60), m.index + 60).replace(/\n/g, " "));
+      // A nota do topo de cada arquivo apresenta o fallback (sem seção) e explica o formato do ponteiro.
+      const allowed = bare.filter((ctx) => !/vivem em `context\/orchestrator-stage-4-fallback\.md`/.test(ctx));
+      assert.deepEqual(allowed, [], `${name}: menção ao fallback sem § (nomear a seção)`);
+    }
   });
 
   it("arquivo do gate tem §4d, §4d.1, §4d.1a, §4d.1b, §4e e a fronteira pós-gate, nessa ordem", () => {
@@ -115,12 +212,12 @@ describe("#14033: divisão do playbook da Etapa 4", () => {
     }
   });
 
-  it("toda âncora #stage-4-* citada pelo pré-gate existe em docs/ (#14195)", () => {
+  it("toda âncora #stage-4-* citada pelo pré-gate (ou pelo fallback dele, #14929) existe em docs/ (#14195)", () => {
     // #14195 moveu narrativa do pré-gate para o doc de histórico, deixando no
     // playbook só a referência pela âncora: âncora sem seção é link morto.
     const history = readFileSync(resolve(ROOT, "docs/orchestrator-stage-narrative-history.md"), "utf8");
-    const anchors = [...new Set(pre.match(/#stage-4-[a-z0-9-]+/g) ?? [])];
-    assert.ok(anchors.length >= 20, `pré-gate cita só ${anchors.length} âncoras #stage-4-*`);
+    const anchors = [...new Set((pre + "\n" + fallback).match(/#stage-4-[a-z0-9-]+/g) ?? [])];
+    assert.ok(anchors.length >= 20, `pré-gate + fallback citam só ${anchors.length} âncoras #stage-4-*`);
     for (const a of anchors) {
       assert.ok(history.includes(`\n### ${a.slice(1)}\n`), `docs/ sem a seção ${a.slice(1)} citada pelo pré-gate`);
     }
@@ -143,7 +240,7 @@ describe("#14033: divisão do playbook da Etapa 4", () => {
     ];
     for (const s of required) {
       assert.ok(recipes.includes(s), `cartão sem ${s}`);
-      assert.ok(pre.includes(s) || gate.includes(s), `${s} citado no cartão mas ausente dos playbooks`);
+      assert.ok(pre.includes(s) || gate.includes(s) || fallback.includes(s), `${s} citado no cartão mas ausente dos playbooks`);
     }
     assert.match(recipes, /vale o playbook|o playbook vence o cartão/);
   });

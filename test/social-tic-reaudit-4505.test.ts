@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { writeSentinel, checkSentinel } from "../scripts/check-humanizer-social.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
 function mkSocialMd(d1Body: string, postPixelBody = "Comentário pessoal limpo, sem tique."): string {
   return [
@@ -193,10 +193,13 @@ describe("#4505 item 2 — wiring de prosa (cross-check com orchestrator-prompt.
     // mesmos comandos no ponto de gap identificado pela issue. Cobertura
     // mais detalhada (ordem, linguagem GATE-BLOCKING, referência #4505) vive
     // em test/orchestrator-prompt.test.ts — describe "#4505 item 2".
-    const projectRoot = join(import.meta.dirname, "..");
+    // #14929/#14944: o turno nomeia os lints GATE-BLOCKING do 6.7 (o composto
+    // `seal` os roda); os comandos exatos moram no fallback §4d.1 passo 6.
     const stage4 = readStage4Playbook();
     const section4d1 = stage4.slice(stage4.indexOf("### 4d.1"));
-    assert.ok(section4d1.includes("--check no-antithesis-reveal --md {EDITION_DIR}/03-social.md"));
-    assert.ok(section4d1.includes("--check no-trailing-editorial-hook --md {EDITION_DIR}/03-social.md"));
+    assert.match(section4d1, /6\.7 lints \(GATE-BLOCKING[^)]*`no-antithesis-reveal`[^)]*`no-trailing-editorial-hook`/);
+    const fallback = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
+    assert.ok(fallback.includes("--check no-antithesis-reveal --md {EDITION_DIR}/03-social.md"));
+    assert.ok(fallback.includes("--check no-trailing-editorial-hook --md {EDITION_DIR}/03-social.md"));
   });
 });

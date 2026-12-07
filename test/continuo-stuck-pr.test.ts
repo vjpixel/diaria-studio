@@ -208,11 +208,11 @@ describe("#12460 — draft do contínuo sem bloqueio-execucao ganha a label", ()
   it("draft fora de continuo/* (overnight, editor) não é tocado", () => {
     assert.equal(needsDraftBlockLabel({ headRefName: "overnight/fix-1-x", isDraft: true, labels: [] }), false);
   });
-  it("a label aplicada é a mesma que o alarme de fila (watch-continuo-health.sh) exclui", () => {
+  it("o alarme de fila (watch-continuo-health.sh) exclui o draft rotulado (desde o #14835, todo draft)", () => {
     const watch = readFileSync(resolve(ROOT, "hermes/scripts/watch-continuo-health.sh"), "utf8");
     assert.ok(
-      watch.includes(`.isDraft and (any(.labels[]; .name == "${EXECUTION_BLOCK_LABEL}"))`),
-      "o filtro da fila no watch não usa a mesma label que o resolvedor aplica",
+      watch.includes(`select(.isDraft | not)`),
+      "o filtro da fila no watch deixou de excluir draft — o draft com bloqueio-execucao voltaria a disparar o alarme",
     );
   });
   it("o resolvedor chama needsDraftBlockLabel e aplica por REST antes do skip de draft", () => {

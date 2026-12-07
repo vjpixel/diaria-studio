@@ -750,6 +750,44 @@ describe("runStage0 --phase continue — caminho feliz", () => {
     );
   });
 
+  it("0k — verify-tiktok-posts roda com --edition-dir {prev}/, a mesma edição do verify-twitter (#14859)", async () => {
+    const { exec, calls } = makeFakeExec(happyExecHandlers());
+    const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+    const deps = baseDeps({ exec, execAsync });
+    await runStage0(
+      ["--edition", "260423", "--phase", "continue", "--mcp-chrome", "true", "--mcp-gmail", "true", "--mcp-beehiiv", "true"],
+      deps,
+    );
+    const tiktokCall = calls.find((c) => c.script.includes("verify-tiktok-posts"));
+    const twitterCall = calls.find((c) => c.script.includes("verify-twitter-posts"));
+    assert.ok(tiktokCall, "verify-tiktok-posts não foi chamado no 0k");
+    const i = tiktokCall!.args.indexOf("--edition-dir");
+    assert.ok(i >= 0);
+    const dir = tiktokCall!.args[i + 1];
+    assert.ok(dir.endsWith("/"), `--edition-dir sem barra final: ${dir}`);
+    assert.equal(dir, twitterCall!.args[twitterCall!.args.indexOf("--edition-dir") + 1]);
+  });
+
+  it("0k — verify-tiktok-posts falhando (ex: Buffer inacessível) gera NOTA no relatório, nunca aborta (#14859)", async () => {
+    const { exec, calls } = makeFakeExec(
+      happyExecHandlers({
+        "verify-tiktok-posts.ts": () => fail(2, "verify-tiktok-posts: Buffer inacessível (HTTP 401) — token expirado?"),
+      }),
+    );
+    const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+    const deps = baseDeps({ exec, execAsync });
+    const result = await runStage0(
+      ["--edition", "260423", "--phase", "continue", "--mcp-chrome", "true", "--mcp-gmail", "true", "--mcp-beehiiv", "true"],
+      deps,
+    );
+    assert.equal(result.code, 0, "falha fail-soft nunca aborta o Stage 0");
+    assert.ok(calls.some((c) => c.script.includes("verify-tiktok-posts")), "o passo foi de fato chamado, não pulado");
+    assert.ok(
+      result.notes.some((n) => n.includes("verify-tiktok-posts") && n.includes("falhou")),
+      `esperava nota de falha do verify-tiktok-posts em result.notes, recebeu: ${JSON.stringify(result.notes)}`,
+    );
+  });
+
   const CONTINUE_ARGV = ["--edition", "260423", "--phase", "continue", "--mcp-chrome", "true", "--mcp-gmail", "true", "--mcp-beehiiv", "true"];
 
   it("0k — reconcile-social-permalinks roda depois do worker-dispatch e antes do 0l (#13009)", async () => {
@@ -804,6 +842,23 @@ describe("runStage0 --phase continue — caminho feliz", () => {
     assert.ok(note, JSON.stringify(result.notes));
     assert.match(note!, /1 post\(s\).*instagram\/um \(agendado e ausente do feed da conta\)/);
     assert.match(note!, /260422/);
+  });
+
+  it("0l — #14982: passa --weekly-root data/weekly e o carrossel semanal adiado vira nota", async () => {
+    const weekly = [{ saturday: "261212", platform: "tiktok", destaque: "weekly-highlights", due_at: "2026-12-12T19:00:00-03:00", reason: "deferred-pending-rerun" }];
+    const { exec, calls } = makeFakeExec(
+      happyExecHandlers({
+        "check-prev-social-status.ts": () => ok(JSON.stringify({ findings: [], terminalByDesign: 0, total: 3, weekly_findings: weekly })),
+      }),
+    );
+    const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+    const result = await runStage0(CONTINUE_ARGV, baseDeps({ exec, execAsync }));
+    const call = calls.find((c) => c.script.includes("check-prev-social-status"));
+    assert.ok(call);
+    assert.equal(call!.args[call!.args.indexOf("--weekly-root") + 1], resolve("/fake-root", "data", "weekly"));
+    const note = result.notes.find((n) => n.includes("carrossel semanal"));
+    assert.ok(note, JSON.stringify(result.notes));
+    assert.match(note!, /^⚠️ {2}0l — carrossel semanal: 1 post\(s\).*--saturday 261212 --mode highlights/);
   });
 
   it("prevSocialStatusNote: JSON ausente ou sem findings = null", () => {

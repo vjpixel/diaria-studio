@@ -29,8 +29,57 @@ import { brtDay, type AbandonoKvReader } from "./hotmart-abandono.ts";
 export const QUIZ_NIVEL_RESULTADO_PATH = "/quiz/nivel-ia/resultado";
 export const QUIZ_NIVEL_RESULTADOS_PATH = "/quiz/nivel-ia/resultados";
 
-/** Chave completa: `quiz:nivel-ia:{AAAA-MM-DD}:{ms}-{aleatório}`. */
+/** Chave completa: `quiz:nivel-ia:{AAAA-MM-DD}:{sessao}-{rodada}` (desde o
+ * #14826; antes, `{ms}-{aleatório}`, que a leitura continua aceitando). */
 export const QUIZ_NIVEL_KV_PREFIX = "quiz:nivel-ia:";
+
+/** Única origem aceita no POST (#14826): a página do quiz mora no apex. */
+export const QUIZ_NIVEL_ALLOWED_ORIGIN = "https://diar.ia.br";
+
+/** Teto de POSTs aceitos por IP numa janela (#14826). Uma pessoa manda até 3
+ * (uma por rodada); o teto folgado cobre quem refaz o quiz e redes que
+ * compartilham IP (escritório, operadora). */
+export const QUIZ_NIVEL_RATE_LIMIT = 30;
+export const QUIZ_NIVEL_RATE_WINDOW_SEC = 3600;
+
+/** Chave do contador de rate limit. Fora do prefixo dos registros, para a
+ * leitura por dia não a listar. */
+export function quizNivelRateLimitKey(ip: string): string {
+  return ip ? `rl:quiz-nivel:${ip}` : "";
+}
+
+export type QuizNivelRequestCheck =
+  | { ok: true }
+  | { ok: false; status: 400 | 403 | 415; reason: "forbidden_origin" | "unsupported_media_type" | "invalid_body" };
+
+/**
+ * Checagens baratas do POST antes de ler o corpo (#14826):
+ * - `Origin` igual a `QUIZ_NIVEL_ALLOWED_ORIGIN` (o navegador sempre manda
+ *   `Origin` num POST de `fetch`; outra página não consegue forjá-lo);
+ * - `Content-Type: application/json`, que faz um POST cross-origin exigir
+ *   preflight (o Worker não responde CORS, então o navegador barra) em vez
+ *   de passar como `text/plain` "simples";
+ * - `Content-Length`, quando presente, dentro de `QUIZ_NIVEL_BODY_MAX_BYTES`
+ *   (recusa sem ler o corpo; o teto real continua conferido depois da leitura).
+ *
+ * Não é autenticação: um script fora do navegador forja os três cabeçalhos.
+ * Contra ele valem o rate limit por IP e a chave determinística por sessão.
+ */
+export function checkQuizNivelRequest(headers: Headers): QuizNivelRequestCheck {
+  if (headers.get("Origin") !== QUIZ_NIVEL_ALLOWED_ORIGIN) {
+    return { ok: false, status: 403, reason: "forbidden_origin" };
+  }
+  const ct = (headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  if (ct !== "application/json") return { ok: false, status: 415, reason: "unsupported_media_type" };
+  const len = headers.get("Content-Length");
+  if (len !== null) {
+    const n = Number(len);
+    if (!Number.isFinite(n) || n < 0 || n > QUIZ_NIVEL_BODY_MAX_BYTES) {
+      return { ok: false, status: 400, reason: "invalid_body" };
+    }
+  }
+  return { ok: true };
+}
 
 /** ~13 meses, como os abandonos. */
 export const QUIZ_NIVEL_TTL_SECONDS = 400 * 24 * 60 * 60;
@@ -160,8 +209,10 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
   };
 }
 
-export function quizNivelKvKey(record: QuizNivelRecord, sufixo: string): string {
-  return `${QUIZ_NIVEL_KV_PREFIX}${record.dia}:${Date.parse(record.criado_em)}-${sufixo}`;
+/** Chave determinística por sessão e rodada (#14826): o mesmo POST repetido
+ * sobrescreve o registro em vez de acumular. */
+export function quizNivelKvKey(record: QuizNivelRecord): string {
+  return `${QUIZ_NIVEL_KV_PREFIX}${record.dia}:${record.sessao}-${record.rodada}`;
 }
 
 export function quizNivelDayPrefix(dia: string): string {

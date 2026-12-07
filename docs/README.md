@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (197 arquivos)
+## Índice (199 arquivos)
 
-### `docs/` (180)
+### `docs/` (182)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -106,6 +106,7 @@
 | [`gtm-confirmation-secondary-import-proposal.json`](./gtm-confirmation-secondary-import-proposal.json) |  |  |
 | [`gtm-signup-container-import-proposal.json`](./gtm-signup-container-import-proposal.json) |  |  |
 | [`gtm-signup-tracking-setup.md`](./gtm-signup-tracking-setup.md) | GTM — material de importação: gatilho único de cadastro (#5546) | Preparado para a #5500 ("gatilho único de cadastro no GTM"), que carrega a label `windows` e exige interface logada — a importação, publicação e verificação em… |
+| [`headless-context-trim.md`](./headless-context-trim.md) | Corte do contexto fixo nos spawns headless (#14930) | Toda sessão de Claude Code carrega, antes da 1ª resposta, as definições dos conectores claude.ai e dos plugins sincronizados da conta. O app desktop do editor… |
 | [`home-meta-check-setup.md`](./home-meta-check-setup.md) | Smoke-test dos eixos de drift da home/edição pública | Nome herdado, escopo mudou (#6498, 28/08/2026). Até o cutover do apex (#467), a home `https://diar.ia.br/` era um tema Beehiiv — daí o nome original… |
 | [`http-retry-inventory.md`](./http-retry-inventory.md) | Inventário de retry HTTP — #14127 | Levantamento em 26/11/2026, antes da substituição. A estimativa de ~20 da issue não é um total confirmado: a busca abaixo encontra também polling, locks… |
 | [`hub-drift-check-setup.md`](./hub-drift-check-setup.md) | Smoke-test de drift entre HUB_META e o Worker `arquivo` publicado | `test/hub-registry-completeness.test.ts` cruza os 3 registries de hub temático (`HUB_LOADERS`, `HUB_REGISTRY`, `HUB_META`) entre si — 6 asserções, CI… |
@@ -132,6 +133,7 @@
 | [`meta-ads-mcp-tools.md`](./meta-ads-mcp-tools.md) | Meta Ads MCP — tools e política de escrita (#5238) | Conector conectado em claude.ai (sessão develop 260816c, 16/08/2026) — `mcp.facebook.com/ads`, OAuth via Meta Business. Não há escopo restrito a uma conta: o… |
 | [`microsoft-ads-encerramento.md`](./microsoft-ads-encerramento.md) | Microsoft Ads: canal encerrado (21/10/2026) | Decisão do editor, 21/10/2026 (`/diaria-develop 261021`, issue #10755): a diar.ia.br não usa mais o Microsoft Ads. Antes de reativar o canal, leia esta página. |
 | [`model-mix-historico.md`](./model-mix-historico.md) | Histórico do mix de modelos (Sonnet 5 #2745, Opus 5 #4042, #8941) | Movido do `CLAUDE.md` no #14002. O mix vigente (#9003, que revisa o #8941 onde diverge) segue no `CLAUDE.md`, seção "Otimização de tokens"; estes três… |
+| [`nextags-ai-integracao.md`](./nextags-ai-integracao.md) | NexTags AI: superfície de integração e decisão de custo (#14918) | Primeira etapa da #14918: levantar o que a NexTags AI (nextags.com.br) oferece de integração oficial, onde isso encaixa no código e qual métrica decide se a… |
 | [`npm-version-drift-alarm-setup.md`](./npm-version-drift-alarm-setup.md) | Alarme de defasagem de versão do Claude Code (disco × npm upstream) | Isto é um alarme SEM POLÍTICA (opção 3 do #6927, decisão do editor — mesmo registers que o alarme irmão). Ele não atualiza o binário, não reinicia sessão… |
 | [`on-hold-vencimento-alarm-setup.md`](./on-hold-vencimento-alarm-setup.md) | Alarme semanal de vencimento das issues `on-hold` | Achado ao vivo na mesma sessão: 4 issues (#4556, #4469, #4554, #4549) carregavam a label `on-hold` com data de vencimento escrita só no título — nada no repo… |
 | [`onboarding-kit-cutover.md`](./onboarding-kit-cutover.md) | Corte e rollback: transporte do onboarding Brevo → Kit (#7922) | Status: FLIP AUTORIZADO pelo editor em 20/10/2026 ("pode ligar", sessão `/diaria-develop` 261020, depois de aprovar os e-mails do piloto). O PR do flip… |

@@ -37,6 +37,7 @@ import { archiveUploadedFileToR2 } from "./public-images-archive.ts";
 import { DIARIA_EIA_URL } from "./canonical-urls.ts";
 import { esc, wrapTitle } from "./social-card-4x5.ts";
 import { cloudflareKvKey } from "./cloudflare-kv-key.ts"; // #13997 (era ../upload-images-public.ts)
+import { rightTextAnchorX, swipeIndicatorSvg } from "./carousel-swipe-indicator.ts"; // #14861
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -88,6 +89,8 @@ const BAR_Y = KICKER_Y + 30;
 const FOOTER_Y = H - 62;
 const TITLE_TOP = BAR_Y + 90;
 const TITLE_BOTTOM = FOOTER_Y - 90;
+/** (#14861) Limite inferior da área do corpo — exportado só pro teste que prova que o indicador de deslize fica abaixo dele. */
+export const FLAT_CARD_TITLE_BOTTOM = TITLE_BOTTOM;
 
 /**
  * Marcação inline de negrito (#6086 item c) — `**trecho**` no `title` vira
@@ -246,6 +249,14 @@ export interface FlatCardText {
    * consumir espaço vertical novo. `undefined` = nada renderizado.
    */
   microCta?: string;
+  /**
+   * (#14861) Indicador de deslize (chevron duplo desenhado, nunca glifo) no
+   * canto inferior direito, na linha do rodapé: o `microCta` recua para a
+   * esquerda dele. Não toca a área do corpo (`TITLE_TOP`..`TITLE_BOTTOM`),
+   * então a medição de overflow é a mesma com ou sem. `undefined`/`false` =
+   * card como antes. Nunca no último slide (CTA) — quem decide é o chamador.
+   */
+  swipeIndicator?: boolean;
 }
 
 /**
@@ -526,8 +537,12 @@ export function buildFlatCardSvg(text: FlatCardText, layout: FlatCardLayout = DE
   // mesma margem direita do resto do card). Mesmo motivo do handle: cabe na
   // largura sobrando da linha (rodapé raramente ocupa o card inteiro), sem
   // reservar altura nova.
+  // (#14861) Indicador de deslize na mesma linha, na margem direita; o
+  // micro-CTA recua para a esquerda dele (`rightTextAnchorX`).
+  const swipe = text.swipeIndicator === true;
+  const swipeMarkup = swipe ? swipeIndicatorSvg({ right: W - PAD, baselineY: footerY, color: COLORS.ink }) : "";
   const microCtaMarkup = text.microCta
-    ? `<text x="${W - PAD}" y="${footerY}" text-anchor="end" font-family="${FONT_SANS}" font-size="24" font-weight="600" fill="${COLORS.brand}">${esc(text.microCta)}</text>`
+    ? `<text x="${rightTextAnchorX(W - PAD, swipe)}" y="${footerY}" text-anchor="end" font-family="${FONT_SANS}" font-size="24" font-weight="600" fill="${COLORS.brand}">${esc(text.microCta)}</text>`
     : "";
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -537,7 +552,7 @@ export function buildFlatCardSvg(text: FlatCardText, layout: FlatCardLayout = DE
   <text x="${PAD}" y="${kickerY}" font-family="${FONT_SANS}" font-size="30" font-weight="700" letter-spacing="2" fill="${COLORS.brand}">${esc(text.kicker.toUpperCase())}</text>
   ${titleLines}
   <text x="${PAD}" y="${footerY}" font-family="${FONTS.serif}" font-size="34" fill="${COLORS.ink}">${footerLineMarkup}</text>
-  ${microCtaMarkup}
+  ${microCtaMarkup}${swipeMarkup ? `\n  ${swipeMarkup}` : ""}
 </svg>`;
 }
 
@@ -554,7 +569,8 @@ export async function renderFlatCard(
   return outPath;
 }
 
-export type FlatCardSlot = "cover" | "cta";
+/** `cta_tiktok` (#14859): CTA do carrossel semanal no TikTok ("Assine em diar.ia.br"). */
+export type FlatCardSlot = "cover" | "cta" | "cta_tiktok";
 
 function flatCardsCachePath(dataRoot: string, key: string): string {
   return resolve(dataRoot, "weekly", key, "_internal", "06-flat-cards.json");

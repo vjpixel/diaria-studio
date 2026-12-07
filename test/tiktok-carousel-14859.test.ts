@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { prepTikTokPosts } from "../scripts/prep-tiktok-posts.ts";
 import { buildTikTokEntry } from "../scripts/append-tiktok-published.ts";
 import { computeScheduledAt } from "../scripts/compute-social-schedule.ts";
-import { parseSkipFlag, tiktokPublishEnabled, autoApproveConsent, hasAnyAutoChannel } from "../scripts/lib/publish-consent.ts";
+import { parseSkipFlag, parseEditorResponse, tiktokPublishEnabled, autoApproveConsent, hasAnyAutoChannel } from "../scripts/lib/publish-consent.ts";
+import { analyzePrevSocial } from "../scripts/lib/prev-social-status.ts";
 import { clearTikTokDueAtsFromVertical, tiktokVerticalTime } from "../scripts/lib/diaria/vertical-social-clearance.ts";
 import { writeUseMelhorPostState } from "../scripts/lib/use-melhor-post.ts";
 import { readUseMelhorCarouselStamp } from "../scripts/lib/use-melhor-carousel.ts";
@@ -74,7 +75,9 @@ function makeEdition(images: Record<string, { url: string }>): string {
   return dir;
 }
 
-const ALL = { ...slides("d1"), ...slides("d2"), ...slides("d3") };
+// #14859 (decisão do editor de 06/12): o TikTok usa o CTA próprio ("Assine em diar.ia.br"), um por edição.
+const TIKTOK_CTA = { carousel_cta_tiktok: { url: "https://img.example/cta_tiktok.jpg" } };
+const ALL = { ...slides("d1"), ...slides("d2"), ...slides("d3"), ...TIKTOK_CTA };
 
 function readStore(dir: string): PostEntry[] {
   return (JSON.parse(readFileSync(join(dir, "_internal", "06-social-published.json"), "utf8")) as { posts: PostEntry[] }).posts;
@@ -88,7 +91,7 @@ describe("prepTikTokPosts (#14859)", () => {
     assert.equal(r.channel_id, CONFIG.publishing.shorts.tiktok_buffer_channel_id);
     assert.deepEqual(r.posts.map((p) => p.destaque), ["d1", "d2", "d3"]);
     const d1 = r.posts[0];
-    assert.deepEqual(d1.images.map((i) => i.url), ["d1_4x5", "d1_p1", "d1_p2", "d1_p3", "d1_cta"].map((k) => `https://img.example/${k}.jpg`));
+    assert.deepEqual(d1.images.map((i) => i.url), ["d1_4x5", "d1_p1", "d1_p2", "d1_p3", "cta_tiktok"].map((k) => `https://img.example/${k}.jpg`));
     for (const p of r.posts) {
       assert.equal(p.dueAt, computeScheduledAt({ config: CONFIG, editionDate: EDITION, destaque: p.destaque as "d1", platform: "instagram", now: NOW }));
     }
@@ -129,7 +132,7 @@ describe("prepTikTokPosts (#14859)", () => {
     assert.deepEqual(prepTikTokPosts(dir2, { now: NOW, config: CONFIG }).posts.map((p) => p.destaque), ["d1", "d2", "d3"]);
   });
 
-  it("--skip tiktok no consent desliga o canal; consent antigo sem a chave = auto", () => {
+  it("--skip tiktok no consent desliga o canal; consent antigo sem a chave e origem auto = auto", () => {
     const consent = parseSkipFlag("tiktok");
     assert.ok(consent);
     assert.equal(consent.tiktok, "manual");
@@ -148,6 +151,23 @@ describe("prepTikTokPosts (#14859)", () => {
     const onlyTiktok = { ...parseSkipFlag("newsletter,linkedin,facebook,instagram,threads,twitter,brevo")! } as Record<string, unknown>;
     delete onlyTiktok.tiktok;
     assert.equal(hasAnyAutoChannel(onlyTiktok as never), true);
+  });
+
+  it("REGRESSÃO #14898: consent antigo de resposta numérica (editor_response_1_3) sem a chave tiktok NÃO agenda", () => {
+    const legacy = { ...parseEditorResponse("1,3")! } as Record<string, unknown>;
+    delete legacy.tiktok;
+    const dir = makeEdition(ALL);
+    writeFileSync(join(dir, "_internal", "05-publish-consent.json"), JSON.stringify(legacy));
+    const r = prepTikTokPosts(dir, { now: NOW, config: CONFIG });
+    assert.equal(r.enabled, false);
+    assert.match(r.reason ?? "", /sem a chave tiktok \(source=editor_response_1_3/);
+    assert.equal(r.posts.length, 0);
+    // o mesmo consent antigo vindo de `all` segue ligando
+    const all = { ...parseEditorResponse("all")! } as Record<string, unknown>;
+    delete all.tiktok;
+    const dir2 = makeEdition(ALL);
+    writeFileSync(join(dir2, "_internal", "05-publish-consent.json"), JSON.stringify(all));
+    assert.equal(prepTikTokPosts(dir2, { now: NOW, config: CONFIG }).enabled, true);
   });
 
   it("publishing.social.tiktok.enabled=false desliga", () => {
@@ -187,6 +207,28 @@ describe("prepTikTokPosts (#14859)", () => {
     const d3 = readStore(dir).find((p) => p.platform === "tiktok" && p.destaque === "d3");
     assert.equal(d3?.status, "skipped");
     assert.match(String(d3?.reason), /^deferred_lead: /);
+  });
+
+  it("REGRESSÃO #14897: D3 adiado (deferred_lead) e nunca reexecutado vira achado do check 0l a partir do horário de reexecução", () => {
+    const morning = Date.parse("2027-01-14T08:00:00-03:00");
+    const dir = makeEdition(ALL);
+    const logRoot = mkdtempSync(join(tmpdir(), "tiktok-14897-log-"));
+    prepTikTokPosts(dir, { now: morning, config: CONFIG, logRoot });
+    const store = readStore(dir);
+    // antes do "rode de novo depois de" (09:00 BRT do dia 14) ainda não dava para refazer: sem achado
+    assert.deepEqual(analyzePrevSocial(store, new Date("2027-01-14T08:30:00-03:00")).findings, []);
+    // Stage 0 seguinte roda ANTES do dueAt (21:00 BRT do dia 15): já acusa, ainda dá para rodar o prep
+    assert.deepEqual(
+      analyzePrevSocial(store, new Date("2027-01-15T20:00:00-03:00")).findings.map((f) => [f.platform, f.destaque, f.reason]),
+      [["tiktok", "d3", "deferred-pending-rerun"]],
+    );
+    // depois do dueAt, a entry ainda `skipped` é acusada como post que não saiu
+    const after = analyzePrevSocial(store, new Date("2027-01-16T08:00:00-03:00"));
+    assert.deepEqual(
+      after.findings.map((f) => [f.platform, f.destaque, f.reason]),
+      [["tiktok", "d3", "deferred-never-rerun"]],
+    );
+    assert.equal(Date.parse(String(after.findings[0].scheduled_at)), Date.parse("2027-01-15T21:00:00-03:00"));
   });
 
   it("REGRESSÃO --no-skip-existing: skip do prep nunca sobrescreve entry scheduled (mantém buffer_post_id)", () => {

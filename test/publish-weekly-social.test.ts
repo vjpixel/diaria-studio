@@ -2534,9 +2534,12 @@ describe("main(): dispatch mockado", () => {
       // 2 chamadas: cover em layout fixo 84px (nunca `{ mode: "fill" }`, o
       // default pré-#8480) e cta no MESMO layout do carrossel diário (62px,
       // pedido do editor 25/10/2026 — o card final é idêntico ao do diário).
-      assert.equal(receivedLayouts.length, 2);
+      // #14859: 3ª chamada = CTA da variante do TikTok ("Assine em
+      // diar.ia.br"), no mesmo layout do CTA diário.
+      assert.equal(receivedLayouts.length, 3);
       assert.deepEqual(receivedLayouts[0], { mode: "fixed", size: 84, charWidthRatio: 0.62 });
       assert.deepEqual(receivedLayouts[1], DAILY_CAROUSEL_LAYOUT);
+      assert.deepEqual(receivedLayouts[2], DAILY_CAROUSEL_LAYOUT);
     });
 
     it("cards internos (com foto): SEMPRE fontSize=62 embutido na URL do card de notícia, mesmo com títulos curtos que ANTES subiriam pra até 88px", async () => {

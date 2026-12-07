@@ -721,3 +721,29 @@ linha `requer agent-eval:` do corpo. Check verde nunca retém. Assim a PR que
 o coordenador não conseguiu avaliar (eval saiu `1` por falta de edição de
 referência, sessão sem assinatura) chega ao editor como pendência explícita,
 não como CI vermelho a ser descoberto.
+
+## 38. Fixer com o worktree do implementador ainda vivo (#14951)
+
+A branch da PR fica presa ao worktree do implementador até a limpeza, e o
+`git checkout` dela no worktree do fixer falha com `already used by
+worktree`. Duas saídas, nesta ordem de preferência:
+
+1. **Entregar ao fixer um worktree com branch auxiliar:** `git worktree add
+   .claude/worktrees/{nome} -b fixer-{PR} origin/{branch da PR}` e passar o
+   path no prompt, com origem e destino de push nomeados (`git push origin
+   fixer-{PR}:{branch da PR}`; `HEAD:{branch}` é negado em worktree pelo
+   hook `block-worktree-bare-push`, #7722). Na rodada agendada, é a única
+   saída válida: a opção 2 depende de `git -C`, negado ali (item 9).
+2. **Ou liberar o worktree do implementador antes do dispatch**, só depois
+   que o implementador já retornou e se o worktree não tem nada não enviado:
+   `git -C {worktree} fetch origin`, e então `git -C {worktree} status
+   --porcelain` vazio e `git -C {worktree} log origin/{branch}..HEAD` vazio.
+   Liberar é `git worktree remove {worktree}`.
+
+O `dev-fixer` também sabe criar a branch auxiliar sozinho quando o checkout
+falha (seção "Branch da PR em uso por outro worktree" de
+`.claude/agents/dev-fixer.md`). Depois do merge, o worktree da branch
+auxiliar sai pelo `cleanup-merged-worktrees.ts` (desde o #13283 ele confere
+o merge pela branch remota que contém o HEAD); sobra só a branch local, que
+o coordenador apaga com `git branch -D {nome que o fixer informou no
+retorno}` (pode ter sufixo, não presumir `fixer-{PR}`).

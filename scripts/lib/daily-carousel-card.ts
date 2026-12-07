@@ -55,6 +55,7 @@ import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
 import type { CarouselCtaOverride } from "./instagram-test-override.ts"; // #8681
 import { acquireLock, releaseLock } from "./file-lock.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #14861
 
 // `DAILY_CAROUSEL_BODY_SIZE` mora em `daily-carousel-body-size.ts` (#11329):
 // o critério do título do card 4x5 (`card-title-wrap.ts`) precisa dele sem
@@ -285,6 +286,26 @@ export const DAILY_CAROUSEL_CTA_TITLE =
   "As notícias de IA que importam, no seu e-mail todo dia útil. 5 minutos de leitura.\n\nAssine pelo link no perfil **@diar.ia.br**.";
 
 /**
+ * (#14859, decisão do editor de 06/12/2026) Corpo do slide de CTA na variante
+ * do TikTok: a bio do TikTok não tem link (#13709), então "pelo link no
+ * perfil" vira "em diar.ia.br". O 1º parágrafo (o motivo) sai de
+ * `DAILY_CAROUSEL_CTA_TITLE`, para as duas variantes nunca divergirem nele.
+ * Vale para o carrossel diário (D1/D2/D3) e para o semanal no TikTok;
+ * Instagram, Facebook e LinkedIn seguem com `DAILY_CAROUSEL_CTA_TITLE`.
+ */
+export const DAILY_CAROUSEL_CTA_TITLE_TIKTOK = `${DAILY_CAROUSEL_CTA_TITLE.split("\n\n")[0]}\n\nAssine em **diar.ia.br**.`;
+
+/**
+ * (#14859) Arquivo local (raiz da edição) do slide de CTA do TikTok. UM por
+ * edição, não por destaque: o texto não depende do destaque, então D1/D2/D3
+ * compartilham a mesma arte (e reordenar/trocar destaque não a invalida).
+ */
+export const TIKTOK_CAROUSEL_CTA_FILENAME = "04-carousel-cta-tiktok-4x5.jpg";
+
+/** (#14859) Chave do slide de CTA do TikTok em `06-public-images.json` (`images`). */
+export const TIKTOK_CAROUSEL_CTA_IMAGE_KEY = "carousel_cta_tiktok";
+
+/**
  * (#9790) Tamanho mínimo, em caracteres visíveis (sem os `**` de marcação),
  * de cada um dos 2 blocos que `splitParagraphIntoTwoBlocks` produz. Abaixo
  * disso o corte é descartado — rede de segurança contra qualquer "N." ou
@@ -431,6 +452,13 @@ export function buildCarouselSlideTexts(
   genericText: string,
   /** #8681: override de TESTE do slide CTA por edição (`_internal/instagram-test.json`). */
   ctaOverride?: CarouselCtaOverride | null,
+  /**
+   * #14861: indicador de deslize nos slides de parágrafo (nunca no CTA, o
+   * último). Omitido = o flag de `platform.config.json`
+   * (`isCarouselSwipeIndicatorEnabled`), pra render, carimbo e overflow
+   * lerem sempre o mesmo valor.
+   */
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
 ): Record<CarouselSlideSlot, FlatCardText> {
   const { body } = splitBodyAndTags(genericText);
   const paragraphs = splitIntoParagraphCards(body, 3);
@@ -452,6 +480,7 @@ export function buildCarouselSlideTexts(
       // wordmark + handle juntos, que repetia "diar.ia.br" na mesma linha.
       compactHandle: true,
       microCta: DAILY_CAROUSEL_MICRO_CTA,
+      ...(swipeIndicator ? { swipeIndicator: true } : {}),
     },
   ]);
 
@@ -484,6 +513,15 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
 }
 
 /**
+ * (#14859) Texto do slide de CTA na variante do TikTok: mesmo kicker, rodapé
+ * e layout do CTA diário, corpo `DAILY_CAROUSEL_CTA_TITLE_TIKTOK`. Sem
+ * override de teste (#8681): o teste A/B do CTA é do Instagram.
+ */
+export function buildTikTokCarouselCtaText(): FlatCardText {
+  return { ...buildDailyCarouselCtaText(), title: DAILY_CAROUSEL_CTA_TITLE_TIKTOK };
+}
+
+/**
  * (#6064 item 1) Carimbo de "com QUAL texto estes slides foram rasterizados".
  *
  * Os cards são imagem: o texto do `## d{N}-cards` (fallback `## d{N}`,
@@ -506,16 +544,24 @@ export function buildDailyCarouselCtaText(ctaOverride?: CarouselCtaOverride | nu
  * SÓ o negrito muda o hash e regenera a arte — exatamente o que se quer,
  * mesma classe do layoutTag abaixo.
  */
-export function hashCarouselSlideTexts(genericText: string, ctaOverride?: CarouselCtaOverride | null): string {
+export function hashCarouselSlideTexts(
+  genericText: string,
+  ctaOverride?: CarouselCtaOverride | null,
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do render
+): string {
   // #8681: o override entra via o texto RENDERIZADO do slide cta — mudar o
   // override muda o carimbo e regera a arte, sem caminho paralelo.
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const canonical = CAROUSEL_SLIDE_SLOTS.map(
     // #6086: handle/microCta entram no rasterizado (rodapé) mas não em
     // `body`/`title` — precisam estar no carimbo, senão a introdução dos
     // itens a/b não invalida a arte já gerada com o rodapé antigo (mesma
     // classe de silêncio que o `layoutTag` abaixo já corrige pro layout).
-    (slot) => `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}`,
+    // #14861: o indicador de deslize é pixel do card — entra no carimbo, mas
+    // SÓ quando ligado, pra que o flag desligado não invalide a arte já gerada.
+    (slot) =>
+      `${texts[slot].kicker} || ${texts[slot].title} || ${texts[slot].handle ?? ""} || ${texts[slot].microCta ?? ""}` +
+      (texts[slot].swipeIndicator ? " || swipe" : ""),
   ).join(" ~~ ");
   // #6078: o carimbo precisa cobrir o LAYOUT também, não só o texto. Sem isto,
   // uma edição cujos slides foram rasterizados com o auto-size antigo tem
@@ -732,8 +778,9 @@ export async function renderCarouselSlides(
   genericText: string,
   outPaths: Record<CarouselSlideSlot, string>,
   ctaOverride?: CarouselCtaOverride | null, // #8681
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(), // #14861: mesmo default do carimbo
 ): Promise<Record<CarouselSlideSlot, string>> {
-  const texts = buildCarouselSlideTexts(genericText, ctaOverride);
+  const texts = buildCarouselSlideTexts(genericText, ctaOverride, swipeIndicator);
   const result = {} as Record<CarouselSlideSlot, string>;
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     result[slot] = await renderFlatCard(texts[slot], outPaths[slot], DAILY_CAROUSEL_LAYOUT);
