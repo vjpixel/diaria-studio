@@ -41,6 +41,18 @@ describe("checkSubjectLine (#14709, #14710)", () => {
     });
   }
 
+  for (const contagem of ["Dez 10 ferramentas que mudaram o ano", "Out 30 ideias", "Set 12 lançamentos", "IA de março 15 casos"]) {
+    it(`mês seguido de número com espaço puro não é ano de 2 dígitos (#14780): ${contagem}`, () => {
+      assert.equal(findSubjectMonthYear(`diar.ia.br | ${contagem}`), null);
+      const r = checkSubjectLine(draftWith([`diar.ia.br | ${contagem}`]));
+      assert.equal(r.problems.some((p) => /mês e ano/.test(p)), false, r.problems.join("; "));
+    });
+  }
+
+  it("ano de 2 dígitos com separador explícito ainda falha (#14780): nov de 26", () => {
+    assert.equal(findSubjectMonthYear("diar.ia.br | O que mudou em nov de 26"), "nov de 26");
+  });
+
   it("mês sem ano não é o par proibido", () => {
     const r = checkSubjectLine(draftWith(["diar.ia.br | O que novembro trouxe para a IA"]));
     assert.equal(r.ok, true, r.problems.join("; "));

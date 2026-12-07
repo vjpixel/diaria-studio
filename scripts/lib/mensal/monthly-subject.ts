@@ -11,9 +11,11 @@
 export const MONTHLY_SUBJECT_MAX_CHARS = 70;
 
 /** Mês por extenso ou abreviado seguido do ano ("Novembro 2026", "novembro de 2026",
- * "Novembro/2026", "Nov 2026", "nov/26"). Mês sozinho não conta: o pedido é tirar o par mês + ano. */
+ * "Novembro/2026", "Nov 2026", "nov/26", "nov de 26"). Mês sozinho não conta: o pedido é
+ * tirar o par mês + ano. Ano de 2 dígitos só depois de separador explícito (`/` ou ` de `):
+ * com espaço puro, "Dez 10 ferramentas" e "Set 12 lançamentos" são contagem, não ano (#14780). */
 export const MONTH_YEAR_RE =
-  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.?(?:\s+de\s+|\s*\/\s*|\s+)(?:20\d{2}|\d{2})(?![\p{L}\d])/iu;
+  /(?<!\p{L})(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.?(?:(?:\s+de\s+|\s*\/\s*)(?:20\d{2}|\d{2})|\s+20\d{2})(?![\p{L}\d])/iu;
 
 /** Trecho "mês ano" encontrado no assunto, ou `null` se não houver. */
 export function findSubjectMonthYear(subject: string): string | null {
