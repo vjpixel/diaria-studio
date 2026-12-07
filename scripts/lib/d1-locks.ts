@@ -41,7 +41,9 @@
  * (HTTP 4xx como 401/403/404, `no such table`, resposta de réplica, envelope
  * inesperado) → aviso de ERRO de configuração, que não se resolve sozinho
  * (`d1FallbackWarning(..., permanent)`), e o chamador registra no run-log
- * e abre a issue de alarme da máquina (`reportD1Failure`, #14953).
+ * e abre a issue de alarme da máquina (`reportD1Failure`, #14953). O D1 que
+ * nem chega a ser consultado (credencial ausente com banco configurado, config
+ * ilegível) vai pelo mesmo alarme (`reportD1Unavailable`, #14983).
  * Parâmetros vão como string porque a REST documenta `params: string[]`; o
  * SQL faz `CAST`.
  */
@@ -223,16 +225,52 @@ export function loopbackApiBase(env: Record<string, string | undefined> = proces
   return /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(v) ? v : null;
 }
 
+/** Operação registrada no alarme quando o D1 nem chega a ser consultado (#14983). */
+export const D1_CLIENT_UNAVAILABLE_WHAT = "d1-locks-client (D1 configurado mas indisponível)";
+
+/**
+ * #14983: o D1 ficou fora por configuração local quebrada (credencial ausente
+ * com banco configurado, ou `platform.config.json` ilegível). Mesmo quadro do
+ * erro permanente do #14953 — lock só-local, sem exclusão entre máquinas, que
+ * não se resolve sozinho —, então mesmo destino: evento `error` no run-log
+ * (`d1_locks_unavailable`) e a issue de alarme da máquina, throttled. Fail-soft:
+ * nunca lança nem impede o fallback local.
+ */
+export function reportD1Unavailable(
+  repoRoot: string,
+  reason: string,
+  alarm: (repoRoot: string, what: string, error: string) => unknown = openD1LocksPermanentAlarm,
+): void {
+  logEvent(
+    {
+      edition: null,
+      stage: null,
+      agent: "d1-locks",
+      level: "error",
+      message: "d1_locks_unavailable",
+      details: { reason },
+    },
+    repoRoot,
+  );
+  try {
+    alarm(repoRoot, D1_CLIENT_UNAVAILABLE_WHAT, reason);
+  } catch {
+    // Fail-soft (#14983): o alarme nunca derruba o fallback local.
+  }
+}
+
 /**
  * Cliente D1 do processo, a partir do checkout `repoRoot`. `null` = sem D1
- * (o motivo vai em `onUnavailable` quando não é o silencioso `unconfigured`).
- * Sob `node --test` nunca fala com a Cloudflare real: só com a base loopback
- * de `DIARIA_D1_API_BASE` (o D1 falso do teste).
+ * (o motivo vai em `onUnavailable` quando não é o silencioso `unconfigured`;
+ * nesses casos também o run-log e o alarme da máquina, `reportD1Unavailable`,
+ * #14983). Sob `node --test` nunca fala com a Cloudflare real: só com a base
+ * loopback de `DIARIA_D1_API_BASE` (o D1 falso do teste).
  */
 export function d1LocksClientFromRepo(
   repoRoot: string,
   env: Record<string, string | undefined> = process.env,
   onUnavailable: (reason: string) => void = () => {},
+  alarm: (repoRoot: string, what: string, error: string) => unknown = openD1LocksPermanentAlarm,
 ): D1Client | null {
   const apiBase = loopbackApiBase(env);
   if (env.NODE_TEST_CONTEXT && apiBase === null) return null;
@@ -243,8 +281,10 @@ export function d1LocksClientFromRepo(
   } catch (e) {
     // Config ilegível desliga o D1 — nunca em silêncio: o banco pode estar
     // provisionado e esta máquina voltar ao lock só-local sem ninguém saber.
-    onUnavailable(`platform.config.json ilegível (${errMsg(e)})`);
-    cfg = null;
+    const reason = `platform.config.json ilegível (${errMsg(e)})`;
+    onUnavailable(reason);
+    reportD1Unavailable(repoRoot, reason, alarm);
+    return null;
   }
   // `.env` do checkout completa o que o ambiente não tem (o CLI do
   // session-registry não carrega o `.env`); o ambiente sempre vence.
@@ -259,6 +299,7 @@ export function d1LocksClientFromRepo(
   if (r.kind === "unconfigured") return null;
   if (r.kind === "missing-credentials") {
     onUnavailable(r.reason);
+    reportD1Unavailable(repoRoot, r.reason, alarm);
     return null;
   }
   return createD1RestClient({ ...r.settings, ...(apiBase ? { apiBase } : {}) });
