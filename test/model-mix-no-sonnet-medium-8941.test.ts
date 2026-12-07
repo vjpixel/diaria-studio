@@ -61,10 +61,15 @@ function collectFrontmatterFiles(): string[] {
  * decidida explicitamente pelo editor. Só o COORDENADOR do overnight: a
  * análise de 03/10 mediu que o modelo do coordenador não afeta a qualidade, e
  * os implementadores/fixers/revisores não herdam mais o effort dele (agents
- * dedicados `dev-*` em Opus 5.5/medium, #9081 — travados abaixo). Nenhum
- * outro arquivo ganha a exceção por tabela.
+ * dedicados `dev-*` em Opus 5.5/medium, #9081 — travados abaixo). #14963
+ * (07/12/2026): o coordenador do develop entra pelo mesmo motivo, decidido
+ * pelo editor depois da medição de tokens por papel. Nenhum outro arquivo
+ * ganha a exceção por tabela.
  */
-const SONNET_MEDIUM_DECIDED = new Set([".claude/skills/diaria-overnight/SKILL.md"]);
+const SONNET_MEDIUM_DECIDED = new Set([
+  ".claude/skills/diaria-overnight/SKILL.md",
+  ".claude/skills/diaria-develop/SKILL.md",
+]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
   it("diaria-overnight: model claude-sonnet-5-5 + effort medium (#9530)", () => {
