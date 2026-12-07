@@ -19,9 +19,17 @@ export const D1_LOCKS_ALARM_SCRIPT: string;
 export function d1LocksAlarmFingerprint(host: string): string;
 export function d1LocksAlarmStampPathForHook(repoRoot: string): string;
 export function d1LocksAlarmThrottled(repoRoot: string, host: string, now?: number): boolean;
+// #15011: rastro do filho destacado (stdout/stderr + linhas do hook).
+export const D1_LOCKS_ALARM_CHILD_LOG: string;
+export const D1_LOCKS_ALARM_CHILD_LOG_MAX_BYTES: number;
+export function d1LocksAlarmChildLogPath(repoRoot: string): string;
 export interface D1HookAlarmOutcome {
   status: "spawned" | "throttled" | "skipped" | "failed";
   reason?: string;
+  /** pid do filho destacado (#15011), quando o spawn o devolveu. */
+  pid?: number;
+  /** Arquivo com stdout/stderr do filho (#15011); ausente sem `data/`. */
+  log?: string;
 }
 export function d1HookPermanentAlarm(
   repoRoot: string,

@@ -106,7 +106,8 @@ describe("d1HookPermanentAlarm (#14977)", () => {
         return { on() {}, unref: () => unref++ };
       },
     });
-    assert.deepEqual(out, { status: "spawned" });
+    // #15011: o resultado leva também o caminho do log do filho.
+    assert.deepEqual(out, { status: "spawned", log: hook.d1LocksAlarmChildLogPath(r) });
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.cmd, process.execPath);
     assert.deepEqual(calls[0]!.args.slice(0, 2), ["--import", "tsx"]);
@@ -138,9 +139,9 @@ describe("d1HookPermanentAlarm (#14977)", () => {
     assert.deepEqual(hook.d1HookPermanentAlarm(r, "w", "e", { host: "zen", now, spawnFn }), { status: "throttled" });
     assert.equal(spawned, 0);
     // Outra máquina não é segurada pelo carimbo desta.
-    assert.deepEqual(hook.d1HookPermanentAlarm(r, "w", "e", { host: "300", now, spawnFn }), { status: "spawned" });
+    assert.equal(hook.d1HookPermanentAlarm(r, "w", "e", { host: "300", now, spawnFn }).status, "spawned");
     writeFileSync(join(r, "data", ".d1-locks-alarm.json"), JSON.stringify({ [fp]: new Date(now - 2 * 3_600_000).toISOString() }));
-    assert.deepEqual(hook.d1HookPermanentAlarm(r, "w", "e", { host: "zen", now, spawnFn }), { status: "spawned" });
+    assert.equal(hook.d1HookPermanentAlarm(r, "w", "e", { host: "zen", now, spawnFn }).status, "spawned");
     assert.equal(spawned, 2);
   });
 
