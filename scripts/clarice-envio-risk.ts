@@ -14,13 +14,12 @@
  *
  * LIMITAÇÃO CONHECIDA, documentada em vez de escondida: `/api/campaigns` tem
  * um clamp de 50 campanhas no servidor (`workers/brevo-dashboard/src/
- * index.ts:600-606`, decisão deliberada de latência, #3080). Em regime
- * estacionário (teste A/B/C já travado, 1 campanha/dia) 30 dias cabem
- * folgadamente; só durante um teste A/B/C ATIVO e prolongado (>16 dias com 3
- * células/dia) o acelerador poderia ver menos que 30 dias de fato — e isso é
- * OBSERVÁVEL, nunca silencioso: `accelWindow.sampleDays`/`openTrend.
- * sampleDays` reportam o que foi realmente visto. O freio (3 dias × até 3
- * células = 9 campanhas) nunca é afetado por este teto.
+ * index.ts:600-606`, decisão deliberada de latência, #3080). Com 1 campanha
+ * por onda (o envio não tem mais células A/B/C de assunto desde o #14710) 30
+ * dias cabem folgadamente; dias com várias campanhas (teste de horário,
+ * novos) encurtam a janela vista, e isso é OBSERVÁVEL, nunca silencioso:
+ * `accelWindow.sampleDays`/`openTrend.sampleDays` reportam o que foi
+ * realmente visto. O freio (3 dias) nunca é afetado por este teto.
  *
  * Uso:
  *   npx tsx scripts/clarice-envio-risk.ts [--dashboard-url URL] [--json]

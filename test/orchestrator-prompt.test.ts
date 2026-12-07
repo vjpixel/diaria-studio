@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ORCHESTRATOR_FILES } from "../scripts/lib/orchestrator-files.ts";
+import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "../scripts/lib/orchestrator-files.ts";
 import { readStage0Playbook, readStage1Playbook } from "../scripts/lib/stage01-playbook.ts";
 import {
   buildSnapshot,
@@ -29,7 +29,7 @@ import {
   parseSnapshot,
   serializeSnapshot,
 } from "../scripts/lib/orchestrator-snapshot.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AGENTS_DIR = resolve(ROOT, ".claude/agents");
@@ -79,7 +79,7 @@ const REQUIRED_INVARIANTS = [
 function readOrchestratorFiles(): Record<string, string> {
   const contents: Record<string, string> = {};
   for (const file of ORCHESTRATOR_FILES) {
-    const path = resolve(AGENTS_DIR, file);
+    const path = resolve(ROOT, orchestratorFileRepoPath(file)); // #14929: fallback do Stage 4 em context/
     assert.ok(existsSync(path), `Orchestrator file missing: ${file}`);
     contents[file] = readFileSync(path, "utf8");
   }
@@ -338,6 +338,9 @@ describe("orchestrator-prompt (#634)", () => {
       // teto de bytes é o de test/stage-playbook-byte-budget-14033.test.ts.
       "orchestrator-stage-4.md": 565,
       "orchestrator-stage-4-gate.md": 485,
+      // #14929/#14944: fallback do Stage 4 (context/), lido só por ponteiro;
+      // ~530 linhas. O teto que pesa é o de bytes do teste #14033.
+      "orchestrator-stage-4-fallback.md": 570,
       // #464 (PR #6096): +53 linhas (wiring do dispatch por backend —
       // `publishing.newsletter.backend`, #461: passo 5c-1-kit inteiro
       // [Newsletter Kit via `publish-newsletter-kit.ts`, sem browser
@@ -648,7 +651,7 @@ describe("orchestrator — sem `\\n` literal em comandos (hotfix 260621)", () =>
   // imediatamente antes de uma flag `--`.
   for (const file of ORCHESTRATOR_FILES) {
     it(`${file} não contém '\\n' literal antes de flag`, () => {
-      const content = readFileSync(resolve(AGENTS_DIR, file), "utf8");
+      const content = readFileSync(resolve(ROOT, orchestratorFileRepoPath(file)), "utf8");
       assert.ok(
         !/\\n\s+--/.test(content),
         `${file} tem '\\n' literal antes de uma flag — use comando single-line ou continuação real`,
@@ -788,8 +791,9 @@ describe("#3947: fluxo scoped/full-file de re-humanização social (§4d.1) não
   // vulnerabilidade (#3947) — o fix é gravar `03-social-post-humanizador.md`
   // ANTES de invocar a Clarice, em ambos os fluxos, e usar esse snapshot (não
   // o arquivo final) no passo 6.7.
-  const stage4 = readStage4Playbook();
-  const section4d1 = stage4.slice(stage4.indexOf("### 4d.1"));
+  // #14929/#14944: o passo 6 comando a comando mora no fallback §4d.1 passo 6
+  // (ponteiro conferido pelo helper); o turno só resume a semântica.
+  const section4d1 = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
 
   it("fluxo SCOPED (passo 6.3): snapshot pós-humanizador é gravado ANTES da chamada à Clarice", () => {
     const snapshotIdx = section4d1.indexOf("03-social-post-humanizador.md");
@@ -845,8 +849,9 @@ describe("#3953: passo 6.4 (verify-scoped-humanization.ts --post) usa o snapshot
   // reusar o snapshot `03-social-post-humanizador.md` (já gravado no passo
   // 6.3/6.2' pelo #3947) como --post do passo 6.4, com o mesmo fallback
   // condicional usado no passo 6.7.
-  const stage4 = readStage4Playbook();
-  const section4d1 = stage4.slice(stage4.indexOf("### 4d.1"));
+  // #14929/#14944: o passo 6 comando a comando mora no fallback §4d.1 passo 6
+  // (ponteiro conferido pelo helper); o turno só resume a semântica.
+  const section4d1 = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
 
   it("passo 6.4: verify-scoped-humanization.ts --post usa o snapshot pós-humanizador (com fallback), não {EDITION_DIR}/03-social.md hardcoded", () => {
     const step64Idx = section4d1.indexOf("**6.4**");
@@ -960,8 +965,9 @@ describe("#4505 item 2: re-auditoria sistemática dos tic-lints no loop 'ajustar
   // reintroduziu antítese-revelação 3x seguidas na mesma sessão, cada uma só
   // pega porque o EDITOR notou e pediu "passa o humanizador de novo" — sem
   // re-auditoria automática no passo 6.7, nada fechava esse loop sozinho.
-  const stage4 = readStage4Playbook();
-  const section4d1 = stage4.slice(stage4.indexOf("### 4d.1"));
+  // #14929/#14944: o passo 6 comando a comando mora no fallback §4d.1 passo 6
+  // (ponteiro conferido pelo helper); o turno só resume a semântica.
+  const section4d1 = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
 
   function step67Text(): string {
     const step67Idx = section4d1.indexOf("**6.7**");
@@ -1042,10 +1048,12 @@ describe("#4636: backstop no-xml-artifacts no próprio loop 'ajustar' (§4d.1)",
   });
 
   it("passo 6.7 roda no-xml-artifacts sobre 03-social.md, no mesmo bloco dos outros tic-lints re-auditados", () => {
-    const step67Idx = section4d1.indexOf("**6.7**");
-    const step68Idx = section4d1.indexOf("**6.8**");
+    // #14944: o passo 6.7 comando a comando mora no fallback §4d.1 passo 6.
+    const passo6 = readStage4FallbackViaPointer("4d.1 passo 6", "§4d.1 passo 6");
+    const step67Idx = passo6.indexOf("**6.7**");
+    const step68Idx = passo6.indexOf("**6.8**");
     assert.ok(step67Idx !== -1 && step68Idx !== -1, "§4d.1 precisa ter os passos 6.7 e 6.8");
-    const step67Text = section4d1.slice(step67Idx, step68Idx);
+    const step67Text = passo6.slice(step67Idx, step68Idx);
     assert.ok(
       step67Text.includes("--check no-xml-artifacts --md {EDITION_DIR}/03-social.md"),
       "#4636: passo 6.7 precisa re-rodar no-xml-artifacts sobre 03-social.md — o mesmo risco de tag vazada existe quando o orchestrator reescreve ## post_pixel ou re-humaniza dentro do loop 'ajustar'",
@@ -1290,7 +1298,11 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
     );
   });
 
+  // #14929/#14944: os comandos do re-render pós-autofix moram no fallback §4c.6b.
+  const reRenderSection = readStage4FallbackViaPointer("4c.6b", "§4c.6b — re-render");
+
   it("re-render de §4c.6b (fact-check autofix) re-publica o Artifact da newsletter", () => {
+    const stage4 = reRenderSection;
     const reRenderIdx = stage4.indexOf("Re-render obrigatório quando `applied > 0`");
     assert.ok(reRenderIdx !== -1, "§4c.6b (re-render obrigatório) não encontrado");
     const nextIdx = stage4.indexOf("Re-render do social quando", reRenderIdx);
@@ -1303,10 +1315,13 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
   });
 
   it("re-render social (social_modified) re-publica o Artifact do social", () => {
+    const stage4 = reRenderSection;
     const reRenderIdx = stage4.indexOf("Re-render do social quando");
     assert.ok(reRenderIdx !== -1, "bloco de re-render do social não encontrado");
-    const nextIdx = stage4.indexOf("Confirmar que o sentinel bate", reRenderIdx);
-    assert.ok(nextIdx !== -1 && nextIdx > reRenderIdx);
+    // A seção do fallback termina no fim do bloco de re-render do social.
+    const confirmIdx = stage4.indexOf("Confirmar que o sentinel bate", reRenderIdx);
+    const nextIdx = confirmIdx === -1 ? stage4.length : confirmIdx;
+    assert.ok(nextIdx > reRenderIdx);
     const slice = stage4.slice(reRenderIdx, nextIdx);
     assert.ok(
       /Re-publicar o Artifact social também/.test(slice) && slice.includes("social_artifact_url"),
@@ -1327,8 +1342,11 @@ describe("#6003: gate de revisão publica newsletter/social como Artifact, em pa
   });
 
   it("indisponibilidade da tool Artifact é warning-only, nunca bloqueia o gate", () => {
+    // #14944: o turno diz que o Artifact nunca bloqueia; a regra detalhada mora no fallback §4b step 2b.
+    assert.match(stage4, /Artifact[^\n]*nunca bloqueia/);
+    const step2b = readStage4FallbackViaPointer("4b step 2b", "§4b step 2b");
     assert.ok(
-      /warning-only, nunca bloqueia o gate/.test(stage4) && stage4.includes("newsletter_artifact_url"),
+      /warning-only, nunca bloqueia o gate/.test(step2b) && step2b.includes("newsletter_artifact_url"),
       "a falha/indisponibilidade da tool Artifact precisa estar documentada como warning-only (nunca gate-blocking)",
     );
   });

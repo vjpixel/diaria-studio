@@ -53,7 +53,7 @@ extract_merge_script() {
 }
 
 SCRIPT="$(extract_merge_script)"
-if ! echo "$SCRIPT" | grep -q "gh pr merge"; then
+if ! grep -q "gh pr merge" <<<"$SCRIPT"; then
   echo "FAIL: não consegui extrair o script do passo de merge do workflow"
   exit 1
 fi

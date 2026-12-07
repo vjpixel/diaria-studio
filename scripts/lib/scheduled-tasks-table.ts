@@ -2233,11 +2233,18 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     name: "Diaria-Worker-Drift-Check",
     failover: "skip",
-    description: "alarme de drift entre o codigo publicado e o master de cada Worker",
-    steps: [{ key: "check", script: "scripts/worker-drift-check.ts" }],
+    description: "alarme de drift entre o codigo publicado e o master de cada Worker + alarme da DLQ do Worker social",
+    // #14862: 2º passo, a DLQ do `diaria-linkedin-cron` vira issue por entry
+    // nova (`worker-dlq-alarm.ts`). Entra numa task já armada no `300` para
+    // rodar sem novo arme de unit: o runner lê os passos desta tabela a cada
+    // execução. Nenhum passo cancela o seguinte.
+    steps: [
+      { key: "check", script: "scripts/worker-drift-check.ts" },
+      { key: "dlq-alarm", script: "scripts/worker-dlq-alarm.ts" },
+    ],
     logPath: "worker-drift-check/.drift-check.log",
     schedule: { kind: "interval", hours: 6 },
-    issue: "#4723",
+    issue: "#4723, #14862",
   },
   {
     name: "Diaria-Bing-Seo-Monthly-Pull",

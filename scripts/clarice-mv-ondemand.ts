@@ -74,8 +74,6 @@
  * numa onda real fica pra sessão supervisionada com o editor presente.
  */
 
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { openClariceDb, DEFAULT_DB_PATH } from "./lib/clarice-db.ts";
 import {
   readStoreCandidates,
@@ -90,12 +88,6 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { DEFAULT_DASHBOARD_URL } from "./clarice-schedule-ramp.ts";
 import { getArg, getIntArg, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
-import { readClariceAbcState, lockedSubjectFromState } from "./lib/clarice-abc-state.ts";
-
-/** Raiz do repo — não `process.cwd()`, mesmo motivo de `clarice-plan-wave.ts`.
- * `fileURLToPath` em vez de `new URL(...).pathname` — este último quebra no
- * Windows (ver nota em scripts/brevo-diaria-run.ts). */
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 loadProjectEnv();
 
@@ -209,14 +201,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     dates,
     dbPath,
     dashboardUrl,
-    // #5055 (achado do review da PR #5057): 3º caller de `planWave()`, e o
-    // rollout original só cobriu os outros dois. Sem o estado durável aqui,
-    // este script recomputa a proposta como se o teste A/B/C ainda estivesse
-    // aberto — dimensionando a verificação MillionVerifier pra 3 células
-    // quando a onda real vai sair com 1. Não cria nem agenda campanha (o raio
-    // é crédito MV gasto à toa, não envio errado), mas "a MESMA proposta que
-    // o Passo 1 já viu" só é verdade se as duas leem a mesma fonte.
-    lockedSubject: getArg(argv, "locked-subject") || lockedSubjectFromState(readClariceAbcState(ROOT)),
+    // #14710: o assunto não muda o dimensionamento do MV (onda sempre de 1
+    // assunto, sem células A/B/C) — `null` evita ler os arquivos do ciclo à toa.
+    subject: null,
     targetVolume,
   });
   const plan = proposal.mvOnDemandPlan;

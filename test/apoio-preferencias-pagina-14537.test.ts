@@ -38,6 +38,7 @@ import {
 import { handlePreferenciasGet, handlePreferenciasPost, prefTokenGuardError } from "../workers/artigos/src/preferencias.ts";
 import worker, { type Env } from "../workers/artigos/src/index.ts";
 import { renderStackEmail } from "../scripts/lib/circle-stack-email-render.ts";
+import { EMAIL_DARK_MODE_ENABLED } from "../scripts/lib/shared/email-dark-mode.ts";
 import { formatOptOutReport, main as relatorioMain } from "../scripts/apoio-preferencias-relatorio.ts";
 import { resolveStackEmailPaths, runCircleStackEmail, type StackEmailDeps } from "../scripts/publish-circle-stack-email-kit.ts";
 import { buildTagFilter, type CreateBroadcastInput } from "../scripts/lib/kit-broadcasts.ts";
@@ -366,13 +367,20 @@ describe("rodapé de preferências nos e-mails do apoio (#14537)", () => {
     ].join("\n");
     const html = draftToEmailApoiadoresKit(draft, "Assunto", "2607").html;
     const out = assertInsideCard(html, "Até o mês que vem");
-    // A Retrospectiva passa por applyDarkModeClasses ANTES do rodapé entrar
-    // (#13525): o bloco precisa trazer as próprias classes dm-*, senão o texto
-    // #171411 fica escuro sobre o cartão escurecido no Mail do iOS.
-    assert.ok(out.includes(".dm-c-171411"), "a Retrospectiva emite as regras de modo escuro");
+    // A Retrospectiva passa por markEmailDarkMode ANTES do rodapé entrar
+    // (#13525): com o modo escuro ligado, o bloco precisa trazer as próprias
+    // classes dm-*, senão o texto #171411 fica escuro sobre o cartão
+    // escurecido no Mail do iOS. #14834: com ele desligado, nem a Retrospectiva
+    // nem o bloco carregam regras ou classes de modo escuro.
     const block = out.slice(out.indexOf("{% if subscriber.pref_token"), out.indexOf("{% endif %}") + "{% endif %}".length);
-    assert.match(block, /<p [^>]*class="[^"]*dm-c-171411/);
-    assert.match(block, /<a [^>]*class="[^"]*dm-c-00a0a0/);
+    if (EMAIL_DARK_MODE_ENABLED) {
+      assert.ok(out.includes(".dm-c-171411"), "a Retrospectiva emite as regras de modo escuro");
+      assert.match(block, /<p [^>]*class="[^"]*dm-c-171411/);
+      assert.match(block, /<a [^>]*class="[^"]*dm-c-00a0a0/);
+    } else {
+      assert.doesNotMatch(out, /dm-(c|bg|bd)-/);
+      assert.doesNotMatch(out, /prefers-color-scheme/);
+    }
   });
 
   it("HTML sem cartão (corpo livre do Manual de Bolso) cai antes do </body>, ou no fim", () => {

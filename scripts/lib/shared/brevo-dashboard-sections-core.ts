@@ -5,30 +5,23 @@ import { isClariceAvulsaCampaign } from "./clarice-avulsa.ts"; // #14339
 // #4405: desempate de ciclo por conteúdo em resolveCampaignCycle (abaixo) — mesma
 // função que render-links.ts já usa pra classificar URL→conteúdo.
 import { classifyLinkContent } from "./brevo-link-content.ts";
-// #3092: PT_MONTHS_ABBR — dependency-free/Workers-safe (mesmo padrão de
-// cohortSendRank em sections-kv.ts), reusado por formatCycleEnvioLabel.
-import { PT_MONTHS_ABBR } from "../cohorts.ts";
 // #13994: parseClariceCampaignKey/pickStats/monthKeyBRT moram em shared/ (o
 // pipeline também os usa); reexportados aqui para os consumidores do Worker e
 // dos testes seguirem importando de sections-core.ts.
 import { parseClariceCampaignKey, pickStats, monthKeyBRT } from "./brevo-campaign-stats.ts";
 export { parseClariceCampaignKey, pickStats, monthKeyBRT };
-// #13994: Resumo A/B/C por audiência movido para shared/ (reexport na seção
-// "#2976" abaixo).
+// #14710: o Resumo A/B/C saiu do painel; a classificação fria/quente mora em
+// brevo-campaign-stats.ts e o teste de duas proporções (teste de horário e
+// experimento de CTA) em two-proportion-test.ts. Reexportados na seção
+// "Reexports" abaixo.
+import { classifyClariceAudience, type ClariceAudience } from "./brevo-campaign-stats.ts";
 import {
-  classifyClariceAudience,
-  parseAbcAudienceCampaign,
   twoProportionZTest,
   minDetectableRelativeLift,
   SIGNIFICANCE_ALPHA,
   LOW_POWER_MDE_THRESHOLD,
-  expectedCellFromCampaignName,
-  aggregateAbcByAudience,
-  type ClariceAudience,
-  type CellSummaryV2,
   type ZTestResult,
-  type AbcAudienceTable,
-} from "./clarice-abc-audience.ts";
+} from "./two-proportion-test.ts";
 // #13994: escHtml, extractMonthlyCycleCandidate, collectMonthlyLinkCycles e
 // calcCumulativeSentInBillingWindow moram em shared/ (o núcleo do brevo-api,
 // também em shared/, e o Studio os usam); reexportados aqui para os
@@ -318,9 +311,9 @@ export function renderDashboardHtml(
   // #3017: ordena a tabela "Envios" por data de envio, mais recente primeiro.
   // sentDate é a fonte canônica aqui (campanha já enviada); scheduledAt só
   // entra como fallback no caso raro de sentDate ausente (nota: ordem de
-  // precedência invertida vs groupMonthlyAbcTests, que prioriza scheduledAt —
-  // lá o dado é "intenção de envio" cobrindo teste ainda-não-disparado; aqui
-  // é a tabela de campanhas já enviadas).
+  // precedência invertida vs aggregateHourTest, que prioriza scheduledAt —
+  // lá o dado é "intenção de envio"; aqui é a tabela de campanhas já
+  // enviadas).
   // #3057: comparação por TIMESTAMP numérico (Date.parse), não por string ISO
   // bruta — sentDate tipicamente vem sem milissegundos ("...T09:00:00Z") mas
   // scheduledAt pode vir com ms e/ou offset explícito ("...T09:00:00.000Z",
@@ -511,9 +504,8 @@ export function renderDashboardHtml(
 
   // #2086 Fase 2: seções adicionais
   // #2910: "Volume enviado no ciclo" usa o ciclo de COBRANÇA Brevo (dia 4,
-  // 15:45 BRT — billing-cycle.ts), NÃO o `activeCycle` de naming de campanha
-  // (que segue servindo só o Resumo A/B/C logo abaixo — conceitos
-  // deliberadamente separados, ver billing-cycle.ts). Soma TODAS as
+  // 15:45 BRT — billing-cycle.ts), NÃO o ciclo de naming de campanha
+  // (conceitos deliberadamente separados, ver billing-cycle.ts). Soma TODAS as
   // campanhas Clarice (diária + mensal + ABC) com `sentDate` na janela —
   // nunca fica congelado numa rampa antiga sem novo envio.
   const billingWindow = billingCycleWindow();
@@ -545,109 +537,10 @@ export function renderDashboardHtml(
   const unclassifiedNote =
     renderUnclassifiedCampaignsNote(findUnclassifiedCampaignNames(campaigns)) +
     renderAvulsaCampaignsNote(findAvulsaCampaignNames(campaigns)); // #14339
-  // #4449 item 2: nota diagnóstica IRMÃ, mas pro caso oposto — campanha
-  // `--group` já CLASSIFICADA (warm, só pelo nome) cuja célula A/B/C
-  // esperada não foi extraível da lista (naming da LISTA divergente, #4447).
-  const groupMissingCellNote = renderGroupCampaignsMissingCellNote(findGroupCampaignsMissingCell(campaigns));
-  // `activeCycle` segue servindo só o Resumo A/B/C abaixo (naming de campanha,
-  // ex: "2605") — `calcCumulativeSent`/`CLARICE_PLAN_TOTAL` (cycle-naming)
-  // pararam de alimentar a seção Volume (agora billing-window-based acima),
-  // mas seguem exportados/testados como utilitário independente.
-  const activeCycle = detectActiveCycle(campaigns);
-  // #2600: restaura Resumo A/B/C como seção principal (revertendo #2492 que havia substituído).
-  // D1–D5 mantido como seção SEPARADA logo após.
-  // Reset A/B/C (#2871): o filtro fica AQUI no call site — aggregateAbcSummary
-  // permanece pura (review #2870: embutir o cutoff nela quebrava a cobertura
-  // das regressões #2199/#2600 e armava um trap pra callers futuros). Zero
-  // células (seja pelo corte, seja por ciclo sem A/B/C planejado) → a seção
-  // não renderiza nada (#3675 removeu o placeholder explicativo do reset,
-  // vestigial desde que "Resumo A/B/C por Audiência" virou a leitura primária).
-  const abcRows = activeCycle
-    ? aggregateAbcSummary(campaigns.filter(isPostAbcReset), activeCycle)
-    : [];
-  const abcSection = activeCycle ? renderAbcSection(abcRows) : "";
-  // #2889: Resumo A/B/C dos testes MENSAIS — UMA seção por (ciclo + dia de
-  // envio), separadas do diário e entre si (dois testes do mesmo ciclo com o
-  // mesmo naming, ex: engajado sexta + cold domingo, viram seções distintas
-  // pela data). Sem reset placeholder (o #2871 é do diário); sem teste mensal
-  // → nada. Mais recente primeiro.
-  const monthlyAbcGroups = groupMonthlyAbcTests(campaigns);
-  const monthlyAbcSectionsByDate = monthlyAbcGroups
-    .map((g) =>
-      renderAbcSection(aggregateAbcSummary(g.campaigns, g.cycle), {
-        title: `Resumo A/B/C — Mensal (${g.cycle} · ${g.dateLabel})`,
-        // id inclui ciclo+data (a chave real do grupo) — só a data poderia
-        // colidir se 2 ciclos testassem no mesmo dia (review #2905).
-        id: `abc-summary-monthly-${g.cycle}-${g.dateKey}`,
-      }),
-    )
-    .join("\n");
-  // #3129: a quebra por data é ruído pro editor (decisão já tomada via issue —
-  // a leitura primária pra decidir o teste é o consolidado por audiência em
-  // `abcAudienceSection` logo abaixo, que continua SEMPRE visível, sem
-  // mudança nenhuma aqui). Em vez de remover o detalhe por-data (ainda útil
-  // pra acompanhar um teste em andamento dia-a-dia), colapsa por padrão num
-  // único <details>, reusando .links-ctr/.links-summary/.links-count-badge
-  // (mesmo padrão de render-links.ts) em vez de CSS novo. As âncoras
-  // `#abc-summary-monthly-{cycle}-{dateKey}` de cada seção ficam DENTRO do
-  // <details> (nunca no próprio <details>), então um deep-link pra uma delas
-  // segue auto-expandindo via reveal algorithm nativo do HTML (ancestor
-  // <details> sem `open` é aberto automaticamente pelo browser quando o
-  // :target é um descendente) — sem precisar de JS extra. Sem grupos → ""
-  // (mesma convenção de renderAbcSection: nunca um <details> vazio).
-  const monthlyAbcSection = monthlyAbcSectionsByDate
-    ? `<details class="links-ctr abc-summary-monthly-group" id="abc-summary-monthly-collapsible">
-  <summary class="links-summary">Resumo A/B/C — Mensal por data <span class="links-count-badge">${monthlyAbcGroups.length}</span> teste${monthlyAbcGroups.length === 1 ? "" : "s"}</summary>
-${monthlyAbcSectionsByDate}
-</details>`
-    : "";
-  // #2976: Resumo A/B/C por AUDIÊNCIA (Agregada/Fria/Quente) — aditivo, um bloco
-  // por ciclo mensal distinto (agrupa TODAS as datas de teste do ciclo, ao
-  // contrário de `monthlyAbcSection` acima que separa por data). Vem ANTES do
-  // detalhe cronológico por data — é a leitura primária pra decidir o teste.
-  // #5140: só o ciclo mais RECENTE, não todos os já vistos. Antes, cada ciclo
-  // mensal que um dia teve teste A/B/C ganhava um bloco de 3 tabelas
-  // permanente — em 12/08/2026 o painel ainda servia "Resumo A/B/C por
-  // Audiência (2606-07 · envios de jul/2026)", de um ciclo encerrado, de um
-  // teste que o editor encerrou (#5055). Decisão do editor: manter só as
-  // tabelas do ciclo atual.
-  //
-  // O ciclo aqui é o MENSAL (`2606-07` = {conteúdo}-{envio}), então
-  // `detectActiveCycle` NÃO serve — ela ignora campanhas mensais de propósito
-  // (`parsed.monthly` → continue) e devolve o ciclo do DIÁRIO. O "atual" sai
-  // dos próprios grupos mensais; comparação lexicográfica funciona porque o
-  // formato é zero-padded (`2607-08` > `2606-07`), o mesmo raciocínio que
-  // `detectActiveCycle` já usa no seu `parsed.cycle > latest`.
-  //
-  // Escopo deliberado: isto filtra SÓ o Resumo por Audiência (as duas
-  // renderizações abaixo). As seções cronológicas por data
-  // (`monthlyAbcSectionsByDate`) seguem cobrindo todos os ciclos — não foi o
-  // que o editor apontou, e elas são o detalhe histórico.
-  const latestMonthlyAbcCycle = monthlyAbcGroups.reduce<string | null>(
-    (latest, g) => (latest === null || g.cycle > latest ? g.cycle : latest),
-    null,
-  );
-  const monthlyAbcCycles = latestMonthlyAbcCycle === null ? [] : [latestMonthlyAbcCycle];
-  // #3408: 1 cômputo por ciclo, reusado pelas 2 renderizações (completa —
-  // Engajamento; só-Agregada — Visão Geral) — evita re-agregar as campanhas
-  // do ciclo 2x.
-  const abcAudienceResultsByCycle = monthlyAbcCycles.map((cycle) => ({
-    cycle,
-    result: aggregateAbcByAudience(campaigns, cycle),
-  }));
-  const abcAudienceSection = abcAudienceResultsByCycle
-    .map(({ cycle, result }) => renderAbcAudienceSection(cycle, result))
-    .join("\n");
-  // #3408: só a tabela Agregada, pra Visão Geral (resumo curado) — Fria/Quente
-  // continuam só na aba Engajamento via abcAudienceSection acima.
-  const abcAudienceAggregateSection = abcAudienceResultsByCycle
-    .map(({ cycle, result }) => renderAbcAudienceAggregateSection(cycle, result))
-    .join("\n");
-  // #5154: Teste de HORÁRIO da onda ramp-warm (#5140) — seção SEPARADA do
-  // Resumo A/B/C acima (ver docstring de renderHourTestSection pro racional
-  // completo). O naming da campanha não carrega ciclo MENSAL (só o yymm de
-  // conteúdo), então o escopo não vem de `cycle` como em `aggregateCellsV2`
-  // — vem da JANELA ativa do teste (`opts.hourTestState`, #5189), lida do KV
+  // #5154: Teste de HORÁRIO da onda ramp-warm (#5140) — ver docstring de
+  // renderHourTestSection pro racional completo. O naming da campanha não
+  // carrega ciclo MENSAL (só o yymm de conteúdo), então o escopo vem da
+  // JANELA ativa do teste (`opts.hourTestState`, #5189), lida do KV
   // (ver RenderDashboardOptions). 1 cômputo sobre TODAS as campanhas, reusado
   // tanto no detalhe da aba Engajamento quanto na linha compacta da Visão
   // Geral (mesmo padrão de reuso de `monthlyTotalsSection`/`volumeSection` —
@@ -1108,12 +1001,6 @@ ${monthlyAbcSectionsByDate}
      pra dar borda, diferente do "Resumo por cupom" removido). */
   details.coupon-month { border-bottom: 1px solid var(--rule); }
   details.coupon-month summary.links-summary { padding: 8px; }
-  /* #3129: Resumo A/B/C mensal por data — colapsado por padrão (details.links-ctr
-     reusado). Ganha margin-top próprio porque, ao virar filho do <details> em vez
-     de sibling direto, o 1º <section class="phase2-section"> lá dentro deixa de
-     casar com a regra .phase2-section + .phase2-section (linha acima) — perderia a
-     régua/respiro que separa das seções anteriores (abcSection/abcAudienceSection). */
-  details.abc-summary-monthly-group { margin-top: 32px; }
   /* #2542: tab navigation — CSS-only via radio+label+:checked (sem JS externo) */
   /* Radios visualmente ocultos mas FOCÁVEIS via teclado (não display:none, que os
      removeria da ordem de tabulação — Tab/setas precisam alcançar as abas). */
@@ -1217,9 +1104,8 @@ ${showCuponsTab ? '<input type="radio" class="tab-radios" name="dash-tab" id="ta
        outras abas (mesmas variáveis, zero fetch extra) — gera IDs de elemento
        duplicados entre abas (ex: "monthly-totals", "volume-ciclo"), aceito
        porque nenhum script do dashboard usa getElementById/querySelector
-       nesses ids específicos. #3408: só a tabela Agregada do resumo A/B/C
-       aparece aqui (abcAudienceAggregateSection) — Fria/Quente continuam só
-       na aba Engajamento (abcAudienceSection, sem mudança). #3415: o bundle
+       nesses ids específicos. #14710: o resumo A/B/C (que tinha a tabela
+       Agregada aqui desde o #3408) saiu do painel. #3415: o bundle
        completo da aba Agendamento (weekly-plan) NÃO é mais reaproveitado
        inteiro aqui — health/recomendação/agendados/melhores-dias são peças
        extraídas (renderHealthSection/renderRecommendationSection/
@@ -1234,7 +1120,6 @@ ${healthVisaoGeralSection}
 <h3 class="narrative-group-title">Presente — estado atual</h3>
 ${volumeSection}
 ${couponVisaoGeralHtml}
-${abcAudienceAggregateSection}
 ${hourTestSection}
 ${weekdaysVisaoGeralSection}
 <h3 class="narrative-group-title">Futuro — próximos passos</h3>
@@ -1248,7 +1133,6 @@ ${monthlyTotalsSection}
 ${volumeSection}
 ${dayOpenRateSection}
 ${unclassifiedNote}
-${groupMissingCellNote}
 <section class="phase2-section" id="campaigns-table">
   <h2 class="section-title">Envios</h2>
 ${renderColumnGlossary("envios", ENVIOS_COLUMNS)}
@@ -1333,13 +1217,10 @@ ${experimentRegistrySection}
 ${experimentEvalSections}
   </div><!-- /panel-rampa -->
 
-  <!-- Aba 2: Engajamento — weekday + resumo A/B/C + coortes + É IA? (#2773) -->
+  <!-- Aba 2: Engajamento — weekday + teste de horário + coortes + É IA? (#2773; resumo A/B/C removido no #14710) -->
   <div class="tab-panel" id="panel-engajamento" role="tabpanel" aria-labelledby="tablabel-engajamento">
 ${weekdaySection}
-${abcSection}
-${abcAudienceSection}
 ${hourTestSection}
-${monthlyAbcSection}
 ${cohortsSection}
 ${eiaEngagementSection}
   </div><!-- /panel-engajamento -->
@@ -1416,20 +1297,6 @@ Cells em <span class="alert-label">vermelho</span> indicam que a métrica cruzou
 // ─── #2086 Fase 2: helpers de agregação ──────────────────────────────────────
 
 /**
- * Volume do bloco S1 (d01–d07 A/B/C) do ciclo 2605-06 conforme
- * clarice-build-edition-sends.ts — usado só como referência histórica da
- * rampa de migração (aggregateAbcSummary/A-B-C section). Exportado pra teste
- * unitário.
- *
- * `CLARICE_PLAN_TOTAL` (40.000 hardcoded, era o denominador fixo da seção
- * "Volume enviado no ciclo") foi REMOVIDO em #2910 — a seção agora usa o
- * ciclo de COBRANÇA Brevo com denominador dinâmico (`planCredits`, ver
- * `renderVolumeSection`/`billing-cycle.ts`), nunca mais um total fixo da
- * migração de junho.
- */
-export const CLARICE_PLAN_S1 = 5_600;
-
-/**
  * Tooltip compartilhado para a coluna "Envios (eventos)" — usado na tabela
  * por-campanha, na tabela mensal e na seção Volume. DRY: alterar aqui propaga
  * para todos os pontos de uso. (#2429 self-review)
@@ -1476,366 +1343,6 @@ export const ENVIOS_COLUMNS: Array<{ label: string; tooltip: string }> = [
 ];
 
 /**
- * #3092: um ciclo mensal "AAMM-MM" (conteúdo-envio, ver CLAUDE.md — os 4
- * primeiros dígitos são ano+mês de CONTEÚDO, os 2 últimos são só o MÊS de
- * ENVIO) é opaco pro editor à primeira vista ("edição 2607-07" não comunica
- * nada de imediato). Formata o sufixo legível do mês/ano de ENVIO — a janela
- * que de fato aparece nas linhas da tabela — ex: "envios de jul/2026". `null`
- * quando `cycle` não bate o formato esperado, OU quando viola o invariante
- * real do ciclo (achado do /code-review max no PR #3171: a versão anterior só
- * validava que cada parte estava em 1-12, sem checar que envio É o mês
- * seguinte ao conteúdo — um "2607-07" (mesmo mês) ou "2612-11" (envio ANTES
- * do conteúdo) produzia um sufixo confiante mas ERRADO em vez de cair pro
- * fallback sem sufixo). `cycle` vem de regex sobre nome de campanha Brevo
- * (`parseAbcAudienceCampaign`), não validado na origem — mesmo invariante de
- * `isValidCycle` em scripts/lib/clarice-paths.ts (`sendMonth === (contentMonth
- * % 12) + 1`), não importável aqui (usa node:fs, não é Workers-safe) —
- * reimplementado inline.
- */
-export function formatCycleEnvioLabel(cycle: string): string | null {
-  const m = /^(\d{2})(\d{2})-(\d{2})$/.exec(cycle);
-  if (!m) return null;
-  const contentYY = Number(m[1]);
-  const contentMM = Number(m[2]);
-  const envioMM = Number(m[3]);
-  if (contentMM < 1 || contentMM > 12 || envioMM < 1 || envioMM > 12) return null;
-  // Invariante real do ciclo: envio é SEMPRE o mês imediatamente seguinte ao
-  // conteúdo (mod 12) — qualquer outra relação é um ciclo malformado.
-  if (envioMM !== (contentMM % 12) + 1) return null;
-  // Só vira o mês seguinte (dez → jan) quando o conteúdo é dezembro — a
-  // igualdade acima já garante que não há outro caso de wrap possível.
-  const envioYearOffset = contentMM === 12 ? 1 : 0;
-  const envioFullYear = 2000 + contentYY + envioYearOffset;
-  return `envios de ${PT_MONTHS_ABBR[envioMM - 1]}/${envioFullYear}`;
-}
-
-export interface CellSummary {
-  cell: "A" | "B" | "C";
-  /** Soma de uniqueViews (MPP-inclusivo) das campanhas da célula */
-  totalViews: number;
-  /** Soma de delivered das campanhas da célula */
-  totalDelivered: number;
-  /** Open rate agregado MPP-inclusivo (totalViews / totalDelivered) */
-  openRate: number;
-  /**
-   * #3124: soma de uniqueClicks (cliques únicos) das campanhas da célula —
-   * base do critério decisório real desde #2976 (clique, não abertura).
-   */
-  totalClicks: number;
-  /**
-   * #3124: click rate agregado (totalClicks / totalDelivered) — critério que
-   * de fato decide o teste A/B/C (#2976), não mais só open rate. Antes desta
-   * revisão, `renderAbcSection` coroava `▲ LÍDER` só por open rate MPP-inclusivo
-   * enquanto `renderAbcAudienceSection` (#2976) já decidia por clique —
-   * divergência observada em produção no ciclo 2606-07 (abertura dava A, clique
-   * dava B).
-   */
-  clickRate: number;
-  /** Número de campanhas contabilizadas (dias enviados) */
-  campaignCount: number;
-  /**
-   * #2257: open rate ORGÂNICO (sem Apple MPP), secundário. `null` quando algum
-   * dia da célula caiu no fallback campaignStats (sem `appleMppOpens` → orgânico
-   * não computável e não-comparável). Só preenchido quando TODOS os dias têm
-   * globalStats (mesma base entre as células).
-   */
-  organicOpenRate: number | null;
-}
-
-/**
- * Reset do teste A/B/C (#2871, pedido do editor 260702): o teste do ciclo 2605
- * foi ENCERRADO e documentado (B venceu — consolidada em d06); um teste novo
- * será rodado em breve. Campanhas agendadas ANTES deste corte ficam fora do
- * Resumo A/B/C — o filtro (isPostAbcReset) é aplicado no CALL SITE
- * (renderDashboardHtml), nunca dentro de aggregateAbcSummary (review #2870).
- * Lifecycle do cutoff (próximo reset, opção KV sem deploy): ver #2871.
- */
-export const ABC_RESET_AT = "2026-07-03T00:00:00.000-03:00";
-
-/**
- * true se a campanha foi agendada NO cutoff ou depois — participa do Resumo
- * A/B/C pós-reset (#2871). `scheduledAt` ausente/não-parseável → false
- * (conservador). Verificação empírica 260702: o listing `status=sent` da
- * Brevo devolve `scheduledAt` populado (28/28 campanhas de junho conferidas
- * via API) — campanhas do teste novo passam normalmente.
- */
-export function isPostAbcReset(c: Pick<BrevoCampaign, "scheduledAt">): boolean {
-  const ms = c.scheduledAt ? Date.parse(c.scheduledAt) : NaN;
-  return Number.isFinite(ms) && ms >= Date.parse(ABC_RESET_AT);
-}
-
-/**
- * Agrega resumo A/B/C das campanhas de um ciclo Clarice.
- * Usa apenas campanhas com status "sent" e stats reais (gs.sent > 0).
- * Exportado pra teste unitário.
- *
- * #3081 (review): `parseClariceCampaignKey` é tentado primeiro — preserva
- * 100% do comportamento anterior pro caso warm (diário E mensal, idêntico ao
- * código antigo). SÓ quando ele não reconhece o nome, cai pro fallback
- * `parseAbcAudienceCampaign`, que cobre o teste mensal COLD (naming
- * "cold AAMM-MM — X") e, desde #4447, o naming do fluxo `--group`
- * (célula só na LISTA de destinatários) — ambos tratados como `monthly:true`
- * (sem corte de dia, mesmo tratamento que o mensal warm já recebia). Sem
- * filtrar por `audience` aqui (restrição removida em #4447): esta função só
- * precisa de cycle+cell pro bucket por dia — a separação cold/warm é feita à
- * parte em `aggregateAbcByAudience`, que já recebe `listName`. Sem o
- * fallback, `groupMonthlyAbcTests` (que já reconhece cold e `--group`)
- * formava o grupo mas esta função zerava todas as células dele — a seção
- * "Resumo A/B/C — Mensal" de um ciclo sem nenhuma campanha "Clarice News..."
- * renderizava vazia (`renderAbcSection` retorna "" quando
- * `every(r => r.campaignCount === 0)`), o mesmo sintoma reaparecendo a cada
- * naming novo (#3081 → #4447).
- *
- * #3123: a janela de dias (só relevante pro teste DIÁRIO — o mensal é 1
- * campanha por célula, sem `dayNum`, #2889) é DERIVADA dos dados em vez de
- * hardcoded d01–d07. O playbook real do editor consolida a célula vencedora
- * no MEIO da janela (ex: ciclo 2605 — A dropada ~d03 via #2182, C absorvida
- * pela B em d06/d07 via `clarice-drop-c-to-b.ts`): um dia só entra na
- * agregação quando ≥2 células distintas têm campanha com stats reais NAQUELE
- * dia — cobre tanto drop de célula (dias após o drop com só 1 célula
- * remanescente ficam de fora) quanto consolidação no vencedor (dias "solo"
- * pós-consolidação, só 1 célula, também ficam de fora — não enviesam o
- * comparativo). Ciclos onde A/B/C rodam a janela inteira sem drop/consolidação
- * mantêm o comportamento anterior (nenhum dia excluído).
- */
-export function aggregateAbcSummary(
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
-  cycle: string,
-): CellSummary[] {
-  const cells: Record<
-    "A" | "B" | "C",
-    {
-      views: number;
-      delivered: number;
-      clicks: number;
-      count: number;
-      organicViews: number;
-      organicDays: number;
-    }
-  > = {
-    A: { views: 0, delivered: 0, clicks: 0, count: 0, organicViews: 0, organicDays: 0 },
-    B: { views: 0, delivered: 0, clicks: 0, count: 0, organicViews: 0, organicDays: 0 },
-    C: { views: 0, delivered: 0, clicks: 0, count: 0, organicViews: 0, organicDays: 0 },
-  };
-
-  interface Entry {
-    cell: "A" | "B" | "C";
-    dayNum: number;
-    monthly: boolean;
-    c: BrevoCampaign & { listName?: string; listSize?: number };
-  }
-  const entries: Entry[] = [];
-
-  for (const c of campaigns) {
-    const warm = parseClariceCampaignKey(c.name);
-    // #4447: agora QUE passa c.listName — o branch #3128 (cold via listName)
-    // continua inalcançável daqui pelo mesmo motivo de antes (`warm` já
-    // falsy), mas o novo branch `--group` (célula só na LISTA, ver
-    // parseAbcAudienceCampaign) É alcançável e precisa do listName pra
-    // resolver. Sem filtrar por audience: esta função só precisa de
-    // cycle+cell pro bucket por dia — a separação cold/warm é feita à parte
-    // em aggregateAbcByAudience (aggregateCellsV2), que já recebe listName.
-    const fallback = warm ? null : parseAbcAudienceCampaign(c.name, c.listName);
-    const parsed =
-      warm ??
-      (fallback
-        ? { cycle: fallback.cycle, dayNum: 0, cell: fallback.cell as "A" | "B" | "C" | null, monthly: true }
-        : null);
-    if (!parsed || parsed.cycle !== cycle) continue;
-    // #2360: cell=null = envio único (sem sufixo A/B/C) — não participa do A/B/C.
-    if (parsed.cell === null) continue;
-    // S1 é uma janela de NEGÓCIO real (7 dias — ver CLARICE_PLAN_S1 acima,
-    // "Volume do bloco S1 (d01–d07 A/B/C)"), não um artefato só pra evitar
-    // dias solo. Achado do /code-review (angle "wrapper/proxy correctness"):
-    // sem este cap, um dNN>7 com ≥2 células ainda ativas seria absorvido
-    // silenciosamente na seção "Resumo A/B/C — S1", misturando S2/S3 (fases
-    // distintas da rampa, população diferente) com o teste S1. Mantido do
-    // código original — só o corte DENTRO da janela (dias solo por drop/
-    // consolidação) é que agora é derivado, não o teto da janela em si.
-    if (!parsed.monthly && parsed.dayNum > 7) continue;
-    entries.push({ cell: parsed.cell, dayNum: parsed.dayNum, monthly: parsed.monthly, c });
-  }
-
-  // #3123: dentro da janela S1 (d01–d07), o corte de dias SOLO (drop de
-  // célula / consolidação no vencedor) é derivado dos dados. Mapeia dayNum →
-  // Set de células com CAMPANHA naquele dia (só entradas DIÁRIAS; mensal não
-  // tem corte de dia).
-  //
-  // Self-review (achado do angle "language-pitfall" no /code-review do PR):
-  // este mapa é construído a partir de `entries` ANTES do filtro de
-  // `pickStats` — de propósito. Se computássemos a validade do dia só sobre
-  // campanhas com stats REAIS, uma falha transiente de fetch de stats de UMA
-  // célula (ex: 429 da Brevo) faria aquele dia parecer "solo" e derrubaria
-  // também o dado perfeitamente válido da célula IRMÃ no mesmo dia. A
-  // presença de uma CAMPANHA (independente de stats terem chegado) já basta
-  // pra provar que o dia foi um dia de teste multi-célula de verdade.
-  const cellsByDay = new Map<number, Set<"A" | "B" | "C">>();
-  for (const e of entries) {
-    if (e.monthly) continue;
-    if (!cellsByDay.has(e.dayNum)) cellsByDay.set(e.dayNum, new Set());
-    cellsByDay.get(e.dayNum)!.add(e.cell);
-  }
-  // Achado do angle "altitude" no /code-review: gatear em "≥2 letras de
-  // célula distintas apareceram EM QUALQUER LUGAR do ciclo" (checagem antiga)
-  // é mais fraco do que o que o próprio filtro por dia já mede — um ciclo
-  // genuinamente solo (1 célula só, #2360) com UMA campanha isolada mal-
-  // rotulada (typo de nome, resend manual) já dispararia o filtro cycle-wide
-  // mesmo sem nenhum dia real de co-ocorrência. O gate certo é perguntar
-  // exatamente a mesma coisa que o filtro por dia mede: existe ALGUM dia com
-  // ≥2 células reais co-ocorrendo? Se não (ciclo solo, OU handoff sequencial
-  // tipo célula A só d01 trocada pela B a partir de d02 sem nunca coexistir —
-  // diferente do padrão drop/consolidação que este fix mira), zerar tudo via
-  // `validDays` vazio seria pior que não filtrar — cai pro fallback de
-  // incluir todos os dias.
-  const anyDayHasMultipleCells = [...cellsByDay.values()].some((s) => s.size >= 2);
-  const validDays = anyDayHasMultipleCells
-    ? new Set([...cellsByDay.entries()].filter(([, s]) => s.size >= 2).map(([day]) => day))
-    : new Set(cellsByDay.keys());
-
-  for (const e of entries) {
-    if (!e.monthly && !validDays.has(e.dayNum)) continue; // dia solo (drop/consolidação) — fora
-
-    // #2254/#2252: só campanhas com stats reais contam pro total (a janela
-    // acima já não depende mais disso — ver comentário de cellsByDay).
-    const picked = pickStats(e.c);
-    if (!picked) continue;
-    const { stats: s, isGlobal } = picked;
-
-    // #2258: base canônica = uniqueViews (MPP-INCLUSIVO). campaignStats.uniqueViews
-    // TAMBÉM inclui MPP (verificado 2026-06-14) → usar direto é homogêneo entre as
-    // fontes e bate com a UI da Brevo (#2257). O bug do #2253 era subtrair MPP só
-    // do globalStats e não do campaignStats (que não expõe appleMppOpens) → no
-    // fallback gerava número "orgânico" que na verdade era MPP-incl → impossível.
-    cells[e.cell].views += s.uniqueViews ?? 0;
-    cells[e.cell].delivered += s.delivered ?? 0;
-    // #3124: soma de cliques únicos — base do click rate (critério decisório real, #2976).
-    // #3398 (revertido 260713): uniqueClicks já vem sem clique de unsubscribe direto
-    // da Brevo (confirmado contra a UI oficial, campanha #89 — uniqueClicks e
-    // unsubscriptions são campos independentes). Não subtrair nada.
-    cells[e.cell].clicks += s.uniqueClicks ?? 0;
-    cells[e.cell].count += 1;
-
-    // #2257: orgânico (sem MPP) só de globalStats (tem appleMppOpens). Contamos
-    // organicDays p/ saber se TODOS os dias da célula têm orgânico — só então é
-    // comparável entre as células (mesma base); senão organicOpenRate = null.
-    if (isGlobal) {
-      const gs = s as BrevoGlobalStats;
-      cells[e.cell].organicViews += Math.max(0, (gs.uniqueViews ?? 0) - (gs.appleMppOpens ?? 0));
-      cells[e.cell].organicDays += 1;
-    }
-  }
-
-  return (["A", "B", "C"] as const).map((cell) => {
-    const d = cells[cell];
-    // organicOpenRate só quando TODOS os dias contados têm orgânico (base homogênea).
-    const organicComplete = d.count > 0 && d.organicDays === d.count;
-    return {
-      cell,
-      totalViews: d.views,
-      totalDelivered: d.delivered,
-      openRate: d.delivered > 0 ? (d.views / d.delivered) * 100 : 0,
-      totalClicks: d.clicks,
-      clickRate: d.delivered > 0 ? (d.clicks / d.delivered) * 100 : 0,
-      campaignCount: d.count,
-      organicOpenRate: organicComplete && d.delivered > 0 ? (d.organicViews / d.delivered) * 100 : null,
-    };
-  });
-}
-
-/**
- * Calcula volume enviado cumulativo de campanhas Clarice News de um ciclo.
- * Soma "sent" de todas as campanhas do ciclo (todos os dias, todas as células).
- * Usa globalStats como primário (com Apple MPP, bate com Brevo UI); cai pra
- * campaignStats[0].sent se globalStats fetch falhou — evita subcontagem quando
- * o fetch individual de stats não funcionou pra alguma campanha.
- * Exportado pra teste unitário.
- */
-export function calcCumulativeSent(
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
-  cycle: string,
-): number {
-  let total = 0;
-  for (const c of campaigns) {
-    const parsed = parseClariceCampaignKey(c.name);
-    if (!parsed || parsed.cycle !== cycle) continue;
-    const picked = pickStats(c); // #2254: fonte única (globalStats → campaignStats)
-    if (!picked) continue;
-    total += picked.stats.sent ?? 0;
-  }
-  return total;
-}
-
-
-/**
- * Detecta o ciclo ativo (mais recente) entre campanhas Clarice News.
- * Retorna o cycle string (ex: "2605") ou null se nenhuma encontrada.
- * Exportado pra teste unitário.
- */
-export function detectActiveCycle(
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
-): string | null {
-  let latest: string | null = null;
-  for (const c of campaigns) {
-    const parsed = parseClariceCampaignKey(c.name);
-    if (!parsed || parsed.monthly) continue; // #2889: só ciclos DIÁRIOS
-    if (!latest || parsed.cycle > latest) latest = parsed.cycle;
-  }
-  return latest;
-}
-
-/**
- * #2889: agrupa as campanhas de teste ABC MENSAL em TESTES distintos, por
- * (ciclo + DATA de envio BRT). Dois testes do MESMO ciclo com o MESMO naming
- * (ex: engajado na sexta + cold no domingo — mesmos 3 subjects) são separados
- * pela data de envio, pra nunca misturar públicos diferentes numa comparação
- * única. Cada grupo vira uma seção A/B/C própria; ordenados do mais recente
- * pro mais antigo. Exportado pra teste unitário.
- *
- * #3081: deriva de `parseAbcAudienceCampaign` (não `parseClariceCampaignKey`)
- * — o parser antigo só reconhece o naming warm "Clarice News AAMM-MM — X",
- * então um ciclo SÓ-COLD (naming "cold AAMM-MM — X") nunca gerava grupo aqui,
- * mesmo a seção "Resumo A/B/C por Audiência" logo abaixo já suportando cold.
- * `parseAbcAudienceCampaign` cobre warm E cold; o filtro `/^\d{4}-\d{2}$/`
- * no `cycle` mantém só ciclos MENSAIS (formato "AAMM-MM", com hífen) — testes
- * A/B/C DIÁRIOS ("Clarice News AAMM dNN-X", cycle sem hífen) continuam fora
- * (cobertos por `aggregateAbcSummary`/`abcSection` acima, não aqui).
- */
-export function groupMonthlyAbcTests(
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>,
-): Array<{
-  cycle: string;
-  dateKey: string; // YYYY-MM-DD (BRT) — chave de ordenação
-  dateLabel: string; // DD/MM/YYYY
-  campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }>;
-}> {
-  const groups = new Map<
-    string,
-    { cycle: string; dateKey: string; campaigns: Array<BrevoCampaign & { listName?: string; listSize?: number }> }
-  >();
-  for (const c of campaigns) {
-    const parsed = parseAbcAudienceCampaign(c.name, c.listName);
-    if (!parsed || !/^\d{4}-\d{2}$/.test(parsed.cycle)) continue;
-    // Data do envio: scheduledAt (intenção) com fallback sentDate. As 3
-    // campanhas de um teste são disparadas JUNTAS no mesmo horário (Clarice
-    // News sai ~06:00 BRT, nunca perto da meia-noite), então mesmo que uma
-    // caia no fallback sentDate elas compartilham a mesma data BRT — não há
-    // split do teste pela fronteira de dia (review #2905).
-    const when = c.scheduledAt ?? c.sentDate;
-    if (!when) continue;
-    const ms = Date.parse(when);
-    if (!Number.isFinite(ms)) continue;
-    // data no fuso BRT (en-CA → YYYY-MM-DD)
-    const dateKey = new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    const key = `${parsed.cycle}|${dateKey}`;
-    if (!groups.has(key)) groups.set(key, { cycle: parsed.cycle, dateKey, campaigns: [] });
-    groups.get(key)!.campaigns.push(c);
-  }
-  return [...groups.values()]
-    .map((g) => ({ ...g, dateLabel: g.dateKey.split("-").reverse().join("/") }))
-    .sort((a, b) => (a.dateKey < b.dateKey ? 1 : a.dateKey > b.dateKey ? -1 : 0));
-}
-
-/**
  * #3081: nomes de campanha que NÃO batem com nenhum naming Clarice conhecido
  * — nem warm (`Clarice News ...`, com ou sem célula) nem cold (`cold ...`,
  * com ou sem célula). Uma campanha nesta lista não é reconhecida por
@@ -1843,13 +1350,9 @@ export function groupMonthlyAbcTests(
  * sinaliza isso em vez de deixar a lacuna passar silenciosamente. Exportado
  * pra teste unitário.
  *
- * #3081 (review): usa `classifyClariceAudience` (não `parseAbcAudienceCampaign`
- * diretamente) — este último exige célula A/B/C explícita pra reconhecer
- * cold, então um envio cold LEGÍTIMO sem célula (ex: envio único pós-teste,
- * mesmo padrão que envios warm sem célula já recebem) caía aqui como falso
- * positivo. `classifyClariceAudience` é estritamente mais permissivo (aceita
- * qualquer prefixo `cold` OU naming `parseClariceCampaignKey`), sem perder
- * nenhum caso que `parseAbcAudienceCampaign` reconheceria.
+ * #3081 (review): usa `classifyClariceAudience`, que aceita qualquer prefixo
+ * `cold` (com ou sem célula) OU naming `parseClariceCampaignKey` — um envio
+ * cold LEGÍTIMO sem célula não cai aqui como falso positivo.
  */
 export function findUnclassifiedCampaignNames(
   campaigns: Array<Pick<BrevoCampaign, "name"> & { id?: number }>,
@@ -1895,339 +1398,33 @@ export function renderUnclassifiedCampaignsNote(names: string[]): string {
   return `<p class="section-note"><small>⚠️ ${names.length} campanha${plural} não classificada${plural} (naming fora do padrão Clarice News/cold): ${names.map((n) => escHtml(n)).join(", ")}.</small></p>`;
 }
 
-// ─── #2976: Resumo A/B/C por AUDIÊNCIA (Agregada / Fria / Quente) ────────────
+// ─── Reexports (#13994, #14710) ─────────────────────────────────────────────
 
-// #13994: a classificação fria/quente, o parse de ciclo+célula e a agregação
-// por audiência moram em scripts/lib/shared/clarice-abc-audience.ts (import no
-// topo do arquivo); reexportados aqui para os consumidores do Worker e dos
-// testes seguirem importando de sections-core.ts. Os renders (tabelas e notas)
-// ficam abaixo.
+// Consumidores do Worker, do experimento de CTA e dos testes seguem importando
+// estes nomes de sections-core.ts.
 export {
   classifyClariceAudience,
-  parseAbcAudienceCampaign,
   twoProportionZTest,
   minDetectableRelativeLift,
   SIGNIFICANCE_ALPHA,
   LOW_POWER_MDE_THRESHOLD,
-  expectedCellFromCampaignName,
-  aggregateAbcByAudience,
   type ClariceAudience,
-  type CellSummaryV2,
   type ZTestResult,
-  type AbcAudienceTable,
 };
-
-/**
- * #4449 item 2: campanhas do fluxo `--group` cujo NOME sinaliza claramente
- * que deveriam ter célula A/B/C (o `{key}` de "Clarice {yymm} grupo:{key}"
- * termina em -A/-B/-C, ex: "grupo:d1-sab01-A") mas `parseAbcAudienceCampaign`
- * não conseguiu extrair a célula (naming da LISTA não reconhecido — typo,
- * variação de digitação, ou naming futuro diferente do #4447).
- *
- * `findUnclassifiedCampaignNames`/`classifyClariceAudience` NÃO pegam esse
- * caso: `classifyClariceAudience` classifica QUALQUER `Clarice {yymm}
- * grupo:{key}` como "warm" só pelo nome da CAMPANHA (#4255), sem checar se a
- * célula foi de fato extraível da lista — uma campanha `--group` com célula
- * esperada mas sem célula extraída passa por "classificada" e nunca aparece
- * na nota de "não classificadas", mesmo tendo o MESMO problema estrutural (a
- * mesma classe de bug que já se repetiu em #3081 → #3128 → #4447).
- *
- * Só marca quando o `{key}` termina em -A/-B/-C — sufixo ausente ou diferente
- * (ex: "-interno", "-extra") é um envio `grupo:` LEGITIMAMENTE sem célula, não
- * entra aqui (mesmo critério que `parseAbcAudienceCampaign` já usa pro
- * cross-check `nameCellSuffix`). Exportado pra teste unitário.
- */
-export function findGroupCampaignsMissingCell(
-  campaigns: Array<Pick<BrevoCampaign, "name"> & { listName?: string }>,
-): string[] {
-  const names: string[] = [];
-  for (const c of campaigns) {
-    if (!/^Clarice \d{4} grupo:/i.test(c.name.trim())) continue; // só o fluxo --group
-    if (!/grupo:[\w-]*-[ABC]$/i.test(c.name)) continue; // sem sinal de célula esperada — nada a reportar
-    if (parseAbcAudienceCampaign(c.name, c.listName)) continue; // célula extraída OK
-    names.push(c.name);
-  }
-  return names;
-}
-
-/**
- * Renderiza a nota diagnóstica de campanhas `--group` com célula esperada mas
- * não extraível (#4449 item 2). Mesmo padrão de `renderUnclassifiedCampaignsNote`
- * (string vazia quando não há nada a reportar). Exportado pra teste unitário.
- */
-export function renderGroupCampaignsMissingCellNote(names: string[]): string {
-  if (names.length === 0) return "";
-  const plural = names.length === 1 ? "" : "s";
-  return `<p class="section-note"><small>⚠️ ${names.length} campanha${plural} do fluxo --group parece${names.length === 1 ? "" : "m"} ter célula A/B/C no nome mas a célula não foi reconhecida na LISTA de destinatários (confira o naming — ver #4447): ${names.map((n) => escHtml(n)).join(", ")}.</small></p>`;
-}
-
-
-/**
- * #4449 item 1: nota diagnóstica de dias suspeitos de DRIFT DE NAMING (guard
- * `<3` de `aggregateCellsV2` excluiu o dia, mas 3 células distintas apareciam
- * nos NOMES das campanhas daquele dia — ver `expectedCellFromCampaignName`).
- * Mesmo padrão de `renderUnclassifiedCampaignsNote`/`renderGroupCampaignsMissingCellNote`
- * (string vazia quando não há nada a reportar). Texto explicitamente distinto
- * do resto das notas desta tabela — "alarme", não "informação de contexto".
- */
-function renderAbcDriftNote(driftDays: string[]): string {
-  if (driftDays.length === 0) return "";
-  const plural = driftDays.length === 1 ? "" : "s";
-  const list = driftDays.map((d) => d.split("-").reverse().join("/")).join(", ");
-  return `<p class="section-note"><small>⚠️ ${driftDays.length} dia${plural} com possível DRIFT DE NAMING (${list}): o grupo parece ter tido 3 campanhas, mas 1 ou mais não teve a célula reconhecida — excluído da comparação por segurança (dado ausente é mais seguro que dado errado), mas isso pode NÃO ser consolidação real. Confira o naming da LISTA de destinatários dessas campanhas (ver #4447/#4449).</small></p>`;
-}
-
-/**
- * #4559: nota de divergência entre cliques TOTAIS (`clicksTotal`,
- * globalStats/pickStats — pode incluir tráfego não atribuível a nenhum
- * contato da lista) e cliques ATRIBUÍDOS (`clicks`, usado pra decidir o
- * vencedor). "" quando nenhuma célula amostrada diverge — não adiciona ruído
- * quando as duas fontes concordam (caso comum, sem esse tipo de tráfego
- * fantasma). Exportado pra teste unitário.
- */
-export function renderAbcClickAttributionNote(cells: CellSummaryV2[]): string {
-  // `clicksTotal` é opcional (fixture de teste sem o campo) — trata ausente
-  // como "sem divergência conhecida", nunca como 0 (que compararia falso
-  // contra `.clicksAttributed` > 0 e disparataria a nota indevidamente).
-  const total = (c: CellSummaryV2) => c.clicksTotal ?? c.clicksAttributed;
-  const diverging = cells.filter((c) => c.campaignCount > 0 && total(c) !== c.clicksAttributed);
-  if (diverging.length === 0) return "";
-  const parts = diverging
-    .map((c) => `Célula ${c.cell}: ${total(c).toLocaleString("pt-BR")} totais, ${c.clicksAttributed.toLocaleString("pt-BR")} atribuídos à lista`)
-    .join(" · ");
-  return `<p class="section-note"><small>ℹ️ Cliques totais reportados divergem dos atribuídos a contato da lista (${parts}) — o vencedor por clique usa só o número ATRIBUÍDO, nunca o total (ver #4559).</small></p>`;
-}
-
-/** Renderiza 1 tabela (Agregada/Fria/Quente) do Resumo A/B/C por Audiência. Exportado pra teste unitário. */
-export function renderAbcAudienceTable(title: string, table: AbcAudienceTable): string {
-  const { cells, leaderOpenRate, leaderClickRate, significantClick, pValue, minDetectableLiftRelative, suspectedDriftDays, attributionUnknown } = table;
-  const driftNote = renderAbcDriftNote(suspectedDriftDays ?? []);
-  if (cells.filter((c) => c.campaignCount > 0).length < 2) {
-    // #3127: omite a subseção inteira (sem header nem stub "Sem dados") quando
-    // esta audiência especificamente não teve nenhum envio no ciclo — ruído
-    // visual, já que as outras 1-2 audiências do mesmo ciclo normalmente têm
-    // dado. Mesmo idioma de renderAbcSection (branch sem resetNote).
-    // #3396: <2 células amostradas (não só ===0) — com só 1 célula (ex: A saiu,
-    // B/C ainda não), não há comparação possível ainda; mesmo critério que
-    // pickLeader já usa (sampled.length < 2 → null).
-    // #4449 item 1: EXCETO quando há sinal de drift — aí a nota (só ela, sem
-    // tabela/título) ainda sai, pra não mascarar silenciosamente o problema.
-    return driftNote;
-  }
-  const orderedRows = [...cells].sort((a, b) => {
-    if (a.campaignCount === 0 && b.campaignCount === 0) return 0;
-    if (a.campaignCount === 0) return 1;
-    if (b.campaignCount === 0) return -1;
-    return b.clickRate - a.clickRate;
-  });
-  const rows = orderedRows
-    .map((c) => {
-      if (c.campaignCount === 0) {
-        return `<tr><td><strong>Célula ${c.cell}</strong></td><td colspan="6" style="opacity:0.5;">— sem envios —</td></tr>`;
-      }
-      // #3088: teal (--brand) falha AA em texto pequeno — tags de destaque
-      // voltam a --ink (negrito + ▲ já diferenciam visualmente).
-      const openTag = c.cell === leaderOpenRate ? ` <strong style="color:${DS.ink}">▲ ABERTURA</strong>` : "";
-      // #3675: colunas Click rate e Bounce/Spam removidas (pedido do editor,
-      // preferência de UI). A tag ▲CLIQUE (critério decisório real, #2976)
-      // migrou pra célula de CTOR — não some, só muda de coluna.
-      const clickTag = c.cell === leaderClickRate ? ` <strong style="color:${DS.ink}">▲ CLIQUE</strong>` : "";
-      return `<tr>
-        <td><strong>Célula ${c.cell}</strong></td>
-        <td>${c.campaignCount}</td>
-        <td>${c.delivered.toLocaleString("pt-BR")}</td>
-        <td class="metric">${c.openRate.toFixed(1)}%${openTag}</td>
-        <td class="metric">${c.ctor.toFixed(1)}%${clickTag}</td>
-        <td>${c.clicksAttributed.toLocaleString("pt-BR")}</td>
-        <td>${c.unsubRate.toFixed(2)}%</td>
-      </tr>`;
-    })
-    .join("\n");
-
-  // #3396: sampled.length sempre >= 2 aqui — o guard early-return acima já
-  // cobre <2 (retorna "" antes de chegar neste ponto).
-  const sampled = cells.filter((c) => c.campaignCount > 0);
-  // #3303: mesma classe de bug já corrigida em renderAbcSection (#3281) — sem
-  // este guard, opens>0/clicks=0 (comum nas primeiras horas pós-envio, clique
-  // atrasa em relação à abertura) caía no branch !leaderClickRate ("Empate no
-  // clique"), sugerindo enganosamente um empate REAL no critério decisório
-  // (clique, #2976) em vez de "ainda não há dado". Texto diferente do
-  // renderAbcSection de propósito ("Aguardando dados de CLIQUE", não o genérico
-  // "Aguardando dados suficientes") — esta tabela não tem uma métrica de
-  // abertura secundária também aguardando; o resto dos campos (open rate, CTOR)
-  // já está populado quando isso dispara.
-  const allZero = sampled.every((c) => c.clicksAttributed === 0);
-  // #4559: guard de poder estatístico — um resultado "significativo" (p<0.05)
-  // com amostra ATRIBUÍDA tão pequena que o teste só teria poder pra detectar
-  // um lift bem maior que o menor lift editorialmente relevante
-  // (LOW_POWER_MDE_THRESHOLD, 30% — âncora numérica do protocolo CTA-01, ver
-  // doc do const) não deve ser anunciado como "já dá pra concluir" sem essa
-  // ressalva: tanto pode ser um falso positivo (5% de chance sob H0) quanto
-  // uma distorção não percebida na fonte do dado — o próprio cenário que
-  // motivou este fix. #4567: `>=` (não `>`) pra alinhar com o `>=` do CTA-01
-  // em `evaluateExperimentDecision` (experiment-cta.ts:333).
-  const isLowPower = minDetectableLiftRelative != null && minDetectableLiftRelative >= LOW_POWER_MDE_THRESHOLD;
-  // #4567 (achado CRITICAL do review pré-merge do #4559): atribuição
-  // desconhecida na célula líder ou na 2ª colocada recebe o MESMO
-  // tratamento que `isLowPower` já força — nunca "já dá pra concluir" puro.
-  // Sem isso, uma campanha decisória sem `campaignStats` fazia
-  // `clicksAttributed` cair pro total NÃO-atribuído silenciosamente (mesmo
-  // valor em ambos os campos, sem divergência pra `renderAbcClickAttributionNote`
-  // detectar) e o painel podia declarar vencedor com confiança plena sobre
-  // dado nunca verificado contra a lista.
-  const needsCaveat = isLowPower || attributionUnknown === true;
-  const caveatReasons: string[] = [];
-  if (isLowPower) {
-    caveatReasons.push(
-      `a amostra ATRIBUÍDA ainda é pequena: o teste só tem poder (80%) pra detectar lift relativo ≥ ${(minDetectableLiftRelative! * 100).toFixed(0)}%`,
-    );
-  }
-  if (attributionUnknown) {
-    caveatReasons.push(
-      `a célula líder e/ou a 2ª colocada tiveram campanha SEM dado de atribuição (campaignStats ausente) — o clique usado pode ser tráfego não-verificado, nunca checado contra a lista`,
-    );
-  }
-  const caveatText = caveatReasons.join("; e ");
-  const conclusionNote =
-    allZero
-      ? "Aguardando dados de clique — primeiras horas pós-envio."
-      : !leaderClickRate
-      ? "Empate no clique — aguardar mais dados."
-      : significantClick && !needsCaveat
-      ? `Vencedor por CLIQUE: <strong style="color:${DS.ink}">Célula ${leaderClickRate}</strong> — diferença estatisticamente significativa (p ${pValue !== null ? pValue.toFixed(4) : "?"} &lt; ${SIGNIFICANCE_ALPHA}). Já dá pra concluir.`
-      : significantClick && needsCaveat
-      ? `Vencedor por CLIQUE (com ressalva): <strong style="color:${DS.ink}">Célula ${leaderClickRate}</strong> — diferença estatisticamente significativa (p ${pValue !== null ? pValue.toFixed(4) : "?"} &lt; ${SIGNIFICANCE_ALPHA}), mas ${caveatText}. Tratar como indicativo, não conclusivo (#4559).`
-      : `Vencedor provisório por clique: <strong style="color:${DS.ink}">Célula ${leaderClickRate}</strong> — diferença <strong>NÃO</strong> significativa ainda (p ${pValue !== null ? pValue.toFixed(4) : "?"} ≥ ${SIGNIFICANCE_ALPHA}). Precisa de mais dados antes de concluir.`;
-
-  const attributionNote = renderAbcClickAttributionNote(cells);
-
-  return `
-  <h4 class="subsection-title">${escHtml(title)}</h4>
-  ${driftNote}
-  <p class="section-note">${conclusionNote}</p>
-  ${attributionNote}
-  <div class="table-wrap">
-  <table>
-    <thead>
-      <tr>
-        <th scope="col" title="Célula do teste A/B/C">Célula</th>
-        <th scope="col" title="Dias/envios contabilizados">Envios</th>
-        <th scope="col" title="Total entregue">Delivered</th>
-        <th scope="col" title="Aberturas únicas ÷ delivered">Open rate</th>
-        <th scope="col" title="CTOR = cliques únicos ATRIBUÍDOS ÷ aberturas — qualidade da abertura entre quem abriu; ▲CLIQUE marca o vencedor por cliques ÷ delivered, o &quot;fundo do poço&quot; do engajamento (#2976)">CTOR</th>
-        <th scope="col" title="Cliques únicos ATRIBUÍDOS a algum contato da lista (campaignStats) — usado pra decidir o vencedor; pode divergir do total reportado, ver nota acima (#4559)">Cliques</th>
-        <th scope="col" title="Descadastros ÷ sent">Unsub</th>
-      </tr>
-    </thead>
-    <tbody>${rows}</tbody>
-  </table>
-  </div>`;
-}
-
-/**
- * Renderiza o Resumo A/B/C por Audiência (#2976) — 3 tabelas: Agregada, Fria,
- * Quente. Substitui o agrupamento por DATA de envio (que dispersa o sinal
- * quando fria/quente se comportam muito diferente) pelo agrupamento por TIPO
- * de audiência, que é o que de fato decide o teste. Aditivo — as seções por
- * data (`groupMonthlyAbcTests`/`renderAbcSection`) continuam servindo como
- * detalhe cronológico logo abaixo. Exportado pra teste unitário.
- */
-export function renderAbcAudienceSection(
-  cycle: string,
-  result: { aggregate: AbcAudienceTable; cold: AbcAudienceTable; warm: AbcAudienceTable },
-): string {
-  // #3396: <2 células amostradas em CADA sub-tabela (não só ===0) — senão o
-  // wrapper externo (título + nota de metodologia) ainda renderiza quando as
-  // 3 sub-tabelas já se omitem sozinhas (renderAbcAudienceTable) mas alguma
-  // tem exatamente 1 célula com envio.
-  const allEmpty =
-    result.aggregate.cells.filter((c) => c.campaignCount > 0).length < 2 &&
-    result.cold.cells.filter((c) => c.campaignCount > 0).length < 2 &&
-    result.warm.cells.filter((c) => c.campaignCount > 0).length < 2;
-  // #4449 item 1: driftDays das 3 sub-tabelas, deduplicado — usado só pra
-  // decidir se o wrapper "allEmpty" ainda deve renderizar algo (a nota), nunca
-  // pra reconstruir uma tabela (cada sub-tabela já cuida da sua própria nota).
-  const driftDays = [
-    ...new Set([
-      ...(result.aggregate.suspectedDriftDays ?? []),
-      ...(result.cold.suspectedDriftDays ?? []),
-      ...(result.warm.suspectedDriftDays ?? []),
-    ]),
-  ].sort();
-  if (allEmpty && driftDays.length === 0) return "";
-  // #3092: título opaco ("2607-07" não comunica nada de imediato) — sufixo
-  // legível do mês/ano de ENVIO quando o formato do ciclo permite derivá-lo.
-  const envioLabel = formatCycleEnvioLabel(cycle);
-  const cycleTitle = envioLabel ? `${escHtml(cycle)} · ${envioLabel}` : escHtml(cycle);
-  if (allEmpty) {
-    // #4449 item 1: nenhuma sub-tabela tem dado suficiente pra renderizar,
-    // mas há sinal de drift — a seção não pode desaparecer em silêncio (senão
-    // volta a ser indistinguível de "nenhum envio ainda", o próprio sintoma
-    // que este item existe pra corrigir).
-    return `
-<section class="phase2-section" id="abc-audience-${escHtml(cycle)}">
-  <h2 class="section-title">Resumo A/B/C por Audiência (${cycleTitle})</h2>
-  ${renderAbcDriftNote(driftDays)}
-</section>`;
-  }
-  return `
-<section class="phase2-section" id="abc-audience-${escHtml(cycle)}">
-  <h2 class="section-title">Resumo A/B/C por Audiência (${cycleTitle})</h2>
-  <p class="section-note"><small>Agrupado por TIPO de audiência (fria = nunca recebeu; quente = base engajada), não por data de envio — o comportamento entre elas diverge o suficiente (abertura ~15% vs ~60%) pra dispersar o sinal se agrupado por data. Vencedor decidido pelo CLIQUE (click rate), não só pela abertura.</small></p>
-  ${renderAbcAudienceTable("Agregada (Fria + Quente)", result.aggregate)}
-  ${renderAbcAudienceTable("Fria (nunca recebeu)", result.cold)}
-  ${renderAbcAudienceTable("Quente (já engajada)", result.warm)}
-</section>`;
-}
-
-/**
- * Versão enxuta de `renderAbcAudienceSection` só com a tabela Agregada (#3408)
- * — pra Visão Geral (resumo curado pra reunião de parceria). As sub-tabelas
- * Fria/Quente continuam existindo normalmente na aba Engajamento via
- * `renderAbcAudienceSection` acima; esta função nunca as renderiza. Mesmo
- * wrapper (título do ciclo + nota de metodologia) pra manter contexto de qual
- * ciclo e o que "Agregada" significa, sem herdar Fria/Quente. Exportado pra
- * teste unitário.
- */
-export function renderAbcAudienceAggregateSection(
-  cycle: string,
-  result: { aggregate: AbcAudienceTable; cold: AbcAudienceTable; warm: AbcAudienceTable },
-): string {
-  // #3396: mesmo critério de <2 células amostradas, mas só considera a
-  // tabela Agregada — Fria/Quente não são exibidas aqui, então seu conteúdo
-  // não deve influenciar se este wrapper aparece ou não.
-  if (result.aggregate.cells.filter((c) => c.campaignCount > 0).length < 2) return "";
-  const envioLabel = formatCycleEnvioLabel(cycle);
-  const cycleTitle = envioLabel ? `${escHtml(cycle)} · ${envioLabel}` : escHtml(cycle);
-  return `
-<section class="phase2-section" id="abc-audience-aggregate-${escHtml(cycle)}">
-  <h2 class="section-title">Resumo A/B/C por Audiência (${cycleTitle})</h2>
-  <p class="section-note"><small>Agregada = fria (nunca recebeu) + quente (já engajada) combinadas — o detalhe por audiência está na aba Engajamento. Vencedor decidido pelo CLIQUE (click rate), não só pela abertura.</small></p>
-  ${renderAbcAudienceTable("Agregada (Fria + Quente)", result.aggregate)}
-</section>`;
-}
 
 // ─── #5154: Teste de HORÁRIO da onda ramp-warm (#5140) — leitura ────────────
 //
-// Seção DELIBERADAMENTE SEPARADA do "Resumo A/B/C por Audiência" acima —
-// decisão do editor registrada na issue #5154, por três motivos independentes
-// (não relitigar, ver docstring da issue):
-//   1. Tipo: `CellSummaryV2.cell` é uma união FECHADA "A"|"B"|"C" que atravessa
-//      `aggregateCellsV2`/`AbcAudienceTable`/`renderAbcAudienceTable` — acomodar
-//      `H06`/`H10` exigiria alargar essa cadeia inteira.
-//   2. Semântica: a seção A/B/C responde "qual ASSUNTO vence"; esta responde
-//      "qual HORÁRIO converte mais" — sobrecarregar a mesma seção deixaria o
-//      painel ambíguo sobre o que está sendo medido (exatamente o risco que
-//      motivou o sufixo `H06`/`H10` próprio na #5140, nunca `A`/`B`/`C`).
-//   3. Estado: `clarice-abc-state.json` está `encerrado` (#5055) e este teste
-//      não deve reabri-lo nem se misturar com o histórico dele.
+// Nasceu como seção separada do "Resumo A/B/C por Audiência" (decisão do
+// editor na #5154: a seção A/B/C respondia "qual ASSUNTO vence", esta
+// responde "qual HORÁRIO converte mais"; daí o sufixo `H06`/`H10` próprio na
+// #5140, nunca `A`/`B`/`C`). O teste A/B/C de assunto acabou (#5055) e saiu
+// do envio e do painel no #14710; esta seção continua.
 //
 // Sem cold/warm (o teste só roda na audiência `ramp-warm`, já quente) —
 // portanto UMA tabela basta; a mesma serve tanto o detalhe da aba Engajamento
-// quanto a linha compacta da Visão Geral (não há sub-tabela pra "enxugar",
-// diferente do par renderAbcAudienceSection/renderAbcAudienceAggregateSection).
+// quanto a linha compacta da Visão Geral.
 
-/** Métricas de UMA célula (hora BRT) do teste de horário — superset enxuto de `CellSummaryV2` sem A/B/C. */
+/** Métricas de UMA célula (hora BRT) do teste de horário. */
 export interface HourCellSummary {
   hourBrt: number;
   /** Rótulo `H06`/`H10` — mesmo formato de `hourCellLabel` (scripts/lib/clarice-wave-plan.ts), reimplementado aqui (workers/ não importa de scripts/, ver #4255). */
@@ -2236,7 +1433,7 @@ export interface HourCellSummary {
   sent: number;
   delivered: number;
   opens: number;
-  /** Cliques ATRIBUÍDOS a um contato da lista — mesma semântica de `CellSummaryV2.clicksAttributed` (#4559). */
+  /** Cliques ATRIBUÍDOS a um contato da lista (`campaignStats[0].uniqueClicks`, #4559). */
   clicksAttributed: number;
   unattributedCampaignCount: number;
   clicksTotal: number;
@@ -2264,9 +1461,7 @@ export interface HourTestResult {
 /**
  * Extrai a hora BRT do naming `Clarice {yymm} grupo:{key}` (`campaignNameFor`,
  * clarice-schedule-group.ts) quando `key` termina em `-H{HH}` (célula de
- * horário, #5140 — `hourCellLabel`/`groupCellListNameFor`). Espelha
- * `expectedCellFromCampaignName` (grupo A/B/C), dimensão distinta de
- * propósito. `null` quando o nome não bate ou a hora está fora de 0-23.
+ * horário, #5140 — `hourCellLabel`/`groupCellListNameFor`). `null` quando o nome não bate ou a hora está fora de 0-23.
  * Exportado pra teste unitário.
  */
 export function parseHourTestCampaign(campaignName: string): { hourBrt: number } | null {
@@ -2361,9 +1556,8 @@ function resolveHourTestWindow(
 
 /**
  * Agrega as campanhas reconhecidas por `parseHourTestCampaign`, escopadas à
- * janela ATIVA/mais recente do teste (`hourTestState`, #5189) — mesmo papel
- * que `cycle` cumpre em `aggregateCellsV2`, mas por TEMPO em vez de por nome
- * de campanha: o naming `Clarice {yymm} grupo:{key}-H{HH}` só carrega o
+ * janela ATIVA/mais recente do teste (`hourTestState`, #5189) — escopo por
+ * TEMPO em vez de por nome de campanha: o naming `Clarice {yymm} grupo:{key}-H{HH}` só carrega o
  * ciclo DIÁRIO "yymm" (não o "AAMM-MM" mensal), então não dá pra desambiguar
  * 2 testes de horário de ciclos DIFERENTES reusando as mesmas horas (ex:
  * H06/H10) só pelo nome — sem esta janela, um teste encerrado e reaberto no
@@ -2377,8 +1571,8 @@ function resolveHourTestWindow(
  * `scheduledAt`/`sentDate` parseável, são excluídas — nunca incluídas por
  * default inseguro.
  *
- * Sem o guard de consolidação por dia que `aggregateCellsV2` aplica ao A/B/C
- * (#3404): cada onda com teste de horário ATIVO sempre dispara os N braços
+ * Sem o guard de consolidação por dia que o antigo Resumo A/B/C aplicava
+ * (#3404, removido no #14710): cada onda com teste de horário ATIVO sempre dispara os N braços
  * JUNTOS via o mesmo laço em `clarice-envio-run.ts` (Passo 7) — uma célula
  * sem par só existe no caso raro de falha PARCIAL a meio de onda, já
  * sinalizado no relatório operacional daquele dia (ver "ONDA PARCIALMENTE
@@ -2398,7 +1592,7 @@ export function aggregateHourTest(
     if (!parsed) continue;
     if (scoped) {
       if (!window) continue; // sem janela válida — exclui tudo (#5189)
-      const when = c.scheduledAt ?? c.sentDate; // mesma precedência de groupMonthlyAbcTests
+      const when = c.scheduledAt ?? c.sentDate; // intenção de envio primeiro
       const ms = when ? Date.parse(when) : NaN;
       if (!Number.isFinite(ms)) continue; // data ilegível — nunca inclui por default
       if (ms < window.start) continue;
@@ -2426,7 +1620,7 @@ export function aggregateHourTest(
     a.delivered += s.delivered ?? 0;
     a.opens += s.uniqueViews ?? 0;
     const totalClicks = s.uniqueClicks ?? 0;
-    // #4559 (mesmo racional de aggregateCellsV2): usa cliques ATRIBUÍDOS a
+    // #4559: usa cliques ATRIBUÍDOS a
     // um contato da lista quando disponível — nunca o total não-verificado.
     const cs = c.statistics?.campaignStats?.[0];
     const hasAttribution = !!cs && Number.isFinite(cs.uniqueClicks);
@@ -2966,8 +2160,7 @@ export const DAY_OPENRATE_COHORT_LABELS: Record<DayOpenRateCohortBucket, string>
  * da lista denuncie a composição. Não existe hoje, em nenhum lugar do
  * codebase, um mapeamento confiável listName→cohort de pagamento pro fluxo
  * de envio ativo (confirmado por busca ampla no repo antes desta
- * implementação — só `cold`/`warm` são recuperáveis do `listName`, ver
- * `parseAbcAudienceCampaign`).
+ * implementação — só `cold`/`warm` são recuperáveis do `listName`).
  *
  * Dado isso, esta função reconhece só os casos em que o `listName` carrega
  * o SINAL DIRETO (substring do slug/rótulo do balde) — cobre listas
@@ -3189,8 +2382,8 @@ export function pickTopWeekdays(rows: WeekdaySummary[], n = 3): WeekdaySummary[]
 /**
  * #3081: a agregação de open rate por dia da semana mistura audiência FRIA
  * (cold, nunca recebeu) e QUENTE (já engajada) — o comportamento entre elas
- * diverge o suficiente (abertura ~15% fria vs ~60% quente, ver
- * `renderAbcAudienceSection`) pra dispersar o sinal se lido sem essa ressalva.
+ * diverge o suficiente (abertura ~15% fria vs ~60% quente, medido no antigo
+ * Resumo A/B/C por Audiência) pra dispersar o sinal se lido sem essa ressalva.
  * Decisão do editor (#3081): nota explícita é suficiente aqui — segmentar a
  * agregação por audiência seria decisão de produto fora de escopo do cleanup.
  * Reusada tanto em `renderWeekdaySection` (aba Engajamento) quanto em
@@ -3648,143 +2841,5 @@ export function renderOpenRateByDaySection(
   });
 })();
 </script>
-</section>`;
-}
-
-
-/**
- * Renderiza a seção de resumo A/B/C (diário S1 ou mensal por data).
- * Exportado pra teste unitário.
- *
- * #3124: alinhado ao critério decisório real desde #2976 (clique, não
- * abertura) — `renderAbcAudienceSection` já decidia por clique; esta seção
- * (que não tem equivalente por audiência) coroava `▲ LÍDER` só por open rate,
- * podendo divergir do vencedor real (observado no ciclo 2606-07: abertura
- * dava A, clique dava B). Agora mostra as DUAS tags separadas (`▲ ABERTURA`/
- * `▲ CLIQUE`, mesmo padrão de `renderAbcAudienceTable`) e o texto de conclusão
- * usa clique como critério decisório.
- */
-export function renderAbcSection(
-  abcRows: CellSummary[],
-  opts: { title?: string; id?: string } = {},
-): string {
-  // #2889: título/id parametrizáveis pra reusar no Resumo A/B/C MENSAL (default = diário S1).
-  // #3123: título não promete mais "(d01–d07)" — a janela agora é derivada dos
-  // dados (ver aggregateAbcSummary), não mais um corte fixo de 7 dias.
-  const secTitle = opts.title ?? "Resumo A/B/C — S1";
-  const secId = opts.id ?? "abc-summary";
-  // #3675: o placeholder "aguardando novo teste" (explicava o reset #2871 do
-  // ciclo 2605 — variante B venceu, consolidada em d06) ficou vestigial: os
-  // testes atuais já aparecem em "Resumo A/B/C por Audiência"
-  // (renderAbcAudienceSection, populado com dado real do ciclo corrente).
-  // Zero células → sempre oculta, sem distinguir mais o motivo do zero.
-  if (abcRows.every((r) => r.campaignCount === 0)) return "";
-
-  const sampledRows = abcRows.filter((r) => r.campaignCount > 0);
-  const allSampled = sampledRows.length >= 2;
-
-  function pickLeader(metric: (r: CellSummary) => number): "A" | "B" | "C" | null {
-    if (!allSampled) return null;
-    const max = sampledRows.reduce((m, r) => Math.max(m, metric(r)), -Infinity);
-    const tied = sampledRows.filter((r) => metric(r) === max);
-    return tied.length === 1 ? tied[0].cell : null;
-  }
-
-  // #3124: dois líderes possíveis — abertura (secundário, ruidoso) e clique
-  // (critério decisório real, #2976). Podem divergir (ciclo 2606-07: abertura
-  // dava A, clique dava B) — por isso duas tags separadas, nunca uma só "LÍDER".
-  const leaderOpenRate = pickLeader((r) => r.openRate);
-  const leaderClickRate = pickLeader((r) => r.clickRate);
-
-  // #3124: ordenar por CLIQUE (era por abertura) — reflete o critério decisório.
-  // células sem dados (campaignCount 0) vão pro fim.
-  const orderedRows = [...abcRows].sort((a, b) => {
-    if (a.campaignCount === 0 && b.campaignCount === 0) return 0;
-    if (a.campaignCount === 0) return 1;
-    if (b.campaignCount === 0) return -1;
-    return b.clickRate - a.clickRate;
-  });
-
-  const cellRows = orderedRows
-    .map((r) => {
-      // #3088: teal falha AA em texto pequeno — tags voltam a --ink.
-      const openTag =
-        r.campaignCount > 0 && r.cell === leaderOpenRate
-          ? ` <strong style="color:${DS.ink}">▲ ABERTURA</strong>`
-          : "";
-      const clickTag =
-        r.campaignCount > 0 && r.cell === leaderClickRate
-          ? ` <strong style="color:${DS.ink}">▲ CLIQUE</strong>`
-          : "";
-      // #2257: taxa MPP-inclusiva (primária, bate com a Brevo UI) + orgânica em
-      // parênteses quando disponível — mesmo padrão da tabela de campanhas (#1153).
-      const organicInline =
-        r.campaignCount > 0 && r.organicOpenRate != null
-          ? ` <span class="rate-inline">(${r.organicOpenRate.toFixed(1)}% s/ MPP)</span>`
-          : "";
-      const openRateFmt = r.campaignCount > 0 ? r.openRate.toFixed(1) + "%" : "—";
-      const clickRateFmt = r.campaignCount > 0 ? r.clickRate.toFixed(2) + "%" : "—";
-      return `<tr>
-        <td><strong>Célula ${r.cell}</strong></td>
-        <td>${r.campaignCount > 0 ? r.totalDelivered : "—"}</td>
-        <td>${r.campaignCount > 0 ? r.totalViews : "—"}</td>
-        <td class="${r.campaignCount > 0 ? "metric" : ""}">${openRateFmt}${organicInline}${openTag}</td>
-        <td class="${r.campaignCount > 0 ? "metric" : ""}">${clickRateFmt}${clickTag}</td>
-        <td>${r.campaignCount}</td>
-      </tr>`;
-    })
-    .join("\n");
-
-  // #3281: guard checa CLIQUE (critério decisório desde #3124), não abertura.
-  // Pouco depois de um envio é comum ter opens>0 e clicks=0 (clique atrasa
-  // horas em relação à abertura) — checar totalViews aqui fazia esse caso
-  // cair no branch !leaderClickRate ("Empate no clique com 0.00%"), sugerindo
-  // enganosamente um empate real no critério principal. Checando o clique,
-  // esse caso cai no branch certo ("Aguardando dados suficientes"). Texto
-  // genérico (não "de abertura") de propósito — code-review do PR #3287
-  // notou que esse branch também cobre o caso opens>0/clicks=0, onde
-  // abertura JÁ existe (às vezes até com líder próprio, ▲ ABERTURA); "de
-  // abertura" ficaria impreciso/contraditório com a própria tabela.
-  //
-  // #3305 (refactor puro, sem mudança de comportamento): `allZero` derivava
-  // de `totalClicks` (campo bruto) enquanto `maxClickRate`/`leaderClickRate`
-  // derivam de `clickRate` — dois cálculos independentes dizendo a mesma
-  // coisa (totalClicks === 0 ⟺ clickRate === 0 sempre que totalDelivered >
-  // 0, garantido por `aggregateAbcSummary`). `allZero` agora deriva de
-  // `maxClickRate`, a MESMA fonte que `pickLeader`/`leaderClickRate` usa —
-  // evita que uma futura migração de métrica desincronize o guard de novo
-  // (a causa raiz do #3281). Decisão do editor (#3305): "1 clique isolado
-  // basta pra declarar vencedor provisório" continua sendo o critério
-  // oficial — nenhum limiar mínimo de amostra foi adicionado aqui.
-  const maxClickRate = allSampled ? sampledRows.reduce((m, r) => Math.max(m, r.clickRate), 0) : 0;
-  const allZero = allSampled && maxClickRate === 0;
-  const statusNote = allZero
-    ? `Aguardando dados suficientes — primeiras horas pós-envio.`
-    : !allSampled
-    ? `Dados insuficientes para comparação — aguardar mais dias de envio.`
-    : !leaderClickRate
-    ? `Empate no clique com ${maxClickRate.toFixed(2)}% — aguardar mais dias de envio.`
-    : `Vencedor provisório por CLIQUE: <strong style="color:${DS.ink}">Célula ${leaderClickRate}</strong> — aguardar checkpoint de análise para decisão final.`;
-
-  return `
-<section class="phase2-section" id="${secId}">
-  <h2 class="section-title">${secTitle}</h2>
-  <p class="section-note">${statusNote}</p>
-  <p class="section-note"><small>Vencedor decidido pelo CLIQUE (click rate = cliques únicos ÷ delivered), não só pela abertura — mesmo critério do Resumo por Audiência (#2976). Open rate <strong>com Apple MPP</strong> (igual à UI da Brevo); entre parênteses, a taxa <strong>sem MPP</strong> (orgânica), exibida só quando todos os dias da célula têm esse dado.</small></p>
-  <div class="table-wrap">
-  <table>
-    <thead>
-      <tr>
-        <th scope="col" title="Célula do teste A/B/C">Célula</th>
-        <th scope="col" title="Soma de entregues dos dias enviados">Delivered (total)</th>
-        <th scope="col" title="Soma de aberturas únicas (com Apple MPP, como na UI da Brevo) dos dias enviados">Opens (total)</th>
-        <th scope="col" title="Open rate agregado com Apple MPP (opens ÷ delivered); entre parênteses, a taxa sem MPP quando disponível">Open rate agr.</th>
-        <th scope="col" title="Cliques únicos ÷ delivered — o &quot;fundo do poço&quot; do engajamento, decide o vencedor real (#2976)">Click rate agr.</th>
-        <th scope="col" title="Dias enviados contabilizados">Dias</th>
-      </tr>
-    </thead>
-    <tbody>${cellRows}</tbody>
-  </table>
-  </div>
 </section>`;
 }

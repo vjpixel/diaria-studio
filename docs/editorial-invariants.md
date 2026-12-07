@@ -4,7 +4,7 @@ Gerado por `npx tsx scripts/list-invariants.ts` a partir de `scripts/lib/invaria
 
 Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada stage. Violations com `severity: error` bloqueiam transição; `warning` só registra.
 
-**Total**: 160 invariants.
+**Total**: 162 invariants.
 
 ## Static (estrutura do repo)
 
@@ -85,6 +85,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `approved-item-removed` | item removido de 01-approved.json no Stage 4 (comparado ao snapshot pós-Stage 1) em vez de só desreferenciado — corrompe o sinal de analyze-bucket-overrides.ts (#8121, warning-only) | #8121 |
 | `box-divulgacao-alt-missing` | slot de box de divulgação com imagem mas sem alt: descritivo no snippet (#4086, warning-only) | #4086 |
 | `box-divulgacao-expiry` | caixa de boxes_divulgacao (slot 0/1/2) com expires: vencido, perto de vencer (≤3 dias) ou malformado, pela data da edição; e caixa vencida PRESENTE no box do slot 1/2 do 02-reviewed.md (#10174, #10214, warning-only) | #10174 |
+| `box-divulgacao-private-claude-link` | box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825) | #14825 |
 | `box-divulgacao-raw-html` | box de divulgação (slot 0-3) do 02-reviewed.md com tag HTML crua (<p>, <a …) — o render escapa e o leitor vê as tags como texto (#12202) | #12202 |
 | `box-divulgacao-runtime-excluded` | slot de boxes_divulgacao aponta pra snippet runtime:false — injetaria conteúdo de doc/referência verbatim (#4504) | #4504 |
 | `box-selection-config-drift` | boxes_divulgacao.slotN trocado no config depois do stitch, sem efeito no render (#9253, warning-only) | #9253 |
@@ -125,6 +126,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `newsletter-intake` | intake completo e scores de todos os links IA (#12188) | #12188 |
 | `no-duplicate-urls-vs-past-editions` | URL editorial de 02-reviewed.md repetida contra os últimos ~30 dias de edições (past-editions.md, #9955) — dedup do Stage 1 não vê itens inseridos/promovidos no gate (#8993, warning-only) | #8993 |
 | `no-trailing-ellipsis` | descrição de item secundário não termina em reticências herdadas da fonte (#2881) | #2881 |
+| `paywall-destaque-conditions` | link pago só em DESTAQUE, com as 3 condições (texto completo lido e confirmado pelo fact-check atual, melhor fonte, linha 'Link pago.'); error fora delas e em qualquer outra seção (#12537) | #12537 |
 | `public-images-md5-matches-local` | hero 2:1 do e-mail (cover/d1_play/d2_2x1/d3_2x1) em 06-public-images.json tem o md5 do arquivo local — troca de destaque não deixa imagem antiga no e-mail (#11252) | #11252 |
 | `public-images-populated` | 06-public-images.json com URLs d1/d2/d3 (#999) | #999 |
 | `raffle-winner-announced` | 1ª edição depois do sorteio ao vivo do erro intencional (raffle.sorteio_do_mes) sem anúncio do ganhador em 02-reviewed.md (#14686, warning-only) | #14686 |
@@ -160,9 +162,9 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `use-melhor-cover-title-en` | capa do carrossel do 4º post (USE MELHOR) com título em inglês — sai sempre em português (#14720, warning-only) | #14720 |
 | `use-melhor-image-key-without-file` | 06-public-images.json com chave um_carousel_* de slide que não existe mais no disco — sobra de carrossel do 4º post com mais slides (#9795, warning-only) | #9795 |
 | `use-melhor-post-item-rendered` | item do 4º post (USE MELHOR) gravado em _internal/use-melhor-post.json saiu do USE MELHOR final — bloqueia o gate até realinhar seleção e ## um (#12898) | #9592 |
+| `use-melhor-sem-tempo` | nenhum item USE MELHOR mostra tempo estimado "(N min)" — warning-only (#14718, antes exigia, #2372; id renomeado no #14777) | #14718 |
 | `use-melhor-sentinel` | itens USE MELHOR sem descrição real (sentinel [DESCRIÇÃO PENDENTE] presente, #2464) | #2464 |
 | `use-melhor-social-source` | Link do ## um corresponde à fonte selecionada (#13927) | #13927 |
-| `use-melhor-tempo` | nenhum item USE MELHOR mostra tempo estimado "(N min)" — warning-only (#14718, antes exigia, #2372) | #14718 |
 | `use-melhor-um-isca` | 4º post (## um, USE MELHOR) fora do padrão de isca — diz quantos itens faltam, promete a lista inteira, chamada sem data ou fora do fim do 3º parágrafo, ou item com marcador de publieditorial sem confirmação no gate — warning-only (#11667) | #11667 |
 
 ## Stage 5 — Publicação (pós-dispatch)

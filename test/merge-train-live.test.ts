@@ -1067,6 +1067,58 @@ describe("runMergeTrain — máquina de estados de ponta a ponta", () => {
     assert.equal(trainHasRealFailure(outcomes), true);
   });
 
+  // #14814: rodada 261204 — `run-merge-train.ts --prs 14799` saiu
+  // `[lock-blocked] ... merge falhou (não-lock): revalidação de Gate 2 falhou
+  // pro PR #14799: condição 1 (CI) não está pass — veredito atual: pending`.
+  // Não havia lock: o CI do PR original ainda rodava.
+  const ciPendingJson = () => ok(JSON.stringify({ statusCheckRollup: [{ __typename: "CheckRun", name: "test", conclusion: null, status: "IN_PROGRESS" }] }));
+  const isRollupFor = (pr: number) => (a: string[]) => a[0] === "pr" && a[1] === "view" && a[2] === String(pr) && a.includes("statusCheckRollup");
+
+  it("#14814: CI de um PR original ainda PENDENTE na revalidação do Gate 2 (lote) vira 'gate2-pendente', nunca 'lock-blocked'", async () => {
+    const runner = fullRunner();
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => {
+      throw new Error("não deveria mergear com CI pendente");
+    });
+    runner.on("gh", isRollupFor(101), ciPendingJson);
+
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101] }, prInfos3.slice(0, 2), { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+    assert.match(outcomes[0].detail, /PR #101/);
+    assert.match(outcomes[0].detail, /reexecutar o trem quando o CI fechar/);
+    assert.doesNotMatch(outcomes[0].detail, /não-lock/);
+    assert.equal(outcomes[0].ciRuns, 1, "o CI do PR-trem rodou e conta");
+    assert.equal(trainHasRealFailure(outcomes), true, "trabalho pendente: exit != 0, como antes");
+  });
+
+  it("#14814: PR solo com CI pendente na revalidação vira 'gate2-pendente' (não 'solo-failed')", async () => {
+    const runner = fullRunner();
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => {
+      throw new Error("não deveria mergear com CI pendente");
+    });
+    runner.on("gh", isRollupFor(100), ciPendingJson);
+
+    const outcomes = await runMergeTrain(runner, { prs: [100] }, [prInfos3[0]], { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => o.status), ["gate2-pendente"]);
+    assert.equal(outcomes[0].ciRuns, 0);
+    assert.equal(trainHasRealFailure(outcomes), true);
+  });
+
+  it("#14814: CI VERMELHO (não pendente) do PR original na revalidação segue no rótulo genérico, sem 'gate2-pendente'", async () => {
+    const runner = fullRunner();
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "create", () => ok("https://github.com/x/y/pull/9001\n"));
+    runner.on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => {
+      throw new Error("não deveria mergear com CI vermelho");
+    });
+    runner.on("gh", isRollupFor(101), () =>
+      ok(JSON.stringify({ statusCheckRollup: [{ __typename: "CheckRun", name: "test", conclusion: "FAILURE", status: "COMPLETED" }] })),
+    );
+
+    const outcomes = await runMergeTrain(runner, { prs: [100, 101] }, prInfos3.slice(0, 2), { sessionId: "s", kind: "develop", mainCwd: MAIN_CWD });
+    assert.deepEqual(outcomes.map((o) => o.status), ["lock-blocked"]);
+    assert.match(outcomes[0].detail, /veredito atual: fail/);
+  });
+
   // #10294: label `retido-para-editor` aplicada por outra trilha DEPOIS da
   // descoberta — a revalidação no instante do merge tira só esse PR e o
   // resto do lote segue (nunca `lock-blocked` pro lote inteiro, nunca merge

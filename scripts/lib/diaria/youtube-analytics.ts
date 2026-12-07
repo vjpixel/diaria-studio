@@ -37,6 +37,7 @@
 import type { FetchLike } from "./youtube-upload.ts";
 import type { ReachSummary, VideoReach } from "./youtube-reach.ts";
 import { renderPautaSection, type EditionPautas } from "./youtube-pauta.ts";
+import { renderThumbAbSection, type ThumbAbTestRecord } from "./youtube-thumb-ab-test.ts";
 
 export const YOUTUBE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly";
 export const YOUTUBE_ANALYTICS_ENDPOINT = "https://youtubeanalytics.googleapis.com/v2/reports";
@@ -721,6 +722,8 @@ export function renderAnalyticsReport(input: {
   searchTerms?: SearchTermLine[];
   /** Pauta por edição (#13195); ausente omite a seção "Horizontais por pauta". */
   pautas?: EditionPautas;
+  /** Testes de capa no lançamento (#13192); ausente ou vazio omite a seção. */
+  thumbAbTests?: ThumbAbTestRecord[];
 }): string {
   const lines: string[] = ["# YouTube Analytics — @diariabr", ""];
   const channel = latestByKey(input.channel, (l) => l.date).sort((a, b) => a.date.localeCompare(b.date));
@@ -760,6 +763,7 @@ export function renderAnalyticsReport(input: {
     lines.push("## Por vídeo", "", "Sem snapshot por vídeo gravado ainda.", "");
   }
   if (input.pautas) lines.push(...renderPautaSection(snap, input.pautas));
+  if (input.thumbAbTests) lines.push(...renderThumbAbSection(input.thumbAbTests, snap));
 
   lines.push("## Total de inscritos do canal", "", "| Dia | Inscritos |", "|---|---:|");
   for (const c of channel) lines.push(`| ${c.date} | ${c.subscriberCount === null ? "?" : fmtInt(c.subscriberCount)} |`);

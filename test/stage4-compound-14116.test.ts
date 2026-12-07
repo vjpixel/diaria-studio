@@ -27,6 +27,7 @@ import {
   POST_HUMANIZER_SNAPSHOT,
   STAGE2_PRE_HUMANIZER,
   CLARICE_NO_SUGGESTIONS_NOTE,
+  CLARICE_NOOP_HINT,
   type ResealDeps,
 } from "../scripts/stage4-social-reseal.ts";
 import type { StepResult } from "../scripts/stage-0-run.ts";
@@ -408,6 +409,63 @@ describe("#14116 stage4-social-reseal seal", () => {
     assert.equal(r.exit, 2);
     assert.equal(calls.length, 1);
     assert.match(r.steps[0].output ?? "", /#11674/);
+  });
+
+  it("#14957: Clarice fora do ar sem flag → exit 2 com hint citando --clarice-unavailable", () => {
+    const noop = { code: 1, stdout: JSON.stringify({ ok: false, step: "clarice", reason: "noop_without_note" }), stderr: "RECUSADO" };
+    const { deps, calls } = rsDeps((s, a) => (a[0] === "--record-run" ? noop : undefined), existing);
+    const r = runSeal(ED, { reason: "r", sections: ["main_d1"] }, deps);
+    assert.equal(r.exit, 2);
+    assert.equal(calls.length, 1, "nada de --write depois da recusa");
+    assert.equal(r.hint, CLARICE_NOOP_HINT);
+    assert.match(r.hint ?? "", /--clarice-unavailable/);
+    assert.match(r.hint ?? "", /--clarice-no-suggestions/);
+    // recusa por outro motivo não ganha a dica
+    const other = runSeal(ED, { reason: "r", sections: [] }, rsDeps((s, a) => (a[0] === "--record-run" ? { code: 1, stderr: "arquivo ausente" } : undefined), existing).deps);
+    assert.equal(other.exit, 2);
+    assert.equal(other.hint, undefined);
+  });
+
+  it("#14957: CLI --clarice-unavailable grava a pendência e sela (com e sem desfecho)", () => {
+    const orig = { log: console.log, error: console.error };
+    console.log = () => {};
+    console.error = () => {};
+    try {
+      const bare = rsDeps(() => undefined, existing);
+      assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r", "--sections", "main_d1", "--clarice-unavailable"], bare.deps), 0);
+      assert.deepEqual(bare.calls[0].args, [
+        "--record-clarice-pending", "--reason", "clarice_unavailable", "--sections", "main_d1", "--edition-dir", ED,
+      ]);
+      assert.deepEqual(bare.calls[1].args.slice(0, 3), ["--write", "--bypass-reason", "r"]);
+      assert.deepEqual(bare.calls[bare.calls.length - 1].args, ["--check", "--edition-dir", ED]);
+
+      const withDetail = rsDeps(() => undefined, existing);
+      assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r", "--clarice-unavailable", "MCP desconectado"], withDetail.deps), 0);
+      assert.deepEqual(withDetail.calls[0].args, [
+        "--record-clarice-pending", "--reason", "clarice_unavailable", "--detail", "MCP desconectado", "--edition-dir", ED,
+      ]);
+
+      for (const argv of [
+        ["seal", "--edition-dir", ED, "--reason", "r", "--clarice-unavailable", "--clarice-no-suggestions"],
+        ["seal", "--edition-dir", ED, "--reason", "r", "--clarice-unavailable", "--clarice-pending", "x"],
+      ]) {
+        const ex = rsDeps(() => undefined, existing);
+        assert.equal(resealMain(argv, ex.deps), 6);
+        assert.equal(ex.calls.length, 0);
+      }
+    } finally {
+      console.log = orig.log;
+      console.error = orig.error;
+    }
+  });
+
+  it("#14957: a recusa do --record-run --step clarice cita o caminho da Clarice fora do ar", () => {
+    const src = readFileSync(resolve(ROOT, "scripts/check-humanizer-social.ts"), "utf8");
+    const i = src.indexOf("nada prova que a Clarice rodou");
+    assert.ok(i > 0);
+    const msg = src.slice(i, i + 700);
+    assert.match(msg, /--record-clarice-pending --reason clarice_unavailable/);
+    assert.match(msg, /--clarice-unavailable/);
   });
 
   it("--write com exit 4 (seção sem prova) → exit 3, sem lints", () => {

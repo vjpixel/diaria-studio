@@ -236,7 +236,7 @@ describe("planWave() → detectExistingWaveForSendDate: wiring ponta-a-ponta (#5
         dates: [sendDate],
         dbPath: ":memory:",
         dashboardUrl: "https://fake-dashboard.example",
-        lockedSubject: "assunto travado", // simplifica o teste A/B/C — fora do escopo deste teste.
+        subject: "assunto do ciclo", // #14710 — assunto explícito, nunca lido do data/ real.
         novosStateBaseDir: "/tmp/clarice-novos-state-inexistente-5064-integration-test",
         fetchImpl: fetchImplDashboard,
       });

@@ -102,7 +102,7 @@ async function setupAndRun(opts: {
       dates: ["2026-09-03"],
       dbPath,
       dashboardUrl: "https://fake-dashboard.example",
-      lockedSubject: "assunto travado",
+      subject: "assunto do ciclo",
       novosStateBaseDir: "/tmp/clarice-novos-state-inexistente-6831",
       segmentsBaseDir: dir,
       fetchImpl: fetchImplDashboard,

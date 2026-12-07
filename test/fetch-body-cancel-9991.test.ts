@@ -211,7 +211,7 @@ describe("fetch-source-text cancela o corpo descartado (#9991)", () => {
 });
 
 describe("clarice-plan-wave cancela o corpo de erro do dashboard (#10022)", () => {
-  const base = { cycle: "2610-11", dates: ["2026-10-12"], dbPath: "/nao/existe.db", dashboardUrl: "https://dash.example", lockedSubject: null };
+  const base = { cycle: "2610-11", dates: ["2026-10-12"], dbPath: "/nao/existe.db", dashboardUrl: "https://dash.example", subject: null };
   it("429 (transitório) cancela o corpo e lança TransientDashboardError", async () => {
     const t = trackedResponse(429, { "content-type": "application/json" });
     await assert.rejects(planWave({ ...base, fetchImpl: (async () => t.res) as typeof fetch }), TransientDashboardError);

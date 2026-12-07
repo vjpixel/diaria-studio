@@ -16,7 +16,9 @@ import {
   SELF_REVIEW_MARKER,
   DEFAULT_EFFORT,
   EFFORT_DIFF_LINE_THRESHOLD,
+  MAX_EFFORT_DIFF_LINE_THRESHOLD,
   OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD,
+  REVIEW_FLEET_HIGH,
   extractCreatedPrUrl,
   isGhPrCreateCommand,
   shouldEmitReviewInstruction,
@@ -216,15 +218,17 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
   }
 
   it("pondera apenas test/ pela metade nos dois limiares (#14112)", () => {
-    for (const [branch, threshold] of [
-      ["develop/fix-14112", EFFORT_DIFF_LINE_THRESHOLD],
-      ["overnight/fix-14112", OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD],
+    // #14931: no caminho geral, acima do limiar de 500 a faixa é `high`
+    // (até 1500); no overnight segue `max` a partir de 1000.
+    for (const [branch, threshold, above] of [
+      ["develop/fix-14112", EFFORT_DIFF_LINE_THRESHOLD, "high"],
+      ["overnight/fix-14112", OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD, "max"],
     ] as const) {
       for (const [codeLines, testLines, expected] of [
         [200, (threshold - 200) * 2 - 1, "low"], // meia linha abaixo
-        [200, (threshold - 200) * 2, "max"],
+        [200, (threshold - 200) * 2, above],
         [0, threshold * 2 - 1, "low"],
-        [0, threshold * 2, "max"], // teste grande ainda recebe fleet
+        [0, threshold * 2, above], // teste grande ainda recebe review multi-agente
       ] as const) {
         const diff = JSON.stringify({
           additions: codeLines + testLines - 1, deletions: 1,
@@ -246,7 +250,8 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
       [{ path: "test/example.ts", additions: 100, deletions: 0 }], // 600 omitidas
     ]) {
       const diff = JSON.stringify({ additions: 700, deletions: 0, files });
-      assert.equal(resolveEffort("https://github.com/o/r/pull/1", makeExecFn({ diff }), noActiveRound).effort, "max");
+      // 700 linhas sem desconto → faixa `high` (#14931); com desconto seriam 350 → `low`.
+      assert.equal(resolveEffort("https://github.com/o/r/pull/1", makeExecFn({ diff }), noActiveRound).effort, "high");
     }
   });
 
@@ -291,14 +296,13 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
     assert.equal(result.reason, "diff_pequeno");
   });
 
-  it("diff exatamente no limiar (500 linhas, #5420) → NÃO é pequeno (limiar é exclusivo), resolve max/DEFAULT_EFFORT explícito por tamanho", () => {
+  it("diff exatamente no limiar (500 linhas, #5420) → NÃO é pequeno (limiar é exclusivo), resolve high por tamanho (#14931)", () => {
     const execFn = makeExecFn({
       diff: JSON.stringify({ additions: EFFORT_DIFF_LINE_THRESHOLD, deletions: 0 }),
     });
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
-    assert.equal(result.effort, "max");
-    assert.equal(result.effort, DEFAULT_EFFORT);
-    assert.equal(result.reason, "diff_grande");
+    assert.equal(result.effort, "high");
+    assert.equal(result.reason, "diff_medio");
   });
 
   // #5420: os dois lados concretos do limiar de 500 pedidos na decisão do
@@ -315,15 +319,15 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
     assert.equal(result.reason, "diff_pequeno");
   });
 
-  it("diff de 600 linhas (#5420, acima do limiar de 500) → max", () => {
+  it("diff de 600 linhas (#5420, acima do limiar de 500) → high (#14931)", () => {
     const execFn = makeExecFn({ diff: JSON.stringify({ additions: 400, deletions: 200 }) });
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
-    assert.equal(result.effort, "max");
-    assert.equal(result.reason, "diff_grande");
+    assert.equal(result.effort, "high");
+    assert.equal(result.reason, "diff_medio");
   });
 
-  it("diff grande com tamanho conhecido (1000 linhas) → max, reason diff_grande (distinto de default)", () => {
-    const execFn = makeExecFn({ diff: JSON.stringify({ additions: 700, deletions: 300 }) });
+  it("diff grande com tamanho conhecido (2000 linhas) → max, reason diff_grande (distinto de default)", () => {
+    const execFn = makeExecFn({ diff: JSON.stringify({ additions: 1400, deletions: 600 }) });
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
     assert.equal(result.effort, "max");
     assert.equal(result.warning, null);
@@ -479,10 +483,19 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
       assert.equal(result.effort, "low");
     });
 
-    it("geral grande (700 >= 500) → max", () => {
+    it("geral médio (700 >= 500) → high (#14931)", () => {
       const result = resolveEffort(
         "https://github.com/o/r/pull/1",
         execFnFor("develop/fix-1\n", { additions: 700, deletions: 0 }),
+        noActiveRound,
+      );
+      assert.equal(result.effort, "high");
+    });
+
+    it("geral grande (1700 > 1500) → max (#14931)", () => {
+      const result = resolveEffort(
+        "https://github.com/o/r/pull/1",
+        execFnFor("develop/fix-1\n", { additions: 1700, deletions: 0 }),
         noActiveRound,
       );
       assert.equal(result.effort, "max");
@@ -493,7 +506,7 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
     // CONTINUA `low` agora — só porque 900 < 1000 (limiar overnight), não
     // porque overnight ainda ignora o tamanho. Um diff nessa mesma faixa no
     // caminho geral já seria `max` (900 >= 500).
-    it("900 linhas: overnight → low, geral → max (a mesma assimetria de limiar, não mais uma isenção total)", () => {
+    it("900 linhas: overnight → low, geral → high (a mesma assimetria de limiar, não mais uma isenção total)", () => {
       const diff = { additions: 900, deletions: 0 };
       const overnight = resolveEffort(
         "https://github.com/o/r/pull/1",
@@ -502,8 +515,87 @@ describe("resolveEffort — effort por tamanho de diff (#4813, generaliza #4243;
       );
       const geral = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", diff), noActiveRound);
       assert.equal(overnight.effort, "low");
-      assert.equal(geral.effort, "max");
+      assert.equal(geral.effort, "high");
     });
+  });
+});
+
+// #14931 (261206): decisão do editor — o caminho GERAL tem três faixas:
+// < 500 → low (1 agente); 500 a 1500 inclusive → high (2 agentes); > 1500 ou
+// tamanho desconhecido → max (frota de 5). Bordas travadas com números
+// LITERAIS (não relativos às constantes), pra uma troca de constante não
+// mascarar regressão na regra. O overnight não muda (limiar 1000, low/max).
+describe("resolveEffort — três faixas do caminho geral (#14931)", () => {
+  function execFnFor(branch: string, diff: Record<string, unknown> | null) {
+    return (_cmd: string, args: string[]) => {
+      if (args.includes("additions,deletions,files")) {
+        if (diff === null) throw new Error("gh pr view --json additions,deletions,files failed");
+        return JSON.stringify(diff);
+      }
+      return branch;
+    };
+  }
+  const geral = (lines: number) =>
+    resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-14931\n", { additions: lines, deletions: 0 }), noActiveRound);
+
+  it("constantes: 500 e 1500", () => {
+    assert.equal(EFFORT_DIFF_LINE_THRESHOLD, 500);
+    assert.equal(MAX_EFFORT_DIFF_LINE_THRESHOLD, 1500);
+    assert.equal(OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD, 1000);
+  });
+
+  for (const [lines, effort, reason] of [
+    [499, "low", "diff_pequeno"],
+    [500, "high", "diff_medio"],
+    [1000, "high", "diff_medio"],
+    [1500, "high", "diff_medio"],
+    [1501, "max", "diff_grande"],
+  ] as const) {
+    it(`${lines} linhas → ${effort} (${reason})`, () => {
+      const result = geral(lines);
+      assert.equal(result.effort, effort);
+      assert.equal(result.reason, reason);
+      assert.equal(result.warning, null);
+    });
+  }
+
+  it("deletions contam na soma: 1000 + 500 → high; 1000 + 501 → max", () => {
+    const at = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", { additions: 1000, deletions: 500 }), noActiveRound);
+    const over = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", { additions: 1000, deletions: 501 }), noActiveRound);
+    assert.equal(at.effort, "high");
+    assert.equal(over.effort, "max");
+  });
+
+  it("peso 0,5 de test/ (#14112) vale igual: 1500 ponderadas → high; 1500,5 → max", () => {
+    const mk = (testLines: number) => ({
+      additions: 1000 + testLines, deletions: 0,
+      files: [
+        { path: "scripts/a.ts", additions: 1000, deletions: 0 },
+        { path: "test/a.test.ts", additions: testLines, deletions: 0 },
+      ],
+    });
+    const at = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", mk(1000)), noActiveRound);
+    const over = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", mk(1001)), noActiveRound);
+    assert.equal(at.effort, "high");
+    assert.equal(over.effort, "max");
+  });
+
+  it("tamanho desconhecido no caminho geral → max (fail-safe), reason default", () => {
+    const result = resolveEffort("https://github.com/o/r/pull/1", execFnFor("develop/fix-1\n", null), noActiveRound);
+    assert.equal(result.effort, "max");
+    assert.equal(result.effort, DEFAULT_EFFORT);
+    assert.equal(result.reason, "default");
+  });
+
+  it("overnight NÃO ganha a faixa high: 999 → low, 1000/1500 → max", () => {
+    const on = (lines: number) =>
+      resolveEffort("https://github.com/o/r/pull/1", execFnFor("overnight/fix-1\n", { additions: lines, deletions: 0 }), noActiveRound).effort;
+    assert.equal(on(999), "low");
+    assert.equal(on(1000), "max");
+    assert.equal(on(1500), "max");
+    // sessão overnight ativa (sem prefixo) segue a mesma regra
+    const ativa = resolveEffort("https://github.com/o/r/pull/1", execFnFor("fix-x\n", { additions: 1200, deletions: 0 }), activeRound);
+    assert.equal(ativa.effort, "max");
   });
 });
 
@@ -695,6 +787,24 @@ describe("buildReviewInstruction — agentes do pr-review-toolkit (#4234)", () =
     }
   });
 
+  // #14931: `high` = code-reviewer + silent-failure-hunter, e nenhum dos
+  // outros 3 analisadores (reservados ao `max`).
+  it("effort=high dispatcha 2 agentes em paralelo, só code-reviewer + silent-failure-hunter (#14931)", () => {
+    assert.deepEqual(REVIEW_FLEET_HIGH, ["pr-review-toolkit:silent-failure-hunter"]);
+    const msg = buildReviewInstruction(PR, "high");
+    assert.match(msg, /HIGH effort/);
+    assert.match(msg, /TWO Agents IN PARALLEL/);
+    assert.match(msg, /pr-review-toolkit:code-reviewer → "opus"/);
+    assert.match(msg, /pr-review-toolkit:silent-failure-hunter → "opus"/);
+    assert.doesNotMatch(msg, /ULTRACODE|MAXIMUM effort/);
+    assert.doesNotMatch(msg, /ONE Agent/);
+    for (const agent of REVIEW_FLEET_MAX.filter((a: string) => !REVIEW_FLEET_HIGH.includes(a))) {
+      // os 3 restantes só aparecem na lista do "Do NOT dispatch", nunca no mapa de modelo
+      assert.ok(!msg.includes(`${agent} →`), `high não deveria dispatchar ${agent}`);
+    }
+    assert.match(msg, /Do NOT dispatch the other fleet analyzers/);
+  });
+
   it("effort=max dispatcha o fleet completo em paralelo", () => {
     const msg = buildReviewInstruction(PR, "max");
     assert.match(msg, /IN PARALLEL/);
@@ -709,7 +819,7 @@ describe("buildReviewInstruction — agentes do pr-review-toolkit (#4234)", () =
   // deixaria a PR sem review nenhum, em silêncio — a regressão exata que o
   // #4034 documentou como "degradação de qualidade invisível".
   it("todo effort carrega o fallback pro general-purpose com rubrico inline", () => {
-    for (const effort of ["low", "max"]) {
+    for (const effort of ["low", "high", "max"]) {
       const msg = buildReviewInstruction(PR, effort);
       assert.match(msg, /Agent type \.\.\. not found/);
       assert.match(msg, /general-purpose/);
@@ -727,13 +837,17 @@ describe("buildReviewInstruction — agentes do pr-review-toolkit (#4234)", () =
     assert.match(max, /Keep MAXIMUM depth in that degraded path too/);
     assert.doesNotMatch(low, /Keep MAXIMUM depth/);
     assert.match(max, /read every changed file, not just the diff hunks/);
+    // #14931: o fallback de `high` também guarda profundidade própria.
+    const high = buildReviewInstruction(PR, "high");
+    assert.match(high, /Keep HIGH depth in that degraded path too/);
+    assert.doesNotMatch(high, /Keep MAXIMUM depth/);
   });
 
   // O agente do plugin tem toolset completo e revisa `git diff` unstaged por
   // default — duas armadilhas: revisar o diff errado, e churnar um checkout
   // compartilhado com o coordenador (incidentes 260703/260708).
   it("todo effort exige escopo de diff explícito e agente read-only", () => {
-    for (const effort of ["low", "max"]) {
+    for (const effort of ["low", "high", "max"]) {
       const msg = buildReviewInstruction(PR, effort);
       assert.match(msg, /UNSTAGED changes, which are not this PR/);
       assert.match(msg, /READ-ONLY/);
@@ -977,10 +1091,10 @@ describe("resolveEffort — campo `reason` (#4252)", () => {
     assert.equal(result.reason, "diff_pequeno");
   });
 
-  it("branch normal, sem rodada ativa, diff grande CONHECIDO (≥ limiar) → max, reason diff_grande", () => {
+  it("branch normal, sem rodada ativa, diff grande CONHECIDO (> 1500, #14931) → max, reason diff_grande", () => {
     const execFn = (_cmd: string, args: string[]) =>
       args.includes("additions,deletions,files")
-        ? JSON.stringify({ additions: 700, deletions: 300 })
+        ? JSON.stringify({ additions: 1400, deletions: 600 })
         : "develop/fix-4813\n";
     const result = resolveEffort("https://github.com/o/r/pull/1", execFn, noActiveRound);
     assert.equal(result.effort, DEFAULT_EFFORT);
@@ -1174,16 +1288,28 @@ describe("resolveEffort + logEffortDecision — cenários fim-a-fim (#4252)", ()
     assert.deepEqual(event.details, { pr: "101", effort: "low", motivo: "diff_pequeno", agentes: 1 });
   });
 
-  it("branch normal com diff grande CONHECIDO (≥ limiar, #4813/#5420), sem rodada ativa → max, evento loga motivo=diff_grande agentes=5", () => {
+  it("branch normal com diff grande CONHECIDO (> 1500, #14931), sem rodada ativa → max, evento loga motivo=diff_grande agentes=5", () => {
     const root = freshRoot();
     const execFn = (_cmd: string, args: string[]) =>
       args.includes("additions,deletions,files")
-        ? JSON.stringify({ additions: 700, deletions: 300 })
+        ? JSON.stringify({ additions: 1400, deletions: 600 })
         : "fix-something-manual\n";
     const effort = runAndLog("https://github.com/o/r/pull/102", execFn, noActiveRound, root);
     assert.equal(effort, "max");
     const event = readLoggedEvent(root);
     assert.deepEqual(event.details, { pr: "102", effort: "max", motivo: "diff_grande", agentes: 5 });
+  });
+
+  it("branch normal com diff médio (500 a 1500, #14931) → high, evento loga motivo=diff_medio agentes=2", () => {
+    const root = freshRoot();
+    const execFn = (_cmd: string, args: string[]) =>
+      args.includes("additions,deletions,files")
+        ? JSON.stringify({ additions: 700, deletions: 300 })
+        : "develop/fix-14931\n";
+    const effort = runAndLog("https://github.com/o/r/pull/104", execFn, noActiveRound, root);
+    assert.equal(effort, "high");
+    const event = readLoggedEvent(root);
+    assert.deepEqual(event.details, { pr: "104", effort: "high", motivo: "diff_medio", agentes: 2 });
   });
 
   it("estado indeterminado (gh indisponível) → max, evento loga motivo=estado_indeterminado agentes=5", () => {
@@ -1270,7 +1396,7 @@ describe("resolveEffort — checkRoundActive DEFAULT real, fim-a-fim (#5161 item
       const execFn = (_cmd: string, args: string[]) => {
         if (args[0] === "pr" && args[1] === "view" && args.includes("headRefName")) return "fix-manual\n";
         if (args[0] === "pr" && args[1] === "view" && args.includes("additions,deletions,files")) {
-          return JSON.stringify({ additions: 700, deletions: 300 }); // diff grande, evita cair em diff_pequeno
+          return JSON.stringify({ additions: 1400, deletions: 600 }); // diff grande (> 1500), evita diff_pequeno/diff_medio
         }
         throw new Error(`execFn inesperado neste teste: ${args.join(" ")}`);
       };

@@ -196,7 +196,7 @@ describe("buildFlatCardTexts (#5330 — textos dos slides sem foto, por modo)", 
     // do último slide dos carrosséis diários.
     const { cta } = buildFlatCardTexts("highlights", ["260810"]);
     assert.deepEqual(cta, buildDailyCarouselCtaText());
-    assert.equal(cta.kicker, "Assine grátis, direto no seu e-mail");
+    assert.equal(cta.kicker, "Newsletter grátis"); // #14841
   });
 });
 
@@ -2534,9 +2534,12 @@ describe("main(): dispatch mockado", () => {
       // 2 chamadas: cover em layout fixo 84px (nunca `{ mode: "fill" }`, o
       // default pré-#8480) e cta no MESMO layout do carrossel diário (62px,
       // pedido do editor 25/10/2026 — o card final é idêntico ao do diário).
-      assert.equal(receivedLayouts.length, 2);
+      // #14859: 3ª chamada = CTA da variante do TikTok ("Assine em
+      // diar.ia.br"), no mesmo layout do CTA diário.
+      assert.equal(receivedLayouts.length, 3);
       assert.deepEqual(receivedLayouts[0], { mode: "fixed", size: 84, charWidthRatio: 0.62 });
       assert.deepEqual(receivedLayouts[1], DAILY_CAROUSEL_LAYOUT);
+      assert.deepEqual(receivedLayouts[2], DAILY_CAROUSEL_LAYOUT);
     });
 
     it("cards internos (com foto): SEMPRE fontSize=62 embutido na URL do card de notícia, mesmo com títulos curtos que ANTES subiriam pra até 88px", async () => {
@@ -2824,7 +2827,7 @@ describe("main(): dispatch mockado", () => {
   });
 
   describe("#8052: LinkedIn — wiring real do dispatch (mecanismo já existia desde #8083)", () => {
-    it("sucesso — LinkedIn recebe o MESMO carrossel do Instagram/Facebook/Threads, reusando LITERALMENTE fbCaption (nenhum formatLinkedInWeekly)", async () => {
+    it("sucesso — LinkedIn recebe o MESMO carrossel do Instagram/Facebook/Threads, reusando fbCaption com só a URL do arquivo trocada (toLinkedInWeeklyCaption)", async () => {
       const saturday = new Date(2027, 11, 25);
       const saturdayStr = aammddOf(saturday);
       const dir = setupEdition(editionsRoot, "271220", [{ n: 1, title: "Único", url: "https://exemplo.com/unico" }]);
@@ -2860,7 +2863,10 @@ describe("main(): dispatch mockado", () => {
       // fbCaption inclui link CLICÁVEL no corpo (diferente da convenção do
       // publisher diário do LinkedIn, que nunca coloca URL no corpo) —
       // divergência aceita explicitamente pelo editor.
-      assert.match(capturedByChannel.linkedin.text, /diar\.ia\.br\/\?utm_source=facebook/);
+      // #14846: o texto é o do Facebook, mas o link de arquivo leva o UTM
+      // do LinkedIn — clique do LinkedIn nunca pode cair na conta do Facebook.
+      assert.match(capturedByChannel.linkedin.text, /diar\.ia\.br\/\?utm_source=linkedin&utm_medium=organic_social&utm_campaign=weekly-archive/);
+      assert.doesNotMatch(capturedByChannel.linkedin.text, /utm_source=facebook/);
       // MESMO carrossel de imagens que Instagram/Threads recebem.
       assert.deepEqual(capturedByChannel.linkedin.image_urls, capturedByChannel.instagram.image_urls);
       assert.equal(capturedByChannel.linkedin.image_url, null);

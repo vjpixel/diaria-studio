@@ -21,8 +21,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   renderDashboardHtml,
-  renderAbcAudienceSection,
-  aggregateAbcByAudience,
   renderMethodologyNote,
   renderMonthlyTotalsSection,
   renderEngagementCohortsSection,
@@ -68,28 +66,9 @@ test("#3092: CSS tem regra .phase2-section + .phase2-section com margem/borda ma
 });
 
 // ---------------------------------------------------------------------------
-// h4 rebaixado (Agregada/Fria/Quente)
+// .subsection-title (os h4 Agregada/Fria/Quente do Resumo A/B/C saíram no
+// #14710; a classe segue nos subtítulos do experimento de CTA)
 // ---------------------------------------------------------------------------
-
-test("#3092: h4 'Agregada'/'Fria'/'Quente' usa class=\"subsection-title\", não style inline", () => {
-  const cycle = "2606-07";
-  const cold = [
-    makeCampaign(1, "cold 2606-07 — A: s", "2026-07-05T09:00:00Z"),
-    makeCampaign(2, "cold 2606-07 — B: s", "2026-07-05T09:01:00Z"),
-    makeCampaign(3, "cold 2606-07 — C: s", "2026-07-05T09:02:00Z"),
-  ];
-  const warm = [
-    makeCampaign(4, "Clarice News 2606-07 — A: s", "2026-07-03T06:00:00Z"),
-    makeCampaign(5, "Clarice News 2606-07 — B: s", "2026-07-03T06:01:00Z"),
-    makeCampaign(6, "Clarice News 2606-07 — C: s", "2026-07-03T06:02:00Z"),
-  ];
-  const result = aggregateAbcByAudience([...cold, ...warm], cycle);
-  const html = renderAbcAudienceSection(cycle, result);
-  assert.match(html, /<h4 class="subsection-title">Agregada \(Fria \+ Quente\)<\/h4>/);
-  assert.match(html, /<h4 class="subsection-title">Fria \(nunca recebeu\)<\/h4>/);
-  assert.match(html, /<h4 class="subsection-title">Quente \(já engajada\)<\/h4>/);
-  assert.doesNotMatch(html, /<h4 style="margin:16px 0 4px 0;">/, "não deve mais usar o style inline antigo");
-});
 
 test("#3092: .subsection-title tem tratamento tipo <th> (uppercase, opacity, letter-spacing), sem cor nova", () => {
   const html = renderDashboardHtml([]);

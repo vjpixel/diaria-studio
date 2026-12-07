@@ -21,6 +21,7 @@ import { computeIntakeFingerprint, reviewedEntries } from "./lib/newsletter-inta
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { buildNewsletterConsensus, consensusUnscoredArticles, renderNewsletterConsensus, renderNewsletterConsensusSummary, type ConsensusFunnel, type ConsensusFunnelItem } from "./lib/newsletter-consensus.ts";
 import { buildMultiCited, renderMultiCitedSection } from "./lib/newsletter-multi-cited.ts";
+import { renderNewsletterIntakeGateBlock } from "./lib/stage4-newsletter-blocks.ts";
 import { linkMissing, linkMissingBlocks, linkMissingScore, linkMissingTitle, OUT_OF_EDITION } from "./lib/newsletter-intake-link-rules.ts";
 
 export interface IntakeThread extends CapturedThread { capture_error?: string }
@@ -200,6 +201,9 @@ export function buildIntake(threads: IntakeThread[], registry: SenderRegistry, s
     consensusAlwaysSenders(registry));
   return {rows, links, newsletter_consensus: consensus, cited_multi: citedMulti, pending_senders: [...pendingSenders].sort(), discovery, fingerprint_keys: [...fingerprintKeys].sort()};
 }
+/** Arquivos de `_internal/` lidos como `removals` (motivo de saída de cada link). */
+export const INTAKE_REMOVAL_FILES: readonly string[] = ["tmp-dedup-output.json", "tmp-filtered.json", "tmp-dates-reviewed.json",
+  "dedup-intra-edition-stats.json", "01-same-fact-removed.json", "02-caps-removed.json"];
 function json(path: string): unknown { return JSON.parse(readFileSync(path, "utf8")); }
 /** #14615: funil do Stage 1 para o Status do resumo do gate 4; ausente/ilegível vira aviso, nunca erro. */
 export function readConsensusFunnel(path: string): ConsensusFunnel {
@@ -394,7 +398,9 @@ export function main(argv = process.argv.slice(2)): void {
   const fetchFailures = readFetchFailures(internal);
   const result = buildIntake(threads, loadSenderRegistry(registryPath), scores, pool, final, config?.newsletter_auto_capture?.always_consider_senders, metadata,
     {discovered: discoveredRead.threads, bulkDomains, failedThreads, fetchFailures,
-      removals: ["tmp-dedup-output.json", "tmp-filtered.json", "tmp-dates-reviewed.json", "dedup-intra-edition-stats.json", "01-same-fact-removed.json"]
+      // #14916: 02-caps-removed.json (= CAPS_REMOVED_FILE de lib/apply-stage2-caps.ts) traz o motivo
+      // dos cortes do Stage 2 (radar-cap, model-card, domain-limit, global-cap...).
+      removals: [...INTAKE_REMOVAL_FILES]
         .flatMap((f) => { const data = optional(resolve(internal, f)) as {removed?: unknown} | undefined;
           return collectItems(Array.isArray(data) ? data : data?.removed); })});
   // #12188 item 3: depois do buildIntake — a impressão digital do 02-reviewed.md
@@ -443,6 +449,9 @@ export function main(argv = process.argv.slice(2)): void {
     "", "| Score | Título | Newsletter | Destino | URL |", "| --- | --- | --- | --- | --- |",
     ...result.links.map((l) => `| ${scoreCell(l)} | ${cell(l.title)} | ${cell(l.newsletter)} | ${cell(l.destino)} | ${cell(l.url)} |`)];
   writeFileSync(resolve(internal, "newsletter-intake-gate.md"), report.join("\n") + "\n");
+  // #14917: bloco do gate copiado literalmente para `{newsletter_intake_block}` (stage4-newsletter-blocks.ts).
+  writeFileSync(resolve(internal, "newsletter-intake-gate-block.md"), renderNewsletterIntakeGateBlock({threads: result.rows.length, links: result.links.length,
+    multiCitedLines: renderMultiCitedSection(result.cited_multi), pendingSenders: result.pending_senders, fullTablePath: resolve(internal, "newsletter-intake-gate.md")}).join("\n") + "\n");
   console.log(JSON.stringify({threads: result.rows.length, links: result.links.length, cited_multi: result.cited_multi.length, missing_scores: result.links.filter((l) => l.score === null).length, missing_titles: result.links.filter((l) => !l.title.trim() || l.title.startsWith("(newsletter:")).length,
     blocking_missing: blocking.length, fetch_failed: fetchFailedLinks.length, out_of_pool_missing: outOfPool.length, scored_untitled_out_of_edition: scoredUntitled.length,
     pending_senders: result.pending_senders, discovery: {...result.discovery, oferecidos: result.discovery.oferecidos.length}, warnings}));

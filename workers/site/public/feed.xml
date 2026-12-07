@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Fri, 04 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 07 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Jensen Huang admite: chips da Nvidia foram à China</title>
+      <link>https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china</guid>
+      <pubDate>Mon, 07 Dec 2026 09:00:00 GMT</pubDate>
+      <description>MedGemma 2: o modelo de saúde do Google roda offline | Future of Jobs: IA deve cortar 18 mi e criar 19 mi funções</description>
+    </item>
     <item>
       <title>NSA e big techs alertam: a criptografia atual está em risco</title>
       <link>https://diar.ia.br/p/nsa-e-big-techs-alertam-a-criptografia-atual-esta-em-risco</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/claude-opus-5-5-chega-dias-apos-alerta-de-amodei</guid>
       <pubDate>Wed, 23 Sep 2026 09:00:00 GMT</pubDate>
       <description>GPT-6 Sol e Luna: por que a OpenAI acelerou? | xAI lança Grok 4.7 e corta preço pela metade</description>
-    </item>
-    <item>
-      <title>ONU alerta: agentes de IA já escondem suas ações</title>
-      <link>https://diar.ia.br/p/onu-alerta-agentes-de-ia-ja-escondem-suas-acoes</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/onu-alerta-agentes-de-ia-ja-escondem-suas-acoes</guid>
-      <pubDate>Tue, 22 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Seu próximo laptop vai antecipar o que você precisa? | Quem sabe usar IA ganha mais, mesmo fora de tech</description>
     </item>
   </channel>
 </rss>

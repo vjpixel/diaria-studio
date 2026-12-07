@@ -54,7 +54,8 @@
  *       verify-social-worker-dispatch.ts + reconcile-social-permalinks.ts,
  *       que confere no feed da conta, #13009) — 100% script, sem MCP.
  *   0l. check-prev-social-status.ts (`--json`) — 100% script; vira nota só
- *       com findings (#13008).
+ *       com findings (#13008). `--weekly-root data/weekly` (#14982) também
+ *       acusa o carrossel semanal do TikTok adiado e nunca reexecutado.
  *   0o. Entrega por provedor (#7021, reduzido em #7402) —
  *       find-last-edition-with-kit.ts resolve a edição anterior com canal Kit
  *       despachado; kit-provider-split.ts --edition mede entrega/abertura por
@@ -153,7 +154,12 @@ import { CAPTURE_EMPTY_MESSAGE, evaluateCaptureYield } from "./lib/newsletter-ca
 import { type CaptureFailureSentinel, captureFailedSentinelPath } from "./lib/newsletter-capture-failure.ts";
 import { approvedSenders, classifySender, resolveSenderRegistry, type SenderRegistry } from "./lib/newsletter-senders.ts";
 import { EXIT_HISTORY_MANIFEST_REL_PATH, exitHistoryDrainStatus } from "./lib/beehiiv-exit-history.ts";
-import { formatPrevSocialSummary, type PrevSocialReport } from "./lib/prev-social-status.ts";
+import {
+  formatPrevSocialSummary,
+  formatWeeklyDeferredSummary,
+  type PrevSocialReport,
+  type WeeklyDeferredFinding,
+} from "./lib/prev-social-status.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
 
 // Mesma disciplina do #4983 (clarice-novos-run.ts) — carregar .env ANTES de
@@ -512,6 +518,16 @@ export function prevSocialStatusNote(json: Partial<PrevSocialReport> | undefined
     { findings, terminalByDesign: json?.terminalByDesign ?? 0, total: json?.total ?? findings.length },
     prevEdition || "?",
   );
+  return summary ? `⚠️  0l — ${summary}` : null;
+}
+
+/** JSON do `check-prev-social-status.ts --json` (#14982: `weekly_findings`). */
+export type PrevSocialStatusJson = Partial<PrevSocialReport> & { weekly_findings?: WeeklyDeferredFinding[] };
+
+/** #14982 — nota do carrossel semanal adiado; `null` sem achado ou JSON ausente. */
+export function weeklyDeferredStatusNote(json: PrevSocialStatusJson | undefined): string | null {
+  const findings = Array.isArray(json?.weekly_findings) ? json.weekly_findings : [];
+  const summary = formatWeeklyDeferredSummary(findings);
   return summary ? `⚠️  0l — ${summary}` : null;
 }
 
@@ -1247,22 +1263,37 @@ async function runContinue(deps: Stage0RunDeps, opts: Stage0RunOptions, report: 
     // skip mesmo com o token presente no `.env`, porque `hasEnv` também lê
     // `process.env` deste processo, que não carrega `.env` sozinho).
     softStep(deps, report, "verify-twitter-posts (0k)", "scripts/verify-twitter-posts.ts", ["--edition-dir", `${prevDir}/`]);
+    // #14859: carrosséis do TikTok pela Buffer — promove a `published` só com o
+    // link público do post, e a `failed` com o erro da Buffer (fail-soft).
+    softStep(deps, report, "verify-tiktok-posts (0k)", "scripts/verify-tiktok-posts.ts", ["--edition-dir", `${prevDir}/`]);
   }
 
   // --- 0l: status determinístico de social da edição anterior ---
   const prevSocialArgs = prevDir ? ["--prev-dir", prevDir, "--prev-edition", prevDir.split(/[\\/]/).pop() ?? ""] : ["--prev-dir", "", "--prev-edition", ""];
-  const prevStatusResult = deps.exec("scripts/check-prev-social-status.ts", [...prevSocialArgs, "--json"]);
+  // #14982: o carrossel semanal do TikTok também é adiado (`deferred_lead`) e
+  // só uma 2ª rodada do Passo 4b da retro semanal o agenda; sem este alarme,
+  // nada avisava que ela não aconteceu.
+  const weeklyRoot = resolve(deps.rootDir, "data", "weekly");
+  const prevStatusResult = deps.exec("scripts/check-prev-social-status.ts", [...prevSocialArgs, "--weekly-root", weeklyRoot, "--json"]);
   if (prevStatusResult.code !== 0) {
     logEvent(deps, opts.edition, "warn", "check-prev-social-status falhou — status social da edição anterior não verificado", {
       details: { code: prevStatusResult.code },
     });
     report.note(`⚠️  0l — check-prev-social-status.ts falhou (exit ${prevStatusResult.code}): status social da edição anterior não verificado, sem alerta possível.`);
   }
-  const prevStatusJson = parseStepJson<Partial<PrevSocialReport>>(prevStatusResult.stdout);
+  const prevStatusJson = parseStepJson<PrevSocialStatusJson>(prevStatusResult.stdout);
   const prevStatusNote = prevSocialStatusNote(prevStatusJson, prevSocialArgs[3] ?? "");
   if (prevStatusNote) {
     logEvent(deps, opts.edition, "warn", "edição anterior tem posts sociais que exigem atenção", { details: prevStatusJson, informational: true });
     report.note(prevStatusNote);
+  }
+  const weeklyDeferredNote = weeklyDeferredStatusNote(prevStatusJson);
+  if (weeklyDeferredNote) {
+    logEvent(deps, opts.edition, "warn", "carrossel semanal do TikTok adiado e não reexecutado", {
+      details: { weekly_findings: prevStatusJson?.weekly_findings },
+      informational: true,
+    });
+    report.note(weeklyDeferredNote);
   }
 
   // --- 0o: entrega por provedor da edição anterior (#7021, reduzido em #7402) ---

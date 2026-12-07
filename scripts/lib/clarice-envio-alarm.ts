@@ -21,7 +21,7 @@
  * lista precisa acompanhar se um novo desfecho de pausa for adicionado lá):
  *   - `envio-{aammdd}` (sem sufixo) — sucesso (code 0) OU agendamento
  *     INCERTO reconciliável (code 2). Onda foi criada — OK.
- *   - `-paused` / `-sem-ciclo-elegivel` / `-abc-iniciar` / `-onda-ja-existe` /
+ *   - `-paused` / `-sem-ciclo-elegivel` / `-onda-ja-existe` /
  *     `-fila-insuficiente` / `-fila-insuficiente-pendente` (#10096) /
  *     `-freio-stop` / `-sem-volume` — pausas
  *     LEGÍTIMAS e documentadas (kill switch, ciclo não pronto, precisa do
@@ -67,7 +67,9 @@ const OK_SUFFIXES = new Set([
   "", // sucesso (code 0) ou incerto-reconciliável (code 2) — onda foi criada
   "-paused",
   "-sem-ciclo-elegivel",
-  "-abc-iniciar",
+  // `-abc-iniciar` saiu com o teste A/B/C de assunto (#14710): o envio não
+  // pausa mais esperando 3 assuntos, então o sufixo aparecer é desfecho
+  // desconhecido — alarme.
   "-onda-ja-existe",
   "-fila-insuficiente",
   // #10096 — rodada que encontrou a parada durável por fila insuficiente
@@ -239,7 +241,7 @@ export function buildEnvioAlarmEmail(
       `backoff embutido em clarice-envio-run.ts, #5058, já esgotou até 3 tentativas antes ` +
       `de desistir — se isto chegou até aqui, não foi um blip de rate limit passageiro). ` +
       `Leia o relatório pra causa exata; se for algo que só o editor resolve (crédito Brevo, ` +
-      `store desatualizado, teste A/B/C precisa de assunto novo), monte manualmente via ` +
+      `store desatualizado, assunto do ciclo ausente), monte manualmente via ` +
       `/diaria-clarice-envio — não espere a task de amanhã sozinha.` +
       issueLine,
   };

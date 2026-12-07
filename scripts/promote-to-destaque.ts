@@ -102,6 +102,7 @@ import {
 } from "./lib/titulo-provisional.ts"; // #9755
 import { useMelhorPostReselectStep } from "./lib/use-melhor-post.ts"; // #9755
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
+import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
 import { promotedSourceUnreadWarning } from "./lib/diaria/source-readability.ts"; // #12258
 
 /** Pure: newOrder que insere o slot vazio (3) na `position` (1..3). */
@@ -548,7 +549,9 @@ export function promoteToDestaque(
         ? ` — ATENÇÃO: o 03-social.md já divergia do selo ANTES do promote, então as outras seções editadas depois da humanização também precisam passar pelo humanizador.`
         : ` (as demais seções já estão seladas, #9679).`),
     `Só DEPOIS do splice social: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${editionDir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9321)`,
-    `Escrever _internal/02-${d}-prompt.md e gerar a imagem: npx tsx scripts/image-generate.ts --editorial ${editionDir}/_internal/02-${d}-prompt.md --out-dir ${editionDir}/ --destaque ${d}`,
+    ...destaqueImageGenSteps(editionDir, position), // #14955: 2:1 + nativa 4:5 + card
+    // #14981: crop ANTES do carrossel/upload — regen por estilo precisa subir a arte nova, não a rejeitada.
+    destaqueCropReviewStep(editionDir, position), // #14966: o parecer antigo é da imagem que saiu
     `Regerar cards/carrossel e subir as imagens: gen-carousel-cards.ts + upload-images-public.ts.`,
     `Rodar check-invariants.ts --stage 4.`,
   ];

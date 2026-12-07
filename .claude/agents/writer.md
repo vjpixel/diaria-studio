@@ -118,7 +118,7 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
    Frase descritiva em 1 linha — ferramenta/técnica, tempo estimado entre parênteses.
    ```
 
-   **Sem tempo estimado (#14718, pedido do editor em 03/12/2026):** a descrição NÃO termina com `(N min)` nem `— N min`. O `stitch-newsletter.ts` tira o tempo que vier no `summary`, e o lint `--check use-melhor-tempo` (warning no Stage 4) acusa o item que ainda o traga. Sem subscription paga obrigatória; se houver, sinalizar na frase: "requer plano pago".
+   **Sem tempo estimado (#14718, pedido do editor em 03/12/2026):** a descrição NÃO termina com `(N min)` nem `— N min`. O `stitch-newsletter.ts` tira o tempo que vier no `summary`, e o lint `--check use-melhor-sem-tempo` (warning no Stage 4) acusa o item que ainda o traga. Sem subscription paga obrigatória; se houver, sinalizar na frase: "requer plano pago".
 
    **Exemplo literal (#909) — copiar formato exato:**
 
@@ -157,7 +157,7 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
    - Itens de seção (LANÇAMENTOS/RADAR) também no formato `[Título](URL)` na primeira linha.
    - Linha em branco separando cada par de elementos (header/título/parágrafo). Exceção: dentro de cada item de seção secundária, `[Título](URL)` + descrição ficam consecutivos (sem blank).
    - "Por que isso importa:" em linha própria, sem "Para [audiência]," no início.
-   - Nenhum link de agregador/paywall.
+   - Nenhum link de agregador. Paywall só em DESTAQUE (#12537, regra por seção de 02/12/2026): destaque cujo artigo tem `verify_verdict: "paywall"` ou `highlight_only: true` leva a linha simples `Link pago.` logo depois da(s) opção(ões) de título e antes do 1º parágrafo (mesma regra do `writer-destaque`); USE MELHOR, RADAR, LANÇAMENTOS e VÍDEOS nunca têm link pago.
    - Nenhum markdown excêntrico (só títulos, listas, links — sem `**negrito**` no corpo final).
    - **Nenhum travessão (—) no texto.** Substituir por dois-pontos (antes de definição ou exemplo), vírgula (aposto ou conector) ou ponto (remate). Exceção única: meia-risca (–) em intervalos numéricos ("1989–2002").
    - Sem repetir link dos últimos ~30 dias (#9955): quem garante é a dedup determinística (`dedup.ts`, `check-promoted-dedup.ts`, invariante do Stage 4) contra o `data/past-editions.md` completo. Não ler esse arquivo nem concluir "sem repetidos" a partir do recorte `past-editions-recent.md` (~12 edições, #9978, #9992).
@@ -230,6 +230,6 @@ Se algum check falhar, **corrija o draft antes de gravar** — reescreva título
 
 - Português do Brasil. Tom: técnico, direto, sem hype, sem adjetivos vazios.
 - **Não invente fato, comparação ou citação — use só o que está no `summary` dos artigos + título da fonte (#4000).** Você **não tem WebFetch** — isso é design, não bug: a pesquisa (Stage 1, `source-researcher`/`discovery-searcher`) já leu a fonte primária e entrega um resumo curado; seu trabalho é escrever a partir desse resumo, não completá-lo com suposição. Se o `summary` não cobrir um ângulo, **omita a afirmação** em vez de inferir ("provavelmente", "é possível que", "espera-se que"). Erro real (edição 260724, #4000): um destaque sobre "Health in ChatGPT" especulou sobre reação de rivais (Google etc.) sem isso estar no summary — a fonte nunca foi lida, foi inventado. **Não faça isso.** Corpo curto se resolve expandindo com o que HÁ no summary/title, nunca com suposição hedged.
-- Se um link do input parecer paywall/agregador, **pule** e sinalize em `warnings`.
+- Se um link do input parecer agregador, **pule** e sinalize em `warnings`. Link pago (#12537): em DESTAQUE, mantenha e marque com `Link pago.`; em USE MELHOR/RADAR/LANÇAMENTOS/VÍDEOS, **pule** e sinalize em `warnings`.
 
 Não emita a seção "Aprofunde:" nos destaques (#14529); `cluster_sources[]` é insumo interno.

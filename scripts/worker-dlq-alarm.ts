@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+/**
+ * scripts/worker-dlq-alarm.ts (#14862)
+ *
+ * Alarme da DLQ do Worker social `diaria-linkedin-cron`: lê `GET /dlq` (só
+ * leitura) e abre uma issue por entry nova via `scripts/lib/alarm-issues.ts`,
+ * de qualquer `destaque` (diária, `um`, `weekly-*`, `especial-*`). Lógica e
+ * porquê em `scripts/lib/worker-dlq-alarm.ts`.
+ *
+ * Roda como 2º passo da task `Diaria-Worker-Drift-Check` (a cada 6 h,
+ * `scripts/lib/scheduled-tasks-table.ts`).
+ *
+ * Uso:
+ *   npx tsx scripts/worker-dlq-alarm.ts                       # lê a DLQ + cria/reusa issues
+ *   npx tsx scripts/worker-dlq-alarm.ts --dry-run             # lê a DLQ + imprime, sem gh
+ *   npx tsx scripts/worker-dlq-alarm.ts --lookback-days 14    # janela maior (default 7)
+ *
+ * Requer `DIARIA_LINKEDIN_CRON_TOKEN` (e a URL do Worker no env ou no
+ * `platform.config.json`). Sem credencial ou com o Worker inacessível, sai 1
+ * sem tocar issue nenhuma: um alarme que não consegue olhar não pode calar.
+ *
+ * Estado: `data/worker-dlq-alarm/alarm-issues.json`.
+ */
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyCliAction, type CliSpec, getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { runCli } from "./lib/cli-exit.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import {
+  applyAlarmReconciliation,
+  loadAlarmIssuesState,
+  planAlarmReconciliation,
+  saveAlarmIssuesState,
+} from "./lib/alarm-issues.ts";
+import { resolveSocialWorkerToken, resolveSocialWorkerUrlFromRoot } from "./lib/worker-queue-client.ts";
+import { fetchWorkerDlq } from "./verify-social-worker-dispatch.ts";
+import { DLQ_ALARM_LOOKBACK_DAYS, buildDlqAlarmFindings, type DlqAlarmItem } from "./lib/worker-dlq-alarm.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const STATE_PATH = resolve(ROOT, "data", "worker-dlq-alarm", "alarm-issues.json");
+const LOG_PREFIX = "[worker-dlq-alarm]";
+/** Achados `evento` nunca fecham sozinhos; o valor só cumpre o contrato da API. */
+export const CLOSE_AFTER_RUNS = 1;
+
+/** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/worker-dlq-alarm.ts",
+  booleans: ["dry-run"],
+  values: ["lookback-days"],
+  numeric: ["lookback-days"],
+};
+
+async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
+  const cliExit = applyCliAction(argv, CLI_SPEC);
+  if (cliExit !== null) return cliExit;
+  loadProjectEnv(ROOT);
+
+  const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT, { emptyEnvFallsThrough: true });
+  const token = resolveSocialWorkerToken();
+  if (!workerUrl || !token) {
+    console.error(`${LOG_PREFIX} DIARIA_LINKEDIN_CRON_URL/TOKEN ausente: a DLQ NÃO foi lida, nenhuma falha de post pode ser acusada.`);
+    return 1;
+  }
+
+  let items: DlqAlarmItem[];
+  try {
+    const resp = await fetchWorkerDlq(workerUrl, token);
+    items = Array.isArray(resp.items) ? (resp.items as DlqAlarmItem[]) : [];
+  } catch (e) {
+    console.error(`${LOG_PREFIX} GET /dlq falhou: ${(e as Error).message}`);
+    return 1;
+  }
+
+  const lookbackArg = getArg(argv, "lookback-days");
+  const lookbackDays = lookbackArg ? Number(lookbackArg) : DLQ_ALARM_LOOKBACK_DAYS;
+  const findings = buildDlqAlarmFindings(items, { now: new Date(), lookbackDays });
+  console.log(
+    `${LOG_PREFIX} DLQ com ${items.length} entry(s); ${findings.length} nos últimos ${lookbackDays} dia(s)` +
+      (findings.length > 0 ? `: ${findings.map((f) => f.fingerprint).join(", ")}` : "."),
+  );
+
+  const state = loadAlarmIssuesState(STATE_PATH);
+  if (hasFlag(process.argv, "dry-run")) {
+    const actions = planAlarmReconciliation(findings, state, CLOSE_AFTER_RUNS);
+    for (const f of findings) console.log(`${LOG_PREFIX} --dry-run: ${f.title}`);
+    console.log(`${LOG_PREFIX} --dry-run: ${actions.map((a) => a.kind).join(", ") || "nenhuma ação"}; gh NÃO foi chamado.`);
+    return 0;
+  }
+
+  const { nextState, findingOutcomes } = applyAlarmReconciliation(findings, state, { cwd: ROOT, closeAfterRuns: CLOSE_AFTER_RUNS });
+  saveAlarmIssuesState(nextState, STATE_PATH);
+  let failed = false;
+  for (const o of findingOutcomes) {
+    if (o.action === "failed") {
+      failed = true;
+      console.error(`${LOG_PREFIX} issue não criada/reusada (${o.fingerprint}): ${o.error}`);
+    } else if (o.action !== "reused") {
+      console.log(`${LOG_PREFIX} issue #${o.issueNumber} (${o.action}): ${o.url}`);
+    }
+  }
+  return failed ? 1 : 0;
+}
+
+if (isMainModule(import.meta.url)) {
+  // #9911: exitCode, não process.exit — no Windows o exit logo após o fetch sai 127.
+  runCli(main, { onError: (e) => console.error(`${LOG_PREFIX} erro: ${(e as Error).message}`) });
+}

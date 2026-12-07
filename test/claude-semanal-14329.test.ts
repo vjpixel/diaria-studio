@@ -25,6 +25,7 @@ import {
   feedCoverageGap,
   defaultClaudeSemanalWeek,
   evaluateClaudeSemanalVolume,
+  formatClaudeSemanalRange,
   isOfficialClaudeUrl,
   normalizeClaudeSemanalUrl,
   parseClaudeSemanalDraft,
@@ -144,20 +145,21 @@ describe("semana e horário (#14329)", () => {
   it("sem envio anterior: janela recua 14 dias (BRT) e o banner avisa", () => {
     const w = resolveClaudeSemanalWeek(WEEK, 0);
     assert.equal(w.firstDay, "2026-11-15");
-    assert.equal(w.lastDay, "2026-11-29");
+    assert.equal(w.lastDay, "2026-11-27", "a semana termina na sexta anterior ao envio (#14844)");
     assert.equal(w.windowStart, "2026-11-15T03:00:00.000Z");
-    assert.equal(w.windowEnd, "2026-11-30T03:00:00.000Z");
-    assert.equal(w.displayFirstDay, "2026-11-23", "o e-mail exibe a semana do envio, não a janela de coleta");
+    assert.equal(w.windowEnd, "2026-11-28T03:00:00.000Z", "fim da sexta, 23:59 BRT (#14844)");
+    assert.equal(w.displayFirstDay, "2026-11-21", "o e-mail exibe sábado a sexta, não a janela de coleta (#14844)");
     assert.equal(w.previousWeekSent, false);
     assert.match(claudeSemanalWindowBanner(w) ?? "", /sem nenhum envio anterior/);
   });
 
   it("semana anterior enviada: a janela começa 48h antes do feedsFetchedAt da coleta dela, sem banner", () => {
-    const fetched = "2026-11-21T19:30:00.000Z";
+    // Coleta na sexta, antes do fim da janela de 261122 (2026-11-21T03:00Z, #14844).
+    const fetched = "2026-11-20T19:30:00.000Z";
     const w = resolveClaudeSemanalWeek(WEEK, 0, ["261122"], (wk) => (wk === "261122" ? fetched : null));
-    assert.equal(w.windowStart, "2026-11-19T19:30:00.000Z");
+    assert.equal(w.windowStart, "2026-11-18T19:30:00.000Z");
     assert.equal(w.windowAnchor, "coleta-do-ultimo-envio");
-    assert.equal(w.firstDay, "2026-11-19");
+    assert.equal(w.firstDay, "2026-11-18");
     assert.equal(w.lastSentWeek, "261122");
     assert.equal(w.previousWeekSent, true);
     assert.equal(claudeSemanalWindowBanner(w), null);
@@ -172,12 +174,40 @@ describe("semana e horário (#14329)", () => {
 
   it("semanas perdidas: a janela recua até a coleta do último envio (− 48h), e o banner diz isso", () => {
     const w = resolveClaudeSemanalWeek(WEEK, 0, ["261025", "261101", WEEK, "261206"], (wk) =>
-      wk === "261101" ? "2026-10-31T18:00:00.000Z" : null,
+      wk === "261101" ? "2026-10-30T18:00:00.000Z" : null,
     );
     assert.equal(w.lastSentWeek, "261101", "só envios ANTERIORES ancoram");
-    assert.equal(w.windowStart, "2026-10-29T18:00:00.000Z");
-    assert.equal(w.firstDay, "2026-10-29");
+    assert.equal(w.windowStart, "2026-10-28T18:00:00.000Z");
+    assert.equal(w.firstDay, "2026-10-28");
     assert.match(claudeSemanalWindowBanner(w) ?? "", /desde a coleta do último envio \(261101\)/);
+  });
+
+  it("#14844: envio 261206 cobre sábado 28/nov a sexta 4/dez, e a janela fecha no fim da sexta", () => {
+    const w = resolveClaudeSemanalWeek("261206", 0, ["261129"], (wk) => (wk === "261129" ? "2026-11-27T20:00:00.000Z" : null));
+    assert.equal(w.displayFirstDay, "2026-11-28");
+    assert.equal(w.lastDay, "2026-12-04");
+    assert.equal(formatClaudeSemanalRange(w.displayFirstDay, w.lastDay), "28/nov a 4/dez");
+    assert.equal(w.windowEnd, "2026-12-05T03:00:00.000Z", "sexta 04/12 23:59 BRT é o último instante da janela");
+    // Item da sexta à noite entra; do sábado e do domingo do envio fica para a semana seguinte.
+    const sel = selectWeekCandidates(
+      [
+        { url: "https://claude.com/blog/sexta-noite", title: "Sexta à noite", published_at: "2026-12-05T02:59:00Z" },
+        { url: "https://claude.com/blog/sabado-do-envio", title: "Sábado do envio", published_at: "2026-12-05T03:00:00Z" },
+        { url: "https://claude.com/blog/domingo-do-envio", title: "Domingo do envio", published_at: "2026-12-06T12:00:00Z" },
+      ],
+      w,
+      new Map(),
+    );
+    assert.deepEqual(sel.candidates.map((c) => c.title), ["Sexta à noite"]);
+    assert.deepEqual(sel.outOfWindow.map((c) => c.title), ["Sábado do envio", "Domingo do envio"]);
+  });
+
+  it("#14844: coleta anterior feita no sábado ancora no fim da sexta daquela semana (− 48h), não na coleta", () => {
+    // 261129 coletado no sábado 28/11 à noite; a janela dele fechou na sexta 27/11 23:59 BRT.
+    const w = resolveClaudeSemanalWeek("261206", 0, ["261129"], (wk) => (wk === "261129" ? "2026-11-28T22:00:00.000Z" : null));
+    assert.equal(w.windowAnchor, "coleta-do-ultimo-envio");
+    assert.equal(w.windowStart, "2026-11-26T03:00:00.000Z");
+    assert.equal(w.firstDay, "2026-11-26");
   });
 
   it("data fora do dia de envio configurado é recusada", () => {
@@ -332,6 +362,27 @@ describe("volume — a semana nunca é pulada (#14329)", () => {
     assert.ok(options.length >= 2, "gate sem opções listadas");
     for (const o of options) assert.doesNotMatch(o, /pular|não enviar|cancelar|sem e-mail/i, o);
   });
+
+  it("#14857: Passo 4 prevê o fallback REST da Clarice antes do halt banner", () => {
+    const skill = readFileSync(join(ROOT, ".claude/skills/diaria-claude-semanal/SKILL.md"), "utf8");
+    const passo4 = skill.slice(skill.indexOf("## Passo 4"), skill.indexOf("## Passo 5"));
+    assert.ok(passo4.length > 0, "Passo 4 ausente");
+    assert.match(
+      passo4,
+      /scripts\/clarice-correct\.ts --in \{S\}-texto\.txt --out \{S\}\.json --corrected-out \{S\}-corrigido\.txt --retry/,
+    );
+    // O --out é lista plana sem o campo de origem: o texto volta pelos parágrafos do
+    // --corrected-out, com contagem conferida, e cai pro REST um campo por vez
+    // quando o filtro descarta algo ou a contagem não bate (#14857 review).
+    assert.match(passo4, /mesmo número de parágrafos/);
+    assert.match(passo4, /dropped/);
+    assert.match(passo4, /REST um campo por\s+vez \(`--in \{S\}-campo\.txt --out \{S\}-campo\.json --retry`/);
+    assert.doesNotMatch(passo4, /aplicação acima, campo a campo/);
+    assert.match(passo4, /scripts\/clarice-filter\.ts --suggestions \{S\}\.json --out \{S\}-filtrado\.json/);
+    // O halt (#738) só vem depois de o REST também falhar, nunca direto na ausência da ferramenta MCP.
+    assert.match(passo4, /Halt banner \(#738\) só quando o REST também\s+falha/);
+    assert.doesNotMatch(passo4, /Clarice indisponível = halt banner/);
+  });
 });
 
 // ── cópia e render ────────────────────────────────────────────────────────
@@ -374,7 +425,7 @@ describe("cópia e render (#14329)", () => {
     assert.match(r.html, /<strong>Como usar:<\/strong>/);
     assert.doesNotMatch(r.html, /[→←]/);
     assert.doesNotMatch(r.html, /\{\{/);
-    assert.match(r.html, /23\/nov a 29\/nov/);
+    assert.match(r.html, /21\/nov a 27\/nov/);
   });
 });
 

@@ -70,6 +70,26 @@ import { hasActiveSessionOfKind } from "../lib/session-registry.ts";
 import { NO_BACKGROUND_DIRECTIVE, dataAddDirArgs } from "../lib/edition-stage-runner.ts";
 import { claudeCliEnv } from "../edicao-agendada/run-scheduled-edicao.ts";
 import {
+  DISABLE_CLAUDEAI_CONNECTORS_ENV,
+  OVERNIGHT_FIRST_TURN_CEILING,
+  FIRST_TURN_ALARM_CHECK,
+  FIRST_TURN_ALARM_FINGERPRINTS,
+  evaluateFirstTurnContext,
+  firstTurnAlarmFindings,
+  firstTurnUnmeasuredFingerprints,
+  headlessTrimSettingsArgs,
+  listSyncedPluginNames,
+  parseFirstTurnContext,
+} from "../lib/headless-context-trim.ts";
+import {
+  alarmIssueStateKey,
+  applyAlarmReconciliation,
+  loadAlarmIssuesState,
+  saveAlarmIssuesState,
+  type AlarmFinding,
+  type GhRunFn,
+} from "../lib/alarm-issues.ts";
+import {
   EXIT_WORKSPACE_UNTRUSTED,
   checkWorkspaceTrust,
   stderrSaysWorkspaceUntrusted,
@@ -129,6 +149,24 @@ export const EXIT_OVERNIGHT_DELIVERY_ALARM = 5;
 /** Rodada terminou com trabalho pendente ou plano ilegível (#11665). */
 export const EXIT_OVERNIGHT_INCOMPLETE = 6;
 
+/**
+ * Guard do 1º turno do overnight alarmou (#14950): conector claude.ai ou
+ * plugin `@synced` de volta no init, regressão determinística do corte.
+ * Contexto acima de `OVERNIGHT_FIRST_TURN_CEILING` (teto ainda estimado, sem
+ * calibração) e 1º turno não medido abrem issue mas não mudam o exit.
+ * A rodada em si rodou; o exit fica fora de `successExitCodes` para a unit
+ * sair `failed` e o
+ * `Diaria-Systemd-Failed-Units-Alarm` avisar, além da issue de alarme.
+ * Precedência mais baixa: qualquer outro desfecho ruim da run vence.
+ */
+export const EXIT_FIRST_TURN_CONTEXT_ALARM = 8;
+
+/** Estado de tracking das issues do guard do 1º turno, relativo a `data/` (#14950). */
+export const FIRST_TURN_ALARM_STATE_REL = "overnight/first-turn-context-alarm-issues.json";
+
+/** Noites seguidas sem o problema que fecham a issue do guard (mesmo default dos alarmes diários). */
+export const FIRST_TURN_ALARM_CLOSE_AFTER_RUNS = 2;
+
 export type ReviewStatus = "ok" | "noop" | "failed" | "timeout";
 export type OvernightStatus =
   | "ok"
@@ -151,6 +189,8 @@ export interface ReviewOutcome {
 export interface OvernightOutcome {
   status: OvernightStatus;
   exitCode: number | null;
+  /** O guard do 1º turno achou conector ou plugin de volta nesta run (#14950): exit 8 se nada pior aconteceu. */
+  contextAlarm?: boolean;
 }
 
 /** Prompt posicional do overnight agendado. */
@@ -161,11 +201,14 @@ export function buildOvernightPrompt(): string {
 /**
  * Argumentos do `claude` pro overnight agendado. `--` antes do prompt (#9579).
  * `--add-dir` do alvo real de `data/` quando fora do repo (#10569/#9086) — na
- * forma `--add-dir=<path>` (#9348) e antes do `--`.
+ * forma `--add-dir=<path>` (#9348) e antes do `--`. `--settings` desliga os
+ * plugins sincronizados da conta só nesta sessão (#14930); os conectores
+ * claude.ai saem pelo env (`buildOvernightEnv`).
  */
 export function buildOvernightClaudeArgs(
   repoRootAbs: string,
   realpathFn: (p: string) => string = realpathSync,
+  syncedPlugins: readonly string[] = listSyncedPluginNames(),
 ): string[] {
   return [
     "--print",
@@ -178,15 +221,20 @@ export function buildOvernightClaudeArgs(
     "--output-format",
     "stream-json",
     "--verbose",
+    ...headlessTrimSettingsArgs({ syncedPlugins }),
     ...dataAddDirArgs(repoRootAbs, realpathFn),
     "--",
     buildOvernightPrompt(),
   ];
 }
 
-/** Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714) e sem auto-updater (#6891). */
+/**
+ * Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714), sem
+ * auto-updater (#6891) e sem os conectores claude.ai (#14930: o overnight não
+ * usa nenhum; corta ~39k tokens de contexto fixo por turno).
+ */
 export function buildOvernightEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1" };
+  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV };
 }
 
 /**
@@ -203,6 +251,8 @@ export function buildReviewEnv(env: NodeJS.ProcessEnv, claudeBin: string): NodeJ
   return {
     ...base,
     DISABLE_AUTOUPDATER: "1",
+    // #14930: o review de código não usa conector claude.ai.
+    ...DISABLE_CLAUDEAI_CONNECTORS_ENV,
     PATH: parts.includes(binDir) ? path : [binDir, ...parts].join(delimiter),
   };
 }
@@ -408,6 +458,7 @@ export function chainExitCode(review: ReviewStatus, overnight: OvernightOutcome)
   if (overnight.status === "rodada-incompleta") return EXIT_OVERNIGHT_INCOMPLETE;
   if (overnight.status === "delivery-alarm") return EXIT_OVERNIGHT_DELIVERY_ALARM;
   if (review === "failed" || review === "timeout") return EXIT_REVIEW_FAILED;
+  if (overnight.contextAlarm) return EXIT_FIRST_TURN_CONTEXT_ALARM;
   return 0;
 }
 
@@ -453,6 +504,14 @@ export interface NightlyChainDeps {
    * Opcional: ausente, não roda; o `DEFAULT_DEPS` sempre liga.
    */
   checkClaudeSignInStderr?: (repoRootAbs: string, phase: "review" | "overnight", stderr: string) => string | null;
+  /**
+   * Reconcilia as issues do guard do 1º turno (#14950) via `alarm-issues.ts`
+   * e devolve as linhas para o log da cadeia. Recebe os achados desta run e
+   * os fingerprints não medidos (a ausência deles não fecha issue).
+   * Opcional: ausente, o guard só loga e o exit code continua valendo; o
+   * `DEFAULT_DEPS` sempre liga.
+   */
+  reconcileFirstTurnAlarm?: (repoRootAbs: string, findings: AlarmFinding[], unmeasuredFingerprints: string[]) => string[];
 }
 
 /** Nome da task no registro (`scripts/lib/scheduled-tasks.ts`) que dispara este runner. */
@@ -641,6 +700,61 @@ function reportSignInWarning(repoRootAbs: string, phase: "review" | "overnight",
   } catch { /* aviso é best-effort (#14435) */ }
 }
 
+/**
+ * Reconciliação real das issues do guard do 1º turno (#14950): cria/reusa a
+ * issue de cada achado, comenta e fecha as que sumiram por
+ * `FIRST_TURN_ALARM_CLOSE_AFTER_RUNS` noites medidas. Falha de `gh` é
+ * fail-soft (`action: "failed"`, estado intocado, retry na próxima noite).
+ */
+export function defaultReconcileFirstTurnAlarm(
+  repoRootAbs: string,
+  findings: AlarmFinding[],
+  unmeasuredFingerprints: string[],
+  run?: GhRunFn,
+): string[] {
+  const statePath = join(repoRootAbs, "data", ...FIRST_TURN_ALARM_STATE_REL.split("/"));
+  const state = loadAlarmIssuesState(statePath);
+  const unmeasured = new Set(unmeasuredFingerprints.map((fp) => alarmIssueStateKey(FIRST_TURN_ALARM_CHECK, fp)));
+  const { nextState, findingOutcomes } = applyAlarmReconciliation(findings, state, {
+    cwd: repoRootAbs,
+    closeAfterRuns: FIRST_TURN_ALARM_CLOSE_AFTER_RUNS,
+    isAbsenceUnmeasured: (key) => unmeasured.has(key),
+    ...(run ? { run } : {}),
+  });
+  saveAlarmIssuesState(nextState, statePath);
+  return findingOutcomes.map((o) =>
+    o.action === "failed"
+      ? `overnight: alarme do 1º turno (${o.fingerprint}) — issue não criada/reusada: ${o.error ?? "?"}`
+      : `overnight: alarme do 1º turno (${o.fingerprint}) — issue #${o.issueNumber} (${o.action}) ${o.url}`,
+  );
+}
+
+/**
+ * Guard do 1º turno (#14930): linha no log, achados de alarme reconciliados
+ * como issue (#14950). Devolve true quando houve achado `conectores` ou
+ * `plugins` nesta run (os que levam ao exit 8). Falha da
+ * reconciliação vira linha no log, nunca derruba a cadeia.
+ */
+function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFailed: boolean, deps: NightlyChainDeps): boolean {
+  const ctx = parseFirstTurnContext(stdout);
+  deps.log(evaluateFirstTurnContext(ctx, OVERNIGHT_FIRST_TURN_CEILING, "overnight").line);
+  const findings = firstTurnAlarmFindings(ctx, { ceiling: OVERNIGHT_FIRST_TURN_CEILING, sessionFailed });
+  if (deps.reconcileFirstTurnAlarm) {
+    try {
+      const lines = deps.reconcileFirstTurnAlarm(repoRootAbs, findings, firstTurnUnmeasuredFingerprints(ctx, { sessionFailed }));
+      for (const line of lines) deps.log(line);
+    } catch (e) {
+      deps.log(`overnight: alarme do 1º turno — reconciliação de issue falhou (${(e as Error).message}); exit ${EXIT_FIRST_TURN_CONTEXT_ALARM} segue valendo se houve achado`);
+    }
+  }
+  // Só `conectores` e `plugins` mudam o exit: são regressão determinística
+  // do corte. `teto` só abre issue enquanto o teto for estimado (sem
+  // calibração, uma medição real acima dele sairia 8 toda noite sem
+  // regressão nenhuma); `sem-medicao` é falha do próprio guard, não custo.
+  const exitFingerprints: readonly string[] = [FIRST_TURN_ALARM_FINGERPRINTS.connectors, FIRST_TURN_ALARM_FINGERPRINTS.plugins];
+  return findings.some((f) => exitFingerprints.includes(f.fingerprint));
+}
+
 export const DEFAULT_DEPS: NightlyChainDeps = {
   spawn: spawnWithPersistentOutput,
   resolveClaudeBin,
@@ -655,6 +769,7 @@ export const DEFAULT_DEPS: NightlyChainDeps = {
   checkClaudeAuth: (_root, bin, env) => checkClaudeAuthMethod(bin, env),
   describeAuthEvidence: (root, env) => formatClaudeAuthEvidence(collectClaudeAuthEvidence({ env, repoRootAbs: root })),
   checkClaudeSignInStderr: defaultCheckClaudeSignInStderr,
+  reconcileFirstTurnAlarm: (root, findings, unmeasured) => defaultReconcileFirstTurnAlarm(root, findings, unmeasured),
 };
 
 export function runReview(repoRootAbs: string, claudeBin: string, deps: NightlyChainDeps): ReviewOutcome {
@@ -691,6 +806,13 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
   // "fila vazia" e "abortou cedo" eram a mesma linha `overnight=ok`.
   const result = parseStreamResult(r.stdout ?? "");
   deps.log(formatStreamResult(result));
+  // Guard do contexto do 1º turno (#14930): mede, avisa e, desde o #14950,
+  // abre issue de alarme e marca o outcome (exit 8 se nada pior aconteceu).
+  // Sessão falha inclui exit 0 com `result.is_error`: a cadeia já sai 2, e
+  // a falta do 1º turno não pode virar uma 2ª issue (`sem-medicao`).
+  const sessionFailed = Boolean(r.error) || r.status !== 0 || result?.isError === true;
+  const contextAlarm = reportFirstTurnContext(repoRootAbs, r.stdout ?? "", sessionFailed, deps);
+  const done = (o: OvernightOutcome): OvernightOutcome => (contextAlarm ? { ...o, contextAlarm: true } : o);
   // Aviso de fim do login no stderr (#14435), em qualquer exit.
   reportSignInWarning(repoRootAbs, "overnight", r.stderr, deps);
   // Defesa depois da run (#11383): o preflight leu o arquivo, mas quem decide
@@ -701,17 +823,17 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
       "overnight: WORKSPACE NÃO CONFIADO — o CLI avisou no stderr que ignorou a allowlist de .claude/settings.json " +
         `(this workspace has not been trusted); exit=${r.status ?? "?"}. Aceitar o diálogo de confiança em ${repoRootAbs} (#11383)`,
     );
-    return { status: "untrusted-workspace", exitCode: r.status };
+    return done({ status: "untrusted-workspace", exitCode: r.status });
   }
   if (r.error || r.status !== 0) {
     deps.log(
       `overnight: FALHOU exit=${r.status ?? "?"} ${r.error ? `erro=${r.error.message} ` : ""}tail=${tailLines(r.stderr ?? "")}`,
     );
-    return { status: "failed", exitCode: r.status };
+    return done({ status: "failed", exitCode: r.status });
   }
   if (result?.isError) {
     deps.log(`overnight: FALHOU — exit 0, mas o evento result veio com is_error (subtype=${result.subtype ?? "?"})`);
-    return { status: "failed", exitCode: 0 };
+    return done({ status: "failed", exitCode: 0 });
   }
   const trace = deps.findRoundTrace?.(repoRootAbs, startedAt) ?? null;
   if (trace === null) {
@@ -720,7 +842,7 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
     deps.log(
       "overnight: SEM RASTRO — exit 0, mas nenhum plan.json/report.md em data/overnight/ foi gravado nesta run (aborto cedo; ver .nightly-chain-last-overnight.json)",
     );
-    return { status: "no-trace", exitCode: 0 };
+    return done({ status: "no-trace", exitCode: 0 });
   } else {
     deps.log(`overnight: rastro ${trace.join(", ")}`);
     // Independe de turns e da chegada tardia de PRs dos subagentes (#11665).
@@ -741,7 +863,7 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
       } catch { pending = ["plano ausente/ilegível"]; }
       if (pending.length > 0) {
         deps.log(`overnight: RODADA INCOMPLETA — ${path}: ${pending.join(", ")}; turns=${result?.numTurns ?? "?"}; verificar worktrees e PRs overnight antes de retomar; alarme via exit 6`);
-        return { status: "rodada-incompleta", exitCode: 0 };
+        return done({ status: "rodada-incompleta", exitCode: 0 });
       }
     }
     const reports = trace.filter((path) => path.endsWith("/report.md"));
@@ -754,10 +876,10 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
     }
     if (alarm) {
       deps.log("overnight: ALARME DE ENTREGA — 0 PRs com unidade implementada, ou contagem final ausente/inválida; Diaria-Systemd-Failed-Units-Alarm via exit 5");
-      return { status: "delivery-alarm", exitCode: 0 };
+      return done({ status: "delivery-alarm", exitCode: 0 });
     }
   }
-  return { status: "ok", exitCode: 0 };
+  return done({ status: "ok", exitCode: 0 });
 }
 
 /**

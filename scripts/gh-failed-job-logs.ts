@@ -24,17 +24,37 @@
  * linhas por job (padrão 100, `0` = log inteiro), contadas antes da limpeza
  * pós-job do runner, que fica de fora.
  *
- * Exit 0: imprimiu ao menos um log. Exit 1: nenhum job com falha na run (ou
- * na tentativa pedida). Exit 3: erro de uso ou de consulta (o log de algum
- * job não veio; a mensagem diz qual).
+ * Fallback quando o log não baixa (#14769): o `GET .../logs` responde com um
+ * redirect para o armazenamento de blobs do Actions, host diferente do
+ * `api.github.com`. Na rodada 261203b esse download falhou com `no route to
+ * host` em 4 PRs, com a API respondendo. Para não deixar o fixer adivinhando a
+ * causa do vermelho, o job sem log ganha o que a API ainda serve: os steps que
+ * falharam (do `GET .../jobs`) e as annotations do check run (`GET
+ * .../check-runs/{job}/annotations`; no Actions o id do job é o id do check
+ * run), com arquivo, linha e mensagem do `##[error]`.
+ *
+ * Exit 0: imprimiu o log de todos os jobs com falha. Exit 1: nenhum job com
+ * falha na run (ou na tentativa pedida). Exit 2: algum job saiu só pelo
+ * fallback (steps + annotations, sem o log); a causa costuma estar nas
+ * annotations, e se não estiver, reproduzir local. Exit 3: erro de uso ou de
+ * consulta (a lista de jobs não veio, ou um job ficou sem log e sem
+ * fallback; a mensagem diz qual).
  */
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+
+export interface JobStep {
+  number: number;
+  name: string;
+  conclusion: string | null;
+}
 
 export interface RunJob {
   id: number;
   name: string;
   conclusion: string | null;
+  /** Steps do job, quando a resposta da API os trouxe (base do fallback, #14769). */
+  steps?: JobStep[];
 }
 
 /**
@@ -54,14 +74,114 @@ export function jobLogApiPath(job: number, repo: string | undefined): string {
   return `repos/${repo ?? "{owner}/{repo}"}/actions/jobs/${job}/logs`;
 }
 
+/** Caminho do job único (`GET .../actions/jobs/{id}`), que traz os steps quando o dispatch usa `--job`. */
+export function jobApiPath(job: number, repo: string | undefined): string {
+  return `repos/${repo ?? "{owner}/{repo}"}/actions/jobs/${job}`;
+}
+
+/** Annotations do check run do job (#14769). No Actions, id do job = id do check run. */
+export function annotationsApiPath(job: number, repo: string | undefined): string {
+  return `repos/${repo ?? "{owner}/{repo}"}/check-runs/${job}/annotations?per_page=100`;
+}
+
+function parseSteps(raw: unknown): JobStep[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .map((s) => s as { number?: unknown; name?: unknown; conclusion?: unknown })
+    .filter((s) => typeof s.number === "number")
+    .map((s) => ({
+      number: s.number as number,
+      name: String(s.name ?? ""),
+      conclusion: typeof s.conclusion === "string" ? s.conclusion : null,
+    }));
+}
+
 /** Lê a resposta de `GET .../jobs` e devolve os jobs com falha, na ordem da API. */
 export function selectFailedJobs(jobsJson: string): RunJob[] {
   const parsed = JSON.parse(jobsJson) as { jobs?: unknown };
   if (!Array.isArray(parsed.jobs)) throw new Error("resposta de jobs sem o campo `jobs`");
   return parsed.jobs
-    .map((j) => j as { id?: unknown; name?: unknown; conclusion?: unknown })
+    .map((j) => j as { id?: unknown; name?: unknown; conclusion?: unknown; steps?: unknown })
     .filter((j) => typeof j.id === "number" && typeof j.conclusion === "string" && FAILED_CONCLUSIONS.has(j.conclusion))
-    .map((j) => ({ id: j.id as number, name: String(j.name ?? ""), conclusion: j.conclusion as string }));
+    .map((j) => ({
+      id: j.id as number,
+      name: String(j.name ?? ""),
+      conclusion: j.conclusion as string,
+      steps: parseSteps(j.steps),
+    }));
+}
+
+/** Lê a resposta de `GET .../actions/jobs/{id}` (o caminho do `--job`). */
+export function parseSingleJob(jobJson: string): RunJob {
+  const j = JSON.parse(jobJson) as { id?: unknown; name?: unknown; conclusion?: unknown; steps?: unknown };
+  if (typeof j.id !== "number") throw new Error("resposta do job sem o campo `id`");
+  return {
+    id: j.id,
+    name: String(j.name ?? ""),
+    conclusion: typeof j.conclusion === "string" ? j.conclusion : null,
+    steps: parseSteps(j.steps),
+  };
+}
+
+/** Steps que terminaram em falha, na ordem do job. */
+export function failedSteps(steps: JobStep[] | undefined): JobStep[] {
+  return (steps ?? []).filter((s) => s.conclusion !== null && FAILED_CONCLUSIONS.has(s.conclusion));
+}
+
+export interface Annotation {
+  path: string;
+  start_line: number | null;
+  annotation_level: string;
+  title: string;
+  message: string;
+}
+
+/** Lê a resposta de `GET .../check-runs/{id}/annotations` (lista). Resposta fora do formato é erro. */
+export function parseAnnotations(json: string): Annotation[] {
+  const parsed = JSON.parse(json) as unknown;
+  if (!Array.isArray(parsed)) throw new Error("resposta de annotations não é uma lista");
+  return parsed.map((a) => {
+    const o = a as Record<string, unknown>;
+    return {
+      path: String(o.path ?? ""),
+      start_line: typeof o.start_line === "number" ? o.start_line : null,
+      annotation_level: String(o.annotation_level ?? ""),
+      title: String(o.title ?? ""),
+      message: String(o.message ?? ""),
+    };
+  });
+}
+
+/**
+ * Texto do fallback de um job sem log (#14769): steps com falha e annotations.
+ * `annotations` `null` quer dizer que a consulta das annotations também falhou.
+ * Devolve `null` quando não há nada a mostrar (nenhum step com falha conhecido
+ * e nenhuma annotation): o job conta como sem log e sem fallback.
+ */
+export function formatFallback(job: RunJob, annotations: Annotation[] | null): string | null {
+  const steps = failedSteps(job.steps);
+  const anns = annotations ?? [];
+  if (steps.length === 0 && anns.length === 0) return null;
+  const out = ["[fallback #14769] log indisponível; o que a API serve sem o log:"];
+  if (steps.length > 0) {
+    out.push("steps com falha:");
+    for (const s of steps) out.push(`  - step ${s.number}: ${s.name} (${s.conclusion})`);
+  } else {
+    out.push("steps com falha: (não informados)");
+  }
+  if (annotations === null) {
+    out.push("annotations: (consulta falhou)");
+  } else if (anns.length === 0) {
+    out.push("annotations: (nenhuma)");
+  } else {
+    out.push("annotations:");
+    for (const a of anns) {
+      const where = a.path ? `${a.path}${a.start_line !== null ? `:${a.start_line}` : ""}` : "(sem arquivo)";
+      const title = a.title ? ` ${a.title}:` : "";
+      out.push(`  - [${a.annotation_level || "?"}] ${where}${title} ${a.message.replace(/\s+/g, " ").trim()}`);
+    }
+  }
+  return out.join("\n");
 }
 
 /**
@@ -156,6 +276,9 @@ function main(): number {
         : selectFailedJobs(ghApi(jobsApiPath(run as number, repo, attempt)));
   } catch (e) {
     console.error(`[gh-failed-job-logs] ${e instanceof Error ? e.message : e}`);
+    console.error(
+      "[gh-failed-job-logs] sem a lista de jobs não há fallback (a própria API não respondeu): reproduzir o check localmente.",
+    );
     return 3;
   }
   if (jobs.length === 0) {
@@ -167,16 +290,50 @@ function main(): number {
   }
 
   let errors = 0;
+  let fallbacks = 0;
   for (const job of jobs) {
     console.log(jobHeader(job));
     try {
       console.log(tailLines(stripPostJobCleanup(ghApi(jobLogApiPath(job.id, repo))), tail));
+      continue;
     } catch (e) {
-      errors++;
       console.error(`[gh-failed-job-logs] log do job ${job.id} indisponível: ${e instanceof Error ? e.message : e}`);
     }
+    const fallback = fallbackFor(job, repo);
+    if (fallback === null) {
+      errors++;
+      console.error(`[gh-failed-job-logs] job ${job.id}: sem log e sem fallback (steps/annotations); reproduzir localmente.`);
+    } else {
+      fallbacks++;
+      console.log(fallback);
+    }
   }
-  return errors === 0 ? 0 : 3;
+  return exitCodeFor(errors, fallbacks);
+}
+
+/** Exit final (#14769): job sem nada pesa mais que job só com fallback. */
+export function exitCodeFor(errors: number, fallbacks: number): 0 | 2 | 3 {
+  if (errors > 0) return 3;
+  return fallbacks > 0 ? 2 : 0;
+}
+
+/** Monta o fallback de um job sem log (#14769); cada consulta que falhar só empobrece o texto. */
+function fallbackFor(job: RunJob, repo: string | undefined): string | null {
+  let full = job;
+  if (full.steps === undefined) {
+    try {
+      full = { ...job, steps: parseSingleJob(ghApi(jobApiPath(job.id, repo))).steps };
+    } catch (e) {
+      console.error(`[gh-failed-job-logs] steps do job ${job.id} indisponíveis: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  let annotations: Annotation[] | null = null;
+  try {
+    annotations = parseAnnotations(ghApi(annotationsApiPath(job.id, repo)));
+  } catch (e) {
+    console.error(`[gh-failed-job-logs] annotations do job ${job.id} indisponíveis: ${e instanceof Error ? e.message : e}`);
+  }
+  return formatFallback(full, annotations);
 }
 
 if (isMainModule(import.meta.url)) {

@@ -6,7 +6,8 @@ playbook:** a regra completa (exit codes, exceções, o que é GATE-BLOCKING)
 está em `.claude/agents/orchestrator-stage-4-gate.md`, na seção citada em
 cada receita, e o playbook vence o cartão quando os dois divergirem. Ler o
 playbook do gate inteiro uma vez ao chegar no §4d; depois, voltar a ele só
-na seção que a receita cita.
+na seção que a receita cita (ponteiro `→ fallback §...` nela: detalhe em
+`context/orchestrator-stage-4-fallback.md`, #14929).
 
 Placeholders: `{EDITION_DIR}` (de `scripts/lib/find-current-edition.ts --resolve`),
 `{AAMMDD}`, `d{N}` (destaque afetado). Todo `npx tsx` abaixo roda com cwd na
@@ -221,7 +222,7 @@ npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sect
 tocado: re-invocar a Skill nele; exit 7 = erro de I/O do verify
 (`verify_error`), nunca re-humanizar. `seal` faz o registro da Clarice, o `--write`,
 os 7 lints do passo 6.7 e o `--check` final. Clarice sem sugestões:
-`--clarice-no-suggestions`; fora do ar: `--clarice-pending "{exit e motivo}"`,
+`--clarice-no-suggestions`; fora do ar: `--clarice-unavailable ["{exit e motivo}"]`,
 nunca `--unproven-ok`. `seal` exit 3 (`--write` recusou, exit 4/5 do filho em
 `steps`) e os casos de `--unproven-ok`: §4d.1 passo 6.6; exit 4 = lint
 GATE-BLOCKING.

@@ -265,13 +265,22 @@ export interface ClaudeSemanalWeek {
   windowStart: string;
   /** De onde veio o início da janela. */
   windowAnchor: "coleta-do-ultimo-envio" | "ultimo-envio-menos-7d" | "sem-envio-anterior";
-  /** Fim (exclusivo) da janela: meia-noite BRT do dia seguinte ao envio, em ISO UTC. */
+  /** Fim (exclusivo) da janela: meia-noite BRT da sexta para o sábado véspera do envio (fim da sexta, envio − 2 dias), em ISO UTC (#14844). */
   windowEnd: string;
-  /** 1º e último dia da janela de COLETA, AAAA-MM-DD. */
+  /** 1º e último dia da janela de COLETA, AAAA-MM-DD. `lastDay` é a sexta (envio − 2 dias), último dia também da semana exibida. */
   firstDay: string;
   lastDay: string;
-  /** 1º dia da semana EXIBIDA no e-mail (envio − 6 dias); a coleta pode começar antes. */
+  /** 1º dia da semana EXIBIDA no e-mail: o sábado (envio − 8 dias), #14844; a coleta pode começar antes. */
   displayFirstDay: string;
+  /**
+   * Coleta do último envio feita ANTES do fim da janela dele (na sexta, antes
+   * das 23:59 BRT), em ISO UTC; null quando ela foi feita depois (ou não há
+   * âncora). Item publicado depois desse instante não foi lido naquela coleta,
+   * e por isso é exibível nesta semana mesmo com o dia BRT antes de
+   * `displayFirstDay` (#14902): sem isso, o item da sexta publicado depois da
+   * coleta de sexta não saía em nenhum e-mail.
+   */
+  displayFrom: string | null;
   /** Semana do último envio `sent` anterior a esta (a que ancora a janela), ou null. */
   lastSentWeek: string | null;
   /** A semana imediatamente anterior (envio − 7 dias) tem registro `sent`? */
@@ -283,6 +292,19 @@ export const CLAUDE_SEMANAL_MIN_LOOKBACK_DAYS = 14;
 
 /** Folga da janela antes da âncora da coleta anterior (o dedup multi-chave cobre a sobreposição). */
 export const CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS = 48;
+
+/**
+ * A semana do e-mail vai de sábado até a sexta anterior ao envio de domingo
+ * (#14844): último dia = envio − 2 dias, primeiro = envio − 8 dias. Item do
+ * sábado/domingo do envio entra na semana seguinte.
+ */
+export const CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND = 2;
+export const CLAUDE_SEMANAL_WEEK_FIRST_DAY_BEFORE_SEND = 8;
+
+/** Fim (exclusivo) da janela de coleta de um envio: meia-noite BRT do dia seguinte à sexta (#14844). */
+function claudeSemanalWindowEndMs(sendDayUtcMidnight: number): number {
+  return sendDayUtcMidnight - (CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND - 1) * DAY_MS + BRT_OFFSET_H * 3_600_000;
+}
 
 function parseAammdd(s: string): { y: number; mo: number; d: number } | null {
   if (!/^\d{6}$/.test(s)) return null;
@@ -312,7 +334,8 @@ function toAammdd(t: number): string {
  * Janela de coleta: começa em
  *   min(`feedsFetchedAt` da coleta da última semana `sent`, fim da janela
  *   daquela semana) − `CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS` (48h)
- * e vai até o fim do dia do envio. Sem `feedsFetchedAt` legível: dia do
+ * e vai até o fim da sexta anterior ao envio (envio − 2 dias, 23:59 BRT,
+ * #14844). Sem `feedsFetchedAt` legível: dia do
  * último envio − 7 dias − 48h. Sem nenhum envio anterior: envio − 14 dias.
  *
  * Por quê (reviews do #14353):
@@ -323,9 +346,10 @@ function toAammdd(t: number): string {
  *   - `feedsFetchedAt` (e não `collectedAt`): um `--merge` tardio atualiza o
  *     `collectedAt` sem reler os feeds, e moveria a âncora para depois de
  *     itens que ninguém viu;
- *   - o `min` com o fim da janela da semana anterior cobre a coleta atrasada
- *     (na segunda, `late`): item de segunda de manhã ficou FORA da janela
- *     daquela semana mesmo tendo sido lido;
+ *   - o `min` com o fim da janela da semana anterior cobre a coleta feita
+ *     depois da sexta (no sábado, no domingo ou atrasada na segunda, `late`):
+ *     item publicado depois da sexta ficou FORA da janela daquela semana
+ *     mesmo tendo sido lido (#14844);
  *   - as 48h de folga cobrem item datado antes da coleta mas publicado
  *     depois, e item datado só pelo dia. A sobreposição é segura porque o
  *     dedup casa por várias chaves (`claudeSemanalDedupKeys`), não só a URL.
@@ -353,19 +377,22 @@ export function resolveClaudeSemanalWeek(
   const earlier = sentWeeks.filter((w) => w < week && parseAammdd(w)).sort();
   const lastSentWeek = earlier.length > 0 ? earlier[earlier.length - 1] : null;
   const previousWeek = toAammdd(day - 7 * DAY_MS);
-  const endMs = day + DAY_MS + BRT_OFFSET_H * 3_600_000;
+  const endMs = claudeSemanalWindowEndMs(day);
   let startMs: number;
   let windowAnchor: ClaudeSemanalWeek["windowAnchor"];
+  let displayFromMs: number | null = null;
   const overlapMs = CLAUDE_SEMANAL_WINDOW_OVERLAP_HOURS * 3_600_000;
   if (lastSentWeek) {
     const ls = parseAammdd(lastSentWeek)!;
     const lastSentDay = Date.UTC(ls.y, ls.mo - 1, ls.d);
-    const lastSentWindowEnd = lastSentDay + DAY_MS + BRT_OFFSET_H * 3_600_000;
+    const lastSentWindowEnd = claudeSemanalWindowEndMs(lastSentDay);
     const fetched = feedsFetchedAtOf(lastSentWeek);
     const t = fetched ? Date.parse(fetched) : NaN;
     if (!Number.isNaN(t) && t < endMs) {
       startMs = Math.min(t, lastSentWindowEnd) - overlapMs;
       windowAnchor = "coleta-do-ultimo-envio";
+      // #14902: coleta anterior feita antes do fim da sexta dela.
+      if (t < lastSentWindowEnd) displayFromMs = t;
     } else {
       startMs = lastSentDay - 7 * DAY_MS + BRT_OFFSET_H * 3_600_000 - overlapMs;
       windowAnchor = "ultimo-envio-menos-7d";
@@ -380,8 +407,9 @@ export function resolveClaudeSemanalWeek(
     windowAnchor,
     windowEnd: new Date(endMs).toISOString(),
     firstDay: isoDay(startMs - BRT_OFFSET_H * 3_600_000),
-    lastDay: isoDay(day),
-    displayFirstDay: isoDay(day - 6 * DAY_MS),
+    lastDay: isoDay(day - CLAUDE_SEMANAL_WEEK_LAST_DAY_BEFORE_SEND * DAY_MS),
+    displayFirstDay: isoDay(day - CLAUDE_SEMANAL_WEEK_FIRST_DAY_BEFORE_SEND * DAY_MS),
+    displayFrom: displayFromMs === null ? null : new Date(displayFromMs).toISOString(),
     lastSentWeek,
     previousWeekSent: sentWeeks.includes(previousWeek),
   };
@@ -583,6 +611,59 @@ function isClaudeCodeUrl(u: URL): boolean {
   return host === "code.claude.com" || (host === "github.com" && /^\/anthropics\/claude-code(\/|$)/i.test(u.pathname));
 }
 
+/**
+ * Pure (#14845): a URL é uma página de changelog/release notes do Claude
+ * (`claude.com/changelog`, release notes dos apps em `support.claude.com`, as
+ * da plataforma em `docs.claude.com`/`platform.claude.com`…)? Essas páginas
+ * só servem para DESCOBRIR o que saiu: cada novidade entra no e-mail com o
+ * link da página própria dela (post do blog, artigo da central de ajuda,
+ * página de docs), nunca com o link do changelog.
+ *
+ * O Claude Code fica de fora, como antes: o release do GitHub
+ * (`anthropics/claude-code`) e o changelog de `code.claude.com` são a página
+ * da versão, e um item por mudança aponta para ela (writer, seção
+ * `claude-code`). Também ficam de fora as release notes de Claude Code
+ * hospedadas em outro host (`/claude-code` no caminho). GitHub de outros
+ * repositórios não entra nesta regra: não é página do Claude.
+ *
+ * @pure
+ */
+export function isClaudeChangelogUrl(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  if (!OFFICIAL_REGISTRABLE.some((d) => host === d || host.endsWith(`.${d}`))) return false;
+  if (isClaudeCodeUrl(u) || /\/claude-code(\/|$|-)/i.test(u.pathname)) return false;
+  return RELEASE_PATH_RE.test(u.pathname);
+}
+
+export interface ClaudeSemanalChangelogToResolve {
+  url: string;
+  title: string;
+  published_at: string;
+  source: string;
+}
+
+/**
+ * Pure (#14845): candidatos cuja URL é página de changelog/release notes do
+ * Claude. A skill lê cada entrada, acha a página oficial de CADA novidade
+ * dela e mescla a novidade com essa URL; o rascunho que usar o link do
+ * changelog é recusado (`claudeSemanalDraftProblems`).
+ *
+ * @pure
+ */
+export function changelogCandidatesToResolve(
+  candidates: readonly ClaudeSemanalCandidate[],
+): ClaudeSemanalChangelogToResolve[] {
+  return candidates
+    .filter((c) => isClaudeChangelogUrl(c.url))
+    .map((c) => ({ url: c.url, title: c.title, published_at: c.published_at, source: c.source }));
+}
+
 /** Pure: versão do Claude Code (`2.1.43`) no título ou na URL (`v2.1.43`, `#2-1-43`), ou null. */
 export function claudeCodeVersion(text: string): string | null {
   const m = /(?<![\d.\-])v?(\d{1,2})[.\-](\d{1,3})[.\-](\d{1,4})(?![\d.\-])/.exec(text);
@@ -773,6 +854,71 @@ export interface CandidateSelection {
   rejected: { url: string; reason: string }[];
 }
 
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Pure (#14855): instante de `published_at` em ms, ou NaN. Data só com o dia
+ * (`AAAA-MM-DD`, sem hora) é o DIA CIVIL em BRT: vira meia-noite BRT (03:00
+ * UTC). `Date.parse` a leria como meia-noite UTC, que é 21h do dia ANTERIOR em
+ * BRT: um item datado só "sábado" caía na sexta e entrava na janela que acaba
+ * no fim da sexta.
+ *
+ * @pure
+ */
+export function parseClaudeSemanalPublishedAt(pub: string | null | undefined): number {
+  if (typeof pub !== "string") return NaN;
+  const s = pub.trim();
+  const m = DATE_ONLY_RE.exec(s);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const t = Date.UTC(y, mo - 1, d);
+    const back = new Date(t);
+    if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return NaN;
+    return t + BRT_OFFSET_H * 3_600_000;
+  }
+  return Date.parse(s);
+}
+
+/** Pure: dia civil em BRT (AAAA-MM-DD) de um `published_at` já normalizado, ou null. */
+export function claudeSemanalBrtDay(publishedAt: string): string | null {
+  const t = parseClaudeSemanalPublishedAt(publishedAt);
+  return Number.isNaN(t) ? null : isoDay(t - BRT_OFFSET_H * 3_600_000);
+}
+
+/**
+ * Pure (#14855): candidatos que o writer pode usar no e-mail — os com
+ * `published_at` (dia civil BRT) na semana EXIBIDA, `displayFirstDay` a
+ * `lastDay` (#14844). A janela de coleta começa antes (sobreposição de 48h da
+ * âncora), e os candidatos dessa sobreposição não contam para o volume: sem
+ * este corte, o volume saía "ok" com menos itens exibíveis do que dizia.
+ * Depois de semana perdida (`previousWeekSent: false`) os candidatos da semana
+ * perdida também entram no e-mail (SKILL.md), então todos contam.
+ *
+ * #14902: também conta o candidato publicado DEPOIS de `displayFrom` (a coleta
+ * do último envio, quando feita antes do fim da sexta dela), mesmo com o dia
+ * BRT antes do sábado: aquela coleta não o leu, e sem isso ele não saía em
+ * nenhum e-mail. Item datado só pelo dia vale a meia-noite BRT desse dia, então
+ * o do próprio dia da coleta anterior segue fora (ela pode tê-lo lido).
+ *
+ * @pure
+ */
+export function candidatesInDisplayWeek<T extends { published_at: string }>(
+  candidates: readonly T[],
+  week: Pick<ClaudeSemanalWeek, "displayFirstDay" | "lastDay" | "previousWeekSent"> &
+    Partial<Pick<ClaudeSemanalWeek, "displayFrom">>,
+): T[] {
+  if (!week.previousWeekSent) return [...candidates];
+  const fromMs = week.displayFrom ? Date.parse(week.displayFrom) : NaN;
+  return candidates.filter((c) => {
+    const day = claudeSemanalBrtDay(c.published_at);
+    if (day === null || day > week.lastDay) return false;
+    if (day >= week.displayFirstDay) return true;
+    return !Number.isNaN(fromMs) && parseClaudeSemanalPublishedAt(c.published_at) > fromMs;
+  });
+}
+
 /**
  * Pure: filtra candidatos da semana — fonte oficial, data dentro da janela,
  * não enviado antes, sem URL repetida. Item sem data é rejeitado (sem data não
@@ -802,7 +948,8 @@ export function selectWeekCandidates(
       continue;
     }
     const pub = typeof c.published_at === "string" ? c.published_at : null;
-    const t = pub ? Date.parse(pub) : NaN;
+    // Data só com o dia é o dia civil BRT (#14855), nunca meia-noite UTC.
+    const t = parseClaudeSemanalPublishedAt(pub);
     if (Number.isNaN(t)) {
       out.rejected.push({ url, reason: "sem data de publicação legível" });
       continue;
@@ -830,6 +977,46 @@ export function selectWeekCandidates(
   }
   out.candidates.sort((a, b) => a.published_at.localeCompare(b.published_at));
   return out;
+}
+
+/**
+ * Resumo abaixo deste tamanho não serve de fonte ao writer (#14854): o feed do
+ * blog do Claude chega com `summary` vazio, e sem o texto não há o que resumir
+ * nem o trecho literal de planos que o selo "Plano gratuito" exige (#14538).
+ */
+export const CLAUDE_SEMANAL_SUMMARY_MIN_CHARS = 80;
+
+export interface ClaudeSemanalSummaryToFetch {
+  url: string;
+  title: string;
+  source: string;
+  published_at: string;
+  summary_chars: number;
+  section_hint?: ClaudeSemanalSectionId;
+}
+
+/**
+ * Pure (#14854): candidatos cujo `summary` é curto demais para o writer. A
+ * skill lê a página de cada um e remescla com `--merge` na MESMA URL (o merge
+ * vence na mesma URL), com o resumo e, quando a página disser, a frase literal
+ * dos planos em que o recurso vale.
+ *
+ * @pure
+ */
+export function candidatesNeedingSummary(
+  candidates: readonly ClaudeSemanalCandidate[],
+  minChars: number = CLAUDE_SEMANAL_SUMMARY_MIN_CHARS,
+): ClaudeSemanalSummaryToFetch[] {
+  return candidates
+    .filter((c) => c.summary.trim().length < minChars)
+    .map((c) => ({
+      url: c.url,
+      title: c.title,
+      source: c.source,
+      published_at: c.published_at,
+      summary_chars: c.summary.trim().length,
+      ...(c.section_hint ? { section_hint: c.section_hint } : {}),
+    }));
 }
 
 /** Dias de folga, antes do início da janela, pedidos ao feed para medir se ele alcança a janela. */
@@ -1076,6 +1263,12 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
   for (const it of draftItems(draft)) {
     const where = `${it.section} "${it.title.slice(0, 60)}"`;
     if (!isOfficialClaudeUrl(it.url)) out.push(`${where}: link não é fonte oficial (${it.url})`);
+    if (isClaudeChangelogUrl(it.url)) {
+      out.push(
+        `${where}: link é o changelog/release notes do Claude (${it.url}) — use a página própria da novidade ` +
+          "(blog, central de ajuda, docs), um item por novidade (#14845)",
+      );
+    }
     const key = normalizeClaudeSemanalUrl(it.url);
     const info = opts.candidateInfo?.get(key);
     const prevWeek = findAlreadySent(opts.sent, { url: it.url, title: it.title, ...info });
@@ -1119,6 +1312,71 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
   return out;
 }
 
+// ── contagem da audiência ─────────────────────────────────────────────────
+
+/**
+ * Contagem da tag de audiência lida no Kit (#14856). `listed` vem da listagem
+ * agregada (`GET /tags/{id}/subscribers`), que fica defasada por horas depois
+ * de um sync (consistência eventual: 16 listados quando eram 9, edição
+ * 261206). `confirmed` é quantos desses têm a tag no GET singular
+ * `/subscribers/{id}/tags` (a direção sem atraso observado); null = conferência
+ * não feita (lista grande demais ou GET singular falhou).
+ */
+export interface ClaudeSemanalAudienceCount {
+  listed: number;
+  confirmed: number | null;
+  /** E-mails listados pela tag que o GET singular mostrou SEM a tag. */
+  notConfirmed?: string[];
+  /** Por que `confirmed` é null. */
+  unverifiedReason?: string;
+}
+
+export interface ClaudeSemanalAudienceCountResolution {
+  /** A contagem que o gate mostra e o registro grava. */
+  count: number;
+  listed: number;
+  source: "confirmada-por-assinante" | "listagem-agregada";
+  /** A listagem agregada diverge da conferida (defasagem do Kit depois do sync). */
+  divergent: boolean;
+  /** Frase para o log/gate, quando há algo a dizer. */
+  note: string | null;
+}
+
+/**
+ * Pure (#14856): qual contagem o gate mostra e o registro grava. A conferida
+ * por assinante vence; sem ela, a agregada, rotulada como tal. Um `number`
+ * cru (dep antiga) é tratado como listagem agregada.
+ *
+ * @pure
+ */
+export function resolveClaudeSemanalAudienceCount(
+  raw: number | ClaudeSemanalAudienceCount,
+): ClaudeSemanalAudienceCountResolution {
+  const c: ClaudeSemanalAudienceCount = typeof raw === "number" ? { listed: raw, confirmed: null } : raw;
+  if (c.confirmed === null) {
+    return {
+      count: c.listed,
+      listed: c.listed,
+      source: "listagem-agregada",
+      divergent: false,
+      note: c.unverifiedReason
+        ? `contagem da listagem agregada do Kit, sem conferência por assinante (${c.unverifiedReason}); pode estar defasada logo depois do sync.`
+        : null,
+    };
+  }
+  const divergent = c.confirmed !== c.listed;
+  return {
+    count: c.confirmed,
+    listed: c.listed,
+    source: "confirmada-por-assinante",
+    divergent,
+    note: divergent
+      ? `a listagem agregada do Kit diz ${c.listed} membro(s), mas só ${c.confirmed} têm a tag no GET por assinante ` +
+        `(defasagem da listagem depois do sync, #14856)${c.notConfirmed && c.notConfirmed.length > 0 ? `; sem a tag: ${c.notConfirmed.join(", ")}` : ""}.`
+      : null,
+  };
+}
+
 // ── render ────────────────────────────────────────────────────────────────
 
 const { brand: TEAL, ink: INK, paperEmail: PAPER, paperAlt: BEGE } = COLORS;
@@ -1139,7 +1397,7 @@ function escHtml(s: string): string {
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
-/** Pure: "22/nov a 29/nov" a partir dos dias AAAA-MM-DD da janela. */
+/** Pure: "28/nov a 4/dez" a partir dos dias AAAA-MM-DD da semana exibida (sábado a sexta, #14844). */
 export function formatClaudeSemanalRange(firstDay: string, lastDay: string): string {
   const f = (iso: string) => `${Number(iso.slice(8, 10))}/${MESES[Number(iso.slice(5, 7)) - 1]}`;
   return `${f(firstDay)} a ${f(lastDay)}`;
@@ -1168,7 +1426,7 @@ export function renderClaudeSemanalEmail(
   const subject = buildClaudeSemanalSubject(draft.subject);
   const previewText = copy.previewText ?? draft.intro.split(/(?<=[.!?])\s/)[0].slice(0, 140);
   const footer = copy.footerNote ?? "Você recebe este e-mail da diar.ia.br.";
-  // A semana exibida é a do envio (7 dias); a janela de coleta pode ser maior.
+  // A semana exibida vai de sábado à sexta anterior ao envio (#14844); a janela de coleta pode começar antes.
   const range = formatClaudeSemanalRange(week.displayFirstDay, week.lastDay);
 
   const htmlSections: string[] = [];

@@ -79,27 +79,27 @@ assert_true \
 OUT=$(run_block 1 0 1 0 1 0 0 0 0 0)
 assert_true \
   "pr-review: escalate de 1ª vez avisa (PR acabou de virar responsabilidade humana)" \
-  "$(echo "$OUT" | grep -q 'escalada(s) agora' && echo 1 || echo 0)"
+  "$(grep -q 'escalada(s) agora' <<<"$OUT" && echo 1 || echo 0)"
 
 OUT=$(run_block 1 0 0 1 0 1 0 0 0 0)
 assert_true \
   "pr-review: reject de 1ª vez avisa (consertar ou fechar)" \
-  "$(echo "$OUT" | grep -q 'rejeitada(s) agora' && echo 1 || echo 0)"
+  "$(grep -q 'rejeitada(s) agora' <<<"$OUT" && echo 1 || echo 0)"
 
 OUT=$(run_block 1 0 1 0 0 0 1 0 0 0)
 assert_true \
   "pr-review: escalada REINCIDENTE segue avisando (#8446 preservado)" \
-  "$(echo "$OUT" | grep -q 'REINCIDENTE' && echo 1 || echo 0)"
+  "$(grep -q 'REINCIDENTE' <<<"$OUT" && echo 1 || echo 0)"
 
 OUT=$(run_block 1 0 0 0 0 0 0 0 1 0)
 assert_true "pr-review: erro de infra avisa" \
-  "$(echo "$OUT" | grep -q 'falhas=1' && echo 1 || echo 0)"
+  "$(grep -q 'falhas=1' <<<"$OUT" && echo 1 || echo 0)"
 assert_true \
   "pr-review: erro de infra leva o MOTIVO junto, não só o contador (#6910 preservado)" \
-  "$(echo "$OUT" | grep -q 'motivo de exemplo' && echo 1 || echo 0)"
+  "$(grep -q 'motivo de exemplo' <<<"$OUT" && echo 1 || echo 0)"
 assert_true \
   "pr-review: erro de infra cita o caminho do log completo (#6910)" \
-  "$(echo "$OUT" | grep -q 'log completo:' && echo 1 || echo 0)"
+  "$(grep -q 'log completo:' <<<"$OUT" && echo 1 || echo 0)"
 
 OUT=$(run_block 0 0 0 0 0 0 0 1 0 0)
 assert_true "pr-review: falha de sessão de review avisa" \
@@ -112,7 +112,7 @@ assert_true \
 OUT=$(run_block 1 0 0 0 0 0 0 1 0 2)
 assert_true \
   "pr-review: quando JÁ há problema, bloqueadas-por-lock aparece no resumo (#8212 review, P3)" \
-  "$(echo "$OUT" | grep -q 'bloqueadas-por-lock=2' && echo 1 || echo 0)"
+  "$(grep -q 'bloqueadas-por-lock=2' <<<"$OUT" && echo 1 || echo 0)"
 
 assert_true \
   "pr-review: nenhum progresso 'PR #...' volta pro stdout (tudo em stderr)" \
@@ -133,7 +133,7 @@ OUT=$(bash -c "
 " 2>/dev/null)
 assert_true \
   "pr-review: resolvedor que fechou PR entrega a linha no stdout (#8767)" \
-  "$(echo "$OUT" | grep -q 'resolvedor de PRs travadas (#8767): 2 fechada' && echo 1 || echo 0)"
+  "$(grep -q 'resolvedor de PRs travadas (#8767): 2 fechada' <<<"$OUT" && echo 1 || echo 0)"
 
 # #12034: escrita pendente em data/ é notificada; o bloco de entrega não pode
 # quebrar sob `set -u` quando PENDING_DATA_WRITES* não vier definido (os
@@ -148,7 +148,7 @@ OUT=$(bash -c "
 " 2>/dev/null)
 assert_true \
   "pr-review: PR mergeada com escrita pendente em data/ entrega a linha no stdout (#12034)" \
-  "$(echo "$OUT" | grep -q 'escrita pendente em data/ (#12034).*PR #7 -> issue #8' && echo 1 || echo 0)"
+  "$(grep -q 'escrita pendente em data/ (#12034).*PR #7 -> issue #8' <<<"$OUT" && echo 1 || echo 0)"
 
 # ── watch-continuo-health.sh ────────────────────────────────────────────────
 assert_true \
@@ -221,7 +221,7 @@ assert_true \
 OUT=$(run_daily "RESUMO-DAILY-REVIEW: commits=12 findings=3 issues_criadas=x issues_falharam=0")
 assert_true \
   "daily-review: findings>0 entrega a linha de resumo" \
-  "$(echo "$OUT" | grep -q 'findings=3' && echo 1 || echo 0)"
+  "$(grep -q 'findings=3' <<<"$OUT" && echo 1 || echo 0)"
 assert_true \
   "daily-review: entrega SÓ a linha de resumo, nunca o transcript" \
   "$([ "$(printf '%s' "$OUT" | wc -l)" -le 1 ] && echo 1 || echo 0)"
@@ -229,7 +229,7 @@ assert_true \
 OUT=$(run_daily "RESUMO-DAILY-REVIEW: commits=12 findings=0 issues_criadas=x issues_falharam=2")
 assert_true \
   "daily-review: issues_falharam>0 avisa mesmo com findings=0 (achado que não foi registrado é o pior caso)" \
-  "$(echo "$OUT" | grep -q 'issues_falharam=2' && echo 1 || echo 0)"
+  "$(grep -q 'issues_falharam=2' <<<"$OUT" && echo 1 || echo 0)"
 
 # O P0 do review: resumo presente mas SEM o campo findings= (desvio de
 # formatação do Opus). Antes do `|| true`, `set -e`+`pipefail` abortavam a
@@ -238,7 +238,7 @@ assert_true \
 OUT=$(run_daily "RESUMO-DAILY-REVIEW: commits=12 issues_criadas=nenhuma")
 assert_true \
   "daily-review: resumo SEM campo findings= avisa em vez de morrer calado (P0 do review da #8454)" \
-  "$(echo "$OUT" | grep -q 'não pôde ser lido' && echo 1 || echo 0)"
+  "$(grep -q 'não pôde ser lido' <<<"$OUT" && echo 1 || echo 0)"
 printf '%s\n' "RESUMO-DAILY-REVIEW: commits=12 issues_criadas=nenhuma" > "$TMPDIR/out.txt"
 DAILY_RC=0
 run_daily_rc || DAILY_RC=$?
@@ -249,7 +249,7 @@ assert_true \
 OUT=$(run_daily "transcript sem marcador nenhum")
 assert_true \
   "daily-review: transcript sem marcador RESUMO avisa (não se afirma 'tudo bem' sem ler)" \
-  "$(echo "$OUT" | grep -q 'não pôde ser lido' && echo 1 || echo 0)"
+  "$(grep -q 'não pôde ser lido' <<<"$OUT" && echo 1 || echo 0)"
 
 # #10699: o transcript passou a ser o stream-json persistido em $STREAM_FILE
 # durante a execução; o invariante segue o mesmo — tee pro stderr (log), nunca stdout.
@@ -312,7 +312,7 @@ for mode in crash is_error truncated; do
   assert_true "daily-review: cenário $mode sai não-zero (marco não avança)" \
     "$([ "$RC" -ne 0 ] && echo 1 || echo 0)"
   assert_true "daily-review: cenário $mode deixa linha [daily-review] ERRO no log (#10749)" \
-    "$(err_of "$mode" | grep -q '\[daily-review\] ERRO' && echo 1 || echo 0)"
+    "$(grep -q '\[daily-review\] ERRO' <<<"$(err_of "$mode")" && echo 1 || echo 0)"
   assert_true "daily-review: cenário $mode não deixa transcript do run anterior no .txt (#10749)" \
     "$(out_of "$mode" | grep -q 'TRANSCRIPT-VELHO' && echo 0 || echo 1)"
 done
@@ -346,7 +346,7 @@ assert_true \
 OUT=$(run_watch 2)
 assert_true \
   "watch: issue aberta entrega contagem + título (o diagnóstico fica na issue)" \
-  "$(echo "$OUT" | grep -q '2 issue(s)' && echo "$OUT" | grep -q 'exemplo' && echo 1 || echo 0)"
+  "$(grep -q '2 issue(s)' <<<"$OUT" && grep -q 'exemplo' <<<"$OUT" && echo 1 || echo 0)"
 
 if [ "$FAILED" -gt 0 ]; then
   echo ""

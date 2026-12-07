@@ -27,7 +27,7 @@ Produto desta skill: a fila fica mais gorda pro `300` (#5751) e o editor
 gasta minutos, não uma sessão inteira, destravando o backlog.
 
 **Modelo/effort (#9526).** O frontmatter fixa `model: claude-opus-5-5` +
-`effort: medium` — mesmo perfil do coordenador do `/diaria-develop` (#8941),
+`effort: medium` — o perfil que o coordenador do `/diaria-develop` teve de #8941 a #14963 (lá virou Sonnet; aqui segue Opus),
 pelos mesmos motivos: os scripts (`desbloqueia-scan.ts`, `route-issue.ts`)
 já fazem a parte mecânica, e o que sobra pro modelo é julgar texto (triar
 as `·sem sinal` no Passo 2b, separar "ação que o editor faz agora" de

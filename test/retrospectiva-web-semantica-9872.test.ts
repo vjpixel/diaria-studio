@@ -94,6 +94,9 @@ function emailKit(): string {
 // #13525: os dois goldens foram regenerados com o modo escuro do conteúdo —
 // a diferença é só o bloco de regras `dm-*` no <style> e as classes `dm-*`
 // acrescentadas no fim dos atributos; sem elas, o HTML é o mesmo de antes.
+// #14834: regenerados de novo com o modo escuro desligado — metas `light only`,
+// `:root { color-scheme: light only; }` e nenhuma regra/classe `dm-*` (conferido:
+// tirando o dark mode do golden antigo e o light-only do novo, os dois batem).
 describe("#9872 — o e-mail sai byte a byte igual (golden pré-refatoração)", () => {
   it("e-mail Clarice", () => {
     const html = draftToEmail(DRAFT, null, YYMM, EIA_A, EIA_B, CREDIT, IMGS, CAPTION, LIVROS_IMG, PREV).html;

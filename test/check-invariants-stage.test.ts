@@ -2050,16 +2050,16 @@ describe("Stage 4 invariants", () => {
     });
   });
 
-  describe("use-melhor-tempo (#2372, invertido no #14718)", () => {
+  describe("use-melhor-sem-tempo (#2372, invertido no #14718, id renomeado no #14777)", () => {
     function getTempoRule() {
-      const rule = getRulesForStage(4).find((r) => r.id === "use-melhor-tempo");
-      assert.ok(rule, "use-melhor-tempo deve estar registrado no Stage 4");
+      const rule = getRulesForStage(4).find((r) => r.id === "use-melhor-sem-tempo");
+      assert.ok(rule, "use-melhor-sem-tempo deve estar registrado no Stage 4");
       return rule!;
     }
 
     it("registrado no Stage 4 (não Stage 2 — roda pós-gate)", () => {
-      assert.ok(getRulesForStage(4).some((r) => r.id === "use-melhor-tempo"));
-      assert.ok(!getRulesForStage(2).some((r) => r.id === "use-melhor-tempo"));
+      assert.ok(getRulesForStage(4).some((r) => r.id === "use-melhor-sem-tempo"));
+      assert.ok(!getRulesForStage(2).some((r) => r.id === "use-melhor-sem-tempo"));
     });
 
     it("#14718: item USE MELHOR SEM tempo passa (o tempo saiu da newsletter)", () => {
@@ -2079,7 +2079,7 @@ describe("Stage 4 invariants", () => {
       );
       const v = getTempoRule().run(fixture);
       assert.equal(v.length, 1);
-      assert.equal(v[0].rule, "use-melhor-tempo");
+      assert.equal(v[0].rule, "use-melhor-sem-tempo");
       assert.equal(v[0].severity, "warning");
       assert.match(v[0].message, /ainda mostram o tempo estimado/);
       rmSync(fixture, { recursive: true, force: true });

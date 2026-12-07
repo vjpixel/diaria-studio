@@ -59,6 +59,7 @@ import {
   FACEBOOK_WEEKLY_ARCHIVE_UTM,
   THREADS_WEEKLY_ARCHIVE_UTM,
   TWITTER_WEEKLY_ARCHIVE_UTM,
+  LINKEDIN_WEEKLY_ARCHIVE_UTM,
 } from "./shared/utm-registry.ts";
 // #8056: reusa o MESMO mecanismo de contagem ponderada do X que o diário já
 // usa (`prep-twitter-posts.ts`) — a URL conta só `TWITTER_URL_WEIGHT` (23,
@@ -123,7 +124,28 @@ export function buildTwitterWeeklyArchiveUrl(): string {
   return url.toString();
 }
 
+/** #14846: mesmo padrão de `buildInstagramWeeklyArchiveUrl`, mas com o
+ * triplo UTM PRÓPRIO do LinkedIn (`LINKEDIN_WEEKLY_ARCHIVE_UTM`). */
+export function buildLinkedInWeeklyArchiveUrl(): string {
+  const url = new URL("https://diar.ia.br");
+  url.searchParams.set("utm_source", LINKEDIN_WEEKLY_ARCHIVE_UTM.source);
+  url.searchParams.set("utm_medium", LINKEDIN_WEEKLY_ARCHIVE_UTM.medium);
+  url.searchParams.set("utm_campaign", LINKEDIN_WEEKLY_ARCHIVE_UTM.campaign);
+  return url.toString();
+}
+
 const FACEBOOK_ARCHIVE_URL = buildFacebookWeeklyArchiveUrl();
+const LINKEDIN_ARCHIVE_URL = buildLinkedInWeeklyArchiveUrl();
+
+/** #14846: o post semanal do LinkedIn reusa o texto do Facebook (decisão do
+ * #8052), mas o link do arquivo precisa do UTM do LinkedIn — sem isso o
+ * clique vindo do LinkedIn é atribuído ao Facebook. Troca TODA ocorrência da
+ * URL de arquivo do Facebook pela do LinkedIn e não mexe no resto do texto
+ * (intro editada pelo editor incluída). Texto sem a URL do Facebook volta
+ * igual. Pura. */
+export function toLinkedInWeeklyCaption(fbCaption: string): string {
+  return fbCaption.split(FACEBOOK_ARCHIVE_URL).join(LINKEDIN_ARCHIVE_URL);
+}
 const THREADS_ARCHIVE_URL = buildThreadsWeeklyArchiveUrl();
 const TWITTER_ARCHIVE_URL = buildTwitterWeeklyArchiveUrl();
 

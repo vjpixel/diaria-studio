@@ -42,44 +42,15 @@ A base da rampa (`baseVolumeFromLastSendDay`) só conta ondas da rampa (`grupo:d
 
 Achados que só o editor decide — parada vencida, base colapsada, parada não gravada, decisão contradita — saem com severidade `urgente` (e-mail também sob `email_policy: "urgent_only"`) e label `develop-track`, fora da fila autônoma (#10208).
 
-## Estado do teste A/B/C de assunto — `data/clarice-abc-state.json` (#5055)
+## Assunto: um por ciclo, sem teste A/B/C (#14710)
 
-**Default `aberto`** quando o arquivo não existe: a recomendação A/B/C é recalculada a cada rodada a partir dos cliques do ciclo (`recommendAbcAction`), como sempre foi. Encerrar o teste **grava a decisão**, e a partir daí nenhum recálculo a desfaz.
+Decisão do editor (03/12/2026): o envio Clarice não testa mais assunto. Cada onda sai com **um** assunto, o do ciclo, resolvido por `resolveSubjectForCycle` (`scripts/lib/mensal/monthly-paths.ts`): o assunto das campanhas já registradas do ciclo e, na 1ª onda, `data/monthly/{ciclo}/_internal/02-chosen-subject.txt` (Etapa 2 do `/diaria-mensal`). Sem assunto conhecido o ciclo não fica "pronto" e a rodada pausa; nunca herda o assunto de outro ciclo nem inventa um.
 
-```bash
-npx tsx scripts/lib/clarice-abc-state.ts                                    # imprime o estado atual
-npx tsx scripts/lib/clarice-abc-state.ts --close --subject "Assunto vencedor" \
-  [--winner A|B|C] [--rationale "por que"]                                  # encerra e trava o assunto
-npx tsx scripts/lib/clarice-abc-state.ts --reopen --confirm                 # reabre (exige as DUAS flags)
-```
-
-Por que existe: antes do #5055 não havia onde registrar "o teste acabou". O único gancho era o flag `--locked-subject` de `clarice-plan-wave.ts`, que vale por invocação e que o orquestrador da task **não repassava** — então a task de 19:00 recalculava tudo todo dia e, se o p-valor voltasse a passar de 0,05, **reabria o teste sozinha**. Foi o que aconteceu com a onda de 12/08/2026, planejada com 3 assuntos depois de o editor já ter encerrado o teste.
-
-Dois efeitos ao encerrar, não um:
-
-1. a onda sai como **célula única** (`--no-cells`), com o assunto travado;
-2. o **passo de volume volta a valer**. Com o teste aberto, a ressalva de poder baixo (#4559) entra em `caveats` e `clarice-envio-run.ts` zera o passo — um laço que se auto-alimenta (base pequena → poder baixo → passo zerado → base nunca cresce). Teste encerrado não tem poder pra ser baixo, então não há ressalva e nada zera o passo. (O passo em si é fixo, `FIXED_DAILY_STEP`, desde #6888 — este mecanismo de zerar por ressalva é independente disso e continua valendo.)
-
-Leituras possíveis do arquivo:
-
-| estado do arquivo | resultado | avisa |
-|---|---|---|
-| ausente | `aberto` (recalcula) | não |
-| válido | o valor gravado | não |
-| ilegível / `encerrado` sem `subject` | `aberto` (recalcula) | **sim** |
-
-O fail-soft aponta pra `aberto` — o inverso do kill switch acima, e de propósito: aqui o lado seguro é voltar a recalcular (chato, mas conhecido), nunca confiar num assunto corrompido e mandá-lo pra milhares de pessoas. Por isso um `encerrado` sem `subject` não-vazio é rejeitado.
-
-**Guard de divergência, nos dois sentidos.** Há duas leituras do arquivo por rodada — o planejador lê cedo e assa a decisão no JSON; o orquestrador lê de novo segundos depois. Se elas discordarem, a rodada **aborta** em vez de agendar:
-
-- estado diz `encerrado` mas o planejador **não** aplicou a trava (devolveu `continuar` **ou** `iniciar`) → abortar, senão sairiam 3 assuntos depois de o teste ter sido encerrado. O caso `iniciar` importa mais do que parece: é o que o cálculo devolve quando o ciclo ainda não tem 2 células amostradas, ou seja, o estado normal no começo de todo ciclo — sem o guard nessa ordem, a divergência sairia como a pausa rotineira "precisa do editor", indistinguível de operação normal;
-- o planejador travou o assunto mas o estado agora diz `aberto` (um `--reopen` concorrente caiu no meio da rodada) → abortar, senão o assunto recém-destravado seria reusado por inferência.
-
-Divergência é bug (arquivo mudou no meio da rodada, ilegível de um lado só, script defasado), não estado normal — por isso é erro duro e não pausa limpa.
+Saíram junto: a recomendação iniciar/continuar/travar (`recommendAbcAction`), o estado global `data/clarice-abc-state.json` (#5055, que carregava o assunto do ciclo anterior para os envios do ciclo seguinte), a pausa `envio-{aammdd}-abc-iniciar` e a ressalva de "poder baixo" do relatório. O arquivo `data/clarice-abc-state.json` pode continuar no disco: nenhum script o lê. Os resultados dos testes de 2605 a 2609-10 estão em `docs/clarice-teste-abc-assunto-historico.md`.
 
 ## Estado do teste de HORÁRIO — `data/clarice-hour-test.json` (#5140)
 
-Dimensão **separada** do A/B/C de assunto acima. Testa a hora de disparo da onda: hoje 06:00 BRT, herdado e nunca testado. A análise da #5140 indica que esse horário é ruim para os dois objetivos de conversão do e-mail, porque a decisão não acontece na leitura (mediana do clique 7,6h, p75 37,9h) e, quando acontece, cai em horário comercial — 06:00 põe a janela de ação imediata em 06h–10h, o trecho mais morto da curva de compra.
+Testa a hora de disparo da onda: hoje 06:00 BRT, herdado e nunca testado. A análise da #5140 indica que esse horário é ruim para os dois objetivos de conversão do e-mail, porque a decisão não acontece na leitura (mediana do clique 7,6h, p75 37,9h) e, quando acontece, cai em horário comercial — 06:00 põe a janela de ação imediata em 06h–10h, o trecho mais morto da curva de compra.
 
 **Default `inativo`** quando o arquivo não existe: a onda sai como sempre, num horário só. Fail-soft de estado corrompido também aponta para `inativo` — o custo de não testar hoje é um dia a menos de amostra; o de dividir errado é uma onda real mal formada.
 
@@ -92,12 +63,9 @@ npx tsx scripts/lib/clarice-hour-test.ts --close --winner none \
   --rationale "sem significância em 7 dias"                       # encerra sem veredito
 ```
 
-**Pré-condição: o A/B/C de assunto tem que estar travado.** As duas dimensões dividem a MESMA onda. Com o teste de assunto aberto, `clarice-envio-run.ts` **pula** o de horário e avisa no relatório, em vez de produzir 3×N células pequenas demais com os dois efeitos confundidos.
-
 **Por que sufixo próprio (`H06`/`H10`) e não `A`/`B`:**
 
-1. `parseAbcAudienceCampaign` (dashboard) casa `([ABC])\b`. Reusar `A`/`B` faria o painel exibir o teste de horário rotulado como teste de **assunto** — passaria a afirmar algo falso sobre o que está sendo medido.
-2. `clarice-abc-state.json` precisa continuar `encerrado`. Reabri-lo devolve a ressalva de poder baixo do #4559, que **zera o passo de volume** (fixo, `FIXED_DAILY_STEP`, desde #6888) — o laço "base pequena → poder baixo → passo zerado → base nunca cresce" descrito acima. Um teste de horário que congela o volume da rampa como efeito colateral mediria a coisa errada com a base errada.
+1. `A`/`B`/`C` foi a célula do teste de **assunto** (encerrado; o painel deixou de ler essa célula no #14710). Reusar o sufixo misturaria as campanhas do teste de horário com as do teste antigo.
 
 **Faixa suportada: 00:00–20:00 BRT.** A partir de 21:00 BRT o horário cai no dia seguinte em UTC, e `brtHourToUtcHourSameDay` **lança** em vez de montar o ISO no dia errado — o modo de falha seria uma campanha agendada 24h antes do pretendido, visível só depois do disparo. A janela útil do teste é diurna de qualquer forma.
 
@@ -161,7 +129,7 @@ Confirmar: `systemctl --user list-timers | grep clarice-envio` deve listar as tr
 
 Opcional, por ciclo: `data/monthly/{ciclo}/_internal/ab-test.json` =
 `{"label":"caixa","arms":{"a":"_internal/cloudflare-preview-caixa-a.html","b":"_internal/cloudflare-preview-caixa-b.html"}}`
-(paths relativos ao dir do ciclo). Presente → `clarice-envio-run.ts` divide cada onda 50/50 (estratificado, `--variant-cells`) em duas listas/campanhas `{onda}-VA`/`{onda}-VB`, mesmo assunto e mesmo horário; `clarice-schedule-group.ts` envia o HTML do braço pela key (reescrita/guard de tag Amazon aplicados aos dois). Ausente → comportamento de sempre. Exige o A/B/C de assunto travado e o teste de horário inativo (senão a rodada aborta). Sufixo `V*` (não `-A/-B`) pra o painel não ler como teste de assunto. `clarice-schedule-sends.ts`/`clarice-reapply-scheduled-html.ts` (HTML único) abortam enquanto o arquivo existir; keys sem sufixo de variante (ex: `clarice-novos`) recebem o `cloudflare-preview.html` default. Braço ausente ou HTMLs idênticos abortam a rodada antes de criar qualquer lista. Leitura do resultado é manual nesta v1 (o painel não agrupa VA×VB): cliques por campanha `-VA`/`-VB` na Brevo + `utm_content` de cada caixa na página. Lógica: `scripts/lib/clarice-ab-test.ts`.
+(paths relativos ao dir do ciclo). Presente → `clarice-envio-run.ts` divide cada onda 50/50 (estratificado, `--variant-cells`) em duas listas/campanhas `{onda}-VA`/`{onda}-VB`, mesmo assunto e mesmo horário; `clarice-schedule-group.ts` envia o HTML do braço pela key (reescrita/guard de tag Amazon aplicados aos dois). Ausente → comportamento de sempre. Exige o teste de horário inativo (senão a rodada aborta). Sufixo `V*` (não `-A/-B`) pra o painel não ler como teste de assunto. `clarice-schedule-sends.ts`/`clarice-reapply-scheduled-html.ts` (HTML único) abortam enquanto o arquivo existir; keys sem sufixo de variante (ex: `clarice-novos`) recebem o `cloudflare-preview.html` default. Braço ausente ou HTMLs idênticos abortam a rodada antes de criar qualquer lista. Leitura do resultado é manual nesta v1 (o painel não agrupa VA×VB): cliques por campanha `-VA`/`-VB` na Brevo + `utm_content` de cada caixa na página. Lógica: `scripts/lib/clarice-ab-test.ts`.
 
 ## Teto de 300 listas da conta Brevo (#9532)
 

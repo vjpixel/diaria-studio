@@ -22,8 +22,12 @@
  *     recebe o vertical, que sai no Threads pessoal).
  *   - Só bloqueiam os horários dos destinos do vertical que caem numa conta do
  *     Stage 5 (`dailySocialAccounts`): Facebook das páginas ligadas, Instagram
- *     da diar.ia.br (autora ou collab), X. YouTube Shorts, TikTok e perfis
- *     pessoais não disputam conta com o Stage 5. O repost da página do LinkedIn
+ *     da diar.ia.br (autora ou collab), X. YouTube Shorts e perfis pessoais
+ *     não disputam conta com o Stage 5. O TikTok DISPUTA desde o carrossel
+ *     diário (#14859, mesmo canal da Buffer do vertical), mas fica fora deste
+ *     desvio comum às 5 redes: quem cede é só o post do TikTok
+ *     (`clearTikTokDueAtsFromVertical`, aplicado por `prep-tiktok-posts.ts`),
+ *     sem mexer na grade das outras redes. O repost da página do LinkedIn
  *     não bloqueia: ele já é planejado na Parte B contra a grade da página
  *     (`planLinkedInRepostSlot`), depois do Stage 5.
  *   - Só vale quando o config tem o bloco `publishing.shorts` (sem ele não há
@@ -205,4 +209,105 @@ export function clearedDailyPostTimes(
   const times = {} as Record<RotationPostType, string | null>;
   for (const type of ROTATION_POST_TYPES) times[type] = resolveDailyPostTime(social, publishDate, type).time;
   return clearPostTimesFromVertical(times, blocked);
+}
+
+/**
+ * #14859: horário do vertical no TikTok (`publishing.shorts`, destino
+ * `tiktok`, #12250). `null` sem o bloco `publishing.shorts` ou com o destino
+ * desligado (`publishing.shorts.tiktok: false`).
+ */
+export function tiktokVerticalTime(config: unknown, aammdd: string): string | null {
+  if ((config as any)?.publishing?.shorts === undefined) return null;
+  return verticalDestinationTimes(config, aammdd).find((v) => v.destination === "tiktok")?.hhmm ?? null;
+}
+
+export interface TikTokDueAtInput {
+  destaque: string;
+  /** ISO com offset local, como sai de `computeScheduledAt` (`AAAA-MM-DDTHH:MM:SS±HH:MM`). */
+  dueAt: string;
+}
+
+export interface ClearedTikTokDueAt extends TikTokDueAtInput {
+  original: string;
+  shifted: boolean;
+  warning?: string;
+}
+
+const LOCAL_ISO_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}([+-]\d{2}:\d{2})$/;
+
+/**
+ * Pure (#14859, premissa do coordenador registrada na PR #14874): o carrossel
+ * do TikTok sai no MESMO canal da Buffer do vertical, então o post do dia da
+ * edição que cai a menos de `minGapMinutes` (2 h, #10819) do horário do
+ * vertical no TikTok é deslocado, só no TikTok. As outras 5 redes não mudam.
+ *
+ * Mesmo critério de `clearPostTimesFromVertical`: horário mais perto do
+ * original na grade de 15 min entre 06:00 e 22:00 do dia da edição, a ≥ gap
+ * do vertical, dos outros posts do TikTok no dia e de `occupied` (posts já
+ * agendados no store); empate fica com o mais cedo. Candidato que cairia a
+ * menos de `minLeadMinutes` de `now` é descartado. Sem candidato, mantém o
+ * original com `warning`. Post de outro dia ou `dueAt` fora do formato fica
+ * como está.
+ */
+export function clearTikTokDueAtsFromVertical(
+  posts: readonly TikTokDueAtInput[],
+  verticalHHMM: string | null,
+  editionIso: string,
+  opts: {
+    now?: number;
+    occupied?: readonly string[];
+    minGapMinutes?: number;
+    windowStart?: string;
+    windowEnd?: string;
+    stepMinutes?: number;
+    minLeadMinutes?: number;
+  } = {},
+): ClearedTikTokDueAt[] {
+  const keep = (p: TikTokDueAtInput): ClearedTikTokDueAt => ({ ...p, original: p.dueAt, shifted: false });
+  if (!verticalHHMM) return posts.map(keep);
+  const gap = opts.minGapMinutes ?? DEFAULT_MIN_GAP_MINUTES;
+  const lo = toMin(opts.windowStart ?? "06:00");
+  const hi = toMin(opts.windowEnd ?? "22:00");
+  const step = opts.stepMinutes ?? 15;
+  const now = opts.now ?? Date.now();
+  const minLead = (opts.minLeadMinutes ?? 15) * 60_000;
+  const vm = toMin(verticalHHMM);
+  const sameDay = (iso: string) => {
+    const m = LOCAL_ISO_RE.exec(iso);
+    return m && m[1] === editionIso ? { hhmm: m[2], offset: m[3] } : null;
+  };
+  const fixed: number[] = [vm];
+  for (const o of opts.occupied ?? []) {
+    const d = sameDay(o);
+    if (d) fixed.push(toMin(d.hhmm));
+  }
+  const out = posts.map(keep);
+  const conflicts: number[] = [];
+  out.forEach((p, i) => {
+    const d = sameDay(p.dueAt);
+    if (!d) return;
+    const m = toMin(d.hhmm);
+    if (Math.abs(m - vm) < gap) conflicts.push(i);
+    else fixed.push(m);
+  });
+  conflicts.sort((a, b) => toMin(sameDay(out[a].dueAt)!.hhmm) - toMin(sameDay(out[b].dueAt)!.hhmm));
+  for (const i of conflicts) {
+    const { hhmm, offset } = sameDay(out[i].dueAt)!;
+    const om = toMin(hhmm);
+    const at = (c: number) => `${editionIso}T${toHHMM(c)}:00${offset}`;
+    let best: number | null = null;
+    for (let c = lo; c <= hi; c += step) {
+      if (fixed.some((f) => Math.abs(c - f) < gap)) continue;
+      if (Date.parse(at(c)) < now + minLead) continue;
+      if (best === null || Math.abs(c - om) < Math.abs(best - om)) best = c;
+    }
+    if (best === null) {
+      out[i].warning = `tiktok/${out[i].destaque} ${hhmm} BRT fica a menos de ${gap} min do vertical no TikTok (${verticalHHMM} BRT) e nenhum horário entre ${toHHMM(lo)} e ${toHHMM(hi)} respeita o espaçamento — mantido`;
+      fixed.push(om);
+      continue;
+    }
+    fixed.push(best);
+    out[i] = { ...out[i], dueAt: at(best), shifted: true };
+  }
+  return out;
 }

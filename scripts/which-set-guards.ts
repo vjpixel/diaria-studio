@@ -56,7 +56,7 @@
 import { execFileSync } from "node:child_process";
 import { matchesGlob } from "./lib/sensitive-path-guard.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { ORCHESTRATOR_FILES } from "./lib/orchestrator-files.ts";
+import { ORCHESTRATOR_FILES, orchestratorFileRepoPath } from "./lib/orchestrator-files.ts";
 
 /**
  * Um guard de conjunto: o(s) arquivo(s) de teste que cobrem a varredura, os
@@ -185,7 +185,8 @@ export const SET_GUARDS: readonly SetGuardRule[] = [
     // lista real que o hash cobre, e um arquivo novo em .claude/agents/ que
     // comece com "orchestrator" mas NÃO esteja no array ainda não entra no
     // hash — apontar o guard pra ele seria um falso positivo.
-    triggerPatterns: ORCHESTRATOR_FILES.map((f) => `.claude/agents/${f}`),
+    // #14929: o fallback do Stage 4 mora em context/ (orchestratorFileRepoPath).
+    triggerPatterns: ORCHESTRATOR_FILES.map((f) => orchestratorFileRepoPath(f)),
     reason:
       "which-set-guards --files .claude/agents/orchestrator-stage-4.md respondia 'nenhum guard afetado' " +
       "(#7277) — o hash agregado do teste muda quando QUALQUER arquivo do conjunto muda, mas nenhum deles " +

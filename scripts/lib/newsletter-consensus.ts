@@ -19,6 +19,8 @@ export interface NewsletterConsensus {
   score: number | null; destino: string; the_news: boolean; score_warning?: string;
   /** Nenhum membro do grupo tem título descritivo: `title` é só o rótulo de exibição. */
   title_pending?: boolean;
+  /** #14916: motivo registrado da saída da URL exibida (fora da edição), quando há. */
+  exit_reason?: string;
 }
 const outside = "fora da edição";
 /**
@@ -185,6 +187,8 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
       url: best.url, urls: [...new Set(group.map((l) => l.url))].sort(),
       count: senders.size, newsletters: [...senders.values()].sort(), score: best.score,
       destino: destinations.length ? [...new Set(destinations)].join(", ") : `${outside}: ${reason}${otherReasons.length ? `; cortes de outras URLs associadas: ${[...new Set(otherReasons)].join("; ")}` : ""}`,
+      // #14916: motivo registrado da URL exibida (ex.: `radar-cap` do Stage 2) para o Status do gate.
+      ...(!destinations.length && reasons.length ? {exit_reason: [...new Set(reasons)].join("; ")} : {}),
       the_news: theNews, score_warning: group.find((l) => l.fetch_error)?.fetch_error}];
   }).sort((a, b) => b.count - a.count || (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.url.localeCompare(b.url));
 }
@@ -299,7 +303,10 @@ export function consensusStatus(i: NewsletterConsensus, funnel: ConsensusFunnel,
   const best = hits.find((f) => funnelKeys(f).includes(keyOf(i.url)));
   const rank = (f: ConsensusFunnelItem) => f.outcome === "approved" ? EXIT_ORDER.length : EXIT_ORDER.indexOf(f.exit_stage ?? "");
   const chosen = best ?? [...hits].sort((a, b) => rank(b) - rank(a))[0];
-  return `Saiu: ${exitWord(chosen)}`;
+  const word = exitWord(chosen);
+  // #14916: aprovado no gate 1 e cortado depois — o sidecar do Stage 2 diz por quê.
+  if (word === REMOVED_AFTER_GATE1_WORD && i.exit_reason) return `Saiu: ${word} (${i.exit_reason})`;
+  return `Saiu: ${word}`;
 }
 
 /** #14498: resumo do gate; a auditoria completa mantém todos os grupos e motivos. */

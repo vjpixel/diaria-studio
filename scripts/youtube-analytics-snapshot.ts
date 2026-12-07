@@ -41,7 +41,9 @@
  * resumo sem gravar. `--report` só lê o que já foi gravado e imprime a tabela
  * por vídeo (Shorts e horizontais separados), os horizontais por pauta
  * (#13195: `data/youtube-analytics/pautas.json` do editor, senão a seção do
- * DESTAQUE 1 da edição), as séries e os termos de busca, sem rede.
+ * DESTAQUE 1 da edição), os testes de capa no lançamento com a vencedora de
+ * cada um (#13192, `_internal/youtube-thumb-ab-test.json` da edição), as
+ * séries e os termos de busca, sem rede.
  *
  * Exit: 0 = ok (inclui token sem o escopo de Analytics, com aviso);
  * 1 = erro (credencial ausente, token, rede, API); 2 = uso inválido.
@@ -116,6 +118,7 @@ import {
   type EditionPautas,
 } from "./lib/diaria/youtube-pauta.ts";
 import { parseDestaques } from "./extract-destaques.ts";
+import { THUMB_AB_TEST_FILE, parseThumbAbTestRecord, type ThumbAbTestRecord } from "./lib/diaria/youtube-thumb-ab-test.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KNOWN_FLAGS = ["since", "dry-run", "report", "out", "help"] as const;
@@ -446,6 +449,26 @@ export function resolvePautas(dataRoot: string, index: EditionVideoIndex, warn: 
   return resolveEditionPautas({ d1Categories, overrides });
 }
 
+/**
+ * Registros do teste de capa no lançamento (#13192) das edições com
+ * horizontal: `_internal/youtube-thumb-ab-test.json`, gravado pelo
+ * `youtube-thumb-ab-test.ts` no Passo A3b do `/diaria-publica`. Fail-soft:
+ * registro ilegível vira aviso e fica fora da seção, nunca aborta o relatório.
+ */
+export function resolveThumbAbTests(dataRoot: string, index: EditionVideoIndex, warn: (msg: string) => void = () => {}): ThumbAbTestRecord[] {
+  const out: ThumbAbTestRecord[] = [];
+  for (const edition of horizontalEditions(index)) {
+    const path = join(dataRoot, "editions", edition.slice(0, 4), edition, THUMB_AB_TEST_FILE);
+    if (!existsSync(path)) continue;
+    try {
+      out.push(parseThumbAbTestRecord(JSON.parse(readFileSync(path, "utf8"))));
+    } catch (e) {
+      warn(`[aviso] ${path}: ${(e as Error).message} — teste de capa fora do relatório (#13192)`);
+    }
+  }
+  return out;
+}
+
 export function buildReport(dataRoot: string, warn: (msg: string) => void = () => {}): string {
   const index = resolveEditionVideoIndex(dataRoot).index;
   return renderAnalyticsReport({
@@ -457,6 +480,7 @@ export function buildReport(dataRoot: string, warn: (msg: string) => void = () =
     // Linhas gravadas antes do vídeo entrar no índice saem com a edição atual (#12224).
     index,
     pautas: resolvePautas(dataRoot, index, warn),
+    thumbAbTests: resolveThumbAbTests(dataRoot, index, warn),
   });
 }
 

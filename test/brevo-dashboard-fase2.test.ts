@@ -3,11 +3,8 @@
  *
  * Testes unitários para os helpers de agregação da Fase 2 mínima:
  *  - parseClariceCampaignKey
- *  - aggregateAbcSummary
- *  - calcCumulativeSent
- *  - detectActiveCycle
  *  - buildTrendRows
- *  - renderAbcSection / renderTrendSection (smoke de HTML)
+ *  - renderTrendSection (smoke de HTML)
  *  - weekdayKeyBRT / aggregateByWeekday / renderWeekdaySection (#2134)
  *
  * Todos os helpers são funções puras exportadas de workers/brevo-dashboard/src/index.ts.
@@ -15,23 +12,14 @@
  */
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { validateSendPlan } from "../scripts/lib/send-plan.ts";
 import { computeMvStatusFromStore } from "../scripts/clarice-mv-status.ts";
 import { openClariceDb } from "../scripts/lib/clarice-db.ts";
 import { COHORT_ASSINANTES_ATIVOS, COHORT_EX_ASSINANTES, COHORT_LEADS_CAUDAO } from "../scripts/lib/cohorts.ts";
 import {
   parseClariceCampaignKey,
-  aggregateAbcSummary,
-  isPostAbcReset,
-  ABC_RESET_AT,
-  calcCumulativeSent,
-  detectActiveCycle,
-  groupMonthlyAbcTests,
-  renderAbcSection,
   renderVolumeSection,
   renderDashboardHtml,
   renderScheduledSection,
@@ -41,7 +29,6 @@ import {
   deriveLinksSectionTitle,
   aggregateByMonth,
   renderMonthlyTotalsSection,
-  CLARICE_PLAN_S1,
   calcCumulativeSentInBillingWindow,
   billingCycleWindow,
   isInBillingWindow,
@@ -65,8 +52,6 @@ import {
   editionSortKey,
   findUnclassifiedCampaignNames,
   renderUnclassifiedCampaignsNote,
-  findGroupCampaignsMissingCell,
-  renderGroupCampaignsMissingCellNote,
   pct,
   brevoReportLink,
   WEEKDAY_COLUMNS,
@@ -184,249 +169,6 @@ describe("parseClariceCampaignKey", () => {
   });
 });
 
-// ─── #2889: teste ABC MENSAL ──────────────────────────────────────────────────
-
-describe("#2889: teste ABC mensal (naming 'Clarice News AAMM-MM — X')", () => {
-  // scheduledAt explícito: groupMonthlyAbcTests agrupa por (ciclo + DATA), e
-  // makeCampaign fixa scheduledAt no base — sobrescrevo pra datar o teste.
-  const mAbc = (id: number, cell: string, when: string, gs: Record<string, number>) => ({
-    ...makeCampaign(id, `Clarice News 2606-07 — ${cell}: subject ${cell}`, when, gs),
-    scheduledAt: when,
-  });
-  // Teste 1 (engajado): 3 campanhas em 03/07.
-  const mensalSexta = [
-    mAbc(75, "A", "2026-07-03T06:00:00.000-03:00", { sent: 1487, delivered: 1482, uniqueViews: 702 }),
-    mAbc(76, "B", "2026-07-03T06:00:00.000-03:00", { sent: 1489, delivered: 1484, uniqueViews: 719 }),
-    mAbc(77, "C", "2026-07-03T06:00:00.000-03:00", { sent: 1487, delivered: 1484, uniqueViews: 691 }),
-  ];
-  // Teste 2 (cold): MESMO ciclo/naming, mas 05/07 — público diferente.
-  const mensalDomingo = [
-    mAbc(175, "A", "2026-07-05T06:00:00.000-03:00", { sent: 1800, delivered: 1790, uniqueViews: 400 }),
-    mAbc(176, "B", "2026-07-05T06:00:00.000-03:00", { sent: 1800, delivered: 1791, uniqueViews: 430 }),
-    mAbc(177, "C", "2026-07-05T06:00:00.000-03:00", { sent: 1800, delivered: 1790, uniqueViews: 410 }),
-  ];
-
-  test("parseClariceCampaignKey reconhece o naming mensal (monthly:true, cell, sem dayNum)", () => {
-    assert.deepEqual(parseClariceCampaignKey("Clarice News 2606-07 — A: Notícias do mês"), {
-      cycle: "2606-07", dayNum: 0, cell: "A", monthly: true,
-    });
-    assert.deepEqual(parseClariceCampaignKey("Clarice News 2606-07 — C: outro subject"), {
-      cycle: "2606-07", dayNum: 0, cell: "C", monthly: true,
-    });
-  });
-
-  test("detectActiveCycle IGNORA o mensal (só ciclos diários)", () => {
-    const mix = [...allCampaigns, ...mensalSexta];
-    assert.equal(detectActiveCycle(mix), "2605");
-  });
-
-  test("groupMonthlyAbcTests separa testes do MESMO ciclo por DATA de envio", () => {
-    const groups = groupMonthlyAbcTests([...allCampaigns, ...mensalSexta, ...mensalDomingo]);
-    assert.equal(groups.length, 2, "2 testes: 03/07 e 05/07");
-    // mais recente primeiro
-    assert.equal(groups[0].dateKey, "2026-07-05");
-    assert.equal(groups[0].dateLabel, "05/07/2026");
-    assert.equal(groups[0].campaigns.length, 3);
-    assert.equal(groups[1].dateKey, "2026-07-03");
-    assert.equal(groups[1].cycle, "2606-07");
-    assert.equal(groupMonthlyAbcTests(allCampaigns).length, 0, "sem mensal → vazio");
-  });
-
-  test("aggregateAbcSummary agrega as 3 campanhas mensais (pula o corte de dia S1)", () => {
-    const rows = aggregateAbcSummary(mensalSexta, "2606-07");
-    const a = rows.find((r) => r.cell === "A")!;
-    const b = rows.find((r) => r.cell === "B")!;
-    const c = rows.find((r) => r.cell === "C")!;
-    assert.equal(a.campaignCount, 1);
-    assert.equal(b.campaignCount, 1);
-    assert.equal(c.campaignCount, 1);
-    assert.ok(b.openRate > a.openRate && a.openRate > c.openRate);
-  });
-
-  test("renderDashboardHtml: 1 teste mensal → 1 seção datada", () => {
-    const html = renderDashboardHtml([...allCampaigns, ...mensalSexta]);
-    assert.match(html, /id="abc-summary-monthly-2606-07-2026-07-03"/);
-    assert.match(html, /Resumo A\/B\/C — Mensal \(2606-07 · 03\/07\/2026\)/);
-    assert.match(html, /Célula B/);
-  });
-
-  test("renderDashboardHtml: 2 testes do mesmo ciclo (datas diferentes) → 2 seções separadas, recente primeiro", () => {
-    const html = renderDashboardHtml([...allCampaigns, ...mensalSexta, ...mensalDomingo]);
-    assert.match(html, /id="abc-summary-monthly-2606-07-2026-07-03"/);
-    assert.match(html, /id="abc-summary-monthly-2606-07-2026-07-05"/);
-    // 05/07 renderiza ANTES de 03/07 (mais recente primeiro)
-    assert.ok(
-      html.indexOf('id="abc-summary-monthly-2606-07-2026-07-05"') < html.indexOf('id="abc-summary-monthly-2606-07-2026-07-03"'),
-      "domingo (05/07) vem antes de sexta (03/07)",
-    );
-  });
-
-  test("sem teste ABC mensal → nenhuma seção mensal", () => {
-    const html = renderDashboardHtml(allCampaigns);
-    // #3129: a regra CSS estática `details.abc-summary-monthly-group { ... }` sempre
-    // existe no <style>, independente dos dados — checar o id do <details> (só
-    // emitido quando há grupos) em vez da substring da classe.
-    assert.doesNotMatch(html, /abc-summary-monthly-collapsible/);
-  });
-
-  test("campo-misto na mesma data: irmão só com sentDate (sem scheduledAt) cai no MESMO grupo (review #2905)", () => {
-    // A/B com scheduledAt; C SEM scheduledAt (só sentDate), MESMA data BRT →
-    // não deve dividir o teste em 2 grupos.
-    const mixed = [
-      mAbc(75, "A", "2026-07-03T06:00:00.000-03:00", { sent: 1487, delivered: 1482, uniqueViews: 702 }),
-      mAbc(76, "B", "2026-07-03T06:00:00.000-03:00", { sent: 1489, delivered: 1484, uniqueViews: 719 }),
-      { ...makeCampaign(77, "Clarice News 2606-07 — C: subject C", "2026-07-03T06:05:00.000-03:00", { sent: 1487, delivered: 1484, uniqueViews: 691 }), scheduledAt: null },
-    ];
-    const groups = groupMonthlyAbcTests(mixed);
-    assert.equal(groups.length, 1, "1 só grupo mesmo com campo misto na mesma data");
-    assert.equal(groups[0].campaigns.length, 3);
-  });
-
-  // #3081: bug — um ciclo SÓ-COLD nunca gerava grupo, porque a função dependia
-  // de parseClariceCampaignKey (só reconhece o naming warm "Clarice News...").
-  test("#3081: ciclo SÓ-COLD (sem nenhuma campanha warm) gera grupo — regressão", () => {
-    const coldOnly = [
-      { ...makeCampaign(275, "cold 2607-08 — A: subject A", "2026-08-02T06:00:00.000-03:00", { sent: 900, delivered: 895, uniqueViews: 130 }) },
-      { ...makeCampaign(276, "cold 2607-08 — B: subject B", "2026-08-02T06:00:00.000-03:00", { sent: 902, delivered: 897, uniqueViews: 140 }) },
-      { ...makeCampaign(277, "cold 2607-08 — C: subject C", "2026-08-02T06:00:00.000-03:00", { sent: 901, delivered: 896, uniqueViews: 125 }) },
-    ];
-    const groups = groupMonthlyAbcTests(coldOnly);
-    assert.equal(groups.length, 1, "ciclo só-cold deve gerar 1 grupo (antes: 0, bug)");
-    assert.equal(groups[0].cycle, "2607-08");
-    assert.equal(groups[0].campaigns.length, 3);
-  });
-
-  // #3081 (review): teste de INTEGRAÇÃO ponta-a-ponta — o teste acima só prova
-  // que `groupMonthlyAbcTests` forma o grupo; sozinho isso não garante que a
-  // seção realmente aparece com dados no HTML final (o bug real: o grupo era
-  // formado, mas `aggregateAbcSummary` zerava as 3 células, e `renderAbcSection`
-  // retorna "" quando todas as células têm campaignCount 0 — a seção sumia de
-  // qualquer forma). Roda o pipeline completo `renderDashboardHtml`.
-  test("#3081: renderDashboardHtml mostra dados reais (não seção vazia) pra ciclo mensal SÓ-COLD", () => {
-    const coldOnly = [
-      makeCampaign(275, "cold 2607-08 — A: subject A", "2026-08-02T06:00:00.000-03:00", { sent: 900, delivered: 895, uniqueViews: 130 }),
-      makeCampaign(276, "cold 2607-08 — B: subject B", "2026-08-02T06:00:00.000-03:00", { sent: 902, delivered: 897, uniqueViews: 140 }),
-      makeCampaign(277, "cold 2607-08 — C: subject C", "2026-08-02T06:00:00.000-03:00", { sent: 901, delivered: 896, uniqueViews: 125 }),
-    ];
-    const html = renderDashboardHtml(coldOnly);
-    assert.match(html, /id="abc-summary-monthly-2607-08-2026-08-02"/, "seção mensal deve existir");
-    assert.match(html, /Resumo A\/B\/C — Mensal \(2607-08/);
-    // A seção precisa conter as 3 células com CONTAGEM real (Envios=1), não
-    // "—" (stub de sem-dados) nem ausente — prova que aggregateAbcSummary não
-    // zerou as células cold.
-    const sectionStart = html.indexOf('id="abc-summary-monthly-2607-08-2026-08-02"');
-    const sectionHtml = html.slice(sectionStart, sectionStart + 3000);
-    assert.match(sectionHtml, /Célula A/);
-    assert.match(sectionHtml, /Célula B/);
-    assert.match(sectionHtml, /Célula C/);
-    assert.doesNotMatch(sectionHtml, /Dados insuficientes/, "não deve cair no caminho 'sem dados' — há 3 campanhas com stats reais");
-  });
-
-  // #4447: bug — campanhas do fluxo `--group` (clarice-schedule-group.ts)
-  // nomeiam a CAMPANHA "Clarice {yymm} grupo:{key}" (sem ciclo "AAMM-MM" nem
-  // célula reconhecível); só a LISTA de destinatários carrega o sinal
-  // completo ("Clarice {ciclo} {key} — celula {X}"). Fixtures = nomes reais
-  // confirmados via KV dash:lastgood:campaigns pro ciclo 2607-08 (issue #4447).
-  const groupAbc = (id: number, key: string, cell: string, when: string, gs: Record<string, number>) => ({
-    ...makeCampaign(id, `Clarice 2607 grupo:${key}`, when, gs),
-    scheduledAt: when,
-    listName: `Clarice 2607-08 ${key} — celula ${cell}`,
-  });
-  const grupoSab = [
-    groupAbc(102, "d1-sab01-A", "A", "2026-08-01T06:00:00.000-03:00", { sent: 2998, delivered: 2977, uniqueViews: 306 }),
-    groupAbc(103, "d1-sab01-B", "B", "2026-08-01T06:00:00.000-03:00", { sent: 3001, delivered: 2980, uniqueViews: 402 }),
-    groupAbc(104, "d1-sab01-C", "C", "2026-08-01T06:00:00.000-03:00", { sent: 3000, delivered: 2979, uniqueViews: 280 }),
-  ];
-  const grupoDom = [
-    groupAbc(105, "d2-dom02-A", "A", "2026-08-02T06:00:00.000-03:00", { sent: 3003, delivered: 2979, uniqueViews: 309 }),
-    groupAbc(106, "d2-dom02-B", "B", "2026-08-02T06:00:00.000-03:00", { sent: 3002, delivered: 2980, uniqueViews: 400 }),
-    groupAbc(107, "d2-dom02-C", "C", "2026-08-02T06:00:00.000-03:00", { sent: 3001, delivered: 2978, uniqueViews: 290 }),
-  ];
-
-  test("#4447: groupMonthlyAbcTests reconhece naming '--group' via listName (2 dias = 2 grupos)", () => {
-    const groups = groupMonthlyAbcTests([...grupoSab, ...grupoDom]);
-    assert.equal(groups.length, 2, "2 testes: 01/08 e 02/08");
-    assert.equal(groups[0].dateKey, "2026-08-02", "mais recente primeiro");
-    assert.equal(groups[0].cycle, "2607-08");
-    assert.equal(groups[0].campaigns.length, 3);
-    assert.equal(groups[1].dateKey, "2026-08-01");
-    assert.equal(groups[1].campaigns.length, 3);
-  });
-
-  // #4447: chave do nome ("d1-sab01") e chave da lista ("d2-dom02") DIVERGEM
-  // de propósito aqui — reproduz o dado REAL da campanha id 111 no KV
-  // dash:lastgood:campaigns (a lista "interno" é compartilhada entre os dias,
-  // não um typo de fixture). Irrelevante pro teste: sem "celula" na lista,
-  // a campanha não entra no A/B/C de qualquer forma.
-  test("#4447: campanha '--group' SEM 'celula' na lista (ex: envio interno) não entra no grupo A/B/C", () => {
-    const interno = { ...makeCampaign(111, "Clarice 2607 grupo:d1-sab01-interno", "2026-08-01T06:00:00.000-03:00"), scheduledAt: "2026-08-01T06:00:00.000-03:00", listName: "Clarice 2607-08 d2-dom02-interno" };
-    assert.equal(groupMonthlyAbcTests([interno]).length, 0);
-  });
-
-  test("#4447: renderDashboardHtml mostra dados reais (não seção vazia) pro naming '--group'", () => {
-    const html = renderDashboardHtml([...grupoSab, ...grupoDom]);
-    assert.match(html, /id="abc-summary-monthly-2607-08-2026-08-02"/, "seção do dia mais recente deve existir");
-    const sectionStart = html.indexOf('id="abc-summary-monthly-2607-08-2026-08-02"');
-    const sectionHtml = html.slice(sectionStart, sectionStart + 3000);
-    assert.match(sectionHtml, /Célula A/);
-    assert.match(sectionHtml, /Célula B/);
-    assert.match(sectionHtml, /Célula C/);
-    assert.doesNotMatch(sectionHtml, /Dados insuficientes/, "não deve cair no caminho 'sem dados' — há 3 campanhas com stats reais");
-    // Resumo A/B/C por Audiência (leitura primária, #2976) também precisa existir.
-    assert.match(html, /id="abc-audience-2607-08"/);
-  });
-
-  test("#3081: NÃO agrupa teste A/B/C DIÁRIO (cycle sem hífen, ex: 'Clarice News 2605 d02-A')", () => {
-    const daily = [
-      makeCampaign(301, "Clarice News 2605 d02-A (qui)", "2026-06-11T06:00:00.000-03:00"),
-      makeCampaign(302, "Clarice News 2605 d02-B (qui)", "2026-06-11T06:00:00.000-03:00"),
-    ];
-    assert.equal(groupMonthlyAbcTests(daily).length, 0, "teste diário não é mensal — fora do grupo mensal");
-  });
-
-  // #3129: editor achou a quebra por-data ruído (issue #3129) — decisão foi
-  // colapsar por padrão (não deletar, ainda serve pra acompanhar um teste em
-  // andamento dia-a-dia). As 3 asserções abaixo cobrem o contrato do PR.
-  test("#3129: com testes mensais, as seções por-data ficam dentro de um <details> SEM open (colapsado por padrão) — conteúdo preservado", () => {
-    const html = renderDashboardHtml([...allCampaigns, ...mensalSexta, ...mensalDomingo]);
-    const detailsOpenTag = html.match(/<details class="links-ctr abc-summary-monthly-group"[^>]*>/)?.[0];
-    assert.ok(detailsOpenTag, "deve existir um <details> agrupando as seções mensais por data");
-    assert.doesNotMatch(detailsOpenTag!, /\bopen\b/, "sem atributo open — colapsado por padrão");
-    const detailsStart = html.indexOf(detailsOpenTag!);
-    const detailsEnd = html.indexOf("</details>", detailsStart);
-    assert.ok(detailsEnd > detailsStart, "deve fechar com </details>");
-    // Conteúdo por-data NÃO foi deletado — só ficou colapsado (dentro do <details>).
-    const inner = html.slice(detailsStart, detailsEnd);
-    assert.match(inner, /Resumo A\/B\/C — Mensal \(2606-07 · 03\/07\/2026\)/, "seção de 03/07 continua presente");
-    assert.match(inner, /Resumo A\/B\/C — Mensal \(2606-07 · 05\/07\/2026\)/, "seção de 05/07 continua presente");
-    assert.match(inner, /id="abc-summary-monthly-2606-07-2026-07-03"/);
-    assert.match(inner, /id="abc-summary-monthly-2606-07-2026-07-05"/);
-  });
-
-  test("#3129: 'Resumo A/B/C por Audiência' (consolidado) permanece FORA do <details> — sempre visível, sem mudança", () => {
-    const html = renderDashboardHtml([...allCampaigns, ...mensalSexta, ...mensalDomingo]);
-    const audienceIdx = html.indexOf('id="abc-audience-2606-07"');
-    assert.ok(audienceIdx > -1, "seção consolidada por audiência deve existir (pré-condição)");
-    const detailsStart = html.indexOf('<details class="links-ctr abc-summary-monthly-group"');
-    const detailsEnd = html.indexOf("</details>", detailsStart);
-    assert.ok(detailsStart > -1 && detailsEnd > detailsStart, "pré-condição: <details> do detalhe por-data existe");
-    assert.ok(
-      audienceIdx < detailsStart,
-      "seção por audiência deve continuar vindo ANTES do <details> (mesma posição de hoje) — nunca aninhada dentro dele",
-    );
-  });
-
-  test("#3129: sem nenhum teste mensal, o <details> colapsável não renderiza (nunca um shell vazio)", () => {
-    const html = renderDashboardHtml(allCampaigns);
-    // Nota: a REGRA CSS estática `details.abc-summary-monthly-group { ... }` sempre
-    // existe no <style> (não é condicional aos dados) — checar a substring da classe
-    // sozinha daria falso-positivo. O sinal correto é o id do próprio <details>
-    // (só emitido quando há grupos) e a ausência de qualquer seção por-data.
-    assert.doesNotMatch(html, /abc-summary-monthly-collapsible/, "sem grupos mensais, o <details> wrapper não deve aparecer");
-    assert.doesNotMatch(html, /Resumo A\/B\/C — Mensal \(/, "comportamento preexistente preservado: sem seção mensal alguma");
-  });
-});
-
 // ─── findUnclassifiedCampaignNames / renderUnclassifiedCampaignsNote (#3081) ──
 
 describe("findUnclassifiedCampaignNames (#3081)", () => {
@@ -441,7 +183,7 @@ describe("findUnclassifiedCampaignNames (#3081)", () => {
   });
 
   // #3081 (review): bug — a versão original checava só parseClariceCampaignKey
-  // (warm) + parseAbcAudienceCampaign (exige célula A/B/C mesmo pra cold), então
+  // (warm) + o parser de célula do antigo Resumo A/B/C (exigia célula mesmo pra cold), então
   // um envio cold SEM célula (ex: envio único pós-teste, mesmo padrão que envios
   // warm sem célula já recebem sem serem sinalizados) virava falso positivo.
   test("campanha cold SEM célula (envio único pós-teste) → reconhecida, não entra na lista (falso positivo corrigido)", () => {
@@ -502,88 +244,6 @@ describe("renderUnclassifiedCampaignsNote (#3081)", () => {
     // "Clarice News AAMM dNN-X" — todas reconhecidas por parseClariceCampaignKey.
     const html = renderDashboardHtml(cycle2605Campaigns);
     assert.doesNotMatch(html, /não classificada/);
-  });
-});
-
-// ─── findGroupCampaignsMissingCell / renderGroupCampaignsMissingCellNote (#4449 item 2) ──
-//
-// Nota IRMÃ de findUnclassifiedCampaignNames acima, mas pro caso OPOSTO: uma
-// campanha `--group` já CLASSIFICADA como "warm" só pelo nome (#4255,
-// classifyClariceAudience) — então nunca aparece na nota de "não
-// classificadas" — mas cujo `{key}` termina em -A/-B/-C (sinal de que
-// DEVERIA ter célula) e ainda assim `parseAbcAudienceCampaign` não conseguiu
-// extraí-la da lista (naming da lista divergente, mesma classe de bug do
-// #3081 → #3128 → #4447).
-
-describe("findGroupCampaignsMissingCell (#4449 item 2)", () => {
-  test("campanha --group com célula extraível corretamente → não entra na lista", () => {
-    const campaigns = [
-      { ...makeCampaign(1, "Clarice 2607 grupo:d1-sab01-A", "2026-08-01T09:00:00Z"), listName: "Clarice 2607-08 d1-sab01-A — célula A" },
-    ];
-    assert.deepEqual(findGroupCampaignsMissingCell(campaigns), []);
-  });
-
-  test("campanha --group com sufixo -A mas listName não reconhecido (naming divergente) → entra na lista", () => {
-    const campaigns = [
-      { ...makeCampaign(1, "Clarice 2607 grupo:d1-sab01-A", "2026-08-01T09:00:00Z"), listName: "lista com naming quebrado" },
-    ];
-    assert.deepEqual(findGroupCampaignsMissingCell(campaigns), ["Clarice 2607 grupo:d1-sab01-A"]);
-  });
-
-  test("campanha --group SEM sufixo de célula (ex: '-interno') → não entra na lista (legitimamente sem célula, não é drift)", () => {
-    const campaigns = [
-      { ...makeCampaign(1, "Clarice 2607 grupo:d1-sab01-interno", "2026-08-01T09:00:00Z"), listName: "Clarice 2607-08 d1-sab01-interno" },
-    ];
-    assert.deepEqual(findGroupCampaignsMissingCell(campaigns), []);
-  });
-
-  test("campanha fora do fluxo --group (ex: warm diário) → nunca entra, mesmo sem célula extraível por outro motivo", () => {
-    const campaigns = [makeCampaign(1, "Clarice News 2605 d08 (qua)", "2026-06-15T06:00:00Z")]; // envio único sem célula
-    assert.deepEqual(findGroupCampaignsMissingCell(campaigns), []);
-  });
-
-  test("mistura: só a campanha com naming divergente aparece", () => {
-    const campaigns = [
-      { ...makeCampaign(1, "Clarice 2607 grupo:d1-sab01-A", "2026-08-01T09:00:00Z"), listName: "Clarice 2607-08 d1-sab01-A — célula A" },
-      { ...makeCampaign(2, "Clarice 2607 grupo:d1-sab01-B", "2026-08-01T09:01:00Z"), listName: "naming quebrado" },
-      { ...makeCampaign(3, "Clarice 2607 grupo:d1-sab01-C", "2026-08-01T09:02:00Z"), listName: "Clarice 2607-08 d1-sab01-C — célula C" },
-    ];
-    assert.deepEqual(findGroupCampaignsMissingCell(campaigns), ["Clarice 2607 grupo:d1-sab01-B"]);
-  });
-});
-
-describe("renderGroupCampaignsMissingCellNote (#4449 item 2)", () => {
-  test("lista vazia → string vazia", () => {
-    assert.equal(renderGroupCampaignsMissingCellNote([]), "");
-  });
-
-  test("1 nome → singular", () => {
-    const html = renderGroupCampaignsMissingCellNote(["Clarice 2607 grupo:d1-sab01-B"]);
-    assert.match(html, /1 campanha do fluxo --group parece ter célula/);
-    assert.match(html, /Clarice 2607 grupo:d1-sab01-B/);
-  });
-
-  test("N nomes → plural + todos listados", () => {
-    const html = renderGroupCampaignsMissingCellNote(["Foo grupo:x-A", "Bar grupo:y-B"]);
-    assert.match(html, /2 campanhas do fluxo --group parecem ter célula/);
-    assert.match(html, /Foo grupo:x-A/);
-    assert.match(html, /Bar grupo:y-B/);
-  });
-
-  test("renderDashboardHtml inclui a nota quando há campanha --group com célula não reconhecida", () => {
-    const html = renderDashboardHtml([
-      ...cycle2605Campaigns,
-      { ...makeCampaign(999, "Clarice 2607 grupo:d1-sab01-A", "2026-08-01T09:00:00Z"), listName: "naming quebrado" },
-    ]);
-    assert.match(html, /fluxo --group parece ter célula/);
-  });
-
-  test("renderDashboardHtml NÃO mostra a nota quando a célula --group foi reconhecida normalmente", () => {
-    const html = renderDashboardHtml([
-      ...cycle2605Campaigns,
-      { ...makeCampaign(999, "Clarice 2607 grupo:d1-sab01-A", "2026-08-01T09:00:00Z"), listName: "Clarice 2607-08 d1-sab01-A — célula A" },
-    ]);
-    assert.doesNotMatch(html, /fluxo --group parece/);
   });
 });
 
@@ -649,360 +309,6 @@ describe("renderEiaEngagementSection: ordenação cronológica mista (#3081)", (
   });
 });
 
-// ─── aggregateAbcSummary ──────────────────────────────────────────────────────
-
-describe("aggregateAbcSummary", () => {
-  test("agrega open rate MPP-inclusivo por célula (fixtures reais d01+d02) (#2258)", () => {
-    const result = aggregateAbcSummary(allCampaigns, "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    const b = result.find((r) => r.cell === "B")!;
-    const c = result.find((r) => r.cell === "C")!;
-
-    // #2258: base canônica = uniqueViews (MPP-INCLUSIVO, igual à UI da Brevo).
-    // A: d01-A (20 / 115 del) + d02-A (35 / 182 del) = 55/297
-    assert.equal(a.totalViews, 20 + 35);
-    assert.equal(a.totalDelivered, 115 + 182);
-    assert.ok(Math.abs(a.openRate - (55 / 297) * 100) < 0.01, `A openRate deve ser ~18.5% mas foi ${a.openRate}`);
-    assert.equal(a.campaignCount, 2);
-
-    // B: d01-B (32 / 117 del) + d02-B (39 / 182 del) = 71/299
-    assert.equal(b.totalViews, 32 + 39);
-    assert.equal(b.totalDelivered, 117 + 182);
-    assert.ok(Math.abs(b.openRate - (71 / 299) * 100) < 0.01);
-    assert.equal(b.campaignCount, 2);
-
-    // C: d01-C (30 / 115 del) + d02-C (30 / 183 del) = 60/298
-    assert.equal(c.totalViews, 30 + 30);
-    assert.equal(c.totalDelivered, 115 + 183);
-    assert.equal(c.campaignCount, 2);
-
-    // #2257: organicOpenRate (secundário) computado quando TODOS os dias têm
-    // globalStats (todos os fixtures têm) = (uniqueViews − appleMppOpens) ÷ delivered.
-    // A orgânico = (20−8)+(35−7) = 40 / 297
-    assert.ok(a.organicOpenRate !== null && Math.abs(a.organicOpenRate - (40 / 297) * 100) < 0.01,
-      `A organicOpenRate deve ser ~13.5% mas foi ${a.organicOpenRate}`);
-  });
-
-  // #3081 (review): sem o fallback pro parser cold, `aggregateAbcSummary`
-  // zerava as 3 células de um ciclo mensal SÓ-COLD (parseClariceCampaignKey
-  // não reconhece "cold ..."), fazendo `renderAbcSection` retornar "" mesmo
-  // com `groupMonthlyAbcTests` já formando o grupo corretamente — o mesmo
-  // sintoma de invisibilidade que o fix original deveria ter resolvido.
-  test("#3081: agrega ciclo mensal SÓ-COLD (naming 'cold AAMM-MM — X'), sem corte de dia", () => {
-    const coldOnly = [
-      makeCampaign(275, "cold 2607-08 — A: subject A", "2026-08-02T06:00:00.000-03:00", { sent: 900, delivered: 895, uniqueViews: 130 }),
-      makeCampaign(276, "cold 2607-08 — B: subject B", "2026-08-02T06:00:00.000-03:00", { sent: 902, delivered: 897, uniqueViews: 140 }),
-      makeCampaign(277, "cold 2607-08 — C: subject C", "2026-08-02T06:00:00.000-03:00", { sent: 901, delivered: 896, uniqueViews: 125 }),
-    ];
-    const result = aggregateAbcSummary(coldOnly, "2607-08");
-    const a = result.find((r) => r.cell === "A")!;
-    const b = result.find((r) => r.cell === "B")!;
-    const c = result.find((r) => r.cell === "C")!;
-    assert.equal(a.campaignCount, 1, "cold NÃO deve ficar zerado (bug antigo: parseClariceCampaignKey não reconhece 'cold ...')");
-    assert.equal(a.totalViews, 130);
-    assert.equal(a.totalDelivered, 895);
-    assert.equal(b.campaignCount, 1);
-    assert.equal(b.totalViews, 140);
-    assert.equal(c.campaignCount, 1);
-    assert.equal(c.totalViews, 125);
-  });
-
-  test("#3081: warm continua tendo precedência sobre cold quando parseClariceCampaignKey reconhece o nome", () => {
-    // Regressão de não-regressão: garante que o fallback cold não interfere
-    // no caminho warm já testado acima (mesmo cycle "2605" das fixtures).
-    const result = aggregateAbcSummary(allCampaigns, "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    assert.equal(a.campaignCount, 2, "comportamento warm idêntico ao teste MPP-inclusivo acima");
-  });
-
-  test("retorna sempre as 3 células mesmo com ciclo sem dados", () => {
-    const result = aggregateAbcSummary(allCampaigns, "9999");
-    assert.equal(result.length, 3);
-    for (const r of result) {
-      assert.equal(r.totalViews, 0);
-      assert.equal(r.totalDelivered, 0);
-      assert.equal(r.openRate, 0);
-      assert.equal(r.campaignCount, 0);
-    }
-  });
-
-  test("exclui dias S2 (dayNum > 7) da agregação S1", () => {
-    const s2Campaign = makeCampaign(50, "Clarice News 2605 d08-A (qui)", "2026-06-12T09:00:00Z",
-      { sent: 200, delivered: 198, uniqueViews: 50 });
-    const result = aggregateAbcSummary([...cycle2605Campaigns, s2Campaign], "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    // d08-A NÃO deve entrar: só d01-A e d02-A (count=2, não 3)
-    assert.equal(a.campaignCount, 2);
-    assert.equal(a.totalViews, 20 + 35); // apenas d01-A + d02-A (uniqueViews MPP-incl)
-  });
-
-  test("exclui campanhas T1 (não Clarice News) da agregação", () => {
-    const result = aggregateAbcSummary(t1Campaigns, "2604");
-    // T1 campaigns não casam com parseClariceCampaignKey → count 0
-    assert.ok(result.every((r) => r.campaignCount === 0));
-  });
-
-  test("exclui stats zeradas (gs.sent = 0)", () => {
-    const zeroStatsCampaign = {
-      ...makeCampaign(99, "Clarice News 2605 d03-A (sex)", "2026-06-13T09:00:00Z"),
-      statistics: {
-        globalStats: makeGlobalStats({ sent: 0, delivered: 0, uniqueViews: 0 }),
-      },
-    };
-    const result = aggregateAbcSummary([...cycle2605Campaigns, zeroStatsCampaign], "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    // d03-A com sent=0 não deve entrar
-    assert.equal(a.campaignCount, 2); // só d01-A e d02-A
-  });
-
-  // Regressão #2252: a seção A/B/C inteira sumia quando o GET individual de
-  // globalStats falhava (429 transiente) pras campanhas S1 — aggregateAbcSummary
-  // era o único agregador de ciclo SEM fallback pra campaignStats[0]. Volume
-  // continuava (tem fallback), A/B/C sumia → sintoma assimétrico.
-  test("usa campaignStats[0] quando globalStats fetch falhou (fallback #2252)", () => {
-    const csOnlyCampaign = {
-      ...makeCampaign(60, "Clarice News 2605 d03-B (sex)", "2026-06-13T09:00:00Z"),
-      statistics: {
-        campaignStats: [{
-          listId: 160, sent: 200, delivered: 198,
-          hardBounces: 1, softBounces: 1, deferred: 0,
-          uniqueViews: 50, viewed: 60, trackableViews: 30,
-          uniqueClicks: 5, clickers: 5, unsubscriptions: 0, complaints: 0,
-        }],
-        globalStats: undefined,
-      },
-    };
-    const result = aggregateAbcSummary([csOnlyCampaign], "2605");
-    const b = result.find((r) => r.cell === "B")!;
-    assert.equal(b.campaignCount, 1, "campanha com só campaignStats deve entrar no agregado");
-    assert.equal(b.totalViews, 50, "deve usar campaignStats.uniqueViews (MPP-incl)");
-    assert.equal(b.totalDelivered, 198, "deve usar campaignStats.delivered");
-    assert.ok(Math.abs(b.openRate - (50 / 198) * 100) < 0.01, `openRate esperado ~25.3% mas foi ${b.openRate}`);
-    // #2257/#2258: campaignStats não expõe appleMppOpens → orgânico não computável → null.
-    assert.equal(b.organicOpenRate, null, "fallback campaignStats não tem organicOpenRate (null)");
-  });
-
-  // Sanidade do fallback: globalStats real (sent>0) tem precedência sobre campaignStats.
-  test("globalStats real tem precedência sobre campaignStats (#2252)", () => {
-    const bothCampaign = {
-      ...makeCampaign(61, "Clarice News 2605 d03-C (sex)", "2026-06-13T09:00:00Z", {
-        sent: 100, delivered: 99, uniqueViews: 40,
-      }),
-      statistics: {
-        campaignStats: [{
-          listId: 161, sent: 100, delivered: 99,
-          hardBounces: 0, softBounces: 0, deferred: 0,
-          uniqueViews: 10, viewed: 12, trackableViews: 8, // ← valor "errado" do campaignStats
-          uniqueClicks: 1, clickers: 1, unsubscriptions: 0, complaints: 0,
-        }],
-        globalStats: makeGlobalStats({ sent: 100, delivered: 99, uniqueViews: 40 }),
-      },
-    };
-    const result = aggregateAbcSummary([bothCampaign], "2605");
-    const c = result.find((r) => r.cell === "C")!;
-    assert.equal(c.totalViews, 40, "deve preferir globalStats.uniqueViews (40), não campaignStats (10)");
-  });
-
-  // #2258: base canônica é uniqueViews MPP-INCLUSIVO (NÃO subtrai MPP). Documenta
-  // a correção do bug do #2253: subtrair MPP só do globalStats (e não do
-  // campaignStats, que não expõe o campo) gerava número "orgânico" impossível no
-  // fallback. uniqueViews é a base homogênea entre as duas fontes (ambas incl).
-  test("totalViews = uniqueViews MPP-inclusivo, sem subtrair appleMppOpens (#2258)", () => {
-    const mppCampaign = {
-      ...makeCampaign(62, "Clarice News 2605 d04-A (sab)", "2026-06-13T09:00:00Z"),
-      statistics: {
-        globalStats: makeGlobalStats({ sent: 100, delivered: 100, uniqueViews: 100, appleMppOpens: 30 }),
-      },
-    };
-    const result = aggregateAbcSummary([mppCampaign], "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    assert.equal(a.totalViews, 100, "totalViews = uniqueViews (100), NÃO 100−30");
-    assert.ok(Math.abs(a.openRate - 100) < 0.01, `openRate incl = 100/100 = 100% mas foi ${a.openRate}`);
-    // orgânico secundário = 100−30 = 70 / 100 = 70%
-    assert.ok(a.organicOpenRate !== null && Math.abs(a.organicOpenRate - 70) < 0.01,
-      `organicOpenRate = 70% mas foi ${a.organicOpenRate}`);
-  });
-
-  // #2257: organicOpenRate = null quando a célula MISTURA dias com globalStats e
-  // dias em fallback (orgânico não-comparável entre as células). Evita o viés do
-  // #2253 (uns dias com MPP, outros sem) — só mostra orgânico quando homogêneo.
-  test("organicOpenRate é null quando a célula mistura globalStats e fallback (#2257)", () => {
-    const dayGlobal = {
-      ...makeCampaign(70, "Clarice News 2605 d01-A (qua)", "2026-06-10T09:00:00Z",
-        { sent: 100, delivered: 100, uniqueViews: 40, appleMppOpens: 10 }),
-    };
-    const dayFallback = {
-      ...makeCampaign(71, "Clarice News 2605 d02-A (qui)", "2026-06-11T09:00:00Z"),
-      statistics: {
-        campaignStats: [{
-          listId: 171, sent: 100, delivered: 100,
-          hardBounces: 0, softBounces: 0, deferred: 0,
-          uniqueViews: 30, viewed: 35, trackableViews: 20,
-          uniqueClicks: 2, clickers: 2, unsubscriptions: 0, complaints: 0,
-        }],
-        globalStats: undefined,
-      },
-    };
-    const result = aggregateAbcSummary([dayGlobal, dayFallback], "2605");
-    const a = result.find((r) => r.cell === "A")!;
-    assert.equal(a.campaignCount, 2, "ambos os dias contam (incl)");
-    assert.equal(a.totalViews, 70, "uniqueViews incl: 40 + 30");
-    assert.equal(a.organicOpenRate, null, "1 dia em fallback → orgânico não-comparável → null");
-  });
-
-  // #3123: janela DERIVADA dos dados (não mais hardcoded d01-d07). Fixture
-  // reproduz o playbook real do editor: A dropada em d03 (#2182-like), C
-  // consolidada na B em d06/d07 (absorção de audiência tipo
-  // clarice-drop-c-to-b.ts) — dias "solo" pós-consolidação (só 1 célula
-  // remanescente) têm views absurdamente altas (99999) só pra provar que, se o
-  // filtro por dia falhar, o teste pega o vazamento imediatamente.
-  describe("#3123: janela derivada — exclui dias solo de drop/consolidação", () => {
-    const day = (dayNum: number, cell: "A" | "B" | "C", views: number, id: number) =>
-      makeCampaign(
-        id,
-        `Clarice News 2605 d${String(dayNum).padStart(2, "0")}-${cell} (dia)`,
-        `2026-06-${String(10 + dayNum).padStart(2, "0")}T09:00:00Z`,
-        { sent: 100, delivered: 100, uniqueViews: views },
-      );
-
-    const dropAndConsolidateCampaigns = [
-      // d01, d02: A/B/C rodando juntas (teste "normal", todas contam)
-      day(1, "A", 10, 201), day(1, "B", 20, 202), day(1, "C", 30, 203),
-      day(2, "A", 10, 204), day(2, "B", 20, 205), day(2, "C", 30, 206),
-      // d03-d05: A dropada (#2182-like) — B e C seguem, ainda ≥2 células → contam
-      day(3, "B", 1000, 207), day(3, "C", 30, 208),
-      day(4, "B", 1000, 209), day(4, "C", 30, 210),
-      day(5, "B", 1000, 211), day(5, "C", 30, 212),
-      // d06-d07: C consolidada na B (audiência absorvida) — só B envia, SOLO.
-      // views absurdas (99999) só pra denunciar imediatamente se entrarem no agregado.
-      day(6, "B", 99999, 213),
-      day(7, "B", 99999, 214),
-    ];
-
-    test("célula A: só conta d01+d02 (dropada depois, dias solo de B não afetam A)", () => {
-      const result = aggregateAbcSummary(dropAndConsolidateCampaigns, "2605");
-      const a = result.find((r) => r.cell === "A")!;
-      assert.equal(a.campaignCount, 2, "A só enviou d01 e d02");
-      assert.equal(a.totalViews, 20, "A: 10+10, sem influência de B/C ou dos dias solo");
-    });
-
-    test("célula C: conta d01-d05 (última janela com ≥2 células), NUNCA os dias solo (d06/d07 já não existem pra C)", () => {
-      const result = aggregateAbcSummary(dropAndConsolidateCampaigns, "2605");
-      const c = result.find((r) => r.cell === "C")!;
-      assert.equal(c.campaignCount, 5, "C enviou d01-d05");
-      assert.equal(c.totalViews, 30 + 30 + 30 + 30 + 30, "C: 5×30 = 150");
-    });
-
-    test("célula B: dias SOLO (d06/d07, só B, sem 2ª célula) ficam FORA do agregado — não enviesam o vencedor", () => {
-      const result = aggregateAbcSummary(dropAndConsolidateCampaigns, "2605");
-      const b = result.find((r) => r.cell === "B")!;
-      // Sem o fix: contaria d01-d07 inteiros = 20+20+1000+1000+1000+99999+99999 = 202038.
-      // Com o fix (#3123): só os dias com ≥2 células reais (d01-d05).
-      assert.equal(b.campaignCount, 5, "B só conta d01-d05 — d06/d07 (solo) ficam de fora");
-      assert.equal(b.totalViews, 20 + 20 + 1000 + 1000 + 1000, "B: 3040, SEM os 99999+99999 dos dias solo");
-    });
-
-    test("renderAbcSection: vencedor por clique não é distorcido pelos dias solo", () => {
-      const rows = aggregateAbcSummary(dropAndConsolidateCampaigns, "2605");
-      const html = renderAbcSection(rows);
-      // Confirma que os totais absurdos dos dias solo (99999) não aparecem no HTML —
-      // se o filtro falhar, B.totalViews viraria 202038 e apareceria na tabela.
-      assert.doesNotMatch(html, /202038|99999/, "views dos dias solo não devem vazar pro agregado renderizado");
-    });
-  });
-});
-
-// ─── calcCumulativeSent ───────────────────────────────────────────────────────
-
-describe("calcCumulativeSent", () => {
-  test("soma sent de todas as campanhas Clarice News do ciclo", () => {
-    const total = calcCumulativeSent(cycle2605Campaigns, "2605");
-    // sent: 117 + 117 + 116 + 184 + 183 + 183 = 900
-    assert.equal(total, 117 + 117 + 116 + 184 + 183 + 183);
-  });
-
-  test("ignora campanhas T1 (não são Clarice News do ciclo)", () => {
-    const total = calcCumulativeSent(allCampaigns, "2605");
-    assert.equal(total, 117 + 117 + 116 + 184 + 183 + 183);
-  });
-
-  test("retorna 0 para ciclo sem campanhas", () => {
-    assert.equal(calcCumulativeSent(allCampaigns, "9999"), 0);
-  });
-
-  test("usa campaignStats[0].sent quando globalStats fetch falhou (fallback)", () => {
-    // Campanha com campaignStats mas sem globalStats (ex: fetch individual falhou)
-    const csOnlyCampaign = {
-      ...makeCampaign(50, "Clarice News 2605 d03-A (sex)", "2026-06-13T09:00:00Z"),
-      statistics: {
-        campaignStats: [{
-          listId: 150, sent: 200, delivered: 198,
-          hardBounces: 1, softBounces: 1, deferred: 0,
-          uniqueViews: 50, viewed: 60, trackableViews: 30,
-          uniqueClicks: 5, clickers: 5, unsubscriptions: 0, complaints: 0,
-        }],
-        globalStats: undefined,
-      },
-    };
-    const total = calcCumulativeSent([csOnlyCampaign], "2605");
-    assert.equal(total, 200, "deve somar sent do campaignStats quando globalStats ausente");
-  });
-
-  test("CLARICE_PLAN_S1 é 5600", () => {
-    assert.equal(CLARICE_PLAN_S1, 5_600);
-  });
-
-  // #2125 / #2775: drift test — CLARICE_PLAN_S1 não deve driftar do plano de
-  // envio do ciclo 2605-06. Pré-#2775 comparava contra o array `SENDS`
-  // hardcoded em clarice-build-edition-sends.ts; o cutover (#2775) moveu o
-  // plano pra input externo por-ciclo (`{ciclo}/send-plan.json`, em `data/` —
-  // não versionado). `scripts/send-plan.example.json` é o exemplo documentado
-  // E, não por acaso, o plano REAL do ciclo 2605-06 (mesmos números que
-  // geraram CLARICE_PLAN_S1) — segue git-tracked, então continua servindo de
-  // guard de drift determinístico em CI.
-  //
-  // #2910: `CLARICE_PLAN_TOTAL` (40.000 hardcoded) e seus 2 testes de drift
-  // foram REMOVIDOS — a seção Volume não usa mais um total fixo da migração
-  // (agora denominador dinâmico via `planCredits`, ver renderVolumeSection).
-  const examplePlan = validateSendPlan(
-    JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "send-plan.example.json"), "utf8")),
-  );
-
-  test("CLARICE_PLAN_S1 não drifta do total do bloco 1 de send-plan.example.json (#2125/#2775)", () => {
-    const s1FromPlan = examplePlan.filter((s) => s.block === 1).reduce((acc, s) => acc + s.volume, 0);
-    assert.equal(
-      CLARICE_PLAN_S1,
-      s1FromPlan,
-      `CLARICE_PLAN_S1 (${CLARICE_PLAN_S1}) driftou do total do bloco 1 de scripts/send-plan.example.json (${s1FromPlan}) — ` +
-      "atualize a constante em workers/brevo-dashboard/src/index.ts",
-    );
-  });
-});
-
-// ─── detectActiveCycle ────────────────────────────────────────────────────────
-
-describe("detectActiveCycle", () => {
-  test("detecta 2605 como ciclo ativo (mais recente)", () => {
-    assert.equal(detectActiveCycle(allCampaigns), "2605");
-  });
-
-  test("retorna null quando lista vazia", () => {
-    assert.equal(detectActiveCycle([]), null);
-  });
-
-  test("retorna null quando só há campanhas T1", () => {
-    assert.equal(detectActiveCycle(t1Campaigns), null);
-  });
-
-  test("prefere o ciclo lexicograficamente maior", () => {
-    const mixed = [
-      makeCampaign(1, "Clarice News 2604 d01-A (seg)", "2026-05-01T09:00:00Z"),
-      makeCampaign(2, "Clarice News 2605 d01-A (qua)", "2026-06-10T09:00:00Z"),
-    ];
-    assert.equal(detectActiveCycle(mixed), "2605");
-  });
-});
-
 // ─── #2359: seção wave-trend removida ────────────────────────────────────────
 
 describe("#2359 renderTrendSection removida", () => {
@@ -1014,186 +320,6 @@ describe("#2359 renderTrendSection removida", () => {
   test("HTML do dashboard NÃO contém 'Tendência entre waves'", () => {
     const html = renderDashboardHtml(allCampaigns);
     assert.doesNotMatch(html, /Tend.ncia entre waves/, "título da seção removida não deve aparecer (#2359)");
-  });
-});
-
-// ─── renderAbcSection ─────────────────────────────────────────────────────────
-
-describe("renderAbcSection", () => {
-  test("retorna string vazia quando todos os campaignCounts são 0", () => {
-    const emptyRows = [
-      { cell: "A" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0 },
-      { cell: "B" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0 },
-      { cell: "C" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0 },
-    ];
-    assert.equal(renderAbcSection(emptyRows), "");
-  });
-
-  test("contém as 3 células no HTML", () => {
-    const rows = aggregateAbcSummary(cycle2605Campaigns, "2605");
-    const html = renderAbcSection(rows);
-    assert.match(html, /Célula A/);
-    assert.match(html, /Célula B/);
-    assert.match(html, /Célula C/);
-  });
-
-  test("ordena células do melhor pro pior CLICK rate (#3124: clique é o critério decisório)", () => {
-    const ordered = [
-      { cell: "A" as const, totalViews: 60, totalDelivered: 200, openRate: 30.0, totalClicks: 10, clickRate: 5.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 20, clickRate: 10.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 80, totalDelivered: 200, openRate: 40.0, totalClicks: 16, clickRate: 8.0, campaignCount: 2, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(ordered);
-    const posB = html.indexOf("Célula B");
-    const posC = html.indexOf("Célula C");
-    const posA = html.indexOf("Célula A");
-    assert.ok(posB < posC && posC < posA, "ordem por clique: B(10%) > C(8%) > A(5%)");
-  });
-
-  // #3124: renderAbcSection agora marca DOIS líderes (▲ ABERTURA e ▲ CLIQUE,
-  // nunca mais uma tag genérica "LÍDER") — mesmo padrão de renderAbcAudienceTable.
-  // cycle2605Campaigns diverge de fato entre os dois critérios (clicks fixos
-  // em 3/campanha, mas delivered varia por célula): abertura lidera com B
-  // (23.75%), clique lidera com A (2.02%) — a exata armadilha que #3124 corrige.
-  test("marca vencedores de ABERTURA e CLIQUE separadamente quando ≥2 células têm dados (#3124)", () => {
-    const rows = aggregateAbcSummary(cycle2605Campaigns, "2605");
-    const html = renderAbcSection(rows);
-    const aberturaCount = (html.match(/▲ ABERTURA/g) ?? []).length;
-    const cliqueCount = (html.match(/▲ CLIQUE/g) ?? []).length;
-    assert.equal(aberturaCount, 1, "deve mostrar exatamente 1 tag ABERTURA");
-    assert.equal(cliqueCount, 1, "deve mostrar exatamente 1 tag CLIQUE");
-    assert.doesNotMatch(html, /▲ LÍDER/, "não deve mais usar a tag genérica LÍDER (#3124)");
-
-    const cellB = rows.find((r) => r.cell === "B")!;
-    const cellA = rows.find((r) => r.cell === "A")!;
-    assert.ok(cellB.openRate > cellA.openRate, "B lidera por abertura nesta fixture");
-    assert.ok(cellA.clickRate > cellB.clickRate, "A lidera por clique nesta fixture — abertura e clique DIVERGEM");
-    // A tag de ABERTURA deve estar na linha da célula B, e a de CLIQUE na linha da célula A.
-    // #3124 self-review: "Célula A/B" também aparece no statusNote acima da
-    // tabela ("Vencedor provisório por CLIQUE: Célula A") — buscar as linhas
-    // só a partir do <tbody>, senão indexOf pega o texto do parágrafo, não a linha.
-    const tbodyIdx = html.indexOf("<tbody>");
-    const tbody = html.slice(tbodyIdx);
-    const rowB = tbody.slice(tbody.indexOf("Célula B"), tbody.indexOf("Célula B") + 400);
-    const rowA = tbody.slice(tbody.indexOf("Célula A"), tbody.indexOf("Célula A") + 400);
-    assert.match(rowB, /▲ ABERTURA/, "linha da célula B deve ter a tag ABERTURA");
-    assert.match(rowA, /▲ CLIQUE/, "linha da célula A deve ter a tag CLIQUE (não ABERTURA)");
-  });
-
-  test("empate: nenhuma célula recebe tag CLIQUE quando duas têm click rate igual (#3124)", () => {
-    const tiedRows = [
-      { cell: "A" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 20, clickRate: 10.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 90, totalDelivered: 200, openRate: 45.0, totalClicks: 20, clickRate: 10.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 80, totalDelivered: 200, openRate: 40.0, totalClicks: 16, clickRate: 8.0, campaignCount: 2, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(tiedRows);
-    const cliqueCount = (html.match(/▲ CLIQUE/g) ?? []).length;
-    assert.equal(cliqueCount, 0, "empate em clique: nenhuma tag CLIQUE deve ser exibida");
-    assert.match(html, /Empate no clique/, "deve mostrar texto de empate no clique");
-  });
-
-  test("3-way tie em click rate: nenhuma célula recebe tag CLIQUE", () => {
-    const tiedRows = [
-      { cell: "A" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 16, clickRate: 8.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 16, clickRate: 8.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 16, clickRate: 8.0, campaignCount: 2, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(tiedRows);
-    const cliqueCount = (html.match(/▲ CLIQUE/g) ?? []).length;
-    assert.equal(cliqueCount, 0, "3-way tie: nenhuma tag CLIQUE deve ser exibida");
-    assert.match(html, /Empate no clique/, "deve mostrar texto de empate no clique");
-  });
-
-  test("contém id='abc-summary' para âncora", () => {
-    const rows = aggregateAbcSummary(cycle2605Campaigns, "2605");
-    const html = renderAbcSection(rows);
-    assert.match(html, /id="abc-summary"/);
-  });
-
-  // Regressão #2124 — item 3: todas as células com openRate 0 → "aguardando dados"
-  test("all-zero openRate exibe 'aguardando dados' (não 'Empate...0.0%') (#2124)", () => {
-    // Cenário: campanhas enviadas mas sem nenhuma abertura registrada ainda
-    // (primeiras horas pós-envio — dados de abertura chegam com delay).
-    const zeroRows = [
-      { cell: "A" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(zeroRows);
-    // Não deve exibir "Empate...0.0%" — confuso e inútil antes de qualquer abertura
-    assert.doesNotMatch(html, /Empate.*0\.0%/, "não deve mostrar 'Empate...0.0%' quando todos zero");
-    // Deve exibir aviso de aguardando dados
-    assert.match(html, /[Aa]guardando dados/, "deve mostrar 'aguardando dados' quando openRate todo zero");
-    // Nenhuma célula deve receber tag de líder (nem ABERTURA nem CLIQUE)
-    assert.doesNotMatch(html, /▲ ABERTURA/, "sem tag ABERTURA quando tudo zero");
-    assert.doesNotMatch(html, /▲ CLIQUE/, "sem tag CLIQUE quando tudo zero");
-  });
-
-  // Regressão #3281: allZero checava totalViews (abertura), mas #3124 migrou
-  // o critério decisório da seção pra CLIQUE. Pouco depois de um envio é comum
-  // ter opens>0 e clicks=0 (clique atrasa horas em relação à abertura) — com
-  // o guard antigo isso caía no branch !leaderClickRate ("Empate no clique com
-  // 0.00%"), implicando enganosamente um empate real no critério principal.
-  test("opens>0 e clicks=0 em todas as células exibe 'aguardando dados' (não 'Empate no clique com 0.00%') (#3281)", () => {
-    const openedNoClicksRows = [
-      { cell: "A" as const, totalViews: 40, totalDelivered: 100, openRate: 40.0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 35, totalDelivered: 100, openRate: 35.0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 38, totalDelivered: 100, openRate: 38.0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(openedNoClicksRows);
-    // Não deve exibir "Empate no clique com 0.00%" — enganoso, implica empate real no critério decisório.
-    assert.doesNotMatch(html, /Empate no clique com 0\.00%/, "não deve mostrar 'Empate no clique com 0.00%' quando clicks=0 mas opens>0");
-    // Deve exibir aviso de aguardando dados (mesma mensagem do caso all-zero de verdade).
-    assert.match(html, /[Aa]guardando dados/, "deve mostrar 'aguardando dados' quando totalClicks=0 em todas as células, mesmo com opens>0");
-    // Nenhuma célula deve receber tag de líder no CLIQUE — critério decisório, sem dado ainda.
-    // (ABERTURA pode legitimamente marcar líder — as taxas de abertura divergem
-    // nesta fixture, só o clique é que está zerado em todas as células.)
-    assert.doesNotMatch(html, /▲ CLIQUE/, "sem tag CLIQUE quando clicks todo zero");
-    // #3281 gap sweep: a fixture tem openRate divergente de propósito (40/35/38),
-    // então a Célula A DEVE continuar marcando líder de ABERTURA — assertion
-    // positiva pra travar contra uma regressão futura que gate a tag ABERTURA
-    // em `!allZero` por engano (copy-paste de clickTag) e a suprima também
-    // neste cenário (opens>0/clicks=0), que é justamente o que este teste cobre.
-    assert.match(html, /▲ ABERTURA/, "líder de ABERTURA deve continuar aparecendo mesmo com clicks todo zero");
-  });
-
-  test("empate em clique com taxa > 0 continua mostrando 'Empate' (não confunde com zero) (#2124, #3124)", () => {
-    // Empate real (click rate igual mas > 0) — deve manter comportamento original
-    const tiedNonZero = [
-      { cell: "A" as const, totalViews: 50, totalDelivered: 100, openRate: 50.0, totalClicks: 10, clickRate: 10.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 50, totalDelivered: 100, openRate: 50.0, totalClicks: 10, clickRate: 10.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 30, totalDelivered: 100, openRate: 30.0, totalClicks: 6, clickRate: 6.0, campaignCount: 2, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(tiedNonZero);
-    assert.match(html, /Empate no clique com 10\.00%/, "empate real deve continuar mostrando a taxa empatada");
-    assert.doesNotMatch(html, /[Aa]guardando dados/, "não deve mostrar 'aguardando dados' em empate real");
-  });
-
-  // Regressão #3305: a issue levantou se 1 clique isolado (sem NENHUMA
-  // abertura confirmada em nenhuma célula) deveria bastar pra declarar
-  // vencedor provisório, ou se merecia um limiar mínimo de amostra. O editor
-  // confirmou (rodada overnight 260712): manter o comportamento ATUAL — 1
-  // clique isolado basta, é o critério oficial desde #2976/#3124, sem
-  // mudança. Este teste documenta/trava essa decisão (não é bugfix). A
-  // simplificação real do #3305 foi reordenar `allZero` pra derivar de
-  // `maxClickRate` (mesma fonte que `leaderClickRate`) em vez do campo bruto
-  // `totalClicks` — refactor puro, sem alteração de output.
-  test("1 clique isolado + zero aberturas em TODAS as células ainda declara vencedor provisório (decisão do editor, #3305)", () => {
-    const oneIsolatedClickRows = [
-      { cell: "A" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 1, clickRate: 1.0, campaignCount: 1, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 0, totalDelivered: 100, openRate: 0, totalClicks: 0, clickRate: 0, campaignCount: 1, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(oneIsolatedClickRows);
-    assert.match(
-      html,
-      /Vencedor provisório por CLIQUE: <strong[^>]*>Célula A<\/strong>/,
-      "1 clique isolado (sem nenhuma abertura em nenhuma célula) deve declarar vencedor provisório — decisão explícita do editor, não bug",
-    );
-    assert.doesNotMatch(html, /[Aa]guardando dados/, "não deve cair em 'aguardando dados' quando há 1 clique real registrado");
-    const tbodyIdx = html.indexOf("<tbody>");
-    const rowA = html.slice(tbodyIdx + html.slice(tbodyIdx).indexOf("Célula A"));
-    assert.match(rowA.slice(0, 400), /▲ CLIQUE/, "célula A deve carregar a tag de líder de clique");
   });
 });
 
@@ -1213,32 +339,6 @@ describe("#2360 parseClariceCampaignKey — sufixo opcional", () => {
   test("campanha com sufixo de célula ainda retorna cell correto", () => {
     const r = parseClariceCampaignKey("Clarice News 2605 d01-A (qua)");
     assert.deepEqual(r, { cycle: "2605", dayNum: 1, cell: "A", monthly: false });
-  });
-
-  test("calcCumulativeSent soma campanha sem sufixo de célula (#2360)", () => {
-    // d08 sem sufixo tem sent=1449 → total deve incluí-la
-    const d08 = makeCampaign(99, "Clarice News 2605 d08 (qua)", "2026-06-18T09:00:00Z",
-      { sent: 1449, delivered: 1400, uniqueViews: 350 });
-    const total = calcCumulativeSent([...cycle2605Campaigns, d08], "2605");
-    // cycle2605Campaigns: 117+117+116+184+183+183 = 900
-    assert.equal(total, 900 + 1449, "campanha d08 sem sufixo deve ser incluída no cumulativo");
-  });
-
-  test("aggregateAbcSummary NÃO quebra com cell: null presente (ignora silenciosamente)", () => {
-    const d08 = makeCampaign(99, "Clarice News 2605 d08 (qua)", "2026-06-18T09:00:00Z",
-      { sent: 1449, delivered: 1400, uniqueViews: 350 });
-    // Não deve lançar exceção; não deve duplicar células
-    const result = aggregateAbcSummary([...cycle2605Campaigns, d08], "2605");
-    assert.equal(result.length, 3, "deve ter exatamente 3 células A/B/C");
-    // d08 sem célula NÃO deve ter entrado em nenhuma célula A/B/C
-    const totalCampaignCount = result.reduce((s, r) => s + r.campaignCount, 0);
-    // cycle2605Campaigns tem 2 campanhas por célula (d01+d02) = 6 total
-    assert.equal(totalCampaignCount, 6, "d08 sem célula não deve entrar no ABC (cell: null ignorado)");
-  });
-
-  test("detectActiveCycle detecta ciclo com campanha sem sufixo (#2360)", () => {
-    const d08 = makeCampaign(99, "Clarice News 2605 d08 (qua)", "2026-06-18T09:00:00Z");
-    assert.equal(detectActiveCycle([d08]), "2605", "campanha sem sufixo de célula deve ser detectada");
   });
 });
 
@@ -1814,15 +914,6 @@ describe("renderDashboardHtml: integração fase 2 (#2086)", () => {
     // — só não são mais chamadas no render completo do dashboard.
     assert.doesNotMatch(html, /id="day-summary"/, "seção day-summary não deve mais aparecer (#2736)");
     assert.doesNotMatch(html, /Resumo D1–D5/, "título 'Resumo D1–D5' não deve mais aparecer (#2736)");
-    // #2600: renderAbcSection segue presente — só D1-D5 saiu, não A/B/C.
-    // cycle2605Campaigns tem scheduledAt ausente (pré-reset #2871) → abcRows
-    // zerado → seção oculta desde #3675 (placeholder removido). Exercita a
-    // machinery com uma variante pós-reset das MESMAS campanhas, só pra
-    // confirmar que abc-summary não foi colateralmente apagado junto com
-    // day-summary (o ponto real deste teste).
-    const postReset = cycle2605Campaigns.map((c) => ({ ...c, scheduledAt: "2026-07-10T06:00:00.000-03:00" }));
-    const htmlPostReset = renderDashboardHtml(postReset);
-    assert.match(htmlPostReset, /id="abc-summary"/, "seção abc-summary segue presente (não removida)");
   });
 
   test("volume-ciclo segue presente (day-summary removida, #2736)", () => {
@@ -2680,13 +1771,12 @@ describe("renderDaySummarySection (#2492)", () => {
     assert.equal(renderDaySummarySection(rows), "");
   });
 
-  test("contém id='day-summary' (id único, distinto de renderAbcSection) (#2523)", () => {
-    // #2523: renderDaySummarySection agora usa id="day-summary" para evitar colisão
-    // com renderAbcSection que mantém id="abc-summary".
+  test("contém id='day-summary' (#2523)", () => {
+    // #2523: id próprio; evitava colisão com o id="abc-summary" do antigo
+    // Resumo A/B/C (removido no #14710).
     const rows = aggregateDaySummary(cycle2605Campaigns, "2605");
     const html = renderDaySummarySection(rows);
     assert.match(html, /id="day-summary"/, "renderDaySummarySection deve usar id=day-summary (#2523)");
-    assert.doesNotMatch(html, /id="abc-summary"/, "renderDaySummarySection não deve colidir com id de renderAbcSection");
   });
 
   test("título é 'Resumo D1–D5 — S1' (#2492)", () => {
@@ -2707,65 +1797,6 @@ describe("renderDaySummarySection (#2492)", () => {
     const html = renderDaySummarySection(rows);
     // cycle2605Campaigns tem dados para D1, D2, D3 — um deve ser LÍDER
     assert.match(html, /▲ LÍDER/, "deve identificar o dia vencedor");
-  });
-});
-
-// ─── Regressão #2199 Finding 1: aggregateAbcSummary sent undefined → sem NaN ───
-
-describe("regressão #2199 Finding 1: aggregateAbcSummary exclui campanha com gs.sent undefined", () => {
-  test("gs IS defined but gs.sent=undefined → excluída da agregação A/B/C (sem NaN) [Finding 1]", () => {
-    // Before fix: guard was `!gs || gs.sent === 0` — undefined === 0 is false, so campaign
-    // passed the guard and gs.uniqueViews/gs.delivered were accumulated (NaN risk if
-    // those fields are also undefined). Fix: `!(gs.sent > 0)` covers undefined correctly.
-    const campaignUndefinedSentGs = {
-      id: 96,
-      name: "Clarice News 2605 d03-A (sex)",
-      subject: "Test",
-      status: "sent",
-      sentDate: "2026-06-13T09:00:00Z",
-      scheduledAt: null,
-      createdAt: "2026-06-13T09:00:00Z",
-      recipients: { lists: [196] },
-      listName: "List 96",
-      listSize: 100,
-      statistics: {
-        globalStats: {
-          // gs IS defined; gs.sent IS undefined — exercises the !(gs.sent > 0) branch
-          sent: undefined as unknown as number,
-          delivered: 150,
-          hardBounces: 0,
-          softBounces: 0,
-          uniqueViews: 60,
-          viewed: 65,
-          trackableViews: 40,
-          uniqueClicks: 6,
-          clickers: 6,
-          unsubscriptions: 0,
-          complaints: 0,
-          appleMppOpens: 10,
-        },
-      },
-    };
-
-    const campaigns = [campaignUndefinedSentGs, ...cycle2605Campaigns];
-    const result = aggregateAbcSummary(campaigns, "2605");
-
-    // No NaN in any openRate
-    for (const row of result) {
-      assert.ok(!isNaN(row.openRate),
-        `openRate para célula ${row.cell} não deve ser NaN (foi ${row.openRate})`);
-      assert.ok(isFinite(row.openRate),
-        `openRate para célula ${row.cell} deve ser finito`);
-    }
-
-    // d03-A with gs.sent=undefined must be excluded → cell A count = 2 (only d01-A, d02-A)
-    const cellA = result.find((r) => r.cell === "A")!;
-    assert.equal(cellA.campaignCount, 2,
-      "campanha com gs.sent=undefined deve ser excluída — count A deve ser 2, não 3");
-    // totalViews MPP-incl (#2258): d01-A (20) + d02-A (35) = 55
-    // (a campanha inválida com gs.sent=undefined não entra)
-    assert.equal(cellA.totalViews, 20 + 35,
-      "totalViews de A deve ser 55 (d01-A+d02-A, excluindo gs.sent=undefined)");
   });
 });
 
@@ -3028,36 +2059,6 @@ describe("rótulos Campanhas→Envios (#2422)", () => {
   });
 });
 
-// ─── #2424: ordem Delivered antes de Opens no Resumo A/B/C ─────────────────
-
-describe("ordem colunas ABC (#2424)", () => {
-  test("Delivered (total) aparece antes de Opens (total) no header", () => {
-    const rows = [
-      { cell: "A" as const, totalViews: 60, totalDelivered: 200, openRate: 30.0, totalClicks: 5, clickRate: 2.5, campaignCount: 2, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 100, totalDelivered: 200, openRate: 50.0, totalClicks: 10, clickRate: 5.0, campaignCount: 2, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 80, totalDelivered: 200, openRate: 40.0, totalClicks: 8, clickRate: 4.0, campaignCount: 2, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(rows);
-    const posDelivered = html.indexOf("Delivered (total)");
-    const posOpens = html.indexOf("Opens (total)");
-    assert.ok(posDelivered > -1, "deve ter 'Delivered (total)'");
-    assert.ok(posOpens > -1, "deve ter 'Opens (total)'");
-    assert.ok(posDelivered < posOpens, "Delivered deve aparecer antes de Opens no header");
-  });
-
-  test("células: totalDelivered aparece antes de totalViews na linha de dados", () => {
-    const rows = [
-      { cell: "A" as const, totalViews: 55, totalDelivered: 200, openRate: 27.5, totalClicks: 4, clickRate: 2.0, campaignCount: 1, organicOpenRate: null },
-    ];
-    const html = renderAbcSection(rows);
-    const pos200 = html.indexOf(">200<"); // totalDelivered
-    const pos55 = html.indexOf(">55<");   // totalViews
-    assert.ok(pos200 > -1, "deve ter valor 200 (totalDelivered)");
-    assert.ok(pos55 > -1, "deve ter valor 55 (totalViews)");
-    assert.ok(pos200 < pos55, "totalDelivered (200) deve aparecer antes de totalViews (55) na linha");
-  });
-});
-
 // ─── #2542: tab navigation ────────────────────────────────────────────────────
 
 describe("#2542: tab navigation — estrutura HTML das abas", () => {
@@ -3266,90 +2267,6 @@ describe("#2542: tab navigation — estrutura HTML das abas", () => {
     assert.match(html, /:checked/, "CSS deve conter :checked para tab switching sem JS");
     // Confirma presença do radio+label pattern (não un script external para tabs)
     assert.match(html, /type="radio"/, "deve usar radio inputs para tab state");
-  });
-});
-
-// ─── #2600: Resumo A/B/C restaurado como seção principal ─────────────────────
-
-describe("reset A/B/C 260702 (#2871): isPostAbcReset (#3675: placeholder 'aguardando novo teste' removido — vestigial)", () => {
-  test("isPostAbcReset: pós-corte → true; exatamente no corte → true; pré-corte → false", () => {
-    assert.equal(isPostAbcReset({ scheduledAt: "2026-07-10T06:00:00.000-03:00" }), true);
-    assert.equal(isPostAbcReset({ scheduledAt: ABC_RESET_AT }), true);
-    assert.equal(isPostAbcReset({ scheduledAt: "2026-06-15T06:00:00.000-03:00" }), false);
-  });
-
-  test("isPostAbcReset: scheduledAt ausente/não-parseável → false (conservador)", () => {
-    assert.equal(isPostAbcReset({ scheduledAt: null }), false);
-    assert.equal(isPostAbcReset({ scheduledAt: "não-é-data" }), false);
-  });
-
-  test("all-zero → sempre oculta, com ou sem opts (#3675: placeholder do reset removido)", () => {
-    const emptyRows = [
-      { cell: "A" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0, organicOpenRate: null },
-      { cell: "B" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0, organicOpenRate: null },
-      { cell: "C" as const, totalViews: 0, totalDelivered: 0, openRate: 0, campaignCount: 0, organicOpenRate: null },
-    ];
-    assert.equal(renderAbcSection(emptyRows), "");
-    // opts custom (título/id) não resuscita o placeholder — zero é zero.
-    assert.equal(renderAbcSection(emptyRows, { title: "Custom", id: "custom-id" }), "");
-  });
-
-  test("integração renderDashboardHtml: ciclo com células só pré-reset → nada renderiza (#3675, era placeholder antes)", () => {
-    // allCampaigns têm scheduledAt null (fixtures legadas) → isPostAbcReset
-    // false → abcRows zerado → seção oculta (sem mais o texto explicativo do reset).
-    const html = renderDashboardHtml(allCampaigns);
-    assert.doesNotMatch(html, /aguardando novo teste/, "placeholder do reset foi removido (#3675)");
-    assert.doesNotMatch(html, /Célula A/);
-  });
-
-  test("integração renderDashboardHtml: ciclo SEM células A/B/C (S2/S3 puro) → nada renderiza (neutro)", () => {
-    // Campanha sem sufixo -A/-B/-C: participa do ciclo (detectActiveCycle) mas
-    // não do A/B/C → abcRows zerado → seção oculta.
-    const s2Only = [{ ...allCampaigns[0], id: 950, name: "Clarice News 2605 d08 (qua)" }];
-    const html = renderDashboardHtml(s2Only);
-    assert.doesNotMatch(html, /aguardando novo teste/);
-    assert.doesNotMatch(html, /Resumo A\/B\/C — S1/);
-  });
-});
-
-describe("regressão #2600: abcSection usa A/B/C (não D1-D5)", () => {
-  // Reset #2871: scheduledAt pós-corte pra exercitar a TABELA REAL no caminho
-  // renderDashboardHtml (com as fixtures default pré-reset, o filtro do call
-  // site derruba tudo e só o placeholder renderiza — o assert /Resumo A\/B\/C/
-  // casaria com ambos os branches e a regressão #2600 ficaria sem cobertura;
-  // achado C2 do review #2870).
-  const postResetCampaigns = allCampaigns.map((c) => ({
-    ...c,
-    scheduledAt: "2026-07-10T06:00:00.000-03:00",
-  }));
-
-  test("renderDashboardHtml inclui seção 'Resumo A/B/C' (não apenas D1-D5)", () => {
-    const html = renderDashboardHtml(postResetCampaigns);
-    assert.match(html, /Resumo A\/B\/C/i, "deve conter seção Resumo A/B/C");
-    assert.match(html, /Célula A/i, "tabela REAL renderizada (não o placeholder do reset #2871)");
-  });
-
-  test("renderDashboardHtml NÃO inclui mais a seção D1-D5 (removida em #2736)", () => {
-    const html = renderDashboardHtml(postResetCampaigns);
-    assert.doesNotMatch(html, /Resumo D1.D5/i, "seção D1-D5 foi removida da aba Engajamento (#2736)");
-  });
-
-  test("seção A/B/C tem células A, B, C (não rótulos D1, D2)", () => {
-    const rows = aggregateAbcSummary(cycle2605Campaigns, "2605");
-    const html = renderAbcSection(rows);
-    assert.match(html, /Célula A/i, "deve mostrar Célula A");
-    assert.match(html, /Célula B/i, "deve mostrar Célula B");
-    assert.match(html, /Célula C/i, "deve mostrar Célula C");
-    assert.doesNotMatch(html, />D1</, "seção A/B/C não deve ter rótulo D1");
-    assert.doesNotMatch(html, />D2</, "seção A/B/C não deve ter rótulo D2");
-  });
-
-  test("seção A/B/C preserva ordem de colunas Delivered/Opens (#2424)", () => {
-    const rows = aggregateAbcSummary(cycle2605Campaigns, "2605");
-    const html = renderAbcSection(rows);
-    const idxDel = html.indexOf("Delivered");
-    const idxOp = html.indexOf("Opens");
-    assert.ok(idxDel < idxOp, "Delivered deve aparecer antes de Opens no header (#2424)");
   });
 });
 

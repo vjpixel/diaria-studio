@@ -27,11 +27,13 @@ import {
   checkReviewedOnedriveConflictCopy,
 } from "../diaria/reviewed-integrity.ts"; // #12259, #14657
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
+import { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
 import {
   checkBoxDivulgacaoAltMissing,
   checkBoxDivulgacaoExpiry,
+  checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxDivulgacaoRuntimeExcluded,
   checkBoxSelectionConfigDrift,
@@ -122,7 +124,7 @@ import {
   checkUseMelhorPublicImageKeysHaveFiles,
   checkUseMelhorSentinel,
   checkUseMelhorSocialSource,
-  checkUseMelhorTempoConsistent,
+  checkUseMelhorSemTempoConsistent,
 } from "./stage-4/use-melhor.ts";
 
 export {
@@ -175,6 +177,7 @@ export {
   checkDedupRecurrence,
 } from "./stage-4/repeticao.ts";
 export {
+  checkBoxDivulgacaoPrivateClaudeLink,
   checkBoxDivulgacaoRawHtml,
   checkBoxSelectionConfigDrift,
   BOX_EXPIRY_INVARIANT_WARN_DAYS,
@@ -192,6 +195,7 @@ export {
   EDITION_REQUIRED_FILES,
   checkEditionSyncConflicts,
 } from "./stage-4/edicao.ts";
+export { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 
 // #13997: helpers do veredito de crop moram em lib/crop-review-entry.ts
 // (módulo-folha), para que run-image-crop-reviewer.ts não puxe este arquivo
@@ -331,6 +335,14 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: checkSourceNotRead,
   },
   {
+    id: "paywall-destaque-conditions",
+    description:
+      "link pago só em DESTAQUE, com as 3 condições (texto completo lido e confirmado pelo fact-check atual, melhor fonte, linha 'Link pago.'); error fora delas e em qualquer outra seção (#12537)",
+    source_issue: "#12537",
+    stage: 4,
+    run: checkPaywallDestaqueConditions,
+  },
+  {
     id: "use-melhor-sentinel",
     description: "itens USE MELHOR sem descrição real (sentinel [DESCRIÇÃO PENDENTE] presente, #2464)",
     source_issue: "#2464",
@@ -338,11 +350,11 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: checkUseMelhorSentinel,
   },
   {
-    id: "use-melhor-tempo",
-    description: "nenhum item USE MELHOR mostra tempo estimado \"(N min)\" — warning-only (#14718, antes exigia, #2372)",
+    id: "use-melhor-sem-tempo",
+    description: "nenhum item USE MELHOR mostra tempo estimado \"(N min)\" — warning-only (#14718, antes exigia, #2372; id renomeado no #14777)",
     source_issue: "#14718",
     stage: 4,
-    run: checkUseMelhorTempoConsistent,
+    run: checkUseMelhorSemTempoConsistent,
   },
   {
     id: "narrative-not-generic-placeholder",
@@ -678,6 +690,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     source_issue: "#12202",
     stage: 4,
     run: checkBoxDivulgacaoRawHtml,
+  },
+  {
+    id: "box-divulgacao-private-claude-link",
+    description: "box de divulgação (slot 0-3) do 02-reviewed.md com link do claude.ai que só abre logado (conversa, projeto, artefato não publicado) — o leitor cai numa tela de login (#14825)",
+    source_issue: "#14825",
+    stage: 4,
+    run: checkBoxDivulgacaoPrivateClaudeLink,
   },
   {
     id: "reviewed-unknown-template-marker",

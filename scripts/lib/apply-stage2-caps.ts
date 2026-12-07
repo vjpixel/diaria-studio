@@ -31,6 +31,8 @@
 import { curatePool, isEditorPinned } from "./pool-quality.ts";
 import type { PublishedDestaque } from "./same-fact-demotion.ts";
 import { canonicalize } from "./url-utils.ts";
+import { isPaywall } from "./paywalls.ts"; // #12537
+import { isPaidHighlightArticle } from "./diaria/paywall-section-policy.ts"; // #12537
 import { dropMirrorClusterSources, type ClusterSource } from "./cluster-sources.ts";
 import { selectDomainExcess, editorialDomain, DEFAULT_MAX_PER_DOMAIN, type DomainLimitCandidate } from "./domain-diversity.ts";
 import { selectUseMelhorSplit, rootDomain, classifyAudienceClass } from "./use-melhor-curation.ts";
@@ -209,7 +211,68 @@ export interface GlobalCapReport {
   editor_pinned: number;
 }
 
+/**
+ * #14916: motivo de cada item do pool aprovado no gate 1 que o Stage 2 tirou
+ * da edição. Vai pro sidecar `_internal/02-caps-removed.json` (CLI), que a
+ * auditoria do intake lê como `removals` — sem isso o item saía do relatório
+ * como "removido antes do pool; motivo não registrado".
+ *
+ *   radar-cap / lancamento-cap — corte do cap por seção (por score, #14916)
+ *   use-melhor-cap             — cota 2+2 / máximo de USE MELHOR (#2339/#2313)
+ *   domain-limit               — limite de URLs por domínio (#8593)
+ *   global-cap                 — teto global de conteúdos (#9785)
+ *   model-card / social-post / listicle / same-fact / same-story
+ *                              — reserva da curadoria do pool (`pool_reserve`, #10794/#11116)
+ */
+export type CapRemovalReason =
+  | "radar-cap"
+  | "lancamento-cap"
+  | "use-melhor-cap"
+  | "domain-limit"
+  | "global-cap"
+  | string;
+
+/** #14916: nome do sidecar gravado ao lado do `01-approved-capped.json`. */
+export const CAPS_REMOVED_FILE = "02-caps-removed.json";
+
+export interface CapRemoval {
+  bucket: string;
+  url: string;
+  title?: string;
+  score?: number;
+  reason: CapRemovalReason;
+  /** Detalhe legível (ex.: regra do domínio, URL que casou o mesmo fato). */
+  detail?: string;
+}
+
+/**
+ * #14916: escolhe os `n` itens de MAIOR score de `items` (estável: empate
+ * mantém a ordem de entrada) e devolve-os na ORDEM ORIGINAL do bucket — mesma
+ * convenção do teto global (#9785). Item sem `score` numérico conta como 0.
+ * Pinado pelo editor sempre entra (ocupa vaga, nunca sai).
+ *
+ * Substitui o `slice(0, n)` posicional: o score do bônus de newsletter é
+ * somado depois do ranking do gate e a lista não é reordenada (caso 261207,
+ * Jensen Huang com score 116 na posição 19 e cap 5).
+ */
+export function selectTopByScore(items: StageArticle[], n: number): { kept: StageArticle[]; dropped: StageArticle[] } {
+  if (items.length <= n) return { kept: [...items], dropped: [] };
+  const scoreOf = (a: StageArticle) =>
+    typeof a.score === "number" && Number.isFinite(a.score) ? a.score : 0;
+  const ranked = items
+    .map((item, idx) => ({ item, idx, pinned: isEditorPinned(item) }))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || scoreOf(b.item) - scoreOf(a.item) || a.idx - b.idx);
+  const keep = new Set<StageArticle>(ranked.slice(0, Math.max(0, n)).map((e) => e.item));
+  for (const e of ranked) if (e.pinned) keep.add(e.item);
+  return {
+    kept: items.filter((a) => keep.has(a)),
+    dropped: items.filter((a) => !keep.has(a)),
+  };
+}
+
 export interface CapReport {
+  /** #14916: todo item que saiu da edição no Stage 2, com o motivo. */
+  removed_items: CapRemoval[];
   /** #9785: teto global de 13 conteúdos por score, sem cota por seção. */
   global_cap: GlobalCapReport;
   /** #8593: itens removidos das seções secundárias por excederem 2 URLs/domínio. */
@@ -308,6 +371,9 @@ export function promoteUseMelhorToMinimum(
       if (!url) continue;
       const canon = canonicalize(url);
       if (seen.has(canon) || highlightUrlsCanon.has(canon)) continue;
+      // #12537: link pago só entra em DESTAQUE (regra por seção); runner-up
+      // pago nunca é promovido para USE MELHOR.
+      if (isPaidHighlightArticle(r, { isPaywallUrl: isPaywall })) continue;
       // #2353: skip runner-up whose rootDomain is already represented in kept.
       // Mirrors the cap=1 in dedupeUseMelhorBucket so promotion doesn't re-add
       // a same-domain item that the bucket-level dedup just removed.
@@ -380,8 +446,10 @@ function dedupAgainstHighlights(
  * Aplica caps de Stage 2 no JSON approved. **Não muta** o input — devolve
  * cópia com buckets truncados.
  *
- * Estratégia de truncate: preserva ordem original (assumida ser por score
- * descendente — o gate Stage 1 já rankeou). Trunca via `slice(0, cap)`.
+ * Estratégia de truncate (#14916): mantém os `cap` itens de MAIOR score do
+ * bucket (`selectTopByScore`, estável) e preserva a ordem original entre eles.
+ * Antes era `slice(0, cap)`, assumindo a lista ordenada por score — falso
+ * depois do bônus de newsletter, que muda o score sem reordenar.
  *
  * Highlights, runners_up, tutorial, video, coverage: preservados intactos.
  */
@@ -389,6 +457,7 @@ export function applyStage2Caps(
   approved: ApprovedJson,
   past: PublishedDestaque[] = [],
 ): { approved: ApprovedJson; report: CapReport } {
+  const reserveBefore = Array.isArray(approved.pool_reserve) ? approved.pool_reserve.length : 0;
   approved = curatePool(approved, past);
   const dest = approved.highlights?.length ?? 0;
   const lOriginal = approved.lancamento?.length ?? 0;
@@ -490,14 +559,54 @@ export function applyStage2Caps(
     }
   }
 
+  // #14916: o cap por seção corta por SCORE (estável), não por posição — o
+  // bônus de newsletter muda o score depois do ranking do gate sem reordenar a
+  // lista, e o `slice(0, n)` derrubava o item de maior score do dia.
+  const lCut = selectTopByScore(lDeduped.kept, lFinal);
+  const rCut = selectTopByScore(rDeduped.kept, rFinal);
+
   // #9785: teto global de conteúdos, por score, sem cota por seção — roda por
   // último, depois de todos os caps/pisos por seção, sobre o que sobrou.
   const globalCut = applyGlobalContentCap(dest, {
-    lancamento: lDeduped.kept.slice(0, lFinal),
+    lancamento: lCut.kept,
     use_melhor: umFinal,
     video: pool.video,
-    radar: rDeduped.kept.slice(0, rFinal),
+    radar: rCut.kept,
   });
+
+  // #14916: motivo de cada saída, na ordem do funil do Stage 2.
+  const removedItems: CapRemoval[] = [];
+  const pushRemoval = (bucket: string, a: StageArticle, reason: string, detail?: string) => {
+    if (typeof a.url !== "string" || !a.url) return;
+    removedItems.push({
+      bucket,
+      url: a.url,
+      ...(a.title !== undefined ? { title: a.title } : {}),
+      ...(typeof a.score === "number" ? { score: a.score } : {}),
+      reason,
+      ...(detail ? { detail } : {}),
+    });
+  };
+  const reserveAdded = (Array.isArray(approved.pool_reserve) ? approved.pool_reserve : []).slice(reserveBefore) as Array<{
+    bucket?: string; article?: StageArticle; reason?: string; matched_url?: string;
+  }>;
+  for (const r of reserveAdded) {
+    if (!r?.article) continue;
+    pushRemoval(String(r.bucket ?? "?"), r.article, String(r.reason ?? "pool-reserve"),
+      r.matched_url ? `mesmo fato/história de ${r.matched_url}` : undefined);
+  }
+  for (const r of domainRemoved) {
+    pushRemoval(r.bucket, { url: r.url, title: r.title, score: r.score }, "domain-limit", r.reason);
+  }
+  for (const a of lCut.dropped) pushRemoval("lancamento", a, "lancamento-cap", `cap ${lCap}`);
+  for (const a of rCut.dropped) pushRemoval("radar", a, "radar-cap", `cap ${rCap}`);
+  const umFinalSet = new Set<StageArticle>(umFinal);
+  for (const a of um.kept) {
+    if (!umFinalSet.has(a)) pushRemoval("use_melhor", a, "use-melhor-cap", `máx ${STAGE_2_MAX_USE_MELHOR}, cota 2+2`);
+  }
+  for (const r of globalCut.report.removed) {
+    pushRemoval(r.bucket, { url: r.url, title: r.title, score: r.score }, "global-cap", `teto ${globalCut.report.max}`);
+  }
 
   // #2353: compute composition (casual/dev-iniciante/dev-avancado counts) for observability.
   // review-use-melhor.ts has the gate-level guard for 0-casual/0-beginner — this is additive logging.
@@ -555,6 +664,7 @@ export function applyStage2Caps(
   return {
     approved: out,
     report: {
+      removed_items: removedItems,
       global_cap: globalCut.report,
       domain_limit: { max: DEFAULT_MAX_PER_DOMAIN, removed: domainRemoved, warnings: domainWarnings },
       before: {

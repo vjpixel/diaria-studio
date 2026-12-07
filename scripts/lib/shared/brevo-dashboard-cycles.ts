@@ -7,7 +7,7 @@
  * Sem I/O, Workers-safe.
  */
 import type { BrevoCampaign } from "./brevo-dashboard-types.ts";
-import { classifyClariceAudience } from "./clarice-abc-audience.ts";
+import { classifyClariceAudience } from "./brevo-campaign-stats.ts";
 import { isClariceAvulsaCampaign } from "./clarice-avulsa.ts"; // #14339
 import { isInBillingWindow, type BillingCycleWindow } from "./brevo-billing-cycle.ts";
 import { pickStats } from "./brevo-campaign-stats.ts";
@@ -38,7 +38,8 @@ function yymmToCycleLocal(yymm: string): string {
  * e `Clarice {AAMM} grupo:{key}` (ondas de grupo nomeado — engajados, novos
  * etc., `clarice-schedule-group.ts`). Função IRMÃ de `parseClariceCampaignKey`
  * — deliberadamente não estende aquela função, cujo shape de retorno
- * (dayNum/cell) serve o Resumo A/B/C, um propósito diferente; os 2 formatos
+ * (dayNum/cell) serve os agregadores por dia do ciclo diário (o Resumo
+ * A/B/C, que o criou, saiu do painel no #14710); os 2 formatos
  * novos não têm dayNum/cell no mesmo sentido e misturar arriscaria os
  * agregadores que já dependem do shape atual.
  *
@@ -95,8 +96,7 @@ export function escHtml(s: string): string {
  * Brevo (`billingCycleWindow`) — soma "sent" de TODAS as campanhas Clarice
  * (diária + mensal + ABC + cold, `classifyClariceAudience` não-null) cujo
  * `sentDate` cai na janela. Filtra por DATA de envio, não por naming de
- * ciclo — diferente de `calcCumulativeSent` (que soma por `cycle` de
- * naming, ex: "2605", usado só pelo Resumo A/B/C). Sem isso, o envio de um
+ * ciclo, não pelo `cycle` do naming (ex: "2605"). Sem isso, o envio de um
  * mês sem novo naming de ciclo diário (ex: digest mensal/ABC) ficava fora
  * da contagem e a seção Volume travava na última rampa.
  *

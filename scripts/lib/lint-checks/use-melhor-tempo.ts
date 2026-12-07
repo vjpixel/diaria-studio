@@ -11,9 +11,14 @@
  *   - parênteses: `(15 min)`, `(~30 min)`, `(2 min de leitura)`
  *   - em/en dash: `— 5 min`, `– 8 min de leitura`
  *   - tilde solto: `~10 min`
+ * Duração que é conteúdo ("aulas de ~10 min", "5 min cada") não é estimativa
+ * e nem o check nem o strip mexem nela (#14822, `hasUseMelhorTempoEstimate`).
  *
- * Exposto via CLI `--check use-melhor-tempo` (exit 1 quando algum item ainda
- * mostra o tempo) e pelo invariante `use-melhor-tempo` do Stage 4 (warning).
+ * Exposto via CLI `--check use-melhor-sem-tempo` (exit 1 quando algum item
+ * ainda mostra o tempo; `--check use-melhor-tempo` segue como alias) e pelo
+ * invariante `use-melhor-sem-tempo` do Stage 4 (warning). O nome antigo
+ * (`use-melhor-tempo`, `checkUseMelhorTempo`) dizia o contrário do que o check
+ * faz desde o #14718; renomeado no #14777, com alias pros chamadores antigos.
  *
  * Formatos de item suportados: link + descrição na mesma linha (canônico) e o
  * legado de 2 linhas (link numa linha, descrição na seguinte). A seção acaba
@@ -82,6 +87,32 @@ const INLINE_LINK_WITH_DESC_RE = new RegExp(
   String.raw`^\s*\*{0,2}\s*\[[^\]]+\]\(${URL_WITH_BALANCED_PARENS}\)\*{0,2}\s+(\S.*)$`,
 );
 
+/**
+ * #14777: URL de link markdown que consome os parênteses do path como par
+ * (`..._(model)`) antes de aceitar um `(` solto. Diferente de
+ * `URL_WITH_BALANCED_PARENS`, cujo `[^\s)]*` engole o `(` e para no 1º `)`:
+ * lá o `\s+` que vem depois força o backtrack, mas numa regex que aceita
+ * qualquer resto (`(.*)`) a URL sai cortada no `)` de dentro.
+ */
+export const MD_LINK_URL_PATTERN = String.raw`https?:\/\/(?:[^\s()]|\([^\s()]*\)|\()*`;
+
+/**
+ * #14777: separa a linha de item em `[link]` + resto. O `\]\([^)]*\)` que o
+ * `move-pool-item.ts` usava parava no 1º `)` da URL e deixava a cauda dela no
+ * "resto", onde o strip do tempo podia comê-la (URL com `(5min)` no path).
+ */
+const INLINE_LINK_PREFIX_RE = new RegExp(String.raw`^(.*?\]\(${MD_LINK_URL_PATTERN}\)\**)(.*)$`);
+
+/**
+ * Pure (#14777): `{ link, rest }` da 1ª linha de um item (`**[T](URL)** desc`),
+ * com a URL inteira em `link` mesmo quando ela tem parênteses no path. `null`
+ * quando a linha não começa por um link markdown com URL http(s).
+ */
+export function splitInlineLinkLine(line: string): { link: string; rest: string } | null {
+  const m = INLINE_LINK_PREFIX_RE.exec(line);
+  return m ? { link: m[1], rest: m[2] } : null;
+}
+
 export interface UseMelhorTempoError {
   /** Item que AINDA mostra estimativa de tempo (#14718). Número sequencial do item na seção (1-based). */
   item: number;
@@ -100,24 +131,62 @@ export interface UseMelhorTempoReport {
   checked: number;
 }
 
-/**
- * Remove a estimativa de tempo em qualquer dos formatos reconhecidos (#14718).
- * Captura o espaço antes do marcador pra não deixar espaço duplo.
- */
-const USE_MELHOR_TEMPO_STRIP_RE =
-  /\s*(?:\(\s*~?\s*\d+\s*min[^)]*\)|[–—]\s*~?\s*\d+\s*min\b(?:\s+de\s+(?:leitura|v[ií]deo|execu[cç][aã]o|pr[aá]tica))?|~\s*\d+\s*min\b)/g;
+/** Qualificador opcional da estimativa: "de leitura", "de vídeo", "de execução", "de prática". */
+const TEMPO_QUALIFIER = String.raw`(?:\s+de\s+(?:leitura|v[ií]deo|execu[cç][aã]o|pr[aá]tica))?`;
 
 /**
- * Pure (#14718): tira de uma descrição do USE MELHOR a estimativa de tempo
- * ("(30 min)", "— 5 min de leitura", "~10 min"), em qualquer posição.
- * Texto sem tempo volta intacto.
+ * Preposição/artigo que, logo antes de um `~N min`, faz da duração um
+ * complemento da frase ("aulas de ~10 min", "caiu para ~2 min", "em ~5 min
+ * você configura"), não uma estimativa de tempo de leitura (#14822).
+ */
+const TEMPO_CONTENT_PREPOSITION = String.raw`(?:de|do|da|dos|das|para|pra|em|no|na|nos|nas|por|até|a|ao|aos|com|sem|entre|após|cerca|uns|umas)`;
+
+/** "N min cada" é duração de conteúdo (aula, etapa, vídeo), nunca estimativa (#14822). */
+const NOT_CADA = String.raw`(?!\s+cada\b)`;
+
+/**
+ * Estimativa de tempo (#14718, restrita no #14822). Até o #14822 o strip
+ * apagava QUALQUER `~N min`/`(N min ...)`/`— N min`, e a duração que era
+ * conteúdo saía mutilada ("Curso com aulas de ~10 min sobre prompts." virava
+ * "Curso com aulas de sobre prompts."). Agora a duração fica quando:
+ *   - vem seguida de "cada" (`— 5 min cada`, `(15 min cada)`), em qualquer forma;
+ *   - na forma de tilde solto, vem logo depois de preposição/artigo
+ *     (`aulas de ~10 min`, `caiu para ~2 min`).
+ * O resto segue sendo estimativa e sai: `(15 min)`, `(2 min de leitura)`,
+ * `— 5 min`, `Guia rápido ~3 min, com exemplos`, `Casual, ~10 min.`.
+ * Captura o espaço antes do marcador pra não deixar espaço duplo.
+ */
+const USE_MELHOR_TEMPO_STRIP_SOURCE = [
+  String.raw`\s*\(\s*~?\s*\d+\s*min\b(?![^)]*\bcada\b)[^)]*\)`,
+  String.raw`\s*[–—]\s*~?\s*\d+\s*min\b${TEMPO_QUALIFIER}${NOT_CADA}`,
+  String.raw`\s*(?<!(?:^|[^\p{L}])${TEMPO_CONTENT_PREPOSITION}\s+)~\s*\d+\s*min\b${TEMPO_QUALIFIER}${NOT_CADA}`,
+].join("|");
+const USE_MELHOR_TEMPO_STRIP_RE = new RegExp(USE_MELHOR_TEMPO_STRIP_SOURCE, "giu");
+const USE_MELHOR_TEMPO_ESTIMATE_RE = new RegExp(USE_MELHOR_TEMPO_STRIP_SOURCE, "iu");
+
+/**
+ * Pure (#14822): a descrição traz uma estimativa de tempo que o
+ * `stripUseMelhorTempo` tiraria. Duração que é conteúdo ("aulas de ~10 min
+ * sobre prompts") não conta.
+ */
+export function hasUseMelhorTempoEstimate(text: string): boolean {
+  return USE_MELHOR_TEMPO_ESTIMATE_RE.test(text);
+}
+
+/**
+ * Pure (#14718, #14822): tira de uma descrição do USE MELHOR a estimativa de
+ * tempo ("(30 min)", "— 5 min de leitura", "Guia ~10 min"). Duração que é
+ * conteúdo ("aulas de ~10 min", "5 min cada") fica intacta, assim como texto
+ * sem tempo.
  */
 export function stripUseMelhorTempo(text: string): string {
-  if (!USE_MELHOR_TEMPO_RE.test(text)) return text;
+  if (!hasUseMelhorTempoEstimate(text)) return text;
   return text
     .replace(USE_MELHOR_TEMPO_STRIP_RE, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([.,;:!?])/g, "$1")
+    .replace(/,(?=[.;!?])/g, "")
+    .replace(/^\s*[.,;:]\s*/, "")
     .trimEnd();
 }
 
@@ -126,7 +195,7 @@ export function stripUseMelhorTempo(text: string): string {
  * descrição AINDA traz estimativa de tempo. Item sem descrição não é
  * problema deste check (`secondary-items-have-summary` cuida disso).
  */
-export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
+export function checkUseMelhorSemTempo(md: string): UseMelhorTempoReport {
   const lines = md.replace(/\r\n/g, "\n").split("\n");
   const errors: UseMelhorTempoError[] = [];
   let inUseMelhor = false;
@@ -153,7 +222,7 @@ export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
     if (inlineMatch) {
       itemNum++;
       const desc = inlineMatch[1];
-      if (USE_MELHOR_TEMPO_RE.test(desc)) {
+      if (hasUseMelhorTempoEstimate(desc)) {
         errors.push({ item: itemNum, titleLine: i + 1, descLine: i + 1, excerpt: desc.slice(0, 80) });
       }
       continue;
@@ -175,7 +244,7 @@ export function checkUseMelhorTempo(md: string): UseMelhorTempoReport {
       ) {
         continue;
       }
-      if (USE_MELHOR_TEMPO_RE.test(descLine)) {
+      if (hasUseMelhorTempoEstimate(descLine)) {
         errors.push({ item: itemNum, titleLine: i + 1, descLine: j + 1, excerpt: next.slice(0, 80) });
       }
     }

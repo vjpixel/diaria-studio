@@ -29,6 +29,13 @@ push no mesmo branch (`git add <arquivos>`, `git commit -F <arquivo>`, `git
 push origin <branch>` (remote + branch explícitos: push sem eles é negado
 em worktree pelo hook `block-worktree-bare-push`, #7722), com cwd no worktree, item 9 das regras); retornar a lista de findings aplicados e recusados.
 
+**CI vermelho sem log (#14769):** se `gh run view --log-failed` vier vazio ou
+falhar por rede (`no route to host`), ler com `npx tsx
+scripts/gh-failed-job-logs.ts --run R [--attempt A]` antes de inferir a causa.
+`exit 2` = o log não baixou e o script mostrou os steps com falha e as
+annotations do check run; só `exit 3` manda reproduzir local direto (item 9
+das regras).
+
 `effort: medium` pelo mesmo motivo do `dev-implementador` (#9081, #9530): sem
 agent dedicado, o effort seria herdado do turno do coordenador.
 

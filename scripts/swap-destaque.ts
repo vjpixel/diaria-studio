@@ -111,6 +111,7 @@ import { clearEstiloRegenDestaques, updateEstiloRegenStateFile } from "./lib/est
 import { planPublicImagesInvalidation, publicImagesInvalidatedWarning } from "./lib/public-images-invalidate.ts"; // #11252
 import { clearCarouselKeepArt, updateCarouselKeepArtFile } from "./lib/carousel-keep-art.ts"; // #11213
 import { invalidateStage4D1Capture } from "./lib/stage4-capture-state.ts"; // #12589
+import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14966
 import { lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts"; // #9601
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-naming.ts"; // #9601
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
@@ -125,6 +126,9 @@ import { swapProjectedCapWarnings } from "./lib/apply-stage2-caps.ts"; // #14539
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
 import { domainDiversityStepsAfterDestaqueChange } from "./validate-domain-diversity.ts"; // #14727
 import { clusterUrlsOf } from "./lib/fact-check-extra-sources.ts"; // #14727
+import { isPaidHighlightArticle, isPaidUrl, type PaidLinkDeps } from "./lib/diaria/paywall-section-policy.ts"; // #14790, #14824
+import { loadVerdictLookup } from "./lib/diaria/paywall-verdicts.ts"; // #14790
+import { isPaywall } from "./lib/paywalls.ts"; // #14790
 import {
   backupDemotedDestaque,
   findSwapBackupForUrl,
@@ -368,6 +372,30 @@ export function defaultDemoteBucket(_promoteBucket: SourceBucket): SourceBucket 
   return "radar";
 }
 
+/**
+ * #14790: recusa rebaixar destaque PAGO (#12537, `isPaidHighlightArticle`)
+ * para um bucket do pool. Link pago nunca fica em RADAR, LANÇAMENTOS, USE
+ * MELHOR ou VÍDEOS; o invariante `paywall-destaque-conditions` do Stage 4
+ * barraria depois, e aqui o editor fica sabendo antes de mutar nada. `--drop`
+ * e `--demote-to runners_up` (candidato, não pool publicado) passam. Devolve
+ * a mensagem de erro, ou null.
+ *
+ * @pure
+ */
+export function paidDemoteToPoolRefusal(
+  demotedItem: Record<string, unknown>,
+  demoteTo: SourceBucket,
+  drop: boolean,
+  deps: PaidLinkDeps,
+): string | null {
+  if (drop || demoteTo === "runners_up") return null;
+  if (!isPaidHighlightArticle(demotedItem, deps)) return null;
+  return (
+    `o destaque rebaixado (${extractUrl(demotedItem)}) é link pago (#12537) e link pago não entra no pool ` +
+    `(--demote-to ${demoteTo}). Use --drop, --demote-to runners_up ou troque a URL por uma fonte aberta antes.`
+  );
+}
+
 /** Normalização mínima pra comparar URL do MD com a do JSON. */
 function normUrl(u: string): string {
   return u.trim().replace(/\/+$/, "");
@@ -521,6 +549,7 @@ export function demotedPoolSteps(editionDir: string, demotedTo: SourceBucket | n
   return [
     `Incluir o destaque rebaixado como item da seção ${demotedTo} em 02-reviewed.md (formato de item de pool, título da fonte) e re-sincronizar a intro: npx tsx scripts/sync-intro-count.ts --md ${dir}/02-reviewed.md (#9601)`,
     `Depois de incluir o item: conferir o url-bucket (gate-blocking) contra os 2 approved — npx tsx scripts/lint-newsletter-md.ts --md ${dir}/02-reviewed.md --approved ${dir}/_internal/01-approved.json e o mesmo com ${dir}/_internal/01-approved-capped.json (#9961: cópia da URL em outro bucket dá found_in_bucket: duplicate)`,
+    `E a diversidade de domínio com o rebaixado já no pool (gate-blocking no Stage 4, #5735): npx tsx scripts/validate-domain-diversity.ts ${dir}/02-reviewed.md (#14824)`,
   ];
 }
 
@@ -547,11 +576,12 @@ export function buildSwapDestaqueSteps(
     ...poolStep,
     `social-writer + social-curto em escopo reduzido (d${position}), gravando _internal/03-social.tmp.md e _internal/03-curto.tmp.md; splice em 03-social.md (## d${position} e ## d${position}-cards em # Social, #12094) com npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque d${position} (remove os comentários HTML como o merge do Stage 2, #13431)`,
     `Só DEPOIS do splice: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9169)`,
-    `Escrever _internal/02-d${position}-prompt.md e gerar a imagem: npx tsx scripts/image-generate.ts --editorial ${dir}/_internal/02-d${position}-prompt.md --out-dir ${dir}/ --destaque d${position}`,
+    ...destaqueImageGenSteps(dir, position), // #14955: 2:1 + nativa 4:5 + card
+    // #14981: crop ANTES do carrossel/upload — regen por estilo precisa subir a arte nova, não a rejeitada.
+    destaqueCropReviewStep(dir, position), // #14966: fonte única com o promote
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, position === 1)].filter((x): x is string => x !== null),
-    `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova)`,
-    `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`,
+    `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova e concluir o crop review)`,
     `Depois do texto final: recomputar WhatsApp e meta description em §4c.1b/§4c.1c se D1 mudou; re-renderizar a newsletter para atualizar o bloco WhatsApp. D2/D3 não mudam os valores derivados exclusivamente do D1.`,
     `fact-checker completo antes do gate (destaque novo, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
@@ -1565,6 +1595,20 @@ function main(): void {
     process.exit(1);
   }
 
+  // #14790: destaque pago rebaixado para o pool recusa antes de mutar nada.
+  // Arquivo de vereditos ilegível não derruba: o domínio de paywalls.ts e as
+  // flags do artigo seguem valendo, e o Stage 4 barra o resto.
+  const verdicts = loadVerdictLookup(resolve(internalDir, "link-verify-all.json"));
+  const paidRefusal = paidDemoteToPoolRefusal(demotedItem, demoteTo, drop, {
+    isPaywallUrl: isPaywall,
+    verdictOf: verdicts.lookup,
+  });
+  if (paidRefusal) {
+    console.error(`Erro: ${paidRefusal}`);
+    process.exit(1);
+  }
+  if (verdicts.error) console.error(`⚠️  ${verdicts.error}`);
+
   // #14502: promovido com URL já publicada na janela de dedup recusa sem
   // --force. Item com o marcador do upgrade do #12193 já foi liberado pelo
   // dedup do Stage 1 (o invariante destaque-repeated-past-edition avisa).
@@ -1644,6 +1688,10 @@ function main(): void {
       newUrl: promotedUrl,
       alternatives: clusterUrlsOf(promotedItem),
       mdPath: reviewedMdPath,
+      // #14824: o rebaixado só entra no pool do MD depois (demotedPoolSteps);
+      // conta já, senão o estouro só aparece no Stage 4, depois do `sim`.
+      pendingUrls: !drop && demoteTo !== "runners_up" ? [demotedUrl] : [],
+      isPaidUrl: (u) => isPaidUrl(u, { isPaywallUrl: isPaywall, verdictOf: verdicts.lookup }),
     });
     if (steps.length === 0) return;
     result.rerenders_needed.unshift(...steps);

@@ -20,8 +20,14 @@
  *  - a lista dos testes com releitura vencida e dos pendentes (`due`), com a
  *    expiração do pendente velho.
  *
+ *  - a seção do relatório do snapshot do canal (`youtube-analytics-snapshot.ts
+ *    --report`, #12075) com o resultado de cada teste ao lado da taxa de
+ *    cliques medida do vídeo, insumo do item 3 da #13192 (decidir o padrão).
+ *
  * Não chama YouTube, Studio nem Chrome.
  */
+
+import type { VideoSnapshotLine } from "./youtube-analytics.ts";
 
 export const THUMB_AB_TEST_ISSUE = 13192;
 export const THUMB_AB_TEST_SCHEMA = "diaria-youtube-thumb-ab-test/v1";
@@ -328,4 +334,58 @@ export function buildThumbAbIssueComment(rec: ThumbAbTestRecord): string {
     return [head, "", `Resultado lido em ${rec.result.read_at}: vencedora **${rec.result.winner === "none" ? "nenhuma" : VARIANT_LABEL[rec.result.winner]}**. ${rec.result.detail}`].join("\n");
   }
   return [head, "", `Teste ${rec.status === "pending" ? "pendente" : "não aplicado"}: ${rec.reason}. Capas preparadas: ${capas}.`].join("\n");
+}
+
+const STATUS_LABEL: Record<ThumbAbStatus, string> = { active: "ativo", read: "lido", pending: "pendente", failed: "não aplicado" };
+
+/** Contagem por vencedora entre os testes lidos (`none` = sem vencedor). */
+export function tallyThumbAbWinners(records: readonly ThumbAbTestRecord[]): Record<ThumbAbWinner, number> {
+  const out = { atual: 0, "van-gogh": 0, "van-gogh-logo": 0, none: 0 } as Record<ThumbAbWinner, number>;
+  for (const r of records) if (r.status === "read") out[r.result.winner] += 1;
+  return out;
+}
+
+/**
+ * Seção "Teste de capa no lançamento (#13192)" do `--report` do snapshot do
+ * canal (#12075): uma linha por teste registrado (edição, vídeo, status, capas,
+ * releitura, vencedora e o detalhe do Studio), com as impressões e a taxa de
+ * cliques da capa do vídeo na última captura do snapshot (casadas por
+ * `videoId`), mais a contagem de vencedoras dos testes lidos. Só medição: a
+ * decisão do padrão (item 3 da #13192) segue com o editor. Sem teste
+ * registrado, a seção é omitida (lista vazia).
+ */
+export function renderThumbAbSection(records: readonly ThumbAbTestRecord[], snapshot: readonly VideoSnapshotLine[]): string[] {
+  if (!records.length) return [];
+  const byVideo = new Map(snapshot.map((l) => [l.videoId, l] as const));
+  const ctr = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
+  const int = (v: number | null | undefined) => (v == null ? "—" : Math.round(v).toLocaleString("pt-BR"));
+  const cell = (s: string) => s.replace(/\|/g, "/").replace(/\s*\n\s*/g, " ");
+  const out = [
+    `## Teste de capa no lançamento (#${THUMB_AB_TEST_ISSUE})`,
+    "",
+    `Registro: \`${THUMB_AB_TEST_FILE}\` de cada edição (\`scripts/youtube-thumb-ab-test.ts\`). Impressões e CTR da capa = última captura deste snapshot, somadas desde a publicação (todas as capas do teste juntas). Só medição: a escolha da capa padrão (item 3 da #${THUMB_AB_TEST_ISSUE}) segue com o editor.`,
+    "",
+    "| Edição | Vídeo | Status | Capas | Releitura | Vencedora | Detalhe | Impressões da capa | CTR da capa |",
+    "|---|---|---|---|---|---|---|---:|---:|",
+  ];
+  const sorted = [...records].sort((a, b) => a.edition.localeCompare(b.edition));
+  for (const r of sorted) {
+    const snap = byVideo.get(r.video_id);
+    const label = snap?.title ? `${cell(snap.title)} (${r.video_id})` : r.video_id;
+    const winner = r.status === "read" ? (r.result.winner === "none" ? "sem vencedor" : VARIANT_LABEL[r.result.winner]) : "—";
+    const detail = r.status === "read" ? cell(r.result.detail) : r.reason ? cell(r.reason) : "—";
+    out.push(
+      `| ${r.edition} | ${label} | ${STATUS_LABEL[r.status]} | ${r.variants.join(", ") || "—"} | ${r.read_after ?? "—"} | ${winner} | ${detail} | ${int(snap?.thumbnailImpressions)} | ${ctr(snap?.thumbnailCtr)} |`,
+    );
+  }
+  const t = tallyThumbAbWinners(records);
+  const lidos = t.atual + t["van-gogh"] + t["van-gogh-logo"] + t.none;
+  out.push(
+    "",
+    lidos
+      ? `Testes lidos: ${lidos}. Vencedoras: ${THUMB_AB_VARIANTS.map((v) => `${v.label} ${t[v.key]}`).join(", ")}, sem vencedor ${t.none}.`
+      : "Nenhum teste lido ainda (releitura 14 dias depois do início: `npx tsx scripts/youtube-thumb-ab-test.ts due`).",
+    "",
+  );
+  return out;
 }

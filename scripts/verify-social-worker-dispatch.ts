@@ -58,7 +58,9 @@
  * `last_error`, cai no texto genérico `DLQ_REASON_PLACEHOLDER`.
  *
  * A DLQ não reusa a key da fila (`buildDlqKey`: `queue:{iso}:{uuid}` →
- * `dlq:{scheduled_at}:{uuid}`): o casamento é pelo uuid (`workerKeyId`).
+ * `dlq:{scheduled_at}:{uuid}`): o casamento é pelo uuid (`workerKeyId`) E
+ * pelo horário (`findDlqItem`, #14860) — com `idempotency_key` o reenvio volta
+ * com o mesmo uuid em outro horário, e a key da DLQ nunca é apagada.
  *
  * Uso:
  *   npx tsx scripts/verify-social-worker-dispatch.ts --edition-dir data/editions/260423/
@@ -176,8 +178,13 @@ export interface DlqItemInfo {
   last_error?: string;
 }
 
-/** DLQ indexado pelo id da entry (o uuid depois do último `:`), ver `workerKeyId`. */
-export type DlqIndex = ReadonlyMap<string, DlqItemInfo>;
+/**
+ * DLQ indexado pelo id da entry (o uuid depois do último `:`, ver
+ * `workerKeyId`). Lista por uuid (#14860): com `idempotency_key` o uuid é
+ * determinístico (mesmo post = mesmo uuid), então a DLQ pode ter mais de uma
+ * entry dele, uma por horário que falhou. Consulta sempre por `findDlqItem`.
+ */
+export type DlqIndex = ReadonlyMap<string, readonly DlqItemInfo[]>;
 
 /**
  * #11129 — id estável de uma key do Worker: o trecho depois do último `:`.
@@ -193,17 +200,59 @@ export function workerKeyId(key: string): string {
   return i >= 0 ? key.slice(i + 1) : key;
 }
 
-/** Indexa os itens do `GET /dlq` por `workerKeyId`. */
+/**
+ * #14860 — instante embutido numa key do Worker: o trecho entre o 1º e o
+ * último `:` (`queue:{iso}:{uuid}`, `dlq:{scheduled_at}:{uuid}`), em ms.
+ * `null` no legacy `queue:{uuid}`, em key sem prefixo ou com data ilegível.
+ * Compara instante, não texto: a DLQ grava o `scheduled_at` da entry
+ * (`2026-10-26T09:00:00Z`) e a fila o ISO normalizado (`…09:00:00.000Z`).
+ */
+export function workerKeyTime(key: string): number | null {
+  const first = key.indexOf(":");
+  const last = key.lastIndexOf(":");
+  if (first < 0 || last <= first) return null;
+  const t = Date.parse(key.slice(first + 1, last));
+  return Number.isFinite(t) ? t : null;
+}
+
+/** Indexa os itens do `GET /dlq` por `workerKeyId` (lista por uuid, #14860). */
 export function buildDlqIndex(items: ReadonlyArray<{ key: string; last_error?: unknown }>): DlqIndex {
-  const out = new Map<string, DlqItemInfo>();
+  const out = new Map<string, DlqItemInfo[]>();
   for (const it of items) {
     if (typeof it.key !== "string" || !it.key) continue;
-    out.set(workerKeyId(it.key), {
+    const id = workerKeyId(it.key);
+    const list = out.get(id) ?? [];
+    list.push({
       key: it.key,
       ...(typeof it.last_error === "string" && it.last_error ? { last_error: it.last_error } : {}),
     });
+    out.set(id, list);
   }
   return out;
+}
+
+/**
+ * #14860 — a entry da DLQ que corresponde a esta entry da fila: mesmo uuid
+ * E mesmo horário. O uuid sozinho não basta: com `idempotency_key` ele é o
+ * mesmo em todo reenvio do post, e a key da DLQ nunca é apagada — sem o
+ * horário, o reenvio `queue:{T2}:{uuid}` casaria com a falha antiga
+ * `dlq:{T1}:{uuid}` e seria marcado `failed` vivo. Sem horário legível de um
+ * dos lados (key legacy `queue:{uuid}`, sem `scheduled_at`), cai no casamento
+ * só por uuid de antes (#11129).
+ */
+export function findDlqItem(dlq: DlqIndex, queueKey: string, scheduledAt?: unknown): DlqItemInfo | undefined {
+  const items = dlq.get(workerKeyId(queueKey));
+  if (!items || items.length === 0) return undefined;
+  let entryTime = workerKeyTime(queueKey);
+  if (entryTime === null && typeof scheduledAt === "string") {
+    const t = Date.parse(scheduledAt);
+    entryTime = Number.isFinite(t) ? t : null;
+  }
+  for (const it of items) {
+    const itemTime = workerKeyTime(it.key);
+    if (entryTime === null || itemTime === null || itemTime === entryTime) return it;
+  }
+  return undefined;
 }
 
 function toDlqIndex(dlq: Set<string> | DlqIndex): DlqIndex {
@@ -253,7 +302,7 @@ export function reconcileWorkerEntry(
     return { updated: entry, changed: false };
   }
 
-  const dead = toDlqIndex(dlq).get(workerKeyId(key));
+  const dead = findDlqItem(toDlqIndex(dlq), key, entry.scheduled_at);
   if (!dead && entry.status === "cancelling") {
     return { updated: entry, changed: false };
   }
@@ -368,7 +417,7 @@ function pendingQueueKeys(posts: PostEntry[], queueKeys: Set<string>, dlq: DlqIn
     if (entry.status !== "scheduled") continue;
     const key = entry.worker_queue_key as string | undefined;
     if (typeof key !== "string" || key.length === 0) continue;
-    if (!queueKeys.has(key) && !dlq.has(workerKeyId(key))) out.push(key);
+    if (!queueKeys.has(key) && !findDlqItem(dlq, key, entry.scheduled_at)) out.push(key);
   }
   return out;
 }

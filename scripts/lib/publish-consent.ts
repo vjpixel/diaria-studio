@@ -29,6 +29,10 @@ export interface PublishConsent {
    *  Fora de `hasAnyAutoChannel`/`allChannelsSkipped` (não depende de imagem
    *  pública nem encerra a Etapa 5 sozinho). */
   youtube?: Mode;
+  /** #14859 — carrosséis no TikTok pela Buffer (§5c-3e do Stage 5). Opcional
+   *  pela leitura de consent gravado antes do #14859: ausente segue a origem
+   *  (`tiktokPublishEnabled`, #14898). Fora de `allChannelsSkipped`. */
+  tiktok?: Mode;
   /** Origem da decisão pra rastreabilidade no run-log. */
   source: string;
 }
@@ -47,6 +51,7 @@ export function autoApproveConsent(): PublishConsent {
     twitter: "auto",
     brevo: "auto",
     youtube: "auto",
+    tiktok: "auto",
     source: "auto_approve_default",
   };
 }
@@ -66,6 +71,7 @@ export function defaultAutoConsent(): PublishConsent {
     twitter: "auto",
     brevo: "auto",
     youtube: "auto",
+    tiktok: "auto",
     source: "default_auto",
   };
 }
@@ -88,11 +94,12 @@ export function defaultManualConsent(): PublishConsent {
     // (#12588), e este construtor não traz decisão nenhuma do editor sobre o
     // vídeo. Fica auto: o vídeo segue exigido; dispensar é `--skip youtube`.
     youtube: "auto",
+    tiktok: "manual",
     source: "default_manual",
   };
 }
 
-const SKIP_CHANNELS = ["newsletter", "linkedin", "facebook", "instagram", "threads", "twitter", "brevo", "youtube"] as const;
+const SKIP_CHANNELS = ["newsletter", "linkedin", "facebook", "instagram", "threads", "twitter", "brevo", "youtube", "tiktok"] as const;
 
 /**
  * #11225: `--skip kit` desligava o canal paralelo Kit diária, que saiu. Aceitar
@@ -142,6 +149,7 @@ export function parseSkipFlag(input: string): PublishConsent | null {
     twitter: skipped.has("twitter") ? "manual" : "auto",
     brevo: skipped.has("brevo") ? "manual" : "auto",
     youtube: skipped.has("youtube") ? "manual" : "auto",
+    tiktok: skipped.has("tiktok") ? "manual" : "auto",
     source: `skip_flag_${[...skipped].sort().join("_")}`,
   };
 }
@@ -178,6 +186,7 @@ export function parseEditorResponse(input: string): PublishConsent | null {
       twitter: "auto",
       brevo: "auto",
       youtube: "auto",
+      tiktok: "auto",
       source: "editor_response_all",
     };
   }
@@ -191,6 +200,7 @@ export function parseEditorResponse(input: string): PublishConsent | null {
       twitter: "skipped",
       brevo: "skipped",
       youtube: "skipped",
+      tiktok: "skipped",
       source: "editor_response_none",
     };
   }
@@ -221,6 +231,9 @@ export function parseEditorResponse(input: string): PublishConsent | null {
     // é decisão sobre o vídeo; manual aqui dispensaria o pré-requisito da
     // Etapa 5 (#12588) em silêncio. Auto = o vídeo segue exigido.
     youtube: "auto",
+    // #14859: a lista numérica não tem opção para o TikTok; canal não
+    // mencionado fica manual, como os demais desta lista.
+    tiktok: "manual",
     source: `editor_response_${nums.join("_")}`,
   };
   for (const n of nums) {
@@ -256,6 +269,9 @@ export function hasAnyAutoChannel(consent: PublishConsent): boolean {
     consent.instagram === "auto" ||
     consent.threads === "auto" ||
     consent.twitter === "auto" ||
+    // #14859/#14898: consent gravado antes do TikTok não tem a chave; a
+    // origem decide (`tiktokPublishEnabled`).
+    tiktokPublishEnabled(consent) ||
     consent.brevo === "auto"
   );
 }
@@ -269,6 +285,35 @@ export function hasAnyAutoChannel(consent: PublishConsent): boolean {
  */
 export function youtubeUploadEnabled(consent: PublishConsent): boolean {
   return consent.youtube === undefined || consent.youtube === "auto";
+}
+
+/**
+ * #14898: origens de consent em que um canal NÃO listado é `auto`. Com a chave
+ * `tiktok` ausente (consent gravado antes do #14859), só essas ligam o canal.
+ * Na resposta numérica do editor (`editor_response_1_3`, ...) canal não
+ * mencionado é manual (`parseEditorResponse`); `default_manual` e
+ * `editor_response_none` também não autorizam nada. Origem desconhecida fica
+ * manual: ligar sem o editor ter pedido é o erro que não se desfaz sozinho.
+ */
+function sourceDefaultsUnlistedToAuto(source: unknown): boolean {
+  if (typeof source !== "string") return false;
+  return (
+    source === "default_auto" ||
+    source === "auto_approve_default" ||
+    source === "editor_response_all" ||
+    source.startsWith("skip_flag_")
+  );
+}
+
+/**
+ * #14859: gate do TikTok (§5c-3e). `auto` explícito liga; `manual`
+ * (`--skip tiktok`) e `skipped` desligam. Chave AUSENTE (consent gravado antes
+ * do #14859) segue a regra da origem (#14898): liga só quando a origem trata
+ * canal não listado como auto (`sourceDefaultsUnlistedToAuto`).
+ */
+export function tiktokPublishEnabled(consent: PublishConsent): boolean {
+  if (consent.tiktok === undefined) return sourceDefaultsUnlistedToAuto(consent.source);
+  return consent.tiktok === "auto";
 }
 
 /**
