@@ -659,3 +659,19 @@ describe("publish-monthly main(): registerEiaAnswer() usa ADMIN_SECRET, não POL
     );
   });
 });
+
+describe("#14780 — assunto escolhido pelo editor", () => {
+  for (const subject of ["diar.ia.br | Novembro 2026", "diar.ia.br | Nov 2026", "diar.ia.br | nov/26", "a".repeat(71)]) {
+    it(`rejeita antes de criar campanha: ${subject}`, async () => {
+      writeFileSync(join(tmpDir, "_internal/02-chosen-subject.txt"), subject);
+      process.argv = ["node", "publish-monthly.ts", "--yymm", "2604", "--list-id", "9", "--dry-run"];
+      assert.equal(await main(tmpDir), 1);
+      assert.equal(existsSync(join(tmpDir, "05-published.json")), false);
+    });
+  }
+  it("aceita assunto escolhido com exatamente 70 caracteres", async () => {
+    writeFileSync(join(tmpDir, "_internal/02-chosen-subject.txt"), "a".repeat(70));
+    process.argv = ["node", "publish-monthly.ts", "--yymm", "2604", "--list-id", "9", "--dry-run"];
+    assert.equal(await main(tmpDir), undefined);
+  });
+});

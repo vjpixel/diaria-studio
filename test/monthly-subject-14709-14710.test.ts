@@ -34,12 +34,24 @@ describe("checkSubjectLine (#14709, #14710)", () => {
     assert.match(r.problems.join("\n"), /mês e ano \("Novembro 2026"\)/);
   });
 
-  for (const variante of ["novembro de 2026", "Março 2027", "marco/2026", "DEZEMBRO 2026"]) {
+  for (const variante of ["novembro de 2026", "Março 2027", "marco/2026", "DEZEMBRO 2026", "Nov 2026", "nov/26", "nov. de 2026", "FEV/27"]) {
     it(`mês + ano em outra grafia falha: ${variante}`, () => {
       const r = checkSubjectLine(draftWith([`diar.ia.br | O que mudou em ${variante}`]));
       assert.equal(r.ok, false, `não acusou ${variante}`);
     });
   }
+
+  for (const contagem of ["Dez 10 ferramentas que mudaram o ano", "Out 30 ideias", "Set 12 lançamentos", "IA de março 15 casos"]) {
+    it(`mês seguido de número com espaço puro não é ano de 2 dígitos (#14780): ${contagem}`, () => {
+      assert.equal(findSubjectMonthYear(`diar.ia.br | ${contagem}`), null);
+      const r = checkSubjectLine(draftWith([`diar.ia.br | ${contagem}`]));
+      assert.equal(r.problems.some((p) => /mês e ano/.test(p)), false, r.problems.join("; "));
+    });
+  }
+
+  it("ano de 2 dígitos com separador explícito ainda falha (#14780): nov de 26", () => {
+    assert.equal(findSubjectMonthYear("diar.ia.br | O que mudou em nov de 26"), "nov de 26");
+  });
 
   it("mês sem ano não é o par proibido", () => {
     const r = checkSubjectLine(draftWith(["diar.ia.br | O que novembro trouxe para a IA"]));
