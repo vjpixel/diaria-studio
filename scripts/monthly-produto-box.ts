@@ -10,7 +10,14 @@
  *
  * Uso:
  *   npx tsx scripts/monthly-produto-box.ts --cycle 2611-12 [--dry-run] [--force]
- *     [--monthly-dir DIR] [--config PATH] [--snippets-root DIR]
+ *     [--monthly-dir DIR] [--config PATH] [--snippets-root DIR] [--today AAAA-MM-DD]
+ *
+ * #14962: o snippet sai da agenda `monthly_produto_box.schedule` vigente HOJE
+ * (BRT; `--today` sobrepõe) ou, sem entrada vigente, de `snippet`. Links com
+ * `utm_source` ganham o valor de `monthly_produto_box.utm_source` (a mensal é
+ * da Clarice). Em envio, `readProdutoBoxLiveWarning` avisa quando o box do
+ * draft venceu ou a agenda já aponta outro snippet (lido pelos envios
+ * `novos` e pela rampa).
  *
  * `--force`: troca um `**DIVULGAÇÃO**` que já esteja no slot pelo snippet
  * atual (sem a flag ele é mantido: o editor pode tê-lo reescrito no gate).
@@ -34,15 +41,19 @@ import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { computeMonthlySendAt, resolveMonthlySendSchedule } from "./lib/mensal/monthly-send-schedule.ts";
 import {
+  applyProdutoBoxUtmSource,
   insertProdutoBox,
   parseProdutoBoxSnippet,
   PRODUTO_BOX_CONFIG_KEY,
   PRODUTO_BOX_RECORD,
   produtoBoxExpiryWarning,
   produtoBoxLinkProblems,
+  produtoBoxLiveWarning,
   resolveProdutoBoxSnippetName,
+  resolveProdutoBoxUtmSource,
   type ProdutoBoxInsertAction,
 } from "./lib/mensal/monthly-produto-box.ts";
+import { BRT_TIMEZONE, datePartsInTz } from "./lib/next-edition-date.ts";
 import type { SnippetExpiry } from "./lib/shared/snippet-header.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,6 +67,14 @@ export interface ProdutoBoxRecord {
   send_date: string;
   expiry: SnippetExpiry;
   warning: string | null;
+  /** #14962: `utm_source` aplicado aos links do box (`null` = o do snippet). */
+  utm_source?: string | null;
+}
+
+/** Data de hoje em BRT, `AAAA-MM-DD`. */
+export function todayIsoBrt(now: Date = new Date()): string {
+  const p = datePartsInTz(now, BRT_TIMEZONE);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
 
 const ACTION_LOG: Record<ProdutoBoxInsertAction, string> = {
@@ -72,6 +91,8 @@ export interface RunProdutoBoxOptions {
   snippetsRoot: string;
   dryRun: boolean;
   force: boolean;
+  /** #14962: data (`AAAA-MM-DD`, BRT) que escolhe a entrada da agenda. Default: hoje. */
+  todayIso?: string;
   log?: (m: string) => void;
 }
 
@@ -80,7 +101,8 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
   const log = o.log ?? ((m: string) => console.log(m));
   const err = (m: string) => log(`[produto-box] ERRO: ${m}`);
 
-  const name = resolveProdutoBoxSnippetName(o.config);
+  const todayIso = o.todayIso ?? todayIsoBrt();
+  const name = resolveProdutoBoxSnippetName(o.config, todayIso);
   if (!name) {
     err(`platform.config.json sem ${PRODUTO_BOX_CONFIG_KEY}.snippet — escolher o produto do ciclo (snippet em data/snippets/) antes de seguir`);
     return 1;
@@ -97,6 +119,8 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
     err(`${name}: ${(e as Error).message}`);
     return 1;
   }
+  const utmSource = resolveProdutoBoxUtmSource(o.config);
+  parsed = { ...parsed, body: applyProdutoBoxUtmSource(parsed.body, utmSource) };
   const problems = produtoBoxLinkProblems(parsed.body);
   if (problems.length > 0) {
     err(`${name}: ${problems.join("; ")}`);
@@ -116,9 +140,13 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
     send_date: sendDate,
     expiry,
     warning,
+    utm_source: utmSource,
   };
   log(`[produto-box] ${o.cycle}: ${name}${parsed.cupom ? ` (cupom ${parsed.cupom})` : ""}, envio ${sendDate}`);
   if (warning) log(`[produto-box] aviso: ${warning}`);
+  if (parsed.expires && parsed.expires < todayIso) {
+    log(`[produto-box] aviso: ${name} venceu em ${parsed.expires} (hoje ${todayIso}); conferir a agenda de ${PRODUTO_BOX_CONFIG_KEY}`);
+  }
   if (o.dryRun) return 0;
 
   const internal = join(o.monthlyDir, "_internal");
@@ -140,13 +168,56 @@ export function runProdutoBox(o: RunProdutoBoxOptions): number {
   return 0;
 }
 
+export interface ProdutoBoxLiveWarningDeps {
+  /** Raiz do repo (onde moram `platform.config.json` e `data/monthly/`). */
+  rootDir: string;
+  /** Diretório do ciclo; default `{rootDir}/data/monthly/{cycle}`. */
+  monthlyDir?: string;
+  /** Config já lido; default lê `{rootDir}/platform.config.json`. */
+  config?: unknown;
+}
+
+/**
+ * #14962: aviso do box de produto para os envios da Clarice que saem depois
+ * do render (`clarice-novos-run.ts`, `clarice-envio-run.ts`). Lê o registro
+ * `_internal/produto-box.json` do ciclo e o config; devolve a linha de aviso
+ * ou `null`. Fail-soft: registro ausente é `null` (ciclo anterior ao #14703),
+ * registro/config ilegível vira aviso. Nunca lança nem bloqueia o envio.
+ */
+export function readProdutoBoxLiveWarning(cycle: string, onIsoDate: string, deps: ProdutoBoxLiveWarningDeps): string | null {
+  try {
+    const dir = deps.monthlyDir ?? join(deps.rootDir, "data", "monthly", cycle);
+    const recordPath = join(dir, "_internal", PRODUTO_BOX_RECORD);
+    if (!existsSync(recordPath)) return null;
+    const rec = JSON.parse(readFileSync(recordPath, "utf8")) as Partial<ProdutoBoxRecord>;
+    const config = deps.config ?? JSON.parse(readFileSync(join(deps.rootDir, "platform.config.json"), "utf8"));
+    return produtoBoxLiveWarning(
+      {
+        recordSnippet: typeof rec.snippet === "string" ? rec.snippet : null,
+        recordExpires: typeof rec.expires === "string" ? rec.expires : null,
+        configuredSnippet: resolveProdutoBoxSnippetName(config, onIsoDate),
+        cycle,
+      },
+      onIsoDate,
+    );
+  } catch (e) {
+    return `box de produto da mensal ${cycle}: registro _internal/${PRODUTO_BOX_RECORD} ou platform.config.json ilegível (${(e as Error).message}); conferir a validade do box antes do envio`;
+  }
+}
+
 function main(): void {
   const argv = process.argv.slice(2);
   const cycle = getArg(argv, "cycle");
   if (!isValidMonthlyCycle(cycle)) {
     console.error(
-      "uso: monthly-produto-box.ts --cycle YYMM-MM [--dry-run] [--force] [--monthly-dir DIR] [--config PATH] [--snippets-root DIR]",
+      "uso: monthly-produto-box.ts --cycle YYMM-MM [--dry-run] [--force] [--monthly-dir DIR] [--config PATH] [--snippets-root DIR] [--today AAAA-MM-DD]",
     );
+    process.exitCode = 2;
+    return;
+  }
+  const today = getArg(argv, "today");
+  if (today && !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+    console.error("--today precisa ser AAAA-MM-DD");
     process.exitCode = 2;
     return;
   }
@@ -159,6 +230,7 @@ function main(): void {
     snippetsRoot: resolve(getArg(argv, "snippets-root") || join(ROOT, "data", "snippets")),
     dryRun: hasFlag(argv, "dry-run"),
     force: hasFlag(argv, "force"),
+    ...(today ? { todayIso: today } : {}),
   });
 }
 
