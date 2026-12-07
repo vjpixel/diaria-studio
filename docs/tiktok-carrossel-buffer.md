@@ -109,11 +109,52 @@ separa status mudado, só nota e consulta falha. A escrita é por
 o `externalLink` dos posts de foto: sem ele, todo `scheduled` vencido viraria
 alarme falso.
 
+## Quebras de linha da legenda: limitação da plataforma (#15003)
+
+A legenda publicada sai num bloco só, sem as quebras de parágrafo do
+`03-social.md`. Não há formato conhecido que as preserve, e o prep segue
+mandando as quebras (se um dia o TikTok passar a respeitá-las, nada muda do
+nosso lado).
+
+Evidência (leitura na Buffer em 07/12/2026, sem publicar nada):
+
+- **A legenda sai do prep com as quebras.** `buildTikTokCarouselCaption` gera
+  `\n\n` entre os blocos: a D2 de 261207 sai com 1006 caracteres e 10 `\n`.
+- **A Buffer recebe e guarda as quebras até o envio.** No canal do TikTok, os
+  posts ainda `scheduled` (D3 de 261207 e os 4 carrosséis criados em 07/12) guardam 8 a 10
+  `\n` no `text`. A Buffer não as remove na criação. No X, o mesmo
+  `create_post` da mesma sessão manteve o `\n\n` mesmo depois de enviado.
+- **Depois do envio, a Buffer passa a mostrar o texto sem quebras.** D1 e D2 de
+  261207 (`sent`) têm 0 `\n`: cada `\n\n` virou um espaço (o `#Inteligencia...`
+  da D2 está no índice 939 do texto guardado, 5 antes do 944 da legenda gerada,
+  um a menos por separador). O `updatedAt` dos dois é o mesmo instante, bem
+  depois do envio: a Buffer regravou o texto com o que veio da plataforma.
+  Todos os posts já enviados do canal (verticais e o semanal de 05/12) também
+  estão com 0 `\n`.
+- **Documentação.** A referência oficial do post de fotos
+  ([Content Posting API, photo post](https://developers.tiktok.com/doc/content-posting-api-reference-photo-post))
+  só fixa o tamanho de `title` (90) e `description` (4000 runas UTF-16), e não
+  fala de formatação. A Buffer também não. Quem publica pela mesma API diz que
+  as quebras são ignoradas
+  ([Ayrshare](https://www.ayrshare.com/docs/apis/post/social-networks/tiktok.md):
+  "TikTok does not currently support line breaks in the post text").
+
+Conclusão: o TikTok descarta as quebras do texto que chega pela API de
+conteúdo. O que a legenda já tem para isso é a pontuação final em cada linha
+(`ensureTerminalPunctuation`), para o bloco único continuar legível como
+prosa. As hashtags aparecem separadas na página porque o TikTok as mostra como
+links, não por causa de quebra de linha.
+
+Fica sem teste uma linha "vazia" com caractere invisível (U+2800 ou similar)
+entre os parágrafos, que alguns criadores usam no app. Testar exige um post
+real; se o editor quiser, a troca é de uma constante
+(`TIKTOK_BLOCK_SEPARATOR` em `scripts/lib/tiktok-carousel.ts`).
+
 ## Pendência
 
 Conferir na conta, na primeira edição real, o carrossel diário e o semanal
-(quebras de linha, 4:5 com faixas, título do 4º post, CTA novo) e se o
-`externalLink` vem preenchido.
+(4:5 com faixas, título do 4º post, CTA novo) e se o `externalLink` vem
+preenchido. As quebras de linha já foram conferidas (seção acima).
 
 O check 0k só confere a edição ANTERIOR (`find-last-edition-with-fb.ts`):
 carrossel de edição mais antiga que ficou `scheduled` (0k falhou naquele dia,
