@@ -8,6 +8,8 @@ import { join } from "node:path";
 import {
   TSC_PR_GUARD_BYPASS_ENV,
   checkTscAvailable,
+  isSpawnTimeout,
+  TSC_PROBE_TIMEOUT,
   runTypecheck,
   truncateTscOutput,
   buildTscDenyMessage,
@@ -57,6 +59,97 @@ describe("checkTscAvailable (#8482)", () => {
       return { status: 0, stdout: "Version 5.7.2\n", stderr: "", error: null };
     };
     assert.equal(checkTscAvailable("/repo/.claude/worktrees/agent-x", fakeSpawn as never), true);
+  });
+
+  // #15051: no Neo sob carga a sonda de 15 s estourou com o tsc instalado e o
+  // guard recusou como "tsc não resolvível". Timeout tem retorno próprio.
+  it("TSC_PROBE_TIMEOUT (não false) quando o spawnSync estoura o prazo (ETIMEDOUT)", () => {
+    const err = Object.assign(new Error("spawnSync /bin/sh ETIMEDOUT"), { code: "ETIMEDOUT" });
+    const fakeSpawn = () => ({ status: null, signal: "SIGTERM", stdout: "", stderr: "", error: err });
+    assert.equal(checkTscAvailable("/wt", fakeSpawn as never), TSC_PROBE_TIMEOUT);
+  });
+
+  it("TSC_PROBE_TIMEOUT quando o processo morre por sinal sem error (status null)", () => {
+    const fakeSpawn = () => ({ status: null, signal: "SIGKILL", stdout: "", stderr: "", error: null });
+    assert.equal(checkTscAvailable("/wt", fakeSpawn as never), TSC_PROBE_TIMEOUT);
+  });
+
+  it("isSpawnTimeout: ENOENT não é timeout; ETIMEDOUT e status null são", () => {
+    assert.equal(isSpawnTimeout({ error: Object.assign(new Error("x"), { code: "ENOENT" }) }), false);
+    assert.equal(isSpawnTimeout({ error: Object.assign(new Error("x"), { code: "ETIMEDOUT" }) }), true);
+    assert.equal(isSpawnTimeout({ status: null, error: null }), true);
+    assert.equal(isSpawnTimeout({ status: 1, error: null }), false);
+  });
+});
+
+describe("sonda que estourou o tempo no fluxo do hook (#15051)", () => {
+  function deps(overrides: Record<string, unknown>) {
+    const logs: string[] = [];
+    let typecheckCalls = 0;
+    const d = {
+      env: {},
+      hookDir: "/studio/.claude/hooks",
+      resolveRepoRoot: () => "/studio",
+      isForeignRepo: () => false,
+      isStudio: () => true,
+      resolveLogRoot: () => "/studio",
+      hasTsconfigFn: () => true,
+      diffTouchesTypecheckFn: () => true,
+      warnFn: () => {},
+      checkTscAvailableFn: () => TSC_PROBE_TIMEOUT,
+      runTypecheckFn: () => {
+        typecheckCalls++;
+        return { infra: false, ok: true, output: "" };
+      },
+      logFn: (message: string) => {
+        logs.push(message);
+      },
+      ...overrides,
+    };
+    return { d, logs, typecheckCalls: () => typecheckCalls };
+  }
+  const payload = { tool_name: "Bash", tool_input: { command: "gh pr create --fill" } };
+  type Out = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } } | undefined;
+
+  it("sonda estourou + typecheck limpo → PR liberada (o caso do Neo), com log próprio", () => {
+    const { d, logs, typecheckCalls } = deps({});
+    assert.equal(handlePayload(payload, d as never), undefined);
+    assert.equal(typecheckCalls(), 1);
+    assert.ok(logs.includes("tsc_pr_guard_probe_timeout"));
+  });
+
+  it("sonda estourou + typecheck com erro de tipo → deny de erro de tipo", () => {
+    const { d } = deps({
+      runTypecheckFn: () => ({ infra: false, ok: false, output: "scripts/x.ts(1,1): error TS2304: Cannot find name 'y'." }),
+    });
+    const out = handlePayload(payload, d as never) as Out;
+    assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+    assert.match(out?.hookSpecificOutput?.permissionDecisionReason ?? "", /TS2304/);
+  });
+
+  it("sonda estourou + npx não acha o tsc → deny de 'não resolvível', nunca de erro de tipo", () => {
+    const { d } = deps({
+      runTypecheckFn: () => ({ infra: false, ok: false, output: "npm error could not determine executable to run\n" }),
+    });
+    const out = handlePayload(payload, d as never) as Out;
+    assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+    assert.match(out?.hookSpecificOutput?.permissionDecisionReason ?? "", /não foi possível resolver `tsc`/);
+  });
+
+  it("sonda respondeu false (tsc ausente de fato) → deny sem rodar o typecheck", () => {
+    const { d, typecheckCalls } = deps({ checkTscAvailableFn: () => false });
+    const out = handlePayload(payload, d as never) as Out;
+    assert.equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+    assert.equal(typecheckCalls(), 0);
+  });
+
+  it("runTypecheck usa --no-install (não baixa o pacote `tsc` do registry depois de uma sonda lenta)", () => {
+    let seen: string[] = [];
+    runTypecheck("/wt", ((_cmd: string, args: string[]) => {
+      seen = args;
+      return { status: 0, stdout: "", stderr: "", error: null };
+    }) as never);
+    assert.deepEqual(seen, ["--no-install", "tsc", "--noEmit"]);
   });
 });
 

@@ -115,6 +115,7 @@ import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
+import { CLARICE_PROBE_CONFIG_KEY, CLARICE_PROBE_ENV } from "./lib/diaria/clarice-correct-engine.ts";
 
 loadProjectEnv();
 
@@ -945,13 +946,39 @@ export function planSocialClarice(baseDeadlineMs: number, newsletterElapsedMs: n
   return remainingMs >= baseDeadlineMs ? { mode: "inline", deadlineMs: baseDeadlineMs } : { mode: "own-call", remainingMs };
 }
 
-function failureLine(stdout: string): string {
+function failureOf(stdout: string): { kind?: string; message?: string } | undefined {
   const lines = stdout.trim().split(/\r?\n/).reverse();
   for (const l of lines) {
     const j = parseStepJson<{ failure?: { kind?: string; message?: string } }>(l);
-    if (j?.failure) return `${j.failure.kind ?? "?"}: ${j.failure.message ?? ""}`;
+    if (j?.failure) return j.failure;
   }
-  return "";
+  return undefined;
+}
+
+function failureLine(stdout: string): string {
+  const f = failureOf(stdout);
+  return f ? `${f.kind ?? "?"}: ${f.message ?? ""}` : "";
+}
+
+/**
+ * #14849 (review da PR #14892) — a sonda zerada é determinística: 'retry' não
+ * muda nada. O halt diz isso e aponta o kill switch que o próprio
+ * clarice-correct.ts lê (vale para todo chamador, inclusive o
+ * `clarice-pending.ts resume`).
+ */
+export const CLARICE_PROBE_EMPTY_HALT = {
+  reason:
+    "Clarice REST respondeu sem revisar: a sonda de erro conhecido voltou com 0 sugestões (probe_empty, #14849). " +
+    "'retry' sozinho não resolve: a sonda zera de forma determinística",
+  action:
+    "conferir a Clarice (credencial, endpoint, contrato da API). Se for falso positivo da sonda, desligar com " +
+    `${CLARICE_PROBE_ENV}=off no env ou platform.config.json → ${CLARICE_PROBE_CONFIG_KEY}.enabled: false e responder 'retry'; ` +
+    "ou aprovar o skip consciente (#2320), ou 'abort'",
+} as const;
+
+/** `true` quando o stdout do clarice-correct.ts traz `failure.kind === "probe_empty"`. */
+export function isClariceProbeEmpty(stdout: string): boolean {
+  return failureOf(stdout)?.kind === "probe_empty";
 }
 
 /** Início do aviso de gate da Clarice pendente no social (#15017); sai do estado quando ela roda. */
@@ -1064,6 +1091,8 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       ctx.gateNotes.push(
         `clarice não rodou (clarice_unavailable): retomar com npx tsx scripts/clarice-pending.ts resume --edition-dir ${ctx.dirArg} --edition ${ctx.opts.edition}`,
       );
+    } else if (r.code === 3 && isClariceProbeEmpty(r.stdout)) {
+      return halt(ctx, CLARICE_PROBE_EMPTY_HALT.reason, CLARICE_PROBE_EMPTY_HALT.action);
     } else {
       const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;
       const detail = failureLine(r.stdout);
@@ -1148,6 +1177,15 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       // abaixo a leva ao gate do Stage 2. O texto fica o humanizado.
       const detail = failureLine(r.stdout);
       socialPendingDetail = `exit 6 clarice_unavailable, teto ${Math.round(socialDeadline / 1000)}s${detail ? ` — ${detail}` : ""}`;
+    } else if (r.code === 3 && isClariceProbeEmpty(r.stdout)) {
+      // #14849/#15050 — a sonda zerada no social segue halt (como na
+      // newsletter), não pendência: a Clarice respondeu, só não revisou, e o
+      // 'retry' sozinho não muda nada. O halt diz como desligar a sonda.
+      return halt(
+        ctx,
+        `social: ${CLARICE_PROBE_EMPTY_HALT.reason}${degradedHint}`,
+        `${CLARICE_PROBE_EMPTY_HALT.action} (o 'retry' do social: npx tsx scripts/stage-2-run.ts --phase post-humanize --edition ${ctx.opts.edition} --social-clarice-only)`,
+      );
     } else {
       // Exit 2/3/5 (chave ausente, HTTP/rede/sonda vazia, staleness) segue
       // halt, como na newsletter. A newsletter já ficou resolvida acima; a
