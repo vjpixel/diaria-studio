@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { destaqueCropReviewStep } from "../scripts/lib/destaque-image-steps.ts";
 import { buildSwapDestaqueSteps } from "../scripts/swap-destaque.ts";
 import { promoteToDestaque } from "../scripts/promote-to-destaque.ts";
+import { buildSwapNextSteps, type SlotSwap } from "../scripts/swap-destaques.ts";
 
 const CARD_RE = (d: string) => new RegExp(`gen-social-card-4x5\\.ts --edition-dir \\S+/ --destaque ${d}`);
 const isCropStep = (s: string) => s.startsWith("Refazer image-crop-reviewer");
@@ -66,5 +67,40 @@ describe("promote-to-destaque refaz o crop review depois do card 4:5 novo (#1496
     const swapCrop = buildSwapDestaqueSteps("/x/261207", 3, "t").find(isCropStep);
     const norm = (s: string | undefined) => s?.replace(/--edition-dir \S+\/ /g, "").replace(/\S+\/_internal\//g, "_internal/");
     assert.equal(norm(promoteCrop), norm(swapCrop));
+  });
+});
+
+/**
+ * #14974 — o `swap-destaques.ts` (troca em lote por URL nova) tinha o mesmo
+ * buraco: gerava a arte nativa 4:5 e os cards novos (#14955) sem mandar
+ * refazer o `image-crop-reviewer`. A descoberta é completa, então o lote leva
+ * UM passo de crop citando todos os `d{N}:4x5` novos.
+ */
+describe("swap-destaques refaz o crop review depois dos cards 4:5 novos (#14974)", () => {
+  const slots: SlotSwap[] = [
+    { position: 1, url: "https://novo.com/x", title: "X" },
+    { position: 3, url: "https://novo.com/z", title: "Z" },
+  ];
+
+  it("next_steps tem UM passo de crop, depois do último card 4:5, citando d1 e d3", () => {
+    const steps = buildSwapNextSteps("/ed/261207/", slots);
+    const crops = steps.filter(isCropStep);
+    assert.equal(crops.length, 1, `esperado 1 passo de crop:\n${steps.join("\n")}`);
+    const crop = steps.findIndex(isCropStep);
+    for (const d of ["d1", "d3"]) {
+      const card = steps.findIndex((s) => CARD_RE(d).test(s));
+      assert.ok(card >= 0, `card 4:5 do ${d} ausente`);
+      assert.ok(card < crop, `crop review precisa vir depois do card 4:5 do ${d}`);
+      assert.ok(steps[crop].includes(`${d}:4x5`));
+    }
+    assert.ok(steps[crop].includes("--input-json /ed/261207/_internal/04-crop-review.json"));
+    const fact = steps.findIndex((s) => s.startsWith("fact-checker completo"));
+    assert.ok(crop < fact, "crop review vem antes do fact-checker e do check-invariants");
+  });
+
+  it("com um slot só, o passo é idêntico ao do swap-destaque (fonte única)", () => {
+    const lote = buildSwapNextSteps("/x/261207", [slots[1]]).find(isCropStep);
+    const solo = buildSwapDestaqueSteps("/x/261207", 3, "t").find(isCropStep);
+    assert.equal(lote, solo);
   });
 });
