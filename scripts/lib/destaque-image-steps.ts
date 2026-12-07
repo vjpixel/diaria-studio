@@ -1,0 +1,27 @@
+/**
+ * Passos de `next_steps` que regeram a imagem de um destaque trocado no gate
+ * da Etapa 4 (#14955) — fonte única para `swap-destaque.ts`,
+ * `swap-destaques.ts` e `promote-to-destaque.ts`.
+ *
+ * Antes do #14955 os três mandavam rodar só o `image-generate.ts` do 2:1. A
+ * troca tira `04-d{N}-4x5-nativo.jpg` da posição (backup forense), então sem
+ * a geração nativa 4:5 o `gen-social-card-4x5.ts` cai no fallback e recorta o
+ * card 4:5 da arte 2:1 (sujeito cortado, figuras pela metade, edição 261207).
+ *
+ * Mesma sequência da cascata §4d.1a passo d e do `stage-3-run.ts`: o 2:1
+ * primeiro, depois `--ratio 4x5 --force` encadeado (`&&`) com o card, para o
+ * card compor só depois de o nativo novo sair com exit 0 (#14081). O 2:1 roda
+ * antes e sozinho, então não precisa de `--keep-4x5-nativo` (#14036: essa flag
+ * só existe para o 2:1 rodar em paralelo com o 4:5).
+ *
+ * @pure
+ */
+export function destaqueImageGenSteps(editionDir: string, position: number): string[] {
+  const dir = editionDir.replace(/\/+$/, "");
+  const d = `d${position}`;
+  const gen = `npx tsx scripts/image-generate.ts --editorial ${dir}/_internal/02-${d}-prompt.md --out-dir ${dir}/ --destaque ${d}`;
+  return [
+    `Escrever _internal/02-${d}-prompt.md e gerar a imagem 2:1: ${gen}`,
+    `Depois do 2:1 com exit 0: gerar a arte nativa 4:5 e compor o card 4:5 dela, num comando só — ${gen} --ratio 4x5 --force && npx tsx scripts/gen-social-card-4x5.ts --edition-dir ${dir}/ --destaque ${d} (#14955: sem isto não existe 04-${d}-4x5-nativo.jpg e o card 4:5 sai recortado da 2:1)`,
+  ];
+}
