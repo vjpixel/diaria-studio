@@ -33,9 +33,12 @@
  *   - Só vale quando o config tem o bloco `publishing.shorts` (sem ele não há
  *     vertical configurado) e o post sai no próprio dia da edição (com
  *     `day_offset` ≠ 0 o social sai noutro dia e não cola no vertical).
- *   - Edição sem vídeo (`no-video.json`) não é conhecida aqui (puro, só
- *     config): o desvio acontece mesmo assim. Custo: um post 1-2 h fora do
- *     horário da rotação num dia sem vertical.
+ *   - Edição sem vídeo (`_internal/no-video.json`, #11125) não tem vertical:
+ *     nada desvia (#15025). Este módulo segue puro, então quem lê o marcador
+ *     é o caller (`isNoVideoEdition(editionDir)`), que passa `noVideo: true`
+ *     a `clearedDailyPostTimes`/`tiktokVerticalTime` (e a `computeScheduledAt`,
+ *     que repassa). Até o #15025 o desvio acontecia mesmo assim (edição
+ *     261208: D2 12:00 → 14:00 nas 6 redes por um vertical que não existia).
  *   - Novo horário: o mais perto do original, na grade de 15 min entre 06:00 e
  *     22:00 BRT, a ≥ 2 h de todo horário bloqueado e de todo outro post do dia
  *     (empate: o mais cedo). Sem nenhum que caiba, mantém o original com aviso.
@@ -199,7 +202,10 @@ export function clearedDailyPostTimes(
   config: unknown,
   publishDate: CivilDate,
   aammdd: string,
+  /** #15025: `noVideo: true` (edição com `_internal/no-video.json`) = sem vertical, nada desvia. */
+  opts: { noVideo?: boolean } = {},
 ): Record<RotationPostType, ClearedPostTime> | null {
+  if (opts.noVideo === true) return null;
   if (!/^\d{6}$/.test(aammdd)) return null;
   const editionIso = `20${aammdd.slice(0, 2)}-${aammdd.slice(2, 4)}-${aammdd.slice(4, 6)}`;
   if (formatCivilDate(publishDate) !== editionIso) return null;
@@ -213,10 +219,16 @@ export function clearedDailyPostTimes(
 
 /**
  * #14859: horário do vertical no TikTok (`publishing.shorts`, destino
- * `tiktok`, #12250). `null` sem o bloco `publishing.shorts` ou com o destino
- * desligado (`publishing.shorts.tiktok: false`).
+ * `tiktok`, #12250). `null` sem o bloco `publishing.shorts`, com o destino
+ * desligado (`publishing.shorts.tiktok: false`) ou em edição sem vídeo (#15025).
  */
-export function tiktokVerticalTime(config: unknown, aammdd: string): string | null {
+export function tiktokVerticalTime(
+  config: unknown,
+  aammdd: string,
+  /** #15025: `noVideo: true` (edição com `_internal/no-video.json`) = sem vertical no TikTok. */
+  opts: { noVideo?: boolean } = {},
+): string | null {
+  if (opts.noVideo === true) return null;
   if ((config as any)?.publishing?.shorts === undefined) return null;
   return verticalDestinationTimes(config, aammdd).find((v) => v.destination === "tiktok")?.hhmm ?? null;
 }

@@ -61,6 +61,8 @@ export { USE_MELHOR_POST_ID } from "./use-melhor-slide-files.ts";
 import { USE_MELHOR_POST_ID } from "./use-melhor-slide-files.ts";
 import { formatCivilDate, publishDateForEdition, resolveDailyPostTime } from "./social-schedule-rotation.ts";
 import { clearedDailyPostTimes } from "./diaria/vertical-social-clearance.ts";
+import { isNoVideoEdition } from "./diaria/d1-no-video.ts"; // #15025
+import { editionDir as editionDirFor } from "./edition-paths.ts";
 
 /** `utm_content` próprio do 4º post — mede separado dos destaques. Definido em
  * `shared/utm-registry.ts` desde o #13998; reexportado aqui para os
@@ -141,6 +143,8 @@ export function useMelhorPostConfigState(
   edition?: string,
   /** #10443: `--day-offset` manual do Stage 5, quando o chamador o conhece — vence o do config. */
   dayOffsetOverride?: number,
+  /** #15025: edição sem vídeo (`_internal/no-video.json`) — o horário exibido não desvia do vertical. */
+  noVideo?: boolean,
 ): UseMelhorPostConfigState {
   const social = (config as { publishing?: { social?: Record<string, unknown> } } | null)?.publishing?.social;
   const raw = social?.use_melhor_time;
@@ -173,7 +177,7 @@ export function useMelhorPostConfigState(
   if (publishDate) {
     const r = resolveDailyPostTime(social, publishDate, "um");
     // #12748: o horário exibido é o do agendamento, já desviado do vertical.
-    const cleared = clearedDailyPostTimes(config, publishDate, edition as string)?.um;
+    const cleared = clearedDailyPostTimes(config, publishDate, edition as string, { noVideo: noVideo === true })?.um;
     const shown = cleared?.shifted && cleared.time ? cleared.time : r.time;
     if ((r.source === "rotation" || cleared?.shifted) && shown && shown !== time) {
       return { enabled: true, time: shown, baseTime: time, publishDate: formatCivilDate(publishDate) };
@@ -185,6 +189,8 @@ export function useMelhorPostConfigState(
 /**
  * Lê `platform.config.json` de `rootDir` e devolve o estado. Config ilegível = desligado.
  * `edition` (AAMMDD, opcional): aplica o teste rotativo do dia ao `time` (#10305).
+ * #15025: com `edition`, lê o marcador sem vídeo em `{rootDir}/data/editions/{AAMM}/{AAMMDD}`
+ * (o mesmo que os publicadores leem): sem vídeo, o horário exibido não desvia do vertical.
  */
 export function loadUseMelhorPostConfigState(
   rootDir: string,
@@ -193,7 +199,8 @@ export function loadUseMelhorPostConfigState(
 ): UseMelhorPostConfigState {
   const path = resolve(rootDir, "platform.config.json");
   try {
-    return useMelhorPostConfigState(JSON.parse(readFileSync(path, "utf8")), edition, dayOffsetOverride);
+    const noVideo = edition !== undefined && /^\d{6}$/.test(edition) && isNoVideoEdition(resolve(rootDir, editionDirFor(edition)));
+    return useMelhorPostConfigState(JSON.parse(readFileSync(path, "utf8")), edition, dayOffsetOverride, noVideo);
   } catch (err) {
     return {
       enabled: false,
