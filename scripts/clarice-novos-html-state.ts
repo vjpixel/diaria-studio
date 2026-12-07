@@ -36,7 +36,7 @@ import { resolve } from "node:path";
 import { getArg, getIntArg, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { monthlyDir } from "./lib/mensal/monthly-paths.ts";
-import { brevoGetCampaign, brevoGet } from "./lib/brevo-client.ts";
+import { brevoGetCampaign, brevoGet, BrevoRateLimitError } from "./lib/brevo-client.ts";
 import {
   readNovosState,
   writeNovosState,
@@ -47,7 +47,10 @@ import {
   reconcilePendingSend,
   reconcileNovosSentCount,
   NOVOS_CAMPAIGN_NAME_PREFIX,
+  readNovosSentStatsCache,
+  writeNovosSentStatsCache,
   type NovosCampaignSentCount,
+  type NovosSentStatsCache,
 } from "./lib/clarice-novos-state.ts";
 import { groupKeyFromCampaignName } from "./lib/clarice-wave-plan.ts";
 
@@ -60,6 +63,15 @@ interface BrevoCampaignsListResponse {
 }
 interface BrevoCampaignDetail {
   statistics?: { globalStats?: Record<string, number> };
+}
+
+/** Resultado de `fetchSentCampaignsByPrefix` (#14961). */
+export interface SentCampaignsFetchResult {
+  campaigns: NovosCampaignSentCount[];
+  /** Campanhas do grupo que ficaram sem `sent` nesta rodada por causa do teto de GETs de detalhe. */
+  missing: number;
+  /** GETs de detalhe feitos nesta rodada (a listagem paginada não conta aqui). */
+  detailFetches: number;
 }
 
 /**
@@ -79,9 +91,26 @@ interface BrevoCampaignDetail {
  * ignorada. Uma campanha sem stats ainda (`status === 404` no detalhe, raro)
  * entra com `sent: 0` em vez de quebrar a paginação inteira — a soma final
  * só fica levemente baixa, nunca lança.
+ *
+ * #14961 — com `opts.cache`, campanha cujo id já está no cache NÃO gera GET
+ * de detalhe (o `sent` de campanha já enviada não muda), e o detalhe buscado
+ * com `sent > 0` entra no cache (o objeto é MUTADO no lugar, então o que foi
+ * buscado antes de um 429 no meio da rodada não se perde: o caller grava o
+ * cache num `finally`). `opts.maxDetailFetches` limita os GETs de detalhe da
+ * rodada: o que passar do teto conta em `missing` e fica para a próxima, em
+ * vez de gastar a cota horária da conta (100 req/h, compartilhada com as
+ * outras tasks da Clarice) de uma vez.
  */
-export async function fetchSentCampaignsByPrefix(apiKey: string, prefix: string): Promise<NovosCampaignSentCount[]> {
+export async function fetchSentCampaignsByPrefix(
+  apiKey: string,
+  prefix: string,
+  opts: { cache?: NovosSentStatsCache; maxDetailFetches?: number } = {},
+): Promise<SentCampaignsFetchResult> {
   const out: NovosCampaignSentCount[] = [];
+  const cache = opts.cache;
+  const maxDetailFetches = opts.maxDetailFetches ?? Number.POSITIVE_INFINITY;
+  let missing = 0;
+  let detailFetches = 0;
   let offset = 0;
   const limit = 50;
   for (;;) {
@@ -90,15 +119,38 @@ export async function fetchSentCampaignsByPrefix(apiKey: string, prefix: string)
     for (const c of campaigns) {
       const key = groupKeyFromCampaignName(c.name);
       if (key == null || !key.startsWith(prefix)) continue;
+      const cached = cache?.campaigns[String(c.id)];
+      if (cached) {
+        out.push({ name: c.name, sent: cached.sent });
+        continue;
+      }
+      if (detailFetches >= maxDetailFetches) {
+        missing++;
+        continue;
+      }
+      detailFetches++;
       const { status, body: detailBody } = await brevoGet(apiKey, `/emailCampaigns/${c.id}?statistics=globalStats`);
       const gs = status === 404 ? undefined : (detailBody as BrevoCampaignDetail)?.statistics?.globalStats;
-      out.push({ name: c.name, sent: gs?.sent ?? 0 });
+      const sent = gs?.sent ?? 0;
+      out.push({ name: c.name, sent });
+      // `sent: 0` não entra no cache: pode ser stats ainda não populadas
+      // (404 raro, ou globalStats vazio), e cachear o zero o tornaria eterno.
+      if (cache && sent > 0) cache.campaigns[String(c.id)] = { name: c.name, sent };
     }
     if (campaigns.length < limit) break;
     offset += limit;
   }
-  return out;
+  return { campaigns: out, missing, detailFetches };
 }
+
+/**
+ * #14961 — teto de GETs de detalhe por rodada. Com o cache morno a rodada
+ * típica busca 1 ou 2 campanhas novas; o teto só morde na 1ª rodada depois
+ * do deploy (cache frio, centenas de campanhas no histórico), que então
+ * aquece o cache ao longo de algumas rodadas sem estourar a cota de 100
+ * req/h da conta.
+ */
+export const MAX_DETAIL_FETCHES_PER_RUN = 15;
 
 /**
  * #4788 — reconcilia `sentCount` (já gravado no state por `--finalize`)
@@ -108,22 +160,57 @@ export async function fetchSentCampaignsByPrefix(apiKey: string, prefix: string)
  * terminou com sucesso no momento em que esta função roda, e o contador que
  * ela audita não é lido por nenhum gate/decisão de volume hoje (issue #4788,
  * seção "Prioridade").
+ *
+ * #14961 — usa o cache de stats por campanha (`novos-sent-stats-cache.json`)
+ * e grava o cache no `finally`, inclusive quando a rodada para num 429 ou
+ * numa queda de conexão (`TypeError: terminated`/`fetch failed` do undici):
+ * o que já foi buscado vale para a próxima rodada. 429 com `Retry-After`
+ * longo não é re-tentado (o `brevoGet` desiste na hora, #6288); a rodada só
+ * registra quanto a Brevo pediu para esperar. Com campanhas ainda sem stats
+ * (teto de GETs atingido), a comparação fica para a próxima rodada em vez de
+ * reportar uma divergência que é só falta de dado.
  */
-async function reconcileSentCountAgainstBrevo(expected: number): Promise<void> {
+export async function reconcileSentCountAgainstBrevo(
+  expected: number,
+  opts: { dataRoot?: string; maxDetailFetches?: number } = {},
+): Promise<void> {
   const apiKey = process.env.BREVO_CLARICE_API_KEY ?? process.env.BREVO_API_KEY ?? "";
   if (!apiKey) {
     console.error("↷ reconciliação de sentCount (#4788) pulada — BREVO_CLARICE_API_KEY/BREVO_API_KEY não definido.");
     return;
   }
+  const cache = readNovosSentStatsCache(opts.dataRoot);
+  const cachedBefore = Object.keys(cache.campaigns).length;
   try {
-    const campaigns = await fetchSentCampaignsByPrefix(apiKey, NOVOS_CAMPAIGN_NAME_PREFIX);
-    const result = reconcileNovosSentCount(expected, campaigns);
+    const fetched = await fetchSentCampaignsByPrefix(apiKey, NOVOS_CAMPAIGN_NAME_PREFIX, {
+      cache,
+      maxDetailFetches: opts.maxDetailFetches ?? MAX_DETAIL_FETCHES_PER_RUN,
+    });
+    if (fetched.missing > 0) {
+      console.error(
+        `↷ reconciliação de sentCount (#4788) parcial — ${fetched.missing} campanha(s) "${NOVOS_CAMPAIGN_NAME_PREFIX}*" ainda sem stats no cache ` +
+          `(teto de ${opts.maxDetailFetches ?? MAX_DETAIL_FETCHES_PER_RUN} GETs por rodada, #14961); comparação adiada para a próxima rodada.`,
+      );
+      return;
+    }
+    const result = reconcileNovosSentCount(expected, fetched.campaigns);
     console.error(result.detail);
   } catch (e) {
     const err = e as Error;
+    const retryAfter =
+      e instanceof BrevoRateLimitError && e.retryAfterSecs != null ? ` (Brevo pediu ${e.retryAfterSecs}s de espera; sem retry)` : "";
     console.error(
-      `↷ reconciliação de sentCount (#4788) falhou — não bloqueia --finalize: ${err.name ?? "Error"}: ${err.message}`,
+      `↷ reconciliação de sentCount (#4788) falhou — não bloqueia --finalize: ${err.name ?? "Error"}: ${err.message}${retryAfter}`,
     );
+  } finally {
+    const cachedAfter = Object.keys(cache.campaigns).length;
+    if (cachedAfter !== cachedBefore) {
+      try {
+        writeNovosSentStatsCache(cache, opts.dataRoot);
+      } catch (e) {
+        console.error(`↷ cache de stats do novos (#14961) não gravado: ${(e as Error).message}`);
+      }
+    }
   }
 }
 
@@ -212,7 +299,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     // processo Node não termina até essa promise assentar (fetch pendente =
     // handle ativo), então o log da reconciliação ainda sai antes do CLI
     // encerrar — só não bloqueia o `return` síncrono de `main()`.
-    void reconcileSentCountAgainstBrevo(state.sentCount);
+    void reconcileSentCountAgainstBrevo(state.sentCount, { dataRoot: dataRootArg });
     return;
   }
 
@@ -272,7 +359,7 @@ export async function runReconcile(argv: string[]): Promise<void> {
   // incrementam `sentCount` fecha o gap sem esperar por essa outra rodada.
   // Mesmo padrão fire-and-forget do branch `--finalize` de `main()` acima —
   // best-effort, nunca bloqueia o retorno de `runReconcile`.
-  if (result.action === "finalized") void reconcileSentCountAgainstBrevo(result.state.sentCount);
+  if (result.action === "finalized") void reconcileSentCountAgainstBrevo(result.state.sentCount, { dataRoot: dataRootArg });
 }
 
 if (isMainModule(import.meta.url)) {

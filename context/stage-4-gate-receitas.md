@@ -222,7 +222,7 @@ npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sect
 tocado: re-invocar a Skill nele; exit 7 = erro de I/O do verify
 (`verify_error`), nunca re-humanizar. `seal` faz o registro da Clarice, o `--write`,
 os 7 lints do passo 6.7 e o `--check` final. Clarice sem sugestões:
-`--clarice-no-suggestions`; fora do ar: `--clarice-pending "{exit e motivo}"`,
+`--clarice-no-suggestions`; fora do ar: `--clarice-unavailable ["{exit e motivo}"]`,
 nunca `--unproven-ok`. `seal` exit 3 (`--write` recusou, exit 4/5 do filho em
 `steps`) e os casos de `--unproven-ok`: §4d.1 passo 6.6; exit 4 = lint
 GATE-BLOCKING.
