@@ -76,6 +76,10 @@
 //     ser resolvido por tamanho de diff (ver `EFFORT_DIFF_LINE_THRESHOLD`) — não
 //     mais direto pelo `DEFAULT_EFFORT`. `DEFAULT_EFFORT` virou o fallback de
 //     "tamanho de diff desconhecido", ver o docblock dele;
+//   - #14931 (261206): o caminho geral tem TRÊS faixas — `low` abaixo de
+//     `EFFORT_DIFF_LINE_THRESHOLD` (500), `high` (2 agentes) até
+//     `MAX_EFFORT_DIFF_LINE_THRESHOLD` (1500) inclusive, `max` (frota de 5)
+//     acima disso ou com tamanho desconhecido;
 //   - estado genuinamente indeterminado (gh indisponível, número de PR não
 //     parseável, guard lançando erro) resolve `max` como fail-safe, também
 //     independente do default;
@@ -335,7 +339,8 @@ function listActiveMarkerPaths(repoRoot, tag) {
 export const DEFAULT_EFFORT = "max";
 
 /**
- * #4813 (260810): decide `low`/`max` para QUALQUER PR sem sinal de rodada
+ * #4813 (260810): decide `low`/`max` (desde o #14931, `low`/`high`; o teto
+ * `high`→`max` é `MAX_EFFORT_DIFF_LINE_THRESHOLD`) para QUALQUER PR sem sinal de rodada
  * overnight (branch sem prefixo `overnight/*` e sem sessão ativa nesta
  * máquina) — generaliza o "piso barato pro fleet" que o #4243 introduziu só
  * pra diffs triviais (<50 linhas). Motivação da issue: o fleet review por PR
@@ -368,6 +373,23 @@ export const DEFAULT_EFFORT = "max";
  * não há duas checagens de tamanho sobrepostas.
  */
 export const EFFORT_DIFF_LINE_THRESHOLD = 500;
+
+/**
+ * #14931 (261206): teto da faixa `high` do caminho GERAL (sem sinal de
+ * overnight). Decisão do editor no /diaria-develop de 06/12/2026, motivada
+ * pelo limite semanal da assinatura estourando toda semana com a frota de 5
+ * agentes disparada em todo PR ≥ 500 linhas:
+ *   - diff ponderado < `EFFORT_DIFF_LINE_THRESHOLD` (500) → `low` (1 agente);
+ *   - 500 ≤ diff ≤ 1500 → `high` (2 agentes: `REVIEW_AGENT` +
+ *     `REVIEW_FLEET_HIGH`, ou seja code-reviewer + silent-failure-hunter);
+ *   - diff > 1500, ou tamanho desconhecido → `max` (frota de 5).
+ * O limite é INCLUSIVO do lado do `high` (1500 → `high`, 1501 → `max`); o
+ * peso 0,5 de `test/` (#14112) vale igual, então 1500,5 linhas ponderadas já
+ * é `max`. O caminho overnight (`OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD`) NÃO
+ * usa esta faixa: segue `low`/`max` com limiar 1000. A issue de
+ * acompanhamento (2 semanas de taxa de bugs pós-merge) decide se o teto volta.
+ */
+export const MAX_EFFORT_DIFF_LINE_THRESHOLD = 1500;
 
 /**
  * #6393 (260827): limiar de tamanho de diff PRÓPRIO do caminho overnight —
@@ -482,8 +504,10 @@ function resolveOvernightDiffEffort(diffLineCount, baseReason) {
  * aplica, effort passa a ser resolvido por TAMANHO DE DIFF — critério
  * primário, não mais o `DEFAULT_EFFORT` direto. Diff pequeno (soma de
  * additions+deletions < `EFFORT_DIFF_LINE_THRESHOLD`) rebaixa pra `low`; diff
- * de tamanho CONHECIDO e ≥ limiar resolve `max` explicitamente (`reason:
- * "diff_grande"`) — decisão baseada em tamanho, não mais "default genérico".
+ * CONHECIDO de 500 a `MAX_EFFORT_DIFF_LINE_THRESHOLD` (1500, inclusive)
+ * resolve `high` (`reason: "diff_medio"`, 2 agentes, #14931); acima disso
+ * resolve `max` explicitamente (`reason: "diff_grande"`) — decisão baseada em
+ * tamanho, não mais "default genérico".
  * Só quando o tamanho é DESCONHECIDO (`getDiffLineCount` retornou `null` — gh
  * indisponível, JSON malformado, campos não-numéricos) o fluxo cai no
  * `DEFAULT_EFFORT` (`reason: "default"`) como fail-safe — nunca pula o review
@@ -513,7 +537,8 @@ function resolveOvernightDiffEffort(diffLineCount, baseReason) {
  * reformulados em #6393): código curto e estável identificando QUAL ramo
  * decidiu — `pr_sem_numero` | `branch_overnight` | `branch_overnight_diff_grande` |
  * `sessao_overnight_ativa` | `sessao_overnight_ativa_diff_grande` |
- * `diff_pequeno` | `diff_grande` | `default` | `estado_indeterminado` |
+ * `diff_pequeno` | `diff_medio` (#14931, effort `high`) | `diff_grande` |
+ * `default` | `estado_indeterminado` |
  * `orcamento_esgotado` (#10457: o prazo do hook — `deadlineAt` — acabou antes
  * ou durante uma das chamadas `gh`/`git`; resolve o fail-safe `max` sem fazer
  * mais nenhuma chamada, pra o entrypoint ainda emitir a instrução de review).
@@ -626,8 +651,12 @@ export function resolveEffort(
     if (diffLineCount !== null && diffLineCount < EFFORT_DIFF_LINE_THRESHOLD) {
       return { effort: "low", warning: null, reason: "diff_pequeno" };
     }
-    // Diff de tamanho CONHECIDO e ≥ limiar → max explícito (não é mais
-    // "default geral" — é uma decisão baseada em tamanho, #4813). Diff de
+    // #14931: faixa intermediária (500 a 1500, inclusive) → `high`, 2 agentes.
+    if (diffLineCount !== null && diffLineCount <= MAX_EFFORT_DIFF_LINE_THRESHOLD) {
+      return { effort: "high", warning: null, reason: "diff_medio" };
+    }
+    // Diff de tamanho CONHECIDO e > `MAX_EFFORT_DIFF_LINE_THRESHOLD` → max
+    // explícito (decisão baseada em tamanho, #4813/#14931). Diff de
     // tamanho DESCONHECIDO (getDiffLineCount retornou null, ex: gh
     // indisponível) também cai aqui embaixo, mas por motivo diferente:
     // fail-safe pro DEFAULT_EFFORT vigente, nunca "pular o review" (mesma
@@ -650,11 +679,14 @@ export function resolveEffort(
 
 /**
  * Quantos agentes de review o effort resolvido dispara — 1 pra `low`
- * (`REVIEW_AGENT` sozinho), 5 pra `max` (`REVIEW_AGENT` + `REVIEW_FLEET_MAX`,
- * ver `buildReviewInstruction`). Usado só pro log de instrumentação (#4252).
+ * (`REVIEW_AGENT` sozinho), 2 pra `high` (`REVIEW_AGENT` + `REVIEW_FLEET_HIGH`,
+ * #14931), 5 pra `max` (`REVIEW_AGENT` + `REVIEW_FLEET_MAX`, ver
+ * `buildReviewInstruction`). Usado só pro log de instrumentação (#4252).
  */
 function agentCountForEffort(effort) {
-  return effort === "low" ? 1 : REVIEW_FLEET_MAX.length + 1;
+  if (effort === "low") return 1;
+  if (effort === "high") return REVIEW_FLEET_HIGH.length + 1;
+  return REVIEW_FLEET_MAX.length + 1;
 }
 
 /**
@@ -734,8 +766,9 @@ export function logEffortDecision(
  * pré-#4234 (#4057). O caminho degradado é sempre "review pior", nunca
  * "review nenhum em silêncio".
  *
- * Mapeamento de effort: `low` = UM agente (`code-reviewer`); `max` = fleet
- * paralelo com os 4 analisadores especializados junto. Antes do #4234 os dois
+ * Mapeamento de effort: `low` = UM agente (`code-reviewer`); `high` = dois
+ * agentes em paralelo (`code-reviewer` + `silent-failure-hunter`, #14931);
+ * `max` = fleet paralelo com os 4 analisadores especializados junto. Antes do #4234 os dois
  * efforts mandavam o MESMO rubrico e diferiam só numa frase de profundidade —
  * `max` só a partir dali tem conteúdo próprio.
  *
@@ -810,6 +843,13 @@ export const REVIEW_FLEET_MAX = [
   "pr-review-toolkit:type-design-analyzer",
 ];
 
+/**
+ * #14931: analisador que entra junto com `REVIEW_AGENT` no effort `high`
+ * (diff de 500 a 1500 linhas no caminho geral). Subconjunto de
+ * `REVIEW_FLEET_MAX`, mesmo modelo da tabela `REVIEW_AGENT_MODEL`.
+ */
+export const REVIEW_FLEET_HIGH = ["pr-review-toolkit:silent-failure-hunter"];
+
 export function buildReviewInstruction(prUrl, effort, warning = null) {
   const effortNote =
     effort === "low"
@@ -817,6 +857,12 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
         `with \`model: "${REVIEW_AGENT_MODEL[REVIEW_AGENT]}"\` explicit (#2019/#9003; the Agent tool takes no effort parameter). The discount is ONE agent instead of the fleet — it is NOT a shallower report: ` +
         "report every finding, including low-severity ones and ones you are unsure about, and do not filter for " +
         "importance or confidence at this stage"
+      : effort === "high"
+      ? `at HIGH effort (diff of ${EFFORT_DIFF_LINE_THRESHOLD}-${MAX_EFFORT_DIFF_LINE_THRESHOLD} weighted lines, #14931): dispatch TWO Agents IN PARALLEL — \`${REVIEW_AGENT}\` plus ` +
+        `${REVIEW_FLEET_HIGH.join(", ")} — each with its explicit Agent \`model\` (#2019/#9003: ` +
+        [REVIEW_AGENT, ...REVIEW_FLEET_HIGH].map((a) => `${a} → "${REVIEW_AGENT_MODEL[a]}"`).join(", ") +
+        `; the Agent tool takes no effort parameter), then aggregate their findings. Do NOT dispatch the other fleet ` +
+        `analyzers (${REVIEW_FLEET_MAX.filter((a) => !REVIEW_FLEET_HIGH.includes(a)).join(", ")}): they are reserved for MAX effort`
       : `at ULTRACODE / MAXIMUM effort: dispatch the full toolkit fleet IN PARALLEL — \`${REVIEW_AGENT}\` plus ` +
         `${REVIEW_FLEET_MAX.join(", ")} — each with its explicit Agent \`model\` (#2019/#9003: ` +
         [REVIEW_AGENT, ...REVIEW_FLEET_MAX].map((a) => `${a} → "${REVIEW_AGENT_MODEL[a]}"`).join(", ") +
@@ -829,6 +875,8 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
   const fallbackDepth =
     effort === "low"
       ? ""
+      : effort === "high"
+      ? " Keep HIGH depth in that degraded path too: read every changed file, not just the diff hunks, and hunt silent failures (swallowed errors, unsafe fallbacks) explicitly."
       : " Keep MAXIMUM depth in that degraded path too: be thorough, read every changed file, not just the diff hunks.";
   const warningNote = warning ? ` [aviso: ${warning}]` : "";
   return (

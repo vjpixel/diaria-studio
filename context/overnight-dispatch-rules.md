@@ -148,6 +148,23 @@ antes do push — inclusive quando a mudança nasceu de sincronizar um
 `.claude/skills/*/SKILL.md` com o playbook (não é preciso ter editado o
 arquivo do orchestrator "de propósito" para o guard se aplicar).
 
+**O snapshot regenerado ENTRA no commit (#14928).** Com
+`NODE_TEST_SNAPSHOTS=1`, o teste passa e REESCREVE
+`test/__snapshots__/orchestrator-prompt.snap.json` em silêncio quando o
+playbook mudou. Logo depois, rodar `git status`: se o snapshot aparece
+modificado, ele vai no `git add` junto com o playbook. Esquecido, o CI
+reprova nos shards que rodam o teste sem a variável (PR #14904). O preflight
+do `gh pr create` (item 13) avisa quando há arquivo sujo em
+`test/__snapshots__/`, mas é aviso, não recusa: conferir o `git status`
+antes do commit continua sendo o passo.
+
+**Doc novo, renomeado ou apagado em `docs/` exige regenerar o índice
+(#14928).** `docs/README.md` é derivado (`scripts/docs-index.ts`) e o
+`Static invariants check` do CI roda `docs-index.ts --check`. Antes do
+commit, `npx tsx scripts/docs-index.ts --write` e `docs/README.md` no
+`git add` (PR #14923 ficou vermelha sem isso). Vale também para PR só de
+docs.
+
 **Guard de CONJUNTO (varre workers/hubs/seeds/tasks-agendadas/`scripts/lib`
 inteiros) pode mudar de veredito sem que seu arquivo de teste apareça no
 diff (#7056).** "Só os testes afetados" pressupõe que o diff muda o

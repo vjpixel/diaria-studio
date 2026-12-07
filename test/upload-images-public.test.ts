@@ -507,6 +507,8 @@ describe("imageSpecsFor (#192 — runtime detection A/B vs legacy)", () => {
         "d3_carousel_p1", "d3_carousel_p2", "d3_carousel_p3", "d3_carousel_cta",
         // #14893: capa do carrossel com o indicador de deslize, opcional.
         "d1_carousel_cover", "d2_carousel_cover", "d3_carousel_cover",
+        // #14859: CTA do carrossel no TikTok ("Assine em diar.ia.br"), um por edição.
+        "carousel_cta_tiktok",
       ]);
       assert.ok(
         specs.filter((s) => s.key.endsWith("_4x5") || s.key.includes("_carousel_")).every((s) => s.optional),

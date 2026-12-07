@@ -17,12 +17,15 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4PlaybookWithFallback } from "../scripts/lib/stage4-playbook.ts";
 import { resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PLAYBOOK = resolve(ROOT, ".claude/agents/orchestrator-stage-4.md");
 const text = readStage4Playbook(); // pré-gate + gate (#14033)
+// #14944: o guard de --detach vale para TODA invocação, inclusive as do
+// fallback (re-serve comando a comando de §4c.6b/§4d.1 passo 6).
+const textWithFallback = readStage4PlaybookWithFallback();
 
 /** Invocações (continuações de linha juntadas) que sobem servidor — têm `--file` E `--port`. */
 function serveInvocations(src: string): string[] {
@@ -40,7 +43,7 @@ function serveInvocations(src: string): string[] {
 }
 
 describe("#9678 — Stage 4 sobe os preview servers DESANEXADOS do harness", () => {
-  const invocations = serveInvocations(text);
+  const invocations = serveInvocations(textWithFallback);
 
   it("há invocações de serve-preview no playbook (o guard não está cego)", () => {
     assert.ok(invocations.length >= 6, `esperava ≥6 (4 serve + 2 ensure), achou ${invocations.length}`);

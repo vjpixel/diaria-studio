@@ -23,6 +23,7 @@ import {
   parseLatestEditionLink,
 } from "../scripts/lib/shared/latest-edition-redirect.ts";
 import { UTM_EMITTERS } from "../scripts/lib/shared/utm-registry.ts";
+import { brtDayKey } from "../scripts/lib/shared/brt.ts";
 import worker from "../workers/site/src/index.ts";
 import type { Env } from "../workers/site/src/index.ts";
 
@@ -80,7 +81,7 @@ describe("#14918 miolo puro", () => {
 describe("#14918 Worker /edicao", () => {
   it("GET → 302 pra edição mais recente do feed, com UTM, e conta o clique por rede", async () => {
     const counters: Record<string, string> = {};
-    const day = new Date().toISOString().slice(0, 10);
+    const day = brtDayKey(); // #14980: o contador usa o dia BRT
     const res = await worker.fetch(new Request(nextagsEditionLink()), workerEnv(new Response(FEED), counters));
     assert.equal(res.status, 302);
     const loc = new URL(res.headers.get("Location") ?? "");

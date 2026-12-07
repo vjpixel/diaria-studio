@@ -20,6 +20,9 @@
  *   npx tsx scripts/gen-carousel-cards.ts --edition-dir data/editions/260824/ [--force]
  *
  * Saída local (raiz da edição): `04-{destaque}-carousel-{p1,p2,p3,cta}-4x5.jpg`.
+ * Com o TikTok ligado (`publishing.social.tiktok.enabled`), também o slide de
+ * CTA do TikTok, um por edição (`04-carousel-cta-tiktok-4x5.jpg`, "Assine em
+ * diar.ia.br", #14859), fail-soft — ver `lib/tiktok-carousel-cta.ts`.
  * `--force` regenera mesmo se nada mudou, mas preserva exceções do editor
  * em carousel-keep-art.json com aviso explícito. Sem ele a idempotência é POR
  * CONTEÚDO (#6064 item 1): pula quando os 4 arquivos existem E o texto do
@@ -79,6 +82,12 @@ import { readCoverOverride } from "./gen-social-card-4x5.ts";
 import { readInstagramTestOverride } from "./lib/instagram-test-override.ts"; // #8681
 import { readCarouselKeepArt, CAROUSEL_KEEP_ART_FILENAME } from "./lib/carousel-keep-art.ts"; // #11210
 import {
+  ensureTikTokCarouselCtaSlide,
+  tiktokCarouselEnabled,
+  type RenderTikTokCtaFn,
+  type TikTokCtaSlideResult,
+} from "./lib/tiktok-carousel-cta.ts"; // #14859
+import {
   CAROUSEL_SLIDE_SLOTS,
   carouselSlideFilename,
   carouselSlidesOnDisk, // #11210
@@ -116,6 +125,12 @@ export interface GenCarouselCardsResult {
    * desligada o resultado é idêntico ao de antes.
    */
   use_melhor?: UseMelhorCarouselOutcome;
+  /**
+   * (#14859) Slide de CTA do carrossel no TikTok ("Assine em diar.ia.br"), um
+   * por edição. AUSENTE quando o chamador não pede (`opts.tiktokCta`); o
+   * `main()` pede sempre que `publishing.social.tiktok.enabled` não é false.
+   */
+  tiktok_cta?: TikTokCtaSlideResult;
 }
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -142,6 +157,11 @@ export async function genCarouselCards(
      * o agente `stack-title-translator`.
      */
     translateUseMelhorCoverTitle?: UseMelhorCoverTitleTranslator;
+    /**
+     * #14859: gera o slide de CTA do TikTok. Ausente = não gera (testes e
+     * TikTok desligado); o `main()` passa `{}` quando o kill switch está ligado.
+     */
+    tiktokCta?: { render?: RenderTikTokCtaFn };
   } = {},
 ): Promise<GenCarouselCardsResult> {
   const render = opts.render ?? renderCarouselSlides;
@@ -333,6 +353,13 @@ export async function genCarouselCards(
     });
     if (result.use_melhor.files) generated.push(...result.use_melhor.files);
   }
+  // #14859: CTA do TikTok, fail-soft — sem ele só o TikTok é pulado (prep-tiktok-posts.ts).
+  if (opts.tiktokCta) {
+    result.tiktok_cta = await ensureTikTokCarouselCtaSlide(editionDir, { force: opts.force, render: opts.tiktokCta.render });
+    if (result.tiktok_cta.status === "failed") {
+      console.error(`gen-carousel-cards: slide de CTA do TikTok NÃO gerado (${result.tiktok_cta.reason}) — o TikTok vai ser pulado na Etapa 5 (#14859).`);
+    }
+  }
   return result;
 }
 
@@ -400,9 +427,11 @@ async function main(): Promise<void> {
   }
   const force = args.values.force ?? false;
 
+  const platformConfig = JSON.parse(readFileSync(resolve(REPO_ROOT, "platform.config.json"), "utf8"));
   const result = await genCarouselCards(editionDir, {
     force,
     translateUseMelhorCoverTitle: agentUseMelhorCoverTitleTranslator({ rootDir: REPO_ROOT }), // #14720
+    ...(tiktokCarouselEnabled(platformConfig) ? { tiktokCta: {} } : {}), // #14859
   });
   console.log(JSON.stringify(result, null, 2));
 }

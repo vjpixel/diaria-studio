@@ -92,6 +92,16 @@ export function nextagsEditionLink(origin = "https://diar.ia.br"): string {
   return withUtm(new URL(LATEST_EDITION_PATH, origin), NEXTAGS_EDICAO_UTM);
 }
 
+/**
+ * #14980: permalink `https://diar.ia.br/p/{slug}` com a UTM da mensagem
+ * "edição" do chatbot, para o valor que `scripts/nextags-set-edition.ts` grava
+ * no campo de conta da NexTags (opção B). Sem ela, o clique pelo link direto
+ * caía fora do emissor `instagram-nextags-edicao-14918`.
+ */
+export function nextagsEditionPermalink(permalink: string): string {
+  return withUtm(new URL(permalink), NEXTAGS_EDICAO_UTM);
+}
+
 /** Link de cadastro da DM de captação: a home com a UTM do chatbot (o formulário de sempre grava a origem no Kit). */
 export function nextagsCaptureLink(origin = "https://diar.ia.br"): string {
   return withUtm(new URL("/", origin), NEXTAGS_CAPTACAO_UTM);

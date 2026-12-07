@@ -150,7 +150,7 @@ describe("run-nightly-chain — o overnight sobe sempre (#10552)", () => {
 
 describe("run-nightly-chain — invocação headless do overnight", () => {
   it("par sonnet/medium do #9530 e flag --agendado explícita", () => {
-    const args = buildOvernightClaudeArgs("/repo", (p) => p.replaceAll("\\", "/"));
+    const args = buildOvernightClaudeArgs("/repo", (p) => p.replaceAll("\\", "/"), []);
     assert.equal(NIGHTLY_OVERNIGHT_MODEL, "claude-sonnet-5-5");
     assert.equal(NIGHTLY_OVERNIGHT_EFFORT, "medium");
     assert.equal(args[args.indexOf("--model") + 1], "claude-sonnet-5-5");
@@ -161,7 +161,7 @@ describe("run-nightly-chain — invocação headless do overnight", () => {
   });
 
   it("sem --no-session-persistence (a Fase 0 lê o próprio transcript) e sem --max-turns (sem teto, decisão do editor)", () => {
-    const args = buildOvernightClaudeArgs("/repo", (p) => p.replaceAll("\\", "/"));
+    const args = buildOvernightClaudeArgs("/repo", (p) => p.replaceAll("\\", "/"), []);
     assert.ok(!args.includes("--no-session-persistence"));
     assert.ok(!args.includes("--max-turns"));
   });
@@ -254,7 +254,7 @@ describe("run-nightly-chain — --add-dir de data/ fora do repo (#10569)", () =>
   const junction = (p: string) => (posix(p) === "/repo/data" ? "/onedrive/diaria/data" : posix(p));
 
   it("data/ link pra fora do repo -> --add-dir=<alvo real>, antes do --", () => {
-    const args = buildOvernightClaudeArgs("/repo", junction);
+    const args = buildOvernightClaudeArgs("/repo", junction, []);
     const i = args.indexOf("--add-dir=/onedrive/diaria/data");
     assert.ok(i >= 0, `esperava --add-dir no args: ${args.join(" ")}`);
     assert.ok(i < args.indexOf("--"), "--add-dir antes do -- (senão vira parte do prompt)");
@@ -262,7 +262,7 @@ describe("run-nightly-chain — --add-dir de data/ fora do repo (#10569)", () =>
   });
 
   it("data/ dentro do repo -> nenhum --add-dir", () => {
-    const args = buildOvernightClaudeArgs("/repo", posix);
+    const args = buildOvernightClaudeArgs("/repo", posix, []);
     assert.ok(!args.some((a) => a.startsWith("--add-dir")));
   });
 
@@ -471,7 +471,7 @@ describe("saída dos filhos persiste antes de o runner morrer", () => {
   }
 
   it("overnight emite eventos em stream-json com --verbose", () => {
-    const args = buildOvernightClaudeArgs("/repo", (p) => p);
+    const args = buildOvernightClaudeArgs("/repo", (p) => p, []);
     assert.equal(args[args.indexOf("--output-format") + 1], "stream-json");
     assert.ok(args.includes("--verbose"));
   });

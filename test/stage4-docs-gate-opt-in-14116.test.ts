@@ -15,9 +15,13 @@ const read = (p: string) => readFileSync(resolve(ROOT, p), "utf8");
 
 describe("#14116 — doc do gate opt-in", () => {
   it("o step 3b não roda por padrão e é disparado pela resposta `doc`", () => {
-    const pre = read(".claude/agents/orchestrator-stage-4.md");
+    const turn = read(".claude/agents/orchestrator-stage-4.md");
+    // #14929: o passo a passo do step 3b mora no fallback; o arquivo de turno
+    // fica com a regra curta e o ponteiro.
+    const pre = turn + "\n" + read("context/orchestrator-stage-4-fallback.md");
     assert.doesNotMatch(pre, /3b\. \*\*Documento editável do gate no Claude Docs \(#9964\) — SEMPRE/);
-    assert.match(pre, /SÓ A PEDIDO DO EDITOR desde o #14116/);
+    assert.match(turn, /SÓ A PEDIDO DO EDITOR desde o #14116/);
+    assert.match(turn, /Resposta `doc` no gate \(§4d\)[^\n]*→ fallback §4b step 3b/);
     assert.match(pre, /quando o editor responde `doc` no gate/);
     // A abertura no gate pelo pré-gate headless (#14034) não cria o doc.
     assert.doesNotMatch(pre, /o §4b step 3b \(doc do Claude Docs, que o `-p` pulou\)/);
@@ -33,7 +37,8 @@ describe("#14116 — doc do gate opt-in", () => {
 
   it("o gate oferece `doc` no lugar do link e a receita existe", () => {
     const gate = read(".claude/agents/orchestrator-stage-4-gate.md");
-    assert.match(gate, /Sem doc \(default, #14116\) → a linha toda vira `📝 Doc editável: responda doc para criar`/);
+    // #14929: a regra encurtou ("a linha vira"); o texto longo foi para o fallback.
+    assert.match(gate, /[Ss]em doc \(default, #14116\) → a linha (?:toda )?vira `📝 Doc editável: responda doc para criar`/);
     const receitas = read("context/stage-4-gate-receitas.md");
     assert.match(receitas, /\*\*`doc`\*\* \(criar o doc editável, opt-in desde #14116\)/);
   });

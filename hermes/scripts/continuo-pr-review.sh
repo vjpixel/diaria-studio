@@ -173,6 +173,12 @@ export DISABLE_AUTOUPDATER=1
 source "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib/claude-binary-preflight.sh"
 claude_binary_preflight
 
+# #14950: `--settings` que desliga os plugins sincronizados só no spawn do
+# `claude -p` da sessão de review (conectores claude.ai saem pelo
+# `ENABLE_CLAUDEAI_MCP_SERVERS=false` do próprio `env` do spawn).
+# shellcheck source=./lib/headless-context-trim.sh
+source "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/lib/headless-context-trim.sh"
+
 REPO="/home/vjpixel/diaria-studio"
 cd "$REPO"
 git fetch origin -q
@@ -1341,7 +1347,9 @@ VOCÊ NUNCA MERGEIA NADA. Não tente \`gh pr merge\` — não está nas ferramen
   trap 'exit 130' INT
   (cd "$REVIEW_CWD" && echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL \
     -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
+    ENABLE_CLAUDEAI_MCP_SERVERS=false \
     timeout 1800 claude -p \
+    --settings "$HEADLESS_TRIM_SETTINGS_JSON" \
     --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)" \
     --model claude-opus-5-5 --effort low 2>&1 | tee "$REVIEW_OUT_FILE" >&2)
   CLAUDE_RC=$?

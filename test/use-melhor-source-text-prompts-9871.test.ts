@@ -14,7 +14,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 import { readStage2Playbook } from "../scripts/lib/stage2-playbook.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -45,7 +45,8 @@ describe("#9871 — source_text_paths.um no 4º post", () => {
 
 describe("#9871 — re-disparo do writer-destaque lê os 4 arquivos de contexto", () => {
   it("§4d.1b passo 1 lista os 4 arquivos com paths explícitos", () => {
-    const md = readStage4Playbook();
+    // #14929/#14944: o passo a passo da troca mora no fallback §4d.1b.
+    const md = readStage4FallbackViaPointer("4d.1b", "§4d.1b — troca de destaque");
     const passo1 = md.split("\n").find((l) => l.startsWith("1. **Texto do destaque novo**"));
     assert.ok(passo1, "§4d.1b passo 1 não encontrado");
     for (const f of [

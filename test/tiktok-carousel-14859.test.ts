@@ -75,7 +75,9 @@ function makeEdition(images: Record<string, { url: string }>): string {
   return dir;
 }
 
-const ALL = { ...slides("d1"), ...slides("d2"), ...slides("d3") };
+// #14859 (decisão do editor de 06/12): o TikTok usa o CTA próprio ("Assine em diar.ia.br"), um por edição.
+const TIKTOK_CTA = { carousel_cta_tiktok: { url: "https://img.example/cta_tiktok.jpg" } };
+const ALL = { ...slides("d1"), ...slides("d2"), ...slides("d3"), ...TIKTOK_CTA };
 
 function readStore(dir: string): PostEntry[] {
   return (JSON.parse(readFileSync(join(dir, "_internal", "06-social-published.json"), "utf8")) as { posts: PostEntry[] }).posts;
@@ -89,7 +91,7 @@ describe("prepTikTokPosts (#14859)", () => {
     assert.equal(r.channel_id, CONFIG.publishing.shorts.tiktok_buffer_channel_id);
     assert.deepEqual(r.posts.map((p) => p.destaque), ["d1", "d2", "d3"]);
     const d1 = r.posts[0];
-    assert.deepEqual(d1.images.map((i) => i.url), ["d1_4x5", "d1_p1", "d1_p2", "d1_p3", "d1_cta"].map((k) => `https://img.example/${k}.jpg`));
+    assert.deepEqual(d1.images.map((i) => i.url), ["d1_4x5", "d1_p1", "d1_p2", "d1_p3", "cta_tiktok"].map((k) => `https://img.example/${k}.jpg`));
     for (const p of r.posts) {
       assert.equal(p.dueAt, computeScheduledAt({ config: CONFIG, editionDate: EDITION, destaque: p.destaque as "d1", platform: "instagram", now: NOW }));
     }

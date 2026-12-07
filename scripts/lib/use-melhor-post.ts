@@ -1116,7 +1116,7 @@ export interface UseMelhorPostStatusInput {
 }
 
 export interface UseMelhorPostStatus {
-  /** `off` = desligado no config; `ok` = pronto; `warn` = vai ser pulado/degradado. */
+  /** `off` = desligado no config ou omitido pelo editor nesta edição (#14956); `ok` = pronto; `warn` = vai ser pulado/degradado. */
   level: "off" | "ok" | "warn";
   lines: string[];
 }
@@ -1141,6 +1141,14 @@ export function describeUseMelhorPostStatus(input: UseMelhorPostStatusInput): Us
     return {
       level: "warn",
       lines: [`⚠️ ${head}: _internal/use-melhor-post.json ausente — o Stage 2 não selecionou o item; 4º post será pulado.`],
+    };
+  }
+  if (!input.state.item && input.state.editor_off === true) {
+    // #14956: omissão decidida pelo editor (`skip-use-melhor-post.ts` /
+    // `refresh-use-melhor-post.ts --off`) não é falha — sem ⚠️ no gate.
+    return {
+      level: "off",
+      lines: [`4º post (USE MELHOR) omitido pelo editor nesta edição: ${input.state.reason ?? "sem motivo gravado"}.`],
     };
   }
   if (!input.state.item) {

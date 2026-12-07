@@ -66,8 +66,12 @@
  * grava `scheduled` com o `buffer_post_id`) e nenhum check do Stage 0 consulta
  * a Buffer depois, então a entry nunca sai de `scheduled` e acusá-la como
  * vencida seria alarme falso todo dia. A conferência do post no ar é manual na
- * primeira edição real (#14859, `classifyTikTokBufferPost`); sai daqui quando
- * houver reconciliador automático rodando no check 0k. */
+ * primeira edição real (#14859, `classifyTikTokBufferPost`). Desde o resíduo
+ * da #14859 o check 0k roda `verify-tiktok-posts.ts`, que promove a entry a
+ * `published` (com o link do post) ou `failed` (erro da Buffer); o `tiktok`
+ * só sai daqui depois que uma edição real confirmar que a Buffer devolve o
+ * `externalLink` dos posts de foto — sem ele, o post no ar fica em `sending`
+ * e o `scheduled` vencido viraria alarme falso diário. */
 export const FIRE_AND_FORGET_PLATFORMS = new Set<string>(["tiktok"]);
 
 export interface SocialPostLike {
@@ -133,6 +137,29 @@ export function parseDeferredLeadRunAfter(reason: string | null | undefined): st
   const dueAt = parseDeferredLeadDueAt(reason);
   if (dueAt === null) return null;
   return new Date(Date.parse(dueAt) - DEFERRED_LEAD_RERUN_FALLBACK_HOURS * 3_600_000).toISOString();
+}
+
+/**
+ * #14897/#14982 — classifica o `reason` de uma entry `skipped` adiada pelo
+ * horizonte da fila da Buffer (`deferred_lead: ...`). `null` quando o motivo
+ * não é `deferred_lead` ou quando ainda não chegou a hora de reexecutar.
+ *   - antes do `dueAt`, já depois do "rode de novo depois de": `deferred-pending-rerun`;
+ *   - depois do `dueAt` (ou `dueAt` ilegível): `deferred-never-rerun`.
+ * Compartilhada pelo check da edição diária anterior e pelo do carrossel
+ * semanal (`analyzeWeeklyDeferred`), que gravam o mesmo formato de motivo. @pure
+ */
+export function classifyDeferredLead(
+  reason: string | null | undefined,
+  now: Date,
+): { reason: "deferred-pending-rerun" | "deferred-never-rerun"; dueAt: string | null } | null {
+  const reasonText = typeof reason === "string" ? reason : "";
+  if (!reasonText.startsWith(DEFERRED_LEAD_PREFIX)) return null;
+  const dueAt = parseDeferredLeadDueAt(reasonText);
+  const runAfter = parseDeferredLeadRunAfter(reasonText);
+  const nowMs = now.getTime();
+  if (dueAt === null || Date.parse(dueAt) <= nowMs) return { reason: "deferred-never-rerun", dueAt };
+  if (runAfter !== null && Date.parse(runAfter) <= nowMs) return { reason: "deferred-pending-rerun", dueAt };
+  return null;
 }
 
 export interface PrevSocialReport {
@@ -206,17 +233,8 @@ export function analyzePrevSocial(posts: SocialPostLike[], now: Date): PrevSocia
     // `dueAt` ilegível com o prefixo acusa como `never-rerun`: não há como
     // provar que ainda está no prazo.
     if (status === "skipped") {
-      const reasonText = typeof post.reason === "string" ? post.reason : "";
-      if (reasonText.startsWith(DEFERRED_LEAD_PREFIX)) {
-        const dueAt = parseDeferredLeadDueAt(reasonText);
-        const runAfter = parseDeferredLeadRunAfter(reasonText);
-        const nowMs = now.getTime();
-        if (dueAt === null || Date.parse(dueAt) <= nowMs) {
-          findings.push({ platform, destaque, status, scheduled_at: dueAt ?? scheduledAt, reason: "deferred-never-rerun" });
-        } else if (runAfter !== null && Date.parse(runAfter) <= nowMs) {
-          findings.push({ platform, destaque, status, scheduled_at: dueAt, reason: "deferred-pending-rerun" });
-        }
-      }
+      const deferred = classifyDeferredLead(post.reason, now);
+      if (deferred) findings.push({ platform, destaque, status, scheduled_at: deferred.dueAt ?? scheduledAt, reason: deferred.reason });
       continue;
     }
 
@@ -260,4 +278,90 @@ export function formatPrevSocialSummary(report: PrevSocialReport, prevEdition: s
     (f) => `${f.platform}/${f.destaque} (${REASON_LABEL[f.reason].replaceAll("{edicao}", prevEdition)})`,
   );
   return `edição anterior ${prevEdition}: ${report.findings.length} post(s) social(is) exigem atenção — ${parts.join(", ")}`;
+}
+
+/**
+ * #14982 — o mesmo buraco do #14897, no carrossel SEMANAL.
+ *
+ * `prep-weekly-tiktok.ts` grava `skipped` com `deferred_lead: ...` quando o
+ * `dueAt` está a mais de 36 h do dispatch. A `/diaria-retro-semanal` roda na
+ * quinta à noite e os dois modos saem no fim de semana (`highlights` sábado
+ * 19:00, `clicked` domingo 19:00), ~45 h e ~69 h depois: os dois são adiados
+ * toda semana. A retomada (Passo 4b de novo) só existia em prosa, e o check 0l
+ * só lia o store da edição DIÁRIA anterior — sem segunda rodada, o carrossel
+ * semanal não chegava ao TikTok e nada avisava.
+ *
+ * Este analisador lê os `06-weekly-published.json` recentes e acusa só as
+ * entries `deferred_lead` (as outras entries do semanal têm reconciliadores e
+ * alarmes próprios; olhar `scheduled` vencido aqui traria de volta o alarme
+ * falso que o #5756 tirou). Janela: `never-rerun` só enquanto o `dueAt` (ou,
+ * ilegível, o sábado da semana) for dos últimos `windowDays` dias, para o
+ * aviso não ficar para sempre no Stage 0; `pending-rerun` é limitado pelo
+ * próprio `dueAt`.
+ */
+export interface WeeklyDeferredFinding {
+  /** AAMMDD do sábado da semana (nome do diretório em `data/weekly/`). */
+  saturday: string;
+  platform: string;
+  /** `weekly-highlights` ou `weekly-clicked`. */
+  destaque: string;
+  due_at: string | null;
+  reason: "deferred-pending-rerun" | "deferred-never-rerun";
+}
+
+export const WEEKLY_DEFERRED_WINDOW_DAYS = 7;
+
+/** Meio-dia UTC do AAMMDD; `null` se o formato não casa. @pure */
+function aammddToMs(aammdd: string): number | null {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(aammdd);
+  if (!m) return null;
+  const ms = Date.UTC(2000 + Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** @pure */
+export function analyzeWeeklyDeferred(
+  stores: Array<{ saturday: string; posts: SocialPostLike[] }>,
+  now: Date,
+  windowDays: number = WEEKLY_DEFERRED_WINDOW_DAYS,
+): WeeklyDeferredFinding[] {
+  const out: WeeklyDeferredFinding[] = [];
+  const floor = now.getTime() - windowDays * 86_400_000;
+  for (const store of stores) {
+    for (const post of store.posts) {
+      if (post.status !== "skipped") continue;
+      const deferred = classifyDeferredLead(post.reason, now);
+      if (!deferred) continue;
+      if (deferred.reason === "deferred-never-rerun") {
+        const anchor = deferred.dueAt !== null ? Date.parse(deferred.dueAt) : aammddToMs(store.saturday);
+        if (anchor === null || anchor < floor) continue;
+      }
+      out.push({
+        saturday: store.saturday,
+        platform: (post.platform ?? "").toLowerCase(),
+        destaque: post.destaque ?? "?",
+        due_at: deferred.dueAt,
+        reason: deferred.reason,
+      });
+    }
+  }
+  return out;
+}
+
+const WEEKLY_REASON_LABEL: Record<WeeklyDeferredFinding["reason"], string> = {
+  // `{sabado}`/`{modo}` viram o AAMMDD da semana e o modo do carrossel.
+  "deferred-pending-rerun":
+    "adiado pelo horizonte da fila e ainda não reexecutado, agendar agora com o Passo 4b inteiro da /diaria-retro-semanal (prep-weekly-tiktok.ts --saturday {sabado} --mode {modo} + create_post da Buffer + append-tiktok-published.ts); só o prep não agenda nada",
+  "deferred-never-rerun": "adiado pelo horizonte da fila e nunca reexecutado, o carrossel semanal não saiu",
+};
+
+/** Resumo de uma linha para o log/terminal. `null` quando não há achado. */
+export function formatWeeklyDeferredSummary(findings: WeeklyDeferredFinding[]): string | null {
+  if (findings.length === 0) return null;
+  const parts = findings.map((f) => {
+    const mode = f.destaque.startsWith("weekly-") ? f.destaque.slice("weekly-".length) : f.destaque;
+    const label = WEEKLY_REASON_LABEL[f.reason].replaceAll("{sabado}", f.saturday).replaceAll("{modo}", mode);
+    return `${f.platform}/${f.destaque} da semana ${f.saturday}${f.due_at ? ` (dueAt ${f.due_at})` : ""}: ${label}`;
+  });
+  return `carrossel semanal: ${findings.length} post(s) adiado(s) exigem atenção — ${parts.join("; ")}`;
 }

@@ -201,7 +201,8 @@ test("fetchSentCampaignsByPrefix: casa pela KEY extraída do nome real, ignora c
 
   try {
     const result = await fetchSentCampaignsByPrefix("fake-key", NOVOS_CAMPAIGN_NAME_PREFIX);
-    assert.deepEqual(result, [{ name: "Clarice 2607 grupo:novos-260731", sent: 164 }]);
+    assert.deepEqual(result.campaigns, [{ name: "Clarice 2607 grupo:novos-260731", sent: 164 }]);
+    assert.equal(result.missing, 0);
     // só buscou o detalhe da campanha que de fato casou — prova que o filtro
     // roda ANTES da chamada de detalhe (custo de rede evitado pras outras 2).
     assert.equal(detailCalls.length, 1);

@@ -22,7 +22,7 @@ import {
   planEstiloRegenerationForEdition,
 } from "../scripts/run-image-crop-reviewer.ts";
 import { checkStarryNightDetected } from "../scripts/lib/invariant-checks/stage-4.ts";
-import { readStage4Playbook } from "../scripts/lib/stage4-playbook.ts";
+import { readStage4Playbook, readStage4FallbackViaPointer } from "../scripts/lib/stage4-playbook.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const STAGE4 = readStage4Playbook();
@@ -122,8 +122,12 @@ describe("#10346: invariante distingue 'esgotou' de 'plano não rodou para a ima
 
 describe("#10346: playbook do Stage 4 roda o plano depois de re-revisar a imagem trocada", () => {
   it("§4d.1a: persist do revisor seguido de --estilo-regen-plan", () => {
+    // #14929/#14944: o turno manda persist → plano; o passo a passo mora no
+    // fallback §4d.1a passo d (ponteiro conferido pelo helper).
+    const s4d1a = STAGE4.slice(STAGE4.indexOf("### 4d.1a"));
+    assert.match(s4d1a, /persist[^\n]{0,200}--estilo-regen-plan/);
     assert.match(
-      STAGE4,
+      readStage4FallbackViaPointer("4d.1a passo d", "§4d.1a passo d"),
       /nunca passar só os pares do D\{N\}\. \*\*Depois do persist, rodar o plano de regeneração[\s\S]{0,200}--estilo-regen-plan/,
     );
   });

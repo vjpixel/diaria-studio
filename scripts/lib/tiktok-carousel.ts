@@ -50,7 +50,7 @@
  * está em `RESUME_SKIP_STATUSES`), loga WARN no run-log e diz a partir de
  * quando rodar de novo (`dueAt − 36 h`, `tiktokDeferredUntil`).
  */
-import { CAROUSEL_SLIDE_SLOTS, carouselImageKeys, resolveCarouselImageUrls } from "./daily-carousel-card.ts";
+import { carouselImageKeys, TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./daily-carousel-card.ts";
 import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { toSocialPostText } from "./social-post-text.ts";
 import { TIKTOK_CAPTION_MAX_CHARS, TIKTOK_TITLE_MAX_CHARS } from "./diaria/short-video.ts";
@@ -76,6 +76,8 @@ export const TIKTOK_PHOTO_MAX_IMAGES = 35;
 export const TIKTOK_MAX_LEAD_HOURS = 36;
 
 const BIO_LINK_RE = /\bno link (?:da|na) bio\b|\bpelo link (?:da|na|no) (?:bio|perfil)\b|\blink (?:da|na) bio\b/gi;
+/** Sobra de "bio"/"link no perfil" na legenda semanal depois de `replaceBioLink`. */
+const WEEKLY_BIO_LEFTOVER_RE = /\b(bio|link no perfil)\b/i;
 const TERMINAL_PUNCT_RE = /[.!?…:;)"”»]$/u;
 /** Linha que termina em hashtag, URL ou emoji não ganha ponto (ponto colado quebra o link/a tag). */
 const NO_PUNCT_ENDING_RE = /(?:#[\p{L}\w-]+|https?:\/\/\S+|www\.\S+|\p{Extended_Pictographic}[\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}\p{Extended_Pictographic}]*)$/u;
@@ -124,6 +126,34 @@ export function buildTikTokCarouselCaption(rawBlock: string, opts: { titleLine?:
   return caption;
 }
 
+/**
+ * Pure (#14859): legenda do carrossel SEMANAL no TikTok a partir da legenda do
+ * Instagram semanal (`formatInstagramWeekly`), como no post feito à mão em
+ * 05/12/2026: "link da bio" vira "em diar.ia.br" (#13709) e as quebras de
+ * linha seguem a mesma normalização da diária (pontuação final por linha,
+ * linha em branco entre blocos). Sem `TIKTOK_CAROUSEL_CTA_LINE`: a última
+ * linha da legenda semanal já aponta o site depois da troca. Lança se o
+ * corpo ficar vazio ou passar do teto: nunca corta em silêncio.
+ */
+export function buildTikTokWeeklyCaption(instagramCaption: string): string {
+  const plain = replaceBioLink(toSocialPostText(instagramCaption.replace(/\r\n/g, "\n")));
+  // Variante de "link da bio" que `BIO_LINK_RE` não cobre (ex.: copy nova do
+  // Instagram) mandaria o leitor a uma bio sem link (#13709): erro, nunca post.
+  const leftover = WEEKLY_BIO_LEFTOVER_RE.exec(plain);
+  if (leftover) throw new Error(`legenda semanal ainda cita "${leftover[0]}" depois da troca — a bio do TikTok não tem link (#13709)`);
+  const blocks: string[] = [];
+  for (const para of plain.split(/\n\s*\n/)) {
+    const lines = para.split("\n").map(ensureTerminalPunctuation).filter(Boolean);
+    if (lines.length) blocks.push(lines.join(TIKTOK_LINE_SEPARATOR));
+  }
+  if (blocks.length === 0) throw new Error("legenda semanal vazia");
+  const caption = blocks.join(TIKTOK_BLOCK_SEPARATOR);
+  if (Array.from(caption).length > TIKTOK_CAPTION_MAX_CHARS) {
+    throw new Error(`legenda semanal com ${Array.from(caption).length} caracteres passa do teto do TikTok (${TIKTOK_CAPTION_MAX_CHARS}) — sem corte silencioso`);
+  }
+  return caption;
+}
+
 /** Pure: `metadata.tiktok.title` (≤ 90 caracteres, corta em palavra com "…"). */
 export function buildTikTokTitle(title: string): string {
   const clean = toSocialPostText(title).replace(/\s+/g, " ").trim();
@@ -136,9 +166,13 @@ export function buildTikTokTitle(title: string): string {
 }
 
 /**
- * Pure, tudo-ou-nada: os 5 slides (capa + p1..p3 + cta) do destaque em
- * `06-public-images.json`. Faltando qualquer um, devolve o motivo com as
- * chaves ausentes: o TikTok é pulado (sem fallback de imagem única).
+ * Pure, tudo-ou-nada: os 5 slides do destaque em `06-public-images.json`, na
+ * ordem capa → p1 → p2 → p3 → CTA. O CTA é o da variante do TikTok
+ * (`TIKTOK_CAROUSEL_CTA_IMAGE_KEY`, "Assine em diar.ia.br", decisão do editor
+ * de 06/12/2026, #13709), nunca o `{d}_carousel_cta` do Instagram, que manda
+ * para o "link no perfil" que a bio do TikTok não tem. Faltando qualquer um,
+ * devolve o motivo com as chaves ausentes: o TikTok é pulado (sem fallback de
+ * imagem única nem de CTA do Instagram).
  */
 export function resolveTikTokCarouselImages(
   images: Record<string, { url?: string }> | undefined,
@@ -146,13 +180,20 @@ export function resolveTikTokCarouselImages(
   /** #14893: capa com o indicador de deslize (`{d}_carousel_cover`, fallback `{d}_4x5`). */
   opts: { swipeCover?: boolean } = {},
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
-  const urls = resolveCarouselImageUrls(images, destaque, opts);
-  if (urls) return { ok: true, urls };
-  const { cover, slides } = carouselImageKeys(destaque);
-  const missing = [cover, ...CAROUSEL_SLIDE_SLOTS.map((s) => slides[s])].filter((k) => !images?.[k]?.url);
+  const { cover, swipeCover, slides } = carouselImageKeys(destaque);
+  // #14893: com a flag ligada, a capa com o indicador de deslize entra no lugar
+  // da capa normal quando existe; sem ela, cai em `{d}_4x5` (mesma regra de
+  // `resolveCarouselImageUrls`). O slide final segue o CTA próprio do TikTok (#14859).
+  const coverKey = opts.swipeCover && images?.[swipeCover]?.url ? swipeCover : cover;
+  const keys = [coverKey, slides.p1, slides.p2, slides.p3, TIKTOK_CAROUSEL_CTA_IMAGE_KEY];
+  const missing = keys.filter((k) => !images?.[k]?.url);
+  if (missing.length === 0) return { ok: true, urls: keys.map((k) => images![k].url as string) };
+  const ctaHint = missing.includes(TIKTOK_CAROUSEL_CTA_IMAGE_KEY)
+    ? "; o slide de CTA do TikTok sai de gen-carousel-cards.ts/upload-images-public.ts --mode social"
+    : "";
   return {
     ok: false,
-    reason: `carrossel incompleto em 06-public-images.json (faltam ${missing.join(", ")}): TikTok pulado, sem fallback de imagem única (#14859)`,
+    reason: `carrossel incompleto em 06-public-images.json (faltam ${missing.join(", ")}${ctaHint}): TikTok pulado, sem fallback de imagem única (#14859)`,
   };
 }
 

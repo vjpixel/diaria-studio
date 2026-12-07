@@ -288,6 +288,7 @@ PREV=$(npx tsx scripts/find-last-edition-with-fb.ts --current {AAMMDD})
 [ -n "$PREV" ] && (npx tsx scripts/verify-facebook-posts.ts --edition-dir "$PREV/" || echo "verify-fb failed (non-fatal)")
 [ -n "$PREV" ] && (npx tsx scripts/verify-social-worker-dispatch.ts --edition-dir "$PREV/" || echo "verify-social-worker failed (non-fatal)")
 [ -n "$PREV" ] && (npx tsx scripts/verify-twitter-posts.ts --edition-dir "$PREV/" || echo "verify-twitter failed (non-fatal, sem BUFFER_ACCESS_TOKEN ou outra falha — ver stderr)")
+[ -n "$PREV" ] && (npx tsx scripts/verify-tiktok-posts.ts --edition-dir "$PREV/" || echo "verify-tiktok failed (non-fatal, #14859 — ver stderr)")
 ```
 
 ### 0l. Verificação pré-edição de posts da edição anterior (#366) (→ coberto por `stage-0-run.ts`; referência/fallback)

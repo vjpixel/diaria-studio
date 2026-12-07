@@ -569,7 +569,8 @@ export async function renderFlatCard(
   return outPath;
 }
 
-export type FlatCardSlot = "cover" | "cta";
+/** `cta_tiktok` (#14859): CTA do carrossel semanal no TikTok ("Assine em diar.ia.br"). */
+export type FlatCardSlot = "cover" | "cta" | "cta_tiktok";
 
 function flatCardsCachePath(dataRoot: string, key: string): string {
   return resolve(dataRoot, "weekly", key, "_internal", "06-flat-cards.json");

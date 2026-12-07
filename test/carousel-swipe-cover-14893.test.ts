@@ -82,12 +82,18 @@ describe("#14893 capa do carrossel diário: chave própria, preferida só por qu
     assert.equal(resolveCarouselImageUrls(soSwipe, "d1"), null);
   });
 
-  it("TikTok repassa a escolha da capa", () => {
-    const r = resolveTikTokCarouselImages(CAROUSEL_IMAGES, "d1", { swipeCover: true });
+  it("TikTok repassa a escolha da capa (e mantém o CTA próprio do TikTok, #14859)", () => {
+    // O slide final do TikTok é `carousel_cta_tiktok`, não o `d1_carousel_cta` do Instagram.
+    const tiktokImages = { ...CAROUSEL_IMAGES, carousel_cta_tiktok: { url: "https://img/cta-tiktok.jpg" } };
+    const r = resolveTikTokCarouselImages(tiktokImages, "d1", { swipeCover: true });
     assert.ok(r.ok);
     assert.equal(r.ok && r.urls[0], "https://img/d1-carousel-cover.jpg");
-    const plain = resolveTikTokCarouselImages(CAROUSEL_IMAGES, "d1");
+    assert.equal(r.ok && r.urls[4], "https://img/cta-tiktok.jpg");
+    const plain = resolveTikTokCarouselImages(tiktokImages, "d1");
     assert.equal(plain.ok && plain.urls[0], "https://img/d1-4x5.jpg");
+    const { d1_carousel_cover: _drop, ...semCapa } = tiktokImages;
+    const fallback = resolveTikTokCarouselImages(semCapa, "d1", { swipeCover: true });
+    assert.equal(fallback.ok && fallback.urls[0], "https://img/d1-4x5.jpg");
   });
 
   it("os canais que deslizam passam o flag; X e Facebook não (imagem única/grade sem seta)", () => {
