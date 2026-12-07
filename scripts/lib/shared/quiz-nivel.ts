@@ -120,6 +120,10 @@ export interface QuizNivelRecord {
    * visita e, sem UTM, o domínio do `document.referrer`. Só texto curto de
    * campanha, nada pessoal. Ausente nos registros de antes disso. */
   origem?: QuizNivelOrigem;
+  /** Id da visita (cookie `_dia_vid`, o mesmo da inscrição e do pixel),
+   * pedido do editor em 07/12/2026 (vjpixel/fluxo-criativo#16): liga o
+   * resultado do quiz à inscrição feita no mesmo navegador. */
+  vid?: string;
 }
 
 /** Campos de origem: `src` (utm_source), `meio` (utm_medium), `campanha`
@@ -175,6 +179,8 @@ function parseRespostas(v: unknown): QuizNivelResposta[] | null {
 const isAuto = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
 
 const SESSAO_RE = /^[a-z0-9]{8,32}$/;
+/** Mesmo formato aceito pela página para o `_dia_vid` (#8978). */
+const VID_RE = /^[0-9a-fA-F-]{16,64}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HORA_RE = /^\d{2}:\d{2}$/;
 
@@ -209,7 +215,7 @@ export type QuizNivelBuild =
 export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBuild {
   const o = obj(body);
   if (!o) return { ok: false, reason: "invalid_body" };
-  const { nivel, acertos, total, rodada, sessao, dono, auto, respostas, origem } = o;
+  const { nivel, acertos, total, rodada, sessao, dono, auto, respostas, origem, vid } = o;
   if (!isInt(total) || total < 1 || total > 100) return { ok: false, reason: "invalid_body" };
   if (!isInt(acertos) || acertos < 0 || acertos > total) return { ok: false, reason: "invalid_body" };
   if (!isInt(rodada) || rodada < 1 || rodada > 20) return { ok: false, reason: "invalid_body" };
@@ -230,6 +236,7 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
     if (!r) return { ok: false, reason: "invalid_body" };
     orig = r;
   }
+  if (vid !== undefined && (typeof vid !== "string" || !VID_RE.test(vid))) return { ok: false, reason: "invalid_body" };
   return {
     ok: true,
     record: {
@@ -246,6 +253,7 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
       ...(auto !== undefined ? { auto } : {}),
       ...(resp ? { respostas: resp } : {}),
       ...(orig ? { origem: orig } : {}),
+      ...(typeof vid === "string" ? { vid } : {}),
     },
   };
 }
@@ -287,6 +295,7 @@ export function parseQuizNivelRecord(x: unknown): QuizNivelRecord | null {
     ...(isAuto(o.auto) ? { auto: o.auto } : {}),
     ...(resp ? { respostas: resp } : {}),
     ...(orig ? { origem: orig } : {}),
+    ...(typeof o.vid === "string" && VID_RE.test(o.vid) ? { vid: o.vid } : {}),
   };
 }
 
