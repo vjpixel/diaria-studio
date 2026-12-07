@@ -252,6 +252,10 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
      (Passo 2c de `/diaria-retro-semanal`), com a sonda de erro conhecido
      (`weekly-summaries-passes.ts probe-text` pelo MCP) gravada em
      `"__probe__"` no JSON de sugestões (#15007);
+   - Stack, post de feed e frase do vídeo: a mesma resposta da sonda,
+     gravada como array em `{P}.json`, vai em `clarice-filter.ts ... --probe {P}.json`
+     (#15042); exit 3 = sonda com 0 sugestões, Clarice que não revisou: não
+     aplicar nada e tratar como Clarice indisponível;
    - Stack: aplicar as filtradas no `circle-stack-copy.json` e rodar
      `npx tsx scripts/circle-stack-copy.ts --publish-monday {M} --apply`
      (Passos 3-4 de `/diaria-stack`);

@@ -210,6 +210,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { logEvent } from "./lib/run-log.ts"; // #15052
 import { resolveWeeklyEditionDirs } from "./lib/select-weekly-d1.ts";
 import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import {
@@ -544,7 +545,16 @@ export function resolveDestaqueImageUrl(editionDir: string, n: 1 | 2 | 3): strin
  * `onDemandError` em vez disso — os 2 nunca coexistem.
  */
 export type WeeklyImageResolution =
-  | { ok: true; urls: string[] }
+  | {
+      ok: true;
+      urls: string[];
+      /**
+       * #15052 item 4: cards sob demanda que saíram SEM o indicador de deslize
+       * (indicador ligado, arte nativa fora do disco). Uma linha por item;
+       * ausente quando não houve nenhum. O chamador leva ao run-log.
+       */
+      swipeFallbacks?: string[];
+    }
   | {
       ok: false;
       missingEditionDate: string;
@@ -594,6 +604,7 @@ export async function resolveWeeklyImageUrls(
 ): Promise<WeeklyImageResolution> {
   const sectionCardGenerator = opts.sectionCardGenerator ?? defaultSectionCardGenerator;
   const urls: string[] = [];
+  const swipeFallbacks: string[] = [];
   for (const item of items) {
     // resolveEditionDir (dual flat/nested, #2463) em vez de resolve() cru —
     // mesmo fix de resolveWeeklyEditionDirs em select-weekly-d1.ts, ver docstring lá.
@@ -652,14 +663,15 @@ export async function resolveWeeklyImageUrls(
       };
     }
     if (resolved.swipeFallback) {
-      console.warn(
-        `publish-weekly-social: card sob demanda de ${item.url} (${item.editionDate}) sai SEM o indicador de deslize — ` +
-          `a arte nativa não está no disco e recompor pediria arte paga nova (#14893).`,
-      );
+      const msg =
+        `card sob demanda de ${item.url} (${item.editionDate}) sai SEM o indicador de deslize — ` +
+        `a arte nativa não está no disco e recompor pediria arte paga nova (#14893).`;
+      console.warn(`publish-weekly-social: ${msg}`);
+      swipeFallbacks.push(msg);
     }
     urls.push(resolved.url);
   }
-  return { ok: true, urls };
+  return swipeFallbacks.length > 0 ? { ok: true, urls, swipeFallbacks } : { ok: true, urls };
 }
 
 /**
@@ -2358,6 +2370,18 @@ async function runOneMode(
     if (!skipThreads) tagAndAppend({ platform: "threads", destaque: destaqueKey, url: null, status: "failed", scheduled_at: null, reason });
     if (!skipLinkedIn) tagAndAppend({ platform: "linkedin", destaque: destaqueKey, url: null, status: "failed", scheduled_at: null, reason });
     return !reschedule; // #12397 item 4
+  }
+  // #15052 item 4: card sem a seta no meio do carrossel não fica só no
+  // console — vai ao run-log como warn, onde o relatório da rodada o lê.
+  if (resolvedImages.swipeFallbacks?.length) {
+    logEvent({
+      edition: null,
+      stage: null,
+      agent: "publish-weekly-social",
+      level: "warn",
+      message: `carrossel ${destaqueKey}: ${resolvedImages.swipeFallbacks.length} card(s) sob demanda sem o indicador de deslize (#15052)`,
+      details: { carousel: destaqueKey, items: resolvedImages.swipeFallbacks },
+    });
   }
 
   // #5330: capa (sem foto, kicker+título de apresentação) e CTA final (sem

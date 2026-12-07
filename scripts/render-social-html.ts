@@ -24,6 +24,7 @@ import { stripHtmlComments } from "./merge-social-md.ts";
 import { basename, dirname, resolve } from "node:path";
 import { resolveSocialImageUrl } from "./lib/social-image-url.ts";
 import { isMainModule } from "./lib/cli-args.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #15052
 import { escHtml } from "./lib/html-escape.ts"; // #1990 follow-up
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 preview = texto publicado, sem negrito
 import {
@@ -241,13 +242,19 @@ function getImageUrl(destaque: string, imageUrls: ImageMap, postPixelImageNum = 
  * `resolveCarouselImageUrls` (daily-carousel-card.ts): se QUALQUER um dos 4
  * slides sem foto faltar em `imageUrls`, retorna `undefined` (preview cai pro
  * card único, igual ao que `publish-instagram.ts` faz na publicação real).
+ *
+ * #15052 item 5: com o indicador de deslize ligado (`swipeCover`, default o
+ * flag de `platform.config.json`) a capa da prévia é a do carrossel,
+ * `d{N}_carousel_cover`, a mesma que Instagram/Threads/LinkedIn documento/TikTok
+ * publicam, com queda para `d{N}_4x5` (mesma regra de `resolveCarouselImageUrls`).
  */
-function buildCarouselImages(
+export function buildCarouselImages(
   key: string,
   imageUrls: ImageMap,
+  swipeCover: boolean = isCarouselSwipeIndicatorEnabled(),
 ): { label: string; url: string }[] | undefined {
   const dNum = key.replace(/\D/g, "");
-  const cover = imageUrls[`d${dNum}_4x5`];
+  const cover = (swipeCover ? imageUrls[`d${dNum}_carousel_cover`] : undefined) ?? imageUrls[`d${dNum}_4x5`];
   const p1 = imageUrls[`d${dNum}_carousel_p1`];
   const p2 = imageUrls[`d${dNum}_carousel_p2`];
   const p3 = imageUrls[`d${dNum}_carousel_p3`];

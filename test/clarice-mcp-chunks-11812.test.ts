@@ -107,6 +107,8 @@ test("#11812: CLI split → respostas por bloco → merge grava draft corrigido"
         const sugg = m ? [{ from: m[0], to: m[0].replace("os resultado", "os resultados") }] : [];
         writeFileSync(join(chunksDir, entry.suggestionsFile), JSON.stringify(sugg), "utf8");
       }
+      // #15042: a sonda de erro conhecido vai junto (o merge recusa sem ela).
+      writeFileSync(join(chunksDir, manifest.probe.suggestionsFile), JSON.stringify([{ from: "a", to: "b" }]), "utf8");
       const report = join(dir, "report.json");
       const all = join(dir, "all.json");
       assert.equal(

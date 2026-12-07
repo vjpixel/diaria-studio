@@ -432,7 +432,7 @@ mcp__clarice__correct_text(<texto humanizado>)
 ```
 
 Aplique **todas** as sugestões da Clarice, incondicionalmente (texto curto
-— não precisa de `clarice-apply.ts`. Antes de aplicar, salvar as sugestões em `{S}.json` (array `[{from,to,...}]`), rodar `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json` e aplicar só o filtrado (ruído do MCP, #11798; exit ≠ 0 = não aplicar, avisar o editor). Nunca apresente as sugestões como
+— não precisa de `clarice-apply.ts`. Antes de aplicar, salvar as sugestões em `{S}.json` (array `[{from,to,...}]`), mandar pelo MCP a sonda de erro conhecido (texto de `npx tsx scripts/clarice-filter.ts --probe-text`, #15042) e gravar a resposta em `{P}.json`, rodar `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json --probe {P}.json` e aplicar só o filtrado (ruído do MCP, #11798; exit ≠ 0 = não aplicar, avisar o editor; exit 3 = a sonda voltou com 0 sugestões, a Clarice respondeu sem revisar). Uma sonda por rodada de Clarice basta para todos os textos do mesmo passo. Nunca apresente as sugestões como
 menu de escolha ao editor, relate o que mudou depois de aplicar, não
 negocie antes (#4514). **Única exceção:** sugestão que corrompa
 identificador técnico ou nome de marca (ex: `diar.ia` → `diária` quebraria
@@ -864,7 +864,9 @@ texto do post de feed é redação nova a cada ciclo. Antes de entregá-lo:
    sugestões legítimas (filtradas por `clarice-filter.ts`, #11798; mesma regra do Passo 5, #4514; exceção só pra marca ou
    identificador técnico, sinalizada ao editor). O filtro roda com
    `--source-text`, que amarra o filtrado a esse texto:
-   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json --source-text data/weekly/{cycle}/_internal/ln-feed-post-clarice-input.txt`.
+   `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json --probe {P}.json --source-text data/weekly/{cycle}/_internal/ln-feed-post-clarice-input.txt`
+   (`{P}.json` = resposta do MCP à sonda de `clarice-filter.ts --probe-text`, como no Passo 5, #15042;
+   exit 3 = sonda com 0 sugestões, nada gravado, e o guard abaixo recusa sem o filtrado).
 
 **Guard mecânico (#12794, a prosa acima falhou em `26w42` e `26w45`).**
 Grave o texto final em `data/weekly/{cycle}/_internal/ln-feed-post.txt`

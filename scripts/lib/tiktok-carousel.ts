@@ -53,7 +53,7 @@
  * está em `RESUME_SKIP_STATUSES`), loga WARN no run-log e diz a partir de
  * quando rodar de novo (`dueAt − 36 h`, `tiktokDeferredUntil`).
  */
-import { carouselImageKeys, TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./daily-carousel-card.ts";
+import { carouselImageKeys, swipeCoverFallbackMessage, TIKTOK_CAROUSEL_CTA_IMAGE_KEY } from "./daily-carousel-card.ts";
 import { splitBodyAndTags } from "./social-cta-lines.ts";
 import { toSocialPostText } from "./social-post-text.ts";
 import { TIKTOK_CAPTION_MAX_CHARS, TIKTOK_TITLE_MAX_CHARS } from "./diaria/short-video.ts";
@@ -181,9 +181,13 @@ export function resolveTikTokCarouselImages(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
   /** #14893: capa com o indicador de deslize (`{d}_carousel_cover`, fallback `{d}_4x5`). */
-  opts: { swipeCover?: boolean } = {},
+  opts: { swipeCover?: boolean; warn?: (msg: string) => void } = {},
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
   const { cover, swipeCover, slides } = carouselImageKeys(destaque);
+  // #15052 item 1: a queda para a capa sem seta é avisada, nunca silenciosa.
+  if (opts.swipeCover && !images?.[swipeCover]?.url && images?.[cover]?.url) {
+    (opts.warn ?? ((m: string) => console.warn(m)))(swipeCoverFallbackMessage(destaque));
+  }
   // #14893: com a flag ligada, a capa com o indicador de deslize entra no lugar
   // da capa normal quando existe; sem ela, cai em `{d}_4x5` (mesma regra de
   // `resolveCarouselImageUrls`). O slide final segue o CTA próprio do TikTok (#14859).
