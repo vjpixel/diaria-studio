@@ -249,7 +249,9 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
 3. **Clarice, uma chamada por texto, em série (#4952)**, cada lista de
    sugestões filtrada por `clarice-filter.ts` antes de aplicar:
    - resumos: `weekly-summaries-passes.ts clarice --path {P} --suggestions ...`
-     (Passo 2c de `/diaria-retro-semanal`);
+     (Passo 2c de `/diaria-retro-semanal`), com a sonda de erro conhecido
+     (`weekly-summaries-passes.ts probe-text` pelo MCP) gravada em
+     `"__probe__"` no JSON de sugestões (#15007);
    - Stack: aplicar as filtradas no `circle-stack-copy.json` e rodar
      `npx tsx scripts/circle-stack-copy.ts --publish-monday {M} --apply`
      (Passos 3-4 de `/diaria-stack`);

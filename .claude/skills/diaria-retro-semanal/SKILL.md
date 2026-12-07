@@ -437,13 +437,20 @@ de cada modo:
    ```
    Depois: `npx tsx scripts/weekly-summaries-passes.ts humanized --path {P}`
    (grava `summary_humanized` e revalida o texto).
-3. Clarice: pra cada resumo ainda sem `summary_clarice`, `mcp__clarice__correct_text` com o
+3. Clarice: antes do lote, a sonda de erro conhecido (#15007, a mesma do REST,
+   #14849): `npx tsx scripts/weekly-summaries-passes.ts probe-text` imprime a
+   frase com erros; mande-a por `mcp__clarice__correct_text` e grave as
+   sugestões dela na chave `"__probe__"` do JSON abaixo. Depois, pra cada
+   resumo ainda sem `summary_clarice`, `mcp__clarice__correct_text` com o
    `summary_humanized`, uma chamada por vez (serial, #4952; item já corrigido
    numa rodada anterior não precisa de entrada no JSON de sugestões, #11110). Grave as
    sugestões em `{scratchpad}/clarice-{modo}.json` no formato
-   `{ "<url>": [ {from, to, ...}, ... ] }` (lista vazia quando não houver
-   sugestão) e aplique todas (regra do projeto: sempre aceitar):
-   `npx tsx scripts/weekly-summaries-passes.ts clarice --path {P} --suggestions {scratchpad}/clarice-{modo}.json`
+   `{ "__probe__": [ ... ], "<url>": [ {from, to, ...}, ... ] }` (lista vazia
+   quando não houver sugestão) e aplique todas (regra do projeto: sempre aceitar).
+   Sonda com 0 sugestões é o MCP respondendo sem revisar: o script registra
+   `passes.clarice = "falhou"` e mantém o texto humanizado, como o REST; aí
+   tente o `--rest`. Sem a chave `"__probe__"`, o script recusa (exit 2).
+   Comando: `npx tsx scripts/weekly-summaries-passes.ts clarice --path {P} --suggestions {scratchpad}/clarice-{modo}.json`
    MCP fora: `... clarice --path {P} --rest` (fallback REST, `CLARICE_API_KEY`,
    #1329). REST fora também: o script registra `passes.clarice = "falhou"`,
    mantém o texto humanizado e segue (sem halt: o texto é curto e o editor
