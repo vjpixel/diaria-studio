@@ -51,17 +51,88 @@ function firstLabel(part: string): string {
   return line.replace(/\*/g, "").trim();
 }
 
+/** Uma janela da agenda de boxes (#14962): `snippet` vale até `until`, inclusive. */
+export interface ProdutoBoxScheduleEntry {
+  snippet: string;
+  /** Último dia (`AAAA-MM-DD`, BRT) em que este snippet é o box do ciclo. */
+  until: string;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function nonEmptyString(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+/**
+ * Agenda de `monthly_produto_box.schedule` (#14962): entradas `{snippet,
+ * until}` válidas, na ordem do config. Entrada malformada (sem snippet ou com
+ * `until` fora de `AAAA-MM-DD`) é ignorada. Nunca lança.
+ */
+export function resolveProdutoBoxSchedule(config: unknown): ProdutoBoxScheduleEntry[] {
+  if (!config || typeof config !== "object") return [];
+  const entry = (config as Record<string, unknown>)[PRODUTO_BOX_CONFIG_KEY];
+  if (!entry || typeof entry !== "object") return [];
+  const schedule = (entry as Record<string, unknown>).schedule;
+  if (!Array.isArray(schedule)) return [];
+  const out: ProdutoBoxScheduleEntry[] = [];
+  for (const item of schedule) {
+    if (!item || typeof item !== "object") continue;
+    const snippet = nonEmptyString((item as Record<string, unknown>).snippet);
+    const until = nonEmptyString((item as Record<string, unknown>).until);
+    if (snippet && until && ISO_DATE_RE.test(until)) out.push({ snippet, until });
+  }
+  return out;
+}
+
 /**
  * Nome do snippet do box de produto em `platform.config.json`, ou `null` se a
  * chave faltar ou vier vazia/não-string. Nunca lança.
+ *
+ * #14962: com `onIsoDate` (`AAAA-MM-DD`), a 1ª entrada de
+ * `monthly_produto_box.schedule` com `until >= onIsoDate` vence; sem entrada
+ * vigente, vale `snippet` (o box padrão do ciclo). Sem data, a agenda é
+ * ignorada. Ex.: quiz até 17/12, depois NEWS65.
  */
-export function resolveProdutoBoxSnippetName(config: unknown): string | null {
+export function resolveProdutoBoxSnippetName(config: unknown, onIsoDate?: string): string | null {
+  if (!config || typeof config !== "object") return null;
+  if (onIsoDate && ISO_DATE_RE.test(onIsoDate)) {
+    const current = resolveProdutoBoxSchedule(config).find((e) => e.until >= onIsoDate);
+    if (current) return current.snippet;
+  }
+  const entry = (config as Record<string, unknown>)[PRODUTO_BOX_CONFIG_KEY];
+  if (!entry || typeof entry !== "object") return null;
+  return nonEmptyString((entry as Record<string, unknown>).snippet);
+}
+
+/**
+ * `utm_source` que o box de produto leva na mensal (#14962): o valor de
+ * `monthly_produto_box.utm_source`, ou `null` (links ficam como no snippet).
+ */
+export function resolveProdutoBoxUtmSource(config: unknown): string | null {
   if (!config || typeof config !== "object") return null;
   const entry = (config as Record<string, unknown>)[PRODUTO_BOX_CONFIG_KEY];
   if (!entry || typeof entry !== "object") return null;
-  const snippet = (entry as Record<string, unknown>).snippet;
-  return typeof snippet === "string" && snippet.trim() ? snippet.trim() : null;
+  const v = nonEmptyString((entry as Record<string, unknown>).utm_source);
+  return v && /^[a-z0-9_-]+$/i.test(v) ? v : null;
 }
+
+/**
+ * Troca o valor de `utm_source` nos links markdown do box que JÁ têm o
+ * parâmetro (#14962: o snippet do quiz nasceu com `utm_source=diaria`, para a
+ * diária; na Clarice News vai `utm_source=clarice`). Link sem `utm_source`
+ * (checkout da Hotmart) fica intocado: acrescentar UTM num link de terceiro
+ * pode quebrar o destino.
+ */
+export function applyProdutoBoxUtmSource(body: string, utmSource: string | null): string {
+  if (!utmSource) return body;
+  return body.replace(/(\]\()(https?:\/\/[^)\s]+)(\))/g, (_m, open: string, url: string, close: string) =>
+    open + url.replace(/([?&]utm_source=)[^&#]*/i, `$1${utmSource}`) + close,
+  );
+}
+
+/** Linha que é só um link markdown (o CTA do snippet de divulgação comum). */
+const BARE_CTA_LINE_RE = /^\[[^\]]+\]\(https?:\/\/[^)\s]+\)$/;
 
 export interface ProdutoBoxSnippet {
   /** Corpo do box, já com o label `**DIVULGAÇÃO**` na 1ª linha. */
@@ -77,7 +148,9 @@ export interface ProdutoBoxSnippet {
 /**
  * Lê o snippet CRU (com o header `<!-- -->`). O corpo pode vir com ou sem o
  * label: sem label, ganha `**DIVULGAÇÃO**`; com `DIVULGAÇÃO` (com ou sem
- * negrito), o label é normalizado para o negrito. Outro label (ex.:
+ * negrito), o label é normalizado para o negrito. Linha que é só um link
+ * (`[Fazer o teste](url)`, formato dos snippets de divulgação da diária)
+ * ganha o `→` do botão (#14962). Outro label (ex.:
  * `**CADASTRO**`, `**LIVRO**`) LANÇA: o slot é de produto, e um snippet de
  * outro tipo apontado por engano não pode virar box em silêncio.
  */
@@ -94,6 +167,13 @@ export function parseProdutoBoxSnippet(raw: string): ProdutoBoxSnippet {
   } else {
     body = `${PRODUTO_BOX_LABEL_LINE}\n\n${content}`;
   }
+  // #14962: snippet de divulgação comum (o do quiz) traz o CTA sem a seta; o
+  // botão do box de produto sai do `→`, então a linha que é só um link ganha
+  // a seta aqui, sem exigir uma 2ª versão do snippet.
+  body = body
+    .split("\n")
+    .map((l) => (BARE_CTA_LINE_RE.test(l.trim()) ? `→ ${l.trim()}` : l))
+    .join("\n");
   return {
     body: body.trim(),
     expires: parseBoxHeaderField(raw, "expires"),
@@ -201,4 +281,39 @@ export function produtoBoxExpiryWarning(expires: string | null, sendIsoDate: str
     return { expiry, warning: `expires: do snippet do box de produto ilegível (${JSON.stringify(expiry.raw)}); esperado AAAA-MM-DD` };
   }
   return { expiry, warning: null };
+}
+
+export interface ProdutoBoxLiveInput {
+  /** Snippet gravado em `_internal/produto-box.json` (o box que está no draft). */
+  recordSnippet: string | null;
+  /** `expires:` gravado no registro. */
+  recordExpires: string | null;
+  /** Snippet que o config aponta para `onIsoDate` (agenda + padrão). */
+  configuredSnippet: string | null;
+  /** Ciclo da mensal, para o comando de troca na mensagem. */
+  cycle: string;
+}
+
+/**
+ * Aviso do box de produto EM ENVIO (#14962): a Clarice News segue saindo em
+ * ondas (`novos`, rampa) depois do 1º sábado, com o HTML já renderizado. Avisa
+ * quando o box do draft venceu (ou vence) em `onIsoDate`, ou quando a agenda
+ * do config já aponta outro snippet. `null` = nada a avisar. Puro.
+ */
+export function produtoBoxLiveWarning(input: ProdutoBoxLiveInput, onIsoDate: string): string | null {
+  const fix =
+    `trocar com \`npx tsx scripts/monthly-produto-box.ts --cycle ${input.cycle} --force\` ` +
+    `e re-renderizar o HTML (monthly-preview-cloudflare.ts) antes do próximo envio`;
+  const name = input.recordSnippet ?? "(sem registro)";
+  const expiry = evaluateSnippetExpiry(input.recordExpires, onIsoDate);
+  if (expiry.status === "expired") {
+    return `box de produto da mensal ${input.cycle} (${name}) venceu em ${expiry.expires} e segue no HTML dos envios: ${fix}`;
+  }
+  if (expiry.status === "valid" && expiry.daysLeft === 0) {
+    return `box de produto da mensal ${input.cycle} (${name}) vence hoje (${expiry.expires}): ${fix} a partir de amanhã`;
+  }
+  if (input.configuredSnippet && input.recordSnippet && input.configuredSnippet !== input.recordSnippet) {
+    return `box de produto da mensal ${input.cycle}: o draft tem ${input.recordSnippet}, mas a agenda de monthly_produto_box aponta ${input.configuredSnippet} em ${onIsoDate}: ${fix}`;
+  }
+  return null;
 }

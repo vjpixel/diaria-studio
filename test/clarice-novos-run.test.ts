@@ -442,6 +442,24 @@ describe("clarice-novos-run (#4941)", () => {
       rmSync(root, { recursive: true, force: true });
     });
 
+    it("#14962: aviso do box de produto vencido entra no relatório, com ciclo de conteúdo e data de hoje", async () => {
+      root = freshRoot();
+      const { exec } = makeFakeExec(goldenHandlers({ cicloMensal: "2607-08" }));
+      const seen: Array<[string, string]> = [];
+      const deps = baseDeps(root, {
+        exec,
+        readProdutoBoxWarning: (cycle, date) => {
+          seen.push([cycle, date]);
+          return "box de produto da mensal 2607-08 (quiz.md) venceu em 2026-08-09";
+        },
+      });
+      const result = await runNovos([], deps);
+      assert.equal(result.code, 0);
+      assert.deepEqual(seen, [["2607-08", "2026-08-10"]]);
+      assert.match(result.reportMarkdown, /⚠️ {2}box de produto da mensal 2607-08 \(quiz\.md\) venceu em 2026-08-09/);
+      rmSync(root, { recursive: true, force: true });
+    });
+
     it("--since explícito é repassado ao stripe-delta", async () => {
       root = freshRoot();
       const { exec, calls } = makeFakeExec(goldenHandlers());
