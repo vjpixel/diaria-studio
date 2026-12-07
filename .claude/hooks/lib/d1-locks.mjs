@@ -23,9 +23,9 @@
 // `.ts` (#14953, #14983): `d1HookPermanentAlarm` dispara
 // `scripts/lib/d1-locks-alarm.ts` como CLI num processo destacado.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const NOW_MS_SQL = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)";
 
@@ -400,6 +400,49 @@ export function d1LocksAlarmThrottled(repoRoot, host, now = Date.now()) {
 }
 
 /**
+ * Rastro do filho destacado (#15011): stdout/stderr do CLI do alarme vão para
+ * este arquivo, precedidos de uma linha do próprio hook antes do spawn. Sem
+ * ele, um filho que morre antes de gravar o carimbo e o run-log (tsx ausente,
+ * exceção no import, processo morto junto com o hook) não deixa nada, e o
+ * run-log do hook diz só `spawned`. Linha `hook spawn` sem `child … done`
+ * depois = o filho morreu no meio; o stderr dele está logo abaixo.
+ */
+export const D1_LOCKS_ALARM_CHILD_LOG = join("data", ".d1-locks-alarm-child.log");
+/** Acima disso o arquivo recomeça (o alarme roda no máximo 1x/h por máquina). */
+export const D1_LOCKS_ALARM_CHILD_LOG_MAX_BYTES = 256 * 1024;
+
+export function d1LocksAlarmChildLogPath(repoRoot) {
+  return join(repoRoot, D1_LOCKS_ALARM_CHILD_LOG);
+}
+
+/** Abre o log do filho para append (recomeça acima do teto). `null` sem `data/`. Nunca lança. */
+function openAlarmChildLog(repoRoot) {
+  try {
+    const path = d1LocksAlarmChildLogPath(repoRoot);
+    // Sem `data/` (worktree sem a junction) não cria diretório: segue sem rastro em arquivo.
+    if (!existsSync(dirname(path))) return null;
+    let flags = "a";
+    try {
+      if (statSync(path).size > D1_LOCKS_ALARM_CHILD_LOG_MAX_BYTES) flags = "w";
+    } catch {
+      // Arquivo ainda não existe: "a" cria.
+    }
+    return { path, fd: openSync(path, flags) };
+  } catch {
+    return null;
+  }
+}
+
+function logLine(log, text) {
+  if (!log) return;
+  try {
+    writeSync(log.fd, `${new Date().toISOString()} ${text.replace(/[\r\n]+/g, " ")}\n`);
+  } catch {
+    // Rastro é melhor-esforço; nunca derruba o hook.
+  }
+}
+
+/**
  * Alarme da máquina para erro PERMANENTE do D1 visto por um hook (#14977).
  * Hooks rodam em `node` puro e não podem esperar o `gh`: dispara
  * `scripts/lib/d1-locks-alarm.ts` como CLI (`node --import tsx`, sem shell,
@@ -407,11 +450,19 @@ export function d1LocksAlarmThrottled(repoRoot, host, now = Date.now()) {
  * run-log (`d1_locks_permanent_alarm`); aqui só se pula o spawn quando o
  * carimbo já diz que o alarme foi tentado há menos de 1h.
  *
- * Devolve `{ status: "spawned" | "throttled" | "skipped" | "failed", reason? }`.
+ * #15011: antes do spawn o hook grava uma linha em
+ * `data/.d1-locks-alarm-child.log` e entrega esse arquivo como stdout/stderr
+ * do filho, que registra `start`/`done` ali; o caminho e o pid voltam no
+ * resultado (o chamador os leva ao run-log). O carimbo de throttle continua
+ * só no filho: gravado aqui, o próprio filho se veria "throttled" e não
+ * abriria a issue.
+ *
+ * Devolve `{ status: "spawned" | "throttled" | "skipped" | "failed", reason?, pid?, log? }`.
  * Nunca lança. Sob `node --test` sem `spawnFn` injetado não dispara nada
  * (`skipped`/`test-context`): teste nunca abre issue de verdade.
  */
 export function d1HookPermanentAlarm(repoRoot, what, error, opts = {}) {
+  let log = null;
   try {
     const env = opts.env ?? process.env;
     if (!opts.spawnFn && env.NODE_TEST_CONTEXT) return { status: "skipped", reason: "test-context" };
@@ -421,17 +472,41 @@ export function d1HookPermanentAlarm(repoRoot, what, error, opts = {}) {
     const host = opts.host ?? hostname();
     if (d1LocksAlarmThrottled(repoRoot, host, opts.now ?? Date.now())) return { status: "throttled" };
     const spawnFn = opts.spawnFn ?? spawn;
+    log = openAlarmChildLog(repoRoot);
+    logLine(log, `hook spawn pid=${process.pid} host=${host} what=${what} error=${String(error ?? "")}`);
     const child = spawnFn(
       process.execPath,
       ["--import", "tsx", script, `--repo-root=${repoRoot}`, `--what=${what}`, `--error=${String(error ?? "")}`],
-      { cwd: repoRoot, detached: true, stdio: "ignore", windowsHide: true, env },
+      { cwd: repoRoot, detached: true, stdio: log ? ["ignore", log.fd, log.fd] : "ignore", windowsHide: true, env },
     );
     // Sem listener, um `error` assíncrono do spawn (ENOENT) derrubaria o hook.
-    child?.on?.("error", () => {});
+    // Chega depois do `closeSync` abaixo: reabre o arquivo por append.
+    const logPath = log?.path;
+    child?.on?.("error", (e) => {
+      if (!logPath) return;
+      try {
+        appendFileSync(logPath, `${new Date().toISOString()} hook spawn-error ${errMsg(e)}\n`);
+      } catch {
+        // melhor-esforço
+      }
+    });
     child?.unref?.();
-    return { status: "spawned" };
+    const out = { status: "spawned" };
+    if (Number.isInteger(child?.pid)) out.pid = child.pid;
+    if (log) out.log = log.path;
+    return out;
   } catch (e) {
+    logLine(log, `hook spawn-failed ${errMsg(e)}`);
     return { status: "failed", reason: errMsg(e) };
+  } finally {
+    // O filho herdou o próprio handle; o do hook fecha aqui.
+    if (log) {
+      try {
+        closeSync(log.fd);
+      } catch {
+        // já fechado
+      }
+    }
   }
 }
 

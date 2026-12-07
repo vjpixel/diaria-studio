@@ -129,6 +129,46 @@ describe("quiz nível: buildQuizNivelRecord", () => {
     }
   });
 
+  it("grava a origem da visita (opcional, 07/12/2026)", () => {
+    const origem = { src: "diaria", meio: "email", campanha: "delegue-claude", conteudo: "caixa-quiz-nivel" };
+    const r = buildQuizNivelRecord(corpo({ origem }), NOW);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.deepEqual(r.record.origem, origem);
+    assert.deepEqual(parseQuizNivelRecord(JSON.parse(JSON.stringify(r.record))), r.record);
+    const ref = buildQuizNivelRecord(corpo({ origem: { ref: "www.linkedin.com" } }), NOW);
+    assert.ok(ref.ok && ref.record.origem?.ref === "www.linkedin.com");
+    // Campo fora da allowlist não entra.
+    const extra = buildQuizNivelRecord(corpo({ origem: { src: "meta", email: "x" } }), NOW);
+    assert.ok(extra.ok && !("email" in (extra.record.origem ?? {})));
+    for (const over of [
+      { origem: "diaria" },
+      { origem: {} },
+      { origem: { src: "" } },
+      { origem: { src: "a b" } },
+      { origem: { src: "x".repeat(61) } },
+      { origem: { conteudo: "<script>" } },
+      { origem: { ref: 3 } },
+    ]) {
+      assert.equal(buildQuizNivelRecord(corpo(over), NOW).ok, false, JSON.stringify(over));
+    }
+  });
+
+  it("grava o id da visita (opcional, 07/12/2026)", () => {
+    const vid = "3f2b8c1e-9a4d-4e7b-b1c2-0d9e8f7a6b5c";
+    const r = buildQuizNivelRecord(corpo({ vid }), NOW);
+    assert.ok(r.ok);
+    if (!r.ok) return;
+    assert.equal(r.record.vid, vid);
+    assert.deepEqual(parseQuizNivelRecord(JSON.parse(JSON.stringify(r.record))), r.record);
+    for (const over of [{ vid: "curto" }, { vid: 3 }, { vid: "x".repeat(20) }, { vid: "a".repeat(65) }]) {
+      assert.equal(buildQuizNivelRecord(corpo(over), NOW).ok, false, JSON.stringify(over));
+    }
+    // Lido do KV com forma errada: o campo cai, o registro fica.
+    const lido = parseQuizNivelRecord({ ...JSON.parse(JSON.stringify(r.record)), vid: "<x>" });
+    assert.ok(lido && !("vid" in lido));
+  });
+
   it("nível pela proporção, como na página", () => {
     assert.equal(nivelPorAcertos(3, 8), 1);
     assert.equal(nivelPorAcertos(4, 8), 1);
