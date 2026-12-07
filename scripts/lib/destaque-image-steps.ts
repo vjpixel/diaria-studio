@@ -29,15 +29,22 @@ export function destaqueImageGenSteps(editionDir: string, position: number): str
 /**
  * Passo de `next_steps` que refaz o `image-crop-reviewer` depois de gerar a
  * arte e o card novos do destaque trocado (#14966) — fonte única para
- * `swap-destaque.ts` e `promote-to-destaque.ts`. O parecer antigo em
- * `04-crop-review.json` descreve a imagem que saiu da posição; sem a
- * re-revisão o `d{N}:4x5` novo chega ao gate sem crop conferido.
+ * `swap-destaque.ts`, `promote-to-destaque.ts` e `swap-destaques.ts` (#14974).
+ * O parecer antigo em `04-crop-review.json` descreve a imagem que saiu da
+ * posição; sem a re-revisão o `d{N}:4x5` novo chega ao gate sem crop conferido.
+ *
+ * Aceita várias posições (troca em lote, #14974): a descoberta é completa e
+ * cobre todos os cards de uma vez, então o lote gera UM passo só, citando
+ * cada `d{N}:4x5` novo, nunca um passo por slot.
  *
  * Vai DEPOIS de `destaqueImageGenSteps` (o card 4:5 precisa existir).
  *
  * @pure
  */
-export function destaqueCropReviewStep(editionDir: string, position: number): string {
+export function destaqueCropReviewStep(editionDir: string, position: number | readonly number[]): string {
   const dir = editionDir.replace(/\/+$/, "");
-  return `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui d${position}:4x5 novo e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`;
+  const positions = typeof position === "number" ? [position] : position;
+  const cards = positions.map((p) => `d${p}:4x5`).join(", ");
+  const novo = positions.length > 1 ? "novos" : "novo";
+  return `Refazer image-crop-reviewer após gerar o card novo: descoberta completa run-image-crop-reviewer.ts --edition-dir ${dir}/ (inclui ${cards} ${novo} e a arte 2:1); dispatch image-crop-reviewer com TODOS os pairs/out_path retornados; persistir com npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${dir}/ --input-json ${dir}/_internal/04-crop-review.json (out_path da descoberta; nunca reutilizar o parecer antigo); seguir o plano --estilo-regen-plan do §4d.1a.`;
 }

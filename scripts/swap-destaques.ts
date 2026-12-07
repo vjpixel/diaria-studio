@@ -107,7 +107,7 @@ import {
 } from "./lib/swap-destaque-forensic.ts"; // #11573
 import { checkGateUrlsAgainstPastEditions, formatPastEditionRepeat } from "./lib/gate-url-past-edition-check.ts"; // #14502
 import { stripAprofundeHint } from "./lib/aprofunde-removal.ts"; // #14657
-import { destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955
+import { destaqueCropReviewStep, destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955, #14974
 
 export { removeUrlFromPoolBuckets }; // #9869 — vive no swap-destaque.ts desde o #9961
 
@@ -296,6 +296,7 @@ export function buildSwapNextSteps(editionDir: string, slots: SlotSwap[]): strin
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, slots.some((s) => s.position === 1))].filter((x): x is string => x !== null),
     ...uploadImagesNextSteps(dir), // #12692: --mode newsletter e --mode social, nessa ordem
+    destaqueCropReviewStep(dir, slots.map((s) => s.position)), // #14974: um passo só, cobre todos os slots
     `fact-checker completo antes do gate (destaques novos, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
   ];
