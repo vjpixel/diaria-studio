@@ -1715,6 +1715,17 @@ function main(): void {
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = args.root ? resolve(String(args.root)) : ROOT;
   runCleanupWithRealCheckers(args, repoRoot);
+  // #15004: a triagem somente leitura dos preservados era um 2º comando da
+  // Fase 2 e ficou sem rodar; agora sai junto, inclusive quando a varredura é
+  // pulada. Só na CLI (o disk-guard usa `runCleanupWithRealCheckers`) e nunca
+  // com `--discard`. Import dinâmico: o módulo da triagem importa este.
+  const sessionId = args["session-id"];
+  import("./triage-preserved-worktrees.ts")
+    .then((t) => {
+      const code = t.runTriage(sessionId ? { "session-id": sessionId } : {}, repoRoot, t.realTriageDeps(repoRoot));
+      if (code !== 0) console.warn("[cleanup-merged-worktrees] aviso: triagem dos preservados falhou.");
+    })
+    .catch((e) => console.warn(`[cleanup-merged-worktrees] aviso: triagem dos preservados falhou: ${(e as Error).message}`));
 }
 
 /**

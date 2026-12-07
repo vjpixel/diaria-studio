@@ -117,4 +117,20 @@ describe("buildMetaDescriptionSuggestion (#5101)", () => {
     const out = buildMetaDescriptionSuggestion({ body });
     assert.equal(out, null);
   });
+
+  it('#15014: não corta a 1ª frase no ponto de "Dra."', () => {
+    const body =
+      'Avatares de jaleco com nomes como "Dr. Tanaka" e "Dra. Sofia Ferreira" prometiam no YouTube curas para câncer, diabetes, hipertensão e demência e vendiam guias e compostos naturais.';
+    const out = buildMetaDescriptionSuggestion({ body });
+    assert.ok(out !== null);
+    assert.match(out!, /Sofia Ferreira" prometiam/);
+    assert.ok(out!.endsWith("…"), `out="${out}"`);
+    assert.ok(out!.length <= DEFAULT_META_DESCRIPTION_MAX_LENGTH);
+  });
+
+  it("#15014: corte por palavra não termina em abreviação", () => {
+    const body = "O estudo foi conduzido pela Dra. Fulana de Tal em parceria com a universidade.";
+    const out = buildMetaDescriptionSuggestion({ body, maxLength: 36 });
+    assert.equal(out, "O estudo foi conduzido pela…");
+  });
 });

@@ -64,7 +64,7 @@ const ABBREVIATIONS = new Set([
 ]);
 
 /** True if `textUpToAndIncludingDot` ends in "<word>." where <word> is a known abbreviation. */
-function endsWithAbbreviation(textUpToAndIncludingDot: string): boolean {
+export function endsWithAbbreviation(textUpToAndIncludingDot: string): boolean {
   const match = textUpToAndIncludingDot.match(/(\p{L}+)\.$/u);
   if (!match) return false;
   return ABBREVIATIONS.has(match[1].toLowerCase());

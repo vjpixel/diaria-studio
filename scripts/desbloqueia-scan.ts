@@ -6,12 +6,12 @@
  * — `bloqueada`/`develop`, mais o bucket `overnight ·sem sinal` (#7694) e
  * `fora-de-rodada` não-engavetada (#7708), ambos detalhados abaixo —, lê o
  * CORPO E TODOS OS COMENTÁRIOS de cada uma, e
- * classifica nos 8 status de `scripts/lib/desbloqueia-scan.ts`. TRÊS grupos
+ * classifica nos 9 status de `scripts/lib/desbloqueia-scan.ts`. TRÊS grupos
  * podem virar `AskUserQuestion` no playbook
  * (`.claude/skills/diaria-desbloqueia/SKILL.md`): `precisaPergunta` (Passo 3
  * — o que falta pra destravar), e `acaoImediataCandidatas` +
  * `bloqueioConfirmado` (Passo 3b — "faça isto agora", #7708). Os outros
- * cinco nunca geram pergunta; `acaoAdiada` em especial existe justamente pra
+ * seis nunca geram pergunta; `acaoAdiada` em especial existe justamente pra
  * NÃO gerar.
  *
  * As duas perguntas sobre `bloqueioConfirmado` são de natureza diferente e
@@ -415,6 +415,7 @@ export function withIssueRefs(report: DesbloqueioScanReport, repo: string): Desb
     jaDestravadas: tag(report.jaDestravadas),
     bloqueioConfirmado: tag(report.bloqueioConfirmado),
     precisaPergunta: tag(report.precisaPergunta),
+    revisadasSemMudanca: tag(report.revisadasSemMudanca),
     bloqueioObsoleto: tag(report.bloqueioObsoleto),
     semSinalNaoTriadas: tag(report.semSinalNaoTriadas),
     acaoImediataCandidatas: tag(report.acaoImediataCandidatas),
@@ -428,6 +429,7 @@ const CANDIDATE_GROUP_KEYS = [
   "jaDestravadas",
   "bloqueioConfirmado",
   "precisaPergunta",
+  "revisadasSemMudanca",
   "bloqueioObsoleto",
   "semSinalNaoTriadas",
   "acaoImediataCandidatas",
