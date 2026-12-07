@@ -111,6 +111,7 @@ import { clearEstiloRegenDestaques, updateEstiloRegenStateFile } from "./lib/est
 import { planPublicImagesInvalidation, publicImagesInvalidatedWarning } from "./lib/public-images-invalidate.ts"; // #11252
 import { clearCarouselKeepArt, updateCarouselKeepArtFile } from "./lib/carousel-keep-art.ts"; // #11213
 import { invalidateStage4D1Capture } from "./lib/stage4-capture-state.ts"; // #12589
+import { destaqueImageGenSteps } from "./lib/destaque-image-steps.ts"; // #14955
 import { lintIntroCount, replaceIntroClaimedCount } from "./lib/newsletter-count.ts"; // #9601
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./lib/section-naming.ts"; // #9601
 import { extractTitlesFromMd } from "./insert-titulo-subtitulo.ts"; // #9601
@@ -575,7 +576,7 @@ export function buildSwapDestaqueSteps(
     ...poolStep,
     `social-writer + social-curto em escopo reduzido (d${position}), gravando _internal/03-social.tmp.md e _internal/03-curto.tmp.md; splice em 03-social.md (## d${position} e ## d${position}-cards em # Social, #12094) com npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque d${position} (remove os comentários HTML como o merge do Stage 2, #13431)`,
     `Só DEPOIS do splice: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9169)`,
-    `Escrever _internal/02-d${position}-prompt.md e gerar a imagem: npx tsx scripts/image-generate.ts --editorial ${dir}/_internal/02-d${position}-prompt.md --out-dir ${dir}/ --destaque d${position}`,
+    ...destaqueImageGenSteps(dir, position), // #14955: 2:1 + nativa 4:5 + card
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, position === 1)].filter((x): x is string => x !== null),
     `gen-carousel-cards.ts + upload-images-public.ts (após gerar imagem nova)`,
