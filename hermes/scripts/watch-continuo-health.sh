@@ -502,6 +502,18 @@ except Exception:
 "
 }
 
+# #14998: o ruleset do master exige thread de review resolvida; com thread
+# aberta o CI verde não basta e "só esperando merger" engana. Fail-soft: sem
+# resposta, não acrescenta nada. Só olha as primeiras 100 threads.
+pr_unresolved_threads() {
+  local n
+  n=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr="$1" \
+    -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved}}}}}' \
+    --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length' 2>/dev/null) || return 0
+  case "$n" in ''|0|*[!0-9]*) return 0 ;; esac
+  echo "  [$n thread(s) de review sem resolver: o ruleset bloqueia o merge]"
+}
+
 # #8442 (26/09/2026): o gate de merge autônomo
 # (`continuo-pr-review.sh`, via `scripts/lib/continuo-merge-gate.ts`) só
 # MERGE PRs que já têm review independente com `verdict=approve` — e só
@@ -654,6 +666,20 @@ if [ "$QUEUE_GH_RC" -eq 0 ] && [ -n "$QUEUE_RAW_JSON" ]; then
   QUEUE_JSON=$(printf '%s' "$QUEUE_RAW_JSON" | jq -c --argjson enrich "$QUEUE_ENRICH" "$QUEUE_ENRICH_MERGE" 2>/dev/null \
     | jq -c "$QUEUE_ESCALATION_FILTER" 2>/dev/null)
 fi
+# #14998: PR liberada de `retido-para-editor` conta a idade desde a liberação,
+# não desde a abertura (a #14892 saiu como "38h parada" com 6h de liberada).
+# Fail-soft: timeline ilegível mantém `createdAt` (alarma mais cedo, nunca cala).
+if [ -n "$QUEUE_JSON" ]; then
+  while IFS= read -r RN; do
+    [ -z "$RN" ] && continue
+    RELEASED_AT=$(gh api "repos/{owner}/{repo}/issues/$RN/timeline" --paginate \
+      --jq '.[] | select(.event == "unlabeled" and .label.name == "retido-para-editor") | .created_at' 2>/dev/null) || RELEASED_AT=""
+    RELEASED_AT=$(printf '%s\n' "$RELEASED_AT" | tail -n 1)
+    [ -z "$RELEASED_AT" ] && continue
+    QUEUE_JSON=$(printf '%s' "$QUEUE_JSON" | jq -c --argjson n "$RN" --arg r "$RELEASED_AT" \
+      '[.[] | if .number == $n then . + {releasedAt: $r} else . end]' 2>/dev/null || printf '%s' "$QUEUE_JSON")
+  done <<< "$(printf '%s' "$QUEUE_JSON" | jq -r '.[].number' 2>/dev/null)"
+fi
 if [ "$QUEUE_GH_RC" -ne 0 ] || [ -z "$QUEUE_RAW_JSON" ]; then
   echo "[watch] fila de PRs: INDETERMINADO (gh pr list falhou)" >&2
   FAILS=$((FAILS + 1))
@@ -670,7 +696,8 @@ try:
     oldest_h = 0.0
     oldest_pr = None
     for pr in prs:
-        created = dt.datetime.fromisoformat(pr['createdAt'].replace('Z', '+00:00'))
+        since = max(pr['createdAt'], pr.get('releasedAt') or '')
+        created = dt.datetime.fromisoformat(since.replace('Z', '+00:00'))
         age_h = (now - created).total_seconds() / 3600
         if age_h > oldest_h:
             oldest_h = age_h
@@ -696,7 +723,7 @@ except Exception:
       QUEUE_CHECK_LINES=""
       while IFS= read -r QN; do
         [ -z "$QN" ] && continue
-        QUEUE_CHECK_LINES="${QUEUE_CHECK_LINES}$(pr_first_failed_check "$QN")"$'\n'
+        QUEUE_CHECK_LINES="${QUEUE_CHECK_LINES}$(pr_first_failed_check "$QN")$(pr_unresolved_threads "$QN")"$'\n'
       done <<< "$QUEUE_NUMBERS"
       QUEUE_VERDICT_LINES=""
       while IFS= read -r QN; do
@@ -706,7 +733,7 @@ except Exception:
       file_issue "[watch-continuo] fila de PRs sem merge" \
         "[watch-continuo] fila de PRs sem merge: $QUEUE_COUNT abertas, mais velha há ${QUEUE_OLDEST_H}h" \
         "bug,P1" \
-        "Detectado por watch-continuo-health.sh via \`gh pr list --state open\` — $QUEUE_COUNT PRs abertas fora de draft, \`retido-para-editor\` e \`bot/*\` (#14835; limiar: $QUEUE_COUNT_THRESHOLD), PR mais velha #$QUEUE_OLDEST_PR (\`$QUEUE_OLDEST_BRANCH\`) parada há ${QUEUE_OLDEST_H}h (limiar: ${QUEUE_AGE_H_THRESHOLD}h).
+        "Detectado por watch-continuo-health.sh via \`gh pr list --state open\` — $QUEUE_COUNT PRs abertas fora de draft, \`retido-para-editor\` e \`bot/*\` (#14835; limiar: $QUEUE_COUNT_THRESHOLD), PR mais velha #$QUEUE_OLDEST_PR (\`$QUEUE_OLDEST_BRANCH\`, idade desde a abertura ou a liberação da retenção, #14998) parada há ${QUEUE_OLDEST_H}h (limiar: ${QUEUE_AGE_H_THRESHOLD}h).
 
 Primeiro check que falhou por PR (\`gh pr view <N> --json statusCheckRollup\`, #7832):
 
