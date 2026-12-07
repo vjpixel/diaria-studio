@@ -92,7 +92,10 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
   const quiz = readFileSync(join(ROOT, "workers/site/public/quiz/nivel-ia/index.html"), "utf8");
 
   it("o formulário da aula manda a URL com as UTMs no referrer do Kit", () => {
-    assert.match(evento, /dados\.set\('referrer',location\.href\)/);
+    // Desde vjpixel/fluxo-criativo#16 o referrer parte de location.href e, sem UTM no endereço,
+    // recebe as UTMs guardadas pelo quiz.
+    assert.match(evento, /var ref=location\.href/);
+    assert.match(evento, /dados\.set\('referrer',ref\)/);
   });
 
   it("depois da inscrição, /evento/delegueclaude/confirme recebe a mesma query string", () => {
@@ -100,7 +103,9 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
   });
 
   it("o quiz repassa utm_source, utm_medium e utm_campaign ao link da aula", () => {
-    const bloco = quiz.slice(quiz.indexOf("const LINK_AULA"), quiz.indexOf("const LINK_AULA") + 600);
+    const ini = quiz.indexOf("function linkAula(");
+    assert.ok(ini >= 0, "linkAula ausente");
+    const bloco = quiz.slice(ini, ini + 800);
     for (const k of ["utm_source", "utm_medium", "utm_campaign"]) assert.ok(bloco.includes(`"${k}"`), `${k} não repassado`);
     assert.match(bloco, /\/evento\/delegueclaude\//);
   });
