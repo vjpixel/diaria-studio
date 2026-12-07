@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   evaluateContinuoMergeGate,
+  parseOpenThreadAuthors,
   type ContinuoMergeGateInput,
 } from "../scripts/lib/continuo-merge-gate.ts";
 
@@ -20,6 +21,7 @@ const GREEN: ContinuoMergeGateInput = {
   mergeable: "MERGEABLE",
   diffLineCount: 10,
   diffLineThreshold: 500,
+  openThreadAuthors: [],
 };
 
 describe("evaluateContinuoMergeGate (#6926) — caminho feliz", () => {
@@ -227,4 +229,30 @@ describe("#12684 draft and execution block", () => {
       assert.match(result.reason, /draft|bloqueio-execucao/);
     });
   }
+});
+
+describe("#15008 — threads de review abertas", () => {
+  const page = (nodes: unknown[]) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } });
+  const thread = (isResolved: boolean, login: string) => ({ isResolved, comments: { nodes: [{ author: { login } }] } });
+
+  it("PR aprovada e verde com uma thread aberta → escalate, motivo com autor", () => {
+    const result = evaluateContinuoMergeGate({ ...GREEN, openThreadAuthors: ["revisora"] });
+    assert.equal(result.action, "escalate");
+    assert.match(result.reason, /1 thread\(s\) de review aberta\(s\) \(autor: revisora\)/);
+  });
+
+  it("threads ilegíveis → escalate (fail-closed)", () => {
+    assert.equal(evaluateContinuoMergeGate({ ...GREEN, openThreadAuthors: null }).action, "escalate");
+  });
+
+  it("parse soma as páginas e ignora resolvidas", () => {
+    const stdout = [page([thread(true, "a")]), page([thread(false, "b"), { isResolved: false }])].map((p) => JSON.stringify(p)).join("\n");
+    assert.deepEqual(parseOpenThreadAuthors(stdout), ["b", "desconhecido"]);
+  });
+
+  it("parse devolve null em saída inesperada, nunca []", () => {
+    for (const bad of ["", "[]", "{}", '{"data":null}', JSON.stringify(page([{}]))]) {
+      assert.equal(parseOpenThreadAuthors(bad), null, bad);
+    }
+  });
 });
