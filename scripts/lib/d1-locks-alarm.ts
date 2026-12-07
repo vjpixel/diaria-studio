@@ -171,10 +171,30 @@ export function openD1LocksPermanentAlarm(
   return { status: "done", result };
 }
 
+/** Caminho do log do filho destacado (#15011) — mesmo valor de `D1_LOCKS_ALARM_CHILD_LOG` do hook. */
+export function d1LocksAlarmChildLogPath(repoRoot: string): string {
+  return join(repoRoot, "data", ".d1-locks-alarm-child.log");
+}
+
+/** Linha de rastro do CLI (#15011): vai ao stdout, que o hook liga ao log do filho. */
+export function d1LocksAlarmChildLine(text: string, now: Date = new Date()): string {
+  return `${now.toISOString()} child pid=${process.pid} ${text.replace(/[\r\n]+/g, " ")}\n`;
+}
+
+/** Resumo do desfecho para a linha `done` do log do filho (#15011). */
+export function describeD1LocksAlarmOutcome(out: D1LocksAlarmOutcome | null): string {
+  if (out === null) return "done status=sem-argumentos";
+  if (out.status === "skipped") return `done status=skipped reason=${out.reason}`;
+  const r = out.result;
+  return `done status=done action=${r.action} issue=${r.issueNumber ?? "-"}${r.error ? ` error=${r.error}` : ""}`;
+}
+
 /**
  * CLI (#14977) — chamado pelos hooks de merge num processo destacado:
  * `node --import tsx scripts/lib/d1-locks-alarm.ts --repo-root=R --what=W --error=E`.
  * Sempre sai 0 (fail-soft): ninguém espera por ele, e o resultado vai ao run-log.
+ * #15011: escreve `start`/`done` (e a exceção, em stderr) no stdout herdado,
+ * que o hook liga a `data/.d1-locks-alarm-child.log`.
  */
 export function runD1LocksAlarmCli(argv: string[], opts: OpenD1LocksAlarmOptions = {}): D1LocksAlarmOutcome | null {
   const { values } = parseArgs(argv);
@@ -187,8 +207,10 @@ export function runD1LocksAlarmCli(argv: string[], opts: OpenD1LocksAlarmOptions
 
 if (isMainModule(import.meta.url)) {
   try {
-    runD1LocksAlarmCli(process.argv.slice(2));
-  } catch {
-    // Fail-soft: processo destacado, sem ninguém para ler o erro.
+    process.stdout.write(d1LocksAlarmChildLine("start"));
+    process.stdout.write(d1LocksAlarmChildLine(describeD1LocksAlarmOutcome(runD1LocksAlarmCli(process.argv.slice(2)))));
+  } catch (e) {
+    // Fail-soft (sai 0), mas com rastro: o stderr vai ao log do filho (#15011).
+    process.stderr.write(d1LocksAlarmChildLine(`crash ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
   }
 }
