@@ -844,6 +844,23 @@ describe("runStage0 --phase continue — caminho feliz", () => {
     assert.match(note!, /260422/);
   });
 
+  it("0l — #14982: passa --weekly-root data/weekly e o carrossel semanal adiado vira nota", async () => {
+    const weekly = [{ saturday: "261212", platform: "tiktok", destaque: "weekly-highlights", due_at: "2026-12-12T19:00:00-03:00", reason: "deferred-pending-rerun" }];
+    const { exec, calls } = makeFakeExec(
+      happyExecHandlers({
+        "check-prev-social-status.ts": () => ok(JSON.stringify({ findings: [], terminalByDesign: 0, total: 3, weekly_findings: weekly })),
+      }),
+    );
+    const { execAsync } = makeFakeExecAsync(happyExecAsyncHandlers());
+    const result = await runStage0(CONTINUE_ARGV, baseDeps({ exec, execAsync }));
+    const call = calls.find((c) => c.script.includes("check-prev-social-status"));
+    assert.ok(call);
+    assert.equal(call!.args[call!.args.indexOf("--weekly-root") + 1], resolve("/fake-root", "data", "weekly"));
+    const note = result.notes.find((n) => n.includes("carrossel semanal"));
+    assert.ok(note, JSON.stringify(result.notes));
+    assert.match(note!, /^⚠️ {2}0l — carrossel semanal: 1 post\(s\).*--saturday 261212 --mode highlights/);
+  });
+
   it("prevSocialStatusNote: JSON ausente ou sem findings = null", () => {
     assert.equal(prevSocialStatusNote(undefined, "x"), null);
     assert.equal(prevSocialStatusNote({ total: 12 }, "x"), null);
