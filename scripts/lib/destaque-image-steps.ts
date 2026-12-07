@@ -37,7 +37,10 @@ export function destaqueImageGenSteps(editionDir: string, position: number): str
  * cobre todos os cards de uma vez, então o lote gera UM passo só, citando
  * cada `d{N}:4x5` novo, nunca um passo por slot.
  *
- * Vai DEPOIS de `destaqueImageGenSteps` (o card 4:5 precisa existir).
+ * Vai DEPOIS de `destaqueImageGenSteps` (o card 4:5 precisa existir) e ANTES
+ * do `gen-carousel-cards.ts`/`upload-images-public.ts` (#14981): o plano
+ * `--estilo-regen-plan` regera 2:1, nativa 4:5 e card mas não re-sobe nada, então
+ * com o crop depois do upload a arte rejeitada ficava em `06-public-images.json`.
  *
  * @pure
  */

@@ -550,8 +550,9 @@ export function promoteToDestaque(
         : ` (as demais seções já estão seladas, #9679).`),
     `Só DEPOIS do splice social: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${editionDir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9321)`,
     ...destaqueImageGenSteps(editionDir, position), // #14955: 2:1 + nativa 4:5 + card
-    `Regerar cards/carrossel e subir as imagens: gen-carousel-cards.ts + upload-images-public.ts.`,
+    // #14981: crop ANTES do carrossel/upload — regen por estilo precisa subir a arte nova, não a rejeitada.
     destaqueCropReviewStep(editionDir, position), // #14966: o parecer antigo é da imagem que saiu
+    `Regerar cards/carrossel e subir as imagens: gen-carousel-cards.ts + upload-images-public.ts.`,
     `Rodar check-invariants.ts --stage 4.`,
   ];
   // #9755: o item promovido era o do 4º post social → re-selecionar.

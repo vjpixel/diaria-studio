@@ -292,11 +292,12 @@ export function buildSwapNextSteps(editionDir: string, slots: SlotSwap[]): strin
     `social-writer + social-curto em escopo reduzido (${ds}), gravando _internal/03-social.tmp.md e _internal/03-curto.tmp.md; splice em 03-social.md (## d{N} e ## d{N}-cards em # Social, #12094) com npx tsx scripts/splice-social-sections.ts --edition-dir ${dir} --destaque ${slots.map((s) => `d${s.position}`).join(",")} (remove os comentários HTML como o merge do Stage 2, #13431)`,
     `Só DEPOIS do splice: recarimbar o hash social — npx tsx scripts/refresh-social-hash.ts --edition-dir ${dir} (até lá o social-hash-fresh do Stage 4 acusa de propósito, #9149)`,
     ...slots.flatMap((s) => destaqueImageGenSteps(dir, s.position)), // #14955: 2:1 + nativa 4:5 + card
+    // #14981: crop ANTES do carrossel/upload — regen por estilo precisa subir a arte nova, não a rejeitada.
+    destaqueCropReviewStep(dir, slots.map((s) => s.position)), // #14974: um passo só, cobre todos os slots
     `Gerar os cards do carrossel das posições novas: npx tsx scripts/gen-carousel-cards.ts --edition-dir ${dir}`,
     // #12946: D1 trocado em edição sem vídeo — marcar antes do upload, senão o convite volta.
     ...[d1NoVideoSwapStep(dir, slots.some((s) => s.position === 1))].filter((x): x is string => x !== null),
     ...uploadImagesNextSteps(dir), // #12692: --mode newsletter e --mode social, nessa ordem
-    destaqueCropReviewStep(dir, slots.map((s) => s.position)), // #14974: um passo só, cobre todos os slots
     `fact-checker completo antes do gate (destaques novos, sem checagem prévia)`,
     `npx tsx scripts/check-invariants.ts --edition-dir ${dir} --stage 4`,
   ];

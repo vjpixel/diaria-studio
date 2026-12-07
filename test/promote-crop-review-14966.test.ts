@@ -104,3 +104,43 @@ describe("swap-destaques refaz o crop review depois dos cards 4:5 novos (#14974)
     assert.equal(lote, solo);
   });
 });
+
+/**
+ * #14981 — o passo de crop ficava DEPOIS do `upload-images-public.ts`. Quando o
+ * crop reviewer manda regenerar por estilo (Noite Estrelada), o plano
+ * `--estilo-regen-plan` regera 2:1/4:5/card mas não re-sobe nada: a arte
+ * rejeitada seguia em `06-public-images.json` e chegava ao leitor. O crop
+ * precisa vir antes do carrossel e de todo upload nos três builders.
+ */
+describe("crop review antes do carrossel e do upload (#14981)", () => {
+  const isUpload = (s: string) => s.includes("upload-images-public.ts");
+  const isCarousel = (s: string) => s.includes("gen-carousel-cards.ts");
+
+  function assertCropBeforeUpload(steps: string[]): void {
+    const crop = steps.findIndex(isCropStep);
+    const uploads = steps.map((s, i) => (isUpload(s) ? i : -1)).filter((i) => i >= 0);
+    const carousel = steps.findIndex(isCarousel);
+    assert.ok(crop >= 0, `passo de crop ausente:\n${steps.join("\n")}`);
+    assert.ok(uploads.length > 0, `passo de upload ausente:\n${steps.join("\n")}`);
+    assert.ok(carousel >= 0, "passo do carrossel ausente");
+    for (const u of uploads) assert.ok(crop < u, `crop (${crop}) precisa vir antes do upload (${u})`);
+    assert.ok(crop < carousel, "crop precisa vir antes do gen-carousel-cards");
+  }
+
+  it("swap-destaque.ts", () => {
+    assertCropBeforeUpload(buildSwapDestaqueSteps("/ed/261207", 2, "t"));
+  });
+
+  it("promote-to-destaque.ts", () => {
+    assertCropBeforeUpload(promoteSteps(3));
+  });
+
+  it("swap-destaques.ts (lote)", () => {
+    assertCropBeforeUpload(
+      buildSwapNextSteps("/ed/261207", [
+        { position: 1, url: "https://novo.com/x", title: "X" },
+        { position: 2, url: "https://novo.com/y", title: "Y" },
+      ]),
+    );
+  });
+});
