@@ -136,7 +136,9 @@ import { appendHookRunLog } from "./lib/hook-run-log.mjs";
 import {
   combineWithD1LockHolders,
   d1HookFailureNotice,
+  d1HookPermanentAlarm,
   d1LocksClientForHook,
+  D1_CLIENT_UNAVAILABLE_WHAT,
   d1ReadCoordinatorPresence,
   d1ReadLockHolder,
   d1ReadMergeGrant,
@@ -2176,8 +2178,15 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
       // mas também não passa em silêncio.
       const d1 = d1LocksClientForHook(repoRoot);
       const d1Notices = [];
+      // #14977: 1ª falha PERMANENTE desta chamada (ou D1 configurado mas
+      // indisponível) — vira a issue de alarme da máquina, uma vez por chamada.
+      let d1PermanentAlarm = null;
+      const notePermanent = (what, r) => {
+        if (r.permanent && d1PermanentAlarm === null) d1PermanentAlarm = { what, error: r.error };
+      };
       if (d1.reason) {
         appendHookRunLog(repoRoot, "merge-guard", "warn", "d1_locks_unavailable", { reason: d1.reason });
+        d1PermanentAlarm = { what: D1_CLIENT_UNAVAILABLE_WHAT, error: d1.reason };
         d1Notices.push(`d1-locks (#12842): D1 configurado mas indisponível (${d1.reason}) — valeu só o lock LOCAL.`);
       }
       // Uma posição por repo, sempre: leitura que falhou vira `[]` (sem
@@ -2201,6 +2210,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             permanent: d1GrantRead.permanent,
           });
           d1Notices.push(d1HookFailureNotice("concessão de merge", d1GrantRead.error, d1GrantRead.permanent));
+          notePermanent("merge-guard: concessão de merge", d1GrantRead);
         } else if (d1GrantRead?.ok && d1GrantRead.value) {
           // #13577: concedente fora da varredura (registro ausente ou parado
           // no sync desta máquina) — a presença dela no D1 a atesta. Leitura
@@ -2226,6 +2236,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
               d1Notices.push(
                 d1HookFailureNotice("presença da concedente", presenceRead.error, presenceRead.permanent),
               );
+              notePermanent("merge-guard: presença da concedente", presenceRead);
             }
           }
           // #13603: o motivo da recusa vai ao run-log, no vocabulário do TS.
@@ -2280,6 +2291,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             permanent: r.permanent,
           });
           d1Notices.push(d1HookFailureNotice(`merge lock de ${targetRepos[i]}`, r.error, r.permanent));
+          notePermanent(`merge-guard: merge lock de ${targetRepos[i]}`, r);
         });
         if (markerRead !== null && markerRead.ok) d1GrantConsumed = typeof markerRead.value === "string";
         else if (markerRead !== null) {
@@ -2288,6 +2300,7 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
             permanent: markerRead.permanent,
           });
           d1Notices.push(d1HookFailureNotice("marca de consumo da concessão", markerRead.error, markerRead.permanent));
+          notePermanent("merge-guard: marca de consumo da concessão", markerRead);
           // #13242: a concessão que só o D1 conhece não vale sem a conferência
           // do consumo (a do arquivo segue o fail-open de sempre): esta porta
           // é nova, e na dúvida fica fechada.
@@ -2295,6 +2308,13 @@ export async function runHook(data, write = (s) => process.stdout.write(s)) {
         }
       }
       if (d1Notices.length > 0) process.stderr.write(`${d1Notices.join("\n")}\n`);
+      if (d1PermanentAlarm !== null) {
+        const alarm = d1HookPermanentAlarm(repoRoot, d1PermanentAlarm.what, d1PermanentAlarm.error);
+        appendHookRunLog(repoRoot, "merge-guard", alarm.status === "failed" ? "warn" : "info", "d1_hook_permanent_alarm", {
+          what: d1PermanentAlarm.what,
+          ...alarm,
+        });
+      }
       // Concessão já consumida segundo o D1 (consumo gravado por outra
       // máquina cujo registro ainda não sincronizou): não vale mais.
       const liveGrant = d1GrantConsumed ? null : grant;

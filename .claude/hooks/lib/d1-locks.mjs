@@ -17,7 +17,14 @@
 // merge por o D1 não responder — mas nunca em silêncio: a falha vem com
 // `permanent` (4xx, tabela ausente, réplica = erro de configuração) e o hook
 // a mostra ao usuário (`systemMessage`) além do run-log.
+//
+// #14977: erro PERMANENTE (e D1 configurado mas indisponível) também abre a
+// issue de alarme da máquina, como `reportD1Failure`/`reportD1Unavailable` do
+// `.ts` (#14953, #14983): `d1HookPermanentAlarm` dispara
+// `scripts/lib/d1-locks-alarm.ts` como CLI num processo destacado.
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 
 export const NOW_MS_SQL = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)";
@@ -352,6 +359,79 @@ export async function d1ClaimOnce(client, name, holder, ttlMs) {
     return { ok: true, value: results[0]?.holder === holder ? "claimed" : "already" };
   } catch (e) {
     return failure(e);
+  }
+}
+
+// ─── alarme de erro permanente (#14977) ──────────────────────────────────────
+// Espelho de `scripts/lib/d1-locks-alarm.ts` (#14953). Paridade das três
+// constantes travada por `test/d1-locks-hook-alarm-14977.test.ts`.
+
+/** Mesmo valor de `D1_CLIENT_UNAVAILABLE_WHAT` (scripts/lib/d1-locks.ts, #14983). */
+export const D1_CLIENT_UNAVAILABLE_WHAT = "d1-locks-client (D1 configurado mas indisponível)";
+/** Mesmo valor de `D1_LOCKS_ALARM_THROTTLE_MS`: uma tentativa por máquina por hora. */
+export const D1_LOCKS_ALARM_THROTTLE_MS = 60 * 60 * 1000;
+/** Script que abre/reusa/reabre a issue de alarme (relativo ao checkout). */
+export const D1_LOCKS_ALARM_SCRIPT = join("scripts", "lib", "d1-locks-alarm.ts");
+
+/** Mesmo `fingerprint` de `buildD1LocksPermanentFinding` — chave do carimbo de throttle. */
+export function d1LocksAlarmFingerprint(host) {
+  const h = String(host ?? "").trim() || "desconhecida";
+  return `host:${h.toLowerCase()}`;
+}
+
+/** Mesmo caminho de `d1LocksAlarmStampPath`. */
+export function d1LocksAlarmStampPathForHook(repoRoot) {
+  return join(repoRoot, "data", ".d1-locks-alarm.json");
+}
+
+/** O carimbo diz que esta máquina já tentou o alarme há menos de 1h? Nunca lança. */
+export function d1LocksAlarmThrottled(repoRoot, host, now = Date.now()) {
+  try {
+    const p = d1LocksAlarmStampPathForHook(repoRoot);
+    if (!existsSync(p)) return false;
+    const stamp = JSON.parse(readFileSync(p, "utf8"));
+    if (!stamp || typeof stamp !== "object" || Array.isArray(stamp)) return false;
+    const last = Date.parse(stamp[d1LocksAlarmFingerprint(host)] ?? "");
+    return Number.isFinite(last) && now - last >= 0 && now - last < D1_LOCKS_ALARM_THROTTLE_MS;
+  } catch {
+    // Carimbo ilegível = sem throttle (o `.ts` decide de novo no filho).
+    return false;
+  }
+}
+
+/**
+ * Alarme da máquina para erro PERMANENTE do D1 visto por um hook (#14977).
+ * Hooks rodam em `node` puro e não podem esperar o `gh`: dispara
+ * `scripts/lib/d1-locks-alarm.ts` como CLI (`node --import tsx`, sem shell,
+ * destacado, sem console) e volta na hora. O filho escreve o carimbo e o
+ * run-log (`d1_locks_permanent_alarm`); aqui só se pula o spawn quando o
+ * carimbo já diz que o alarme foi tentado há menos de 1h.
+ *
+ * Devolve `{ status: "spawned" | "throttled" | "skipped" | "failed", reason? }`.
+ * Nunca lança. Sob `node --test` sem `spawnFn` injetado não dispara nada
+ * (`skipped`/`test-context`): teste nunca abre issue de verdade.
+ */
+export function d1HookPermanentAlarm(repoRoot, what, error, opts = {}) {
+  try {
+    const env = opts.env ?? process.env;
+    if (!opts.spawnFn && env.NODE_TEST_CONTEXT) return { status: "skipped", reason: "test-context" };
+    if (typeof repoRoot !== "string" || repoRoot === "") return { status: "skipped", reason: "no-repo-root" };
+    const script = join(repoRoot, D1_LOCKS_ALARM_SCRIPT);
+    if (!existsSync(script)) return { status: "skipped", reason: "script-ausente" };
+    const host = opts.host ?? hostname();
+    if (d1LocksAlarmThrottled(repoRoot, host, opts.now ?? Date.now())) return { status: "throttled" };
+    const spawnFn = opts.spawnFn ?? spawn;
+    const child = spawnFn(
+      process.execPath,
+      ["--import", "tsx", script, `--repo-root=${repoRoot}`, `--what=${what}`, `--error=${String(error ?? "")}`],
+      { cwd: repoRoot, detached: true, stdio: "ignore", windowsHide: true, env },
+    );
+    // Sem listener, um `error` assíncrono do spawn (ENOENT) derrubaria o hook.
+    child?.on?.("error", () => {});
+    child?.unref?.();
+    return { status: "spawned" };
+  } catch (e) {
+    return { status: "failed", reason: errMsg(e) };
   }
 }
 

@@ -12,6 +12,29 @@ export type HookD1Result<T> = { ok: true; value: T } | { ok: false; error: strin
 export function isPermanentD1Error(e: unknown): boolean;
 export function d1HookFailureNotice(what: string, error: string, permanent: boolean): string;
 
+// #14977: alarme da máquina para erro permanente (espelho de scripts/lib/d1-locks-alarm.ts).
+export const D1_CLIENT_UNAVAILABLE_WHAT: string;
+export const D1_LOCKS_ALARM_THROTTLE_MS: number;
+export const D1_LOCKS_ALARM_SCRIPT: string;
+export function d1LocksAlarmFingerprint(host: string): string;
+export function d1LocksAlarmStampPathForHook(repoRoot: string): string;
+export function d1LocksAlarmThrottled(repoRoot: string, host: string, now?: number): boolean;
+export interface D1HookAlarmOutcome {
+  status: "spawned" | "throttled" | "skipped" | "failed";
+  reason?: string;
+}
+export function d1HookPermanentAlarm(
+  repoRoot: string,
+  what: string,
+  error: string,
+  opts?: {
+    env?: Record<string, string | undefined>;
+    host?: string;
+    now?: number;
+    spawnFn?: (cmd: string, args: string[], opts: Record<string, unknown>) => unknown;
+  },
+): D1HookAlarmOutcome;
+
 export function mergeLockD1Name(repo: string): string;
 export function mergeGrantConsumedD1Name(grant: { grantedBy: string; grantedTo: string; grantedAt: string }): string;
 export function combineWithD1LockHolders<T extends string | null | undefined>(

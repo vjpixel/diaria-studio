@@ -122,6 +122,7 @@ import {
   MERGE_GRANT_CONSUMED_D1_TTL_MS,
   d1ClaimOnce,
   d1HookFailureNotice,
+  d1HookPermanentAlarm,
   d1LocksClientForHook,
   d1ReadMergeGrant,
   mergeGrantConsumedD1Name,
@@ -567,6 +568,23 @@ export function consumeGrantUnderLock(
 }
 
 /**
+ * #14977: dispara o alarme da máquina (erro permanente do D1) e registra o
+ * desfecho no run-log (`d1_hook_permanent_alarm`). Nunca lança.
+ */
+function alarmD1PermanentFromConsumeHook(repoRoot, what, error, env, alarmFn) {
+  let alarm;
+  try {
+    alarm = alarmFn(repoRoot, what, error, { env });
+  } catch (e) {
+    alarm = { status: "failed", reason: String(e?.message ?? e) };
+  }
+  appendHookRunLog(repoRoot, "consume-merge-grant", alarm?.status === "failed" ? "warn" : "info", "d1_hook_permanent_alarm", {
+    what,
+    ...alarm,
+  });
+}
+
+/**
  * #12842: marca no D1 o consumo de cada concessão em `grants` — visível a
  * toda máquina sem esperar o sync de data/sessions/. O guard
  * (`block-gh-pr-merge-subagent.mjs`) trata a concessão marcada como
@@ -574,9 +592,19 @@ export function consumeGrantUnderLock(
  * consumo local continua valendo. `"already"` = a marca já existia, ou seja
  * CONSUMO DUPLO da mesma concessão: alarme `error` no run-log e stderr.
  * `env`/`fetchFn` são seams de teste (mesma resolução de `d1LocksClientForHook`).
+ * #14977: a 1ª escrita com erro PERMANENTE abre a issue de alarme da máquina
+ * (`d1HookPermanentAlarm`), uma vez por chamada; `alarmFn` é seam de teste.
  */
-export async function markConsumedGrantsInD1(repoRoot, sessionId, grants, env = process.env, fetchFn = undefined) {
+export async function markConsumedGrantsInD1(
+  repoRoot,
+  sessionId,
+  grants,
+  env = process.env,
+  fetchFn = undefined,
+  alarmFn = d1HookPermanentAlarm,
+) {
   if (grants.length === 0) return;
+  let alarmed = false;
   const d1 = d1LocksClientForHook(repoRoot, env, fetchFn);
   if (!d1.client) {
     if (d1.reason) {
@@ -595,6 +623,10 @@ export async function markConsumedGrantsInD1(repoRoot, sessionId, grants, env = 
         permanent: r.permanent,
       });
       process.stderr.write(`${d1HookFailureNotice("marca de consumo da concessão", r.error, r.permanent)}\n`);
+      if (r.permanent && !alarmed) {
+        alarmed = true;
+        alarmD1PermanentFromConsumeHook(repoRoot, "consume-merge-grant: marca de consumo da concessão", r.error, env, alarmFn);
+      }
     } else if (r.value === "already") {
       appendHookRunLog(repoRoot, "consume-merge-grant", "error", "merge_grant_double_consumed", { ...identity, sessionId });
       process.stderr.write(
@@ -612,9 +644,18 @@ export async function markConsumedGrantsInD1(repoRoot, sessionId, grants, env = 
  * concedente esteja na varredura (o guard exige, antes do merge): basta a
  * linha válida (`d1ReadMergeGrant`), dentro do TTL, sem consumo no registro da
  * beneficiária. `null` = nenhuma, ou o D1 não respondeu (rastro no run-log).
- * `env`/`fetchFn` são seams de teste.
+ * `env`/`fetchFn` são seams de teste. #14977: leitura com erro PERMANENTE abre
+ * a issue de alarme da máquina (`alarmFn`, seam de teste).
  */
-export async function findLiveMergeGrantInD1ForHook(repoRoot, sessionId, repo, now = Date.now(), env = process.env, fetchFn = undefined) {
+export async function findLiveMergeGrantInD1ForHook(
+  repoRoot,
+  sessionId,
+  repo,
+  now = Date.now(),
+  env = process.env,
+  fetchFn = undefined,
+  alarmFn = d1HookPermanentAlarm,
+) {
   const d1 = d1LocksClientForHook(repoRoot, env, fetchFn);
   if (!d1.client) return null;
   const r = await d1ReadMergeGrant(d1.client, sessionId, repo);
@@ -623,6 +664,9 @@ export async function findLiveMergeGrantInD1ForHook(repoRoot, sessionId, repo, n
       error: r.error,
       permanent: r.permanent,
     });
+    if (r.permanent) {
+      alarmD1PermanentFromConsumeHook(repoRoot, "consume-merge-grant: concessão de merge", r.error, env, alarmFn);
+    }
     return null;
   }
   const grant = r.value;
