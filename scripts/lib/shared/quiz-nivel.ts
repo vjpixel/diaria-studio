@@ -10,7 +10,8 @@
  * resultado (inclusive o das rodadas extras). Nada pessoal é gravado: o
  * registro é montado por ALLOWLIST (nível, acertos, total, rodada, um id de
  * sessão aleatório gerado no navegador, a marca de teste do editor e, desde
- * 05/12/2026, a autoavaliação e as respostas da rodada). A data
+ * 05/12/2026, a autoavaliação e as respostas da rodada; desde 07/12/2026,
+ * as UTMs da visita e o domínio de onde a pessoa veio). A data
  * e a hora são as do servidor, não as do navegador.
  *
  * A marca `dono` vem da própria página (o editor abre uma vez
@@ -115,6 +116,39 @@ export interface QuizNivelRecord {
    * escolhida (0 = A … 3 = D), 1 se acertou]. Mede a dificuldade de cada
    * pergunta. Ausente nos registros de antes de 05/12/2026. */
   respostas?: QuizNivelResposta[];
+  /** De onde a pessoa veio (pedido do editor em 07/12/2026): as UTMs da
+   * visita e, sem UTM, o domínio do `document.referrer`. Só texto curto de
+   * campanha, nada pessoal. Ausente nos registros de antes disso. */
+  origem?: QuizNivelOrigem;
+}
+
+/** Campos de origem: `src` (utm_source), `meio` (utm_medium), `campanha`
+ * (utm_campaign), `conteudo` (utm_content) e `ref` (domínio de onde veio). */
+export interface QuizNivelOrigem {
+  src?: string;
+  meio?: string;
+  campanha?: string;
+  conteudo?: string;
+  ref?: string;
+}
+
+const ORIGEM_CAMPOS = ["src", "meio", "campanha", "conteudo", "ref"] as const;
+/** Valor de UTM ou domínio: letras, números, `.`, `_`, `-` e `+`, até 60. */
+const ORIGEM_RE = /^[A-Za-z0-9._+-]{1,60}$/;
+
+/** Valida a origem por allowlist. `null` se vier com forma errada; campo
+ * fora do padrão invalida o corpo (a página só manda valores limpos). */
+function parseOrigem(v: unknown): QuizNivelOrigem | null {
+  const o = obj(v);
+  if (!o) return null;
+  const out: QuizNivelOrigem = {};
+  for (const k of ORIGEM_CAMPOS) {
+    const x = o[k];
+    if (x === undefined) continue;
+    if (typeof x !== "string" || !ORIGEM_RE.test(x)) return null;
+    out[k] = x;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 export type QuizNivelResposta = [number, number, 0 | 1];
@@ -175,7 +209,7 @@ export type QuizNivelBuild =
 export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBuild {
   const o = obj(body);
   if (!o) return { ok: false, reason: "invalid_body" };
-  const { nivel, acertos, total, rodada, sessao, dono, auto, respostas } = o;
+  const { nivel, acertos, total, rodada, sessao, dono, auto, respostas, origem } = o;
   if (!isInt(total) || total < 1 || total > 100) return { ok: false, reason: "invalid_body" };
   if (!isInt(acertos) || acertos < 0 || acertos > total) return { ok: false, reason: "invalid_body" };
   if (!isInt(rodada) || rodada < 1 || rodada > 20) return { ok: false, reason: "invalid_body" };
@@ -189,6 +223,12 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
     const r = parseRespostas(respostas);
     if (!r || r.length > total) return { ok: false, reason: "invalid_body" };
     resp = r;
+  }
+  let orig: QuizNivelOrigem | undefined;
+  if (origem !== undefined) {
+    const r = parseOrigem(origem);
+    if (!r) return { ok: false, reason: "invalid_body" };
+    orig = r;
   }
   return {
     ok: true,
@@ -205,6 +245,7 @@ export function buildQuizNivelRecord(body: unknown, nowMs: number): QuizNivelBui
       dono,
       ...(auto !== undefined ? { auto } : {}),
       ...(resp ? { respostas: resp } : {}),
+      ...(orig ? { origem: orig } : {}),
     },
   };
 }
@@ -231,6 +272,7 @@ export function parseQuizNivelRecord(x: unknown): QuizNivelRecord | null {
   if (!isInt(o.acertos) || !isInt(o.total) || !isInt(o.rodada)) return null;
   if (typeof o.sessao !== "string" || typeof o.dono !== "boolean") return null;
   const resp = o.respostas === undefined ? undefined : parseRespostas(o.respostas);
+  const orig = o.origem === undefined ? null : parseOrigem(o.origem);
   return {
     v: QUIZ_NIVEL_RECORD_VERSION,
     criado_em: o.criado_em,
@@ -244,6 +286,7 @@ export function parseQuizNivelRecord(x: unknown): QuizNivelRecord | null {
     dono: o.dono,
     ...(isAuto(o.auto) ? { auto: o.auto } : {}),
     ...(resp ? { respostas: resp } : {}),
+    ...(orig ? { origem: orig } : {}),
   };
 }
 
