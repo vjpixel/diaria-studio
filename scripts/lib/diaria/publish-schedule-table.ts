@@ -13,7 +13,8 @@
  * real de cada destino). Destino do vertical ainda sem registro (a Parte B roda depois
  * do Stage 5, #12591) entra com o horário CONFIGURADO (`publishing.shorts.schedule`,
  * #12250), marcado `previsto`; o repost da página do LinkedIn, planejado só na
- * Parte B, sai `Parte B`. Rede sem post daquele tipo: `—`.
+ * Parte B, sai `Parte B`. Rede sem post daquele tipo: `—`. Edição sem vídeo
+ * (`noVideo`, #15056): destino sem registro fica `—`, sem `previsto`.
  *
  * Também acusa, por conta, os pares a menos de 2 h (espaçamento mínimo do
  * #10819), contando o vertical e o 4º post do perfil pessoal do LinkedIn
@@ -133,6 +134,12 @@ export function buildScheduleTable(input: {
   shorts: unknown;
   /** Conteúdo de `_internal/06-linkedin-personal.json` (ou `null`/ausente). */
   linkedinPersonal?: unknown;
+  /**
+   * #15056: edição sem vídeo (`_internal/no-video.json`, #11125). Sem vertical
+   * a publicar, o horário configurado não vira célula `previsto` (nem `Parte
+   * B`) e não entra no espaçamento; destino já registrado segue exibido.
+   */
+  noVideo?: boolean;
   minGapMinutes?: number;
 }): ScheduleTable {
   const gap = (input.minGapMinutes ?? DEFAULT_MIN_GAP_MINUTES) * 60_000;
@@ -174,6 +181,7 @@ export function buildScheduleTable(input: {
   for (const v of verticalDestinationTimes(input.config, input.aammdd)) {
     const r = row(verticalRowAccount(v.destination, shortsCfg.instagramAuthorPage));
     const real = recorded.get(v.destination);
+    if (real === undefined && input.noVideo) continue;
     if (real !== undefined) r.cells.vertical = { text: brtHHMM(real), at: real };
     else if (v.hhmm) {
       const at = brtInstant(input.aammdd, v.hhmm);

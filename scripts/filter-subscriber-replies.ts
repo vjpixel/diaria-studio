@@ -100,6 +100,11 @@
  *
  *   npx tsx scripts/filter-subscriber-replies.ts --in pass.json --record-clarice-drafted data/clarice-replies/drafted.json --thread-ids a,b
  *
+ * #15038: o aviso "priority_optin não confirmado" do "quero" também se
+ * apaga quando o opt-in já está gravado no store (`clarice-quero-optin.ts`),
+ * consultado só para leitura (`--clarice-db` troca o caminho; store ausente =
+ * só a triagem conta, como antes).
+ *
  * Exit: 0 (sempre — é filtro, não gate; o draft+gate é no playbook).
  */
 
@@ -123,6 +128,9 @@ import {
   type ReplyKind,
   type TriagePlan,
 } from "./lib/clarice-replies-classify.ts";
+import type { DatabaseSync } from "node:sqlite";
+import { DEFAULT_DB_PATH as CLARICE_DB_DEFAULT, openClariceDbReadOnly } from "./lib/clarice-db.ts";
+import { resolveOptinEmail } from "./clarice-optin.ts";
 
 export interface CapturedReply {
   message_id?: string;
@@ -297,6 +305,46 @@ export interface ClariceNewsReply {
    * descartado pelo editor não volta a cada edição da janela de 14 dias.
    */
   alreadyDrafted?: boolean;
+  /**
+   * #15038: o `priority_optin` do remetente já está gravado no store
+   * (`clarice-quero-optin.ts` ou `clarice-optin.ts add`), mesmo sem plano de
+   * triagem aplicado. Ausente = não consultado ou não gravado: o aviso de
+   * opt-in segue (lado seguro).
+   */
+  priority_optin_recorded?: boolean;
+}
+
+/**
+ * #15038: o opt-in desta resposta está confirmado — por um plano de triagem
+ * aplicado (`triaged_in`) ou pela tabela `priority_optin` do store.
+ */
+export function hasConfirmedClariceOptin(r: ClariceNewsReply): boolean {
+  return Boolean(r.triaged_in) || r.priority_optin_recorded === true;
+}
+
+/**
+ * #15038: marca `priority_optin_recorded` nos "quero" cujo remetente o
+ * `isOptedIn` reconhece. Puro (devolve cópias); só "quero" é consultado.
+ */
+export function markClariceRepliesOptedIn(
+  replies: readonly ClariceNewsReply[],
+  isOptedIn: (email: string) => boolean,
+): ClariceNewsReply[] {
+  return replies.map((r) => {
+    if (r.kind !== "quero") return { ...r };
+    const email = extractEmail(r.from ?? "").trim().toLowerCase();
+    return email && isOptedIn(email) ? { ...r, priority_optin_recorded: true } : { ...r };
+  });
+}
+
+/**
+ * #15038: consulta ao `priority_optin` do store da Clarice, com a mesma
+ * resolução Gmail-normalizada que o `add` usa (`resolveOptinEmail`, #2861):
+ * o e-mail gravado pode ser a forma canônica do store, não o remetente literal.
+ */
+export function priorityOptinChecker(db: DatabaseSync): (email: string) => boolean {
+  const has = db.prepare("SELECT 1 FROM priority_optin WHERE email = ?");
+  return (email) => Boolean(has.get(email)) || Boolean(has.get(resolveOptinEmail(db, email).email));
 }
 
 /**
@@ -813,6 +861,8 @@ export function filterSubscriberReplies(
     clariceTriagePlans?: readonly TriagePlan[];
     /** #14764: chaves (`capturedReplyKey`) do ledger de rascunhos da Clarice (`loadClariceDraftLedger`). */
     clariceDraftedKeys?: Iterable<string>;
+    /** #15038: o remetente já tem `priority_optin` no store (`priorityOptinChecker`). */
+    isClariceOptedIn?: (email: string) => boolean;
   } = {},
 ): FilterResult {
   const draftedKeys = new Set(opts.clariceDraftedKeys ?? []);
@@ -828,9 +878,12 @@ export function filterSubscriberReplies(
   const humanReplies = threads.filter((t) => !isAlreadyProcessed(t) && passesSenderAndSubjectChecks(t));
   // #12947: resposta à Clarice News sai antes do check de `to` — senão o
   // `pixel@` sem assunto de campanha da diária a jogava em droppedByTo.
-  const clariceReplies = markClariceRepliesTriaged(
+  const triagedClarice = markClariceRepliesTriaged(
     humanReplies.filter(isClariceNewsReply).map(toClariceNewsReply),
     opts.clariceTriagePlans ?? [],
+  );
+  const clariceReplies = (
+    opts.isClariceOptedIn ? markClariceRepliesOptedIn(triagedClarice, opts.isClariceOptedIn) : triagedClarice
   ).map((r) => {
     const k = capturedReplyKey(r);
     return k !== null && draftedKeys.has(k) ? { ...r, alreadyDrafted: true } : r;
@@ -904,8 +957,8 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
   ];
   for (const r of selectClariceDraftReplies(clariceReplies)) {
     lines.push(`  📝 Rascunhar confirmação de prioridade: ${r.from} — ${r.subject}`);
-    if (!r.triaged_in) lines.push(
-      `  ⚠️ ${r.from}: priority_optin não confirmado pela triagem; gravar com clarice-quero-optin.ts antes de rascunhar (#15022) e nunca enviar sem ele.`,
+    if (!hasConfirmedClariceOptin(r)) lines.push(
+      `  ⚠️ ${r.from}: priority_optin não confirmado (nem pela triagem nem no store); gravar com clarice-quero-optin.ts antes de rascunhar (#15022) e nunca enviar sem ele.`,
     );
   }
   // #14764: rascunho já criado numa passada anterior — sem rascunho novo, numa linha só.
@@ -913,10 +966,10 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
     (r) => r.kind === "quero" && r.alreadyRepliedByEditor !== true && r.alreadyDrafted === true,
   );
   if (drafted.length > 0) {
-    const untriaged = drafted.filter((r) => !r.triaged_in).length;
+    const untriaged = drafted.filter((r) => !hasConfirmedClariceOptin(r)).length;
     lines.push(
       `  🗂️ ${drafted.length} "quero" com confirmação já rascunhada em passada anterior (${CLARICE_DRAFT_LEDGER_DEFAULT}), sem rascunho novo: ${drafted.map((r) => r.from).join(", ")}` +
-        (untriaged > 0 ? ` — ${untriaged} sem priority_optin confirmado pela triagem: conferir com clarice-optin.ts list antes de enviar` : ""),
+        (untriaged > 0 ? ` — ${untriaged} sem priority_optin confirmado (nem pela triagem nem no store): conferir com clarice-optin.ts list antes de enviar` : ""),
     );
   }
   const pending = clariceReplies.filter((r) => !r.triaged_in);
@@ -956,7 +1009,7 @@ function main(): void {
   const inArg = values["in"];
   if (!inArg) {
     console.error(
-      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>]\n" +
+      "Uso: filter-subscriber-replies.ts --in <captured-replies.json> [--campaign-subjects <extra.json>] [--exclude-captured <a.json>[,<b.json>...]] [--clarice-triage-dir <dir>] [--clarice-drafted-ledger <drafted.json>] [--clarice-db <clarice-users.db>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-processed <ledger.json> [--thread-ids <a,b>]\n" +
         "     filter-subscriber-replies.ts --in <pass.json> --record-clarice-drafted <drafted.json> --thread-ids <a,b>",
     );
@@ -1116,12 +1169,43 @@ function main(): void {
       `⚠️  ledger de rascunhos da Clarice ilegível (${draftedPath}): ${(err as Error).message} — seguindo sem ele; conferir DRAFT na thread antes de rascunhar.`,
     );
   }
-  const result = filterSubscriberReplies(threads, {
-    campaignSubjects,
-    previouslyCaptured,
-    clariceTriagePlans,
-    clariceDraftedKeys,
-  });
+  // #15038: opt-in já gravado no store (clarice-quero-optin.ts) também conta
+  // como confirmado. Store ausente/ilegível: segue sem a consulta e o aviso
+  // de opt-in continua (lado seguro).
+  const clariceDbArg = values["clarice-db"];
+  const clariceDbPath =
+    typeof clariceDbArg === "string" && clariceDbArg ? resolve(ROOT, clariceDbArg) : CLARICE_DB_DEFAULT;
+  let clariceDb: DatabaseSync | null = null;
+  let isClariceOptedIn: ((email: string) => boolean) | undefined;
+  if (existsSync(clariceDbPath)) {
+    try {
+      clariceDb = openClariceDbReadOnly(clariceDbPath);
+      const check = priorityOptinChecker(clariceDb);
+      isClariceOptedIn = (email) => {
+        try {
+          return check(email);
+        } catch {
+          return false;
+        }
+      };
+    } catch (err) {
+      console.error(
+        `⚠️  store da Clarice ilegível (${clariceDbPath}): ${(err as Error).message} — opt-in de "quero" conferido só pela triagem.`,
+      );
+    }
+  }
+  let result: FilterResult;
+  try {
+    result = filterSubscriberReplies(threads, {
+      campaignSubjects,
+      previouslyCaptured,
+      clariceTriagePlans,
+      clariceDraftedKeys,
+      isClariceOptedIn,
+    });
+  } finally {
+    clariceDb?.close();
+  }
   console.log(JSON.stringify(result, null, 2));
   if (result.replies.length > 0) {
     // #8997: as duas contagens são mutuamente exclusivas (trivial tem

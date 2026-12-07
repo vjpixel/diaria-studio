@@ -617,7 +617,9 @@ export const NEXTAGS_EDICAO_UTM = {
 
 /**
  * #15001: comentário com palavra-chave (`QUIZ`, `AULA`) num post do Instagram
- * ou do TikTok vira DM da NexTags com o link do quiz ou da aula. Um emissor por
+ * vira DM da NexTags com o link do quiz ou da aula. O TikTok tem link e emissor
+ * prontos, mas em 07/12/2026 o painel da NexTags só automatizava comentário do
+ * Instagram (#15049): o emissor de TikTok não recebe clique até isso mudar. Um emissor por
  * palavra e por rede: `utm_source` é a rede, `utm_medium` o mesmo `nextags` do
  * #14918 e `utm_campaign` a palavra, para o clique não colapsar com a captação
  * nem com a mensagem "edição". O link mora no painel da NexTags: o editor cola o
@@ -1216,7 +1218,10 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
         `diar.ia.br${NEXTAGS_KEYWORD_LINKS[keyword].path}. O link mora no painel da NexTags; \`nextagsKeywordLink\` monta a URL. ` +
         (keyword === "quiz"
           ? "Leva ao quiz, não ao cadastro da diária; o quiz repassa as UTMs ao link da aula."
-          : "Leva à inscrição da aula (formulário do Kit dos cursos, que recebe a URL com as UTMs no referrer), não ao cadastro da diária."),
+          : "Leva à inscrição da aula (formulário do Kit dos cursos, que recebe a URL com as UTMs no referrer), não ao cadastro da diária.") +
+        (source === "tiktok"
+          ? " Sem automação de comentário do TikTok no painel da NexTags em 07/12/2026 (#15049): link pronto, ainda sem DM que o entregue."
+          : ""),
       status: "ativo" as const,
       noSignupExpected: true as const,
     })),
