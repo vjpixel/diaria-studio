@@ -40,7 +40,8 @@
  * transitória (rede, timeout, HTTP 5xx/429) → aviso de fallback; permanente
  * (HTTP 4xx como 401/403/404, `no such table`, resposta de réplica, envelope
  * inesperado) → aviso de ERRO de configuração, que não se resolve sozinho
- * (`d1FallbackWarning(..., permanent)`), e o chamador registra no run-log.
+ * (`d1FallbackWarning(..., permanent)`), e o chamador registra no run-log
+ * e abre a issue de alarme da máquina (`reportD1Failure`, #14953).
  * Parâmetros vão como string porque a REST documenta `params: string[]`; o
  * SQL faz `CAST`.
  */
@@ -48,6 +49,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseDotenv } from "dotenv";
 import { logEvent } from "./run-log.ts";
+import { openD1LocksPermanentAlarm } from "./d1-locks-alarm.ts";
 
 /** Tabela única de locks. `name` é o recurso; `holder` quem segura. */
 export const D1_LOCKS_SCHEMA_SQL =
@@ -704,13 +706,16 @@ export function d1FallbackWarning(what: string, error: string, permanent = false
 /**
  * Relata uma falha do D1 (`r.ok === false`): aviso em stderr (`warn`) e, se
  * o erro for permanente, um evento `error` no run-log (`d1_locks_permanent_error`)
- * — alarme que não depende de alguém ler o terminal. Transitório só avisa.
+ * e a issue de alarme da máquina (`openD1LocksPermanentAlarm`, #14953) —
+ * alarme que não depende de alguém ler o terminal. Transitório só avisa.
+ * Fail-soft: o alarme nunca lança nem impede o fallback local.
  */
 export function reportD1Failure(
   repoRoot: string | null,
   what: string,
   r: { error: string; permanent: boolean },
   warn: (msg: string) => void,
+  alarm: (repoRoot: string, what: string, error: string) => unknown = openD1LocksPermanentAlarm,
 ): void {
   warn(d1FallbackWarning(what, r.error, r.permanent));
   if (r.permanent && repoRoot) {
@@ -725,5 +730,10 @@ export function reportD1Failure(
       },
       repoRoot,
     );
+    try {
+      alarm(repoRoot, what, r.error);
+    } catch {
+      // Fail-soft (#14953): o alarme nunca derruba o fallback local.
+    }
   }
 }

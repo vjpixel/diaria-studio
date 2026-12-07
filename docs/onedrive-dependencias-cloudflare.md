@@ -188,8 +188,9 @@ orçamento.
      (`.claude/hooks/lib/d1-locks.mjs`). Quando o D1 responde, ele decide
      (o arquivo é espelho e não veta); quando não responde, o arquivo é o
      fallback, com aviso. Erro permanente (HTTP 4xx, tabela ausente,
-     réplica) vira ERRO no stderr e `d1_locks_permanent_error` no run-log,
-     em vez do aviso de queda passageira. Liga quando
+     réplica) vira ERRO no stderr, `d1_locks_permanent_error` no run-log e
+     uma issue de alarme por máquina (`scripts/lib/d1-locks-alarm.ts`,
+     #14953), em vez do aviso de queda passageira. Liga quando
      `platform.config.json` → `d1_locks.database_id` é preenchido
      (`scripts/d1-locks-setup.ts`). A autorização de uso único do vídeo
      (`video-publish-authorization.ts`) ficou fora: já recusa consumo de
