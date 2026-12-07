@@ -238,6 +238,17 @@ describe("collectHubSources (#4558 Parte A)", () => {
     assert.match(warnings[0], /sem slug resolvível/);
   });
 
+  it("broadcast Kit public:false sem slug é pulado sem warning; sem slug e public:true segue avisando — #15027", () => {
+    const posts: RawCachedPost[] = [
+      { title: "Claude na semana: Claude chega ao Apple Watch", status: "confirmed", publish_date: 1753000000, public: false },
+      { title: "Anthropic lança algo real", status: "confirmed", publish_date: 1753000001, public: true },
+    ];
+    const { rows, warnings } = collectHubSources(posts, PATTERN);
+    assert.deepEqual(rows, []);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /sem slug resolvível: "Anthropic lança algo real"/);
+  });
+
   it("post confirmado e casado sem publish_date vira warning, não drop mudo (e não entra com date vazio)", () => {
     const posts: RawCachedPost[] = [{ slug: "sem-data", title: "Claude faz algo", status: "confirmed" }];
     const { rows, warnings } = collectHubSources(posts, PATTERN);

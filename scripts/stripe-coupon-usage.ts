@@ -26,7 +26,7 @@
  *   Resumo por cupom no stdout.
  */
 
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -318,10 +318,15 @@ async function main(): Promise<void> {
  */
 export function isMainModule(argv1: string | undefined, moduleUrl: string): boolean {
   if (argv1 == null) return false;
-  return (
-    resolve(argv1).toLowerCase() ===
-    resolve(fileURLToPath(moduleUrl)).toLowerCase()
-  );
+  const modulePath = fileURLToPath(moduleUrl);
+  if (resolve(argv1).toLowerCase() === resolve(modulePath).toLowerCase()) return true;
+  // #15026: invocado por caminho com symlink/junction — `import.meta.url` já
+  // vem resolvido pelo Node, `argv1` não. Compara os caminhos reais.
+  try {
+    return realpathSync(argv1).toLowerCase() === realpathSync(modulePath).toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
