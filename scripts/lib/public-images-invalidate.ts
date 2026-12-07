@@ -30,6 +30,7 @@ export function publicImageKeysForPosition(pos: number): string[] {
     hero2x1KeyFor(d),
     ...(pos === 1 ? [D1_PLAY_IMAGE_KEY] : []),
     `${d}_4x5`,
+    `${d}_carousel_cover`, // #14893: capa do carrossel com o indicador, derivada do card 4:5
     ...CAROUSEL_SLIDE_SLOTS.map((slot) => `${d}_carousel_${slot}`),
     d,
   ];

@@ -71,8 +71,21 @@ describe("#9678 — Stage 4 sobe os preview servers DESANEXADOS do harness", () 
   });
 
   it("os DOIS Artifacts (newsletter e social) são publicados no §4b", () => {
-    assert.match(text, /Artifact\(file_path: "\{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html"/);
-    assert.match(text, /Artifact\(file_path: "\{EDITION_DIR\}\/_internal\/social-preview-embedded\.html"/);
+    // #15018: o file_path é o caminho REAL (data/ é junção para o Drive e a
+    // tool Artifact recusa o caminho que passa por ela). O teste trava os dois
+    // Artifacts E que cada placeholder sai do realpath do arquivo certo.
+    assert.match(text, /Artifact\(file_path: "\{newsletter_embedded_realpath\}"/);
+    assert.match(text, /Artifact\(file_path: "\{social_embedded_realpath\}"/);
+    assert.match(
+      text,
+      /realpathSync\.native\(process\.argv\[1\]\)\)" \{EDITION_DIR\}\/_internal\/newsletter-final-embedded\.html` → `\{newsletter_embedded_realpath\}`/,
+      "o realpath da newsletter deve ser resolvido sobre newsletter-final-embedded.html",
+    );
+    assert.match(
+      text,
+      /\{EDITION_DIR\}\/_internal\/social-preview-embedded\.html` → `\{social_embedded_realpath\}`/,
+      "o realpath do social deve ser resolvido sobre social-preview-embedded.html",
+    );
     assert.match(text, /SEMPRE os DOIS/, "o playbook deve dizer explicitamente que os dois Artifacts são obrigatórios");
   });
 });

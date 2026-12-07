@@ -66,6 +66,7 @@ import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import { CONFIG } from "./lib/config.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -133,6 +134,7 @@ import {
   type UseMelhorReadyPlan,
 } from "./lib/use-melhor-dispatch.ts"; // #9568 — 4º post (USE MELHOR)
 import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts"; // #12584 — slides do carrossel diário (#6005)
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893 — capa do carrossel com o indicador
 import {
   enqueueLinkedInDocumentOrCarousel,
   linkedInDailyIdempotencyKey,
@@ -1475,7 +1477,9 @@ async function main(): Promise<number | void> {
     if (existsSync(imgCachePath)) {
       try {
         const imgCache = JSON.parse(readFileSync(imgCachePath, "utf8")) as ImageCacheFile;
-        carouselUrlsByDestaque[d] = resolveCarouselImageUrls(imgCache.images, d);
+        // #14893: o documento PDF desliza — capa com o indicador quando o flag
+        // está ligado. A imagem única (`imageUrl`, abaixo) segue o `d{N}_4x5` sem seta.
+        carouselUrlsByDestaque[d] = resolveCarouselImageUrls(imgCache.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() });
         const entry = imgCache.images?.[d];
         // #4293: card 4:5 (com título) > 1:1 legado — mesma precedência do
         // Instagram/Twitter-X. no_image continua lido da chave base (entry) abaixo.
@@ -1552,6 +1556,7 @@ async function main(): Promise<number | void> {
           destaque: d as "d1" | "d2" | "d3",
           platform: "linkedin",
           dayOffsetOverride,
+          noVideo: isNoVideoEdition(editionDir), // #15025
         });
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -1737,6 +1742,7 @@ async function main(): Promise<number | void> {
                 destaque: "um",
                 platform: "linkedin",
                 dayOffsetOverride,
+                noVideo: isNoVideoEdition(editionDir), // #15025
               });
             } catch (e) {
               scheduleError = e instanceof Error ? e.message : String(e);

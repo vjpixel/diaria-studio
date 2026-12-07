@@ -94,6 +94,7 @@ import { extractSection, extractDestaqueBlock, assertNoScaffolding } from "./lib
 import { toSocialPostText } from "./lib/social-post-text.ts"; // #10441 — X não renderiza markdown
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { tagEditionUrlInText } from "./lib/edition-url.ts"; // #4295 — UTM per-channel na URL já resolvida
 import { TWITTER_EDITION_UTM } from "./lib/shared/utm-registry.ts"; // #4295
 import {
@@ -335,6 +336,8 @@ export function prepTwitterPosts(
   const editionDate = opts.editionDate ?? deriveEditionDate(editionDir);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const gateConfig: any = opts.config ?? JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
+  // #15025: edição sem vídeo não tem vertical, então nada desvia dele.
+  const noVideo = isNoVideoEdition(editionDir);
   const twitterGateConfig = gateConfig?.publishing?.social?.twitter;
   if (twitterGateConfig?.enabled === false) {
     return { enabled: false, published_path: null, posts: [], skipped: [], skipped_image: [] };
@@ -456,6 +459,7 @@ export function prepTwitterPosts(
       destaque: d as "d1" | "d2" | "d3",
       platform: "twitter",
       now: opts.now,
+      noVideo, // #15025
     });
 
     const { images, reason: imageReason } = resolveTwitterImages(editionDir, d, editionDate);
@@ -506,7 +510,7 @@ export function prepTwitterPosts(
     } else if (umText) {
       let dueAt: string | null = null;
       try {
-        dueAt = computeScheduledAt({ config: gateConfig, editionDate, destaque: "um", platform: "twitter", now: opts.now });
+        dueAt = computeScheduledAt({ config: gateConfig, editionDate, destaque: "um", platform: "twitter", now: opts.now, noVideo });
       } catch (e: any) {
         // Erro de agendamento = falha real (mesmo peso dos destaques): grava
         // `failed` no store em vez de só pular — vira sinal do invariante pós-dispatch.

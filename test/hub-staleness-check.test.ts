@@ -157,6 +157,29 @@ describe("findStaleHubEditions (#4924)", () => {
     assert.ok(warnings.some((w) => w.startsWith("[anthropic-claude]") && /sem slug resolvível/.test(w)));
   });
 
+  it("broadcast Kit public:false sem slug (Claude na semana, Retrospectiva) não gera warning — #15027", () => {
+    // Casos reais da edição 261208: os 3 broadcasts que o aviso listava,
+    // normalizados como `normalizeKitBroadcast` entrega (sem public_url →
+    // sem slug, `public: false`).
+    const posts: RawCachedPost[] = [
+      { title: "Claude na semana: Claude chega ao Apple Watch", status: "confirmed", publish_date: 1_796_550_000, public: false },
+      {
+        title: "Retrospectiva de novembro: Anthropic chega à bolsa no mês mais agitado da sua história",
+        status: "confirmed",
+        publish_date: 1_796_460_000,
+        public: false,
+      },
+      { title: "Seu Claude sabota tarefas? A Anthropic diz que não", status: "confirmed", publish_date: 1_796_000_000, public: false },
+    ];
+    const { stale, warnings } = findStaleHubEditions(posts, {}, NO_OVERRIDES);
+    assert.deepEqual(stale, []);
+    assert.equal(
+      warnings.filter((w) => /sem slug resolvível/.test(w)).length,
+      0,
+      `não devia avisar slug ausente de broadcast não público: ${warnings.join(" | ")}`,
+    );
+  });
+
   it("múltiplas edições faltantes ordenam por data crescente, depois hubSlug", () => {
     const posts: RawCachedPost[] = [
       { slug: "b-later", title: "OpenAI atualiza o ChatGPT", status: "confirmed", publish_date: Date.UTC(2026, 7, 9, 12) / 1000 },

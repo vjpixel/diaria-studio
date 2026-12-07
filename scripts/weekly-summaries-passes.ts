@@ -16,7 +16,11 @@
  *              `summary` e revalida. Três fontes:
  *                --suggestions S.json  sugestões que o top-level coletou do MCP
  *                                      `mcp__clarice__correct_text`, 1 chamada
- *                                      por resumo, serial: { "<url>": [ {from,to}, ... ] }
+ *                                      por resumo, serial: { "<url>": [ {from,to}, ... ] },
+ *                                      mais a sonda de erro conhecido (#15007)
+ *                                      em "__probe__" (texto: `probe-text`);
+ *                                      sonda vazia = falha registrada, sonda
+ *                                      ausente = exit 2
  *                --rest                fallback REST (`CLARICE_API_KEY`), mesmo
  *                                      engine do `clarice-correct.ts` (#1329)
  *                --failed "motivo"     MCP e REST fora: registra a falha e
@@ -53,6 +57,7 @@
  *   npx tsx scripts/weekly-summaries-passes.ts clarice   --path {06-summaries.json} --suggestions {S.json}
  *   npx tsx scripts/weekly-summaries-passes.ts clarice   --path {06-summaries.json} --rest
  *   npx tsx scripts/weekly-summaries-passes.ts clarice   --path {06-summaries.json} --failed "MCP e REST fora"
+ *   npx tsx scripts/weekly-summaries-passes.ts probe-text   # texto da sonda para o MCP (#15007)
  *
  * Exit codes: 0 ok · 1 algum resumo final não passa na validação · 2 args/IO/estado inválido.
  */
@@ -64,6 +69,9 @@ import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import {
   withClariceRetry,
   assertClariceProbeDetects,
+  CLARICE_MCP_PROBE_KEY,
+  CLARICE_PROBE_TEXT,
+  judgeMcpProbe,
   type RetryPolicy,
   DEFAULT_RETRY_POLICY,
 } from "./lib/diaria/clarice-correct-engine.ts";
@@ -286,6 +294,41 @@ export async function runClariceRest(
   return { ok: true, ...applyClarice(data, byUrl, "rest") };
 }
 
+/**
+ * Caminho MCP (`--suggestions`, #15007): as sugestões que o top-level coletou
+ * de `mcp__clarice__correct_text`, com a sonda de erro conhecido sob
+ * `CLARICE_MCP_PROBE_KEY`. Mesma regra do REST (#14849): sonda com 0
+ * sugestões é o serviço respondendo sem revisar, e vira `clarice: "falhou"`
+ * (texto humanizado mantido), nunca "resumos sem erro". Sonda ausente com item
+ * a corrigir é erro de uso (lança): o lote não prova revisão nenhuma.
+ */
+export function runClariceMcp(
+  data: WeeklySummariesFile,
+  byUrl: Record<string, unknown>,
+): { ok: true; applied: number; skipped: number } | { ok: false; reason: string } {
+  requireHumanized(data);
+  const pending = data.items.filter((it) => !isFinalized(it));
+  if (pending.length > 0) {
+    const verdict = judgeMcpProbe(byUrl[CLARICE_MCP_PROBE_KEY]);
+    if (verdict === "missing") {
+      throw new Error(
+        `sem a sonda de erro conhecido em "${CLARICE_MCP_PROBE_KEY}" (#15007): mande o texto de \`weekly-summaries-passes.ts probe-text\` ` +
+          `por mcp__clarice__correct_text e grave as sugestões nessa chave antes de aplicar o lote.`,
+      );
+    }
+    if (verdict === "empty") {
+      const reason = "MCP: sonda de erro conhecido voltou com 0 sugestões (#15007): a Clarice respondeu sem revisar";
+      markClariceFailed(data, reason);
+      return { ok: false, reason };
+    }
+  }
+  const missing = pending.filter((it) => !Array.isArray(byUrl[it.url])).map((it) => it.url);
+  if (missing.length > 0) {
+    throw new Error(`sem sugestões (nem lista vazia) para ${missing.length} resumo(s): ${missing.join(", ")} — a Clarice rodou em todos?`);
+  }
+  return { ok: true, ...applyClarice(data, byUrl as Record<string, ClariceSuggestion[]>, "mcp") };
+}
+
 /** Revalida o texto FINAL (`summary`) de cada item contra o título. */
 export function revalidate(data: WeeklySummariesFile): { title: string; url: string; problems: string[] }[] {
   return data.items
@@ -309,8 +352,13 @@ async function main(): Promise<number> {
   const { values, flags, positional } = parseArgs(process.argv.slice(2));
   const cmd = positional[0];
   const path = values.path;
+  if (cmd === "probe-text") {
+    // #15007: o texto exato da sonda, para o top-level mandar pelo MCP.
+    console.log(CLARICE_PROBE_TEXT);
+    return 0;
+  }
   if (!cmd || !path || !["snapshot", "humanized", "clarice"].includes(cmd)) {
-    console.error("uso: weekly-summaries-passes.ts {snapshot|humanized|clarice} --path {06-summaries.json} [--suggestions S.json | --rest | --failed motivo]");
+    console.error("uso: weekly-summaries-passes.ts {snapshot|humanized|clarice} --path {06-summaries.json} [--suggestions S.json | --rest | --failed motivo] · weekly-summaries-passes.ts probe-text");
     return 2;
   }
   let data: WeeklySummariesFile;
@@ -354,14 +402,12 @@ async function main(): Promise<number> {
         console.error('ERRO: --suggestions espera { "<url>": [ {from,to}, ... ] } (1 entrada por resumo)');
         return 2;
       }
-      const missing = data.items.filter((it) => !isFinalized(it) && !Array.isArray(byUrl[it.url])).map((it) => it.url);
-      if (missing.length > 0) {
-        console.error(`ERRO: sem sugestões (nem lista vazia) para ${missing.length} resumo(s): ${missing.join(", ")} — a Clarice rodou em todos?`);
-        return 2;
-      }
-      const r = applyClarice(data, byUrl, "mcp");
+      // Erro de uso (sonda ou item sem entrada) lança antes de mexer no
+      // arquivo e cai no catch abaixo (exit 2).
+      const r = runClariceMcp(data, byUrl);
       save(path, data);
-      console.log(`clarice (mcp): ${r.applied} sugestão(ões) aplicada(s), ${r.skipped} pulada(s) em ${path}`);
+      if (r.ok) console.log(`clarice (mcp): ${r.applied} sugestão(ões) aplicada(s), ${r.skipped} pulada(s) em ${path}`);
+      else console.error(`[weekly-summaries-passes] aviso: Clarice falhou (${r.reason}) — segue o texto humanizado; tente o --rest`);
       return report(data);
     }
     if (flags.has("rest")) {

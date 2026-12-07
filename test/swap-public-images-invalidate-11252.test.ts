@@ -94,6 +94,7 @@ describe("publicImageKeysForPosition (#11252)", () => {
       "d3",
       "d3_2x1",
       "d3_4x5",
+      "d3_carousel_cover", // #14893: capa do carrossel com o indicador, derivada do 4:5
       "d3_carousel_cta",
       "d3_carousel_p1",
       "d3_carousel_p2",

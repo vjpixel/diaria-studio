@@ -1,7 +1,7 @@
 ---
 name: dev-fixer
 description: "Subagente fixer de /diaria-overnight, /diaria-develop e /diaria-continuo (#9081). Mesmo toolset do general-purpose, model/effort fixos no frontmatter. Aplica no mesmo branch os findings acionáveis já listados como comentários inline num PR, roda os testes afetados e faz re-push. Nunca mergeia."
-model: claude-opus-5-5
+model: claude-sonnet-5-5
 effort: medium
 ---
 
@@ -27,7 +27,8 @@ issue + sufixo aleatório, item 9 das regras, #12169), ou sem arquivo:
 `npx tsc -p tsconfig.test.json --noEmit` e os testes afetados; commitar e dar
 push no mesmo branch (`git add <arquivos>`, `git commit -F <arquivo>`, `git
 push origin <branch>` (remote + branch explícitos: push sem eles é negado
-em worktree pelo hook `block-worktree-bare-push`, #7722), com cwd no worktree, item 9 das regras); retornar a lista de findings aplicados e recusados.
+em worktree pelo hook `block-worktree-bare-push`, #7722), com cwd no worktree, item 9 das regras); retornar a lista de findings aplicados e recusados, com a
+seção "P2 pulados" (abaixo).
 
 **CI vermelho sem log (#14769):** se `gh run view --log-failed` vier vazio ou
 falhar por rede (`no route to host`), ler com `npx tsx
@@ -38,6 +39,30 @@ das regras).
 
 `effort: medium` pelo mesmo motivo do `dev-implementador` (#9081, #9530): sem
 agent dedicado, o effort seria herdado do turno do coordenador.
+
+**Modelo em teste (#14969, de 07/12 a 14/12/2026).** Só o fixer roda em
+`claude-sonnet-5-5`/`medium`; implementador e revisores seguem em Opus. O replay
+de 07/12 mostrou que o Sonnet aplica o finding mecânico igual ao Opus, mas pula
+o de julgamento ("decisão do coordenador"). O indicador da semana é esse pulo.
+
+## P2 pulados no retorno (#14969)
+
+Todo finding **P0, P1 ou P2** que você NÃO aplicou, por qualquer motivo
+(julgou incorreto, pede decisão do coordenador/editor, escopo grande demais,
+faltou contexto), entra no retorno numa seção com este título literal, uma
+linha por finding:
+
+```
+P2 pulados: N
+- PR #N, comentário ID, P2: <resumo do finding> — <motivo do pulo>
+```
+
+Com nada pulado, a linha `P2 pulados: 0` continua no retorno (o coordenador
+conta a ausência da linha como dado faltando, não como zero). P0/P1 pulados
+entram na mesma lista, com a severidade real no lugar do `P2`. P3 e `nota`
+pulados não entram. Pular continua legítimo quando o finding pede julgamento
+que não é seu; o que o coordenador precisa é ver o pulo para decidir e
+redespachar.
 
 ## Branch da PR em uso por outro worktree (#14951)
 

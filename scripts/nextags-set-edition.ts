@@ -30,8 +30,8 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getAccount, setAccountField, type NextagsDeps } from "./lib/nextags.ts";
 import { nextagsEditionPermalink } from "./lib/shared/latest-edition-redirect.ts";
@@ -151,7 +151,7 @@ async function main(): Promise<void> {
   if (r.status === "skipped" && apiKey) console.error(`[nextags] AVISO: skipped (${r.reason})`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error(`[nextags] erro inesperado: ${err instanceof Error ? err.message : String(err)}`);
   });

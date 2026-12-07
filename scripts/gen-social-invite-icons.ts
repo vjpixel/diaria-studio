@@ -21,6 +21,7 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/cli-args.ts";
 import sharp from "sharp";
 import { COLORS } from "./lib/shared/design-tokens.ts";
 import { SOCIAL_INVITE_ICON_KEYS, SOCIAL_INVITE_ICON_PX } from "./lib/shared/encerramento-snippet.ts";
@@ -49,7 +50,7 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error(err);
     process.exit(1);

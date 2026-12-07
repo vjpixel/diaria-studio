@@ -39,6 +39,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/cli-args.ts";
 
 /** Executa o comando Doppler e retorna stdout; lança em exit code != 0. */
 export type DopplerRunner = (args: string[]) => string;
@@ -344,7 +345,8 @@ async function main() {
 // URL a partir de `argv[1]` (`file://${process.argv[1]}`) nunca bate nessa
 // plataforma — o script virava um no-op silencioso (exit 0, nada escrito).
 // `fileURLToPath` normaliza o lado da URL pro formato nativo do SO antes de
-// comparar (#5679).
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// comparar (#5679). O helper `isMainModule` faz isso e também resolve
+// symlink/junction no caminho de invocação (#15026).
+if (isMainModule(import.meta.url)) {
   void main();
 }

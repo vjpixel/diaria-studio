@@ -3,6 +3,7 @@
  * Substitui o pattern args[args.indexOf(flag)+1] que retorna args[0] quando flag ausente.
  */
 
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export interface ParsedArgs {
@@ -451,12 +452,26 @@ export function parseArgsWithTrueDefault(argv: string[]): Record<string, string>
  * de invocação usadas neste repo (tsx direto, path absoluto ou relativo, de
  * qualquer cwd) — Node absolutiza `process.argv[1]` do script de entrada de
  * forma consistente com `import.meta.url` em todos os casos verificados
- * (incl. Windows). A variante (d) nunca precisou da leniência extra na
+ * (incl. Windows), exceto quando o caminho passa por symlink/junction
+ * (#15026, tratado pelo fallback com `realpathSync` abaixo). A variante (d) nunca precisou da leniência extra na
  * prática: sob essas formas de invocação a comparação estrita já é sempre
  * verdadeira quando o sufixo bateria.
  */
 export function isMainModule(importMetaUrl: string): boolean {
   const argv1 = process.argv[1];
   if (!argv1) return false;
-  return fileURLToPath(importMetaUrl) === argv1;
+  const modulePath = fileURLToPath(importMetaUrl);
+  if (modulePath === argv1) return true;
+  // #15026: o Node resolve symlinks/junctions do script de entrada ao montar
+  // `import.meta.url` (sem `--preserve-symlinks-main`), mas `process.argv[1]`
+  // fica com o caminho digitado. Rodado por um caminho que passa por junction
+  // (Windows) ou symlink, a comparação estrita dava falso e o script saía 0
+  // sem fazer nada. Fallback: comparar os dois caminhos já resolvidos. Só
+  // roda quando a estrita falha; caminho inexistente (argv1 de REPL/teste
+  // sintético) cai no catch e segue falso.
+  try {
+    return realpathSync(argv1) === realpathSync(modulePath);
+  } catch {
+    return false;
+  }
 }

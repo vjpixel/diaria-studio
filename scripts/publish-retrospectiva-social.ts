@@ -197,6 +197,8 @@ import {
   retrospectivaCoverFontSize,
   retrospectivaCoverTitleFits,
   retrospectivaCardPaths,
+  retrospectivaCarouselCoverPath,
+  retrospectivaSwipeCarousel,
   type RetrospectivaCardSet,
 } from "./lib/mensal/retrospectiva-cards.ts";
 import {
@@ -577,10 +579,15 @@ export async function dispatchRetrospectivaFacebookPage(
   });
 }
 
-/** Pura: imagens de cada rede, a partir das 5 da história (mesmo recorte da diária). */
+/**
+ * Pura: imagens de cada rede, a partir das 5 da história (mesmo recorte da
+ * diária). #14893: Instagram e Threads deslizam e abrem com a capa com o
+ * indicador (`carouselCover`, quando existe); a grade do X e a imagem única
+ * (Facebook, LinkedIn página) usam a capa sem seta.
+ */
 export function imageUrlsFor(channel: RetrospectivaPostChannel, cards: RetrospectivaCardSet): string[] {
   const carousel = RETROSPECTIVA_CARD_SLOTS.map((s) => cards[s]);
-  if (channel === "instagram" || channel === "threads") return carousel;
+  if (channel === "instagram" || channel === "threads") return retrospectivaSwipeCarousel(cards);
   if (channel === "x") return carousel.slice(0, -1).slice(0, TWITTER_IMAGE_LIMIT); // #8202: sem o CTA
   return [cards.cover];
 }
@@ -1004,7 +1011,8 @@ export async function runRetrospectivaSocialDispatch(o: RunRetrospectivaSocialOp
       historia,
       text: unitText(u),
       imageUrls: imageUrlsFor(channel, images[historia]!.cards),
-      carouselUrls: RETROSPECTIVA_CARD_SLOTS.map((s) => images[historia]!.cards[s]),
+      // #14893: o documento do LinkedIn desliza — abre com a capa com o indicador, quando existe.
+      carouselUrls: retrospectivaSwipeCarousel(images[historia]!.cards),
       scheduledAt: schedule[historia][channel],
     };
     let entry: PostEntry;
@@ -1327,7 +1335,9 @@ export function buildRetrospectivaPreviewInput(o: RetrospectivaPreviewOptions): 
       const cards = retrospectivaCardPaths(o.cycleDir, h);
       const slides = RETROSPECTIVA_CARD_SLOTS.map((s, i) => ({
         label: `${i + 1}/${RETROSPECTIVA_CARD_SLOTS.length}${s === "cover" ? " · Capa" : s === "cta" ? " · CTA" : ""}`,
-        url: o.toImageUrl(cards[s]),
+        // #14893: a galeria mostra o carrossel como ele desliza — com a capa
+        // com o indicador quando ela foi gerada (o render apaga a cópia com o flag desligado).
+        url: s === "cover" ? (o.toImageUrl(retrospectivaCarouselCoverPath(o.cycleDir, h)) ?? o.toImageUrl(cards.cover)) : o.toImageUrl(cards[s]),
       }));
       const missing = slides.filter((s) => !s.url).length;
       if (missing > 0) notices.push(`${h}: ${missing} imagem(ns) do carrossel não encontrada(s) em divulgacao/ — galeria omitida`);
@@ -1569,7 +1579,10 @@ async function main(): Promise<void> {
         continue;
       }
       const urls = await Promise.all(RETROSPECTIVA_CARD_SLOTS.map((s) => uploadMonthlyImage(local[s], cycle, ROOT)));
-      out[h] = { cards: Object.fromEntries(RETROSPECTIVA_CARD_SLOTS.map((s, i) => [s, urls[i]])) as RetrospectivaCardSet, pendingUpload: false };
+      const cards = Object.fromEntries(RETROSPECTIVA_CARD_SLOTS.map((s, i) => [s, urls[i]])) as RetrospectivaCardSet;
+      // #14893: capa do carrossel com o indicador (só existe com o flag ligado).
+      if (local.carouselCover) cards.carouselCover = await uploadMonthlyImage(local.carouselCover, cycle, ROOT);
+      out[h] = { cards, pendingUpload: false };
     }
     return out;
   };

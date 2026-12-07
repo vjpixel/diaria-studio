@@ -23,19 +23,45 @@
  * Uso por canal (mesmo recorte da diária): Instagram e Threads = os 5
  * (carrossel); X = capa + 3 parágrafos (sem o CTA, #8202); Facebook e
  * LinkedIn página = só a capa.
+ *
+ * #14893: com o indicador de deslize ligado
+ * (`publishing.social.carousel_swipe_indicator.enabled`), a capa ganha uma
+ * cópia com a seta (`04-d{N}-carousel-cover-4x5.jpg`, campo `carouselCover`),
+ * da mesma arte e do mesmo título, que abre os carrosséis que deslizam
+ * (Instagram, Threads, documento do LinkedIn). X, Facebook e a imagem única do
+ * LinkedIn seguem com a capa sem seta.
  */
 
 import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { generateCard, overlayWrapLines, computeCarouselTitleFontSize } from "../social-card-4x5.ts";
+import { carouselSwipeCoverFilename, generateCard, overlayWrapLines, computeCarouselTitleFontSize } from "../social-card-4x5.ts";
 import { CAROUSEL_SLIDE_SLOTS, carouselCoverFilename, carouselSlideFilename, renderCarouselSlides } from "../daily-carousel-card.ts";
+import { isCarouselSwipeIndicatorEnabled } from "../carousel-swipe-indicator.ts"; // #14893
 import { retrospectivaCarouselCta } from "./retrospectiva-social.ts";
 import type { RetrospectivaHistoria } from "./retrospectiva-divulgacao.ts";
 
 /** Ordem do carrossel: capa → p1 → p2 → p3 → cta. */
 export const RETROSPECTIVA_CARD_SLOTS = ["cover", ...CAROUSEL_SLIDE_SLOTS] as const;
 export type RetrospectivaCardSlot = (typeof RETROSPECTIVA_CARD_SLOTS)[number];
-export type RetrospectivaCardSet = Record<RetrospectivaCardSlot, string>;
+/**
+ * As 5 imagens da história e, com o indicador de deslize ligado (#14893), a
+ * capa do carrossel com a seta (`carouselCover`). Ausente = os carrosséis abrem
+ * com `cover`, como antes.
+ */
+export type RetrospectivaCardSet = Record<RetrospectivaCardSlot, string> & { carouselCover?: string };
+
+/**
+ * Pura (#14893): os 5 slides na ordem do carrossel que DESLIZA, abrindo com a
+ * capa com o indicador quando ela existe e com `cover` senão.
+ */
+export function retrospectivaSwipeCarousel(cards: RetrospectivaCardSet): string[] {
+  return RETROSPECTIVA_CARD_SLOTS.map((s) => (s === "cover" ? (cards.carouselCover ?? cards.cover) : cards[s]));
+}
+
+/** Path local da capa do carrossel com o indicador de deslize (#14893). */
+export function retrospectivaCarouselCoverPath(cycleDir: string, h: RetrospectivaHistoria): string {
+  return resolve(cycleDir, "divulgacao", carouselSwipeCoverFilename(h));
+}
 
 /** Largura útil do título na capa (1080 - 2×72 de margem), a mesma de `gen-social-card-4x5.ts`. */
 const COVER_TITLE_WIDTH = 1080 - 72 * 2;
@@ -76,8 +102,12 @@ export async function renderRetrospectivaCards(o: {
   corpo: string;
   kicker: string;
   fontSize: number;
+  /** #14893: capa do carrossel com o indicador. Omitido = o flag de `platform.config.json`. */
+  swipeIndicator?: boolean;
 }): Promise<RetrospectivaCardSet> {
   const paths = retrospectivaCardPaths(o.cycleDir, o.historia);
+  const swipe = o.swipeIndicator ?? isCarouselSwipeIndicatorEnabled();
+  const carouselCoverPath = retrospectivaCarouselCoverPath(o.cycleDir, o.historia);
   mkdirSync(resolve(o.cycleDir, "divulgacao"), { recursive: true });
   const src = resolve(o.cycleDir, `04-${o.historia}-2x1.jpg`);
   if (!existsSync(src)) throw new Error(`${o.historia}: ${src} ausente — sem a imagem da história não há capa`);
@@ -85,9 +115,11 @@ export async function renderRetrospectivaCards(o: {
     outPath: paths.cover,
     kicker: o.kicker,
     fontSizeOverride: o.fontSize,
+    // #14893: desligado, apaga a cópia com seta de uma rodada anterior.
+    carouselCover: { enabled: swipe, outPath: carouselCoverPath },
   });
   if (!cover) throw new Error(`${o.historia}: capa não gerada (imagem de origem ausente)`);
   const { cover: _c, ...slides } = paths;
-  await renderCarouselSlides(o.corpo.replace(/\r\n/g, "\n").trim(), slides, retrospectivaCarouselCta(o.cycle));
-  return paths;
+  await renderCarouselSlides(o.corpo.replace(/\r\n/g, "\n").trim(), slides, retrospectivaCarouselCta(o.cycle), swipe);
+  return swipe ? { ...paths, carouselCover: carouselCoverPath } : paths;
 }

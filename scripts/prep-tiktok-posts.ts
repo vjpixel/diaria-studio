@@ -48,6 +48,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { parseDestaques } from "./lib/destaques-parse.ts";
 import { assertNoScaffolding, extractDestaqueBlock, extractSection } from "./lib/extract-section.ts";
@@ -65,6 +66,7 @@ import {
   TIKTOK_MAX_LEAD_HOURS,
   TIKTOK_PHOTO_MAX_IMAGES,
 } from "./lib/tiktok-carousel.ts";
+import { isCarouselSwipeIndicatorEnabled } from "./lib/carousel-swipe-indicator.ts"; // #14893
 import {
   finalizeUseMelhorTextChannelPostText,
   planUseMelhorDispatch,
@@ -130,6 +132,8 @@ export function prepTikTokPosts(
   const editionDate = opts.editionDate ?? deriveEditionDate(editionDir);
   const now = opts.now ?? Date.now();
   const logRoot = opts.logRoot ?? ROOT;
+  // #15025: edição sem vídeo (`_internal/no-video.json`) não tem vertical — nem a grade comum nem o TikTok desviam.
+  const noVideo = isNoVideoEdition(editionDir);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const config: any = opts.config ?? readJson(resolve(ROOT, "platform.config.json"));
   const off = (reason: string): TikTokPrepResult => ({ enabled: false, reason, channel_id: null, published_path: null, posts: [], skipped: [] });
@@ -211,7 +215,7 @@ export function prepTikTokPosts(
     if (built.urls.length > TIKTOK_PHOTO_MAX_IMAGES) return skip(destaque, `${built.urls.length} imagens passam do teto do TikTok (${TIKTOK_PHOTO_MAX_IMAGES})`);
     let dueAt: string;
     try {
-      dueAt = computeScheduledAt({ config, editionDate, destaque: destaque as "d1" | "d2" | "d3" | "um", platform: "tiktok", now });
+      dueAt = computeScheduledAt({ config, editionDate, destaque: destaque as "d1" | "d2" | "d3" | "um", platform: "tiktok", now, noVideo });
     } catch (e) {
       // Erro de agendamento = falha real, como no X (prep-twitter-posts.ts): `failed` com motivo.
       return skip(destaque, `schedule_error: ${(e as Error).message}`, "failed");
@@ -221,7 +225,7 @@ export function prepTikTokPosts(
 
   for (const d of extractSocialDestaques(socialMd)) {
     tryPost(d, () => {
-      const imgs = resolveTikTokCarouselImages(publicImages, d);
+      const imgs = resolveTikTokCarouselImages(publicImages, d, { swipeCover: isCarouselSwipeIndicatorEnabled() }); // #14893
       if (!imgs.ok) return { skip: publicImagesError ?? imgs.reason };
       const block = socialBlock(socialMd, d);
       if (!block) return { skip: `'## ${d}' ausente em '# Social'` };
@@ -257,7 +261,7 @@ export function prepTikTokPosts(
     .filter((p) => p.platform === "tiktok" && RESUME_SKIP_STATUSES.has(p.status) && typeof p.scheduled_at === "string")
     .filter((p) => !candidates.some((c) => c.destaque === p.destaque))
     .map((p) => p.scheduled_at as string);
-  const cleared = clearTikTokDueAtsFromVertical(candidates, tiktokVerticalTime(config, editionDate), editionIso, { now, occupied });
+  const cleared = clearTikTokDueAtsFromVertical(candidates, tiktokVerticalTime(config, editionDate, { noVideo }), editionIso, { now, occupied });
 
   const posts: TikTokPrepPost[] = [];
   cleared.forEach((c, i) => {

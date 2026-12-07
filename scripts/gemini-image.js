@@ -75,7 +75,20 @@ export function buildResizeOptions() {
 // >=22.5.0`, é anterior a isso) — precedente documentado em
 // `backfill-score-by-month.ts` pro caso inverso (`.ts` importando `.ts`,
 // seguro só porque o runner ali é sempre `tsx`).
-const isMainModule = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+// #15026: o Node resolve symlink/junction ao montar `import.meta.url`, mas
+// `process.argv[1]` guarda o caminho digitado; sem o fallback por realpath o
+// script rodado por um caminho com junction saía 0 sem fazer nada.
+function sameRealPath(a, b) {
+  try {
+    return fs.realpathSync(a) === fs.realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+const isMainModule = Boolean(process.argv[1]) && (
+  fileURLToPath(import.meta.url) === process.argv[1] ||
+  sameRealPath(process.argv[1], fileURLToPath(import.meta.url))
+);
 
 if (isMainModule) {
   main().catch(e => { console.error(e.stack || e.message); process.exit(1); });

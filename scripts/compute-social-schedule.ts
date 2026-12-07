@@ -121,6 +121,13 @@ export interface ComputeScheduleInput {
    * bloco `publishing.shorts` e o post sai no dia da edição.
    */
   applyVerticalClearance?: boolean;
+  /**
+   * #15025: `true` = edição marcada sem vídeo (`_internal/no-video.json`,
+   * `isNoVideoEdition(editionDir)`, #11125). Sem vídeo não há vertical, então
+   * o desvio do #12748 não se aplica. O caller lê o marcador (este helper não
+   * conhece o diretório da edição); omitido = edição com vídeo.
+   */
+  noVideo?: boolean;
 }
 
 /**
@@ -313,13 +320,14 @@ export function computeScheduledAt(input: ComputeScheduleInput): string {
   // #12748: o vertical sai em horário fixo (#12250) nas mesmas contas; o post
   // que cairia a menos de 2 h dele desvia (default (a) da issue). Depois da
   // rotação, porque o desvio parte do horário do dia; o mesmo desvio em todas
-  // as redes. O slot explícito e o caller fora da grade (applyRotation: false)
-  // não desviam.
+  // as redes. O slot explícito, o caller fora da grade (applyRotation: false)
+  // e a edição sem vídeo (noVideo, #15025) não desviam.
   if (!slot && input.applyRotation !== false && input.applyVerticalClearance !== false) {
     const cleared = clearedDailyPostTimes(
       config,
       { year: target.getFullYear(), month: target.getMonth() + 1, day: target.getDate() },
       editionDate,
+      { noVideo: input.noVideo === true },
     )?.[destaque];
     if (cleared?.shifted && cleared.original === time && cleared.time) {
       if (process.env.DIARIA_QUIET_SCHEDULE_LOG !== "1") {

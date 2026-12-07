@@ -44,6 +44,17 @@
  * uso raro (só quando o item VENCE o ranking semanal); se a qualidade da arte
  * incomodar, o próximo passo é gerar um prompt cênico dedicado via LLM antes
  * de chamar `image-generate.ts`.
+ *
+ * Indicador de deslize (#14893): o card sob demanda é slide do MEIO do
+ * carrossel semanal (a capa vem antes, o CTA depois), então leva o indicador
+ * quando `publishing.social.carousel_swipe_indicator.enabled` está ligado. A
+ * versão com a seta tem chave de cache própria (sufixo `_swipe`) e arquivo/KV
+ * próprios (`04-{id}-4x5-swipe.jpg`), e NUNCA paga arte nova por causa da
+ * seta: a arte nativa `04-{id}-4x5-nativo.jpg` já gerada é reaproveitada e só
+ * o card é recomposto (`shouldRunImageGenerate`); sem a arte nativa no disco
+ * e com o card sem seta já no cache, a rodada usa o card sem seta
+ * (`resolveOrGenerateSectionCardUrl`). Arte paga só sai para item que nunca
+ * teve card, com ou sem o indicador.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -84,10 +95,32 @@ function stableUrlKeyBase(raw: string): string {
  * Pure: chave de cache do card sob demanda pra um item de seção — determinística
  * por seção+URL, então re-execuções acham o mesmo card já gerado/uploadado.
  */
-export function sectionCardCacheKey(section: "radar" | "use_melhor", url: string, fontSize?: number): string {
+export function sectionCardCacheKey(
+  section: "radar" | "use_melhor",
+  url: string,
+  fontSize?: number,
+  /** #14893: card com o indicador de deslize. Sufixo só quando ligado: desligado, a chave de antes vale igual. */
+  swipeIndicator = false,
+): string {
   const hash = createHash("md5").update(stableUrlKeyBase(url)).digest("hex").slice(0, 10);
   // fontSize na chave: card gerado em outro tamanho (edição diária, rodada anterior) não pode ser reusado no carrossel, que exige tamanho único.
-  return fontSize != null ? `${section}_${hash}_4x5_fs${fontSize}` : `${section}_${hash}_4x5`;
+  const base = fontSize != null ? `${section}_${hash}_4x5_fs${fontSize}` : `${section}_${hash}_4x5`;
+  return swipeIndicator ? `${base}_swipe` : base;
+}
+
+/** Path da arte NATIVA 4:5 do item (saída de `image-generate.ts --ratio 4x5`), a fonte que `generateCard` prefere. */
+export function onDemandNativeArtPath(editionDir: string, destaqueId: string): string {
+  return resolve(editionDir, `04-${destaqueId}-4x5-nativo.jpg`);
+}
+
+/**
+ * #14893: só chama `image-generate.ts` (crédito pago) quando a arte nativa
+ * do item ainda não existe no disco. Com ela presente, o card é só
+ * recomposto: outro tamanho de fonte ou o indicador de deslize nunca pagam
+ * arte nova, e o carrossel mantém a MESMA arte entre rodadas.
+ */
+export function shouldRunImageGenerate(editionDir: string, destaqueId: string): boolean {
+  return !existsSync(onDemandNativeArtPath(editionDir, destaqueId));
 }
 
 /**
@@ -151,6 +184,8 @@ export interface SectionCardGeneratorInput {
   destaqueId: string;
   /** Tamanho de fonte fixo do carrossel (#5330) — ver docstring de `buildOverlaySvg`. */
   fontSizeOverride?: number;
+  /** #14893: compõe o card com o indicador de deslize, em arquivo/KV próprios (`04-{id}-4x5-swipe.jpg`). */
+  swipeIndicator?: boolean;
 }
 
 /**
@@ -169,23 +204,35 @@ export type SectionCardGenerator = (input: SectionCardGeneratorInput) => Promise
  * card com `generateCard` (mesma pipeline de D1/D2/D3), e faz upload pro
  * mesmo KV Cloudflare.
  */
-export const defaultSectionCardGenerator: SectionCardGenerator = async ({ item, editionDir, destaqueId, fontSizeOverride }) => {
+export const defaultSectionCardGenerator: SectionCardGenerator = async ({ item, editionDir, destaqueId, fontSizeOverride, swipeIndicator }) => {
   await assertBrandSerifAvailable("weekly-instagram-ondemand-card");
 
-  const editorialText = buildOnDemandEditorialText(item);
-  const internalDir = resolve(editionDir, "_internal");
-  mkdirSync(internalDir, { recursive: true });
-  const promptPath = resolve(internalDir, `06-${destaqueId}-ondemand-prompt.md`);
-  writeFileSync(promptPath, editorialText, "utf8");
+  // #14893: arte nativa já gerada (rodada anterior, outro tamanho de fonte,
+  // versão sem o indicador) é reaproveitada — só o card é recomposto.
+  if (shouldRunImageGenerate(editionDir, destaqueId)) {
+    const editorialText = buildOnDemandEditorialText(item);
+    const internalDir = resolve(editionDir, "_internal");
+    mkdirSync(internalDir, { recursive: true });
+    const promptPath = resolve(internalDir, `06-${destaqueId}-ondemand-prompt.md`);
+    writeFileSync(promptPath, editorialText, "utf8");
 
-  const imageGenerateScript = resolve(ROOT, "scripts/image-generate.ts");
-  execFileSync(
-    process.execPath,
-    ["--import", "tsx", imageGenerateScript, "--editorial", promptPath, "--out-dir", editionDir, "--destaque", destaqueId, "--ratio", "4x5"],
-    { stdio: "inherit", cwd: ROOT },
-  );
+    const imageGenerateScript = resolve(ROOT, "scripts/image-generate.ts");
+    execFileSync(
+      process.execPath,
+      ["--import", "tsx", imageGenerateScript, "--editorial", promptPath, "--out-dir", editionDir, "--destaque", destaqueId, "--ratio", "4x5"],
+      { stdio: "inherit", cwd: ROOT },
+    );
+  }
 
-  const cardPath = await generateCard(editionDir, destaqueId, item.title, item.category, "4x5", { fontSizeOverride, wrap: WEEKLY_OVERLAY_WRAP });
+  // #14893: a versão com a seta tem arquivo e chave KV próprios — sem isso a
+  // URL do card sem seta (cacheada noutra chave) passaria a servir a imagem nova.
+  const cardFile = swipeIndicator ? `04-${destaqueId}-4x5-swipe.jpg` : `04-${destaqueId}-4x5.jpg`;
+  const cardPath = await generateCard(editionDir, destaqueId, item.title, item.category, "4x5", {
+    fontSizeOverride,
+    wrap: WEEKLY_OVERLAY_WRAP,
+    outPath: resolve(editionDir, cardFile),
+    swipeIndicator: swipeIndicator === true,
+  });
   if (!cardPath) {
     throw new Error(
       `geração da arte 4x5 nativa não produziu ${destaqueId} em ${editionDir} — image-generate.ts deveria ter criado 04-${destaqueId}-4x5-nativo.jpg`,
@@ -199,7 +246,7 @@ export const defaultSectionCardGenerator: SectionCardGenerator = async ({ item, 
     throw new Error("platform.config.json → poll.kv_namespace_id não configurado (card sob demanda RADAR/USE MELHOR)");
   }
 
-  const kvKey = cloudflareKvKey(editionDir, `${destaqueId}-4x5.jpg`);
+  const kvKey = cloudflareKvKey(editionDir, cardFile.slice("04-".length));
   const url = await uploadImageToWorkerKV(cardPath, kvKey, { kvNamespaceId, workerUrl });
   await archiveUploadedFileToR2(cardPath, kvKey); // #11412 fatia 3: cópia durável no R2, nunca lança
   return { url };
@@ -210,6 +257,11 @@ export interface SectionCardResolution {
   /** `true` quando o gerador FOI chamado nesta invocação (cache miss). `false` em cache hit ou erro. */
   generated: boolean;
   error?: string;
+  /**
+   * #14893: indicador pedido, mas a rodada usou o card SEM a seta (cacheado),
+   * porque recompor exigiria arte paga nova (arte nativa ausente no disco).
+   */
+  swipeFallback?: boolean;
 }
 
 /**
@@ -225,6 +277,8 @@ export async function resolveOrGenerateSectionCardUrl(
   editionDir: string,
   generator: SectionCardGenerator = defaultSectionCardGenerator,
   fontSizeOverride?: number,
+  /** #14893: card com o indicador de deslize (slide do meio do carrossel). */
+  opts: { swipeIndicator?: boolean } = {},
 ): Promise<SectionCardResolution> {
   if (!item.section) {
     return {
@@ -233,7 +287,8 @@ export async function resolveOrGenerateSectionCardUrl(
       error: `item sem section (kind=${item.kind}) — resolveOrGenerateSectionCardUrl só serve pra RADAR/USE MELHOR`,
     };
   }
-  const cacheKey = sectionCardCacheKey(item.section, item.url, fontSizeOverride);
+  const swipe = opts.swipeIndicator === true;
+  const cacheKey = sectionCardCacheKey(item.section, item.url, fontSizeOverride, swipe);
   const cached = readSectionCardUrl(editionDir, cacheKey);
   if (cached.corruptError) {
     return { url: null, generated: false, error: `06-public-images.json corrompido: ${cached.corruptError}` };
@@ -241,8 +296,16 @@ export async function resolveOrGenerateSectionCardUrl(
   if (cached.url) return { url: cached.url, generated: false };
 
   const destaqueId = syntheticDestaqueIdFor(item.url);
+  if (swipe && shouldRunImageGenerate(editionDir, destaqueId)) {
+    // #14893: recompor com a seta pediria arte paga nova (a nativa não está
+    // no disco). Se o card sem seta já existe, ele serve — a seta nunca
+    // justifica gasto. Sem nenhum card, o item é novo e a arte sai de
+    // qualquer jeito (já com a seta), abaixo.
+    const plain = readSectionCardUrl(editionDir, sectionCardCacheKey(item.section, item.url, fontSizeOverride));
+    if (plain.url) return { url: plain.url, generated: false, swipeFallback: true };
+  }
   try {
-    const { url } = await generator({ item, editionDir, destaqueId, fontSizeOverride });
+    const { url } = await generator({ item, editionDir, destaqueId, fontSizeOverride, ...(swipe ? { swipeIndicator: true } : {}) });
     writeSectionCardUrl(editionDir, cacheKey, url);
     return { url, generated: true };
   } catch (e: any) {

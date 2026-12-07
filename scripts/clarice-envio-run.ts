@@ -143,6 +143,7 @@ import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { unblockOrphanedSentOrQueuedEmails } from "./clarice-build-segment.ts"; // #9761
 import { readGroupCsvEmails } from "./clarice-unblock-orphaned-selections.ts"; // #9761
 import { writeWaveReleasedMarker } from "./lib/clarice-wave-released.ts"; // #9761
+import { readProdutoBoxLiveWarning } from "./monthly-produto-box.ts"; // #14962
 
 // #5048 — mesmo achado do #4983 (script irmão clarice-novos-run.ts): este é o
 // processo ORQUESTRADOR, invocado sob systemd --user (task Diaria-Clarice-Envio,
@@ -357,6 +358,11 @@ export interface EnvioRunDeps {
    * `estado_esperado` em issue aberta). Vazio = nada a avisar. Opcional:
    * ausente = alarme não roda (testes). Só avisa, nunca bloqueia a onda. */
   readDecisionDrift?: () => string[];
+  /** #14962 — aviso do box de produto da mensal em envio (venceu, vence hoje
+   * ou a agenda de `monthly_produto_box` já aponta outro snippet). Recebe o
+   * ciclo de CONTEÚDO e a data de envio (`AAAA-MM-DD`). `null` = nada a
+   * avisar. Opcional: ausente = não checa (testes). Só avisa, nunca bloqueia. */
+  readProdutoBoxWarning?: (cycle: string, sendIsoDate: string) => string | null;
 }
 
 /**
@@ -456,6 +462,7 @@ export function productionDeps(rootDir: string = ROOT): EnvioRunDeps {
     readEnabledState: () => readClariceEnvioEnabledState(rootDir),
     readDecisionDrift: () =>
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
+    readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
   };
 }
 
@@ -923,6 +930,10 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     report.section("Passo 1 — Levantar o estado + propor a onda de amanhã");
     const sendDate = sendDateBrt(now);
     report.note(`data de envio desta rodada: ${sendDate} (06:00 BRT / 09:00 UTC amanhã).`);
+    // #14962: a onda sai amanhã com o HTML já renderizado; avisa se o box de
+    // produto vence até lá ou se a agenda já aponta outro snippet.
+    const boxWarning = deps.readProdutoBoxWarning?.(cycle, sendDate);
+    if (boxWarning) report.note(`⚠️  ${boxWarning}`);
 
     // #5058 — retry com backoff em vez de `step()`: `clarice-plan-wave.ts`
     // sinaliza exit code 3 quando o dashboard falha por rate limit (429/503)
