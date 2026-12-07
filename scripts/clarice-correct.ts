@@ -45,6 +45,15 @@
  *                                     Vale para todos os modos (inclusive
  *                                     `--granularity paragraph` e sem `--retry`):
  *                                     corrida longa fora do harness sobe o teto aqui.
+ *     [--no-probe]                   # (#14849) pula a sonda de erro conhecido antes do lote
+ *
+ * Sonda (#14849): antes do lote, manda `CLARICE_PROBE_TEXT` (frase com erros
+ * de propósito) numa tentativa só. A Clarice apontar ≥1 erro prova que o
+ * serviço está revisando; 0 sugestões com HTTP 2xx é o "zero silencioso" (o
+ * serviço responde sem revisar, e o lote inteiro sairia como "texto limpo"):
+ * vira exit 3 com `{"failure": {kind: "probe_empty"}}`, sem gravar nada. Sonda
+ * que nem respondeu (timeout, rede, HTTP) só vira warn no run-log e o lote
+ * segue. Evento `clarice_probe` no run-log com o desfecho.
  *
  * Observabilidade (#2798, campo chunksInFlight adicionado em #4952): com
  * --retry, cada tentativa (sucesso, retry por timeout/5xx, ou falha fatal por
@@ -81,7 +90,8 @@
  *   3 — falha da chamada REST à Clarice depois das tentativas: HTTP non-2xx,
  *       timeout do cliente, rede ou certificado TLS recusado (4xx falha sem
  *       retry). Imprime `{"failure": {kind, code?, status?, message}}` como
- *       última linha JSON do stdout (#12693).
+ *       última linha JSON do stdout (#12693). Também a sonda com 0 sugestões
+ *       (#14849, `kind: "probe_empty"`): nada é gravado em --out.
  *   4 — I/O (read --in ou write --out/--corrected-out)
  *   5 — guard de staleness do --corrected-out (#5755): o arquivo escrito
  *       tem mtime ANTERIOR ao início desta chamada — sinal de que o write
@@ -129,6 +139,11 @@ import {
   ClariceTimeoutError,
   ClariceNetworkError,
   DEFAULT_RETRY_POLICY,
+  ClariceProbeEmptyError,
+  assertClariceProbeDetects,
+  probeClariceDetects,
+  CLARICE_PROBE_TEXT,
+  type ClariceProbeOutcome,
   type ClariceFailureReason,
   type CorrectOptions,
   type AttemptLogEntry,
@@ -157,6 +172,11 @@ export {
   ClariceTimeoutError,
   ClariceNetworkError,
   DEFAULT_RETRY_POLICY,
+  ClariceProbeEmptyError,
+  assertClariceProbeDetects,
+  probeClariceDetects,
+  CLARICE_PROBE_TEXT,
+  type ClariceProbeOutcome,
   type CorrectOptions,
   type AttemptLogEntry,
   type RetryPolicy,
@@ -938,10 +958,12 @@ export interface CliArgs {
   deadlineMs?: number;
   /** #13860 — teto de chars por chunk (default: CLARICE_CHUNK_THRESHOLD). Chunk menor = request mais curto. */
   chunkChars?: number;
+  /** #14849 — pula a sonda de erro conhecido antes do lote (default: sonda ligada). */
+  noProbe: boolean;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs | null {
-  const out: Partial<CliArgs> = { retry: false, granularity: "default", noParagraphFallback: false };
+  const out: Partial<CliArgs> = { retry: false, granularity: "default", noParagraphFallback: false, noProbe: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     // Guard: only treat the next token as a value if it is not itself a --flag.
@@ -991,6 +1013,7 @@ export function parseCliArgs(argv: string[]): CliArgs | null {
       i++;
     }
     else if (flag === "--no-paragraph-fallback") { out.noParagraphFallback = true; }
+    else if (flag === "--no-probe") { out.noProbe = true; }
     else if (flag === "--paragraph-timeout-ms" && value) {
       const n = Number(value);
       if (!Number.isFinite(n) || n <= 0) {
@@ -1031,7 +1054,7 @@ export async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2));
   if (!args) {
     console.error(
-      "Uso: clarice-correct.ts --in <text-file> --out <suggestions-json> [--corrected-out <corrected-text>] [--retry] [--timeout-ms N] [--max-attempts N] [--edition AAMMDD] [--stage N] [--agent nome] [--granularity default|paragraph] [--no-paragraph-fallback] [--paragraph-timeout-ms N] [--deadline-ms N] [--chunks-out <json>] [--chunk-chars N]",
+      "Uso: clarice-correct.ts --in <text-file> --out <suggestions-json> [--corrected-out <corrected-text>] [--retry] [--timeout-ms N] [--max-attempts N] [--edition AAMMDD] [--stage N] [--agent nome] [--granularity default|paragraph] [--no-paragraph-fallback] [--paragraph-timeout-ms N] [--deadline-ms N] [--chunks-out <json>] [--chunk-chars N] [--no-probe]",
     );
     process.exit(1);
   }
@@ -1090,6 +1113,38 @@ export async function main(): Promise<void> {
     logExtra: Record<string, unknown>;
     chunkSuggestions?: ChunkSuggestionsEntry[];
   }> => {
+    // #14849 — sonda de erro conhecido ANTES do lote, dentro do teto total:
+    // 0 sugestões nela lança ClariceProbeEmptyError (exit 3, kind
+    // `probe_empty`), nunca "texto limpo". Sonda que nem respondeu (timeout,
+    // rede, HTTP) só loga warn: o lote trata a falha pelos próprios caminhos.
+    if (!args.noProbe) {
+      let probe: ClariceProbeOutcome | undefined;
+      try {
+        probe = await assertClariceProbeDetects({ apiKey });
+      } catch (e) {
+        if (!deadlineHit && e instanceof ClariceProbeEmptyError) {
+          logEvent({
+            edition: args.edition ?? null,
+            stage: args.stage ?? 2,
+            agent: args.agent ?? "clarice-correct-rest",
+            level: "error",
+            message: "clarice_probe",
+            details: { status: "empty" },
+          });
+        }
+        throw e;
+      }
+      if (!deadlineHit) {
+        logEvent({
+          edition: args.edition ?? null,
+          stage: args.stage ?? 2,
+          agent: args.agent ?? "clarice-correct-rest",
+          level: probe.status === "detected" ? "info" : "warn",
+          message: "clarice_probe",
+          details: probe,
+        });
+      }
+    }
     if (args.granularity === "paragraph") {
       const result = await correctTextViaParagraphs(
         { apiKey, text, timeoutMs: args.paragraphTimeoutMs ?? args.timeoutMs, onAttempt },
