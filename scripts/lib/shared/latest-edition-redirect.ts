@@ -21,7 +21,15 @@
  * ainda aponta para a edição anterior.
  */
 
-import { NEXTAGS_CAPTACAO_UTM, NEXTAGS_EDICAO_UTM } from "./utm-registry.ts";
+import {
+  NEXTAGS_CAPTACAO_UTM,
+  NEXTAGS_EDICAO_UTM,
+  NEXTAGS_KEYWORD_LINKS,
+  NEXTAGS_KEYWORD_MEDIUM,
+  NEXTAGS_KEYWORD_SOURCES,
+  type NextagsKeyword,
+  type NextagsKeywordSource,
+} from "./utm-registry.ts";
 
 /** Caminho do redirect no apex. */
 export const LATEST_EDITION_PATH = "/edicao";
@@ -105,4 +113,20 @@ export function nextagsEditionPermalink(permalink: string): string {
 /** Link de cadastro da DM de captação: a home com a UTM do chatbot (o formulário de sempre grava a origem no Kit). */
 export function nextagsCaptureLink(origin = "https://diar.ia.br"): string {
   return withUtm(new URL("/", origin), NEXTAGS_CAPTACAO_UTM);
+}
+
+/**
+ * #15001: link da DM que a NexTags manda a quem comenta `QUIZ` ou `AULA`, por
+ * rede. Ex.: `nextagsKeywordLink("aula", "tiktok")` →
+ * `https://diar.ia.br/evento/delegueclaude?utm_source=tiktok&utm_medium=nextags&utm_campaign=aula-delegueclaude`.
+ * Rede ou palavra fora da lista lança: um link sem emissor registrado sairia
+ * do `/utms` sem aviso.
+ */
+export function nextagsKeywordLink(keyword: NextagsKeyword, source: NextagsKeywordSource, origin = "https://diar.ia.br"): string {
+  const link = NEXTAGS_KEYWORD_LINKS[keyword];
+  if (!link) throw new Error(`nextagsKeywordLink: palavra-chave desconhecida: ${String(keyword)}`);
+  if (!(NEXTAGS_KEYWORD_SOURCES as readonly string[]).includes(source)) {
+    throw new Error(`nextagsKeywordLink: rede desconhecida: ${String(source)}`);
+  }
+  return withUtm(new URL(link.path, origin), { source, medium: NEXTAGS_KEYWORD_MEDIUM, campaign: link.campaign });
 }

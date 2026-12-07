@@ -1,19 +1,21 @@
 /**
  * test/nextags-edition-ready-14980.test.ts (#14980)
  *
- * Regressão de três defeitos do fluxo da NexTags (#14918):
+ * Regressão de cinco defeitos do fluxo da NexTags (#14918):
  *  1. `nextags-set-edition.ts` gravava `/p/{slug}` no campo de conta antes de
  *     a edição existir (Etapa 5: página ainda não mergeada, Schedule ainda não
  *     feito, editor ainda podia abortar). Agora só grava com o broadcast Kit
  *     agendado e a página mergeada para o mesmo slug.
  *  2. A URL gravada saía sem UTM, fora do emissor `instagram-nextags-edicao-14918`.
  *  3. O contador `counter:edicao:{rede}:{dia}` do Worker usava o dia UTC.
+ *  4. O passo rodava na Etapa 5 (5c-2b); agora é o §6e-nextags da Etapa 6.
+ *  5. O script não carregava o `.env` e dizia "NEXTAGS_API_KEY ausente".
  * Nenhum teste toca rede.
  */
 
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkEditionReady, setEditionField } from "../scripts/nextags-set-edition.ts";
@@ -123,5 +125,37 @@ describe("#14980 contador de /edicao por dia BRT", () => {
     } finally {
       mock.timers.reset();
     }
+  });
+});
+
+describe("#14980 o passo da NexTags roda na Etapa 6, depois do Schedule", () => {
+  const ROOT = join(import.meta.dirname, "..");
+  const stage5 = readFileSync(join(ROOT, ".claude/agents/orchestrator-stage-5.md"), "utf8");
+  const stage6 = readFileSync(join(ROOT, ".claude/agents/orchestrator-stage-6.md"), "utf8");
+
+  it("a Etapa 5 não chama mais nextags-set-edition.ts", () => {
+    assert.doesNotMatch(stage5, /npx tsx scripts\/nextags-set-edition\.ts/);
+  });
+
+  it("a Etapa 6 chama o script no §6e-nextags, depois do §6d-kit e do §6d-brevo e antes do §6f", () => {
+    const kit = stage6.indexOf("### 6d-kit.");
+    const brevo = stage6.indexOf("### 6d-brevo.");
+    const nextags = stage6.indexOf("### 6e-nextags.");
+    const sentinel = stage6.indexOf("### 6f.");
+    const call = stage6.indexOf("npx tsx scripts/nextags-set-edition.ts --edition-dir {EDITION_DIR} --apply");
+    for (const [nome, pos] of Object.entries({ kit, brevo, nextags, sentinel, call })) assert.ok(pos >= 0, `${nome} ausente`);
+    assert.ok(kit < brevo && brevo < nextags && nextags < call && call < sentinel, "ordem 6d-kit < 6d-brevo < 6e-nextags < 6f");
+  });
+});
+
+describe("#14980 o script carrega o .env antes de ler a chave", () => {
+  it("main() chama loadProjectEnv() antes de process.env.NEXTAGS_API_KEY", () => {
+    const src = readFileSync(join(import.meta.dirname, "..", "scripts", "nextags-set-edition.ts"), "utf8");
+    const main = src.slice(src.indexOf("async function main("));
+    const load = main.indexOf("loadProjectEnv()");
+    const read = main.indexOf("process.env.NEXTAGS_API_KEY");
+    assert.ok(load >= 0, "main() sem loadProjectEnv()");
+    assert.ok(read > load, "process.env.NEXTAGS_API_KEY lido antes de carregar o .env");
+    assert.match(src, /import \{ loadProjectEnv \} from "\.\/lib\/env-loader\.ts";/);
   });
 });

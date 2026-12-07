@@ -269,7 +269,7 @@ O script faz PATCH `/broadcasts/{id}` (`send_at`) e só declara sucesso depois d
 Exit codes:
 | Exit | Significado | Ação |
 |------|-------------|------|
-| `0` | Agendado e verificado. | Confirmar ao editor: "Agendado para {scheduled_at} ✓ (broadcast_id {id})". Seguir para §6f. |
+| `0` | Agendado e verificado. | Confirmar ao editor: "Agendado para {scheduled_at} ✓ (broadcast_id {id})". Seguir para §6d-brevo, §6e-nextags e §6f. |
 | `3` | `_internal/newsletter-kit-published.json` ausente/sem `broadcast_id`. | Etapa 5 não rodou o publisher Kit pra esta edição — voltar pro Stage 5 antes de continuar (não há o que agendar). |
 | `4` | PATCH falhou (erro de API). | Logar erro com o `reason` do JSON de stdout; **bloqueia** o Stage 6 (diferente do Brevo em §6d-brevo — aqui é o ÚNICO canal de newsletter, não um secundário) — investigar antes de retry manual. |
 | `5` | GET pós-PATCH não confirma o agendamento. | Mesmo tratamento do exit 4 — bloqueia, investigar antes de retry. |
@@ -325,7 +325,7 @@ legada pré-#7420, arquivos regravados) → re-dispatchar os 2 canais:
    `append-twitter-published.ts` (passo 3) logo em seguida** — sem isso o
    dedup não tem o que ler numa 2ª invocação, risco de duplicar post no X.
 
-Fail-soft nos 2 — nunca bloqueia o resto do Stage 6. Seguir pra §6d-brevo/§6f.
+Fail-soft nos 2 — nunca bloqueia o resto do Stage 6. Seguir pra §6d-brevo/§6e-nextags/§6f.
 
 ### 6d-brevo. Agendar campanha Brevo diária (#5772)
 
@@ -360,6 +360,16 @@ Mesmo Bash do `schedule-daily-brevo.ts` (#14039), na forma do §6d-kit: `out=$(.
 ### 6d-pessoal. (aposentado, #11398)
 
 Não arma mais nada. O post pessoal do LinkedIn (4º post no perfil vjpixel, #9568) foi desligado a pedido do editor em 27/10/2026 — ver a nota antes do gate de §6c. Intenção já armada por edição anterior (`_internal/06-linkedin-personal.json`) não é disparada: a task `Diaria-LinkedIn-Personal` não roda mais o `--fire-due` e a `-Catchup` está `enabled: false` em `scripts/lib/scheduled-tasks.ts`.
+
+### 6e-nextags. Link da edição no chatbot da NexTags AI (opcional, fail-soft, #14918, #14980)
+
+Roda depois do §6d-kit com exit 0 e do §6d-brevo, antes do §6f. `abortar` no gate não chega aqui, e com o §6d-kit bloqueado (exit ≠ 0) este passo não roda.
+
+```bash
+npx tsx scripts/nextags-set-edition.ts --edition-dir {EDITION_DIR} --apply
+```
+
+Grava no campo de conta da NexTags, que a mensagem pronta "edição" do Instagram lê, o permalink `/p/{slug}` com a UTM `instagram` / `nextags` / `edicao-chatbot`. O próprio script confere o broadcast Kit agendado (`newsletter-kit-published.json`, `status: "scheduled"`) e o PR da página mergeado para o mesmo slug (`site-page-published.json`, `merged: true`); faltando um dos dois sai `status: skipped` e o campo fica com o link anterior, que funciona. Chave lida do `.env` (`NEXTAGS_API_KEY`, `NEXTAGS_EDITION_FIELD_ID`). Sem chave, sem id de campo ou com a API fora do ar, avisa e sai 0: nunca bloqueia o Stage 6 nem entra em halt banner. Citar o `skipped` no resumo só se o stderr trouxer `[nextags] AVISO` (chave configurada). O `diar.ia.br/edicao` (sem API) cobre o caso mesmo sem este passo.
 
 ### 6f. Escrever sentinel de conclusao
 
