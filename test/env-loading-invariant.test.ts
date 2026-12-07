@@ -31,6 +31,10 @@ const SECRET_PATTERNS = [
   /process\.env\.FACEBOOK_PAGE_ACCESS_TOKEN/,
   /process\.env\.DIARIA_LINKEDIN_CRON_TOKEN/,
   /process\.env\.CLOUDFLARE_WORKERS_TOKEN/,
+  // #14980: nextags-set-edition.ts lia a chave sem carregar o .env e dizia
+  // "NEXTAGS_API_KEY ausente" com a chave lá.
+  /process\.env\.NEXTAGS_API_KEY/,
+  /process\.env\.NEXTAGS_EDITION_FIELD_ID/,
 ];
 
 // Patterns que indicam que o script JÁ carrega .env (qualquer um basta)

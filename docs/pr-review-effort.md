@@ -16,7 +16,8 @@ effort de toda PR criada via `gh pr create`.
 | Geral | 500 a 1500 (inclusive) | `high` | 2 (`code-reviewer` + `silent-failure-hunter`) |
 | Geral | > 1500, ou tamanho desconhecido | `max` | 5 (fleet) |
 | Overnight | < 1000, ou tamanho desconhecido | `low` | 1 |
-| Overnight | ≥ 1000 | `max` | 5 |
+| Overnight | 1000 a 1500 (inclusive) | `high` | 2 (`code-reviewer` + `silent-failure-hunter`) |
+| Overnight | > 1500 | `max` | 5 |
 | Qualquer | estado indeterminado (PR sem número, `gh` falhando, prazo do hook) | `max` | 5 |
 
 **#14931 (261206, decisão do editor no `/diaria-develop`):** o limite
@@ -26,17 +27,17 @@ linhas (`MAX_EFFORT_DIFF_LINE_THRESHOLD`, 1500 no lado `high`; 1501 já é
 `max`) passou a `high`: `code-reviewer` e `silent-failure-hunter`, os dois em
 `opus` pela tabela `REVIEW_AGENT_MODEL`, e os outros 3 analisadores ficam
 reservados ao `max`. O motivo registrado no `effort_resolved` é `diff_medio`
-(`agentes: 2`). O overnight não ganhou a faixa: segue `low`/`max` com limiar
-1000. O acompanhamento de 2 semanas da taxa de bugs pós-merge, com reversão
-do teto se piorar, é a #14936.
+(`agentes: 2`). O acompanhamento de 2 semanas da taxa de bugs pós-merge, com
+reversão do teto se piorar, é a #14936.
 
-**Inversão pendente (#14984):** como o overnight não ganhou a faixa `high`,
-de 1000 a 1500 linhas ponderadas ele hoje recebe review MAIS caro que o
-develop (5 agentes contra 2; ex.: PR de 1200 linhas). Isso contraria a
-premissa do #6393 descrita abaixo. A correção prevista dá ao overnight a
-mesma faixa `high` de 1000 a 1500 em `resolveOvernightDiffEffort`; ela mora
-em `.claude/hooks/`, escrita negada no overnight agendado (#11255), e por
-isso fica para sessão interativa.
+**#14984 (261207, decisão do editor):** o #14931 deixou o overnight em `max`
+a partir de 1000 linhas, e de 1000 a 1500 linhas ponderadas ele passou a
+receber review mais caro que o develop (5 agentes contra 2; ex.: PR de 1200
+linhas), contrariando a premissa do #6393 descrita abaixo. O overnight
+ganhou a mesma faixa `high` de 1000 a 1500 em `resolveOvernightDiffEffort`,
+com os motivos `branch_overnight_diff_medio` e
+`sessao_overnight_ativa_diff_medio`; `max` só acima de 1500. Se o teto da
+#14936 mudar, ele muda para os dois caminhos.
 
 **Overnight** (branch `overnight/*` ou sessão overnight ativa) NÃO é mais
 `low` incondicional — deixou de ser desde o #6393, que corrigiu uma
@@ -44,9 +45,8 @@ assimetria invertida em relação ao risco (o fluxo desassistido recebia
 sempre o review mais fraco): resolve por tamanho de diff contra
 `OVERNIGHT_EFFORT_DIFF_LINE_THRESHOLD` (1000 linhas, maior que o limiar
 geral de propósito: a premissa do #6393 é o overnight nunca sair mais caro
-que o develop no mesmo tamanho de diff, quebrada de 1000 a 1500 desde o
-#14931, ver "Inversão pendente" acima) — diff conhecido < 1000 → `low`; diff conhecido ≥ 1000 →
-`max`; tamanho DESCONHECIDO (gh indisponível, JSON malformado) → `low`
+que o develop no mesmo tamanho de diff, restaurada pelo #14984) — diff
+conhecido < 1000 → `low`; de 1000 a 1500 → `high`; > 1500 → `max`; tamanho DESCONHECIDO (gh indisponível, JSON malformado) → `low`
 (fail-direction barata preservada do comportamento pré-#6393, diferente do
 caminho geral).
 

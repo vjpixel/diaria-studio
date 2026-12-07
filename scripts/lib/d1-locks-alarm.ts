@@ -29,12 +29,18 @@
  * falha. Um carimbo em `data/.d1-locks-alarm.json` limita a uma tentativa por
  * máquina a cada `D1_LOCKS_ALARM_THROTTLE_MS`. Sob `node --test` o alarme
  * default não roda (os testes injetam o `gh`).
+ *
+ * #14977: os hooks de merge (`.claude/hooks/lib/d1-locks.mjs`) rodam em `node`
+ * puro e não importam este `.ts`; eles disparam este arquivo como CLI, num
+ * processo destacado (`--repo-root=… --what=… --error=…`), e o alarme é o
+ * mesmo — mesma issue por máquina, mesmo carimbo de throttle.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { defaultAlarmGhRun, ensureAlarmIssue, ALARM_ACTION_LABEL, type AlarmFinding, type AlarmIssueResult, type GhRunFn } from "./alarm-issues.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
+import { isMainModule, parseArgs } from "./cli-args.ts";
 import { logEvent } from "./run-log.ts";
 import { isNodeTestContext } from "./test-context-guard.ts";
 
@@ -163,4 +169,26 @@ export function openD1LocksPermanentAlarm(
     repoRoot,
   );
   return { status: "done", result };
+}
+
+/**
+ * CLI (#14977) — chamado pelos hooks de merge num processo destacado:
+ * `node --import tsx scripts/lib/d1-locks-alarm.ts --repo-root=R --what=W --error=E`.
+ * Sempre sai 0 (fail-soft): ninguém espera por ele, e o resultado vai ao run-log.
+ */
+export function runD1LocksAlarmCli(argv: string[], opts: OpenD1LocksAlarmOptions = {}): D1LocksAlarmOutcome | null {
+  const { values } = parseArgs(argv);
+  const repoRoot = (values["repo-root"] ?? "").trim();
+  const what = (values.what ?? "").trim();
+  const error = values.error ?? "";
+  if (!repoRoot || !what) return null;
+  return openD1LocksPermanentAlarm(repoRoot, what, error, opts);
+}
+
+if (isMainModule(import.meta.url)) {
+  try {
+    runD1LocksAlarmCli(process.argv.slice(2));
+  } catch {
+    // Fail-soft: processo destacado, sem ninguém para ler o erro.
+  }
 }

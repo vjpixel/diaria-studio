@@ -24,13 +24,15 @@
  *   npx tsx scripts/nextags-set-edition.ts --edition-dir data/editions/AAMMDD [--apply]
  *   npx tsx scripts/nextags-set-edition.ts --check          # GET /accounts/me
  *
- * Ambiente (Doppler): NEXTAGS_API_KEY, NEXTAGS_EDITION_FIELD_ID (id numérico do
+ * Ambiente (`.env` do projeto, sincronizado do Doppler; carregado por
+ * `loadProjectEnv`): NEXTAGS_API_KEY, NEXTAGS_EDITION_FIELD_ID (id numérico do
  * campo de conta, em Configurações > Campos). Sem `--apply` é dry-run.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadProjectEnv } from "./lib/env-loader.ts";
 import { getAccount, setAccountField, type NextagsDeps } from "./lib/nextags.ts";
 import { nextagsEditionPermalink } from "./lib/shared/latest-edition-redirect.ts";
 
@@ -119,6 +121,10 @@ async function main(): Promise<void> {
     const i = argv.indexOf(n);
     return i >= 0 ? argv[i + 1] : undefined;
   };
+  // #14980: rodado direto (`npx tsx`), o processo não herda o `.env`; sem isto
+  // o script dizia "NEXTAGS_API_KEY ausente" com a chave no `.env`. Dentro do
+  // main (não no topo do módulo) para o import nos testes não ler o `.env` real.
+  loadProjectEnv();
   const apiKey = process.env.NEXTAGS_API_KEY;
   if (argv.includes("--check")) {
     if (!apiKey) {
@@ -141,7 +147,7 @@ async function main(): Promise<void> {
   }
   const r = await setEditionField({ editionDir, apiKey, fieldId: process.env.NEXTAGS_EDITION_FIELD_ID, apply: argv.includes("--apply") });
   console.log(JSON.stringify(r));
-  // Com a chave configurada, um skip é sinal de problema: vai pro stderr para o resumo da Etapa 5 citar.
+  // Com a chave configurada, um skip é sinal de problema: vai pro stderr para o resumo da Etapa 6 citar.
   if (r.status === "skipped" && apiKey) console.error(`[nextags] AVISO: skipped (${r.reason})`);
 }
 
