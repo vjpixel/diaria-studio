@@ -222,7 +222,18 @@ export interface TranscriptSummary {
    * emitir no meio congelaria os tokens parciais e perderia os turnos seguintes.
    */
   finished: boolean;
+  /**
+   * Modelos que de fato responderam (#15047): conjunto ordenado dos
+   * `message.model` das linhas `assistant`, sem o `<synthetic>` que o harness
+   * usa em mensagem que não veio de modelo nenhum. Serve para conferir se o
+   * pin de `model:` dos `dev-*` (#9081) foi honrado. Vazio = transcript sem
+   * o campo (legado ou só linhas sintéticas).
+   */
+  models?: string[];
 }
+
+/** Valor de `message.model` que o harness grava em mensagem sem modelo (erro, interrupção). */
+export const SYNTHETIC_MODEL = "<synthetic>";
 
 interface UsageShape {
   input_tokens?: number;
@@ -258,6 +269,7 @@ export function summarizeTranscript(content: string): TranscriptSummary {
   let last: string | null = null;
   let lastStopReason: string | null = null;
   let userAfterStop = false;
+  const models = new Set<string>();
   for (const line of content.split("\n")) {
     if (!line.trim()) continue;
     let obj: Record<string, unknown>;
@@ -274,7 +286,16 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     }
     if (obj.type === "user") userAfterStop = true;
     if (obj.type !== "assistant") continue;
-    const message = (obj.message ?? {}) as { id?: unknown; usage?: UsageShape; content?: unknown; stop_reason?: unknown };
+    const message = (obj.message ?? {}) as {
+      id?: unknown;
+      model?: unknown;
+      usage?: UsageShape;
+      content?: unknown;
+      stop_reason?: unknown;
+    };
+    if (typeof message.model === "string" && message.model && message.model !== SYNTHETIC_MODEL) {
+      models.add(message.model);
+    }
     if (typeof message.stop_reason === "string" && message.stop_reason) {
       lastStopReason = message.stop_reason;
       userAfterStop = false;
@@ -316,6 +337,7 @@ export function summarizeTranscript(content: string): TranscriptSummary {
     cacheReadTokens,
     finalTurnTokens: hasUsage ? finalTurn : null,
     toolUses: toolUseIds.size + anonymousToolUses,
+    models: [...models].sort(),
     firstTimestamp: first,
     lastTimestamp: last,
     finished: lastStopReason === "end_turn" && !userAfterStop,
@@ -581,6 +603,9 @@ export function planEvents(
       description: r.meta.description,
       tool_uses: r.summary.toolUses,
       duration_ms: durationMs(r.summary),
+      // #15047: só sai quando o resumo traz o campo (registro montado à mão
+      // em teste/legado não o tem); `[]` = transcript sem `message.model`.
+      ...(Array.isArray(r.summary.models) ? { models: r.summary.models } : {}),
       ...sourceFields(r.summary),
       ...(r.summary.finished ? {} : { finished: false }),
       ...sessionField,
