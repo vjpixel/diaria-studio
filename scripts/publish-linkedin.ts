@@ -66,6 +66,7 @@ import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScheduledAt } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import { CONFIG } from "./lib/config.ts";
 import { logEvent } from "./lib/run-log.ts";
@@ -1552,6 +1553,7 @@ async function main(): Promise<number | void> {
           destaque: d as "d1" | "d2" | "d3",
           platform: "linkedin",
           dayOffsetOverride,
+          noVideo: isNoVideoEdition(editionDir), // #15025
         });
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -1737,6 +1739,7 @@ async function main(): Promise<number | void> {
                 destaque: "um",
                 platform: "linkedin",
                 dayOffsetOverride,
+                noVideo: isNoVideoEdition(editionDir), // #15025
               });
             } catch (e) {
               scheduleError = e instanceof Error ? e.message : String(e);

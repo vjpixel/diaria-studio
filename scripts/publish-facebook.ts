@@ -40,6 +40,7 @@ import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { computeScheduledAt as computeScheduledAtShared } from "./compute-social-schedule.ts";
+import { isNoVideoEdition } from "./lib/diaria/d1-no-video.ts"; // #15025: sem vídeo, sem desvio do vertical
 import { destaqueScheduledIn, recordDailyRotationFailSoft, useMelhorScheduledIn } from "./lib/social-schedule-rotation-record.ts"; // #10305, #10541
 import { appendSocialPosts, PostEntry, RESUME_SKIP_STATUSES, readSocialPublished } from "./lib/social-published-store.ts";
 // #6095/#6104 — leitura best-effort de 06-public-images.json; mora na lib
@@ -275,7 +276,9 @@ function computeScheduledAt(
   destaque: string,
   editionDate: string,
   dayOffsetOverride?: number,
-  disablePastSlotShift?: boolean
+  disablePastSlotShift?: boolean,
+  /** #15025: edição sem vídeo — sem desvio do vertical. */
+  noVideo?: boolean,
 ): string {
   return computeScheduledAtShared({
     config,
@@ -284,6 +287,7 @@ function computeScheduledAt(
     platform: "facebook",
     dayOffsetOverride,
     disablePastSlotShift,
+    noVideo,
   });
 }
 
@@ -810,6 +814,7 @@ async function rescheduleFacebookPosts(opts: {
       opts.editionDate,
       opts.dayOffsetOverride,
       /* disablePastSlotShift */ true,
+      isNoVideoEdition(opts.editionDir), // #15025
     );
     // #2575/#2576: para a RE-publicação (após DELETE), usar o slot com shift
     // aplicado (válido/futuro) — o canônico pode estar no passado e seria
@@ -820,6 +825,7 @@ async function rescheduleFacebookPosts(opts: {
       opts.editionDate,
       opts.dayOffsetOverride,
       /* disablePastSlotShift */ false,
+      isNoVideoEdition(opts.editionDir), // #15025
     );
 
     // #2591: fix do fix ineficaz do #2575.
@@ -1227,7 +1233,7 @@ async function main(): Promise<number | void> {
         // #9568: o cálculo entrou no try — erro de agendamento (ex.:
         // use_melhor_time inválido pro "um") vira entry failed, não derruba o run.
         try {
-          scheduledAt = computeScheduledAt(config, d, editionDate, dayOffsetOverride);
+          scheduledAt = computeScheduledAt(config, d, editionDate, dayOffsetOverride, false, isNoVideoEdition(editionDir)); // #15025
           validateScheduledTime(scheduledAt);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
