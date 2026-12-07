@@ -625,35 +625,162 @@ describe("#14909: oráculo bash", { skip: process.platform === "win32" }, () => 
   });
 });
 
-describe("#14909: custo", () => {
-  /** Mediana do tempo de `commitTargetDirs(c)` em 5 rodadas, em ms. */
-  function medianMs(c: string): number {
-    const times: number[] = [];
-    for (let k = 0; k < 5; k++) {
-      // Texto diferente a cada rodada: o memo de uma entrada não vale.
-      const fresh = c + " ".repeat(k + 1);
-      const t0 = performance.now();
-      commitTargetDirs(fresh, base);
-      times.push(performance.now() - t0);
-    }
-    times.sort((a, b) => a - b);
-    return times[2];
+/**
+ * Medição de custo robusta a carga do runner (#14948).
+ *
+ * O CI reprovou `echo '<<…'` com `0.5 ms -> 4.1 ms (x8.2)`: a forma leva
+ * ~0,6 ms com N=1000 e ~1,4 ms com N=4000 (x2), e uma pausa (GC, vizinho no
+ * shard) em rodadas de N=4000 virou a mediana. Duas mudanças, nenhuma
+ * afrouxa o limite de x8:
+ *
+ * - `minMs` fica com a rodada MAIS RÁPIDA, não a mediana. Carga só soma
+ *   tempo, nunca tira; a rodada mais rápida é a que mais se aproxima do custo
+ *   do algoritmo.
+ * - `growth` mede até `attempts` vezes e fica com a menor razão. Com 4× a
+ *   entrada, linear dá ~x4 e quadrático ~x16. Para o quadrático cair abaixo
+ *   de x8, as 5 rodadas de N=1000 de uma mesma tentativa teriam de sair TODAS
+ *   infladas 2× ou mais; o ruído de uma rodada não basta. O preço das
+ *   tentativas extras é esse escape raro (1/200 sementes no ruído duro
+ *   abaixo), contra o falso vermelho que custava um ciclo de CI.
+ *
+ * O relógio é injetável (`now`) para "o próprio medidor" provar as duas
+ * propriedades com custo e ruído determinísticos, sem virar outro teste de
+ * tempo sujeito a carga.
+ */
+type Growth = { ratio: number; small: number; big: number };
+type Clock = () => number;
+
+/** Tempo (ms) de `run(c)` na rodada mais rápida de `k`, com texto diferente a
+ * cada rodada (o memo de uma entrada não vale entre rodadas). */
+function minMs(run: (c: string) => unknown, c: string, k = 5, now: Clock = () => performance.now()): number {
+  let best = Infinity;
+  for (let i = 0; i < k; i++) {
+    const fresh = c + " ".repeat(i + 1);
+    const t0 = now();
+    run(fresh);
+    best = Math.min(best, now() - t0);
+  }
+  return best;
+}
+
+/** Razão de custo de `make(nSmall)` para `make(nBig)`, a menor de até
+ * `attempts` medições (para na 1ª abaixo de `limit`). `small` tem piso de
+ * 0,5 ms: abaixo disso o relógio mede ruído, não o algoritmo. */
+function growth(
+  run: (c: string) => unknown,
+  make: (n: number) => string,
+  { nSmall = 1000, nBig = 4000, attempts = 3, limit = 8, now = (() => performance.now()) as Clock } = {},
+): Growth {
+  const smallInput = make(nSmall);
+  const bigInput = make(nBig);
+  run(smallInput); // aquece o JIT antes da 1ª medição
+  let best: Growth = { ratio: Infinity, small: 0, big: 0 };
+  for (let a = 0; a < attempts; a++) {
+    const small = minMs(run, smallInput, 5, now);
+    const big = minMs(run, bigInput, 5, now);
+    const ratio = big / Math.max(small, 0.5);
+    if (ratio < best.ratio) best = { ratio, small, big };
+    if (best.ratio < limit) break;
+  }
+  return best;
+}
+
+describe("#14948: o próprio medidor de custo (relógio simulado)", () => {
+  /** PRNG com semente (mulberry32): ruído reprodutível. */
+  function rng(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
 
-  /** Mediana de `commandHasGitCommit` + `commitTargetDirs` (o par do hook),
-   * com o comando em cópia nova a cada rodada (o memo só vale dentro dela). */
-  function resyncMs(c: string): number {
-    const times: number[] = [];
-    for (let k = 0; k < 5; k++) {
-      const fresh = c + " ".repeat(k + 1);
-      const t0 = performance.now();
-      commandHasGitCommit(fresh);
-      commitTargetDirs(fresh, base);
-      times.push(performance.now() - t0);
-    }
-    times.sort((a, b) => a - b);
-    return times[2];
+  /** Relógio simulado: cada chamada de `run` avança `cost(n)` mais o ruído
+   * da vez (`noise`, sempre >= 0: carga só soma tempo). */
+  function simulated(cost: (n: number) => number, noise: (n: number) => number) {
+    let t = 0;
+    const now: Clock = () => t;
+    const run = (c: string): void => {
+      t += cost(c.trimEnd().length) + noise(c.trimEnd().length);
+    };
+    return { now, run };
   }
+  const make = (n: number) => "a".repeat(n);
+  const fmt = (g: Growth) => `${g.small.toFixed(2)} ms -> ${g.big.toFixed(2)} ms (x${g.ratio.toFixed(1)})`;
+
+  /** A mediana de 5 rodadas, o medidor de antes do #14948. */
+  function oldMedianRatio(run: (c: string) => unknown, now: Clock): number {
+    const median = (c: string) => {
+      const times: number[] = [];
+      for (let k = 0; k < 5; k++) {
+        const t0 = now();
+        run(c + " ".repeat(k + 1));
+        times.push(now() - t0);
+      }
+      return times.sort((a, b) => a - b)[2];
+    };
+    run(make(1000));
+    return median(make(4000)) / Math.max(median(make(1000)), 0.5);
+  }
+
+  it("o caso do CI: linear (0,6 ms -> 1,4 ms) com pausa em 3 de 5 rodadas grandes reprovava pela mediana e passa pelo mínimo", () => {
+    // Pausa de 4 ms nas rodadas pares da entrada grande (3 de 5): a mediana
+    // cai numa pausa.
+    const mk = () => {
+      let bigCalls = 0;
+      return simulated(
+        (n) => (n <= 1000 ? 0.6 : 1.4),
+        (n) => (n > 1000 && bigCalls++ % 2 === 0 ? 4 : 0),
+      );
+    };
+    const old = mk();
+    assert.ok(oldMedianRatio(old.run, old.now) >= 8, "a mediana deveria reproduzir o flake do CI");
+    const cur = mk();
+    const g = growth(cur.run, make, { now: cur.now });
+    assert.ok(g.ratio < 8, `linear com pausas reprovou: ${fmt(g)}`);
+  });
+
+  // Ruído duro de propósito: metade das rodadas leva uma pausa de até 5× o
+  // custo de N=1000 (no teste de carga local, 8 laços ocupando os 8 núcleos,
+  // as rodadas curtas chegaram a 4×).
+  const harsh = (r: () => number) => () => (r() < 0.5 ? r() * 5 : 0);
+  /** Quantas das 200 sementes reprovam (razão >= 8) com `cost` e o ruído duro. */
+  function rejections(cost: (n: number) => number, measure: (run: (c: string) => unknown, now: Clock) => number): number {
+    let rejected = 0;
+    for (let seed = 1; seed <= 200; seed++) {
+      const sim = simulated(cost, harsh(rng(seed)));
+      if (measure(sim.run, sim.now) >= 8) rejected++;
+    }
+    return rejected;
+  }
+  const current = (run: (c: string) => unknown, now: Clock) => growth(run, make, { now }).ratio;
+
+  it("linear com ruído duro: nenhuma reprovação em 200 sementes (a mediana de antes reprovava algumas)", () => {
+    const linear = (n: number) => n / 1000;
+    assert.equal(rejections(linear, current), 0);
+    assert.ok(rejections(linear, oldMedianRatio) > 0, "a mediana deveria reprovar linear com esse ruído");
+  });
+
+  it("quadrático com ruído duro: reprovado em pelo menos 95% das 200 sementes", () => {
+    // Escapa só quando as 5 rodadas de N=1000 de uma tentativa saem TODAS
+    // infladas 2× ou mais (~1% por tentativa com este ruído): numa regressão
+    // real o CI reprova em quase toda execução, não numa só.
+    const rejected = rejections((n) => (n / 1000) ** 2, current);
+    assert.ok(rejected >= 190, `quadrático reprovado em só ${rejected}/200 sementes`);
+  });
+});
+
+describe("#14909: custo", () => {
+  /** `commitTargetDirs`, o que o hook roda para achar o diretório. */
+  const dirs = (c: string) => commitTargetDirs(c, base);
+  /** `commandHasGitCommit` + `commitTargetDirs` (o par do hook). */
+  const pair = (c: string) => {
+    commandHasGitCommit(c);
+    commitTargetDirs(c, base);
+  };
 
   it("cresce linear com a AST e o tokenizador juntos (N=1000 vs N=4000, razão < 8)", () => {
     // `ast: true`: a forma tem de ser lida pela AST (sem isso o teste mediria
@@ -683,18 +810,13 @@ describe("#14909: custo", () => {
     // leituras usam o mesmo memo. Antes: 1 MB em 5,1 s.
     const resync = (n: number) => "echo ${x:-$'\\''}; echo $(echo ${y#)}x) \"" + "a;".repeat(n) + `"; ${C}`;
     assertCommitAt(resync(10), wt);
-    resyncMs(resync(6750));
-    const small54 = resyncMs(resync(6750));
-    const big54 = resyncMs(resync(27000));
-    assert.ok(big54 < 300, `${resync(27000).length} bytes: ${big54.toFixed(1)} ms`);
-    assert.ok(big54 / Math.max(small54, 0.5) < 8, `recomeço: ${small54.toFixed(1)} ms -> ${big54.toFixed(1)} ms`);
+    const r = growth(pair, resync, { nSmall: 6750, nBig: 27000 });
+    assert.ok(r.big < 300, `${resync(27000).length} bytes: ${r.big.toFixed(1)} ms`);
+    assert.ok(r.ratio < 8, `recomeço: ${r.small.toFixed(1)} ms -> ${r.big.toFixed(1)} ms`);
     for (const { ast, shape } of shapes) {
       if (ast) assert.notEqual(parserEntries(shape(1000)), null, `AST descartada: ${shape(1).slice(0, 40)}`);
-      medianMs(shape(1000));
-      const small = medianMs(shape(1000));
-      const big = medianMs(shape(4000));
-      const ratio = big / Math.max(small, 0.5);
-      assert.ok(ratio < 8, `${shape(1).slice(0, 40)}: ${small.toFixed(1)} ms -> ${big.toFixed(1)} ms (x${ratio.toFixed(1)})`);
+      const g = growth(dirs, shape);
+      assert.ok(g.ratio < 8, `${shape(1).slice(0, 40)}: ${g.small.toFixed(1)} ms -> ${g.big.toFixed(1)} ms (x${g.ratio.toFixed(1)})`);
     }
   });
 });
