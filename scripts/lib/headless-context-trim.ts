@@ -30,6 +30,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ALARM_ACTION_LABEL, type AlarmFinding } from "./alarm-issues.ts";
 
 /** Variável que desliga a busca dos conectores claude.ai pelo CLI. */
 export const DISABLE_CLAUDEAI_CONNECTORS_ENV = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as const;
@@ -127,6 +128,11 @@ export interface FirstTurnContext {
   /** `source` dos plugins do evento `system/init`. */
   plugins: string[];
   toolCount: number | null;
+  /**
+   * Houve evento `system/init` (#14950). `false` = sem init, então "nenhum
+   * conector/plugin" não foi medido. Ausente (literal antigo) conta como medido.
+   */
+  initSeen?: boolean;
 }
 
 function num(v: unknown): number {
@@ -135,7 +141,7 @@ function num(v: unknown): number {
 
 /** Lê o `system/init` e o `usage` do 1º `assistant` de uma saída stream-json. */
 export function parseFirstTurnContext(stdout: string): FirstTurnContext {
-  const out: FirstTurnContext = { tokens: null, mcpServers: [], plugins: [], toolCount: null };
+  const out: FirstTurnContext = { tokens: null, mcpServers: [], plugins: [], toolCount: null, initSeen: false };
   let sawInit = false;
   for (const raw of stdout.split(/\r?\n/)) {
     const line = raw.trim();
@@ -150,6 +156,7 @@ export function parseFirstTurnContext(stdout: string): FirstTurnContext {
     }
     if (!sawInit && ev.type === "system" && ev.subtype === "init") {
       sawInit = true;
+      out.initSeen = true;
       if (Array.isArray(ev.mcp_servers)) {
         out.mcpServers = ev.mcp_servers
           .map((m) => (m as { name?: unknown })?.name)
@@ -206,4 +213,120 @@ export function evaluateFirstTurnContext(
   if (synced.length > 0) problems.push(`plugins sincronizados carregados: ${synced.join(", ")}`);
   if (problems.length === 0) return { ok: true, line: base };
   return { ok: false, line: `${base} — AVISO (#14930): ${problems.join("; ")}` };
+}
+
+// ─── Alarme do guard do 1º turno (#14950) ────────────────────────────────────
+//
+// O veredito acima só escrevia no log da cadeia. Os mesmos problemas viram
+// achados de `scripts/lib/alarm-issues.ts` (issue com dedup por marcador e
+// auto-close quando o problema some) e o runner da cadeia sai com exit code
+// próprio. Um achado por problema, com fingerprint fixo: o valor medido vai
+// no corpo, nunca no fingerprint, senão cada noite abriria uma issue nova.
+
+/** `check` dos achados do guard em `alarm-issues.ts`. */
+export const FIRST_TURN_ALARM_CHECK = "overnight-first-turn-context";
+
+/** Fingerprints estáveis, um por problema do guard. */
+export const FIRST_TURN_ALARM_FINGERPRINTS = {
+  ceiling: "teto",
+  connectors: "conectores",
+  plugins: "plugins",
+  unmeasured: "sem-medicao",
+} as const;
+
+export interface FirstTurnAlarmOptions {
+  ceiling: number;
+  /**
+   * A sessão do `claude` falhou (exit ≠ 0 ou erro de spawn). Nesse caso a
+   * falta do 1º turno é consequência da falha, que a cadeia já alarma por
+   * outro exit code: não vira achado `sem-medicao`, e a ausência dele não
+   * conta como resolução.
+   */
+  sessionFailed: boolean;
+}
+
+const FIRST_TURN_ALARM_FOOTER =
+  "Guard do 1º turno do overnight agendado (`scripts/lib/headless-context-trim.ts`, #14930/#14950), " +
+  "rodado por `scripts/overnight/run-nightly-chain.ts` a cada noite. A issue fecha sozinha depois de 2 noites sem o problema. " +
+  "Mecanismo e medição: `docs/headless-context-trim.md`.";
+
+function firstTurnFinding(fingerprint: string, title: string, body: string): AlarmFinding {
+  return {
+    check: FIRST_TURN_ALARM_CHECK,
+    fingerprint,
+    title,
+    body: `${body}\n\n${FIRST_TURN_ALARM_FOOTER}`,
+    family: "estado",
+    // Só normaliza por ação (corte de volta, teto recalibrado): `alarm-acao`
+    // leva a issue pro overnight em vez de `fora-de-rodada` (#6772).
+    labels: ["bug", ALARM_ACTION_LABEL],
+    priority: "P2",
+  };
+}
+
+/** Achados de alarme do guard do 1º turno. Lista vazia = guard ok. */
+export function firstTurnAlarmFindings(ctx: FirstTurnContext, opts: FirstTurnAlarmOptions): AlarmFinding[] {
+  const fp = FIRST_TURN_ALARM_FINGERPRINTS;
+  const findings: AlarmFinding[] = [];
+  if (ctx.tokens === null) {
+    if (!opts.sessionFailed) {
+      findings.push(
+        firstTurnFinding(
+          fp.unmeasured,
+          "[alarme] overnight agendado: 1º turno não medido (sem evento assistant no stream-json)",
+          "A sessão do overnight agendado terminou sem nenhum evento `assistant` no stream-json, então o guard não mediu o contexto do 1º turno. " +
+            "Conferir `data/overnight/.nightly-chain-last-overnight.json` (JSONL de eventos) e se o `--output-format stream-json --verbose` segue no argv do spawn.",
+        ),
+      );
+    }
+  } else if (ctx.tokens > opts.ceiling) {
+    findings.push(
+      firstTurnFinding(
+        fp.ceiling,
+        `[alarme] overnight agendado: 1º turno acima do teto de ${opts.ceiling} tokens`,
+        `O 1º turno do overnight agendado usou ${ctx.tokens} tokens de contexto, acima do teto de ${opts.ceiling} (\`OVERNIGHT_FIRST_TURN_CEILING\`). ` +
+          `mcp=${ctx.mcpServers.length} tools=${ctx.toolCount ?? "?"}. ` +
+          "Causas prováveis: o corte de conectores/plugins regrediu, o SKILL.md do `/diaria-overnight` cresceu, ou o teto (estimado) precisa de calibração com a medição real.",
+      ),
+    );
+  }
+  const connectors = ctx.mcpServers.filter((n) => n.startsWith("claude.ai "));
+  if (connectors.length > 0) {
+    findings.push(
+      firstTurnFinding(
+        fp.connectors,
+        "[alarme] overnight agendado: conectores claude.ai voltaram a carregar",
+        `O \`system/init\` do overnight agendado listou ${connectors.length} conector(es) claude.ai: ${connectors.join(", ")}. ` +
+          "O spawn deveria levar `ENABLE_CLAUDEAI_MCP_SERVERS=false` no ambiente do filho (`buildOvernightEnv`).",
+      ),
+    );
+  }
+  const synced = ctx.plugins.filter((s) => s.endsWith("@synced"));
+  if (synced.length > 0) {
+    findings.push(
+      firstTurnFinding(
+        fp.plugins,
+        "[alarme] overnight agendado: plugins sincronizados voltaram a carregar",
+        `O \`system/init\` do overnight agendado listou plugin(s) sincronizado(s): ${synced.join(", ")}. ` +
+          "O spawn deveria levar `--settings` com `enabledPlugins.<nome>@synced=false` (`buildOvernightClaudeArgs`); plugin novo da conta entra pela leitura de `~/.claude/plugins/synced/` ou por `KNOWN_SYNCED_PLUGINS`.",
+      ),
+    );
+  }
+  return findings;
+}
+
+/**
+ * Fingerprints cujo sinal NÃO foi medido nesta run: a ausência do achado não
+ * prova que o problema sumiu, e a issue aberta fica congelada
+ * (`isAbsenceUnmeasured` de `applyAlarmReconciliation`).
+ */
+export function firstTurnUnmeasuredFingerprints(ctx: FirstTurnContext, opts: Pick<FirstTurnAlarmOptions, "sessionFailed">): string[] {
+  const fp = FIRST_TURN_ALARM_FINGERPRINTS;
+  const out: string[] = [];
+  if (ctx.tokens === null) {
+    out.push(fp.ceiling);
+    if (opts.sessionFailed) out.push(fp.unmeasured);
+  }
+  if (ctx.initSeen === false) out.push(fp.connectors, fp.plugins);
+  return out;
 }

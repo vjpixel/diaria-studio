@@ -32,6 +32,7 @@ Código em `scripts/lib/headless-context-trim.ts`.
 | Overnight agendado (`scripts/overnight/run-nightly-chain.ts`) | todos off (env) | off | sim, linha no log da cadeia |
 | Review diário da mesma cadeia | todos off (env) | inalterado | não |
 | Stages 1-4 da edição (`scripts/lib/edition-stage-runner.ts`: `/diaria-edicao` e a edição agendada, hoje cancelada, ver `scheduled-edicao-setup.md`) | só Granola, Cornélia e Meta Ads negados | off | não (ver limites) |
+| `/diaria-continuo` pelo Hermes (`hermes/scripts/claude-delegate.sh`, os dois elos `claude -p`, e `hermes/scripts/continuo-pr-review.sh`), desde o #14950 | todos off (`ENABLE_CLAUDEAI_MCP_SERVERS=false` só no spawn) | off (`--settings` de `hermes/scripts/lib/headless-context-trim.sh`) | não |
 
 Os stages da edição mantêm Gmail (Stage 0 usa `mcp__claude_ai_Gmail__*`),
 Google Drive, Beehiiv, Buffer e os demais: a lista de negados é só o que o
@@ -76,13 +77,44 @@ cortado mais a expansão do `/diaria-overnight`, SKILL.md de ~224 KB), quando
 aparece conector `claude.ai …` ou plugin `@synced` no init (o corte regrediu)
 ou quando não houve evento para medir. Não muda o desfecho da rodada.
 
+Desde o #14950 o guard também alarma fora do log:
+
+- Cada problema vira um achado de `scripts/lib/alarm-issues.ts`
+  (`firstTurnAlarmFindings`, check `overnight-first-turn-context`, fingerprint
+  fixo `teto`, `conectores`, `plugins` ou `sem-medicao`, família `estado`,
+  labels `bug` + `alarm-acao`, P2). A cadeia reconcilia a issue a cada noite
+  (`defaultReconcileFirstTurnAlarm`, estado em
+  `data/overnight/first-turn-context-alarm-issues.json`): cria ou reusa a
+  issue, e fecha sozinha depois de 2 noites medidas sem o problema. Noite sem
+  1º turno ou sem `system/init` não conta como resolução
+  (`firstTurnUnmeasuredFingerprints`).
+- `teto`, `conectores` e `plugins` levam a cadeia a sair `8`
+  (`EXIT_FIRST_TURN_CONTEXT_ALARM`), fora de `successExitCodes`, para o
+  `Diaria-Systemd-Failed-Units-Alarm` avisar. É a precedência mais baixa:
+  qualquer outro desfecho ruim da run (overnight falhou, sem rastro, review
+  falhou) fica com o próprio exit.
+- `sem-medicao` só abre issue, sem mudar o exit: é falha do próprio guard,
+  não custo medido. Quando a sessão do `claude` falhou, o achado nem é criado
+  (a falha já sai `2`).
+
 ## Limites e resíduo
 
 - Os stages da edição usam `--output-format json`, que só traz o `usage`
   somado da sessão inteira, sem o 1º turno. O guard ficou só no overnight.
-- O `/diaria-continuo` roda pelo cron do Hermes, fora deste repo
-  (`docs/continuo-consumidor-externo.md`); o corte lá é na skill
-  `hermes-diaria-continuo`.
+- O `/diaria-continuo` roda pelo cron do Hermes, mas os `claude -p` dele
+  saem de scripts DESTE repo (`hermes/scripts/claude-delegate.sh` e
+  `continuo-pr-review.sh`, ver `docs/continuo-consumidor-externo.md`), onde o
+  corte foi aplicado no #14950. O coordenador do contínuo é o agente do
+  Hermes, não uma sessão de Claude Code, e não carrega conector claude.ai.
+  O `hermes/scripts/opus-daily-diff-review.sh` roda dentro da cadeia
+  noturna, que já tira os conectores pelo env (`buildReviewEnv`); os plugins
+  dele seguem inalterados.
+- **Calibração do teto pendente.** `OVERNIGHT_FIRST_TURN_CEILING` (170 mil)
+  é estimado: contexto fixo medido à mão (~72 mil) mais a expansão do
+  `/diaria-overnight`. Em 07/12/2026 a cadeia ainda não tinha gravado
+  nenhuma linha `overnight: contexto 1º turno=` (o `.nightly-chain.log` e o
+  `.live.log` do 300 não têm a linha). Calibrar com a 1ª medição real:
+  teto = 1º turno medido com folga de uns 15%, e registrar a medição aqui.
 - Ampliar a lista de conectores negados na edição (Make, Trello, Zoom, Stripe
   e outros que o pipeline não referencia) e remover os Gmails duplicados da
   conta são decisões do editor (#14042).
