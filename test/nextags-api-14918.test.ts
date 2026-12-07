@@ -23,10 +23,16 @@ function fakeFetch(res: Response, seen: { url?: string; init?: RequestInit } = {
   }) as unknown as typeof fetch;
 }
 
-function editionDir(url: string | null): string {
+/** `ready` (#14980): grava o broadcast Kit agendado e a página mergeada, o estado em que a Etapa 6 roda o passo. */
+function editionDir(url: string | null, ready = true): string {
   const dir = mkdtempSync(join(tmpdir(), "nextags-14918-"));
   mkdirSync(join(dir, "_internal"));
   if (url !== null) writeFileSync(join(dir, "_internal", "05-edition-url.txt"), `${url}\n`);
+  if (ready) {
+    writeFileSync(join(dir, "_internal", "newsletter-kit-published.json"), JSON.stringify({ broadcast_id: 1, status: "scheduled", scheduled_at: "2026-12-08T09:00:00Z" }));
+    const slug = url ? url.slice(url.lastIndexOf("/") + 1) : "x";
+    writeFileSync(join(dir, "_internal", "site-page-published.json"), JSON.stringify({ published: true, merged: true, slug }));
+  }
   return dir;
 }
 
