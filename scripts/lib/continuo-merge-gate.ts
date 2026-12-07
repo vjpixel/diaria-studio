@@ -85,6 +85,10 @@
  *    novo) → `escalate` — a revisão desta sessão é rasa por design (Sonnet,
  *    `--effort low`), só decide sobre o que consegue julgar; diff grande
  *    fica pro overnight/editor.
+ * 9a. sem `verdict=approve` explícito → `escalate`.
+ * 9b. thread de review aberta, ou threads ilegíveis (`null`) → `escalate`
+ *    (#15008): o ruleset exige threads resolvidas, então o merge falharia a
+ *    cada tick.
  * 10. nada do acima → `merge`.
  *
  * ## Invariante #8376 (ordem dos portões 2/3 × 4)
@@ -148,6 +152,34 @@ export interface ContinuoMergeGateInput {
    *  pequeno" por omissão. */
   diffLineCount: number | null;
   diffLineThreshold: number;
+  /** #15008: autor de cada thread de review aberta (`[]` = nenhuma);
+   *  `null` = leitura falhou (fail-closed, nunca "nenhuma"). */
+  openThreadAuthors: readonly string[] | null;
+}
+
+/**
+ * #15008: autores das threads abertas, a partir da saída de `gh api graphql
+ * --paginate --jq @json` (1 página JSON por linha; o `gh` 2.46 não tem
+ * `--slurp`). `null` em qualquer shape inesperado.
+ */
+export function parseOpenThreadAuthors(stdout: string): string[] | null {
+  try {
+    const pages = stdout.split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l));
+    if (pages.length === 0) return null;
+    const authors: string[] = [];
+    for (const page of pages) {
+      if (page?.errors) return null;
+      const nodes = page?.data?.repository?.pullRequest?.reviewThreads?.nodes;
+      if (!Array.isArray(nodes)) return null;
+      for (const node of nodes) {
+        if (typeof node?.isResolved !== "boolean") return null;
+        if (!node.isResolved) authors.push(node.comments?.nodes?.[0]?.author?.login ?? "desconhecido");
+      }
+    }
+    return authors;
+  } catch {
+    return null;
+  }
 }
 
 export interface ContinuoMergeGateResult {
@@ -241,6 +273,17 @@ export function evaluateContinuoMergeGate(input: ContinuoMergeGateInput): Contin
     // script. Fail-closed: exige `"approve"` explícito, nunca aprova por
     // eliminação de `verdict !== "reject"`.
     return { action: "escalate", reason: "sem veredito de review explícito (verdict=approve ausente)" };
+  }
+
+  if (input.openThreadAuthors === null) {
+    return { action: "escalate", reason: "threads de review ilegíveis — fail-closed (#15008)" };
+  }
+
+  if (input.openThreadAuthors.length > 0) {
+    return {
+      action: "escalate",
+      reason: `${input.openThreadAuthors.length} thread(s) de review aberta(s) (autor: ${[...new Set(input.openThreadAuthors)].join(", ")}) — ruleset exige threads resolvidas (#15008)`,
+    };
   }
 
   return {

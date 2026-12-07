@@ -9,7 +9,8 @@
  * statusCheckRollup, comments, body, additions, deletions, labels), 1 chamada
  * paginada `gh api .../pulls/{n}/files` (ver nota abaixo sobre por que NÃO
  * é `gh pr view --json files`), 1 chamada `gh issue view` por issue
- * referenciada pelo corpo (tipicamente 0 ou 1), e imprime o veredito como
+ * referenciada pelo corpo (tipicamente 0 ou 1), 1 chamada paginada
+ * `gh api graphql` das threads de review (#15008), e imprime o veredito como
  * JSON.
  *
  * Uso:
@@ -70,7 +71,7 @@ import { evaluatePrChecksGate } from "./lib/pr-checks-gate.ts";
 import { classifyChangedPaths } from "./lib/sensitive-path-guard.ts";
 import { extractIndependentReviewVerdict, extractIndependentReviewHeadSha } from "./lib/pr-review-authenticity.ts";
 import { extractClosingIssueNumbers, computeSupersededVerdict } from "./lib/continuo-superseded-check.ts";
-import { evaluateContinuoMergeGate, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
+import { evaluateContinuoMergeGate, parseOpenThreadAuthors, type ContinuoMergeGateResult } from "./lib/continuo-merge-gate.ts";
 import { evaluatePrRetido } from "./lib/pr-retido-para-editor.ts";
 import { normalizeMergeable, rereadMergeableWhileUnknown, sleepSync } from "./lib/mergeable-reread.ts";
 
@@ -144,6 +145,19 @@ function fetchChangedFiles(prNumber: number, cwd: string): string[] | null {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
+}
+
+/** #15008: autores das threads de review abertas; `null` em qualquer falha. */
+function fetchOpenThreadAuthors(prNumber: number, cwd: string): string[] | null {
+  const query =
+    "query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){nodes{isResolved comments(first:1){nodes{author{login}}}} pageInfo{hasNextPage endCursor}}}}}";
+  const result = spawnSync(
+    "gh",
+    ["api", "graphql", "--paginate", "--jq", "@json", "-F", "owner={owner}", "-F", "name={repo}", "-F", `pr=${prNumber}`, "-f", `query=${query}`],
+    { cwd, encoding: "utf8", timeout: 30_000 },
+  );
+  if (result.error || result.status !== 0) return null;
+  return parseOpenThreadAuthors((result.stdout ?? "").toString());
 }
 
 /** Estado (`OPEN`/`CLOSED`) de cada issue referenciada pelo corpo, via `gh
@@ -237,6 +251,7 @@ function run(): number {
   const bloqueioExecucao = Array.isArray(payload.labels) && payload.labels.every(
     (label) => label && typeof label.name === "string",
   ) ? payload.labels.some((label) => label.name === "bloqueio-execucao") : null;
+  const openThreadAuthors = fetchOpenThreadAuthors(prNumber, cwd);
   const gateResult = evaluateContinuoMergeGate({
     isDraft,
     bloqueioExecucao,
@@ -250,6 +265,7 @@ function run(): number {
     mergeable,
     diffLineCount,
     diffLineThreshold: diffThreshold,
+    openThreadAuthors,
   });
 
   const result = gateResult.action === "merge" && !claims.ok
@@ -275,6 +291,7 @@ function run(): number {
       mergeableRereads: reread.rereads,
       diffLineCount,
       diffLineThreshold: diffThreshold,
+      openThreadAuthors,
     },
   };
 
