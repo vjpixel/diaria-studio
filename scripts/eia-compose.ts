@@ -1352,7 +1352,7 @@ export function sdPromptOverrideIgnoredWarning(
 }
 
 /**
- * #14269 (review da PR #14282): escolha do texto do prompt quando o Codex
+ * #14269 (review da PR #14282): escolha do texto do prompt quando o gerador
  * falha e o fallback (comfyui/cloudflare) exige EN. Re-resolve a descrição pro
  * backend do fallback e refaz a escolha da fonte; quando não precisa
  * re-resolver, devolve a escolha primária. `reResolved` diz se o prompt em
@@ -1662,7 +1662,7 @@ async function main(): Promise<number | void> {
     overrideText: sdPromptOverride,
     englishOnly: backendNeedsEnglishPrompt(imageGenerator),
   });
-  // `let`: o fallback do Codex pode reescrever o prompt a partir de outra
+  // `let`: o fallback do gerador pode reescrever o prompt a partir de outra
   // fonte, e o JSON final reporta a fonte do prompt que de fato gerou a imagem.
   let sdPromptSource: SdPromptSource = primaryChoice.source;
   process.stderr.write(`[eia-compose] info: prompt de imagem do É IA? — fonte do texto: ${sdPromptSource}\n`);
@@ -1684,7 +1684,7 @@ async function main(): Promise<number | void> {
     const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
     console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
     logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}` });
-    // #9110 item 5 / #4620: o prompt foi resolvido pro Codex (multilíngue, pode
+    // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
     // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
     // a descrição pro backend do fallback antes de gerar.
     const fbChoice = await resolveFallbackSdPromptChoice(

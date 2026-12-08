@@ -663,3 +663,55 @@ describe("preflightExternalLocks integração (#2358)", () => {
     assert.ok(true, "módulo importado sem side-effects");
   });
 });
+
+describe("checkApiKeyLocks — Gemini padrão com Codex de fallback (#15090)", () => {
+  const cfg = (extra: Record<string, unknown> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "preflight-gemini-fb-"));
+    const p = join(dir, "platform.config.json");
+    writeFileSync(p, JSON.stringify({ image_generator: "gemini", gemini: { fallback: "codex" }, ...extra }));
+    return p;
+  };
+  const fresh = { readCodexAuth: () => ({ kind: "fresh" as const, detail: "fixture" }), runCodexProbe: () => { throw new Error("sonda não deveria rodar"); } };
+  const withKey = (fn: () => void) => {
+    const orig = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "fixture";
+    try { fn(); } finally {
+      if (orig !== undefined) process.env.GEMINI_API_KEY = orig; else delete process.env.GEMINI_API_KEY;
+    }
+  };
+
+  it("login do Codex expirado aparece no preflight, sem bloquear (regressão #15090)", () => {
+    withKey(() => {
+      const r = checkApiKeyLocks({ configPath: cfg(), runCodexStatus: () => ({ status: 1, stdout: "", stderr: "Not logged in" }), ...fresh });
+      const codex = r.find((x) => x.dependency.startsWith("Codex CLI"));
+      assert.ok(codex, "entrada do Codex como fallback presente");
+      assert.equal(codex!.state, "expired");
+      assert.deepEqual(codex!.blocks_stages, []);
+      assert.match(codex!.dependency, /fallback do gemini/);
+      assert.equal(r.find((x) => x.dependency.includes("GEMINI"))?.state, "ok");
+    });
+  });
+
+  it("sem gemini.fallback → só a key do Gemini, sem checar o Codex", () => {
+    withKey(() => {
+      const r = checkApiKeyLocks({ configPath: cfg({ gemini: {} }), runCodexStatus: () => { throw new Error("não deveria checar o Codex"); }, ...fresh });
+      assert.equal(r.length, 1);
+      assert.match(r[0].dependency, /GEMINI_API_KEY/);
+    });
+  });
+
+  it("gemini.fallback=cloudflare → key do fallback informativa, sem bloquear", () => {
+    withKey(() => {
+      const orig = process.env.CLOUDFLARE_WORKERS_TOKEN;
+      delete process.env.CLOUDFLARE_WORKERS_TOKEN;
+      try {
+        const r = checkApiKeyLocks({ configPath: cfg({ gemini: { fallback: "cloudflare" } }), ...fresh });
+        const fb = r.find((x) => x.dependency.includes("CLOUDFLARE_WORKERS_TOKEN"));
+        assert.equal(fb?.state, "missing");
+        assert.deepEqual(fb?.blocks_stages, []);
+      } finally {
+        if (orig !== undefined) process.env.CLOUDFLARE_WORKERS_TOKEN = orig;
+      }
+    });
+  });
+});

@@ -2,6 +2,8 @@
 
 `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo **Codex CLI**, que usa a **assinatura ChatGPT** — sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
 
+> **Desde #15090 (08/12/2026) o Codex é o FALLBACK do Gemini** (`image_generator = "gemini"`, `gemini.fallback = "codex"`): o setup abaixo continua necessário para o fallback funcionar, e o preflight do Stage 0 mostra o login sem bloquear. A legenda sai "Criada com ChatGPT" só nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
+
 ## Setup (1x por máquina — Neo E `300`)
 
 A edição diária hoje é rodada à mão (timer agendado do `300` cancelado em 19/08/2026), então o gerador precisa estar logado na máquina onde a sessão roda — o Neo. O `300` só precisa do Codex se uma sessão rodar lá (ou se o agendamento voltar). Nesta máquina e, se for usar, no `300`:
@@ -26,7 +28,12 @@ Legenda "Criada com ChatGPT" (`imageGeneratorCredit`, `scripts/lib/newsletter-re
 
 ## Config
 
+Vigente desde #15090 (Codex como fallback do Gemini):
+
 ```json
-"image_generator": "codex",
+"image_generator": "gemini",
+"gemini": { "model": "gemini-nano-banana-2.1", "fallback": "codex" },
 "codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "gemini" }
 ```
+
+Para voltar o Codex a gerador principal: `"image_generator": "codex"` (aí vale o `codex.fallback`; o fallback nunca encadeia).

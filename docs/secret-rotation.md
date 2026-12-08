@@ -49,7 +49,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
 
 ### `GEMINI_API_KEY`
 
-- **Para que serve:** fallback de imagem quando o Codex (gerador padrão desde #9088) falha — `platform.config.json > codex.fallback = "gemini"` —, tradução do É IA? e embeddings do topic-cluster. Com `image_generator = "gemini"`, volta a ser o gerador principal.
+- **Para que serve:** gerador padrão de imagens desde #15090 (`platform.config.json > image_generator = "gemini"`, com o Codex de fallback em `gemini.fallback`), tradução do É IA? e embeddings do topic-cluster. Sem ela, as imagens caem no Codex.
 - **Onde gerar:** [Google AI Studio → Get API key](https://aistudio.google.com/app/apikey).
 - **Onde atualizar:** `.env` local.
 - **Como testar:**

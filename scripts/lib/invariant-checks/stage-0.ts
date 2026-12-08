@@ -124,16 +124,23 @@ function checkClariceKeySet(): InvariantViolation[] {
  * - comfyui → nenhuma (local)
  * - openai → OPENAI_API_KEY
  * - codex → key do `codex.fallback` (o Codex em si usa login ChatGPT; OPENAI_API_KEY é removida do subprocesso, #9088)
+ * - #15090: com `gemini.fallback` cloudflare/openai, a key do fallback também
+ *   é conferida; `gemini.fallback=codex` não tem key (o login aparece no
+ *   preflight, `checkApiKeyLocks`).
  */
 function checkImageGeneratorKeySet(): InvariantViolation[] {
   const configPath = resolve(ROOT, "platform.config.json");
   if (!existsSync(configPath)) return [];
   let generator: string;
+  const fallbackGenerators: string[] = [];
   try {
     const cfg = JSON.parse(readFileSync(configPath, "utf8")) as { image_generator?: string; codex?: { fallback?: string } };
     generator = (cfg.image_generator ?? "gemini").toLowerCase();
     // #9088: codex não usa key, mas o fallback configurado usa — checar a key dele (falha só apareceria com o Codex já caído).
     if (generator === "codex") generator = (cfg.codex?.fallback ?? "").toLowerCase();
+    // #15090: fallback de outro gerador com key própria também é conferido.
+    const fb = generator === "gemini" ? (cfg as { gemini?: { fallback?: string } }).gemini?.fallback?.toLowerCase() : undefined;
+    if (fb && fb !== "codex" && fb !== "comfyui" && fb !== "gemini") fallbackGenerators.push(fb);
   } catch {
     return [];
   }
@@ -152,14 +159,27 @@ function checkImageGeneratorKeySet(): InvariantViolation[] {
       context: "Stage 1/3 usam OpenAI DALL-E / gpt-image-2.",
     },
   };
+  const violations: InvariantViolation[] = [];
   const cfg = keyMap[generator];
-  if (!cfg) return []; // generator desconhecido — não check
-  return checkRequiredEnvVar(
-    cfg.env,
-    "image-generator-key-set",
-    "#1370",
-    `image_generator="${generator}" em platform.config.json. ${cfg.context}`,
-  );
+  if (cfg) {
+    violations.push(...checkRequiredEnvVar(
+      cfg.env,
+      "image-generator-key-set",
+      "#1370",
+      `image_generator="${generator}" em platform.config.json. ${cfg.context}`,
+    ));
+  }
+  for (const fb of fallbackGenerators) {
+    const fbCfg = keyMap[fb];
+    if (!fbCfg) continue;
+    violations.push(...checkRequiredEnvVar(
+      fbCfg.env,
+      "image-generator-key-set",
+      "#15090",
+      `${generator}.fallback="${fb}" em platform.config.json. ${fbCfg.context}`,
+    ));
+  }
+  return violations;
 }
 
 function checkLinkedinCronCredsSet(): InvariantViolation[] {
