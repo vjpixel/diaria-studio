@@ -11,7 +11,7 @@
  * Cobre: o timeout do cliente vira `ClariceTimeoutError` com a duração; o
  * `fetch failed` ganha o código de `cause`; certificado TLS recusado segue
  * retentável no retry mas não aciona o fallback por parágrafo; o `clarice-correct.ts` imprime `{"failure": ...}` e loga
- * `clarice_rest_failed`; o resume grava `last_reason` e os invariantes dos
+ * `clarice_unavailable`; o resume grava `last_reason` e os invariantes dos
  * Stages 4 e 5 levam o motivo ao gate.
  */
 
@@ -244,7 +244,7 @@ describe("#12693 — motivo da falha no REST da Clarice", () => {
     assert.equal(isFatalClariceError(new ClariceTimeoutError(60_000, 10)), false);
   });
 
-  it("CLI: cert recusado → exit 3, {failure} no stdout e clarice_rest_failed no run-log", async () => {
+  it("CLI: cert recusado → exit 6, {failure} no stdout e clarice_unavailable no run-log", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "clarice-12693-cli-"));
     const inPath = join(tmpDir, "in.md");
     writeFileSync(inPath, "um parágrafo de teste\n");
@@ -274,7 +274,7 @@ describe("#12693 — motivo da falha no REST da Clarice", () => {
     };
     try {
       await main().catch((e: { __mockExit?: boolean }) => { if (!e.__mockExit) throw e; });
-      assert.equal(code, 3);
+      assert.equal(code, 6);
       // #14849: 1 sonda (falha de rede só vira warn, o lote segue) + as 3 tentativas.
       assert.equal(calls.n, 4, "sonda + TLS recusado ganha as 3 tentativas do --retry");
       const failure = JSON.parse(stdout[stdout.length - 1]) as { failure: { kind: string; code: string } };
@@ -282,7 +282,7 @@ describe("#12693 — motivo da falha no REST da Clarice", () => {
       assert.equal(failure.failure.code, "SELF_SIGNED_CERT_IN_CHAIN");
       const events = readFileSync(join(tmpDir, "data", "run-log.jsonl"), "utf8")
         .trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
-      const failed = events.filter((e) => e.message === "clarice_rest_failed");
+      const failed = events.filter((e) => e.message === "clarice_unavailable");
       assert.equal(failed.length, 1);
       assert.equal(failed[0].stage, 4);
       assert.equal((failed[0].details as { kind: string }).kind, "tls");

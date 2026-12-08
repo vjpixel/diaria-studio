@@ -88,8 +88,8 @@
  * Exit codes (`code` no JSON):
  *   0 — fase concluída (pode trazer `pendingAgentDispatch`)
  *   1 — erro duro: sub-script obrigatório falhou, estado ausente, arg inválido
- *   2 — HALT: sentinel do Stage 1 ausente, Clarice exit 2/3/5 (chave ausente,
- *       HTTP non-2xx, staleness) ou skip recusado; `haltRequired` traz o banner
+ *   2 — HALT: sentinel do Stage 1 ausente, Clarice exit 2/5 (chave ausente,
+ *       staleness; falha da API é exit 6 e não para, #14849) ou skip recusado; `haltRequired` traz o banner
  *   3 — conserto necessário antes de seguir: output de agente ausente/defasado,
  *       lint gate-blocking, humanizador no-op, invariante do Stage 2 ou sentinel
  *       recusado; `fixes[]` diz o quê e `rerunPhase` qual fase re-rodar
@@ -115,7 +115,6 @@ import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
 import { emitStepTimings, StepTimingRecorder } from "./lib/runner-step-timings.ts";
-import { CLARICE_PROBE_CONFIG_KEY, CLARICE_PROBE_ENV } from "./lib/diaria/clarice-correct-engine.ts";
 
 loadProjectEnv();
 
@@ -961,20 +960,15 @@ function failureLine(stdout: string): string {
 }
 
 /**
- * #14849 (review da PR #14892) — a sonda zerada é determinística: 'retry' não
- * muda nada. O halt diz isso e aponta o kill switch que o próprio
- * clarice-correct.ts lê (vale para todo chamador, inclusive o
- * `clarice-pending.ts resume`).
+ * #14849, decisão do editor de 08/12/2026 ("não depender da Clarice"): a
+ * sonda de erro conhecido vazia nas 3 tentativas sai do clarice-correct.ts
+ * como exit 6 `clarice_unavailable` (kind `probe_empty`), e segue o MESMO
+ * caminho do teto estourado: skip da newsletter e pendência do social, com
+ * aviso no gate, em vez do halt que existia antes. Esta frase entra no aviso
+ * para o editor saber que a Clarice respondeu, só não revisou.
  */
-export const CLARICE_PROBE_EMPTY_HALT = {
-  reason:
-    "Clarice REST respondeu sem revisar: a sonda de erro conhecido voltou com 0 sugestões (probe_empty, #14849). " +
-    "'retry' sozinho não resolve: a sonda zera de forma determinística",
-  action:
-    "conferir a Clarice (credencial, endpoint, contrato da API). Se for falso positivo da sonda, desligar com " +
-    `${CLARICE_PROBE_ENV}=off no env ou platform.config.json → ${CLARICE_PROBE_CONFIG_KEY}.enabled: false e responder 'retry'; ` +
-    "ou aprovar o skip consciente (#2320), ou 'abort'",
-} as const;
+export const CLARICE_PROBE_EMPTY_NOTE =
+  "a Clarice respondeu sem revisar (sonda de erro conhecido com 0 sugestões nas 3 tentativas, probe_empty, #14849)";
 
 /** `true` quando o stdout do clarice-correct.ts traz `failure.kind === "probe_empty"`. */
 export function isClariceProbeEmpty(stdout: string): boolean {
@@ -986,7 +980,6 @@ export const SOCIAL_CLARICE_PENDING_WARN = "⚠️  Clarice não rodou no social
 
 const CLARICE_HALT_REASON: Record<number, string> = {
   2: "CLARICE_API_KEY ausente",
-  3: "Clarice REST: HTTP non-2xx, timeout, rede ou TLS depois das tentativas, ou sonda de erro conhecido com 0 sugestões (#14849)",
   5: "Clarice REST: guard de staleness do --corrected-out (#5755)",
 };
 
@@ -1088,11 +1081,10 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
         return halt(ctx, `clarice-pending skip recusado (exit ${skip.code}): ${skip.stderr.trim().slice(0, 300)}`, "conferir 02-pre-clarice.md / 02-reviewed.md e responder 'retry' ou 'abort'");
       }
       clarice.newsletter = "unavailable-skipped";
+      const why = isClariceProbeEmpty(r.stdout) ? CLARICE_PROBE_EMPTY_NOTE : failureLine(r.stdout);
       ctx.gateNotes.push(
-        `clarice não rodou (clarice_unavailable): retomar com npx tsx scripts/clarice-pending.ts resume --edition-dir ${ctx.dirArg} --edition ${ctx.opts.edition}`,
+        `clarice não rodou (clarice_unavailable${why ? `: ${why}` : ""}): retomar com npx tsx scripts/clarice-pending.ts resume --edition-dir ${ctx.dirArg} --edition ${ctx.opts.edition}`,
       );
-    } else if (r.code === 3 && isClariceProbeEmpty(r.stdout)) {
-      return halt(ctx, CLARICE_PROBE_EMPTY_HALT.reason, CLARICE_PROBE_EMPTY_HALT.action);
     } else {
       const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;
       const detail = failureLine(r.stdout);
@@ -1175,19 +1167,12 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       // `.humanizer-run.json` (`--record-clarice-pending`, #13848), o
       // invariante `social-clarice-pending` a leva ao gate do Stage 4 e a nota
       // abaixo a leva ao gate do Stage 2. O texto fica o humanizado.
-      const detail = failureLine(r.stdout);
+      // #14849: a sonda vazia nas 3 tentativas também chega aqui (exit 6,
+      // kind probe_empty), e o detalhe diz que a Clarice respondeu sem revisar.
+      const detail = isClariceProbeEmpty(r.stdout) ? CLARICE_PROBE_EMPTY_NOTE : failureLine(r.stdout);
       socialPendingDetail = `exit 6 clarice_unavailable, teto ${Math.round(socialDeadline / 1000)}s${detail ? ` — ${detail}` : ""}`;
-    } else if (r.code === 3 && isClariceProbeEmpty(r.stdout)) {
-      // #14849/#15050 — a sonda zerada no social segue halt (como na
-      // newsletter), não pendência: a Clarice respondeu, só não revisou, e o
-      // 'retry' sozinho não muda nada. O halt diz como desligar a sonda.
-      return halt(
-        ctx,
-        `social: ${CLARICE_PROBE_EMPTY_HALT.reason}${degradedHint}`,
-        `${CLARICE_PROBE_EMPTY_HALT.action} (o 'retry' do social: npx tsx scripts/stage-2-run.ts --phase post-humanize --edition ${ctx.opts.edition} --social-clarice-only)`,
-      );
     } else {
-      // Exit 2/3/5 (chave ausente, HTTP/rede/sonda vazia, staleness) segue
+      // Exit 2/5 (chave ausente, staleness) e demais erros seguem
       // halt, como na newsletter. A newsletter já ficou resolvida acima; a
       // retomada refaz só esta Clarice.
       const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;

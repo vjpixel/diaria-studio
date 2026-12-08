@@ -252,7 +252,7 @@ describe("#2798 — CLI end-to-end: main() loga tentativas e sai gracioso em exi
 
     try {
       const exitCode = await withMockedExit(() => main());
-      assert.equal(exitCode, 3, "todas as tentativas esgotadas deve sair com exit(3) — nunca crashar o stage");
+      assert.equal(exitCode, 6, "tentativas esgotadas = clarice_unavailable (exit 6, #14849), nunca crashar o stage");
 
       const logPath = join(tmpDir, "data", "run-log.jsonl");
       const lines = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean);

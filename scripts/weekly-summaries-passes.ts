@@ -282,7 +282,7 @@ export async function runClariceRest(
     // de falha abaixo em vez de passar como "resumos sem erro".
     const probeOn = opts.probe ?? clariceProbeSwitch().enabled;
     if (probeOn && data.items.some((it) => !isFinalized(it))) {
-      await assertClariceProbeDetects({ apiKey: opts.apiKey, fetchImpl: opts.fetchImpl });
+      await assertClariceProbeDetects({ apiKey: opts.apiKey, fetchImpl: opts.fetchImpl, sleepFn: opts.sleepFn });
     }
     for (const it of data.items) {
       if (isFinalized(it)) continue; // #11110: sem crédito de API pra item já corrigido
