@@ -33,7 +33,8 @@ export interface RawCachedPost {
   public?: boolean;
   /** Passthrough de `UnifiedCachedPost.stats` — só `email.recipients` é lido
    * aqui: `collectHubSources` só pula em silêncio o `public: false` sem slug
-   * quando a entrega foi menor que `MIN_REAL_DELIVERY_RECIPIENTS` (#15071). */
+   * quando a entrega foi menor que `MIN_REAL_DELIVERY_RECIPIENTS` ou é um envio
+   * extra conhecido (`isKnownKitExtraSend`) (#15071). */
   stats?: { email?: { recipients?: number } };
   /** URL da cover/thumbnail do post, se a Beehiiv tiver uma associada —
    * mesmo campo `get_post.thumbnail_url` que a antiga `beehiiv-cover-upload.ts` (removida no #14048) lia

@@ -100,6 +100,7 @@ import { isSafeUrlScheme } from "./shared/markdown-links.ts";
 import type { RawCachedPost } from "./raw-cached-post.ts";
 import { isPublicEdition, loadUnifiedEditionCache, nonPublicEditionReason } from "./shared/edition-cache-reader.ts";
 import { isKitTestBroadcast } from "./shared/kit-test-broadcast.ts";
+import { isKnownKitExtraSend } from "./shared/kit-extra-send.ts";
 import { MIN_REAL_DELIVERY_RECIPIENTS } from "./shared/click-window-resolution.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -579,10 +580,13 @@ export function collectHubSources(
       //
       // #15071: `public: false` não discrimina "é edição" (as 260831–260903
       // reais saíram `public: false`, ver `MIN_REAL_DELIVERY_RECIPIENTS`).
-      // Com entrega real medida (recipients >= piso), o warning continua.
+      // Com entrega real medida (recipients >= piso), o warning continua,
+      // exceto nos envios extras do #15027, reconhecidos pela `description`
+      // do Kit (que chega em `subtitle`).
       const recipients = post.stats?.email?.recipients;
       const realDelivery = typeof recipients === "number" && recipients >= MIN_REAL_DELIVERY_RECIPIENTS;
-      if (nonPublicEditionReason(post) === "kit-nao-publico" && !realDelivery) continue;
+      const knownExtra = isKnownKitExtraSend(post.subtitle);
+      if (nonPublicEditionReason(post) === "kit-nao-publico" && (!realDelivery || knownExtra)) continue;
       warnings.push(`post confirmado e casado, mas sem slug resolvível: "${where}"`);
       continue;
     }
