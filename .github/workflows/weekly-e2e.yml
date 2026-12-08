@@ -34,10 +34,10 @@ jobs:
           cache: 'npm'
 
       # #12903: npm test inclui a regressão com silencedetect real.
+      # #15101: teto e retry do apt, mesmo script do ci.yml.
       - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci-install-ffmpeg.sh
       - run: npm ci
 
       - name: Run smoke test (full pipeline E2E)
