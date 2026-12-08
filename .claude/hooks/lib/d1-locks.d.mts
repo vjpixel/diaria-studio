@@ -20,9 +20,11 @@ export function d1LocksAlarmFingerprint(host: string): string;
 export function d1LocksAlarmStampPathForHook(repoRoot: string): string;
 export function d1LocksAlarmThrottled(repoRoot: string, host: string, now?: number): boolean;
 // #15011: rastro do filho destacado (stdout/stderr + linhas do hook).
-export const D1_LOCKS_ALARM_CHILD_LOG: string;
 export const D1_LOCKS_ALARM_CHILD_LOG_MAX_BYTES: number;
-export function d1LocksAlarmChildLogPath(repoRoot: string): string;
+/** Segmento do hostname no nome do log por máquina. */
+export function d1LocksAlarmChildLogHost(host: string | null | undefined): string;
+/** `data/.d1-locks-alarm-child.<host>.log`; `host` default = `os.hostname()`. */
+export function d1LocksAlarmChildLogPath(repoRoot: string, host?: string): string;
 export interface D1HookAlarmOutcome {
   status: "spawned" | "throttled" | "skipped" | "failed";
   reason?: string;
