@@ -133,15 +133,16 @@ if (isMainModule(import.meta.url)) {
     }
     const applied = values.applied === undefined ? 1 : Number(values.applied);
     if (!Number.isInteger(applied) || applied < 0) throw new Error("--applied precisa ser inteiro >= 0");
+    // Validação de uso antes de qualquer chamada ao `gh` (o CI não tem GH_TOKEN).
+    if ((values.worktree !== undefined && values.worktree.trim() === "") || flags.has("worktree")) {
+      throw new Error("--worktree exige um caminho (recebido sem valor)");
+    }
     const view = run("gh", [
       "pr", "view", String(pr), ...(values.repo ? ["-R", values.repo] : []), "--json", "headRefOid,headRefName",
     ]);
     if (view.status !== 0) throw new Error(`gh pr view falhou: ${view.stderr}`);
     const { headRefOid, headRefName } = JSON.parse(view.stdout) as { headRefOid?: string; headRefName?: string };
     if (!headRefOid || !headRefName) throw new Error("gh pr view sem headRefOid/headRefName");
-    if ((values.worktree !== undefined && values.worktree.trim() === "") || flags.has("worktree")) {
-      throw new Error("--worktree exige um caminho (recebido sem valor)");
-    }
     const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) ?? undefined : undefined;
     if (values.worktree && !worktree) {
       console.error(`[check-fixer-pushed] aviso: worktree recebido "${values.worktree}" não existe (fixer sem alteração); decidindo só pelo HEAD remoto`);
