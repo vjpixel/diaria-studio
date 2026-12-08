@@ -93,25 +93,23 @@
  *   0 — sucesso
  *   1 — args inválidos
  *   2 — env CLARICE_API_KEY ausente
- *   3 — falha da chamada REST à Clarice depois das tentativas: HTTP non-2xx,
- *       timeout do cliente, rede ou certificado TLS recusado (4xx falha sem
- *       retry). Imprime `{"failure": {kind, code?, status?, message}}` como
- *       última linha JSON do stdout (#12693).
  *   4 — I/O (read --in ou write --out/--corrected-out)
  *   5 — guard de staleness do --corrected-out (#5755): o arquivo escrito
  *       tem mtime ANTERIOR ao início desta chamada — sinal de que o write
  *       não refletiu esta execução (ex: no-op silencioso do fallback REST
  *       em background já observado ao vivo, #5755). Nunca confiar no
  *       conteúdo nesse caso — ver `checkCorrectedOutFreshness` abaixo.
- *   6 — `clarice_unavailable` (#12257): o teto de tempo total (`--deadline-ms`)
- *       estourou antes de a Clarice responder. Nada é gravado em --out nem em
- *       --corrected-out. O Stage 2 não para: grava `02-reviewed.md` sem a
- *       Clarice via `scripts/clarice-pending.ts skip` e deixa a revisão como
- *       passo retomável (`clarice-pending.ts resume`). Também imprime
- *       `{"failure": {kind: "deadline", message}}` no stdout (#12693).
- *       Também a sonda de erro conhecido vazia nas 3 tentativas (#14849,
- *       `{"failure": {kind: "probe_empty"}}`): a Clarice respondeu sem
- *       revisar, tratada como indisponível, com o mesmo skip/pendência.
+ *   6 — `clarice_unavailable` (#12257, #14849): a Clarice não revisou. Cobre o
+ *       teto de tempo total (`--deadline-ms`), a sonda de erro conhecido vazia
+ *       nas 3 tentativas e a falha da chamada REST depois das tentativas (HTTP
+ *       non-2xx, timeout, rede, TLS recusado, resposta inválida; com `--retry`
+ *       o 4xx também é tentado 3 vezes). Antes essas falhas saíam com exit 3 e
+ *       paravam o Stage 2; decisão do editor de 08/12/2026: não depender da
+ *       Clarice. Nada é gravado em --out nem em --corrected-out. Imprime
+ *       `{"failure": {kind, code?, status?, message}}` como última linha JSON
+ *       do stdout (#12693) e grava o evento `clarice_unavailable` no run-log.
+ *       O Stage 2 não para: skip da newsletter (`clarice-pending.ts skip`) e
+ *       pendência do social, com aviso no gate.
  */
 
 import "dotenv/config";
@@ -846,6 +844,9 @@ export const CLARICE_TOTAL_DEADLINE_MS = 480_000;
 /** Exit code do CLI quando o teto total estoura (#12257). */
 export const CLARICE_UNAVAILABLE_EXIT_CODE = 6;
 
+/** Espera entre as repetições de uma correção recusada com 4xx (#14849). */
+export const FATAL_HTTP_RETRY_DELAY_MS = 1_000;
+
 /** Erro de teto total estourado — o CLI o converte em exit 6 `clarice_unavailable`. */
 export class ClariceDeadlineError extends Error {
   readonly deadlineMs: number;
@@ -1182,6 +1183,12 @@ export async function main(): Promise<void> {
         { apiKey, text, timeoutMs: args.paragraphTimeoutMs ?? args.timeoutMs, onAttempt },
         args.paragraphTimeoutMs ?? args.timeoutMs ?? PARAGRAPH_FALLBACK_TIMEOUT_MS,
       );
+      // #14849 — todo parágrafo falhou: nada foi revisado, não é "texto limpo".
+      if (result.stats.paragraphsSubstantive > 0 && result.stats.paragraphsSucceeded === 0) {
+        throw new Error(
+          `nenhum parágrafo foi revisado pela Clarice: ${result.stats.failedParagraphs[0]?.errorMessage ?? "?"}`,
+        );
+      }
       return {
         rawSuggestions: result.rawSuggestions,
         correctedText: result.correctedText,
@@ -1236,9 +1243,24 @@ export async function main(): Promise<void> {
     };
   };
 
+  // #14849 — "3 tentativas" também para o 4xx, que o retry por chunk não
+  // repete (401, 403, 429): a correção inteira é refeita, dentro do teto total.
+  // Timeout, rede, TLS e 5xx já ganham as tentativas do `--retry`.
+  const runWithHttp4xxRetries = async (): ReturnType<typeof runCorrection> => {
+    const maxAttempts = args.retry ? (args.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts) : 1;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await runCorrection();
+      } catch (e) {
+        if (deadlineHit || attempt >= maxAttempts || !isFatalHttpError(e)) throw e;
+        await new Promise((r) => setTimeout(r, FATAL_HTTP_RETRY_DELAY_MS));
+      }
+    }
+  };
+
   const deadlineMs = args.deadlineMs ?? CLARICE_TOTAL_DEADLINE_MS;
   try {
-    const outcome = await withTotalDeadline(runCorrection(), deadlineMs);
+    const outcome = await withTotalDeadline(runWithHttp4xxRetries(), deadlineMs);
     rawSuggestions = outcome.rawSuggestions;
     correctedText = outcome.correctedText;
     logExtra = outcome.logExtra;
@@ -1287,18 +1309,20 @@ export async function main(): Promise<void> {
     }
     // #12693 — o motivo vai para o run-log e para o stdout (JSON), onde o
     // `resume` de clarice-pending.ts o lê e grava no marcador que o gate mostra.
+    // #14849 — falha da API também é `clarice_unavailable` (exit 6): o chamador
+    // segue sem a revisão, com aviso. Nada gravado: nunca "texto limpo".
     const reason = classifyClariceError(e);
     logEvent({
       edition: args.edition ?? null,
       stage: args.stage ?? 2,
       agent: args.agent ?? "clarice-correct-rest",
       level: "error",
-      message: "clarice_rest_failed",
-      details: { ...reason, elapsedMs: Date.now() - callStartMs, inPath: args.inPath },
+      message: "clarice_unavailable",
+      details: { reason: reason.kind, ...reason, elapsedMs: Date.now() - callStartMs, inPath: args.inPath },
     });
-    console.error(`erro chamando Clarice REST: ${reason.message}`);
+    console.error(`erro chamando Clarice REST: ${reason.message}. Nada foi gravado em --out/--corrected-out.`);
     console.log(failureSummaryLine(reason));
-    process.exit(3);
+    process.exit(CLARICE_UNAVAILABLE_EXIT_CODE);
   }
 
   try {

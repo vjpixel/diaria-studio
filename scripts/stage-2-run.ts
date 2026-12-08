@@ -88,8 +88,8 @@
  * Exit codes (`code` no JSON):
  *   0 — fase concluída (pode trazer `pendingAgentDispatch`)
  *   1 — erro duro: sub-script obrigatório falhou, estado ausente, arg inválido
- *   2 — HALT: sentinel do Stage 1 ausente, Clarice exit 2/3/5 (chave ausente,
- *       HTTP non-2xx, staleness) ou skip recusado; `haltRequired` traz o banner
+ *   2 — HALT: sentinel do Stage 1 ausente, Clarice exit 2/5 (chave ausente,
+ *       staleness; falha da API é exit 6 e não para, #14849) ou skip recusado; `haltRequired` traz o banner
  *   3 — conserto necessário antes de seguir: output de agente ausente/defasado,
  *       lint gate-blocking, humanizador no-op, invariante do Stage 2 ou sentinel
  *       recusado; `fixes[]` diz o quê e `rerunPhase` qual fase re-rodar
@@ -980,7 +980,6 @@ export const SOCIAL_CLARICE_PENDING_WARN = "⚠️  Clarice não rodou no social
 
 const CLARICE_HALT_REASON: Record<number, string> = {
   2: "CLARICE_API_KEY ausente",
-  3: "Clarice REST: HTTP non-2xx, timeout, rede ou TLS depois das tentativas",
   5: "Clarice REST: guard de staleness do --corrected-out (#5755)",
 };
 
@@ -1082,9 +1081,9 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
         return halt(ctx, `clarice-pending skip recusado (exit ${skip.code}): ${skip.stderr.trim().slice(0, 300)}`, "conferir 02-pre-clarice.md / 02-reviewed.md e responder 'retry' ou 'abort'");
       }
       clarice.newsletter = "unavailable-skipped";
-      const probeEmpty = isClariceProbeEmpty(r.stdout) ? `: ${CLARICE_PROBE_EMPTY_NOTE}` : "";
+      const why = isClariceProbeEmpty(r.stdout) ? CLARICE_PROBE_EMPTY_NOTE : failureLine(r.stdout);
       ctx.gateNotes.push(
-        `clarice não rodou (clarice_unavailable${probeEmpty}): retomar com npx tsx scripts/clarice-pending.ts resume --edition-dir ${ctx.dirArg} --edition ${ctx.opts.edition}`,
+        `clarice não rodou (clarice_unavailable${why ? `: ${why}` : ""}): retomar com npx tsx scripts/clarice-pending.ts resume --edition-dir ${ctx.dirArg} --edition ${ctx.opts.edition}`,
       );
     } else {
       const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;
@@ -1173,7 +1172,7 @@ function phasePostHumanize(ctx: Ctx): Stage2RunResult {
       const detail = isClariceProbeEmpty(r.stdout) ? CLARICE_PROBE_EMPTY_NOTE : failureLine(r.stdout);
       socialPendingDetail = `exit 6 clarice_unavailable, teto ${Math.round(socialDeadline / 1000)}s${detail ? ` — ${detail}` : ""}`;
     } else {
-      // Exit 2/3/5 (chave ausente, HTTP/rede, staleness) segue
+      // Exit 2/5 (chave ausente, staleness) e demais erros seguem
       // halt, como na newsletter. A newsletter já ficou resolvida acima; a
       // retomada refaz só esta Clarice.
       const why = CLARICE_HALT_REASON[r.code] ?? `clarice-correct exit ${r.code}`;

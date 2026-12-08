@@ -209,9 +209,9 @@ chama a Clarice; nenhum script faz isso sozinho.
    vez (`--in {S}-campo.txt --out {S}-campo.json --retry`, um campo por
    arquivo, filtrar com o `clarice-filter.ts` e aplicar as filtradas só
    naquele campo). Halt banner (#738) só quando o REST também
-   falha com exit 2 (sem `CLARICE_API_KEY`) ou 3 (HTTP/timeout/rede).
-   **Exit 6 `clarice_unavailable`** (teto de tempo estourado, ou a sonda de
-   erro conhecido zerada nas 3 tentativas, `probe_empty`, #14849) não para:
+   falha com exit 2 (sem `CLARICE_API_KEY`).
+   **Exit 6 `clarice_unavailable`** (teto de tempo estourado, HTTP/timeout/rede
+   depois das tentativas, ou a sonda zerada nas 3, `probe_empty`, #14849) não para:
    decisão do editor de 08/12, não depender da Clarice. Seguir com o texto
    humanizado e dizer no gate que a Clarice não revisou o e-mail (e por quê,
    do `{"failure"}` do stdout); nunca seguir em silêncio.

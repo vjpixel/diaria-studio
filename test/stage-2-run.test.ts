@@ -540,12 +540,12 @@ describe("--phase post-humanize", () => {
     assert.equal(readRunState(dir)?.clariceDone?.social, undefined, "post-checks segue recusando");
   });
 
-  it("Clarice do social com exit 3 → halt (code 2), sem pendência", async () => {
+  it("Clarice do social com exit 2 → halt (code 2), sem pendência", async () => {
     await upToHumanize();
     humanizeDone();
     const { deps, calls } = makeDeps({
       ...happyChecks,
-      "clarice-correct.ts": (args) => (isSocial(args) ? fail(3, JSON.stringify({ failure: { kind: "http", message: "401" } })) : writeCorrected(args)),
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(2, JSON.stringify({ failure: { kind: "http", message: "401" } })) : writeCorrected(args)),
     });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
     assert.equal(r.code, 2);
@@ -596,10 +596,10 @@ describe("--phase post-humanize", () => {
     assert.equal(argOf(first, "--deadline-ms"), "480000");
   });
 
-  it("Clarice exit 3 → code 2 (halt)", async () => {
+  it("Clarice exit 2 (chave ausente) → code 2 (halt)", async () => {
     await upToHumanize();
     humanizeDone();
-    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(3, JSON.stringify({ failure: { kind: "http", message: "401" } })) });
+    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(2, JSON.stringify({ failure: { kind: "http", message: "401" } })) });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
     assert.equal(r.code, 2);
     assert.match(r.haltRequired!.reason, /401/);
@@ -754,7 +754,7 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
     assert.equal(readRunState(dir)?.clariceDone?.social, "applied");
   });
 
-  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; exit 6 vira pendência que cita o ping, exit 3 halt (#15017)", async () => {
+  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; exit 6 vira pendência que cita o ping, exit 2 halt (#15017)", async () => {
     await upToHumanize();
     humanizeDone();
     write("_internal/preflight-state.json", JSON.stringify({ clariceRealProbe: false }));
@@ -784,7 +784,7 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
     assert.ok(warns.some((n) => /clarice-pending\.ts resume/.test(n)), "o aviso da newsletter continua");
     assert.ok(warns.some((n) => /Clarice não rodou no social/.test(n)));
 
-    const third = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(3), "clarice-pending.ts": pending });
+    const third = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(2), "clarice-pending.ts": pending });
     const r3 = await runStage2(["--phase", "post-humanize", "--edition", E, "--social-clarice-only"], third.deps);
     assert.equal(r3.code, 2);
     assert.match(r3.haltRequired!.reason, /ping real/);

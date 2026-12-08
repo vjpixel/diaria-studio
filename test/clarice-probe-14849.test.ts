@@ -159,6 +159,39 @@ async function runMain(
   }
 }
 
+describe("clarice-correct.ts CLI: falha da API vira clarice_unavailable (#14849)", () => {
+  const cases = [
+    { status: 500, extra: [] as string[] },
+    { status: 401, extra: [] as string[] },
+  ];
+  for (const { status, extra } of cases) {
+    it(`HTTP ${status} → exit 6 após 3 tentativas, nada gravado`, async () => {
+      const sent: string[] = [];
+      // 500 usa o backoff real do --retry (5s + 10s); 401, a repetição do 4xx.
+      const r = await runMain(
+        routedFetch(() => jsonResponse(SUGGESTION), () => new Response("no", { status }), sent),
+        ["--retry", "--no-probe", "--no-paragraph-fallback", ...extra],
+      );
+      assert.equal(r.code, 6, "segue sem a revisão, não halt");
+      assert.equal(sent.length, 3);
+      assert.equal(r.outPath, "", "nunca texto limpo");
+      assert.equal((JSON.parse(r.stdout[r.stdout.length - 1]) as { failure: { kind: string } }).failure.kind, "http");
+      const events = r.events.filter((e) => e.message === "clarice_unavailable");
+      assert.equal(events.length, 1);
+      assert.equal((events[0].details as { reason: string }).reason, "http");
+    });
+  }
+
+  it("--granularity paragraph com todo parágrafo falhando → exit 6, nunca sucesso com 0 sugestões", async () => {
+    const r = await runMain(
+      routedFetch(() => jsonResponse(SUGGESTION), () => new Response("boom", { status: 500 }), []),
+      ["--granularity", "paragraph"],
+    );
+    assert.equal(r.code, 6);
+    assert.equal(r.outPath, "");
+  });
+});
+
 describe("clarice-correct.ts CLI com a sonda (#14849)", () => {
   it("regressão (#14849, 08/12): serviço zerando TUDO → exit 6 clarice_unavailable (probe_empty) após 3 sondas, nada gravado", async () => {
     const sent: string[] = [];
