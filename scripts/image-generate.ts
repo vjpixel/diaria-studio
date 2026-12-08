@@ -33,7 +33,7 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { CODEX_FALLBACK_SCRIPTS } from "./lib/image-backends.ts"; // #9110 item 5
+import { IMAGE_FALLBACK_SCRIPTS, resolveImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
 import { resolve, dirname } from "node:path";
@@ -451,8 +451,9 @@ function main() {
   console.error(`Positive: ${positivePrompt.slice(0, 120)}...`);
 
   // Escolher backend de geração com base em platform.config.json > image_generator.
-  // Suporta "codex" (padrão desde #9088, com `codex.fallback`), "gemini",
-  // "cloudflare" (Workers AI free tier), "comfyui" e "openai".
+  // Suporta "gemini" (padrão desde #15090, com `gemini.fallback`), "codex"
+  // (com `codex.fallback`, #9088), "cloudflare" (Workers AI free tier),
+  // "comfyui" e "openai".
   // #4625 item 4: valida via parsePlatformConfig (schema Zod) em vez de um
   // cast cru — mesmo fix aplicado em scripts/eia-compose.ts.
   const platformCfg = parsePlatformConfig(
@@ -478,18 +479,19 @@ function main() {
   } catch (e: unknown) {
     const code = (e as { status?: number }).status ?? 1;
     console.error(`${scriptName} falhou com código ${code}`);
-    // #9088: fallback opcional do Codex (login expirado, timeout) pra edição não travar.
-    const fb = generator === "codex" ? platformCfg.codex?.fallback : undefined;
+    // #9088/#15090: fallback opcional do gerador (Codex com login expirado,
+    // Gemini fora do ar ou sem cota) pra edição não travar.
+    const fb = resolveImageFallback(platformCfg);
     if (!fb) process.exit(code);
-    const fbScript = CODEX_FALLBACK_SCRIPTS[fb];
-    console.error(`image-generate: codex falhou — fallback configurado: ${fb} (${fbScript}).`);
+    const fbScript = IMAGE_FALLBACK_SCRIPTS[fb];
+    console.error(`image-generate: ${generator} falhou — fallback configurado: ${fb} (${fbScript}).`);
     // #9095: fallback visível no run-log (antes só no stderr).
     logEvent({
       edition: editionFromOutDir(normalizedOutDir),
       stage: 3,
       agent: "image-generate",
       level: "warn",
-      message: `codex falhou (exit ${code}) para ${destaque} — fallback para ${fb}`,
+      message: `${generator} falhou (exit ${code}) para ${destaque} — fallback para ${fb}`,
       details: { destaque, fallback: fb },
     }, ROOT);
     effectiveGenerator = fb;

@@ -140,10 +140,10 @@ describe("#9094 gemini.model validado também como fallback do Codex", () => {
 });
 
 describe("#9110 item 5 mapa único de fallback", () => {
-  it("eia-compose e image-generate usam CODEX_FALLBACK_SCRIPTS (sem mapa inline)", () => {
-    assert.match(src("scripts/eia-compose.ts"), /CODEX_FALLBACK_SCRIPTS\[fb\]/);
+  it("eia-compose e image-generate usam IMAGE_FALLBACK_SCRIPTS (sem mapa inline, #15090)", () => {
+    assert.match(src("scripts/eia-compose.ts"), /IMAGE_FALLBACK_SCRIPTS\[fb\]/);
     assert.doesNotMatch(src("scripts/eia-compose.ts"), /\{ gemini: "scripts\/gemini-image\.js"/);
-    assert.match(src("scripts/image-generate.ts"), /CODEX_FALLBACK_SCRIPTS\[fb\]/);
+    assert.match(src("scripts/image-generate.ts"), /IMAGE_FALLBACK_SCRIPTS\[fb\]/);
     assert.equal(CODEX_FALLBACK_SCRIPTS.gemini, "gemini-image.js");
   });
 
