@@ -49,7 +49,7 @@
  * carrossel semanal (a capa vem antes, o CTA depois), então leva o indicador
  * quando `publishing.social.carousel_swipe_indicator.enabled` está ligado. A
  * versão com a seta tem chave de cache própria (sufixo `_swipe`) e arquivo/KV
- * próprios (`04-{id}-4x5-swipe.jpg`), e NUNCA paga arte nova por causa da
+ * próprios (`04-{id}-4x5[-fsN]-swipe.jpg`, `sectionCardFileName`), e NUNCA paga arte nova por causa da
  * seta: a arte nativa `04-{id}-4x5-nativo.jpg` já gerada é reaproveitada e só
  * o card é recomposto (`shouldRunImageGenerate`); sem a arte nativa no disco
  * e com o card sem seta já no cache, a rodada usa o card sem seta
@@ -106,6 +106,20 @@ export function sectionCardCacheKey(
   // fontSize na chave: card gerado em outro tamanho (edição diária, rodada anterior) não pode ser reusado no carrossel, que exige tamanho único.
   const base = fontSize != null ? `${section}_${hash}_4x5_fs${fontSize}` : `${section}_${hash}_4x5`;
   return swipeIndicator ? `${base}_swipe` : base;
+}
+
+/**
+ * Pure (#14943): nome do arquivo do card sob demanda, que também vira a chave
+ * KV (`cloudflareKvKey`). Leva o tamanho de fonte e o indicador, os mesmos
+ * eixos de `sectionCardCacheKey`: sem isso, o card recomposto em outro
+ * tamanho sobe na MESMA chave KV do anterior, e a URL já cacheada (e já
+ * agendada em post) passa a servir a imagem nova. Sem `fontSize` e sem o
+ * indicador, o nome de antes (`04-{id}-4x5.jpg`) vale igual.
+ */
+export function sectionCardFileName(destaqueId: string, fontSize?: number, swipeIndicator = false): string {
+  const fs = fontSize != null ? `-fs${fontSize}` : "";
+  const swipe = swipeIndicator ? "-swipe" : "";
+  return `04-${destaqueId}-4x5${fs}${swipe}.jpg`;
 }
 
 /** Path da arte NATIVA 4:5 do item (saída de `image-generate.ts --ratio 4x5`), a fonte que `generateCard` prefere. */
@@ -184,7 +198,7 @@ export interface SectionCardGeneratorInput {
   destaqueId: string;
   /** Tamanho de fonte fixo do carrossel (#5330) — ver docstring de `buildOverlaySvg`. */
   fontSizeOverride?: number;
-  /** #14893: compõe o card com o indicador de deslize, em arquivo/KV próprios (`04-{id}-4x5-swipe.jpg`). */
+  /** #14893: compõe o card com o indicador de deslize, em arquivo/KV próprios (`sectionCardFileName`). */
   swipeIndicator?: boolean;
 }
 
@@ -224,9 +238,10 @@ export const defaultSectionCardGenerator: SectionCardGenerator = async ({ item, 
     );
   }
 
-  // #14893: a versão com a seta tem arquivo e chave KV próprios — sem isso a
-  // URL do card sem seta (cacheada noutra chave) passaria a servir a imagem nova.
-  const cardFile = swipeIndicator ? `04-${destaqueId}-4x5-swipe.jpg` : `04-${destaqueId}-4x5.jpg`;
+  // #14893/#14943: a versão com a seta e cada tamanho de fonte têm arquivo e
+  // chave KV próprios — sem isso a URL de um card já cacheado (noutra chave
+  // de `06-public-images.json`) passaria a servir a imagem nova.
+  const cardFile = sectionCardFileName(destaqueId, fontSizeOverride, swipeIndicator === true);
   const cardPath = await generateCard(editionDir, destaqueId, item.title, item.category, "4x5", {
     fontSizeOverride,
     wrap: WEEKLY_OVERLAY_WRAP,
