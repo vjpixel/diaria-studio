@@ -278,7 +278,14 @@ is_subscription_lane_model() {
 #   - `--model` explícito só aceita `:free` ou a sentinela de assinatura
 #     (`is_model_allowed`, abaixo) — a lane de piloto do #6930
 #     (dispatch-glm-lane-unit.sh), que forçava o deepseek, foi encerrada.
-MODELS_DEFAULT=("dots-studio/dots-3-note-preview:free" "thinkingmachines/inkling-small:free" "poolside/laguna-s-2.1:free" "$SUBSCRIPTION_LANE_MODEL")
+#
+# #15112 (08/12/2026): o OpenRouter retirou dots-studio/dots-3-note-preview:free
+# (HTTP 404 "no longer available on OpenRouter", no agent.log do 300 desde
+# 07/12 22:39 BRT). Ele saiu do array e o inkling-small:free virou o 1º elo.
+# O texto acima sobre o contexto de 512k do dots-3 é histórico: sem ele, cada
+# delegação gastava uma tentativa morta e somava sinal de config inválida
+# (SAW_CONFIG_ERROR_SIGNAL, exit 4 se o resto da cadeia também falhasse).
+MODELS_DEFAULT=("thinkingmachines/inkling-small:free" "poolside/laguna-s-2.1:free" "$SUBSCRIPTION_LANE_MODEL")
 MODEL_FORCED=""
 
 # #10387: único portão de "este modelo pode rodar?". Aceita só slug `:free`

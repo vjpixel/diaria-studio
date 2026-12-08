@@ -44,6 +44,7 @@ import {
   checkCarouselTextOverflow,
   checkCarouselUploadIncomplete,
   checkCarouselUploadStale,
+  checkCarouselSwipeCoverMissing,
 } from "./stage-4/carrossel.ts";
 import {
   checkCaptureFailedSubmissionCount,
@@ -622,6 +623,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: checkCarouselUploadStale,
   },
   {
+    id: "carousel-swipe-cover-missing",
+    description: "indicador de deslize ligado e 06-public-images.json sem d{N}_carousel_cover — o carrossel abriria com a capa sem a seta (#14949, warning-only)",
+    source_issue: "#14949",
+    stage: 4,
+    run: (editionDir) => checkCarouselSwipeCoverMissing(editionDir),
+  },
+  {
     id: "carousel-text-overflow",
     description: "parágrafo do social não cabe no card do carrossel em tamanho fixo — precisa ser reescrito (#6078; warning com arte mantida pelo editor em carousel-keep-art.json, #11210); `## d{N}-cards` sem exatamente 3 parágrafos também (#14019)",
     source_issue: "#6078",
@@ -820,6 +828,7 @@ export {
   checkCarouselCardsStale,
   checkCarouselUploadIncomplete,
   checkCarouselUploadStale,
+  checkCarouselSwipeCoverMissing,
   checkCarouselTextOverflow,
   checkCurtoXWeightInvariant,
   checkUseMelhorPostItemRendered,

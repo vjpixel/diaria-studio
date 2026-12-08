@@ -105,15 +105,18 @@ export class ClariceNetworkError extends Error {
  * esse estado passava como "texto limpo" (0 sugestões = sucesso) em todo o lote.
  */
 export class ClariceProbeEmptyError extends Error {
-  constructor(elapsedMs: number) {
+  /** Quantas sondas voltaram vazias antes de desistir (#14849, decisão de 08/12: 3). */
+  readonly attempts: number;
+  constructor(elapsedMs: number, attempts = 1) {
     super(
-      "a Clarice respondeu sem revisar: a sonda com erro conhecido voltou com 0 sugestões " +
-        `(${elapsedMs} ms). Zero sugestões no lote não provaria texto limpo; ` +
+      `a Clarice respondeu sem revisar: a sonda com erro conhecido voltou com 0 sugestões em ${attempts} ` +
+        `tentativa(s) (${elapsedMs} ms). Zero sugestões no lote não provaria texto limpo; ` +
         "trate como falha (credencial, endpoint ou contrato da API, #14849). " +
         `Se for falso positivo da sonda, desligue com ${CLARICE_PROBE_ENV}=off no env ou ` +
         `platform.config.json → ${CLARICE_PROBE_CONFIG_KEY}.enabled: false`,
     );
     this.name = "ClariceProbeEmptyError";
+    this.attempts = attempts;
   }
 }
 
@@ -489,6 +492,17 @@ export const CLARICE_PROBE_TEXT =
 export const CLARICE_PROBE_TIMEOUT_MS = 20_000;
 
 /**
+ * #14849, decisão do editor de 08/12/2026 ("não depender da Clarice"): a
+ * sonda vazia é repetida até 3 vezes no total antes de a Clarice ser dada
+ * como indisponível. As 3 vazias viram `clarice_unavailable` (exit 6 do
+ * `clarice-correct.ts`): a etapa segue sem a revisão, com aviso, em vez do
+ * halt. Zero sugestões segue contando como "não revisou", nunca "texto limpo".
+ */
+export const CLARICE_PROBE_MAX_ATTEMPTS = 3;
+/** Espera entre uma sonda vazia e a próxima. */
+export const CLARICE_PROBE_RETRY_DELAY_MS = 1_000;
+
+/**
  * Kill switch da sonda (#14849, review da PR #14892). A sonda nunca foi
  * testada contra o serviço ao vivo: se ela zerar de forma determinística
  * (falso positivo), todo chamador do `clarice-correct.ts` (Stage 2, o
@@ -611,15 +625,32 @@ export async function probeClariceDetects(opts: ClariceProbeOptions): Promise<Cl
 }
 
 /**
- * Sonda antes do lote (#14849): `empty` vira `ClariceProbeEmptyError` (falha
- * explícita, nunca "texto limpo"); `detected` e `error` devolvem o desfecho e
- * o lote segue. No `error`, o lote falha ou se recupera pelos caminhos que já
- * tem: a sonda não cria um modo de falha novo para rede lenta.
+ * Sonda antes do lote (#14849): `empty` é repetida até `maxAttempts` vezes no
+ * total (default `CLARICE_PROBE_MAX_ATTEMPTS` = 3, decisão de 08/12); vazia em
+ * todas vira `ClariceProbeEmptyError` (falha explícita, nunca "texto limpo",
+ * que o `clarice-correct.ts` sai como `clarice_unavailable`). `detected` e
+ * `error` devolvem o desfecho e o lote segue. No `error`, o lote falha ou se
+ * recupera pelos caminhos que já tem: a sonda não cria um modo de falha novo
+ * para rede lenta.
  */
-export async function assertClariceProbeDetects(opts: ClariceProbeOptions): Promise<ClariceProbeOutcome> {
-  const outcome = await probeClariceDetects(opts);
-  if (outcome.status === "empty") throw new ClariceProbeEmptyError(outcome.elapsedMs);
-  return outcome;
+export async function assertClariceProbeDetects(
+  opts: ClariceProbeOptions & {
+    maxAttempts?: number;
+    retryDelayMs?: number;
+    sleepFn?: (ms: number) => Promise<void>;
+  },
+): Promise<ClariceProbeOutcome> {
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? CLARICE_PROBE_MAX_ATTEMPTS);
+  const delayMs = opts.retryDelayMs ?? CLARICE_PROBE_RETRY_DELAY_MS;
+  const sleep = opts.sleepFn ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let totalMs = 0;
+  for (let attempt = 1; ; attempt++) {
+    const outcome = await probeClariceDetects(opts);
+    if (outcome.status !== "empty") return outcome;
+    totalMs += outcome.elapsedMs;
+    if (attempt >= maxAttempts) throw new ClariceProbeEmptyError(totalMs, attempt);
+    if (delayMs > 0) await sleep(delayMs);
+  }
 }
 
 /**

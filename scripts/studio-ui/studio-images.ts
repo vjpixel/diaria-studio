@@ -74,14 +74,32 @@
  * rede de segurança do lado servidor, o disable é a do lado cliente.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { resolveEditionDir } from "../lib/find-current-edition.ts";
 import { readDestaqueCount } from "../lib/invariant-checks/stage-3.ts";
 import { CAROUSEL_SLIDE_SLOTS, carouselSlideFilename } from "../lib/daily-carousel-card.ts";
+import { carouselSwipeCoverFilename } from "../lib/social-card-4x5.ts"; // #14949
+import { resolveSwipeIndicatorEnabled } from "../lib/carousel-swipe-indicator.ts"; // #14949
 
 const AAMMDD_RE = /^[0-9]{6}$/;
+
+/**
+ * #14949: o flag do indicador de deslize lido a cada chamada, sem o cache por
+ * processo de `isCarouselSwipeIndicatorEnabled`: o Studio fica no ar dias, e o
+ * editor liga o flag sem reiniciá-lo. Config ilegível = desligado (galeria de
+ * antes). Sob `node:test` é sempre desligado (`resolveSwipeIndicatorEnabled`).
+ */
+function readSwipeIndicatorFlag(rootDir: string): boolean {
+  try {
+    return resolveSwipeIndicatorEnabled(process.env, () =>
+      JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8")),
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type ImageTarget = "d1" | "d2" | "d3" | "eia";
 
@@ -122,12 +140,26 @@ export type ImagesGallery =
     }
   | { available: false; note: string };
 
-function destaqueImageSpecs(d: string): { type: string; label: string; filename: string }[] {
+/**
+ * #14949: com o indicador de deslize ligado, a capa que Instagram, Threads,
+ * LinkedIn (documento) e TikTok publicam é `04-{d}-carousel-cover-4x5.jpg`
+ * (a mesma arte, com a seta, #14893), não o card 4:5. A galeria mostra as
+ * duas e diz qual vai para onde, para o editor aprovar a capa que sai. Com o
+ * flag desligado, a lista é a de antes.
+ */
+export function destaqueImageSpecs(d: string, swipeIndicator = false): { type: string; label: string; filename: string }[] {
   const specs = [
     { type: "2x1", label: "Hero 2:1 (e-mail)", filename: `04-${d}-2x1.jpg` },
-    // #12226: o "Quadrado 1:1" saiu da galeria — o 1:1 deixou de ser gerado.
-    { type: "4x5", label: "Card feed 4:5 (capa do carrossel)", filename: `04-${d}-4x5.jpg` },
   ];
+  if (swipeIndicator) {
+    specs.push(
+      { type: "carousel-cover", label: "Capa do carrossel (com o indicador de deslize)", filename: carouselSwipeCoverFilename(d) },
+      { type: "4x5", label: "Card feed 4:5 (imagem única, X e Facebook)", filename: `04-${d}-4x5.jpg` },
+    );
+  } else {
+    // #12226: o "Quadrado 1:1" saiu da galeria — o 1:1 deixou de ser gerado.
+    specs.push({ type: "4x5", label: "Card feed 4:5 (capa do carrossel)", filename: `04-${d}-4x5.jpg` });
+  }
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     specs.push({
       type: `carousel-${slot}`,
@@ -146,7 +178,12 @@ const EIA_SPECS = [
 /** Lê a galeria de imagens da edição — puramente `existsSync`, nunca lança.
  * `available: false` só pra AAMMDD inválido ou edição inexistente (mesmo
  * padrão fail-soft de `buildGateSummary`). */
-export function buildImagesGallery(rootDir: string, aammdd: string): ImagesGallery {
+export function buildImagesGallery(
+  rootDir: string,
+  aammdd: string,
+  /** #14949: flag do indicador de deslize. Default: lido a cada chamada do `platform.config.json` de `rootDir` (o Studio é processo longo). */
+  swipeIndicator: boolean = readSwipeIndicatorFlag(rootDir),
+): ImagesGallery {
   if (!AAMMDD_RE.test(aammdd)) return { available: false, note: "AAMMDD inválido" };
   const editionDir = resolveEditionDir(resolve(rootDir, "data", "editions"), aammdd);
   if (!existsSync(editionDir)) return { available: false, note: "edição não encontrada" };
@@ -155,7 +192,7 @@ export function buildImagesGallery(rootDir: string, aammdd: string): ImagesGalle
   const destaques: DestaqueImages[] = [];
   for (let n = 1; n <= destaqueCount; n++) {
     const d = `d${n}`;
-    const images = destaqueImageSpecs(d).map((spec) => ({
+    const images = destaqueImageSpecs(d, swipeIndicator).map((spec) => ({
       ...spec,
       exists: existsSync(resolve(editionDir, spec.filename)),
     }));

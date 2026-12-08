@@ -53,8 +53,11 @@
  * Sonda (#14849): antes do lote, manda `CLARICE_PROBE_TEXT` (frase com erros
  * de propósito) numa tentativa só. A Clarice apontar ≥1 erro prova que o
  * serviço está revisando; 0 sugestões com HTTP 2xx é o "zero silencioso" (o
- * serviço responde sem revisar, e o lote inteiro sairia como "texto limpo"):
- * vira exit 3 com `{"failure": {kind: "probe_empty"}}`, sem gravar nada. Sonda
+ * serviço responde sem revisar, e o lote inteiro sairia como "texto limpo").
+ * A sonda vazia é repetida até 3 vezes no total (`CLARICE_PROBE_MAX_ATTEMPTS`);
+ * vazia nas 3, vira exit 6 `clarice_unavailable` (decisão do editor de 08/12:
+ * não depender da Clarice, a etapa segue sem a revisão e com aviso) com
+ * `{"failure": {kind: "probe_empty"}}` no stdout, sem gravar nada. Sonda
  * que nem respondeu (timeout, rede, HTTP) só vira warn no run-log e o lote
  * segue. Evento `clarice_probe` no run-log com o desfecho.
  *
@@ -90,23 +93,23 @@
  *   0 — sucesso
  *   1 — args inválidos
  *   2 — env CLARICE_API_KEY ausente
- *   3 — falha da chamada REST à Clarice depois das tentativas: HTTP non-2xx,
- *       timeout do cliente, rede ou certificado TLS recusado (4xx falha sem
- *       retry). Imprime `{"failure": {kind, code?, status?, message}}` como
- *       última linha JSON do stdout (#12693). Também a sonda com 0 sugestões
- *       (#14849, `kind: "probe_empty"`): nada é gravado em --out.
  *   4 — I/O (read --in ou write --out/--corrected-out)
  *   5 — guard de staleness do --corrected-out (#5755): o arquivo escrito
  *       tem mtime ANTERIOR ao início desta chamada — sinal de que o write
  *       não refletiu esta execução (ex: no-op silencioso do fallback REST
  *       em background já observado ao vivo, #5755). Nunca confiar no
  *       conteúdo nesse caso — ver `checkCorrectedOutFreshness` abaixo.
- *   6 — `clarice_unavailable` (#12257): o teto de tempo total (`--deadline-ms`)
- *       estourou antes de a Clarice responder. Nada é gravado em --out nem em
- *       --corrected-out. O Stage 2 não para: grava `02-reviewed.md` sem a
- *       Clarice via `scripts/clarice-pending.ts skip` e deixa a revisão como
- *       passo retomável (`clarice-pending.ts resume`). Também imprime
- *       `{"failure": {kind: "deadline", message}}` no stdout (#12693).
+ *   6 — `clarice_unavailable` (#12257, #14849): a Clarice não revisou. Cobre o
+ *       teto de tempo total (`--deadline-ms`), a sonda de erro conhecido vazia
+ *       nas 3 tentativas e a falha da chamada REST depois das tentativas (HTTP
+ *       non-2xx, timeout, rede, TLS recusado, resposta inválida; com `--retry`
+ *       o 4xx também é tentado 3 vezes). Antes essas falhas saíam com exit 3 e
+ *       paravam o Stage 2; decisão do editor de 08/12/2026: não depender da
+ *       Clarice. Nada é gravado em --out nem em --corrected-out. Imprime
+ *       `{"failure": {kind, code?, status?, message}}` como última linha JSON
+ *       do stdout (#12693) e grava o evento `clarice_unavailable` no run-log.
+ *       O Stage 2 não para: skip da newsletter (`clarice-pending.ts skip`) e
+ *       pendência do social, com aviso no gate.
  */
 
 import "dotenv/config";
@@ -145,6 +148,7 @@ import {
   ClariceProbeEmptyError,
   assertClariceProbeDetects,
   probeClariceDetects,
+  CLARICE_PROBE_MAX_ATTEMPTS,
   CLARICE_PROBE_TEXT,
   CLARICE_PROBE_ENV,
   CLARICE_PROBE_CONFIG_KEY,
@@ -183,6 +187,7 @@ export {
   ClariceProbeEmptyError,
   assertClariceProbeDetects,
   probeClariceDetects,
+  CLARICE_PROBE_MAX_ATTEMPTS,
   CLARICE_PROBE_TEXT,
   CLARICE_PROBE_ENV,
   CLARICE_PROBE_CONFIG_KEY,
@@ -839,6 +844,9 @@ export const CLARICE_TOTAL_DEADLINE_MS = 480_000;
 /** Exit code do CLI quando o teto total estoura (#12257). */
 export const CLARICE_UNAVAILABLE_EXIT_CODE = 6;
 
+/** Espera entre as repetições de uma correção recusada com 4xx (#14849). */
+export const FATAL_HTTP_RETRY_DELAY_MS = 1_000;
+
 /** Erro de teto total estourado — o CLI o converte em exit 6 `clarice_unavailable`. */
 export class ClariceDeadlineError extends Error {
   readonly deadlineMs: number;
@@ -1127,8 +1135,8 @@ export async function main(): Promise<void> {
     chunkSuggestions?: ChunkSuggestionsEntry[];
   }> => {
     // #14849 — sonda de erro conhecido ANTES do lote, dentro do teto total:
-    // 0 sugestões nela lança ClariceProbeEmptyError (exit 3, kind
-    // `probe_empty`), nunca "texto limpo". Sonda que nem respondeu (timeout,
+    // 0 sugestões nela nas 3 tentativas lança ClariceProbeEmptyError (exit 6
+    // `clarice_unavailable`, kind `probe_empty`), nunca "texto limpo". Sonda que nem respondeu (timeout,
     // rede, HTTP) só loga warn: o lote trata a falha pelos próprios caminhos.
     const probeSwitch = clariceProbeSwitch({ noProbeFlag: args.noProbe });
     if (!probeSwitch.enabled) {
@@ -1147,14 +1155,14 @@ export async function main(): Promise<void> {
       } catch (e) {
         if (!deadlineHit && e instanceof ClariceProbeEmptyError) {
           // warn, não error: o mesmo incidente sai como error UMA vez, no
-          // `clarice_rest_failed` (kind probe_empty) do catch do main.
+          // `clarice_unavailable` (reason probe_empty) do catch do main.
           logEvent({
             edition: args.edition ?? null,
             stage: args.stage ?? 2,
             agent: args.agent ?? "clarice-correct-rest",
             level: "warn",
             message: "clarice_probe",
-            details: { status: "empty" },
+            details: { status: "empty", attempts: e.attempts },
           });
         }
         throw e;
@@ -1175,6 +1183,12 @@ export async function main(): Promise<void> {
         { apiKey, text, timeoutMs: args.paragraphTimeoutMs ?? args.timeoutMs, onAttempt },
         args.paragraphTimeoutMs ?? args.timeoutMs ?? PARAGRAPH_FALLBACK_TIMEOUT_MS,
       );
+      // #14849 — todo parágrafo falhou: nada foi revisado, não é "texto limpo".
+      if (result.stats.paragraphsSubstantive > 0 && result.stats.paragraphsSucceeded === 0) {
+        throw new Error(
+          `nenhum parágrafo foi revisado pela Clarice: ${result.stats.failedParagraphs[0]?.errorMessage ?? "?"}`,
+        );
+      }
       return {
         rawSuggestions: result.rawSuggestions,
         correctedText: result.correctedText,
@@ -1229,9 +1243,24 @@ export async function main(): Promise<void> {
     };
   };
 
+  // #14849 — "3 tentativas" também para o 4xx, que o retry por chunk não
+  // repete (401, 403, 429): a correção inteira é refeita, dentro do teto total.
+  // Timeout, rede, TLS e 5xx já ganham as tentativas do `--retry`.
+  const runWithHttp4xxRetries = async (): ReturnType<typeof runCorrection> => {
+    const maxAttempts = args.retry ? (args.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts) : 1;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await runCorrection();
+      } catch (e) {
+        if (deadlineHit || attempt >= maxAttempts || !isFatalHttpError(e)) throw e;
+        await new Promise((r) => setTimeout(r, FATAL_HTTP_RETRY_DELAY_MS));
+      }
+    }
+  };
+
   const deadlineMs = args.deadlineMs ?? CLARICE_TOTAL_DEADLINE_MS;
   try {
-    const outcome = await withTotalDeadline(runCorrection(), deadlineMs);
+    const outcome = await withTotalDeadline(runWithHttp4xxRetries(), deadlineMs);
     rawSuggestions = outcome.rawSuggestions;
     correctedText = outcome.correctedText;
     logExtra = outcome.logExtra;
@@ -1254,20 +1283,46 @@ export async function main(): Promise<void> {
       console.log(failureSummaryLine({ kind: "deadline", message: e.message }));
       process.exit(CLARICE_UNAVAILABLE_EXIT_CODE);
     }
+    if (e instanceof ClariceProbeEmptyError) {
+      // #14849, decisão do editor de 08/12 ("não depender da Clarice"): a
+      // sonda vazia nas 3 tentativas é a Clarice indisponível, e sai pelo
+      // MESMO exit 6 do teto estourado, para todo chamador seguir sem a
+      // revisão (skip/pendência com aviso) em vez de parar. Zero sugestões
+      // segue sendo "não revisou": nada é gravado em --out/--corrected-out.
+      const reason = classifyClariceError(e);
+      logEvent({
+        edition: args.edition ?? null,
+        stage: args.stage ?? 2,
+        agent: args.agent ?? "clarice-correct-rest",
+        level: "error",
+        message: "clarice_unavailable",
+        details: {
+          reason: "probe_empty",
+          probeAttempts: e.attempts,
+          elapsedMs: Date.now() - callStartMs,
+          inPath: args.inPath,
+        },
+      });
+      console.error(`${reason.message}. Nada foi gravado em --out/--corrected-out.`);
+      console.log(failureSummaryLine(reason));
+      process.exit(CLARICE_UNAVAILABLE_EXIT_CODE);
+    }
     // #12693 — o motivo vai para o run-log e para o stdout (JSON), onde o
     // `resume` de clarice-pending.ts o lê e grava no marcador que o gate mostra.
+    // #14849 — falha da API também é `clarice_unavailable` (exit 6): o chamador
+    // segue sem a revisão, com aviso. Nada gravado: nunca "texto limpo".
     const reason = classifyClariceError(e);
     logEvent({
       edition: args.edition ?? null,
       stage: args.stage ?? 2,
       agent: args.agent ?? "clarice-correct-rest",
       level: "error",
-      message: "clarice_rest_failed",
-      details: { ...reason, elapsedMs: Date.now() - callStartMs, inPath: args.inPath },
+      message: "clarice_unavailable",
+      details: { reason: reason.kind, ...reason, elapsedMs: Date.now() - callStartMs, inPath: args.inPath },
     });
-    console.error(`erro chamando Clarice REST: ${reason.message}`);
+    console.error(`erro chamando Clarice REST: ${reason.message}. Nada foi gravado em --out/--corrected-out.`);
     console.log(failureSummaryLine(reason));
-    process.exit(3);
+    process.exit(CLARICE_UNAVAILABLE_EXIT_CODE);
   }
 
   try {
