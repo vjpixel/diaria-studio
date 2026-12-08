@@ -125,10 +125,13 @@ jobs:
       # — os outros 17 workflows + a reusable deploy-worker.yml continuam
       # com o skip, confirmado que não usam o browser.
       # #12903: a regressão de silencedetect exercita o ffmpeg real.
+      # #15101: o apt cru travou 37-45 min no shard 4/4. O script pula o apt
+      # quando o ffmpeg já existe, põe teto por comando e tenta 3 vezes; o
+      # timeout-minutes do passo é o teto de fora (travado por
+      # test/ci-install-ffmpeg-15101.test.ts).
       - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+        timeout-minutes: 15
+        run: bash scripts/ci-install-ffmpeg.sh
       - run: npm ci
       # #14003: typecheck e smoke não dependem do shard; rodam só no 1º.
       - name: Typecheck
