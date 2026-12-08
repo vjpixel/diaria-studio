@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 07 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 08 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Google é condenado por médicos falsos no YouTube</title>
+      <link>https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube</guid>
+      <pubDate>Tue, 08 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Quer delegar seus e-mails ao Gemini? Agora é grátis | YouTube corta receita de música feita só por IA</description>
+    </item>
     <item>
       <title>Jensen Huang admite: chips da Nvidia foram à China</title>
       <link>https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/claude-descobre-novo-sistema-enzimatico</guid>
       <pubDate>Thu, 24 Sep 2026 09:00:00 GMT</pubDate>
       <description>Você já pode fazer vídeo em HD sem editor? | YouTube fica mais pessoal para o seu feed</description>
-    </item>
-    <item>
-      <title>Claude Opus 5.5 chega dias após alerta de Amodei</title>
-      <link>https://diar.ia.br/p/claude-opus-5-5-chega-dias-apos-alerta-de-amodei</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/claude-opus-5-5-chega-dias-apos-alerta-de-amodei</guid>
-      <pubDate>Wed, 23 Sep 2026 09:00:00 GMT</pubDate>
-      <description>GPT-6 Sol e Luna: por que a OpenAI acelerou? | xAI lança Grok 4.7 e corta preço pela metade</description>
     </item>
   </channel>
 </rss>
