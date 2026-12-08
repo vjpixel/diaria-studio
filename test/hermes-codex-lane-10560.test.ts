@@ -440,7 +440,6 @@ describe("#10560 — ordem da cadeia", { skip: SKIP_WIN32 }, () => {
 // assinatura. A 1ª versão (PR #10583) punha o codex na frente dos `:free`.
 describe("#10560 — ordem :free → codex → sonnet (decisão de 20/10)", () => {
   const FREE = [
-    "dots-studio/dots-3-note-preview:free",
     "thinkingmachines/inkling-small:free",
     "poolside/laguna-s-2.1:free",
   ];
@@ -454,14 +453,14 @@ describe("#10560 — ordem :free → codex → sonnet (decisão de 20/10)", () =
     return wrapperEnv({ CLAUDE_DELEGATE_HERMES_AUTH_JSON: auth, ...extra });
   }
 
-  it("ligado, :free falham: tenta os 3 :free, depois o codex, que responde", () => {
+  it("ligado, :free falham: tenta os 2 :free, depois o codex, que responde", () => {
     writeSessionFile();
     const r = runWrapper(keyEnv({ CLAUDE_DELEGATE_CODEX_LANE: "1", FAKE_CLAUDE_FREE_FAIL: "1" }));
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /resposta codex/);
     assert.deepEqual(attemptOrder(r.stderr), [...FREE, "codex:gpt-6.1-sol"]);
     const calls = readFileSync(join(runTmp, "claude-calls.log"), "utf8").split("\n").filter(Boolean);
-    assert.equal(calls.length, 3, calls.join("\n"));
+    assert.equal(calls.length, FREE.length, calls.join("\n"));
     assert.ok(calls.every((c) => c.includes(":free")), `claude rodou fora dos :free: ${calls.join("\n")}`);
   });
 
