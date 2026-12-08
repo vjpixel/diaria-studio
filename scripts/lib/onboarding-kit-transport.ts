@@ -91,6 +91,7 @@
 import { buildTagFilter, type CreateBroadcastInput, type KitSubscriberFilter } from "./kit-broadcasts.ts";
 import type { KitBroadcastSummary } from "./kit-client.ts";
 import type { OnboardingEntry } from "./onboarding-store.ts";
+import { KIT_ONBOARDING_DESCRIPTION_PREFIX } from "./shared/kit-extra-send.ts"; // #15087
 
 // ---------------------------------------------------------------------------
 // Lotes — identidade e tipos
@@ -605,7 +606,7 @@ export function buildOnboardingLotFilter(tagId: number): KitSubscriberFilter {
 // ---------------------------------------------------------------------------
 
 export interface BuildOnboardingBroadcastInputOpts {
-  /** Etapa do lote — informativo (não muda o payload; #10604 aceita kinds das sequências de apoio/formulário). */
+  /** Etapa do lote — só entra na `description` (#15087), não muda envio nem filtro; #10604 aceita kinds das sequências de apoio/formulário. */
   kind: string;
   subject: string;
   content: string;
@@ -618,12 +619,16 @@ export interface BuildOnboardingBroadcastInputOpts {
 
 /** Monta o payload de `createBroadcast` (kit-broadcasts.ts) para um lote de
  *  onboarding — `public: false` e o filtro por tag são incondicionais,
- *  nunca dependem de o caller lembrar de passá-los certo. */
+ *  nunca dependem de o caller lembrar de passá-los certo. A `description`
+ *  (#15087) marca o envio como extra para `isKnownKitExtraSend`: sem ela, o
+ *  lote com assunto que case um hub dispara o aviso de edição sem página em
+ *  `generate-hub-sources`. */
 export function buildOnboardingBroadcastInput(opts: BuildOnboardingBroadcastInputOpts): CreateBroadcastInput {
   return {
     subject: opts.subject,
     content: opts.content,
     preview_text: opts.previewText,
+    description: `${KIT_ONBOARDING_DESCRIPTION_PREFIX}${opts.kind}`,
     public: false,
     send_at: opts.sendAt,
     subscriber_filter: buildOnboardingLotFilter(opts.tagId),

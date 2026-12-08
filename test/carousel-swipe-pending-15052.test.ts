@@ -64,6 +64,18 @@ describe("#15052 item 1: queda da capa com seta para a sem seta é avisada", () 
     assert.equal(warns.length, 1);
   });
 
+  it("regressão #15086: carrossel incompleto (cai na imagem única / TikTok pulado) não avisa capa sem seta", () => {
+    const warns: string[] = [];
+    const warn = (m: string) => warns.push(m);
+    const { d1_carousel_p2: _p2, ...semP2 } = IMAGES;
+    assert.equal(resolveCarouselImageUrls(semP2, "d1", { swipeCover: true, warn }), null);
+    const r = resolveTikTokCarouselImages(semP2, "d1", { swipeCover: true, warn });
+    assert.equal(r.ok, false);
+    const { carousel_cta_tiktok: _cta, ...semCtaTikTok } = IMAGES;
+    assert.equal(resolveTikTokCarouselImages(semCtaTikTok, "d1", { swipeCover: true, warn }).ok, false);
+    assert.deepEqual(warns, [], "sem carrossel não há capa sem seta a avisar");
+  });
+
   it("o aviso default vai ao stderr (console.warn), sem precisar mudar os publicadores", () => {
     const orig = console.warn;
     const seen: string[] = [];
