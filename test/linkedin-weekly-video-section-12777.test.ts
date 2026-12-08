@@ -144,12 +144,12 @@ describe("#12777 — auditoria pós-paste com menção da marca em texto puro", 
   const sourceAnchors = extractAnchorsFromHtml(sourceHtml);
   const textLen = stripHtmlToText(sourceHtml).length;
 
-  it("conta só a menção em texto puro (a da abertura e a do vídeo são âncora)", () => {
-    assert.equal(countUnlinkedWordmarkMentions(sourceHtml), 1);
+  it("conta só a menção em texto puro (a da abertura é texto puro desde o #15085; a do vídeo não existe)", () => {
+    assert.equal(countUnlinkedWordmarkMentions(sourceHtml), 2, "abertura (#15085) + corpo da manchete");
     assert.equal(
       countUnlinkedWordmarkMentions(renderLinkedinWeeklyHtml(input({ video: { title: "T", url: VIDEO_URL, editionDate: "261103" } })).html),
-      0,
-      "#13045: a seção do vídeo não deixa menção solta",
+      1,
+      "#13045: a seção do vídeo não deixa menção solta; sobra só a da abertura (#15085)",
     );
     assert.equal(countUnlinkedWordmarkMentions("<p>sem marca</p>"), 0);
     assert.equal(countUnlinkedWordmarkMentions("<p>veja https://diar.ia.br/p/x</p>"), 0, "URL colada não é menção");
@@ -168,9 +168,10 @@ describe("#12777 — auditoria pós-paste com menção da marca em texto puro", 
     assert.ok(r.issues.some((i) => /Contagem de âncoras diverge/.test(i)));
   });
 
-  it("dois auto-links com uma menção só: o segundo reprova", () => {
+  it("mais auto-links que menções em texto puro: o excedente reprova", () => {
     const extra = { href: "http://diar.ia.br/", text: "diar.ia.br" };
-    const pasted = [...sourceAnchors.map((a) => ({ href: a.href, text: a.text })), extra, extra];
+    // 2 menções em texto puro na fonte (abertura, #15085, + manchete): o 3º auto-link sobra.
+    const pasted = [...sourceAnchors.map((a) => ({ href: a.href, text: a.text })), extra, extra, extra];
     const r = auditLinkedinPaste({ sourceHtml, pastedAnchors: pasted, pastedTextLength: textLen });
     assert.ok(r.issues.some((i) => /Contagem de âncoras diverge/.test(i)));
   });

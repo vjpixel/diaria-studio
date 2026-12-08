@@ -30,8 +30,9 @@
  *     fim), cada um com `utm_content` próprio: sem isso não dá pra saber
  *     qual posição converte e a decisão de manter/cortar vira palpite.
  *     `mencao-abertura` era o 3º ponto, e não era CTA: o clique no nome da
- *     marca em prosa (ver `linkifyWordmark`). SAIU no #13049 (13/11/2026): a
- *     marca passou a apontar para a página da diar.ia.br no LinkedIn, sem UTM.
+ *     marca em prosa. SAIU no #13049 (13/11/2026): a marca passou a apontar
+ *     para a página da diar.ia.br no LinkedIn, sem UTM; e desde o #15085
+ *     (08/12/2026) a menção nem é mais link (ver `LINKEDIN_WEEKLY_WORDMARK_URL`).
  *     `video` (#12081) marca o link do vídeo da semana.
  *   - Abertura e fecho têm TEXTO PADRÃO fixo desde #8025 (12/09/2026,
  *     decisão do editor) — mesmo parágrafo usado em 4 edições consecutivas
@@ -244,93 +245,34 @@ function paragraphsHtml(text: string): string {
     .join("\n");
 }
 
-/** Wordmark da marca, como aparece em prosa. Base de `linkifyWordmark`. */
+/** Wordmark da marca, como aparece em prosa. */
 export const WORDMARK = "diar.ia.br";
 
 /**
- * Casa o wordmark só quando ele é TOKEN ISOLADO em prosa. Sem isso, o
- * `indexOf` cru casava dentro de uma URL colada no texto: numa abertura com
- * `https://diar.ia.br/p/algum-artigo`, a âncora começava no meio da URL e o
- * `href` resultante apontava pra HOME, trocando em silêncio um link específico
- * por um genérico (achado do review do #4501).
- *
- * Não exige nada depois além de "não é continuação do domínio": pontuação
- * (`.`/`,`) PODE seguir logo depois — a âncora produzida por `linkifyWordmark`
- * nunca inclui essa continuação de qualquer forma (#8819, ver abaixo).
- */
-const WORDMARK_STANDALONE = /(^|[\s>(])diar\.ia\.br(?![\w/-])/;
-
-export interface LinkifyWordmarkResult {
-  html: string;
-  /**
-   * Sempre `false` desde o #8819 — mantido no shape pra não quebrar callers
-   * existentes. Até então sinalizava "havia menção mas não pôde virar link
-   * com UTM (wordmark fechava a frase, sem palavra pra estender a âncora)";
-   * esse caso deixou de existir porque a âncora não estende mais — ancorar
-   * só o wordmark nunca depende do que vem depois.
-   */
-  skipped: boolean;
-}
-
-/**
- * #13049 item 2 (13/11/2026, regra do editor no ciclo 26w46): nos posts e no
- * artigo semanal, a marca "diar.ia.br" aponta para a página da diar.ia.br no
- * LinkedIn, nunca para o site. É o href da menção da abertura desde então; até
- * aqui era `https://diar.ia.br` com `utm_content=mencao-abertura` (o valor fica
- * no histórico dos ciclos até o 26w46, o render não o emite mais).
+ * #13049 item 2 (13/11/2026): href que a menção "diar.ia.br" da abertura levava
+ * (a página da diar.ia.br no LinkedIn). **O render não emite mais essa âncora
+ * desde o #15085 (08/12/2026, decisão do editor):** a menção em prosa da
+ * abertura sai como texto puro e só o CTA da abertura é link. A constante
+ * segue exportada porque a conferência pós-publicação
+ * (`linkedin-weekly-postpublish.ts`) ainda julga artigos renderizados antes
+ * da mudança (ciclos até o 26w49), contando as âncoras para esta URL no
+ * `ln-{cycle}.html` do ciclo; num render atual a contagem é 0 e o veredito é
+ * `not-applicable`.
  */
 export const LINKEDIN_WEEKLY_WORDMARK_URL = DIARIA_LINKEDIN_PAGE_URL;
 
-/**
- * Pure: transforma a primeira menção em prosa a `diar.ia.br` DA ABERTURA num
- * link para a página da diar.ia.br no LinkedIn (#13049; até o 26w46 era a home
- * do site com `utm_content=mencao-abertura`, e o resto desta docstring descreve
- * a história da âncora desse período). Escopo deliberado: só `input.opening` passa por aqui — fecho,
- * corpo das manchetes e descrição do Use Melhor não. Menção ao wordmark neles
- * segue virando auto-link do LinkedIn pra home, sem atribuição.
- *
- * Por que existe: o editor de artigo do LinkedIn auto-linka toda menção ao
- * domínio mesmo fora de link intencional, e o link que ELE cria aponta pra home
- * CRUA, sem UTM. É o primeiro clique possível da peça e estava saindo inteiro
- * da medição. Pré-linkado, o clique passa a ser atribuível.
- *
- * **#8819 (25/09/2026, decisão do editor) reverte a extensão de âncora
- * introduzida em 260803 e documentada até aqui: a âncora ancora SÓ o texto
- * "diar.ia.br", nunca continuação.** A extensão (`"diar.ia.br, newsletter de
- * IA"` dentro do MESMO `<a>`) resolvia o problema errado — o objetivo era
- * evitar que o RÓTULO terminasse exatamente no domínio nu (`endsInBareDomainLabel`,
- * que faz o auto-linkificador do LinkedIn reescrever o `href` pra
- * `http://diar.ia.br` crua, perdendo a UTM) — mas confirmado ao vivo em
- * 260823 (PR #5987) e de novo no ciclo `26w39` (25/09/2026): colar uma
- * âncora cujo TEXTO COMEÇA com o wordmark faz o auto-linkificador do
- * LinkedIn reconhecer a substring "diar.ia.br" DENTRO do texto colado e
- * DIVIDIR a âncora em duas — uma só com "diar.ia.br" apontando pra home
- * crua (sem UTM), e o resto do texto ficando com a UTM original. A extensão
- * só deslocava o problema (perdia menos UTM, mas ainda perdia a marca em
- * si — o pedaço mais clicável — sem tracking, e ainda por cima corrompia a
- * estrutura em 2 nós `<a>` onde devia haver 1). Solução: parar de lutar
- * contra o auto-linkificador — ancorar só o wordmark (que o LinkedIn ia
- * reconhecer de qualquer forma) e deixar a continuação como texto PURO,
- * fora do `<a>`, nunca dentro dele. Sem 2ª âncora pra dividir, sem
- * continuação pra perder a UTM. `endsInBareDomainLabel`/`WORDMARK_STANDALONE`
- * continuam existindo — o 1º guarda outros rótulos deste módulo (Use
- * Melhor, destaques da lista), o 2º ainda localiza a menção isolada em
- * prosa (ver docstring acima) — só a extensão saiu.
+/*
+ * Histórico da menção da abertura (#15085 encerra): até o #15085 a 1ª menção
+ * a "diar.ia.br" da abertura virava âncora (`linkifyWordmark`, removida). Até
+ * o 26w46 apontava para a home com `utm_content=mencao-abertura`; do #13049
+ * em diante, para a página do LinkedIn. Em todas as formas o editor de artigo
+ * do LinkedIn reescrevia o href para `http://diar.ia.br/` no paste (#5987,
+ * #8819, #10385, caso (c) de `context/publishers/linkedin.md`), e o editor
+ * corrigia à mão no artigo publicado toda semana. Decisão de 08/12/2026: tirar
+ * o link da menção em prosa; o auto-link que o LinkedIn cria sobre o texto
+ * puro (home, sem UTM) é tolerado pela auditoria do paste (#12777,
+ * `isExpectedWordmarkAutoLink`) e não pede correção.
  */
-export function linkifyWordmark(paragraphsHtmlOut: string, _cycle: string): LinkifyWordmarkResult {
-  const m = WORDMARK_STANDALONE.exec(paragraphsHtmlOut);
-  if (!m) return { html: paragraphsHtmlOut, skipped: false };
-  const idx = m.index + m[1].length;
-  // #13049 item 2: a marca aponta para a página da diar.ia.br no LinkedIn, sem UTM.
-  const url = LINKEDIN_WEEKLY_WORDMARK_URL;
-  return {
-    html:
-      paragraphsHtmlOut.slice(0, idx) +
-      `<a href="${escapeHtml(url)}">${WORDMARK}</a>` +
-      paragraphsHtmlOut.slice(idx + WORDMARK.length),
-    skipped: false,
-  };
-}
 
 /** Pure: título normalizado para comparar "já apareceu acima" (#11006). */
 export function normalizeHighlightTitle(title: string): string {
@@ -430,12 +372,9 @@ export function renderLinkedinWeeklyHtml(input: WeeklyLinkedinRenderInput): Week
   // corpo das manchetes (decisão do editor 260803). Antes iam num <p> único, o
   // que empilhava 5-6 frases num bloco só e afundava a leitura no LinkedIn.
   if (input.opening.trim()) {
-    // #8819: `linkifyWordmark` sempre consegue ancorar a menção quando ela
-    // existe (a âncora ancora só o wordmark, nunca depende do que vem
-    // depois) — `wordmark.skipped` é sempre `false` agora, sem warning
-    // condicional a checar aqui.
-    const wordmark = linkifyWordmark(paragraphsHtml(input.opening), input.cycle);
-    parts.push(wordmark.html);
+    // #15085 (decisão do editor, 08/12/2026): a menção "diar.ia.br" em prosa
+    // sai como texto puro, sem âncora; só o CTA abaixo é link.
+    parts.push(paragraphsHtml(input.opening));
     const ctaAberturaUrl = buildLinkedinWeeklyUrl(LINKEDIN_WEEKLY_SUBSCRIBE_BASE_URL, input.cycle, "cta-abertura");
     parts.push(`<p><a href="${escapeHtml(ctaAberturaUrl)}">${escapeHtml(CTA_ABERTURA_LABEL)}</a></p>`);
   }

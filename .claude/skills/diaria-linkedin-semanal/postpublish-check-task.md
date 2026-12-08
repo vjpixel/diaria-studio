@@ -4,7 +4,7 @@ Roteiro da task LOCAL `diaria-ln-semanal-conferencia-{CICLO}` (app Claude deskto
 
 **Esta task só usa ferramentas do Chrome que não pedem permissão (#14621).** São as da allowlist do projeto: `tabs_context_mcp`, `tabs_create_mcp`, `navigate`, `find`, `read_page`, `get_page_text` e `javascript_tool`. **Nunca chame `computer`** (nem para clicar, rolar, esperar ou tirar print): ela pede permissão a cada run, ninguém está olhando para aprovar, e a run morre ali. Foi o que aconteceu em 30/11/2026 (26w48), na primeira chamada `computer`. Recarregar é `navigate` de novo para a mesma URL; abrir um link é ler o href com `find`/`read_page` e fazer `navigate` até ele; esperar é `sleep` pela ferramenta Bash. Se algum passo parecer exigir clique, isso é um problema: anote ("passo X exigiu clique, conferência não feita") e vá ao Passo 5. Nunca afrouxe a allowlist para contornar.
 
-**Por que existe:** a conferência da menção @diar.ia.br do post de feed (#13261) e o `--record` do horário (#13286) dependiam de o editor avisar a sessão antes de agendar. Quando ele agenda sem avisar, o LinkedIn não reabre artigo agendado para edição, e a conferência só pode acontecer depois da publicação. O editor pediu que isso não dependa dele ("não vou lembrar. você deve fazer isso sozinho."). A âncora "diar.ia.br" da abertura do artigo (#10385), corrigida à mão pelo editor, também passa a ser conferida aqui.
+**Por que existe:** a conferência da menção @diar.ia.br do post de feed (#13261) e o `--record` do horário (#13286) dependiam de o editor avisar a sessão antes de agendar. Quando ele agenda sem avisar, o LinkedIn não reabre artigo agendado para edição, e a conferência só pode acontecer depois da publicação. O editor pediu que isso não dependa dele ("não vou lembrar. você deve fazer isso sozinho."). A âncora "diar.ia.br" da abertura do artigo (#10385), corrigida à mão pelo editor, também passa a ser conferida aqui; desde o #15085 o render não linka mais essa menção e a conferência fica como rede de segurança para artigos de render antigo.
 
 **Por que task local no Neo e não script no `300`:** a leitura é do DOM do LinkedIn logado no perfil do editor, pelo Claude in Chrome, que só existe no Neo (label `windows`). Mesma exceção da `diaria-short-video-relacionado` (#10811).
 
@@ -62,7 +62,7 @@ O `--snippet` (sem `post-`) lê o diálogo "Editar post"/Next e segue para o Pas
    ```
 
 3. Leitura (gravado em `data/weekly/{CICLO}/_internal/ln-article-mention.json`):
-   - exit 0: âncora aponta para a página da diar.ia.br no LinkedIn, ou o render não tinha a âncora (`not-applicable`). Siga.
+   - exit 0: âncora aponta para a página da diar.ia.br no LinkedIn, ou o render não tinha a âncora (`not-applicable`). Siga. Desde o #15085 (08/12/2026) o render deixa a menção da abertura em texto puro, então `not-applicable` é o resultado normal; o auto-link que o LinkedIn cria sobre esse texto não é problema e não entra no e-mail.
    - exit 2: problema com a mensagem do stderr, que já traz a correção (selecionar "diar.ia.br" arrastando, diálogo de link, colar `https://www.linkedin.com/company/diar.ia.br/`, salvar; #10385). Isso vale também para o status `inconclusivo` (o snippet não identificou o corpo do artigo e nada foi conferido): nunca conte como aprovado, entra na lista de problemas e vai no e-mail do Passo 5 com a mensagem do stderr.
    - exit 1 (JSON inválido, render ausente): problema "conferência da âncora do artigo falhou: {stderr}".
 
