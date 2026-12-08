@@ -450,8 +450,9 @@ A skill termina aqui, com uma lista só:
   de permissão e de app fechado. Os detalhes estão no item 7; sem Chrome
   (handoff para o Neo, abaixo), o prompt do handoff manda a sessão do Neo
   criar a task.
-- **Exceções pendentes:** ajuste manual da âncora da menção (#10385), quando
-  indicado pela auditoria; falha de paste/auditoria; handoff sem Chrome;
+- **Exceções pendentes:** falha de paste/auditoria (desde o #15085 a menção
+  "diar.ia.br" da abertura é texto puro e não gera mais ajuste manual da
+  âncora); handoff sem Chrome;
   ou o que `--no-gates` deixou pendente (aprovação da Stack e paste do
   LinkedIn). Listar somente as exceções que de fato ocorreram.
 
@@ -483,12 +484,14 @@ Espere estabilizar. Retorno [BLOCKED] não autoriza colar de novo.
 8c: extraia âncoras (texto, base e utm_content, sem href cru) e tamanho do
 texto; monte pastedAnchors com o href da FONTE só quando texto, utm_content
 E base (origem + caminho) baterem com a âncora da fonte; senão use a base
-colada (a menção não tem UTM: sem comparar a base, a troca para
-http://diar.ia.br passa despercebida). Chame auditLinkedinPaste de
+colada (âncora sem UTM: sem comparar a base, uma troca de destino passa
+despercebida). Chame auditLinkedinPaste de
 scripts/lib/linkedin-paste-audit.ts contra o HTML fonte sem sentinela. Confira TODAS as âncoras e UTMs,
-inclusive a menção diar.ia.br (#10385, #13049), sem presumir que o paste
-preservou os links. Só WORDMARK_HREF_REWRITE_HINT na menção diar.ia.br
-(href linkedin.com/company/diar.ia.br) pode seguir como ajuste manual
+sem presumir que o paste preservou os links. Desde o #15085 a menção
+diar.ia.br da abertura é texto puro, sem âncora na fonte; o auto-link que o
+LinkedIn cria nela é tolerado pela auditoria e não pede correção. Só com
+HTML de render anterior ao #15085 (menção ainda linkada, #10385, #13049) o
+WORDMARK_HREF_REWRITE_HINT aparece na menção, e aí segue como ajuste manual
 documentado; TRAILING_WORDMARK_SPLIT_HINT se corrige como no 8c; outros erros param a entrega,
 com no máximo 2 tentativas de correção conforme 8c. result.warnings (auto-link
 de domínio em texto puro, #14850) não para a entrega: repasse no Passo 9 como

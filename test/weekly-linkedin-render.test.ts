@@ -14,6 +14,8 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { auditArticleMentionAnchor, countExpectedMentionAnchors } from "../scripts/lib/linkedin-weekly-postpublish.ts";
+import { auditLinkedinPaste, extractAnchorsFromHtml, stripHtmlToText, WORDMARK_HREF_REWRITE_HINT } from "../scripts/lib/linkedin-paste-audit.ts";
 import {
   renderLinkedinWeeklyHtml,
   otherWeeklyHighlights,
@@ -374,51 +376,50 @@ describe("renderLinkedinWeeklyHtml — abertura e fecho quebram em parágrafos (
     assert.ok(!/→/.test(anchor), `âncora acima da dobra sem seta: ${anchor}`);
   });
 
-  it("#8819: a 1ª menção ao wordmark vira link com UTM ancorando SÓ o wordmark — continuação fica como texto puro fora da âncora", () => {
+  it("#15085: a menção a diar.ia.br na abertura sai como texto puro, sem âncora (decisão do editor 08/12/2026)", () => {
     const input: WeeklyLinkedinRenderInput = {
       ...BASE_INPUT,
       opening: "Escrevo a diar.ia.br, newsletter de IA que sai por e-mail.\n\nOutra menção a diar.ia.br aqui.",
     };
     const html = renderLinkedinWeeklyHtml(input).html;
-    const anchor = html.match(/<a href="https:\/\/www\.linkedin\.com\/company\/diar\.ia\.br\/">([^<]+)<\/a>/)?.[1] ?? "";
-    // #8819 reverte a extensão de 3 palavras (achado 260823/PR #5987 + ciclo
-    // 26w39: o LinkedIn divide em 2 âncoras uma âncora que COMEÇA com o
-    // wordmark e tem continuação dentro do mesmo <a>) — a âncora agora é
-    // EXATAMENTE o wordmark, nada além.
-    assert.equal(anchor, "diar.ia.br", `âncora deve ser SÓ o wordmark, sem continuação: ${anchor}`);
-    // A continuação (", newsletter de IA...") segue existindo no HTML, só que
-    // como texto puro, IMEDIATAMENTE depois do </a> — nunca some.
-    assert.ok(html.includes("</a>, newsletter de IA que sai por e-mail."), `continuação deve sobreviver como texto fora da âncora: ${html.slice(0, 400)}`);
-    assert.equal((html.match(/linkedin\.com\/company\/diar\.ia\.br/g) ?? []).length, 1, "só a PRIMEIRA menção é linkada");
+    // Regressão do #15085: até aqui a 1ª menção virava <a> para a página do
+    // LinkedIn, o LinkedIn reescrevia o href no paste e o editor corrigia à
+    // mão toda semana.
+    assert.ok(!/linkedin\.com\/company\/diar\.ia\.br/.test(html), `menção não pode virar link para a página: ${html.slice(0, 400)}`);
+    assert.ok(!/<a[^>]*>\s*diar\.ia\.br\s*<\/a>/.test(html), "nenhuma âncora com o texto do wordmark");
+    assert.ok(html.includes("<p>Escrevo a diar.ia.br, newsletter de IA que sai por e-mail.</p>"), "a frase sai intacta, em texto puro");
+    assert.ok(html.includes("<p>Outra menção a diar.ia.br aqui.</p>"));
   });
 
-  it("#8819: wordmark no fim do parágrafo AGORA é linkado normalmente — não depende mais de palavra seguinte pra estender a âncora", () => {
-    // Reverte o teste anterior (achado do review do #4501, válido só sob o
-    // regime de âncora estendida) — sem extensão, o wordmark linka sempre
-    // que casa, independente do que vier (ou não vier) depois.
-    for (const opening of [
-      "A newsletter se chama diar.ia.br",
-      "A newsletter se chama diar.ia.br.",
-      "A newsletter se chama diar.ia.br!",
-      "A newsletter se chama diar.ia.br,",
-    ]) {
-      const r = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening });
-      const anchor = r.html.match(/<a href="https:\/\/www\.linkedin\.com\/company\/diar\.ia\.br\/">([^<]+)<\/a>/)?.[1] ?? "";
-      assert.equal(anchor, "diar.ia.br", `deve linkar mesmo no fim da frase: ${opening} -> ${r.html}`);
-      assert.ok(!r.warnings.some((w) => /não pôde virar link/i.test(w)), `não deve mais emitir esse warning: ${r.warnings.join(" | ")}`);
-    }
+  it("#15085: só o CTA da abertura é link entre a abertura e a 1ª manchete", () => {
+    const html = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening: "A newsletter se chama diar.ia.br." }).html;
+    const head = html.slice(0, html.indexOf("<h2>"));
+    const anchors = [...head.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((m) => m[1]);
+    assert.equal(anchors.length, 1, `esperado só o CTA: ${head}`);
+    assert.match(anchors[0], /utm_content=cta-abertura/);
   });
 
-  it("a âncora NÃO atravessa fronteira de frase — trivial desde #8819 (âncora é só o wordmark, nada mais entra nela)", () => {
-    const r = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening: "Escrevo a diar.ia.br. Confira quando puder." });
-    assert.ok(!/Confira quando puder[^<]*<\/a>/.test(r.html), `âncora vazou pra frase seguinte: ${r.html.slice(0, 300)}`);
-    const anchor = r.html.match(/<a href="https:\/\/www\.linkedin\.com\/company\/diar\.ia\.br\/">([^<]+)<\/a>/)?.[1] ?? "";
-    assert.equal(anchor, "diar.ia.br");
+  it("#15085: a conferência pós-publicação sai not-applicable com o render atual (nenhum pedido de correção)", () => {
+    const html = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening: "Escrevo a diar.ia.br, newsletter de IA." }).html;
+    assert.equal(countExpectedMentionAnchors(html), 0);
+    // O LinkedIn auto-linka o texto puro para a home: não é problema.
+    const audit = auditArticleMentionAnchor(
+      { root: ".reader-article-content", anchors: [{ text: "diar.ia.br", base: "http://diar.ia.br/" }] },
+      html,
+    );
+    assert.equal(audit.status, "not-applicable");
+    assert.equal(audit.message, "");
   });
 
-  it("wordmark dentro de uma URL colada não é sequestrado (achado do review do #4501)", () => {
-    // `indexOf` cru casava no meio de https://diar.ia.br/p/artigo, gerando HTML
-    // quebrado e um href apontando pra HOME em vez do artigo específico.
+  it("#15085: a auditoria do paste aceita o auto-link do LinkedIn sobre a menção em texto puro", () => {
+    const sourceHtml = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening: "Escrevo a diar.ia.br, newsletter de IA." }).html;
+    const pasted = [{ href: "http://diar.ia.br/", text: "diar.ia.br" }, ...extractAnchorsFromHtml(sourceHtml)];
+    const r = auditLinkedinPaste({ sourceHtml, pastedAnchors: pasted, pastedTextLength: stripHtmlToText(sourceHtml).length });
+    assert.equal(r.ok, true, r.issues.join("\n"));
+    assert.ok(!r.issues.some((i) => i.includes(WORDMARK_HREF_REWRITE_HINT)));
+  });
+
+  it("wordmark dentro de uma URL colada sai intacto (achado do review do #4501)", () => {
     const opening = "Leia em https://diar.ia.br/p/algum-artigo sobre isso.";
     const html = renderLinkedinWeeklyHtml({ ...BASE_INPUT, opening }).html;
     assert.ok(!/linkedin\.com\/company\/diar\.ia\.br/.test(html), "não pode linkar dentro de uma URL");
