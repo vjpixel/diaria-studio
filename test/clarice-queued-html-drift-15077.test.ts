@@ -31,6 +31,7 @@ import {
   type StepResult,
 } from "../scripts/clarice-envio-run.ts";
 import type { ResolveLatestMonthlyCycleResult } from "../scripts/lib/mensal/monthly-paths.ts";
+import { applyHourCellUtm } from "../scripts/lib/shared/utm-registry.ts";
 
 const CYCLE = "2611-12";
 const OLD_BOX = `<div class="box"><a href="https://conteudoautentico.com?utm_source=x&amp;utm_medium=email">NEWS65</a></div>`;
@@ -88,6 +89,40 @@ describe("checkQueuedHtmlDrift (#15077)", () => {
       const r = await checkQueuedHtmlDrift({ cycle: CYCLE, html: page(NEW_BOX), history: [], segmentsDir: seg, ...brevo });
       assert.deepEqual(r.checkedIds, [455]);
       assert.deepEqual(r.drifted, []);
+    } finally {
+      rmSync(seg, { recursive: true, force: true });
+    }
+  });
+
+  it("célula do teste de horário: o esperado leva o mesmo sufixo de UTM do --create (sem alarme falso)", async () => {
+    const seg = tmpSegments();
+    try {
+      const link = (campaign: string): string => `<a href="https://x.example?utm_campaign=${campaign}&amp;utm_medium=email">x</a>`;
+      // O que `clarice-schedule-group.ts --create --key d6-qui06-H06` grava.
+      const stored = page(applyHourCellUtm(link("clarice-2611-d1"), "d6-qui06-H06")).replace(/&amp;/g, "&");
+      assert.match(stored, /utm_campaign=clarice-2611-d1-H06/);
+      const brevo = fakeBrevo([
+        { id: 457, name: "Clarice 2611 grupo:d6-qui06-H06", status: "queued", scheduledAt: "2026-12-10T09:00:00.000Z", htmlContent: stored },
+      ]);
+      const r = await checkQueuedHtmlDrift({ cycle: CYCLE, html: page(link("clarice-2611-d1")), history: [], segmentsDir: seg, ...brevo });
+      assert.deepEqual(r.checkedIds, [457]);
+      assert.deepEqual(r.drifted, []);
+    } finally {
+      rmSync(seg, { recursive: true, force: true });
+    }
+  });
+
+  it("campanha com conteúdo de outro ciclo (--content-cycle) => skipped, não acusada", async () => {
+    const seg = tmpSegments();
+    try {
+      const brevo = fakeBrevo([
+        { id: 458, name: "Clarice 2611 grupo:novos-1", status: "queued", scheduledAt: "2026-12-10T09:00:00.000Z", htmlContent: page(OLD_BOX) },
+      ]);
+      const history = [{ key: "novos-1", status: "scheduled" as const, contentCycle: "2610-11" }];
+      const r = await checkQueuedHtmlDrift({ cycle: CYCLE, html: page(NEW_BOX), history, segmentsDir: seg, ...brevo });
+      assert.deepEqual(r.drifted, []);
+      assert.deepEqual(r.skipped.map((s) => s.id), [458]);
+      assert.deepEqual(brevo.gets, []);
     } finally {
       rmSync(seg, { recursive: true, force: true });
     }

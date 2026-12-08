@@ -137,6 +137,7 @@ import { assertNoAbTestForSingleHtmlPath } from "./lib/clarice-ab-test.ts";
 import { isMainModule, getArg } from "./lib/cli-args.ts";
 import { renderHaltBanner } from "./lib/gate-banner.ts";
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts";
+import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
 
 import { prepareBoxSwap, applyBoxSwap, applyStoredBoxSwap, saveBoxSwap } from "./lib/clarice-campaign-box-swap.ts";
 
@@ -1044,8 +1045,13 @@ export function buildExpectedHtmlByCampaign(opts: {
   const lines: string[] = [];
   // #10272 fila + #10347 já enviadas na Brevo.
   const queuedKeys = collectCycleOutKeys([...toUpdate], allListed, cycle);
+  const keyPrefix = `Clarice ${cycleToYymm(cycle)} grupo:`;
   for (const c of toUpdate) {
-    const r = queroHtmlForCampaign(html, typeof c.name === "string" ? c.name : "", cycle, history, queuedKeys);
+    const name = typeof c.name === "string" ? c.name : "";
+    // Mesmo sufixo de UTM do teste de horário que o `--create` grava (#5154).
+    // Sem ele, a checagem acusaria toda célula -H{HH} e o reapply apagaria o UTM.
+    const base = name.startsWith(keyPrefix) ? applyHourCellUtm(html, name.slice(keyPrefix.length).trim()) : html;
+    const r = queroHtmlForCampaign(base, name, cycle, history, queuedKeys);
     const campaignHtml = newSwap ? applyBoxSwap(r.html, newSwap) : applyStoredBoxSwap(r.html, segmentsDir, c.id);
     assertNoAmazonAffiliateTagIssues(campaignHtml, "clarice");
     htmlByCampaign.set(c.id, campaignHtml);
@@ -1069,7 +1075,7 @@ export interface QueuedHtmlDriftReport {
   /** IDs das campanhas do ciclo na fila cujo HTML foi comparado. */
   checkedIds: number[];
   drifted: QueuedHtmlDriftItem[];
-  /** Campanhas que saíram da fila entre a listagem e o GET (corrida, #573) — não comparadas. */
+  /** Não comparadas: saíram da fila entre a listagem e o GET (corrida, #573) ou levam conteúdo de outro ciclo. */
   skipped: Array<{ id: number; name: string; status: string }>;
 }
 
@@ -1102,6 +1108,13 @@ export async function checkQueuedHtmlDrift(opts: {
   const { htmlByCampaign } = buildExpectedHtmlByCampaign({ html, cycle, toUpdate, allListed, history, segmentsDir });
   const report: QueuedHtmlDriftReport = { cycle, checkedIds: [], drifted: [], skipped: [] };
   for (const c of [...toUpdate].sort((a, b) => a.id - b.id)) {
+    // Onda que levou o draft de OUTRO ciclo (`--content-cycle`, #10212): o
+    // render deste ciclo não é o esperado dela.
+    const other = history.find((e) => c.name === `Clarice ${cycleToYymm(cycle)} grupo:${e.key}`)?.contentCycle;
+    if (other !== undefined && other !== cycle) {
+      report.skipped.push({ id: c.id, name: c.name, status: `conteúdo do ciclo ${other}` });
+      continue;
+    }
     const detail = await opts.getById(c.id);
     if (!isSchedulableStatus(detail.status)) {
       report.skipped.push({ id: c.id, name: c.name, status: String(detail.status) });

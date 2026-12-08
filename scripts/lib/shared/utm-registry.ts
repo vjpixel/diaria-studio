@@ -184,6 +184,19 @@ export function tagHourCellUtm(html: string, hourCell: string): string {
 }
 
 /**
+ * Aplica `tagHourCellUtm` quando a `key` da campanha é célula do teste de
+ * horário (`-H{HH}`); demais keys devolvem o HTML intacto. Usada por quem grava
+ * o `htmlContent` (`clarice-schedule-group.ts`) e por quem calcula o esperado
+ * (`clarice-reapply-scheduled-html.ts`, #15077).
+ *
+ * @pure
+ */
+export function applyHourCellUtm(html: string, key: string): string {
+  const suffix = /-([Hh]\d{2})$/.exec(key)?.[1];
+  return suffix ? tagHourCellUtm(html, suffix.toUpperCase()) : html;
+}
+
+/**
  * Compõe o `utm_campaign` da variante Brevo do envio extra pra apoiadores
  * (#4593): `mensal-apoiadores-brevo-{ciclo}-{posicao}` — mesmo padrão de
  * `buildMensalCampaign`, `utm_source` distinto. (`buildMensalBeehiivCampaign`,
