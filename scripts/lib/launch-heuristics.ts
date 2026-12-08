@@ -861,14 +861,47 @@ function hasProductNameTitle(title: string): boolean {
     const [, sep, num, suffix] = m;
     if (/^(19|20)\d{2}$/.test(num)) continue;
     // #15070: número colado ao nome ("GPT-5", "d1.2", "Llama3") é versão.
-    // Separado por espaço, só decimal ("Gemini 2.0") ou com sufixo de
-    // modelo ("TPU 8i", "Pixel 10a") — "reach 5 million" é quantidade.
-    // Sufixo de multiplicador/grandeza ("5x", "10k") e ordinal ("5th")
-    // também é quantidade, não versão.
-    if (/\s/.test(sep) && !num.includes(".") && (suffix === "" || /^([xkmb]|st|nd|rd|th)$/i.test(suffix))) continue;
+    // Separado por espaço, decimal ("Gemini 2.0") ou sufixo de modelo
+    // ("TPU 8i", "Pixel 10a") é versão. Sufixo de multiplicador/grandeza
+    // ("5x", "10k") e ordinal ("5th") é quantidade.
+    if (/\s/.test(sep) && !num.includes(".")) {
+      if (suffix !== "" && /^([xkmb]|st|nd|rd|th)$/i.test(suffix)) continue;
+      // #15073: inteiro solto decide pelo contexto — versão quando vem
+      // depois de nome próprio ("Llama 4", "Claude 4 Sonnet") e não antes
+      // de unidade ("reach 5 million", "Reaches 5 Million Users").
+      if (suffix === "" && !isSpacedIntegerVersion(title, m.index ?? 0, m[0].length, num)) continue;
+    }
     return true;
   }
   return false;
+}
+
+/**
+ * Palavra capitalizada que, antes de um inteiro, indica quantidade, ranking
+ * ou seriação, não nome de produto ("Top 10", "Over 5", "Part 2",
+ * "Reaches 5 Million" em título capitalizado).
+ */
+const SPACED_INT_NON_PRODUCT_WORDS = new Set([
+  "a", "about", "above", "after", "all", "almost", "among", "and", "around", "at", "before", "below",
+  "between", "but", "by", "chapter", "day", "days", "episode", "every", "first", "for", "from", "grade",
+  "in", "into", "issue", "just", "last", "level", "more", "nearly", "next", "no", "number", "of", "on",
+  "only", "or", "over", "part", "phase", "reach", "reaches", "round", "season", "step", "than", "the",
+  "to", "top", "under", "up", "vol", "volume", "week", "weeks", "with", "within",
+  "de", "e", "em", "para", "por", "com", "mais", "até", "parte",
+]);
+
+/** Palavra seguinte que faz do inteiro uma quantidade ("5 million", "40 countries"). */
+const SPACED_INT_UNIT_RE =
+  /^%|^(percent|per|times|million|millions|billion|billions|thousand|thousands|hundred|hundreds|trillion|mil|milh(?:ão|ões|ao|oes)|bilh(?:ão|ões|ao|oes)|users?|people|customers?|countries|developers?|companies|teams?|years?|months?|weeks?|days?|hours?|minutes?|seconds?|ways?|things?|tips?|reasons?|steps?|lessons?|ideas?|examples?|languages?|partners?|startups?|anos?|meses|dias|horas|pa[íi]ses|pessoas|usu[áa]rios?|empresas)\b/i;
+
+function isSpacedIntegerVersion(title: string, index: number, length: number, num: string): boolean {
+  if (num.length > 3) return false;
+  // O match começa na última letra da palavra anterior ao número.
+  const prev = /([A-Za-zÀ-ÿ]+)$/.exec(title.slice(0, index + 1))?.[1] ?? "";
+  if (!/^[A-Z]/.test(prev)) return false;
+  if (SPACED_INT_NON_PRODUCT_WORDS.has(prev.toLowerCase())) return false;
+  const next = title.slice(index + length).trimStart();
+  return !SPACED_INT_UNIT_RE.test(next);
 }
 
 /** Página de repositório de modelo no Hugging Face (`huggingface.co/{org}/{repo}`). */
