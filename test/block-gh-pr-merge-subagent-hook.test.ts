@@ -29,6 +29,7 @@ import {
   CONSUMED_GRANT_HINT,
   buildBlockReason,
   buildReturnToMainCheckoutHint,
+  formatCdPathForShell,
 } from "../.claude/hooks/block-gh-pr-merge-subagent.mjs";
 
 // #5716: guard MECÂNICO contra subagente implementador mergeando o próprio
@@ -528,7 +529,7 @@ describe("buildBlockReason — veto por worktree indica o cd standalone (#11449,
       mainCheckoutRoot: "/home/x/diaria-studio",
     });
     assert.match(reason, /worktree vinculado/);
-    assert.ok(reason.includes("`cd /home/x/diaria-studio`"), reason);
+    assert.ok(reason.includes("`cd '/home/x/diaria-studio'`"), reason);
     assert.match(reason, /standalone/);
     assert.match(reason, /sem `&&`/);
     assert.match(reason, /Não remova worktrees/);
@@ -539,6 +540,24 @@ describe("buildBlockReason — veto por worktree indica o cd standalone (#11449,
     assert.match(reason, /cd` para o checkout principal como comando standalone/);
     assert.ok(!reason.includes("undefined"), reason);
     assert.equal(buildReturnToMainCheckoutHint("  ").includes("`cd   `"), false);
+  });
+
+  it("#15076: raiz Windows → caminho com barras normais e entre aspas (o Git Bash come a `\\` crua)", () => {
+    const reason = buildBlockReason({
+      blockCause: "not-authorized",
+      callerInLinkedWorktree: true,
+      mainCheckoutRoot: "C:\\Users\\pixel\\Projects\\diaria-studio",
+    });
+    assert.ok(reason.includes("`cd 'C:/Users/pixel/Projects/diaria-studio'`"), reason);
+    assert.ok(!reason.includes("\\"), reason);
+    // A forma do bug: `cd C:\...` sem aspas.
+    assert.ok(!/cd C:[\\/]/.test(reason), reason);
+  });
+
+  it("#15076: formatCdPathForShell — aspas simples por padrão; aspas duplas se o caminho tem `'`", () => {
+    assert.equal(formatCdPathForShell("C:\\a b\\c"), "'C:/a b/c'");
+    assert.equal(formatCdPathForShell("  /home/x  "), "'/home/x'");
+    assert.equal(formatCdPathForShell("C:\\Users\\O'Brien\\repo"), "\"C:/Users/O'Brien/repo\"");
   });
 
   it("fora do veto por worktree → mensagem inalterada (sem a dica de cd)", () => {
