@@ -1040,7 +1040,10 @@ export function buildExpectedHtmlByCampaign(opts: {
   segmentsDir: string;
   newSwap?: ReturnType<typeof prepareBoxSwap>;
 }): { htmlByCampaign: Map<number, string>; lines: string[] } {
-  const { html, cycle, toUpdate, allListed, history, segmentsDir, newSwap } = opts;
+  const { cycle, toUpdate, allListed, history, segmentsDir, newSwap } = opts;
+  // #8059: reescrita idempotente da tag Amazon antes do guard, para o HTML
+  // esperado não depender de o chamador já ter reescrito.
+  const html = rewriteAmazonAffiliateTagsInText(opts.html, "clarice");
   const htmlByCampaign = new Map<number, string>();
   const lines: string[] = [];
   // #10272 fila + #10347 já enviadas na Brevo.
