@@ -183,15 +183,19 @@ describe("#13045 — CLI grava video.pitch em ln-selection.json", () => {
 });
 
 describe("#13049 — marca aponta para a página do LinkedIn", () => {
-  it("a menção da abertura vai para linkedin.com/company/diar.ia.br, sem UTM", () => {
+  it("#15085: a menção da abertura sai em texto puro (o href do #13049 só resta na constante)", () => {
     const { html } = renderLinkedinWeeklyHtml(input(null));
     assert.equal(LINKEDIN_WEEKLY_WORDMARK_URL, "https://www.linkedin.com/company/diar.ia.br/");
-    assert.ok(html.includes(`<a href="https://www.linkedin.com/company/diar.ia.br/">diar.ia.br</a>, newsletter de IA.`));
+    assert.ok(html.includes(`diar.ia.br, newsletter de IA.`));
+    assert.ok(!html.includes(`<a href="https://www.linkedin.com/company/diar.ia.br/">`), "menção não é mais âncora (#15085)");
     assert.ok(!html.includes("mencao-abertura"), "UTM mencao-abertura não sai mais");
   });
 
-  it("auditoria: menção reescrita pelo LinkedIn para http://diar.ia.br é acusada com o hint", () => {
-    const sourceHtml = renderLinkedinWeeklyHtml(input(null)).html;
+  it("auditoria: menção de render antigo (âncora) reescrita pelo LinkedIn para http://diar.ia.br é acusada com o hint", () => {
+    const sourceHtml = renderLinkedinWeeklyHtml(input(null)).html.replace(
+      "diar.ia.br, newsletter de IA.",
+      `<a href="https://www.linkedin.com/company/diar.ia.br/">diar.ia.br</a>, newsletter de IA.`,
+    );
     const pasted = extractAnchorsFromHtml(sourceHtml).map((a) => (a.text === "diar.ia.br" ? { href: "http://diar.ia.br/", text: a.text } : a));
     const r = auditLinkedinPaste({ sourceHtml, pastedAnchors: pasted, pastedTextLength: stripHtmlToText(sourceHtml).length });
     assert.equal(r.ok, false);
@@ -217,7 +221,12 @@ describe("#13049 item 3 — âncora do vídeo dividida no paste", () => {
 
   it("cenário real do 26w46: 'YouTube da' (vídeo) + 'diar.ia.br' (home) é acusado com o hint e a contagem", () => {
     // #13821: o render não gera mais essa âncora; o fixture a simula na fonte.
-    const sourceHtml = renderLinkedinWeeklyHtml(input({ title: "T", url: VIDEO_URL, editionDate: "261111", pitch: PITCH })).html.replace(">YouTube</a>", ">YouTube da diar.ia.br</a>");
+    // #15085: no 26w46 a menção da abertura ainda era âncora; o fixture a
+    // repõe, senão o auto-link tolerado da menção em texto puro absorve o
+    // "diar.ia.br" do split e a contagem não diverge.
+    const sourceHtml = renderLinkedinWeeklyHtml(input({ title: "T", url: VIDEO_URL, editionDate: "261111", pitch: PITCH }))
+      .html.replace(">YouTube</a>", ">YouTube da diar.ia.br</a>")
+      .replace("diar.ia.br, newsletter de IA.", `<a href="https://www.linkedin.com/company/diar.ia.br/">diar.ia.br</a>, newsletter de IA.`);
     const src = extractAnchorsFromHtml(sourceHtml);
     const video = src.find((a) => a.text === "YouTube da diar.ia.br");
     assert.ok(video);

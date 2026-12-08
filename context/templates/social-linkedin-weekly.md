@@ -139,12 +139,14 @@ utm_campaign=ln-{cycle}          # {cycle} = {YY}w{WW} da semana de CONTEÚDO
 utm_content=cta-abertura | lista | cta-fim | video
 ```
 
-- Menção da marca: a primeira menção em prosa a `diar.ia.br` DENTRO da
-  abertura vira link automaticamente (`linkifyWordmark`) — só a abertura,
-  não o fecho nem o corpo das manchetes (essas menções, se houver, viram
-  auto-link do LinkedIn sem UTM). Desde o #13049 o link vai para a página
-  da diar.ia.br no LinkedIn, sem UTM (até o 26w46 era a home com
-  `utm_content=mencao-abertura`).
+- Menção da marca: desde o #15085 (08/12/2026, decisão do editor) a menção
+  em prosa a `diar.ia.br` na abertura sai como TEXTO PURO, sem link; só o
+  CTA da abertura leva à página. Até ali a 1ª menção da abertura era
+  pré-linkada (`linkifyWordmark`, removida; para a página da diar.ia.br no
+  LinkedIn desde o #13049, para a home com `utm_content=mencao-abertura`
+  até o 26w46), e o LinkedIn reescrevia o href no paste toda semana. O
+  auto-link que o LinkedIn cria sobre a menção em texto puro (home, sem
+  UTM) é tolerado pela auditoria do paste (#12777) e não pede correção.
 - `video`: o link "YouTube" da seção do vídeo da semana, 1º item do
   artigo com o título do vídeo no cabeçalho (#12081, frase do #13045,
   posição e cabeçalho do #13818).
@@ -165,15 +167,11 @@ guard determinístico: se o RÓTULO de um link termina exatamente no domínio
 nu (ex: "assine em diar.ia.br"), o auto-linkificador do LinkedIn **parte o
 link em dois** e a parte clicável perde o `href`/UTM original. Por isso
 todo rótulo gerado por este template é um rótulo de AÇÃO, nunca o domínio
-cru — "Assinar a edição diária grátis", "Assine grátis, é rapidinho". A menção
-automática ao wordmark em prosa (`linkifyWordmark`) é a ÚNICA exceção
-deliberada a essa regra — ancora exatamente "diar.ia.br" (sem estender além
-do domínio desde #8819, que reverte a extensão de 3 palavras: estender só
-deslocava um bug diferente, o auto-linkificador do LinkedIn divide em 2
-âncoras qualquer texto que COMECE com o wordmark e tenha continuação
-dentro do mesmo `<a>`, achado 260823/PR #5987 e reconfirmado no ciclo
-`26w39`) — a continuação em prosa segue existindo como texto puro, fora da
-âncora.
+cru — "Assinar a edição diária grátis", "Assine grátis, é rapidinho". Sem
+exceção desde o #15085: a menção automática ao wordmark em prosa
+(`linkifyWordmark`, que ancorava exatamente "diar.ia.br") saiu, porque o
+LinkedIn reescrevia o href dela no paste em qualquer forma testada
+(`context/publishers/linkedin.md`, itens (c) a (g)).
 
 ## As 3 armadilhas de paste (já documentadas em `linkedin.md` §Nota técnica)
 

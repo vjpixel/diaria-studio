@@ -134,11 +134,9 @@ export function coverSourceFilename(destaqueN?: number): string {
  * #8025 — texto padrão de abertura, derivado do histórico real: mesmo
  * parágrafo usado (idêntico, confirmado byte-a-byte) em 4 edições
  * consecutivas — 26w34, 26w35, 26w36, 26w37 (`data/weekly/26w3{4,5,6,7}/
- * ln-*.html`). A menção "diar.ia.br" segue sendo pré-linkada pela 1ª
- * ocorrência em `linkifyWordmark` (`weekly-linkedin-render.ts`; desde o #13049
- * o link vai para a página da diar.ia.br no LinkedIn) — desde o
- * #8819 a âncora ancora só o wordmark (", newsletter de IA" que segue vira
- * texto puro fora do `<a>`), não há mais extensão pra reconferir aqui.
+ * ln-*.html`). A menção "diar.ia.br" sai como texto puro desde o #15085
+ * (08/12/2026, decisão do editor): até ali a 1ª ocorrência era pré-linkada
+ * (`linkifyWordmark`, removida) e o LinkedIn reescrevia o href no paste.
  *
  * #11776 (01/11/2026, decisão do editor, ciclo 26w44): 2 parágrafos (corte
  * depois de "usar melhor as IAs."; a linha em branco é o separador que
