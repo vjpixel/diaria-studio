@@ -404,21 +404,37 @@ export function d1LocksAlarmThrottled(repoRoot, host, now = Date.now()) {
  * este arquivo, precedidos de uma linha do próprio hook antes do spawn. Sem
  * ele, um filho que morre antes de gravar o carimbo e o run-log (tsx ausente,
  * exceção no import, processo morto junto com o hook) não deixa nada, e o
- * run-log do hook diz só `spawned`. Linha `hook spawn` sem `child … done`
- * depois = o filho morreu no meio; o stderr dele está logo abaixo.
+ * run-log do hook diz só `spawned`. Leitura: `hook spawn` sem `child … start`
+ * = o filho morreu antes de carregar; `start` sem `done` = morreu no meio. O
+ * stderr dele fica logo abaixo. A linha `hook spawned pid=H child=C` liga o
+ * hook ao pid do filho (`child pid=C …`) quando dois hooks da mesma máquina
+ * escrevem intercalado.
+ *
+ * Um arquivo por máquina (P3 do review da #15023): `data/` sincroniza entre as
+ * máquinas, e duas que alarmem na mesma janela disputariam o mesmo arquivo.
  */
-export const D1_LOCKS_ALARM_CHILD_LOG = join("data", ".d1-locks-alarm-child.log");
 /** Acima disso o arquivo recomeça (o alarme roda no máximo 1x/h por máquina). */
 export const D1_LOCKS_ALARM_CHILD_LOG_MAX_BYTES = 256 * 1024;
 
-export function d1LocksAlarmChildLogPath(repoRoot) {
-  return join(repoRoot, D1_LOCKS_ALARM_CHILD_LOG);
+/** Segmento do nome do arquivo a partir do hostname: minúsculo, só `[a-z0-9._-]`. */
+export function d1LocksAlarmChildLogHost(host) {
+  const h = String(host ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "");
+  return h || "desconhecida";
+}
+
+/** `data/.d1-locks-alarm-child.<host>.log`. Mesmo valor de `d1LocksAlarmChildLogPath` do `.ts`. */
+export function d1LocksAlarmChildLogPath(repoRoot, host = hostname()) {
+  return join(repoRoot, "data", `.d1-locks-alarm-child.${d1LocksAlarmChildLogHost(host)}.log`);
 }
 
 /** Abre o log do filho para append (recomeça acima do teto). `null` sem `data/`. Nunca lança. */
-function openAlarmChildLog(repoRoot) {
+function openAlarmChildLog(repoRoot, host) {
   try {
-    const path = d1LocksAlarmChildLogPath(repoRoot);
+    const path = d1LocksAlarmChildLogPath(repoRoot, host);
     // Sem `data/` (worktree sem a junction) não cria diretório: segue sem rastro em arquivo.
     if (!existsSync(dirname(path))) return null;
     let flags = "a";
@@ -451,8 +467,9 @@ function logLine(log, text) {
  * carimbo já diz que o alarme foi tentado há menos de 1h.
  *
  * #15011: antes do spawn o hook grava uma linha em
- * `data/.d1-locks-alarm-child.log` e entrega esse arquivo como stdout/stderr
- * do filho, que registra `start`/`done` ali; o caminho e o pid voltam no
+ * `data/.d1-locks-alarm-child.<host>.log` e entrega esse arquivo como stdout/stderr
+ * do filho, que registra `start`/`done` ali; depois do spawn grava o pid do
+ * filho (`hook spawned`). O caminho e o pid voltam no
  * resultado (o chamador os leva ao run-log). O carimbo de throttle continua
  * só no filho: gravado aqui, o próprio filho se veria "throttled" e não
  * abriria a issue.
@@ -472,7 +489,7 @@ export function d1HookPermanentAlarm(repoRoot, what, error, opts = {}) {
     const host = opts.host ?? hostname();
     if (d1LocksAlarmThrottled(repoRoot, host, opts.now ?? Date.now())) return { status: "throttled" };
     const spawnFn = opts.spawnFn ?? spawn;
-    log = openAlarmChildLog(repoRoot);
+    log = openAlarmChildLog(repoRoot, host);
     logLine(log, `hook spawn pid=${process.pid} host=${host} what=${what} error=${String(error ?? "")}`);
     const child = spawnFn(
       process.execPath,
@@ -491,6 +508,9 @@ export function d1HookPermanentAlarm(repoRoot, what, error, opts = {}) {
       }
     });
     child?.unref?.();
+    // Liga a linha do hook (pid do HOOK) às do filho (pid do FILHO): com dois
+    // hooks na mesma janela, as linhas saem intercaladas (P3 do review da #15023).
+    logLine(log, `hook spawned pid=${process.pid} child=${Number.isInteger(child?.pid) ? child.pid : "-"}`);
     const out = { status: "spawned" };
     if (Number.isInteger(child?.pid)) out.pid = child.pid;
     if (log) out.log = log.path;
