@@ -92,10 +92,10 @@
   "monthly_produto_box": {
     "snippet": "conteudo-autentico-news65.md",
     "schedule": [
-      { "snippet": "quiz-nivel-claude.md", "until": "2026-12-17" }
+      { "snippet": "aula-delegue-claude-1712.md", "until": "2026-12-17" }
     ],
     "utm_source": "clarice",
-    "schedule_note": "#14962 (decisão do editor, 07/12/2026) — quiz até 17/12, depois NEWS65. schedule: lista {snippet, until AAAA-MM-DD}; a 1ª entrada com until >= hoje (BRT) vale, senão o snippet acima. O snippet pode ser de divulgação comum (sem label **DIVULGAÇÃO**, CTA sem seta): o parser põe o label e a seta. utm_source: valor que troca o utm_source dos links do box que já têm o parâmetro (o quiz nasceu com utm_source=diaria). Os envios novos e a rampa avisam no relatório quando o box do draft vence ou a agenda aponta outro snippet; a troca é monthly-produto-box.ts --cycle {ciclo} --force + re-render.",
+    "schedule_note": "#14962 (decisão do editor, 07/12/2026) — quiz até 17/12, depois NEWS65. 08/12/2026 (pedido do editor): o quiz deu lugar ao box da aula gratuita de 17/12 (aula-delegue-claude-1712.md), mesma janela. schedule: lista {snippet, until AAAA-MM-DD}; a 1ª entrada com until >= hoje (BRT) vale, senão o snippet acima. O snippet pode ser de divulgação comum (sem label **DIVULGAÇÃO**, CTA sem seta): o parser põe o label e a seta. utm_source: valor que troca o utm_source dos links do box que já têm o parâmetro (o quiz nasceu com utm_source=diaria). Os envios novos e a rampa avisam no relatório quando o box do draft vence ou a agenda aponta outro snippet; a troca é monthly-produto-box.ts --cycle {ciclo} --force + re-render.",
     "note": "#14703 (03/12/2026, pedido do editor) — o box entre o D2 e o D3 da edição mensal (Clarice News) vende sempre um produto nosso, escolhido por ciclo: snippet em data/snippets/ (label **DIVULGAÇÃO**, CTA no formato → [texto](url)). scripts/monthly-produto-box.ts (passo 2a-4 do /diaria-mensal) põe o box no draft, no lugar do antigo **CADASTRO** (#12040); o convite à diária segue no APRESENTAÇÃO e no PARA ENCERRAR. Header do snippet: expires: AAAA-MM-DD (último dia do cupom/oferta, obrigatório quando há cupom), cupom: e preco: opcionais; cupom que vence antes do envio (monthly_send_schedule) vira aviso no gate da Etapa 4. Trocar de produto = trocar esta chave. lint-monthly-draft.ts reprova draft sem o box ou com link sem destino. Ciclo 2611-12: Conteúdo Autêntico com IA, cupom NEWS65 (R$ 19,95), válido até 31/12/2026."
   },
   "kit_apoiadores": {
