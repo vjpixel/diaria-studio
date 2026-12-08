@@ -169,6 +169,32 @@ describe("#5995 lancamento-default exige sinal de produto disponível", () => {
     }
   });
 
+  it("versão inteira separada por espaço depois de nome próprio segue lancamento — #15073", () => {
+    for (const title of [
+      "Llama 4 changes the economics of open models for small teams",
+      "Developers can expect a lot from Gemini 3 in the coming weeks",
+      "The Claude 4 Sonnet model brings faster coding to large repositories",
+      "Our team shipped Windows 11 features across enterprise fleets this quarter",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), true, title);
+      assert.equal(categorizeWithRule(art("https://blog.google/products/x/some-post/", title)).category, "lancamento", title);
+    }
+  });
+
+  it("inteiro como quantidade segue fora, mesmo em título capitalizado — #15073", () => {
+    for (const title of [
+      "Our Learning Community Grows To Reach 5 Million Students Worldwide",
+      "Flo Health Reaches 5 Million Women Across The Region This Year",
+      "Hospitals Cut Wait Times By 30% With Better Scheduling Across Sites",
+      "Top 10 Lessons From A Decade Of Building Open Research Communities",
+      "Part 2 of our series on the history of the research community",
+      "Google Partners With 40 Countries To Expand The Open Community Effort",
+      "Researchers Spent 3 Years Mapping The Open Community Of Contributors",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), false, title);
+    }
+  });
+
   it("'Nome: How ...' é chamada de reportagem, não 'Nome: slogan'", () => {
     assert.equal(
       hasProductAvailabilitySignal(art("https://blogs.nvidia.com/blog/x/", "Heart of the Matter: How a Major Children’s Hospital Uses AI for Cardiac Care")),
