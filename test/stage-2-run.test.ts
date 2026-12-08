@@ -19,7 +19,7 @@ import {
   RunStateUnreadableError,
   CLARICE_PHASE_BUDGET_MS,
   STAGE2_SNAPSHOTS,
-  CLARICE_PROBE_EMPTY_HALT,
+  CLARICE_PROBE_EMPTY_NOTE,
   isClariceProbeEmpty,
   type StepResult,
   type Stage2RunDeps,
@@ -540,16 +540,16 @@ describe("--phase post-humanize", () => {
     assert.equal(readRunState(dir)?.clariceDone?.social, undefined, "post-checks segue recusando");
   });
 
-  it("Clarice do social com exit 3 → halt (code 2), sem pendência", async () => {
+  it("Clarice do social com exit 2 → halt (code 2), sem pendência", async () => {
     await upToHumanize();
     humanizeDone();
     const { deps, calls } = makeDeps({
       ...happyChecks,
-      "clarice-correct.ts": (args) => (isSocial(args) ? fail(3, JSON.stringify({ failure: { kind: "probe_empty", message: "0" } })) : writeCorrected(args)),
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(2, JSON.stringify({ failure: { kind: "http", message: "401" } })) : writeCorrected(args)),
     });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
     assert.equal(r.code, 2);
-    assert.match(r.haltRequired!.reason, /^social: .*probe_empty/);
+    assert.match(r.haltRequired!.reason, /^social: .*401/);
     assert.ok(!calls.some((c) => c.args.includes("--record-clarice-pending")));
   });
 
@@ -596,18 +596,18 @@ describe("--phase post-humanize", () => {
     assert.equal(argOf(first, "--deadline-ms"), "480000");
   });
 
-  it("Clarice exit 3 → code 2 (halt)", async () => {
+  it("Clarice exit 2 (chave ausente) → code 2 (halt)", async () => {
     await upToHumanize();
     humanizeDone();
-    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(3, JSON.stringify({ failure: { kind: "http", message: "401" } })) });
+    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(2, JSON.stringify({ failure: { kind: "http", message: "401" } })) });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
     assert.equal(r.code, 2);
     assert.match(r.haltRequired!.reason, /401/);
   });
 
-  // #14849 (review da PR #14892): sonda zerada é determinística — o halt não
-  // pode só sugerir 'retry'; precisa dizer que retry não resolve e apontar o
-  // kill switch (env CLARICE_PROBE=off ou clarice_probe.enabled no config).
+  // #14849, decisão do editor de 08/12/2026: a sonda vazia nas 3 tentativas
+  // sai do clarice-correct.ts como exit 6 `clarice_unavailable` (kind
+  // probe_empty) e a etapa segue sem a revisão, com aviso, em vez do halt.
   const probeEmptyOut = JSON.stringify({ failure: { kind: "probe_empty", message: "a Clarice respondeu sem revisar" } });
 
   it("isClariceProbeEmpty lê só o kind probe_empty do stdout do clarice-correct", () => {
@@ -616,30 +616,43 @@ describe("--phase post-humanize", () => {
     assert.equal(isClariceProbeEmpty(""), false);
   });
 
-  it("regressão: Clarice exit 3 probe_empty na newsletter → halt que diz que retry não resolve e como desligar a sonda", async () => {
+  it("regressão: sonda vazia na newsletter (exit 6 probe_empty) → skip com aviso no gate, nunca halt", async () => {
     await upToHumanize();
     humanizeDone();
-    const { deps } = makeDeps({ ...happyChecks, "clarice-correct.ts": () => fail(3, probeEmptyOut) });
-    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
-    assert.equal(r.code, 2);
-    assert.equal(r.haltRequired!.reason, CLARICE_PROBE_EMPTY_HALT.reason);
-    assert.match(r.haltRequired!.reason, /retry' sozinho não resolve/);
-    assert.match(r.haltRequired!.action, /CLARICE_PROBE=off/);
-    assert.match(r.haltRequired!.action, /clarice_probe\.enabled: false/);
-  });
-
-  it("regressão: Clarice exit 3 probe_empty no social → halt específico, com a retomada só do social", async () => {
-    await upToHumanize();
-    humanizeDone();
-    const { deps } = makeDeps({
+    const { deps, calls } = makeDeps({
       ...happyChecks,
-      "clarice-correct.ts": (args) => (isSocial(args) ? fail(3, probeEmptyOut) : writeCorrected(args)),
+      "clarice-correct.ts": (args) => (isSocial(args) ? writeCorrected(args) : fail(6, probeEmptyOut)),
+      "clarice-pending.ts": (args) => {
+        if (args[0] === "skip") write("02-reviewed.md", "humanized\n");
+        return ok();
+      },
     });
     const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
-    assert.equal(r.code, 2);
-    assert.match(r.haltRequired!.reason, /^social: .*retry' sozinho não resolve/);
-    assert.match(r.haltRequired!.action, /CLARICE_PROBE=off/);
-    assert.match(r.haltRequired!.action, /--social-clarice-only/);
+    assert.equal(r.code, 0, "não para: a etapa segue sem a revisão");
+    assert.equal(r.haltRequired, undefined);
+    assert.equal(r.clarice?.newsletter, "unavailable-skipped");
+    const skip = calls.find((c) => c.script.includes("clarice-pending") && c.args[0] === "skip");
+    assert.equal(argOf(skip, "--reason"), "clarice_unavailable", "registro clarice_unavailable no marcador");
+    const note = r.gateNotes.find((n) => /clarice não rodou/.test(n)) ?? "";
+    assert.ok(note.includes(CLARICE_PROBE_EMPTY_NOTE), "o aviso diz que a Clarice respondeu sem revisar");
+    assert.match(note, /clarice-pending\.ts resume/);
+  });
+
+  it("regressão: sonda vazia no social (exit 6 probe_empty) → pendência registrada com aviso, nunca halt", async () => {
+    await upToHumanize();
+    humanizeDone();
+    const { deps, calls } = makeDeps({
+      ...happyChecks,
+      "clarice-correct.ts": (args) => (isSocial(args) ? fail(6, probeEmptyOut) : writeCorrected(args)),
+    });
+    const r = await runStage2(["--phase", "post-humanize", "--edition", E], deps);
+    assert.equal(r.code, 0);
+    assert.equal(r.haltRequired, undefined);
+    assert.equal(r.clarice?.social, "unavailable-skipped");
+    const pend = calls.find((c) => c.script.includes("check-humanizer-social") && c.args.includes("--record-clarice-pending"));
+    assert.equal(argOf(pend, "--reason"), "clarice_unavailable");
+    assert.ok((argOf(pend, "--detail") ?? "").includes(CLARICE_PROBE_EMPTY_NOTE));
+    assert.ok(r.gateNotes.some((n) => /Clarice não rodou no social/.test(n) && n.includes("probe_empty")));
   });
 
   it("Clarice ok → 02-reviewed.md = texto corrigido; social aplicado com cabeçalhos", async () => {
@@ -741,7 +754,7 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
     assert.equal(readRunState(dir)?.clariceDone?.social, "applied");
   });
 
-  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; exit 6 vira pendência que cita o ping, exit 3 halt (#15017)", async () => {
+  it("dia degradado: newsletter pulada em 90 s, social em chamada própria; exit 6 vira pendência que cita o ping, exit 2 halt (#15017)", async () => {
     await upToHumanize();
     humanizeDone();
     write("_internal/preflight-state.json", JSON.stringify({ clariceRealProbe: false }));
@@ -771,7 +784,7 @@ describe("--phase post-humanize — orçamento da Clarice do social (#14093)", (
     assert.ok(warns.some((n) => /clarice-pending\.ts resume/.test(n)), "o aviso da newsletter continua");
     assert.ok(warns.some((n) => /Clarice não rodou no social/.test(n)));
 
-    const third = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(3), "clarice-pending.ts": pending });
+    const third = clockedDeps(0, { ...happyChecks, "clarice-correct.ts": () => fail(2), "clarice-pending.ts": pending });
     const r3 = await runStage2(["--phase", "post-humanize", "--edition", E, "--social-clarice-only"], third.deps);
     assert.equal(r3.code, 2);
     assert.match(r3.haltRequired!.reason, /ping real/);

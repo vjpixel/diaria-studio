@@ -881,7 +881,7 @@ describe("#12257 — guard de prosa dos playbooks", () => {
   it("Stage 2: exit 6 e skip consciente vão pelo clarice-pending.ts skip, nunca cp + echo '[]'", () => {
     const s2 = readStage2Playbook(); // #14113: principal + fallback
     assert.match(s2, /Exit 6 \(#12257\)[\s\S]{0,800}clarice-pending\.ts skip/);
-    assert.match(s2, /Skip consciente \(#2320\)[^\n]*clarice-pending\.ts skip[^\n]*--reason mcp_down_rest_exit3_editor_approved/);
+    assert.match(s2, /Skip à mão nunca \(#2320\)[^\n]*clarice-pending\.ts skip/);
     assert.doesNotMatch(s2, /echo '\[\]' > \{EDITION_DIR\}\/_internal\/02-clarice-suggestions\.json/);
     assert.match(s2, /clarice-pending\.ts clear/);
     assert.match(s2, /timeout: 600000/);

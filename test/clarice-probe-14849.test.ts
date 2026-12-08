@@ -7,8 +7,10 @@
  * `suggestions_count: 0` (o lote passava como "texto limpo") e o `--rest` da
  * retro semanal registrava a Clarice como `ok`.
  *
- * Cobre: a sonda com erro conhecido antes do lote; 0 sugestões nela vira falha
- * explícita (exit 3, `kind: "probe_empty"`, nada gravado em --out) no CLI e
+ * Cobre: a sonda com erro conhecido antes do lote; 0 sugestões nela nas 3
+ * tentativas (decisão do editor de 08/12: não depender da Clarice) vira
+ * `clarice_unavailable` (exit 6, `kind: "probe_empty"`, nada gravado em
+ * --out) no CLI, que os chamadores tratam como skip com aviso, e
  * `clarice: "falhou"` na retro; sonda que detecta deixa o lote zerado legítimo
  * passar; sonda que nem responde não cria modo de falha novo.
  * A Clarice nunca é chamada ao vivo (fetch mockado).
@@ -22,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  CLARICE_PROBE_MAX_ATTEMPTS,
   CLARICE_PROBE_TEXT,
   ClariceProbeEmptyError,
   assertClariceProbeDetects,
@@ -72,13 +75,31 @@ describe("sonda de erro conhecido (#14849)", () => {
     assert.deepEqual(sent, [CLARICE_PROBE_TEXT]);
   });
 
-  it("HTTP 200 com 0 sugestões → empty; assert lança ClariceProbeEmptyError (kind probe_empty)", async () => {
-    const fetchImpl = (async () => jsonResponse({ paragraphs: [{ suggestions: [] }] })) as unknown as typeof fetch;
+  it("HTTP 200 com 0 sugestões → empty; assert tenta 3 vezes e lança ClariceProbeEmptyError (kind probe_empty)", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return jsonResponse({ paragraphs: [{ suggestions: [] }] });
+    }) as unknown as typeof fetch;
     assert.equal((await probeClariceDetects({ apiKey: "k", fetchImpl })).status, "empty");
+    calls = 0;
+    const sleeps: number[] = [];
     await assert.rejects(
-      () => assertClariceProbeDetects({ apiKey: "k", fetchImpl }),
-      (e: unknown) => e instanceof ClariceProbeEmptyError && classifyClariceError(e).kind === "probe_empty",
+      () => assertClariceProbeDetects({ apiKey: "k", fetchImpl, sleepFn: async (ms) => { sleeps.push(ms); } }),
+      (e: unknown) =>
+        e instanceof ClariceProbeEmptyError && e.attempts === 3 && classifyClariceError(e).kind === "probe_empty",
     );
+    assert.equal(CLARICE_PROBE_MAX_ATTEMPTS, 3, "decisão do editor de 08/12: 3 tentativas");
+    assert.equal(calls, 3, "3 sondas, nenhuma a mais");
+    assert.equal(sleeps.length, 2, "espera só entre as tentativas");
+  });
+
+  it("sonda vazia e depois detecta → segue (uma vazia isolada não derruba a Clarice)", async () => {
+    let n = 0;
+    const fetchImpl = (async () => (++n === 1 ? jsonResponse([]) : jsonResponse(SUGGESTION))) as unknown as typeof fetch;
+    const r = await assertClariceProbeDetects({ apiKey: "k", fetchImpl, sleepFn: async () => {} });
+    assert.equal(r.status, "detected");
+    assert.equal(n, 2);
   });
 
   it("sonda sem resposta válida (HTTP 500) → error, sem lançar", async () => {
@@ -138,20 +159,58 @@ async function runMain(
   }
 }
 
+describe("clarice-correct.ts CLI: falha da API vira clarice_unavailable (#14849)", () => {
+  const cases = [
+    { status: 500, extra: [] as string[] },
+    { status: 401, extra: [] as string[] },
+  ];
+  for (const { status, extra } of cases) {
+    it(`HTTP ${status} → exit 6 após 3 tentativas, nada gravado`, async () => {
+      const sent: string[] = [];
+      // 500 usa o backoff real do --retry (5s + 10s); 401, a repetição do 4xx.
+      const r = await runMain(
+        routedFetch(() => jsonResponse(SUGGESTION), () => new Response("no", { status }), sent),
+        ["--retry", "--no-probe", "--no-paragraph-fallback", ...extra],
+      );
+      assert.equal(r.code, 6, "segue sem a revisão, não halt");
+      assert.equal(sent.length, 3);
+      assert.equal(r.outPath, "", "nunca texto limpo");
+      assert.equal((JSON.parse(r.stdout[r.stdout.length - 1]) as { failure: { kind: string } }).failure.kind, "http");
+      const events = r.events.filter((e) => e.message === "clarice_unavailable");
+      assert.equal(events.length, 1);
+      assert.equal((events[0].details as { reason: string }).reason, "http");
+    });
+  }
+
+  it("--granularity paragraph com todo parágrafo falhando → exit 6, nunca sucesso com 0 sugestões", async () => {
+    const r = await runMain(
+      routedFetch(() => jsonResponse(SUGGESTION), () => new Response("boom", { status: 500 }), []),
+      ["--granularity", "paragraph"],
+    );
+    assert.equal(r.code, 6);
+    assert.equal(r.outPath, "");
+  });
+});
+
 describe("clarice-correct.ts CLI com a sonda (#14849)", () => {
-  it("regressão: serviço zerando TUDO → exit 3 probe_empty, nada gravado, lote não enviado", async () => {
+  it("regressão (#14849, 08/12): serviço zerando TUDO → exit 6 clarice_unavailable (probe_empty) após 3 sondas, nada gravado", async () => {
     const sent: string[] = [];
     const r = await runMain(routedFetch(() => jsonResponse([]), () => jsonResponse([]), sent));
-    assert.equal(r.code, 3, "0 sugestões na sonda é falha, nunca exit 0 com suggestions_count 0");
+    assert.equal(r.code, 6, "Clarice indisponível: o chamador segue sem a revisão, nunca exit 0 com suggestions_count 0 nem halt");
     const failure = JSON.parse(r.stdout[r.stdout.length - 1]) as { failure: { kind: string } };
     assert.equal(failure.failure.kind, "probe_empty");
-    assert.equal(r.outPath, "", "nada gravado em --out");
-    assert.deepEqual(sent, [CLARICE_PROBE_TEXT], "só a sonda: o lote nem é enviado");
+    assert.equal(r.outPath, "", "nada gravado em --out: zero sugestões não é texto limpo");
+    assert.deepEqual(sent, [CLARICE_PROBE_TEXT, CLARICE_PROBE_TEXT, CLARICE_PROBE_TEXT], "3 sondas, o lote nem é enviado");
     const probe = r.events.filter((e) => e.message === "clarice_probe");
     assert.equal(probe.length, 1);
     assert.equal((probe[0].details as { status: string }).status, "empty");
-    const failed = r.events.filter((e) => e.message === "clarice_rest_failed");
-    assert.equal((failed[0].details as { kind: string }).kind, "probe_empty");
+    const unavailable = r.events.filter((e) => e.message === "clarice_unavailable");
+    assert.equal(unavailable.length, 1);
+    assert.deepEqual(
+      { reason: (unavailable[0].details as { reason: string }).reason, attempts: (unavailable[0].details as { probeAttempts: number }).probeAttempts },
+      { reason: "probe_empty", attempts: 3 },
+    );
+    assert.equal(r.events.filter((e) => e.message === "clarice_rest_failed").length, 0);
   });
 
   it("sonda detecta e o lote volta zerado → exit 0 (texto limpo de verdade)", async () => {
@@ -193,10 +252,11 @@ describe("clarice-correct.ts CLI com a sonda (#14849)", () => {
     }
   });
 
-  it("probe_empty sai como error UMA vez (clarice_rest_failed); o clarice_probe fica warn", async () => {
+  it("probe_empty sai como error UMA vez (clarice_unavailable); o clarice_probe fica warn", async () => {
     const r = await runMain(routedFetch(() => jsonResponse([]), () => jsonResponse([]), []));
-    assert.equal(r.code, 3);
+    assert.equal(r.code, 6);
     assert.equal(r.events.filter((e) => e.level === "error").length, 1);
+    assert.equal(r.events.find((e) => e.message === "clarice_probe")?.level, "warn");
   });
 
   it("--no-probe desliga a sonda", async () => {
@@ -231,11 +291,12 @@ describe("weekly-summaries-passes --rest com a sonda (#14849)", () => {
       apiKey: "k",
       fetchImpl: routedFetch(() => jsonResponse([]), () => jsonResponse([]), sent),
       policy: FAST,
+      sleepFn: async () => {},
     });
     assert.equal(r.ok, false);
     assert.match(r.ok ? "" : r.reason, /sonda/);
     assert.equal(d.passes?.clarice, "falhou");
-    assert.deepEqual(sent, [CLARICE_PROBE_TEXT]);
+    assert.deepEqual(sent, [CLARICE_PROBE_TEXT, CLARICE_PROBE_TEXT, CLARICE_PROBE_TEXT], "3 tentativas da sonda");
   });
 
   it("sonda detecta → os resumos zerados passam como ok", async () => {
@@ -314,5 +375,25 @@ describe("kill switch da sonda (#14849, review da PR #14892)", () => {
       if (prev === undefined) delete process.env.CLARICE_PROBE;
       else process.env.CLARICE_PROBE = prev;
     }
+  });
+});
+
+describe("prosa dos chamadores acompanha o fail-soft da sonda (#14849, decisão de 08/12)", () => {
+  const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+
+  it("playbooks da Etapa 2 tratam probe_empty como exit 6 clarice_unavailable, não halt", () => {
+    const main = read(".claude/agents/orchestrator-stage-2.md");
+    const line = main.split("\n").find((l) => l.includes("Sonda zerada (`probe_empty`")) ?? "";
+    assert.match(line, /exit 6 `clarice_unavailable`/);
+    assert.match(line, /não para/);
+    assert.doesNotMatch(line, /parar com halt próprio/);
+    const fb = read(".claude/agents/orchestrator-stage-2-fallback.md");
+    assert.doesNotMatch(fb, /Exit 3 com kind `probe_empty`/);
+    assert.match(fb, /sonda zerou nas 3 tentativas \(`probe_empty`, #14849\)/);
+  });
+
+  it("Etapa 3 (descrição do É IA?) e o e-mail semanal do Claude seguem sem a Clarice no exit 6", () => {
+    assert.match(read(".claude/agents/orchestrator-stage-3.md"), /exit 6 `clarice_unavailable`[^\n]*não aborta/);
+    assert.match(read(".claude/skills/diaria-claude-semanal/SKILL.md"), /\*\*Exit 6 `clarice_unavailable`\*\*[\s\S]{0,200}não para/);
   });
 });
