@@ -71,3 +71,63 @@ test("item 38 do coordenador e dev-fixer citam o caminho do #15083", () => {
   const fixer = readFileSync(resolve(ROOT, ".claude/agents/dev-fixer.md"), "utf8");
   assert.match(fixer, /CORREÇÃO NÃO ENVIADA À PR/);
 });
+
+// Review da PR #15097: worktree ausente, untracked e readWorktree com repo real.
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { readWorktree } from "../scripts/check-fixer-pushed.ts";
+
+function sh(cwd: string, ...args: string[]): string {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+function makeRepos() {
+  const base = mkdtempSync(join(tmpdir(), "fixer15083-"));
+  const origin = join(base, "origin.git");
+  const wt = join(base, "wt");
+  mkdirSync(origin);
+  sh(origin, "init", "--bare", "-b", "main");
+  sh(base, "clone", origin, "wt");
+  sh(wt, "config", "user.email", "t@t");
+  sh(wt, "config", "user.name", "t");
+  writeFileSync(join(wt, "a.txt"), "1");
+  sh(wt, "add", "a.txt");
+  sh(wt, "commit", "-m", "c1");
+  sh(wt, "push", "origin", "main");
+  return { base, wt };
+}
+
+test("readWorktree: diretório inexistente devolve null (nada local a conferir)", () => {
+  assert.equal(readWorktree(join(tmpdir(), "fixer15083-nao-existe-xyz"), "main", A), null);
+});
+
+test("readWorktree com repo temporário: untracked não é dirty; modificado rastreado é; commit sem push reprova", () => {
+  const { base, wt } = makeRepos();
+  try {
+    const head = sh(wt, "rev-parse", "HEAD");
+    writeFileSync(join(wt, "rascunho.txt"), "x");
+    let st = readWorktree(wt, "main", head)!;
+    assert.deepEqual(st.dirty, []);
+    assert.deepEqual(st.untracked, ["rascunho.txt"]);
+    assert.equal(evaluateFixerPush({ applied: 0, headBefore: head, remoteHead: head, worktree: st }).ok, true);
+
+    writeFileSync(join(wt, "a.txt"), "2");
+    st = readWorktree(wt, "main", head)!;
+    assert.equal(st.dirty.length, 1);
+    assert.equal(st.localContainedInRemote, true);
+
+    sh(wt, "commit", "-am", "c2");
+    st = readWorktree(wt, "main", head)!;
+    assert.equal(st.localContainedInRemote, false);
+    sh(wt, "push", "origin", "main");
+    const pushed = sh(wt, "rev-parse", "HEAD");
+    st = readWorktree(wt, "main", pushed)!;
+    assert.equal(st.localContainedInRemote, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});

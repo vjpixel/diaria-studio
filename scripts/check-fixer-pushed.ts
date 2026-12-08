@@ -25,11 +25,14 @@
  * allow list do modo agendado libera (`npx tsx scripts/...`), sem `git -C`.
  */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 
 export interface FixerWorktreeState {
-  /** Linhas de `git status --porcelain` (vazio = limpo). */
+  /** Linhas de `git status --porcelain` de arquivo RASTREADO modificado/staged (vazio = limpo). */
   dirty: string[];
+  /** Arquivos untracked (`??`): só aviso, não reprovam sozinhos. */
+  untracked?: string[];
   /** `git rev-parse HEAD` no worktree do fixer. */
   localHead: string;
   /** O HEAD local é o HEAD remoto ou ancestral dele (nada sem push). */
@@ -78,11 +81,18 @@ function run(cmd: string, args: string[]): { status: number | null; stdout: stri
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-function readWorktree(dir: string, branch: string, remoteHead: string): FixerWorktreeState {
+/**
+ * Worktree inexistente (o harness apaga o do `isolation: "worktree"` quando o
+ * fixer não alterou nada) = nada local a conferir: `null`, decide só o HEAD remoto.
+ */
+export function readWorktree(dir: string, branch: string, remoteHead: string): FixerWorktreeState | null {
+  if (!existsSync(dir)) return null;
   const git = (...a: string[]) => run("git", ["-C", dir, ...a]);
   const status = git("status", "--porcelain");
   if (status.status !== 0) throw new Error(`git status falhou em ${dir}: ${status.stderr}`);
-  const dirty = status.stdout.split(/\r?\n/).filter((l) => l.trim() !== "");
+  const lines = status.stdout.split(/\r?\n/).filter((l) => l.trim() !== "");
+  const dirty = lines.filter((l) => !l.startsWith("??"));
+  const untracked = lines.filter((l) => l.startsWith("??")).map((l) => l.slice(3));
   const head = git("rev-parse", "HEAD");
   if (head.status !== 0) throw new Error(`git rev-parse HEAD falhou em ${dir}: ${head.stderr}`);
   const localHead = head.stdout.trim();
@@ -94,7 +104,7 @@ function readWorktree(dir: string, branch: string, remoteHead: string): FixerWor
     if (anc.status === 0) localContainedInRemote = true;
     else if (anc.status !== 1) throw new Error(`git merge-base --is-ancestor falhou em ${dir}: ${anc.stderr}`);
   }
-  return { dirty, localHead, localContainedInRemote };
+  return { dirty, untracked, localHead, localContainedInRemote };
 }
 
 if (isMainModule(import.meta.url)) {
@@ -113,7 +123,13 @@ if (isMainModule(import.meta.url)) {
     if (view.status !== 0) throw new Error(`gh pr view falhou: ${view.stderr}`);
     const { headRefOid, headRefName } = JSON.parse(view.stdout) as { headRefOid?: string; headRefName?: string };
     if (!headRefOid || !headRefName) throw new Error("gh pr view sem headRefOid/headRefName");
-    const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) : undefined;
+    const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) ?? undefined : undefined;
+    if (values.worktree && !worktree) {
+      console.error(`[check-fixer-pushed] aviso: worktree ${values.worktree} não existe (fixer sem alteração); decidindo só pelo HEAD remoto`);
+    }
+    if (worktree?.untracked?.length) {
+      console.error(`[check-fixer-pushed] aviso: ${worktree.untracked.length} arquivo(s) untracked no worktree do fixer: ${worktree.untracked.slice(0, 5).join(", ")}`);
+    }
     const verdict = evaluateFixerPush({ applied, headBefore, remoteHead: headRefOid, worktree });
     console.log(JSON.stringify({ pr, remoteHead: headRefOid, ...verdict }));
     for (const r of verdict.reasons) console.error(`[check-fixer-pushed] ${r}`);
