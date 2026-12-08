@@ -93,6 +93,7 @@ import {
   type UpdateBroadcastInput,
 } from "./lib/kit-broadcasts.ts";
 import { verifyDiariaAudienceFilter } from "./lib/kit-diaria-audience.ts";
+import { KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts";
 import { isMondayEdition } from "./lib/brevo-diaria-semanal.ts";
 import { tryResolveEditionDirArg } from "./lib/resolve-edition-dir-arg.ts";
 import { readPublishedState, type KitNewsletterPublished } from "./publish-newsletter-kit.ts";
@@ -361,7 +362,7 @@ export async function publishKitSemanalFrio(
       subject: fields.subject,
       preview_text: source.preview_text ?? main.preview_text,
       content: injectSemanalFrioIntro(fields.content),
-      description: `Semanal frio (#11221) — edição ${edition}`,
+      description: `${KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX} — edição ${edition}`,
       public: false,
       send_at: null, // RASCUNHO: só agenda depois de conferir o filtro
       email_template_id: source.email_template?.id,

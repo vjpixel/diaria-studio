@@ -857,8 +857,16 @@ function hasProductNameTitle(title: string): boolean {
     const tailIsExplainer = /^\s*(how|why|what|inside|behind|como|por\s?que)\b/i.test(title.slice(colon + 1));
     if (head.length > 0 && head.length <= 4 && !tailIsExplainer) return true;
   }
-  for (const m of title.matchAll(/[A-Za-z][-\s]?v?(\d+(?:\.\d+)*)[a-z]{0,3}\b/g)) {
-    if (!/^(19|20)\d{2}$/.test(m[1])) return true;
+  for (const m of title.matchAll(/[A-Za-z]([-\s]?)v?(\d+(?:\.\d+)*)([a-z]{0,3})\b/g)) {
+    const [, sep, num, suffix] = m;
+    if (/^(19|20)\d{2}$/.test(num)) continue;
+    // #15070: número colado ao nome ("GPT-5", "d1.2", "Llama3") é versão.
+    // Separado por espaço, só decimal ("Gemini 2.0") ou com sufixo de
+    // modelo ("TPU 8i", "Pixel 10a") — "reach 5 million" é quantidade.
+    // Sufixo de multiplicador/grandeza ("5x", "10k") e ordinal ("5th")
+    // também é quantidade, não versão.
+    if (/\s/.test(sep) && !num.includes(".") && (suffix === "" || /^([xkmb]|st|nd|rd|th)$/i.test(suffix))) continue;
+    return true;
   }
   return false;
 }

@@ -27,6 +27,10 @@ import {
   type HubSourceEntry,
 } from "../scripts/generate-hub-sources.ts";
 import type { RawCachedPost } from "../scripts/generate-arquivo-titles.ts";
+import { KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-extra-send.ts";
+import { buildClaudeSemanalDescription } from "../scripts/publish-claude-semanal-kit.ts";
+import { buildStackEmailDescription } from "../scripts/publish-circle-stack-email-kit.ts";
+import { buildApoiadoresKitDescription } from "../scripts/publish-monthly-apoiadores-kit.ts";
 
 // Termo acentuado ("análise") de propósito — diferente de HUB_KEYWORD_PATTERNS
 // de produção (sem acento), isso garante que o teste de NFD abaixo realmente
@@ -247,6 +251,47 @@ describe("collectHubSources (#4558 Parte A)", () => {
     assert.deepEqual(rows, []);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /sem slug resolvível: "Anthropic lança algo real"/);
+  });
+
+  it("broadcast Kit public:false sem slug COM entrega real (recipients >= piso) segue avisando — #15071", () => {
+    const posts: RawCachedPost[] = [
+      // Edição real da rampa Kit (260831–260903 saíram public:false para 280 pessoas).
+      { title: "Anthropic lança algo na rampa", status: "confirmed", publish_date: 1753000000, public: false, stats: { email: { recipients: 280 } } },
+      // Abaixo do piso = test-send: segue pulado sem warning.
+      { title: "Anthropic lança teste pequeno", status: "confirmed", publish_date: 1753000001, public: false, stats: { email: { recipients: 3 } } },
+      // Exatamente no piso conta como entrega real.
+      { title: "Anthropic lança no piso", status: "confirmed", publish_date: 1753000002, public: false, stats: { email: { recipients: 10 } } },
+    ];
+    const { rows, warnings } = collectHubSources(posts, PATTERN);
+    assert.deepEqual(rows, []);
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /sem slug resolvível: "Anthropic lança algo na rampa"/);
+    assert.match(warnings[1], /sem slug resolvível: "Anthropic lança no piso"/);
+  });
+
+  it("envio extra conhecido public:false com entrega real fica silencioso; outro segue avisando — #15071", () => {
+    // `subtitle` = `description` do broadcast no cache unificado.
+    const extras = [
+      buildClaudeSemanalDescription("26w49"),
+      buildApoiadoresKitDescription("2611-12"),
+      buildStackEmailDescription("26w49"),
+      `${KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX} — edição 261207`,
+    ];
+    const post = (title: string, subtitle: string): RawCachedPost => ({
+      title,
+      subtitle,
+      status: "confirmed",
+      publish_date: 1753000000,
+      public: false,
+      stats: { email: { recipients: 400 } },
+    });
+    const { rows, warnings } = collectHubSources(
+      [...extras.map((d) => post("Anthropic em envio extra", d)), post("Anthropic lança edição real", "diar.ia.br — edição 260901")],
+      PATTERN,
+    );
+    assert.deepEqual(rows, []);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /sem slug resolvível: "Anthropic lança edição real"/);
   });
 
   it("post confirmado e casado sem publish_date vira warning, não drop mudo (e não entra com date vazio)", () => {

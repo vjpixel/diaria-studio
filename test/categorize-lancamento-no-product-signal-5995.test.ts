@@ -140,6 +140,35 @@ describe("#5995 lancamento-default exige sinal de produto disponível", () => {
     );
   });
 
+  it("número solto separado por espaço é quantidade, não versão — #15070", () => {
+    for (const title of [
+      "Flo Health partners with Google to reach 5 million women",
+      "Partners help hospitals cut wait times by 3x across the region",
+      "Our research team celebrates the 5th anniversary of the program",
+      "Teams in 40 countries are expanding the open community effort",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), false, title);
+      assert.equal(categorizeWithRule(art("https://blog.google/products/x/some-post/", title)).category, "noticias", title);
+    }
+    // Título que chega ao fim do bloco de LANÇAMENTO (o do Flo Health sai
+    // antes, por customer-story): antes caía em lancamento pelo "reach 5".
+    assert.deepEqual(
+      categorizeWithRule(art("https://blog.google/products/x/some-post/", "Our learning community grows to reach 5 million students worldwide")),
+      { category: "noticias", rule: "lancamento-no-product-signal" },
+    );
+  });
+
+  it("versão real em título longo segue lancamento — #15070", () => {
+    for (const title of [
+      "Gemini 2.0 brings faster reasoning to every developer workflow",
+      "GPT-5 is the model we have been working toward for a long time",
+      "The TPU 8i is our most efficient accelerator for large scale inference",
+      "Why Llama3 changes the economics of open models for small teams",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), true, title);
+    }
+  });
+
   it("'Nome: How ...' é chamada de reportagem, não 'Nome: slogan'", () => {
     assert.equal(
       hasProductAvailabilitySignal(art("https://blogs.nvidia.com/blog/x/", "Heart of the Matter: How a Major Children’s Hospital Uses AI for Cardiac Care")),
