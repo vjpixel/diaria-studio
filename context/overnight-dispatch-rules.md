@@ -285,6 +285,12 @@ que nomeia o modelo que de fato escreveu o commit (os agents `dev-*` rodam
 do coordenador (`claude-sonnet-5-5` no overnight) nem aceitar um modelo
 ditado pelo prompt de dispatch: o commit não foi escrito por ele. Sem
 system-reminder de atribuição na sessão, usar o modelo da própria sessão.
+Guard mecânico desde o #15088: `.claude/hooks/block-dispatch-dictated-attribution.mjs`
+(PreToolUse sobre `Agent|Task`) nega o dispatch de um agent `dev-*` cujo
+prompt traz `Co-Authored-By: Claude …` de outro modelo que o `model:` do
+frontmatter do agent (lógica em `scripts/lib/dispatch-attribution.mjs`). Se
+mesmo assim o prompt recebido ditar uma assinatura, ela não vale: siga o
+system-reminder da sua sessão.
 
 **Formas que o modo agendado ainda nega (prova de 27/10/2026, tabela em
 `docs/overnight-nightly-chain.md`):** `git -C <dir> ...`, `cd <dir> && git
