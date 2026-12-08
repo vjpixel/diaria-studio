@@ -7,6 +7,7 @@
  * sem a sonda. Agora, switch desligado = sonda pulada, com aviso.
  * A Clarice nunca é chamada aqui: as respostas do MCP chegam prontas em JSON.
  */
+import "./_helpers/clarice-probe-on.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -35,7 +36,7 @@ function tmp(): string {
   return mkdtempSync(join(tmpdir(), "clarice-probe-switch-15078-"));
 }
 
-/** Roda uma CLI com `CLARICE_PROBE` controlado (ausente = switch do config, ligado no repo). */
+/** Roda uma CLI com `CLARICE_PROBE` controlado (ausente = switch do config fixo do helper, ligado). */
 function runCli(script: string, args: string[], probeEnv?: string) {
   const env = { ...process.env };
   delete env.CLARICE_PROBE;

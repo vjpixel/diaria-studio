@@ -526,13 +526,17 @@ export function resolveClariceProbeSwitch(input: {
   return { enabled: true };
 }
 
+/** Só para teste: aponta a leitura do switch para um config que não é o do repo. */
+export const CLARICE_PROBE_CONFIG_PATH_ENV = "CLARICE_PROBE_CONFIG_PATH";
+
 /** Lê env + `platform.config.json` (fail-soft: ilegível = sonda ligada). */
 export function clariceProbeSwitch(
   opts: { noProbeFlag?: boolean; env?: NodeJS.ProcessEnv; configPath?: string } = {},
 ): ClariceProbeSwitch {
   let config: unknown;
   try {
-    config = JSON.parse(readFileSync(opts.configPath ?? PLATFORM_CONFIG_PATH, "utf8"));
+    const path = opts.configPath ?? ((opts.env ?? process.env)[CLARICE_PROBE_CONFIG_PATH_ENV] || PLATFORM_CONFIG_PATH);
+    config = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     config = undefined;
   }
