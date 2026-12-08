@@ -100,11 +100,11 @@ describe("#15101 scripts/ci-install-ffmpeg.sh com apt-get falso", { skip: !canRu
    * reais) + um apt-get falso. Isolar importa: se a máquina que roda o teste
    * tem ffmpeg em /usr/bin, o script pularia o apt e o teste não provaria nada.
    */
-  function sandbox(name: string, aptBody: string, opts: { ffmpegPresent?: boolean } = {}) {
+  function sandbox(name: string, aptBody: string, opts: { ffmpegPresent?: boolean; dpkgBody?: string } = {}) {
     const dir = join(base, name);
     const bin = join(dir, "bin");
     spawnSync("mkdir", ["-p", bin]);
-    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir"]) {
+    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir", "rm"]) {
       const p = which(tool).stdout.trim();
       if (p && p.startsWith("/")) symlinkSync(p, join(bin, tool));
     }
@@ -112,6 +112,7 @@ describe("#15101 scripts/ci-install-ffmpeg.sh com apt-get falso", { skip: !canRu
     const counter = join(dir, "count");
     const fake = `#!${which("bash").stdout.trim()}
 BIN='${bin}'
+DIR='${dir}'
 LOG='${log}'
 COUNTER='${counter}'
 n=$(cat "$COUNTER" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$COUNTER"
@@ -122,27 +123,43 @@ ${aptBody}
 `;
     writeFileSync(join(bin, "apt-get"), fake);
     chmodSync(join(bin, "apt-get"), 0o755);
+    // dpkg falso (#15110): registra a chamada no mesmo log, com prefixo
+    // "dpkg", sem mexer no contador do apt-get.
+    const fakeDpkg = `#!${which("bash").stdout.trim()}
+DIR='${dir}'
+echo "dpkg $*" >> '${log}'
+${opts.dpkgBody ?? "exit 0"}
+`;
+    writeFileSync(join(bin, "dpkg"), fakeDpkg);
+    chmodSync(join(bin, "dpkg"), 0o755);
     if (opts.ffmpegPresent) {
       for (const b of ["ffmpeg", "ffprobe"]) {
         writeFileSync(join(bin, b), "#!/bin/sh\nexit 0\n");
         chmodSync(join(bin, b), 0o755);
       }
     }
-    const run = () => {
+    /** `envOverrides`: valor `undefined` tira a variável do ambiente. */
+    const run = (envOverrides: Record<string, string | undefined> = {}) => {
+      const env: Record<string, string> = {
+        PATH: bin,
+        SUDO: "",
+        FFMPEG_INSTALL_CMD_TIMEOUT: "1",
+        FFMPEG_INSTALL_BACKOFF: "0",
+        FFMPEG_INSTALL_ATTEMPTS: "3",
+      };
+      for (const [k, v] of Object.entries(envOverrides)) {
+        if (v === undefined) delete env[k];
+        else env[k] = v;
+      }
       const t0 = Date.now();
       const r = spawnSync(which("bash").stdout.trim(), [SCRIPT], {
         encoding: "utf8",
         timeout: 60_000,
-        env: {
-          PATH: bin,
-          SUDO: "",
-          FFMPEG_INSTALL_CMD_TIMEOUT: "1",
-          FFMPEG_INSTALL_BACKOFF: "0",
-          FFMPEG_INSTALL_ATTEMPTS: "3",
-        },
+        env,
       });
-      const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
-      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls, ms: Date.now() - t0 };
+      const seq = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : [];
+      const calls = seq.filter((l) => !l.startsWith("dpkg "));
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls, seq, ms: Date.now() - t0 };
     };
     return { run, bin };
   }
@@ -195,5 +212,84 @@ exit 0`,
     const r = run();
     assert.equal(r.status, 0, r.out);
     assert.deepEqual(r.calls, ["1 update", "2 install", "3 update", "4 install"]);
+  });
+
+  // #15110 (run 48118384846): o timeout matou o install no meio do unpack e as
+  // tentativas seguintes saíram 100 com "dpkg was interrupted". O apt-get falso
+  // reproduz isso: o 1º install trava e deixa a marca; com a marca, todo
+  // apt-get sai 100; só o `dpkg --configure -a` apaga a marca.
+  it("install morto deixa o dpkg interrompido: dpkg --configure -a antes do retry e a 2ª tentativa instala", () => {
+    const { run, bin } = sandbox(
+      "dpkg-interrompido",
+      `if [ -e "$DIR/interrupted" ]; then
+  echo "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem." >&2
+  exit 100
+fi
+if [ "$sub" = install ] && [ "$n" = 2 ]; then touch "$DIR/interrupted"; exec sleep 300; fi
+if [ "$sub" = install ]; then mk_ffmpeg; fi
+exit 0`,
+      { dpkgBody: `if [ "$1" = --configure ] && [ "$2" = -a ]; then rm -f "$DIR/interrupted"; fi\nexit 0` },
+    );
+    const r = run({ FFMPEG_INSTALL_CMD_TIMEOUT: undefined, FFMPEG_INSTALL_UPDATE_TIMEOUT: "1", FFMPEG_INSTALL_INSTALL_TIMEOUT: "1" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.seq, ["1 update", "2 install", "dpkg --configure -a", "3 update", "4 install"]);
+    assert.ok(existsSync(join(bin, "ffmpeg")));
+  });
+
+  it("dpkg --configure -a só roda antes de nova tentativa, nunca na 1ª", () => {
+    const { run } = sandbox("sem-retry", `if [ "$sub" = install ]; then mk_ffmpeg; fi\nexit 0`);
+    const r = run();
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.seq, ["1 update", "2 install"]);
+  });
+
+  it("dpkg --configure -a falhando não interrompe as tentativas", () => {
+    const { run } = sandbox("dpkg-falha", "exec sleep 300", { dpkgBody: "exit 2" });
+    const r = run();
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.seq, ["1 update", "dpkg --configure -a", "2 update", "dpkg --configure -a", "3 update"]);
+    assert.match(r.out, /dpkg --configure -a falhou/);
+  });
+
+  it("install tem teto próprio, maior que o do update: install lento mas progredindo termina", () => {
+    const { run, bin } = sandbox(
+      "install-lento",
+      `if [ "$sub" = install ]; then sleep 2; mk_ffmpeg; fi
+exit 0`,
+    );
+    const r = run({ FFMPEG_INSTALL_CMD_TIMEOUT: undefined, FFMPEG_INSTALL_UPDATE_TIMEOUT: "1", FFMPEG_INSTALL_INSTALL_TIMEOUT: "5" });
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.seq, ["1 update", "2 install"]);
+    assert.ok(existsSync(join(bin, "ffmpeg")));
+  });
+
+  it("prazo total corta os tetos: apt travado com tetos longos desiste dentro do prazo", () => {
+    const { run } = sandbox("prazo", "exec sleep 300");
+    // Prazo 14 s menos a folga de 10 s do --kill-after: 4 s para o 1º update,
+    // nenhuma tentativa depois.
+    const r = run({ FFMPEG_INSTALL_CMD_TIMEOUT: undefined, FFMPEG_INSTALL_UPDATE_TIMEOUT: "120", FFMPEG_INSTALL_DEADLINE: "14" });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /prazo total de 14s esgotado/);
+    assert.deepEqual(r.calls, ["1 update"]);
+    assert.ok(r.ms < 20_000, `levou ${r.ms} ms: o prazo total não cortou o teto do update`);
+  });
+});
+
+describe("#15110 prazo total do script cabe no timeout-minutes do passo", () => {
+  it("FFMPEG_INSTALL_DEADLINE default + folga do --kill-after < timeout-minutes de todo passo que chama o script", () => {
+    const src = readFileSync(SCRIPT, "utf8");
+    const deadline = Number(/FFMPEG_INSTALL_DEADLINE:-(\d+)/.exec(src)?.[1]);
+    const killAfter = Number(/^KILL_AFTER=(\d+)/m.exec(src)?.[1]);
+    assert.ok(deadline > 0 && killAfter > 0, "não achei o default do prazo ou o KILL_AFTER no script");
+    // O último comando pode começar com o teto inteiro do que resta e ainda
+    // levar o --kill-after; o sleep do backoff também é cortado pelo prazo.
+    const worst = deadline + killAfter;
+    for (const file of workflowFiles()) {
+      for (const { job, step } of stepsOf(file)) {
+        if (!/ci-install-ffmpeg\.sh/.test(step.run ?? "")) continue;
+        const t = step["timeout-minutes"] ?? 0;
+        assert.ok(worst < t * 60, `${file} > ${job}: pior caso ${worst}s não cabe em timeout-minutes=${t}`);
+      }
+    }
   });
 });
