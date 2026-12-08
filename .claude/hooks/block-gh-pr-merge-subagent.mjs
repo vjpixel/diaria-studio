@@ -1798,17 +1798,33 @@ export function combineMergeLockHoldersWithD1(localHolders, d1HoldersByRepo, cal
 }
 
 /**
+ * #15076: caminho pronto para colar num `cd` que funcione igual no Git Bash e
+ * no PowerShell. Barras invertidas viram `/` (o Git Bash come a `\` fora de
+ * aspas, e as duas shells aceitam `C:/...`), e o caminho vai entre aspas
+ * simples, literais nas duas shells (nada de `$` expandido). Caminho com `'`
+ * cai em aspas duplas, que as duas também aceitam.
+ */
+export function formatCdPathForShell(root) {
+  const path = String(root).trim().replaceAll("\\", "/");
+  return path.includes("'") ? `"${path}"` : `'${path}'`;
+}
+
+/**
  * Dica de saída para a coordenadora que deu `cd` num worktree de agente e
  * teve o `gh pr merge` vetado por `callerInLinkedWorktree` (#11449, rodada
  * 261027e). O `cd` tem de ser um comando PRÓPRIO: `payload.cwd` é o cwd da
  * sessão ANTES do comando, então `cd <principal> && gh pr merge N` continua
  * chegando ao guard com o cwd do worktree e é negado de novo. `root` ausente
  * (raiz não resolvida) cai na orientação genérica, sem inventar caminho.
+ *
+ * #15076: o caminho sai com barras normais e entre aspas
+ * (`formatCdPathForShell`). `cd C:\Users\...` cru perde as barras invertidas
+ * no Git Bash (`cd: C:Users...: No such file or directory`).
  */
 export function buildReturnToMainCheckoutHint(root) {
   if (typeof root === "string" && root.trim() !== "") {
     return (
-      `Rode \`cd ${root}\` como comando standalone (sozinho, sem \`&&\` no mesmo comando: o guard lê o cwd ` +
+      `Rode \`cd ${formatCdPathForShell(root)}\` como comando standalone (sozinho, sem \`&&\` no mesmo comando: o guard lê o cwd ` +
       "de antes do comando) e repita o `gh pr merge`. Confira o cwd enviado pela ferramenta."
     );
   }
