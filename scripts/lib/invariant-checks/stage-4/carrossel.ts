@@ -26,6 +26,8 @@ import {
   DAILY_CAROUSEL_PARAGRAPH_CHAR_TARGET, // #6078
 } from "../../daily-carousel-card.ts"; // #6064
 import { md5OfFile } from "../../shared/file-md5.ts"; // #6068
+import { isCarouselSwipeIndicatorEnabled } from "../../carousel-swipe-indicator.ts"; // #14949 (módulo folha)
+import { carouselSwipeCoverFilename } from "../../social-card-4x5.ts"; // #14949
 import { type UseMelhorPostConfigState } from "../../use-melhor-post.ts"; // #9568
 import {
   readInstagramTestOverride,
@@ -442,6 +444,62 @@ export function checkCarouselUploadIncomplete(editionDir: string): InvariantViol
         `não tem ${faltando.join(", ")} — publish-instagram.ts vai cair pro post single-image ` +
         `EM SILÊNCIO (carga tudo-ou-nada, resolveCarouselImageUrls). Fix: ${fix}.`,
       source_issue: "#6064",
+      severity: "warning",
+      file: imagesPath,
+    });
+  }
+  return violations;
+}
+
+/**
+ * (#14949) Com `publishing.social.carousel_swipe_indicator.enabled` ligado, os
+ * canais que deslizam (Instagram, Threads, documento do LinkedIn, TikTok)
+ * abrem o carrossel com `d{N}_carousel_cover`, a capa com a seta (#14893).
+ * Se ela não subiu (geração pulada, upload parcial), o publicador cai no
+ * `d{N}_4x5` sem a seta, e o aviso de `resolveCarouselImageUrls` (#15052)
+ * só sai na Etapa 5, depois do gate. `carousel-upload-incomplete` não cobre a
+ * chave: ela é opcional com o flag desligado.
+ *
+ * Só olha destaque com o carrossel no disco (os 4 slides sem foto): sem eles
+ * o post sai como imagem única e a capa com seta não entra. Warning-only, como
+ * o `card-4x5-upload-missing`: a publicação não quebra, a capa sai sem a seta.
+ * `swipeIndicator` é injetável para teste; o default lê o flag do processo.
+ */
+export function checkCarouselSwipeCoverMissing(
+  editionDir: string,
+  swipeIndicator: boolean = isCarouselSwipeIndicatorEnabled(),
+): InvariantViolation[] {
+  if (!swipeIndicator) return [];
+  const imagesPath = resolve(editionDir, "06-public-images.json");
+  const destaqueCount = readDestaqueCount(editionDir);
+  const slots = destaqueCount === 2 ? (["d1", "d2"] as const) : (["d1", "d2", "d3"] as const);
+
+  let images: PublicImagesJson["images"] = {};
+  if (existsSync(imagesPath)) {
+    try {
+      images = (JSON.parse(readFileSync(imagesPath, "utf8")) as PublicImagesJson).images ?? {};
+    } catch {
+      return []; // JSON inválido já é coberto por public-images-parseable
+    }
+  }
+
+  const violations: InvariantViolation[] = [];
+  for (const d of slots) {
+    if (!carouselSlidesOnDisk(editionDir, d)) continue;
+    const { cover, swipeCover } = carouselImageKeys(d);
+    if (hasUsableUrl(images?.[swipeCover])) continue;
+    const file = carouselSwipeCoverFilename(d);
+    const fix = existsSync(resolve(editionDir, file))
+      ? `${file} existe no disco e não subiu: re-rodar "npx tsx scripts/upload-images-public.ts --edition-dir ${editionDir} --mode social"`
+      : `${file} não existe no disco: gerar com "npx tsx scripts/gen-social-card-4x5.ts --edition-dir ${editionDir}" ` +
+        `(com o flag ligado) e depois subir com "npx tsx scripts/upload-images-public.ts --edition-dir ${editionDir} --mode social"`;
+    violations.push({
+      rule: "carousel-swipe-cover-missing",
+      message:
+        `indicador de deslize ligado, mas 06-public-images.json não tem ${swipeCover} — o carrossel de ${d} ` +
+        `no Instagram, Threads, LinkedIn (documento) e TikTok abriria com ${cover}, SEM a seta, e os slides ` +
+        `do meio com ela. Fix: ${fix}.`,
+      source_issue: "#14949",
       severity: "warning",
       file: imagesPath,
     });
