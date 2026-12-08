@@ -34,6 +34,8 @@ import { buildApoiadoresKitDescription } from "../scripts/publish-monthly-apoiad
 import { buildArtigoEspecialKitDescription } from "../scripts/publish-artigo-especial-kit.ts";
 import { buildManualDeBolsoBroadcastInput } from "../scripts/lib/manual-de-bolso-channel.ts";
 import { buildTagFilter } from "../scripts/lib/kit-broadcasts.ts";
+import { buildVotoTemaKitDescription } from "../scripts/publish-voto-tema-kit.ts";
+import { buildOnboardingBroadcastInput } from "../scripts/lib/onboarding-kit-transport.ts";
 
 // Termo acentuado ("análise") de propósito — diferente de HUB_KEYWORD_PATTERNS
 // de produção (sem acento), isso garante que o teste de NFD abaixo realmente
@@ -332,6 +334,33 @@ describe("collectHubSources (#4558 Parte A)", () => {
     const { rows, warnings } = collectHubSources(posts, PATTERN);
     assert.deepEqual(rows, []);
     assert.deepEqual(warnings, []);
+  });
+
+  it("regressão #15087: votação de tema, lote de onboarding e rascunho manual acima do piso não acusam; edição sem description segue avisando", () => {
+    // Descriptions saem dos próprios builders (votação, onboarding) e da
+    // convenção dos rascunhos manuais vista no cache ("RASCUNHO Dia de Doar…").
+    const onboarding = buildOnboardingBroadcastInput({ kind: "form_reminder_2", subject: "Anthropic: ainda queria te ouvir", content: "<p>x</p>", tagId: 7, sendAt: null });
+    const post = (title: string, subtitle: string | undefined, recipients: number): RawCachedPost => ({
+      title,
+      ...(subtitle !== undefined ? { subtitle } : {}),
+      status: "confirmed",
+      publish_date: 1753000000,
+      public: false,
+      stats: { email: { recipients } },
+    });
+    const { rows, warnings } = collectHubSources(
+      [
+        post("Vote no tema: Anthropic ou OpenAI?", buildVotoTemaKitDescription("2611", "eleitorado"), 10),
+        post(onboarding.subject, onboarding.description, 299),
+        post("Só hoje: curso da Anthropic para quem apoiar", "RASCUNHO Dia de Doar 261201 — NÃO ENVIAR sem aprovação do editor", 772),
+        // Edição diária real que perdeu o slug: sai sem description (publish-newsletter-kit.ts).
+        post("Anthropic lança edição real sem slug", undefined, 280),
+      ],
+      PATTERN,
+    );
+    assert.deepEqual(rows, []);
+    assert.equal(warnings.length, 1, warnings.join("\n"));
+    assert.match(warnings[0], /sem slug resolvível: "Anthropic lança edição real sem slug"/);
   });
 
   it("post confirmado e casado sem publish_date vira warning, não drop mudo (e não entra com date vazio)", () => {
