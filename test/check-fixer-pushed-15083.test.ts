@@ -4,9 +4,12 @@
 // (2) a prosa que manda despachar o fixer com `isolation: "worktree"`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { evaluateFixerPush } from "../scripts/check-fixer-pushed.ts";
+import { evaluateFixerPush, readWorktree } from "../scripts/check-fixer-pushed.ts";
 import { readCoordinatorRules } from "./_helpers/dispatch-rules-text.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -73,11 +76,6 @@ test("item 38 do coordenador e dev-fixer citam o caminho do #15083", () => {
 });
 
 // Review da PR #15097: worktree ausente, untracked e readWorktree com repo real.
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { readWorktree } from "../scripts/check-fixer-pushed.ts";
 
 function sh(cwd: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -130,4 +128,28 @@ test("readWorktree com repo temporário: untracked não é dirty; modificado ras
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("--head-before abreviado (7 chars) compara por prefixo", () => {
+  const v = evaluateFixerPush({ applied: 1, headBefore: A.slice(0, 7), remoteHead: A });
+  assert.equal(v.ok, false);
+  assert.match(v.reasons.join(" | "), /HEAD da PR não mudou/);
+  assert.equal(evaluateFixerPush({ applied: 1, headBefore: A.slice(0, 7), remoteHead: B }).ok, true);
+});
+
+test("applied > 0: untracked em caminho versionado reprova; fora deles só aviso; applied 0 não reprova", () => {
+  const wt = (untracked: string[]) => ({ dirty: [], untracked, localHead: B, localContainedInRemote: true });
+  const bad = evaluateFixerPush({ applied: 1, headBefore: A, remoteHead: B, worktree: wt(["scripts/novo.ts"]) });
+  assert.equal(bad.ok, false);
+  assert.match(bad.reasons.join(" | "), /NOVO\(S\) sem git add/);
+  assert.equal(evaluateFixerPush({ applied: 1, headBefore: A, remoteHead: B, worktree: wt(["tmp/x.txt"]) }).ok, true);
+  assert.equal(evaluateFixerPush({ applied: 0, headBefore: A, remoteHead: B, worktree: wt(["test/n.test.ts"]) }).ok, true);
+});
+
+test("CLI: --worktree sem valor sai com exit 3 (uso)", () => {
+  const r = spawnSync("npx", ["tsx", "scripts/check-fixer-pushed.ts", "--pr", "1", "--head-before", A, "--worktree"], {
+    cwd: ROOT, encoding: "utf8", shell: true,
+  });
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /--worktree exige/);
 });

@@ -51,14 +51,30 @@ export interface FixerPushVerdict {
   reasons: string[];
 }
 
+/** Untracked nestes caminhos (já fora do .gitignore) são código/doc do fixer que ficou sem commit. */
+export const UNTRACKED_GUARDED_PREFIXES = ["scripts/", "test/", ".claude/", "context/", "docs/", "workers/"];
+
 export function evaluateFixerPush(input: FixerPushInput): FixerPushVerdict {
   const reasons: string[] = [];
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  // `--head-before` pode vir abreviado (7-40 hex): compara por prefixo.
+  const same = (remote: string, before: string) => {
+    const r = remote.trim().toLowerCase();
+    const b = before.trim().toLowerCase();
+    return b.length > 0 && r.startsWith(b);
+  };
   if (input.worktree) {
     const wt = input.worktree;
     if (wt.dirty.length > 0) {
       reasons.push(
         `worktree do fixer com ${wt.dirty.length} arquivo(s) sem commit: ${wt.dirty.slice(0, 5).join(", ")}`,
+      );
+    }
+    const guarded = (wt.untracked ?? []).filter((f) =>
+      UNTRACKED_GUARDED_PREFIXES.some((p) => f.split("\\").join("/").startsWith(p)),
+    );
+    if (input.applied > 0 && guarded.length > 0) {
+      reasons.push(
+        `worktree do fixer com ${guarded.length} arquivo(s) NOVO(S) sem git add/commit em caminho versionado: ${guarded.slice(0, 5).join(", ")}`,
       );
     }
     if (!wt.localContainedInRemote) {
@@ -109,7 +125,7 @@ export function readWorktree(dir: string, branch: string, remoteHead: string): F
 
 if (isMainModule(import.meta.url)) {
   try {
-    const { values } = parseArgs(process.argv.slice(2));
+    const { values, flags } = parseArgs(process.argv.slice(2));
     const pr = Number(values.pr);
     const headBefore = values["head-before"];
     if (!Number.isInteger(pr) || pr <= 0 || !headBefore || !/^[0-9a-f]{7,40}$/i.test(headBefore)) {
@@ -123,9 +139,12 @@ if (isMainModule(import.meta.url)) {
     if (view.status !== 0) throw new Error(`gh pr view falhou: ${view.stderr}`);
     const { headRefOid, headRefName } = JSON.parse(view.stdout) as { headRefOid?: string; headRefName?: string };
     if (!headRefOid || !headRefName) throw new Error("gh pr view sem headRefOid/headRefName");
+    if ((values.worktree !== undefined && values.worktree.trim() === "") || flags.has("worktree")) {
+      throw new Error("--worktree exige um caminho (recebido sem valor)");
+    }
     const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) ?? undefined : undefined;
     if (values.worktree && !worktree) {
-      console.error(`[check-fixer-pushed] aviso: worktree ${values.worktree} não existe (fixer sem alteração); decidindo só pelo HEAD remoto`);
+      console.error(`[check-fixer-pushed] aviso: worktree recebido "${values.worktree}" não existe (fixer sem alteração); decidindo só pelo HEAD remoto`);
     }
     if (worktree?.untracked?.length) {
       console.error(`[check-fixer-pushed] aviso: ${worktree.untracked.length} arquivo(s) untracked no worktree do fixer: ${worktree.untracked.slice(0, 5).join(", ")}`);
