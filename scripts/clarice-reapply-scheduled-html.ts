@@ -111,10 +111,19 @@
  *   npx tsx scripts/clarice-reapply-scheduled-html.ts --cycle 2606-07 --campaign-id 99 --apply  # pula a descoberta por nome (#4082)
  *   npx tsx scripts/clarice-reapply-scheduled-html.ts --cycle 2606-07 --campaign-id 99 \
  *     --reschedule-suspended --scheduled-at 2026-07-27T14:00:00.000Z --apply                  # recupera campanha presa (#12053)
+ *   npx tsx scripts/clarice-reapply-scheduled-html.ts --cycle 2606-07 --check-drift            # só leitura: HTML da fila diverge do atual? (#15077)
+ *
+ * `--check-drift` (#15077): compara o `htmlContent` de cada campanha do ciclo
+ * na fila com o HTML que o reapply gravaria nela (`buildExpectedHtmlByCampaign`)
+ * e imprime JSON (`QueuedHtmlDriftReport`) no stdout. Exit 0 = sem divergência,
+ * 2 = divergência, 1 = erro. Nunca escreve; `clarice-envio-run.ts` roda todo
+ * dia e põe o resultado no relatório com o comando de reaplicar.
  *
  * ATENÇÃO: este script NUNCA deve ser rodado contra a Brevo real a partir de
  * uma sessão automatizada sem supervisão direta do editor — ele existe pra
  * formalizar um one-off que antes era manual, não pra rodar autonomamente.
+ * Única exceção: `--check-drift`, que só lê (listagem + 1 GET por campanha
+ * da fila) e é o que a rodada diária automatizada chama (#15077).
  */
 
 import { readFileSync, existsSync } from "node:fs";
@@ -350,19 +359,31 @@ export function verifyReappliedHtml(expected: string, actual: string | undefined
   if (typeof actual !== "string") {
     return { ok: false, reason: "GET-verify pós-PUT htmlContent: a Brevo não devolveu htmlContent." };
   }
+  const divergence = describeHtmlDivergence(expected, actual);
+  if (divergence === null) return { ok: true };
+  return {
+    ok: false,
+    reason: `GET-verify pós-PUT htmlContent: corpo não bate com o esperado (mesmo normalizando &amp; ↔ &). ${divergence}`,
+  };
+}
+
+/**
+ * Compara dois HTMLs com a mesma normalização do GET-verify (#12053) e
+ * descreve a 1ª divergência (offset + trecho dos dois lados), ou `null` se
+ * forem equivalentes. Compartilhado pelo GET-verify pós-PUT e pela checagem
+ * de divergência da fila (`--check-drift`, #15077). Pure.
+ */
+export function describeHtmlDivergence(expected: string, actual: string): string | null {
   const a = normalizeHtmlForVerify(expected);
   const b = normalizeHtmlForVerify(actual);
-  if (a === b) return { ok: true };
+  if (a === b) return null;
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   const snippet = (s: string): string => JSON.stringify(s.slice(Math.max(0, i - 40), i + 80));
-  return {
-    ok: false,
-    reason:
-      `GET-verify pós-PUT htmlContent: corpo não bate com o esperado (mesmo normalizando &amp; ↔ &). ` +
-      `1ª divergência no offset ${i} (normalizado; esperado ${a.length} chars, Brevo ${b.length}): ` +
-      `esperado ${snippet(a)} | Brevo ${snippet(b)}`,
-  };
+  return (
+    `1ª divergência no offset ${i} (normalizado; esperado ${a.length} chars, Brevo ${b.length}): ` +
+    `esperado ${snippet(a)} | Brevo ${snippet(b)}`
+  );
 }
 
 /**
@@ -1001,6 +1022,104 @@ function readGroupCampaignsHistory(cycle: string): GroupCampaignHistoryEntry[] {
   }
 }
 
+/**
+ * HTML esperado de cada campanha da fila: o render atual do ciclo com a regra
+ * do "quero" do envio dela (#10189) e a troca de box persistida por campanha
+ * (#12249), ou a troca nova pedida em `--swap-box`. Extraído de `main()` para
+ * que o reapply e a checagem de divergência (`--check-drift`, #15077) comparem
+ * contra o MESMO HTML — se divergissem, a checagem acusaria (ou calaria) uma
+ * diferença que o reapply não corrigiria.
+ */
+export function buildExpectedHtmlByCampaign(opts: {
+  html: string;
+  cycle: string;
+  toUpdate: readonly BrevoCampaignListItem[];
+  allListed: readonly BrevoCampaignListItem[];
+  history: readonly GroupCampaignHistoryEntry[];
+  segmentsDir: string;
+  newSwap?: ReturnType<typeof prepareBoxSwap>;
+}): { htmlByCampaign: Map<number, string>; lines: string[] } {
+  const { html, cycle, toUpdate, allListed, history, segmentsDir, newSwap } = opts;
+  const htmlByCampaign = new Map<number, string>();
+  const lines: string[] = [];
+  // #10272 fila + #10347 já enviadas na Brevo.
+  const queuedKeys = collectCycleOutKeys([...toUpdate], allListed, cycle);
+  for (const c of toUpdate) {
+    const r = queroHtmlForCampaign(html, typeof c.name === "string" ? c.name : "", cycle, history, queuedKeys);
+    const campaignHtml = newSwap ? applyBoxSwap(r.html, newSwap) : applyStoredBoxSwap(r.html, segmentsDir, c.id);
+    assertNoAmazonAffiliateTagIssues(campaignHtml, "clarice");
+    htmlByCampaign.set(c.id, campaignHtml);
+    if (newSwap) lines.push(`#${c.id} troca box ${newSwap.position} (${newSwap.title}) por ${newSwap.snippet}; snapshot persistido apenas com --apply`);
+    lines.push(`#${c.id} ${r.line}`);
+  }
+  return { htmlByCampaign, lines };
+}
+
+/** Campanha da fila cujo `htmlContent` na Brevo não bate com o HTML atual do ciclo (#15077). */
+export interface QueuedHtmlDriftItem {
+  id: number;
+  name: string;
+  scheduledAt: string | null;
+  reason: string;
+}
+
+/** Saída JSON de `--check-drift` (#15077), lida por `clarice-envio-run.ts`. */
+export interface QueuedHtmlDriftReport {
+  cycle: string;
+  /** IDs das campanhas do ciclo na fila cujo HTML foi comparado. */
+  checkedIds: number[];
+  drifted: QueuedHtmlDriftItem[];
+  /** Campanhas que saíram da fila entre a listagem e o GET (corrida, #573) — não comparadas. */
+  skipped: Array<{ id: number; name: string; status: string }>;
+}
+
+/**
+ * #15077 — checagem SÓ DE LEITURA: o `htmlContent` das campanhas `queued` do
+ * ciclo ainda bate com o HTML atual do ciclo (o que o reapply gravaria)?
+ *
+ * A Brevo congela o HTML na criação da campanha. Trocar o box do draft e
+ * re-renderizar o `cloudflare-preview.html` depois do agendamento deixava as
+ * campanhas já na fila com o HTML antigo, sem nenhum sinal (2611-12: #454
+ * saiu com a caixa antiga; #455/#456 foram corrigidas à mão). Esta função
+ * nunca escreve: lista (paginado, a mesma listagem do reapply) + 1 GET por
+ * campanha do ciclo na fila. Quem decide reaplicar é o editor (ver ATENÇÃO
+ * no topo — o reapply suspende/reagenda e re-tira o snapshot de destinatários).
+ *
+ * Fetchers injetáveis para teste; nenhum PUT existe neste caminho.
+ */
+export async function checkQueuedHtmlDrift(opts: {
+  cycle: string;
+  html: string;
+  history: readonly GroupCampaignHistoryEntry[];
+  segmentsDir: string;
+  listAll: () => Promise<BrevoCampaignListItem[]>;
+  getById: (id: number) => Promise<BrevoCampaignDetail>;
+}): Promise<QueuedHtmlDriftReport> {
+  const { cycle, html, history, segmentsDir } = opts;
+  const allListed = await opts.listAll();
+  const matched = filterCycleCampaigns(allListed.filter((c) => isSchedulableStatus(c.status)), cycle);
+  const { toUpdate } = partitionByQueuedStatus(matched);
+  const { htmlByCampaign } = buildExpectedHtmlByCampaign({ html, cycle, toUpdate, allListed, history, segmentsDir });
+  const report: QueuedHtmlDriftReport = { cycle, checkedIds: [], drifted: [], skipped: [] };
+  for (const c of [...toUpdate].sort((a, b) => a.id - b.id)) {
+    const detail = await opts.getById(c.id);
+    if (!isSchedulableStatus(detail.status)) {
+      report.skipped.push({ id: c.id, name: c.name, status: String(detail.status) });
+      continue;
+    }
+    report.checkedIds.push(c.id);
+    const expected = htmlByCampaign.get(c.id) ?? html;
+    const reason =
+      typeof detail.htmlContent === "string"
+        ? describeHtmlDivergence(expected, detail.htmlContent)
+        : "a Brevo não devolveu htmlContent para a campanha.";
+    if (reason !== null) {
+      report.drifted.push({ id: c.id, name: c.name, scheduledAt: detail.scheduledAt ?? c.scheduledAt ?? null, reason });
+    }
+  }
+  return report;
+}
+
 /** Parseia --apply (default false = dry-run). */
 export function parseApplyArg(argv: string[]): boolean {
   return argv.includes("--apply");
@@ -1052,6 +1171,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       throw new Error("--swap-box <posição|título> exige --with <snippet.md> e --campaign-id N; incompatível com --reschedule-suspended.");
     }
   }
+  // #15077: checagem só de leitura; nenhuma flag de escrita combina com ela.
+  const checkDrift = argv.includes("--check-drift");
+  if (checkDrift && (apply || campaignIdArg !== undefined || rescheduleOnly || swapSelector || snippetPath)) {
+    console.error("--check-drift é só leitura: incompatível com --apply, --campaign-id, --reschedule-suspended e --swap-box.");
+    process.exit(1);
+  }
   const apiKey = process.env.BREVO_CLARICE_API_KEY;
   if (!apiKey) {
     console.error("BREVO_CLARICE_API_KEY não definida.");
@@ -1078,6 +1203,23 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // errada/ausente após a reescrita.
   const html = rewriteAmazonAffiliateTagsInText(readFileSync(htmlPath, "utf8"), "clarice");
   assertNoAmazonAffiliateTagIssues(html, "clarice");
+  const history = readGroupCampaignsHistory(cycle);
+
+  if (checkDrift) {
+    // #15077: só leitura — JSON no stdout (lido por clarice-envio-run.ts),
+    // exit 0 sem divergência, 2 com divergência, 1 em erro.
+    const driftReport = await checkQueuedHtmlDrift({
+      cycle,
+      html,
+      history,
+      segmentsDir: clariceSegmentsDir(cycle),
+      listAll: () => fetchAllCampaigns(apiKey),
+      getById: (id) => fetchCampaignById(apiKey, id),
+    });
+    console.log(JSON.stringify(driftReport));
+    process.exitCode = driftReport.drifted.length > 0 ? 2 : 0;
+    return;
+  }
 
   let toUpdate: BrevoCampaignListItem[];
   let skipped: BrevoCampaignListItem[];
@@ -1113,19 +1255,17 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   for (const line of buildPlanLines(toUpdate, skipped)) console.error(`  ${line}`);
 
   // #10189: cada campanha recebe o HTML com a regra do "quero" do envio dela.
-  const history = readGroupCampaignsHistory(cycle);
-  const htmlByCampaign = new Map<number, string>();
   const newSwap = swapSelector ? prepareBoxSwap(html, swapSelector, snippetPath) : undefined;
-  // #10272 fila + #10347 já enviadas na Brevo.
-  const queuedKeys = collectCycleOutKeys(toUpdate, allListed, cycle);
-  for (const c of toUpdate) {
-    const r = queroHtmlForCampaign(html, typeof c.name === "string" ? c.name : "", cycle, history, queuedKeys);
-    const campaignHtml = newSwap ? applyBoxSwap(r.html, newSwap) : applyStoredBoxSwap(r.html, clariceSegmentsDir(cycle), c.id);
-    assertNoAmazonAffiliateTagIssues(campaignHtml, "clarice");
-    htmlByCampaign.set(c.id, campaignHtml);
-    if (newSwap) console.error(`  #${c.id} troca box ${newSwap.position} (${newSwap.title}) por ${newSwap.snippet}; snapshot persistido apenas com --apply`);
-    console.error(`  #${c.id} ${r.line}`);
-  }
+  const { htmlByCampaign, lines: htmlLines } = buildExpectedHtmlByCampaign({
+    html,
+    cycle,
+    toUpdate,
+    allListed,
+    history,
+    segmentsDir: clariceSegmentsDir(cycle),
+    newSwap,
+  });
+  for (const line of htmlLines) console.error(`  ${line}`);
 
   if (!apply) {
     console.error(`\ndry-run (default) — use --apply para suspender/reaplicar/reagendar as campanhas acima.`);

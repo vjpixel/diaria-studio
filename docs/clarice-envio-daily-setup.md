@@ -88,6 +88,10 @@ Antes do #5220, `clarice-envio-guard.ts` chamava `clarice-plan-wave` e `clarice-
 - `Diaria-Clarice-Envio-Guard` **não** tem esse guard de propósito — se ele precisar do store, o próprio script decide como tratar a ausência (é a rede de segurança do par; um guard de pré-condição que aborta a rodada suprimiria justamente a checagem que pode segurar um disparo ruim).
 - Ciclo divergente do calendário, `.step-4-done.json` ausente, lock detido, blockers estruturais (crédito não consultado, `/diaria-clarice-novos` nunca rodou, etc.) — todos guards INTERNOS de `clarice-envio-run.ts`, documentados na tabela do cabeçalho de `.claude/skills/diaria-clarice-envio/SKILL.md`.
 
+## HTML das campanhas já na fila (#15077)
+
+A Brevo congela o `htmlContent` na criação da campanha: trocar o box ou corrigir o draft depois do agendamento não chega às campanhas `queued` do ciclo. Toda rodada com ciclo elegível roda, logo depois de adquirir o lock, `clarice-reapply-scheduled-html.ts --cycle {ciclo} --check-drift` (só leitura: listagem paginada + 1 GET por campanha do ciclo na fila) e compara cada campanha com o HTML que o reapply gravaria nela (render atual + regra do "quero" + troca de box persistida). Divergência vira 🚨 no relatório, com as campanhas e o comando de reaplicar; a rodada **não reaplica sozinha** (o reapply suspende e reagenda, e a Brevo re-tira o snapshot de destinatários ao reagendar — fica com o editor). Falha da checagem é aviso; a onda do dia segue.
+
 ## Trava de concorrência
 
 `scripts/lib/clarice-envio-lock.ts` — lock por CICLO em `data/clarice-subscribers/{cycle}/.envio-run.lock`, compartilhado pelas duas tasks E pela invocação manual da skill (que delega pro mesmo script). Detecção de abandono: lock mais velho que 30min é tratado como órfão e substituído.
