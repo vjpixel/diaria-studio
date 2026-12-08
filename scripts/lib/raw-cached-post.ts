@@ -31,6 +31,10 @@ export interface RawCachedPost {
    * `false` sem slug = broadcast que nunca virou página e não é edição
    * diária. `collectHubSources` pula esses sem warning (#15027). */
   public?: boolean;
+  /** Passthrough de `UnifiedCachedPost.stats` — só `email.recipients` é lido
+   * aqui: `collectHubSources` só pula em silêncio o `public: false` sem slug
+   * quando a entrega foi menor que `MIN_REAL_DELIVERY_RECIPIENTS` (#15071). */
+  stats?: { email?: { recipients?: number } };
   /** URL da cover/thumbnail do post, se a Beehiiv tiver uma associada —
    * mesmo campo `get_post.thumbnail_url` que a antiga `beehiiv-cover-upload.ts` (removida no #14048) lia
    * como verificação READ-only pós-upload (#2341). Alimenta `coverImageUrl`

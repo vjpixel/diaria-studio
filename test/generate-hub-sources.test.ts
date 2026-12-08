@@ -249,6 +249,22 @@ describe("collectHubSources (#4558 Parte A)", () => {
     assert.match(warnings[0], /sem slug resolvível: "Anthropic lança algo real"/);
   });
 
+  it("broadcast Kit public:false sem slug COM entrega real (recipients >= piso) segue avisando — #15071", () => {
+    const posts: RawCachedPost[] = [
+      // Edição real da rampa Kit (260831–260903 saíram public:false para 280 pessoas).
+      { title: "Anthropic lança algo na rampa", status: "confirmed", publish_date: 1753000000, public: false, stats: { email: { recipients: 280 } } },
+      // Abaixo do piso = test-send: segue pulado sem warning.
+      { title: "Anthropic lança teste pequeno", status: "confirmed", publish_date: 1753000001, public: false, stats: { email: { recipients: 3 } } },
+      // Exatamente no piso conta como entrega real.
+      { title: "Anthropic lança no piso", status: "confirmed", publish_date: 1753000002, public: false, stats: { email: { recipients: 10 } } },
+    ];
+    const { rows, warnings } = collectHubSources(posts, PATTERN);
+    assert.deepEqual(rows, []);
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /sem slug resolvível: "Anthropic lança algo na rampa"/);
+    assert.match(warnings[1], /sem slug resolvível: "Anthropic lança no piso"/);
+  });
+
   it("post confirmado e casado sem publish_date vira warning, não drop mudo (e não entra com date vazio)", () => {
     const posts: RawCachedPost[] = [{ slug: "sem-data", title: "Claude faz algo", status: "confirmed" }];
     const { rows, warnings } = collectHubSources(posts, PATTERN);
