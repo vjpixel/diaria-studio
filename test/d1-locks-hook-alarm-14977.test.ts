@@ -107,7 +107,7 @@ describe("d1HookPermanentAlarm (#14977)", () => {
       },
     });
     // #15011: o resultado leva também o caminho do log do filho.
-    assert.deepEqual(out, { status: "spawned", log: hook.d1LocksAlarmChildLogPath(r) });
+    assert.deepEqual(out, { status: "spawned", log: hook.d1LocksAlarmChildLogPath(r, "zen") });
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.cmd, process.execPath);
     assert.deepEqual(calls[0]!.args.slice(0, 2), ["--import", "tsx"]);

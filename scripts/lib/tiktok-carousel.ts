@@ -184,17 +184,21 @@ export function resolveTikTokCarouselImages(
   opts: { swipeCover?: boolean; warn?: (msg: string) => void } = {},
 ): { ok: true; urls: string[] } | { ok: false; reason: string } {
   const { cover, swipeCover, slides } = carouselImageKeys(destaque);
-  // #15052 item 1: a queda para a capa sem seta é avisada, nunca silenciosa.
-  if (opts.swipeCover && !images?.[swipeCover]?.url && images?.[cover]?.url) {
-    (opts.warn ?? ((m: string) => console.warn(m)))(swipeCoverFallbackMessage(destaque));
-  }
   // #14893: com a flag ligada, a capa com o indicador de deslize entra no lugar
   // da capa normal quando existe; sem ela, cai em `{d}_4x5` (mesma regra de
   // `resolveCarouselImageUrls`). O slide final segue o CTA próprio do TikTok (#14859).
   const coverKey = opts.swipeCover && images?.[swipeCover]?.url ? swipeCover : cover;
   const keys = [coverKey, slides.p1, slides.p2, slides.p3, TIKTOK_CAROUSEL_CTA_IMAGE_KEY];
   const missing = keys.filter((k) => !images?.[k]?.url);
-  if (missing.length === 0) return { ok: true, urls: keys.map((k) => images![k].url as string) };
+  if (missing.length === 0) {
+    // #15052 item 1: a queda para a capa sem seta é avisada, nunca silenciosa.
+    // #15086: só com o carrossel completo — incompleto, o TikTok é pulado e o
+    // aviso de capa sem seta descreveria um post que não saiu.
+    if (coverKey !== swipeCover && opts.swipeCover) {
+      (opts.warn ?? ((m: string) => console.warn(m)))(swipeCoverFallbackMessage(destaque));
+    }
+    return { ok: true, urls: keys.map((k) => images![k].url as string) };
+  }
   const ctaHint = missing.includes(TIKTOK_CAROUSEL_CTA_IMAGE_KEY)
     ? "; o slide de CTA do TikTok sai de gen-carousel-cards.ts/upload-images-public.ts --mode social"
     : "";

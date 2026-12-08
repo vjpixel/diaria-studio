@@ -82,6 +82,13 @@ import {
 import { VOTO_TEMA_PENDENTE_TAG } from "./voto-tema-lembrete.ts";
 import { ballotInputPath } from "./voto-tema-open.ts";
 import { checkRevisao, type CedulaTexto, type RevisaoCheck } from "./lib/voto-tema-revisao.ts";
+import { KIT_VOTO_TEMA_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15087
+
+/** `description` do broadcast da votação (#15087): o prefixo marca o envio
+ *  como extra para `isKnownKitExtraSend` (generate-hub-sources). */
+export function buildVotoTemaKitDescription(ciclo: string, detalhe: string): string {
+  return `${KIT_VOTO_TEMA_DESCRIPTION_PREFIX}ciclo ${ciclo} (${detalhe})`;
+}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[publish-voto-tema-kit]";
@@ -195,7 +202,7 @@ export async function runTestSend(
     subject: `[TESTE] Vote no tema do mês`,
     content: renderVotoTemaEmailHtml(ciclo, ballot),
     preview_text: APOIO_EXCLUSIVE_PREVIEW_TEXT,
-    description: `diar.ia.br votação de tema — ciclo ${ciclo} (test-send da merge tag voto_token, #9261)`,
+    description: buildVotoTemaKitDescription(ciclo, "test-send da merge tag voto_token, #9261"),
     send_at: null,
     subscriber_filter: filter,
     public: false,
@@ -342,7 +349,7 @@ export async function run(options: RunOptions): Promise<void> {
       subject,
       content: html,
       preview_text: APOIO_EXCLUSIVE_PREVIEW_TEXT,
-      description: `diar.ia.br votação de tema — ciclo ${ciclo} (${audience})`,
+      description: buildVotoTemaKitDescription(ciclo, audience),
       send_at: null,
       subscriber_filter: filter,
       public: false,

@@ -38,6 +38,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { getMachineId } from "./machine-id.ts";
 import { defaultAlarmGhRun, ensureAlarmIssue, ALARM_ACTION_LABEL, type AlarmFinding, type AlarmIssueResult, type GhRunFn } from "./alarm-issues.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { isMainModule, parseArgs } from "./cli-args.ts";
@@ -171,9 +172,24 @@ export function openD1LocksPermanentAlarm(
   return { status: "done", result };
 }
 
-/** Caminho do log do filho destacado (#15011) — mesmo valor de `D1_LOCKS_ALARM_CHILD_LOG` do hook. */
-export function d1LocksAlarmChildLogPath(repoRoot: string): string {
-  return join(repoRoot, "data", ".d1-locks-alarm-child.log");
+/** Segmento do hostname no nome do log do filho: minúsculo, só `[a-z0-9._-]` (espelho do hook). */
+export function d1LocksAlarmChildLogHost(host: string | null | undefined): string {
+  const h = String(host ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "");
+  return h || "desconhecida";
+}
+
+/**
+ * Caminho do log do filho destacado (#15011) — mesmo valor de
+ * `d1LocksAlarmChildLogPath` do hook. Um arquivo por máquina
+ * (`data/.d1-locks-alarm-child.<host>.log`): `data/` sincroniza entre as
+ * máquinas, e um nome só faria duas delas disputarem o arquivo.
+ */
+export function d1LocksAlarmChildLogPath(repoRoot: string, host: string = getMachineId()): string {
+  return join(repoRoot, "data", `.d1-locks-alarm-child.${d1LocksAlarmChildLogHost(host)}.log`);
 }
 
 /** Linha de rastro do CLI (#15011): vai ao stdout, que o hook liga ao log do filho. */
@@ -194,7 +210,7 @@ export function describeD1LocksAlarmOutcome(out: D1LocksAlarmOutcome | null): st
  * `node --import tsx scripts/lib/d1-locks-alarm.ts --repo-root=R --what=W --error=E`.
  * Sempre sai 0 (fail-soft): ninguém espera por ele, e o resultado vai ao run-log.
  * #15011: escreve `start`/`done` (e a exceção, em stderr) no stdout herdado,
- * que o hook liga a `data/.d1-locks-alarm-child.log`.
+ * que o hook liga a `data/.d1-locks-alarm-child.<host>.log`.
  */
 export function runD1LocksAlarmCli(argv: string[], opts: OpenD1LocksAlarmOptions = {}): D1LocksAlarmOutcome | null {
   const { values } = parseArgs(argv);

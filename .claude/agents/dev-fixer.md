@@ -89,6 +89,13 @@ remoto e empurrar para a branch da PR:
 Se o coordenador já entregou um worktree com a branch auxiliar em HEAD, usar
 esse e pular o `git checkout` do passo 1 (a claim continua valendo).
 
+**Commit e push só do seu próprio cwd (#15083).** O dispatch vem com
+`isolation: "worktree"` (no overnight agendado): o seu worktree é o cwd. Se o git do commit ou do push
+for negado (prompt apontando outro worktree, `git -C`/`cd X && git` sem TTY),
+não encerre com a correção só no working tree: o retorno começa com
+`CORREÇÃO NÃO ENVIADA À PR` e o path do worktree onde ela ficou. O
+coordenador confere com `scripts/check-fixer-pushed.ts` antes do Gate 2.
+
 ## Push de PR existente (#11372)
 
 Antes de começar a corrigir uma PR existente e **imediatamente antes de cada

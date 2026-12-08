@@ -728,12 +728,18 @@ A branch da PR fica presa ao worktree do implementador até a limpeza, e o
 `git checkout` dela no worktree do fixer falha com `already used by
 worktree`. Duas saídas, nesta ordem de preferência:
 
-1. **Entregar ao fixer um worktree com branch auxiliar:** `git worktree add
-   .claude/worktrees/{nome} -b fixer-{PR} origin/{branch da PR}` e passar o
-   path no prompt, com origem e destino de push nomeados (`git push origin
-   fixer-{PR}:{branch da PR}`; `HEAD:{branch}` é negado em worktree pelo
-   hook `block-worktree-bare-push`, #7722). Na rodada agendada, é a única
-   saída válida: a opção 2 depende de `git -C`, negado ali (item 9).
+1. **Despachar o fixer com `isolation: "worktree"` e branch auxiliar
+   (#15083):** o harness abre o worktree do fixer com o cwd dentro dele, e o
+   fixer cria `-b fixer-{PR} origin/{branch da PR}` e empurra com origem e
+   destino nomeados (`git push origin fixer-{PR}:{branch da PR}`;
+   `HEAD:{branch}` é negado em worktree pelo hook `block-worktree-bare-push`,
+   #7722). Na rodada agendada, é a única saída válida: tanto a opção 2 quanto
+   um worktree criado pelo coordenador e só citado no prompt de um fixer sem
+   `isolation` dependem de `git -C`/`cd X && git`, negados ali (item 9); o
+   fixer aplica a correção e não consegue commitar nem dar push (rodada
+   261208). No retorno, `scripts/check-fixer-pushed.ts` confere que a
+   correção chegou ao HEAD da PR antes do Gate 2 (passo do fixer na Fase 1 do
+   `SKILL.md` do overnight).
 2. **Ou liberar o worktree do implementador antes do dispatch**, só depois
    que o implementador já retornou e se o worktree não tem nada não enviado:
    `git -C {worktree} fetch origin`, e então `git -C {worktree} status

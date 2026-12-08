@@ -135,8 +135,8 @@ describe("render-linkedin-weekly.ts — abertura/fecho padrão sem pergunta (#80
       renderMain(root);
 
       const html = readFileSync(join(root, "data/weekly/26w40/ln-26w40.html"), "utf8");
-      // O opening real sofre linkificação do wordmark (linkifyWordmark) — checa
-      // um trecho que sobrevive intacto em vez do texto completo.
+      // Checa trechos do opening padrão (a menção "diar.ia.br" sai em texto
+      // puro desde o #15085).
       assert.match(html, /5 minutos por dia para se manter atualizado e usar melhor as IAs\./);
       assert.match(html, /Você viu a semana inteira espremida em três matérias\./);
       assert.match(html, /Desde o ano passado, escrevo a .*diar\.ia\.br.*, newsletter de IA/s);
@@ -164,8 +164,9 @@ describe("render-linkedin-weekly.ts — abertura/fecho padrão sem pergunta (#80
       assert.ok(!html.includes("fim do post. Assine grátis."), "abertura renderizada sem 'Assine grátis.'");
       // 3. CTA da abertura com o rótulo novo, UTM cta-abertura preservado.
       assert.match(html, /<p><a href="[^"]*utm_content=cta-abertura">Assinar a edição diária grátis<\/a><\/p>/);
-      // Wordmark segue pré-linkado (#8819), desde o #13049 para a página do LinkedIn.
-      assert.match(html, /<a href="https:\/\/www\.linkedin\.com\/company\/diar\.ia\.br\/">diar\.ia\.br<\/a>, newsletter de IA/);
+      // #15085: a menção ao wordmark sai em texto puro, sem link para a página.
+      assert.match(html, /escrevo a diar\.ia\.br, newsletter de IA/);
+      assert.ok(!/linkedin\.com\/company\/diar\.ia\.br/.test(html), "menção da abertura não é mais link (#15085)");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

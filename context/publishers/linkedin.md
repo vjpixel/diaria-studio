@@ -428,7 +428,7 @@ vira link sem UTM), e `diar&#8203;.ia.br` com zero-width space (quebra em `diar.
 com UTM + `ia.br` linkado para `http://ia.br`, pior). **Só sobrevive com
 UTM a âncora cujo texto não contém o domínio.**
 
-**Decisão do editor (18/10/2026): manter a âncora atual e corrigir à mão
+**Decisão do editor (18/10/2026, SUPERADA pelo item (h)): manter a âncora atual e corrigir à mão
 toda semana.** A skill `/diaria-linkedin-semanal` pede o ajuste ao editor
 no Passo 9 (item 4, com o passo a passo na UI e a releitura depois de
 recarregar). O procedimento de resgate abaixo é o histórico de 26w34,
@@ -445,8 +445,8 @@ hint `WORDMARK_HREF_REWRITE_HINT`, sem depender de conferência manual.
 menção da abertura sai do render com esse href, sem UTM (a UTM
 `mencao-abertura` saiu). O LinkedIn continua reescrevendo a âncora para
 `http://diar.ia.br` no paste (caso (f)); a auditoria acusa o href divergente
-com `WORDMARK_HREF_REWRITE_HINT` e o editor corrige pelo **Edit link** no
-Passo 9, como no 26w46. A âncora do vídeo era "YouTube da diar.ia.br" (#13045) e
+com `WORDMARK_HREF_REWRITE_HINT` e o editor corrigia pelo **Edit link** no
+Passo 9, como no 26w46 (até o #15085, item (h)). A âncora do vídeo era "YouTube da diar.ia.br" (#13045) e
 terminava no domínio nu; desde o #13821 é só "YouTube". No paste real do 26w46 o
 LinkedIn a dividiu em "YouTube da" (href do vídeo com UTM) + "diar.ia.br"
 (`http://diar.ia.br/`, sem UTM), e a auditoria acusou "âncora não
@@ -455,6 +455,17 @@ toolbar) não se repetiu no 26w47: o clique não abriu diálogo. A auditoria acu
 `TRAILING_WORDMARK_SPLIT_HINT`. Desde o #13821, se o split da âncora do vídeo
 aparecer, não tentar corrigir pela toolbar: seguir para o ajuste manual do
 editor no Passo 9, com a âncora dividida e o `href` da fonte no pedido.
+
+**h) Desde o #15085 (08/12/2026, decisão do editor) a menção em prosa da
+abertura não é mais link.** O render (`renderLinkedinWeeklyHtml`) emite
+"diar.ia.br" como texto puro e só o CTA da abertura leva à página; o pedido
+de correção manual do Passo 9 saiu. O LinkedIn ainda auto-linka o texto
+puro para `http://diar.ia.br/` (home, sem UTM), e esse auto-link é tolerado
+pela auditoria do paste (#12777, `isExpectedWordmarkAutoLink`), sem pedir
+correção. A conferência pós-publicação (#14421) segue como rede de
+segurança: com o render atual ela sai `not-applicable` (não há âncora para a
+página no `ln-{cycle}.html`) e só julga a âncora em artigos de render
+antigo. `WORDMARK_HREF_REWRITE_HINT` fica na auditoria para o mesmo caso.
 
 **Correção aplicada manualmente na 1ª publicação real (26w34, 260823):**
 selecionar a frase inteira ("diar.ia.br, newsletter de IA") via teclado

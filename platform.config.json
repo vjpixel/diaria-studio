@@ -310,7 +310,7 @@
     "quality": "low"
   },
   "gemini": {
-    "model": "gemini-2.5-flash-image",
+    "model": "gemini-nano-banana-2.1",
     "translate_model": "gemini-flash-latest",
     "embedding_model": "gemini-embedding-001"
   },
