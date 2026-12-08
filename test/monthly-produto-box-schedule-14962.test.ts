@@ -105,8 +105,8 @@ describe("#14962 — agenda do box de produto", () => {
     assert.equal(resolveProdutoBoxSnippetName(cfg, "2026-12-01"), "p.md");
   });
 
-  it("platform.config.json registra a decisão: quiz até 17/12, NEWS65 depois, UTM da Clarice", () => {
-    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-10"), "quiz-nivel-claude.md");
+  it("platform.config.json registra a decisão: aula de 17/12 até 17/12 (antes o quiz), NEWS65 depois, UTM da Clarice", () => {
+    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-10"), "aula-delegue-claude-1712.md");
     assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-18"), "conteudo-autentico-news65.md");
     assert.equal(resolveProdutoBoxUtmSource(CONFIG), "clarice");
   });
