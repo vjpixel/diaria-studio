@@ -229,7 +229,7 @@ import { checkEiaGuard, applyVerifyResults, isScheduledStatus, markScheduleAccep
 import { scheduledAtForDate, SEND_HOUR_UTC } from "./lib/clarice-wave-plan.ts";
 import { groupListsRegistryPath, type GroupListEntry } from "./clarice-import-waves.ts";
 import { getArg, getIntArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
-import { tagHourCellUtm } from "./lib/shared/utm-registry.ts";
+import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
 import { checkKeyAgainstHourTest } from "./lib/clarice-group-cells.ts";
 import { readClariceHourTestState } from "./lib/clarice-hour-test.ts";
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts";
@@ -1594,8 +1594,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // UTM — clique/cadastro/cupom não são atribuíveis a nenhum dos dois
   // horários. Só toca o html DESTA campanha (`key` já resolvida acima);
   // A/B/C de assunto (`-A`/`-B`/`-C`) e grupos sem célula seguem intocados.
-  const hourCellSuffix = /-([Hh]\d{2})$/.exec(key)?.[1];
-  if (hourCellSuffix) html = tagHourCellUtm(html, hourCellSuffix.toUpperCase());
+  html = applyHourCellUtm(html, key);
 
   const campaignsPath = resolve(segmentsDir, "group-campaigns.json");
   const campaigns: CampaignEntry[] = readGroupCampaigns(campaignsPath);
