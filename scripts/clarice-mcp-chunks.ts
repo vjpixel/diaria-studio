@@ -35,6 +35,14 @@
  *       --suggestions-out data/monthly/$CYCLE/_internal/02-clarice-suggestions.json \
  *       --report data/monthly/$CYCLE/_internal/02-clarice-report.json
  *
+ *   Sonda de erro conhecido (#15042, mesma regra do REST #14849 e da retro
+ *   semanal #15007): o split grava também `probe.md` (o texto da sonda). O
+ *   agente manda esse texto pelo MCP como os blocos e grava a resposta em
+ *   `probe.suggestions.json`. Sem a sonda, um MCP que responde 0 sugestões
+ *   para tudo passaria como "texto sem erro". O merge recusa sem ela (exit 4)
+ *   e trata sonda com 0 sugestões como Clarice que não revisou (exit 5), nos
+ *   dois casos sem gravar nada.
+ *
  *   Não re-aplicar `--suggestions-out` ao texto inteiro com `clarice-apply.ts`:
  *   uma âncora única dentro do bloco pode aparecer 2+ vezes no texto todo e
  *   seria pulada como ambígua (mesma ressalva de `clarice-correct.ts`).
@@ -44,6 +52,11 @@
  *   1 — args inválidos
  *   2 — I/O ou JSON inválido (manifest, `--in`, arquivo de sugestões malformado)
  *   3 — `--in` mudou depois do split (sha256 diferente): refazer o split
+ *   4 — sem a resposta da sonda (`probe.suggestions.json`, #15042): mandar
+ *       `probe.md` pelo MCP e rodar o merge de novo (manifest anterior à sonda:
+ *       refazer o split)
+ *   5 — a sonda voltou com 0 sugestões (#15042): a Clarice respondeu sem
+ *       revisar; nada gravado, seguir com o texto original
  */
 
 import { createHash } from "node:crypto";
@@ -59,6 +72,11 @@ import {
   type ClariceChunkSuggestion,
 } from "./lib/diaria/clarice-chunk.ts";
 import { parseClariceSuggestions } from "./lib/schemas/clarice-suggestions.ts";
+import { CLARICE_PROBE_TEXT, judgeMcpProbe } from "./lib/diaria/clarice-correct-engine.ts";
+
+/** #15042: arquivos da sonda de erro conhecido dentro de `--out-dir`. */
+export const CHUNK_PROBE_FILE = "probe.md";
+export const CHUNK_PROBE_SUGGESTIONS_FILE = "probe.suggestions.json";
 
 export interface ChunkManifestEntry {
   index: number;
@@ -76,6 +94,11 @@ export interface ChunkManifest {
   sha256: string;
   maxChars: number;
   chunks: ChunkManifestEntry[];
+  /**
+   * #15042: sonda de erro conhecido. Ausente em manifest gravado antes dela:
+   * o merge recusa (exit 4) e pede um split novo.
+   */
+  probe?: { file: string; suggestionsFile: string };
 }
 
 export function sha256(text: string): string {
@@ -101,9 +124,45 @@ export function buildChunkManifest(
     };
   });
   return {
-    manifest: { sha256: sha256(text), maxChars, chunks: entries },
+    manifest: {
+      sha256: sha256(text),
+      maxChars,
+      chunks: entries,
+      probe: { file: CHUNK_PROBE_FILE, suggestionsFile: CHUNK_PROBE_SUGGESTIONS_FILE },
+    },
     contents: chunks.map((c) => c.text),
   };
+}
+
+/**
+ * #15042: confere a sonda antes do merge (sem I/O). `rawProbe` é o JSON já
+ * parseado de `probe.suggestions.json`, ou `undefined` se o arquivo não
+ * existe. Sem bloco a enviar não há o que provar. Lança `ChunkMergeError`
+ * com exit 4 (sonda ausente, ou manifest sem ela) ou 5 (sonda com 0
+ * sugestões: a Clarice respondeu sem revisar).
+ */
+export function checkChunkProbe(manifest: ChunkManifest, rawProbe: unknown): void {
+  if (!manifest.chunks.some((c) => c.send)) return;
+  if (!manifest.probe) {
+    throw new ChunkMergeError(
+      "manifest sem a sonda de erro conhecido (gravado antes do #15042) — refazer o split e as chamadas ao MCP",
+      4,
+    );
+  }
+  const verdict = judgeMcpProbe(rawProbe);
+  if (verdict === "missing") {
+    throw new ChunkMergeError(
+      `sem a resposta da sonda em ${manifest.probe.suggestionsFile} (#15042): mande ${manifest.probe.file} pelo MCP ` +
+        "(mcp__clarice__correct_text) e grave o array devolvido nesse arquivo antes do merge",
+      4,
+    );
+  }
+  if (verdict === "empty") {
+    throw new ChunkMergeError(
+      "a sonda de erro conhecido voltou com 0 sugestões (#15042): a Clarice respondeu sem revisar — nada gravado, seguir com o texto original",
+      5,
+    );
+  }
 }
 
 export class ChunkMergeError extends Error {
@@ -203,6 +262,12 @@ function runSplit(values: Record<string, string>): number {
     const stale = join(outDir, entry.suggestionsFile);
     if (existsSync(stale)) unlinkSync(stale);
   }
+  // #15042: a sonda vai junto, e a resposta dela de uma rodada anterior sai.
+  if (manifest.probe) {
+    writeFileSync(join(outDir, manifest.probe.file), CLARICE_PROBE_TEXT, "utf8");
+    const staleProbe = join(outDir, manifest.probe.suggestionsFile);
+    if (existsSync(staleProbe)) unlinkSync(staleProbe);
+  }
   writeFileSync(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
   const toSend = manifest.chunks.filter((c) => c.send);
   console.log(
@@ -210,6 +275,9 @@ function runSplit(values: Record<string, string>): number {
       {
         chunks: manifest.chunks.length,
         send: toSend.map((c) => ({ file: join(outDir, c.file), suggestionsFile: join(outDir, c.suggestionsFile), chars: c.chars })),
+        ...(manifest.probe && toSend.length > 0
+          ? { probe: { file: join(outDir, manifest.probe.file), suggestionsFile: join(outDir, manifest.probe.suggestionsFile) } }
+          : {}),
       },
       null,
       2,
@@ -252,9 +320,25 @@ function runMerge(values: Record<string, string>): number {
     }
   }
 
+  // #15042: sonda de erro conhecido, conferida antes de gravar qualquer coisa.
+  let rawProbe: unknown;
+  if (manifest.probe) {
+    const p = join(outDir, manifest.probe.suggestionsFile);
+    if (existsSync(p) && readFileSync(p, "utf8").trim() !== "") {
+      try {
+        rawProbe = readJson(p);
+      } catch (e) {
+        console.error(`[clarice-mcp-chunks] ${manifest.probe.suggestionsFile}: JSON inválido: ${(e as Error).message}`);
+        return 2;
+      }
+    }
+  }
+
   let result: ChunkMergeResult;
   try {
     result = mergeChunkResponses(text, manifest, raw);
+    // Depois do merge (texto mudado = exit 3 vence) e antes de gravar.
+    checkChunkProbe(manifest, rawProbe);
   } catch (e) {
     if (e instanceof ChunkMergeError) {
       console.error(`[clarice-mcp-chunks] ${e.message}`);

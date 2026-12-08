@@ -870,12 +870,16 @@ export function carouselImageKeys(destaque: string): {
 export function resolveCarouselImageUrls(
   images: Record<string, { url?: string }> | undefined,
   destaque: string,
-  opts: { swipeCover?: boolean } = {},
+  opts: { swipeCover?: boolean; warn?: (msg: string) => void } = {},
 ): string[] | null {
   if (!images) return null;
   const { cover, swipeCover, slides } = carouselImageKeys(destaque);
-  const coverUrl = (opts.swipeCover ? images[swipeCover]?.url : undefined) ?? images[cover]?.url;
+  const swipeUrl = opts.swipeCover ? images[swipeCover]?.url : undefined;
+  const coverUrl = swipeUrl ?? images[cover]?.url;
   if (!coverUrl) return null;
+  // #15052 item 1: flag ligado e a capa com seta não subiu — o carrossel sai
+  // com seta nos slides e capa sem. Nunca em silêncio.
+  if (opts.swipeCover && !swipeUrl) (opts.warn ?? defaultSwipeWarn)(swipeCoverFallbackMessage(destaque));
   const urls: string[] = [coverUrl];
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     const url = images[slides[slot]]?.url;
@@ -883,4 +887,24 @@ export function resolveCarouselImageUrls(
     urls.push(url);
   }
   return urls;
+}
+
+/**
+ * #15052 item 1: aviso de quando o indicador de deslize está ligado e a capa
+ * PRÓPRIA do carrossel (`{destaque}_carousel_cover`) falta em
+ * `06-public-images.json`: o canal cai no `{destaque}_4x5`, e o carrossel sai
+ * com a seta nos slides do meio e a capa sem. Usado também pelo TikTok
+ * (`resolveTikTokCarouselImages`).
+ */
+export function swipeCoverFallbackMessage(destaque: string): string {
+  const { cover, swipeCover } = carouselImageKeys(destaque);
+  return (
+    `[carousel-swipe] ${destaque}: indicador de deslize ligado, mas ${swipeCover} ausente em 06-public-images.json — ` +
+    `a capa do carrossel cai em ${cover} (sem a seta) e os slides do meio saem com ela. ` +
+    `Regerar com gen-social-card-4x5.ts e subir com upload-images-public.ts --mode social (#15052).`
+  );
+}
+
+function defaultSwipeWarn(msg: string): void {
+  console.warn(msg);
 }

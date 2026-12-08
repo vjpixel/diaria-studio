@@ -378,10 +378,34 @@ export async function generateCard(
     if (opts.carouselCover.enabled) {
       await sharp(full).composite([{ input: overlay(true), top: 0, left: 0 }]).jpeg({ quality: 88 }).toFile(coverPath);
     } else {
-      rmSync(coverPath, { force: true });
+      removeStaleCarouselCover(coverPath);
     }
   }
   return outOverlay;
+}
+
+/**
+ * #15052 item 3: apaga a cópia com seta de uma rodada anterior sem abortar o
+ * card. Com o flag desligado nenhum canal lê essa cópia (só a leem com o flag
+ * ligado, e aí `generateCard` a regrava do título atual), então
+ * EPERM/EBUSY (arquivo preso pelo sync do Drive) vira aviso, nunca erro: o card
+ * de imagem única já foi gravado. Devolve `false` quando não conseguiu apagar.
+ */
+export function removeStaleCarouselCover(
+  coverPath: string,
+  rm: (p: string, o: { force: boolean }) => void = rmSync,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): boolean {
+  try {
+    rm(coverPath, { force: true });
+    return true;
+  } catch (e) {
+    warn(
+      `[social-card-4x5] não consegui apagar a capa antiga do carrossel ${coverPath} ` +
+        `(${(e as NodeJS.ErrnoException).code ?? (e as Error).message}); o card segue; com o indicador desligado nenhum canal publica essa cópia, e ligado ela é regravada (#15052).`,
+    );
+    return false;
+  }
 }
 
 /**
