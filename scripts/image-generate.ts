@@ -33,7 +33,7 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { CODEX_FALLBACK_SCRIPTS } from "./lib/image-backends.ts"; // #9110 item 5
+import { resolveImageFallback, runImageGeneration } from "./lib/image-backends.ts"; // #9110 item 5, #15090
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
 import { resolve, dirname } from "node:path";
@@ -451,8 +451,9 @@ function main() {
   console.error(`Positive: ${positivePrompt.slice(0, 120)}...`);
 
   // Escolher backend de geração com base em platform.config.json > image_generator.
-  // Suporta "codex" (padrão desde #9088, com `codex.fallback`), "gemini",
-  // "cloudflare" (Workers AI free tier), "comfyui" e "openai".
+  // Suporta "gemini" (padrão desde #15090, com `gemini.fallback`), "codex"
+  // (#9088, com `codex.fallback`), "cloudflare" (Workers AI free tier),
+  // "comfyui" e "openai".
   // #4625 item 4: valida via parsePlatformConfig (schema Zod) em vez de um
   // cast cru — mesmo fix aplicado em scripts/eia-compose.ts.
   const platformCfg = parsePlatformConfig(
@@ -465,41 +466,42 @@ function main() {
     generator === "openai"      ? "openai-image.js" :
     generator === "codex"       ? "codex-image.js" :
     "gemini-image.js";
-  const imageScript = resolve(ROOT, "scripts", scriptName);
-  // #9095: backend que DE FATO gerou a imagem (muda se o fallback assumir).
-  let effectiveGenerator: string = generator;
 
+  // #9088/#15090: fallback do gerador principal (Codex → `codex.fallback`,
+  // Gemini → `gemini.fallback`) pra edição não travar. Vale igual para o 2:1
+  // e o 4:5 de cada destaque: as duas chamadas passam por aqui.
+  // #9095: `effectiveGenerator` = backend que DE FATO gerou a imagem.
+  let effectiveGenerator: string;
   try {
-    execFileSync(
-      process.execPath, // node
-      [imageScript, sdPromptPath, outJpgPath, filenamePrefix],
-      { stdio: "inherit", cwd: ROOT }
-    );
+    effectiveGenerator = runImageGeneration({
+      generator,
+      primaryScript: scriptName,
+      fallback: resolveImageFallback(platformCfg),
+      run: (script) =>
+        execFileSync(
+          process.execPath, // node
+          [resolve(ROOT, "scripts", script), sdPromptPath, outJpgPath, filenamePrefix],
+          { stdio: "inherit", cwd: ROOT },
+        ),
+      onFallback: ({ generator: gen, fallback: fb, error }) => {
+        const code = (error as { status?: number }).status ?? 1;
+        console.error(`${scriptName} falhou com código ${code}`);
+        console.error(`image-generate: ${gen} falhou — fallback configurado: ${fb}.`);
+        // #9095: fallback visível no run-log (antes só no stderr).
+        logEvent({
+          edition: editionFromOutDir(normalizedOutDir),
+          stage: 3,
+          agent: "image-generate",
+          level: "warn",
+          message: `${gen} falhou (exit ${code}) para ${destaque} ${ratio} — fallback para ${fb}`,
+          details: { destaque, ratio, generator: gen, fallback: fb },
+        }, ROOT);
+      },
+    });
   } catch (e: unknown) {
     const code = (e as { status?: number }).status ?? 1;
-    console.error(`${scriptName} falhou com código ${code}`);
-    // #9088: fallback opcional do Codex (login expirado, timeout) pra edição não travar.
-    const fb = generator === "codex" ? platformCfg.codex?.fallback : undefined;
-    if (!fb) process.exit(code);
-    const fbScript = CODEX_FALLBACK_SCRIPTS[fb];
-    console.error(`image-generate: codex falhou — fallback configurado: ${fb} (${fbScript}).`);
-    // #9095: fallback visível no run-log (antes só no stderr).
-    logEvent({
-      edition: editionFromOutDir(normalizedOutDir),
-      stage: 3,
-      agent: "image-generate",
-      level: "warn",
-      message: `codex falhou (exit ${code}) para ${destaque} — fallback para ${fb}`,
-      details: { destaque, fallback: fb },
-    }, ROOT);
-    effectiveGenerator = fb;
-    try {
-      execFileSync(process.execPath, [resolve(ROOT, "scripts", fbScript), sdPromptPath, outJpgPath, filenamePrefix], { stdio: "inherit", cwd: ROOT });
-    } catch (e2: unknown) {
-      const code2 = (e2 as { status?: number }).status ?? 1;
-      console.error(`${fbScript} (fallback) falhou com código ${code2}`);
-      process.exit(code2);
-    }
+    console.error(`geração da imagem falhou com código ${code} (${scriptName}, sem fallback ou fallback também falhou)`);
+    process.exit(code);
   }
 
   // Wide: salvar 1600×800 como 04-d{N}-2x1.jpg (sem crop 1:1 desde o #12226)

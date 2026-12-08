@@ -91,9 +91,9 @@ describe("modelo Gemini de imagem (#15089)", () => {
     assert.equal(DEFAULT_GEMINI_IMAGE_MODEL, "gemini-nano-banana-2.1");
   });
 
-  it("image_generator segue codex: a inversão é a #15090, fora deste escopo", () => {
+  it("image_generator inverteu para gemini com codex de fallback (#15090)", () => {
     const cfg = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
-    assert.equal(cfg.image_generator, "codex");
-    assert.equal(cfg.codex.fallback, "gemini");
+    assert.equal(cfg.image_generator, "gemini");
+    assert.equal(cfg.gemini.fallback, "codex");
   });
 });

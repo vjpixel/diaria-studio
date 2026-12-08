@@ -449,7 +449,9 @@ export interface ApiKeyLockOptions {
  * #10602, com o status ok e o token perto de precisar de refresh, roda também
  * a sonda `codex exec` (o status não detecta refresh token morto). Com
  * `codex.fallback`, reporta também a key do fallback; ela só bloqueia stages
- * quando o próprio Codex está quebrado (senão o fallback nem é usado).
+ * quando o próprio Codex está quebrado (senão o fallback nem é usado). Com
+ * `image_generator=gemini` e `gemini.fallback=codex` (#15090), o inverso: a
+ * key do Gemini bloqueia, o login do Codex só bloqueia se ela faltar.
  */
 export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[] {
   const results: LockCheckResult[] = [];
@@ -457,14 +459,17 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
   const configPath = opts.configPath ?? resolve(ROOT, "platform.config.json");
   let imageGenerator = "gemini";
   let codexFallback: string | undefined;
+  let geminiFallback: string | undefined;
   if (existsSync(configPath)) {
     try {
       const cfg = JSON.parse(readFileSync(configPath, "utf8")) as {
         image_generator?: string;
         codex?: { fallback?: string };
+        gemini?: { fallback?: string };
       };
       imageGenerator = (cfg.image_generator ?? "gemini").toLowerCase();
       codexFallback = cfg.codex?.fallback?.toLowerCase();
+      geminiFallback = cfg.gemini?.fallback?.toLowerCase();
     } catch {
       // config malformado — não bloqueia verificação de key
     }
@@ -504,7 +509,7 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     };
   };
 
-  if (imageGenerator === "codex") {
+  const checkCodex = (): LockCheckResult => {
     let codex = classifyCodexStatus((opts.runCodexStatus ?? runCodexLoginStatus)());
     if (codex.state === "ok") {
       // #10602: "Logged in" não prova que o refresh funciona — testar quando
@@ -514,6 +519,11 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
         ? { ...codex, detail: `${codex.detail} — ${fresh.detail}` }
         : classifyCodexRefreshProbe((opts.runCodexProbe ?? runCodexRefreshProbe)(), fresh.detail);
     }
+    return codex;
+  };
+
+  if (imageGenerator === "codex") {
+    const codex = checkCodex();
     results.push(codex);
     if (codexFallback) {
       const fb = keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex");
@@ -524,6 +534,18 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
 
   const r = keyResult(imageGenerator, true);
   if (r) results.push(r);
+  // #15090: Gemini principal com o Codex de fallback — o login do Codex é
+  // reportado, mas só bloqueia stages quando a key do Gemini falta (senão o
+  // fallback nem é usado). Mesma regra do caminho inverso acima.
+  if (imageGenerator === "gemini" && geminiFallback === "codex") {
+    const codex = checkCodex();
+    const primaryBroken = r?.state !== "ok";
+    results.push({
+      ...codex,
+      dependency: "Codex CLI (login ChatGPT — fallback do Gemini, Stages 1, 3)",
+      blocks_stages: primaryBroken ? codex.blocks_stages : [],
+    });
+  }
   return results;
 }
 

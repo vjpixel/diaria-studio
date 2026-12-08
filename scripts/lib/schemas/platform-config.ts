@@ -31,6 +31,12 @@ export const PlatformConfigSchema = z.object({
     timeout_seconds: z.number().optional(),
     fallback: z.enum(["gemini", "comfyui", "cloudflare", "openai"]).optional(),
   }).optional(),
+  // #15090: Gemini como gerador padrão, com fallback (Codex) quando falha.
+  // Demais chaves do bloco (model, translate_model, embedding_model) passam.
+  gemini: z.object({
+    model: z.string().optional(),
+    fallback: z.enum(["codex", "comfyui", "cloudflare", "openai"]).optional(),
+  }).passthrough().optional(),
 
   inbox: z.object({
     enabled: z.boolean().optional().default(true),

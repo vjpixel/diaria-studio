@@ -1,5 +1,7 @@
 # Codex como gerador de imagens (#9088)
 
+> **Desde o #15090 (08/12/2026) o gerador padrão é o Gemini** (`image_generator = "gemini"`, modelo `gemini.model`), por decisão do editor depois de contratar um plano que cobre a API do Gemini, com custo por uso aceito (~US$ 7,60/mês). O Codex virou o **fallback** do Gemini (`gemini.fallback = "codex"`): quando o `gemini-image.js` falha, `image-generate.ts` (2:1 e 4:5 de cada destaque) e `eia-compose.ts` caem no `codex-image.js`, com warn no run-log (`gemini falhou … fallback para codex`) e a legenda do hero seguindo o backend efetivo (sidecar #9095). O login do Codex é conferido no preflight do Stage 0, mas só bloqueia stages se a `GEMINI_API_KEY` faltar. O resto deste documento segue valendo para o Codex como fallback e para voltar a ele como principal (`image_generator = "codex"` + `codex.fallback`).
+
 `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo **Codex CLI**, que usa a **assinatura ChatGPT** — sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
 
 ## Setup (1x por máquina — Neo E `300`)
@@ -26,7 +28,12 @@ Legenda "Criada com ChatGPT" (`imageGeneratorCredit`, `scripts/lib/newsletter-re
 
 ## Config
 
+Vigente desde o #15090 (Gemini principal, Codex de fallback):
+
 ```json
-"image_generator": "codex",
+"image_generator": "gemini",
+"gemini": { "model": "gemini-nano-banana-2.1", "fallback": "codex", ... },
 "codex": { "model": "gpt-5.6-luna", "reasoning_effort": "low", "timeout_seconds": 300, "fallback": "gemini" }
 ```
+
+`codex.fallback` só vale com `image_generator = "codex"` (a configuração anterior, #9088); com o Gemini principal vale `gemini.fallback`.

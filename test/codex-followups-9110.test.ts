@@ -111,9 +111,10 @@ describe("#9095 crédito reflete o gerador efetivo", () => {
 
   it("image-generate grava o sidecar no wide com o backend efetivo e loga o fallback", () => {
     const s = src("scripts/image-generate.ts");
-    assert.match(s, /effectiveGenerator = fb;/);
+    // #15090: o backend efetivo sai de runImageGeneration (fallback genérico).
+    assert.match(s, /effectiveGenerator = runImageGeneration\(/);
     assert.match(s, /writeImageGeneratorSidecar\(normalizedOutDir, destaque, \{\s*generator: effectiveGenerator/);
-    assert.match(s, /logEvent\(\{[\s\S]{0,200}fallback para \$\{fb\}/);
+    assert.match(s, /logEvent\(\{[\s\S]{0,300}fallback para \$\{fb\}/);
   });
 
   it("editionFromOutDir extrai AAMMDD (plano e aninhado) e devolve null fora do layout", () => {
@@ -140,10 +141,11 @@ describe("#9094 gemini.model validado também como fallback do Codex", () => {
 });
 
 describe("#9110 item 5 mapa único de fallback", () => {
-  it("eia-compose e image-generate usam CODEX_FALLBACK_SCRIPTS (sem mapa inline)", () => {
-    assert.match(src("scripts/eia-compose.ts"), /CODEX_FALLBACK_SCRIPTS\[fb\]/);
+  it("eia-compose e image-generate usam o mapa único via resolveImageFallback (sem mapa inline)", () => {
+    // #15090: CODEX_FALLBACK_SCRIPTS/GEMINI_FALLBACK_SCRIPTS são lidos por resolveImageFallback.
+    assert.match(src("scripts/eia-compose.ts"), /resolveImageFallback\(platformCfg\)/);
     assert.doesNotMatch(src("scripts/eia-compose.ts"), /\{ gemini: "scripts\/gemini-image\.js"/);
-    assert.match(src("scripts/image-generate.ts"), /CODEX_FALLBACK_SCRIPTS\[fb\]/);
+    assert.match(src("scripts/image-generate.ts"), /resolveImageFallback\(platformCfg\)/);
     assert.equal(CODEX_FALLBACK_SCRIPTS.gemini, "gemini-image.js");
   });
 
