@@ -15,6 +15,7 @@
  * Stages 4 e 5 levam o motivo ao gate.
  */
 
+import "./_helpers/clarice-probe-on.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

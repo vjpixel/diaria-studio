@@ -6,6 +6,7 @@
  * como "texto sem erro". A Clarice nunca é chamada aqui: as respostas do MCP
  * chegam prontas em JSON.
  */
+import "./_helpers/clarice-probe-on.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

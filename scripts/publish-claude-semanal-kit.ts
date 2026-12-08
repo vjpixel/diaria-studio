@@ -109,6 +109,7 @@ import {
 } from "./lib/claude-semanal-store.ts";
 import { formatStackEmailBrt as formatBrt } from "./lib/circle-stack-email-render.ts";
 import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
+import { KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
 import {
   verifyAudienceFilter,
   type AudienceVerification,
@@ -214,7 +215,7 @@ export function readClaudeSemanalRecord(path: string): RecordRead {
 
 /** Pura: nome interno do broadcast no painel do Kit (único por semana, serve pra achar órfão). */
 export function buildClaudeSemanalDescription(week: string): string {
-  return `diar.ia.br Claude na semana — ${week}`;
+  return `${KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX}${week}`;
 }
 
 /**

@@ -573,7 +573,8 @@ export function collectHubSources(
     if (!post.slug) {
       // #15027: broadcast Kit `public: false` sem slug nunca virou página e
       // não é edição diária (Claude na semana, Retrospectiva dos apoiadores,
-      // cópia do semanal frio, Stack). Mesmo critério `kit-nao-publico` de
+      // cópia do semanal frio, Stack, Manual de Bolso, artigo especial,
+      // #15079; lista em `shared/kit-extra-send.ts`). Mesmo critério `kit-nao-publico` de
       // `nonPublicEditionReason`: pular sem warning, como os `[teste]`
       // (#8699). Sem slug E sem `public: false` segue o warning abaixo — é o
       // caso suspeito de edição real que perdeu o slug.

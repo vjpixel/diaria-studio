@@ -494,8 +494,10 @@ export const CLARICE_PROBE_TIMEOUT_MS = 20_000;
  * (falso positivo), todo chamador do `clarice-correct.ts` (Stage 2, o
  * `clarice-pending.ts resume`, Stages 3/4, a retro semanal) para, e
  * `--no-probe` só existe na CLI direta. O switch é lido pelo próprio
- * `clarice-correct.ts` (e por `runClariceRest` da retro), então desligar num
- * lugar cobre todos:
+ * `clarice-correct.ts` (e por `runClariceRest` da retro) e, desde o #15078,
+ * pelas sondas do caminho MCP (`clarice-filter.ts --probe`, o merge de
+ * `clarice-mcp-chunks.ts` e `runClariceMcp` da retro), então desligar num
+ * lugar cobre todos (switch desligado = sonda pulada, com aviso no stderr):
  * - env `CLARICE_PROBE=off` (também `0`, `false`, `no`), por execução;
  * - `platform.config.json` → `clarice_probe.enabled: false`, persistente.
  * `--no-probe` segue valendo. Bloco ausente, malformado ou arquivo ilegível =
@@ -524,13 +526,17 @@ export function resolveClariceProbeSwitch(input: {
   return { enabled: true };
 }
 
+/** Só para teste: aponta a leitura do switch para um config que não é o do repo. */
+export const CLARICE_PROBE_CONFIG_PATH_ENV = "CLARICE_PROBE_CONFIG_PATH";
+
 /** Lê env + `platform.config.json` (fail-soft: ilegível = sonda ligada). */
 export function clariceProbeSwitch(
   opts: { noProbeFlag?: boolean; env?: NodeJS.ProcessEnv; configPath?: string } = {},
 ): ClariceProbeSwitch {
   let config: unknown;
   try {
-    config = JSON.parse(readFileSync(opts.configPath ?? PLATFORM_CONFIG_PATH, "utf8"));
+    const path = opts.configPath ?? ((opts.env ?? process.env)[CLARICE_PROBE_CONFIG_PATH_ENV] || PLATFORM_CONFIG_PATH);
+    config = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     config = undefined;
   }
@@ -539,6 +545,27 @@ export function clariceProbeSwitch(
     envValue: (opts.env ?? process.env)[CLARICE_PROBE_ENV],
     config,
   });
+}
+
+/**
+ * #15078 — aviso de sonda pulada pelo kill switch no caminho MCP. `who` é o
+ * prefixo do chamador (ex. `clarice-filter`). Diz de onde veio o desligamento
+ * para o editor saber o que religar.
+ */
+export function clariceProbeSkippedWarning(
+  who: string,
+  sw: Extract<ClariceProbeSwitch, { enabled: false }>,
+): string {
+  const origem =
+    sw.source === "env"
+      ? `env ${CLARICE_PROBE_ENV}`
+      : sw.source === "config"
+        ? `platform.config.json → ${CLARICE_PROBE_CONFIG_KEY}.enabled: false`
+        : "--no-probe";
+  return (
+    `[${who}] aviso: sonda de erro conhecido PULADA pelo kill switch (${origem}, #15078) — ` +
+    "0 sugestões neste lote não prova que a Clarice revisou o texto."
+  );
 }
 
 export type ClariceProbeOutcome =

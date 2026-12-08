@@ -109,6 +109,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
+import { KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   createBroadcast,
@@ -161,7 +162,7 @@ export type ApoiadoresKitEmailContent = Pick<RenderedMonthlyApoiadoresKitEmail, 
  * que é interna e não vai pro e-mail.
  */
 export function buildApoiadoresKitDescription(cycle: string): string {
-  return `diar.ia.br mensal apoiadores — ${cycle}`;
+  return `${KIT_MENSAL_APOIADORES_DESCRIPTION_PREFIX}${cycle}`;
 }
 
 /**
