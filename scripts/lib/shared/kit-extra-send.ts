@@ -32,6 +32,22 @@ export const KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX = "diar.ia.br Manual de Bols
  * Descontinuado no #14533, mas os broadcasts históricos seguem no cache.
  */
 export const KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX = "diar.ia.br artigo especial — ";
+/** Cédula e teste da votação de tema (publish-voto-tema-kit.ts, #15087). */
+export const KIT_VOTO_TEMA_DESCRIPTION_PREFIX = "diar.ia.br votação de tema — ";
+/**
+ * Lotes do onboarding e do formulário (`buildOnboardingBroadcastInput`,
+ * lib/onboarding-kit-transport.ts, #15087): "Ainda queria te ouvir", "Viu meu
+ * pedido?", "Me ajuda a decidir o que vem por aí". Os lotes enviados antes do
+ * #15087 saíram sem `description` e seguem no cache sem ela: a edição diária
+ * também sai sem `description`, então ausência não pode virar critério.
+ */
+export const KIT_ONBOARDING_DESCRIPTION_PREFIX = "diar.ia.br onboarding — ";
+/**
+ * Convenção dos rascunhos montados à mão no painel do Kit (#15087: "RASCUNHO
+ * Dia de Doar 261201 — NÃO ENVIAR…", "RASCUNHO níveis novos…"). Nenhum
+ * publicador grava este prefixo; a edição diária sai sem `description`.
+ */
+export const KIT_RASCUNHO_MANUAL_DESCRIPTION_PREFIX = "RASCUNHO ";
 
 export const KIT_EXTRA_SEND_DESCRIPTION_PREFIXES: readonly string[] = [
   KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX,
@@ -40,6 +56,9 @@ export const KIT_EXTRA_SEND_DESCRIPTION_PREFIXES: readonly string[] = [
   KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX,
   KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX,
   KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX,
+  KIT_VOTO_TEMA_DESCRIPTION_PREFIX,
+  KIT_ONBOARDING_DESCRIPTION_PREFIX,
+  KIT_RASCUNHO_MANUAL_DESCRIPTION_PREFIX,
 ];
 
 export function isKnownKitExtraSend(description: string | undefined): boolean {

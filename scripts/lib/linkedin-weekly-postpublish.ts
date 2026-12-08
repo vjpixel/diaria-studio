@@ -13,7 +13,10 @@
  * conferência passou a ser possível só depois da publicação, e ninguém a
  * fazia. A âncora "diar.ia.br" da abertura do artigo (#10385, href reescrito
  * pelo LinkedIn para o site) também ficava sem verificação depois do ajuste
- * manual.
+ * manual. Desde o #15085 (08/12/2026, decisão do editor) o render deixa essa
+ * menção em texto puro: com o `ln-{cycle}.html` atual o julgamento da âncora
+ * sai `not-applicable`, e a conferência fica como rede de segurança para
+ * artigos de render antigo.
  *
  * Este módulo é puro (sem I/O): monta a definição da task de uma vez só
  * (`buildPostPublishTaskSpec`), traz o snippet que lê as âncoras do artigo

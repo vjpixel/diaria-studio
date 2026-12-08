@@ -691,11 +691,10 @@ existe âncora da fonte com o mesmo texto, o `utm_content` colado bate com
 o dela E a `base` colada (origem + caminho) bate com a base do `href` da
 fonte, use o `href` da FONTE; senão use só a `base` colada (sem query, o
 que faz a auditoria acusar a UTM perdida ou o href trocado). A conferência
-da base é o que pega a menção (#13049): o `href` da fonte
-(`https://www.linkedin.com/company/diar.ia.br/`) não tem UTM, e quando o
-LinkedIn o reescreve para `http://diar.ia.br` os dois `utm_content` são
-`null` e batem; sem comparar a base, a auditoria não veria a troca e o
-`WORDMARK_HREF_REWRITE_HINT` nunca sairia. Limitação aceita: `utm_campaign` não é
+da base é o que pega a troca de destino de âncora sem UTM: com os dois
+`utm_content` `null`, eles batem, e sem comparar a base a auditoria não
+veria a troca (era o caso da menção da abertura até o #15085, quando ela
+ainda era âncora para `https://www.linkedin.com/company/diar.ia.br/`). Limitação aceita: `utm_campaign` não é
 conferido à parte, supõe-se que sobrevive junto com `utm_content` (nos
 casos observados a UTM some inteira, nunca um parâmetro só).
 
@@ -712,10 +711,11 @@ import direto). Âncora de "diar.ia.br" com href diferente do da fonte (UTM perd
 explicitamente, com ou sem continuação após o wordmark (#10385; o caso
 `26w42` é a âncora só com o wordmark tendo o href reescrito pra
 `http://diar.ia.br`, ver `context/publishers/linkedin.md` item (f)).
-Menção a "diar.ia.br" em texto puro (era o caso da frase da seção do
-vídeo, #12777, até o #13821 tirar o domínio dela) vira auto-link do
-LinkedIn para a home: a auditoria desconta essas
-âncoras a mais da contagem, até o número de menções em texto puro da fonte.
+Menção a "diar.ia.br" em texto puro (a da abertura desde o #15085; era
+também o caso da frase da seção do vídeo, #12777, até o #13821 tirar o
+domínio dela) vira auto-link do LinkedIn para a home: a auditoria desconta
+essas âncoras a mais da contagem, até o número de menções em texto puro da
+fonte, sem reprovar nem pedir correção.
 O mesmo vale para outro domínio escrito em texto puro no corpo ("muse.ai",
 "Keeper.AI", #14850): o auto-link que o LinkedIn cria nele é descontado e
 sai em `result.warnings`, sem reprovar; o link não existe na fonte e deve
@@ -724,15 +724,15 @@ ser removido antes de agendar.
 - **`result.ok === true`:** prosseguir pro Passo 8d. Se `result.warnings`
   não estiver vazio, repassar cada aviso no Passo 9 como ajuste manual do
   editor (remover o link, manter o texto).
-- **Exceção, a reescrita esperada da menção (#10385, decisão do editor de
-  18/10/2026; href da menção no perfil desde o #13049):** se os ÚNICOS
-  issues forem `WORDMARK_HREF_REWRITE_HINT` de href divergente na âncora
-  "diar.ia.br" da menção (o `href` da fonte é
-  `https://www.linkedin.com/company/diar.ia.br/`, sem UTM; o LinkedIn
-  reescreve todo "diar.ia.br" do corpo, ver `context/publishers/linkedin.md`
-  item (f)), NÃO tentar corrigir: seguir pro 8d e entregar no Passo 9 com o
-  pedido de ajuste manual (item 5). Qualquer outro issue, sozinho ou junto
-  desse, cai nas regras abaixo.
+- **Menção da abertura sem link (#15085, decisão do editor de 08/12/2026):**
+  o render atual não linka a menção "diar.ia.br" da abertura, então a
+  auditoria não gera `WORDMARK_HREF_REWRITE_HINT` para ela e não há ajuste
+  manual da menção a pedir. Se esse hint aparecer na menção, o
+  `ln-{cycle}.html` colado é de um render anterior ao #15085 (menção ainda
+  como âncora para `https://www.linkedin.com/company/diar.ia.br/`, #10385,
+  #13049): re-renderizar (Passo 7), esvaziar o corpo colado como no bullet
+  "Âncora do vídeo dividida" abaixo e colar de novo pelo 8b. Qualquer
+  outro issue cai nas regras abaixo.
 - **Âncora do vídeo dividida (#13049 item 3, revisto no #13821):** issue
   com `TRAILING_WORDMARK_SPLIT_HINT` é padrão conhecido (no 26w46 e no
   26w47 a âncora "YouTube da diar.ia.br" saiu como "YouTube da" + "diar.ia.br"
@@ -967,24 +967,15 @@ editor, nesta ordem:
    item 7 confere na página do próprio post, em modo leitura, com o
    `--post-snippet --cycle {cycle}` (#14621) e o mesmo `--dom-json`, sem
    abrir o "Editar post".
-5. **Pedido de ajuste manual da âncora da menção (#10385, decisão do
-   editor de 18/10/2026; href no perfil desde o #13049)**, só quando o
-   `ln-{cycle}.html` tiver a âncora da menção
-   (`linkedin.com/company/diar.ia.br`; abertura sem a marca não gera
-   âncora). O LinkedIn reescreve todo "diar.ia.br" do corpo para
-   `http://diar.ia.br`, então essa âncora chega com o href trocado (o Passo
-   8c acusa com `WORDMARK_HREF_REWRITE_HINT`). Pedir ao editor, de forma
-   explícita, que corrija o link da menção à mão antes de agendar, e passar
-   o `href` dessa âncora no `ln-{cycle}.html`
-   (`https://www.linkedin.com/company/diar.ia.br/`, sem UTM) como a URL
-   pronta pra colar. Na UI: selecionar o texto "diar.ia.br" da menção
-   arrastando o mouse (sem clicar direto no link), abrir o diálogo de link
-   e colar a URL. Depois de corrigir, recarregar o rascunho e conferir que
-   o link da menção ainda aponta para o perfil (ainda não verificado se a
-   correção manual sobrevive ao salvar; se não sobreviver, avisar na
-   #10385). Depois da publicação, a task do item 7 confere o href dessa
-   âncora no artigo publicado e manda e-mail ao editor se ele não apontar
-   para a página (#14421).
+5. **Sem pedido de ajuste da menção da abertura (#15085, decisão do editor
+   de 08/12/2026).** Até o #15085 este item pedia ao editor que corrigisse
+   à mão o link da menção "diar.ia.br" da abertura, que o LinkedIn
+   reescrevia para `http://diar.ia.br` no paste toda semana (#10385,
+   #13049). O render atual deixa a menção em texto puro e só o CTA da
+   abertura leva à página, então não há âncora da menção a corrigir: não
+   pedir esse ajuste. O auto-link que o LinkedIn cria sobre o texto puro
+   fica como está. A task do item 7 segue conferindo a âncora do artigo
+   como rede de segurança; com o render atual ela sai `not-applicable`.
 6. **As instruções da ação manual**, resumidas:
    - Na aba já aberta com o rascunho colado, subir a imagem de capa no
      campo nativo (ícone no topo do editor, acima do título —
@@ -1023,8 +1014,9 @@ editor, nesta ordem:
    - Confirmar em `linkedin.com/article/manage/scheduled/` que o artigo
      aparece agendado.
 7. **Task de conferência pós-publicação (#14421), sempre, ao fim deste
-   passo.** É a única conferência do href da âncora do item 5 no artigo
-   publicado, e é ela que faz a conferência da menção e o `--record` quando
+   passo.** Confere a âncora "diar.ia.br" da abertura no artigo publicado
+   (rede de segurança: com o render atual, sem a âncora desde o #15085, sai
+   `not-applicable`), e é ela que faz a conferência da menção e o `--record` quando
    o item 4 não confirmou antes do agendamento (diálogo fechado sem exit 0,
    prazo esgotado ou `--record` recusado). Monte a definição com
    `npx tsx scripts/linkedin-weekly-postpublish-check.ts --task-spec --date {publish-monday}`

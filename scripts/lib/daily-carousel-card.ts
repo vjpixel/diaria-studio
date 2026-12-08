@@ -877,15 +877,17 @@ export function resolveCarouselImageUrls(
   const swipeUrl = opts.swipeCover ? images[swipeCover]?.url : undefined;
   const coverUrl = swipeUrl ?? images[cover]?.url;
   if (!coverUrl) return null;
-  // #15052 item 1: flag ligado e a capa com seta não subiu — o carrossel sai
-  // com seta nos slides e capa sem. Nunca em silêncio.
-  if (opts.swipeCover && !swipeUrl) (opts.warn ?? defaultSwipeWarn)(swipeCoverFallbackMessage(destaque));
   const urls: string[] = [coverUrl];
   for (const slot of CAROUSEL_SLIDE_SLOTS) {
     const url = images[slides[slot]]?.url;
     if (!url) return null;
     urls.push(url);
   }
+  // #15052 item 1: flag ligado e a capa com seta não subiu — o carrossel sai
+  // com seta nos slides e capa sem. Nunca em silêncio. #15086: só depois de
+  // confirmar os slides — carrossel incompleto cai na imagem única, e aí o
+  // aviso de "capa sem seta" descreveria um carrossel que não saiu.
+  if (opts.swipeCover && !swipeUrl) (opts.warn ?? defaultSwipeWarn)(swipeCoverFallbackMessage(destaque));
   return urls;
 }
 
