@@ -62,6 +62,70 @@ export function buildResizeOptions() {
   return { fit: 'cover', position: sharp.strategy.attention };
 }
 
+/**
+ * Proporções que a API de imagem do Gemini aceita em
+ * `generationConfig.imageConfig.aspectRatio` (#15089). Ordem é irrelevante:
+ * `buildImageConfig` escolhe pela razão largura/altura.
+ */
+export const GEMINI_ASPECT_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+
+function ratioValue(ar) {
+  const [w, h] = ar.split(':').map(Number);
+  return w / h;
+}
+
+/**
+ * Monta o `imageConfig` do pedido ao Gemini a partir das dimensões finais
+ * (#15089). Antes o pedido não levava formato nem resolução: o modelo
+ * devolvia o padrão (quadrado ~1K) e o sharp cortava 2:1 e 4:5 desse
+ * quadrado, e o 4:5 saía menor que o card 1080×1350.
+ *
+ * Decisões do editor (08/12/2026, #15089/#15090):
+ *   - 2:1 (hero 1600×800): `21:9` + `1K`, cover-crop para 2:1 depois. A API
+ *     não tem 2:1; 21:9 é a proporção nativa mais próxima que é MAIS LARGA
+ *     que 2:1, então o crop só apara as laterais e preserva o headroom
+ *     vertical (#6459).
+ *   - 4:5 (card 1080×1350): `4:5` nativo + `2K` (em 1K sairia 928×1152,
+ *     menor que o card).
+ * Outras proporções (EIA 800×450 = 16:9, 1:1, master 1600×1350): a proporção
+ * suportada mais próxima entre as que são pelo menos tão largas quanto o
+ * alvo (mesma regra do 2:1: crop só nas laterais), em `1K`.
+ *
+ * Sem dimensões finais (uso legado sem `final_width/final_height`) devolve
+ * `null`: o pedido segue sem `imageConfig`, como antes.
+ */
+export function buildImageConfig(finalWidth, finalHeight) {
+  if (!finalWidth || !finalHeight) return null;
+  const target = finalWidth / finalHeight;
+  if (Math.abs(target - 2) < 0.01) return { aspectRatio: '21:9', imageSize: '1K' };
+  if (Math.abs(target - 0.8) < 0.01) return { aspectRatio: '4:5', imageSize: '2K' };
+  const wider = GEMINI_ASPECT_RATIOS
+    .filter(ar => ratioValue(ar) >= target - 0.01)
+    .sort((a, b) => ratioValue(a) - ratioValue(b));
+  const aspectRatio = wider[0] ?? '21:9'; // alvo mais largo que 21:9: o mais largo disponível
+  return { aspectRatio, imageSize: '1K' };
+}
+
+/**
+ * Corpo do POST `generateContent` (#15089). Puro, para o teste travar que o
+ * `imageConfig` vai no pedido sem chamar a API.
+ */
+export function buildRequestBody(prompt, finalWidth, finalHeight) {
+  const generationConfig = { responseModalities: ['IMAGE'] };
+  const imageConfig = buildImageConfig(finalWidth, finalHeight);
+  if (imageConfig) generationConfig.imageConfig = imageConfig;
+  return {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig,
+  };
+}
+
+/**
+ * Modelo usado quando nem o JSON de prompt nem `platform.config.json >
+ * gemini.model` dizem qual (#15089: era `gemini-3.1-flash-image-preview`).
+ */
+export const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+
 // #6486: a comparação manual `file://${process.argv[1]}` quebra no Windows —
 // process.argv[1] vem com backslash sem URL-encoding (`C:\Users\...`),
 // enquanto import.meta.url é uma URL real (`file:///C:/Users/...`, barras
@@ -113,22 +177,19 @@ async function main() {
     process.exit(1);
   }
 
-  const model   = sd.model || cfg.gemini?.model || 'gemini-3.1-flash-image-preview';
+  const model   = sd.model || cfg.gemini?.model || DEFAULT_GEMINI_IMAGE_MODEL;
   const resizeW = sd.final_width  ?? null;
   const resizeH = sd.final_height ?? null;
 
   const prompt = buildPrompt(sd);
+  // #15089: imageConfig (aspectRatio + imageSize) pelas dimensões finais.
+  const body = buildRequestBody(prompt, resizeW, resizeH);
 
   const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const REQUEST_TIMEOUT_MS = 120_000; // generation can legitimately take 30-60s; 120s is the hard ceiling
   const MAX_RETRIES = 2;              // up to 3 total attempts on 429
 
   async function callApi() {
-    const body = {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseModalities: ['IMAGE'] }
-    };
-
     // AbortController ensures we never hang forever if the API stalls.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -203,6 +264,11 @@ async function main() {
   process.stderr.write(`ready in ${((Date.now() - t0) / 1000).toFixed(1)}s (${imagePart.inlineData.mimeType})\n`);
 
   const buf = Buffer.from(imagePart.inlineData.data, 'base64');
+
+  // #15089: dimensões cruas devolvidas pela API, para conferir no log que o
+  // imageConfig pedido (aspectRatio/imageSize) foi respeitado.
+  const rawMeta = await sharp(buf).metadata();
+  process.stderr.write(`raw ${rawMeta.width}x${rawMeta.height}${body.generationConfig.imageConfig ? ` (pedido ${body.generationConfig.imageConfig.aspectRatio} ${body.generationConfig.imageConfig.imageSize})` : ''}\n`);
 
   // Trim any uniform borders (black, white, grey) Gemini adds as letterbox/frame.
   // threshold 80 covers black bars, light grey canvas edges, and gradient borders.
