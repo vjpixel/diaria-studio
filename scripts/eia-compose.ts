@@ -63,15 +63,15 @@ import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
-import { CODEX_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt } from "./lib/image-backends.ts"; // #9110 item 5
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 // Domínio real de platform.config.json > image_generator QUE ESTE ARQUIVO
 // sabe dispatchar (ver resolveImageScriptName, #4625) — não é o
 // schema completo (scripts/lib/schemas/platform-config.ts também aceita
 // "openai", que este arquivo trata como gemini por fallback silencioso,
-// pré-existente, fora do escopo do #4620). Padrão desde #9088: "codex", com
-// `codex.fallback` (CODEX_FALLBACK_SCRIPTS, #9110) quando o Codex falha.
+// pré-existente, fora do escopo do #4620). Padrão desde #15090: "gemini", com
+// `gemini.fallback` = codex (IMAGE_FALLBACK_SCRIPTS) quando o Gemini falha.
 type ImageGenerator = "gemini" | "comfyui" | "cloudflare" | "codex";
 
 export interface WikimediaImage {
@@ -1352,7 +1352,7 @@ export function sdPromptOverrideIgnoredWarning(
 }
 
 /**
- * #14269 (review da PR #14282): escolha do texto do prompt quando o Codex
+ * #14269 (review da PR #14282): escolha do texto do prompt quando o gerador
  * falha e o fallback (comfyui/cloudflare) exige EN. Re-resolve a descrição pro
  * backend do fallback e refaz a escolha da fonte; quando não precisa
  * re-resolver, devolve a escolha primária. `reResolved` diz se o prompt em
@@ -1662,7 +1662,7 @@ async function main(): Promise<number | void> {
     overrideText: sdPromptOverride,
     englishOnly: backendNeedsEnglishPrompt(imageGenerator),
   });
-  // `let`: o fallback do Codex pode reescrever o prompt a partir de outra
+  // `let`: o fallback do gerador pode reescrever o prompt a partir de outra
   // fonte, e o JSON final reporta a fonte do prompt que de fato gerou a imagem.
   let sdPromptSource: SdPromptSource = primaryChoice.source;
   process.stderr.write(`[eia-compose] info: prompt de imagem do É IA? — fonte do texto: ${sdPromptSource}\n`);
@@ -1676,14 +1676,15 @@ async function main(): Promise<number | void> {
   try {
     runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]);
   } catch (e) {
-    // #9088: mesmo fallback do image-generate.ts quando o Codex falha (login expirado, timeout).
-    const fb = imageGenerator === "codex" ? platformCfg.codex?.fallback : undefined;
+    // #9088/#15090: mesmo fallback do image-generate.ts quando o gerador falha
+    // (Codex com login expirado, Gemini fora do ar ou sem cota).
+    const fb = resolveImageFallback(platformCfg);
     if (!fb) throw e;
     // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
-    const fbScript = `scripts/${CODEX_FALLBACK_SCRIPTS[fb]}`;
-    console.error(`eia-compose: codex falhou (${(e as Error).message}) — fallback: ${fb}`);
-    logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `codex falhou, fallback para ${fb}` });
-    // #9110 item 5 / #4620: o prompt foi resolvido pro Codex (multilíngue, pode
+    const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
+    console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
+    logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}` });
+    // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
     // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
     // a descrição pro backend do fallback antes de gerar.
     const fbChoice = await resolveFallbackSdPromptChoice(

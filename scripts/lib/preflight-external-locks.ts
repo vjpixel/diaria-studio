@@ -42,6 +42,7 @@ import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
+import { resolveImageFallback } from "./image-backends.ts"; // #15090
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -457,14 +458,18 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
   const configPath = opts.configPath ?? resolve(ROOT, "platform.config.json");
   let imageGenerator = "gemini";
   let codexFallback: string | undefined;
+  // #15090: fallback do gerador ativo (gemini.fallback ou codex.fallback).
+  let imageFallback: string | undefined;
   if (existsSync(configPath)) {
     try {
       const cfg = JSON.parse(readFileSync(configPath, "utf8")) as {
         image_generator?: string;
         codex?: { fallback?: string };
+        gemini?: { fallback?: string };
       };
       imageGenerator = (cfg.image_generator ?? "gemini").toLowerCase();
       codexFallback = cfg.codex?.fallback?.toLowerCase();
+      imageFallback = resolveImageFallback(cfg);
     } catch {
       // config malformado — não bloqueia verificação de key
     }
@@ -504,7 +509,7 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     };
   };
 
-  if (imageGenerator === "codex") {
+  const checkCodexLogin = (): LockCheckResult => {
     let codex = classifyCodexStatus((opts.runCodexStatus ?? runCodexLoginStatus)());
     if (codex.state === "ok") {
       // #10602: "Logged in" não prova que o refresh funciona — testar quando
@@ -514,6 +519,11 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
         ? { ...codex, detail: `${codex.detail} — ${fresh.detail}` }
         : classifyCodexRefreshProbe((opts.runCodexProbe ?? runCodexRefreshProbe)(), fresh.detail);
     }
+    return codex;
+  };
+
+  if (imageGenerator === "codex") {
+    const codex = checkCodexLogin();
     results.push(codex);
     if (codexFallback) {
       const fb = keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex");
@@ -524,6 +534,20 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
 
   const r = keyResult(imageGenerator, true);
   if (r) results.push(r);
+  // #15090: o fallback do gerador ativo fica VISÍVEL no preflight, sem
+  // bloquear: login do Codex expirado aparecia só quando o Gemini caísse no
+  // meio da Etapa 1/3 e o fallback falhasse junto.
+  if (imageFallback === "codex") {
+    const codex = checkCodexLogin();
+    results.push({
+      ...codex,
+      dependency: `Codex CLI (login ChatGPT — fallback do ${imageGenerator}, Stages 1, 3)`,
+      blocks_stages: [],
+    });
+  } else if (imageFallback) {
+    const fb = keyResult(imageFallback, false, ` — fallback do ${imageGenerator}`);
+    if (fb) results.push(fb);
+  }
   return results;
 }
 
