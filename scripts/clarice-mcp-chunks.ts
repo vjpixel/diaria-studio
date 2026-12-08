@@ -41,7 +41,9 @@
  *   `probe.suggestions.json`. Sem a sonda, um MCP que responde 0 sugestões
  *   para tudo passaria como "texto sem erro". O merge recusa sem ela (exit 4)
  *   e trata sonda com 0 sugestões como Clarice que não revisou (exit 5), nos
- *   dois casos sem gravar nada.
+ *   dois casos sem gravar nada. Kill switch da sonda desligado
+ *   (`CLARICE_PROBE=off` ou `clarice_probe.enabled: false`, #15078): o merge
+ *   pula a sonda com aviso no stderr.
  *
  *   Não re-aplicar `--suggestions-out` ao texto inteiro com `clarice-apply.ts`:
  *   uma âncora única dentro do bloco pode aparecer 2+ vezes no texto todo e
@@ -72,7 +74,13 @@ import {
   type ClariceChunkSuggestion,
 } from "./lib/diaria/clarice-chunk.ts";
 import { parseClariceSuggestions } from "./lib/schemas/clarice-suggestions.ts";
-import { CLARICE_PROBE_TEXT, judgeMcpProbe } from "./lib/diaria/clarice-correct-engine.ts";
+import {
+  CLARICE_PROBE_TEXT,
+  clariceProbeSkippedWarning,
+  clariceProbeSwitch,
+  judgeMcpProbe,
+  type ClariceProbeSwitch,
+} from "./lib/diaria/clarice-correct-engine.ts";
 
 /** #15042: arquivos da sonda de erro conhecido dentro de `--out-dir`. */
 export const CHUNK_PROBE_FILE = "probe.md";
@@ -140,8 +148,17 @@ export function buildChunkManifest(
  * existe. Sem bloco a enviar não há o que provar. Lança `ChunkMergeError`
  * com exit 4 (sonda ausente, ou manifest sem ela) ou 5 (sonda com 0
  * sugestões: a Clarice respondeu sem revisar).
+ *
+ * #15078: `probeSwitch` é o kill switch da sonda (`clariceProbeSwitch()`, o
+ * mesmo do REST #14849). Desligado = não confere nada (o aviso é do chamador).
+ * Default ligado, para a função seguir pura.
  */
-export function checkChunkProbe(manifest: ChunkManifest, rawProbe: unknown): void {
+export function checkChunkProbe(
+  manifest: ChunkManifest,
+  rawProbe: unknown,
+  probeSwitch: ClariceProbeSwitch = { enabled: true },
+): void {
+  if (!probeSwitch.enabled) return;
   if (!manifest.chunks.some((c) => c.send)) return;
   if (!manifest.probe) {
     throw new ChunkMergeError(
@@ -321,8 +338,13 @@ function runMerge(values: Record<string, string>): number {
   }
 
   // #15042: sonda de erro conhecido, conferida antes de gravar qualquer coisa.
+  // #15078: kill switch desligado = sonda pulada com aviso (arquivo nem lido).
+  const probeSwitch = clariceProbeSwitch();
+  if (!probeSwitch.enabled && (manifest.chunks ?? []).some((c) => c.send)) {
+    console.error(clariceProbeSkippedWarning("clarice-mcp-chunks", probeSwitch));
+  }
   let rawProbe: unknown;
-  if (manifest.probe) {
+  if (manifest.probe && probeSwitch.enabled) {
     const p = join(outDir, manifest.probe.suggestionsFile);
     if (existsSync(p) && readFileSync(p, "utf8").trim() !== "") {
       try {
@@ -338,7 +360,7 @@ function runMerge(values: Record<string, string>): number {
   try {
     result = mergeChunkResponses(text, manifest, raw);
     // Depois do merge (texto mudado = exit 3 vence) e antes de gravar.
-    checkChunkProbe(manifest, rawProbe);
+    checkChunkProbe(manifest, rawProbe, probeSwitch);
   } catch (e) {
     if (e instanceof ChunkMergeError) {
       console.error(`[clarice-mcp-chunks] ${e.message}`);

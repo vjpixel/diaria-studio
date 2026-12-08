@@ -18,7 +18,9 @@
  *   com 0 sugestões = a Clarice respondeu sem revisar: exit 3, nada gravado
  *   (0 sugestões no lote não é "texto sem erro"). Sonda ilegível/fora do
  *   formato de lista = exit 2. Sem `--probe`, lista vazia só ganha um aviso
- *   no stderr.
+ *   no stderr. Kill switch da sonda desligado (`CLARICE_PROBE=off` ou
+ *   `platform.config.json` → `clarice_probe.enabled: false`, #15078): a sonda
+ *   é pulada com aviso no stderr e o filtro segue.
  * --probe-text — imprime o texto da sonda (`CLARICE_PROBE_TEXT`) e sai 0.
  * Log ausente é permitido; log inválido aborta sem gravar o filtrado.
  * Grava só as sugestões legítimas em --out (mesmo formato) e imprime no stdout
@@ -30,7 +32,12 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { readFactCheckProtection } from "./lib/fact-check-protection.ts";
 import { filterClariceSuggestions } from "./lib/diaria/clarice-suggestion-guard.ts";
 import { buildClariceSourceSidecar, clariceSourceSidecarPath } from "./lib/clarice-source-binding.ts";
-import { CLARICE_PROBE_TEXT, judgeMcpProbe } from "./lib/diaria/clarice-correct-engine.ts";
+import {
+  CLARICE_PROBE_TEXT,
+  clariceProbeSkippedWarning,
+  clariceProbeSwitch,
+  judgeMcpProbe,
+} from "./lib/diaria/clarice-correct-engine.ts";
 
 /**
  * #15042: veredito da sonda MCP para o filtro. `ok` = a Clarice apontou erro
@@ -81,7 +88,12 @@ function main(): void {
     console.error("[clarice-filter] --probe exige o caminho do JSON da sonda");
     process.exit(1);
   }
-  if (probePath) {
+  // #15078: o kill switch da sonda (#14849) vale também aqui. Desligado, a
+  // sonda é pulada com aviso (o arquivo nem é lido).
+  const probeSwitch = clariceProbeSwitch();
+  if (probePath && !probeSwitch.enabled) {
+    console.error(clariceProbeSkippedWarning("clarice-filter", probeSwitch));
+  } else if (probePath) {
     let verdict: ReturnType<typeof clariceFilterProbeVerdict>;
     try {
       verdict = clariceFilterProbeVerdict(JSON.parse(readFileSync(probePath, "utf8")));

@@ -144,6 +144,7 @@ import { unblockOrphanedSentOrQueuedEmails } from "./clarice-build-segment.ts"; 
 import { readGroupCsvEmails } from "./clarice-unblock-orphaned-selections.ts"; // #9761
 import { writeWaveReleasedMarker } from "./lib/clarice-wave-released.ts"; // #9761
 import { readProdutoBoxLiveWarning } from "./monthly-produto-box.ts"; // #14962
+import type { QueuedHtmlDriftReport } from "./clarice-reapply-scheduled-html.ts"; // #15077
 
 // #5048 — mesmo achado do #4983 (script irmão clarice-novos-run.ts): este é o
 // processo ORQUESTRADOR, invocado sob systemd --user (task Diaria-Clarice-Envio,
@@ -363,6 +364,11 @@ export interface EnvioRunDeps {
    * ciclo de CONTEÚDO e a data de envio (`AAAA-MM-DD`). `null` = nada a
    * avisar. Opcional: ausente = não checa (testes). Só avisa, nunca bloqueia. */
   readProdutoBoxWarning?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #15077 — roda `clarice-reapply-scheduled-html.ts --check-drift` (só
+   * leitura) para o ciclo: o HTML das campanhas já na fila ainda bate com o
+   * render atual? Opcional: ausente = não checa (testes). Só avisa, nunca
+   * bloqueia nem reaplica. */
+  checkQueuedHtmlDrift?: (cycle: string) => StepResult;
 }
 
 /**
@@ -463,7 +469,51 @@ export function productionDeps(rootDir: string = ROOT): EnvioRunDeps {
     readDecisionDrift: () =>
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
     readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
+    checkQueuedHtmlDrift: (cycle: string) =>
+      realExec(rootDir)(QUEUED_HTML_DRIFT_SCRIPT, ["--cycle", cycle, "--check-drift"]),
   };
+}
+
+/** #15077 — script da checagem só de leitura do HTML da fila. */
+export const QUEUED_HTML_DRIFT_SCRIPT = "scripts/clarice-reapply-scheduled-html.ts";
+
+/**
+ * #15077 — linhas do relatório a partir da saída de
+ * `clarice-reapply-scheduled-html.ts --check-drift` (exit 0 sem divergência,
+ * 2 com divergência, outro = não executada). Divergência vira 🚨 com o comando
+ * de reaplicar; a rodada NUNCA reaplica sozinha (o reapply suspende e reagenda
+ * a campanha, e a Brevo re-tira o snapshot de destinatários ao reagendar — é
+ * ferramenta com o editor presente, ver ATENÇÃO no topo daquele script).
+ * Falha da checagem é aviso, nunca abort: a onda do dia não depende dela. Pure.
+ */
+export function queuedHtmlDriftReportLines(cycle: string, result: StepResult): string[] {
+  const parsed = parseStepJson<QueuedHtmlDriftReport>(result.stdout);
+  const wellFormed =
+    parsed !== undefined && Array.isArray(parsed.drifted) && Array.isArray(parsed.checkedIds);
+  const dryRunCmd = `npx tsx ${QUEUED_HTML_DRIFT_SCRIPT} --cycle ${cycle}`;
+  if (!wellFormed || (result.code !== 0 && result.code !== 2) || (result.code === 2) !== (parsed.drifted.length > 0)) {
+    return [
+      `⚠️  checagem do HTML das campanhas na fila (#15077) NÃO executada (exit ${result.code}): ${summarizeStderr(result.stderr)} — ` +
+        `confira à mão com \`${dryRunCmd} --check-drift\` antes do próximo disparo.`,
+    ];
+  }
+  if (parsed.drifted.length === 0) {
+    return [
+      `HTML das campanhas do ciclo ${cycle} na fila confere com o render atual (${parsed.checkedIds.length} campanha(s) checada(s), #15077).`,
+    ];
+  }
+  const lines = [
+    `🚨 ${parsed.drifted.length} campanha(s) do ciclo ${cycle} já na fila da Brevo com HTML DIFERENTE do render atual ` +
+      `(o draft/box mudou depois do agendamento, #15077) — vão disparar com o conteúdo antigo se nada for feito:`,
+  ];
+  for (const d of parsed.drifted) {
+    lines.push(`   #${d.id} ${d.name} (agendada ${d.scheduledAt ?? "?"}): ${d.reason}`);
+  }
+  lines.push(
+    `   Reaplicar o HTML atual (suspende, troca o HTML e reagenda no mesmo horário, com guarda de destinatários): ` +
+      `\`${dryRunCmd}\` (dry-run) e depois o mesmo comando com \`--apply\`.`,
+  );
+  return lines;
 }
 
 /**
@@ -934,6 +984,20 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     // produto vence até lá ou se a agenda já aponta outro snippet.
     const boxWarning = deps.readProdutoBoxWarning?.(cycle, sendDate);
     if (boxWarning) report.note(`⚠️  ${boxWarning}`);
+    // #15077: o HTML das campanhas já na fila (agendadas em rodadas
+    // anteriores) congela na criação; troca de box/draft depois disso não
+    // chega a elas. Checagem só de leitura, ANTES dos retornos antecipados
+    // (onda já existe, fila insuficiente...) para valer também nos dias em
+    // que esta rodada não monta onda — foi o caso das ondas pré-agendadas do
+    // 2611-12. Custa a listagem paginada + 1 GET por campanha do ciclo na
+    // fila (~10 req do balde de 100/h). Só avisa.
+    if (deps.checkQueuedHtmlDrift) {
+      try {
+        for (const line of queuedHtmlDriftReportLines(cycle, deps.checkQueuedHtmlDrift(cycle))) report.note(line);
+      } catch (e) {
+        report.note(`⚠️  checagem do HTML das campanhas na fila (#15077) falhou: ${(e as Error).message} — seguindo sem ela.`);
+      }
+    }
 
     // #5058 — retry com backoff em vez de `step()`: `clarice-plan-wave.ts`
     // sinaliza exit code 3 quando o dashboard falha por rate limit (429/503)

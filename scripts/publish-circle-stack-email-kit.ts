@@ -87,6 +87,7 @@ import {
 } from "./lib/intentional-error-scrub.ts";
 import { readUtf8WithContext } from "./lib/read-file-with-context.ts"; // #12554
 import { withApoioPrefFooter } from "./lib/apoio-preferencias-store.ts"; // #14537
+import { KIT_STACK_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
 import {
   STACK_EMAIL_NIVEIS,
   STACK_EMAIL_TAG_SYNC_COMMAND,
@@ -210,7 +211,7 @@ export function readStackEmailRecord(path: string): RecordRead {
 
 /** Pura: nome interno do broadcast no painel do Kit (único por ciclo, serve pra achar órfão). */
 export function buildStackEmailDescription(cycle: string): string {
-  return `diar.ia.br Stack — ${cycle} (apoio Núcleo)`;
+  return `${KIT_STACK_DESCRIPTION_PREFIX}${cycle} (apoio Núcleo)`;
 }
 
 /**

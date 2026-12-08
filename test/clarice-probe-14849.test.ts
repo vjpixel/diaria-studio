@@ -14,6 +14,7 @@
  * A Clarice nunca é chamada ao vivo (fetch mockado).
  */
 
+import "./_helpers/clarice-probe-on.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -290,8 +291,10 @@ describe("kill switch da sonda (#14849, review da PR #14892)", () => {
     }
   });
 
-  it("o platform.config.json do repo declara clarice_probe com a sonda ligada", () => {
-    assert.deepEqual(clariceProbeSwitch({ env: {} }), { enabled: true });
+  it("o platform.config.json do repo declara clarice_probe com enabled booleano", () => {
+    // Ligada ou desligada é escolha do editor; o CI não trava o kill switch.
+    const cfg = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8"));
+    assert.equal(typeof cfg.clarice_probe?.enabled, "boolean");
   });
 
   it("runClariceRest da retro respeita o switch quando probe é omitido", async () => {

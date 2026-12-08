@@ -24,6 +24,7 @@ import type { ApoioNivel } from "./shared/apoio-nivel-types.ts";
 import type { CreateBroadcastInput, KitSubscriberFilter } from "./kit-broadcasts.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./shared/apoio-preview-text.ts";
 import { MANUAL_DE_BOLSO_NIVEIS } from "./shared/manual-de-bolso.ts";
+import { KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX } from "./shared/kit-extra-send.ts"; // #15079
 import { verifyDiariaAudienceFilter } from "./kit-diaria-audience.ts";
 
 export type ManualDeBolsoPublico = "guia" | "hora-pratica";
@@ -114,7 +115,7 @@ export function buildManualDeBolsoBroadcastInput(opts: {
     subject,
     content: opts.html,
     preview_text: APOIO_EXCLUSIVE_PREVIEW_TEXT,
-    description: `diar.ia.br Manual de Bolso — ${opts.aamm} (${opts.publico})`,
+    description: `${KIT_MANUAL_DE_BOLSO_DESCRIPTION_PREFIX}${opts.aamm} (${opts.publico})`,
     send_at: null,
     subscriber_filter: opts.filter,
     public: false,
