@@ -73,6 +73,7 @@ import {
   CLARICE_PROBE_TEXT,
   judgeMcpProbe,
   clariceProbeSwitch,
+  clariceProbeSkippedWarning,
   type RetryPolicy,
   DEFAULT_RETRY_POLICY,
 } from "./lib/diaria/clarice-correct-engine.ts";
@@ -307,14 +308,27 @@ export async function runClariceRest(
  * sugestões é o serviço respondendo sem revisar, e vira `clarice: "falhou"`
  * (texto humanizado mantido), nunca "resumos sem erro". Sonda ausente com item
  * a corrigir é erro de uso (lança): o lote não prova revisão nenhuma.
+ *
+ * #15078: o kill switch da sonda (`CLARICE_PROBE=off` / `clarice_probe.enabled:
+ * false`, o mesmo do REST) também vale aqui: desligado, a sonda não é exigida
+ * nem julgada, com aviso no stderr. `opts.probe` sobrepõe o switch (teste).
  */
 export function runClariceMcp(
   data: WeeklySummariesFile,
   byUrl: Record<string, unknown>,
+  opts: { probe?: boolean; warn?: (msg: string) => void } = {},
 ): { ok: true; applied: number; skipped: number } | { ok: false; reason: string } {
   requireHumanized(data);
   const pending = data.items.filter((it) => !isFinalized(it));
-  if (pending.length > 0) {
+  let probeOn = opts.probe;
+  if (probeOn === undefined) {
+    const sw = clariceProbeSwitch();
+    probeOn = sw.enabled;
+    if (!sw.enabled && pending.length > 0) {
+      (opts.warn ?? ((m: string) => console.error(m)))(clariceProbeSkippedWarning("weekly-summaries-passes", sw));
+    }
+  }
+  if (pending.length > 0 && probeOn) {
     const verdict = judgeMcpProbe(byUrl[CLARICE_MCP_PROBE_KEY]);
     if (verdict === "missing") {
       throw new Error(

@@ -58,6 +58,7 @@ import { hasFlag, isMainModule, getStringArg, parseArgs } from "./lib/cli-args.t
 import { exitIfArtigoEspecialDescontinuado } from "./lib/artigo-especial-descontinuado.ts"; // #14533
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { APOIO_EXCLUSIVE_PREVIEW_TEXT } from "./lib/shared/apoio-preview-text.ts";
+import { KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX } from "./lib/shared/kit-extra-send.ts"; // #15079
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
   createBroadcast,
@@ -179,7 +180,7 @@ export function readEmailPublished(path: string): ArtigoEspecialEmailPublished |
 /** Nome interno do broadcast no painel do Kit — o Kit não tem campo separado
  *  do assunto, então o identificador do artigo vai na `description`. */
 export function buildArtigoEspecialKitDescription(ano: string, slug: string): string {
-  return `diar.ia.br artigo especial — ${ano}/${slug}`;
+  return `${KIT_ARTIGO_ESPECIAL_DESCRIPTION_PREFIX}${ano}/${slug}`;
 }
 
 /**

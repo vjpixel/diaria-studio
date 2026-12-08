@@ -56,7 +56,7 @@
   },
   "clarice_probe": {
     "enabled": true,
-    "note": "#14849 — sonda de erro conhecido antes do lote REST da Clarice (scripts/clarice-correct.ts e a retro semanal). 0 sugestões na sonda vira exit 3 kind probe_empty e o Stage 2 para. Kill switch para falso positivo da sonda: enabled false aqui (persistente) ou env CLARICE_PROBE=off (por execução); --no-probe segue valendo na CLI direta. Ausente ou malformado = sonda ligada."
+    "note": "#14849 — sonda de erro conhecido antes do lote REST da Clarice (scripts/clarice-correct.ts e a retro semanal). 0 sugestões na sonda vira exit 3 kind probe_empty e o Stage 2 para. Kill switch para falso positivo da sonda: enabled false aqui (persistente) ou env CLARICE_PROBE=off (por execução); --no-probe segue valendo na CLI direta. Desde o #15078 o switch cobre também as sondas do caminho MCP (clarice-filter.ts --probe, merge do clarice-mcp-chunks.ts, weekly-summaries-passes.ts clarice --suggestions): desligado, a sonda é pulada com aviso. Ausente ou malformado = sonda ligada."
   },
   "brevo_diaria": {
     "api_key_env": "BREVO_DIARIA_API_KEY",

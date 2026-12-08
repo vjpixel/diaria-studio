@@ -31,6 +31,9 @@ import { KIT_SEMANAL_FRIO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-e
 import { buildClaudeSemanalDescription } from "../scripts/publish-claude-semanal-kit.ts";
 import { buildStackEmailDescription } from "../scripts/publish-circle-stack-email-kit.ts";
 import { buildApoiadoresKitDescription } from "../scripts/publish-monthly-apoiadores-kit.ts";
+import { buildArtigoEspecialKitDescription } from "../scripts/publish-artigo-especial-kit.ts";
+import { buildManualDeBolsoBroadcastInput } from "../scripts/lib/manual-de-bolso-channel.ts";
+import { buildTagFilter } from "../scripts/lib/kit-broadcasts.ts";
 
 // Termo acentuado ("análise") de propósito — diferente de HUB_KEYWORD_PATTERNS
 // de produção (sem acento), isso garante que o teste de NFD abaixo realmente
@@ -292,6 +295,43 @@ describe("collectHubSources (#4558 Parte A)", () => {
     assert.deepEqual(rows, []);
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /sem slug resolvível: "Anthropic lança edição real"/);
+  });
+
+  it("regressão #15079: Manual de Bolso e artigo especial acima do piso não acusam 'sem slug resolvível'", () => {
+    // A `description` sai do PRÓPRIO publicador, não de uma string copiada:
+    // se o prefixo mudar lá sem passar por kit-extra-send.ts, o teste quebra.
+    const manual = (publico: "guia" | "hora-pratica") =>
+      buildManualDeBolsoBroadcastInput({
+        aamm: "2612",
+        publico,
+        subject: "Manual de Bolso: Claude no dia a dia",
+        html: "<p>x</p>",
+        filter: buildTagFilter(42),
+      });
+    const posts: RawCachedPost[] = [
+      ...(["guia", "hora-pratica"] as const).map((p) => {
+        const input = manual(p);
+        return {
+          title: input.subject,
+          subtitle: input.description,
+          status: "confirmed",
+          publish_date: 1753000000,
+          public: input.public,
+          stats: { email: { recipients: 120 } },
+        } satisfies RawCachedPost;
+      }),
+      {
+        title: "Artigo especial: o que o Claude mudou",
+        subtitle: buildArtigoEspecialKitDescription("2026", "claude-mudou"),
+        status: "confirmed",
+        publish_date: 1753000001,
+        public: false,
+        stats: { email: { recipients: 300 } },
+      },
+    ];
+    const { rows, warnings } = collectHubSources(posts, PATTERN);
+    assert.deepEqual(rows, []);
+    assert.deepEqual(warnings, []);
   });
 
   it("post confirmado e casado sem publish_date vira warning, não drop mudo (e não entra com date vazio)", () => {
