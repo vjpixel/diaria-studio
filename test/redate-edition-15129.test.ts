@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,6 +16,9 @@ import {
   planJsonl,
   planKvCleanup,
   planRedate,
+  PUBLISH_STATE_FILES,
+  RedateApplyError,
+  recoverySteps,
   replaceEditionToken,
   rewriteJsonl,
   runKvCleanup,
@@ -291,4 +294,132 @@ test("CLI: flag desconhecida e falta de --to são erro de uso (2)", async () => 
   const c = captureMain();
   assert.equal(await main(["--from", "261210", "--bogus"], { log: c.log, err: c.err }), 2);
   assert.equal(await main(["--from", "261210"], { log: c.log, err: c.err }), 2);
+});
+
+// ── #15157 ───────────────────────────────────────────────────────────────────
+
+test("#15157: planRedate bloqueia Etapa 5 interrompida (state de publicação sem .step-5-done.json)", () => {
+  for (const rel of PUBLISH_STATE_FILES) {
+    const f = fixture();
+    try {
+      writeFileSync(join(f.src, rel), JSON.stringify({ posts: [] }));
+      const plan = planRedate({ from: "261210", to: "261209", editionsRoot: f.editions, intentionalErrorsPath: f.jsonl });
+      assert.equal(plan.blockers.length, 1, `${rel}: ${plan.blockers.join("\n")}`);
+      assert.ok(plan.blockers[0].includes(rel), plan.blockers[0]);
+      assert.throws(() => applyRedatePlan(plan), /bloqueios/);
+      assert.ok(existsSync(f.src));
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("#15157: os 4 caminhos de state cobrem 05-published e 06-social-published, em _internal/ e na raiz", () => {
+  assert.deepEqual(
+    [...PUBLISH_STATE_FILES].sort(),
+    ["05-published.json", "06-social-published.json", "_internal/05-published.json", "_internal/06-social-published.json"],
+  );
+});
+
+test("#15157: CLI --apply com state de publicação sai 1 sem tocar KV nem disco", async () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.src, "_internal", "06-social-published.json"), "{}");
+    const m = mockKv({ "correct:261210": "B" });
+    const c = captureMain();
+    const code = await main(
+      ["--from", "261210", "--to", "261209", "--apply", "--editions-dir", f.editions, "--intentional-errors-jsonl", f.jsonl],
+      { kvFactory: () => m.kv, log: c.log, err: c.err },
+    );
+    assert.equal(code, 1);
+    assert.deepEqual(m.deleted, []);
+    assert.ok(existsSync(f.src));
+    assert.match(c.out.join("\n"), /06-social-published\.json/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+/** fsOps que falha no rename da PASTA da edição (o caso Drive/OneDrive). */
+function failingFolderRename(srcDir: string) {
+  return {
+    renameSync: (a: string, b: string) => {
+      if (a === srcDir) throw new Error("EBUSY: resource busy or locked");
+      renameSync(a, b);
+    },
+    writeFileSync: (p: string, d: string, e: "utf8") => writeFileSync(p, d, e),
+  };
+}
+
+test("#15157: applyRedatePlan com rename falhando lança RedateApplyError com o progresso parcial", () => {
+  const f = fixture();
+  try {
+    const plan = planRedate({ from: "261210", to: "261209", editionsRoot: f.editions, intentionalErrorsPath: f.jsonl });
+    let caught: unknown;
+    try {
+      applyRedatePlan(plan, failingFolderRename(f.src));
+    } catch (e) {
+      caught = e;
+    }
+    assert.ok(caught instanceof RedateApplyError, String(caught));
+    assert.equal(caught.step, "rename");
+    assert.equal(caught.partial.renamed, false);
+    assert.equal(caught.partial.quarantined, 2);
+    assert.ok(caught.partial.filesRewritten > 0);
+    assert.equal(caught.partial.jsonlLines, 0);
+    assert.match(recoverySteps(plan, caught).join("\n"), /--apply --skip-kv/);
+
+    // O plano refeito sobre o disco meio migrado conclui com --skip-kv.
+    const again = planRedate({ from: "261210", to: "261209", editionsRoot: f.editions, intentionalErrorsPath: f.jsonl });
+    assert.deepEqual(again.blockers, []);
+    assert.deepEqual(again.quarantine, []);
+    assert.deepEqual(again.textEdits, []);
+    applyRedatePlan(again);
+    assert.ok(existsSync(join(f.editions, "2612", "261209")));
+    assert.ok(!existsSync(f.src));
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("#15157: recoverySteps depois do rename aponta só o JSONL", () => {
+  const f = fixture();
+  try {
+    const plan = planRedate({ from: "261210", to: "261209", editionsRoot: f.editions, intentionalErrorsPath: f.jsonl });
+    const err = new RedateApplyError(
+      "jsonl",
+      { filesRewritten: 3, replacements: 3, quarantined: 2, jsonlLines: 0, renamed: true },
+      new Error("EPERM"),
+    );
+    const steps = recoverySteps(plan, err).join("\n");
+    assert.match(steps, /intentional-errors\.jsonl, linha\(s\) 2/);
+    assert.doesNotMatch(steps, /--skip-kv/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test("#15157: CLI --apply com rename falhando sai 1 e imprime o que foi feito (KV incluso) e os passos para concluir", async () => {
+  const f = fixture();
+  try {
+    const m = mockKv({ "correct:261210": "B" });
+    const c = captureMain();
+    const code = await main(
+      ["--from", "261210", "--to", "261209", "--apply", "--editions-dir", f.editions, "--intentional-errors-jsonl", f.jsonl],
+      { kvFactory: () => m.kv, log: c.log, err: c.err, applyFs: failingFolderRename(f.src) },
+    );
+    const out = c.out.join("\n");
+    assert.equal(code, 1, out);
+    assert.deepEqual(m.deleted, ["correct:261210"]);
+    assert.match(out, /falha no passo "rename"/);
+    assert.match(out, /JÁ foi feito: KV apagado \(correct:261210\)/);
+    assert.match(out, /pasta ainda em/);
+    assert.match(out, /Para concluir:/);
+    assert.match(out, /--apply --skip-kv/);
+    // nextSteps do plano saem mesmo na falha (antes não eram impressos).
+    assert.match(out, /close-poll\.ts --edition 261209/);
+    assert.match(out, /upload-images-public\.ts/);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });

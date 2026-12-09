@@ -76,28 +76,47 @@ const FENCE_RE = /^\s{0,3}(```|~~~)/;
  * Texto do prompt sem o material COLADO, que não é instrução do coordenador
  * (#15123): blocos cercados (```/~~~), citação (`> …`), linha de diff
  * (`+Co-Authored-By…`/`-Co-Authored-By…`, sem espaço depois do sinal; a
- * lista markdown `- …` fica) e linha recuada 4+ espaços ou tab (bloco de
- * código indentado, saída do `git log`). Um corpo de issue ou diff colado com
+ * lista markdown `- …` fica) e bloco de código indentado (linha recuada 4+
+ * espaços ou tab, saída do `git log`). Um corpo de issue ou diff colado com
  * a assinatura de outro modelo não é ditado; a instrução em prosa corrida é.
  * Bloco cercado sem fechamento vai até o fim do texto, como no markdown.
+ *
+ * Recuo só é bloco de código quando ABRE depois de linha vazia, do início do
+ * texto ou de outro material colado, e segue enquanto as linhas continuarem
+ * recuadas (#15158). Colado logo abaixo de prosa ou de item de lista, o recuo
+ * é continuação do texto, como no markdown (bloco indentado não interrompe
+ * parágrafo): uma assinatura ditada dentro de item aninhado de prompt
+ * numerado continua contando.
  */
 export function stripPastedMaterial(text) {
   if (typeof text !== "string" || text.length === 0) return "";
   const kept = [];
   let fence = null;
+  // A linha anterior abre caminho para bloco indentado: início, vazia,
+  // recuo já tratado como código ou outro material colado.
+  let codeMayStart = true;
   for (const line of text.split(/\r?\n/)) {
     const f = FENCE_RE.exec(line);
     if (fence) {
       if (f && f[1] === fence) fence = null;
+      codeMayStart = true;
       continue;
     }
     if (f) {
       fence = f[1];
       continue;
     }
-    if (/^\s{0,3}>/.test(line)) continue;
-    if (/^[+-]\S/.test(line)) continue;
-    if (/^( {4,}|\t)/.test(line)) continue;
+    if (/^\s{0,3}>/.test(line) || /^[+-]\S/.test(line)) {
+      codeMayStart = true;
+      continue;
+    }
+    if (/^\s*$/.test(line)) {
+      codeMayStart = true;
+      kept.push(line);
+      continue;
+    }
+    if (/^( {4,}|\t)/.test(line) && codeMayStart) continue;
+    codeMayStart = false;
     kept.push(line);
   }
   return kept.join("\n");

@@ -39,7 +39,7 @@ Re-ler `newsletter_url`/`social_preview_url` desses JSONs (a URL muda quando hou
 
 **Marcador de apresentação do gate (#7982, minutos de toque) — fail-soft, nunca bloqueia.** Logo antes de CADA apresentação do resumo (a 1ª e cada re-apresentação após `ajustar`), rodar `npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 4 --agent orchestrator --level info --message "gate revisao: apresentado"`. Junto com o `gate revisao response: ...` abaixo, é o que `scripts/derive-touch-minutes.ts` usa pra derivar minutos de edição/sign-off por edição. Erro do comando = ignorar e seguir.
 
-**Blocos de newsletter (#14917), antes de CADA apresentação:** gravar o resumo montado em `_internal/04-gate-presentation.md` e rodar `npx tsx scripts/lib/stage4-newsletter-blocks.ts check --edition-dir {EDITION_DIR}`. Exit 1: colar os blocos do `render` e repetir. Ver `context/newsletter-intake-gate.md`.
+**Blocos de newsletter (#14917), antes de CADA apresentação:** gravar o resumo montado em `_internal/04-gate-presentation.md` e rodar `npx tsx scripts/lib/stage4-newsletter-blocks.ts check --edition-dir {EDITION_DIR}`. Exit 1: colar os blocos do `render` e repetir. Ver `context/newsletter-intake-gate.md`. **Banner da Clarice (#15133):** com a Clarice pendente, o `render` traz `{clarice_unavailable_block}` (literal, topo do resumo); sem ele o `check` sai 1. Loga `warn` `gate_clarice_unavailable`. Não bloqueia a aprovação.
 
 **Marcador de `gate_at` (#8866) — fail-soft, nunca bloqueia.** Junto com o marcador acima, gravar/atualizar `gate_at` do Stage 4 (usado por `pipeline_ms` — tempo do pipeline até o gate, excluindo a espera pela resposta do editor):
 ```bash
@@ -53,6 +53,8 @@ Apresentar ao editor numa visualização limpa:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📋 REVISÃO EDITORIAL — Edição {AAMMDD}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{clarice_unavailable_block}
 
 {generic_study_questions_block}
 
