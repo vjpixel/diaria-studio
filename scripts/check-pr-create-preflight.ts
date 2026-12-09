@@ -107,9 +107,16 @@ async function invariantsStatus(root: string): Promise<InvariantsDocStatus> {
 /** Ambiente pelo qual o hook pode repassar o `session_id` do payload (#15122). */
 export const PREFLIGHT_SESSION_ID_ENV = "DIARIA_PREFLIGHT_SESSION_ID";
 
-/** Teto por chamada do `gh` e do conjunto, dentro dos 45 s que o hook dá ao CLI. */
-const GH_CALL_TIMEOUT_MS = 10_000;
-const GH_TOTAL_BUDGET_MS = 20_000;
+/**
+ * Teto por chamada do `gh` e do conjunto. O hook mata o CLI aos 45 s e aí perde
+ * TODAS as checagens, então o conjunto também encolhe com o tempo que o processo
+ * já gastou: nenhuma chamada passa de `GH_PROCESS_DEADLINE_MS` de uptime.
+ */
+const GH_CALL_TIMEOUT_MS = 6_000;
+const GH_TOTAL_BUDGET_MS = 10_000;
+const GH_PROCESS_DEADLINE_MS = 30_000;
+/** Menos que isso não dá para o `gh` responder: vira aviso sem chamar. */
+const GH_MIN_CALL_MS = 1_000;
 
 /** I/O da conferência de claims (#15122), injetável no teste. */
 export interface ClaimCheckDeps {
@@ -127,6 +134,8 @@ export interface ClaimCheckDeps {
   fetchComments: (issue: number, timeoutMs: number) => unknown;
   endedSessions: (repoRoot: string) => ReadonlyMap<string, string>;
   now: () => number;
+  /** Tempo já gasto pelo processo do preflight, em ms. */
+  elapsedMs: () => number;
 }
 
 const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
@@ -149,6 +158,8 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
       encoding: "utf8",
       windowsHide: true,
       timeout: timeoutMs,
+      // SIGTERM ignorado deixaria o spawnSync preso além do teto.
+      killSignal: "SIGKILL",
       maxBuffer: 16 * 1024 * 1024,
     });
     if (r.error) throw new Error(`gh não rodou: ${r.error.message}`);
@@ -159,6 +170,7 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
   },
   endedSessions: (repoRoot) => endedSessionsFromLifecycle(readSessionLifecycleEvents(repoRoot)),
   now: Date.now,
+  elapsedMs: () => process.uptime() * 1000,
 });
 
 /**
@@ -201,6 +213,7 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
     }
 
     const start = deps.now();
+    const budget = Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs());
     const lookups: IssueClaimLookup[] = [];
     for (const issue of issues) {
       const holders: ClaimHolder[] = [];
@@ -215,8 +228,8 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
           errors.push(`session-registry: ${(e as Error).message.slice(0, 200)}`);
         }
       }
-      const left = GH_TOTAL_BUDGET_MS - (deps.now() - start);
-      if (left <= 0) {
+      const left = budget - (deps.now() - start);
+      if (left < GH_MIN_CALL_MS) {
         errors.push("comentário diaria-claim não lido: tempo do preflight esgotado");
       } else {
         try {

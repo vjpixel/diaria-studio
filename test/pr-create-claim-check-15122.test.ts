@@ -43,6 +43,7 @@ function deps(over: Partial<ClaimCheckDeps> = {}): ClaimCheckDeps {
     fetchComments: () => [],
     endedSessions: () => new Map(),
     now: () => NOW,
+    elapsedMs: () => 0,
     ...over,
   };
 }
@@ -210,6 +211,34 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
     }));
     assert.deepEqual(r.deny, []);
     assert.match(r.warn.join(), /#2 não conferida \(comentário diaria-claim não lido: tempo do preflight esgotado\)/);
+  });
+
+  it("teto do gh encolhe com o tempo já gasto pelo preflight", () => {
+    const timeouts: number[] = [];
+    const fetchComments = (_issue: number, timeoutMs: number) => {
+      timeouts.push(timeoutMs);
+      return [];
+    };
+    const branch = () => "overnight/batch-x";
+    checkPrClaims("Closes #1", deps({ branch, fetchComments }));
+    checkPrClaims("Closes #1", deps({ branch, fetchComments, elapsedMs: () => 27_000 }));
+    assert.deepEqual(timeouts, [6_000, 3_000]);
+  });
+
+  it("preflight já lento: não chama o gh (o hook mataria o CLI), mas mantém o registro", () => {
+    let called = false;
+    const r = checkPrClaims("Closes #15090", deps({
+      envSessionId: () => INTERATIVA,
+      elapsedMs: () => 40_000,
+      registryHolder: () => ({ sessionId: OVERNIGHT, kind: "overnight" }),
+      fetchComments: () => {
+        called = true;
+        return [];
+      },
+    }));
+    assert.equal(called, false);
+    assert.equal(r.deny.length, 1);
+    assert.match(r.warn.join(), /tempo do preflight esgotado/);
   });
 });
 
