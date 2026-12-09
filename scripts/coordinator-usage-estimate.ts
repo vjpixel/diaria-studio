@@ -80,6 +80,7 @@ import {
 import { findTranscript } from "./lib/effective-model-probe.ts";
 import { editionMatches, resolveEmitterEdition } from "./lib/overnight-round-edition.ts";
 import { readRunLogLines } from "./lib/run-log-segments.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
 
 /** Kinds que têm coordenador e emitem `coordinator_tokens_estimate`. */
 export const COORDINATOR_KINDS = ["overnight", "develop", "continuo"] as const;
@@ -342,11 +343,14 @@ function main(): void {
   const edition = resolved.edition;
   const phase = values.phase ?? "checkpoint";
   const sessionId = values["session-id"] ?? currentSessionId(process.env);
+  // #15121: run-log do checkout principal, mesmo com o cwd preso num worktree.
+  const rootDir = resolveMainCheckoutRoot();
   const result = estimateCoordinatorUsage({
     edition,
     agent,
     sinceIso: values.since,
     sessionId,
+    rootDir,
   });
   const details = estimateToDetails(result, phase, sessionId);
   if (flags.has("dry-run")) {
@@ -360,7 +364,7 @@ function main(): void {
     level: "info",
     message: COORDINATOR_ESTIMATE_MESSAGE,
     details,
-  });
+  }, rootDir);
   console.log(
     result.status === "ok"
       ? `✓ ${COORDINATOR_ESTIMATE_MESSAGE} gravado: phase="${phase}" tokens=${details.tokens} (cumulativo ${details.cumulative_tokens}, source ${details.source})`

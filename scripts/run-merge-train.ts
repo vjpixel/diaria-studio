@@ -111,23 +111,13 @@ import { backfillPlanTimeline } from "./backfill-overnight-timeline.ts";
 import { spawnGhSync } from "./lib/shared/gh-run.ts";
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { existsSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { readGitCommonDir } from "./lib/main-checkout-root.ts";
 import { recordTrainMergedTimeline } from "./lib/overnight-unit-timeline.ts";
 import { evaluateGitIdentity, formatGitIdentityProblem, readGitIdentity } from "./lib/git-identity-guard.ts";
 
 const DEFAULT_MAX_BATCH_SIZE = 3; // "K não deve ser grande. Começar em 3." — issue #6300
 const VALID_KINDS = ["overnight", "develop", "continuo"] as const;
 
-/** `git rev-parse --path-format=absolute --git-common-dir` no `cwd`; `null` se falhar. */
-export function readGitCommonDir(cwd: string): string | null {
-  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 10_000,
-  });
-  const out = typeof r.stdout === "string" ? r.stdout.trim() : "";
-  return r.status === 0 && out ? out : null;
-}
 
 /**
  * Caminho do `--report` resolvido contra a RAIZ DO CHECKOUT PRINCIPAL (#12458).

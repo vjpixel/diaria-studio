@@ -24,6 +24,7 @@
 import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
 import { isMainModule, parseArgs } from "./cli-args.ts";
 import { readPlanJson } from "./plan-safe-backup.ts";
+import { resolveAgainstMainCheckout } from "./main-checkout-root.ts";
 
 /** Exit do `wait-pr-checks.sh` pra "ainda em fila de runner" (#10578). */
 export const QUEUE_EXIT_CODE = 7;
@@ -95,7 +96,8 @@ function main(): void {
     return;
   }
   try {
-    const decision = applyQueueReawait(values.plan, pr, exitCode);
+    // #15121: relativo resolve contra o checkout principal, não contra o worktree do cwd.
+    const decision = applyQueueReawait(resolveAgainstMainCheckout(values.plan), pr, exitCode);
     console.log(JSON.stringify(decision));
     if (decision.action === "give-up") process.exitCode = 3;
   } catch (e) {
