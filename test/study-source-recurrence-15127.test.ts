@@ -143,9 +143,9 @@ test("#15127 preset dedup: CLI roda só as regras de repetição e rejeita prese
     const dir = join(root, "2612", "261210");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "02-reviewed.md"), RADAR_MD);
-    const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/check-invariants.ts", "--preset", "dedup", "--edition-dir", dir], {
-      encoding: "utf8", env: { ...process.env, DIARIA_PROJECT_ROOT: root },
-    });
+    // Só confere `rules_run`: as regras de repetição leem `data/editions` do
+    // próprio repo quando montado, e o resultado delas não entra na asserção.
+    const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/check-invariants.ts", "--preset", "dedup", "--edition-dir", dir], { encoding: "utf8" });
     const report = JSON.parse(r.stdout);
     assert.deepEqual([...report.rules_run].sort(), [...DEDUP_PRESET_RULES].sort());
     const bad = spawnSync(process.execPath, ["--import", "tsx", "scripts/check-invariants.ts", "--preset", "nope", "--edition-dir", dir], { encoding: "utf8" });

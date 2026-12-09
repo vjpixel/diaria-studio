@@ -1649,7 +1649,8 @@ async function main(): Promise<void> {
 
   // #11763: MESMO ESTUDO/RELATÓRIO — item novo (destaque ou pool) que cobre,
   // via imprensa, um estudo já publicado nos últimos 30 dias (mesmo
-  // publicador + documento + número-chave; caso 261103 CNN × D1 261020).
+  // publicador + documento + número-chave, relatório nomeado ou ano-horizonte
+  // institucional, #15127; caso 261103 CNN × D1 261020).
   // Compara contra o TEXTO publicado (02-reviewed.md), onde estão os números
   // do relatório — título sozinho não carrega. Só sinaliza; o gate 4 repete o
   // aviso pela invariante `study-source-recurrence` sobre o arquivo final.
