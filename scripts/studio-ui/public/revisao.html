@@ -59,7 +59,10 @@
       <!-- #9673: pergunta explícita sim/não por item 🔎 (estudo/case genérico
            em modo sombra). No topo, antes do checklist: sem clique = "não
            lido", nunca concordância. Render em rv-gate.js. -->
-      <div id="rv-gate-generic-study" class="rv-gate-generic-study" role="region" aria-label="Responda: estudo/case genérico" hidden></div>
+      <!-- #15163: banner "a Clarice não revisou esta edição" (#15133), o mesmo
+           do gate no terminal. Aviso forte no topo, não bloqueia aprovar. -->
+      <div id="rv-gate-clarice" class="rv-gate-clarice" role="alert" hidden></div>
+      <div id="rv-gate-generic-study"class="rv-gate-generic-study" role="region" aria-label="Responda: estudo/case genérico" hidden></div>
       <div id="rv-gate-checklist" class="rv-gate-checklist"></div>
       <div id="rv-gate-body" class="rv-gate-body" hidden>
         <details class="rv-gate-section" open>

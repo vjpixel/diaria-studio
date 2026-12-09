@@ -160,3 +160,19 @@
 .rv-gate-gs-btn[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
 .rv-gate-gs-state { color: var(--ink); }
 .rv-gate-gs-row.nao_lido .rv-gate-gs-state { font-weight: 700; color: var(--status-warn-ink); }
+
+/* #15163: banner da Clarice (#15133) — aviso forte no topo, não bloqueia. */
+.rv-gate-clarice {
+  padding: 0.6rem 0.75rem;
+  border: 2px solid var(--status-warn, var(--ink));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--status-warn, var(--ink)) 18%, transparent);
+}
+.rv-gate-clarice-text {
+  margin: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
