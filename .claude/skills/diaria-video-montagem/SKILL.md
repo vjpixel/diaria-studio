@@ -17,7 +17,7 @@ Com `porVideo.horizontal.trechoCompartilhar` no roteiro, o `build` grava `_inter
 
 ## Argumentos
 
-- `AAMMDD` — opcional. Sem ele, assumir D+1 com o banner padrão do `CLAUDE.md` (`Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.`) e seguir; os scripts recebem sempre a data explícita.
+- `AAMMDD` — opcional. Sem ele, assumir D+1 de `npx tsx scripts/edition-date.ts --banner` (nunca da data do contexto, que é UTC e entre 21h e 00h BRT dá D+2, #15128) com o banner padrão do `CLAUDE.md` (`Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.`) e seguir; os scripts recebem sempre a data explícita.
 
 ## Fluxo do dia, arquivos e retomada
 
