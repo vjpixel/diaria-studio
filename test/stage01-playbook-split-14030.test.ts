@@ -36,7 +36,7 @@ const S1_FALLBACK = "orchestrator-stage-1-fallback.md";
 // Medido no #14030 + ~5-7% de folga. Antes: 71.042 (stage 0) e 81.422 (stage 1).
 const BYTE_BUDGET: Record<string, number> = {
   [S0_MAIN]: 21_500,
-  [S0_REPLIES]: 17_700,
+  [S0_REPLIES]: 18_500, // #15130: checagem de rascunho pendente (list_drafts)
   [S0_FALLBACK]: 39_500,
   [S1_MAIN]: 44_000,
   [S1_FALLBACK]: 46_500,

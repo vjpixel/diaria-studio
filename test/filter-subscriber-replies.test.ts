@@ -20,6 +20,7 @@ import {
   isTrivialReply,
   normalizeSubject,
   isAutomatedSubject,
+  partitionRepliesForDrafting,
   DROPPED_BY_TO_SAMPLE_MAX,
 } from "../scripts/filter-subscriber-replies.ts";
 import { collectBrevoDiariaSubjects, collectOnboardingSubjects } from "../scripts/lib/campaign-reply-subjects.ts";
@@ -252,6 +253,49 @@ describe("filterSubscriberReplies (#1797)", () => {
     assert.equal(replies.length, 2, "não remove do array — só sinaliza, análogo a trivial");
     assert.equal(replies.find((r) => r.thread_id === "1")?.alreadyRepliedByEditor, true);
     assert.equal(replies.find((r) => r.thread_id === "2")?.alreadyRepliedByEditor, false);
+  });
+
+  // ── #15130: thread com rascunho não enviado não ganha outro rascunho ──
+
+  it("#15130: thread com hasPendingDraft sai de draftable (execuções sucessivas não acumulam rascunho)", () => {
+    const threads = [
+      { thread_id: "viu", subject: "Re: Viu meu pedido?", from: "leitor@x.com", body: "Viu meu pedido? Preciso da resposta.", hasPendingDraft: true },
+      { thread_id: "nova", subject: "Re: y", from: "leitor2@x.com", body: "Tenho uma pergunta sobre o D1." },
+    ];
+    const p = partitionRepliesForDrafting(filterSubscriberReplies(threads).replies);
+    assert.deepEqual(p.draftable.map((r) => r.thread_id), ["nova"]);
+    assert.deepEqual(p.pendingDraft.map((r) => r.thread_id), ["viu"]);
+  });
+
+  it("#15130: grupos mutuamente exclusivos — trivial > SENT > rascunho pendente", () => {
+    const p = partitionRepliesForDrafting([
+      { thread_id: "a", from: "a@x.com", trivial: true, alreadyRepliedByEditor: true, hasPendingDraft: true },
+      { thread_id: "b", from: "b@x.com", trivial: false, alreadyRepliedByEditor: true, hasPendingDraft: true },
+      { thread_id: "c", from: "c@x.com", trivial: false, hasPendingDraft: true },
+      { thread_id: "d", from: "d@x.com", trivial: false, hasPendingDraft: false },
+    ]);
+    assert.deepEqual(
+      [p.trivial, p.alreadyReplied, p.pendingDraft, p.draftable].map((g) => g.map((r) => r.thread_id)),
+      [["a"], ["b"], ["c"], ["d"]],
+    );
+  });
+
+  it("#15130: CLI não lista a thread com rascunho como rascunhável e a nomeia no resumo", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fsr-15130-"));
+    const inPath = join(dir, "in.json");
+    writeFileSync(
+      inPath,
+      JSON.stringify([
+        { thread_id: "viu", subject: "Re: Viu meu pedido?", from: "leitor@x.com", body: "Viu meu pedido? Preciso da resposta.", hasPendingDraft: true },
+      ]),
+    );
+    const res = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath], {
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(JSON.parse(res.stdout).replies[0].hasPendingDraft, true, "passthrough no JSON");
+    assert.match(res.stderr, /🗂️ 1 thread\(s\) com rascunho já existente .*leitor@x\.com — "Re: Viu meu pedido\?"/);
+    assert.doesNotMatch(res.stderr, /^  leitor@x\.com — /m, "não aparece na lista de rascunháveis");
   });
 });
 

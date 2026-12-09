@@ -64,6 +64,10 @@
  *    `trivial` — não remove do array (o crédito de erro intencional ainda
  *    roda), só sinaliza pro consumidor pular a criação de rascunho
  *    duplicado.
+ *  - `hasPendingDraft` (#15130, opcional no input, passthrough): `true`
+ *    quando a thread já tem rascunho não enviado (o playbook calcula com
+ *    `list_drafts`, já que `get_thread` omite rascunhos). Mesmo tratamento
+ *    de `alreadyRepliedByEditor`; partição em `partitionRepliesForDrafting`.
  *
  * Uso:
  *   npx tsx scripts/filter-subscriber-replies.ts --in captured-replies.json [--campaign-subjects extra.json] [--exclude-captured a.json[,b.json]]
@@ -148,6 +152,12 @@ export interface CapturedReply {
    * `get_thread`. Passthrough: preservado em `replies[]` pra o consumidor
    * decidir pular a criação de rascunho duplicado (ver docstring do módulo). */
   alreadyRepliedByEditor?: boolean;
+  /** #15130: `true` quando a thread já tem um RASCUNHO não enviado na caixa
+   * do editor — calculado pelo caller com `list_drafts` (o `get_thread` omite
+   * rascunhos, então o `alreadyRepliedByEditor` não os vê). Passthrough, como
+   * `alreadyRepliedByEditor`: thread já atendida, sem rascunho novo (ver
+   * `partitionRepliesForDrafting`). */
+  hasPendingDraft?: boolean;
   /** #4095: `true` quando o corpo (limpo de citação/assinatura) não tem
    * substância — ver docstring do módulo. Ausente no input; preenchido por
    * `filterSubscriberReplies`. */
@@ -925,6 +935,37 @@ export function filterSubscriberReplies(
   };
 }
 
+/** Partição de `replies[]` pelo passo 4.6 de §0-replies. */
+export interface RepliesDraftPartition {
+  /** Rascunho novo de resposta pessoal. */
+  draftable: CapturedReply[];
+  /** #4095: corpo sem substância. */
+  trivial: CapturedReply[];
+  /** #8997: thread com resposta SENT do editor. */
+  alreadyReplied: CapturedReply[];
+  /** #15130: thread com rascunho não enviado (de uma passada anterior). */
+  pendingDraft: CapturedReply[];
+}
+
+/**
+ * #15130: decide quais replies ganham rascunho novo. Grupos mutuamente
+ * exclusivos, nessa precedência: trivial > já respondida (SENT) > rascunho
+ * pendente > rascunhável. Sem a checagem de rascunho pendente, cada execução
+ * de §0-replies criava mais um rascunho na mesma thread (3 rascunhos em
+ * "Re: Viu meu pedido?", 01 a 08/12/2026). A exceção do sorteio (acerto do
+ * erro intencional sempre ganha rascunho) é decidida no playbook, não aqui.
+ */
+export function partitionRepliesForDrafting(replies: readonly CapturedReply[]): RepliesDraftPartition {
+  const out: RepliesDraftPartition = { draftable: [], trivial: [], alreadyReplied: [], pendingDraft: [] };
+  for (const r of replies) {
+    if (r.trivial) out.trivial.push(r);
+    else if (r.alreadyRepliedByEditor) out.alreadyReplied.push(r);
+    else if (r.hasPendingDraft) out.pendingDraft.push(r);
+    else out.draftable.push(r);
+  }
+  return out;
+}
+
 /**
  * #14713: mesma proteção SENT da diária; demais classes seguem só na triagem.
  * #14764: o que o ledger já registra como rascunhado também fica de fora.
@@ -1208,11 +1249,12 @@ function main(): void {
   }
   console.log(JSON.stringify(result, null, 2));
   if (result.replies.length > 0) {
-    // #8997: as duas contagens são mutuamente exclusivas (trivial tem
-    // prioridade quando ambas batem) — nunca somam mais que result.replies.length.
-    const trivialCount = result.replies.filter((r) => r.trivial).length;
-    const alreadyRepliedCount = result.replies.filter((r) => !r.trivial && r.alreadyRepliedByEditor).length;
-    const draftable = result.replies.filter((r) => !r.trivial && !r.alreadyRepliedByEditor);
+    // #8997/#15130: contagens mutuamente exclusivas (precedência em
+    // partitionRepliesForDrafting) — nunca somam mais que result.replies.length.
+    const partition = partitionRepliesForDrafting(result.replies);
+    const trivialCount = partition.trivial.length;
+    const alreadyRepliedCount = partition.alreadyReplied.length;
+    const draftable = partition.draftable;
     console.error(
       `\n📬 ${result.replies.length} de ${result.total} thread(s) são respostas de assinante — rascunhar resposta pessoal (NUNCA enviar):`,
     );
@@ -1229,6 +1271,13 @@ function main(): void {
     // (duplicaria), mas nunca sumir em silêncio.
     if (alreadyRepliedCount > 0) {
       console.error(`  ✅ ${alreadyRepliedCount} resposta(s) já respondida(s) pelo editor ignorada(s) (sem rascunho duplicado)`);
+    }
+    // #15130: thread com rascunho não enviado — já atendida, nomeada no resumo.
+    if (partition.pendingDraft.length > 0) {
+      console.error(
+        `  🗂️ ${partition.pendingDraft.length} thread(s) com rascunho já existente (sem rascunho duplicado): ` +
+          partition.pendingDraft.map((r) => `${r.from} — "${(r.subject ?? "").slice(0, 60)}"`).join("; "),
+      );
     }
   }
   // #9792: excluídas por já terem passado pela captura anterior.
