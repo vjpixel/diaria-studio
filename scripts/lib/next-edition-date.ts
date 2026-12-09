@@ -39,6 +39,16 @@ export function nextEditionDate(now: Date = new Date()): string {
   return toAammdd(tomorrowParts);
 }
 
+/**
+ * Data de HOJE no fuso America/Sao_Paulo, formato AAMMDD (#15128). Atalho
+ * secundário que algumas skills oferecem junto do D+1; nunca derivar "hoje"
+ * da data do contexto do agente, que vem em UTC e entre 21h e 00h BRT já
+ * mostra o dia seguinte.
+ */
+export function todayEditionDate(now: Date = new Date()): string {
+  return toAammdd(datePartsInTz(now, BRT_TIMEZONE));
+}
+
 // ---------------------------------------------------------------------------
 // Helpers (exportados para teste)
 // ---------------------------------------------------------------------------
