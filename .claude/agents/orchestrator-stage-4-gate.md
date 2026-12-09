@@ -169,7 +169,7 @@ NEWS_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDIT
 SOCIAL_PID=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('{EDITION_DIR}/_internal/05-social-preview.json','utf8')).social_preview_url_pid||'')}catch(e){}")
 [ -n "$SOCIAL_PID" ] && npx tsx scripts/serve-preview.ts --stop-pid "$SOCIAL_PID"
 ```
-Best-effort — `serve-preview.ts --stop-pid` já não é fatal quando o PID não existe mais (processo já morto, sessão reiniciada); nunca bloquear o encerramento do gate por causa disso. Mesma regra vale pro fechamento de aba acima (passos 1-3). **Artifacts (#6003) não fazem parte deste teardown** — diferente do preview local, existem justamente pra sobreviver ao fim da sessão/processo.
+Best-effort: `--stop-pid` com PID morto não é fatal; nunca bloquear o encerramento por isso nem pelo fechamento de aba (passos 1-3). **Artifacts (#6003) não fazem parte deste teardown**: sobrevivem à sessão.
 
 **"editar":** rodar o teardown acima, depois `update-stage-status --stage 4 --status pending`, liberar a trava (`edition-lock.ts release`, #10326) + halt banner. NÃO escrever sentinel. Editor edita localmente (ou via Studio) e re-roda quando pronto (um novo preview local é servido do zero na próxima passada por §4b). Adequado para revisões longas ou fora do terminal.
 
@@ -188,6 +188,8 @@ O editor dita a mudança em linguagem natural (ex: "muda o título do D2 para X"
 **Cascatas com preview progressivo (#8123 Fatia 4).** Troca de título, mudança de quem ocupa o D1 e reordenação que muda o D1 disparam uma cascata (imagem + carrossel + social do destaque): o TEXTO é servido primeiro e a cascata roda depois, em background, com `scripts/stage4-cascade-status.ts` — **§4d.1a**. Adicionar/remover item de destaque é edição de TEXTO pura (fast path, sem cascata).
 
 **Pesquisa nova (passo 0) é síncrona:** o `discovery-searcher` é `Agent` e bloqueia o turno até voltar (por que não há versão em background: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
+
+**Pedido de dedup da edição (#15127):** `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`, nunca busca à mão; achados ao editor, corte no passo 2.
 
 **Fluxo:**
 

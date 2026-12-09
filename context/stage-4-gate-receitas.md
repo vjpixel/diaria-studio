@@ -2,9 +2,9 @@
 
 Consulta rápida para o loop do gate (§4d em diante). Uma receita por tipo de
 pedido do editor, com o comando e as flags exatos. **Não substitui o
-playbook:** a regra completa (exit codes, exceções, o que é GATE-BLOCKING)
-está em `.claude/agents/orchestrator-stage-4-gate.md`, na seção citada em
-cada receita, e o playbook vence o cartão quando os dois divergirem. Ler o
+playbook** (`.claude/agents/orchestrator-stage-4-gate.md`): a regra completa
+(exit codes, exceções, GATE-BLOCKING) está na seção citada em cada receita,
+e em divergência vale o playbook. Ler o
 playbook do gate inteiro uma vez ao chegar no §4d; depois, voltar a ele só
 na seção que a receita cita (ponteiro `→ fallback §...` nela: detalhe em
 `context/orchestrator-stage-4-fallback.md`, #14929).
@@ -62,10 +62,9 @@ mudou, re-rodar também `youtube-title-research.ts` (§4c.10).
 
 ## C. Trocar palavra, frase ou link no corpo (sem trocar título)
 
-Receita B. Não abre cascata. Exceção: reescrita do LEAD/ângulo de um
-destaque cascateia o social mesmo sem trocar título (receita E com
-`--pieces social,carousel`). Na dúvida, `social-not-behind-reviewed` decide
-(§4d.1 passo 3).
+Receita B, sem cascata. Exceção: LEAD/ângulo reescrito cascateia o social
+(receita E, `--pieces social,carousel`); na dúvida,
+`social-not-behind-reviewed` decide (§4d.1 passo 3).
 
 ## D. Trocar o LINK/fonte de um destaque (§4d.1 passo 4)
 
@@ -74,7 +73,7 @@ npx tsx scripts/swap-destaque-link.ts --edition {AAMMDD} --edition-dir {EDITION_
 ```
 
 Nunca editar só o link em `02-reviewed.md`. O `fact-check.json` fica
-defasado: refazer o fact-check (receita L).
+defasado: refazer (receita L).
 
 ## E. Trocar o TÍTULO de um destaque, ou reescrever o lead (§4d.1 passo 3, §4d.1a)
 
@@ -112,9 +111,8 @@ npx tsx scripts/remove-pool-item.ts --edition-dir {EDITION_DIR} --url {url}     
 npx tsx scripts/move-pool-item.ts --edition-dir {EDITION_DIR} --url {url} --to {lancamento|radar|use_melhor|video}   # mudança de seção
 ```
 
-Nunca `Edit` à mão no `02-reviewed.md` para isso. O USE MELHOR não mostra
-mais tempo estimado (#14718): o script tira o "(N min)" de quem entra ou sai
-da seção. Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
+Nunca `Edit` à mão no `02-reviewed.md` para isso; o script tira o "(N min)"
+do USE MELHOR (#14718). Seguir o `next_steps` do JSON. Depois, receita B a partir do passo 3.
 
 Item que ENTROU no pool (pesquisa nova, refresh tardio, destaque rebaixado,
 link colado), já integrado em `01-approved.json`:
@@ -277,6 +275,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 ## N. Outros pedidos
 
 - **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{pedido}"`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason "{motivo}"` (§4d.1 passo 0).
+- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` (URL, fato, tema, estudo). Achado: item + edição anterior ao editor; corte = receita F.
 - **Sem vídeo hoje**: rodar os `no_video_steps` de `npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR} --json` e re-apresentar; não é aprovação (§4d, regras de apresentação).
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
 - **Domínio** (`dominio=retirar`/`manter`): `npx tsx scripts/editorial-domain-cuts.ts --record --edition {AAMMDD} --answers "dominio=retirar" --open-apply-issue`. Nunca `--apply-to-code` no checkout compartilhado.
@@ -298,4 +297,4 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 
 **`abortar`**: teardown, log warn `gate_revisao_abortado`, `edition-lock.ts release`, sem sentinel.
 
-Qualquer outra resposta: repetir o prompt (fail-closed). As respostas não terminais da seção anterior (`doc`, puxar doc, 🔎, domínio) não contam como "outra".
+Qualquer outra resposta: repetir o prompt (fail-closed). As respostas não terminais da seção anterior (`doc`, puxar doc, 🔎, domínio, dedup) não contam como "outra".
