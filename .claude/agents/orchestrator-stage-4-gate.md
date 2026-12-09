@@ -187,15 +187,15 @@ O editor dita a mudança em linguagem natural (ex: "muda o título do D2 para X"
 
 **Cascatas com preview progressivo (#8123 Fatia 4).** Troca de título, mudança de quem ocupa o D1 e reordenação que muda o D1 disparam uma cascata (imagem + carrossel + social do destaque): o TEXTO é servido primeiro e a cascata roda depois, em background, com `scripts/stage4-cascade-status.ts` — **§4d.1a**. Adicionar/remover item de destaque é edição de TEXTO pura (fast path, sem cascata).
 
-**Pesquisa nova (passo 0) é síncrona:** o `discovery-searcher` é `Agent` e bloqueia o turno até voltar (por que não há versão em background: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
+**Pesquisa nova (passo 0) é síncrona:** o `discovery-searcher` é `Agent` e bloqueia o turno até voltar (por quê: `docs/orchestrator-stage-narrative-history.md#stage-4-pesquisa-nova-sincrona`).
 
-**Pedido de dedup da edição (#15127):** `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`, nunca busca à mão; achados ao editor, corte no passo 2.
+**Pedido de dedup da edição (#15127):** `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`, nunca busca à mão; exit 1 = achado de repetição, não falha do comando. Achados ao editor; corte no passo 2 (pool) / passo 4 (destaque D1-D3).
 
 **Fluxo:**
 
 0. **Pedido de PESQUISA NOVA, não edição de texto (#4990)** — conteúdo ainda inexistente (ex.: "busca mais 2 tutoriais pro USE MELHOR"): melhor esforço com 1-2 `discovery-searcher` e integração cirúrgica, e **sempre** registrar com `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{o que o editor pediu}"` (→ fallback §4d.1 passo 0, inclusive o `--resolve` quando o editor desiste).
 
-1. **Arquivos já estão localmente atualizados** — sem round-trip externo a aguardar antes de editar (Studio, se usado pelo editor pra revisão fora do terminal, grava direto no arquivo local).
+1. **Arquivos já estão localmente atualizados** — sem round-trip externo antes de editar (o Studio grava direto no arquivo local).
 2. **Aplicar edição cirúrgica** em `02-reviewed.md` seguindo #495: substituições linha-a-linha mínimas via `Edit` com `old_string` mínimo. Nunca substituir blocos grandes. O USE MELHOR não mostra tempo estimado (#14718): ao mover/adicionar item ali, não escrever "(N min)". **Item que ENTROU no pool neste ajuste** (pesquisa nova do passo 0, sugestão do refresh tardio §4c.9, destaque rebaixado, link colado pelo editor), depois de integrado em `01-approved.json`: `npx tsx scripts/refresh-destaque-sources.ts --edition-dir {EDITION_DIR}/ --pool-sources` (#13884) — baixa a página de cada item de pool que ainda não tem texto em `_internal/pool-sources/` (reusa o que já foi lido, sem rede) e lista em stderr/`pool_sources.unread[]` o que não pôde ser lido, com o motivo; o invariante `source-not-read` do gate passa a acusá-lo pelo motivo do download. Fail-soft: exit ≠ 0 é log-only, segue o ajuste.
 
    **Verificar vazamento de tag XML imediatamente após a edição (#4077, #4636)** — **GATE-BLOCKING**. Esta chamada isolada continua rodando aqui, sem mudança — ela é o que garante a checagem ANTES do passo 3 seguinte, uma garantia que a rodada assíncrona de `stage4-post-edit-checks.ts` (#8123 Fatia 3, ver nota acima de "Fluxo:") não dá sozinha. O mesmo check também sai coberto por aquela rodada (redundante de propósito — cobre o caso em que o passo 3/4/6 grava uma tag nova depois deste ponto):

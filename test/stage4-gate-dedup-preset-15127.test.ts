@@ -23,11 +23,17 @@ const COMMAND = /npx tsx scripts\/check-invariants\.ts --preset dedup --edition-
 test("#15127: o gate 4 manda o pedido de dedup da edição rodar o preset dedup", () => {
   assert.match(GATE, /dedup da edição \(#15127\)/i);
   assert.match(GATE, COMMAND);
+  // Corte distingue pool (passo 2) de destaque (passo 4, troca) e exit 1 é achado.
+  assert.match(GATE, /dedup da edição[^\n]*passo 2 \(pool\)[^\n]*passo 4 \(destaque/i);
+  assert.match(GATE, /dedup da edição[^\n]*exit 1 = achado/i);
 });
 
 test("#15127: o cartão de receitas do gate tem a receita do dedup da edição", () => {
   assert.match(RECIPES, /\*\*Dedup da edição\*\* \(#15127\)/);
   assert.match(RECIPES, COMMAND);
+  // Achado num D1-D3 é troca de destaque (receita I), não corte de pool (F).
+  assert.match(RECIPES, /Dedup da edição[^\n]*receita F \(pool\) ou I \(destaque/);
+  assert.match(RECIPES, /Dedup da edição[^\n]*exit 1 = achado/);
   // Pedido não terminal: não pode cair no "qualquer outra resposta" do gate.
   assert.match(RECIPES, /não terminais[^\n]*\n?[^\n]*dedup\)/);
 });
