@@ -15,11 +15,14 @@
  * - `session-registry` (`isIssueClaimedByOther`, janela de retenção de 24h);
  * - marcador `diaria-claim` nos comentários da issue (atravessa máquina na hora).
  *
- * Identidade da sessão que abre a PR, por ordem:
- * 1. `DIARIA_PREFLIGHT_SESSION_ID` no ambiente (o hook pode repassar o
+ * Identidade da sessão que abre a PR — as DUAS contam como próprias:
+ * 1. `DIARIA_PREFLIGHT_SESSION_ID` no ambiente (o hook repassa o
  *    `session_id` do payload);
  * 2. a claim de worktree viva do checkout (`claim-worktree`, item 3 de
  *    `context/overnight-dispatch-rules.md`), que todo subagente de rodada grava.
+ * Sessão que trocou de id depois de reivindicar (fork, `/clear`, resume) chega
+ * com o id novo no payload e o antigo na claim de worktree: claim de qualquer
+ * um dos dois não é "outra sessão" (review da PR #15176).
  *
  * Direção de falha: só recusa quando a identidade da sessão é conhecida e
  * outra sessão segura a issue. Sem identidade, uma claim encontrada vira aviso
@@ -84,6 +87,8 @@ export interface PrCreateClaimInput {
   ownSessionId: string | null;
   /** De onde veio a identidade (`env`, `claim de worktree`). */
   ownSessionSource?: string | null;
+  /** Todas as identidades próprias (além de `ownSessionId`): holder com qualquer uma delas não é "outra sessão". */
+  ownSessionIds?: readonly string[];
 }
 
 export interface PrCreateClaimResult {
@@ -112,7 +117,7 @@ export function decidePrCreateClaims(input: PrCreateClaimInput): PrCreateClaimRe
   const own = input.ownSessionId && input.ownSessionId.trim() !== "" ? input.ownSessionId : null;
   for (const l of input.lookups) {
     for (const e of l.errors) warn.push(`[#15122] claim da #${l.issue} não conferida (${e}): confira à mão com session-registry.ts is-claimed antes de seguir`);
-    const holders = own ? l.holders.filter((h) => h.sessionId !== own) : l.holders;
+    const holders = own ? l.holders.filter((h) => h.sessionId !== own && !(input.ownSessionIds ?? []).includes(h.sessionId)) : l.holders;
     if (holders.length === 0) continue;
     const who = describeHolders(holders);
     if (own) {

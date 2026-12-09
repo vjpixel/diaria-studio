@@ -66,7 +66,7 @@ function claimDeps(env: Record<string, string | undefined>): ClaimCheckDeps {
     // Checkout principal, sem claim de worktree: a identidade só pode vir do env.
     worktreeSessionId: () => null,
     registryUnverifiable: () => null,
-    registryHolder: (_root, _issue, exclude) => (exclude === OVERNIGHT ? null : { sessionId: OVERNIGHT, kind: "overnight", machineTag: "300" }),
+    registryHolder: (_root, _issue, exclude) => (exclude.includes(OVERNIGHT) ? null : { sessionId: OVERNIGHT, kind: "overnight", machineTag: "300" }),
     fetchComments: () => [],
     endedSessions: () => new Map(),
     now: () => Date.parse("2026-12-08T18:48:00Z"),
@@ -105,6 +105,13 @@ describe("hook block-pr-create-preflight repassa o session_id (#15122)", () => {
     const semSessao = preflightEnv({ PATH: "/bin" }, {});
     assert.equal(PREFLIGHT_SESSION_ID_ENV in semSessao, false);
     assert.equal("DIARIA_PREFLIGHT_BODY_UNKNOWN" in semSessao, false);
+  });
+
+  it("preflightEnv: sem session_id no payload, o valor herdado do shell é apagado do env do filho", () => {
+    const base = { PATH: "/bin", [PREFLIGHT_SESSION_ID_ENV]: "herdado-do-shell" };
+    const env = preflightEnv(base, {});
+    assert.equal(PREFLIGHT_SESSION_ID_ENV in env, false);
+    assert.equal(base[PREFLIGHT_SESSION_ID_ENV], "herdado-do-shell", "não muta o env de origem");
   });
 
   it("runPreflight põe a variável no env do spawn do CLI", () => {

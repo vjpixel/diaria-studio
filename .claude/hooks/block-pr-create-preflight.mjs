@@ -79,7 +79,10 @@ export function payloadSessionId(payload) {
 export function preflightEnv(baseEnv, { bodyReason = null, sessionId = null } = {}) {
   const env = { ...baseEnv };
   if (bodyReason) env.DIARIA_PREFLIGHT_BODY_UNKNOWN = bodyReason;
+  // Sem `session_id` no payload, um valor herdado do shell não é desta chamada:
+  // apaga, e o CLI cai na claim de worktree do checkout.
   if (sessionId) env[PREFLIGHT_SESSION_ID_ENV] = sessionId;
+  else delete env[PREFLIGHT_SESSION_ID_ENV];
   return env;
 }
 /** Loader do tsx dentro do checkout (o `"."` do `exports` do pacote). */

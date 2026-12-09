@@ -1167,6 +1167,21 @@ describe("claimIssue / isIssueClaimedByOther (item 3 do #5156)", () => {
     assert.equal(isIssueClaimedByOther(root, 42, "sess-a", NOW), null);
   });
 
+  it("isIssueClaimedByOther aceita lista de ids próprios (#15122): exclui todos, sem esconder uma terceira sessão", () => {
+    const root = freshRoot();
+    const t = new Date(NOW - ONE_HOUR_MS).toISOString();
+    registerSession(root, "overnight", "sess-a", { tag: "host-a", startedAt: t });
+    assert.equal(claimIssue(root, "overnight", "sess-a", 42, "host-a", t), true);
+    registerSession(root, "develop", "sess-c", { tag: "host-a", startedAt: t });
+    assert.equal(claimIssue(root, "develop", "sess-c", 43, "host-a", t), true);
+
+    // A dona da #42 está na lista (em qualquer posição): não é "outra".
+    assert.equal(isIssueClaimedByOther(root, 42, ["sess-novo", "sess-a"], NOW), null);
+    assert.equal(isIssueClaimedByOther(root, 42, ["sess-a", "sess-novo"], NOW), null);
+    // A dona da #43 não está: continua aparecendo.
+    assert.equal(isIssueClaimedByOther(root, 43, ["sess-novo", "sess-a"], NOW)?.sessionId, "sess-c");
+  });
+
   it("isIssueClaimedByOther retorna null quando a issue não foi reivindicada por ninguém", () => {
     const root = freshRoot();
     registerSession(root, "overnight", "sess-a", { tag: "host-a", startedAt: new Date(NOW - ONE_HOUR_MS).toISOString() });
