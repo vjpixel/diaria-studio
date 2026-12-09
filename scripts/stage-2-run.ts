@@ -15,6 +15,7 @@
  *   pre-dispatch   sentinel do Stage 1, validate-lancamentos --approved,
  *                  apply-stage2-caps, translate-summaries,
  *                  refresh-destaque-sources --record-writer-inputs,
+ *                  replace-unreadable-highlights (#15131),
  *                  select-use-melhor-post, youtube-title-research.
  *                  → `pendingAgentDispatch`: writer-destaque × N (ou writer
  *                  único no fallback) + social-writer + social-curto, numa
@@ -545,11 +546,37 @@ function phasePreDispatch(ctx: Ctx): Stage2RunResult {
     capped,
     "--record-writer-inputs",
   ]);
-  const sources =
+  let sources =
     parseStepJson<{ sources?: Array<{ destaque: number; url?: string; path?: string; error?: string }> }>(sourcesStep.stdout)?.sources ?? [];
+  // #15131: destaque com página não lida ganha fonte equivalente ou é trocado
+  // pelo próximo candidato legível (enviado pelo editor fica, com aviso).
+  // Roda antes de ler os highlights: pode reescrever os dois approved.
+  const unreadStep = ctx.soft("replace-unreadable-highlights", "scripts/replace-unreadable-highlights.ts", ["--edition-dir", ctx.dirArg]);
+  const unread = parseStepJson<{
+    changed?: boolean;
+    sources?: typeof sources;
+    source_text_overrides?: Record<string, string>;
+    notes?: string[];
+    actions?: Array<{ action: string; destaque: number }>;
+  }>(unreadStep.stdout);
+  if (unread?.changed) {
+    if (Array.isArray(unread.sources)) sources = unread.sources;
+    else {
+      // Re-download falhou: a fonte antiga do slot trocado descreve o destaque que saiu.
+      const swapped = new Set((unread.actions ?? []).filter((a) => a.action === "replaced").map((a) => Number(a.destaque)));
+      sources = sources.filter((s) => !swapped.has(Number(s.destaque)));
+      ctx.gateNotes.push(
+        `⚠️  fontes defasadas (#15131): D${[...swapped].join(", D")} trocado sem re-download; rodar refresh-destaque-sources.ts de novo.`,
+      );
+    }
+  }
+  for (const n of unread?.notes ?? []) {
+    ctx.note(`⚠️  destaque com página não lida (#15131): ${n}`);
+    ctx.gateNotes.push(`⚠️  destaque com página não lida (#15131): ${n}`);
+  }
   const sourcePath = (n: number): string | undefined => {
     const s = sources.find((x) => Number(x.destaque) === n && !x.error && x.path);
-    return s?.path;
+    return s?.path ?? unread?.source_text_overrides?.[String(n)];
   };
 
   let useMelhor: { enabled?: boolean; item?: { source_text_path?: string } | null } | undefined;
