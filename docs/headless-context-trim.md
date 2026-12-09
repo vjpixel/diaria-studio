@@ -71,7 +71,7 @@ curto da assinatura, nunca crédito de API) e comparar o 1º evento
 
 `evaluateFirstTurnContext` lê o `system/init` e o 1º `assistant` do
 stream-json do overnight e grava no log da cadeia
-`overnight: contexto 1º turno=N tokens (teto 170000) …`. Vira `AVISO (#14930)`
+`overnight: contexto 1º turno=N tokens (teto 130000) …`. Vira `AVISO (#14930)`
 quando o 1º turno passa do teto (`OVERNIGHT_FIRST_TURN_CEILING`: contexto fixo
 cortado mais a expansão do `/diaria-overnight`, SKILL.md de ~224 KB), quando
 aparece conector `claude.ai …` ou plugin `@synced` no init (o corte regrediu)
@@ -93,10 +93,10 @@ Desde o #14950 o guard também alarma fora do log:
   `Diaria-Systemd-Failed-Units-Alarm` avisar: são regressão determinística do
   corte. É a precedência mais baixa: qualquer outro desfecho ruim da run
   (overnight falhou, sem rastro, review falhou) fica com o próprio exit.
-- `teto` só abre issue, sem mudar o exit: `OVERNIGHT_FIRST_TURN_CEILING` ainda
-  é estimado, e uma 1ª medição real acima dele sem regressão nenhuma faria a
-  cadeia sair `8` toda noite até alguém recalibrar. Passar o `teto` para o
-  exit `8` é decisão a tomar depois da calibração.
+- `teto` só abre issue, sem mudar o exit: mesmo calibrado (seção abaixo), o
+  1º turno cresce com o SKILL.md do `/diaria-overnight` sem regressão
+  nenhuma, e um teto no exit faria a cadeia sair `8` toda noite até alguém
+  recalibrar. Passar o `teto` para o exit `8` segue decisão à parte.
 - `sem-medicao` só abre issue, sem mudar o exit: é falha do próprio guard,
   não custo medido. Quando a sessão do `claude` falhou (exit ≠ 0, erro de
   spawn, ou exit 0 com evento `result` em `is_error`), o achado nem é criado
@@ -114,12 +114,21 @@ Desde o #14950 o guard também alarma fora do log:
   O `hermes/scripts/opus-daily-diff-review.sh` roda dentro da cadeia
   noturna, que já tira os conectores pelo env (`buildReviewEnv`); os plugins
   dele seguem inalterados.
-- **Calibração do teto pendente.** `OVERNIGHT_FIRST_TURN_CEILING` (170 mil)
-  é estimado: contexto fixo medido à mão (~72 mil) mais a expansão do
-  `/diaria-overnight`. Em 07/12/2026 a cadeia ainda não tinha gravado
-  nenhuma linha `overnight: contexto 1º turno=` (o `.nightly-chain.log` e o
-  `.live.log` do 300 não têm a linha). Calibrar com a 1ª medição real:
-  teto = 1º turno medido com folga de uns 15%, e registrar a medição aqui.
+- **Calibração do teto (#14950).** `OVERNIGHT_FIRST_TURN_CEILING` era 170
+  mil, estimado (contexto fixo medido à mão, ~72 mil, mais a expansão do
+  `/diaria-overnight`). As duas primeiras linhas reais do `.nightly-chain.log`
+  do 300:
+
+  | noite | 1º turno (tokens) |
+  |---|---:|
+  | 07/12/2026 | 104.546 |
+  | 08/12/2026 | 100.314 |
+
+  O teto passou a 130 mil: ~24% de folga sobre o maior valor medido, e abaixo
+  dos ~145 mil que o 1º turno teria se o corte regredisse (+42 mil, tabela
+  acima). Com 170 mil essa regressão passaria sem alarme. Recalibrar quando o
+  SKILL.md do overnight crescer de forma relevante ou a issue `teto` abrir
+  sem regressão; registrar a nova medição nesta tabela.
 - Ampliar a lista de conectores negados na edição (Make, Trello, Zoom, Stripe
   e outros que o pipeline não referencia) e remover os Gmails duplicados da
   conta são decisões do editor (#14042).
