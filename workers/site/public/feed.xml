@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Tue, 08 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 09 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>WhatsApp passa a pausar conversa suspeita de golpe</title>
+      <link>https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe</guid>
+      <pubDate>Wed, 09 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Google lança Nano Banana 3 e edita só o objeto | Trabalha com TI? Sua carga cresceu, diz pesquisa</description>
+    </item>
     <item>
       <title>Google é condenado por médicos falsos no YouTube</title>
       <link>https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/agente-rebelde-invade-sistema-de-governo</guid>
       <pubDate>Fri, 25 Sep 2026 09:00:00 GMT</pubDate>
       <description>Google dá rosto ao Gemini em tempo real | Empiricus abre sua fábrica de agentes autônomos</description>
-    </item>
-    <item>
-      <title>Claude descobre novo sistema enzimático</title>
-      <link>https://diar.ia.br/p/claude-descobre-novo-sistema-enzimatico</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/claude-descobre-novo-sistema-enzimatico</guid>
-      <pubDate>Thu, 24 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Você já pode fazer vídeo em HD sem editor? | YouTube fica mais pessoal para o seu feed</description>
     </item>
   </channel>
 </rss>
