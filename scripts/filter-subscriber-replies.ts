@@ -949,18 +949,21 @@ export interface RepliesDraftPartition {
 
 /**
  * #15130: decide quais replies ganham rascunho novo. Grupos mutuamente
- * exclusivos, nessa precedência: trivial > já respondida (SENT) > rascunho
- * pendente > rascunhável. Sem a checagem de rascunho pendente, cada execução
+ * exclusivos, nessa precedência: rascunho pendente > trivial > já respondida
+ * (SENT) > rascunhável. Sem a checagem de rascunho pendente, cada execução
  * de §0-replies criava mais um rascunho na mesma thread (3 rascunhos em
- * "Re: Viu meu pedido?", 01 a 08/12/2026). A exceção do sorteio (acerto do
- * erro intencional sempre ganha rascunho) é decidida no playbook, não aqui.
+ * "Re: Viu meu pedido?", 01 a 08/12/2026). Rascunho pendente vem PRIMEIRO
+ * por causa do sorteio: acerto do erro intencional ganha rascunho mesmo
+ * trivial ou já respondido (exceção decidida no playbook); se trivial/SENT
+ * viessem antes, a thread com o rascunho do sorteio cairia nesses grupos e a
+ * passada seguinte, pela mesma exceção, criaria outro.
  */
 export function partitionRepliesForDrafting(replies: readonly CapturedReply[]): RepliesDraftPartition {
   const out: RepliesDraftPartition = { draftable: [], trivial: [], alreadyReplied: [], pendingDraft: [] };
   for (const r of replies) {
-    if (r.trivial) out.trivial.push(r);
+    if (r.hasPendingDraft) out.pendingDraft.push(r);
+    else if (r.trivial) out.trivial.push(r);
     else if (r.alreadyRepliedByEditor) out.alreadyReplied.push(r);
-    else if (r.hasPendingDraft) out.pendingDraft.push(r);
     else out.draftable.push(r);
   }
   return out;

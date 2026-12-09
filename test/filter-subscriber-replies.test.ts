@@ -267,17 +267,32 @@ describe("filterSubscriberReplies (#1797)", () => {
     assert.deepEqual(p.pendingDraft.map((r) => r.thread_id), ["viu"]);
   });
 
-  it("#15130: grupos mutuamente exclusivos — trivial > SENT > rascunho pendente", () => {
+  it("#15130: grupos mutuamente exclusivos — rascunho pendente > trivial > SENT > rascunhável", () => {
     const p = partitionRepliesForDrafting([
       { thread_id: "a", from: "a@x.com", trivial: true, alreadyRepliedByEditor: true, hasPendingDraft: true },
-      { thread_id: "b", from: "b@x.com", trivial: false, alreadyRepliedByEditor: true, hasPendingDraft: true },
-      { thread_id: "c", from: "c@x.com", trivial: false, hasPendingDraft: true },
+      { thread_id: "b", from: "b@x.com", trivial: true, alreadyRepliedByEditor: true },
+      { thread_id: "c", from: "c@x.com", trivial: false, alreadyRepliedByEditor: true },
       { thread_id: "d", from: "d@x.com", trivial: false, hasPendingDraft: false },
     ]);
     assert.deepEqual(
-      [p.trivial, p.alreadyReplied, p.pendingDraft, p.draftable].map((g) => g.map((r) => r.thread_id)),
+      [p.pendingDraft, p.trivial, p.alreadyReplied, p.draftable].map((g) => g.map((r) => r.thread_id)),
       [["a"], ["b"], ["c"], ["d"]],
     );
+  });
+
+  it("#15130: acerto do sorteio trivial/já respondido com rascunho pendente cai em pendingDraft (sem 2º rascunho)", () => {
+    // O playbook cria rascunho para quem acertou o erro mesmo sendo trivial
+    // ou SENT. Na passada seguinte a thread tem esse rascunho: tem que sair
+    // como pendingDraft, nunca como trivial/alreadyReplied, senão a exceção
+    // do sorteio cria outro.
+    const { replies } = filterSubscriberReplies([
+      { thread_id: "ok", subject: "Re: diar.ia.br — 29/06", from: "leitor@x.com", body: "Obrigado!", hasPendingDraft: true },
+      { thread_id: "sent", subject: "Re: diar.ia.br — 29/06", from: "leitor2@x.com", body: "O erro era Macrosoft no D2.", alreadyRepliedByEditor: true, hasPendingDraft: true },
+    ]);
+    assert.equal(replies.find((r) => r.thread_id === "ok")?.trivial, true, "premissa: corpo trivial");
+    const p = partitionRepliesForDrafting(replies);
+    assert.deepEqual(p.pendingDraft.map((r) => r.thread_id).sort(), ["ok", "sent"]);
+    assert.equal(p.trivial.length + p.alreadyReplied.length + p.draftable.length, 0);
   });
 
   it("#15130: CLI não lista a thread com rascunho como rascunhável e a nomeia no resumo", () => {
