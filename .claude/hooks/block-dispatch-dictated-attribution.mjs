@@ -1,6 +1,7 @@
 // PreToolUse hook (matcher Agent|Task) — nega o dispatch de um agent `dev-*`
 // cujo prompt dita uma assinatura `Co-Authored-By: Claude …` de outro modelo
-// que o pinado no frontmatter do agent (#15088).
+// que o pinado no frontmatter do agent (#15088), ou que o `model` do próprio
+// dispatch, quando ele vem (#15123).
 //
 // A regra (#12535, item 9 de `context/overnight-dispatch-rules.md`, e a
 // instrução do coordenador no SKILL.md do overnight) já existia em prosa; na
@@ -27,7 +28,14 @@ export function decideDispatchAttribution(payload, { root = DEFAULT_ROOT, readFi
   const subagentType = input.subagent_type;
   if (typeof subagentType !== "string") return { block: false };
   const pinnedModel = readPinnedModel(root, subagentType, readFile);
-  return evaluateDispatchAttribution({ subagentType, prompt: input.prompt, pinnedModel });
+  // `model` do próprio dispatch (#15123): quando legível, é o modelo que o
+  // subagente roda, e vale no lugar do frontmatter (a lib decide).
+  return evaluateDispatchAttribution({
+    subagentType,
+    prompt: input.prompt,
+    pinnedModel,
+    modelOverride: input.model ?? null,
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
