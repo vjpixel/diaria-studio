@@ -195,6 +195,38 @@ describe("#5995 lancamento-default exige sinal de produto disponível", () => {
     }
   });
 
+  it("data, verbo de contagem e decimal de quantidade não são versão — #15075", () => {
+    for (const title of [
+      "Join our community livestream on March 12 to hear from the research team",
+      "Our Developer Summit Returns On September 18 With Sessions For Everyone",
+      "OpenAI Hires 50 Researchers To Expand Its Safety And Alignment Work",
+      "The Program Adds 20 Partners Across Latin America This Quarter",
+      "Partners cut inference costs by 2.5x across the region this quarter",
+      "Our Community Reaches 1.5 Million Students Worldwide This Year",
+      "The research community grew to 2.5 million contributors this year",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), false, title);
+      assert.deepEqual(
+        categorizeWithRule(art("https://blog.google/products/x/some-post/", title)),
+        { category: "noticias", rule: "lancamento-no-product-signal" },
+        title,
+      );
+    }
+  });
+
+  it("versão decimal e inteira legítimas seguem lancamento depois do #15075", () => {
+    for (const title of [
+      "Gemini 2.0 brings faster reasoning to every developer workflow",
+      "Developers can expect a lot from Qwen 2.5 in the coming weeks",
+      "Our team shipped Windows 11 features across enterprise fleets this quarter",
+      "The Claude 4 Sonnet model brings faster coding to large repositories",
+      "What changed between Gemini 2.5 and the previous generation of models",
+    ]) {
+      assert.equal(hasProductAvailabilitySignal(art("https://blog.google/x/", title)), true, title);
+      assert.equal(categorizeWithRule(art("https://blog.google/products/x/some-post/", title)).category, "lancamento", title);
+    }
+  });
+
   it("'Nome: How ...' é chamada de reportagem, não 'Nome: slogan'", () => {
     assert.equal(
       hasProductAvailabilitySignal(art("https://blogs.nvidia.com/blog/x/", "Heart of the Matter: How a Major Children’s Hospital Uses AI for Cardiac Care")),
