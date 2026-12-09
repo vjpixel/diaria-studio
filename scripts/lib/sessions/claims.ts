@@ -937,6 +937,20 @@ function worktreeClaimFilePath(root: string, path: string): string {
 }
 
 /**
+ * `sessionId` da claim de worktree VIVA de `path`, ou `null` (sem claim,
+ * vencida ou ilegível). Usado pelo preflight do `gh pr create` (#15122) para
+ * saber de que sessão sai a PR: o subagente de uma rodada grava a claim do
+ * worktree logo depois do checkout (item 3 de
+ * `context/overnight-dispatch-rules.md`). `path` é o `git rev-parse
+ * --show-toplevel` do worktree, o mesmo que o `claim-worktree` grava.
+ */
+export function liveWorktreeClaimSessionId(repoRoot: string, path: string, nowMs: number = Date.now()): string | null {
+  const record = readWorktreeClaimFileWithRetry<WorktreeClaimRecord>(worktreeClaimFilePath(repoRoot, path));
+  if (!record || typeof record.sessionId !== "string" || record.sessionId === "") return null;
+  return (record.expires_at ?? 0) > nowMs ? record.sessionId : null;
+}
+
+/**
  * Validade de uma claim de worktree (#14214). Era 30 min fixos e nada renovava,
  * então o guard do hook vencia no meio da maioria das unidades. Agora são 3h.
  * Renovação: `claim-worktree --renew`, que o implementador/fixer roda antes do

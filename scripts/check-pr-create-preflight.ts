@@ -16,8 +16,14 @@
  *    adições sem `removal-declaration:` no corpo (#7115).
  * 3. (#14928) arquivo sujo em `test/__snapshots__/` vira aviso: o
  *    `NODE_TEST_SNAPSHOTS=1` reescreve o snapshot e ele fica fora do commit.
+ * 4. (#15122) issue da PR (`Closes #N` do corpo e `fix-N` da branch)
+ *    reivindicada por OUTRA sessão, no `session-registry` ou no comentário
+ *    `diaria-claim`: recusa quando a sessão desta PR é conhecida
+ *    (`DIARIA_PREFLIGHT_SESSION_ID` ou a claim de worktree viva do checkout),
+ *    aviso quando não é. Erro de leitura vira aviso (fail-open).
  *
- * Decisão pura em `scripts/lib/pr-create-preflight.ts`.
+ * Decisão pura em `scripts/lib/pr-create-preflight.ts` e
+ * `scripts/lib/pr-create-claim-check.ts`.
  *
  * Uso:
  *   npx tsx scripts/check-pr-create-preflight.ts [--base origin/master] [--body-stdin | --body-file F]
@@ -48,6 +54,22 @@ import {
   type InvariantsDocStatus,
   type PrCreatePreflightResult,
 } from "./lib/pr-create-preflight.ts";
+import {
+  decidePrCreateClaims,
+  prClaimIssues,
+  type ClaimHolder,
+  type IssueClaimLookup,
+  type PrCreateClaimResult,
+} from "./lib/pr-create-claim-check.ts";
+import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
+import { assessGithubClaims, endedSessionsFromLifecycle } from "./lib/github-claim-marker.ts";
+import {
+  isIssueClaimedByOther,
+  liveWorktreeClaimSessionId,
+  readSessionLifecycleEvents,
+  sessionsRegistryUnverifiableReason,
+} from "./lib/session-registry.ts";
+import { resolveRepoRoot } from "./lib/sessions/cli-support.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -82,16 +104,158 @@ async function invariantsStatus(root: string): Promise<InvariantsDocStatus> {
   }
 }
 
+/** Ambiente pelo qual o hook pode repassar o `session_id` do payload (#15122). */
+export const PREFLIGHT_SESSION_ID_ENV = "DIARIA_PREFLIGHT_SESSION_ID";
+
+/** Teto por chamada do `gh` e do conjunto, dentro dos 45 s que o hook dá ao CLI. */
+const GH_CALL_TIMEOUT_MS = 10_000;
+const GH_TOTAL_BUDGET_MS = 20_000;
+
+/** I/O da conferência de claims (#15122), injetável no teste. */
+export interface ClaimCheckDeps {
+  branch: () => string | null;
+  /** Raiz que guarda `data/sessions/` (o checkout principal, não o worktree). */
+  repoRoot: () => string;
+  /** `git rev-parse --show-toplevel` do checkout da PR. */
+  toplevel: () => string | null;
+  envSessionId: () => string | undefined;
+  worktreeSessionId: (repoRoot: string, toplevel: string) => string | null;
+  /** Motivo de o registro não ser legível, ou `null`. */
+  registryUnverifiable: (repoRoot: string) => string | null;
+  registryHolder: (repoRoot: string, issue: number, excludeSessionId: string) => { sessionId: string; kind: string; machineTag?: string } | null;
+  /** Comentários da issue (`gh issue view N --json comments`); lança em falha. */
+  fetchComments: (issue: number, timeoutMs: number) => unknown;
+  endedSessions: (repoRoot: string) => ReadonlyMap<string, string>;
+  now: () => number;
+}
+
+const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
+  branch: () => {
+    const r = git(["branch", "--show-current"], root);
+    return r.status === 0 ? r.stdout.trim() || null : null;
+  },
+  repoRoot: () => resolveRepoRoot(root),
+  toplevel: () => {
+    const r = git(["rev-parse", "--show-toplevel"], root);
+    return r.status === 0 ? r.stdout.trim() || null : null;
+  },
+  envSessionId: () => process.env[PREFLIGHT_SESSION_ID_ENV],
+  worktreeSessionId: (repoRoot, toplevel) => liveWorktreeClaimSessionId(repoRoot, toplevel),
+  registryUnverifiable: (repoRoot) => sessionsRegistryUnverifiableReason(repoRoot),
+  registryHolder: (repoRoot, issue, exclude) => isIssueClaimedByOther(repoRoot, issue, exclude),
+  fetchComments: (issue, timeoutMs) => {
+    const r = spawnSync("gh", ["issue", "view", String(issue), "--json", "comments"], {
+      cwd: root,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (r.error) throw new Error(`gh não rodou: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`gh issue view saiu ${r.status}: ${String(r.stderr ?? "").trim().slice(0, 200)}`);
+    const parsed = JSON.parse(r.stdout) as { comments?: unknown };
+    if (!Array.isArray(parsed?.comments)) throw new Error("gh issue view sem array comments");
+    return parsed.comments;
+  },
+  endedSessions: (repoRoot) => endedSessionsFromLifecycle(readSessionLifecycleEvents(repoRoot)),
+  now: Date.now,
+});
+
+/**
+ * Confere se alguma issue da PR está reivindicada por OUTRA sessão (#15122).
+ * Nunca lança: falha de leitura vira aviso.
+ */
+export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCreateClaimResult {
+  try {
+    const issues = prClaimIssues(extractClosingIssueNumbers(body ?? ""), deps.branch());
+    if (issues.length === 0) return { deny: [], warn: [] };
+    const repoRoot = deps.repoRoot();
+
+    let ownSessionId: string | null = null;
+    let ownSessionSource: string | null = null;
+    const fromEnv = deps.envSessionId()?.trim();
+    if (fromEnv) {
+      ownSessionId = fromEnv;
+      ownSessionSource = PREFLIGHT_SESSION_ID_ENV;
+    } else {
+      const top = deps.toplevel();
+      const fromClaim = top ? deps.worktreeSessionId(repoRoot, top) : null;
+      if (fromClaim) {
+        ownSessionId = fromClaim;
+        ownSessionSource = "claim de worktree do checkout";
+      }
+    }
+    const exclude = ownSessionId ?? "";
+
+    let unverifiable: string | null;
+    try {
+      unverifiable = deps.registryUnverifiable(repoRoot);
+    } catch (e) {
+      unverifiable = (e as Error).message;
+    }
+    let ended: ReadonlyMap<string, string> = new Map();
+    try {
+      ended = deps.endedSessions(repoRoot);
+    } catch {
+      // Sem o log de lifecycle a claim segue valendo (erra para o lado de segurar).
+    }
+
+    const start = deps.now();
+    const lookups: IssueClaimLookup[] = [];
+    for (const issue of issues) {
+      const holders: ClaimHolder[] = [];
+      const errors: string[] = [];
+      if (unverifiable !== null) {
+        errors.push(`session-registry ilegível: ${unverifiable.slice(0, 200)}`);
+      } else {
+        try {
+          const rec = deps.registryHolder(repoRoot, issue, exclude);
+          if (rec) holders.push({ sessionId: rec.sessionId, kind: rec.kind, source: "registry", host: rec.machineTag });
+        } catch (e) {
+          errors.push(`session-registry: ${(e as Error).message.slice(0, 200)}`);
+        }
+      }
+      const left = GH_TOTAL_BUDGET_MS - (deps.now() - start);
+      if (left <= 0) {
+        errors.push("comentário diaria-claim não lido: tempo do preflight esgotado");
+      } else {
+        try {
+          const assessed = assessGithubClaims(deps.fetchComments(issue, Math.min(GH_CALL_TIMEOUT_MS, left)), {
+            excludeSessionId: exclude,
+            now: deps.now(),
+            endedSessions: ended,
+          });
+          if (!assessed) errors.push("comentários da issue em formato desconhecido");
+          else {
+            // Sem identidade, toda claim ativa conta (pode ser a própria: vira aviso).
+            const others = ownSessionId ? (assessed.claimedByOther ? [assessed.claimedByOther] : []) : assessed.activeClaims;
+            for (const c of others) holders.push({ sessionId: c.sessionId, kind: c.kind, source: "github", host: c.host || undefined, at: c.at });
+          }
+        } catch (e) {
+          errors.push(`comentário diaria-claim: ${(e as Error).message.slice(0, 200)}`);
+        }
+      }
+      lookups.push({ issue, holders, errors });
+    }
+    return decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource });
+  } catch (e) {
+    return { deny: [], warn: [`[#15122] claims das issues da PR não conferidas (${(e as Error).message.slice(0, 200)})`] };
+  }
+}
+
 export interface PreflightIo {
   /** Lê o corpo do stdin; lança quando o stdin não pode ser lido. */
   readStdin: () => string;
   /** Motivo do corpo não determinável vindo do hook (`DIARIA_PREFLIGHT_BODY_UNKNOWN`). */
   bodyUnknownFromEnv: () => string | undefined;
+  /** Conferência de claims (#15122); ausente = não confere (testes das outras regras). */
+  claims?: (body: string | null, root: string) => PrCreateClaimResult;
 }
 
 const defaultIo: PreflightIo = {
   readStdin: () => readFileSync(0, "utf8"),
   bodyUnknownFromEnv: () => process.env.DIARIA_PREFLIGHT_BODY_UNKNOWN,
+  claims: (body, root) => checkPrClaims(body, defaultClaimDeps(root)),
 };
 
 export async function runPreflight(
@@ -139,6 +303,7 @@ export async function runPreflight(
     body,
     bodyUnknownReason,
     warnOnlyReason: values["warn-only"] ?? null,
+    claims: io.claims ? io.claims(body, root) : null,
   });
   return { code: result.deny.length ? 1 : 0, result: { ...result, body_unknown_reason: body === null ? bodyUnknownReason : null } };
 }
