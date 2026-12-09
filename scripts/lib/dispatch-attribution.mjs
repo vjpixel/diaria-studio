@@ -71,6 +71,7 @@ export function extractClaudeCoAuthors(text) {
 }
 
 const FENCE_RE = /^\s{0,3}(```|~~~)/;
+const LIST_ITEM_RE = /^\s*(?:\d+[.)]|[-*+])\s/;
 
 /**
  * Texto do prompt sem o material COLADO, que não é instrução do coordenador
@@ -87,6 +88,12 @@ const FENCE_RE = /^\s{0,3}(```|~~~)/;
  * é continuação do texto, como no markdown (bloco indentado não interrompe
  * parágrafo): uma assinatura ditada dentro de item aninhado de prompt
  * numerado continua contando.
+ *
+ * Item de lista com parágrafos separados por linha vazia (#15165): depois de
+ * um item (`1. …`, `- …`, `* …`, `+ …`) e das suas linhas de continuação, a
+ * linha vazia NÃO abre bloco de código; o recuo seguinte é parágrafo do mesmo
+ * item, como no markdown. Só prosa sem recuo (ou material colado) encerra o
+ * contexto de lista.
  */
 export function stripPastedMaterial(text) {
   if (typeof text !== "string" || text.length === 0) return "";
@@ -95,6 +102,8 @@ export function stripPastedMaterial(text) {
   // A linha anterior abre caminho para bloco indentado: início, vazia,
   // recuo já tratado como código ou outro material colado.
   let codeMayStart = true;
+  // O último bloco não vazio mantido é item de lista (ou continuação dele).
+  let inListItem = false;
   for (const line of text.split(/\r?\n/)) {
     const f = FENCE_RE.exec(line);
     if (fence) {
@@ -104,19 +113,23 @@ export function stripPastedMaterial(text) {
     }
     if (f) {
       fence = f[1];
+      inListItem = false;
       continue;
     }
     if (/^\s{0,3}>/.test(line) || /^[+-]\S/.test(line)) {
       codeMayStart = true;
+      inListItem = false;
       continue;
     }
     if (/^\s*$/.test(line)) {
-      codeMayStart = true;
+      codeMayStart = !inListItem;
       kept.push(line);
       continue;
     }
     if (/^( {4,}|\t)/.test(line) && codeMayStart) continue;
     codeMayStart = false;
+    if (LIST_ITEM_RE.test(line)) inListItem = true;
+    else if (!/^\s/.test(line)) inListItem = false;
     kept.push(line);
   }
   return kept.join("\n");
