@@ -157,7 +157,7 @@ export const OFFICIAL_SOURCES: OfficialSource[] = [
     // Workspace, Search — achado ao vivo na edição 260908, mesma classe do #7401);
     // developers.googleblog.com = dev tools/SDK announcements (Genkit, AI Studio, Android dev)
     path_patterns: [
-      /^blog\.google\/(products|technology|outreach-initiatives|innovation-and-ai|products-and-platforms)\//,
+      /^blog\.google\/(products|technology|outreach-initiatives|innovation-and-ai|products-and-platforms|company-news)\//,
       /^cloud\.google\.com\/blog\//,
       /^blog\.research\.google\//,
       /^developers\.googleblog\.com\//,
