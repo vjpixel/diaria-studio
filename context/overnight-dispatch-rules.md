@@ -511,6 +511,15 @@ Esperado sobretudo em `/diaria-continuo` (roda em paralelo a sessões
 interativas comuns do mesmo editor por design), mas vale igualmente em
 overnight/develop contra qualquer sessão concorrente.
 
+Guard mecânico desde o #15122: o mesmo preflight do item 13
+(`scripts/check-pr-create-preflight.ts`) confere as issues da PR (`Closes #N`
+do corpo e `fix-N`/`fix/N` da branch) contra o `session-registry` e o
+comentário `diaria-claim`, e recusa o `gh pr create` quando OUTRA sessão
+segura alguma delas. A sessão da PR sai de `DIARIA_PREFLIGHT_SESSION_ID` ou da
+claim de worktree viva do checkout (item 3): por isso o `claim-worktree` vem
+antes do `gh pr create`. Sem identidade, a claim vira aviso; erro de leitura
+também (fail-open).
+
 ## 19. Nunca montar corpo de issue/PR via `printf`/`echo -e` (#6004)
 
 `printf` do Bash trata `%` como format specifier no primeiro argumento — um

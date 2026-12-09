@@ -44,6 +44,7 @@ import { formatIssueRef, legacyIssueNumber, parseIssueRef } from "./lib/issue-re
 import { recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
 import { resolveWaveOpenPrSlots, waveOpenPrCapError } from "./lib/open-pr-cap.ts";
 import { readOpenPrCap } from "./check-open-pr-cap.ts";
+import { resolveAgainstMainCheckout } from "./lib/main-checkout-root.ts";
 
 const INT = /^\d+$/;
 
@@ -139,6 +140,9 @@ if (isMainModule(import.meta.url)) {
     console.error(usage);
     process.exit(2);
   }
+  // #15121: `data/...` relativo resolve contra o checkout principal, não contra
+  // um worktree em que o cwd tenha ficado.
+  values.plan = resolveAgainstMainCheckout(values.plan);
   // #10579: plano trocado por cópia de conflito do OneDrive → restaura antes de ler.
   recoverPlanFromSafeBackupWithWarning(values.plan);
   if (!existsSync(values.plan)) {

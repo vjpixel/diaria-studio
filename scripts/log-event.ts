@@ -21,9 +21,21 @@
  *
  * Grava em `data/run-log.jsonl` (ou no path definido em platform.config.json > logging.path).
  * Formato: 1 linha JSON por evento. Append-only.
+ *
+ * `data/` é resolvido contra a raiz do checkout PRINCIPAL, não contra o cwd
+ * (#15121): rodado de dentro de um worktree de agente, o evento vai para o
+ * run-log real em vez de um `data/` solto no worktree.
+ *
+ * Marco de timeline (`--agent overnight|develop`, `details.issues`) também é
+ * gravado no `plan.json` da PRÓPRIA sessão (#15120): o plano do dia cujo
+ * `session_id` bate com `--session-id` (default: `CLAUDE_CODE_SESSION_ID`),
+ * inclusive numa rodada sufixada (`261208b`) chamada com `--edition 261208`.
+ * `--plan data/{agent}/{rodada}/plan.json` fixa o arquivo. Nunca grava no plano
+ * de outra sessão; sem alvo seguro, avisa em stderr e só o run-log recebe o
+ * evento (`scripts/lib/timeline-plan-target.ts`).
  */
 
-import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
@@ -31,6 +43,9 @@ import { isTimelineEvent, recordUnitTimeline } from "./lib/overnight-unit-timeli
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
+import { resolveMainCheckoutRoot } from "./lib/main-checkout-root.ts";
+import { resolveTimelinePlanTarget } from "./lib/timeline-plan-target.ts";
+import { currentSessionId } from "./lib/session-transcript.ts";
 
 type Level = "info" | "warn" | "error";
 
@@ -59,14 +74,35 @@ function parseArgs(argv: string[]): Record<string, string> {
   return out;
 }
 
+// #15121: `data/` mora no checkout PRINCIPAL. Com o cwd preso num worktree de
+// agente, resolver contra o cwd criava um `data/` solto ali e gravava o
+// run-log e o timeline nele, sem erro.
+const ROOT = resolveMainCheckoutRoot();
+
 function getLogPath(): string {
-  const cfgPath = resolve(process.cwd(), "platform.config.json");
-  if (!existsSync(cfgPath)) return resolve(process.cwd(), "data/run-log.jsonl");
+  const cfgPath = resolve(ROOT, "platform.config.json");
+  if (!existsSync(cfgPath)) return resolve(ROOT, "data/run-log.jsonl");
   try {
     const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
-    return resolve(process.cwd(), cfg?.logging?.path ?? "data/run-log.jsonl");
+    return resolve(ROOT, cfg?.logging?.path ?? "data/run-log.jsonl");
   } catch {
-    return resolve(process.cwd(), "data/run-log.jsonl");
+    return resolve(ROOT, "data/run-log.jsonl");
+  }
+}
+
+/** `session_id` gravado no plano; `null` se ausente ou ilegível. */
+function readPlanSessionId(planPath: string): string | null {
+  const read = readPlanJson(planPath);
+  if (read.status !== "ok") return null;
+  const sid = (read.plan as Record<string, unknown>).session_id;
+  return typeof sid === "string" && sid.trim() ? sid.trim() : null;
+}
+
+function listDirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
   }
 }
 
@@ -122,8 +158,19 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
     ? `fix_iteration_${d.tentativa}` : event.message;
   if (isTimelineEvent(name) &&
       Array.isArray(d.issues) && d.issues.every((id) => typeof id === "number" || typeof id === "string")) {
-    const planPath = resolve(process.cwd(), "data", event.agent, event.edition, "plan.json");
+    // #15120: o plano é o da PRÓPRIA sessão (pelo `session_id`), inclusive em
+    // rodada sufixada (`261208b`) chamada com `--edition 261208`; nunca o de
+    // outra sessão do dia.
+    const target = resolveTimelinePlanTarget({
+      root: ROOT,
+      agent: event.agent,
+      edition: event.edition,
+      sessionId: args["session-id"] ?? currentSessionId(process.env),
+      plan: args.plan ?? null,
+    }, { listDirs, exists: existsSync, readSessionId: readPlanSessionId });
     try {
+      if (!target.ok) throw new Error(target.reason);
+      const planPath = target.planPath;
       const read = readPlanJson(planPath);
       if (read.status !== "ok") throw new Error(read.message);
       const next = recordUnitTimeline(read.plan as Record<string, unknown>, d.issues, name, event.timestamp);
