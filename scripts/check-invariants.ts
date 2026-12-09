@@ -28,6 +28,13 @@
  *   # antes do gate é o esperado; o sentinel pós-gate segue exigindo 1).
  *   npx tsx scripts/check-invariants.ts --stage 2 --phase pre-gate --edition-dir data/editions/260508
  *
+ *   # Dedup da edição no gate 4 (#15127): quando o editor pede "dedup da
+ *   # edição", este é o comando único — roda só as regras de repetição do
+ *   # Stage 4 (URL, mesmo fato, mesma história, mesmo tema, mesmo
+ *   # estudo/relatório, notícia velha) sobre o 02-reviewed.md final, contra as
+ *   # edições publicadas. Não precisa de --stage (implica 4).
+ *   npx tsx scripts/check-invariants.ts --preset dedup --edition-dir data/editions/2612/261210
+ *
  *   # Modo static (rodado em CI ou pre-commit; valida regras estruturais):
  *   npx tsx scripts/check-invariants.ts --static
  *
@@ -61,6 +68,32 @@ export interface Violation {
   file?: string;
   line?: number;
 }
+
+/**
+ * #15127: regras do Stage 4 que um pedido de "dedup da edição" no gate 4 roda
+ * (`--preset dedup`). Cada uma compara o 02-reviewed.md final com as edições
+ * publicadas (ou com o resto da própria edição) por um eixo diferente; juntas
+ * cobrem o que o dedup manual da sessão deixava passar (URL exata + busca por
+ * palavra no título). Travado por test/study-source-recurrence-15127.test.ts:
+ * todo id aqui existe no Stage 4.
+ */
+export const DEDUP_PRESET_RULES: readonly string[] = [
+  "no-duplicate-urls-vs-past-editions",
+  "dedup-recurrence",
+  "destaque-repeated-past-edition",
+  "fact-recurrence",
+  "intra-edition-fact-recurrence",
+  "story-twice-in-edition",
+  "theme-cross-source-repeat",
+  "secondary-theme-possible-repeat",
+  "study-source-recurrence",
+  "story-continuation",
+  "stale-highlight-repeat",
+];
+
+export const PRESETS: Readonly<Record<string, { stage: 4; rules: readonly string[] }>> = {
+  dedup: { stage: 4, rules: DEDUP_PRESET_RULES },
+};
 
 export interface InvariantReport {
   passed: boolean;
@@ -335,9 +368,20 @@ async function main(): Promise<void> {
   const isStatic = argv.includes("--static");
   const editionDir = getArg(argv, "edition-dir") || undefined;
   const onlyRule = getArg(argv, "rule") || undefined;
+  const presetRaw = getArg(argv, "preset") || undefined;
+  const preset = presetRaw !== undefined ? PRESETS[presetRaw] : undefined;
+  if (presetRaw !== undefined && !preset) {
+    console.error(`check-invariants: --preset "${presetRaw}" desconhecido (disponíveis: ${Object.keys(PRESETS).join(", ")}).`);
+    process.exit(2);
+  }
   const stageRaw = getArg(argv, "stage") || undefined;
-  const stage =
-    typeof stageRaw === "string" && /^[0-6]$/.test(stageRaw)
+  if (preset && stageRaw !== undefined && stageRaw !== String(preset.stage)) {
+    console.error(`check-invariants: --preset ${presetRaw} é do Stage ${preset.stage}; não combina com --stage ${stageRaw}.`);
+    process.exit(2);
+  }
+  const stage = preset
+    ? preset.stage
+    : typeof stageRaw === "string" && /^[0-6]$/.test(stageRaw)
       ? (Number(stageRaw) as 0 | 1 | 2 | 3 | 4 | 5 | 6)
       : undefined;
   // #4516: --phase pre-dispatch exclui regras postDispatchOnly (hoje só no
@@ -361,7 +405,8 @@ async function main(): Promise<void> {
     console.error(
       "Uso: check-invariants.ts --static [--rule <id>]\n" +
         "  ou: check-invariants.ts --edition-dir <path> [--rule <id>]\n" +
-        "  ou: check-invariants.ts --stage <0-6> [--edition-dir <path>] [--rule <id>]",
+        "  ou: check-invariants.ts --stage <0-6> [--edition-dir <path>] [--rule <id>]\n" +
+        "  ou: check-invariants.ts --preset dedup --edition-dir <path>",
     );
     process.exit(2);
   }
@@ -380,6 +425,7 @@ async function main(): Promise<void> {
     const editionDirAbs = editionDir ? resolve(ROOT, editionDir) : "";
     for (const rule of getRulesForStage(stage, { phase })) {
       if (onlyRule && rule.id !== onlyRule) continue;
+      if (preset && !preset.rules.includes(rule.id)) continue;
       rulesRun.push(rule.id);
       const ruleViolations: InvariantViolation[] = rule.run(editionDirAbs);
       for (const v of ruleViolations) {
