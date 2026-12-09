@@ -55,7 +55,7 @@ Fases: `preflight`, `fetch`, `plano`, `capa`, `decisoes`, `aprovacao`, `upload`,
 
 ## Argumentos
 
-- `AAMMDD` — obrigatório. Se não for passado, assumir D+1 com o banner padrão do `CLAUDE.md` (`Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.`), nunca perguntar, e passar a data explicitamente aos scripts (eles exigem).
+- `AAMMDD` — obrigatório. Se não for passado, assumir D+1 de `npx tsx scripts/edition-date.ts --banner` (nunca da data do contexto, que é UTC e entre 21h e 00h BRT dá D+2, #15128) com o banner padrão do `CLAUDE.md` (`Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.`), nunca perguntar, e passar a data explicitamente aos scripts (eles exigem).
 - `--so horizontal|vertical` — roda só uma das partes (só um vídeo ficou pronto, ou o outro já saiu), **sem** as Etapas 5 e 6. Sem a flag, o fluxo inteiro acima.
 - `--sem-publicacao` — as duas partes (A → B) sem as Etapas 5 e 6 no meio, o comportamento de antes do #12591 (ex.: a Etapa 5 já rodou, ou vai rodar em outra máquina). A Etapa 5 continua exigindo o link (#12588).
 - `--skip canal[,canal...]` — repassado à Etapa 5 (mesma flag e canais do `/diaria-5-publicacao`).

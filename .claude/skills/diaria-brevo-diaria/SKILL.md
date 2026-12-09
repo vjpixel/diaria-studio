@@ -51,7 +51,9 @@ Beehiiv da mesma edição — são canais paralelos e independentes.
   amanhã (D+1) como atalho padrão — mesma data que o resto do pipeline usa
   pra "a edição em curso" (CLAUDE.md, "Edição é sempre D+1"; este canal Brevo
   é um envio EXTRA da mesma edição diária, não uma edição própria — #5180) —,
-  mas exigir confirmação antes de prosseguir.
+  mas exigir confirmação antes de prosseguir. O atalho D+1 vem de
+  `npx tsx scripts/edition-date.ts` (America/Sao_Paulo), nunca da data do
+  contexto, que é UTC e entre 21h e 00h BRT dá D+2 (#15128).
 
 ## Pré-requisito: localizar o diretório da edição
 

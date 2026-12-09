@@ -13,7 +13,7 @@ Escreve o roteiro que o editor lê para gravar o vídeo do dia. Nasceu do proces
 
 ## Argumentos
 
-- `AAMMDD` — opcional. Sem ele, assumir D+1, imprimir o banner `Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.` e seguir.
+- `AAMMDD` — opcional. Sem ele, assumir D+1 de `npx tsx scripts/edition-date.ts --banner` (nunca da data do contexto, que é UTC e entre 21h e 00h BRT dá D+2, #15128), imprimir o banner `Data não informada — assumindo {AAMMDD} (D+1). Passe AAMMDD explicitamente para outra edição.` e seguir.
 
 ## Fluxo do dia
 
