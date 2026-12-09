@@ -1553,16 +1553,21 @@ export function unclaimIssues(
  * reivindicou. Usado pelo coordenador antes de dispatchar um implementador
  * pra uma issue (item 3): "essa issue já está sendo trabalhada por outra
  * sessão ativa agora?".
+ *
+ * `excludeSessionId` aceita uma lista (#15122): o preflight do `gh pr create`
+ * trata como "própria" tanto a sessão do payload quanto a da claim de worktree
+ * (sessão que trocou de id depois de reivindicar, por fork/`/clear`/resume).
  */
 export function isIssueClaimedByOther(
   repoRoot: string,
   issueNumber: ClaimIssueTarget,
-  excludeSessionId: string,
+  excludeSessionId: string | readonly string[],
   now: number = Date.now(),
 ): ActiveSessionRecord | null {
   const target = resolveClaimTarget(issueNumber);
+  const excluded: readonly string[] = typeof excludeSessionId === "string" ? [excludeSessionId] : excludeSessionId;
   for (const session of listActiveSessions(repoRoot, now)) {
-    if (session.sessionId === excludeSessionId) continue;
+    if (excluded.includes(session.sessionId)) continue;
     // #7227: lê `claimed_issues_effective` (já resolve a janela de retenção
     // de `claimReleaseMsForKind`) em vez de gatear por `session.stale` +
     // `claimed_issues` bruto. Antes do #7227 as duas coisas coincidiam

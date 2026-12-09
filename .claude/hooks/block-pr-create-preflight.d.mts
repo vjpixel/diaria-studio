@@ -1,6 +1,13 @@
 export const PREFLIGHT_PR_GUARD_BYPASS_ENV: string;
 export const PREFLIGHT_SCRIPT: string;
 export const TSX_LOADER: string;
+export const PREFLIGHT_SESSION_ID_ENV: string;
+
+export function payloadSessionId(payload: unknown): string | null;
+export function preflightEnv(
+  baseEnv: Record<string, string | undefined>,
+  opts?: { bodyReason?: string | null; sessionId?: string | null },
+): Record<string, string | undefined>;
 
 export type ExtractedPrBody = (
   | { kind: "text"; body: string }
@@ -26,6 +33,8 @@ export interface PreflightRunInput {
   bodyReason: string | null;
   base?: string | null;
   warnOnly?: string | null;
+  /** `session_id` do payload, repassado ao CLI em `DIARIA_PREFLIGHT_SESSION_ID` (#15122). */
+  sessionId?: string | null;
 }
 
 export interface HandlePayloadDeps {

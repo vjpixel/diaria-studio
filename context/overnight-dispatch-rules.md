@@ -516,8 +516,11 @@ Guard mecânico desde o #15122: o mesmo preflight do item 13
 (`scripts/check-pr-create-preflight.ts`) confere as issues da PR (`Closes #N`
 do corpo e `fix-N`/`fix/N` da branch) contra o `session-registry` e o
 comentário `diaria-claim`, e recusa o `gh pr create` quando OUTRA sessão
-segura alguma delas. A sessão da PR sai de `DIARIA_PREFLIGHT_SESSION_ID` ou da
-claim de worktree viva do checkout (item 3): por isso o `claim-worktree` vem
+segura alguma delas. A sessão da PR é identificada por `DIARIA_PREFLIGHT_SESSION_ID`
+(que o hook preenche com o `session_id` do payload) E pela claim de worktree
+viva do checkout (item 3): as duas contam como próprias, para que a sessão que
+trocou de id depois de reivindicar (fork, `/clear`, resume) não seja barrada
+na própria PR. Por isso o `claim-worktree` vem
 antes do `gh pr create`. Sem identidade, a claim vira aviso; erro de leitura
 também (fail-open).
 

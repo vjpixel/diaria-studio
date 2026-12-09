@@ -71,6 +71,15 @@ describe("issues da PR (#15122)", () => {
 describe("decidePrCreateClaims (#15122)", () => {
   const holder = { sessionId: OVERNIGHT, kind: "overnight", source: "registry" as const, host: "300" };
 
+  it("holder igual a qualquer id de ownSessionIds não é outra sessão", () => {
+    const r = decidePrCreateClaims({
+      lookups: [{ issue: 15090, holders: [holder], errors: [] }],
+      ownSessionId: INTERATIVA,
+      ownSessionIds: [INTERATIVA, OVERNIGHT],
+    });
+    assert.deepEqual(r, { deny: [], warn: [] });
+  });
+
   it("sessão conhecida e claim de outra: recusa citando a dona", () => {
     const r = decidePrCreateClaims({ lookups: [{ issue: 15090, holders: [holder], errors: [] }], ownSessionId: INTERATIVA, ownSessionSource: "env" });
     assert.equal(r.deny.length, 1);
@@ -104,7 +113,7 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
       deps({
         envSessionId: () => INTERATIVA,
         registryHolder: (_root, issue, exclude) =>
-          issue === 15090 && exclude !== OVERNIGHT ? { sessionId: OVERNIGHT, kind: "overnight", machineTag: "300" } : null,
+          issue === 15090 && !exclude.includes(OVERNIGHT) ? { sessionId: OVERNIGHT, kind: "overnight", machineTag: "300" } : null,
         fetchComments: () => [claimComment(OVERNIGHT)],
       }),
     );
@@ -124,19 +133,51 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
       deps({
         branch: () => "overnight/fix-15090-gemini",
         worktreeSessionId: () => OVERNIGHT,
-        registryHolder: (_r, _i, exclude) => (exclude === OVERNIGHT ? null : { sessionId: OVERNIGHT, kind: "overnight" }),
+        registryHolder: (_r, _i, exclude) => (exclude.includes(OVERNIGHT) ? null : { sessionId: OVERNIGHT, kind: "overnight" }),
         fetchComments: () => [claimComment(OVERNIGHT)],
       }),
     );
     assert.deepEqual(r, { deny: [], warn: [] });
   });
 
-  it("env tem precedência sobre a claim de worktree", () => {
+  it("env e claim de worktree contam AMBOS como próprios: sessão que trocou de id passa (review da PR #15176)", () => {
+    // Fork/`/clear`/resume: o payload traz o id novo; a claim da issue e a do worktree, o antigo.
     const r = checkPrClaims(
       "Closes #15090",
-      deps({ envSessionId: () => INTERATIVA, worktreeSessionId: () => OVERNIGHT, fetchComments: () => [claimComment(OVERNIGHT)] }),
+      deps({
+        envSessionId: () => INTERATIVA,
+        worktreeSessionId: () => OVERNIGHT,
+        registryHolder: (_r, _i, exclude) => (exclude.includes(OVERNIGHT) ? null : { sessionId: OVERNIGHT, kind: "overnight" }),
+        fetchComments: () => [claimComment(OVERNIGHT)],
+      }),
+    );
+    assert.deepEqual(r, { deny: [], warn: [] });
+  });
+
+  it("dois ids próprios não escondem uma terceira sessão que segura a issue", () => {
+    const TERCEIRA = "99999999-8888-7777-6666-555555555555";
+    const r = checkPrClaims(
+      "Closes #15090",
+      deps({
+        envSessionId: () => INTERATIVA,
+        worktreeSessionId: () => OVERNIGHT,
+        fetchComments: () => [claimComment(INTERATIVA, "develop", "2026-12-08T18:40:00.000Z"), claimComment(TERCEIRA, "continuo", "2026-12-08T18:10:00.000Z")],
+      }),
     );
     assert.equal(r.deny.length, 1);
+    assert.match(r.deny[0], new RegExp(TERCEIRA));
+  });
+
+  it("claim alheia mais NOVA que a própria não nega (a própria vence pela ordem)", () => {
+    const r = checkPrClaims(
+      "Closes #15090",
+      deps({
+        envSessionId: () => INTERATIVA,
+        worktreeSessionId: () => OVERNIGHT,
+        fetchComments: () => [claimComment(OVERNIGHT, "overnight", "2026-12-08T18:00:00.000Z"), claimComment(INTERATIVA.replace("1111", "2222"), "develop")],
+      }),
+    );
+    assert.deepEqual(r.deny, []);
   });
 
   it("sem identidade: a claim vira aviso", () => {

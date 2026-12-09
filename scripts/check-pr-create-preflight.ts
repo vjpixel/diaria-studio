@@ -129,7 +129,8 @@ export interface ClaimCheckDeps {
   worktreeSessionId: (repoRoot: string, toplevel: string) => string | null;
   /** Motivo de o registro não ser legível, ou `null`. */
   registryUnverifiable: (repoRoot: string) => string | null;
-  registryHolder: (repoRoot: string, issue: number, excludeSessionId: string) => { sessionId: string; kind: string; machineTag?: string } | null;
+  /** Sessão que segura a issue, fora as `excludeSessionIds` (as próprias, #15122). */
+  registryHolder: (repoRoot: string, issue: number, excludeSessionIds: readonly string[]) => { sessionId: string; kind: string; machineTag?: string } | null;
   /** Comentários da issue (`gh issue view N --json comments`); lança em falha. */
   fetchComments: (issue: number, timeoutMs: number) => unknown;
   endedSessions: (repoRoot: string) => ReadonlyMap<string, string>;
@@ -151,7 +152,7 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
   envSessionId: () => process.env[PREFLIGHT_SESSION_ID_ENV],
   worktreeSessionId: (repoRoot, toplevel) => liveWorktreeClaimSessionId(repoRoot, toplevel),
   registryUnverifiable: (repoRoot) => sessionsRegistryUnverifiableReason(repoRoot),
-  registryHolder: (repoRoot, issue, exclude) => isIssueClaimedByOther(repoRoot, issue, exclude),
+  registryHolder: (repoRoot, issue, excludeIds) => isIssueClaimedByOther(repoRoot, issue, excludeIds),
   fetchComments: (issue, timeoutMs) => {
     const r = spawnSync("gh", ["issue", "view", String(issue), "--json", "comments"], {
       cwd: root,
@@ -174,6 +175,17 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
 });
 
 /**
+ * Claim ativa (já ordenada por `compareClaims`) de uma sessão fora de
+ * `ownIds` que vence a mais antiga das próprias, ou `null`. Mesma regra do
+ * `claimedByOther` de `assessGithubClaims`, com mais de uma identidade própria.
+ */
+export function githubClaimedByOther<T extends { sessionId: string }>(active: readonly T[], ownIds: readonly string[]): T | null {
+  const ownIdx = active.findIndex((c) => ownIds.includes(c.sessionId));
+  const before = ownIdx < 0 ? active : active.slice(0, ownIdx);
+  return before.find((c) => !ownIds.includes(c.sessionId)) ?? null;
+}
+
+/**
  * Confere se alguma issue da PR está reivindicada por OUTRA sessão (#15122).
  * Nunca lança: falha de leitura vira aviso.
  */
@@ -183,21 +195,20 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
     if (issues.length === 0) return { deny: [], warn: [] };
     const repoRoot = deps.repoRoot();
 
-    let ownSessionId: string | null = null;
-    let ownSessionSource: string | null = null;
-    const fromEnv = deps.envSessionId()?.trim();
-    if (fromEnv) {
-      ownSessionId = fromEnv;
-      ownSessionSource = PREFLIGHT_SESSION_ID_ENV;
-    } else {
-      const top = deps.toplevel();
-      const fromClaim = top ? deps.worktreeSessionId(repoRoot, top) : null;
-      if (fromClaim) {
-        ownSessionId = fromClaim;
-        ownSessionSource = "claim de worktree do checkout";
-      }
-    }
-    const exclude = ownSessionId ?? "";
+    // As DUAS identidades contam como próprias: a do env (o `session_id` do
+    // payload, que o hook repassa) e a da claim de worktree viva do checkout.
+    // Uma sessão que trocou de id depois de reivindicar (fork, `/clear`,
+    // resume) chega com o id novo no payload, e a claim da issue e a do
+    // worktree seguem no id antigo: só o env a negaria na própria PR.
+    const fromEnv = deps.envSessionId()?.trim() || null;
+    const top = deps.toplevel();
+    const fromClaim = (top ? deps.worktreeSessionId(repoRoot, top) : null)?.trim() || null;
+    const ownIds = [...new Set([fromEnv, fromClaim].filter((s): s is string => !!s))];
+    const ownSessionId: string | null = ownIds[0] ?? null;
+    const sources: string[] = [];
+    if (fromEnv) sources.push(PREFLIGHT_SESSION_ID_ENV);
+    if (fromClaim) sources.push(fromEnv && fromClaim !== fromEnv ? `claim de worktree do checkout, sessão ${fromClaim}` : "claim de worktree do checkout");
+    const ownSessionSource: string | null = sources.join(" + ") || null;
 
     let unverifiable: string | null;
     try {
@@ -222,7 +233,7 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
         errors.push(`session-registry ilegível: ${unverifiable.slice(0, 200)}`);
       } else {
         try {
-          const rec = deps.registryHolder(repoRoot, issue, exclude);
+          const rec = deps.registryHolder(repoRoot, issue, ownIds);
           if (rec) holders.push({ sessionId: rec.sessionId, kind: rec.kind, source: "registry", host: rec.machineTag });
         } catch (e) {
           errors.push(`session-registry: ${(e as Error).message.slice(0, 200)}`);
@@ -234,14 +245,15 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
       } else {
         try {
           const assessed = assessGithubClaims(deps.fetchComments(issue, Math.min(GH_CALL_TIMEOUT_MS, left)), {
-            excludeSessionId: exclude,
+            excludeSessionId: ownSessionId ?? "",
             now: deps.now(),
             endedSessions: ended,
           });
           if (!assessed) errors.push("comentários da issue em formato desconhecido");
           else {
             // Sem identidade, toda claim ativa conta (pode ser a própria: vira aviso).
-            const others = ownSessionId ? (assessed.claimedByOther ? [assessed.claimedByOther] : []) : assessed.activeClaims;
+            const byOther = githubClaimedByOther(assessed.activeClaims, ownIds);
+            const others = ownSessionId ? (byOther ? [byOther] : []) : assessed.activeClaims;
             for (const c of others) holders.push({ sessionId: c.sessionId, kind: c.kind, source: "github", host: c.host || undefined, at: c.at });
           }
         } catch (e) {
@@ -250,7 +262,7 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
       }
       lookups.push({ issue, holders, errors });
     }
-    return decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource });
+    return decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource, ownSessionIds: ownIds });
   } catch (e) {
     return { deny: [], warn: [`[#15122] claims das issues da PR não conferidas (${(e as Error).message.slice(0, 200)})`] };
   }
