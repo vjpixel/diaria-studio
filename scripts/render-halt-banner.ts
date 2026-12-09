@@ -58,11 +58,17 @@
  * corria dentro de um `execFileSync` com timeout de 10s — podia ser morto no
  * meio do envio. Nenhum outro caller passa a flag: pra eles este script
  * segue sendo o ÚNICO canal de notificação de halt.
+ *
+ * #15138: `--warning` imprime a variante de AVISO (`renderWarningBanner`,
+ * título "AVISO — PIPELINE SEGUE", amarelo, sem bell, sem e-mail) para o
+ * aviso que o editor precisa ver mas que não para a pipeline. Antes o
+ * Stage 5 §5a (`clarice-pending-at-publish`) usava o halt e imprimia
+ * "PIPELINE PAROU" com a ação "seguindo o dispatch", que se contradiziam.
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { renderHaltBanner } from "./lib/gate-banner.ts";
+import { renderHaltBanner, renderWarningBanner } from "./lib/gate-banner.ts";
 import { parseArgs as parseCliArgs, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
@@ -75,6 +81,7 @@ import {
 import { resolveEmailPolicy, type EmailPolicy } from "./lib/editor-notify.ts";
 
 const RED_BG_WHITE_FG = "\x1b[41m\x1b[97m";
+const YELLOW_BG_BLACK_FG = "\x1b[43m\x1b[30m";
 const RESET = "\x1b[0m";
 
 /** Janela de dedup entre halts idênticos (mesmo stage/motivo/ação) — 15 min:
@@ -92,6 +99,45 @@ export interface HaltBannerArgs {
    * — ver #7215 e o doc-comment do módulo). Default `true`: nenhum caller
    * existente muda de comportamento. */
   push: boolean;
+  /** `true` quando `--warning` foi passado (#15138): variante de AVISO, para
+   * um problema que o editor precisa ver mas que NÃO para a pipeline (ex.:
+   * Stage 5 §5a `clarice-pending-at-publish`). Título sem "PIPELINE PAROU",
+   * cor amarela, sem bell e sem a notificação por e-mail (cujo assunto é
+   * "Pipeline parou"). Default `false`: nenhum caller existente muda. */
+  warning: boolean;
+}
+
+export interface BannerOutputPlan {
+  /** Texto do banner, sem códigos de cor. */
+  text: string;
+  /** Sequência ANSI de abertura usada quando há cor no terminal. */
+  color: string;
+  /** Toca o bell no TTY. */
+  bell: boolean;
+  /** Dispara `notifyHaltViaPush`. */
+  push: boolean;
+}
+
+/**
+ * Decide o que `main()` imprime e dispara (#15138) — puro, para teste. O halt
+ * segue como sempre (vermelho, bell, e-mail salvo `--no-push`); o aviso nunca
+ * toca o bell nem manda o e-mail de halt, mesmo sem `--no-push`.
+ */
+export function planBannerOutput(opts: HaltBannerArgs): BannerOutputPlan {
+  if (opts.warning) {
+    return {
+      text: renderWarningBanner(opts),
+      color: YELLOW_BG_BLACK_FG,
+      bell: false,
+      push: false,
+    };
+  }
+  return {
+    text: renderHaltBanner(opts),
+    color: RED_BG_WHITE_FG,
+    bell: true,
+    push: opts.push,
+  };
 }
 
 /**
@@ -108,6 +154,7 @@ export function parseHaltBannerArgs(argv: string[]): HaltBannerArgs | null {
     reason: values.reason,
     action: values.action,
     push: !flags.has("no-push"),
+    warning: flags.has("warning"),
   };
 }
 
@@ -202,21 +249,21 @@ async function main(): Promise<void> {
   const opts = parseHaltBannerArgs(process.argv.slice(2));
   if (opts === null) {
     process.stderr.write(
-      "Usage: render-halt-banner.ts --stage <stage> --reason <reason> --action <action> [--no-push]\n",
+      "Usage: render-halt-banner.ts --stage <stage> --reason <reason> --action <action> [--no-push] [--warning]\n",
     );
     process.exit(2);
   }
-  const banner = renderHaltBanner(opts);
+  const plan = planBannerOutput(opts);
 
-  const colored = shouldUseColor() ? `${RED_BG_WHITE_FG}${banner}${RESET}` : banner;
+  const colored = shouldUseColor() ? `${plan.color}${plan.text}${RESET}` : plan.text;
   process.stdout.write(colored + "\n");
 
   // Audible bell on TTY (terminals that support it ring; others ignore).
-  if (process.stdout.isTTY) {
+  if (plan.bell && process.stdout.isTTY) {
     process.stderr.write("\x07");
   }
 
-  if (opts.push) await notifyHaltViaPush(opts);
+  if (plan.push) await notifyHaltViaPush(opts);
 }
 
 // #3564 (regressão exposta pelo teste novo): sem este guard, `main()` rodava
