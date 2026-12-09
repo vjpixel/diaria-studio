@@ -24,7 +24,8 @@
  *     NÃO é trocada: o plano lista os arquivos onde ela aparece para revisão.
  *   - `_internal/_forensic/` nunca é reescrito: é registro histórico.
  *   - Edição já publicada (`.step-5-done.json`) é recusada: redatar depois do
- *     envio mexe em Kit/redes, fora do escopo.
+ *     envio mexe em Kit/redes, fora do escopo. Etapa 5 interrompida também
+ *     (`05-published.json`/`06-social-published.json` sem o sentinel, #15157).
  *   - O JSONL de erros intencionais só muda a linha cuja `edition` é a data
  *     antiga; se a data nova já tem linha lá, é bloqueio (o editor decide).
  */
@@ -77,6 +78,19 @@ export const MAX_TEXT_BYTES = 20 * 1024 * 1024;
 export const QUARANTINE_FILES = ["06-public-images.json", "_internal/.close-poll-done.json"] as const;
 
 const FORENSIC_REL = join("_internal", "_forensic");
+
+/**
+ * State de publicação que a Etapa 5 grava enquanto agenda (#15157). Qualquer
+ * um no disco = a Etapa 5 começou, com ou sem `.step-5-done.json`. Os dois
+ * lugares: `_internal/` (atual) e a raiz da edição (legado, ainda lido pelos
+ * publishers).
+ */
+export const PUBLISH_STATE_FILES = [
+  "_internal/05-published.json",
+  "_internal/06-social-published.json",
+  "05-published.json",
+  "06-social-published.json",
+] as const;
 
 export interface TextEdit {
   /** Caminho relativo à pasta da edição (antes do rename). */
@@ -274,6 +288,18 @@ export function planRedate(input: PlanRedateInput): RedatePlan {
     blockers.push(
       `a edição ${from} já passou da Etapa 5 (_internal/.step-5-done.json): redatar depois de publicar mexe em Kit e redes, fora do escopo deste script`,
     );
+  } else {
+    // #15157: a Etapa 5 agenda Kit/LinkedIn/Facebook/Buffer ANTES de gravar o
+    // sentinel. Etapa 5 interrompida deixa o state de publicação no disco sem
+    // `.step-5-done.json`; redatar aí deixaria os posts agendados com a data e
+    // os links antigos, sem aviso.
+    const published = PUBLISH_STATE_FILES.filter((rel) => existsSync(join(srcDir, rel)));
+    if (published.length > 0) {
+      blockers.push(
+        `a edição ${from} tem state de publicação da Etapa 5 (${published.join(", ")}) sem .step-5-done.json: ` +
+          "a Etapa 5 começou e pode ter agendado Kit/redes com a data antiga. Cancele/confira os agendamentos e tire o arquivo do caminho antes de redatar",
+      );
+    }
   }
 
   const isoFrom = aammddToIso(from);
@@ -332,43 +358,107 @@ export interface ApplyResult {
   replacements: number;
   quarantined: number;
   jsonlLines: number;
+  /** A pasta já foi renomeada para `dstDir`. */
+  renamed: boolean;
 }
+
+/** Passo do apply em que a falha aconteceu. */
+export type ApplyStep = "quarantine" | "text" | "rename" | "jsonl";
+
+/**
+ * Falha no meio do `applyRedatePlan` (#15157): o disco pode estar meio migrado
+ * (Drive/OneDrive segurando um arquivo no rename é o caso típico). Carrega o
+ * que já foi feito e o passo que falhou, para o CLI dizer como concluir.
+ */
+export class RedateApplyError extends Error {
+  constructor(
+    readonly step: ApplyStep,
+    readonly partial: ApplyResult,
+    readonly original: unknown,
+  ) {
+    super(`falha no passo "${step}" do apply: ${(original as Error)?.message ?? String(original)}`);
+    this.name = "RedateApplyError";
+  }
+}
+
+/** Ops de disco do apply — injetáveis só para os testes simularem a falha. */
+export interface ApplyFsOps {
+  renameSync: (from: string, to: string) => void;
+  writeFileSync: (path: string, data: string, enc: "utf8") => void;
+}
+
+const DEFAULT_FS: ApplyFsOps = {
+  renameSync,
+  writeFileSync: (path, data, enc) => writeFileSync(path, data, enc),
+};
 
 /**
  * Executa o plano local. Ordem: quarentena → texto → rename da pasta → JSONL.
- * Recusa plano com bloqueio.
+ * Recusa plano com bloqueio. Falha no meio vira `RedateApplyError` com o
+ * progresso parcial (#15157).
  */
-export function applyRedatePlan(plan: RedatePlan): ApplyResult {
+export function applyRedatePlan(plan: RedatePlan, fsOps: ApplyFsOps = DEFAULT_FS): ApplyResult {
   if (plan.blockers.length > 0) {
     throw new Error(`plano com bloqueios, nada aplicado: ${plan.blockers.join("; ")}`);
   }
-  const result: ApplyResult = { filesRewritten: 0, replacements: 0, quarantined: 0, jsonlLines: 0 };
+  const result: ApplyResult = { filesRewritten: 0, replacements: 0, quarantined: 0, jsonlLines: 0, renamed: false };
+  let step: ApplyStep = "quarantine";
 
-  for (const move of plan.quarantine) {
-    const dst = join(plan.srcDir, move.toRel);
-    mkdirSync(dirname(dst), { recursive: true });
-    renameSync(join(plan.srcDir, move.fromRel), dst);
-    result.quarantined++;
-  }
+  try {
+    for (const move of plan.quarantine) {
+      const dst = join(plan.srcDir, move.toRel);
+      mkdirSync(dirname(dst), { recursive: true });
+      fsOps.renameSync(join(plan.srcDir, move.fromRel), dst);
+      result.quarantined++;
+    }
 
-  for (const edit of plan.textEdits) {
-    const abs = join(plan.srcDir, edit.relPath);
-    const { text, count } = replaceEditionToken(readFileSync(abs, "utf8"), plan.from, plan.to);
-    if (count === 0) continue;
-    writeFileSync(abs, text, "utf8");
-    result.filesRewritten++;
-    result.replacements += count;
-  }
+    step = "text";
+    for (const edit of plan.textEdits) {
+      const abs = join(plan.srcDir, edit.relPath);
+      const { text, count } = replaceEditionToken(readFileSync(abs, "utf8"), plan.from, plan.to);
+      if (count === 0) continue;
+      fsOps.writeFileSync(abs, text, "utf8");
+      result.filesRewritten++;
+      result.replacements += count;
+    }
 
-  mkdirSync(dirname(plan.dstDir), { recursive: true });
-  renameSync(plan.srcDir, plan.dstDir);
+    step = "rename";
+    mkdirSync(dirname(plan.dstDir), { recursive: true });
+    fsOps.renameSync(plan.srcDir, plan.dstDir);
+    result.renamed = true;
 
-  if (plan.jsonl) {
-    const content = readFileSync(plan.jsonl.path, "utf8");
-    writeFileSync(plan.jsonl.path, rewriteJsonl(content, plan.jsonl.lines, plan.to), "utf8");
-    result.jsonlLines = plan.jsonl.lines.length;
+    step = "jsonl";
+    if (plan.jsonl) {
+      const content = readFileSync(plan.jsonl.path, "utf8");
+      fsOps.writeFileSync(plan.jsonl.path, rewriteJsonl(content, plan.jsonl.lines, plan.to), "utf8");
+      result.jsonlLines = plan.jsonl.lines.length;
+    }
+  } catch (e) {
+    throw new RedateApplyError(step, result, e);
   }
   return result;
+}
+
+/**
+ * Passos para concluir à mão um apply que falhou no meio (#15157). Pure.
+ * Até o rename, o disco ainda está na pasta antiga e o plano é idempotente
+ * (quarentena feita some do plano, arquivo já trocado não tem mais o token):
+ * repetir o comando com `--skip-kv` conclui. Depois do rename, só o JSONL
+ * falta.
+ */
+export function recoverySteps(plan: RedatePlan, error: RedateApplyError): string[] {
+  const steps: string[] = [];
+  if (!error.partial.renamed) {
+    steps.push(
+      `Liberar o arquivo/pasta que travou (Drive/OneDrive, editor aberto) e repetir: npx tsx scripts/redate-edition.ts --from ${plan.from} --to ${plan.to} --apply --skip-kv ` +
+        "(o KV já foi limpo; o plano refeito só contém o que falta, e os passos abaixo valem mesmo que a nova saída não os repita)",
+    );
+  } else if (plan.jsonl) {
+    steps.push(
+      `Trocar à mão edition "${plan.from}" por "${plan.to}" em ${plan.jsonl.path}, linha(s) ${plan.jsonl.lines.join(", ")}`,
+    );
+  }
+  return steps;
 }
 
 // ── KV do Worker do É IA? ────────────────────────────────────────────────────
