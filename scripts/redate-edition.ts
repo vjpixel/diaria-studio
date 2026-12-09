@@ -13,6 +13,8 @@
  *      para `_internal/_forensic/` (com a data antiga no nome), troca o token
  *      AAMMDD antigo pelo novo nos arquivos de texto da edição (fora de
  *      `_forensic/`), renomeia a pasta e corrige `data/intentional-errors.jsonl`.
+ *      Falha no meio do disco (Drive/OneDrive segurando arquivo) sai 1 com o
+ *      que já foi feito e os passos para concluir (#15157).
  *   3. Imprime os passos seguintes, que NÃO roda: refazer o pré-render (com o
  *      upload das imagens na chave nova) e o `close-poll.ts` da data nova.
  *
@@ -45,7 +47,10 @@ import {
   applyRedatePlan,
   planKvCleanup,
   planRedate,
+  RedateApplyError,
+  recoverySteps,
   runKvCleanup,
+  type ApplyFsOps,
   type KvCleanupReport,
   type RedatePlan,
 } from "./lib/redate-edition.ts";
@@ -136,6 +141,8 @@ export interface MainDeps {
   kvFactory: () => Pick<KvOps, "list" | "get" | "delete"> | null;
   log: (s: string) => void;
   err: (s: string) => void;
+  /** Ops de disco do apply; só os testes injetam (falha simulada, #15157). */
+  applyFs: ApplyFsOps;
 }
 
 function defaultKvFactory(): Pick<KvOps, "list" | "get" | "delete"> | null {
@@ -180,7 +187,9 @@ export async function main(argv: string[], deps: Partial<MainDeps> = {}): Promis
   }
 
   // KV antes do disco: se a limpeza falhar ou houver voto, o disco fica
-  // intacto e a mesma linha de comando pode ser repetida.
+  // intacto e a mesma linha de comando pode ser repetida. O inverso (disco
+  // falhando depois do KV limpo) é tratado no apply abaixo (#15157).
+  let kvDeleted: string[] = [];
   if (args.skipKv) {
     log("  KV do É IA?: pulado (--skip-kv)");
   } else {
@@ -203,6 +212,7 @@ export async function main(argv: string[], deps: Partial<MainDeps> = {}): Promis
         return 1;
       }
       log(formatKvReport(args.from, report, args.apply));
+      kvDeleted = report.deleted;
       if (report.skipped === "votes_present") return 3;
       // Gabarito no KV sem o marker local (marker já movido à mão): o
       // close-poll da data nova continua necessário.
@@ -213,7 +223,25 @@ export async function main(argv: string[], deps: Partial<MainDeps> = {}): Promis
   }
 
   if (args.apply) {
-    const r = applyRedatePlan(plan);
+    let r;
+    try {
+      r = deps.applyFs ? applyRedatePlan(plan, deps.applyFs) : applyRedatePlan(plan);
+    } catch (e) {
+      if (!(e instanceof RedateApplyError)) throw e;
+      // #15157: o KV já foi limpo antes do disco. Sem isto, a exceção subia
+      // crua, sem dizer o que já tinha sido feito e sem os próximos passos.
+      const p = e.partial;
+      err(`[redate-edition] ${e.message}`);
+      err(
+        "[redate-edition] o que JÁ foi feito: " +
+          `${kvDeleted.length > 0 ? `KV apagado (${kvDeleted.join(", ")}); ` : ""}` +
+          `${p.quarantined} arquivo(s) em _forensic, ${p.replacements} troca(s) em ${p.filesRewritten} arquivo(s), ` +
+          `pasta ${p.renamed ? `renomeada para ${plan.dstDir}` : `ainda em ${plan.srcDir}`}, ${p.jsonlLines} linha(s) do JSONL.`,
+      );
+      err("Para concluir:");
+      for (const s of [...recoverySteps(plan, e), ...plan.nextSteps]) err(`  - ${s}`);
+      return 1;
+    }
     log(
       `[redate-edition] aplicado: ${r.replacements} troca(s) em ${r.filesRewritten} arquivo(s), ` +
         `${r.quarantined} arquivo(s) em _forensic, ${r.jsonlLines} linha(s) do JSONL; pasta em ${plan.dstDir}`,
