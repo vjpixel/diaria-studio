@@ -863,13 +863,14 @@ function hasProductNameTitle(title: string): boolean {
     // #15070: número colado ao nome ("GPT-5", "d1.2", "Llama3") é versão.
     // Separado por espaço, decimal ("Gemini 2.0") ou sufixo de modelo
     // ("TPU 8i", "Pixel 10a") é versão. Sufixo de multiplicador/grandeza
-    // ("5x", "10k") e ordinal ("5th") é quantidade.
-    if (/\s/.test(sep) && !num.includes(".")) {
+    // ("5x", "10k", "2.5x") e ordinal ("5th") é quantidade.
+    if (/\s/.test(sep)) {
       if (suffix !== "" && /^([xkmb]|st|nd|rd|th)$/i.test(suffix)) continue;
-      // #15073: inteiro solto decide pelo contexto — versão quando vem
-      // depois de nome próprio ("Llama 4", "Claude 4 Sonnet") e não antes
-      // de unidade ("reach 5 million", "Reaches 5 Million Users").
-      if (suffix === "" && !isSpacedIntegerVersion(title, m.index ?? 0, m[0].length, num)) continue;
+      // #15073: número solto decide pelo contexto — versão quando vem
+      // depois de nome próprio ("Llama 4", "Claude 4 Sonnet", "Gemini 2.0")
+      // e não antes de unidade ("reach 5 million", "Reaches 1.5 Million").
+      // #15075: o decimal passa pela mesma checagem.
+      if (suffix === "" && !isSpacedNumberVersion(title, m.index ?? 0, m[0].length, num)) continue;
     }
     return true;
   }
@@ -888,17 +889,37 @@ const SPACED_INT_NON_PRODUCT_WORDS = new Set([
   "only", "or", "over", "part", "phase", "reach", "reaches", "round", "season", "step", "than", "the",
   "to", "top", "under", "up", "vol", "volume", "week", "weeks", "with", "within",
   "de", "e", "em", "para", "por", "com", "mais", "até", "parte",
+  // #15075: verbo de contagem antes do número ("Hires 50 Researchers",
+  // "Adds 20 Partners"). Lista fechada: sufixo "-s" genérico pegaria
+  // "Windows 11".
+  "hires", "hired", "hiring", "adds", "added", "opens", "opened", "invests", "invested", "raises", "raised",
+  "trains", "trained", "welcomes", "welcomed", "names", "named", "selects", "selected", "awards", "awarded",
+  "funds", "funded", "surpasses", "surpassed", "passes", "passed", "hits", "tops", "crosses", "exceeds",
+  "serves", "cuts", "grows", "doubles", "triples", "employs", "supports",
+  // #15075: data ("on March 12") não é versão.
+  "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+  "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+  "janeiro", "fevereiro", "março", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+  "novembro", "dezembro",
 ]);
 
 /** Palavra seguinte que faz do inteiro uma quantidade ("5 million", "40 countries"). */
 const SPACED_INT_UNIT_RE =
-  /^%|^(percent|per|times|million|millions|billion|billions|thousand|thousands|hundred|hundreds|trillion|mil|milh(?:ão|ões|ao|oes)|bilh(?:ão|ões|ao|oes)|users?|people|customers?|countries|developers?|companies|teams?|years?|months?|weeks?|days?|hours?|minutes?|seconds?|ways?|things?|tips?|reasons?|steps?|lessons?|ideas?|examples?|languages?|partners?|startups?|anos?|meses|dias|horas|pa[íi]ses|pessoas|usu[áa]rios?|empresas)\b/i;
+  /^%|^(percent|per|times|million|millions|billion|billions|thousand|thousands|hundred|hundreds|trillion|mil|milh(?:ão|ões|ao|oes)|bilh(?:ão|ões|ao|oes)|users?|people|customers?|countries|developers?|companies|teams?|researchers?|engineers?|employees?|students?|members?|scientists?|jobs?|schools?|universities|cities|offices?|organizations?|nonprofits?|grants?|projects?|years?|months?|weeks?|days?|hours?|minutes?|seconds?|ways?|things?|tips?|reasons?|steps?|lessons?|ideas?|examples?|languages?|partners?|startups?|anos?|meses|dias|horas|pa[íi]ses|pessoas|usu[áa]rios?|empresas)\b/i;
 
-function isSpacedIntegerVersion(title: string, index: number, length: number, num: string): boolean {
-  if (num.length > 3) return false;
+/**
+ * Número solto (separado por espaço) é versão? Inteiro exige palavra
+ * capitalizada antes e até 3 dígitos. Decimal ("Gemini 2.0", "Qwen 2.5")
+ * já é forte sinal de versão e só cai fora pelo contexto de quantidade
+ * (palavra de quantidade/verbo de contagem/mês antes, unidade depois —
+ * "Reaches 1.5 Million", #15075).
+ */
+function isSpacedNumberVersion(title: string, index: number, length: number, num: string): boolean {
+  const decimal = num.includes(".");
+  if (!decimal && num.length > 3) return false;
   // O match começa na última letra da palavra anterior ao número.
   const prev = /([A-Za-zÀ-ÿ]+)$/.exec(title.slice(0, index + 1))?.[1] ?? "";
-  if (!/^[A-Z]/.test(prev)) return false;
+  if (!decimal && !/^[A-Z]/.test(prev)) return false;
   if (SPACED_INT_NON_PRODUCT_WORDS.has(prev.toLowerCase())) return false;
   const next = title.slice(index + length).trimStart();
   return !SPACED_INT_UNIT_RE.test(next);
