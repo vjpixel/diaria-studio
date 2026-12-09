@@ -49,13 +49,18 @@
  * banner) e registra o `warn` `gate_clarice_unavailable` a cada apresentação.
  * Clarice em dia = bloco vazio: nada exigido, nada logado. Não bloqueia a
  * aprovação (decisão do editor): só garante que o aviso chegou.
+ *
+ * **#15166.** O banner é conferido sem o `--edition-dir` e sem a frase da
+ * última tentativa de retomar (`normalizeClariceBannerLine`): caminho em outra
+ * forma ou `resume` que falhou de novo entre o pré-gate e o gate não fazem o
+ * `check` exigir um segundo banner.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
-import { CLARICE_GATE_PLACEHOLDER, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133
+import { CLARICE_GATE_PLACEHOLDER, normalizeClariceBannerLine, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133, #15166
 
 /** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
 const SUMMARY_REL = "_internal/04-pregate-summary.md";
@@ -200,10 +205,15 @@ export interface BlockPresence {
 export function checkBlocksPresented(
   presented: string,
   blocks: Array<{ placeholder: string; text: string }>,
+  /** #15166: forma de comparação aplicada às linhas dos dois lados (default: identidade). */
+  canon: (line: string) => string = (l) => l,
 ): BlockPresence[] {
-  const hay = presented.split(/\r?\n/).map(norm).join("\n");
+  const hay = presented.split(/\r?\n/).map((l) => canon(norm(l))).join("\n");
   return blocks.map((b) => {
-    const missing = b.text.split(/\r?\n/).map(norm).filter((l) => l !== "" && !hay.includes(l));
+    const missing = b.text
+      .split(/\r?\n/)
+      .map(norm)
+      .filter((l) => l !== "" && !hay.includes(canon(l)));
     return { placeholder: b.placeholder, present: missing.length === 0, missing_lines: missing };
   });
 }
@@ -227,7 +237,7 @@ export function checkGatePresentation(
   const clariceText = readClariceGateBlock(editionDir);
   const clariceUnavailable = clariceText !== "";
   const clarice = clariceUnavailable
-    ? checkBlocksPresented(presented, [{ placeholder: CLARICE_GATE_PLACEHOLDER, text: clariceText }])[0]
+    ? checkBlocksPresented(presented, [{ placeholder: CLARICE_GATE_PLACEHOLDER, text: clariceText }], normalizeClariceBannerLine)[0]
     : null;
   const newsletterOk = blocks.every((b) => b.present);
   const ok = newsletterOk && (clarice === null || clarice.present);

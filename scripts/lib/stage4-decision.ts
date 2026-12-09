@@ -36,6 +36,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, resolve } from "node:path";
 import { isMainModule, parseArgs } from "./cli-args.ts";
 import { acquireLock, releaseLock } from "./file-lock.ts";
+import type { RunLogEvent } from "./run-log.ts";
+import { recordClariceGateUnavailable } from "./stage4-clarice-gate-banner.ts"; // #15163
 
 export type Stage4Decision = "approved";
 
@@ -332,9 +334,41 @@ export function resolveContentFileMtimeMs(
 //   que o painel mostrou ao editor (`content_hashes` da decisão, #14134) e
 //   decided_at contra a mtime de cada um (lista separada por vírgula, caminhos
 //   relativos a --edition-dir; arquivo ausente só é válido se também estava
-//   ausente quando o painel carregou — hash `null` dos dois lados):
+//   ausente quando o painel carregou — hash `null` dos dois lados). Com
+//   `usable: true` e a Clarice pendente, grava o warn `gate_clarice_unavailable`
+//   e devolve `clarice_unavailable_block` (#15163):
 //     npx tsx scripts/lib/stage4-decision.ts --edition-dir <dir> --read \
 //       --content-files "02-reviewed.md,03-social.md"
+/**
+ * #15163 — leitura de consumo do `--read --content-files`, com o aviso da
+ * Clarice. O fast-path do painel (`usable: true`) pula o resumo e o `check`
+ * da apresentação (`stage4-newsletter-blocks.ts`), que eram os únicos
+ * lugares que mostravam o banner e gravavam o `warn`
+ * `gate_clarice_unavailable`. Aqui, com a decisão usável e a Clarice
+ * pendente, o warn é gravado (`via: "painel"`) e o banner volta no campo
+ * `clarice_unavailable_block` para a sessão imprimir junto do ✅. Decisão não
+ * usável = fluxo normal do gate, que já passa pelo `check`: nada a fazer.
+ * Falha ao ler/logar nunca muda o veredito (fail-soft, o aviso não bloqueia).
+ */
+export function readStage4DecisionForConsumption(
+  editionDir: string,
+  contentFiles: string[],
+  opts: { log?: (e: RunLogEvent) => unknown } = {},
+): Stage4DecisionConsumption & { clarice_unavailable_block?: string } {
+  const decision = readStage4Decision(editionDir);
+  const mtimesMs = contentFiles.map((f) => resolveContentFileMtimeMs(resolve(editionDir, f)));
+  const hashes = computeGateContentHashes(editionDir, contentFiles);
+  const result = resolveStage4DecisionForConsumption(decision, mtimesMs, hashes);
+  if (!result.usable) return result;
+  try {
+    const { banner } = recordClariceGateUnavailable(editionDir, "painel", { log: opts.log });
+    return banner === "" ? result : { ...result, clarice_unavailable_block: banner };
+  } catch (err) {
+    console.error(`stage4-decision: aviso da Clarice não lido (${(err as Error).message}); seguindo sem o banner`);
+    return result;
+  }
+}
+
 if (isMainModule(import.meta.url)) {
   const argv = process.argv.slice(2);
   const parsed = parseArgs(argv);
@@ -354,8 +388,6 @@ if (isMainModule(import.meta.url)) {
       .split(",")
       .map((f) => f.trim())
       .filter((f) => f.length > 0);
-    const mtimesMs = contentFiles.map((f) => resolveContentFileMtimeMs(resolve(editionDir, f)));
-    const hashes = computeGateContentHashes(editionDir, contentFiles);
-    console.log(JSON.stringify(resolveStage4DecisionForConsumption(decision, mtimesMs, hashes)));
+    console.log(JSON.stringify(readStage4DecisionForConsumption(editionDir, contentFiles)));
   }
 }

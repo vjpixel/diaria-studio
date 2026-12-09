@@ -25,8 +25,20 @@
  * sem exigência e sem log. A fonte é a MESMA dos invariantes (as funções são
  * importadas, não reimplementadas), então banner e lista de warnings nunca
  * divergem sobre o que está pendente.
+ *
+ * **Caminhos sem `check` (#15163).** O fast-path do painel `/revisao`
+ * (`stage4-decision.ts --read` usável) e o `--no-gates` pulam o resumo:
+ * `recordClariceGateUnavailable` grava o mesmo `warn` com `details.via` e
+ * devolve o banner (CLI `record --via painel|auto_approve`); o painel do
+ * Studio mostra o banner no topo (`studio-gate.ts` → `rv-gate.js`).
+ *
+ * CLI:
+ *   npx tsx scripts/lib/stage4-clarice-gate-banner.ts record --edition-dir DIR --via auto_approve [--edition AAMMDD]
  */
 
+import { basename, resolve } from "node:path";
+import { isMainModule } from "./cli-args.ts";
+import { logEvent, type RunLogEvent } from "./run-log.ts";
 import type { InvariantViolation } from "./invariant-checks/types.ts";
 import { checkClaricePending } from "./invariant-checks/stage-4/edicao.ts";
 import { checkSocialClaricePending } from "./invariant-checks/stage-4/social.ts";
@@ -92,4 +104,101 @@ export function renderClariceUnavailableBlock(pending: InvariantViolation[]): st
 /** Bloco pronto para a edição (string vazia com a Clarice em dia). */
 export function readClariceGateBlock(editionDir: string): string {
   return renderClariceUnavailableBlock(collectClaricePending(editionDir));
+}
+
+/**
+ * #15166 — forma de uma linha do banner para o `check` da apresentação.
+ *
+ * O banner é o único bloco de cópia literal cujo texto varia sem que a
+ * pendência mude: traz o `--edition-dir` como foi passado (absoluto ou
+ * relativo, com ou sem barra final) e a frase da última tentativa de retomar
+ * (`last_attempt_at`, regravada a cada `resume` que falha). Pré-gate e gate,
+ * ou duas apresentações separadas por um "esperar a API" que falhou de novo,
+ * geravam textos diferentes; o `check` saía 1 e a sessão colava o banner novo
+ * ao lado do velho. Aqui as duas partes viram constantes, só para comparar:
+ * o banner apresentado continua com o texto completo.
+ *
+ * Espera a linha já com os espaços colapsados. O caminho pode ter espaço
+ * (OneDrive no Windows), então vai até ` --edition AAMMDD` ou até o fim da
+ * linha, nunca até o 1º espaço.
+ */
+export function normalizeClariceBannerLine(line: string): string {
+  return line
+    .replace(/Última tentativa de retomar em .*?(?=Retomar antes de aprovar:)/u, "")
+    .replace(/--edition-dir .+?(?= --edition \d{6}(?!\S)|$)/u, "--edition-dir <DIR>");
+}
+
+/** Caminho de aprovação que pula o `check` da apresentação (#15163). */
+export type ClariceGateVia = "painel" | "auto_approve";
+
+/**
+ * #15163 — registra o aviso nos caminhos de aprovação que não passam pelo
+ * `check` da apresentação: o fast-path do painel `/revisao` do Studio
+ * (`stage4-decision.ts --read` com `usable: true`) e o `--no-gates`
+ * (`auto_approve`). Com a Clarice pendente, grava o `warn`
+ * `gate_clarice_unavailable` com `details.via` e devolve o banner para a
+ * sessão imprimir; em dia, devolve "" e não grava nada. Nunca lança: falha de
+ * log vira `logged: false`.
+ */
+export function recordClariceGateUnavailable(
+  editionDir: string,
+  via: ClariceGateVia,
+  opts: { edition?: string | null; log?: (e: RunLogEvent) => unknown } = {},
+): { banner: string; logged: boolean } {
+  const banner = readClariceGateBlock(editionDir);
+  if (banner === "") return { banner, logged: false };
+  const log = opts.log ?? ((e: RunLogEvent) => logEvent(e));
+  const b = basename(resolve(editionDir));
+  const edition = opts.edition ?? (/^\d{6}$/.test(b) ? b : null);
+  try {
+    log({
+      edition,
+      stage: 4,
+      agent: "orchestrator",
+      level: "warn",
+      message: `gate_clarice_unavailable: gate aprovado via ${via} com a Clarice sem revisar a edição (sem o check da apresentação)`,
+      details: { via, banner },
+    });
+    return { banner, logged: true };
+  } catch {
+    return { banner, logged: false };
+  }
+}
+
+const USAGE = "Uso: stage4-clarice-gate-banner.ts record --edition-dir DIR --via painel|auto_approve [--edition AAMMDD]";
+
+/**
+ * CLI `record`: imprime o banner (nada com a Clarice em dia) e grava o `warn`.
+ * Exit 0 sempre que os argumentos são válidos (o aviso nunca bloqueia, #15133);
+ * 2 em uso inválido.
+ */
+export function main(
+  argv: string[],
+  out: (s: string) => void = console.log,
+  err: (s: string) => void = console.error,
+  log?: (e: RunLogEvent) => unknown,
+): number {
+  const [sub, ...rest] = argv;
+  const vals: Record<string, string> = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    const a = rest[i];
+    const v = rest[i + 1];
+    if (!["--edition-dir", "--via", "--edition"].includes(a) || v === undefined || v.startsWith("--")) {
+      err(USAGE);
+      return 2;
+    }
+    vals[a.slice(2)] = v;
+  }
+  const via = vals["via"];
+  if (sub !== "record" || !vals["edition-dir"] || (via !== "painel" && via !== "auto_approve")) {
+    err(USAGE);
+    return 2;
+  }
+  const r = recordClariceGateUnavailable(vals["edition-dir"], via, { edition: vals["edition"] ?? null, log });
+  if (r.banner !== "") out(r.banner);
+  return 0;
+}
+
+if (isMainModule(import.meta.url)) {
+  process.exit(main(process.argv.slice(2)));
 }
