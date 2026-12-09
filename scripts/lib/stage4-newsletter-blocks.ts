@@ -41,12 +41,21 @@
  * run-log; o stdout traz o JSON com as linhas que faltaram) e 2 em uso
  * inválido ou arquivo de apresentação ausente (default de `--presented`:
  * `_internal/04-gate-presentation.md`). Logging nunca derruba o check.
+ *
+ * **#15133 — banner da Clarice.** Com a Clarice pendente (newsletter ou
+ * social), entra um terceiro bloco, `{clarice_unavailable_block}`
+ * (`stage4-clarice-gate-banner.ts`): o `inject` o grava no resumo, o `render`
+ * o imprime e o `check` exige cada linha dele na apresentação (exit 1 sem o
+ * banner) e registra o `warn` `gate_clarice_unavailable` a cada apresentação.
+ * Clarice em dia = bloco vazio: nada exigido, nada logado. Não bloqueia a
+ * aprovação (decisão do editor): só garante que o aviso chegou.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
+import { CLARICE_GATE_PLACEHOLDER, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133
 
 /** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
 const SUMMARY_REL = "_internal/04-pregate-summary.md";
@@ -111,6 +120,23 @@ export function readNewsletterGateBlocks(editionDir: string): Array<NewsletterGa
   return NEWSLETTER_GATE_BLOCKS.map((b) => ({ ...b, text: readNewsletterGateBlock(editionDir, b) }));
 }
 
+/** Bloco de cópia literal do gate: placeholder + texto (vazio = não se aplica nesta edição). */
+export interface GateBlockText {
+  placeholder: string;
+  text: string;
+}
+
+/**
+ * Todos os blocos de cópia literal do gate: o banner da Clarice (#15133),
+ * vazio com a Clarice em dia, e os dois de newsletters.
+ */
+export function readGateBlocks(editionDir: string): GateBlockText[] {
+  return [
+    { placeholder: CLARICE_GATE_PLACEHOLDER, text: readClariceGateBlock(editionDir) },
+    ...readNewsletterGateBlocks(editionDir),
+  ];
+}
+
 /**
  * Cabeçalho de seção do resumo do pré-gate: `## nome_em_snake_case` sozinho
  * na linha. Os títulos de DENTRO dos blocos ("## Assuntos citados em 2+
@@ -120,9 +146,10 @@ export function readNewsletterGateBlocks(editionDir: string): Array<NewsletterGa
 const SECTION_HEADER_RE = /^## ([a-z0-9_]+)\s*$/;
 
 /**
- * Reescreve as seções dos dois blocos no texto do resumo: tira as que existem
+ * Reescreve as seções dos blocos no texto do resumo: tira as que existem
  * (com o conteúdo até a próxima seção) e acrescenta as cópias literais no fim.
- * As demais seções ficam intactas.
+ * Bloco de texto vazio (banner da Clarice com ela em dia, #15133) só tira a
+ * seção velha, sem acrescentar nada. As demais seções ficam intactas.
  */
 export function injectNewsletterBlocksIntoSummary(
   summary: string,
@@ -137,7 +164,11 @@ export function injectNewsletterBlocksIntoSummary(
     if (!skipping) kept.push(line);
   }
   const head = kept.join("\n").replace(/\s+$/, "");
-  const tail = blocks.map((b) => `## ${b.placeholder}\n${b.text}`).join("\n\n");
+  const tail = blocks
+    .filter((b) => b.text !== "")
+    .map((b) => `## ${b.placeholder}\n${b.text}`)
+    .join("\n\n");
+  if (tail === "") return head === "" ? "" : `${head}\n`;
   return `${head === "" ? "" : `${head}\n\n`}${tail}\n`;
 }
 
@@ -146,7 +177,7 @@ export function injectNewsletterBlocks(editionDir: string): boolean {
   const p = resolve(editionDir, SUMMARY_REL);
   if (!existsSync(p)) return false;
   const before = readFileSync(p, "utf8");
-  const after = injectNewsletterBlocksIntoSummary(before, readNewsletterGateBlocks(editionDir));
+  const after = injectNewsletterBlocksIntoSummary(before, readGateBlocks(editionDir));
   if (after !== before) writeFileSync(p, after, "utf8");
   return true;
 }
@@ -191,18 +222,43 @@ export function checkGatePresentation(
   editionDir: string,
   presented: string,
   opts: { edition?: string | null; log?: (e: RunLogEvent) => unknown } = {},
-): { ok: boolean; blocks: BlockPresence[] } {
+): { ok: boolean; blocks: BlockPresence[]; clarice_unavailable: boolean } {
   const blocks = checkBlocksPresented(presented, readNewsletterGateBlocks(editionDir));
-  const ok = blocks.every((b) => b.present);
+  const clariceText = readClariceGateBlock(editionDir);
+  const clariceUnavailable = clariceText !== "";
+  const clarice = clariceUnavailable
+    ? checkBlocksPresented(presented, [{ placeholder: CLARICE_GATE_PLACEHOLDER, text: clariceText }])[0]
+    : null;
+  const newsletterOk = blocks.every((b) => b.present);
+  const ok = newsletterOk && (clarice === null || clarice.present);
   const missing = blocks.filter((b) => !b.present).map((b) => b.placeholder);
   const log = opts.log ?? ((e: RunLogEvent) => logEvent(e));
+  const edition = opts.edition ?? editionFromDir(editionDir);
+  if (clarice !== null) {
+    // #15133: registro warn a cada apresentação com a Clarice pendente, com ou
+    // sem o banner no texto (o `presented` diz se o editor de fato o viu).
+    try {
+      log({
+        edition,
+        stage: 4,
+        agent: "orchestrator",
+        level: "warn",
+        message: clarice.present
+          ? "gate_clarice_unavailable: gate apresentado com a Clarice sem revisar a edição (banner no resumo)"
+          : "gate_clarice_unavailable: Clarice sem revisar a edição e o banner NÃO está no resumo apresentado",
+        details: { presented: clarice.present, missing_lines: clarice.missing_lines.length, banner: clariceText },
+      });
+    } catch {
+      // logging nunca derruba o check
+    }
+  }
   try {
     log({
-      edition: opts.edition ?? editionFromDir(editionDir),
+      edition,
       stage: 4,
       agent: "orchestrator",
-      level: ok ? "info" : "warn",
-      message: ok
+      level: newsletterOk ? "info" : "warn",
+      message: newsletterOk
         ? "gate revisao: blocos de newsletter apresentados (newsletter_consensus_block, newsletter_intake_block)"
         : `gate_newsletter_blocks_missing: ${missing.join(", ")}`,
       details: { blocks: blocks.map((b) => ({ placeholder: b.placeholder, present: b.present, missing_lines: b.missing_lines.length })) },
@@ -210,7 +266,7 @@ export function checkGatePresentation(
   } catch {
     // logging nunca derruba o check
   }
-  return { ok, blocks };
+  return { ok, blocks: clarice === null ? blocks : [clarice, ...blocks], clarice_unavailable: clariceUnavailable };
 }
 
 const USAGE =
@@ -246,7 +302,12 @@ export function main(
     return 2;
   }
   if (sub === "render") {
-    out(readNewsletterGateBlocks(editionDir).map((b) => `## ${b.placeholder}\n${b.text}`).join("\n\n"));
+    out(
+      readGateBlocks(editionDir)
+        .filter((b) => b.text !== "")
+        .map((b) => `## ${b.placeholder}\n${b.text}`)
+        .join("\n\n"),
+    );
     return 0;
   }
   if (sub === "inject") {
