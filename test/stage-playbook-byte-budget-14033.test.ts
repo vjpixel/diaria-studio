@@ -35,7 +35,9 @@ const PER_FILE_BYTE_BUDGET: Record<string, number> = {
   // próprios (tetos finos em test/stage01-playbook-split-14030.test.ts).
   "orchestrator-stage-0-preflight.md": 21_500,
   "orchestrator-stage-0-fallback.md": 39_500,
-  "orchestrator-stage-0-replies.md": 17_700,
+  // #15130: +~650 B (checagem de rascunho pendente via list_drafts); 17,66 KB
+  // em master já não tinha folga.
+  "orchestrator-stage-0-replies.md": 18_500,
   "orchestrator-stage-1-research.md": 44_000,
   "orchestrator-stage-1-fallback.md": 46_500,
   // #14113: principal ~30,6 KB; prosa do runner em orchestrator-stage-2-fallback.md
