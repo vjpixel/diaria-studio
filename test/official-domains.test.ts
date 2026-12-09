@@ -540,3 +540,13 @@ describe("research.meta.ai no gate de LANÇAMENTOS (#12708)", () => {
     assert.equal(isOfficialLancamentoUrl("https://thenewstack.io/meta-muse-ember-launch"), false);
   });
 });
+
+describe("blog.google/company-news é link oficial (#15185)", () => {
+  it("aceita anúncio do Google na seção company-news", () => {
+    assert.ok(
+      isOfficialLancamentoUrl(
+        "https://blog.google/company-news/inside-google/message-ceo/gemini-agent-expansion/",
+      ),
+    );
+  });
+});
