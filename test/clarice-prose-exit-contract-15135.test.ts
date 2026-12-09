@@ -7,10 +7,10 @@
  * `clarice_unavailable`. A prosa que agentes e o editor leem ficou citando o
  * contrato velho. Guard: essas superfícies não voltam a citá-lo.
  *
- * As superfícies em `.claude/` (skill `diaria-2-escrita` e
- * `orchestrator-stage-2.md`) entram como `todo` enquanto a correção delas
- * não sai: a escrita em `.claude/` é negada no overnight agendado (#11255).
- * Quem corrigir numa sessão interativa tira o `todo`.
+ * As superfícies em `.claude/` (skill `diaria-2-escrita`,
+ * `orchestrator-stage-2.md` e o fallback dele) entraram como `todo` na #15146,
+ * porque a escrita em `.claude/` é negada no overnight agendado (#11255); a
+ * correção saiu numa sessão develop e o `todo` caiu (#15135).
  */
 
 import { describe, it } from "node:test";
@@ -35,15 +35,23 @@ function staleHits(text: string): string[] {
 }
 
 describe("prosa do contrato de saída da Clarice REST (#15135)", () => {
-  for (const file of ["docs/setup.md", "context/orchestrator-stage-4-fallback.md"]) {
+  for (const file of [
+    "docs/setup.md",
+    "context/orchestrator-stage-4-fallback.md",
+    ".claude/skills/diaria-2-escrita/SKILL.md",
+    ".claude/agents/orchestrator-stage-2.md",
+    ".claude/agents/orchestrator-stage-2-fallback.md",
+  ]) {
     it(`${file} não cita o contrato antigo`, () => {
       assert.deepEqual(staleHits(read(file)), []);
     });
   }
 
   for (const file of [".claude/skills/diaria-2-escrita/SKILL.md", ".claude/agents/orchestrator-stage-2.md"]) {
-    it(`${file} não cita o contrato antigo`, { todo: "escrita em .claude/ pendente (#15135, #11255)" }, () => {
-      assert.deepEqual(staleHits(read(file)), []);
+    it(`${file} descreve o exit 6 do social como pendência e só 2/5 como halt`, () => {
+      const text = read(file);
+      assert.match(text, /--record-clarice-pending/);
+      assert.match(text, /Exit 2\/5\b/);
     });
   }
 
