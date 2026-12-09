@@ -1345,14 +1345,6 @@
   <url>
     <loc>https://diar.ia.br/p/jensen-huang-admite-chips-da-nvidia-foram-a-china</loc>
     <lastmod>2026-12-07</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-07T00:00:00.000Z</news:publication_date>
-      <news:title>Jensen Huang admite: chips da Nvidia foram à China</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube</loc>
@@ -1364,6 +1356,18 @@
       </news:publication>
       <news:publication_date>2026-12-08T00:00:00.000Z</news:publication_date>
       <news:title>Google é condenado por médicos falsos no YouTube</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe</loc>
+    <lastmod>2026-12-09</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-09T00:00:00.000Z</news:publication_date>
+      <news:title>WhatsApp passa a pausar conversa suspeita de golpe</news:title>
     </news:news>
   </url>
 </urlset>
