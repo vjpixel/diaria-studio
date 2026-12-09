@@ -152,8 +152,9 @@ export const EXIT_OVERNIGHT_INCOMPLETE = 6;
 /**
  * Guard do 1º turno do overnight alarmou (#14950): conector claude.ai ou
  * plugin `@synced` de volta no init, regressão determinística do corte.
- * Contexto acima de `OVERNIGHT_FIRST_TURN_CEILING` (teto ainda estimado, sem
- * calibração) e 1º turno não medido abrem issue mas não mudam o exit.
+ * Contexto acima de `OVERNIGHT_FIRST_TURN_CEILING` (calibrado no #14950 com
+ * a medição real, mas é sinal de custo, não regressão determinística) e 1º
+ * turno não medido abrem issue mas não mudam o exit.
  * A rodada em si rodou; o exit fica fora de `successExitCodes` para a unit
  * sair `failed` e o
  * `Diaria-Systemd-Failed-Units-Alarm` avisar, além da issue de alarme.
@@ -748,9 +749,10 @@ function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFail
     }
   }
   // Só `conectores` e `plugins` mudam o exit: são regressão determinística
-  // do corte. `teto` só abre issue enquanto o teto for estimado (sem
-  // calibração, uma medição real acima dele sairia 8 toda noite sem
-  // regressão nenhuma); `sem-medicao` é falha do próprio guard, não custo.
+  // do corte. `teto` só abre issue: mesmo calibrado (#14950, ~100-105k
+  // medidos, teto 130k), o 1º turno cresce com o SKILL.md do overnight sem
+  // regressão nenhuma, e passar o teto ao exit 8 segue decisão à parte;
+  // `sem-medicao` é falha do próprio guard, não custo.
   const exitFingerprints: readonly string[] = [FIRST_TURN_ALARM_FINGERPRINTS.connectors, FIRST_TURN_ALARM_FINGERPRINTS.plugins];
   return findings.some((f) => exitFingerprints.includes(f.fingerprint));
 }
