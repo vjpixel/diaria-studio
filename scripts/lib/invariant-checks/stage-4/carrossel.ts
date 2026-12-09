@@ -535,6 +535,13 @@ function hasUsableUrl(entry: PublicImageEntry | undefined): boolean {
  * md5 dos bytes locais AGORA — mesma função (`md5OfFile`) que o próprio
  * uploader usa pra decidir re-upload, então os dois lados nunca divergem de
  * critério. Entry sem `md5` (pré-#1418) vira warning: não dá pra verificar.
+ *
+ * #15123: a capa com o indicador de deslize (`d{N}_carousel_cover`, #14893)
+ * entra no cruzamento quando já tem URL em `06-public-images.json`. É ela que
+ * os canais em carrossel publicam com o flag ligado; regerada e não re-subida,
+ * o carrossel sairia com a capa velha sem nenhum check acusar. Sem URL, a
+ * ausência é assunto de `carousel-swipe-cover-missing` (flag ligado) ou não
+ * importa (flag desligado: a entry sai do cache no upload).
  */
 export function checkCarouselUploadStale(editionDir: string): InvariantViolation[] {
   const imagesPath = resolve(editionDir, "06-public-images.json");
@@ -557,9 +564,10 @@ export function checkCarouselUploadStale(editionDir: string): InvariantViolation
     );
     if (!slidesOnDisk) continue;
 
-    const { cover, slides } = carouselImageKeys(d);
+    const { cover, swipeCover, slides } = carouselImageKeys(d);
     const paresChave: Array<{ key: string; file: string }> = [
       { key: cover, file: carouselCoverFilename(d) },
+      { key: swipeCover, file: carouselSwipeCoverFilename(d) }, // #15123; sem URL, o laço pula
       ...CAROUSEL_SLIDE_SLOTS.map((slot) => ({ key: slides[slot], file: carouselSlideFilename(d, slot) })),
     ];
 
@@ -572,7 +580,7 @@ export function checkCarouselUploadStale(editionDir: string): InvariantViolation
       if (!hasUsableUrl(entry)) continue; // ausência é assunto do `carousel-upload-incomplete`
       const localPath = resolve(editionDir, file);
       if (!existsSync(localPath)) {
-        // Só alcançável pra CAPA (os 4 slides passaram por `slidesOnDisk`).
+        // Só alcançável pras CAPAS (os 4 slides passaram por `slidesOnDisk`).
         // URL publicada + arquivo local sumido não é coberto por NENHUM outro
         // check (`carousel-upload-incomplete` só olha URL ausente,
         // `card-4x5-upload-missing` desiste quando o arquivo não existe), então

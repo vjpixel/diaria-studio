@@ -70,6 +70,39 @@ export function extractClaudeCoAuthors(text) {
   return out;
 }
 
+const FENCE_RE = /^\s{0,3}(```|~~~)/;
+
+/**
+ * Texto do prompt sem o material COLADO, que não é instrução do coordenador
+ * (#15123): blocos cercados (```/~~~), citação (`> …`), linha de diff
+ * (`+Co-Authored-By…`/`-Co-Authored-By…`, sem espaço depois do sinal; a
+ * lista markdown `- …` fica) e linha recuada 4+ espaços ou tab (bloco de
+ * código indentado, saída do `git log`). Um corpo de issue ou diff colado com
+ * a assinatura de outro modelo não é ditado; a instrução em prosa corrida é.
+ * Bloco cercado sem fechamento vai até o fim do texto, como no markdown.
+ */
+export function stripPastedMaterial(text) {
+  if (typeof text !== "string" || text.length === 0) return "";
+  const kept = [];
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const f = FENCE_RE.exec(line);
+    if (fence) {
+      if (f && f[1] === fence) fence = null;
+      continue;
+    }
+    if (f) {
+      fence = f[1];
+      continue;
+    }
+    if (/^\s{0,3}>/.test(line)) continue;
+    if (/^[+-]\S/.test(line)) continue;
+    if (/^( {4,}|\t)/.test(line)) continue;
+    kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 /** `model:` do frontmatter de `.claude/agents/{agentType}.md`, ou `null`. */
 export function pinnedModelFromFrontmatter(markdown) {
   if (typeof markdown !== "string") return null;
@@ -90,19 +123,26 @@ export function readPinnedModel(root, agentType, readFile = (p) => readFileSync(
 /**
  * Decide se um dispatch dita atribuição errada.
  *
- * @param {{ subagentType?: string, prompt?: string, pinnedModel?: string | null }} input
+ * @param {{ subagentType?: string, prompt?: string, pinnedModel?: string | null, modelOverride?: string | null }} input
  * @returns {{ block: false } | { block: true, dictated: string[], expected: string, reason: string }}
  *
  * Só olha agents `dev-*` (os que commitam). Agent sem `model:` legível no
  * frontmatter: não há modelo esperado para comparar, então qualquer
  * `Co-Authored-By: Claude …` no prompt é ditado e bloqueia (o subagente nunca
  * precisa que o coordenador lhe diga a própria assinatura, item 9).
+ *
+ * `modelOverride` (#15123) é o `model` do próprio dispatch (`tool_input.model`
+ * do Agent tool): quando legível, é ele que o subagente roda, e vale no lugar
+ * do frontmatter. Assinaturas dentro de material colado (bloco cercado,
+ * citação, diff, recuo; `stripPastedMaterial`) não contam.
  */
-export function evaluateDispatchAttribution({ subagentType, prompt, pinnedModel }) {
+export function evaluateDispatchAttribution({ subagentType, prompt, pinnedModel, modelOverride }) {
   if (typeof subagentType !== "string" || !COMMITTING_AGENT_RE.test(subagentType)) return { block: false };
-  const found = extractClaudeCoAuthors(prompt);
+  const found = extractClaudeCoAuthors(stripPastedMaterial(prompt));
   if (found.length === 0) return { block: false };
-  const expected = modelDisplayName(pinnedModel ?? null);
+  const overrideName = modelDisplayName(modelOverride ?? null);
+  const effectiveModel = overrideName ? modelOverride : pinnedModel;
+  const expected = overrideName ?? modelDisplayName(pinnedModel ?? null);
   const dictated = expected ? found.filter((d) => !sameModel(d, expected)) : found;
   if (dictated.length === 0) return { block: false };
   const uniq = [...new Set(dictated)];
@@ -113,7 +153,7 @@ export function evaluateDispatchAttribution({ subagentType, prompt, pinnedModel 
     expected: expectedText,
     reason:
       `Prompt de dispatch para \`${subagentType}\` dita a assinatura ${uniq.map((d) => `\`Co-Authored-By: ${d}\``).join(", ")}, ` +
-      `mas o agent roda ${expected ? `\`${expected}\` (model: ${pinnedModel})` : "outro modelo"} (#15088, regra #12535, item 9 de ` +
+      `mas o agent roda ${expected ? `\`${expected}\` (model: ${effectiveModel}${overrideName ? ", do dispatch" : ""})` : "outro modelo"} (#15088, regra #12535, item 9 de ` +
       "`context/overnight-dispatch-rules.md`). O subagente assina com o modelo da PRÓPRIA sessão; o coordenador nunca dita atribuição. " +
       "Remova a linha `Co-Authored-By` (e a `Claude-Session`) do prompt e despache de novo.",
   };

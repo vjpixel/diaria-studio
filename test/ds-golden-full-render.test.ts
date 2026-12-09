@@ -91,6 +91,9 @@ after(() => {
  *   - ERRO INTENCIONAL    (reveal entre SORTEIO e PARA ENCERRAR)
  *   - PARA ENCERRAR       (bloco fixo com pills + CTA "Agora que chegou")
  */
+/** #15125: o golden mede design, não a configuração do dia. */
+const GOLDEN_IMAGE_GENERATOR = "gemini";
+
 const FULL_FIXTURE: NewsletterContent = {
   title: "Modelos se auto-replicam sem intervenção humana",
   subtitle: "OpenAI lança agente autônomo · Regulação europeia avança",
@@ -112,6 +115,10 @@ const FULL_FIXTURE: NewsletterContent = {
       url: "https://example.com/mit-auto-replication",
       emoji: "🧪",
       imageFile: "04-d1-2x1.jpg",
+      // #15125: gerador fixado na fixture (o sidecar `_internal/04-d{N}-generator.json`,
+      // #9095) — sem ele o render lê `image_generator` do platform.config.json
+      // vivo e o golden quebra a cada troca de gerador.
+      imageGenerator: GOLDEN_IMAGE_GENERATOR,
     },
     {
       n: 2,
@@ -122,6 +129,7 @@ const FULL_FIXTURE: NewsletterContent = {
       url: "https://example.com/openai-long-horizon-agent",
       emoji: "📦",
       imageFile: "04-d2-1x1.jpg",
+      imageGenerator: GOLDEN_IMAGE_GENERATOR,
     },
     {
       n: 3,
@@ -132,6 +140,7 @@ const FULL_FIXTURE: NewsletterContent = {
       url: "https://example.com/eu-ai-act-final",
       emoji: "🧮",
       imageFile: "04-d3-1x1.jpg",
+      imageGenerator: GOLDEN_IMAGE_GENERATOR,
     },
   ],
 
@@ -305,6 +314,17 @@ describe("ds-golden-full-render (#2108) — golden de página inteira do renderH
   const html = renderHTML(FULL_FIXTURE, { rootDir: SNIPPETS_FIXTURE_ROOT });
 
   // ── Sanidade básica ───────────────────────────────────────────────────────
+
+  it("gerador de imagem vem da fixture, nunca do platform.config.json vivo (#15125)", () => {
+    // Na PR #15116 a troca de `image_generator` (codex → gemini) no config
+    // quebrou este golden: as legendas liam o config do dia.
+    for (const d of FULL_FIXTURE.destaques) {
+      assert.equal(d.imageGenerator, GOLDEN_IMAGE_GENERATOR, `D${d.n} sem imageGenerator fixado`);
+    }
+    const captions = html.match(/Criada com [A-Za-zÀ-ú]+/g) ?? [];
+    assert.equal(captions.length, FULL_FIXTURE.destaques.length, JSON.stringify(captions));
+    assert.ok(captions.every((c) => c === "Criada com Gemini"), JSON.stringify(captions));
+  });
 
   it("output não-vazio e tem estrutura de container email", () => {
     assert.ok(html.length > 5000, `HTML parece muito curto (${html.length} chars)`);

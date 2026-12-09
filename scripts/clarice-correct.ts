@@ -643,7 +643,7 @@ async function runChunked<Extra>(
  * o erro — NÃO retorna resultado parcial, mesmo que outros chunks já em voo tenham
  * sucesso (seus resultados são descartados). Isso é intencional: um texto parcialmente
  * corrigido (alguns chunks revisados, outros crus) é pior que um fail limpo, porque
- * entraria silenciosamente na newsletter. O caller (main → exit 3) re-roda do zero. Não
+ * entraria silenciosamente na newsletter. O caller (main → exit 6, #14849) re-roda do zero. Não
  * há checkpoint por chunk (custo de re-enviar 2-3 chunks é baixo).
  *
  * **Exceção controlada a esse fail-clean (#5082):** se `paragraphFallback.enabled`
