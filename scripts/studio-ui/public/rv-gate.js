@@ -60,6 +60,7 @@ const el = {
   approveBtn: document.getElementById("rv-gate-approve-btn"),
   approveStatus: document.getElementById("rv-gate-approve-status"),
   genericStudy: document.getElementById("rv-gate-generic-study"),
+  clarice: document.getElementById("rv-gate-clarice"),
 };
 
 function clear(node) {
@@ -210,6 +211,19 @@ function renderApproveButton(summary) {
   el.approveStatus.className = decisionInfo.approved ? "rv-gate-approve-status approved" : "rv-gate-approve-status";
 }
 
+/** #15163: banner da Clarice (#15133) no topo do painel — o mesmo texto do
+ * gate no terminal (`summary.clariceUnavailable`, "" = Clarice em dia).
+ * Aprovar pelo painel pula o resumo do terminal, então sem isto o editor
+ * aprovava sem ver o aviso. Não bloqueia o botão. */
+function renderClarice(text) {
+  if (!el.clarice) return;
+  clear(el.clarice);
+  const banner = typeof text === "string" ? text : "";
+  el.clarice.hidden = banner === "";
+  if (banner === "") return;
+  el.clarice.appendChild(el_("pre", { className: "rv-gate-clarice-text", text: banner }));
+}
+
 const GENERIC_STUDY_LABEL = { sim: "sim", nao: "não", nao_lido: "não lido" };
 
 /** #9673: pergunta explícita sim/não por item 🔎, no topo do painel. Sem
@@ -263,6 +277,7 @@ async function answerGenericStudy(url, resposta) {
 function renderGate(summary) {
   lastContentHashes = summary.contentHashes || null;
   el.body.hidden = false;
+  renderClarice(summary.clariceUnavailable);
   renderGenericStudy(summary.genericStudy);
   renderChecklist(summary.checklist);
   el.status.className = summary.ok ? "gate-ok" : "gate-fail";
@@ -387,4 +402,4 @@ loadGate();
 // Exportado pro suite de testes de contrato do server (ver
 // test/studio-review-server.test.ts, mesmo padrão já usado por revisao.js —
 // asserts sobre o SOURCE servido, não um harness de DOM).
-export { loadGate, renderGate, approveGate, renderGenericStudy, answerGenericStudy };
+export { loadGate, renderGate, approveGate, renderGenericStudy, answerGenericStudy, renderClarice };
