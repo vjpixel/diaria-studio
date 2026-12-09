@@ -1,0 +1,439 @@
+/**
+ * redate-edition.ts (#15129)
+ *
+ * Lógica de "mudar a data de uma edição já produzida" — o que na 261209
+ * (produzida como 261210) foi feito à mão no gate 4: renomear a pasta,
+ * trocar a data nos arquivos de `_internal/`, tirar do caminho o
+ * `06-public-images.json` (as URLs carregam a data antiga e o upload precisa
+ * ser refeito), tirar o marker do `close-poll` (o gabarito foi gravado para a
+ * data antiga), corrigir `data/intentional-errors.jsonl` e apagar do KV do
+ * Worker do É IA? o gabarito que ficou na data antiga.
+ *
+ * Duas fases, separadas para o dry-run ser o padrão (CLI em
+ * `scripts/redate-edition.ts`):
+ *   - `planRedate`        só LÊ o disco e devolve o plano (bloqueios,
+ *                         edições de texto, quarentena, JSONL, avisos);
+ *   - `applyRedatePlan`   executa o plano local.
+ * O KV tem as suas: `planKvCleanup` (chaves) e `runKvCleanup` (lê e, com
+ * `apply`, apaga), com o cliente `KvOps` injetado — nenhum teste fala com a
+ * Cloudflare.
+ *
+ * Decisões (premissas registradas no corpo da PR #15129):
+ *   - Troca só o token AAMMDD (`261210` sem dígito colado dos lados). A data
+ *     ISO (`2026-12-10`) aparece também em datas de notícia e de imagem, então
+ *     NÃO é trocada: o plano lista os arquivos onde ela aparece para revisão.
+ *   - `_internal/_forensic/` nunca é reescrito: é registro histórico.
+ *   - Edição já publicada (`.step-5-done.json`) é recusada: redatar depois do
+ *     envio mexe em Kit/redes, fora do escopo.
+ *   - O JSONL de erros intencionais só muda a linha cuja `edition` é a data
+ *     antiga; se a data nova já tem linha lá, é bloqueio (o editor decide).
+ */
+
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, extname, join, relative } from "node:path";
+import type { KvOps } from "./cloudflare-kv-rest.ts";
+import { isValidEditionDir } from "./edition-utils.ts";
+import { resolveEditionDir } from "./find-current-edition.ts";
+
+/** Extensões tratadas como texto (o resto — jpg, png, mp4, pdf — é ignorado). */
+export const TEXT_EXTENSIONS = new Set([
+  ".json",
+  ".jsonl",
+  ".md",
+  ".txt",
+  ".html",
+  ".htm",
+  ".csv",
+  ".xml",
+  ".srt",
+  ".tmp",
+  ".yaml",
+  ".yml",
+]);
+
+/** Arquivos maiores que isso não são reescritos (vira aviso). */
+export const MAX_TEXT_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Artefatos que carregam a data antiga num lugar onde trocar o texto não
+ * basta, e que vão para `_internal/_forensic/` (mesma convenção usada à mão na
+ * 261209: `06-public-images.261210.json`, `close-poll-done.261210.json`):
+ *   - `06-public-images.json`: as URLs `img-{AAMMDD}-…` apontam para chaves
+ *     do KV de imagens gravadas com a data antiga. Trocar o texto faria o
+ *     upload achar que já subiu e deixaria URLs quebradas; sem o arquivo, o
+ *     `upload-images-public.ts` sobe de novo com a chave nova.
+ *   - `_internal/.close-poll-done.json`: diz que o gabarito foi gravado, mas
+ *     foi gravado para a data antiga. Sem ele, o Stage 5 pede o `close-poll`
+ *     da data nova.
+ */
+export const QUARANTINE_FILES = ["06-public-images.json", "_internal/.close-poll-done.json"] as const;
+
+const FORENSIC_REL = join("_internal", "_forensic");
+
+export interface TextEdit {
+  /** Caminho relativo à pasta da edição (antes do rename). */
+  relPath: string;
+  /** Quantas ocorrências do token AAMMDD serão trocadas. */
+  count: number;
+}
+
+export interface QuarantineMove {
+  /** Relativo à pasta da edição. */
+  fromRel: string;
+  /** Relativo à pasta da edição. */
+  toRel: string;
+}
+
+export interface JsonlPlan {
+  path: string;
+  /** Números de linha (1-based) cuja `edition` muda. */
+  lines: number[];
+}
+
+export interface RedatePlan {
+  from: string;
+  to: string;
+  srcDir: string;
+  dstDir: string;
+  /** Não vazio = o plano não pode ser aplicado. */
+  blockers: string[];
+  warnings: string[];
+  textEdits: TextEdit[];
+  /** Arquivos onde a data ISO antiga aparece — só listados, nunca trocados. */
+  isoMentions: TextEdit[];
+  quarantine: QuarantineMove[];
+  jsonl: JsonlPlan | null;
+  /** A edição tinha `close-poll` feito na data antiga (gabarito no KV). */
+  hadClosePoll: boolean;
+  /** Comandos a rodar DEPOIS do apply (não executados por este script). */
+  nextSteps: string[];
+}
+
+/** `261210` → `2026-12-10`. Assume AAMMDD já validado. */
+export function aammddToIso(aammdd: string): string {
+  return `20${aammdd.slice(0, 2)}-${aammdd.slice(2, 4)}-${aammdd.slice(4, 6)}`;
+}
+
+function tokenRegex(aammdd: string): RegExp {
+  return new RegExp(`(?<!\\d)${aammdd}(?!\\d)`, "g");
+}
+
+/**
+ * Troca o token AAMMDD `from` por `to`, só quando não está colado a outro
+ * dígito (`2612101` e `1261210` ficam). Pure.
+ */
+export function replaceEditionToken(text: string, from: string, to: string): { text: string; count: number } {
+  let count = 0;
+  const out = text.replace(tokenRegex(from), () => {
+    count++;
+    return to;
+  });
+  return { text: out, count };
+}
+
+/** Conta as ocorrências do token AAMMDD (mesma regra de borda). Pure. */
+export function countEditionToken(text: string, aammdd: string): number {
+  return text.match(tokenRegex(aammdd))?.length ?? 0;
+}
+
+/** Conta a data ISO (`2026-12-10`) sem dígito colado. Pure. */
+export function countIsoDate(text: string, iso: string): number {
+  return text.match(new RegExp(`(?<!\\d)${iso}(?!\\d)`, "g"))?.length ?? 0;
+}
+
+/** Lista recursiva de arquivos (relativos), sem `_internal/_forensic/`. */
+function walkFiles(root: string, rel = ""): string[] {
+  const out: string[] = [];
+  const abs = join(root, rel);
+  for (const entry of readdirSync(abs, { withFileTypes: true })) {
+    const childRel = rel ? join(rel, entry.name) : entry.name;
+    if (entry.isDirectory()) {
+      if (childRel === FORENSIC_REL) continue;
+      out.push(...walkFiles(root, childRel));
+    } else if (entry.isFile()) {
+      out.push(childRel);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * `06-public-images.json` → `_internal/_forensic/06-public-images.261210.json`;
+ * `_internal/.close-poll-done.json` → `_internal/_forensic/close-poll-done.261210.json`.
+ * Se o destino já existir, acrescenta `-2`, `-3`… antes da extensão.
+ */
+export function quarantineTarget(srcDir: string, fromRel: string, from: string): string {
+  const ext = extname(fromRel);
+  const stem = basename(fromRel, ext).replace(/^\.+/, "");
+  let candidate = join(FORENSIC_REL, `${stem}.${from}${ext}`);
+  for (let n = 2; existsSync(join(srcDir, candidate)); n++) {
+    candidate = join(FORENSIC_REL, `${stem}.${from}-${n}${ext}`);
+  }
+  return candidate;
+}
+
+/**
+ * Plano do JSONL de erros intencionais: linhas com `edition === from`. Linha
+ * que não é JSON fica como está. Retorna também se a data nova já tem linha.
+ */
+export function planJsonl(content: string, from: string, to: string): { lines: number[]; toAlreadyPresent: boolean } {
+  const lines: number[] = [];
+  let toAlreadyPresent = false;
+  content.split("\n").forEach((line, i) => {
+    if (!line.trim()) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const edition = (parsed as { edition?: unknown } | null)?.edition;
+    if (edition === from) lines.push(i + 1);
+    else if (edition === to) toAlreadyPresent = true;
+  });
+  return { lines, toAlreadyPresent };
+}
+
+/**
+ * Reescreve só as linhas listadas, trocando `edition` (a linha sai
+ * re-serializada, com a ordem das chaves preservada) e deixa todas as outras
+ * linhas byte a byte.
+ */
+export function rewriteJsonl(content: string, lineNumbers: number[], to: string): string {
+  const targets = new Set(lineNumbers);
+  return content
+    .split("\n")
+    .map((line, i) => {
+      if (!targets.has(i + 1)) return line;
+      const obj = JSON.parse(line) as Record<string, unknown>;
+      obj.edition = to;
+      // CRLF (memória clicks-2608.csv): o `\r` fica no fim da linha reescrita.
+      return JSON.stringify(obj) + (line.endsWith("\r") ? "\r" : "");
+    })
+    .join("\n");
+}
+
+export interface PlanRedateInput {
+  from: string;
+  to: string;
+  /** Raiz das edições (`data/editions`). */
+  editionsRoot: string;
+  /** `data/intentional-errors.jsonl` (ausente = sem passo de JSONL). */
+  intentionalErrorsPath: string;
+}
+
+/** Só leitura: monta o plano de redatação. */
+export function planRedate(input: PlanRedateInput): RedatePlan {
+  const { from, to, editionsRoot, intentionalErrorsPath } = input;
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  const empty: RedatePlan = {
+    from,
+    to,
+    srcDir: "",
+    dstDir: "",
+    blockers,
+    warnings,
+    textEdits: [],
+    isoMentions: [],
+    quarantine: [],
+    jsonl: null,
+    hadClosePoll: false,
+    nextSteps: [],
+  };
+
+  if (!isValidEditionDir(from)) blockers.push(`--from inválido: "${from}" (esperado AAMMDD de data real)`);
+  if (!isValidEditionDir(to)) blockers.push(`--to inválido: "${to}" (esperado AAMMDD de data real)`);
+  if (blockers.length > 0) return empty;
+  if (from === to) {
+    blockers.push("--from e --to são a mesma data");
+    return empty;
+  }
+
+  const srcDir = resolveEditionDir(editionsRoot, from);
+  const dstDir = join(editionsRoot, to.slice(0, 4), to);
+  const plan: RedatePlan = { ...empty, srcDir, dstDir };
+
+  if (!existsSync(srcDir) || !statSync(srcDir).isDirectory()) {
+    blockers.push(`pasta da edição ${from} não existe: ${srcDir}`);
+    return plan;
+  }
+  const dstOnDisk = resolveEditionDir(editionsRoot, to);
+  if (existsSync(dstOnDisk)) {
+    blockers.push(`já existe pasta para a edição ${to}: ${dstOnDisk} (resolva à mão antes)`);
+  }
+  if (existsSync(join(srcDir, "_internal", ".step-5-done.json"))) {
+    blockers.push(
+      `a edição ${from} já passou da Etapa 5 (_internal/.step-5-done.json): redatar depois de publicar mexe em Kit e redes, fora do escopo deste script`,
+    );
+  }
+
+  const isoFrom = aammddToIso(from);
+  for (const rel of walkFiles(srcDir)) {
+    if (!TEXT_EXTENSIONS.has(extname(rel).toLowerCase())) continue;
+    const abs = join(srcDir, rel);
+    const size = statSync(abs).size;
+    if (size > MAX_TEXT_BYTES) {
+      warnings.push(`${rel}: ${size} bytes, acima do limite de texto — não reescrito`);
+      continue;
+    }
+    const text = readFileSync(abs, "utf8");
+    if ((QUARANTINE_FILES as readonly string[]).includes(rel.split("\\").join("/"))) continue;
+    const count = countEditionToken(text, from);
+    if (count > 0) plan.textEdits.push({ relPath: rel, count });
+    const isoCount = countIsoDate(text, isoFrom);
+    if (isoCount > 0) plan.isoMentions.push({ relPath: rel, count: isoCount });
+  }
+
+  for (const rel of QUARANTINE_FILES) {
+    if (existsSync(join(srcDir, rel))) {
+      plan.quarantine.push({ fromRel: rel, toRel: quarantineTarget(srcDir, rel, from) });
+    }
+  }
+  plan.hadClosePoll = existsSync(join(srcDir, "_internal", ".close-poll-done.json"));
+
+  if (existsSync(intentionalErrorsPath)) {
+    const { lines, toAlreadyPresent } = planJsonl(readFileSync(intentionalErrorsPath, "utf8"), from, to);
+    if (lines.length > 0 && toAlreadyPresent) {
+      blockers.push(
+        `${intentionalErrorsPath} já tem linha com edition=${to} e também com edition=${from}: decidir à mão qual vale antes de redatar`,
+      );
+    }
+    if (lines.length > 0) plan.jsonl = { path: intentionalErrorsPath, lines };
+  }
+
+  const relDst = relative(process.cwd(), dstDir) || dstDir;
+  plan.nextSteps.push(
+    `Refazer o pré-render (context/publishers/newsletter-prerender.md, passos 1.1-1.3): npx tsx scripts/upload-images-public.ts --edition-dir ${relDst}/ e em seguida render-newsletter-html.ts + substitute-image-urls.ts`,
+  );
+  if (plan.hadClosePoll) {
+    plan.nextSteps.push(
+      `Gravar o gabarito do É IA? na data nova: npx tsx scripts/close-poll.ts --edition ${to}`,
+    );
+  }
+  if (plan.isoMentions.length > 0) {
+    plan.nextSteps.push(
+      `Revisar à mão a data ISO ${isoFrom} nos arquivos listados (pode ser data de notícia; não foi trocada)`,
+    );
+  }
+  return plan;
+}
+
+export interface ApplyResult {
+  filesRewritten: number;
+  replacements: number;
+  quarantined: number;
+  jsonlLines: number;
+}
+
+/**
+ * Executa o plano local. Ordem: quarentena → texto → rename da pasta → JSONL.
+ * Recusa plano com bloqueio.
+ */
+export function applyRedatePlan(plan: RedatePlan): ApplyResult {
+  if (plan.blockers.length > 0) {
+    throw new Error(`plano com bloqueios, nada aplicado: ${plan.blockers.join("; ")}`);
+  }
+  const result: ApplyResult = { filesRewritten: 0, replacements: 0, quarantined: 0, jsonlLines: 0 };
+
+  for (const move of plan.quarantine) {
+    const dst = join(plan.srcDir, move.toRel);
+    mkdirSync(dirname(dst), { recursive: true });
+    renameSync(join(plan.srcDir, move.fromRel), dst);
+    result.quarantined++;
+  }
+
+  for (const edit of plan.textEdits) {
+    const abs = join(plan.srcDir, edit.relPath);
+    const { text, count } = replaceEditionToken(readFileSync(abs, "utf8"), plan.from, plan.to);
+    if (count === 0) continue;
+    writeFileSync(abs, text, "utf8");
+    result.filesRewritten++;
+    result.replacements += count;
+  }
+
+  mkdirSync(dirname(plan.dstDir), { recursive: true });
+  renameSync(plan.srcDir, plan.dstDir);
+
+  if (plan.jsonl) {
+    const content = readFileSync(plan.jsonl.path, "utf8");
+    writeFileSync(plan.jsonl.path, rewriteJsonl(content, plan.jsonl.lines, plan.to), "utf8");
+    result.jsonlLines = plan.jsonl.lines.length;
+  }
+  return result;
+}
+
+// ── KV do Worker do É IA? ────────────────────────────────────────────────────
+
+/**
+ * Chaves do KV do POLL que o `close-poll` grava para a edição e que ficam
+ * erradas depois da redatação (o gabarito valeria para a edição REAL que
+ * vier a ter a data antiga):
+ *   - `correct:{AAMMDD}`          gabarito (chave crua, compartilhada pelas marcas);
+ *   - `eiameta:{AAMMDD}`          descrição/crédito da imagem (chave crua);
+ *   - `stats:{AAMMDD}`, `web:stats:{AAMMDD}`                  espelho do agregado;
+ *   - `stats-do-stale:{AAMMDD}`, `web:stats-do-stale:{AAMMDD}` marca de DO defasado.
+ * Ver `handleAdminCorrect`/`handleAdminEiaMeta` em workers/poll/src/index.ts.
+ */
+export function planKvCleanup(aammdd: string): string[] {
+  return [
+    `correct:${aammdd}`,
+    `eiameta:${aammdd}`,
+    `stats:${aammdd}`,
+    `web:stats:${aammdd}`,
+    `stats-do-stale:${aammdd}`,
+    `web:stats-do-stale:${aammdd}`,
+  ];
+}
+
+/** Prefixos de voto checados antes de apagar (voto real = não apagar nada). */
+export function voteKeyPrefixes(aammdd: string): string[] {
+  return [`vote:${aammdd}:`, `web:vote:${aammdd}:`];
+}
+
+export interface KvCleanupReport {
+  /** Chaves que existem e seriam (dry-run) ou foram (apply) apagadas. */
+  present: string[];
+  /** Chaves que já não existiam. */
+  absent: string[];
+  /** Votos encontrados com a data antiga. */
+  votes: string[];
+  deleted: string[];
+  /** `votes_present`: nada apagado, há voto registrado na data antiga. */
+  skipped: "votes_present" | null;
+}
+
+/**
+ * Lê as chaves do plano e os votos da data antiga; com `apply`, apaga as
+ * presentes. Havendo voto (`vote:{AAMMDD}:*`), não apaga nada: o voto conta
+ * no placar e o gabarito é o que o pontua — limpar isso é decisão do editor
+ * (`purge-leaderboard.ts` para contas de teste).
+ */
+export async function runKvCleanup(kv: Pick<KvOps, "list" | "get" | "delete">, aammdd: string, apply: boolean): Promise<KvCleanupReport> {
+  const report: KvCleanupReport = { present: [], absent: [], votes: [], deleted: [], skipped: null };
+  for (const prefix of voteKeyPrefixes(aammdd)) {
+    report.votes.push(...(await kv.list(prefix)));
+  }
+  for (const key of planKvCleanup(aammdd)) {
+    if ((await kv.get(key)) === null) report.absent.push(key);
+    else report.present.push(key);
+  }
+  if (report.votes.length > 0) {
+    report.skipped = "votes_present";
+    return report;
+  }
+  if (!apply) return report;
+  for (const key of report.present) {
+    await kv.delete(key);
+    report.deleted.push(key);
+  }
+  return report;
+}
