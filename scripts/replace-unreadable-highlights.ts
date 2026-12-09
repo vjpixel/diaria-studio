@@ -1,0 +1,224 @@
+#!/usr/bin/env tsx
+/**
+ * replace-unreadable-highlights.ts (#15131)
+ *
+ * Passo 0b da Etapa 2, logo depois de `refresh-destaque-sources.ts
+ * --record-writer-inputs`: destaque cuja página não pôde ser baixada (403,
+ * erro, casca de JS) ganha fonte equivalente, sai para o próximo candidato
+ * legível, ou fica com aviso no gate (enviado pelo editor, ou sem candidato).
+ * A regra é pura e mora em `lib/diaria/unreadable-highlight-fallback.ts`; aqui
+ * ficam a troca nos dois approved e o re-download.
+ *
+ * Troca: o destaque ilegível sai da edição (`--drop` do `swap-destaque.ts`,
+ * que também o tira dos buckets de pool, onde ele bloquearia o gate como item
+ * de pool sem texto lido, #13884); o substituto entra na MESMA posição em
+ * `01-approved.json` e `01-approved-capped.json` e sai do pool do capped. Depois
+ * da troca as fontes são baixadas de novo (`refreshDestaqueSources`, com o
+ * registro do writer) e a regra roda outra vez: o substituto também pode dar
+ * 403. Teto de `MAX_ROUNDS` rodadas.
+ *
+ * Roda antes dos writers: não há `02-reviewed.md`, texto, imagem nem social
+ * para refazer.
+ *
+ * Saída (stdout, JSON): `{ changed, rounds, actions[], source_text_overrides,
+ * sources?, notes[] }`. `source_text_overrides` = `{ "N": path }` da fonte
+ * equivalente, para o `source_text_path` do writer-destaque N. `sources` só
+ * vem quando houve troca (é a lista do último re-download, no formato do
+ * `refresh-destaque-sources.ts`).
+ *
+ * Log: `_internal/02-unreadable-highlights.json` (`{ events[] }`, acumulado
+ * entre execuções), lido pelo invariante `source-not-read` no gate 4.
+ *
+ * Uso:
+ *   npx tsx scripts/replace-unreadable-highlights.ts --edition-dir data/editions/2612/261209/ [--dry-run]
+ *
+ * Exit: 0 sempre que leu os arquivos (inclusive sem nada a fazer); 1 erro de
+ * args ou approved ausente/ilegível.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { runCli } from "./lib/cli-exit.ts";
+import { readExistingManifest, type PrefetchedSource } from "./run-fact-checker.ts";
+import { readExtrasManifest } from "./lib/fact-check-extra-sources.ts";
+import {
+  UNREADABLE_HIGHLIGHTS_LOG,
+  logEventKey,
+  planUnreadableHighlightFallback,
+  readUnreadableHighlightsLog,
+  type UnreadableAction,
+  type UnreadableLogEvent,
+} from "./lib/diaria/unreadable-highlight-fallback.ts";
+import {
+  applySwapToCapped,
+  findBucketIndexByUrl,
+  removeUrlFromPoolBuckets,
+  swapInApprovedJson,
+  type SourceBucket,
+} from "./swap-destaque.ts";
+import { refreshDestaqueSources } from "./refresh-destaque-sources.ts";
+
+/** Rodadas de troca + re-download (o substituto também pode falhar). */
+export const MAX_ROUNDS = 3;
+
+export const REPLACED_REASON = "substituiu destaque com página não lida (#15131)";
+
+type Rec = Record<string, unknown>;
+
+export interface ReplaceResult {
+  changed: boolean;
+  rounds: number;
+  actions: UnreadableAction[];
+  source_text_overrides: Record<string, string>;
+  sources?: PrefetchedSource[];
+  notes: string[];
+}
+
+/**
+ * Aplica UMA troca nos dois approved (muta os dois objetos, sem I/O). Devolve
+ * aviso em vez de lançar quando o substituto não está no bucket do approved.
+ */
+export function applyReplacement(
+  approved: Rec,
+  capped: Rec,
+  action: Extract<UnreadableAction, { action: "replaced" }>,
+): { ok: boolean; warnings: string[] } {
+  const warnings: string[] = [];
+  const bucket = action.replacement.bucket as SourceBucket;
+  const pos = action.destaque - 1;
+  const idx = findBucketIndexByUrl(approved, bucket, action.replacement.url);
+  if (idx < 0) {
+    return { ok: false, warnings: [`substituto ${action.replacement.url} não está em ${bucket} do 01-approved.json — D${action.destaque} mantido`] };
+  }
+  const swap = swapInApprovedJson(approved, bucket, idx, pos, true);
+  if (!swap.ok) return { ok: false, warnings: [`swap no 01-approved.json falhou: ${swap.reason}`] };
+  const capRes = applySwapToCapped(capped, bucket, action.replacement.url, swap.promotedItem, action.replacement.title, pos, true);
+  warnings.push(...capRes.warnings);
+  // O capped não repete destaque no pool (apply-stage2-caps); o substituto saía de lá.
+  removeUrlFromPoolBuckets(capped, action.replacement.url);
+  for (const data of [approved, capped]) {
+    const h = (data.highlights as Rec[] | undefined)?.[pos];
+    if (h && typeof h === "object") h.reason = REPLACED_REASON;
+  }
+  return { ok: true, warnings };
+}
+
+function readJson(path: string): Rec {
+  if (!existsSync(path)) throw new Error(`ausente: ${path}`);
+  return JSON.parse(readFileSync(path, "utf8")) as Rec;
+}
+
+export async function replaceUnreadableHighlights(
+  editionDir: string,
+  opts: { dryRun?: boolean; fetchImpl?: typeof fetch; now?: () => Date; maxRounds?: number } = {},
+): Promise<ReplaceResult> {
+  const internalDir = join(editionDir, "_internal");
+  const sourcesDir = join(internalDir, "fact-check-sources");
+  const approvedPath = join(internalDir, "01-approved.json");
+  const cappedPath = join(internalDir, "01-approved-capped.json");
+  const now = opts.now ?? (() => new Date());
+  const maxRounds = opts.maxRounds ?? MAX_ROUNDS;
+
+  const result: ReplaceResult = { changed: false, rounds: 0, actions: [], source_text_overrides: {}, notes: [] };
+  const failedUrls = new Set<string>();
+  let last: UnreadableAction[] = [];
+
+  for (let round = 1; round <= maxRounds; round++) {
+    const approved = readJson(approvedPath);
+    const capped = readJson(cappedPath);
+    result.rounds = round;
+    last = planUnreadableHighlightFallback({
+      capped,
+      approved,
+      manifest: readExistingManifest(sourcesDir) ?? [],
+      extras: readExtrasManifest(sourcesDir),
+      sourcesDir,
+      failedUrls,
+    });
+    const replacements = last.filter((a): a is Extract<UnreadableAction, { action: "replaced" }> => a.action === "replaced");
+    // Trocas desta rodada entram no histórico; o resto vale só na rodada final.
+    result.actions.push(...replacements);
+    if (replacements.length === 0 || opts.dryRun) break;
+
+    let applied = 0;
+    for (const r of replacements) {
+      const res = applyReplacement(approved, capped, r);
+      result.notes.push(...res.warnings);
+      if (res.ok) {
+        applied++;
+        failedUrls.add(r.url);
+      }
+    }
+    if (applied === 0) break;
+    writeFileSync(approvedPath, JSON.stringify(approved, null, 2) + "\n", "utf8");
+    writeFileSync(cappedPath, JSON.stringify(capped, null, 2) + "\n", "utf8");
+    result.changed = true;
+    const refreshed = await refreshDestaqueSources(editionDir, {
+      approvedPath: cappedPath,
+      recordWriterInputs: true,
+      fetchImpl: opts.fetchImpl,
+    });
+    result.sources = refreshed.sources;
+    if (round === maxRounds) {
+      // Última rodada já gastou: o que o re-download ainda acusar fica para o gate.
+      last = planUnreadableHighlightFallback({
+        capped: readJson(cappedPath),
+        approved: readJson(approvedPath),
+        manifest: readExistingManifest(sourcesDir) ?? [],
+        extras: readExtrasManifest(sourcesDir),
+        sourcesDir,
+        failedUrls,
+      }).map((a) =>
+        a.action === "replaced"
+          ? { action: "no_candidate" as const, destaque: a.destaque, url: a.url, reason: `${a.reason}; teto de ${maxRounds} trocas`, negative_required: a.replacement.negative_required }
+          : a,
+      );
+    }
+  }
+
+  const finalNonReplace = last.filter((a) => a.action !== "replaced");
+  result.actions.push(...finalNonReplace);
+  for (const a of finalNonReplace) {
+    if (a.action === "equivalent_source") result.source_text_overrides[String(a.destaque)] = a.equivalent_path;
+  }
+  for (const a of result.actions) {
+    if (a.action === "replaced") result.notes.push(`D${a.destaque}: "${a.title}" sem página lida (${a.reason}) → "${a.replacement.title}" (${a.replacement.bucket})`);
+    else if (a.action === "equivalent_source") result.notes.push(`D${a.destaque}: página não lida (${a.reason}); writer usa a fonte equivalente ${a.equivalent_url}`);
+    else if (a.action === "editor_submitted_kept") result.notes.push(`D${a.destaque}: enviado pelo editor, mantido sem a página lida (${a.reason})`);
+    else result.notes.push(`D${a.destaque}: página não lida (${a.reason}) e nenhum candidato legível para trocar`);
+  }
+
+  if (!opts.dryRun && result.actions.length > 0) {
+    const at = now().toISOString();
+    const events: UnreadableLogEvent[] = readUnreadableHighlightsLog(internalDir);
+    const seen = new Set(events.map(logEventKey));
+    for (const a of result.actions) {
+      if (seen.has(logEventKey(a))) continue;
+      seen.add(logEventKey(a));
+      events.push({ ...a, at });
+    }
+    writeFileSync(join(internalDir, UNREADABLE_HIGHLIGHTS_LOG), JSON.stringify({ events }, null, 2) + "\n", "utf8");
+  }
+  return result;
+}
+
+async function main(): Promise<number | void> {
+  const { values: args, flags } = parseArgs(process.argv.slice(2));
+  if (!args["edition-dir"]) {
+    console.error("Uso: replace-unreadable-highlights.ts --edition-dir data/editions/AAMM/AAMMDD/ [--dry-run]");
+    return 1;
+  }
+  let result: ReplaceResult;
+  try {
+    result = await replaceUnreadableHighlights(resolve(process.cwd(), args["edition-dir"]), { dryRun: flags.has("dry-run") });
+  } catch (e) {
+    console.error(`replace-unreadable-highlights: ${(e as Error).message}`);
+    return 1;
+  }
+  for (const n of result.notes) console.error(`replace-unreadable-highlights: ${n}`);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+if (isMainModule(import.meta.url)) {
+  runCli(main, { onError: (e) => console.error(`replace-unreadable-highlights: ${(e as Error).message}`) });
+}

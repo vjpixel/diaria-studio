@@ -27,6 +27,7 @@ import {
   checkReviewedOnedriveConflictCopy,
 } from "../diaria/reviewed-integrity.ts"; // #12259, #14657
 import { checkSourceNotRead } from "../diaria/source-readability.ts"; // #12258
+import { checkUnreadableHighlightFallback } from "../diaria/unreadable-highlight-fallback.ts"; // #15131
 import { checkPaywallDestaqueConditions } from "./stage-4/paywall.ts"; // #12537
 import { checkHasNegativeImpactHighlight, checkTop3Merit } from "./stage-1.ts"; // #3916, #3918
 import { checkPublicImagesMd5MatchesLocal } from "../public-images-md5-check.ts"; // #11252
@@ -333,7 +334,8 @@ export const STAGE_4_RULES: InvariantRule[] = [
       "lista no gate os itens da edição cuja fonte não foi lida (403, vídeo, resumo curto); error para item de pool sem texto lido nem aceite do editor (#12258, #13884)",
     source_issue: "#12258",
     stage: 4,
-    run: checkSourceNotRead,
+    // #15131: + o que a Etapa 2 fez com destaque de página não lida.
+    run: (editionDir: string) => [...checkSourceNotRead(editionDir), ...checkUnreadableHighlightFallback(editionDir)],
   },
   {
     id: "paywall-destaque-conditions",
