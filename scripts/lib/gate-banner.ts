@@ -107,3 +107,32 @@ export function renderHaltBanner(opts: {
     opts.width ?? 60,
   );
 }
+
+/**
+ * Render a WARNING banner (#15138) — the non-blocking sibling of
+ * `renderHaltBanner`: something the editor must see, but the pipeline keeps
+ * going (ex.: Stage 5 §5a `clarice-pending-at-publish`, a newsletter que sai
+ * sem a revisão da Clarice em `--no-gates`).
+ *
+ * Same three fields (STAGE, MOTIVO, AÇÃO) and same default width as the halt,
+ * but the title never says "PIPELINE PAROU" — that text contradicted the
+ * "seguindo o dispatch" action and made a warning look like a stop.
+ */
+export function renderWarningBanner(opts: {
+  stage: string;
+  reason: string;
+  action: string;
+  width?: number;
+}): string {
+  return renderGateBanner(
+    // 🟠 e não ⚠️: o seletor de variação U+FE0F conta 2 células em
+    // `visualWidth` e o terminal mostra 0, o que desalinha a borda direita.
+    "🟠  AVISO — PIPELINE SEGUE  🟠",
+    [
+      `STAGE:  ${opts.stage}`,
+      `MOTIVO: ${opts.reason}`,
+      `AÇÃO:   ${opts.action}`,
+    ],
+    opts.width ?? 60,
+  );
+}
