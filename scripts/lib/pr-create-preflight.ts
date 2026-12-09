@@ -11,6 +11,8 @@
  *   `test/list-invariants.test.ts`);
  * - `removal-declaration:` no corpo quando o diff passa do limiar de adições
  *   (item 29, gate `check-pr-removal-declaration.ts` no CI, #7115).
+ * - (#15122) issue da PR reivindicada por outra sessão: a decisão é de
+ *   `scripts/lib/pr-create-claim-check.ts`, e chega aqui pronta em `claims`.
  *
  * O hook `.claude/hooks/block-pr-create-preflight.mjs` lê o comando e o corpo;
  * o CLI `scripts/check-pr-create-preflight.ts` mede o diff, gera o markdown
@@ -115,6 +117,11 @@ export interface PrCreatePreflightInput {
    * --porcelain`), ou `null` quando não deu para ler (#14928).
    */
   dirtySnapshots?: string[] | null;
+  /**
+   * Achados das claims das issues da PR (#15122, `decidePrCreateClaims`):
+   * entram antes do `warnOnlyReason`, que rebaixa a recusa a aviso igual.
+   */
+  claims?: { deny: string[]; warn: string[] } | null;
 }
 
 export interface PrCreatePreflightResult {
@@ -170,6 +177,10 @@ export function decidePrCreatePreflight(input: PrCreatePreflightInput): PrCreate
   } else {
     removal = evaluateRemovalDeclaration(input.stats, input.body, threshold);
     if (removal.status === "missing") deny.push(missingRemovalDeclarationMessage(removal));
+  }
+  if (input.claims) {
+    deny.push(...input.claims.deny);
+    warn.push(...input.claims.warn);
   }
   if (input.warnOnlyReason && deny.length) {
     // O checkout conferido não é o da PR: o achado é informativo, não recusa.
