@@ -557,8 +557,19 @@ function phasePreDispatch(ctx: Ctx): Stage2RunResult {
     sources?: typeof sources;
     source_text_overrides?: Record<string, string>;
     notes?: string[];
+    actions?: Array<{ action: string; destaque: number }>;
   }>(unreadStep.stdout);
-  if (unread?.changed && Array.isArray(unread.sources)) sources = unread.sources;
+  if (unread?.changed) {
+    if (Array.isArray(unread.sources)) sources = unread.sources;
+    else {
+      // Re-download falhou: a fonte antiga do slot trocado descreve o destaque que saiu.
+      const swapped = new Set((unread.actions ?? []).filter((a) => a.action === "replaced").map((a) => Number(a.destaque)));
+      sources = sources.filter((s) => !swapped.has(Number(s.destaque)));
+      ctx.gateNotes.push(
+        `⚠️  fontes defasadas (#15131): D${[...swapped].join(", D")} trocado sem re-download; rodar refresh-destaque-sources.ts de novo.`,
+      );
+    }
+  }
   for (const n of unread?.notes ?? []) {
     ctx.note(`⚠️  destaque com página não lida (#15131): ${n}`);
     ctx.gateNotes.push(`⚠️  destaque com página não lida (#15131): ${n}`);

@@ -24,7 +24,8 @@
  * sources?, notes[] }`. `source_text_overrides` = `{ "N": path }` da fonte
  * equivalente, para o `source_text_path` do writer-destaque N. `sources` só
  * vem quando houve troca (é a lista do último re-download, no formato do
- * `refresh-destaque-sources.ts`).
+ * `refresh-destaque-sources.ts`). `changed` sem `sources` = o re-download
+ * falhou: as fontes dos slots trocados estão defasadas.
  *
  * Log: `_internal/02-unreadable-highlights.json` (`{ events[] }`, acumulado
  * entre execuções), lido pelo invariante `source-not-read` no gate 4.
@@ -110,7 +111,13 @@ function readJson(path: string): Rec {
 
 export async function replaceUnreadableHighlights(
   editionDir: string,
-  opts: { dryRun?: boolean; fetchImpl?: typeof fetch; now?: () => Date; maxRounds?: number } = {},
+  opts: {
+    dryRun?: boolean;
+    fetchImpl?: typeof fetch;
+    now?: () => Date;
+    maxRounds?: number;
+    refreshImpl?: typeof refreshDestaqueSources;
+  } = {},
 ): Promise<ReplaceResult> {
   const internalDir = join(editionDir, "_internal");
   const sourcesDir = join(internalDir, "fact-check-sources");
@@ -153,12 +160,22 @@ export async function replaceUnreadableHighlights(
     writeFileSync(approvedPath, JSON.stringify(approved, null, 2) + "\n", "utf8");
     writeFileSync(cappedPath, JSON.stringify(capped, null, 2) + "\n", "utf8");
     result.changed = true;
-    const refreshed = await refreshDestaqueSources(editionDir, {
-      approvedPath: cappedPath,
-      recordWriterInputs: true,
-      fetchImpl: opts.fetchImpl,
-    });
-    result.sources = refreshed.sources;
+    try {
+      const refreshed = await (opts.refreshImpl ?? refreshDestaqueSources)(editionDir, {
+        approvedPath: cappedPath,
+        recordWriterInputs: true,
+        fetchImpl: opts.fetchImpl,
+      });
+      result.sources = refreshed.sources;
+    } catch (e) {
+      // A troca já está gravada: sair sem JSON deixaria o runner com as fontes do destaque antigo.
+      delete result.sources;
+      result.notes.push(
+        `re-download das fontes falhou depois da troca (${(e as Error).message}): rodar ` +
+          `refresh-destaque-sources.ts --edition-dir ${editionDir} --approved ${cappedPath} --record-writer-inputs`,
+      );
+      break;
+    }
     if (round === maxRounds) {
       // Última rodada já gastou: o que o re-download ainda acusar fica para o gate.
       last = planUnreadableHighlightFallback({

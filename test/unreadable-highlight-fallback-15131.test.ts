@@ -152,6 +152,13 @@ describe("planUnreadableHighlightFallback (#15131)", () => {
     assert.equal(a.action, "no_candidate");
   });
 
+  it("candidato de domínio que já tem 2 URLs na edição é pulado (#5735)", () => {
+    const { approved, capped } = edition261209();
+    (capped.radar as unknown[]).push(art("https://apnews.com/a"), art("https://apnews.com/b"));
+    const [a] = planUnreadableHighlightFallback({ capped, approved, manifest: MANIFEST_403, extras: [], sourcesDir: "/x" });
+    assert.equal(a.action, "no_candidate");
+  });
+
   it("tudo lido, ou só prévia de paywall → nada a fazer", () => {
     const { approved, capped } = edition261209();
     const ok: PrimarySourceStatus[] = MANIFEST_403.map((m) => ({ ...m, status: "ok", words: 500 }));
@@ -236,6 +243,23 @@ describe("replaceUnreadableHighlights — troca aplicada e re-download (#15131)"
     }
   });
 
+  it("re-download lança depois da troca → changed sem sources, com nota", async () => {
+    const ed = setupDir();
+    try {
+      const r = await replaceUnreadableHighlights(ed, {
+        refreshImpl: async () => {
+          throw new Error("approved ilegível");
+        },
+      });
+      assert.equal(r.changed, true);
+      assert.equal(r.sources, undefined);
+      assert.ok(r.notes.some((n) => /re-download das fontes falhou.*approved ilegível/.test(n)));
+      assert.equal(checkUnreadableHighlightFallback(ed).length, 1);
+    } finally {
+      rmSync(join(ed, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("substituto também com 403 → tenta o seguinte na rodada 2", async () => {
     const ed = setupDir();
     const internal = join(ed, "_internal");
@@ -247,6 +271,9 @@ describe("replaceUnreadableHighlights — troca aplicada e re-download (#15131)"
       const r = await replaceUnreadableHighlights(ed, { fetchImpl: fakeFetch(["tecnoblog.net", "apnews.com"]) });
       assert.equal(r.actions.filter((a) => a.action === "replaced").length, 2, "D3 → AP (403) → g1");
       assert.deepEqual(readJ(join(internal, "01-approved-capped.json")).highlights.map(urlOf), [D1, D2, "https://g1.globo.com/golpe-ia"]);
+      const msg = checkUnreadableHighlightFallback(ed)[0]?.message ?? "";
+      assert.ok(msg.includes(D3), "o aviso cita o destaque original da cadeia");
+      assert.ok(msg.includes(AP_NEG), "e o intermediário");
     } finally {
       rmSync(join(ed, ".."), { recursive: true, force: true });
     }

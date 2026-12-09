@@ -209,6 +209,20 @@ describe("--phase pre-dispatch", () => {
     assert.ok(r.gateNotes.some((n) => /#15131/.test(n) && /D3/.test(n)));
   });
 
+  it("#15131: troca sem re-download — o slot trocado não herda a fonte do destaque que saiu", async () => {
+    const { deps } = makeDeps({
+      "refresh-destaque-sources.ts": () =>
+        ok(JSON.stringify({ sources: [{ destaque: 1, path: "d1.txt" }, { destaque: 2, path: "d2.txt" }, { destaque: 3, path: "d3-velho.txt" }] })),
+      "replace-unreadable-highlights.ts": () =>
+        ok(JSON.stringify({ changed: true, actions: [{ action: "replaced", destaque: 3 }], notes: [] })),
+    });
+    const r = await runStage2(["--phase", "pre-dispatch", "--edition", E], deps);
+    const [d1, , d3] = r.pendingAgentDispatch;
+    assert.equal(d1.params.source_text_path, "d1.txt");
+    assert.equal(d3.params.source_text_path, undefined);
+    assert.ok(r.gateNotes.some((n) => /fontes defasadas.*D3.*refresh-destaque-sources/.test(n)));
+  });
+
   it("4 destaques → writer único (fallback)", async () => {
     write("_internal/01-approved-capped.json", highlights(4));
     const { deps } = makeDeps();

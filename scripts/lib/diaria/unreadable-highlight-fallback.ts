@@ -22,7 +22,8 @@
  *      entra na mesma posição: `runners_up` na ordem do scorer, depois
  *      LANÇAMENTOS/RADAR por score. Candidato do mesmo domínio de uma fonte
  *      que falhou é pulado (no 261209 um item de pool do mesmo domínio também
- *      deu 403). Se o destaque que sai era o único de impacto negativo, o
+ *      deu 403), assim como o de domínio que já tem 2 URLs na edição (#5735).
+ *      Se o destaque que sai era o único de impacto negativo, o
  *      substituto precisa ser negativo (#3916).
  *   4. **Sem candidato:** fica, com aviso no gate.
  *
@@ -38,6 +39,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extraSourceFileName, urlKey, type ExtraSourceEntry } from "../fact-check-extra-sources.ts";
+import { DEFAULT_MAX_PER_DOMAIN, editorialDomain } from "../domain-diversity.ts";
 import type { InvariantViolation } from "../invariant-checks/types.ts";
 import { readSourceReadability, SOURCE_TEXT_MIN_WORDS } from "./source-readability.ts";
 
@@ -170,6 +172,27 @@ export interface FallbackInput {
   failedUrls?: ReadonlySet<string>;
 }
 
+/** Buckets do capped que saem na edição (contam no limite por domínio, #5735). */
+const PUBLISHED_BUCKETS = ["lancamento", "radar", "use_melhor", "video"] as const;
+
+/**
+ * Promover `url` ao slot `pos` passaria do máximo de URLs do mesmo domínio na
+ * edição (#5735)? Não conta o destaque que sai nem a própria candidata. @pure
+ */
+function exceedsDomainCap(url: string, capped: unknown, slots: readonly unknown[], pos: number, removedUrl: string): boolean {
+  const domain = editorialDomain(url);
+  if (!domain) return false;
+  const items = slots.filter((_, j) => j !== pos);
+  for (const b of PUBLISHED_BUCKETS) items.push(...(((capped as Rec | null)?.[b] ?? []) as unknown[]));
+  const skip = new Set([urlKey(url), urlKey(removedUrl)]);
+  const same = new Set<string>();
+  for (const it of items) {
+    const u = itemUrl(it);
+    if (u && !skip.has(urlKey(u)) && editorialDomain(u) === domain) same.add(urlKey(u));
+  }
+  return same.size >= DEFAULT_MAX_PER_DOMAIN;
+}
+
 /**
  * Decide o que fazer com cada destaque de texto não lido. Não muta nada. @pure
  */
@@ -228,6 +251,7 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
       if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
       if (failedHosts.has(hostOf(u))) return false;
       if (isDemotedElsewhere(item)) return false;
+      if (exceedsDomainCap(u, input.capped, finalSlots, pos, url)) return false;
       if (!readSourceReadability(item).readable) return false;
       if (negativeRequired && !isNegative(item)) return false;
       return true;
@@ -286,8 +310,24 @@ export function unreadableHighlightGateLines(
   for (const e of events) {
     if (e.action === "replaced") {
       if (!same(at(e.destaque), e.replacement.url)) continue;
+      // Troca em cadeia: volta até o destaque original (a escolha do Stage 1).
+      let first = e;
+      const tried: string[] = [];
+      const visited = new Set<UnreadableLogEvent>([e]);
+      for (;;) {
+        const prev = events.find(
+          (p): p is Extract<UnreadableLogEvent, { action: "replaced" }> =>
+            p.action === "replaced" && !visited.has(p) && p.destaque === first.destaque && same(p.replacement.url, first.url),
+        );
+        if (!prev) break;
+        visited.add(prev);
+        tried.unshift(first.url);
+        first = prev;
+      }
       lines.push(
-        `D${e.destaque} trocado na Etapa 2: "${e.title}" (${e.reason}) ${e.url} saiu e "${e.replacement.title}" ` +
+        `D${e.destaque} trocado na Etapa 2: "${first.title}" (${first.reason}) ${first.url} saiu` +
+          (tried.length ? ` (também sem página lida: ${tried.join(", ")})` : "") +
+          ` e "${e.replacement.title}" ` +
           `(${e.replacement.bucket}${e.replacement.negative_required ? ", impacto negativo exigido" : ""}) entrou — ` +
           `para desfazer, swap-destaque.ts`,
       );
