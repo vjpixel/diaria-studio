@@ -288,7 +288,8 @@ system-reminder de atribuição na sessão, usar o modelo da própria sessão.
 Guard mecânico desde o #15088: `.claude/hooks/block-dispatch-dictated-attribution.mjs`
 (PreToolUse sobre `Agent|Task`) nega o dispatch de um agent `dev-*` cujo
 prompt traz `Co-Authored-By: Claude …` de outro modelo que o `model:` do
-frontmatter do agent (lógica em `scripts/lib/dispatch-attribution.mjs`). Se
+frontmatter do agent, ou que o `model` do próprio dispatch quando ele vem
+(#15123; lógica em `scripts/lib/dispatch-attribution.mjs`). Se
 mesmo assim o prompt recebido ditar uma assinatura, ela não vale: siga o
 system-reminder da sua sessão.
 
