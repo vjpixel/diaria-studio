@@ -17,6 +17,13 @@
 // próprio hook e o `tsx` do `node_modules` do checkout: sem shell, sem `npx`
 // (nada baixado da rede, e o teto mata o processo certo).
 //
+// Identidade da sessão (#15122): o `session_id` do payload vai ao CLI em
+// `DIARIA_PREFLIGHT_SESSION_ID`, para a conferência de claims (item 14 de
+// `context/overnight-dispatch-rules.md`) saber QUAL sessão abre a PR. Sessão
+// manual abrindo PR de issue reivindicada pelo overnight é barrada; a própria
+// sessão reivindicante, não. Payload sem `session_id`: o CLI cai na claim de
+// worktree do checkout, como antes.
+//
 // Direção de falha:
 //   - nega só o que o CI reprovaria: documento do commit divergente ou
 //     ausente; corpo LIDO sem `removal-declaration:` com mais de 500 adições;
@@ -53,6 +60,28 @@ export { normalizeMsysPath };
 
 export const PREFLIGHT_PR_GUARD_BYPASS_ENV ="DIARIA_ALLOW_PR_WITHOUT_PREFLIGHT";
 export const PREFLIGHT_SCRIPT = "scripts/check-pr-create-preflight.ts";
+/**
+ * Ambiente pelo qual o `session_id` do payload chega ao CLI (#15122). Mesmo
+ * nome de `PREFLIGHT_SESSION_ID_ENV` em `scripts/check-pr-create-preflight.ts`
+ * (paridade travada por teste). Sem ele, o CLI só acha a sessão pela claim de
+ * worktree do checkout, e a sessão interativa sem claim ficava sem identidade
+ * (a claim alheia virava aviso, nunca recusa).
+ */
+export const PREFLIGHT_SESSION_ID_ENV = "DIARIA_PREFLIGHT_SESSION_ID";
+
+/** `session_id` do payload PreToolUse (como `inject-session-id.mjs` lê), ou `null`. */
+export function payloadSessionId(payload) {
+  const id = payload?.session_id;
+  return typeof id === "string" && id.trim() !== "" ? id.trim() : null;
+}
+
+/** Ambiente do CLI: o da sessão mais os sinais do hook (motivo do corpo, `session_id`). */
+export function preflightEnv(baseEnv, { bodyReason = null, sessionId = null } = {}) {
+  const env = { ...baseEnv };
+  if (bodyReason) env.DIARIA_PREFLIGHT_BODY_UNKNOWN = bodyReason;
+  if (sessionId) env[PREFLIGHT_SESSION_ID_ENV] = sessionId;
+  return env;
+}
 /** Loader do tsx dentro do checkout (o `"."` do `exports` do pacote). */
 export const TSX_LOADER = "node_modules/tsx/dist/loader.mjs";
 
@@ -392,7 +421,7 @@ const SAFE_REF_RE = /^[A-Za-z0-9._/-]+$/;
  * shell. Resultado: `{ infra: true, missing?, output }` ou
  * `{ infra: false, code, result }`.
  */
-export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null }, spawnFn = spawnSync, exists = existsSync) {
+export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = null, sessionId = null }, spawnFn = spawnSync, exists = existsSync) {
   if (!exists(join(cwd, PREFLIGHT_SCRIPT))) return { infra: true, missing: true, output: `${PREFLIGHT_SCRIPT} ausente neste checkout` };
   const loader = join(cwd, TSX_LOADER);
   if (!exists(loader)) return { infra: true, output: `${TSX_LOADER} ausente neste checkout (rode npm ci no worktree)` };
@@ -406,7 +435,7 @@ export function runPreflight(cwd, { body, bodyReason, base = null, warnOnly = nu
     timeout: 45_000,
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
-    env: bodyReason ? { ...process.env, DIARIA_PREFLIGHT_BODY_UNKNOWN: bodyReason } : process.env,
+    env: preflightEnv(process.env, { bodyReason, sessionId }),
   });
   if (!r || r.error) return { infra: true, output: String(r?.error?.message ?? "spawn falhou") };
   if (r.status === null) return { infra: true, output: "preflight não terminou (timeout ou sinal)" };
@@ -509,7 +538,8 @@ export function handlePayload(payload, deps = {}) {
     extracted.head && headIsOtherBranch(extracted.head, branchOf(cwd))
       ? `--head ${extracted.head}: o guard confere o checkout atual, não a branch da PR`
       : null;
-  const run = runPreflightFn(cwd, { body, bodyReason: reason, base: extracted.base ?? null, warnOnly });
+  const sessionId = payloadSessionId(payload);
+  const run = runPreflightFn(cwd, { body, bodyReason: reason, base: extracted.base ?? null, warnOnly, ...(sessionId ? { sessionId } : {}) });
   if (run.infra) {
     // Checkout sem o script (branch antiga, outro repo): nada a conferir.
     if (run.missing) return;
