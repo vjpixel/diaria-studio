@@ -398,6 +398,7 @@ export {
   renewWorktreeClaimsForSession,
   unclaimWorktree,
   readWorktreeClaimFileWithRetry,
+  liveWorktreeClaimSessionId,
   WORKTREE_CLAIM_TTL_MS,
   claimIssue,
   unclaimIssue,
