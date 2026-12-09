@@ -8,6 +8,7 @@ import { normalizeIssues } from './lib/plan-issues-normalize.ts';
 import { notePlanWrite, reconcilePlanWithLocalShadow } from './lib/plan-local-shadow.ts';
 import { planEntryKey, planEntryRef } from './lib/plan-issue-ref.ts';
 import { PR_ACCOUNTED_STATUSES } from './lib/pr-terminal-state.ts';
+import { resolveAgainstMainCheckout } from './lib/main-checkout-root.ts';
 
 type Entry = { number?: number; ref?: string; repo?: string; status?: string; pr?: number; branch?: string; wave?: string; timeline?: { started?: string; merged?: string }; fleet_review?: string; [key: string]: unknown };
 type Plan = { issues: Entry[] | Record<string, Entry>; [key: string]: unknown };
@@ -119,7 +120,8 @@ function unitGroups(rows: Entry[]): Map<string, Entry[]> {
 function main(): void {
   const { values, positional } = parseArgs(process.argv.slice(2));
   if (!values.plan) throw new Error('Passe --plan caminho');
-  const path = resolve(values.plan);
+  // #15121: relativo resolve contra o checkout principal, não contra o worktree do cwd.
+  const path = resolveAgainstMainCheckout(values.plan);
   const action = positional[0] ?? 'merge';
   if (action === 'dispatch') {
     const at = new Date().toISOString();
