@@ -156,6 +156,7 @@ export const OFFICIAL_SOURCES: OfficialSource[] = [
     // products-and-platforms = re-org Google blog (produtos de consumo — Translate,
     // Workspace, Search — achado ao vivo na edição 260908, mesma classe do #7401);
     // developers.googleblog.com = dev tools/SDK announcements (Genkit, AI Studio, Android dev)
+    // company-news = anúncios corporativos/CEO após re-org (agente Gemini, #15185)
     path_patterns: [
       /^blog\.google\/(products|technology|outreach-initiatives|innovation-and-ai|products-and-platforms|company-news)\//,
       /^cloud\.google\.com\/blog\//,
