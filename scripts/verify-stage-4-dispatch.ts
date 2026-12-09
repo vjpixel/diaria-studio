@@ -126,6 +126,28 @@ interface WorkerListResponse {
   }>;
 }
 
+const PLATFORM_LABELS: Record<string, string> = {
+  facebook: "FB",
+  linkedin: "LinkedIn",
+  instagram: "Instagram",
+  threads: "Threads",
+};
+
+/**
+ * #15137 — rótulo do `Expected: N (...)` derivado das entries reais, um termo
+ * por plataforma na ordem em que aparecem. Antes era o literal "3 FB + 3
+ * LinkedIn", que ficava errado com Instagram/Threads (12 entries) ou com edição
+ * parcial. Lista vazia vira "nenhuma entry".
+ */
+export function formatExpectedBreakdown(entries: Array<Pick<PostEntry, "platform">>): string {
+  const counts = new Map<string, number>();
+  for (const e of entries) counts.set(e.platform, (counts.get(e.platform) ?? 0) + 1);
+  if (counts.size === 0) return "nenhuma entry";
+  return [...counts]
+    .map(([platform, n]) => `${n} ${PLATFORM_LABELS[platform] ?? platform}`)
+    .join(" + ");
+}
+
 // ---- Facebook verifier ----
 
 /**
@@ -722,7 +744,7 @@ async function main(): Promise<number | void> {
 
   // expectedCount = entries reais em 06-social-published.json (não hardcoded 6).
   // Suporta edicoes parciais (so LinkedIn, so 1-2 destaques de teste, etc).
-  // Edicao normal tem 6 (3 FB + 3 LI); count mismatch so sinaliza se algum
+  // Edicao normal tem 3 por canal (FB, LinkedIn, Instagram, Threads); count mismatch so sinaliza se algum
   // destaque ficou fora do esperado, nao desvio editorial intencional.
   const expectedCount = fbEntries.length + liEntries.length;
   const actualCount = results.filter((r) => r.verified).length;
@@ -761,7 +783,7 @@ async function main(): Promise<number | void> {
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
 
   console.error("\n=== Stage 4 Dispatch Verification ===");
-  console.error(`Expected: ${expectedCount} (3 FB + 3 LinkedIn)`);
+  console.error(`Expected: ${expectedCount} (${formatExpectedBreakdown([...fbEntries, ...liEntries])})`);
   console.error(`Verified: ${actualCount}/${results.length}`);
   for (const r of results) {
     const tag = r.verified ? "OK  " : "FAIL";

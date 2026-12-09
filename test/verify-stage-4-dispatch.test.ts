@@ -6,12 +6,14 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   fetchVerifiedDispatch,
   reconcileFb,
   reconcileLinkedin,
   findScheduledMatch,
+  formatExpectedBreakdown,
 } from "../scripts/verify-stage-4-dispatch.ts";
 import type { PostEntry } from "../scripts/lib/social-published-store.ts";
 
@@ -440,5 +442,32 @@ describe("#13099 verification of dispatched IDs", () => {
       globalThis.fetch = (async () => { throw new Error("timeout"); }) as typeof fetch;
       assert.equal(await fetchVerifiedDispatch("https://worker.test", "secret", "queue:123"), null);
     } finally { globalThis.fetch = original; }
+  });
+});
+
+describe("formatExpectedBreakdown (#15137)", () => {
+  const p = (platform: string) => ({ platform }) as Pick<PostEntry, "platform">;
+
+  it("edição de 12 entries lista os 4 canais, não '3 FB + 3 LinkedIn'", () => {
+    const entries = ["facebook", "linkedin", "instagram", "threads"].flatMap((pl) => [p(pl), p(pl), p(pl)]);
+    const label = formatExpectedBreakdown(entries);
+    assert.equal(label, "3 FB + 3 LinkedIn + 3 Instagram + 3 Threads");
+    const total = label.split(" + ").reduce((s, t) => s + Number(t.split(" ")[0]), 0);
+    assert.equal(total, entries.length);
+  });
+
+  it("edição parcial conta só o que existe", () => {
+    assert.equal(formatExpectedBreakdown([p("linkedin"), p("linkedin")]), "2 LinkedIn");
+  });
+
+  it("plataforma desconhecida sai com o nome cru; vazio vira 'nenhuma entry'", () => {
+    assert.equal(formatExpectedBreakdown([p("x")]), "1 x");
+    assert.equal(formatExpectedBreakdown([]), "nenhuma entry");
+  });
+
+  it("main() usa o rótulo derivado, nunca o literal fixo", () => {
+    const src = readFileSync(new URL("../scripts/verify-stage-4-dispatch.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(src, /Expected: \$\{expectedCount\} \(3 FB \+ 3 LinkedIn\)/);
+    assert.match(src, /Expected: \$\{expectedCount\} \(\$\{formatExpectedBreakdown\(/);
   });
 });
