@@ -9,7 +9,7 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { CORTES_REL_DIR, type CorteSpec } from "../lib/diaria/short-corte.ts";
+import { CORTES_REL_DIR, withCorteShortsOverrides, type CorteSpec } from "../lib/diaria/short-corte.ts";
 import { shortVideoChangeWarnings } from "../lib/diaria/short-scheduled-replace.ts";
 import { editionDir as editionDirFor } from "../lib/edition-paths.ts";
 import { loadResolvedFacebookPages } from "../lib/facebook-pages.ts";
@@ -64,7 +64,8 @@ export async function buildShortsRunPlan(input: {
   planOnly: string[] | null;
 }) {
   const { aammdd, dir, corte, corteOutside, requireCorteAuth, editionDirOverride, writer, planPublished, planOnly, videoPath, videoExists, duration } = input;
-  const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
+  // #15224: autora/collabs do Reels do corte valem para a rodada inteira (plano, autora resolvida, envio).
+  const config = withCorteShortsOverrides(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")), corte);
   const { pages, apiVersion } = loadResolvedFacebookPages(ROOT, config);
   const igApiVersion = process.env.INSTAGRAM_API_VERSION || apiVersion;
   let shortsCfg: ReturnType<typeof loadShortsConfig>;
@@ -129,7 +130,7 @@ export async function buildShortsRunPlan(input: {
       reviewedMd: corte ? "" : readFileSync(input.reviewedPath, "utf8"),
       // #11964: o filho do timer (--require-corte-authorization) é o único que publica os destinos do timer na janela.
       ...(corte
-        ? { corte: { slug: corte.slug, hhmm: corte.hhmm, title: corte.title, hook: corte.hook, timerRun: requireCorteAuth }, ...(corteOutside ? { corteOutside } : {}) }
+        ? { corte: { slug: corte.slug, hhmm: corte.hhmm, title: corte.title, hook: corte.hook, timerRun: requireCorteAuth, ...(corte.captions ? { captions: corte.captions } : {}) }, ...(corteOutside ? { corteOutside } : {}) }
         : editionDirOverride !== undefined
           ? { editionDirOverride, unwatchedEditionWarning: input.unwatchedEditionWarning! }
           : {}),

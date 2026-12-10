@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDestaques } from "../extract-destaques.ts";
-import { CORTE_SPEC_FILE, corteTextInput, parseCorteSpec, type CorteSpec, planCorteAuthorizationRestore } from "../lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, applyCorteCaptions, corteTextInput, parseCorteSpec, type CorteSpec, planCorteAuthorizationRestore } from "../lib/diaria/short-corte.ts";
 import { planScheduledUpdates, type ScheduledUpdateItem } from "../lib/diaria/short-scheduled-update.ts";
 import { loadResolvedFacebookPages } from "../lib/facebook-pages.ts";
 import {
@@ -145,6 +145,8 @@ export async function runUpdateScheduled(input: {
       ctaVertical: horizontal ? verticalBioCtaFromHorizontal(horizontal, d1.title) : false, // #13117/#13209: nunca no corte (horizontal null)
       ...(shortsCfg.diariaProfiles ? { diariaProfiles: shortsCfg.diariaProfiles } : {}),
     });
+    // #15224: a troca de texto mantém a legenda própria do corte (senão voltaria à montada com título + gancho).
+    if (corte?.captions) items = applyCorteCaptions(items, corte.captions, known);
   } catch (e) {
     console.error(`publish-shorts: ${(e as Error).message}`);
     return 2;

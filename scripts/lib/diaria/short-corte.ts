@@ -29,7 +29,16 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ShortTime } from "./short-video.ts";
+import {
+  INSTAGRAM_CAPTION_MAX_CHARS,
+  INSTAGRAM_MAX_COLLABORATORS,
+  LINKEDIN_COMMENTARY_MAX_CHARS,
+  TIKTOK_CAPTION_MAX_CHARS,
+  threadsTextLength,
+  type ShortTime,
+} from "./short-video.ts";
+import { THREADS_TEXT_MAX_CHARS } from "../threads-api.ts";
+import { TWITTER_CHAR_LIMIT, computeTwitterWeightedLength } from "../twitter-weight.ts";
 
 /** Especificação do corte, gravada em `data/cortes/{slug}/corte.json`. */
 export interface CorteSpec {
@@ -45,6 +54,27 @@ export interface CorteSpec {
   hook: string;
   /** Caminho do vertical: relativo à pasta do corte quando está nela (`corteVideoRef`), senão absoluto. */
   video: string;
+  /**
+   * #15224: legenda própria por destino (id do destino, ex. `instagram`,
+   * `facebook:diaria`, `linkedin_profile`, `threads_profile`, `x`, `tiktok`,
+   * `youtube_shorts` = descrição do Short). Substitui a legenda que o plano
+   * monta com título + gancho; destino sem chave segue a legenda padrão.
+   * Gravada por `--captions-file` (JSON `{ destino: texto }`). Mudar é queda
+   * `plan` do "pode publicar".
+   */
+  captions?: Record<string, string>;
+  /**
+   * #15224: autora do Reels SÓ deste corte, no formato de
+   * `publishing.shorts.instagram_author_page` (slug de página com Instagram
+   * vinculado, ou `null` = a conta da diar.ia.br do env). Ausente = a config.
+   * Gravada por `--instagram-author SLUG|null`.
+   */
+  instagram_author_page?: string | null;
+  /**
+   * #15224: collabs do Reels SÓ deste corte (usernames sem `@`, máx. 3; `[]` =
+   * sem collab). Ausente = a config. Gravada por `--instagram-collab a,b|none`.
+   */
+  instagram_collaborators?: string[];
   /**
    * #11912: o "pode publicar" do editor. Só o `--publish --confirm-publish`
    * do corte grava (`withCortePublishAuthorization`); o dry-run nunca. O
@@ -361,6 +391,7 @@ function corteSpecProblems(data: unknown): string[] {
   if (!(str("title") ?? "").trim()) problems.push("title vazio (--title)");
   if (!(str("hook") ?? "").trim()) problems.push("hook vazio (--hook)");
   if (!(str("video") ?? "").trim()) problems.push("video vazio (--video ou --from-drive)");
+  problems.push(...corteOverrideProblems(d)); // #15224
   // #11912: autorização malformada lança (nunca vira "autorizado", nem some em silêncio).
   const iso = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
   const destList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x.trim() !== "");
@@ -408,6 +439,171 @@ function corteSpecProblems(data: unknown): string[] {
   return problems;
 }
 
+/** #15224: chave de destino de `captions` (o id do destino do vertical, ex. `facebook:diaria`). */
+const CAPTION_KEY_RE = /^[a-z_]+(:[a-z0-9-]+)?$/;
+/** #15224: username do Instagram (sem `@`). */
+const IG_USERNAME_RE = /^[A-Za-z0-9._]{1,30}$/;
+/** #15224: teto da descrição de vídeo no YouTube (Data API, `snippet.description`). */
+export const YOUTUBE_DESCRIPTION_MAX_CHARS = 5000;
+
+/**
+ * Pure (#15224): o texto próprio de um destino cabe no teto da rede? `null` =
+ * cabe. Mesmos tetos que a legenda padrão confere (`buildReelsCaption`,
+ * `buildShortSocialText`, `buildTikTokPost`), para a legenda própria não falhar
+ * só no envio. Destino sem teto conhecido aqui (Facebook) passa.
+ */
+export function corteCaptionProblem(destination: string, text: string): string | null {
+  if (!text.trim()) return `captions.${destination} vazio`;
+  const chars = Array.from(text).length;
+  const over = (max: number, n = chars) => (n > max ? `captions.${destination} passou de ${max} caracteres (${n})` : null);
+  if (destination === "instagram") return over(INSTAGRAM_CAPTION_MAX_CHARS);
+  if (destination === "tiktok") return over(TIKTOK_CAPTION_MAX_CHARS);
+  if (destination === "linkedin_profile") return over(LINKEDIN_COMMENTARY_MAX_CHARS);
+  if (destination === "threads_profile") return over(THREADS_TEXT_MAX_CHARS, threadsTextLength(text));
+  if (destination === "x") return over(TWITTER_CHAR_LIMIT, computeTwitterWeightedLength(text));
+  if (destination === "youtube_shorts") {
+    if (/[<>]/.test(text)) return `captions.${destination}: o YouTube recusa < e > na descrição`;
+    return over(YOUTUBE_DESCRIPTION_MAX_CHARS);
+  }
+  return null;
+}
+
+/**
+ * Pure (#15224): problemas dos campos de override do corte (`captions`,
+ * `instagram_author_page`, `instagram_collaborators`). Campo ausente = sem
+ * override (vale a config). Destino desconhecido para a config só se sabe no
+ * plano (`applyCorteCaptions`).
+ */
+export function corteOverrideProblems(d: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  const captions = d["captions"];
+  if (captions !== undefined) {
+    if (!captions || typeof captions !== "object" || Array.isArray(captions)) {
+      problems.push("captions precisa ser um objeto { destino: texto }");
+    } else {
+      const entries = Object.entries(captions as Record<string, unknown>);
+      if (!entries.length) problems.push("captions vazio (sem legenda própria, apague o campo)");
+      for (const [k, v] of entries) {
+        if (!CAPTION_KEY_RE.test(k)) problems.push(`captions: chave ${JSON.stringify(k)} não é um id de destino`);
+        else if (typeof v !== "string") problems.push(`captions.${k} precisa ser texto`);
+        else {
+          const p = corteCaptionProblem(k, v);
+          if (p) problems.push(p);
+        }
+      }
+    }
+  }
+  const author = d["instagram_author_page"];
+  if (author !== undefined && author !== null && (typeof author !== "string" || !SLUG_RE.test(author))) {
+    problems.push("instagram_author_page precisa ser o slug de uma página ou null (a conta da diar.ia.br do env)");
+  }
+  const collabs = d["instagram_collaborators"];
+  if (collabs !== undefined) {
+    if (!Array.isArray(collabs) || !collabs.every((c) => typeof c === "string" && IG_USERNAME_RE.test(c))) {
+      problems.push("instagram_collaborators precisa ser uma lista de usernames do Instagram, sem @");
+    } else if (collabs.length > INSTAGRAM_MAX_COLLABORATORS) {
+      problems.push(`instagram_collaborators aceita no máximo ${INSTAGRAM_MAX_COLLABORATORS} contas`);
+    } else if (typeof author === "string" && collabs.includes(author)) {
+      problems.push(`instagram_collaborators inclui a própria autora (${author})`);
+    }
+  }
+  return problems;
+}
+
+/** #15224: campos de override do corte, na ordem em que entram no `changed`. */
+export const CORTE_OVERRIDE_KEYS = ["captions", "instagram_author_page", "instagram_collaborators"] as const;
+export type CorteOverrideKey = (typeof CORTE_OVERRIDE_KEYS)[number];
+
+/** Pure (#15224): o override `k` como texto estável (ausente = `undefined`), para comparar specs. */
+export function corteOverrideValue(spec: Partial<Pick<CorteSpec, CorteOverrideKey>>, k: CorteOverrideKey): string | undefined {
+  const v = spec[k];
+  if (v === undefined) return undefined;
+  if (k === "captions" && v && typeof v === "object" && !Array.isArray(v)) {
+    return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+  }
+  return JSON.stringify(v);
+}
+
+/**
+ * Pure (#15224): a config do projeto com a autora e os collabs do Reels deste
+ * corte no lugar dos de `publishing.shorts`. Sem override, devolve a mesma
+ * config. Nunca muta a entrada.
+ */
+export function withCorteShortsOverrides<T>(config: T, spec: Partial<Pick<CorteSpec, CorteOverrideKey>> | null | undefined): T {
+  if (!spec) return config;
+  const hasAuthor = spec.instagram_author_page !== undefined;
+  const hasCollabs = spec.instagram_collaborators !== undefined;
+  if (!hasAuthor && !hasCollabs) return config;
+  const c = (config ?? {}) as Record<string, unknown>;
+  const publishing = (c["publishing"] ?? {}) as Record<string, unknown>;
+  const shorts = { ...((publishing["shorts"] ?? {}) as Record<string, unknown>) };
+  if (hasAuthor) shorts["instagram_author_page"] = spec.instagram_author_page;
+  if (hasCollabs) shorts["instagram_collaborators"] = [...spec.instagram_collaborators!];
+  return { ...c, publishing: { ...publishing, shorts } } as T;
+}
+
+/**
+ * Pure (#15224): troca o texto de cada item cujo destino tem legenda própria
+ * no corte. O texto do item é o campo que ele já carrega (`caption` no plano
+ * do `--publish`, `description` no YouTube/Facebook do `--update-scheduled`/
+ * `--update-published`, `text` na Buffer e no LinkedIn); item sem texto
+ * (skip, delegado ao timer) fica como está, e o filho do timer monta o plano
+ * de novo a partir do mesmo `corte.json`. Chave que não é destino conhecido
+ * lança (nunca some em silêncio, como o `--only`).
+ */
+export function applyCorteCaptions<T extends { destination: string }>(
+  items: readonly T[],
+  captions: Readonly<Record<string, string>> | undefined,
+  known?: ReadonlySet<string>,
+): T[] {
+  if (!captions) return [...items];
+  if (known) {
+    const unknown = Object.keys(captions).filter((k) => !known.has(k));
+    if (unknown.length) throw new Error(`corte.json captions com destino desconhecido: ${unknown.join(", ")} (válidos: ${[...known].join(", ")})`);
+  }
+  return items.map((item) => {
+    const text = captions[item.destination];
+    if (text === undefined) return item;
+    for (const field of ["caption", "description", "text"] as const) {
+      if (typeof (item as unknown as Record<string, unknown>)[field] === "string") return { ...item, [field]: text };
+    }
+    return item;
+  });
+}
+
+/** Pure (#15224): lê o `--captions-file` (JSON `{ destino: texto }`); lança com o problema. */
+export function parseCorteCaptionsFile(raw: string, path: string): Record<string, string> {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    throw new Error(`--captions-file ${path} ilegível: ${(e as Error).message}`);
+  }
+  const problems = corteOverrideProblems({ captions: data });
+  if (problems.length) throw new Error(`--captions-file ${path}: ${problems.join("; ")}`);
+  return data as Record<string, string>;
+}
+
+/**
+ * Pure (#15224): `--instagram-author` (`null` = a conta do env) e
+ * `--instagram-collab` (`none` = sem collab) no formato do `corte.json`.
+ */
+export function parseCorteInstagramFlags(values: { author?: string; collab?: string }): Pick<CorteFlags, "instagram_author_page" | "instagram_collaborators"> {
+  const out: Pick<CorteFlags, "instagram_author_page" | "instagram_collaborators"> = {};
+  if (values.author !== undefined) {
+    const a = values.author.trim();
+    out.instagram_author_page = a === "null" ? null : a;
+  }
+  if (values.collab !== undefined) {
+    const c = values.collab.trim();
+    out.instagram_collaborators = c === "none" ? [] : c.split(",").map((x) => x.trim().replace(/^@/, "")).filter(Boolean);
+  }
+  return out;
+}
+
+/** #15224: flags da CLI que só valem com `--corte` e mudam o plano do corte. */
+export const CORTE_OVERRIDE_FLAGS = ["captions-file", "instagram-author", "instagram-collab"] as const;
+
 /** Flags da CLI que alimentam o `corte.json`. */
 export interface CorteFlags {
   date?: string;
@@ -415,6 +611,12 @@ export interface CorteFlags {
   title?: string;
   hook?: string;
   video?: string;
+  /** #15224: `--captions-file` já lido. */
+  captions?: Record<string, string>;
+  /** #15224: `--instagram-author` (`null` = a conta do env). */
+  instagram_author_page?: string | null;
+  /** #15224: `--instagram-collab`. */
+  instagram_collaborators?: string[];
 }
 
 /**
@@ -445,12 +647,21 @@ export function mergeCorteSpec(
     hook: pick(flags.hook) ?? existing?.hook ?? "",
     video: pick(flags.video) ?? existing?.video ?? "",
   };
+  // #15224: overrides do corte — a flag vence, senão o que o corte.json já tem.
+  for (const k of CORTE_OVERRIDE_KEYS) {
+    if (flags[k] !== undefined) (candidate as unknown as Record<string, unknown>)[k] = flags[k];
+    else if (existing && existing[k] !== undefined) (candidate as unknown as Record<string, unknown>)[k] = existing[k];
+  }
   const problems = corteSpecProblems(candidate);
   if (problems.length) {
     return { ok: false, error: `corte "${slug}" incompleto: ${problems.join("; ")}${existing ? "" : " (1ª rodada do corte: passe --date, --at, --title, --hook e --video ou --from-drive)"}` };
   }
   const keys: (keyof CorteSpec)[] = ["date", "hhmm", "title", "hook", "video"];
-  const changed = existing ? keys.filter((k) => existing[k] !== candidate[k]) : keys;
+  const changed: (keyof CorteSpec)[] = existing ? keys.filter((k) => existing[k] !== candidate[k]) : [...keys];
+  for (const k of CORTE_OVERRIDE_KEYS) {
+    const now = corteOverrideValue(candidate, k);
+    if (existing ? corteOverrideValue(existing, k) !== now : now !== undefined) changed.push(k);
+  }
   return { ok: true, spec: candidate, changed };
 }
 
