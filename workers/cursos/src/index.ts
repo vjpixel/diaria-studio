@@ -48,6 +48,7 @@ import { matchAiReferrerHost, logAiReferrerHit } from "../../../scripts/lib/shar
 import { resolveWorkersDevRedirect } from "../../../scripts/lib/shared/workers-dev-redirect.ts"; // #5097 item D
 import { DIARIA_CURSOS_URL } from "../../../scripts/lib/canonical-urls.ts"; // #5097 item D
 import { matchIndexNowKeyPath } from "../../../scripts/lib/shared/indexnow-key-route.ts"; // #5703
+import { hasEventHighlight, stripExpiredEventHighlights } from "../../../scripts/lib/shared/cursos-event-highlight.ts"; // #15178
 
 export interface Env {
   ASSETS: Fetcher;
@@ -375,6 +376,34 @@ async function handleIndex(request: Request, env: Env): Promise<Response> {
   return env.ASSETS.fetch(request);
 }
 
+/**
+ * #15178: tira do HTML da home o destaque de evento vencido (marcadores de
+ * `scripts/lib/shared/cursos-event-highlight.ts`). Vale para as duas variantes
+ * (teaser do `env.ASSETS` e `CURSOS_FULL_HTML`), porque `handleIndex` devolve
+ * qualquer uma. Página com destaque sai sem `ETag`/`Last-Modified`: com o
+ * validador, o navegador revalidaria depois da data e o asset responderia 304,
+ * reexibindo a cópia em cache com o destaque. Resposta que não é HTML 200, ou
+ * HTML sem marcador, passa intacta. Falha ao ler o corpo nunca derruba a home:
+ * nesse caso o bloco segue com o script inline, que o esconde no navegador.
+ */
+export async function applyEventHighlightExpiry(res: Response, nowMs: number): Promise<Response> {
+  if (res.status !== 200 || !(res.headers.get("Content-Type") || "").includes("text/html")) return res;
+  let body: string;
+  try {
+    body = await res.clone().text();
+  } catch (err) {
+    console.error("[cursos] destaque de evento: falha ao ler o HTML da home — servindo sem filtrar:", err);
+    return res;
+  }
+  if (!hasEventHighlight(body)) return res;
+  const { html: out } = stripExpiredEventHighlights(body, nowMs);
+  const headers = new Headers(res.headers);
+  headers.delete("ETag");
+  headers.delete("Last-Modified");
+  headers.delete("Content-Length");
+  return new Response(out, { status: res.status, statusText: res.statusText, headers });
+}
+
 /** Handler `POST /gate/verify` — só verificação (sem criar assinante). */
 async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   // #4305: fail-closed — sem o secret do HMAC a emissão de sessão quebra (ver
@@ -477,7 +506,7 @@ export default {
     }
 
     if (GATED_INDEX_PATHS.includes(url.pathname) && request.method === "GET") {
-      return handleIndex(request, runtimeEnv);
+      return applyEventHighlightExpiry(await handleIndex(request, runtimeEnv), Date.now());
     }
     if (url.pathname === "/gate" && request.method === "GET") {
       return html(renderGatePage());

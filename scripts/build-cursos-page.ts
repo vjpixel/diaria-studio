@@ -71,6 +71,11 @@ import {
 } from "./lib/shared/curadoria-data.ts"; // #3118 item 13: layer de dados comum com build-livros-page.ts
 import { CURSOS_FOOTER_NAV_UTM, CURSOS_FEATURED_CARD_UTM } from "./lib/shared/utm-registry.ts"; // #4295 — link de rodapé sem UTM (assimetria com Livros/#4051); #10497 — card em destaque
 import {
+  CURSOS_EVENT_HIGHLIGHT,
+  renderEventHighlight,
+  renderEventHighlightStyles,
+} from "./lib/shared/cursos-event-highlight.ts"; // #15178: destaque de evento com validade (o Worker remove depois da data)
+import {
   formatMonthYear,
   renderGeoByline,
   renderGeoFaqSection,
@@ -726,6 +731,8 @@ ${renderCuradoriaGridCardStyles()}
 
 ${renderGeoFaqStyles()}
 
+${CURSOS_EVENT_HIGHLIGHT ? renderEventHighlightStyles(SANS) : ""}
+
 ${renderCuradoriaFooterStyles()}
 </style>
 </head>
@@ -740,7 +747,7 @@ ${geoIntroHtml}
       <p class="lede">Todos os links levam direto à plataforma, onde ficam as condições de acesso e de certificado de cada curso.</p>
     </div>
   </header>
-  <div class="filters">
+${renderEventHighlight(CURSOS_EVENT_HIGHLIGHT)}  <div class="filters">
     <div class="wrap">
       <details class="filters-details" id="filters-details">
         <summary class="filters-summary"><span id="filters-summary-label">Filtrar (${visible.length}${

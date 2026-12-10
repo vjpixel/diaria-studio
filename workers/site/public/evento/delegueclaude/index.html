@@ -162,7 +162,8 @@ fbq('track', 'PageView');
   var tocar=function(e){var c=NOMES[e.target&&e.target.id]; if(!c) return; ultimo=c; if(!iniciou){iniciou=true; if(window.delegueTrack) window.delegueTrack('FormInicio',{campo:c});}};
   f.addEventListener('focusin',tocar); f.addEventListener('input',tocar);
   var sair=function(){if(!iniciou||enviado||abandonou) return; abandonou=true; var el=ultimo&&f.querySelector('#'+ultimo); if(window.delegueTrack) window.delegueTrack('FormAbandono',{ultimo_campo:ultimo,preenchido:el&&el.value.trim()?'sim':'nao',erros_whatsapp:errosWhats});};
-  window.addEventListener('pagehide',sair); document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden') sair();});
+  // Só pagehide (#15211): trocar de app para copiar o WhatsApp e voltar para se inscrever não é abandono.
+  window.addEventListener('pagehide',sair);
   f.addEventListener('submit',function(e){
     e.preventDefault(); erro.hidden=true; erro.textContent='Não consegui registrar agora. Tente de novo em instantes.';
     // WhatsApp: no Brasil, aceita com ou sem 55, parênteses, espaço e hífen; exige celular (DDD + 9 + 8 dígitos) e grava como 55DDXXXXXXXXX.

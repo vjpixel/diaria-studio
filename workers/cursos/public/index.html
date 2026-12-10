@@ -137,6 +137,20 @@
   .geo-h2 { font-family: Georgia, 'Times New Roman', serif; font-size: 26px; font-weight: 700;
     line-height: 1.25; color: var(--ink); margin: 32px 0 12px; }
 
+  /* #15178: destaque de evento com validade (o Worker remove o bloco depois de `ate`). */
+  .event-highlight { border-bottom: 1px solid var(--rule); }
+  .event-highlight .wrap { padding-top: 22px; padding-bottom: 22px; }
+  .event-highlight-box { box-shadow: inset 0 0 0 2px var(--teal); background: var(--card); padding: 22px 24px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; }
+  .event-highlight-text { flex: 1 1 420px; }
+  .event-highlight-eyebrow { font-family: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--teal); margin: 0 0 8px; }
+  .event-highlight-title { font-size: 24px; line-height: 1.25; margin: 0; }
+  .event-highlight-desc { font-size: 16px; line-height: 1.5; margin: 8px 0 0; }
+  .event-highlight-cta { display: inline-block; padding: 11px 18px; border-radius: 4px; background: var(--ink); color: #FFFFFF;
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 14px; font-weight: 700; text-decoration: none; }
+  .event-highlight-cta:hover { opacity: 0.9; }
+
   footer { border-top: 1px solid var(--rule); }
   footer .wrap { padding: 24px 28px; font-family: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 11px; letter-spacing: 0.1em;
     text-transform: uppercase; color: var(--ink); }
@@ -211,6 +225,21 @@
       <p class="lede">Todos os links levam direto à plataforma, onde ficam as condições de acesso e de certificado de cada curso.</p>
     </div>
   </header>
+  <!-- destaque-evento:inicio ate=2026-12-17T21:00:00Z -->
+  <section class="event-highlight" id="event-highlight" data-ate="2026-12-17T21:00:00Z">
+    <div class="wrap">
+      <div class="event-highlight-box">
+        <div class="event-highlight-text">
+          <p class="event-highlight-eyebrow">Aula gratuita ao vivo · quinta, 17/12, às 19h</p>
+          <h2 class="event-highlight-title">Delegue ao Claude a tarefa que você repete</h2>
+          <p class="event-highlight-desc">Em uma hora, você ensina ao Claude uma tarefa que repete toda semana e depois pede em uma linha, na conta gratuita.</p>
+        </div>
+        <a class="event-highlight-cta" href="https://diar.ia.br/evento/delegueclaude?utm_source=cursos&amp;utm_medium=event-highlight&amp;utm_campaign=aula-delegueclaude">Quero participar da aula</a>
+      </div>
+    </div>
+  </section>
+  <script>(function(){try{if(Date.now()>=1797541200000){var e=document.getElementById('event-highlight');if(e)e.remove();}}catch(e){}})();</script>
+  <!-- destaque-evento:fim -->
   <div class="filters">
     <div class="wrap">
       <details class="filters-details" id="filters-details">
