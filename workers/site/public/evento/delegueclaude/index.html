@@ -146,8 +146,8 @@ fbq('track', 'PageView');
 <label for="email">E-mail</label>
 <input id="email" name="email_address" type="email" autocomplete="email" required>
 <label for="whatsapp">WhatsApp com DDD</label>
-<input id="whatsapp" name="fields[whatsapp]" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(11) 91234-5678" required aria-describedby="whatsapp-ajuda">
-<p class="nota" id="whatsapp-ajuda" style="margin:-10px 0 16px">Uso só para os avisos da aula.</p>
+<input id="whatsapp" name="fields[whatsapp]" type="tel" inputmode="tel" autocomplete="tel" placeholder="(11) 91234-5678" required aria-describedby="whatsapp-ajuda">
+<p class="nota" id="whatsapp-ajuda" style="margin:-10px 0 16px">Uso só para os avisos da aula. Fora do Brasil? Comece com + e o código do país.</p>
 <input type="hidden" name="referrer" id="inscricao-referrer">
 <button class="botao" type="submit">Quero participar da aula</button>
 <p class="nota" id="inscricao-erro" hidden>Não consegui registrar agora. Tente de novo em instantes.</p>
@@ -165,11 +165,19 @@ fbq('track', 'PageView');
   window.addEventListener('pagehide',sair); document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden') sair();});
   f.addEventListener('submit',function(e){
     e.preventDefault(); erro.hidden=true; erro.textContent='Não consegui registrar agora. Tente de novo em instantes.';
-    // WhatsApp: aceita com ou sem 55, parênteses, espaço e hífen; exige celular (DDD + 9 + 8 dígitos) e grava como 55DDXXXXXXXXX.
-    var w=f.querySelector('#whatsapp'), d=w.value.replace(/\D/g,'');
-    if(d.length===13&&d.indexOf('55')===0) d=d.slice(2);
-    if(!/^[1-9][1-9]9\d{8}$/.test(d)){errosWhats++; erro.textContent='Confira o WhatsApp: DDD e celular com 9 dígitos, como (11) 91234-5678.'; erro.hidden=false; w.focus(); return;}
-    var dados=new FormData(f); dados.set('fields[whatsapp]','55'+d);
+    // WhatsApp: no Brasil, aceita com ou sem 55, parênteses, espaço e hífen; exige celular (DDD + 9 + 8 dígitos) e grava como 55DDXXXXXXXXX.
+    // Fora do Brasil (vjpixel/fluxo-criativo#24): começa com + ou 00 e outro código de país; aceita de 8 a 15 dígitos e grava só os dígitos, com o código do país.
+    var w=f.querySelector('#whatsapp'), bruto=w.value.trim(), d=bruto.replace(/\D/g,''), tel;
+    var intl=/^(\+|00)/.test(bruto); if(intl&&bruto.indexOf('00')===0) d=d.slice(2);
+    if(intl&&d.indexOf('55')!==0){
+      if(!/^[1-9]\d{7,14}$/.test(d)){errosWhats++; erro.textContent='Confira o WhatsApp: + e código do país seguido do número, como +351 912 345 678.'; erro.hidden=false; w.focus(); return;}
+      tel=d;
+    } else {
+      if(d.length===13&&d.indexOf('55')===0) d=d.slice(2);
+      if(!/^[1-9][1-9]9\d{8}$/.test(d)){errosWhats++; erro.textContent='Confira o WhatsApp: DDD e celular com 9 dígitos, como (11) 91234-5678. Fora do Brasil, comece com + e o código do país.'; erro.hidden=false; w.focus(); return;}
+      tel='55'+d;
+    }
+    var dados=new FormData(f); dados.set('fields[whatsapp]',tel);
     var ref=location.href, og=window.__DIA_ORIGEM__; if(og){var u=new URL(location.href); Object.keys(og).forEach(function(k){u.searchParams.set(k,og[k]);}); ref=u.toString();}
     var qz=window.__DIA_QUIZ__; if(qz){dados.set('fields[quiz_nivel]',qz.nivel); dados.set('fields[quiz_sessao]',qz.sessao); if(qz.auto) dados.set('fields[quiz_autoavaliacao]',qz.auto);}
     document.getElementById('inscricao-referrer').value=ref; dados.set('referrer',ref); b.disabled=true; b.textContent='Enviando...';
@@ -177,7 +185,7 @@ fbq('track', 'PageView');
       .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
         if(!r.ok||j.status==='failed') throw new Error('kit');
         enviado=true;
-        if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:'55'+d, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='/evento/delegueclaude/confirme'+location.search;},300);
+        if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:tel, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='/evento/delegueclaude/confirme'+location.search;},300);
       });})
       .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});
   });
