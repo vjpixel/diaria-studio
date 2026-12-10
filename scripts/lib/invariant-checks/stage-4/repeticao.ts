@@ -61,6 +61,7 @@ import {
   extractPastUrlsWithOriginWithinDays,
   DEDUP_URL_WINDOW_DAYS,
   extractPastPublicationsWithinDays,
+  extractPublishedUrlsBeforeWindow,
 } from "../../past-editions-extract.ts"; // #8993, #9955, #12193, #13883
 import { detectSponsoredMarkers } from "../../lint-checks/sponsored-source-markers.ts"; // #10169
 import { loadCachedBody } from "../../url-body-cache.ts"; // #10169
@@ -651,7 +652,30 @@ export function checkNoDuplicateUrlsAgainstPastEditions(editionDir: string): Inv
   const exempt = new Set(readApprovedHighlightUrls(editionDir).map((u) => canonicalize(u)));
   const matches = findDuplicateUrlsAgainstPastEditions(md, pastOrigins, exempt);
 
-  return matches.map(({ url, line, originDate }) => ({
+  // #15247: histórico fora da janela (#15183), para o link que entrou depois
+  // do dedup do Stage 1. Sem isenção de destaque: o check de destaque repetido
+  // só olha a janela.
+  const inWindowKeys = new Set(matches.map((m) => dedupUrlKey(m.url)));
+  const oldOrigins = extractPublishedUrlsBeforeWindow(
+    pastMd,
+    resolve(ROOT, "data", "editions"),
+    DEDUP_URL_WINDOW_DAYS,
+    edition,
+  );
+  const oldViolations = findDuplicateUrlsAgainstPastEditions(md, oldOrigins)
+    .filter((m) => !inWindowKeys.has(dedupUrlKey(m.url)))
+    .map(({ url, line, originDate }) => ({
+      rule: "no-duplicate-urls-vs-past-editions",
+      message:
+        `URL já publicada na edição ${originDate}, antes da janela de ${DEDUP_URL_WINDOW_DAYS} dias: ` +
+        `${url}. Confirme se a repetição é intencional antes de aprovar (#15183).`,
+      source_issue: "#8993",
+      severity: "warning" as const,
+      file: reviewedPath,
+      line,
+    }));
+
+  return [...oldViolations, ...matches.map(({ url, line, originDate }) => ({
     rule: "no-duplicate-urls-vs-past-editions",
     message:
       `URL já publicada na edição de ${originDate} (dentro da janela dos últimos ` +
@@ -663,7 +687,7 @@ export function checkNoDuplicateUrlsAgainstPastEditions(editionDir: string): Inv
     severity: "warning" as const,
     file: reviewedPath,
     line,
-  }));
+  }))];
 }
 
 /** #12193: URLs dos destaques aprovados (`_internal/01-approved.json`), na ordem. */
