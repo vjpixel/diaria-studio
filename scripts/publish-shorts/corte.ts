@@ -15,6 +15,11 @@ import {
   corteVideoFileName,
   corteVideoRef,
   mergeCorteSpec,
+  parseCorteCaptionsFile,
+  parseCorteInstagramFlags,
+  CORTE_OVERRIDE_FLAGS,
+  CORTE_OVERRIDE_KEYS,
+  corteOverrideValue,
   resolveCorteVideo,
   parseCorteSpec,
   type CorteSpec,
@@ -58,7 +63,7 @@ export interface CorteRevocation {
 export function corteRequireAuthArgsError(flags: ReadonlySet<string>, values: Record<string, string | undefined>): string | null {
   if (!flags.has("require-corte-authorization")) return null;
   if (values["corte"] === undefined) return "--require-corte-authorization só vale com --corte";
-  const planFlags = ["date", "at", "title", "hook", "video", "from-drive", "cover", "mark"].filter((k) => values[k] !== undefined);
+  const planFlags = ["date", "at", "title", "hook", "video", "from-drive", "cover", "mark", ...CORTE_OVERRIDE_FLAGS].filter((k) => values[k] !== undefined);
   if (!flags.has("publish") || flags.has("update-scheduled") || planFlags.length) {
     return `--require-corte-authorization só vale com --publish e sem mudar o corte${planFlags.length ? ` (recebeu ${planFlags.map((k) => `--${k}`).join(", ")})` : ""}`;
   }
@@ -107,12 +112,17 @@ export function prepareCorteRun(input: {
     : values["from-drive"] !== undefined
       ? corteVideoFileName(input.slug)
       : undefined;
+  // #15224: legenda própria por destino e autora/collabs do Reels só deste corte.
+  const captionsPath = values["captions-file"] !== undefined ? resolve(values["captions-file"]) : null;
+  if (captionsPath !== null && !existsSync(captionsPath)) throw new Error(`--captions-file: ${captionsPath} não existe`);
   const merged = mergeCorteSpec(input.slug, existing, {
     date: values["date"] ?? (input.positionalDate || undefined),
     at: values["at"],
     title: values["title"],
     hook: values["hook"],
     video,
+    ...(captionsPath !== null ? { captions: parseCorteCaptionsFile(readFileSync(captionsPath, "utf8"), captionsPath) } : {}),
+    ...parseCorteInstagramFlags({ author: values["instagram-author"], collab: values["instagram-collab"] }),
   });
   if (!merged.ok) throw new Error(merged.error);
   if (input.readOnly) {
@@ -315,7 +325,10 @@ export function corteRunAuthorizationError(
  * meio (outra máquina regravou o corte); vazio = o mesmo plano. Puro.
  */
 export function corteRunSpecDrift(fresh: CorteSpec, used: CorteSpec): string[] {
-  return (["title", "hook", "date", "hhmm", "video"] as const).filter((k) => fresh[k] !== used[k]);
+  const drift: string[] = (["title", "hook", "date", "hhmm", "video"] as const).filter((k) => fresh[k] !== used[k]);
+  // #15224: legenda própria e autora/collabs do Reels também são o plano com que a rodada montou os posts.
+  for (const k of CORTE_OVERRIDE_KEYS) if (corteOverrideValue(fresh, k) !== corteOverrideValue(used, k)) drift.push(k);
+  return drift;
 }
 
 /**

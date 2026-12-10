@@ -92,6 +92,13 @@
  * Output JSON: { total, replies: CapturedReply[], automatedSubjectCount,
  *   possibleStaleAutomatedSubjects, droppedByToCount, droppedByToSenders, clariceReplies } (cada reply com `trivial`).
  *
+ * #15197: o `body` de cada item de `replies[]` sai REDUZIDO ao texto novo do
+ * leitor (`compactReplyBody`: sem citação/assinatura, teto
+ * `REPLY_BODY_OUTPUT_MAX_CHARS`, `body_chars_captured` com o tamanho
+ * original). A saída vai pro contexto do top-level; a captura de entrada não
+ * é alterada. Corpo capturado acima de `CAPTURED_BODY_WARN_CHARS` gera aviso
+ * no stderr.
+ *
  * #12947: resposta à Clarice News (assunto "Notícias do mês sobre IA", reply-to
  * `CAMPAIGN_REPLY_TO_ADDRESSES`) sai em `clariceReplies` (classificada pelas regras de
  * `lib/clarice-replies-classify.ts`), fora de `replies[]` e de `droppedByTo*`;
@@ -162,6 +169,10 @@ export interface CapturedReply {
    * substância — ver docstring do módulo. Ausente no input; preenchido por
    * `filterSubscriberReplies`. */
   trivial?: boolean;
+  /** #15197: tamanho do `body` CAPTURADO quando a saída de
+   * `filterSubscriberReplies` o encurtou (citação/assinatura cortadas ou
+   * teto `REPLY_BODY_OUTPUT_MAX_CHARS`). Ausente quando o corpo saiu inteiro. */
+  body_chars_captured?: number;
   [k: string]: unknown;
 }
 
@@ -603,6 +614,52 @@ export function stripQuotedAndSignature(body: string | undefined | null): string
   return text.trim();
 }
 
+/**
+ * #15197: teto do `body` de cada item de `replies[]` na saída do filtro. A
+ * saída vai inteira pro stdout e, de lá, pro contexto do top-level da edição
+ * (que depois conduz o gate da Etapa 4): resposta à newsletter trazia a
+ * edição inteira citada (60-80 mil caracteres por thread na 261209). O texto
+ * novo do leitor, depois de `stripQuotedAndSignature`, cabe folgado; o teto
+ * só pega a citação que nenhum boundary reconheceu.
+ */
+export const REPLY_BODY_OUTPUT_MAX_CHARS = 4000;
+
+/**
+ * #15197: corpo de captura acima deste tamanho quase sempre carrega a
+ * newsletter citada — `main()` avisa no stderr (a captura do §0-replies
+ * deveria ter gravado só o texto novo).
+ */
+export const CAPTURED_BODY_WARN_CHARS = 20000;
+
+/**
+ * #15197: reduz o corpo capturado ao que a saída do filtro precisa mostrar:
+ * texto novo do leitor (`stripQuotedAndSignature`), com teto de
+ * `REPLY_BODY_OUTPUT_MAX_CHARS` e marcador do quanto foi cortado. Devolve
+ * `body_chars_captured` só quando o resultado difere do original. O crédito
+ * do concurso (`matchesIntentionalError`) já aplica o mesmo corte, então o
+ * corpo reduzido não muda o veredito. Pura, nunca lança.
+ */
+export function compactReplyBody(
+  body: string | undefined | null,
+  maxChars: number = REPLY_BODY_OUTPUT_MAX_CHARS,
+): { body: string; body_chars_captured?: number } {
+  const raw = body ?? "";
+  let clean = stripQuotedAndSignature(raw);
+  // Sem marcador de citação/assinatura nada foi cortado: o corpo sai inteiro,
+  // sem teto (um teto poderia cortar o rodapé onde a triagem da Clarice, que
+  // corta na atribuição, o procura). O teto só vale sobre texto já reduzido.
+  if (clean === raw.replace(/\r\n/g, "\n").trim()) return { body: raw };
+  if (clean.length > maxChars) {
+    clean = `${clean.slice(0, maxChars)}\n[… corpo cortado em ${maxChars} de ${clean.length} caracteres (#15197) — ler a thread no Gmail]`;
+  }
+  return clean === raw ? { body: clean } : { body: clean, body_chars_captured: raw.length };
+}
+
+/** #15197: quantas threads capturadas têm `body` acima de `CAPTURED_BODY_WARN_CHARS`. */
+export function countOversizedCapturedBodies(threads: readonly CapturedReply[]): number {
+  return threads.filter((t) => typeof t.body === "string" && t.body.length > CAPTURED_BODY_WARN_CHARS).length;
+}
+
 /** #4095: saudação isolada — pt-BR + variantes comuns em EN, sem substância. */
 const GREETING_ONLY_RE = /^(?:oi+|ol[áa]|e a[íi]|opa|bom dia|boa tarde|boa noite|hey|hi|hello)[!.,;\s]*$/iu;
 
@@ -918,10 +975,15 @@ export function filterSubscriberReplies(
     .map((t) => t.subject ?? "");
   const replies = candidates
     .filter((t) => !isAutomatedSubject(t.subject))
-    .map((t) => ({
-      ...t,
-      trivial: isTrivialReply(stripQuotedAndSignature(t.body)),
-    }));
+    .map((t) => {
+      // #15197: a saída carrega só o texto novo do leitor (vai pro stdout e
+      // pro contexto do top-level); o arquivo de captura segue intacto.
+      return {
+        ...t,
+        ...(t.body === undefined ? {} : compactReplyBody(t.body)),
+        trivial: isTrivialReply(stripQuotedAndSignature(t.body)),
+      };
+    });
   return {
     total: threads.length,
     replies,
@@ -1251,6 +1313,15 @@ function main(): void {
     clariceDb?.close();
   }
   console.log(JSON.stringify(result, null, 2));
+  // #15197: captura com a newsletter citada inteira — a saída acima já saiu
+  // reduzida, mas o aviso aponta a captura que devia ter cortado na origem.
+  const oversized = countOversizedCapturedBodies(threads);
+  if (oversized > 0) {
+    console.error(
+      `⚠️  ${oversized} thread(s) capturada(s) com corpo acima de ${CAPTURED_BODY_WARN_CHARS} caracteres ` +
+        "(newsletter citada inteira?) — a captura do §0-replies deve gravar só o texto novo do leitor (#15197).",
+    );
+  }
   if (result.replies.length > 0) {
     // #8997/#15130: contagens mutuamente exclusivas (precedência em
     // partitionRepliesForDrafting) — nunca somam mais que result.replies.length.

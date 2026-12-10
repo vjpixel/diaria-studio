@@ -11,6 +11,7 @@ import { writeFileAtomic } from "../lib/atomic-write.ts";
 import {
   CORTE_SPEC_FILE,
   CORTE_TIMER_DESTINATIONS,
+  applyCorteCaptions,
   corteTextInput,
   parseCorteSpec,
   type CorteSpec,
@@ -136,6 +137,8 @@ export async function runUpdatePublished(input: {
       instagramFirstComment: horizontal && !horizontal.noVideo ? verticalEditionLinkText(editionVideoLink(aammdd, "instagram")) : null,
       ...(shortsCfg.diariaProfiles ? { diariaProfiles: shortsCfg.diariaProfiles } : {}),
     });
+    // #15224: o texto novo dos destinos com legenda própria é a legenda própria do corte.
+    if (spec?.captions) items = applyCorteCaptions(items, spec.captions, knownDestinationIds(shortsCfg));
   } catch (e) {
     console.error(`publish-shorts: ${(e as Error).message}`);
     return 2;

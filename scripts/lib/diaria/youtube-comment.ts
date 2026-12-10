@@ -1,0 +1,321 @@
+/**
+ * scripts/lib/diaria/youtube-comment.ts (#15227, item c)
+ *
+ * Comentário do episódio no YouTube ("link nos comentários") sem depender do
+ * editor no horário: um timer único no 300 (`systemd-run --user
+ * --on-calendar`) roda `scripts/youtube-post-comment.ts --run --job DIR` no
+ * horário de publicação, que confere o canal e o vídeo PÚBLICO, não duplica
+ * comentário igual já postado pelo canal, faz `commentThreads.insert` (escopo
+ * `youtube.force-ssl`) e tenta de novo a cada 5 min por 1 h.
+ *
+ * A API não fixa comentário (decisão do editor, 10/12/2026: comentar pela API
+ * e ele fixa pelo celular). Por isso o desfecho sempre chega ao editor por
+ * `notifyEditor`: comentário postado = aviso para fixar (`acao`); falha ou
+ * janela esgotada = `urgente` (requisito 1 do comentário de 10/12 na #15227:
+ * o script avulso do episódio #1 só registrava no journal). No fim, com ou sem
+ * sucesso, a pasta do job é apagada (requisito 2: o avulso deixava
+ * `~/yt-comment-261210/` no 300).
+ *
+ * Episódio #1 (`v1AC7xEk8CY`) rodou com um script avulso no scratchpad; este
+ * módulo é a versão do repo, com vídeo, texto e horário como argumentos.
+ *
+ * Tudo que fala com rede/disco/systemd entra por `deps` (testes sem rede).
+ */
+
+import { join } from "node:path";
+import {
+  YOUTUBE_API_BASE,
+  assertExpectedChannel,
+  explainYouTubeUploadError,
+  fetchVideoStatus,
+  refreshYouTubeAccessToken,
+  type FetchLike,
+  type YouTubeCredentials,
+} from "./youtube-upload.ts";
+
+/** Intervalo entre tentativas (o avulso do episódio #1 usava 5 min). */
+export const YT_COMMENT_RETRY_INTERVAL_MS = 5 * 60_000;
+/** Janela depois do horário em que o job ainda tenta (o avulso usava 1 h). */
+export const YT_COMMENT_WINDOW_MS = 60 * 60_000;
+/** Teto do comentário no YouTube (`textOriginal`). */
+export const YT_COMMENT_MAX_CHARS = 10_000;
+/** Antecedência mínima do `--at` para armar o timer. */
+export const YT_COMMENT_MIN_LEAD_MS = 60_000;
+/** Teto de antecedência (um job esquecido não fica armado por meses). */
+export const YT_COMMENT_MAX_LEAD_MS = 30 * 24 * 3_600_000;
+/** Prefixo da pasta de cada job (a limpeza só apaga pasta com ele). */
+export const YT_COMMENT_JOB_PREFIX = "yt-comment-";
+export const YT_COMMENT_JOB_FILE = "job.json";
+
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+/** O que o timer roda, gravado em `{job_dir}/job.json`. */
+export interface YouTubeCommentJob {
+  version: 1;
+  video_id: string;
+  text: string;
+  /** Horário de publicação do vídeo (ISO UTC): o timer dispara nele. */
+  at: string;
+  /** Até quando tentar (ISO UTC): `at` + `YT_COMMENT_WINDOW_MS`. */
+  deadline: string;
+  created_at: string;
+}
+
+/** Pure: valida vídeo, texto e horário. `null` = ok. */
+export function youtubeCommentInputError(input: { videoId: string; text: string; at: string; now: Date }): string | null {
+  if (!VIDEO_ID_RE.test(input.videoId)) return `--video espera o id de 11 caracteres do vídeo do YouTube, recebeu ${JSON.stringify(input.videoId)}`;
+  if (!input.text.trim()) return "texto do comentário vazio";
+  const n = Array.from(input.text).length;
+  if (n > YT_COMMENT_MAX_CHARS) return `texto do comentário passou de ${YT_COMMENT_MAX_CHARS} caracteres (${n})`;
+  const atMs = Date.parse(input.at);
+  if (Number.isNaN(atMs) || !/(Z|[+-]\d{2}:?\d{2})$/.test(input.at.trim())) {
+    return `--at espera data ISO com fuso (ex.: 2026-12-10T12:05:00-03:00), recebeu ${JSON.stringify(input.at)}`;
+  }
+  const lead = atMs - input.now.getTime();
+  if (lead < YT_COMMENT_MIN_LEAD_MS) return `--at ${input.at} já passou ou falta menos de 1 min: rode com --run-now para comentar agora`;
+  if (lead > YT_COMMENT_MAX_LEAD_MS) return `--at ${input.at} está a mais de 30 dias`;
+  return null;
+}
+
+/** Pure: monta o job (horários normalizados em UTC). */
+export function buildYouTubeCommentJob(input: { videoId: string; text: string; at: string; now: Date }): YouTubeCommentJob {
+  const atMs = Date.parse(input.at);
+  return {
+    version: 1,
+    video_id: input.videoId,
+    text: input.text,
+    at: new Date(atMs).toISOString(),
+    deadline: new Date(atMs + YT_COMMENT_WINDOW_MS).toISOString(),
+    created_at: input.now.toISOString(),
+  };
+}
+
+/** Pure: lê o `job.json`; inválido lança (o timer alarma, nunca comenta "qualquer coisa"). */
+export function parseYouTubeCommentJob(raw: string, path: string): YouTubeCommentJob {
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(raw) as Record<string, unknown>;
+  } catch (e) {
+    throw new Error(`${path} ilegível: ${(e as Error).message}`);
+  }
+  const iso = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+  const problems: string[] = [];
+  if (d?.["version"] !== 1) problems.push("version precisa ser 1");
+  if (typeof d?.["video_id"] !== "string" || !VIDEO_ID_RE.test(d["video_id"] as string)) problems.push("video_id inválido");
+  if (typeof d?.["text"] !== "string" || !(d["text"] as string).trim()) problems.push("text vazio");
+  for (const k of ["at", "deadline", "created_at"]) if (!iso(d?.[k])) problems.push(`${k} precisa ser data ISO`);
+  if (problems.length) throw new Error(`${path} inválido: ${problems.join("; ")}`);
+  return d as unknown as YouTubeCommentJob;
+}
+
+/** Pure: `OnCalendar` do systemd para o instante (em UTC, explícito). */
+export function systemdOnCalendarUtc(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
+}
+
+/** Pure: nome estável da pasta e da unit do job (vídeo + horário). */
+export function youtubeCommentJobName(job: Pick<YouTubeCommentJob, "video_id" | "at">): string {
+  const stamp = job.at.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").replace("T", "-");
+  return `${YT_COMMENT_JOB_PREFIX}${job.video_id}-${stamp}`;
+}
+
+/**
+ * Pure: argumentos do `systemd-run` que arma o timer único. O node é o
+ * mesmo que armou (`process.execPath`) e o cwd é o repo, para o `--import
+ * tsx` e o `.env` resolverem como numa rodada manual.
+ */
+export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: string; root: string; nodePath: string }): string[] {
+  const unit = `diaria-${youtubeCommentJobName(input.job)}`;
+  return [
+    "--user",
+    `--unit=${unit}`,
+    `--description=diar.ia.br: comentário do YouTube em ${input.job.video_id} (#15227)`,
+    `--on-calendar=${systemdOnCalendarUtc(input.job.at)}`,
+    "--timer-property=AccuracySec=30s",
+    "--timer-property=Persistent=true",
+    `--working-directory=${input.root}`,
+    "--",
+    input.nodePath,
+    "--import",
+    "tsx",
+    join(input.root, "scripts", "youtube-post-comment.ts"),
+    "--run",
+    "--job",
+    input.jobDir,
+  ];
+}
+
+/** Desfecho de uma tentativa. */
+export type CommentAttempt =
+  | { kind: "posted"; commentId: string }
+  | { kind: "already"; commentId: string }
+  | { kind: "wait"; reason: string }
+  | { kind: "fatal"; reason: string };
+
+export interface YouTubeCommentDeps {
+  fetch: FetchLike;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+}
+
+interface CommentThreadItem {
+  id?: string;
+  snippet?: { topLevelComment?: { id?: string; snippet?: { textOriginal?: string; authorChannelId?: { value?: string } } } };
+}
+
+/** Pure: o canal já comentou este mesmo texto no vídeo? (idempotência entre tentativas). */
+export function findOwnComment(items: readonly CommentThreadItem[], channelId: string, text: string): string | null {
+  const norm = (s: string) => s.replace(/\r\n/g, "\n").trim();
+  for (const it of items) {
+    const top = it.snippet?.topLevelComment;
+    if (top?.snippet?.authorChannelId?.value === channelId && norm(top.snippet.textOriginal ?? "") === norm(text)) {
+      return it.id ?? top.id ?? "?";
+    }
+  }
+  return null;
+}
+
+async function snippet(res: Response): Promise<string> {
+  try {
+    return (await res.text()).slice(0, 300);
+  } catch {
+    return "";
+  }
+}
+
+/** Erro da API que não melhora tentando de novo (escopo, comentários desligados, vídeo inexistente). */
+function isFatalStatus(status: number, body: string): boolean {
+  if (status >= 500 || status === 429) return false;
+  if (status === 403 && /quotaExceeded|rateLimitExceeded/i.test(body)) return false;
+  return status >= 400;
+}
+
+/**
+ * Uma tentativa: token → canal → vídeo público → já comentado? → insert.
+ * Nunca lança: erro de rede/5xx é `wait`, erro que não melhora é `fatal`.
+ */
+export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob): Promise<CommentAttempt> {
+  const up = { fetch: deps.fetch, now: deps.now };
+  let token: string;
+  try {
+    token = await refreshYouTubeAccessToken(up, creds);
+    await assertExpectedChannel(up, token, creds.channelId);
+  } catch (e) {
+    const msg = (e as Error).message;
+    return /sem rede|HTTP 5\d\d|\b5\d\d\b/.test(msg) ? { kind: "wait", reason: msg } : { kind: "fatal", reason: msg };
+  }
+  let status: Awaited<ReturnType<typeof fetchVideoStatus>>;
+  try {
+    status = await fetchVideoStatus(up, token, job.video_id);
+  } catch (e) {
+    return { kind: "wait", reason: `releitura do vídeo falhou: ${(e as Error).message}` };
+  }
+  if (!status) return { kind: "fatal", reason: `o vídeo ${job.video_id} não aparece no canal (apagado ou id errado)` };
+  if (status.privacyStatus !== "public") {
+    return { kind: "wait", reason: `vídeo ainda não público (privacy ${status.privacyStatus ?? "?"}${status.publishAt ? `, publishAt ${status.publishAt}` : ""}): vídeo privado não aceita comentário` };
+  }
+  const auth = { Authorization: `Bearer ${token}` };
+  try {
+    const res = await deps.fetch(`${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(job.video_id)}&maxResults=100&order=time`, { headers: auth });
+    if (!res.ok) {
+      const body = await snippet(res);
+      const reason = `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`;
+      return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
+    }
+    const json = (await res.json().catch(() => null)) as { items?: CommentThreadItem[] } | null;
+    const own = findOwnComment(json?.items ?? [], creds.channelId, job.text);
+    if (own) return { kind: "already", commentId: own };
+  } catch (e) {
+    return { kind: "wait", reason: `sem rede para listar os comentários: ${(e as Error).message}` };
+  }
+  try {
+    const res = await deps.fetch(`${YOUTUBE_API_BASE}/commentThreads?part=snippet`, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify({ snippet: { videoId: job.video_id, topLevelComment: { snippet: { textOriginal: job.text } } } }),
+    });
+    if (!res.ok) {
+      const body = await snippet(res);
+      const reason = `commentThreads.insert: ${explainYouTubeUploadError(res.status, body, "update")}`;
+      return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
+    }
+    const json = (await res.json().catch(() => null)) as { id?: string } | null;
+    return { kind: "posted", commentId: json?.id ?? "?" };
+  } catch (e) {
+    // Pode ter sido aceito: a próxima tentativa lista antes e não duplica.
+    return { kind: "wait", reason: `sem rede no commentThreads.insert (a próxima tentativa confere se entrou): ${(e as Error).message}` };
+  }
+}
+
+/** O aviso ao editor (o CLI liga em `notifyEditor`). */
+export interface YouTubeCommentNotice {
+  severity: "acao" | "urgente";
+  fingerprint: string;
+  subject: string;
+  body: string;
+}
+
+export interface RunYouTubeCommentJobResult {
+  outcome: "posted" | "already" | "failed";
+  commentId?: string;
+  attempts: number;
+  reason?: string;
+  notice: YouTubeCommentNotice;
+}
+
+/** Pure: o aviso de cada desfecho. */
+export function youtubeCommentNotice(job: YouTubeCommentJob, r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number }): YouTubeCommentNotice {
+  const url = `https://www.youtube.com/watch?v=${job.video_id}`;
+  if (r.outcome === "failed") {
+    return {
+      severity: "urgente",
+      fingerprint: `${job.video_id}:failed`,
+      subject: `Comentário do YouTube NÃO saiu: ${job.video_id}`,
+      body:
+        `O timer do comentário (#15227) desistiu depois de ${r.attempts} tentativa(s) em ${url}.\n\n` +
+        `Motivo da última: ${r.reason ?? "?"}\n\nComente e fixe à mão (app do YouTube ou Studio). Texto:\n\n${job.text}`,
+    };
+  }
+  return {
+    severity: "acao",
+    fingerprint: `${job.video_id}:pin`,
+    subject: `Fixar o comentário do YouTube: ${job.video_id}`,
+    body:
+      `${r.outcome === "posted" ? "Comentário postado" : "O comentário já estava no vídeo"} pela API em ${url}` +
+      `${r.commentId ? ` (id ${r.commentId})` : ""}. A API não fixa comentário: fixe pelo app do YouTube no celular (decisão de 10/12/2026, #15227).\n\nTexto:\n\n${job.text}`,
+  };
+}
+
+/**
+ * Roda o job até postar, desistir (`fatal`) ou esgotar a janela. Não apaga
+ * nem avisa: devolve o desfecho e o aviso (o CLI faz os dois).
+ */
+export async function runYouTubeCommentJob(deps: YouTubeCommentDeps, creds: YouTubeCredentials, job: YouTubeCommentJob, log: (l: string) => void = () => {}): Promise<RunYouTubeCommentJobResult> {
+  const deadlineMs = Date.parse(job.deadline);
+  let attempts = 0;
+  for (;;) {
+    attempts++;
+    const a = await attemptYouTubeComment(deps, creds, job);
+    if (a.kind === "posted" || a.kind === "already") {
+      const r = { outcome: a.kind, commentId: a.commentId, attempts } as const;
+      log(`[ok] ${a.kind === "posted" ? "comentário postado" : "comentário já existia"} em ${job.video_id} (${a.commentId})`);
+      return { ...r, notice: youtubeCommentNotice(job, r) };
+    }
+    log(`[${a.kind === "fatal" ? "erro" : "aviso"}] tentativa ${attempts}: ${a.reason}`);
+    if (a.kind === "fatal" || deps.now().getTime() + YT_COMMENT_RETRY_INTERVAL_MS > deadlineMs) {
+      const reason = a.kind === "fatal" ? a.reason : `${a.reason} (janela de ${YT_COMMENT_WINDOW_MS / 60_000} min esgotada)`;
+      const r = { outcome: "failed", reason, attempts } as const;
+      return { ...r, notice: youtubeCommentNotice(job, r) };
+    }
+    await deps.sleep(YT_COMMENT_RETRY_INTERVAL_MS);
+  }
+}
+
+/** Pure: a pasta é de um job deste script? (a limpeza nunca apaga outra coisa). */
+export function isYouTubeCommentJobDir(dir: string): boolean {
+  const base = dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  // O nome inteiro de `youtubeCommentJobName` (a pasta-mãe `yt-comment-jobs` também começa com o prefixo).
+  return new RegExp(`^${YT_COMMENT_JOB_PREFIX}[A-Za-z0-9_-]{11}-\\d{8}-\\d{6}Z$`).test(base);
+}

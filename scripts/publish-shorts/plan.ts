@@ -13,6 +13,7 @@ import {
   CORTE_TIMER_INTERVAL_MS,
   CORTE_TIMER_TASK,
   ALLOW_UNWATCHED_DIR_FLAG,
+  applyCorteCaptions,
   corteShortTime,
   corteTextInput,
 } from "../lib/diaria/short-corte.ts";
@@ -393,9 +394,15 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
 
   // #13733: no corte com o timer, o vídeo do perfil sai depois pelo timer do corte, que entrega o
   // repost à fila do Worker na mesma execução (a URN só existe depois do perfil): o repost é dele.
-  const items: ShortsPlanItem[] = corteTimer && corte
+  const plannedItems: ShortsPlanItem[] = corteTimer && corte
     ? delegateCorteRepostToTimer(destinations.map((dest) => planDestination(dest)), corte.slug, input.aammdd)
     : destinations.map((dest) => planDestination(dest));
+  // #15224: legenda própria do corte por destino (link da aula, "Comenta AULA") no lugar da montada com título + gancho.
+  const items: ShortsPlanItem[] = corte?.captions ? applyCorteCaptions(plannedItems, corte.captions, known) : plannedItems;
+  if (corte?.captions) {
+    const own = Object.keys(corte.captions).filter((k) => destinations.some((d) => d.id === k));
+    if (own.length) premises.push(`legenda própria do corte (corte.json captions, #15224): ${own.join(", ")}`);
+  }
 
   function planDestination(dest: ShortDestination): ShortsPlanItem {
     if (isDestinationDone(input.published, dest.id)) {
