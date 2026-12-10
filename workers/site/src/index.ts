@@ -492,10 +492,10 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
 }
 
 /** Contagem calculada, reaproveitada pelo mesmo isolate para não listar o KV a cada visita. */
-let quizContagemCache: { kv: unknown; ate: number; contagem: Record<string, number> } | null = null;
+let quizContagemCache: { kv: unknown; ate: number; dados: Awaited<ReturnType<typeof contarRespostasQuizNivel>> } | null = null;
 
 /**
- * `GET /quiz/nivel-ia/contagem` — respostas por pergunta, só o agregado e sem
+ * `GET /quiz/nivel-ia/contagem` — respostas e acertos por pergunta, só o agregado e sem
  * autenticação. A página usa no sorteio; sem ela, vale a contagem de quando a
  * página foi gerada.
  */
@@ -505,14 +505,14 @@ async function handleQuizNivelContagem(env: Env): Promise<Response> {
   const agora = Date.now();
   if (!quizContagemCache || quizContagemCache.kv !== kv || quizContagemCache.ate <= agora) {
     try {
-      const contagem = await contarRespostasQuizNivel(kv, agora);
-      quizContagemCache = { kv, ate: agora + QUIZ_NIVEL_CONTAGEM_CACHE_SEC * 1000, contagem };
+      const dados = await contarRespostasQuizNivel(kv, agora);
+      quizContagemCache = { kv, ate: agora + QUIZ_NIVEL_CONTAGEM_CACHE_SEC * 1000, dados };
     } catch (err) {
       console.error(`quiz-nivel: falha ao contar respostas: ${err instanceof Error ? err.message : String(err)}`);
       return jsonResponse({ ok: false, error: "storage_error" }, 502);
     }
   }
-  return new Response(JSON.stringify({ ok: true, contagem: quizContagemCache.contagem }), {
+  return new Response(JSON.stringify({ ok: true, ...quizContagemCache.dados }), {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": `public, max-age=${QUIZ_NIVEL_CONTAGEM_CACHE_SEC}`,

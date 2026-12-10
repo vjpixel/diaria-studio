@@ -312,8 +312,8 @@ test("#26: contagem soma as respostas por pergunta, sem os testes do editor", as
     }),
     get: async () => null,
   };
-  const contagem = await contarRespostasQuizNivel(kv as never, Date.parse("2026-12-06T12:00:00Z"));
-  assert.deepEqual(contagem, { "3": 2, "7": 2 });
+  const dados = await contarRespostasQuizNivel(kv as never, Date.parse("2026-12-06T12:00:00Z"));
+  assert.deepEqual(dados, { contagem: { "3": 2, "7": 2 }, acertos: { "3": 2, "7": 0 } });
 });
 
 test("#26: a rota de contagem é pública, só agregada e com cache", async () => {
@@ -321,5 +321,5 @@ test("#26: a rota de contagem é pública, só agregada e com cache", async () =
   const res = await worker.fetch(new Request(`https://diar.ia.br${QUIZ_NIVEL_CONTAGEM_PATH}`), { CURSOS_SUBSCRIBERS: kv } as unknown as Env);
   assert.equal(res.status, 200);
   assert.match(res.headers.get("Cache-Control") ?? "", /max-age=600/);
-  assert.deepEqual(await res.json(), { ok: true, contagem: {} });
+  assert.deepEqual(await res.json(), { ok: true, contagem: {}, acertos: {} });
 });

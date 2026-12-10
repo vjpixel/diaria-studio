@@ -285,7 +285,14 @@ const restantes = () => P.filter(p => !bloqueadas(historico.map(h => h.p.n)).has
 try {
   fetch("/quiz/nivel-ia/contagem").then(r => r.ok ? r.json() : null).then(d => {
     if (!d || !d.contagem) return;
-    P.forEach(p => { p.r = d.contagem[p.n] || 0; });
+    P.forEach(p => {
+      p.r = d.contagem[p.n] || 0;
+      // Mesma regra do dificuldade.py: com mais de 5 respostas vale a taxa de acerto.
+      if (d.acertos && p.r > 5){
+        const taxa = (d.acertos[p.n] || 0) / p.r;
+        p.v = taxa > 0.8 ? 1 : taxa >= 0.5 ? 2 : 3;
+      }
+    });
     Object.keys(tetos).forEach(k => delete tetos[k]);
   }).catch(() => {});
 } catch (e) {}

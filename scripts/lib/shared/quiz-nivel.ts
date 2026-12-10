@@ -348,9 +348,10 @@ export async function lerQuizNivel(kv: AbandonoKvReader, dias: string[]): Promis
   };
 }
 
-/** Quantas respostas cada pergunta do pool já tem, sem os testes do editor.
- * Só o agregado: é o que a página usa para o sorteio (vjpixel/fluxo-criativo#26). */
-export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: number): Promise<Record<string, number>> {
+/** Respostas e acertos por pergunta do pool, sem os testes do editor. Só o
+ * agregado: a página usa as respostas no sorteio (vjpixel/fluxo-criativo#26) e
+ * os acertos na dificuldade (vjpixel/fluxo-criativo#28). */
+export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: number): Promise<{ contagem: Record<string, number>; acertos: Record<string, number> }> {
   const dias: string[] = [];
   const fim = brtDay(nowMs);
   for (let ms = Date.parse(`${QUIZ_NIVEL_PRIMEIRO_DIA}T12:00:00Z`); ; ms += 24 * 60 * 60 * 1000) {
@@ -359,8 +360,12 @@ export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: numb
     dias.push(dia);
   }
   const contagem: Record<string, number> = {};
+  const acertos: Record<string, number> = {};
   for (const rec of (await lerQuizNivel(kv, dias)).registros) {
-    for (const [n] of rec.respostas ?? []) contagem[n] = (contagem[n] ?? 0) + 1;
+    for (const [n, , ok] of rec.respostas ?? []) {
+      contagem[n] = (contagem[n] ?? 0) + 1;
+      acertos[n] = (acertos[n] ?? 0) + ok;
+    }
   }
-  return contagem;
+  return { contagem, acertos };
 }
