@@ -422,10 +422,19 @@ export function selectBoxesForSlots(opts: SelectSlotsOpts): SlotPick[] {
  * `exclude_files`: caixas que não podem sair em NENHUM outro slot nas mesmas
  * edições (oferta concorrente, ex.: `clarice-divulgacao.md` com NEWS25/NEWS50
  * junto do Black Friday NEWS65).
+ *
+ * #15184: `slot: 0` ocupa a caixa da introdução (antes do D1), que fica fora
+ * da seleção automática (#4274) — o pin com janela é o único jeito de agendar
+ * o slot 0 por data sem editar `boxes_divulgacao.slot0` à mão. `files` (no
+ * lugar de `file`) faz RODÍZIO diário: na edição `d`, o arquivo é
+ * `files[(dias de from até d) % files.length]` — o `activeScheduledPins`
+ * devolve o pin com `file` já resolvido para a data.
  */
 export interface ScheduledBoxPin {
-  slot: 1 | 2;
+  slot: 0 | 1 | 2;
   file: string;
+  /** #15184: rodízio diário (≥2 arquivos); ausente = sempre `file`. */
+  rotate?: readonly string[];
   from: string;
   until: string;
   excludeFiles: readonly string[];
@@ -445,8 +454,9 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * #14334: valida `scheduled_pins` cru do config. Entrada malformada (slot fora
- * de 1/2, arquivo vazio, data fora de AAAA-MM-DD, `from` > `until`) é
- * descartada com warn — nunca lança, nunca pina por engano.
+ * de 0/1/2, arquivo vazio, data fora de AAAA-MM-DD, `from` > `until`) é
+ * descartada com warn — nunca lança, nunca pina por engano. #15184: `files`
+ * (lista não vazia de nomes) vence `file`; com 1 arquivo só vira `file` comum.
  */
 export function parseScheduledPins(raw: unknown): ScheduledBoxPin[] {
   if (!Array.isArray(raw)) return [];
@@ -454,31 +464,45 @@ export function parseScheduledPins(raw: unknown): ScheduledBoxPin[] {
   for (const e of raw) {
     const o = (e ?? {}) as Record<string, unknown>;
     const slot = o.slot;
-    const file = typeof o.file === "string" ? o.file.trim() : "";
+    const files = Array.isArray(o.files)
+      ? o.files.filter((f): f is string => typeof f === "string").map((f) => f.trim())
+      : null;
+    const filesValid = files === null || (files.length > 0 && files.every((f) => f.length > 0));
+    const file = files && files.length > 0 ? files[0] : typeof o.file === "string" ? o.file.trim() : "";
     const from = typeof o.from === "string" ? o.from : "";
     const until = typeof o.until === "string" ? o.until : "";
-    if ((slot !== 1 && slot !== 2) || !file || !ISO_DATE_RE.test(from) || !ISO_DATE_RE.test(until) || from > until) {
+    if ((slot !== 0 && slot !== 1 && slot !== 2) || !filesValid || !file || !ISO_DATE_RE.test(from) || !ISO_DATE_RE.test(until) || from > until) {
       process.stderr.write(`[select-boxes-by-clicks] warn — scheduled_pins: entrada inválida ignorada: ${JSON.stringify(e)} (#14334)\n`);
       continue;
     }
+    const own = new Set(files ?? [file]);
     const excludeFiles = Array.isArray(o.exclude_files)
-      ? o.exclude_files.filter((f): f is string => typeof f === "string" && f.length > 0 && f !== file)
+      ? o.exclude_files.filter((f): f is string => typeof f === "string" && f.length > 0 && !own.has(f))
       : [];
-    out.push({ slot, file, from, until, excludeFiles });
+    const rotate = files && new Set(files).size > 1 ? files : null;
+    out.push(rotate ? { slot, file, rotate, from, until, excludeFiles } : { slot, file, from, until, excludeFiles });
   }
   return out;
+}
+
+/** #15184: dias inteiros de `fromIso` até `toIso` (AAAA-MM-DD, UTC). */
+function daysBetweenIso(fromIso: string, toIso: string): number {
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
 }
 
 /**
  * #14334: pins com janela que valem na edição `editionIsoDate`. Sem data de
  * edição → nenhum (sem data não há como provar que está na janela). Dois pins
  * no mesmo slot na mesma data → vence o primeiro da lista, com warn.
+ * #15184: pin com `rotate` sai com `file` resolvido para a data da edição.
  */
 export function activeScheduledPins(
   pins: readonly ScheduledBoxPin[] | undefined,
   editionIsoDate: string | null,
-): Map<1 | 2, ScheduledBoxPin> {
-  const active = new Map<1 | 2, ScheduledBoxPin>();
+): Map<0 | 1 | 2, ScheduledBoxPin> {
+  const active = new Map<0 | 1 | 2, ScheduledBoxPin>();
   if (!pins || !editionIsoDate) return active;
   for (const p of pins) {
     if (editionIsoDate < p.from || editionIsoDate > p.until) continue;
@@ -488,7 +512,11 @@ export function activeScheduledPins(
       );
       continue;
     }
-    active.set(p.slot, p);
+    const rotate = p.rotate;
+    active.set(
+      p.slot,
+      rotate && rotate.length > 0 ? { ...p, file: rotate[daysBetweenIso(p.from, editionIsoDate) % rotate.length] } : p,
+    );
   }
   return active;
 }
@@ -714,7 +742,11 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // pin (só em memória, como todo o resolver) e passa a ser tratado como
   // pinado; `exclude_files` some dos outros slots. Fora da janela, nada muda.
   // Slot inativo (slot 2 sem D3, #9175) não tem onde pôr a caixa: só avisa.
-  const scheduledBySlot = activeScheduledPins(autoCfg.scheduledPins, editionIsoDate);
+  const scheduledAll = activeScheduledPins(autoCfg.scheduledPins, editionIsoDate);
+  // #15184: o slot 0 é tratado à parte (abaixo) — fora da seleção automática.
+  let slot0Pin = scheduledAll.get(0) ?? null;
+  const scheduledBySlot = new Map<1 | 2, ScheduledBoxPin>();
+  for (const [s, p] of scheduledAll) if (s !== 0) scheduledBySlot.set(s, p);
   for (const [slot, pin] of [...scheduledBySlot]) {
     if (!activeSlots.includes(slot)) {
       process.stderr.write(
@@ -732,8 +764,35 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     }
     effective[SLOT_KEY[slot]] = pin.file;
   }
+  // #15184: pin com janela no slot 0. Cede (slot 0 fica como no config) quando
+  // a caixa venceu ou quando a MESMA caixa já ocupa um slot fixo desta edição
+  // (pin com janela, `pinned_slots`, ou qualquer slot com a auto-seleção
+  // desligada) — nunca a mesma caixa duas vezes na edição. Slots 1/2 da
+  // seleção automática e do fallback enxergam o slot 0 em `alreadyAssignedFiles`
+  // / `assignedForFallback` (arquivo E evento), então não repetem a caixa.
+  if (slot0Pin) {
+    const fixedFiles = new Set<string>();
+    for (const s of activeSlots) {
+      const f = effective[SLOT_KEY[s]];
+      if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || autoCfg.pinnedSlots.has(s))) fixedFiles.add(f);
+    }
+    if (isExpired(slot0Pin.file)) {
+      warnExpired("slot 0 (scheduled_pins)", slot0Pin.file, "pin com janela ignorado nesta edição");
+      slot0Pin = null;
+    } else if (fixedFiles.has(slot0Pin.file)) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — scheduled_pins: slot 0 \`${slot0Pin.file}\` já ocupa outro slot fixo desta edição; pin do slot 0 ignorado (#15184)\n`,
+      );
+      slot0Pin = null;
+    } else {
+      effective.slot0 = slot0Pin.file;
+      process.stderr.write(`[select-boxes-by-clicks] info — slot 0: \`${slot0Pin.file}\` por scheduled_pins (#15184)\n`);
+    }
+  }
+
   const scheduledExclude = new Set<string>();
   for (const pin of scheduledBySlot.values()) for (const f of pin.excludeFiles) scheduledExclude.add(f);
+  if (slot0Pin) for (const f of slot0Pin.excludeFiles) scheduledExclude.add(f);
   const isScheduled = (s: 1 | 2): boolean => scheduledBySlot.has(s);
   const scheduledRecord = (slot: 1 | 2): SlotSelectionRecord => ({
     slot,
