@@ -57,6 +57,7 @@ on:
       - 'scripts/lib/shared/**'
       - 'scripts/lib/canonical-urls.ts'
       - 'scripts/lib/title-similarity.ts'
+      - 'scripts/lib/html-escape.ts' # #15178: destaque de evento (cursos-event-highlight.ts)
   workflow_dispatch:
 
 concurrency:
