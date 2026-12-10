@@ -347,3 +347,13 @@ npx tsx scripts/log-event.ts --edition {AAMMDD} --stage 0 --agent orchestrator -
   --message 'stage_usage_capture_unavailable' --details '{"reason":"<reason do stdout>"}'
 ```
 
+## §0-replies 2b: fallback remoto do erro intencional (#3210)
+
+Movido de `orchestrator-stage-0-replies.md` (#15233, teto de bytes). Roda quando `decideRemoteFallback` confirmou `useRemoteFallback === true`:
+
+1. Buscar o post publicado de `E+1`, nunca de `E`: por regra editorial (#1079, `context/templates/newsletter.md`), o erro de `E` só aparece como reveal ("Na última edição, ...") no bloco ERRO INTENCIONAL/SORTEIO da edição seguinte.
+2. Resolver o post_id de `E+1` (`mcp__claude_ai_Beehiiv__list_posts` por título/data, ou cache `data/beehiiv-cache/posts/`). `E+1` ainda não publicada (mesma sessão que a está escrevendo): sem fallback, tratar como "sem dado" (passo 4.5).
+3. `mcp__claude_ai_Beehiiv__get_post_content` no post_id; usar `free_web_content`.
+4. `extractPreviousEditionRevealFromPublishedContent(content)` (`scripts/lib/raffle-numbers.ts`) devolve `{ description: reveal } | null`; `null` segue pro passo 4.5.
+5. Usar o objeto como `intentionalErrorFrontmatter` no matcher do passo 4.3.
+
