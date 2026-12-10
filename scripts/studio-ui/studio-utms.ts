@@ -62,7 +62,7 @@ import { detectExecMode, type ExecMode } from "../lib/exec-mode.ts";
 import {
   UTM_EMITTERS,
   EXTERNAL_UTM_SURFACES,
-  buildExternalSurfaceUrl,
+  buildExternalSurfaceLiveUrl,
   knownUtmSources,
   campaignPatternToRegExp,
   type UtmEmitter,
@@ -70,6 +70,7 @@ import {
   type ExternalUtmSurface,
 } from "../lib/shared/utm-registry.ts";
 import { fetchAndAggregate, fetchAndAggregateKit } from "../count-subscriptions-by-utm.ts";
+import { brtDayKey } from "../lib/shared/brt.ts";
 import { resolveBeehiivConfig } from "../lib/beehiiv-config.ts";
 import {
   resolveNewsletterSubscriberConfig,
@@ -291,7 +292,8 @@ export async function fetchBrevoClicks(
 // ---------------------------------------------------------------------------
 
 export interface DriftFinding {
-  kind: "sem_conversao" | "nao_catalogado";
+  /** `vencida` (#15179): superfície externa com `validUntil` no passado e ainda `ativo`. */
+  kind: "sem_conversao" | "nao_catalogado" | "vencida";
   key: string;
   detail: string;
 }
@@ -308,6 +310,8 @@ export interface ComputeDriftExtras {
   externals?: ReadonlyArray<ExternalUtmSurface>;
   /** Assinantes por `utm_campaign` (Beehiiv). */
   campaignCounts?: Record<string, number>;
+  /** Dia de hoje em BRT (`YYYY-MM-DD`); default `brtDayKey()`. Injetável pra teste (#15179). */
+  todayBrt?: string;
 }
 
 export function computeDrift(
@@ -342,10 +346,24 @@ export function computeDrift(
   // URL da plataforma. Superfície sem `appliedAt` é pulada: não converter antes
   // de ser aplicada é o estado correto, não drift.
   const campaignCounts = extras.campaignCounts ?? {};
+  const todayBrt = extras.todayBrt ?? brtDayKey();
   const campaignSeen = new Map<string, number>();
   for (const [k, v] of Object.entries(campaignCounts)) campaignSeen.set(k.toLowerCase(), v);
   for (const s of extras.externals ?? []) {
-    if (s.status === "aposentado" || !s.appliedAt) continue;
+    if (s.status === "aposentado") continue;
+    // #15179: superfície temporária que passou da data e segue `ativo`: o link
+    // provavelmente continua no perfil. Vem antes dos `continue` de
+    // `appliedAt`/`noSignupExpected`, que calariam justamente estas.
+    if (s.validUntil && s.validUntil < todayBrt) {
+      out.push({
+        kind: "vencida",
+        key: s.id,
+        detail: `${s.label}: valia até ${s.validUntil} e segue ativa — tirar o link do perfil em ${s.panelUrl} (ou devolver o valor permanente) e marcar a superfície como aposentado.`,
+      });
+    }
+    if (!s.appliedAt) continue;
+    // #15179: superfície que leva para fora do cadastro (bio → quiz) não converte por definição.
+    if (s.noSignupExpected) continue;
     // `driftKey: "source"` é a exceção das plataformas que truncam a URL e só
     // deixam passar um parâmetro (Apoia.se): lá o campaign nunca chega, e o
     // check por campaign acusaria drift eternamente. Só é válido porque o
@@ -602,7 +620,7 @@ export async function buildUtmsData(
     const campaignKey = s.campaign.toLowerCase();
     return {
       ...s,
-      url: buildExternalSurfaceUrl(s),
+      url: buildExternalSurfaceLiveUrl(s),
       subscribers: beehiivError ? null : (sourceCounts[s.source.toLowerCase()] ?? 0),
       campaignSubscribers: beehiivError ? null : (campaignCounts[campaignKey] ?? 0),
       clicks: clicks.error ? null : (clicks.clicksByCampaign[campaignKey] ?? 0),

@@ -124,6 +124,12 @@ h1, h2, h3 { font-family: Georgia, 'Times New Roman', serif; margin: 0; }
 .feature-media { display: block; }
 .feature-media img { display: block; width: 100%; height: auto; border-radius: 8px; }
 
+/* Quiz de nível (#15179) */
+.quiz { padding: 40px 0; border-top: 1px solid var(--rule); }
+.quiz-box { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+.quiz-box h2 { font-size: clamp(24px, 4vw, 34px); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; margin: 10px 0 8px; }
+.quiz-box p { font-size: 14px; line-height: 1.5; color: var(--ink-soft); margin: 0; max-width: 560px; }
+
 /* Specials */
 .specials { padding: 64px 0 72px; background: var(--paper-alt); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .specials-head h2 { font-size: clamp(32px, 6vw, 56px); font-weight: 500; letter-spacing: -0.02em; line-height: 1; margin: 10px 0 32px; }
@@ -402,6 +408,19 @@ h1, h2, h3 { font-family: Georgia, 'Times New Roman', serif; margin: 0; }
       </ul>
       <div class="videos-actions">
         <a class="btn btn-ink" href="https://www.youtube.com/@diariabr?sub_confirmation=1&amp;utm_source=site&amp;utm_medium=web&amp;utm_campaign=site-videos" rel="noopener">Inscreva-se no canal</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="quiz" id="quiz">
+    <div class="wrap">
+      <div class="quiz-box">
+        <div>
+          <span class="kicker kicker--teal">● Teste rápido</span>
+          <h2>Qual seu nível no uso de chatbots de IA?</h2>
+          <p>Cerca de 4 minutos, sem cadastro. Você vê a resposta certa a cada pergunta.</p>
+        </div>
+        <a class="btn btn-ink" href="/quiz/nivel-ia?utm_source=diaria-site&amp;utm_medium=home&amp;utm_campaign=quiz-nivel-ia">Fazer o quiz</a>
       </div>
     </div>
   </section>

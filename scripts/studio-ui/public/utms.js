@@ -137,7 +137,7 @@ function renderDrift() {
   el.driftList.innerHTML = "";
   for (const f of drift) {
     const li = document.createElement("li");
-    li.innerHTML = `<strong>${escapeHtml(f.kind === "sem_conversao" ? "sem conversão" : "não catalogado")}</strong> — ${escapeHtml(f.detail)}`;
+    li.innerHTML = `<strong>${escapeHtml(f.kind === "sem_conversao" ? "sem conversão" : f.kind === "vencida" ? "vencida" : "não catalogado")}</strong> — ${escapeHtml(f.detail)}`;
     el.driftList.appendChild(li);
   }
 }

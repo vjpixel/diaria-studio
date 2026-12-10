@@ -644,10 +644,27 @@ export const NEXTAGS_KEYWORD_MEDIUM = "nextags" as const;
 export const NEXTAGS_KEYWORD_SOURCES = ["instagram", "tiktok"] as const;
 export type NextagsKeywordSource = (typeof NEXTAGS_KEYWORD_SOURCES)[number];
 
+/**
+ * Path do quiz "Qual seu nível no uso de chatbots de IA?" (#14820), porta de
+ * entrada da aula gratuita do Delegue ao Claude. Fonte única do path para os
+ * links que apontam pra ele: DM da NexTags (#15001), bloco da home e bios do
+ * YouTube/Linktree (#15179).
+ */
+export const QUIZ_NIVEL_IA_PATH = "/quiz/nivel-ia";
+
+/** URL absoluta do quiz, base das superfícies externas que apontam pra ele (#15179). */
+export const QUIZ_NIVEL_IA_URL = `https://diar.ia.br${QUIZ_NIVEL_IA_PATH}`;
+
+/** Path da página de inscrição da aula gratuita do Delegue ao Claude (17/12/2026). */
+export const DELEGUECLAUDE_AULA_PATH = "/evento/delegueclaude";
+
+/** URL absoluta da aula, base do link "Aula Delegue ao Claude" do canal do YouTube (#15179). */
+export const DELEGUECLAUDE_AULA_URL = `https://diar.ia.br${DELEGUECLAUDE_AULA_PATH}`;
+
 /** Palavra-chave → página e `utm_campaign`. Chave em minúscula; o painel casa sem diferenciar caixa. */
 export const NEXTAGS_KEYWORD_LINKS = {
-  quiz: { path: "/quiz/nivel-ia", campaign: "quiz-nivel-ia" },
-  aula: { path: "/evento/delegueclaude", campaign: "aula-delegueclaude" },
+  quiz: { path: QUIZ_NIVEL_IA_PATH, campaign: "quiz-nivel-ia" },
+  aula: { path: DELEGUECLAUDE_AULA_PATH, campaign: "aula-delegueclaude" },
 } as const;
 export type NextagsKeyword = keyof typeof NEXTAGS_KEYWORD_LINKS;
 
@@ -663,6 +680,19 @@ export const SITE_VIDEOS_UTM = {
   source: "site",
   medium: "web",
   campaign: "site-videos",
+} as const;
+
+/**
+ * #15179: bloco fixo da home (`diar.ia.br`) que leva ao quiz de nível
+ * (`QUIZ_NIVEL_IA_PATH`). Triplo decidido na issue: `source` próprio do site,
+ * `medium` da posição (home) e o mesmo `campaign` da DM da NexTags
+ * (`NEXTAGS_KEYWORD_LINKS.quiz`), que o `source` separa. Montado por
+ * `homeQuizUrl` (`scripts/lib/site-home-page.ts`).
+ */
+export const HOME_QUIZ_UTM = {
+  source: "diaria-site",
+  medium: "home",
+  campaign: "quiz-nivel-ia",
 } as const;
 
 /** `utm_campaign` compartilhado por X e Threads no CTA de `{edition_url}` da
@@ -1249,6 +1279,20 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     description:
       "Seção \"Vídeos\" da home e página diar.ia.br/videos (#13323): link \"Ver no YouTube\" de cada card e " +
       "botão \"Inscreva-se no canal\". O card em si leva à página da edição (/p/{slug}); só estes links saem pro YouTube.",
+    status: "ativo" as const,
+    noSignupExpected: true as const,
+  },
+  {
+    id: "home-quiz-nivel-ia-15179",
+    label: "Home — bloco do quiz de nível no uso de IA",
+    source: HOME_QUIZ_UTM.source,
+    medium: HOME_QUIZ_UTM.medium,
+    campaignPattern: HOME_QUIZ_UTM.campaign,
+    originFile: "scripts/lib/site-home-page.ts",
+    description:
+      "Bloco fixo da home diar.ia.br, depois do destaque do dia e dos vídeos, antes dos cadernos especiais (#15179): botão " +
+      "\"Fazer o quiz\" para diar.ia.br/quiz/nivel-ia. Leva ao quiz, não ao cadastro da diária; o quiz repassa " +
+      "as UTMs ao link da aula.",
     status: "ativo" as const,
     noSignupExpected: true as const,
   },
@@ -2498,6 +2542,94 @@ export interface ExternalUtmSurface {
    * exclusividade.
    */
   driftKey?: "campaign" | "source";
+  /**
+   * #15179: página para onde o link aponta, quando não é a home
+   * (`EXTERNAL_SURFACE_BASE_URL`). `buildExternalSurfaceUrl(s)` usa esta base
+   * quando o chamador não passa outra, para o `/utms` mostrar a URL que de
+   * fato vai no painel.
+   */
+  baseUrl?: string;
+  /**
+   * #15179: `true` quando o link leva para fora do cadastro da diária (o quiz
+   * de nível). Mesmo papel do `noSignupExpected` de `UtmEmitter` (#12786): o
+   * `/utms` não acusa `sem_conversao` para uma superfície que não converte
+   * por definição.
+   */
+  noSignupExpected?: true;
+  /**
+   * #15179: último dia (YYYY-MM-DD) em que o link fica no ar. Superfície
+   * TEMPORÁRIA: troca o link principal de uma bio (ou mantém um link da
+   * aula) por um tempo e, no dia seguinte, a bio volta à superfície
+   * permanente da mesma plataforma (que segue no inventário, intacta).
+   * Depois desta data, passar `status` para `aposentado`; enquanto isso não
+   * acontece, o `/utms` acusa drift `vencida` (`computeDrift`). A reversão
+   * de 18/12/2026 está na #15201. Ausente = permanente.
+   */
+  validUntil?: string;
+}
+
+/** #15179: último dia das superfícies temporárias do quiz e da aula (aula de 17/12/2026). */
+export const QUIZ_BIO_SWAP_UNTIL = "2026-12-17";
+
+/**
+ * #15179: superfície do quiz de nível numa bio de rede social (decisões do
+ * editor de 10/12/2026 na issue). Dois modos:
+ *
+ * - `adicional`: a rede aceita mais de um link no perfil (Instagram, Threads,
+ *   Facebook), e o quiz entra como link EXTRA e PERMANENTE, ao lado do link
+ *   de assinatura (`perfil-{source}`), que continua no ar. Regra do editor:
+ *   "sempre que for possível deixar mais de um link, pode deixar".
+ * - `troca`: a rede tem campo único (X, TikTok, LinkedIn, Apoia.se), e o link
+ *   principal aponta para o quiz até `QUIZ_BIO_SWAP_UNTIL`; em 18/12 volta à
+ *   superfície permanente (#15201).
+ *
+ * Campaign `perfil-{source}-quiz`, para o quiz não colapsar com a série da bio.
+ */
+function quizBioSurface(o: {
+  modo: "adicional" | "troca";
+  source: string;
+  label: string;
+  panelUrl: string;
+  field: string;
+  permanentId: string;
+  note?: string;
+  driftKey?: "campaign" | "source";
+  /** Data (YYYY-MM-DD) em que o link foi conferido no ar. */
+  appliedAt?: string;
+}): ExternalUtmSurface {
+  // `apoiase-quiz` já traz o sufixo no source (Apoia.se só deixa passar o
+  // `utm_source`); as demais ganham a variante `-quiz` no campaign. O id é o
+  // próprio campaign: `perfil-{rede}-quiz` nos dois casos.
+  const campaign = buildExternalSurfaceCampaign(o.source, o.source.endsWith("-quiz") ? undefined : "quiz");
+  const troca = o.modo === "troca";
+  return {
+    id: campaign,
+    label: troca
+      ? `${o.label} — quiz de nível (temporário, até 17/12/2026)`
+      : `${o.label} — link adicional do quiz de nível`,
+    source: o.source,
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign,
+    panelUrl: o.panelUrl,
+    field: o.field,
+    description:
+      (troca
+        ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
+          `(diar.ia.br/quiz/nivel-ia, #15179), até a aula de 17/12/2026: a rede tem um campo de link só. ` +
+          `Em 18/12 a bio volta ao valor de \`${o.permanentId}\` (que segue neste inventário) e esta ` +
+          `entrada vira \`aposentado\` (#15201). `
+        : `Link ADICIONAL e permanente do perfil para o quiz de nível no uso de IA ` +
+          `(diar.ia.br/quiz/nivel-ia, #15179), ao lado do link de assinatura \`${o.permanentId}\`, que ` +
+          `continua no ar: a rede aceita mais de um link. `) +
+      `Leva ao quiz, não ao cadastro da diária (\`noSignupExpected\`).` +
+      (o.note ? ` ${o.note}` : ""),
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+    ...(troca ? { validUntil: QUIZ_BIO_SWAP_UNTIL } : {}),
+    ...(o.driftKey ? { driftKey: o.driftKey } : {}),
+    ...(o.appliedAt ? { appliedAt: o.appliedAt } : {}),
+  };
 }
 
 /**
@@ -2941,6 +3073,145 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "como ausência de conversão ESPERADA, não drift.",
     status: "ativo",
   },
+  {
+    id: "perfil-youtube-quiz",
+    label: "YouTube — link do quiz de nível no canal",
+    source: "youtube",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: buildExternalSurfaceCampaign("youtube", "quiz"),
+    panelUrl: "https://studio.youtube.com",
+    field: "Personalização → Perfil → Links → Adicionar link (2º link, ao lado do 'Newsletter')",
+    description:
+      "Link adicional do canal para o quiz de nível no uso de IA (diar.ia.br/quiz/nivel-ia, #15179), " +
+      "porta de entrada da aula gratuita do Delegue ao Claude. Compartilha `utm_source=youtube` com " +
+      "`perfil-youtube` e `perfil-youtube-podcast`: a variante `-quiz` do `utm_campaign` separa as três. " +
+      "Leva ao quiz, não ao cadastro da diária (`noSignupExpected`). Aplicado no Studio em 09/12/2026 (mesma " +
+      "armadilha do `perfil-youtube`: blur do campo antes do Publicar).",
+    appliedAt: "2026-12-09",
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+  },
+  {
+    id: "perfil-youtube-aula",
+    label: "YouTube — link 'Aula Delegue ao Claude' do canal (até 17/12/2026)",
+    source: "youtube",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: buildExternalSurfaceCampaign("youtube", "aula"),
+    panelUrl: "https://studio.youtube.com",
+    field: "Personalização → Perfil → Links → link 'Aula Delegue ao Claude' → URL",
+    description:
+      "Link adicional do canal para a inscrição da aula gratuita do Delegue ao Claude " +
+      "(diar.ia.br/evento/delegueclaude), que estava sem UTM (#15179, pedido do editor de pôr UTM em tudo). " +
+      "Vale até a aula de 17/12/2026 e sai do perfil em 18/12 (#15201), quando esta entrada vira " +
+      "`aposentado`. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
+      "(`noSignupExpected`). Compartilha `utm_source=youtube` com as outras superfícies do canal: a " +
+      "variante `-aula` do `utm_campaign` separa. Aplicado em 09/12/2026.",
+    status: "ativo",
+    appliedAt: "2026-12-09",
+    baseUrl: DELEGUECLAUDE_AULA_URL,
+    noSignupExpected: true,
+    validUntil: QUIZ_BIO_SWAP_UNTIL,
+  },
+  {
+    id: "perfil-linktree-pixel-quiz",
+    label: "Linktree pessoal do editor — botão do quiz de nível",
+    source: "linktree",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: buildExternalSurfaceCampaign("linktree", "pixel-quiz"),
+    panelUrl: "https://linktr.ee/admin",
+    field: "Links → Adicionar → URL do botão novo",
+    description:
+      "Botão novo do Linktree pessoal (`linktr.ee/vjpixel`) para o quiz de nível no uso de IA " +
+      "(diar.ia.br/quiz/nivel-ia, #15179). Campaign próprio, fora do `perfil-linktree-pixel` dos 2 botões " +
+      "da newsletter e da aula Conteúdo Autêntico: aqueles levam ao cadastro, este leva ao quiz " +
+      "(`noSignupExpected`), e no mesmo campaign o drift deles mascararia este. Sem `appliedAt` até o " +
+      "botão ir ao ar.",
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+  },
+  quizBioSurface({
+    modo: "adicional",
+    source: "instagram",
+    label: "Instagram — link da bio",
+    panelUrl: "https://www.instagram.com/diar.ia.br",
+    field: "app mobile → Editar perfil → Links → Adicionar link externo (até 5 links)",
+    permanentId: "perfil-instagram",
+  }),
+  quizBioSurface({
+    modo: "adicional",
+    source: "facebook",
+    label: "Facebook — campo Site da página",
+    panelUrl: "https://www.facebook.com/diar.ia.br",
+    field: "Trocar agora (identidade → Página) → Sobre → Links → Adicionar site",
+    permanentId: "perfil-facebook",
+    appliedAt: "2026-12-09",
+  }),
+  quizBioSurface({
+    modo: "adicional",
+    source: "facebook-vjpixel",
+    label: "Facebook — perfil pessoal do editor (VJ pixel)",
+    panelUrl: "https://www.facebook.com/me",
+    field: "Perfil pessoal → Editar detalhes → Links → Adicionar site",
+    permanentId: "perfil-facebook",
+    note:
+      "Perfil PESSOAL do editor, não a Página: `utm_source=facebook-vjpixel` separa os dois (o sufixo aqui " +
+      "é outra conta, não o fatiamento do mesmo canal que o #4525 desfez). Não tem par de assinatura neste " +
+      "inventário; o `permanentId` acima aponta para a superfície da Página só como referência.",
+    appliedAt: "2026-12-09",
+  }),
+  quizBioSurface({
+    modo: "adicional",
+    source: "threads",
+    label: "Threads — link da bio",
+    panelUrl: "https://www.threads.com/@diar.ia.br",
+    field: "Edit profile → Links → Add link",
+    permanentId: "perfil-threads",
+    appliedAt: "2026-12-09",
+  }),
+  quizBioSurface({
+    modo: "troca",
+    source: "twitter",
+    label: "X — campo Website do perfil",
+    panelUrl: "https://x.com/settings/profile",
+    field: "Edit profile → Website",
+    permanentId: "perfil-twitter",
+  }),
+  quizBioSurface({
+    modo: "troca",
+    source: "linkedin",
+    label: "LinkedIn — CTA e site da company page",
+    panelUrl: "https://www.linkedin.com/company/110742958/admin/dashboard/",
+    field: "Editar página → Botão personalizado + Site",
+    permanentId: "perfil-linkedin",
+    note:
+      "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
+      "superfície permanente: a exceção existe para preservar uma série histórica, e esta superfície nasce agora. " +
+      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site).",
+  }),
+  quizBioSurface({
+    modo: "troca",
+    source: "tiktok",
+    label: "TikTok — campo Site do perfil",
+    panelUrl: "https://www.tiktok.com/@diar.ia.br",
+    field: "app → Editar perfil → Site (só em conta Empresa)",
+    permanentId: "perfil-tiktok",
+    note: "Só se aplica com o campo Site disponível (conta Empresa, pendente desde 02/11/2026).",
+  }),
+  quizBioSurface({
+    modo: "troca",
+    source: "apoiase-quiz",
+    label: "Apoia.se — site da campanha",
+    panelUrl: "https://apoia.se/diaria",
+    field: "Editar campanha → Identificação → Redes sociais → 1º campo",
+    permanentId: "perfil-apoiase",
+    driftKey: "source",
+    note:
+      "O Apoia.se trunca no `&` (ver `perfil-apoiase`): só `utm_source` sobrevive, então o valor ao vivo é " +
+      "`https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz`, com source EXCLUSIVO desta superfície " +
+      "(`driftKey: 'source'`), para não somar com o `apoiase` da bio permanente.",
+  }),
 ] as const;
 
 /** Busca uma superfície externa por id. `undefined` se não existe. @pure */
@@ -2961,12 +3232,27 @@ export function findExternalUtmSurface(id: string): ExternalUtmSurface | undefin
  */
 export function buildExternalSurfaceUrl(
   surface: ExternalUtmSurface,
-  baseUrl: string = EXTERNAL_SURFACE_BASE_URL,
+  baseUrl?: string,
 ): string {
-  const url = new URL(baseUrl);
+  // #15179: sem base explícita, a da própria superfície (quiz), senão a home.
+  const url = new URL(baseUrl ?? surface.baseUrl ?? EXTERNAL_SURFACE_BASE_URL);
   url.searchParams.set("utm_source", surface.source);
   url.searchParams.set("utm_medium", surface.medium);
   url.searchParams.set("utm_campaign", surface.campaign);
+  return url.toString();
+}
+
+/**
+ * #15179: a URL que de fato vai no painel. Igual a `buildExternalSurfaceUrl`,
+ * exceto em `driftKey: "source"` (Apoia.se): a plataforma trunca no `&`, então
+ * o valor colado leva só o `utm_source`. É a que o `/utms` mostra.
+ *
+ * @pure
+ */
+export function buildExternalSurfaceLiveUrl(surface: ExternalUtmSurface, baseUrl?: string): string {
+  if (surface.driftKey !== "source") return buildExternalSurfaceUrl(surface, baseUrl);
+  const url = new URL(baseUrl ?? surface.baseUrl ?? EXTERNAL_SURFACE_BASE_URL);
+  url.searchParams.set("utm_source", surface.source);
   return url.toString();
 }
 
