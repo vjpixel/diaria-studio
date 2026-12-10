@@ -258,7 +258,7 @@ export function normalizeDestaque(d: number | string): string {
  * "destaque 1", "OUTRAS NOTÍCIAS, item 3", etc.
  *
  * Retorna: 1|2|3 (destaque numerado), "outras_noticias", "lancamentos",
- * "pesquisas", "header", ou string vazia se não bate em nenhum padrão.
+ * "pesquisas", "use_melhor", "radar", "header", ou string vazia se não bate em nenhum padrão.
  */
 export function destaqueFromLocation(location: string): number | string {
   if (typeof location !== "string") return "";
@@ -273,6 +273,9 @@ export function destaqueFromLocation(location: string): number | string {
   if (/outras\s*not[íi]cias/i.test(lower)) return "outras_noticias";
   if (/lan[çc]amentos/i.test(lower)) return "lancamentos";
   if (/pesquisas/i.test(lower)) return "pesquisas";
+  // #15247: sem isso a location não discriminava erros nessas seções.
+  if (/use\s*melhor/i.test(lower)) return "use_melhor";
+  if (/\bradar\b/i.test(lower)) return "radar";
   if (/é\s*ia|eia|header|cabe[çc]alho/i.test(lower)) return "header";
 
   return "";

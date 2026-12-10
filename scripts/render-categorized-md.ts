@@ -257,6 +257,11 @@ export function renderLine(
   // acha a URL pelo 1º " — https://" da linha.
   const destaqueOnly = destaqueOnlyMarker(article);
   if (destaqueOnly) markers.push(destaqueOnly);
+  // #15247: submissão do editor já publicada antes da janela de URL (#15183).
+  if (typeof article.old_publication_flagged === "string") {
+    const edition = article.old_publication_flagged.match(/\b\d{6}\b/)?.[0];
+    markers.push(`[⚠️ já publicado${edition ? ` na edição ${edition}` : ""}]`);
+  }
   // #778: marker visual quando verify-accessibility falhou pra URL editor_submitted.
   // Editor mandou o link de propósito — mostramos no gate com o motivo do bloqueio
   // em vez de dropar silenciosamente. Só aplica a editor_submitted; outros artigos

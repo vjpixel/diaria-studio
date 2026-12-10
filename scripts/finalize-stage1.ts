@@ -29,6 +29,7 @@
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 // #1068 phase 2: helpers de extração de past URLs reusados do dedup.ts.
+import { extractPublishedUrlsBeforeWindow } from "./lib/past-editions-extract.ts"; // #15247
 import { extractPastUrlsWithinDays, extractPastDestaqueUrls, DEFAULT_PAST_WINDOW, DEDUP_URL_WINDOW_DAYS } from "./dedup.ts";
 import { dedupUrlKey, sanitizeUrlsDeep } from "./lib/url-utils.ts"; // #1863
 import { normalizeCategorizedBuckets } from "./lib/categorized-buckets.ts"; // #1670
@@ -506,6 +507,10 @@ export function finalizeStage1(
      * em edições passadas). Quando fornecido, drop pós-scorer dos URLs que
      * ficaram em bucket non-highlight neste run (= secondary→secondary). */
     pastSecondaryUrls?: Set<string>;
+    /** #15247: URLs publicadas antes da janela de URL (#15183). Pega o link
+     * que entrou depois do dedup (troca por fonte primária). Mesmo bypass de
+     * highlight; submissão do editor fica (já marcada ou a marcar no gate). */
+    oldPublishedUrls?: Map<string, string>;
   } = {},
 ): {
   buckets: CategorizedBuckets;
@@ -520,6 +525,10 @@ export function finalizeStage1(
   const threshold = options.threshold ?? 40;
   const domainCap = options.domainCap ?? DEFAULT_DOMAIN_CAP;
   const pastSecondaryUrls = options.pastSecondaryUrls ?? new Set<string>();
+  const oldPublishedByKey = new Map<string, string>();
+  for (const [url, aammdd] of options.oldPublishedUrls ?? []) {
+    oldPublishedByKey.set(dedupUrlKey(url), aammdd);
+  }
   const { scoreMap, titleIndex } = buildScoreIndexes(scoredOutput.all_scored);
 
   // URLs já em highlights e runners_up (excluídas do filtro de score)
@@ -631,6 +640,23 @@ export function finalizeStage1(
   // highlight neste run. Phase 1 (dedup.ts) liberou todas pra passar pelo
   // scorer; aqui retiramos as que ficaram em bucket non-highlight (=
   // secondary→secondary, repetição real do conteúdo).
+  if (oldPublishedByKey.size > 0) {
+    const highlightKeys = new Set([...highlightUrls].map(dedupUrlKey));
+    for (const bucket of bucketNames) {
+      enriched[bucket] = (enriched[bucket] ?? []).flatMap((article) => {
+        const key = dedupUrlKey(article.url);
+        const oldEdition = oldPublishedByKey.get(key);
+        if (!oldEdition || highlightKeys.has(key)) return [article];
+        if (article.flag === "editor_submitted") {
+          const note = `url já publicada na edição ${oldEdition}, fora da janela de URL repetida (#15183)`;
+          return [{ ...article, old_publication_flagged: note }];
+        }
+        console.error(`[finalize-stage1] URL já publicada na edição ${oldEdition} (#15247): ${article.url}`);
+        return [];
+      });
+    }
+  }
+
   if (pastSecondaryUrls.size > 0) {
     for (const bucket of bucketNames) {
       const { kept: filtered, dropped } = applyPastSecondaryFilter(
@@ -860,6 +886,7 @@ function main(): void {
   const window = args["window"] ? parseInt(args["window"], 10) : DEFAULT_PAST_WINDOW;
   let pastSecondaryUrls: Set<string> = new Set();
   const pastMdAbs = resolve(ROOT, pastEditionsPath);
+  let oldPublishedUrls: Map<string, string> = new Map();
   if (existsSync(pastMdAbs)) {
     try {
       const pastMd = readFileSync(pastMdAbs, "utf8");
@@ -870,6 +897,12 @@ function main(): void {
         window,
         edition ?? undefined,
         DEDUP_URL_WINDOW_DAYS,
+      );
+      oldPublishedUrls = extractPublishedUrlsBeforeWindow(
+        pastMd,
+        resolve(ROOT, editionsDir),
+        DEDUP_URL_WINDOW_DAYS,
+        edition ?? undefined,
       );
       // Set difference: past flat \ past destaques = past secondary
       pastSecondaryUrls = new Set(
@@ -885,7 +918,7 @@ function main(): void {
   const { buckets, url_mismatches, removed_total, bypass_placeholders, domain_capped, past_secondary_dropped, radar_promoted_to_use_melhor } = finalizeStage1(
     categorized,
     scoredOutput,
-    { pastSecondaryUrls },
+    { pastSecondaryUrls, oldPublishedUrls },
   );
 
   // Log warn por URL mismatches (#720)
