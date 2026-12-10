@@ -165,6 +165,7 @@ export async function replaceUnreadableHighlights(
       result.notes.push(...res.warnings);
       if (res.ok) {
         applied++;
+        swapErrors.delete(r.destaque); // o erro era de outra URL do slot
         failedUrls.add(r.url);
         result.actions.push(r);
       } else {
