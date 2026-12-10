@@ -29,6 +29,7 @@
  *   "location": "...",
  *   "category": "factual|attribution|numeric|ortografico|data|version_inconsistency|factual_synthetic",
  *   "correct_value": "...",
+ *   "wrong_value": "... (opcional)",
  *   "reveal": "..."
  * }
  * ```

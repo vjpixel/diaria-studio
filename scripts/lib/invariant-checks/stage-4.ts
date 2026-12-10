@@ -519,7 +519,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   {
     id: "no-duplicate-urls-vs-past-editions",
     description:
-      "URL editorial de 02-reviewed.md repetida contra os últimos ~30 dias de edições (past-editions.md, #9955) — dedup do Stage 1 não vê itens inseridos/promovidos no gate (#8993, warning-only)",
+      "URL editorial de 02-reviewed.md repetida contra os últimos ~30 dias (#9955) e o histórico anterior (#15247) — dedup do Stage 1 não vê itens inseridos/promovidos no gate (#8993, warning-only)",
     source_issue: "#8993",
     stage: 4,
     run: checkNoDuplicateUrlsAgainstPastEditions,
