@@ -267,6 +267,9 @@ describe("replaceUnreadableHighlights — troca aplicada e re-download (#15131)"
     const internal = join(ed, "_internal");
     const approved = readJ(join(internal, "01-approved.json"));
     delete (approved as Record<string, unknown>).runners_up;
+    // Sem pool aproveitável: só os runners_up (que falham na troca) são candidatos.
+    approved.lancamento = [art(D1)];
+    approved.radar = [art(D3)];
     writeFileSync(join(internal, "01-approved.json"), JSON.stringify(approved), "utf8");
     const before = readFileSync(join(internal, "01-approved-capped.json"), "utf8");
     try {
@@ -276,13 +279,32 @@ describe("replaceUnreadableHighlights — troca aplicada e re-download (#15131)"
       assert.equal(r.actions.filter((a) => a.action === "replaced").length, 0, "troca que falhou não entra como feita");
       const nc = r.actions.find((a) => a.action === "no_candidate");
       assert.ok(nc && nc.destaque === 3 && nc.url === D3, "o slot fica registrado como sem troca");
-      assert.match(nc.reason, /troca por .*meet-muse.* falhou/);
+      assert.match(nc.reason, /troca por .*mittechreview.* falhou/);
       assert.ok(!r.notes.some((n) => /→/.test(n)), "a nota não descreve uma troca que não aconteceu");
       const log = JSON.parse(readFileSync(join(internal, UNREADABLE_HIGHLIGHTS_LOG), "utf8")) as { events: Array<{ action: string }> };
       assert.ok(!log.events.some((e) => e.action === "replaced"), "o log não grava 'replaced'");
       const gate = checkUnreadableHighlightFallback(ed);
       assert.equal(gate.length, 1, "o D3 com página não lida chega ao gate 4");
       assert.match(gate[0].message, /D3 sem a página lida/);
+    } finally {
+      rmSync(join(ed, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("troca que falha não é escolhida de novo: o candidato seguinte entra (#15248)", async () => {
+    const ed = setupDir({ d3Extra: { negative_impact: false } });
+    const internal = join(ed, "_internal");
+    const approved = readJ(join(internal, "01-approved.json"));
+    delete (approved as Record<string, unknown>).runners_up;
+    writeFileSync(join(internal, "01-approved.json"), JSON.stringify(approved), "utf8");
+    try {
+      // maxRounds 1: as duas trocas que falham (runners_up) não gastam o teto.
+      const r = await replaceUnreadableHighlights(ed, { fetchImpl: fakeFetch(["tecnoblog.net"]), maxRounds: 1 });
+      assert.equal(r.changed, true);
+      const urls = readJ(join(internal, "01-approved-capped.json")).highlights.map(urlOf);
+      assert.equal(urls[2], "https://ex.com/neutro");
+      assert.equal(r.actions.filter((a) => a.action === "replaced").length, 1);
+      assert.equal(r.actions.filter((a) => a.action === "no_candidate").length, 0);
     } finally {
       rmSync(join(ed, ".."), { recursive: true, force: true });
     }

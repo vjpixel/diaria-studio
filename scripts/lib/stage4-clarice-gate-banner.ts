@@ -44,7 +44,7 @@
  *   npx tsx scripts/lib/stage4-clarice-gate-banner.ts record --edition-dir DIR --via auto_approve [--edition AAMMDD]
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
@@ -147,6 +147,27 @@ export type ClariceGateVia = "painel" | "auto_approve" | "sentinel";
 /** Marcador de "o warn `gate_clarice_unavailable` desta edição já foi gravado" (#15170). */
 export const CLARICE_GATE_WARNED_REL = "_internal/04-clarice-gate-warned.json";
 
+/** Identidade de uma pendência (sem motivo nem horário, que mudam a cada retomada). */
+function pendingKey(v: InvariantViolation): string {
+  // No social a mensagem abre com a seção ("⚠️ d1: ..."); na newsletter há uma pendência só.
+  return v.rule === "social-clarice-pending" ? `${v.rule}:${stripWarnPrefix(v.message).split(":")[0]}` : v.rule;
+}
+
+/**
+ * #15248 — o marcador cobre as pendências atuais? Marcador antigo (sem a lista)
+ * conta como coberto; ilegível, não (avisar de novo é o lado seguro).
+ */
+function markerCoversPending(editionDir: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(resolve(editionDir, CLARICE_GATE_WARNED_REL), "utf8")) as { pending?: unknown };
+    if (!Array.isArray(raw.pending)) return true;
+    const warned = new Set(raw.pending);
+    return collectClaricePending(editionDir).every((v) => warned.has(pendingKey(v)));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * #15170 — grava o marcador depois de um warn `gate_clarice_unavailable`
  * (`via` = quem gravou: o `check` da apresentação ou um `ClariceGateVia`).
@@ -156,7 +177,7 @@ export function markClariceGateWarned(editionDir: string, via: ClariceGateVia | 
   try {
     const p = resolve(editionDir, CLARICE_GATE_WARNED_REL);
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, JSON.stringify({ via, at: now.toISOString() }) + "\n", "utf8");
+    writeFileSync(p, JSON.stringify({ via, at: now.toISOString(), pending: collectClaricePending(editionDir).map(pendingKey) }) + "\n", "utf8");
     return true;
   } catch {
     return false;
@@ -200,7 +221,8 @@ export function recordClariceGateUnavailable(
 
 /**
  * #15170 — rede do sentinel do Stage 4. Com a Clarice pendente e sem o
- * marcador (nenhum `check` nem `record` gravou o warn nesta edição), grava o
+ * marcador (nenhum `check` nem `record` gravou o warn nesta edição), ou com
+ * pendência que o marcador não lista (#15248), grava o
  * warn com `via: sentinel` e devolve o banner. Só no layout da diária
  * (`02-reviewed.md`). Nunca lança: o aviso não bloqueia o sentinel (#15133).
  */
@@ -210,7 +232,9 @@ export function ensureClariceGateWarnedOnSentinel(
 ): { outcome: "skipped" | "already-warned" | "clean" | "recorded" | "log-failed" | "error"; banner: string } {
   try {
     if (!existsSync(resolve(editionDir, "02-reviewed.md"))) return { outcome: "skipped", banner: "" };
-    if (existsSync(resolve(editionDir, CLARICE_GATE_WARNED_REL))) return { outcome: "already-warned", banner: "" };
+    if (existsSync(resolve(editionDir, CLARICE_GATE_WARNED_REL)) && markerCoversPending(editionDir)) {
+      return { outcome: "already-warned", banner: "" };
+    }
     const r = recordClariceGateUnavailable(editionDir, "sentinel", opts);
     if (r.banner === "") return { outcome: "clean", banner: "" };
     return { outcome: r.logged ? "recorded" : "log-failed", banner: r.banner };

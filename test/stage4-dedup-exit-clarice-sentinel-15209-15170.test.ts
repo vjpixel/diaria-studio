@@ -57,6 +57,11 @@ describe("#15209: exit do --preset dedup", () => {
     assert.equal(invariantExitCode([]), 0);
   });
 
+  it("#15248: `passed` do JSON acompanha o exit", () => {
+    const src = readFileSync(resolve(ROOT, "scripts/check-invariants.ts"), "utf8");
+    assert.match(src, /const passed = invariantExitCode\(violations, \{ preset: preset !== undefined \}\) === 0;/);
+  });
+
   it("o CLI usa o exit do preset", () => {
     const src = readFileSync(resolve(ROOT, "scripts/check-invariants.ts"), "utf8");
     assert.match(src, /process\.exit\(invariantExitCode\(violations, \{ preset: preset !== undefined \}\)\)/);
@@ -111,6 +116,21 @@ describe("#15170: sentinel do Stage 4 grava o aviso da Clarice que ninguém grav
       const again: RunLogEvent[] = [];
       assert.equal(warnClariceOnStage4Sentinel(dir, "261210", { log: (e) => again.push(e), out: () => {} }), "already-warned");
       assert.equal(again.length, 0);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it("#15248: pendência nova depois do aviso volta a ser registrada", () => {
+    const dir = tmpEdition();
+    try {
+      const logs: RunLogEvent[] = [];
+      writeFileSync(join(dir, CLARICE_GATE_WARNED_REL), JSON.stringify({ via: "check", pending: [] }));
+      markPending(dir);
+      assert.equal(ensureClariceGateWarnedOnSentinel(dir, { log: (e) => logs.push(e) }).outcome, "recorded");
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, CLARICE_GATE_WARNED_REL), "utf8")).pending, ["clarice-pending"]);
+      assert.equal(ensureClariceGateWarnedOnSentinel(dir, { log: (e) => logs.push(e) }).outcome, "already-warned");
+      assert.equal(logs.length, 1);
     } finally {
       cleanup(dir);
     }

@@ -60,3 +60,9 @@ describe("#15181 — fluxo-anuncios-email.service no sweep de units falhas", () 
     assert.match(finding.body, /#15181/);
   });
 });
+
+it("#15248: o corpo da issue cita só a issue da própria unit extra", () => {
+  const body = toAlarmFinding("fluxo-anuncios-email.service").body;
+  assert.match(body, /#15181/);
+  assert.doesNotMatch(body, /#14475/);
+});

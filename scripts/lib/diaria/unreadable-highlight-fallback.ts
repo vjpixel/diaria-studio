@@ -170,6 +170,13 @@ export interface FallbackInput {
   sourcesDir: string;
   /** URLs que já falharam nesta execução (destaques trocados em rodada anterior). */
   failedUrls?: ReadonlySet<string>;
+  /** Substitutos cuja troca falhou (`candidateKey`), pulados sem marcar o domínio como falho (#15248). */
+  failedSwaps?: ReadonlySet<string>;
+}
+
+/** Chave de um candidato: o bucket entra porque a mesma URL pode servir a partir de outro. @pure */
+export function candidateKey(bucket: string, url: string): string {
+  return `${bucket}|${urlKey(url)}`;
 }
 
 /** Buckets do capped que saem na edição (contam no limite por domínio, #5735). */
@@ -246,8 +253,9 @@ export function planUnreadableHighlightFallback(input: FallbackInput): Unreadabl
       continue;
     }
     const negativeRequired = isNegative(h) && !finalSlots.some((x, j) => j !== pos && isNegative(x));
-    const pick = candidates.find(({ item }) => {
+    const pick = candidates.find(({ bucket, item }) => {
       const u = itemUrl(item);
+      if (input.failedSwaps?.has(candidateKey(bucket, u))) return false;
       if (!u || used.has(urlKey(u)) || failedKeys.has(urlKey(u))) return false;
       if (failedHosts.has(hostOf(u))) return false;
       if (isDemotedElsewhere(item)) return false;
