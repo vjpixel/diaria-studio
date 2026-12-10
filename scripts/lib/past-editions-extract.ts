@@ -382,6 +382,82 @@ export function extractPastUrlsUnbounded(md: string): Set<string> {
 }
 
 /**
+ * #15183: linha de item de um `02-reviewed.md` — destaque (`**[título](url)**`)
+ * ou item de lista (`* [título](url) - Fonte` / `- [título](url)`). Link
+ * inline no meio de parágrafo (intro, CTA, "Aprofunde:" em prosa) fica de fora:
+ * só o link que abre a linha é o item publicado.
+ */
+const REVIEWED_ITEM_LINE_RE = /^\s*(?:\*\*|[*-]\s+(?:\*\*)?)\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/;
+
+/** Pure (#15183): URLs canônicas dos itens de um `02-reviewed.md`. */
+export function readReviewedItemUrls(md: string): string[] {
+  const out: string[] = [];
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.match(REVIEWED_ITEM_LINE_RE);
+    if (m) out.push(canonicalize(m[1]));
+  }
+  return out;
+}
+
+/**
+ * #15183: URLs publicadas ANTES da janela de dedup (`days` dias antes de
+ * `referenceAammdd`), em todo o histórico disponível: seções antigas de
+ * `past-editions.md` e o `02-reviewed.md` de cada pasta local de edição.
+ * Mapa URL canônica → AAMMDD da publicação mais recente fora da janela.
+ *
+ * Por que existe: `past-editions.md` é truncado em `dedupEditionCount` (35)
+ * edições, e o bloqueio de URL repetida (#9955) olha só os últimos
+ * `DEDUP_URL_WINDOW_DAYS`. Um link cuja página bloqueia robô volta com a data
+ * que o researcher inventou (`date_unverified`), passa na janela de data e,
+ * publicado há mais de 30 dias, o dedup não o alcança — caso
+ * `openai.com/index/introducing-gpt-6-sol-and-luna/` (D2 da 260923, de volta
+ * em 261110, 261207 e 261210). Notícia publicada fora da janela de 30 dias já
+ * está muito além da janela de data de qualquer bucket, então URL exata ali é
+ * sempre item velho; dentro da janela as regras do #9955/#12193 seguem iguais.
+ *
+ * Sem `referenceAammdd` válido devolve vazio (o dedup recusa rodar sem a
+ * edição corrente, #13546). Fail-soft: pasta ilegível é pulada.
+ */
+export function extractPublishedUrlsBeforeWindow(
+  md: string,
+  editionsDir: string,
+  days: number = DEDUP_URL_WINDOW_DAYS,
+  referenceAammdd?: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!referenceAammdd) return out;
+  const cutoff = cutoffAammdd(referenceAammdd, days);
+  if (!cutoff) return out;
+  const record = (url: string, aammdd: string): void => {
+    const prev = out.get(url);
+    if (!prev || aammdd > prev) out.set(url, aammdd);
+  };
+
+  const sectionRe = /^## \d{2}(\d{2})-(\d{2})-(\d{2})/m;
+  for (const section of md.split(/\n(?=## \d{4}-\d{2}-\d{2})/)) {
+    const dm = section.match(sectionRe);
+    if (!dm) continue;
+    const aammdd = `${dm[1]}${dm[2]}${dm[3]}`;
+    if (aammdd >= cutoff) continue;
+    for (const u of urlsOfSection(section)) record(u, aammdd);
+  }
+
+  if (existsSync(editionsDir)) {
+    for (const [aammdd, dir] of enumerateEditionDirs(editionsDir)) {
+      if (!isValidEditionDir(aammdd) || aammdd >= cutoff) continue;
+      const reviewedPath = resolve(dir, "02-reviewed.md");
+      if (!existsSync(reviewedPath)) continue;
+      try {
+        for (const u of readReviewedItemUrls(readFileSync(reviewedPath, "utf8"))) record(u, aammdd);
+      } catch {
+        // arquivo ilegível — fail-soft, igual aos demais extratores
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * #13866: URLs publicadas POR EDIÇÃO (AAMMDD da seção `## AAAA-MM-DD`), sem
  * janela. O filtro do #13846 em `readApprovedTitles` precisa ser por edição:
  * com o conjunto global, uma edição presente no disco e AUSENTE do
