@@ -35,5 +35,9 @@ describe("corte: texto editado à mão depois do 'pode publicar' (#15245)", () =
   it("autorização anterior ao #15245 (sem text_sha256) segue valendo", () => {
     const legacy = { ...approved, publish_confirmed_content: CONTENT };
     assert.equal(corteRunAuthorizationError(legacy, ["instagram"], CONTENT), null);
+    // reconfirmar grava o hash que faltava
+    const again = withCortePublishAuthorization(legacy, ["instagram"], CONTENT, "2026-11-02T21:00:00.000Z");
+    assert.equal(again.changed, true);
+    assert.ok(again.spec.publish_confirmed_content?.text_sha256);
   });
 });

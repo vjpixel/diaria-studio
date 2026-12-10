@@ -737,7 +737,8 @@ export function withCortePublishAuthorization(
   const revokedBefore = corteRevokedDestinations(spec);
   const revokedLeft = [...revokedBefore.filter((d) => !next.includes(d)), ...dropped.filter((d) => !revokedBefore.includes(d))];
   const revokedSame = revokedLeft.length === revokedBefore.length && revokedLeft.every((d) => revokedBefore.includes(d));
-  if (sameContent && next.length === base.length && revokedSame) return { spec, changed: false };
+  // #15245: autorização anterior sem text_sha256 é regravada na reconfirmação.
+  if (sameContent && next.length === base.length && revokedSame && spec.publish_confirmed_content?.text_sha256 !== undefined) return { spec, changed: false };
   let revocation: Partial<CorteSpec> = {};
   if (revokedLeft.length) {
     // Destino antigo derrubado aqui caiu por conteúdo; misturado com uma queda `plan`, vale o mais restrito.
@@ -853,7 +854,7 @@ export function planCorteAuthorizationRestore(
   const revoked = corteRevokedDestinations(spec);
   if (!revoked.length) return { ok: false, reason: 'nenhum "pode publicar" derrubado a restaurar' };
   if (spec.publish_revoked_reason_kind !== "plan") {
-    return { ok: false, reason: 'o "pode publicar" caiu porque o vídeo ou a capa mudou: o --update-scheduled não o devolve; dê o "pode publicar" explícito com --publish --confirm-publish (sem --update-scheduled)' };
+    return { ok: false, reason: 'o "pode publicar" caiu porque o vídeo, a capa ou o texto aprovado mudou: o --update-scheduled não o devolve; dê o "pode publicar" explícito com --publish --confirm-publish (sem --update-scheduled)' };
   }
   const destinations = revoked.filter((d) => known.has(d) && (!only || only.includes(d)));
   if (!destinations.length) return { ok: false, reason: `nenhum destino derrubado (${revoked.join(", ")}) está na config atual${only ? " e no --only desta rodada" : ""}` };
