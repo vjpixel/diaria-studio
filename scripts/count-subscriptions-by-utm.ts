@@ -34,6 +34,7 @@
  * Flags:
  *   --source <nome>   Filtra para exibir detalhes só de uma fonte específica.
  *   --json            Emite o resultado como JSON (stdout) para uso em pipelines.
+ *   --sem-cursos      Não lê a conta Kit dos cursos (#15012, ver abaixo).
  *
  * ## Saída
  *
@@ -48,10 +49,27 @@
  * Chave `__none__` = valor ausente/vazio, nos três mapas. `--json` ignora
  * `--source`: o resultado sai inteiro (o filtro só vale para a tabela).
  *
+ * ## Conta Kit dos cursos (#15012)
+ *
+ * As inscrições na aula (`/evento/delegueclaude`) vão para a conta Kit dos
+ * CURSOS, não para a da diária. Depois da contagem da diária (os campos de
+ * topo acima, inalterados), o script lê os forms de `platform.config.json` →
+ * `kit_cursos.utm_forms` com a key de `kit_cursos.api_key_env`
+ * (`KIT_CURSOS_API_KEY`) e conta cada form À PARTE, com a UTM tirada de
+ * `referrer_utm_parameters` (reserva: a query string do `referrer`). No JSON,
+ * em `kit_cursos: { status: "ok"|"skipped"|"error", reason?, forms: [{
+ * account: "kit-cursos", form_id, label, counts, campaignCounts,
+ * mediumCounts, total, fetched_at }] }`. Conta todo inscrito do form
+ * (`status=all`), inclusive quem cancelou depois: o que se mede é inscrição.
+ * `--sem-cursos` pula essa leitura. Key ausente = aviso no stderr e
+ * `status: "skipped"` (sai 0); erro de API ou de config = `status: "error"`
+ * e exit 1, com a contagem da diária já impressa.
+ *
  * Env:
  *   BEEHIIV_API_KEY           obrigatório
  *   BEEHIIV_PUBLICATION_ID    opcional — fallback p/ platform.config.json
  *   BEEHIIV_API_URL           opcional — override para tests
+ *   KIT_CURSOS_API_KEY        opcional — conta Kit dos cursos (#15012)
  *
  * Exit codes: 0=sucesso, 1=erro de API, 2=config inválida.
  */
@@ -59,8 +77,15 @@
 import "dotenv/config";
 import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { isMainModule } from "./lib/cli-args.ts";
-import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
+import { listAllFormSubscribers, listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import type { KitConfig } from "./lib/kit-config.ts";
+import {
+  extractFormSubscriberUtm,
+  loadKitCursosConfig,
+  resolveKitCursosApiKey,
+  type KitCursosConfig,
+  type KitFormSubscriberReferrer,
+} from "./lib/kit-cursos-utm.ts";
 import { resolveNewsletterSubscriberBackend } from "./lib/shared/newsletter-subscriber-source.ts";
 
 const BEEHIIV_API = beehiivApiBase(); // #2834/#2850: base URL centralizada em lib/beehiiv-config.ts
@@ -176,12 +201,16 @@ export function aggregateByUtmSourceMedium(
  *
  * @pure testável sem I/O
  */
-export function formatCountsTable(counts: Record<string, number>, total: number): string {
+export function formatCountsTable(
+  counts: Record<string, number>,
+  total: number,
+  keyLabel = "utm_source", // #15012: a tabela da conta dos cursos rotula o triplo
+): string {
   const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   if (rows.length === 0) return "(nenhum assinante encontrado)";
 
-  const maxKeyLen = Math.max(...rows.map(([k]) => k.length), "utm_source".length);
-  const header = `${"utm_source".padEnd(maxKeyLen)}  assinantes  %`;
+  const maxKeyLen = Math.max(...rows.map(([k]) => k.length), keyLabel.length);
+  const header = `${keyLabel.padEnd(maxKeyLen)}  assinantes  %`;
   const sep = "-".repeat(header.length);
   const lines = [header, sep];
 
@@ -393,12 +422,114 @@ export function fetchByBackend(
 }
 
 // ---------------------------------------------------------------------------
+// Conta Kit dos cursos (#15012) — inscrições da aula, contadas por form
+// ---------------------------------------------------------------------------
+
+/** Contagem de um form: os mapas da diária + o triplo source/medium/campaign. */
+export interface FormUtmCountResult extends UtmCountResult {
+  /** `"{source}/{medium}/{campaign}"` normalizados → inscritos. */
+  tripleCounts: Record<string, number>;
+}
+
+/** Contagem de um form da conta dos cursos, rotulada pela conta e pelo form. */
+export interface KitCursosFormResult extends FormUtmCountResult {
+  account: "kit-cursos";
+  form_id: number;
+  label: string;
+}
+
+export type KitCursosResult =
+  | { status: "ok"; forms: KitCursosFormResult[] }
+  | { status: "skipped"; reason: string; forms: KitCursosFormResult[] }
+  | { status: "error"; reason: string; forms: KitCursosFormResult[] };
+
+/**
+ * Agrega os inscritos de um form pela UTM do `referrer` (#15012), com as
+ * mesmas funções e a mesma normalização (`__none__`) da conta da diária.
+ *
+ * @pure dado `fetchedAt`
+ */
+export function aggregateFormSubscribers(
+  subs: KitFormSubscriberReferrer[],
+  fetchedAt: string = new Date().toISOString(),
+): FormUtmCountResult {
+  const flattened = subs.map((s) => ({ ...extractFormSubscriberUtm(s) }) as Record<string, unknown>);
+  const tripleCounts: Record<string, number> = {};
+  for (const u of flattened) {
+    const k = ["utm_source", "utm_medium", "utm_campaign"].map((f) => normalizeUtmValue(u[f])).join("/");
+    tripleCounts[k] = (tripleCounts[k] ?? 0) + 1;
+  }
+  return {
+    tripleCounts,
+    counts: aggregateByUtmSource(flattened),
+    campaignCounts: aggregateByUtmCampaign(flattened),
+    mediumCounts: aggregateByUtmSourceMedium(flattened),
+    total: flattened.length,
+    fetched_at: fetchedAt,
+  };
+}
+
+/**
+ * Lê os forms de `kit_cursos.utm_forms` e conta cada um. Nunca lança: key
+ * ausente sai `skipped`; config inválida ou erro de API saem `error` com o
+ * motivo (e os forms que já tinham sido lidos). Dependências injetáveis para
+ * teste sem rede.
+ */
+export async function fetchKitCursosForms(
+  deps: {
+    loadConfig?: () => KitCursosConfig;
+    env?: Record<string, string | undefined>;
+    listForm?: (formId: number, apiKey: string) => Promise<KitFormSubscriberReferrer[]>;
+  } = {},
+): Promise<KitCursosResult> {
+  let cfg: KitCursosConfig;
+  try {
+    cfg = (deps.loadConfig ?? loadKitCursosConfig)();
+  } catch (e) {
+    return { status: "error", reason: (e as Error).message, forms: [] };
+  }
+  const key = resolveKitCursosApiKey(cfg, deps.env ?? process.env);
+  if (!key.ok) return { status: "skipped", reason: key.reason, forms: [] };
+  const listForm =
+    deps.listForm ??
+    ((formId: number, apiKey: string) => listAllFormSubscribers(formId, { apiKey }, { status: "all" }));
+  const forms: KitCursosFormResult[] = [];
+  for (const f of cfg.forms) {
+    try {
+      const subs = await listForm(f.id, key.apiKey);
+      forms.push({ account: "kit-cursos", form_id: f.id, label: f.label, ...aggregateFormSubscribers(subs) });
+    } catch (e) {
+      return { status: "error", reason: `form ${f.id} (${f.label}): ${String(e)}`, forms };
+    }
+  }
+  return { status: "ok", forms };
+}
+
+/**
+ * Tabela por form da conta dos cursos: `utm_source / utm_medium / utm_campaign`
+ * com a contagem, maior primeiro. O triplo é a unidade porque é ele que separa
+ * NexTags (`instagram/nextags/aula-delegueclaude`) de anúncio e de e-mail.
+ *
+ * @pure
+ */
+export function formatKitCursosSection(result: KitCursosResult): string {
+  const lines: string[] = ["", "=== conta Kit dos cursos (separada da diária) ==="];
+  if (result.status !== "ok") lines.push(`[${result.status}] ${result.reason}`);
+  for (const f of result.forms) {
+    lines.push("", `form ${f.form_id} — ${f.label} (${f.total} inscritos)`);
+    lines.push(formatCountsTable(f.tripleCounts, f.total, "source/medium/campaign"));
+  }
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
 // CLI guard
 // ---------------------------------------------------------------------------
 
 if (isMainModule(import.meta.url)) {
   const args = process.argv.slice(2);
   const jsonMode = args.includes("--json");
+  const semCursos = args.includes("--sem-cursos");
   const sourceIdx = args.indexOf("--source");
   const filterSource = sourceIdx >= 0 ? args[sourceIdx + 1] : null;
 
@@ -408,15 +539,17 @@ if (isMainModule(import.meta.url)) {
   // studio-utms.ts já ramifica corretamente por resolveNewsletterSubscriberBackend
   // — este bloco passa a seguir o mesmo padrão.
   const backend = resolveNewsletterSubscriberBackend();
-  const resultPromise: Promise<UtmCountResult> = fetchByBackend(backend);
 
-  resultPromise
-    .then((result) => {
-      if (jsonMode) {
-        process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-        return;
-      }
+  const main = async (): Promise<void> => {
+    const result = await fetchByBackend(backend);
+    // #15012: a conta Kit dos cursos (inscrições da aula) vem depois e à parte;
+    // nunca entra nos campos de topo, que seguem sendo só a diária.
+    const cursos = semCursos ? null : await fetchKitCursosForms();
 
+    if (jsonMode) {
+      const out = cursos ? { ...result, kit_cursos: cursos } : result;
+      process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+    } else {
       const counts = filterSource
         ? Object.fromEntries(
             Object.entries(result.counts).filter(([k]) => k === normalizeUtmValue(filterSource)),
@@ -424,7 +557,7 @@ if (isMainModule(import.meta.url)) {
         : result.counts;
 
       process.stderr.write(
-        `\n[count-subscriptions-by-utm] Resultado (fetched_at=${result.fetched_at})\n\n`,
+        `\n[count-subscriptions-by-utm] Resultado da conta da diária (fetched_at=${result.fetched_at})\n\n`,
       );
       process.stdout.write(formatCountsTable(counts, result.total) + "\n");
 
@@ -433,10 +566,20 @@ if (isMainModule(import.meta.url)) {
       process.stderr.write(
         `\n[count-subscriptions-by-utm] via clarice: ${mensal} (${pct}% do total de ${result.total})\n`,
       );
-    })
-    .catch((err) => {
-      process.stderr.write(`[count-subscriptions-by-utm] ERRO: ${String(err)}\n`);
-      // #9911: exitCode, não process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
+      if (cursos) process.stdout.write(formatKitCursosSection(cursos) + "\n");
+    }
+
+    if (cursos?.status === "skipped") {
+      process.stderr.write(`[count-subscriptions-by-utm] AVISO (conta dos cursos): ${cursos.reason}\n`);
+    } else if (cursos?.status === "error") {
+      process.stderr.write(`[count-subscriptions-by-utm] ERRO (conta dos cursos): ${cursos.reason}\n`);
       process.exitCode = 1;
-    });
+    }
+  };
+
+  main().catch((err) => {
+    process.stderr.write(`[count-subscriptions-by-utm] ERRO: ${String(err)}\n`);
+    // #9911: exitCode, não process.exit — no Windows (Node 24) o exit logo após um fetch sai 127.
+    process.exitCode = 1;
+  });
 }

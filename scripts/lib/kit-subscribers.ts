@@ -75,6 +75,11 @@ export interface KitSubscriberSummary {
   /** Só presente quando a chamada pediu `include[]=attribution` — ver
    *  `KitSubscriberAttribution`. */
   attribution?: KitSubscriberAttribution;
+  /** Só em `GET /v4/forms/{id}/subscribers` (conferido ao vivo em 09/12/2026,
+   *  #15012): o `referrer` enviado no POST do form e a UTM que o Kit derivou
+   *  dele (string vazia quando ausente). Lido por `scripts/lib/kit-cursos-utm.ts`. */
+  referrer?: string | null;
+  referrer_utm_parameters?: Partial<Record<"source" | "medium" | "campaign" | "term" | "content", string | null>> | null;
 }
 
 export async function listKitSubscribersPage(

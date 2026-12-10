@@ -357,6 +357,20 @@ Por quê:
 - **Assinantes por origem:** novos assinantes no Kit com
   `utm_medium=nextags`, contados por `scripts/count-subscriptions-by-utm.ts`
   (ou o `/utms` do Studio), na janela de teste.
+- **Inscrições na AULA (#15012):** a inscrição em `/evento/delegueclaude` vai
+  para o form `10285964` da conta Kit dos CURSOS, não para a conta da diária,
+  então não entra na contagem de assinantes acima. O mesmo
+  `npx tsx scripts/count-subscriptions-by-utm.ts` (ou `--json`, campo
+  `kit_cursos`) lê, depois da diária e numa tabela à parte, os forms de
+  `platform.config.json` → `kit_cursos.utm_forms` com a
+  `KIT_CURSOS_API_KEY`. A UTM sai do `referrer` que a página manda no POST
+  (a URL com a query string, ou as UTMs guardadas pelo quiz), lida em
+  `referrer_utm_parameters` com a query string do `referrer` de reserva. A
+  linha `instagram/nextags/aula-delegueclaude` (ou `tiktok/...`) é a
+  inscrição vinda da DM; quem passou pelo quiz antes chega com a UTM do quiz
+  (`.../quiz-nivel-ia`). Conta todo inscrito do form, inclusive quem
+  cancelou depois. Sem a key, o script avisa no stderr e segue só com a
+  diária; `--sem-cursos` pula essa leitura.
 - **Leads:** contatos novos criados pela automação na NexTags (dado do painel,
   lido pelo editor). A razão assinantes/leads mostra se a DM converte.
 - **CAC mensal:** R$ 147 dividido pelos assinantes `nextags` de 30 dias. Não
