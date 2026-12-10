@@ -12,10 +12,14 @@
  *     `utm_campaign` próprio e URL montada sobre a página do quiz.
  *  3. As superfícies novas não viram drift `sem_conversao` quando aplicadas:
  *     o quiz não leva ao cadastro da diária.
- *  4. Troca TEMPORÁRIA do link principal das bios (Instagram, Facebook,
- *     Threads, X, LinkedIn, TikTok, Apoia.se) até 17/12/2026, decisão do
- *     editor no comentário de 10/12 da issue; as superfícies permanentes
- *     continuam no inventário, intactas.
+ *  4. Bios das redes (decisões do editor de 10/12): nas que aceitam vários
+ *     links (Instagram, Threads, Facebook) o quiz é link ADICIONAL e
+ *     permanente; nas de campo único (X, TikTok, LinkedIn, Apoia.se) o link
+ *     principal troca para o quiz até 17/12/2026. As superfícies permanentes
+ *     de assinatura continuam no inventário, intactas.
+ *  5. `validUntil` é lido: passado o dia, `computeDrift` acusa `vencida`.
+ *  6. O `/utms` mostra a URL que vai no painel (Apoia.se: só `utm_source`).
+ *  7. Link "Aula Delegue ao Claude" do YouTube com UTM, até 17/12.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -30,13 +34,16 @@ import {
   QUIZ_BIO_SWAP_UNTIL,
   QUIZ_NIVEL_IA_PATH,
   QUIZ_NIVEL_IA_URL,
+  DELEGUECLAUDE_AULA_URL,
   UTM_EMITTERS,
+  buildExternalSurfaceLiveUrl,
   buildExternalSurfaceUrl,
   findExternalUtmSurface,
   findUtmEmitter,
 } from "../scripts/lib/shared/utm-registry.ts";
 import { buildIndexHtml, homeQuizUrl, renderHomeQuizSection } from "../scripts/lib/site-home-page.ts";
 import { computeDrift } from "../scripts/studio-ui/studio-utms.ts";
+import type { ExternalUtmSurface } from "../scripts/lib/shared/utm-registry.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -120,7 +127,7 @@ describe("#15179 — superfícies externas do quiz (YouTube e Linktree)", () => 
     for (const s of [youtube, linktree]) {
       assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM);
       assert.equal(s.status, "ativo");
-      assert.equal(s.appliedAt, undefined, "ainda não aplicada no painel");
+      assert.equal(s.appliedAt, s.id === "perfil-youtube-quiz" ? "2026-12-09" : undefined);
       assert.equal(s.noSignupExpected, true);
       assert.equal(s.baseUrl, QUIZ_NIVEL_IA_URL);
     }
@@ -168,25 +175,56 @@ describe("#15179 — superfícies externas do quiz (YouTube e Linktree)", () => 
   });
 });
 
-const SWAP_URLS: Record<string, string> = {
+const ADDITIONAL_URLS: Record<string, string> = {
   "perfil-instagram-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=instagram&utm_medium=bio&utm_campaign=perfil-instagram-quiz",
   "perfil-facebook-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=facebook&utm_medium=bio&utm_campaign=perfil-facebook-quiz",
   "perfil-threads-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=threads&utm_medium=bio&utm_campaign=perfil-threads-quiz",
+  // Perfil pessoal do editor no Facebook: URL já no ar, tem que bater exatamente.
+  "perfil-facebook-vjpixel-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=facebook-vjpixel&utm_medium=bio&utm_campaign=perfil-facebook-vjpixel-quiz",
+};
+
+/** Aplicadas e conferidas no ar em 09/12/2026. */
+const APPLIED_2026_12_09 = [
+  "perfil-facebook-quiz",
+  "perfil-threads-quiz",
+  "perfil-facebook-vjpixel-quiz",
+  "perfil-youtube-quiz",
+  "perfil-youtube-aula",
+];
+
+const SWAP_URLS: Record<string, string> = {
   "perfil-twitter-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter-quiz",
   "perfil-linkedin-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=linkedin&utm_medium=bio&utm_campaign=perfil-linkedin-quiz",
   "perfil-tiktok-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=tiktok&utm_medium=bio&utm_campaign=perfil-tiktok-quiz",
-  "perfil-apoiase-quiz":
-    "https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz&utm_medium=bio&utm_campaign=perfil-apoiase-quiz",
+  // Valor colado: o Apoia.se trunca no `&` (buildExternalSurfaceLiveUrl).
+  "perfil-apoiase-quiz": "https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz",
 };
 
-describe("#15179 — troca temporária do link principal das bios até 17/12", () => {
-  it("cada rede tem a superfície quiz com a URL exata e a data de remoção", () => {
+const YOUTUBE_AULA_URL =
+  "https://diar.ia.br/evento/delegueclaude?utm_source=youtube&utm_medium=bio&utm_campaign=perfil-youtube-aula";
+
+describe("#15179 — quiz nas bios das redes", () => {
+  it("redes multi-link: quiz como link adicional e permanente", () => {
+    for (const [id, url] of Object.entries(ADDITIONAL_URLS)) {
+      const s = findExternalUtmSurface(id);
+      assert.ok(s, `${id} ausente`);
+      assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM, id);
+      assert.equal(s.campaign, id, id);
+      assert.equal(s.validUntil, undefined, `${id} é permanente`);
+      assert.equal(s.noSignupExpected, true, id);
+      assert.equal(s.appliedAt, APPLIED_2026_12_09.includes(id) ? "2026-12-09" : undefined, id);
+      assert.equal(buildExternalSurfaceLiveUrl(s), url, id);
+    }
+  });
+
+  it("redes de campo único: troca temporária até 17/12", () => {
     assert.equal(QUIZ_BIO_SWAP_UNTIL, "2026-12-17");
     for (const [id, url] of Object.entries(SWAP_URLS)) {
       const s = findExternalUtmSurface(id);
@@ -196,11 +234,20 @@ describe("#15179 — troca temporária do link principal das bios até 17/12", (
       assert.equal(s.validUntil, QUIZ_BIO_SWAP_UNTIL, id);
       assert.equal(s.noSignupExpected, true, id);
       assert.equal(s.appliedAt, undefined, id);
-      assert.equal(buildExternalSurfaceUrl(s), url, id);
+      assert.equal(buildExternalSurfaceLiveUrl(s), url, id);
     }
   });
 
-  it("as superfícies permanentes continuam intactas (são elas que voltam em 18/12)", () => {
+  it("appliedAt de 09/12/2026 nas superfícies já no ar, e só nelas entre as do quiz", () => {
+    for (const id of APPLIED_2026_12_09) {
+      assert.equal(findExternalUtmSurface(id)?.appliedAt, "2026-12-09", id);
+    }
+    for (const id of ["perfil-instagram-quiz", "perfil-linktree-pixel-quiz", ...Object.keys(SWAP_URLS)]) {
+      assert.equal(findExternalUtmSurface(id)?.appliedAt, undefined, id);
+    }
+  });
+
+  it("as superfícies permanentes de assinatura continuam intactas", () => {
     for (const id of ["perfil-instagram", "perfil-facebook", "perfil-threads", "perfil-twitter", "perfil-tiktok", "perfil-apoiase"]) {
       const s = findExternalUtmSurface(id);
       assert.ok(s, id);
@@ -213,22 +260,106 @@ describe("#15179 — troca temporária do link principal das bios até 17/12", (
     assert.equal(li?.medium, "organic_social");
   });
 
-  it("Apoia.se: só o utm_source chega, e ele é exclusivo da troca", () => {
+  it("Apoia.se: utm_source exclusivo da troca e drift por source", () => {
     const s = findExternalUtmSurface("perfil-apoiase-quiz");
     assert.ok(s);
     assert.equal(s.driftKey, "source");
-    const live = new URL(QUIZ_NIVEL_IA_URL);
-    live.searchParams.set("utm_source", s.source);
-    assert.equal(live.toString(), "https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz");
     assert.equal(EXTERNAL_UTM_SURFACES.filter((x) => x.source === s.source).length, 1);
   });
 
-  it("documentadas como temporárias na tabela", () => {
+  it("tabela da doc: multi-link permanentes, campo único marcado como temporário", () => {
     const doc = readFileSync(resolve(ROOT, "docs/utm-superficies-externas.md"), "utf8");
+    const row = (id: string) => doc.split("\n").find((l) => l.startsWith("|") && l.includes(`\`${id}\``));
     for (const id of Object.keys(SWAP_URLS)) {
-      const line = doc.split("\n").find((l) => l.startsWith("|") && l.includes(`\`${id}\``));
+      const line = row(id);
       assert.ok(line, `${id} fora da tabela`);
       assert.match(line, /até 17\/12\/2026; em 18\/12 volta ao link de assinatura/, id);
     }
+    for (const id of Object.keys(ADDITIONAL_URLS)) {
+      const line = row(id);
+      assert.ok(line, `${id} fora da tabela`);
+      assert.doesNotMatch(line, /até 17\/12/, `${id} é permanente`);
+    }
+    assert.ok(row("perfil-youtube-aula"), "perfil-youtube-aula fora da tabela");
+  });
+});
+
+describe("#15179 — link da aula no YouTube", () => {
+  it("perfil-youtube-aula com UTM, base na aula e validade até 17/12", () => {
+    const s = findExternalUtmSurface("perfil-youtube-aula");
+    assert.ok(s);
+    assert.equal(s.source, "youtube");
+    assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM);
+    assert.equal(s.campaign, "perfil-youtube-aula");
+    assert.equal(s.baseUrl, DELEGUECLAUDE_AULA_URL);
+    assert.equal(s.validUntil, QUIZ_BIO_SWAP_UNTIL);
+    assert.equal(s.noSignupExpected, true);
+    assert.equal(buildExternalSurfaceLiveUrl(s), YOUTUBE_AULA_URL);
+    assert.equal(NEXTAGS_KEYWORD_LINKS.aula.path, "/evento/delegueclaude");
+  });
+});
+
+describe("#15179 — drift `vencida` (validUntil lido)", () => {
+  const temp: ExternalUtmSurface = {
+    id: "t-quiz",
+    label: "T — quiz",
+    source: "twitter",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: "perfil-twitter-t",
+    panelUrl: "https://x.com/settings/profile",
+    field: "Website",
+    description: "d",
+    status: "ativo",
+    noSignupExpected: true,
+    validUntil: "2026-12-17",
+  };
+
+  it("no último dia ainda não venceu", () => {
+    const f = computeDrift([], {}, { externals: [temp], todayBrt: "2026-12-17" });
+    assert.deepEqual(f, []);
+  });
+
+  it("no dia seguinte vira `vencida`, mesmo com noSignupExpected e sem appliedAt", () => {
+    const f = computeDrift([], {}, { externals: [temp], todayBrt: "2026-12-18" });
+    assert.equal(f.length, 1);
+    assert.equal(f[0].kind, "vencida");
+    assert.equal(f[0].key, "t-quiz");
+    assert.match(f[0].detail, /2026-12-17/);
+  });
+
+  it("aplicada e vencida: acusa vencida, e só uma vez", () => {
+    const f = computeDrift([], {}, { externals: [{ ...temp, appliedAt: "2026-12-10" }], todayBrt: "2026-12-20" });
+    assert.deepEqual(f.map((x) => x.kind), ["vencida"]);
+  });
+
+  it("aposentada depois da data não acusa nada", () => {
+    const f = computeDrift([], {}, { externals: [{ ...temp, status: "aposentado" }], todayBrt: "2026-12-20" });
+    assert.deepEqual(f, []);
+  });
+
+  it("todas as temporárias do inventário vencem em 18/12 e nenhuma antes", () => {
+    const before = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-17", campaignCounts: {} });
+    assert.deepEqual(before.filter((x) => x.kind === "vencida"), []);
+    const after = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-18", campaignCounts: {} });
+    assert.deepEqual(
+      after.filter((x) => x.kind === "vencida").map((x) => x.key).sort(),
+      [...Object.keys(SWAP_URLS), "perfil-youtube-aula"].sort(),
+    );
+  });
+
+  it("a tela do /utms sabe rotular `vencida`", () => {
+    const js = readFileSync(resolve(ROOT, "scripts/studio-ui/public/utms.js"), "utf8");
+    assert.match(js, /f\.kind === "vencida"/);
+  });
+});
+
+describe("#15179 — URL mostrada no /utms é a que vai no painel", () => {
+  it("driftKey source leva só o utm_source; as demais, os 3 parâmetros", () => {
+    const ap = findExternalUtmSurface("perfil-apoiase");
+    assert.ok(ap);
+    assert.equal(buildExternalSurfaceLiveUrl(ap), "https://diar.ia.br/?utm_source=apoiase");
+    const yt = findExternalUtmSurface("perfil-youtube");
+    assert.ok(yt);
+    assert.equal(buildExternalSurfaceLiveUrl(yt), buildExternalSurfaceUrl(yt));
   });
 });

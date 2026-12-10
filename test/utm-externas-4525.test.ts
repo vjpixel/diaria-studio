@@ -163,7 +163,7 @@ describe("#4525 — inventário das superfícies externas", () => {
     assert.equal(podcast.campaign, buildExternalSurfaceCampaign("youtube", "podcast"));
     assert.equal(podcast.appliedAt, "2026-11-03");
     const yt = EXTERNAL_UTM_SURFACES.filter((s) => s.source === "youtube");
-    assert.deepEqual(yt.map((s) => s.campaign).sort(), ["perfil-youtube", "perfil-youtube-podcast", "perfil-youtube-quiz"]);
+    assert.deepEqual(yt.map((s) => s.campaign).sort(), ["perfil-youtube", "perfil-youtube-aula", "perfil-youtube-podcast", "perfil-youtube-quiz"]);
   });
 
   it("nenhum utm_campaign externo colide com padrão de emissor de código", () => {
@@ -475,6 +475,9 @@ describe("#4525 — snapshot de /api/utms", () => {
     assert.equal(ig.campaignSubscribers, 5, "por utm_campaign — o sinal desta superfície só");
     assert.match(ig.url, /utm_source=instagram&utm_medium=bio&utm_campaign=perfil-instagram/);
     assert.equal(ig.clicks, 0);
+    // #15179: Apoia.se trunca no `&`; a URL mostrada é a que se cola, só com o utm_source.
+    const ap = data.externalSurfaces.find((s) => s.id === "perfil-apoiase");
+    assert.equal(ap?.url, "https://diar.ia.br/?utm_source=apoiase");
 
     // A leitura por campanha NÃO pode vazar entre superfícies.
     const threads = data.externalSurfaces.find((s) => s.id === "perfil-threads");
