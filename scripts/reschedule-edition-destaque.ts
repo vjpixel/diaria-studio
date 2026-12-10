@@ -29,6 +29,7 @@ import {
 import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/facebook-pages.ts";
 import { deleteFacebookScheduledPost } from "./lib/weekly-social-reschedule.ts";
 import { selectSocialCardImageFile } from "./lib/select-social-card-image.ts";
+import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts";
 import {
   executeDestaqueReschedule,
   planDestaqueReschedule,
@@ -36,7 +37,7 @@ import {
   type QueueListItem,
   type RescheduleDeps,
 } from "./lib/edition-destaque-reschedule.ts";
-import { publishPhoto } from "./publish-facebook.ts";
+import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -78,13 +79,37 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
     },
     fbPublish: async (slug, destaque, message, at) => {
       const image = resolve(dir, selectSocialCardImageFile(dir, destaque as "d1"));
-      if (!existsSync(image)) throw new Error(`card ausente: ${image}`);
+      // Mesmo formato da Etapa 5: carrossel quando os slides existem, senão o card.
+      const slides = resolveCarouselImageUrls(loadPublicImagesFile(resolve(dir, "06-public-images.json")).images, destaque);
+      if (!slides && !existsSync(image)) return { kind: "failed", reason: `card ausente: ${image}` };
       const page = fbPage(slug);
-      const r = await publishPhoto(page.pageId, page.token, apiVersion, image, message, at);
-      const id = r.post_id || r.id;
-      return { id, url: `https://www.facebook.com/${page.pageId}/posts/${id}` };
+      const outcome = await dispatchFacebookPost({
+        pageId: page.pageId,
+        pageToken: page.token,
+        apiVersion,
+        caption: message,
+        scheduledAt: at,
+        imagePath: image,
+        carouselImageUrls: slides,
+        label: `facebook:${slug}/${destaque}`,
+      });
+      if (outcome.kind !== "created") return { kind: outcome.kind, reason: outcome.reason };
+      const id = outcome.result.post_id || outcome.result.id;
+      return { kind: "created", id, url: `https://www.facebook.com/${page.pageId}/posts/${id}` };
     },
-    fbDelete: (slug, postId) => deleteFacebookScheduledPost(postId, fbPage(slug).token, apiVersion),
+    fbExists: async (slug, postId) => {
+      const res = await fetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}?fields=id`, {
+        headers: { Authorization: `Bearer ${fbPage(slug).token}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body = (await res.json()) as { error?: { code?: number } };
+      if (res.ok) return true;
+      if (body.error?.code === 100) return false;
+      throw new Error(`Facebook GET ${postId} HTTP ${res.status}`);
+    },
+    fbDelete: (slug, postId) => deleteFacebookScheduledPost(postId, fbPage(slug).token, apiVersion, (url, init) =>
+        fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }),
+      ),
     record: (entry) => appendSocialPosts(publishedPath, [entry]),
     now: () => new Date(),
     log: (line) => console.log(line),
@@ -105,14 +130,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 1;
   }
   const posts = readSocialPublished(publishedPath).posts;
-  const { moves, manual } = planDestaqueReschedule(posts, destaque, at, new Date());
+  const { moves, manual, linkedinParentAt } = planDestaqueReschedule(posts, destaque, at, new Date());
   for (const m of moves) console.log(`PLANO ${m.entry.platform}/${destaque}: ${m.entry.scheduled_at} => ${m.newAt}`);
-  if (!flags.has("dry-run") && moves.length > 0) await executeDestaqueReschedule(moves, buildDeps(dir, publishedPath));
+  // Roda mesmo sem moves: o comentário do vídeo pode ter ficado de uma rodada interrompida.
+  const videoComment =
+    destaque === "d1" && linkedinParentAt ? { keyPrefix: `d1-video-comment-${aammdd}-`, parentAt: linkedinParentAt } : undefined;
+  if (!flags.has("dry-run") && (moves.length > 0 || videoComment)) {
+    await executeDestaqueReschedule(moves, buildDeps(dir, publishedPath), videoComment);
+  }
 
   for (const p of manual) {
     const date = toBrtIso(Date.parse(p.scheduled_at as string)).slice(0, 10);
     const newAt = `${date}T${at}:00-03:00`;
-    if (p.scheduled_at === newAt) continue;
+    if (Date.parse(p.scheduled_at as string) === Date.parse(newAt)) continue;
     if (flags.has("registrar-buffer") && !flags.has("dry-run")) {
       appendSocialPosts(publishedPath, [{ ...p, scheduled_at: newAt }]);
       console.log(`REGISTRO ${p.platform}/${destaque} => ${newAt} (confira que foi movido no Buffer)`);

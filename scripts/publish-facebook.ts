@@ -408,7 +408,7 @@ async function deleteFacebookPost(
   }
 }
 
-export async function publishPhoto(
+async function publishPhoto(
   pageId: string,
   pageToken: string,
   apiVersion: string,

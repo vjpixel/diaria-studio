@@ -8,8 +8,11 @@
  * vivo, o novo é desfeito. Em estado ambíguo nada é apagado.
  *
  * O payload do novo enqueue é a PRÓPRIA entry lida do `GET /list` (preserva
- * `document_url`, `webhook_target`, `first_comment` etc.). Com
- * `idempotency_key`, o Worker substitui a entry antiga sozinho (#10992).
+ * `document_url`, `webhook_target`, `first_comment` etc.). Posts recebem uma
+ * `idempotency_key` NOVA: com a original o Worker apagaria a entry antiga
+ * antes de gravar a nova (#10992). Comentários mantêm a original (re-rodar
+ * `link-video-d1.ts` não pode criar um 2º comentário); nesse caminho a ordem
+ * é a do Worker, e uma falha é conferida na fila e reportada com o payload.
  */
 
 import type { PostEntry } from "./social-published-store.ts";
@@ -30,7 +33,9 @@ export interface RescheduleDeps {
   enqueue: (payload: WorkerQueuePayload) => Promise<{ key: string }>;
   cancel: (key: string) => Promise<ConditionalCancelResult>;
   fbMessage: (page: string, postId: string) => Promise<string>;
-  fbPublish: (page: string, destaque: string, message: string, at: string) => Promise<{ id: string; url: string }>;
+  fbPublish: (page: string, destaque: string, message: string, at: string) => Promise<FbPublishResult>;
+  /** `false` só quando a Graph API confirma que o post não existe; lança se não der pra saber. */
+  fbExists: (page: string, postId: string) => Promise<boolean>;
   fbDelete: (page: string, postId: string) => Promise<unknown>;
   /** Regrava UMA entry do registro (identidade: platform/destaque/subtype/page). */
   record: (entry: PostEntry) => void;
@@ -38,10 +43,21 @@ export interface RescheduleDeps {
   log: (line: string) => void;
 }
 
+export type FbPublishResult =
+  | { kind: "created"; id: string; url: string }
+  | { kind: "failed"; reason: string }
+  | { kind: "send_unknown"; reason: string };
+
 export interface Move {
   entry: PostEntry;
   newAt: string;
 }
+
+/** Mesmos intervalos do publish-linkedin. */
+const DEFAULT_GAP_MIN: Record<string, number> = { comment_diaria: 3, comment_pixel: 8 };
+
+const isMainOf = (main: PostEntry, p: PostEntry): boolean =>
+  main.platform === p.platform && resolveSubtype(main) === "main" && resolvePostPage(main) === resolvePostPage(p);
 
 /** ISO em BRT (`-03:00`) para um epoch ms. */
 export function toBrtIso(ms: number): string {
@@ -61,7 +77,7 @@ export function planDestaqueReschedule(
   destaque: string,
   at: string,
   now: Date,
-): { moves: Move[]; manual: PostEntry[] } {
+): { moves: Move[]; manual: PostEntry[]; linkedinParentAt: string | null } {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) throw new Error(`--at inválido: ${at} (esperado HH:MM)`);
   const mine = posts.filter((p) => p.destaque === destaque);
   for (const p of mine) {
@@ -84,9 +100,17 @@ export function planDestaqueReschedule(
     }
     let newMs = targetFor(p.scheduled_at as string);
     if (resolveSubtype(p) !== "main") {
-      const main = scheduled.find((m) => m.platform === p.platform && resolveSubtype(m) === "main");
+      const main = scheduled.find((m) => isMainOf(m, p));
       if (!main?.scheduled_at) throw new Error(`${label(p)} sem o post principal agendado — mover à mão.`);
-      newMs = oldMs + targetFor(main.scheduled_at) - Date.parse(main.scheduled_at);
+      // Intervalo até o main; se o main já foi movido (rodada anterior parou no
+      // meio), o intervalo fica fora da faixa e vale o do publish-linkedin.
+      let gap = oldMs - Date.parse(main.scheduled_at);
+      if (gap < 0 || gap > 3600_000) {
+        const fallback = DEFAULT_GAP_MIN[resolveSubtype(p)];
+        if (!fallback) throw new Error(`${label(p)} com intervalo inesperado até o post principal — mover à mão.`);
+        gap = fallback * 60_000;
+      }
+      newMs = targetFor(main.scheduled_at) + gap;
     }
     if (newMs === oldMs) continue;
     if (p.platform === "facebook") {
@@ -98,12 +122,16 @@ export function planDestaqueReschedule(
     if (newMs - now.getTime() < MIN_LEAD_MS) throw new Error(`--at ${at} está no passado ou a menos de 15 min (${label(p)}).`);
     moves.push({ entry: p, newAt: toBrtIso(newMs) });
   }
-  return { moves, manual };
+  const li = scheduled.find((p) => p.platform === "linkedin" && resolveSubtype(p) === "main");
+  const linkedinParentAt = li?.scheduled_at ? toBrtIso(targetFor(li.scheduled_at)) : null;
+  return { moves, manual, linkedinParentAt };
 }
 
 function assertStillSafe(m: Move, now: Date): void {
-  if (Date.parse(m.entry.scheduled_at as string) - now.getTime() < MIN_LEAD_MS) {
-    throw new Error(`${label(m.entry)}: margem até o disparo antigo venceu durante a execução.`);
+  for (const at of [m.entry.scheduled_at as string, m.newAt]) {
+    if (Date.parse(at) - now.getTime() < MIN_LEAD_MS) {
+      throw new Error(`${label(m.entry)}: margem até ${at} venceu durante a execução.`);
+    }
   }
 }
 
@@ -115,17 +143,36 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
     scheduled_at: m.newAt,
     ...(rest.parent_scheduled_at !== undefined && parentAt !== undefined && { parent_scheduled_at: parentAt }),
     // Chave determinística: o retry do enqueue nunca cria uma 2ª entry.
-    idempotency_key: rest.idempotency_key ?? `rs:${oldKey.split(":").pop()}:${Date.parse(m.newAt)}`,
+    idempotency_key:
+      rest.action === "comment" && rest.idempotency_key
+        ? rest.idempotency_key
+        : `rs:${oldKey.split(":").pop()}:${Date.parse(m.newAt)}`,
   } as unknown as WorkerQueuePayload;
 
   assertStillSafe(m, deps.now());
-  const { key: newKey } = await deps.enqueue(payload);
+  let newKey: string;
+  try {
+    ({ key: newKey } = await deps.enqueue(payload));
+  } catch (e) {
+    throw new Error(
+      `${label(m.entry)}: enqueue falhou (${(e as Error).message}). Confira no GET /list se ${oldKey} segue na fila ` +
+        `e se há uma entry nova; payload para re-enfileirar à mão: ${JSON.stringify(payload)}`,
+    );
+  }
 
   const res = await deps.cancel(oldKey);
   // `not_found` com o horário antigo ainda no futuro = removida (pelo Worker), não disparada.
   if (res.outcome !== "cancelled" && res.outcome !== "not_found") {
     // Só desfaz o novo se o antigo comprovadamente segue vivo (listQueue lança se não der pra saber).
-    const alive = (await deps.listQueue()).some((i) => i.key === oldKey);
+    let alive: boolean;
+    try {
+      alive = (await deps.listQueue()).some((i) => i.key === oldKey);
+    } catch (e) {
+      throw new Error(
+        `ATENÇÃO ${label(m.entry)}: cancel do antigo sem confirmação (${res.outcome}) e /list falhou (${(e as Error).message}). ` +
+          `Podem existir 2 entries: antiga ${oldKey}, nova ${newKey}.`,
+      );
+    }
     if (alive) {
       const undo = await deps.cancel(newKey);
       throw new Error(
@@ -145,26 +192,62 @@ async function moveFacebook(m: Move, deps: RescheduleDeps): Promise<void> {
   const message = await deps.fbMessage(page, oldId);
   assertStillSafe(m, deps.now());
   const created = await deps.fbPublish(page, m.entry.destaque, message, m.newAt);
+  if (created.kind === "failed") {
+    throw new Error(`${label(m.entry)}: novo post não criado (${created.reason}). O antigo segue agendado.`);
+  }
+  // `send_unknown` no registro barra a re-execução, que criaria mais um post.
+  const hold = (reason: string): Error => {
+    deps.record({ ...m.entry, status: "send_unknown", reason });
+    return new Error(`ATENÇÃO ${label(m.entry)}: ${reason}`);
+  };
+  if (created.kind === "send_unknown") {
+    throw hold(`envio do novo post sem confirmação (${created.reason}); conferir a página: antigo ${oldId}, e pode haver outro em ${m.newAt}.`);
+  }
+  const done = (): void => deps.record({ ...m.entry, scheduled_at: m.newAt, fb_post_id: created.id, url: created.url });
+  let why: string;
   try {
     assertStillSafe(m, deps.now());
     await deps.fbDelete(page, oldId);
+    return done();
   } catch (e) {
-    const why = (e as Error).message;
-    try {
-      await deps.fbDelete(page, created.id);
-    } catch (undoErr) {
-      throw new Error(
-        `ATENÇÃO ${label(m.entry)}: falha ao remover o antigo (${why}) e ao desfazer o novo (${(undoErr as Error).message}). ` +
-          `Conferir a página: antigo ${oldId}, novo ${created.id}.`,
-      );
-    }
-    throw new Error(`${label(m.entry)}: não deu pra remover o antigo (${why}). O novo foi desfeito.`);
+    why = (e as Error).message;
   }
-  deps.record({ ...m.entry, scheduled_at: m.newAt, fb_post_id: created.id, url: created.url });
+  try {
+    if (!(await deps.fbExists(page, oldId))) return done(); // o DELETE passou, a resposta é que se perdeu
+    await deps.fbDelete(page, created.id);
+  } catch (e) {
+    throw hold(`falha ao remover o antigo (${why}) e ao desfazer o novo (${(e as Error).message}); conferir: antigo ${oldId}, novo ${created.id}.`);
+  }
+  throw new Error(`${label(m.entry)}: não deu pra remover o antigo (${why}). O novo foi desfeito.`);
+}
+
+export interface VideoCommentTarget {
+  /** `d1-video-comment-{AAMMDD}-` (`d1VideoCommentIdempotencyKey`). */
+  keyPrefix: string;
+  parentAt: string;
+}
+
+/** Comentário do link do vídeo no D1: vive só na fila, não no registro. */
+async function moveVideoComment(target: VideoCommentTarget, deps: RescheduleDeps): Promise<void> {
+  const item = (await deps.listQueue()).find((i) => String(i.idempotency_key ?? "").startsWith(target.keyPrefix));
+  if (!item) return;
+  const parentMs = Date.parse(target.parentAt);
+  const oldParentMs = Date.parse(String(item.parent_scheduled_at));
+  if (Number.isNaN(oldParentMs) || oldParentMs === parentMs) return;
+  const oldAt = String(item.scheduled_at);
+  const gap = Date.parse(oldAt) - oldParentMs;
+  const newAt = toBrtIso(parentMs + (gap > 0 && gap <= 3600_000 ? gap : 5 * 60_000));
+  const entry: PostEntry = { platform: "linkedin", destaque: "d1", subtype: "comment_diaria", status: "scheduled", scheduled_at: oldAt, url: null };
+  await moveWorker({ entry, newAt }, item, target.parentAt, { ...deps, record: () => {} });
+  deps.log(`OK comentário do vídeo no D1: ${oldAt} => ${newAt}`);
 }
 
 /** Executa o plano; para na primeira falha. Re-rodar pula o que já foi movido. */
-export async function executeDestaqueReschedule(moves: readonly Move[], deps: RescheduleDeps): Promise<void> {
+export async function executeDestaqueReschedule(
+  moves: readonly Move[],
+  deps: RescheduleDeps,
+  videoComment?: VideoCommentTarget,
+): Promise<void> {
   const queue = moves.some((m) => m.entry.platform !== "facebook") ? await deps.listQueue() : [];
   const queued = new Map<Move, QueueListItem>();
   // Preflight: tudo precisa estar na fila antes da 1ª escrita.
@@ -178,9 +261,10 @@ export async function executeDestaqueReschedule(moves: readonly Move[], deps: Re
   }
   for (const m of moves) {
     const item = queued.get(m);
-    const parent = moves.find((o) => o.entry.platform === m.entry.platform && resolveSubtype(o.entry) === "main");
+    const parent = moves.find((o) => isMainOf(o.entry, m.entry));
     if (item) await moveWorker(m, item, parent?.newAt, deps);
     else await moveFacebook(m, deps);
     deps.log(`OK ${label(m.entry)}: ${m.entry.scheduled_at} => ${m.newAt}`);
   }
+  if (videoComment) await moveVideoComment(videoComment, deps);
 }

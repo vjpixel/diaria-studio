@@ -29,7 +29,8 @@ function fakeDeps(over: Partial<RescheduleDeps> = {}) {
     enqueue: async (p) => (calls.push("enqueue"), payloads.push(p as unknown as Record<string, unknown>), { key: "queue:new:li" }),
     cancel: async (key) => (calls.push(`cancel ${key}`), { outcome: "cancelled", key, kvDeleted: true, tombstoned: false }),
     fbMessage: async () => "legenda",
-    fbPublish: async () => (calls.push("fbPublish"), { id: "new-fb", url: "u" }),
+    fbPublish: async () => (calls.push("fbPublish"), { kind: "created", id: "new-fb", url: "u" }),
+    fbExists: async () => true,
     fbDelete: async (_p, id) => void calls.push(`fbDelete ${id}`),
     record: (e) => void records.push(e),
     now: () => NOW,
@@ -49,7 +50,7 @@ test("move documento do LinkedIn e Facebook: novo antes de remover o antigo, reg
   assert.deepEqual(calls, ["enqueue", "cancel queue:old:li", "fbPublish", "fbDelete old-fb"]);
   assert.equal(payloads[0].document_url, "https://x/y.pdf");
   assert.equal(payloads[0].scheduled_at, NEW);
-  assert.equal(payloads[0].idempotency_key, "k1");
+  assert.match(String(payloads[0].idempotency_key), /^rs:/); // nunca a original: o Worker apagaria antes
   assert.equal("created_at" in payloads[0], false);
   assert.deepEqual(records.map((r) => [r.scheduled_at, r.worker_queue_key ?? r.fb_post_id]), [
     [NEW, "queue:new:li"],
@@ -96,4 +97,52 @@ test("DELETE do Facebook antigo falha: remove o novo", async () => {
   });
   await assert.rejects(executeDestaqueReschedule(plan().moves, deps), /desfeito/);
   assert.deepEqual(deleted, ["old-fb", "new-fb"]);
+});
+
+test("not_found no antigo (já removido) conta como removido", async () => {
+  const { deps, records } = fakeDeps({ cancel: async (key) => ({ outcome: "not_found", key }) });
+  await executeDestaqueReschedule(plan().moves, deps);
+  assert.equal(records.length, 2);
+});
+
+test("re-rodar depois do main movido: comentário anda para main + 3 min", () => {
+  const { moves } = planDestaqueReschedule(
+    [
+      { ...posts[0], scheduled_at: NEW },
+      { ...posts[0], subtype: "comment_diaria", scheduled_at: "2026-12-10T12:03:00-03:00", worker_queue_key: "queue:c" },
+    ],
+    "d2",
+    "15:00",
+    NOW,
+  );
+  assert.deepEqual(moves.map((m) => m.newAt), ["2026-12-10T15:03:00-03:00"]);
+});
+
+test("Facebook send_unknown: antigo fica, registro barra a re-execução", async () => {
+  const { deps, calls, records } = fakeDeps({ fbPublish: async () => ({ kind: "send_unknown", reason: "timeout" }) });
+  const fb = plan().moves.filter((m) => m.entry.platform === "facebook");
+  await assert.rejects(executeDestaqueReschedule(fb, deps), /sem confirmação/);
+  assert.deepEqual(calls, []);
+  assert.equal(records[0].status, "send_unknown");
+});
+
+test("DELETE lançou mas o antigo sumiu: mantém o novo", async () => {
+  const { deps, records } = fakeDeps({
+    fbDelete: async () => { throw new Error("timeout"); },
+    fbExists: async () => false,
+  });
+  await executeDestaqueReschedule(plan().moves.filter((m) => m.entry.platform === "facebook"), deps);
+  assert.equal(records[0].fb_post_id, "new-fb");
+});
+
+test("comentário do vídeo do D1 acompanha o post, mantendo a chave original", async () => {
+  const { deps, payloads } = fakeDeps({
+    listQueue: async () => [
+      { key: "queue:v", action: "comment", idempotency_key: "d1-video-comment-261210-x", scheduled_at: "2026-12-10T12:05:00-03:00", parent_scheduled_at: OLD },
+    ],
+  });
+  await executeDestaqueReschedule([], deps, { keyPrefix: "d1-video-comment-261210-", parentAt: NEW });
+  assert.equal(payloads[0].scheduled_at, "2026-12-10T15:05:00-03:00");
+  assert.equal(payloads[0].parent_scheduled_at, NEW);
+  assert.equal(payloads[0].idempotency_key, "d1-video-comment-261210-x");
 });
