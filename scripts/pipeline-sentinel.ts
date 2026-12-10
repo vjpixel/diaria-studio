@@ -78,6 +78,8 @@ import {
 import { captureStage2Baseline, type CaptureOutcome } from "./lib/editor-request-snapshots.ts";
 import { captureStage1Records, type CaptureStage1Result } from "./lib/stage1-funnel.ts";
 import { ensureHandoffClosed } from "./lib/session-handoff.ts";
+import { ensureClariceGateWarnedOnSentinel } from "./lib/stage4-clarice-gate-banner.ts";
+import type { RunLogEvent } from "./lib/run-log.ts";
 import { describeSentinelAbsence } from "./lib/sentinel-absence-hint.ts";
 import { currentSessionId } from "./lib/session-transcript.ts";
 import {
@@ -451,6 +453,26 @@ export function closeSessionHandoffOnStage4Sentinel(
   }
 }
 
+/**
+ * #15170: no write do sentinel do Stage 4, grava o warn
+ * `gate_clarice_unavailable` (`via: sentinel`) e imprime o banner quando a
+ * Clarice não revisou a edição e nenhum caminho do gate (`check` da
+ * apresentação, `record --via painel|auto_approve`) gravou o aviso. Fecha o
+ * `--no-gates` em que a sessão pulou o `record` da prosa. Nunca lança.
+ */
+export function warnClariceOnStage4Sentinel(
+  editionDir: string,
+  edition: string,
+  opts: { log?: (e: RunLogEvent) => unknown; out?: (s: string) => void } = {},
+): ReturnType<typeof ensureClariceGateWarnedOnSentinel>["outcome"] {
+  const r = ensureClariceGateWarnedOnSentinel(editionDir, { edition: /^\d{6}$/.test(edition) ? edition : null, log: opts.log });
+  if (r.banner !== "") (opts.out ?? console.log)(r.banner);
+  if (r.outcome === "log-failed" || r.outcome === "error") {
+    console.warn(`[warn] aviso da Clarice no sentinel do Stage 4 não gravado no run-log (#15170): ${r.outcome}`);
+  }
+  return r.outcome;
+}
+
 export interface WaitForSentinelOptions {
   /** Janela total de espera em ms (0 = uma leitura só). */
   waitMs: number;
@@ -670,6 +692,9 @@ function main(): void {
       // #9374: fechamento mecânico do handoff da 1ª sessão — mesmo motivo
       // (o `close` em prosa do §4e pode ser pulado). Fail-soft.
       if (step === 4) closeSessionHandoffOnStage4Sentinel(editionDir, args.edition);
+      // #15170: aviso da Clarice que nenhum caminho do gate gravou (o
+      // `record --via auto_approve` do `--no-gates` é prosa). Nunca bloqueia.
+      if (step === 4) warnClariceOnStage4Sentinel(editionDir, args.edition);
       break;
     }
 
