@@ -775,6 +775,17 @@ export const CURSOS_FEATURED_CARD_UTM = {
   campaign: "cursos-destaque",
 } as const;
 
+/** Destaque de EVENTO com validade na home de Cursos (#15178,
+ * `scripts/lib/shared/cursos-event-highlight.ts`) — hoje a aula gratuita do
+ * Delegue ao Claude (`DELEGUECLAUDE_AULA_URL`, 17/12/2026). `campaign` igual
+ * ao da DM da NexTags (`NEXTAGS_KEYWORD_LINKS.aula`); `source`/`medium`
+ * separam o clique vindo da vitrine de cursos. */
+export const CURSOS_EVENT_HIGHLIGHT_UTM = {
+  source: "cursos",
+  medium: "event-highlight",
+  campaign: "aula-delegueclaude",
+} as const;
+
 /**
  * Pills de curadoria do bloco PARA ENCERRAR (`CURADORIA_PILLS`,
  * `scripts/lib/shared/encerramento-snippet.ts`) — direção NEWSLETTER →
@@ -1897,6 +1908,19 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
       "Título e CTA 'Saiba mais' do card em destaque da página de Cursos (#10497), " +
       "sempre o 1º da grade e aberto também no teaser. Hoje aponta pra página de " +
       "vendas da aula Conteúdo Autêntico com IA (diar.ia.br/produto/conteudo-autentico).",
+    status: "ativo",
+  },
+  {
+    id: "cursos-event-highlight",
+    label: "Cursos — destaque de evento no topo (até 17/12/2026)",
+    source: CURSOS_EVENT_HIGHLIGHT_UTM.source,
+    medium: CURSOS_EVENT_HIGHLIGHT_UTM.medium,
+    campaignPattern: CURSOS_EVENT_HIGHLIGHT_UTM.campaign,
+    originFile: "scripts/lib/shared/cursos-event-highlight.ts",
+    description:
+      "Botão do destaque de evento no topo da página de Cursos (#15178), aberto no teaser e no " +
+      "conteúdo completo. Aponta pra inscrição da aula gratuita do Delegue ao Claude " +
+      "(diar.ia.br/evento/delegueclaude); o Worker cursos tira o bloco do ar em 17/12/2026 às 18h BRT.",
     status: "ativo",
   },
   {

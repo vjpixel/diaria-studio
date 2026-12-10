@@ -90,3 +90,90 @@ describe("sync-intentional-error cross-edition (#9133)", () => {
     assert.equal(readFileSync(jsonl, "utf8").trim().split("\n").length, 2);
   });
 });
+
+// #15192 — a `description` é texto de catálogo genérico e se repete entre
+// edições com erros diferentes. Dados reais: a entry 261103 do jsonl (sem
+// `wrong_value`, gravada antes do #7243) e o record da 261210.
+describe("sync-intentional-error: description genérica igual não é duplicata (#15192)", () => {
+  const GENERIC =
+    "Uma marca de IA muito conhecida do público da newsletter aparece com o nome grafado errado numa menção lateral do texto.";
+  const ENTRY_261103 = {
+    edition: "261103",
+    error_type: "ortografico",
+    destaque: "lancamentos",
+    is_feature: true,
+    detail: GENERIC,
+    correct_value: "Copilot",
+    reveal: 'Na última edição, escrevi "Copilto" onde o correto é "Copilot".',
+    source: "frontmatter_02_reviewed",
+    detected_by: "lint-newsletter-md.ts intentional-error-flagged",
+    resolution: "published_intentionally",
+  };
+  const RECORD_261210 = {
+    description: GENERIC,
+    location: 'USE MELHOR (menção a "Copilot")',
+    category: "ortografico",
+    correct_value: "Copilot",
+    wrong_value: "Copilott",
+    reveal: 'Na última edição, escrevi "Copilott" onde o correto é "Copilot".',
+  };
+
+  it("sincroniza a 261210 com a 261103 já no jsonl (cenário do incidente)", () => {
+    const root = mkdtempSync(join(tmpdir(), "sie-15192-"));
+    const md = setupEdition(root, "261210", RECORD_261210);
+    const jsonl = join(root, "errors.jsonl");
+    writeFileSync(jsonl, JSON.stringify(ENTRY_261103) + "\n", "utf8");
+    const r = runSync(md, "261210", jsonl);
+    assert.equal(r.status, 0, r.stderr);
+    const lines = readFileSync(jsonl, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(lines.map((l) => l.edition), ["261103", "261210"]);
+    assert.equal(lines[1].wrong_value, "Copilott");
+  });
+
+  const base = {
+    edition: "261210",
+    error_type: "ortografico",
+    is_feature: true,
+    detail: GENERIC,
+    correct_value: "Copilot",
+  };
+
+  it("wrong_value diferente afasta a duplicata", () => {
+    assert.equal(
+      findDuplicateFromOtherEdition({ ...base, wrong_value: "Copilott" }, [
+        { ...base, edition: "261103", wrong_value: "Copilto" },
+      ]),
+      null,
+    );
+  });
+
+  it("destaque diferente (location distinta) afasta a duplicata", () => {
+    assert.equal(
+      findDuplicateFromOtherEdition({ ...base, destaque: 2 }, [{ ...base, edition: "261103", destaque: 1 }]),
+      null,
+    );
+  });
+
+  it("reveal diferente afasta a duplicata mesmo sem wrong_value na entry antiga", () => {
+    assert.equal(
+      findDuplicateFromOtherEdition({ ...base, reveal: "escrevi Copilott" }, [
+        { ...base, edition: "261103", reveal: "escrevi Copilto" },
+      ]),
+      null,
+    );
+  });
+
+  it("campo vazio num dos lados não discrimina: cópia sem wrong_value segue recusada", () => {
+    assert.equal(
+      findDuplicateFromOtherEdition({ ...base, wrong_value: "Copilott", destaque: 1 }, [
+        { ...base, edition: "261103" },
+      ])?.edition,
+      "261103",
+    );
+  });
+
+  it("cópia literal com wrong_value igual segue recusada", () => {
+    const full = { ...base, wrong_value: "Copilott", destaque: "lancamentos", reveal: "escrevi Copilott" };
+    assert.equal(findDuplicateFromOtherEdition(full, [{ ...full, edition: "261103" }])?.edition, "261103");
+  });
+});
