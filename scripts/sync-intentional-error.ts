@@ -99,6 +99,15 @@ function normText(s: string | undefined): string {
  * edições é, na prática, sempre um record carregado/copiado por engano
  * (e o #9101 já proíbe repetir erro recente). Recusar a escrita evita
  * poluir o jsonl, `/diaria-mes-erros` e o reveal seguinte.
+ *
+ * (#15192) `detail` é a `description`, um texto de catálogo propositalmente
+ * genérico ("uma marca de IA aparece com o nome grafado errado…") que se
+ * repete entre edições com erros diferentes. Por isso, além de bater o
+ * conteúdo, nenhum campo que identifica o erro concreto pode divergir:
+ * `wrong_value`, `reveal` (traz o valor errado) e `destaque` (derivado da
+ * `location`). Campo vazio num dos lados não discrimina (entries antigas não
+ * têm `wrong_value`). Incidente: 261210 ("Copilott", USE MELHOR) recusada
+ * como cópia da 261103 ("Copilto", LANÇAMENTOS) só pela `description`.
  */
 export function findDuplicateFromOtherEdition(
   entry: IntentionalError,
@@ -108,8 +117,18 @@ export function findDuplicateFromOtherEdition(
   const detail = normText(entry.detail);
   const correct = normText(entry.correct_value);
   const reveal = normText(entry.reveal);
+  const wrong = normText(entry.wrong_value);
+  const destaque = normText(entry.destaque === undefined ? "" : String(entry.destaque));
+  const conflicts = (a: string, b: string) => a !== "" && b !== "" && a !== b;
   for (const e of existing) {
     if (e.edition === entry.edition || e.no_error) continue;
+    if (
+      conflicts(wrong, normText(e.wrong_value)) ||
+      conflicts(reveal, normText(e.reveal)) ||
+      conflicts(destaque, normText(e.destaque === undefined ? "" : String(e.destaque)))
+    ) {
+      continue;
+    }
     const sameDetail = detail !== "" && normText(e.detail) === detail && normText(e.correct_value) === correct;
     const sameReveal = reveal !== "" && normText(e.reveal) === reveal;
     if (sameDetail || sameReveal) return e;
