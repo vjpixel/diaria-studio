@@ -5,6 +5,7 @@ import { relative, resolve } from "node:path";
 import { listActiveSessions, resolveRepoRoot, type SessionRecord } from "./lib/session-registry.ts";
 import { beaconPathsOverlap, normalizeBeaconPath } from "./lib/sessions/conflicts.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { assessGithubClaims } from "./lib/github-claim-marker.ts";
 import {
   hashPath, isUnchangedSinceSnapshot, normalizeCheckoutPath, readSnapshot, snapshotFilePath, type DirtySnapshot,
 } from "../.claude/hooks/lib/session-dirty-snapshot.mjs";
@@ -130,6 +131,39 @@ export function foreignOwner(rootRel: string, code: string, session: SessionReco
   return null;
 }
 
+/** Without a registry record there is no session start: window for claim comments and for attributing stashes (#15199). */
+const UNREGISTERED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Every `--worktree` (parseArgs keeps only the last one, #15199). */
+export function worktreeArgs(argv: string[]): string[] {
+  return argv.flatMap((a, i) => {
+    if (a.startsWith("--worktree=")) return [a.slice("--worktree=".length)];
+    const next = argv[i + 1];
+    return a === "--worktree" && next !== undefined && !next.startsWith("--") ? [next] : [];
+  }).filter(Boolean);
+}
+
+/** GitHub `diaria-claim` markers still held by an unregistered session, in the repo of `path` (#15199). */
+function checkGithubClaims(path: string, sessionId: string, report: CloseReport, query: Query): void {
+  const since = new Date(Date.now() - UNREGISTERED_WINDOW_MS).toISOString();
+  const raw = query("gh", ["api", "--paginate",
+    `repos/{owner}/{repo}/issues/comments?since=${since}&per_page=100`,
+    "--jq", '.[] | select(.body | contains("diaria-claim")) | {body, author_association, user: {login: .user.login}, issue_url}'], path);
+  if (raw === undefined) return;
+  const byIssue = new Map<string, unknown[]>();
+  try {
+    for (const line of raw.split("\n").filter(Boolean)) {
+      const comment: { issue_url: string } = JSON.parse(line);
+      byIssue.set(comment.issue_url, [...(byIssue.get(comment.issue_url) ?? []), comment]);
+    }
+  } catch (error) { report.errors.push(`Resposta de comentários inválida: ${String(error)}`); return; }
+  for (const [url, comments] of byIssue) {
+    if (!assessGithubClaims(comments, { excludeSessionId: sessionId })?.ownClaim) continue;
+    const entry = `claim no GitHub: ${url.replace(/^.*\/repos\//, "").replace("/issues/", "#")}`;
+    if (!report.pending.includes(entry)) report.pending.push(entry);
+  }
+}
+
 /** Does not infer process liveness from registry.pid (an ephemeral beacon PID). */
 export function checkSessionClose(root: string, session: SessionRecord | undefined,
   extraWorktrees: string[] = [], run: Run = runCommand,
@@ -137,20 +171,29 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   loadSnapshot: SnapshotLoader = loadSnapshotFromTmp,
   hash: (abs: string) => string | null = hashPath,
   /** Other active sessions on this machine (#14743), for `foreignOwner`. */
-  peers: SessionRecord[] = []): CloseReport {
+  peers: SessionRecord[] = [],
+  /** ID of a session absent from the registry (#15199): enables the mechanical checks on `extraWorktrees`. */
+  unregisteredId?: string): CloseReport {
   const report: CloseReport = { canClose: false, pending: [], errors: [], checkedWorktrees: [], ignored: [],
     preExisting: [], foreign: [], attribution: [], warnings: [], manualChecks: ["tasks/agents em segundo plano", "promessas e follow-ups no transcript"] };
-  if (!session) {
-    report.errors.push("Sessão não encontrada no registry; confirme a identidade antes de encerrar.");
+  const sessionId = session?.sessionId ?? unregisteredId;
+  if (sessionId === undefined || (!session && !extraWorktrees.length)) {
+    report.errors.push("Sessão não encontrada no registry; confirme a identidade e passe --worktree '<caminho>' "
+      + "para cada checkout usado.");
     return report;
   }
+  if (!session) {
+    report.warnings.push("sessão não registrada: só as checagens mecânicas dos worktrees informados valem");
+  }
+  const record: SessionRecord = session
+    ?? { sessionId, kind: "interactive", machineTag: "", startedAt: "", lastHeartbeat: "" };
   const query = (command: string, args: string[], cwd = root): string | undefined => {
     try { return run(command, args, cwd); }
     catch (error) { report.errors.push(`${command} ${args.join(" ")} (${cwd}): ${String(error)}`); return undefined; }
   };
-  for (const issue of session.claimed_issues ?? []) report.pending.push(`claim: #${issue}`);
-  for (const issue of session.claimed_foreign_issues ?? []) report.pending.push(`claim: ${issue}`);
-  const branches = new Set<string>(session.branch ? [session.branch] : []);
+  for (const issue of record.claimed_issues ?? []) report.pending.push(`claim: #${issue}`);
+  for (const issue of record.claimed_foreign_issues ?? []) report.pending.push(`claim: ${issue}`);
+  const branches = new Set<string>(record.branch ? [record.branch] : []);
   // Keyed by normalizeCheckoutPath (#13537): git prints `C:/x`, resolve() gives `C:\x` and the harness may hand
   // `c:\x`, all the same checkout. The value keeps the first readable form for the messages.
   const paths = new Map<string, string>();
@@ -158,8 +201,8 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
     const key = normalizeCheckoutPath(abs);
     if (!paths.has(key)) paths.set(key, abs);
   };
-  for (const p of [...extraWorktrees, ...(session.worktrees ?? []).map(w => w.path)]) addPath(resolve(root, p));
-  const worktrees = query("git", ["worktree", "list", "--porcelain"]);
+  for (const p of [...extraWorktrees, ...(record.worktrees ?? []).map(w => w.path)]) addPath(resolve(root, p));
+  const worktrees = session ? query("git", ["worktree", "list", "--porcelain"]) : undefined;
   // Discover the current location of the session branch, never all peer worktrees.
   for (const block of worktrees?.split("\n\n") ?? []) {
     const path = /^worktree (.+)$/m.exec(block)?.[1];
@@ -170,11 +213,17 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   }
   if (!paths.size) report.errors.push("Nenhum worktree atribuído; informe --worktree pelo histórico da sessão.");
   const mainKey = normalizeCheckoutPath(resolve(root));
+  // PRs are queried from the checkout that holds the branch: `--worktree` may belong to another repo (#15199).
+  const branchDirs = new Map<string, Set<string>>();
+  // Unregistered session: earliest start-of-session snapshot, if the hook ran, dates the stashes.
+  let snapshotStart = Infinity;
   for (const path of paths.values()) {
     report.checkedWorktrees.push(path);
     // #14757: only the main checkout is shared with peers; the 3rd criterion of foreignOwner does not apply elsewhere.
     const inMainCheckout = normalizeCheckoutPath(path) === mainKey;
-    const snapshot = loadSnapshot(session.sessionId, path);
+    const snapshot = loadSnapshot(sessionId, path);
+    if (snapshot) snapshotStart = Math.min(snapshotStart, Date.parse(snapshot.capturedAt) || Infinity);
+    if (!session) checkGithubClaims(path, sessionId, report, query);
     // With a snapshot, untracked files are listed one by one (as in the snapshot), so each is matched by hash.
     const status = query("git", ["status", "--porcelain=v1", `--untracked-files=${snapshot ? "all" : "normal"}`], path);
     if (status?.trim()) {
@@ -191,7 +240,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
       // dirty) or a changed code blocks. Fallback without a snapshot (#11733): a file last written BEFORE the session
       // started is very unlikely to have been touched by it (best-effort: mtime/ctime). Unknown mtime, directories,
       // quoted paths and deletions stay blocking; nothing is restored or removed.
-      const startedMs = Date.parse(session.startedAt);
+      const startedMs = Date.parse(record.startedAt);
       const preExisting = (e: StatusEntry): boolean => {
         if (e.path.startsWith("\"")) return false;
         if (snapshot) return isUnchangedSinceSnapshot(snapshot, path, e, hash);
@@ -211,7 +260,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
           report.preExisting.push(`${path}: ${entry.line}`);
         } else {
           const owner = entry.path.startsWith("\"") || entry.path.endsWith("/") ? null
-            : foreignOwner(relative(root, resolve(path, entry.path)), entry.code, session, peers, inMainCheckout);
+            : foreignOwner(relative(root, resolve(path, entry.path)), entry.code, record, peers, inMainCheckout);
           if (owner) report.foreign.push(`${path}: ${entry.line} (${owner})`);
           else blocking.push(entry.line);
         }
@@ -222,11 +271,13 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
         : `${path}: sem foto do início da sessão, atribuição por hash impossível; usado o mtime (best-effort)`);
     }
     const branch = query("git", ["branch", "--show-current"], path)?.trim();
-    if (branch) branches.add(branch);
-    else if (branch === "") report.errors.push(`HEAD detached: ${path}; conferir commits da sessão.`);
+    if (branch) {
+      branches.add(branch);
+      branchDirs.set(branch, (branchDirs.get(branch) ?? new Set()).add(path));
+    } else if (branch === "") report.errors.push(`HEAD detached: ${path}; conferir commits da sessão.`);
     if (branch) checkPushState(path, branch, report, query);
   }
-  for (const branch of branches) {
+  for (const branch of branches) for (const dir of branchDirs.get(branch) ?? [root]) {
     // #12307: REST, não `gh pr list` (GraphQL). Sessão cloud do Claude Code bloqueia GraphQL
     // (HTTP 403), e o check nunca conseguia atestar o encerramento lá. `{owner}`/`{repo}` vêm do
     // remote do checkout; o `--jq` devolve o mesmo formato que `gh pr list --json` dava.
@@ -235,19 +286,30 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
       `repos/{owner}/{repo}/pulls?state=open&per_page=100&head={owner}:${encodeURIComponent(branch)}`,
       "--jq",
       "[.[] | {number, url: .html_url, headRefName: .head.ref}]",
-    ]);
+    ], dir);
     if (raw !== undefined) {
       try {
         const prs: { number: number; url: string; headRefName: string }[] = JSON.parse(raw);
-        for (const pr of prs) if (pr.headRefName === branch) report.pending.push(`PR aberta: #${pr.number} ${pr.url}`);
+        for (const pr of prs) {
+          const entry = `PR aberta: #${pr.number} ${pr.url}`;
+          if (pr.headRefName === branch && !report.pending.includes(entry)) report.pending.push(entry);
+        }
       } catch (error) { report.errors.push(`Resposta de PR inválida: ${String(error)}`); }
     }
   }
-  const stashes = query("git", ["stash", "list", "--format=%gd%x09%ct%x09%gs"]);
-  for (const line of stashes?.trim().split("\n").filter(Boolean) ?? []) {
-    const [ref, seconds, ...subject] = line.split("\t");
-    if (Number(seconds) * 1000 >= Date.parse(session.startedAt)) {
-      report.pending.push(`stash desde início da sessão (confirmar autoria): ${ref} ${subject.join("\t")}`);
+  const stashStart = session ? Date.parse(session.startedAt)
+    : Number.isFinite(snapshotStart) ? snapshotStart : Date.now() - UNREGISTERED_WINDOW_MS;
+  const seenStashes = new Set<string>();
+  for (const dir of session ? [root] : paths.values()) {
+    const stashes = query("git", ["stash", "list", "--format=%H%x09%gd%x09%ct%x09%gs"], dir);
+    for (const line of stashes?.trim().split("\n").filter(Boolean) ?? []) {
+      const [sha, ref, seconds, ...subject] = line.split("\t");
+      if (seenStashes.has(sha)) continue; // worktrees of one repo share the stash list
+      seenStashes.add(sha);
+      const label = `${ref} ${subject.join("\t")}${session ? "" : ` (${dir})`}`;
+      if (Number(seconds) * 1000 >= stashStart) {
+        report.pending.push(`stash desde início da sessão (confirmar autoria): ${label}`);
+      } else if (!session) report.warnings.push(`stash antigo (conferir autoria): ${label}`);
     }
   }
   // canClose covers mechanical checks only; the skill must also clear manualChecks.
@@ -265,8 +327,8 @@ if (isMainModule(import.meta.url)) {
     const session = active.find(s => s.sessionId === sessionId);
     // #14743: peers on the same machine can share this checkout; other machines cannot.
     const peers = active.filter(s => s.sessionId !== sessionId && s.machineTag === session?.machineTag);
-    const report = checkSessionClose(root, session, values.worktree ? [values.worktree] : [], undefined, undefined,
-      undefined, undefined, peers);
+    const report = checkSessionClose(root, session, worktreeArgs(process.argv.slice(2)),
+      undefined, undefined, undefined, undefined, peers, sessionId);
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.canClose ? 0 : 1;
   } catch (error) { console.error(String(error)); process.exitCode = 1; }
