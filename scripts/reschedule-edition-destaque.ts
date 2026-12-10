@@ -17,6 +17,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { runCli } from "./lib/cli-exit.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
 import {
@@ -59,7 +60,7 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
         headers: { "X-Diaria-Token": token },
         signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) throw new Error(`Worker /list HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`Worker /list HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
       const body = (await res.json()) as { items?: QueueListItem[] };
       if (!Array.isArray(body.items)) throw new Error("Worker /list sem `items`");
       return body.items;
@@ -126,10 +127,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
 if (isMainModule(import.meta.url)) {
   loadProjectEnv();
-  main()
-    .then((code) => process.exit(code))
-    .catch((err) => {
-      console.error("Erro:", err instanceof Error ? err.message : String(err));
-      process.exit(1);
-    });
+  void runCli(async () => {
+    process.exitCode = await main();
+  });
 }
