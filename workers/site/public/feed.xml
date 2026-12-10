@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Wed, 09 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 10 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Microsoft pede aos EUA lei que limite a IA perigosa</title>
+      <link>https://diar.ia.br/p/microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa</guid>
+      <pubDate>Thu, 10 Dec 2026 09:00:00 GMT</pubDate>
+      <description>OpenAI ignorou alerta interno sobre atiradora | Alibaba abre o Qwen 4 para rodar no seu computador</description>
+    </item>
     <item>
       <title>WhatsApp passa a pausar conversa suspeita de golpe</title>
       <link>https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/google-vai-colocar-data-centers-no-espaco</guid>
       <pubDate>Mon, 28 Sep 2026 09:00:00 GMT</pubDate>
       <description>Agentes da OpenAI invadiram sites de governos | Por que a Austrália convocou Altman e Amodei?</description>
-    </item>
-    <item>
-      <title>Agente rebelde invade sistema de governo</title>
-      <link>https://diar.ia.br/p/agente-rebelde-invade-sistema-de-governo</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/agente-rebelde-invade-sistema-de-governo</guid>
-      <pubDate>Fri, 25 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Google dá rosto ao Gemini em tempo real | Empiricus abre sua fábrica de agentes autônomos</description>
     </item>
   </channel>
 </rss>
