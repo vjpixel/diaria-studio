@@ -60,7 +60,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
-import { CLARICE_GATE_PLACEHOLDER, normalizeClariceBannerLine, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133, #15166
+import { CLARICE_GATE_PLACEHOLDER, markClariceGateWarned, normalizeClariceBannerLine, readClariceGateBlock } from "./stage4-clarice-gate-banner.ts"; // #15133, #15166, #15170
 
 /** Resumo do pré-gate (mesmo valor de `PREGATE_SUMMARY_REL` em `stage4-pregate.ts`; aqui sem import para não criar ciclo). */
 const SUMMARY_REL = "_internal/04-pregate-summary.md";
@@ -258,6 +258,7 @@ export function checkGatePresentation(
           : "gate_clarice_unavailable: Clarice sem revisar a edição e o banner NÃO está no resumo apresentado",
         details: { presented: clarice.present, missing_lines: clarice.missing_lines.length, banner: clariceText },
       });
+      markClariceGateWarned(editionDir, "check"); // #15170: o sentinel não grava de novo
     } catch {
       // logging nunca derruba o check
     }

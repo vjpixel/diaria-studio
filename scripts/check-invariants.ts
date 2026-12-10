@@ -32,7 +32,8 @@
  *   # edição", este é o comando único — roda só as regras de repetição do
  *   # Stage 4 (URL, mesmo fato, mesma história, mesmo tema, mesmo
  *   # estudo/relatório, notícia velha) sobre o 02-reviewed.md final, contra as
- *   # edições publicadas. Não precisa de --stage (implica 4).
+ *   # edições publicadas. Não precisa de --stage (implica 4). Exit 1 = há
+ *   # achado (qualquer violação, todas warning; #15209), 0 = nada, 2 = falha.
  *   npx tsx scripts/check-invariants.ts --preset dedup --edition-dir data/editions/2612/261210
  *
  *   # Modo static (rodado em CI ou pre-commit; valida regras estruturais):
@@ -99,6 +100,18 @@ export interface InvariantReport {
   passed: boolean;
   violations: Violation[];
   rules_run: string[];
+}
+
+/**
+ * Exit do CLI. Fora de preset: 1 só com violação `error` (o sentinel e os
+ * gates leem assim). Com `--preset` (#15209): as regras do `dedup` são todas
+ * warning-only, então "só error" fazia o comando sair 0 com achado e a sessão
+ * do gate 4 dizer ao editor que a edição estava limpa. No preset, exit 1 =
+ * qualquer violação (achado); exit 2 segue sendo falha do comando.
+ */
+export function invariantExitCode(violations: readonly Pick<Violation, "severity">[], opts: { preset?: boolean } = {}): 0 | 1 {
+  if (opts.preset) return violations.length > 0 ? 1 : 0;
+  return violations.some((v) => v.severity === "error") ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +487,7 @@ async function main(): Promise<void> {
     console.error(`  ${tag} [${v.rule}/${v.source_issue}] ${v.message}${loc}`);
   }
 
-  process.exit(passed ? 0 : 1);
+  process.exit(invariantExitCode(violations, { preset: preset !== undefined }));
 }
 
 if (isMainModule(import.meta.url)) {
