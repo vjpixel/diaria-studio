@@ -107,7 +107,7 @@ import { knownDestinationIds, loadShortsConfig, parseShortsPublishedFile, type S
 import { CORTE_SPEC_FILE, CORTE_TIMER_DESTINATIONS, CORTE_TIMER_LOCK_FILE, CORTE_TIMER_TASK, CORTES_REL_DIR, corteBaseCommand, parseCorteSpec, resolveCorteVideo, type CorteSpec } from "./lib/diaria/short-corte.ts";
 import { clearShortSendingAll, openSendingMarks, readShortsSending, type ShortSendingMark } from "./lib/diaria/shorts-sending-marker.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "./lib/diaria/vertical-download-guard.ts";
-import { corteAuthorizedDestinations, corteContentCheck, corteRevokedDestinations, type CorteContentFingerprint } from "./lib/diaria/short-corte.ts";
+import { corteApprovalCheck, corteAuthorizedDestinations, corteRevokedDestinations, corteTextSha256, type CorteContentFingerprint } from "./lib/diaria/short-corte.ts";
 import { corteContentFingerprint } from "./lib/diaria/corte-content.ts";
 import { corteHasMissingApprovedFiles, recoverCorteFilesFromR2, type CorteR2RecoverDeps } from "./lib/diaria/corte-r2-recover.ts";
 import { loadR2UploadConfig } from "./lib/r2-object-upload.ts";
@@ -612,8 +612,8 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
     }
     if (key === "content-changed") {
       lines.push(
-        'O vídeo ou a capa na pasta do corte não é o arquivo aprovado no "pode publicar" (re-export, outro --from-drive, outra --cover). O timer não publica conteúdo que o editor não aprovou.',
-        `Confira o arquivo. Se o novo está certo, dê o "pode publicar" de novo: \`${base} --only ${destination} --publish --confirm-publish ${spec.date}\`. Se não, volte o arquivo aprovado: o timer confere de novo a cada hora, até 3 h depois do horário.`,
+        'O vídeo ou a capa na pasta do corte não é o arquivo aprovado no "pode publicar" (re-export, outro --from-drive, outra --cover), ou o título, gancho ou legendas foram editados à mão no corte.json. O timer não publica conteúdo que o editor não aprovou.',
+        `Confira o arquivo e o corte.json. Se o novo está certo, dê o "pode publicar" de novo: \`${base} --only ${destination} --publish --confirm-publish ${spec.date}\`. Se não, volte o arquivo ou o texto aprovado: o timer confere de novo a cada hora, até 3 h depois do horário.`,
       );
     }
     if (key === "missing-video") lines.push(`O vídeo do corte (${spec.video}) ou a capa aprovada não está nesta máquina (sync do Drive atrasado?): copie para a pasta do corte em data/cortes/${spec.slug}/ ou rode de novo com --from-drive.`);
@@ -666,7 +666,13 @@ export function corteAlarmId(destination: string, key: CorteTimerAlarmKey, varia
 /** Puro (#11912): a variante do id do alarme por motivo (ver `corteAlarmId`). */
 export function corteAlarmVariant(key: CorteTimerAlarmKey, spec: CorteSpec, content: CorteContentFingerprint | null): string | undefined {
   if (key === "revoked") return spec.publish_revoked_at ?? spec.publish_confirmed_at ?? corteAlarmPlanVariant(spec);
-  if (key === "content-changed" && content) return `${(content.video_sha256 ?? "sem-video").slice(0, 12)}-${(content.cover_sha256 ?? "sem-capa").slice(0, 12)}`;
+  if (key === "content-changed" && content) {
+    const files = `${(content.video_sha256 ?? "sem-video").slice(0, 12)}-${(content.cover_sha256 ?? "sem-capa").slice(0, 12)}`;
+    // #15245: texto editado à mão: cada texto novo avisa de novo.
+    const approved = spec.publish_confirmed_content?.text_sha256;
+    const text = corteTextSha256(spec);
+    return approved !== undefined && approved !== text ? `${files}-${text.slice(0, 12)}` : files;
+  }
   if (key === "unknown-destination") return spec.publish_confirmed_at ?? spec.publish_revoked_at ?? corteAlarmPlanVariant(spec);
   // #11923 (late, missing-video) e #11967 (todos os demais): a data e o horário do plano. O estado
   // dos alarmes fica na pasta do corte (por slug, não por data): sem a variante, o mesmo motivo
@@ -934,7 +940,7 @@ export async function runCorteTimerFor(dir: string, dryRun: boolean, deps: Corte
     // #11912: vídeo/capa trocados depois do "pode publicar" não saem (alarme, não silêncio); capa
     // aprovada ausente (cópia do OneDrive atrasada) alarma como o vídeo ausente e tenta de novo.
     const content = corteContentFingerprint(dir, spec);
-    const check = corteContentCheck(spec.publish_confirmed_content, content);
+    const check = corteApprovalCheck(spec, content);
     if (check.kind !== "ok") {
       const key: CorteTimerAlarmKey = check.kind === "missing" ? "missing-video" : "content-changed";
       const reason =

@@ -23,6 +23,7 @@ import {
   resolveCorteVideo,
   parseCorteSpec,
   type CorteSpec,
+  corteApprovalCheck,
   corteAuthorizedDestinations,
   corteContentCheck,
   planCorteAuthorizationRestore,
@@ -314,7 +315,7 @@ export function corteRunAuthorizationError(
   if (!only || !only.length) return { refused: "revoked", reason: "--require-corte-authorization exige --only (os destinos que o timer vai publicar)" };
   const outside = only.filter((d) => !authorized.includes(d));
   if (outside.length) return { refused: "revoked", reason: `destinos fora do "pode publicar" do corte "${spec.slug}": ${outside.join(", ")} (autorizados: ${authorized.join(", ")})` };
-  const check = corteContentCheck(spec.publish_confirmed_content, content);
+  const check = corteApprovalCheck(spec, content);
   if (check.kind === "ok") return null;
   return { refused: check.kind === "missing" ? "missing-content" : "content-changed", reason: `corte "${spec.slug}": ${check.reason}` };
 }

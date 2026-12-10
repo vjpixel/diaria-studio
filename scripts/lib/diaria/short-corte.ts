@@ -27,6 +27,7 @@
  *     vídeo e da capa), nunca da simples existência do arquivo.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
@@ -134,6 +135,11 @@ export type CorteRevocationKind = "plan" | "content";
 export interface CorteContentFingerprint {
   video_sha256: string | null;
   cover_sha256: string | null;
+  /**
+   * #15245: sha256 do texto aprovado (`corteTextSha256`), gravado pela
+   * autorização. Ausente nas autorizações anteriores (não são conferidas).
+   */
+  text_sha256?: string;
 }
 
 export const CORTE_SPEC_FILE = "corte.json";
@@ -724,7 +730,7 @@ export function withCortePublishAuthorization(
 ): { spec: CorteSpec; changed: boolean } {
   if (only.length === 0) return { spec, changed: false };
   const current = corteAuthorizedDestinations(spec);
-  const sameContent = current !== null && corteContentCheck(spec.publish_confirmed_content, content).kind === "ok";
+  const sameContent = current !== null && corteApprovalCheck(spec, content).kind === "ok";
   const base = sameContent ? current : [];
   const dropped = current && !sameContent ? current.filter((d) => !only.includes(d)) : [];
   const next = [...base, ...only.filter((d) => !base.includes(d))];
@@ -748,7 +754,7 @@ export function withCortePublishAuthorization(
       ...withoutCancellation(withoutRevocation(spec)),
       publish_confirmed_at: nowIso,
       publish_confirmed_destinations: next,
-      publish_confirmed_content: { video_sha256: content.video_sha256, cover_sha256: content.cover_sha256 },
+      publish_confirmed_content: { video_sha256: content.video_sha256, cover_sha256: content.cover_sha256, text_sha256: corteTextSha256(spec) },
       ...revocation,
     },
     changed: true,
@@ -806,6 +812,29 @@ export function corteContentCheck(approved: CorteContentFingerprint | undefined,
   if (approved.video_sha256 !== current.video_sha256) changed.push("o vídeo");
   if (approved.cover_sha256 !== current.cover_sha256) changed.push("a capa");
   return changed.length ? { kind: "changed", reason: `${changed.join(" e ")} do corte mudou depois do "pode publicar"` } : { kind: "ok" };
+}
+
+/**
+ * Pure (#15245): sha256 do que o corte publica e o editor pode editar à mão no
+ * `corte.json`: título, gancho, legendas próprias e autora/collabs do Reels.
+ */
+export function corteTextSha256(spec: CorteSpec): string {
+  const parts = [spec.title, spec.hook, ...CORTE_OVERRIDE_KEYS.map((k) => corteOverrideValue(spec, k) ?? null)];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+/**
+ * Pure (#15245): o "pode publicar" vale para o vídeo, a capa E o texto atuais?
+ * `corteContentCheck` confere os arquivos; aqui entra o texto do `corte.json`,
+ * que pode ter sido editado à mão sem passar pelas flags.
+ */
+export function corteApprovalCheck(spec: CorteSpec, current: CorteContentFingerprint): CorteContentCheck {
+  const files = corteContentCheck(spec.publish_confirmed_content, current);
+  if (files.kind !== "ok") return files;
+  const approved = spec.publish_confirmed_content?.text_sha256;
+  return approved === undefined || approved === corteTextSha256(spec)
+    ? files
+    : { kind: "changed", reason: 'o texto (título, gancho, legendas ou autora/collabs) do corte mudou depois do "pode publicar"' };
 }
 
 /**
