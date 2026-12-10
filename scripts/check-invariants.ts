@@ -468,7 +468,8 @@ async function main(): Promise<void> {
   }
 
   const errors = violations.filter((v) => v.severity === "error");
-  const passed = errors.length === 0;
+  // #15248: `passed` acompanha o exit (no preset, qualquer achado reprova).
+  const passed = invariantExitCode(violations, { preset: preset !== undefined }) === 0;
 
   const report: InvariantReport = {
     passed,

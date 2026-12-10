@@ -218,7 +218,7 @@ export function toAlarmFinding(
       "(`scripts/systemd-failed-units-alarm.ts`, #5563 follow-up, campos diagnósticos #5963, correlação #6788).",
       "",
       `A unit systemd --user \`${unitName}\` está em estado \`failed\`.`,
-      ...(extra ? ["", `Unit fora do prefixo \`diaria-\`, vigiada por nome (#14475): ${extra.reason}.`] : []),
+      ...(extra ? ["", `Unit fora do prefixo \`diaria-\`, vigiada por nome: ${extra.reason}.`] : []),
       ...(table
         ? [
             "",

@@ -44,6 +44,7 @@ import { readExistingManifest, type PrefetchedSource } from "./run-fact-checker.
 import { readExtrasManifest } from "./lib/fact-check-extra-sources.ts";
 import {
   UNREADABLE_HIGHLIGHTS_LOG,
+  candidateKey,
   logEventKey,
   planUnreadableHighlightFallback,
   readUnreadableHighlightsLog,
@@ -129,6 +130,9 @@ export async function replaceUnreadableHighlights(
   const result: ReplaceResult = { changed: false, rounds: 0, actions: [], source_text_overrides: {}, notes: [] };
   const failedUrls = new Set<string>();
   let last: UnreadableAction[] = [];
+  // #15248: substituto cuja troca falhou não é escolhido de novo.
+  const excluded = new Set<string>();
+  const swapErrors = new Map<number, string>();
 
   for (let round = 1; round <= maxRounds; round++) {
     const approved = readJson(approvedPath);
@@ -141,6 +145,7 @@ export async function replaceUnreadableHighlights(
       extras: readExtrasManifest(sourcesDir),
       sourcesDir,
       failedUrls,
+      failedSwaps: excluded,
     });
     const replacements = last.filter((a): a is Extract<UnreadableAction, { action: "replaced" }> => a.action === "replaced");
     if (opts.dryRun) {
@@ -160,14 +165,18 @@ export async function replaceUnreadableHighlights(
       result.notes.push(...res.warnings);
       if (res.ok) {
         applied++;
+        swapErrors.delete(r.destaque); // o erro era de outra URL do slot
         failedUrls.add(r.url);
         result.actions.push(r);
       } else {
+        excluded.add(candidateKey(r.replacement.bucket, r.replacement.url));
+        const detail = `troca por ${r.replacement.url} falhou (${res.warnings.join("; ") || "sem detalhe"})`;
+        swapErrors.set(r.destaque, detail);
         failedSwaps.set(r.destaque, {
           action: "no_candidate",
           destaque: r.destaque,
           url: r.url,
-          reason: `${r.reason}; troca por ${r.replacement.url} falhou (${res.warnings.join("; ") || "sem detalhe"})`,
+          reason: `${r.reason}; ${detail}`,
           negative_required: r.replacement.negative_required,
         });
       }
@@ -175,7 +184,12 @@ export async function replaceUnreadableHighlights(
     if (failedSwaps.size > 0) {
       last = last.map((a) => (a.action === "replaced" ? (failedSwaps.get(a.destaque) ?? a) : a));
     }
-    if (applied === 0) break;
+    // Nada aplicado (nada a gravar): replaneja sem o excluído. Não gasta rodada do teto,
+    // que conta trocas; termina porque `excluded` só cresce.
+    if (applied === 0) {
+      round--;
+      continue;
+    }
     writeFileSync(approvedPath, JSON.stringify(approved, null, 2) + "\n", "utf8");
     writeFileSync(cappedPath, JSON.stringify(capped, null, 2) + "\n", "utf8");
     result.changed = true;
@@ -204,6 +218,7 @@ export async function replaceUnreadableHighlights(
         extras: readExtrasManifest(sourcesDir),
         sourcesDir,
         failedUrls,
+        failedSwaps: excluded,
       }).map((a) =>
         a.action === "replaced"
           ? { action: "no_candidate" as const, destaque: a.destaque, url: a.url, reason: `${a.reason}; teto de ${maxRounds} trocas`, negative_required: a.replacement.negative_required }
@@ -212,7 +227,12 @@ export async function replaceUnreadableHighlights(
     }
   }
 
-  const finalNonReplace = last.filter((a) => a.action !== "replaced");
+  const finalNonReplace = last
+    .filter((a) => a.action !== "replaced")
+    .map((a) => {
+      const detail = swapErrors.get(a.destaque);
+      return a.action === "no_candidate" && detail && !a.reason.includes(detail) ? { ...a, reason: `${a.reason}; ${detail}` } : a;
+    });
   result.actions.push(...finalNonReplace);
   for (const a of finalNonReplace) {
     if (a.action === "equivalent_source") result.source_text_overrides[String(a.destaque)] = a.equivalent_path;
