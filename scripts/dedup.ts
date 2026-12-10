@@ -4,7 +4,9 @@ import { copyComparisonTitle, sameContentCopy } from "./lib/content-copy.ts";
  *
  * Remove artigos duplicados da lista de candidatos.
  * Dois passes:
- *   1. Contra `past-editions.md` — URL canônica (últimos ~30 dias, #9955)
+ *   1. Contra `past-editions.md` — URL canônica (últimos ~30 dias, #9955);
+ *      antes da janela, URL exata contra todo o histórico (past-editions.md
+ *      antigo + `02-reviewed.md` das pastas locais, #15183)
  *      1r. Contra itens CORTADOS pelo editor no Stage 4 das mesmas N edições (#9360)
  *   2. Dentro da própria lista — URL canônica + similaridade de título
  *
@@ -71,6 +73,7 @@ import {
   extractPastEditionArticleTitleByUrl,
   extractDestaqueUpgradeEligibleUrls,
   extractPastPublicationsWithinDays,
+  extractPublishedUrlsBeforeWindow,
 } from "./lib/past-editions-extract.ts";
 import { DESTAQUE_ONLY_FIELD, attachDestaqueOnlyOrigins } from "./lib/destaque-upgrade.ts"; // #12193, #13883
 // #2833: extraido pra scripts/lib/inbox-title-resolve.ts (movimentacao pura)
@@ -217,6 +220,10 @@ export function dedup(
   // marcadas com `dedup_destaque_only`: só podem voltar como destaque. Vazio
   // (default, callers legados) = bloqueio total de sempre.
   destaqueUpgradeEligibleUrls: Set<string> = new Set(),
+  // #15183: URLs publicadas ANTES da janela de URL (todo o histórico:
+  // past-editions.md antigo + 02-reviewed.md das pastas locais) → AAMMDD.
+  // Vazio (default, callers legados) = sem bloqueio fora da janela.
+  publishedBeforeWindow: Map<string, string> = new Map(),
 ): {
   kept: Article[];
   removed: RemovedEntry[];
@@ -290,8 +297,16 @@ export function dedup(
     const key = dedupUrlKey(url);
     if (!pastTitleByKey.has(key)) pastTitleByKey.set(key, title);
   }
+  // #15183: mesma chave (`dedupUrlKey`) para o histórico fora da janela.
+  const oldPublishedByKey = new Map<string, string>();
+  for (const [url, aammdd] of publishedBeforeWindow) {
+    const key = dedupUrlKey(url);
+    const prev = oldPublishedByKey.get(key);
+    if (!prev || aammdd > prev) oldPublishedByKey.set(key, aammdd);
+  }
   const afterPass1: Article[] = [];
   let promotedFromSecondary = 0;
+  let oldPublicationRemoved = 0;
   for (const art of afterPass0) {
     const canon = dedupUrlKey(art.url);
     const wasInPast = pastUrlKeys.has(canon);
@@ -302,6 +317,21 @@ export function dedup(
     // (#8298) e a URL passou. Esse Set já era carregado e não era usado.
     const wasPastDestaque = !wasInPast && (pastDestaqueUrlKeys?.has(canon) ?? false);
     if (!wasInPast && !wasPastDestaque) {
+      // #15183: URL publicada antes da janela de URL é item velho que voltou
+      // com data não verificável (o researcher a repõe com data recente
+      // quando a página bloqueia robô). Fora da janela não há promoção a
+      // destaque (#12193). Submissão do editor fica, só marcada (#4192).
+      const oldEdition = oldPublishedByKey.get(canon);
+      if (oldEdition) {
+        const note = `url já publicada na edição ${oldEdition}, fora da janela de URL repetida (#15183)`;
+        if (art.flag === "editor_submitted") {
+          afterPass1.push({ ...art, old_publication_flagged: note });
+        } else {
+          pushRemoved(removed, art, note);
+          oldPublicationRemoved++;
+        }
+        continue;
+      }
       afterPass1.push(art);
       continue;
     }
@@ -331,6 +361,11 @@ export function dedup(
       removed,
       art,
       wasPastDestaque ? "url-match com destaque de edição anterior (02-reviewed.md, #9100)" : "url-match com edição anterior",
+    );
+  }
+  if (oldPublicationRemoved > 0) {
+    console.error(
+      `dedup Pass-1 (#15183): ${oldPublicationRemoved} URL(s) publicada(s) antes da janela de URL removida(s)`,
     );
   }
   if (promotedFromSecondary > 0) {
@@ -1090,6 +1125,18 @@ async function main() {
     );
   }
 
+  // #15183: URLs publicadas antes da janela de URL, em todo o histórico
+  // (past-editions.md é truncado em 35 edições; as pastas locais vão além).
+  const publishedBeforeWindow = extractPublishedUrlsBeforeWindow(
+    pastMd,
+    editionsDir,
+    urlWindowDays,
+    currentAammdd,
+  );
+  console.error(
+    `dedup: ${publishedBeforeWindow.size} URL(s) publicada(s) antes da janela de ${urlWindowDays} dias carregada(s) (#15183)`,
+  );
+
   // #1475: extrair entidades dos "Temas cobertos:" das edições recentes.
   const pastThemes = extractPastThemeEntities(pastMd, window);
   if (pastThemes.size > 0) {
@@ -1163,6 +1210,7 @@ async function main() {
     pastArticleTitleByUrl,
     extractPastItemTitles(pastMd, window, currentAammdd),
     destaqueUpgradeEligible,
+    publishedBeforeWindow,
   );
 
   // #13883: o candidato a upgrade (#12193) leva onde já saiu — edição e
