@@ -260,6 +260,34 @@ describe("replaceUnreadableHighlights — troca aplicada e re-download (#15131)"
     }
   });
 
+  it("troca que falha (substituto fora do 01-approved.json) não vira 'replaced' e o gate 4 avisa (#15208)", async () => {
+    // D3 não negativo: o 1º runner-up (RU1, só no capped) é o escolhido, mas o
+    // lookup roda contra o 01-approved.json, que não tem runners_up.
+    const ed = setupDir({ d3Extra: { negative_impact: false } });
+    const internal = join(ed, "_internal");
+    const approved = readJ(join(internal, "01-approved.json"));
+    delete (approved as Record<string, unknown>).runners_up;
+    writeFileSync(join(internal, "01-approved.json"), JSON.stringify(approved), "utf8");
+    const before = readFileSync(join(internal, "01-approved-capped.json"), "utf8");
+    try {
+      const r = await replaceUnreadableHighlights(ed, { fetchImpl: fakeFetch(["tecnoblog.net"]) });
+      assert.equal(r.changed, false, "nada foi trocado");
+      assert.equal(readFileSync(join(internal, "01-approved-capped.json"), "utf8"), before);
+      assert.equal(r.actions.filter((a) => a.action === "replaced").length, 0, "troca que falhou não entra como feita");
+      const nc = r.actions.find((a) => a.action === "no_candidate");
+      assert.ok(nc && nc.destaque === 3 && nc.url === D3, "o slot fica registrado como sem troca");
+      assert.match(nc.reason, /troca por .*meet-muse.* falhou/);
+      assert.ok(!r.notes.some((n) => /→/.test(n)), "a nota não descreve uma troca que não aconteceu");
+      const log = JSON.parse(readFileSync(join(internal, UNREADABLE_HIGHLIGHTS_LOG), "utf8")) as { events: Array<{ action: string }> };
+      assert.ok(!log.events.some((e) => e.action === "replaced"), "o log não grava 'replaced'");
+      const gate = checkUnreadableHighlightFallback(ed);
+      assert.equal(gate.length, 1, "o D3 com página não lida chega ao gate 4");
+      assert.match(gate[0].message, /D3 sem a página lida/);
+    } finally {
+      rmSync(join(ed, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("substituto também com 403 → tenta o seguinte na rodada 2", async () => {
     const ed = setupDir();
     const internal = join(ed, "_internal");

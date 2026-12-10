@@ -130,6 +130,9 @@ import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
 import {
   QUIZ_NIVEL_RESULTADO_PATH,
   QUIZ_NIVEL_RESULTADOS_PATH,
+  QUIZ_NIVEL_CONTAGEM_PATH,
+  QUIZ_NIVEL_CONTAGEM_CACHE_SEC,
+  contarRespostasQuizNivel,
   QUIZ_NIVEL_BODY_MAX_BYTES,
   QUIZ_NIVEL_TTL_SECONDS,
   QUIZ_NIVEL_RATE_LIMIT,
@@ -488,6 +491,35 @@ async function handleQuizNivelResultado(request: Request, env: Env): Promise<Res
   return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
+/** Contagem calculada, reaproveitada pelo mesmo isolate para não listar o KV a cada visita. */
+let quizContagemCache: { kv: unknown; ate: number; dados: Awaited<ReturnType<typeof contarRespostasQuizNivel>> } | null = null;
+
+/**
+ * `GET /quiz/nivel-ia/contagem` — respostas e acertos por pergunta, só o agregado e sem
+ * autenticação. A página usa no sorteio; sem ela, vale a contagem de quando a
+ * página foi gerada.
+ */
+async function handleQuizNivelContagem(env: Env): Promise<Response> {
+  const kv = env.CURSOS_SUBSCRIBERS;
+  if (!kv) return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  const agora = Date.now();
+  if (!quizContagemCache || quizContagemCache.kv !== kv || quizContagemCache.ate <= agora) {
+    try {
+      const dados = await contarRespostasQuizNivel(kv, agora);
+      quizContagemCache = { kv, ate: agora + QUIZ_NIVEL_CONTAGEM_CACHE_SEC * 1000, dados };
+    } catch (err) {
+      console.error(`quiz-nivel: falha ao contar respostas: ${err instanceof Error ? err.message : String(err)}`);
+      return jsonResponse({ ok: false, error: "storage_error" }, 502);
+    }
+  }
+  return new Response(JSON.stringify({ ok: true, ...quizContagemCache.dados }), {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": `public, max-age=${QUIZ_NIVEL_CONTAGEM_CACHE_SEC}`,
+    },
+  });
+}
+
 /**
  * `GET /quiz/nivel-ia/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD` —
  * resultados do período (mesmas regras de período da leitura de abandonos),
@@ -726,6 +758,7 @@ export default {
       if (pathname === HOTMART_VENDAS_PATH && request.method === "GET") return handleHotmartVendas(request, env, hotmartUrl);
       if (pathname === QUIZ_NIVEL_RESULTADO_PATH && request.method === "POST") return handleQuizNivelResultado(request, env);
       if (pathname === QUIZ_NIVEL_RESULTADOS_PATH && request.method === "GET") return handleQuizNivelResultados(request, env, hotmartUrl);
+      if (pathname === QUIZ_NIVEL_CONTAGEM_PATH && request.method === "GET") return handleQuizNivelContagem(env);
     }
     // #8062: mesmo par de blocos fail-soft de workers/arquivo/src/index.ts —
     // log de Referer de assistente + contador de fetch por bot nomeado.
