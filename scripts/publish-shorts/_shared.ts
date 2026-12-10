@@ -607,6 +607,8 @@ export type ShortsPlanInput = ShortsPlanCommonInput & (
         slug: string; hhmm: string; title: string; hook: string;
         /** #11964: só o filho autorizado do timer publica na janela dele. */
         timerRun?: boolean;
+        /** #15224: legenda própria por destino (`corte.json` → `captions`). */
+        captions?: Readonly<Record<string, string>>;
       };
       corteOutside?: { dir: string; warning: string };
       editionDirOverride?: never;

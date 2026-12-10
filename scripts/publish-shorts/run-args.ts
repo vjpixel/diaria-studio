@@ -13,6 +13,7 @@ import { publishConfirmationError } from "../lib/diaria/publish-confirm.ts";
 import {
   ALLOW_UNWATCHED_DIR_FLAG,
   CORTES_REL_DIR,
+  CORTE_OVERRIDE_FLAGS,
   checkCorteDir,
   corteRelDir,
   corteVideoPortabilityWarning,
@@ -104,6 +105,12 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
   const replaceArgsErr = replaceScheduledArgsError(flags, values);
   if (replaceArgsErr) {
     console.error(`publish-shorts: ${replaceArgsErr}`);
+    return 2;
+  }
+  // #15224: legenda própria e autora/collabs do Reels são do corte avulso, gravados no corte.json.
+  const overrideFlags = CORTE_OVERRIDE_FLAGS.filter((f) => values[f] !== undefined);
+  if (overrideFlags.length && (corteSlug === undefined || flags.has("cancel") || flags.has("reschedule") || flags.has("update-published"))) {
+    console.error(`publish-shorts: ${overrideFlags.map((f) => `--${f}`).join(", ")} só vale com --corte SLUG, fora de --cancel/--reschedule/--update-published (grava no corte.json; o --update-published relê o que está lá)`);
     return 2;
   }
   if (corteSlug !== undefined) {
