@@ -156,12 +156,19 @@ fbq('track', 'PageView');
 <script>
 (function(){
   var f=document.getElementById('inscricao'), b=f.querySelector('button'), erro=document.getElementById('inscricao-erro');
+  // Medição do formulário (vjpixel/fluxo-criativo#23): FormInicio na primeira interação com um campo e FormAbandono
+  // se a pessoa sair sem se inscrever, com o último campo tocado. Só o nome do campo vai ao pixel, nunca o conteúdo.
+  var NOMES={nome:'nome',email:'email',whatsapp:'whatsapp'}, iniciou=false, enviado=false, abandonou=false, ultimo=null, errosWhats=0;
+  var tocar=function(e){var c=NOMES[e.target&&e.target.id]; if(!c) return; ultimo=c; if(!iniciou){iniciou=true; if(window.delegueTrack) window.delegueTrack('FormInicio',{campo:c});}};
+  f.addEventListener('focusin',tocar); f.addEventListener('input',tocar);
+  var sair=function(){if(!iniciou||enviado||abandonou) return; abandonou=true; var el=ultimo&&f.querySelector('#'+ultimo); if(window.delegueTrack) window.delegueTrack('FormAbandono',{ultimo_campo:ultimo,preenchido:el&&el.value.trim()?'sim':'nao',erros_whatsapp:errosWhats});};
+  window.addEventListener('pagehide',sair); document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden') sair();});
   f.addEventListener('submit',function(e){
     e.preventDefault(); erro.hidden=true; erro.textContent='Não consegui registrar agora. Tente de novo em instantes.';
     // WhatsApp: aceita com ou sem 55, parênteses, espaço e hífen; exige celular (DDD + 9 + 8 dígitos) e grava como 55DDXXXXXXXXX.
     var w=f.querySelector('#whatsapp'), d=w.value.replace(/\D/g,'');
     if(d.length===13&&d.indexOf('55')===0) d=d.slice(2);
-    if(!/^[1-9][1-9]9\d{8}$/.test(d)){erro.textContent='Confira o WhatsApp: DDD e celular com 9 dígitos, como (11) 91234-5678.'; erro.hidden=false; w.focus(); return;}
+    if(!/^[1-9][1-9]9\d{8}$/.test(d)){errosWhats++; erro.textContent='Confira o WhatsApp: DDD e celular com 9 dígitos, como (11) 91234-5678.'; erro.hidden=false; w.focus(); return;}
     var dados=new FormData(f); dados.set('fields[whatsapp]','55'+d);
     var ref=location.href, og=window.__DIA_ORIGEM__; if(og){var u=new URL(location.href); Object.keys(og).forEach(function(k){u.searchParams.set(k,og[k]);}); ref=u.toString();}
     var qz=window.__DIA_QUIZ__; if(qz){dados.set('fields[quiz_nivel]',qz.nivel); dados.set('fields[quiz_sessao]',qz.sessao); if(qz.auto) dados.set('fields[quiz_autoavaliacao]',qz.auto);}
@@ -169,6 +176,7 @@ fbq('track', 'PageView');
     fetch(f.action,{method:'POST',body:dados,headers:{Accept:'application/json'}})
       .then(function(r){return r.json().catch(function(){return {};}).then(function(j){
         if(!r.ok||j.status==='failed') throw new Error('kit');
+        enviado=true;
         if(window.delegueIdentify) window.delegueIdentify({em:f.querySelector('#email').value, ph:'55'+d, fn:f.querySelector('#nome').value}); if(window.delegueTrack) window.delegueTrack('Inscricao'); setTimeout(function(){location.href='/evento/delegueclaude/confirme'+location.search;},300);
       });})
       .catch(function(){erro.hidden=false; b.disabled=false; b.textContent='Quero participar da aula';});

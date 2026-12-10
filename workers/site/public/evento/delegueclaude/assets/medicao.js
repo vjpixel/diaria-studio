@@ -1,6 +1,8 @@
 // Medição da aula gratuita "Delegue ao Claude" (17/12/2026), no mesmo pixel das outras páginas da diar.ia.br.
 // Eventos próprios, com prefixo DelegueClaude: Visita (página de inscrição), Inscricao (formulário aceito pelo Kit)
-// e Confirmado (a pessoa clicou no link do e-mail). Cada evento leva a origem da visita (utm_source, ou "meta"
+// e Confirmado (a pessoa clicou no link do e-mail). O formulário da página de inscrição também envia FormInicio
+// (primeira interação, com o campo) e FormAbandono (saiu sem se inscrever, com o último campo), vjpixel/fluxo-criativo#23.
+// Cada evento leva a origem da visita (utm_source, ou "meta"
 // com fbclid, ou "direto"), a campanha e o conteúdo, para separar inscrições de anúncio das orgânicas.
 (function () {
   var internalMode = window.__DIA_INTERNO__ === true;
