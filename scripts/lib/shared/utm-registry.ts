@@ -2550,6 +2550,59 @@ export interface ExternalUtmSurface {
    * por definição.
    */
   noSignupExpected?: true;
+  /**
+   * #15179: último dia (YYYY-MM-DD) em que o link fica no ar. Superfície
+   * TEMPORÁRIA: troca o link principal de uma bio por um tempo e, no dia
+   * seguinte, a bio volta à superfície permanente da mesma plataforma (que
+   * segue no inventário, intacta). Depois desta data, passar `status` para
+   * `aposentado`. Ausente = permanente.
+   */
+  validUntil?: string;
+}
+
+/** #15179: último dia da troca temporária do link principal das bios pelo quiz (aula de 17/12/2026). */
+export const QUIZ_BIO_SWAP_UNTIL = "2026-12-17";
+
+/**
+ * #15179: superfície TEMPORÁRIA em que o link principal da bio de uma rede
+ * aponta para o quiz de nível até `QUIZ_BIO_SWAP_UNTIL` (decisão do editor,
+ * comentário de 10/12/2026 na issue). A superfície permanente da rede
+ * (`perfil-{source}`) fica no inventário: é ela que volta em 18/12. Campaign
+ * `perfil-{source}-quiz`, para a troca não colapsar com a série da bio.
+ */
+function quizBioSwapSurface(o: {
+  source: string;
+  label: string;
+  panelUrl: string;
+  field: string;
+  permanentId: string;
+  note?: string;
+  driftKey?: "campaign" | "source";
+}): ExternalUtmSurface {
+  // `apoiase-quiz` já traz o sufixo no source (Apoia.se só deixa passar o
+  // `utm_source`); as demais ganham a variante `-quiz` no campaign. O id é o
+  // próprio campaign: `perfil-{rede}-quiz` nos dois casos.
+  const campaign = buildExternalSurfaceCampaign(o.source, o.source.endsWith("-quiz") ? undefined : "quiz");
+  return {
+    id: campaign,
+    label: `${o.label} — quiz de nível (temporário, até 17/12/2026)`,
+    source: o.source,
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign,
+    panelUrl: o.panelUrl,
+    field: o.field,
+    description:
+      `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
+      `(diar.ia.br/quiz/nivel-ia, #15179), até a aula de 17/12/2026. Em 18/12 a bio volta ao valor de ` +
+      `\`${o.permanentId}\` (que segue neste inventário) e esta entrada vira \`aposentado\`. ` +
+      `Leva ao quiz, não ao cadastro da diária (\`noSignupExpected\`). Sem \`appliedAt\` até a troca ir ao ar.` +
+      (o.note ? ` ${o.note}` : ""),
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+    validUntil: QUIZ_BIO_SWAP_UNTIL,
+    ...(o.driftKey ? { driftKey: o.driftKey } : {}),
+  };
 }
 
 /**
@@ -3029,6 +3082,65 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     baseUrl: QUIZ_NIVEL_IA_URL,
     noSignupExpected: true,
   },
+  quizBioSwapSurface({
+    source: "instagram",
+    label: "Instagram — link da bio",
+    panelUrl: "https://www.instagram.com/diar.ia.br",
+    field: "app mobile → Editar perfil → Site (NÃO editável na web)",
+    permanentId: "perfil-instagram",
+  }),
+  quizBioSwapSurface({
+    source: "facebook",
+    label: "Facebook — campo Site da página",
+    panelUrl: "https://www.facebook.com/diar.ia.br",
+    field: "Trocar agora (identidade → Página) → Sobre → Links",
+    permanentId: "perfil-facebook",
+  }),
+  quizBioSwapSurface({
+    source: "threads",
+    label: "Threads — link da bio",
+    panelUrl: "https://www.threads.com/@diar.ia.br",
+    field: "Edit profile → Links",
+    permanentId: "perfil-threads",
+  }),
+  quizBioSwapSurface({
+    source: "twitter",
+    label: "X — campo Website do perfil",
+    panelUrl: "https://x.com/settings/profile",
+    field: "Edit profile → Website",
+    permanentId: "perfil-twitter",
+  }),
+  quizBioSwapSurface({
+    source: "linkedin",
+    label: "LinkedIn — CTA e site da company page",
+    panelUrl: "https://www.linkedin.com/company/110742958/admin/dashboard/",
+    field: "Editar página → Botão personalizado + Site",
+    permanentId: "perfil-linkedin",
+    note:
+      "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
+      "superfície permanente: a exceção existe para preservar uma série histórica, e esta superfície nasce agora. " +
+      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site).",
+  }),
+  quizBioSwapSurface({
+    source: "tiktok",
+    label: "TikTok — campo Site do perfil",
+    panelUrl: "https://www.tiktok.com/@diar.ia.br",
+    field: "app → Editar perfil → Site (só em conta Empresa)",
+    permanentId: "perfil-tiktok",
+    note: "Só se aplica com o campo Site disponível (conta Empresa, pendente desde 02/11/2026).",
+  }),
+  quizBioSwapSurface({
+    source: "apoiase-quiz",
+    label: "Apoia.se — site da campanha",
+    panelUrl: "https://apoia.se/diaria",
+    field: "Editar campanha → Identificação → Redes sociais → 1º campo",
+    permanentId: "perfil-apoiase",
+    driftKey: "source",
+    note:
+      "O Apoia.se trunca no `&` (ver `perfil-apoiase`): só `utm_source` sobrevive, então o valor ao vivo é " +
+      "`https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz`, com source EXCLUSIVO desta superfície " +
+      "(`driftKey: 'source'`), para não somar com o `apoiase` da bio permanente.",
+  }),
 ] as const;
 
 /** Busca uma superfície externa por id. `undefined` se não existe. @pure */

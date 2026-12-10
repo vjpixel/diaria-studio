@@ -12,6 +12,10 @@
  *     `utm_campaign` próprio e URL montada sobre a página do quiz.
  *  3. As superfícies novas não viram drift `sem_conversao` quando aplicadas:
  *     o quiz não leva ao cadastro da diária.
+ *  4. Troca TEMPORÁRIA do link principal das bios (Instagram, Facebook,
+ *     Threads, X, LinkedIn, TikTok, Apoia.se) até 17/12/2026, decisão do
+ *     editor no comentário de 10/12 da issue; as superfícies permanentes
+ *     continuam no inventário, intactas.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -23,6 +27,7 @@ import {
   EXTERNAL_UTM_SURFACES,
   HOME_QUIZ_UTM,
   NEXTAGS_KEYWORD_LINKS,
+  QUIZ_BIO_SWAP_UNTIL,
   QUIZ_NIVEL_IA_PATH,
   QUIZ_NIVEL_IA_URL,
   UTM_EMITTERS,
@@ -160,5 +165,70 @@ describe("#15179 — superfícies externas do quiz (YouTube e Linktree)", () => 
     const doc = readFileSync(resolve(ROOT, "docs/utm-superficies-externas.md"), "utf8");
     assert.ok(doc.includes("`perfil-youtube-quiz`"));
     assert.ok(doc.includes("`perfil-linktree-pixel-quiz`"));
+  });
+});
+
+const SWAP_URLS: Record<string, string> = {
+  "perfil-instagram-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=instagram&utm_medium=bio&utm_campaign=perfil-instagram-quiz",
+  "perfil-facebook-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=facebook&utm_medium=bio&utm_campaign=perfil-facebook-quiz",
+  "perfil-threads-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=threads&utm_medium=bio&utm_campaign=perfil-threads-quiz",
+  "perfil-twitter-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter-quiz",
+  "perfil-linkedin-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=linkedin&utm_medium=bio&utm_campaign=perfil-linkedin-quiz",
+  "perfil-tiktok-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=tiktok&utm_medium=bio&utm_campaign=perfil-tiktok-quiz",
+  "perfil-apoiase-quiz":
+    "https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz&utm_medium=bio&utm_campaign=perfil-apoiase-quiz",
+};
+
+describe("#15179 — troca temporária do link principal das bios até 17/12", () => {
+  it("cada rede tem a superfície quiz com a URL exata e a data de remoção", () => {
+    assert.equal(QUIZ_BIO_SWAP_UNTIL, "2026-12-17");
+    for (const [id, url] of Object.entries(SWAP_URLS)) {
+      const s = findExternalUtmSurface(id);
+      assert.ok(s, `${id} ausente`);
+      assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM, id);
+      assert.equal(s.campaign, id, id);
+      assert.equal(s.validUntil, QUIZ_BIO_SWAP_UNTIL, id);
+      assert.equal(s.noSignupExpected, true, id);
+      assert.equal(s.appliedAt, undefined, id);
+      assert.equal(buildExternalSurfaceUrl(s), url, id);
+    }
+  });
+
+  it("as superfícies permanentes continuam intactas (são elas que voltam em 18/12)", () => {
+    for (const id of ["perfil-instagram", "perfil-facebook", "perfil-threads", "perfil-twitter", "perfil-tiktok", "perfil-apoiase"]) {
+      const s = findExternalUtmSurface(id);
+      assert.ok(s, id);
+      assert.equal(s.campaign, id);
+      assert.equal(s.baseUrl, undefined, `${id} não pode apontar pro quiz`);
+      assert.equal(s.validUntil, undefined, id);
+    }
+    const li = findExternalUtmSurface("perfil-linkedin");
+    assert.equal(li?.campaign, "company_page_cta");
+    assert.equal(li?.medium, "organic_social");
+  });
+
+  it("Apoia.se: só o utm_source chega, e ele é exclusivo da troca", () => {
+    const s = findExternalUtmSurface("perfil-apoiase-quiz");
+    assert.ok(s);
+    assert.equal(s.driftKey, "source");
+    const live = new URL(QUIZ_NIVEL_IA_URL);
+    live.searchParams.set("utm_source", s.source);
+    assert.equal(live.toString(), "https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz");
+    assert.equal(EXTERNAL_UTM_SURFACES.filter((x) => x.source === s.source).length, 1);
+  });
+
+  it("documentadas como temporárias na tabela", () => {
+    const doc = readFileSync(resolve(ROOT, "docs/utm-superficies-externas.md"), "utf8");
+    for (const id of Object.keys(SWAP_URLS)) {
+      const line = doc.split("\n").find((l) => l.startsWith("|") && l.includes(`\`${id}\``));
+      assert.ok(line, `${id} fora da tabela`);
+      assert.match(line, /até 17\/12\/2026; em 18\/12 volta ao link de assinatura/, id);
+    }
   });
 });
