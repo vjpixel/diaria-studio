@@ -51,6 +51,10 @@ export interface IntentionalErrorCheckResult {
     location?: string;
     category?: string;
     correct_value?: string;
+    /** (#15192) Opcional — ver `IntentionalError.wrong_value` (#7243). Sem ele o
+     * sync gravava a entry sem o valor errado e o guard de duplicata do #9133
+     * não tinha como distinguir dois erros com a mesma `description`. */
+    wrong_value?: string;
     reveal?: string;
   };
 }
@@ -106,6 +110,10 @@ export function checkIntentionalError(
     location: record.location,
     category: record.category,
     correct_value: record.correct_value,
+    // (#15192) Placeholder `{PREENCHER…}` de render-erro-intencional não é valor.
+    ...(record.wrong_value && !/^\{PREENCHER/i.test(record.wrong_value.trim())
+      ? { wrong_value: record.wrong_value }
+      : {}),
     reveal: record.reveal,
   };
 
