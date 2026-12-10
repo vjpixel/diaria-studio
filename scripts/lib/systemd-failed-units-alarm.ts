@@ -50,7 +50,7 @@ export interface SystemdAlarmExtraUnit {
   reason: string;
 }
 
-/** #14475 — units fora de `diaria-*` que o sweep também cobre. */
+/** #14475, #15181 — units fora de `diaria-*` que o sweep também cobre. */
 export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
   {
     unit: "backup-fluxo-criativo.service",
@@ -58,6 +58,14 @@ export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
     reason:
       "backup do Fluxo Criativo (Neo) para o Google Drive, timer 21:00 BRT no 300; " +
       "projeto externo, sem outro alarme (#14475)",
+  },
+  {
+    unit: "fluxo-anuncios-email.service",
+    priority: "P3",
+    reason:
+      "e-mail diário dos anúncios ativos da Meta (fluxo-criativo, scripts/email-anuncios-ativos.mts), " +
+      "timer 11:00 UTC no 300, roda a partir de ~/diaria-studio com o .env e o OAuth do Gmail daqui; " +
+      "falha por token da Meta vencido, Hotmart fora ou OAuth revogado ficava sem aviso (#15181)",
   },
 ];
 
