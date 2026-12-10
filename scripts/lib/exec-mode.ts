@@ -302,30 +302,116 @@ export function detectTaskScheduler(opts: TaskSchedulerOptions = {}): TaskSchedu
   return "none";
 }
 
+// ---------------------------------------------------------------------------
+// Preflight do registro compartilhado de issues (#12307, #15198)
+// ---------------------------------------------------------------------------
+
+/**
+ * Diagnóstico do preflight, mais fino que `ExecMode` (#15198):
+ *
+ * - `local`: `data/` resolve como diretório.
+ * - `cloud`: sinal explícito do harness remoto (`CLAUDE_CODE_REMOTE=true`), ou
+ *   `data/` não existe nem como entrada (sem symlink/junction), ou existe e
+ *   não é diretório.
+ * - `data-unavailable`: a ENTRADA `data/` existe (symlink/junction, ou pasta
+ *   real) mas `stat` falha mesmo depois dos retries. É o mount do Drive
+ *   (`H:`/`I:` no Windows, `/mnt/hd-sata` no `300`) fora do ar por instantes,
+ *   não uma sessão de cloud: a mensagem manda verificar o Drive e tentar de
+ *   novo, nunca "deixe a fila para o 300".
+ *
+ * `detectExecMode` segue binário (`local`/`cloud`) de propósito: os outros
+ * consumidores (`serve-preview`, alarmes de ads, guard da Clarice) tratam
+ * `data/` inacessível como "não rodar aqui", e isso continua correto pra eles.
+ */
+export type SharedRegistryDiagnosis = "local" | "cloud" | "data-unavailable";
+
+export interface SharedRegistryOptions extends ExecModeOptions {
+  /** Substituto de `fs.lstatSync` para testes: só importa se LANÇA (entrada
+   * `data/` ausente) ou não (entrada presente, mesmo com alvo quebrado). */
+  lstatFn?: (path: string) => unknown;
+  /** Tentativas extras de `stat` quando a entrada existe mas não resolve
+   * (default 2: 3 tentativas no total). */
+  retries?: number;
+  /** Espera entre tentativas, em ms (default 1000). */
+  retryDelayMs?: number;
+  /** Substituto do sleep síncrono para testes. */
+  sleepFn?: (ms: number) => void;
+}
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Classifica o ambiente para o preflight. Nunca lança. */
+export function diagnoseSharedIssueRegistry(
+  opts: SharedRegistryOptions = {},
+  env: NodeJS.ProcessEnv = process.env,
+): SharedRegistryDiagnosis {
+  if (env.CLAUDE_CODE_REMOTE === "true") return "cloud";
+  const {
+    statFn = statSync,
+    lstatFn = lstatSync,
+    projectRoot = process.cwd(),
+    retries = 2,
+    retryDelayMs = 1000,
+    sleepFn = sleepSync,
+  } = opts;
+  const dataPath = join(projectRoot, "data");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return statFn(dataPath).isDirectory() ? "local" : "cloud";
+    } catch {
+      // `stat` falhou: a entrada existe (link com alvo fora do ar)?
+    }
+    try {
+      lstatFn(dataPath);
+    } catch {
+      return "cloud"; // nem a entrada existe: clone fresco de cloud
+    }
+    if (attempt >= retries) return "data-unavailable";
+    sleepFn(retryDelayMs);
+  }
+}
+
+export const CLOUD_BLOCKED_MESSAGE =
+  "Execução bloqueada no cloud (#12307): data/sessions/ não é compartilhado com o 300; " +
+  "claims locais não evitam trabalho duplicado com a continuo. " +
+  "Rode a skill numa sessão local com data/ sincronizado ou deixe a fila para o 300. " +
+  "Não criar data/ para liberar o guard nem substituir a triagem manualmente por REST: " +
+  "REST não resolve a exclusão mútua e o GraphQL é indisponível nesse ambiente.";
+
+export const DATA_UNAVAILABLE_MESSAGE =
+  "data/ indisponível agora (#15198): o link data/ existe nesta máquina, mas o alvo não " +
+  "resolveu depois de algumas tentativas. Não é sessão de cloud. Verifique se o Google " +
+  "Drive (unidade do Drive for desktop no Windows, /mnt/hd-sata no 300) está montado e " +
+  "sincronizando e rode o preflight de novo. Não recriar data/ nem trocar o link para " +
+  "liberar o guard.";
+
 /** #12307: um data/ criado no container não torna claims visíveis ao 300.
- * O sinal explícito do harness remoto vence a detecção por diretório. */
+ * O sinal explícito do harness remoto vence a detecção por diretório.
+ * #15198: link `data/` presente com alvo momentaneamente fora do ar tem
+ * mensagem própria (e retries curtos antes), nunca o diagnóstico de cloud. */
 export function requireSharedIssueRegistry(
-  opts: ExecModeOptions = {},
+  opts: SharedRegistryOptions = {},
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (env.CLAUDE_CODE_REMOTE === "true" || detectExecMode(opts) === "cloud") {
-    throw new Error(
-      "Execução bloqueada no cloud (#12307): data/sessions/ não é compartilhado com o 300; " +
-      "claims locais não evitam trabalho duplicado com a continuo. " +
-      "Rode a skill numa sessão local com data/ sincronizado ou deixe a fila para o 300. " +
-      "Não criar data/ para liberar o guard nem substituir a triagem manualmente por REST: " +
-      "REST não resolve a exclusão mútua e o GraphQL é indisponível nesse ambiente.",
-    );
-  }
+  const diagnosis = diagnoseSharedIssueRegistry(opts, env);
+  if (diagnosis === "cloud") throw new Error(CLOUD_BLOCKED_MESSAGE);
+  if (diagnosis === "data-unavailable") throw new Error(DATA_UNAVAILABLE_MESSAGE);
 }
 
 // CLI guard: só executa como main module, importável sem efeito colateral.
 if (isMainModule(import.meta.url)) {
   try {
     if (process.argv.includes("--require-shared-issue-registry")) {
+      // Passou o preflight = `data/` resolveu; não re-stat (#15198: um 2º
+      // stat podia pegar o mount fora do ar e imprimir "cloud" com exit 0).
       requireSharedIssueRegistry();
+      console.log("local");
+    } else {
+      console.log(detectExecMode());
     }
-    console.log(detectExecMode());
   } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;

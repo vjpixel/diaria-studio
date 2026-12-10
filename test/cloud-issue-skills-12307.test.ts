@@ -7,7 +7,10 @@ import { spawnSync } from "node:child_process";
 import { requireSharedIssueRegistry } from "../scripts/lib/exec-mode.ts";
 
 test("cloud sem data/ recusa execução; local continua permitido", () => {
-  assert.throws(() => requireSharedIssueRegistry({ statFn: () => { throw Error("ENOENT"); } }, {}), /#12307/);
+  assert.throws(() => requireSharedIssueRegistry({
+    statFn: () => { throw Error("ENOENT"); },
+    lstatFn: () => { throw Error("ENOENT"); },
+  }, {}), /#12307/);
   assert.doesNotThrow(() => requireSharedIssueRegistry({ statFn: () => ({ isDirectory: () => true }) }, {}));
   assert.throws(() => requireSharedIssueRegistry({ statFn: () => ({ isDirectory: () => true }) }, { CLAUDE_CODE_REMOTE: "true" }), /#12307/);
 });

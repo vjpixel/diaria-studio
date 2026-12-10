@@ -574,9 +574,14 @@ function phasePreDispatch(ctx: Ctx): Stage2RunResult {
     ctx.note(`⚠️  destaque com página não lida (#15131): ${n}`);
     ctx.gateNotes.push(`⚠️  destaque com página não lida (#15131): ${n}`);
   }
+  // #15207: a fonte equivalente vem antes do `path` do download. Página baixada
+  // com `status: "ok"` e abaixo do mínimo de palavras (casca JS) também conta
+  // como não lida e chega aqui com `path` e sem `error`; o override só existe
+  // para o slot que o planner marcou como `equivalent_source`.
   const sourcePath = (n: number): string | undefined => {
-    const s = sources.find((x) => Number(x.destaque) === n && !x.error && x.path);
-    return s?.path ?? unread?.source_text_overrides?.[String(n)];
+    const override = unread?.source_text_overrides?.[String(n)];
+    if (override) return override;
+    return sources.find((x) => Number(x.destaque) === n && !x.error && x.path)?.path;
   };
 
   let useMelhor: { enabled?: boolean; item?: { source_text_path?: string } | null } | undefined;
