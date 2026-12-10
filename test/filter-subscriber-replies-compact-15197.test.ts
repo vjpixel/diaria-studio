@@ -46,12 +46,15 @@ describe("compactReplyBody (#15197)", () => {
     assert.deepEqual(compactReplyBody("Gostei do destaque de hoje."), { body: "Gostei do destaque de hoje." });
   });
 
-  it("sem marcador de citação, aplica o teto com aviso de corte", () => {
+  it("sem marcador de citação, grava o corpo inteiro (sem teto)", () => {
     const raw = "a".repeat(REPLY_BODY_OUTPUT_MAX_CHARS * 3);
+    assert.deepEqual(compactReplyBody(raw), { body: raw });
+  });
+
+  it("com marcador, o texto novo acima do teto ainda é cortado", () => {
+    const raw = `${"a".repeat(REPLY_BODY_OUTPUT_MAX_CHARS * 3)}\n\n${ATTRIBUTION}\n\ncitado`;
     const out = compactReplyBody(raw);
-    assert.ok(out.body.startsWith("a".repeat(REPLY_BODY_OUTPUT_MAX_CHARS)));
     assert.match(out.body, /corpo cortado em 4000 de 12000 caracteres/);
-    assert.ok(out.body.length < REPLY_BODY_OUTPUT_MAX_CHARS + 200);
     assert.equal(out.body_chars_captured, raw.length);
   });
 });

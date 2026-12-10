@@ -645,6 +645,10 @@ export function compactReplyBody(
 ): { body: string; body_chars_captured?: number } {
   const raw = body ?? "";
   let clean = stripQuotedAndSignature(raw);
+  // Sem marcador de citação/assinatura nada foi cortado: o corpo sai inteiro,
+  // sem teto (um teto poderia cortar o rodapé onde a triagem da Clarice, que
+  // corta na atribuição, o procura). O teto só vale sobre texto já reduzido.
+  if (clean === raw.replace(/\r\n/g, "\n").trim()) return { body: raw };
   if (clean.length > maxChars) {
     clean = `${clean.slice(0, maxChars)}\n[… corpo cortado em ${maxChars} de ${clean.length} caracteres (#15197) — ler a thread no Gmail]`;
   }
