@@ -644,9 +644,20 @@ export const NEXTAGS_KEYWORD_MEDIUM = "nextags" as const;
 export const NEXTAGS_KEYWORD_SOURCES = ["instagram", "tiktok"] as const;
 export type NextagsKeywordSource = (typeof NEXTAGS_KEYWORD_SOURCES)[number];
 
+/**
+ * Path do quiz "Qual seu nível no uso de chatbots de IA?" (#14820), porta de
+ * entrada da aula gratuita do Delegue ao Claude. Fonte única do path para os
+ * links que apontam pra ele: DM da NexTags (#15001), bloco da home e bios do
+ * YouTube/Linktree (#15179).
+ */
+export const QUIZ_NIVEL_IA_PATH = "/quiz/nivel-ia";
+
+/** URL absoluta do quiz, base das superfícies externas que apontam pra ele (#15179). */
+export const QUIZ_NIVEL_IA_URL = `https://diar.ia.br${QUIZ_NIVEL_IA_PATH}`;
+
 /** Palavra-chave → página e `utm_campaign`. Chave em minúscula; o painel casa sem diferenciar caixa. */
 export const NEXTAGS_KEYWORD_LINKS = {
-  quiz: { path: "/quiz/nivel-ia", campaign: "quiz-nivel-ia" },
+  quiz: { path: QUIZ_NIVEL_IA_PATH, campaign: "quiz-nivel-ia" },
   aula: { path: "/evento/delegueclaude", campaign: "aula-delegueclaude" },
 } as const;
 export type NextagsKeyword = keyof typeof NEXTAGS_KEYWORD_LINKS;
@@ -663,6 +674,19 @@ export const SITE_VIDEOS_UTM = {
   source: "site",
   medium: "web",
   campaign: "site-videos",
+} as const;
+
+/**
+ * #15179: bloco fixo da home (`diar.ia.br`) que leva ao quiz de nível
+ * (`QUIZ_NIVEL_IA_PATH`). Triplo decidido na issue: `source` próprio do site,
+ * `medium` da posição (home) e o mesmo `campaign` da DM da NexTags
+ * (`NEXTAGS_KEYWORD_LINKS.quiz`), que o `source` separa. Montado por
+ * `homeQuizUrl` (`scripts/lib/site-home-page.ts`).
+ */
+export const HOME_QUIZ_UTM = {
+  source: "diaria-site",
+  medium: "home",
+  campaign: "quiz-nivel-ia",
 } as const;
 
 /** `utm_campaign` compartilhado por X e Threads no CTA de `{edition_url}` da
@@ -1249,6 +1273,20 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     description:
       "Seção \"Vídeos\" da home e página diar.ia.br/videos (#13323): link \"Ver no YouTube\" de cada card e " +
       "botão \"Inscreva-se no canal\". O card em si leva à página da edição (/p/{slug}); só estes links saem pro YouTube.",
+    status: "ativo" as const,
+    noSignupExpected: true as const,
+  },
+  {
+    id: "home-quiz-nivel-ia-15179",
+    label: "Home — bloco do quiz de nível no uso de IA",
+    source: HOME_QUIZ_UTM.source,
+    medium: HOME_QUIZ_UTM.medium,
+    campaignPattern: HOME_QUIZ_UTM.campaign,
+    originFile: "scripts/lib/site-home-page.ts",
+    description:
+      "Bloco fixo da home diar.ia.br, depois do destaque do dia e dos vídeos, antes dos cadernos especiais (#15179): botão " +
+      "\"Fazer o quiz\" para diar.ia.br/quiz/nivel-ia. Leva ao quiz, não ao cadastro da diária; o quiz repassa " +
+      "as UTMs ao link da aula.",
     status: "ativo" as const,
     noSignupExpected: true as const,
   },
@@ -2498,6 +2536,20 @@ export interface ExternalUtmSurface {
    * exclusividade.
    */
   driftKey?: "campaign" | "source";
+  /**
+   * #15179: página para onde o link aponta, quando não é a home
+   * (`EXTERNAL_SURFACE_BASE_URL`). `buildExternalSurfaceUrl(s)` usa esta base
+   * quando o chamador não passa outra, para o `/utms` mostrar a URL que de
+   * fato vai no painel.
+   */
+  baseUrl?: string;
+  /**
+   * #15179: `true` quando o link leva para fora do cadastro da diária (o quiz
+   * de nível). Mesmo papel do `noSignupExpected` de `UtmEmitter` (#12786): o
+   * `/utms` não acusa `sem_conversao` para uma superfície que não converte
+   * por definição.
+   */
+  noSignupExpected?: true;
 }
 
 /**
@@ -2941,6 +2993,42 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "como ausência de conversão ESPERADA, não drift.",
     status: "ativo",
   },
+  {
+    id: "perfil-youtube-quiz",
+    label: "YouTube — link do quiz de nível no canal",
+    source: "youtube",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: buildExternalSurfaceCampaign("youtube", "quiz"),
+    panelUrl: "https://studio.youtube.com",
+    field: "Personalização → Perfil → Links → Adicionar link (2º link, ao lado do 'Newsletter')",
+    description:
+      "Link adicional do canal para o quiz de nível no uso de IA (diar.ia.br/quiz/nivel-ia, #15179), " +
+      "porta de entrada da aula gratuita do Delegue ao Claude. Compartilha `utm_source=youtube` com " +
+      "`perfil-youtube` e `perfil-youtube-podcast`: a variante `-quiz` do `utm_campaign` separa as três. " +
+      "Leva ao quiz, não ao cadastro da diária (`noSignupExpected`). Sem `appliedAt` até o link entrar no " +
+      "Studio (mesma armadilha do `perfil-youtube`: blur do campo antes do Publicar).",
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+  },
+  {
+    id: "perfil-linktree-pixel-quiz",
+    label: "Linktree pessoal do editor — botão do quiz de nível",
+    source: "linktree",
+    medium: EXTERNAL_SURFACE_MEDIUM,
+    campaign: buildExternalSurfaceCampaign("linktree", "pixel-quiz"),
+    panelUrl: "https://linktr.ee/admin",
+    field: "Links → Adicionar → URL do botão novo",
+    description:
+      "Botão novo do Linktree pessoal (`linktr.ee/vjpixel`) para o quiz de nível no uso de IA " +
+      "(diar.ia.br/quiz/nivel-ia, #15179). Campaign próprio, fora do `perfil-linktree-pixel` dos 2 botões " +
+      "da newsletter e da aula Conteúdo Autêntico: aqueles levam ao cadastro, este leva ao quiz " +
+      "(`noSignupExpected`), e no mesmo campaign o drift deles mascararia este. Sem `appliedAt` até o " +
+      "botão ir ao ar.",
+    status: "ativo",
+    baseUrl: QUIZ_NIVEL_IA_URL,
+    noSignupExpected: true,
+  },
 ] as const;
 
 /** Busca uma superfície externa por id. `undefined` se não existe. @pure */
@@ -2961,9 +3049,10 @@ export function findExternalUtmSurface(id: string): ExternalUtmSurface | undefin
  */
 export function buildExternalSurfaceUrl(
   surface: ExternalUtmSurface,
-  baseUrl: string = EXTERNAL_SURFACE_BASE_URL,
+  baseUrl?: string,
 ): string {
-  const url = new URL(baseUrl);
+  // #15179: sem base explícita, a da própria superfície (quiz), senão a home.
+  const url = new URL(baseUrl ?? surface.baseUrl ?? EXTERNAL_SURFACE_BASE_URL);
   url.searchParams.set("utm_source", surface.source);
   url.searchParams.set("utm_medium", surface.medium);
   url.searchParams.set("utm_campaign", surface.campaign);

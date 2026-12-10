@@ -45,7 +45,21 @@ utm_source={plataforma nua}   utm_medium=bio   utm_campaign=perfil-{source}[-{va
 | GitHub `diaria-studio` | `gh repo edit --homepage` | `perfil-github-studio` | 260803 |
 | GitHub `diaria-design` | `gh repo edit --homepage` | `perfil-github-design` | 260803 |
 | Linktree pessoal (`linktr.ee/vjpixel`) | linktr.ee/admin → Links → URL de cada botão | `perfil-linktree-pixel` (2 botões: `/assinar` e `/produto/conteudo-autentico`) | 261113 (editor) |
+| YouTube — link do quiz de nível | Studio → Personalização → Perfil → Links → Adicionar link | `perfil-youtube-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
+| Linktree pessoal — botão do quiz de nível | linktr.ee/admin → Links → Adicionar | `perfil-linktree-pixel-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
 | LinkedIn | Editar página → Botão + Site | `company_page_cta` (exceção) | 260731 |
+
+**Links do quiz de nível (#15179).** As duas linhas do quiz apontam para
+`https://diar.ia.br/quiz/nivel-ia`, não para a home: a entrada leva `baseUrl`, e
+`buildExternalSurfaceUrl(s)` já devolve a URL certa. Valores a colar:
+
+- YouTube: `https://diar.ia.br/quiz/nivel-ia?utm_source=youtube&utm_medium=bio&utm_campaign=perfil-youtube-quiz`
+- Linktree: `https://diar.ia.br/quiz/nivel-ia?utm_source=linktree&utm_medium=bio&utm_campaign=perfil-linktree-pixel-quiz`
+
+O quiz não leva ao cadastro da diária (`noSignupExpected`), então o `/utms` não
+acusa `sem_conversao` nelas depois de aplicadas. Campaign próprio no Linktree
+porque os outros 2 botões de lá levam ao cadastro e, no mesmo campaign, o drift
+deles mascararia este. A descrição padrão dos vídeos não muda.
 
 ## Armadilhas por plataforma — leia antes de mexer
 

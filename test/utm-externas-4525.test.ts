@@ -163,7 +163,7 @@ describe("#4525 — inventário das superfícies externas", () => {
     assert.equal(podcast.campaign, buildExternalSurfaceCampaign("youtube", "podcast"));
     assert.equal(podcast.appliedAt, "2026-11-03");
     const yt = EXTERNAL_UTM_SURFACES.filter((s) => s.source === "youtube");
-    assert.deepEqual(yt.map((s) => s.campaign).sort(), ["perfil-youtube", "perfil-youtube-podcast"]);
+    assert.deepEqual(yt.map((s) => s.campaign).sort(), ["perfil-youtube", "perfil-youtube-podcast", "perfil-youtube-quiz"]);
   });
 
   it("nenhum utm_campaign externo colide com padrão de emissor de código", () => {

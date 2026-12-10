@@ -346,6 +346,8 @@ export function computeDrift(
   for (const [k, v] of Object.entries(campaignCounts)) campaignSeen.set(k.toLowerCase(), v);
   for (const s of extras.externals ?? []) {
     if (s.status === "aposentado" || !s.appliedAt) continue;
+    // #15179: superfície que leva para fora do cadastro (bio → quiz) não converte por definição.
+    if (s.noSignupExpected) continue;
     // `driftKey: "source"` é a exceção das plataformas que truncam a URL e só
     // deixam passar um parâmetro (Apoia.se): lá o campaign nunca chega, e o
     // check por campaign acusaria drift eternamente. Só é válido porque o

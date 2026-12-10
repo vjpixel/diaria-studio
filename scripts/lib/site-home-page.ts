@@ -37,7 +37,7 @@ import { fbCookieValueFromDocumentCookieJs } from "./shared/meta-fbc-bootstrap.t
 import { renderSiteSocialIcons } from "./shared/site-social.ts"; // #13321: ícones das redes no rodapé
 import { brtDayKey } from "./shared/brt.ts"; // #14055: fonte única do dia civil BRT (o BRT_TIMEZONE duplicado daqui saiu)
 import { DIARIA_YOUTUBE_SUBSCRIBE_URL } from "./canonical-urls.ts"; // #13323
-import { SITE_VIDEOS_UTM } from "./shared/utm-registry.ts"; // #13323
+import { SITE_VIDEOS_UTM, HOME_QUIZ_UTM, QUIZ_NIVEL_IA_PATH } from "./shared/utm-registry.ts"; // #13323; #15179: bloco do quiz
 import { renderSiteNav, renderSiteFooterLinks } from "./shared/site-nav.ts"; // #8497: menu global + rodapé alinhado — a home consome os MESMOS helpers que as demais páginas, em vez do markup próprio que só ela tinha
 
 /**
@@ -913,6 +913,43 @@ export function siteVideoYouTubeUrl(videoId: string): string {
   return withSiteVideosUtm(`https://www.youtube.com/watch?v=${videoId}`);
 }
 
+/**
+ * #15179: link do bloco fixo do quiz de nível na home, com a UTM interna da
+ * home (`HOME_QUIZ_UTM`). Relativo, como os demais links da home para páginas
+ * do próprio apex (`/archive`, `/produto/...`).
+ */
+export function homeQuizUrl(): string {
+  const params = new URLSearchParams({
+    utm_source: HOME_QUIZ_UTM.source,
+    utm_medium: HOME_QUIZ_UTM.medium,
+    utm_campaign: HOME_QUIZ_UTM.campaign,
+  });
+  return `${QUIZ_NIVEL_IA_PATH}?${params.toString()}`;
+}
+
+/**
+ * #15179: bloco fixo da home que leva ao quiz "Qual seu nível no uso de
+ * chatbots de IA?" (`/quiz/nivel-ia`, #14820). Título igual ao `<title>` da
+ * página do quiz; a linha de apoio repete a promessa da própria página
+ * (cerca de 4 minutos, sem cadastro).
+ */
+export function renderHomeQuizSection(): string {
+  return `
+  <section class="quiz" id="quiz">
+    <div class="wrap">
+      <div class="quiz-box">
+        <div>
+          <span class="kicker kicker--teal">● Teste rápido</span>
+          <h2>Qual seu nível no uso de chatbots de IA?</h2>
+          <p>Cerca de 4 minutos, sem cadastro. Você vê a resposta certa a cada pergunta.</p>
+        </div>
+        <a class="btn btn-ink" href="${escHtml(homeQuizUrl())}">Fazer o quiz</a>
+      </div>
+    </div>
+  </section>
+`;
+}
+
 /** Botão "Inscreva-se no canal", com a UTM do site. */
 export function siteVideosSubscribeUrl(): string {
   return withSiteVideosUtm(DIARIA_YOUTUBE_SUBSCRIBE_URL);
@@ -1547,6 +1584,12 @@ h1, h2, h3 { font-family: Georgia, 'Times New Roman', serif; margin: 0; }
 .feature-media { display: block; }
 .feature-media img { display: block; width: 100%; height: auto; border-radius: ${CARD_RADIUS}; }
 
+/* Quiz de nível (#15179) */
+.quiz { padding: 40px 0; border-top: 1px solid var(--rule); }
+.quiz-box { display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+.quiz-box h2 { font-size: clamp(24px, 4vw, 34px); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; margin: 10px 0 8px; }
+.quiz-box p { font-size: 14px; line-height: 1.5; color: var(--ink-soft); margin: 0; max-width: 560px; }
+
 /* Specials */
 .specials { padding: 64px 0 72px; background: var(--paper-alt); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .specials-head h2 { font-size: clamp(32px, 6vw, 56px); font-weight: 500; letter-spacing: -0.02em; line-height: 1; margin: 10px 0 32px; }
@@ -1688,7 +1731,7 @@ ${VIDEO_GRID_CSS}
       ${featureHtml}
     </div>
   </section>
-${videosSection}
+${videosSection}${renderHomeQuizSection()}
   <section class="specials" id="specials">
     <div class="wrap">
       <div class="specials-head">
