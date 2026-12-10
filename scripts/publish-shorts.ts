@@ -43,6 +43,18 @@
  *                                                           # recusado se data/cortes/SLUG/corte.json já existir).
  *                                                           # Idem no modo edição: --edition-dir fora de
  *                                                           # data/editions/AAMM/AAMMDD/ é recusado sem a mesma flag.
+ *     [--captions-file JSON] [--instagram-author SLUG|null] [--instagram-collab a,b|none]
+ *                                                           # #15224 (série de vídeo): legenda própria por destino
+ *                                                           # (JSON { "instagram": "...", "facebook:diaria": "...",
+ *                                                           # "linkedin_profile": "...", "youtube_shorts": "descrição" })
+ *                                                           # no lugar da montada com título + gancho, e autora/collabs
+ *                                                           # do Reels só deste corte (ex.: --instagram-author vjpixel
+ *                                                           # --instagram-collab diar.ia.br). Gravados no corte.json
+ *                                                           # (captions, instagram_author_page, instagram_collaborators);
+ *                                                           # mudar derruba o "pode publicar" (queda plan), e o
+ *                                                           # --update-scheduled/--update-published mantêm a legenda própria.
+ *                                                           # O teto da API por conta (instagram_api_max_seconds_by_account)
+ *                                                           # segue a autora do corte: acima dele o Reels vira passo guiado.
  *   npx tsx scripts/publish-shorts.ts (AAMMDD | --corte SLUG) --update-scheduled [--publish --confirm-publish AAMMDD]
  *                                                           # #11795: troca texto e capa de post JÁ AGENDADO (YouTube
  *                                                           # videos.update + thumbnails.set; Facebook POST /{video-id}
