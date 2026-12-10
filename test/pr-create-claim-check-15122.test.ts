@@ -266,6 +266,16 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
     assert.deepEqual(timeouts, [6_000, 3_000]);
   });
 
+  it("uptime fracionário não vira timeout fracionário (#15220: spawnSync lança ERR_OUT_OF_RANGE)", () => {
+    const timeouts: number[] = [];
+    const fetchComments = (_issue: number, timeoutMs: number) => {
+      timeouts.push(timeoutMs);
+      return [];
+    };
+    checkPrClaims("Closes #1", deps({ branch: () => "overnight/batch-x", fetchComments, elapsedMs: () => 24_000.4931 }));
+    assert.deepEqual(timeouts, [5_999]);
+  });
+
   it("preflight já lento: não chama o gh (o hook mataria o CLI), mas mantém o registro", () => {
     let called = false;
     const r = checkPrClaims("Closes #15090", deps({

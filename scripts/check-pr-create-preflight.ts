@@ -224,7 +224,8 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
     }
 
     const start = deps.now();
-    const budget = Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs());
+    // Inteiro (#15220): `process.uptime()` é fracionário e o `spawnSync` recusa `timeout` não inteiro.
+    const budget = Math.floor(Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs()));
     const lookups: IssueClaimLookup[] = [];
     for (const issue of issues) {
       const holders: ClaimHolder[] = [];
