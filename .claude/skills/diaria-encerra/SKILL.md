@@ -41,6 +41,10 @@ e stashes desde o início. É somente leitura exceto pelo fetch de refs remotas.
 Worktrees usados nesta sessão que não constem no registry devem ser conferidos
 também: repita com `--worktree '<caminho>'` para cada um, inclusive o checkout
 atual se foi usado. Não use `known_worktrees` como prova de autoria: é mapa global.
+Sessão fora do registry (#15199): passe `--worktree` para cada checkout usado
+(a flag repete). Sai um aviso em `warnings` e valem só as checagens mecânicas
+desses caminhos, mais os claims `diaria-claim` da sessão nos comentários do
+GitHub (últimos 7 dias); sem `--worktree`, continua bloqueando.
 Erro, identidade ausente ou resultado incompleto impedem atestar encerramento;
 não trate falha do GitHub como “nenhuma PR”. Branch sem upstream (ou com o
 upstream apagado do remoto) entra em `pending` quando tem commits que não estão

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { checkSessionClose } from "../scripts/session-close-check.ts";
+import { checkSessionClose, worktreeArgs } from "../scripts/session-close-check.ts";
 import type { SessionRecord } from "../scripts/lib/session-registry.ts";
 import { captureDirtySnapshot } from "../.claude/hooks/lib/session-dirty-snapshot.mjs";
 
@@ -40,7 +40,7 @@ describe("session closure evidence", () => {
       claimed_foreign_issues: ["owner/other#3"] }, [], (cmd, args) => {
       if (args[0] === "status") return "?? forgotten.txt\n";
       if (args[0] === "rev-list") return "2\n";
-      if (args[0] === "stash") return "stash@{0}\t1793235600\tOn feature/own: work\nstash@{1}\t1\told\n";
+      if (args[0] === "stash") return "a\tstash@{0}\t1793235600\tOn feature/own: work\nb\tstash@{1}\t1\told\n";
       if (cmd === "gh") return JSON.stringify([{ number: 7, url: "https://example.test/pr/7", headRefName: "feature/own" }]);
       return clean(cmd, args);
     });
@@ -423,5 +423,51 @@ describe("#14743 sujeira criada durante a sessão por OUTRA sessão ativa não t
     const result = check(inWorktree, "?? gerado.ts\n", [declared]);
     assert.equal(result.canClose, true, JSON.stringify(result));
     assert.match(result.foreign[0], /declarado por outra sessão ativa/);
+  });
+});
+
+describe("#15199 sessão fora do registry", () => {
+  const check = (extra: string[], run = clean) => checkSessionClose("/repo", undefined, extra, run,
+    () => undefined, () => null, () => null, [], "ghost");
+
+  it("com worktree limpo encerra, com warning e checkedWorktrees preenchido", () => {
+    const result = check(["own", "/other"]);
+    assert.equal(result.canClose, true, JSON.stringify(result));
+    assert.deepEqual(result.checkedWorktrees, [resolve("/repo/own"), resolve("/other")]);
+    assert.match(result.warnings[0], /sessão não registrada/);
+  });
+  it("com worktree sujo, commits, PR e stash recente fica pending", () => {
+    const result = check(["own"], (cmd, args) => {
+      if (args[0] === "status") return "?? forgotten.txt\n";
+      if (args[0] === "rev-list") return "1\n";
+      if (args[0] === "stash") return `a\tstash@{0}\t${Math.floor(Date.now() / 1000)}\twip\n`;
+      if (cmd === "gh" && args[1] !== "--paginate") {
+        return JSON.stringify([{ number: 7, url: "u", headRefName: "feature/own" }]);
+      }
+      return cmd === "gh" ? "" : clean(cmd, args);
+    });
+    assert.equal(result.canClose, false);
+    for (const part of ["forgotten.txt", "não enviados", "PR aberta: #7", "stash"]) {
+      assert.ok(result.pending.some(p => p.includes(part)), part);
+    }
+  });
+  it("claim ativo no GitHub bloqueia; liberado não", () => {
+    const at = new Date().toISOString();
+    const comment = (body: string) => JSON.stringify({ body, author_association: "OWNER",
+      issue_url: "https://api.github.com/repos/o/r/issues/5" });
+    const claim = comment(`<!-- diaria-claim: v=1 kind=develop session=ghost host=x at=${at} -->`);
+    const release = comment(`<!-- diaria-claim-release: v=1 session=ghost at=${at} -->`);
+    const withComments = (lines: string) => check(["own"], (cmd, args) =>
+      cmd === "gh" && args[1] === "--paginate" ? lines : clean(cmd, args));
+    assert.deepEqual(withComments(claim).pending, ["claim no GitHub: o/r#5"]);
+    assert.equal(withComments(`${claim}\n${release}`).canClose, true);
+  });
+  it("sem --worktree continua bloqueando e pede o caminho", () => {
+    const result = check([]);
+    assert.equal(result.canClose, false);
+    assert.match(result.errors[0], /--worktree/);
+  });
+  it("aceita --worktree repetido", () => {
+    assert.deepEqual(worktreeArgs(["--session-id", "x", "--worktree", "a", "--worktree=b"]), ["a", "b"]);
   });
 });
