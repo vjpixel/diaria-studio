@@ -6,7 +6,7 @@
  * nível que não bate com os acertos é recusado; a leitura autenticada separa
  * os testes do editor (`dono: true`) dos demais.
  */
-import { describe, it } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildQuizNivelRecord,
@@ -16,6 +16,8 @@ import {
   QUIZ_NIVEL_KV_PREFIX,
   QUIZ_NIVEL_RESULTADO_PATH,
   QUIZ_NIVEL_RESULTADOS_PATH,
+  QUIZ_NIVEL_CONTAGEM_PATH,
+  contarRespostasQuizNivel,
   QUIZ_NIVEL_ALLOWED_ORIGIN,
   QUIZ_NIVEL_RATE_LIMIT,
   QUIZ_NIVEL_BODY_MAX_BYTES,
@@ -295,4 +297,29 @@ describe("quiz nível: proteção do POST (#14826)", () => {
     assert.ok(!quizNivelRateLimitKey("1.2.3.4").startsWith(QUIZ_NIVEL_KV_PREFIX));
     assert.equal(quizNivelRateLimitKey(""), "");
   });
+});
+
+test("#26: contagem soma as respostas por pergunta, sem os testes do editor", async () => {
+  const base = {
+    v: 1, criado_em: "2026-12-05T12:00:00.000Z", dia: "2026-12-05", hora: "09:00",
+    nivel: 1, acertos: 1, total: 2, rodada: 1, sessao: "abcdefgh", respostas: [[3, 0, 1], [7, 1, 0]],
+  };
+  const registros = [{ ...base, dono: false }, { ...base, sessao: "ijklmnop", dono: false }, { ...base, dono: true }];
+  const kv = {
+    list: async ({ prefix }: { prefix: string }) => ({
+      keys: prefix.endsWith("2026-12-05:") ? registros.map((metadata, i) => ({ name: `${prefix}${i}`, metadata })) : [],
+      list_complete: true,
+    }),
+    get: async () => null,
+  };
+  const contagem = await contarRespostasQuizNivel(kv as never, Date.parse("2026-12-06T12:00:00Z"));
+  assert.deepEqual(contagem, { "3": 2, "7": 2 });
+});
+
+test("#26: a rota de contagem é pública, só agregada e com cache", async () => {
+  const kv = { list: async () => ({ keys: [], list_complete: true }), get: async () => null };
+  const res = await worker.fetch(new Request(`https://diar.ia.br${QUIZ_NIVEL_CONTAGEM_PATH}`), { CURSOS_SUBSCRIBERS: kv } as unknown as Env);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("Cache-Control") ?? "", /max-age=600/);
+  assert.deepEqual(await res.json(), { ok: true, contagem: {} });
 });

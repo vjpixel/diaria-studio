@@ -29,6 +29,11 @@ import { brtDay, type AbandonoKvReader } from "./hotmart-abandono.ts";
 
 export const QUIZ_NIVEL_RESULTADO_PATH = "/quiz/nivel-ia/resultado";
 export const QUIZ_NIVEL_RESULTADOS_PATH = "/quiz/nivel-ia/resultados";
+export const QUIZ_NIVEL_CONTAGEM_PATH = "/quiz/nivel-ia/contagem";
+/** Primeiro dia com resultados gravados; a contagem soma dele até hoje. */
+export const QUIZ_NIVEL_PRIMEIRO_DIA = "2026-12-04";
+/** Quanto tempo a contagem calculada é reaproveitada (vjpixel/fluxo-criativo#26). */
+export const QUIZ_NIVEL_CONTAGEM_CACHE_SEC = 600;
 
 /** Chave completa: `quiz:nivel-ia:{AAAA-MM-DD}:{sessao}-{rodada}` (desde o
  * #14826; antes, `{ms}-{aleatório}`, que a leitura continua aceitando). */
@@ -341,4 +346,21 @@ export async function lerQuizNivel(kv: AbandonoKvReader, dias: string[]): Promis
     testes_do_dono: todos.filter((r) => r.dono),
     ignorados,
   };
+}
+
+/** Quantas respostas cada pergunta do pool já tem, sem os testes do editor.
+ * Só o agregado: é o que a página usa para o sorteio (vjpixel/fluxo-criativo#26). */
+export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: number): Promise<Record<string, number>> {
+  const dias: string[] = [];
+  const fim = brtDay(nowMs);
+  for (let ms = Date.parse(`${QUIZ_NIVEL_PRIMEIRO_DIA}T12:00:00Z`); ; ms += 24 * 60 * 60 * 1000) {
+    const dia = new Date(ms).toISOString().slice(0, 10);
+    if (dia > fim) break;
+    dias.push(dia);
+  }
+  const contagem: Record<string, number> = {};
+  for (const rec of (await lerQuizNivel(kv, dias)).registros) {
+    for (const [n] of rec.respostas ?? []) contagem[n] = (contagem[n] ?? 0) + 1;
+  }
+  return contagem;
 }
