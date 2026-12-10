@@ -854,7 +854,7 @@ export function planCorteAuthorizationRestore(
   const revoked = corteRevokedDestinations(spec);
   if (!revoked.length) return { ok: false, reason: 'nenhum "pode publicar" derrubado a restaurar' };
   if (spec.publish_revoked_reason_kind !== "plan") {
-    return { ok: false, reason: 'o "pode publicar" caiu porque o vídeo, a capa ou o texto aprovado mudou: o --update-scheduled não o devolve; dê o "pode publicar" explícito com --publish --confirm-publish (sem --update-scheduled)' };
+    return { ok: false, reason: 'o "pode publicar" caiu porque o vídeo ou a capa mudou (ou o texto aprovado): o --update-scheduled não o devolve; dê o "pode publicar" explícito com --publish --confirm-publish (sem --update-scheduled)' };
   }
   const destinations = revoked.filter((d) => known.has(d) && (!only || only.includes(d)));
   if (!destinations.length) return { ok: false, reason: `nenhum destino derrubado (${revoked.join(", ")}) está na config atual${only ? " e no --only desta rodada" : ""}` };

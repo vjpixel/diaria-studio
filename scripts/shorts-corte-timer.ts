@@ -290,7 +290,7 @@ export function decideCorteTimerRun(input: {
       alarms.push({
         destination: d,
         key: "revoked",
-        reason: `o "pode publicar" do ${d} caiu em ${spec.publish_revoked_at} (${spec.publish_revoked_reason_kind === "plan" ? "o plano mudou" : "o vídeo, a capa ou o texto mudou"}) e ele não saiu: o timer não publica sem um novo --publish --confirm-publish`,
+        reason: `o "pode publicar" do ${d} caiu em ${spec.publish_revoked_at} (${spec.publish_revoked_reason_kind === "plan" ? "o plano mudou" : "o vídeo/capa mudou, ou o texto aprovado"}) e ele não saiu: o timer não publica sem um novo --publish --confirm-publish`,
       });
     }
     for (const m of orphans.filter((x) => enabled.includes(x.destination) && authorized.includes(x.destination) && !done.has(x.destination))) {
