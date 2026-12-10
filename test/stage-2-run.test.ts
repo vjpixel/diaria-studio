@@ -209,6 +209,31 @@ describe("--phase pre-dispatch", () => {
     assert.ok(r.gateNotes.some((n) => /#15131/.test(n) && /D3/.test(n)));
   });
 
+  it("#15207: página baixada magra (ok, sem error) — a fonte equivalente tem precedência sobre o path do download", async () => {
+    const { deps } = makeDeps({
+      // O D2 baixou com status ok e poucas palavras (casca JS): vem com path e sem error.
+      "refresh-destaque-sources.ts": () =>
+        ok(JSON.stringify({ sources: [{ destaque: 1, path: "d1.txt" }, { destaque: 2, path: "d2.txt" }, { destaque: 3, path: "d3.txt" }] })),
+      "replace-unreadable-highlights.ts": () =>
+        ok(
+          JSON.stringify({
+            changed: false,
+            actions: [{ action: "equivalent_source", destaque: 2 }],
+            source_text_overrides: { "2": "d2-extra-1.txt" },
+            notes: ["D2: página não lida (40 palavras); writer usa a fonte equivalente https://x"],
+          }),
+        ),
+    });
+    const r = await runStage2(["--phase", "pre-dispatch", "--edition", E], deps);
+    assert.equal(r.code, 0);
+    const [d1, d2, d3] = r.pendingAgentDispatch;
+    assert.equal(d1.params.source_text_path, "d1.txt");
+    assert.equal(d2.params.source_text_path, "d2-extra-1.txt", "o d2.txt magro não chega ao writer");
+    assert.equal(d3.params.source_text_path, "d3.txt");
+    const social = r.pendingAgentDispatch[3].params as { source_text_paths: Record<string, string> };
+    assert.equal(social.source_text_paths.d2, "d2-extra-1.txt", "o social-writer recebe a mesma fonte");
+  });
+
   it("#15131: troca sem re-download — o slot trocado não herda a fonte do destaque que saiu", async () => {
     const { deps } = makeDeps({
       "refresh-destaque-sources.ts": () =>
