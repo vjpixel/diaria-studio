@@ -143,18 +143,37 @@ export async function replaceUnreadableHighlights(
       failedUrls,
     });
     const replacements = last.filter((a): a is Extract<UnreadableAction, { action: "replaced" }> => a.action === "replaced");
-    // Trocas desta rodada entram no histórico; o resto vale só na rodada final.
-    result.actions.push(...replacements);
-    if (replacements.length === 0 || opts.dryRun) break;
+    if (opts.dryRun) {
+      // Dry-run: a troca planejada é o próprio relatório (nada é gravado).
+      result.actions.push(...replacements);
+      break;
+    }
+    if (replacements.length === 0) break;
 
+    // Só a troca aplicada entra no histórico (#15208). A que falhou (substituto
+    // fora do bucket do 01-approved.json, swap recusado) vira `no_candidate`
+    // na rodada: o slot segue com a URL ilegível e o gate 4 precisa avisar.
     let applied = 0;
+    const failedSwaps = new Map<number, Extract<UnreadableAction, { action: "no_candidate" }>>();
     for (const r of replacements) {
       const res = applyReplacement(approved, capped, r);
       result.notes.push(...res.warnings);
       if (res.ok) {
         applied++;
         failedUrls.add(r.url);
+        result.actions.push(r);
+      } else {
+        failedSwaps.set(r.destaque, {
+          action: "no_candidate",
+          destaque: r.destaque,
+          url: r.url,
+          reason: `${r.reason}; troca por ${r.replacement.url} falhou (${res.warnings.join("; ") || "sem detalhe"})`,
+          negative_required: r.replacement.negative_required,
+        });
       }
+    }
+    if (failedSwaps.size > 0) {
+      last = last.map((a) => (a.action === "replaced" ? (failedSwaps.get(a.destaque) ?? a) : a));
     }
     if (applied === 0) break;
     writeFileSync(approvedPath, JSON.stringify(approved, null, 2) + "\n", "utf8");
