@@ -1,13 +1,11 @@
 # Cartão de receitas do gate da Etapa 4 (#14033)
 
-Consulta rápida para o loop do gate (§4d em diante). Uma receita por tipo de
-pedido do editor, com o comando e as flags exatos. **Não substitui o
-playbook** (`.claude/agents/orchestrator-stage-4-gate.md`): a regra completa
-(exit codes, exceções, GATE-BLOCKING) está na seção citada em cada receita,
-e em divergência vale o playbook. Ler o
-playbook do gate inteiro uma vez no §4d; depois, só a seção que a receita
-cita (ponteiro `→ fallback §...` nela: detalhe em
-`context/orchestrator-stage-4-fallback.md`, #14929).
+Consulta rápida do loop do gate (§4d em diante): uma receita por pedido do
+editor, com comando e flags exatos. **Não substitui o playbook**
+(`.claude/agents/orchestrator-stage-4-gate.md`): exit codes, exceções e
+GATE-BLOCKING estão na seção citada, e em divergência vale o playbook. Ler o
+playbook do gate inteiro uma vez no §4d; depois, só a seção citada
+(`→ fallback §...` = `context/orchestrator-stage-4-fallback.md`, #14929).
 
 Placeholders: `{EDITION_DIR}` (de `scripts/lib/find-current-edition.ts --resolve`),
 `{AAMMDD}`, `d{N}` (destaque afetado). Todo `npx tsx` abaixo roda com cwd na
@@ -215,15 +213,9 @@ npx tsx scripts/clarice-filter.ts --edition-dir {EDITION_DIR} --suggestions {EDI
 npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sections {seções} --reason "humanizador re-rodou ({scoped: seções | full-file}) após ajuste {descrição} no Stage 4"
 ```
 
-`flow: full-file` (selo legacy ou ausente): Skill no arquivo inteiro e
-`after-humanizer`/`seal` sem `--sections`. `after-humanizer` exit 3 = alvo não
-tocado: re-invocar a Skill nele; exit 7 = erro de I/O do verify
-(`verify_error`), nunca re-humanizar. `seal` faz o registro da Clarice, o `--write`,
-os 7 lints do passo 6.7 e o `--check` final. Clarice sem sugestões:
-`--clarice-no-suggestions`; fora do ar: `--clarice-unavailable ["{exit e motivo}"]`,
-nunca `--unproven-ok`. `seal` exit 3 (`--write` recusou, exit 4/5 do filho em
-`steps`) e os casos de `--unproven-ok`: §4d.1 passo 6.6; exit 4 = lint
-GATE-BLOCKING.
+`flow: full-file`: Skill no arquivo inteiro, sem `--sections`. Exits de cada
+chamada, flags da Clarice no `seal` e `--unproven-ok`: §4d.1 passo 6 do
+playbook (caminho padrão), nunca re-humanizar num exit de I/O.
 
 ## L. Refazer o fact-check (§4c.6 do pré-gate)
 
@@ -275,7 +267,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 ## N. Outros pedidos
 
 - **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{pedido}"`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason "{motivo}"` (§4d.1 passo 0).
-- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` (URL, fato, tema, estudo); exit 1 = achado, não falha. Achado: item + edição anterior ao editor; corte = receita F (pool) ou I (destaque D1-D3).
+- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` (URL, fato, tema, estudo); exit 1 = achado em `violations[]`, 2 = falha (#15209). Achado: item + edição anterior ao editor; corte = receita F (pool) ou I (destaque D1-D3).
 - **Sem vídeo hoje**: rodar os `no_video_steps` de `npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR} --json` e re-apresentar; não é aprovação (§4d, regras de apresentação).
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
 - **Domínio** (`dominio=retirar`/`manter`): `npx tsx scripts/editorial-domain-cuts.ts --record --edition {AAMMDD} --answers "dominio=retirar" --open-apply-issue`. Nunca `--apply-to-code` no checkout compartilhado.

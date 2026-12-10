@@ -32,11 +32,20 @@
  * devolve o banner (CLI `record --via painel|auto_approve`); o painel do
  * Studio mostra o banner no topo (`studio-gate.ts` → `rv-gate.js`).
  *
+ * **Rede do sentinel (#15170).** No `--no-gates` o `record` dependia de a
+ * sessão seguir a prosa do playbook. Todo caminho que grava o warn (o `check`
+ * da apresentação e o `record`) deixa o marcador
+ * `_internal/04-clarice-gate-warned.json`; o `pipeline-sentinel.ts write
+ * --step 4` chama `ensureClariceGateWarnedOnSentinel`, que grava o warn
+ * (`via: sentinel`) e imprime o banner quando a Clarice está pendente e
+ * nenhum caminho gravou antes.
+ *
  * CLI:
  *   npx tsx scripts/lib/stage4-clarice-gate-banner.ts record --edition-dir DIR --via auto_approve [--edition AAMMDD]
  */
 
-import { basename, resolve } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { isMainModule } from "./cli-args.ts";
 import { logEvent, type RunLogEvent } from "./run-log.ts";
 import type { InvariantViolation } from "./invariant-checks/types.ts";
@@ -128,8 +137,31 @@ export function normalizeClariceBannerLine(line: string): string {
     .replace(/--edition-dir .+?(?= --edition \d{6}(?!\S)|$)/u, "--edition-dir <DIR>");
 }
 
-/** Caminho de aprovação que pula o `check` da apresentação (#15163). */
-export type ClariceGateVia = "painel" | "auto_approve";
+/**
+ * Caminho de aprovação que pula o `check` da apresentação (#15163). `sentinel`
+ * (#15170) é a rede do `pipeline-sentinel.ts write --step 4`: o gate fechou
+ * sem nenhum caminho ter gravado o aviso antes.
+ */
+export type ClariceGateVia = "painel" | "auto_approve" | "sentinel";
+
+/** Marcador de "o warn `gate_clarice_unavailable` desta edição já foi gravado" (#15170). */
+export const CLARICE_GATE_WARNED_REL = "_internal/04-clarice-gate-warned.json";
+
+/**
+ * #15170 — grava o marcador depois de um warn `gate_clarice_unavailable`
+ * (`via` = quem gravou: o `check` da apresentação ou um `ClariceGateVia`).
+ * Nunca lança: marcador que não grava só faz o sentinel registrar de novo.
+ */
+export function markClariceGateWarned(editionDir: string, via: ClariceGateVia | "check", now: Date = new Date()): boolean {
+  try {
+    const p = resolve(editionDir, CLARICE_GATE_WARNED_REL);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify({ via, at: now.toISOString() }) + "\n", "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * #15163 — registra o aviso nos caminhos de aprovação que não passam pelo
@@ -159,9 +191,31 @@ export function recordClariceGateUnavailable(
       message: `gate_clarice_unavailable: gate aprovado via ${via} com a Clarice sem revisar a edição (sem o check da apresentação)`,
       details: { via, banner },
     });
+    markClariceGateWarned(editionDir, via);
     return { banner, logged: true };
   } catch {
     return { banner, logged: false };
+  }
+}
+
+/**
+ * #15170 — rede do sentinel do Stage 4. Com a Clarice pendente e sem o
+ * marcador (nenhum `check` nem `record` gravou o warn nesta edição), grava o
+ * warn com `via: sentinel` e devolve o banner. Só no layout da diária
+ * (`02-reviewed.md`). Nunca lança: o aviso não bloqueia o sentinel (#15133).
+ */
+export function ensureClariceGateWarnedOnSentinel(
+  editionDir: string,
+  opts: { edition?: string | null; log?: (e: RunLogEvent) => unknown } = {},
+): { outcome: "skipped" | "already-warned" | "clean" | "recorded" | "log-failed" | "error"; banner: string } {
+  try {
+    if (!existsSync(resolve(editionDir, "02-reviewed.md"))) return { outcome: "skipped", banner: "" };
+    if (existsSync(resolve(editionDir, CLARICE_GATE_WARNED_REL))) return { outcome: "already-warned", banner: "" };
+    const r = recordClariceGateUnavailable(editionDir, "sentinel", opts);
+    if (r.banner === "") return { outcome: "clean", banner: "" };
+    return { outcome: r.logged ? "recorded" : "log-failed", banner: r.banner };
+  } catch {
+    return { outcome: "error", banner: "" };
   }
 }
 
