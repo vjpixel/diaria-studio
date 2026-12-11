@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (199 arquivos)
+## Índice (200 arquivos)
 
-### `docs/` (183)
+### `docs/` (184)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -87,6 +87,7 @@
 | [`editorial-invariants.md`](./editorial-invariants.md) | Editorial invariants (auto-generated) |  |
 | [`entity-page-candidates.md`](./entity-page-candidates.md) | Candidatas a página de entidade (#5125 item 4) | Levantamento mecânico do corpus (`data/beehiiv-cache/posts/*.json`, 249 edições, auditado 14/08/2026) para identificar candidatas de cauda longa ao formato… |
 | [`entity-pages-regen-setup.md`](./entity-pages-regen-setup.md) | Regeneração automática das páginas de entidade (`especial.diar.ia.br/entidades/`) | Atualização #7147 (02/09/2026): as 2 metades abaixo passaram a rodar em CADENCES diferentes — a task diária armada em 17/08 (ver "Setup" no fim deste doc) hoje… |
+| [`envio-caneca-nucleo.md`](./envio-caneca-nucleo.md) | Envio da caneca do Núcleo (Uma Penca) | Procedimento manual, de baixa frequência (#15334). O painel Apoios avisa "providenciar caneca" quando o apoiador do Núcleo completa 6 meses (#14546). |
 | [`evaluate-brevo-diaria-setup.md`](./evaluate-brevo-diaria-setup.md) | Task diária: evaluate do canal `brevo_diaria` | O envio diário do canal `brevo_diaria` (`scripts/publish-daily-brevo.ts`) mira a lista inteira na Brevo — não consulta o store por contato. Isso significa que… |
 | [`facebook-setup.md`](./facebook-setup.md) | Facebook Graph API Setup (Stage 5) | Setup do publisher Facebook do Stage 5 (Publicação, #1694) (`scripts/publish-facebook.ts`) para agendar/publicar posts via Graph API. |
 | [`fact-check-incremental.md`](./fact-check-incremental.md) | Fact-check incremental por unidade (#14035) | Decisão do editor de 25/11/2026. O passo 1 do §4c.6 da Etapa 4 (`npx tsx scripts/run-fact-checker.ts --edition-dir {EDITION_DIR}/`) imprime `Escopo do… |
