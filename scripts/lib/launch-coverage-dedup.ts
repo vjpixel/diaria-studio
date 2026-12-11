@@ -30,9 +30,22 @@
  * ganha suporte a GitLab", fato novo sobre o mesmo produto), o item fica no
  * pool marcado para o editor decidir no gate.
  *
+ * Funcionalidade nova de produto existente (#15302): o par empresa+nome
+ * identifica a LINHA de produto, não o anúncio. "Google Tradutor lança modo de
+ * conversa offline" casava "Google Tradutor passa a traduzir voz em menos de
+ * 2 s" e saía do pool em silêncio. A remoção agora exige, além do verbo e da
+ * janela, duas evidências de que é o MESMO anúncio (sem elas, só marca):
+ *
+ *   a. O par está no SLUG da URL oficial (`introducing-claude-ship`): o post
+ *      oficial é o lançamento daquele produto, não uma novidade de uma linha
+ *      contínua ("Google Vids", "Google Tradutor").
+ *   b. O título do candidato não traz termo de funcionalidade ausente do
+ *      título/slug oficial (`hasUnmatchedFeatureTerms`): se sobra termo de
+ *      conteúdo e nenhum deles aparece no oficial, é outra funcionalidade.
+ *
  * Puro, sem I/O.
  */
-import { capitalizedNames, EVENT_COMPANY_ALIASES } from "./event-dedup.ts";
+import { capitalizedNames, EVENT_COMPANY_ALIASES, eventTokens } from "./event-dedup.ts";
 import { hasLaunchVerb, isOfficialLancamentoUrl } from "./launch-heuristics.ts";
 import { isManufacturerUrl } from "./official-domains.ts";
 import { canonicalize } from "./url-utils.ts";
@@ -142,6 +155,66 @@ export interface LaunchCoverageMatch {
   removable: boolean;
 }
 
+/**
+ * Palavras que não descrevem funcionalidade: função PT/EN, verbos de anúncio
+ * e de disponibilidade, e genéricos de manchete ("nova ferramenta", "agora").
+ * Normalizadas (minúsculas, sem acento). Termos com menos de 4 letras já
+ * ficam de fora pelo comprimento.
+ */
+const NON_FEATURE_TERMS = new Set<string>([
+  // função
+  "para", "pela", "pelo", "pelas", "pelos", "como", "mais", "menos", "sobre", "entre", "antes", "depois", "desde",
+  "quando", "onde", "esta", "este", "isso", "essa", "esse", "agora", "ainda", "tambem", "todos", "todas", "cada",
+  "seus", "suas", "with", "from", "into", "your", "that", "this", "have", "will", "more", "than", "about", "after",
+  "their", "them", "what", "when", "were", "here", "just", "only", "also", "anyone", "everyone", "every",
+  // anúncio / disponibilidade
+  "lanca", "lancam", "lancamento", "lancou", "lancar", "apresenta", "apresentam", "apresentou", "revela", "revelou",
+  "anuncia", "anunciou", "anuncio", "disponibiliza", "disponivel", "disponiveis", "chega", "chegam", "chegou",
+  "ganha", "ganham", "ganhou", "passa", "passam", "recebe", "recebem", "estreia", "libera", "liberou", "testa",
+  "introducing", "introduces", "introduce", "launch", "launches", "launched", "launching", "unveils", "unveiled",
+  "announces", "announced", "announcing", "release", "releases", "released", "available", "meet", "debuts", "rolls",
+  "rolling", "brings", "gets", "adds", "expands", "coming", "today", "free", "cost",
+  // genéricos de manchete
+  "nova", "novo", "novas", "novos", "novidade", "novidades", "ferramenta", "ferramentas", "recurso", "recursos",
+  "funcao", "funcoes", "funcionalidade", "funcionalidades", "usuarios", "usuario", "pessoas", "empresa", "empresas",
+  "brasil", "brasileiros", "mundo", "versao", "atualizacao", "users", "user", "feature", "features", "tool", "tools",
+  "update", "version", "people", "world", "inteligencia", "artificial", "modelo", "modelos", "model", "models",
+]);
+
+/** Termos de conteúdo de um título, sem o par de produto e sem os genéricos. */
+function featureTerms(title: string, exclude: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  for (const t of eventTokens(title)) {
+    if (t.length < 4 || /^\d/.test(t)) continue;
+    if (exclude.has(t) || NON_FEATURE_TERMS.has(t) || Object.hasOwn(EVENT_COMPANY_ALIASES, t)) continue;
+    out.add(t);
+  }
+  return out;
+}
+
+/** Mesmo termo com flexão diferente ("corrige"/"corrigir", "translate"/"translation"): 5 letras em comum no início. */
+function sameTerm(a: string, b: string): boolean {
+  if (a === b) return true;
+  return a.length >= 5 && b.length >= 5 && a.slice(0, 5) === b.slice(0, 5);
+}
+
+/**
+ * O título do candidato fala de funcionalidade que o título/slug oficial não
+ * cita? `true` quando sobra termo de conteúdo no candidato (fora do par de
+ * produto) e NENHUM deles aparece no oficial. Título que só nomeia o produto
+ * ("Anthropic lança Claude Ship") não tem termo sobrando: `false`.
+ */
+export function hasUnmatchedFeatureTerms(candidateTitle: string, launch: PastOfficialLaunch, shared: ReadonlyArray<string>): boolean {
+  const pairWords = new Set(shared.flatMap((p) => p.split(" ")));
+  const cand = featureTerms(candidateTitle, pairWords);
+  if (cand.size === 0) return false;
+  const official = new Set([...featureTerms(launch.title, pairWords), ...featureTerms(slugAsTitle(launch.url), pairWords)]);
+  for (const c of cand) {
+    for (const o of official) if (sameTerm(c, o)) return false;
+  }
+  return true;
+}
+
 function aammddToMs(x: string): number | undefined {
   const m = /^(\d{2})(\d{2})(\d{2})$/.exec(x);
   if (!m) return undefined;
@@ -177,7 +250,13 @@ export function findLaunchCoverage(
     const pastMs = aammddToMs(launch.aammdd);
     const days = currentMs !== undefined && pastMs !== undefined ? (currentMs - pastMs) / 86_400_000 : undefined;
     const recent = days !== undefined && days >= 0 && days <= LAUNCH_COVERAGE_REMOVE_MAX_DAYS;
-    const match = { launch, shared, removable: isLaunchStory && recent };
+    // #15302: par fora do slug = linha de produto; termo de funcionalidade
+    // sem eco no oficial = outra novidade. Nos dois casos, só marca.
+    const slugPairs = productNamePairs(slugAsTitle(launch.url));
+    const productLaunch = shared.some((p) => slugPairs.has(p));
+    const removable =
+      isLaunchStory && recent && productLaunch && !hasUnmatchedFeatureTerms(title, launch, shared);
+    const match = { launch, shared, removable };
     if (match.removable) return match;
     weak ??= match;
   }
