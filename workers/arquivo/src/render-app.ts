@@ -19,7 +19,7 @@
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 
-const UPDATED_AT = "14 de agosto de 2026";
+const UPDATED_AT = "11 de dezembro de 2026";
 
 export function renderAppPage(): string {
   return `<!doctype html>
@@ -61,6 +61,7 @@ ${renderAnalyticsHead()}
 <p class="updated">Ferramenta interna da newsletter diar.ia.br — atualizada em ${UPDATED_AT}</p>
 
 <p>Esta página descreve a finalidade do aplicativo que solicita acesso à API do Google Ads em nome da <a href="https://diar.ia.br">diar.ia.br</a>, uma newsletter diária brasileira sobre inteligência artificial.</p>
+<p>A página também descreve a ferramenta interna que publica os vídeos do canal da newsletter no YouTube, na seção <a href="#youtube">Publicação no YouTube</a>.</p>
 
 <h2>O que o aplicativo faz</h2>
 <p>Ele responde a uma única pergunta: <strong>quanto custa conquistar um leitor que de fato lê a newsletter</strong>, separado por canal de aquisição.</p>
@@ -86,10 +87,21 @@ ${renderAnalyticsHead()}
 <h2>Quem usa</h2>
 <p>Uso interno, uma pessoa: o editor da publicação. Não há usuários externos, clientes ou terceiros com acesso à ferramenta ou ao relatório que ela gera.</p>
 
+<h2 id="youtube">Publicação no YouTube</h2>
+<p>Cada edição da newsletter tem um vídeo curto em que o editor comenta a notícia principal do dia, publicado no canal da própria publicação no YouTube, o <a href="https://www.youtube.com/@diariabr">@diariabr</a>, em versão horizontal e em versão vertical (Shorts). Uma ferramenta interna usa os YouTube API Services para fazer essa publicação.</p>
+<ul>
+  <li>Envia o vídeo pronto, define a capa e a legenda em português e agenda o horário de publicação para coincidir com a newsletter.</li>
+  <li>Ajusta título, descrição e horário dos nossos próprios vídeos, adiciona o vídeo às playlists do canal e, depois que ele vai ao ar, publica o comentário com o link da edição escrita.</li>
+  <li>Lê dados do nosso canal (vídeos, legendas, comentários e estatísticas agregadas) para conferir o que já foi publicado e acompanhar o desempenho.</li>
+  <li>Lê dados públicos de vídeos de outros canais (título, visualizações e miniatura) como referência para os títulos e as capas dos nossos vídeos, sem acessar a conta de ninguém.</li>
+</ul>
+<p>Todas as operações de escrita agem só sobre o canal @diariabr, que deu o consentimento OAuth uma única vez. A ferramenta roda em linha de comando, em máquina sob nosso controle, não tem interface pública nem login, e não é distribuída, vendida nem oferecida a outras pessoas ou empresas. Quem usa é o editor da publicação. Ela não baixa nem republica vídeos do YouTube.</p>
+<p>O que é lido e guardado do YouTube está descrito na <a href="https://arquivo.diar.ia.br/privacidade#youtube">seção YouTube da Política de Privacidade</a>. O uso do YouTube segue os <a href="https://www.youtube.com/t/terms">Termos de Serviço do YouTube</a>; os termos das páginas do projeto estão em <a href="https://arquivo.diar.ia.br/termos">Termos de uso</a>.</p>
+
 <h2>Privacidade</h2>
 <p>O tratamento de dados de leitores da newsletter está descrito na <a href="https://arquivo.diar.ia.br/privacidade">Política de Privacidade</a>.</p>
 
-<footer><p><a href="https://diar.ia.br">diar.ia.br</a> · <a href="https://arquivo.diar.ia.br/">Arquivo de edições</a> · <a href="https://arquivo.diar.ia.br/privacidade">Política de Privacidade</a></p></footer>
+<footer><p><a href="https://diar.ia.br">diar.ia.br</a> · <a href="https://arquivo.diar.ia.br/">Arquivo de edições</a> · <a href="https://arquivo.diar.ia.br/privacidade">Política de Privacidade</a> · <a href="https://arquivo.diar.ia.br/termos">Termos de uso</a></p></footer>
 </body>
 </html>`;
 }
