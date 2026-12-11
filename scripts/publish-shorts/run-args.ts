@@ -153,7 +153,8 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
       return runUpdatePublished({ dir: corteDir, aammdd: "", corteSlug, values, only: values["only"] ? values["only"].split(",").map((s) => s.trim()).filter(Boolean) : null });
     }
     try {
-      corte = prepareCorteRun({ slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, readOnly: requireCorteAuth, ...(values["youtube-comment-file"] !== undefined ? { corteViaTimer: corteViaTimerFromConfig() } : {}) });
+      const corteViaTimerOpt = values["youtube-comment-file"] !== undefined ? { corteViaTimer: corteViaTimerFromConfig() } : {};
+      corte = prepareCorteRun({ ...corteViaTimerOpt, slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, readOnly: requireCorteAuth });
     } catch (e) {
       console.error(`publish-shorts: ${(e as Error).message}`);
       return 2;
