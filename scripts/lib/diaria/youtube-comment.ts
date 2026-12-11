@@ -23,7 +23,9 @@
  * Tudo que fala com rede/disco/systemd entra por `deps` (testes sem rede).
  */
 
-import { join } from "node:path";
+// #15326: só `posix` — o argv do `systemd-run` roda no 300 (Linux), seja qual
+// for a máquina que monta; `path.join` no Windows (Neo) gerava `\repo\scripts\…`.
+import { posix } from "node:path";
 import {
   YOUTUBE_API_BASE,
   assertExpectedChannel,
@@ -151,7 +153,7 @@ export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: str
     input.nodePath,
     "--import",
     "tsx",
-    join(input.root, "scripts", "youtube-post-comment.ts"),
+    posix.join(input.root, "scripts", "youtube-post-comment.ts"),
     "--run",
     "--job",
     input.jobDir,
