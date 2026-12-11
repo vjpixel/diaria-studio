@@ -100,9 +100,16 @@ fbq('track', 'PageView');
 <span class="rotulo">Passo 2 de 2</span>
 <h2>Entre no grupo de avisos no WhatsApp.</h2>
 <p>É por lá que mando o link da aula de quinta, 17/12, às 19h, o lembrete e os próximos passos.</p>
-<a class="botao" href="https://chat.whatsapp.com/H8Metu0Os2B0IAoc2nairj" target="_blank" rel="noopener">Entrar no grupo de avisos</a>
+<a class="botao" id="entrar-grupo" href="https://chat.whatsapp.com/H8Metu0Os2B0IAoc2nairj" target="_blank" rel="noopener">Entrar no grupo de avisos</a>
 </div>
 </section>
+<!-- Clique no botão do grupo: o link da aula só chega pelo WhatsApp, então este é o último passo do funil desde que a
+     inscrição deixou de pedir confirmação por e-mail (#15193). O link abre em nova aba, sem atraso. -->
+<script>
+document.getElementById("entrar-grupo").addEventListener("click", function () {
+  if (typeof window.delegueTrack === "function") window.delegueTrack("GrupoWhatsapp");
+});
+</script>
 <footer>diar.ia.br · Aula gratuita ao vivo, 17/12/2026</footer>
 </body>
 </html>
