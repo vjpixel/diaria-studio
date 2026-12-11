@@ -22,6 +22,8 @@ import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; /
 const UPDATED_AT = "11 de dezembro de 2026";
 
 const CONTACT_EMAIL = "diariaeditor@gmail.com";
+// #15280: a página /termos (render-terms.ts) usa o mesmo contato.
+export { CONTACT_EMAIL };
 
 export function renderPrivacyPage(): string {
   return `<!doctype html>

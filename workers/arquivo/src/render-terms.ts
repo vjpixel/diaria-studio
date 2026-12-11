@@ -15,10 +15,10 @@
 // a decisão registrada numa issue.
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
+import { CONTACT_EMAIL } from "./render-privacy.ts";
 
 const UPDATED_AT = "11 de dezembro de 2026";
 
-const CONTACT_EMAIL = "diariaeditor@gmail.com";
 
 export function renderTermsPage(): string {
   return `<!doctype html>
