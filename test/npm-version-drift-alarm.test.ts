@@ -106,7 +106,56 @@ describe("advanceNpmVersionDriftState — cursor driftSince (#6960)", () => {
     };
     const next = advanceNpmVersionDriftState(prev, check({ diskVersion: "2.1.257" }), new Date());
     assert.equal(next.driftSince, null);
+    assert.equal(next.driftDiskVersion, null);
     assert.equal(next.lastAlarmedFingerprint, null);
+  });
+
+  it("drift grava a versão do disco a que o driftSince se refere (#15298)", () => {
+    const next = advanceNpmVersionDriftState(emptyNpmVersionDriftAlarmState(), check(), new Date("2026-09-01T12:00:00Z"));
+    assert.equal(next.driftDiskVersion, "2.1.251");
+  });
+
+  it("regressão #15298: disco troca para outra versão ainda defasada -> driftSince recomeça agora, não herda os dias da anterior", () => {
+    const prev: NpmVersionDriftAlarmState = {
+      driftSince: "2026-08-01T00:00:00.000Z",
+      driftDiskVersion: "2.1.251",
+      lastAlarmedFingerprint: "2.1.251",
+      lastCheckedAt: "2026-08-31T00:00:00.000Z",
+    };
+    const now = new Date("2026-09-01T12:00:00Z");
+    const c = check({ diskVersion: "2.1.255", upstreamVersion: "2.1.263" });
+    const next = advanceNpmVersionDriftState(prev, c, now);
+    assert.equal(next.driftSince, now.toISOString());
+    assert.equal(next.driftDiskVersion, "2.1.255");
+    // A versão nova nasce em drift-fresh e não dispara e-mail no dia da troca.
+    const evaluation = evaluateNpmVersionDrift(c, next.driftSince, now, 7);
+    assert.equal(evaluation.status, "drift-fresh");
+    assert.equal(shouldAlarmNpmVersionDrift(next, c, now, 7), false);
+  });
+
+  it("regressão #15298: mesmo disco, só o upstream avança -> driftSince preservado", () => {
+    const originalSince = "2026-08-01T00:00:00.000Z";
+    const prev: NpmVersionDriftAlarmState = {
+      driftSince: originalSince,
+      driftDiskVersion: "2.1.251",
+      lastAlarmedFingerprint: null,
+      lastCheckedAt: null,
+    };
+    const next = advanceNpmVersionDriftState(prev, check({ upstreamVersion: "2.1.270" }), new Date("2026-09-01T12:00:00Z"));
+    assert.equal(next.driftSince, originalSince);
+  });
+
+  it("regressão #15298: estado legado (sem driftDiskVersion) usa lastAlarmedFingerprint como pista da versão anterior", () => {
+    const prev: NpmVersionDriftAlarmState = {
+      driftSince: "2026-08-01T00:00:00.000Z",
+      lastAlarmedFingerprint: "2.1.251",
+      lastCheckedAt: null,
+    };
+    const now = new Date("2026-09-01T12:00:00Z");
+    const changed = advanceNpmVersionDriftState(prev, check({ diskVersion: "2.1.255" }), now);
+    assert.equal(changed.driftSince, now.toISOString());
+    const same = advanceNpmVersionDriftState(prev, check(), now);
+    assert.equal(same.driftSince, "2026-08-01T00:00:00.000Z");
   });
 });
 
@@ -212,12 +261,21 @@ describe("loadState/saveState (#6960) — I/O", () => {
   it("save + load roundtrip", () => {
     const state: NpmVersionDriftAlarmState = {
       driftSince: "2026-09-01T00:00:00.000Z",
+      driftDiskVersion: "2.1.251",
       lastAlarmedFingerprint: "2.1.251->2.1.257",
       lastCheckedAt: "2026-09-01T00:00:00.000Z",
     };
     saveState(state, statePath);
     assert.ok(existsSync(statePath));
     assert.deepEqual(loadState(statePath), state);
+  });
+
+  it("#15298: estado gravado antes do campo driftDiskVersion carrega com driftDiskVersion = null", () => {
+    writeFileSync(
+      statePath,
+      JSON.stringify({ driftSince: "2026-09-01T00:00:00.000Z", lastAlarmedFingerprint: "2.1.251", lastCheckedAt: null }),
+    );
+    assert.equal(loadState(statePath).driftDiskVersion, null);
   });
 
   it("JSON malformado no disco -> estado vazio, nunca lança", () => {
