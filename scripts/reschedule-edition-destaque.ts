@@ -1,0 +1,163 @@
+#!/usr/bin/env npx tsx
+/**
+ * reschedule-edition-destaque.ts (#15225)
+ *
+ * Move o horário de um destaque já agendado em LinkedIn (inclusive documento),
+ * Instagram, Threads e Facebook, e atualiza `06-social-published.json`.
+ *
+ *   npx tsx scripts/reschedule-edition-destaque.ts --reschedule AAMMDD \
+ *     --destaque d2 --at 15:00 [--dry-run] [--registrar-buffer]
+ *
+ * X e TikTok moram no Buffer: mover lá primeiro e passar `--registrar-buffer`
+ * para o registro local refletir o novo horário (o script não chama o Buffer).
+ */
+
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import { isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { runCli } from "./lib/cli-exit.ts";
+import { editionDir } from "./lib/edition-paths.ts";
+import { appendSocialPosts, readSocialPublished } from "./lib/social-published-store.ts";
+import {
+  cancelWorkerQueueEntryConditional,
+  postToWorkerQueue,
+  resolveSocialWorkerToken,
+  resolveSocialWorkerUrlFromRoot,
+} from "./lib/worker-queue-client.ts";
+import { loadResolvedFacebookPages, resolveFacebookPageForEntry } from "./lib/facebook-pages.ts";
+import { deleteFacebookScheduledPost } from "./lib/weekly-social-reschedule.ts";
+import { selectSocialCardImageFile } from "./lib/select-social-card-image.ts";
+import { resolveCarouselImageUrls } from "./lib/daily-carousel-card.ts";
+import {
+  executeDestaqueReschedule,
+  planDestaqueReschedule,
+  toBrtIso,
+  type QueueListItem,
+  type RescheduleDeps,
+} from "./lib/edition-destaque-reschedule.ts";
+import { dispatchFacebookPost, loadPublicImagesFile } from "./publish-facebook.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
+  const workerUrl = resolveSocialWorkerUrlFromRoot(ROOT);
+  const token = resolveSocialWorkerToken();
+  const config = JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8"));
+  const { pages, apiVersion } = loadResolvedFacebookPages(ROOT, config);
+  const fbPage = (slug: string) => {
+    const r = resolveFacebookPageForEntry({ page: slug }, pages);
+    if (!r.ok) throw new Error(`Facebook ${slug}: ${r.reason}`);
+    return r.page;
+  };
+  const worker = () => {
+    if (!workerUrl || !token) throw new Error("Worker não configurado (DIARIA_LINKEDIN_CRON_URL/TOKEN).");
+    return workerUrl;
+  };
+  return {
+    listQueue: async () => {
+      const res = await fetch(`${worker().replace(/\/+$/, "")}/list`, {
+        headers: { "X-Diaria-Token": token },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) throw new Error(`Worker /list HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const body = (await res.json()) as { items?: QueueListItem[] };
+      if (!Array.isArray(body.items)) throw new Error("Worker /list sem `items`");
+      return body.items;
+    },
+    enqueue: (payload) => postToWorkerQueue(worker(), token, payload, 2, "reschedule-edition-destaque"),
+    cancel: (key) => cancelWorkerQueueEntryConditional(worker(), token, key),
+    fbMessage: async (slug, postId) => {
+      const res = await fetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}?fields=message`, {
+        headers: { Authorization: `Bearer ${fbPage(slug).token}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body = (await res.json()) as { message?: string };
+      if (!res.ok || !body.message) throw new Error(`Facebook GET ${postId} sem message (HTTP ${res.status}).`);
+      return body.message;
+    },
+    fbPublish: async (slug, destaque, message, at) => {
+      const image = resolve(dir, selectSocialCardImageFile(dir, destaque as "d1"));
+      // Mesmo formato da Etapa 5: carrossel quando os slides existem, senão o card.
+      const slides = resolveCarouselImageUrls(loadPublicImagesFile(resolve(dir, "06-public-images.json")).images, destaque);
+      if (!slides && !existsSync(image)) return { kind: "failed", reason: `card ausente: ${image}` };
+      const page = fbPage(slug);
+      const outcome = await dispatchFacebookPost({
+        pageId: page.pageId,
+        pageToken: page.token,
+        apiVersion,
+        caption: message,
+        scheduledAt: at,
+        imagePath: image,
+        carouselImageUrls: slides,
+        label: `facebook:${slug}/${destaque}`,
+      });
+      if (outcome.kind !== "created") return { kind: outcome.kind, reason: outcome.reason };
+      const id = outcome.result.post_id || outcome.result.id;
+      return { kind: "created", id, url: `https://www.facebook.com/${page.pageId}/posts/${id}` };
+    },
+    fbExists: async (slug, postId) => {
+      const res = await fetch(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(postId)}?fields=id`, {
+        headers: { Authorization: `Bearer ${fbPage(slug).token}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body = (await res.json()) as { error?: { code?: number } };
+      if (res.ok) return true;
+      if (body.error?.code === 100) return false;
+      throw new Error(`Facebook GET ${postId} HTTP ${res.status}`);
+    },
+    fbDelete: (slug, postId) => deleteFacebookScheduledPost(postId, fbPage(slug).token, apiVersion, (url, init) =>
+        fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }),
+      ),
+    record: (entry) => appendSocialPosts(publishedPath, [entry]),
+    now: () => new Date(),
+    log: (line) => console.log(line),
+  };
+}
+
+export async function main(argv = process.argv.slice(2)): Promise<number> {
+  const { values, flags } = parseArgs(argv);
+  const { reschedule: aammdd, destaque, at } = values;
+  if (!aammdd || !destaque || !at || !/^d[1-3]$/.test(destaque)) {
+    console.error("Uso: reschedule-edition-destaque.ts --reschedule AAMMDD --destaque d1|d2|d3 --at HH:MM [--dry-run] [--registrar-buffer]");
+    return 1;
+  }
+  const dir = resolve(ROOT, editionDir(aammdd));
+  const publishedPath = resolve(dir, "_internal/06-social-published.json");
+  if (!existsSync(publishedPath)) {
+    console.error(`Registro ausente: ${publishedPath}`);
+    return 1;
+  }
+  const posts = readSocialPublished(publishedPath).posts;
+  const { moves, manual, linkedinParentAt } = planDestaqueReschedule(posts, destaque, at, new Date());
+  for (const m of moves) console.log(`PLANO ${m.entry.platform}/${destaque}: ${m.entry.scheduled_at} => ${m.newAt}`);
+  // Roda mesmo sem moves: o comentário do vídeo pode ter ficado de uma rodada interrompida.
+  const videoComment =
+    destaque === "d1" && linkedinParentAt ? { keyPrefix: `d1-video-comment-${aammdd}-`, parentAt: linkedinParentAt } : undefined;
+  if (!flags.has("dry-run") && (moves.length > 0 || videoComment)) {
+    await executeDestaqueReschedule(moves, buildDeps(dir, publishedPath), videoComment);
+  }
+
+  for (const p of manual) {
+    const date = toBrtIso(Date.parse(p.scheduled_at as string)).slice(0, 10);
+    const newAt = `${date}T${at}:00-03:00`;
+    if (Date.parse(p.scheduled_at as string) === Date.parse(newAt)) continue;
+    if (flags.has("registrar-buffer") && !flags.has("dry-run")) {
+      appendSocialPosts(publishedPath, [{ ...p, scheduled_at: newAt }]);
+      console.log(`REGISTRO ${p.platform}/${destaque} => ${newAt} (confira que foi movido no Buffer)`);
+    } else {
+      console.log(
+        `MANUAL ${p.platform}/${destaque}: mover no Buffer (post ${String(p.buffer_post_id)}) para ${newAt} e re-rodar com --registrar-buffer.`,
+      );
+    }
+  }
+  return 0;
+}
+
+if (isMainModule(import.meta.url)) {
+  loadProjectEnv();
+  void runCli(async () => {
+    process.exitCode = await main();
+  });
+}
