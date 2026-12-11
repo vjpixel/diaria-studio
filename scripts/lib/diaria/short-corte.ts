@@ -911,7 +911,12 @@ export function withCortePublishAuthorization(
 ): { spec: CorteSpec; changed: boolean } {
   if (only.length === 0) return { spec, changed: false };
   const current = corteAuthorizedDestinations(spec);
-  const sameContent = current !== null && corteApprovalCheck(spec, content).kind === "ok";
+  // #15330: o vídeo próprio por destino só conta para os destinos JÁ autorizados (o que a
+  // autorização antiga aprovou). Desde o #15322 a impressão digital aprovada pode não ter o
+  // vídeo de um destino fora dela (ausente no "pode publicar" com --only): a chegada desse
+  // vídeo no 2º "pode publicar" não é mudança do que foi aprovado. Vídeo comum, capa e texto
+  // seguem conferidos inteiros, e trocar o vídeo de um destino autorizado continua `content`.
+  const sameContent = current !== null && corteApprovalCheck(spec, content, current).kind === "ok";
   const base = sameContent ? current : [];
   const dropped = current && !sameContent ? current.filter((d) => !only.includes(d)) : [];
   const next = [...base, ...only.filter((d) => !base.includes(d))];
@@ -968,7 +973,9 @@ export function withoutCortePublishAuthorization(
   const { publish_confirmed_at: _a, publish_confirmed_destinations: _d, publish_confirmed_content: approved, ...rest } = spec;
   const prev = corteRevokedDestinations(spec);
   const prevContent = spec.publish_revoked_content;
-  const samePrevContent = !prev.length || (spec.publish_revoked_reason_kind === "plan" && !!prevContent && !!approved && corteContentCheck(prevContent, approved).kind === "ok");
+  // #15330: o registro guarda só `approved`; ele substitui `prevContent` para os destinos que
+  // já estavam derrubados (`prev`), então só o vídeo próprio deles precisa bater.
+  const samePrevContent = !prev.length || (spec.publish_revoked_reason_kind === "plan" && !!prevContent && !!approved && corteContentCheck(prevContent, approved, prev).kind === "ok");
   const merged: CorteRevocationKind = kind === "plan" && samePrevContent ? "plan" : "content";
   return {
     spec: {
