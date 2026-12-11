@@ -70,6 +70,7 @@ import { resolveEditionDir } from "./lib/find-current-edition.ts";
 import { resolveClaudeBin } from "./lib/resolve-claude-bin.ts";
 import { claudeCliEnv } from "./edicao-agendada/run-scheduled-edicao.ts";
 import { intentionalErrorHeadlessWarning } from "./lib/intentional-errors.ts";
+import { classifyClaudeAuthStatus, presentAuthEnvNames } from "./lib/claude-auth-method.ts";
 import {
   STAGE_PLAN,
   runEditionStages,
@@ -138,7 +139,9 @@ function loginHint(claudeBin: string): string {
  *
  * Bloqueia só quando o CLI diz explicitamente que não há sessão: `loggedIn:
  * false`, ou `auth status` saindo com código != 0. Todo o resto vira aviso:
- * - `authMethod` diferente de `claude.ai` (#5608) — o env já passa por
+ * - `authMethod` diferente de `claude.ai` (#5608) e que `classifyClaudeAuthStatus`
+ *   não reconhece como assinatura (o `oauth_token` do `setup-token` é aceito,
+ *   #15263) — o env já passa por
  *   `claudeCliEnv`, que remove as vars de API; um rótulo inesperado aqui pode
  *   ser só mudança de versão do CLI, e barrar toda edição por isso seria pior.
  * - binário ausente/timeout ou saída não-JSON — o preflight não concluiu.
@@ -175,6 +178,15 @@ export function claudeAuthPreflight(
     return { error: `CLI do Claude sem sessão autenticada — ${loginHint(claudeBin)}.`, warning: null };
   }
   if (typeof parsed.authMethod === "string" && parsed.authMethod !== SUBSCRIPTION_AUTH_METHOD) {
+    // #15263: `oauth_token` vindo de `CLAUDE_CODE_OAUTH_TOKEN` (`claude
+    // setup-token`, o caso do `300`, #14435) é a assinatura. A decisão fica com
+    // `classifyClaudeAuthStatus` — a mesma de `diagnose-claude-auth.ts` e dos
+    // runners headless —, que só aceita o rótulo sem `ANTHROPIC_AUTH_TOKEN`
+    // (gateway, #6714) e com provider firstParty; api_key e afins seguem
+    // avisando (#5608).
+    if (classifyClaudeAuthStatus(raw, new Set(presentAuthEnvNames(env))).status === "subscription") {
+      return { error: null, warning: null };
+    }
     return {
       error: null,
       warning:
