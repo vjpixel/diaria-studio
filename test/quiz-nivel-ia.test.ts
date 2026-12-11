@@ -313,7 +313,24 @@ test("#26: contagem soma as respostas por pergunta, sem os testes do editor", as
     get: async () => null,
   };
   const dados = await contarRespostasQuizNivel(kv as never, Date.parse("2026-12-06T12:00:00Z"));
-  assert.deepEqual(dados, { contagem: { "3": 2, "7": 2 }, acertos: { "3": 2, "7": 0 } });
+  assert.deepEqual(dados, { contagem: { "3": 2, "7": 2 }, acertos: { "3": 2, "7": 0 }, resultados: { "1/2/1": 2 } });
+});
+
+test("#34: resultados contam cada sessão uma vez, pela última rodada", async () => {
+  const r = (sessao: string, rodada: number, acertos: number, total: number, dono = false) => ({
+    v: 1, criado_em: `2026-12-05T12:0${rodada}:00.000Z`, dia: "2026-12-05", hora: "09:00",
+    nivel: 1, acertos, total, rodada, sessao, dono,
+  });
+  const registros = [r("aaaaaaaa", 1, 6, 8), r("aaaaaaaa", 2, 13, 16), r("bbbbbbbb", 1, 6, 8), r("cccccccc", 1, 8, 8, true)];
+  const kv = {
+    list: async ({ prefix }: { prefix: string }) => ({
+      keys: prefix.endsWith("2026-12-05:") ? registros.map((metadata, i) => ({ name: `${prefix}${i}`, metadata })) : [],
+      list_complete: true,
+    }),
+    get: async () => null,
+  };
+  const dados = await contarRespostasQuizNivel(kv as never, Date.parse("2026-12-06T12:00:00Z"));
+  assert.deepEqual(dados.resultados, { "13/16/2": 1, "6/8/1": 1 });
 });
 
 test("#26: a rota de contagem é pública, só agregada e com cache", async () => {
@@ -321,5 +338,5 @@ test("#26: a rota de contagem é pública, só agregada e com cache", async () =
   const res = await worker.fetch(new Request(`https://diar.ia.br${QUIZ_NIVEL_CONTAGEM_PATH}`), { CURSOS_SUBSCRIBERS: kv } as unknown as Env);
   assert.equal(res.status, 200);
   assert.match(res.headers.get("Cache-Control") ?? "", /max-age=600/);
-  assert.deepEqual(await res.json(), { ok: true, contagem: {}, acertos: {} });
+  assert.deepEqual(await res.json(), { ok: true, contagem: {}, acertos: {}, resultados: {} });
 });
