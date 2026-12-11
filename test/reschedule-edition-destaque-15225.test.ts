@@ -99,10 +99,71 @@ test("DELETE do Facebook antigo falha: remove o novo", async () => {
   assert.deepEqual(deleted, ["old-fb", "new-fb"]);
 });
 
-test("not_found no antigo (já removido) conta como removido", async () => {
-  const { deps, records } = fakeDeps({ cancel: async (key) => ({ outcome: "not_found", key }) });
-  await executeDestaqueReschedule(plan().moves, deps);
-  assert.equal(records.length, 2);
+const oldLi = { key: "queue:old:li", text: "t", scheduled_at: OLD };
+const liMoves = () => plan().moves.filter((m) => m.entry.platform === "linkedin");
+/** 1ª leitura (preflight) devolve o antigo vivo; as seguintes, `later`. */
+const listThen = (later: Record<string, unknown>[]) => {
+  let n = 0;
+  return async () => (n++ === 0 ? [oldLi] : later) as Awaited<ReturnType<RescheduleDeps["listQueue"]>>;
+};
+
+for (const [name, later] of [
+  ["sumiu do /list", []],
+  ["virou tombstone", [{ ...oldLi, cancelled: true }]],
+] as const) {
+  test(`not_found no cancel do post e antigo ${name}: segue`, async () => {
+    const { deps, records } = fakeDeps({
+      listQueue: listThen([...later]),
+      cancel: async (key) => ({ outcome: "not_found", key }),
+    });
+    await executeDestaqueReschedule(liMoves(), deps);
+    assert.equal(records.length, 1);
+  });
+}
+
+test("not_found no cancel do post e antigo ainda vivo: desfaz o novo", async () => {
+  const cancelled: string[] = [];
+  const { deps, records } = fakeDeps({
+    cancel: async (key) => {
+      cancelled.push(key);
+      return key === "queue:old:li"
+        ? { outcome: "not_found", key }
+        : { outcome: "cancelled", key, kvDeleted: true, tombstoned: false };
+    },
+  });
+  await assert.rejects(executeDestaqueReschedule(liMoves(), deps), /desfeito/);
+  assert.deepEqual(cancelled, ["queue:old:li", "queue:new:li"]);
+  assert.equal(records.length, 0);
+});
+
+test("not_found no cancel de comentário é aceito sem reler o /list", async () => {
+  let reads = 0;
+  const { deps, payloads } = fakeDeps({
+    listQueue: async () => {
+      reads++;
+      return [{ key: "queue:v", action: "comment", idempotency_key: "d1-video-comment-261210-x", scheduled_at: "2026-12-10T12:05:00-03:00", parent_scheduled_at: OLD }];
+    },
+    cancel: async (key) => ({ outcome: "not_found", key }),
+  });
+  await executeDestaqueReschedule([], deps, { keyPrefix: "d1-video-comment-261210-", parentAt: NEW });
+  assert.equal(payloads.length, 1);
+  assert.equal(reads, 1);
+});
+
+test("entry cancelada no preflight: aborta sem re-enfileirar", async () => {
+  const { deps, calls } = fakeDeps({ listQueue: async () => [{ ...oldLi, cancelled: true }] });
+  await assert.rejects(executeDestaqueReschedule(plan().moves, deps), /cancelada/);
+  assert.deepEqual(calls, []);
+});
+
+test("comentário do vídeo cancelado não é re-enfileirado", async () => {
+  const { deps, calls } = fakeDeps({
+    listQueue: async () => [
+      { key: "queue:v", cancelled: true, action: "comment", idempotency_key: "d1-video-comment-261210-x", scheduled_at: "2026-12-10T12:05:00-03:00", parent_scheduled_at: OLD },
+    ],
+  });
+  await executeDestaqueReschedule([], deps, { keyPrefix: "d1-video-comment-261210-", parentAt: NEW });
+  assert.deepEqual(calls, []);
 });
 
 test("re-rodar depois do main movido: comentário anda para main + 3 min", () => {

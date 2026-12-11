@@ -135,6 +135,9 @@ function assertStillSafe(m: Move, now: Date): void {
   }
 }
 
+/** O `GET /list` devolve tombstones (`cancelled: true`): contam como ausentes. */
+const isLive = (i: QueueListItem): boolean => i.cancelled !== true;
+
 async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | undefined, deps: RescheduleDeps): Promise<void> {
   const oldKey = queued.key;
   const { key: _k, created_at: _c, retry_count: _r, cancelled: _x, ...rest } = queued;
@@ -161,12 +164,14 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
   }
 
   const res = await deps.cancel(oldKey);
-  // `not_found` com o horário antigo ainda no futuro = removida (pelo Worker), não disparada.
-  if (res.outcome !== "cancelled" && res.outcome !== "not_found") {
+  // Comentário reusa a chave, então o próprio Worker remove o antigo: `not_found` é o esperado.
+  // Em post, `not_found` é ambíguo (ver worker-queue-client.ts) e vale o que o /list disser.
+  const removed = res.outcome === "cancelled" || (res.outcome === "not_found" && rest.action === "comment");
+  if (!removed) {
     // Só desfaz o novo se o antigo comprovadamente segue vivo (listQueue lança se não der pra saber).
     let alive: boolean;
     try {
-      alive = (await deps.listQueue()).some((i) => i.key === oldKey);
+      alive = (await deps.listQueue()).some((i) => i.key === oldKey && isLive(i));
     } catch (e) {
       throw new Error(
         `ATENÇÃO ${label(m.entry)}: cancel do antigo sem confirmação (${res.outcome}) e /list falhou (${(e as Error).message}). ` +
@@ -178,7 +183,7 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
       throw new Error(
         `${label(m.entry)}: não deu pra remover o agendamento antigo (${res.outcome}). ` +
           (undo.outcome === "cancelled"
-            ? "O novo foi desfeito; nada mudou."
+            ? `O novo foi desfeito; confira no GET /list se o antigo (${oldKey}) segue na fila.`
             : `ATENÇÃO: o novo (${newKey}) NÃO foi desfeito (${undo.outcome}) — há 2 entries, remover uma à mão (antiga: ${oldKey}).`),
       );
     }
@@ -229,7 +234,9 @@ export interface VideoCommentTarget {
 
 /** Comentário do link do vídeo no D1: vive só na fila, não no registro. */
 async function moveVideoComment(target: VideoCommentTarget, deps: RescheduleDeps): Promise<void> {
-  const item = (await deps.listQueue()).find((i) => String(i.idempotency_key ?? "").startsWith(target.keyPrefix));
+  const item = (await deps.listQueue()).find(
+    (i) => isLive(i) && String(i.idempotency_key ?? "").startsWith(target.keyPrefix),
+  );
   if (!item) return;
   const parentMs = Date.parse(target.parentAt);
   const oldParentMs = Date.parse(String(item.parent_scheduled_at));
@@ -254,8 +261,8 @@ export async function executeDestaqueReschedule(
   for (const m of moves) {
     if (m.entry.platform === "facebook") continue;
     const item = queue.find((i) => i.key === m.entry.worker_queue_key);
-    if (!item) {
-      throw new Error(`${label(m.entry)}: key ${String(m.entry.worker_queue_key)} não está na fila (já disparou?). Nada foi alterado.`);
+    if (!item || !isLive(item)) {
+      throw new Error(`${label(m.entry)}: key ${String(m.entry.worker_queue_key)} não está na fila (já disparou ou foi cancelada?). Nada foi alterado.`);
     }
     queued.set(m, item);
   }
