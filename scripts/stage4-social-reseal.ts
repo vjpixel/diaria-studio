@@ -30,7 +30,7 @@
  *   npx tsx scripts/stage4-social-reseal.ts after-humanizer --edition-dir DIR [--sections a,b]
  *   npx tsx scripts/stage4-social-reseal.ts seal --edition-dir DIR --reason "motivo" \
  *     [--sections a,b] [--clarice-no-suggestions | --clarice-unavailable ["exit e motivo"]
- *      | --clarice-pending "exit e motivo"]
+ *      | --clarice-pending "exit e motivo"] [--unproven-ok "motivo"]
  *
  * `--sections` vazio = fluxo FULL-FILE (sem `--sections` no `--record-run` e
  * sem verify). `after-humanizer` recusa `--note` (exit 6, nada roda): nota não
@@ -44,6 +44,12 @@
  * opcional (#14957). Registro da Clarice recusado por `noop_without_note`
  * (pre = post sem nota) sai com `hint` citando as duas saídas legítimas.
  *
+ * Verify falho trava o selo (#15262): o `after-humanizer` grava o veredito do
+ * verify em `_internal/.stage4-reseal-verify.json` (o `prepare` apaga). O
+ * `seal` lê esse arquivo e recusa (exit 8, nada roda) as seções em que o verify
+ * falhou; o bypass explícito é `--unproven-ok "<motivo>"`, repassado ao
+ * `--write` com `--unproven-ok-section` nomeando só essas seções.
+ *
  * Saída: uma linha JSON no stdout. Exit codes:
  *   prepare:          0 = pronto (`state`: `sealed` nada a fazer, `changed`,
  *                     `sentinel-missing` → fluxo full-file); 1 = erro do check
@@ -55,11 +61,13 @@
  *                     `verify_error`): NUNCA é "rode o humanizador de novo"
  *   seal:             0 = selado e limpo; 2 = registro da Clarice recusado;
  *                     3 = `--write` recusou (exit do filho em `steps`);
- *                     4 = lint GATE-BLOCKING do 6.7 falhou; 5 = `--check` final ≠ 0
+ *                     4 = lint GATE-BLOCKING do 6.7 falhou; 5 = `--check` final ≠ 0;
+ *                     8 = o último `after-humanizer` falhou no verify (exit 3/7)
+ *                     numa seção do selo e não veio `--unproven-ok` (#15262)
  *   qualquer:         6 = erro de uso ou de I/O deste script
  */
 
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -71,6 +79,18 @@ export const PRE_SNAPSHOT = "_internal/.stage4-pre-scoped-humanize.md";
 export const POST_HUMANIZER_SNAPSHOT = "_internal/03-social-post-humanizador.md";
 export const STAGE2_PRE_HUMANIZER = "_internal/03-social-pre-humanizador.md";
 export const CLARICE_NO_SUGGESTIONS_NOTE = "Clarice sem sugestões";
+/** Veredito do último verify do `after-humanizer`, lido pelo `seal` (#15262). */
+export const VERIFY_STATE = "_internal/.stage4-reseal-verify.json";
+
+/**
+ * `ok` = verify passou (ou fluxo full-file, sem verify); `untouched` = exit 3
+ * (seções em `untouched_targets`); `no-verdict` = exit 7 (nenhuma seção provada).
+ */
+export interface VerifyState {
+  verdict: "ok" | "untouched" | "no-verdict";
+  sections: string[];
+  untouched_targets: string[];
+}
 
 /** Lints do passo 6.7; `blocking` = GATE-BLOCKING por exit 1 (#4636, #4505 item 2). */
 export const SEAL_LINTS: ReadonlyArray<{ check: string; blocking: boolean }> = [
@@ -95,6 +115,11 @@ export interface ResealDeps {
   exec: ExecFn;
   exists: (path: string) => boolean;
   copyFile: (from: string, to: string) => void;
+  /** `undefined` = arquivo ausente. */
+  readText: (path: string) => string | undefined;
+  writeText: (path: string, text: string) => void;
+  /** Apaga sem erro se o arquivo não existe. */
+  remove: (path: string) => void;
 }
 
 function out(r: StepResult): string {
@@ -121,6 +146,8 @@ export interface PrepareReport {
 }
 
 export function runPrepare(editionDir: string, deps: ResealDeps): PrepareReport {
+  // Ciclo novo: o veredito do verify anterior não vale mais (#15262).
+  deps.remove(join(editionDir, VERIFY_STATE));
   const r = deps.exec(HUMANIZER, ["--check", "--edition-dir", editionDir]);
   const check = step("check", r, r.code !== 0);
   if (r.code === 0) return { state: "sealed", changed_sections: [], check, exit: 0 };
@@ -177,18 +204,28 @@ export function runAfterHumanizer(
   steps.push(step("record-run-humanizador", rec));
   if (rec.code !== 0) return { steps, untouched_targets: [], exit: 2 };
 
-  if (!opts.sections.length) return { steps, untouched_targets: [], exit: 0 };
+  const stateFile = join(editionDir, VERIFY_STATE);
+  const save = (s: VerifyState) => deps.writeText(stateFile, JSON.stringify(s));
+  if (!opts.sections.length) {
+    save({ verdict: "ok", sections: [], untouched_targets: [] });
+    return { steps, untouched_targets: [], exit: 0 };
+  }
   const verifyArgs = ["--pre", pre, "--post", post, "--sections", opts.sections.join(",")];
   const v = deps.exec("scripts/verify-scoped-humanization.ts", verifyArgs);
   steps.push(step("verify-scoped-humanization", v));
   const parsed = parseStepJson<{ untouchedTargets?: string[]; unexpectedChanges?: string[] }>(v.stdout) ?? {};
   const untouched = parsed.untouchedTargets ?? [];
   const unexpected = parsed.unexpectedChanges ?? [];
-  if (v.code !== 0 && untouched.length > 0) return { steps, untouched_targets: untouched, exit: 3 };
+  if (v.code !== 0 && untouched.length > 0) {
+    save({ verdict: "untouched", sections: opts.sections, untouched_targets: untouched });
+    return { steps, untouched_targets: untouched, exit: 3 };
+  }
   if (v.code !== 0 && unexpected.length === 0) {
     // Sem veredito: erro de uso/I/O do verify, nunca "alvo não tocado" (exit 3).
+    save({ verdict: "no-verdict", sections: opts.sections, untouched_targets: [] });
     return { steps, untouched_targets: [], verify_error: out(v) || `verify saiu ${v.code} sem saída`, exit: 7 };
   }
+  save({ verdict: "ok", sections: opts.sections, untouched_targets: [] });
   return { steps, untouched_targets: [], ...(unexpected.length ? { scope_warning: unexpected } : {}), exit: 0 };
 }
 
@@ -202,6 +239,11 @@ export interface SealOptions {
   /** Clarice fora do ar (#13848): o desfecho vira `--detail`; `""` = sem desfecho (#14957). */
   claricePending?: string;
   clariceNoSuggestions?: boolean;
+  /**
+   * Bypass explícito do verify falho (#15262): vira `--unproven-ok` do
+   * `--write`, com `--unproven-ok-section` nas seções que o verify não provou.
+   */
+  unprovenOk?: string;
 }
 
 export interface SealReport {
@@ -210,8 +252,46 @@ export interface SealReport {
   warnings: string[];
   /** Próximo passo quando o registro da Clarice recusou (#14957). */
   hint?: string;
+  /** Seções do selo que o último verify não provou (#15262). */
+  unproven_sections?: string[];
   exit: number;
 }
+
+/**
+ * #15262: seções do selo que o último `after-humanizer` não provou. Selo sem
+ * `--sections` (full-file) cobre todas. Estado ausente = nada a barrar (o
+ * `prepare` apaga o arquivo; fluxo full-file ou verify ok gravam `ok`).
+ */
+export function unprovenSealSections(state: VerifyState | undefined, sealSections: string[]): string[] {
+  if (!state || state.verdict === "ok") return [];
+  const failed = state.verdict === "untouched" ? state.untouched_targets : state.sections;
+  if (!sealSections.length) return [...failed];
+  return failed.filter((s) => sealSections.includes(s));
+}
+
+export function readVerifyState(editionDir: string, deps: ResealDeps): VerifyState | undefined {
+  const file = join(editionDir, VERIFY_STATE);
+  const raw = deps.readText(file);
+  if (raw === undefined) return undefined;
+  let parsed: Partial<VerifyState>;
+  try {
+    parsed = JSON.parse(raw) as Partial<VerifyState>;
+  } catch {
+    throw new Error(`${VERIFY_STATE} ilegível; rode o after-humanizer de novo`);
+  }
+  if (parsed.verdict !== "ok" && parsed.verdict !== "untouched" && parsed.verdict !== "no-verdict") {
+    throw new Error(`${VERIFY_STATE} sem veredito válido; rode o after-humanizer de novo`);
+  }
+  return {
+    verdict: parsed.verdict,
+    sections: Array.isArray(parsed.sections) ? parsed.sections : [],
+    untouched_targets: Array.isArray(parsed.untouched_targets) ? parsed.untouched_targets : [],
+  };
+}
+
+export const UNPROVEN_SEAL_HINT =
+  "O último after-humanizer falhou no verify nessas seções (exit 3/7): re-rode a Skill nelas e o after-humanizer. " +
+  'Seção que o humanizador manteve de fato: repita o seal com --unproven-ok "<motivo>" (#15262).';
 
 /**
  * #14957: com a Clarice fora do ar, o `seal` sem flag cai no `--record-run
@@ -230,6 +310,13 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
   const steps: StepRun[] = [];
   const warnings: string[] = [];
 
+  // #15262: verify falho não vira selo em silêncio.
+  const unproven = unprovenSealSections(readVerifyState(editionDir, deps), opts.sections);
+  const bypass = opts.unprovenOk?.trim();
+  if (unproven.length && !bypass) {
+    return { steps, warnings, unproven_sections: unproven, hint: UNPROVEN_SEAL_HINT, exit: 8 };
+  }
+
   let clariceArgs: string[];
   if (opts.claricePending !== undefined) {
     clariceArgs = ["--record-clarice-pending", "--reason", "clarice_unavailable"];
@@ -247,7 +334,10 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
     return { steps, warnings, ...(noop ? { hint: CLARICE_NOOP_HINT } : {}), exit: 2 };
   }
 
-  const w = deps.exec(HUMANIZER, ["--write", "--bypass-reason", opts.reason, "--edition-dir", editionDir]);
+  const writeArgs = ["--write", "--bypass-reason", opts.reason];
+  if (unproven.length && bypass) writeArgs.push("--unproven-ok", bypass, "--unproven-ok-section", unproven.join(","));
+  writeArgs.push("--edition-dir", editionDir);
+  const w = deps.exec(HUMANIZER, writeArgs);
   steps.push(step("write", w));
   if (w.code !== 0) return { steps, warnings, exit: 3 };
 
@@ -284,7 +374,14 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
 // ---------------------------------------------------------------------------
 
 export function realDeps(rootDir: string = ROOT): ResealDeps {
-  return { exec: realExec(rootDir), exists: existsSync, copyFile: copyFileSync };
+  return {
+    exec: realExec(rootDir),
+    exists: existsSync,
+    copyFile: copyFileSync,
+    readText: (p) => (existsSync(p) ? readFileSync(p, "utf8") : undefined),
+    writeText: (p, t) => writeFileSync(p, t),
+    remove: (p) => rmSync(p, { force: true }),
+  };
 }
 
 function splitSections(v: string | undefined): string[] {
@@ -293,7 +390,7 @@ function splitSections(v: string | undefined): string[] {
 
 const USAGE =
   "Uso: stage4-social-reseal.ts prepare|after-humanizer|seal --edition-dir DIR " +
-  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-unavailable [D] | --clarice-pending D]";
+  "[--sections a,b] [--reason M] [--clarice-no-suggestions | --clarice-unavailable [D] | --clarice-pending D] [--unproven-ok M]";
 
 export function main(argv: string[], deps: ResealDeps = realDeps()): number {
   const { values, flags, positional } = parseArgs(argv);
@@ -343,10 +440,20 @@ export function main(argv: string[], deps: ResealDeps = realDeps()): number {
         );
         return 6;
       }
+      if (flags.has("unproven-ok") || (values["unproven-ok"] !== undefined && !values["unproven-ok"].trim())) {
+        console.error('--unproven-ok exige o motivo: --unproven-ok "<motivo>" (#15262).');
+        return 6;
+      }
       const pending = unavailable ? (values["clarice-unavailable"] ?? "") : pendingArg;
       const r = runSeal(
         editionDir,
-        { reason, sections, claricePending: pending, clariceNoSuggestions: flags.has("clarice-no-suggestions") },
+        {
+          reason,
+          sections,
+          claricePending: pending,
+          clariceNoSuggestions: flags.has("clarice-no-suggestions"),
+          unprovenOk: values["unproven-ok"],
+        },
         deps,
       );
       console.log(JSON.stringify(r));

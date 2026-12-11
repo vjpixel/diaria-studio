@@ -80,8 +80,20 @@ export type YouTubeUploadStep = "token" | "channel" | "insert" | "upload";
  *   `youtube.force-ssl` (o `youtube.upload` não cobre).
  * - `playlist` (#12068): `playlistItems.list`/`insert` do podcast; só o
  *   INSERT exige `youtube.force-ssl` (o `list` passa com `youtube.readonly`).
+ * - `comment` (#15246): `commentThreads.insert` do comentário do episódio
+ *   (`scripts/youtube-post-comment.ts`), que também pede `youtube.force-ssl`.
  */
-export type YouTubeApiStep = YouTubeUploadStep | "thumbnail" | "reread" | "update" | "playlist";
+export type YouTubeApiStep = YouTubeUploadStep | "thumbnail" | "reread" | "update" | "playlist" | "comment";
+
+/**
+ * Pure (#15246): a resposta HTTP de erro pode melhorar tentando de novo?
+ * 5xx, 429 e 403 de limite (`quotaExceeded`/`rateLimitExceeded`) sim; o resto
+ * (escopo, token recusado, vídeo inexistente, comentários desligados) não.
+ */
+export function isTransientYouTubeHttpError(status: number, body: string): boolean {
+  if (status >= 500 || status === 429) return true;
+  return status === 403 && /quotaExceeded|rateLimitExceeded/i.test(body);
+}
 
 export class YouTubeUploadError extends Error {
   constructor(
@@ -92,6 +104,12 @@ export class YouTubeUploadError extends Error {
      * aceito mesmo quando a resposta falhou (5xx, rede caindo, corpo sem id).
      */
     readonly step: YouTubeUploadStep,
+    /**
+     * #15246: falha que pode passar sozinha (sem rede, 5xx, 429, limite de
+     * taxa). Quem tenta de novo decide por este campo, nunca pelo texto da
+     * mensagem (antes o timer do comentário casava regex sobre ela).
+     */
+    readonly transient: boolean = false,
   ) {
     super(message);
     this.name = "YouTubeUploadError";
@@ -169,6 +187,9 @@ export function explainYouTubeUploadError(status: number, body: string, step?: Y
       "thumbnails.set: 50 unidades do balde geral de 10.000/dia) — tente amanhã ou suba à mão no Studio"
     );
   }
+  if (status === 403 && step === "comment" && /commentsDisabled/i.test(body)) {
+    return "os comentários estão desativados neste vídeo — ative no YouTube Studio (Detalhes > Comentários) antes de comentar";
+  }
   if (status === 403 && /uploadLimitExceeded/i.test(body)) {
     return "o canal atingiu o limite de uploads do YouTube — suba à mão no Studio mais tarde";
   }
@@ -198,8 +219,14 @@ export function youtubeScopeInsufficientMessage(step?: YouTubeApiStep): string {
   const redo = "refaça o consentimento com `npx tsx scripts/youtube-oauth-setup.ts` deixando todos os escopos marcados (e `npm run sync-env` no 300)";
   if (step === "update") return `token sem o escopo youtube.force-ssl, que o videos.update (troca de título/descrição do vídeo agendado) exige; o youtube.upload só cobre o upload e a capa — ${redo}`;
   if (step === "playlist") return `token sem o escopo youtube.force-ssl, que o playlistItems.insert (vídeo na playlist do podcast) exige; o youtube.upload não cobre — ${redo}`;
+  if (step === "comment") return `token sem o escopo youtube.force-ssl, que o commentThreads.insert (comentário do episódio) exige; o youtube.upload não cobre — ${redo}`;
   if (step === "reread" || step === "channel") return `token sem o escopo youtube.readonly (leitura do vídeo/canal) — ${redo}`;
   return `token sem o escopo youtube.upload — ${redo}`;
+}
+
+/** #15246: erro HTTP de uma etapa, com a mensagem explicada e `transient` pelo status. */
+function httpUploadError(status: number, body: string, step: YouTubeUploadStep): YouTubeUploadError {
+  return new YouTubeUploadError(explainYouTubeUploadError(status, body, step), step, isTransientYouTubeHttpError(status, body));
 }
 
 /** Troca o refresh token por um access token. */
@@ -217,9 +244,9 @@ export async function refreshYouTubeAccessToken(deps: YouTubeUploadDeps, creds: 
       }),
     });
   } catch (e) {
-    throw new YouTubeUploadError(`sem rede para renovar o token do YouTube: ${(e as Error).message}`, "token");
+    throw new YouTubeUploadError(`sem rede para renovar o token do YouTube: ${(e as Error).message}`, "token", true);
   }
-  if (!res.ok) throw new YouTubeUploadError(explainYouTubeUploadError(res.status, await errorSnippet(res), "token"), "token");
+  if (!res.ok) throw httpUploadError(res.status, await errorSnippet(res), "token");
   const json = (await readJson(res)) as { access_token?: unknown } | null | undefined;
   if (json === undefined) {
     throw new YouTubeUploadError(`a troca do refresh token devolveu corpo não-JSON (HTTP ${res.status})`, "token");
@@ -241,9 +268,9 @@ export async function assertExpectedChannel(deps: YouTubeUploadDeps, token: stri
       headers: { Authorization: `Bearer ${token}` },
     });
   } catch (e) {
-    throw new YouTubeUploadError(`sem rede para conferir o canal do token: ${(e as Error).message}`, "channel");
+    throw new YouTubeUploadError(`sem rede para conferir o canal do token: ${(e as Error).message}`, "channel", true);
   }
-  if (!res.ok) throw new YouTubeUploadError(explainYouTubeUploadError(res.status, await errorSnippet(res), "channel"), "channel");
+  if (!res.ok) throw httpUploadError(res.status, await errorSnippet(res), "channel");
   const json = (await readJson(res)) as { items?: Array<{ id?: unknown }> } | null | undefined;
   if (json === undefined) {
     throw new YouTubeUploadError(`channels.list devolveu corpo não-JSON (HTTP ${res.status}) — nada foi enviado`, "channel");
