@@ -32,7 +32,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripAccents } from "./hub-sources.ts";
-import type { StaleEntityEdition } from "./entity-staleness-check.ts";
+import { expandToSiteSlugs, siteSlugVariants, type StaleEntityEdition } from "./entity-staleness-check.ts";
 
 export interface SiteEdition {
   editionSlug: string;
@@ -118,6 +118,10 @@ export function findFullTextStaleMentions(
   const warnings: string[] = [];
   const slugs = Object.keys(since).filter((s) => patterns[s] && mentionEditionSlugsBySlug[s]);
   if (slugs.length === 0) return { stale, warnings };
+  // #15321: as edições vêm do HTML do site (slug do site); menções e
+  // exclusões podem estar no slug do ESP.
+  const knownBySlug = new Map(slugs.map((s) => [s, expandToSiteSlugs(mentionEditionSlugsBySlug[s])]));
+  const excludedBySlug = new Map(slugs.map((s) => [s, expandToSiteSlugs(excluded[s] ?? [])]));
   const undated = editions.filter((e) => !e.date).map((e) => e.editionSlug);
   if (undated.length > 0) {
     warnings.push(`texto completo: ${undated.length} edição(ões) sem article:published_time ignorada(s): ${undated.slice(0, 5).join(", ")}`);
@@ -128,8 +132,8 @@ export function findFullTextStaleMentions(
     if (relevant.length === 0) continue;
     const text = extractEditionBodyText(ed.html);
     for (const slug of relevant) {
-      if (mentionEditionSlugsBySlug[slug].has(ed.editionSlug)) continue;
-      if ((excluded[slug] ?? []).includes(ed.editionSlug)) continue;
+      if (knownBySlug.get(slug)!.has(ed.editionSlug)) continue;
+      if (excludedBySlug.get(slug)!.has(ed.editionSlug)) continue;
       const re = new RegExp(patterns[slug].source, patterns[slug].flags.replace("g", ""));
       const m = re.exec(text);
       if (!m) continue;
@@ -177,7 +181,8 @@ export function computeFullTextCoverage(
     const re = new RegExp(pattern.source, pattern.flags.replace("g", ""));
     let n = 0;
     for (const s of known) {
-      const ed = bySlug.get(s);
+      // #15321: a menção pode citar o slug do ESP; a edição do site tem o do site.
+      const ed = siteSlugVariants(s).map((v) => bySlug.get(v)).find((e) => e !== undefined);
       if (ed && re.test(textOf(ed))) n++;
     }
     out[slug] = n;
