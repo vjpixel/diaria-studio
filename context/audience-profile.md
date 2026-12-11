@@ -1,86 +1,86 @@
 # Perfil de Audiência — diar.ia.br
 
-**updated_at:** 2026-12-09
+**updated_at:** 2026-12-10
 **subscribers ativos:** 1189
-**links analisados:** 4958 (310 edições, 7+ dias de idade)
-**filtros aplicados (#1564):** 336 rows com anchor "Aprofunde" excluídas (regime pré-mar/2026); **(#4839):** 3230 rows de hosts não-editoriais excluídas (rodapé LinkedIn, crédito de imagem Wikimedia/Wikidata, afiliado Amazon, links de casa, apoia.se); exponential decay com time constant 90d aplicado (half-life ~62d)
+**links analisados:** 4997 (311 edições, 7+ dias de idade)
+**filtros aplicados (#1564):** 336 rows com anchor "Aprofunde" excluídas (regime pré-mar/2026); **(#4839):** 3266 rows de hosts não-editoriais excluídas (rodapé LinkedIn, crédito de imagem Wikimedia/Wikidata, afiliado Amazon, links de casa, apoia.se); exponential decay com time constant 90d aplicado (half-life ~62d)
 
 ## 1. Engajamento real (CTR por categoria)
 
-Fonte primária: comportamento de 1189 subscribers em 310 edições.
+Fonte primária: comportamento de 1189 subscribers em 311 edições.
 CTR médio geral: 1.26%
 
 **Método (#4840):** cada categoria abaixo tem CTR encolhido empírico-Bayes rumo à média geral (k=850 "aberturas de prior" — quanto menor o n da categoria, mais a estimativa é puxada pra média). Categorias são agrupadas em 3 bandas em vez de ordenadas por posição — um ranking de posição não é sustentado pelo n típico destas categorias (validação: split cronológico com Spearman ≈0,06 fora da amostra, IC95 do posto cobrindo boa parte das 17 posições). O n (links + aberturas) de cada categoria é sempre publicado, mesmo quando ela cai em "sem sinal".
 
 **Acima da média (IC95 exclui a média — sinal):**
 
-- **Impacto** — CTR 1.6% (encolhida) | 190 links | 9303 aberturas
-- **Lançamento** — CTR 1.5% (encolhida) | 1263 links | 50551 aberturas
-- **Treinamento** — CTR 2.3% (encolhida) | 92 links | 2941 aberturas
+- **Impacto** — CTR 1.6% (encolhida) | 190 links | 9188 aberturas
+- **Lançamento** — CTR 1.5% (encolhida) | 1272 links | 50999 aberturas
+- **Treinamento** — CTR 2.2% (encolhida) | 95 links | 3262 aberturas
 
 **Sem sinal (não distinguível da média no IC95):**
 
-- **Aplicação** — CTR 1.3% (encolhida) | 82 links | 2759 aberturas
-- **Bastidores** — CTR 1.1% (encolhida) | 176 links | 4769 aberturas
-- **Estratégia** — CTR 1.2% (encolhida) | 68 links | 2429 aberturas
-- **Ferramenta** — CTR 1.5% (encolhida) | 110 links | 3486 aberturas
-- **Geopolítica** — CTR 1.0% (encolhida) | 91 links | 1800 aberturas
-- **Infraestrutura** — CTR 1.0% (encolhida) | 164 links | 3039 aberturas
-- **Mercado** — CTR 1.1% (encolhida) | 243 links | 9256 aberturas
-- **Outro** — CTR 1.3% (encolhida) | 1033 links | 49584 aberturas
-- **Pesquisa** — CTR 1.4% (encolhida) | 207 links | 3952 aberturas
-- **Regulação** — CTR 1.2% (encolhida) | 222 links | 5745 aberturas
+- **Aplicação** — CTR 1.3% (encolhida) | 82 links | 2725 aberturas
+- **Bastidores** — CTR 1.1% (encolhida) | 176 links | 4710 aberturas
+- **Estratégia** — CTR 1.2% (encolhida) | 68 links | 2399 aberturas
+- **Ferramenta** — CTR 1.5% (encolhida) | 113 links | 3800 aberturas
+- **Geopolítica** — CTR 1.0% (encolhida) | 91 links | 1778 aberturas
+- **Infraestrutura** — CTR 1.0% (encolhida) | 164 links | 3001 aberturas
+- **Mercado** — CTR 1.1% (encolhida) | 246 links | 9499 aberturas
+- **Outro** — CTR 1.3% (encolhida) | 1048 links | 50758 aberturas
+- **Pesquisa** — CTR 1.4% (encolhida) | 207 links | 3904 aberturas
+- **Regulação** — CTR 1.2% (encolhida) | 222 links | 5674 aberturas
 
 **Abaixo da média (IC95 exclui a média — sinal):**
 
-- **Curiosidade** — CTR 0.7% (encolhida) | 124 links | 6171 aberturas
-- **Indústria** — CTR 1.1% (encolhida) | 600 links | 33690 aberturas
-- **Segurança** — CTR 1.0% (encolhida) | 136 links | 6213 aberturas
-- **Tendência** — CTR 0.9% (encolhida) | 157 links | 6771 aberturas
+- **Curiosidade** — CTR 0.7% (encolhida) | 124 links | 6095 aberturas
+- **Indústria** — CTR 1.1% (encolhida) | 606 links | 33989 aberturas
+- **Segurança** — CTR 1.0% (encolhida) | 136 links | 6136 aberturas
+- **Tendência** — CTR 0.9% (encolhida) | 157 links | 6688 aberturas
 
 
 ### Destaques por categoria + origem
 
 Top 10 combinações com maior CTR encolhido (mínimo 5 links, k=850):
 
-- **Treinamento BR** — CTR 2.56% (encolhida) | 46 links
-- **Outro BR** — CTR 2.12% (encolhida) | 323 links
-- **Indústria BR** — CTR 1.97% (encolhida) | 220 links
+- **Treinamento BR** — CTR 2.32% (encolhida) | 49 links
+- **Outro BR** — CTR 2.13% (encolhida) | 326 links
+- **Indústria BR** — CTR 1.97% (encolhida) | 223 links
 - **Impacto BR** — CTR 1.68% (encolhida) | 106 links
-- **Treinamento INT** — CTR 1.54% (encolhida) | 46 links
-- **Lançamento INT** — CTR 1.52% (encolhida) | 1134 links
-- **Ferramenta INT** — CTR 1.52% (encolhida) | 102 links
+- **Ferramenta INT** — CTR 1.56% (encolhida) | 105 links
+- **Treinamento INT** — CTR 1.53% (encolhida) | 46 links
+- **Lançamento INT** — CTR 1.51% (encolhida) | 1140 links
 - **Pesquisa BR** — CTR 1.46% (encolhida) | 27 links
-- **Aplicação INT** — CTR 1.38% (encolhida) | 42 links
-- **Pesquisa INT** — CTR 1.34% (encolhida) | 180 links
+- **Aplicação INT** — CTR 1.37% (encolhida) | 42 links
+- **Pesquisa INT** — CTR 1.33% (encolhida) | 180 links
 
 ### Engajamento por origem
 
-- **BR** — CTR 1.62% (encolhida) | 1517 links (30.6% do total)
-- **INT** — CTR 1.06% (encolhida) | 3441 links (69.4% do total)
+- **BR** — CTR 1.60% (encolhida) | 1532 links (30.7% do total)
+- **INT** — CTR 1.06% (encolhida) | 3465 links (69.3% do total)
 
 > **Como usar:** só a banda "acima" deve receber bônus de score; "sem sinal" não deve mover pontuação em nenhuma direção; "abaixo" é candidata a leve penalidade. Nenhuma banda deve ser lida como ranking fino entre categorias vizinhas — o encolhimento existe justamente pra não afirmar diferença que o n não sustenta.
-> Conteúdo BR tem CTR 53% maior — priorizar quando disponível em qualidade equivalente.
+> Conteúdo BR tem CTR 52% maior — priorizar quando disponível em qualidade equivalente.
 
 ### CTR por fonte (mínimo 3 links, encolhido k=850)
 
 Top 15 fontes com maior engajamento (CTR encolhido rumo à média geral):
 
-- **techtudo.com.br** — CTR 2.9% (encolhida) | 34 links | 1909 aberturas
-- **cursoschatgpt.com.br** — CTR 2.7% (encolhida) | 13 links | 1145 aberturas
-- **infomoney.com.br** — CTR 2.3% (encolhida) | 8 links | 262 aberturas
-- **agente.vjpixel.chatgpt.site** — CTR 2.2% (encolhida) | 4 links | 340 aberturas
-- **tudosobreia.com.br** — CTR 2.1% (encolhida) | 5 links | 436 aberturas
-- **cibersistemas.pt** — CTR 2.0% (encolhida) | 3 links | 204 aberturas
-- **prepara.com.br** — CTR 1.9% (encolhida) | 6 links | 420 aberturas
-- **finsidersbrasil.com.br** — CTR 1.9% (encolhida) | 15 links | 899 aberturas
-- **jettax.com.br** — CTR 1.8% (encolhida) | 3 links | 227 aberturas
-- **querobolsa.com.br** — CTR 1.8% (encolhida) | 3 links | 246 aberturas
-- **agencialupa.org** — CTR 1.8% (encolhida) | 11 links | 496 aberturas
-- **theregister.com** — CTR 1.7% (encolhida) | 6 links | 157 aberturas
-- **typesafe.ai** — CTR 1.7% (encolhida) | 3 links | 127 aberturas
-- **nexojornal.com.br** — CTR 1.7% (encolhida) | 8 links | 695 aberturas
-- **magazine.sebastianraschka.com** — CTR 1.7% (encolhida) | 7 links | 492 aberturas
+- **techtudo.com.br** — CTR 2.9% (encolhida) | 34 links | 1885 aberturas
+- **cursoschatgpt.com.br** — CTR 2.7% (encolhida) | 13 links | 1131 aberturas
+- **infomoney.com.br** — CTR 2.3% (encolhida) | 8 links | 259 aberturas
+- **agente.vjpixel.chatgpt.site** — CTR 2.2% (encolhida) | 4 links | 336 aberturas
+- **tudosobreia.com.br** — CTR 2.0% (encolhida) | 5 links | 431 aberturas
+- **cibersistemas.pt** — CTR 2.0% (encolhida) | 3 links | 201 aberturas
+- **prepara.com.br** — CTR 1.9% (encolhida) | 6 links | 415 aberturas
+- **finsidersbrasil.com.br** — CTR 1.9% (encolhida) | 15 links | 888 aberturas
+- **jettax.com.br** — CTR 1.8% (encolhida) | 3 links | 225 aberturas
+- **querobolsa.com.br** — CTR 1.8% (encolhida) | 3 links | 243 aberturas
+- **agencialupa.org** — CTR 1.7% (encolhida) | 11 links | 490 aberturas
+- **blog.n8n.io** — CTR 1.7% (encolhida) | 16 links | 1500 aberturas
+- **theregister.com** — CTR 1.7% (encolhida) | 6 links | 155 aberturas
+- **typesafe.ai** — CTR 1.7% (encolhida) | 3 links | 126 aberturas
+- **nexojornal.com.br** — CTR 1.7% (encolhida) | 8 links | 687 aberturas
 
 > **Como usar:** fontes com CTR encolhido acima da média indicam conteúdo que a audiência valoriza.
 > Fontes com poucos links (perto do mínimo de 3) aparecem puxadas pra média — isso é esperado (encolhimento), não indica baixa qualidade por si só.
