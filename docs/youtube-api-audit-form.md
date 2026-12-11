@@ -76,7 +76,7 @@ endereço do navegador visível e nome descritivo (ex.: `privacy-policy-page.png
 | Category | [PRONTO] `News and Journalism` |
 | Organization Size / Type | [EDITOR] provável `Independent Developer/Sole Proprietor` (pessoa física) ou `Startup (fewer than 10 employees)` (empresa) |
 | Primary Contact: Name | [EDITOR] |
-| Primary Contact: Email | [EDITOR] o e-mail que vai receber o contato do Google. O público do projeto é `diariaeditor@gmail.com` (política de privacidade). Usar o da conta dona do projeto GCP facilita a verificação. |
+| Primary Contact: Email | [EDITOR] o e-mail que vai receber o contato do Google. O público do projeto é o `CONTACT_EMAIL` de `workers/arquivo/src/render-privacy.ts`. Usar o da conta dona do projeto GCP facilita a verificação. |
 | Primary Technical Contact | [PRONTO] marcar `Same as Primary Contact` |
 | Primary Business Contact | [PRONTO] marcar `Same as Primary Contact` |
 
@@ -226,7 +226,7 @@ páginas são em português; o revisor do Google lê traduzindo.
 >
 > O tratamento feito pelo Google segue a Política de Privacidade do Google: https://policies.google.com/privacy. O uso do YouTube segue os Termos de Serviço do YouTube: https://www.youtube.com/t/terms.
 >
-> O acesso pode ser revogado a qualquer momento na página de segurança da conta Google (https://security.google.com/settings/security/permissions). Quando isso acontece, apagamos os dados obtidos por esse acesso em até 30 dias. Pedidos de exclusão e dúvidas: diariaeditor@gmail.com.
+> O acesso pode ser revogado a qualquer momento na página de segurança da conta Google (https://security.google.com/settings/security/permissions). Quando isso acontece, apagamos os dados obtidos por esse acesso em até 30 dias. Pedidos de exclusão e dúvidas: o e-mail de contato no fim desta política (o `CONTACT_EMAIL` que a página já usa).
 
 **Página `/app`, seção nova "Publicação no YouTube":** o que faz (os passos da
 Seção 3 acima, em português), que opera só no canal @diariabr, que não é
