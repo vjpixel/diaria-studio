@@ -727,7 +727,8 @@ export function dedup(
   // pelo link oficial há 2 semanas voltava pela imprensa ("Claude Ship", 261211
   // × 261125). Sinal estreito (par "empresa + nome do produto") sobre todo o
   // past-editions.md — ver lib/launch-coverage-dedup.ts. Remove só cobertura
-  // do anúncio recente; fato novo sobre o produto fica marcado para o editor.
+  // do anúncio recente; fato novo sobre o produto fica marcado para o editor,
+  // inclusive funcionalidade nova de linha de produto existente (#15302).
   const afterPass1g: Article[] = [];
   if (pastOfficialLaunches.length > 0) {
     let launchCoverageRemoved = 0;
