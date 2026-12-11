@@ -215,7 +215,9 @@ npx tsx scripts/stage4-social-reseal.ts seal --edition-dir {EDITION_DIR}/ --sect
 
 `flow: full-file`: Skill no arquivo inteiro, sem `--sections`. Exits de cada
 chamada, flags da Clarice no `seal` e `--unproven-ok`: §4d.1 passo 6 do
-playbook (caminho padrão), nunca re-humanizar num exit de I/O.
+playbook (caminho padrão), nunca re-humanizar num exit de I/O. O `seal`
+recusa (exit 8) seção em que o último `after-humanizer` falhou no verify
+(#15262); o bypass é `--unproven-ok "{motivo}"` no próprio `seal`.
 
 ## L. Refazer o fact-check (§4c.6 do pré-gate)
 

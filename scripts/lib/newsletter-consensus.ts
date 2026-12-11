@@ -8,6 +8,7 @@ import { categorizeWithRule, isArticleAIRelevant } from "./launch-heuristics.ts"
 import { isNonAITopic } from "./ai-relevance.ts";
 import { CONFIG } from "./config.ts";
 import { FUNNEL_STAGES } from "./stage1-funnel.ts";
+import { DESTAQUE_ONLY_FIELD, formatPastPublications, readDestaqueOnlyOrigin } from "./destaque-upgrade.ts";
 
 export interface ConsensusLink {
   url: string; title: string; score: number | null; newsletter: string; destino: string;
@@ -21,6 +22,12 @@ export interface NewsletterConsensus {
   title_pending?: boolean;
   /** #14916: motivo registrado da saída da URL exibida (fora da edição), quando há. */
   exit_reason?: string;
+  /**
+   * #15261: a URL exibida saiu por repetição (`dedup_destaque_only` sem virar destaque),
+   * ou foi fundida (`matched_highlight`) num item que saiu assim. Texto com a edição de
+   * origem ("já saiu em 2026-12-10 (RADAR)"); o Status do gate vira "Saiu: repetido (...)".
+   */
+  repeated?: string;
 }
 const outside = "fora da edição";
 /**
@@ -161,6 +168,17 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
       if (target) target.units.push(unit); else pending.push({rep: title, units: [unit]});
     }
   }
+  // #15261: marcador do dedup (`dedup_destaque_only` + origem) no metadado da URL.
+  const repeatedOrigin = (url: string): string | undefined => {
+    const meta = byUrl.get(keyOf(url));
+    const note = meta?.[DESTAQUE_ONLY_FIELD];
+    if (typeof note !== "string" || !note) return undefined;
+    const origins = readDestaqueOnlyOrigin(meta);
+    return origins.length ? `já saiu em ${formatPastPublications(origins)}` : "já saiu fora dos destaques na janela";
+  };
+  const finalKeys = new Set(final.flatMap((item) => [item.url, item.original_url, item.resolvedFrom])
+    .filter((u): u is string => typeof u === "string").map(keyOf));
+  const inFinal = (url: string) => finalKeys.has(keyOf(url));
   return groups.flatMap((group) => {
     const senders = new Map(group.map((l) => [senderKey(l.newsletter), senderDisplayName(l.newsletter)]));
     const theNews = group.some((l) => alwaysSenders.has(senderKey(l.newsletter)) && consensusAIRelevant({...l, summary: l.summary}));
@@ -176,7 +194,19 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
     // Preserve a evidência do grupo com a URL de origem, separada do motivo dela.
     const removalReason = (item: Item) => String(item.reason ?? item.dedup_note ?? item.match_type ?? "dedup");
     const matchedRemovals = removals.filter(matches);
-    const reasons = matchedRemovals.filter((item) => keyOf(String(item.url)) === keyOf(best.url)).map(removalReason);
+    const bestRemovals = matchedRemovals.filter((item) => keyOf(String(item.url)) === keyOf(best.url));
+    const reasons = bestRemovals.map(removalReason);
+    // #15261: corte por repetição, próprio ou herdado do item em que a URL foi fundida.
+    const repeatedOwn = destinations.length ? undefined : repeatedOrigin(best.url);
+    const fusedInto = destinations.length || repeatedOwn ? [] : bestRemovals.flatMap((item) => {
+      const target = typeof item.matched_highlight === "string" ? item.matched_highlight : undefined;
+      if (!target || keyOf(target) === keyOf(best.url) || inFinal(target)) return [];
+      const origin = repeatedOrigin(target);
+      return origin ? [{target, origin}] : [];
+    });
+    const repeated = repeatedOwn ?? fusedInto[0]?.origin;
+    if (repeatedOwn) reasons.push(`repetido: ${repeatedOwn} (dedup_destaque_only; só voltaria como destaque)`);
+    for (const f of fusedInto) reasons.push(`fundido em ${f.target}, que saiu como repetido: ${f.origin}`);
     const otherReasons = matchedRemovals.filter((item) => keyOf(String(item.url)) !== keyOf(best.url))
       .map((item) => `${item.url}: ${removalReason(item)}`);
     const reason = reasons.length ? [...new Set(reasons)].join("; ") : group.some((l) => l.in_pool === true)
@@ -189,6 +219,7 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
       destino: destinations.length ? [...new Set(destinations)].join(", ") : `${outside}: ${reason}${otherReasons.length ? `; cortes de outras URLs associadas: ${[...new Set(otherReasons)].join("; ")}` : ""}`,
       // #14916: motivo registrado da URL exibida (ex.: `radar-cap` do Stage 2) para o Status do gate.
       ...(!destinations.length && reasons.length ? {exit_reason: [...new Set(reasons)].join("; ")} : {}),
+      ...(repeated ? {repeated} : {}),
       the_news: theNews, score_warning: group.find((l) => l.fetch_error)?.fetch_error}];
   }).sort((a, b) => b.count - a.count || (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.url.localeCompare(b.url));
 }
@@ -294,6 +325,8 @@ export function sectionLabel(destino: string): string {
  */
 export function consensusStatus(i: NewsletterConsensus, funnel: ConsensusFunnel, keyOf: (url: string) => string = (u) => u): string {
   if (!i.destino.startsWith(outside)) return `Entrou (${sectionLabel(i.destino)})`;
+  // #15261: repetição registrada vence o funil (que vê só "score"/"cortado" nesse corte).
+  if (i.repeated) return `Saiu: ${EXIT_STAGE_WORD.dedup} (${i.repeated})`;
   if (funnel.status !== "ok") return `Saiu: ${UNKNOWN_EXIT_WORD}`;
   const keys = new Set([i.url, ...i.urls].map(keyOf));
   // #14629: o link da newsletter pode ser a URL de origem (redirect) que o funil resolveu.
