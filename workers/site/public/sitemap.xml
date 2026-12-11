@@ -1353,14 +1353,6 @@
   <url>
     <loc>https://diar.ia.br/p/whatsapp-passa-a-pausar-conversa-suspeita-de-golpe</loc>
     <lastmod>2026-12-09</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-09T00:00:00.000Z</news:publication_date>
-      <news:title>WhatsApp passa a pausar conversa suspeita de golpe</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa</loc>
@@ -1372,6 +1364,18 @@
       </news:publication>
       <news:publication_date>2026-12-10T00:00:00.000Z</news:publication_date>
       <news:title>Microsoft pede aos EUA lei que limite a IA perigosa</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta</loc>
+    <lastmod>2026-12-11</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T00:00:00.000Z</news:publication_date>
+      <news:title>Quanta água o ChatGPT gasta por pergunta?</news:title>
     </news:news>
   </url>
 </urlset>
