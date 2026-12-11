@@ -45,10 +45,10 @@ medição falhar ou de o editor preferir enviar de qualquer forma.
 
 | # | O que | Quem | Situação |
 |---|---|---|---|
-| 1 | Seção sobre o YouTube na política de privacidade (link para a Google Privacy Policy, dados lidos, retenção, revogação) | agente (#15280) | [BLOQUEIO] |
-| 2 | Seção sobre o YouTube na página `/app` | agente (#15280) | [BLOQUEIO] |
-| 3 | Página de termos com link para os Termos do YouTube | agente (#15280) | [BLOQUEIO] |
-| 4 | Dado de outros canais guardado além de 30 dias (III.E.4.d) | agente (#15280) | [BLOQUEIO] |
+| 1 | Seção sobre o YouTube na política de privacidade (link para a Google Privacy Policy, dados lidos, retenção, revogação) | agente (#15280) | no código (`render-privacy.ts`, âncora `#youtube`); no ar depois do deploy do Worker `arquivo` |
+| 2 | Seção sobre o YouTube na página `/app` | agente (#15280) | no código (`render-app.ts`, âncora `#youtube`); no ar depois do deploy |
+| 3 | Página de termos com link para os Termos do YouTube | agente (#15280) | no código (`render-terms.ts`, rota `/termos`); no ar depois do deploy |
+| 4 | Dado de outros canais guardado além de 30 dias (III.E.4.d) | editor (#15280) | [BLOQUEIO] decisão do editor: implementar a expiração de 30 dias ou declarar no formulário que o dado é mantido. A política publicada descreve o estado de hoje (sem exclusão automática). |
 | 5 | Screenshots das três páginas, da tela de consentimento OAuth e do Studio | editor | depois de 1 a 3 |
 | 6 | Screencast do upload até o vídeo no ar (opcional, ver Seção 6) | editor | opcional |
 
@@ -236,6 +236,11 @@ páginas são em português; o revisor do Google lê traduzindo.
 
 O segundo e o terceiro parágrafos descrevem a retenção de hoje no código. Ao
 implementar a expiração do item (d) da #15280, trocar as frases de prazo.
+
+Texto publicado (#15280) difere da proposta abaixo num ponto: a frase "apagamos
+os dados obtidos por esse acesso em até 30 dias" depois da revogação ficou de
+fora, porque nenhum código apaga esses dados hoje. Ela volta junto com a
+expiração do item (d), se o editor decidir implementá-la.
 
 > A diar.ia.br usa os YouTube API Services para publicar os vídeos do próprio canal (@diariabr): envio do vídeo, capa, legenda, horário de publicação, playlist e comentário com o link da edição. O acesso é dado uma única vez pela conta dona do canal e serve só a esse canal. Não acessamos contas de outras pessoas no YouTube.
 >
