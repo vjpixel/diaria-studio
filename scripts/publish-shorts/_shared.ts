@@ -382,6 +382,8 @@ export function assignShortsDestinationOwners(
     baseCommand?: string;
     /** #11795: corte avulso com `publishing.shorts.corte_via_timer` — o timer do 300 é o dono dos destinos que a API não agenda. */
     corteTimer?: boolean;
+    /** #15227: os destinos do timer do corte com a config da rodada (`corteTimerDestinationsFor`); ausente = os três fixos. */
+    corteTimerDestinations?: readonly string[];
     /** #11911: `--edition-dir` fora da pasta canônica — vai em todo comando de re-execução da edição. */
     editionDirOverride?: string;
   },
@@ -391,9 +393,10 @@ export function assignShortsDestinationOwners(
   const dirArg = ctx.editionDirOverride !== undefined ? ` --edition-dir ${shellQuote(ctx.editionDirOverride)} --${ALLOW_UNWATCHED_DIR_FLAG}` : "";
   const base = ctx.baseCommand ?? `npx tsx scripts/publish-shorts.ts ${ctx.aammdd}${dirArg}`;
   const owners: ShortsDestinationOwner[] = [];
+  const corteTimerDests = ctx.corteTimerDestinations ?? CORTE_TIMER_DESTINATIONS;
   for (const item of items) {
     const { destination, action } = item;
-    if (action === "skip_delegated" && ctx.corteTimer && CORTE_TIMER_DESTINATIONS.includes(destination)) {
+    if (action === "skip_delegated" && ctx.corteTimer && corteTimerDests.includes(destination)) {
       // #11964: no corte, o dono é o timer do corte (não os timers da edição).
       owners.push({
         destination,
@@ -415,7 +418,7 @@ export function assignShortsDestinationOwners(
       const task = SHORTS_TIMER_TASKS[destination];
       owners.push({ destination, action, by: "timer-300", ...(task ? { task } : {}), note: `o timer do 300${task ? ` (${task})` : ""} publica no horário do vertical e alarma se não sair` });
     } else if (action === "pending_schedule") {
-      if (ctx.corteTimer && CORTE_TIMER_DESTINATIONS.includes(destination)) {
+      if (ctx.corteTimer && corteTimerDests.includes(destination)) {
         owners.push({
           destination,
           action,
@@ -683,6 +686,8 @@ export function ownersContextAfterPublish(input: {
   now: Date;
   instagramBackend: InstagramBackend;
   corteViaTimer: boolean;
+  /** #15227: `corteTimerDestinationsFor(config)`; ausente = os três destinos fixos do timer do corte. */
+  corteTimerDestinations?: readonly string[];
   writer?: ShortsRegistryWriter;
   corteSlug?: string;
   corteOutsideDir?: string;
@@ -695,7 +700,11 @@ export function ownersContextAfterPublish(input: {
     instagramViaTimer: input.instagramBackend === "timer-300" && !corte && input.editionDirOverride === undefined,
     ...(input.writer !== undefined ? { writer: input.writer } : {}),
     ...(corte
-      ? { baseCommand: corteBaseCommand(input.corteSlug!, input.corteOutsideDir), corteTimer: input.corteViaTimer && input.corteOutsideDir === undefined }
+      ? {
+          baseCommand: corteBaseCommand(input.corteSlug!, input.corteOutsideDir),
+          corteTimer: input.corteViaTimer && input.corteOutsideDir === undefined,
+          ...(input.corteTimerDestinations ? { corteTimerDestinations: input.corteTimerDestinations } : {}),
+        }
       : input.editionDirOverride !== undefined
         ? { editionDirOverride: input.editionDirOverride }
         : {}),

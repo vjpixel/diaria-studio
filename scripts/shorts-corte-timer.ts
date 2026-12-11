@@ -5,7 +5,10 @@
  * Passo do timer do `300` (`Diaria-Shorts-Cortes`, de hora em hora,
  * `scripts/lib/scheduled-tasks.ts`) que publica os destinos de um CORTE
  * AVULSO (`publish-shorts.ts --corte SLUG`, `data/cortes/{slug}/`) cuja API
- * não agenda: `linkedin_profile`, `threads_profile` e `instagram`. Os timers da
+ * não agenda: `linkedin_profile`, `threads_profile` e `instagram` (e, desde o
+ * #15227, o `youtube_shorts` com `publishing.shorts.corte_youtube_via_timer`:
+ * upload `public` na 1ª execução depois do `--at`, sem `publishAt`, que no
+ * projeto não auditado segue sem prova). Os timers da
  * edição (#10982, #11265, #11410) procuram a pasta da edição e não enxergam o
  * corte; em 01/11/2026 o corte "Tratar IA como humano" saiu com um
  * `systemd-run` feito à mão no 300, que não alertava em falha (o resultado só
@@ -82,6 +85,12 @@
  * guiado, repost) e segue sem registro 3 h depois do horário (até 48 h) vira o
  * alarme `unregistered`, uma vez por corte, destino e plano.
  *
+ * #15227: depois da publicação, o comentário do Short (`youtube_comment` do
+ * `corte.json`): com o `youtube_shorts` no registro e o vídeo público, posta
+ * pela API e manda o e-mail para o editor fixar; falha (ou 3 h sem conseguir)
+ * vira alarme `urgente`. Estado em `_internal/06-youtube-comment.json`
+ * (`scripts/lib/diaria/corte-youtube-comment.ts`): não comenta duas vezes.
+ *
  * Uso: npx tsx scripts/shorts-corte-timer.ts [--corte SLUG] [--dry-run]
  *      npx tsx scripts/shorts-corte-timer.ts --corte SLUG --clear-sending DESTINO
  *   --dry-run: decide e imprime os comandos, sem publicar e sem alarme.
@@ -104,19 +113,23 @@ import { notifyEditor, type NotifySeverity } from "./lib/editor-notify.ts";
 import { type ShortsTimerNotifyDeps, withEmailCredentialPreflight } from "./lib/diaria/shorts-timer-email-preflight.ts";
 import { MAX_FIRE_LATENESS_MS } from "./lib/linkedin-personal.ts";
 import { knownDestinationIds, loadShortsConfig, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
-import { CORTE_SPEC_FILE, CORTE_TIMER_DESTINATIONS, CORTE_TIMER_LOCK_FILE, CORTE_TIMER_TASK, CORTES_REL_DIR, corteBaseCommand, parseCorteSpec, resolveCorteVideo, type CorteSpec } from "./lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, corteTimerDestinationsFor, CORTE_TIMER_TASK, CORTES_REL_DIR, corteBaseCommand, parseCorteSpec, resolveCorteVideo, type CorteSpec } from "./lib/diaria/short-corte.ts";
 import { clearShortSendingAll, openSendingMarks, readShortsSending, type ShortSendingMark } from "./lib/diaria/shorts-sending-marker.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "./lib/diaria/vertical-download-guard.ts";
 import { corteApprovalCheck, corteAuthorizedDestinations, corteRevokedDestinations, corteTextSha256, type CorteContentFingerprint } from "./lib/diaria/short-corte.ts";
 import { corteContentFingerprint } from "./lib/diaria/corte-content.ts";
 import { corteHasMissingApprovedFiles, recoverCorteFilesFromR2, type CorteR2RecoverDeps } from "./lib/diaria/corte-r2-recover.ts";
 import { loadR2UploadConfig } from "./lib/r2-object-upload.ts";
-import { readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
+import { readShortsRegistry, readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
 import { corteUnscheduledDestinations } from "./lib/diaria/corte-owner-watch.ts";
 import { acquireTimerLock } from "./lib/diaria/timer-lock.ts";
 import { writeCorteTimerHeartbeat } from "./lib/diaria/corte-timer-heartbeat.ts";
 import { alarmDelivery, emailPending, nextAlarmState, parseAlarmState } from "./lib/diaria/shorts-timer-alarm-state.ts";
 import { publishConfirmArgs, publishConfirmSuffix } from "./lib/diaria/publish-confirm.ts";
+import { CORTE_YT_COMMENT_STATE_FILE, CorteYoutubeCommentStateError, runCorteYoutubeCommentStep, type CorteYoutubeCommentDeps } from "./lib/diaria/corte-youtube-comment.ts";
+import { attemptYouTubeComment, deliverYouTubeCommentNotice, type CommentAttempt } from "./lib/diaria/youtube-comment.ts";
+import { defaultYouTubeUploadDeps, missingYouTubeCredentials, YOUTUBE_STATE_REREAD_WARNING } from "./lib/diaria/youtube-upload.ts";
+import { sendPushNotification } from "./lib/push-notify.ts";
 // Só tipo: importar o publish-shorts em runtime carregaria o .env no import.
 import type { ShortsPlanItem } from "./publish-shorts.ts";
 
@@ -170,19 +183,32 @@ export type CorteTimerAlarmKey =
    * repost da página não foi para a fila do Worker. O timer não tenta de novo
    * sozinho (o perfil deixou de ser pendente).
    */
-  | "repost-failed";
+  | "repost-failed"
+  /**
+   * #15312: o Short subiu e foi registrado, mas a releitura do estado não o achou
+   * público (privado, travado, não confirmado). O timer não tenta de novo (o
+   * destino está registrado): o editor confere e publica no Studio.
+   */
+  | "published-not-public"
+  /**
+   * #15312: o estado do comentário do Short (`_internal/06-youtube-comment.json`)
+   * está ilegível. Sem retry: o timer não comenta sem ele (duplicaria).
+   */
+  | "comment-state-unreadable";
 
 /** O post pode estar (ou está) no ar: `acao`, e o corpo nunca manda publicar de novo. */
 const MAYBE_PUBLISHED_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set(["send-unknown", "published-unregistered", "account-check", "child-timeout", "sending-orphan", "unregistered"]);
 
 /**
  * #11985: destinos em que o publish-shorts confere a conta antes de publicar
- * (Instagram, `instagramTimerGate`; Threads pessoal, `threadsProfilePreflight`):
+ * (Instagram, `instagramTimerGate`; Threads pessoal, `threadsProfilePreflight`;
+ * #15227: YouTube Shorts, a conferência do canal pelo título do corte antes do
+ * upload, `existingVideoCheck`, e o `send_unknown` gravado antes dos bytes):
  * o post repetido é barrado ali, e a marca velha sem desfecho não segura o
  * destino (#12001). Fora desta lista (hoje só o `linkedin_profile`, e todo
  * destino novo até provar o contrário), marca velha sem desfecho segura.
  */
-export const CORTE_ACCOUNT_RECHECK_DESTINATIONS: ReadonlySet<string> = new Set(["instagram", "threads_profile"]);
+export const CORTE_ACCOUNT_RECHECK_DESTINATIONS: ReadonlySet<string> = new Set(["instagram", "threads_profile", "youtube_shorts"]);
 
 /** Motivos em que a próxima execução (até 3 h depois do horário) tenta de novo sozinha. */
 const RETRY_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set(["missing-video", "credentials", "public-video", "publish-failed", "account-read-failed", "no-output", "crash"]);
@@ -303,8 +329,9 @@ export function decideCorteTimerRun(input: {
     // #13731: os destinos autorizados que não são do timer (API agendada, Buffer, passo guiado,
     // repost) saem pela rodada manual; se 3 h depois do horário seguem sem registro, ninguém avisava.
     if (deltaMs > MAX_FIRE_LATENESS_MS) {
+      const timerDests = corteTimerDestinationsFor(cfg);
       const repostCovered = corteRepostFailedDelivered(input.alarmStateRaw ?? null, spec);
-      for (const d of authorized.filter((x) => known.has(x) && !CORTE_TIMER_DESTINATIONS.includes(x) && !done.has(x) && !inFlight.has(x))) {
+      for (const d of authorized.filter((x) => known.has(x) && !timerDests.includes(x) && !done.has(x) && !inFlight.has(x))) {
         if (d === CORTE_TIMER_REPOST_DESTINATION && repostCovered) continue;
         alarms.push({ destination: d, key: "unregistered", reason: corteUnregisteredReason(spec, d, deltaMs, done) });
       }
@@ -463,6 +490,11 @@ export function interpretCorteTimerOutput(exitCode: number | null, stdout: strin
       const where = e ? (e.url ?? e.id) : "";
       if (result.ok && e) {
         if (e.status === "send_unknown") return { destination, kind: "alarm", key: "send-unknown", detail: `envio ambíguo (${e.id}): ${(result.warnings ?? []).join("; ") || "sem detalhe"}` };
+        // #15312: o Short saiu e está registrado, mas a releitura não o achou público: nunca `done` em silêncio.
+        const notPublic = destination === "youtube_shorts" ? (result.warnings ?? []).find((w: unknown) => String(w).startsWith(YOUTUBE_STATE_REREAD_WARNING)) : undefined;
+        if (notPublic !== undefined) {
+          return { destination, kind: "alarm", key: "published-not-public", detail: `o Short foi enviado e registrado (${where}), mas a releitura não o achou público: ${String(notPublic)}` };
+        }
         return { destination, kind: "done", detail: `${result.alreadyRegistered ? "já registrado" : "publicado"}: ${e.status} ${where}` };
       }
       if (e) return { destination, kind: "alarm", key: "published-unregistered", detail: `o post SAIU (${where}), mas o registro não foi gravado: ${result.error ?? "?"}` };
@@ -491,11 +523,16 @@ export function interpretCorteTimerOutput(exitCode: number | null, stdout: strin
           : { destination, kind: "alarm", key: "credentials", detail: `sem credencial no 300: ${detail}` };
       case "skip_invalid":
         return { destination, kind: "alarm", key: "invalid", detail: `texto/plano inválido: ${detail}` };
+      case "guided":
+        // #15312: o passo guiado do YouTube Studio só sai do plano sem a credencial YOUTUBE_* do 300.
+        if (destination === "youtube_shorts") {
+          return { destination, kind: "alarm", key: "credentials", detail: `sem credencial do YouTube no 300 (o plano caiu no passo guiado do Studio): ${detail}` };
+        }
+        return { destination, kind: "alarm", key: "publish-failed", detail: `plano com ${action} e sem resultado do ${destination} (exit ${exitCode})${detail ? `: ${detail}` : ""}` };
       case "skip_delegated":
       case "publish":
       case "enqueue":
       case "buffer":
-      case "guided":
         return { destination, kind: "alarm", key: "publish-failed", detail: `plano com ${action} e sem resultado do ${destination} (exit ${exitCode})${detail ? `: ${detail}` : ""}` };
       default: {
         const unknown: never = action;
@@ -579,6 +616,27 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
     subject = `[diar.ia.br] Corte "${spec.slug}": repost pela página não saiu (${key})`;
     return { subject, body: lines.join("\n") };
   }
+  if (key === "published-not-public") {
+    lines.push(
+      "O Short subiu pelo timer e está no registro do corte, mas a releitura do YouTube não o achou público (privado, travado ou estado não confirmado). O timer não tenta de novo sozinho e NÃO é para postar de novo.",
+      "O que fazer:",
+      "- Abra o YouTube Studio, confira o vídeo do Short e, se estiver privado ou travado, publique (Visibilidade: Público).",
+      ...(spec.youtube_comment ? ["- O comentário do Short só sai depois de o vídeo ficar público: o timer segue tentando por 3 h depois do horário e avisa se esgotar; passado isso, comente à mão."] : []),
+    );
+    subject = `[diar.ia.br] Corte "${spec.slug}": o Short subiu, mas não está público (${key})`;
+    return { subject, body: lines.join("\n") };
+  }
+  if (key === "comment-state-unreadable") {
+    lines.push(
+      `O estado do comentário do Short (data/cortes/${spec.slug}/${CORTE_YT_COMMENT_STATE_FILE}) está ilegível ou inválido, e o timer não comenta sem ele (poderia comentar duas vezes). O timer não tenta de novo sozinho.`,
+      "O que fazer:",
+      "- Confira no vídeo do Short se o comentário já está lá.",
+      "- Se está: conserte o JSON ou apague o arquivo (sem ele o timer relê os comentários do canal, reconhece o seu e só manda o aviso para fixar, sem comentar de novo).",
+      "- Se não está: apague o arquivo e o timer comenta na próxima execução, ou comente à mão e apague o arquivo.",
+    );
+    subject = `[diar.ia.br] Corte "${spec.slug}": estado do comentário do Short ilegível (${key})`;
+    return { subject, body: lines.join("\n") };
+  }
   if (MAYBE_PUBLISHED_KEYS.has(key)) {
     lines.push("Confira a conta antes de qualquer coisa; NÃO poste de novo sem conferir.", `- Se o vídeo do corte está lá: registre com ${mark}.`);
     if (key === "sending-orphan") {
@@ -590,6 +648,10 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
       lines.push(
         `- Se não está: publique com ${manual} (no 300; até 3 h depois do horário, passadas as 3 h com \`${base} --only ${destination} --publish --now ${publishConfirmSuffix(spec.date)}\`) e confira.`,
       );
+    }
+    if (key === "send-unknown" && destination === "youtube_shorts" && spec.youtube_comment) {
+      // #15312: o comentário do Short espera o registro; o timer avisa à parte, mas o editor lê isto primeiro.
+      lines.push(`- O corte tem comentário pendente (youtube_comment): ele só sai depois de o Short estar registrado (${mark}); depois disso o timer comenta e manda o aviso para fixar. Sem registrar, comente e fixe à mão.`);
     }
     if (key === "account-check") {
       lines.push(`- Se o vídeo que a conferência acusou é de outra edição ou outro corte, a publicação pelo script vai parar no mesmo ponto: poste à mão e registre com ${mark}.`);
@@ -618,7 +680,7 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
     }
     if (key === "missing-video") lines.push(`O vídeo do corte (${spec.video}) ou a capa aprovada não está nesta máquina (sync do Drive atrasado?): copie para a pasta do corte em data/cortes/${spec.slug}/ ou rode de novo com --from-drive.`);
     if (key === "public-video") lines.push("O destino recebe o vídeo por URL pública: confira os secrets do R2 (`SHORTS_R2_*`) no `.env` do 300.");
-    if (key === "credentials") lines.push("Confira a credencial do destino no `.env` do 300 (LINKEDIN_PERSONAL_*, THREADS_PERSONAL_*, INSTAGRAM_*).");
+    if (key === "credentials") lines.push("Confira a credencial do destino no `.env` do 300 (LINKEDIN_PERSONAL_*, THREADS_PERSONAL_*, INSTAGRAM_*; YouTube: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN, YOUTUBE_CHANNEL_ID).");
     if (RETRY_KEYS.has(key)) lines.push("O timer volta a tentar sozinho de hora em hora até 3 h depois do horário do corte; resolvida a causa, não precisa fazer nada.");
     lines.push("O que fazer:", `- Publicar agora: ${manual} (no 300).`, `- Ou postar à mão e registrar com ${mark}.`);
     subject = `[diar.ia.br] Corte "${spec.slug}" não saiu no ${destination} pelo timer do 300 (${key})`;
@@ -793,6 +855,11 @@ export interface CorteTimerRunDeps {
    * `missing-video` de antes); `missing` lista as vars que faltam no `.env`.
    */
   r2?: CorteR2RecoverDeps | { missing: string[] } | null;
+  /**
+   * #15227: comentário do Short do corte (`youtube_comment` no `corte.json`),
+   * depois do passo de publicação. Ausente = passo desligado (testes antigos).
+   */
+  youtubeComment?: CorteYoutubeCommentDeps;
 }
 
 /**
@@ -875,8 +942,62 @@ export function corteTimerTimeoutOutcomes(pending: readonly string[], stderrTail
   return pending.map((destination) => ({ destination, kind: "alarm", key: "child-timeout", detail }));
 }
 
-/** Um corte: decide, publica os pendentes e alarma cada falha. Devolve o exit code parcial (0/1). */
+/**
+ * Um corte: decide, publica os pendentes e alarma cada falha; depois, o
+ * comentário do Short (#15227). Devolve o exit code parcial (0/1).
+ */
 export async function runCorteTimerFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps): Promise<number> {
+  const code = await runCortePublishFor(dir, dryRun, deps);
+  if (!deps.youtubeComment) return code;
+  return Math.max(code, await runCorteYoutubeCommentFor(dir, dryRun, deps, deps.youtubeComment));
+}
+
+/**
+ * #15227: o comentário do Short do corte, depois da publicação (o Short que
+ * esta execução acabou de subir público já é comentado aqui). Só com o timer
+ * do corte ligado; sob o mesmo lock da publicação (outra execução no meio =
+ * a próxima tenta). Falha do comentário alarma pelo próprio aviso
+ * (`urgente`), nunca desfaz o registro do upload.
+ */
+export async function runCorteYoutubeCommentFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps, yt: CorteYoutubeCommentDeps): Promise<number> {
+  if (!loadShortsConfig(deps.config).corteViaTimer) return 0;
+  const specPath = join(dir, CORTE_SPEC_FILE);
+  const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+  if (!spec.youtube_comment) return 0;
+  // #15312: o registro UNIDO e filtrado (cópias de conflito, `06-shorts-replaced.json`), uma entrada por destino.
+  const entries = readShortsRegistry(dir, spec.date).entries;
+  if (dryRun) {
+    console.log(`${LOG_PREFIX} ${spec.slug}: dry-run: comentário do Short ${entries.some((e) => e.destination === "youtube_shorts") ? "seria conferido" : "espera o youtube_shorts no registro"}`);
+    return 0;
+  }
+  const release = acquireTimerLock(join(dir, CORTE_TIMER_LOCK_FILE), deps.now.getTime());
+  if (!release) {
+    console.log(`${LOG_PREFIX} ${spec.slug}: comentário do Short fica para a próxima execução (${CORTE_TIMER_LOCK_FILE} de pé)`);
+    return 0;
+  }
+  try {
+    let r;
+    try {
+      r = await runCorteYoutubeCommentStep(dir, spec, entries, yt, (l) => console.log(`${LOG_PREFIX} ${spec.slug}: ${l}`));
+    } catch (e) {
+      if (!(e instanceof CorteYoutubeCommentStateError)) throw e;
+      // #15312: estado ilegível não é o `todos:crash` genérico: alarme próprio, sem retry (dedup do alarme), com o que conferir.
+      console.error(`${LOG_PREFIX} ${spec.slug}: ${e.message}`);
+      const alarm = deps.alarm ?? ((d, s, dest, key, reason, variant) => corteAlarm(d, s, dest, key, reason, deps.notify, variant));
+      const delivered = await alarm(dir, spec, "youtube_shorts", "comment-state-unreadable", e.message, corteAlarmVariant("comment-state-unreadable", spec, null));
+      return delivered ? 0 : 1;
+    }
+    if (r.decision !== "skip" || r.reason !== "corte sem youtube_comment") {
+      console.log(`${LOG_PREFIX} ${spec.slug}: comentário do Short — ${r.decision}${r.outcome ? ` (${r.outcome})` : ""}${r.reason ? `: ${r.reason}` : ""}`);
+    }
+    return r.code;
+  } finally {
+    release();
+  }
+}
+
+/** Publicação do corte: decide, publica os pendentes e alarma cada falha. Devolve o exit code parcial (0/1). */
+async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps): Promise<number> {
   const alarm = deps.alarm ?? ((d, s, dest, key, reason, variant) => corteAlarm(d, s, dest, key, reason, deps.notify, variant));
   const specPath = join(dir, CORTE_SPEC_FILE);
   const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
@@ -989,6 +1110,51 @@ export async function runCorteTimerFor(dir: string, dryRun: boolean, deps: Corte
   }
 }
 
+/**
+ * #15312: credenciais `YOUTUBE_*` ausentes no ambiente do timer. É `fatal`, não
+ * `wait`: esperar não as traz, e o `wait` só alarmava 3 h depois do horário.
+ * `null` = todas presentes.
+ */
+export function corteCommentMissingCredentials(env: Record<string, string | undefined>): CommentAttempt | null {
+  const missing = missingYouTubeCredentials(env);
+  if (!missing.length) return null;
+  return { kind: "fatal", reason: `faltam ${missing.join(", ")} no ambiente do timer (o comentário precisa de GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN e YOUTUBE_CHANNEL_ID no .env do 300)` };
+}
+
+/**
+ * #15227: o comentário de verdade — as credenciais do `publish-youtube.ts`
+ * (sem elas, `fatal`: alarme `urgente` na hora, #15312), o
+ * e-mail para fixar e o alarme de falha do `youtube-post-comment.ts`.
+ */
+export function defaultCorteYoutubeCommentDeps(): CorteYoutubeCommentDeps {
+  return {
+    now: () => new Date(),
+    attempt: async (videoId, text) => {
+      const noCreds = corteCommentMissingCredentials(process.env);
+      if (noCreds) return noCreds;
+      const creds = {
+        clientId: (process.env.GOOGLE_CLIENT_ID ?? "").trim(),
+        clientSecret: (process.env.GOOGLE_CLIENT_SECRET ?? "").trim(),
+        refreshToken: (process.env.YOUTUBE_REFRESH_TOKEN ?? "").trim(),
+        channelId: (process.env.YOUTUBE_CHANNEL_ID ?? "").trim(),
+      };
+      const now = () => new Date();
+      const job = { version: 1 as const, video_id: videoId, text, at: now().toISOString(), deadline: now().toISOString(), created_at: now().toISOString() };
+      return attemptYouTubeComment({ fetch: defaultYouTubeUploadDeps.fetch, now, sleep: async () => {} }, creds, job);
+    },
+    deliver: async (notice) => {
+      const d = await deliverYouTubeCommentNotice(notice, {
+        sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
+        notify: async (n) => {
+          const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
+          return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
+        },
+      });
+      return d.via === "email" || d.ok;
+    },
+  };
+}
+
 /** Puro: as pastas de corte com `corte.json` (nome = slug). */
 export function listCorteDirs(cortesDir: string): string[] {
   if (!existsSync(cortesDir)) return [];
@@ -1050,6 +1216,7 @@ async function runCortes(dirs: string[], cortesDir: string, dryRun: boolean): Pr
     notify: { cwd: ROOT },
     // #12473/#14325: os mesmos `R2_*` do publish-shorts, do `.env` (`loadProjectEnv` no `main`) ou da unit.
     r2: r2.ready ? { config: r2.config, fetch: (u, i) => fetch(u, i), now: () => new Date() } : { missing: r2.missing },
+    youtubeComment: defaultCorteYoutubeCommentDeps(),
   };
   let exit = 0;
   for (const dir of dirs) {

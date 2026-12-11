@@ -1029,6 +1029,9 @@ export function failedUploadStatus(status: UploadedVideoResource["status"] | nul
   return s === "failed" || s === "rejected" || s === "deleted" ? s : null;
 }
 
+/** #15312: prefixo do aviso de "estado relido" depois do upload (o timer do corte o lê para alarmar `published-not-public`). */
+export const YOUTUBE_STATE_REREAD_WARNING = "estado relido";
+
 /**
  * Explica o estado relido para o editor (nunca diz "publicado" sem `published`).
  * `auditBlocked`: projeto GCP sem auditoria — o agendamento pode não tornar o

@@ -233,10 +233,11 @@ describe("#12001 quem toma o lock no publish-shorts", () => {
     assert.equal(linkedinTimerLock, acquireTimerLock);
     // #14327: o lock é tomado em takeCorteManualLock (run-corte.ts); o mainUnlocked a chama antes do laço.
     const corteMod = publishShortsModuleSource("run-corte");
-    assert.match(corteMod, /corteManualTimerDestinations\(items, corte \? \{ timerRun: requireCorteAuth \} : null\)/);
+    // #15227: com a lista do timer da config (o youtube_shorts entra com corte_youtube_via_timer).
+    assert.match(corteMod, /corteManualTimerDestinations\(items, corte \? \{ timerRun: requireCorteAuth \} : null, timerDestinations\)/);
     assert.match(corteMod, /if \(corte && dests\.length\) \{[\s\S]*acquireTimerLock\(join\(dir, CORTE_TIMER_LOCK_FILE\)[,)]/);
     const main = publishShortsMainUnlockedSource();
-    assert.match(main, /takeCorteManualLock\(plan\.items, dir, corte, requireCorteAuth\)[\s\S]*for \(const item of plan\.items\) \{\s*if \(corteLockBusy && corteLockDests\.includes\(item\.destination\)\)/);
+    assert.match(main, /takeCorteManualLock\(plan\.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor\(shortsCfg\)\)[\s\S]*for \(const item of plan\.items\) \{\s*if \(corteLockBusy && corteLockDests\.includes\(item\.destination\)\)/);
     assert.match(main, /\{ dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock \} = takeCorteManualLock\(/);
     assert.match(main, /\n  releaseCorteLock\(\);\n  const finalItems = blockRepostOnProfileFailure/);
     const timerSrc = readFileSync(new URL("../scripts/shorts-corte-timer.ts", import.meta.url), "utf8");

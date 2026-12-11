@@ -38,7 +38,7 @@ describe("#14327 mainUnlocked chama as fases extraídas na ordem do código inli
       "await consumeShortsPlanAuthorization({",
       "await updateShortVideoRedirects(dir, aammdd)",
       "authorizeCortePublish({",
-      "takeCorteManualLock(plan.items, dir, corte, requireCorteAuth)",
+      "takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg))",
       "for (const item of plan.items)",
     ];
     let last = -1;

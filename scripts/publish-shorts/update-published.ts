@@ -16,6 +16,7 @@ import {
   parseCorteSpec,
   type CorteSpec,
   corteAuthorizedDestinations,
+  corteTimerDestinationsFor,
 } from "../lib/diaria/short-corte.ts";
 import {
   corteTextChangeBlockers,
@@ -124,9 +125,12 @@ export async function runUpdatePublished(input: {
   }
   let entries: ShortPublishedEntry[];
   let items: PublishedUpdateItem[];
+  // #15227: os destinos do timer do corte seguem a config (o youtube_shorts entra com corte_youtube_via_timer).
+  let timerDestinations: readonly string[] = CORTE_TIMER_DESTINATIONS;
   try {
     entries = readShortsRegistry(dir, aammdd).entries;
     const shortsCfg = loadShortsConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")));
+    timerDestinations = corteTimerDestinationsFor(shortsCfg);
     const horizontal = spec ? null : readHorizontalVideoForShort(dir);
     for (const w of horizontalRoteiroWarnings(horizontal)) console.error(`[aviso] ${w}`); // #13210 item 1
     const horizontalTitle = horizontal ? resolveShortHorizontalTitle({ d1Title: d1.title, recordTitle: horizontal.recordTitle, noVideo: horizontal.noVideo }) : null;
@@ -144,7 +148,7 @@ export async function runUpdatePublished(input: {
     return 2;
   }
   const blockers = spec && textChange
-    ? corteTextChangeBlockers({ authorizedDestinations: corteAuthorizedDestinations(spec), timerDestinations: CORTE_TIMER_DESTINATIONS, entries, now: new Date() })
+    ? corteTextChangeBlockers({ authorizedDestinations: corteAuthorizedDestinations(spec), timerDestinations, entries, now: new Date() })
     : [];
   if (!blockers.length && !items.some((i) => i.action === "api_youtube" || i.action === "api_facebook" || i.action === "api_linkedin" || i.action === "ui") && !textChange) {
     blockers.push("nada a trocar: nenhum destino no ar editável");

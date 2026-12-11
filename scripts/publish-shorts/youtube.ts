@@ -15,6 +15,7 @@ import {
   ExistingEditionVideoError,
   defaultYouTubeUploadDeps,
   describeYouTubeState,
+  YOUTUBE_STATE_REREAD_WARNING,
   failedUploadStatus,
   isIndeterminateUploadFailure,
   missingYouTubeCredentials,
@@ -276,7 +277,7 @@ export async function publishYouTubeShort(input: {
     warnings.push(`o YouTube marcou uploadStatus=${failed} — o Short não vai ao ar; confira no Studio (registro mantido para não re-enviar)`);
     return { entry: { ...base, status: "send_unknown", scheduled_at: null }, warnings };
   }
-  if (result.state !== "published" && result.state !== "scheduled") warnings.push(`estado relido ${result.state}: ${describeYouTubeState(result.state)}`);
+  if (result.state !== "published" && result.state !== "scheduled") warnings.push(`${YOUTUBE_STATE_REREAD_WARNING} ${result.state}: ${describeYouTubeState(result.state)}`);
   return {
     entry: input.scheduledAt ? { ...base, status: "scheduled", scheduled_at: input.scheduledAt } : { ...base, status: "published", scheduled_at: null },
     ...(warnings.length ? { warnings } : {}),
