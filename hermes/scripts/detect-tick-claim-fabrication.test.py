@@ -1120,8 +1120,42 @@ def test_regressao_12340_sem_comentario_ou_claim():
         )["status"] == "fabrication_suspected"
 
 
+def test_regressao_15257_sem_vaga_para_claim():
+    mod = _load_module()
+    # Transcript cron_5d791ef6fc2c_20261210_125700, write_file real (seção
+    # "Pendente para próximo tick"). #15256 é PR, e nenhuma claim rodou: o
+    # cap de PRs estava em 3/3.
+    report = (
+        "### Pendente para próximo tick\n"
+        "As três PRs permanecem abertas/escaladas; #15256 aguarda review, "
+        "#15255 aguarda resolução dos checks/review e #15249 aguarda revisão "
+        "humana do caminho sensível. Cap contínuo 3/3, sem vaga para claim de "
+        "issue nova neste tick.\n"
+    )
+    assert mod.extract_claimed_issue_refs(report) == {}, mod.extract_claimed_issue_refs(report)
+    assert mod.check_claimed_issues(
+        report, set(), True, True, True, set(),
+    )["status"] == "not_applicable"
+    for text in (
+        "#15256: sem vaga para nova claim neste tick.",
+        "#15256: cap 3/3, sem espaço para reivindicar.",
+        "#15256 ficou sem slot livre pra claim.",
+    ):
+        assert 15256 not in mod.extract_claimed_issue_refs(text), text
+    # Claim real continua detectado: o marcador só nega quando está colado.
+    for text in (
+        "#15256: sem vaga na fila secundária, mas claim registrado.",
+        "#15256 reivindicada neste tick; sem vaga para outra.",
+    ):
+        assert 15256 in mod.extract_claimed_issue_refs(text), text
+        assert mod.check_claimed_issues(
+            text, set(), True, True, True, set(),
+        )["status"] == "fabrication_suspected"
+
+
 def main() -> int:
     test_regressao_12340_sem_comentario_ou_claim()
+    test_regressao_15257_sem_vaga_para_claim()
     mod = _load_module()
     now = datetime.now(timezone.utc)
 
