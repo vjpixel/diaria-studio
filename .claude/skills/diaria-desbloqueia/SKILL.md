@@ -129,10 +129,11 @@ pule direto pra `gh issue view` improvisado. Ele:
 
    Saem em `foraDoEscopo`: `agendada`, `epica`, issue FECHADA, `overnight`
    já triado (`trade-off-real`, `alarm-evento`, `triada-overnight`) e as
-   engavetadas — a menos de `--incluir-engavetadas`.
+   engavetadas — a menos de `--incluir-engavetadas`. O track de cada uma
+   vem em `foraDoEscopoTracks` (#15309).
 2. Pra cada candidata real, busca **corpo + TODOS os comentários** (não uma
    amostra, não os últimos N), resolve o estado de qualquer dependência
-   declarada (#7707) e classifica em 9 grupos —
+   declarada (#7707) e classifica em 10 grupos —
    `scripts/lib/desbloqueia-scan.ts`, testado em `test/desbloqueia-scan.test.ts`:
    - **`jaDestravadas`** — existe `decisao-editor` mais recente que o
      `updatedAt` da issue. A resposta já está na thread.
@@ -163,6 +164,10 @@ pule direto pra `gh issue view` improvisado. Ele:
    - **`acaoAdiada`** (#7708) — já pedimos a ação e o editor adiou; o
      cooldown ainda vale. **Nunca vira pergunta.** É este grupo que impede a
      skill de repetir as mesmas ~22 perguntas por rodada.
+   - **`decisaoDestino`** (#15308) — a issue acumula 3 ou mais `acao-adiada`
+     seguidos (`adiamentosSeguidos`, `ACAO_ADIADA_TETO`) e o cooldown do
+     último venceu. **Nunca recebe mais um "já fez?"**: vai ao Passo 3c,
+     que pergunta o destino da issue.
    - **`erroLeitura`** — a busca de comentário FALHOU pra essa issue (`gh`
      deu erro, JSON malformado). Nunca vira `precisaPergunta` mesmo que a
      lista de comentários tenha vindo vazia — `[]` por falha de leitura é
@@ -489,6 +494,26 @@ editor dispensar o lote explicitamente, ou a candidata já estar em cooldown
 de `acao-adiada` (Passo 3b acima) — nunca "não deu tempo" ou "o cap
 estourou".
 
+## Passo 3c — decisão de destino (`decisaoDestino`, #15308)
+
+Issue com 3 ou mais adiamentos seguidos não recebe um 4º "já fez?" (regra do
+CLAUDE.md: pergunta que saiu com a mesma resposta 3 vezes seguidas é dívida,
+não gate). A pergunta muda de natureza: o que fazer com a issue. Resumir a
+pendência (`acaoAdiada.acao`, `adiamentosSeguidos` e os motivos dados) e
+oferecer as 3 saídas, com a recomendação em 1º lugar:
+
+> A #12569 pede há 8 rodadas "revisar e aprovar os 4 textos de apoio"; a
+> resposta foi "agora não" todas as vezes. O que fazer com ela?
+> ( engavetar / agendar para uma data / manter, dizendo por quê )
+
+Gravar a resposta no Passo 4: engavetar → `route-issue.ts --track
+fora-de-rodada --reason "..."` (sem `--motivo`, que aplica `on-hold`);
+agendar → `route-issue.ts --track agendada --until AAAA-MM-DD --reason
+"..."` com a data que o editor escolher; manter → marcador `decisao-editor`
+com o porquê (`--print-decision-marker`), que zera a contagem. Nenhuma das
+três grava `acao-adiada`. Mesma bateria dos Passos 3/3b (cap de 4 por
+chamada, nunca corte do total).
+
 ## Passo 4 — gravar cada resposta
 
 - **Decisão (cat. C, ou cat. A/B "conta confirmada")**: comentar com o
@@ -562,7 +587,10 @@ estourou".
 **Guard obrigatório antes de escrever qualquer "pronto pro 300"/"fica pro
 develop": re-rodar `npx tsx scripts/desbloqueia-scan.ts` (ou, por issue,
 reler o label + o comentário `route-issue` mais recente) e citar o campo
-`track` retornado — nunca o recall de prosa lida antes ("decisão
+`track` retornado. Issue que a rodada roteou para fora do escopo do scan
+(`overnight` com `triada-overnight`, `agendada`) sai em `foraDoEscopo`; o
+track dela está em `foraDoEscopoTracks` (`{ number, ref, track, matched }`,
+#15309), nunca em script ad-hoc sobre `classifyExecTrack` — nunca o recall de prosa lida antes ("decisão
 registrada" ≠ "track: overnight"). Mesma classe de bug do #573
 ("validar afirmação sobre estado externo via TS determinístico antes de
 relayar pro editor"), aqui aplicada a `classifyExecTrack` em vez de

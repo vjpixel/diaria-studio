@@ -6,13 +6,18 @@
  * — `bloqueada`/`develop`, mais o bucket `overnight ·sem sinal` (#7694) e
  * `fora-de-rodada` não-engavetada (#7708), ambos detalhados abaixo —, lê o
  * CORPO E TODOS OS COMENTÁRIOS de cada uma, e
- * classifica nos 9 status de `scripts/lib/desbloqueia-scan.ts`. TRÊS grupos
+ * classifica nos 10 status de `scripts/lib/desbloqueia-scan.ts`. QUATRO grupos
  * podem virar `AskUserQuestion` no playbook
  * (`.claude/skills/diaria-desbloqueia/SKILL.md`): `precisaPergunta` (Passo 3
- * — o que falta pra destravar), e `acaoImediataCandidatas` +
- * `bloqueioConfirmado` (Passo 3b — "faça isto agora", #7708). Os outros
- * seis nunca geram pergunta; `acaoAdiada` em especial existe justamente pra
- * NÃO gerar.
+ * — o que falta pra destravar), `acaoImediataCandidatas` +
+ * `bloqueioConfirmado` (Passo 3b — "faça isto agora", #7708) e
+ * `decisaoDestino` (#15308 — 3+ adiamentos seguidos: a pergunta é o destino
+ * da issue, não mais "já fez?"). Os outros seis nunca geram pergunta;
+ * `acaoAdiada` em especial existe justamente pra NÃO gerar.
+ *
+ * `foraDoEscopoTracks` (#15309) traz o `track`/`matched` mecânico de cada
+ * issue de `foraDoEscopo`, com `ref`: é o que o guard do Passo 5 cita para
+ * uma issue que a própria rodada acabou de rotear para fora do escopo.
  *
  * As duas perguntas sobre `bloqueioConfirmado` são de natureza diferente e
  * não se contradizem: o Passo 2 nunca repergunta O QUE o bloqueio já
@@ -130,11 +135,13 @@ import { spawnGhSync, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 
 import {
+  foraDoEscopoItem,
   resolveDesbloqueioEscopo,
   scanDesbloqueioCandidates,
   type DesbloqueioCandidate,
   type DesbloqueioIssueInput,
   type DesbloqueioScanReport,
+  type ForaDoEscopoItem,
   type UltimoComentario,
 } from "./lib/desbloqueia-scan.ts";
 import { latestExecutionBlockFor } from "./lib/issue-decisions.ts";
@@ -401,9 +408,12 @@ type CandidateGroups = {
   [K in keyof DesbloqueioScanReport]-?: DesbloqueioScanReport[K] extends DesbloqueioCandidate[] ? K : never;
 }[keyof DesbloqueioScanReport];
 
-export type DesbloqueioScanReportWithRefs = Omit<DesbloqueioScanReport, CandidateGroups> & {
+/** #15309 — item de `foraDoEscopoTracks` com a referência completa. */
+export type ForaDoEscopoItemWithRef = ForaDoEscopoItem & { ref: string };
+
+export type DesbloqueioScanReportWithRefs = Omit<DesbloqueioScanReport, CandidateGroups | "foraDoEscopoTracks"> & {
   [K in CandidateGroups]: DesbloqueioCandidateWithRef[];
-};
+} & { foraDoEscopoTracks: ForaDoEscopoItemWithRef[] };
 
 /** #10935 — anexa `ref` (`owner/repo#N` do repo varrido, inclusive o
  * default) a cada candidata de cada grupo. Puro; não muda mais nada. */
@@ -420,7 +430,9 @@ export function withIssueRefs(report: DesbloqueioScanReport, repo: string): Desb
     semSinalNaoTriadas: tag(report.semSinalNaoTriadas),
     acaoImediataCandidatas: tag(report.acaoImediataCandidatas),
     acaoAdiada: tag(report.acaoAdiada),
+    decisaoDestino: tag(report.decisaoDestino),
     erroLeitura: tag(report.erroLeitura),
+    foraDoEscopoTracks: report.foraDoEscopoTracks.map((f) => ({ ...f, ref: formatIssueRef({ repo, number: f.number }) })),
   };
 }
 
@@ -434,6 +446,7 @@ const CANDIDATE_GROUP_KEYS = [
   "semSinalNaoTriadas",
   "acaoImediataCandidatas",
   "acaoAdiada",
+  "decisaoDestino",
   "erroLeitura",
 ] as const satisfies readonly CandidateGroups[];
 
@@ -519,10 +532,11 @@ export function runDesbloqueioScan(
   // CLI — o campo prometia "auditoria de cobertura" e entregava silêncio
   // (medido: 0 fora-de-escopo sobre 68 issues abertas). Achado por um teste
   // fim-a-fim escrito no review da PR #7711.
-  const foraDaPassada1: number[] = [];
+  const foraDaPassada1: ForaDoEscopoItem[] = [];
   const candidates = issues.filter((issue) => {
+    const labels = issue.labels.map((l) => l.name);
     const escopoInfo = resolveDesbloqueioEscopo({
-      labels: issue.labels.map((l) => l.name),
+      labels,
       body: issue.body,
       state: issue.state,
       incluirEngavetadas: opts.incluirEngavetadas,
@@ -531,7 +545,8 @@ export function runDesbloqueioScan(
       escopoInfo !== null &&
       !(escopoInfo.escopo === "sem-sinal" && !includeSemSinal) &&
       !(opts.track && escopoInfo.escopo !== opts.track);
-    if (!dentro) foraDaPassada1.push(issue.number);
+    // #15309 — guarda o track mecânico junto do número, para o Passo 5.
+    if (!dentro) foraDaPassada1.push(foraDoEscopoItem({ number: issue.number, labels, body: issue.body, state: issue.state }));
     return dentro;
   });
 
@@ -624,7 +639,12 @@ export function runDesbloqueioScan(
     // conjuntos são disjuntos por construção (o miolo só vê o que passou),
     // mas somar é o que faz `foraDoEscopo` significar de fato "toda issue
     // varrida que não é candidata".
-    foraDoEscopo: [...foraDaPassada1, ...report.foraDoEscopo].sort((a, b) => a - b),
+    foraDoEscopo: [...foraDaPassada1.map((f) => f.number), ...report.foraDoEscopo].sort((a, b) => a - b),
+    // #15309 — mesmo conjunto e mesma ordem de `foraDoEscopo`, com track.
+    foraDoEscopoTracks: [
+      ...foraDaPassada1.map((f) => ({ ...f, ref: formatIssueRef({ repo: scanRepo, number: f.number }) })),
+      ...report.foraDoEscopoTracks,
+    ].sort((a, b) => a.number - b.number),
     dependenciasNaoResolvidas,
   };
 }

@@ -16,7 +16,7 @@
  * `scripts/lib/issue-decisions.ts`, #5373, existe pra evitar — mas só se
  * alguém consultar os marcadores ANTES de perguntar).
  *
- * ## As 9 saídas
+ * ## As 10 saídas
  *
  *   - `ja-destravada`      — existe `decisao-editor` e ela é o marcador MAIS
  *     RECENTE da thread (seu `decided_at` não é anterior ao `recorded_at`
@@ -48,6 +48,14 @@
  *     (`ACAO_ADIADA_COOLDOWN_DAYS`) ainda vale (#7708). **Nunca** vira
  *     pergunta — é o que impede a skill de repetir a mesma bateria a cada
  *     rodada e queimar a paciência do editor em duas execuções.
+ *   - `decisao-destino`     — (#15308) a issue acumula `ACAO_ADIADA_TETO`
+ *     (3) ou mais adiamentos seguidos (`contarAdiamentosSeguidos`) e o
+ *     cooldown do último já venceu. Seria `precisa-pergunta`,
+ *     `acao-imediata-candidata`, `bloqueio-confirmado` ou
+ *     `revisada-sem-mudanca`, mas a pergunta "já fez?" não sai de novo: o
+ *     playbook pergunta o DESTINO (engavetar, agendar com data, ou manter
+ *     registrando o porquê). Fora do escopo `sem-sinal`, onde a ação é
+ *     corrigir a label, não perguntar.
  *   - `sem-sinal-nao-triada` — SÓ pra candidata `sem sinal` (#7694): a thread
  *     não tem marcador nenhum e nenhuma label classificou a issue. Não é
  *     "precisa perguntar" — é "ninguém olhou ainda". Vira TRIAGEM (o
@@ -152,6 +160,8 @@ import {
   type ExecTrackInput,
 } from "./issue-exec-track.ts";
 import {
+  ACAO_ADIADA_TETO,
+  contarAdiamentosSeguidos,
   isAcaoAdiadaAtiva,
   latestAcaoAdiadaFor,
   latestDecisionFor,
@@ -172,6 +182,7 @@ export type DesbloqueioStatus =
   | "sem-sinal-nao-triada"
   | "acao-imediata-candidata"
   | "acao-adiada"
+  | "decisao-destino"
   | "erro-leitura";
 
 /**
@@ -261,6 +272,10 @@ export interface DesbloqueioCandidate {
    * `acao-adiada`): a repergunta cita o que já foi pedido antes em vez de
    * recomeçar do zero. */
   acaoAdiada: AcaoAdiada | null;
+  /** #15308 — adiamentos seguidos da issue (`contarAdiamentosSeguidos`).
+   * Preenchido em todo status, para o relatório mostrar quantas vezes a
+   * pergunta já saiu com "agora não". */
+  adiamentosSeguidos: number;
   status: DesbloqueioStatus;
   decision: IssueDecision | null;
   executionBlock: ExecutionBlock | null;
@@ -406,6 +421,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
       matched,
       escopo,
       acaoAdiada: null,
+      adiamentosSeguidos: 0,
       status: "erro-leitura",
       decision: null,
       executionBlock: null,
@@ -454,6 +470,14 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     status = "revisada-sem-mudanca";
   }
 
+  // #15308 — teto de adiamentos: a pergunta que ia sair de novo vira
+  // decisão de destino. `acao-adiada` (cooldown ativo) não entra: ali não
+  // sai pergunta nenhuma, e o teto só muda a pergunta que SAIRIA.
+  const { seguidos } = contarAdiamentosSeguidos(input.comments);
+  if (seguidos >= ACAO_ADIADA_TETO && escopo !== "sem-sinal" && STATUS_CONVERTIDO_NO_TETO.has(status)) {
+    status = "decisao-destino";
+  }
+
   return {
     number: input.number,
     title: input.title,
@@ -461,6 +485,7 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     matched,
     escopo,
     acaoAdiada,
+    adiamentosSeguidos: seguidos,
     status,
     decision,
     executionBlock,
@@ -470,6 +495,17 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
     jaRoteadaDesdeDecisao,
   };
 }
+
+/** #15308 — status cuja próxima ação seria pedir ao editor (ou revisar sem
+ * pedir) a mesma pendência de novo. São os que o teto converte em
+ * `decisao-destino`. `ja-destravada` não entra (a decisão já existe e zera a
+ * contagem); `bloqueio-obsoleto` não entra (o estado mudou). */
+const STATUS_CONVERTIDO_NO_TETO: ReadonlySet<DesbloqueioStatus> = new Set<DesbloqueioStatus>([
+  "precisa-pergunta",
+  "acao-imediata-candidata",
+  "bloqueio-confirmado",
+  "revisada-sem-mudanca",
+]);
 
 /**
  * #13689 — o ÚLTIMO comentário `route-issue` da thread vem depois do
@@ -542,6 +578,28 @@ function decideStatus(args: {
  * aplica (`MOTIVO_LABEL["sem-direcao"]` em `issue-route.ts`). */
 export const SEM_DIRECAO_LABEL = "sem-direcao-acionavel";
 
+/** #15309 — uma issue fora do escopo do scan, com o track mecânico. */
+export interface ForaDoEscopoItem {
+  number: number;
+  track: ExecTrack;
+  /** Regra que decidiu o `track` (`ExecTrackResult.matched`). */
+  matched: string;
+}
+
+/** #15309 — track mecânico (`classifyExecTrackWithRule`) de uma issue que
+ * saiu do escopo. Puro; mesmo input de `resolveDesbloqueioEscopo`. */
+export function foraDoEscopoItem(
+  input: Pick<DesbloqueioIssueInput, "number" | "labels" | "body" | "state" | "now">,
+): ForaDoEscopoItem {
+  const { track, matched } = classifyExecTrackWithRule({
+    labels: input.labels,
+    body: input.body,
+    state: input.state,
+    now: input.now,
+  });
+  return { number: input.number, track, matched };
+}
+
 export interface DesbloqueioScanReport {
   jaDestravadas: DesbloqueioCandidate[];
   bloqueioConfirmado: DesbloqueioCandidate[];
@@ -568,6 +626,10 @@ export interface DesbloqueioScanReport {
    * grupo que impede a skill de repetir as mesmas ~22 perguntas por rodada
    * e queimar a paciência do editor em duas execuções. */
   acaoAdiada: DesbloqueioCandidate[];
+  /** #15308 — 3+ adiamentos seguidos e o cooldown vencido: o playbook
+   * pergunta o DESTINO da issue (engavetar, agendar, manter com motivo),
+   * nunca mais um "já fez?". */
+  decisaoDestino: DesbloqueioCandidate[];
   /** Leitura da thread falhou — NUNCA entra na bateria de perguntas (ver
    * docstring de `erro-leitura` acima). O chamador reporta e sugere retry. */
   erroLeitura: DesbloqueioCandidate[];
@@ -575,6 +637,15 @@ export interface DesbloqueioScanReport {
    * `overnight` já triado, e `fora-de-rodada` engavetada) — só o número, pra
    * auditoria de cobertura. */
   foraDoEscopo: number[];
+  /**
+   * #15309 — o track mecânico de cada issue de `foraDoEscopo`, na mesma
+   * ordem. Existe para o guard do Passo 5 da skill (citar o `track` antes de
+   * escrever "pronto pro 300"): uma issue recém-roteada para `overnight`
+   * (`triada-overnight`) ou `agendada` sai do escopo do scan, e sem este
+   * campo o número pelado não dizia o track. `foraDoEscopo` segue `number[]`
+   * para não mudar a forma do JSON que os consumidores já leem.
+   */
+  foraDoEscopoTracks: ForaDoEscopoItem[];
   /**
    * #7711 review — dependências (`condicao.tipo === "depends_on"`) cujo
    * estado NÃO deu pra resolver: issue inexistente, `gh` sem rede, token
@@ -594,7 +665,7 @@ export interface DesbloqueioScanReport {
 
 /**
  * Agrupa um lote de issues já buscadas (corpo + labels + TODOS os
- * comentários, ou o erro de por que não deu pra buscar) nos 9 destinos +
+ * comentários, ou o erro de por que não deu pra buscar) nos 10 destinos +
  * fora-de-escopo. Ordem de entrada preservada dentro de cada grupo.
  */
 /**
@@ -622,6 +693,7 @@ const STATUS_TO_GROUP = {
   "sem-sinal-nao-triada": "semSinalNaoTriadas",
   "acao-imediata-candidata": "acaoImediataCandidatas",
   "acao-adiada": "acaoAdiada",
+  "decisao-destino": "decisaoDestino",
   "erro-leitura": "erroLeitura",
 } as const satisfies Record<DesbloqueioStatus, DesbloqueioGroupKey>;
 
@@ -635,13 +707,16 @@ export function scanDesbloqueioCandidates(inputs: readonly DesbloqueioIssueInput
     semSinalNaoTriadas: [],
     acaoImediataCandidatas: [],
     acaoAdiada: [],
+    decisaoDestino: [],
     erroLeitura: [],
     foraDoEscopo: [],
+    foraDoEscopoTracks: [],
   };
   for (const input of inputs) {
     const candidate = classifyDesbloqueioCandidate(input);
     if (!candidate) {
       report.foraDoEscopo.push(input.number);
+      report.foraDoEscopoTracks.push(foraDoEscopoItem(input));
       continue;
     }
     // Mapa exaustivo status→grupo: `satisfies Record<DesbloqueioStatus, …>`

@@ -44,6 +44,8 @@ import {
 } from "../scripts/desbloqueia-scan.ts";
 import {
   ACAO_ADIADA_COOLDOWN_DAYS,
+  ACAO_ADIADA_TETO,
+  contarAdiamentosSeguidos,
   formatAcaoAdiadaMarker,
   formatDecisionMarker,
   formatExecutionBlockMarker,
@@ -501,8 +503,10 @@ describe("scanDesbloqueioCandidates", () => {
       semSinalNaoTriadas: [],
       acaoImediataCandidatas: [],
       acaoAdiada: [],
+      decisaoDestino: [],
       erroLeitura: [],
       foraDoEscopo: [],
+      foraDoEscopoTracks: [],
     });
   });
 });
@@ -1297,5 +1301,148 @@ describe("#13689 — ja-destravada já roteada depois da decisão", () => {
     const now = new Date("2026-11-19T00:00:00Z");
     const c = classifyDesbloqueioCandidate(baseInput({ comments: [decisao, adiada("2026-11-18T00:00:00Z")], now }));
     assert.equal(c?.status, "ja-destravada");
+  });
+});
+
+describe("#15308 — teto de adiamentos: 3+ acao-adiada seguidos viram decisão de destino", () => {
+  // Textos reais da #12569 (11/12/2026): a mesma pendência com redação
+  // diferente a cada pedido. Igualdade de string contaria 1 e o teto
+  // nunca dispararia.
+  const adiada = (pedidoEm: string, acao: string) =>
+    formatAcaoAdiadaMarker({ pedido_em: pedidoEm, acao, motivo: "editor: agora não", sessao: "develop" });
+  const tres = [
+    adiada("2026-11-19T12:09:16.577Z", "revisar e aprovar os 4 textos de apoio D+30/90/180/360"),
+    adiada("2026-11-27T15:59:39.300Z", "aprovar os 4 textos de apoio D+30/90/180/360"),
+    adiada("2026-12-01T00:06:55.725Z", "revisar e aprovar os 4 textos de apoio D+30/90/180/360 (rascunho de 03/12)"),
+  ];
+  // Cooldown do último já vencido.
+  const now = new Date("2026-12-11T00:00:00Z");
+  const blocoEm = (dia: string) =>
+    formatExecutionBlockMarker({
+      recorded_at: dia,
+      motivo: "conta de terceiro",
+      sessao: "overnight",
+      condicao: { tipo: "externo", descricao: "conta de terceiro" },
+    });
+
+  it("contarAdiamentosSeguidos conta por issue, não por texto da ação", () => {
+    const r = contarAdiamentosSeguidos(tres);
+    assert.equal(r.seguidos, 3);
+    assert.equal(r.ultimaAcao, "revisar e aprovar os 4 textos de apoio D+30/90/180/360 (rascunho de 03/12)");
+    assert.equal(ACAO_ADIADA_TETO, 3);
+  });
+
+  it("marcador duplicado (mesmo pedido_em) conta uma vez; pedido_em podre não conta", () => {
+    const podre = adiada("não-é-data", "x");
+    assert.equal(contarAdiamentosSeguidos([tres[0], tres[0], podre]).seguidos, 1);
+  });
+
+  it("decisao-editor posterior zera a contagem (é a decisão de destino 'manter')", () => {
+    const decisao = formatDecisionMarker({
+      decided_at: "2026-12-02T00:00:00Z",
+      pergunta: "destino da issue após 3 adiamentos",
+      resposta: "manter em develop: depende da Bruna",
+      sessao: "develop",
+    });
+    assert.equal(contarAdiamentosSeguidos([...tres, decisao]).seguidos, 0);
+    const depois = adiada("2026-12-03T00:00:00Z", "aprovar os textos");
+    assert.equal(contarAdiamentosSeguidos([...tres, decisao, depois]).seguidos, 1);
+  });
+
+  it("bloqueio-execucao num dia posterior (sintoma novo) zera a contagem; no mesmo dia, não", () => {
+    assert.equal(contarAdiamentosSeguidos([...tres, blocoEm("2026-12-05")]).seguidos, 0);
+    assert.equal(contarAdiamentosSeguidos([...tres, blocoEm("2026-12-01")]).seguidos, 1);
+  });
+
+  it("develop com 3 adiamentos e cooldown vencido → decisao-destino, nunca precisa-pergunta", () => {
+    const c = classifyDesbloqueioCandidate(baseInput({ labels: ["develop-track"], comments: tres, now }));
+    assert.equal(c?.status, "decisao-destino");
+    assert.equal(c?.adiamentosSeguidos, 3);
+    const report = scanDesbloqueioCandidates([
+      baseInput({ number: 12569, labels: ["develop-track"], comments: tres, now }),
+    ]);
+    assert.deepEqual(report.decisaoDestino.map((x) => x.number), [12569]);
+    assert.deepEqual(report.precisaPergunta, []);
+  });
+
+  it("2 adiamentos (abaixo do teto) seguem precisa-pergunta", () => {
+    const c = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["develop-track"], comments: tres.slice(0, 2), now }),
+    );
+    assert.equal(c?.status, "precisa-pergunta");
+    assert.equal(c?.adiamentosSeguidos, 2);
+  });
+
+  it("fora-de-rodada (acao-imediata) e bloqueada (bloqueio-confirmado) também convertem", () => {
+    const alarme = classifyDesbloqueioCandidate(baseInput({ labels: ["alarm"], comments: tres, now }));
+    assert.equal(alarme?.status, "decisao-destino");
+    const bloqueada = classifyDesbloqueioCandidate(baseInput({ comments: [blocoEm("2026-11-01"), ...tres], now }));
+    assert.equal(bloqueada?.status, "decisao-destino");
+  });
+
+  it("cooldown do último ainda ativo → acao-adiada (o teto não fura o cooldown)", () => {
+    const c = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["develop-track"], comments: tres, now: new Date("2026-12-02T00:00:00Z") }),
+    );
+    assert.equal(c?.status, "acao-adiada");
+  });
+
+  it("escopo sem-sinal não converte: a ação ali é corrigir a label", () => {
+    const c = classifyDesbloqueioCandidate(baseInput({ labels: [], comments: [blocoEm("2026-11-01"), ...tres], now }));
+    assert.equal(c?.escopo, "sem-sinal");
+    assert.equal(c?.status, "bloqueio-confirmado");
+  });
+});
+
+describe("#15309 — foraDoEscopoTracks traz o track mecânico das issues fora do escopo", () => {
+  const issueList = (entries: Array<{ number: number; labels: string[]; body?: string }>) =>
+    JSON.stringify(
+      entries.map((e) => ({
+        number: e.number,
+        title: "issue " + e.number,
+        labels: e.labels.map((name) => ({ name })),
+        body: e.body ?? null,
+        state: "OPEN",
+        updatedAt: "2026-12-11T00:00:00Z",
+      })),
+    );
+  const fakeGh =
+    (open: Array<{ number: number; labels: string[]; body?: string }>): GhRunFn =>
+    (args) => {
+      if (args[1] === "list") return { status: 0, stdout: issueList(open), stderr: "" };
+      return { status: 0, stdout: JSON.stringify({ comments: [] }), stderr: "" };
+    };
+
+  it("cenário da issue: recém-roteadas para overnight (triada) e agendada saem com track e ref", () => {
+    const report = runDesbloqueioScan(".", {
+      runGh: fakeGh([
+        { number: 15243, labels: [], body: "<!-- aguardando-ate: 2099-01-01 -->" },
+        { number: 11237, labels: ["triada-overnight"] },
+        { number: 900, labels: ["develop-track"] },
+      ]),
+    });
+    assert.deepEqual(report.foraDoEscopo, [11237, 15243]);
+    assert.deepEqual(
+      report.foraDoEscopoTracks.map((f) => [f.number, f.track, f.ref]),
+      [
+        [11237, "overnight", "vjpixel/diaria-studio#11237"],
+        [15243, "agendada", "vjpixel/diaria-studio#15243"],
+      ],
+    );
+    assert.ok(report.foraDoEscopoTracks.every((f) => typeof f.matched === "string" && f.matched.length > 0));
+  });
+
+  it("issue em escopo excluída por --track também sai com o track real", () => {
+    const report = runDesbloqueioScan(".", {
+      runGh: fakeGh([{ number: 1, labels: ["develop-track"] }]),
+      track: "bloqueada",
+    });
+    assert.deepEqual(report.foraDoEscopoTracks.map((f) => [f.number, f.track]), [[1, "develop"]]);
+  });
+
+  it("miolo puro: foraDoEscopoTracks acompanha foraDoEscopo", () => {
+    const report = scanDesbloqueioCandidates([baseInput({ number: 6, labels: ["on-hold"] })]);
+    assert.deepEqual(report.foraDoEscopo, [6]);
+    assert.deepEqual(report.foraDoEscopoTracks.map((f) => [f.number, f.track]), [[6, "fora-de-rodada"]]);
   });
 });

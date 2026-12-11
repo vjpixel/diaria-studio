@@ -530,6 +530,69 @@ export function latestAcaoAdiadaFor(commentsBodies: readonly string[]): AcaoAdia
 }
 
 /**
+ * #15308 — teto de adiamentos seguidos. No 3º `acao-adiada` seguido, a
+ * próxima pergunta deixa de ser "já fez?" e vira uma DECISÃO DE DESTINO
+ * (engavetar, agendar com data, ou manter registrando o porquê): é a regra
+ * do CLAUDE.md ("pergunta que saiu com a mesma resposta 3 vezes seguidas é
+ * dívida, não gate") aplicada ao marcador. Medição de 11/12/2026: 9 issues
+ * da fila Develop somavam 31 adiamentos (#12569 com 8, #13234 com 6).
+ */
+export const ACAO_ADIADA_TETO = 3;
+
+/** Resultado de `contarAdiamentosSeguidos`. */
+export interface AdiamentosSeguidos {
+  /** Quantos adiamentos a issue acumula desde o último evento que reabre a
+   * conversa (decisão do editor ou sintoma novo). 0 = nenhum. */
+  seguidos: number;
+  /** `acao` do adiamento mais recente da sequência, ou `null`. */
+  ultimaAcao: string | null;
+}
+
+/**
+ * #15308 — conta os `acao-adiada` SEGUIDOS da issue, para o teto
+ * (`ACAO_ADIADA_TETO`).
+ *
+ * **"Mesma ação" é a mesma issue, não o mesmo texto.** O campo `acao` é
+ * escrito por uma sessão LLM a cada pedido e varia de redação para a mesma
+ * pendência: na #12569 os 8 adiamentos dizem "revisar e aprovar os textos
+ * dos e-mails de apoio", "aprovar os 4 textos de apoio", "... (rascunho de
+ * 03/12)" — igualdade de string contaria 1 ou 2 e o teto nunca dispararia.
+ * Cada issue tem uma pendência do editor por vez; o que separa uma
+ * pendência da seguinte é um EVENTO, e são esses eventos que zeram a
+ * contagem:
+ *
+ *   - `decisao-editor` posterior ao adiamento (a decisão de destino do
+ *     próprio teto — "manter, porque..." — é gravada assim, e zera);
+ *   - `bloqueio-execucao` gravado num DIA posterior ao do adiamento (sintoma
+ *     novo, o mesmo gatilho de `isAcaoAdiadaAtiva`; mesmo dia não zera,
+ *     pela granularidade de `diaUtcDoMarcador`).
+ *
+ * Adiamento com `pedido_em` que não parseia não conta (dado podre não
+ * empurra a issue para o teto). Marcador repetido com o mesmo `pedido_em`
+ * (comentário duplicado) conta uma vez.
+ */
+export function contarAdiamentosSeguidos(commentsBodies: readonly string[]): AdiamentosSeguidos {
+  const decision = latestDecisionFor(commentsBodies);
+  const bloco = latestExecutionBlockFor(commentsBodies);
+  const diaBloco = bloco ? diaUtcDoMarcador(bloco.recorded_at) : null;
+  const vistos = new Set<string>();
+  const validos = parseAcaoAdiadaMarkers(commentsBodies).filter((a) => {
+    if (Number.isNaN(Date.parse(a.pedido_em))) return false;
+    if (vistos.has(a.pedido_em)) return false;
+    vistos.add(a.pedido_em);
+    if (decision && !(a.pedido_em > decision.decided_at)) return false;
+    if (diaBloco !== null) {
+      const diaAdiamento = diaUtcDoMarcador(a.pedido_em);
+      if (diaAdiamento !== null && diaBloco > diaAdiamento) return false;
+    }
+    return true;
+  });
+  if (validos.length === 0) return { seguidos: 0, ultimaAcao: null };
+  const ultimo = validos.reduce((latest, cur) => (cur.pedido_em > latest.pedido_em ? cur : latest));
+  return { seguidos: validos.length, ultimaAcao: ultimo.acao };
+}
+
+/**
  * O adiamento ainda suprime a pergunta? Dois gatilhos INDEPENDENTES de
  * reabertura, e basta um:
  *
