@@ -102,6 +102,8 @@ import { isPublicEdition, loadUnifiedEditionCache, nonPublicEditionReason } from
 import { isKitTestBroadcast } from "./shared/kit-test-broadcast.ts";
 import { isKnownKitExtraSend } from "./shared/kit-extra-send.ts";
 import { MIN_REAL_DELIVERY_RECIPIENTS } from "./shared/click-window-resolution.ts";
+import { LEGACY_SLUG_CORRECTIONS } from "./site-archive-pages.ts";
+import { seoSlug } from "./slug.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -112,7 +114,9 @@ export interface HubSourceEntry {
   /** Slug da EDIÇÃO no Beehiiv — nome deliberadamente distinto de
    * `HubContent.slug` (o slug do HUB, em `hub-page.ts`) pra não confundir
    * os dois na leitura de `scripts/lib/hubs/{slug}.ts` (achado do fleet
-   * review). */
+   * review). Desde o #15311 é o slug da página `/p/` do site
+   * (`hubSiteSlug`), que difere do slug do ESP nos slugs históricos
+   * corrigidos e nos slugs longos do Kit. */
   editionSlug: string;
   /** Domínio de marca — `https://diar.ia.br/p/{editionSlug}` (#4059). */
   url: string;
@@ -485,6 +489,33 @@ export function stripAccents(s: string): string {
 }
 
 /**
+ * Slug da página `/p/` do SITE para um post do cache unificado (#15311).
+ *
+ * O hub linka `https://diar.ia.br/p/{slug}`, e a página que o sitemap lista
+ * (e que o index-status do GSC acompanha) nem sempre tem o slug do ESP:
+ *
+ * - **Slug histórico corrigido** (#7280): 21 slugs Beehiiv com acento
+ *   corrompido ganharam página no slug certo e redirect 301 no antigo
+ *   (`LEGACY_SLUG_CORRECTIONS`, aplicado pelo `gen-archive-pages.ts`). O
+ *   hub seguia linkando o slug antigo, ou seja, o redirect.
+ * - **Broadcast Kit com título longo**: o slug do Kit sai da `public_url`
+ *   (`slugFromUrl`), sem corte. A página do site nasce em
+ *   `seoSlug(título do D1)` (`publish-edition-site-page.ts`), cortada em
+ *   palavra inteira até 60 caracteres. `seoSlug` sobre o slug do Kit dá o
+ *   mesmo corte (slug já é `slugify`), e é identidade para slug de até 60.
+ *   Beehiiv fica fora do corte: há páginas `/p/` de slug Beehiiv com mais
+ *   de 60 caracteres, servidas no slug inteiro.
+ *
+ * Medição de 11/12/2026: as 34 entradas dos hubs commitados sem página em
+ * `workers/site/public/p/` caíam todas num destes dois casos.
+ */
+export function hubSiteSlug(slug: string, origin?: "beehiiv" | "kit"): string {
+  const legacy = LEGACY_SLUG_CORRECTIONS[slug];
+  if (legacy) return legacy;
+  return origin === "kit" ? seoSlug(slug) : slug;
+}
+
+/**
  * Resolve `primarySourceUrls` (#4919) pra um post já casado: pra cada
  * manchete em `matched`, tenta `findPrimarySourceUrl` contra
  * `content.free.web` (Regra A: âncora de texto idêntico; Regra B: rótulo
@@ -625,10 +656,11 @@ export function collectHubSources(
     // serialização, mas testes com `assert.deepStrictEqual` sobre o objeto
     // em memória, não.
     const primarySourceUrls = computePrimarySourceUrls(post, matched, destaques);
+    const siteSlug = hubSiteSlug(post.slug, post.origin);
     rows.push({
       date,
-      editionSlug: post.slug,
-      url: `https://diar.ia.br/p/${post.slug}`,
+      editionSlug: siteSlug,
+      url: `https://diar.ia.br/p/${siteSlug}`,
       matchedHeadlines: matched,
       ...(primarySourceUrls ? { primarySourceUrls } : {}),
       // #4918 Conserto 2, "caminho ideal": `post.title` já está em escopo
@@ -816,7 +848,16 @@ export function backfillEditionTitles(
   rows: readonly HubSourceEntry[],
   titlesCache: Record<string, TitlesCacheEntry>,
 ): HubSourceEntry[] {
-  return rows.map((row) => (row.editionTitle ? row : { ...row, editionTitle: titlesCache[row.editionSlug]?.title }));
+  // #15311: `editionSlug` agora é o slug do SITE (`hubSiteSlug`), e o
+  // `titles-cache.json` segue chaveado pelo slug Beehiiv. Para os slugs
+  // históricos corrigidos, a busca cai no slug antigo.
+  const legacyBySiteSlug = new Map(Object.entries(LEGACY_SLUG_CORRECTIONS).map(([oldSlug, siteSlug]) => [siteSlug, oldSlug]));
+  return rows.map((row) => {
+    if (row.editionTitle) return row;
+    const oldSlug = legacyBySiteSlug.get(row.editionSlug);
+    const title = titlesCache[row.editionSlug]?.title ?? (oldSlug ? titlesCache[oldSlug]?.title : undefined);
+    return { ...row, editionTitle: title };
+  });
 }
 
 /** Diff por `editionSlug` entre o que já está em `outPath` (commitado) e o
