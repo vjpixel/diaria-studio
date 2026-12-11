@@ -40,7 +40,6 @@ import {
   recordCortePublishAuthorization,
   type CorteRevocation,
 } from "../scripts/publish-shorts/corte.ts";
-import { corteYouTubeCommentCommand } from "../scripts/publish-shorts/youtube.ts";
 import { main, shortsSendContextForDestination, type ShortsRunPhases } from "../scripts/publish-shorts/run.ts";
 import type { ShortsRunTarget } from "../scripts/publish-shorts/run-args.ts";
 import { shortsResult, type ShortsSendContext } from "../scripts/publish-shorts/send-context.ts";
@@ -301,9 +300,7 @@ describe("#15310 envio: cada destino sobe os bytes dele", () => {
     assert.equal(byDest["youtube_shorts"].video_sha256, sha("mp4-yt"));
     assert.equal(byDest["instagram"].video_sha256, sha("mp4-ig"));
     assert.equal(byDest["facebook:diaria"].video_sha256, sha("mp4-tiktok"));
-    // O comentário do Short (#15227) logo depois do upload.
     const json = JSON.parse(r.out.find((l) => l.startsWith("{") && l.includes('"dry_run": false'))!);
-    assert.match(json.next_steps.join("\n"), /youtube-post-comment\.ts --video FFg5zDZEIeo --text-file \S+ --at 2026-12-12T15:00:00\.000Z/);
     assert.deepEqual(Object.keys(json.corte_videos).sort(), ["instagram", "youtube_shorts"]);
   });
 
@@ -341,13 +338,5 @@ describe("#15310 envio: cada destino sobe os bytes dele", () => {
     await ig.uploadVideoAt("outra");
     assert.deepEqual(uploads, [`shorts/cortes/${SLUG}--instagram.mp4:ig`, "outra:ig"]);
     assert.equal(shortsSendContextForDestination(base, "x", videos, up), base, "destino sem vídeo próprio recebe o contexto da rodada");
-  });
-});
-
-describe("#15310 comentário do Short do corte (#15227)", () => {
-  it("agendado arma no horário; público comenta agora; send_unknown não sugere nada", () => {
-    assert.match(corteYouTubeCommentCommand({ id: "FFg5zDZEIeo", status: "scheduled", scheduled_at: "2026-12-12T15:00:00.000Z" }) ?? "", /--at 2026-12-12T15:00:00\.000Z$/);
-    assert.match(corteYouTubeCommentCommand({ id: "FFg5zDZEIeo", status: "published", scheduled_at: null }) ?? "", /--run-now$/);
-    assert.equal(corteYouTubeCommentCommand({ id: "send_unknown-2026", status: "send_unknown" }), null);
   });
 });

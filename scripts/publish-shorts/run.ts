@@ -24,7 +24,7 @@ import {
   type ReplacementCancelResult,
   type ShortReplacementTarget,
 } from "../lib/diaria/short-scheduled-replace.ts";
-import { CORTE_SPEC_FILE, corteDestinationVideoR2Key, corteR2Key, corteVideosProblems, resolveCorteVideo, parseCorteSpec, type CorteSpec } from "../lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, corteDestinationVideoR2Key, corteR2Key, corteVideosProblems, resolveCorteVideo, parseCorteSpec, corteTimerDestinationsFor, type CorteSpec } from "../lib/diaria/short-corte.ts";
 import {
   facebookUploadRoute,
   knownDestinationIds,
@@ -54,7 +54,7 @@ import { uploadCoverOrFallback, type ReelCoverUpload, prepareInstagramChromeStep
 import { blockRepostOnProfileFailure, sendLinkedInProfileItem, sendPageRepostStep } from "./linkedin.ts";
 import { defaultGraphDeps, type PublishOutcome, sendFacebookItem } from "./facebook.ts";
 import { InstagramTimerGateError } from "./instagram-confirm.ts";
-import { corteYouTubeCommentCommand, youtubeShortUploadFile, youtubeShortsPrepareBeforeMarker, youtubeShortUrl, sendYouTubeShortItem } from "./youtube.ts";
+import { youtubeShortUploadFile, youtubeShortsPrepareBeforeMarker, youtubeShortUrl, sendYouTubeShortItem } from "./youtube.ts";
 import { sendThreadsProfileItem } from "./threads.ts";
 import { sendInstagramQueueItem, sendInstagramReelItem } from "./instagram-send.ts";
 import { type ShortsEnqueueItem, type ShortsPublishItem, type ShortsRunResult, type ShortsSendContext, type ShortsSendStep, linkedInSendCreds, shortsResult, shortsResultEntry } from "./send-context.ts";
@@ -395,8 +395,6 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   console.error(`[premissa] duração ${duration === null ? "desconhecida" : `${duration.toFixed(1)} s`} → Facebook via ${facebookUploadRoute(duration)}`);
   const deps = defaultGraphDeps;
   const results: ShortsRunResult[] = [];
-  // #15310: o comentário do Short do corte (#15227) logo depois do upload.
-  const corteNextSteps: string[] = [];
   // #12279 (F1 do review da PR #13107): falha ou incerteza do cancelamento entra no resultado e no exit code.
   for (const r of replaceResults) {
     if (r.outcome === "failed" || r.outcome === "uncertain") {
@@ -448,7 +446,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     return uploadedCover;
   };
   // #12001: lock do timer do corte para os destinos dele que esta rodada manual publica (run-corte.ts).
-  const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth);
+  const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg));
   // #14204: o que é fixo na rodada e cada etapa de destino lê. O registro (`published`) passa por
   // `registry`, que lê e grava a variável desta função: cada etapa vê a versão mais recente.
   const baseSendCtx: ShortsSendContext = {
@@ -657,12 +655,6 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
         notifyAudioDegraded,
         (l) => console.error(l),
       );
-      const comment = corte ? corteYouTubeCommentCommand(entry) : null;
-      if (comment) {
-        const step = `youtube_shorts: comentário do corte (#15227), com o texto do episódio: ${comment}`;
-        corteNextSteps.push(step);
-        console.error(`[próximo passo] ${step}`);
-      }
     }
   }
   releaseCorteLock();
@@ -706,6 +698,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
         now: new Date(),
         instagramBackend: shortsCfg.instagramBackend,
         corteViaTimer: shortsCfg.corteViaTimer,
+        corteTimerDestinations: corteTimerDestinationsFor(shortsCfg),
         writer,
         ...(corte ? { corteSlug: corte.slug } : {}),
         ...(corteOutside ? { corteOutsideDir: corteOutside.dir } : {}),
@@ -732,7 +725,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     skipped: plan.items.filter((i) => i.action.startsWith("skip_") && i.action !== "skip_done").length,
     guided: plan.items.filter((i) => i.action === "guided").length,
   };
-  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut(), ...corteVideosOut, ...(corteNextSteps.length ? { next_steps: corteNextSteps } : {}) }, null, 2));
+  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut(), ...corteVideosOut }, null, 2));
   // #11240: pulo por credencial é terminal pra limpeza (decisão do editor). Só a
   // rodada principal grava; as dos timers do 300 só planejam o próprio destino.
   if (writer === "main") {

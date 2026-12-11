@@ -706,6 +706,16 @@ export interface ShortsConfig {
    */
   corteViaTimer: boolean;
   /**
+   * #15227: com `corteViaTimer` e `youtubeShortsApi`, o `youtube_shorts` do
+   * corte avulso também sai pelo timer do 300, com upload `public` na hora do
+   * corte (caminho medido no episódio #2 da série, 11/12/2026), em vez do
+   * upload `private` + `publishAt` na rodada do `--publish` (o `publishAt` do
+   * projeto não auditado segue sem prova). `false` volta ao `publishAt`
+   * (quando a auditoria do YouTube sair). Só vale para o corte: a edição
+   * segue com o `publishAt`.
+   */
+  corteYoutubeViaTimer: boolean;
+  /**
    * #12465: perfis da diar.ia.br citados no post do vídeo nas contas pessoais
    * (`publishing.shorts.diaria_profiles`). Ausente = `DEFAULT_DIARIA_PROFILES`.
    */
@@ -745,6 +755,8 @@ export const DEFAULT_SHORTS_CONFIG: Readonly<ShortsConfig> = Object.freeze({
   tiktokBufferChannelId: null,
   // #11795: desligado no código; o platform.config.json liga junto com o arme da task no 300.
   corteViaTimer: false,
+  // #15227: desligado no código (mesmo padrão do corteViaTimer); o platform.config.json liga.
+  corteYoutubeViaTimer: false,
 });
 
 function defaultShortsConfig(): ShortsConfig {
@@ -766,6 +778,7 @@ function defaultShortsConfig(): ShortsConfig {
     tiktok: DEFAULT_SHORTS_CONFIG.tiktok,
     tiktokBufferChannelId: DEFAULT_SHORTS_CONFIG.tiktokBufferChannelId,
     corteViaTimer: DEFAULT_SHORTS_CONFIG.corteViaTimer,
+    corteYoutubeViaTimer: DEFAULT_SHORTS_CONFIG.corteYoutubeViaTimer,
   };
 }
 
@@ -859,6 +872,7 @@ export function loadShortsConfig(config: unknown): ShortsConfig {
     tiktok,
     tiktokBufferChannelId: tiktokChannel,
     corteViaTimer: optionalBool(raw, "corte_via_timer", DEFAULT_SHORTS_CONFIG.corteViaTimer),
+    corteYoutubeViaTimer: optionalBool(raw, "corte_youtube_via_timer", DEFAULT_SHORTS_CONFIG.corteYoutubeViaTimer),
     diariaProfiles: loadDiariaProfiles(raw.diaria_profiles),
   };
 }

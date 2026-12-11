@@ -156,7 +156,8 @@ describe("#11985 timeout seguido de nova rodada não reenvia o LinkedIn", () => 
     if (d.kind !== "publish") return;
     assert.deepEqual(d.pending.sort(), ["instagram", "threads_profile"]);
     assert.deepEqual(d.alarms?.map((a) => `${a.destination}:${a.key}`), ["linkedin_profile:sending-orphan"]);
-    assert.deepEqual([...CORTE_ACCOUNT_RECHECK_DESTINATIONS].sort(), ["instagram", "threads_profile"]);
+    // #15227: o youtube_shorts também confere o canal (título do corte) antes do upload.
+    assert.deepEqual([...CORTE_ACCOUNT_RECHECK_DESTINATIONS].sort(), ["instagram", "threads_profile", "youtube_shorts"]);
   });
 
   it("puro: marca recente é 'em curso' (sem alarme); marca com registro depois dela não segura; data ilegível segura (fail-closed)", () => {

@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import {
   CORTE_SPEC_FILE,
+  CORTE_TIMER_TASK,
   corteVideoFileName,
   corteVideoRef,
   mergeCorteSpec,
@@ -28,6 +29,7 @@ import {
   corteApprovalCheck,
   corteAuthorizedDestinations,
   corteContentCheck,
+  corteTimerDestinationsFor,
   planCorteAuthorizationRestore,
   withCorteCancellation,
   withCortePublishAuthorization,
@@ -38,7 +40,7 @@ import {
 import { corteContentFingerprint } from "../lib/diaria/corte-content.ts";
 import { CORTE_LIFECYCLE_MIN_LEAD_MS, executeCorteLifecycle, planCorteLifecycle, type CorteLifecycleOp } from "../lib/diaria/short-corte-lifecycle.ts";
 import { loadResolvedFacebookPages, type ResolvedFacebookPage } from "../lib/facebook-pages.ts";
-import type { ShortPublishedEntry } from "../lib/diaria/short-video.ts";
+import { loadShortsConfig, type ShortPublishedEntry } from "../lib/diaria/short-video.ts";
 import { persistShortEntry, readShortsRegistry } from "../lib/diaria/shorts-published-store.ts";
 import { openSendingMarks, readShortsSending } from "../lib/diaria/shorts-sending-marker.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, rescheduleScheduledVideo } from "../lib/diaria/youtube-upload.ts";
@@ -98,6 +100,12 @@ export function prepareCorteRun(input: {
   onRevoked?: (r: CorteRevocation) => void;
   readOnly?: boolean;
   unwatchedDirWarning?: string;
+  /**
+   * #15312: `publishing.shorts.corte_via_timer` da config. `false` com
+   * `--youtube-comment-file`: nada vai postar o comentário (quem o posta é o
+   * timer do corte); a rodada avisa. `undefined` = config não lida, sem aviso.
+   */
+  corteViaTimer?: boolean;
 }): CorteSpec {
   const specPath = join(input.dir, CORTE_SPEC_FILE);
   const existing = existsSync(specPath) ? parseCorteSpec(readFileSync(specPath, "utf8"), specPath) : null;
@@ -118,6 +126,12 @@ export function prepareCorteRun(input: {
   // #15224: legenda própria por destino e autora/collabs do Reels só deste corte.
   const captionsPath = values["captions-file"] !== undefined ? resolve(values["captions-file"]) : null;
   if (captionsPath !== null && !existsSync(captionsPath)) throw new Error(`--captions-file: ${captionsPath} não existe`);
+  // #15227: comentário do Short, postado pelo timer do 300 quando o vídeo fica público.
+  const commentPath = values["youtube-comment-file"] !== undefined ? resolve(values["youtube-comment-file"]) : null;
+  if (commentPath !== null && !existsSync(commentPath)) throw new Error(`--youtube-comment-file: ${commentPath} não existe`);
+  if (commentPath !== null && input.corteViaTimer === false) {
+    input.log(`[aviso] --youtube-comment-file gravado em ${specPath}, mas publishing.shorts.corte_via_timer = false: nada vai postar o comentário do Short (só o timer do corte, ${CORTE_TIMER_TASK}, posta). Comente à mão ou ligue corte_via_timer`);
+  }
   const merged = mergeCorteSpec(input.slug, existing, {
     date: values["date"] ?? (input.positionalDate || undefined),
     at: values["at"],
@@ -128,12 +142,14 @@ export function prepareCorteRun(input: {
     ...parseCorteInstagramFlags({ author: values["instagram-author"], collab: values["instagram-collab"] }),
     // #15310: vídeo próprio por destino, com o caminho no mesmo formato do --video.
     ...(values["video-for"] !== undefined ? { videos: parseCorteVideoForFlag(values["video-for"], (p) => corteVideoRef(input.dir, resolve(p))) } : {}),
+    ...(commentPath !== null ? { youtube_comment: readFileSync(commentPath, "utf8").replace(/\s+$/, "") } : {}),
   });
   if (!merged.ok) throw new Error(merged.error);
   if (input.readOnly) {
     // #11912: o filho do timer nunca grava (nem o corte, nem autorização, nem derrubada).
     if (!existing) throw new Error(`${specPath} não existe: o filho do timer não registra corte`);
-    if (merged.changed.length || values["cover"] !== undefined) throw new Error(`o filho do timer não muda o corte (${[...merged.changed, ...(values["cover"] !== undefined ? ["cover"] : [])].join(", ")})`);
+    const touched = [...merged.changed, ...(merged.commentChanged ? ["youtube_comment"] : []), ...(values["cover"] !== undefined ? ["cover"] : [])];
+    if (touched.length) throw new Error(`o filho do timer não muda o corte (${touched.join(", ")})`);
     return existing;
   }
   const coverSrc = values["cover"] !== undefined ? resolve(values["cover"]) : null;
@@ -143,6 +159,8 @@ export function prepareCorteRun(input: {
   let spec: CorteSpec = existing ? { ...existing, ...merged.spec } : merged.spec;
   // #15310: o --video-for que tirou o último vídeo por destino apaga o campo (o spread manteria o do arquivo).
   if (merged.spec.videos === undefined) delete spec.videos;
+  // #15227: o comentário do Short não derruba o "pode publicar" (não muda o upload): só grava.
+  const changedForLog: string[] = [...merged.changed, ...(merged.commentChanged ? ["youtube_comment"] : [])];
   if (existing && merged.changed.length) {
     // Outro `--video` (ou `--video-for`) é outro conteúdo: a queda não pode ser devolvida pelo --update-scheduled.
     const kind: CorteRevocationKind = merged.changed.includes("video") || merged.changed.includes("videos") ? "content" : "plan";
@@ -150,10 +168,10 @@ export function prepareCorteRun(input: {
   }
   const warningChanged = input.unwatchedDirWarning !== undefined && spec.unwatched_dir_warning !== input.unwatchedDirWarning;
   if (input.unwatchedDirWarning !== undefined) spec.unwatched_dir_warning = input.unwatchedDirWarning;
-  if (merged.changed.length || warningChanged) {
+  if (changedForLog.length || warningChanged) {
     mkdirSync(input.dir, { recursive: true });
     writeFileAtomic(specPath, JSON.stringify(spec, null, 2) + "\n");
-    input.log(`[ok] corte "${input.slug}": ${existing ? `atualizado (${[...merged.changed, ...(warningChanged ? ["unwatched_dir_warning"] : [])].join(", ")})` : "registrado"} em ${specPath}`);
+    input.log(`[ok] corte "${input.slug}": ${existing ? `atualizado (${[...changedForLog, ...(warningChanged ? ["unwatched_dir_warning"] : [])].join(", ")})` : "registrado"} em ${specPath}`);
   }
   if (coverSrc !== null) {
     mkdirSync(input.dir, { recursive: true });
@@ -492,7 +510,15 @@ export async function runCorteLifecycle(input: { dir: string; slug: string; flag
   }
   const op: CorteLifecycleOp = input.flags.has("cancel") ? { kind: "cancel" } : { kind: "reschedule", date: values["date"], hhmm: values["at"] };
   const label = op.kind === "cancel" ? "cancel" : "reschedule";
-  const plan = planCorteLifecycle({ op, spec, entries, openMarks, now: new Date() });
+  // #15227: o youtube_shorts pendente do timer (corte_youtube_via_timer) segue o corte.json como os outros.
+  let timerDestinations: readonly string[];
+  try {
+    timerDestinations = corteTimerDestinationsFor(loadShortsConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"))));
+  } catch (e) {
+    console.error(`publish-shorts: ${(e as Error).message}`);
+    return 2;
+  }
+  const plan = planCorteLifecycle({ op, spec, entries, openMarks, now: new Date(), timerDestinations });
   for (const i of plan.items) if (i.action === "refuse") console.error(`[aviso] ${i.destination}: ${i.reason}`);
   const apply = values["confirm"] === slug;
   if (plan.blockers.length) {

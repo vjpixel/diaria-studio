@@ -15,6 +15,7 @@ import {
   ExistingEditionVideoError,
   defaultYouTubeUploadDeps,
   describeYouTubeState,
+  YOUTUBE_STATE_REREAD_WARNING,
   failedUploadStatus,
   isIndeterminateUploadFailure,
   missingYouTubeCredentials,
@@ -149,21 +150,6 @@ export async function sendYouTubeShortItem(
   return { kind: "outcome", outcome };
 }
 
-/**
- * Pure (#15310): o comentário do Short do corte (#15227, "o link tá nos
- * comentários") logo depois do upload: o comando que arma o timer do
- * `youtube-post-comment.ts` no horário do Short (agendado) ou comenta agora
- * (público). `null` quando o envio não tem id real (`send_unknown`). O texto do
- * comentário é do editor (`--text-file`), por isso a rodada imprime o comando
- * em vez de armar sozinha.
- */
-export function corteYouTubeCommentCommand(entry: { id: string; status: string; scheduled_at?: string | null }): string | null {
-  if (entry.status !== "scheduled" && entry.status !== "published") return null;
-  if (!/^[A-Za-z0-9_-]{11}$/.test(entry.id)) return null;
-  const when = entry.status === "scheduled" && entry.scheduled_at ? `--at ${entry.scheduled_at}` : "--run-now";
-  return `npx tsx scripts/youtube-post-comment.ts --video ${entry.id} --text-file ARQUIVO-DO-COMENTARIO ${when}`;
-}
-
 /** URL pública do Short (#11070) — o `youtu.be/{id}` também abre, mas o registro guarda a de Shorts. */
 export function youtubeShortUrl(videoId: string): string {
   return `https://youtube.com/shorts/${videoId}`;
@@ -291,7 +277,7 @@ export async function publishYouTubeShort(input: {
     warnings.push(`o YouTube marcou uploadStatus=${failed} — o Short não vai ao ar; confira no Studio (registro mantido para não re-enviar)`);
     return { entry: { ...base, status: "send_unknown", scheduled_at: null }, warnings };
   }
-  if (result.state !== "published" && result.state !== "scheduled") warnings.push(`estado relido ${result.state}: ${describeYouTubeState(result.state)}`);
+  if (result.state !== "published" && result.state !== "scheduled") warnings.push(`${YOUTUBE_STATE_REREAD_WARNING} ${result.state}: ${describeYouTubeState(result.state)}`);
   return {
     entry: input.scheduledAt ? { ...base, status: "scheduled", scheduled_at: input.scheduledAt } : { ...base, status: "published", scheduled_at: null },
     ...(warnings.length ? { warnings } : {}),
