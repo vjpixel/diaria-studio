@@ -350,7 +350,7 @@ function renderContacts() {
       </div>
       ${valueField ? `<div class="contact-value">${valueField}</div>` : ""}
       <div class="contact-emails">${c.emails.map(escapeHtml).join(", ")}</div>
-      ${c.nucleoMug ? `<div class="contact-notes" role="status">Caneca do Núcleo: apoio contado desde ${escapeHtml(c.nucleoMug.startedOn)}. ${c.nucleoMug.due ? "Completou 6 meses: providenciar caneca." : "Completa 6 meses em " + escapeHtml(c.nucleoMug.dueOn) + "."}</div>` : c.rewardLevel === "patrono" ? '<div class="contact-notes" role="alert">Caneca do Núcleo: cadastre a data de entrada em Editar para acompanhar os 6 meses.</div>' : ""}
+      ${c.nucleoMug ? `<div class="contact-notes" role="status">Caneca do Núcleo: apoio contado desde ${escapeHtml(c.nucleoMug.startedOn)}. ${c.nucleoMug.due ? "Completou 6 meses: providenciar caneca (procedimento: docs/envio-caneca-nucleo.md)." : "Completa 6 meses em " + escapeHtml(c.nucleoMug.dueOn) + "."}</div>` : c.rewardLevel === "patrono" ? '<div class="contact-notes" role="alert">Caneca do Núcleo: cadastre a data de entrada em Editar para acompanhar os 6 meses.</div>' : ""}
       ${c.notes ? `<div class="contact-notes">${escapeHtml(c.notes)}</div>` : ""}
       <div class="contact-actions">
         <button type="button" data-action="edit" data-id="${escapeHtml(c.id)}">Editar</button>
