@@ -76,8 +76,9 @@ export function takeCorteManualLock(
   dir: string,
   corte: CorteSpec | null,
   requireCorteAuth: boolean,
+  timerDestinations?: readonly string[],
 ): { dests: string[]; busy: string | null; release: () => void } {
-  const dests = corteManualTimerDestinations(items, corte ? { timerRun: requireCorteAuth } : null);
+  const dests = corteManualTimerDestinations(items, corte ? { timerRun: requireCorteAuth } : null, timerDestinations);
   let busy: string | null = null;
   let release = () => {};
   if (corte && dests.length) {

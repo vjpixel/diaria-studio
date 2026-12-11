@@ -33,6 +33,7 @@ export const USAGE =
   "                                                                                 # corte avulso fora de edição (#11795): registro em data/cortes/SLUG/, re-execução só com --corte SLUG\n" +
   "                       [--captions-file JSON] [--instagram-author SLUG|null] [--instagram-collab a,b|none]\n" +
   "                                                                                 # #15224: legenda própria por destino ({\"instagram\": \"...\", \"facebook:diaria\": \"...\"}) e autora/collabs do Reels só deste corte, gravados no corte.json\n" +
+  "                       [--youtube-comment-file TXT]                              # #15227: comentário do Short, postado pelo timer do 300 quando o vídeo fica público (o editor fixa)\n" +
   "                                                                                 # (fora de data/cortes/: o mesmo --edition-dir e --allow-unwatched-dir)\n" +
   "                                                                                 # (o dry-run também grava data/cortes/SLUG/corte.json: registra o corte; --from-drive baixa sempre para essa pasta)\n" +
   "                                                                                 # --edition-dir fora de data/cortes/SLUG/ (corte) ou de data/editions/AAMM/AAMMDD/ (edição) é recusado;\n" +

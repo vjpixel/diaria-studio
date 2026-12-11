@@ -38,7 +38,7 @@ import { resolveEditionScheduledAt } from "../edition-scheduled-at.ts";
 import { notifyEditor, type NotifyEditorDeps } from "../editor-notify.ts";
 import { MAX_FIRE_LATENESS_MS } from "../linkedin-personal.ts";
 import { publishConfirmSuffix } from "./publish-confirm.ts";
-import { CORTE_SPEC_FILE, CORTE_TIMER_DESTINATIONS, CORTE_TIMER_TASK, corteAuthorizedDestinations, corteBaseCommand, parseCorteSpec, type CorteSpec } from "./short-corte.ts";
+import { CORTE_SPEC_FILE, CORTE_TIMER_TASK, CORTE_YOUTUBE_TIMER_DESTINATION, corteTimerDestinationsFor, corteAuthorizedDestinations, corteBaseCommand, parseCorteSpec, type CorteSpec } from "./short-corte.ts";
 import { loadShortsConfig, parseShortsPublishedFile } from "./short-video.ts";
 import { readShortsRegistryRaws } from "./shorts-published-store.ts";
 import { alarmDelivery, emailPending, nextAlarmState, parseAlarmState } from "./shorts-timer-alarm-state.ts";
@@ -52,11 +52,21 @@ export function corteWatchAlarmStateFile(destination: string): string {
   return `_internal/.shorts-corte-owner-alarm.${destination.replace(/[^a-z0-9_-]/gi, "_")}.json`;
 }
 
-/** Destinos do corte que a API não agenda e que o config liga. */
+/**
+ * Destinos do corte que a API não agenda e que o config liga. #15227: com
+ * `corte_via_timer` e `corte_youtube_via_timer`, inclui o `youtube_shorts`
+ * (o timer sobe o Short público no horário, sem `publishAt`); sem o timer do
+ * corte, o Short sai agendado pela API e não entra aqui.
+ */
 export function corteUnscheduledDestinations(config: unknown): string[] {
   const cfg = loadShortsConfig(config);
-  const enabled: Record<string, boolean> = { linkedin_profile: cfg.linkedinProfile, threads_profile: cfg.threadsProfile, instagram: cfg.instagram };
-  return CORTE_TIMER_DESTINATIONS.filter((d) => enabled[d] === true);
+  const enabled: Record<string, boolean> = {
+    linkedin_profile: cfg.linkedinProfile,
+    threads_profile: cfg.threadsProfile,
+    instagram: cfg.instagram,
+    [CORTE_YOUTUBE_TIMER_DESTINATION]: cfg.youtubeShortsApi,
+  };
+  return corteTimerDestinationsFor(cfg).filter((d) => enabled[d] === true);
 }
 
 export interface CorteWatchInput {

@@ -17,7 +17,8 @@
  *     sempre depois de reler `published: false` e o horário com folga;
  *   - `x`/`tiktok` (Buffer): o script não alcança a Buffer (MCP, só a skill);
  *     o plano devolve o `delete_post`/`edit_post` que a skill executa;
- *   - Instagram, LinkedIn e Threads pessoais ainda não publicados: seguem o
+ *   - Instagram, LinkedIn e Threads pessoais ainda não publicados (e o
+ *     `youtube_shorts`, com `corte_youtube_via_timer`, #15227): seguem o
  *     `corte.json` (o timer do 300), então reagendar é mudar `date`/`hhmm` e
  *     cancelar é tirar o "pode publicar";
  *   - o que já está no ar, envio ambíguo, horário já passado ou perto demais:
@@ -77,6 +78,8 @@ export function planCorteLifecycle(input: {
   openMarks: readonly ShortSendingMark[];
   now: Date;
   minLeadMs?: number;
+  /** #15227: `corteTimerDestinationsFor(config)`; ausente = os três destinos fixos do timer. */
+  timerDestinations?: readonly string[];
 }): CorteLifecyclePlan {
   const { op, spec } = input;
   const minLead = input.minLeadMs ?? CORTE_LIFECYCLE_MIN_LEAD_MS;
@@ -148,7 +151,7 @@ export function planCorteLifecycle(input: {
     }
   }
   // Destinos do timer do 300 ainda não publicados: seguem o corte.json.
-  const pendingTimer = (corteAuthorizedDestinations(spec) ?? []).filter((d) => CORTE_TIMER_DESTINATIONS.includes(d) && !registered.has(d));
+  const pendingTimer = (corteAuthorizedDestinations(spec) ?? []).filter((d) => (input.timerDestinations ?? CORTE_TIMER_DESTINATIONS).includes(d) && !registered.has(d));
   for (const d of pendingTimer) items.push({ destination: d, action: "corte_timer" });
   if (pendingTimer.length && Date.parse(currentAt) - nowMs <= minLead) {
     blockers.push(

@@ -72,9 +72,14 @@ export type PrePublishRecheck =
  * corte (`CORTE_TIMER_LOCK_FILE`) durante os envios. O filho do timer
  * (`timerRun`) nunca toma: quem o chamou já está com o lock.
  */
-export function corteManualTimerDestinations(items: readonly ShortsPlanItem[], corte: { timerRun?: boolean } | null | undefined): string[] {
+export function corteManualTimerDestinations(
+  items: readonly ShortsPlanItem[],
+  corte: { timerRun?: boolean } | null | undefined,
+  /** #15227: `corteTimerDestinationsFor(config)` (com o `youtube_shorts` no modo timer); ausente = os três fixos. */
+  timerDestinations: readonly string[] = CORTE_TIMER_DESTINATIONS,
+): string[] {
   if (!corte || corte.timerRun === true) return [];
-  return items.filter((i) => (i.action === "publish" || i.action === "enqueue") && CORTE_TIMER_DESTINATIONS.includes(i.destination)).map((i) => i.destination);
+  return items.filter((i) => (i.action === "publish" || i.action === "enqueue") && timerDestinations.includes(i.destination)).map((i) => i.destination);
 }
 
 /**

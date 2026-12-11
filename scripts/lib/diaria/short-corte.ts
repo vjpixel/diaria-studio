@@ -127,6 +127,15 @@ export interface CorteSpec {
   cancelled_at?: string;
   /** #13000: destinos que o cancelamento de fato tirou do ar/da fila (pode ser parcial). */
   cancelled_destinations?: string[];
+  /**
+   * #15227: comentário do Short ("link nos comentários"), gravado por
+   * `--youtube-comment-file`. Depois que o `youtube_shorts` do corte está no
+   * registro, o timer do 300 posta o comentário quando o vídeo fica público
+   * (`scripts/lib/diaria/corte-youtube-comment.ts`) e avisa o editor para
+   * fixar. Não entra no "pode publicar" (não muda o upload); só sai depois
+   * dele, porque o comentário espera o Short registrado.
+   */
+  youtube_comment?: string;
 }
 
 /** #11912: motivo da queda do "pode publicar" (ver `publish_revoked_reason_kind`). */
@@ -361,6 +370,30 @@ export const CORTE_TIMER_LOCK_FILE = "_internal/.shorts-corte-timer.lock";
 /** Destinos do corte que ficam `pending_schedule` antes do horário: a API deles não agenda. */
 export const CORTE_TIMER_DESTINATIONS: readonly string[] = ["linkedin_profile", "threads_profile", "instagram"];
 
+/**
+ * #15227: o YouTube Shorts do corte, que o timer também publica quando
+ * `publishing.shorts.corte_youtube_via_timer` está ligado (upload `public` no
+ * horário, sem `publishAt`). Fora da lista fixa porque depende da config.
+ */
+export const CORTE_YOUTUBE_TIMER_DESTINATION = "youtube_shorts";
+
+/**
+ * Pure (#15227): os destinos que o timer do corte publica com esta config.
+ * Os três da API que não agenda, mais o `youtube_shorts` quando o timer do
+ * corte está ligado (`corte_via_timer`), o Short sai pela API
+ * (`youtube_shorts_api`) e `corte_youtube_via_timer` não foi desligado. Toda
+ * conferência de "destino do timer" (plano, lock da rodada manual, donos,
+ * vigia, cancelamento) usa esta lista, nunca a constante sozinha.
+ */
+export function corteTimerDestinationsFor(cfg: { corteViaTimer: boolean; corteYoutubeViaTimer: boolean; youtubeShortsApi: boolean }): readonly string[] {
+  return cfg.corteViaTimer && cfg.corteYoutubeViaTimer && cfg.youtubeShortsApi
+    ? [...CORTE_TIMER_DESTINATIONS, CORTE_YOUTUBE_TIMER_DESTINATION]
+    : CORTE_TIMER_DESTINATIONS;
+}
+
+/** #15227: teto do comentário do YouTube (`textOriginal`), o mesmo de `YT_COMMENT_MAX_CHARS`. */
+export const CORTE_YOUTUBE_COMMENT_MAX_CHARS = 10_000;
+
 /** Comando base das re-execuções (`owners` do plano): o resto vem do `corte.json`. */
 export function corteBaseCommand(slug: string, outsideDir?: string): string {
   // #11911: corte fora de data/cortes/ (--allow-unwatched-dir): a re-execução volta à mesma pasta.
@@ -399,6 +432,8 @@ function corteSpecProblems(data: unknown): string[] {
   if (!(str("hook") ?? "").trim()) problems.push("hook vazio (--hook)");
   if (!(str("video") ?? "").trim()) problems.push("video vazio (--video ou --from-drive)");
   problems.push(...corteOverrideProblems(d)); // #15224
+  const ytComment = corteYoutubeCommentProblem(d["youtube_comment"]); // #15227
+  if (ytComment) problems.push(ytComment);
   // #11912: autorização malformada lança (nunca vira "autorizado", nem some em silêncio).
   const iso = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
   const destList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x.trim() !== "");
@@ -444,6 +479,15 @@ function corteSpecProblems(data: unknown): string[] {
     if (both.length) problems.push(`destino autorizado e derrubado ao mesmo tempo: ${both.join(", ")}`);
   }
   return problems;
+}
+
+/** Pure (#15227): o `youtube_comment` do corte é válido? `null` = ok (ausente também). */
+export function corteYoutubeCommentProblem(v: unknown): string | null {
+  if (v === undefined) return null;
+  if (typeof v !== "string" || !v.trim()) return "youtube_comment precisa ser texto não vazio (sem comentário, apague o campo)";
+  const n = Array.from(v).length;
+  if (n > CORTE_YOUTUBE_COMMENT_MAX_CHARS) return `youtube_comment passou de ${CORTE_YOUTUBE_COMMENT_MAX_CHARS} caracteres (${n})`;
+  return null;
 }
 
 /** #15224: chave de destino de `captions` (o id do destino do vertical, ex. `facebook:diaria`). */
@@ -611,8 +655,13 @@ export function parseCorteInstagramFlags(values: { author?: string; collab?: str
   return out;
 }
 
-/** #15224: flags da CLI que só valem com `--corte` e mudam o plano do corte. */
-export const CORTE_OVERRIDE_FLAGS = ["captions-file", "instagram-author", "instagram-collab"] as const;
+/**
+ * #15224: flags da CLI que só valem com `--corte` e gravam no `corte.json`.
+ * As três primeiras mudam o plano do corte; `youtube-comment-file` (#15227)
+ * grava o `youtube_comment`, que não mexe no "pode publicar". O filho do timer
+ * (`--require-corte-authorization`) recusa todas.
+ */
+export const CORTE_OVERRIDE_FLAGS = ["captions-file", "instagram-author", "instagram-collab", "youtube-comment-file"] as const;
 
 /** Flags da CLI que alimentam o `corte.json`. */
 export interface CorteFlags {
@@ -627,6 +676,8 @@ export interface CorteFlags {
   instagram_author_page?: string | null;
   /** #15224: `--instagram-collab`. */
   instagram_collaborators?: string[];
+  /** #15227: `--youtube-comment-file` já lido (sem o branco do fim). */
+  youtube_comment?: string;
 }
 
 /**
@@ -644,7 +695,7 @@ export function mergeCorteSpec(
   slug: string,
   existing: CorteSpec | null,
   flags: CorteFlags,
-): { ok: true; spec: CorteSpec; changed: (keyof CorteSpec)[] } | { ok: false; error: string } {
+): { ok: true; spec: CorteSpec; changed: (keyof CorteSpec)[]; commentChanged: boolean } | { ok: false; error: string } {
   const slugErr = validateCorteSlug(slug);
   if (slugErr) return { ok: false, error: slugErr };
   if (existing && existing.slug !== slug) return { ok: false, error: `corte.json é do corte "${existing.slug}", não de "${slug}"` };
@@ -662,6 +713,9 @@ export function mergeCorteSpec(
     if (flags[k] !== undefined) (candidate as unknown as Record<string, unknown>)[k] = flags[k];
     else if (existing && existing[k] !== undefined) (candidate as unknown as Record<string, unknown>)[k] = existing[k];
   }
+  // #15227: o comentário do Short — a flag vence, senão o do corte.json. Fora do `changed`: não derruba o "pode publicar".
+  const youtubeComment = flags.youtube_comment ?? existing?.youtube_comment;
+  if (youtubeComment !== undefined) candidate.youtube_comment = youtubeComment;
   const problems = corteSpecProblems(candidate);
   if (problems.length) {
     return { ok: false, error: `corte "${slug}" incompleto: ${problems.join("; ")}${existing ? "" : " (1ª rodada do corte: passe --date, --at, --title, --hook e --video ou --from-drive)"}` };
@@ -672,7 +726,8 @@ export function mergeCorteSpec(
     const now = corteOverrideValue(candidate, k);
     if (existing ? corteOverrideValue(existing, k) !== now : now !== undefined) changed.push(k);
   }
-  return { ok: true, spec: candidate, changed };
+  const commentChanged = (existing?.youtube_comment ?? undefined) !== candidate.youtube_comment;
+  return { ok: true, spec: candidate, changed, commentChanged };
 }
 
 /**

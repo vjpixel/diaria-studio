@@ -16,6 +16,7 @@ import {
   applyCorteCaptions,
   corteShortTime,
   corteTextInput,
+  corteTimerDestinationsFor,
 } from "../lib/diaria/short-corte.ts";
 import { resolveEditionScheduledAt } from "../lib/edition-scheduled-at.ts";
 import {
@@ -245,6 +246,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
   const corteOutside = corte ? input.corteOutside : undefined;
   if (corteOutside) warnings.push(corteOutside.warning);
   const corteTimer = Boolean(corte) && cfg.corteViaTimer && !corteOutside;
+  // #15227: com `corte_youtube_via_timer`, o `youtube_shorts` do corte também é do timer (upload público no horário).
+  const corteTimerDests = corteTimer ? corteTimerDestinationsFor(cfg) : CORTE_TIMER_DESTINATIONS;
   // #11795: quem roda de novo depois do horário um destino cuja API não agenda.
   const pendingRunner = (hhmm: string): string =>
     corteTimer
@@ -256,7 +259,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
   // Antes da janela segue `pending_schedule` (o timer é o dono); depois, `skip_late` (o timer já
   // não publica e só alarma, então a rodada manual com --now é segura).
   const corteTimerOwnsNow = (destination: string): boolean => {
-    if (!corte || !corteTimer || corte.timerRun === true || !CORTE_TIMER_DESTINATIONS.includes(destination)) return false;
+    if (!corte || !corteTimer || corte.timerRun === true || !corteTimerDests.includes(destination)) return false;
     // Reels acima do teto da API: o timer também não publica (vira passo guiado); o passo fica com esta rodada.
     if (destination === "instagram" && !igFit.fits) return false;
     const deltaMs = input.now.getTime() - Date.parse(shortTime.at);
@@ -418,6 +421,25 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       // #12250: horário próprio do Short (06:30), não o dos outros destinos.
       const ytTime = timeFor(dest.id);
       if (cfg.youtubeShortsApi && input.youtubeApi?.ready === true) {
+        // #15227: corte com `corte_youtube_via_timer` — sem `publishAt` (não provado no projeto não
+        // auditado): antes do horário o timer do 300 é o dono e sobe `public` na 1ª execução depois
+        // do --at. Na janela dele, `corteTimerOwnsNow` já devolveu skip_delegated acima; o filho do
+        // timer (`timerRun`, com --now) e a rodada manual depois da janela caem no público na hora abaixo.
+        if (corte && corte.timerRun !== true && !input.forceNow && corteTimerDests.includes(dest.id)) {
+          const ytSch = resolveReelsSchedule(ytTime.at, input.now);
+          if (ytSch.mode === "scheduled") {
+            premises.push(`youtube_shorts: Data API pelo timer do corte, público na hora às ${ytTime.hhmm} BRT, sem publishAt (corte_youtube_via_timer, #15227)`);
+            return {
+              destination: dest.id,
+              mode: "api",
+              action: "pending_schedule",
+              caption: youtube.description,
+              scheduledAt: ytSch.at,
+              title: youtube.title,
+              detail: `sem publishAt no corte (publishing.shorts.corte_youtube_via_timer, #15227) — ${pendingRunner(ytTime.hhmm)}`,
+            };
+          }
+        }
         const sch = input.forceNow ? null : resolveYouTubeSchedule(input.aammdd, input.now, ytTime.at);
         const publishAt = sch?.mode === "scheduled" ? sch.publishAt : null;
         premises.push(
@@ -741,7 +763,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
   // #11986: delegar a um timer parado deixa os destinos sem sair por até 3 h, sem alarme do timer.
   if (corteTimer && input.corteTimerHeartbeat && corteTimerHeartbeatStale(input.corteTimerHeartbeat, input.now)) {
     const delegated = items
-      .filter((i) => CORTE_TIMER_DESTINATIONS.includes(i.destination) && (i.action === "skip_delegated" || i.action === "pending_schedule"))
+      .filter((i) => corteTimerDests.includes(i.destination) && (i.action === "skip_delegated" || i.action === "pending_schedule"))
       .map((i) => i.destination);
     if (delegated.length) warnings.push(corteTimerStaleWarning(delegated, input.corteTimerHeartbeat, input.now));
   }
@@ -753,6 +775,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       now: input.now,
       instagramBackend: cfg.instagramBackend,
       corteViaTimer: cfg.corteViaTimer,
+      corteTimerDestinations: corteTimerDestinationsFor(cfg),
       ...(input.writer !== undefined ? { writer: input.writer } : {}),
       ...(corte ? { corteSlug: corte.slug } : {}),
       ...(corteOutside ? { corteOutsideDir: corteOutside.dir } : {}),
