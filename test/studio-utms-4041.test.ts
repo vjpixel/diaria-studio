@@ -300,6 +300,8 @@ describe("#4041 — buildUtmsData (orquestração fail-soft)", () => {
           throw new Error("Beehiiv API 500");
         }) as never,
         fetchClicks: fakeClicks({}, "sem key"),
+        // Dia anterior a qualquer `validUntil`: nenhum `vencida` (#15221).
+        todayBrt: "2000-01-01",
       });
       assert.equal(data.emitters.length, UTM_EMITTERS.length);
       assert.match(data.beehiivError ?? "", /500|BEEHIIV/i);

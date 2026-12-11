@@ -59,11 +59,13 @@
  * `referrer_utm_parameters` (reserva: a query string do `referrer`). No JSON,
  * em `kit_cursos: { status: "ok"|"skipped"|"error", reason?, forms: [{
  * account: "kit-cursos", form_id, label, counts, campaignCounts,
- * mediumCounts, total, fetched_at }] }`. Conta todo inscrito do form
+ * mediumCounts, tripleCounts, total, fetched_at }] }`, com `tripleCounts`
+ * contando `"{source}/{medium}/{campaign}"` (#15222). Conta todo inscrito do form
  * (`status=all`), inclusive quem cancelou depois: o que se mede é inscrição.
- * `--sem-cursos` pula essa leitura. Key ausente = aviso no stderr e
- * `status: "skipped"` (sai 0); erro de API ou de config = `status: "error"`
- * e exit 1, com a contagem da diária já impressa.
+ * `--sem-cursos` pula essa leitura. Key ausente = `status: "skipped"` (sai 0);
+ * erro de API ou de config = `status: "error"` e exit 1, com a contagem da
+ * diária já impressa (`exitCodeForCursos`). O motivo sai na seção dos cursos
+ * no modo texto e numa linha de stderr no `--json` (`cursosStderrNotice`).
  *
  * Env:
  *   BEEHIIV_API_KEY           obrigatório
@@ -71,7 +73,9 @@
  *   BEEHIIV_API_URL           opcional — override para tests
  *   KIT_CURSOS_API_KEY        opcional — conta Kit dos cursos (#15012)
  *
- * Exit codes: 0=sucesso, 1=erro de API, 2=config inválida.
+ * Exit codes: 0=sucesso (inclusive conta dos cursos `skipped`), 1=erro de API
+ * ou config inválida em `kit_cursos`, 2=credencial Beehiiv da conta da diária
+ * ausente (`loadBeehiivConfig`).
  */
 
 import "dotenv/config";
@@ -205,12 +209,13 @@ export function formatCountsTable(
   counts: Record<string, number>,
   total: number,
   keyLabel = "utm_source", // #15012: a tabela da conta dos cursos rotula o triplo
+  countLabel = "assinantes", // #15222: a conta dos cursos conta inscritos, não assinantes
 ): string {
   const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  if (rows.length === 0) return "(nenhum assinante encontrado)";
+  if (rows.length === 0) return `(nenhum ${countLabel.replace(/s$/, "")} encontrado)`;
 
   const maxKeyLen = Math.max(...rows.map(([k]) => k.length), keyLabel.length);
-  const header = `${keyLabel.padEnd(maxKeyLen)}  assinantes  %`;
+  const header = `${keyLabel.padEnd(maxKeyLen)}  ${countLabel.padStart(10)}  %`;
   const sep = "-".repeat(header.length);
   const lines = [header, sep];
 
@@ -517,9 +522,35 @@ export function formatKitCursosSection(result: KitCursosResult): string {
   if (result.status !== "ok") lines.push(`[${result.status}] ${result.reason}`);
   for (const f of result.forms) {
     lines.push("", `form ${f.form_id} — ${f.label} (${f.total} inscritos)`);
-    lines.push(formatCountsTable(f.tripleCounts, f.total, "source/medium/campaign"));
+    lines.push(formatCountsTable(f.tripleCounts, f.total, "source/medium/campaign", "inscritos"));
   }
   return lines.join("\n");
+}
+
+/**
+ * Exit code do CLI pelo resultado da conta dos cursos (#15222): só `error` sai
+ * 1; `skipped` (key ausente) e `--sem-cursos` (`null`) saem 0, com a contagem
+ * da diária já impressa.
+ *
+ * @pure
+ */
+export function exitCodeForCursos(cursos: KitCursosResult | null): 0 | 1 {
+  return cursos?.status === "error" ? 1 : 0;
+}
+
+/**
+ * Linha de aviso no stderr sobre a conta dos cursos (#15222), ou `null`. No
+ * modo texto a seção já traz `[status] motivo` no stdout, então o stderr
+ * repetiria a mesma mensagem; só o `--json`, cuja saída não é para leitura
+ * humana, ganha a linha.
+ *
+ * @pure
+ */
+export function cursosStderrNotice(cursos: KitCursosResult | null, jsonMode: boolean): string | null {
+  if (!jsonMode || !cursos) return null;
+  if (cursos.status === "skipped") return `[count-subscriptions-by-utm] AVISO (conta dos cursos): ${cursos.reason}\n`;
+  if (cursos.status === "error") return `[count-subscriptions-by-utm] ERRO (conta dos cursos): ${cursos.reason}\n`;
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -569,12 +600,10 @@ if (isMainModule(import.meta.url)) {
       if (cursos) process.stdout.write(formatKitCursosSection(cursos) + "\n");
     }
 
-    if (cursos?.status === "skipped") {
-      process.stderr.write(`[count-subscriptions-by-utm] AVISO (conta dos cursos): ${cursos.reason}\n`);
-    } else if (cursos?.status === "error") {
-      process.stderr.write(`[count-subscriptions-by-utm] ERRO (conta dos cursos): ${cursos.reason}\n`);
-      process.exitCode = 1;
-    }
+    const notice = cursosStderrNotice(cursos, jsonMode);
+    if (notice) process.stderr.write(notice);
+    const cursosExit = exitCodeForCursos(cursos);
+    if (cursosExit !== 0) process.exitCode = cursosExit;
   };
 
   main().catch((err) => {
