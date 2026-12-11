@@ -143,6 +143,28 @@ export function npmVersionDriftFindingKey(evaluation: NpmVersionDriftEvaluation)
 }
 
 /**
+ * Pura (#15266) — fingerprint que ainda descreve o estado atual, para
+ * `closeSupersededAlarmIssues`: toda issue aberta deste alarme com OUTRO
+ * fingerprint fecha. `null` em sincronia (nada pendente: fecha todas);
+ * senão a versão do disco, MESMO em `drift-fresh`.
+ *
+ * Não reusa `npmVersionDriftFindingKey` de propósito: ela devolve `""` fora
+ * de `drift-stale`, e uma avaliação `drift-fresh` da MESMA versão de disco
+ * (ex.: rodada manual com `--threshold-days` maior) fecharia a issue de um
+ * disco que continua sem atualizar. Fechar só pelo eixo que importa (o disco
+ * mudou de versão, ou alcançou o upstream) é o que a #15266 pede: a #11288
+ * (disco 2.1.310) ficou aberta 14 dias depois de o disco ir para 2.1.332,
+ * ao lado da #15173 (fingerprint 2.1.332), porque nada no script fechava
+ * issue nenhuma.
+ */
+export function npmVersionDriftCurrentFingerprint(
+  evaluation: Pick<NpmVersionDriftEvaluation, "status" | "diskVersion">,
+): string | null {
+  if (evaluation.status === "in-sync") return null;
+  return evaluation.diskVersion;
+}
+
+/**
  * Pura — avança o cursor `driftSince` a partir do estado anterior + a
  * checagem atual: `in-sync` reseta pra `null`; drift que já vinha do
  * estado anterior MANTÉM o `driftSince` original (não reinicia a contagem

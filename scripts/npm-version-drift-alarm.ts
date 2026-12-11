@@ -42,9 +42,9 @@
  *
  * Estado: `data/npm-version-drift-alarm/state.json`.
  *
- * Escopo deliberadamente sem issue automática (mesma decisão do #6927
- * pro alarme irmão) — o achado reaparece toda semana que ninguém
- * atualizar, uma issue reaberta a cada ciclo seria ruído; só e-mail.
+ * Issue de alarme (#7960, via `notifyEditor`): uma por versão de disco
+ * (#8507). Quando o disco muda de versão ou alcança o upstream, a issue da
+ * versão anterior fecha sozinha (`closeSupersededAlarmIssues`, #15266).
  */
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -53,7 +53,8 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { notifyEditor } from "./lib/editor-notify.ts";
+import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
+import { closeSupersededAlarmIssues, type CloseSupersededResult } from "./lib/alarm-issues.ts";
 import {
   evaluateNpmVersionDrift,
   advanceNpmVersionDriftState,
@@ -62,6 +63,7 @@ import {
   emptyNpmVersionDriftAlarmState,
   buildNpmVersionDriftAlarmEmail,
   npmVersionDriftFindingKey,
+  npmVersionDriftCurrentFingerprint,
   type NpmVersionCheck,
   type NpmVersionDriftAlarmState,
 } from "./lib/npm-version-drift-alarm.ts";
@@ -70,6 +72,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_PATH = resolve(ROOT, "data", "npm-version-drift-alarm", "state.json");
 const LOG_PREFIX = "[npm-version-drift-alarm]";
 const PACKAGE_NAME = "@anthropic-ai/claude-code";
+const CHECK = "npm-version-drift-alarm";
 
 const DEFAULT_THRESHOLD_DAYS = 7;
 
@@ -141,9 +144,34 @@ export function readUpstreamVersion(ops: VersionCheckOps = defaultOps): string {
 
 // ─── main ───────────────────────────────────────────────────────────────────
 
-async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
+/** Injeção de I/O de `runNpmVersionDriftAlarm` (#15266) — testes trocam
+ * leitura de versões, estado, notificação e fechamento por fakes; produção
+ * usa os defaults reais. */
+export interface NpmVersionDriftAlarmDeps {
+  readDiskVersion?: () => string;
+  readUpstreamVersion?: () => string;
+  loadState?: () => NpmVersionDriftAlarmState;
+  saveState?: (state: NpmVersionDriftAlarmState) => void;
+  notify?: (finding: NotifyEditorFinding, opts: { cwd: string; emailTo?: string }) => Promise<NotifyEditorResult>;
+  closeSuperseded?: (check: string, currentFingerprint: string | null, cwd: string) => CloseSupersededResult;
+  now?: () => Date;
+  cwd?: string;
+}
+
+/** #15266 — loga o resultado de `closeSupersededAlarmIssues`. Fail-soft:
+ * listagem/fechamento que falha só adia o fechamento pra próxima execução,
+ * nunca derruba o alarme (o achado em si já foi tratado). */
+function logSupersededClose(res: CloseSupersededResult): void {
+  if (!res.listed) {
+    console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento automático adiado.`);
+    return;
+  }
+  for (const n of res.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (versão do disco mudou ou alcançou o upstream).`);
+  for (const n of res.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
+}
+
+export async function runNpmVersionDriftAlarm(argv: string[], deps: NpmVersionDriftAlarmDeps = {}): Promise<void> {
+  const cwd = deps.cwd ?? ROOT;
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getStringArg(argv, "to");
   const thresholdArg = getStringArg(argv, "threshold-days");
@@ -154,13 +182,14 @@ async function main(): Promise<void> {
 
   // Sem try/catch ao redor das duas leituras abaixo, de propósito: qualquer
   // falha (rede, path, parsing) deve propagar e sair com exitCode != 0 —
-  // nunca virar "0 defasagem" por omissão (restrição central da #6960).
-  const diskVersion = readDiskVersion();
-  const upstreamVersion = readUpstreamVersion();
+  // nunca virar "0 defasagem" por omissão (restrição central da #6960) e
+  // nunca fechar issue aberta sem ter medido nada (#15266).
+  const diskVersion = (deps.readDiskVersion ?? (() => readDiskVersion()))();
+  const upstreamVersion = (deps.readUpstreamVersion ?? (() => readUpstreamVersion()))();
   const check: NpmVersionCheck = { diskVersion, upstreamVersion };
 
-  const now = new Date();
-  const prevState = loadState();
+  const now = (deps.now ?? (() => new Date()))();
+  const prevState = (deps.loadState ?? (() => loadState()))();
   const nextState = advanceNpmVersionDriftState(prevState, check, now);
   const evaluation = evaluateNpmVersionDrift(check, nextState.driftSince, now, thresholdDays);
 
@@ -181,9 +210,10 @@ async function main(): Promise<void> {
       // sucesso marcamos como alarmado (#7960: migrado pro portão
       // notifyEditor — severidade "acao", issue sem e-mail sob
       // `email_policy: "urgent_only"`).
-      const notifyResult = await notifyEditor(
-        { check: "npm-version-drift-alarm", fingerprint: npmVersionDriftFindingKey(evaluation), severity: "acao", subject, body },
-        { cwd: ROOT, emailTo: toOverride },
+      const notify = deps.notify ?? ((f, o) => notifyEditor(f, o));
+      const notifyResult = await notify(
+        { check: CHECK, fingerprint: npmVersionDriftFindingKey(evaluation), severity: "acao", subject, body },
+        { cwd, emailTo: toOverride },
       );
       if (notifyResult.issue?.action === "failed") {
         throw new Error(`ensureAlarmIssue falhou: ${notifyResult.issue.error}`);
@@ -195,12 +225,26 @@ async function main(): Promise<void> {
     console.log(`${LOG_PREFIX} nenhum alarme necessário (em sincronia, defasagem ainda fresca, ou par já alarmado antes).`);
   }
 
+  // #15266 — fecha a issue de alarme de versão de disco que não é mais a
+  // atual (ou todas, em sincronia). Antes, nada neste script fechava issue:
+  // a #11288 (disco 2.1.310) ficou aberta ao lado da #15173 (2.1.332).
+  const currentFingerprint = npmVersionDriftCurrentFingerprint(evaluation);
   if (isDryRun) {
+    console.log(
+      `${LOG_PREFIX} --dry-run: fecharia issue(s) abertas deste alarme com fingerprint != ${currentFingerprint ?? "(nenhum)"} — gh NÃO chamado.`,
+    );
     console.log(`${LOG_PREFIX} --dry-run: cursor NÃO avançado.`);
     return;
   }
+  const closeSuperseded = deps.closeSuperseded ?? ((c, f, d) => closeSupersededAlarmIssues(c, f, d));
+  logSupersededClose(closeSuperseded(CHECK, currentFingerprint, cwd));
 
-  saveState(finalState);
+  (deps.saveState ?? ((s) => saveState(s)))(finalState);
+}
+
+async function main(): Promise<void> {
+  loadProjectEnv(ROOT);
+  await runNpmVersionDriftAlarm(process.argv.slice(2));
 }
 
 if (isMainModule(import.meta.url)) {
