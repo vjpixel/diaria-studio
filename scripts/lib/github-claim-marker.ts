@@ -208,12 +208,24 @@ export function assessGithubClaims(
   active.sort(compareClaims);
 
   const ownClaim = active.find((c) => c.sessionId === opts.excludeSessionId) ?? null;
-  const claimedByOther =
-    active.find(
-      (c) => c.sessionId !== opts.excludeSessionId && (ownClaim === null || compareClaims(c, ownClaim) < 0),
-    ) ?? null;
+  const claimedByOther = githubClaimedByOther(active, [opts.excludeSessionId]);
 
   return { claimedByOther, ownClaim, activeClaims: active };
+}
+
+/**
+ * "Quem reivindicou primeiro vence" (#13154), fonte única (#15204): a claim
+ * ativa de uma sessão fora de `ownIds` que vence a mais antiga das próprias,
+ * ou `null`. `active` precisa vir ordenada por `compareClaims` (como o
+ * `activeClaims` de `assessGithubClaims`) e com no máximo uma claim por sessão.
+ * Sem nenhuma claim própria em `active`, a primeira alheia vence.
+ * `assessGithubClaims` usa com uma identidade só; o preflight do `gh pr
+ * create` (#15122) com as duas (payload e claim de worktree).
+ */
+export function githubClaimedByOther<T extends { sessionId: string }>(active: readonly T[], ownIds: readonly string[]): T | null {
+  const ownIdx = active.findIndex((c) => ownIds.includes(c.sessionId));
+  const before = ownIdx < 0 ? active : active.slice(0, ownIdx);
+  return before.find((c) => !ownIds.includes(c.sessionId)) ?? null;
 }
 
 /**
