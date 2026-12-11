@@ -82,14 +82,20 @@ endereço do navegador visível e nome descritivo (ex.: `privacy-policy-page.png
 
 ## Seção 3: Business Model and Google Contacts
 
-**Describe your organization's work as it relates to YouTube** [PRONTO, 1.6 mil
-caracteres; mínimo 100, máximo 5.000]:
+**Describe your organization's work as it relates to YouTube** [BLOQUEIO até a #15280 resolver a retenção; 2,7 mil
+caracteres; mínimo 100, máximo 5.000]. O texto descreve o código em 11/12/2026:
+se a expiração de 30 dias entrar antes do envio, trocar a frase `It is currently
+stored with no automatic expiry…` (aqui e na política).
 
 > diar.ia.br is an independent daily newsletter about artificial intelligence, written in Brazilian Portuguese (https://diar.ia.br). Every edition is accompanied by a short video in which the editor comments on the main story of the day, published on our own YouTube channel, @diariabr (channel ID UCSsppeUnBy6q-4a5hsl5u0w), as a long horizontal video and a vertical Short.
 >
-> The API Client is an internal publishing tool that only operates on our own channel. It is run by the editor, a single person, from a server we control. It uses the YouTube Data API to: upload the finished video (videos.insert), set the custom thumbnail (thumbnails.set), add the Portuguese subtitle file (captions.insert), schedule the publication time to match the newsletter (status.publishAt), update title and description of our own scheduled video (videos.update), add the video to our own podcast playlist (playlistItems.insert), and post the comment with the link to the written edition once the video is public (commentThreads.insert). It reads our own channel and videos (channels.list, videos.list, playlistItems.list) to confirm the authorized channel and that each upload is in the expected state. It uses the YouTube Analytics API, read-only, to keep a daily snapshot of our own channel's performance.
+> The API Client is an internal tool run by the editor, a single person, from a server we control. All write operations act only on our own channel. With the YouTube Data API it uploads the finished video (videos.insert), sets the custom thumbnail (thumbnails.set), adds or replaces the Portuguese subtitle file (captions.insert, captions.update), schedules the publication time to match the newsletter (status.publishAt), reschedules or cancels it and updates the title, description and description link of our own videos (videos.update), adds the video to our own playlists (playlistItems.insert) and posts the comment with the link to the written edition once the video is public (commentThreads.insert). It reads our own channel, videos, captions and comments (channels.list, videos.list, playlistItems.list, captions.list, commentThreads.list) to confirm the expected state.
 >
-> The value for YouTube viewers is a consistent daily news show in Portuguese, released at the same time as the newsletter, with subtitles and a link to the full written context and sources. The tool does not access any other creator's account, is not offered to third parties, and does not download, re-host or embed YouTube content.
+> About our own channel it also reads, with the YouTube Analytics API, a daily snapshot of performance and, with the YouTube Reporting API, thumbnail impressions and click-through rate: it lists the reporting jobs, creates one job (channel_reach_basic_a1) if it is missing, and downloads its reports.
+>
+> It also reads public data of other creators' videos, never their accounts, with the YouTube Data API: (1) title research for the day's story (search.list and videos.list), which saves titles, channel names, view counts, duration, language and publication date; (2) an occasional benchmark of thumbnail styles on a fixed list of AI channels (channels.list, playlistItems.list, videos.list), which saves titles, view counts, subscriber counts and a local copy of the thumbnail images of selected videos. This data is used only internally, as input for our own headlines and thumbnails. It is currently stored with no automatic expiry, and one dated benchmark sample (titles, view counts, thumbnail text) is in our public source repository.
+>
+> The value for YouTube viewers is a consistent daily news show in Portuguese, released at the same time as the newsletter, with subtitles and a link to the full written context and sources. The tool is not offered to third parties. It does not download or re-host any YouTube video; the only YouTube files it saves are the thumbnail images described above. Our website embeds our own videos with the standard YouTube player.
 
 | Campo | Resposta |
 |---|---|
@@ -112,7 +118,7 @@ caracteres; mínimo 100, máximo 5.000]:
 | Terms of Service URL (Optional) | [PRONTO] `https://arquivo.diar.ia.br/termos` (depende do item 3; a página ainda não existe) |
 | Is your API Client publicly accessible? | [PRONTO] `No` |
 | Demo Account Username/Email, Password, Login URL | [PRONTO] vazios. Não há login: a ferramenta roda em linha de comando no nosso servidor. O próprio formulário diz que, sem conta de demonstração, a evidência é o screencast ou o script completo da Seção 6. |
-| Special Instructions for Access | [PRONTO] `Internal command-line tool with no user interface or login. It only acts on our own channel. The complete upload script is public at https://github.com/vjpixel/diaria-studio/blob/master/scripts/publish-youtube.ts (upload logic in scripts/lib/diaria/youtube-upload.ts).` |
+| Special Instructions for Access | [PRONTO] `Internal command-line tool with no user interface or login. It writes only to our own channel (and manages our own channel's reporting job). It also reads public data of other creators' videos (title research and thumbnail benchmark), saving titles, view counts and, in the benchmark, thumbnail images; it does not access their accounts. The complete upload script is public at https://github.com/vjpixel/diaria-studio/blob/master/scripts/publish-youtube.ts (upload logic in scripts/lib/diaria/youtube-upload.ts).` |
 | Acknowledgment Required (demo credentials) | [EDITOR] marcar (é obrigatório, mesmo sem conta de demonstração) |
 
 ## Seção 5: Use Cases and Quota Extension Details
@@ -121,7 +127,7 @@ caracteres; mínimo 100, máximo 5.000]:
 |---|---|
 | How many project numbers are you adding? | [PRONTO] `1` |
 | Google Cloud Project Number | [NÃO VERIFICADO] `771141185778`. É o prefixo numérico do `GOOGLE_CLIENT_ID` (o OAuth client que o `publish-youtube.ts` usa), que `docs/installation.md` diz ser o número do projeto. Project ID: `gen-lang-client-0315370011` (#10659). Conferir no card "Welcome" do Cloud Console. **Não confundir** com o projeto do Google Ads (`486421567894`, `docs/google-ads-api-setup.md`). |
-| Use Case Category (or Categories) | [PRONTO] `Video Uploading & Account Management` e `Internal Company Tool`. Sobre `Analytics & Reporting`: o snapshot diário lê só o nosso canal pela YouTube Analytics API. Marcar também é mais honesto e pede um screenshot a mais (o JSON do snapshot serve). Recomendação: marcar. |
+| Use Case Category (or Categories) | [PRONTO] `Video Uploading & Account Management` e `Internal Company Tool`. Sobre `Analytics & Reporting`: o snapshot diário lê só o nosso canal pela YouTube Analytics API e pela YouTube Reporting API (impressões e CTR da capa, job `diaria-capa-ctr-13192`). Marcar também é mais honesto e pede um screenshot a mais (o JSON do snapshot serve). Recomendação: marcar. |
 | Does this API Client require users to sign in with their Google Account (OAuth 2.0)? | [PRONTO] `Yes`. O único usuário é o dono do canal, que deu o consentimento uma vez (`scripts/youtube-oauth-setup.ts`). |
 | Derived metrics and data storage agreement | [PRONTO] não preencher. É opcional e serve a quem quer guardar estatística pública por até 36 meses ou criar métrica derivada. O nosso dado de analytics é do próprio canal (Authorized Data, III.E.4.b). |
 | Expected API Usage Volume | [PRONTO] `Fewer than 1,000 requests per day` |
@@ -132,13 +138,14 @@ lidos em 11/12/2026), por dia com edição:
 | Método | Chamadas/dia | Unidades |
 |---|---|---|
 | `videos.insert` (cota própria de 100 chamadas/dia) | 2 a 3 (horizontal, Short, episódio de série) | 2 a 3 |
-| `captions.insert` | 1 a 2 | 400 a 800 |
+| `captions.insert` / `captions.update` | 1 a 2 | 400 a 900 |
 | `thumbnails.set` | 1 | 50 |
 | `videos.update` | 0 a 4 | 0 a 200 |
 | `playlistItems.insert` | 1 | 50 |
 | `commentThreads.insert` | 1 a 2 | 50 a 100 |
 | leituras (`videos.list`, `channels.list`, `playlistItems.list`, `commentThreads.list`, `captions.list`) | dezenas | < 200 |
-| `search.list` (cota própria de 100 chamadas/dia) | até 3 | até 3 |
+| `search.list` (cota própria de 100 chamadas/dia) | até 3 por rodada da pesquisa (Stage 2, refresh no gate, roteiro) | até ~10 |
+| benchmark de capas (manual, esporádico) | quando rodado | até ~84 |
 
 Total abaixo de ~1.500 unidades na cota geral de 10 mil.
 
@@ -167,20 +174,27 @@ Total abaixo de ~1.500 unidades na cota geral de 10 mil.
   com o título que a API gravou, e o link do script vai na Seção 6.
 
 **Quota Details for Project #1**, endpoints a marcar [PRONTO], só os que o
-código usa hoje (inventário por grep em `scripts/` em 11/12/2026):
+código usa hoje (inventário por grep em `scripts/` em 11/12/2026). Se o
+formulário não listar os da Reporting e da Analytics API, citá-los só no texto
+[NÃO VERIFICADO]:
 
 - `youtube.videos.insert`
 - `youtube.videos.update`
 - `youtube.videos.list`
 - `youtube.thumbnails.set`
 - `youtube.captions.insert`
+- `youtube.captions.update`
 - `youtube.captions.list`
 - `youtube.channels.list`
 - `youtube.playlistItems.insert`
 - `youtube.playlistItems.list`
 - `youtube.commentThreads.insert`
 - `youtube.commentThreads.list`
-- `youtube.search.list` (pesquisa de vocabulário do título, `scripts/youtube-title-research.ts`, até 3 por dia)
+- `youtube.search.list` (pesquisa de vocabulário do título, `scripts/youtube-title-research.ts`, até 3 por rodada)
+- `youtubeAnalytics.reports.query` (`scripts/youtube-analytics-snapshot.ts`)
+- `youtubereporting.jobs.list`, `youtubereporting.jobs.create`,
+  `youtubereporting.jobs.reports.list` e o download do relatório
+  (`youtubereporting.media.download`), em `scripts/lib/diaria/youtube-reach.ts`
 
 | Campo | Resposta |
 |---|---|
@@ -197,7 +211,7 @@ public uploads (status.publishAt) on our own channel.` [EDITOR] decidir na hora.
 
 | Campo | Resposta |
 |---|---|
-| Architecture Diagram | [PRONTO, a gerar] opcional, mas o formulário marca com `*`. Proposta de PNG simples: "editor's server (scheduled job) → OAuth refresh token stored in our secret manager → YouTube Data API (upload, thumbnail, captions, publishAt) → @diariabr channel; YouTube Analytics API (read-only) → daily snapshot kept on our server". [EDITOR] se o campo for obrigatório no envio, pedir a uma sessão que gere o PNG. |
+| Architecture Diagram | [PRONTO, a gerar] opcional, mas o formulário marca com `*`. Proposta de PNG simples: "editor's server (scheduled job) → OAuth refresh token stored in our secret manager → YouTube Data API (upload, thumbnail, captions, publishAt) → @diariabr channel; YouTube Analytics API and YouTube Reporting API (own channel metrics) → daily snapshot kept on our server; YouTube Data API (public data of other channels) → title research and thumbnail benchmark files". [EDITOR] se o campo for obrigatório no envio, pedir a uma sessão que gere o PNG. |
 | User Flow Diagrams | [PRONTO, a gerar] mesma observação; fluxo: "video exported by the editor → upload as private with publishAt 06:00 BRT → thumbnail and subtitles → YouTube publishes at the scheduled time → comment with the link to the written edition". |
 | Other Supporting Materials | [PRONTO] o link do script (`publish-youtube.ts`). [EDITOR, opcional] screencast de 1 a 2 minutos: rodar o `publish-youtube.ts` numa edição real e mostrar o vídeo agendado ou no ar no Studio. É o reforço que o formulário pede para ferramenta interna sem conta de demonstração. |
 
@@ -220,9 +234,14 @@ páginas são em português; o revisor do Google lê traduzindo.
 
 **Política de privacidade, seção nova "YouTube":**
 
+O segundo e o terceiro parágrafos descrevem a retenção de hoje no código. Ao
+implementar a expiração do item (d) da #15280, trocar as frases de prazo.
+
 > A diar.ia.br usa os YouTube API Services para publicar os vídeos do próprio canal (@diariabr): envio do vídeo, capa, legenda, horário de publicação, playlist e comentário com o link da edição. O acesso é dado uma única vez pela conta dona do canal e serve só a esse canal. Não acessamos contas de outras pessoas no YouTube.
 >
-> O que lemos e guardamos: dados dos nossos próprios vídeos (identificador, título, situação da publicação) e estatísticas do canal (visualizações, inscritos, retenção), em forma agregada, para decidir a pauta dos vídeos. Não coletamos dados de quem assiste aos vídeos.
+> O que lemos e guardamos do nosso canal: dados dos vídeos (identificador, título, situação da publicação, legendas e comentários, para conferir o que já foi publicado) e estatísticas agregadas (visualizações, inscritos, retenção, termos de busca, impressões e taxa de cliques da capa), para decidir a pauta. Esses dados ficam guardados sem prazo automático de exclusão enquanto o acesso estiver autorizado. Não montamos perfil de quem assiste aos vídeos.
+>
+> Também lemos dados públicos de vídeos de outros canais, sem acessar a conta de ninguém: títulos, nome do canal, visualizações, inscritos, duração, idioma, data de publicação e, em um comparativo ocasional de capas, uma cópia local das miniaturas. Usamos esses dados só internamente, para escolher títulos e capas dos nossos vídeos. Hoje eles não têm exclusão automática, e uma amostra datada (títulos, visualizações e texto das capas) está no repositório público de código do projeto.
 >
 > O tratamento feito pelo Google segue a Política de Privacidade do Google: https://policies.google.com/privacy. O uso do YouTube segue os Termos de Serviço do YouTube: https://www.youtube.com/t/terms.
 >
