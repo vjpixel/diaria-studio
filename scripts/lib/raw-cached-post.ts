@@ -31,6 +31,11 @@ export interface RawCachedPost {
    * `false` sem slug = broadcast que nunca virou página e não é edição
    * diária. `collectHubSources` pula esses sem warning (#15027). */
   public?: boolean;
+  /** Passthrough de `UnifiedCachedPost.origin` (`loadUnifiedEditionCache`
+   * sempre preenche). `collectHubSources` usa pra achar o slug da página
+   * `/p/` do site: no Kit o `slug` vem da URL do Kit, sem o corte de 60
+   * caracteres que o site aplica (`hubSiteSlug`, #15311). */
+  origin?: "beehiiv" | "kit";
   /** Passthrough de `UnifiedCachedPost.stats` — só `email.recipients` é lido
    * aqui: `collectHubSources` só pula em silêncio o `public: false` sem slug
    * quando a entrega foi menor que `MIN_REAL_DELIVERY_RECIPIENTS` ou é um envio
