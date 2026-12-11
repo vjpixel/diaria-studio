@@ -15,10 +15,17 @@ do editor.
   17/11/2026. 360 vídeos longos, **65 capas acima da média** (views ≥ 2x a
   mediana do canal) e **36 típicas** (as 3 mais perto da mediana de cada canal).
 - **Transcrição:** o texto de cada uma das 101 capas foi lido na miniatura e
-  gravado em `docs/measurements/youtube-capa-texto-benchmark-2026-11-17.json`,
-  com o modelo, se o texto diz o assunto sozinho e o que a imagem mostra (logo,
-  personagem da notícia). Modelo e "diz o assunto" são julgamento de quem
-  transcreveu; o resto é calculado.
+  gravado num arquivo de medição, com o modelo, se o texto diz o assunto
+  sozinho e o que a imagem mostra (logo, personagem da notícia). Modelo e "diz
+  o assunto" são julgamento de quem transcreveu; o resto é calculado.
+- **Retenção (#15280):** a medição tem título, ID e views de vídeos de outros
+  canais, que as políticas do YouTube API Services (III.E.4.d) não deixam
+  guardar por mais de 30 dias. Ela mora na pasta da coleta,
+  `data/youtube-capa-benchmark/{data}/texto-medicao.json` (fora do git), e é
+  apagada junto com a pasta 30 dias depois da coleta
+  (`scripts/expire-youtube-third-party-data.ts`). A medição de 17/11/2026, que
+  ficava em `docs/measurements/`, saiu do git em 11/12/2026: o registro que
+  fica são as tabelas agregadas deste documento.
 - **Tabelas:** `npx tsx scripts/youtube-capa-texto-benchmark.ts` imprime as
   tabelas abaixo a partir do arquivo de medição (`--json` para o dado
   estruturado). A lógica fica em `scripts/lib/diaria/youtube-capa-texto-benchmark.ts`.
@@ -200,8 +207,10 @@ empatar, a pauta explica mais que o texto e a diretriz fica como está.
    em `data/youtube-capa-benchmark/{data}/`).
 2. `npx tsx scripts/youtube-capa-texto-benchmark.ts --benchmark
    data/youtube-capa-benchmark/{data}/benchmark.json --esqueleto
-   docs/measurements/youtube-capa-texto-benchmark-{data}.json` e preencher
-   texto, modelo, diz_assunto e visual lendo `thumbs/{id}.jpg`.
+   data/youtube-capa-benchmark/{data}/texto-medicao.json` e preencher
+   texto, modelo, diz_assunto e visual lendo `thumbs/{id}.jpg`. A medição
+   nunca vai para `docs/` (#15280); a pasta inteira expira em 30 dias, então
+   as tabelas precisam ser copiadas para este documento antes disso.
 3. `npx tsx scripts/youtube-capa-texto-benchmark.ts --benchmark ...` confere
    que nenhuma capa da coleta ficou sem transcrição e imprime as tabelas (sem
    `--medicao`, usa a medição mais recente).

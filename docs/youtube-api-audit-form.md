@@ -45,10 +45,10 @@ medição falhar ou de o editor preferir enviar de qualquer forma.
 
 | # | O que | Quem | Situação |
 |---|---|---|---|
-| 1 | Seção sobre o YouTube na política de privacidade (link para a Google Privacy Policy, dados lidos, retenção, revogação) | agente (#15280) | no código (`render-privacy.ts`, âncora `#youtube`); no ar depois do deploy do Worker `arquivo` |
-| 2 | Seção sobre o YouTube na página `/app` | agente (#15280) | no código (`render-app.ts`, âncora `#youtube`); no ar depois do deploy |
-| 3 | Página de termos com link para os Termos do YouTube | agente (#15280) | no código (`render-terms.ts`, rota `/termos`); no ar depois do deploy |
-| 4 | Dado de outros canais guardado além de 30 dias (III.E.4.d) | editor (#15280) | [BLOQUEIO] decisão do editor: implementar a expiração de 30 dias ou declarar no formulário que o dado é mantido. A política publicada descreve o estado de hoje (sem exclusão automática). |
+| 1 | Seção sobre o YouTube na política de privacidade (link para a Google Privacy Policy, dados lidos, retenção, revogação) | agente (#15280) | [PRONTO] no ar desde 11/12/2026 (`render-privacy.ts`, âncora `#youtube`, Worker `arquivo` publicado). O parágrafo de retenção mudou com o item 4: no ar depois do próximo deploy do Worker |
+| 2 | Seção sobre o YouTube na página `/app` | agente (#15280) | [PRONTO] no ar desde 11/12/2026 (`render-app.ts`, âncora `#youtube`) |
+| 3 | Página de termos com link para os Termos do YouTube | agente (#15280) | [PRONTO] no ar desde 11/12/2026 (`render-terms.ts`, rota `/termos`) |
+| 4 | Dado de outros canais guardado além de 30 dias (III.E.4.d) | agente (#15280) | [PRONTO] decisão do editor de 11/12/2026: expira em 30 dias da coleta. A pesquisa de títulos de cada edição é reduzida a agregados sem título, canal nem ID de vídeo; a pasta do benchmark de capas (miniaturas, JSON e medição do texto) é apagada inteira. Roda sozinho no início de `youtube-title-research.ts` (Stage 2 de toda edição) e de `youtube-capa-benchmark.ts`; manual: `npx tsx scripts/expire-youtube-third-party-data.ts [--dry-run]`. A amostra versionada (`docs/measurements/youtube-capa-texto-benchmark-2026-11-17.json`) saiu do git; o histórico do git ainda a guarda. |
 | 5 | Screenshots das três páginas, da tela de consentimento OAuth e do Studio | editor | depois de 1 a 3 |
 | 6 | Screencast do upload até o vídeo no ar (opcional, ver Seção 6) | editor | opcional |
 
@@ -82,10 +82,9 @@ endereço do navegador visível e nome descritivo (ex.: `privacy-policy-page.png
 
 ## Seção 3: Business Model and Google Contacts
 
-**Describe your organization's work as it relates to YouTube** [BLOQUEIO até a #15280 resolver a retenção; 2,7 mil
-caracteres; mínimo 100, máximo 5.000]. O texto descreve o código em 11/12/2026:
-se a expiração de 30 dias entrar antes do envio, trocar a frase `It is currently
-stored with no automatic expiry…` (aqui e na política).
+**Describe your organization's work as it relates to YouTube** [PRONTO; 2,7 mil
+caracteres; mínimo 100, máximo 5.000]. O texto descreve o código com a
+expiração de 30 dias do dado de outros canais (#15280, item d).
 
 > diar.ia.br is an independent daily newsletter about artificial intelligence, written in Brazilian Portuguese (https://diar.ia.br). Every edition is accompanied by a short video in which the editor comments on the main story of the day, published on our own YouTube channel, @diariabr (channel ID UCSsppeUnBy6q-4a5hsl5u0w), as a long horizontal video and a vertical Short.
 >
@@ -93,7 +92,7 @@ stored with no automatic expiry…` (aqui e na política).
 >
 > About our own channel it also reads, with the YouTube Analytics API, a daily snapshot of performance and, with the YouTube Reporting API, thumbnail impressions and click-through rate: it lists the reporting jobs, creates one job (channel_reach_basic_a1) if it is missing, and downloads its reports.
 >
-> It also reads public data of other creators' videos, never their accounts, with the YouTube Data API: (1) title research for the day's story (search.list and videos.list), which saves titles, channel names, view counts, duration, language and publication date; (2) an occasional benchmark of thumbnail styles on a fixed list of AI channels (channels.list, playlistItems.list, videos.list), which saves titles, view counts, subscriber counts and a local copy of the thumbnail images of selected videos. This data is used only internally, as input for our own headlines and thumbnails. It is currently stored with no automatic expiry, and one dated benchmark sample (titles, view counts, thumbnail text) is in our public source repository.
+> It also reads public data of other creators' videos, never their accounts, with the YouTube Data API: (1) title research for the day's story (search.list and videos.list), which saves titles, channel names, view counts, duration, language and publication date; (2) an occasional benchmark of thumbnail styles on a fixed list of AI channels (channels.list, playlistItems.list, videos.list), which saves titles, view counts, subscriber counts and a local copy of the thumbnail images of selected videos. This data is used only internally, as input for our own headlines and thumbnails. It is deleted 30 days after collection: the thumbnail benchmark files, including the thumbnail images, are removed entirely, and each title research file is reduced to totals with no video title, channel name or video ID (number of videos, sum and median of view counts, most frequent words).
 >
 > The value for YouTube viewers is a consistent daily news show in Portuguese, released at the same time as the newsletter, with subtitles and a link to the full written context and sources. The tool is not offered to third parties. It does not download or re-host any YouTube video; the only YouTube files it saves are the thumbnail images described above. Our website embeds our own videos with the standard YouTube player.
 
@@ -234,19 +233,20 @@ páginas são em português; o revisor do Google lê traduzindo.
 
 **Política de privacidade, seção nova "YouTube":**
 
-O segundo e o terceiro parágrafos descrevem a retenção de hoje no código. Ao
-implementar a expiração do item (d) da #15280, trocar as frases de prazo.
+O segundo e o terceiro parágrafos descrevem a retenção no código. Desde o item
+(d) da #15280, o dado de outros canais expira em 30 dias da coleta
+(`scripts/expire-youtube-third-party-data.ts`), e a página publicada diz isso.
 
-Texto publicado (#15280) difere da proposta abaixo num ponto: a frase "apagamos
-os dados obtidos por esse acesso em até 30 dias" depois da revogação ficou de
-fora, porque nenhum código apaga esses dados hoje. Ela volta junto com a
-expiração do item (d), se o editor decidir implementá-la.
+Texto publicado (#15280) difere da proposta abaixo num ponto: a frase
+"apagamos os dados obtidos por esse acesso em até 30 dias" depois da revogação
+ficou de fora, porque a expiração cobre só o dado de outros canais; o do canal
+próprio segue sem prazo e nenhum código o apaga na revogação.
 
 > A diar.ia.br usa os YouTube API Services para publicar os vídeos do próprio canal (@diariabr): envio do vídeo, capa, legenda, horário de publicação, playlist e comentário com o link da edição. O acesso é dado uma única vez pela conta dona do canal e serve só a esse canal. Não acessamos contas de outras pessoas no YouTube.
 >
 > O que lemos e guardamos do nosso canal: dados dos vídeos (identificador, título, situação da publicação, legendas e comentários, para conferir o que já foi publicado) e estatísticas agregadas (visualizações, inscritos, retenção, termos de busca, impressões e taxa de cliques da capa), para decidir a pauta. Esses dados ficam guardados sem prazo automático de exclusão enquanto o acesso estiver autorizado. Não montamos perfil de quem assiste aos vídeos.
 >
-> Também lemos dados públicos de vídeos de outros canais, sem acessar a conta de ninguém: títulos, nome do canal, visualizações, inscritos, duração, idioma, data de publicação e, em um comparativo ocasional de capas, uma cópia local das miniaturas. Usamos esses dados só internamente, para escolher títulos e capas dos nossos vídeos. Hoje eles não têm exclusão automática, e uma amostra datada (títulos, visualizações e texto das capas) está no repositório público de código do projeto.
+> Também lemos dados públicos de vídeos de outros canais, sem acessar a conta de ninguém: títulos, nome do canal, visualizações, inscritos, duração, idioma, data de publicação e, em um comparativo ocasional de capas, uma cópia local das miniaturas. Usamos esses dados só internamente, para escolher títulos e capas dos nossos vídeos. Eles são apagados 30 dias depois da coleta; da pesquisa de títulos sobram só totais, sem título, canal ou identificador de vídeo.
 >
 > O tratamento feito pelo Google segue a Política de Privacidade do Google: https://policies.google.com/privacy. O uso do YouTube segue os Termos de Serviço do YouTube: https://www.youtube.com/t/terms.
 >

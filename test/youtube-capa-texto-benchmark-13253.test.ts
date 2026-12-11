@@ -1,16 +1,17 @@
 /**
  * #13253 — benchmark do texto das capas: classificação (palavras, nome do
  * protagonista, relação com o título, modelo sugerido), agregação acima da
- * média × típicas, comparação dentro do canal e o arquivo de medição gravado.
+ * média × típicas, comparação dentro do canal e onde a medição mora (#15280).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CAPA_TEXTO_MODELOS,
   capaTextoWords,
   groupStats,
-  modeloDivergences,
   namesProtagonist,
   proprioSummary,
   renderMarkdown,
@@ -21,9 +22,8 @@ import {
   type CapaTextoEntry,
   type CapaTextoMedicao,
 } from "../scripts/lib/diaria/youtube-capa-texto-benchmark.ts";
-import { benchmarkCapas, missingFromMedicao } from "../scripts/youtube-capa-texto-benchmark.ts";
+import { MEDICAO_FILE, benchmarkCapas, latestMedicao, missingFromMedicao } from "../scripts/youtube-capa-texto-benchmark.ts";
 
-const MEDICAO = "docs/measurements/youtube-capa-texto-benchmark-2026-11-17.json";
 
 const cap = (over: Partial<CapaTextoEntry>): CapaTextoEntry => ({
   id: "v", canal: "@c", lang: "en", grupo: "acima", ratio: 2, views: 100, titulo: "t", texto: "X",
@@ -168,17 +168,42 @@ test("benchmarkCapas e missingFromMedicao cruzam a coleta com a medição", () =
   assert.deepEqual(missingFromMedicao(med, bench), ["@a y (tipico)"]);
 });
 
-test("a medição gravada de 17/11/2026 é válida, cobre 12 canais e 101 capas e renderiza", () => {
-  const m = JSON.parse(readFileSync(MEDICAO, "utf8")) as CapaTextoMedicao;
+test("renderMarkdown monta a tabela de modelos e a seção do nosso canal a partir de uma medição", () => {
+  const m: CapaTextoMedicao = {
+    schema_version: 1,
+    coleta: "2026-11-17",
+    capas: [
+      cap({ id: "a", canal: "@a", grupo: "acima", texto: "GOOGLE IS BACK.", titulo: "Google Just Caught Up" }),
+      cap({ id: "b", canal: "@a", grupo: "tipico", ratio: 1, texto: "WHAT THEY SAW", modelo: "enigma", diz_assunto: false }),
+    ],
+    canal_proprio: [{ edicao: "1", titulo: "", texto: "IA brasileira?", views: 200, modelo: "pergunta", diz_assunto: true }],
+  };
   assert.deepEqual(validateMedicao(m), []);
-  assert.equal(m.capas.length, 101);
-  assert.equal(new Set(m.capas.map((c) => c.canal)).size, 12);
-  assert.equal(m.capas.filter((c) => c.grupo === "acima").length, 65);
-  for (const c of m.capas) assert.ok(c.grupo === "acima" ? c.ratio >= 2 : c.ratio < 2, `${c.id} ratio ${c.ratio} incoerente com ${c.grupo}`);
   assert.ok(CAPA_TEXTO_MODELOS.every((k) => typeof k === "string"));
-  // a heurística só diverge do julgamento gravado em poucos casos
-  assert.ok(modeloDivergences(m.capas).length <= 3, JSON.stringify(modeloDivergences(m.capas)));
   const md = renderMarkdown(m);
-  assert.match(md, /\| protagonista \| 25 \(38%\) \| 10 \(28%\) \|/);
+  assert.match(md, /\| protagonista \| 1 \(100%\) \| 0 \(0%\) \|/);
   assert.match(md, /Nosso canal/);
+});
+
+// #15280: a medição tem título, ID e views de vídeos de outros canais. Ela
+// mora na pasta da coleta em data/ e expira em 30 dias; versionada no git
+// ficaria para sempre (YouTube API Services III.E.4.d).
+test("nenhuma medição por capa de terceiros fica versionada em docs/measurements (#15280)", () => {
+  const dir = "docs/measurements";
+  const leaked = existsSync(dir) ? readdirSync(dir).filter((f) => /^youtube-capa-texto-benchmark-.*\.json$/.test(f)) : [];
+  assert.deepEqual(leaked, []);
+});
+
+test("latestMedicao lê a medição da coleta mais recente em data/youtube-capa-benchmark (#15280)", () => {
+  const root = mkdtempSync(join(tmpdir(), "capa-texto-15280-"));
+  try {
+    assert.equal(latestMedicao(join(root, "nao-existe")), null);
+    for (const d of ["2026-11-17", "2026-12-01", "2026-12-05"]) mkdirSync(join(root, d), { recursive: true });
+    writeFileSync(join(root, "2026-11-17", MEDICAO_FILE), "{}");
+    writeFileSync(join(root, "2026-12-01", MEDICAO_FILE), "{}");
+    // a coleta de 05/12 ainda não tem medição: vale a mais recente que tem
+    assert.equal(latestMedicao(root), join(root, "2026-12-01", MEDICAO_FILE));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -8,12 +8,17 @@
  * comparação dentro de cada canal, nosso canal).
  *
  * Uso:
- *   # relatório (default: a medição mais recente em docs/measurements/)
+ *   # relatório (default: a medição mais recente em data/youtube-capa-benchmark/{data}/texto-medicao.json)
  *   npx tsx scripts/youtube-capa-texto-benchmark.ts [--medicao F] [--json]
  *   # conferir se a medição cobre todas as capas de uma coleta
  *   npx tsx scripts/youtube-capa-texto-benchmark.ts --medicao F --benchmark data/youtube-capa-benchmark/{data}/benchmark.json
  *   # esqueleto para uma rodada nova (texto vazio, a preencher lendo thumbs/{id}.jpg)
- *   npx tsx scripts/youtube-capa-texto-benchmark.ts --benchmark B --esqueleto OUT.json
+ *   npx tsx scripts/youtube-capa-texto-benchmark.ts --benchmark B --esqueleto data/youtube-capa-benchmark/{data}/texto-medicao.json
+ *
+ * A medição tem título, ID e views de vídeos de OUTROS canais: mora na pasta
+ * da coleta, em `data/` (fora do git), e expira com ela depois de 30 dias
+ * (#15280, YouTube API Services III.E.4.d). Nunca versionar em `docs/`; o
+ * registro que fica é o agregado de `docs/youtube-capa-texto-benchmark.md`.
  *
  * Exit: 0 ok; 1 medição inválida ou incompleta frente ao `--benchmark`;
  * 2 uso inválido ou arquivo ausente.
@@ -37,8 +42,9 @@ import {
 } from "./lib/diaria/youtube-capa-texto-benchmark.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MEASUREMENTS = join(ROOT, "docs", "measurements");
-const PREFIX = "youtube-capa-texto-benchmark-";
+/** Coletas do benchmark (`scripts/youtube-capa-benchmark.ts`); a medição fica na pasta de cada uma. */
+const BENCHMARK_ROOT = join(ROOT, "data", "youtube-capa-benchmark");
+export const MEDICAO_FILE = "texto-medicao.json";
 const KNOWN_FLAGS = ["medicao", "benchmark", "esqueleto", "json", "help"] as const;
 
 interface BenchVideo { id: string; title: string; views: number; ratio: number }
@@ -62,10 +68,11 @@ export function missingFromMedicao(medicao: CapaTextoMedicao, bench: { channels?
   return benchmarkCapas(bench).filter((c) => !have.has(`${c.canal}:${c.id}`)).map((c) => `${c.canal} ${c.id} (${c.grupo})`);
 }
 
-function latestMedicao(): string | null {
-  if (!existsSync(MEASUREMENTS)) return null;
-  const files = readdirSync(MEASUREMENTS).filter((f) => f.startsWith(PREFIX) && f.endsWith(".json")).sort();
-  return files.length ? join(MEASUREMENTS, files[files.length - 1]) : null;
+/** A medição da coleta mais recente que tem uma (`{data}/texto-medicao.json`). */
+export function latestMedicao(benchmarkRoot = BENCHMARK_ROOT): string | null {
+  if (!existsSync(benchmarkRoot)) return null;
+  const dirs = readdirSync(benchmarkRoot).filter((d) => existsSync(join(benchmarkRoot, d, MEDICAO_FILE))).sort();
+  return dirs.length ? join(benchmarkRoot, dirs[dirs.length - 1], MEDICAO_FILE) : null;
 }
 
 function readJson(path: string): unknown {
@@ -108,7 +115,7 @@ async function main(): Promise<number> {
 
   const medPath = args.values["medicao"] ?? latestMedicao();
   if (!medPath || !existsSync(medPath)) {
-    console.error(`medição não encontrada: ${medPath ?? `${MEASUREMENTS}/${PREFIX}*.json`}`);
+    console.error(`medição não encontrada: ${medPath ?? `${BENCHMARK_ROOT}/*/${MEDICAO_FILE}`} (expira com a coleta depois de 30 dias, #15280)`);
     return 2;
   }
   const raw = readJson(medPath);
