@@ -219,6 +219,36 @@ export const OFFICIAL_SOURCES: OfficialSource[] = [
     detection_keywords: /\bn8n\b/i,
     primary_domain: "n8n.io",
   },
+  // #5995 (decisão do editor de 11/12/2026): fabricantes cujo anúncio
+  // oficial de produto caía em RADAR por `noticias-default` só porque o
+  // domínio não estava aqui. Gabarito cego `bucket-tiebreaker-8211` (82
+  // itens): "Eleven v4" (elevenlabs.io/blog), "Adobe Firefly Expands as the
+  // AI Creative Studio" (news.adobe.com) e "Salesforce and Anthropic Announce
+  // Claudeforce" (salesforce.com/news/press-releases) rotulados LANÇAMENTO
+  // pelo editor. Path-restricted ao blog/sala de imprensa: o resto dos hosts é
+  // página de produto evergreen (elevenlabs.io/api, /realtime), app ou loja.
+  // Entrar aqui só abre o bloco de LANÇAMENTO; os filtros dele (negócio,
+  // relatório, explainer, sem sinal de produto) seguem valendo — "ElevenLabs
+  // acquires Kotoba" e "Adobe and The Walt Disney Company Announce Multi-Year
+  // Strategic Alliance" continuam em RADAR.
+  {
+    company: "ElevenLabs",
+    path_patterns: [/^elevenlabs\.io\/blog\//],
+    detection_keywords: /\belevenlabs\b/i,
+    primary_domain: "elevenlabs.io",
+  },
+  {
+    company: "Adobe",
+    path_patterns: [/^news\.adobe\.com\/news\//],
+    detection_keywords: /\badobe firefly\b/i,
+    primary_domain: "news.adobe.com",
+  },
+  {
+    company: "Salesforce",
+    path_patterns: [/^salesforce\.com\/news\/press-releases\//],
+    detection_keywords: /\bagentforce\b/i,
+    primary_domain: "salesforce.com",
+  },
   {
     company: "Replit",
     path_patterns: [

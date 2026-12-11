@@ -281,6 +281,12 @@ const RULE_TRIGGERS: Record<Exclude<CategorizationRule, "use-melhor-specificity"
     title: "Some neutral post two",
     type_hint: "noticia",
   },
+  "lancamento-title-over-type-hint": {
+    // #5995 (gabarito cego 11/12): título de anúncio vence type_hint=noticia.
+    url: "https://about.fb.com/news/2026/12/meet-muse-your-personal-ai-agent-now-in-the-eu/",
+    title: "Meet Muse: Your Personal AI Agent, Now in the EU",
+    type_hint: "noticia",
+  },
   "lancamento-no-product-signal": {
     // #5995 (gabarito cego 05/12): domínio oficial, nenhum override, e
     // nenhum sinal de produto/recurso novo disponível → RADAR.
@@ -322,13 +328,14 @@ describe("categorizeWithRule() — 1 gatilho verificado por regra (cobertura com
     });
   }
 
-  // 43, não 44: "use-melhor-specificity" ficou sem gatilho orgânico via seed
+  // 44, não 45: "use-melhor-specificity" ficou sem gatilho orgânico via seed
   // real após #8631 remover a única fonte que criava o par host-only vs
   // path-mais-específico — ver comentário acima de RULE_TRIGGERS. (#13845
   // acrescentou "reader-action": 41 → 42; #5995 acrescentou
-  // "lancamento-no-product-signal": 42 → 43.)
-  it("cobre exatamente os 43 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
-    assert.equal(Object.keys(RULE_TRIGGERS).length, 43);
+  // "lancamento-no-product-signal": 42 → 43; #5995 de 11/12 acrescentou
+  // "lancamento-title-over-type-hint": 43 → 44.)
+  it("cobre exatamente os 44 rule ids testáveis via seed real (nenhum a mais, nenhum a menos; #8631 exclui use-melhor-specificity)", () => {
+    assert.equal(Object.keys(RULE_TRIGGERS).length, 44);
   });
 });
 
