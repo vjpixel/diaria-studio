@@ -271,11 +271,11 @@ texto da DM, posts), colar os dois links acima e decidir manter ou cancelar até
 
 ## Comentários QUIZ e AULA (#15001)
 
-Quem comenta uma palavra-chave num post do Instagram recebe por DM o link
-correspondente. O TikTok ainda não tem essa automação: em 07/12/2026 o painel
-só oferecia automação de comentário do Instagram (ver o estado do painel
-abaixo), e os links de TikTok da tabela ficam prontos para quando houver. Um
-emissor UTM por palavra e por rede em
+Quem comenta uma palavra-chave num post do Instagram, ou a manda por DM, recebe
+por DM o link correspondente. No TikTok o caminho é só a DM: o painel não tem
+automação de comentário do TikTok, e desde 10/12/2026 (#15217) os posts QUIZ e
+AULA do TikTok pedem "Manda QUIZ/AULA na DM" (ver "Palavras-chave por DM"
+abaixo). Um emissor UTM por palavra e por rede em
 `utm-registry.ts` (`UTM_EMITTERS`, ids `{rede}-nextags-{palavra}-15001`), com
 `utm_medium=nextags` e a palavra no `utm_campaign`, para não colapsar com a
 captação nem com a mensagem "edição". Links para colar no painel
@@ -304,7 +304,32 @@ comentários com `quiz` ou `aula`, para não mandar duas DMs. O Instagram
 conectado na NexTags é o **@vjpixel**, não o @diar.ia.br: as três regras valem
 para os posts do @vjpixel, por decisão do editor. O canal TikTok aparece como
 conectado, mas Ferramentas só oferece automação de comentários do Instagram.
-Falta testar a DM a partir de outra conta.
+
+### Palavras-chave por DM (10/12/2026, #15217)
+
+Sem automação de comentário do TikTok, o @diar.ia.br no TikTok passou a ser
+atendido por DM com palavra-chave:
+
+- Posts do TikTok (publicados pela Buffer): QUIZ (`6b1a1bfce61d3cb91f2cfbcb`,
+  enviado 10/12) e AULA (`6b1a1c08ea9a707d393f6eed`, agendado 10/12 15:00
+  BRT), com arte e legenda trocadas para "Manda QUIZ/AULA na DM".
+- AI Hub, Palavras-chave: `QUIZ` dispara o fluxo **"QUIZ por canal"** e `AULA`
+  o fluxo **"AULA por canal"**. Cada fluxo tem uma Condição `Canal atual É
+  TikTok`: o ramo TikTok manda o link com `utm_source=tiktok`; o ramo "senão"
+  (Instagram @vjpixel, webchat e qualquer outro canal) manda
+  `utm_source=instagram`. Nos dois ramos `utm_medium=nextags` e o
+  `utm_campaign` da tabela acima, sem mudança.
+- A palavra-chave vale por DM em qualquer canal conectado, inclusive no
+  @vjpixel: DM "QUIZ" ou "AULA" no Instagram recebe o link de Instagram, como o
+  comentário.
+
+Os links são os mesmos da tabela acima (`nextagsKeywordLink`); muda só o
+caminho de entrega no TikTok (DM, não comentário). Teste feito: no webchat da
+NexTags o ramo "senão" respondeu com a UTM de Instagram. Falta o teste real
+de outra conta (ação do editor, #15217): DM "QUIZ" ao @diar.ia.br no TikTok
+deve voltar com `utm_source=tiktok`; comentário "QUIZ" e DM "AULA" no
+@vjpixel devem voltar com `utm_source=instagram`. O ramo TikTok é a origem da
+medição desses posts e ainda não foi validado de ponta a ponta.
 
 O `utm_source=instagram` não separa @vjpixel de @diar.ia.br: o clique e o
 cadastro das três automações saem com o mesmo triplo nas duas contas. Se o
@@ -386,8 +411,9 @@ Por quê:
 
 ## O que fica para o editor
 
-1. Testar as automações QUIZ e AULA (#15001) de outra conta e decidir se o
-   canal Instagram passa para o @diar.ia.br.
+1. Testar as automações QUIZ e AULA (#15001) de outra conta, inclusive a DM
+   "QUIZ" ao @diar.ia.br no TikTok (#15217), e decidir se o canal Instagram
+   passa para o @diar.ia.br.
 2. Na captação (caso 1, automação "Link diar.ia.br"): revisar a palavra-chave
    e o texto da DM, que são mensagem pública da marca. QUIZ e AULA já têm
    palavra e texto definidos.
@@ -401,8 +427,9 @@ Por quê:
 - Webhooks de saída como recurso self-service: o Swagger não os tem; as fontes
   públicas só citam webhooks como item do plano e como serviço do time de
   integrações da NexTags.
-- TikTok (#15001): não há automação de comentário para TikTok em Ferramentas;
-  se existe por outro caminho e se o canal é cobrado à parte.
+- TikTok (#15001): não há automação de comentário para TikTok em Ferramentas
+  (o caminho em uso é a DM com palavra-chave, #15217); se o canal é cobrado à
+  parte.
 - Status da NexTags como Tech Provider da Meta e as permissões que o app dela
   pede no Instagram.
 - Preço das faixas acima de 2.500 contatos.
