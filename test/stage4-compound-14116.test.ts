@@ -28,6 +28,9 @@ import {
   STAGE2_PRE_HUMANIZER,
   CLARICE_NO_SUGGESTIONS_NOTE,
   CLARICE_NOOP_HINT,
+  VERIFY_STATE,
+  UNPROVEN_SEAL_HINT,
+  unprovenSealSections,
   type ResealDeps,
 } from "../scripts/stage4-social-reseal.ts";
 import type { StepResult } from "../scripts/stage-0-run.ts";
@@ -247,15 +250,18 @@ describe("#14116 stage4-factcheck-post", () => {
 // social reseal
 // ---------------------------------------------------------------------------
 
-function rsDeps(responder: Responder, existing: string[] = []) {
+function rsDeps(responder: Responder, existing: string[] = [], files: Map<string, string> = new Map()) {
   const { exec, calls } = fakeExec(responder);
   const copies: Array<[string, string]> = [];
   const deps: ResealDeps = {
     exec,
     exists: (p) => existing.includes(p),
     copyFile: (a, b) => copies.push([a, b]),
+    readText: (p) => files.get(p),
+    writeText: (p, t) => void files.set(p, t),
+    remove: (p) => void files.delete(p),
   };
-  return { deps, calls, copies };
+  return { deps, calls, copies, files };
 }
 
 describe("#14116 stage4-social-reseal prepare", () => {
@@ -516,6 +522,94 @@ describe("#14116 stage4-social-reseal seal", () => {
       assert.equal(resealMain(["bogus", "--edition-dir", ED], deps), 6);
     } finally {
       console.error = orig;
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+describe("#15262 seal recusa seção que falhou no verify do after-humanizer", () => {
+  const existing = [join(ED, STAGE2_PRE_HUMANIZER), join(ED, POST_HUMANIZER_SNAPSHOT)];
+  const untouchedVerify: Responder = (s) =>
+    s.endsWith("verify-scoped-humanization.ts")
+      ? { code: 1, stdout: JSON.stringify({ untouchedTargets: ["main_d1-cards"], unexpectedChanges: [] }) }
+      : undefined;
+
+  it("regressão 261211: after-humanizer exit 3 em main_d1-cards → seal das mesmas seções sai 8 sem rodar nada", () => {
+    const files = new Map<string, string>();
+    const after = runAfterHumanizer(ED, { sections: ["main_d1", "main_d1-cards"] }, rsDeps(untouchedVerify, existing, files).deps);
+    assert.equal(after.exit, 3);
+    const state = JSON.parse(files.get(join(ED, VERIFY_STATE)) ?? "{}");
+    assert.equal(state.verdict, "untouched");
+
+    const { deps, calls } = rsDeps(() => undefined, existing, files);
+    const r = runSeal(ED, { reason: "r", sections: ["main_d1", "main_d1-cards"] }, deps);
+    assert.equal(r.exit, 8);
+    assert.deepEqual(r.unproven_sections, ["main_d1-cards"]);
+    assert.equal(r.hint, UNPROVEN_SEAL_HINT);
+    assert.equal(calls.length, 0, "nada de Clarice, --write nem lints");
+  });
+
+  it("selo full-file (sem --sections) também barra a seção não provada", () => {
+    const files = new Map<string, string>();
+    runAfterHumanizer(ED, { sections: ["main_d2"] }, rsDeps((s) =>
+      s.endsWith("verify-scoped-humanization.ts") ? { code: 1, stdout: JSON.stringify({ untouchedTargets: ["main_d2"] }) } : undefined,
+    existing, files).deps);
+    const r = runSeal(ED, { reason: "r", sections: [] }, rsDeps(() => undefined, existing, files).deps);
+    assert.equal(r.exit, 8);
+    assert.deepEqual(r.unproven_sections, ["main_d2"]);
+  });
+
+  it("verify sem veredito (exit 7) barra todas as seções do escopo", () => {
+    const files = new Map<string, string>();
+    const after = runAfterHumanizer(ED, { sections: ["main_d2", "main_d3"] }, rsDeps((s) =>
+      s.endsWith("verify-scoped-humanization.ts") ? { code: 1, stderr: "ERRO: arquivo ausente" } : undefined,
+    existing, files).deps);
+    assert.equal(after.exit, 7);
+    const r = runSeal(ED, { reason: "r", sections: ["main_d3"] }, rsDeps(() => undefined, existing, files).deps);
+    assert.equal(r.exit, 8);
+    assert.deepEqual(r.unproven_sections, ["main_d3"]);
+  });
+
+  it("--unproven-ok repassa o bypass ao --write só nas seções não provadas", () => {
+    const files = new Map<string, string>();
+    runAfterHumanizer(ED, { sections: ["main_d1", "main_d1-cards"] }, rsDeps(untouchedVerify, existing, files).deps);
+    const { deps, calls } = rsDeps(() => undefined, existing, files);
+    const r = runSeal(ED, { reason: "r", sections: ["main_d1", "main_d1-cards"], unprovenOk: "humanizador manteve os cards" }, deps);
+    assert.equal(r.exit, 0);
+    assert.deepEqual(calls[1].args, [
+      "--write", "--bypass-reason", "r",
+      "--unproven-ok", "humanizador manteve os cards", "--unproven-ok-section", "main_d1-cards",
+      "--edition-dir", ED,
+    ]);
+  });
+
+  it("re-rodar o after-humanizer com verify ok libera o selo; prepare apaga o veredito", () => {
+    const files = new Map<string, string>();
+    runAfterHumanizer(ED, { sections: ["main_d1-cards"] }, rsDeps(untouchedVerify, existing, files).deps);
+    runAfterHumanizer(ED, { sections: ["main_d1-cards"] }, rsDeps((s) =>
+      s.endsWith("verify-scoped-humanization.ts") ? { stdout: JSON.stringify({ untouchedTargets: [], unexpectedChanges: [] }) } : undefined,
+    existing, files).deps);
+    assert.equal(runSeal(ED, { reason: "r", sections: ["main_d1-cards"] }, rsDeps(() => undefined, existing, files).deps).exit, 0);
+
+    const files2 = new Map<string, string>();
+    runAfterHumanizer(ED, { sections: ["main_d1-cards"] }, rsDeps(untouchedVerify, existing, files2).deps);
+    runPrepare(ED, rsDeps(() => undefined, existing, files2).deps);
+    assert.equal(files2.has(join(ED, VERIFY_STATE)), false);
+  });
+
+  it("seção fora do escopo do selo não é barrada; veredito ilegível lança (CLI vira exit 6)", () => {
+    assert.deepEqual(unprovenSealSections({ verdict: "untouched", sections: ["main_d1", "main_d2"], untouched_targets: ["main_d2"] }, ["main_d1"]), []);
+    const files = new Map([[join(ED, VERIFY_STATE), "{nao-json"]]);
+    const { deps, calls } = rsDeps(() => undefined, existing, files);
+    const orig = { log: console.log, error: console.error };
+    console.log = () => {};
+    console.error = () => {};
+    try {
+      assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r"], deps), 6);
+      assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r", "--unproven-ok"], rsDeps(() => undefined, existing).deps), 6);
+    } finally {
+      console.log = orig.log;
+      console.error = orig.error;
     }
     assert.equal(calls.length, 0);
   });
