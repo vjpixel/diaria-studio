@@ -62,7 +62,7 @@ import {
   type PrCreateClaimResult,
 } from "./lib/pr-create-claim-check.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
-import { assessGithubClaims, endedSessionsFromLifecycle } from "./lib/github-claim-marker.ts";
+import { assessGithubClaims, endedSessionsFromLifecycle, githubClaimedByOther } from "./lib/github-claim-marker.ts";
 import {
   isIssueClaimedByOther,
   liveWorktreeClaimSessionId,
@@ -175,14 +175,21 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
 });
 
 /**
- * Claim ativa (já ordenada por `compareClaims`) de uma sessão fora de
- * `ownIds` que vence a mais antiga das próprias, ou `null`. Mesma regra do
- * `claimedByOther` de `assessGithubClaims`, com mais de uma identidade própria.
+ * Aviso de identidades divergentes (#15204): a claim de worktree viva conta
+ * como própria mesmo quando o `session_id` do payload é outro. Isso é o que
+ * deixa passar a sessão que trocou de id (fork, `/clear`, resume), mas também
+ * uma sessão alheia que rode `gh pr create` dentro do worktree de outra. Não
+ * nega (o caso legítimo existe e o `block-worktree-alien-commit.mjs` já barra
+ * o commit alheio ali); só deixa a divergência à vista. `null` quando as duas
+ * identidades não existem ou são iguais.
  */
-export function githubClaimedByOther<T extends { sessionId: string }>(active: readonly T[], ownIds: readonly string[]): T | null {
-  const ownIdx = active.findIndex((c) => ownIds.includes(c.sessionId));
-  const before = ownIdx < 0 ? active : active.slice(0, ownIdx);
-  return before.find((c) => !ownIds.includes(c.sessionId)) ?? null;
+export function idDivergenceWarning(fromEnv: string | null, fromClaim: string | null): string | null {
+  if (!fromEnv || !fromClaim || fromEnv === fromClaim) return null;
+  return (
+    `[#15204] a sessão desta PR (${fromEnv}, do payload) não é a dona da claim de worktree viva do checkout (${fromClaim}), ` +
+    "e as duas contam como próprias na conferência de claims. Se esta sessão não é continuação daquela (fork, /clear, resume), " +
+    "o worktree é de outra sessão: não abra a PR daqui."
+  );
 }
 
 /**
@@ -263,7 +270,9 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
       }
       lookups.push({ issue, holders, errors });
     }
-    return decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource, ownSessionIds: ownIds });
+    const decided = decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource, ownSessionIds: ownIds });
+    const divergence = idDivergenceWarning(fromEnv, fromClaim);
+    return divergence ? { deny: decided.deny, warn: [...decided.warn, divergence] } : decided;
   } catch (e) {
     return { deny: [], warn: [`[#15122] claims das issues da PR não conferidas (${(e as Error).message.slice(0, 200)})`] };
   }

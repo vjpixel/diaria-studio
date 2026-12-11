@@ -151,7 +151,10 @@ describe("checkPrClaims: cenário do incidente (#15122)", () => {
         fetchComments: () => [claimComment(OVERNIGHT)],
       }),
     );
-    assert.deepEqual(r, { deny: [], warn: [] });
+    assert.deepEqual(r.deny, []);
+    // #15204: passa, mas com a divergência dos ids à vista.
+    assert.equal(r.warn.length, 1, JSON.stringify(r.warn));
+    assert.match(r.warn[0], /#15204/);
   });
 
   it("dois ids próprios não escondem uma terceira sessão que segura a issue", () => {
