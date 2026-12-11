@@ -16,7 +16,8 @@
  *     apagado pelo próprio timer no fim. `--dry-run` só imprime o plano.
  *   npx tsx scripts/youtube-post-comment.ts --run --job DIR
  *     O que o timer roda: tenta a cada 5 min por 1 h depois do `--at`; postado
- *     (ou já existente) → aviso `acao` para fixar; falha → aviso `urgente`.
+ *     (ou já existente) → e-mail para fixar, sem issue (#15246; se o e-mail
+ *     falhar, alarme `acao`); falha → alarme `urgente` (issue + e-mail).
  *   npx tsx scripts/youtube-post-comment.ts --video ID --text-file ARQ --run-now
  *     Comenta agora (mesma conferência e o mesmo aviso), sem timer.
  *
@@ -35,11 +36,13 @@ import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { sendPushNotification } from "./lib/push-notify.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, type YouTubeCredentials } from "./lib/diaria/youtube-upload.ts";
 import {
   YT_COMMENT_JOB_FILE,
   buildSystemdRunArgs,
   buildYouTubeCommentJob,
+  deliverYouTubeCommentNotice,
   isYouTubeCommentJobDir,
   parseYouTubeCommentJob,
   runYouTubeCommentJob,
@@ -80,8 +83,15 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null): Promise<nu
     console.log(JSON.stringify({ video_id: job.video_id, outcome: r.outcome, comment_id: r.commentId ?? null, attempts: r.attempts, reason: r.reason ?? null }, null, 2));
   }
   try {
-    const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...notice }, { cwd: ROOT });
-    if (res.issue?.action === "failed") console.error(`[aviso] aviso ao editor não entregue (issue): ${notice.subject}`);
+    const d = await deliverYouTubeCommentNotice(notice, {
+      sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
+      notify: async (n) => {
+        const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
+        return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
+      },
+    });
+    if (d.via === "alarme" && d.emailError) console.error(`[aviso] e-mail ao editor não saiu (${d.emailError}); aviso foi para o alarme`);
+    if (d.via === "alarme" && !d.ok) console.error(`[aviso] aviso ao editor não entregue (issue: ${d.error ?? "?"}): ${notice.subject}`);
   } catch (e) {
     console.error(`[aviso] aviso ao editor falhou: ${(e as Error).message} — ${notice.subject}`);
   }
@@ -140,7 +150,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   const job = buildYouTubeCommentJob({ videoId, text, at, now });
   const jobDir = join(values["jobs-root"] ? resolve(values["jobs-root"]) : DEFAULT_JOBS_ROOT, youtubeCommentJobName(job));
-  const args = buildSystemdRunArgs({ job, jobDir, root: ROOT, nodePath: process.execPath });
+  const args = buildSystemdRunArgs({ job, jobDir, root: ROOT, nodePath: process.execPath, path: process.env.PATH });
   if (flags.has("dry-run")) {
     console.log(JSON.stringify({ dry_run: true, job, job_dir: jobDir, systemd_run: ["systemd-run", ...args] }, null, 2));
     return 0;

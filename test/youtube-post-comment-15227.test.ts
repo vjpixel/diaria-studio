@@ -89,7 +89,7 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.equal(r.commentId, "Ugx-novo");
     assert.equal(r.attempts, 3);
     assert.equal(calls.filter((c) => c.startsWith("POST") && c.includes("commentThreads")).length, 1, "um insert só");
-    assert.equal(r.notice.severity, "acao");
+    assert.equal(r.notice.channel, "email");
     assert.match(r.notice.subject, /Fixar/);
     assert.match(r.notice.body, /fixe pelo app/);
     assert.match(r.notice.body, new RegExp(TEXT.replace(/[.?/]/g, "\\$&")));
@@ -101,7 +101,7 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.equal(r.outcome, "already");
     assert.equal(r.commentId, "Ugx-velho");
     assert.ok(!calls.some((c) => c.startsWith("POST") && c.includes("commentThreads")), calls.join("\n"));
-    assert.equal(r.notice.severity, "acao");
+    assert.equal(r.notice.channel, "email");
   });
 
   it("vídeo que nunca fica público: desiste no fim da janela de 1 h com aviso URGENTE", async () => {
@@ -111,7 +111,7 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.match(r.reason!, /ainda não público/);
     assert.match(r.reason!, /janela/);
     assert.equal(r.attempts, YT_COMMENT_WINDOW_MS / YT_COMMENT_RETRY_INTERVAL_MS + 1, "uma tentativa a cada 5 min, do horário até o fim da janela");
-    assert.equal(r.notice.severity, "urgente");
+    assert.equal(r.notice.channel, "urgente");
     assert.match(r.notice.subject, /NÃO saiu/);
     assert.match(r.notice.body, /Comente e fixe à mão/);
   });
@@ -122,7 +122,7 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.equal(r.outcome, "failed");
     assert.equal(r.attempts, 1);
     assert.match(r.reason!, /force-ssl/);
-    assert.equal(r.notice.severity, "urgente");
+    assert.equal(r.notice.channel, "urgente");
   });
 
   it("5xx no insert tenta de novo; o canal de outro token é fatal", async () => {

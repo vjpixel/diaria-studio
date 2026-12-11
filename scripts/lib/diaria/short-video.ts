@@ -1485,6 +1485,28 @@ export function instagramAccountKey(authorPage: string | null): InstagramAccount
   return authorPage ?? INSTAGRAM_ENV_ACCOUNT_KEY;
 }
 
+/**
+ * #15246: username do Instagram de cada conta que o Worker conhece. A chave
+ * de `instagram_author_page` é o slug de uma PÁGINA do Facebook, não o
+ * username: `diaria` (e a autora `null`, a conta do env) publica como
+ * `@diar.ia.br`; a coincidência de `vjpixel` com `@vjpixel` é só o caso fácil.
+ */
+export const INSTAGRAM_USERNAME_BY_ACCOUNT: Readonly<Record<WorkerInstagramAccount, string>> = {
+  diaria: INSTAGRAM_CHROME_ROUTE.authorUsername,
+  vjpixel: "vjpixel",
+};
+
+/**
+ * Pure (#15246): username do Instagram da autora do Reels, ou `null` quando a
+ * página não é uma conta conhecida (nada a comparar: o slug não é username).
+ */
+export function instagramAuthorUsername(authorPage: string | null): string | null {
+  const key = instagramAccountKey(authorPage);
+  return Object.prototype.hasOwnProperty.call(INSTAGRAM_USERNAME_BY_ACCOUNT, key)
+    ? INSTAGRAM_USERNAME_BY_ACCOUNT[key as WorkerInstagramAccount]
+    : null;
+}
+
 /** #11355: como o vídeo do Reels chega à Meta. */
 export type InstagramReelUploadRoute = "video_url" | "rupload";
 
