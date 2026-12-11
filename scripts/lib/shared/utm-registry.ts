@@ -629,10 +629,13 @@ export const NEXTAGS_EDICAO_UTM = {
 } as const;
 
 /**
- * #15001: comentário com palavra-chave (`QUIZ`, `AULA`) num post do Instagram
- * vira DM da NexTags com o link do quiz ou da aula. O TikTok tem link e emissor
- * prontos, mas em 07/12/2026 o painel da NexTags só automatizava comentário do
- * Instagram (#15049): o emissor de TikTok não recebe clique até isso mudar. Um emissor por
+ * #15001: palavra-chave (`QUIZ`, `AULA`) vira DM da NexTags com o link do quiz
+ * ou da aula. No Instagram (@vjpixel) vale por comentário num post ou por DM;
+ * no TikTok (@diar.ia.br) só por DM, porque o painel não automatiza comentário
+ * do TikTok (#15049). Desde 10/12/2026 (#15217) os fluxos "QUIZ por canal" e
+ * "AULA por canal" do AI Hub escolhem o link pela condição `Canal atual É
+ * TikTok`: ramo TikTok com `utm_source=tiktok`, ramo "senão" (Instagram,
+ * webchat e demais) com `utm_source=instagram`. Um emissor por
  * palavra e por rede: `utm_source` é a rede, `utm_medium` o mesmo `nextags` do
  * #14918 e `utm_campaign` a palavra, para o clique não colapsar com a captação
  * nem com a mensagem "edição". O link mora no painel da NexTags: o editor cola o
@@ -1262,19 +1265,21 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
   ...NEXTAGS_KEYWORD_SOURCES.flatMap((source) =>
     (Object.keys(NEXTAGS_KEYWORD_LINKS) as NextagsKeyword[]).map((keyword) => ({
       id: `${source}-nextags-${keyword}-15001`,
-      label: `${source} — DM da NexTags ao comentário ${keyword.toUpperCase()} (${NEXTAGS_KEYWORD_LINKS[keyword].path})`,
+      label: `${source} — DM da NexTags à palavra-chave ${keyword.toUpperCase()} (${NEXTAGS_KEYWORD_LINKS[keyword].path})`,
       source,
       medium: NEXTAGS_KEYWORD_MEDIUM,
       campaignPattern: NEXTAGS_KEYWORD_LINKS[keyword].campaign,
       originFile: "scripts/lib/shared/latest-edition-redirect.ts",
       description:
-        `Link que a automação de comentário da NexTags manda por DM a quem comenta ${keyword.toUpperCase()} num post (#15001): ` +
+        (source === "tiktok"
+          ? `Link que o fluxo "${keyword.toUpperCase()} por canal" da NexTags (ramo TikTok) manda por DM a quem envia ${keyword.toUpperCase()} na DM do @diar.ia.br no TikTok (#15001, #15217): `
+          : `Link que a NexTags manda por DM a quem comenta ${keyword.toUpperCase()} num post ou envia a palavra na DM (#15001; ramo "senão" do fluxo "${keyword.toUpperCase()} por canal", #15217): `) +
         `diar.ia.br${NEXTAGS_KEYWORD_LINKS[keyword].path}. O link mora no painel da NexTags; \`nextagsKeywordLink\` monta a URL. ` +
         (keyword === "quiz"
           ? "Leva ao quiz, não ao cadastro da diária; o quiz repassa as UTMs ao link da aula."
           : "Leva à inscrição da aula (formulário do Kit dos cursos, que recebe a URL com as UTMs no referrer), não ao cadastro da diária.") +
         (source === "tiktok"
-          ? " Sem automação de comentário do TikTok no painel da NexTags em 07/12/2026 (#15049): link pronto, ainda sem DM que o entregue."
+          ? " Sem automação de comentário do TikTok no painel (#15049): o post pede a palavra na DM. Ramo TikTok ainda sem teste com DM real (#15217)."
           : ""),
       status: "ativo" as const,
       noSignupExpected: true as const,
