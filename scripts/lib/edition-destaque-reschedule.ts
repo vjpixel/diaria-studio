@@ -4,8 +4,10 @@
  * Threads) e post agendado do Facebook.
  *
  * Invariante (#6702): o agendamento antigo só é removido depois de o novo
- * estar confirmado. Se a remoção do antigo falhar com ele comprovadamente
- * vivo, o novo é desfeito. Em estado ambíguo nada é apagado.
+ * estar confirmado. Na fila do Worker, se a remoção do antigo não for
+ * confirmada e não houver prova de que ele foi cancelado sem disparar
+ * (tombstone), o novo é desfeito (#15275): publicar duas vezes é pior que
+ * reagendar à mão. No Facebook, em estado ambíguo nada é apagado.
  *
  * O payload do novo enqueue é a PRÓPRIA entry lida do `GET /list` (preserva
  * `document_url`, `webhook_target`, `first_comment` etc.). Posts recebem uma
@@ -138,6 +140,28 @@ function assertStillSafe(m: Move, now: Date): void {
 /** O `GET /list` devolve tombstones (`cancelled: true`): contam como ausentes. */
 const isLive = (i: QueueListItem): boolean => i.cancelled !== true;
 
+/**
+ * Estado do antigo depois de um cancel sem `cancelled` (#15275). Só
+ * `cancelled_without_firing` (tombstone no /list) autoriza manter o novo.
+ */
+async function describeOldAfterRefusedCancel(
+  res: ConditionalCancelResult,
+  oldKey: string,
+  deps: RescheduleDeps,
+): Promise<string> {
+  if (res.outcome === "refused") {
+    return `recusado pelo Worker (${res.reason}): já disparou, está disparando ou terminou ambíguo`;
+  }
+  let item: QueueListItem | undefined;
+  try {
+    item = (await deps.listQueue()).find((i) => i.key === oldKey);
+  } catch (e) {
+    return `em estado desconhecido (/list falhou: ${(e as Error).message})`;
+  }
+  if (!item) return "fora da fila sem tombstone (pode ter disparado)";
+  return isLive(item) ? "segue na fila" : "cancelled_without_firing";
+}
+
 async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | undefined, deps: RescheduleDeps): Promise<void> {
   const oldKey = queued.key;
   const { key: _k, created_at: _c, retry_count: _r, cancelled: _x, ...rest } = queued;
@@ -168,23 +192,26 @@ async function moveWorker(m: Move, queued: QueueListItem, parentAt: string | und
   // Em post, `not_found` é ambíguo (ver worker-queue-client.ts) e vale o que o /list disser.
   const removed = res.outcome === "cancelled" || (res.outcome === "not_found" && rest.action === "comment");
   if (!removed) {
-    // Só desfaz o novo se o antigo comprovadamente segue vivo (listQueue lança se não der pra saber).
-    let alive: boolean;
-    try {
-      alive = (await deps.listQueue()).some((i) => i.key === oldKey && isLive(i));
-    } catch (e) {
-      throw new Error(
-        `ATENÇÃO ${label(m.entry)}: cancel do antigo sem confirmação (${res.outcome}) e /list falhou (${(e as Error).message}). ` +
-          `Podem existir 2 entries: antiga ${oldKey}, nova ${newKey}.`,
-      );
-    }
-    if (alive) {
+    // #15275: o novo só fica se o antigo comprovadamente NÃO disparou, e a única
+    // prova disso é o tombstone (`cancelled: true`) no /list. `refused` quer dizer
+    // que o DO já disparou, está disparando ou terminou ambíguo; entry ausente é o
+    // que o cron deixa depois de disparar (fire.ts apaga o KV). Nos dois casos,
+    // e quando o /list falha, manter o novo pode publicar o mesmo post duas vezes.
+    const oldState = await describeOldAfterRefusedCancel(res, oldKey, deps);
+    if (oldState !== "cancelled_without_firing") {
       const undo = await deps.cancel(newKey);
+      if (undo.outcome !== "cancelled") {
+        // `send_unknown` no registro barra a re-execução (planDestaqueReschedule).
+        const reason =
+          `cancel do antigo sem confirmação (${res.outcome}; antigo ${oldState}) e o novo (${newKey}) ` +
+          `NÃO foi desfeito (${undo.outcome}); conferir a fila e remover uma das entries à mão (antiga: ${oldKey}).`;
+        deps.record({ ...m.entry, status: "send_unknown", reason });
+        throw new Error(`ATENÇÃO ${label(m.entry)}: ${reason}`);
+      }
       throw new Error(
-        `${label(m.entry)}: não deu pra remover o agendamento antigo (${res.outcome}). ` +
-          (undo.outcome === "cancelled"
-            ? `O novo foi desfeito; confira no GET /list se o antigo (${oldKey}) segue na fila.`
-            : `ATENÇÃO: o novo (${newKey}) NÃO foi desfeito (${undo.outcome}) — há 2 entries, remover uma à mão (antiga: ${oldKey}).`),
+        `${label(m.entry)}: não deu pra confirmar a remoção do agendamento antigo (${res.outcome}; antigo ${oldState}). ` +
+          `O novo foi desfeito para não publicar duas vezes. Conferir à mão se o antigo (${oldKey}) saiu ou segue ` +
+          `na fila; se não saiu nem está na fila, reagendar à mão.`,
       );
     }
   }

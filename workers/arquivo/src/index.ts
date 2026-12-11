@@ -74,6 +74,7 @@ import { HUB_REGISTRY, HUB_LASTMOD } from "./hubs/registry.ts"; // #4558 Parte A
 import { HUB_INDEX_HTML, HUB_INDEX_LASTMOD, HUB_NOT_FOUND_HTML } from "./hubs/index-page.generated.ts"; // #5256: página-índice /temas/ + mini-página 404
 import { renderPrivacyPage } from "./render-privacy.ts"; // #5262: /privacidade (pré-requisito da verificação de marca OAuth)
 import { renderAppPage } from "./render-app.ts"; // #5262: /app (a home da newsletter não explica a finalidade do app — reprovação da 1ª verificação)
+import { renderTermsPage } from "./render-terms.ts"; // #15280: /termos (exigido pela auditoria do YouTube API Services)
 import { resolveWorkersDevRedirect } from "../../../scripts/lib/shared/workers-dev-redirect.ts"; // #5097 item D
 
 /**
@@ -674,6 +675,12 @@ export default {
     // finalidade do app"). Mesmo contrato de disponibilidade da /privacidade.
     if (url.pathname === "/app" || url.pathname === "/app/") {
       return htmlResponse(renderAppPage(), 200, { etag: true });
+    }
+    // #15280: Termos de uso. A auditoria do YouTube API Services pede a URL
+    // dos termos e a III.A.1 das Developer Policies pede o link para os Termos
+    // do YouTube. Mesmo contrato de disponibilidade da /privacidade.
+    if (url.pathname === "/termos" || url.pathname === "/termos/") {
+      return htmlResponse(renderTermsPage(), 200, { etag: true });
     }
     // #4909 item 2: arquivo de chave do IndexNow — só casa quando a var
     // está configurada (ver docstring de Env.INDEXNOW_KEY); sem ela, este

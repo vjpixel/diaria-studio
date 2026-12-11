@@ -107,19 +107,77 @@ const listThen = (later: Record<string, unknown>[]) => {
   return async () => (n++ === 0 ? [oldLi] : later) as Awaited<ReturnType<RescheduleDeps["listQueue"]>>;
 };
 
-for (const [name, later] of [
-  ["sumiu do /list", []],
-  ["virou tombstone", [{ ...oldLi, cancelled: true }]],
+test("not_found no cancel do post e antigo virou tombstone: segue", async () => {
+  const { deps, records } = fakeDeps({
+    listQueue: listThen([{ ...oldLi, cancelled: true }]),
+    cancel: async (key) => ({ outcome: "not_found", key }),
+  });
+  await executeDestaqueReschedule(liMoves(), deps);
+  assert.equal(records.length, 1);
+});
+
+/** Cancel do antigo devolve `oldOutcome`; o do novo (desfazer) devolve `undoOutcome`. */
+const cancelOldThen = (
+  oldOutcome: "refused" | "not_found" | "unconfirmed",
+  undoOutcome: "cancelled" | "error" = "cancelled",
+) => {
+  const keys: string[] = [];
+  const cancel: RescheduleDeps["cancel"] = async (key) => {
+    keys.push(key);
+    if (key === "queue:old:li") {
+      if (oldOutcome === "refused") return { outcome: "refused", key, reason: "fired" };
+      if (oldOutcome === "unconfirmed") return { outcome: "unconfirmed", key, body: "{}" };
+      return { outcome: "not_found", key };
+    }
+    return undoOutcome === "cancelled"
+      ? { outcome: "cancelled", key, kvDeleted: true, tombstoned: false }
+      : { outcome: "error", key, error: "HTTP 502" };
+  };
+  return { keys, cancel };
+};
+
+// #15275 — antigo pode ter disparado: manter o novo publicaria o post duas vezes.
+for (const [name, oldOutcome, later] of [
+  ["cancel recusado e antigo sumiu do /list", "refused", []],
+  ["cancel recusado e antigo virou tombstone", "refused", [{ ...oldLi, cancelled: true }]],
+  ["not_found e antigo sumiu do /list", "not_found", []],
+  ["unconfirmed e antigo sumiu do /list", "unconfirmed", []],
 ] as const) {
-  test(`not_found no cancel do post e antigo ${name}: segue`, async () => {
-    const { deps, records } = fakeDeps({
-      listQueue: listThen([...later]),
-      cancel: async (key) => ({ outcome: "not_found", key }),
-    });
-    await executeDestaqueReschedule(liMoves(), deps);
-    assert.equal(records.length, 1);
+  test(`${name}: desfaz o novo e não regrava o registro (#15275)`, async () => {
+    const { keys, cancel } = cancelOldThen(oldOutcome);
+    const { deps, records } = fakeDeps({ listQueue: listThen([...later]), cancel });
+    await assert.rejects(executeDestaqueReschedule(liMoves(), deps), /novo foi desfeito para não publicar duas vezes/);
+    assert.deepEqual(keys, ["queue:old:li", "queue:new:li"]);
+    assert.equal(records.length, 0);
   });
 }
+
+test("cancel sem confirmação e /list falhou: desfaz o novo (#15275)", async () => {
+  let n = 0;
+  const { keys, cancel } = cancelOldThen("not_found");
+  const { deps, records } = fakeDeps({
+    listQueue: async () => {
+      if (n++ === 0) return [oldLi];
+      throw new Error("503");
+    },
+    cancel,
+  });
+  await assert.rejects(executeDestaqueReschedule(liMoves(), deps), /\/list falhou: 503[\s\S]*desfeito/);
+  assert.deepEqual(keys, ["queue:old:li", "queue:new:li"]);
+  assert.equal(records.length, 0);
+});
+
+test("cancel recusado e desfazer o novo falha: registro vira send_unknown (#15275)", async () => {
+  const { cancel } = cancelOldThen("refused", "error");
+  const { deps, records } = fakeDeps({ listQueue: listThen([]), cancel });
+  await assert.rejects(executeDestaqueReschedule(liMoves(), deps), /ATENÇÃO[\s\S]*NÃO foi desfeito/);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, "send_unknown");
+  assert.equal(records[0].scheduled_at, OLD);
+  assert.equal(records[0].worker_queue_key, "queue:old:li");
+  // a re-execução fica barrada até a conferência à mão
+  assert.throws(() => planDestaqueReschedule([records[0]], "d2", "15:00", NOW), /send_unknown/);
+});
 
 test("not_found no cancel do post e antigo ainda vivo: desfaz o novo", async () => {
   const cancelled: string[] = [];
