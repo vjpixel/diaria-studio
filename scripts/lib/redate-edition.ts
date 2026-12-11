@@ -141,14 +141,31 @@ function tokenRegex(aammdd: string): RegExp {
 }
 
 /**
+ * Token AAMMDD com o diretório de mês opcional antes dele (`2612/261210`,
+ * `2612\\261210` escapado em JSON). Grupo 1 = o separador, quando o diretório
+ * de mês veio junto.
+ */
+function tokenWithMonthDirRegex(aammdd: string): RegExp {
+  return new RegExp(`(?<!\\d)(?:${aammdd.slice(0, 4)}([\\\\/]+))?${aammdd}(?!\\d)`, "g");
+}
+
+/**
  * Troca o token AAMMDD `from` por `to`, só quando não está colado a outro
  * dígito (`2612101` e `1261210` ficam). Pure.
+ *
+ * #15210: os caminhos gravados nos arquivos da edição carregam o diretório de
+ * mês (`data/editions/2612/261210/...`) e a pasta vai para o mês de `to`
+ * (`dstDir`). Quando o token vem logo depois do diretório de mês de `from`, o
+ * mês é trocado junto (`2612/261201` → `2611/261130`); senão a virada de mês
+ * deixaria os caminhos apontando para uma pasta que não existe. A contagem
+ * segue sendo de tokens AAMMDD (o mês vai junto com o token, não soma).
  */
 export function replaceEditionToken(text: string, from: string, to: string): { text: string; count: number } {
   let count = 0;
-  const out = text.replace(tokenRegex(from), () => {
+  const toMonth = to.slice(0, 4);
+  const out = text.replace(tokenWithMonthDirRegex(from), (_m, sep: string | undefined) => {
     count++;
-    return to;
+    return sep === undefined ? to : `${toMonth}${sep}${to}`;
   });
   return { text: out, count };
 }
