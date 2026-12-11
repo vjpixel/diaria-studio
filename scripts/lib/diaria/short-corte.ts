@@ -987,18 +987,25 @@ export function withoutCortePublishAuthorization(
  * o vídeo, ou a capa que foi aprovada, não está nesta máquina (cópia do
  * OneDrive atrasada: alarme, nunca derrubada); `changed` quando o arquivo é
  * outro. `reason` em português, para o alarme e para a recusa do
- * `publish-shorts`.
+ * `publish-shorts`. `destinations` (#15322) restringe o vídeo próprio por
+ * destino aos que a execução publica; ausente/`null` confere todos.
  */
 export type CorteContentCheck = { kind: "ok" } | { kind: "missing" | "changed"; reason: string };
 
-export function corteContentCheck(approved: CorteContentFingerprint | undefined, current: CorteContentFingerprint): CorteContentCheck {
+export function corteContentCheck(
+  approved: CorteContentFingerprint | undefined,
+  current: CorteContentFingerprint,
+  destinations?: readonly string[] | null,
+): CorteContentCheck {
   if (!approved) return { kind: "changed", reason: 'a autorização não tem a impressão digital do vídeo e da capa: dê o "pode publicar" de novo' };
   if (current.video_sha256 === null) return { kind: "missing", reason: "vídeo do corte ausente nesta máquina" };
   if (approved.cover_sha256 !== null && current.cover_sha256 === null) return { kind: "missing", reason: "capa aprovada do corte ausente nesta máquina" };
   // #15310: vídeo próprio por destino. Ausente nesta máquina = alarme; outro arquivo, ou destino
   // que ganhou/perdeu vídeo próprio depois do "pode publicar" = mudou.
-  const approvedVideos = approved.videos_sha256 ?? {};
-  const currentVideos = current.videos_sha256 ?? {};
+  // #15322: com `destinations`, só o vídeo próprio dos destinos desta execução conta: o arquivo de
+  // outro destino (já publicado no Neo, que o OneDrive não trouxe) não segura os demais.
+  const approvedVideos = scopeDestinationVideos(approved.videos_sha256, destinations);
+  const currentVideos = scopeDestinationVideos(current.videos_sha256, destinations);
   const missingVideos = Object.keys(currentVideos).filter((k) => currentVideos[k] === null).sort();
   if (missingVideos.length) return { kind: "missing", reason: `vídeo do corte para ${missingVideos.join(", ")} ausente nesta máquina` };
   const changed: string[] = [];
@@ -1008,6 +1015,16 @@ export function corteContentCheck(approved: CorteContentFingerprint | undefined,
   if (changedDests.length) changed.push(`o vídeo de ${changedDests.join(", ")}`);
   if (approved.cover_sha256 !== current.cover_sha256) changed.push("a capa");
   return changed.length ? { kind: "changed", reason: `${changed.join(" e ")} do corte mudou depois do "pode publicar"` } : { kind: "ok" };
+}
+
+/** Pure (#15322): o mapa de vídeo por destino só com os `destinations` (ausente/`null` = todos). */
+function scopeDestinationVideos(
+  videos: Readonly<Record<string, string | null>> | undefined,
+  destinations: readonly string[] | null | undefined,
+): Record<string, string | null> {
+  const all = videos ?? {};
+  if (!destinations) return { ...all };
+  return Object.fromEntries(Object.entries(all).filter(([d]) => destinations.includes(d)));
 }
 
 /**
@@ -1024,8 +1041,8 @@ export function corteTextSha256(spec: CorteSpec): string {
  * `corteContentCheck` confere os arquivos; aqui entra o texto do `corte.json`,
  * que pode ter sido editado à mão sem passar pelas flags.
  */
-export function corteApprovalCheck(spec: CorteSpec, current: CorteContentFingerprint): CorteContentCheck {
-  const files = corteContentCheck(spec.publish_confirmed_content, current);
+export function corteApprovalCheck(spec: CorteSpec, current: CorteContentFingerprint, destinations?: readonly string[] | null): CorteContentCheck {
+  const files = corteContentCheck(spec.publish_confirmed_content, current, destinations);
   if (files.kind !== "ok") return files;
   const approved = spec.publish_confirmed_content?.text_sha256;
   return approved === undefined || approved === corteTextSha256(spec)

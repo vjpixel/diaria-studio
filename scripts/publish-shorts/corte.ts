@@ -29,6 +29,7 @@ import {
   corteApprovalCheck,
   corteAuthorizedDestinations,
   corteContentCheck,
+  corteRevokedDestinations,
   corteTimerDestinationsFor,
   planCorteAuthorizationRestore,
   withCorteCancellation,
@@ -220,7 +221,8 @@ export function syncCorteAuthorizationWithContent(
     // vira `content` quando o arquivo deixa de ser o aprovado — o alarme diz o motivo certo e o
     // --update-scheduled não promete devolver o que não devolve.
     if (spec.publish_revoked_reason_kind !== "plan" || !spec.publish_revoked_content) return spec;
-    const prior = corteContentCheck(spec.publish_revoked_content, corteContentFingerprint(dir, spec));
+    // #15322: só o vídeo próprio dos destinos derrubados conta (o de outro destino não é desta autorização).
+    const prior = corteContentCheck(spec.publish_revoked_content, corteContentFingerprint(dir, spec), corteRevokedDestinations(spec));
     if (prior.kind !== "changed") return spec;
     const { publish_revoked_content: _approved, ...rest } = spec;
     const next: CorteSpec = { ...rest, publish_revoked_at: nowIso, publish_revoked_reason_kind: "content" };
@@ -228,7 +230,8 @@ export function syncCorteAuthorizationWithContent(
     writeFileAtomic(specPath, JSON.stringify(next, null, 2) + "\n");
     return next;
   }
-  const check = corteContentCheck(spec.publish_confirmed_content, corteContentFingerprint(dir, spec));
+  // #15322: só o vídeo próprio dos destinos autorizados conta.
+  const check = corteContentCheck(spec.publish_confirmed_content, corteContentFingerprint(dir, spec), corteAuthorizedDestinations(spec));
   if (check.kind !== "changed") return spec;
   const next = revokeCorteAuthorization(spec, nowIso, check.reason, "content", io);
   writeFileAtomic(specPath, JSON.stringify(next, null, 2) + "\n");
@@ -313,14 +316,30 @@ export function recordCortePublishAuthorization(
   const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
   if (content.video_sha256 === null) throw new Error(`"pode publicar" não gravado: vídeo do corte ausente (${resolveCorteVideo(dir, spec.video)})`);
   // #15310: vídeo próprio de destino ausente também não é aprovado (o timer publicaria o que não existe).
-  const missingVideos = Object.entries(content.videos_sha256 ?? {}).filter(([, h]) => h === null).map(([d]) => d);
+  // #15322: só os destinos que esta autorização cobre; o vídeo ausente de outro destino fica fora
+  // da impressão digital (o sha nunca é null no "pode publicar").
+  const destinations = only ?? [...known];
+  const videos = Object.entries(content.videos_sha256 ?? {});
+  const missingVideos = videos.filter(([d, h]) => h === null && destinations.includes(d)).map(([d]) => d);
   if (missingVideos.length) {
     throw new Error(`"pode publicar" não gravado: vídeo próprio ausente para ${missingVideos.map((d) => `${d} (${resolveCorteVideo(dir, spec.videos?.[d] ?? "?")})`).join(", ")}`);
   }
-  const next = withCortePublishAuthorization(spec, only ?? [...known], content, nowIso);
+  const next = withCortePublishAuthorization(spec, destinations, withoutMissingDestinationVideos(content), nowIso);
   if (!next.changed) return;
   writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
   log(`[ok] corte "${spec.slug}": "pode publicar" gravado em ${specPath} (destinos: ${(corteAuthorizedDestinations(next.spec) ?? []).join(", ")})`);
+}
+
+/**
+ * Puro (#15322): a impressão digital sem o vídeo próprio AUSENTE de algum
+ * destino. Só sai quando o destino está fora da autorização (quem chama já
+ * recusou o ausente dos destinos dela): o "pode publicar" nunca guarda sha
+ * `null` (`parseCorteSpec` recusa).
+ */
+export function withoutMissingDestinationVideos(content: CorteContentFingerprint): CorteContentFingerprint {
+  const { videos_sha256: videos, ...base } = content;
+  const present = Object.entries(videos ?? {}).filter(([, h]) => h !== null);
+  return present.length ? { ...base, videos_sha256: Object.fromEntries(present) } : base;
 }
 
 /** #11912: por que o filho do timer recusou; o timer mapeia para o alarme (`interpretCorteTimerOutput`). */
@@ -344,7 +363,8 @@ export function corteRunAuthorizationError(
   if (!only || !only.length) return { refused: "revoked", reason: "--require-corte-authorization exige --only (os destinos que o timer vai publicar)" };
   const outside = only.filter((d) => !authorized.includes(d));
   if (outside.length) return { refused: "revoked", reason: `destinos fora do "pode publicar" do corte "${spec.slug}": ${outside.join(", ")} (autorizados: ${authorized.join(", ")})` };
-  const check = corteApprovalCheck(spec, content);
+  // #15322: só o vídeo próprio dos destinos desta execução (o --only) conta.
+  const check = corteApprovalCheck(spec, content, only);
   if (check.kind === "ok") return null;
   return { refused: check.kind === "missing" ? "missing-content" : "content-changed", reason: `corte "${spec.slug}": ${check.reason}` };
 }
@@ -428,9 +448,9 @@ function restoreCorteAuthorizationAfterUpdateUnsafe(
   if (content.video_sha256 === null) {
     return { restored: false, reason: `vídeo do corte ausente nesta máquina (${resolveCorteVideo(dir, spec.video)}): rode --publish --confirm-publish onde o vídeo está` };
   }
-  const check = corteContentCheck(spec.publish_revoked_content, content);
+  const check = corteContentCheck(spec.publish_revoked_content, content, plan.destinations);
   if (check.kind !== "ok") return { restored: false, reason: `${check.reason}: dê o "pode publicar" explícito com --publish --confirm-publish` };
-  const next = withCortePublishAuthorization(spec, plan.destinations, content, nowIso);
+  const next = withCortePublishAuthorization(spec, plan.destinations, withoutMissingDestinationVideos(content), nowIso);
   if (next.changed) writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
   log(`[ok] corte "${spec.slug}": "pode publicar" regravado com o plano corrigido (destinos: ${plan.destinations.join(", ")})`);
   return { restored: true, destinations: plan.destinations };
