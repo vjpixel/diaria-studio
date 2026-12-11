@@ -56,6 +56,39 @@ describe("#10597 claudeAuthPreflight", () => {
     assert.doesNotMatch(r.warning ?? "", /ANTHROPIC_API_KEY/);
   });
 
+  // #15263: o `300` autentica por `claude setup-token` (CLAUDE_CODE_OAUTH_TOKEN,
+  // #14435), que o CLI rotula `oauth_token`. Isso é a assinatura: sem aviso.
+  it("oauth_token com CLAUDE_CODE_OAUTH_TOKEN → assinatura, sem aviso (#15263)", () => {
+    const raw = JSON.stringify({ loggedIn: true, authMethod: "oauth_token", apiProvider: "firstParty" });
+    const r = claudeAuthPreflight(asExec(() => raw), BIN, { CLAUDE_CODE_OAUTH_TOKEN: "x" });
+    assert.deepEqual(r, { error: null, warning: null });
+  });
+
+  it("oauth_token sem CLAUDE_CODE_OAUTH_TOKEN → segue avisando #5608 (#15263)", () => {
+    const raw = JSON.stringify({ loggedIn: true, authMethod: "oauth_token", apiProvider: "firstParty" });
+    const r = claudeAuthPreflight(asExec(() => raw), BIN, {});
+    assert.equal(r.error, null);
+    assert.match(r.warning ?? "", /5608/);
+  });
+
+  it("oauth_token com ANTHROPIC_AUTH_TOKEN (gateway, #6714) → segue avisando mesmo com o token de assinatura (#15263)", () => {
+    const raw = JSON.stringify({ loggedIn: true, authMethod: "oauth_token", apiProvider: "firstParty" });
+    const r = claudeAuthPreflight(asExec(() => raw), BIN, { CLAUDE_CODE_OAUTH_TOKEN: "x", ANTHROPIC_AUTH_TOKEN: "y" });
+    assert.match(r.warning ?? "", /5608/);
+  });
+
+  it("api_key com CLAUDE_CODE_OAUTH_TOKEN presente → segue avisando (#15263 não afrouxa a key)", () => {
+    const raw = JSON.stringify({ loggedIn: true, authMethod: "api_key", apiProvider: "firstParty", apiKeySource: "ANTHROPIC_API_KEY" });
+    const r = claudeAuthPreflight(asExec(() => raw), BIN, { CLAUDE_CODE_OAUTH_TOKEN: "x" });
+    assert.match(r.warning ?? "", /5608/);
+  });
+
+  it("oauth_token com provider de terceiro → segue avisando (#15263)", () => {
+    const raw = JSON.stringify({ loggedIn: true, authMethod: "oauth_token", apiProvider: "bedrock" });
+    const r = claudeAuthPreflight(asExec(() => raw), BIN, { CLAUDE_CODE_OAUTH_TOKEN: "x" });
+    assert.match(r.warning ?? "", /5608/);
+  });
+
   it("binário ausente / saída não-JSON → aviso, não bloqueia (fail-soft visível)", () => {
     const enoent = claudeAuthPreflight(asExec(() => { throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }); }), BIN, {});
     assert.equal(enoent.error, null);

@@ -66,6 +66,44 @@ test("replaceEditionToken troca só o token isolado", () => {
   assert.equal(r.count, 2);
 });
 
+test("#15210 replaceEditionToken troca o diretório de mês junto quando o mês vira", () => {
+  const r = replaceEditionToken(
+    'a data/editions/2612/261201/_internal/x.json b "C:\\\\d\\\\editions\\\\2612\\\\261201\\\\y" c edição 261201 d 2612 e 2612/2612010',
+    "261201",
+    "261130",
+  );
+  assert.equal(
+    r.text,
+    'a data/editions/2611/261130/_internal/x.json b "C:\\\\d\\\\editions\\\\2611\\\\261130\\\\y" c edição 261130 d 2612 e 2612/2612010',
+  );
+  // contagem segue sendo de tokens AAMMDD (o mês vai junto, não soma)
+  assert.equal(r.count, 3);
+});
+
+test("#15210 apply na virada de mês deixa os caminhos gravados apontando para a pasta nova", () => {
+  const root = mkdtempSync(join(tmpdir(), "redate-15210-"));
+  try {
+    const editions = join(root, "editions");
+    const src = join(editions, "2612", "261201");
+    mkdirSync(join(src, "_internal"), { recursive: true });
+    writeFileSync(
+      join(src, "_internal", "05-social-concurrent.json"),
+      JSON.stringify({ edition: "261201", out: "data/editions/2612/261201/_internal/05-social.md" }),
+    );
+    const plan = planRedate({ from: "261201", to: "261130", editionsRoot: editions, intentionalErrorsPath: join(root, "nope.jsonl") });
+    assert.deepEqual(plan.blockers, []);
+    assert.equal(plan.dstDir, join(editions, "2611", "261130"));
+    applyRedatePlan(plan);
+    const written = JSON.parse(readFileSync(join(plan.dstDir, "_internal", "05-social-concurrent.json"), "utf8"));
+    assert.equal(written.edition, "261130");
+    assert.equal(written.out, "data/editions/2611/261130/_internal/05-social.md");
+    // o caminho gravado resolve para a pasta que de fato existe
+    assert.ok(existsSync(join(root, written.out.replace(/^data\//, ""), "..")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("countIsoDate conta a data ISO sem dígito colado", () => {
   assert.equal(countIsoDate("2026-12-10 e 2026-12-101 e x2026-12-10", "2026-12-10"), 2);
 });
