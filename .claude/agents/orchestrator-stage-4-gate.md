@@ -191,6 +191,8 @@ O editor dita a mudança em linguagem natural (ex: "muda o título do D2 para X"
 
 **Pedido de dedup da edição (#15127):** `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/`, nunca busca à mão; exit 1 = achado (`violations[]` do JSON, todas warning; #15209), 0 = nada, 2 = falha do comando. Achados ao editor; corte no passo 2 (pool) / passo 4 (destaque D1-D3).
 
+**Mudar a DATA da edição (produzida com o AAMMDD errado): `npx tsx scripts/redate-edition.ts --from {antiga} --to {nova}` (#15129), nunca renomear a pasta à mão.** Sem `--apply` só imprime o plano; com ele limpa o gabarito do É IA? da data antiga no KV, troca a data nos arquivos e renomeia a pasta. `--apply` exige `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` (ou `--skip-kv`, limpando o KV depois). Exit 3 = há voto na data antiga, nada aplicado: decidir sobre os votos com o editor e rodar de novo. Depois do apply, `{AAMMDD}` e `{EDITION_DIR}` passam a ser os novos; seguir os passos que ele imprime (pré-render, `close-poll.ts` da data nova).
+
 **Fluxo:**
 
 0. **Pedido de PESQUISA NOVA, não edição de texto (#4990)** — conteúdo ainda inexistente (ex.: "busca mais 2 tutoriais pro USE MELHOR"): melhor esforço com 1-2 `discovery-searcher` e integração cirúrgica, e **sempre** registrar com `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{o que o editor pediu}"` (→ fallback §4d.1 passo 0, inclusive o `--resolve` quando o editor desiste).
