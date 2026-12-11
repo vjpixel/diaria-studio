@@ -48,6 +48,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
 import {
   evaluateSessionDrift,
   isSessionDriftPending,
@@ -56,6 +57,7 @@ import {
   emptyClaudeSessionDriftAlarmState,
   buildClaudeSessionDriftAlarmEmail,
   claudeSessionDriftFindingKey,
+  claudeSessionDriftCurrentFingerprint,
   type ClaudeSessionProcess,
   type SessionDriftEvaluation,
   type ClaudeSessionDriftAlarmState,
@@ -234,6 +236,17 @@ async function main(): Promise<void> {
     console.log(`${LOG_PREFIX} --dry-run: cursor NÃO avançado.`);
     return;
   }
+
+  // #15333: sem sessão em drift (ou conjunto mudou), a issue antiga descreve
+  // um estado que não existe mais — fecha. Fail-soft: retry na próxima.
+  const closeRes = closeSupersededAlarmIssues(
+    "claude-session-version-drift-alarm",
+    claudeSessionDriftCurrentFingerprint(evaluations),
+    ROOT,
+  );
+  if (!closeRes.listed) console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento adiado.`);
+  for (const n of closeRes.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (drift não reproduz mais).`);
+  for (const n of closeRes.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
 
   saveState(advanceClaudeSessionDriftAlarmState(evaluations, new Date()));
 }
