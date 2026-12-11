@@ -63,6 +63,7 @@ background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:1
 .hint,.res .hint{font-size:13px;color:var(--mute)}
 .res .score{font-family:Georgia,serif;font-weight:700;font-size:clamp(64px,14vw,96px);line-height:1;color:var(--teal);margin:0}
 .res .score small{font-size:.38em;color:var(--mute)}
+.res .comparacao{font-weight:600;color:var(--ink);margin:6px 0 0}
 .res p{margin:14px 0 0;font-size:18px;max-width:60ch}
 .noites{display:grid;gap:14px;margin-top:28px}
 .noite{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:15.5px}
@@ -280,10 +281,28 @@ function montarRodada(usadas = [], nivel = auto){
 }
 
 let historico = [], rodada = [], i = 0, acertos = [];
+// Resultados das outras pessoas (acertos/total/rodadas → quantas), lidos do site ao abrir a página
+// (vjpixel/fluxo-criativo#34). Serve só para "Você foi melhor que XX%": a posição no ranking nunca aparece.
+let distribuicao = null;
+function comparacao(n, total){
+  if (!distribuicao) return "";
+  let outros = 0, piores = 0;
+  for (const [k, c] of Object.entries(distribuicao)){
+    const [a, t, r] = k.split("/").map(Number);
+    if (!(t > 0) || !(c > 0)) continue;
+    outros += c;
+    // Ranking: % de acertos e, no empate, mais rodadas na frente. Empate nos dois não conta como pior.
+    const dif = n * t - a * total;
+    if (dif > 0 || (dif === 0 && r < rodadaN)) piores += c;
+  }
+  const pct = outros ? Math.floor(100 * piores / outros) : 0;
+  return pct > 0 ? `<p class="comparacao">Você foi melhor que ${pct}% das pessoas no quiz.</p>` : "";
+}
 const restantes = () => P.filter(p => !bloqueadas(historico.map(h => h.p.n)).has(p.n)).length;
 // Contagem atual de respostas por pergunta, do site; se falhar, vale a da geração da página.
 try {
   fetch("/quiz/nivel-ia/contagem").then(r => r.ok ? r.json() : null).then(d => {
+    if (d && d.resultados) distribuicao = d.resultados;
     if (!d || !d.contagem) return;
     P.forEach(p => {
       p.r = d.contagem[p.n] || 0;
@@ -409,6 +428,7 @@ function resultado(){
   r.innerHTML = `<div class="res">
       <p class="score">${n} <small>de ${total}</small></p>
       <h2 style="margin-top:14px">${titulo}</h2>
+      ${comparacao(n, total)}
       <p>${texto}</p>
       <div class="card">
         <p class="count" style="margin-bottom:0">Seus acertos em cada área${total > TOTAL ? `, com ${total} respostas` : ""}</p>
