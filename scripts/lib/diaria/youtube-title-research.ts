@@ -41,7 +41,8 @@ export const MAX_RESEARCH_QUERIES = 3;
 /** Quantos títulos de topo entram na contagem de termos do gate. */
 export const TOP_TERMS_SAMPLE = 10;
 
-export type ResearchStatus = "ok" | "no_results" | "skipped" | "error";
+/** `expired`: vídeos de terceiros reduzidos a agregados depois de 30 dias (#15280). */
+export type ResearchStatus = "ok" | "no_results" | "skipped" | "error" | "expired";
 
 export interface ResearchD1 {
   title: string;
@@ -423,7 +424,7 @@ export function researchMatchesD1(research: YouTubeTitleResearch | null, d1: Res
  */
 export function formatGateBlock(research: YouTubeTitleResearch | null): string {
   if (!research) return "⚠️ Pesquisa de títulos no YouTube indisponível (arquivo ausente)";
-  if (research.status === "skipped" || research.status === "error") {
+  if (research.status === "skipped" || research.status === "error" || research.status === "expired") {
     return `⚠️ Pesquisa de títulos no YouTube indisponível (${research.reason ?? research.status})`;
   }
   if (research.status === "no_results") {

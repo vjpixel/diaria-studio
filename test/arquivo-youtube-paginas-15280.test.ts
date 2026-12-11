@@ -7,9 +7,9 @@
  * Privacy Policy, o que é lido e guardado, revogação), a seção do YouTube na
  * página `/app` e a página `/termos` com o link para os Termos do YouTube.
  *
- * Também trava a honestidade da política: enquanto não existir expiração
- * automática do dado do YouTube (item d da #15280), a página não pode
- * prometer exclusão em prazo nenhum.
+ * Também trava a honestidade da política: o prazo declarado (30 dias para o
+ * dado de outros canais) é o que `scripts/expire-youtube-third-party-data.ts`
+ * cumpre (item d da #15280); o dado do canal próprio segue sem prazo.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -51,8 +51,12 @@ describe("#15280 — política de privacidade: seção YouTube", () => {
     assert.match(section, /exclusão/);
   });
 
-  it("não promete prazo de exclusão que o código não cumpre (sem expiração implementada)", () => {
-    assert.match(section, /nenhum desses dados tem exclusão automática/);
+  it("declara a expiração de 30 dias do dado de outros canais, que o código cumpre (#15280 item d)", () => {
+    assert.match(section, /dados de outros canais são apagados 30 dias depois da coleta/);
+    // a amostra versionada saiu do git: a página não pode mais citá-la
+    assert.doesNotMatch(section, /repositório público/);
+    // o dado do canal próprio segue sem prazo; a revogação não promete prazo que nenhum código cumpre
+    assert.match(section, /nosso canal ficam guardados sem prazo automático de exclusão/);
     assert.doesNotMatch(section, /em até \d+ dias/);
   });
 });

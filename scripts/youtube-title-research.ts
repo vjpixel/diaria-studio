@@ -17,6 +17,10 @@
  * SÓ VOCABULÁRIO. Nenhum título é alterado aqui; termo de topo que a fonte não
  * sustenta continua fora do título (#4000, #9383).
  *
+ * Retenção (#15280): no início de cada execução, expira o dado de outros
+ * canais com mais de 30 dias (`scripts/expire-youtube-third-party-data.ts`),
+ * no `data/` que contém a edição. Fail-soft.
+ *
  * Fail-soft: sem credencial, sem cota, sem rede ou sem resultado, grava o
  * arquivo com `status` `skipped`/`error`/`no_results` + `reason`, avisa no
  * stderr e sai 0. A edição nunca para por causa deste passo.
@@ -53,6 +57,7 @@ import { parse as dotenvParse } from "dotenv";
 import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
+import { dataDirFromEditionDir, expireThirdPartyYouTubeDataSoft } from "./expire-youtube-third-party-data.ts";
 import { DIARIA_YOUTUBE_CHANNEL_ID, resolveYouTubeReadCredentials, type YouTubeReadCredentials } from "./lib/diaria/youtube-short-related.ts";
 import { YOUTUBE_API_BASE, defaultYouTubeUploadDeps, refreshYouTubeAccessToken } from "./lib/diaria/youtube-upload.ts";
 import {
@@ -229,6 +234,10 @@ async function main(): Promise<number> {
     return 2;
   }
   const editionDir = resolve(args.values["edition-dir"]);
+  // #15280: antes de coletar, expira o dado de outros canais com mais de 30
+  // dias (todas as edições + benchmark de capas). Fail-soft, nunca para a edição.
+  const dataDir = dataDirFromEditionDir(editionDir);
+  if (dataDir) expireThirdPartyYouTubeDataSoft(dataDir, new Date(), (m) => console.error(m));
   const approvedPath = args.values.approved ? resolve(args.values.approved) : defaultApprovedPath(editionDir);
   const queryOverrides = (args.values.queries ?? "").split("|").map((q) => q.trim()).filter(Boolean);
 

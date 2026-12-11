@@ -21,6 +21,10 @@
  *   data/youtube-capa-benchmark/{AAAA-MM-DD}/thumbs/{videoId}.jpg   (só dos dois grupos)
  *   data/youtube-capa-benchmark/{AAAA-MM-DD}/sheets/{handle-sem-@}.jpg
  * `--no-images` grava só o JSON.
+ * Retenção (#15280): a pasta de cada coleta é apagada depois de 30 dias
+ * (dado de outros canais, YouTube API Services III.E.4.d), pela varredura de
+ * `scripts/expire-youtube-third-party-data.ts`, que este script e a pesquisa
+ * de títulos de cada edição chamam no início.
  *
  * Uso:
  *   npx tsx scripts/youtube-capa-benchmark.ts [--out-dir DIR] [--dotenv PATH] [--no-images]
@@ -41,6 +45,7 @@ import { fileURLToPath } from "node:url";
 import { parse as dotenvParse } from "dotenv";
 import sharp from "sharp";
 import { findUnknownFlags, isMainModule, parseArgs } from "./lib/cli-args.ts";
+import { expireThirdPartyYouTubeDataSoft } from "./expire-youtube-third-party-data.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { DIARIA_YOUTUBE_CHANNEL_ID, resolveYouTubeReadCredentials } from "./lib/diaria/youtube-short-related.ts";
 import { YOUTUBE_API_BASE, defaultYouTubeUploadDeps, refreshYouTubeAccessToken } from "./lib/diaria/youtube-upload.ts";
@@ -275,6 +280,8 @@ async function main(): Promise<number> {
     return 1;
   }
   const now = new Date();
+  // #15280: coleta antiga (mais de 30 dias) sai antes da nova. Fail-soft.
+  expireThirdPartyYouTubeDataSoft(join(ROOT, "data"), now, (m) => console.error(m));
   const outDir = resolve(args.values["out-dir"] ?? join(ROOT, "data", "youtube-capa-benchmark", now.toISOString().slice(0, 10)));
   const thumbsDir = join(outDir, "thumbs");
   const sheetsDir = join(outDir, "sheets");

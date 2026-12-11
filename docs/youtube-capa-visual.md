@@ -9,7 +9,9 @@ um repertório de capas para testar. **Nada aqui muda o padrão do pipeline**
 Coleta reproduzível: `npx tsx scripts/youtube-capa-benchmark.ts` (só leitura
 da YouTube Data API oficial, até 7 unidades de cota por canal, ~84 no total).
 Grava o JSON e, dos canais ok, as miniaturas dos dois grupos e uma folha de
-contato em `data/youtube-capa-benchmark/{data UTC}/`.
+contato em `data/youtube-capa-benchmark/{data UTC}/`. A pasta é apagada 30
+dias depois da coleta (dado de outros canais, YouTube API Services III.E.4.d,
+#15280; `scripts/expire-youtube-third-party-data.ts`).
 
 ## Método
 
