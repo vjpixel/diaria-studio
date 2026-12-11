@@ -707,6 +707,24 @@ _SEM_COORDINATED_CLAIM = re.compile(
     r"\bsem\s+coment[áa]rios?\s+(?:ou|e)\s+$", re.IGNORECASE,
 )
 
+# #15257: relatório real do tick 12:58 BRT de 10/12/2026 — "#15256 aguarda
+# review, #15255 aguarda ... e #15249 aguarda revisão humana do caminho
+# sensível. Cap contínuo 3/3, sem vaga para claim de issue nova neste tick."
+# "sem vaga para claim" é AUSÊNCIA de claim (o cap de PRs barrou a
+# reivindicação), mas tem 2 palavras entre "sem" e "claim", além do limite de
+# `_SEM_CLAIM_MARKER`; a cláusula sem ref herdava a lista que abre a anterior
+# (#15256, que é PR) e o alarme abriu a issue #15257 por fabricação. Lista
+# fechada do substantivo de capacidade + preposição, colada ao keyword:
+# não amplia a janela genérica de "sem" ("sem conflito, claim registrado"
+# continua claim real).
+_SEM_VAGA_CLAIM = re.compile(
+    r"\bsem\s+(?:vagas?|espa[çc]os?|slots?|lugar(?:es)?|capacidade)"
+    r"(?:\s+livres?)?\s+(?:para|pra|p/)\s+"
+    r"(?:(?:nov[oa]s?|outr[oa]s?|mais|uma?)\s+)?$",
+    re.IGNORECASE,
+)
+_SEM_VAGA_CLAIM_WINDOW = 50
+
 
 # #12046: relatório real de 03/11/2026 15:50 UTC descreve uma tentativa
 # recusada e um claim concorrente ativo. Ambos têm keyword + ref, mas não
@@ -739,7 +757,8 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
 
     E (qualquer keyword): nega quando "sem" está colado ao keyword, com no
     máximo 1 palavra no meio (`_SEM_CLAIM_MARKER`) — "permanece sem claim"
-    é ausência de claim (#10563)."""
+    é ausência de claim (#10563). Idem para "sem vaga/espaço/slot para
+    (nova) claim" (`_SEM_VAGA_CLAIM`, #15257): o cap barrou a claim."""
     if _NON_OWN_CLAIM.match(segment, keyword_start):
         return True
     if _ABSENT_CLAIM.match(segment, keyword_start):
@@ -752,6 +771,9 @@ def _is_negated_claim_keyword(segment: str, keyword_start: int, keyword_text: st
         return True
     sem_start = max(0, keyword_start - _SEM_CLAIM_WINDOW)
     if _SEM_CLAIM_MARKER.search(segment[sem_start:keyword_start]):
+        return True
+    vaga_start = max(0, keyword_start - _SEM_VAGA_CLAIM_WINDOW)
+    if _SEM_VAGA_CLAIM.search(segment[vaga_start:keyword_start]):
         return True
     if keyword_text.lower() == "claim":
         antes_start = max(0, keyword_start - _ANTES_CLAIM_WINDOW)
