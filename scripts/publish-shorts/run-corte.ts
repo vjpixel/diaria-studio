@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, parseCorteSpec, type CorteSpec } from "../lib/diaria/short-corte.ts";
-import { corteContentFingerprintFromBytes } from "../lib/diaria/corte-content.ts";
+import { corteContentFingerprintFromBytes, withDestinationVideoHashes } from "../lib/diaria/corte-content.ts";
 import { acquireTimerLock, TIMER_LOCK_HEARTBEAT_MS } from "../lib/diaria/timer-lock.ts";
 import type { ShortsPlanItem } from "./_shared.ts";
 import { corteManualTimerDestinations, registerCorteLockCleanup, corteTimerLockBusyError } from "./run-checks.ts";
@@ -28,6 +28,8 @@ export function authorizeCortePublish(input: {
   file: Buffer;
   /** Bytes da capa já lidos (`readShortCover`), os mesmos que sobem. */
   coverBytes: Buffer | null;
+  /** #15310: sha256 dos bytes do vídeo próprio de cada destino (`corte.json` → `videos`); `null` = ausente. */
+  destinationVideoHashes?: Readonly<Record<string, string | null>>;
   coverUnreadable: string | undefined;
   requireCorteAuth: boolean;
   /** `--only` como veio (o que a autorização grava). */
@@ -38,6 +40,8 @@ export function authorizeCortePublish(input: {
   const { corte, dir } = input;
   // #11912: a impressão digital é dos bytes que esta rodada sobe (o vídeo já lido, a capa do readShortCover).
   const corteContent = corteContentFingerprintFromBytes(input.file, input.coverBytes);
+  // #15310: e o vídeo próprio de cada destino, também dos bytes que a rodada sobe.
+  Object.assign(corteContent, withDestinationVideoHashes(corteContent, input.destinationVideoHashes));
   if (input.requireCorteAuth) {
     // #11912: o filho do timer só confere (autorização presente, cobre o --only, o mesmo plano com que montou
     // título e gancho, vídeo/capa iguais aos aprovados). A recusa sai em JSON: o timer alarma o motivo certo.

@@ -7,7 +7,7 @@
  * não `instagram.ts` porque o gate usa `confirm.ts` e `instagram-confirm.ts`,
  * que importam `instagram.ts` (o ciclo ficaria entre os três).
  */
-import { corteBaseCommand, corteR2Key } from "../lib/diaria/short-corte.ts";
+import { corteBaseCommand, corteDestinationVideoR2Key } from "../lib/diaria/short-corte.ts";
 import { INSTAGRAM_CHROME_ROUTE, type ShortPublishedEntry } from "../lib/diaria/short-video.ts";
 import { r2ObjectHasBody, r2PublicUrl } from "../lib/r2-object-upload.ts";
 import { postToWorkerQueue } from "../lib/worker-queue-client.ts";
@@ -130,7 +130,8 @@ export async function sendInstagramReelItem(
       aammdd,
       videoPath,
       file,
-      ...(corte ? { corteVideoKey: corteR2Key(corte.slug, "video") } : {}),
+      // #15310: com vídeo próprio do Instagram, a chave é a dele (os bytes vêm do contexto do destino).
+      ...(corte ? { corteVideoKey: corteDestinationVideoR2Key(corte, "instagram") } : {}),
     });
     const { source, cover } = await resolveInstagramReelInputs({
       route: choice.route,

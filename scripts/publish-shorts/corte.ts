@@ -17,6 +17,8 @@ import {
   mergeCorteSpec,
   parseCorteCaptionsFile,
   parseCorteInstagramFlags,
+  parseCorteVideoForFlag,
+  stableMapValue,
   CORTE_OVERRIDE_FLAGS,
   CORTE_OVERRIDE_KEYS,
   corteOverrideValue,
@@ -124,6 +126,8 @@ export function prepareCorteRun(input: {
     video,
     ...(captionsPath !== null ? { captions: parseCorteCaptionsFile(readFileSync(captionsPath, "utf8"), captionsPath) } : {}),
     ...parseCorteInstagramFlags({ author: values["instagram-author"], collab: values["instagram-collab"] }),
+    // #15310: vídeo próprio por destino, com o caminho no mesmo formato do --video.
+    ...(values["video-for"] !== undefined ? { videos: parseCorteVideoForFlag(values["video-for"], (p) => corteVideoRef(input.dir, resolve(p))) } : {}),
   });
   if (!merged.ok) throw new Error(merged.error);
   if (input.readOnly) {
@@ -137,9 +141,11 @@ export function prepareCorteRun(input: {
   const nowIso = (input.now ?? (() => new Date()))().toISOString();
   // A spec do arquivo (com a autorização) por baixo, o plano desta rodada por cima.
   let spec: CorteSpec = existing ? { ...existing, ...merged.spec } : merged.spec;
+  // #15310: o --video-for que tirou o último vídeo por destino apaga o campo (o spread manteria o do arquivo).
+  if (merged.spec.videos === undefined) delete spec.videos;
   if (existing && merged.changed.length) {
-    // Outro `--video` é outro conteúdo: a queda não pode ser devolvida pelo --update-scheduled.
-    const kind: CorteRevocationKind = merged.changed.includes("video") ? "content" : "plan";
+    // Outro `--video` (ou `--video-for`) é outro conteúdo: a queda não pode ser devolvida pelo --update-scheduled.
+    const kind: CorteRevocationKind = merged.changed.includes("video") || merged.changed.includes("videos") ? "content" : "plan";
     spec = revokeCorteAuthorization(spec, nowIso, `o plano do corte mudou (${merged.changed.join(", ")})`, kind, input);
   }
   const warningChanged = input.unwatchedDirWarning !== undefined && spec.unwatched_dir_warning !== input.unwatchedDirWarning;
@@ -155,7 +161,7 @@ export function prepareCorteRun(input: {
     input.log(`[ok] corte "${input.slug}": capa copiada para ${join(input.dir, SHORT_COVER_FILE)}`);
   }
   // #11912: só esta rodada trazendo conteúdo (capa, vídeo) confere contra o aprovado.
-  if (coverSrc === null && values["video"] === undefined) return spec;
+  if (coverSrc === null && values["video"] === undefined && values["video-for"] === undefined) return spec;
   return syncCorteAuthorizationWithContent(input.dir, nowIso, input);
 }
 
@@ -288,6 +294,11 @@ export function recordCortePublishAuthorization(
   const specPath = join(dir, CORTE_SPEC_FILE);
   const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
   if (content.video_sha256 === null) throw new Error(`"pode publicar" não gravado: vídeo do corte ausente (${resolveCorteVideo(dir, spec.video)})`);
+  // #15310: vídeo próprio de destino ausente também não é aprovado (o timer publicaria o que não existe).
+  const missingVideos = Object.entries(content.videos_sha256 ?? {}).filter(([, h]) => h === null).map(([d]) => d);
+  if (missingVideos.length) {
+    throw new Error(`"pode publicar" não gravado: vídeo próprio ausente para ${missingVideos.map((d) => `${d} (${resolveCorteVideo(dir, spec.videos?.[d] ?? "?")})`).join(", ")}`);
+  }
   const next = withCortePublishAuthorization(spec, only ?? [...known], content, nowIso);
   if (!next.changed) return;
   writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
@@ -327,6 +338,8 @@ export function corteRunAuthorizationError(
  */
 export function corteRunSpecDrift(fresh: CorteSpec, used: CorteSpec): string[] {
   const drift: string[] = (["title", "hook", "date", "hhmm", "video"] as const).filter((k) => fresh[k] !== used[k]);
+  // #15310: o vídeo por destino também é o plano com que a rodada leu os arquivos.
+  if (stableMapValue(fresh.videos) !== stableMapValue(used.videos)) drift.push("videos");
   // #15224: legenda própria e autora/collabs do Reels também são o plano com que a rodada montou os posts.
   for (const k of CORTE_OVERRIDE_KEYS) if (corteOverrideValue(fresh, k) !== corteOverrideValue(used, k)) drift.push(k);
   return drift;

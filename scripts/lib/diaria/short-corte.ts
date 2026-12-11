@@ -57,6 +57,16 @@ export interface CorteSpec {
   /** Caminho do vertical: relativo à pasta do corte quando está nela (`corteVideoRef`), senão absoluto. */
   video: string;
   /**
+   * #15310: vídeo próprio por destino (id do destino → caminho, no formato de
+   * `video`). A série "IA em 1 minuto" tem uma versão por rede, com finais
+   * diferentes (YouTube "o link tá nos comentários", Instagram "Comenta AULA",
+   * TikTok sem CTA). Destino sem chave usa `video`. Gravado por
+   * `--video-for DESTINO=ARQUIVO[,DESTINO=ARQUIVO]`. Mudar é queda `content`
+   * do "pode publicar", e o sha256 de cada um entra na impressão digital
+   * (`videos_sha256`).
+   */
+  videos?: Record<string, string>;
+  /**
    * #15224: legenda própria por destino (id do destino, ex. `instagram`,
    * `facebook:diaria`, `linkedin_profile`, `threads_profile`, `x`, `tiktok`,
    * `youtube_shorts` = descrição do Short). Substitui a legenda que o plano
@@ -141,6 +151,12 @@ export interface CorteContentFingerprint {
    * autorização. Ausente nas autorizações anteriores (não são conferidas).
    */
   text_sha256?: string;
+  /**
+   * #15310: sha256 do vídeo próprio de cada destino (`CorteSpec.videos`);
+   * `null` = arquivo ausente nesta máquina. Ausente = o corte não tem vídeo
+   * por destino (todos usam `video_sha256`).
+   */
+  videos_sha256?: Record<string, string | null>;
 }
 
 export const CORTE_SPEC_FILE = "corte.json";
@@ -331,6 +347,83 @@ export function corteR2Key(slug: string, kind: "video" | "cover"): string {
   return kind === "video" ? `shorts/cortes/${slug}.mp4` : `shorts/cortes/${slug}-cover.jpg`;
 }
 
+/**
+ * #15310: chave do R2 do vídeo que `destination` sobe no corte. Com vídeo
+ * próprio (`videos[destination]`), objeto próprio
+ * (`shorts/cortes/{slug}--{destino}.mp4`, `:` vira `-`): a chave comum do
+ * corte (`corteR2Key`) carrega o `video` e é reaproveitada pelos outros
+ * destinos, então outros bytes na mesma chave trocariam o vídeo deles.
+ */
+export function corteDestinationVideoR2Key(spec: Pick<CorteSpec, "slug" | "videos">, destination: string): string {
+  if (!spec.videos?.[destination]) return corteR2Key(spec.slug, "video");
+  return `shorts/cortes/${spec.slug}--${destination.replace(/[^a-z0-9_-]/g, "-")}.mp4`;
+}
+
+/**
+ * #15310: destinos que não sobem vídeo próprio (o repost da página reposta o
+ * post do perfil); `videos` com chave deles é recusado.
+ */
+export const CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS: readonly string[] = ["linkedin_page_repost"];
+
+/**
+ * Pure (#15310): `--video-for DESTINO=ARQUIVO[,DESTINO=ARQUIVO]` no formato do
+ * `corte.json`. `resolveRef` transforma o caminho como o `--video`
+ * (`corteVideoRef`). `DESTINO=default` remove o vídeo próprio do destino
+ * (volta ao `video`), e vira `null` no mapa devolvido. Lança com o problema.
+ */
+export function parseCorteVideoForFlag(raw: string, resolveRef: (path: string) => string): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) throw new Error("--video-for vazio: espera DESTINO=ARQUIVO[,DESTINO=ARQUIVO]");
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    const dest = eq > 0 ? part.slice(0, eq).trim() : "";
+    const file = eq > 0 ? part.slice(eq + 1).trim() : "";
+    if (!dest || !file) throw new Error(`--video-for: ${JSON.stringify(part)} não é DESTINO=ARQUIVO`);
+    if (!CAPTION_KEY_RE.test(dest)) throw new Error(`--video-for: ${JSON.stringify(dest)} não é um id de destino`);
+    if (dest in out) throw new Error(`--video-for: destino ${dest} repetido`);
+    out[dest] = file === "default" ? null : resolveRef(file);
+  }
+  return out;
+}
+
+/**
+ * Pure (#15310): o mapa `videos` do corte depois do `--video-for` desta rodada
+ * (a flag vence por destino; `null` remove). Mapa vazio vira `undefined` (o
+ * campo some do `corte.json`).
+ */
+export function mergeCorteVideos(existing: Record<string, string> | undefined, flag: Record<string, string | null> | undefined): Record<string, string> | undefined {
+  if (!flag) return existing;
+  const next: Record<string, string> = { ...(existing ?? {}) };
+  for (const [k, v] of Object.entries(flag)) {
+    if (v === null) delete next[k];
+    else next[k] = v;
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
+/** Pure (#15310): texto estável do mapa (chaves em ordem), para comparar specs e impressões digitais. */
+export function stableMapValue(v: Record<string, unknown> | undefined): string | undefined {
+  if (!v) return undefined;
+  return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+}
+
+/**
+ * Pure (#15310): destinos de `videos` que a config não conhece, ou que não
+ * sobem vídeo. Lista vazia = ok. Quem chama recusa a rodada (como o `--only` e
+ * as `captions` com destino desconhecido): nome errado faria o destino certo
+ * sair com o vídeo padrão em silêncio.
+ */
+export function corteVideosProblems(videos: Readonly<Record<string, string>> | undefined, known: ReadonlySet<string>): string[] {
+  if (!videos) return [];
+  const problems: string[] = [];
+  const unknown = Object.keys(videos).filter((k) => !known.has(k));
+  if (unknown.length) problems.push(`corte.json videos com destino desconhecido: ${unknown.join(", ")} (válidos: ${[...known].join(", ")})`);
+  const forbidden = Object.keys(videos).filter((k) => CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS.includes(k));
+  if (forbidden.length) problems.push(`corte.json videos: ${forbidden.join(", ")} não sobe vídeo (reposta o post do perfil)`);
+  return problems;
+}
+
 /** Horário do corte: explícito, fora do teste de horário do vertical (#10831). */
 export function corteShortTime(hhmm: string): ShortTime {
   return { hhmm, source: "explicit", reason: "corte avulso: horário explícito (--at), fora do teste de horário do vertical (#10831, #11795)" };
@@ -398,14 +491,18 @@ function corteSpecProblems(data: unknown): string[] {
   if (!(str("title") ?? "").trim()) problems.push("title vazio (--title)");
   if (!(str("hook") ?? "").trim()) problems.push("hook vazio (--hook)");
   if (!(str("video") ?? "").trim()) problems.push("video vazio (--video ou --from-drive)");
+  problems.push(...corteVideosShapeProblems(d["videos"])); // #15310
   problems.push(...corteOverrideProblems(d)); // #15224
   // #11912: autorização malformada lança (nunca vira "autorizado", nem some em silêncio).
   const iso = (v: unknown) => typeof v === "string" && !Number.isNaN(Date.parse(v));
   const destList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string" && x.trim() !== "");
   const sha = (v: unknown) => typeof v === "string" && SHA256_RE.test(v);
+  // #15310: o sha de cada vídeo por destino aprovado (nunca null: a autorização recusa vídeo ausente).
+  const videoShas = (v: unknown) =>
+    v === undefined || (!!v && typeof v === "object" && !Array.isArray(v) && Object.entries(v as Record<string, unknown>).every(([k, s]) => CAPTION_KEY_RE.test(k) && sha(s)));
   const fingerprint = (v: unknown) => {
     const c = v as Record<string, unknown> | null;
-    return !!c && typeof c === "object" && sha(c["video_sha256"]) && (c["cover_sha256"] === null || sha(c["cover_sha256"]));
+    return !!c && typeof c === "object" && sha(c["video_sha256"]) && (c["cover_sha256"] === null || sha(c["cover_sha256"])) && videoShas(c["videos_sha256"]);
   };
   const at = d["publish_confirmed_at"];
   const dests = d["publish_confirmed_destinations"];
@@ -520,6 +617,24 @@ export function corteOverrideProblems(d: Record<string, unknown>): string[] {
   return problems;
 }
 
+/**
+ * Pure (#15310): forma do `videos` do `corte.json` (ausente = sem vídeo por
+ * destino). Destino desconhecido para a config só se sabe na rodada
+ * (`corteVideosProblems`).
+ */
+function corteVideosShapeProblems(videos: unknown): string[] {
+  if (videos === undefined) return [];
+  if (!videos || typeof videos !== "object" || Array.isArray(videos)) return ["videos precisa ser um objeto { destino: caminho }"];
+  const entries = Object.entries(videos as Record<string, unknown>);
+  if (!entries.length) return ["videos vazio (sem vídeo por destino, apague o campo)"];
+  const problems: string[] = [];
+  for (const [k, v] of entries) {
+    if (!CAPTION_KEY_RE.test(k)) problems.push(`videos: chave ${JSON.stringify(k)} não é um id de destino`);
+    else if (typeof v !== "string" || !v.trim()) problems.push(`videos.${k} precisa ser o caminho do vídeo`);
+  }
+  return problems;
+}
+
 /** #15224: campos de override do corte, na ordem em que entram no `changed`. */
 export const CORTE_OVERRIDE_KEYS = ["captions", "instagram_author_page", "instagram_collaborators"] as const;
 export type CorteOverrideKey = (typeof CORTE_OVERRIDE_KEYS)[number];
@@ -611,8 +726,8 @@ export function parseCorteInstagramFlags(values: { author?: string; collab?: str
   return out;
 }
 
-/** #15224: flags da CLI que só valem com `--corte` e mudam o plano do corte. */
-export const CORTE_OVERRIDE_FLAGS = ["captions-file", "instagram-author", "instagram-collab"] as const;
+/** #15224: flags da CLI que só valem com `--corte` e mudam o plano do corte. #15310: `--video-for`. */
+export const CORTE_OVERRIDE_FLAGS = ["captions-file", "instagram-author", "instagram-collab", "video-for"] as const;
 
 /** Flags da CLI que alimentam o `corte.json`. */
 export interface CorteFlags {
@@ -627,6 +742,8 @@ export interface CorteFlags {
   instagram_author_page?: string | null;
   /** #15224: `--instagram-collab`. */
   instagram_collaborators?: string[];
+  /** #15310: `--video-for` já lido (`parseCorteVideoForFlag`; `null` remove o destino). */
+  videos?: Record<string, string | null>;
 }
 
 /**
@@ -657,6 +774,9 @@ export function mergeCorteSpec(
     hook: pick(flags.hook) ?? existing?.hook ?? "",
     video: pick(flags.video) ?? existing?.video ?? "",
   };
+  // #15310: vídeo por destino — a flag vence por destino, o resto herda do corte.json.
+  const videos = mergeCorteVideos(existing?.videos, flags.videos);
+  if (videos) candidate.videos = videos;
   // #15224: overrides do corte — a flag vence, senão o que o corte.json já tem.
   for (const k of CORTE_OVERRIDE_KEYS) {
     if (flags[k] !== undefined) (candidate as unknown as Record<string, unknown>)[k] = flags[k];
@@ -668,6 +788,7 @@ export function mergeCorteSpec(
   }
   const keys: (keyof CorteSpec)[] = ["date", "hhmm", "title", "hook", "video"];
   const changed: (keyof CorteSpec)[] = existing ? keys.filter((k) => existing[k] !== candidate[k]) : [...keys];
+  if (existing ? stableMapValue(existing.videos) !== stableMapValue(candidate.videos) : candidate.videos !== undefined) changed.push("videos"); // #15310
   for (const k of CORTE_OVERRIDE_KEYS) {
     const now = corteOverrideValue(candidate, k);
     if (existing ? corteOverrideValue(existing, k) !== now : now !== undefined) changed.push(k);
@@ -759,7 +880,12 @@ export function withCortePublishAuthorization(
       ...withoutCancellation(withoutRevocation(spec)),
       publish_confirmed_at: nowIso,
       publish_confirmed_destinations: next,
-      publish_confirmed_content: { video_sha256: content.video_sha256, cover_sha256: content.cover_sha256, text_sha256: corteTextSha256(spec) },
+      publish_confirmed_content: {
+        video_sha256: content.video_sha256,
+        cover_sha256: content.cover_sha256,
+        text_sha256: corteTextSha256(spec),
+        ...(content.videos_sha256 && Object.keys(content.videos_sha256).length ? { videos_sha256: { ...content.videos_sha256 } } : {}), // #15310
+      },
       ...revocation,
     },
     changed: true,
@@ -813,8 +939,17 @@ export function corteContentCheck(approved: CorteContentFingerprint | undefined,
   if (!approved) return { kind: "changed", reason: 'a autorização não tem a impressão digital do vídeo e da capa: dê o "pode publicar" de novo' };
   if (current.video_sha256 === null) return { kind: "missing", reason: "vídeo do corte ausente nesta máquina" };
   if (approved.cover_sha256 !== null && current.cover_sha256 === null) return { kind: "missing", reason: "capa aprovada do corte ausente nesta máquina" };
+  // #15310: vídeo próprio por destino. Ausente nesta máquina = alarme; outro arquivo, ou destino
+  // que ganhou/perdeu vídeo próprio depois do "pode publicar" = mudou.
+  const approvedVideos = approved.videos_sha256 ?? {};
+  const currentVideos = current.videos_sha256 ?? {};
+  const missingVideos = Object.keys(currentVideos).filter((k) => currentVideos[k] === null).sort();
+  if (missingVideos.length) return { kind: "missing", reason: `vídeo do corte para ${missingVideos.join(", ")} ausente nesta máquina` };
   const changed: string[] = [];
   if (approved.video_sha256 !== current.video_sha256) changed.push("o vídeo");
+  const videoDests = [...new Set([...Object.keys(approvedVideos), ...Object.keys(currentVideos)])].sort();
+  const changedDests = videoDests.filter((k) => approvedVideos[k] !== currentVideos[k]);
+  if (changedDests.length) changed.push(`o vídeo de ${changedDests.join(", ")}`);
   if (approved.cover_sha256 !== current.cover_sha256) changed.push("a capa");
   return changed.length ? { kind: "changed", reason: `${changed.join(" e ")} do corte mudou depois do "pode publicar"` } : { kind: "ok" };
 }
