@@ -7,7 +7,8 @@
  * está defasado do que o auto-updater já reinstalou em disco — o sintoma
  * medido ao vivo em #6875/#6891 que realimentava um ciclo de reinstalação
  * (~30min, ~214MB/ciclo, 4 quebras de cron em ~15h antes do fix mecânico
- * do #6891 Partes A/B). Não repara nada — só nomeia o estado por e-mail.
+ * do #6891 Partes A/B). Não repara nada — só nomeia o estado (alarme via
+ * notifyEditor) e fecha a issue do alarme quando o drift some (#15333).
  *
  * Lógica pura em `scripts/lib/claude-session-version-drift-alarm.ts` — este
  * arquivo é só I/O (`ps` pra enumerar processos + idade, `readlink` de
@@ -33,12 +34,10 @@
  *
  * Estado (idempotência): `data/claude-session-version-drift-alarm/state.json`.
  *
- * Escopo deliberadamente mínimo (#6927 "alarme, sem política"): nenhuma
- * issue GitHub é criada automaticamente (diferente de `node-modules-loop-alarm.ts`,
- * que integra com `alarm-issues.ts`) — o achado aqui não é um bug a
- * rastrear até fechar, é um estado operacional que reaparece toda vez que
- * uma sessão fica velha o bastante, então uma issue reaberta a cada ciclo
- * seria ruído. Só e-mail.
+ * Escopo deliberadamente mínimo (#6927 "alarme, sem política"): o alarme só
+ * nomeia o estado e não repara nada. O achado passa pelo portão `notifyEditor`
+ * (que pode abrir issue) e, quando o drift deixa de reproduzir, a rotina fecha
+ * as issues de alarme superadas via `closeSupersededAlarmIssues` (#15333).
  */
 import { existsSync, readFileSync, mkdirSync, readlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -48,6 +47,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
+import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
 import {
   evaluateSessionDrift,
   isSessionDriftPending,
@@ -56,6 +56,7 @@ import {
   emptyClaudeSessionDriftAlarmState,
   buildClaudeSessionDriftAlarmEmail,
   claudeSessionDriftFindingKey,
+  claudeSessionDriftCurrentFingerprint,
   type ClaudeSessionProcess,
   type SessionDriftEvaluation,
   type ClaudeSessionDriftAlarmState,
@@ -234,6 +235,17 @@ async function main(): Promise<void> {
     console.log(`${LOG_PREFIX} --dry-run: cursor NÃO avançado.`);
     return;
   }
+
+  // #15333: sem sessão em drift (ou conjunto mudou), a issue antiga descreve
+  // um estado que não existe mais — fecha. Fail-soft: retry na próxima.
+  const closeRes = closeSupersededAlarmIssues(
+    "claude-session-version-drift-alarm",
+    claudeSessionDriftCurrentFingerprint(evaluations),
+    ROOT,
+  );
+  if (!closeRes.listed) console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento adiado.`);
+  for (const n of closeRes.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (drift não reproduz mais).`);
+  for (const n of closeRes.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
 
   saveState(advanceClaudeSessionDriftAlarmState(evaluations, new Date()));
 }

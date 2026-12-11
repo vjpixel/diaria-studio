@@ -169,6 +169,13 @@ export function claudeSessionDriftFindingKey(evaluations: readonly SessionDriftE
     .join(",");
 }
 
+/** Pura — fingerprint do achado atual para `closeSupersededAlarmIssues`
+ * (#15333): `null` quando nenhuma sessão está pendente (fecha todas as issues
+ * abertas do alarme), senão a chave do conjunto pendente. */
+export function claudeSessionDriftCurrentFingerprint(evaluations: readonly SessionDriftEvaluation[]): string | null {
+  return evaluations.some(isSessionDriftPending) ? claudeSessionDriftFindingKey(evaluations) : null;
+}
+
 /** Pura — avança o cursor. Fingerprint vazio (`""`) quando não há achado
  * pendente nesta checagem — mesmo padrão de `advanceNodeModulesLoopAlarmState`,
  * re-arma pra próxima ocorrência (`shouldAlarm` abaixo nunca casa `""` contra
