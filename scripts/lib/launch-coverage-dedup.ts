@@ -1,0 +1,185 @@
+/**
+ * lib/launch-coverage-dedup.ts (#15260)
+ *
+ * Cobertura de imprensa de um lançamento que a diar.ia.br já publicou pelo
+ * link OFICIAL. Caso real da 261211: "Claude Ship: Anthropic lança IA que
+ * revisa, corrige e aprova código antes de ele ir ao ar" (exame.com, score 85,
+ * 6º finalista) chegou ao gate 4 depois de
+ * `https://claude.com/resources/articles/introducing-claude-ship` ter saído na
+ * 261125. O Pass-1f (#9249) teria casado os dois pelo nome "Ship" (sinal A1),
+ * mas só olha as últimas `DEFAULT_PAST_WINDOW` (3) edições; a 261125 estava a
+ * 12 edições de distância.
+ *
+ * Aqui a janela é a de `past-editions.md` inteira (35 edições), e por isso o
+ * sinal é bem mais estreito que o A1, para não pegar matéria diferente:
+ *
+ *   1. O item passado é LANÇAMENTO OFICIAL: URL na whitelist de lançamentos
+ *      (`isOfficialLancamentoUrl`, a mesma do `validate-lancamentos.ts`, #160).
+ *   2. O candidato NÃO é do site do fabricante (`isManufacturerUrl`: anúncio,
+ *      changelog, docs, central de ajuda). Post oficial novo é outro anúncio.
+ *   3. NOME DO PRODUTO em comum, como PAR "empresa/marca + nome": token de
+ *      empresa (`EVENT_COMPANY_ALIASES`: Claude, Gemini, ChatGPT...) seguido
+ *      de um nome capitalizado distintivo ("Claude Ship"). O par é lido do
+ *      título publicado e do slug da URL oficial ("introducing-claude-ship").
+ *      Palavra comum isolada ("Mode", "Search") nunca casa sozinha, e o par
+ *      exige o nome capitalizado também no título do candidato.
+ *
+ * Remoção x marcação: remove só quando o candidato fala do lançamento em si
+ * (verbo de anúncio no título/resumo, `hasLaunchVerb`) e a publicação oficial
+ * está dentro de `LAUNCH_COVERAGE_REMOVE_MAX_DAYS`. Sem isso ("Claude Ship
+ * ganha suporte a GitLab", fato novo sobre o mesmo produto), o item fica no
+ * pool marcado para o editor decidir no gate.
+ *
+ * Puro, sem I/O.
+ */
+import { capitalizedNames, EVENT_COMPANY_ALIASES } from "./event-dedup.ts";
+import { hasLaunchVerb, isOfficialLancamentoUrl } from "./launch-heuristics.ts";
+import { isManufacturerUrl } from "./official-domains.ts";
+import { canonicalize } from "./url-utils.ts";
+import type { Article } from "./types/article.ts";
+
+/** Lançamento oficial publicado numa edição passada. */
+export interface PastOfficialLaunch {
+  url: string;
+  title: string;
+  /** AAMMDD da edição que publicou. */
+  aammdd: string;
+}
+
+/**
+ * Distância máxima (dias de calendário) para REMOVER a cobertura. Acima dela
+ * o match só marca: imprensa sobre um lançamento de mais de um mês costuma ser
+ * fato novo (preço, expansão, problema), não o anúncio.
+ */
+export const LAUNCH_COVERAGE_REMOVE_MAX_DAYS = 30;
+
+function norm(s: string): string {
+  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+}
+
+/**
+ * Pares "empresa + nome do produto" do título, normalizados ("claude ship").
+ * O 2º token precisa ser nome capitalizado distintivo do próprio título
+ * (`capitalizedNames`: fora de início de frase, fora da stoplist de empresas,
+ * lugares e termos genéricos como "Code", "Agent", "Pro").
+ */
+export function productNamePairs(title: string): Set<string> {
+  const out = new Set<string>();
+  if (!title) return out;
+  const names = capitalizedNames(title);
+  // Separadores entre as palavras: o par só vale colado por espaço. "Gemini,
+  // Notebook ou Flow?" lista produtos, não nomeia o "Gemini Notebook".
+  const parts = title.replace(/\[[^\]]*\]/g, " ").split(/([^\p{L}\p{N}]+)/u);
+  const ws: string[] = [];
+  const gapAfter: boolean[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1 || !parts[i]) continue;
+    ws.push(parts[i]);
+    gapAfter.push(/^\s+$/.test(parts[i + 1] ?? ""));
+  }
+  for (let i = 0; i < ws.length - 1; i++) {
+    if (!gapAfter[i]) continue;
+    const a = norm(ws[i]);
+    const b = norm(ws[i + 1]);
+    if (!Object.hasOwn(EVENT_COMPANY_ALIASES, a)) continue;
+    if (!/^\p{Lu}/u.test(ws[i + 1]) || !names.has(b)) continue;
+    out.add(`${a} ${b}`);
+  }
+  return out;
+}
+
+/**
+ * Último segmento do path da URL oficial como título em Title Case
+ * ("introducing-claude-ship" → "Introducing Claude Ship"). O slug costuma
+ * trazer o nome do produto em inglês mesmo quando o título publicado veio
+ * traduzido.
+ */
+export function slugAsTitle(url: string): string {
+  try {
+    const seg = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+    return seg
+      .replace(/\.[a-z0-9]+$/i, "")
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
+  } catch {
+    return "";
+  }
+}
+
+/** Pares de produto de um lançamento passado: título publicado + slug da URL. */
+export function pastLaunchPairs(launch: PastOfficialLaunch): Set<string> {
+  return new Set([...productNamePairs(launch.title), ...productNamePairs(slugAsTitle(launch.url))]);
+}
+
+/**
+ * Itens com link OFICIAL de lançamento em `past-editions.md`, nas seções
+ * anteriores a `currentAammdd` (todas as que o arquivo guarda, 35 edições).
+ * Formato da linha: `- {url} — {título}`.
+ */
+export function extractPastOfficialLaunches(md: string, currentAammdd?: string): PastOfficialLaunch[] {
+  const out: PastOfficialLaunch[] = [];
+  for (const section of md.split(/\n(?=## \d{4}-\d{2}-\d{2})/)) {
+    const dm = section.match(/^## \d{2}(\d{2})-(\d{2})-(\d{2})/m);
+    if (!dm) continue;
+    const aammdd = `${dm[1]}${dm[2]}${dm[3]}`;
+    if (currentAammdd && aammdd >= currentAammdd) continue;
+    for (const m of section.matchAll(/^-\s+(https?:\/\/\S+)[^\S\n]+—[^\S\n]+(.+)$/gm)) {
+      const url = m[1].replace(/[.,);]+$/, "");
+      if (!isOfficialLancamentoUrl(url)) continue;
+      out.push({ url, title: m[2].trim(), aammdd });
+    }
+  }
+  return out;
+}
+
+export interface LaunchCoverageMatch {
+  launch: PastOfficialLaunch;
+  /** Par(es) "empresa nome" em comum. */
+  shared: string[];
+  /** `true` = remover; `false` = só marcar para o editor. */
+  removable: boolean;
+}
+
+function aammddToMs(x: string): number | undefined {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(x);
+  if (!m) return undefined;
+  return Date.UTC(2000 + Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+/**
+ * O candidato é cobertura de imprensa de um lançamento oficial já publicado?
+ * Prefere o match removível; sem nenhum, devolve o 1º só-marcação; sem
+ * evidência, `null` (default seguro: mantém).
+ */
+export function findLaunchCoverage(
+  candidate: { url: string; title?: string; summary?: string },
+  launches: ReadonlyArray<PastOfficialLaunch>,
+  currentAammdd?: string,
+): LaunchCoverageMatch | null {
+  const title = candidate.title ?? "";
+  if (!title || launches.length === 0) return null;
+  // Site do fabricante (anúncio, changelog, docs, central de ajuda) não é
+  // cobertura de imprensa: é outro post oficial (#11004, `isManufacturerUrl`).
+  if (isManufacturerUrl(candidate.url)) return null;
+  const pairs = productNamePairs(title);
+  if (pairs.size === 0) return null;
+  const candidateKey = canonicalize(candidate.url);
+  const isLaunchStory = hasLaunchVerb({ url: candidate.url, title, summary: candidate.summary ?? "" } satisfies Article);
+  const currentMs = currentAammdd ? aammddToMs(currentAammdd) : undefined;
+  let weak: LaunchCoverageMatch | null = null;
+  for (const launch of launches) {
+    if (canonicalize(launch.url) === candidateKey) continue; // URL igual é do Pass 1
+    const lp = pastLaunchPairs(launch);
+    const shared = [...pairs].filter((p) => lp.has(p));
+    if (shared.length === 0) continue;
+    const pastMs = aammddToMs(launch.aammdd);
+    const days = currentMs !== undefined && pastMs !== undefined ? (currentMs - pastMs) / 86_400_000 : undefined;
+    const recent = days !== undefined && days >= 0 && days <= LAUNCH_COVERAGE_REMOVE_MAX_DAYS;
+    const match = { launch, shared, removable: isLaunchStory && recent };
+    if (match.removable) return match;
+    weak ??= match;
+  }
+  return weak;
+}
