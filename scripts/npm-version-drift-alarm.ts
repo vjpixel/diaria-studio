@@ -51,7 +51,7 @@ import { execFileSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
 import { closeSupersededAlarmIssues, type CloseSupersededResult } from "./lib/alarm-issues.ts";
@@ -242,7 +242,20 @@ export async function runNpmVersionDriftAlarm(argv: string[], deps: NpmVersionDr
   (deps.saveState ?? ((s) => saveState(s)))(finalState);
 }
 
+/** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/npm-version-drift-alarm.ts",
+  booleans: ["dry-run"],
+  values: ["to", "threshold-days"],
+  numeric: ["threshold-days"],
+};
+
 async function main(): Promise<void> {
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv(ROOT);
   await runNpmVersionDriftAlarm(process.argv.slice(2));
 }
