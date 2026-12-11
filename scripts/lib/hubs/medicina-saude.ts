@@ -76,7 +76,9 @@ const PUBLISHED_DATE = "2026-08-20";
 
 /** `YYYY-MM-DD` estático — dia em que o CORPO foi revisado por último. Nasce
  * igual a `PUBLISHED_DATE` (hub recém-criado, nunca revisado ainda). */
-const UPDATED_DATE = "2026-08-20";
+// 2026-12-11: edição de 08/12 entra em `sourceEditions`; bump pelo PISO de
+// `validateHubContent`, sem seção nova.
+const UPDATED_DATE = "2026-12-08";
 
 /** `matchedHeadlines` vem em NFD antes de normalizar — `countMatching`/
  * `buildLaunchChronologyTable` normalizam pra NFC antes de testar (ver
@@ -148,7 +150,7 @@ export function buildMedicinaSaudeFaq(sources: HubSourceEntry[]): GeoFaqItem[] {
     {
       question: "O que a própria indústria de IA diz sobre a lacuna entre promessa e entrega em saúde?",
       answer:
-        'Em 18 de agosto de 2026, [o presidente-executivo da Anthropic admitiu que o setor de IA não entregou o que prometeu, e que só algo como "curar o câncer" convenceria o público cético](https://diar.ia.br/p/anthropic-so-curar-cancer-convence-publico) [fonte primária](https://exame.com/inteligencia-artificial/para-criador-do-claude-unico-jeito-de-a-ia-convencer-o-publico-e-curar-o-cancer/) — a manchete mais recente do arco, fechando o ciclo aberto pelo primeiro grande investimento em saúde da própria empresa, dez meses antes.',
+        'Em 18 de agosto de 2026, [o presidente-executivo da Anthropic admitiu que o setor de IA não entregou o que prometeu, e que só algo como "curar o câncer" convenceria o público cético](https://diar.ia.br/p/anthropic-so-curar-cancer-convence-publico) [fonte primária](https://exame.com/inteligencia-artificial/para-criador-do-claude-unico-jeito-de-a-ia-convencer-o-publico-e-curar-o-cancer/) — fechando o ciclo aberto pelo primeiro grande investimento em saúde da própria empresa, dez meses antes.',
     },
   ];
 }
@@ -222,7 +224,7 @@ export function getMedicinaSaudeHub(): HubContent {
         paragraphs: [
           'A pesquisa básica abriu o arco em 16 de outubro de 2025: [o modelo Gemma do Google, em colaboração com Yale, gerou uma hipótese original sobre como transformar tumor "frio" — invisível ao sistema imunológico — em tumor "quente", mais receptivo a tratamento, hipótese depois validada em célula viva](https://diar.ia.br/p/google-veo-3-1) [fonte primária](https://blog.google/technology/ai/google-gemma-ai-cancer-therapy-discovery), simulando mais de 4 mil medicamento em amostra de paciente real. Dois meses depois, em 11 de dezembro, [a Microsoft Research apresentou o GigaTIME, modelo que traduz lâmina de patologia comum em mapa de proteína imunológica, aplicado a 14.256 pacientes de 51 hospitais e liberado como código aberto](https://diar.ia.br/p/pesquisa-contra-cancer) [fonte primária](https://www.microsoft.com/en-us/research/blog/gigatime-scaling-tumor-microenvironment-modeling-using-virtual-population-generated-by-multimodal-ai), revelando 1.234 associações clínicas inéditas entre proteína imunológica e biomarcador de câncer.',
           'O lado do risco apareceu logo no início do arco. Em 25 de setembro de 2025, [uma IA conseguiu criar um vírus completamente funcional em laboratório pela primeira vez](https://diar.ia.br/p/ia-cria-vi-rus-funcional-em-laborato-rio) [fonte primária](https://www.washingtonpost.com/opinions/2025/09/25/artificial-intelligence-advance-virus-created/) — avanço que promete acelerar o desenvolvimento de vacina e tratamento, mas que especialistas citados na mesma matéria alertaram poder ser explorado para criar patógeno perigoso, levantando questão de regulamentação que a mesma tecnologia usada contra o câncer também carrega.',
-          'A pesquisa mais concreta em aplicação chegou pela veterinária. Em 17 de março de 2026, [pesquisadores da Universidade de Nova Gales do Sul criaram, com apoio de IA, uma vacina personalizada de mRNA para tratar o câncer da cadela Rosie, mapeando as mutações tumorais específicas do animal em tempo recorde](https://diar.ia.br/p/ia-criou-vacina-de-c-ncer-para-um-cachorro) [fonte primária](https://awesomeagents.ai/news/ai-mrna-vaccine-dog-cancer-rosie/) — caso ainda experimental, descrito como abrindo caminho para protocolo semelhante em medicina humana. A manchete mais recente do arco fecha o ciclo com uma nota de ceticismo vinda de dentro do próprio setor: em 18 de agosto de 2026, [o presidente-executivo da Anthropic admitiu que a indústria de IA não entregou o que prometeu, e que só algo como "curar o câncer" convenceria o público cético](https://diar.ia.br/p/anthropic-so-curar-cancer-convence-publico) [fonte primária](https://exame.com/inteligencia-artificial/para-criador-do-claude-unico-jeito-de-a-ia-convencer-o-publico-e-curar-o-cancer/).',
+          'A pesquisa mais concreta em aplicação chegou pela veterinária. Em 17 de março de 2026, [pesquisadores da Universidade de Nova Gales do Sul criaram, com apoio de IA, uma vacina personalizada de mRNA para tratar o câncer da cadela Rosie, mapeando as mutações tumorais específicas do animal em tempo recorde](https://diar.ia.br/p/ia-criou-vacina-de-c-ncer-para-um-cachorro) [fonte primária](https://awesomeagents.ai/news/ai-mrna-vaccine-dog-cancer-rosie/) — caso ainda experimental, descrito como abrindo caminho para protocolo semelhante em medicina humana. O arco ganha depois uma nota de ceticismo vinda de dentro do próprio setor: em 18 de agosto de 2026, [o presidente-executivo da Anthropic admitiu que a indústria de IA não entregou o que prometeu, e que só algo como "curar o câncer" convenceria o público cético](https://diar.ia.br/p/anthropic-so-curar-cancer-convence-publico) [fonte primária](https://exame.com/inteligencia-artificial/para-criador-do-claude-unico-jeito-de-a-ia-convencer-o-publico-e-curar-o-cancer/).',
         ],
       },
     ],
