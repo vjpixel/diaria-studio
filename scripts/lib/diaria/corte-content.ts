@@ -47,12 +47,17 @@ export function sha256Bytes(bytes: Buffer | null): string | null {
  * (o timer do 300 confere antes de chamar o filho). Capa vazia conta como
  * ausente, como no `readShortCover` do `publish-shorts`.
  */
-export function corteContentFingerprint(dir: string, spec: Pick<CorteSpec, "video">): CorteContentFingerprint {
+export function corteContentFingerprint(dir: string, spec: Pick<CorteSpec, "video" | "videos">): CorteContentFingerprint {
   const cover = join(dir, SHORT_COVER_FILE);
-  return {
+  const fp: CorteContentFingerprint = {
     video_sha256: sha256File(resolveCorteVideo(dir, spec.video)),
     cover_sha256: existsSync(cover) && statSync(cover).size > 0 ? sha256File(cover) : null,
   };
+  // #15310: o vídeo próprio de cada destino entra na impressão digital (o timer confere contra o aprovado).
+  if (spec.videos && Object.keys(spec.videos).length) {
+    fp.videos_sha256 = Object.fromEntries(Object.entries(spec.videos).map(([dest, ref]) => [dest, sha256File(resolveCorteVideo(dir, ref))]));
+  }
+  return fp;
 }
 
 /**
@@ -62,4 +67,18 @@ export function corteContentFingerprint(dir: string, spec: Pick<CorteSpec, "vide
  */
 export function corteContentFingerprintFromBytes(video: Buffer | null, cover: Buffer | null): CorteContentFingerprint {
   return { video_sha256: sha256Bytes(video), cover_sha256: sha256Bytes(cover) };
+}
+
+/**
+ * #15310: a impressão digital com o sha256 do vídeo próprio de cada destino
+ * (já calculado dos bytes que a rodada sobe; `null` = ausente). Mapa vazio ou
+ * ausente devolve a impressão como está (o corte sem vídeo por destino segue
+ * com a forma antiga, a que as autorizações já gravadas têm).
+ */
+export function withDestinationVideoHashes(
+  fp: CorteContentFingerprint,
+  hashes: Readonly<Record<string, string | null>> | undefined,
+): CorteContentFingerprint {
+  if (!hashes || !Object.keys(hashes).length) return fp;
+  return { ...fp, videos_sha256: { ...hashes } };
 }
