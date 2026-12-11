@@ -26,6 +26,7 @@ const STALE: Array<{ re: RegExp; why: string }> = [
   { re: /clarice_rest_failed/, why: "evento do run-log renomeado para clarice_unavailable (#14849)" },
   { re: /\b3 HTTP\/timeout/, why: "exit 3 de API do clarice-correct.ts virou exit 6 (#14849)" },
   { re: /Exit 2\/3\/5 do social/, why: "clarice-correct.ts não emite mais exit 3 (#14849)" },
+  { re: /Exit 2\/3\/5 seguem/, why: "clarice-correct.ts não emite mais exit 3 (#14849); redação do cabeçalho de stage-2-run.ts (#15202)" },
   { re: /inclusive exit 6, é halt/, why: "exit 6 do social é pendência registrada, não halt (#15017)" },
   { re: /exit 3 por timeout/, why: "timeout da Clarice REST sai com exit 6 (#14849)" },
 ];
@@ -41,6 +42,7 @@ describe("prosa do contrato de saída da Clarice REST (#15135)", () => {
     ".claude/skills/diaria-2-escrita/SKILL.md",
     ".claude/agents/orchestrator-stage-2.md",
     ".claude/agents/orchestrator-stage-2-fallback.md",
+    "scripts/stage-2-run.ts",
   ]) {
     it(`${file} não cita o contrato antigo`, () => {
       assert.deepEqual(staleHits(read(file)), []);
@@ -58,6 +60,8 @@ describe("prosa do contrato de saída da Clarice REST (#15135)", () => {
   it("o detector pega cada padrão do contrato antigo", () => {
     assert.equal(staleHits("grava clarice_rest_failed").length, 1);
     assert.equal(staleHits("Exit 2/3/5 do social seguem halt").length, 1);
+    assert.equal(staleHits(" * Exit 2/3/5 seguem HALT (code 2), como na newsletter.").length, 1);
+    assert.equal(staleHits(" * Exit 2/5 seguem HALT (code 2), como na newsletter.").length, 0);
     assert.equal(staleHits("2 sem chave, 3 HTTP/timeout/rede").length, 1);
     assert.equal(staleHits("qualquer falha, inclusive exit 6, é halt (exit 2)").length, 1);
     assert.equal(staleHits("REST exit 6 `clarice_unavailable` (timeout incluído)").length, 0);
