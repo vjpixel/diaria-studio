@@ -19,9 +19,11 @@
 
 import { renderAnalyticsHead } from "../../../scripts/lib/shared/seo-meta.ts"; // #5498: container GTM
 
-const UPDATED_AT = "18 de outubro de 2026";
+const UPDATED_AT = "11 de dezembro de 2026";
 
 const CONTACT_EMAIL = "diariaeditor@gmail.com";
+// #15280: a página /termos (render-terms.ts) usa o mesmo contato.
+export { CONTACT_EMAIL };
 
 export function renderPrivacyPage(): string {
   return `<!doctype html>
@@ -91,6 +93,17 @@ ${renderAnalyticsHead()}
   <li><strong>apoia.se</strong> e <strong>Stripe</strong> — processam contribuições de quem apoia o projeto financeiramente. Não temos acesso aos dados do seu cartão.</li>
 </ul>
 
+<h2 id="youtube">YouTube</h2>
+<p>A diar.ia.br usa os <strong>YouTube API Services</strong> para publicar os vídeos do próprio canal, o <a href="https://www.youtube.com/@diariabr">@diariabr</a>: envio do vídeo, capa, legenda, horário de publicação, título e descrição, playlist e o comentário com o link da edição escrita. O acesso foi autorizado pela conta dona do canal e só age sobre esse canal. Não acessamos a conta de nenhuma outra pessoa no YouTube.</p>
+<ul>
+  <li><strong>O que lemos do nosso canal</strong>: dados dos nossos vídeos (identificador, título, situação da publicação, legendas e comentários), para conferir o que já foi publicado, e estatísticas agregadas do canal pelas YouTube Analytics e Reporting APIs (visualizações, tempo assistido, inscritos ganhos e perdidos, retenção, fontes de tráfego, termos de busca, impressões e taxa de cliques da capa), para decidir a pauta. Os comentários de outras pessoas nos nossos vídeos são lidos só para conferir se o comentário do canal já foi publicado e não são guardados. Não montamos perfil de quem assiste aos vídeos.</li>
+  <li><strong>O que lemos de outros canais</strong>: só dados públicos de vídeos, sem acessar a conta de ninguém. Na pesquisa de títulos, guardamos título, nome do canal, visualizações, duração, idioma e data de publicação; num comparativo ocasional de capas, guardamos título, visualizações, número de inscritos do canal e uma cópia local das miniaturas de vídeos selecionados. Usamos esses dados só internamente, para escolher títulos e capas dos nossos vídeos.</li>
+  <li><strong>Por quanto tempo</strong>: hoje nenhum desses dados tem exclusão automática. Uma amostra datada do comparativo de capas (títulos, visualizações e texto das capas) está no repositório público de código do projeto.</li>
+  <li><strong>Com quem compartilhamos</strong>: com ninguém. Os dados obtidos do YouTube não são vendidos nem cedidos a terceiros.</li>
+</ul>
+<p>O tratamento feito pelo Google segue a <a href="https://policies.google.com/privacy">Política de Privacidade do Google</a>. O uso do YouTube segue os <a href="https://www.youtube.com/t/terms">Termos de Serviço do YouTube</a>.</p>
+<p>O acesso pode ser revogado a qualquer momento na <a href="https://security.google.com/settings/security/permissions">página de permissões da conta Google</a>; revogado, o projeto deixa de conseguir publicar no canal e de ler os dados descritos acima. Pedidos de exclusão dos dados obtidos pelo YouTube e dúvidas: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+
 <h2>Por quanto tempo guardamos</h2>
 <p>Mantemos seu e-mail enquanto você for assinante. Ao cancelar, o endereço é mantido em uma lista de supressão — não para continuar contatando você, mas justamente para garantir que não voltemos a enviar mensagens. Métricas de abertura e clique são conservadas em forma histórica para análise editorial. Os dados técnicos guardados junto do cadastro ficam enquanto você for assinante; o que vai para a Meta passa a ser tratado conforme a política dela.</p>
 
@@ -113,7 +126,7 @@ ${renderAnalyticsHead()}
 <h2>Contato</h2>
 <p>Dúvidas sobre privacidade ou sobre esta política: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
 
-<footer><p><a href="https://diar.ia.br">diar.ia.br</a> · <a href="https://arquivo.diar.ia.br/">Arquivo de edições</a></p></footer>
+<footer><p><a href="https://diar.ia.br">diar.ia.br</a> · <a href="https://arquivo.diar.ia.br/">Arquivo de edições</a> · <a href="https://arquivo.diar.ia.br/termos">Termos de uso</a></p></footer>
 </body>
 </html>`;
 }
