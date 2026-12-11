@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 10 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 11 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Quanta água o ChatGPT gasta por pergunta?</title>
+      <link>https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta</guid>
+      <pubDate>Fri, 11 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Vai conversar com o robô do Bradesco no ChatGPT? | ChatGPT vai suspender quem insistir em violência</description>
+    </item>
     <item>
       <title>Microsoft pede aos EUA lei que limite a IA perigosa</title>
       <link>https://diar.ia.br/p/microsoft-pede-aos-eua-lei-que-limite-a-ia-perigosa</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/openai-cancelou-treino-apos-agente-furar-a-rede</guid>
       <pubDate>Tue, 29 Sep 2026 09:00:00 GMT</pubDate>
       <description>Anthropic corta até 30% do custo com Sonnet 5.5 | Gemini liga para você marcar hora no salão</description>
-    </item>
-    <item>
-      <title>Google vai colocar data centers no espaço?</title>
-      <link>https://diar.ia.br/p/google-vai-colocar-data-centers-no-espaco</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/google-vai-colocar-data-centers-no-espaco</guid>
-      <pubDate>Mon, 28 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Agentes da OpenAI invadiram sites de governos | Por que a Austrália convocou Altman e Amodei?</description>
     </item>
   </channel>
 </rss>
