@@ -49,7 +49,7 @@ import { postToWorkerQueue } from "../lib/worker-queue-client.ts";
 import { resolveShortEntryState } from "../lib/publish-state.ts";
 import { withMissingCoverRecord } from "../lib/diaria/short-cover.ts";
 import { THREADS_PROFILE_DESTINATION, ThreadsTimerGateError } from "../lib/threads-personal-video.ts";
-import { ROOT, shouldUpdateLatestVideoOnPublish, assignShortsDestinationOwners, ownersContextAfterPublish } from "./_shared.ts";
+import { ROOT, shouldUpdateLatestVideoOnPublish, assignShortsDestinationOwners, ownersContextAfterPublish, type ShortsPlanItem } from "./_shared.ts";
 import { uploadCoverOrFallback, type ReelCoverUpload, prepareInstagramChromeStep } from "./instagram.ts";
 import { blockRepostOnProfileFailure, sendLinkedInProfileItem, sendPageRepostStep } from "./linkedin.ts";
 import { defaultGraphDeps, type PublishOutcome, sendFacebookItem } from "./facebook.ts";
@@ -138,6 +138,21 @@ export function readCorteDestinationVideos(dir: string, corte: Pick<CorteSpec, "
     out.set(dest, { path, file, hash: file ? sha256Hex(file) : null, duration: file ? mp4DurationSeconds(file) : null });
   }
   return out;
+}
+
+/**
+ * Puro (#15322): os vídeos próprios AUSENTES dos destinos que o plano desta
+ * rodada envia. Destino fora do plano (fora do `--only`) ou que o plano pula
+ * (`skip_*`: já publicado, sem credencial, atrasado, delegado ao timer) não
+ * entra: o arquivo dele, que o OneDrive pode não ter trazido, não barra os
+ * demais.
+ */
+export function corteMissingDestinationVideos(
+  videos: ReadonlyMap<string, Pick<ShortsDestinationVideo, "path" | "file">>,
+  items: readonly Pick<ShortsPlanItem, "destination" | "action">[],
+): Array<[string, Pick<ShortsDestinationVideo, "path" | "file">]> {
+  const sending = new Set(items.filter((i) => !i.action.startsWith("skip_")).map((i) => i.destination));
+  return [...videos].filter(([d, v]) => !v.file && sending.has(d));
 }
 
 /**
@@ -356,7 +371,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     return 1;
   }
   // #15310: vídeo próprio de destino ausente não publica (nem cai no vídeo padrão em silêncio).
-  const missingDestVideos = [...destinationVideos].filter(([, v]) => !v.file);
+  // #15322: só os destinos que esta rodada envia (plano já com o --only); o arquivo de outro destino não segura os demais.
+  const missingDestVideos = corteMissingDestinationVideos(destinationVideos, plan.items);
   if (missingDestVideos.length) {
     console.error(`publish-shorts: vídeo próprio ausente: ${missingDestVideos.map(([d, v]) => `${d} (${v.path})`).join(", ")}`);
     return 1;

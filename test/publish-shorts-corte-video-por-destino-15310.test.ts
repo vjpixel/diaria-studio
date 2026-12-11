@@ -216,9 +216,10 @@ describe("#15310 sha de cada vídeo no \"pode publicar\"", () => {
 describe("#15310 envio: cada destino sobe os bytes dele", () => {
   const ENV_KEYS = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN", "YOUTUBE_CHANNEL_ID"];
 
-  async function run(spec: CorteSpec, files: Record<string, string>) {
+  // #15322: `planItems` troca o plano (só os destinos do --only, ou um destino pulado).
+  async function run(spec: CorteSpec, files: Record<string, string>, planItems?: ShortsPlanItem[]) {
     const dir = corteDir(spec, files);
-    const items: ShortsPlanItem[] = ["facebook:diaria", "instagram", "youtube_shorts"].map(
+    const items: ShortsPlanItem[] = planItems ?? ["facebook:diaria", "instagram", "youtube_shorts"].map(
       (destination) => ({ destination, mode: "api", action: "publish", caption: "legenda", scheduledAt: null }) as ShortsPlanItem,
     );
     const sent: Record<string, { file: string; hash: string | null; path: string }> = {};
@@ -317,6 +318,22 @@ describe("#15310 envio: cada destino sobe os bytes dele", () => {
     assert.equal(r.code, 1);
     assert.deepEqual(r.sent, {});
     assert.match(r.out.join("\n"), /vídeo próprio ausente: instagram/);
+  });
+
+  it("#15322: vídeo próprio ausente de destino fora do plano (--only) ou pulado não segura os demais", async () => {
+    const spec: CorteSpec = { ...BASE, videos: { youtube_shorts: "sumiu-yt.mp4", tiktok: "sumiu-tt.mp4", instagram: "ig.mp4" } };
+    const publish = (destination: string) => ({ destination, mode: "api", action: "publish", caption: "legenda", scheduledAt: null }) as ShortsPlanItem;
+    const items: ShortsPlanItem[] = [publish("instagram"), { destination: "youtube_shorts", mode: "api", action: "skip_done" }];
+    const r = await run(spec, { "ig.mp4": "mp4-ig" }, items);
+    assert.equal(r.code, 0, r.out.join("\n"));
+    assert.deepEqual(Object.keys(r.sent), ["instagram"]);
+    assert.equal(r.sent["instagram"].file, "mp4-ig");
+    assert.doesNotMatch(r.out.join("\n"), /vídeo próprio ausente/);
+    // O destino do plano com o arquivo ausente continua recusando.
+    const r2 = await run(spec, { "ig.mp4": "mp4-ig" }, [publish("instagram"), publish("tiktok")]);
+    assert.equal(r2.code, 1);
+    assert.deepEqual(r2.sent, {});
+    assert.match(r2.out.join("\n"), /vídeo próprio ausente: tiktok/);
   });
 
   it("destino desconhecido em videos recusa a rodada antes do envio", async () => {

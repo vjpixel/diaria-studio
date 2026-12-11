@@ -49,7 +49,7 @@
  * reescreve o asset se divergir, sem intervenção humana), que TAMBÉM roda
  * este staleness check e alarma sobre a parte que não pode ser mecânica.
  */
-import { collectHubSources } from "./hub-sources.ts";
+import { collectHubSources, hubSiteSlug } from "./hub-sources.ts";
 import type { RawCachedPost } from "./raw-cached-post.ts";
 import type { PublishDateOverridesResult } from "./beehiiv-publish-date.ts";
 import { ENTITY_KEYWORD_PATTERNS, ENTITY_EXCLUDED_EDITIONS, ENTITY_FULLTEXT_SCAN_SINCE } from "./entities/patterns.ts";
@@ -63,6 +63,33 @@ export interface StaleEntityEdition {
   editionSlug: string;
   editionTitle?: string;
   matchedHeadlines: string[];
+}
+
+/**
+ * #15321: formas de slug do SITE que um slug citado à mão (o `editionUrl` de
+ * uma `EntityMention`, uma entrada de `ENTITY_EXCLUDED_EDITIONS`) pode ter.
+ * Desde o #15311 `collectHubSources` devolve `editionSlug` já no slug da
+ * página do site (`hubSiteSlug`), mas as menções commitadas seguem no slug
+ * do ESP: o slug Beehiiv com acento corrompido (`LEGACY_SLUG_CORRECTIONS`,
+ * ex. `alibaba-lanc-a-tre-s-...-32-recordes`) ou o slug Kit sem o corte de
+ * 60 caracteres. Sem a normalização, a edição já presente na página volta
+ * como defasada e o alarme `acao` dispara para nada.
+ *
+ * Devolve o slug cru, a forma Beehiiv (correção histórica) e a forma Kit
+ * (`seoSlug`), sem repetição. A origem do slug citado é desconhecida, por
+ * isso as duas formas: variante a mais só serve a teste de pertença, nunca
+ * vira linha nova.
+ * @pure
+ */
+export function siteSlugVariants(slug: string): string[] {
+  return [...new Set([slug, hubSiteSlug(slug, "beehiiv"), hubSiteSlug(slug, "kit")])];
+}
+
+/** #15321: `siteSlugVariants` de cada slug, num `Set` só (teste de pertença). @pure */
+export function expandToSiteSlugs(slugs: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const s of slugs) for (const v of siteSlugVariants(s)) out.add(v);
+  return out;
 }
 
 export interface FindStaleEntityMentionsResult {
@@ -104,8 +131,10 @@ export function findStaleEntityMentions(
         : collectHubSources(posts, pattern);
     for (const w of entityWarnings) warnings.push(`[${entitySlug}] ${w}`);
 
-    const known = mentionEditionSlugsBySlug[entitySlug] ?? new Set<string>();
-    const excluded = new Set(ENTITY_EXCLUDED_EDITIONS[entitySlug] ?? []);
+    // #15321: `row.editionSlug` é slug do site; menções e exclusões podem
+    // estar no slug do ESP.
+    const known = expandToSiteSlugs(mentionEditionSlugsBySlug[entitySlug] ?? []);
+    const excluded = expandToSiteSlugs(ENTITY_EXCLUDED_EDITIONS[entitySlug] ?? []);
     for (const row of rows) {
       if (known.has(row.editionSlug) || excluded.has(row.editionSlug)) continue;
       stale.push({
@@ -161,7 +190,7 @@ export function computeEntityAlarmCoverage(
     const { rows } = overridesResult !== undefined ? collectHubSources(posts, pattern, overridesResult) : collectHubSources(posts, pattern);
     const matched = new Set(rows.map((r) => r.editionSlug));
     let visible = 0;
-    for (const s of known) if (matched.has(s)) visible++;
+    for (const s of known) if (siteSlugVariants(s).some((v) => matched.has(v))) visible++;
     out.push({ entitySlug, visible, total: known.size });
   }
   return out;

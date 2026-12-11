@@ -4,12 +4,12 @@
  * Cobre `scripts/lib/hub-index-coverage.ts` (função pura de cruzamento) e
  * `scripts/hub-index-coverage.ts` (resolução do relatório mais recente).
  *
- * O último teste (dados reais commitados) usa um guard `existsSync` — o
- * worktree deste agente não tem o junction `data/` (não é rastreado pelo
- * git), então `data/seo/index-status-*.json` não existe aqui. O teste roda
- * de verdade só numa sessão/máquina com o junction presente (ver
- * CLAUDE.md §2b). Todos os outros testes deste arquivo são 100% fixture e
- * não dependem de `data/`.
+ * O último bloco (dados reais commitados) depende de `data/seo/`, que não é
+ * versionado: no CI e em worktree sem a junction ele sai como SKIP
+ * explícito (`t.skip` com o motivo, #15311), nunca como PASS. A metade que
+ * não precisa de `data/` (toda fonte de hub tem página `/p/` no site) roda
+ * sempre, igual local e no CI, em `test/hub-site-slug-15311.test.ts`.
+ * Todos os outros testes deste arquivo são 100% fixture.
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -183,36 +183,58 @@ describe("resolveLatestMainIndexStatusFilename", () => {
   });
 });
 
-describe("dados reais commitados (#4903 — trava de regressão)", () => {
-  test("as URLs de anthropic-claude-sources.generated.json continuam presentes no index-status mais recente", () => {
-    const seoDir = resolve(ROOT, "data", "seo");
-    if (!existsSync(seoDir)) {
-      console.log(
-        "[hub-index-coverage.test] SKIP: data/seo/ ausente neste worktree (sem junction data/ — ver CLAUDE.md §2b). " +
-          "Este teste só roda de verdade numa sessão/máquina com o junction presente.",
-      );
-      return;
-    }
-    const filename = resolveLatestMainIndexStatusFilename(readdirSync(seoDir));
-    if (!filename) {
-      console.log("[hub-index-coverage.test] SKIP: nenhum index-status-YYYY-MM-DD.json em data/seo/.");
-      return;
-    }
-    const indexStatus = JSON.parse(readFileSync(resolve(seoDir, filename), "utf8")) as {
-      date: string;
-      rows: HubIndexStatusRow[];
+/**
+ * Index-status mais recente em `data/seo/`, ou o motivo de não haver um.
+ * `data/` não é versionado: no runner do CI e em worktree sem a junction o
+ * diretório não existe, e o teste abaixo sai como SKIP com esse motivo no
+ * relatório do `node:test` (#15311). Antes era `return` com `console.log`,
+ * contado como PASS: o CI "passava" uma trava que nunca rodou.
+ */
+function loadLatestIndexStatus():
+  | { filename: string; date: string; rows: HubIndexStatusRow[] }
+  | { skip: string } {
+  const seoDir = resolve(ROOT, "data", "seo");
+  if (!existsSync(seoDir)) {
+    return {
+      skip:
+        "data/seo/ ausente (data/ não é versionado: CI e worktree sem junction). " +
+        "A parte que não depende de data/ (toda fonte de hub tem página /p/ no site) roda sempre em test/hub-site-slug-15311.test.ts.",
     };
-    const hubEntries = JSON.parse(
-      readFileSync(resolve(ROOT, "scripts", "lib", "hubs", "anthropic-claude-sources.generated.json"), "utf8"),
-    ) as HubSourceEntry[];
-    const result = crossReferenceHubIndexCoverage(hubEntries, indexStatus.rows, indexStatus.date);
-    // Trava real: nenhuma URL do hub deveria estar "missing" (ausente e já
-    // velha o bastante pra o relatório conhecer) — só "tooRecent" é
-    // aceitável (edição mais nova que a última rodada semanal, #4903).
-    assert.deepEqual(
-      result.missingUrls,
-      [],
-      `${result.missingUrls.length} URL(s) do hub anthropic-claude sumiram do index-status mais recente (${filename}): ${result.missingUrls.join(", ")}`,
-    );
-  });
+  }
+  const filename = resolveLatestMainIndexStatusFilename(readdirSync(seoDir));
+  if (!filename) return { skip: "nenhum index-status-YYYY-MM-DD.json em data/seo/." };
+  const parsed = JSON.parse(readFileSync(resolve(seoDir, filename), "utf8")) as { date: string; rows: HubIndexStatusRow[] };
+  return { filename, date: parsed.date, rows: parsed.rows };
+}
+
+describe("dados reais commitados (#4903 — trava de regressão)", () => {
+  // #15311: vale para TODOS os hubs commitados, não só anthropic-claude. As
+  // 10 "ausências" do anthropic-claude no index-status de 06/12/2026 eram
+  // URLs que o hub linkava com o slug do ESP (redirect 301 do #7280, ou slug
+  // Kit sem o corte de 60 caracteres do site), enquanto o relatório lista o
+  // slug da página. Nenhuma tinha saído do índice.
+  const hubFiles = readdirSync(resolve(ROOT, "scripts", "lib", "hubs")).filter((f) =>
+    f.endsWith("-sources.generated.json"),
+  );
+  for (const file of hubFiles) {
+    test(`as URLs de ${file} estão no index-status mais recente`, (t) => {
+      const latest = loadLatestIndexStatus();
+      if ("skip" in latest) {
+        t.skip(latest.skip);
+        return;
+      }
+      const hubEntries = JSON.parse(
+        readFileSync(resolve(ROOT, "scripts", "lib", "hubs", file), "utf8"),
+      ) as HubSourceEntry[];
+      const result = crossReferenceHubIndexCoverage(hubEntries, latest.rows, latest.date);
+      // Trava real: nenhuma URL do hub deveria estar "missing" (ausente e já
+      // velha o bastante pra o relatório conhecer) — só "tooRecent" é
+      // aceitável (edição mais nova que a última rodada semanal, #4903).
+      assert.deepEqual(
+        result.missingUrls,
+        [],
+        `${result.missingUrls.length} URL(s) de ${file} fora do index-status mais recente (${latest.filename}): ${result.missingUrls.join(", ")}`,
+      );
+    });
+  }
 });
