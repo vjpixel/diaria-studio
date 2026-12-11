@@ -6,18 +6,22 @@ import { copyComparisonTitle, sameContentCopy } from "./lib/content-copy.ts";
  * Dois passes:
  *   1. Contra `past-editions.md` — URL canônica (últimos ~30 dias, #9955);
  *      antes da janela, URL exata contra todo o histórico (past-editions.md
- *      antigo + `02-reviewed.md` das pastas locais, #15183)
+ *      antigo + `02-reviewed.md` das pastas locais + arquivo Beehiiv
+ *      `data/beehiiv-cache/posts`, #15183)
  *      1r. Contra itens CORTADOS pelo editor no Stage 4 das mesmas N edições (#9360)
+ *      1g. Cobertura de imprensa de lançamento já publicado pelo link oficial,
+ *          pelo nome do produto, em todo o past-editions.md (#15260)
  *   2. Dentro da própria lista — URL canônica + similaridade de título
  *
  * Uso:
- *   npx tsx scripts/dedup.ts --articles <articles.json> --past-editions data/past-editions.md [--window 3] [--url-window-days 30] [--title-threshold 0.85] [--out <out.json>]
+ *   npx tsx scripts/dedup.ts --articles <articles.json> --past-editions data/past-editions.md [--window 3] [--url-window-days 30] [--title-threshold 0.85] [--beehiiv-posts-dir data/beehiiv-cache/posts] [--out <out.json>]
  *
  * Input:  array JSON de artigos (cada um com ao menos { url, title? })
  * Output: { kept: Article[], removed: RemovedEntry[] }
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path"; // #15183
 import { isAggregator } from "./lib/aggregators";
 import { isEditoriallyBlocked } from "./lib/editorial-blocklist.ts";
 import { isUrlBlocked } from "./lib/url-blocklist.ts";
@@ -91,6 +95,8 @@ import { unionNewsletterMentions } from "./lib/newsletter-mention-bonus.ts"; // 
 // newsletter_extracted já enriquecido (título real) deve poder clusterizar.
 import { isNonDescriptiveTitle } from "./lib/placeholder-title-guard.ts"; // #10929
 import { findSameEvent, minDistanceByTitle, STRONG_CONCEPT_MAX_DISTANCE_DAYS } from "./lib/event-dedup.ts";
+import { extractBeehiivArchiveUrlsBeforeWindow } from "./lib/beehiiv-archive-urls.ts"; // #15183
+import { extractPastOfficialLaunches, findLaunchCoverage, type PastOfficialLaunch } from "./lib/launch-coverage-dedup.ts"; // #15260
 import { extractEditorRejectedItems, type EditorRejectedItem } from "./lib/editor-rejected-items.ts";
 import { dedupComparisonTitle, proxyNote } from "./lib/placeholder-dedup-title.ts"; // #10641
 
@@ -224,6 +230,11 @@ export function dedup(
   // past-editions.md antigo + 02-reviewed.md das pastas locais) → AAMMDD.
   // Vazio (default, callers legados) = sem bloqueio fora da janela.
   publishedBeforeWindow: Map<string, string> = new Map(),
+  // #15260: lançamentos com link oficial em past-editions.md (todas as seções
+  // antes da edição corrente) e a edição corrente (AAMMDD), que limita a
+  // remoção a lançamento recente. Vazio (default, callers legados) = pass off.
+  pastOfficialLaunches: PastOfficialLaunch[] = [],
+  currentAammdd?: string,
 ): {
   kept: Article[];
   removed: RemovedEntry[];
@@ -711,10 +722,42 @@ export function dedup(
     afterPass1f.push(...afterPass1e);
   }
 
+  // ---- Pass 1g: cobertura de imprensa de lançamento oficial já publicado (#15260)
+  // O Pass-1f só olha `DEFAULT_PAST_WINDOW` edições; o lançamento publicado
+  // pelo link oficial há 2 semanas voltava pela imprensa ("Claude Ship", 261211
+  // × 261125). Sinal estreito (par "empresa + nome do produto") sobre todo o
+  // past-editions.md — ver lib/launch-coverage-dedup.ts. Remove só cobertura
+  // do anúncio recente; fato novo sobre o produto fica marcado para o editor.
+  const afterPass1g: Article[] = [];
+  if (pastOfficialLaunches.length > 0) {
+    let launchCoverageRemoved = 0;
+    for (const art of afterPass1f) {
+      const hit = findLaunchCoverage(art, pastOfficialLaunches, currentAammdd);
+      if (!hit) {
+        afterPass1g.push(art);
+        continue;
+      }
+      const note = `launch-coverage (#15260, ${hit.shared.join(", ")}) de lançamento oficial publicado na edição ${hit.launch.aammdd}: "${hit.launch.title}" (${hit.launch.url})`;
+      if (art.flag === "editor_submitted" || !hit.removable) {
+        afterPass1g.push({ ...art, event_dedup_flagged: art.event_dedup_flagged ?? note });
+        continue;
+      }
+      launchCoverageRemoved++;
+      pushRemoved(removed, art, note);
+    }
+    if (launchCoverageRemoved > 0) {
+      console.error(
+        `dedup Pass-1g (#15260): ${launchCoverageRemoved} artigo(s) removido(s) por cobertura de lançamento oficial já publicado`,
+      );
+    }
+  } else {
+    afterPass1g.push(...afterPass1f);
+  }
+
   // ---- Pass 2: dedup within the current list -----------------------------
   // Sub-pass 2a: group by canonical URL, keep best per group
   const byUrl = new Map<string, Article[]>();
-  for (const art of afterPass1f) {
+  for (const art of afterPass1g) {
     const canon = dedupUrlKey(art.url); // #12592: variantes de idioma caem no mesmo grupo
     const group = byUrl.get(canon) ?? [];
     group.push(art);
@@ -1133,8 +1176,27 @@ async function main() {
     urlWindowDays,
     currentAammdd,
   );
+  // #15183 (decisão do editor, 261210c: "todo o histórico publicado"): as
+  // edições anteriores às pastas locais (2025 até 260416) só existem no
+  // arquivo Beehiiv. Ver lib/beehiiv-archive-urls.ts — só o dedup do Stage 1
+  // consome (candidato a notícia nunca casa com link de rodapé arquivado).
+  const beehiivPostsDir =
+    args["beehiiv-posts-dir"] ?? resolve(editionsDir, "..", "beehiiv-cache", "posts");
+  const archiveUrls = extractBeehiivArchiveUrlsBeforeWindow(beehiivPostsDir, urlWindowDays, currentAammdd);
+  let archiveOnly = 0;
+  for (const [url, aammdd] of archiveUrls) {
+    if (publishedBeforeWindow.has(url)) continue;
+    publishedBeforeWindow.set(url, aammdd);
+    archiveOnly++;
+  }
   console.error(
-    `dedup: ${publishedBeforeWindow.size} URL(s) publicada(s) antes da janela de ${urlWindowDays} dias carregada(s) (#15183)`,
+    `dedup: ${publishedBeforeWindow.size} URL(s) publicada(s) antes da janela de ${urlWindowDays} dias carregada(s) (#15183; ${archiveOnly} só do arquivo Beehiiv em ${beehiivPostsDir})`,
+  );
+
+  // #15260: lançamentos publicados pelo link oficial, em todo o past-editions.md.
+  const pastOfficialLaunches = extractPastOfficialLaunches(pastMd, currentAammdd);
+  console.error(
+    `dedup: ${pastOfficialLaunches.length} lançamento(s) oficial(is) publicado(s) carregado(s) para o Pass-1g (#15260)`,
   );
 
   // #1475: extrair entidades dos "Temas cobertos:" das edições recentes.
@@ -1211,6 +1273,8 @@ async function main() {
     extractPastItemTitles(pastMd, window, currentAammdd),
     destaqueUpgradeEligible,
     publishedBeforeWindow,
+    pastOfficialLaunches,
+    currentAammdd,
   );
 
   // #13883: o candidato a upgrade (#12193) leva onde já saiu — edição e
