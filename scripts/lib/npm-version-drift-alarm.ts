@@ -109,6 +109,12 @@ export interface NpmVersionDriftAlarmState {
    * checagem estava em sincronia. Reseta pra `null` assim que
    * disco == upstream de novo (ex: alguém atualizou manualmente). */
   driftSince: string | null;
+  /** Versão do disco à qual `driftSince` se refere (#15298), ou `null` em
+   * sincronia. Quando o disco troca de versão e continua defasado, a
+   * contagem recomeça: a versão nova não herda os dias da anterior.
+   * Opcional por compatibilidade com o arquivo de estado gravado antes do
+   * #15298 (sem o campo); ver `advanceNpmVersionDriftState`. */
+  driftDiskVersion?: string | null;
   /** Fingerprint (`disco->upstream`) do último e-mail enviado, pra não
    * repetir o mesmo par a cada execução — mesma disciplina de
    * `claudeSessionDriftFindingKey`. */
@@ -117,7 +123,7 @@ export interface NpmVersionDriftAlarmState {
 }
 
 export function emptyNpmVersionDriftAlarmState(): NpmVersionDriftAlarmState {
-  return { driftSince: null, lastAlarmedFingerprint: null, lastCheckedAt: null };
+  return { driftSince: null, driftDiskVersion: null, lastAlarmedFingerprint: null, lastCheckedAt: null };
 }
 
 /**
@@ -169,6 +175,14 @@ export function npmVersionDriftCurrentFingerprint(
  * checagem atual: `in-sync` reseta pra `null`; drift que já vinha do
  * estado anterior MANTÉM o `driftSince` original (não reinicia a contagem
  * a cada execução); drift novo (estado anterior era `null`) começa agora.
+ *
+ * #15298: drift cujo DISCO mudou de versão desde o estado anterior também
+ * começa agora — antes a versão nova herdava o `driftSince` da anterior e
+ * já nascia acima do limiar, com os dias de defasagem inflados. A versão
+ * anterior vem de `driftDiskVersion`; em estado gravado antes do campo
+ * existir, o `lastAlarmedFingerprint` (que é a versão do disco, #8507) serve
+ * de pista; sem nenhum dos dois, mantém o `driftSince` (comportamento
+ * antigo — sem prova de troca, não zera).
  */
 export function advanceNpmVersionDriftState(
   prev: NpmVersionDriftAlarmState,
@@ -176,9 +190,12 @@ export function advanceNpmVersionDriftState(
   now: Date,
 ): NpmVersionDriftAlarmState {
   const inSync = check.diskVersion === check.upstreamVersion;
-  const driftSince = inSync ? null : (prev.driftSince ?? now.toISOString());
+  const prevDisk = prev.driftDiskVersion || prev.lastAlarmedFingerprint || null;
+  const diskChanged = prevDisk !== null && prevDisk !== check.diskVersion;
+  const driftSince = inSync ? null : diskChanged ? now.toISOString() : (prev.driftSince ?? now.toISOString());
   return {
     driftSince,
+    driftDiskVersion: inSync ? null : check.diskVersion,
     lastAlarmedFingerprint: inSync ? null : prev.lastAlarmedFingerprint,
     lastCheckedAt: now.toISOString(),
   };

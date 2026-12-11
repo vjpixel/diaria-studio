@@ -86,13 +86,38 @@ describe("runNpmVersionDriftAlarm fecha a issue da versão anterior do disco (#1
     const h = harness({
       disk: "2.1.332",
       upstream: "2.1.341",
-      state: { driftSince: "2026-11-10T00:00:00Z", lastAlarmedFingerprint: "2.1.310", lastCheckedAt: "2026-12-10T09:00:00Z" },
+      // #15298: o disco está em 2.1.332 há 14 dias (driftDiskVersion), já
+      // stale no relógio PRÓPRIO dele; a última issue alarmada ainda é a 2.1.310.
+      state: {
+        driftSince: "2026-11-27T00:00:00Z",
+        driftDiskVersion: "2.1.332",
+        lastAlarmedFingerprint: "2.1.310",
+        lastCheckedAt: "2026-12-10T09:00:00Z",
+      },
     });
     await runNpmVersionDriftAlarm([], h.deps);
     assert.equal(h.notified.length, 1);
     assert.equal(h.notified[0]!.fingerprint, "2.1.332");
     assert.deepEqual(h.closeCalls, [{ check: CHECK, fp: "2.1.332" }]);
     assert.equal(h.saved.at(-1)!.lastAlarmedFingerprint, "2.1.332");
+  });
+
+  it("regressão #15298: disco troca NESTA execução para outra versão defasada -> não alarma (contagem recomeça), grava driftSince = agora", async () => {
+    const h = harness({
+      disk: "2.1.332",
+      upstream: "2.1.341",
+      state: {
+        driftSince: "2026-11-10T00:00:00Z",
+        driftDiskVersion: "2.1.310",
+        lastAlarmedFingerprint: "2.1.310",
+        lastCheckedAt: "2026-12-10T09:00:00Z",
+      },
+    });
+    await runNpmVersionDriftAlarm([], h.deps);
+    assert.equal(h.notified.length, 0);
+    assert.deepEqual(h.closeCalls, [{ check: CHECK, fp: "2.1.332" }]);
+    assert.equal(h.saved.at(-1)!.driftSince, NOW.toISOString());
+    assert.equal(h.saved.at(-1)!.driftDiskVersion, "2.1.332");
   });
 
   it("par já alarmado (sem notify) ainda fecha a issue antiga — o caso das 14 dias de #11288", async () => {
@@ -134,7 +159,7 @@ describe("runNpmVersionDriftAlarm fecha a issue da versão anterior do disco (#1
     const h = harness({
       disk: "2.1.332",
       upstream: "2.1.341",
-      state: { driftSince: "2026-11-10T00:00:00Z", lastAlarmedFingerprint: "2.1.310", lastCheckedAt: null },
+      state: { driftSince: "2026-11-27T00:00:00Z", driftDiskVersion: "2.1.332", lastAlarmedFingerprint: "2.1.310", lastCheckedAt: null },
       notifyAction: "failed",
     });
     await assert.rejects(() => runNpmVersionDriftAlarm([], h.deps), /ensureAlarmIssue falhou/);

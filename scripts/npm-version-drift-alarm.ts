@@ -89,7 +89,10 @@ export function loadState(statePath: string = STATE_PATH): NpmVersionDriftAlarmS
         : null;
     const lastCheckedAt =
       typeof raw.lastCheckedAt === "string" || raw.lastCheckedAt === null ? (raw.lastCheckedAt ?? null) : null;
-    return { driftSince, lastAlarmedFingerprint, lastCheckedAt };
+    // #15298: ausente no estado gravado antes do campo -> `null` (o avanço
+    // cai na pista do `lastAlarmedFingerprint`).
+    const driftDiskVersion = typeof raw.driftDiskVersion === "string" ? raw.driftDiskVersion : null;
+    return { driftSince, driftDiskVersion, lastAlarmedFingerprint, lastCheckedAt };
   } catch {
     return emptyNpmVersionDriftAlarmState();
   }
