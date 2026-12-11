@@ -24,7 +24,7 @@ import {
   type ReplacementCancelResult,
   type ShortReplacementTarget,
 } from "../lib/diaria/short-scheduled-replace.ts";
-import { CORTE_SPEC_FILE, corteR2Key, resolveCorteVideo, parseCorteSpec } from "../lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, corteR2Key, resolveCorteVideo, parseCorteSpec, corteTimerDestinationsFor } from "../lib/diaria/short-corte.ts";
 import {
   facebookUploadRoute,
   knownDestinationIds,
@@ -369,7 +369,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     return uploadedCover;
   };
   // #12001: lock do timer do corte para os destinos dele que esta rodada manual publica (run-corte.ts).
-  const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth);
+  const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg));
   // #14204: o que é fixo na rodada e cada etapa de destino lê. O registro (`published`) passa por
   // `registry`, que lê e grava a variável desta função: cada etapa vê a versão mais recente.
   const sendCtx: ShortsSendContext = {
@@ -611,6 +611,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
         now: new Date(),
         instagramBackend: shortsCfg.instagramBackend,
         corteViaTimer: shortsCfg.corteViaTimer,
+        corteTimerDestinations: corteTimerDestinationsFor(shortsCfg),
         writer,
         ...(corte ? { corteSlug: corte.slug } : {}),
         ...(corteOutside ? { corteOutsideDir: corteOutside.dir } : {}),

@@ -25,7 +25,7 @@
  *                                                           # #11794: a autora à mão é a @diar.ia.br, a conta da API;
  *                                                           # aceita o permalink com --url)
  *   npx tsx scripts/publish-shorts.ts --corte SLUG --date AAMMDD --at HH:MM --title T --hook H
- *     (--video PATH | --from-drive FILE_ID) [--cover JPG] [--publish] [--only ...] [--now]
+ *     (--video PATH | --from-drive FILE_ID) [--cover JPG] [--youtube-comment-file TXT] [--publish] [--only ...] [--now]
  *                                                           # corte AVULSO, fora de edição (#11795): título e gancho
  *                                                           # explícitos, registro em data/cortes/SLUG/ (corte.json +
  *                                                           # 06-shorts-published.json), R2 em shorts/cortes/, horário
@@ -161,6 +161,11 @@
  *     pra Short, medido em 28/10/2026, #11547). Confere o canal antes (Short da edição já lá vira registro;
  *     só pelo dia, pede `--mark` ou `--force-youtube`). Sem `YOUTUBE_*` ou com
  *     `publishing.shorts.youtube_shorts_api: false`, volta a ser guiado.
+ *     No CORTE avulso, com `corte_via_timer` e `corte_youtube_via_timer`
+ *     (#15227), não há `publishAt`: o Short fica com o timer do 300
+ *     (`pending_schedule`/`skip_delegated`), que sobe público no horário; o
+ *     comentário opcional (`--youtube-comment-file TXT`, `youtube_comment` no
+ *     `corte.json`, fora do "pode publicar") é postado pelo mesmo timer.
  *   - `facebook_profile` (guiado) — o JSON traz a legenda; o skill
  *     `/diaria-shorts` executa no Chrome e grava com `--mark`. Sem comentário
  *     fixado no Short: link em comentário de Short não é clicável (#10831).

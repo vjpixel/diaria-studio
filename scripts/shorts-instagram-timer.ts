@@ -1041,8 +1041,14 @@ export async function runInstagramTimer(aammdd: string, dir: string, dryRun: boo
   const watchOk = deps.cortesDir
     ? await watchCortesWithoutOwner("instagram", dryRun, { config: deps.config, now: deps.now, cortesDir: deps.cortesDir, notify: deps.notify, checkTask: "Diaria-Shorts-Instagram" })
     : true;
+  // #15312: o `youtube_shorts` do corte (#15227) é do timer do corte; sem esta vigia externa, o `Diaria-Shorts-Cortes`
+  // parado com o Short pendente não alarmava (a vigia por destino só existia nos timers de Instagram, LinkedIn e Threads).
+  // Estado de alarme próprio por destino (`corteWatchAlarmStateFile`): não colide com o do Instagram.
+  const watchYoutubeOk = deps.cortesDir
+    ? await watchCortesWithoutOwner("youtube_shorts", dryRun, { config: deps.config, now: deps.now, cortesDir: deps.cortesDir, notify: deps.notify, checkTask: "Diaria-Shorts-Instagram" })
+    : true;
   const code = await runInstagramTimerEdition(aammdd, dir, dryRun, deps);
-  return watchOk ? code : Math.max(code, 1);
+  return watchOk && watchYoutubeOk ? code : Math.max(code, 1);
 }
 
 async function runInstagramTimerEdition(aammdd: string, dir: string, dryRun: boolean, deps: InstagramTimerRunDeps): Promise<number> {
