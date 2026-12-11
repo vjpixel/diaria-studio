@@ -314,6 +314,39 @@ export interface ComputeDriftExtras {
   todayBrt?: string;
 }
 
+/**
+ * #15221: finding `vencida` de UMA superfície externa, ou `null`. Separado de
+ * `computeDrift` porque não depende de dado de conversão: o `/utms` o calcula
+ * também quando a leitura do ESP (Beehiiv/Kit) falha, caso em que o resto do
+ * drift é suprimido (sem contagem, `sem_conversao` seria alarme falso).
+ * @pure
+ */
+export function expiredSurfaceFinding(
+  s: ExternalUtmSurface,
+  todayBrt: string,
+): DriftFinding | null {
+  if (s.status === "aposentado") return null;
+  if (!s.validUntil || !(s.validUntil < todayBrt)) return null;
+  return {
+    kind: "vencida",
+    key: s.id,
+    detail: `${s.label}: valia até ${s.validUntil} e segue ativa — tirar o link do perfil em ${s.panelUrl} (ou devolver o valor permanente) e marcar a superfície como aposentado.`,
+  };
+}
+
+/** #15221: todos os `vencida` de uma lista de superfícies, na ordem dela. @pure */
+export function computeExpiredSurfaces(
+  externals: ReadonlyArray<ExternalUtmSurface>,
+  todayBrt: string,
+): DriftFinding[] {
+  const out: DriftFinding[] = [];
+  for (const s of externals) {
+    const f = expiredSurfaceFinding(s, todayBrt);
+    if (f) out.push(f);
+  }
+  return out;
+}
+
 export function computeDrift(
   emitters: ReadonlyArray<UtmEmitter>,
   sourceCounts: Record<string, number>,
@@ -354,13 +387,8 @@ export function computeDrift(
     // #15179: superfície temporária que passou da data e segue `ativo`: o link
     // provavelmente continua no perfil. Vem antes dos `continue` de
     // `appliedAt`/`noSignupExpected`, que calariam justamente estas.
-    if (s.validUntil && s.validUntil < todayBrt) {
-      out.push({
-        kind: "vencida",
-        key: s.id,
-        detail: `${s.label}: valia até ${s.validUntil} e segue ativa — tirar o link do perfil em ${s.panelUrl} (ou devolver o valor permanente) e marcar a superfície como aposentado.`,
-      });
-    }
+    const expired = expiredSurfaceFinding(s, todayBrt);
+    if (expired) out.push(expired);
     if (!s.appliedAt) continue;
     // #15179: superfície que leva para fora do cadastro (bio → quiz) não converte por definição.
     if (s.noSignupExpected) continue;
@@ -509,6 +537,12 @@ export interface BuildUtmsOptions {
   /** Injetável pra teste — NUNCA bater na Brevo real na suíte. */
   fetchClicks?: typeof fetchBrevoClicks;
   env?: Record<string, string | undefined>;
+  /** Override das superfícies externas — só pra teste (#15221); produção usa
+   *  `EXTERNAL_UTM_SURFACES`. */
+  externalSurfaces?: ReadonlyArray<ExternalUtmSurface>;
+  /** Dia de hoje em BRT (`YYYY-MM-DD`) — só pra teste (#15221); default é o
+   *  dia BRT de `now()`. */
+  todayBrt?: string;
 }
 
 /**
@@ -616,7 +650,9 @@ export async function buildUtmsData(
     };
   });
 
-  const externalSurfaces: ExternalSurfaceRow[] = EXTERNAL_UTM_SURFACES.map((s) => {
+  const externals = opts.externalSurfaces ?? EXTERNAL_UTM_SURFACES;
+  const todayBrt = opts.todayBrt ?? brtDayKey(new Date(nowMs));
+  const externalSurfaces: ExternalSurfaceRow[] = externals.map((s) => {
     const campaignKey = s.campaign.toLowerCase();
     return {
       ...s,
@@ -633,11 +669,15 @@ export async function buildUtmsData(
     cached: false,
     emitters,
     externalSurfaces,
+    // Sem dado de conversão, só o `vencida` sobrevive (#15221): ele depende do
+    // calendário, não do ESP, e sumir justo no dia em que o ESP falha calaria
+    // o lembrete de reverter a bio temporária.
     drift: beehiivError
-      ? []
+      ? computeExpiredSurfaces(externals, todayBrt)
       : computeDrift(emittersBase, sourceCounts, {
-          externals: EXTERNAL_UTM_SURFACES,
+          externals,
           campaignCounts,
+          todayBrt,
         }),
     totals: { subscribers: totalSubscribers, campaignsRead: clicks.campaignsRead },
     subscriberBackend,

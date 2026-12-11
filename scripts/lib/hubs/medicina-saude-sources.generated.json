@@ -231,5 +231,17 @@
       "https://exame.com/inteligencia-artificial/para-criador-do-claude-unico-jeito-de-a-ia-convencer-o-publico-e-curar-o-cancer/"
     ],
     "editionTitle": "Anthropic: só curar câncer convence público"
+  },
+  {
+    "date": "2026-12-08",
+    "editionSlug": "google-e-condenado-por-medicos-falsos-no-youtube",
+    "url": "https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube",
+    "matchedHeadlines": [
+      "Google é condenado por médicos falsos no YouTube"
+    ],
+    "primarySourceUrls": [
+      "https://oglobo.globo.com/brasil/noticia/2026/12/03/justica-condena-google-a-pagar-r-2-milhoes-por-videos-de-falsos-medicos-feitos-com-inteligencia-artificial.ghtml"
+    ],
+    "editionTitle": "Google é condenado por médicos falsos no YouTube"
   }
 ]
