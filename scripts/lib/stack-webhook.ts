@@ -141,10 +141,16 @@ function responsePost(response: unknown): Record<string, unknown> | null {
   return post && typeof post === "object" && !Array.isArray(post) ? (post as Record<string, unknown>) : null;
 }
 
-/** `post.id` inteiro positivo (o Circle usa id numérico); string numérica não conta. */
+/**
+ * Id inteiro positivo do post (o Circle usa id numérico); string numérica não conta.
+ * `post.id` (Circle repassado) ou `id` no topo (formato `{ok,url,id}` do n8n, #12556).
+ */
 function circlePostId(response: unknown): number | null {
-  const id = responsePost(response)?.id;
-  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
+  const candidates = [responsePost(response)?.id, (response as { id?: unknown } | null)?.id];
+  for (const id of candidates) {
+    if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return id;
+  }
+  return null;
 }
 
 /**
@@ -170,7 +176,7 @@ export function extractStackPostIdentity(response: unknown): { postId: number | 
   };
 }
 
-/** Campos em que o n8n da Stack pode devolver o link do post (#12556; hoje devolve só `{"ok": true}`). */
+/** Campos em que o n8n da Stack devolve o link do post (#12556: `{"ok": true, "url", "id"}`; resposta antiga `{"ok": true}` segue aceita). */
 export const STACK_POST_URL_FIELDS = ["url", "post_url", "postUrl", "link", "permalink"] as const;
 
 /**

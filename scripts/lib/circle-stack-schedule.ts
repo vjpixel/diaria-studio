@@ -178,8 +178,12 @@ export function circleStackBrtDay(now: Date): Date {
  * devolve hoje só `{"ok": true}`, sem a URL do post: sem ela, a linha aponta o
  * espaço do Radar e o título para achar o post lá.
  */
-export function circleStackPostLinkLine(postUrl: string | null | undefined, title: string | null | undefined): string {
-  if (postUrl) return `Link do post: ${postUrl}`;
+export function circleStackPostLinkLine(
+  postUrl: string | null | undefined,
+  title: string | null | undefined,
+  postId?: number | null,
+): string {
+  if (postUrl) return `Link do post: ${postUrl}${postId ? ` (id ${postId})` : ""}`;
   const t = title?.replace(/\s+/g, " ").trim();
   return (
     `Link do post: o webhook da Stack não devolve a URL do post — abra ${CIRCLE_STACK_RADAR_URL}` +
@@ -188,7 +192,7 @@ export function circleStackPostLinkLine(postUrl: string | null | undefined, titl
 }
 
 export type CircleStackScheduledOutcome =
-  | { kind: "publicado"; publishedAt: string; postUrl?: string | null; title?: string | null }
+  | { kind: "publicado"; publishedAt: string; postUrl?: string | null; postId?: number | null; title?: string | null }
   | { kind: "ambiguo"; attemptedAt: string; error: string | null }
   | { kind: "falhou"; error: string }
   | { kind: "nao-enviado"; reason: string };
@@ -239,7 +243,14 @@ export function classifyCircleStackRun(input: ClassifyRunInput): CircleStackSche
     // #12556: link do post, se o webhook o devolveu; o título serve para achar o post no espaço.
     const postUrl = typeof stateAfter?.post_url === "string" && stateAfter.post_url ? stateAfter.post_url : null;
     const title = typeof stateAfter?.title === "string" ? stateAfter.title : null;
-    return { kind: "publicado", publishedAt: published, ...(postUrl ? { postUrl } : {}), ...(title ? { title } : {}) };
+    const postId = typeof stateAfter?.post_id === "number" ? stateAfter.post_id : null;
+    return {
+      kind: "publicado",
+      publishedAt: published,
+      ...(postUrl ? { postUrl } : {}),
+      ...(postId !== null ? { postId } : {}),
+      ...(title ? { title } : {}),
+    };
   }
   if (attempted) {
     return { kind: "ambiguo", attemptedAt: attempted, error: input.error === undefined ? null : errorText(input.error) };
@@ -282,7 +293,7 @@ export function buildCircleStackOutcomeEmail(
         `O post do ciclo ${ctx.cycle} saiu no Radar de Notícias Stack às ${outcome.publishedAt} (confirmado pelo webhook).`,
         "",
         "",
-        circleStackPostLinkLine(outcome.postUrl, outcome.title),
+        circleStackPostLinkLine(outcome.postUrl, outcome.title, outcome.postId),
         "",
         "Nada a fazer.",
       ];
