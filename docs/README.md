@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (199 arquivos)
+## Índice (200 arquivos)
 
-### `docs/` (182)
+### `docs/` (183)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -196,6 +196,7 @@
 | [`video-vad-vs-energia-13598.md`](./video-vad-vs-energia-13598.md) | Silero VAD contra o detector de energia (#13598, filha da #13463) | Só medição: o detector do `build` (`speechIslands` + F0, #12089) não muda. |
 | [`viral-score-calibration.md`](./viral-score-calibration.md) | Calibração do bônus "viral" contra clique real (#8672) | Decisão: o bônus de viralização foi descartado em 07/10/2026 por decisão do editor, com base nesta calibração. O POC (`scripts/lib/viral-score.ts`… |
 | [`worker-drift-check-setup.md`](./worker-drift-check-setup.md) | Check de drift entre o código publicado e o master de cada Worker | O Worker `reativar` ficou 4 dias em produção com código defasado — um commit mergeou em `master` mas ninguém rodou `wrangler deploy`. Não havia nenhum sinal… |
+| [`youtube-api-audit-form.md`](./youtube-api-audit-form.md) | Formulário de auditoria do YouTube API Services: respostas prontas (#15227) | Respostas campo a campo do formulário oficial "YouTube API Services - Audit and Quota Extension Form" (https://support.google.com/youtube/contact/yt_api_form)… |
 | [`youtube-capa-ctr.md`](./youtube-capa-ctr.md) | Impressões e taxa de cliques da capa no YouTube (#13192) | Parte 1 da #13192 (épica #12072): medir quantas vezes a capa (miniatura) de cada vídeo foi mostrada e quantas dessas viraram clique, para saber se uma capa… |
 | [`youtube-capa-texto-benchmark.md`](./youtube-capa-texto-benchmark.md) | Texto da capa: benchmark em canais de IA (#13253) | Complementa `docs/youtube-capa-texto.md` (diretriz do texto, #12737) e `docs/youtube-capa-visual.md` (benchmark visual, #13217). Aqui o objeto é só o texto… |
 | [`youtube-capa-texto.md`](./youtube-capa-texto.md) | Texto da capa do vídeo: benchmark e diretriz (#12737) | Vale para o gancho das duas capas do vídeo "diar.ia.br: notícias de IA": a horizontal (`04-youtube-thumb.jpg`, Passo A2 do `/diaria-publica`) e a do Short… |
