@@ -350,8 +350,16 @@ export async function lerQuizNivel(kv: AbandonoKvReader, dias: string[]): Promis
 
 /** Respostas e acertos por pergunta do pool, sem os testes do editor. Só o
  * agregado: a página usa as respostas no sorteio (vjpixel/fluxo-criativo#26) e
- * os acertos na dificuldade (vjpixel/fluxo-criativo#28). */
-export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: number): Promise<{ contagem: Record<string, number>; acertos: Record<string, number> }> {
+ * os acertos na dificuldade (vjpixel/fluxo-criativo#28).
+ *
+ * `resultados` (vjpixel/fluxo-criativo#34): quantas sessões terminaram em cada
+ * resultado, pela última rodada de cada sessão (os acertos e o total já somam
+ * as rodadas), com a chave `acertos/total/rodadas`. Sem sessão, data nem
+ * nenhum outro dado: a página só calcula de quantas pessoas a atual foi melhor. */
+export async function contarRespostasQuizNivel(
+  kv: AbandonoKvReader,
+  nowMs: number,
+): Promise<{ contagem: Record<string, number>; acertos: Record<string, number>; resultados: Record<string, number> }> {
   const dias: string[] = [];
   const fim = brtDay(nowMs);
   for (let ms = Date.parse(`${QUIZ_NIVEL_PRIMEIRO_DIA}T12:00:00Z`); ; ms += 24 * 60 * 60 * 1000) {
@@ -361,11 +369,20 @@ export async function contarRespostasQuizNivel(kv: AbandonoKvReader, nowMs: numb
   }
   const contagem: Record<string, number> = {};
   const acertos: Record<string, number> = {};
+  const ultima = new Map<string, QuizNivelRecord>();
   for (const rec of (await lerQuizNivel(kv, dias)).registros) {
     for (const [n, , ok] of rec.respostas ?? []) {
       contagem[n] = (contagem[n] ?? 0) + 1;
       acertos[n] = (acertos[n] ?? 0) + ok;
     }
+    const antes = ultima.get(rec.sessao);
+    if (!antes || rec.rodada > antes.rodada) ultima.set(rec.sessao, rec);
   }
-  return { contagem, acertos };
+  const resultados: Record<string, number> = {};
+  for (const rec of ultima.values()) {
+    if (rec.total < 1) continue;
+    const k = `${rec.acertos}/${rec.total}/${rec.rodada}`;
+    resultados[k] = (resultados[k] ?? 0) + 1;
+  }
+  return { contagem, acertos, resultados };
 }
