@@ -67,7 +67,8 @@
  * grava a pendência no `.humanizer-run.json`, o texto fica o humanizado, o
  * gate do Stage 2 recebe o aviso e o invariante `social-clarice-pending` o
  * repete no gate do Stage 4. Nunca silencioso: se o registro falhar, é HALT.
- * Exit 2/3/5 seguem HALT (code 2), como na newsletter. Retomada (halt, ou a
+ * Exit 2/5 seguem HALT (code 2), como na newsletter (o `clarice-correct.ts`
+ * não emite mais exit 3 desde a #15115). Retomada (halt, ou a
  * API de volta com a pendência aberta): `--phase post-humanize
  * --social-clarice-only [--deadline-ms N]` (refaz só a Clarice do social, teto
  * normal ou o override). `--no-gates` do pre-dispatch fica gravado no estado e
