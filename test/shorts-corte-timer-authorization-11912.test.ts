@@ -35,6 +35,7 @@ import {
   corteAuthorizedDestinations,
   corteContentCheck,
   corteRevokedDestinations,
+  corteTextSha256,
   parseCorteSpec,
   planCorteAuthorizationRestore,
   withCortePublishAuthorization,
@@ -182,7 +183,7 @@ describe("#11912 marcador de autorização no corte.json", () => {
     const first = withCortePublishAuthorization(BASE, ["instagram"], CONTENT, "2026-11-02T20:00:00.000Z");
     assert.equal(first.changed, true);
     assert.deepEqual(corteAuthorizedDestinations(first.spec), ["instagram"]);
-    assert.deepEqual(first.spec.publish_confirmed_content, CONTENT);
+    assert.deepEqual(first.spec.publish_confirmed_content, { ...CONTENT, text_sha256: corteTextSha256(BASE) });
     const more = withCortePublishAuthorization(first.spec, ["linkedin_profile", "instagram"], CONTENT, "2026-11-02T21:00:00.000Z");
     assert.deepEqual(corteAuthorizedDestinations(more.spec), ["instagram", "linkedin_profile"]);
     assert.equal(withCortePublishAuthorization(more.spec, ["instagram"], CONTENT, "2026-11-03T11:10:00.000Z").changed, false);
@@ -231,7 +232,7 @@ describe("#11912 marcador de autorização no corte.json", () => {
     const dir = corteDir();
     grant(dir, undefined);
     assert.deepEqual(corteAuthorizedDestinations(readSpec(dir)), [...KNOWN]);
-    assert.deepEqual(readSpec(dir).publish_confirmed_content, CONTENT);
+    assert.deepEqual(readSpec(dir).publish_confirmed_content, { ...CONTENT, text_sha256: corteTextSha256(readSpec(dir)) });
   });
 
   it("G: marcador malformado lança (nunca vira autorizado em silêncio), inclusive o formato \"all\"", () => {
@@ -269,7 +270,7 @@ describe("#11912 marcador de autorização no corte.json", () => {
     const s = readSpec(dir);
     assert.equal(corteAuthorizedDestinations(s), null, "plano novo: o 'pode publicar' antigo não vale");
     assert.deepEqual([s.publish_revoked_at, s.publish_revoked_destinations, s.publish_revoked_reason_kind], [AT, ["instagram"], "plan"]);
-    assert.deepEqual(s.publish_revoked_content, CONTENT, "a impressão digital aprovada fica para o restore conferir");
+    assert.deepEqual(s.publish_revoked_content, { ...CONTENT, text_sha256: corteTextSha256(BASE) }, "a impressão digital aprovada fica para o restore conferir");
     assert.equal(s.publish_confirmed_content, undefined);
     assert.ok(logs.some((l) => /"pode publicar" caiu \(o plano do corte mudou \(title\)\)/.test(l)), logs.join("\n"));
     assert.deepEqual(revs, [{ at: AT, destinations: ["instagram"], reason: "o plano do corte mudou (title)", reason_kind: "plan" }], "a derrubada vai pro JSON da rodada");
@@ -672,7 +673,7 @@ describe("#11912: autorização derrubada vira alarme, e o --update-scheduled co
     assert.deepEqual(r, { restored: true, destinations: ["instagram", "threads_profile"] });
     const spec = readSpec(dir);
     assert.deepEqual(corteAuthorizedDestinations(spec), ["instagram", "threads_profile"]);
-    assert.deepEqual(spec.publish_confirmed_content, CONTENT);
+    assert.deepEqual(spec.publish_confirmed_content, { ...CONTENT, text_sha256: corteTextSha256(spec) });
     assert.equal(spec.publish_revoked_at, undefined, "o registro de derrubada some");
     assert.equal(spec.hook, "Gancho corrigido.");
     assert.equal(restoreCorteAuthorizationAfterUpdate(dir, AT, KNOWN, null, () => {}).restored, false, "nada derrubado: nada a restaurar");

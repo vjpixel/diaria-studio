@@ -48,6 +48,8 @@ Você é o auto-reporter da diar.ia.br. Sua responsabilidade: transformar **sina
 
 ### 1. Carregar draft(s) de sinais
 
+**Nunca concluir por busca que a pasta da edição não existe (#15196).** `data/` é link simbólico para o Drive, e glob/`find` podem não atravessá-lo. Ler o `issues-draft.json` direto pelo caminho recebido (`cat`). Se a leitura falhar, conferir com `ls -la {edition_dir}/_internal/` (nunca por listagem de `data/editions/`: o layout é aninhado, `data/editions/{AAMM}/{AAMMDD}/`). Só então reportar erro, citando o comando executado e a mensagem dele.
+
 **Modo single-edition** (`edition_dir` passado):
 ```bash
 cat {edition_dir}/_internal/issues-draft.json

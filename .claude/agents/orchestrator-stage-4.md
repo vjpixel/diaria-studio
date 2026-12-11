@@ -191,25 +191,16 @@ Coletar e organizar todas as informações da edição final para apresentar ao 
 
 **4c.1b — URL prevista do bloco WhatsApp (#4570):** computar a URL EXATA que já está baked-in no HTML do bloco WhatsApp (dentro do D1, #5152), pra conferência do editor ANTES de aprovar — ela depende de `seoSlug(título_d1)` bater com o slug real do post, o que só é possível de garantir no Stage 6 (post ainda não existe aqui), então esta linha é só PREVISÃO/conferência visual:
   ```bash
-  npx tsx -e "
-    import { buildWhatsappEditionUrl } from './scripts/lib/newsletter-render-html.ts';
-    console.log(buildWhatsappEditionUrl('{AAMMDD}', '{título_d1}'));
-  "
+  npx tsx scripts/stage4-d1-previews.ts --edition-dir {EDITION_DIR} --edition {AAMMDD}
   ```
-  Capturar como `{whatsapp_url}` e **persistir em disco (#5414)** — um corte de contexto entre este passo e o gate (§4d) não pode perder o valor:
+  O script (#15195) lê o D1 de `02-reviewed.md` e imprime UMA linha JSON com `whatsapp_url` (`buildWhatsappEditionUrl`) e `meta_description_suggestion` (usada no §4c.1c, sem rodar de novo). Exit 1 = `02-reviewed.md` ausente ou sem DESTAQUE 1: o valor fica indisponível, nunca vazio em silêncio. Nunca `npx tsx -e` multilinha: no Windows (`npx.cmd`) sai 0 sem executar nada.
+  Capturar `whatsapp_url` como `{whatsapp_url}` e **persistir em disco (#5414)** — um corte de contexto entre este passo e o gate (§4d) não pode perder o valor:
   ```bash
   npx tsx scripts/lib/stage4-capture-state.ts --edition-dir {EDITION_DIR} --whatsapp-url "{whatsapp_url}"
   ```
   Incluído no gate (§4d), que lê de volta deste arquivo. Se o editor mudar o título do D1 via "ajustar" (§4d.1), recomputar E regravar antes de re-apresentar o gate (mesma cascata de re-render já disparada pela mudança de título).
 
-**4c.1c — Sugestão de meta description do D1 (#5101 item 2).** Computar a sugestão (pura, determinística, sem LLM):
-  ```bash
-  npx tsx -e "
-    import { buildMetaDescriptionSuggestion } from './scripts/lib/meta-description.ts';
-    const s = buildMetaDescriptionSuggestion({ body: {corpo_d1_json_stringificado} });
-    console.log(s ?? '');
-  "
-  ```
+**4c.1c — Sugestão de meta description do D1 (#5101 item 2).** A sugestão (`buildMetaDescriptionSuggestion`, pura, determinística, sem LLM) já sai no campo `meta_description_suggestion` da linha JSON do `stage4-d1-previews.ts` do §4c.1b (#15195), lida do corpo do D1 em `02-reviewed.md`.
   Capturar como `{meta_description_suggestion}` e **persistir em disco (#5414)**, mesmo motivo do §4c.1b acima:
   ```bash
   npx tsx scripts/lib/stage4-capture-state.ts --edition-dir {EDITION_DIR} --meta-description-suggestion "{meta_description_suggestion}"

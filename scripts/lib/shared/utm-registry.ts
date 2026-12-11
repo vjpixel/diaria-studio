@@ -3154,9 +3154,10 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "Botão novo do Linktree pessoal (`linktr.ee/vjpixel`) para o quiz de nível no uso de IA " +
       "(diar.ia.br/quiz/nivel-ia, #15179). Campaign próprio, fora do `perfil-linktree-pixel` dos 2 botões " +
       "da newsletter e da aula Conteúdo Autêntico: aqueles levam ao cadastro, este leva ao quiz " +
-      "(`noSignupExpected`), e no mesmo campaign o drift deles mascararia este. Sem `appliedAt` até o " +
-      "botão ir ao ar.",
+      "(`noSignupExpected`), e no mesmo campaign o drift deles mascararia este. Botão no ar, aplicado em " +
+      "09/12/2026.",
     status: "ativo",
+    appliedAt: "2026-12-09",
     baseUrl: QUIZ_NIVEL_IA_URL,
     noSignupExpected: true,
   },
@@ -3181,7 +3182,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     modo: "adicional",
     source: "facebook-vjpixel",
     label: "Facebook — perfil pessoal do editor (VJ pixel)",
-    panelUrl: "https://www.facebook.com/me",
+    panelUrl: "https://www.facebook.com/vjpixel",
     field: "Perfil pessoal → Editar detalhes → Links → Adicionar site",
     permanentId: "perfil-facebook",
     note:
@@ -3206,6 +3207,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     panelUrl: "https://x.com/settings/profile",
     field: "Edit profile → Website",
     permanentId: "perfil-twitter",
+    appliedAt: "2026-12-09",
   }),
   quizBioSurface({
     modo: "troca",
@@ -3218,6 +3220,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
       "superfície permanente: a exceção existe para preservar uma série histórica, e esta superfície nasce agora. " +
       "Cobre os mesmos dois pontos da página (botão de CTA e campo Site).",
+    appliedAt: "2026-12-09",
   }),
   quizBioSurface({
     modo: "troca",

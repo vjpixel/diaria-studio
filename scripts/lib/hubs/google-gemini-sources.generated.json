@@ -793,5 +793,17 @@
       "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/"
     ],
     "editionTitle": "Google põe o Gemini 4 Hydrogen na sua Busca"
+  },
+  {
+    "date": "2026-12-08",
+    "editionSlug": "google-e-condenado-por-medicos-falsos-no-youtube",
+    "url": "https://diar.ia.br/p/google-e-condenado-por-medicos-falsos-no-youtube",
+    "matchedHeadlines": [
+      "Google é condenado por médicos falsos no YouTube"
+    ],
+    "primarySourceUrls": [
+      "https://oglobo.globo.com/brasil/noticia/2026/12/03/justica-condena-google-a-pagar-r-2-milhoes-por-videos-de-falsos-medicos-feitos-com-inteligencia-artificial.ghtml"
+    ],
+    "editionTitle": "Google é condenado por médicos falsos no YouTube"
   }
 ]
