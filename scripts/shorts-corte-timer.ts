@@ -872,18 +872,19 @@ export interface CorteTimerRunDeps {
  * `missing-video` nos 3 destinos e outra, segundos depois, recuperou do R2 e
  * publicou): o chamador avisa que a execução está mal configurada e não alarma.
  */
-async function recoverMissingFromR2(dir: string, spec: CorteSpec, deps: CorteTimerRunDeps): Promise<{ notes: string[]; misconfigured?: string[] }> {
+async function recoverMissingFromR2(dir: string, spec: CorteSpec, deps: CorteTimerRunDeps, destinations: readonly string[]): Promise<{ notes: string[]; misconfigured?: string[] }> {
   const r2 = deps.r2;
   if (!r2) return { notes: [] };
-  if (!corteHasMissingApprovedFiles(dir, spec)) return { notes: [] };
+  if (!corteHasMissingApprovedFiles(dir, spec, destinations)) return { notes: [] };
   if ("missing" in r2) return { notes: [], misconfigured: r2.missing };
   const notes: string[] = [];
-  for (const o of await recoverCorteFilesFromR2(dir, spec, r2)) {
+  for (const o of await recoverCorteFilesFromR2(dir, spec, r2, destinations)) {
+    const label = o.destination ? `vídeo de ${o.destination}` : o.file; // #15322
     if (o.kind === "recovered") {
-      console.log(`${LOG_PREFIX} ${spec.slug}: ${o.file} ausente nesta máquina recuperado do R2 (${o.key}, ${o.bytes} bytes, sha256 do "pode publicar" confere)`);
+      console.log(`${LOG_PREFIX} ${spec.slug}: ${label} ausente nesta máquina recuperado do R2 (${o.key}, ${o.bytes} bytes, sha256 do "pode publicar" confere)`);
     } else {
       const note = `R2 ${o.key}: ${o.reason}`;
-      console.error(`${LOG_PREFIX} ${spec.slug}: ${o.file} não recuperado do R2 — ${o.reason}`);
+      console.error(`${LOG_PREFIX} ${spec.slug}: ${label} não recuperado do R2 — ${o.reason}`);
       notes.push(note);
     }
   }
@@ -1042,9 +1043,12 @@ async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimer
   }
   try {
     const video = resolveCorteVideo(dir, spec.video);
+    // #13733: o repost da página vai junto do perfil desta execução (precisa da URN dele).
+    const run = [...decision.pending, ...(decision.companions ?? [])];
     // #12473: vídeo/capa aprovados que o OneDrive não trouxe saem do R2 (já subidos pelos destinos da API),
     // conferidos pelo sha256 aprovado antes de gravar; falha vira o motivo do `missing-video` abaixo.
-    const recovery = dryRun ? { notes: [] as string[] } : await recoverMissingFromR2(dir, spec, deps);
+    // #15322: o vídeo próprio por destino entra, mas só o dos destinos desta execução.
+    const recovery = dryRun ? { notes: [] as string[] } : await recoverMissingFromR2(dir, spec, deps, run);
     if (recovery.misconfigured) {
       console.error(corteTimerMisconfiguredWarning(spec.slug, recovery.misconfigured));
       return 1;
@@ -1061,7 +1065,8 @@ async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimer
     // #11912: vídeo/capa trocados depois do "pode publicar" não saem (alarme, não silêncio); capa
     // aprovada ausente (cópia do OneDrive atrasada) alarma como o vídeo ausente e tenta de novo.
     const content = corteContentFingerprint(dir, spec);
-    const check = corteApprovalCheck(spec, content);
+    // #15322: o vídeo próprio de destino fora desta execução (já publicado em outra máquina) não segura os demais.
+    const check = corteApprovalCheck(spec, content, run);
     if (check.kind !== "ok") {
       const key: CorteTimerAlarmKey = check.kind === "missing" ? "missing-video" : "content-changed";
       const reason =
@@ -1072,8 +1077,6 @@ async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimer
       for (const d of decision.pending) ok = (await alarm(dir, spec, d, key, reason, corteAlarmVariant(key, spec, content))) && ok;
       return ok ? 0 : 1;
     }
-    // #13733: o repost da página vai junto do perfil desta execução (precisa da URN dele).
-    const run = [...decision.pending, ...(decision.companions ?? [])];
     const args = cortePublishArgs(spec, run);
     if (dryRun) {
       console.log(`${LOG_PREFIX} dry-run: npx tsx ${args.join(" ")}`);
