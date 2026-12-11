@@ -468,7 +468,7 @@ Se exit != 0, incluir no relatorio do gate antes de seguir. Nao bloqueia o pipel
 ```bash
 npx tsx scripts/collect-edition-signals.ts --edition-dir {EDITION_DIR}/
 ```
-Script grava `{edition_dir}/_internal/issues-draft.json`. Inclui o handoff da 1ª sessão (`_internal/session-1-handoff.json`, #9374) como signal `session1_handoff`: é por ele que problemas das Etapas 1–4 chegam ao auto-reporter.
+Script grava `{edition_dir}/_internal/issues-draft.json`. Inclui o handoff da 1ª sessão (`_internal/session-1-handoff.json`, #9374) como signal `session1_handoff`: é o único caminho pelo qual problemas das Etapas 1–4 (halts, MCP caindo, reclamações do editor no gate 4) chegam ao auto-reporter desta sessão.
 
 - **Se `{EDITION_DIR}/error.md` existir (#507):** passar o conteudo ao `auto-reporter` como contexto.
 
@@ -478,11 +478,11 @@ Se `signals_count === 0`, logar info e pular auto-reporter.
 
 ### 6b-3. Sempre rodar, sem gate (#1502, #8205)
 
-Auto-reporter roda em **todos os modos** (interativo, `auto_approve`) e **sempre sem gate** — cria/comenta issues diretamente (`.claude/agents/auto-reporter.md`, #8205). E o unico mecanismo de observabilidade pos-edicao; nunca a 2ª parada do Stage 6 — a única parada é §6c.
+Auto-reporter roda em **todos os modos** (interativo, `auto_approve`) e **sempre sem gate** — cria/comenta issues diretamente (#8205). E o unico mecanismo de observabilidade pos-edicao; a única parada do Stage 6 é §6c.
 
 ### 6b-4. Disparar auto-reporter
 
-Se ha sinais, disparar agent `auto-reporter` via `Agent` com `edition_dir` e `repo: "vjpixel/diaria-studio"`. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}` (o relativo já falhou).
+Se ha sinais, disparar agent `auto-reporter` via `Agent` com `edition_dir` e `repo: "vjpixel/diaria-studio"`. **`edition_dir` vai como caminho absoluto (#15196)**: `realpath {EDITION_DIR}`.
 
 ### 6b-5. Logar resultado
 

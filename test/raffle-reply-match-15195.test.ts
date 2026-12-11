@@ -194,6 +194,10 @@ describe("findMultilineTsxEval (#15195)", () => {
     assert.deepEqual(findMultilineTsxEval(md), [1, 5]);
   });
 
+  it("em aspa simples a barra não escapa: a aspa depois dela fecha (regressão)", () => {
+    assert.deepEqual(findMultilineTsxEval(String.raw`npx tsx -e 'console.log(1)\'`), []);
+  });
+
   it("as formas que o §0-replies e o Stage 4 usavam são pegas (regressão)", () => {
     const replies = ['      npx tsx -e "', "        import { matchesIntentionalError } from './scripts/lib/raffle-numbers.ts';", '      "'].join("\n");
     const stage4 = ['  npx tsx -e "', "    import { buildWhatsappEditionUrl } from './scripts/lib/newsletter-render-html.ts';", '  "'].join("\n");

@@ -11,8 +11,8 @@
  *
  * Cobre as duas formas: a aspa como último caractere da linha (`tsx -e "`) e
  * o código começando na mesma linha e seguindo na próxima
- * (`tsx -e "import …;` sem a aspa de fechamento). Aspa escapada com `\` não
- * fecha.
+ * (`tsx -e "import …;` sem a aspa de fechamento). Em aspa dupla ou crase, aspa
+ * escapada com `\` não fecha; em aspa simples `\` é literal.
  *
  * Pura: recebe o texto, devolve as linhas (1-based) onde a forma aparece.
  */
@@ -22,7 +22,8 @@ const TSX_EVAL_OPEN_RE = /\btsx\s+(?:-e|--eval)\s+(["'`])/g;
 /** `true` quando `rest` contém `quote` sem escape (fecha o argumento na mesma linha). */
 function closesOnLine(rest: string, quote: string): boolean {
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === "\\") {
+    // Em aspa simples o shell não tem escape: `\` é literal e a aspa fecha.
+    if (quote !== "'" && rest[i] === "\\") {
       i++;
       continue;
     }
