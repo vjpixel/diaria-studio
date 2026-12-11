@@ -24,7 +24,7 @@ import {
   type ReplacementCancelResult,
   type ShortReplacementTarget,
 } from "../lib/diaria/short-scheduled-replace.ts";
-import { CORTE_SPEC_FILE, corteR2Key, resolveCorteVideo, parseCorteSpec, corteTimerDestinationsFor } from "../lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, corteDestinationVideoR2Key, corteR2Key, corteVideosProblems, resolveCorteVideo, parseCorteSpec, corteTimerDestinationsFor, type CorteSpec } from "../lib/diaria/short-corte.ts";
 import {
   facebookUploadRoute,
   knownDestinationIds,
@@ -116,6 +116,55 @@ export const defaultShortsRunPhases: ShortsRunPhases = {
   sendDestinationItem,
   syncCorteAgendamento,
 };
+
+/** #15310: o vídeo que um destino sobe nesta rodada (o vídeo próprio do corte, `corte.json` → `videos`). */
+export interface ShortsDestinationVideo {
+  path: string;
+  /** `null` = arquivo ausente nesta máquina. */
+  file: Buffer | null;
+  hash: string | null;
+  duration: number | null;
+}
+
+/**
+ * #15310: lê o vídeo próprio de cada destino do corte (`videos`), uma vez por
+ * rodada. Sem `videos`, mapa vazio (todo destino sobe o `video`).
+ */
+export function readCorteDestinationVideos(dir: string, corte: Pick<CorteSpec, "videos"> | null): Map<string, ShortsDestinationVideo> {
+  const out = new Map<string, ShortsDestinationVideo>();
+  for (const [dest, ref] of Object.entries(corte?.videos ?? {})) {
+    const path = resolveCorteVideo(dir, ref);
+    const file = existsSync(path) ? readFileSync(path) : null;
+    out.set(dest, { path, file, hash: file ? sha256Hex(file) : null, duration: file ? mp4DurationSeconds(file) : null });
+  }
+  return out;
+}
+
+/**
+ * #15310: o contexto de envio de um destino com vídeo próprio — os bytes, o
+ * caminho, o hash e o upload ao R2 (na chave própria do destino) são os dele;
+ * o resto (registro, credenciais, plano) é o da rodada. Destino sem vídeo
+ * próprio recebe o contexto da rodada como está.
+ */
+export function shortsSendContextForDestination(
+  base: ShortsSendContext,
+  destination: string,
+  videos: ReadonlyMap<string, ShortsDestinationVideo>,
+  uploadBytesAt: (key: string, bytes: Buffer) => Promise<string>,
+): ShortsSendContext {
+  const v = videos.get(destination);
+  if (!v || !v.file || !base.corte) return base;
+  const bytes = v.file;
+  const key = corteDestinationVideoR2Key(base.corte, destination);
+  return {
+    ...base,
+    file: bytes,
+    videoPath: v.path,
+    videoHash: v.hash,
+    uploadVideo: () => uploadBytesAt(key, bytes),
+    uploadVideoAt: (k) => uploadBytesAt(k, bytes),
+  };
+}
 
 export async function main(argv: string[] = process.argv.slice(2), phases: ShortsRunPhases = defaultShortsRunPhases): Promise<number> {
   try {
@@ -242,6 +291,12 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   const duration = file ? mp4DurationSeconds(file) : null;
   // #12279: hash dos bytes de origem (o que o plano aprova e o registro guarda por destino).
   const videoHash = file ? sha256Hex(file) : null;
+  // #15310: o vídeo próprio de cada destino do corte (série com uma versão por rede).
+  const destinationVideos = readCorteDestinationVideos(dir, corte);
+  for (const [dest, v] of destinationVideos) {
+    console.error(`[premissa] ${dest}: vídeo próprio do corte ${v.path}${v.hash ? ` (sha256 ${v.hash.slice(0, 12)})` : " (AUSENTE)"} (#15310)`);
+  }
+  const instagramVideo = destinationVideos.get("instagram");
   // #12279: a substituição escolhe os alvos no registro e planeja como se eles não estivessem
   // registrados (o envio novo é planejado; o post antigo só sai depois do consumo da autorização).
   let replaceTargets: ShortReplacementTarget[] = [];
@@ -258,10 +313,21 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     aammdd, dir, corte, corteOutside, requireCorteAuth, editionDirOverride, unwatchedEditionWarning, writer, replaceRun,
     editionUrlArg: values["edition-url"], forceNow: flags.has("now"), reviewedPath, videoPath, videoExists, duration, videoHash,
     published, planPublished, planOnly,
+    // #15310: o teto do Reels pela API vale para o vídeo que o Instagram sobe.
+    ...(instagramVideo ? { instagramDuration: instagramVideo.duration } : {}),
   });
   if (typeof planned === "number") return planned;
   const { config, pages, apiVersion, igApiVersion, shortsCfg, igAuthor, workerUrl, workerToken, r2, liCreds, liApiVersion, threadsCreds, ytMissing, shortCover, bufferOffsetMs } = planned;
   let plan = planned.plan;
+  // #15310: vídeo por destino com destino desconhecido (ou que não sobe vídeo) recusa a rodada.
+  const videosProblems = corte ? corteVideosProblems(corte.videos, knownDestinationIds(shortsCfg)) : [];
+  if (videosProblems.length) {
+    console.error(`publish-shorts: ${videosProblems.join("; ")}`);
+    return 2;
+  }
+  const corteVideosOut = destinationVideos.size
+    ? { corte_videos: Object.fromEntries([...destinationVideos].map(([d, v]) => [d, { path: v.path, exists: v.file !== null, sha256: v.hash }])) }
+    : {};
 
   // #12279: a substituição — plano com o horário PRESERVADO de cada post antigo, manifesto
   // próprio (o grant --replace-scheduled), e a fase destrutiva só depois do consumo.
@@ -282,11 +348,17 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   if (!flags.has("publish")) {
     // #14327: o manifesto e o plan_sha256 do dry-run vêm de run-authorize.ts; a impressão fica aqui.
     const planOut = shortsPlanDryRunManifest({ plan, dir, aammdd, planGated, partial: onlyList !== null, file, coverBytes: shortCover.bytes });
-    console.log(JSON.stringify({ dry_run: true, ...plan, ...revokedOut(), ...planOut }, null, 2));
+    console.log(JSON.stringify({ dry_run: true, ...plan, ...revokedOut(), ...corteVideosOut, ...planOut }, null, 2));
     return 0;
   }
   if (!file) {
     console.error(`publish-shorts: vídeo curto ausente em ${videoPath}`);
+    return 1;
+  }
+  // #15310: vídeo próprio de destino ausente não publica (nem cai no vídeo padrão em silêncio).
+  const missingDestVideos = [...destinationVideos].filter(([, v]) => !v.file);
+  if (missingDestVideos.length) {
+    console.error(`publish-shorts: vídeo próprio ausente: ${missingDestVideos.map(([d, v]) => `${d} (${v.path})`).join(", ")}`);
     return 1;
   }
   // #12654: destinos com escrita externa nesta rodada. Fora do plano com autorização (corte, timers) vale tudo como antes.
@@ -309,11 +381,14 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   // corte.json; o timer do 300 não publica sem ele. Dry-run, --mark e --update-scheduled já
   // saíram acima. Fica DEPOIS de todas as validações que abortam (confirmação, escopo dos
   // timers, plano com o --only, vídeo) e ANTES do 1º envio.
+  // #15310: o sha do vídeo próprio de cada destino entra no "pode publicar" (ausente = sem vídeo por destino).
+  const destinationVideoHashes = destinationVideos.size ? Object.fromEntries([...destinationVideos].map(([d, v]) => [d, v.hash])) : undefined;
   if (corte) {
     // #14327: conferência (filho do timer) ou gravação da autorização, em run-corte.ts.
     const refused = authorizeCortePublish({
       corte, dir, file, coverBytes: shortCover.bytes, coverUnreadable: shortCover.unreadable, requireCorteAuth,
       onlyArg: values["only"], onlyList, known: knownDestinationIds(shortsCfg),
+      destinationVideoHashes,
     });
     if (refused !== null) return refused;
   }
@@ -333,12 +408,13 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   // #11774: chaves do R2 que esta rodada usa (capa e vertical); a poda de retenção
   // de `shorts/` no upload seguinte não as apaga, mesmo de edição com mais de 7 dias.
   const r2KeysInUse = new Set<string>();
-  const uploadVideoAt = (key: string) => {
+  // #15310: os bytes vêm de quem chama (o vídeo próprio do destino sobe na chave dele).
+  const uploadBytesAt = (key: string, bytes: Buffer) => {
     if (!r2.ready) throw new Error(`R2 não configurado (${r2.missing.join(", ")})`);
     let uploaded = uploadedByKey.get(key);
     if (!uploaded) {
       r2KeysInUse.add(key);
-      uploaded = reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config, key, file, "video/mp4", { keep: [...r2KeysInUse] }).then((r) => {
+      uploaded = reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config, key, bytes, "video/mp4", { keep: [...r2KeysInUse] }).then((r) => {
         console.error(`[ok] vertical no R2 ${r.reused ? "reaproveitado (mesmo conteúdo, sem novo upload)" : "enviado"}: ${r.url}`);
         return r.url;
       });
@@ -346,6 +422,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     }
     return uploaded;
   };
+  const uploadVideoAt = (key: string) => uploadBytesAt(key, file);
   // #12279: o vídeo novo da substituição vai para uma chave PRÓPRIA no R2: sobrescrever a do dia
   // trocaria os bytes por trás de um post que ainda aponta para ela (Reels na fila, X agendado).
   const uploadVideo = () =>
@@ -372,7 +449,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg));
   // #14204: o que é fixo na rodada e cada etapa de destino lê. O registro (`published`) passa por
   // `registry`, que lê e grava a variável desta função: cada etapa vê a versão mais recente.
-  const sendCtx: ShortsSendContext = {
+  const baseSendCtx: ShortsSendContext = {
     aammdd,
     dir,
     file,
@@ -422,6 +499,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       console.error(`[erro] ${item.destination}: ${busy}`);
       continue;
     }
+    // #15310: o destino com vídeo próprio do corte envia os bytes dele (o resto do contexto é o da rodada).
+    const sendCtx = shortsSendContextForDestination(baseSendCtx, item.destination, destinationVideos, uploadBytesAt);
     // #12279: depois do cancelamento, toda saída sem envio cita o post antigo já cancelado.
     const afterCancel = (msg: string) => afterCancelMessage(replaceTargetOf(item.destination), msg);
     if (item.action === "buffer" || item.action === "publish" || item.action === "enqueue") {
@@ -468,8 +547,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     // `publishYouTubeShort` recusa e o encode seria jogado fora).
     const ytUpload = youtubeShortsPrepareBeforeMarker(item, process.env)
       ? youtubeShortUploadFile({
-          file,
-          videoPath,
+          file: sendCtx.file,
+          videoPath: sendCtx.videoPath,
           cover: shortCover.bytes,
           coverUnreadable: shortCover.unreadable,
           leadMs: shortsCfg.youtubeFirstFrameCoverMs,
@@ -546,7 +625,9 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     }
     const { unconfirmed } = outcome;
     // #12279: YouTube e Facebook sobem `file` tal como está: o registro guarda o hash dos bytes de origem.
-    const sha = videoHash && (item.destination === "youtube_shorts" || item.destination.startsWith("facebook:")) ? { video_sha256: videoHash } : {};
+    // #15310: o destino com vídeo próprio do corte guarda o hash do vídeo dele (qualquer destino).
+    const ownVideo = sendCtx !== baseSendCtx;
+    const sha = sendCtx.videoHash && (ownVideo || item.destination === "youtube_shorts" || item.destination.startsWith("facebook:")) ? { video_sha256: sendCtx.videoHash } : {};
     const entry = { ...withMissingCoverRecord(outcome.entry, shortCover.path !== null), ...sha }; // #11660
     // #573: o status do registro é o que o script fez; o estado normalizado é o que se relata.
     const state = resolveShortEntryState(entry, new Date());
@@ -591,7 +672,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       aammdd,
       items: plan.items,
       results,
-      registry: sendCtx.registry,
+      registry: baseSendCtx.registry,
       enqueue: workerUrl && workerToken ? (p) => postToWorkerQueue(workerUrl, workerToken, p, 2, "publish-shorts") : null,
       now: new Date(),
       ...(corte ? { corteSlug: corte.slug } : {}),
@@ -600,7 +681,13 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     plan = { ...plan, items: repost.items };
   }
   // #10915/#14204: Instagram acima do teto vira passo guiado no Chrome; a compressão roda DEPOIS das APIs.
-  plan = prepareInstagramChromeStep(plan, { aammdd, dir, videoPath, fileSizeBytes: file.length, durationSeconds: duration });
+  // #15310: com vídeo próprio do Instagram, o passo do Chrome sobe esse arquivo.
+  plan = prepareInstagramChromeStep(
+    plan,
+    instagramVideo?.file
+      ? { aammdd, dir, videoPath: instagramVideo.path, fileSizeBytes: instagramVideo.file.length, durationSeconds: instagramVideo.duration }
+      : { aammdd, dir, videoPath, fileSizeBytes: file.length, durationSeconds: duration },
+  );
   // #11550: os itens podem ter mudado depois do plano (repost bloqueado, upload do Chrome) — os donos acompanham.
   plan = {
     ...plan,
@@ -638,7 +725,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     skipped: plan.items.filter((i) => i.action.startsWith("skip_") && i.action !== "skip_done").length,
     guided: plan.items.filter((i) => i.action === "guided").length,
   };
-  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut() }, null, 2));
+  console.log(JSON.stringify({ dry_run: false, ...plan, results, summary, ...revokedOut(), ...corteVideosOut }, null, 2));
   // #11240: pulo por credencial é terminal pra limpeza (decisão do editor). Só a
   // rodada principal grava; as dos timers do 300 só planejam o próprio destino.
   if (writer === "main") {

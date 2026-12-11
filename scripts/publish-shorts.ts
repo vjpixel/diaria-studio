@@ -55,6 +55,14 @@
  *                                                           # --update-scheduled/--update-published mantêm a legenda própria.
  *                                                           # O teto da API por conta (instagram_api_max_seconds_by_account)
  *                                                           # segue a autora do corte: acima dele o Reels vira passo guiado.
+ *     [--video-for DESTINO=ARQUIVO[,DESTINO=ARQUIVO]]
+ *                                                           # #15310: vídeo próprio por destino (série com uma versão
+ *                                                           # por rede: _Youtube_V1, _Instagram_V1, _Tiktok_V1). Gravado
+ *                                                           # no corte.json (videos); destino sem entrada sobe o --video;
+ *                                                           # DESTINO=default tira a entrada. O sha256 de cada um entra no
+ *                                                           # "pode publicar" (videos_sha256) e no registro do destino;
+ *                                                           # mudar é queda content. Cada um sobe numa chave própria do R2
+ *                                                           # (shorts/cortes/SLUG--DESTINO.mp4).
  *   npx tsx scripts/publish-shorts.ts (AAMMDD | --corte SLUG) --update-scheduled [--publish --confirm-publish AAMMDD]
  *                                                           # #11795: troca texto e capa de post JÁ AGENDADO (YouTube
  *                                                           # videos.update + thumbnails.set; Facebook POST /{video-id}

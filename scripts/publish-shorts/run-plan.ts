@@ -62,6 +62,8 @@ export async function buildShortsRunPlan(input: {
   /** #12279: na substituição, o registro sem os alvos e o `--only` deles. */
   planPublished: ShortsPublishedFile;
   planOnly: string[] | null;
+  /** #15310: duração do vídeo próprio do Instagram no corte (o teto do Reels pela API vale para ele). */
+  instagramDuration?: number | null;
 }) {
   const { aammdd, dir, corte, corteOutside, requireCorteAuth, editionDirOverride, writer, planPublished, planOnly, videoPath, videoExists, duration } = input;
   // #15224: autora/collabs do Reels do corte valem para a rodada inteira (plano, autora resolvida, envio).
@@ -152,7 +154,8 @@ export async function buildShortsRunPlan(input: {
       writer,
       published: planPublished,
       video: { path: videoPath, exists: videoExists, sizeBytes: videoExists ? statSync(videoPath).size : null },
-      videoDurationSeconds: duration,
+      // #15310: o plano só usa a duração para o Instagram; com vídeo próprio dele, é a desse arquivo.
+      videoDurationSeconds: input.instagramDuration !== undefined ? input.instagramDuration : duration,
       editionUrl: editionUrlIn.url,
       editionUrlSource: editionUrlIn.source,
       forceNow: input.forceNow,
