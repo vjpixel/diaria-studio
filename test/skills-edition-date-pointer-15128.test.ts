@@ -70,6 +70,32 @@ describe("#15128 skills com default D+1 apontam scripts/edition-date.ts", () => 
     assert.deepEqual(offenders, [], `skills com default D+1 sem ${SCRIPT}: ${offenders.join(", ")}`);
   });
 
+  it("#15203: sem data, nenhuma skill pergunta a edição; as que assumem D+1 usam --banner", () => {
+    // CLAUDE.md (#5321): sem data, assumir D+1 com o banner e nunca parar
+    // para confirmar. A redação antiga ("perguntar explicitamente",
+    // "exigir confirmação", "Qual edição você quer") contradizia a regra.
+    const ASK_RE = /perguntar explicitamente|exigir confirmação|perguntar com sugestão|Qual edição você quer/i;
+    const askers: string[] = [];
+    const noBanner: string[] = [];
+    for (const dir of readdirSync(SKILLS_DIR)) {
+      const path = join(SKILLS_DIR, dir, "SKILL.md");
+      if (!existsSync(path)) continue;
+      const args = argumentsSection(readFileSync(path, "utf8"));
+      if (!args || !D1_DEFAULT_RE.test(args)) continue;
+      if (ASK_RE.test(args)) askers.push(dir);
+      if (!args.includes(`${SCRIPT} --banner`)) noBanner.push(dir);
+    }
+    assert.deepEqual(askers, [], `skills que ainda perguntam a data da edição: ${askers.join(", ")}`);
+    assert.deepEqual(noBanner, [], `skills com default D+1 sem \`${SCRIPT} --banner\`: ${noBanner.join(", ")}`);
+  });
+
+  it("#15203: o regex da pergunta pega a redação antiga das 3 skills", () => {
+    const ASK_RE = /perguntar explicitamente|exigir confirmação|perguntar com sugestão|Qual edição você quer/i;
+    assert.match("**Se não passar, perguntar explicitamente** — nunca inferir", ASK_RE);
+    assert.match("Se o usuário não passar a data, perguntar com sugestão de amanhã", ASK_RE);
+    assert.doesNotMatch("assumir D+1 e seguir, sem perguntar", ASK_RE);
+  });
+
   it("o regex do default não casa prosa de D+1 relativo a envio (mensal-apoiadores)", () => {
     assert.doesNotMatch("Os 15 posts no **dia D+1**, nos mesmos slots", D1_DEFAULT_RE);
   });
