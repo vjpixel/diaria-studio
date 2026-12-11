@@ -702,7 +702,7 @@ export async function publishCircleStackCycle(
     writeFileAtomic(statePath, JSON.stringify(attempt, null, 2));
     const result = await send(payload);
     const publishedAt = now().toISOString();
-    // #12556: o link do post só existe se o webhook o devolver (hoje devolve só {"ok": true}).
+    // #12556: o link do post só existe se o webhook o devolver (contrato {"ok": true, "url", "id"}; resposta antiga sem url segue aceita).
     const postUrl = result && typeof result.postUrl === "string" && result.postUrl ? result.postUrl : null;
     // #13104: identidade do post no Circle (resposta da Admin API repassada), se veio.
     const postId = result && typeof result.postId === "number" ? result.postId : null;

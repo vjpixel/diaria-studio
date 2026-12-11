@@ -31,3 +31,15 @@ describe("#12556 — {ok,url,id}", () => {
     assert.equal(circleStackPostLinkLine("https://x.test/p", "T"), "Link do post: https://x.test/p");
   });
 });
+
+describe("#12556 — revisão", () => {
+  it("id solto no topo não confirma publicação", async () => {
+    await assert.rejects(() => send('{"id":42}'), /não confirmada/);
+  });
+  it("post.id vence o id do topo", () => {
+    assert.equal(extractStackPostIdentity({ ok: true, id: 1, post: { id: 2 } }).postId, 2);
+  });
+  it("id sem url aparece na linha genérica", () => {
+    assert.match(circleStackPostLinkLine(null, "T", 42), /\(id 42\)/);
+  });
+});

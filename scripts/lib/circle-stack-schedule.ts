@@ -175,7 +175,7 @@ export function circleStackBrtDay(now: Date): Date {
 
 /**
  * Pure (#12556): a linha do link do post para o editor. O webhook da Stack
- * devolve hoje só `{"ok": true}`, sem a URL do post: sem ela, a linha aponta o
+ * devolve `{"ok": true, "url", "id"}`; sem a URL (resposta antiga), a linha aponta o
  * espaço do Radar e o título para achar o post lá.
  */
 export function circleStackPostLinkLine(
@@ -183,10 +183,11 @@ export function circleStackPostLinkLine(
   title: string | null | undefined,
   postId?: number | null,
 ): string {
-  if (postUrl) return `Link do post: ${postUrl}${postId ? ` (id ${postId})` : ""}`;
+  const idTxt = postId ? ` (id ${postId})` : "";
+  if (postUrl) return `Link do post: ${postUrl}${idTxt}`;
   const t = title?.replace(/\s+/g, " ").trim();
   return (
-    `Link do post: o webhook da Stack não devolve a URL do post — abra ${CIRCLE_STACK_RADAR_URL}` +
+    `Link do post: o webhook da Stack não devolveu a URL do post${idTxt} — abra ${CIRCLE_STACK_RADAR_URL}` +
     (t ? ` e procure pelo título "${t}".` : " e procure pelo título do post.")
   );
 }
