@@ -226,6 +226,25 @@
    cor herdada mudar, a borda segue junto sem ninguém precisar lembrar. */
 .dispatch-fora-de-rodada { border-color: currentColor; opacity: 0.7; }
 
+/* #15308 (parte 3) — sub-rótulo de Develop, ao lado do badge de
+   Classificação: "espera editor (N adiamentos)" ou "espera sessão". Cor só
+   na BORDA e texto em tinta de alto contraste, pelo mesmo motivo do
+   `.claim-kind-continuo` abaixo (texto em --status-warn falha WCAG AA).
+   Tracejado = espera alguém de fora da sessão; sólido = uma sessão pega. */
+.develop-wait-badge {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 0.1rem 0.4rem;
+  margin-left: 0.3rem;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.develop-wait-acao-editor { border-color: var(--status-warn); border-style: dashed; color: var(--status-warn-ink); }
+.develop-wait-teto { border-width: 2px; }
+.develop-wait-sessao { border-color: var(--status-ok); }
+
 /* #6436 — badge de claim ativo (`data/sessions/`), sempre ao lado do badge de
    Classificação (`.dispatch-badge`), não substituindo — a issue continua
    classificada `overnight`/etc, só que já com dono. Neutro por opacidade
