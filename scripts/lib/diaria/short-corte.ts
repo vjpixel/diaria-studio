@@ -35,6 +35,7 @@ import {
   INSTAGRAM_MAX_COLLABORATORS,
   LINKEDIN_COMMENTARY_MAX_CHARS,
   TIKTOK_CAPTION_MAX_CHARS,
+  instagramAuthorUsername,
   threadsTextLength,
   type ShortTime,
 } from "./short-video.ts";
@@ -509,8 +510,11 @@ export function corteOverrideProblems(d: Record<string, unknown>): string[] {
       problems.push("instagram_collaborators precisa ser uma lista de usernames do Instagram, sem @");
     } else if (collabs.length > INSTAGRAM_MAX_COLLABORATORS) {
       problems.push(`instagram_collaborators aceita no máximo ${INSTAGRAM_MAX_COLLABORATORS} contas`);
-    } else if (typeof author === "string" && collabs.includes(author)) {
-      problems.push(`instagram_collaborators inclui a própria autora (${author})`);
+    } else if (author === null || typeof author === "string") {
+      // #15246: compara o USERNAME da autora (a chave é o slug da página; `null` = @diar.ia.br do env).
+      const username = instagramAuthorUsername(author);
+      const hit = username ? collabs.find((c) => c.toLowerCase() === username.toLowerCase()) : undefined;
+      if (hit) problems.push(`instagram_collaborators inclui a própria autora (@${username}, página ${author ?? "null = conta do env"})`);
     }
   }
   return problems;

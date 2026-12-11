@@ -9,10 +9,11 @@
  * `youtube.force-ssl`) e tenta de novo a cada 5 min por 1 h.
  *
  * A API não fixa comentário (decisão do editor, 10/12/2026: comentar pela API
- * e ele fixa pelo celular). Por isso o desfecho sempre chega ao editor por
- * `notifyEditor`: comentário postado = aviso para fixar (`acao`); falha ou
- * janela esgotada = `urgente` (requisito 1 do comentário de 10/12 na #15227:
- * o script avulso do episódio #1 só registrava no journal). No fim, com ou sem
+ * e ele fixa pelo celular). Por isso o desfecho sempre chega ao editor:
+ * comentário postado = e-mail para fixar, sem issue (#15246: o `acao` abria
+ * uma issue de alarme por episódio); falha ou janela esgotada = `urgente` pelo
+ * `notifyEditor`, issue + e-mail (requisito 1 do comentário de 10/12 na
+ * #15227: o script avulso do episódio #1 só registrava no journal). No fim, com ou sem
  * sucesso, a pasta do job é apagada (requisito 2: o avulso deixava
  * `~/yt-comment-261210/` no 300).
  *
@@ -27,7 +28,9 @@ import {
   YOUTUBE_API_BASE,
   assertExpectedChannel,
   explainYouTubeUploadError,
+  YouTubeUploadError,
   fetchVideoStatus,
+  isTransientYouTubeHttpError,
   refreshYouTubeAccessToken,
   type FetchLike,
   type YouTubeCredentials,
@@ -125,9 +128,16 @@ export function youtubeCommentJobName(job: Pick<YouTubeCommentJob, "video_id" | 
  * Pure: argumentos do `systemd-run` que arma o timer único. O node é o
  * mesmo que armou (`process.execPath`) e o cwd é o repo, para o `--import
  * tsx` e o `.env` resolverem como numa rodada manual.
+ *
+ * #15246: o `PATH` de quem armou vai para a unit (`--setenv`). O gerenciador
+ * `systemd --user` sobe com um PATH mínimo, e o `notifyEditor` chama o `gh`
+ * para abrir a issue do `urgente`: sem o PATH do shell, um `gh` fora de
+ * `/usr/bin` (ex.: `~/.local/bin`) não seria achado e o alarme de falha
+ * sumiria.
  */
-export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: string; root: string; nodePath: string }): string[] {
+export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: string; root: string; nodePath: string; path?: string }): string[] {
   const unit = `diaria-${youtubeCommentJobName(input.job)}`;
+  const path = input.path?.trim();
   return [
     "--user",
     `--unit=${unit}`,
@@ -136,6 +146,7 @@ export function buildSystemdRunArgs(input: { job: YouTubeCommentJob; jobDir: str
     "--timer-property=AccuracySec=30s",
     "--timer-property=Persistent=true",
     `--working-directory=${input.root}`,
+    ...(path ? [`--setenv=PATH=${path}`] : []),
     "--",
     input.nodePath,
     "--import",
@@ -187,9 +198,17 @@ async function snippet(res: Response): Promise<string> {
 
 /** Erro da API que não melhora tentando de novo (escopo, comentários desligados, vídeo inexistente). */
 function isFatalStatus(status: number, body: string): boolean {
-  if (status >= 500 || status === 429) return false;
-  if (status === 403 && /quotaExceeded|rateLimitExceeded/i.test(body)) return false;
-  return status >= 400;
+  return status >= 400 && !isTransientYouTubeHttpError(status, body);
+}
+
+/**
+ * Pure (#15246): erro do token/canal vira `wait` ou `fatal` pelo campo
+ * `transient` do `YouTubeUploadError` (sem rede, 5xx, 429), nunca por regex
+ * sobre o texto. Erro de outra classe é inesperado: `fatal`, que alarma.
+ */
+export function classifyTokenOrChannelError(e: unknown): CommentAttempt {
+  const reason = e instanceof Error ? e.message : String(e);
+  return e instanceof YouTubeUploadError && e.transient ? { kind: "wait", reason } : { kind: "fatal", reason };
 }
 
 /**
@@ -203,8 +222,7 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
     token = await refreshYouTubeAccessToken(up, creds);
     await assertExpectedChannel(up, token, creds.channelId);
   } catch (e) {
-    const msg = (e as Error).message;
-    return /sem rede|HTTP 5\d\d|\b5\d\d\b/.test(msg) ? { kind: "wait", reason: msg } : { kind: "fatal", reason: msg };
+    return classifyTokenOrChannelError(e);
   }
   let status: Awaited<ReturnType<typeof fetchVideoStatus>>;
   try {
@@ -238,7 +256,7 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
     });
     if (!res.ok) {
       const body = await snippet(res);
-      const reason = `commentThreads.insert: ${explainYouTubeUploadError(res.status, body, "update")}`;
+      const reason = `commentThreads.insert: ${explainYouTubeUploadError(res.status, body, "comment")}`;
       return isFatalStatus(res.status, body) ? { kind: "fatal", reason } : { kind: "wait", reason };
     }
     const json = (await res.json().catch(() => null)) as { id?: string } | null;
@@ -249,9 +267,15 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
   }
 }
 
-/** O aviso ao editor (o CLI liga em `notifyEditor`). */
+/**
+ * O aviso ao editor (entregue por `deliverYouTubeCommentNotice`).
+ * - `email` (#15246): o comentário está no vídeo e falta só fixar. E-mail
+ *   direto, sem issue: uma issue de alarme por episódio era ruído, e sob
+ *   `email_policy: "urgent_only"` o `acao` nem mandava e-mail.
+ * - `urgente`: o comentário não saiu. Issue + e-mail pelo `notifyEditor`.
+ */
 export interface YouTubeCommentNotice {
-  severity: "acao" | "urgente";
+  channel: "email" | "urgente";
   fingerprint: string;
   subject: string;
   body: string;
@@ -270,7 +294,7 @@ export function youtubeCommentNotice(job: YouTubeCommentJob, r: { outcome: "post
   const url = `https://www.youtube.com/watch?v=${job.video_id}`;
   if (r.outcome === "failed") {
     return {
-      severity: "urgente",
+      channel: "urgente",
       fingerprint: `${job.video_id}:failed`,
       subject: `Comentário do YouTube NÃO saiu: ${job.video_id}`,
       body:
@@ -279,7 +303,7 @@ export function youtubeCommentNotice(job: YouTubeCommentJob, r: { outcome: "post
     };
   }
   return {
-    severity: "acao",
+    channel: "email",
     fingerprint: `${job.video_id}:pin`,
     subject: `Fixar o comentário do YouTube: ${job.video_id}`,
     body:
@@ -318,4 +342,34 @@ export function isYouTubeCommentJobDir(dir: string): boolean {
   const base = dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
   // O nome inteiro de `youtubeCommentJobName` (a pasta-mãe `yt-comment-jobs` também começa com o prefixo).
   return new RegExp(`^${YT_COMMENT_JOB_PREFIX}[A-Za-z0-9_-]{11}-\\d{8}-\\d{6}Z$`).test(base);
+}
+
+/** O que a entrega do aviso usa (o CLI liga no Gmail e no `notifyEditor`). */
+export interface YouTubeCommentNoticeDeps {
+  /** E-mail direto ao editor (`sendPushNotification`); nunca lança. */
+  sendEmail: (m: { subject: string; body: string }) => Promise<{ ok: boolean; error?: string }>;
+  /** Alarme pelo portão (`notifyEditor`, issue + e-mail no `urgente`); `ok: false` = a issue não abriu. */
+  notify: (n: { severity: "acao" | "urgente"; fingerprint: string; subject: string; body: string }) => Promise<{ ok: boolean; error?: string }>;
+}
+
+/** Como o aviso chegou (ou não) ao editor. */
+export type YouTubeCommentDelivery =
+  | { via: "email" }
+  | { via: "alarme"; ok: boolean; emailError?: string; error?: string };
+
+/**
+ * Entrega o aviso (#15246). Sucesso vai por e-mail, sem issue; se o e-mail
+ * falhar, cai no alarme `acao` (issue), para o "fixe o comentário" nunca
+ * sumir em silêncio. Falha vai sempre pelo `urgente`.
+ */
+export async function deliverYouTubeCommentNotice(notice: YouTubeCommentNotice, deps: YouTubeCommentNoticeDeps): Promise<YouTubeCommentDelivery> {
+  const { fingerprint, subject, body } = notice;
+  if (notice.channel === "email") {
+    const sent = await deps.sendEmail({ subject, body });
+    if (sent.ok) return { via: "email" };
+    const r = await deps.notify({ severity: "acao", fingerprint, subject, body: `${body}\n\n(O e-mail deste aviso não saiu: ${sent.error ?? "erro desconhecido"}.)` });
+    return { via: "alarme", ok: r.ok, emailError: sent.error ?? "erro desconhecido", error: r.error };
+  }
+  const r = await deps.notify({ severity: "urgente", fingerprint, subject, body });
+  return { via: "alarme", ok: r.ok, error: r.error };
 }
