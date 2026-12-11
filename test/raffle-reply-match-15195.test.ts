@@ -181,6 +181,44 @@ describe("findMultilineTsxEval (#15195)", () => {
     ].join("\n");
     assert.deepEqual(findMultilineTsxEval(md), [1, 5]);
   });
+
+  it("pega o código que começa na linha do -e e não fecha a aspa", () => {
+    const md = [
+      `npx tsx -e "import { a } from './a.ts';`,
+      `console.log(a)"`,
+      `x=$(npx tsx -e "import { b } from './b.ts'; console.log(b)" 2>/dev/null)`,
+      `npx tsx -e "console.log(\\"ok\\")"`,
+      `npx tsx -e "console.log(\\"aberta)`,
+      "use `npx tsx -e` só numa linha",
+    ].join("\n");
+    assert.deepEqual(findMultilineTsxEval(md), [1, 5]);
+  });
+
+  it("as formas que o §0-replies e o Stage 4 usavam são pegas (regressão)", () => {
+    const replies = ['      npx tsx -e "', "        import { matchesIntentionalError } from './scripts/lib/raffle-numbers.ts';", '      "'].join("\n");
+    const stage4 = ['  npx tsx -e "', "    import { buildWhatsappEditionUrl } from './scripts/lib/newsletter-render-html.ts';", '  "'].join("\n");
+    assert.deepEqual(findMultilineTsxEval(replies), [1]);
+    assert.deepEqual(findMultilineTsxEval(stage4), [1]);
+  });
+});
+
+describe("playbooks apontam os CLIs versionados (#15195)", () => {
+  it("§0-replies passos 4.3/4.4 usam scripts/raffle-reply-match.ts, com --allocate", () => {
+    const replies = readFileSync(join(root, ".claude/agents/orchestrator-stage-0-replies.md"), "utf8");
+    const step4 = replies.slice(replies.indexOf("\n4. Para **cada** resposta"), replies.indexOf("\n5. **Apresentar no gate**"));
+    assert.ok(step4.length > 0, "passo 4 do §0-replies não encontrado");
+    assert.ok(step4.includes("npx tsx scripts/raffle-reply-match.ts --edition"), "passo 4.3 sem o CLI");
+    assert.ok(step4.includes("--allocate --email"), "passo 4.4 sem o --allocate do CLI");
+    assert.doesNotMatch(step4, /allocateRaffleNumber\(loadRaffleRegistry/, "passo 4.4 ainda manda montar a alocação à mão");
+  });
+
+  it("Stage 4 §4c.1b/§4c.1c usam scripts/stage4-d1-previews.ts", () => {
+    const s4 = readFileSync(join(root, ".claude/agents/orchestrator-stage-4.md"), "utf8");
+    const sec = s4.slice(s4.indexOf("**4c.1b"), s4.indexOf("**4c.2"));
+    assert.ok(sec.length > 0, "§4c.1b..§4c.2 não encontrado");
+    assert.ok(sec.includes("npx tsx scripts/stage4-d1-previews.ts --edition-dir {EDITION_DIR}"));
+    assert.ok(!sec.includes("corpo_d1_json_stringificado"), "§4c.1c ainda interpola o corpo do D1 no código");
+  });
 });
 
 /**
@@ -188,10 +226,7 @@ describe("findMultilineTsxEval (#15195)", () => {
  * #11255): catraca. Nova ocorrência falha; ocorrência corrigida tem de sair
  * daqui (o teste falha se a lista ficar defasada).
  */
-const KNOWN_PENDING_15195: Record<string, number> = {
-  ".claude/agents/orchestrator-stage-0-replies.md": 1,
-  ".claude/agents/orchestrator-stage-4.md": 2,
-};
+const KNOWN_PENDING_15195: Record<string, number> = {};
 
 function listMd(dir: string): string[] {
   if (!existsSync(dir)) return [];

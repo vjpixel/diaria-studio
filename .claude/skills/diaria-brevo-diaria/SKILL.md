@@ -47,13 +47,16 @@ Beehiiv da mesma edição — são canais paralelos e independentes.
 
 - `AAMMDD` — **obrigatório, sempre explícito**, nunca inferir a partir de
   `today()` (mesma disciplina do CLAUDE.md — "Data da edição é sempre
-  explícita"). Se o usuário não passar a data, perguntar com sugestão de
-  amanhã (D+1) como atalho padrão — mesma data que o resto do pipeline usa
-  pra "a edição em curso" (CLAUDE.md, "Edição é sempre D+1"; este canal Brevo
-  é um envio EXTRA da mesma edição diária, não uma edição própria — #5180) —,
-  mas exigir confirmação antes de prosseguir. O atalho D+1 vem de
-  `npx tsx scripts/edition-date.ts` (America/Sao_Paulo), nunca da data do
-  contexto, que é UTC e entre 21h e 00h BRT dá D+2 (#15128).
+  explícita"). Se o usuário não passar a data, assumir D+1 e seguir, sem
+  perguntar (#5321, #15203) — mesma data que o resto do pipeline usa pra "a
+  edição em curso" (CLAUDE.md, "Edição é sempre D+1"; este canal Brevo é um
+  envio EXTRA da mesma edição diária, não uma edição própria — #5180). Rodar
+  `npx tsx scripts/edition-date.ts --banner` (America/Sao_Paulo), imprimir o
+  banner que ele devolve (`Data não informada — assumindo {AAMMDD} (D+1).
+  Passe AAMMDD explicitamente para outra edição.`) e usar esse `{AAMMDD}`;
+  nunca a data do contexto, que é UTC e entre 21h e 00h BRT dá D+2 (#15128).
+  O que segue exigindo confirmação é o horário do agendamento (Passo 8), não
+  a data da edição.
 
 ## Pré-requisito: localizar o diretório da edição
 
