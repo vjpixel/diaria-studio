@@ -121,6 +121,11 @@
       "status": "aprovado",
       "reason": "decisão do editor no gate da edição 261210",
       "decided_at": "2026-12-09T21:20:56Z"
+    },
+    "lenny+the-skip@substack.com": {
+      "status": "aprovado",
+      "reason": "decisão do editor no gate da edição 261211",
+      "decided_at": "2026-12-11T02:30:19Z"
     }
   }
 }
