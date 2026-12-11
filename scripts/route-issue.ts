@@ -79,6 +79,14 @@
  * `scripts/lib/route-reason-guard.ts`); recusa nomeando o mecanismo certo.
  * `--force` bypassa só essa checagem de padrão (nunca o motivo em branco).
  *
+ * ## `--track develop` recusa resíduo de execução ao vivo (#15308)
+ *
+ * Razão que descreve "falta rodar ao vivo" (execução/publicação/envio
+ * real, primeira execução) é recusada para `develop` com a sugestão de
+ * `--track agendada --until {data do próximo evento}`: o resíduo espera um
+ * evento, não uma sessão (`detectLiveExecutionResidue`). `--force` bypassa,
+ * para o resíduo que exige de fato o editor presente numa sessão.
+ *
  * ## `--motivo` (#6197 item 2 — label específica vs genérica)
  *
  * `--motivo` substitui a label genérica do veredito pela mais específica.
@@ -252,6 +260,7 @@ import {
   detectIgnoredDecision,
   detectIgnoredLatestRoute,
   detectIgnoredRecentUnblock,
+  detectLiveExecutionResidue,
   detectNonDateReason,
   type NonDateReasonFinding,
 } from "./lib/route-reason-guard.ts";
@@ -573,6 +582,14 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
         `--track agendada recusado: ${finding.message} (categoria "${finding.category}"; use --force pra sobrepor se isto for falso positivo).`,
       );
     }
+  }
+
+  // #15308 — resíduo "falta rodar ao vivo" (código mergeado, espera o
+  // próximo episódio/publicação/envio) não é fila de sessão develop: vai
+  // para `agendada --until`. Mesmo escape hatch de padrão (`--force`).
+  if (track === "develop" && !options.force) {
+    const residue = detectLiveExecutionResidue(reasonTrimmed);
+    if (residue) return failResult(`--track develop recusado: ${residue}.`);
   }
 
   // #10947 — `--until` é um dia do calendário de Brasília: o marcador desarma

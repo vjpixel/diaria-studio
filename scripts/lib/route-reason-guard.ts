@@ -229,6 +229,46 @@ export function detectNonDateReason(reason: string): NonDateReasonFinding | null
   return null;
 }
 
+// ─── Resíduo de execução ao vivo não é fila de sessão (#15308) ────────────
+//
+// Medição de 11/12/2026: 5 das 19 issues da fila Develop (#15217, #15224,
+// #15225, #15227, #15246) eram resíduo que o overnight devolveu depois de
+// mergear o código — "falta medir ao vivo", "exige publicação real",
+// "primeira execução real", "teste real por DM". Nenhuma sessão develop
+// adianta isso: a issue espera o próximo episódio/publicação/envio. O
+// destino certo é `--track agendada --until {data do próximo evento}`, que
+// volta à fila sozinho quando a data chega.
+//
+// Regex sobre o vocabulário dessas 5 razões reais (corpus em
+// `test/route-reason-guard.test.ts`). Falso positivo esperado: resíduo que
+// exige o editor PRESENTE numa sessão de fato (ex.: enviar um formulário
+// pela conta Google dele) — `--force` é o escape hatch, como no guard de
+// `agendada` acima.
+
+/** "execução/publicação/envio/teste/episódio real", "primeira
+ * execução/publicação/rodada", "medir (X) ao vivo", "execução ao vivo".
+ * "ao vivo" sozinho NÃO conta: "editor destravou ao vivo" e "upload ao vivo
+ * (guard de publicação proíbe executar)" (#12078) são trabalho que uma
+ * sessão develop faz na hora, sem esperar evento. Fronteira unicode, como
+ * no resto do arquivo. */
+const LIVE_RESIDUE_RE =
+  /(?<![\p{L}\p{N}])(?:(?:execu[çc][ãa]o|publica[çc][ãa]o|envio|teste|epis[óo]dio|rodada)s?\s+rea(?:l|is)|primeir[ao]\s+(?:execu[çc][ãa]o|publica[çc][ãa]o|rodada|envio)|(?:medir|medi[çc][ãa]o|execu[çc][ãa]o)\s+(?:[\p{L}\p{N}_-]+\s+)?ao\s+vivo)(?![\p{L}\p{N}])/iu;
+
+/**
+ * `null` = pode rotear para `develop`. String = motivo da recusa: a razão
+ * descreve resíduo que espera um evento real (execução/publicação ao vivo),
+ * que é `agendada`, não fila de sessão develop.
+ */
+export function detectLiveExecutionResidue(reason: string): string | null {
+  const m = LIVE_RESIDUE_RE.exec(reason);
+  if (!m) return null;
+  return (
+    `a razão descreve resíduo de execução ao vivo ("${m[0]}") — isso espera um evento real (próximo episódio, ` +
+    `publicação, envio), não uma sessão develop: use "--track agendada --until AAAA-MM-DD --reason \\"aguarda {evento} ` +
+    `em {data}: ...\\"" com a data do próximo evento (#15308); use --force se o resíduo exige mesmo o editor presente numa sessão`
+  );
+}
+
 // ─── Decisão do editor vigente (#12389) ────────────────────────────────────
 //
 // A #12104 tinha `decisao-editor` de 04/11 ("remover o modo --title-mode
