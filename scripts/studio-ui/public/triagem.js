@@ -51,6 +51,7 @@ const el = {
   prsEmpty: document.getElementById("prs-empty"),
   prsScopeNotice: document.getElementById("prs-scope-notice"),
   dispatchTrackLegend: document.getElementById("dispatch-track-legend"),
+  developWaitSummary: document.getElementById("develop-wait-summary"),
   issuesTruncated: document.getElementById("issues-truncated"),
   issuesTruncatedText: document.getElementById("issues-truncated-text"),
   issuesShowAll: document.getElementById("issues-show-all"),
@@ -210,6 +211,46 @@ export function claimBadge(claim) {
     ? `Reivindicada por ${who} (sessão ${claim.sessionId}) desde ${claim.claimedAt}`
     : `Reivindicada por ${who} (sessão ${claim.sessionId})`;
   return `<span class="claim-badge${kindCls}" title="${escapeHtml(title)}">em andamento — ${escapeHtml(who)}</span>`;
+}
+
+// #15308 (parte 3) — dentro de Develop, separa "espera editor" (a ação pedida
+// ao editor foi adiada, com a contagem de adiamentos) de "espera sessão".
+// Só exibição: `execTrack` segue o mesmo. Rótulo/explicação vêm do servidor
+// (`data.developWaitUi`, montado em scripts/lib/develop-wait.ts), mesma
+// disciplina de `execTrackEntry`. `developWait` null (fora de Develop, ou
+// comentários não lidos) → nada. Exportada pra teste, como `dispatchBadge`.
+export function developWaitBadge(developWait, uiOverride) {
+  if (!developWait) return "";
+  const ui = uiOverride ?? data.developWaitUi;
+  const entry = ui?.[developWait.kind];
+  if (!entry) return "";
+  const n = developWait.adiamentosSeguidos;
+  const count = developWait.kind === "acao-editor" && n > 0 ? ` (${n} ${n === 1 ? "adiamento" : "adiamentos"})` : "";
+  const teto = developWait.noTeto ? " Atingiu o teto: a próxima pergunta é de destino (engavetar, agendar ou manter)." : "";
+  const acao = developWait.ultimaAcao ? ` Última ação pedida: ${developWait.ultimaAcao}.` : "";
+  const cls = `develop-wait-badge develop-wait-${developWait.kind}${developWait.noTeto ? " develop-wait-teto" : ""}`;
+  return `<span class="${cls}" title="${escapeHtml(entry.explain + acao + teto)}">${escapeHtml(entry.label + count)}</span>`;
+}
+
+// #15308 (parte 3) — linha de contagem acima da tabela: o total de Develop
+// dividido em quem espera sessão e quem espera o editor. Sobre o snapshot
+// inteiro (não segue os filtros). Pura e exportada pra teste.
+export function developWaitSummaryText(summary) {
+  if (!summary || !summary.total) return "";
+  const parts = [`${summary.sessao} ${summary.sessao === 1 ? "espera" : "esperam"} sessão`];
+  parts.push(
+    `${summary.acaoEditor} ${summary.acaoEditor === 1 ? "espera" : "esperam"} ação do editor (${summary.adiamentos} ${summary.adiamentos === 1 ? "adiamento" : "adiamentos"})`,
+  );
+  if (summary.desconhecido) parts.push(`${summary.desconhecido} sem leitura dos comentários`);
+  return `Develop: ${summary.total} — ${parts.join(", ")}.`;
+}
+
+function renderDevelopWaitSummary() {
+  if (!el.developWaitSummary) return;
+  let text = developWaitSummaryText(data.developWaitSummary);
+  if (text && data.developWaitError) text += ` Comentários não lidos nesta atualização: ${data.developWaitError}`;
+  el.developWaitSummary.hidden = !text;
+  el.developWaitSummary.textContent = text;
 }
 
 // #3874: o significado de cada valor de Classificação só existia como
@@ -408,7 +449,7 @@ export function issueRowHtml(i) {
   return `<tr>
       <td><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.ref ?? `#${i.number}`)}</a></td>
       <td>${escapeHtml(i.title)}</td>
-      <td>${dispatchBadge(i.execTrack, i.execTrackMatched)}${claimBadge(i.claim)}</td>
+      <td>${dispatchBadge(i.execTrack, i.execTrackMatched)}${developWaitBadge(i.developWait)}${claimBadge(i.claim)}</td>
       <td>${priorityBadge(i.priority)}</td>
       <td>${reasonCell(i.execTrack, i.execTrackMatched, undefined, i.execTrackWaitUntilLabel, i.execTrackReason)}</td>
       <td class="mono">${ageLabel(i.createdAt)}</td>
@@ -519,6 +560,7 @@ function renderError() {
 function renderAll() {
   renderLabelFilters();
   renderDispatchTrackLegend();
+  renderDevelopWaitSummary();
   renderTables();
   renderError();
   el.lastUpdated.textContent = data.generatedAt
@@ -572,6 +614,8 @@ async function fetchIssues() {
       prs: data.prs,
       execTrackUi: data.execTrackUi,
       execTrackReasonUi: data.execTrackReasonUi,
+      developWaitUi: data.developWaitUi,
+      developWaitSummary: data.developWaitSummary,
       error: String(failure),
       cached: true,
       generatedAt: data.generatedAt,

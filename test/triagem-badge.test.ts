@@ -60,7 +60,17 @@ for (const key of ["document", "window", "fetch"]) {
 (globalThis as Record<string, unknown>).fetch = async () => ({
   ok: true,
   status: 200,
-  json: async () => ({ generatedAt: new Date(0).toISOString(), issues: [], prs: [], execTrackUi: [], error: null, cached: false }),
+  // #15308: `developWaitUi` servido como o servidor serve, pra `issueRowHtml`
+  // (que lê o vocabulário do snapshot do módulo) renderizar o sub-rótulo.
+  json: async () => ({
+    generatedAt: new Date(0).toISOString(),
+    issues: [],
+    prs: [],
+    execTrackUi: [],
+    developWaitUi: { "acao-editor": { label: "espera editor", explain: "x" }, sessao: { label: "espera sessão", explain: "y" } },
+    error: null,
+    cached: false,
+  }),
 });
 
 // TS7016 — `triagem.js` é módulo `.js` puro sem `.d.ts` (mesmo padrão de
@@ -70,7 +80,7 @@ for (const key of ["document", "window", "fetch"]) {
 // chaveada por arquivo+código, então um arquivo de teste NOVO precisa
 // suprimir localmente em vez de herdar a entrada já aceita de outro arquivo).
 // @ts-expect-error TS7016
-const { dispatchBadge, claimBadge, reasonCell, issueRowHtml, prRowHtml } = await import("../scripts/studio-ui/public/triagem.js");
+const { dispatchBadge, claimBadge, reasonCell, issueRowHtml, prRowHtml, developWaitBadge, developWaitSummaryText } = await import("../scripts/studio-ui/public/triagem.js");
 
 after(() => {
   for (const [key, value] of Object.entries(originals)) {
@@ -315,5 +325,54 @@ describe("triagem.js — #10618 fatia 4: item de outro repo exibe owner/repo#N",
     const pr = { number: 23, url: "u", title: "p", isDraft: false, track: "develop", priority: null, ciState: "none", reviewDecision: null, updatedAt: null };
     assert.match(prRowHtml(pr), />#23<\/a>/);
     assert.match(prRowHtml({ ...pr, ref: "vjpixel/diaria-design#23" }), />vjpixel\/diaria-design#23<\/a>/);
+  });
+});
+
+describe("developWaitBadge / developWaitSummaryText (#15308, parte 3)", () => {
+  const ui = {
+    "acao-editor": { label: "espera editor", explain: "pendência do editor." },
+    sessao: { label: "espera sessão", explain: "uma sessão pega." },
+  };
+
+  it("espera editor mostra a contagem de adiamentos e marca o teto", () => {
+    const html = developWaitBadge({ kind: "acao-editor", adiamentosSeguidos: 3, ultimaAcao: "gravar", noTeto: true }, ui);
+    assert.match(html, />espera editor \(3 adiamentos\)</);
+    assert.match(html, /develop-wait-teto/);
+    assert.match(html, /Última ação pedida: gravar/);
+  });
+
+  it("singular com 1 adiamento", () => {
+    assert.match(developWaitBadge({ kind: "acao-editor", adiamentosSeguidos: 1, ultimaAcao: null, noTeto: false }, ui), /\(1 adiamento\)/);
+  });
+
+  it("espera sessão sem contagem; null não renderiza nada", () => {
+    const html = developWaitBadge({ kind: "sessao", adiamentosSeguidos: 0, ultimaAcao: null, noTeto: false }, ui);
+    assert.match(html, />espera sessão</);
+    assert.equal(developWaitBadge(null, ui), "");
+  });
+
+  it("escapa a ação pedida (texto de sessão LLM)", () => {
+    const html = developWaitBadge({ kind: "acao-editor", adiamentosSeguidos: 2, ultimaAcao: '<b>"x"</b>', noTeto: false }, ui);
+    assert.doesNotMatch(html, /<b>/);
+  });
+
+  it("linha de contagem separa sessão de editor (cenário da medição de 11/12)", () => {
+    const text = developWaitSummaryText({ total: 19, sessao: 1, acaoEditor: 9, adiamentos: 31, desconhecido: 9 });
+    assert.equal(
+      text,
+      "Develop: 19 — 1 espera sessão, 9 esperam ação do editor (31 adiamentos), 9 sem leitura dos comentários.",
+    );
+    assert.equal(developWaitSummaryText({ total: 0, sessao: 0, acaoEditor: 0, adiamentos: 0, desconhecido: 0 }), "");
+    assert.equal(developWaitSummaryText(undefined), "");
+  });
+
+  it("issueRowHtml inclui o sub-rótulo ao lado da Classificação", () => {
+    const html = issueRowHtml({
+      number: 12569, url: "u", title: "t", execTrack: "develop", execTrackMatched: "label:windows",
+      claim: null, priority: "P2", createdAt: null, updatedAt: null, execTrackWaitUntilLabel: null, execTrackReason: null,
+      developWait: { kind: "acao-editor", adiamentosSeguidos: 8, ultimaAcao: null, noTeto: true },
+    });
+    assert.match(html, /develop-wait-badge/);
+    assert.match(html, /espera editor \(8 adiamentos\)/);
   });
 });

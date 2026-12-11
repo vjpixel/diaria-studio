@@ -59,6 +59,14 @@ import { listActiveSessions, type ActiveSessionRecord } from "../lib/session-reg
 import { flattenAllClaims, type ClaimBearingSession } from "../lib/claim-staleness.ts";
 import { DEFAULT_ISSUE_REPO, loadIssueRepos } from "../lib/issue-repos.ts";
 import { toIssueKey, type IssueKey } from "../lib/issue-key.ts";
+import { trustedCommentBodies } from "../lib/trusted-comment-author.ts";
+import {
+  deriveDevelopWait,
+  summarizeDevelopWait,
+  DEVELOP_WAIT_UI,
+  type DevelopWait,
+  type DevelopWaitSummary,
+} from "../lib/develop-wait.ts";
 
 // ─── tipos ──────────────────────────────────────────────────────────────
 
@@ -152,6 +160,13 @@ export interface TriageIssue {
    * puro sobre o JSON do `gh` e não tem acesso a `data/sessions/`).
    */
   claim: TriageClaimInfo | null;
+  /**
+   * #15308 (parte 3) — dentro de Develop, se a issue espera o EDITOR (adiou
+   * a ação pedida, com a contagem de adiamentos) ou uma SESSÃO. Só exibição:
+   * não muda `execTrack`. `null` fora de Develop, nas issues de outro repo
+   * e quando os comentários não puderam ser lidos. Ver `scripts/lib/develop-wait.ts`.
+   */
+  developWait: DevelopWait | null;
 }
 
 /** Claim ativo de uma issue — ver `TriageIssue.claim`. */
@@ -223,6 +238,15 @@ export interface TriageData {
     reasons: typeof EXEC_TRACK_MATCH_REASON;
     actionable: typeof EXEC_TRACK_ACTIONABLE;
   };
+  /** #15308 (parte 3) — vocabulário do sub-rótulo de Develop. */
+  developWaitUi: typeof DEVELOP_WAIT_UI;
+  /** #15308 (parte 3) — contagem de Develop separada em "espera sessão" e
+   * "espera editor", sobre TODAS as issues do snapshot (não segue os filtros
+   * da tabela). */
+  developWaitSummary: DevelopWaitSummary;
+  /** #15308 — falha ao ler os comentários das issues Develop (o resto do
+   * painel veio completo; o sub-rótulo fica `null`). Ausente quando ok. */
+  developWaitError?: string;
   /** Mensagem de erro da última tentativa de fetch via `gh`, ou `null` se a
    * última tentativa (ou o dado servido do cache) foi bem-sucedida. */
   error: string | null;
@@ -362,6 +386,9 @@ ${i.body ?? ""}`);
       // Preenchido depois por `attachClaims` (precisa de `data/sessions/`,
       // I/O que `parseIssues` — puro sobre o JSON do `gh` — não faz).
       claim: null,
+      // Preenchido depois por `attachDevelopWait` (precisa dos comentários,
+      // que o `gh issue list` não traz).
+      developWait: null,
     };
   });
 }
@@ -688,6 +715,84 @@ export function fetchGhPrs(cwd: string, run: GhRunFn = defaultGhRun, limit = 100
   ]) as GhPrRaw[];
 }
 
+// ─── #15308 (parte 3): comentários das issues Develop ───────────────────
+//
+// O `gh issue list` não traz comentários, e pedir `--json comments` na
+// listagem do painel inteiro custou ~9x (0,75s → 6,8s, 1 MB, medido em
+// 11/12/2026). Os marcadores `acao-adiada` só importam nas issues Develop
+// (~20), então elas saem numa chamada GraphQL só, com um alias por issue, e
+// ficam em cache por `updatedAt`: comentário novo muda o `updatedAt`, então
+// só a issue que mudou é relida.
+
+/** Issues por chamada GraphQL (teto de custo da query; Develop tem ~20). */
+const DEVELOP_COMMENTS_BATCH = 50;
+/** Comentários lidos por issue (os mais recentes). Os adiamentos que contam
+ * são os posteriores à última decisão, então a cauda basta. */
+const DEVELOP_COMMENTS_LAST = 100;
+
+/** Query GraphQL com um alias `i{N}` por issue. Pura (testável). */
+export function buildDevelopCommentsQuery(repo: string, numbers: readonly number[]): string {
+  const [owner, name] = repo.split("/");
+  const fields = numbers
+    .map((n) => `i${n}:issue(number:${n}){comments(last:${DEVELOP_COMMENTS_LAST}){nodes{body authorAssociation}}}`)
+    .join(" ");
+  return `query{repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${fields}}}`;
+}
+
+/**
+ * Corpos de comentário de autor COM vínculo (#9632) de cada issue pedida.
+ * Lança em falha do `gh` ou payload inesperado (o caller decide o
+ * fail-soft). Issue que some da resposta (apagada, transferida) fica fora do
+ * mapa; o caller trata como "não lida".
+ */
+export function fetchDevelopComments(
+  cwd: string,
+  numbers: readonly number[],
+  run: GhRunFn = defaultGhRun,
+  repo: string = DEFAULT_ISSUE_REPO,
+): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  for (let start = 0; start < numbers.length; start += DEVELOP_COMMENTS_BATCH) {
+    const batch = numbers.slice(start, start + DEVELOP_COMMENTS_BATCH);
+    const result = run(["api", "graphql", "-f", `query=${buildDevelopCommentsQuery(repo, batch)}`], cwd);
+    if (result.status !== 0) {
+      throw new Error(`gh api graphql (comentários Develop) falhou (status ${result.status}): ${result.stderr.trim()}`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch (e) {
+      throw new Error(`gh api graphql (comentários Develop): resposta não é JSON válido (${(e as Error).message})`);
+    }
+    const repoNode = (parsed as { data?: { repository?: Record<string, unknown> } })?.data?.repository;
+    if (!repoNode || typeof repoNode !== "object") {
+      throw new Error("gh api graphql (comentários Develop): resposta sem data.repository");
+    }
+    for (const n of batch) {
+      const issueNode = repoNode[`i${n}`] as { comments?: { nodes?: unknown } } | null | undefined;
+      const bodies = trustedCommentBodies(issueNode?.comments?.nodes);
+      if (bodies !== null) out.set(n, bodies);
+    }
+  }
+  return out;
+}
+
+/**
+ * Preenche `developWait` em cada issue. Pura. `commentsByNumber` só vale
+ * para issues do diaria-studio (as de outro repo ficam `null`: o número
+ * colide entre repos, #10618).
+ */
+export function attachDevelopWait(
+  issues: TriageIssue[],
+  commentsByNumber: ReadonlyMap<number, readonly string[]>,
+): TriageIssue[] {
+  return issues.map((i) => {
+    if (i.repo !== undefined) return { ...i, developWait: null };
+    const comments = commentsByNumber.get(i.number) ?? null;
+    return { ...i, developWait: deriveDevelopWait(i.execTrack, comments) };
+  });
+}
+
 // ─── cache + orquestração ───────────────────────────────────────────────
 
 interface CacheEntry {
@@ -711,10 +816,50 @@ const cacheByRoot = new Map<string, CacheEntry>();
  */
 const extraRepoCache = new Map<string, { issues: TriageIssue[]; prs: TriagePr[]; expiresAt: number }>();
 
+/** #15308 — comentários confiáveis por issue Develop, chave `rootDir` + número,
+ * válidos enquanto o `updatedAt` da issue não mudar. */
+const developCommentsCache = new Map<string, { updatedAt: string | null; bodies: string[] }>();
+
 /** Limpa o cache — usado só por testes pra isolar casos entre si. */
 export function clearTriageCache(): void {
   cacheByRoot.clear();
   extraRepoCache.clear();
+  developCommentsCache.clear();
+}
+
+/**
+ * Comentários das issues Develop do diaria-studio, relendo só as que não
+ * estão no cache ou cujo `updatedAt` mudou. Fail-soft: falha do `gh` vira
+ * `error` e as issues sem cache ficam fora do mapa (sub-rótulo `null`), o
+ * resto do painel não é afetado.
+ */
+function loadDevelopComments(
+  rootDir: string,
+  issues: readonly TriageIssue[],
+  run: GhRunFn,
+  forceRefresh: boolean,
+): { comments: Map<number, string[]>; error: string | null } {
+  const comments = new Map<number, string[]>();
+  const develop = issues.filter((i) => i.repo === undefined && i.execTrack === "develop");
+  const missing: TriageIssue[] = [];
+  for (const i of develop) {
+    const hit = forceRefresh ? undefined : developCommentsCache.get(`${rootDir}\u0000${i.number}`);
+    if (hit && hit.updatedAt === i.updatedAt) comments.set(i.number, hit.bodies);
+    else missing.push(i);
+  }
+  if (missing.length === 0) return { comments, error: null };
+  try {
+    const fetched = fetchDevelopComments(rootDir, missing.map((i) => i.number), run);
+    for (const i of missing) {
+      const bodies = fetched.get(i.number);
+      if (!bodies) continue;
+      comments.set(i.number, bodies);
+      developCommentsCache.set(`${rootDir}\u0000${i.number}`, { updatedAt: i.updatedAt, bodies });
+    }
+    return { comments, error: null };
+  } catch (e) {
+    return { comments, error: (e as Error).message };
+  }
 }
 
 export interface FetchTriageDataOptions {
@@ -819,12 +964,19 @@ export function fetchTriageData(rootDir: string, opts: FetchTriageDataOptions = 
         (s.claimed_issues_effective.length > 0 || (s.claimed_foreign_issues_effective ?? []).length > 0),
     );
     const sessions = [...freshSessions, ...staleRetainedSessions];
+    const claimed = attachClaims([...parseIssues(issuesRaw), ...extraIssues], sessions);
+    // #15308 (parte 3) — fail-soft próprio: nunca derruba o painel.
+    const developComments = loadDevelopComments(rootDir, claimed, run, opts.forceRefresh === true);
+    const issues = attachDevelopWait(claimed, developComments.comments);
     const data: TriageData = {
       generatedAt: new Date(nowMs).toISOString(),
-      issues: attachClaims([...parseIssues(issuesRaw), ...extraIssues], sessions),
+      issues,
       prs: [...parsePrs(prsRaw), ...extraPrs],
       execTrackUi: EXEC_TRACK_UI,
       execTrackReasonUi: { reasons: EXEC_TRACK_MATCH_REASON, actionable: EXEC_TRACK_ACTIONABLE },
+      developWaitUi: DEVELOP_WAIT_UI,
+      developWaitSummary: summarizeDevelopWait(issues),
+      ...(developComments.error ? { developWaitError: developComments.error } : {}),
       error: null,
       ...(repoErrors.length > 0 ? { repoErrors } : {}),
       cached: false,
@@ -846,6 +998,8 @@ export function fetchTriageData(rootDir: string, opts: FetchTriageDataOptions = 
       // quando já está degradado.
       execTrackUi: EXEC_TRACK_UI,
       execTrackReasonUi: { reasons: EXEC_TRACK_MATCH_REASON, actionable: EXEC_TRACK_ACTIONABLE },
+      developWaitUi: DEVELOP_WAIT_UI,
+      developWaitSummary: summarizeDevelopWait([]),
       error: message,
       cached: false,
     };
