@@ -9,8 +9,10 @@
  * `publish-shorts.ts --corte SLUG --youtube-comment-file TXT`). Depois que o
  * `youtube_shorts` do corte está no registro, cada execução do timer:
  *   1. `decideCorteYoutubeComment` (puro): sem texto, sem Short registrado,
- *      envio ambíguo, corte cancelado, antes do horário ou já resolvido →
- *      nada; desfecho final com o aviso ainda não entregue → só reentrega;
+ *      corte cancelado, antes do horário ou já resolvido → nada; desfecho final
+ *      com o aviso ainda não entregue → só reentrega; id ilegível, envio
+ *      ambíguo (`send_unknown`) ou passado o horizonte de 48 h sem estado →
+ *      aviso `urgente` único gravado no estado (#15312, nunca saída calada);
  *      senão, uma tentativa;
  *   2. a tentativa é a mesma do `youtube-post-comment.ts`
  *      (`attemptYouTubeComment`: confere o canal e o vídeo PÚBLICO, não
@@ -32,7 +34,7 @@ import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
 import { resolveEditionScheduledAt } from "../edition-scheduled-at.ts";
 import { MAX_FIRE_LATENESS_MS } from "../linkedin-personal.ts";
-import type { CorteSpec } from "./short-corte.ts";
+import { corteBaseCommand, type CorteSpec } from "./short-corte.ts";
 import type { ShortPublishedEntry } from "./short-video.ts";
 import { youtubeCommentNotice, type CommentAttempt, type YouTubeCommentJob, type YouTubeCommentNotice } from "./youtube-comment.ts";
 
@@ -59,6 +61,27 @@ export interface CorteYoutubeCommentState {
   updated_at: string;
   /** O aviso do desfecho final (fixar, ou a falha) chegou ao editor. */
   notice_delivered: boolean;
+  /**
+   * Desfecho final SEM tentativa (#15312): o passo não pôde nem tentar comentar
+   * e avisou o editor uma vez (`urgente`, com o texto para postar à mão). Vale
+   * só enquanto a mesma condição persiste na mesma entrada do registro
+   * (`entry_id`); o editor registrar o Short (`--mark`) devolve a tentativa.
+   */
+  blocked?: CorteCommentBlockCode;
+  /** `id` da entrada `youtube_shorts` do registro que motivou o bloqueio. */
+  entry_id?: string;
+}
+
+/** Por que o passo não tentou comentar (aviso único, gravado no estado). */
+export type CorteCommentBlockCode = "unreadable-id" | "send-unknown" | "horizon";
+const BLOCK_CODES: readonly string[] = ["unreadable-id", "send-unknown", "horizon"];
+
+/** O estado do comentário não pôde ser lido: o timer alarma com chave própria (nunca o `crash` genérico). */
+export class CorteYoutubeCommentStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CorteYoutubeCommentStateError";
+  }
 }
 
 export function corteYoutubeCommentTextSha256(text: string): string {
@@ -70,7 +93,7 @@ export function youtubeVideoIdFromEntry(entry: Pick<ShortPublishedEntry, "id" | 
   if (VIDEO_ID_RE.test(entry.id)) return entry.id;
   for (const s of [entry.url, entry.id]) {
     if (!s) continue;
-    const m = /(?:youtube\.com\/shorts\/|youtube\.com\/watch\?(?:[^#]*&)?v=|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/.exec(s);
+    const m = /(?:youtube\.com\/shorts\/|youtube\.com\/video\/|youtube\.com\/watch\?(?:[^#]*&)?v=|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/.exec(s);
     if (m) return m[1];
   }
   return null;
@@ -86,7 +109,12 @@ export function parseCorteYoutubeCommentState(raw: string, path: string): CorteY
   }
   const problems: string[] = [];
   if (d?.["version"] !== 1) problems.push("version precisa ser 1");
-  if (typeof d?.["video_id"] !== "string" || !VIDEO_ID_RE.test(d["video_id"] as string)) problems.push("video_id inválido");
+  const blocked = d?.["blocked"];
+  if (blocked !== undefined && !BLOCK_CODES.includes(blocked as string)) problems.push("blocked inválido");
+  // Id ilegível no registro (`unreadable-id`, ou `send-unknown` sem id): não há id de vídeo para guardar (o bloqueio guarda o `entry_id`).
+  const noVideoId = blocked !== undefined && d?.["video_id"] === "";
+  if (!noVideoId && (typeof d?.["video_id"] !== "string" || !VIDEO_ID_RE.test(d["video_id"] as string))) problems.push("video_id inválido");
+  if (blocked !== undefined && typeof d?.["entry_id"] !== "string") problems.push("entry_id ausente");
   if (typeof d?.["text_sha256"] !== "string") problems.push("text_sha256 ausente");
   if (!["pending", "posted", "already", "failed"].includes(d?.["outcome"] as string)) problems.push("outcome inválido");
   if (typeof d?.["attempts"] !== "number") problems.push("attempts ausente");
@@ -99,11 +127,18 @@ export type CorteYoutubeCommentDecision =
   | { kind: "skip"; reason: string }
   /** Desfecho final já gravado, aviso não entregue: só reentrega (nunca posta de novo). */
   | { kind: "notify"; state: CorteYoutubeCommentState; job: YouTubeCommentJob }
+  /**
+   * #15312: o comentário não pode ser tentado (id ilegível, envio ambíguo, passou do
+   * horizonte sem estado). Um aviso `urgente` único, gravado no estado (`state` =
+   * o bloqueio já gravado cujo aviso não chegou; `null` = primeira vez).
+   */
+  | { kind: "blocked"; code: CorteCommentBlockCode; entry: ShortPublishedEntry; videoId: string | null; reason: string; state: CorteYoutubeCommentState | null; previous: CorteYoutubeCommentState | null }
   | { kind: "attempt"; job: YouTubeCommentJob; previous: CorteYoutubeCommentState | null };
 
 /** Pure: o que fazer com o comentário do corte nesta execução. */
 export function decideCorteYoutubeComment(input: {
   spec: Pick<CorteSpec, "date" | "hhmm" | "youtube_comment" | "cancelled_at">;
+  /** Registro unido do corte (`readShortsRegistry`): no máximo uma entrada por destino. */
   entries: readonly ShortPublishedEntry[];
   state: CorteYoutubeCommentState | null;
   now: Date;
@@ -113,31 +148,95 @@ export function decideCorteYoutubeComment(input: {
   if (input.spec.cancelled_at) return { kind: "skip", reason: `corte cancelado em ${input.spec.cancelled_at}` };
   const entry = input.entries.find((e) => e.destination === "youtube_shorts" && !e.cancelled_at);
   if (!entry) return { kind: "skip", reason: "youtube_shorts ainda sem registro" };
-  if (entry.status === "send_unknown") return { kind: "skip", reason: "youtube_shorts em send_unknown (o editor confere e registra com --mark antes)" };
   const videoId = youtubeVideoIdFromEntry(entry);
-  if (!videoId) return { kind: "skip", reason: `id do Short ilegível no registro (${entry.id})` };
   const corteAtMs = Date.parse(resolveEditionScheduledAt(input.spec.date, input.spec.hhmm));
   const shortAtMs = Date.parse(entry.scheduled_at ?? entry.at);
   const baseMs = Math.max(corteAtMs, Number.isNaN(shortAtMs) ? corteAtMs : shortAtMs);
   const nowMs = input.now.getTime();
-  const job: YouTubeCommentJob = {
+  const overHorizon = nowMs - baseMs > CORTE_YT_COMMENT_HORIZON_MS;
+  const block: CorteCommentBlockCode | null = entry.status === "send_unknown" ? "send-unknown" : !videoId ? "unreadable-id" : null;
+  // O estado vale para o vídeo atual; bloqueio gravado vale só enquanto a mesma condição persiste na mesma entrada
+  // (o editor registrar o Short com --mark muda a entrada e devolve a tentativa).
+  let state = input.state;
+  if (state?.blocked) {
+    const still = state.blocked === "horizon" ? videoId === state.video_id && overHorizon && block === null : state.blocked === block && state.entry_id === entry.id;
+    if (!still) state = null;
+  } else if (state && state.video_id !== videoId) {
+    state = null;
+  }
+  const job = (): YouTubeCommentJob => ({
     version: 1,
-    video_id: videoId,
+    video_id: videoId as string,
     text,
     at: new Date(baseMs).toISOString(),
     deadline: new Date(baseMs + CORTE_YT_COMMENT_WINDOW_MS).toISOString(),
-    created_at: input.state?.first_attempt_at ?? input.now.toISOString(),
-  };
-  // Estado de outro vídeo (Short trocado): vale o do vídeo atual, do zero.
-  const state = input.state && input.state.video_id === videoId ? input.state : null;
+    created_at: state?.first_attempt_at ?? input.now.toISOString(),
+  });
+  if (state?.blocked) {
+    if (state.notice_delivered) return { kind: "skip", reason: `comentário bloqueado (${state.blocked}) e o aviso já foi entregue; o editor registra o Short (--mark) ou comenta à mão` };
+    return { kind: "blocked", code: state.blocked, entry, videoId, reason: state.last_reason ?? state.blocked, state, previous: null };
+  }
   if (state && state.outcome !== "pending") {
-    if (!state.notice_delivered) return { kind: "notify", state, job };
+    if (!state.notice_delivered) return { kind: "notify", state, job: job() };
     const textNote = state.text_sha256 !== corteYoutubeCommentTextSha256(text) ? "; o texto do corte.json mudou depois, e não sai um 2º comentário" : "";
     return { kind: "skip", reason: `comentário já resolvido (${state.outcome}${state.comment_id ? ` ${state.comment_id}` : ""})${textNote}` };
   }
   if (nowMs < corteAtMs) return { kind: "skip", reason: "antes do horário do corte" };
-  if (!state && nowMs - baseMs > CORTE_YT_COMMENT_HORIZON_MS) return { kind: "skip", reason: `passou do horizonte de ${CORTE_YT_COMMENT_HORIZON_MS / 3_600_000} h sem tentativa` };
-  return { kind: "attempt", job, previous: state };
+  if (block === "send-unknown") return { kind: "blocked", code: block, entry, videoId, reason: `youtube_shorts em send_unknown (${entry.id}): envio ambíguo`, state: null, previous: state };
+  if (block === "unreadable-id") return { kind: "blocked", code: block, entry, videoId, reason: `id do Short ilegível no registro (${entry.id})`, state: null, previous: state };
+  if (!state && overHorizon) {
+    return { kind: "blocked", code: "horizon", entry, videoId, reason: `passou do horizonte de ${CORTE_YT_COMMENT_HORIZON_MS / 3_600_000} h sem tentativa`, state: null, previous: null };
+  }
+  return { kind: "attempt", job: job(), previous: state };
+}
+
+/** Pure (#15312): o estado gravado quando o passo não pôde tentar comentar. */
+export function corteYoutubeCommentBlockedState(
+  decision: Extract<CorteYoutubeCommentDecision, { kind: "blocked" }>,
+  text: string,
+  now: Date,
+): CorteYoutubeCommentState {
+  return {
+    version: 1,
+    video_id: decision.videoId ?? "",
+    text_sha256: corteYoutubeCommentTextSha256(text),
+    outcome: "failed",
+    attempts: decision.previous?.attempts ?? 0,
+    last_reason: decision.reason,
+    first_attempt_at: decision.previous?.first_attempt_at ?? now.toISOString(),
+    updated_at: now.toISOString(),
+    notice_delivered: false,
+    blocked: decision.code,
+    entry_id: decision.entry.id,
+  };
+}
+
+/** Pure (#15312): o aviso `urgente` único do comentário que não pôde ser tentado, com o texto para postar à mão. */
+export function corteCommentBlockedNotice(
+  spec: Pick<CorteSpec, "slug" | "title" | "youtube_comment">,
+  code: CorteCommentBlockCode,
+  entry: Pick<ShortPublishedEntry, "id" | "url">,
+): YouTubeCommentNotice {
+  const base = corteBaseCommand(spec.slug);
+  const where = entry.url ? `${entry.id} (${entry.url})` : entry.id;
+  const head: Record<CorteCommentBlockCode, string> = {
+    "unreadable-id":
+      `O Short do corte "${spec.title}" está registrado com um id que o timer não consegue ler (${where}): ele aceita o id de 11 caracteres ou uma URL youtube.com/shorts, youtube.com/watch?v=, youtu.be ou studio.youtube.com/video. O comentário não sai sozinho.`,
+    "send-unknown":
+      `O Short do corte "${spec.title}" está em envio ambíguo (send_unknown, ${where}): o timer não sabe se o vídeo está no canal e não comenta sem isso.`,
+    horizon:
+      `O timer só tenta o comentário do Short do corte "${spec.title}" até ${CORTE_YT_COMMENT_HORIZON_MS / 3_600_000} h depois do horário, e esse prazo passou sem tentativa (${where}): o timer esteve parado ou o Short só foi registrado depois.`,
+  };
+  const fix =
+    code === "horizon"
+      ? "Comente e fixe à mão (app do YouTube ou Studio)."
+      : `Confira o canal e registre o Short com \`${base} --mark youtube_shorts=URL\` (o timer comenta na próxima execução e manda o aviso para fixar), ou comente e fixe à mão (app do YouTube ou Studio).`;
+  return {
+    channel: "urgente",
+    fingerprint: `${spec.slug}:yt-comment-${code}:${createHash("sha256").update(entry.id).digest("hex").slice(0, 8)}`,
+    subject: `Comentário do Short do corte ${spec.slug} NÃO saiu (${code})`,
+    body: `${head[code]}\n\n${fix}\n\nTexto do comentário:\n\n${spec.youtube_comment ?? ""}`,
+  };
 }
 
 /** Pure: o estado depois de uma tentativa, e o aviso a entregar (`null` = ainda esperando). */
@@ -190,7 +289,7 @@ export interface CorteYoutubeCommentStepResult {
 /**
  * Um passo do comentário do corte `dir`: lê o estado, decide, tenta uma vez,
  * grava o estado ANTES de avisar (aviso que falha não repete o comentário) e
- * registra se o aviso chegou. Estado ilegível lança (o timer alarma `crash`).
+ * registra se o aviso chegou. Estado ilegível lança `CorteYoutubeCommentStateError` (o timer alarma com chave própria, #15312).
  */
 export async function runCorteYoutubeCommentStep(
   dir: string,
@@ -200,7 +299,14 @@ export async function runCorteYoutubeCommentStep(
   log: (line: string) => void = () => {},
 ): Promise<CorteYoutubeCommentStepResult> {
   const statePath = join(dir, CORTE_YT_COMMENT_STATE_FILE);
-  const state = existsSync(statePath) ? parseCorteYoutubeCommentState(readFileSync(statePath, "utf8"), statePath) : null;
+  let state: CorteYoutubeCommentState | null = null;
+  if (existsSync(statePath)) {
+    try {
+      state = parseCorteYoutubeCommentState(readFileSync(statePath, "utf8"), statePath);
+    } catch (e) {
+      throw new CorteYoutubeCommentStateError(e instanceof Error ? e.message : String(e));
+    }
+  }
   const decision = decideCorteYoutubeComment({ spec, entries, state, now: deps.now() });
   if (decision.kind === "skip") return { code: 0, decision: "skip", reason: decision.reason };
   const write = (s: CorteYoutubeCommentState) => {
@@ -214,6 +320,13 @@ export async function runCorteYoutubeCommentStep(
     notice = decision.state.outcome === "failed"
       ? youtubeCommentNotice(decision.job, { outcome: "failed", reason: decision.state.last_reason ?? "?", attempts: decision.state.attempts })
       : youtubeCommentNotice(decision.job, { outcome: decision.state.outcome as "posted" | "already", commentId: decision.state.comment_id, attempts: decision.state.attempts });
+  } else if (decision.kind === "blocked") {
+    next = decision.state ?? corteYoutubeCommentBlockedState(decision, spec.youtube_comment ?? "", deps.now());
+    notice = corteCommentBlockedNotice(spec, decision.code, decision.entry);
+    if (!decision.state) {
+      log(`comentário do Short NÃO tentado (${decision.code}): ${decision.reason}`);
+      write(next);
+    }
   } else {
     const attempt = await deps.attempt(decision.job.video_id, decision.job.text);
     const r = nextCorteYoutubeCommentState(decision.previous, decision.job, attempt, deps.now());

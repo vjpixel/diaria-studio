@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import {
   CORTE_SPEC_FILE,
+  CORTE_TIMER_TASK,
   corteVideoFileName,
   corteVideoRef,
   mergeCorteSpec,
@@ -97,6 +98,12 @@ export function prepareCorteRun(input: {
   onRevoked?: (r: CorteRevocation) => void;
   readOnly?: boolean;
   unwatchedDirWarning?: string;
+  /**
+   * #15312: `publishing.shorts.corte_via_timer` da config. `false` com
+   * `--youtube-comment-file`: nada vai postar o comentário (quem o posta é o
+   * timer do corte); a rodada avisa. `undefined` = config não lida, sem aviso.
+   */
+  corteViaTimer?: boolean;
 }): CorteSpec {
   const specPath = join(input.dir, CORTE_SPEC_FILE);
   const existing = existsSync(specPath) ? parseCorteSpec(readFileSync(specPath, "utf8"), specPath) : null;
@@ -120,6 +127,9 @@ export function prepareCorteRun(input: {
   // #15227: comentário do Short, postado pelo timer do 300 quando o vídeo fica público.
   const commentPath = values["youtube-comment-file"] !== undefined ? resolve(values["youtube-comment-file"]) : null;
   if (commentPath !== null && !existsSync(commentPath)) throw new Error(`--youtube-comment-file: ${commentPath} não existe`);
+  if (commentPath !== null && input.corteViaTimer === false) {
+    input.log(`[aviso] --youtube-comment-file gravado em ${specPath}, mas publishing.shorts.corte_via_timer = false: nada vai postar o comentário do Short (só o timer do corte, ${CORTE_TIMER_TASK}, posta). Comente à mão ou ligue corte_via_timer`);
+  }
   const merged = mergeCorteSpec(input.slug, existing, {
     date: values["date"] ?? (input.positionalDate || undefined),
     at: values["at"],

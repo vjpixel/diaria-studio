@@ -420,26 +420,28 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       // agendado vira público sozinho, sem a auditoria). Sem credencial, guiado.
       // #12250: horário próprio do Short (06:30), não o dos outros destinos.
       const ytTime = timeFor(dest.id);
-      if (cfg.youtubeShortsApi && input.youtubeApi?.ready === true) {
-        // #15227: corte com `corte_youtube_via_timer` — sem `publishAt` (não provado no projeto não
-        // auditado): antes do horário o timer do 300 é o dono e sobe `public` na 1ª execução depois
-        // do --at. Na janela dele, `corteTimerOwnsNow` já devolveu skip_delegated acima; o filho do
-        // timer (`timerRun`, com --now) e a rodada manual depois da janela caem no público na hora abaixo.
-        if (corte && corte.timerRun !== true && !input.forceNow && corteTimerDests.includes(dest.id)) {
-          const ytSch = resolveReelsSchedule(ytTime.at, input.now);
-          if (ytSch.mode === "scheduled") {
-            premises.push(`youtube_shorts: Data API pelo timer do corte, público na hora às ${ytTime.hhmm} BRT, sem publishAt (corte_youtube_via_timer, #15227)`);
-            return {
-              destination: dest.id,
-              mode: "api",
-              action: "pending_schedule",
-              caption: youtube.description,
-              scheduledAt: ytSch.at,
-              title: youtube.title,
-              detail: `sem publishAt no corte (publishing.shorts.corte_youtube_via_timer, #15227) — ${pendingRunner(ytTime.hhmm)}`,
-            };
-          }
+      // #15227: corte com `corte_youtube_via_timer` — sem `publishAt` (não provado no projeto não
+      // auditado): antes do horário o timer do 300 é o dono e sobe `public` na 1ª execução depois
+      // do --at. Na janela dele, `corteTimerOwnsNow` já devolveu skip_delegated acima; o filho do
+      // timer (`timerRun`, com --now) e a rodada manual depois da janela caem no público na hora abaixo.
+      // #15312: vale MESMO sem credencial YOUTUBE_* nesta máquina (a credencial que conta é a do 300,
+      // e o passo guiado no Studio aqui sairia em dobro com o upload do timer).
+      if (corte && corte.timerRun !== true && !input.forceNow && corteTimerDests.includes(dest.id)) {
+        const ytSch = resolveReelsSchedule(ytTime.at, input.now);
+        if (ytSch.mode === "scheduled") {
+          premises.push(`youtube_shorts: Data API pelo timer do corte, público na hora às ${ytTime.hhmm} BRT, sem publishAt (corte_youtube_via_timer, #15227)`);
+          return {
+            destination: dest.id,
+            mode: "api",
+            action: "pending_schedule",
+            caption: youtube.description,
+            scheduledAt: ytSch.at,
+            title: youtube.title,
+            detail: `sem publishAt no corte (publishing.shorts.corte_youtube_via_timer, #15227) — ${pendingRunner(ytTime.hhmm)}`,
+          };
         }
+      }
+      if (cfg.youtubeShortsApi && input.youtubeApi?.ready === true) {
         const sch = input.forceNow ? null : resolveYouTubeSchedule(input.aammdd, input.now, ytTime.at);
         const publishAt = sch?.mode === "scheduled" ? sch.publishAt : null;
         premises.push(

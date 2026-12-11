@@ -8,6 +8,7 @@
  * das conferências é a de antes, e cada saída antecipada devolve o exit code
  * da rodada.
  */
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { publishConfirmationError } from "../lib/diaria/publish-confirm.ts";
 import {
@@ -20,6 +21,7 @@ import {
   resolveCorteVideo,
   type CorteSpec,
 } from "../lib/diaria/short-corte.ts";
+import { loadShortsConfig } from "../lib/diaria/short-video.ts";
 import { shortsRegistryWriterFor, type ShortsRegistryWriter } from "../lib/diaria/shorts-published-store.ts";
 import { ROOT, nonCanonicalEditionDir, canonicalShortsEditionDir, checkEditionDir } from "./_shared.ts";
 import { USAGE, replaceScheduledArgsError, parseShortsCliArgs } from "./cli.ts";
@@ -32,6 +34,15 @@ import {
   runCorteLifecycle,
 } from "./corte.ts";
 import { updatePublishedArgsError, runUpdatePublished } from "./update-published.ts";
+
+/** #15312: `publishing.shorts.corte_via_timer` da config; `undefined` se não deu para ler (sem aviso, nunca erro). */
+function corteViaTimerFromConfig(): boolean | undefined {
+  try {
+    return loadShortsConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"))).corteViaTimer;
+  } catch {
+    return undefined;
+  }
+}
 
 /** O que a rodada decidiu a partir dos argumentos (só o que o resto do `mainUnlocked` lê). */
 export interface ShortsRunTarget {
@@ -142,7 +153,7 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
       return runUpdatePublished({ dir: corteDir, aammdd: "", corteSlug, values, only: values["only"] ? values["only"].split(",").map((s) => s.trim()).filter(Boolean) : null });
     }
     try {
-      corte = prepareCorteRun({ slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, readOnly: requireCorteAuth });
+      corte = prepareCorteRun({ slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, readOnly: requireCorteAuth, ...(values["youtube-comment-file"] !== undefined ? { corteViaTimer: corteViaTimerFromConfig() } : {}) });
     } catch (e) {
       console.error(`publish-shorts: ${(e as Error).message}`);
       return 2;

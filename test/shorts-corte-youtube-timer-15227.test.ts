@@ -214,11 +214,11 @@ describe("#15227 comentário do Short pelo timer do corte", () => {
     assert.equal(youtubeVideoIdFromEntry({ id: "send_unknown-2026" }), null);
   });
 
-  it("decide: sem texto, sem Short, send_unknown, cancelado ou antes do horário não tenta", () => {
+  it("decide: sem texto, sem Short, cancelado ou antes do horário não tenta; send_unknown bloqueia com aviso (#15312)", () => {
     const now = at(10 * MIN);
     assert.equal(decideCorteYoutubeComment({ spec: { ...SPEC, youtube_comment: undefined }, entries: [ytEntry()], state: null, now }).kind, "skip");
     assert.equal(decideCorteYoutubeComment({ spec: SPEC, entries: [], state: null, now }).kind, "skip");
-    assert.equal(decideCorteYoutubeComment({ spec: SPEC, entries: [ytEntry({ status: "send_unknown" })], state: null, now }).kind, "skip");
+    assert.equal(decideCorteYoutubeComment({ spec: SPEC, entries: [ytEntry({ status: "send_unknown" })], state: null, now }).kind, "blocked");
     assert.equal(decideCorteYoutubeComment({ spec: { ...SPEC, cancelled_at: AT }, entries: [ytEntry()], state: null, now }).kind, "skip");
     assert.equal(decideCorteYoutubeComment({ spec: SPEC, entries: [ytEntry({ status: "scheduled", scheduled_at: AT })], state: null, now: at(-MIN) }).kind, "skip");
     const d = decideCorteYoutubeComment({ spec: SPEC, entries: [ytEntry()], state: null, now });
