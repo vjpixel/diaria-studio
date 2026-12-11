@@ -46,13 +46,13 @@ utm_source={plataforma nua}   utm_medium=bio   utm_campaign=perfil-{source}[-{va
 | GitHub `diaria-design` | `gh repo edit --homepage` | `perfil-github-design` | 260803 |
 | Linktree pessoal (`linktr.ee/vjpixel`) | linktr.ee/admin → Links → URL de cada botão | `perfil-linktree-pixel` (2 botões: `/assinar` e `/produto/conteudo-autentico`) | 261113 (editor) |
 | YouTube — link do quiz de nível | Studio → Personalização → Perfil → Links → Adicionar link | `perfil-youtube-quiz` (base `/quiz/nivel-ia`) | 261209 |
-| Linktree pessoal — botão do quiz de nível | linktr.ee/admin → Links → Adicionar | `perfil-linktree-pixel-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
+| Linktree pessoal — botão do quiz de nível | linktr.ee/admin → Links → Adicionar | `perfil-linktree-pixel-quiz` (base `/quiz/nivel-ia`) | 261209 |
 | Instagram — quiz de nível (link adicional, permanente; o de assinatura continua) | **app mobile** → Editar perfil → Links → Adicionar link externo | `perfil-instagram-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
 | Facebook — quiz de nível (link adicional, permanente; o de assinatura continua) | Trocar identidade → Página → Sobre → Links → Adicionar site | `perfil-facebook-quiz` (base `/quiz/nivel-ia`) | 261209 |
 | Facebook — perfil pessoal do editor (VJ pixel), quiz de nível (link adicional, permanente) | Perfil pessoal → Editar detalhes → Links | `perfil-facebook-vjpixel-quiz` (`utm_source=facebook-vjpixel`, base `/quiz/nivel-ia`) | 261209 |
 | Threads — quiz de nível (link adicional, permanente; o de assinatura continua) | Edit profile → Links → Add link | `perfil-threads-quiz` (base `/quiz/nivel-ia`) | 261209 |
-| X — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Edit profile → Website | `perfil-twitter-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
-| LinkedIn — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Editar página → Botão + Site | `perfil-linkedin-quiz` (base `/quiz/nivel-ia`; convenção `bio`, não a exceção da página) | pendente (#15179) |
+| X — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Edit profile → Website | `perfil-twitter-quiz` (base `/quiz/nivel-ia`) | 261209 |
+| LinkedIn — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Editar página → Botão + Site | `perfil-linkedin-quiz` (base `/quiz/nivel-ia`; convenção `bio`, não a exceção da página) | 261209 |
 | TikTok — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | app → Editar perfil → Site (conta Empresa) | `perfil-tiktok-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
 | YouTube — link "Aula Delegue ao Claude" (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura; sai do perfil em 18/12) | Studio → Personalização → Perfil → Links → URL do link da aula | `perfil-youtube-aula` (base `/evento/delegueclaude`) | 261209 |
 | Apoia.se — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Editar campanha → Identificação → Redes sociais → 1º campo | `perfil-apoiase-quiz` (base `/quiz/nivel-ia`; só `utm_source=apoiase-quiz`) | pendente (#15179) |

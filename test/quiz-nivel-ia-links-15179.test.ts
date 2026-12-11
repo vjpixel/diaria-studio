@@ -127,7 +127,7 @@ describe("#15179 — superfícies externas do quiz (YouTube e Linktree)", () => 
     for (const s of [youtube, linktree]) {
       assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM);
       assert.equal(s.status, "ativo");
-      assert.equal(s.appliedAt, s.id === "perfil-youtube-quiz" ? "2026-12-09" : undefined);
+      assert.equal(s.appliedAt, "2026-12-09");
       assert.equal(s.noSignupExpected, true);
       assert.equal(s.baseUrl, QUIZ_NIVEL_IA_URL);
     }
@@ -194,6 +194,9 @@ const APPLIED_2026_12_09 = [
   "perfil-facebook-vjpixel-quiz",
   "perfil-youtube-quiz",
   "perfil-youtube-aula",
+  "perfil-linktree-pixel-quiz",
+  "perfil-twitter-quiz",
+  "perfil-linkedin-quiz",
 ];
 
 const SWAP_URLS: Record<string, string> = {
@@ -233,7 +236,7 @@ describe("#15179 — quiz nas bios das redes", () => {
       assert.equal(s.campaign, id, id);
       assert.equal(s.validUntil, QUIZ_BIO_SWAP_UNTIL, id);
       assert.equal(s.noSignupExpected, true, id);
-      assert.equal(s.appliedAt, undefined, id);
+      assert.equal(s.appliedAt, APPLIED_2026_12_09.includes(id) ? "2026-12-09" : undefined, id);
       assert.equal(buildExternalSurfaceLiveUrl(s), url, id);
     }
   });
@@ -242,9 +245,14 @@ describe("#15179 — quiz nas bios das redes", () => {
     for (const id of APPLIED_2026_12_09) {
       assert.equal(findExternalUtmSurface(id)?.appliedAt, "2026-12-09", id);
     }
-    for (const id of ["perfil-instagram-quiz", "perfil-linktree-pixel-quiz", ...Object.keys(SWAP_URLS)]) {
+    // #15223: estas o editor decidiu nunca aplicar.
+    for (const id of ["perfil-instagram-quiz", "perfil-tiktok-quiz", "perfil-apoiase-quiz"]) {
       assert.equal(findExternalUtmSurface(id)?.appliedAt, undefined, id);
     }
+  });
+
+  it("#15223: perfil pessoal do Facebook aponta para a URL do perfil, não /me", () => {
+    assert.equal(findExternalUtmSurface("perfil-facebook-vjpixel-quiz")?.panelUrl, "https://www.facebook.com/vjpixel");
   });
 
   it("as superfícies permanentes de assinatura continuam intactas", () => {
