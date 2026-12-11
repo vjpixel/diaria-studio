@@ -27,6 +27,7 @@ import {
 } from "../scripts/lib/hub-sources.ts";
 import type { RawCachedPost } from "../scripts/lib/raw-cached-post.ts";
 import { LEGACY_SLUG_CORRECTIONS } from "../scripts/lib/site-archive-pages.ts";
+import { titlesCacheEntryForSlug } from "../scripts/build-hub-page.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PATTERN = /\bclaude\b/i;
@@ -95,6 +96,19 @@ describe("backfillEditionTitles com slug corrigido (#15311)", () => {
       "claude-code-afunda-ac-o-es-da-ibm": { title: "Claude Code afunda ações da IBM", publishDate: "2026-02-24" },
     });
     assert.equal(out[0].editionTitle, "Claude Code afunda ações da IBM");
+  });
+});
+
+describe("titlesCacheEntryForSlug: título/capa pelo slug da página (#15311)", () => {
+  it("slug corrigido acha a entrada do titles-cache pelo slug Beehiiv antigo", () => {
+    // Sem o fallback, os links de prosa com slug corrigido perdiam o
+    // `title="Na edição: ..."` (32 a menos no HTML dos hubs, medido no regen).
+    assert.ok(titlesCacheEntryForSlug("claude-code-afunda-ac-o-es-da-ibm")?.title);
+    assert.equal(
+      titlesCacheEntryForSlug("claude-code-afunda-acoes-da-ibm")?.title,
+      titlesCacheEntryForSlug("claude-code-afunda-ac-o-es-da-ibm")?.title,
+    );
+    assert.equal(titlesCacheEntryForSlug("slug-que-nao-existe-15311"), undefined);
   });
 });
 

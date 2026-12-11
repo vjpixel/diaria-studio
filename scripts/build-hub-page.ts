@@ -81,6 +81,7 @@ import { HUB_META } from "./lib/shared/hub-meta.ts";
 import titlesCacheRaw from "./lib/shared/titles-cache.json";
 import type { TitlesCache } from "./generate-arquivo-titles.ts";
 import { COVER_IMAGE_WIDTH, COVER_IMAGE_HEIGHT } from "./lib/shared/cover-image.ts";
+import { LEGACY_SLUG_CORRECTIONS } from "./lib/site-archive-pages.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -158,6 +159,24 @@ function slugFromEditionUrl(url: string): string | null {
   }
 }
 
+/** Slug Beehiiv antigo de cada slug corrigido pelo #7280. Os links do hub
+ * usam o slug da página do site (#15311), e o `titles-cache.json` segue
+ * chaveado pelo slug Beehiiv. */
+const LEGACY_SLUG_BY_SITE_SLUG: ReadonlyMap<string, string> = new Map(
+  Object.entries(LEGACY_SLUG_CORRECTIONS).map(([oldSlug, siteSlug]) => [siteSlug, oldSlug]),
+);
+
+/** Entrada do `titles-cache.json` para o slug de uma URL de edição, com
+ * fallback para o slug antigo dos slugs corrigidos (#15311). Exportada para
+ * teste. */
+export function titlesCacheEntryForSlug(slug: string): TitlesCache[string] | undefined {
+  const cache = titlesCacheRaw as TitlesCache;
+  const direct = cache[slug];
+  if (direct) return direct;
+  const oldSlug = LEGACY_SLUG_BY_SITE_SLUG.get(slug);
+  return oldSlug ? cache[oldSlug] : undefined;
+}
+
 /** Resolve `coverImage` (#5131) — a capa da EDIÇÃO MAIS RECENTE que o hub
  * cita (`sourceEditions[0]`, já ordenado mais-recente-primeiro por
  * `validateHubContent`). `undefined` sempre que o slug não tiver
@@ -172,7 +191,7 @@ function resolveHubCoverImage(
   if (!newest) return undefined;
   const slug = slugFromEditionUrl(newest.url);
   if (!slug) return undefined;
-  const url = (titlesCacheRaw as TitlesCache)[slug]?.coverImageUrl;
+  const url = titlesCacheEntryForSlug(slug)?.coverImageUrl;
   if (!url) return undefined;
   return { url, width: COVER_IMAGE_WIDTH, height: COVER_IMAGE_HEIGHT };
 }
@@ -216,7 +235,7 @@ function resolveHubLinkTitles(hub: HubContent): Record<string, string> {
     if (!url.startsWith("https://diar.ia.br/p/")) continue;
     const slug = slugFromEditionUrl(url);
     if (!slug) continue;
-    const title = (titlesCacheRaw as TitlesCache)[slug]?.title;
+    const title = titlesCacheEntryForSlug(slug)?.title;
     if (!title) continue;
     out[url] = title;
   }
