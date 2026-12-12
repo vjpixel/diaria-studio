@@ -10,8 +10,9 @@
  * Resultado que vale (corpo da issue, seção 2):
  *   - produto pago (`venda_hotmart`): venda aprovada na Hotmart com origem
  *     Meta (`src`), descontada transação reembolsada;
- *   - aula gratuita (`inscricao_kit`): inscrição no formulário do Kit sem a
- *     tag de equipe.
+ *   - aula gratuita (`inscricao_kit`): inscrição no formulário do Kit com
+ *     origem de anúncio da Meta (UTM, #15446), sem a equipe. As orgânicas
+ *     aparecem à parte (`ResumoProduto.formKit`), fora do custo.
  */
 import { campanhaDoProduto, type ProdutoAnuncio } from "./anuncios-produtos-config.ts";
 import type { AnunciosSnapshot, FonteAnuncios, SecaoSnapshot } from "./anuncios-snapshot.ts";
@@ -65,7 +66,7 @@ export function resolverPeriodo(id: PeriodoId, produto: Pick<ProdutoAnuncio, "te
 
 export type OrigemVenda = "meta" | "newsletter" | "linkedin" | "outros" | "sem_origem";
 
-const ORIGENS_META = new Set(["meta", "facebook", "instagram", "fb", "ig", "meta-ads", "facebook-ads"]);
+export const ORIGENS_META: ReadonlySet<string> = new Set(["meta", "facebook", "instagram", "fb", "ig", "meta-ads", "facebook-ads"]);
 const ORIGENS_NEWSLETTER = new Set(["newsletter", "diaria", "diar.ia.br", "kit", "email", "e-mail"]);
 
 /**
@@ -135,6 +136,8 @@ export interface ResumoProduto {
   /** Campanhas da Meta que entraram pela regra do produto, no período. */
   campanhas: string[];
   teste: ProgressoTeste | null;
+  /** Só em `inscricao_kit` (#15446): o form inteiro no período, separado por origem. */
+  formKit: { total: number; anuncio: number; organicas: number } | null;
   avisos: string[];
 }
 
@@ -157,7 +160,11 @@ function gastoNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: 
 }
 
 /** Resultados que valem do produto no período; `null` sem a fonte. @pure */
-export function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: { de: string; ate: string }): { n: number; srcQuebrado: number } | null {
+export function resultadosNoPeriodo(
+  produto: ProdutoAnuncio,
+  snapshot: AnunciosSnapshot,
+  p: { de: string; ate: string },
+): { n: number; srcQuebrado: number; organicas: number } | null {
   if (produto.hotmart) {
     const dados = snapshot.hotmart.dados;
     if (!dados) return null;
@@ -171,15 +178,20 @@ export function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosS
       if (c.quebrado) srcQuebrado += l.vendas;
       if (c.origem === "meta") n += l.vendas;
     }
-    return { n, srcQuebrado };
+    return { n, srcQuebrado, organicas: 0 };
   }
   if (produto.kit) {
     const dados = snapshot.kit.dados;
     if (!dados) return null;
     const formId = produto.kit.formId;
     let n = 0;
-    for (const l of dados.linhas) if (l.formId === formId && dentro(l.dia, p)) n += l.inscricoes;
-    return { n, srcQuebrado: 0 };
+    let organicas = 0;
+    for (const l of dados.linhas) {
+      if (l.formId !== formId || !dentro(l.dia, p)) continue;
+      n += l.inscricoes;
+      organicas += l.organicas;
+    }
+    return { n, srcQuebrado: 0, organicas };
   }
   return null;
 }
@@ -202,6 +214,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
   let gasto: number | null = null;
   let resultados: number | null = null;
   let campanhas: string[] = [];
+  let formKit: ResumoProduto["formKit"] = null;
   if (!periodo) {
     avisos.push("produto sem teste ativo configurado (teste.inicio): escolha outro período");
   } else {
@@ -215,6 +228,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
     const r = resultadosNoPeriodo(produto, snapshot, periodo);
     if (r) {
       resultados = r.n;
+      if (produto.kit) formKit = { total: r.n + r.organicas, anuncio: r.n, organicas: r.organicas };
       if (r.srcQuebrado > 0) avisos.push(`${r.srcQuebrado} venda(s) com src quebrado por "&amp;" (contadas pelo trecho antes do &)`);
       const fonte = fonteDoResultado(produto);
       const cob = coberturaCurta(snapshot[fonte], periodo);
@@ -234,6 +248,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
     faixa: faixaDoCusto(gasto, resultados, produto.metaCpr, produto.tetoCpr),
     campanhas,
     teste: progressoDoTeste(produto, snapshot, hoje),
+    formKit,
     avisos,
   };
 }
