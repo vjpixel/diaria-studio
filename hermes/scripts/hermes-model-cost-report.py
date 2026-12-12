@@ -119,6 +119,18 @@ SUBSCRIPTION_ROUTE_MODELS: frozenset[str] = frozenset({
     "sonnet",
 })
 
+# #15400 (12/12/2026): roteadores GRATUITOS da OpenRouter cujo id nao termina
+# em ":free". `openrouter/free` e o "Free Models Router": escolhe um modelo
+# :free por chamada e grava o proprio id do roteador em session_model_usage
+# (billing_provider=openrouter), sem o sufixo. Antes daqui ele caia no ramo
+# BILLABLE_PROVIDERS e virava "PAGO FORA DA ALLOWLIST" com est=$0 — o falso
+# P1 da #15400. Nao e allowlist de pago: so deixa de acusar enquanto a linha
+# NAO tiver custo real; com actual_cost_usd > 0 volta a ser vazamento (ver
+# _is_leak), porque ai o roteador cobrou de fato.
+FREE_ROUTER_MODELS: frozenset[str] = frozenset({
+    "openrouter/free",
+})
+
 # #6912 (01/09/2026): cadeia de modelo do job `continuo` — MANTIDA A MAO
 # neste arquivo, igual ao PAID_ALLOWLIST acima. `~/.hermes/cron/jobs.json` e
 # `~/.hermes/config.yaml` (onde a cadeia REAL de smart_model_routing vive)
@@ -178,16 +190,21 @@ FREE_PROVIDERS = {"custom", "ollama"}
 LOCAL_MODEL_HINTS = ("qwen-64k", "qwen3.5", "gemma3", ":latest")
 
 
-def _is_leak(model: str, provider: str) -> bool:
+def _is_leak(model: str, provider: str, actual_cost: float = 0.0) -> bool:
     """True para id pago fora da allowlist (candidato a cobranca indevida).
 
     FAIL-CLOSED em provider desconhecido (finding P2 do review do PR #6446):
     a versao anterior tratava billing_provider NULL/vazio como "nao cobra" —
     o oposto do proposito do detector. Agora provider ausente so escapa se o
     MODELO em si for comprovadamente gratuito/local; caso contrario, flag.
+
+    `actual_cost` (#15400) so pesa para FREE_ROUTER_MODELS: roteador gratuito
+    com custo real > 0 cobrou de fato e e vazamento; com custo 0, nao.
     """
     if not model:
         return False
+    if model in FREE_ROUTER_MODELS:
+        return (actual_cost or 0) > 0
     if model.endswith(":free") or model in PAID_ALLOWLIST or model in SUBSCRIPTION_ROUTE_MODELS:
         return False
     # stealth/* rodou gratuito durante a janela de preview (ox-alpha, ate
@@ -239,7 +256,7 @@ def collect(days: int) -> list[dict]:
                 "tokens_out": tout or 0,
                 "custo_real": round(actual or 0, 6),
                 "custo_estimado": round(est or 0, 6),
-                "vazamento_pago": _is_leak(model, prov or ""),
+                "vazamento_pago": _is_leak(model, prov or "", actual or 0),
             }
         )
     return out
