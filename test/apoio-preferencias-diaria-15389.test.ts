@@ -115,6 +115,26 @@ describe("#15389 — a página só mostra a diária com PREF_DIARIA_ATIVA = \"1\
     assert.doesNotMatch(html, /A edição diária não entra aqui/);
   });
 
+  // #15436: com a diária visível, o título deixa de ser "do apoio" e a
+  // confirmação avisa que o opt-out da diária pode levar um dia.
+  it("#15436 ligada: título e h1 cobrem a diária, e a confirmação avisa o prazo dela", () => {
+    const kinds = visibleApoioEmailKinds({ diariaAtiva: true });
+    const html = renderPreferenciasPage({ ...base, kinds, salvo: true });
+    assert.match(html, /<title>Seus e-mails da diar\.ia\.br · diar\.ia\.br<\/title>/);
+    assert.match(html, /<h1>Seus e-mails da diar\.ia\.br<\/h1>/);
+    assert.doesNotMatch(html, /e-mails do apoio<\/(?:h1|title)>/);
+    assert.match(html, /Na edição diária, a mudança pode levar até um dia para valer\./);
+    // Sem salvar, nada de confirmação.
+    assert.doesNotMatch(renderPreferenciasPage({ ...base, kinds }), /pode levar até um dia/);
+  });
+
+  it("#15436 desligada: título e confirmação seguem os do apoio, sem aviso da diária", () => {
+    const html = renderPreferenciasPage({ ...base, kinds: visibleApoioEmailKinds({ diariaAtiva: false }), salvo: true });
+    assert.match(html, /<h1>Seus e-mails do apoio<\/h1>/);
+    assert.match(html, /Escolhas salvas\. Elas valem para os próximos envios\.<\/div>/);
+    assert.doesNotMatch(html, /pode levar até um dia/);
+  });
+
   it("diária escondida nunca vira opt-out no POST, e o opt-out anterior se mantém", () => {
     const mostrados = visibleApoioEmailKinds({ diariaAtiva: false });
     assert.deepEqual(buildPrefRecord([], NOW, { mostrados, anteriores: [] }).optouts.includes("diaria"), false);
