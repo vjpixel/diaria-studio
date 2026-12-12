@@ -613,8 +613,9 @@ function isClaudeCodeUrl(u: URL): boolean {
 
 /**
  * Pure (#14845): a URL é uma página de changelog/release notes do Claude
- * (`claude.com/changelog`, release notes dos apps em `support.claude.com`, as
- * da plataforma em `docs.claude.com`/`platform.claude.com`…)? Essas páginas
+ * (`claude.com/changelog`, que desde 12/12/2026 também recebe o redirect das
+ * antigas release notes dos apps em `support.claude.com` (#15402), as da
+ * plataforma em `docs.claude.com`/`platform.claude.com`…)? Essas páginas
  * só servem para DESCOBRIR o que saiu: cada novidade entra no e-mail com o
  * link da página própria dela (post do blog, artigo da central de ajuda,
  * página de docs), nunca com o link do changelog.

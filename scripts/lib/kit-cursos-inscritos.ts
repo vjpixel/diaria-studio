@@ -42,6 +42,8 @@ export type KitFormSubscriber = Pick<KitSubscriberSummary, "email_address" | "st
 };
 
 export interface Inscrito {
+  /** Id do inscrito no Kit: chave do mapa do grupo do WhatsApp da aula (#15346). */
+  kit_id: number | null;
   nome: string | null;
   email: string;
   whatsapp: string | null;
@@ -76,6 +78,7 @@ function nonEmpty(v: unknown): string | null {
 export function toInscrito(sub: KitFormSubscriber): Inscrito {
   const fields = sub.fields ?? {};
   return {
+    kit_id: typeof sub.id === "number" ? sub.id : null,
     nome: nonEmpty(sub.first_name) ?? nonEmpty(fields.first_name),
     email: sub.email_address,
     whatsapp: nonEmpty(fields.whatsapp),

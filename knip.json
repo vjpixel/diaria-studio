@@ -18,6 +18,7 @@
         "scripts/*.ts",
         "scripts/overnight/*.ts",
         "scripts/edicao-agendada/*.ts",
+        "scripts/aula-delegue/*.ts",
         "test/**/*.test.ts"
       ],
       "project": [
