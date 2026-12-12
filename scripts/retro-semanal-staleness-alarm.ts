@@ -49,6 +49,7 @@ import {
   mostRecentSaturday,
   toAAMMDD,
   needsWorkerLookup,
+  storeHasModeEvidence,
   evaluateRetroSemanalStalenessAlarm,
   describeRetroSemanalEvaluation,
   buildRetroSemanalStalenessAlarmEmail,
@@ -69,8 +70,12 @@ import {
   applyAlarmReconciliation,
   emptyAlarmIssuesState,
   saveAlarmIssuesState,
+  defaultAlarmGhRun,
   type AlarmFinding,
   type AlarmIssuesState,
+  type AlarmReconcileAction,
+  type AlarmFindingOutcome,
+  type GhRunFn,
 } from "./lib/alarm-issues.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -159,6 +164,128 @@ export function toAlarmFinding(evaluation: RetroSemanalStalenessEvaluation): Ala
   };
 }
 
+const RETRO_SEMANAL_STALENESS_CHECK = "retro-semanal-staleness";
+
+export interface ProvenScheduledClose {
+  key: string;
+  issueNumber: number;
+  saturday: string;
+}
+
+/**
+ * #15333 — issues abertas deste check cujo sábado o store local JÁ prova
+ * agendado (`highlights` em `06-weekly-published.json`). Pura (o store vem
+ * de `readStore`).
+ *
+ * Por que existe: o alarme só avalia o sábado corrente. O sábado da issue
+ * aberta sai do escopo na semana seguinte e nunca mais é relido, e a issue só
+ * fechava pela ausência (`CLOSE_ALARM_ISSUE_AFTER_RUNS` = 2 sábados): toda
+ * issue ficava ~14 dias aberta, mesmo com a retro agendada horas depois do
+ * alarme (#14412 e #14832, ambas agendadas no próprio sábado). Com prova
+ * positiva no store, o achado deixou de reproduzir de fato e fecha na
+ * próxima execução, sem esperar a histerese da ausência.
+ *
+ * Fora daqui (segue o streak de ausência, inalterado): entry fechada, de
+ * família `evento`, de outro check (`weekly-cancelling-stuck`), e sábado sem
+ * prova no store (inclusive o sábado perdido de verdade, que segue fechando
+ * por ausência depois que sai da janela).
+ */
+export function planProvenScheduledCloses(
+  state: AlarmIssuesState,
+  readStore: (saturday: string) => unknown,
+): ProvenScheduledClose[] {
+  const prefix = `${RETRO_SEMANAL_STALENESS_CHECK}:`;
+  const out: ProvenScheduledClose[] = [];
+  for (const [key, entry] of Object.entries(state)) {
+    if (!key.startsWith(prefix) || entry.closedAt) continue;
+    if ((entry.family ?? "estado") === "evento") continue;
+    const saturday = key.slice(prefix.length);
+    if (!/^\d{6}$/.test(saturday)) continue;
+    if (!storeHasModeEvidence(readStore(saturday), "highlights")) continue;
+    out.push({ key, issueNumber: entry.issueNumber, saturday });
+  }
+  return out;
+}
+
+/**
+ * Fecha (via `gh`) cada issue de `planProvenScheduledCloses` e devolve o
+ * estado com `closedAt` gravado. Fail-soft: `gh` falhou → a entry fica como
+ * estava e o streak de ausência segue valendo nesta mesma execução.
+ */
+export function applyProvenScheduledCloses(
+  plan: readonly ProvenScheduledClose[],
+  state: AlarmIssuesState,
+  opts: { cwd: string; run?: GhRunFn; now?: Date },
+): { nextState: AlarmIssuesState; closed: number[]; failed: number[] } {
+  const run = opts.run ?? defaultAlarmGhRun;
+  const now = opts.now ?? new Date();
+  const nextState: AlarmIssuesState = { ...state };
+  const closed: number[] = [];
+  const failed: number[] = [];
+  for (const p of plan) {
+    const comment =
+      `Fechada automaticamente: o carrossel "highlights" do sábado ${p.saturday} consta agendado em ` +
+      `data/weekly/${p.saturday}/06-weekly-published.json (#15333).`;
+    const res = run(["issue", "close", String(p.issueNumber), "--comment", comment, "--reason", "not planned"], opts.cwd);
+    if (res.status !== 0) {
+      failed.push(p.issueNumber);
+      continue;
+    }
+    closed.push(p.issueNumber);
+    const entry = nextState[p.key]!;
+    nextState[p.key] = { ...entry, closedAt: now.toISOString() };
+  }
+  return { nextState, closed, failed };
+}
+
+export interface RetroSemanalReconcileResult {
+  nextState: AlarmIssuesState;
+  findingOutcomes: AlarmFindingOutcome[];
+  provenClosed: number[];
+  provenFailed: number[];
+  /** Só no dry-run: o plano da reconciliação genérica e os fechamentos por prova. */
+  dryRunActions?: AlarmReconcileAction[];
+  dryRunProven?: ProvenScheduledClose[];
+}
+
+/**
+ * Reconciliação completa das issues do alarme, chamada pelo `main()` (#15333):
+ * primeiro fecha os sábados provados agendados, depois roda o
+ * `applyAlarmReconciliation` genérico sobre o estado já atualizado. Com
+ * `dryRun`, só planeja (nem `gh` nem estado).
+ */
+export function reconcileRetroSemanalAlarmIssues(
+  alarmFindings: readonly AlarmFinding[],
+  alarmState: AlarmIssuesState,
+  opts: { cwd: string; readStore: (saturday: string) => unknown; run?: GhRunFn; now?: Date; dryRun?: boolean },
+): RetroSemanalReconcileResult {
+  const proven = planProvenScheduledCloses(alarmState, opts.readStore);
+  if (opts.dryRun) {
+    const simulated: AlarmIssuesState = { ...alarmState };
+    for (const p of proven) simulated[p.key] = { ...simulated[p.key]!, closedAt: "dry-run" };
+    return {
+      nextState: alarmState,
+      findingOutcomes: [],
+      provenClosed: [],
+      provenFailed: [],
+      dryRunActions: planAlarmReconciliation(alarmFindings, simulated, CLOSE_ALARM_ISSUE_AFTER_RUNS),
+      dryRunProven: proven,
+    };
+  }
+  const { nextState: afterProven, closed, failed } = applyProvenScheduledCloses(proven, alarmState, {
+    cwd: opts.cwd,
+    run: opts.run,
+    now: opts.now,
+  });
+  const { nextState, findingOutcomes } = applyAlarmReconciliation(alarmFindings, afterProven, {
+    cwd: opts.cwd,
+    closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+    run: opts.run,
+    now: opts.now,
+  });
+  return { nextState, findingOutcomes, provenClosed: closed, provenFailed: failed };
+}
+
 const fetchJsonWithTimeout: FetchJsonFn = async (url, token) => {
   const res = await fetch(url, {
     headers: { "X-Diaria-Token": token },
@@ -236,20 +363,32 @@ async function main(): Promise<void> {
   ];
   const alarmState = loadAlarmIssuesState(ALARM_ISSUES_STATE_PATH);
 
+  const readStoreFromRoot = (sat: string) => readWeeklyStore(sat, ROOT);
+
   if (isDryRun) {
-    const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
+    const dry = reconcileRetroSemanalAlarmIssues(alarmFindings, alarmState, {
+      cwd: ROOT,
+      readStore: readStoreFromRoot,
+      dryRun: true,
+    });
+    const actions = dry.dryRunActions ?? [];
+    const proven = dry.dryRunProven ?? [];
     console.log(
-      `${LOG_PREFIX} --dry-run: ${actions.length} ação(ões) de issue seriam tomadas ` +
+      `${LOG_PREFIX} --dry-run: ${proven.length} issue(s) fechariam por agendamento provado no store ` +
+        `(${proven.map((p) => `#${p.issueNumber}/${p.saturday}`).join(", ") || "nenhuma"}); ` +
+        `${actions.length} ação(ões) de issue seriam tomadas ` +
         `(${actions.map((a) => a.kind).join(", ") || "nenhuma"}) — gh NÃO foi chamado, e-mail NÃO avaliado.`,
     );
     return;
   }
 
-  const { nextState, findingOutcomes } = applyAlarmReconciliation(alarmFindings, alarmState, {
+  const { nextState, findingOutcomes, provenClosed, provenFailed } = reconcileRetroSemanalAlarmIssues(alarmFindings, alarmState, {
     cwd: ROOT,
-    closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
+    readStore: readStoreFromRoot,
   });
   saveAlarmIssuesState(nextState, ALARM_ISSUES_STATE_PATH);
+  for (const n of provenClosed) console.log(`${LOG_PREFIX} issue #${n} fechada: sábado agendado provado no store (#15333).`);
+  for (const n of provenFailed) console.error(`${LOG_PREFIX} issue #${n}: falha ao fechar (gh) — segue no streak de ausência.`);
   for (const outcome of findingOutcomes) {
     if (outcome.action === "failed") {
       console.error(`${LOG_PREFIX} issue não criada/reusada: ${outcome.error}`);
