@@ -473,6 +473,54 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#15350",
   },
   {
+    name: "Diaria-Aula-Inscritos",
+    failover: "catchup",
+    // #15447: lista de inscritos da aula de 17/12 (Delegue ao Claude) sem
+    // depender de alguém rodar o script. Lê o form do Kit dos cursos (só
+    // leitura) e regrava data/aula-delegue/{inscritos.json,inscritos.html,
+    // inscritos-status.json}, que a página /painel/anuncios/inscritos do
+    // Studio lê (#15438). Horários da coleta do /painel/anuncios (#15349: 8h e
+    // 20h), deslocados para :10 (minuto :00 é proibido no registro, #5826, e
+    // nenhuma outra task usa 08:10/20:10). Para apertar até 17/12, troque as
+    // duas entradas por `{ kind: "interval", hours: N }` (sem
+    // retryOnTransientNetwork, que o gerador recusa em interval).
+    //
+    // Desliga sozinha: com `--agendado` o script lê o `teste.fim` do produto
+    // `inscricao_kit` desse form em data/anuncios/produtos.json; depois dele
+    // sai 0 com SKIP sem chamar o Kit, e sem data de fim sai 1 (o alarme de
+    // units falhas avisa) em vez de rodar sem prazo. Depois da aula, retirar
+    // as duas entradas (RETIRED_TASK_NAMES + desarmar no 300, passo a passo em
+    // docs/scheduled-tasks-registry.md). Falha não apaga a última lista boa.
+    description: "inscritos da aula de 17/12 (Kit dos cursos, so leitura) -> data/aula-delegue, 08:10 BRT (par da 20:10), ate o teste.fim da aula",
+    steps: [{ key: "inscritos", script: "scripts/aula-delegue/inscritos.ts", args: ["--agendado"] }],
+    logPath: "aula-delegue/.inscritos-manha.log",
+    schedule: { kind: "daily", hour: 8, minute: 10 },
+    // Sem o mapa do grupo o script para (a página diria que ninguém entrou);
+    // ausente aqui é a junction data/ ainda não montada.
+    guard: {
+      requiredFile: "aula-delegue/grupo-whatsapp.json",
+      abortMessage: "data/aula-delegue/grupo-whatsapp.json ausente (junction data/ nao montada?) -- inscritos da aula nao atualizados.",
+    },
+    retryOnTransientNetwork: true, // #13017: só leitura no Kit; regravar data/ é idempotente
+    issue: "#15447",
+  },
+  {
+    name: "Diaria-Aula-Inscritos-Noite",
+    failover: "catchup",
+    // #15447: 2ª execução diária (ver `Diaria-Aula-Inscritos` acima: mesmo
+    // script, mesmo fim automático). Log próprio.
+    description: "inscritos da aula de 17/12 (Kit dos cursos, so leitura) -> data/aula-delegue, 20:10 BRT (par da 08:10), ate o teste.fim da aula",
+    steps: [{ key: "inscritos", script: "scripts/aula-delegue/inscritos.ts", args: ["--agendado"] }],
+    logPath: "aula-delegue/.inscritos-noite.log",
+    schedule: { kind: "daily", hour: 20, minute: 10 },
+    guard: {
+      requiredFile: "aula-delegue/grupo-whatsapp.json",
+      abortMessage: "data/aula-delegue/grupo-whatsapp.json ausente (junction data/ nao montada?) -- inscritos da aula nao atualizados.",
+    },
+    retryOnTransientNetwork: true, // #13017
+    issue: "#15447",
+  },
+  {
     name: "Diaria-Clarice-Backfill-Campaigns",
     failover: "catchup",
     // #8857: o #8115 entregou o script (`clarice-backfill-campaigns.ts`) e o

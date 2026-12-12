@@ -76,6 +76,9 @@ export const NAV_ITEMS = [
   // renderizada no servidor (studio-anuncios.ts). Vizinha de Ads, que segue
   // medindo o custo por leitor da newsletter.
   { id: "anuncios", label: "Anúncios", href: "/painel/anuncios", pageIds: ["anuncios"], group: "negocio" },
+  // #15438: inscritos da aula de 17/12 (Kit dos cursos + grupo do WhatsApp),
+  // página nativa (studio-aula-inscritos.ts), linkada do /painel/anuncios.
+  { id: "aula-inscritos", label: "Inscritos da aula", href: "/painel/anuncios/inscritos", pageIds: ["aula-inscritos"], group: "negocio" },
   // 🔌 Sistema.
   { id: "integracoes", label: "Integrações", href: "/integracoes", pageIds: ["integracoes"], group: "sistema" },
   // #4041: inventário de UTMs (o que o código emite) × conversão real no

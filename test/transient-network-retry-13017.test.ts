@@ -254,6 +254,10 @@ describe("registro: quem tem retry de rede (#13017)", () => {
     // `kit.activateFormId_note`). Modo "step-declares": só sai 105 quando o
     // `--apply` saiu ≠ 0 com assinatura de rede, sem marcador gravado.
     "Diaria-Brevo-Diaria-Evaluate",
+    // #15447: lê o form do Kit dos cursos (só leitura) e regrava data/aula-delegue;
+    // idempotente, falha não apaga a última lista boa. Daily (retry exige não-interval).
+    "Diaria-Aula-Inscritos",
+    "Diaria-Aula-Inscritos-Noite",
   ];
   // Enviam e NÃO são idempotentes sob rerrodada (15/11/2026):
   // - Onboarding-Welcome-Run: o e-mail 1/2 só é marcado depois da resposta do

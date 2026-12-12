@@ -7,10 +7,11 @@ ranking de anúncios. Os scripts que os alimentam vivem em
 
 ## Um comando
 
-Da raiz do diaria-studio (a `KIT_CURSOS_API_KEY` só existe no Doppler):
+Da raiz do diaria-studio (a `KIT_CURSOS_API_KEY` vem do `.env`; `doppler run --`
+só se esta máquina não a tiver):
 
 ```
-doppler run -- npx tsx scripts/aula-delegue/atualizar.ts
+npx tsx scripts/aula-delegue/atualizar.ts
 ```
 
 Gera, em `data/aula-delegue/` (fora do git):
@@ -23,6 +24,28 @@ Gera, em `data/aula-delegue/` (fora do git):
 
 `--so inscritos` ou `--so anuncios` roda só uma parte. Tudo é leitura: nada
 pausa anúncio nem muda orçamento.
+
+## Inscritos: sozinho, no terminal e no Studio (#15447, #15438)
+
+A lista de inscritos não depende mais de rodar o script à mão:
+
+- **Agendado:** as tasks `Diaria-Aula-Inscritos` (08:10) e
+  `Diaria-Aula-Inscritos-Noite` (20:10) rodam `inscritos.ts --agendado` no
+  `300` até o `teste.fim` do produto da aula em `data/anuncios/produtos.json`
+  (depois disso a rodada não chama o Kit). Registro, arme e retirada em
+  `docs/scheduled-tasks-registry.md`.
+- **Terminal:** `npm run inscritos` (a `KIT_CURSOS_API_KEY` vem do `.env`;
+  `doppler run --` só é preciso se o `.env` desta máquina estiver sem ela).
+- **Studio:** `/painel/anuncios/inscritos` mostra a última lista salva sem
+  chamar o Kit; "Atualizar agora" busca ao vivo, com cache de 5 minutos e
+  uma atualização por vez. O checkbox "No grupo" de cada inscrito grava
+  `data/aula-delegue/grupo-whatsapp.json`.
+
+Toda atualização grava, em `data/aula-delegue/`, `inscritos.json` (o
+snapshot do Studio), `inscritos.html` e `inscritos-status.json` (hora da
+última tentativa, do último dado bom e o erro, se houve). Falha não apaga a
+última lista boa: o erro vai para o status, para o banner da página e para o
+`data/run-log.jsonl`.
 
 ## Arquivos de dados (fora do git)
 
@@ -58,7 +81,7 @@ sem equipe: `--sem-equipe`.
 
 | Script | Faz | Escreve no Meta? |
 |---|---|---|
-| `inscritos.ts` | lê o form no Kit (`fetchKitCursosInscritos`, o mesmo de `list-kit-cursos-inscritos.ts`) e monta a página | não |
+| `inscritos.ts [--agendado]` | lê o form no Kit (`fetchKitCursosInscritos`, o mesmo de `list-kit-cursos-inscritos.ts`), grava o snapshot do Studio e monta a página | não |
 | `ads-coleta.ts` | lê anúncios, insights e inscrições pagas | não |
 | `ads-calc.ts` | ranqueia: Poisson 85% no custo por inscrição, Wilson 85% no CTR, cortes de R$ 5, R$ 10 e R$ 25 | não |
 | `orcamento.ts --adset ID [--centavos N] [--aplicar]` | lê o `daily_budget`; com `--aplicar`, grava o novo e relê | só com `--aplicar` |
