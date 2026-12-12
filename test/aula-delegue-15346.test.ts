@@ -24,7 +24,7 @@ import {
   fmtBrt,
   grupoDoAnuncio,
   parseAdsCalcArgs,
-  parseAdsDumpArgs,
+  parseAdsColetaArgs,
   parseAulaDelegueConfig,
   parseEquipeIds,
   parseGrupoWhatsapp,
@@ -39,14 +39,14 @@ import {
   renderRanking,
   toContatos,
   wilson85,
-  type AdDump,
+  type AdLido,
 } from "../scripts/lib/aula-delegue.ts";
 import { parseAtualizarArgs } from "../scripts/aula-delegue/atualizar.ts";
 import type { InscritosPayload } from "../scripts/lib/kit-cursos-inscritos.ts";
 
 const close = (a: number, b: number, eps = 1e-6): void => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
-function ad(over: Partial<AdDump>): AdDump {
+function ad(over: Partial<AdLido>): AdLido {
   return { id: "1", nome: "AD1 · Teste", gasto: 0, imp: 0, alc: 0, freq: 0, cli: 0, cpm: 0, lpv: 0, meta: 0, nP: 0, cP: 0, kit: 0, ...over };
 }
 
@@ -192,12 +192,12 @@ describe("#15346 argumentos", () => {
     assert.throws(() => parseInscritosArgs(["--out"]), /exige um valor/);
     assert.throws(() => parseInscritosArgs(["--form", "abc"]), /id numérico/);
     assert.throws(() => parseInscritosArgs(["--grupo", "x.json", "--sem-grupo"]), /excludentes/);
-    assert.throws(() => parseAdsDumpArgs(["--equipe", "x.py", "--sem-equipe"]), /excludentes/);
+    assert.throws(() => parseAdsColetaArgs(["--equipe", "x.py", "--sem-equipe"]), /excludentes/);
   });
 
-  it("ads-dump e ads-calc: listas de ids", () => {
-    assert.deepEqual(parseAdsDumpArgs(["--campanhas", "11, 22"]).campanhas, ["11", "22"]);
-    assert.throws(() => parseAdsDumpArgs(["--campanhas", "11,abc"]), /ids numéricos/);
+  it("ads-coleta e ads-calc: listas de ids", () => {
+    assert.deepEqual(parseAdsColetaArgs(["--campanhas", "11, 22"]).campanhas, ["11", "22"]);
+    assert.throws(() => parseAdsColetaArgs(["--campanhas", "11,abc"]), /ids numéricos/);
     assert.deepEqual(parseAdsCalcArgs(["--fora-do-principal=5"]).foraDoPrincipal, ["5"]);
     assert.equal(parseAdsCalcArgs(["--in", "data/a.json"]).entrada, "data/a.json");
   });

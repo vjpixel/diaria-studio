@@ -141,7 +141,7 @@ export function parseInscritosArgs(argv: readonly string[]): InscritosArgs {
   };
 }
 
-export interface AdsDumpArgs {
+export interface AdsColetaArgs {
   campanhas?: string[];
   conversao?: string;
   equipe?: string;
@@ -151,7 +151,7 @@ export interface AdsDumpArgs {
 }
 
 /** @pure */
-export function parseAdsDumpArgs(argv: readonly string[]): AdsDumpArgs {
+export function parseAdsColetaArgs(argv: readonly string[]): AdsColetaArgs {
   checkFlags(argv, ["campanhas", "conversao", "equipe", "out"], ["sem-equipe", "help"]);
   const equipe = flagValue(argv, "--equipe");
   const semEquipe = argv.includes("--sem-equipe");
@@ -391,8 +391,8 @@ export function grupoDoAnuncio(a: { piso: number; teto: number; gasto: number })
   return "Em teste";
 }
 
-/** Linha de anúncio que o `ads-dump` grava. */
-export interface AdDump {
+/** Linha de anúncio que o `ads-coleta` grava. */
+export interface AdLido {
   id: string;
   nome: string;
   status?: string;
@@ -412,7 +412,7 @@ export interface AdDump {
   kit: number;
 }
 
-export interface AdRanqueado extends AdDump {
+export interface AdRanqueado extends AdLido {
   rot: string;
   custo: number;
   piso: number;
@@ -424,7 +424,7 @@ export interface AdRanqueado extends AdDump {
 }
 
 /** @pure */
-export function ranquearAnuncio(a: AdDump, rotulos: Record<string, string> = {}): AdRanqueado {
+export function ranquearAnuncio(a: AdLido, rotulos: Record<string, string> = {}): AdRanqueado {
   const [lmin, lmax] = poissonInterval85(a.kit);
   const custo = a.kit ? a.gasto / a.kit : Infinity;
   const piso = a.gasto / lmax;
@@ -457,7 +457,7 @@ const inscricoes = (k: number): string => `inscriç${k === 1 ? "ão" : "ões"}`;
  *
  * @pure
  */
-export function renderRanking(ads: AdDump[], opts: { rotulos?: Record<string, string>; foraDoPrincipal?: string[] } = {}): string {
+export function renderRanking(ads: AdLido[], opts: { rotulos?: Record<string, string>; foraDoPrincipal?: string[] } = {}): string {
   const L = ads.map((a) => ranquearAnuncio(a, opts.rotulos));
   const linhas: string[] = [];
   for (const g of ["Excelente", "Em teste", "Arquivado"] as const) {
@@ -508,7 +508,7 @@ export function renderRanking(ads: AdDump[], opts: { rotulos?: Record<string, st
 }
 
 // ---------------------------------------------------------------------------
-// Atribuição das inscrições pagas aos anúncios (ads-dump)
+// Atribuição das inscrições pagas aos anúncios (ads-coleta)
 // ---------------------------------------------------------------------------
 
 export interface InscricaoPaga {
@@ -526,7 +526,7 @@ const codigoAd = (s: string): string | undefined => s.match(/AD[\s-]?\d+/i)?.[0]
  * ad set que bata, ao anúncio cujo nome tem o mesmo código `ADnn` do
  * `utm_content`. Devolve as que não acharam dono. Muta `ads[i].kit`.
  */
-export function atribuirPagos(ads: AdDump[], pagos: InscricaoPaga[]): InscricaoPaga[] {
+export function atribuirPagos(ads: AdLido[], pagos: InscricaoPaga[]): InscricaoPaga[] {
   const semDono: InscricaoPaga[] = [];
   for (const p of pagos) {
     const cod = codigoAd(p.anuncio);

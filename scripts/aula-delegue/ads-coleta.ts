@@ -1,5 +1,5 @@
 /**
- * scripts/aula-delegue/ads-dump.ts (#15346)
+ * scripts/aula-delegue/ads-coleta.ts (#15346)
  *
  * Lê do Meta os anúncios, insights e o breakdown por posicionamento das
  * campanhas da aula, mais as inscrições pagas no Kit dos cursos
@@ -7,7 +7,7 @@
  * `ads-calc.ts` ranqueia. Só leitura.
  *
  * Uso (raiz do diaria-studio):
- *   doppler run -- npx tsx scripts/aula-delegue/ads-dump.ts [flags]
+ *   doppler run -- npx tsx scripts/aula-delegue/ads-coleta.ts [flags]
  *
  *   --campanhas A,B  campanhas Meta (default: platform.config.json → aula_delegue.campanhas)
  *   --conversao X    action_type da inscrição no Meta (default: aula_delegue.conversao_meta)
@@ -30,11 +30,11 @@ import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
 import {
   DEFAULTS,
   atribuirPagos,
-  parseAdsDumpArgs,
+  parseAdsColetaArgs,
   parseAulaDelegueConfig,
   parseEquipeIds,
-  type AdDump,
-  type AdsDumpArgs,
+  type AdLido,
+  type AdsColetaArgs,
   type InscricaoPaga,
 } from "../lib/aula-delegue.ts";
 import { envObrigatoria, graphList } from "./meta-graph.ts";
@@ -55,7 +55,7 @@ export function loadAulaDelegueConfig(root = ROOT) {
   return parseAulaDelegueConfig(cfg.aula_delegue);
 }
 
-function loadEquipe(args: AdsDumpArgs, root: string): Set<number> {
+function loadEquipe(args: AdsColetaArgs, root: string): Set<number> {
   if (args.semEquipe) return new Set();
   const path = args.equipe ? resolve(root, args.equipe) : resolve(root, "..", DEFAULTS.equipe);
   if (!existsSync(path)) {
@@ -83,7 +83,7 @@ async function kitPagos(fora: Set<number>): Promise<InscricaoPaga[]> {
   return pagos;
 }
 
-export async function runAdsDump(args: AdsDumpArgs, root = ROOT): Promise<string> {
+export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<string> {
   const cfg = loadAulaDelegueConfig(root);
   const campanhas = args.campanhas ?? cfg.campanhas;
   const conversao = args.conversao ?? cfg.conversaoMeta;
@@ -114,7 +114,7 @@ export async function runAdsDump(args: AdsDumpArgs, root = ROOT): Promise<string
   });
   const pagos = await kitPagos(equipe);
 
-  const out: Record<string, AdDump & Record<string, unknown>> = {};
+  const out: Record<string, AdLido & Record<string, unknown>> = {};
   for (const a of ads) {
     out[a.id] = {
       id: a.id, nome: a.name, status: a.effective_status, conjunto: a.adset?.id, conjStatus: a.adset?.status, orc: a.adset?.daily_budget,
@@ -145,32 +145,32 @@ export async function runAdsDump(args: AdsDumpArgs, root = ROOT): Promise<string
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, JSON.stringify({ lidoEm: new Date().toISOString(), campanhas, ads: lista, totalPagos: pagos.length, semDono }, null, 1));
   console.table(lista.map((o) => ({ nome: o.nome, st: o.status, gasto: o.gasto, imp: o.imp, cli: o.cli, lpv: o.lpv, nP: o.nP, cP: o.cP, kit: o.kit, meta: o.meta })));
-  process.stderr.write(`[aula-delegue/ads-dump] pagos no Kit: ${pagos.length}, sem anúncio: ${semDono.length} → ${outPath}\n`);
+  process.stderr.write(`[aula-delegue/ads-coleta] pagos no Kit: ${pagos.length}, sem anúncio: ${semDono.length} → ${outPath}\n`);
   return outPath;
 }
 
 async function main(): Promise<void> {
-  let args: AdsDumpArgs;
+  let args: AdsColetaArgs;
   try {
-    args = parseAdsDumpArgs(process.argv.slice(2));
+    args = parseAdsColetaArgs(process.argv.slice(2));
   } catch (e) {
-    process.stderr.write(`[aula-delegue/ads-dump] ${(e as Error).message}\n`);
+    process.stderr.write(`[aula-delegue/ads-coleta] ${(e as Error).message}\n`);
     process.exitCode = 2;
     return;
   }
   if (args.help) {
     process.stdout.write(
-      "Uso: doppler run -- npx tsx scripts/aula-delegue/ads-dump.ts [--campanhas A,B] [--conversao X] [--equipe PATH | --sem-equipe] [--out PATH]\n",
+      "Uso: doppler run -- npx tsx scripts/aula-delegue/ads-coleta.ts [--campanhas A,B] [--conversao X] [--equipe PATH | --sem-equipe] [--out PATH]\n",
     );
     return;
   }
   loadProjectEnv();
-  await runAdsDump(args);
+  await runAdsColeta(args);
 }
 
 if (isMainModule(import.meta.url)) {
   main().catch((err) => {
-    process.stderr.write(`[aula-delegue/ads-dump] ERRO: ${(err as Error).message ?? String(err)}\n`);
+    process.stderr.write(`[aula-delegue/ads-coleta] ERRO: ${(err as Error).message ?? String(err)}\n`);
     process.exitCode = 1;
   });
 }

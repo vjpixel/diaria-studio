@@ -3,7 +3,7 @@
  *
  * Atualiza os dois artefatos da aula de 17/12 num comando, só com leitura:
  *   1. página de inscritos  → data/aula-delegue/inscritos.html (inscritos.ts)
- *   2. dados dos anúncios   → data/aula-delegue/ads.json       (ads-dump.ts)
+ *   2. dados dos anúncios   → data/aula-delegue/ads.json       (ads-coleta.ts)
  *   3. ranking              → data/aula-delegue/ranking.txt    (ads-calc.ts)
  * Todos com os defaults documentados em cada script e em docs/aula-delegue.md.
  * Não pausa nem mexe em orçamento (isso é pausar.ts / orcamento.ts, à mão).
@@ -18,7 +18,7 @@ import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { DEFAULTS, flagValue } from "../lib/aula-delegue.ts";
 import { runAdsCalc } from "./ads-calc.ts";
-import { runAdsDump } from "./ads-dump.ts";
+import { runAdsColeta } from "./ads-coleta.ts";
 import { runInscritos } from "./inscritos.ts";
 
 export type Parte = "inscritos" | "anuncios";
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   loadProjectEnv();
   if (partes.includes("inscritos")) await runInscritos({ semGrupo: false, help: false });
   if (partes.includes("anuncios")) {
-    await runAdsDump({ semEquipe: false, help: false });
+    await runAdsColeta({ semEquipe: false, help: false });
     runAdsCalc({ out: DEFAULTS.rankingTxt, help: false });
   }
 }

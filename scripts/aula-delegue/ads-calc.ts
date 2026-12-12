@@ -1,7 +1,7 @@
 /**
  * scripts/aula-delegue/ads-calc.ts (#15346)
  *
- * Ranqueia os anúncios do JSON do `ads-dump.ts` com as regras de
+ * Ranqueia os anúncios do JSON do `ads-coleta.ts` com as regras de
  * `fluxo-criativo/scripts/email-anuncios-ativos.mts`: intervalo Poisson de
  * 85% no custo por inscrição, Wilson de 85% no CTR dos posicionamentos
  * principais, cortes de R$ 5, R$ 10 e R$ 25 (`scripts/lib/aula-delegue.ts`).
@@ -25,7 +25,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isMainModule } from "../lib/cli-args.ts";
-import { DEFAULTS, parseAdsCalcArgs, parseAulaDelegueConfig, renderRanking, type AdDump, type AdsCalcArgs } from "../lib/aula-delegue.ts";
+import { DEFAULTS, parseAdsCalcArgs, parseAulaDelegueConfig, renderRanking, type AdLido, type AdsCalcArgs } from "../lib/aula-delegue.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -43,8 +43,8 @@ function loadRotulos(args: AdsCalcArgs, root: string): Record<string, string> {
 }
 
 export function runAdsCalc(args: AdsCalcArgs, root = ROOT): string {
-  const { ads } = JSON.parse(readFileSync(resolve(root, args.entrada ?? DEFAULTS.adsJson), "utf8")) as { ads: AdDump[] };
-  if (!Array.isArray(ads)) throw new Error("JSON de entrada sem a lista `ads` (gerado pelo ads-dump.ts?)");
+  const { ads } = JSON.parse(readFileSync(resolve(root, args.entrada ?? DEFAULTS.adsJson), "utf8")) as { ads: AdLido[] };
+  if (!Array.isArray(ads)) throw new Error("JSON de entrada sem a lista `ads` (gerado pelo ads-coleta.ts?)");
   const foraDoPrincipal =
     args.foraDoPrincipal ??
     parseAulaDelegueConfig((JSON.parse(readFileSync(resolve(root, "platform.config.json"), "utf8")) as Record<string, unknown>).aula_delegue)

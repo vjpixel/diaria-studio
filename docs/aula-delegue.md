@@ -43,7 +43,7 @@ pausa anúncio nem muda orçamento.
 - `kit_cursos.utm_forms`: o form da aula no Kit dos cursos (10285964). Outro
   form: `--form ID` no `inscritos.ts`.
 - `aula_delegue.campanhas`: campanhas Meta do ranking. Outras: `--campanhas A,B`
-  no `ads-dump.ts`.
+  no `ads-coleta.ts`.
 - `aula_delegue.conversao_meta`: `action_type` da inscrição no Meta
   (`--conversao`).
 - `aula_delegue.fora_do_principal`: anúncios fora do total "principal" (o post
@@ -59,7 +59,7 @@ sem equipe: `--sem-equipe`.
 | Script | Faz | Escreve no Meta? |
 |---|---|---|
 | `inscritos.ts` | lê o form no Kit (`fetchKitCursosInscritos`, o mesmo de `list-kit-cursos-inscritos.ts`) e monta a página | não |
-| `ads-dump.ts` | lê anúncios, insights e inscrições pagas | não |
+| `ads-coleta.ts` | lê anúncios, insights e inscrições pagas | não |
 | `ads-calc.ts` | ranqueia: Poisson 85% no custo por inscrição, Wilson 85% no CTR, cortes de R$ 5, R$ 10 e R$ 25 | não |
 | `orcamento.ts --adset ID [--centavos N] [--aplicar]` | lê o `daily_budget`; com `--aplicar`, grava o novo e relê | só com `--aplicar` |
 | `pausar.ts --ad ID [--aplicar]` | mostra o ad set do anúncio; com `--aplicar`, pausa e relê | só com `--aplicar` |
