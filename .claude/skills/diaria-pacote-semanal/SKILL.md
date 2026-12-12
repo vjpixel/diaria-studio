@@ -1,6 +1,6 @@
 ---
 name: diaria-pacote-semanal
-description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn, post da Stack e e-mail semanal do Claude (Claude em Dia, #15394), com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro, aprova a Stack e agenda o Claude em Dia. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
+description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn, post da Stack e e-mail semanal do Claude (Claude em Dia), com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro, aprova a Stack e agenda o Claude em Dia. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
 disable-model-invocation: true
 ---
 
