@@ -71,7 +71,10 @@ curto da assinatura, nunca crédito de API) e comparar o 1º evento
 
 `evaluateFirstTurnContext` lê o `system/init` e o 1º `assistant` do
 stream-json do overnight e grava no log da cadeia
-`overnight: contexto 1º turno=N tokens (teto 130000) …`. Vira `AVISO (#14930)`
+`overnight: contexto 1º turno=N tokens (teto 195000) …`. A leitura é da
+CABEÇA do stdout persistido (`.nightly-chain-last-overnight.json`,
+`defaultReadOvernightStdoutHead`, #15362), nunca do `stdout` em memória, que
+é só a cauda de 1 MiB (#10748) e num overnight real começa no meio da sessão. Vira `AVISO (#14930)`
 quando o 1º turno passa do teto (`OVERNIGHT_FIRST_TURN_CEILING`: contexto fixo
 cortado mais a expansão do `/diaria-overnight`, SKILL.md de ~224 KB), quando
 aparece conector `claude.ai …` ou plugin `@synced` no init (o corte regrediu)
@@ -114,21 +117,31 @@ Desde o #14950 o guard também alarma fora do log:
   O `hermes/scripts/opus-daily-diff-review.sh` roda dentro da cadeia
   noturna, que já tira os conectores pelo env (`buildReviewEnv`); os plugins
   dele seguem inalterados.
-- **Calibração do teto (#14950).** `OVERNIGHT_FIRST_TURN_CEILING` era 170
-  mil, estimado (contexto fixo medido à mão, ~72 mil, mais a expansão do
-  `/diaria-overnight`). As duas primeiras linhas reais do `.nightly-chain.log`
-  do 300:
+- **Calibração do teto (#14950, refeita no #15362).** `OVERNIGHT_FIRST_TURN_CEILING`
+  era 170 mil, estimado (contexto fixo medido à mão, ~72 mil, mais a expansão
+  do `/diaria-overnight`). O #14950 baixou para 130 mil com as linhas
+  `contexto 1º turno=` do `.nightly-chain.log` do 300, mas essas linhas não
+  mediam o 1º turno: o guard lia a cauda de 1 MiB do stdout (#10748), e num
+  overnight de vários MiB a cauda começa no meio da sessão. O sinal estava
+  na própria linha (`mcp=0 tools=?`: sem `system/init` na cauda). O alarme
+  #15362 (133.394 em 12/12) também era um turno do fim da sessão.
 
-  | noite | 1º turno (tokens) |
-  |---|---:|
-  | 07/12/2026 | 104.546 |
-  | 08/12/2026 | 100.314 |
+  | noite | linha do log (cauda, errada) | 1º turno real (cabeça do `.json`) |
+  |---|---:|---:|
+  | 07/12/2026 | 104.546 | não preservado |
+  | 08/12/2026 | 100.314 | não preservado |
+  | 09/12/2026 | 80.549 | não preservado |
+  | 10/12/2026 | 102.178 | 166.392 |
+  | 12/12/2026 | 133.394 | 166.863 |
 
-  O teto passou a 130 mil: ~24% de folga sobre o maior valor medido, e abaixo
-  dos ~145 mil que o 1º turno teria se o corte regredisse (+42 mil, tabela
-  acima). Com 170 mil essa regressão passaria sem alarme. Recalibrar quando o
-  SKILL.md do overnight crescer de forma relevante ou a issue `teto` abrir
-  sem regressão; registrar a nova medição nesta tabela.
+  O 1º turno real é ~166 mil (ferramentas e init iguais nas duas noites:
+  `mcp=4 tools=123`, sem conector nem plugin `@synced`), coerente com ~72
+  mil de fixo mais o SKILL.md de ~227 KB. Desde o #15362 o guard lê a
+  cabeça do arquivo e o teto é 195 mil: ~17% de folga sobre o maior valor
+  real, e abaixo dos ~209 mil que o 1º turno teria se o corte regredisse
+  (+42 mil, tabela acima). Recalibrar quando o SKILL.md do overnight
+  crescer de forma relevante ou a issue `teto` abrir sem regressão;
+  registrar a nova medição nesta tabela.
 - Ampliar a lista de conectores negados na edição (Make, Trello, Zoom, Stripe
   e outros que o pipeline não referencia) e remover os Gmails duplicados da
   conta são decisões do editor (#14042).
