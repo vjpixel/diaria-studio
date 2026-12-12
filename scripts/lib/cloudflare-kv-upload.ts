@@ -97,6 +97,12 @@ export interface UploadImageDeps {
 const LOCAL_READ_RETRY_DELAYS_MS = [500, 1500];
 /** Esperas entre tentativas de leitura de volta do KV (consistência eventual logo após o PUT). */
 const KV_READBACK_RETRY_DELAYS_MS = [1000, 2000, 4000];
+/**
+ * Janela estendida (~60 s) só quando o KV devolve um valor ÍNTEGRO mas diferente
+ * do enviado: é a chave sendo SOBRESCRITA com o valor antigo ainda em cache de
+ * borda (#15412). 404 e valor truncado seguem na janela curta.
+ */
+const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
 /**
  * #15384: lê o arquivo inteiro e só devolve quando o tamanho lido bate com o
@@ -193,15 +199,29 @@ async function verifyKvReadback(
   const sleep = deps.sleep ?? defaultSleep;
   const expectedHash = sha256Hex(sent);
   let lastProblem = "";
-  for (let attempt = 0; attempt <= KV_READBACK_RETRY_DELAYS_MS.length; attempt++) {
-    if (attempt > 0) await sleep(KV_READBACK_RETRY_DELAYS_MS[attempt - 1]);
+  let staleComplete: Buffer | Uint8Array | null = null;
+  for (let attempt = 0; ; attempt++) {
+    const delays = staleComplete ? KV_READBACK_STALE_RETRY_DELAYS_MS : KV_READBACK_RETRY_DELAYS_MS;
+    if (attempt > delays.length) break;
+    if (attempt > 0) await sleep(KV_READBACK_STALE_RETRY_DELAYS_MS[attempt - 1] ?? delays[attempt - 1]);
     const got = await getBinaryFromWorkerKV(key, cfg, deps.fetchImpl ?? fetch);
     if (got === null) {
+      staleComplete = null;
       lastProblem = "chave ausente (404) na leitura de volta";
       continue;
     }
     if (got.length === sent.length && sha256Hex(got) === expectedHash) return;
+    // Valor íntegro de OUTRO hash = valor antigo de uma chave sobrescrita.
+    staleComplete = checkMediaCompleteness(got) === null ? got : null;
     lastProblem = `KV devolveu ${got.length} bytes (sha256 ${sha256Hex(got).slice(0, 12)}), enviados ${sent.length} (sha256 ${expectedHash.slice(0, 12)})`;
+  }
+  if (staleComplete) {
+    // O PUT respondeu 2xx e o que o KV serve é uma mídia completa (valor antigo
+    // em cache): não é o truncamento da #15384. Aceita com aviso.
+    console.warn(
+      `[cloudflare-kv-upload] '${key}': KV ainda serve o valor anterior (íntegro) depois de ${KV_READBACK_STALE_RETRY_DELAYS_MS.length} tentativas; PUT confirmado, propagação pendente. ${lastProblem}`,
+    );
+    return;
   }
   throw new Error(
     `Cloudflare KV upload de '${key}' não confere na leitura de volta: ${lastProblem} (#15384).`,

@@ -129,6 +129,45 @@ describe("uploadImageToWorkerKV — integridade (#15384)", () => {
     assert.equal(sent!.length, full.length);
   });
 
+  it("sobrescrita: KV serve valor antigo ÍNTEGRO e depois o novo → passa com janela estendida (#15412)", async () => {
+    const novo = fakeJpeg(20_000);
+    const antigo = fakeJpeg(21_000);
+    const sleeps: number[] = [];
+    const { fetchImpl, count } = kvFetch((n) => new Response(new Uint8Array(n < 6 ? antigo : novo)));
+    const url = await uploadImageToWorkerKV("slide.jpg", "img-k", CFG, {
+      readFile: () => novo,
+      fileSize: () => novo.length,
+      put: async () => {},
+      fetchImpl,
+      sleep: async (ms) => { sleeps.push(ms); },
+    });
+    assert.equal(url, "https://w.example/img/img-k");
+    assert.equal(count(), 7);
+    assert.ok(sleeps.some((ms) => ms >= 8000), "passou da janela curta de 7 s");
+  });
+
+  it("sobrescrita: valor antigo íntegro que nunca atualiza é aceito com aviso, não lança (#15412)", async () => {
+    const novo = fakeJpeg(20_000);
+    const antigo = fakeJpeg(21_000);
+    const orig = console.warn;
+    const warns: string[] = [];
+    console.warn = (m: string) => { warns.push(String(m)); };
+    try {
+      const url = await uploadImageToWorkerKV("slide.jpg", "img-k", CFG, {
+        readFile: () => novo,
+        fileSize: () => novo.length,
+        put: async () => {},
+        fetchImpl: kvFetch(() => new Response(new Uint8Array(antigo))).fetchImpl,
+        sleep: noSleep,
+      });
+      assert.equal(url, "https://w.example/img/img-k");
+    } finally {
+      console.warn = orig;
+    }
+    assert.equal(warns.length, 1);
+    assert.match(warns[0], /ainda serve o valor anterior/);
+  });
+
   it("falha de leitura de volta (5xx) lança, nunca vira sucesso silencioso", async () => {
     const full = fakeJpeg();
     await assert.rejects(
