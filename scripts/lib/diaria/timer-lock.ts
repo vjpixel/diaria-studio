@@ -25,12 +25,27 @@
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
+import { renameWithRetry } from "../atomic-write.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "./vertical-download-guard.ts";
 
 /** Opções do lock. `heartbeatMs`: renova o lock a cada N ms enquanto o processo segura (rodada sem teto). */
 export interface TimerLockOptions {
   heartbeatMs?: number;
+  /** Só para teste (#15463): substitui o `renameSync` da renovação, para simular o EPERM do Windows. */
+  renameFn?: RenameFn;
 }
+
+/** Assinatura do rename usado na renovação (o `renameSync` do node:fs por padrão). */
+export type RenameFn = (src: string, dst: string) => void;
+
+/**
+ * #15463: esperas (ms) antes de cada tentativa do rename da renovação. No Windows o
+ * rename por cima do lock falha com EPERM enquanto outro processo lê o arquivo; a
+ * leitura dura microssegundos, então poucas tentativas curtas bastam, sem esperar
+ * os 10 min do ciclo seguinte. Curto de propósito: a espera é síncrona (spin) e
+ * roda dentro do `setInterval` da renovação, no event loop de quem segura o lock.
+ */
+export const TIMER_LOCK_RENAME_RETRY_MS: readonly number[] = [0, 5, 20, 50];
 
 /** #12005: renovação da rodada manual do corte (bem abaixo dos 90 min de lock velho). */
 export const TIMER_LOCK_HEARTBEAT_MS = 10 * 60_000;
@@ -63,11 +78,13 @@ function lockBody(content: TimerLockContent): string {
  * nessa janela (outro processo, ou o teste) via o arquivo vazio. O rename troca o
  * arquivo inteiro de uma vez: o leitor vê o corpo antigo ou o novo, nunca vazio.
  */
-export function writeTimerLockAtomic(path: string, body: string): void {
+export function writeTimerLockAtomic(path: string, body: string, renameFn: RenameFn = renameSync): void {
   const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, body);
-    renameSync(tmp, path);
+    // #15463: EPERM/EBUSY/EACCES (leitor concorrente no Windows) ganha retry curto; outro erro, ou
+    // o esgotamento das tentativas, propaga com o erro original para quem chamou registrar.
+    renameWithRetry(tmp, path, [...TIMER_LOCK_RENAME_RETRY_MS], renameFn);
   } catch (e) {
     rmSync(tmp, { force: true });
     throw e;
@@ -130,9 +147,12 @@ function releaseFor(path: string, content: TimerLockContent, opts: TimerLockOpti
     beat = setInterval(() => {
       try {
         // Troca o arquivo por um novo (temporário + rename, #12157): a mtime anda e o lock não fica velho.
-        if (mine()) writeTimerLockAtomic(path, lockBody({ ...content, beat_at: new Date().toISOString() }));
+        if (mine()) writeTimerLockAtomic(path, lockBody({ ...content, beat_at: new Date().toISOString() }), opts.renameFn);
       } catch (e) {
-        console.error(`[timer-lock] renovação de ${path} falhou: ${(e as Error).message}`);
+        // #15463: o rename já refez as tentativas curtas; chegar aqui é falha que sobrou delas (ou outro erro).
+        console.error(
+          `[timer-lock] renovação de ${path} falhou (rename tenta ${TIMER_LOCK_RENAME_RETRY_MS.length}x em EPERM/EBUSY/EACCES): ${(e as Error).message}; nova tentativa no próximo ciclo`,
+        );
       }
     }, opts.heartbeatMs);
     beat.unref();
