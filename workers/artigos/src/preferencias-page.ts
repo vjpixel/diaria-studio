@@ -1,7 +1,8 @@
 /**
  * workers/artigos/src/preferencias-page.ts (#14537, fatia 2)
  *
- * HTML da central de preferências dos e-mails do apoio: o formulário (uma
+ * HTML da central de preferências dos e-mails do apoio (e da edição diária,
+ * quando `PREF_DIARIA_ATIVA` a mostra, #15389/#15436): o formulário (uma
  * caixa por e-mail, marcada = "quero receber") e a tela de erro. Mesmo estilo
  * mínimo de `voto-tema-page.ts`: sem framework, CSS inline, `noindex`.
  */
@@ -77,12 +78,22 @@ export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
       <label class="opcao"><input type="checkbox" name="receber" value="${htmlEscape(k)}"${checked}>
       <div><strong>${htmlEscape(info.label)}</strong><span>${htmlEscape(info.descricao)}</span></div></label>`;
   }).join("\n");
+  // #15436: com a diária visível, a página deixa de ser só dos e-mails do
+  // apoio, e a confirmação avisa que o opt-out da diária pode levar um dia:
+  // o sync da tag roda às 05:30 (Passo 3f do `brevo-diaria-run.ts`), então a
+  // escolha salva depois disso só vale no envio do dia seguinte.
+  const comDiaria = kinds.includes("diaria");
+  const titulo = comDiaria ? "Seus e-mails da diar.ia.br" : "Seus e-mails do apoio";
   const salvo = opts.salvo
-    ? `<div class="salvo">Escolhas salvas. Elas valem para os próximos envios.</div>`
+    ? `<div class="salvo">${
+        comDiaria
+          ? "Escolhas salvas. Elas valem para os próximos envios. Na edição diária, a mudança pode levar até um dia para valer."
+          : "Escolhas salvas. Elas valem para os próximos envios."
+      }</div>`
     : "";
   return shell(
-    "Seus e-mails do apoio",
-    `<h1>Seus e-mails do apoio</h1>
+    titulo,
+    `<h1>${htmlEscape(titulo)}</h1>
      <p class="sub">Marque o que você quer receber. Preferências de ${htmlEscape(opts.emailMascarado)}.</p>
      ${salvo}
      <form method="POST" action="${htmlEscape(opts.actionPath)}">
@@ -91,7 +102,7 @@ export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
        <button class="cta" type="submit">Salvar escolhas</button>
      </form>
      <p class="nota">${
-       kinds.includes("diaria")
+       comDiaria
          ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
          : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
      }</p>`,
