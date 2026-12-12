@@ -20,7 +20,9 @@
  *    reivindicada por OUTRA sessão, no `session-registry` ou no comentário
  *    `diaria-claim`: recusa quando a sessão desta PR é conhecida
  *    (`DIARIA_PREFLIGHT_SESSION_ID` ou a claim de worktree viva do checkout),
- *    aviso quando não é. Erro de leitura vira aviso (fail-open).
+ *    aviso quando não é. Erro de leitura vira aviso (fail-open). Claim do
+ *    registro local que a dona já soltou no GitHub (`diaria-claim-release`
+ *    posterior) não barra: a cópia local espera o sync do Drive (#15435).
  *
  * Decisão pura em `scripts/lib/pr-create-preflight.ts` e
  * `scripts/lib/pr-create-claim-check.ts`.
@@ -57,12 +59,18 @@ import {
 import {
   decidePrCreateClaims,
   prClaimIssues,
+  registryClaimReleasedReason,
   type ClaimHolder,
   type IssueClaimLookup,
   type PrCreateClaimResult,
 } from "./lib/pr-create-claim-check.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
-import { assessGithubClaims, endedSessionsFromLifecycle, githubClaimedByOther } from "./lib/github-claim-marker.ts";
+import {
+  assessGithubClaims,
+  endedSessionsFromLifecycle,
+  githubClaimedByOther,
+  latestGithubMarkersForSession,
+} from "./lib/github-claim-marker.ts";
 import {
   isIssueClaimedByOther,
   liveWorktreeClaimSessionId,
@@ -117,6 +125,8 @@ const GH_TOTAL_BUDGET_MS = 10_000;
 const GH_PROCESS_DEADLINE_MS = 30_000;
 /** Menos que isso não dá para o `gh` responder: vira aviso sem chamar. */
 const GH_MIN_CALL_MS = 1_000;
+/** Sessões do registro consultadas por issue, pulando as de claim já solta (#15435). */
+const MAX_REGISTRY_HOLDER_PROBES = 5;
 
 /** I/O da conferência de claims (#15122), injetável no teste. */
 export interface ClaimCheckDeps {
@@ -130,7 +140,11 @@ export interface ClaimCheckDeps {
   /** Motivo de o registro não ser legível, ou `null`. */
   registryUnverifiable: (repoRoot: string) => string | null;
   /** Sessão que segura a issue, fora as `excludeSessionIds` (as próprias, #15122). */
-  registryHolder: (repoRoot: string, issue: number, excludeSessionIds: readonly string[]) => { sessionId: string; kind: string; machineTag?: string } | null;
+  registryHolder: (
+    repoRoot: string,
+    issue: number,
+    excludeSessionIds: readonly string[],
+  ) => { sessionId: string; kind: string; machineTag?: string; claimedAt?: string } | null;
   /** Comentários da issue (`gh issue view N --json comments`); lança em falha. */
   fetchComments: (issue: number, timeoutMs: number) => unknown;
   endedSessions: (repoRoot: string) => ReadonlyMap<string, string>;
@@ -152,7 +166,12 @@ const defaultClaimDeps = (root: string): ClaimCheckDeps => ({
   envSessionId: () => process.env[PREFLIGHT_SESSION_ID_ENV],
   worktreeSessionId: (repoRoot, toplevel) => liveWorktreeClaimSessionId(repoRoot, toplevel),
   registryUnverifiable: (repoRoot) => sessionsRegistryUnverifiableReason(repoRoot),
-  registryHolder: (repoRoot, issue, excludeIds) => isIssueClaimedByOther(repoRoot, issue, excludeIds),
+  registryHolder: (repoRoot, issue, excludeIds) => {
+    const rec = isIssueClaimedByOther(repoRoot, issue, excludeIds);
+    if (!rec) return null;
+    // #15435: a hora da claim local, para comparar com o release no GitHub.
+    return { sessionId: rec.sessionId, kind: rec.kind, machineTag: rec.machineTag, claimedAt: rec.claimed_issues_at?.[String(issue)] };
+  },
   fetchComments: (issue, timeoutMs) => {
     const r = spawnSync("gh", ["issue", "view", String(issue), "--json", "comments"], {
       cwd: root,
@@ -234,25 +253,22 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
     // Inteiro (#15220): `process.uptime()` é fracionário e o `spawnSync` recusa `timeout` não inteiro.
     const budget = Math.floor(Math.min(GH_TOTAL_BUDGET_MS, GH_PROCESS_DEADLINE_MS - deps.elapsedMs()));
     const lookups: IssueClaimLookup[] = [];
+    const releasedWarnings: string[] = [];
     for (const issue of issues) {
+      // Registro primeiro na lista (ordem da mensagem de recusa), github depois.
       const holders: ClaimHolder[] = [];
+      const githubHolders: ClaimHolder[] = [];
       const errors: string[] = [];
-      if (unverifiable !== null) {
-        errors.push(`session-registry ilegível: ${unverifiable.slice(0, 200)}`);
-      } else {
-        try {
-          const rec = deps.registryHolder(repoRoot, issue, ownIds);
-          if (rec) holders.push({ sessionId: rec.sessionId, kind: rec.kind, source: "registry", host: rec.machineTag });
-        } catch (e) {
-          errors.push(`session-registry: ${(e as Error).message.slice(0, 200)}`);
-        }
-      }
+      // Comentários antes do registro (#15435): o release no GitHub decide se a
+      // claim que a cópia local de `data/sessions/` ainda mostra já foi solta.
+      let comments: unknown = null;
       const left = budget - (deps.now() - start);
       if (left < GH_MIN_CALL_MS) {
         errors.push("comentário diaria-claim não lido: tempo do preflight esgotado");
       } else {
         try {
-          const assessed = assessGithubClaims(deps.fetchComments(issue, Math.min(GH_CALL_TIMEOUT_MS, left)), {
+          comments = deps.fetchComments(issue, Math.min(GH_CALL_TIMEOUT_MS, left));
+          const assessed = assessGithubClaims(comments, {
             excludeSessionId: ownSessionId ?? "",
             now: deps.now(),
             endedSessions: ended,
@@ -262,17 +278,50 @@ export function checkPrClaims(body: string | null, deps: ClaimCheckDeps): PrCrea
             // Sem identidade, toda claim ativa conta (pode ser a própria: vira aviso).
             const byOther = githubClaimedByOther(assessed.activeClaims, ownIds);
             const others = ownSessionId ? (byOther ? [byOther] : []) : assessed.activeClaims;
-            for (const c of others) holders.push({ sessionId: c.sessionId, kind: c.kind, source: "github", host: c.host || undefined, at: c.at });
+            for (const c of others) githubHolders.push({ sessionId: c.sessionId, kind: c.kind, source: "github", host: c.host || undefined, at: c.at });
           }
         } catch (e) {
+          comments = null;
           errors.push(`comentário diaria-claim: ${(e as Error).message.slice(0, 200)}`);
         }
       }
-      lookups.push({ issue, holders, errors });
+      if (unverifiable !== null) {
+        errors.push(`session-registry ilegível: ${unverifiable.slice(0, 200)}`);
+      } else {
+        try {
+          // A sessão do registro cuja claim já foi solta sai da busca e a
+          // seguinte é consultada: uma solta não esconde outra que segura.
+          const exclude = [...ownIds];
+          for (let i = 0; i < MAX_REGISTRY_HOLDER_PROBES; i++) {
+            const rec = deps.registryHolder(repoRoot, issue, exclude);
+            if (!rec || exclude.includes(rec.sessionId)) break;
+            const gh = latestGithubMarkersForSession(comments, rec.sessionId);
+            const released = registryClaimReleasedReason({
+              registryClaimAt: rec.claimedAt,
+              githubClaimAt: gh?.claimAt,
+              githubReleaseAt: gh?.releaseAt,
+              endedAt: ended.get(rec.sessionId),
+            });
+            if (released === null) {
+              holders.push({ sessionId: rec.sessionId, kind: rec.kind, source: "registry", host: rec.machineTag });
+              break;
+            }
+            releasedWarnings.push(
+              `[#15435] a cópia local de data/sessions/ ainda lista a #${issue} na claim da sessão ${rec.sessionId} (${rec.kind}), ` +
+                `mas ela já foi solta (${released}): o sync do Drive ainda não chegou. Não barra a PR.`,
+            );
+            exclude.push(rec.sessionId);
+          }
+        } catch (e) {
+          errors.push(`session-registry: ${(e as Error).message.slice(0, 200)}`);
+        }
+      }
+      lookups.push({ issue, holders: [...holders, ...githubHolders], errors });
     }
     const decided = decidePrCreateClaims({ lookups, ownSessionId, ownSessionSource, ownSessionIds: ownIds });
     const divergence = idDivergenceWarning(fromEnv, fromClaim);
-    return divergence ? { deny: decided.deny, warn: [...decided.warn, divergence] } : decided;
+    const warn = [...decided.warn, ...releasedWarnings, ...(divergence ? [divergence] : [])];
+    return { deny: decided.deny, warn };
   } catch (e) {
     return { deny: [], warn: [`[#15122] claims das issues da PR não conferidas (${(e as Error).message.slice(0, 200)})`] };
   }
