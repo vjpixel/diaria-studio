@@ -320,9 +320,52 @@ export function applySharedSwap(
 export interface SharedOverrides {
   picks: Partial<Record<SharedProduct, string[]>>;
   swaps: SharedSwap[];
+  /**
+   * #15385: ordem manual do produto escolhida no gate (`--order` do CLI, hoje
+   * só o LinkedIn). Aplicada por último, depois de picks e trocas, e só
+   * reordena: precisa ser exatamente o conjunto de URLs do produto. Ausente
+   * em arquivos anteriores ao #15385 (= ordem por taxa).
+   */
+  order?: Partial<Record<SharedProduct, string[]>>;
 }
 
 export const EMPTY_OVERRIDES: SharedOverrides = { picks: {}, swaps: [] };
+
+/**
+ * Pure (#15385): `order` é uma permutação exata de `urls` (mesmas URLs,
+ * comparadas normalizadas, cada uma uma vez)? `null` = sim; string = o
+ * problema, para a mensagem de erro.
+ */
+export function orderMismatch(urls: string[], order: string[]): string | null {
+  const have = urls.map(normalizeUrl);
+  const want = order.map(normalizeUrl);
+  const dup = want.filter((u, i) => want.indexOf(u) !== i);
+  if (dup.length > 0) return `URL repetida na ordem: ${[...new Set(dup)].join(", ")}`;
+  const extra = order.filter((u) => !have.includes(normalizeUrl(u)));
+  if (extra.length > 0) return `URL(s) fora da seleção: ${extra.join(", ")}`;
+  const missing = urls.filter((u) => !want.includes(normalizeUrl(u)));
+  if (missing.length > 0) return `faltam URL(s) da seleção: ${missing.join(", ")}`;
+  return null;
+}
+
+/**
+ * Pure (#15385): reordena `sel.urls` conforme `order` (permutação exata,
+ * `orderMismatch`). Mantém as URLs canônicas da seleção; marca `manual` quando
+ * a ordem muda. Muta `sel` (cópia local do caller). Lança `SharedSelectionError`
+ * quando a ordem não cabe na seleção atual.
+ */
+export function applyProductOrder(sel: ProductSelection, order: string[]): void {
+  const problem = orderMismatch(sel.urls, order);
+  if (problem) {
+    throw new SharedSelectionError(
+      `[${sel.product}] ordem manual inválida (${problem}); a seleção atual é [${sel.urls.join(", ")}] — rode --order de novo com essas URLs, ou --reset-overrides.`,
+    );
+  }
+  const byKey = new Map(sel.urls.map((u) => [normalizeUrl(u), u]));
+  const reordered = order.map((u) => byKey.get(normalizeUrl(u))!);
+  if (JSON.stringify(reordered) !== JSON.stringify(sel.urls)) sel.manual = true;
+  sel.urls = reordered;
+}
 
 export interface SharedSelectionCore {
   ranking: SharedRanking;
@@ -353,6 +396,11 @@ export function buildSharedSelection(input: {
   });
   const selections = { clicked, linkedin };
   const swapLog = overrides.swaps.map((swap) => ({ swap, outcome: applySharedSwap(selections, ranking, swap) }));
+  // #15385: ordem manual por último, sobre a lista já com picks e trocas.
+  for (const p of SHARED_PRODUCTS) {
+    const order = overrides.order?.[p];
+    if (order && order.length > 0) applyProductOrder(selections[p], order);
+  }
   return { ranking, clicked, linkedin, swapLog };
 }
 
@@ -558,7 +606,15 @@ export function sameSelection(
 /** Pure: valida o shape de `overrides` lido do disco. `null` = ok; string = o problema. */
 export function validateOverrides(o: unknown): string | null {
   if (!o || typeof o !== "object") return "overrides ausente ou não é objeto";
-  const { picks, swaps } = o as { picks?: unknown; swaps?: unknown };
+  const { picks, swaps, order } = o as { picks?: unknown; swaps?: unknown; order?: unknown };
+  // #15385: `order` é opcional (arquivos anteriores não têm).
+  if (order !== undefined) {
+    if (!order || typeof order !== "object" || Array.isArray(order)) return "overrides.order não é objeto";
+    for (const [k, v] of Object.entries(order)) {
+      if (!SHARED_PRODUCTS.includes(k as SharedProduct)) return `overrides.order.${k} não é produto (clicked/linkedin)`;
+      if (!Array.isArray(v) || v.some((u) => typeof u !== "string")) return `overrides.order.${k} não é lista de URLs`;
+    }
+  }
   if (!picks || typeof picks !== "object" || Array.isArray(picks)) return "overrides.picks não é objeto";
   for (const [k, v] of Object.entries(picks)) {
     if (!SHARED_PRODUCTS.includes(k as SharedProduct)) return `overrides.picks.${k} não é produto (clicked/linkedin)`;
