@@ -61,6 +61,17 @@ import { alarmDelivery, alreadyAlarmed, emailPending, nextAlarmState, parseAlarm
  * (`instagramOverApiCap`). Cortar uma versão ≤ teto (opção b da issue) fica
  * de fora: muda o conteúdo e é decisão editorial.
  *
+ * #15411: depois do lembrete `guided` (ou com o vídeo acima do teto depois das
+ * 3 h), o timer não depende mais do `--confirm-instagram` à mão: a cada
+ * execução depois do horário ele lê as mídias recentes da conta AUTORA
+ * (`instagram_author_page`, `null` = a @diar.ia.br do env) e registra sozinho
+ * o ÚNICO Reels que casa com a edição, com as mesmas regras conservadoras do
+ * corte (`decideCorteGuidedInstagram`: vídeo, a até 90 min do horário do
+ * vertical, legenda começando pelo título do D1, com permalink). Nenhum: tenta
+ * de novo na hora seguinte e, passadas 3 h, alarma `guided-unregistered` (uma
+ * vez); dois ou mais: `guided-ambiguous`, sem gravar. Só leitura da conta:
+ * nunca publica (`runInstagramGuidedRegister`).
+ *
  * Lock O_EXCL em `_internal/.shorts-instagram-timer.lock` (o mesmo
  * `acquireTimerLock` do timer do LinkedIn): a task diária e a de hora em hora
  * nunca publicam juntas.
@@ -109,7 +120,11 @@ import {
   shortVideoFileName,
   type ShortPublishedEntry,
 } from "./lib/diaria/short-video.ts";
-import { readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
+import { persistShortEntry, readShortsRegistry, readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
+import { CORTE_GUIDED_IG_WINDOW_MS, decideCorteGuidedInstagram, formatCorteGuidedCandidates } from "./lib/diaria/corte-guided-instagram.ts";
+import { parseDestaques } from "./lib/destaques-parse.ts";
+import { stripInlineMarkdown } from "./lib/diaria/youtube-video.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
 import { firstCommentRetryState, INSTAGRAM_FIRST_COMMENT_MAX_ATTEMPTS, type FirstCommentRetryState } from "./lib/diaria/instagram-first-comment-retry.ts";
 import { watchCortesWithoutOwner } from "./lib/diaria/corte-owner-watch.ts";
 import { CORTES_REL_DIR } from "./lib/diaria/short-corte.ts";
@@ -176,7 +191,19 @@ export type InstagramTimerAlarmKey =
   /** #13759: o Reels saiu, mas o 1º comentário com o link por edição falhou; o timer retenta. */
   | "first-comment"
   /** #13759: o 1º comentário não sai sozinho (tentativas esgotadas, resposta sem id ou registro ilegível): o editor resolve. */
-  | "first-comment-stuck";
+  | "first-comment-stuck"
+  /**
+   * #15411: Reels guiado (acima do teto da API, postado à mão): mais de um Reels
+   * na conta autora casa com a edição perto do horário. O timer não escolhe nem
+   * registra.
+   */
+  | "guided-ambiguous"
+  /**
+   * #15411: Reels guiado sem registro 3 h depois do horário do vertical (nenhum
+   * Reels casou, ou a leitura da conta falhou): pode ter saído com outra legenda
+   * ou fora da janela, ou não saiu.
+   */
+  | "guided-unregistered";
 
 /** O Reels ainda está no ar? Esses avisam com `acao`; o resto é "não saiu hoje" (`urgente`). */
 const PUBLISHED_KEYS: ReadonlySet<InstagramTimerAlarmKey> = new Set(["published-unregistered", "check-permalink", "send-unknown"]);
@@ -195,10 +222,30 @@ const RETRY_KEYS: ReadonlySet<InstagramTimerAlarmKey> = new Set(["publish-failed
  * Motivos que dizem "não reposte" (o Reels pode estar no ar): depois de um
  * deles, `late` não sai — o corpo dele manda publicar.
  */
-const LATE_BLOCKER_KEYS: ReadonlyArray<InstagramTimerAlarmKey> = ["guided", "preflight-blocked", "author-unchecked", "published-unregistered", "check-permalink", "send-unknown"];
+const LATE_BLOCKER_KEYS: ReadonlyArray<InstagramTimerAlarmKey> = [
+  "guided",
+  "guided-ambiguous",
+  "guided-unregistered",
+  "preflight-blocked",
+  "author-unchecked",
+  "published-unregistered",
+  "check-permalink",
+  "send-unknown",
+];
 
-/** O Reels saiu (ou pode ter saído) e o editor só confere: `acao`, nunca `urgente`. */
-const ACAO_KEYS: ReadonlySet<InstagramTimerAlarmKey> = new Set(["preflight-blocked", "author-unchecked", "collab", "cut-unverified", "first-comment", "first-comment-stuck"]);
+/**
+ * O Reels saiu (ou pode ter saído) e o editor só confere: `acao`, nunca `urgente`.
+ * `guided-ambiguous` (#15411): há Reels da edição na conta, só falta escolher qual registrar.
+ */
+const ACAO_KEYS: ReadonlySet<InstagramTimerAlarmKey> = new Set([
+  "preflight-blocked",
+  "author-unchecked",
+  "collab",
+  "cut-unverified",
+  "first-comment",
+  "first-comment-stuck",
+  "guided-ambiguous",
+]);
 
 export function alarmSeverity(key: InstagramTimerAlarmKey): NotifySeverity {
   return PUBLISHED_KEYS.has(key) || ACAO_KEYS.has(key) ? "acao" : "urgente";
@@ -688,10 +735,25 @@ export function buildInstagramTimerAlarm(input: {
       "Lembrete, não é falha: o vertical desta edição passa do teto de duração da API do Instagram nesta conta, então o timer do 300 não publica o Reels. Ele sai pelo Chrome.",
       "O que fazer:",
       `- Postar pelo instagram.com no Chrome (Passo B3b do \`/diaria-publica\`)${verticalHhmm ? ` às ${verticalHhmm} BRT` : " no horário do vertical"}, ${instagramChromeRouteText()}.`,
-      `- Registrar com ${confirm} (lê a conta da @${INSTAGRAM_CHROME_ROUTE.authorUsername}) ou com \`--confirm-instagram --url URL\`.`,
+      `- Não precisa registrar à mão (#15411): depois do horário o timer lê a conta autora de hora em hora e registra sozinho o único Reels com o título do D1 na legenda a até ${CORTE_GUIDED_IG_WINDOW_MS / 60_000} min do horário. Se ele não achar (legenda trocada, post fora da janela), sai outro aviso; aí registre com ${confirm} ou com \`--confirm-instagram --url URL\`.`,
       "Este lembrete sai uma vez por edição, e o timer não manda o alarme de atraso (`late`) por esse motivo.",
     );
     subject = `[diar.ia.br] Reels do Instagram de ${aammdd}: postar pelo Chrome${verticalHhmm ? ` às ${verticalHhmm}` : ""} (acima do teto da API, lembrete)`;
+  } else if (key === "guided-ambiguous" || key === "guided-unregistered") {
+    // #15411: o Reels guiado nunca sai pelo timer; ele só registra o único Reels achado na conta autora.
+    lines.push(
+      "O Reels desta edição sai pelo passo guiado (vídeo acima do teto da API, postado pelo Chrome): o timer não publica, só registra sozinho quando acha UM Reels na conta autora com o título do D1 na legenda perto do horário do vertical.",
+      "Confira a conta antes de qualquer coisa; NÃO reposte sem conferir.",
+      `- Se o Reels da edição está lá: registre com ${confirm} (com \`--media-id ID\` quando houver mais de um candidato) ou com \`--confirm-instagram --url URL\`.`,
+      `- Se não está: poste pelo instagram.com no Chrome (Passo B3b do \`/diaria-publica\`), ${instagramChromeRouteText()}, e registre do mesmo jeito.`,
+      key === "guided-ambiguous"
+        ? "O timer não registra enquanto houver mais de um candidato; registrado o certo, ele para de procurar. Este aviso sai uma vez por edição."
+        : "O timer segue procurando a cada hora até o fim do dia e registra sozinho se o Reels aparecer; este aviso sai uma vez por edição.",
+    );
+    subject =
+      key === "guided-ambiguous"
+        ? `[diar.ia.br] Reels do Instagram de ${aammdd}: mais de um Reels candidato na conta (registro guiado)`
+        : `[diar.ia.br] Reels do Instagram de ${aammdd}: Reels guiado sem registro 3 h depois do horário`;
   } else if (key === "collab") {
     lines.push(
       "O Reels está no ar e registrado; NÃO reposte.",
@@ -1006,6 +1068,117 @@ export interface InstagramTimerRunDeps {
    * (testes que não a exercitam) = sem vigia.
    */
   cortesDir?: string;
+  /**
+   * #15411: leitura das mídias recentes da conta autora do Reels guiado.
+   * Ausente (testes antigos) = passo desligado: o Reels guiado segue dependendo
+   * do `--confirm-instagram` à mão, como antes.
+   */
+  guidedInstagram?: InstagramGuidedRegisterDeps;
+}
+
+/** #15411: I/O do registro automático do Reels guiado da edição (só leitura da conta; nunca publica). */
+export interface InstagramGuidedRegisterDeps {
+  /**
+   * Lê as mídias recentes da conta autora (`authorPage`: slug da página com o
+   * Instagram vinculado, ou `null` = a conta da diar.ia.br do env), da mais
+   * nova para a mais velha, até `sinceIso`. Lança se a conta não puder ser lida.
+   */
+  readMedia: (authorPage: string | null, sinceIso: string) => Promise<{ data: unknown[]; windowCovered: boolean; account: string }>;
+}
+
+/** #15411: título do D1 da edição (abre a legenda do Reels, `buildReelsCaption`); `null` = sem D1 legível. */
+export function instagramGuidedD1Title(dir: string): string | null {
+  const reviewedPath = join(dir, "02-reviewed.md");
+  if (!existsSync(reviewedPath)) return null;
+  const d1 = parseDestaques(readFileSync(reviewedPath, "utf8")).find((d) => d.n === 1);
+  const title = d1?.title ? stripInlineMarkdown(d1.title).replace(/\s+/g, " ").trim() : "";
+  return title || null;
+}
+
+/**
+ * #15411: registra sozinho o Reels guiado da edição (acima do teto da API,
+ * postado à mão pelo Chrome). Lê as mídias recentes da conta AUTORA e, com um
+ * único Reels casando (`decideCorteGuidedInstagram`, as mesmas regras do corte:
+ * vídeo, a até 90 min do horário do vertical, legenda começando pelo título do
+ * D1, com permalink), grava no registro do timer como o `--confirm-instagram`
+ * grava (permalink + id). Nenhum (ou leitura que falhou / incompleta): tenta na
+ * próxima execução e, com `afterCap` (passadas 3 h do horário), alarma
+ * `guided-unregistered` (uma vez). Dois ou mais: alarma `guided-ambiguous` e
+ * não grava. Só leitura da conta: nunca publica. Devolve o exit code (0/1).
+ */
+export async function runInstagramGuidedRegister(
+  aammdd: string,
+  dir: string,
+  dryRun: boolean,
+  deps: InstagramTimerRunDeps,
+  gi: InstagramGuidedRegisterDeps,
+  input: { at: string; afterCap: boolean },
+): Promise<number> {
+  const dest = "instagram";
+  if (dryRun) {
+    console.log(`${LOG_PREFIX} ${aammdd}: dry-run: Reels guiado — seria procurado na conta autora para registrar (#15411)`);
+    return 0;
+  }
+  const release = acquireTimerLock(join(dir, INSTAGRAM_TIMER_LOCK_FILE));
+  if (!release) {
+    console.log(`${LOG_PREFIX} ${aammdd}: registro do Reels guiado fica para a próxima execução (${INSTAGRAM_TIMER_LOCK_FILE} de pé)`);
+    return 0;
+  }
+  const deltaMs = deps.now.getTime() - Date.parse(input.at);
+  const ctx: AlarmContext = { at: input.at };
+  const unregistered = async (reason: string): Promise<number> => {
+    if (!input.afterCap) {
+      console.log(`${LOG_PREFIX} ${aammdd}: Reels guiado ainda sem registro — ${reason}; tenta de novo na próxima execução`);
+      return 0;
+    }
+    const full = `${hhmmBrt(Date.parse(input.at))} BRT passou há ${Math.round(deltaMs / 60_000)} min e o Reels guiado não foi registrado: ${reason}`;
+    console.log(`${LOG_PREFIX} ${aammdd}: guided-unregistered — ${full}`);
+    return (await alarm(dir, aammdd, "guided-unregistered", full, ctx, deps.notify)) ? 0 : 1;
+  };
+  try {
+    // Relido sob o lock: um --confirm-instagram (ou outra execução) pode ter registrado no meio.
+    if (readShortsRegistry(dir, aammdd).entries.some((e) => e.destination === dest)) return 0;
+    const author = loadShortsConfig(deps.config).instagramAuthorPage;
+    const sinceIso = new Date(Date.parse(input.at) - CORTE_GUIDED_IG_WINDOW_MS).toISOString();
+    const title = instagramGuidedD1Title(dir);
+    if (!title) return await unregistered("sem título do D1 em 02-reviewed.md: o timer não tem com o que casar a legenda");
+    let media: Awaited<ReturnType<InstagramGuidedRegisterDeps["readMedia"]>>;
+    try {
+      media = await gi.readMedia(author, sinceIso);
+    } catch (e) {
+      return await unregistered(`a leitura da conta autora (${author ?? "diar.ia.br do env"}) falhou: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const decision = decideCorteGuidedInstagram({ media, expected: { caption: null, title }, atIso: input.at });
+    if (decision.kind === "register") {
+      persistShortEntry(dir, aammdd, "instagram-timer", decision.entry);
+      console.log(`${LOG_PREFIX} ${aammdd}: Reels guiado registrado sozinho (${media.account}): ${decision.entry.url} (id ${decision.entry.id}, ${decision.candidate.timestamp})`);
+      return 0;
+    }
+    const withCandidates = `${decision.reason}. Candidatos: ${formatCorteGuidedCandidates(decision.candidates)} (conta ${media.account})`;
+    if (decision.kind === "ambiguous") {
+      console.log(`${LOG_PREFIX} ${aammdd}: guided-ambiguous — ${withCandidates}`);
+      return (await alarm(dir, aammdd, "guided-ambiguous", withCandidates, ctx, deps.notify)) ? 0 : 1;
+    }
+    return await unregistered(withCandidates);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * #15411: a leitura de verdade (só GET), a mesma do timer do corte
+ * (`readGuidedInstagramMedia`). Import dinâmico: o módulo do publish-shorts só
+ * carrega quando há Reels guiado; o `.env` só é lido aí (o publish-shorts filho
+ * lê o dele sozinho).
+ */
+export function defaultInstagramGuidedRegisterDeps(config: unknown): InstagramGuidedRegisterDeps {
+  return {
+    readMedia: async (authorPage, sinceIso) => {
+      loadProjectEnv();
+      const { readGuidedInstagramMedia } = await import("./publish-shorts/instagram-guided-read.ts");
+      return readGuidedInstagramMedia(ROOT, config, authorPage, sinceIso);
+    },
+  };
 }
 
 function readMp4Duration(path: string): number | null {
@@ -1021,14 +1194,16 @@ function defaultRunDeps(aammdd: string, dir: string): InstagramTimerRunDeps {
     const f = runTsx(["scripts/fetch-drive-video.ts", "--edition", aammdd, "--orientation", "vertical", ...target, "--edition-dir", dir]);
     return interpretInstagramCutLookup(f.status, f.stdout);
   };
+  const config: unknown = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
   return {
-    config: JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")),
+    config,
     now: new Date(),
     lookupInstagramCut: lookup(["--target", "instagram"]),
     lookupGenericVertical: lookup([]),
     runScript: runTsx,
     notify: { cwd: ROOT },
     cortesDir: join(ROOT, CORTES_REL_DIR),
+    guidedInstagram: defaultInstagramGuidedRegisterDeps(config),
   };
 }
 
@@ -1119,6 +1294,13 @@ async function runInstagramTimerEdition(aammdd: string, dir: string, dryRun: boo
     // #11389: acima do teto conhecido da API não é atraso: o Reels sai pelo
     // Chrome. Vira o lembrete `guided` (uma vez por edição), nunca `late`.
     const over = overCapOnDisk([instagramCutPath, genericPath]);
+    // #15411: Reels guiado (acima do teto, ou o lembrete já saiu): o timer procura o Reels na conta e registra;
+    // sem achar, `guided-unregistered` (uma vez) no lugar do lembrete e do `late`.
+    const guidedAlarmed = alreadyAlarmed(existsSync(join(dir, INSTAGRAM_TIMER_ALARM_STATE_FILE)) ? readFileSync(join(dir, INSTAGRAM_TIMER_ALARM_STATE_FILE), "utf8") : null, "guided");
+    if ((over || guidedAlarmed) && deps.guidedInstagram) {
+      console.log(`${LOG_PREFIX} ${aammdd}: ${decision.reason}, mas o Reels é guiado (${over ? "acima do teto da API" : "lembrete do Passo B3b já saiu"}) — procura o Reels na conta para registrar`);
+      return runInstagramGuidedRegister(aammdd, dir, dryRun, deps, deps.guidedInstagram, { at: decision.at, afterCap: true });
+    }
     if (over) {
       console.log(`${LOG_PREFIX} ${aammdd}: ${decision.reason}, mas o vídeo passa do teto da API — lembrete do Passo B3b, sem late`);
       if (dryRun) return 0;
@@ -1137,6 +1319,11 @@ async function runInstagramTimerEdition(aammdd: string, dir: string, dryRun: boo
   // o post à mão pode já existir e o gate não o enxerga com certeza.
   const guidedStatePath = join(dir, INSTAGRAM_TIMER_ALARM_STATE_FILE);
   if (alreadyAlarmed(existsSync(guidedStatePath) ? readFileSync(guidedStatePath, "utf8") : null, "guided")) {
+    if (deps.guidedInstagram) {
+      // #15411: o timer procura o Reels postado à mão na conta autora e registra sozinho.
+      console.log(`${LOG_PREFIX} ${aammdd}: o lembrete do Passo B3b (guided) já saiu nesta edição — não publica pela API; procura o Reels na conta para registrar`);
+      return runInstagramGuidedRegister(aammdd, dir, dryRun, deps, deps.guidedInstagram, { at: decision.at, afterCap: false });
+    }
     console.log(`${LOG_PREFIX} ${aammdd}: o lembrete do Passo B3b (guided) já saiu nesta edição — não publica pela API (registre o Reels com --confirm-instagram)`);
     return 0;
   }

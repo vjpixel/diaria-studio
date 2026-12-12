@@ -1047,33 +1047,16 @@ export async function runCorteGuidedInstagramFor(dir: string, dryRun: boolean, d
 }
 
 /**
- * #15411: a leitura de verdade (só GET): a conta autora resolvida como o
- * publish-shorts resolve (`resolveInstagramAuthor`, só leitura) e o `/media`
- * paginado até o início da janela (`fetchInstagramRecentMedia`). Import
- * dinâmico: o módulo do publish-shorts só carrega quando há Reel guiado.
+ * #15411: a leitura de verdade (só GET), compartilhada com o timer da edição
+ * (`readGuidedInstagramMedia`): a conta autora resolvida como o publish-shorts
+ * resolve e o `/media` paginado até o início da janela. Import dinâmico: o
+ * módulo do publish-shorts só carrega quando há Reel guiado.
  */
 export function defaultCorteGuidedInstagramDeps(config: unknown): CorteGuidedInstagramDeps {
   return {
     readMedia: async (authorPage, sinceIso) => {
-      const [{ loadResolvedFacebookPages }, { resolveInstagramAuthor }, { fetchInstagramRecentMedia }, { defaultGraphDeps }] = await Promise.all([
-        import("./lib/facebook-pages.ts"),
-        import("./publish-shorts/instagram.ts"),
-        import("./publish-shorts/instagram-confirm.ts"),
-        import("./publish-shorts/facebook.ts"),
-      ]);
-      const { pages, apiVersion } = loadResolvedFacebookPages(ROOT, config);
-      const igApiVersion = process.env.INSTAGRAM_API_VERSION || apiVersion;
-      const author = await resolveInstagramAuthor(
-        defaultGraphDeps,
-        authorPage,
-        pages,
-        igApiVersion,
-        { igUserId: process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID ?? "", token: process.env.INSTAGRAM_ACCESS_TOKEN ?? "" },
-        { readOnly: true },
-      );
-      if (!author.ready) throw new Error(author.reason);
-      const read = await fetchInstagramRecentMedia(defaultGraphDeps, author.igUserId, author.token, igApiVersion, { sinceIso });
-      return { data: read.data, windowCovered: read.windowCovered, account: author.username ? `@${author.username}` : author.igUserId };
+      const { readGuidedInstagramMedia } = await import("./publish-shorts/instagram-guided-read.ts");
+      return readGuidedInstagramMedia(ROOT, config, authorPage, sinceIso);
     },
   };
 }
