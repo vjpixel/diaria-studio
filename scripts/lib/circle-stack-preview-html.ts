@@ -40,7 +40,7 @@ export interface CircleStackPreviewHtmlInput {
   selection: CircleStackSelection;
   /** Itens descartados (`excluded` da seleção gravada). */
   excluded?: readonly CircleStackExclusion[];
-  /** Título que vai ao webhook (`payload.titulo`, com o aviso de escape quando houver). */
+  /** Título como o n8n da Stack vai publicá-lo (`circleStackPreviewTitle`, #11237). */
   previewTitle: string;
   publishMonday: string;
   /** Estado normalizado do ciclo na Stack (`draft`/`published`/`unknown`). */

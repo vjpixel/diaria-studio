@@ -139,6 +139,7 @@ import {
   sendStackPost,
   STACK_WEBHOOK_KEY_ENV,
   STACK_WEBHOOK_URL_ENV,
+  stackN8nVisibleText,
   type StackPostPayload,
 } from "./lib/stack-webhook.ts";
 import {
@@ -373,15 +374,40 @@ export function buildCircleStackReadyFinding(
 }
 
 /**
- * Pure (#11237 item 2): título exibido na prévia (`circle-stack-{cycle}.md`,
- * log do dry-run, issue de aviso). É o `payload.titulo` — o que o webhook
- * recebe, já com o escape de `<` (#11197). Quando o escape mudou o texto, o
- * título sem escape vem junto entre parênteses, para o editor ver as duas
- * formas enquanto a Stack não confirma como o n8n trata o `titulo` (item 1).
+ * Pure (#11237): título exibido na prévia (`circle-stack-{cycle}.md`, log do
+ * dry-run, issue de aviso), como o n8n da Stack vai publicá-lo: o
+ * `payload.titulo` (texto puro, sem escape) menos o trecho entre `<` e `>`,
+ * que o n8n remove. O aviso do que sumiu sai de `circleStackN8nStripWarnings`.
  */
-export function circleStackPreviewTitle(renderedTitle: string, payload: Pick<StackPostPayload, "titulo">): string {
-  if (payload.titulo === renderedTitle) return payload.titulo;
-  return `${payload.titulo} (título enviado ao webhook; sem escape: ${renderedTitle})`;
+export function circleStackPreviewTitle(payload: Pick<StackPostPayload, "titulo">): string {
+  return stackN8nVisibleText(payload.titulo).text;
+}
+
+/** Pure (#11237): corpo como o n8n o deixa antes da conversão do Markdown (prévia `.md`). */
+export function circleStackPreviewBody(payload: Pick<StackPostPayload, "corpo">): string {
+  return stackN8nVisibleText(payload.corpo).text;
+}
+
+/**
+ * Pure (#11237): avisos para cada campo em que o n8n vai apagar texto (trecho
+ * entre `<` e `>`). Vazio quando nada some. Entra nos avisos da prévia, do log
+ * e da issue de aviso ao editor; a correção é tirar o `>` (ou o `<`) do texto.
+ */
+export function circleStackN8nStripWarnings(payload: Pick<StackPostPayload, "titulo" | "corpo">): string[] {
+  const out: string[] = [];
+  const fields: Array<[string, string]> = [
+    ["Título", payload.titulo],
+    ["Corpo", payload.corpo],
+  ];
+  for (const [label, value] of fields) {
+    const { removed } = stackN8nVisibleText(value);
+    if (removed.length === 0) continue;
+    const quoted = removed.map((r) => JSON.stringify(r.length > 80 ? `${r.slice(0, 77)}...` : r)).join(", ");
+    out.push(
+      `${label}: o n8n da Stack apaga o trecho entre \`<\` e \`>\` (${quoted}). Para manter um \`<\` literal, tire o \`>\` que vem depois dele no mesmo campo.`,
+    );
+  }
+  return out;
 }
 
 /** Pure: post curto de teste combinado com a Stack (1º envio). */
@@ -1341,13 +1367,16 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
   }
 
   const payload = buildStackPostPayload(rendered.title, rendered.markdown);
-  // #11237 item 2: a prévia mostra o título que de fato vai ao webhook
-  // (`payload.titulo`, com o escape de `<` da #11197), não o `rendered.title`.
-  const previewTitle = circleStackPreviewTitle(rendered.title, payload);
+  // #11237: a prévia mostra título e corpo como o n8n da Stack vai tratá-los
+  // (sem escape; o trecho entre `<` e `>` some), com aviso quando algo some.
+  const previewTitle = circleStackPreviewTitle(payload);
+  const stripWarnings = circleStackN8nStripWarnings(payload);
+  for (const w of stripWarnings) console.warn(`⚠ ${w}`);
+  warnings = [...warnings, ...stripWarnings.filter((w) => !warnings.includes(w))];
   const mdPath = join(cycleDir, `circle-stack-${cycle}.md`);
   writeFileAtomic(mdPath, `# ${previewTitle}
 
-${rendered.markdown}
+${circleStackPreviewBody(payload)}
 `);
   const statePath = join(cycleDir, "_internal", "circle-stack-published.json");
   const publishedRecord = readCircleStackPublishedState(statePath);
