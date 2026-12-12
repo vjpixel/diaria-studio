@@ -22,13 +22,15 @@
  *   npx tsx scripts/circle-stack-copy.ts --publish-monday 261026 --manifest
  *   npx tsx scripts/circle-stack-copy.ts --publish-monday 261026 --apply
  *   (opcionais: --copy-file <path>, --data-root <dir>)
+ *   --help sai 0 sem ler nada; argv inválido (flag desconhecida, argumento
+ *   solto, flag de valor sem valor) sai 2 antes de qualquer I/O (#15395).
  */
 
 import { existsSync } from "node:fs";
 import { readUtf8WithContext } from "./lib/read-file-with-context.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveWeeklyLinkedinCycle, weeklyLinkedinRelDir, currentOrPreviousMondayAAMMDD } from "./lib/weekly-linkedin-cycle.ts";
 import { parseStoredCircleStackSelection, readEdition } from "./publish-circle-stack.ts";
@@ -99,7 +101,23 @@ export function resolveVideoDestaque(sel: CircleStackSelection, dataRoot: string
   return { destaque: null, reason };
 }
 
+/** #15395: contrato do argv, validado antes de qualquer I/O (`--help` sai 0, argv inválido sai 2). */
+export const CIRCLE_STACK_COPY_CLI_SPEC: CliSpec = {
+  script: "scripts/circle-stack-copy.ts",
+  booleans: ["manifest", "check", "apply"],
+  values: ["publish-monday", "data-root", "copy-file"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/circle-stack-copy.ts --publish-monday AAMMDD (--manifest | --check | --apply) [--copy-file <path>] [--data-root <dir>] [--help | -h]",
+    "",
+    "--apply grava abertura e descrições na seleção do ciclo; --manifest e --check só leem.",
+    "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 2 sem rodar nada (#15395).",
+  ].join("\n"),
+};
+
 export async function runCircleStackCopy(argv: string[], rootDir: string = ROOT): Promise<number> {
+  const cliExit = applyCliAction(argv, CIRCLE_STACK_COPY_CLI_SPEC);
+  if (cliExit !== null) return cliExit;
   let publishMonday = getStringArg(argv, "publish-monday", { example: "261026" });
   if (!publishMonday) {
     publishMonday = currentOrPreviousMondayAAMMDD(new Date());

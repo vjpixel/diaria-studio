@@ -15,6 +15,7 @@ import { acquireTimerLock, TIMER_LOCK_HEARTBEAT_MS } from "../lib/diaria/timer-l
 import type { ShortsPlanItem } from "./_shared.ts";
 import { corteManualTimerDestinations, registerCorteLockCleanup, corteTimerLockBusyError } from "./run-checks.ts";
 import { type CorteAuthorizationRefusal, corteTimerChildRefusal, recordCortePublishAuthorization } from "./corte.ts";
+import { corteGuidedSchedulePublishRefusal } from "../lib/diaria/corte-guided-instagram.ts";
 
 /**
  * #11912: só o `--publish` confirmado do corte grava o "pode publicar" (e o
@@ -59,6 +60,17 @@ export function authorizeCortePublish(input: {
       return 2;
     }
   } else {
+    // #15451/#15445: Reel do Instagram agendado à mão (passo guiado) e esta rodada levaria o Instagram de novo
+    // com outro vídeo, ou depois do --cancel: sairia em dobro ou com a versão errada. Recusa antes de gravar.
+    const guidedRefusal = corteGuidedSchedulePublishRefusal({
+      spec: input.corte,
+      destinations: input.onlyList ?? [...input.known],
+      instagramVideoSha256: corteContent.videos_sha256?.instagram ?? corteContent.video_sha256,
+    });
+    if (guidedRefusal) {
+      console.error(`publish-shorts: ${guidedRefusal} — nada publicado`);
+      return 2;
+    }
     try {
       recordCortePublishAuthorization(dir, input.onlyArg, input.known, corteContent, new Date().toISOString(), (l) => console.error(l), input.coverUnreadable);
     } catch (e) {

@@ -58,8 +58,8 @@ import {
   parseSeriePreset,
   parseVerticalDefaults,
   planSerieEpisode,
+  planCommandOutput,
   planVerticalAvulso,
-  shellJoin,
   type SeriePreset,
   type VerticalPlan,
   type VerticalPublishCfg,
@@ -374,7 +374,8 @@ async function main(argv: string[]): Promise<number> {
     /** Corte autorizado que empurrou a data padrão (1 vertical por dia). */
     data_bloqueada_por: dataBloqueadaPor,
     needs_editor: needsEditor,
-    command_line: needsEditor ? null : shellJoin(plan.command),
+    // #15408: com o editor pendente, `command` (o array que a skill usa) sai null como o `command_line`.
+    ...planCommandOutput(plan.command, needsEditor),
   };
   console.log(JSON.stringify(out, null, 2));
   if (needsEditor) {

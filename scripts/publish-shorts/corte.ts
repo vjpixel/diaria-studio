@@ -11,6 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "../lib/atomic-write.ts";
 import {
+  ALLOW_UNWATCHED_DIR_FLAG,
   CORTE_SPEC_FILE,
   CORTE_TIMER_TASK,
   corteVideoFileName,
@@ -46,6 +47,16 @@ import { persistShortEntry, readShortsRegistry } from "../lib/diaria/shorts-publ
 import { openSendingMarks, readShortsSending } from "../lib/diaria/shorts-sending-marker.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, rescheduleScheduledVideo } from "../lib/diaria/youtube-upload.ts";
 import { SHORT_COVER_FILE } from "../lib/diaria/short-cover.ts";
+import { dropFirstFrameSidecar, refreshCorteFirstFrameCovers, type CorteFirstFrameIo } from "../lib/diaria/corte-first-frame-cover.ts";
+import {
+  CORTE_GUIDED_MARK_UNSCHEDULED,
+  buildCorteGuidedSchedule,
+  corteGuidedAccountLabel,
+  corteInstagramAuthorPage,
+  corteInstagramVideoRef,
+  parseCorteGuidedMarkArg,
+} from "../lib/diaria/corte-guided-instagram.ts";
+import { createHash } from "node:crypto";
 import { ROOT } from "./_shared.ts";
 import { defaultGraphDeps, cancelFacebookScheduledVideo, rescheduleFacebookScheduledVideo } from "./facebook.ts";
 
@@ -107,6 +118,12 @@ export function prepareCorteRun(input: {
    * timer do corte); a rodada avisa. `undefined` = config não lida, sem aviso.
    */
   corteViaTimer?: boolean;
+  /**
+   * #15442: rodada sem `--cover` grava a capa do 1º frame de cada vídeo do
+   * corte (`corte-first-frame-cover.ts`). Ausente = não gera (os testes antigos
+   * e quem não quer ffmpeg); o CLI passa o I/O real.
+   */
+  firstFrameCover?: CorteFirstFrameIo;
 }): CorteSpec {
   const specPath = join(input.dir, CORTE_SPEC_FILE);
   const existing = existsSync(specPath) ? parseCorteSpec(readFileSync(specPath, "utf8"), specPath) : null;
@@ -178,10 +195,36 @@ export function prepareCorteRun(input: {
     mkdirSync(input.dir, { recursive: true });
     copyFileSync(coverSrc, join(input.dir, SHORT_COVER_FILE));
     input.log(`[ok] corte "${input.slug}": capa copiada para ${join(input.dir, SHORT_COVER_FILE)}`);
+    // #15442: o --cover explícito tem precedência sobre o 1º frame.
+    dropFirstFrameSidecar(input.dir, input.log);
+  } else if (input.firstFrameCover) {
+    const skip = firstFrameCoverSkipReason(spec, values);
+    if (skip) input.log(`[premissa] corte "${input.slug}": capa do 1º frame não gerada nesta rodada (${skip}) (#15442)`);
+    else refreshCorteFirstFrameCovers(input.firstFrameCover, { dir: input.dir, spec, log: input.log });
   }
   // #11912: só esta rodada trazendo conteúdo (capa, vídeo) confere contra o aprovado.
   if (coverSrc === null && values["video"] === undefined && values["video-for"] === undefined) return spec;
   return syncCorteAuthorizationWithContent(input.dir, nowIso, input);
+}
+
+/**
+ * Pure (#15442): por que esta rodada não gera a capa do 1º frame (`null` =
+ * gera). A capa entra na impressão digital do "pode publicar" (#11912):
+ * gerá-la num corte já autorizado (ou com a queda `plan`, que o
+ * `--update-scheduled` devolve conferindo o conteúdo) sem a rodada trazer
+ * vídeo novo mudaria o conteúdo aprovado por baixo. Com `--video`/`--video-for`
+ * o conteúdo já mudou e a conferência roda na mesma rodada. O `--from-drive`
+ * baixa o vídeo depois: a capa sai na rodada seguinte.
+ */
+export function firstFrameCoverSkipReason(
+  spec: Pick<CorteSpec, "publish_confirmed_at" | "publish_revoked_reason_kind">,
+  values: Record<string, string>,
+): string | null {
+  if (values["from-drive"] !== undefined) return "o --from-drive baixa o vídeo depois desta etapa; a capa sai na próxima rodada";
+  if (values["video"] !== undefined || values["video-for"] !== undefined) return null;
+  if (spec.publish_confirmed_at) return "o corte já tem \"pode publicar\": a capa aprovada não muda sem vídeo novo";
+  if (spec.publish_revoked_reason_kind === "plan") return "a autorização caiu só pelo plano e volta conferindo o conteúdo aprovado";
+  return null;
 }
 
 function revokeCorteAuthorization(
@@ -540,6 +583,9 @@ export async function runCorteLifecycle(input: { dir: string; slug: string; flag
   }
   const plan = planCorteLifecycle({ op, spec, entries, openMarks, now: new Date(), timerDestinations });
   for (const i of plan.items) if (i.action === "refuse") console.error(`[aviso] ${i.destination}: ${i.reason}`);
+  // #15451: o Reel agendado à mão (passo guiado) é passo do editor na plataforma, listado já no plano.
+  for (const i of plan.items) if (i.action === "manual") console.error(`[passo manual] ${i.destination}: ${i.instruction}`);
+  for (const w of plan.warnings) console.error(`[aviso] ${w}`);
   const apply = values["confirm"] === slug;
   if (plan.blockers.length) {
     for (const b of plan.blockers) console.error(`[erro] ${b}`);
@@ -588,19 +634,28 @@ export async function runCorteLifecycle(input: { dir: string; slug: string; flag
     if (r.outcome === "failed") console.error(`[erro] ${r.destination}: ${r.error}`);
     else if (r.outcome === "skill") console.error(`[ok] ${r.destination}: falta o ${r.buffer!.tool} na Buffer (skill), post ${r.buffer!.bufferId}`);
     else if (r.outcome === "done") console.error(`[ok] ${r.destination}: ${op.kind === "cancel" ? "agendamento cancelado" : `reagendado para ${plan.newAt}`}`);
+    else if (r.outcome === "manual") console.error(`[pendente] ${r.destination}: ${r.reason}`);
     if (r.warning) console.error(`[aviso] ${r.destination}: ${r.warning}`);
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.destination);
   const stillLive = results.filter((r) => r.outcome === "refused").map((r) => r.destination);
+  // #15451: passo manual (Reel agendado à mão) pendente: a operação não sai como completa.
+  const manualPending = results.filter((r) => r.outcome === "manual").map((r) => ({ destination: r.destination, instruction: r.reason ?? "" }));
   let corteJson: string;
   if (op.kind === "cancel") {
     const cancelled = [...timerDests, ...results.filter((r) => r.outcome === "done").map((r) => r.destination)];
     const cur = rereadSpec();
     writeFileAtomic(specPath, JSON.stringify({ ...cur, cancelled_destinations: [...new Set([...(cur.cancelled_destinations ?? []), ...cancelled])] }, null, 2) + "\n");
     corteJson = `cancelado (destinos: ${cancelled.join(", ") || "nenhum"})`;
-    if (stillLive.length || failed.length) {
-      console.error(`[aviso] corte "${slug}": cancelamento PARCIAL — ${[...stillLive.map((d) => `${d} (recusado)`), ...failed.map((d) => `${d} (falhou)`)].join(", ")} segue(m) como estava(m)`);
+    if (stillLive.length || failed.length || manualPending.length) {
+      const parts = [...stillLive.map((d) => `${d} (recusado)`), ...failed.map((d) => `${d} (falhou)`), ...manualPending.map((m) => `${m.destination} (agendado à mão: passo manual pendente)`)];
+      console.error(`[aviso] corte "${slug}": cancelamento PARCIAL — ${parts.join(", ")} segue(m) como estava(m)`);
     }
+    // #15445: o caminho para publicar de novo (outro vídeo, inclusive) no mesmo slug.
+    console.error(
+      `[premissa] para publicar este corte de novo (com outro vídeo, inclusive): --corte ${slug} [--video NOVO] [--date AAMMDD --at HH:MM] --publish --confirm-publish AAMMDD (a data do corte); ` +
+      `os destinos cancelados aqui são reenviados${manualPending.length ? `, mas só depois do passo manual do ${manualPending.map((m) => m.destination).join(", ")} e do --mark ${CORTE_GUIDED_MARK_UNSCHEDULED}` : ""} (#15445)`,
+    );
   } else if (failed.length) {
     corteJson = `NÃO alterado: ${failed.join(", ")} falhou; o timer do 300 segue no horário antigo (${spec.hhmm} BRT de ${spec.date}). Corrija e rode de novo (o que já mudou vira noop)`;
     console.error(`[erro] corte "${slug}": ${corteJson}`);
@@ -610,6 +665,99 @@ export async function runCorteLifecycle(input: { dir: string; slug: string; flag
     corteJson = `reagendado para ${op.hhmm} BRT de ${op.date}`;
     console.error(`[ok] corte "${slug}": corte.json ${corteJson} (o timer do 300 segue o horário novo)`);
   }
-  console.log(JSON.stringify({ dry_run: false, [label]: true, corte: slug, plan, results, corte_json: corteJson, ...(stillLive.length ? { still_live: stillLive } : {}) }, null, 2));
-  return failed.length ? 1 : 0;
+  if (op.kind === "reschedule" && manualPending.length) {
+    console.error(`[aviso] corte "${slug}": reagendamento INCOMPLETO — ${manualPending.map((m) => `${m.destination} (agendado à mão: passo manual pendente)`).join(", ")}`);
+  }
+  console.log(JSON.stringify({ dry_run: false, [label]: true, corte: slug, plan, results, corte_json: corteJson, ...(stillLive.length ? { still_live: stillLive } : {}), ...(manualPending.length ? { manual_pending: manualPending } : {}) }, null, 2));
+  // #15451: passo manual pendente sai com 1: a operação não está completa até o editor agir na plataforma.
+  return failed.length || manualPending.length ? 1 : 0;
+}
+
+/**
+ * Pure (#15451): confere a combinação do `--mark instagram=scheduled|unscheduled`
+ * (a marca de "agendado à mão" do corte). `null` = não é esse `--mark`, ou ok.
+ */
+export function corteGuidedMarkArgsError(flags: ReadonlySet<string>, values: Record<string, string | undefined>): string | null {
+  const mode = parseCorteGuidedMarkArg(values["mark"]);
+  if (mode === null) return null;
+  if (values["corte"] === undefined) return `--mark ${values["mark"]} só vale com --corte SLUG (o Reel agendado à mão do passo guiado do corte, #15451)`;
+  const allowedValues = new Set(["corte", "mark", "edition-dir", ...(mode === "scheduled" ? ["scheduled-at"] : [])]);
+  const badValues = Object.keys(values).filter((k) => values[k] !== undefined && !allowedValues.has(k));
+  const badFlags = [...flags].filter((f) => f !== ALLOW_UNWATCHED_DIR_FLAG);
+  const bad = [...badValues, ...badFlags];
+  if (bad.length) return `--mark ${values["mark"]} é um passo próprio: não combina com ${bad.map((k) => `--${k}`).join(", ")} (#15451)`;
+  return null;
+}
+
+/**
+ * #15451: `--corte SLUG --mark instagram=scheduled [--scheduled-at ISO]` grava
+ * no `corte.json` que o Reel do Instagram foi AGENDADO À MÃO no instagram.com
+ * (passo guiado): conta autora, horário e sha do vídeo enviado. O
+ * `--cancel`/`--reschedule` passam a listar o post como passo manual, e o
+ * `--publish` de outro vídeo (ou depois do cancelamento) recusa enquanto a
+ * marca existir. `--mark instagram=unscheduled` tira a marca, depois de o
+ * editor excluir o post em instagram.com/scheduled_content/. Só grava o
+ * `corte.json`: nada é publicado nem cancelado.
+ */
+export function runCorteGuidedMark(input: { dir: string; slug: string; values: Record<string, string> }): number {
+  const { dir, slug, values } = input;
+  const mode = parseCorteGuidedMarkArg(values["mark"]);
+  const specPath = join(dir, CORTE_SPEC_FILE);
+  if (mode === null) {
+    console.error(`publish-shorts: --mark ${values["mark"]} não é a marca de agendado à mão`);
+    return 2;
+  }
+  if (!existsSync(specPath)) {
+    console.error(`publish-shorts: ${specPath} não existe: não há corte "${slug}" para marcar`);
+    return 2;
+  }
+  let spec: CorteSpec;
+  try {
+    spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+  } catch (e) {
+    console.error(`publish-shorts: ${(e as Error).message}`);
+    return 2;
+  }
+  const nowIso = new Date().toISOString();
+  if (mode === "unscheduled") {
+    if (!spec.instagram_guided_scheduled) {
+      console.error(`[ok] corte "${slug}": sem marca de Reel agendado à mão (nada a tirar)`);
+      console.log(JSON.stringify({ corte: slug, guided_unscheduled: false }));
+      return 0;
+    }
+    const { instagram_guided_scheduled: removed, ...rest } = spec;
+    writeFileAtomic(specPath, JSON.stringify(rest, null, 2) + "\n");
+    console.error(`[ok] corte "${slug}": marca do Reel agendado à mão (${removed.account}, ${removed.scheduled_at}) retirada — premissa: o post foi excluído em instagram.com/scheduled_content/`);
+    console.log(JSON.stringify({ corte: slug, guided_unscheduled: true, removed }));
+    return 0;
+  }
+  let entries: ShortPublishedEntry[];
+  let config: unknown;
+  try {
+    entries = readShortsRegistry(dir, spec.date).entries;
+    config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
+  } catch (e) {
+    console.error(`publish-shorts: ${(e as Error).message}`);
+    return 2;
+  }
+  const videoPath = resolveCorteVideo(dir, corteInstagramVideoRef(spec));
+  const videoSha256 = existsSync(videoPath) ? createHash("sha256").update(readFileSync(videoPath)).digest("hex") : null;
+  const built = buildCorteGuidedSchedule({
+    spec,
+    scheduledAtArg: values["scheduled-at"],
+    account: corteGuidedAccountLabel(corteInstagramAuthorPage(config, spec)),
+    videoSha256,
+    entries,
+    nowIso,
+  });
+  if (!built.ok) {
+    console.error(`publish-shorts: ${built.error}`);
+    return 2;
+  }
+  if (built.assumedCorteTime) console.error(`[premissa] --scheduled-at não informado — assumindo o horário do corte (${spec.hhmm} BRT de ${spec.date}, ${built.value.scheduled_at})`);
+  if (videoSha256 === null) console.error(`[aviso] vídeo do Instagram do corte ausente nesta máquina (${videoPath}): a marca fica sem sha, e o --publish do corte com o Instagram recusa até ela sair`);
+  writeFileAtomic(specPath, JSON.stringify({ ...spec, instagram_guided_scheduled: built.value }, null, 2) + "\n");
+  console.error(`[ok] corte "${slug}": Reel agendado à mão registrado (${built.value.account}, ${built.value.scheduled_at}); o --cancel/--reschedule o listam como passo manual (#15451)`);
+  console.log(JSON.stringify({ corte: slug, guided_scheduled: built.value }));
+  return 0;
 }

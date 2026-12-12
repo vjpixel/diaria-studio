@@ -91,6 +91,15 @@
  * vira alarme `urgente`. Estado em `_internal/06-youtube-comment.json`
  * (`scripts/lib/diaria/corte-youtube-comment.ts`): não comenta duas vezes.
  *
+ * #15411: o Instagram com o vídeo acima do teto da API na conta autora sai
+ * pelo passo guiado (agendado à mão no instagram.com, #15406) e fica fora do
+ * filho (antes virava `publish-failed` e, 3 h depois, `late`). Depois do
+ * horário o timer lê as mídias recentes da conta AUTORA do corte e registra
+ * como o `--mark instagram=URL` (permalink + id) o único Reel que casa
+ * (`scripts/lib/diaria/corte-guided-instagram.ts`: vídeo, perto do horário,
+ * legenda do corte). Nenhum: tenta na hora seguinte e, passadas 3 h, alarma
+ * `guided-unregistered` uma vez; dois ou mais: `guided-ambiguous`, sem gravar.
+ *
  * Uso: npx tsx scripts/shorts-corte-timer.ts [--corte SLUG] [--dry-run]
  *      npx tsx scripts/shorts-corte-timer.ts --corte SLUG --clear-sending DESTINO
  *   --dry-run: decide e imprime os comandos, sem publicar e sem alarme.
@@ -112,7 +121,7 @@ import { resolveEditionScheduledAt } from "./lib/edition-scheduled-at.ts";
 import { notifyEditor, type NotifySeverity } from "./lib/editor-notify.ts";
 import { type ShortsTimerNotifyDeps, withEmailCredentialPreflight } from "./lib/diaria/shorts-timer-email-preflight.ts";
 import { MAX_FIRE_LATENESS_MS } from "./lib/linkedin-personal.ts";
-import { knownDestinationIds, loadShortsConfig, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
+import { isDestinationDone, knownDestinationIds, loadShortsConfig, mp4DurationSeconds, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
 import { CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, corteTimerDestinationsFor, CORTE_TIMER_TASK, CORTES_REL_DIR, corteBaseCommand, parseCorteSpec, resolveCorteVideo, type CorteSpec } from "./lib/diaria/short-corte.ts";
 import { clearShortSendingAll, openSendingMarks, readShortsSending, type ShortSendingMark } from "./lib/diaria/shorts-sending-marker.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "./lib/diaria/vertical-download-guard.ts";
@@ -120,7 +129,16 @@ import { corteApprovalCheck, corteAuthorizedDestinations, corteRevokedDestinatio
 import { corteContentFingerprint } from "./lib/diaria/corte-content.ts";
 import { corteHasMissingApprovedFiles, recoverCorteFilesFromR2, type CorteR2RecoverDeps } from "./lib/diaria/corte-r2-recover.ts";
 import { loadR2UploadConfig } from "./lib/r2-object-upload.ts";
-import { readShortsRegistry, readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
+import { persistShortEntry, readShortsRegistry, readShortsRegistryRaws } from "./lib/diaria/shorts-published-store.ts";
+import {
+  CORTE_GUIDED_IG_DESTINATION,
+  CORTE_GUIDED_IG_WINDOW_MS,
+  corteInstagramAuthorPage,
+  corteInstagramGuidedReason,
+  corteInstagramVideoRef,
+  decideCorteGuidedInstagram,
+  formatCorteGuidedCandidates,
+} from "./lib/diaria/corte-guided-instagram.ts";
 import { corteUnscheduledDestinations } from "./lib/diaria/corte-owner-watch.ts";
 import { acquireTimerLock } from "./lib/diaria/timer-lock.ts";
 import { writeCorteTimerHeartbeat } from "./lib/diaria/corte-timer-heartbeat.ts";
@@ -194,10 +212,30 @@ export type CorteTimerAlarmKey =
    * #15312: o estado do comentário do Short (`_internal/06-youtube-comment.json`)
    * está ilegível. Sem retry: o timer não comenta sem ele (duplicaria).
    */
-  | "comment-state-unreadable";
+  | "comment-state-unreadable"
+  /**
+   * #15411: Instagram guiado (vídeo acima do teto da API na conta autora): mais
+   * de um Reel na conta casa com o corte. O timer não escolhe nem registra.
+   */
+  | "guided-ambiguous"
+  /**
+   * #15411: Instagram guiado sem Reel registrado 3 h depois do horário (nenhum
+   * Reel casou, ou a leitura da conta falhou): pode ter saído com outra legenda,
+   * ou não saiu.
+   */
+  | "guided-unregistered";
 
 /** O post pode estar (ou está) no ar: `acao`, e o corpo nunca manda publicar de novo. */
-const MAYBE_PUBLISHED_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set(["send-unknown", "published-unregistered", "account-check", "child-timeout", "sending-orphan", "unregistered"]);
+const MAYBE_PUBLISHED_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set([
+  "send-unknown",
+  "published-unregistered",
+  "account-check",
+  "child-timeout",
+  "sending-orphan",
+  "unregistered",
+  "guided-ambiguous",
+  "guided-unregistered",
+]);
 
 /**
  * #11985: destinos em que o publish-shorts confere a conta antes de publicar
@@ -242,17 +280,23 @@ export interface CorteTimerSideAlarm {
  */
 export const CORTE_TIMER_REPOST_DESTINATION = "linkedin_page_repost";
 
+/**
+ * `guided` (#15411): destinos do timer que saem pelo passo guiado (o Instagram
+ * acima do teto da API na conta autora), pendentes e com o horário já chegado
+ * (até o horizonte). Ficam fora de `pending` (o filho não publica guiado e não
+ * há `late` deles): o timer só procura o Reel na conta e registra.
+ */
 export type CorteTimerDecision =
-  | { kind: "skip"; reason: string; alarms?: CorteTimerSideAlarm[] }
+  | { kind: "skip"; reason: string; alarms?: CorteTimerSideAlarm[]; guided?: string[] }
   | { kind: "wait"; reason: string; at: string }
   /** `inFlight` (#12001): destinos com envio em curso por outra rodada, fora de `pending` nesta execução. */
-  | { kind: "late"; reason: string; at: string; pending: string[]; alarms?: CorteTimerSideAlarm[]; inFlight?: string[] }
+  | { kind: "late"; reason: string; at: string; pending: string[]; alarms?: CorteTimerSideAlarm[]; inFlight?: string[]; guided?: string[] }
   /**
    * `companions` (#13733): destinos que vão junto no `--only` porque dependem de um
    * pendente desta execução (o repost da página, do vídeo do perfil). Ficam fora de
    * `pending`: não alarmam `late`/`missing-video`/`content-changed` por conta própria.
    */
-  | { kind: "publish"; at: string; pending: string[]; companions?: string[]; alarms?: CorteTimerSideAlarm[]; inFlight?: string[] };
+  | { kind: "publish"; at: string; pending: string[]; companions?: string[]; alarms?: CorteTimerSideAlarm[]; inFlight?: string[]; guided?: string[] };
 
 /** Puro: o que fazer com um corte nesta execução, antes de tocar em qualquer API. */
 export function decideCorteTimerRun(input: {
@@ -273,6 +317,12 @@ export function decideCorteTimerRun(input: {
    * dele não sai de novo (era um 2º e-mail sobre o mesmo problema).
    */
   alarmStateRaw?: string | null;
+  /**
+   * #15411: destinos do timer que, neste corte, saem pelo passo guiado
+   * (`corteGuidedTimerDestinations`: o Instagram com o vídeo acima do teto da
+   * API na conta autora). Ausente = nenhum.
+   */
+  guided?: readonly string[];
   now: Date;
 }): CorteTimerDecision {
   const cfg = loadShortsConfig(input.config);
@@ -288,7 +338,9 @@ export function decideCorteTimerRun(input: {
     // Registro ilegível lança: nunca vira "nada publicado" (duplicaria o post). #12998/#12999: o
     // `aammdd` do arquivo não é comparado com spec.date (o corte reagendado mantém o registro da data anterior).
     for (const e of parseShortsPublishedFile(raw, spec.date, path, { corte: true }).entries) {
-      done.add(e.destination);
+      // #15461: a entrada cancelada (`--cancel`, #13000) fica no registro, mas o destino não está
+      // no ar: segue pendente (o republicar reenvia, #15445) e o alarme de destino faltante vale.
+      if (!e.cancelled_at) done.add(e.destination);
       entries.push(e);
     }
   }
@@ -360,14 +412,21 @@ export function decideCorteTimerRun(input: {
   const busy = unregistered.filter((d) => inFlight.has(d));
   // #11985: destino preso pela marca sem desfecho: nunca pendente (republicar duplicaria o post).
   const held = unregistered.filter((d) => !inFlight.has(d) && orphaned.has(d));
-  const pending = unregistered.filter((d) => !inFlight.has(d) && !orphaned.has(d));
+  // #15411: o passo guiado (Instagram acima do teto da API) não sai pelo filho: o timer só registra o Reel achado na conta.
+  const guidedSet = new Set(input.guided ?? []);
+  const guidedPending = unregistered.filter((d) => !inFlight.has(d) && !orphaned.has(d) && guidedSet.has(d));
+  const pending = unregistered.filter((d) => !inFlight.has(d) && !orphaned.has(d) && !guidedSet.has(d));
   const withBusy = busy.length ? { inFlight: busy } : {};
+  const withGuided = guidedPending.length && deltaMs >= 0 && deltaMs <= CORTE_TIMER_HORIZON_MS ? { guided: guidedPending } : {};
   if (!pending.length) {
     const parts = [
       ...(busy.length ? [`envio em curso por outra rodada (marca em _internal/06-shorts-sending*.json): ${busy.join(", ")}; a próxima execução relê o registro`] : []),
       ...(held.length ? [`envio sem desfecho, pode ter saído (#11985): ${held.join(", ")}; o timer não publica até a marca ser liberada (--clear-sending)`] : []),
+      ...(guidedPending.length
+        ? [`passo guiado (vídeo acima do teto da API): ${guidedPending.join(", ")}; ${deltaMs < 0 ? `o timer procura o Reel na conta depois das ${spec.hhmm} BRT` : "o timer procura o Reel na conta e registra"} (#15411)`]
+        : []),
     ];
-    return { kind: "skip", reason: parts.join("; "), ...withAlarms };
+    return { kind: "skip", reason: parts.join("; "), ...withAlarms, ...withGuided };
   }
   if (deltaMs < 0) return { kind: "wait", reason: `antes do horário do corte (${spec.hhmm} BRT de ${spec.date})`, at };
   if (deltaMs > CORTE_TIMER_HORIZON_MS) return { kind: "skip", reason: `horário do corte passou há mais de ${CORTE_TIMER_HORIZON_MS / 3_600_000} h` };
@@ -379,6 +438,7 @@ export function decideCorteTimerRun(input: {
       reason: `${spec.hhmm} BRT de ${spec.date} passou há ${Math.round(deltaMs / 60_000)} min (teto ${MAX_FIRE_LATENESS_MS / 3_600_000} h) e ${pending.join(", ")} não está registrado`,
       ...withAlarms,
       ...withBusy,
+      ...withGuided,
     };
   }
   // #13733: o repost da página vai junto com o vídeo do perfil desta execução (precisa da URN dele).
@@ -390,7 +450,7 @@ export function decideCorteTimerRun(input: {
     !inFlight.has(CORTE_TIMER_REPOST_DESTINATION)
       ? [CORTE_TIMER_REPOST_DESTINATION]
       : [];
-  return { kind: "publish", at, pending, ...(companions.length ? { companions } : {}), ...withAlarms, ...withBusy };
+  return { kind: "publish", at, pending, ...(companions.length ? { companions } : {}), ...withAlarms, ...withBusy, ...withGuided };
 }
 
 /** Puro (#13731): o motivo do alarme `unregistered`, com o que falta fazer em cada tipo de destino. */
@@ -592,6 +652,23 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
     "",
   ];
   let subject: string;
+  if (key === "guided-ambiguous" || key === "guided-unregistered") {
+    // #15411: o Instagram guiado nunca sai pelo timer; ele só registra o Reel único achado na conta autora.
+    lines.push(
+      "O Instagram deste corte sai pelo passo guiado (vídeo acima do teto da API na conta autora): o timer não publica, só registra sozinho o Reel quando acha UM na conta autora com a legenda do corte perto do horário.",
+      "Confira a conta autora antes de qualquer coisa; NÃO poste de novo sem conferir.",
+      `- Se o Reel do corte está lá: registre com ${mark}.`,
+      `- Se não está: poste (ou agende) pelo instagram.com, como no Passo 5 da \`/diaria-serie-vertical\`, e registre com ${mark} depois de ir ao ar.`,
+      key === "guided-ambiguous"
+        ? "O timer não registra enquanto houver mais de um candidato; registrado o certo, ele para de procurar."
+        : `O timer segue procurando a cada hora, até ${CORTE_TIMER_HORIZON_MS / 3_600_000} h depois do horário, e registra sozinho se o Reel aparecer; este aviso sai uma vez.`,
+    );
+    subject =
+      key === "guided-ambiguous"
+        ? `[diar.ia.br] Corte "${spec.slug}": mais de um Reel candidato no ${destination} (registro guiado)`
+        : `[diar.ia.br] Corte "${spec.slug}": Reel guiado do ${destination} sem registro 3 h depois do horário`;
+    return { subject, body: lines.join("\n") };
+  }
   if (key === "unregistered") {
     // #13731: destino fora do timer: nem o timer nem rodar o timer publicam.
     const repost = destination === CORTE_TIMER_REPOST_DESTINATION;
@@ -860,6 +937,130 @@ export interface CorteTimerRunDeps {
    * depois do passo de publicação. Ausente = passo desligado (testes antigos).
    */
   youtubeComment?: CorteYoutubeCommentDeps;
+  /**
+   * #15411: leitura das mídias recentes da conta autora do Reel guiado. Ausente
+   * = passo desligado (testes antigos): o Instagram guiado só fica fora do filho.
+   */
+  guidedInstagram?: CorteGuidedInstagramDeps;
+  /** #15411: duração (s) de um MP4 do disco; `null` = ilegível. Ausente = lê o arquivo (`mp4DurationSeconds`). */
+  videoDurationSeconds?: (path: string) => number | null;
+}
+
+/** #15411: I/O do registro automático do Reel guiado (só leitura da conta; nunca publica). */
+export interface CorteGuidedInstagramDeps {
+  /**
+   * Lê as mídias recentes da conta autora (`authorPage`: slug da página com o
+   * Instagram vinculado, ou `null` = a conta da diar.ia.br do env), da mais
+   * nova para a mais velha, até `sinceIso`. Lança se a conta não puder ser lida.
+   */
+  readMedia: (authorPage: string | null, sinceIso: string) => Promise<{ data: unknown[]; windowCovered: boolean; account: string }>;
+}
+
+function readMp4Duration(path: string): number | null {
+  try {
+    return mp4DurationSeconds(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #15411: destinos do timer que, neste corte e nesta execução, saem pelo passo
+ * guiado: o Instagram autorizado, ligado e sem registro, com o vídeo acima do
+ * teto da API na conta autora (`corteInstagramGuidedReason`, a regra do plano do
+ * publish-shorts). Só lê o vídeo com o horário chegado e dentro do horizonte
+ * (antes disso a decisão espera de qualquer jeito). Vídeo ausente ou duração
+ * ilegível = não guiado (segue o caminho de sempre: o filho e seus alarmes).
+ */
+export function corteGuidedTimerDestinations(dir: string, spec: CorteSpec, deps: Pick<CorteTimerRunDeps, "config" | "now" | "videoDurationSeconds">): string[] {
+  const deltaMs = deps.now.getTime() - Date.parse(resolveEditionScheduledAt(spec.date, spec.hhmm));
+  if (!(deltaMs >= 0 && deltaMs <= CORTE_TIMER_HORIZON_MS)) return [];
+  if (!(corteAuthorizedDestinations(spec) ?? []).includes(CORTE_GUIDED_IG_DESTINATION)) return [];
+  if (!corteTimerDestinations(deps.config).includes(CORTE_GUIDED_IG_DESTINATION)) return [];
+  if (isDestinationDone(readShortsRegistry(dir, spec.date), CORTE_GUIDED_IG_DESTINATION)) return [];
+  const path = resolveCorteVideo(dir, corteInstagramVideoRef(spec));
+  if (!existsSync(path)) return [];
+  const duration = (deps.videoDurationSeconds ?? readMp4Duration)(path);
+  return corteInstagramGuidedReason(deps.config, spec, duration) ? [CORTE_GUIDED_IG_DESTINATION] : [];
+}
+
+/**
+ * #15411: registra sozinho o Reel guiado do corte. Depois do horário, lê as
+ * mídias recentes da conta AUTORA do corte e, com um único Reel casando
+ * (`decideCorteGuidedInstagram`: vídeo, perto do horário, legenda do corte),
+ * grava no registro como o `--mark instagram=URL` (permalink + id). Nenhum:
+ * tenta na próxima execução e, passadas 3 h, alarma `guided-unregistered`
+ * (uma vez) com os candidatos. Dois ou mais: alarma `guided-ambiguous` e não
+ * grava. Só leitura da conta: nunca publica. Devolve o exit code parcial.
+ */
+export async function runCorteGuidedInstagramFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps, gi: CorteGuidedInstagramDeps): Promise<number> {
+  const specPath = join(dir, CORTE_SPEC_FILE);
+  const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+  const dest = CORTE_GUIDED_IG_DESTINATION;
+  if (isDestinationDone(readShortsRegistry(dir, spec.date), dest)) return 0;
+  const at = resolveEditionScheduledAt(spec.date, spec.hhmm);
+  const deltaMs = deps.now.getTime() - Date.parse(at);
+  if (dryRun) {
+    console.log(`${LOG_PREFIX} ${spec.slug}: dry-run: ${dest} guiado — o Reel seria procurado na conta autora para registrar`);
+    return 0;
+  }
+  const release = acquireTimerLock(join(dir, CORTE_TIMER_LOCK_FILE), deps.now.getTime());
+  if (!release) {
+    console.log(`${LOG_PREFIX} ${spec.slug}: registro do ${dest} guiado fica para a próxima execução (${CORTE_TIMER_LOCK_FILE} de pé)`);
+    return 0;
+  }
+  const alarm = deps.alarm ?? ((d, s, dst, key, reason, variant) => corteAlarm(d, s, dst, key, reason, deps.notify, variant));
+  const afterCap = deltaMs > MAX_FIRE_LATENESS_MS;
+  const alarmUnregistered = async (reason: string): Promise<number> => {
+    if (!afterCap) {
+      console.log(`${LOG_PREFIX} ${spec.slug}: ${dest} guiado ainda sem registro — ${reason}; tenta de novo na próxima execução`);
+      return 0;
+    }
+    const full = `${spec.hhmm} BRT de ${spec.date} passou há ${Math.round(deltaMs / 60_000)} min e o Reel guiado não foi registrado: ${reason}`;
+    console.log(`${LOG_PREFIX} ${spec.slug} ${dest}: guided-unregistered — ${full}`);
+    return (await alarm(dir, spec, dest, "guided-unregistered", full, corteAlarmVariant("guided-unregistered", spec, null))) ? 0 : 1;
+  };
+  try {
+    // Relido sob o lock: um --mark (ou outra execução) pode ter registrado no meio.
+    if (isDestinationDone(readShortsRegistry(dir, spec.date), dest)) return 0;
+    const author = corteInstagramAuthorPage(deps.config, spec);
+    const sinceIso = new Date(Date.parse(at) - CORTE_GUIDED_IG_WINDOW_MS).toISOString();
+    let media: Awaited<ReturnType<CorteGuidedInstagramDeps["readMedia"]>>;
+    try {
+      media = await gi.readMedia(author, sinceIso);
+    } catch (e) {
+      return await alarmUnregistered(`a leitura da conta autora (${author ?? "diar.ia.br do env"}) falhou: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const decision = decideCorteGuidedInstagram({ media, expected: { caption: spec.captions?.[dest] ?? null, title: spec.title }, atIso: at });
+    if (decision.kind === "register") {
+      persistShortEntry(dir, spec.date, "main", decision.entry);
+      console.log(`${LOG_PREFIX} ${spec.slug} ${dest}: Reel guiado registrado sozinho (${media.account}): ${decision.entry.url} (id ${decision.entry.id}, ${decision.candidate.timestamp})`);
+      return 0;
+    }
+    const withCandidates = `${decision.reason}. Candidatos: ${formatCorteGuidedCandidates(decision.candidates)}`;
+    if (decision.kind === "ambiguous") {
+      console.log(`${LOG_PREFIX} ${spec.slug} ${dest}: guided-ambiguous — ${withCandidates}`);
+      return (await alarm(dir, spec, dest, "guided-ambiguous", `${withCandidates} (conta ${media.account})`, corteAlarmVariant("guided-ambiguous", spec, null))) ? 0 : 1;
+    }
+    return await alarmUnregistered(`${withCandidates} (conta ${media.account})`);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * #15411: a leitura de verdade (só GET), compartilhada com o timer da edição
+ * (`readGuidedInstagramMedia`): a conta autora resolvida como o publish-shorts
+ * resolve e o `/media` paginado até o início da janela. Import dinâmico: o
+ * módulo do publish-shorts só carrega quando há Reel guiado.
+ */
+export function defaultCorteGuidedInstagramDeps(config: unknown): CorteGuidedInstagramDeps {
+  return {
+    readMedia: async (authorPage, sinceIso) => {
+      const { readGuidedInstagramMedia } = await import("./publish-shorts/instagram-guided-read.ts");
+      return readGuidedInstagramMedia(ROOT, config, authorPage, sinceIso);
+    },
+  };
 }
 
 /**
@@ -948,7 +1149,12 @@ export function corteTimerTimeoutOutcomes(pending: readonly string[], stderrTail
  * comentário do Short (#15227). Devolve o exit code parcial (0/1).
  */
 export async function runCorteTimerFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps): Promise<number> {
-  const code = await runCortePublishFor(dir, dryRun, deps);
+  const { code: published, guided } = await runCortePublishFor(dir, dryRun, deps);
+  let code = published;
+  // #15411: o Reel guiado (Instagram acima do teto da API) não sai pelo filho; o timer o procura na conta e registra.
+  if (guided.includes(CORTE_GUIDED_IG_DESTINATION) && deps.guidedInstagram) {
+    code = Math.max(code, await runCorteGuidedInstagramFor(dir, dryRun, deps, deps.guidedInstagram));
+  }
   if (!deps.youtubeComment) return code;
   return Math.max(code, await runCorteYoutubeCommentFor(dir, dryRun, deps, deps.youtubeComment));
 }
@@ -997,9 +1203,11 @@ export async function runCorteYoutubeCommentFor(dir: string, dryRun: boolean, de
   }
 }
 
-/** Publicação do corte: decide, publica os pendentes e alarma cada falha. Devolve o exit code parcial (0/1). */
-async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps): Promise<number> {
-  const alarm = deps.alarm ?? ((d, s, dest, key, reason, variant) => corteAlarm(d, s, dest, key, reason, deps.notify, variant));
+/**
+ * Publicação do corte: decide, publica os pendentes e alarma cada falha.
+ * Devolve o exit code parcial (0/1) e os destinos guiados a registrar (#15411).
+ */
+async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimerRunDeps): Promise<{ code: number; guided: readonly string[] }> {
   const specPath = join(dir, CORTE_SPEC_FILE);
   const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
   // #12001: marca ilegível lança (vira o alarme `crash` do main), nunca "nada em curso".
@@ -1010,8 +1218,16 @@ async function runCortePublishFor(dir: string, dryRun: boolean, deps: CorteTimer
     registryRaws: readShortsRegistryRaws(dir),
     sendingMarks: readShortsSending(dir, spec.date),
     alarmStateRaw: existsSync(alarmStatePath) ? readFileSync(alarmStatePath, "utf8") : null,
+    guided: corteGuidedTimerDestinations(dir, spec, deps),
     now: deps.now,
   });
+  const code = await runCortePublishDecided(dir, dryRun, deps, spec, decision);
+  return { code, guided: decision.kind === "wait" ? [] : (decision.guided ?? []) };
+}
+
+async function runCortePublishDecided(dir: string, dryRun: boolean, deps: CorteTimerRunDeps, spec: CorteSpec, decision: CorteTimerDecision): Promise<number> {
+  const alarm = deps.alarm ?? ((d, s, dest, key, reason, variant) => corteAlarm(d, s, dest, key, reason, deps.notify, variant));
+  const specPath = join(dir, CORTE_SPEC_FILE);
   if ((decision.kind === "publish" || decision.kind === "late") && decision.inFlight?.length) {
     console.log(`${LOG_PREFIX} ${spec.slug}: envio em curso por outra rodada, fica de fora desta execução: ${decision.inFlight.join(", ")}`);
   }
@@ -1221,6 +1437,8 @@ async function runCortes(dirs: string[], cortesDir: string, dryRun: boolean): Pr
     r2: r2.ready ? { config: r2.config, fetch: (u, i) => fetch(u, i), now: () => new Date() } : { missing: r2.missing },
     youtubeComment: defaultCorteYoutubeCommentDeps(),
   };
+  // #15411: a mesma config do resto da execução (autora, teto da API e páginas do Facebook).
+  deps.guidedInstagram = defaultCorteGuidedInstagramDeps(deps.config);
   let exit = 0;
   for (const dir of dirs) {
     try {

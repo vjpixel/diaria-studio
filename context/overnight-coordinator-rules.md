@@ -7,7 +7,7 @@ relatório, merge-gate. Separado de `context/overnight-dispatch-rules.md` no
 #14043: os subagentes (`dev-implementador`, `dev-fixer`) leem só aquele
 arquivo; o coordenador lê os dois. A numeração é a mesma nos dois arquivos
 (item N aqui = item N citado como "de `context/overnight-dispatch-rules.md`"
-em skills, scripts e hooks). Itens divididos (9, 11, 32, 33, 35, 36) têm a parte
+em skills, scripts e hooks). Itens divididos (9, 11, 32, 33, 35, 36, 39) têm a parte
 do implementador lá e a do coordenador aqui. Os incidentes e medições que
 motivaram as regras estão em `docs/rodadas-autonomas-historico.md` (âncoras
 `dr-*`).
@@ -753,3 +753,29 @@ auxiliar sai pelo `cleanup-merged-worktrees.ts` (desde o #13283 ele confere
 o merge pela branch remota que contém o HEAD); sobra só a branch local, que
 o coordenador apaga com `git branch -D {nome que o fixer informou no
 retorno}` (pode ter sufixo, não presumir `fixer-{PR}`).
+
+## 39. Review consolidado não deixa arquivo no checkout: proibição no prompt + conferência (#15379)
+
+O revisor da Fase 1.5 (1.5/1.5b/1.5c do overnight, Fase 1.5 do develop, e o
+fleet pré-merge quando roda sem worktree) usa o checkout principal. A parte do
+subagente (temporário só no scratchpad) está no
+item 39 de `context/overnight-dispatch-rules.md`; o revisor do plugin não lê aquele
+arquivo, então a regra precisa ir no prompt de dispatch.
+
+1. **No prompt do revisor**, junto da restrição "somente leitura": proibido
+   criar ou gravar qualquer arquivo fora do diff, dentro da árvore do
+   checkout; temporário (ex.: `git show {sha}:{caminho}` para comparar
+   versão antiga) vai no scratchpad do coordenador, citado pelo caminho
+   absoluto, ou fica no stdout.
+2. **Antes do dispatch**, standalone:
+   `npx tsx scripts/check-review-checkout-litter.ts snapshot --out {scratchpad}/review-snap-{AAMMDD}-{depth}.json`
+3. **Depois que o revisor retornou**, standalone:
+   `npx tsx scripts/check-review-checkout-litter.ts check --snapshot {scratchpad}/review-snap-{AAMMDD}-{depth}.json`
+   - `exit 0`: nada novo no checkout.
+   - `exit 1`: lista o que apareceu ou mudou de status durante o review.
+     Não apagar (guard de `rm` do item 20 de
+     `context/overnight-dispatch-rules.md`; e outra sessão concorrente pode
+     ter criado o arquivo na mesma janela). Registrar a lista no relatório
+     da rodada, na seção do review, para o editor limpar.
+   - `exit 2`: erro (git, foto ilegível). Nunca tratar como limpo: registrar
+     no relatório que a conferência não rodou.

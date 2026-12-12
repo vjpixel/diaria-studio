@@ -81,6 +81,10 @@
  *       (#14851: troca um item da seleção gravada, na mesma seção e posição; o novo sai `manual: true`
  *        e os avisos apontam o `circle-stack-copy.ts --manifest` quando a abertura ou o `stackNote`
  *        precisam ser reescritos. Não roda com --publish nem --reselect.)
+ *   npx tsx scripts/publish-circle-stack.ts --publish-monday 261026 --add URL --section lancamentos|radar|useMelhor
+ *   npx tsx scripts/publish-circle-stack.ts --publish-monday 261026 --remove URL
+ *       (#15396: acrescenta um candidato da semana no fim da seção, até o teto de `DEFAULT_CAPS`, ou tira um item,
+ *        gravando-o em `excluded` e limpando a nota dele de `circle-stack-copy.json`. Mesmas restrições do --swap.)
  *   (opcionais: --reselect, --opening-file <path>, --closing-file <path>, --force, --data-root <dir>)
  *   --closing-file: a ÚLTIMA linha do arquivo vira a cauda de "[Assine a diar.ia.br](url). {linha}";
  *   linhas anteriores saem como parágrafos antes dela.
@@ -144,6 +148,7 @@ import {
 import {
   circleStackSelectionViolations,
   circleStackUnreviewedTitles,
+  DEFAULT_CAPS,
   isWeakStackDestaque,
   scoreCandidate,
   selectCircleStack,
@@ -169,7 +174,14 @@ import {
   refreshCircleStackWarnings,
 } from "./lib/circle-stack-warnings.ts";
 import { renderCircleStackPreviewHtml } from "./lib/circle-stack-preview-html.ts";
-import { swapCircleStackItem } from "./lib/circle-stack-swap.ts"; // #14851
+import {
+  addCircleStackItem,
+  CIRCLE_STACK_ADD_SECTIONS,
+  dropStackCopyNote,
+  isCircleStackAddSection,
+  removeCircleStackItem,
+  swapCircleStackItem,
+} from "./lib/circle-stack-swap.ts"; // #14851, #15396
 import { normalizeUrl } from "./lib/weekly-linkedin-clicks.ts";
 import { stackPlanoGratuitoProblems } from "./lib/circle-stack-copy.ts";
 import { parsePlanoGratuitoSelo } from "./lib/plano-gratuito-selo.ts";
@@ -486,6 +498,52 @@ function applyCircleStackSwapArgs(
   const res = swapCircleStackItem(stored, outUrl, incoming);
   writeFileAtomic(selectionPath, JSON.stringify(res.selection, null, 2));
   console.log(`Item trocado (${res.section}): saiu "${res.removed.title}", entrou "${res.added.title}"`);
+  return { warnings: res.warnings };
+}
+
+/**
+ * #15396: aplica `--add URL --section S` ou `--remove URL` na seleção JÁ
+ * gravada e regrava o arquivo. O `--remove` também tira a nota do item de
+ * `_internal/circle-stack-copy.json`, senão o `circle-stack-copy.ts --apply`
+ * recusaria a nota órfã. Devolve os avisos; lança se a mudança não cabe.
+ */
+function applyCircleStackAddRemoveArgs(
+  argv: string[],
+  selectionPath: string,
+  dataRoot: string,
+  contentWindow: readonly string[],
+  interests: readonly InterestTerm[],
+): { warnings: string[] } | null {
+  const addUrl = (getStringArg(argv, "add") ?? "").trim();
+  const removeUrl = (getStringArg(argv, "remove") ?? "").trim();
+  if (!addUrl && !removeUrl) return null;
+  const stored = JSON.parse(readUtf8WithContext(selectionPath)) as CircleStackSelection;
+  if (addUrl) {
+    const section = (getStringArg(argv, "section") ?? "").trim();
+    if (!isCircleStackAddSection(section)) throw new Error(`--section (#15396): esperado ${CIRCLE_STACK_ADD_SECTIONS.join(", ")} (recebido "${section}").`);
+    const editionsRoot = join(dataRoot, "data", "editions");
+    const candidates = contentWindow.flatMap((d) => {
+      const read = readEdition(editionsRoot, d);
+      return read && read !== "sem-edicao" ? read.candidates : [];
+    });
+    const incoming = circleStackSwapIncoming(candidates, addUrl, interests);
+    if (!incoming) {
+      throw new Error(`--add (#15396): ${addUrl} não saiu em nenhuma edição da semana (${contentWindow.join(", ")}) — confira a URL.`);
+    }
+    const res = addCircleStackItem(stored, section, incoming, DEFAULT_CAPS);
+    writeFileAtomic(selectionPath, JSON.stringify(res.selection, null, 2));
+    console.log(`Item acrescentado (${section}): "${res.added.title}"`);
+    return { warnings: res.warnings };
+  }
+  const res = removeCircleStackItem(stored, removeUrl);
+  const copyPath = join(dirname(selectionPath), "circle-stack-copy.json");
+  // Cópia ilegível lança ANTES de gravar a seleção: nada muda pela metade.
+  const copyNext = existsSync(copyPath) ? dropStackCopyNote(readUtf8WithContext(copyPath), res.removed.url) : null;
+  writeFileAtomic(selectionPath, JSON.stringify(res.selection, null, 2));
+  if (copyNext !== null) writeFileAtomic(copyPath, copyNext);
+  console.log(
+    `Item removido (${res.section}): "${res.removed.title}"` + (copyNext !== null ? ` — nota tirada de ${copyPath}` : ""),
+  );
   return { warnings: res.warnings };
 }
 
@@ -1200,6 +1258,20 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
     if (hasFlag(argv, "reselect")) throw new Error("--swap não roda junto com --reselect (#14851): o --reselect refaz a seleção e apagaria a troca.");
     if (!existsSync(selectionPath)) throw new Error(`--swap (#14851): seleção ${selectionPath} ainda não existe — rode o dry-run primeiro.`);
   }
+  // #15396: --add/--remove mexem na seleção GRAVADA, como o --swap, um por vez.
+  const addUrl = (getStringArg(argv, "add") ?? "").trim();
+  const removeUrl = (getStringArg(argv, "remove") ?? "").trim();
+  const sectionArg = (getStringArg(argv, "section") ?? "").trim();
+  if (addUrl || removeUrl || sectionArg) {
+    if ([addUrl, removeUrl, swapOut || swapIn].filter(Boolean).length > 1) {
+      throw new Error("--add, --remove e --swap são excludentes (#15396): uma mudança por vez, conferindo a prévia entre elas.");
+    }
+    if (addUrl && !sectionArg) throw new Error("--add exige --section lancamentos|radar|useMelhor (#15396).");
+    if (!addUrl && sectionArg) throw new Error("--section só vale junto com --add (#15396).");
+    if (hasFlag(argv, "publish")) throw new Error("--add/--remove não rodam junto com --publish (#15396): mude, confira a prévia e publique depois.");
+    if (hasFlag(argv, "reselect")) throw new Error("--add/--remove não rodam junto com --reselect (#15396): o --reselect refaz a seleção e apagaria a mudança.");
+    if (!existsSync(selectionPath)) throw new Error(`--add/--remove (#15396): seleção ${selectionPath} ainda não existe — rode o dry-run primeiro.`);
+  }
   const previousStackVideo = videoIdentity(readStoredJson(selectionPath)?.video);
   let selection: CircleStackSelection;
   let warnings: string[];
@@ -1219,6 +1291,12 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
     if (itemSwap) {
       ({ selection, warnings } = parseStoredCircleStackSelection(readUtf8WithContext(selectionPath), selectionPath, cycle));
       warnings = [...warnings, ...itemSwap.warnings];
+    }
+    // #15396: --add URL --section S acrescenta; --remove URL tira (e limpa a nota órfã).
+    const itemAddRemove = applyCircleStackAddRemoveArgs(argv, selectionPath, dataRoot, selection.contentWindow, cfg.interests);
+    if (itemAddRemove) {
+      ({ selection, warnings } = parseStoredCircleStackSelection(readUtf8WithContext(selectionPath), selectionPath, cycle));
+      warnings = [...warnings, ...itemAddRemove.warnings];
     }
     // #11005: --translate-titles traduz numa seleção já gravada (só o que segue sem
     // sinal de português; título reescrito à mão fica) e regrava o arquivo.
@@ -1450,11 +1528,13 @@ ${rendered.markdown}
 export const CLI_SPEC: CliSpec = {
   script: "scripts/publish-circle-stack.ts",
   booleans: ["publish", "notify", "next-monday", "hello", "force", "reselect", "translate-titles", "no-translate", "resolve-skill-default-monday", "video-auto"],
-  values: ["publish-monday", "data-root", "opening-file", "closing-file", "video-edition", "video-url", "swap", "with"],
+  values: ["publish-monday", "data-root", "opening-file", "closing-file", "video-edition", "video-url", "swap", "with", "add", "section", "remove"],
   usage: [
     "uso: npx tsx scripts/publish-circle-stack.ts [--publish-monday AAMMDD | --next-monday] [--publish] [--notify]",
     "  [--reselect] [--translate-titles | --no-translate] [--opening-file <path>] [--closing-file <path>]",
     "  [--swap URL_SAI --with URL_ENTRA]   (troca um item da seleção gravada; seção inferida do que sai, #14851)",
+    "  [--add URL --section lancamentos|radar|useMelhor]   (acrescenta um item da semana, até o teto da seção, #15396)",
+    "  [--remove URL]   (tira o item, grava em excluded e limpa a nota de circle-stack-copy.json, #15396)",
     "  [--video-edition AAMMDD | --video-url URL | --video-auto] [--force] [--data-root <dir>] [--hello] [--resolve-skill-default-monday] [--help | -h]",
     "",
     "Sem --publish só monta a seleção e a prévia (nada é enviado à Stack). --hello envia o post de teste.",

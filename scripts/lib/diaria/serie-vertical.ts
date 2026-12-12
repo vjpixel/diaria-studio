@@ -80,6 +80,7 @@ export interface SeriePreset extends VerticalPublishCfg {
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PUBLISH_KEYS = ["horario", "destinos", "rede_padrao", "versoes", "instagram_author", "instagram_collab", "hashtags", "cta"] as const;
+type PublishKey = (typeof PUBLISH_KEYS)[number];
 
 function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim() !== "");
@@ -101,29 +102,34 @@ function parseCta(raw: unknown, where: string): SerieCta | null {
   return { texto: c["texto"], url: c["url"], valido_ate: ate as string | null, palavra_instagram: palavra as string | null };
 }
 
-/** Pure: valida os campos de publicação (já mesclados). Lança com a chave errada no texto. */
-function parsePublishCfg(r: Record<string, unknown>, where: string): VerticalPublishCfg {
-  if (typeof r["horario"] !== "string" || !HHMM.test(r["horario"])) throw new Error(`${where}.horario precisa ser HH:MM`);
-  if (!isStringArray(r["destinos"]) || r["destinos"].length === 0) throw new Error(`${where}.destinos precisa ser lista não vazia`);
-  if (!isRede(r["rede_padrao"])) throw new Error(`${where}.rede_padrao precisa ser uma de ${SERIE_REDES.join(", ")}`);
+/**
+ * Pure: valida os campos de publicação (já mesclados). Lança com a chave errada
+ * no texto. `where` pode ser a origem de cada chave (#15408): o campo que a
+ * série herdou de `vertical_por_rede` é citado lá, onde o editor o corrige.
+ */
+function parsePublishCfg(r: Record<string, unknown>, whereOf: string | ((key: PublishKey) => string)): VerticalPublishCfg {
+  const w = (k: PublishKey) => (typeof whereOf === "string" ? whereOf : whereOf(k));
+  if (typeof r["horario"] !== "string" || !HHMM.test(r["horario"])) throw new Error(`${w("horario")}.horario precisa ser HH:MM`);
+  if (!isStringArray(r["destinos"]) || r["destinos"].length === 0) throw new Error(`${w("destinos")}.destinos precisa ser lista não vazia`);
+  if (!isRede(r["rede_padrao"])) throw new Error(`${w("rede_padrao")}.rede_padrao precisa ser uma de ${SERIE_REDES.join(", ")}`);
   const versoesRaw = r["versoes"];
-  if (!versoesRaw || typeof versoesRaw !== "object" || Array.isArray(versoesRaw)) throw new Error(`${where}.versoes precisa ser objeto destino → rede`);
+  if (!versoesRaw || typeof versoesRaw !== "object" || Array.isArray(versoesRaw)) throw new Error(`${w("versoes")}.versoes precisa ser objeto destino → rede`);
   const versoes: Record<string, SerieRede> = {};
   for (const [dest, rede] of Object.entries(versoesRaw as Record<string, unknown>)) {
-    if (!isRede(rede)) throw new Error(`${where}.versoes.${dest} precisa ser uma de ${SERIE_REDES.join(", ")}`);
-    if (!(r["destinos"] as string[]).includes(dest)) throw new Error(`${where}.versoes.${dest}: destino fora de destinos`);
-    if (CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS.includes(dest)) throw new Error(`${where}.versoes.${dest}: destino sem vídeo próprio na rota de corte`);
+    if (!isRede(rede)) throw new Error(`${w("versoes")}.versoes.${dest} precisa ser uma de ${SERIE_REDES.join(", ")}`);
+    if (!(r["destinos"] as string[]).includes(dest)) throw new Error(`${w("versoes")}.versoes.${dest}: destino fora de destinos`);
+    if (CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS.includes(dest)) throw new Error(`${w("versoes")}.versoes.${dest}: destino sem vídeo próprio na rota de corte`);
     versoes[dest] = rede;
   }
   const author = r["instagram_author"];
-  if (author !== null && (typeof author !== "string" || !author.trim())) throw new Error(`${where}.instagram_author precisa ser slug ou null`);
+  if (author !== null && (typeof author !== "string" || !author.trim())) throw new Error(`${w("instagram_author")}.instagram_author precisa ser slug ou null`);
   // Sem default implícito: lista vazia explícita = nenhum (#15393, herança não esconde remoção).
-  if (r["instagram_collab"] === undefined) throw new Error(`${where}.instagram_collab ausente ([] = nenhum)`);
-  if (r["hashtags"] === undefined) throw new Error(`${where}.hashtags ausente ([] = nenhuma)`);
+  if (r["instagram_collab"] === undefined) throw new Error(`${w("instagram_collab")}.instagram_collab ausente ([] = nenhum)`);
+  if (r["hashtags"] === undefined) throw new Error(`${w("hashtags")}.hashtags ausente ([] = nenhuma)`);
   const collab = r["instagram_collab"];
-  if (!Array.isArray(collab) || !collab.every((x) => typeof x === "string" && x.trim())) throw new Error(`${where}.instagram_collab precisa ser lista de usernames`);
+  if (!Array.isArray(collab) || !collab.every((x) => typeof x === "string" && x.trim())) throw new Error(`${w("instagram_collab")}.instagram_collab precisa ser lista de usernames`);
   const hashtags = r["hashtags"];
-  if (!Array.isArray(hashtags) || !hashtags.every((x) => typeof x === "string" && x.startsWith("#"))) throw new Error(`${where}.hashtags precisa ser lista de #hashtags`);
+  if (!Array.isArray(hashtags) || !hashtags.every((x) => typeof x === "string" && x.startsWith("#"))) throw new Error(`${w("hashtags")}.hashtags precisa ser lista de #hashtags`);
   return {
     horario: r["horario"],
     destinos: r["destinos"] as string[],
@@ -132,7 +138,7 @@ function parsePublishCfg(r: Record<string, unknown>, where: string): VerticalPub
     instagram_author: author as string | null,
     instagram_collab: collab as string[],
     hashtags: hashtags as string[],
-    cta: parseCta(r["cta"], `${where}.cta`),
+    cta: parseCta(r["cta"], `${w("cta")}.cta`),
   };
 }
 
@@ -211,7 +217,8 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   rejectUnknownKeys(defaults, DEFAULTS_KEYS, "publishing.vertical_por_rede");
   const merged: Record<string, unknown> = {};
   for (const k of PUBLISH_KEYS) merged[k] = k in r ? r[k] : defaults[k];
-  const pub = parsePublishCfg(merged, where);
+  // #15408: o erro cita a chave de onde o valor veio (a série ou o vertical_por_rede herdado).
+  const pub = parsePublishCfg(merged, (k) => (k in r ? where : "publishing.vertical_por_rede"));
   const episodios: Record<number, SerieEpisodeCfg> = {};
   const epRaw = r["episodios"];
   if (epRaw !== undefined) {
@@ -297,6 +304,24 @@ export interface SerieExportPick {
   ambiguous: Partial<Record<SerieRede, string[]>>;
   /** Escolhidos com versão sem `V` (`_Instagram_1`), lidos como V{n}: aviso, não erro. */
   unversioned: string[];
+  /**
+   * #15408: escolhidos que são cópia do Drive em conflito de sync
+   * (`Dica_Instagram_V2 (1).mp4`): aviso. Com o original no mesmo V, a rede
+   * fica ambígua (duas versões do mesmo V{n}).
+   */
+  driveCopies: string[];
+}
+
+/**
+ * Sufixo do export (`_{Rede}_{V}{n}` + extensão), comum à escolha e à fila
+ * (#15401). Aceita `.mp4.mp4` do Premiere e a cópia de conflito do Drive
+ * (`… (1).mp4`, #15408), que volta no grupo 5.
+ */
+export const SERIE_EXPORT_SUFFIX_RE = String.raw`_(youtube|instagram|tiktok)_(V?)(\d+)(?:\.mp4)*( \(\d+\))?(?:\.mp4)+$`;
+
+/** Aviso da cópia do Drive escolhida (#15408). */
+export function driveCopyAviso(file: string): string {
+  return `cópia do Drive em conflito de sync (" (n)" no nome) escolhida: ${file}; conferir se é a versão certa e renomear`;
 }
 
 /**
@@ -306,20 +331,21 @@ export interface SerieExportPick {
  */
 export function pickSerieExports(names: readonly string[], exportPrefix: string, label: string): SerieExportPick {
   const prefix = exportPrefix ? `${escapeRegex(exportPrefix)}_` : "";
-  const re = new RegExp(`^${prefix}(.+)_(youtube|instagram|tiktok)_(V?)(\\d+)(?:\\.mp4)+$`, "i");
+  const re = new RegExp(`^${prefix}(.+)${SERIE_EXPORT_SUFFIX_RE}`, "i");
   const want = normalizeTema(label);
-  const byRede = new Map<SerieRede, (SerieExport & { semV: boolean })[]>();
+  const byRede = new Map<SerieRede, (SerieExport & { semV: boolean; copia: boolean })[]>();
   for (const name of names) {
     const m = re.exec(name);
     if (!m || normalizeTema(m[1]!) !== want) continue;
     const rede = m[2]!.toLowerCase() as SerieRede;
     const list = byRede.get(rede) ?? [];
-    list.push({ rede, file: name, version: Number(m[4]), semV: m[3] === "" });
+    list.push({ rede, file: name, version: Number(m[4]), semV: m[3] === "", copia: m[5] !== undefined });
     byRede.set(rede, list);
   }
   const picked: SerieExportPick["picked"] = {};
   const ambiguous: SerieExportPick["ambiguous"] = {};
   const unversioned: string[] = [];
+  const driveCopies: string[] = [];
   for (const [rede, list] of byRede) {
     // Número sem V só vale quando a rede não tem nenhum _V{n}: misturado, pode ser
     // resolução ou data ("_1080") vencendo a V3. O editor decide.
@@ -331,12 +357,13 @@ export function pickSerieExports(names: readonly string[], exportPrefix: string,
     const top = list.filter((e) => e.version === max);
     if (top.length > 1) ambiguous[rede] = top.map((e) => e.file).sort();
     else {
-      const { semV, ...e } = top[0]!;
+      const { semV, copia, ...e } = top[0]!;
       picked[rede] = e;
       if (semV) unversioned.push(e.file);
+      if (copia) driveCopies.push(e.file);
     }
   }
-  return { picked, ambiguous, unversioned: unversioned.sort() };
+  return { picked, ambiguous, unversioned: unversioned.sort(), driveCopies: driveCopies.sort() };
 }
 
 /** Pure: slug do corte do episódio (`ia-em-1-minuto-3`). */
@@ -356,9 +383,14 @@ export function avulsoCorteSlug(nome: string, aammdd: string): string {
  * (`corte.json` com `publish_confirmed_at`) + 1. O `corte.json` nasce no
  * dry-run, antes do gate: contar o episódio abortado no gate pularia ele. Sem
  * nenhum, 1.
+ *
+ * #15445: `{slug}-{N}-v{M}` (o episódio republicado sob slug novo para trocar
+ * o vídeo, contorno de 12/12/2026) conta como o episódio N: sem isso, com o
+ * `{slug}-{N}` original cancelado (sem autorização), o episódio N voltava a
+ * ser o "próximo".
  */
 export function nextEpisodeNumber(registeredCorteSlugs: readonly string[], preset: Pick<SeriePreset, "slug">): number {
-  const re = new RegExp(`^${escapeRegex(preset.slug)}-(\\d+)$`);
+  const re = new RegExp(`^${escapeRegex(preset.slug)}-(\\d+)(?:-v\\d+)?$`);
   let max = 0;
   for (const s of registeredCorteSlugs) {
     const m = re.exec(s);
@@ -494,7 +526,7 @@ export function planVerticalTrio(input: {
   extraAvisos?: string[];
 }): VerticalPlan {
   const { cfg, slug, date, at } = input;
-  const { picked, ambiguous, unversioned } = pickSerieExports(input.exportNames, input.exportPrefix, input.label);
+  const { picked, ambiguous, unversioned, driveCopies } = pickSerieExports(input.exportNames, input.exportPrefix, input.label);
   const exports: Partial<Record<SerieRede, string>> = {};
   for (const rede of SERIE_REDES) {
     const e = picked[rede];
@@ -554,6 +586,7 @@ export function planVerticalTrio(input: {
     missing_aceitos: input.acceptMissing ? missing.filter((r) => r !== cfg.rede_padrao) : [],
     avisos: [
       ...unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`),
+      ...driveCopies.map(driveCopyAviso),
       ...(input.acceptMissing && missing.some((r) => r !== cfg.rede_padrao)
         ? [`sem versão própria, aceitas no vídeo ${cfg.rede_padrao}: ${missing.filter((r) => r !== cfg.rede_padrao).join(", ")} (destinos ${Object.entries(cfg.versoes).filter(([, r]) => missing.includes(r)).map(([d]) => d).join(", ")})`]
         : []),
@@ -682,4 +715,15 @@ export function captionsMissing(preset: Pick<VerticalPublishCfg, "destinos">, ca
 /** Pure: argv → linha de shell com aspas duplas onde precisa (espaço, vírgula com espaço, chaves). */
 export function shellJoin(argv: readonly string[]): string {
   return argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `"${a.replace(/(["\\$`])/g, "\\$1")}"`)).join(" ");
+}
+
+/**
+ * Pure (#15408): o comando do plano no JSON. Com o editor pendente (rede sem
+ * export, ambígua, `corte.json` ilegível), o `command` e o `command_line` saem
+ * `null`: o array ainda traria `{VIDEO_AUSENTE}`, e a skill monta o comando
+ * pelo array.
+ */
+export function planCommandOutput(command: readonly string[], needsEditor: boolean): { command: string[] | null; command_line: string | null } {
+  if (needsEditor || command.includes("{VIDEO_AUSENTE}")) return { command: null, command_line: null };
+  return { command: [...command], command_line: shellJoin(command) };
 }

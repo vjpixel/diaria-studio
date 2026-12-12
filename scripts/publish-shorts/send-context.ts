@@ -169,6 +169,8 @@ export interface ShortsSendContext {
   apiVersion: string;
   igApiVersion: string;
   shortCover: ReturnType<typeof readShortCover>;
+  /** #15442: `first_frame` = a `shortCover` deste destino é o 1º frame do vídeo dele (corte sem `--cover`). */
+  coverOrigin?: "first_frame";
   deps: GraphDeps;
   replaceRun: boolean;
   /** #12279: o post antigo de cada alvo da substituição (`undefined` fora dela). */
@@ -234,7 +236,7 @@ export type ShortsBufferSendContext = Pick<ShortsSendContext, "uploadVideo" | "b
 export type ShortsThreadsSendContext = Pick<ShortsSendContext, "threadsCreds" | "corte" | "aammdd" | "plan" | "registry" | "uploadVideo">;
 export type ShortsLinkedInSendContext = Pick<ShortsSendContext, "liCreds" | "deps" | "liApiVersion" | "file" | "plan" | "shortCover">;
 export type ShortsFacebookSendContext = Pick<ShortsSendContext, "pages" | "deps" | "apiVersion" | "file" | "shortCover" | "replaceRun">;
-export type ShortsYouTubeSendContext = Pick<ShortsSendContext, "file" | "corte" | "videoHash" | "aammdd" | "plan" | "shortCover" | "forceYouTube" | "dir" | "registry">;
+export type ShortsYouTubeSendContext = Pick<ShortsSendContext, "file" | "corte" | "videoHash" | "aammdd" | "plan" | "shortCover" | "forceYouTube" | "dir" | "registry"> & Partial<Pick<ShortsSendContext, "coverOrigin">>;
 export type ShortsInstagramQueueSendContext = Pick<ShortsSendContext, "workerUrl" | "workerToken" | "uploadVideo" | "uploadCover" | "shortsCfg">;
 export type ShortsInstagramReelSendContext = Pick<
   ShortsSendContext,

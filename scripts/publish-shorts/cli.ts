@@ -25,6 +25,9 @@ export const USAGE =
   "                                                                                 # troca texto e capa dos posts JÁ AGENDADOS (YouTube, Facebook; Buffer via skill), #11795\n" +
   "     publish-shorts.ts --corte SLUG (--cancel | --reschedule --date AAMMDD --at HH:MM) [--confirm SLUG]\n" +
   "                                                                                 # cancela/reagenda o corte já agendado (#13000): plano sem --confirm; nunca toca o que já está no ar\n" +
+  "                                                                                 # trocar o vídeo do corte agendado (#15445): --cancel --confirm SLUG e depois --video NOVO --publish --confirm-publish AAMMDD (os cancelados são reenviados)\n" +
+  "     publish-shorts.ts --corte SLUG --mark instagram=scheduled [--scheduled-at ISO] | --mark instagram=unscheduled\n" +
+  "                                                                                 # #15451: Reel agendado à mão no instagram.com (passo guiado): o --cancel/--reschedule o listam como passo manual; unscheduled depois de excluí-lo\n" +
   "     publish-shorts.ts (AAMMDD | --corte SLUG [--title T] [--hook H]) --update-published [--only ...] [--confirm AAMMDD|SLUG]\n" +
   "                                                                                 # troca o texto dos posts JÁ NO AR (#12936): plano sem --confirm; YouTube/Facebook/LinkedIn pela API, o resto listado\n" +
   "     publish-shorts.ts AAMMDD --confirm-instagram [--since ISO] [--media-id ID]   # registra o Reels postado no Chrome/app (lê a API: conta da diar.ia.br, #11794)\n" +
@@ -56,6 +59,16 @@ export const REPLACE_SCHEDULED_FORBIDDEN_FLAGS = [
  */
 export const REPLACE_SCHEDULED_FORBIDDEN_VALUES = ["corte", "mark", "mark-replaced", "replaces", "video-sha256", "scheduled-at", "from-drive"] as const;
 
+/**
+ * #15445: a rota para trocar o vídeo de um corte já agendado. O
+ * `--replace-scheduled` segue só da edição (decisão conservadora: a troca da
+ * edição tem autorização por hash, lock e histórico próprios, que o corte não
+ * tem); no corte, o `--cancel` mostra o plano antes de agir, e o novo
+ * `--publish --confirm-publish` reenvia os destinos cancelados.
+ */
+export const CORTE_VIDEO_SWAP_ROUTE =
+  "--corte SLUG --cancel (plano) e --cancel --confirm SLUG, e depois --corte SLUG --video NOVO --publish --confirm-publish AAMMDD (a data do corte; os destinos cancelados são reenviados, #15445)";
+
 /** Pure (#12279): o `--replace-scheduled` é da edição, sem timers e sem publicação na hora. `null` = ok. */
 export function replaceScheduledArgsError(flags: ReadonlySet<string>, values: Readonly<Record<string, string>>): string | null {
   if (!flags.has("replace-scheduled")) {
@@ -69,7 +82,9 @@ export function replaceScheduledArgsError(flags: ReadonlySet<string>, values: Re
   ];
   if (bad.length) {
     const drive = bad.includes("--from-drive") ? " (baixe o V2 para um caminho próprio e passe --video PATH: o --from-drive sobrescreveria o vertical que os outros destinos e os timers ainda usam)" : "";
-    return `--replace-scheduled é da edição e não combina com ${bad.join(", ")}${drive} (#12279)`;
+    // #15445: no corte a troca do vídeo agendado é cancelar e republicar no mesmo slug (os destinos cancelados são reenviados).
+    const corte = bad.includes("--corte") ? ` (no corte, troque o vídeo agendado com ${CORTE_VIDEO_SWAP_ROUTE})` : "";
+    return `--replace-scheduled é da edição e não combina com ${bad.join(", ")}${drive}${corte} (#12279)`;
   }
   return null;
 }

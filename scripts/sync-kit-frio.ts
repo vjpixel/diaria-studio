@@ -19,6 +19,9 @@
  *    abertura da diária no Gmail depois do início da semanal → grava a pausa
  *    em `data/kit-frio/semanal-pause.json` (o publisher da semanal recusa
  *    enquanto pausada) e abre issue de alarme (mesmo se a gravação falhar).
+ *    A pausa grava o `broadcast_id` da semanal medida; a retomada grava
+ *    `acknowledged_broadcast_id` com esse id, e a vigia não repausa pela
+ *    reclamação DESSA semanal, só com dado de uma nova (#15403).
  *  - pausa ativa ⇒ ninguém NOVO recebe `frio` (iria pra uma semanal que não
  *    sai e perderia a diária); a volta à diária e o `suprimido` seguem.
  *  - engajamento de broadcast com >= 7 dias (e já indexado pelo filtro do
@@ -77,7 +80,10 @@ import {
   KIT_SUPRIMIDO_TAG_NAME,
   buildDeliveryIndex,
   buildLastSignalIndex,
+  KIT_FRIO_VIGIA_MAX_COMPLAINT_RATE,
+  acknowledgedSemanalBroadcastId,
   buildSemanalFrioSilentStreaks,
+  buildSemanalFrioVigiaAlarmBody,
   decideKitFrio,
   decideSemanalFrioVigia,
   gmailOpenRate,
@@ -134,8 +140,12 @@ export interface KitFrioDeps {
   listComplainedEmails: () => Promise<string[]>;
   readPause: () => SemanalFrioPauseState;
   writePause: (s: SemanalFrioPauseState) => void;
-  /** Abre/reusa a issue de alarme da vigia (fail-soft no caller). */
-  raiseAlarm: (reasons: string[]) => void;
+  /**
+   * Abre/reusa a issue de alarme da vigia (fail-soft no caller).
+   * `broadcastId` = semanal cuja reclamação disparou a pausa (#15403), pra o
+   * texto de retomada apontar o `acknowledged_broadcast_id` certo.
+   */
+  raiseAlarm: (reasons: string[], broadcastId?: number) => void;
   appendLog: (line: string) => void;
   /**
    * #11294 item 1 — cache por broadcast do engajamento já maduro
@@ -191,8 +201,10 @@ export async function runKitFrioSync(
     push = false;
   }
   let paused: boolean;
+  let pauseState: SemanalFrioPauseState | undefined;
   try {
-    paused = deps.readPause().paused;
+    pauseState = deps.readPause();
+    paused = pauseState.paused;
   } catch (e) {
     log(`aviso: estado de pausa ilegível (${(e as Error).message}) — tratado como pausado (fail-safe).`);
     paused = true;
@@ -375,8 +387,15 @@ export async function runKitFrioSync(
       .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt));
     let complained = 0;
     let delivered = 0;
-    if (matureSemanal.length > 0) {
-      const latest = matureSemanal[0]!;
+    let acknowledged: number | undefined;
+    const latest = matureSemanal[0];
+    const ack = acknowledgedSemanalBroadcastId(pauseState);
+    if (latest && ack !== undefined && ack === latest.broadcastId) {
+      // #15403 — o editor já avaliou a reclamação desta semanal ao retomar:
+      // medir de novo repausaria pelo mesmo dado e desfaria a retomada.
+      acknowledged = ack;
+      log(`vigia: reclamação da semanal ${ack} já avaliada na retomada (acknowledged_broadcast_id) — não medida de novo.`);
+    } else if (latest) {
       const del = new Set(latest.delivered.map(normalizeEmail));
       delivered = del.size;
       try {
@@ -400,7 +419,10 @@ export async function runKitFrioSync(
       semanalComplained: complained,
       gmailOpenRatesBefore: rates("before"),
       gmailOpenRatesAfter: rates("after"),
+      semanalAcknowledgedBroadcastId: acknowledged,
     });
+    const complaintBroadcastId =
+      latest && delivered > 0 && complained / delivered > KIT_FRIO_VIGIA_MAX_COMPLAINT_RATE ? latest.broadcastId : undefined;
     if (vigia.pause) {
       log(`VIGIA: semanal de frio deve PAUSAR — ${vigia.reasons.join("; ")}.`);
       // `push` EFETIVO (rebaixado sem as flags): em dry-run nada é gravado
@@ -409,14 +431,19 @@ export async function runKitFrioSync(
         const alarmReasons = [...vigia.reasons];
         if (!paused) {
           try {
-            deps.writePause({ paused: true, since: new Date(deps.nowMs).toISOString(), reasons: vigia.reasons });
+            deps.writePause({
+              paused: true,
+              since: new Date(deps.nowMs).toISOString(),
+              reasons: vigia.reasons,
+              ...(complaintBroadcastId !== undefined ? { broadcast_id: complaintBroadcastId } : {}),
+            });
           } catch (e) {
             log(`ERRO: pausa da semanal NÃO gravada (${(e as Error).message}) — alarme segue mesmo assim.`);
             alarmReasons.push(`a pausa NÃO foi gravada (${(e as Error).message}): pausar à mão em data/kit-frio/semanal-pause.json`);
           }
         }
         try {
-          deps.raiseAlarm(alarmReasons);
+          deps.raiseAlarm(alarmReasons, complaintBroadcastId);
         } catch (e) {
           log(`aviso: issue de alarme da vigia não aberta (${(e as Error).message}).`);
         }
@@ -562,16 +589,12 @@ async function main(): Promise<void> {
       mkdirSync(dirname(DEFAULT_SEMANAL_FRIO_PAUSE_PATH), { recursive: true });
       writeFileSync(DEFAULT_SEMANAL_FRIO_PAUSE_PATH, JSON.stringify(s, null, 2) + "\n");
     },
-    raiseAlarm: (reasons) =>
+    raiseAlarm: (reasons, broadcastId) =>
       raiseKitFrioAlarm({
         check: "kit-semanal-frio-vigia",
         fingerprintSuffix: "pausa",
         title: "Vigia da semanal de frio do Kit pausou o envio (#11221)",
-        body:
-          "A vigia da semanal de frio (#11221) pausou o broadcast de segunda pra tag `frio`:\n\n" +
-          reasons.map((r) => `- ${r}`).join("\n") +
-          `\n\nEstado em \`data/kit-frio/semanal-pause.json\`. Pra retomar depois de investigar: apagar o arquivo ` +
-          "(ou gravar `{\"paused\": false}`).",
+        body: buildSemanalFrioVigiaAlarmBody(reasons, broadcastId),
       }),
     appendLog: (line) => appendFileWithRetry(DEFAULT_KIT_FRIO_LOG_PATH, line),
   });

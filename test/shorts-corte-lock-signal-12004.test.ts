@@ -95,6 +95,11 @@ it("#12157 leitura concorrente nunca vê o lock vazio durante a renovação", { 
     // handler e deixava lock + temporário para trás (#13738). O teste mede a leitura.
     process.stdin.on('data', () => { release(); process.exit(0); });
   `], { stdio: ["pipe", "pipe", "pipe"] });
+  // #15434: o stderr do filho precisa ser drenado. No Windows o `rename` por cima de um
+  // arquivo que o pai está lendo falha com EPERM, e cada renovação de 1 ms que falha escreve
+  // uma linha `[timer-lock] renovação ... falhou` no stderr. Sem leitor, o pipe enche, o
+  // filho trava na escrita, não lê o pedido de liberação do stdin e o teste estoura 15 s.
+  child.stderr!.resume();
   try {
     await once(child.stdout, "data");
     let reads = 0;

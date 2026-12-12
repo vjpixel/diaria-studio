@@ -75,18 +75,29 @@ export interface HotmartDados {
   linhas: HotmartLinha[];
 }
 
-/** Inscrições por formulário e dia, já sem a tag de equipe. */
+/** Inscrições por formulário e dia, já sem a equipe (#15446: por origem). */
 export interface KitLinha {
   formId: number;
   dia: string;
+  /** Só as inscrições com origem de anúncio da Meta (o resultado que entra no custo). */
   inscricoes: number;
+  /** O resto do form (diar.ia.br, perfil, grupo, indicação, sem UTM): fora do custo. */
+  organicas: number;
 }
+
+/**
+ * Critério da contagem de `KitLinha.inscricoes`. Snapshot gravado antes do
+ * #15446 (sem o campo) contava o form inteiro como resultado: o parse o
+ * descarta, e o painel mostra "sem coleta" até o próximo "Atualizar agora".
+ */
+export const KIT_CRITERIO = "origem-anuncio" as const;
 
 export interface KitDados {
   de: string;
   ate: string;
+  criterio: typeof KIT_CRITERIO;
   linhas: KitLinha[];
-  /** Inscritos descontados por terem a tag de equipe. */
+  /** Inscritos descontados por serem da equipe (tag ou `kit.equipe_ids`). */
   equipeDescontada: number;
 }
 
@@ -229,8 +240,8 @@ function parseHotmartLinha(x: unknown): HotmartLinha | null {
 }
 
 function parseKitLinha(x: unknown): KitLinha | null {
-  if (!isObj(x) || !isNum(x.formId) || !isDia(x.dia) || !isNum(x.inscricoes)) return null;
-  return { formId: x.formId, dia: x.dia, inscricoes: x.inscricoes };
+  if (!isObj(x) || !isNum(x.formId) || !isDia(x.dia) || !isNum(x.inscricoes) || !isNum(x.organicas)) return null;
+  return { formId: x.formId, dia: x.dia, inscricoes: x.inscricoes, organicas: x.organicas };
 }
 
 function parseLinhas<L>(v: unknown, parse: (x: unknown) => L | null): L[] | null {
@@ -273,9 +284,11 @@ export function parseSnapshot(raw: unknown): AnunciosSnapshot | null {
       return linhas && isDia(d.de) && isDia(d.ate) ? { de: d.de, ate: d.ate, linhas } : null;
     }),
     kit: parseSecao<KitDados>(raw.kit, (d) => {
+      // Sem o critério do #15446, `inscricoes` é o form inteiro: não serve como resultado.
+      if (d.criterio !== KIT_CRITERIO) return null;
       const linhas = parseLinhas(d.linhas, parseKitLinha);
       return linhas && isDia(d.de) && isDia(d.ate)
-        ? { de: d.de, ate: d.ate, linhas, equipeDescontada: isNum(d.equipeDescontada) ? d.equipeDescontada : 0 }
+        ? { de: d.de, ate: d.ate, criterio: KIT_CRITERIO, linhas, equipeDescontada: isNum(d.equipeDescontada) ? d.equipeDescontada : 0 }
         : null;
     }),
     anuncios: parseSecao<AnunciosDados>(raw.anuncios, (d) => {

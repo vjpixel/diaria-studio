@@ -129,7 +129,7 @@ function snapshotFixture(): AnunciosSnapshot {
     },
     kit: {
       ok: true,
-      dados: { de: "2026-11-13", ate: "2026-12-12", linhas: [{ formId: 777, dia: "2026-12-11", inscricoes: 120 }], equipeDescontada: 2 },
+      dados: { de: "2026-11-13", ate: "2026-12-12", criterio: "origem-anuncio", linhas: [{ formId: 777, dia: "2026-12-11", inscricoes: 120, organicas: 0 }], equipeDescontada: 2 },
     },
   };
   return mesclarColeta(null, coleta, "2026-12-12T12:41:00Z");
@@ -263,21 +263,22 @@ describe("anuncios-coleta (#15349)", () => {
   });
 
   it("agregarInscricoes desconta a equipe e agrupa por dia de Brasília", () => {
+    const meta = { referrer_utm_parameters: { source: "meta", medium: "paid" } };
     const r = agregarInscricoes(
       777,
       [
-        { email_address: "a@x.com", added_at: "2026-12-11T02:30:00Z" }, // 10/12 23h30 em Brasília
-        { email_address: "b@x.com", added_at: "2026-12-11T15:00:00Z" },
-        { email_address: "Equipe@X.com", added_at: "2026-12-11T15:00:00Z" },
-        { email_address: "c@x.com", created_at: "2026-12-11T16:00:00Z" },
-        { email_address: "d@x.com", added_at: "2026-10-01T16:00:00Z" },
+        { email_address: "a@x.com", added_at: "2026-12-11T02:30:00Z", ...meta }, // 10/12 23h30 em Brasília
+        { email_address: "b@x.com", added_at: "2026-12-11T15:00:00Z", ...meta },
+        { email_address: "Equipe@X.com", added_at: "2026-12-11T15:00:00Z", ...meta },
+        { email_address: "c@x.com", created_at: "2026-12-11T16:00:00Z", ...meta },
+        { email_address: "d@x.com", added_at: "2026-10-01T16:00:00Z", ...meta },
       ],
-      new Set(["equipe@x.com"]),
+      { emails: new Set(["equipe@x.com"]), ids: new Set() },
       { de: "2026-12-01", ate: "2026-12-12" },
     );
     assert.deepEqual(r.linhas, [
-      { formId: 777, dia: "2026-12-10", inscricoes: 1 },
-      { formId: 777, dia: "2026-12-11", inscricoes: 2 },
+      { formId: 777, dia: "2026-12-10", inscricoes: 1, organicas: 0 },
+      { formId: 777, dia: "2026-12-11", inscricoes: 2, organicas: 0 },
     ]);
     assert.equal(r.equipeDescontada, 1);
   });
@@ -327,7 +328,7 @@ describe("anuncios-coleta (#15349)", () => {
         },
       },
       kit: {
-        listarFormulario: async () => [{ email_address: "a@x.com", added_at: "2026-12-11T15:00:00Z" }],
+        listarFormulario: async () => [{ email_address: "a@x.com", added_at: "2026-12-11T15:00:00Z", referrer_utm_parameters: { source: "instagram", medium: "paid" } }],
         listarEmailsDaTag: async () => [],
       },
     };

@@ -231,23 +231,43 @@ antes de contar com ele.
 ## Passo 5 — Instagram guiado (acima de 40 s)
 
 Só quando o item `instagram` do plano veio `guided`, e só na máquina Windows
-do editor (Claude in Chrome). Autora **@vjpixel** (a conta da automação de
-AULA e do Ads), com a @diar.ia.br em collab: o oposto da edição, que é feita
-pela @diar.ia.br. O `detail` do item guiado fala em @diar.ia.br autora e em
-`--confirm-instagram`: isso vale para a edição, não para a série; ignorar.
+do editor (Claude in Chrome). Autora e collabs saem do `instagram_author` e
+do `instagram_collab` do preset (hoje **@vjpixel**, a conta da automação de AULA e do Ads, com a
+@diar.ia.br em collab: o oposto da edição, que é feita pela @diar.ia.br). O
+`detail` do item guiado já traz a autora e os collabs do corte (#15406).
 O arquivo é a versão comprimida que o `--publish` gerou
-(`upload` do item, até 10 MB), nunca o original. Horário no futuro: agendar
-no Meta Business Suite para o horário do episódio; horário já chegado:
-postar no instagram.com. Legenda = a do `instagram` no `captionsFile`.
-Depois que o Reel estiver no ar, registrar:
+(`upload` do item, `_internal/*-short-instagram-chrome.mp4`, até 10 MB),
+nunca o original. Legenda = a do `instagram` no `captionsFile`.
+
+A rota é o próprio **instagram.com**, não o Meta Business Suite: o Business
+Suite do Chrome do editor só enxerga o portfólio da diar.ia.br e a página
+vjpixel responde "conteúdo indisponível" (#15406). As duas contas ficam
+logadas no mesmo Chrome:
+
+1. Mais > Trocar de conta > a autora do preset (**vjpixel**).
+2. Criar > Postar > `file_upload` do arquivo comprimido.
+3. Proporção **Original** (o padrão corta em 1:1), Avançar duas vezes.
+4. Legenda; Adicionar colaboradores > `diar.ia.br` (os collabs do preset) >
+   Concluir.
+5. Horário no futuro: **Programar conteúdo** ligado > data e hora do
+   episódio (campos Hours/Minutes) > **Programar**. Horário já chegado:
+   Compartilhar na hora.
+6. Conferir em `instagram.com/scheduled_content/` (visão semanal; "Próxima
+   semana" para datas seguintes).
+
+Não há `--mark` manual: o timer registra sozinho depois do horário (#15411).
+O `Diaria-Shorts-Cortes` lê as mídias da conta autora e grava o único Reel
+com a legenda do corte a até 90 min do horário. Sem Reel 3 h depois, ou com
+mais de um candidato, ele alarma o editor com os candidatos, e aí o registro
+é à mão:
 
 ```bash
 npx tsx scripts/publish-shorts.ts --corte {slug} --mark instagram={URL do Reel}
 ```
 
-Agendado no Business Suite e ainda não no ar: relatar como pendente de
-registro, com o horário. Fora da máquina Windows: deixar o passo ao editor
-com o arquivo e a legenda.
+Agendado e ainda não no ar: relatar como "o timer registra sozinho depois
+das {horário}". Fora da máquina Windows: deixar o passo ao editor com o
+arquivo e a legenda.
 
 ## Passo 6 — Fechamento
 
@@ -259,7 +279,33 @@ Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
 pendente), mais: comentário do YouTube a fixar no Studio, `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
-exports já existem).
+exports já existem). O Instagram guiado agendado não tem URL antes do
+horário: a linha dele fica "agendado no instagram.com, o timer registra
+depois das {horário}" (o `Diaria-Shorts-Cortes` grava o Reel sozinho,
+#15411). `--mark instagram=URL` só vem depois do horário, e só se o timer
+alarmar (nenhum Reel ou mais de um candidato).
+
+## Capa: o 1º frame de cada versão (#15442)
+
+Sem `--cover`, o dry-run do Passo 2 extrai com ffmpeg o 1º frame de cada
+versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
+`04-youtube-short-capa.jpg` e o de cada destino com vídeo próprio em
+`04-youtube-short-capa--{destino}.jpg`, com a origem em
+`_internal/04-youtube-short-capa.first-frame.json`. Cada rede recebe o 1º
+frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
+(`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`).
+X e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
+é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
+
+Premissa do YouTube: o 1º frame basta. O Short sobe sem a capa posta na
+frente do vídeo (ele já começa nela) e o Passo B3a (capa vertical pelo Studio
+web) não vale para a série.
+
+Conferir no JSON do dry-run o `corte_cover` (`origin` e uma entrada por
+versão) e repetir no gate os `[aviso]` de 1º frame não extraído: falha do
+ffmpeg não derruba nada, a rede sai com o frame automático. Corte que já tem
+"pode publicar" não ganha capa nova sem vídeo novo (a capa entra na
+autorização).
 
 ## Fora do escopo
 
@@ -267,8 +313,9 @@ exports já existem).
   (episódios 1 e 2 da "IA em 1 minuto" saíram sem eles). Para incluir, o
   editor pede e o `destinos` de `vertical_por_rede` (ou da série) muda (X e TikTok seguem pela Buffer, Passo B5b do
   reference).
-- Capa: os episódios saem com o frame automático. Capa própria segue a regra
-  do corte avulso (`gen-youtube-thumb.ts --short-cover`, `--cover` no Passo 2).
+- Capa própria: segue a regra do corte avulso (`gen-youtube-thumb.ts
+  --short-cover`, `--cover` no Passo 2), e o `--cover` tem precedência sobre o
+  1º frame (seção "Capa" acima).
 - Trocar texto já agendado ou no ar, cancelar ou reagendar: `--update-scheduled`,
   `--update-published`, `--cancel`, `--reschedule` do `publish-shorts.ts --corte`
   (reference, mesma seção).

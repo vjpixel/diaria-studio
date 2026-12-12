@@ -10,8 +10,9 @@
  * Resultado que vale (corpo da issue, seção 2):
  *   - produto pago (`venda_hotmart`): venda aprovada na Hotmart com origem
  *     Meta (`src`), descontada transação reembolsada;
- *   - aula gratuita (`inscricao_kit`): inscrição no formulário do Kit sem a
- *     tag de equipe.
+ *   - aula gratuita (`inscricao_kit`): inscrição no formulário do Kit com
+ *     origem de anúncio da Meta (UTM, #15446), sem a equipe. As orgânicas
+ *     aparecem à parte (`ResumoProduto.formKit`), fora do custo.
  */
 import { campanhaDoProduto, type ProdutoAnuncio } from "./anuncios-produtos-config.ts";
 import type { AnunciosSnapshot, FonteAnuncios, SecaoSnapshot } from "./anuncios-snapshot.ts";
@@ -30,6 +31,49 @@ export const PERIODO_PADRAO: PeriodoId = "7d";
 /** @pure */
 export function parsePeriodoId(v: string | null | undefined): PeriodoId {
   return PERIODOS.some((p) => p.id === v) ? (v as PeriodoId) : PERIODO_PADRAO;
+}
+
+/** Valor do dropdown de produto que mostra todos (#15444). Também o default. */
+export const PRODUTO_TODOS = "todos";
+
+export interface FiltroProduto<T> {
+  /** Produtos que a página mostra: todos, ou só o escolhido. */
+  produtos: T[];
+  /** Id do produto escolhido; `null` em "Todos" (inclusive quando o id da URL não existe). */
+  selecionado: string | null;
+  /** Aviso quando o id da URL não bate com nenhum produto; `null` nos outros casos. */
+  aviso: string | null;
+}
+
+/**
+ * Filtro do dropdown de produto (#15444): `?produto=<id>` restringe a página
+ * a um produto. Ausente, vazio ou "todos" mostra todos; id desconhecido cai
+ * em "Todos" com aviso, sem quebrar a página. Só filtra o que já está na
+ * configuração: nenhuma coleta. @pure
+ */
+export function filtrarProdutos<T extends { id: string }>(produtos: readonly T[], id: string | null | undefined): FiltroProduto<T> {
+  const pedido = id?.trim() ?? "";
+  if (!pedido || pedido === PRODUTO_TODOS) return { produtos: [...produtos], selecionado: null, aviso: null };
+  const achado = produtos.find((p) => p.id === pedido);
+  if (achado) return { produtos: [achado], selecionado: achado.id, aviso: null };
+  return {
+    produtos: [...produtos],
+    selecionado: null,
+    aviso: `produto "${pedido}" não existe em data/anuncios/produtos.json; mostrando todos`,
+  };
+}
+
+/**
+ * Query string do painel, compondo `fresh`, `periodo` e `produto` (#15444).
+ * Produto `null` (Todos) fica fora da URL. Devolve o texto cru (com `&`),
+ * para o chamador escapar ao pôr em atributo HTML. @pure
+ */
+export function queryDoPainel(o: { periodo: PeriodoId; produto: string | null; fresh?: boolean }): string {
+  const partes: string[] = [];
+  if (o.fresh) partes.push("fresh=1");
+  partes.push(`periodo=${encodeURIComponent(o.periodo)}`);
+  if (o.produto) partes.push(`produto=${encodeURIComponent(o.produto)}`);
+  return `?${partes.join("&")}`;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,7 +109,7 @@ export function resolverPeriodo(id: PeriodoId, produto: Pick<ProdutoAnuncio, "te
 
 export type OrigemVenda = "meta" | "newsletter" | "linkedin" | "outros" | "sem_origem";
 
-const ORIGENS_META = new Set(["meta", "facebook", "instagram", "fb", "ig", "meta-ads", "facebook-ads"]);
+export const ORIGENS_META: ReadonlySet<string> = new Set(["meta", "facebook", "instagram", "fb", "ig", "meta-ads", "facebook-ads"]);
 const ORIGENS_NEWSLETTER = new Set(["newsletter", "diaria", "diar.ia.br", "kit", "email", "e-mail"]);
 
 /**
@@ -135,6 +179,8 @@ export interface ResumoProduto {
   /** Campanhas da Meta que entraram pela regra do produto, no período. */
   campanhas: string[];
   teste: ProgressoTeste | null;
+  /** Só em `inscricao_kit` (#15446): o form inteiro no período, separado por origem. */
+  formKit: { total: number; anuncio: number; organicas: number } | null;
   avisos: string[];
 }
 
@@ -157,7 +203,11 @@ function gastoNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: 
 }
 
 /** Resultados que valem do produto no período; `null` sem a fonte. @pure */
-export function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: { de: string; ate: string }): { n: number; srcQuebrado: number } | null {
+export function resultadosNoPeriodo(
+  produto: ProdutoAnuncio,
+  snapshot: AnunciosSnapshot,
+  p: { de: string; ate: string },
+): { n: number; srcQuebrado: number; organicas: number } | null {
   if (produto.hotmart) {
     const dados = snapshot.hotmart.dados;
     if (!dados) return null;
@@ -171,15 +221,20 @@ export function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosS
       if (c.quebrado) srcQuebrado += l.vendas;
       if (c.origem === "meta") n += l.vendas;
     }
-    return { n, srcQuebrado };
+    return { n, srcQuebrado, organicas: 0 };
   }
   if (produto.kit) {
     const dados = snapshot.kit.dados;
     if (!dados) return null;
     const formId = produto.kit.formId;
     let n = 0;
-    for (const l of dados.linhas) if (l.formId === formId && dentro(l.dia, p)) n += l.inscricoes;
-    return { n, srcQuebrado: 0 };
+    let organicas = 0;
+    for (const l of dados.linhas) {
+      if (l.formId !== formId || !dentro(l.dia, p)) continue;
+      n += l.inscricoes;
+      organicas += l.organicas;
+    }
+    return { n, srcQuebrado: 0, organicas };
   }
   return null;
 }
@@ -202,6 +257,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
   let gasto: number | null = null;
   let resultados: number | null = null;
   let campanhas: string[] = [];
+  let formKit: ResumoProduto["formKit"] = null;
   if (!periodo) {
     avisos.push("produto sem teste ativo configurado (teste.inicio): escolha outro período");
   } else {
@@ -215,6 +271,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
     const r = resultadosNoPeriodo(produto, snapshot, periodo);
     if (r) {
       resultados = r.n;
+      if (produto.kit) formKit = { total: r.n + r.organicas, anuncio: r.n, organicas: r.organicas };
       if (r.srcQuebrado > 0) avisos.push(`${r.srcQuebrado} venda(s) com src quebrado por "&amp;" (contadas pelo trecho antes do &)`);
       const fonte = fonteDoResultado(produto);
       const cob = coberturaCurta(snapshot[fonte], periodo);
@@ -234,6 +291,7 @@ export function resumirProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnapsh
     faixa: faixaDoCusto(gasto, resultados, produto.metaCpr, produto.tetoCpr),
     campanhas,
     teste: progressoDoTeste(produto, snapshot, hoje),
+    formKit,
     avisos,
   };
 }
