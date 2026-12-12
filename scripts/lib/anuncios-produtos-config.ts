@@ -37,7 +37,7 @@
  *       "id": "aula-delegue-claude",
  *       "nome": "Aula Delegue ao Claude (17/12)",
  *       "resultado": "inscricao_kit",
- *       "kit": { "form_id": 9876543, "tag_equipe_id": 1234567 },
+ *       "kit": { "form_id": 9876543, "tag_equipe_id": 1234567, "equipe_ids": [111, 222] },
  *       "campanhas": { "prefixo_nome": "Delegue ao Claude" },
  *       "meta_cpr": 3.08, "teto_cpr": 5,
  *       "estrutura": "B",
@@ -83,7 +83,7 @@ export interface ProdutoAnuncio {
   /** Só em `venda_hotmart`. `ofertas` vazio = qualquer oferta do produto. */
   hotmart: { produtoId: number; ofertas: string[] } | null;
   /** Só em `inscricao_kit`. */
-  kit: { formId: number; tagEquipeId: number | null } | null;
+  kit: { formId: number; tagEquipeId: number | null; equipeIds: number[] } | null;
   campanhas: { prefixoNome: string | null; incluir: string[]; excluir: string[] };
   conversaoMeta: string | null;
   /** Meta de custo por resultado (R$). */
@@ -143,6 +143,25 @@ function listaDeIds(v: unknown): string[] {
   return out;
 }
 
+/**
+ * `kit.equipe_ids` (#15446): ids do Kit da equipe, os mesmos da linha
+ * `EQUIPE = {...}` do `relatorio_quiz.py` que `aula-delegue.ts` lê. Ausente =
+ * lista vazia; aceita número ou texto numérico; qualquer outro item invalida
+ * a lista (`null`), para um id digitado errado não sumir em silêncio. @pure
+ */
+function idsDoKit(v: unknown): number[] | null {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) return null;
+  const out: number[] = [];
+  for (const x of v) {
+    const n = typeof x === "string" && /^\d+$/.test(x.trim()) ? Number(x.trim()) : x;
+    const id = inteiroPositivo(n);
+    if (id === null) return null;
+    out.push(id);
+  }
+  return out;
+}
+
 const ACTION_TYPE_RE = /^[a-z0-9_.]{1,100}$/i;
 
 function actionType(v: unknown): string | null {
@@ -180,7 +199,9 @@ export function parseProduto(raw: unknown, indice: number): { ok: true; produto:
     const k = isObj(raw.kit) ? raw.kit : null;
     const formId = k ? inteiroPositivo(k.form_id) : null;
     if (!formId) return { ok: false, motivo: `${onde} (${id}): inscricao_kit exige kit.form_id (inteiro)` };
-    kit = { formId, tagEquipeId: k ? inteiroPositivo(k.tag_equipe_id) : null };
+    const equipeIds = idsDoKit(k?.equipe_ids);
+    if (!equipeIds) return { ok: false, motivo: `${onde} (${id}): kit.equipe_ids deve ser lista de ids numéricos do Kit` };
+    kit = { formId, tagEquipeId: k ? inteiroPositivo(k.tag_equipe_id) : null, equipeIds };
   }
 
   const c = isObj(raw.campanhas) ? raw.campanhas : {};
