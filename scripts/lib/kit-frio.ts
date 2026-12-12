@@ -353,6 +353,13 @@ export interface SemanalFrioVigiaInput {
   gmailOpenRatesBefore: readonly number[];
   /** Idem, DEPOIS da 1ª semanal. */
   gmailOpenRatesAfter: readonly number[];
+  /**
+   * #15403 — broadcast da semanal madura mais recente cuja reclamação o editor
+   * já avaliou ao retomar (`acknowledged_broadcast_id`). Presente ⇒ a
+   * reclamação dessa semanal não é medida (o caller passa `semanalDelivered: 0`)
+   * e o motivo vira nota; só uma semanal NOVA volta a pausar por reclamação.
+   */
+  semanalAcknowledgedBroadcastId?: number;
 }
 
 export type SemanalFrioVigiaVerdict = { pause: false; notes: string[] } | { pause: true; reasons: string[] };
@@ -371,6 +378,11 @@ export function decideSemanalFrioVigia(input: SemanalFrioVigiaInput): SemanalFri
           `acima de ${(KIT_FRIO_VIGIA_MAX_COMPLAINT_RATE * 100).toFixed(1)}%`,
       );
     }
+  } else if (input.semanalAcknowledgedBroadcastId !== undefined) {
+    notes.push(
+      `reclamação da semanal ${input.semanalAcknowledgedBroadcastId} já avaliada pelo editor na retomada ` +
+        "(acknowledged_broadcast_id) — só uma semanal nova volta a pausar por reclamação",
+    );
   } else {
     notes.push("nenhuma semanal de frio madura ainda — reclamação não medida");
   }
@@ -406,13 +418,38 @@ export interface SemanalFrioPauseState {
   paused: boolean;
   since?: string;
   reasons?: string[];
+  /** #15403 — semanal madura cuja reclamação a vigia mediu quando pausou. */
+  broadcast_id?: number;
+  /**
+   * #15403 — semanal cuja reclamação o editor já avaliou ao retomar. A vigia
+   * não repausa pela reclamação DESSE broadcast; só por uma semanal nova (ou
+   * pela queda no Gmail, que não é de um broadcast só).
+   */
+  acknowledged_broadcast_id?: number;
 }
+
+/**
+ * Pura (#15403) — semanal cuja reclamação já foi avaliada na retomada.
+ * `acknowledged_broadcast_id` explícito vale sempre; sem ele, um arquivo com
+ * `paused: false` que ainda traz o `broadcast_id` gravado pela vigia (o
+ * editor só trocou `paused` pra `false`) conta como reconhecimento desse
+ * broadcast. Pausado, ilegível ou sem id ⇒ `undefined`.
+ */
+export function acknowledgedSemanalBroadcastId(s: SemanalFrioPauseState | undefined): number | undefined {
+  if (!s) return undefined;
+  if (s.acknowledged_broadcast_id !== undefined) return s.acknowledged_broadcast_id;
+  return s.paused ? undefined : s.broadcast_id;
+}
+
+const positiveIntOrUndefined = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
 
 /**
  * Pura — lê o estado de pausa. Arquivo ausente ⇒ não pausada. JSON ilegível
  * ou com shape inválido (não-objeto, `paused` ausente ou não-booleano) ⇒
- * PAUSADA (fail-safe: na dúvida, não envia a semanal). Retomar = apagar o
- * arquivo ou gravar `{"paused": false}`.
+ * PAUSADA (fail-safe: na dúvida, não envia a semanal). Retomar = gravar
+ * `{"paused": false, "acknowledged_broadcast_id": <id da semanal avaliada>}`
+ * (#15403): sem o ack, a vigia repausa na rodada seguinte pelo mesmo broadcast.
  */
 export function parseSemanalFrioPauseState(raw: string | null): SemanalFrioPauseState {
   if (raw === null || raw.trim() === "") return { paused: false };
@@ -425,12 +462,40 @@ export function parseSemanalFrioPauseState(raw: string | null): SemanalFrioPause
   if (typeof p !== "object" || p === null || Array.isArray(p) || typeof (p as { paused?: unknown }).paused !== "boolean") {
     return { paused: true, reasons: ["estado de pausa com formato inválido (fail-safe)"] };
   }
-  const o = p as { paused: boolean; since?: unknown; reasons?: unknown };
-  return {
+  const o = p as { paused: boolean; since?: unknown; reasons?: unknown; broadcast_id?: unknown; acknowledged_broadcast_id?: unknown };
+  const out: SemanalFrioPauseState = {
     paused: o.paused,
     since: typeof o.since === "string" ? o.since : undefined,
     reasons: Array.isArray(o.reasons) ? o.reasons.filter((r): r is string => typeof r === "string") : undefined,
   };
+  const bid = positiveIntOrUndefined(o.broadcast_id);
+  if (bid !== undefined) out.broadcast_id = bid;
+  const ack = positiveIntOrUndefined(o.acknowledged_broadcast_id);
+  if (ack !== undefined) out.acknowledged_broadcast_id = ack;
+  return out;
+}
+
+/**
+ * Pura (#15403) — corpo da issue de alarme da vigia. O caminho de retomada
+ * leva o id da semanal avaliada: apagar o arquivo ou gravar só
+ * `paused: false` sem `broadcast_id` faz a vigia repausar na rodada seguinte
+ * pelo mesmo broadcast.
+ */
+export function buildSemanalFrioVigiaAlarmBody(reasons: readonly string[], broadcastId: number | undefined): string {
+  const resume =
+    broadcastId !== undefined
+      ? "Pra retomar depois de investigar: gravar " +
+        `\`{"paused": false, "acknowledged_broadcast_id": ${broadcastId}}\` ` +
+        `(a semanal ${broadcastId} é a que a vigia mediu). A vigia deixa de pausar pela reclamação dessa semanal ` +
+        "e volta a pausar só com dado de uma semanal nova (ou queda no Gmail). " +
+        "Apagar o arquivo ou gravar só `{\"paused\": false}` NÃO basta: a rodada seguinte repausa pelo mesmo broadcast."
+      : "Pra retomar depois de investigar: gravar `{\"paused\": false}`. Esta pausa não veio da reclamação de uma " +
+        "semanal (veio da queda no Gmail): se a queda seguir, a rodada seguinte repausa.";
+  return (
+    "A vigia da semanal de frio (#11221) pausou o broadcast de segunda pra tag `frio`:\n\n" +
+    reasons.map((r) => `- ${r}`).join("\n") +
+    `\n\nEstado em \`data/kit-frio/semanal-pause.json\`. ${resume}`
+  );
 }
 
 // ── registro das semanais de frio ────────────────────────────────────────
