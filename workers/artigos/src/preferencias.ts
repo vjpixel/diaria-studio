@@ -20,18 +20,27 @@ import {
   APOIO_PREF_PAGE_PATH,
   buildPrefRecord,
   isApoioEmailKind,
+  isPrefDiariaAtiva,
   isUnsubstitutedPrefToken,
   isValidPrefTokenFormat,
   maskEmail,
   parsePrefRecord,
   prefRecordKvKey,
   prefTokenKvKey,
+  visibleApoioEmailKinds,
   type ApoioEmailKind,
 } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 import { renderPreferenciasErroPage, renderPreferenciasPage } from "./preferencias-page.ts";
 
 export interface PreferenciasEnv {
   POLL: KVNamespace;
+  /** #15389: `"1"` mostra a edição diária na página. Var do `wrangler.toml`,
+   *  ligada só depois que o segmento da diária exclui a tag de opt-out. */
+  PREF_DIARIA_ATIVA?: string;
+}
+
+function kindsFor(env: PreferenciasEnv): ApoioEmailKind[] {
+  return visibleApoioEmailKinds({ diariaAtiva: isPrefDiariaAtiva(env.PREF_DIARIA_ATIVA) });
 }
 
 function html(body: string, status = 200): Response {
@@ -90,6 +99,7 @@ export async function handlePreferenciasGet(request: Request, env: PreferenciasE
       optouts,
       actionPath: actionPath(resolved.token),
       salvo: false,
+      kinds: kindsFor(env),
     }),
   );
 }
@@ -117,7 +127,10 @@ export async function handlePreferenciasPost(
   // #14679 item 6: o opt-out é "mostrados menos marcados". Formulário sem o
   // campo `mostrado` veio de uma página servida pelo Worker antigo: recusar e
   // pedir para recarregar, em vez de virar opt-out de caixa que a pessoa não viu.
-  const mostrados = form.getAll("mostrado");
+  // #15389: só conta como mostrada a caixa que esta versão do Worker serve —
+  // POST com `mostrado=diaria` com a diária oculta não grava opt-out dela.
+  const servidos: readonly string[] = kindsFor(env);
+  const mostrados = form.getAll("mostrado").filter((k): k is string => typeof k === "string" && servidos.includes(k));
   if (!mostrados.some(isApoioEmailKind)) {
     return html(
       renderPreferenciasErroPage("A página mudou desde que você a abriu. Recarregue o link e salve suas escolhas de novo."),
@@ -135,6 +148,7 @@ export async function handlePreferenciasPost(
       optouts: record.optouts,
       actionPath: actionPath(resolved.token),
       salvo: true,
+      kinds: kindsFor(env),
     }),
   );
 }

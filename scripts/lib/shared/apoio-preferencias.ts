@@ -50,10 +50,14 @@ import { normalizeEmail, sha256Hex } from "./voto-tema-core.ts";
 
 // ── os e-mails cobertos ───────────────────────────────────────────────────
 
-/** Ids estáveis dos e-mails do apoio que a pessoa pode deixar de receber. A
- *  edição diária fica fora de propósito: não é recompensa de apoio, e o
- *  descadastro dela é o normal do Kit. */
-export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica"] as const;
+/** Ids estáveis dos e-mails que a pessoa pode deixar de receber. A edição
+ *  diária entrou em 12/12/2026 (#15389, pedido do editor): o descadastro do
+ *  Kit tira a pessoa de TODOS os broadcasts, inclusive os do apoio, então sem
+ *  ela aqui quem apoia só pararia a diária perdendo a recompensa junto. A
+ *  página só a mostra com `PREF_DIARIA_ATIVA = "1"` no Worker
+ *  (`visibleApoioEmailKinds`), ligado depois que o segmento da diária passa a
+ *  excluir a tag de opt-out. */
+export const APOIO_EMAIL_KINDS = ["retrospectiva", "claude-semanal", "stack", "guia", "hora-pratica", "diaria"] as const;
 export type ApoioEmailKind = (typeof APOIO_EMAIL_KINDS)[number];
 
 export interface ApoioEmailKindInfo {
@@ -101,10 +105,34 @@ export const APOIO_EMAIL_KIND_INFO: Readonly<Record<ApoioEmailKind, ApoioEmailKi
     // hora-pratica`); o sync com `--publico hora-pratica` aplica o opt-out.
     syncScript: "scripts/sync-apoio-manual-de-bolso-tag-kit.ts",
   },
+  // #15389: a diária não sai por tag de audiência, sai para o segmento
+  // `kit.diaria_exclusion_segment`. O sync projeta o INVERSO das outras: a tag
+  // `apoio_preferencias.diaria.optout_tag` reúne quem pediu para não receber,
+  // e o segmento a exclui (editado no painel do Kit, como o `frio`).
+  diaria: {
+    label: "Edição diária",
+    descricao: "A newsletter de todo dia. Desmarcando, você para de receber a diária e continua recebendo os e-mails do apoio.",
+    syncScript: "scripts/sync-apoio-diaria-optout-tag-kit.ts",
+  },
 };
 
 export function isApoioEmailKind(v: unknown): v is ApoioEmailKind {
   return typeof v === "string" && (APOIO_EMAIL_KINDS as readonly string[]).includes(v);
+}
+
+/**
+ * Pure: os kinds que a página mostra. A diária só aparece com a entrega já
+ * respeitando a escolha (#15389): mostrá-la antes faria a pessoa desmarcar e
+ * continuar recebendo. Kind escondido nunca vira opt-out no POST
+ * (`buildPrefRecord` só considera os `mostrados`).
+ */
+export function visibleApoioEmailKinds(opts: { diariaAtiva: boolean }): ApoioEmailKind[] {
+  return APOIO_EMAIL_KINDS.filter((k) => k !== "diaria" || opts.diariaAtiva);
+}
+
+/** Pure: lê a var `PREF_DIARIA_ATIVA` do Worker; só `"1"` liga. */
+export function isPrefDiariaAtiva(raw: unknown): boolean {
+  return raw === "1";
 }
 
 // ── config do piloto ──────────────────────────────────────────────────────
@@ -116,6 +144,10 @@ export interface ApoioPreferenciasConfig {
   /** Níveis que recebem o link e podem gravar escolha. Ampliar o piloto =
    *  editar só esta lista. */
   pilotoNiveis: readonly ApoioNivel[];
+  /** #15389: a edição diária na central. `enabled` liga o sync da tag de
+   *  opt-out no Passo 3f do `brevo-diaria-run.ts`; só faz sentido com o
+   *  segmento da diária já excluindo `optoutTag` (editado no painel do Kit). */
+  diaria: { enabled: boolean; optoutTag: string };
 }
 
 export type ApoioPreferenciasConfigResult =
@@ -134,11 +166,13 @@ const CONFIG_PATH = "platform.config.json → apoio_preferencias";
  * @pure
  */
 export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasConfigResult {
-  if (raw === undefined || raw === null) return { ok: true, config: { enabled: false, pilotoNiveis: [] } };
+  if (raw === undefined || raw === null) {
+    return { ok: true, config: { enabled: false, pilotoNiveis: [], diaria: { enabled: false, optoutTag: DEFAULT_DIARIA_OPTOUT_TAG } } };
+  }
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, reason: `${CONFIG_PATH} precisa ser um objeto.` };
   }
-  const obj = raw as { enabled?: unknown; piloto_niveis?: unknown };
+  const obj = raw as { enabled?: unknown; piloto_niveis?: unknown; diaria?: unknown };
   if (obj.enabled !== undefined && typeof obj.enabled !== "boolean") {
     return { ok: false, reason: `${CONFIG_PATH}.enabled precisa ser true ou false.` };
   }
@@ -161,7 +195,37 @@ export function resolveApoioPreferenciasConfig(raw: unknown): ApoioPreferenciasC
   if (enabled && niveis.length === 0) {
     return { ok: false, reason: `${CONFIG_PATH}.enabled = true com piloto_niveis vazio: ninguém receberia o link.` };
   }
-  return { ok: true, config: { enabled, pilotoNiveis: niveis } };
+  const diaria = resolveDiariaBlock(obj.diaria, enabled);
+  if (!diaria.ok) return diaria;
+  return { ok: true, config: { enabled, pilotoNiveis: niveis, diaria: diaria.value } };
+}
+
+/** Tag do Kit que reúne quem não quer a diária (#15389). */
+export const DEFAULT_DIARIA_OPTOUT_TAG = "optout-diaria";
+
+function resolveDiariaBlock(
+  raw: unknown,
+  pilotoEnabled: boolean,
+): { ok: true; value: { enabled: boolean; optoutTag: string } } | { ok: false; reason: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: { enabled: false, optoutTag: DEFAULT_DIARIA_OPTOUT_TAG } };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: `${CONFIG_PATH}.diaria precisa ser um objeto.` };
+  }
+  const d = raw as { enabled?: unknown; optout_tag?: unknown };
+  if (d.enabled !== undefined && typeof d.enabled !== "boolean") {
+    return { ok: false, reason: `${CONFIG_PATH}.diaria.enabled precisa ser true ou false.` };
+  }
+  if (d.optout_tag !== undefined && (typeof d.optout_tag !== "string" || !d.optout_tag.trim())) {
+    return { ok: false, reason: `${CONFIG_PATH}.diaria.optout_tag precisa ser o nome de uma tag.` };
+  }
+  const enabled = d.enabled === true;
+  // Ligar a diária sem o piloto não tem efeito (o sync não lê o store com o
+  // piloto desligado) e esconde o engano: erro, nunca default.
+  if (enabled && !pilotoEnabled) {
+    return { ok: false, reason: `${CONFIG_PATH}.diaria.enabled = true com o piloto desligado (${CONFIG_PATH}.enabled = false).` };
+  }
+  const optoutTag = typeof d.optout_tag === "string" ? d.optout_tag.trim() : DEFAULT_DIARIA_OPTOUT_TAG;
+  return { ok: true, value: { enabled, optoutTag } };
 }
 
 /** Pure: o nível (valor cru do custom field `apoio_nivel`) está no piloto? */
