@@ -493,7 +493,10 @@ function restoreCorteAuthorizationAfterUpdateUnsafe(
   }
   const check = corteContentCheck(spec.publish_revoked_content, content, plan.destinations);
   if (check.kind !== "ok") return { restored: false, reason: `${check.reason}: dê o "pode publicar" explícito com --publish --confirm-publish` };
-  const next = withCortePublishAuthorization(spec, plan.destinations, withoutMissingDestinationVideos(content), nowIso);
+  // #15491: a duração do vídeo do Instagram aprovada antes da queda volta junto (o vídeo dele foi conferido acima).
+  const approvedIgDuration = plan.destinations.includes("instagram") ? spec.publish_revoked_content?.instagram_duration_seconds : undefined;
+  const restoredContent = { ...withoutMissingDestinationVideos(content), ...(approvedIgDuration !== undefined ? { instagram_duration_seconds: approvedIgDuration } : {}) };
+  const next = withCortePublishAuthorization(spec, plan.destinations, restoredContent, nowIso);
   if (next.changed) writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
   log(`[ok] corte "${spec.slug}": "pode publicar" regravado com o plano corrigido (destinos: ${plan.destinations.join(", ")})`);
   return { restored: true, destinations: plan.destinations };
