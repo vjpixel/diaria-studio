@@ -229,6 +229,45 @@ describe("#5995 (11/12) caminho 2 — título de anúncio vence type_hint=notici
     }
   });
 
+  // #15353: Office/events/rules/policies também são produto ou recurso; só
+  // excluem com contexto de não-produto.
+  it("#15353 'Microsoft launches Copilot features in Office' (oficial, hint noticia) → lancamento", () => {
+    const a = art("https://blogs.microsoft.com/blog/2026/12/01/copilot-office/", "Microsoft launches Copilot features in Office", "", "noticia");
+    assert.equal(hasTitleLaunchAnnouncement(a), true);
+    const r = categorizeWithRule(a);
+    assert.equal(r.rule, "lancamento-title-over-type-hint");
+    assert.equal(categoryToBucket(r.category), "lancamento");
+  });
+
+  it("#15353 recurso de produto com events/rules/policies/Office conta como anúncio", () => {
+    for (const t of [
+      "New Google Calendar events features for teams",
+      "Google launches custom rules in Gmail",
+      "Microsoft rolls out access policies for Copilot agents",
+      "Microsoft launches new Office apps for Mac",
+      "Microsoft unveils Office Agent",
+      "Google lança regras personalizadas no Gmail",
+    ]) {
+      assert.equal(hasTitleLaunchAnnouncement(art("https://blog.google/x", t, "", "noticia")), true, t);
+    }
+  });
+
+  it("#15353 escritório, evento, regulação e política de uso seguem fora", () => {
+    for (const t of [
+      "Anthropic opens Seoul office and announces new partnerships across the Korean AI ecosystem",
+      "OpenAI launches Tokyo office",
+      "Google launches new office in Lisbon",
+      "NVIDIA Unveils New Offices in Taiwan",
+      "Google launches AI events for small businesses",
+      "New rules for AI models in the EU: what we are doing",
+      "OpenAI launches new AI policy for elections",
+      "OpenAI lança políticas de uso",
+      "Google lança eventos de IA para estudantes",
+    ]) {
+      assert.equal(hasTitleLaunchAnnouncement(art("https://blog.google/x", t, "", "noticia")), false, t);
+    }
+  });
+
   it("type_hint=noticia sem título de anúncio segue lancamento-type-hint-noticia", () => {
     const a = art(
       "https://www.anthropic.com/news/position-open-weights-models",

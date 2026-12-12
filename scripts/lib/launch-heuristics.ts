@@ -1002,7 +1002,55 @@ const TITLE_NEW_FEATURE_RE =
  * models in the EU" casava `TITLE_NEW_FEATURE_RE` pelo "models").
  */
 const TITLE_NON_PRODUCT_NOUN_RE =
-  /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academ(?:y|ies)|academias?|offices?|escrit[óo]rios?|partnerships?|parcerias?|alliances?|alian[çc]as?|funds?|fundos?|competitions?|challenges?|summits?|conferences?|events?|pilots?|pilotos?|rules?|regras?|polic(?:y|ies)|pol[íi]ticas?)\b/i;
+  /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academ(?:y|ies)|academias?|escrit[óo]rios?|partnerships?|parcerias?|alliances?|alian[çc]as?|funds?|fundos?|competitions?|challenges?|summits?|conferences?|pilots?|pilotos?)\b/i;
+
+/**
+ * #15353: "office", "events", "rules" e "policies" também são nome ou recurso
+ * de produto ("Copilot features in Office", "Calendar events", "custom rules").
+ * Por isso não entram na lista incondicional acima; cada um só exclui com
+ * contexto de não-produto.
+ *
+ * Escritório: verbo de abertura/expansão ou "new/first" até 2 palavras antes
+ * (sem preposição no meio, para "launches Copilot features in Office" não
+ * casar) ou "office in/at" depois ("new office in Lisbon"). Seguido de
+ * substantivo de produto ("Office apps", "Office Agent", "Office 365") nunca é
+ * escritório.
+ */
+const TITLE_OFFICE_PLACE_RE =
+  /\b(?:open(?:s|ed|ing)?|inaugurat\w*|expand(?:s|ed|ing)?|launch(?:es|ed)|new|first)\s+(?:(?!(?:in|to|for|with|across|into)\b)\S+\s+){0,2}?offices?\b(?!\s+(?:apps?|suite|365|add-?ins?|features?|users?|documents?|files?|agents?|copilot|ai|integrations?|for\s+(?:mac|windows|web|ios|android)|on\s+the\s+web|web|mobile|desktop)\b)|\boffices?\s+(?:in|at)\s+(?!(?:the\s+)?(?:web|browser|app|cloud)\b)/i;
+
+/**
+ * Eventos, regras e políticas: excluem como antes (evento presencial, regulação,
+ * política de uso), salvo quando um modificador de produto vem colado antes
+ * ("Calendar events", "custom rules", "access policies") ou, em português,
+ * logo depois ("regras personalizadas", "eventos da agenda").
+ */
+const TITLE_AMBIGUOUS_NON_PRODUCT_RE =
+  /\b(events?|rules?|polic(?:y|ies)|eventos?|regras?|pol[íi]ticas?)\b/gi;
+const TITLE_PRODUCT_MODIFIER_BEFORE_RE =
+  /\b(?:calendar|custom|automation|automated|filter(?:ing)?|firewall|routing|alert(?:ing)?|webhook|analytics|tracking|conditional|access|retention|workflow|api|sharing|dlp)\s+$/i;
+const TITLE_PRODUCT_MODIFIER_AFTER_RE =
+  /^\s+(?:personalizad[ao]s?|customizad[ao]s?|de\s+(?:automa[çc][ãa]o|filtro|firewall|acesso|reten[çc][ãa]o|compartilhamento)|d[aeo]\s+(?:agenda|calend[áa]rio))\b/i;
+
+function hasAmbiguousNonProductNoun(title: string): boolean {
+  for (const m of title.matchAll(TITLE_AMBIGUOUS_NON_PRODUCT_RE)) {
+    const start = m.index ?? 0;
+    const before = title.slice(0, start);
+    const after = title.slice(start + m[0].length);
+    if (TITLE_PRODUCT_MODIFIER_BEFORE_RE.test(before)) continue;
+    if (TITLE_PRODUCT_MODIFIER_AFTER_RE.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
+function isNonProductTitle(title: string): boolean {
+  return (
+    TITLE_NON_PRODUCT_NOUN_RE.test(title) ||
+    TITLE_OFFICE_PLACE_RE.test(title) ||
+    hasAmbiguousNonProductNoun(title)
+  );
+}
 
 /**
  * #15344 / #1759: expansão regional de produto que já existe ("Gemini is
@@ -1016,7 +1064,7 @@ const TITLE_REGIONAL_EXPANSION_RE =
 export function hasTitleLaunchAnnouncement(article: Article): boolean {
   const title = article.title ?? "";
   if (!title.trim()) return false;
-  if (TITLE_NON_PRODUCT_NOUN_RE.test(title)) return false;
+  if (isNonProductTitle(title)) return false;
   if (TITLE_REGIONAL_EXPANSION_RE.test(title)) return false;
   return TITLE_LAUNCH_ANNOUNCEMENT_RE.test(title) || TITLE_NEW_FEATURE_RE.test(title);
 }
