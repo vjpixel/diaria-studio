@@ -107,12 +107,13 @@ describe("#15461 timer do corte: entrada cancelada segue pendente", () => {
 
   it("passadas 3 h, destino fora do timer (youtube_shorts agendado pela API) cancelado e não republicado: alarme unregistered", () => {
     const d = decideCorteTimerRun({ config: CFG_TIMER, spec: SPEC, registryRaws: input([registry("youtube_shorts", ["linkedin_profile", "instagram", "threads_profile"])]).registryRaws, now: new Date(AT + MAX_FIRE_LATENESS_MS + H) });
+    if (d.kind === "wait") assert.fail(d.reason);
     assert.ok(d.alarms?.some((a) => a.destination === "youtube_shorts" && a.key === "unregistered"), JSON.stringify(d));
   });
 
   it("tudo republicado: nada pendente e nenhum alarme", () => {
     const d = decideCorteTimerRun({ config: CFG_TIMER, spec: SPEC, registryRaws: input([republished(["youtube_shorts", "instagram", "threads_profile", "linkedin_profile"])]).registryRaws, now: new Date(AT + MAX_FIRE_LATENESS_MS + H) });
-    assert.equal(d.kind, "skip");
+    if (d.kind !== "skip") assert.fail(d.kind);
     assert.equal(d.alarms, undefined);
   });
 });
