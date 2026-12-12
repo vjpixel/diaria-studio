@@ -2,8 +2,9 @@
 // Mesma medição da página do Conteúdo Autêntico (produto/conteudo-autentico/b/script.js):
 // os parâmetros da visita seguem para o checkout da Hotmart (src/sck mostram a origem da venda;
 // fbclid deixa o pixel do checkout reconhecer o clique no anúncio). Eventos com prefixo DelegueTurma.
+// Produto 9237893 na Hotmart (Evento Online, oferta padrão de R$ 297, até 12x com juros do comprador).
 
-const CHECKOUT_URL = "";
+const CHECKOUT_URL = "https://pay.hotmart.com/F108929669M";
 
 const internalMode = window.__DIA_INTERNO__ === true;
 const TRACKING_PARAMS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "fbclid", "gclid"];
