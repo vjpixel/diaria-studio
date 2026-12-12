@@ -571,7 +571,8 @@ Task fora do systemd: `diaria-short-video-relacionado` (Neo, `5 6 * * 1-5`,
 | Diaria-Home-Meta-Check | daily 09:35 | armada | `scripts/home-meta-check.ts` | `home-meta-check/.meta-check.log` |  | G10 |
 | Diaria-Brevo-Diaria-Guardrail | interval 4h | armada | `scripts/check-brevo-diaria-guardrail.ts` | `brevo-diaria/.guardrail-check.log` |  | G5, G7, G10 |
 | Diaria-Clarice-Cohorts-Crawl | daily 21:00 | armada | `scripts/clarice-engagement-cohorts-v2.ts` | `clarice-subscribers/.cohorts-v2-crawl.log` |  | G8, G5, G10 |
-| Diaria-Clarice-Dashboard-Precompute | interval 1h | armada | `scripts/clarice-dashboard-precompute.ts` | `clarice-dashboard/.precompute.log` |  | G10 (conferido no script: só faz `GET /` no Worker `clarice-dashboard`; não abre SQLite nem usa `brevo-rate-state.json`, as chamadas à Brevo correm dentro do Worker) |
+| Diaria-Clarice-Dashboard-Precompute | daily 11:00 | armada | `scripts/clarice-dashboard-precompute.ts` | `clarice-dashboard/.precompute.log` |  | G10 (conferido no script: só faz `GET /` no Worker `clarice-dashboard`; não abre SQLite nem usa `brevo-rate-state.json`, as chamadas à Brevo correm dentro do Worker) |
+| Diaria-Clarice-Dashboard-Precompute-Noite | daily 20:00 | armada | `scripts/clarice-dashboard-precompute.ts` | `clarice-dashboard/.precompute-noite.log` |  | G10 (mesmo script da linha acima, 2ª execução do dia, #15350) |
 | Diaria-Clarice-Backfill-Campaigns | daily 11:20 | armada | `scripts/clarice-backfill-campaigns.ts` | `clarice-dashboard/.backfill-campaigns.log` |  | G8, G5, G10 |
 | Diaria-Coupon-Clarice-Class | daily 11:25 | armada | `scripts/coupon-clarice-class.ts` | `clarice-dashboard/.coupon-clarice-class.log` | `clarice-subscribers/clarice-users.db` | G8, G5, G10 |
 | Diaria-Clarice-Guardrail-Alarm | interval 4h | armada | `scripts/clarice-guardrail-alarm.ts` | `clarice-subscribers/.guardrail-alarm.log` |  | G8, G5, G10 |
