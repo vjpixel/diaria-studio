@@ -84,6 +84,20 @@ describe("#13742 cutEdgeWordNotes: as bordas da 261119", () => {
     assert.equal(cutEdgeWordNotes(e, [w(" ", 1, 2)]), null);
   });
 
+  it("sem o transcript completo (só palavras de janela de borda), borda fora das janelas não é ruído: null", () => {
+    const e = [edge(3, 204.2, 209.53, { out: true })];
+    const soDeJanela = [w("longe", 500, 500.4)];
+    assert.equal(cutEdgeWordNotes(e, soDeJanela, false), null);
+    assert.equal(cutEdgeWordNotes(e, soDeJanela, true)?.[0].noise, true);
+  });
+
+  it("entrada sem palavra antes do corte (só depois) é ruído, word null", () => {
+    const [n] = cutEdgeWordNotes([edge(2, 100, 110, { in: true })], [w("depois", 100.5, 101)])!;
+    assert.equal(n.edge, "in");
+    assert.equal(n.word, null);
+    assert.equal(n.noise, true);
+  });
+
   it("o texto diz que o veredito não muda, e nomeia a palavra mais perto", () => {
     const [ruido, fala] = cutEdgeWordNotes([edge(3, 204.2, 209.53, { out: true }, -33.6), edge(7, 1474.4, 1480.77, { in: true })], words)!;
     const t1 = cutEdgeWordNoteText(ruido, clock);

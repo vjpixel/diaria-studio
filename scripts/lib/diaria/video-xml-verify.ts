@@ -772,10 +772,13 @@ export interface CutEdgeWordNote {
  * Uma nota por borda com SOM CORTADO (`cutIn`/`cutOut`), na ordem dos clipes.
  * Sem palavra nenhuma na lista (transcript ausente), `null`: sem transcrição
  * não dá para dizer que não há fala perto, e nenhuma borda vira "provável
- * ruído" por falta de dado.
+ * ruído" por falta de dado. `fullTranscript` (default `true`) diz se o
+ * `transcript.json` completo foi carregado: sem ele só há as palavras das
+ * janelas do cache de retranscrição, e uma borda fora delas não tem fala "por
+ * falta de dado", não por ser ruído; então `null` também.
  */
-export function cutEdgeWordNotes(edges: readonly EdgeFinding[], words: ReadonlyArray<EdgeWord> | undefined): CutEdgeWordNote[] | null {
-  if (!words?.some((w) => w.text?.trim())) return null;
+export function cutEdgeWordNotes(edges: readonly EdgeFinding[], words: ReadonlyArray<EdgeWord> | undefined, fullTranscript = true): CutEdgeWordNote[] | null {
+  if (!fullTranscript || !words?.some((w) => w.text?.trim())) return null;
   const out: CutEdgeWordNote[] = [];
   for (const e of edges) {
     for (const edge of ["in", "out"] as const) {

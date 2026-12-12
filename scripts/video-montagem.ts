@@ -3326,7 +3326,7 @@ function cmdVerifyXml(ctx: Ctx, target: string | undefined, transcribe = true): 
     // #13194: acima só do limiar relativo, curta (estalo, respiro, ruído) ou sem abertura pelo build: aviso, nunca erro.
     for (const x of softEdgeWarnings(edges, clockTime)) console.error(`[aviso] verify-xml ${key}: ${x}`);
     // #13742: a palavra transcrita mais perto de fora de cada borda acusada; sem nenhuma no raio, provável ruído de fundo (o veredito não muda).
-    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words);
+    const cutWords = cutEdgeWordNotes(cut, edgeCtx.ctx.words, !!edgeWordsInput.transcript?.some((x) => x.text?.trim()));
     for (const x of cutWords ?? []) console.error(`[video-montagem] verify-xml ${key}: ${cutEdgeWordNoteText(x, clockTime)}`);
     let findings: ReviewFinding[] = [];
     if (transcribe && clips.length) {
