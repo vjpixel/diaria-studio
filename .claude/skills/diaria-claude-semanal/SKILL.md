@@ -1,6 +1,6 @@
 ---
 name: diaria-claude-semanal
-description: E-mail semanal "Claude na semana" (#14329) — coleta as atualizações oficiais do Claude da semana, escreve de 8 a 15 itens com resumo e como usar, valida e, com a aprovação do editor no gate, agenda o broadcast Kit para domingo 08:00 BRT (Conselho e Núcleo). Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
+description: E-mail semanal "Claude em Dia" (#14329/#15390) — coleta as atualizações oficiais do Claude da semana, escreve de 8 a 15 itens com resumo e como usar, valida e, com a aprovação do editor no gate, agenda o broadcast Kit para domingo 08:00 BRT (Conselho e Núcleo). Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
 disable-model-invocation: true
 ---
 
@@ -183,7 +183,7 @@ Igual à diária, sobre `02-draft.json` ({D}): este passo roda o humanizador e
 chama a Clarice; nenhum script faz isso sozinho.
 
 1. Humanizador, passe completo:
-   Skill("humanizador", "Leia {D}, humanize SÓ os campos intro, subject_options, subject e, em cada item de sections[].items, title, resumo e como_usar (passe completo), e salve no mesmo arquivo sem tocar week, id, url nem plano_gratuito (o trecho é cópia literal da fonte, #14538). Tetos: subject e cada subject_option até 52 caracteres; intro 320; title 120; resumo 2 a 3 frases e 480 caracteres; como_usar uma linha e 220 caracteres. Sem markdown, sem URL, sem emoji, sem seta, sem bajulação. Nomes de produto e de recurso ficam como estão.")
+   Skill("humanizador", "Leia {D}, humanize SÓ os campos intro, subject_options, subject e, em cada item de sections[].items, title, resumo e como_usar (passe completo), e salve no mesmo arquivo sem tocar week, id, url nem plano_gratuito (o trecho é cópia literal da fonte, #14538). Tetos: subject e cada subject_option até 55 caracteres; intro 320; title 120; resumo 2 a 3 frases e 480 caracteres; como_usar uma linha e 220 caracteres. Sem markdown, sem URL, sem emoji, sem seta, sem bajulação. Nomes de produto e de recurso ficam como estão.")
 2. Clarice: `mcp__clarice__correct_text` sobre a intro, o assunto e o resumo e
    o "como usar" de cada item; filtrar com
    `npx tsx scripts/clarice-filter.ts --suggestions {S}.json --out {S}-filtrado.json`
@@ -242,7 +242,7 @@ chama a Clarice; nenhum script faz isso sozinho.
    `min_items`..`max_items`, ele vai ao gate como aviso, depois do Passo 2
    esgotado.
 4. Publicar a prévia como Artifact privado (`Artifact(file_path: "{abs do HTML}",
-   title: "Claude na semana {AAMMDD}", description: "Prévia do e-mail semanal do Claude", icon: "news")`;
+   title: "Claude em Dia {AAMMDD}", description: "Prévia do e-mail semanal do Claude", icon: "news")`;
    na 2ª rodada da mesma semana, republicar no mesmo arquivo). Sem a ferramenta
    (sessão sem Artifact): mostrar o `.txt` no chat.
 

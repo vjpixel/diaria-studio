@@ -33,9 +33,16 @@ export interface RenderedStackEmail {
   html: string;
 }
 
+/**
+ * Prefixo do assunto: o nome da recompensa (Atualiza AI), o mesmo que o
+ * apoiador vê na central de preferências e nos níveis de apoio (#15390). Antes
+ * era "Stack da semana: ", o nome do espaço no Circle.
+ */
+export const STACK_EMAIL_SUBJECT_PREFIX = "Atualiza AI: ";
+
 /** Pure: assunto. Prefixo diz por que o e-mail chegou (envio fora da cadência diária). */
 export function buildStackEmailSubject(title: string): string {
-  return `Stack da semana: ${title.replace(/\s+/g, " ").trim()}`;
+  return `${STACK_EMAIL_SUBJECT_PREFIX}${title.replace(/\s+/g, " ").trim()}`;
 }
 
 /**

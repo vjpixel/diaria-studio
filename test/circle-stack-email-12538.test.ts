@@ -102,7 +102,7 @@ describe("render do e-mail (#12538)", () => {
 
   it("e-mail: todo link com UTM é do canal e-mail (edição e vídeo), sem CTA de assinatura", () => {
     const e = renderStackEmail(selection());
-    assert.equal(e.subject, "Stack da semana: Modelo novo chega com preço menor");
+    assert.equal(e.subject, "Atualiza AI: Modelo novo chega com preço menor");
     assert.equal(e.previewText, "Exclusivo para apoiadores");
     assert.ok(!e.html.includes("Assine a diar.ia.br"));
     const utm = hrefs(e.html).filter((h) => h.includes("utm_"));
@@ -311,7 +311,7 @@ describe("publish-circle-stack-email-kit (#12538)", () => {
     assert.deepEqual(input.subscriber_filter, buildTagFilter(42));
     assert.equal(input.public, false);
     assert.equal(input.send_at, new Date(NOW.getTime() + STACK_EMAIL_SEND_DELAY_MIN * 60_000).toISOString());
-    assert.match(input.subject, /^Stack da semana: /);
+    assert.match(input.subject, /^Atualiza AI: /);
     const saved = record(paths);
     assert.equal(saved.status, "sent");
     assert.equal(saved.broadcastId, 901);
