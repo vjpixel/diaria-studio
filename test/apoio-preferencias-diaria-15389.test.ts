@@ -28,6 +28,7 @@ import { loadSyncOptOut, type PrefStoreDeps } from "../scripts/lib/apoio-prefere
 import { runKitApoioTagSync, type KitApoioTagSyncDeps } from "../scripts/lib/kit-apoio-tag-sync.ts";
 import type { KitTagMember } from "../scripts/lib/shared/kit-apoio-tag.ts";
 import { readApoioDiariaOptoutFlag, runBrevoDiaria, type ExecFn } from "../scripts/brevo-diaria-run.ts";
+import { runDailyApply } from "../scripts/brevo-diaria-daily-apply.ts";
 import { renderPreferenciasPage } from "../workers/artigos/src/preferencias-page.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -156,7 +157,7 @@ describe("#15389 — sync no modo inverso (a tag reúne quem não quer a diária
       tagName: "optout-diaria",
       niveis: ["patrono"],
       push: true,
-      forceBlastRadius: true,
+      // Sem force (review #15413): é o caminho de produção do Passo 3f.
       log: silent,
       optOut,
       optOutMode: "only",
@@ -173,7 +174,6 @@ describe("#15389 — sync no modo inverso (a tag reúne quem não quer a diária
       tagName: "optout-diaria",
       niveis: ["patrono"],
       push: true,
-      forceBlastRadius: true,
       log: silent,
       optOutMode: "only",
       deps: deps(piloto, [{ id: 1, email: "ana@x.com" }], reg),
@@ -220,6 +220,17 @@ describe("#15389 — Passo 3f do brevo-diaria-run", () => {
     assert.deepEqual(run(["--apply"], true).result.steps.find((s) => s.script === SCRIPT)!.args, ["--push"]);
   });
 
+  it("no apply roda ANTES dos passos duros da Brevo (abort deles não segura o opt-out)", () => {
+    const { calls } = run(["--apply"], true);
+    assert.equal(calls[0], SCRIPT);
+  });
+
+  it("falha do 3f avisa o efeito real, não o texto do pool Kit", () => {
+    const w = run(["--apply"], true, true).result.warnings.find((x) => /Passo 3f/.test(x))!;
+    assert.match(w, /desmarcou a diária/);
+    assert.doesNotMatch(w, /pool Kit/);
+  });
+
   it("desligado ou ausente: não roda", () => {
     assert.ok(!run(["--apply"], false).calls.includes(SCRIPT));
     assert.ok(!run(["--apply"], undefined).calls.includes(SCRIPT));
@@ -235,6 +246,58 @@ describe("#15389 — Passo 3f do brevo-diaria-run", () => {
     assert.equal(readApoioDiariaOptoutFlag(rootWithConfig({ enabled: true, piloto_niveis: ["patrono"], diaria: { enabled: true } })), true);
     assert.equal(readApoioDiariaOptoutFlag(rootWithConfig({ enabled: true, piloto_niveis: ["patrono"] })), false);
     assert.equal(readApoioDiariaOptoutFlag(rootWithConfig({ enabled: false, diaria: { enabled: true } })), true);
+  });
+
+  it("config ilegível também liga o passo (o erro aparece em vez de sumir)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pref-15389-"));
+    writeFileSync(join(dir, "platform.config.json"), "{ não é json");
+    assert.equal(readApoioDiariaOptoutFlag(dir), true);
+  });
+});
+
+describe("#15389 — kill switch da Brevo não desliga o opt-out da diária", () => {
+  const SCRIPT = "scripts/sync-apoio-diaria-optout-tag-kit.ts";
+  function deps(apoio: unknown, syncCode = 0) {
+    const calls: string[] = [];
+    const logs: string[] = [];
+    const exec: ExecFn = (s) => {
+      calls.push(s);
+      return { code: s === SCRIPT ? syncCode : 0, stdout: "", stderr: "" };
+    };
+    return {
+      calls,
+      logs,
+      d: {
+        exec,
+        now: () => new Date("2026-12-14T08:30:00Z"),
+        readMarker: () => null,
+        writeMarker: () => {},
+        readPlatformConfig: () => ({ brevo_diaria: { stage5_target_total: null }, apoio_preferencias: apoio }),
+        log: (m: string) => logs.push(m),
+      },
+    };
+  }
+  const ON = { enabled: true, piloto_niveis: ["patrono"], diaria: { enabled: true } };
+
+  it("com a diária ligada, o evaluate-only também roda o 3f", () => {
+    const { calls, d } = deps(ON);
+    const r = runDailyApply(d);
+    assert.equal(r.ran, "evaluate-only");
+    assert.ok(calls.includes(SCRIPT));
+    assert.equal(r.code, 0);
+  });
+
+  it("falha do 3f no evaluate-only vira aviso (exit 3), nunca 0 calado", () => {
+    const { d } = deps(ON, 2);
+    const r = runDailyApply(d);
+    assert.equal(r.code, 3);
+    assert.ok(r.warnings.some((w) => /Passo 3f/.test(w)));
+  });
+
+  it("com a diária desligada, o evaluate-only não roda o 3f", () => {
+    const { calls, d } = deps({ enabled: true, piloto_niveis: ["patrono"] });
+    runDailyApply(d);
+    assert.ok(!calls.includes(SCRIPT));
   });
 });
 

@@ -246,7 +246,12 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   const diff = diffTagMembership(desired.map((m) => m.email), current.map((m) => m.email));
   logDiff(diff, log);
 
-  const blast = evaluateTagBlastRadius(diff.toRemove.length, current.length, forceBlastRadius);
+  // #15389 (review da PR #15413): no modo "only" a tag é pequena (só quem saiu)
+  // e qualquer volta passa de 30% — o guard travaria também as ADIÇÕES e o
+  // opt-out pararia de valer. A leitura vazia que o guard protege já falha
+  // antes: store ilegível lança em `loadSyncOptOut`, nunca vira lista vazia.
+  const skipBlast = forceBlastRadius || options.optOutMode === "only";
+  const blast = evaluateTagBlastRadius(diff.toRemove.length, current.length, skipBlast);
   if (blast.removalCount > 0) {
     log(
       `blast radius: ${blast.removalCount}/${blast.currentCount} remoções (${(blast.ratio * 100).toFixed(1)}%)` +

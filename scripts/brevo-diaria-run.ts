@@ -91,7 +91,9 @@
  *  da edição diária dos apoiadores do piloto da central de preferências, que o
  *  segmento da diária exclui). Só com `apoio_preferencias.diaria.enabled`;
  *  fail-soft (uma diária a mais para quem saiu é melhor que travar o run);
- *  dry-run no preflight, `--push` no apply. Roda por último.
+ *  dry-run no preflight, `--push` no apply. No apply roda PRIMEIRO, antes dos passos duros (abort da
+ *  Brevo não pode segurar o opt-out da diária do Kit); no kill switch da Brevo
+ *  o `brevo-diaria-daily-apply.ts` o roda sozinho.
  *
  * Cada sub-script é invocado por SPAWN (`process.execPath --import tsx`,
  * mesmo guard #4343 de `scripts/lib/task-runner.ts`/`clarice-novos-run.ts`),
@@ -292,8 +294,8 @@ export interface BrevoDiariaRunDeps {
 }
 
 /**
- * #15389 — lê `apoio_preferencias.diaria.enabled`. Config ilegível ⇒
- * desligada. Bloco INVÁLIDO ⇒ liga o passo de propósito, como o
+ * #15389 — lê `apoio_preferencias.diaria.enabled`. Config ilegível ou bloco
+ * INVÁLIDO ⇒ liga o passo de propósito, como o
  * `readKitFrioFlag`: o sync sai 2 com o erro e o fail-soft o põe nos warnings.
  */
 export function readApoioDiariaOptoutFlag(rootDir: string): boolean {
@@ -302,7 +304,9 @@ export function readApoioDiariaOptoutFlag(rootDir: string): boolean {
     const r = resolveApoioPreferenciasConfig(cfg.apoio_preferencias);
     return r.ok ? r.config.diaria.enabled : true;
   } catch {
-    return false;
+    // Ilegível também liga (review #15413): o sync sai ≠ 0 e vira aviso, em
+    // vez de o opt-out deixar de valer em silêncio.
+    return true;
   }
 }
 
@@ -443,6 +447,7 @@ function softStep(
   label: string,
   scriptRelPath: string,
   args: string[],
+  efeito = "pool Kit fica pra próxima rodada",
 ): boolean {
   process.stderr.write(`▶ ${label}\n`);
   let result: StepResult;
@@ -456,7 +461,7 @@ function softStep(
   log.push({ label, script: scriptRelPath, args, code: result.code, stderrTail });
   if (result.code === 0) return true;
   const warning =
-    `⚠️ ${label} falhou (exit ${result.code}) — pool Kit fica pra próxima rodada, o resto segue: ` +
+    `⚠️ ${label} falhou (exit ${result.code}) — ${efeito}, o resto segue: ` +
     (stderrTail.split("\n").slice(-3).join(" | ") || "(sem stderr)");
   process.stderr.write(warning + "\n");
   warnings.push(warning);
@@ -513,7 +518,7 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
         softStep(deps, steps, warnings, "Passo 3d — sync-kit-frio (dry-run)", "scripts/sync-kit-frio.ts", []);
       }
       if (deps.apoioDiariaOptoutEnabled?.() === true) {
-        softStep(deps, steps, warnings, "Passo 3f — sync-apoio-diaria-optout-tag-kit (dry-run)", "scripts/sync-apoio-diaria-optout-tag-kit.ts", []);
+        softStep(deps, steps, warnings, "Passo 3f — sync-apoio-diaria-optout-tag-kit (dry-run)", "scripts/sync-apoio-diaria-optout-tag-kit.ts", [], "quem desmarcou a diária pode recebê-la hoje");
       }
       return {
         code: 0,
@@ -530,6 +535,21 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
     }
 
     // --- apply: ordem FIXA do Passo 4, mutação real ---
+    // #15389 — tag de opt-out da diária (central de preferências do apoio).
+    // PRIMEIRO, antes dos passos duros da Brevo (review #15413): abort de cota
+    // ou do guard do MV não pode deixar quem saiu da diária do Kit recebendo.
+    // Fail-soft: falhar aqui custa no máximo uma diária a mais para quem saiu.
+    if (deps.apoioDiariaOptoutEnabled?.() === true) {
+      softStep(
+        deps,
+        steps,
+        warnings,
+        "Passo 3f — sync-apoio-diaria-optout-tag-kit --push",
+        "scripts/sync-apoio-diaria-optout-tag-kit.ts",
+        ["--push"],
+        "quem desmarcou a diária pode recebê-la hoje",
+      );
+    }
     stepEvaluate(deps, steps, warnings, "Passo 1 — evaluate-brevo-diaria --push", ["--push"]);
     step(deps, steps, "Passo 2 — refresh-pending-pool --push", "scripts/refresh-pending-pool.ts", ["--push"]);
     step(deps, steps, "Passo 2 — score-pending-origin", "scripts/score-pending-origin.ts", []);
@@ -602,11 +622,6 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
       softStep(deps, steps, warnings, "Passo 3d — sync-kit-frio --push", "scripts/sync-kit-frio.ts", ["--push"]);
     }
 
-    // #15389 — tag de opt-out da diária (central de preferências do apoio).
-    // Fail-soft: falhar aqui custa no máximo uma diária a mais para quem saiu.
-    if (deps.apoioDiariaOptoutEnabled?.() === true) {
-      softStep(deps, steps, warnings, "Passo 3f — sync-apoio-diaria-optout-tag-kit --push", "scripts/sync-apoio-diaria-optout-tag-kit.ts", ["--push"]);
-    }
 
     return {
       code: 0,

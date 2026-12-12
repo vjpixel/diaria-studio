@@ -472,3 +472,27 @@ describe("relatório de opt-outs (#14537)", () => {
     assert.deepEqual(JSON.parse(await relatorioMain(["--json"], storeDepsFrom(POLL))).porEmail.stack, 2);
   });
 });
+
+// #15389 (review da PR #15413): os handlers com a diária LIGADA no Worker e o
+// POST que traz `mostrado=diaria` com ela oculta.
+describe("#15389 — handlers com PREF_DIARIA_ATIVA", () => {
+  const COM_DIARIA = visibleApoioEmailKinds({ diariaAtiva: true });
+
+  it("ligada: o GET mostra a caixa da diária e o POST grava o opt-out dela", async () => {
+    const { POLL, token, env } = await seededKv();
+    const on = { ...env, PREF_DIARIA_ATIVA: "1" };
+    const html = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), on)).text();
+    assert.match(html, /value="diaria"/);
+    const receber = COM_DIARIA.filter((k) => k !== "diaria");
+    await handlePreferenciasPost(formPost(token, receber, true, COM_DIARIA), on);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, ["diaria"]);
+  });
+
+  it("desligada: o GET não mostra a diária e `mostrado=diaria` forjado não vira opt-out", async () => {
+    const { POLL, token, env } = await seededKv();
+    const html = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env)).text();
+    assert.doesNotMatch(html, /value="diaria"/);
+    await handlePreferenciasPost(formPost(token, [...MOSTRADOS], true, COM_DIARIA), env);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, []);
+  });
+});

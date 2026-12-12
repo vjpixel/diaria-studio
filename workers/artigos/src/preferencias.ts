@@ -127,7 +127,10 @@ export async function handlePreferenciasPost(
   // #14679 item 6: o opt-out é "mostrados menos marcados". Formulário sem o
   // campo `mostrado` veio de uma página servida pelo Worker antigo: recusar e
   // pedir para recarregar, em vez de virar opt-out de caixa que a pessoa não viu.
-  const mostrados = form.getAll("mostrado");
+  // #15389: só conta como mostrada a caixa que esta versão do Worker serve —
+  // POST com `mostrado=diaria` com a diária oculta não grava opt-out dela.
+  const servidos: readonly string[] = kindsFor(env);
+  const mostrados = form.getAll("mostrado").filter((k): k is string => typeof k === "string" && servidos.includes(k));
   if (!mostrados.some(isApoioEmailKind)) {
     return html(
       renderPreferenciasErroPage("A página mudou desde que você a abriu. Recarregue o link e salve suas escolhas de novo."),

@@ -62,6 +62,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
 import { brtDayKey } from "./lib/shared/brt.ts";
+import { resolveApoioPreferenciasConfig } from "./lib/shared/apoio-preferencias.ts";
 import { isValidStage5TargetTotal } from "./lib/brevo-diaria-max-add.ts";
 import { hasTransientNetworkSignature, TRANSIENT_NETWORK_EXIT_CODE } from "./lib/transient-network-failure.ts";
 import {
@@ -84,7 +85,7 @@ export interface DailyApplyDeps {
   now: () => Date;
   readMarker: () => DailyApplyMarker | null;
   writeMarker: (m: DailyApplyMarker) => void;
-  readPlatformConfig: () => { brevo_diaria?: { stage5_target_total?: unknown } };
+  readPlatformConfig: () => { brevo_diaria?: { stage5_target_total?: unknown }; apoio_preferencias?: unknown };
   /** Lock do `--apply` diário; default sem lock (testes). */
   withLock?: <T>(fn: () => T) => T;
   log: (msg: string) => void;
@@ -159,8 +160,19 @@ function echo(r: ExecResult): void {
   if (r.stderr) process.stderr.write(r.stderr);
 }
 
+/**
+ * #15389 (review da PR #15413): o opt-out da diária é do Kit, não da Brevo —
+ * com o canal Brevo desligado o `--apply` não roda, e o Passo 3f iria junto.
+ * Pura: bloco inválido liga (o sync sai 2 e vira aviso), como no run.
+ */
+export function apoioDiariaOptoutOn(config: { apoio_preferencias?: unknown }): boolean {
+  const r = resolveApoioPreferenciasConfig(config.apoio_preferencias);
+  return r.ok ? r.config.diaria.enabled : true;
+}
+
 export function runDailyApply(deps: DailyApplyDeps): DailyApplyResult {
-  const mode = resolveDailyApplyMode(deps.readPlatformConfig());
+  const config = deps.readPlatformConfig();
+  const mode = resolveDailyApplyMode(config);
   if (mode.mode === "invalid") {
     deps.log(`ERRO: ${mode.reason}`);
     return { code: 1, ran: "none", reason: mode.reason, warnings: [], step: "config" };
@@ -172,7 +184,17 @@ export function runDailyApply(deps: DailyApplyDeps): DailyApplyResult {
     // 3 = avaliação terminou com falha por contato (store escrito): propaga
     // como 3, nunca 105 (não é rodada a repetir).
     const code = r.code === 0 || r.code === DAILY_APPLY_WARNINGS_EXIT_CODE ? r.code : resolveFailureExitCode(r);
-    return { code, ran: "evaluate-only", reason: `${mode.reason} evaluate saiu ${r.code}.`, warnings: [] };
+    const warnings: string[] = [];
+    if (apoioDiariaOptoutOn(config)) {
+      const o = deps.exec("scripts/sync-apoio-diaria-optout-tag-kit.ts", ["--push"]);
+      echo(o);
+      if (o.code !== 0) {
+        warnings.push(`⚠️ Passo 3f — sync-apoio-diaria-optout-tag-kit falhou (exit ${o.code}) — quem desmarcou a diária pode recebê-la hoje.`);
+      }
+    }
+    for (const w of warnings) deps.log(`AVISO: ${w}`);
+    const finalCode = code === 0 && warnings.length > 0 ? DAILY_APPLY_WARNINGS_EXIT_CODE : code;
+    return { code: finalCode, ran: "evaluate-only", reason: `${mode.reason} evaluate saiu ${r.code}.`, warnings };
   }
   const lock = deps.withLock ?? (<T>(fn: () => T) => fn());
   try {
