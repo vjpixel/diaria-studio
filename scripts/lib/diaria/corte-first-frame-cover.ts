@@ -349,3 +349,26 @@ export function firstFrameCoverForDestination(
   const c = covers.covers[key];
   return { key, cover: c && input.videoSha256 !== null && c.video_sha256 === input.videoSha256 ? c : null };
 }
+
+/**
+ * Pure (#15476 achado 3): a capa de 1º frame a aplicar a um destino JÁ
+ * AGENDADO (`--update-scheduled`), pelo sha256 do vídeo do registro. Prefere a
+ * capa da chave do próprio destino, senão a `default`; só vale a de
+ * `video_sha256` igual ao do registro. Registro sem sha só aceita a `default`
+ * quando o corte não tem capas por destino (nunca a de outra versão).
+ * `undefined` = capa manual (segue como antes); `null` = sem capa válida.
+ */
+export function firstFrameCoverForScheduledEntry(
+  covers: CorteFirstFrameCovers,
+  input: { destination: string; entryVideoSha256: string | null },
+): FirstFrameCoverRead | null | undefined {
+  if (covers.origin === "manual") return undefined;
+  const own = covers.covers[input.destination];
+  const def = covers.covers[FIRST_FRAME_DEFAULT_KEY];
+  if (input.entryVideoSha256 === null) {
+    const diverges = Object.keys(covers.covers).some((k) => k !== FIRST_FRAME_DEFAULT_KEY);
+    return diverges ? null : def ?? null;
+  }
+  for (const c of [own, def]) if (c && c.video_sha256 === input.entryVideoSha256) return c;
+  return null;
+}
