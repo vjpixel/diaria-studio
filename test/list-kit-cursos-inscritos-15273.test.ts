@@ -43,6 +43,7 @@ describe("#15273 toInscrito", () => {
   it("lê nome, e-mail, WhatsApp, data do form, origem e estado", () => {
     const i = toInscrito(
       sub({
+        id: 900001,
         email_address: "ana@exemplo.com",
         first_name: "Ana",
         added_at: "2026-12-09T22:15:00Z",
@@ -52,6 +53,7 @@ describe("#15273 toInscrito", () => {
       }),
     );
     assert.deepEqual(i, {
+      kit_id: 900001,
       nome: "Ana",
       email: "ana@exemplo.com",
       whatsapp: "5511912345678",
@@ -69,6 +71,7 @@ describe("#15273 toInscrito", () => {
 
   it("sem added_at usa created_at; campos vazios saem null", () => {
     const i = toInscrito(sub({ email_address: "b@exemplo.com", first_name: " ", fields: { whatsapp: "" }, state: "inactive" }));
+    assert.equal(i.kit_id, null);
     assert.equal(i.nome, null);
     assert.equal(i.whatsapp, null);
     assert.equal(i.inscrito_em, "2026-12-01T10:00:00Z");

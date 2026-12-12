@@ -1,0 +1,176 @@
+/**
+ * scripts/aula-delegue/ads-dump.ts (#15346)
+ *
+ * Lê do Meta os anúncios, insights e o breakdown por posicionamento das
+ * campanhas da aula, mais as inscrições pagas no Kit dos cursos
+ * (`utm_medium` paid/nextags; `utm_term` = ad set), e grava o JSON que o
+ * `ads-calc.ts` ranqueia. Só leitura.
+ *
+ * Uso (raiz do diaria-studio):
+ *   doppler run -- npx tsx scripts/aula-delegue/ads-dump.ts [flags]
+ *
+ *   --campanhas A,B  campanhas Meta (default: platform.config.json → aula_delegue.campanhas)
+ *   --conversao X    action_type da inscrição no Meta (default: aula_delegue.conversao_meta)
+ *   --equipe PATH    relatorio_quiz.py com `EQUIPE = {...}` (ids do Kit fora da contagem);
+ *                    default: ../fluxo-criativo/scripts/delegue-ao-claude/relatorio_quiz.py
+ *   --sem-equipe     não exclui a equipe
+ *   --out PATH       default: data/aula-delegue/ads.json
+ *
+ * Exit: 0 ok; 1 erro; 2 argumento inválido.
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { isMainModule } from "../lib/cli-args.ts";
+import { loadProjectEnv } from "../lib/env-loader.ts";
+import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
+import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
+import {
+  DEFAULTS,
+  atribuirPagos,
+  parseAdsDumpArgs,
+  parseAulaDelegueConfig,
+  parseEquipeIds,
+  type AdDump,
+  type AdsDumpArgs,
+  type InscricaoPaga,
+} from "../lib/aula-delegue.ts";
+import { envObrigatoria, graphList } from "./meta-graph.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const PRINCIPAIS = new Set([
+  "instagram/feed",
+  "instagram/instagram_stories",
+  "instagram/instagram_reels",
+  "facebook/feed",
+  "facebook/facebook_stories",
+  "facebook/facebook_reels",
+]);
+
+export function loadAulaDelegueConfig(root = ROOT) {
+  const cfg = JSON.parse(readFileSync(resolve(root, "platform.config.json"), "utf8")) as Record<string, unknown>;
+  return parseAulaDelegueConfig(cfg.aula_delegue);
+}
+
+function loadEquipe(args: AdsDumpArgs, root: string): Set<number> {
+  if (args.semEquipe) return new Set();
+  const path = args.equipe ? resolve(root, args.equipe) : resolve(root, "..", DEFAULTS.equipe);
+  if (!existsSync(path)) {
+    throw new Error(`arquivo da equipe não encontrado em ${path}. Passe --equipe PATH ou --sem-equipe.`);
+  }
+  return parseEquipeIds(readFileSync(path, "utf8"));
+}
+
+async function kitPagos(fora: Set<number>): Promise<InscricaoPaga[]> {
+  const cfg = loadKitCursosConfig();
+  const key = resolveKitCursosApiKey(cfg);
+  if (!key.ok) throw new Error(key.reason);
+  const vistos = new Set<number>();
+  const pagos: InscricaoPaga[] = [];
+  for (const status of ["active", "inactive", "bounced"] as const) {
+    const subs = await listAllKitSubscribers({ apiKey: key.apiKey }, { status, includeAttribution: true });
+    for (const s of subs) {
+      // utm_term/utm_content vêm no bloco attribution, fora do tipo declarado.
+      const at = (s.attribution ?? {}) as unknown as Record<string, string | null | undefined>;
+      if (fora.has(s.id) || vistos.has(s.id) || !["paid", "nextags"].includes(at.utm_medium ?? "")) continue;
+      vistos.add(s.id);
+      pagos.push({ conjunto: String(at.utm_term ?? ""), anuncio: String(at.utm_content ?? ""), medium: String(at.utm_medium) });
+    }
+  }
+  return pagos;
+}
+
+export async function runAdsDump(args: AdsDumpArgs, root = ROOT): Promise<string> {
+  const cfg = loadAulaDelegueConfig(root);
+  const campanhas = args.campanhas ?? cfg.campanhas;
+  const conversao = args.conversao ?? cfg.conversaoMeta;
+  const outPath = resolve(root, args.out ?? DEFAULTS.adsJson);
+  const equipe = loadEquipe(args, root);
+
+  const conta = `act_${envObrigatoria("FB_AD_ACCOUNT_ID").replace(/^act_/, "")}`;
+  const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
+  const ads = await graphList(`${conta}/ads`, {
+    fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",
+    filtering,
+    limit: "200",
+  });
+  const base = await graphList(`${conta}/insights`, {
+    level: "ad",
+    date_preset: "maximum",
+    filtering,
+    fields: "ad_id,adset_id,ad_name,spend,impressions,reach,frequency,inline_link_clicks,cpm,actions",
+    limit: "500",
+  });
+  const brk = await graphList(`${conta}/insights`, {
+    level: "ad",
+    date_preset: "maximum",
+    filtering,
+    breakdowns: "publisher_platform,platform_position",
+    fields: "ad_id,impressions,inline_link_clicks",
+    limit: "500",
+  });
+  const pagos = await kitPagos(equipe);
+
+  const out: Record<string, AdDump & Record<string, unknown>> = {};
+  for (const a of ads) {
+    out[a.id] = {
+      id: a.id, nome: a.name, status: a.effective_status, conjunto: a.adset?.id, conjStatus: a.adset?.status, orc: a.adset?.daily_budget,
+      gasto: 0, imp: 0, alc: 0, freq: 0, cli: 0, cpm: 0, lpv: 0, meta: 0, eng: 0, nP: 0, cP: 0, kit: 0,
+    };
+  }
+  for (const l of base) {
+    const o = out[l.ad_id];
+    if (!o) continue;
+    Object.assign(o, { gasto: +l.spend, imp: +l.impressions, alc: +l.reach, freq: +l.frequency, cli: +(l.inline_link_clicks ?? 0), cpm: +(l.cpm ?? 0) });
+    for (const x of l.actions ?? []) {
+      if (x.action_type === "landing_page_view") o.lpv = +x.value;
+      if (x.action_type === conversao) o.meta = +x.value;
+      if (x.action_type === "post_engagement") o.eng = +x.value;
+      if (x.action_type === "comment") o.coment = +x.value;
+    }
+  }
+  for (const l of brk) {
+    const o = out[l.ad_id];
+    if (o && PRINCIPAIS.has(`${l.publisher_platform}/${l.platform_position}`)) {
+      o.nP += +l.impressions;
+      o.cP += +(l.inline_link_clicks ?? 0);
+    }
+  }
+  const lista = Object.values(out).sort((x, y) => x.id.localeCompare(y.id));
+  const semDono = atribuirPagos(lista, pagos);
+
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, JSON.stringify({ lidoEm: new Date().toISOString(), campanhas, ads: lista, totalPagos: pagos.length, semDono }, null, 1));
+  console.table(lista.map((o) => ({ nome: o.nome, st: o.status, gasto: o.gasto, imp: o.imp, cli: o.cli, lpv: o.lpv, nP: o.nP, cP: o.cP, kit: o.kit, meta: o.meta })));
+  process.stderr.write(`[aula-delegue/ads-dump] pagos no Kit: ${pagos.length}, sem anúncio: ${semDono.length} → ${outPath}\n`);
+  return outPath;
+}
+
+async function main(): Promise<void> {
+  let args: AdsDumpArgs;
+  try {
+    args = parseAdsDumpArgs(process.argv.slice(2));
+  } catch (e) {
+    process.stderr.write(`[aula-delegue/ads-dump] ${(e as Error).message}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (args.help) {
+    process.stdout.write(
+      "Uso: doppler run -- npx tsx scripts/aula-delegue/ads-dump.ts [--campanhas A,B] [--conversao X] [--equipe PATH | --sem-equipe] [--out PATH]\n",
+    );
+    return;
+  }
+  loadProjectEnv();
+  await runAdsDump(args);
+}
+
+if (isMainModule(import.meta.url)) {
+  main().catch((err) => {
+    process.stderr.write(`[aula-delegue/ads-dump] ERRO: ${(err as Error).message ?? String(err)}\n`);
+    process.exitCode = 1;
+  });
+}

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inscritos da aula de 17/12</title>
+<meta name="claude:search" content="Lista dos inscritos na aula gratuita de 17/12 com a situação de cada um: a situação no Kit e se entrou no grupo de avisos no WhatsApp. A confirmação vem do Kit; a entrada no grupo vem dos prints da comunidade. O WhatsApp de cada pessoa abre a conversa. Tabela simples com resumo no topo e filtros.">
+<style>
+/* VOICE: ficha de controle, sóbria. IDEA: lista de chamada. PICTURE: três contadores e a tabela.
+   COLOUR: papel claro, tinta escura, teal da diar.ia.br para o que está ok. TYPE: Georgia nos títulos, sistema no corpo.
+   LAYOUT: resumo em faixa, filtros, tabela que empilha no celular. */
+:root{color-scheme:light dark;--bg:light-dark(#FBFAF6,#151311);--ink:light-dark(#171411,#EDE9DF);--mut:light-dark(#6b645a,#a39c90);--lin:light-dark(#e4ddcc,#2e2a25);--ok:light-dark(#007a7a,#3cc4c4);--no:light-dark(#b0461f,#e88a63);--card:light-dark(#fff,#1d1b18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px);max-width:1100px;margin:0 auto}
+h1{font:700 clamp(28px,4vw,40px)/1.1 Georgia,serif;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--mut);margin:0 0 24px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:24px}
+.k{background:var(--card);border:1px solid var(--lin);border-radius:10px;padding:16px}
+.k b{display:block;font:700 clamp(28px,5vw,40px)/1 Georgia,serif}.k span{color:var(--mut);font-size:14px}
+.k i{font-style:normal;color:var(--ok);font-size:14px}
+.f{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.f button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--lin);background:var(--card);color:var(--ink);cursor:pointer}
+.f button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input[type=search]{font:inherit;font-size:16px;min-height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--lin);background:var(--card);color:var(--ink);flex:1 1 180px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--lin);border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--lin);vertical-align:middle}
+th{font-size:13px;color:var(--mut);font-weight:600}
+td.n{white-space:nowrap;color:var(--mut);font-size:14px}
+.tag{display:inline-block;padding:2px 10px;border-radius:12px;font-size:14px;white-space:nowrap}
+.sim{color:var(--ok);background:light-dark(#e3f3f3,#123333)}.nao{color:var(--no);background:light-dark(#f8e9e2,#3a2118)}.invalido{color:var(--mut);background:var(--lin)}
+label.g{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+label.g input{width:22px;height:22px;accent-color:var(--ok)}
+.nota{color:var(--mut);font-size:14px;margin-top:16px}
+#st{font-size:14px;color:var(--mut);min-height:20px}
+@media(max-width:600px){.kpis{grid-template-columns:1fr 1fr}.kpis .k:last-child{grid-column:1/-1}
+table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--lin)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body><div class="band">
+<h1>Inscritos da aula de 17/12</h1>
+<p class="sub" id="sub">Delegue ao Claude · formulário da aula no Kit dos cursos</p>
+<div class="kpis" id="kpis"></div>
+<div class="f" id="filtros">
+<button data-f="todos" aria-pressed="true">Todos</button>
+<button data-f="semgrupo" aria-pressed="false">Fora do grupo</button>
+<button data-f="devolvido" aria-pressed="false">E-mail devolvido</button>
+<input type="search" id="busca" placeholder="Buscar nome, e-mail ou WhatsApp" aria-label="Buscar">
+</div>
+<table class="stack"><thead><tr><th>Nome</th><th>Inscrição</th><th>Origem</th><th>E-mail</th><th>WhatsApp</th><th>Situação no Kit</th><th>Entrou no grupo</th></tr></thead><tbody id="tb"></tbody></table>
+<p class="nota">"Situação no Kit" vem do Kit e só muda quando a lista for atualizada. Desde 09/12, às 22h55, a inscrição não pede mais confirmação por e-mail, e quem não tinha confirmado foi reativado. "E-mail devolvido" quer dizer que o endereço não recebe mensagens. "Entrou no grupo" vem dos prints da comunidade no WhatsApp, cruzados pelo número e pelo nome, e só muda quando a lista for atualizada. A página traz dados pessoais completos: mantenha-a privada.</p>
+</div>
+<script type="application/json" id="dados">__DADOS__</script>
+<script type="application/json" id="grupo">__GRUPO__</script>
+<script>{
+const SRC='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+const D=JSON.parse(document.getElementById('dados').textContent);
+let G=JSON.parse(document.getElementById('grupo').textContent||'{}');
+let filtro='todos',busca='';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fone=w=>{const d=w.startsWith('55')&&w.length>11?w.slice(2):w;return d.length===11?`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`:w;};
+const CONF={sim:'Ativo',nao:'Não confirmado',invalido:'E-mail devolvido'};
+const st=document.getElementById('st');
+document.getElementById('sub').textContent='Delegue ao Claude · dados do Kit em '+D.atualizado;
+function render(){
+  const C=D.contatos,n=C.length,conf=C.filter(c=>c.conf==='sim').length,gr=C.filter(c=>G[c.id]).length;
+  const pc=x=>n?Math.round(x/n*100)+'%':'';
+  document.getElementById('kpis').innerHTML=
+   `<div class="k"><b>${n}</b><span>inscritos</span></div><div class="k"><b>${n-gr}</b><span>fora do grupo</span></div><div class="k"><b>${gr}</b><span>no grupo do WhatsApp</span> <i>${pc(gr)}</i></div>`;
+  const q=busca.trim().toLowerCase();
+  const L=C.filter(c=>(filtro!=='semgrupo'||!G[c.id])&&(filtro!=='devolvido'||c.conf==='invalido')&&(!q||c.nome.toLowerCase().includes(q)||c.email.toLowerCase().includes(q)||(q.replace(/\D/g,'')&&c.whats.includes(q.replace(/\D/g,'')))));
+  document.getElementById('tb').innerHTML=L.length?L.map(c=>`<tr><td>${esc(c.nome)}</td><td class="n">${esc(c.data)}</td><td>${esc(c.origem)}</td><td class="n">${esc(c.email)}</td><td class="n">${c.whats?`<a href="https://wa.me/${esc(c.whats)}">${esc(fone(c.whats))}</a>`:'—'}</td><td><span class="tag ${esc(c.conf)}">${CONF[c.conf]||esc(c.conf)}</span></td><td><span class="tag ${G[c.id]?'sim':'nao'}">${G[c.id]?'Sim':'Não'}</span></td></tr>`).join(''):'<tr><td colspan="7">Ninguém neste filtro.</td></tr>';
+}
+document.getElementById('filtros').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filtro=b.dataset.f;for(const x of document.querySelectorAll('#filtros button'))x.setAttribute('aria-pressed',x===b);render();});
+document.getElementById('busca').addEventListener('input',e=>{busca=e.target.value;render();});
+render();
+}</script>
+</body></html>
