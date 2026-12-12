@@ -41,6 +41,8 @@ import {
   normalizeTema,
   parseEpisodeIndex,
   pickSerieExports,
+  SERIE_EXPORT_SUFFIX_RE,
+  driveCopyAviso,
   SERIE_REDES,
   type SeriePreset,
   type SerieRede,
@@ -119,7 +121,8 @@ export interface Fila {
   avisos: string[];
 }
 
-const TRIO_RE = /^(.+)_(youtube|instagram|tiktok)_(V?)(\d+)(?:\.mp4)+$/i;
+// #15408: o mesmo sufixo da escolha (cópia " (1)" do Drive incluída).
+const TRIO_RE = new RegExp(`^(.+)${SERIE_EXPORT_SUFFIX_RE}`, "i");
 
 /** Pure: rótulos dos trios de uma listagem (o 1º nome visto de cada rótulo, sem acento/caixa para agrupar). */
 export function trioLabels(names: readonly string[]): string[] {
@@ -167,7 +170,7 @@ function resolveTrio(
   listing: FilaDirListing,
   label: string,
 ): { exports: Partial<Record<SerieRede, string>>; mtimeMs: number; avisos: string[] } | { motivo: string } {
-  const { picked, ambiguous, unversioned } = pickSerieExports(listing.names, "", label);
+  const { picked, ambiguous, unversioned, driveCopies } = pickSerieExports(listing.names, "", label);
   const amb = Object.entries(ambiguous);
   if (amb.length) return { motivo: `ambíguo: ${amb.map(([r, f]) => `${r} (${(f ?? []).join(" | ")})`).join("; ")}` };
   const missing = neededRedes(cfg).filter((r) => !picked[r]);
@@ -180,7 +183,7 @@ function resolveTrio(
     exports[r] = e.file;
     mtimeMs = Math.max(mtimeMs, listing.mtimes[e.file] ?? 0);
   }
-  return { exports, mtimeMs, avisos: unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`) };
+  return { exports, mtimeMs, avisos: [...unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`), ...driveCopies.map(driveCopyAviso)] };
 }
 
 /**

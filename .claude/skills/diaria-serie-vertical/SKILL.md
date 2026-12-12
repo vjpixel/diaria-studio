@@ -285,14 +285,37 @@ depois das {horário}" (o `Diaria-Shorts-Cortes` grava o Reel sozinho,
 #15411). `--mark instagram=URL` só vem depois do horário, e só se o timer
 alarmar (nenhum Reel ou mais de um candidato).
 
+## Capa: o 1º frame de cada versão (#15442)
+
+Sem `--cover`, o dry-run do Passo 2 extrai com ffmpeg o 1º frame de cada
+versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
+`04-youtube-short-capa.jpg` e o de cada destino com vídeo próprio em
+`04-youtube-short-capa--{destino}.jpg`, com a origem em
+`_internal/04-youtube-short-capa.first-frame.json`. Cada rede recebe o 1º
+frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
+(`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`).
+X e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
+é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
+
+Premissa do YouTube: o 1º frame basta. O Short sobe sem a capa posta na
+frente do vídeo (ele já começa nela) e o Passo B3a (capa vertical pelo Studio
+web) não vale para a série.
+
+Conferir no JSON do dry-run o `corte_cover` (`origin` e uma entrada por
+versão) e repetir no gate os `[aviso]` de 1º frame não extraído: falha do
+ffmpeg não derruba nada, a rede sai com o frame automático. Corte que já tem
+"pode publicar" não ganha capa nova sem vídeo novo (a capa entra na
+autorização).
+
 ## Fora do escopo
 
 - X, TikTok e o repost da página no LinkedIn não estão nos destinos padrão
   (episódios 1 e 2 da "IA em 1 minuto" saíram sem eles). Para incluir, o
   editor pede e o `destinos` de `vertical_por_rede` (ou da série) muda (X e TikTok seguem pela Buffer, Passo B5b do
   reference).
-- Capa: os episódios saem com o frame automático. Capa própria segue a regra
-  do corte avulso (`gen-youtube-thumb.ts --short-cover`, `--cover` no Passo 2).
+- Capa própria: segue a regra do corte avulso (`gen-youtube-thumb.ts
+  --short-cover`, `--cover` no Passo 2), e o `--cover` tem precedência sobre o
+  1º frame (seção "Capa" acima).
 - Trocar texto já agendado ou no ar, cancelar ou reagendar: `--update-scheduled`,
   `--update-published`, `--cancel`, `--reschedule` do `publish-shorts.ts --corte`
   (reference, mesma seção).

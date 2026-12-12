@@ -47,7 +47,8 @@ import { clearShortSending, markShortSending } from "../lib/diaria/shorts-sendin
 import { reuseOrUploadToR2 } from "../lib/r2-object-upload.ts";
 import { postToWorkerQueue } from "../lib/worker-queue-client.ts";
 import { resolveShortEntryState } from "../lib/publish-state.ts";
-import { withMissingCoverRecord } from "../lib/diaria/short-cover.ts";
+import { withCoverOriginEntry, withMissingCoverRecord } from "../lib/diaria/short-cover.ts";
+import { firstFrameCoverForDestination, firstFrameCoverR2Key, readCorteFirstFrameCovers, type CorteFirstFrameCovers } from "../lib/diaria/corte-first-frame-cover.ts";
 import { THREADS_PROFILE_DESTINATION, ThreadsTimerGateError } from "../lib/threads-personal-video.ts";
 import { ROOT, shouldUpdateLatestVideoOnPublish, assignShortsDestinationOwners, ownersContextAfterPublish, type ShortsPlanItem } from "./_shared.ts";
 import { uploadCoverOrFallback, type ReelCoverUpload, prepareInstagramChromeStep } from "./instagram.ts";
@@ -179,6 +180,36 @@ export function shortsSendContextForDestination(
     videoHash: v.hash,
     uploadVideo: () => uploadBytesAt(key, bytes),
     uploadVideoAt: (k) => uploadBytesAt(k, bytes),
+  };
+}
+
+/**
+ * #15442: o contexto de envio de um destino com a capa do 1º frame (corte sem
+ * `--cover`). Destino com vídeo próprio (`ownVideo`) usa a capa do 1º frame da
+ * versão dele; os outros, a do `video`. A capa só vale se saiu do vídeo que
+ * este destino sobe (sha256): senão, nenhuma capa (frame automático), nunca a
+ * de outra versão. X e TikTok (Buffer) recebem `thumbnailOffset: 0`, que é o
+ * 1º frame por definição, mesmo sem o JPEG. Capa manual (`--cover`) ou rodada
+ * fora do corte: o contexto passa igual.
+ */
+export function shortsSendContextWithFirstFrameCover(
+  ctx: ShortsSendContext,
+  destination: string,
+  covers: CorteFirstFrameCovers | null,
+  ownVideo: boolean,
+  uploadCoverAt: (key: string, bytes: Buffer) => Promise<ReelCoverUpload>,
+): ShortsSendContext {
+  if (!covers || !ctx.corte) return ctx;
+  const pick = firstFrameCoverForDestination(covers, { destination, ownVideo, videoSha256: ctx.videoHash });
+  if (pick === undefined) return ctx;
+  const c = pick.cover;
+  const r2Key = firstFrameCoverR2Key(ctx.corte.slug, pick.key);
+  return {
+    ...ctx,
+    shortCover: c ? { path: c.path, bytes: c.bytes, bufferOffsetMs: 0 } : { path: null, bytes: null, bufferOffsetMs: 0 },
+    bufferOffsetMs: 0,
+    ...(c ? { coverOrigin: "first_frame" as const } : {}),
+    uploadCover: c ? () => uploadCoverAt(r2Key, c.bytes) : async () => undefined,
   };
 }
 
@@ -335,6 +366,16 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   if (typeof planned === "number") return planned;
   const { config, pages, apiVersion, igApiVersion, shortsCfg, igAuthor, workerUrl, workerToken, r2, liCreds, liApiVersion, threadsCreds, ytMissing, shortCover, bufferOffsetMs } = planned;
   let plan = planned.plan;
+  // #15442: capas do 1º frame do corte (por versão de vídeo), quando a capa não é manual.
+  const firstFrameCovers = corte ? readCorteFirstFrameCovers(dir, shortCover.bytes, (l) => console.error(l)) : null;
+  const firstFrameOut = firstFrameCovers
+    ? {
+        corte_cover: {
+          origin: firstFrameCovers.origin,
+          first_frame: Object.fromEntries(Object.entries(firstFrameCovers.covers).map(([k, c]) => [k, { path: c.path, video_sha256: c.video_sha256 }])),
+        },
+      }
+    : {};
   // #15310: vídeo por destino com destino desconhecido (ou que não sobe vídeo) recusa a rodada.
   const videosProblems = corte ? corteVideosProblems(corte.videos, knownDestinationIds(shortsCfg)) : [];
   if (videosProblems.length) {
@@ -373,7 +414,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   if (!flags.has("publish")) {
     // #14327: o manifesto e o plan_sha256 do dry-run vêm de run-authorize.ts; a impressão fica aqui.
     const planOut = shortsPlanDryRunManifest({ plan, dir, aammdd, planGated, partial: onlyList !== null, file, coverBytes: shortCover.bytes });
-    console.log(JSON.stringify({ dry_run: true, ...plan, ...revokedOut(), ...corteVideosOut, ...planOut }, null, 2));
+    console.log(JSON.stringify({ dry_run: true, ...plan, ...revokedOut(), ...corteVideosOut, ...firstFrameOut, ...planOut }, null, 2));
     return 0;
   }
   if (!file) {
@@ -455,21 +496,28 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     uploadVideoAt(corte ? corteR2Key(corte.slug, "video") : replaceRun && videoHash ? `shorts/${aammdd}-replace-${videoHash.slice(0, 12)}.mp4` : `shorts/${shortVideoFileName(aammdd)}`);
   // #12279: o post antigo de cada alvo (o recheck e a mensagem de falha o citam).
   const replaceTargetOf = (dest: string) => (replaceRun ? replaceTargets.find((t) => t.destination === dest) : undefined);
-  let uploadedCover: Promise<ReelCoverUpload> | undefined;
   const uploadCover = async (): Promise<ReelCoverUpload> => {
     // #11912: sobe os bytes já lidos (os mesmos da impressão digital do corte), sem reler o disco.
     const coverBytes = shortCover.bytes;
     if (!plan.cover.path || !coverBytes) return undefined;
+    return uploadCoverAt(corte ? corteR2Key(corte.slug, "cover") : `shorts/${aammdd}-cover.jpg`, coverBytes);
+  };
+  // #15442: memo por chave (a capa do 1º frame de cada versão de vídeo tem objeto próprio).
+  const uploadedCovers = new Map<string, Promise<ReelCoverUpload>>();
+  const uploadCoverAt = async (coverKey: string, coverBytes: Buffer): Promise<ReelCoverUpload> => {
     // #11679: capa local presente e R2 indisponível também fica no registro (`cover.ok: false`).
     if (!r2.ready) return { error: `capa não enviada ao R2: R2 não configurado (${r2.missing.join(", ")})` };
-    const coverKey = corte ? corteR2Key(corte.slug, "cover") : `shorts/${aammdd}-cover.jpg`;
     r2KeysInUse.add(coverKey);
-    uploadedCover ??= uploadCoverOrFallback(
-      () => reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config,
-        coverKey, coverBytes, "image/jpeg", { keep: [...r2KeysInUse] }).then((r) => r.url),
-      (line) => console.error(line),
-    );
-    return uploadedCover;
+    let uploaded = uploadedCovers.get(coverKey);
+    if (!uploaded) {
+      uploaded = uploadCoverOrFallback(
+        () => reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config,
+          coverKey, coverBytes, "image/jpeg", { keep: [...r2KeysInUse] }).then((r) => r.url),
+        (line) => console.error(line),
+      );
+      uploadedCovers.set(coverKey, uploaded);
+    }
+    return uploaded;
   };
   // #12001: lock do timer do corte para os destinos dele que esta rodada manual publica (run-corte.ts).
   const { dests: corteLockDests, busy: corteLockBusy, release: releaseCorteLock } = takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg));
@@ -526,7 +574,10 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       continue;
     }
     // #15310: o destino com vídeo próprio do corte envia os bytes dele (o resto do contexto é o da rodada).
-    const sendCtx = shortsSendContextForDestination(baseSendCtx, item.destination, destinationVideos, uploadBytesAt);
+    const videoCtx = shortsSendContextForDestination(baseSendCtx, item.destination, destinationVideos, uploadBytesAt);
+    const ownVideo = videoCtx !== baseSendCtx;
+    // #15442: a capa do 1º frame da versão que este destino sobe (corte sem --cover).
+    const sendCtx = shortsSendContextWithFirstFrameCover(videoCtx, item.destination, firstFrameCovers, ownVideo, uploadCoverAt);
     // #12279: depois do cancelamento, toda saída sem envio cita o post antigo já cancelado.
     const afterCancel = (msg: string) => afterCancelMessage(replaceTargetOf(item.destination), msg);
     if (item.action === "buffer" || item.action === "publish" || item.action === "enqueue") {
@@ -571,16 +622,23 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     // marcador de envio — um processo morto no ffmpeg (até minutos) não deixa o marcador
     // "pode ter saído" preso — e só com a credencial do canal presente (sem ela,
     // `publishYouTubeShort` recusa e o encode seria jogado fora).
-    const ytUpload = youtubeShortsPrepareBeforeMarker(item, process.env)
-      ? youtubeShortUploadFile({
+    // #15442: com a capa do 1º frame, o vídeo já começa nela: nada a pôr na frente.
+    let ytUpload: { file: Buffer; firstFrame: { ms: number } | null } | null = null;
+    if (youtubeShortsPrepareBeforeMarker(item, process.env)) {
+      if (sendCtx.coverOrigin === "first_frame") {
+        console.error("[premissa] youtube_shorts: a capa é o 1º frame do próprio vertical; sobe o vertical original, sem capa na frente (#15442)");
+        ytUpload = { file: sendCtx.file, firstFrame: null };
+      } else {
+        ytUpload = youtubeShortUploadFile({
           file: sendCtx.file,
           videoPath: sendCtx.videoPath,
-          cover: shortCover.bytes,
-          coverUnreadable: shortCover.unreadable,
+          cover: sendCtx.shortCover.bytes,
+          coverUnreadable: sendCtx.shortCover.unreadable,
           leadMs: shortsCfg.youtubeFirstFrameCoverMs,
           log: (l) => console.error(l),
-        })
-      : null;
+        });
+      }
+    }
     // #11741 (finding P2 da PR #11827): marca "envio em curso" ANTES de publicar.
     // O registro só recebe o destino depois do aceite; sem a marca, a releitura
     // logo após uma interrupção (processo ainda vivo) sairia `nothing-since`.
@@ -652,9 +710,9 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     const { unconfirmed } = outcome;
     // #12279: YouTube e Facebook sobem `file` tal como está: o registro guarda o hash dos bytes de origem.
     // #15310: o destino com vídeo próprio do corte guarda o hash do vídeo dele (qualquer destino).
-    const ownVideo = sendCtx !== baseSendCtx;
     const sha = sendCtx.videoHash && (ownVideo || item.destination === "youtube_shorts" || item.destination.startsWith("facebook:")) ? { video_sha256: sendCtx.videoHash } : {};
-    const entry = { ...withMissingCoverRecord(outcome.entry, shortCover.path !== null), ...sha }; // #11660
+    // #11660; #15442: a capa é a deste destino (1º frame da versão dele, quando não há --cover), com a origem no registro.
+    const entry = { ...withCoverOriginEntry(withMissingCoverRecord(outcome.entry, sendCtx.shortCover.path !== null), sendCtx.coverOrigin), ...sha };
     // #573: o status do registro é o que o script fez; o estado normalizado é o que se relata.
     const state = resolveShortEntryState(entry, new Date());
     try {
