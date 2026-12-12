@@ -72,6 +72,7 @@ import { resolveShortsRunTarget } from "./run-args.ts";
 import { fetchShortsVideoFromDrive } from "./run-drive.ts";
 import { buildShortsRunPlan } from "./run-plan.ts";
 import { authorizeCortePublish, takeCorteManualLock } from "./run-corte.ts";
+import { corteGuidedSchedulePublishRefusal } from "../lib/diaria/corte-guided-instagram.ts";
 
 // #14204: a etapa do YouTube mora em youtube.ts; a entrada reexporta daqui.
 export { replacedYouTubeIds } from "./youtube.ts";
@@ -360,6 +361,15 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   // #12654: o plano da edição (fora do corte e dos timers do 300) passa pela autorização por hash.
   // #12279: a substituição já consumiu a autorização dela acima (no mesmo processo, sob o lock).
   const planGated = !corte && writer === "main";
+  // #15451: o dry-run do corte já avisa o que o --publish recusaria (Reel agendado à mão com outro vídeo ou corte cancelado).
+  if (corte && !flags.has("publish")) {
+    const guidedRefusal = corteGuidedSchedulePublishRefusal({
+      spec: corte,
+      destinations: onlyList ?? [...knownDestinationIds(shortsCfg)],
+      instagramVideoSha256: instagramVideo ? instagramVideo.hash : videoHash,
+    });
+    if (guidedRefusal) console.error(`[aviso] o --publish recusaria: ${guidedRefusal}`);
+  }
   if (!flags.has("publish")) {
     // #14327: o manifesto e o plan_sha256 do dry-run vêm de run-authorize.ts; a impressão fica aqui.
     const planOut = shortsPlanDryRunManifest({ plan, dir, aammdd, planGated, partial: onlyList !== null, file, coverBytes: shortCover.bytes });

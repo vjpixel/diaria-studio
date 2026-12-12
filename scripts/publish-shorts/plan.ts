@@ -662,7 +662,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
       // #11794: a rota à mão tem a mesma autoria da API (@diar.ia.br autora, @vjpixel em collab).
       // #15406: no corte a autora/collabs vêm da config efetiva do corte (preset da série), e o registro é do timer do corte.
       const detail = corte
-        ? corteGuidedInstagramDetail({ reason: igFit.reason, hhmm, authorPage: cfg.instagramAuthorPage, collaborators: cfg.instagramCollaborators })
+        ? corteGuidedInstagramDetail({ reason: igFit.reason, hhmm, authorPage: cfg.instagramAuthorPage, collaborators: cfg.instagramCollaborators, slug: corte.slug })
         : `${igFit.reason} — poste pelo instagram.com no Chrome (Passo B3b do /diaria-publica, com o arquivo mirando 9,5 MB, abaixo do limite de 10 MB do file_upload, que o --publish gera em _internal/) ` +
         `ou no app, ${instagramChromeRouteText()}, às ${hhmm} BRT do dia da edição (slot reservado na grade, #10933), ` +
         `e registre com --confirm-instagram (lê a conta da @${INSTAGRAM_CHROME_ROUTE.authorUsername}; ou --url URL do Reel) ou --mark instagram=URL`;

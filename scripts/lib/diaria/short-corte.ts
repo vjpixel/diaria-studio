@@ -138,6 +138,16 @@ export interface CorteSpec {
   /** #13000: destinos que o cancelamento de fato tirou do ar/da fila (pode ser parcial). */
   cancelled_destinations?: string[];
   /**
+   * #15451: o Reel do Instagram deste corte foi AGENDADO À MÃO no instagram.com
+   * (passo guiado, vídeo acima do teto da API, #15406), gravado por
+   * `--corte SLUG --mark instagram=scheduled`. O registro do vertical só ganha
+   * a entrada `instagram` depois do horário (#15411), então sem esta marca o
+   * `--cancel`/`--reschedule` e a troca de vídeo não sabiam do post agendado
+   * na plataforma. Sai com `--mark instagram=unscheduled`, depois de excluir o
+   * post em instagram.com/scheduled_content/.
+   */
+  instagram_guided_scheduled?: CorteGuidedSchedule;
+  /**
    * #15227: comentário do Short ("link nos comentários"), gravado por
    * `--youtube-comment-file`. Depois que o `youtube_shorts` do corte está no
    * registro, o timer do 300 posta o comentário quando o vídeo fica público
@@ -146,6 +156,18 @@ export interface CorteSpec {
    * dele, porque o comentário espera o Short registrado.
    */
   youtube_comment?: string;
+}
+
+/** #15451: o Reel agendado à mão pelo passo guiado (ver `CorteSpec.instagram_guided_scheduled`). */
+export interface CorteGuidedSchedule {
+  /** Horário programado no instagram.com (ISO). */
+  scheduled_at: string;
+  /** Conta autora onde o post está agendado (`@usuario`, ou a descrição da página quando o usuário não é conhecido). */
+  account: string;
+  /** sha256 do vídeo que o Instagram do corte sobe (o enviado à mão); `null` = arquivo ausente ao marcar. */
+  video_sha256: string | null;
+  /** Quando a marca foi gravada (ISO). */
+  marked_at: string;
 }
 
 /** #11912: motivo da queda do "pode publicar" (ver `publish_revoked_reason_kind`). */
@@ -570,6 +592,18 @@ function corteSpecProblems(data: unknown): string[] {
   }
   if (cancelledDests !== undefined && cancelledAt === undefined) problems.push("cancelled_destinations sem cancelled_at");
   if (cancelledAt !== undefined && at !== undefined) problems.push("cancelled_at e publish_confirmed_at não convivem (o cancelamento tira o \"pode publicar\")");
+  // #15451: o Reel agendado à mão pelo passo guiado.
+  const guided = d["instagram_guided_scheduled"];
+  if (guided !== undefined) {
+    const g = guided as Record<string, unknown> | null;
+    if (!g || typeof g !== "object" || Array.isArray(g)) problems.push("instagram_guided_scheduled precisa ser um objeto");
+    else {
+      if (!iso(g["scheduled_at"])) problems.push("instagram_guided_scheduled.scheduled_at precisa ser data ISO");
+      if (typeof g["account"] !== "string" || !(g["account"] as string).trim()) problems.push("instagram_guided_scheduled.account vazio");
+      if (g["video_sha256"] !== null && !sha(g["video_sha256"])) problems.push("instagram_guided_scheduled.video_sha256 precisa ser sha256 hex ou null");
+      if (!iso(g["marked_at"])) problems.push("instagram_guided_scheduled.marked_at precisa ser data ISO");
+    }
+  }
   // Autorizado e derrubado convivem (destinos diferentes), nunca o mesmo destino nos dois.
   if (destList(dests) && destList(revokedDests)) {
     const both = dests.filter((x) => revokedDests.includes(x));
