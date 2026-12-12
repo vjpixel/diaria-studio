@@ -510,13 +510,13 @@ describe("classifyStackEmailRun e o aviso ao editor (#12538)", () => {
     const e = appendStackEmailOutcome(base, { kind: "enviado", broadcastId: 7, sendAt: sent.sendAt }, MONDAY);
     assert.equal(e.subject, base.subject);
     assert.match(e.body, /^Nada a fazer\.[\s\S]*agendado para 09\/11 06:05 BRT \(broadcast 7\)/);
-    assert.match(appendStackEmailOutcome(base, { kind: "ja-enviado", broadcastId: 7, sendAt: sent.sendAt }, MONDAY).body, /já tinha saído/);
+    assert.match(appendStackEmailOutcome(base, { kind: "ja-enviado", broadcastId: 7, sendAt: sent.sendAt }, MONDAY).body, /já agendado antes/);
   });
   it("recusado/cancelado: assunto marcado, desfecho no topo, comando sem --force", () => {
     for (const kind of ["recusado", "cancelado"] as const) {
       const e = appendStackEmailOutcome(base, { kind, reason: "tag vazia" }, MONDAY);
-      assert.match(e.subject, /e-mail Núcleo: não saiu$/);
-      assert.match(e.body, /^E-mail aos apoiadores Núcleo \(Kit\): NÃO SAIU/);
+      assert.match(e.subject, /e-mail Clube\+: não saiu$/);
+      assert.match(e.body, /^E-mail aos apoiadores Clube\+ \(Kit\): NÃO SAIU/);
       assert.match(e.body, /--send/);
       assert.ok(!e.body.includes("--force"));
     }
@@ -524,7 +524,7 @@ describe("classifyStackEmailRun e o aviso ao editor (#12538)", () => {
   it("incidente: assunto INCIDENTE, manda conferir o Kit antes de reexecutar", () => {
     const e = appendStackEmailOutcome(base, { kind: "incidente", reason: "timeout no POST" }, MONDAY);
     assert.match(e.subject, /INCIDENTE$/);
-    assert.match(e.body, /^E-mail aos apoiadores Núcleo \(Kit\): INCIDENTE[\s\S]*Não reexecute antes de conferir/);
+    assert.match(e.body, /^E-mail aos apoiadores Clube\+ \(Kit\): INCIDENTE[\s\S]*Não reexecute antes de conferir/);
   });
 });
 
@@ -618,7 +618,7 @@ describe("task de segunda envia o e-mail Núcleo (#12538)", () => {
     const h = deps(paths, true, null);
     const res = await runScheduledCircleStackPublish(paths, h.d);
     assert.equal(res.stackEmail, null);
-    assert.ok(!h.emails[0].body.includes("Núcleo"));
+    assert.ok(!h.emails[0].body.includes("Clube+"));
   });
 
   it("falha do e-mail: exit 1 e assunto marcado, mesmo com o Circle publicado", async () => {
@@ -627,7 +627,7 @@ describe("task de segunda envia o e-mail Núcleo (#12538)", () => {
     const res = await runScheduledCircleStackPublish(paths, h.d);
     assert.equal(res.outcome.kind, "publicado");
     assert.equal(res.exitCode, 1);
-    assert.match(h.emails[0].subject, /Publicado · e-mail Núcleo: não saiu$/);
-    assert.match(h.emails[0].body, /^E-mail aos apoiadores Núcleo[\s\S]*apoio-stack" não existe/);
+    assert.match(h.emails[0].subject, /Publicado · e-mail Clube\+: não saiu$/);
+    assert.match(h.emails[0].body, /^E-mail aos apoiadores Clube\+[\s\S]*apoio-stack" não existe/);
   });
 });

@@ -9,8 +9,15 @@
  * `lib/circle-stack-email-render.ts`.
  *
  * Quem chama:
+ *   - o `--approve` do envio agendado (`publish-circle-stack-scheduled.ts`,
+ *     #15391): agenda o broadcast para o sábado 12:00 BRT do ciclo, ou agora +
+ *     5 min se esse horário já passou. Re-aprovação com outra seleção cancela
+ *     o agendado anterior (exclusão conferida) e recria; `--revoke` cancela;
  *   - a task de segunda 06:00 (`publish-circle-stack-scheduled.ts`), logo
- *     depois do envio ao Circle e SÓ com o ciclo aprovado no `/diaria-stack`;
+ *     depois do envio ao Circle e SÓ com o ciclo aprovado: com o e-mail já
+ *     agendado na aprovação devolve "já enviado"; sem ele (ciclo aprovado
+ *     antes do #15391, ou agendamento que falhou na aprovação) é a rede que
+ *     ainda envia;
  *   - o Passo 7 do `/diaria-stack` (`--publish`, envio na hora), depois da
  *     confirmação do editor.
  *
@@ -63,7 +70,8 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { sha256Hex } from "./lib/circle-stack-schedule.ts"; // #15391
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveKitConfig, type KitConfig } from "./lib/kit-config.ts";
 import {
@@ -111,6 +119,35 @@ const LOG_PREFIX = "[publish-circle-stack-email-kit]";
 
 /** Minutos entre a criação e o `send_at` — o "enviar agora" do Kit. */
 export const STACK_EMAIL_SEND_DELAY_MIN = 5;
+/**
+ * #15391: broadcast com `send_at` a menos disto de agora é tratado como já
+ * saído (o Kit pode ter começado a entrega): não se cancela nem se recria.
+ */
+export const STACK_EMAIL_CANCEL_MARGIN_MS = 60_000;
+
+/**
+ * Pure (#15391): o sábado 12:00 BRT da semana do ciclo, o sábado antes da
+ * segunda de publicação. BRT é UTC-3 fixo (o Brasil não tem horário de verão
+ * desde 2019), então 12:00 BRT = 15:00 UTC.
+ */
+export function stackEmailSaturdayNoon(publishMonday: string): Date {
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(publishMonday);
+  if (!m) throw new StackEmailGuardError(`--publish-monday inválido: ${publishMonday} (esperado AAMMDD)`);
+  const d = new Date(Date.UTC(2000 + Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 2, 15, 0, 0));
+  if (d.getUTCDay() !== 6) throw new StackEmailGuardError(`--publish-monday ${publishMonday} não é uma segunda-feira`);
+  return d;
+}
+
+/**
+ * Pure (#15391): `send_at` do e-mail agendado na aprovação. Sábado 12:00 BRT
+ * do ciclo; se esse horário já passou (ou cai antes do atraso mínimo do Kit),
+ * agora + `STACK_EMAIL_SEND_DELAY_MIN`.
+ */
+export function stackEmailApprovalSendAt(publishMonday: string, now: Date): string {
+  const saturday = stackEmailSaturdayNoon(publishMonday).getTime();
+  const earliest = now.getTime() + STACK_EMAIL_SEND_DELAY_MIN * 60_000;
+  return new Date(Math.max(saturday, earliest)).toISOString();
+}
 /** Espera entre as duas tentativas de releitura do broadcast. */
 const REREAD_RETRY_MS = 2_000;
 
@@ -130,6 +167,12 @@ export interface StackEmailSent {
   audienceMemberCount: number;
   audienceVerification: PersistedAudienceVerification;
   createdAt: string;
+  /**
+   * #15391: sha256 da seleção que virou este broadcast. A re-aprovação compara
+   * com a seleção atual para decidir se cancela e recria. Ausente nos
+   * registros anteriores ao #15391 (lido como "seleção desconhecida").
+   */
+  selectionSha256?: string;
 }
 
 /** O que o arquivo de registro pode conter. Tudo que não é `sent` é ambíguo. */
@@ -329,8 +372,19 @@ export interface StackEmailRunOptions {
   rootDir: string;
   dataRoot: string;
   publishMonday: string;
-  /** `dry-run` nunca chama o Kit; `send` cria o broadcast (`force` passa por cima do registro). */
-  mode: { kind: "dry-run" } | { kind: "send"; force: boolean };
+  /**
+   * `dry-run` nunca chama o Kit; `send` cria o broadcast (`force` passa por cima do registro).
+   * #15391, usados pelo `--approve` do envio agendado:
+   *   - `sendAt`: horário pedido (ISO); nunca antes de agora + `STACK_EMAIL_SEND_DELAY_MIN`.
+   *   - `replaceScheduled`: registro `sent` de OUTRA seleção, ainda não saído
+   *     (`send_at` além de `STACK_EMAIL_CANCEL_MARGIN_MS`), é cancelado (exclusão
+   *     conferida) e recriado. Já saído, ou da mesma seleção, devolve `ja-enviado`.
+   *   - `expectedSelectionSha256`: a seleção no disco tem de ser exatamente a
+   *     aprovada; diferente recusa (guard) sem tocar no Kit.
+   */
+  mode:
+    | { kind: "dry-run" }
+    | { kind: "send"; force: boolean; sendAt?: string; replaceScheduled?: boolean; expectedSelectionSha256?: string };
   log: (msg: string) => void;
   now?: () => Date;
   deps?: Partial<StackEmailDeps>;
@@ -350,6 +404,9 @@ export async function runCircleStackEmail(options: StackEmailRunOptions): Promis
   const deps: StackEmailDeps = { ...defaultDeps, ...options.deps };
   const now = options.now ?? (() => new Date());
 
+  if (mode.kind === "send" && mode.sendAt !== undefined && Number.isNaN(Date.parse(mode.sendAt))) {
+    throw new StackEmailGuardError(`sendAt inválido: ${mode.sendAt}`);
+  }
   const platformConfig = readPlatformConfig(rootDir);
   const tagNameResolution = resolveStackEmailTagName(platformConfig.kit_stack);
   if (!tagNameResolution.ok) throw new StackEmailGuardError(tagNameResolution.reason);
@@ -361,18 +418,29 @@ export async function runCircleStackEmail(options: StackEmailRunOptions): Promis
     );
   }
   let selection: CircleStackSelection;
+  let selectionSha256: string;
   try {
-    ({ selection } = parseStoredCircleStackSelection(readUtf8WithContext(paths.selectionPath), paths.selectionPath, paths.cycle));
+    const raw = readUtf8WithContext(paths.selectionPath);
+    selectionSha256 = sha256Hex(raw);
+    ({ selection } = parseStoredCircleStackSelection(raw, paths.selectionPath, paths.cycle));
   } catch (e) {
     throw new StackEmailGuardError((e as Error).message);
+  }
+  // #15391: o e-mail agendado na aprovação sai com a seleção APROVADA, nunca com
+  // uma editada entre a aprovação e o agendamento.
+  if (mode.kind === "send" && mode.expectedSelectionSha256 !== undefined && mode.expectedSelectionSha256 !== selectionSha256) {
+    throw new StackEmailGuardError(
+      `a seleção do ciclo ${paths.cycle} mudou depois da aprovação (sha256 diferente) — aprove de novo para agendar o e-mail.`,
+    );
   }
 
   // Ciclo já enviado responde "já enviado" antes das travas de conteúdo: a
   // seleção editada (ou o canal desligado) depois do envio não pode fazer o
   // aviso dizer que o e-mail "não saiu". O lock reconfere em `sendLocked`.
+  // #15391: exceto o agendado de outra seleção que a re-aprovação substitui.
   if (mode.kind === "send" && !mode.force) {
     const prior = readStackEmailRecord(paths.publishedPath);
-    if (prior.kind === "sent") {
+    if (prior.kind === "sent" && !stackEmailShouldReplace(prior.record, mode, selectionSha256, now())) {
       log(`ciclo ${paths.cycle} já enviado (broadcast ${prior.record.broadcastId}, ${formatStackEmailBrt(prior.record.sendAt)}) — nada a fazer.`);
       return { kind: "ja-enviado", record: prior.record };
     }
@@ -418,9 +486,43 @@ export async function runCircleStackEmail(options: StackEmailRunOptions): Promis
 
   const release = deps.acquireLock(paths.lockPath);
   try {
-    return await sendLocked(paths, email, tagNameResolution.tagName, platformConfig.kit_stack?.audience_tag, mode.force, deps, log, now);
+    return await sendLocked(paths, email, tagNameResolution.tagName, platformConfig.kit_stack?.audience_tag, mode, selectionSha256, deps, log, now);
   } finally {
     release();
+  }
+}
+
+type SendMode = Extract<StackEmailRunOptions["mode"], { kind: "send" }>;
+
+/**
+ * Pure (#15391): o registro `sent` deve ser cancelado e recriado? Só com
+ * `replaceScheduled`, sem `--force`, com o broadcast ainda não saído (folga de
+ * `STACK_EMAIL_CANCEL_MARGIN_MS`) e de outra seleção (registro sem sha, anterior
+ * ao #15391, conta como outra).
+ */
+export function stackEmailShouldReplace(record: StackEmailSent, mode: SendMode, selectionSha256: string, now: Date): boolean {
+  if (!mode.replaceScheduled || mode.force) return false;
+  if (record.selectionSha256 === selectionSha256) return false;
+  const sendAt = Date.parse(record.sendAt);
+  return !Number.isNaN(sendAt) && sendAt > now.getTime() + STACK_EMAIL_CANCEL_MARGIN_MS;
+}
+
+/**
+ * #15391: apaga o broadcast agendado e confere a exclusão (404 na releitura).
+ * Devolve `null` quando a exclusão se confirmou, ou o motivo da falha.
+ */
+async function deleteBroadcastConfirmed(broadcastId: number, deps: StackEmailDeps, kitConfig: KitConfig): Promise<string | null> {
+  try {
+    await deps.deleteBroadcast(broadcastId, kitConfig);
+  } catch (e) {
+    return `o DELETE falhou (${(e as Error).message})`;
+  }
+  try {
+    await deps.getBroadcast(broadcastId, kitConfig);
+    return "o DELETE respondeu ok, mas o broadcast continua existindo na releitura";
+  } catch (e) {
+    if (e instanceof KitApiError && e.status === 404) return null;
+    return `o DELETE respondeu ok, mas a exclusão não pôde ser conferida (${(e as Error).message})`;
   }
 }
 
@@ -429,13 +531,16 @@ async function sendLocked(
   email: RenderedStackEmail,
   tagName: string,
   rawTag: unknown,
-  force: boolean,
+  mode: SendMode,
+  selectionSha256: string,
   deps: StackEmailDeps,
   log: (m: string) => void,
   now: () => Date,
 ): Promise<StackEmailResult> {
+  const force = mode.force;
   const prior = readStackEmailRecord(paths.publishedPath);
-  if (prior.kind === "sent" && !force) {
+  const replacing = prior.kind === "sent" && stackEmailShouldReplace(prior.record, mode, selectionSha256, now());
+  if (prior.kind === "sent" && !force && !replacing) {
     log(
       `ciclo ${paths.cycle} já enviado (broadcast ${prior.record.broadcastId}, ${formatStackEmailBrt(prior.record.sendAt)}) — nada a fazer.`,
     );
@@ -450,10 +555,12 @@ async function sendLocked(
         "broadcast NOVO: se o anterior saiu, os apoiadores recebem duas vezes).",
     );
   }
-  if (prior.kind !== "none") log(`AVISO: --force passando por cima do registro anterior (${prior.kind}).`);
+  if (prior.kind !== "none" && !replacing) log(`AVISO: --force passando por cima do registro anterior (${prior.kind}).`);
   // Conteúdo anterior, para devolvê-lo se este envio for cancelado: o --force
   // por cima de um `sent` não pode apagar o registro do envio que já saiu.
-  const priorRaw = prior.kind === "none" ? null : readUtf8WithContext(paths.publishedPath);
+  let priorRaw = prior.kind === "none" ? null : readUtf8WithContext(paths.publishedPath);
+  // #15391: evidência do broadcast substituído, guardada em `previous` do `pending`.
+  let previousEvidence = priorRaw;
 
   const kitConfigResult = deps.resolveKitConfig();
   if (!kitConfigResult.ok) throw new StackEmailGuardError(kitConfigResult.reason);
@@ -478,19 +585,76 @@ async function sendLocked(
   if (!audienceResolution.ok) throw new StackEmailGuardError(audienceResolution.reason);
   const audience = audienceResolution.audience;
 
+  // #15391: re-aprovação com outra seleção — cancela o broadcast agendado da
+  // seleção anterior ANTES de criar o novo (nunca dois agendados no mesmo
+  // ciclo). Falha no cancelamento: o registro `sent` fica como está (descreve o
+  // broadcast que segue agendado, com a seleção aprovada antes) e nada é criado.
+  if (replacing && prior.kind === "sent") {
+    const old = prior.record;
+    // Intenção gravada ANTES do DELETE (#15424): se o processo morrer entre o
+    // cancelamento e a gravação do novo registro, o disco já tem `pending` e a
+    // próxima leitura cai no estado ambíguo (incidente), nunca em "já agendado"
+    // para um broadcast apagado.
+    try {
+      deps.writeFile(
+        paths.publishedPath,
+        JSON.stringify(
+          { status: "pending", cycle: paths.cycle, attemptedAt: now().toISOString(), previous: priorRaw ?? undefined },
+          null,
+          2,
+        ) + "\n",
+      );
+    } catch (e) {
+      throw new StackEmailGuardError(
+        `não foi possível gravar o registro antes de cancelar o broadcast anterior (${(e as Error).message}) — ` +
+          `nada foi cancelado nem enviado; o broadcast ${old.broadcastId} segue agendado com a seleção anterior.`,
+      );
+    }
+    const cancelError = await deleteBroadcastConfirmed(old.broadcastId, deps, kitConfig);
+    if (cancelError !== null) {
+      // Cancelamento falho: o broadcast antigo pode seguir agendado, então
+      // devolve o `sent` antigo (a task de segunda continua lendo "já agendado").
+      let restored = true;
+      try {
+        deps.writeFile(paths.publishedPath, priorRaw ?? "");
+      } catch {
+        restored = false;
+      }
+      throw new StackEmailIncidentError(
+        `a seleção do ciclo ${paths.cycle} mudou e o e-mail agendado da seleção anterior (broadcast ${old.broadcastId}, ` +
+          `${formatStackEmailBrt(old.sendAt)}) não pôde ser cancelado: ${cancelError}. Nenhum broadcast novo foi criado. ` +
+          (restored ? "" : "O registro ficou `pending` (restauração falhou): estado ambíguo até conferir. ") +
+          "Confira no Kit (Broadcasts → Scheduled): se o anterior segue agendado, ele sai com a seleção anterior; " +
+          "cancele-o no painel e aprove de novo.",
+        old.broadcastId,
+      );
+    }
+    log(`broadcast ${old.broadcastId} da seleção anterior cancelado (exclusão conferida) — recriando com a seleção aprovada agora.`);
+    // O broadcast anterior não existe mais: se o novo for cancelado, o registro
+    // some (não volta o `sent` de um broadcast apagado).
+    priorRaw = null;
+    previousEvidence = JSON.stringify({ ...old, status: "replaced", replacedAt: now().toISOString() });
+  }
+
   // Registro ANTES do POST: se o processo morrer ou o POST falhar depois de o
   // Kit aceitar, a próxima execução cai no estado ambíguo em vez de duplicar.
   const writeRecord = (r: StackEmailRecord) => deps.writeFile(paths.publishedPath, JSON.stringify(r, null, 2) + "\n");
   try {
-    writeRecord({ status: "pending", cycle: paths.cycle, attemptedAt: now().toISOString(), previous: priorRaw ?? undefined });
+    writeRecord({ status: "pending", cycle: paths.cycle, attemptedAt: now().toISOString(), previous: previousEvidence ?? undefined });
   } catch (e) {
+    const cancelled = replacing && prior.kind === "sent"
+      ? ` O broadcast ${prior.record.broadcastId} da seleção anterior JÁ FOI CANCELADO: nenhum e-mail deste ciclo está agendado — aprove de novo.`
+      : "";
     throw new StackEmailGuardError(
       `não foi possível gravar o registro antes do envio (${(e as Error).message}) — sem ele não há proteção contra ` +
-        "envio duplicado, então nada foi enviado.",
+        `envio duplicado, então nada foi enviado.${cancelled}`,
     );
   }
 
-  const sendAt = new Date(now().getTime() + STACK_EMAIL_SEND_DELAY_MIN * 60_000).toISOString();
+  // #15391: horário pedido (sábado 12:00 do ciclo, na aprovação), nunca antes do atraso mínimo do Kit.
+  const earliest = now().getTime() + STACK_EMAIL_SEND_DELAY_MIN * 60_000;
+  const requested = mode.sendAt === undefined ? Number.NaN : Date.parse(mode.sendAt); // validado em runCircleStackEmail
+  const sendAt = new Date(Number.isNaN(requested) ? earliest : Math.max(requested, earliest)).toISOString();
   let created: { id: number };
   try {
     created = await deps.createBroadcast(buildStackEmailBroadcastInput(email, paths.cycle, audience, sendAt), kitConfig);
@@ -536,6 +700,7 @@ async function sendLocked(
     audienceMemberCount: audience.memberCount,
     audienceVerification: toPersistedVerification(verification),
     createdAt: now().toISOString(),
+    selectionSha256,
   };
   try {
     writeRecord(record);
@@ -567,20 +732,7 @@ async function cancelUnverified(
   priorRaw: string | null,
 ): Promise<never> {
   const label = verification.verified === false ? "NÃO CONFERE" : "NÃO CONFIRMADA";
-  let cancelError: string | null = null;
-  try {
-    await deps.deleteBroadcast(broadcastId, kitConfig);
-    try {
-      await deps.getBroadcast(broadcastId, kitConfig);
-      cancelError = "o DELETE respondeu ok, mas o broadcast continua existindo na releitura";
-    } catch (e) {
-      if (!(e instanceof KitApiError && e.status === 404)) {
-        cancelError = `o DELETE respondeu ok, mas a exclusão não pôde ser conferida (${(e as Error).message})`;
-      }
-    }
-  } catch (e) {
-    cancelError = `o DELETE falhou (${(e as Error).message})`;
-  }
+  const cancelError = await deleteBroadcastConfirmed(broadcastId, deps, kitConfig);
 
   if (cancelError === null) {
     try {
@@ -630,9 +782,78 @@ async function cancelUnverified(
   );
 }
 
+export type StackEmailCancelResult =
+  | { kind: "sem-email" }
+  | { kind: "ja-saiu"; record: StackEmailSent }
+  | { kind: "cancelado"; broadcastId: number; sendAt: string };
+
+/**
+ * #15391: cancela o e-mail do ciclo agendado e ainda não saído (o `--revoke`
+ * do envio agendado). Exclusão conferida (404) antes de apagar o registro.
+ * Sem registro: `sem-email`. `send_at` dentro da folga de
+ * `STACK_EMAIL_CANCEL_MARGIN_MS`: `ja-saiu`, nada tocado. Registro ambíguo ou
+ * cancelamento não confirmado: lança `StackEmailIncidentError` (o registro
+ * fica como está).
+ */
+export async function cancelScheduledCircleStackEmail(
+  options: Omit<StackEmailRunOptions, "mode">,
+): Promise<StackEmailCancelResult> {
+  const deps: StackEmailDeps = { ...defaultDeps, ...options.deps };
+  const now = options.now ?? (() => new Date());
+  const paths = resolveStackEmailPaths(options.dataRoot, options.publishMonday);
+  if (readStackEmailRecord(paths.publishedPath).kind === "none") return { kind: "sem-email" };
+  const release = deps.acquireLock(paths.lockPath);
+  try {
+    const prior = readStackEmailRecord(paths.publishedPath);
+    if (prior.kind === "none") return { kind: "sem-email" };
+    if (prior.kind === "ambiguous") {
+      throw new StackEmailIncidentError(
+        `estado ambíguo do e-mail do ciclo ${paths.cycle}: ${prior.reason}. Confira no Kit (Broadcasts → Scheduled, ` +
+          `descrição "${buildStackEmailDescription(paths.cycle)}") e cancele lá se houver um agendado.`,
+      );
+    }
+    const rec = prior.record;
+    const sendAt = Date.parse(rec.sendAt);
+    if (Number.isNaN(sendAt) || sendAt <= now().getTime() + STACK_EMAIL_CANCEL_MARGIN_MS) {
+      return { kind: "ja-saiu", record: rec };
+    }
+    const kitConfigResult = deps.resolveKitConfig();
+    if (!kitConfigResult.ok) throw new StackEmailGuardError(kitConfigResult.reason);
+    const cancelError = await deleteBroadcastConfirmed(rec.broadcastId, deps, kitConfigResult.config);
+    if (cancelError !== null) {
+      throw new StackEmailIncidentError(
+        `o e-mail agendado do ciclo ${paths.cycle} (broadcast ${rec.broadcastId}, ${formatStackEmailBrt(rec.sendAt)}) não ` +
+          `pôde ser cancelado: ${cancelError}. Cancele AGORA no painel do Kit (Broadcasts → Scheduled).`,
+        rec.broadcastId,
+      );
+    }
+    deps.removeFile(paths.publishedPath);
+    options.log(`broadcast ${rec.broadcastId} cancelado (exclusão conferida).`);
+    return { kind: "cancelado", broadcastId: rec.broadcastId, sendAt: rec.sendAt };
+  } finally {
+    release();
+  }
+}
+
+/** #15395: contrato do argv, validado antes de qualquer I/O (`--help` sai 0, argv inválido sai 2). */
+export const STACK_EMAIL_CLI_SPEC: CliSpec = {
+  script: "scripts/publish-circle-stack-email-kit.ts",
+  booleans: ["send", "force"],
+  values: ["publish-monday", "data-root"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/publish-circle-stack-email-kit.ts --publish-monday AAMMDD [--send] [--force] [--data-root <dir>] [--help | -h]",
+    "",
+    "Sem --send é dry-run (grava a prévia HTML, não chama o Kit). --send agenda o broadcast para daqui a 5 min.",
+    "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 2 sem rodar nada (#15395).",
+  ].join("\n"),
+};
+
 async function main(): Promise<void> {
-  loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
+  const cliExit = applyCliAction(argv, STACK_EMAIL_CLI_SPEC);
+  if (cliExit !== null) process.exit(cliExit);
+  loadProjectEnv(ROOT);
   const publishMonday = getStringArg(argv, "publish-monday", { example: "261116" });
   if (!publishMonday) {
     process.stderr.write(
