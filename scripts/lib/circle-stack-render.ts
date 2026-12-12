@@ -434,7 +434,7 @@ function listSection(heading: string, items: CircleStackItem[], sel: CircleStack
   const lines = items.map((it) => {
     const base = (it.stackNote?.trim() || it.body.trim()).replace(/\s*\n+\s*/g, " ");
     // #14538: selo só com o trecho da fonte gravado (a seleção é validada antes do envio).
-    const selo = it.planoGratuito?.trecho?.trim() ? formatPlanoGratuitoSelo(it.planoGratuito.valor) : null;
+    const selo = it.planoGratuito?.trecho?.trim() ? formatPlanoGratuitoSelo(it.planoGratuito.valor, it.planoGratuito.planos) : null;
     const desc = selo ? `${base}${base && !/[.!?]$/.test(base) ? "." : ""}${base ? " " : ""}${selo}.` : base;
     if (toSource) return `- ${link(it.url, it.title)}${desc ? `: ${desc}` : ""}`;
     // #14420: no Circle o título não linka a fonte; a data leva à edição da diar.ia.br.

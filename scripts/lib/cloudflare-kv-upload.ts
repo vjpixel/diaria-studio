@@ -18,7 +18,8 @@
  * Cloudflare Worker KV é estável, imutável após upload (key-based), CDN-cached.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import https from "node:https";
 import { DIARIA_EIA_URL } from "./canonical-urls.ts"; // #3904
 
@@ -36,21 +37,130 @@ export interface CloudflareKVConfig {
 }
 
 /**
+ * #15384: confere se os bytes de um arquivo de mídia estão COMPLETOS pelo
+ * marcador de fim do formato. Devolve `null` se completo (ou formato que não
+ * sabemos conferir) e a mensagem de erro se truncado.
+ *
+ * Incidente: dois slides do carrossel semanal 26w50 subiram ao KV com
+ * exatamente 8192 bytes (leitura parcial do arquivo recém-escrito no `data/`
+ * sincronizado pelo Drive) e o upload respondeu 200 sem acusar nada.
+ *
+ * - JPEG (`FF D8 FF`): termina em `FF D9` (EOI), tolerando padding de
+ *   `0x00`/espaço/quebra de linha no fim, que alguns encoders deixam.
+ * - PNG: termina no chunk `IEND` (`49 45 4E 44 AE 42 60 82`).
+ * - PDF (`%PDF`): `%%EOF` nos últimos 1024 bytes.
+ * - Outros formatos: sem conferência de marcador (só a de tamanho).
+ */
+export function checkMediaCompleteness(buf: Uint8Array): string | null {
+  if (buf.length === 0) return "arquivo vazio (0 bytes)";
+  const startsWith = (sig: number[]) => sig.every((b, i) => buf[i] === b);
+  if (startsWith([0xff, 0xd8, 0xff])) {
+    let end = buf.length;
+    while (end > 0 && [0x00, 0x0a, 0x0d, 0x20].includes(buf[end - 1])) end--;
+    if (end >= 2 && buf[end - 2] === 0xff && buf[end - 1] === 0xd9) return null;
+    return `JPEG truncado: ${buf.length} bytes e não termina em FFD9 (EOI)`;
+  }
+  if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    const iend = [0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+    const off = buf.length - iend.length;
+    if (off > 0 && iend.every((b, i) => buf[off + i] === b)) return null;
+    return `PNG truncado: ${buf.length} bytes e não termina no chunk IEND`;
+  }
+  if (startsWith([0x25, 0x50, 0x44, 0x46])) {
+    const tail = Buffer.from(buf.subarray(Math.max(0, buf.length - 1024))).toString("latin1");
+    if (tail.includes("%%EOF")) return null;
+    return `PDF truncado: ${buf.length} bytes e sem %%EOF no fim`;
+  }
+  return null;
+}
+
+function sha256Hex(buf: Uint8Array): string {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Seams de teste de `uploadImageToWorkerKV` (#15384). Produção usa os defaults. */
+export interface UploadImageDeps {
+  /** Lê o arquivo. Default `readFileSync`. */
+  readFile?: (path: string) => Buffer;
+  /** Tamanho do arquivo no disco. Default `statSync(path).size`. */
+  fileSize?: (path: string) => number;
+  /** PUT dos bytes na chave. Default: `https` nativo contra a API Cloudflare. */
+  put?: (buf: Buffer) => Promise<void>;
+  /** fetch da leitura de volta (`getBinaryFromWorkerKV`). Default `fetch` global. */
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Esperas entre tentativas de leitura do arquivo local (arquivo ainda sendo escrito/sincronizado). */
+const LOCAL_READ_RETRY_DELAYS_MS = [500, 1500];
+/** Esperas entre tentativas de leitura de volta do KV (consistência eventual logo após o PUT). */
+const KV_READBACK_RETRY_DELAYS_MS = [1000, 2000, 4000];
+/**
+ * Janela estendida (~60 s) só quando o KV devolve um valor ÍNTEGRO mas diferente
+ * do enviado: é a chave sendo SOBRESCRITA com o valor antigo ainda em cache de
+ * borda (#15412). 404 e valor truncado seguem na janela curta.
+ */
+const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+
+/**
+ * #15384: lê o arquivo inteiro e só devolve quando o tamanho lido bate com o
+ * `stat` e o marcador de fim do formato está presente. Retenta algumas vezes
+ * (o arquivo pode estar sendo escrito ou baixado pelo Drive) e então LANÇA —
+ * nunca sobe bytes parciais.
+ */
+export async function readCompleteMediaFile(
+  filePath: string,
+  deps: Pick<UploadImageDeps, "readFile" | "fileSize" | "sleep"> = {},
+): Promise<Buffer> {
+  const readFile = deps.readFile ?? ((p: string) => readFileSync(p));
+  const fileSize = deps.fileSize ?? ((p: string) => statSync(p).size);
+  const sleep = deps.sleep ?? defaultSleep;
+  let lastProblem = "";
+  for (let attempt = 0; attempt <= LOCAL_READ_RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await sleep(LOCAL_READ_RETRY_DELAYS_MS[attempt - 1]);
+    const buf = readFile(filePath);
+    const size = fileSize(filePath);
+    if (buf.length !== size) {
+      lastProblem = `leitura parcial: ${buf.length} bytes lidos, ${size} no disco`;
+      continue;
+    }
+    const incomplete = checkMediaCompleteness(buf);
+    if (incomplete) {
+      lastProblem = incomplete;
+      continue;
+    }
+    return buf;
+  }
+  throw new Error(
+    `uploadImageToWorkerKV: '${filePath}' não está íntegro depois de ${LOCAL_READ_RETRY_DELAYS_MS.length + 1} leituras (${lastProblem}). Upload abortado (#15384).`,
+  );
+}
+
+/**
  * Faz upload de um arquivo pro KV do Worker e retorna a URL pública servida
  * via `/img/{key}`. A chave (`key`) é fornecida pelo caller — deve ser única
  * por edição pra evitar colisão entre meses/dias.
+ *
+ * #15384: antes do PUT, confere que o arquivo foi lido inteiro (tamanho do
+ * `stat` + marcador de fim de JPEG/PNG/PDF); depois do PUT, lê a chave de
+ * volta pela API e compara tamanho e sha256 com o que foi enviado. Qualquer
+ * divergência LANÇA — um slide truncado nunca vira URL "válida".
  *
  * @param filePath caminho local do arquivo (jpg/png)
  * @param key chave KV única (ex: `img-260512-04-d1-2x1.jpg`)
  * @param cfg credenciais + namespace
  * @returns URL pública (`https://{workerUrl}/img/{key}`)
  *
- * @throws Error se credenciais faltam, ou se upload retorna status != 2xx
+ * @throws Error se credenciais faltam, se o arquivo local está truncado, se o
+ * upload retorna status != 2xx, ou se o valor lido de volta diverge do enviado
  */
 export async function uploadImageToWorkerKV(
   filePath: string,
   key: string,
   cfg: CloudflareKVConfig,
+  deps: UploadImageDeps = {},
 ): Promise<string> {
   const accountId = cfg.accountId ?? process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = cfg.token ?? process.env.CLOUDFLARE_WORKERS_TOKEN;
@@ -66,14 +176,71 @@ export async function uploadImageToWorkerKV(
     throw new Error("uploadImageToWorkerKV: cfg.kvNamespaceId obrigatório");
   }
 
-  const buf = readFileSync(filePath);
+  const buf = await readCompleteMediaFile(filePath, deps);
+  const put = deps.put ?? ((b: Buffer) => httpsPutKvValue(accountId, token, cfg.kvNamespaceId, key, b));
+  await put(buf);
+  await verifyKvReadback(key, buf, { ...cfg, accountId, token }, deps);
 
+  return `${workerUrl}/img/${encodeURIComponent(key)}`;
+}
+
+/**
+ * #15384: lê a chave de volta pela API e compara tamanho + sha256 com o que
+ * foi enviado. Retenta em 404/divergência (o KV é eventualmente consistente e
+ * a chave pode estar sendo SOBRESCRITA, com o valor antigo ainda visível) e
+ * então lança com os dois tamanhos.
+ */
+async function verifyKvReadback(
+  key: string,
+  sent: Buffer,
+  cfg: CloudflareKVConfig,
+  deps: Pick<UploadImageDeps, "fetchImpl" | "sleep">,
+): Promise<void> {
+  const sleep = deps.sleep ?? defaultSleep;
+  const expectedHash = sha256Hex(sent);
+  let lastProblem = "";
+  let staleComplete: Buffer | Uint8Array | null = null;
+  for (let attempt = 0; ; attempt++) {
+    const delays = staleComplete ? KV_READBACK_STALE_RETRY_DELAYS_MS : KV_READBACK_RETRY_DELAYS_MS;
+    if (attempt > delays.length) break;
+    if (attempt > 0) await sleep(KV_READBACK_STALE_RETRY_DELAYS_MS[attempt - 1] ?? delays[attempt - 1]);
+    const got = await getBinaryFromWorkerKV(key, cfg, deps.fetchImpl ?? fetch);
+    if (got === null) {
+      staleComplete = null;
+      lastProblem = "chave ausente (404) na leitura de volta";
+      continue;
+    }
+    if (got.length === sent.length && sha256Hex(got) === expectedHash) return;
+    // Valor íntegro de OUTRO hash = valor antigo de uma chave sobrescrita.
+    staleComplete = checkMediaCompleteness(got) === null ? got : null;
+    lastProblem = `KV devolveu ${got.length} bytes (sha256 ${sha256Hex(got).slice(0, 12)}), enviados ${sent.length} (sha256 ${expectedHash.slice(0, 12)})`;
+  }
+  if (staleComplete) {
+    // O PUT respondeu 2xx e o que o KV serve é uma mídia completa (valor antigo
+    // em cache): não é o truncamento da #15384. Aceita com aviso.
+    console.warn(
+      `[cloudflare-kv-upload] '${key}': KV ainda serve o valor anterior (íntegro) depois de ${KV_READBACK_STALE_RETRY_DELAYS_MS.length} tentativas; PUT confirmado, propagação pendente. ${lastProblem}`,
+    );
+    return;
+  }
+  throw new Error(
+    `Cloudflare KV upload de '${key}' não confere na leitura de volta: ${lastProblem} (#15384).`,
+  );
+}
+
+function httpsPutKvValue(
+  accountId: string,
+  token: string,
+  kvNamespaceId: string,
+  key: string,
+  buf: Buffer,
+): Promise<void> {
   // https nativo (evita chunked-encoding quirk do fetch global em alguns Node builds)
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const req = https.request(
       {
         hostname: "api.cloudflare.com",
-        path: `/client/v4/accounts/${accountId}/storage/kv/namespaces/${cfg.kvNamespaceId}/values/${encodeURIComponent(key)}`,
+        path: `/client/v4/accounts/${accountId}/storage/kv/namespaces/${kvNamespaceId}/values/${encodeURIComponent(key)}`,
         method: "PUT",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -101,8 +268,6 @@ export async function uploadImageToWorkerKV(
     req.write(buf);
     req.end();
   });
-
-  return `${workerUrl}/img/${encodeURIComponent(key)}`;
 }
 
 /**
