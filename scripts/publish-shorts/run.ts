@@ -487,6 +487,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       corte, dir, file, coverBytes: shortCover.bytes, coverUnreadable: shortCover.unreadable, requireCorteAuth,
       onlyArg: values["only"], onlyList, known: knownDestinationIds(shortsCfg),
       destinationVideoHashes,
+      // #15491: a duração do vídeo do Instagram (o próprio, senão o comum), para o timer decidir o guiado sem o mp4.
+      instagramDurationSeconds: instagramVideo ? instagramVideo.duration : duration,
     });
     if (refused !== null) return refused;
   }

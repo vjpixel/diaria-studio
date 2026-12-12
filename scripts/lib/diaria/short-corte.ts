@@ -188,6 +188,16 @@ export interface CorteContentFingerprint {
    * por destino (todos usam `video_sha256`).
    */
   videos_sha256?: Record<string, string | null>;
+  /**
+   * #15491: duração (s) do vídeo que o Instagram do corte sobe (o próprio do
+   * destino, senão o `video`), medida no `--publish` confirmado. Só a
+   * autorização grava; ausente = não medida (autorização antiga ou duração
+   * ilegível). O timer do 300 decide o passo guiado por ela quando o mp4 do
+   * Instagram não está na máquina (`corteGuidedTimerDestinations`). Não entra
+   * na comparação de conteúdo (`corteContentCheck`): é derivada dos bytes já
+   * conferidos pelo sha256.
+   */
+  instagram_duration_seconds?: number;
 }
 
 export const CORTE_SPEC_FILE = "corte.json";
@@ -559,7 +569,10 @@ function corteSpecProblems(data: unknown): string[] {
     v === undefined || (!!v && typeof v === "object" && !Array.isArray(v) && Object.entries(v as Record<string, unknown>).every(([k, s]) => CAPTION_KEY_RE.test(k) && sha(s)));
   const fingerprint = (v: unknown) => {
     const c = v as Record<string, unknown> | null;
-    return !!c && typeof c === "object" && sha(c["video_sha256"]) && (c["cover_sha256"] === null || sha(c["cover_sha256"])) && videoShas(c["videos_sha256"]);
+    return (
+      !!c && typeof c === "object" && sha(c["video_sha256"]) && (c["cover_sha256"] === null || sha(c["cover_sha256"])) && videoShas(c["videos_sha256"]) &&
+      corteDurationOk(c["instagram_duration_seconds"]) // #15491
+    );
   };
   const at = d["publish_confirmed_at"];
   const dests = d["publish_confirmed_destinations"];
@@ -610,6 +623,11 @@ function corteSpecProblems(data: unknown): string[] {
     if (both.length) problems.push(`destino autorizado e derrubado ao mesmo tempo: ${both.join(", ")}`);
   }
   return problems;
+}
+
+/** Pure (#15491): `instagram_duration_seconds` ausente ou número finito positivo. */
+function corteDurationOk(v: unknown): boolean {
+  return v === undefined || (typeof v === "number" && Number.isFinite(v) && v > 0);
 }
 
 /** Pure (#15227): o `youtube_comment` do corte é válido? `null` = ok (ausente também). */
@@ -958,7 +976,14 @@ export function withCortePublishAuthorization(
   const revokedLeft = [...revokedBefore.filter((d) => !next.includes(d)), ...dropped.filter((d) => !revokedBefore.includes(d))];
   const revokedSame = revokedLeft.length === revokedBefore.length && revokedLeft.every((d) => revokedBefore.includes(d));
   // #15245: autorização anterior sem text_sha256 é regravada na reconfirmação.
-  if (sameContent && next.length === base.length && revokedSame && spec.publish_confirmed_content?.text_sha256 !== undefined) return { spec, changed: false };
+  // #15491: idem sem a duração do vídeo do Instagram, quando esta rodada a mediu.
+  const durationSame = content.instagram_duration_seconds === undefined || spec.publish_confirmed_content?.instagram_duration_seconds === content.instagram_duration_seconds;
+  if (sameContent && next.length === base.length && revokedSame && durationSame && spec.publish_confirmed_content?.text_sha256 !== undefined) return { spec, changed: false };
+  // #15491: a duração medida agora; sem ela (vídeo do Instagram fora desta rodada), a já aprovada
+  // segue valendo só se o Instagram já estava autorizado com o mesmo conteúdo (o sha dele bateu).
+  const igDuration =
+    content.instagram_duration_seconds ??
+    (sameContent && current?.includes("instagram") ? spec.publish_confirmed_content?.instagram_duration_seconds : undefined);
   let revocation: Partial<CorteSpec> = {};
   if (revokedLeft.length) {
     // Destino antigo derrubado aqui caiu por conteúdo; misturado com uma queda `plan`, vale o mais restrito.
@@ -980,6 +1005,7 @@ export function withCortePublishAuthorization(
         cover_sha256: content.cover_sha256,
         text_sha256: corteTextSha256(spec),
         ...(content.videos_sha256 && Object.keys(content.videos_sha256).length ? { videos_sha256: { ...content.videos_sha256 } } : {}), // #15310
+        ...(igDuration !== undefined ? { instagram_duration_seconds: igDuration } : {}), // #15491
       },
       ...revocation,
     },
