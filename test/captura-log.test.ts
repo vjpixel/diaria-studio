@@ -3,7 +3,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildCapturaLogEntry, serializeCapturaLogEntry, hasCaptureOnDay, captureFailureDays } from "../scripts/lib/metrics/captura-log.ts";
+import { buildCapturaLogEntry, serializeCapturaLogEntry, hasCaptureOnDay, captureFailureDays, captureRecoveredFailureDays } from "../scripts/lib/metrics/captura-log.ts";
 
 describe("buildCapturaLogEntry", () => {
   it("monta captura_id determinístico a partir de platform+capturedAt", () => {
@@ -128,5 +128,30 @@ describe("captureFailureDays", () => {
       buildCapturaLogEntry({ platform: "kit", capturedAt: "2026-09-02T04:25:00.000Z", totalRetornadoApi: 10, novosGravados: 5, eventosEstado: 0, exit: 0 }),
     ];
     assert.deepEqual(captureFailureDays(entries, ["2026-09-02"]), []);
+  });
+});
+
+describe("captureRecoveredFailureDays", () => {
+  const linha = (capturedAt: string, exit: number) =>
+    buildCapturaLogEntry({ platform: "kit", capturedAt, totalRetornadoApi: 10, novosGravados: 0, eventosEstado: 0, exit });
+
+  it("#15343: sucesso em dia posterior recupera o dia que só falhou", () => {
+    const entries = [linha("2026-12-03T07:25:00.000Z", 1), linha("2026-12-04T07:25:00.000Z", 0)];
+    assert.deepEqual(captureRecoveredFailureDays(entries, ["2026-12-03"]), ["2026-12-03"]);
+  });
+
+  it("#15343: sucesso só em dia anterior não recupera", () => {
+    const entries = [linha("2026-12-02T07:25:00.000Z", 0), linha("2026-12-03T07:25:00.000Z", 1)];
+    assert.deepEqual(captureRecoveredFailureDays(entries, ["2026-12-03"]), []);
+  });
+
+  it("#15343: falha posterior (exit != 0) não recupera", () => {
+    const entries = [linha("2026-12-03T07:25:00.000Z", 1), linha("2026-12-04T07:25:00.000Z", 1)];
+    assert.deepEqual(captureRecoveredFailureDays(entries, ["2026-12-03"]), []);
+  });
+
+  it("#15343: dia resolvido na fronteira BRT (01:00Z de 04/12 ainda é 03/12) não recupera o próprio dia", () => {
+    const entries = [linha("2026-12-03T07:25:00.000Z", 1), linha("2026-12-04T01:00:00.000Z", 0)];
+    assert.deepEqual(captureRecoveredFailureDays(entries, ["2026-12-03"]), []);
   });
 });

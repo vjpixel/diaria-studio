@@ -90,7 +90,7 @@
 
 import type { MetricDef, MetricResult, Unidade } from "./registry.ts";
 import type { Meta, MetaStatus } from "./metas.ts";
-import { hasCaptureOnDay, captureFailureDays, type CapturaLogEntry } from "./captura-log.ts";
+import { hasCaptureOnDay, captureFailureDays, captureRecoveredFailureDays, type CapturaLogEntry } from "./captura-log.ts";
 
 // ---------------------------------------------------------------------------
 // Limiares (documentados, ajustáveis via CLI — ver check-metrics-health.ts)
@@ -592,6 +592,11 @@ export function evaluateFrescorFromResult(
  * issues de frescor TODO dia apontando só o próprio dia. Linha de falha de
  * hoje continua alarmando na hora (a execução terminou, e falhou); dia
  * corrente sem linha é cobrado no dia seguinte, quando já é "ontem".
+ *
+ * Dia recuperado (#15343): dia só com linha de falha seguido de captura
+ * bem-sucedida em dia posterior não é buraco (`captureRecoveredFailureDays`):
+ * a ingestão relê o roster inteiro do Kit e grava os cadastros do dia que
+ * falhou. Dia sem execução nenhuma segue cobrado como antes.
  */
 export function evaluateFrescorFromCapturaLog(
   metricaId: string,
@@ -605,8 +610,14 @@ export function evaluateFrescorFromCapturaLog(
   // registrada" como motivo real — a execução rodou, só não coletou nada.
   // Sinal próprio, mais preciso, sem mudar a classificação (`faltando`
   // continua vindo de `hasCaptureOnDay`, que já ignora linhas de falha).
-  const falharam = new Set(captureFailureDays(capturaLog, faltando));
-  const semExecucao = faltando.filter((d) => !falharam.has(d) && d !== hoje);
+  const falhasBrutas = captureFailureDays(capturaLog, faltando);
+  // #15343 (decisão do editor, 12/12/2026): dia que só falhou, mas que uma
+  // captura bem-sucedida de dia posterior recuperou (roster inteiro relido),
+  // não é buraco. Sai do sinal; o dia continua fora de `semExecucao` porque
+  // a execução rodou.
+  const recuperados = new Set(captureRecoveredFailureDays(capturaLog, falhasBrutas));
+  const falharam = new Set(falhasBrutas.filter((d) => !recuperados.has(d)));
+  const semExecucao = faltando.filter((d) => !falharam.has(d) && !recuperados.has(d) && d !== hoje);
   if (semExecucao.length === 0 && falharam.size === 0) return null;
   const partes: string[] = [];
   if (semExecucao.length > 0) {
