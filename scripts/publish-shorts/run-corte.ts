@@ -33,6 +33,12 @@ export function authorizeCortePublish(input: {
   coverBytes: Buffer | null;
   /** #15310: sha256 dos bytes do vídeo próprio de cada destino (`corte.json` → `videos`); `null` = ausente. */
   destinationVideoHashes?: Readonly<Record<string, string | null>>;
+  /**
+   * #15491: duração (s) do vídeo que o Instagram do corte sobe (o próprio do destino, senão o
+   * `video`); `null`/ausente = ilegível. A autorização a grava para o timer do 300 decidir o passo
+   * guiado sem o mp4 do Instagram na máquina.
+   */
+  instagramDurationSeconds?: number | null;
   coverUnreadable: string | undefined;
   requireCorteAuth: boolean;
   /** `--only` como veio (o que a autorização grava). */
@@ -73,6 +79,9 @@ export function authorizeCortePublish(input: {
       console.error(`publish-shorts: ${guidedRefusal} — nada publicado`);
       return 2;
     }
+    // #15491: a duração do vídeo do Instagram vai junto da impressão digital aprovada (só na gravação).
+    const igDuration = input.instagramDurationSeconds;
+    if (typeof igDuration === "number" && Number.isFinite(igDuration) && igDuration > 0) corteContent.instagram_duration_seconds = igDuration;
     try {
       recordCortePublishAuthorization(dir, input.onlyArg, input.known, corteContent, new Date().toISOString(), (l) => console.error(l), input.coverUnreadable);
     } catch (e) {

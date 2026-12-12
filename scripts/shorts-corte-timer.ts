@@ -969,8 +969,10 @@ function readMp4Duration(path: string): number | null {
  * guiado: o Instagram autorizado, ligado e sem registro, com o vídeo acima do
  * teto da API na conta autora (`corteInstagramGuidedReason`, a regra do plano do
  * publish-shorts). Só lê o vídeo com o horário chegado e dentro do horizonte
- * (antes disso a decisão espera de qualquer jeito). Vídeo ausente ou duração
- * ilegível = não guiado (segue o caminho de sempre: o filho e seus alarmes).
+ * (antes disso a decisão espera de qualquer jeito). Vídeo ausente nesta
+ * máquina (o 300): a duração aprovada no `--publish` (#15491,
+ * `publish_confirmed_content.instagram_duration_seconds`). Sem ela, ou com a
+ * duração ilegível = não guiado (segue o caminho de sempre: o filho e seus alarmes).
  */
 export function corteGuidedTimerDestinations(dir: string, spec: CorteSpec, deps: Pick<CorteTimerRunDeps, "config" | "now" | "videoDurationSeconds">): string[] {
   const deltaMs = deps.now.getTime() - Date.parse(resolveEditionScheduledAt(spec.date, spec.hhmm));
@@ -979,8 +981,10 @@ export function corteGuidedTimerDestinations(dir: string, spec: CorteSpec, deps:
   if (!corteTimerDestinations(deps.config).includes(CORTE_GUIDED_IG_DESTINATION)) return [];
   if (isDestinationDone(readShortsRegistry(dir, spec.date), CORTE_GUIDED_IG_DESTINATION)) return [];
   const path = resolveCorteVideo(dir, corteInstagramVideoRef(spec));
-  if (!existsSync(path)) return [];
-  const duration = (deps.videoDurationSeconds ?? readMp4Duration)(path);
+  // #15491: o mp4 do Instagram não chega ao 300 pelo `data/` e o do guiado nem sobe ao R2 (dono `agent`).
+  // Sem o arquivo, vale a duração que o `--publish` confirmado mediu; sem ela (autorização antiga), não guiado.
+  const duration = existsSync(path) ? (deps.videoDurationSeconds ?? readMp4Duration)(path) : spec.publish_confirmed_content?.instagram_duration_seconds;
+  if (duration === undefined) return [];
   return corteInstagramGuidedReason(deps.config, spec, duration) ? [CORTE_GUIDED_IG_DESTINATION] : [];
 }
 
