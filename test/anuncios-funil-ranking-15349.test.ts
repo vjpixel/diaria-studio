@@ -130,7 +130,7 @@ function snapshotCompleto(): AnunciosSnapshot {
         ],
       },
     },
-    kit: { ok: true, dados: { de: "2026-11-13", ate: "2026-12-12", linhas: [{ formId: 777, dia: "2026-12-11", inscricoes: 120 }], equipeDescontada: 0 } },
+    kit: { ok: true, dados: { de: "2026-11-13", ate: "2026-12-12", criterio: "origem-anuncio", linhas: [{ formId: 777, dia: "2026-12-11", inscricoes: 120, organicas: 0 }], equipeDescontada: 0 } },
     anuncios: {
       ok: true,
       dados: {
