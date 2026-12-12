@@ -259,7 +259,10 @@ describe("#14907: hook", () => {
       git(["worktree", "add", "-q", wtDir, "develop/fix-14907"], mainRepo);
       const toplevel = resolve(git(["rev-parse", "--show-toplevel"], wtDir));
       claimWorktree(toplevel, "sessao-dona", mainRepo, "develop/fix-14907");
-      const cmd = `git -C ${wtDir} commit -m x`;
+      // Barras normais: o caminho entra cru no comando, e no Windows `\` sem aspas é
+      // escape do bash (`C:\Users\…` vira `C:Users…`), tanto no tokenizador do hook quanto
+      // num bash real; o `-C` apontaria para um diretório inexistente (#15434).
+      const cmd = `git -C ${wtDir.replace(/\\/g, "/")} commit -m x`;
       const cases = [
         `echo \${x:-"$(( $(${cmd}) ))"}`,
         `echo \${x:-$(( $(${cmd}) ))}`,
