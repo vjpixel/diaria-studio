@@ -109,8 +109,9 @@ página de release notes/changelog, pela página sem fragmento + dia de
    (`AAAA-MM-DD`, sem hora) é o dia civil em BRT: um item datado só "sábado"
    fica para a semana seguinte.
 2. **O changelog do Claude nunca é o link de um item (#14845).** O changelog
-   (`claude.com/changelog`), as release notes dos apps
-   (`support.claude.com/.../release-notes`) e as da plataforma servem só para
+   (`claude.com/changelog`, para onde as antigas release notes dos apps em
+   `support.claude.com/.../release-notes` redirecionam, #15402) e as release
+   notes da plataforma servem só para
    DESCOBRIR o que saiu. Para cada entrada dentro da janela (as de
    `pages_to_fetch` e as de `changelog_to_resolve`), separar as novidades e
    achar a página oficial de CADA uma (anúncio em `claude.com/blog` ou

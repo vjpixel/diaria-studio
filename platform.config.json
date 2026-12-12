@@ -146,13 +146,13 @@
     "max_items": 15,
     "preview_text": "Exclusivo para apoiadores",
     "footer_note": "Você recebe este e-mail porque apoia a diar.ia.br no Conselho ou no Núcleo. Obrigado por sustentar o projeto.",
-    "sources_note": "Só fontes oficiais da Anthropic/Claude (decisão do editor, 27/11/2026). URLs conferidas ao vivo em 27/11/2026: claude.com/blog redireciona para claude.com/resources/articles (RSS em /rss.xml); anthropic.com/news e /engineering não têm RSS (404 em /news/rss.xml); o feed de releases do Claude Code é o mesmo que seed/sources.csv já cadastra (#10952); a Academy está em academy.claude.com. Fontes `page` são lidas pela skill (WebFetch) e mescladas com claude-semanal-collect.ts --merge.",
+    "sources_note": "Só fontes oficiais da Anthropic/Claude (decisão do editor, 27/11/2026). URLs conferidas ao vivo em 27/11/2026: claude.com/blog redireciona para claude.com/resources/articles (RSS em /rss.xml); anthropic.com/news e /engineering não têm RSS (404 em /news/rss.xml); o feed de releases do Claude Code é o mesmo que seed/sources.csv já cadastra (#10952); a Academy está em academy.claude.com. As release notes dos apps em support.claude.com/en/articles/12138966-release-notes redirecionam (302) para claude.com/changelog desde 12/12/2026 (#15402): a fonte aponta direto para o changelog, que só serve para descobrir novidades e nunca é link de item (#14845). Fontes `page` são lidas pela skill (WebFetch) e mescladas com claude-semanal-collect.ts --merge.",
     "sources": [
       { "name": "Blog do Claude", "url": "https://claude.com/resources/articles/rss.xml", "kind": "rss", "section_hint": "dia-a-dia", "coverage_page": "https://claude.com/resources/articles" },
       { "name": "Claude Code (releases)", "url": "https://github.com/anthropics/claude-code/releases.atom", "kind": "rss", "section_hint": "claude-code", "coverage_page": "https://code.claude.com/docs/en/changelog" },
       { "name": "Anthropic News", "url": "https://www.anthropic.com/news", "kind": "page", "section_hint": "lancamentos" },
       { "name": "Anthropic Engineering", "url": "https://www.anthropic.com/engineering", "kind": "page", "section_hint": "aprenda" },
-      { "name": "Release notes dos apps Claude", "url": "https://support.claude.com/en/articles/12138966-release-notes", "kind": "page", "section_hint": "dia-a-dia" },
+      { "name": "Changelog do Claude (apps)", "url": "https://claude.com/changelog", "kind": "page", "section_hint": "dia-a-dia" },
       { "name": "Release notes da plataforma (API e Agent SDK, só o que chega ao assinante)", "url": "https://platform.claude.com/docs/en/release-notes/overview", "kind": "page", "section_hint": "lancamentos" },
       { "name": "Anthropic Academy", "url": "https://academy.claude.com/", "kind": "page", "section_hint": "aprenda" }
     ]
