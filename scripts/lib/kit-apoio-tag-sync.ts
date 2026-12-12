@@ -173,6 +173,12 @@ export interface KitApoioTagSyncOptions {
    *  desta tag. Quem está aqui sai do conjunto desejado (e, se já tinha a
    *  tag, entra em `toRemove`). Ausente = comportamento de antes. */
   optOut?: SyncOptOut;
+  /** #15389: `"only"` inverte a projeção: a tag reúne SÓ quem tem opt-out
+   *  (a diária sai para um segmento que exclui a tag, não para uma tag de
+   *  audiência). Sem `optOut` (piloto desligado) o conjunto desejado é vazio:
+   *  ninguém fica fora da diária por uma preferência que não está valendo.
+   *  Default `"exclude"`, o comportamento dos outros e-mails. */
+  optOutMode?: "exclude" | "only";
 }
 
 export interface KitApoioTagSyncResult {
@@ -202,7 +208,16 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   log(`lendo assinantes do Kit (níveis alvo: ${niveis.join(", ")})…`);
   let desired = await deps.fetchDesiredMembers(niveis, config);
   log(`${desired.length} assinante(s) ativo(s) com nível alvo.`);
-  if (options.optOut) {
+  if (options.optOutMode === "only") {
+    if (!options.optOut) {
+      desired = [];
+      log(`modo opt-out: preferências não lidas (piloto desligado), a tag deve ficar vazia.`);
+    } else {
+      const { excluded } = await excludeOptedOut(desired, options.optOut.hashes);
+      desired = excluded;
+      log(`modo opt-out: ${desired.length} com opt-out de "${options.optOut.kind}" (a tag reúne só eles).`);
+    }
+  } else if (options.optOut) {
     const { kept, excluded } = await excludeOptedOut(desired, options.optOut.hashes);
     desired = kept;
     log(`${excluded.length} fora por preferência (opt-out de "${options.optOut.kind}").`);

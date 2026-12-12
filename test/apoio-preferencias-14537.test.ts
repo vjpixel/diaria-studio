@@ -76,7 +76,7 @@ function rootWithConfig(apoioPreferencias: unknown): string {
 describe("#14537 — registro de escolha", () => {
   it("buildPrefRecord grava como opt-out tudo que ficou desmarcado e ignora valor desconhecido", () => {
     const r = buildPrefRecord(["stack", "retrospectiva", "edicao-diaria", 42], NOW);
-    assert.deepEqual(r.optouts, ["claude-semanal", "guia", "hora-pratica"]);
+    assert.deepEqual(r.optouts, ["claude-semanal", "guia", "hora-pratica", "diaria"]);
     assert.equal(r.updated_at, NOW.toISOString());
   });
 
@@ -147,7 +147,7 @@ describe("#14537 — registro de escolha", () => {
       { optouts: ["stack"], updated_at: "" },
       { optouts: ["stack", "guia"], updated_at: "" },
     ]);
-    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1, "hora-pratica": 0 });
+    assert.deepEqual(c, { retrospectiva: 0, "claude-semanal": 0, stack: 2, guia: 1, "hora-pratica": 0, diaria: 0 });
   });
 });
 
@@ -173,7 +173,10 @@ describe("#14537 — token de preferências", () => {
 describe("#14537 — config do piloto", () => {
   it("bloco ausente = desligado", () => {
     const r = resolveApoioPreferenciasConfig(undefined);
-    assert.deepEqual(r, { ok: true, config: { enabled: false, pilotoNiveis: [] } });
+    assert.deepEqual(r, {
+      ok: true,
+      config: { enabled: false, pilotoNiveis: [], diaria: { enabled: false, optoutTag: "optout-diaria" } },
+    });
   });
 
   it("nível desconhecido é erro, nunca descartado em silêncio", () => {

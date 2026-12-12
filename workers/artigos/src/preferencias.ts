@@ -20,18 +20,27 @@ import {
   APOIO_PREF_PAGE_PATH,
   buildPrefRecord,
   isApoioEmailKind,
+  isPrefDiariaAtiva,
   isUnsubstitutedPrefToken,
   isValidPrefTokenFormat,
   maskEmail,
   parsePrefRecord,
   prefRecordKvKey,
   prefTokenKvKey,
+  visibleApoioEmailKinds,
   type ApoioEmailKind,
 } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 import { renderPreferenciasErroPage, renderPreferenciasPage } from "./preferencias-page.ts";
 
 export interface PreferenciasEnv {
   POLL: KVNamespace;
+  /** #15389: `"1"` mostra a edição diária na página. Var do `wrangler.toml`,
+   *  ligada só depois que o segmento da diária exclui a tag de opt-out. */
+  PREF_DIARIA_ATIVA?: string;
+}
+
+function kindsFor(env: PreferenciasEnv): ApoioEmailKind[] {
+  return visibleApoioEmailKinds({ diariaAtiva: isPrefDiariaAtiva(env.PREF_DIARIA_ATIVA) });
 }
 
 function html(body: string, status = 200): Response {
@@ -90,6 +99,7 @@ export async function handlePreferenciasGet(request: Request, env: PreferenciasE
       optouts,
       actionPath: actionPath(resolved.token),
       salvo: false,
+      kinds: kindsFor(env),
     }),
   );
 }
@@ -135,6 +145,7 @@ export async function handlePreferenciasPost(
       optouts: record.optouts,
       actionPath: actionPath(resolved.token),
       salvo: true,
+      kinds: kindsFor(env),
     }),
   );
 }

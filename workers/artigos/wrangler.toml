@@ -101,3 +101,12 @@ id = "5c23c8b443e94c95bfcc3ae7d42a880a"
 [[kv_namespaces]]
 binding = "POLL"
 id = "72784da4ae39444481eb422ebac357c6"
+
+# #15389: a edição diária na central de preferências. "1" mostra a opção na
+# página; fica "0" até o segmento da diária no Kit (`kit.diaria_exclusion_segment`)
+# excluir a tag `apoio_preferencias.diaria.optout_tag` e
+# `apoio_preferencias.diaria.enabled` estar ligado (o teste
+# `apoio-preferencias-diaria-15389` barra "1" com a config desligada).
+# Mostrar antes faria a pessoa desmarcar e continuar recebendo.
+[vars]
+PREF_DIARIA_ATIVA = "0"

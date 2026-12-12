@@ -87,6 +87,12 @@
  *  mesmo reconcilia); roda antes do 3d, fail-soft, dry-run no preflight,
  *  `--push` no apply.
  *
+ * Passo 3f (#15389) — `sync-apoio-diaria-optout-tag-kit.ts` (tag de opt-out
+ *  da edição diária dos apoiadores do piloto da central de preferências, que o
+ *  segmento da diária exclui). Só com `apoio_preferencias.diaria.enabled`;
+ *  fail-soft (uma diária a mais para quem saiu é melhor que travar o run);
+ *  dry-run no preflight, `--push` no apply. Roda por último.
+ *
  * Cada sub-script é invocado por SPAWN (`process.execPath --import tsx`,
  * mesmo guard #4343 de `scripts/lib/task-runner.ts`/`clarice-novos-run.ts`),
  * nunca por import — spawn preserva stdout/stderr/exit code como contrato
@@ -130,6 +136,7 @@ import { readFileSync } from "node:fs";
 import { isKitSemAberturaEnabled } from "./lib/kit-sem-abertura.ts"; // #10437
 import type { KitSemAberturaPlatformConfig } from "./sync-kit-sem-abertura-to-brevo.ts"; // #10437
 import { parseKitFrio } from "./lib/kit-frio.ts"; // #11221
+import { resolveApoioPreferenciasConfig } from "./lib/shared/apoio-preferencias.ts"; // #15389
 
 // Mesma disciplina do #4983 (clarice-novos-run.ts) — carregar .env ANTES de
 // qualquer outro código, em module scope, pra process.env já estar populado
@@ -277,6 +284,26 @@ export interface BrevoDiariaRunDeps {
    * ligado, ele mesmo reconcilia os órfãos). Ausente ⇒ não invocado.
    */
   envioBrevoOrphanSweepEnabled?: () => boolean;
+  /**
+   * #15389 — `apoio_preferencias.diaria.enabled`. Ausente ou `false` ⇒ o
+   * Passo 3f (tag de opt-out da diária) nem é invocado.
+   */
+  apoioDiariaOptoutEnabled?: () => boolean;
+}
+
+/**
+ * #15389 — lê `apoio_preferencias.diaria.enabled`. Config ilegível ⇒
+ * desligada. Bloco INVÁLIDO ⇒ liga o passo de propósito, como o
+ * `readKitFrioFlag`: o sync sai 2 com o erro e o fail-soft o põe nos warnings.
+ */
+export function readApoioDiariaOptoutFlag(rootDir: string): boolean {
+  try {
+    const cfg = JSON.parse(readFileSync(resolve(rootDir, "platform.config.json"), "utf8")) as { apoio_preferencias?: unknown };
+    const r = resolveApoioPreferenciasConfig(cfg.apoio_preferencias);
+    return r.ok ? r.config.diaria.enabled : true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -316,6 +343,7 @@ export function productionDeps(rootDir: string = ROOT): BrevoDiariaRunDeps {
     kitSemAberturaEnabled: () => readKitSemAberturaFlag(rootDir),
     kitFrioEnabled: () => readKitFrioFlag(rootDir),
     envioBrevoOrphanSweepEnabled: () => !readKitSemAberturaFlag(rootDir),
+    apoioDiariaOptoutEnabled: () => readApoioDiariaOptoutFlag(rootDir),
   };
 }
 
@@ -484,6 +512,9 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
       if (deps.kitFrioEnabled?.() === true) {
         softStep(deps, steps, warnings, "Passo 3d — sync-kit-frio (dry-run)", "scripts/sync-kit-frio.ts", []);
       }
+      if (deps.apoioDiariaOptoutEnabled?.() === true) {
+        softStep(deps, steps, warnings, "Passo 3f — sync-apoio-diaria-optout-tag-kit (dry-run)", "scripts/sync-apoio-diaria-optout-tag-kit.ts", []);
+      }
       return {
         code: 0,
         mode: "preflight",
@@ -569,6 +600,12 @@ export function runBrevoDiaria(argv: string[], deps: BrevoDiariaRunDeps): BrevoD
     // segunda; nunca descadastro). Fail-soft: o Kit não derruba a campanha.
     if (deps.kitFrioEnabled?.() === true) {
       softStep(deps, steps, warnings, "Passo 3d — sync-kit-frio --push", "scripts/sync-kit-frio.ts", ["--push"]);
+    }
+
+    // #15389 — tag de opt-out da diária (central de preferências do apoio).
+    // Fail-soft: falhar aqui custa no máximo uma diária a mais para quem saiu.
+    if (deps.apoioDiariaOptoutEnabled?.() === true) {
+      softStep(deps, steps, warnings, "Passo 3f — sync-apoio-diaria-optout-tag-kit --push", "scripts/sync-apoio-diaria-optout-tag-kit.ts", ["--push"]);
     }
 
     return {

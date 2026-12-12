@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTrackedKvNamespace } from "./_helpers/make-tracked-kv.ts";
 import {
-  APOIO_EMAIL_KINDS,
+  visibleApoioEmailKinds,
   APOIO_PREF_PAGE_ORIGIN,
   APOIO_PREF_PAGE_PATH,
   KIT_PREF_TOKEN_MERGE_TAG,
@@ -57,11 +57,15 @@ async function seededKv(email = EMAIL) {
   return { POLL, token, env: { POLL } };
 }
 
+// #15389: o que a página mostra com o Worker padrão (PREF_DIARIA_ATIVA != "1"),
+// ou seja, todos os kinds menos a diária.
+const MOSTRADOS = visibleApoioEmailKinds({ diariaAtiva: false });
+
 function formPost(
   token: string,
   receber: string[],
   enviado = true,
-  mostrados: readonly string[] = APOIO_EMAIL_KINDS,
+  mostrados: readonly string[] = MOSTRADOS,
 ): Request {
   const body = new URLSearchParams();
   if (enviado) body.set("enviado", "1");
@@ -157,7 +161,7 @@ describe("página /preferencias no Worker (#14537)", () => {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Cache-Control"), "no-store");
     assert.deepEqual([...POLL._map], before);
-    for (const k of APOIO_EMAIL_KINDS) assert.ok(body.includes(`value="${k}"`), `caixa de ${k}`);
+    for (const k of MOSTRADOS) assert.ok(body.includes(`value="${k}"`), `caixa de ${k}`);
     assert.match(body, /value="stack">/);
     assert.match(body, /value="retrospectiva" checked>/);
     assert.match(body, /name="enviado" value="1"/);
@@ -175,7 +179,7 @@ describe("página /preferencias no Worker (#14537)", () => {
 
     const tudo = await handlePreferenciasPost(formPost(token, []), env);
     assert.equal(tudo.status, 200);
-    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, [...APOIO_EMAIL_KINDS]);
+    assert.deepEqual(JSON.parse(POLL._map.get(await prefRecordKvKey(EMAIL))!).optouts, [...MOSTRADOS]);
   });
 
   it("valor desconhecido no form é ignorado, nunca vira opt-out de algo que a página não mostrou", async () => {
@@ -209,7 +213,7 @@ describe("página /preferencias no Worker (#14537)", () => {
   it("a página manda um campo mostrado por caixa exibida (#14679 item 6)", async () => {
     const { token, env } = await seededKv();
     const body = await (await handlePreferenciasGet(new Request(`https://especial.diar.ia.br/preferencias?t=${token}`), env)).text();
-    for (const k of APOIO_EMAIL_KINDS) assert.ok(body.includes(`name="mostrado" value="${k}"`), `falta mostrado ${k}`);
+    for (const k of MOSTRADOS) assert.ok(body.includes(`name="mostrado" value="${k}"`), `falta mostrado ${k}`);
   });
 
   for (const method of ["GET", "POST"] as const) {
@@ -459,7 +463,7 @@ describe("relatório de opt-outs (#14537)", () => {
     });
     const report = await readOptOutReport(storeDepsFrom(POLL));
     assert.equal(report.total, 2);
-    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0, "hora-pratica": 0 });
+    assert.deepEqual(report.porEmail, { retrospectiva: 0, "claude-semanal": 1, stack: 2, guia: 0, "hora-pratica": 0, diaria: 0 });
     assert.equal(report.invalid.length, 1);
 
     const text = formatOptOutReport(report);

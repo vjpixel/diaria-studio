@@ -6,8 +6,8 @@
  * mínimo de `voto-tema-page.ts`: sem framework, CSS inline, `noindex`.
  */
 import {
-  APOIO_EMAIL_KINDS,
   APOIO_EMAIL_KIND_INFO,
+  visibleApoioEmailKinds,
   type ApoioEmailKind,
 } from "../../../scripts/lib/shared/apoio-preferencias.ts";
 
@@ -60,11 +60,15 @@ export interface PreferenciasPageOptions {
   actionPath: string;
   /** `true` na resposta do POST: mostra a confirmação acima do formulário. */
   salvo: boolean;
+  /** Kinds que a página mostra (`visibleApoioEmailKinds`). Ausente = todos
+   *  menos a diária, o estado de antes do #15389. */
+  kinds?: readonly ApoioEmailKind[];
 }
 
 export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
   const optouts = new Set(opts.optouts);
-  const caixas = APOIO_EMAIL_KINDS.map((k) => {
+  const kinds = opts.kinds ?? visibleApoioEmailKinds({ diariaAtiva: false });
+  const caixas = kinds.map((k) => {
     const info = APOIO_EMAIL_KIND_INFO[k];
     const checked = optouts.has(k) ? "" : " checked";
     // `mostrado` diz ao POST quais caixas a pessoa viu (#14679 item 6): só
@@ -86,7 +90,11 @@ export function renderPreferenciasPage(opts: PreferenciasPageOptions): string {
        ${caixas}
        <button class="cta" type="submit">Salvar escolhas</button>
      </form>
-     <p class="nota">A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha.</p>`,
+     <p class="nota">${
+       kinds.includes("diaria")
+         ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
+         : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
+     }</p>`,
   );
 }
 
