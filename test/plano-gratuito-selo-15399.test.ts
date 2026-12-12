@@ -196,4 +196,9 @@ describe("#15386: 'de graça' e 'sem custo' mencionam o plano gratuito", () => {
     assert.equal(trechoIncluiPlanoGratuito("Assinantes Pro usam sem custo adicional"), false);
     assert.equal(trechoIncluiPlanoGratuito("O recurso não é de graça"), false);
   });
+  it("teste do pago em português não conta como plano gratuito (#15409)", () => {
+    assert.equal(trechoIncluiPlanoGratuito("Disponível de graça por 30 dias no plano Pro"), false);
+    assert.equal(trechoIncluiPlanoGratuito("Assinantes Pro testam sem custo no primeiro mês"), false);
+    assert.equal(trechoIncluiPlanoGratuito("A ferramenta é de graça para qualquer conta"), true);
+  });
 });

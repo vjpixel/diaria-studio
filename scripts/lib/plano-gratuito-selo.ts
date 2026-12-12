@@ -159,6 +159,7 @@ function normalizeForMatch(s: string): string {
 const NOT_FREE_WORD_GAP = String.raw`(?:(?!free\b|gratuit|gr[áa]tis\b|gra[çc]a\b|custo)[^\s,.;]+\s+){0,4}?`;
 const NOT_FREE_PLAN_RE = new RegExp(
   String.raw`\bfree[\s-]+trials?\b|\bsem\s+custos?\s+(adiciona(l|is)|extras?)\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b` +
+    String.raw`|\b(de\s+gra[çc]a|sem\s+custos?)\s+(por|durante|nos?\s+primeiros?)\s+(?:\S+\s+)?(dias?|semanas?|m[eê]s(es)?)\b` +
     String.raw`|\b(all|every)\s+(users?|plans?|customers?|subscribers?)?\s*${NOT_FREE_WORD_GAP}paid\s*(users?|plans?|subscribers?)?\b` +
     String.raw`|\btodos\s+os\s+(planos|usu[áa]rios|assinantes)\s+${NOT_FREE_WORD_GAP}pag(os|antes)\b`,
   "gi",
