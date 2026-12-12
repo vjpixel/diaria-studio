@@ -30,6 +30,7 @@ import {
 } from "../scripts/shorts-corte-timer.ts";
 import { CORTE_SPEC_FILE, parseCorteSpec, withCortePublishAuthorization, type CorteSpec } from "../scripts/lib/diaria/short-corte.ts";
 import { authorizeCortePublish } from "../scripts/publish-shorts/run-corte.ts";
+import { restoreCorteAuthorizationAfterUpdate } from "../scripts/publish-shorts/corte.ts";
 
 const SLUG = "quiz-e-dica-2";
 const AT = "2026-12-12T21:00:00.000Z"; // 18:00 BRT de 261212
@@ -196,6 +197,23 @@ describe("#15491 o --publish confirmado grava a duração do vídeo do Instagram
     const written = parseCorteSpec(readFileSync(join(dir, CORTE_SPEC_FILE), "utf8"), "corte.json");
     assert.ok(written.publish_confirmed_at);
     assert.equal("instagram_duration_seconds" in (written.publish_confirmed_content ?? {}), false);
+  });
+
+  it("o --update-scheduled que devolve o \"pode publicar\" (queda plan) mantém a duração aprovada", () => {
+    const { publish_confirmed_at: _a2, publish_confirmed_destinations: _d2, publish_confirmed_content: approved, ...rest } = SPEC;
+    const revoked = {
+      ...rest,
+      publish_revoked_at: "2026-12-12T18:00:00.000Z",
+      publish_revoked_destinations: ["instagram", "linkedin_profile", "threads_profile"],
+      publish_revoked_reason_kind: "plan",
+      publish_revoked_content: approved,
+    } as CorteSpec;
+    const dir = corteDirOn300(revoked);
+    writeFileSync(join(dir, "quiz--instagram.mp4"), "ig-mp4");
+    const r = restoreCorteAuthorizationAfterUpdate(dir, "2026-12-12T18:30:00.000Z", new Set(["instagram", "linkedin_profile", "threads_profile"]), null, () => {});
+    assert.equal(r.restored, true);
+    const written = parseCorteSpec(readFileSync(join(dir, CORTE_SPEC_FILE), "utf8"), "corte.json");
+    assert.equal(written.publish_confirmed_content?.instagram_duration_seconds, 55);
   });
 
   it("parseCorteSpec recusa duração malformada", () => {
