@@ -167,3 +167,24 @@ export function captureFailureDays(entries: readonly CapturaLogEntry[], dias: re
     return doDia.length > 0 && doDia.every((e) => e.exit !== 0);
   });
 }
+
+/**
+ * Dias de `falharam` (dias com SÓ linha de falha, ver `captureFailureDays`)
+ * que uma captura BEM-SUCEDIDA de dia POSTERIOR recuperou (#15343). A
+ * ingestão do Kit lê o roster inteiro a cada execução, então o sucesso do
+ * dia seguinte grava os cadastros do dia que falhou: decisão do editor
+ * (12/12/2026) é que esse dia não conta como buraco no alarme de frescor.
+ * Só serve ao frescor: a classificação INDETERMINADO continua vindo de
+ * `hasCaptureOnDay` e não muda. Dia sem execução nenhuma (nem falha) fica
+ * fora do escopo da decisão e não passa por aqui. @pure
+ */
+export function captureRecoveredFailureDays(
+  entries: readonly CapturaLogEntry[],
+  falharam: readonly string[],
+): string[] {
+  const diasComSucesso = entries
+    .filter((e) => e.exit === 0)
+    .map((e) => e.dia ?? brtDayKey(e.captured_at))
+    .filter((d): d is string => d !== null);
+  return falharam.filter((day) => diasComSucesso.some((d) => d > day));
+}
