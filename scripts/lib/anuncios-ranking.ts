@@ -206,6 +206,7 @@ export function classificarAula(
   linha: AnuncioLinha,
   inscricoes: number,
   limite: number,
+  semAtribuicao = false,
 ): { grupo: GrupoRanking; motivo: string; faixa: Faixa | null; ordem: number } {
   const lim = `R$ ${limite.toFixed(2).replace(".", ",")}`;
   let grupo: GrupoRanking = "teste";
@@ -219,6 +220,9 @@ export function classificarAula(
     if (faixa.teto < limite) {
       grupo = "excelente";
       motivo = `custo por inscrição abaixo de ${lim} com 85% de confiança`;
+    } else if (semAtribuicao && faixa.piso > limite) {
+      // Nenhum anúncio do produto recebeu inscrição da Meta: pixel sem sinal, não custo alto.
+      motivo = "sem atribuição: a Meta não atribui inscrição a nenhum anúncio do produto (confira acoes_meta.resultado)";
     } else if (faixa.piso > limite && linha.gasto >= GASTO_MIN_ARQUIVAR) {
       grupo = "arquivado";
       motivo = `custo por inscrição acima de ${lim} com 85% de confiança`;
@@ -249,21 +253,32 @@ export function rankingDoProduto(produto: ProdutoAnuncio, snapshot: AnunciosSnap
   const tiposInscricao = produto.acoesMeta.resultado ? [produto.acoesMeta.resultado] : ACOES_PADRAO.inscricao;
   const limite = produto.tetoCpr ?? CUSTO_INSCRICAO_LIMITE_PADRAO;
 
+  // Pixel sem sinal: a Meta não atribui inscrição a nenhum anúncio que gastou.
+  const semAtribuicao = !pago && linhas.some((l) => l.gasto > 0) && linhas.every((l) => valorAcao(l.acoes, tiposInscricao) === 0);
+  if (semAtribuicao) avisos.push("Meta não atribui inscrição a nenhum anúncio: configure acoes_meta.resultado; o custo por inscrição não arquiva nada");
+  // Mesmo ADnn em vários anúncios: as vendas do sck se dividem entre eles.
+  const anunciosPorCodigo = new Map<number, number>();
+  for (const l of linhas) {
+    const cod = codigoAnuncio(l.nome);
+    if (cod !== null) anunciosPorCodigo.set(cod, (anunciosPorCodigo.get(cod) ?? 0) + 1);
+  }
+  if (pago && vendas) {
+    for (const [cod, n] of anunciosPorCodigo) {
+      if (n > 1) avisos.push(`sck compartilhado: AD${String(cod).padStart(2, "0")} está em ${n} anúncios; as vendas desse código foram divididas igualmente`);
+    }
+  }
+
   const out: AnuncioRanqueado[] = [];
-  const codigosUsados = new Set<number>();
   for (const l of linhas) {
     let resultados = 0;
     if (pago && vendas) {
       const cod = codigoAnuncio(l.nome);
-      if (cod !== null && !codigosUsados.has(cod)) {
-        resultados += vendas.porCodigo.get(cod) ?? 0;
-        codigosUsados.add(cod);
-      }
+      if (cod !== null) resultados += arred((vendas.porCodigo.get(cod) ?? 0) / (anunciosPorCodigo.get(cod) ?? 1));
       resultados += vendas.porSck.get(l.anuncioId) ?? 0;
     } else if (!pago) {
       resultados = valorAcao(l.acoes, tiposInscricao);
     }
-    const c = pago ? classificarPago(l) : classificarAula(l, resultados, limite);
+    const c = pago ? classificarPago(l) : classificarAula(l, resultados, limite, semAtribuicao);
     out.push({
       linha: l,
       ...c,

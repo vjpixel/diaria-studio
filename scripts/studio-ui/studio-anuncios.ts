@@ -348,7 +348,7 @@ export function renderAnunciosHtml(v: AnunciosView): string {
       `<div class="panel an-banner" role="status">Mostrando a última coleta salva: ${escHtml(frescor)}. Nenhuma chamada à Meta, à Hotmart ou ao Kit nesta abertura. <a href="${linkFresh}" class="an-fresh">Atualizar agora</a> busca ao vivo.</div>`,
     );
     if (v.nota) blocos.push(`<div class="panel an-nota" role="status">${escHtml(v.nota)}</div>`);
-    const avisos = [...v.configAvisos, ...(v.snapshotAviso ? [v.snapshotAviso] : []), ...avisosDeSecao(v.snapshot, fontes)];
+    const avisos = [...v.configAvisos, ...(v.snapshotAviso ? [v.snapshotAviso] : []), ...avisosDeSecao(v.snapshot, fontes.filter((f) => f !== "anuncios"))];
     if (avisos.length) {
       blocos.push(`<div class="panel alert-banner an-avisos-topo" role="alert"><ul>${avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul></div>`);
     }

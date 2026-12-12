@@ -255,6 +255,31 @@ describe("anuncios-ranking: regras dos grupos (#15349)", () => {
     assert.deepEqual(r.emTeste.map((a) => a.linha.anuncioId), ["b3"]);
   });
 
+  it("aula sem nenhuma inscrição atribuída pela Meta: não arquiva por custo (#15349)", () => {
+    const aula = config().produtos[1];
+    const s = snapshotCompleto();
+    s.anuncios.dados!.linhas = s.anuncios.dados!.linhas.map((l) => (l.campanhaId === "2" ? { ...l, acoes: {} } : l));
+    const r = rankingDoProduto(aula, s);
+    assert.deepEqual(r.arquivados, []);
+    assert.deepEqual(r.excelentes, []);
+    assert.deepEqual(r.emTeste.map((a) => a.linha.anuncioId).sort(), ["b1", "b2", "b3"]);
+    assert.ok(r.emTeste.some((a) => /sem atribuição/.test(a.motivo)));
+    assert.match(r.avisos.join(), /acoes_meta\.resultado/);
+    assert.equal(classificarAula(anuncio({ gasto: 100 }), 0, 5, true).grupo, "teste");
+    assert.equal(classificarAula(anuncio({ gasto: 100 }), 0, 5).grupo, "arquivado");
+  });
+
+  it("mesmo ADnn em dois anúncios divide as vendas do sck e avisa (#15349)", () => {
+    const [pago] = config().produtos;
+    const s = snapshotCompleto();
+    s.anuncios.dados!.linhas.push(anuncio({ anuncioId: "a9", nome: "AD01 cópia", impressoesPrincipais: 1000, cliquesPrincipais: 40 }));
+    const r = rankingDoProduto(pago, s);
+    const todos = [...r.excelentes, ...r.emTeste, ...r.arquivados];
+    assert.equal(todos.find((a) => a.linha.anuncioId === "a1")!.resultados, 15);
+    assert.equal(todos.find((a) => a.linha.anuncioId === "a9")!.resultados, 15);
+    assert.match(r.avisos.join(), /sck compartilhado: AD01 está em 2 anúncios/);
+  });
+
   it("sem a seção por anúncio o ranking avisa e não inventa grupos", () => {
     const s = snapshotCompleto();
     s.anuncios = { dados: null, coletadoEm: null, tentativaEm: "2026-12-12T13:00:00Z", erro: "Meta: HTTP 500" };
