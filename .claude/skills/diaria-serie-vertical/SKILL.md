@@ -1,24 +1,36 @@
 ---
 name: diaria-serie-vertical
-description: Publica o episódio do dia de uma série de verticais com versão por rede (hoje "IA em 1 minuto") pela rota de corte avulso do publish-shorts (#15382) — acha as versões YouTube, Instagram e TikTok no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Uso — `/diaria-serie-vertical [--episodio N] [--date AAMMDD] [--at HH:MM] [--serie SLUG]`.
+description: Publica um vertical com versão por rede (YouTube, Instagram, TikTok) pela rota de corte avulso do publish-shorts (#15382, #15393) — o episódio de uma série ("IA em 1 minuto", "Quiz e dica") ou um vertical avulso de série nenhuma; acha as versões no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Uso — `/diaria-serie-vertical [--serie SLUG] [--episodio N] [--date AAMMDD] [--at HH:MM]` ou `/diaria-serie-vertical --avulso --nome NOME --pasta DIR [--slug SLUG] [--date AAMMDD]`.
 disable-model-invocation: true
 ---
 
 # /diaria-serie-vertical
 
-Série de verticais publicada fora da edição diária, 1 episódio por dia (desde
-07/12/2026: "IA em 1 minuto"). Cada episódio tem **uma versão de vídeo por
-rede**, com finais diferentes, e cada rede recebe a sua (#15310):
+Verticais publicados fora da edição diária, 1 por dia (desde 07/12/2026).
+Cada um tem **uma versão de vídeo por rede**, `{Nome}_{Rede}_V{n}.mp4`, com
+finais diferentes, e cada rede recebe a sua (#15310):
 
-| Versão (`Editados/`) | Final do vídeo | Destinos |
+| Versão | Final do vídeo | Destinos |
 |---|---|---|
 | `_Youtube_V{n}` | "o link tá nos comentários" | `youtube_shorts` |
-| `_Instagram_V{n}` | "Comenta AULA" (automação de DM da @vjpixel) | `instagram` |
+| `_Instagram_V{n}` | "Comenta {PALAVRA}" (automação de DM da @vjpixel: AULA, QUIZ…) | `instagram` |
 | `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`) |
 
-O preset da série (pasta, prefixos, destinos, versões, autora do Instagram,
-hashtags, CTA) vive em `platform.config.json` → `publishing.series.{slug}`,
-com nota. A publicação é a rota de corte avulso do `publish-shorts.ts --corte`
+Dois modos (#15393):
+
+- **Série** (`--serie SLUG`): episódio numerado de uma série em
+  `platform.config.json` → `publishing.series.{slug}` ("IA em 1 minuto",
+  "Quiz e dica"), com pasta, índice de episódios, rótulo do export por
+  episódio quando difere do tema (`episodios.{N}.export`), hashtags e CTA (da
+  série ou do episódio). Com mais de uma série no config, `--serie` é
+  obrigatório: tirar do pedido do editor ou do nome dos exports.
+- **Avulso** (`--avulso --nome NOME --pasta DIR`): o trio
+  `{NOME}_{Rede}_V{n}.mp4` de série nenhuma, slug `{nome}-{AAMMDD}`, sem CTA
+  fixo (o editor dá no gate, se houver).
+
+Destinos, versões, autora do Instagram e hashtags padrão vivem em
+`publishing.vertical_por_rede`; a série herda dali o que não define. A
+publicação é a rota de corte avulso do `publish-shorts.ts --corte`
 (#11795), com as peças das #15224 (legenda por destino, autora do Instagram
 por corte), #15310 (vídeo por destino) e #15227 (YouTube e comentário pelo
 timer do 300). O procedimento completo da rota, com autorização, timer e
@@ -26,44 +38,56 @@ alarmes, está em `.claude/skills/diaria-publica/reference/vertical-depois-do-st
 seção "Corte avulso, fora de edição": **ler essa seção antes do Passo 4.**
 
 Esta skill **não encadeia** com nenhuma outra e não toca a edição do dia: o
-registro fica em `data/cortes/{serie}-{N}/`, nunca em `data/editions/`, no D1,
-no site ou nos relatórios da edição.
+registro fica em `data/cortes/{slug}/` (`{serie}-{N}` ou `{nome}-{AAMMDD}`),
+nunca em `data/editions/`, no D1, no site ou nos relatórios da edição.
 
-## Passo 0 — Resolver o episódio
+## Passo 0 — Resolver o vertical
 
 ```bash
-npx tsx scripts/serie-vertical.ts [--episodio N] [--date AAMMDD] [--at HH:MM] [--serie SLUG]
+npx tsx scripts/serie-vertical.ts --serie {slug} [--episodio N] [--date AAMMDD] [--at HH:MM]
+npx tsx scripts/serie-vertical.ts --avulso --nome "{Nome}" --pasta "{pasta}" [--slug SLUG] [--date AAMMDD] [--at HH:MM]
 ```
 
-Sem argumentos, assume o próximo episódio (maior N já autorizado em
-`data/cortes/{serie}-{N}` + 1; o `corte.json` de um episódio abortado no gate
-não conta e sai num `[aviso]`), o horário do preset e a data de hoje em BRT se
-faltam 90 min para o horário (senão amanhã, e nunca no dia do episódio
-anterior), e imprime o banner com o que assumiu. Não parar para
-confirmar (#5321): repetir o banner ao editor e seguir.
+`--pasta` do avulso é relativa à `diaria-studio-video` (ex.:
+`"CONTEÚDOS/Quiz e dica"`) ou absoluta; `--nome` é o trecho antes de
+`_{Rede}_V{n}.mp4`. Sem `--episodio`, assume o próximo episódio (maior N já
+autorizado em `data/cortes/{serie}-{N}` + 1; o `corte.json` de um episódio
+abortado no gate não conta e sai num `[aviso]`). Sem `--date`, hoje em BRT se
+faltam 90 min para o horário (senão amanhã) e nunca no dia do último vertical
+já autorizado em `data/cortes/`, de qualquer série ou avulso (1 por dia). O
+script imprime o banner com o que assumiu. Não parar para confirmar (#5321):
+repetir o banner ao editor e seguir.
 
-O JSON traz `tema`, `exports` por rede, `copies` (export → pasta do corte),
-`videoFor`, `srts`, `cta`, `cta_expired`, `captionsFile`,
-`youtubeCommentFile` e o `command` do plano (com `{TITULO}` e `{GANCHO}`).
+O JSON traz `modo`, `label`, `tema` (série), `exports` por rede, `copies`
+(export → pasta do corte), `videoFor`, `srts`, `cta` (já o do episódio, quando
+o preset define), `cta_expired`, `captionsFile`, `youtubeCommentFile`,
+`unversioned` e o `command` do plano (com `{TITULO}` e `{GANCHO}`).
+Export em `unversioned` (`_Instagram_1`, sem `V`) entrou como V1: repetir o
+aviso no gate.
 
 - **exit 3 (`needs_editor`)**: falta o export de uma rede ou há dois no mesmo
-  `V{n}`. Mostrar ao editor o que falta (`missing`, `ambiguous`) e esperar o
-  export. Só com o editor dizendo para seguir sem a versão: rodar de novo com
+  `V{n}`. Mostrar ao editor o que falta (`missing`, `ambiguous`, e o nome
+  esperado da mensagem) e esperar o export. Na série, export com nome
+  diferente do tema (ex.: "Quiz 2" para "Quiz autoavaliacao") pede a entrada
+  `episodios.{N}.export` no preset: propor a linha ao editor. Só com o editor dizendo para seguir sem a versão: rodar de novo com
   `--aceitar-faltantes` (o destino recebe a versão TikTok e aparece em
   `fallbackToDefault`; relatar no gate). A versão TikTok ausente nunca tem
   fallback.
 - **exit 1**: config, pasta, episódio sem `.xml`/`.srt` (ou com dois temas)
   na pasta da série, ou cópia que falhou. Relatar a mensagem; não contornar.
 
-## Passo 1 — Texto do episódio
+## Passo 1 — Texto
 
 Ler o `.srt` principal (`srts[0]`; a variante `- link` só se precisar da fala
 do final do YouTube) e o `corte.json` do episódio anterior
-(`data/cortes/{serie}-{N-1}/corte.json`), que é o modelo de voz e formato.
-Escrever:
+(`data/cortes/{serie}-{N-1}/corte.json`), que é o modelo de voz e formato. No
+avulso, `srts` traz os `.srt` da pasta cujo nome começa pelo `--nome`; sem
+nenhum, escrever a partir do que o editor disse no pedido (este fluxo não
+transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
 
-1. **Título** (`--title`): `{Pergunta do tema}? {nome} #{N}`, como "O que é um
-   prompt? IA em 1 minuto #2".
+1. **Título** (`--title`): na série, `{Pergunta do tema}? {nome} #{N}`, como
+   "O que é um prompt? IA em 1 minuto #2"; no avulso, a pergunta ou a frase
+   central do vídeo, sem número.
 2. **Gancho** (`--hook`): a resposta curta em 1 ou 2 frases, da fala.
 3. **Legendas por destino** (`captionsFile`, JSON `{destino: texto}`), uma
    chave para cada destino do preset:
@@ -73,8 +97,11 @@ Escrever:
    - `linkedin_profile`: o mesmo texto, sem hashtags.
    - `threads_profile`: versão curta (até 500 caracteres), com o CTA.
    - `instagram`: o texto, terminando com a chamada da automação de DM, que
-     casa com o final do vídeo: "Comente AULA que eu te mando o link da
-     inscrição." Sem URL (o Instagram não tem link clicável na legenda).
+     casa com o final do vídeo: "Comente {cta.palavra_instagram} que eu te
+     mando o link." (AULA: "…o link da inscrição."). Sem URL (o Instagram não
+     tem link clicável na legenda). Conferir a palavra no `.srt` da versão
+     Instagram: se a fala diz outra, vale a fala, e o gate avisa a divergência
+     com o preset.
    - `youtube_shorts`: a descrição do Short, com o CTA e a URL.
 4. **Comentário do YouTube** (`youtubeCommentFile`, texto puro): o CTA com a
    URL, que é o "link nos comentários" do vídeo.
@@ -92,8 +119,10 @@ arquivos com Write (a pasta do corte pode não existir ainda: criá-la).
 ## Passo 2 — Copiar as versões e gerar o plano
 
 ```bash
-npx tsx scripts/serie-vertical.ts --episodio {N} --date {AAMMDD} --at {HH:MM} --copiar
+npx tsx scripts/serie-vertical.ts {os mesmos argumentos do Passo 0} --date {AAMMDD} --at {HH:MM} --copiar
 ```
+
+(No avulso, repetir o `--slug` que o Passo 0 assumiu: a data fixa o slug.)
 
 Copia cada export para `data/cortes/{slug}/{slug}--{rede}.mp4` (o timer do
 300 só lê `data/`, #15322; cópia com o mesmo sha256 é pulada). Conferir no
@@ -184,9 +213,9 @@ exports já existem).
 
 ## Fora do escopo
 
-- X, TikTok e o repost da página no LinkedIn não estão nos destinos da série
-  (episódios 1 e 2 saíram sem eles). Para incluir, o editor pede e o
-  `destinos` do preset muda (X e TikTok seguem pela Buffer, Passo B5b do
+- X, TikTok e o repost da página no LinkedIn não estão nos destinos padrão
+  (episódios 1 e 2 da "IA em 1 minuto" saíram sem eles). Para incluir, o
+  editor pede e o `destinos` de `vertical_por_rede` (ou da série) muda (X e TikTok seguem pela Buffer, Passo B5b do
   reference).
 - Capa: os episódios saem com o frame automático. Capa própria segue a regra
   do corte avulso (`gen-youtube-thumb.ts --short-cover`, `--cover` no Passo 2).
