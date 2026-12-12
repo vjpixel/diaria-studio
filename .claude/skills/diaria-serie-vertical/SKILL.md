@@ -1,6 +1,6 @@
 ---
 name: diaria-serie-vertical
-description: Publica um vertical com versão por rede (YouTube, Instagram, TikTok) pela rota de corte avulso do publish-shorts (#15382/#15393) — o episódio de uma série ("IA em 1 minuto", "Quiz e dica") ou um vertical avulso de série nenhuma; acha as versões no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Uso — `/diaria-serie-vertical [--serie SLUG] [--episodio N] [--date AAMMDD] [--at HH:MM]` ou `/diaria-serie-vertical --avulso --nome NOME --pasta DIR [--slug SLUG] [--date AAMMDD]`.
+description: Publica um vertical com versão por rede (YouTube, Instagram, TikTok) pela rota de corte avulso do publish-shorts (#15382/#15393) — o episódio de uma série ("IA em 1 minuto", "Quiz e dica") ou um vertical avulso de série nenhuma; acha as versões no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Sem argumentos, descobre sozinha a fila de verticais prontos e não publicados (#15401). Uso — `/diaria-serie-vertical [--date AAMMDD] [--at HH:MM]`, `/diaria-serie-vertical [--serie SLUG] [--episodio N] [--date AAMMDD] [--at HH:MM]` ou `/diaria-serie-vertical --avulso --nome NOME --pasta DIR [--slug SLUG] [--date AAMMDD]`.
 disable-model-invocation: true
 ---
 
@@ -22,8 +22,9 @@ Dois modos (#15393):
   `platform.config.json` → `publishing.series.{slug}` ("IA em 1 minuto",
   "Quiz e dica"), com pasta, índice de episódios, rótulo do export por
   episódio quando difere do tema (`episodios.{N}.export`), hashtags e CTA (da
-  série ou do episódio). Com mais de uma série no config, `--serie` é
-  obrigatório: tirar do pedido do editor ou do nome dos exports.
+  série ou do episódio). Sem argumento nenhum, a fila automática (Passo 0a)
+  acha a série e o episódio sozinha; `--episodio` sem `--serie`, com mais
+  de uma série no config, é recusado.
 - **Avulso** (`--avulso --nome NOME --pasta DIR`): o trio
   `{NOME}_{Rede}_V{n}.mp4` de série nenhuma, slug `{nome}-{AAMMDD}`, sem CTA
   fixo (o editor dá no gate, se houver).
@@ -40,6 +41,40 @@ seção "Corte avulso, fora de edição": **ler essa seção antes do Passo 4.**
 Esta skill **não encadeia** com nenhuma outra e não toca a edição do dia: o
 registro fica em `data/cortes/{slug}/` (`{serie}-{N}` ou `{nome}-{AAMMDD}`),
 nunca em `data/editions/`, no D1, no site ou nos relatórios da edição.
+
+## Passo 0a — Fila automática (sem argumentos, #15401)
+
+Uso diário: "publica o vídeo de hoje e agenda o de amanhã", sem série,
+episódio nem pasta. Sem `--serie`, `--episodio` e `--avulso`, rodar:
+
+```bash
+npx tsx scripts/serie-vertical.ts [--date AAMMDD] [--at HH:MM]
+```
+
+O script varre a pasta dos exports de cada série de `publishing.series` e a
+raiz dos avulsos (`vertical_por_rede.avulsos_dir`, `CONTEÚDOS/`, e as
+subpastas diretas que não são de série) atrás de trios
+`{rótulo}_{Youtube|Instagram|Tiktok}_V{n}.mp4`. Trio da pasta da série casa
+com o episódio pelo rótulo (`episodios.{N}.export`, senão o tema do índice);
+o que não casa entra como avulso, com aviso. Tira da fila o que já tem corte
+autorizado em `data/cortes/` (slug do episódio, ou export com o mesmo sha256
+de um vídeo aprovado). Ordem: episódios de cada série pelo número, avulsos
+pela data do export, intercalados pela data do export mais antigo. Um dia por
+vídeo a partir do primeiro livre (hoje, ou o dia seguinte ao último vertical
+autorizado), no horário do preset (12:00). Hoje com o horário já passado: o
+item sai hoje mesmo, na hora (`imediato: true`, com aviso), sem pular para
+amanhã.
+
+O JSON (`modo: "fila"`) traz `itens` (cada um com `tipo`, `serie`,
+`episodio`, `nome`, `date`, `at`, `imediato`, `avisos` e os `args` do modo
+explícito), `fora` (trio incompleto, ambíguo, episódio sem `.xml`/`.srt`, com
+o `motivo`), `publicados` e `avisos`. Processar os itens de hoje e de amanhã
+(no máximo 2; mais só se o editor pedir): para cada um, o Passo 0 com os
+`args` do item, e os Passos 1 e 2. O gate do Passo 3 é um só para todos, e
+mostra também a fila inteira (vídeo, série ou avulso, data e hora), o `fora`
+e os `avisos`: o editor só corrige ali se quiser outra ordem ou outra data
+(aí, rodar de novo com os `args` ajustados). Fila vazia: relatar o `fora` e
+parar. `--serie`/`--episodio`/`--avulso` seguem como override.
 
 ## Passo 0 — Resolver o vertical
 

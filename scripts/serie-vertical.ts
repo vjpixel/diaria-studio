@@ -13,7 +13,16 @@
  * Não publica nada; com `--copiar` copia os exports para `data/cortes/{slug}/`
  * (o timer do 300 só lê `data/`, #15322).
  *
+ * Sem `--serie`, `--episodio` nem `--avulso` (#15401): modo FILA. Varre as
+ * pastas de todas as séries e a raiz dos avulsos (`vertical_por_rede.avulsos_dir`)
+ * atrás de trios prontos, tira o que já tem corte autorizado em `data/cortes/`
+ * (slug do episódio ou sha256 do vídeo aprovado) e dá um dia por vídeo a
+ * partir do primeiro livre, no horário do preset (miolo em
+ * `scripts/lib/diaria/serie-vertical-fila.ts`). Cada item traz os `args` do
+ * modo explícito para o plano. Exit 0 (fila, mesmo vazia) ou 1.
+ *
  * Uso:
+ *   npx tsx scripts/serie-vertical.ts [--date AAMMDD] [--at HH:MM] [--raiz-video DIR]   # fila
  *   npx tsx scripts/serie-vertical.ts [--serie SLUG] [--episodio N]
  *     [--date AAMMDD] [--at HH:MM] [--raiz-video DIR] [--aceitar-faltantes] [--copiar]
  *   npx tsx scripts/serie-vertical.ts --avulso --nome "Dica" --pasta "CONTEÚDOS/Quiz e dica"
@@ -33,7 +42,7 @@
  * `needs_editor` no JSON); 1 erro (config, pasta, episódio sem tema).
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, findUnknownFlags } from "./lib/cli-args.ts";
@@ -45,6 +54,7 @@ import {
   defaultEpisodeDate,
   episodeCorteSlug,
   nextEpisodeNumber,
+  parseAvulsosDir,
   parseSeriePreset,
   parseVerticalDefaults,
   planSerieEpisode,
@@ -54,13 +64,14 @@ import {
   type VerticalPlan,
   type VerticalPublishCfg,
 } from "./lib/diaria/serie-vertical.ts";
+import { buildVerticalQueue, type FilaDirListing, type FilaSerieSource } from "./lib/diaria/serie-vertical-fila.ts";
 
 /** Raiz do repo (config e `data/` saem daqui, não do diretório corrente). */
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const KNOWN_FLAGS = ["serie", "episodio", "avulso", "nome", "pasta", "slug", "date", "at", "raiz-video", "aceitar-faltantes", "copiar", "help", "h"];
+const KNOWN_FLAGS = ["serie", "episodio", "avulso", "nome", "pasta", "slug", "date", "at", "raiz-video", "cortes-dir", "aceitar-faltantes", "copiar", "help", "h"];
 const USAGE =
-  "uso: serie-vertical.ts [--serie SLUG] [--episodio N] | --avulso --nome NOME --pasta DIR [--slug SLUG]; e [--date AAMMDD] [--at HH:MM] [--raiz-video DIR] [--aceitar-faltantes] [--copiar]";
+  "uso: serie-vertical.ts (sem --serie/--episodio/--avulso: fila automática) | [--serie SLUG] [--episodio N] | --avulso --nome NOME --pasta DIR [--slug SLUG]; e [--date AAMMDD] [--at HH:MM] [--raiz-video DIR] [--cortes-dir DIR] [--aceitar-faltantes] [--copiar]";
 
 function fail(msg: string): never {
   console.error(`serie-vertical: ${msg}`);
@@ -80,6 +91,8 @@ function defaultVideoRoot(): string {
 interface RegisteredCorte {
   slug: string;
   authorized: boolean;
+  /** sha256 dos vídeos aprovados no "pode publicar" (#11912, #15310): a fila (#15401) tira o export igual. */
+  approvedShas: string[];
   date: string | null;
   unreadable?: boolean;
   /** Corte deste fluxo: a skill grava o `serie-captions.json` na pasta (séries e avulsos). */
@@ -94,19 +107,60 @@ function registeredCortes(cortesDir: string): RegisteredCorte[] {
     const spec = join(cortesDir, d.name, "corte.json");
     if (!d.isDirectory() || !existsSync(spec)) continue;
     try {
-      const j = JSON.parse(readFileSync(spec, "utf8")) as { publish_confirmed_at?: unknown; date?: unknown };
+      const j = JSON.parse(readFileSync(spec, "utf8")) as { publish_confirmed_at?: unknown; date?: unknown; publish_confirmed_content?: unknown };
+      const authorized = typeof j.publish_confirmed_at === "string";
       out.push({
         slug: d.name,
-        authorized: typeof j.publish_confirmed_at === "string",
+        authorized,
+        approvedShas: authorized ? approvedShas(j.publish_confirmed_content) : [],
         date: typeof j.date === "string" ? j.date : null,
         vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")),
       });
     } catch (e) {
       console.error(`[aviso] ${spec} ilegível (${(e as Error).message}): conta como não autorizado`);
-      out.push({ slug: d.name, authorized: false, date: null, unreadable: true, vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")) });
+      out.push({ slug: d.name, authorized: false, approvedShas: [], date: null, unreadable: true, vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")) });
     }
   }
   return out;
+}
+
+/** sha256 de `publish_confirmed_content` (vídeo padrão e o de cada destino). */
+function approvedShas(content: unknown): string[] {
+  if (!content || typeof content !== "object") return [];
+  const c = content as { video_sha256?: unknown; videos_sha256?: unknown };
+  const all = [c.video_sha256, ...(c.videos_sha256 && typeof c.videos_sha256 === "object" ? Object.values(c.videos_sha256 as Record<string, unknown>) : [])];
+  return all.filter((x): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x));
+}
+
+/** sha256 síncrono em blocos (a fila só hasheia trio completo que o slug não tirou). */
+function sha256FileSync(path: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, "r");
+    const h = createHash("sha256");
+    const buf = Buffer.allocUnsafe(1 << 20);
+    for (let n = readSync(fd, buf, 0, buf.length, null); n > 0; n = readSync(fd, buf, 0, buf.length, null)) h.update(buf.subarray(0, n));
+    return h.digest("hex");
+  } catch (e) {
+    console.error(`[aviso] sha256 de ${path} falhou (${(e as Error).message}): o export fica na fila`);
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/** Arquivos de uma pasta com mtime (ms), caminho com `/`. */
+function listingOf(dir: string): FilaDirListing {
+  const names = listDir(dir);
+  const mtimes: Record<string, number> = {};
+  for (const n of names) {
+    try {
+      mtimes[n] = statSync(join(dir, n)).mtimeMs;
+    } catch {
+      mtimes[n] = 0;
+    }
+  }
+  return { dir: dir.replace(/\\/g, "/"), names, mtimes };
 }
 
 /**
@@ -140,7 +194,7 @@ async function main(argv: string[]): Promise<number> {
   if (!avulso && ["nome", "pasta", "slug"].some((f) => getStringArg(argv, f) !== undefined)) fail("--nome/--pasta/--slug são do modo --avulso");
 
   const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")) as { publishing?: { series?: Record<string, unknown> } };
-  const cortesDir = join(ROOT, "data", "cortes");
+  const cortesDir = getStringArg(argv, "cortes-dir", { example: "data/cortes" }) ?? join(ROOT, "data", "cortes");
   const registered = registeredCortes(cortesDir);
 
   const atArg = getStringArg(argv, "at", { example: "12:00" });
@@ -169,6 +223,13 @@ async function main(argv: string[]): Promise<number> {
     return date;
   };
   const acceptMissing = hasFlag(argv, "aceitar-faltantes");
+
+  // #15401: sem --serie/--episodio/--avulso, a fila automática.
+  if (!avulso && getStringArg(argv, "serie") === undefined && getStringArg(argv, "episodio") === undefined) {
+    if (hasFlag(argv, "copiar") || acceptMissing) fail("--copiar/--aceitar-faltantes são do plano de um vertical: rode com os args do item da fila");
+    if (atArg !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(atArg)) fail(`--at precisa ser HH:MM (recebido ${atArg})`);
+    return runQueue(config, videoRoot!, registered, { at: atArg, startDate: dateArg });
+  }
 
   let cfg: VerticalPublishCfg;
   let preset: SeriePreset | null = null;
@@ -325,6 +386,73 @@ async function main(argv: string[]): Promise<number> {
     console.error(`serie-vertical: precisa do editor — ${parts.join("; ")}`);
     return 3;
   }
+  return 0;
+}
+
+/** Modo fila (#15401): varre séries e avulsos, imprime a fila em JSON. */
+function runQueue(
+  config: { publishing?: { series?: Record<string, unknown> } },
+  videoRoot: string,
+  registered: RegisteredCorte[],
+  opts: { at?: string; startDate?: string },
+): number {
+  const norm = (p: string) => resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  let cfg: VerticalPublishCfg;
+  let avulsosDir: string | null;
+  const series: FilaSerieSource[] = [];
+  const avisos: string[] = [];
+  const pastasDeSerie = new Set<string>();
+  try {
+    cfg = parseVerticalDefaults(config);
+    avulsosDir = parseAvulsosDir(config);
+    for (const slug of Object.keys(config.publishing?.series ?? {}).filter((k) => !k.endsWith("_note"))) {
+      const preset = parseSeriePreset(config, slug);
+      const serieDir = join(videoRoot, preset.pasta);
+      const exportsDir = preset.editados_dir ? join(serieDir, preset.editados_dir) : serieDir;
+      pastasDeSerie.add(norm(serieDir));
+      pastasDeSerie.add(norm(exportsDir));
+      if (!existsSync(serieDir) || !existsSync(exportsDir)) {
+        avisos.push(`série ${slug}: pasta não existe (${existsSync(serieDir) ? exportsDir : serieDir}), fora da varredura`);
+        continue;
+      }
+      series.push({ preset, serieNames: listDir(serieDir), exports: listingOf(exportsDir) });
+    }
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  const avulsoDirs: FilaDirListing[] = [];
+  if (avulsosDir) {
+    const root = isAbsolute(avulsosDir) ? avulsosDir : join(videoRoot, avulsosDir);
+    if (!existsSync(root)) avisos.push(`raiz dos avulsos não existe: ${root}`);
+    else {
+      // A raiz e as subpastas diretas que não são de série (as de série já entram pela série).
+      const dirs = [root, ...readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(root, d.name))];
+      for (const d of dirs) if (!pastasDeSerie.has(norm(d))) avulsoDirs.push(listingOf(d));
+    }
+  } else avisos.push("publishing.vertical_por_rede.avulsos_dir ausente: avulsos fora da varredura");
+
+  const authorized = registered.filter((r) => r.authorized);
+  const last = lastAuthorized(registered, null);
+  const fila = buildVerticalQueue({
+    cfg: cfg!,
+    series,
+    avulsoDirs,
+    published: { slugs: new Set(authorized.map((r) => r.slug)), shas: new Set(authorized.flatMap((r) => r.approvedShas)) },
+    shaOf: sha256FileSync,
+    now: new Date(),
+    lastAuthorizedDate: last?.date ?? null,
+    at: opts.at,
+    startDate: opts.startDate,
+  });
+  const cortesIlegiveis = registered.filter((r) => r.unreadable).map((r) => r.slug);
+  // corte.json ilegível pode esconder um vertical já publicado (voltaria para a fila): o gate mostra.
+  if (cortesIlegiveis.length) avisos.push(`corte.json ilegível em data/cortes/ (pode esconder vertical já publicado): ${cortesIlegiveis.join(", ")}`);
+  const out = { modo: "fila", ...fila, avisos: [...avisos, ...fila.avisos], ultimo_autorizado: last, cortes_ilegiveis: cortesIlegiveis };
+  for (const a of out.avisos) console.error(`[aviso] ${a}`);
+  console.error(
+    `Fila: ${fila.itens.length} vertical(is)${fila.itens.length ? ` a partir de ${fila.itens[0]!.date} às ${fila.itens[0]!.at}` : ""}; ${fila.fora.length} fora, ${fila.publicados.length} já publicado(s).`,
+  );
+  console.log(JSON.stringify(out, null, 2));
   return 0;
 }
 

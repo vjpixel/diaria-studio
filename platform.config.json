@@ -407,9 +407,10 @@
       "instagram_author": "vjpixel",
       "instagram_collab": ["diar.ia.br"],
       "hashtags": ["#InteligenciaArtificial", "#Claude"],
-      "cta": null
+      "cta": null,
+      "avulsos_dir": "CONTEÚDOS"
     },
-    "vertical_por_rede_note": "#15393: defaults de todo vertical com uma versao de video por rede ({Nome}_{Rede}_V{n}.mp4), com ou sem serie: o vertical avulso (/diaria-serie-vertical --avulso) usa so isto, e cada serie em publishing.series herda daqui o campo que nao define (horario, destinos, rede_padrao, versoes, instagram_author, instagram_collab, hashtags, cta). Valores = os da IA em 1 minuto (#15382): Youtube -> youtube_shorts, Instagram -> instagram (@vjpixel autora, @diar.ia.br collab), Tiktok -> os demais destinos. cta null: o avulso nao tem CTA fixo, o editor da no gate.",
+    "vertical_por_rede_note": "#15393: defaults de todo vertical com uma versao de video por rede ({Nome}_{Rede}_V{n}.mp4), com ou sem serie: o vertical avulso (/diaria-serie-vertical --avulso) usa so isto, e cada serie em publishing.series herda daqui o campo que nao define (horario, destinos, rede_padrao, versoes, instagram_author, instagram_collab, hashtags, cta). Valores = os da IA em 1 minuto (#15382): Youtube -> youtube_shorts, Instagram -> instagram (@vjpixel autora, @diar.ia.br collab), Tiktok -> os demais destinos. cta null: o avulso nao tem CTA fixo, o editor da no gate. avulsos_dir (#15401): raiz (relativa a diaria-studio-video) que a fila automatica da skill varre atras de verticais avulsos, ela e as subpastas diretas que nao sao de serie; nao passa para a serie.",
     "series": {
       "ia-em-1-minuto": {
         "nome": "IA em 1 minuto",

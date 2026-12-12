@@ -157,11 +157,30 @@ function rawDefaults(config: unknown): Record<string, unknown> {
   return d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>) : {};
 }
 
+/**
+ * Chaves de `vertical_por_rede` que não são de publicação e não passam para a
+ * série (#15401): `avulsos_dir` é a raiz varrida atrás de verticais avulsos.
+ */
+const DEFAULTS_ONLY_KEYS = ["avulsos_dir"] as const;
+const DEFAULTS_KEYS = [...PUBLISH_KEYS, ...DEFAULTS_ONLY_KEYS] as const;
+
 /** Pure: config do vertical avulso (`publishing.vertical_por_rede`, validado). */
 export function parseVerticalDefaults(config: unknown): VerticalPublishCfg {
   if (!publishing(config)["vertical_por_rede"]) throw new Error("platform.config.json sem publishing.vertical_por_rede");
-  rejectUnknownKeys(rawDefaults(config), PUBLISH_KEYS, "publishing.vertical_por_rede");
+  rejectUnknownKeys(rawDefaults(config), DEFAULTS_KEYS, "publishing.vertical_por_rede");
   return parsePublishCfg(rawDefaults(config), "publishing.vertical_por_rede");
+}
+
+/**
+ * Pure: raiz dos verticais avulsos (`vertical_por_rede.avulsos_dir`, relativa à
+ * `diaria-studio-video`), varrida pela fila automática (#15401). `null` =
+ * ausente (a fila só olha as séries).
+ */
+export function parseAvulsosDir(config: unknown): string | null {
+  const v = rawDefaults(config)["avulsos_dir"];
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string" || !v.trim()) throw new Error("publishing.vertical_por_rede.avulsos_dir precisa ser texto não vazio ou null");
+  return v;
 }
 
 /**
@@ -189,7 +208,7 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   }
   if (typeof r["export_prefix"] !== "string") throw new Error(`${where}.export_prefix precisa ser texto ("" = sem prefixo)`);
   const defaults = rawDefaults(config);
-  rejectUnknownKeys(defaults, PUBLISH_KEYS, "publishing.vertical_por_rede");
+  rejectUnknownKeys(defaults, DEFAULTS_KEYS, "publishing.vertical_por_rede");
   const merged: Record<string, unknown> = {};
   for (const k of PUBLISH_KEYS) merged[k] = k in r ? r[k] : defaults[k];
   const pub = parsePublishCfg(merged, where);
@@ -364,7 +383,8 @@ export function brtNow(now: Date): { aammdd: string; minutes: number } {
   return { aammdd: `${get("year")}${get("month")}${get("day")}`, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
 }
 
-function addDaysAammdd(aammdd: string, days: number): string {
+/** Pure: `AAMMDD` + N dias (calendário, sem fuso). */
+export function addDaysAammdd(aammdd: string, days: number): string {
   const d = new Date(Date.UTC(2000 + Number(aammdd.slice(0, 2)), Number(aammdd.slice(2, 4)) - 1, Number(aammdd.slice(4, 6)) + days));
   return `${String(d.getUTCFullYear() % 100).padStart(2, "0")}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
 }
