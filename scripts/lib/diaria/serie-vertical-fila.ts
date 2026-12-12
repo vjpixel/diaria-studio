@@ -1,0 +1,383 @@
+/**
+ * scripts/lib/diaria/serie-vertical-fila.ts (#15401)
+ *
+ * Fila automática da `/diaria-serie-vertical`: sem `--serie`/`--episodio`/
+ * `--avulso`, a skill descobre sozinha os verticais prontos e ainda não
+ * publicados ("publica o de hoje e agenda o de amanhã", sem o editor lembrar
+ * de nome de série, episódio ou pasta). Miolo puro: o CLI
+ * (`scripts/serie-vertical.ts`) lista as pastas, lê `data/cortes/` e passa o
+ * hasher; aqui só a decisão.
+ *
+ * 1. Trios `{rótulo}_{Youtube|Instagram|Tiktok}_V{n}.mp4` na pasta dos exports
+ *    de cada série de `publishing.series` e na raiz dos avulsos
+ *    (`vertical_por_rede.avulsos_dir`) e nas subpastas dela que não são de
+ *    série.
+ * 2. Na pasta da série, o trio casa com o episódio N pelo rótulo
+ *    (`episodios.{N}.export`, senão o tema do índice, com o `export_prefix`);
+ *    trio da pasta da série que não casa com episódio nenhum entra como
+ *    avulso, com aviso (não some).
+ * 3. Sai da fila o que já tem corte autorizado em `data/cortes/`: o slug do
+ *    episódio (`{serie}-{N}`) autorizado, ou qualquer export do trio com o
+ *    mesmo sha256 de um vídeo aprovado (`publish_confirmed_content`).
+ * 4. Ordem: dentro de cada série, pelo número do episódio; avulsos, pela data
+ *    de modificação do export. Entre as séries e os avulsos, a fila intercala
+ *    pela data do export da cabeça de cada uma (o mais antigo primeiro), sem
+ *    nunca inverter a ordem dos episódios de uma série.
+ * 5. Um dia por vídeo a partir do primeiro livre (hoje, ou o dia seguinte ao
+ *    último vertical já autorizado), sempre no horário do preset. Hoje com o
+ *    horário já passado: sai na hora (o editor pediu "publica o de hoje"), com
+ *    aviso; não pula para amanhã.
+ *
+ * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
+ * fila, em `fora`, com o motivo, para o gate mostrar.
+ */
+
+import {
+  addDaysAammdd,
+  avulsoCorteSlug,
+  brtNow,
+  episodeCorteSlug,
+  normalizeTema,
+  parseEpisodeIndex,
+  pickSerieExports,
+  SERIE_REDES,
+  type SeriePreset,
+  type SerieRede,
+  type VerticalPublishCfg,
+} from "./serie-vertical.ts";
+
+/** Uma pasta listada pelo CLI: nomes de arquivo e mtime (ms) de cada um. */
+export interface FilaDirListing {
+  /** Caminho absoluto (com `/`). */
+  dir: string;
+  names: readonly string[];
+  mtimes: Readonly<Record<string, number>>;
+}
+
+export interface FilaSerieSource {
+  preset: SeriePreset;
+  /** Listagem da pasta da série (índice `{projeto_prefix}_{N} {Tema}.xml/.srt`). */
+  serieNames: readonly string[];
+  /** Listagem da pasta dos exports (`editados_dir`; `""` = a própria pasta). */
+  exports: FilaDirListing;
+}
+
+export interface FilaPublished {
+  /** Slugs com `corte.json` autorizado (`publish_confirmed_at`). */
+  slugs: ReadonlySet<string>;
+  /** sha256 dos vídeos aprovados (`publish_confirmed_content.video_sha256` e `videos_sha256`). */
+  shas: ReadonlySet<string>;
+}
+
+export interface FilaItem {
+  tipo: "serie" | "avulso";
+  serie: string | null;
+  episodio: number | null;
+  tema: string | null;
+  /** Rótulo do trio (`{rótulo}_{Rede}_V{n}`); no avulso é o `--nome`. */
+  nome: string;
+  /** Pasta dos exports (absoluta). */
+  pasta: string;
+  /** Slug do corte (`{serie}-{N}` ou `{nome}-{AAMMDD}`). */
+  slug: string;
+  /** Export de cada rede (nome do arquivo). */
+  exports: Partial<Record<SerieRede, string>>;
+  /** Maior mtime do trio (ms): ordena os avulsos e intercala as filas. */
+  mtimeMs: number;
+  date: string;
+  at: string;
+  /** Data de hoje com o horário já passado: sai na hora. */
+  imediato: boolean;
+  /** Argumentos do `serie-vertical.ts` para o plano deste item (modo explícito). */
+  args: string[];
+  avisos: string[];
+}
+
+export interface FilaFora {
+  nome: string;
+  pasta: string;
+  serie: string | null;
+  episodio: number | null;
+  motivo: string;
+}
+
+export interface FilaPublicado {
+  nome: string;
+  pasta: string;
+  serie: string | null;
+  episodio: number | null;
+  /** Como foi reconhecido: slug autorizado ou sha256 de um vídeo aprovado. */
+  por: "slug" | "sha256";
+  ref: string;
+}
+
+export interface Fila {
+  itens: FilaItem[];
+  fora: FilaFora[];
+  publicados: FilaPublicado[];
+  avisos: string[];
+}
+
+const TRIO_RE = /^(.+)_(youtube|instagram|tiktok)_(V?)(\d+)(?:\.mp4)+$/i;
+
+/** Pure: rótulos dos trios de uma listagem (o 1º nome visto de cada rótulo, sem acento/caixa para agrupar). */
+export function trioLabels(names: readonly string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const n of names) {
+    const m = TRIO_RE.exec(n);
+    if (!m) continue;
+    const key = normalizeTema(m[1]!);
+    if (!seen.has(key)) seen.set(key, m[1]!);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** Pure: redes que o vertical precisa (rede padrão + versões próprias). */
+function neededRedes(cfg: VerticalPublishCfg): SerieRede[] {
+  return [...new Set<SerieRede>([cfg.rede_padrao, ...Object.values(cfg.versoes)])].sort();
+}
+
+function joinDir(dir: string, name: string): string {
+  return `${dir.replace(/[\\/]+$/, "")}/${name}`;
+}
+
+interface Candidate {
+  tipo: "serie" | "avulso";
+  serie: string | null;
+  episodio: number | null;
+  tema: string | null;
+  nome: string;
+  pasta: string;
+  /** Slug fixo (série); o avulso deriva da data. */
+  slug: string | null;
+  exports: Partial<Record<SerieRede, string>>;
+  mtimeMs: number;
+  avisos: string[];
+  /** Ordem da fonte: índice da série no config, avulsos por último. */
+  fonte: number;
+}
+
+/**
+ * Pure: trio → candidato, ou o motivo de ficar fora (incompleto, ambíguo).
+ * `label` é o rótulo completo (com o `export_prefix`, quando houver).
+ */
+function resolveTrio(
+  cfg: VerticalPublishCfg,
+  listing: FilaDirListing,
+  label: string,
+): { exports: Partial<Record<SerieRede, string>>; mtimeMs: number; avisos: string[] } | { motivo: string } {
+  const { picked, ambiguous, unversioned } = pickSerieExports(listing.names, "", label);
+  const amb = Object.entries(ambiguous);
+  if (amb.length) return { motivo: `ambíguo: ${amb.map(([r, f]) => `${r} (${(f ?? []).join(" | ")})`).join("; ")}` };
+  const missing = neededRedes(cfg).filter((r) => !picked[r]);
+  if (missing.length) return { motivo: `trio incompleto: falta ${missing.join(", ")} (esperado ${label}_{Rede}_V{n}.mp4)` };
+  const exports: Partial<Record<SerieRede, string>> = {};
+  let mtimeMs = 0;
+  for (const r of SERIE_REDES) {
+    const e = picked[r];
+    if (!e) continue;
+    exports[r] = e.file;
+    mtimeMs = Math.max(mtimeMs, listing.mtimes[e.file] ?? 0);
+  }
+  return { exports, mtimeMs, avisos: unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`) };
+}
+
+/**
+ * Pure: candidatos de uma série. Episódio N casa pelo rótulo
+ * (`episodios.{N}.export`, senão o tema do índice), com o `export_prefix`.
+ * Trio que não casa com episódio nenhum volta em `sobras` (entra como avulso).
+ */
+function serieCandidates(
+  src: FilaSerieSource,
+  fonte: number,
+  fora: FilaFora[],
+): { candidates: Candidate[]; sobras: string[] } {
+  const { preset } = src;
+  const index = parseEpisodeIndex(src.serieNames, preset.projeto_prefix);
+  const nums = [...new Set([...index.keys(), ...Object.keys(preset.episodios).map(Number)])].sort((a, b) => a - b);
+  const byLabel = new Map<string, number[]>();
+  for (const n of nums) {
+    const tema = index.get(n);
+    const rotulo = preset.episodios[n]?.export ?? (typeof tema === "string" ? tema : null);
+    if (!rotulo) continue;
+    const full = normalizeTema(preset.export_prefix ? `${preset.export_prefix}_${rotulo}` : rotulo);
+    byLabel.set(full, [...(byLabel.get(full) ?? []), n]);
+  }
+  const candidates: Candidate[] = [];
+  const sobras: string[] = [];
+  for (const label of trioLabels(src.exports.names)) {
+    const ns = byLabel.get(normalizeTema(label));
+    if (!ns) {
+      sobras.push(label);
+      continue;
+    }
+    const n = ns[0]!;
+    const tema = index.get(n);
+    const base = { nome: label, pasta: src.exports.dir, serie: preset.slug, episodio: n };
+    if (typeof tema !== "string") {
+      fora.push({ ...base, motivo: tema === null ? `episódio ${n} com dois temas na pasta da série` : `episódio ${n} sem .xml/.srt "${preset.projeto_prefix}_${n} {Tema}" na pasta da série` });
+      continue;
+    }
+    const r = resolveTrio(preset, src.exports, label);
+    if ("motivo" in r) {
+      fora.push({ ...base, motivo: r.motivo });
+      continue;
+    }
+    const avisos = [...r.avisos];
+    if (ns.length > 1) avisos.push(`rótulo ${label} casa com os episódios ${ns.join(", ")} de ${preset.slug}: assumido o ${n}`);
+    candidates.push({ tipo: "serie", serie: preset.slug, episodio: n, tema, nome: label, pasta: src.exports.dir, slug: episodeCorteSlug(preset, n), exports: r.exports, mtimeMs: r.mtimeMs, avisos, fonte });
+  }
+  return { candidates, sobras };
+}
+
+/** Pure: algum export do trio é um vídeo já aprovado? Hash só quando há o que comparar. */
+function shaPublished(
+  c: Candidate,
+  published: FilaPublished,
+  shaOf: (path: string) => string | null,
+  redePadrao: SerieRede,
+): string | null {
+  if (!published.shas.size) return null;
+  const order = [redePadrao, ...SERIE_REDES.filter((r) => r !== redePadrao)];
+  for (const r of order) {
+    const f = c.exports[r];
+    if (!f) continue;
+    const sha = shaOf(joinDir(c.pasta, f));
+    if (sha && published.shas.has(sha)) return sha;
+  }
+  return null;
+}
+
+/**
+ * Pure: primeiro dia livre da fila: hoje (BRT), ou o dia seguinte ao último
+ * vertical já autorizado quando ele é hoje ou depois (1 vertical por dia).
+ */
+export function filaStartDate(now: Date, lastAuthorizedDate: string | null): string {
+  const today = brtNow(now).aammdd;
+  if (lastAuthorizedDate && /^\d{6}$/.test(lastAuthorizedDate) && lastAuthorizedDate >= today) return addDaysAammdd(lastAuthorizedDate, 1);
+  return today;
+}
+
+/**
+ * Pure: monta a fila. `shaOf` devolve o sha256 de um caminho absoluto (ou
+ * `null` se ilegível); só é chamado para trio completo que o slug não tirou.
+ */
+export function buildVerticalQueue(input: {
+  /** `vertical_por_rede`: o que o avulso usa. */
+  cfg: VerticalPublishCfg;
+  series: readonly FilaSerieSource[];
+  /** Raiz dos avulsos e subpastas (as pastas de série já excluídas pelo CLI). */
+  avulsoDirs: readonly FilaDirListing[];
+  published: FilaPublished;
+  shaOf: (path: string) => string | null;
+  now: Date;
+  /** Data do último vertical deste fluxo já autorizado (`null` = nenhum). */
+  lastAuthorizedDate: string | null;
+  /** Sobrescreve o horário do preset (`--at`). */
+  at?: string;
+  /** Sobrescreve o 1º dia da fila (`--date`). */
+  startDate?: string;
+}): Fila {
+  const fora: FilaFora[] = [];
+  const publicados: FilaPublicado[] = [];
+  const avisos: string[] = [];
+  const streams: Candidate[][] = [];
+  const avulsos: Candidate[] = [];
+  const pastasDeSerie = new Set(input.series.map((s) => s.exports.dir));
+
+  const addAvulso = (listing: FilaDirListing, label: string, extra: string[]) => {
+    const r = resolveTrio(input.cfg, listing, label);
+    if ("motivo" in r) {
+      fora.push({ nome: label, pasta: listing.dir, serie: null, episodio: null, motivo: r.motivo });
+      return;
+    }
+    avulsos.push({ tipo: "avulso", serie: null, episodio: null, tema: null, nome: label, pasta: listing.dir, slug: null, exports: r.exports, mtimeMs: r.mtimeMs, avisos: [...r.avisos, ...extra], fonte: input.series.length });
+  };
+
+  input.series.forEach((src, i) => {
+    const { candidates, sobras } = serieCandidates(src, i, fora);
+    const vivos: Candidate[] = [];
+    for (const c of candidates) {
+      if (input.published.slugs.has(c.slug!)) {
+        publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "slug", ref: c.slug! });
+        continue;
+      }
+      const sha = shaPublished(c, input.published, input.shaOf, src.preset.rede_padrao);
+      if (sha) {
+        publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "sha256", ref: sha });
+        continue;
+      }
+      vivos.push(c);
+    }
+    streams.push(vivos.sort((a, b) => a.episodio! - b.episodio!));
+    for (const label of sobras) addAvulso(src.exports, label, [`rótulo ${label} na pasta da série ${src.preset.slug} não casa com nenhum episódio (episodios.{N}.export ou tema do índice): entra como avulso`]);
+  });
+  for (const listing of input.avulsoDirs) {
+    if (pastasDeSerie.has(listing.dir)) continue;
+    for (const label of trioLabels(listing.names)) addAvulso(listing, label, []);
+  }
+  const avulsosVivos = avulsos.filter((c) => {
+    const sha = shaPublished(c, input.published, input.shaOf, input.cfg.rede_padrao);
+    if (sha) publicados.push({ nome: c.nome, pasta: c.pasta, serie: null, episodio: null, por: "sha256", ref: sha });
+    return !sha;
+  });
+  streams.push(avulsosVivos.sort((a, b) => a.mtimeMs - b.mtimeMs || a.nome.localeCompare(b.nome)));
+
+  // Intercala pela data do export da cabeça de cada fila (mais antigo primeiro;
+  // empate: a ordem das séries no config, avulsos por último).
+  const ordered: Candidate[] = [];
+  const heads = streams.map(() => 0);
+  for (;;) {
+    let best = -1;
+    for (let s = 0; s < streams.length; s++) {
+      const c = streams[s]![heads[s]!];
+      if (!c) continue;
+      const b = best >= 0 ? streams[best]![heads[best]!]! : null;
+      if (!b || c.mtimeMs < b.mtimeMs || (c.mtimeMs === b.mtimeMs && c.fonte < b.fonte)) best = s;
+    }
+    if (best < 0) break;
+    ordered.push(streams[best]![heads[best]!]!);
+    heads[best]!++;
+  }
+
+  const start = input.startDate ?? filaStartDate(input.now, input.lastAuthorizedDate);
+  const { aammdd: today, minutes } = brtNow(input.now);
+  const itens: FilaItem[] = [];
+  for (const c of ordered) {
+    const date = addDaysAammdd(start, itens.length);
+    const at = input.at ?? (c.tipo === "serie" ? input.series[c.fonte]!.preset.horario : input.cfg.horario);
+    const [h, m] = at.split(":").map(Number) as [number, number];
+    const imediato = date === today && minutes >= h * 60 + m;
+    let slug = c.slug;
+    if (!slug) {
+      try {
+        slug = avulsoCorteSlug(c.nome, date);
+      } catch (e) {
+        fora.push({ nome: c.nome, pasta: c.pasta, serie: null, episodio: null, motivo: (e as Error).message });
+        continue;
+      }
+    }
+    const args =
+      c.tipo === "serie"
+        ? ["--serie", c.serie!, "--episodio", String(c.episodio), "--date", date, "--at", at]
+        : ["--avulso", "--nome", c.nome, "--pasta", c.pasta, "--slug", slug, "--date", date, "--at", at];
+    itens.push({
+      tipo: c.tipo,
+      serie: c.serie,
+      episodio: c.episodio,
+      tema: c.tema,
+      nome: c.nome,
+      pasta: c.pasta,
+      slug,
+      exports: c.exports,
+      mtimeMs: c.mtimeMs,
+      date,
+      at,
+      imediato,
+      args,
+      avisos: [...c.avisos, ...(imediato ? [`${at} de hoje já passou: sai na hora (Facebook publica direto; o resto na próxima execução do timer do 300)`] : [])],
+    });
+  }
+  if (!itens.length) avisos.push("nenhum vertical pronto e não publicado nas pastas varridas");
+  return { itens, fora, publicados, avisos };
+}
