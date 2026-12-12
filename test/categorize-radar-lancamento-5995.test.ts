@@ -197,6 +197,38 @@ describe("#5995 (11/12) caminho 2 — título de anúncio vence type_hint=notici
     );
   });
 
+  // #15344: títulos de não-produto em domínio oficial que a 1ª versão da regra
+  // (#15340) mandava a LANÇAMENTO por cima do hint. Plural do substantivo de
+  // exclusão, "launch" substantivo, piloto, regras e expansão regional.
+  const RADAR_15344: Array<[string, Article]> = [
+    ["plural 'challenges'", art("https://blog.google/outreach-initiatives/education/ai-challenges-students/", "Google launches new AI challenges for students", "", "noticia")],
+    ["plural 'summits'", art("https://blogs.nvidia.com/blog/ai-summits-europe/", "NVIDIA Launches AI Summits Across Europe", "", "noticia")],
+    ["'launch' substantivo", art("https://blog.google/technology/ai/behind-the-launch-of-gemini-3/", "Behind the launch of Gemini 3", "", "noticia")],
+    ["piloto", art("https://www.anthropic.com/news/iceland-ai-education-pilot", "Anthropic and Iceland launch national AI education pilot", "", "noticia")],
+    ["regulação ('new rules for AI models')", art("https://openai.com/index/eu-ai-rules/", "New rules for AI models in the EU: what we are doing", "", "noticia")],
+    ["expansão regional (#1759)", art("https://blog.google/products/gemini/gemini-more-countries/", "Gemini is rolling out to more countries", "", "noticia")],
+  ];
+  for (const [nome, a] of RADAR_15344) {
+    it(`#15344 ${nome} com type_hint=noticia segue RADAR`, () => {
+      assert.equal(hasTitleLaunchAnnouncement(a), false, a.title);
+      const r = categorizeWithRule(a);
+      assert.equal(r.rule, "lancamento-type-hint-noticia", a.title);
+      assert.equal(categoryToBucket(r.category), "radar");
+    });
+  }
+
+  it("#15344 os verbos conjugados seguem contando ('launches', 'launched')", () => {
+    for (const t of ["Google launches Gemini Live in Chrome", "OpenAI launched GPT Atlas for Mac"]) {
+      assert.equal(hasTitleLaunchAnnouncement(art("https://blog.google/x", t, "", "noticia")), true, t);
+    }
+  });
+
+  it("#15344 plural e acento nas exclusões em português ('programas', 'políticas', 'pilotos')", () => {
+    for (const t of ["Google lança novos programas de bolsas", "OpenAI lança políticas de uso", "Microsoft lança pilotos de IA em escolas"]) {
+      assert.equal(hasTitleLaunchAnnouncement(art("https://blog.google/x", t, "", "noticia")), false, t);
+    }
+  });
+
   it("type_hint=noticia sem título de anúncio segue lancamento-type-hint-noticia", () => {
     const a = art(
       "https://www.anthropic.com/news/position-open-weights-models",
