@@ -420,5 +420,18 @@ export function marcarNoGrupo(
   const novo = { ...cru, [id]: noGrupo };
   mkdirSync(dirname(path), { recursive: true });
   writeFileAtomic(path, JSON.stringify(novo, null, 2) + "\n");
-  return { ok: true, grupo: parseGrupoWhatsapp(novo) };
+  const grupoNovo = parseGrupoWhatsapp(novo);
+  // Re-renderiza o inscritos.html avulso a partir do snapshot (sem API), para
+  // não ficar com o grupo antigo até a próxima atualização. Best-effort.
+  try {
+    const { snapshot } = lerInscritosSnapshot(root);
+    if (snapshot) {
+      const template = readFileSync(resolve(root, AULA_INSCRITOS_PATHS.template), "utf8");
+      const html = renderInscritosHtml(template, toContatos(snapshot), grupoNovo, new Date());
+      writeFileAtomic(resolveInscritosOutPath(AULA_INSCRITOS_PATHS.html, root), html);
+    }
+  } catch (e) {
+    process.stderr.write(`[aula-inscritos] grupo gravado, mas o ${AULA_INSCRITOS_PATHS.html} não foi re-renderizado: ${msg(e)}\n`);
+  }
+  return { ok: true, grupo: grupoNovo };
 }

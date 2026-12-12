@@ -7,10 +7,11 @@ ranking de anúncios. Os scripts que os alimentam vivem em
 
 ## Um comando
 
-Da raiz do diaria-studio (a `KIT_CURSOS_API_KEY` só existe no Doppler):
+Da raiz do diaria-studio (a `KIT_CURSOS_API_KEY` vem do `.env`; `doppler run --`
+só se esta máquina não a tiver):
 
 ```
-doppler run -- npx tsx scripts/aula-delegue/atualizar.ts
+npx tsx scripts/aula-delegue/atualizar.ts
 ```
 
 Gera, em `data/aula-delegue/` (fora do git):

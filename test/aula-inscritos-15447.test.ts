@@ -261,6 +261,22 @@ describe("#15438 marcar no grupo", () => {
     assert.deepEqual(JSON.parse(ler(AULA_INSCRITOS_PATHS.grupo)), { "900001": false, "900003": false, "900002": true });
   });
 
+  it("re-renderiza o inscritos.html avulso a partir do snapshot, sem API", () => {
+    writeFileSync(join(root, AULA_INSCRITOS_PATHS.snapshot), JSON.stringify(payload(2)));
+    const htmlPath = join(root, AULA_INSCRITOS_PATHS.html);
+    assert.equal(existsSync(htmlPath), false);
+    const r = marcarNoGrupo(root, "900002", true, ids);
+    assert.equal(r.ok, true);
+    assert.equal(existsSync(htmlPath), true, "html regerado com o grupo novo");
+    assert.match(readFileSync(htmlPath, "utf8"), /Pessoa 2/);
+  });
+
+  it("sem snapshot, marcar grava o grupo e não cria html", () => {
+    const r = marcarNoGrupo(root, "900002", true, ids);
+    assert.equal(r.ok, true);
+    assert.equal(existsSync(join(root, AULA_INSCRITOS_PATHS.html)), false);
+  });
+
   it("recusa id inválido, id fora do snapshot e arquivo ilegível (sem sobrescrever)", () => {
     assert.equal(marcarNoGrupo(root, "abc", true, ids).ok, false);
     const fora = marcarNoGrupo(root, "123", true, ids);
