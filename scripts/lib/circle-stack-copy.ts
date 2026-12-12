@@ -348,6 +348,7 @@ export function stackPlanoGratuitoProblems(
     isOfficialUrl: isPlanoGratuitoSourceUrl,
     sourceTexts: [item.title, item.titleOriginal ?? "", item.body, item.why],
     where,
+    exigePlanos: true, // #15399: "não" sai como a lista de planos
   });
 }
 

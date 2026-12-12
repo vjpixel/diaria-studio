@@ -28,12 +28,11 @@ import { isApoioNivel, type ApoioNivel } from "./shared/apoio-nivel-types.ts";
 import { resolveAudienceTagName, type TagNameResolution } from "./shared/kit-apoio-tag.ts";
 import { COLORS } from "./shared/design-tokens.ts";
 import {
-  PLANO_GRATUITO_LABEL,
   formatPlanoGratuitoSelo,
   hasPlanoGratuitoSeloLiteral,
   parsePlanoGratuitoSelo,
   planoGratuitoSeloProblems,
-  planoGratuitoValorTexto,
+  planoGratuitoSeloPartes,
   type PlanoGratuitoSelo,
 } from "./plano-gratuito-selo.ts";
 
@@ -1303,6 +1302,7 @@ export function claudeSemanalDraftProblems(draft: ClaudeSemanalDraft, opts: Clau
           isOfficialUrl: isOfficialClaudeUrl,
           sourceTexts: opts.candidateSources?.get(key) ?? [],
           where,
+          exigePlanos: true, // #15399: "não" sai como a lista de planos
         }),
       );
     }
@@ -1440,14 +1440,16 @@ export function renderClaudeSemanalEmail(
     );
     textSections.push(meta.title.toUpperCase());
     for (const it of sec.items) {
-      // #14538: selo "Plano gratuito: sim/não" logo depois do "Como usar", quando o item tem.
-      const selo = it.plano_gratuito ? formatPlanoGratuitoSelo(it.plano_gratuito.valor) : null;
+      // #14538: selo logo depois do "Como usar", quando o item tem. #15399: no lugar
+      // de "Plano gratuito: não", os planos em que o recurso vale ("Planos: Pro e Max").
+      const seloPartes = it.plano_gratuito ? planoGratuitoSeloPartes(it.plano_gratuito.valor, it.plano_gratuito.planos) : null;
+      const selo = it.plano_gratuito ? formatPlanoGratuitoSelo(it.plano_gratuito.valor, it.plano_gratuito.planos) : null;
       htmlSections.push(
         `<h3 style="margin:20px 0 8px;font-family:${SERIF};font-size:19px;line-height:1.3;color:${INK};"><a href="${escHtml(it.url)}" style="color:${TEAL};text-decoration:underline;">${escHtml(it.title)}</a></h3>`,
         `<p style="margin:0 0 10px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};">${escHtml(it.resumo)}</p>`,
         `<p style="margin:0 0 ${selo ? 6 : 16}px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};"><strong>Como usar:</strong> ${escHtml(it.como_usar)}</p>`,
         ...(selo
-          ? [`<p style="margin:0 0 16px;font-family:${SANS};font-size:14px;line-height:1.6;color:${INK};"><strong>${PLANO_GRATUITO_LABEL}:</strong> ${planoGratuitoValorTexto(it.plano_gratuito!.valor)}</p>`]
+          ? [`<p style="margin:0 0 16px;font-family:${SANS};font-size:14px;line-height:1.6;color:${INK};"><strong>${escHtml(seloPartes!.label)}:</strong> ${escHtml(seloPartes!.texto)}</p>`]
           : []),
       );
       textSections.push(`${it.title}\n${it.url}\n${it.resumo}\nComo usar: ${it.como_usar}${selo ? `\n${selo}` : ""}`);
