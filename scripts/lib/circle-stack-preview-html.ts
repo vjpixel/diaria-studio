@@ -103,7 +103,7 @@ function originalLine(it: CircleStackItem): string {
 function seloLine(it: CircleStackItem): string {
   const s = it.planoGratuito;
   if (!s?.trecho?.trim()) return "";
-  return `<div class="small">${esc(formatPlanoGratuitoSelo(s.valor))} · fonte: &ldquo;${esc(s.trecho)}&rdquo;</div>`;
+  return `<div class="small">${esc(formatPlanoGratuitoSelo(s.valor, s.planos))} · fonte: &ldquo;${esc(s.trecho)}&rdquo;</div>`;
 }
 
 function stackBlock(text: string, label = "Texto para a Stack"): string {
