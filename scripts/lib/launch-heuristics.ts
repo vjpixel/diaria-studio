@@ -955,6 +955,52 @@ export function hasProductAvailabilitySignal(article: Article): boolean {
 }
 
 /**
+ * #5995 (decisão do editor de 11/12/2026, caminho `lancamento-type-hint-noticia`):
+ * o TÍTULO de um post de domínio oficial anuncia um produto/recurso novo
+ * disponível, com a construção de anúncio explícita. Mais estreito que
+ * `hasProductAvailabilitySignal` de propósito: lá o sinal vale pra manter o
+ * default; aqui ele vence o `type_hint` do source-researcher, então só conta
+ * o título (o resumo cita lançamento em notícia de mercado também) e nada de
+ * título só com nome de produto (model card, página de categoria, "Products").
+ *
+ * Gabarito cego `bucket-tiebreaker-8211` (82 itens, 11/12): "Meet Muse: Your
+ * Personal AI Agent, Now in the EU" (about.fb.com) e "New Ask Maps features to
+ * help with holiday travel and prep" (blog.google) chegavam a RADAR por
+ * `type_hint="noticia"`; o editor rotulou os dois LANÇAMENTO. No corpus, o
+ * hint também mandava a RADAR títulos com verbo de lançamento ("NVIDIA
+ * Launches Nemotron 3 Nano Omni Model", "NVIDIA Unveils Minerva").
+ *
+ * "Introducing X"/"Announcing X" NÃO contam aqui: o #1173 já decidiu que
+ * `type_hint="noticia"` vence esse prefixo ("Introducing Trusted Contact in
+ * ChatGPT", recurso de segurança movido para RADAR, travado em
+ * `test/categorize-edge-cases.test.ts`). Programa, bolsa, escritório,
+ * parceria e academia ficam de fora mesmo com verbo de lançamento ("Anthropic
+ * opens Seoul office and announces new partnerships"): são anúncio, mas não
+ * de produto que o leitor usa.
+ */
+const TITLE_LAUNCH_ANNOUNCEMENT_RE =
+  /^\s*(meet|say\s+hello\s+to|conhe[çc]a)\b|\b(launch(?:es|ed)?|unveil(?:s|ed)?|debut(?:s|ed)?|rolls?\s+out|rolling\s+out|now\s+(?:generally\s+)?available|(?:generally\s+)?available\s+(?:today|now)|lan[çc]a(?:m)?|chega(?:m)?\s+(?:ao|à|aos|às))\b/i;
+
+/**
+ * "New {produto} features", "New ways to ...", "Novos recursos do ...": o
+ * substantivo de recurso a até 3 palavras do "new". Mais curto que a janela de
+ * 60 caracteres de `NEW_PRODUCT_FEATURE_RE`, que no título casava "AWS builds
+ * new paths from idea to app for developers" pelo "app" distante.
+ */
+const TITLE_NEW_FEATURE_RE =
+  /\bnew(?:est)?\s+(?:[^\s.:]+\s+){0,3}?(features?|models?|tools?|apps?|capabilit(?:y|ies)|agents?|integrations?|extensions?|plugins?|ways\s+to)\b|\bnov[oa]s?\s+(?:[^\s.:]+\s+){0,3}?(recursos?|fun[çc](?:ão|ões|ao|oes)|modelos?|ferramentas?|apps?|aplicativos?)\b/i;
+
+const TITLE_NON_PRODUCT_NOUN_RE =
+  /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academy|academia|offices?|escrit[óo]rios?|partnerships?|parcerias?|alliance|alian[çc]a|fund|fundo|competition|challenge|summit|conference|event)\b/i;
+
+export function hasTitleLaunchAnnouncement(article: Article): boolean {
+  const title = article.title ?? "";
+  if (!title.trim()) return false;
+  if (TITLE_NON_PRODUCT_NOUN_RE.test(title)) return false;
+  return TITLE_LAUNCH_ANNOUNCEMENT_RE.test(title) || TITLE_NEW_FEATURE_RE.test(title);
+}
+
+/**
  * #1698: explainer/análise — título COMEÇA com prefixo de explicação
  * ("How X helps/works", "Why ...", "Beyond ...", "Understanding ...",
  * "A guide to ...", "What is ...", "The case for ...", "Lessons from ...").
@@ -2230,7 +2276,7 @@ export function isNonProductOfficialPost(article: Article): boolean {
 }
 
 /**
- * União fechada dos 41 IDs de regra que `categorizeWithRule` pode devolver —
+ * União fechada dos IDs de regra que `categorizeWithRule` pode devolver —
  * fonte única é `CATEGORIZATION_RULE_IDS` logo abaixo (`as const`), o tipo
  * literal é derivado dela (`(typeof ...)[number]`) em vez de escrito à mão —
  * um id novo em `categorizeWithRule` que não entrar aqui quebra o typecheck
@@ -2278,6 +2324,7 @@ const CATEGORIZATION_RULE_IDS = [
   "lancamento-technique-title",
   "lancamento-type-hint-pesquisa",
   "lancamento-type-hint-noticia",
+  "lancamento-title-over-type-hint",
   "lancamento-no-product-signal",
   "lancamento-default",
   "reader-action",
@@ -2564,6 +2611,13 @@ export function categorizeWithRule(article: Article): CategorizationResult {
     // vencem heurística — agent leu o conteúdo.
     if (article.type_hint === "pesquisa") return { category: "pesquisa", rule: "lancamento-type-hint-pesquisa" };
     if (article.type_hint === "noticia" || article.type_hint === "opiniao" || article.type_hint === "analise") {
+      // #5995 (11/12/2026): título de anúncio explícito de produto vence o
+      // hint — o Haiku rotula "noticia" o post que noticia o próprio
+      // lançamento. Todas as exclusões acima (deal, update, relatório,
+      // explainer, pesquisa…) já rodaram; ver hasTitleLaunchAnnouncement.
+      if (hasTitleLaunchAnnouncement(article)) {
+        return { category: "lancamento", rule: "lancamento-title-over-type-hint" };
+      }
       return { category: "noticias", rule: "lancamento-type-hint-noticia" };
     }
 

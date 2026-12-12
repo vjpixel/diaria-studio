@@ -539,6 +539,13 @@ export function latestAcaoAdiadaFor(commentsBodies: readonly string[]): AcaoAdia
  */
 export const ACAO_ADIADA_TETO = 3;
 
+/** #15337 — o comentário de roteamento `agendada` que `route-issue.ts` posta
+ * (`formatRouteIssueMarker("agendada")` em `issue-route.ts`, sempre na 1ª
+ * linha). Literal aqui em vez de importar `issue-route.ts` para não puxar a
+ * cadeia de `issue-exec-track.ts` para este módulo; a paridade é travada em
+ * `test/desbloqueia-scan.test.ts`. */
+export const ROUTE_AGENDADA_MARKER = "<!-- route-issue: track=agendada -->";
+
 /** Resultado de `contarAdiamentosSeguidos`. */
 export interface AdiamentosSeguidos {
   /** Quantos adiamentos a issue acumula desde o último evento que reabre a
@@ -567,6 +574,16 @@ export interface AdiamentosSeguidos {
  *     novo, o mesmo gatilho de `isAcaoAdiadaAtiva`; mesmo dia não zera,
  *     pela granularidade de `diaUtcDoMarcador`).
  *
+ *   - roteamento `agendada` (`<!-- route-issue: track=agendada -->` abrindo
+ *     o comentário) posterior ao adiamento, por POSIÇÃO na thread (#15337):
+ *     é a saída "agendar" da decisão de destino do teto (Passo 3c de
+ *     `/diaria-desbloqueia`), e sem zerar aqui a issue voltava da data já
+ *     com 3+ adiamentos e caía de novo em `decisao-destino` em vez do "já
+ *     fez?". O marcador de rota não carrega timestamp, daí a posição (mesmo
+ *     critério de `roteadaDesdeDecisao` em `desbloqueia-scan.ts`). Enquanto
+ *     o prazo não vence a issue fica fora do escopo dos dois consumidores, então
+ *     zerar já no roteamento equivale a zerar quando o prazo passa.
+ *
  * Adiamento com `pedido_em` que não parseia não conta (dado podre não
  * empurra a issue para o teto). Marcador repetido com o mesmo `pedido_em`
  * (comentário duplicado) conta uma vez.
@@ -575,8 +592,12 @@ export function contarAdiamentosSeguidos(commentsBodies: readonly string[]): Adi
   const decision = latestDecisionFor(commentsBodies);
   const bloco = latestExecutionBlockFor(commentsBodies);
   const diaBloco = bloco ? diaUtcDoMarcador(bloco.recorded_at) : null;
+  let ultimaRotaAgendada = -1;
+  commentsBodies.forEach((body, i) => {
+    if (typeof body === "string" && body.trimStart().startsWith(ROUTE_AGENDADA_MARKER)) ultimaRotaAgendada = i;
+  });
   const vistos = new Set<string>();
-  const validos = parseAcaoAdiadaMarkers(commentsBodies).filter((a) => {
+  const validos = parseAcaoAdiadaMarkers(commentsBodies.slice(ultimaRotaAgendada + 1)).filter((a) => {
     if (Number.isNaN(Date.parse(a.pedido_em))) return false;
     if (vistos.has(a.pedido_em)) return false;
     vistos.add(a.pedido_em);
