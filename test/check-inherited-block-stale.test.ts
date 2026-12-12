@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   checkPlan,
   normalizeSince,
+  decide,
   runCli,
   type RunIo,
   type ThreadReader,
@@ -167,4 +168,18 @@ test("since null: newer_comments ignora autor não confiável (#15418)", () => {
   const out = JSON.parse(r.stdout);
   assert.equal(out.results[0].newer_comments.length, 1);
   assert.equal(out.results[0].newer_comments[0].createdAt, "2026-12-11T01:00:00Z");
+});
+
+test("#15429: comentário route-issue/bloqueio-execucao da própria rodada não torna stale; decisao-editor e humano sim", () => {
+  const mk = (body: string) => ({ ...c("2026-12-12T01:00:00Z"), body });
+  const since = "2026-12-12T00:00:00Z";
+  assert.equal(decide("x#1", since, thread(1, [mk("<!-- route-issue: track=bloqueada -->\ntexto")])).verdict, "valid");
+  assert.equal(decide("x#1", since, thread(1, [mk("<!-- bloqueio-execucao: not-this-week -->")])).verdict, "valid");
+  assert.equal(decide("x#1", since, thread(1, [mk("<!-- decisao-editor: sim -->")])).verdict, "stale");
+  assert.equal(decide("x#1", since, thread(1, [mk("libera aí")])).verdict, "stale");
+});
+
+test("#15429: --since com hora e sem fuso é rejeitado", () => {
+  assert.equal(normalizeSince("2026-12-10T12:00:00"), null);
+  assert.equal(normalizeSince("2026-12-10T12:00:00-03:00"), "2026-12-10T12:00:00-03:00");
 });
