@@ -40,7 +40,7 @@ const RAW_PRESET = {
   instagram_author: "vjpixel",
   instagram_collab: ["diar.ia.br"],
   hashtags: ["#IAem1Minuto"],
-  cta: { texto: "Aula dia 17/12.", url: "https://diar.ia.br/evento/delegueclaude", valido_ate: "2026-12-17" },
+  cta: { texto: "Aula dia 17/12.", url: "https://diar.ia.br/evento/delegueclaude", valido_ate: "2026-12-17", palavra_instagram: "AULA" },
 };
 
 function preset(over: Record<string, unknown> = {}): SeriePreset {

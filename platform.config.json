@@ -399,22 +399,41 @@
       "theme_playlists_note": "#12077 item 3: playlists tematicas do canal @diariabr. O publish-youtube.ts --upload poe o horizontal nas playlists dos temas do D1 (youtubeD1Themes em scripts/lib/diaria/youtube-video.ts: ator OpenAI/Google/Anthropic, Brasil, seguranca), pelo mesmo passo idempotente do podcast (playlistItems.list antes do insert, 50 unidades, escopo youtube.force-ssl). null = playlist ainda nao criada: tema pulado com [info]. As 5 foram criadas pela API (playlists.insert, publicas) em 04/11/2026 no /diaria-develop 261104b (IDs de 13 caracteres, conferidos com playlists.list). Tema novo exige codigo antes: adicionar a YOUTUBE_THEMES e a regra em youtubeD1Themes (scripts/lib/diaria/youtube-video.ts); so entao criar a playlist e colar o ID aqui (chave fora de YOUTUBE_THEMES e ignorada com [aviso]). Falha vira [aviso], nunca derruba o video. O dry-run mostra theme_playlists.",
       "note": "#10659: origem do video do dia no Drive (scripts/fetch-drive-video.ts, Stage 5 e /diaria-youtube). drive_folder_id = pasta diaria-studio-video da conta diaria.editor (#12578; ate a virada era 1GmQ5M1bPMYoxqyJfHCHAyFyXiGyVZ0k3, a Mentoria Fluxo/VTSD/YouTube da vjpixel; a conta OAuth do projeto (vjpixel) e editora da pasta nova, listagem e escrita conferidas em 11/11/2026; para trocar: abrir a pasta no Drive, o id e o trecho depois de /folders/ na URL). Dentro dela ha uma subpasta por edicao (AAMMDD/). Criterio (decisao do editor 25/10/2026): .mp4 (extensao ou video/mp4) com 'final' como PALAVRA no nome (sem diferenciar maiusculas; 'pre-final', 'nao final', 'finalizando' nao contam), horizontal = YouTube, vertical = Short; subpasta da edicao presente = so ela, sem janela (a raiz e ignorada); sem subpasta, arquivo solto na raiz so dentro de drive_window_hours. Exit 3 (precisa do editor, lista id/nome/data): 2+ candidatos da mesma proporcao ou 'final' sem proporcao; ou 2+ subpastas com o nome da edicao. Sem drive_folder_id (nem --folder-id), o script sai exit 2: resolver por caminho seria fragil (a pasta antiga tinha barra no nome, 'Mentoria Fluxo/VTSD')."
     },
+    "vertical_por_rede": {
+      "horario": "12:00",
+      "destinos": ["youtube_shorts", "instagram", "facebook:diaria", "facebook:vjpixel", "linkedin_profile", "threads_profile"],
+      "rede_padrao": "tiktok",
+      "versoes": { "youtube_shorts": "youtube", "instagram": "instagram" },
+      "instagram_author": "vjpixel",
+      "instagram_collab": ["diar.ia.br"],
+      "hashtags": ["#InteligenciaArtificial", "#Claude"],
+      "cta": null
+    },
+    "vertical_por_rede_note": "#15393: defaults de todo vertical com uma versao de video por rede ({Nome}_{Rede}_V{n}.mp4), com ou sem serie: o vertical avulso (/diaria-serie-vertical --avulso) usa so isto, e cada serie em publishing.series herda daqui o campo que nao define (horario, destinos, rede_padrao, versoes, instagram_author, instagram_collab, hashtags, cta). Valores = os da IA em 1 minuto (#15382): Youtube -> youtube_shorts, Instagram -> instagram (@vjpixel autora, @diar.ia.br collab), Tiktok -> os demais destinos. cta null: o avulso nao tem CTA fixo, o editor da no gate.",
     "series": {
       "ia-em-1-minuto": {
         "nome": "IA em 1 minuto",
         "pasta": "CONTEÚDOS/IA EM 1 MINUTO",
         "export_prefix": "IA em 1 minuto",
         "projeto_prefix": "ia-em-1-minuto",
-        "horario": "12:00",
-        "destinos": ["youtube_shorts", "instagram", "facebook:diaria", "facebook:vjpixel", "linkedin_profile", "threads_profile"],
-        "rede_padrao": "tiktok",
-        "versoes": { "youtube_shorts": "youtube", "instagram": "instagram" },
-        "instagram_author": "vjpixel",
-        "instagram_collab": ["diar.ia.br"],
         "hashtags": ["#IAem1Minuto", "#InteligenciaArtificial", "#Claude"],
-        "cta": { "texto": "Dia 17/12, às 19h, aula gratuita sobre isso e outros assuntos.", "url": "https://diar.ia.br/evento/delegueclaude", "valido_ate": "2026-12-17" }
+        "cta": { "texto": "Dia 17/12, às 19h, aula gratuita sobre isso e outros assuntos.", "url": "https://diar.ia.br/evento/delegueclaude", "valido_ate": "2026-12-17", "palavra_instagram": "AULA" }
       },
-      "ia-em-1-minuto_note": "#15382: preset da serie de verticais publicada por /diaria-serie-vertical (scripts/serie-vertical.ts, miolo em scripts/lib/diaria/serie-vertical.ts), pela rota de corte avulso do publish-shorts (--corte). pasta = relativa a diaria-studio-video da diaria.editor; exports em Editados/{export_prefix}_{Tema}_{Rede}_V{n}.mp4 (maior V vale), indice N -> tema pelos {projeto_prefix}_{N} {Tema}.xml/.srt da pasta. Versoes (#15310): Youtube = 'o link ta nos comentarios' (youtube_shorts), Instagram = 'Comenta AULA' (automacao de DM da @vjpixel), Tiktok = sem CTA, o --video dos demais destinos. destinos = os dos episodios 1 e 2 (10-11/12/2026) mais YouTube e Instagram, que sairam fora da rota; X, TikTok e o repost da pagina no LinkedIn ficam fora ate o editor pedir. Instagram com a @vjpixel autora e a @diar.ia.br em collab (#15224); acima do teto de 40 s da @vjpixel vira passo guiado no Chrome. cta = chamada do evento nas legendas e no comentario do YouTube; depois de valido_ate a skill pede o CTA novo no gate."
+      "quiz-e-dica": {
+        "nome": "Quiz e dica",
+        "pasta": "CONTEÚDOS/Quiz e dica",
+        "editados_dir": "",
+        "export_prefix": "",
+        "projeto_prefix": "quiz-e-dica",
+        "hashtags": ["#InteligenciaArtificial", "#Claude"],
+        "cta": { "texto": "Dia 17/12, às 19h, aula gratuita sobre isso e outros assuntos.", "url": "https://diar.ia.br/evento/delegueclaude", "valido_ate": "2026-12-17", "palavra_instagram": "AULA" },
+        "episodios": {
+          "1": { "export": "Quiz 1", "cta": { "texto": "Faça o quiz e descubra seu nível de domínio de IA.", "url": "https://diar.ia.br/quiz/nivel-ia", "valido_ate": null, "palavra_instagram": "QUIZ" } },
+          "3": { "export": "Dica" }
+        }
+      },
+      "quiz-e-dica_note": "#15393: exports na raiz da pasta (editados_dir vazio) e sem prefixo, com nome diferente do tema do projeto: episodios.{N}.export liga o episodio ao rotulo do export (1 Quiz de nivel = 'Quiz 1', 3 Dica facil = 'Dica'); episodio sem entrada usa o tema. Episodio 2 (Quiz autoavaliacao) sem export em 12/12/2026: ao exportar, acrescentar a entrada se o nome nao for o tema. CTA por episodio: o 1 termina com 'Comenta QUIZ' (link do quiz nivel-ia, #15179); o 3 com 'Comenta AULA' (evento de 17/12, o CTA da serie). Destinos e autoria herdados de vertical_por_rede.",
+      "ia-em-1-minuto_note": "#15382: preset da serie de verticais publicada por /diaria-serie-vertical (scripts/serie-vertical.ts, miolo em scripts/lib/diaria/serie-vertical.ts), pela rota de corte avulso do publish-shorts (--corte). Horario, destinos, versoes e autoria herdados de vertical_por_rede (#15393). pasta = relativa a diaria-studio-video da diaria.editor; exports em Editados/{export_prefix}_{Tema}_{Rede}_V{n}.mp4 (maior V vale), indice N -> tema pelos {projeto_prefix}_{N} {Tema}.xml/.srt da pasta. Versoes (#15310): Youtube = 'o link ta nos comentarios' (youtube_shorts), Instagram = 'Comenta AULA' (automacao de DM da @vjpixel), Tiktok = sem CTA, o --video dos demais destinos. destinos = os dos episodios 1 e 2 (10-11/12/2026) mais YouTube e Instagram, que sairam fora da rota; X, TikTok e o repost da pagina no LinkedIn ficam fora ate o editor pedir. Instagram com a @vjpixel autora e a @diar.ia.br em collab (#15224); acima do teto de 40 s da @vjpixel vira passo guiado no Chrome. cta = chamada do evento nas legendas e no comentario do YouTube; depois de valido_ate a skill pede o CTA novo no gate."
     },
     "shorts": {
       "facebook_pages": ["diaria", "vjpixel"],
