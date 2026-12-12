@@ -11,15 +11,27 @@
  *               `publish-circle-stack.ts --publish-monday {AAMMDD} --publish`
  *               (em processo, sem `--force`, uma vez só), depois — só dentro
  *               da janela e com aprovação válida, qualquer que seja o
- *               resultado do Circle — o e-mail do post aos apoiadores Núcleo
+ *               resultado do Circle — o e-mail do post aos apoiadores Clube+
  *               pelo Kit (#12538, `publish-circle-stack-email-kit.ts --send`,
  *               que reaplica as travas de conteúdo do Circle), e manda e-mail ao
  *               editor com o resultado em TODOS os casos — Publicado, Ambíguo,
  *               Falhou ou Não enviado.
  *   --approve   grava a aprovação do ciclo (hashes da seleção atual e do Markdown renderizado). Roda no
  *               fim do `/diaria-stack`, com o editor presente. Recusa seleção
- *               fora das regras do canal ou com título não revisado.
- *   --revoke    apaga a aprovação do ciclo (a task de segunda não envia).
+ *               fora das regras do canal ou com título não revisado. Depois
+ *               (#15391) agenda o e-mail aos apoiadores Clube+ no Kit para o
+ *               sábado 12:00 BRT do ciclo (o sábado antes da segunda), ou
+ *               agora + 5 min se esse horário já passou, com a seleção
+ *               aprovada. Re-aprovação com outra seleção cancela o agendado
+ *               (exclusão conferida) e recria; e-mail já saído não se refaz.
+ *               Falha do e-mail não desfaz a aprovação do Circle (exit 1).
+ *   --revoke    apaga a aprovação do ciclo (a task de segunda não envia) e
+ *               cancela o e-mail agendado que ainda não saiu (#15391).
+ *   --help      uso, sai 0 sem efeito; argv inválido sai 2 sem efeito (#15395).
+ *
+ * A task de segunda segue chamando o e-mail depois do Circle: com o broadcast
+ * agendado na aprovação ela só registra "já agendado"; sem ele (ciclo aprovado
+ * antes do #15391, ou agendamento que falhou) é a rede que ainda envia.
  *
  * `--publish-monday AAMMDD` opcional. Sem ele: `--approve`/`--revoke` miram a
  * próxima segunda (a própria data, se hoje é segunda; `--approve` recusa a
@@ -40,7 +52,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import {
   currentOrPreviousMondayAAMMDD,
@@ -73,14 +85,22 @@ import {
   runCircleStack,
   resolveCircleStackConfig,
 } from "./publish-circle-stack.ts";
-import { runCircleStackEmail, type StackEmailResult } from "./publish-circle-stack-email-kit.ts";
+import {
+  cancelScheduledCircleStackEmail,
+  readStackEmailRecord,
+  resolveStackEmailPaths,
+  runCircleStackEmail,
+  stackEmailApprovalSendAt,
+  type StackEmailCancelResult,
+  type StackEmailResult,
+} from "./publish-circle-stack-email-kit.ts";
 import { StackEmailGuardError, StackEmailIncidentError } from "./lib/circle-stack-email-channel.ts";
 import { formatStackEmailBrt } from "./lib/circle-stack-email-render.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
- * #12538: desfecho do e-mail aos apoiadores Núcleo na execução da task.
+ * #12538: desfecho do e-mail aos apoiadores Clube+ na execução da task.
  * Tipos distintos porque a instrução ao editor é oposta entre eles: `recusado`
  * e `cancelado` = nada saiu, corrigir e rodar de novo; `incidente` = um
  * broadcast pode estar agendado, conferir o Kit ANTES de qualquer reexecução.
@@ -118,6 +138,55 @@ export async function classifyStackEmailRun(run: () => Promise<StackEmailResult>
   }
 }
 
+/**
+ * #15391: o desfecho do e-mail a partir do registro do ciclo, sem chamar o
+ * Kit: `sent` vira `ja-enviado`; registro ambíguo vira `incidente` (conferir o
+ * Kit); sem registro, `null`.
+ */
+export function stackEmailFromRecord(paths: Pick<CyclePaths, "dataRoot" | "publishMonday">): StackEmailOutcome | null {
+  const rec = readStackEmailRecord(resolveStackEmailPaths(paths.dataRoot, paths.publishMonday).publishedPath);
+  if (rec.kind === "sent") return { kind: "ja-enviado", broadcastId: rec.record.broadcastId, sendAt: rec.record.sendAt };
+  if (rec.kind === "ambiguous") return { kind: "incidente", reason: `estado ambíguo do registro do e-mail: ${rec.reason}` };
+  return null;
+}
+
+/** Pure (#15391): a linha do `--approve` sobre o e-mail aos apoiadores. */
+export function describeApprovalStackEmail(o: StackEmailOutcome, now: Date): string {
+  switch (o.kind) {
+    case "enviado":
+      return `E-mail aos apoiadores Clube+ (Kit) agendado para ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}).`;
+    case "ja-enviado":
+      return Date.parse(o.sendAt) > now.getTime()
+        ? `E-mail aos apoiadores Clube+ (Kit) já agendado com esta seleção para ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}). Nada a fazer.`
+        : `E-mail aos apoiadores Clube+ (Kit) deste ciclo já saiu em ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}): a seleção aprovada agora vale só para o Circle.`;
+    case "recusado":
+    case "cancelado":
+      return (
+        `A aprovação do Circle foi gravada, mas o e-mail aos apoiadores Clube+ NÃO foi agendado: ${o.reason}\n` +
+        "Corrija a causa e aprove de novo (a task de segunda ainda tenta enviar o e-mail se o ciclo seguir aprovado)."
+      );
+    case "incidente":
+      return (
+        `A aprovação do Circle foi gravada, mas o e-mail aos apoiadores Clube+ teve INCIDENTE: ${o.reason}\n` +
+        "Confira Broadcasts → Scheduled no Kit antes de aprovar de novo."
+      );
+    case "nao-tentado":
+      return "E-mail aos apoiadores Clube+ não agendado.";
+  }
+}
+
+/** Pure (#15391): a linha do `--revoke` sobre o e-mail aos apoiadores. */
+export function describeStackEmailCancel(c: StackEmailCancelResult): string {
+  switch (c.kind) {
+    case "sem-email":
+      return "Nenhum e-mail aos apoiadores Clube+ agendado para este ciclo.";
+    case "cancelado":
+      return `E-mail aos apoiadores Clube+ cancelado (broadcast ${c.broadcastId}, era ${formatStackEmailBrt(c.sendAt)}; exclusão conferida).`;
+    case "ja-saiu":
+      return `⚠ O e-mail aos apoiadores Clube+ deste ciclo já saiu (broadcast ${c.record.broadcastId}, ${formatStackEmailBrt(c.record.sendAt)}): o --revoke só impede o post no Circle.`;
+  }
+}
+
 /** Pure (#12538): põe no e-mail do editor o desfecho do canal e-mail (no topo quando pede ação). */
 export function appendStackEmailOutcome(
   message: { subject: string; body: string },
@@ -129,25 +198,25 @@ export function appendStackEmailOutcome(
   switch (stackEmail.kind) {
     case "enviado":
       lines = [
-        `E-mail aos apoiadores Núcleo (Kit): agendado para ${formatStackEmailBrt(stackEmail.sendAt)} (broadcast ${stackEmail.broadcastId}).`,
+        `E-mail aos apoiadores Clube+ (Kit): agendado para ${formatStackEmailBrt(stackEmail.sendAt)} (broadcast ${stackEmail.broadcastId}).`,
         "Até esse horário dá para cancelar no painel do Kit (Broadcasts → Scheduled).",
       ];
       break;
     case "ja-enviado":
       lines = [
-        `E-mail aos apoiadores Núcleo (Kit): já tinha saído antes (broadcast ${stackEmail.broadcastId}, ${formatStackEmailBrt(stackEmail.sendAt)}). Nada a fazer.`,
+        `E-mail aos apoiadores Clube+ (Kit): já agendado antes, na aprovação ou num envio à mão (broadcast ${stackEmail.broadcastId}, ${formatStackEmailBrt(stackEmail.sendAt)}). Nada a fazer.`,
       ];
       break;
     case "nao-tentado":
       lines = [
-        "E-mail aos apoiadores Núcleo (Kit): também não saiu. Se a semana deve sair, depois de publicar no Circle:",
+        "E-mail aos apoiadores Clube+ (Kit): também não saiu. Se a semana deve sair, depois de publicar no Circle:",
         send,
       ];
       break;
     case "recusado":
     case "cancelado":
       lines = [
-        `E-mail aos apoiadores Núcleo (Kit): NÃO SAIU${stackEmail.kind === "cancelado" ? " (cancelado antes do envio)" : ""}.`,
+        `E-mail aos apoiadores Clube+ (Kit): NÃO SAIU${stackEmail.kind === "cancelado" ? " (cancelado antes do envio)" : ""}.`,
         stackEmail.reason,
         "",
         "Nenhum e-mail chegou aos apoiadores. O que fazer: corrigir a causa e enviar à mão:",
@@ -156,7 +225,7 @@ export function appendStackEmailOutcome(
       break;
     case "incidente":
       lines = [
-        "E-mail aos apoiadores Núcleo (Kit): INCIDENTE, conferir o Kit agora.",
+        "E-mail aos apoiadores Clube+ (Kit): INCIDENTE, conferir o Kit agora.",
         stackEmail.reason,
         "",
         "Não reexecute antes de conferir Broadcasts → Scheduled e Sent no Kit. Só use --force depois de confirmar",
@@ -167,7 +236,7 @@ export function appendStackEmailOutcome(
   if (!stackEmailNeedsAction(stackEmail)) {
     return { subject: message.subject, body: [message.body, "", "---", ...lines].join("\n") };
   }
-  const tag = stackEmail.kind === "incidente" ? "e-mail Núcleo: INCIDENTE" : "e-mail Núcleo: não saiu";
+  const tag = stackEmail.kind === "incidente" ? "e-mail Clube+: INCIDENTE" : "e-mail Clube+: não saiu";
   return { subject: `${message.subject} · ${tag}`, body: [...lines, "", "---", "", message.body].join("\n") };
 }
 
@@ -181,11 +250,19 @@ export interface ScheduledCircleStackDeps {
   /** E-mail ao editor; default `sendPushNotification` (fail-soft, nunca lança). */
   sendEmail?: (message: PushMessage) => Promise<PushNotifyResult>;
   /**
-   * #12538: e-mail do post aos apoiadores Núcleo (Kit), rodado depois do
+   * #12538: e-mail do post aos apoiadores Clube+ (Kit), rodado depois do
    * Circle e só com o ciclo aprovado. Ausente = canal desligado (é o `main()`
    * que liga, com `runCircleStackEmail`); lança em falha/guard.
    */
   runStackEmail?: (paths: CyclePaths) => Promise<StackEmailOutcome>;
+  /**
+   * #15391: agenda o e-mail aos apoiadores no `--approve` (sábado 12:00 BRT do
+   * ciclo, ou agora + 5 min), com a seleção aprovada (`selectionSha256`).
+   * Ausente = canal desligado (é o `main()` que liga). Nunca lança.
+   */
+  scheduleStackEmail?: (paths: CyclePaths, selectionSha256: string) => Promise<StackEmailOutcome>;
+  /** #15391: cancela o e-mail agendado no `--revoke`. Ausente = canal desligado. Lança em falha. */
+  cancelStackEmail?: (paths: CyclePaths) => Promise<StackEmailCancelResult>;
 }
 
 export interface CyclePaths {
@@ -326,14 +403,44 @@ export async function runScheduledCircleStackPublish(
     publishMonday: paths.publishMonday,
     statePath: relative(deps.rootDir, paths.statePath) || paths.statePath,
   });
-  if (deps.runStackEmail && stackEmail === null) stackEmail = { kind: "nao-tentado" };
+  // #15391: o e-mail pode ter sido agendado na aprovação (sábado 12:00) mesmo
+  // quando o Circle não sai hoje (seleção editada depois, catch-up fora da
+  // janela): o registro do ciclo diz, e o aviso não pode afirmar "não saiu".
+  if (deps.runStackEmail && stackEmail === null) stackEmail = stackEmailFromRecord(paths) ?? { kind: "nao-tentado" };
   const finalEmail = stackEmail ? appendStackEmailOutcome(email, stackEmail, paths.publishMonday) : email;
   const sent = await sendEmail(finalEmail);
   const exitCode = !sent.ok || stackEmailNeedsAction(stackEmail) ? 1 : circleStackScheduledExitCode(outcome);
   return { outcome, stackEmail, emailOk: sent.ok, emailError: sent.ok ? undefined : sent.error, exitCode };
 }
 
+/**
+ * #15395: contrato do argv, validado ANTES de qualquer I/O. Sem ele, `--help`
+ * era ignorado em silêncio e o script caía no modo padrão (a execução da task:
+ * e-mail ao editor e, numa segunda dentro da janela com o ciclo aprovado, o
+ * post no Circle e o e-mail aos apoiadores).
+ */
+export const SCHEDULED_CLI_SPEC: CliSpec = {
+  script: "scripts/publish-circle-stack-scheduled.ts",
+  booleans: ["approve", "revoke"],
+  values: ["publish-monday", "data-root"],
+  errorExit: 2,
+  usage: [
+    "uso: npx tsx scripts/publish-circle-stack-scheduled.ts [--approve | --revoke] [--publish-monday AAMMDD] [--data-root <dir>] [--help | -h]",
+    "",
+    "Sem --approve/--revoke roda a TASK de segunda (envio REAL ao Circle + e-mail ao editor).",
+    "--approve grava a aprovação do ciclo e agenda o e-mail aos apoiadores Clube+ (sábado 12:00 BRT, #15391).",
+    "--revoke apaga a aprovação e cancela o e-mail agendado que ainda não saiu.",
+    "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 2 sem rodar nada (#15395).",
+  ].join("\n"),
+};
+
 export async function runScheduledCircleStack(argv: string[], deps: ScheduledCircleStackDeps): Promise<number> {
+  const cliExit = applyCliAction(argv, SCHEDULED_CLI_SPEC);
+  if (cliExit !== null) return cliExit;
+  if (hasFlag(argv, "approve") && hasFlag(argv, "revoke")) {
+    console.error("[scripts/publish-circle-stack-scheduled.ts] --approve e --revoke são excludentes.");
+    return 2;
+  }
   const now = deps.now ?? (() => new Date());
   const dataRoot = resolve(getStringArg(argv, "data-root") ?? deps.rootDir);
   const explicit = getStringArg(argv, "publish-monday", { example: "261109" });
@@ -347,12 +454,30 @@ export async function runScheduledCircleStack(argv: string[], deps: ScheduledCir
     const had = existsSync(paths.approvalPath);
     rmSync(paths.approvalPath, { force: true });
     console.log(had ? `Aprovação do ciclo ${paths.cycle} removida.` : `Ciclo ${paths.cycle} não tinha aprovação.`);
-    return 0;
+    // #15391: o e-mail agendado na aprovação também não sai.
+    if (!deps.cancelStackEmail) return 0;
+    try {
+      const c = await deps.cancelStackEmail(paths);
+      console.log(describeStackEmailCancel(c));
+      return 0;
+    } catch (err) {
+      console.error(`E-mail aos apoiadores Clube+ NÃO cancelado: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
   }
   if (hasFlag(argv, "approve")) {
     const res = approveCircleStackCycle(paths, now(), deps.platformConfig);
     console.log(`Ciclo ${paths.cycle} aprovado para o envio de ${publishMonday} às 06:00 BRT: ${res.approvalPath} (sha256 ${res.sha256.slice(0, 12)}).`);
     console.log("Mudar a seleção ou o Markdown renderizado depois daqui invalida a aprovação; aprove de novo.");
+    if (!deps.scheduleStackEmail) return 0;
+    // #15391: o e-mail aos apoiadores sai no sábado 12:00 BRT (ou na hora, se a aprovação veio depois).
+    const email = await deps.scheduleStackEmail(paths, res.sha256);
+    const line = describeApprovalStackEmail(email, now());
+    if (stackEmailNeedsAction(email)) {
+      console.error(line);
+      return 1;
+    }
+    console.log(line);
     return 0;
   }
 
@@ -378,6 +503,30 @@ async function main(): Promise<void> {
           log: (m) => console.error(`[stack-email] ${m}`),
         }),
       ),
+    // #15391: no --approve, o e-mail é agendado para o sábado 12:00 BRT do ciclo.
+    scheduleStackEmail: (paths, selectionSha256) =>
+      classifyStackEmailRun(() =>
+        runCircleStackEmail({
+          rootDir: ROOT,
+          dataRoot: paths.dataRoot,
+          publishMonday: paths.publishMonday,
+          mode: {
+            kind: "send",
+            force: false,
+            sendAt: stackEmailApprovalSendAt(paths.publishMonday, new Date()),
+            replaceScheduled: true,
+            expectedSelectionSha256: selectionSha256,
+          },
+          log: (m) => console.error(`[stack-email] ${m}`),
+        }),
+      ),
+    cancelStackEmail: (paths) =>
+      cancelScheduledCircleStackEmail({
+        rootDir: ROOT,
+        dataRoot: paths.dataRoot,
+        publishMonday: paths.publishMonday,
+        log: (m) => console.error(`[stack-email] ${m}`),
+      }),
   });
   process.exit(code);
 }
