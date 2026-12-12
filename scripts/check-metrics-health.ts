@@ -619,7 +619,7 @@ async function main(): Promise<void> {
   }
 
   const hoje = brtDayKey(new Date().toISOString()) ?? new Date().toISOString().slice(0, 10);
-  const dias = enumerarDiasInclusive(addDaysYmd(hoje, -(thresholds.MIN_DIAS_SERIE - 1)), hoje);
+  const dias = diasJanelaMetricsHealth(hoje, thresholds.MIN_DIAS_SERIE);
 
   const capturaLog = readCapturaLog(defaultCapturaLogPath(dbPath));
   const diasComColetaCapturaLog = dias.filter((d) => hasCaptureOnDay(capturaLog, d));
@@ -1095,6 +1095,17 @@ export function addDaysYmd(ymd: string, delta: number): string {
   const dt = new Date(Date.UTC(y, m - 1, d));
   dt.setUTCDate(dt.getUTCDate() + delta);
   return dt.toISOString().slice(0, 10);
+}
+
+/** Janela de avaliação do alarme: os `minDiasSerie` dias corridos que
+ *  terminam em `hoje`, inclusive. É a única lista de dias que o frescor de
+ *  `captura-log.jsonl` (`evaluateFrescorFromCapturaLog`) olha, então lacuna
+ *  antiga do log (ex.: 23/08 a 03/09/2026, que não vai ser preenchida) sai
+ *  sozinha da janela e nunca volta a ser cobrada. Extraída de `main()` no
+ *  #15404 para o teste de regressão travar a composição janela + sinal.
+ *  @pure */
+export function diasJanelaMetricsHealth(hoje: string, minDiasSerie: number): string[] {
+  return enumerarDiasInclusive(addDaysYmd(hoje, -(minDiasSerie - 1)), hoje);
 }
 
 if (isMainModule(import.meta.url)) {
