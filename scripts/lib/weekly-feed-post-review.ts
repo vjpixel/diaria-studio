@@ -34,6 +34,12 @@
  *
  * Também confere o terceiro item da prosa do Passo 8d: zero travessões
  * (nem `—` nem `–`) no texto final.
+ *
+ * Clarice fora do ar (#15387): quando o editor decide seguir sem ela (pacote
+ * 26w50, #15269), `--mark --clarice-skipped --reason "<motivo>"` grava um
+ * marcador com `clarice: false` e o motivo. Não é aprovação silenciosa: o
+ * `--check` devolve um AVISO junto com o texto, e a skill repassa o aviso ao
+ * editor no Passo 9. Humanizador e travessão continuam obrigatórios.
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -51,6 +57,10 @@ export const FEED_POST_CLARICE_INPUT_REL = "_internal/ln-feed-post-clarice-input
 /** Comando que grava o marcador, citado nas mensagens de recusa. */
 export const MARK_COMMAND =
   "npx tsx scripts/weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-filtered {S}-filtrado.json";
+
+/** Variante para Clarice indisponível com decisão do editor de seguir sem ela (#15387). */
+export const MARK_SKIPPED_COMMAND =
+  'npx tsx scripts/weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-skipped --reason "<motivo>"';
 
 export function feedPostPath(cycleDir: string): string {
   return join(cycleDir, FEED_POST_REL);
@@ -75,9 +85,34 @@ export interface FeedPostReviewMarker extends RevisaoMarker {
   clarice_input_hash?: string;
 }
 
+/**
+ * Marcador gravado quando a Clarice não passou no texto (#15387): ficou
+ * indisponível e o editor decidiu seguir sem ela. `clarice: false` de
+ * propósito, para nenhum leitor do marcador confundir com revisão completa.
+ */
+export interface FeedPostReviewSkippedMarker {
+  humanizador: true;
+  clarice: false;
+  clarice_skipped: true;
+  /** Motivo declarado (obrigatório, não vazio). */
+  clarice_skipped_reason: string;
+  em: string;
+  hash: string;
+}
+
+export type AnyFeedPostReviewMarker = FeedPostReviewMarker | FeedPostReviewSkippedMarker;
+
 export type FeedPostReviewCheck =
-  | { ok: true; marker: FeedPostReviewMarker }
+  | { ok: true; marker: AnyFeedPostReviewMarker; warnings: string[] }
   | { ok: false; reason: string };
+
+/** Aviso que o `--check` devolve para um marcador sem Clarice. @pure */
+export function clariceSkippedWarning(marker: FeedPostReviewSkippedMarker): string {
+  return (
+    `AVISO: a Clarice NÃO passou neste texto (marcado em ${marker.em} com --clarice-skipped; ` +
+    `motivo: ${marker.clarice_skipped_reason}). Diga isso ao editor junto com o texto.`
+  );
+}
 
 /** Normaliza fim de linha e bordas: Write/colagem não devem mudar o hash. @pure */
 export function normalizeFeedPost(text: string): string {
@@ -148,10 +183,17 @@ export interface BuildMarkerInput {
   clariceBinding?: ClariceBinding;
   /** Motivo para aceitar sugestões não aplicadas de propósito. */
   allowUnapplied?: string;
+  /**
+   * Clarice indisponível e o editor decidiu seguir sem ela (#15387). Presente
+   * (mesmo vazio) = modo sem Clarice; o motivo é obrigatório e não vazio.
+   */
+  clariceSkippedReason?: string;
   now: Date;
 }
 
-export type BuildMarkerResult = { ok: true; marker: FeedPostReviewMarker } | { ok: false; reason: string };
+export type BuildMarkerResult =
+  | { ok: true; marker: AnyFeedPostReviewMarker }
+  | { ok: false; reason: string };
 
 /** Monta o marcador para o texto atual, recusando o que a prosa proíbe. @pure */
 export function buildFeedPostReviewMarker(input: BuildMarkerInput): BuildMarkerResult {
@@ -166,12 +208,46 @@ export function buildFeedPostReviewMarker(input: BuildMarkerInput): BuildMarkerR
       reason: "passe --humanizador: a flag atesta que o humanizador (9 passos) rodou sobre este texto.",
     };
   }
+  if (input.clariceSkippedReason !== undefined) {
+    const reason = input.clariceSkippedReason.trim();
+    if (!reason) {
+      return {
+        ok: false,
+        reason: '--clarice-skipped exige --reason "<motivo>" (ex.: "Clarice fora do ar, editor decidiu seguir sem ela").',
+      };
+    }
+    if (clariceFiltered || motivo) {
+      return {
+        ok: false,
+        reason: "--clarice-skipped não combina com --clarice-filtered nem com --allow-unapplied: escolha um dos modos.",
+      };
+    }
+    const dashesSkipped = findDashLines(text);
+    if (dashesSkipped.length > 0) {
+      return {
+        ok: false,
+        reason: `travessão no texto do post (linha ${dashesSkipped.join(", ")}) — tire antes de marcar.`,
+      };
+    }
+    return {
+      ok: true,
+      marker: {
+        humanizador: true,
+        clarice: false,
+        clarice_skipped: true,
+        clarice_skipped_reason: reason,
+        em: now.toISOString(),
+        hash: feedPostHash(text),
+      },
+    };
+  }
   if (!clariceFiltered) {
     return {
       ok: false,
       reason:
         "passe --clarice-filtered com o {S}-filtrado.json gravado por clarice-filter.ts a partir das sugestões " +
-        "de mcp__clarice__correct_text sobre este texto (sem sugestões, o arquivo é []).",
+        "de mcp__clarice__correct_text sobre este texto (sem sugestões, o arquivo é []). Clarice fora do ar e " +
+        `o editor decidiu seguir sem ela: '${MARK_SKIPPED_COMMAND}'.`,
     };
   }
   const dashes = findDashLines(text);
@@ -259,6 +335,23 @@ function isFeedPostMarker(v: unknown): v is FeedPostReviewMarker {
   return isRevisaoMarker(v) && typeof (v as unknown as Record<string, unknown>).clarice_sugestoes === "number";
 }
 
+/** Forma do marcador sem Clarice (#15387): motivo não vazio. @pure */
+export function isFeedPostSkippedMarker(v: unknown): v is FeedPostReviewSkippedMarker {
+  if (!v || typeof v !== "object") return false;
+  const m = v as Record<string, unknown>;
+  return (
+    m.humanizador === true &&
+    m.clarice === false &&
+    m.clarice_skipped === true &&
+    typeof m.clarice_skipped_reason === "string" &&
+    m.clarice_skipped_reason.trim() !== "" &&
+    typeof m.em === "string" &&
+    !Number.isNaN(Date.parse(m.em)) &&
+    typeof m.hash === "string" &&
+    /^[0-9a-f]{64}$/.test(m.hash)
+  );
+}
+
 /**
  * Confere o texto que vai pro Passo 9 contra o marcador. `marker` é o JSON
  * lido do disco (`null` = arquivo ausente). @pure
@@ -283,7 +376,8 @@ export function checkFeedPostReview(text: string | null, marker: unknown): FeedP
       reason: `sem marcador de revisão (${FEED_POST_REVIEW_REL}) — passe Humanizador e Clarice no texto e rode '${MARK_COMMAND}'.`,
     };
   }
-  if (!isFeedPostMarker(marker)) {
+  const skipped = isFeedPostSkippedMarker(marker);
+  if (!skipped && !isFeedPostMarker(marker)) {
     return {
       ok: false,
       reason: `marcador de revisão inválido (${JSON.stringify(marker)}) — regrave com '${MARK_COMMAND}'.`,
@@ -297,5 +391,5 @@ export function checkFeedPostReview(text: string | null, marker: unknown): FeedP
         `nova e regrave o marcador ('${MARK_COMMAND}').`,
     };
   }
-  return { ok: true, marker };
+  return { ok: true, marker, warnings: skipped ? [clariceSkippedWarning(marker)] : [] };
 }
