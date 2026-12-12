@@ -35,6 +35,7 @@ export const PUBLISH_SHORTS_MODULE_ORDER = [
   "linkedin",
   "facebook",
   "instagram-confirm",
+  "instagram-guided-read",
   "youtube",
   "run-checks",
   "buffer",
