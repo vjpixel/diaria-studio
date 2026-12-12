@@ -43,7 +43,7 @@ async function main(): Promise<void> {
     return;
   }
   loadProjectEnv();
-  if (partes.includes("inscritos")) await runInscritos({ semGrupo: false, help: false });
+  if (partes.includes("inscritos")) await runInscritos({ semGrupo: false, agendado: false, help: false });
   if (partes.includes("anuncios")) {
     await runAdsColeta({ semEquipe: false, help: false });
     runAdsCalc({ out: DEFAULTS.rankingTxt, help: false });

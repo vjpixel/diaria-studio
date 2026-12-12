@@ -42,9 +42,9 @@ const SERVER_TS = readFileSync(resolve(REPO_ROOT, "scripts", "studio-ui", "serve
 // ─── lógica pura (nav-core.js) ──────────────────────────────────────────
 
 describe("NAV_ITEMS / DASHBOARD_LINKS (#3849) — shape e drift-guard contra server.ts", () => {
-  it("cobre os 16 destinos de página, agora agrupados por fluxo de trabalho (#4002: home/revisao/caixas · rodada/triagem/relatorios · apoios/painel-diaria/ads/assinantes/metricas/anuncios · integracoes/utms/skills/tarefas)", () => {
+  it("cobre os 17 destinos de página, agora agrupados por fluxo de trabalho (#4002: home/revisao/caixas · rodada/triagem/relatorios · apoios/painel-diaria/ads/assinantes/metricas/anuncios/aula-inscritos · integracoes/utms/skills/tarefas)", () => {
     const ids = NAV_ITEMS.map((i) => i.id);
-    assert.deepEqual(ids, ["home", "revisao", "caixas", "rodada", "triagem", "relatorios", "apoios", "painel-diaria", "ads", "assinantes", "metricas", "anuncios", "integracoes", "utms", "skills", "tarefas"]);
+    assert.deepEqual(ids, ["home", "revisao", "caixas", "rodada", "triagem", "relatorios", "apoios", "painel-diaria", "ads", "assinantes", "metricas", "anuncios", "aula-inscritos", "integracoes", "utms", "skills", "tarefas"]);
   });
 
   it("todo item (exceto revisao, que resolve em runtime) tem href estático não-vazio", () => {
@@ -137,7 +137,7 @@ describe("NAV_ITEMS / DASHBOARD_LINKS (#3849) — shape e drift-guard contra ser
     // #5236: "ads" entra em Negócio, vizinho de Apoios/Dashboard diária.
     // #6590: "assinantes" idem — mesma natureza "negócio".
     // #7178: "metricas" idem — mesma natureza "negócio".
-    assert.deepEqual(byGroup("negocio"), ["apoios", "painel-diaria", "ads", "assinantes", "metricas", "anuncios"]); // #15349
+    assert.deepEqual(byGroup("negocio"), ["apoios", "painel-diaria", "ads", "assinantes", "metricas", "anuncios", "aula-inscritos"]); // #15349, #15438
     // #4041: "utms" entra em Sistema, vizinho de Integrações. #4270: "skills" idem. #4799: "tarefas" idem.
     assert.deepEqual(byGroup("sistema"), ["integracoes", "utms", "skills", "tarefas"]);
     assert.deepEqual(DASHBOARD_LINKS.map((d) => d.group), ["negocio", "negocio"], "Dashboard Clarice e Uso de tokens caem no mesmo grupo Negócio, junto de Apoios/Dashboard diária/Ads/Assinantes");
@@ -342,6 +342,7 @@ describe("GET de cada página real inclui #app-nav + nav.js + STUDIO_PAGE corret
     { path: "/assinantes", page: "assinantes" }, // #6590
     { path: "/metricas", page: "metricas" }, // #7178
     { path: "/painel/anuncios", page: "anuncios" }, // #15349: root temp sem produtos.json -> aviso de config, nunca 500
+    { path: "/painel/anuncios/inscritos", page: "aula-inscritos" }, // #15438: sem snapshot -> "sem dados ainda", nunca chama o Kit
     { path: "/edicao/260722", page: "edicao" },
     { path: "/revisao/260722", page: "revisao" },
   ];

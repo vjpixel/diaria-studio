@@ -305,6 +305,7 @@ import { buildDiariaDashboardHtml } from "./dashboard-diaria.ts";
 import { buildClariceDashboardHtml } from "./dashboard-clarice.ts";
 import { handlePainelTokens } from "./dashboard-tokens.ts";
 import { handlePainelAnuncios } from "./studio-anuncios.ts"; // #15349
+import { handleApiAulaGrupo, handlePainelAulaInscritos } from "./studio-aula-inscritos.ts"; // #15438
 import { shutdownWithTimeout } from "../lib/shutdown-with-timeout.ts";
 // #3559: painel de revisão de conteúdo rica — arquivos próprios desta fatia,
 // import isolado (nenhuma outra rota depende deles). Ver studio-review.ts.
@@ -1738,6 +1739,13 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
         return;
       }
 
+      // #15438: marcar quem entrou no grupo do WhatsApp da aula pela página
+      // de inscritos. Antes do guard de método, como as demais rotas de escrita.
+      if (urlPath === "/api/aula-inscritos/grupo" && req.method === "POST") {
+        handleApiAulaGrupo(req, res, rootDir).catch((e) => sendJson(res, 500, { ok: false, error: (e as Error).message }));
+        return;
+      }
+
       if (req.method !== "GET" && req.method !== "HEAD") {
         sendJson(res, 405, { error: "method not allowed — studio-server é read-only nesta fatia (#3555), exceto as rotas de ação do #3559/#3602/#3806/#3859/#3861/#3924/#3928/#6447" });
         return;
@@ -1972,6 +1980,12 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
       // snapshot bom; `?fresh=1` coleta ao vivo. Ver studio-anuncios.ts.
       if (urlPath === "/painel/anuncios") {
         handlePainelAnuncios(req, res, rootDir);
+        return;
+      }
+      // #15438/#15447: inscritos da aula de 17/12 — lê o último snapshot;
+      // `?fresh=1` busca o Kit ao vivo. Ver studio-aula-inscritos.ts.
+      if (urlPath === "/painel/anuncios/inscritos") {
+        handlePainelAulaInscritos(req, res, rootDir);
         return;
       }
       if (urlPath.startsWith("/api/")) {
