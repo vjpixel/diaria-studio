@@ -278,9 +278,8 @@ O objetivo é converter o máximo da fila em trabalho autônomo enquanto o edito
    thread pelo REST. `exit 1` (comentário confiável posterior à
    classificação) → reclassificar do zero; `exit 3` (não verificável) nunca
    vale como herança válida, reclassificar também (com `--plan`, só as
-   issues com `verdict` `stale`/`unverifiable` no JSON). Motivo batendo e `exit 0`
-   → aceitar a
-   herança sem reabrir as 4 checagens. Motivo NÃO batendo (label removida,
+   issues com `verdict` `stale`/`unverifiable` no JSON). Motivo batendo e
+   `exit 0` → aceitar a herança sem reabrir as 4 checagens. Motivo NÃO batendo (label removida,
    nunca existiu de fato, ou o corpo mudou desde a classificação original) →
    tratar a issue como se estivesse sendo classificada agora pela primeira
    vez e rodar a verificação completa das 4 checagens acima — nunca propagar

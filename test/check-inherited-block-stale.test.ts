@@ -134,3 +134,37 @@ test("--plan ilegível → exit 3", () => {
   assert.equal(r.code, 3);
   assert.equal(JSON.parse(r.stdout).verdict, "unverifiable");
 });
+
+test("plano JSON com formato inesperado ({}, [], issues string/null) → unverifiable, exit 3 (#15418)", () => {
+  const x = io({});
+  for (const bad of [{}, [], { issues: "x" }, { issues: null }, null]) {
+    const r = runCli(["--plan", "p"], { ...x, readFile: () => JSON.stringify(bad) });
+    assert.equal(r.code, 3, JSON.stringify(bad));
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.verdict, "unverifiable");
+    assert.equal(out.results.length, 1);
+    assert.equal(out.pulada_count, 0);
+  }
+});
+
+test("plano válido reporta pulada_count (#15418)", () => {
+  const plan = { started_at: "2026-12-12T00:00:00Z", issues: [{ number: 5, status: "pulada" }, { number: 6, status: "mergeada" }] };
+  const x = io({ [`${STUDIO}#5`]: thread(5, []) });
+  const out = JSON.parse(runCli(["--plan", "p"], { ...x, readFile: () => JSON.stringify(plan) }).stdout);
+  assert.equal(out.pulada_count, 1);
+});
+
+test("--since/--issue/--plan sem valor → exit 2 (#15418)", () => {
+  const x = io({});
+  assert.equal(runCli(["--issue", "5", "--since"], x).code, 2);
+  assert.equal(runCli(["--since", "2026-12-10", "--issue"], x).code, 2);
+  assert.equal(runCli(["--plan", "--since", "2026-12-10"], x).code, 2);
+});
+
+test("since null: newer_comments ignora autor não confiável (#15418)", () => {
+  const t = thread(5, [c("2026-12-11T00:00:00Z", "NONE"), c("2026-12-11T01:00:00Z", "OWNER")]);
+  const r = runCli(["--plan", "p"], { ...io({ [`${STUDIO}#5`]: t }), readFile: () => JSON.stringify({ issues: [{ number: 5, status: "pulada" }] }) });
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.results[0].newer_comments.length, 1);
+  assert.equal(out.results[0].newer_comments[0].createdAt, "2026-12-11T01:00:00Z");
+});

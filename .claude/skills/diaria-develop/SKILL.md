@@ -447,7 +447,8 @@ basta (#15380): rodar também `npx tsx scripts/check-inherited-block-stale.ts
 --plan {plan.json herdado}` (ou `--issue N|owner/repo#N --since {data da
 classificação}`), que relê a thread pelo REST; `exit 1` (comentário
 confiável posterior à classificação) ou `exit 3` (não verificável) →
-reclassificar do zero. Motivo batendo e `exit 0` →
+reclassificar do zero (com `--plan`, só as issues com `verdict`
+`stale`/`unverifiable` no JSON). Motivo batendo e `exit 0` →
 aceitar a herança sem reabrir as 4 checagens. Motivo NÃO batendo (label
 removida, nunca existiu de fato, ou o
 corpo mudou desde a classificação original) → tratar a issue como se

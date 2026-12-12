@@ -34,6 +34,7 @@
 import { readFileSync } from "node:fs";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { isInheritedBlockStale } from "./lib/stale-inherited-block.ts";
+import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import { formatIssueRef, loadIssueRepos, parseIssueRef, type IssueRef } from "./lib/issue-repos.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
 import { planEntryRef } from "./lib/plan-issue-ref.ts";
@@ -68,7 +69,8 @@ export function decide(issue: string, since: string | null, thread: IssueThread)
   if (!stale) return { issue, verdict: "valid", since };
   // Sem `since` legível o helper já devolve stale (fail-safe) e lista tudo.
   const newer = thread.comments
-    .filter((c) => isInheritedBlockStale(since, [c]))
+    .filter((c) => isTrustedCommentAuthor({ author_association: c.authorAssociation }))
+    .filter((c) => since === null || isInheritedBlockStale(since, [c]))
     .map((c) => ({ author: c.author, createdAt: c.createdAt }));
   return { issue, verdict: "stale", since, newer_comments: newer };
 }
@@ -98,6 +100,12 @@ export function checkPlan(
 ): CheckResult[] {
   const p = plan as IssuesBearing<Record<string, unknown>> & { started_at?: unknown };
   const since = sinceOverride ?? normalizeSince(typeof p?.started_at === "string" ? p.started_at : null);
+  const issuesField = (p as { issues?: unknown } | null)?.issues;
+  const shapeOk =
+    p !== null && typeof p === "object" && !Array.isArray(p) && issuesField !== null && typeof issuesField === "object";
+  if (!shapeOk) {
+    return [{ issue: "plano", verdict: "unverifiable", since, error: "plano com formato inesperado (esperado objeto com `issues` array/objeto)" }];
+  }
   const out: CheckResult[] = [];
   normalizeIssues<Record<string, unknown>>(p).forEach((entry, index) => {
     if (entry?.status !== "pulada") return;
@@ -132,7 +140,10 @@ export function runCli(argv: string[], io: RunIo): { code: 0 | 1 | 2 | 3; stdout
   const usage =
     "uso: npx tsx scripts/check-inherited-block-stale.ts --issue N|owner/repo#N --since ISO|AAAA-MM-DD\n" +
     "     npx tsx scripts/check-inherited-block-stale.ts --plan plan.json [--since ISO|AAAA-MM-DD]";
-  const { values } = parseArgs(argv);
+  const { values, flags } = parseArgs(argv);
+  for (const f of ["since", "issue", "plan"]) {
+    if (flags.has(f)) return { code: 2, stdout: "", stderr: `--${f} exige valor\n${usage}` };
+  }
   const sinceRaw = values.since;
   const since = sinceRaw === undefined ? null : normalizeSince(sinceRaw);
   if (sinceRaw !== undefined && since === null) return { code: 2, stdout: "", stderr: `--since ilegível: ${sinceRaw}\n${usage}` };
@@ -155,7 +166,10 @@ export function runCli(argv: string[], io: RunIo): { code: 0 | 1 | 2 | 3; stdout
     results = checkPlan(plan, since, io.read, io.allowedRepos);
   }
   const code = overallExit(results);
-  return { code, stdout: JSON.stringify({ verdict: VERDICT_OF_EXIT[code], results }, null, 2) + "\n", stderr: "" };
+  const body: Record<string, unknown> = { verdict: VERDICT_OF_EXIT[code] };
+  if (values.plan !== undefined) body.pulada_count = results.filter((r) => r.issue !== "plano").length;
+  body.results = results;
+  return { code, stdout: JSON.stringify(body, null, 2) + "\n", stderr: "" };
 }
 
 if (isMainModule(import.meta.url)) {
