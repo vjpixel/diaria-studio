@@ -31,6 +31,7 @@ import {
   corteContentCheck,
   corteRevokedDestinations,
   corteTimerDestinationsFor,
+  corteVideosChangedDestinations,
   planCorteAuthorizationRestore,
   withCorteCancellation,
   withCortePublishAuthorization,
@@ -165,7 +166,13 @@ export function prepareCorteRun(input: {
   if (existing && merged.changed.length) {
     // Outro `--video` (ou `--video-for`) é outro conteúdo: a queda não pode ser devolvida pelo --update-scheduled.
     const kind: CorteRevocationKind = merged.changed.includes("video") || merged.changed.includes("videos") ? "content" : "plan";
-    spec = revokeCorteAuthorization(spec, nowIso, `o plano do corte mudou (${merged.changed.join(", ")})`, kind, input);
+    // #15354: só o vídeo próprio mudou → só caem os destinos cujo vídeo próprio é outro; o
+    // `--video-for` de um destino não derruba o "pode publicar" dos demais (o Short do timer).
+    // Vídeo comum, texto, data ou horário mudados seguem derrubando todos.
+    const onlyVideos = merged.changed.every((k) => k === "videos");
+    const scope = onlyVideos ? corteVideosChangedDestinations(existing.videos, merged.spec.videos) : undefined;
+    const reason = scope ? `o vídeo próprio de ${scope.join(", ")} mudou (videos)` : `o plano do corte mudou (${merged.changed.join(", ")})`;
+    spec = revokeCorteAuthorization(spec, nowIso, reason, kind, input, scope);
   }
   const warningChanged = input.unwatchedDirWarning !== undefined && spec.unwatched_dir_warning !== input.unwatchedDirWarning;
   if (input.unwatchedDirWarning !== undefined) spec.unwatched_dir_warning = input.unwatchedDirWarning;
@@ -190,13 +197,15 @@ function revokeCorteAuthorization(
   reason: string,
   kind: CorteRevocationKind,
   io: { log: (line: string) => void; onRevoked?: (r: CorteRevocation) => void },
+  scope?: readonly string[],
 ): CorteSpec {
-  const r = withoutCortePublishAuthorization(spec, nowIso, kind);
+  const r = withoutCortePublishAuthorization(spec, nowIso, kind, scope);
   if (!r.revoked) return spec;
   const how = kind === "plan"
     ? "um novo --publish --confirm-publish, ou o --update-scheduled --publish --confirm-publish do corte"
     : "um novo --publish --confirm-publish (o --update-scheduled não devolve: o vídeo ou a capa mudou)";
-  io.log(`[aviso] corte "${spec.slug}": o "pode publicar" caiu (${reason}); os destinos que estavam autorizados (${r.revoked.join(", ")}) só saem pelo timer do 300 depois de ${how}, e o timer alarma (revoked) se o horário chegar antes`);
+  const kept = corteAuthorizedDestinations(r.spec);
+  io.log(`[aviso] corte "${spec.slug}": o "pode publicar" caiu (${reason}); os destinos que estavam autorizados (${r.revoked.join(", ")}) só saem pelo timer do 300 depois de ${how}, e o timer alarma (revoked) se o horário chegar antes${kept ? `; seguem autorizados: ${kept.join(", ")}` : ""}`);
   io.onRevoked?.({ at: nowIso, destinations: r.revoked, reason, reason_kind: kind });
   return r.spec;
 }
@@ -324,7 +333,12 @@ export function recordCortePublishAuthorization(
   if (missingVideos.length) {
     throw new Error(`"pode publicar" não gravado: vídeo próprio ausente para ${missingVideos.map((d) => `${d} (${resolveCorteVideo(dir, spec.videos?.[d] ?? "?")})`).join(", ")}`);
   }
-  const next = withCortePublishAuthorization(spec, destinations, withoutMissingDestinationVideos(content), nowIso);
+  // #15332: a impressão digital vai bruta: o destino já autorizado cujo vídeo próprio falta nesta
+  // máquina leva o sha aprovado adiante (o timer alarma `missing`) em vez de cair como `content`.
+  const next = withCortePublishAuthorization(spec, destinations, content, nowIso);
+  if (next.carried.length) {
+    log(`[aviso] corte "${spec.slug}": vídeo próprio de ${next.carried.join(", ")} ausente nesta máquina; o "pode publicar" dele(s) segue com o vídeo aprovado antes, e o timer alarma (missing) se o arquivo não chegar até o horário`);
+  }
   if (!next.changed) return;
   writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
   log(`[ok] corte "${spec.slug}": "pode publicar" gravado em ${specPath} (destinos: ${(corteAuthorizedDestinations(next.spec) ?? []).join(", ")})`);
@@ -334,7 +348,10 @@ export function recordCortePublishAuthorization(
  * Puro (#15322): a impressão digital sem o vídeo próprio AUSENTE de algum
  * destino. Só sai quando o destino está fora da autorização (quem chama já
  * recusou o ausente dos destinos dela): o "pode publicar" nunca guarda sha
- * `null` (`parseCorteSpec` recusa).
+ * `null` (`parseCorteSpec` recusa). Desde o #15332 os chamadores daqui passam
+ * a impressão digital bruta (`withCortePublishAuthorization` tira os `null`
+ * sozinho e carrega o sha aprovado do destino já autorizado); fica para quem
+ * monta uma impressão digital sem chave `null` fora desse caminho.
  */
 export function withoutMissingDestinationVideos(content: CorteContentFingerprint): CorteContentFingerprint {
   const { videos_sha256: videos, ...base } = content;
@@ -450,7 +467,7 @@ function restoreCorteAuthorizationAfterUpdateUnsafe(
   }
   const check = corteContentCheck(spec.publish_revoked_content, content, plan.destinations);
   if (check.kind !== "ok") return { restored: false, reason: `${check.reason}: dê o "pode publicar" explícito com --publish --confirm-publish` };
-  const next = withCortePublishAuthorization(spec, plan.destinations, withoutMissingDestinationVideos(content), nowIso);
+  const next = withCortePublishAuthorization(spec, plan.destinations, content, nowIso); // #15332: bruta, ver recordCortePublishAuthorization
   if (next.changed) writeFileAtomic(specPath, JSON.stringify(next.spec, null, 2) + "\n");
   log(`[ok] corte "${spec.slug}": "pode publicar" regravado com o plano corrigido (destinos: ${plan.destinations.join(", ")})`);
   return { restored: true, destinations: plan.destinations };

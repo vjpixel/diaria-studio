@@ -902,15 +902,24 @@ export function withCorteCancellation(spec: CorteSpec, nowIso: string, destinati
  * ficaram de fora vão para o registro de derrubada (`content`), para o timer
  * alarmar em vez de esquecê-los. Da derrubada anterior saem só os destinos
  * concedidos agora; o registro some quando a lista fica vazia.
+ *
+ * #15332: `content` pode trazer o vídeo próprio de um destino como `null`
+ * (arquivo ausente nesta máquina, cópia do OneDrive atrasada). Destino fora
+ * do `only` cujo vídeo falta: se já estava autorizado e o "pode publicar"
+ * anterior tem o sha dele, o sha aprovado segue adiante (a ausência é alarme
+ * `missing` do timer, nunca derrubada `content`) e o destino volta em
+ * `carried`; senão a chave sai da impressão digital (nunca se grava `null`).
+ * Quem chama já recusou o vídeo ausente dos destinos do `only`.
  */
 export function withCortePublishAuthorization(
   spec: CorteSpec,
   only: readonly string[],
-  content: CorteContentFingerprint,
+  rawContent: CorteContentFingerprint,
   nowIso: string,
-): { spec: CorteSpec; changed: boolean } {
-  if (only.length === 0) return { spec, changed: false };
+): { spec: CorteSpec; changed: boolean; carried: string[] } {
+  if (only.length === 0) return { spec, changed: false, carried: [] };
   const current = corteAuthorizedDestinations(spec);
+  const { content, carried } = carryMissingApprovedVideos(rawContent, spec.publish_confirmed_content, current, only);
   // #15330: o vídeo próprio por destino só conta para os destinos JÁ autorizados (o que a
   // autorização antiga aprovou). Desde o #15322 a impressão digital aprovada pode não ter o
   // vídeo de um destino fora dela (ausente no "pode publicar" com --only): a chegada desse
@@ -924,7 +933,7 @@ export function withCortePublishAuthorization(
   const revokedLeft = [...revokedBefore.filter((d) => !next.includes(d)), ...dropped.filter((d) => !revokedBefore.includes(d))];
   const revokedSame = revokedLeft.length === revokedBefore.length && revokedLeft.every((d) => revokedBefore.includes(d));
   // #15245: autorização anterior sem text_sha256 é regravada na reconfirmação.
-  if (sameContent && next.length === base.length && revokedSame && spec.publish_confirmed_content?.text_sha256 !== undefined) return { spec, changed: false };
+  if (sameContent && next.length === base.length && revokedSame && spec.publish_confirmed_content?.text_sha256 !== undefined) return { spec, changed: false, carried };
   let revocation: Partial<CorteSpec> = {};
   if (revokedLeft.length) {
     // Destino antigo derrubado aqui caiu por conteúdo; misturado com uma queda `plan`, vale o mais restrito.
@@ -950,7 +959,39 @@ export function withCortePublishAuthorization(
       ...revocation,
     },
     changed: true,
+    carried,
   };
+}
+
+/**
+ * Pure (#15332): tira da impressão digital o vídeo próprio AUSENTE (`null`) de
+ * cada destino. Destino já autorizado (`current`), fora do `only`, cujo
+ * "pode publicar" anterior (`approved`) tem o sha dele recebe esse sha (o
+ * arquivo que falta nesta máquina é o mesmo aprovado até prova em contrário:
+ * o timer confere e alarma `missing`). Os demais ausentes saem.
+ */
+function carryMissingApprovedVideos(
+  content: CorteContentFingerprint,
+  approved: CorteContentFingerprint | undefined,
+  current: readonly string[] | null,
+  only: readonly string[],
+): { content: CorteContentFingerprint; carried: string[] } {
+  const { videos_sha256: videos, ...base } = content;
+  if (!videos) return { content, carried: [] };
+  const out: Record<string, string> = {};
+  const carried: string[] = [];
+  for (const [d, h] of Object.entries(videos)) {
+    if (h !== null) {
+      out[d] = h;
+      continue;
+    }
+    const prev = approved?.videos_sha256?.[d];
+    if (current?.includes(d) && !only.includes(d) && typeof prev === "string") {
+      out[d] = prev;
+      carried.push(d);
+    }
+  }
+  return { content: Object.keys(out).length ? { ...base, videos_sha256: out } : base, carried: carried.sort() };
 }
 
 /**
@@ -962,14 +1003,23 @@ export function withCortePublishAuthorization(
  * (o restore do `--update-scheduled` confere contra ela); qualquer queda
  * `content`, agora ou antes, torna o registro inteiro `content`. Sem
  * autorização, devolve a spec como está (`revoked: null`).
+ *
+ * #15354: `scope` restringe a queda aos destinos listados (o `--video-for` de
+ * um destino só derruba quem teve o vídeo próprio trocado); os demais seguem
+ * autorizados com a mesma impressão digital. Nenhum autorizado no `scope` =
+ * nada cai (`revoked: null`). Ausente = todos.
  */
 export function withoutCortePublishAuthorization(
   spec: CorteSpec,
   nowIso: string,
   kind: CorteRevocationKind,
+  scope?: readonly string[],
 ): { spec: CorteSpec; revoked: string[] | null } {
   const current = corteAuthorizedDestinations(spec);
   if (!current) return { spec, revoked: null };
+  const hit = scope ? current.filter((d) => scope.includes(d)) : current;
+  if (!hit.length) return { spec, revoked: null };
+  const keep = current.filter((d) => !hit.includes(d));
   const { publish_confirmed_at: _a, publish_confirmed_destinations: _d, publish_confirmed_content: approved, ...rest } = spec;
   const prev = corteRevokedDestinations(spec);
   const prevContent = spec.publish_revoked_content;
@@ -980,13 +1030,28 @@ export function withoutCortePublishAuthorization(
   return {
     spec: {
       ...withoutRevocation(rest),
+      // #15354: quem ficou fora do `scope` segue autorizado (mesmo instante e mesma impressão digital).
+      ...(keep.length ? { publish_confirmed_at: spec.publish_confirmed_at, publish_confirmed_destinations: keep, ...(approved ? { publish_confirmed_content: approved } : {}) } : {}),
       publish_revoked_at: nowIso,
-      publish_revoked_destinations: [...prev, ...current.filter((d) => !prev.includes(d))],
+      publish_revoked_destinations: [...prev, ...hit.filter((d) => !prev.includes(d))],
       publish_revoked_reason_kind: merged,
       ...(merged === "plan" && approved ? { publish_revoked_content: approved } : {}),
     },
-    revoked: current,
+    revoked: hit,
   };
+}
+
+/**
+ * Pure (#15354): destinos cujo vídeo próprio mudou entre dois `videos` do
+ * corte (outro arquivo, ganhou ou perdeu vídeo próprio). Ordenado.
+ */
+export function corteVideosChangedDestinations(
+  before: Readonly<Record<string, string>> | undefined,
+  after: Readonly<Record<string, string>> | undefined,
+): string[] {
+  const a = before ?? {};
+  const b = after ?? {};
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((d) => a[d] !== b[d]).sort();
 }
 
 /**
