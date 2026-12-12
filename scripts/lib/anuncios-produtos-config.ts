@@ -30,7 +30,8 @@
  *       "meta_cpr": 60,
  *       "teto_cpr": 97,
  *       "estrutura": "A",
- *       "teste": { "inicio": "2026-12-01", "fim": null, "orcamento": 1500, "meta_resultados": null }
+ *       "teste": { "inicio": "2026-12-01", "fim": null, "orcamento": 1500, "meta_resultados": null },
+ *       "acoes_meta": { "rolagem": "offsite_conversion.custom.111222333" }
  *     },
  *     {
  *       "id": "aula-delegue-claude",
@@ -45,6 +46,13 @@
  *   ]
  * }
  * ```
+ *
+ * `acoes_meta` (opcional, fatia 2): `action_type` da Meta que o funil e o
+ * ranking leem para `rolagem` (rolagem de 50%, conversão personalizada; sem
+ * ele a etapa aparece "sem medição"), `checkout` e `resultado` (inscrição
+ * por anúncio na aula gratuita). Sem `checkout`/`resultado`, valem os tipos
+ * padrão de `anuncios-funil.ts` (`initiate_checkout`, `lead`,
+ * `complete_registration` e variantes).
  *
  * Miolo puro (`parseAnunciosConfig`, `campanhaDoProduto`); o único I/O é
  * `loadAnunciosConfig`.
@@ -84,6 +92,14 @@ export interface ProdutoAnuncio {
   tetoCpr: number | null;
   estrutura: EstruturaCampanha | null;
   teste: TesteAtivo | null;
+  /** `action_type` escolhidos à mão (`acoes_meta`); `null` = padrão. */
+  acoesMeta: AcoesMeta;
+}
+
+export interface AcoesMeta {
+  rolagem: string | null;
+  checkout: string | null;
+  resultado: string | null;
 }
 
 export interface AnunciosConfig {
@@ -125,6 +141,13 @@ function listaDeIds(v: unknown): string[] {
     if (s) out.push(s);
   }
   return out;
+}
+
+const ACTION_TYPE_RE = /^[a-z0-9_.]{1,100}$/i;
+
+function actionType(v: unknown): string | null {
+  const s = texto(v);
+  return s && ACTION_TYPE_RE.test(s) ? s : null;
 }
 
 function diaValido(v: unknown): string | null {
@@ -187,6 +210,13 @@ export function parseProduto(raw: unknown, indice: number): { ok: true; produto:
     };
   }
 
+  const am = isObj(raw.acoes_meta) ? raw.acoes_meta : {};
+  const acoesMeta: AcoesMeta = {
+    rolagem: actionType(am.rolagem),
+    checkout: actionType(am.checkout),
+    resultado: actionType(am.resultado),
+  };
+
   return {
     ok: true,
     produto: {
@@ -202,6 +232,7 @@ export function parseProduto(raw: unknown, indice: number): { ok: true; produto:
       tetoCpr: numOuNull(raw.teto_cpr),
       estrutura,
       teste,
+      acoesMeta,
     },
   };
 }

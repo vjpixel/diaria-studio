@@ -27,8 +27,12 @@ import { dirname, resolve } from "node:path";
 export const ANUNCIOS_SNAPSHOT_REL_PATH = "anuncios/snapshot.json";
 export const ANUNCIOS_SNAPSHOT_VERSION = 1;
 
-export type FonteAnuncios = "meta" | "hotmart" | "kit";
-export const FONTES_ANUNCIOS: readonly FonteAnuncios[] = ["meta", "hotmart", "kit"];
+/**
+ * `anuncios` é a coleta POR ANÚNCIO da Meta (ranking, fatia 2): seção própria
+ * para que a falha dela não derrube o resumo por campanha, e vice-versa.
+ */
+export type FonteAnuncios = "meta" | "hotmart" | "kit" | "anuncios";
+export const FONTES_ANUNCIOS: readonly FonteAnuncios[] = ["meta", "hotmart", "kit", "anuncios"];
 
 /** Uma linha de insights da Meta: campanha × dia. */
 export interface MetaLinha {
@@ -39,6 +43,12 @@ export interface MetaLinha {
   gasto: number;
   impressoes: number;
   cliquesLink: number;
+  /**
+   * Contagem por `action_type` das ações que o funil usa (página carregada,
+   * checkout, cadastro, conversões personalizadas). Ausente em snapshot
+   * gravado antes da fatia 2: o funil mostra "sem dado", nunca zero.
+   */
+  acoes?: Record<string, number>;
 }
 
 export interface MetaDados {
@@ -80,6 +90,33 @@ export interface KitDados {
   equipeDescontada: number;
 }
 
+/** Um anúncio da Meta no período da coleta (sem quebra por dia). */
+export interface AnuncioLinha {
+  anuncioId: string;
+  nome: string;
+  campanhaId: string;
+  campanhaNome: string;
+  /** `effective_status` da Meta (ACTIVE, PAUSED, ADSET_PAUSED...), `null` se não veio. */
+  status: string | null;
+  /** `thumbnail_url` do criativo (https), `null` se não veio. */
+  miniatura: string | null;
+  gasto: number;
+  impressoes: number;
+  cliquesLink: number;
+  frequencia: number | null;
+  /** Impressões e cliques no link só nos posicionamentos principais. */
+  impressoesPrincipais: number;
+  cliquesPrincipais: number;
+  /** Mesma filtragem de `MetaLinha.acoes`. */
+  acoes: Record<string, number>;
+}
+
+export interface AnunciosDados {
+  de: string;
+  ate: string;
+  linhas: AnuncioLinha[];
+}
+
 export interface SecaoSnapshot<T> {
   dados: T | null;
   /** ISO da última coleta BOA desta fonte (a que gerou `dados`). */
@@ -95,6 +132,7 @@ export interface AnunciosSnapshot {
   meta: SecaoSnapshot<MetaDados>;
   hotmart: SecaoSnapshot<HotmartDados>;
   kit: SecaoSnapshot<KitDados>;
+  anuncios: SecaoSnapshot<AnunciosDados>;
 }
 
 export type ResultadoColeta<T> = { ok: true; dados: T } | { ok: false; erro: string };
@@ -103,6 +141,8 @@ export interface ColetaAnuncios {
   meta: ResultadoColeta<MetaDados>;
   hotmart: ResultadoColeta<HotmartDados>;
   kit: ResultadoColeta<KitDados>;
+  /** Ausente = esta coleta não tentou a fonte; a seção fica como estava. */
+  anuncios?: ResultadoColeta<AnunciosDados>;
 }
 
 function secaoVazia<T>(): SecaoSnapshot<T> {
@@ -111,7 +151,7 @@ function secaoVazia<T>(): SecaoSnapshot<T> {
 
 /** @pure */
 export function snapshotVazio(): AnunciosSnapshot {
-  return { v: ANUNCIOS_SNAPSHOT_VERSION, meta: secaoVazia(), hotmart: secaoVazia(), kit: secaoVazia() };
+  return { v: ANUNCIOS_SNAPSHOT_VERSION, meta: secaoVazia(), hotmart: secaoVazia(), kit: secaoVazia(), anuncios: secaoVazia() };
 }
 
 function mesclarSecao<T>(anterior: SecaoSnapshot<T>, r: ResultadoColeta<T>, agoraIso: string): SecaoSnapshot<T> {
@@ -130,6 +170,7 @@ export function mesclarColeta(anterior: AnunciosSnapshot | null, coleta: ColetaA
     meta: mesclarSecao(base.meta, coleta.meta, agoraIso),
     hotmart: mesclarSecao(base.hotmart, coleta.hotmart, agoraIso),
     kit: mesclarSecao(base.kit, coleta.kit, agoraIso),
+    anuncios: coleta.anuncios ? mesclarSecao(base.anuncios, coleta.anuncios, agoraIso) : base.anuncios,
   };
 }
 
@@ -144,10 +185,41 @@ const isDia = (v: unknown): v is string => typeof v === "string" && DIA_RE.test(
 const strOuNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const isoOuNull = (v: unknown): string | null => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : null);
 
+function parseAcoes(v: unknown): Record<string, number> | null {
+  if (!isObj(v)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v)) if (isNum(n)) out[k] = n;
+  return out;
+}
+
 function parseMetaLinha(x: unknown): MetaLinha | null {
   if (!isObj(x) || typeof x.campanhaId !== "string" || typeof x.campanhaNome !== "string" || !isDia(x.dia)) return null;
   if (!isNum(x.gasto) || !isNum(x.impressoes) || !isNum(x.cliquesLink)) return null;
-  return { campanhaId: x.campanhaId, campanhaNome: x.campanhaNome, dia: x.dia, gasto: x.gasto, impressoes: x.impressoes, cliquesLink: x.cliquesLink };
+  const l: MetaLinha = { campanhaId: x.campanhaId, campanhaNome: x.campanhaNome, dia: x.dia, gasto: x.gasto, impressoes: x.impressoes, cliquesLink: x.cliquesLink };
+  const acoes = parseAcoes(x.acoes);
+  if (acoes) l.acoes = acoes;
+  return l;
+}
+
+function parseAnuncioLinha(x: unknown): AnuncioLinha | null {
+  if (!isObj(x) || typeof x.anuncioId !== "string" || typeof x.nome !== "string") return null;
+  if (typeof x.campanhaId !== "string" || typeof x.campanhaNome !== "string") return null;
+  for (const k of ["gasto", "impressoes", "cliquesLink", "impressoesPrincipais", "cliquesPrincipais"] as const) if (!isNum(x[k])) return null;
+  return {
+    anuncioId: x.anuncioId,
+    nome: x.nome,
+    campanhaId: x.campanhaId,
+    campanhaNome: x.campanhaNome,
+    status: strOuNull(x.status),
+    miniatura: typeof x.miniatura === "string" && x.miniatura.startsWith("https://") ? x.miniatura : null,
+    gasto: x.gasto as number,
+    impressoes: x.impressoes as number,
+    cliquesLink: x.cliquesLink as number,
+    frequencia: isNum(x.frequencia) ? x.frequencia : null,
+    impressoesPrincipais: x.impressoesPrincipais as number,
+    cliquesPrincipais: x.cliquesPrincipais as number,
+    acoes: parseAcoes(x.acoes) ?? {},
+  };
 }
 
 function parseHotmartLinha(x: unknown): HotmartLinha | null {
@@ -205,6 +277,10 @@ export function parseSnapshot(raw: unknown): AnunciosSnapshot | null {
       return linhas && isDia(d.de) && isDia(d.ate)
         ? { de: d.de, ate: d.ate, linhas, equipeDescontada: isNum(d.equipeDescontada) ? d.equipeDescontada : 0 }
         : null;
+    }),
+    anuncios: parseSecao<AnunciosDados>(raw.anuncios, (d) => {
+      const linhas = parseLinhas(d.linhas, parseAnuncioLinha);
+      return linhas && isDia(d.de) && isDia(d.ate) ? { de: d.de, ate: d.ate, linhas } : null;
     }),
   };
 }

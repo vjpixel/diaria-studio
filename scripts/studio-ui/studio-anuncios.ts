@@ -21,6 +21,11 @@
  * barra de status e os tokens do design system. Sessão sem `data/` (cloud)
  * renderiza "sem dados" e nunca coleta.
  *
+ * Seções (fatia 2): resumo por produto (cards), funil por produto
+ * (`anuncios-funil.ts`, régua do VTSD) e ranking de anúncios
+ * (`anuncios-ranking.ts`, Wilson/Poisson a 85%). Cada seção monta dentro de
+ * `secaoFailSoft`: exceção ou fonte sem dado vira aviso só nela.
+ *
  * `server.ts` só roteia. Os cálculos ficam no núcleo puro
  * `scripts/lib/anuncios-painel-core.ts`; a coleta em
  * `scripts/lib/anuncios-coleta.ts`; o snapshot em
@@ -54,6 +59,9 @@ import {
   type PeriodoId,
   type ResumoProduto,
 } from "../lib/anuncios-painel-core.ts";
+import { funilDoProduto, type FunilProduto, type SituacaoEtapa } from "../lib/anuncios-funil.ts";
+import { corDoCtr, rankingDoProduto, type AnuncioRanqueado, type RankingProduto } from "../lib/anuncios-ranking.ts";
+import type { ProdutoAnuncio } from "../lib/anuncios-produtos-config.ts";
 import { brtDay } from "../lib/shared/hotmart-abandono.ts";
 import { META_ADS_AD_ACCOUNT_ID } from "../lib/meta-ads-ingest.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
@@ -143,7 +151,7 @@ export async function atualizarSnapshot(
     // Relê o snapshot logo antes de mesclar: a tarefa agendada pode ter gravado no meio.
     const base = lerSnapshot(rootDir).snapshot ?? anterior;
     gravarSnapshot(rootDir, mesclarColeta(base, coleta, agora.toISOString()));
-    const falhas = FONTES_ANUNCIOS.filter((f) => !coleta[f].ok);
+    const falhas = FONTES_ANUNCIOS.filter((f) => coleta[f] && !coleta[f]!.ok);
     if (falhas.length > 0) nota = `Coleta ao vivo concluída com falha em: ${falhas.map((f) => ROTULO_FONTE[f]).join(", ")}.`;
   })();
   try {
@@ -175,6 +183,7 @@ const ROTULO_FAIXA: Record<FaixaMeta, string> = {
   teto: "acima do teto",
   "sem-meta": "sem meta configurada",
   "sem-dado": "sem dado",
+  "sem-gasto": "sem gasto no período",
 };
 
 const ROTULO_RESULTADO = { venda_hotmart: "vendas (src=meta)", inscricao_kit: "inscrições" } as const;
@@ -227,6 +236,91 @@ function avisosDeSecao(snapshot: AnunciosSnapshot | null, fontes: readonly Fonte
   return out;
 }
 
+// ── seções 3 e 4 (fatia 2) ───────────────────────────────────────────────
+
+/**
+ * Fail-soft POR SEÇÃO na montagem: uma exceção ao montar uma seção vira um
+ * aviso dentro dela, e as outras seções saem normalmente.
+ */
+export function secaoFailSoft(id: string, titulo: string, corpo: () => string): string {
+  let conteudo: string;
+  try {
+    conteudo = corpo();
+  } catch (e) {
+    conteudo = `<p class="alert-banner" role="alert">Esta seção falhou ao montar (${escHtml(e instanceof Error ? e.message : String(e))}); as outras seguem.</p>`;
+  }
+  return `<section class="panel an-secao" id="${escHtml(id)}"><h2>${escHtml(titulo)}</h2>${conteudo}</section>`;
+}
+
+function pct(v: number | null, casas = 1): string {
+  return v === null ? "—" : `${(v * 100).toFixed(casas).replace(".", ",")}%`;
+}
+
+const ROTULO_SITUACAO: Record<SituacaoEtapa, string> = {
+  ok: "dentro da régua",
+  abaixo: "abaixo da régua",
+  acima: "acima da régua",
+  "sem-regua": "",
+  "sem-dado": "",
+  "volume-baixo": "volume baixo para julgar",
+};
+
+function renderFunil(f: FunilProduto): string {
+  const periodo = f.periodo ? `${fmtDia(f.periodo.de)} a ${fmtDia(f.periodo.ate)}` : "—";
+  const linhas = f.etapas
+    .map((e) => {
+      const trava = f.trava?.etapa === e.id ? " an-trava" : "";
+      const numero = e.valor === null ? `<span class="hint">${escHtml(e.semValor ?? "sem dado")}</span>` : INT.format(e.valor);
+      const situacao = ROTULO_SITUACAO[e.situacao];
+      return `<tr class="an-etapa-${e.situacao}${trava}" data-etapa="${e.id}"><th scope="row">${escHtml(e.rotulo)}</th><td>${numero}</td><td>${pct(e.taxa)}</td><td>${e.regua ? escHtml(e.regua.rotulo) : "—"}</td><td>${pct(e.taxaRegua)}</td><td>${e.realizadoVsPlano === null ? "—" : pct(e.realizadoVsPlano, 0)}${situacao ? ` <span class="hint">${escHtml(situacao)}</span>` : ""}</td></tr>`;
+    })
+    .join("");
+  const trava = f.trava
+    ? `<p class="an-trava-leitura" role="status"><strong>Etapa que trava: ${escHtml(f.trava.rotulo)}.</strong> ${escHtml(f.trava.leitura)}.</p>`
+    : f.etapas.length
+      ? `<p class="hint">Nenhuma etapa com volume suficiente abaixo da régua.</p>`
+      : "";
+  const avisos = f.avisos.length ? `<ul class="an-avisos">${f.avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul>` : "";
+  const tabela = f.etapas.length
+    ? `<div class="an-tabela"><table><thead><tr><th>Etapa</th><th>Número</th><th>Taxa sobre a anterior</th><th>Régua do VTSD</th><th>Taxa da régua</th><th>Realizado / plano</th></tr></thead><tbody>${linhas}</tbody></table></div>`
+    : "";
+  return `<article class="an-funil" data-produto="${escHtml(f.produto.id)}"><h3>${escHtml(f.produto.nome)} <span class="hint">${escHtml(periodo)}</span></h3>${tabela}${trava}${avisos}</article>`;
+}
+
+function renderLinhaRanking(a: AnuncioRanqueado, p: ProdutoAnuncio): string {
+  const l = a.linha;
+  const mini = l.miniatura ? `<img src="${escHtml(l.miniatura)}" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer" />` : "";
+  const pago = p.resultado === "venda_hotmart";
+  const faixa = a.faixa
+    ? pago
+      ? `${pct(a.faixa.piso)} a ${pct(a.faixa.teto)}`
+      : `${brl(a.faixa.piso)} a ${Number.isFinite(a.faixa.teto) ? brl(a.faixa.teto) : "∞"}`
+    : "—";
+  return `<tr data-anuncio="${escHtml(l.anuncioId)}"><td>${mini}</td><td>${escHtml(l.nome)}</td><td>${escHtml(l.status ?? "—")}</td><td>${brl(l.gasto)}</td><td>${INT.format(l.impressoesPrincipais)}</td><td class="an-ctr-${corDoCtr(a.ctr)}">${pct(a.ctr, 2)}</td><td>${brl(a.cpc)}</td><td>${brl(a.cpm)}</td><td>${l.frequencia === null ? "—" : l.frequencia.toFixed(2).replace(".", ",")}</td><td>${INT.format(a.checkouts)}</td><td>${INT.format(a.resultados)}</td><td>${brl(a.custoPorResultado)}</td><td>${faixa}</td><td class="hint">${escHtml(a.motivo)}</td></tr>`;
+}
+
+function renderRanking(r: RankingProduto): string {
+  const p = r.produto;
+  const pago = p.resultado === "venda_hotmart";
+  const periodo = r.periodo ? `coleta de ${fmtDia(r.periodo.de)} a ${fmtDia(r.periodo.ate)}` : "";
+  const cab = `<thead><tr><th></th><th>Anúncio</th><th>Status</th><th>Gasto</th><th>Impr. principais</th><th>CTR</th><th>CPC</th><th>CPM</th><th>Freq.</th><th>Checkouts</th><th>${pago ? "Vendas (sck)" : "Inscrições (Meta)"}</th><th>${pago ? "Custo por venda" : "Custo por inscrição"}</th><th>Faixa 85% (${pago ? "CTR" : "custo"})</th><th>Por quê</th></tr></thead>`;
+  const grupos: Array<[string, string, AnuncioRanqueado[]]> = [
+    ["excelente", "Excelentes", r.excelentes],
+    ["teste", "Em teste", r.emTeste],
+    ["arquivado", "Arquivados", r.arquivados],
+  ];
+  const blocos = grupos
+    .map(([id, rotulo, lista]) => {
+      const corpo = lista.length
+        ? `<div class="an-tabela"><table>${cab}<tbody>${lista.map((a) => renderLinhaRanking(a, p)).join("")}</tbody></table></div>`
+        : `<p class="hint">Nenhum.</p>`;
+      return `<div class="an-grupo an-grupo-${id}" data-grupo="${id}"><h4>${rotulo} (${lista.length})</h4>${corpo}</div>`;
+    })
+    .join("");
+  const avisos = r.avisos.length ? `<ul class="an-avisos">${r.avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul>` : "";
+  return `<article class="an-ranking" data-produto="${escHtml(p.id)}"><h3>${escHtml(p.nome)} <span class="hint">${escHtml(periodo)}</span></h3>${avisos}${blocos}</article>`;
+}
+
 export interface AnunciosView {
   semData: boolean;
   configAvisos: string[];
@@ -270,7 +364,20 @@ export function renderAnunciosHtml(v: AnunciosView): string {
       blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira coleta.</p></section>`);
     } else {
       const snap = v.snapshot;
-      blocos.push(`<section class="an-cards">${v.config.produtos.map((p) => renderCard(resumirProduto(p, snap, v.periodo, v.hoje))).join("\n")}</section>`);
+      const produtos = v.config.produtos;
+      blocos.push(`<section class="an-cards">${produtos.map((p) => renderCard(resumirProduto(p, snap, v.periodo, v.hoje))).join("\n")}</section>`);
+      blocos.push(
+        secaoFailSoft("an-funil", "Funil por produto", () => {
+          const intro = `<p class="hint">Taxa de cada etapa sobre a anterior e contra a régua do VTSD (carregamento 60%, checkout 20%, compra de 4% a 9% das páginas). O realizado em relação ao plano é a taxa real dividida pela régua.</p>`;
+          return intro + avisosDeSecao(snap, ["meta"]).map((a) => `<p class="alert-banner" role="alert">${escHtml(a)}</p>`).join("") + produtos.map((p) => renderFunil(funilDoProduto(p, snap, v.periodo, v.hoje))).join("");
+        }),
+      );
+      blocos.push(
+        secaoFailSoft("an-ranking", "Ranking de anúncios", () => {
+          const intro = `<p class="hint">Pagos: CTR do link nos posicionamentos principais (feed, stories e reels), faixa de 85% de Wilson; Excelente com 500 impressões e a faixa inteira em 1,5% ou mais. Aula gratuita: custo por inscrição, faixa de 85% de Poisson contra o teto do produto. Pausado fora de Excelentes vai para Arquivados. O ranking usa a janela inteira da última coleta, não o período escolhido acima.</p>`;
+          return intro + avisosDeSecao(snap, ["anuncios"]).map((a) => `<p class="alert-banner" role="alert">${escHtml(a)}</p>`).join("") + produtos.map((p) => renderRanking(rankingDoProduto(p, snap))).join("");
+        }),
+      );
     }
   }
 
@@ -299,6 +406,18 @@ export function renderAnunciosHtml(v: AnunciosView): string {
     .an-numeros dd { margin: 0; font-size: 1.2rem; font-family: var(--font-mono); }
     .an-faixa { font-weight: 600; margin: 0.25rem 0; }
     .an-teste { font-size: 0.85rem; }
+    .an-secao { margin-top: 1rem; }
+    .an-tabela { overflow-x: auto; }
+    .an-tabela table { border-collapse: collapse; font-size: 0.85rem; width: 100%; }
+    .an-tabela th, .an-tabela td { padding: 0.25rem 0.5rem; text-align: left; border-bottom: 1px solid var(--border, rgba(127,127,127,0.25)); vertical-align: middle; }
+    .an-tabela img { border-radius: 4px; object-fit: cover; }
+    .an-etapa-abaixo td:last-child { color: var(--status-warn); }
+    .an-trava { background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
+    .an-trava-leitura { margin: 0.5rem 0; }
+    .an-ctr-bom { color: var(--status-ok); }
+    .an-ctr-atencao { color: var(--status-warn); }
+    .an-ctr-ruim { color: var(--status-danger); }
+    .an-grupo h4 { margin: 0.75rem 0 0.25rem; }
   </style>
 </head>
 <body>
