@@ -58,12 +58,24 @@ export type ThreadReader = (ref: IssueRef) => { thread: IssueThread } | { error:
 export function normalizeSince(input: string | null | undefined): string | null {
   if (typeof input !== "string" || input.trim() === "") return null;
   const s = input.trim();
-  const iso = /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00-03:00` : s;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(s);
+  // Hora sem fuso seria lida no fuso da máquina (#15429): exige Z ou ±hh:mm.
+  if (!dateOnly && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) return null;
+  const iso = dateOnly ? `${s}T00:00:00-03:00` : s;
   return Number.isNaN(Date.parse(iso)) ? null : iso;
 }
 
+/**
+ * Comentário de classificação da própria rodada (route-issue / bloqueio-execucao):
+ * não é atividade nova na thread (#15429). `decisao-editor` NÃO entra: é decisão humana.
+ */
+export function isOwnClassificationComment(body: string | undefined): boolean {
+  return /^\s*<!-- (?:route-issue:|bloqueio-execucao:)/.test(body ?? "");
+}
+
 /** Decide uma issue já com a thread lida. Pura. */
-export function decide(issue: string, since: string | null, thread: IssueThread): CheckResult {
+export function decide(issue: string, since: string | null, fullThread: IssueThread): CheckResult {
+  const thread = { ...fullThread, comments: fullThread.comments.filter((c) => !isOwnClassificationComment(c.body)) };
   if (thread.state.toLowerCase() === "closed") return { issue, verdict: "closed", since };
   const stale = isInheritedBlockStale(since, thread.comments);
   if (!stale) return { issue, verdict: "valid", since };
