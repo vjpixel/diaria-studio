@@ -215,6 +215,7 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
   const mainKey = normalizeCheckoutPath(resolve(root));
   // PRs are queried from the checkout that holds the branch: `--worktree` may belong to another repo (#15199).
   const branchDirs = new Map<string, Set<string>>();
+  const foreignBranches = new Set<string>();
   // Unregistered session: earliest start-of-session snapshot, if the hook ran, dates the stashes.
   let snapshotStart = Infinity;
   for (const path of paths.values()) {
@@ -273,6 +274,10 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
     const branch = query("git", ["branch", "--show-current"], path)?.trim();
     if (branch) {
       branches.add(branch);
+      // #15437: HEAD of the shared main checkout on a branch other than the one this session registered was
+      // switched by a peer; its PR is foreign (same authorship criterion as the dirt). Other checkouts stay own.
+      if (inMainCheckout && record.branch && branch !== record.branch) foreignBranches.add(branch);
+      else foreignBranches.delete(branch);
       branchDirs.set(branch, (branchDirs.get(branch) ?? new Set()).add(path));
     } else if (branch === "") report.errors.push(`HEAD detached: ${path}; conferir commits da sessão.`);
     if (branch) checkPushState(path, branch, report, query);
@@ -292,7 +297,11 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
         const prs: { number: number; url: string; headRefName: string }[] = JSON.parse(raw);
         for (const pr of prs) {
           const entry = `PR aberta: #${pr.number} ${pr.url}`;
-          if (pr.headRefName === branch && !report.pending.includes(entry)) report.pending.push(entry);
+          if (pr.headRefName !== branch) continue;
+          if (foreignBranches.has(branch)) {
+            const note = `${entry} (branch ${branch} do checkout compartilhado, trocada por outra sessão)`;
+            if (!report.foreign.includes(note)) report.foreign.push(note);
+          } else if (!report.pending.includes(entry)) report.pending.push(entry);
         }
       } catch (error) { report.errors.push(`Resposta de PR inválida: ${String(error)}`); }
     }
