@@ -239,15 +239,19 @@ O arquivo é a versão comprimida que o `--publish` gerou
 (`upload` do item, até 10 MB), nunca o original. Horário no futuro: agendar
 no Meta Business Suite para o horário do episódio; horário já chegado:
 postar no instagram.com. Legenda = a do `instagram` no `captionsFile`.
-Depois que o Reel estiver no ar, registrar:
+Não há `--mark` manual: o timer registra sozinho depois do horário (#15411).
+O `Diaria-Shorts-Cortes` lê as mídias da conta autora e grava o único Reel
+com a legenda do corte a até 90 min do horário. Sem Reel 3 h depois, ou com
+mais de um candidato, ele alarma o editor com os candidatos, e aí o registro
+é à mão:
 
 ```bash
 npx tsx scripts/publish-shorts.ts --corte {slug} --mark instagram={URL do Reel}
 ```
 
-Agendado no Business Suite e ainda não no ar: relatar como pendente de
-registro, com o horário. Fora da máquina Windows: deixar o passo ao editor
-com o arquivo e a legenda.
+Agendado e ainda não no ar: relatar como "o timer registra sozinho depois
+das {horário}". Fora da máquina Windows: deixar o passo ao editor com o
+arquivo e a legenda.
 
 ## Passo 6 — Fechamento
 
