@@ -32,6 +32,7 @@
  * fila, em `fora`, com o motivo, para o gate mostrar.
  */
 
+import { validateCorteSlug } from "./short-corte.ts";
 import {
   addDaysAammdd,
   avulsoCorteSlug,
@@ -356,6 +357,18 @@ export function buildVerticalQueue(input: {
         fora.push({ nome: c.nome, pasta: c.pasta, serie: null, episodio: null, motivo: (e as Error).message });
         continue;
       }
+      // Mesmas recusas do modo explícito (#15401): falhar já na fila, não no Passo 0.
+      const bad = validateCorteSlug(slug);
+      const clash = input.series.map((s) => s.preset.slug).find((sl) => slug === sl || new RegExp(`^${sl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\\d+$`).test(slug!));
+      if (bad || clash) {
+        const motivo = bad ? `${bad}; passe --slug mais curto` : `slug ${slug} cai no espaço da série ${clash} ({serie}-{N}); passe --slug com outro nome`;
+        fora.push({ nome: c.nome, pasta: c.pasta, serie: null, episodio: null, motivo });
+        continue;
+      }
+      // V2 reexportado depois do "pode publicar" não casa no sha256: avisa (gate humano), sem excluir.
+      const base = slug.replace(/-\d{6}$/, "");
+      const previo = [...input.published.slugs].find((s) => s.startsWith(`${base}-`) && /^\d{6}$/.test(s.slice(base.length + 1)));
+      if (previo) c.avisos = [...c.avisos, `já existe corte autorizado ${previo} com este rótulo: se este for uma nova versão do mesmo vídeo, tire da fila`];
     }
     const args =
       c.tipo === "serie"

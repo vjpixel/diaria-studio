@@ -51,6 +51,23 @@ const TARDE = new Date("2026-12-12T16:30:00Z");
 const NONE = { slugs: new Set<string>(), shas: new Set<string>() };
 const noSha = () => null;
 
+describe("fila (#15401): revisão do PR 15410", () => {
+  const trio = (label: string) => [`${label}_Youtube_V1.mp4`, `${label}_Instagram_V1.mp4`, `${label}_Tiktok_V1.mp4`];
+  it("avulso com rótulo longo demais vai para fora já na fila (slug inválido)", () => {
+    const label = "Rotulo muito comprido que estoura o limite do slug do corte avulso com certeza";
+    const f = buildVerticalQueue({ cfg: CFG, series: [], avulsoDirs: [listing("V:/CONTEÚDOS", trio(label))], published: NONE, shaOf: noSha, now: MANHA, lastAuthorizedDate: null });
+    assert.equal(f.itens.length, 0);
+    assert.equal(f.fora.length, 1);
+    assert.match(f.fora[0]!.motivo, /slug/);
+  });
+  it("avulso cujo rótulo já tem corte autorizado {nome}-{AAMMDD} entra com aviso, sem sair da fila", () => {
+    const published = { slugs: new Set(["natal-261201"]), shas: new Set<string>() };
+    const f = buildVerticalQueue({ cfg: CFG, series: [], avulsoDirs: [listing("V:/CONTEÚDOS", trio("Natal"))], published, shaOf: noSha, now: MANHA, lastAuthorizedDate: null });
+    assert.equal(f.itens.length, 1);
+    assert.ok(f.itens[0]!.avisos.some((a) => a.includes("natal-261201")));
+  });
+});
+
 describe("fila (#15401): critério de pronto", () => {
   it("Quiz 1 hoje e Dica amanhã às 12:00, solto em CONTEÚDOS/ como avulso", () => {
     const solto = listing("V:/CONTEÚDOS", ["Natal_Youtube_V1.mp4", "Natal_Instagram_V1.mp4", "Natal_Tiktok_V1.mp4", "roteiro.docx"], () => 5000);
