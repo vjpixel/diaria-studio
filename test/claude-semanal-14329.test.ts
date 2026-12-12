@@ -418,6 +418,9 @@ describe("cópia e render (#14329)", () => {
     d.sections[1].items[0].resumo = "Use {{ variavel }} no prompt.";
     const r = renderClaudeSemanalEmail(d, resolveClaudeSemanalWeek(WEEK, 0), { previewText: "Exclusivo para apoiadores", footerNote: null });
     assert.equal(r.subject, "Claude em Dia: Claude ganha memória nos projetos");
+    // #15390: o h1 do corpo usa o nome da recompensa, como o assunto.
+    assert.match(r.html, />Claude em Dia<\/h1>/);
+    assert.doesNotMatch(r.html, /Claude na semana/);
     assert.equal(r.previewText, "Exclusivo para apoiadores");
     const order = ["Lançamentos", "No dia a dia", "Claude Code", "Aprenda"].map((t) => r.html.indexOf(`>${t}</h2>`));
     assert.deepEqual([...order].sort((a, b) => a - b), order);
