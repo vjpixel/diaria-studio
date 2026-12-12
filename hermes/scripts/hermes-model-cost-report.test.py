@@ -21,6 +21,9 @@ Cobre:
   7. #15400: roteador gratuito `openrouter/free` (FREE_ROUTER_MODELS) só é
      vazamento com custo real/estimado > 0; sem custo informado é
      fail-closed; vale em `collect()` e em `collect_tick_composition()`.
+  8. #15493: o custo NULL chega cru ao `_is_leak` pelo caminho real
+     (`collect()`/`collect_tick_composition()` sobre banco com linha de
+     custo NULL, inclusive grupo misto NULL + 0), sem `or 0`/`COALESCE`.
 
 #6912 (01/09/2026): também cobre `collect_tick_composition` — o detector de
 degradação silenciosa POR TICK do job `continuo` (fallback local invisível
@@ -442,6 +445,101 @@ def main() -> int:
             "#15400: collect_tick_composition — roteador gratuito sem custo vai para other_calls, com custo para paid_fallback_calls",
             ticks["gratis"]["paid_fallback_calls"] == 0 and ticks["gratis"]["other_calls"] == 2
             and ticks["cobrou"]["paid_fallback_calls"] == 2,
+        )
+
+    # --- #15493: custo NULL chega cru ao _is_leak (fail-closed pelo caminho real) ---
+    # Antes, `SUM(COALESCE(actual_cost_usd, 0))` + `actual or 0` transformavam
+    # "custo nao informado" em "custo 0" e o roteador gratuito sem custo nunca
+    # era acusado em collect()/collect_tick_composition().
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(
+            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, "
+            "api_call_count INTEGER, input_tokens INTEGER, output_tokens INTEGER, "
+            "actual_cost_usd REAL, estimated_cost_usd REAL, first_seen REAL)"
+        )
+        now = time.time()
+        rows_seed = [
+            # dia 0: roteador gratuito com custo NULL (real e estimado) -> vazamento
+            ("s-null", "openrouter/free", "openrouter", 2, 10, 10, None, None, now),
+            # dia -2: grupo MISTO — uma linha com custo 0, outra sem custo.
+            # SUM() ignoraria o NULL e daria 0; o grupo tem de ser acusado.
+            ("s-mix-0", "openrouter/free", "openrouter", 1, 10, 10, 0.0, 0.0, now - 86400 * 2),
+            ("s-mix-null", "openrouter/free", "openrouter", 1, 10, 10, None, 0.0, now - 86400 * 2),
+            # dia -4: caso real da #15400 (custo 0) segue NAO acusado
+            ("s-zero", "openrouter/free", "openrouter", 3, 10, 10, 0.0, 0.0, now - 86400 * 4),
+            # dia -4: modelo local com custo NULL segue NAO acusado (custo so pesa
+            # para FREE_ROUTER_MODELS)
+            ("s-local", "qwen3.5:latest", "custom", 5, 10, 10, None, None, now - 86400 * 4),
+        ]
+        con.executemany("INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?)", rows_seed)
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            rows = mod.collect(days=7)
+        finally:
+            mod.STATE_DB = old_db
+
+        def _day(offset: int) -> str:
+            return dt.date.fromtimestamp(now - 86400 * offset).isoformat()
+
+        def _row(offset: int, model: str) -> list[dict]:
+            return [r for r in rows if r["dia"] == _day(offset) and r["modelo"] == model]
+
+        null_rows = _row(0, "openrouter/free")
+        mix_rows = _row(2, "openrouter/free")
+        zero_rows = _row(4, "openrouter/free")
+        local_rows = _row(4, "qwen3.5:latest")
+        assert_true(
+            "#15493: collect() — 'openrouter/free' com custo NULL -> vazamento_pago=True (fail-closed)",
+            len(null_rows) == 1 and null_rows[0]["vazamento_pago"] is True
+            and null_rows[0]["custo_real"] == 0 and null_rows[0]["custo_estimado"] == 0,
+        )
+        assert_true(
+            "#15493: collect() — grupo misto (custo 0 + custo NULL) -> vazamento_pago=True",
+            len(mix_rows) == 1 and mix_rows[0]["vazamento_pago"] is True
+            and mix_rows[0]["chamadas"] == 2,
+        )
+        assert_true(
+            "#15493: collect() — caso real da #15400 (custo 0) segue vazamento_pago=False",
+            len(zero_rows) == 1 and zero_rows[0]["vazamento_pago"] is False,
+        )
+        assert_true(
+            "#15493: collect() — modelo local com custo NULL segue vazamento_pago=False",
+            len(local_rows) == 1 and local_rows[0]["vazamento_pago"] is False,
+        )
+
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(
+            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, "
+            "api_call_count INTEGER, input_tokens INTEGER, output_tokens INTEGER, "
+            "actual_cost_usd REAL, estimated_cost_usd REAL, first_seen REAL)"
+        )
+        now = time.time()
+        for sid, cost in (("semcusto", None), ("zero", 0.0)):
+            con.execute(
+                "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?)",
+                (f"hermes-cron-{mod.CONTINUO_JOB_ID}-{sid}", "openrouter/free",
+                 "openrouter", 2, 10, 10, cost, cost, now),
+            )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            ticks = {t["session_id"].rsplit("-", 1)[-1]: t
+                     for t in mod.collect_tick_composition(days=1)}
+        finally:
+            mod.STATE_DB = old_db
+        assert_true(
+            "#15493: collect_tick_composition — roteador gratuito com custo NULL vai para paid_fallback_calls; custo 0 segue em other_calls",
+            ticks["semcusto"]["paid_fallback_calls"] == 2 and ticks["semcusto"]["other_calls"] == 0
+            and ticks["zero"]["paid_fallback_calls"] == 0 and ticks["zero"]["other_calls"] == 2,
         )
     if FAILED:
         print(f"\n{FAILED} asserção(ões) falharam")

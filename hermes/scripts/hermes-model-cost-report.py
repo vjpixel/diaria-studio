@@ -229,19 +229,32 @@ def _is_leak(model: str, provider: str, actual_cost: float | None = None,
     return not any(h in model for h in LOCAL_MODEL_HINTS)
 
 
+# #15493: custo real agregado SEM COALESCE. `SUM()` do SQL ignora NULL, entao
+# um grupo com uma linha sem custo e outra com custo 0 somaria 0 e esconderia
+# a linha sem custo. Aqui o grupo inteiro vira NULL se QUALQUER linha nao tem
+# `actual_cost_usd` — e esse None chega cru ao `_is_leak`, que e fail-closed
+# para o roteador gratuito (FREE_ROUTER_MODELS). Antes, `SUM(COALESCE(..., 0))`
+# + `actual or 0` no chamador transformavam "custo desconhecido" em "custo 0"
+# e o ramo `actual_cost is None` do `_is_leak` nunca era exercitado.
+ACTUAL_COST_SQL = (
+    "CASE WHEN COUNT(u.actual_cost_usd) = COUNT(*) "
+    "THEN SUM(u.actual_cost_usd) END"
+)
+
+
 def collect(days: int) -> list[dict]:
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).timestamp()
     con = _connect()
     rows = con.execute(
-        """
+        f"""
         SELECT date(u.first_seen, 'unixepoch', 'localtime') AS dia,
                u.model,
                u.billing_provider,
                SUM(u.api_call_count),
                SUM(u.input_tokens),
                SUM(u.output_tokens),
-               SUM(COALESCE(u.actual_cost_usd, 0)),
-               SUM(COALESCE(u.estimated_cost_usd, 0))
+               {ACTUAL_COST_SQL},
+               SUM(u.estimated_cost_usd)
           FROM session_model_usage u
          WHERE u.first_seen > ?
          GROUP BY dia, u.model, u.billing_provider
@@ -264,7 +277,9 @@ def collect(days: int) -> list[dict]:
                 "tokens_out": tout or 0,
                 "custo_real": round(actual or 0, 6),
                 "custo_estimado": round(est or 0, 6),
-                "vazamento_pago": _is_leak(model, prov or "", actual or 0, est or 0),
+                # #15493: custo cru — None (custo nao informado) tem de chegar
+                # ao _is_leak para o fail-closed do roteador gratuito valer.
+                "vazamento_pago": _is_leak(model, prov or "", actual, est),
             }
         )
     return out
@@ -319,13 +334,13 @@ def collect_tick_composition(days: int) -> list[dict]:
     like_underscore = f"cron\\_{CONTINUO_JOB_ID}\\_%"
     like_hyphen = f"hermes-cron-{CONTINUO_JOB_ID}-%"
     rows = con.execute(
-        """
+        f"""
         SELECT u.session_id,
                MIN(date(u.first_seen, 'unixepoch', 'localtime')) AS dia,
                u.model,
                SUM(u.api_call_count),
-               SUM(COALESCE(u.actual_cost_usd, 0)),
-               SUM(COALESCE(u.estimated_cost_usd, 0))
+               {ACTUAL_COST_SQL},
+               SUM(u.estimated_cost_usd)
           FROM session_model_usage u
          WHERE u.first_seen > ?
            AND (u.session_id LIKE ? ESCAPE '\\' OR u.session_id LIKE ?)
@@ -351,7 +366,7 @@ def collect_tick_composition(days: int) -> list[dict]:
             t["primary_calls"] += calls
         elif CONTINUO_LOCAL_FALLBACK_HINT in model:
             t["local_fallback_calls"] += calls
-        elif _is_leak(model, "", actual or 0, est or 0):
+        elif _is_leak(model, "", actual, est):  # #15493: custo cru, sem `or 0`
             # #10431: provider vazio = fail-closed do _is_leak (pago, a menos
             # que :free/stealth/rota de assinatura/hint de modelo local/
             # roteador gratuito sem custo, #15400) — esta query nao le
