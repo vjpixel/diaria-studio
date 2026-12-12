@@ -1,6 +1,6 @@
 ---
 name: diaria-claude-semanal
-description: E-mail semanal "Claude em Dia" (#14329, #15390) — coleta as atualizações oficiais do Claude da semana, escreve de 8 a 15 itens com resumo e como usar, valida e, com a aprovação do editor no gate, agenda o broadcast Kit para domingo 08:00 BRT (Conselho e Núcleo). Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
+description: E-mail semanal "Claude em Dia" (#14329/#15390) — coleta as atualizações oficiais do Claude da semana, escreve de 8 a 15 itens com resumo e como usar, valida e, com a aprovação do editor no gate, agenda o broadcast Kit para domingo 08:00 BRT (Conselho e Núcleo). Uso — `/diaria-claude-semanal [AAMMDD-do-domingo]`.
 disable-model-invocation: true
 ---
 
