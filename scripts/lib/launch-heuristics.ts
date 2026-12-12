@@ -997,9 +997,10 @@ const TITLE_NEW_FEATURE_RE =
 
 /**
  * #15344: plural opcional em todos os substantivos ("AI challenges", "AI
- * Summits" escapavam do singular) e piloto, regras e política, que são
- * anúncio de programa ou de regulação, não de produto ("New rules for AI
- * models in the EU" casava `TITLE_NEW_FEATURE_RE` pelo "models").
+ * Summits" escapavam do singular) e piloto (regras e política: ver
+ * `hasAmbiguousNonProductNoun`, #15353), que são anúncio de programa ou de
+ * regulação, não de produto ("New rules for AI models in the EU" casava
+ * `TITLE_NEW_FEATURE_RE` pelo "models").
  */
 const TITLE_NON_PRODUCT_NOUN_RE =
   /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academ(?:y|ies)|academias?|escrit[óo]rios?|partnerships?|parcerias?|alliances?|alian[çc]as?|funds?|fundos?|competitions?|challenges?|summits?|conferences?|pilots?|pilotos?)\b/i;
