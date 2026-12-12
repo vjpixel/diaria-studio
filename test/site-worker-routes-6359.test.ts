@@ -195,6 +195,7 @@ describe("workers/site/public — robots.txt + sitemap.xml (guard de regressão,
     "https://diar.ia.br/guia/agente-ia",
     "https://diar.ia.br/quiz/nivel-ia",
     "https://diar.ia.br/evento/delegueclaude",
+    "https://diar.ia.br/produto/delegueclaude",
     "https://diar.ia.br/evento/agente-ia",
     // #13323: todos os vídeos horizontais.
     "https://diar.ia.br/videos",
