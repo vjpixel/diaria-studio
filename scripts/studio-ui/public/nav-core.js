@@ -72,6 +72,10 @@ export const NAV_ITEMS = [
   // épico #7172 (F3-F5), read-only. Vizinha de Assinantes — mesma natureza
   // "negócio": entender o número, não conteúdo editorial nem infra.
   { id: "metricas", label: "Métricas", href: "/metricas", pageIds: ["metricas"], group: "negocio" },
+  // #15349: anúncios dos PRODUTOS (Meta + Hotmart + Kit), página nativa
+  // renderizada no servidor (studio-anuncios.ts). Vizinha de Ads, que segue
+  // medindo o custo por leitor da newsletter.
+  { id: "anuncios", label: "Anúncios", href: "/painel/anuncios", pageIds: ["anuncios"], group: "negocio" },
   // 🔌 Sistema.
   { id: "integracoes", label: "Integrações", href: "/integracoes", pageIds: ["integracoes"], group: "sistema" },
   // #4041: inventário de UTMs (o que o código emite) × conversão real no

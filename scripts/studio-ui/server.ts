@@ -304,6 +304,7 @@ import { listReports, getReportById, resolveReportHtml } from "../lib/reports-re
 import { buildDiariaDashboardHtml } from "./dashboard-diaria.ts";
 import { buildClariceDashboardHtml } from "./dashboard-clarice.ts";
 import { handlePainelTokens } from "./dashboard-tokens.ts";
+import { handlePainelAnuncios } from "./studio-anuncios.ts"; // #15349
 import { shutdownWithTimeout } from "../lib/shutdown-with-timeout.ts";
 // #3559: painel de revisão de conteúdo rica — arquivos próprios desta fatia,
 // import isolado (nenhuma outra rota depende deles). Ver studio-review.ts.
@@ -1965,6 +1966,12 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
       // (edição/overnight/develop/continuo) — ver dashboard-tokens.ts.
       if (urlPath === "/painel/tokens") {
         handlePainelTokens(req, res);
+        return;
+      }
+      // #15349: anúncios dos produtos (Meta + Hotmart + Kit) — lê o último
+      // snapshot bom; `?fresh=1` coleta ao vivo. Ver studio-anuncios.ts.
+      if (urlPath === "/painel/anuncios") {
+        handlePainelAnuncios(req, res, rootDir);
         return;
       }
       if (urlPath.startsWith("/api/")) {
