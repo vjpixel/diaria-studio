@@ -34,11 +34,12 @@
  * script é exatamente esse tipo de push externo — não reintroduz o Cron
  * Trigger dentro do Worker.
  *
- * Cadência: HORÁRIA (24 execuções/dia) — decisão do editor, 13/08/2026.
- * Custo medido: execução morna ~2 chamadas Brevo; a cadência horária usa
- * ~44/100 do teto real de 100 req/hora da Brevo (ver #5215). O editor checa
- * o painel a partir das 10:00 — a cadência horária garante dado fresco já
- * na 1ª olhada do dia sem precisar de um horário-âncora dedicado.
+ * Cadência: 11:00 e 20:00 BRT (decisão do editor, 12/12/2026, #15350); era
+ * horária desde 13/08/2026 (#5217). Duas entradas no registro, uma por
+ * horário (motivo no comentário da entrada). Custo: execução morna ~2
+ * chamadas Brevo; com 9-15h entre execuções o cache de stats já venceu e a
+ * execução tende a ser fria (até ~57 chamadas, #7007), abaixo do teto de
+ * 100 req/hora (#5215).
  *
  * Uso:
  *   npx tsx scripts/clarice-dashboard-precompute.ts               # GET / autenticado, best-effort
@@ -48,13 +49,11 @@
  * do Worker (ver `.env.example`). Sem ele, aborta com exit 1 (fail loud —
  * nunca silenciosamente "sucesso" sem ter feito nada).
  *
- * Registro da task: `scripts/lib/scheduled-tasks.ts` →
- * `Diaria-Clarice-Dashboard-Precompute`. Arme (Linux/systemd, rodar da
- * checkout compartilhada, NUNCA de um worktree isolado — ver
- * `docs/clarice-dashboard-precompute-setup.md`):
- *   npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Dashboard-Precompute && \
- *     systemctl --user daemon-reload && \
- *     systemctl --user enable --now diaria-clarice-dashboard-precompute.timer
+ * Registro das tasks: `scripts/lib/scheduled-tasks-table.ts` →
+ * `Diaria-Clarice-Dashboard-Precompute` (11:00) e
+ * `Diaria-Clarice-Dashboard-Precompute-Noite` (20:00). Arme (Linux/systemd,
+ * rodar da checkout compartilhada, NUNCA de um worktree isolado — comandos
+ * em `docs/clarice-dashboard-precompute-setup.md`).
  */
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,7 +66,7 @@ export const DASHBOARD_URL = "https://clarice-dashboard.diaria.workers.dev";
 // #5217: fetch ao vivo completo (créditos + agendadas + enviadas + abas KV)
 // pode levar dezenas de segundos com a Brevo sob carga — generoso o
 // suficiente para não abortar prematuramente numa run legítima só lenta,
-// curto o suficiente para não travar a task horária indefinidamente numa
+// curto o suficiente para não travar a task agendada indefinidamente numa
 // Brevo travada (mesma ordem de grandeza do orçamento de retry do guard
 // Clarice-Envio, ver CLAUDE.md).
 export const FETCH_TIMEOUT_MS = 60_000;
