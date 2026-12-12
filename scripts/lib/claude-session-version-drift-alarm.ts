@@ -176,6 +176,34 @@ export function claudeSessionDriftCurrentFingerprint(evaluations: readonly Sessi
   return evaluations.some(isSessionDriftPending) ? claudeSessionDriftFindingKey(evaluations) : null;
 }
 
+/** Decisão de fechamento das issues do alarme numa execução (#15355). */
+export type ClaudeSessionDriftClosePlan =
+  /** Rodar `closeSupersededAlarmIssues` com este fingerprint (`null` fecha todas). */
+  | { action: "close"; fingerprint: string | null }
+  /** Não fechar nada nesta execução: alguma sessão ficou `unresolved`. */
+  | { action: "skip"; unresolvedPids: number[] };
+
+/**
+ * Pura — decide se e com que fingerprint fechar as issues superadas (#15355).
+ *
+ * `closeSupersededAlarmIssues` fecha na 1ª execução que não reproduz, sem
+ * streak, e por contrato só serve a fingerprint sem ruído de leitura. O status
+ * `unresolved` é exatamente esse ruído (o `readlink` de `/proc/<pid>/exe`
+ * falhou), então ele nunca entra no fingerprint de fechamento: com alguma
+ * sessão `unresolved` nesta execução o estado é indeterminado e nada fecha —
+ * nem a issue de `drift` da mesma pid (que alternar `drift` ↔ `unresolved`
+ * fechava), nem as demais. A próxima execução com leitura completa decide.
+ * Sem `unresolved`, o conjunto pendente é só `drift` e o fingerprint é o
+ * mesmo `claudeSessionDriftCurrentFingerprint` que o `notifyEditor` grava.
+ */
+export function planClaudeSessionDriftClose(
+  evaluations: readonly SessionDriftEvaluation[],
+): ClaudeSessionDriftClosePlan {
+  const unresolvedPids = evaluations.filter((e) => e.status === "unresolved").map((e) => e.pid);
+  if (unresolvedPids.length > 0) return { action: "skip", unresolvedPids: [...unresolvedPids].sort((a, b) => a - b) };
+  return { action: "close", fingerprint: claudeSessionDriftCurrentFingerprint(evaluations) };
+}
+
 /** Pura — avança o cursor. Fingerprint vazio (`""`) quando não há achado
  * pendente nesta checagem — mesmo padrão de `advanceNodeModulesLoopAlarmState`,
  * re-arma pra próxima ocorrência (`shouldAlarm` abaixo nunca casa `""` contra
