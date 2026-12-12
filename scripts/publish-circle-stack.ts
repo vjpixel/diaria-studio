@@ -687,7 +687,7 @@ export interface PublishCircleStackCycleInput {
  */
 export async function publishCircleStackCycle(
   input: PublishCircleStackCycleInput,
-): Promise<{ publishedAt: string; forced: boolean; postUrl: string | null }> {
+): Promise<{ publishedAt: string; forced: boolean; postUrl: string | null; postId: number | null }> {
   const { statePath, cycle, title, payload, force, send } = input;
   const now = input.now ?? (() => new Date());
   // #10977: o lock vem ANTES da leitura do estado — dois --publish simultâneos
@@ -702,7 +702,7 @@ export async function publishCircleStackCycle(
     writeFileAtomic(statePath, JSON.stringify(attempt, null, 2));
     const result = await send(payload);
     const publishedAt = now().toISOString();
-    // #12556: o link do post só existe se o webhook o devolver (hoje devolve só {"ok": true}).
+    // #12556: o link do post só existe se o webhook o devolver (contrato {"ok": true, "url", "id"}; resposta antiga sem url segue aceita).
     const postUrl = result && typeof result.postUrl === "string" && result.postUrl ? result.postUrl : null;
     // #13104: identidade do post no Circle (resposta da Admin API repassada), se veio.
     const postId = result && typeof result.postId === "number" ? result.postId : null;
@@ -715,7 +715,7 @@ export async function publishCircleStackCycle(
       ...(postSlug ? { post_slug: postSlug } : {}),
     };
     writeFileAtomic(statePath, JSON.stringify(confirmed, null, 2));
-    return { publishedAt, forced: blockReason !== null, postUrl };
+    return { publishedAt, forced: blockReason !== null, postUrl, postId };
   } finally {
     release();
   }
@@ -1426,7 +1426,7 @@ ${rendered.markdown}
   // rede e não pode deixar o ciclo em "unknown".
   assertStackWebhookConfig(webhookUrl, key);
 
-  const { publishedAt, postUrl } = await publishCircleStackCycle({
+  const { publishedAt, postUrl, postId } = await publishCircleStackCycle({
     statePath,
     cycle,
     title: rendered.title,
@@ -1435,7 +1435,7 @@ ${rendered.markdown}
     send: (p) => sendPost(webhookUrl, key, p),
   });
   console.log(`Publicado no Radar de Notícias Stack: ${rendered.title}`);
-  console.log(circleStackPostLinkLine(postUrl, rendered.title));
+  console.log(circleStackPostLinkLine(postUrl, rendered.title, postId));
 
   const closeRes = closeCircleStackNotifyIssues(cycle, publishedAt, ROOT, ghRun);
   if (closeRes.closed.length > 0) console.log(`Issue(s) de aviso do ciclo fechada(s): ${closeRes.closed.map((n) => `#${n}`).join(", ")}`);
