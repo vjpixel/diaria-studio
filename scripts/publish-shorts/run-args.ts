@@ -37,6 +37,7 @@ import {
 } from "./corte.ts";
 import { updatePublishedArgsError, runUpdatePublished } from "./update-published.ts";
 import { parseCorteGuidedMarkArg } from "../lib/diaria/corte-guided-instagram.ts";
+import { defaultCorteFirstFrameIo } from "../lib/diaria/corte-first-frame-cover.ts";
 
 /** #15312: `publishing.shorts.corte_via_timer` da config; `undefined` se não deu para ler (sem aviso, nunca erro). */
 function corteViaTimerFromConfig(): boolean | undefined {
@@ -165,7 +166,7 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
     }
     try {
       const corteViaTimerOpt = values["youtube-comment-file"] !== undefined ? { corteViaTimer: corteViaTimerFromConfig() } : {};
-      corte = prepareCorteRun({ ...corteViaTimerOpt, slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, readOnly: requireCorteAuth });
+      corte = prepareCorteRun({ ...corteViaTimerOpt, slug: corteSlug, dir: corteDir, values, positionalDate: aammdd, log: (l) => console.error(l), onRevoked: (r) => corteRevocations.push(r), unwatchedDirWarning: corteOutside?.warning, firstFrameCover: defaultCorteFirstFrameIo, readOnly: requireCorteAuth }); // #15442: capa do 1º frame
     } catch (e) {
       console.error(`publish-shorts: ${(e as Error).message}`);
       return 2;

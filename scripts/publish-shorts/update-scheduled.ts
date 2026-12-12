@@ -28,6 +28,7 @@ import {
 import { ROOT, horizontalRoteiroWarnings, verticalBioCtaFromHorizontal, readHorizontalVideoForShort } from "./_shared.ts";
 import { defaultGraphDeps, updateFacebookScheduledVideo } from "./facebook.ts";
 import { readShortCover } from "./run-checks.ts";
+import { firstFrameCoverForScheduledEntry, readCorteFirstFrameCovers } from "../lib/diaria/corte-first-frame-cover.ts";
 import { type CorteRevocation, restoreCorteAuthorizationAfterUpdate, corteRestoreBlockingFailures } from "./corte.ts";
 
 /** #11795: I/O do `--update-scheduled`, injetável nos testes. */
@@ -55,10 +56,11 @@ export interface UpdateScheduledResult {
 export async function executeScheduledUpdates(
   items: readonly ScheduledUpdateItem[],
   entries: readonly ShortPublishedEntry[],
-  cover: Buffer | null,
+  cover: Buffer | null | ((destination: string) => Buffer | null),
   deps: UpdateScheduledDeps,
 ): Promise<UpdateScheduledResult[]> {
   const results: UpdateScheduledResult[] = [];
+  const coverFor = (d: string): Buffer | null => (typeof cover === "function" ? cover(d) : cover);
   for (const item of items) {
     if (item.action === "skip") continue;
     if (item.action === "buffer_edit") {
@@ -70,13 +72,13 @@ export async function executeScheduledUpdates(
     try {
       let coverRecord: ShortCoverRecord | null = null;
       if (item.action === "update_youtube") {
-        const r = await deps.youtube(item.videoId, { title: item.title, description: item.description, thumbnail: item.cover ? cover : null });
+        const r = await deps.youtube(item.videoId, { title: item.title, description: item.description, thumbnail: item.cover ? coverFor(item.destination) : null });
         // #12100: `vertical_feed: "manual"` no sucesso; #12459: o `studio_web` já
         // aplicado no Studio web (Passo B3a) é preservado, o `thumbnails.set`
         // não mexe na capa do feed de Shorts.
         coverRecord = keepStudioWebVerticalFeed(youtubeShortsCoverRecord(r.thumbnail), entry.cover);
       } else {
-        coverRecord = (await deps.facebook(item.slug, item.videoId, item.description, item.cover ? cover : null)).cover;
+        coverRecord = (await deps.facebook(item.slug, item.videoId, item.description, item.cover ? coverFor(item.destination) : null)).cover;
       }
       const warnings = coverRecord && !coverRecord.ok ? [`capa não trocada (${coverRecord.error}) — o texto foi trocado`] : [];
       const verticalWarning = item.action === "update_youtube" ? youtubeShortsVerticalCoverWarning(item.videoId, coverRecord) : null;
@@ -130,6 +132,13 @@ export async function runUpdateScheduled(input: {
     }
   }
   const cover = readShortCover(dir, (l) => console.error(l));
+  const firstFrameCovers = corte ? readCorteFirstFrameCovers(dir, cover.bytes, (l) => console.error(l)) : null;
+  const coverForEntry = (destination: string): Buffer | null | undefined => {
+    if (!firstFrameCovers) return undefined;
+    const e = input.published.entries.find((x) => x.destination === destination);
+    const r = firstFrameCoverForScheduledEntry(firstFrameCovers, { destination, entryVideoSha256: e?.video_sha256 ?? null });
+    return r === undefined ? undefined : r ? r.bytes : null;
+  };
   let items: ScheduledUpdateItem[];
   let known: Set<string>;
   try {
@@ -147,6 +156,16 @@ export async function runUpdateScheduled(input: {
     });
     // #15224: a troca de texto mantém a legenda própria do corte (senão voltaria à montada com título + gancho).
     if (corte?.captions) items = applyCorteCaptions(items, corte.captions, known);
+    // #15476 achado 3: corte com capa do 1º frame troca a capa de cada destino pela do vídeo DELE (sha256 do
+    // registro); sem capa válida para o destino, só o texto é trocado (nunca a capa de outra versão).
+    if (firstFrameCovers && firstFrameCovers.origin !== "manual") {
+      items = items.map((i) => {
+        if (i.action !== "update_youtube" && i.action !== "update_facebook") return i;
+        const c = coverForEntry(i.destination);
+        if (!c) console.error(`[aviso] ${i.destination}: sem capa do 1º frame do vídeo deste destino; a capa não é trocada (#15476)`);
+        return { ...i, cover: !!c };
+      });
+    }
   } catch (e) {
     console.error(`publish-shorts: ${(e as Error).message}`);
     return 2;
@@ -167,7 +186,7 @@ export async function runUpdateScheduled(input: {
   }
   const config = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8"));
   const { pages, apiVersion } = loadResolvedFacebookPages(ROOT, config);
-  const results = await executeScheduledUpdates(items, input.published.entries, cover.bytes, {
+  const results = await executeScheduledUpdates(items, input.published.entries, firstFrameCovers && firstFrameCovers.origin !== "manual" ? (d) => coverForEntry(d) ?? null : cover.bytes, {
     youtube: (videoId, u) => {
       const missing = missingYouTubeCredentials(process.env);
       if (missing.length) throw new Error(`faltam ${missing.join(", ")} no ambiente (rode scripts/youtube-oauth-setup.ts)`);

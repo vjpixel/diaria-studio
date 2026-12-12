@@ -47,6 +47,7 @@ import { persistShortEntry, readShortsRegistry } from "../lib/diaria/shorts-publ
 import { openSendingMarks, readShortsSending } from "../lib/diaria/shorts-sending-marker.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, rescheduleScheduledVideo } from "../lib/diaria/youtube-upload.ts";
 import { SHORT_COVER_FILE } from "../lib/diaria/short-cover.ts";
+import { dropFirstFrameSidecar, refreshCorteFirstFrameCovers, type CorteFirstFrameIo } from "../lib/diaria/corte-first-frame-cover.ts";
 import {
   CORTE_GUIDED_MARK_UNSCHEDULED,
   buildCorteGuidedSchedule,
@@ -117,6 +118,12 @@ export function prepareCorteRun(input: {
    * timer do corte); a rodada avisa. `undefined` = config não lida, sem aviso.
    */
   corteViaTimer?: boolean;
+  /**
+   * #15442: rodada sem `--cover` grava a capa do 1º frame de cada vídeo do
+   * corte (`corte-first-frame-cover.ts`). Ausente = não gera (os testes antigos
+   * e quem não quer ffmpeg); o CLI passa o I/O real.
+   */
+  firstFrameCover?: CorteFirstFrameIo;
 }): CorteSpec {
   const specPath = join(input.dir, CORTE_SPEC_FILE);
   const existing = existsSync(specPath) ? parseCorteSpec(readFileSync(specPath, "utf8"), specPath) : null;
@@ -188,10 +195,36 @@ export function prepareCorteRun(input: {
     mkdirSync(input.dir, { recursive: true });
     copyFileSync(coverSrc, join(input.dir, SHORT_COVER_FILE));
     input.log(`[ok] corte "${input.slug}": capa copiada para ${join(input.dir, SHORT_COVER_FILE)}`);
+    // #15442: o --cover explícito tem precedência sobre o 1º frame.
+    dropFirstFrameSidecar(input.dir, input.log);
+  } else if (input.firstFrameCover) {
+    const skip = firstFrameCoverSkipReason(spec, values);
+    if (skip) input.log(`[premissa] corte "${input.slug}": capa do 1º frame não gerada nesta rodada (${skip}) (#15442)`);
+    else refreshCorteFirstFrameCovers(input.firstFrameCover, { dir: input.dir, spec, log: input.log });
   }
   // #11912: só esta rodada trazendo conteúdo (capa, vídeo) confere contra o aprovado.
   if (coverSrc === null && values["video"] === undefined && values["video-for"] === undefined) return spec;
   return syncCorteAuthorizationWithContent(input.dir, nowIso, input);
+}
+
+/**
+ * Pure (#15442): por que esta rodada não gera a capa do 1º frame (`null` =
+ * gera). A capa entra na impressão digital do "pode publicar" (#11912):
+ * gerá-la num corte já autorizado (ou com a queda `plan`, que o
+ * `--update-scheduled` devolve conferindo o conteúdo) sem a rodada trazer
+ * vídeo novo mudaria o conteúdo aprovado por baixo. Com `--video`/`--video-for`
+ * o conteúdo já mudou e a conferência roda na mesma rodada. O `--from-drive`
+ * baixa o vídeo depois: a capa sai na rodada seguinte.
+ */
+export function firstFrameCoverSkipReason(
+  spec: Pick<CorteSpec, "publish_confirmed_at" | "publish_revoked_reason_kind">,
+  values: Record<string, string>,
+): string | null {
+  if (values["from-drive"] !== undefined) return "o --from-drive baixa o vídeo depois desta etapa; a capa sai na próxima rodada";
+  if (values["video"] !== undefined || values["video-for"] !== undefined) return null;
+  if (spec.publish_confirmed_at) return "o corte já tem \"pode publicar\": a capa aprovada não muda sem vídeo novo";
+  if (spec.publish_revoked_reason_kind === "plan") return "a autorização caiu só pelo plano e volta conferindo o conteúdo aprovado";
+  return null;
 }
 
 function revokeCorteAuthorization(
