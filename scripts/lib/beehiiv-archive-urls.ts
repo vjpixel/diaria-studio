@@ -53,9 +53,42 @@ const BLOCK_BOUNDARY_RE = /<\/?(?:p|li|ul|ol|td|tr|table|tbody|div|h[1-6]|blockq
  * ou título do item seguido de hífen e do link da fonte ("OpenAI adquire
  * Statsig - <a>OpenAI</a>", formato de 2025, caso real do #15183). O travessão
  * "—" fica de fora: é o separador do crédito de foto ("Cartagena — <a>").
+ *
+ * O rótulo curto aceita parênteses fechados ("Pesquisa (PDF):", #15375); um
+ * "(" solto antes do link segue de fora ("(<a>ganhe um mês</a>)").
  */
-const ITEM_LABEL_RE = /^[^.,;!?()]{1,40}:$/;
+const ITEM_LABEL_MAX = 40;
+const ITEM_LABEL_RE = /^[^.,;!?()]+(?:\([^.,;!?()]+\)[^.,;!?()]*)*:$/;
 const ITEM_SOURCE_SEPARATOR_RE = /\s[-–]$/;
+
+/**
+ * Formato de lista de 2025 (#15375): o título inteiro do item como rótulo,
+ * "UCLA desenvolve interface ... paralisados:<a>link</a>", com vírgula e
+ * aspas no título. Só vale DENTRO de um item de lista (`<li>`): num parágrafo
+ * corrido, "No fim do mês, a empresa esteve em três frentes: <a>" é citação
+ * (#15352). Ponto final, "!", "?" ou ";" seguido de espaço no meio = frase
+ * corrida, não título.
+ */
+const LONG_ITEM_LABEL_MAX = 200;
+const LONG_ITEM_LABEL_RE = /^[^\s(][^()]*:$/;
+const SENTENCE_BREAK_RE = /[.!?;]\s/;
+
+/** O `<a` em `at` está dentro de um `<li>` ainda aberto? */
+function isInsideListItem(html: string, at: number): boolean {
+  const before = html.slice(0, at);
+  let open = -1;
+  for (const m of before.matchAll(/<li\b/gi)) open = m.index!;
+  if (open < 0) return false;
+  return !/<\/li\s*>/i.test(before.slice(open));
+}
+
+function decodeTextEntities(s: string): string {
+  return s
+    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/&quot;|&#34;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
 
 /**
  * O `<a>` que começa em `anchorIndex` é o link do ITEM publicado (#15352)?
@@ -70,13 +103,17 @@ function isItemAnchor(html: string, anchorIndex: number, blockStart: number): bo
   const tagEnd = html.indexOf(">", anchorIndex);
   const openTag = html.slice(anchorIndex, tagEnd < 0 ? undefined : tagEnd + 1);
   if (/\bclass="[^"]*\bheadline\b/.test(openTag)) return true;
-  const text = html
-    .slice(blockStart, anchorIndex)
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;|&#160;/g, " ")
+  const text = decodeTextEntities(html.slice(blockStart, anchorIndex).replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
-  return text === "" || ITEM_LABEL_RE.test(text) || ITEM_SOURCE_SEPARATOR_RE.test(text);
+  if (text === "" || ITEM_SOURCE_SEPARATOR_RE.test(text)) return true;
+  if (text.length <= ITEM_LABEL_MAX && ITEM_LABEL_RE.test(text)) return true;
+  return (
+    text.length <= LONG_ITEM_LABEL_MAX &&
+    LONG_ITEM_LABEL_RE.test(text) &&
+    !SENTENCE_BREAK_RE.test(text) &&
+    isInsideListItem(html, anchorIndex)
+  );
 }
 
 /**
