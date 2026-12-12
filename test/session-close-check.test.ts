@@ -368,6 +368,25 @@ describe("#12307 session-close-check lista PRs pela REST, não pelo gh pr list (
   });
 });
 
+describe("#15437 PR da branch trocada por outra sessão no checkout compartilhado", () => {
+  const prOf = (branch: string) => (cmd: string, args: string[]): string => {
+    if (cmd === "git" && args[0] === "branch") return `${branch}\n`;
+    if (cmd === "gh" && args[1] !== "--paginate") return JSON.stringify([{ number: 15423, url: "u", headRefName: branch }]);
+    return cmd === "gh" ? "" : clean(cmd, args);
+  };
+  const withMain: SessionRecord = { ...session, worktrees: [{ path: "/repo" }] };
+  it("HEAD do principal em branch que não é a da sessão: PR vai pra foreign e não bloqueia", () => {
+    const result = checkSessionClose("/repo", withMain, [], prOf("site/produto-x"));
+    assert.ok(!result.pending.some(p => p.startsWith("PR aberta")), result.pending.join("\n"));
+    assert.ok(result.foreign.some(f => f.includes("#15423") && f.includes("site/produto-x")), result.foreign.join("\n"));
+  });
+  it("PR da branch registrada da própria sessão continua bloqueando", () => {
+    const result = checkSessionClose("/repo", withMain, [], prOf("feature/own"));
+    assert.ok(result.pending.some(p => p.startsWith("PR aberta: #15423")), result.pending.join("\n"));
+    assert.deepEqual(result.foreign, []);
+  });
+});
+
 describe("#14743 sujeira criada durante a sessão por OUTRA sessão ativa não trava o encerramento", () => {
   // Cenário da issue: o checkout principal é /repo, esta sessão editou scripts/x.ts (beacon ativo), outra sessão
   // interativa ativa no mesmo checkout modificou platform.config.json depois da foto de início desta.
