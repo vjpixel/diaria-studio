@@ -315,6 +315,10 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
      `data/weekly/{cycle}/_internal/ln-feed-post-clarice-input.txt`, filtrar
      com `--source-text` e fechar com o guard do #12794
      (`weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-filtered ...`);
+     Clarice indisponível e o editor decidiu seguir sem ela: `--mark
+     --humanizador --clarice-skipped --reason "<motivo>"` no lugar do
+     `--clarice-filtered` (#15387), e o `AVISO:` que o `--check` imprimir vai
+     ao editor junto com o texto;
    - frase do vídeo (quando houver): Clarice sobre
      `{scratchpad}/ln-video-pitch-{cycle}.txt`, filtrada por
      `clarice-filter.ts`, com as sugestões aplicadas no mesmo arquivo;
