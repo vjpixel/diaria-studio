@@ -35,6 +35,10 @@ function makeFixture() {
   const repo = join(root, "repo");
   git(root, "init", "--bare", "-b", "master", remote);
   git(root, "init", "-b", "master", repo);
+  // #15407: o Git for Windows traz `core.autocrlf=true` no gitconfig do
+  // sistema; herdado, o checkout do worktree já sairia em CRLF e a fixture não
+  // reproduziria a sujeira só de EOL. Começa em `false`, como no Linux.
+  git(repo, "config", "core.autocrlf", "false");
   writeFileSync(join(repo, "a.txt"), "linha 1\nlinha 2\n");
   writeFileSync(join(repo, "b.txt"), "intacto\n");
   git(repo, "add", "a.txt", "b.txt");

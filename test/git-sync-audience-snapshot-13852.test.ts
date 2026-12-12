@@ -241,6 +241,10 @@ function setupRepos(): { tmp: string; local: string } {
   const origin = join(tmp, "origin");
   fs.mkdirSync(origin);
   git(origin, "init", "-q", "-b", "master");
+  // #15407: no Windows o Git traz `core.autocrlf=true` no gitconfig do sistema;
+  // herdado, o checkout do clone grava `\r\n` e as leituras que comparam com
+  // `\n` falham (só local, o CI Linux não tem a config). Fixar nos dois repos.
+  git(origin, "config", "core.autocrlf", "false");
   git(origin, "config", "user.email", "t@t");
   git(origin, "config", "user.name", "t");
   write(origin, PROFILE, "**subscribers ativos:** 1100\n");
@@ -251,7 +255,7 @@ function setupRepos(): { tmp: string; local: string } {
   write(origin, "docs/audience-history/2026-11-01.md", "**subscribers ativos:** 1000\n");
   git(origin, "add", ".");
   git(origin, "commit", "-qm", "1");
-  git(tmp, "clone", "-q", "origin", "local");
+  git(tmp, "clone", "-q", "-c", "core.autocrlf=false", "origin", "local");
   const local = join(tmp, "local");
   git(local, "config", "user.email", "t@t");
   git(local, "config", "user.name", "t");
