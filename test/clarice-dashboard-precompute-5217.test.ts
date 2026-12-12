@@ -1,7 +1,8 @@
 /**
  * test/clarice-dashboard-precompute-5217.test.ts (#5217)
  *
- * Cobertura do caminho de auth novo pro precompute horário:
+ * Cobertura do caminho de auth novo pro precompute do dashboard (horário no
+ * #5217; só 11:00 e 20:00 BRT desde o #15350):
  *  (1) Worker (`isAuthenticated`/rota `/`): Authorization: Bearer <AUTH_TOKEN>
  *      válido → autentica igual ao cookie; ausente/inválido → 401 (login
  *      page) como hoje, comportamento do cookie preservado.
