@@ -26,6 +26,11 @@
  * (`anuncios-ranking.ts`, Wilson/Poisson a 85%). Cada seção monta dentro de
  * `secaoFailSoft`: exceção ou fonte sem dado vira aviso só nela.
  *
+ * Dropdown de produto (#15444), ao lado do período: `?produto=<id>` filtra a
+ * página inteira para um produto (cards, funil, ranking), compondo com
+ * `periodo` e `fresh`. Filtra só o snapshot gravado; id desconhecido cai em
+ * "Todos" com aviso (`filtrarProdutos`).
+ *
  * `server.ts` só roteia. Os cálculos ficam no núcleo puro
  * `scripts/lib/anuncios-painel-core.ts`; a coleta em
  * `scripts/lib/anuncios-coleta.ts`; o snapshot em
@@ -49,11 +54,14 @@ import {
 import { buscarJanelaHotmart, coletarAnuncios, type FontesColeta } from "../lib/anuncios-coleta.ts";
 import {
   PERIODOS,
+  PRODUTO_TODOS,
   ROTULO_FONTE,
+  filtrarProdutos,
   fmtDiaHoraBrt,
   fontesUsadas,
   linhaDeFrescor,
   parsePeriodoId,
+  queryDoPainel,
   resumirProduto,
   type FaixaMeta,
   type PeriodoId,
@@ -331,8 +339,23 @@ export interface AnunciosView {
   snapshot: AnunciosSnapshot | null;
   snapshotAviso: string | null;
   periodo: PeriodoId;
+  /** `?produto=` cru da URL (#15444); ausente ou "todos" mostra todos. */
+  produto?: string | null;
   hoje: string;
   nota: string | null;
+}
+
+/**
+ * Dropdown de produto (#15444): formulário GET que leva o período junto, para
+ * a troca compor com ele. Troca de produto só navega para a mesma página sem
+ * `fresh`, logo nunca coleta. O `onchange` envia na hora; sem JS, o botão.
+ */
+function renderSeletorProduto(produtos: readonly ProdutoAnuncio[], selecionado: string | null, periodo: PeriodoId): string {
+  const opcoes = [
+    `<option value="${PRODUTO_TODOS}"${selecionado === null ? " selected" : ""}>Todos</option>`,
+    ...produtos.map((p) => `<option value="${escHtml(p.id)}"${p.id === selecionado ? " selected" : ""}>${escHtml(p.nome)}</option>`),
+  ].join("");
+  return `<form class="an-produto" method="get" action=""><input type="hidden" name="periodo" value="${escHtml(periodo)}" /><label for="an-produto-sel">Produto:</label> <select id="an-produto-sel" name="produto" onchange="this.form.submit()">${opcoes}</select> <noscript><button type="submit">Filtrar</button></noscript></form>`;
 }
 
 /** Monta o HTML completo da página. @pure (dado o `view`) */
@@ -343,31 +366,39 @@ export function renderAnunciosHtml(v: AnunciosView): string {
       `<section class="panel"><p class="hint" id="anuncios-nodata">Sem dados nesta sessão (<code>data/</code> ausente, sessão cloud). O painel lê <code>data/anuncios/</code> do servidor.</p></section>`,
     );
   } else {
-    const produtos = v.config?.produtos ?? [];
+    const todosProdutos = v.config?.produtos ?? [];
+    // Dropdown de produto (#15444): filtra a página inteira, só sobre o snapshot já coletado.
+    const filtro = filtrarProdutos(todosProdutos, v.produto);
+    const produtos = filtro.produtos;
     const fontes = fontesUsadas(produtos);
     const frescor = v.snapshot ? linhaDeFrescor(v.snapshot, fontes) : "nenhuma coleta gravada ainda";
-    const linkFresh = `?fresh=1&amp;periodo=${escHtml(v.periodo)}`;
+    const linkFresh = escHtml(queryDoPainel({ fresh: true, periodo: v.periodo, produto: filtro.selecionado }));
     blocos.push(
       `<div class="panel an-banner" role="status">Mostrando a última coleta salva: ${escHtml(frescor)}. Nenhuma chamada à Meta, à Hotmart ou ao Kit nesta abertura. <a href="${linkFresh}" class="an-fresh">Atualizar agora</a> busca ao vivo.</div>`,
     );
     if (v.nota) blocos.push(`<div class="panel an-nota" role="status">${escHtml(v.nota)}</div>`);
-    const avisos = [...v.configAvisos, ...(v.snapshotAviso ? [v.snapshotAviso] : []), ...avisosDeSecao(v.snapshot, fontes.filter((f) => f !== "anuncios"))];
+    const avisos = [
+      ...v.configAvisos,
+      ...(filtro.aviso ? [filtro.aviso] : []),
+      ...(v.snapshotAviso ? [v.snapshotAviso] : []),
+      ...avisosDeSecao(v.snapshot, fontes.filter((f) => f !== "anuncios")),
+    ];
     if (avisos.length) {
       blocos.push(`<div class="panel alert-banner an-avisos-topo" role="alert"><ul>${avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul></div>`);
     }
     const seletor = PERIODOS.map((p) =>
       p.id === v.periodo
         ? `<strong aria-current="true">${escHtml(p.rotulo)}</strong>`
-        : `<a href="?periodo=${escHtml(p.id)}">${escHtml(p.rotulo)}</a>`,
+        : `<a href="${escHtml(queryDoPainel({ periodo: p.id, produto: filtro.selecionado }))}">${escHtml(p.rotulo)}</a>`,
     ).join(" · ");
-    blocos.push(`<nav class="an-periodo" aria-label="Período">Período: ${seletor}</nav>`);
+    const seletorProduto = v.config ? renderSeletorProduto(todosProdutos, filtro.selecionado, v.periodo) : "";
+    blocos.push(`<div class="an-filtros"><nav class="an-periodo" aria-label="Período">Período: ${seletor}</nav>${seletorProduto}</div>`);
     if (!v.config) {
       blocos.push(`<section class="panel"><p class="hint">Sem produtos configurados.</p></section>`);
     } else if (!v.snapshot) {
       blocos.push(`<section class="panel"><p class="hint">Sem dados ainda: clique em "Atualizar agora" para a primeira coleta.</p></section>`);
     } else {
       const snap = v.snapshot;
-      const produtos = v.config.produtos;
       blocos.push(`<section class="an-cards">${produtos.map((p) => renderCard(resumirProduto(p, snap, v.periodo, v.hoje))).join("\n")}</section>`);
       blocos.push(
         secaoFailSoft("an-funil", "Funil por produto", () => {
@@ -398,7 +429,10 @@ export function renderAnunciosHtml(v: AnunciosView): string {
     .an-nota { margin-bottom: 0.75rem; }
     .an-avisos-topo { margin-bottom: 0.75rem; }
     .an-avisos-topo ul, .an-avisos { margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
-    .an-periodo { margin: 0.5rem 0 1rem; font-size: 0.9rem; }
+    .an-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem; margin: 0.5rem 0 1rem; }
+    .an-periodo { font-size: 0.9rem; }
+    .an-produto { font-size: 0.9rem; margin: 0; }
+    .an-produto select { font: inherit; max-width: 100%; }
     .an-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1rem; }
     .an-card { border-left-width: 6px; }
     .an-faixa-dentro { border-left-color: var(--status-ok); }
@@ -448,6 +482,8 @@ export interface AnunciosPageOptions {
   rootDir: string;
   fresh?: boolean;
   periodo?: string | null;
+  /** `?produto=` cru (#15444). */
+  produto?: string | null;
   agora?: Date;
   /** Injetável para teste; o default liga os clientes reais. */
   fontes?: (config: AnunciosConfig) => FontesColeta;
@@ -480,6 +516,7 @@ export async function buildAnunciosPage(opts: AnunciosPageOptions): Promise<stri
     snapshot: lido.snapshot,
     snapshotAviso: lido.aviso,
     periodo,
+    produto: opts.produto ?? null,
     hoje,
     nota,
   });
@@ -490,18 +527,20 @@ function sendPage(res: ServerResponse, status: number, html: string): void {
   res.end(html);
 }
 
-/** `GET /painel/anuncios[?periodo=hoje|7d|30d|teste][&fresh=1]`. */
+/** `GET /painel/anuncios[?periodo=hoje|7d|30d|teste][&produto=<id>|todos][&fresh=1]`. */
 export function handlePainelAnuncios(req: IncomingMessage, res: ServerResponse, rootDir: string): void {
   let fresh = false;
   let periodo: string | null = null;
+  let produto: string | null = null;
   try {
     const url = new URL(req.url ?? "/painel/anuncios", "http://localhost");
     fresh = url.searchParams.get("fresh") === "1";
     periodo = url.searchParams.get("periodo");
+    produto = url.searchParams.get("produto");
   } catch {
     // URL malformada: cai no default (mesmo padrão de dashboard-tokens.ts).
   }
-  buildAnunciosPage({ rootDir, fresh, periodo })
+  buildAnunciosPage({ rootDir, fresh, periodo, produto })
     .then((html) => sendPage(res, 200, html))
     .catch((e) => {
       sendPage(res, 500, `<!doctype html><html><body><h1>Painel de anúncios — erro</h1><p>${escHtml(e instanceof Error ? e.message : String(e))}</p></body></html>`);
