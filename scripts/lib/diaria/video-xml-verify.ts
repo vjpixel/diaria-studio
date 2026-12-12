@@ -707,6 +707,102 @@ export function softEdgeWarnings(edges: readonly EdgeFinding[], clock: (s: numbe
   return softEdges(edges).map((x) => `clipe ${x.clip}: ${x.edge === "in" ? "entrada" : "saída"} em ${clock(x.atS)} com ${x.db.toFixed(0)} dB fora: ${softReasonText(x, clock)} (#13194)`);
 }
 
+// ── Palavra transcrita perto da borda com SOM CORTADO (#13742) ─────────────
+
+/**
+ * #13742: na 261119 o verify-xml acusou 25 bordas com SOM CORTADO; em 22 havia
+ * palavra transcrita colada no corte (o tempo do Whisper cruzando a borda ou a
+ * menos de 0,3 s dela) e em 3 nenhuma palavra a 0,6 s do lado de fora (a mais
+ * perto a 5 e a 9 s): energia de ruído de fundo acima do limiar fixo do bruto.
+ * Nível sozinho não separa os dois casos (ruído de sala a -33 dBFS, como a fala
+ * baixa), então o veredito NÃO muda (#13194, decisão do editor de 15/11: borda
+ * duvidosa é fala cortada). Muda o relato: cada borda acusada sai com a palavra
+ * mais perto do lado de fora, e a sem palavra até `EDGE_WORD_NEAR_S` vira
+ * "provável ruído de fundo", para o editor ouvir essa primeiro.
+ *
+ * O raio é o teto da abertura do build (`CUT_EDGE_OPEN.maxS`): palavra mais
+ * longe que isso o build nem alcançaria.
+ */
+export const EDGE_WORD_NEAR_S = CUT_EDGE_OPEN.maxS;
+
+/** A palavra transcrita mais perto do lado de fora de uma borda, e a distância dela ao corte (0 quando o tempo dela cruza a borda). */
+export interface EdgeOutsideWord {
+  text: string;
+  start: number;
+  end: number;
+  gapS: number;
+}
+
+/**
+ * A palavra com alguma parte do lado de FORA da borda (`in`: começa antes do
+ * corte; `out`: termina depois dele) mais perto do corte. No empate, a 1ª da
+ * lista. Palavra vazia não conta. Puro.
+ */
+export function nearestOutsideWord(words: ReadonlyArray<EdgeWord>, edge: "in" | "out", atS: number): EdgeOutsideWord | null {
+  let best: EdgeOutsideWord | null = null;
+  for (const w of words) {
+    if (!w.text?.trim()) continue;
+    let gap: number;
+    if (edge === "in") {
+      if (!(w.start < atS)) continue;
+      gap = Math.max(0, atS - w.end);
+    } else {
+      if (!(w.end > atS)) continue;
+      gap = Math.max(0, w.start - atS);
+    }
+    if (!best || gap < best.gapS) best = { text: w.text.trim(), start: w.start, end: w.end, gapS: gap };
+  }
+  return best;
+}
+
+/** O relato de uma borda com SOM CORTADO (#13742): a palavra mais perto de fora e se ela some no raio (`noise`). */
+export interface CutEdgeWordNote {
+  clip: number;
+  edge: "in" | "out";
+  /** s globais do bruto. */
+  atS: number;
+  db: number;
+  /** A palavra mais perto do lado de fora, em qualquer distância; `null` quando não há nenhuma desse lado. */
+  word: EdgeOutsideWord | null;
+  /** Nenhuma palavra transcrita a `EDGE_WORD_NEAR_S` do lado de fora: provável ruído de fundo. O veredito continua SOM CORTADO. */
+  noise: boolean;
+}
+
+/**
+ * Uma nota por borda com SOM CORTADO (`cutIn`/`cutOut`), na ordem dos clipes.
+ * Sem palavra nenhuma na lista (transcript ausente), `null`: sem transcrição
+ * não dá para dizer que não há fala perto, e nenhuma borda vira "provável
+ * ruído" por falta de dado. `fullTranscript` (default `true`) diz se o
+ * `transcript.json` completo foi carregado: sem ele só há as palavras das
+ * janelas do cache de retranscrição, e uma borda fora delas não tem fala "por
+ * falta de dado", não por ser ruído; então `null` também.
+ */
+export function cutEdgeWordNotes(edges: readonly EdgeFinding[], words: ReadonlyArray<EdgeWord> | undefined, fullTranscript = true): CutEdgeWordNote[] | null {
+  if (!fullTranscript || !words?.some((w) => w.text?.trim())) return null;
+  const out: CutEdgeWordNote[] = [];
+  for (const e of edges) {
+    for (const edge of ["in", "out"] as const) {
+      if (!(edge === "in" ? e.cutIn : e.cutOut)) continue;
+      const atS = edge === "in" ? e.inS : e.outS;
+      const word = nearestOutsideWord(words, edge, atS);
+      out.push({ clip: e.clip, edge, atS, db: edge === "in" ? e.beforeDb : e.afterDb, word, noise: !word || word.gapS > EDGE_WORD_NEAR_S + 1e-9 });
+    }
+  }
+  return out;
+}
+
+/** Linha do relato de uma borda com SOM CORTADO (#13742). */
+export function cutEdgeWordNoteText(n: CutEdgeWordNote, clock: (s: number) => string): string {
+  const side = n.edge === "in" ? "entrada" : "saída";
+  const head = `clipe ${n.clip}: ${side} em ${clock(n.atS)} com ${n.db.toFixed(0)} dB fora`;
+  const where = (w: EdgeOutsideWord) => (w.gapS <= 1e-9 ? `"${w.text}" cruza o corte` : `"${w.text}" a ${w.gapS.toFixed(2)} s do lado de fora`);
+  if (n.noise) {
+    const nearest = n.word ? `; a mais perto, ${where(n.word)}` : "";
+    return `${head}: nenhuma palavra transcrita a ${EDGE_WORD_NEAR_S} s do lado de fora${nearest}: provável ruído de fundo, ouvir primeiro; segue SOM CORTADO (#13194, #13742)`;
+  }
+  return `${head}: palavra transcrita ${where(n.word!)}: provável fala cortada (#13742)`;
+}
+
 const edgeMark = (cut: boolean, soft: boolean, thr: number, aboveS: number, reason: SoftEdgeReason | undefined) =>
   cut
     ? ` ← SOM CORTADO (limiar ${thr.toFixed(0)} dB)`
