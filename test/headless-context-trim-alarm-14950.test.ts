@@ -57,17 +57,18 @@ describe("#14950 — achados de alarme do guard do 1º turno", () => {
   });
 
   it("1º turno acima do teto vira achado `teto`, família estado, alarm-acao", () => {
-    const f = firstTurnAlarmFindings(ctx({ tokens: 180_000 }), ok);
+    const over = OVERNIGHT_FIRST_TURN_CEILING + 10_000;
+    const f = firstTurnAlarmFindings(ctx({ tokens: over }), ok);
     assert.deepEqual(f.map((x) => x.fingerprint), [FP.ceiling]);
     assert.equal(f[0].check, FIRST_TURN_ALARM_CHECK);
     assert.equal(f[0].family, "estado");
     assert.ok(f[0].labels?.includes(ALARM_ACTION_LABEL));
-    assert.match(f[0].body, /180000/);
+    assert.match(f[0].body, new RegExp(String(over)));
   });
 
   it("o fingerprint não carrega o valor medido (uma issue só, noite após noite)", () => {
-    const a = firstTurnAlarmFindings(ctx({ tokens: 171_000 }), ok)[0];
-    const b = firstTurnAlarmFindings(ctx({ tokens: 250_000 }), ok)[0];
+    const a = firstTurnAlarmFindings(ctx({ tokens: OVERNIGHT_FIRST_TURN_CEILING + 1_000 }), ok)[0];
+    const b = firstTurnAlarmFindings(ctx({ tokens: OVERNIGHT_FIRST_TURN_CEILING + 80_000 }), ok)[0];
     assert.equal(a.fingerprint, b.fingerprint);
   });
 

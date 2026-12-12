@@ -522,6 +522,15 @@ export interface NightlyChainDeps {
    * `DEFAULT_DEPS` sempre liga.
    */
   reconcileFirstTurnAlarm?: (repoRootAbs: string, findings: AlarmFinding[], unmeasuredFingerprints: string[]) => string[];
+  /**
+   * CABEÇA do stdout persistido do overnight (#15362), de onde o guard do 1º
+   * turno lê o `system/init` e o 1º `assistant`. O `stdout` que o spawn
+   * devolve é só a cauda de 1 MiB (#10748): num overnight real (stream de
+   * vários MiB) a cauda não tem o 1º turno, e o guard media um turno qualquer
+   * do fim da sessão. Opcional: ausente, ou devolvendo "" (sem `data/`, sem
+   * arquivo), o guard usa o `stdout` em memória.
+   */
+  readOvernightStdoutHead?: (repoRootAbs: string) => string;
 }
 
 /** Nome da task no registro (`scripts/lib/scheduled-tasks.ts`) que dispara este runner. */
@@ -701,6 +710,19 @@ export function defaultCheckClaudeSignInStderr(repoRootAbs: string, phase: "revi
   });
 }
 
+/**
+ * Bytes lidos da cabeça do stdout persistido para o guard do 1º turno
+ * (#15362). O 1º `assistant` fica a ~13 KB do início (medido no stream de
+ * 12/12/2026, depois dos eventos de hook e do `system/init`); 1 MiB é folga
+ * para o init crescer com ferramentas e skills.
+ */
+export const FIRST_TURN_STDOUT_HEAD_BYTES = 1024 * 1024;
+
+/** Default de `readOvernightStdoutHead` (#15362): "" sem o arquivo. */
+export function defaultReadOvernightStdoutHead(repoRootAbs: string): string {
+  return readFileHead(join(repoRootAbs, "data", "overnight", ".nightly-chain-last-overnight.json"), FIRST_TURN_STDOUT_HEAD_BYTES);
+}
+
 /** Chama o hook do aviso de login sem deixar falha nenhuma derrubar a cadeia. */
 function reportSignInWarning(repoRootAbs: string, phase: "review" | "overnight", stderr: string | null | undefined, deps: NightlyChainDeps): void {
   if (!deps.checkClaudeSignInStderr) return;
@@ -746,7 +768,12 @@ export function defaultReconcileFirstTurnAlarm(
  * reconciliação vira linha no log, nunca derruba a cadeia.
  */
 function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFailed: boolean, deps: NightlyChainDeps): boolean {
-  const ctx = parseFirstTurnContext(stdout);
+  // Cabeça do arquivo, nunca a cauda em memória (#15362): ver `readOvernightStdoutHead`.
+  let head = "";
+  try {
+    head = deps.readOvernightStdoutHead?.(repoRootAbs) ?? "";
+  } catch { /* cai no stdout em memória */ }
+  const ctx = parseFirstTurnContext(head || stdout);
   deps.log(evaluateFirstTurnContext(ctx, OVERNIGHT_FIRST_TURN_CEILING, "overnight").line);
   const findings = firstTurnAlarmFindings(ctx, { ceiling: OVERNIGHT_FIRST_TURN_CEILING, sessionFailed });
   if (deps.reconcileFirstTurnAlarm) {
@@ -758,8 +785,8 @@ function reportFirstTurnContext(repoRootAbs: string, stdout: string, sessionFail
     }
   }
   // Só `conectores` e `plugins` mudam o exit: são regressão determinística
-  // do corte. `teto` só abre issue: mesmo calibrado (#14950, ~100-105k
-  // medidos, teto 130k), o 1º turno cresce com o SKILL.md do overnight sem
+  // do corte. `teto` só abre issue: mesmo calibrado (#15362, ~166k
+  // medidos, teto 195k), o 1º turno cresce com o SKILL.md do overnight sem
   // regressão nenhuma, e passar o teto ao exit 8 segue decisão à parte;
   // `sem-medicao` é falha do próprio guard, não custo.
   const exitFingerprints: readonly string[] = [FIRST_TURN_ALARM_FINGERPRINTS.connectors, FIRST_TURN_ALARM_FINGERPRINTS.plugins];
@@ -781,6 +808,7 @@ export const DEFAULT_DEPS: NightlyChainDeps = {
   describeAuthEvidence: (root, env) => formatClaudeAuthEvidence(collectClaudeAuthEvidence({ env, repoRootAbs: root })),
   checkClaudeSignInStderr: defaultCheckClaudeSignInStderr,
   reconcileFirstTurnAlarm: (root, findings, unmeasured) => defaultReconcileFirstTurnAlarm(root, findings, unmeasured),
+  readOvernightStdoutHead: defaultReadOvernightStdoutHead,
 };
 
 export function runReview(repoRootAbs: string, claudeBin: string, deps: NightlyChainDeps): ReviewOutcome {

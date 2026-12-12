@@ -184,13 +184,16 @@ export function parseFirstTurnContext(stdout: string): FirstTurnContext {
  * Teto do 1º turno do overnight agendado. O 1º turno = contexto fixo
  * (~72k depois do corte) + a expansão do `/diaria-overnight`.
  *
- * Calibrado com a medição real da cadeia (#14950): 104.546 tokens em
- * 07/12/2026 e 100.314 em 08/12/2026 (linha `overnight: contexto 1º turno=`
- * do `.nightly-chain.log`). 130k dá ~24% de folga sobre o maior valor medido;
- * sem o corte o fixo sobe ~42k e a soma (~145k) passa deste teto. Os 170k
- * anteriores eram estimados e não pegariam essa regressão.
+ * Recalibrado no #15362. Os 130k do #14950 saíram de 104.546 e 100.314
+ * tokens do `.nightly-chain.log`, mas o guard lia só a cauda de 1 MiB do
+ * stdout (#10748) e media um turno do FIM da sessão, não o 1º (as linhas
+ * daquelas noites têm `mcp=0 tools=?`: o `system/init` nem estava na cauda).
+ * Medido na cabeça do stream persistido, o 1º turno real foi 166.392
+ * (10/12/2026) e 166.863 (12/12/2026). 195k dá ~17% de folga sobre o maior;
+ * sem o corte de conectores/plugins o fixo sobe ~42k e a soma (~209k) passa
+ * deste teto.
  */
-export const OVERNIGHT_FIRST_TURN_CEILING = 130_000;
+export const OVERNIGHT_FIRST_TURN_CEILING = 195_000;
 
 export interface FirstTurnVerdict {
   ok: boolean;
@@ -292,7 +295,7 @@ export function firstTurnAlarmFindings(ctx: FirstTurnContext, opts: FirstTurnAla
         `[alarme] overnight agendado: 1º turno acima do teto de ${opts.ceiling} tokens`,
         `O 1º turno do overnight agendado usou ${ctx.tokens} tokens de contexto, acima do teto de ${opts.ceiling} (\`OVERNIGHT_FIRST_TURN_CEILING\`). ` +
           `mcp=${ctx.mcpServers.length} tools=${ctx.toolCount ?? "?"}. ` +
-          "Causas prováveis: o corte de conectores/plugins regrediu, o SKILL.md do `/diaria-overnight` cresceu, ou o teto (calibrado em ~100-105k medidos, #14950) precisa de nova calibração.",
+          "Causas prováveis: o corte de conectores/plugins regrediu, o SKILL.md do `/diaria-overnight` cresceu, ou o teto (calibrado em ~166k medidos na cabeça do stream, #15362) precisa de nova calibração.",
       ),
     );
   }
