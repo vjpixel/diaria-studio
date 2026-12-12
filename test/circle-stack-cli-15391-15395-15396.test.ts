@@ -38,6 +38,7 @@ import {
 import {
   SCHEDULED_CLI_SPEC,
   describeApprovalStackEmail,
+  stackEmailFromRecord,
   describeStackEmailCancel,
   resolveCyclePaths,
   runScheduledCircleStack,
@@ -327,6 +328,40 @@ describe("#15391: runCircleStackEmail no modo de aprovação", () => {
     assert.equal(k.created.length, 2);
     assert.equal(record(paths).broadcastId, 902);
     assert.equal(record(paths).selectionSha256, sha256Hex(edited));
+  });
+
+  it("#15424: o registro vira `pending` ANTES do DELETE; morte do processo ali não deixa `sent` de broadcast apagado", async () => {
+    const { root, paths, sha } = setupEmailRoot();
+    const k = kit();
+    await sendEmail(root, k.deps, friday, approveMode(friday, sha));
+    const edited = JSON.stringify(selection({ opening: "Outra abertura, 2ª aprovação." }), null, 2);
+    writeFileSync(paths.selectionPath, edited);
+    let diskAtDelete: string | null = null;
+    let dead = false;
+    const dying: Partial<StackEmailDeps> = {
+      ...k.deps,
+      // Simula a morte do processo no DELETE: nenhuma escrita posterior acontece.
+      writeFile: (p, c) => {
+        if (dead) throw new Error("processo morto");
+        writeFileSync(p, c);
+      },
+      deleteBroadcast: async () => {
+        diskAtDelete = readFileSync(paths.publishedPath, "utf8");
+        dead = true;
+        throw new Error("processo morto");
+      },
+    };
+    await assert.rejects(sendEmail(root, dying, friday, approveMode(friday, sha256Hex(edited))));
+    assert.equal(JSON.parse(diskAtDelete!).status, "pending");
+    // A leitura seguinte (task de segunda) nunca vê "já agendado" para o broadcast apagado.
+    assert.equal(stackEmailFromRecord({ dataRoot: root, publishMonday: MONDAY })?.kind, "incidente");
+  });
+
+  it("#15424: re-aprovação com a MESMA seleção depois do envio diz que saiu com esta seleção", () => {
+    const sunday = new Date("2026-12-13T12:00:00.000Z");
+    const o = { kind: "ja-enviado", broadcastId: 901, sendAt: SATURDAY_NOON_UTC, selectionSha256: "a".repeat(64) } as const;
+    assert.match(describeApprovalStackEmail(o, sunday, "a".repeat(64)), /já saiu com esta mesma seleção/);
+    assert.match(describeApprovalStackEmail(o, sunday, "b".repeat(64)), /vale só para o Circle/);
   });
 
   it("cancelamento do anterior que não se confirma: incidente, nada criado, registro do anterior intacto", async () => {

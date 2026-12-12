@@ -109,7 +109,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 export type StackEmailOutcome =
   | { kind: "enviado"; broadcastId: number; sendAt: string }
-  | { kind: "ja-enviado"; broadcastId: number; sendAt: string }
+  | { kind: "ja-enviado"; broadcastId: number; sendAt: string; selectionSha256?: string }
   | { kind: "recusado"; reason: string }
   | { kind: "cancelado"; reason: string }
   | { kind: "incidente"; reason: string }
@@ -127,7 +127,9 @@ export async function classifyStackEmailRun(run: () => Promise<StackEmailResult>
   try {
     const r = await run();
     if (r.kind === "enviado" || r.kind === "ja-enviado") {
-      return { kind: r.kind, broadcastId: r.record.broadcastId, sendAt: r.record.sendAt };
+      return r.kind === "ja-enviado"
+        ? { kind: r.kind, broadcastId: r.record.broadcastId, sendAt: r.record.sendAt, selectionSha256: r.record.selectionSha256 }
+        : { kind: r.kind, broadcastId: r.record.broadcastId, sendAt: r.record.sendAt };
     }
     return { kind: "incidente", reason: `resultado inesperado do publicador do e-mail: ${r.kind}` };
   } catch (err) {
@@ -151,11 +153,14 @@ export function stackEmailFromRecord(paths: Pick<CyclePaths, "dataRoot" | "publi
 }
 
 /** Pure (#15391): a linha do `--approve` sobre o e-mail aos apoiadores. */
-export function describeApprovalStackEmail(o: StackEmailOutcome, now: Date): string {
+export function describeApprovalStackEmail(o: StackEmailOutcome, now: Date, approvedSha256?: string): string {
   switch (o.kind) {
     case "enviado":
       return `E-mail aos apoiadores Clube+ (Kit) agendado para ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}).`;
     case "ja-enviado":
+      if (approvedSha256 !== undefined && o.selectionSha256 === approvedSha256 && Date.parse(o.sendAt) <= now.getTime()) {
+        return `E-mail aos apoiadores Clube+ (Kit) deste ciclo já saiu com esta mesma seleção em ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}). Nada a fazer.`;
+      }
       return Date.parse(o.sendAt) > now.getTime()
         ? `E-mail aos apoiadores Clube+ (Kit) já agendado com esta seleção para ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}). Nada a fazer.`
         : `E-mail aos apoiadores Clube+ (Kit) deste ciclo já saiu em ${formatStackEmailBrt(o.sendAt)} (broadcast ${o.broadcastId}): a seleção aprovada agora vale só para o Circle.`;
@@ -472,7 +477,7 @@ export async function runScheduledCircleStack(argv: string[], deps: ScheduledCir
     if (!deps.scheduleStackEmail) return 0;
     // #15391: o e-mail aos apoiadores sai no sábado 12:00 BRT (ou na hora, se a aprovação veio depois).
     const email = await deps.scheduleStackEmail(paths, res.sha256);
-    const line = describeApprovalStackEmail(email, now());
+    const line = describeApprovalStackEmail(email, now(), res.sha256);
     if (stackEmailNeedsAction(email)) {
       console.error(line);
       return 1;

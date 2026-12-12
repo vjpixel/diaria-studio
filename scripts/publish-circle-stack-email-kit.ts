@@ -591,11 +591,39 @@ async function sendLocked(
   // broadcast que segue agendado, com a seleção aprovada antes) e nada é criado.
   if (replacing && prior.kind === "sent") {
     const old = prior.record;
+    // Intenção gravada ANTES do DELETE (#15424): se o processo morrer entre o
+    // cancelamento e a gravação do novo registro, o disco já tem `pending` e a
+    // próxima leitura cai no estado ambíguo (incidente), nunca em "já agendado"
+    // para um broadcast apagado.
+    try {
+      deps.writeFile(
+        paths.publishedPath,
+        JSON.stringify(
+          { status: "pending", cycle: paths.cycle, attemptedAt: now().toISOString(), previous: priorRaw ?? undefined },
+          null,
+          2,
+        ) + "\n",
+      );
+    } catch (e) {
+      throw new StackEmailGuardError(
+        `não foi possível gravar o registro antes de cancelar o broadcast anterior (${(e as Error).message}) — ` +
+          `nada foi cancelado nem enviado; o broadcast ${old.broadcastId} segue agendado com a seleção anterior.`,
+      );
+    }
     const cancelError = await deleteBroadcastConfirmed(old.broadcastId, deps, kitConfig);
     if (cancelError !== null) {
+      // Cancelamento falho: o broadcast antigo pode seguir agendado, então
+      // devolve o `sent` antigo (a task de segunda continua lendo "já agendado").
+      let restored = true;
+      try {
+        deps.writeFile(paths.publishedPath, priorRaw ?? "");
+      } catch {
+        restored = false;
+      }
       throw new StackEmailIncidentError(
         `a seleção do ciclo ${paths.cycle} mudou e o e-mail agendado da seleção anterior (broadcast ${old.broadcastId}, ` +
           `${formatStackEmailBrt(old.sendAt)}) não pôde ser cancelado: ${cancelError}. Nenhum broadcast novo foi criado. ` +
+          (restored ? "" : "O registro ficou `pending` (restauração falhou): estado ambíguo até conferir. ") +
           "Confira no Kit (Broadcasts → Scheduled): se o anterior segue agendado, ele sai com a seleção anterior; " +
           "cancele-o no painel e aprove de novo.",
         old.broadcastId,
