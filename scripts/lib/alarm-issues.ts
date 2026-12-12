@@ -760,9 +760,13 @@ function reopenAlarmIssue(
   cwd: string,
   run: GhRunFn,
 ): AlarmIssueResult {
+  // #15404: o corpo da issue é o do achado que a ABRIU e nunca é reescrito.
+  // Sem o achado atual no comentário, quem lê a reabertura vê o motivo
+  // antigo (em #7478-#7481, a lacuna de 23/08-03/09) e diagnostica errado.
   const comment =
     `Achado voltou a reproduzir (fingerprint \`${finding.fingerprint}\`) — ` +
-    "reabrindo automaticamente em vez de tratar como registrado (#5978).";
+    "reabrindo automaticamente em vez de tratar como registrado (#5978).\n\n" +
+    `Achado atual (o corpo da issue pode ser de uma ocorrência anterior):\n\n${finding.body}`;
   const res = run(["issue", "reopen", String(issueNumber), "--comment", comment], cwd);
   if (res.status !== 0) {
     return {

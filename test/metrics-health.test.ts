@@ -9,7 +9,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { MetricDef, Janela } from "../scripts/lib/metrics/registry.ts";
-import { METRICAS } from "../scripts/lib/metrics/registry.ts";
+import { METRICAS, enumerarDiasInclusive } from "../scripts/lib/metrics/registry.ts";
 import type { Meta, MetaStatus } from "../scripts/lib/metrics/metas.ts";
 import {
   METRICS_HEALTH_THRESHOLDS,
@@ -34,8 +34,7 @@ import {
   type AlarmIssuesState,
 } from "../scripts/lib/alarm-issues.ts";
 import type { CapturaLogEntry } from "../scripts/lib/metrics/captura-log.ts";
-import { toMetricsHealthAlarmFinding } from "../scripts/check-metrics-health.ts";
-
+import { toMetricsHealthAlarmFinding, diasJanelaMetricsHealth } from "../scripts/check-metrics-health.ts";
 function janela(dia: string): Janela {
   return { de: dia, ate: dia, granularidade: "dia", fuso: "BRT" };
 }
@@ -743,5 +742,57 @@ describe("serieQuedaSemDiaCorrente (#10647)", () => {
     const depois = evaluateQueda(CONTAGEM_DEF, serie, dias);
     assert.equal(depois.finding, null);
     assert.equal(depois.skipMotivo, null);
+  });
+});
+
+// ─── #15404: lacuna histórica do captura-log fora da janela não reabre o alarme ──
+describe("#15404: lacuna histórica de 23/08-03/09 com captura recente ok não gera frescor", () => {
+  const ACQ = ["cadastros-dia", "cadastros-nao-pago-nao-reativacao-dia", "cadastros-organicos-dia", "cadastros-indeterminados-dia"];
+
+  /** Fixture no formato do `data/metrics/captura-log.jsonl` real do `300` em
+   *  12/12/2026: capturas diárias às 07:25 UTC desde 20/08, sem linha nenhuma
+   *  de 23/08 a 03/09 (lacuna que não vai ser preenchida) e 03/12 só com
+   *  linhas de falha (exit 1), recuperado pela captura de 04/12. */
+  function capturaLogReal(): CapturaLogEntry[] {
+    const out: CapturaLogEntry[] = [];
+    for (const dia of enumerarDiasInclusive("2026-08-20", "2026-12-12")) {
+      if (dia >= "2026-08-23" && dia <= "2026-09-03") continue;
+      const exit = dia === "2026-12-03" ? 1 : 0;
+      out.push({
+        captura_id: `kit-${dia}T07:25:09.000Z`,
+        captured_at: `${dia}T07:25:09.000Z`,
+        total_retornado_api: exit === 0 ? 1700 : 0,
+        novos_gravados: exit === 0 ? 5 : 0,
+        eventos_estado: 0,
+        exit,
+        origem_serie: "kit-vivo",
+      });
+    }
+    return out;
+  }
+
+  it("a janela de 12/12 tem 14 dias e não alcança a lacuna", () => {
+    const dias = diasJanelaMetricsHealth("2026-12-12", METRICS_HEALTH_THRESHOLDS.MIN_DIAS_SERIE);
+    assert.equal(dias.length, 14);
+    assert.equal(dias[0], "2026-11-29");
+    assert.equal(dias[dias.length - 1], "2026-12-12");
+  });
+
+  it("12/12 (rodada que reabriu #7478-#7481): nenhuma das 4 métricas de aquisição tem achado de frescor", () => {
+    const hoje = "2026-12-12";
+    const dias = diasJanelaMetricsHealth(hoje, METRICS_HEALTH_THRESHOLDS.MIN_DIAS_SERIE);
+    const log = capturaLogReal();
+    for (const id of ACQ) {
+      assert.equal(evaluateFrescorFromCapturaLog(id, dias, log, hoje), null, id);
+    }
+  });
+
+  it("a mesma fixture ainda acusa a lacuna quando a janela a alcança (o teste discrimina)", () => {
+    const hoje = "2026-09-05";
+    const dias = diasJanelaMetricsHealth(hoje, METRICS_HEALTH_THRESHOLDS.MIN_DIAS_SERIE);
+    const finding = evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLogReal(), hoje);
+    assert.ok(finding);
+    assert.match(finding!.motivo, /2026-08-23/);
+    assert.match(finding!.motivo, /2026-09-03/);
   });
 });
