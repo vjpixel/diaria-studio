@@ -68,8 +68,10 @@ describe("reconcile-site-sitemap parseReconcileArgs (#14128)", () => {
     }));
   it("--sitemap fora do default: home ao lado dele, sem varredura de landings", () => {
     const r = parseReconcileArgs(["--check", "--sitemap", "/tmp/x/sitemap.xml", "--pages-dir", "/tmp/x/p"]);
+    // A home é derivada com `path.join`, que usa o separador da plataforma: no Windows
+    // sai `\tmp\x\index.html`, o mesmo arquivo. O esperado passa pelo mesmo `join` (#15434).
     assert.deepEqual(r, {
-      check: true, pagesDir: "/tmp/x/p", sitemapPath: "/tmp/x/sitemap.xml", homePath: "/tmp/x/index.html", publicDir: null,
+      check: true, pagesDir: "/tmp/x/p", sitemapPath: "/tmp/x/sitemap.xml", homePath: join("/tmp/x", "index.html"), publicDir: null,
     });
   });
   it("--public-dir e --home explícitos vencem", () => {
