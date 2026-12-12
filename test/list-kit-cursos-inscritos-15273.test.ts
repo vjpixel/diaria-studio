@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   buildInscritosPayload,
@@ -179,7 +179,9 @@ describe("#15273 fetchKitCursosInscritos pela API v4 (fetch mockado)", () => {
 });
 
 describe("#15273 resolveInscritosOutPath (dado pessoal fora do git)", () => {
-  const root = join("/repo", "diaria-studio");
+  // resolve, não join: no Windows o código testado devolve o caminho com a
+  // letra do drive (C:\repo\...), e join("/repo") não a tem (#15426).
+  const root = resolve("/repo", "diaria-studio");
   it("aceita data/ e caminho fora do repo", () => {
     assert.equal(resolveInscritosOutPath("data/cursos/inscritos.json", root), join(root, "data", "cursos", "inscritos.json"));
     assert.equal(resolveInscritosOutPath("/tmp/x/inscritos.json", root), "/tmp/x/inscritos.json");
