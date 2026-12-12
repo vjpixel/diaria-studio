@@ -5,7 +5,8 @@
  * (insights por campanha e dia, com as ações do funil; e, para o ranking,
  * insights por anúncio, por posicionamento e a lista de anúncios), Hotmart (vendas pela rota autenticada
  * `GET /hotmart/vendas` do Worker `diaria-site`, a mesma do
- * `sync-hotmart-vendas.ts`) e Kit dos cursos (inscrições no formulário).
+ * `sync-hotmart-vendas.ts`) e Kit dos cursos (inscrições no formulário,
+ * separadas entre anúncio e orgânicas pela UTM, #15446).
  *
  * Só LEITURA, nas três: nenhuma chamada aqui escreve na Meta, na Hotmart ou
  * no Kit (o painel só sugere, fora de escopo da issue).
@@ -33,12 +34,15 @@ import type {
   MetaLinha,
   ResultadoColeta,
 } from "./anuncios-snapshot.ts";
+import { KIT_CRITERIO } from "./anuncios-snapshot.ts";
 import { brtDay } from "./shared/hotmart-abandono.ts";
 import { HOTMART_VENDAS_PATH, type VendaRecord } from "./shared/hotmart-vendas.ts";
 import { parseRespostaVendas, planejarJanelas } from "./hotmart-vendas-espelho.ts";
 import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
 import { POSICIONAMENTOS_PRINCIPAIS } from "./anuncios-ranking.ts";
+import { ORIGENS_META } from "./anuncios-painel-core.ts";
+import { extractFormSubscriberUtm, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -50,7 +54,9 @@ export const COLETA_DIAS_PADRAO = 30;
 export const COLETA_DIAS_MAX = 90;
 
 /** Inscrito como o endpoint de formulário do Kit devolve (só o que se lê aqui). */
-export interface KitInscritoBruto {
+export interface KitInscritoBruto extends KitFormSubscriberReferrer {
+  /** Id do inscrito no Kit (é por ele que a equipe é descontada, `kit.equipe_ids`). */
+  id?: number;
   email_address: string;
   added_at?: string | null;
   created_at?: string | null;
@@ -394,29 +400,77 @@ export async function coletarHotmart(
 // ── Kit ──────────────────────────────────────────────────────────────────
 
 /**
- * Inscrições por dia (Brasília) no formulário, sem quem tem a tag de equipe.
- * Usa `added_at` (entrada NESTE formulário); sem ele, `created_at`. @pure
+ * `utm_medium` de tráfego orgânico das redes da Meta: link da bio, post
+ * orgânico, compartilhamento (`scripts/lib/shared/utm-registry.ts`,
+ * `docs/utm-superficies-externas.md`). Com `utm_source=instagram` ou
+ * `facebook`, eles separam o perfil do anúncio. `nextags` NÃO entra: a coleta
+ * da própria aula (`ehMediumPago`, #15346) conta o chatbot como pago.
+ */
+export const MEDIUMS_ORGANICOS: ReadonlySet<string> = new Set([
+  "bio",
+  "organic",
+  "organico",
+  "orgânico",
+  "organic_social",
+  "social",
+  "comentario",
+  "share",
+  "referral",
+]);
+
+/**
+ * Origem de uma inscrição do form (#15446): `anuncio` quando a UTM que o Kit
+ * gravou (`referrer_utm_parameters`, com a query do `referrer` de reserva) tem
+ * `utm_source` da Meta (`meta`, `facebook`, `instagram`, `fb`, `ig`...; o
+ * mesmo conjunto do `src` da Hotmart) e um `utm_medium` que não é orgânico.
+ * Sem UTM, ou com outra origem (diar.ia.br, grupo, indicação), é `organica`.
+ * @pure
+ */
+export function origemDaInscricao(s: KitFormSubscriberReferrer): "anuncio" | "organica" {
+  const utm = extractFormSubscriberUtm(s);
+  const source = utm.utm_source?.trim().toLowerCase() ?? "";
+  if (!ORIGENS_META.has(source)) return "organica";
+  const medium = utm.utm_medium?.trim().toLowerCase() ?? "";
+  return MEDIUMS_ORGANICOS.has(medium) ? "organica" : "anuncio";
+}
+
+/** Quem é da equipe: e-mails da tag (`kit.tag_equipe_id`) e ids do Kit (`kit.equipe_ids`). */
+export interface EquipeKit {
+  emails: ReadonlySet<string>;
+  ids: ReadonlySet<number>;
+}
+
+/**
+ * Inscrições por dia (Brasília) no formulário, sem a equipe, separadas por
+ * origem (#15446): `inscricoes` são só as de anúncio (o resultado que entra
+ * no custo) e `organicas` o resto do form. Usa `added_at` (entrada NESTE
+ * formulário); sem ele, `created_at`. @pure
  */
 export function agregarInscricoes(
   formId: number,
   inscritos: readonly KitInscritoBruto[],
-  emailsEquipe: ReadonlySet<string>,
+  equipe: EquipeKit,
   periodo: { de: string; ate: string },
 ): { linhas: KitLinha[]; equipeDescontada: number } {
-  const porDia = new Map<string, number>();
+  const porDia = new Map<string, { inscricoes: number; organicas: number }>();
   let equipeDescontada = 0;
   for (const s of inscritos) {
     const quando = Date.parse(s.added_at ?? s.created_at ?? "");
     if (Number.isNaN(quando)) continue;
     const dia = brtDay(quando);
     if (dia < periodo.de || dia > periodo.ate) continue;
-    if (emailsEquipe.has(s.email_address.trim().toLowerCase())) {
+    if (equipe.emails.has(s.email_address.trim().toLowerCase()) || (typeof s.id === "number" && equipe.ids.has(s.id))) {
       equipeDescontada++;
       continue;
     }
-    porDia.set(dia, (porDia.get(dia) ?? 0) + 1);
+    const atual = porDia.get(dia) ?? { inscricoes: 0, organicas: 0 };
+    if (origemDaInscricao(s) === "anuncio") atual.inscricoes++;
+    else atual.organicas++;
+    porDia.set(dia, atual);
   }
-  const linhas = [...porDia.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([dia, inscricoes]) => ({ formId, dia, inscricoes }));
+  const linhas = [...porDia.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([dia, c]) => ({ formId, dia, inscricoes: c.inscricoes, organicas: c.organicas }));
   return { linhas, equipeDescontada };
 }
 
@@ -426,26 +480,28 @@ export async function coletarKit(
   periodo: { de: string; ate: string },
 ): Promise<ResultadoColeta<KitDados>> {
   const formularios = config.produtos.filter((p) => p.kit).map((p) => p.kit!);
-  if (formularios.length === 0) return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: [], equipeDescontada: 0 } };
+  const vazio: KitDados = { de: periodo.de, ate: periodo.ate, criterio: KIT_CRITERIO, linhas: [], equipeDescontada: 0 };
+  if (formularios.length === 0) return { ok: true, dados: vazio };
   if ("indisponivel" in fonte) return { ok: false, erro: fonte.indisponivel };
   try {
     const linhas: KitLinha[] = [];
     let equipeDescontada = 0;
     const tagsLidas = new Map<number, ReadonlySet<string>>();
     for (const f of formularios) {
-      let equipe: ReadonlySet<string> = new Set();
+      let emails: ReadonlySet<string> = new Set();
       if (f.tagEquipeId) {
         if (!tagsLidas.has(f.tagEquipeId)) {
-          const emails = await fonte.listarEmailsDaTag(f.tagEquipeId);
-          tagsLidas.set(f.tagEquipeId, new Set(emails.map((e) => e.trim().toLowerCase())));
+          const lidos = await fonte.listarEmailsDaTag(f.tagEquipeId);
+          tagsLidas.set(f.tagEquipeId, new Set(lidos.map((e) => e.trim().toLowerCase())));
         }
-        equipe = tagsLidas.get(f.tagEquipeId)!;
+        emails = tagsLidas.get(f.tagEquipeId)!;
       }
+      const equipe: EquipeKit = { emails, ids: new Set(f.equipeIds) };
       const r = agregarInscricoes(f.formId, await fonte.listarFormulario(f.formId), equipe, periodo);
       linhas.push(...r.linhas);
       equipeDescontada += r.equipeDescontada;
     }
-    return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas, equipeDescontada } };
+    return { ok: true, dados: { ...vazio, linhas, equipeDescontada } };
   } catch (e) {
     return { ok: false, erro: `Kit: ${e instanceof Error ? e.message : String(e)}` };
   }

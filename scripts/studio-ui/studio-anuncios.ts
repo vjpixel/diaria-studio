@@ -186,7 +186,7 @@ const ROTULO_FAIXA: Record<FaixaMeta, string> = {
   "sem-gasto": "sem gasto no período",
 };
 
-const ROTULO_RESULTADO = { venda_hotmart: "vendas (src=meta)", inscricao_kit: "inscrições" } as const;
+const ROTULO_RESULTADO = { venda_hotmart: "vendas (src=meta)", inscricao_kit: "inscrições de anúncio" } as const;
 const ROTULO_CUSTO = { venda_hotmart: "custo por venda", inscricao_kit: "custo por inscrição" } as const;
 
 function renderCard(r: ResumoProduto): string {
@@ -210,6 +210,9 @@ function renderCard(r: ResumoProduto): string {
   }
   const avisos = r.avisos.length ? `<ul class="an-avisos">${r.avisos.map((a) => `<li>${escHtml(a)}</li>`).join("")}</ul>` : "";
   const campanhas = r.campanhas.length ? `<p class="hint">Campanhas: ${r.campanhas.map(escHtml).join(", ")}</p>` : "";
+  const formKit = r.formKit
+    ? `<p class="hint an-form-kit">No formulário: ${INT.format(r.formKit.total)} inscrições no período, ${INT.format(r.formKit.anuncio)} de anúncio e ${INT.format(r.formKit.organicas)} orgânicas (fora do custo).</p>`
+    : "";
   return `<article class="panel an-card an-faixa-${r.faixa}" data-produto="${escHtml(p.id)}">
   <h2>${escHtml(p.nome)}</h2>
   <p class="hint">${escHtml(periodo)} · ${escHtml(meta)}</p>
@@ -219,7 +222,7 @@ function renderCard(r: ResumoProduto): string {
     <div><dt>${escHtml(ROTULO_CUSTO[p.resultado])}</dt><dd>${brl(r.custoPorResultado)}</dd></div>
   </dl>
   <p class="an-faixa">${escHtml(ROTULO_FAIXA[r.faixa])}</p>
-  ${teste}${campanhas}${avisos}
+  ${teste}${formKit}${campanhas}${avisos}
 </article>`;
 }
 
@@ -431,7 +434,7 @@ export function renderAnunciosHtml(v: AnunciosView): string {
   <main>
     <section class="panel">
       <h1>Anúncios dos produtos</h1>
-      <p class="hint">Gasto na Meta contra o resultado que vale (venda na Hotmart com origem Meta, ou inscrição no Kit sem a equipe). O custo por leitor da newsletter continua em <a href="/ads">Ads</a>. Configuração em <code>data/anuncios/produtos.json</code>.</p>
+      <p class="hint">Gasto na Meta contra o resultado que vale (venda na Hotmart com origem Meta, ou inscrição no Kit com origem de anúncio, sem a equipe). O custo por leitor da newsletter continua em <a href="/ads">Ads</a>. Configuração em <code>data/anuncios/produtos.json</code>.</p>
     </section>
     ${blocos.join("\n    ")}
   </main>
