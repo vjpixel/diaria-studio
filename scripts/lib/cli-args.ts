@@ -124,6 +124,11 @@ export interface CliSpec {
   numeric?: readonly string[];
   /** Texto de uso próprio; sem ele, `formatCliUsage` monta um a partir das listas. */
   usage?: string;
+  /**
+   * Exit code do argv inválido em `applyCliAction` (default 1, #12503). Os
+   * entrypoints da Stack usam 2, o código de "guard, nada rodou" deles (#15395).
+   */
+  errorExit?: 1 | 2;
 }
 
 export type CliAction =
@@ -144,7 +149,7 @@ export function formatCliUsage(spec: CliSpec): string {
     lines.push("", "Sem --dry-run roda o modo REAL (e-mail e/ou issues do alarme).");
   }
   lines.push(
-    "Flag desconhecida, argumento solto ou flag sem o valor esperado sai 1 sem rodar nada (#12503).",
+    `Flag desconhecida, argumento solto ou flag sem o valor esperado sai ${spec.errorExit ?? 1} sem rodar nada (#12503).`,
   );
   return lines.join("\n");
 }
@@ -222,7 +227,7 @@ export function resolveCliAction(argv: readonly string[], spec: CliSpec): CliAct
 /**
  * Lado de efeito de `resolveCliAction`, pro topo do `main()` de um alarme:
  * `help` imprime o uso e devolve 0; `error` imprime a mensagem + uso em stderr
- * e devolve 1; `run` devolve `null` (seguir). Não chama `process.exit` — o
+ * e devolve `spec.errorExit` (default 1); `run` devolve `null` (seguir). Não chama `process.exit` — o
  * caller decide (`return code` ou `process.exitCode = code; return`).
  */
 export function applyCliAction(
@@ -232,7 +237,7 @@ export function applyCliAction(
     out: (s) => console.log(s),
     err: (s) => console.error(s),
   },
-): 0 | 1 | null {
+): 0 | 1 | 2 | null {
   const action = resolveCliAction(argv, spec);
   if (action.kind === "run") return null;
   const usage = formatCliUsage(spec);
@@ -242,7 +247,7 @@ export function applyCliAction(
   }
   io.err(`[${spec.script}] ${action.message}`);
   io.err(usage);
-  return 1;
+  return spec.errorExit ?? 1;
 }
 
 /**

@@ -97,7 +97,8 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
 ## Guards (continuam valendo, não negociáveis)
 
 - **Stack:** o envio só sai pela task de segunda 06:00 com o ciclo aprovado,
-  ou com `/diaria-stack {M} --publish`, que esta skill nunca roda. A
+  ou com `/diaria-stack {M} --publish`, que esta skill nunca roda; o e-mail
+  aos apoiadores sai no sábado 12:00, agendado pela aprovação (#15391). A
   aprovação (`--approve`) só depois do sim do editor no gate consolidado, e
   nunca dentro de `/diaria-overnight`, `/diaria-develop` ou
   `/diaria-continuo` (guard de execução de `/diaria-stack`).
@@ -502,7 +503,12 @@ Com o "aprovar":
      semana a gravar em `data/social-schedule-rotation.jsonl`;
    - Stack: `npx tsx scripts/publish-circle-stack-scheduled.ts --approve --publish-monday {M}`
      (Passo 6 de `/diaria-stack`; com `scheduledRunPast: true`, não aprovar e
-     dizer que o ciclo só sai com `/diaria-stack {M} --publish`);
+     dizer que o ciclo só sai com `/diaria-stack {M} --publish`). A aprovação
+     também agenda o e-mail do Atualiza AI aos apoiadores Clube+ para o
+     sábado 12:00 BRT do ciclo, ou para daqui a 5 min se já passou (#15391):
+     guardar a linha "agendado para ..." para o Passo 8. Exit 1 com a
+     aprovação gravada = o e-mail não foi agendado; o motivo vai literal ao
+     Passo 8;
    - Claude em Dia: `npx tsx scripts/publish-claude-semanal-kit.ts --week {D} --send`
      (Passo 7 de `/diaria-claude-semanal`; a tabela de saídas dele vale
      inteira: exit 1 é incidente, mostrar ao editor e não reexecutar, e
@@ -537,7 +543,9 @@ Dia não é agendado (fica pendente com a prévia pronta, #15394).
 A skill termina aqui, com uma lista só:
 
 - **Feito:** retro agendada (horário de cada modo e canais), Stack aprovada
-  para segunda 06:00 (ou o motivo de não estar), Claude em Dia agendado
+  para segunda 06:00 (ou o motivo de não estar), e-mail do Atualiza AI aos
+  apoiadores Clube+ agendado (horário BRT e broadcast; ou o motivo de não
+  estar, #15391), Claude em Dia agendado
   (broadcast id, horário BRT, membros da tag, volume; ou `ja-enviado` da
   retomada), artigo do LinkedIn colado e
   auditado no rascunho **somente se executado com auditoria aceita**, link do Artifact.

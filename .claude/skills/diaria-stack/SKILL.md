@@ -16,7 +16,8 @@ dry-run para a próxima segunda e abre uma issue `bloqueio-execucao` avisando
 que a prévia está pronta. A task de segunda 06:00 BRT
 `Diaria-Circle-Stack-Weekly-Publish` (#11778) envia o ciclo, mas só se ele foi
 aprovado nesta skill (Passo 6), e manda e-mail ao editor com o resultado em
-todos os casos.
+todos os casos. O e-mail aos apoiadores Clube+ sai antes, no sábado 12:00
+BRT, agendado pela própria aprovação (#15391).
 
 Esta skill escreve o que faltava (decisão do editor de 22/10/2026 na #10904:
 o público da Stack é específico e o conteúdo é **próprio, diferente do
@@ -101,6 +102,20 @@ Item que o editor tira da semana vai para o campo `excluded` da seleção
 seção: assim ele não volta em "Outros destaques da semana" e sobrevive ao
 `--reselect`. Gravar o `title` (a entrada só por `url` não alcança "Outros
 destaques" depois que o item sai da seção).
+
+Comandos para não editar o JSON à mão (#15396, mesmas restrições do `--swap
+URL_SAI --with URL_ENTRA` do #14851: sem `--publish`, sem `--reselect`, uma
+mudança por vez):
+
+- `npx tsx scripts/publish-circle-stack.ts --publish-monday {AAMMDD} --remove URL`
+  tira o item, grava `{url, title}` em `excluded` e apaga a nota dele de
+  `circle-stack-copy.json` (senão o `--apply` do Passo 4 acusa nota órfã);
+- `npx tsx scripts/publish-circle-stack.ts --publish-monday {AAMMDD} --add URL --section lancamentos|radar|useMelhor`
+  acrescenta um candidato da semana no fim da seção, até o teto dela
+  (`DEFAULT_CAPS`; seção cheia pede `--swap`). O item entra sem `stackNote`:
+  voltar ao Passo 2.
+
+Os dois avisam quando a abertura escrita cita o item que mudou.
 
 Seleção com título sem sinal de português ainda não revisado (#11161) não
 impede esta skill de escrever; só bloqueia o `--publish` lá na frente.
@@ -240,9 +255,20 @@ que o envio agendado já passou e que o ciclo só sai com `/diaria-stack
 depois da aprovação a invalida (a task não envia e manda "Não enviado"):
 aprovar de novo. Desfazer: `--revoke --publish-monday {AAMMDD}`.
 
-Na segunda às 06:00 a task envia ao Circle, depois envia o mesmo post por
-e-mail aos apoiadores Clube+ pelo Kit (#12538, tag `kit_stack.audience_tag`,
-só com o ciclo aprovado, mesmo se o Circle falhar) e manda e-mail ao editor com o resultado:
+O mesmo `--approve` agenda o e-mail aos apoiadores Clube+ pelo Kit (#15391,
+#12538, tag `kit_stack.audience_tag`) para o **sábado 12:00 BRT** do ciclo, ou
+para daqui a 5 min se a aprovação veio depois desse horário, com a seleção
+aprovada e as mesmas travas do envio (conteúdo, audiência, releitura). A saída
+diz o horário ("agendado para DD/MM HH:MM BRT"); levar a linha ao editor.
+Re-aprovar com a seleção editada cancela o agendado (exclusão conferida) e
+recria; com o e-mail já saído, a nova seleção vale só para o Circle. O
+`--revoke` cancela o e-mail que ainda não saiu. E-mail recusado ou com
+incidente sai `exit 1` com a aprovação do Circle gravada: levar o motivo
+literal ao editor.
+
+Na segunda às 06:00 a task envia ao Circle (o e-mail já foi agendado na
+aprovação: ela só registra "já agendado", e envia ela mesma só se o ciclo não
+tiver registro do e-mail) e manda e-mail ao editor com o resultado:
 Publicado, Ambíguo (conferir no Radar), Falhou (erro literal) ou Não enviado
 (sem aprovação, fora da segunda ou trava da seleção). Ela nunca repete o envio
 nem usa `--force`.

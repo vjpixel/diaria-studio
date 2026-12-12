@@ -17,6 +17,10 @@
  *
  * Pure: nada de I/O. Recusa (lança `Error`) URL que sai ausente da seleção,
  * URL que entra já presente nela ou descartada no campo `excluded`.
+ *
+ * #15396: `--add URL --section lancamentos|radar|useMelhor` acrescenta sem
+ * tirar nada (respeitando o teto da seção) e `--remove URL` tira e grava em
+ * `excluded`; `dropStackCopyNote` limpa a nota órfã do `circle-stack-copy.json`.
  */
 
 import { normalizeUrl } from "./weekly-linkedin-clicks.ts";
@@ -113,4 +117,98 @@ export function swapCircleStackItem<S extends CircleStackSelection>(
     );
   }
   return { selection, section, index, removed, added, warnings };
+}
+
+/** #15396: seções em que o `--add` acrescenta (Destaques só mudam por `--swap`). */
+export const CIRCLE_STACK_ADD_SECTIONS = ["lancamentos", "useMelhor", "radar"] as const;
+export type CircleStackAddSection = (typeof CIRCLE_STACK_ADD_SECTIONS)[number];
+
+export function isCircleStackAddSection(s: string): s is CircleStackAddSection {
+  return (CIRCLE_STACK_ADD_SECTIONS as readonly string[]).includes(s);
+}
+
+/**
+ * Pure (#15396): acrescenta `incoming` no FIM da seção, marcado `manual: true`.
+ * Recusa (lança) URL já na seleção, URL descartada em `excluded` e seção já no
+ * teto (`caps`, os mesmos `DEFAULT_CAPS` da seleção automática): seção cheia
+ * troca por `--swap`. Avisa quando o item entra sem `stackNote`.
+ */
+export function addCircleStackItem<S extends CircleStackSelection>(
+  sel: S,
+  section: CircleStackAddSection,
+  incoming: CircleStackItem,
+  caps: Readonly<Record<CircleStackAddSection, number>>,
+): { selection: S; added: CircleStackItem; warnings: string[] } {
+  const already = findCircleStackItem(sel, incoming.url);
+  if (already) {
+    throw new Error(`--add (#15396): ${incoming.url} já está na seleção (${SECTION_LABEL[already.section]}) — URL não repete entre seções.`);
+  }
+  const inKey = normalizeUrl(incoming.url);
+  if ((sel.excluded ?? []).some((e) => typeof e.url === "string" && normalizeUrl(e.url) === inKey)) {
+    throw new Error(`--add (#15396): ${incoming.url} está no campo excluded da seleção (descartado pelo editor) — tire-o de lá antes de acrescentar.`);
+  }
+  const label = SECTION_LABEL[section];
+  const current = sel[section] ?? [];
+  if (current.length >= caps[section]) {
+    throw new Error(
+      `--add (#15396): ${label} já tem ${current.length} item(ns), o teto da seção (${caps[section]}) — use --swap URL_SAI --with URL_ENTRA.`,
+    );
+  }
+  const added: CircleStackItem = { ...incoming, manual: true };
+  const selection = { ...sel, [section]: [...current, added] } as S;
+  const warnings = [`Item acrescentado em ${label}: "${added.title}" (#15396).`];
+  if (!added.stackNote?.trim()) {
+    warnings.push(
+      `${label}: "${added.title}" entrou sem descrição (stackNote) — rode circle-stack-copy.ts --manifest e re-dispare o ` +
+        "stack-writer, depois --apply (#15396).",
+    );
+  }
+  return { selection, added, warnings };
+}
+
+/**
+ * Pure (#15396): tira o item `url` da seção onde está e o grava em `excluded`
+ * (com `url` e `title`, para sair também de "Outros destaques da semana", e o
+ * motivo em `note`). Recusa URL fora da seleção. Avisa quando a abertura escrita
+ * à mão cita o item (ou pode citar: destaque removido), como o `--swap`.
+ */
+export function removeCircleStackItem<S extends CircleStackSelection>(
+  sel: S,
+  url: string,
+): { selection: S; section: CircleStackSwapSection; removed: CircleStackItem; warnings: string[] } {
+  const where = findCircleStackItem(sel, url);
+  if (!where) {
+    throw new Error(`--remove (#15396): ${url} não está em nenhuma seção da seleção (Destaques, Lançamentos, Use melhor, Radar).`);
+  }
+  const { section, index } = where;
+  const removed = sel[section][index];
+  const excluded = [...(sel.excluded ?? []), { url: removed.url, title: removed.title, note: "removido com --remove (#15396)" }];
+  const selection = { ...sel, [section]: sel[section].filter((_, i) => i !== index), excluded } as S;
+  const label = SECTION_LABEL[section];
+  const warnings = [`Item removido de ${label}: "${removed.title}" (gravado em excluded, #15396).`];
+  const opening = typeof sel.opening === "string" ? sel.opening.trim() : "";
+  if (opening && (section === "destaques" || openingMentionsItem(opening, removed))) {
+    warnings.push(
+      `A abertura (campo opening) foi escrita com "${removed.title}" na seleção — confira e, se ela cita o item removido, ` +
+        "rode circle-stack-copy.ts --manifest e re-dispare o stack-writer (#15396).",
+    );
+  }
+  return { selection, section, removed, warnings };
+}
+
+/**
+ * Pure (#15396): tira de `circle-stack-copy.json` (texto do `stack-writer`) a
+ * nota do item `url`, para o `--apply` não recusar a nota órfã. Devolve o JSON
+ * novo, ou `null` quando não há nota desse item (nada a gravar). JSON ilegível
+ * lança: a cópia não é reescrita às cegas.
+ */
+export function dropStackCopyNote(copyRaw: string, url: string): string | null {
+  const parsed = JSON.parse(copyRaw) as { notes?: unknown };
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.notes)) return null;
+  const key = normalizeUrl(url);
+  const notes = parsed.notes.filter(
+    (n: unknown) => !(n && typeof n === "object" && typeof (n as { url?: unknown }).url === "string" && normalizeUrl((n as { url: string }).url) === key),
+  );
+  if (notes.length === parsed.notes.length) return null;
+  return JSON.stringify({ ...parsed, notes }, null, 2);
 }
