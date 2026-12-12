@@ -12,7 +12,9 @@ PAGO: em 27/08 01:23 uma sessao pediu `thinkingmachines/inkling:free` (que
 recusa chamada via API crua) e acabou cobrada em `z-ai/glm-5.2` sem o
 sufixo :free — 17 chamadas, 202.692 tokens, USD 0,459. Por isso o relatorio
 sinaliza toda linha cobrada num id que NAO termina em ":free" e nao esta na
-allowlist de modelos pagos intencionais.
+allowlist de modelos pagos intencionais (excecoes: rotas de assinatura,
+`stealth/*` e o roteador gratuito `openrouter/free` quando custo real e
+estimado sao 0, #15400).
 
 Nao instrumenta nada: le `session_model_usage` do state.db, que o proprio
 Hermes ja preenche (model, billing_provider, actual/estimated_cost_usd).
@@ -190,7 +192,8 @@ FREE_PROVIDERS = {"custom", "ollama"}
 LOCAL_MODEL_HINTS = ("qwen-64k", "qwen3.5", "gemma3", ":latest")
 
 
-def _is_leak(model: str, provider: str, actual_cost: float = 0.0) -> bool:
+def _is_leak(model: str, provider: str, actual_cost: float | None = None,
+             est_cost: float | None = None) -> bool:
     """True para id pago fora da allowlist (candidato a cobranca indevida).
 
     FAIL-CLOSED em provider desconhecido (finding P2 do review do PR #6446):
@@ -198,13 +201,18 @@ def _is_leak(model: str, provider: str, actual_cost: float = 0.0) -> bool:
     o oposto do proposito do detector. Agora provider ausente so escapa se o
     MODELO em si for comprovadamente gratuito/local; caso contrario, flag.
 
-    `actual_cost` (#15400) so pesa para FREE_ROUTER_MODELS: roteador gratuito
-    com custo real > 0 cobrou de fato e e vazamento; com custo 0, nao.
+    `actual_cost`/`est_cost` (#15400) so pesam para FREE_ROUTER_MODELS:
+    roteador gratuito com max(real, estimado) > 0 cobrou de fato e e
+    vazamento; com ambos 0, nao. Sem custo informado (`actual_cost=None`)
+    segue FAIL-CLOSED como o resto: quem nao sabe o custo nao pode afirmar
+    que o roteador foi gratuito.
     """
     if not model:
         return False
     if model in FREE_ROUTER_MODELS:
-        return (actual_cost or 0) > 0
+        if actual_cost is None:
+            return True
+        return max(actual_cost or 0, est_cost or 0) > 0
     if model.endswith(":free") or model in PAID_ALLOWLIST or model in SUBSCRIPTION_ROUTE_MODELS:
         return False
     # stealth/* rodou gratuito durante a janela de preview (ox-alpha, ate
@@ -256,7 +264,7 @@ def collect(days: int) -> list[dict]:
                 "tokens_out": tout or 0,
                 "custo_real": round(actual or 0, 6),
                 "custo_estimado": round(est or 0, 6),
-                "vazamento_pago": _is_leak(model, prov or "", actual or 0),
+                "vazamento_pago": _is_leak(model, prov or "", actual or 0, est or 0),
             }
         )
     return out
@@ -315,7 +323,9 @@ def collect_tick_composition(days: int) -> list[dict]:
         SELECT u.session_id,
                MIN(date(u.first_seen, 'unixepoch', 'localtime')) AS dia,
                u.model,
-               SUM(u.api_call_count)
+               SUM(u.api_call_count),
+               SUM(COALESCE(u.actual_cost_usd, 0)),
+               SUM(COALESCE(u.estimated_cost_usd, 0))
           FROM session_model_usage u
          WHERE u.first_seen > ?
            AND (u.session_id LIKE ? ESCAPE '\\' OR u.session_id LIKE ?)
@@ -327,7 +337,7 @@ def collect_tick_composition(days: int) -> list[dict]:
     con.close()
 
     ticks: dict[str, dict] = {}
-    for session_id, dia, model, calls in rows:
+    for session_id, dia, model, calls, actual, est in rows:
         model = model or "?"
         calls = calls or 0
         t = ticks.setdefault(
@@ -341,10 +351,11 @@ def collect_tick_composition(days: int) -> list[dict]:
             t["primary_calls"] += calls
         elif CONTINUO_LOCAL_FALLBACK_HINT in model:
             t["local_fallback_calls"] += calls
-        elif _is_leak(model, ""):
+        elif _is_leak(model, "", actual or 0, est or 0):
             # #10431: provider vazio = fail-closed do _is_leak (pago, a menos
-            # que :free/stealth/rota de assinatura/hint de modelo local) —
-            # esta query nao le billing_provider.
+            # que :free/stealth/rota de assinatura/hint de modelo local/
+            # roteador gratuito sem custo, #15400) — esta query nao le
+            # billing_provider.
             t["paid_fallback_calls"] += calls
         else:
             t["other_calls"] += calls
@@ -407,9 +418,11 @@ def render(rows: list[dict], days: int) -> None:
     leaks = [r for r in rows if r["vazamento_pago"]]
     if leaks:
         print(f"\n!! {len(leaks)} linha(s) cobradas em id PAGO fora da "
-              f"allowlist — total ${sum(x['custo_estimado'] for x in leaks):.4f}")
+              f"allowlist — total est ${sum(x['custo_estimado'] for x in leaks):.4f}"
+              f" / real ${sum(x['custo_real'] for x in leaks):.4f}")
         for r in leaks:
-            print(f"   {r['dia']}  {r['modelo']}  ${r['custo_estimado']:.4f}")
+            print(f"   {r['dia']}  {r['modelo']}  est ${r['custo_estimado']:.4f}"
+                  f"  real ${r['custo_real']:.4f}")
 
 
 def main() -> None:

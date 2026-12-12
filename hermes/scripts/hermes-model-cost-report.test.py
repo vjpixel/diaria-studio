@@ -18,6 +18,9 @@ Cobre:
   3. `_is_leak`/`vazamento_pago` continuam corretos (dependem só de
      `model`/`provider`, nunca tocaram `pedido`) — não é uma regressão
      por associação com o fix.
+  7. #15400: roteador gratuito `openrouter/free` (FREE_ROUTER_MODELS) só é
+     vazamento com custo real/estimado > 0; sem custo informado é
+     fail-closed; vale em `collect()` e em `collect_tick_composition()`.
 
 #6912 (01/09/2026): também cobre `collect_tick_composition` — o detector de
 degradação silenciosa POR TICK do job `continuo` (fallback local invisível
@@ -33,6 +36,7 @@ Uso: python3 hermes/scripts/hermes-model-cost-report.test.py
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import sqlite3
 import sys
@@ -356,9 +360,14 @@ def main() -> int:
         and "openrouter/free" not in mod.PAID_ALLOWLIST,
     )
     assert_true(
-        "#15400: _is_leak('openrouter/free', 'openrouter') -> False (custo real 0)",
-        mod._is_leak("openrouter/free", "openrouter") is False
-        and mod._is_leak("openrouter/free", "openrouter", 0.0) is False,
+        "#15400: _is_leak('openrouter/free', 'openrouter', 0.0) -> False (custo 0); sem custo informado -> fail-closed",
+        mod._is_leak("openrouter/free", "openrouter", 0.0) is False
+        and mod._is_leak("openrouter/free", "openrouter", 0.0, 0.0) is False
+        and mod._is_leak("openrouter/free", "openrouter") is True,
+    )
+    assert_true(
+        "#15400: estimado > 0 com real 0 tambem e vazamento no roteador gratuito",
+        mod._is_leak("openrouter/free", "openrouter", 0.0, 0.01) is True,
     )
     assert_true(
         "#15400: _is_leak('openrouter/free', 'openrouter', 0.01) -> True (roteador gratuito que COBROU e vazamento)",
@@ -384,14 +393,18 @@ def main() -> int:
         )
         con.execute(
             "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?)",
-            ("s-cobrou", "openrouter/free", "custom-cobrou", 1, 10, 10, 0.02, 0.02, now),
+            ("s-cobrou", "openrouter/free", "openrouter", 1, 10, 10, 0.02, 0.02, now - 86400 * 3),
         )
         con.commit()
         con.close()
+        old_db = mod.STATE_DB
         mod.STATE_DB = db_path
-        rows = mod.collect(days=1)
-        free_rows = [r for r in rows if r["provider"] == "openrouter"]
-        cobrou_rows = [r for r in rows if r["provider"] == "custom-cobrou"]
+        try:
+            rows = mod.collect(days=7)
+        finally:
+            mod.STATE_DB = old_db
+        free_rows = [r for r in rows if r["dia"] == dt.date.fromtimestamp(now).isoformat()]
+        cobrou_rows = [r for r in rows if r["dia"] != dt.date.fromtimestamp(now).isoformat()]
         assert_true(
             "#15400: collect() — linha 'openrouter/free' com custo 0 (cenario real da issue) -> vazamento_pago=False",
             len(free_rows) == 1 and free_rows[0]["vazamento_pago"] is False,
@@ -399,6 +412,36 @@ def main() -> int:
         assert_true(
             "#15400: collect() repassa o custo real — 'openrouter/free' com actual_cost > 0 -> vazamento_pago=True",
             len(cobrou_rows) == 1 and cobrou_rows[0]["vazamento_pago"] is True,
+        )
+    # tick do continuo com roteador gratuito: custo 0 -> other; custo > 0 -> paid
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(
+            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, "
+            "api_call_count INTEGER, input_tokens INTEGER, output_tokens INTEGER, "
+            "actual_cost_usd REAL, estimated_cost_usd REAL, first_seen REAL)"
+        )
+        now = time.time()
+        for sid, cost in (("gratis", 0.0), ("cobrou", 0.03)):
+            con.execute(
+                "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?)",
+                (f"hermes-cron-{mod.CONTINUO_JOB_ID}-{sid}", "openrouter/free",
+                 "openrouter", 2, 10, 10, cost, cost, now),
+            )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            ticks = {t["session_id"].rsplit("-", 1)[-1]: t
+                     for t in mod.collect_tick_composition(days=1)}
+        finally:
+            mod.STATE_DB = old_db
+        assert_true(
+            "#15400: collect_tick_composition — roteador gratuito sem custo vai para other_calls, com custo para paid_fallback_calls",
+            ticks["gratis"]["paid_fallback_calls"] == 0 and ticks["gratis"]["other_calls"] == 2
+            and ticks["cobrou"]["paid_fallback_calls"] == 2,
         )
     if FAILED:
         print(f"\n{FAILED} asserção(ões) falharam")

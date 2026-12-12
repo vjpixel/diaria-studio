@@ -236,7 +236,7 @@ try:
             # #6880: 'pedido' foi removido (artefato de JOIN com
             # sessions.model, fabricava substituicoes que nunca
             # aconteceram — foi isso que abriu o #6708 como falso P1).
-            print(f\"{r['dia']} {r['modelo']} est=\${r['custo_estimado']}\")
+            print(f\"{r['dia']} {r['modelo']} est=\${r['custo_estimado']} real=\${r['custo_real']}\")
 except Exception:
     print('__ERR__')" 2>/dev/null || echo "__ERR__")
 # #6771 (review do PR #7330): comparação por IGUALDADE não bastava. Com
