@@ -22,10 +22,20 @@
  * depois de um `kit-sync`), o script sai com erro (exit 2) em vez de voltar
  * ao automático em silêncio; `--reset-overrides` descarta todas.
  *
+ * `--order url1,url2,url3` (#15385) grava a ORDEM das manchetes do LinkedIn
+ * escolhida no gate (`overrides.order.linkedin`): as URLs têm que ser
+ * exatamente as do recorte linkedin atual, só em outra ordem. Reaplicada em
+ * toda re-rodada e no replay dos consumidores, então a re-seleção
+ * `select-linkedin-weekly.ts --shared-selection --require-approved` do Passo 7
+ * não volta à ordem por taxa. Como `--pick`/`--swap`, zera a aprovação; um
+ * `--pick`/`--swap` posterior que mude o conjunto do LinkedIn descarta a
+ * ordem gravada, com aviso.
+ *
  * Uso:
  *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD
  *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD --swap URL_SAI --with URL_ENTRA
  *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD --pick clicked|linkedin --urls url1,url2
+ *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD --order url1,url2,url3
  *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD --confirm-suggestions
  *   npx tsx scripts/weekly-shared-selection.ts --saturday AAMMDD --reset-overrides
  *
@@ -57,6 +67,7 @@ import {
   buildSharedSelection,
   clickAgeReport,
   isEligibleFor,
+  orderMismatch,
   sameSelection,
   selectionHash,
   validateOverrides,
@@ -142,14 +153,14 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
   const now = nowOverride ?? (values["now"] ? new Date(values["now"]) : new Date());
 
   const satDate = parseAAMMDD(saturday);
-  if (!satDate) fail(2, "Uso: weekly-shared-selection.ts --saturday AAMMDD [--swap URL --with URL] [--pick clicked|linkedin --urls u1,u2] [--confirm-suggestions] [--reset-overrides]");
+  if (!satDate) fail(2, "Uso: weekly-shared-selection.ts --saturday AAMMDD [--swap URL --with URL] [--pick clicked|linkedin --urls u1,u2] [--order u1,u2,u3] [--confirm-suggestions] [--reset-overrides]");
   if (satDate.getDay() !== 6) fail(2, `--saturday ${saturday} não é um sábado.`);
   const publishMonday = formatAAMMDD(addDays(satDate, 2));
   const resolution = resolveWeeklyLinkedinCycle(publishMonday);
   if (!resolution) fail(2, `não consegui resolver o ciclo da segunda ${publishMonday}.`);
   const { cycle, contentWindow } = resolution;
 
-  for (const f of ["swap", "with", "pick", "urls"]) {
+  for (const f of ["swap", "with", "pick", "urls", "order"]) {
     if (flags.has(f)) fail(2, `--${f} precisa de valor.`);
   }
   if (Boolean(values["swap"]) !== Boolean(values["with"])) fail(2, "--swap e --with andam juntos (URL que sai, URL que entra).");
@@ -168,7 +179,12 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
   const overrides: SharedOverrides = {
     picks: { ...base.picks },
     swaps: [...base.swaps],
+    ...(base.order && Object.keys(base.order).length > 0 ? { order: { ...base.order } } : {}),
   };
+  // #15385: ordem manual das manchetes do LinkedIn, validada contra o recorte no build.
+  const orderUrls = values["order"] ? values["order"].split(",").map((s) => s.trim()).filter(Boolean) : null;
+  if (values["order"] && (!orderUrls || orderUrls.length === 0)) fail(2, "--order precisa das URLs do LinkedIn na ordem escolhida.");
+  if (orderUrls) overrides.order = { ...(overrides.order ?? {}), linkedin: orderUrls };
   if (pickProduct) {
     overrides.picks[pickProduct] = values["urls"].split(",").map((s) => s.trim()).filter(Boolean);
   }
@@ -192,12 +208,13 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
   const candidates: WeeklyRankedCandidate[] = buildSharedCandidates(found, windowPosts);
 
   const confirm = flags.has("confirm-suggestions");
-  if (confirm && (pickProduct || values["swap"])) fail(2, "--confirm-suggestions roda sozinho (sem --pick/--swap): ele só grava o que o gate mostrou.");
+  if (confirm && (pickProduct || values["swap"] || orderUrls)) fail(2, "--confirm-suggestions roda sozinho (sem --pick/--swap/--order): ele só grava o que o gate mostrou.");
   if (confirm && (!previous || flags.has("reset-overrides"))) {
     fail(2, `--confirm-suggestions exige a seleção mostrada no gate em ${outPath} (sem --reset-overrides).`);
   }
 
   let core: ReturnType<typeof buildSharedSelection>;
+  const droppedOrder: string[] = [];
   try {
     // Replay (revisão da PR #13026): se já há decisão do editor gravada (ou é a
     // confirmação do gate), o ranking recalculado com essas MESMAS decisões tem
@@ -215,6 +232,20 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
             `Re-rode sem flags para ver a seleção nova e leve-a de novo ao gate, ou recomece com --reset-overrides.`,
         );
       }
+    }
+    // #15385: --pick/--swap novo que muda o conjunto do LinkedIn invalida a
+    // ordem gravada antes (ela só reordena). Descarta com aviso em vez de
+    // recusar a troca: o editor reordena de novo sobre a lista nova.
+    if ((pickProduct || values["swap"]) && !orderUrls && overrides.order) {
+      const probe = buildSharedSelection({ candidates, editionsFound: found.length, overrides: { ...overrides, order: undefined } });
+      for (const p of SHARED_PRODUCTS) {
+        const o = overrides.order[p];
+        if (o && orderMismatch(probe[p].urls, o)) {
+          delete overrides.order[p];
+          droppedOrder.push(`Ordem manual do ${p} descartada: a troca/escolha mudou a lista (agora [${probe[p].urls.join(", ")}]) — rode --order de novo se quiser outra ordem que a da taxa.`);
+        }
+      }
+      if (Object.keys(overrides.order).length === 0) delete overrides.order;
     }
     core = buildSharedSelection({ candidates, editionsFound: found.length, overrides });
     // --confirm-suggestions: o editor aprovou o gate vendo as sugestões; elas
@@ -248,7 +279,7 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
       warnings.push(`Sem dados de clique pra edição ${e.date} (sem post confirmado no cache Beehiiv/Kit) — rode kit-sync.ts e re-rode.`);
     }
   }
-  warnings.push(...age.warnings, ...core.clicked.warnings, ...core.linkedin.warnings);
+  warnings.push(...droppedOrder, ...age.warnings, ...core.clicked.warnings, ...core.linkedin.warnings);
   for (const p of SHARED_PRODUCTS) {
     const pending = core[p].pending;
     if (pending && pending.resolution === "suggestion") {
@@ -277,7 +308,7 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
     overrides,
     approved: confirm
       ? { hash: selectionHash(core), at: now.toISOString() }
-      : pickProduct || values["swap"] || flags.has("reset-overrides")
+      : pickProduct || values["swap"] || orderUrls || flags.has("reset-overrides")
         ? null
         : (previous?.approved ?? null),
     clicked: core.clicked,
@@ -319,7 +350,7 @@ export function main(rootDirOverride?: string, argv: string[] = process.argv.sli
   const titleOf = new Map(core.ranking.ranked.map((c) => [c.url, `${c.title} (${c.editionDate})`]));
   console.log(`OK: seleção compartilhada ${cycle} (sábado ${saturday}, segunda ${publishMonday}) → ${outPath}`);
   for (const p of SHARED_PRODUCTS) {
-    console.log(`\n${p} (${core[p].urls.length}/${core[p].slots}${core[p].manual ? ", com troca do gate" : ""}):`);
+    console.log(`\n${p} (${core[p].urls.length}/${core[p].slots}${core[p].manual ? ", com troca/ordem do gate" : ""}):`);
     core[p].urls.forEach((u, i) => console.log(`  ${i + 1}. ${titleOf.get(u) ?? u}`));
   }
   console.log("\nIdade do dado de clique:");
