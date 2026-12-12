@@ -23,8 +23,8 @@
  * inteira (teto de páginas) → incompleto: não registra, nem com um só match.
  */
 
-import { loadInstagramApiMaxSeconds, instagramReelsApiFit, loadShortsConfig, type ShortPublishedEntry } from "./short-video.ts";
-import { withCorteShortsOverrides, type CorteSpec } from "./short-corte.ts";
+import { instagramAuthorUsername, loadInstagramApiMaxSeconds, instagramReelsApiFit, loadShortsConfig, type ShortPublishedEntry } from "./short-video.ts";
+import { CORTE_TIMER_TASK, withCorteShortsOverrides, type CorteSpec } from "./short-corte.ts";
 
 /** Janela em torno do horário do corte em que o Reel agendado pode cair (o mesmo ±90 min do `--confirm-instagram`, #10978). */
 export const CORTE_GUIDED_IG_WINDOW_MS = 90 * 60_000;
@@ -57,6 +57,33 @@ export function corteInstagramGuidedReason(config: unknown, spec: Pick<CorteSpec
   const label = author === null ? "da diar.ia.br (env)" : `vinculada à página ${author}`;
   const fit = instagramReelsApiFit(durationSeconds, loadInstagramApiMaxSeconds(effective, author), label);
   return fit.fits ? null : fit.reason;
+}
+
+/**
+ * Pure (#15406): o `detail` do item `instagram` guiado no plano do corte. A
+ * autora e os collabs saem da config EFETIVA do corte (o preset da série grava
+ * `instagram_author_page`/`instagram_collaborators` no `corte.json`), nunca da
+ * rota fixa da edição (@diar.ia.br autora, `--confirm-instagram`). A rota é a
+ * do instagram.com (Programar conteúdo), não o Business Suite, que não enxerga
+ * a página da @vjpixel. O registro é do timer do corte (#15411): `--mark` só
+ * quando ele alarmar.
+ */
+export function corteGuidedInstagramDetail(input: {
+  reason: string;
+  hhmm: string;
+  authorPage: string | null;
+  collaborators: readonly string[];
+}): string {
+  const username = instagramAuthorUsername(input.authorPage);
+  const author = username ? `@${username}` : `a conta do Instagram da página ${input.authorPage}`;
+  const collabs = input.collaborators.filter((c) => c && c !== username).map((c) => `@${c}`);
+  const collabText = collabs.length ? `, com ${collabs.join(" e ")} em collab (Adicionar colaboradores)` : "";
+  return (
+    `${input.reason} — agende pelo instagram.com no Chrome (Passo 5 da /diaria-serie-vertical): ` +
+    `trocar para ${author} (autora)${collabText}, Criar > Postar com o arquivo comprimido do campo upload (até 10 MB), ` +
+    `proporção Original, Programar conteúdo para as ${input.hhmm} BRT (horário já chegado: postar na hora) e conferir em instagram.com/scheduled_content/. ` +
+    `O timer do corte (${CORTE_TIMER_TASK}) registra o Reel sozinho depois do horário; --mark instagram=URL só se ele alarmar`
+  );
 }
 
 export interface CorteGuidedCandidate {

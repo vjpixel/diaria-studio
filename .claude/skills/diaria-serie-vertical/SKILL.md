@@ -231,14 +231,30 @@ antes de contar com ele.
 ## Passo 5 — Instagram guiado (acima de 40 s)
 
 Só quando o item `instagram` do plano veio `guided`, e só na máquina Windows
-do editor (Claude in Chrome). Autora **@vjpixel** (a conta da automação de
-AULA e do Ads), com a @diar.ia.br em collab: o oposto da edição, que é feita
-pela @diar.ia.br. O `detail` do item guiado fala em @diar.ia.br autora e em
-`--confirm-instagram`: isso vale para a edição, não para a série; ignorar.
+do editor (Claude in Chrome). Autora e collabs saem do `instagram_author` e
+do `instagram_collab` do preset (hoje **@vjpixel**, a conta da automação de AULA e do Ads, com a
+@diar.ia.br em collab: o oposto da edição, que é feita pela @diar.ia.br). O
+`detail` do item guiado já traz a autora e os collabs do corte (#15406).
 O arquivo é a versão comprimida que o `--publish` gerou
-(`upload` do item, até 10 MB), nunca o original. Horário no futuro: agendar
-no Meta Business Suite para o horário do episódio; horário já chegado:
-postar no instagram.com. Legenda = a do `instagram` no `captionsFile`.
+(`upload` do item, `_internal/*-short-instagram-chrome.mp4`, até 10 MB),
+nunca o original. Legenda = a do `instagram` no `captionsFile`.
+
+A rota é o próprio **instagram.com**, não o Meta Business Suite: o Business
+Suite do Chrome do editor só enxerga o portfólio da diar.ia.br e a página
+vjpixel responde "conteúdo indisponível" (#15406). As duas contas ficam
+logadas no mesmo Chrome:
+
+1. Mais > Trocar de conta > a autora do preset (**vjpixel**).
+2. Criar > Postar > `file_upload` do arquivo comprimido.
+3. Proporção **Original** (o padrão corta em 1:1), Avançar duas vezes.
+4. Legenda; Adicionar colaboradores > `diar.ia.br` (os collabs do preset) >
+   Concluir.
+5. Horário no futuro: **Programar conteúdo** ligado > data e hora do
+   episódio (campos Hours/Minutes) > **Programar**. Horário já chegado:
+   Compartilhar na hora.
+6. Conferir em `instagram.com/scheduled_content/` (visão semanal; "Próxima
+   semana" para datas seguintes).
+
 Não há `--mark` manual: o timer registra sozinho depois do horário (#15411).
 O `Diaria-Shorts-Cortes` lê as mídias da conta autora e grava o único Reel
 com a legenda do corte a até 90 min do horário. Sem Reel 3 h depois, ou com
@@ -263,7 +279,11 @@ Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
 pendente), mais: comentário do YouTube a fixar no Studio, `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
-exports já existem).
+exports já existem). O Instagram guiado agendado não tem URL antes do
+horário: a linha dele fica "agendado no instagram.com, o timer registra
+depois das {horário}" (o `Diaria-Shorts-Cortes` grava o Reel sozinho,
+#15411). `--mark instagram=URL` só vem depois do horário, e só se o timer
+alarmar (nenhum Reel ou mais de um candidato).
 
 ## Fora do escopo
 
