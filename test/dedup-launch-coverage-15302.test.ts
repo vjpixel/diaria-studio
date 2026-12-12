@@ -126,6 +126,54 @@ describe("#15302 — hasUnmatchedFeatureTerms", () => {
   });
 });
 
+describe("#15351 — 1 termo com eco não apaga os termos sem eco", () => {
+  /** Lançamento da reprodução da issue (título do anúncio com "revisa e corrige código"). */
+  const SHIP_LAUNCH_15351: PastOfficialLaunch = {
+    url: "https://claude.com/resources/articles/introducing-claude-ship",
+    title: "Introducing Claude Ship: revisa e corrige código",
+    aammdd: "261125",
+  };
+
+  it("título misto (integração + GitLab sem eco, revisar + código com eco) só marca", () => {
+    const title = "Anthropic lança integração do Claude Ship com GitLab para revisar código";
+    assert.equal(hasUnmatchedFeatureTerms(title, SHIP_LAUNCH_15351, ["claude ship"]), true);
+    const m = findLaunchCoverage(
+      { url: "https://exame.com/ia/claude-ship-gitlab-revisar", title, summary: "" },
+      [SHIP_LAUNCH_15351],
+      "261212",
+    );
+    assert.ok(m, "o match continua existindo (vira marcação)");
+    assert.equal(m.removable, false);
+  });
+
+  it("título que só nomeia o produto e a plataforma nova (sem termo com eco) só marca", () => {
+    const m = findLaunchCoverage(
+      { url: "https://exame.com/ia/claude-ship-gitlab", title: "Anthropic lança Claude Ship com suporte a GitLab", summary: "" },
+      [SHIP_LAUNCH_15351],
+      "261212",
+    );
+    assert.ok(m);
+    assert.equal(m.removable, false);
+  });
+
+  it("nome capitalizado novo nunca entra na tolerância de 1 termo", () => {
+    assert.equal(
+      hasUnmatchedFeatureTerms("Claude Ship revisa, corrige e aprova pull requests no GitLab", SHIP_LAUNCH, ["claude ship"]),
+      true,
+    );
+  });
+
+  it("todo termo com eco segue removível", () => {
+    const m = findLaunchCoverage(
+      { url: "https://exame.com/ia/claude-ship-revisa", title: "Anthropic lança Claude Ship, que revisa e corrige código", summary: "" },
+      [SHIP_LAUNCH_15351],
+      "261212",
+    );
+    assert.ok(m);
+    assert.equal(m.removable, true);
+  });
+});
+
 describe("#15302 — dedup Pass-1g", () => {
   it("Google Tradutor e Google Vids ficam no pool marcados; Claude Ship sai", () => {
     const r = runDedup([TRADUTOR_ARTICLE, VIDS_ARTICLE, SHIP_ARTICLE], ALL);
