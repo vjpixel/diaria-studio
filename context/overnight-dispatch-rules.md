@@ -10,7 +10,7 @@ de o coordenador reproduzir o texto das regras a cada dispatch (#3453 Rec 4 /
 **Divisão subagente × coordenador (#14043).** Critérios e passos que só o
 coordenador executa vivem em `context/overnight-coordinator-rules.md`, com a
 MESMA numeração: os itens 15, 16, 17, 18, 21, 22, 24, 25, 26, 28 e 38 inteiros, o
-procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35 e 36.
+procedimento do item 33 e a parte do coordenador dos itens 9, 11, 32, 35, 36 e 39.
 O coordenador lê os dois arquivos; o subagente, só este. Uma citação "item N de
 `context/overnight-dispatch-rules.md`" com um desses números vale para o
 arquivo do coordenador. Os incidentes e medições que motivaram as regras estão
@@ -937,3 +937,22 @@ de cada comentário e marca o comentário de autor sem vínculo (item 30). `exit
 1` é falha de leitura: nunca tratar como "sem comentários". Para só os
 comentários em JSON, `gh issue view N --json comments` também funciona (não
 pede `projectCards`); o que quebra é a forma `--comments` em texto.
+
+## 39. Arquivo temporário só no scratchpad, nunca na árvore do checkout (#15379)
+
+Vale para todo subagente das rodadas, inclusive o revisor da Fase 1.5 (que
+roda sem `isolation: worktree`, com o cwd no checkout principal
+compartilhado). Cópia de versão antiga para comparar (`git show
+{sha}:{caminho} > ...`), saída de teste, rascunho de patch: tudo no
+scratchpad da sessão (o diretório da seção "Scratchpad Directory" do system
+prompt) ou em `/tmp`, nunca dentro da árvore do checkout, nem com nome
+"escondido" (`.tmp-*`). Na rodada 261212c o review 1.5b gravou
+`scripts/lib/.tmp-old-archive-15376.ts` no checkout principal; o guard de
+`rm` do item 20 barrou a limpeza e o arquivo ficou órfão. Para comparar sem
+arquivo nenhum, `git diff {sha} -- {caminho}` ou `git show {sha}:{caminho}`
+direto no stdout bastam. No próprio worktree a regra também vale: temporário
+na árvore acaba no `git add`.
+
+A parte do coordenador deste item (a proibição no prompt do revisor e a
+conferência `snapshot`/`check` do `git status`) está no
+item 39 de `context/overnight-coordinator-rules.md`.
