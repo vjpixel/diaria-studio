@@ -49,6 +49,7 @@ import {
   formatAcaoAdiadaMarker,
   formatDecisionMarker,
   formatExecutionBlockMarker,
+  ROUTE_AGENDADA_MARKER,
 } from "../scripts/lib/issue-decisions.ts";
 
 function baseInput(overrides: Partial<DesbloqueioIssueInput> = {}): DesbloqueioIssueInput {
@@ -1391,6 +1392,59 @@ describe("#15308 — teto de adiamentos: 3+ acao-adiada seguidos viram decisão 
     const c = classifyDesbloqueioCandidate(baseInput({ labels: [], comments: [blocoEm("2026-11-01"), ...tres], now }));
     assert.equal(c?.escopo, "sem-sinal");
     assert.equal(c?.status, "bloqueio-confirmado");
+  });
+});
+
+describe("#15337 — agendar no teto zera a contagem de adiamentos", () => {
+  const adiada = (pedidoEm: string) =>
+    formatAcaoAdiadaMarker({ pedido_em: pedidoEm, acao: "aprovar os textos", motivo: "agora não", sessao: "develop" });
+  const tres = [
+    adiada("2026-11-19T12:00:00Z"),
+    adiada("2026-11-27T12:00:00Z"),
+    adiada("2026-12-01T12:00:00Z"),
+  ];
+  // Comentário real de `route-issue.ts --track agendada` (`buildCommentBody`).
+  const rotaAgendada = `${formatRouteIssueMarker("agendada")}\n\nRoteado para **agendada** — aguardando a Bruna até 05/12.`;
+  // A data do agendamento já passou: o marcador no corpo não segura mais a issue.
+  const now = new Date("2026-12-11T00:00:00Z");
+  const bodyVencido = "<!-- aguardando-ate: 2026-12-05 -->\n\ncorpo";
+
+  it("o literal do marcador bate com formatRouteIssueMarker('agendada')", () => {
+    assert.equal(ROUTE_AGENDADA_MARKER, formatRouteIssueMarker("agendada"));
+  });
+
+  it("cenário da issue: 3 adiamentos + rota agendada com prazo vencido → precisa-pergunta, não decisao-destino", () => {
+    assert.equal(contarAdiamentosSeguidos([...tres, rotaAgendada]).seguidos, 0);
+    const c = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["develop-track"], body: bodyVencido, comments: [...tres, rotaAgendada], now }),
+    );
+    assert.equal(c?.track, "develop");
+    assert.equal(c?.adiamentosSeguidos, 0);
+    assert.equal(c?.status, "precisa-pergunta");
+  });
+
+  it("adiamentos depois da rota agendada voltam a contar (e o teto volta a valer)", () => {
+    const depois = [adiada("2026-12-06T12:00:00Z"), adiada("2026-12-07T12:00:00Z"), adiada("2026-12-08T12:00:00Z")];
+    assert.equal(contarAdiamentosSeguidos([...tres, rotaAgendada, depois[0]]).seguidos, 1);
+    const r = contarAdiamentosSeguidos([...tres, rotaAgendada, ...depois]);
+    assert.equal(r.seguidos, 3);
+    const c = classifyDesbloqueioCandidate(
+      baseInput({
+        labels: ["develop-track"],
+        body: bodyVencido,
+        comments: [...tres, rotaAgendada, ...depois],
+        // Cooldown do último adiamento (08/12) já vencido.
+        now: new Date("2026-12-20T00:00:00Z"),
+      }),
+    );
+    assert.equal(c?.status, "decisao-destino");
+  });
+
+  it("rota de outro track e marcador citado no meio do texto não zeram", () => {
+    const rotaDevelop = `${formatRouteIssueMarker("develop")}\n\nRoteado para **develop**.`;
+    assert.equal(contarAdiamentosSeguidos([...tres, rotaDevelop]).seguidos, 3);
+    const citacao = `o marcador ${formatRouteIssueMarker("agendada")} zera a contagem`;
+    assert.equal(contarAdiamentosSeguidos([...tres, citacao]).seguidos, 3);
   });
 });
 
