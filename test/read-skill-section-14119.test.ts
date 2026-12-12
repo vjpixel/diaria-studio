@@ -131,7 +131,7 @@ test('todo "Passo N de /diaria-X" citado no pacote tem linha na tabela', () => {
   const alias: Record<string, string> = { 'diaria-retro-semanal:passo-2a': 'diaria-retro-semanal:passo-2b' };
   const linkedinAt = (n: string) => (/^8[abc]$/.test(n) ? 'passo-8' : `passo-${n}`);
   const found: string[] = [];
-  const re = /Passos? (\d+[a-z]?)(?:(?: a |-)(\d+[a-z]?))?(?: e (\d+[a-z]?))? (?:de `?\/(diaria-(?:retro-semanal|linkedin-semanal|stack))`?|(?:da skill )?do LinkedIn)/g;
+  const re = /Passos? (\d+[a-z]?)(?:(?: a |-)(\d+[a-z]?))?(?: e (\d+[a-z]?))? (?:de `?\/(diaria-(?:retro-semanal|linkedin-semanal|stack|claude-semanal))`?|(?:da skill )?do LinkedIn)/g;
   for (const m of flat.matchAll(re)) {
     const skill = m[4] ?? 'diaria-linkedin-semanal';
     for (const n of [m[1], m[2], m[3]].filter(Boolean) as string[]) {
@@ -141,4 +141,34 @@ test('todo "Passo N de /diaria-X" citado no pacote tem linha na tabela', () => {
     }
   }
   assert.ok(found.length >= 15, `achou ${found.length} citações`);
+});
+
+// --- Claude em Dia no pacote (#15394) ---
+
+/** Trecho do pacote entre o título `## {start}` e o próximo `## `. */
+function pacoteSection(start: string): string {
+  const i = pacote.indexOf(`\n## ${start}`);
+  assert.ok(i >= 0, `seção "${start}" ausente no pacote`);
+  const j = pacote.indexOf('\n## ', i + 1);
+  return pacote.slice(i, j < 0 ? undefined : j);
+}
+
+test('pacote cita cada passo de /diaria-claude-semanal que orquestra (#15394)', () => {
+  const flat = pacote.replace(/\s+/g, ' ');
+  for (const n of ['1-2', '3', '4', '5', '6', '7']) {
+    assert.ok(flat.includes(`Passo${n.includes('-') ? 's' : ''} ${n} de \`/diaria-claude-semanal\``), `Passo ${n} de /diaria-claude-semanal não citado`);
+  }
+});
+
+test('pacote agenda o Claude em Dia só no pós-gate e nunca com --no-gates (#15394)', () => {
+  const send = 'publish-claude-semanal-kit.ts --week {D} --send';
+  const pos = pacoteSection('Passo 7');
+  assert.ok(pos.includes(send), 'Passo 7 do pacote sem o --send do Claude em Dia');
+  for (const pre of ['Passo 0', 'Passo 2', 'Passo 3', 'Passo 4', 'Passo 5', 'Passo 6']) {
+    assert.ok(!pacoteSection(pre).includes('--send'), `--send fora do pós-gate (${pre})`);
+  }
+  const noGates = pos.slice(pos.indexOf('Com `--no-gates`')).replace(/\s+/g, ' ');
+  assert.match(noGates, /Claude em Dia não é agendado/);
+  assert.match(pacoteSection('Passo 7').replace(/\s+/g, ' '), /a tabela de saídas dele vale inteira/);
+  assert.match(pacoteSection('Passo 6'), /claude-semanal-preview\.html/);
 });

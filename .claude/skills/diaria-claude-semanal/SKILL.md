@@ -29,7 +29,9 @@ com o Claude?** Decisões do editor em 27/11/2026 (#14329):
   `plano_gratuito`. Selo sem trecho, ou com trecho que não está no candidato,
   aparece como problema na prévia (Passo 5) e trava o `--send`. Regra:
   `context/selo-plano-gratuito.md`.
-- **Rotina própria,** fora do `/diaria-pacote-semanal`.
+- **Também no `/diaria-pacote-semanal`** (#15394): o pacote produz este
+  e-mail com os mesmos scripts e guards, no gate consolidado. Esta skill
+  segue como entrada isolada (retry, reagendamento, semana fora do pacote).
 - **Nunca pula semana.** Semana fraca completa com No dia a dia, Claude Code e
   Aprenda e, se faltar, amplia a coleta nas fontes oficiais. O gate não tem
   opção de pular.
@@ -77,7 +79,7 @@ página de release notes/changelog, pela página sem fragmento + dia de
 ## Guard de execução
 
 - O Passo 7 (agendamento) só roda com a aprovação do editor no gate do Passo 6
-  NESTA invocação. Nunca rodar o Passo 7 dentro de `/diaria-overnight`,
+  NESTA invocação (no pacote, o gate consolidado do Passo 6 dele). Nunca rodar o Passo 7 dentro de `/diaria-overnight`,
   `/diaria-continuo` ou `/diaria-develop`: rodadas autônomas podem mexer no
   código desta skill, nunca agendar o envio.
 - Passos 1 a 4 só leem fontes oficiais e gravam arquivos locais em
@@ -88,6 +90,7 @@ página de release notes/changelog, pela página sem fragmento + dia de
   conferir filtro, agendamento e `public: false` (#6582); sem as três
   confirmações ele é apagado.
 
+<!-- anchor: passo-1 -->
 ## Passo 1 — Coleta
 
 1. `npx tsx scripts/claude-semanal-collect.ts --week {AAMMDD}` — lê os feeds
@@ -153,6 +156,7 @@ página de release notes/changelog, pela página sem fragmento + dia de
    `changelog_to_resolve` depois do
    merge (página que não abriu) e o `banner`, se houver.
 
+<!-- anchor: passo-2 -->
 ## Passo 2 — Volume: nunca pular semana
 
 Se `volume.kind` for `abaixo` (menos de `min_items`, default 8), ampliar a
@@ -166,6 +170,7 @@ editor decidir o que acrescentar (nunca se ele quer pular). Volume fora de
 `min_items`..`max_items` é **aviso**, nunca bloqueio: aprovado no gate, o
 `--send` cria o broadcast assim mesmo e grava o volume no registro.
 
+<!-- anchor: passo-3 -->
 ## Passo 3 — Escrita (agente `claude-semanal-writer`)
 
 ```
@@ -177,6 +182,7 @@ Se o rascunho já existe (rodada anterior ou ajuste do editor), dizer isso no
 prompt para o agente preservar o que estiver bom. Resposta com `FALTAM: N`:
 voltar ao Passo 2 com a dica do agente e chamá-lo de novo.
 
+<!-- anchor: passo-4 -->
 ## Passo 4 — Humanizador e Clarice
 
 Igual à diária, sobre `02-draft.json` ({D}): este passo roda o humanizador e
@@ -216,6 +222,7 @@ chama a Clarice; nenhum script faz isso sozinho.
    humanizado e dizer no gate que a Clarice não revisou o e-mail (e por quê,
    do `{"failure"}` do stdout); nunca seguir em silêncio.
 
+<!-- anchor: passo-5 -->
 ## Passo 5 — Audiência e prévia
 
 1. Audiência (projeção do `apoio_nivel`, escrita no Kit só da tag):
@@ -246,6 +253,7 @@ chama a Clarice; nenhum script faz isso sozinho.
    na 2ª rodada da mesma semana, republicar no mesmo arquivo). Sem a ferramenta
    (sessão sem Artifact): mostrar o `.txt` no chat.
 
+<!-- anchor: passo-6 -->
 ## Passo 6 — Gate do editor
 
 Uma `AskUserQuestion` só, com a prévia (link do Artifact), o assunto, as 3
@@ -263,6 +271,7 @@ o horário configurado já passou e o envio sai daqui a pouco). Opções:
 Não há opção de pular a semana nem de não enviar (decisão do editor, #14329).
 Falha do `AskUserQuestion` = halt banner (#3938).
 
+<!-- anchor: passo-7 -->
 ## Passo 7 — Agendamento
 
 `npx tsx scripts/publish-claude-semanal-kit.ts --week {AAMMDD} --send`
