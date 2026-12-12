@@ -271,8 +271,15 @@ O objetivo é converter o máximo da fila em trabalho autônomo enquanto o edito
    pré-filtro específico pra herança: `gh issue view N --json labels` e
    conferir se a **label** citada como motivo da classificação herdada
    **ainda existe** na issue (motivo registrado só em marcador de comentário
-   exige reler o comentário, checagem 1 acima). Motivo batendo → aceitar a
-   herança sem reabrir as 4 checagens. Motivo NÃO batendo (label removida,
+   exige reler o comentário, checagem 1 acima). A label bater não basta
+   (#15380, caso 261212c): rodar também `npx tsx
+   scripts/check-inherited-block-stale.ts --plan {plan.json herdado}` (ou
+   `--issue N|owner/repo#N --since {data da classificação}`), que relê a
+   thread pelo REST. `exit 1` (comentário confiável posterior à
+   classificação) → reclassificar do zero; `exit 3` (não verificável) nunca
+   vale como herança válida, reclassificar também (com `--plan`, só as
+   issues com `verdict` `stale`/`unverifiable` no JSON). Motivo batendo e
+   `exit 0` → aceitar a herança sem reabrir as 4 checagens. Motivo NÃO batendo (label removida,
    nunca existiu de fato, ou o corpo mudou desde a classificação original) →
    tratar a issue como se estivesse sendo classificada agora pela primeira
    vez e rodar a verificação completa das 4 checagens acima — nunca propagar
