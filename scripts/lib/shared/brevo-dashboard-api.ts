@@ -24,8 +24,9 @@
  *     GET por campanha, o grosso do tráfego deste Worker) e `/v3/account`
  *     (créditos do plano, `fetchPlanCredits`): 100 RPH. **Este é o pool que
  *     de fato aperta** — ver `CAMPAIGNS_FETCH_LIMIT`/`fetchRecentCampaigns`
- *     acima e a task horária `Diaria-Clarice-Dashboard-Precompute` (#5217,
- *     ~44/100 RPH por execução morna, ver docs/clarice-dashboard-precompute-setup.md).
+ *     acima e as tasks `Diaria-Clarice-Dashboard-Precompute` (11:00 BRT) e
+ *     `-Noite` (20:00 BRT) — horária desde o #5217 até o #15350 (#15374);
+ *     custo por execução em docs/clarice-dashboard-precompute-setup.md.
  *
  * `mapLimit(5)` (ver a função logo abaixo) controla CONCORRÊNCIA (requests
  * simultâneas em voo), não TAXA (requests por hora) — são eixos diferentes;
@@ -318,8 +319,8 @@ export function resolveRecentStatsTtl(sentDate: string | null, nowMs = Date.now(
  * ao segundo). Justificativa: free-tier = 1000 writes/dia shared; queremos
  * margem confortável para o poll worker (votos em produção são P0).
  *
- * #7007: subindo de novo, 1800s → 4200s (70min) — o precompute horário
- * (interval 3600s) sempre achava o TTL de 30min vencido e refazia globalStats
+ * #7007: subindo de novo, 1800s → 4200s (70min) — o precompute, então
+ * horário (interval 3600s; só 11:00 e 20:00 BRT desde o #15350), sempre achava o TTL de 30min vencido e refazia globalStats
  * +linksStats de toda campanha <7d a cada execução (~57 chamadas, 57% do
  * orçamento de 100 req/hora da Brevo), causa raiz de 2 aborts do envio diário.
  * 70min dá margem sobre o intervalo de 60min do precompute mesmo com jitter.
