@@ -109,4 +109,4 @@ id = "72784da4ae39444481eb422ebac357c6"
 # `apoio-preferencias-diaria-15389` barra "1" com a config desligada).
 # Mostrar antes faria a pessoa desmarcar e continuar recebendo.
 [vars]
-PREF_DIARIA_ATIVA = "0"
+PREF_DIARIA_ATIVA = "1"

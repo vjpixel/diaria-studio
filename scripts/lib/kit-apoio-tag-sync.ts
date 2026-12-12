@@ -211,7 +211,7 @@ export async function runKitApoioTagSync(options: KitApoioTagSyncOptions): Promi
   if (options.optOutMode === "only") {
     if (!options.optOut) {
       desired = [];
-      log(`modo opt-out: preferências não lidas (piloto desligado), a tag deve ficar vazia.`);
+      log(`modo opt-out: preferências não lidas (opção desligada na config), a tag deve ficar vazia.`);
     } else {
       const { excluded } = await excludeOptedOut(desired, options.optOut.hashes);
       desired = excluded;
