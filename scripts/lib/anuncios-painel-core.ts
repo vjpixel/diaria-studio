@@ -86,18 +86,21 @@ export function classificarSrc(src: string | null): { origem: OrigemVenda; quebr
 }
 
 /** Faixa do custo por resultado contra a meta do produto. */
-export type FaixaMeta = "dentro" | "acima" | "teto" | "sem-meta" | "sem-dado";
+export type FaixaMeta = "dentro" | "acima" | "teto" | "sem-meta" | "sem-dado" | "sem-gasto";
 
 /**
  * - `dentro`: custo por resultado ≤ meta;
  * - `acima`: acima da meta, até o teto;
- * - `teto`: acima do teto.
+ * - `teto`: acima do teto;
+ * - `sem-gasto`: nada gasto no período (neutro: sem gasto não há custo a
+ *   julgar, e um resultado sem gasto não veio dos anúncios).
  * Sem resultado ainda, o gasto inteiro é o piso do custo do 1º resultado:
  * gasto acima do teto já é `teto`, acima da meta é `acima`, senão `dentro`
  * (cedo demais para reprovar). @pure
  */
 export function faixaDoCusto(gasto: number | null, resultados: number | null, metaCpr: number | null, tetoCpr: number | null): FaixaMeta {
   if (gasto === null || resultados === null) return "sem-dado";
+  if (gasto <= 0) return "sem-gasto";
   if (metaCpr === null) return "sem-meta";
   const teto = tetoCpr ?? metaCpr;
   const custo = resultados > 0 ? gasto / resultados : gasto;
@@ -153,7 +156,8 @@ function gastoNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: 
   return { gasto: Math.round(gasto * 100) / 100, campanhas: [...campanhas].sort() };
 }
 
-function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: { de: string; ate: string }): { n: number; srcQuebrado: number } | null {
+/** Resultados que valem do produto no período; `null` sem a fonte. @pure */
+export function resultadosNoPeriodo(produto: ProdutoAnuncio, snapshot: AnunciosSnapshot, p: { de: string; ate: string }): { n: number; srcQuebrado: number } | null {
   if (produto.hotmart) {
     const dados = snapshot.hotmart.dados;
     if (!dados) return null;
@@ -283,6 +287,7 @@ export const ROTULO_FONTE: Record<FonteAnuncios, string> = {
   meta: "dados da Meta",
   hotmart: "vendas da Hotmart",
   kit: "inscrições do Kit",
+  anuncios: "anúncios da Meta",
 };
 
 /**
@@ -298,9 +303,9 @@ export function linhaDeFrescor(snapshot: AnunciosSnapshot | null, fontes: readon
     .join(", ");
 }
 
-/** Fontes que os produtos configurados usam (a Meta sempre). @pure */
+/** Fontes que os produtos configurados usam (a Meta, por campanha e por anúncio, sempre). @pure */
 export function fontesUsadas(produtos: readonly ProdutoAnuncio[]): FonteAnuncios[] {
-  const out: FonteAnuncios[] = ["meta"];
+  const out: FonteAnuncios[] = ["meta", "anuncios"];
   if (produtos.some((p) => p.hotmart)) out.push("hotmart");
   if (produtos.some((p) => p.kit)) out.push("kit");
   return out;

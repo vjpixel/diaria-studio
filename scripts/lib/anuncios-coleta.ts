@@ -2,7 +2,8 @@
  * scripts/lib/anuncios-coleta.ts (#15349)
  *
  * Coleta ao vivo do painel de anúncios ("Atualizar agora", `?fresh=1`): Meta
- * (insights por campanha e dia), Hotmart (vendas pela rota autenticada
+ * (insights por campanha e dia, com as ações do funil; e, para o ranking,
+ * insights por anúncio, por posicionamento e a lista de anúncios), Hotmart (vendas pela rota autenticada
  * `GET /hotmart/vendas` do Worker `diaria-site`, a mesma do
  * `sync-hotmart-vendas.ts`) e Kit dos cursos (inscrições no formulário).
  *
@@ -21,6 +22,8 @@
  */
 import type { AnunciosConfig } from "./anuncios-produtos-config.ts";
 import type {
+  AnuncioLinha,
+  AnunciosDados,
   ColetaAnuncios,
   HotmartDados,
   HotmartLinha,
@@ -34,6 +37,8 @@ import { brtDay } from "./shared/hotmart-abandono.ts";
 import { HOTMART_VENDAS_PATH, type VendaRecord } from "./shared/hotmart-vendas.ts";
 import { parseRespostaVendas, planejarJanelas } from "./hotmart-vendas-espelho.ts";
 import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
+import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
+import { POSICIONAMENTOS_PRINCIPAIS } from "./anuncios-ranking.ts";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -86,6 +91,11 @@ export function periodoDeColeta(config: AnunciosConfig, hoje: string): { de: str
 
 // ── Meta ─────────────────────────────────────────────────────────────────
 
+interface MetaAcaoBruta {
+  action_type?: unknown;
+  value?: unknown;
+}
+
 interface MetaInsightsRow {
   campaign_id?: unknown;
   campaign_name?: unknown;
@@ -93,6 +103,7 @@ interface MetaInsightsRow {
   spend?: unknown;
   impressions?: unknown;
   inline_link_clicks?: unknown;
+  actions?: unknown;
 }
 
 function numero(v: unknown): number {
@@ -100,21 +111,45 @@ function numero(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Normaliza as linhas cruas de `act_{id}/insights` (level=campaign, time_increment=1). @pure */
-export function agregarInsightsMeta(rows: readonly MetaInsightsRow[]): MetaLinha[] {
+/**
+ * Converte o `actions` da Graph API (`[{ action_type, value }]`) no mapa que
+ * vai para o snapshot, só com os tipos que o funil e o ranking leem
+ * (`acaoGuardada`). `null` quando a linha não trouxe `actions`. @pure
+ */
+export function agregarAcoes(actions: unknown, extras: ReadonlySet<string> = new Set()): Record<string, number> | null {
+  if (!Array.isArray(actions)) return null;
+  const out: Record<string, number> = {};
+  for (const a of actions as MetaAcaoBruta[]) {
+    if (!a || typeof a.action_type !== "string" || !acaoGuardada(a.action_type, extras)) continue;
+    out[a.action_type] = (out[a.action_type] ?? 0) + numero(a.value);
+  }
+  return out;
+}
+
+/**
+ * Normaliza as linhas cruas de `act_{id}/insights` (level=campaign,
+ * time_increment=1). Linha sem nenhuma ação no dia vem sem `actions` da
+ * Graph API: vira `acoes: {}` quando a coleta pediu o campo (`comAcoes`),
+ * para o funil distinguir "zero" de "coleta antiga". @pure
+ */
+export function agregarInsightsMeta(rows: readonly MetaInsightsRow[], opts: { comAcoes?: boolean; extras?: ReadonlySet<string> } = {}): MetaLinha[] {
   const out: MetaLinha[] = [];
   for (const r of rows) {
     const campanhaId = typeof r.campaign_id === "string" ? r.campaign_id : typeof r.campaign_id === "number" ? String(r.campaign_id) : null;
     const dia = typeof r.date_start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.date_start) ? r.date_start : null;
     if (!campanhaId || !dia) continue;
-    out.push({
+    const linha: MetaLinha = {
       campanhaId,
       campanhaNome: typeof r.campaign_name === "string" ? r.campaign_name : "",
       dia,
       gasto: numero(r.spend),
       impressoes: numero(r.impressions),
       cliquesLink: numero(r.inline_link_clicks),
-    });
+    };
+    const acoes = agregarAcoes(r.actions, opts.extras);
+    if (acoes) linha.acoes = acoes;
+    else if (opts.comAcoes) linha.acoes = {};
+    out.push(linha);
   }
   return out;
 }
@@ -124,21 +159,20 @@ export function semToken(s: string, token: string): string {
   return token ? s.split(token).join("***") : s;
 }
 
-export async function coletarMeta(
-  fonte: FontesColeta["meta"],
-  periodo: { de: string; ate: string },
-): Promise<ResultadoColeta<MetaDados>> {
-  if ("indisponivel" in fonte) return { ok: false, erro: fonte.indisponivel };
-  const base = fonte.apiBase ?? metaGraphBase(META_ADS_GRAPH_VERSION);
-  const timeRange = encodeURIComponent(JSON.stringify({ since: periodo.de, until: periodo.ate }));
-  const fields = "campaign_id,campaign_name,spend,impressions,inline_link_clicks";
-  let url = `${base}/act_${fonte.contaId}/insights?level=campaign&time_increment=1&time_range=${timeRange}&fields=${fields}&limit=500`;
-  // Token no header, nunca na query (#7893); o `paging.next` não o reintroduz.
+type FonteMeta = Exclude<FontesColeta["meta"], Indisponivel>;
+
+/**
+ * GET paginado na Graph API (só leitura). Token no header, nunca na query
+ * (#7893); o `paging.next` não o reintroduz. Erro vira `{ ok: false }` com o
+ * token redigido.
+ */
+async function buscarPaginasMeta(fonte: FonteMeta, urlInicial: string, rotulo: string): Promise<{ ok: true; rows: any[] } | { ok: false; erro: string }> {
   const headers = { Authorization: `Bearer ${fonte.accessToken}` };
-  const rows: MetaInsightsRow[] = [];
+  const rows: any[] = [];
+  let url = urlInicial;
   for (let pagina = 1; ; pagina++) {
     if (pagina > META_INSIGHTS_MAX_PAGES) {
-      return { ok: false, erro: `Meta: mais de ${META_INSIGHTS_MAX_PAGES} páginas de insights; coleta abortada` };
+      return { ok: false, erro: `Meta: mais de ${META_INSIGHTS_MAX_PAGES} páginas de ${rotulo}; coleta abortada` };
     }
     let res: Response;
     let payload: any;
@@ -152,12 +186,130 @@ export async function coletarMeta(
       const msg = typeof payload?.error?.message === "string" ? payload.error.message : JSON.stringify(payload ?? null).slice(0, 200);
       return { ok: false, erro: semToken(`Meta: HTTP ${res.status} (${msg})`, fonte.accessToken) };
     }
-    if (Array.isArray(payload?.data)) rows.push(...(payload.data as MetaInsightsRow[]));
+    if (Array.isArray(payload?.data)) rows.push(...payload.data);
     const next = payload?.paging?.next;
     if (typeof next !== "string" || !next) break;
     url = next;
   }
-  return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: agregarInsightsMeta(rows) } };
+  return { ok: true, rows };
+}
+
+function baseMeta(fonte: FonteMeta): string {
+  return fonte.apiBase ?? metaGraphBase(META_ADS_GRAPH_VERSION);
+}
+
+function timeRange(periodo: { de: string; ate: string }): string {
+  return encodeURIComponent(JSON.stringify({ since: periodo.de, until: periodo.ate }));
+}
+
+export async function coletarMeta(
+  fonte: FontesColeta["meta"],
+  periodo: { de: string; ate: string },
+  extras: ReadonlySet<string> = new Set(),
+): Promise<ResultadoColeta<MetaDados>> {
+  if ("indisponivel" in fonte) return { ok: false, erro: fonte.indisponivel };
+  const fields = "campaign_id,campaign_name,spend,impressions,inline_link_clicks,actions";
+  const url = `${baseMeta(fonte)}/act_${fonte.contaId}/insights?level=campaign&time_increment=1&time_range=${timeRange(periodo)}&fields=${fields}&limit=500`;
+  const r = await buscarPaginasMeta(fonte, url, "insights");
+  if (!r.ok) return r;
+  return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: agregarInsightsMeta(r.rows, { comAcoes: true, extras }) } };
+}
+
+// ── Meta por anúncio (ranking) ───────────────────────────────────────────
+
+function idTexto(v: unknown): string | null {
+  return typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null;
+}
+
+/**
+ * Junta as três respostas da coleta por anúncio: insights sem quebra (gasto,
+ * frequência, ações), insights quebrados por posicionamento (impressões e
+ * cliques nos principais) e a lista de anúncios (status e miniatura). Só
+ * entra anúncio que aparece nos insights do período. @pure
+ */
+export function agregarAnunciosMeta(
+  totais: readonly any[],
+  porPosicionamento: readonly any[],
+  anuncios: readonly any[],
+  extras: ReadonlySet<string> = new Set(),
+): AnuncioLinha[] {
+  const principais = new Map<string, { impressoes: number; cliques: number }>();
+  for (const r of porPosicionamento) {
+    const id = idTexto(r?.ad_id);
+    if (!id) continue;
+    const pos = `${String(r.publisher_platform ?? "").toLowerCase()}:${String(r.platform_position ?? "").toLowerCase()}`;
+    if (!POSICIONAMENTOS_PRINCIPAIS.has(pos)) continue;
+    const atual = principais.get(id) ?? { impressoes: 0, cliques: 0 };
+    atual.impressoes += numero(r.impressions);
+    atual.cliques += numero(r.inline_link_clicks);
+    principais.set(id, atual);
+  }
+  const info = new Map<string, { status: string | null; miniatura: string | null }>();
+  for (const a of anuncios) {
+    const id = idTexto(a?.id);
+    if (!id) continue;
+    const thumb = a?.creative?.thumbnail_url;
+    info.set(id, {
+      status: typeof a.effective_status === "string" ? a.effective_status : null,
+      miniatura: typeof thumb === "string" && thumb.startsWith("https://") ? thumb : null,
+    });
+  }
+  const out: AnuncioLinha[] = [];
+  for (const r of totais) {
+    const anuncioId = idTexto(r?.ad_id);
+    const campanhaId = idTexto(r?.campaign_id);
+    if (!anuncioId || !campanhaId) continue;
+    const p = principais.get(anuncioId) ?? { impressoes: 0, cliques: 0 };
+    const i = info.get(anuncioId);
+    const freq = numero(r.frequency);
+    out.push({
+      anuncioId,
+      nome: typeof r.ad_name === "string" ? r.ad_name : anuncioId,
+      campanhaId,
+      campanhaNome: typeof r.campaign_name === "string" ? r.campaign_name : "",
+      status: i?.status ?? null,
+      miniatura: i?.miniatura ?? null,
+      gasto: numero(r.spend),
+      impressoes: numero(r.impressions),
+      cliquesLink: numero(r.inline_link_clicks),
+      frequencia: freq > 0 ? freq : null,
+      impressoesPrincipais: p.impressoes,
+      cliquesPrincipais: p.cliques,
+      acoes: agregarAcoes(r.actions, extras) ?? {},
+    });
+  }
+  return out;
+}
+
+/**
+ * Coleta por anúncio para o ranking: três GETs de leitura na mesma conta
+ * (insights `level=ad` sem quebra, insights `level=ad` por
+ * `publisher_platform,platform_position`, e `act_{id}/ads` para status e
+ * miniatura). Qualquer um falhando derruba só esta seção.
+ */
+export async function coletarAnunciosMeta(
+  fonte: FontesColeta["meta"],
+  periodo: { de: string; ate: string },
+  extras: ReadonlySet<string> = new Set(),
+): Promise<ResultadoColeta<AnunciosDados>> {
+  if ("indisponivel" in fonte) return { ok: false, erro: fonte.indisponivel };
+  const base = `${baseMeta(fonte)}/act_${fonte.contaId}`;
+  const tr = timeRange(periodo);
+  const totais = await buscarPaginasMeta(
+    fonte,
+    `${base}/insights?level=ad&time_range=${tr}&fields=ad_id,ad_name,campaign_id,campaign_name,spend,impressions,inline_link_clicks,frequency,actions&limit=500`,
+    "insights por anúncio",
+  );
+  if (!totais.ok) return totais;
+  const porPos = await buscarPaginasMeta(
+    fonte,
+    `${base}/insights?level=ad&time_range=${tr}&breakdowns=publisher_platform,platform_position&fields=ad_id,impressions,inline_link_clicks&limit=500`,
+    "insights por posicionamento",
+  );
+  if (!porPos.ok) return porPos;
+  const anuncios = await buscarPaginasMeta(fonte, `${base}/ads?fields=id,effective_status,creative%7Bthumbnail_url%7D&limit=500`, "anúncios");
+  if (!anuncios.ok) return anuncios;
+  return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: agregarAnunciosMeta(totais.rows, porPos.rows, anuncios.rows, extras) } };
 }
 
 // ── Hotmart ──────────────────────────────────────────────────────────────
@@ -301,7 +453,7 @@ export async function coletarKit(
 
 // ── orquestração ─────────────────────────────────────────────────────────
 
-/** Coleta as três fontes em paralelo. Nunca lança. */
+/** Coleta as fontes em paralelo (Meta por campanha e por anúncio, Hotmart, Kit). Nunca lança. */
 export async function coletarAnuncios(
   config: AnunciosConfig,
   fontes: FontesColeta,
@@ -309,12 +461,14 @@ export async function coletarAnuncios(
 ): Promise<ColetaAnuncios> {
   const periodo = periodoDeColeta(config, brtDay(agora.getTime()));
   const precisaHotmart = config.produtos.some((p) => p.hotmart);
-  const [meta, hotmart, kit] = await Promise.all([
-    coletarMeta(fontes.meta, periodo).catch((e): ResultadoColeta<MetaDados> => ({ ok: false, erro: `Meta: ${String(e)}` })),
+  const extras = acoesConfiguradas(config.produtos);
+  const [meta, hotmart, kit, anuncios] = await Promise.all([
+    coletarMeta(fontes.meta, periodo, extras).catch((e): ResultadoColeta<MetaDados> => ({ ok: false, erro: `Meta: ${String(e)}` })),
     precisaHotmart
       ? coletarHotmart(fontes.hotmart, periodo).catch((e): ResultadoColeta<HotmartDados> => ({ ok: false, erro: `Hotmart: ${String(e)}` }))
       : Promise.resolve<ResultadoColeta<HotmartDados>>({ ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: [] } }),
     coletarKit(fontes.kit, config, periodo).catch((e): ResultadoColeta<KitDados> => ({ ok: false, erro: `Kit: ${String(e)}` })),
+    coletarAnunciosMeta(fontes.meta, periodo, extras).catch((e): ResultadoColeta<AnunciosDados> => ({ ok: false, erro: `Meta (anúncios): ${String(e)}` })),
   ]);
-  return { meta, hotmart, kit };
+  return { meta, hotmart, kit, anuncios };
 }
