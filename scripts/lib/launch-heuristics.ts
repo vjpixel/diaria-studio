@@ -977,9 +977,14 @@ export function hasProductAvailabilitySignal(article: Article): boolean {
  * parceria e academia ficam de fora mesmo com verbo de lançamento ("Anthropic
  * opens Seoul office and announces new partnerships"): são anúncio, mas não
  * de produto que o leitor usa.
+ *
+ * #15344: só as formas conjugadas de "launch" (launches/launched). A forma nua
+ * é substantivo com frequência ("Behind the launch of Gemini 3") e, como
+ * verbo, aparece no plural de sujeito composto ("X and Y launch ... pilot"),
+ * que é justamente a construção de parceria.
  */
 const TITLE_LAUNCH_ANNOUNCEMENT_RE =
-  /^\s*(meet|say\s+hello\s+to|conhe[çc]a)\b|\b(launch(?:es|ed)?|unveil(?:s|ed)?|debut(?:s|ed)?|rolls?\s+out|rolling\s+out|now\s+(?:generally\s+)?available|(?:generally\s+)?available\s+(?:today|now)|lan[çc]a(?:m)?|chega(?:m)?\s+(?:ao|à|aos|às))\b/i;
+  /^\s*(meet|say\s+hello\s+to|conhe[çc]a)\b|\b(launch(?:es|ed)|unveil(?:s|ed)?|debut(?:s|ed)?|rolls?\s+out|rolling\s+out|now\s+(?:generally\s+)?available|(?:generally\s+)?available\s+(?:today|now)|lan[çc]a(?:m)?|chega(?:m)?\s+(?:ao|à|aos|às))\b/i;
 
 /**
  * "New {produto} features", "New ways to ...", "Novos recursos do ...": o
@@ -990,13 +995,29 @@ const TITLE_LAUNCH_ANNOUNCEMENT_RE =
 const TITLE_NEW_FEATURE_RE =
   /\bnew(?:est)?\s+(?:[^\s.:]+\s+){0,3}?(features?|models?|tools?|apps?|capabilit(?:y|ies)|agents?|integrations?|extensions?|plugins?|ways\s+to)\b|\bnov[oa]s?\s+(?:[^\s.:]+\s+){0,3}?(recursos?|fun[çc](?:ão|ões|ao|oes)|modelos?|ferramentas?|apps?|aplicativos?)\b/i;
 
+/**
+ * #15344: plural opcional em todos os substantivos ("AI challenges", "AI
+ * Summits" escapavam do singular) e piloto, regras e política, que são
+ * anúncio de programa ou de regulação, não de produto ("New rules for AI
+ * models in the EU" casava `TITLE_NEW_FEATURE_RE` pelo "models").
+ */
 const TITLE_NON_PRODUCT_NOUN_RE =
-  /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academy|academia|offices?|escrit[óo]rios?|partnerships?|parcerias?|alliance|alian[çc]a|fund|fundo|competition|challenge|summit|conference|event)\b/i;
+  /\b(program(?:me|a)?s?|grants?|fellowships?|scholarships?|bolsas?|academ(?:y|ies)|academias?|offices?|escrit[óo]rios?|partnerships?|parcerias?|alliances?|alian[çc]as?|funds?|fundos?|competitions?|challenges?|summits?|conferences?|events?|pilots?|pilotos?|rules?|regras?|polic(?:y|ies)|pol[íi]ticas?)\b/i;
+
+/**
+ * #15344 / #1759: expansão regional de produto que já existe ("Gemini is
+ * rolling out to more countries") é re-anúncio, não lançamento. "Now in the
+ * EU" (Muse) NÃO casa aqui: o critério é a forma "mais países/regiões", que
+ * descreve ampliação de algo já disponível.
+ */
+const TITLE_REGIONAL_EXPANSION_RE =
+  /\b(?:to|in|into|across)\s+(?:more|new|additional|other|\d+\+?(?:\s+(?:new|more))?)\s+(?:countries|regions|markets|languages|locales)\b|\b(?:para|em|a)\s+mais\s+(?:pa[íi]ses|regi[õo]es|mercados|idiomas)\b|\bnovos\s+pa[íi]ses\b/i;
 
 export function hasTitleLaunchAnnouncement(article: Article): boolean {
   const title = article.title ?? "";
   if (!title.trim()) return false;
   if (TITLE_NON_PRODUCT_NOUN_RE.test(title)) return false;
+  if (TITLE_REGIONAL_EXPANSION_RE.test(title)) return false;
   return TITLE_LAUNCH_ANNOUNCEMENT_RE.test(title) || TITLE_NEW_FEATURE_RE.test(title);
 }
 
