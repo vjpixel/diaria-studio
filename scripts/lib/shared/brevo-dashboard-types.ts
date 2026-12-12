@@ -178,6 +178,11 @@ export type {
 // req/hora da conta Brevo, e a causa raiz de 2 aborts do envio diário
 // (#6831, #7007). 70min dá margem (>60min) pro precompute reaproveitar o
 // cache do ciclo anterior mesmo com jitter do timer systemd.
+// #15350/#15374: a cadência horária acabou em 12/12/2026 — o precompute roda
+// só às 11:00 e às 20:00 BRT (Diaria-Clarice-Dashboard-Precompute e -Noite),
+// então o cache de 70min já venceu entre uma execução e outra e cada render
+// agendado tende a ser frio. A conta acima é o motivo histórico do valor; o
+// TTL segue servindo às visitas humanas próximas umas das outras.
 export const RECENT_STATS_TTL = 4200; // segundos (70min) — #2282, elevado no #7007
 
 /**
@@ -196,6 +201,9 @@ export const RECENT_STATS_TTL = 4200; // segundos (70min) — #2282, elevado no 
  * antes de re-buscar, cortando a maior parte do custo dessa faixa sem virar
  * imutável de fato (ainda refresca 6×/dia — decisão do editor foi NÃO tocar
  * no corte de 7 dias do `isImmutableCampaign`, só adicionar uma faixa nova).
+ * Desde o #15350 o precompute não é mais horário (só 11:00 e 20:00 BRT, ver
+ * #15374); as contas de "execuções horárias" acima descrevem a cadência da
+ * época em que a faixa foi criada.
  *
  * NÃO se aplica a entradas poison/ls-fetch-falho (essas continuam com
  * `RECENT_STATS_TTL` para auto-cura rápida — ver `resolveRecentStatsTtl` e o

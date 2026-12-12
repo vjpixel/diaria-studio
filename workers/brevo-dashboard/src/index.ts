@@ -133,8 +133,9 @@ export async function isAuthenticated(request: Request, env: Env): Promise<boole
   // pode virar leak silencioso.
   if (!env.AUTH_TOKEN) return false
   // #5217: `Authorization: Bearer <AUTH_TOKEN>` — auth máquina-a-máquina pro
-  // precompute horário do dashboard (scripts/clarice-dashboard-precompute.ts,
-  // task `Diaria-Clarice-Dashboard-Precompute`). Reusa o MESMO AUTH_TOKEN do
+  // precompute do dashboard (scripts/clarice-dashboard-precompute.ts, tasks
+  // `Diaria-Clarice-Dashboard-Precompute` às 11:00 e `-Noite` às 20:00 BRT,
+  // #15350; era horário até então). Reusa o MESMO AUTH_TOKEN do
   // login humano por cookie (decisão do editor, 13/08/2026: nenhum secret
   // novo) — trade-off aceito e registrado aqui: rotacionar AUTH_TOKEN desloga
   // humanos autenticados por cookie E quebra o job agendado ao mesmo tempo,
