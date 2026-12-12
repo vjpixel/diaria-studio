@@ -940,7 +940,13 @@ export interface ShortPublishedEntry {
   /**
    * #13000: o agendamento deste destino foi cancelado pelo `--cancel` do corte
    * (YouTube private sem `publishAt`, vídeo do Facebook apagado). A entrada
-   * fica no registro para o destino nunca ser republicado por engano.
+   * fica no registro como histórico do cancelamento.
+   *
+   * #15445: a entrada cancelada NÃO conta como feita (`isDestinationDone`): o
+   * novo `--publish --confirm-publish` do corte (o "pode publicar" que o
+   * cancelamento tirou, inclusive com outro `--video`) reenvia o destino, e o
+   * envio novo substitui esta entrada. Sem esse "pode publicar" explícito nada
+   * reenvia: o timer do 300 não age em corte cancelado.
    */
   cancelled_at?: string;
   /**
@@ -996,9 +1002,13 @@ export function upsertShortEntry(file: ShortsPublishedFile, entry: ShortPublishe
   return { ...file, entries: [...file.entries.filter((e) => e.destination !== entry.destination), entry] };
 }
 
-/** Destino já tem registro (publicado ou agendado)? */
+/**
+ * Destino já tem registro (publicado, agendado ou `send_unknown`)? A entrada
+ * com `cancelled_at` (o `--cancel` do corte tirou o agendamento da plataforma,
+ * #13000) não conta (#15445): o republicar no mesmo slug reenvia o destino.
+ */
 export function isDestinationDone(file: ShortsPublishedFile, destination: string): boolean {
-  return file.entries.some((e) => e.destination === destination);
+  return file.entries.some((e) => e.destination === destination && !e.cancelled_at);
 }
 
 /**

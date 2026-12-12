@@ -22,7 +22,13 @@
  *     `corte.json` (o timer do 300), então reagendar é mudar `date`/`hhmm` e
  *     cancelar é tirar o "pode publicar";
  *   - o que já está no ar, envio ambíguo, horário já passado ou perto demais:
- *     RECUSADO. Cancelar nunca apaga conteúdo publicado.
+ *     RECUSADO. Cancelar nunca apaga conteúdo publicado;
+ *   - o Reel do Instagram agendado À MÃO no instagram.com (passo guiado, marca
+ *     `instagram_guided_scheduled` do `corte.json`, #15451): nenhuma API o
+ *     alcança, então vira PASSO MANUAL obrigatório no plano (`manual`) e o
+ *     cancelamento/reagendamento não sai como completo enquanto a marca existir.
+ *     Sem a marca, o Instagram pendente do timer leva um aviso: o script não
+ *     vê um Reel programado à mão que não foi marcado.
  *
  * Folga mínima (`CORTE_LIFECYCLE_MIN_LEAD_MS`, 15 min): nenhuma operação mexe
  * num post a menos disso do horário dele. O horário de publicação agendada é
@@ -35,6 +41,7 @@ import { resolveEditionScheduledAt } from "../edition-scheduled-at.ts";
 import { CORTE_TIMER_DESTINATIONS, corteAuthorizedDestinations, type CorteSpec } from "./short-corte.ts";
 import type { ShortPublishedEntry } from "./short-video.ts";
 import type { ShortSendingMark } from "./shorts-sending-marker.ts";
+import { CORTE_GUIDED_IG_DESTINATION, CORTE_GUIDED_MARK_SCHEDULED, corteGuidedScheduleInstruction } from "./corte-guided-instagram.ts";
 
 /** Nenhuma operação mexe num post a menos disto do horário dele. */
 export const CORTE_LIFECYCLE_MIN_LEAD_MS = 15 * 60_000;
@@ -53,7 +60,9 @@ export type CorteLifecycleItem =
   /** Já está no horário novo (re-execução depois de uma rodada parcial). */
   | { destination: string; action: "noop"; reason: string }
   /** Não é tocado; a operação segue para os outros. */
-  | { destination: string; action: "refuse"; reason: string };
+  | { destination: string; action: "refuse"; reason: string }
+  /** #15451: o editor faz na plataforma (o Reel agendado à mão no instagram.com); a operação não fica completa sem ele. */
+  | { destination: string; action: "manual"; instruction: string };
 
 export interface CorteLifecyclePlan {
   op: CorteLifecycleOp;
@@ -64,6 +73,8 @@ export interface CorteLifecyclePlan {
   items: CorteLifecycleItem[];
   /** Motivos que impedem a operação inteira (nada é tocado). */
   blockers: string[];
+  /** #15451: avisos que não bloqueiam (ex.: Reel que pode ter sido agendado à mão sem a marca). */
+  warnings: string[];
 }
 
 const DATE_RE = /^\d{6}$/;
@@ -99,12 +110,13 @@ export function planCorteLifecycle(input: {
     blockers.push(
       op.kind === "cancel"
         ? `o corte já foi cancelado em ${spec.cancelled_at}`
-        : `o corte foi cancelado em ${spec.cancelled_at}: para voltar a publicá-lo, dê um novo --publish --confirm-publish com o horário novo (--date/--at)`,
+        : `o corte foi cancelado em ${spec.cancelled_at}: para voltar a publicá-lo (com outro vídeo, inclusive), dê um novo --publish --confirm-publish com o horário novo (--date/--at, --video): os destinos cancelados são reenviados (#15445)`,
     );
   }
   for (const m of input.openMarks) blockers.push(`envio em curso de ${m.destination} desde ${m.started_at} (marca em _internal/06-shorts-sending*.json): espere a rodada terminar`);
 
   const items: CorteLifecycleItem[] = [];
+  const warnings: string[] = [];
   const registered = new Set<string>();
   for (const e of input.entries) {
     registered.add(e.destination);
@@ -153,6 +165,27 @@ export function planCorteLifecycle(input: {
   // Destinos do timer do 300 ainda não publicados: seguem o corte.json.
   const pendingTimer = (corteAuthorizedDestinations(spec) ?? []).filter((d) => (input.timerDestinations ?? CORTE_TIMER_DESTINATIONS).includes(d) && !registered.has(d));
   for (const d of pendingTimer) items.push({ destination: d, action: "corte_timer" });
+  // #15451: o Reel agendado à mão (passo guiado) não está no registro até o horário: só a marca do corte.json o mostra.
+  const guided = spec.instagram_guided_scheduled;
+  const igLive = input.entries.some((e) => e.destination === CORTE_GUIDED_IG_DESTINATION && !e.cancelled_at);
+  if (guided && !igLive) {
+    items.push({
+      destination: CORTE_GUIDED_IG_DESTINATION,
+      action: "manual",
+      instruction: corteGuidedScheduleInstruction({
+        slug: spec.slug,
+        guided,
+        op: op.kind === "cancel" ? op : { ...op, newAt },
+        now: input.now,
+      }),
+    });
+  } else if (!guided && pendingTimer.includes(CORTE_GUIDED_IG_DESTINATION)) {
+    warnings.push(
+      `${CORTE_GUIDED_IG_DESTINATION}: se o Reel foi programado à mão no instagram.com (passo guiado, vídeo acima do teto da API) sem a marca ` +
+      `--corte ${spec.slug} --mark ${CORTE_GUIDED_MARK_SCHEDULED}, o script não o vê: confira instagram.com/scheduled_content/ na conta autora do corte e ` +
+      `${op.kind === "cancel" ? "exclua" : "reagende"} lá`,
+    );
+  }
   if (pendingTimer.length && Date.parse(currentAt) - nowMs <= minLead) {
     blockers.push(
       `o horário atual do corte (${spec.hhmm} BRT de ${spec.date}) já chegou ou está a menos de ${minLead / 60_000} min, com ${pendingTimer.join(", ")} pendente(s): o timer do 300 pode estar publicando agora`,
@@ -162,7 +195,7 @@ export function planCorteLifecycle(input: {
   if (!blockers.length && !items.some((i) => i.action !== "refuse")) {
     blockers.push(`nada a ${op.kind === "cancel" ? "cancelar" : "reagendar"}: nenhum destino agendado com folga`);
   }
-  return { op, currentAt, newAt, items, blockers };
+  return { op, currentAt, newAt, items, blockers, warnings };
 }
 
 /** I/O do executor, injetável nos testes. */
@@ -178,8 +211,11 @@ export interface CorteLifecycleDeps {
 export interface CorteLifecycleResult {
   destination: string;
   ok: boolean;
-  /** `done`: aplicado; `skill`: falta a skill na Buffer; `corte_json`: segue o corte.json; `noop`/`refused`: nada feito. */
-  outcome: "done" | "skill" | "corte_json" | "noop" | "refused" | "failed";
+  /**
+   * `done`: aplicado; `skill`: falta a skill na Buffer; `corte_json`: segue o corte.json; `noop`/`refused`: nada feito;
+   * `manual` (#15451): falta o editor na plataforma (o Reel agendado à mão), operação incompleta.
+   */
+  outcome: "done" | "skill" | "corte_json" | "noop" | "refused" | "failed" | "manual";
   error?: string;
   reason?: string;
   warning?: string;
@@ -201,6 +237,10 @@ export async function executeCorteLifecycle(plan: CorteLifecyclePlan, entries: r
       results.push({ destination: item.destination, ok: true, outcome: "refused", reason: item.reason });
       continue;
     }
+    if (item.action === "manual") {
+      results.push({ destination: item.destination, ok: true, outcome: "manual", reason: item.instruction });
+      continue;
+    }
     if (item.action === "noop") {
       results.push({ destination: item.destination, ok: true, outcome: "noop", reason: item.reason });
       continue;
@@ -215,7 +255,7 @@ export async function executeCorteLifecycle(plan: CorteLifecyclePlan, entries: r
         ok: true,
         outcome: "skill",
         buffer: cancel
-          ? { bufferId: item.bufferId, tool: "delete_post", note: "a skill apaga o post na Buffer; o registro local segue como estava" }
+          ? { bufferId: item.bufferId, tool: "delete_post", note: "a skill apaga o post na Buffer; o registro local segue como estava (o republicar no mesmo slug NÃO reenvia este destino, #15445)" }
           : {
             bufferId: item.bufferId,
             tool: "edit_post",
