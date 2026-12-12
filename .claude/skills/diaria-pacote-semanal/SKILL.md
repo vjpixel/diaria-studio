@@ -1,20 +1,22 @@
 ---
 name: diaria-pacote-semanal
-description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn e post da Stack, com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro e aprova a Stack. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
+description: Pacote semanal numa sessão só (#13022) — retro (carrosséis de sábado e domingo), newsletter semanal do LinkedIn, post da Stack e e-mail semanal do Claude (Claude em Dia), com seleção por clique compartilhada e UM gate consolidado; depois do sim agenda a retro, aprova a Stack e agenda o Claude em Dia. Uso — `/diaria-pacote-semanal [AAMMDD-do-sabado] [--no-gates]`.
 disable-model-invocation: true
 ---
 
 # /diaria-pacote-semanal
 
-Produz numa invocação os três conteúdos semanais que saem de três skills
-separadas, cortando o tempo do editor: em vez de revisar 3 a 4 prévias com
+Produz numa invocação os quatro conteúdos semanais que saem de quatro skills
+separadas, cortando o tempo do editor: em vez de revisar 4 a 5 prévias com
 um gate cada, ele revisa UM Artifact com uma seção por produto e aprova uma
-vez (decisões do editor de 13/11/2026 na #13022).
+vez (decisões do editor de 13/11/2026 na #13022; o Claude em Dia entrou em
+12/12/2026, #15394).
 
 **Orquestra, não funde (#4456 segue de pé).** `/diaria-retro-semanal`,
-`/diaria-linkedin-semanal` e `/diaria-stack` continuam sendo os produtos e as
-entradas isoladas, para retry, reagendamento ou um produto só. Esta skill
-chama os MESMOS scripts, com os mesmos guards, e só muda três coisas:
+`/diaria-linkedin-semanal`, `/diaria-stack` e `/diaria-claude-semanal`
+continuam sendo os produtos e as entradas isoladas, para retry,
+reagendamento ou um produto só. Esta skill chama os MESMOS scripts, com os
+mesmos guards, e só muda três coisas:
 
 1. **Uma janela, um preflight:** âncoras derivadas uma vez, `kit-sync.ts` uma
    vez, `--check-slot` da retro antes de tudo.
@@ -26,7 +28,7 @@ chama os MESMOS scripts, com os mesmos guards, e só muda três coisas:
 Quando um passo abaixo diz "como no Passo N da skill X", leia aquele passo na
 `SKILL.md` da skill X e siga-o: o detalhe (formatos, recuperação de erro,
 casos de borda) vive lá e não é repetido aqui. **Leia só a seção, nunca o
-arquivo inteiro (#14119):** as três skills somam ~134 KB e cada passo citado
+arquivo inteiro (#14119):** as quatro skills somam ~160 KB e cada passo citado
 tem uma âncora estável (`<!-- anchor: nome -->` antes do título), lida com
 
 ```bash
@@ -53,6 +55,12 @@ lido apontar outra seção da mesma skill, `--list` mostra as âncoras.
 | Passos 3-4 de `/diaria-stack` | `diaria-stack` | `passo-3,passo-4` |
 | Passo 5 de `/diaria-stack` | `diaria-stack` | `passo-5` |
 | Passo 6 de `/diaria-stack` | `diaria-stack` | `passo-6` |
+| Passos 1-2 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-1,passo-2` |
+| Passo 3 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-3` |
+| Passo 4 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-4` |
+| Passo 5 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-5` |
+| Passo 6 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-6` |
+| Passo 7 de `/diaria-claude-semanal` | `diaria-claude-semanal` | `passo-7` |
 
 ## Argumentos
 
@@ -65,19 +73,25 @@ lido apontar outra seção da mesma skill, `--list` mostra as âncoras.
   empates do clicked, via `--allow-suggested-ties`; não é idêntico ao
   automático da retro isolada, porque a diversidade de dia do #8817 agora
   decide antes do desempate editorial) e para:
-  **não aprova a Stack e não cola o LinkedIn** (#13022). O resumo final
-  lista os dois como pendentes.
+  **não aprova a Stack, não cola o LinkedIn e não agenda o Claude em Dia**
+  (#13022, #15394: ele nunca sai sem o editor). O resumo final lista os três
+  como pendentes; o Claude em Dia fica com o rascunho e a prévia prontos, e
+  `/diaria-claude-semanal {D}` recomeça pela coleta (reaproveitando o
+  `02-draft.json` existente) até chegar ao gate dele.
 
 ## Âncoras (derivadas uma vez, no Passo 0)
 
 | Âncora | Valor | Quem usa |
 |---|---|---|
 | `{S}` | o sábado | retro (`--saturday`), highlights publica no próprio sábado |
-| `{D}` | `{S}` + 1 | dia do carrossel clicked |
+| `{D}` | `{S}` + 1 | dia do carrossel clicked e semana do Claude em Dia (`--week {D}`, envio 08:00 BRT) |
 | `{M}` | `{S}` + 2 (segunda) | LinkedIn (`--publish-monday`) e Stack (`--publish-monday`) |
 | `{cycle}` | `{YY}w{WW}` da semana de conteúdo | `data/weekly/{cycle}/` (LinkedIn, Stack, seleção compartilhada) |
 
-A semana de conteúdo (segunda a sexta antes de `{S}`) é a mesma para os três.
+A semana de conteúdo (segunda a sexta antes de `{S}`) é a mesma para os três
+primeiros. O Claude em Dia tem janela própria (sábado a sexta antes de `{D}`,
+âncora no `feedsFetchedAt` do envio anterior; Passo 1 de
+`/diaria-claude-semanal`) e estado em `data/claude-semanal/{D}/`.
 O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
 
 ## Guards (continuam valendo, não negociáveis)
@@ -89,9 +103,16 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
   `/diaria-continuo` (guard de execução de `/diaria-stack`).
 - **LinkedIn:** capa e agendamento são manuais (#8031). A skill cola,
   audita (8c) e para no Passo 9 da skill do LinkedIn.
+- **Claude em Dia (#15394):** o `--send` só depois do sim do editor no gate
+  consolidado, nunca com `--no-gates` e nunca dentro de `/diaria-overnight`,
+  `/diaria-develop` ou `/diaria-continuo` (guard de execução de
+  `/diaria-claude-semanal`). Tag vazia ou inexistente recusa (#6126); nunca
+  pula semana, então o gate não tem opção de tirá-lo do pacote. Clarice fora
+  aqui NÃO é halt: segue com o texto humanizado e avisa no gate (exit 6 do
+  Passo 4 de `/diaria-claude-semanal`).
 - **Humanizador + Clarice (com `clarice-filter.ts`, #11798) só em texto
   NOVO:** resumos da retro, abertura/notas/descrição de vídeo da Stack, post
-  de feed do LinkedIn. Manchetes do LinkedIn (#8818) e destaques da Stack
+  de feed do LinkedIn, intro/assunto/itens do Claude em Dia. Manchetes do LinkedIn (#8818) e destaques da Stack
   (#11184) são isentos, como nas skills isoladas.
 - **Retro:** nunca publica carrossel parcial, nunca passa
   `--force-incomplete-week`/`--force-incomplete-click-data` sem o editor
@@ -133,7 +154,13 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
    do Passo 7. Com `--no-gates`, aplicar o alternativo sozinho e
    registrar a premissa. Sem `--no-gates`, levar o `slotCurto` ao topo do
    gate (Passo 6, item 1).
-3. `npx tsx scripts/kit-sync.ts` (#7629), uma vez para os três.
+   **Slot do Claude em Dia (#15394):** o envio é `{D}` às 08:00 BRT
+   (`kit_claude_semanal.send_weekday`/`send_time_brt`). Se faltarem menos de
+   120 min para esse horário, registrar `claudeSlotCurto`; se já passou, o
+   publicador agenda para daqui a pouco e marca `late: true` (Passo 5 de
+   `/diaria-claude-semanal`). Os dois vão ao topo do gate; o horário não muda
+   (premissa da #15394).
+3. `npx tsx scripts/kit-sync.ts` (#7629), uma vez para retro, LinkedIn e Stack.
 4. Conferir `data/editions/{AAMMDD}/02-reviewed.md` das 5 edições da semana;
    as que faltarem entram no bloco de avisos do gate.
 5. **Retomada.** Ler o que já saiu e pular o produto concluído, como o
@@ -144,11 +171,17 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
      sha da seleção atual, ou `circle-stack-published.json`;
    - LinkedIn: `data/weekly/{cycle}/ln-{cycle}.json` com
      `published_manually`/URL (#12745). Rascunho já colado não deixa rastro
-     em arquivo: se o editor disser que já colou, pule o paste.
+     em arquivo: se o editor disser que já colou, pule o paste;
+   - Claude em Dia: `data/claude-semanal/{D}/_internal/claude-semanal-published.json`
+     com `status: "sent"` (broadcast agendado ou enviado) = concluído. Outro
+     status (`pending`, `cancel-failed`) ou arquivo ilegível é ambíguo: não
+     produzir de novo, seguir a tabela do Passo 7 de `/diaria-claude-semanal`
+     e listar como exceção no Passo 8.
    Texto já escrito e já passado pelo humanizador/Clarice também é
    reaproveitado: os trilhos de cada produto (`06-summaries.json` com
    `summary_clarice`, `circle-stack-copy.json` aplicado na seleção,
-   `ln-feed-post-review.json`) dizem o que falta.
+   `ln-feed-post-review.json`, o `02-draft.json` do Claude em Dia) dizem o
+   que falta.
 
 ## Passo 1 — Seleção compartilhada
 
@@ -165,7 +198,7 @@ prévias mostram até o gate.
 
 ## Passo 2 — Seleção de cada produto (em paralelo)
 
-Três chamadas independentes, na mesma leva:
+Quatro frentes independentes, na mesma leva:
 
 - Retro, prévia dos dois modos (sem `--schedule`):
   `npx tsx scripts/publish-weekly-social.ts --saturday {S} --mode both --shared-selection {arquivo do Passo 1}`.
@@ -177,6 +210,14 @@ Três chamadas independentes, na mesma leva:
 - Stack: `npx tsx scripts/publish-circle-stack.ts --publish-monday {M}`
   (Passo 1 de `/diaria-stack`; a seleção da Stack não é por clique e fica
   fora do ranking compartilhado, decisão do #10904).
+- Claude em Dia (#15394), coleta dos candidatos:
+  `npx tsx scripts/claude-semanal-collect.ts --week {D}`, depois o resto dos
+  Passos 1-2 de `/diaria-claude-semanal` (WebFetch de `pages_to_fetch` e
+  `summaries_to_fetch`, changelog resolvido em páginas próprias, `--merge`,
+  ampliação até `min_items`). Grava
+  `data/claude-semanal/{D}/_internal/01-candidates.json`; o `banner` da
+  coleta (semana anterior sem envio) vai ao bloco de avisos do gate. A
+  seleção dele também fica fora do ranking compartilhado.
 
 ## Passo 3 — Escrita em paralelo
 
@@ -192,7 +233,14 @@ E disparar NUMA mensagem só, para rodarem juntos:
 Agent(subagent_type="weekly-summary-writer", prompt="Manifest: {scratchpad}/summary-manifest-clicked.json")
 Agent(subagent_type="weekly-summary-writer", prompt="Manifest: {scratchpad}/summary-manifest-highlights.json")
 Agent(subagent_type="stack-writer", prompt="Manifest: {scratchpad}/stack-manifest-{cycle}.json")
+Agent(subagent_type="claude-semanal-writer", prompt="Insumo: {abs}/data/claude-semanal/{D}/_internal/01-candidates.json. Grave o rascunho em {abs}/data/claude-semanal/{D}/_internal/02-draft.json.")
 ```
+
+O `claude-semanal-writer` segue o Passo 3 de `/diaria-claude-semanal`:
+rascunho já existente (retomada) é citado no prompt para o agente preservar
+o que estiver bom, e resposta `FALTAM: N` volta à ampliação da coleta
+(Passo 2 daquela skill) e chama o agente de novo, sem segurar os outros
+produtos.
 
 Enquanto os agentes rodam, a sessão escreve o **post de feed do LinkedIn**
 (Passo 8d de `/diaria-linkedin-semanal`: estrutura do #12787, título = manchete
@@ -241,9 +289,13 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
    `summary` dos dois `06-summaries.json` (só item sem `summary_clarice`,
    teto 200 caracteres e 2 frases), `opening`/`notes[].stackNote`/
    `videoDescription` do `circle-stack-copy.json` (tetos do Passo 3 de
-   `/diaria-stack`), o texto do post de feed e a frase do vídeo (quando
-   houver). Mesmas instruções de campo
-   das skills isoladas: não tocar `url`, `title`, `summary_raw`, `carouselKey`, `cycle`.
+   `/diaria-stack`), o texto do post de feed, a frase do vídeo (quando
+   houver) e, no `02-draft.json` do Claude em Dia, `intro`,
+   `subject_options`, `subject` e `title`/`resumo`/`como_usar` de cada item
+   (tetos e instrução do Passo 4 de `/diaria-claude-semanal`). Mesmas
+   instruções de campo das skills isoladas: não tocar `url`, `title`,
+   `summary_raw`, `carouselKey`, `cycle` (e, no Claude em Dia, `week`, `id`,
+   `url` nem `plano_gratuito`, que é cópia literal da fonte, #14538).
    Depois: `weekly-summaries-passes.ts humanized --path {P}` (cada modo) e
    tirar todo travessão do post de feed antes da Clarice.
 3. **Clarice, uma chamada por texto, em série (#4952)**, cada lista de
@@ -265,7 +317,11 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
      (`weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-filtered ...`);
    - frase do vídeo (quando houver): Clarice sobre
      `{scratchpad}/ln-video-pitch-{cycle}.txt`, filtrada por
-     `clarice-filter.ts`, com as sugestões aplicadas no mesmo arquivo.
+     `clarice-filter.ts`, com as sugestões aplicadas no mesmo arquivo;
+   - Claude em Dia: intro, assunto, resumo e "como usar" de cada item, como
+     no item 2 do Passo 4 de `/diaria-claude-semanal` (fallback REST
+     `clarice-correct.ts` quando o MCP falta; exit 6 `clarice_unavailable`
+     segue com o texto humanizado e vira aviso no gate, nunca halt).
 
 ## Passo 5 — Renders e rascunho do LinkedIn (antes do gate)
 
@@ -286,6 +342,15 @@ Na mesma leva:
   `npx tsx scripts/publish-circle-stack-email-kit.ts --publish-monday {M}`
   (Passo 5 de `/diaria-stack`; o HTML sai em
   `data/weekly/{cycle}/_internal/circle-stack-preview.html`).
+- Claude em Dia: audiência e prévia como no Passo 5 de
+  `/diaria-claude-semanal` (`sync-apoio-nivel-kit.ts --push` se ainda não
+  rodou na semana, `sync-apoio-claude-semanal-tag-kit.ts` dry-run e `--push`,
+  depois `publish-claude-semanal-kit.ts --week {D} --check-audience`, só GET
+  no Kit). Cada item de `problems` é consertado no rascunho e a prévia roda
+  de novo até `problems` vir vazio; o HTML sai em
+  `data/claude-semanal/{D}/_internal/claude-semanal-preview.html`. Blast
+  radius bloqueado no sync da tag ou exit 2 de tag vazia: parar este produto
+  e levar ao gate, sem segurar os outros.
 
 **Paste antecipado (#13037):** assim que o render do LinkedIn terminar,
 enquanto os outros renders rodam, se `chromeAvailable: true` e sem
@@ -319,7 +384,10 @@ MCP segue o halt #738. Sem Chrome ou com `--no-gates`, não colar.
    (tipicamente a sexta) marcadas como imaturas
    (premissa abaixo), avisos da retro (empate, semana curta, resumo faltando,
    linguagem comercial, item sem imagem), do `ln-{cycle}.json` (capa
-   ausente, trocas #5538, Use Melhor sem comentário) e os `⚠` da Stack.
+   ausente, trocas #5538, Use Melhor sem comentário), os `⚠` da Stack e os
+   do Claude em Dia (`claudeSlotCurto`/`late` do Passo 0, `banner` da
+   coleta, volume fora de `min_items`..`max_items`, `audienceCountNote`,
+   Clarice que não revisou).
    Se `chromeAvailable: false`, incluir explicitamente: "Paste e auditoria
    do LinkedIn pendentes para outra máquina (Neo); aprovar este pacote não
    cola o artigo. O prompt de handoff será entregue no Passo 8."
@@ -329,7 +397,12 @@ MCP segue o halt #738. Sem Chrome ou com `--no-gates`, não colar.
    - artigo do LinkedIn renderizado (como o Passo 7b da skill do LinkedIn,
      com a nota do mecanismo de colagem) + o post de feed final;
    - post da Stack (o `circle-stack-preview.html` como página de apoio,
-     embutida e linkada) com o estado do ciclo.
+     embutida e linkada) com o estado do ciclo;
+   - e-mail do Claude em Dia (o `claude-semanal-preview.html` como página de
+     apoio, embutida e linkada): assunto e as 3 opções, itens por seção com
+     o "como usar", audiência (`tag`, `audienceMemberCount` membros) e o
+     horário (`sendAt` em BRT), como o gate do Passo 6 de
+     `/diaria-claude-semanal`.
 3. **O ranking compartilhado** (título, edição, taxa, onde cada item entrou)
    para o editor trocar um item sem abrir arquivo.
 4. **Status do paste do LinkedIn:** rascunho colado e auditoria aceita,
@@ -339,6 +412,11 @@ MCP segue o halt #738. Sem Chrome ou com `--no-gates`, não colar.
 
 Apresentar o link e fazer UMA pergunta (`AskUserQuestion`): aprovar tudo
 (recomendado), pedir ajuste (com o que mudar) ou abortar.
+
+**Abortar não agenda nada e não faz a semana do Claude em Dia sumir:** o
+produto fica pendente, com rascunho e prévia prontos, e entra no Passo 8
+como exceção pendente com `/diaria-claude-semanal {D}` (igual ao
+`--no-gates`). "Nunca pula semana" vale também aqui.
 
 **Ajuste volta só para o produto afetado**, e o Artifact é republicado no
 mesmo endereço:
@@ -356,7 +434,15 @@ mesmo endereço:
   `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls u1,u2`;
 - texto (resumo, nota da Stack, post de feed): editar e repassar só aquele
   texto pelo humanizador/Clarice, com os guards de cada skill;
-- Use Melhor do LinkedIn (#11777): `select-linkedin-weekly.ts ... --use-melhor-url`.
+- Use Melhor do LinkedIn (#11777): `select-linkedin-weekly.ts ... --use-melhor-url`;
+- Claude em Dia (trocar o assunto, tirar/trocar item, reescrever): como as
+  opções "Trocar o assunto" e "Ajustar" do Passo 6 de
+  `/diaria-claude-semanal`, aplicadas só no `02-draft.json` dele. O
+  humanizador + Clarice só se repassam sobre texto escrito à mão pelo
+  editor (assunto livre, item reescrito); escolher uma das 3 opções de
+  assunto só grava o subject e refaz o item 2 do Passo 5 dele, como na skill
+  isolada. Depois, a prévia (`--check-audience`) é refeita. Não existe ajuste
+  "pular a semana".
 
 **Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick`,
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
@@ -405,7 +491,19 @@ Com o "aprovar":
      semana a gravar em `data/social-schedule-rotation.jsonl`;
    - Stack: `npx tsx scripts/publish-circle-stack-scheduled.ts --approve --publish-monday {M}`
      (Passo 6 de `/diaria-stack`; com `scheduledRunPast: true`, não aprovar e
-     dizer que o ciclo só sai com `/diaria-stack {M} --publish`).
+     dizer que o ciclo só sai com `/diaria-stack {M} --publish`);
+   - Claude em Dia: `npx tsx scripts/publish-claude-semanal-kit.ts --week {D} --send`
+     (Passo 7 de `/diaria-claude-semanal`; a tabela de saídas dele vale
+     inteira: exit 1 é incidente, mostrar ao editor e não reexecutar, e
+     `--force` só depois de ele conferir o Kit). **Só roda se o Passo 5 do
+     Claude em Dia terminou limpo** (sync da tag sem blast radius bloqueado,
+     sem exit 2 de tag vazia, `problems` vazio): produto parado ali não
+     recebe `--send` mesmo após "aprovar tudo"; vira exceção pendente no
+     Passo 8, com `/diaria-claude-semanal {D}`, onde `--force-blast-radius`
+     exige decisão do editor. A seleção compartilhada não toca este
+     produto: o `--send` não roda se o item 1 sair com exit ≠ 0 (aí tudo
+     volta ao gate); o exit do próprio `--send` segue só a tabela do Passo 7
+     de `/diaria-claude-semanal`.
 3. Se `chromeAvailable: false`, não tentar o paste: marcar LinkedIn como
    pendente e gerar o handoff no Passo 8, sem nova pergunta.
    Se `chromeAvailable: true`, reaproveitar o paste e a auditoria do Passo 5.
@@ -420,14 +518,17 @@ Com o "aprovar":
 
 Com `--no-gates`: sem o item 1 (ninguém aprovou nada); só a retro do item
 2, com `--allow-suggested-ties` no `--schedule` (o único lugar onde essa
-flag é usada). Stack não é aprovada e o LinkedIn não é colado.
+flag é usada). Stack não é aprovada, o LinkedIn não é colado e o Claude em
+Dia não é agendado (fica pendente com a prévia pronta, #15394).
 
 ## Passo 8 — Lista única ao editor (Passo 9 do LinkedIn)
 
 A skill termina aqui, com uma lista só:
 
 - **Feito:** retro agendada (horário de cada modo e canais), Stack aprovada
-  para segunda 06:00 (ou o motivo de não estar), artigo do LinkedIn colado e
+  para segunda 06:00 (ou o motivo de não estar), Claude em Dia agendado
+  (broadcast id, horário BRT, membros da tag, volume; ou `ja-enviado` da
+  retomada), artigo do LinkedIn colado e
   auditado no rascunho **somente se executado com auditoria aceita**, link do Artifact.
 - **Falta à mão (#8031):** somente capa e agendamento do LinkedIn no fluxo
   com rascunho auditado. Entregar a capa (`data/weekly/{cycle}/04-d1-2x1.jpg`
@@ -453,8 +554,12 @@ A skill termina aqui, com uma lista só:
 - **Exceções pendentes:** falha de paste/auditoria (desde o #15085 a menção
   "diar.ia.br" da abertura é texto puro e não gera mais ajuste manual da
   âncora); handoff sem Chrome;
-  ou o que `--no-gates` deixou pendente (aprovação da Stack e paste do
-  LinkedIn). Listar somente as exceções que de fato ocorreram.
+  ou o que `--no-gates` deixou pendente (aprovação da Stack, paste do
+  LinkedIn e agendamento do Claude em Dia, que sai com
+  `/diaria-claude-semanal {D}` no gate dele); Claude em Dia pendente por
+  "abortar" no gate ou por Passo 5 parado (blast radius, tag vazia), também
+  com `/diaria-claude-semanal {D}`; Claude em Dia com registro
+  ambíguo ou `--send` com exit 1/3. Listar somente as exceções que de fato ocorreram.
 
 ### Handoff automático para o Neo sem Chrome (#13053)
 
@@ -534,6 +639,11 @@ não gerar instrução para repetir o paste.
   compartilhado, e uma troca de destaque feita para o clicked vale aqui
   também.
 - **Stack:** nada muda; a seleção dela não é por clique.
+- **Claude em Dia (#15394):** nada muda no conteúdo, na janela, no horário
+  (domingo 08:00) nem no público (Conselho e Núcleo); muda só o gate, que é
+  o consolidado. Rodando na sexta, a coleta lê os feeds antes do fim da
+  janela; o que sair depois entra na semana seguinte pela âncora
+  `feedsFetchedAt` com a sobreposição de 48 h.
 - **Skills isoladas:** sem `--shared-selection`, `publish-weekly-social.ts` e
   `select-linkedin-weekly.ts` seguem com a seleção própria de sempre.
 
