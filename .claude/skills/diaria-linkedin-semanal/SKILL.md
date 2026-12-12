@@ -888,6 +888,19 @@ que fica no marcador e vai pro editor no Passo 9. `--humanizador` é o seu
 atestado de que a skill rodou sobre ESTE texto: nunca passe a flag sem a
 passada.
 
+**Clarice indisponível (#15387).** Só quando a Clarice não responde (MCP e
+REST fora, ou sonda com 0 sugestões) **e o editor decidiu seguir sem ela**,
+troque o `--clarice-filtered` por:
+
+```bash
+npx tsx scripts/weekly-feed-post-review.ts --cycle {cycle} --mark --humanizador --clarice-skipped --reason "<motivo>"
+```
+
+`--reason` é obrigatório e fica no marcador (`clarice: false`). Humanizador e
+zero travessão continuam exigidos. Nunca use o modo por conta própria: seguir
+sem a Clarice é decisão do editor (avise-o, como no Passo 5, e espere a
+resposta).
+
 Texto do post sem as duas passadas não vai pro Passo 9. Se o editor
 pedir outra versão (mais longa, com hashtags, outro tom), a versão nova
 passa de novo pelas duas passadas antes de ser entregue: em `26w42` as
@@ -921,7 +934,11 @@ editor, nesta ordem:
    (#12794) e entregue exatamente o texto que ele imprime no stdout. Exit
    2 = texto sem revisão ou alterado depois dela: volte ao Passo 8d, nunca
    entregue a versão recusada. Cada versão nova que o editor pedir passa
-   pelo mesmo ciclo (Write, duas passadas, `--mark`, `--check`).
+   pelo mesmo ciclo (Write, duas passadas, `--mark`, `--check`). Se o
+   marcador foi gravado com `--clarice-skipped` (#15387), o `--check` passa
+   e imprime no stderr uma linha `AVISO:` com o motivo: repasse essa linha
+   ao editor junto com o texto, nunca entregue como se a Clarice tivesse
+   passado.
 4. **Menção à página no post de feed (#13049):** no post de feed, apagar o
    "@diar.ia.br" digitado e escolher a página diar.ia.br na lista de
    menções que o LinkedIn abre. **Conferência obrigatória antes de agendar
