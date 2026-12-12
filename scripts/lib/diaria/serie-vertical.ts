@@ -356,9 +356,14 @@ export function avulsoCorteSlug(nome: string, aammdd: string): string {
  * (`corte.json` com `publish_confirmed_at`) + 1. O `corte.json` nasce no
  * dry-run, antes do gate: contar o episódio abortado no gate pularia ele. Sem
  * nenhum, 1.
+ *
+ * #15445: `{slug}-{N}-v{M}` (o episódio republicado sob slug novo para trocar
+ * o vídeo, contorno de 12/12/2026) conta como o episódio N: sem isso, com o
+ * `{slug}-{N}` original cancelado (sem autorização), o episódio N voltava a
+ * ser o "próximo".
  */
 export function nextEpisodeNumber(registeredCorteSlugs: readonly string[], preset: Pick<SeriePreset, "slug">): number {
-  const re = new RegExp(`^${escapeRegex(preset.slug)}-(\\d+)$`);
+  const re = new RegExp(`^${escapeRegex(preset.slug)}-(\\d+)(?:-v\\d+)?$`);
   let max = 0;
   for (const s of registeredCorteSlugs) {
     const m = re.exec(s);

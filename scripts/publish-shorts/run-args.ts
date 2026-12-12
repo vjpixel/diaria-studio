@@ -32,8 +32,11 @@ import {
   prepareCorteRun,
   corteLifecycleArgsError,
   runCorteLifecycle,
+  corteGuidedMarkArgsError,
+  runCorteGuidedMark,
 } from "./corte.ts";
 import { updatePublishedArgsError, runUpdatePublished } from "./update-published.ts";
+import { parseCorteGuidedMarkArg } from "../lib/diaria/corte-guided-instagram.ts";
 
 /** #15312: `publishing.shorts.corte_via_timer` da config; `undefined` se não deu para ler (sem aviso, nunca erro). */
 function corteViaTimerFromConfig(): boolean | undefined {
@@ -105,6 +108,12 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
     console.error(`publish-shorts: ${lifecycleErr}`);
     return 2;
   }
+  // #15451: --mark instagram=scheduled|unscheduled (o Reel agendado à mão do corte) — idem.
+  const guidedMarkErr = corteGuidedMarkArgsError(flags, values);
+  if (guidedMarkErr) {
+    console.error(`publish-shorts: ${guidedMarkErr}`);
+    return 2;
+  }
   // #12936: --update-published — conferido antes de qualquer leitura ou gravação.
   const updatePublishedErr = updatePublishedArgsError(flags, values, aammdd);
   if (updatePublishedErr) {
@@ -148,6 +157,8 @@ export async function resolveShortsRunTarget(argv: string[]): Promise<number | S
     }
     // #13000: antes do prepareCorteRun, que gravaria o --date/--at novos e derrubaria o "pode publicar".
     if (flags.has("cancel") || flags.has("reschedule")) return runCorteLifecycle({ dir: corteDir, slug: corteSlug, flags, values });
+    // #15451: a marca de agendado à mão só grava o corte.json (nada de plano nem de registro do vertical).
+    if (parseCorteGuidedMarkArg(values["mark"]) !== null) return runCorteGuidedMark({ dir: corteDir, slug: corteSlug, values });
     // #12936: antes do prepareCorteRun, que gravaria --title/--hook e derrubaria o "pode publicar".
     if (flags.has("update-published")) {
       return runUpdatePublished({ dir: corteDir, aammdd: "", corteSlug, values, only: values["only"] ? values["only"].split(",").map((s) => s.trim()).filter(Boolean) : null });

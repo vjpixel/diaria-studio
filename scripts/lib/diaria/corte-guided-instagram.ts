@@ -24,7 +24,8 @@
  */
 
 import { instagramAuthorUsername, loadInstagramApiMaxSeconds, instagramReelsApiFit, loadShortsConfig, type ShortPublishedEntry } from "./short-video.ts";
-import { CORTE_TIMER_TASK, withCorteShortsOverrides, type CorteSpec } from "./short-corte.ts";
+import { CORTE_TIMER_TASK, withCorteShortsOverrides, type CorteGuidedSchedule, type CorteSpec } from "./short-corte.ts";
+import { resolveEditionScheduledAt } from "../edition-scheduled-at.ts";
 
 /** Janela em torno do horário do corte em que o Reel agendado pode cair (o mesmo ±90 min do `--confirm-instagram`, #10978). */
 export const CORTE_GUIDED_IG_WINDOW_MS = 90 * 60_000;
@@ -73,6 +74,8 @@ export function corteGuidedInstagramDetail(input: {
   hhmm: string;
   authorPage: string | null;
   collaborators: readonly string[];
+  /** #15451: slug do corte, para o comando que grava a marca de "agendado à mão". */
+  slug?: string;
 }): string {
   const username = instagramAuthorUsername(input.authorPage);
   const author = username ? `@${username}` : `a conta do Instagram da página ${input.authorPage}`;
@@ -82,7 +85,116 @@ export function corteGuidedInstagramDetail(input: {
     `${input.reason} — agende pelo instagram.com no Chrome (Passo 5 da /diaria-serie-vertical): ` +
     `trocar para ${author} (autora)${collabText}, Criar > Postar com o arquivo comprimido do campo upload (até 10 MB), ` +
     `proporção Original, Programar conteúdo para as ${input.hhmm} BRT (horário já chegado: postar na hora) e conferir em instagram.com/scheduled_content/. ` +
-    `O timer do corte (${CORTE_TIMER_TASK}) registra o Reel sozinho depois do horário; --mark instagram=URL só se ele alarmar`
+    `O timer do corte (${CORTE_TIMER_TASK}) registra o Reel sozinho depois do horário; --mark instagram=URL só se ele alarmar. ` +
+    `Logo depois de programar, grave a marca de agendado à mão (${input.slug ? `--corte ${input.slug} ` : ""}--mark instagram=scheduled), ` +
+    `para o --cancel, o --reschedule e a troca de vídeo enxergarem o post (#15451)`
+  );
+}
+
+/** #15451: as duas formas do `--mark` que mexem na marca de "agendado à mão" do corte. */
+export const CORTE_GUIDED_MARK_SCHEDULED = `${CORTE_GUIDED_IG_DESTINATION}=scheduled`;
+export const CORTE_GUIDED_MARK_UNSCHEDULED = `${CORTE_GUIDED_IG_DESTINATION}=unscheduled`;
+
+/** Pure (#15451): o `--mark` é a marca de "agendado à mão" (`instagram=scheduled`/`unscheduled`)? */
+export function parseCorteGuidedMarkArg(raw: string | undefined): "scheduled" | "unscheduled" | null {
+  if (raw === CORTE_GUIDED_MARK_SCHEDULED) return "scheduled";
+  if (raw === CORTE_GUIDED_MARK_UNSCHEDULED) return "unscheduled";
+  return null;
+}
+
+/**
+ * Pure (#15451): a conta onde o Reel guiado do corte é agendado, em texto
+ * (`@usuario`, ou a página quando o usuário não é conhecido).
+ */
+export function corteGuidedAccountLabel(authorPage: string | null): string {
+  const username = instagramAuthorUsername(authorPage);
+  if (username) return `@${username}`;
+  return authorPage === null ? "a conta do Instagram da diar.ia.br" : `a conta do Instagram da página ${authorPage}`;
+}
+
+/**
+ * Pure (#15451): a marca de "agendado à mão" que o `--mark instagram=scheduled`
+ * grava. Sem `--scheduled-at`, o horário do corte (premissa: o passo guiado
+ * programa para o horário do corte). Recusa com o Instagram já registrado
+ * (o Reel saiu: a marca não diz mais nada) e horário malformado.
+ */
+export function buildCorteGuidedSchedule(input: {
+  spec: Pick<CorteSpec, "date" | "hhmm">;
+  scheduledAtArg: string | undefined;
+  account: string;
+  videoSha256: string | null;
+  entries: readonly ShortPublishedEntry[];
+  nowIso: string;
+}): { ok: true; value: CorteGuidedSchedule; assumedCorteTime: boolean } | { ok: false; error: string } {
+  const live = input.entries.find((e) => e.destination === CORTE_GUIDED_IG_DESTINATION && !e.cancelled_at);
+  if (live) {
+    return { ok: false, error: `o ${CORTE_GUIDED_IG_DESTINATION} deste corte já está no registro (${live.status}, ${live.url ?? live.id}): a marca de agendado à mão é só para o Reel ainda não saído` };
+  }
+  let scheduledAt: string;
+  if (input.scheduledAtArg !== undefined) {
+    const ms = Date.parse(input.scheduledAtArg);
+    if (Number.isNaN(ms)) return { ok: false, error: `--scheduled-at precisa ser ISO 8601 (recebeu ${JSON.stringify(input.scheduledAtArg)})` };
+    scheduledAt = new Date(ms).toISOString();
+  } else {
+    scheduledAt = resolveEditionScheduledAt(input.spec.date, input.spec.hhmm);
+  }
+  return {
+    ok: true,
+    assumedCorteTime: input.scheduledAtArg === undefined,
+    value: { scheduled_at: scheduledAt, account: input.account, video_sha256: input.videoSha256, marked_at: input.nowIso },
+  };
+}
+
+/**
+ * Pure (#15451): o passo manual que o `--cancel`/`--reschedule` do corte
+ * mostra para o Reel agendado à mão. A API não alcança esse post: só o editor,
+ * no instagram.com, o exclui ou reagenda.
+ */
+export function corteGuidedScheduleInstruction(input: {
+  slug: string;
+  guided: CorteGuidedSchedule;
+  op: { kind: "cancel" } | { kind: "reschedule"; date: string; hhmm: string; newAt: string | null };
+  now: Date;
+}): string {
+  const { guided, slug } = input;
+  const past = Date.parse(guided.scheduled_at) <= input.now.getTime();
+  const when = `${guided.scheduled_at}${past ? " (horário já passou: confira se o Reel já está no ar antes de mexer)" : ""}`;
+  const head = `Reel agendado à mão no instagram.com (passo guiado), na conta ${guided.account}, para ${when}; o script não alcança este post pela API`;
+  if (input.op.kind === "cancel") {
+    return `${head}. Passo manual obrigatório: excluir o post em instagram.com/scheduled_content/ (na conta ${guided.account}) e depois rodar --corte ${slug} --mark ${CORTE_GUIDED_MARK_UNSCHEDULED}. Sem isso o Reel sai no horário`;
+  }
+  const at = input.op.newAt ?? `${input.op.hhmm} BRT de ${input.op.date}`;
+  return `${head}. Passo manual obrigatório: reagendar o post em instagram.com/scheduled_content/ (na conta ${guided.account}) para ${input.op.hhmm} BRT de ${input.op.date} e regravar a marca com --corte ${slug} --mark ${CORTE_GUIDED_MARK_SCHEDULED} --scheduled-at ${at}. Sem isso o Reel sai no horário antigo`;
+}
+
+/**
+ * Pure (#15451, #15445): o `--publish --confirm-publish` do corte que levaria
+ * o Instagram de novo com um Reel ainda agendado à mão (a marca existe). Só
+ * passa quando o corte NÃO foi cancelado e o vídeo do Instagram é o mesmo da
+ * marca (re-execução do mesmo plano): troca de vídeo ou republicar depois do
+ * `--cancel` sairia em dobro (o agendado à mão + o do timer) ou com a versão
+ * errada. `null` = segue; senão, o motivo da recusa.
+ */
+export function corteGuidedSchedulePublishRefusal(input: {
+  spec: Pick<CorteSpec, "slug" | "cancelled_at" | "instagram_guided_scheduled">;
+  /** Destinos que esta rodada autoriza (o `--only`, ou todos os da config). */
+  destinations: readonly string[];
+  /** sha256 do vídeo que o Instagram sobe nesta rodada (`null` = ausente). */
+  instagramVideoSha256: string | null;
+}): string | null {
+  const g = input.spec.instagram_guided_scheduled;
+  if (!g || !input.destinations.includes(CORTE_GUIDED_IG_DESTINATION)) return null;
+  const sameVideo = g.video_sha256 !== null && g.video_sha256 === input.instagramVideoSha256;
+  if (!input.spec.cancelled_at && sameVideo) return null;
+  const why = input.spec.cancelled_at
+    ? `o corte foi cancelado em ${input.spec.cancelled_at} e o Reel agendado à mão não foi desmarcado`
+    : g.video_sha256 === null
+      ? "a marca não tem o sha do vídeo enviado à mão (não dá para saber se é o mesmo)"
+      : "o vídeo do Instagram desta rodada não é o que foi agendado à mão";
+  return (
+    `o Reel do Instagram deste corte está agendado à mão em ${g.account} para ${g.scheduled_at} (marca de ${g.marked_at}) e ${why}: ` +
+    `publicar de novo poria um segundo Reel (ou a versão errada) no ar. Exclua o post em instagram.com/scheduled_content/, ` +
+    `rode --corte ${input.spec.slug} --mark ${CORTE_GUIDED_MARK_UNSCHEDULED} e repita (ou publique sem o Instagram, --only) (#15451)`
   );
 }
 
