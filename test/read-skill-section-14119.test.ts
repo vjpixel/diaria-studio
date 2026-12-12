@@ -172,3 +172,14 @@ test('pacote agenda o Claude em Dia só no pós-gate e nunca com --no-gates (#15
   assert.match(pacoteSection('Passo 7').replace(/\s+/g, ' '), /a tabela de saídas dele vale inteira/);
   assert.match(pacoteSection('Passo 6'), /claude-semanal-preview\.html/);
 });
+
+test('pacote: abortar no gate deixa o Claude em Dia pendente e --send exige Passo 5 limpo (#15394)', () => {
+  const gate = pacoteSection('Passo 6').replace(/\s+/g, ' ');
+  assert.match(gate, /Abortar não agenda nada e não faz a semana do Claude em Dia sumir/);
+  assert.match(gate, /`\/diaria-claude-semanal \{D\}`/);
+  const pos = pacoteSection('Passo 7').replace(/\s+/g, ' ');
+  assert.match(pos, /Só roda se o Passo 5 do Claude em Dia terminou limpo/);
+  assert.match(pos, /não roda se o item 1 sair com exit ≠ 0/);
+  const fim = pacoteSection('Passo 8').replace(/\s+/g, ' ');
+  assert.match(fim, /pendente por "abortar" no gate ou por Passo 5 parado/);
+});

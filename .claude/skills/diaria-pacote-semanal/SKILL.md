@@ -75,8 +75,9 @@ lido apontar outra seção da mesma skill, `--list` mostra as âncoras.
   decide antes do desempate editorial) e para:
   **não aprova a Stack, não cola o LinkedIn e não agenda o Claude em Dia**
   (#13022, #15394: ele nunca sai sem o editor). O resumo final lista os três
-  como pendentes; o Claude em Dia fica com o rascunho e a prévia prontos para
-  `/diaria-claude-semanal {D}` retomar no gate.
+  como pendentes; o Claude em Dia fica com o rascunho e a prévia prontos, e
+  `/diaria-claude-semanal {D}` recomeça pela coleta (reaproveitando o
+  `02-draft.json` existente) até chegar ao gate dele.
 
 ## Âncoras (derivadas uma vez, no Passo 0)
 
@@ -412,6 +413,11 @@ MCP segue o halt #738. Sem Chrome ou com `--no-gates`, não colar.
 Apresentar o link e fazer UMA pergunta (`AskUserQuestion`): aprovar tudo
 (recomendado), pedir ajuste (com o que mudar) ou abortar.
 
+**Abortar não agenda nada e não faz a semana do Claude em Dia sumir:** o
+produto fica pendente, com rascunho e prévia prontos, e entra no Passo 8
+como exceção pendente com `/diaria-claude-semanal {D}` (igual ao
+`--no-gates`). "Nunca pula semana" vale também aqui.
+
 **Ajuste volta só para o produto afetado**, e o Artifact é republicado no
 mesmo endereço:
 - trocar item do clicked ou do LinkedIn:
@@ -431,9 +437,12 @@ mesmo endereço:
 - Use Melhor do LinkedIn (#11777): `select-linkedin-weekly.ts ... --use-melhor-url`;
 - Claude em Dia (trocar o assunto, tirar/trocar item, reescrever): como as
   opções "Trocar o assunto" e "Ajustar" do Passo 6 de
-  `/diaria-claude-semanal`, aplicadas só no `02-draft.json` dele, com o
-  texto novo repassado pelo humanizador/Clarice e a prévia
-  (`--check-audience`) refeita. Não existe ajuste "pular a semana".
+  `/diaria-claude-semanal`, aplicadas só no `02-draft.json` dele. O
+  humanizador + Clarice só se repassam sobre texto escrito à mão pelo
+  editor (assunto livre, item reescrito); escolher uma das 3 opções de
+  assunto só grava o subject e refaz o item 2 do Passo 5 dele, como na skill
+  isolada. Depois, a prévia (`--check-audience`) é refeita. Não existe ajuste
+  "pular a semana".
 
 **Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick`,
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
@@ -486,9 +495,15 @@ Com o "aprovar":
    - Claude em Dia: `npx tsx scripts/publish-claude-semanal-kit.ts --week {D} --send`
      (Passo 7 de `/diaria-claude-semanal`; a tabela de saídas dele vale
      inteira: exit 1 é incidente, mostrar ao editor e não reexecutar, e
-     `--force` só depois de ele conferir o Kit). A seleção compartilhada não
-     toca este produto, mas ele espera o item 1 como os outros: exit ≠ 0 ali
-     volta ao gate, e o pacote é reaprovado inteiro.
+     `--force` só depois de ele conferir o Kit). **Só roda se o Passo 5 do
+     Claude em Dia terminou limpo** (sync da tag sem blast radius bloqueado,
+     sem exit 2 de tag vazia, `problems` vazio): produto parado ali não
+     recebe `--send` mesmo após "aprovar tudo"; vira exceção pendente no
+     Passo 8, com `/diaria-claude-semanal {D}`, onde `--force-blast-radius`
+     exige decisão do editor. A seleção compartilhada não toca este
+     produto: o `--send` não roda se o item 1 sair com exit ≠ 0 (aí tudo
+     volta ao gate); o exit do próprio `--send` segue só a tabela do Passo 7
+     de `/diaria-claude-semanal`.
 3. Se `chromeAvailable: false`, não tentar o paste: marcar LinkedIn como
    pendente e gerar o handoff no Passo 8, sem nova pergunta.
    Se `chromeAvailable: true`, reaproveitar o paste e a auditoria do Passo 5.
@@ -541,7 +556,9 @@ A skill termina aqui, com uma lista só:
   âncora); handoff sem Chrome;
   ou o que `--no-gates` deixou pendente (aprovação da Stack, paste do
   LinkedIn e agendamento do Claude em Dia, que sai com
-  `/diaria-claude-semanal {D}` no gate dele); Claude em Dia com registro
+  `/diaria-claude-semanal {D}` no gate dele); Claude em Dia pendente por
+  "abortar" no gate ou por Passo 5 parado (blast radius, tag vazia), também
+  com `/diaria-claude-semanal {D}`; Claude em Dia com registro
   ambíguo ou `--send` com exit 1/3. Listar somente as exceções que de fato ocorreram.
 
 ### Handoff automático para o Neo sem Chrome (#13053)
