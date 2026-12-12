@@ -229,6 +229,38 @@ export function githubClaimedByOther<T extends { sessionId: string }>(active: re
 }
 
 /**
+ * `at` mais recente de claim e de release de UMA sessão nos comentários da
+ * issue (só autor confiável), ou `null` quando `comments` não é array (#15435).
+ * Usado pelo preflight do `gh pr create` para decidir se a claim que a cópia
+ * LOCAL de `data/sessions/` ainda mostra já foi solta pela dona no GitHub, o
+ * sinal que atravessa máquina na hora. Nunca lança.
+ */
+export function latestGithubMarkersForSession(
+  comments: unknown,
+  sessionId: string,
+): { claimAt: string | null; releaseAt: string | null } | null {
+  if (!Array.isArray(comments)) return null;
+  let claimMs = Number.NEGATIVE_INFINITY;
+  let releaseMs = Number.NEGATIVE_INFINITY;
+  let claimAt: string | null = null;
+  let releaseAt: string | null = null;
+  for (const c of comments as IssueCommentLike[]) {
+    if (!isTrustedCommentAuthor(c)) continue;
+    const body = typeof c?.body === "string" ? c.body : "";
+    if (!body.includes("diaria-claim")) continue;
+    for (const m of parseClaimMarkers(body)) {
+      const ms = Date.parse(m.at);
+      if (m.sessionId === sessionId && ms > claimMs) [claimMs, claimAt] = [ms, m.at];
+    }
+    for (const r of parseReleaseMarkers(body)) {
+      const ms = Date.parse(r.at);
+      if (r.sessionId === sessionId && ms > releaseMs) [releaseMs, releaseAt] = [ms, r.at];
+    }
+  }
+  return { claimAt, releaseAt };
+}
+
+/**
  * Mapa `sessionId` → `ts` do fim mais recente, a partir dos eventos de
  * `data/session-lifecycle.jsonl` (`readSessionLifecycleEvents`). Os três
  * eventos contam como fim: `ended` (fim limpo), `gc-removed-without-end` e

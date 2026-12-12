@@ -15,6 +15,12 @@
  * - `session-registry` (`isIssueClaimedByOther`, janela de retenção de 24h);
  * - marcador `diaria-claim` nos comentários da issue (atravessa máquina na hora).
  *
+ * Claim do registro já solta (#15435): a cópia local de `data/sessions/` só
+ * reflete o `unclaim-issue` de outra máquina quando o Drive sincroniza. Se o
+ * GitHub tem um `diaria-claim-release` da mesma sessão posterior à claim (ou o
+ * log de lifecycle mostra a sessão encerrada depois dela), a claim local não
+ * barra a PR; vira aviso (`registryClaimReleasedReason`).
+ *
  * Identidade da sessão que abre a PR — as DUAS contam como próprias:
  * 1. `DIARIA_PREFLIGHT_SESSION_ID` no ambiente (o hook repassa o
  *    `session_id` do payload);
@@ -94,6 +100,49 @@ export interface PrCreateClaimInput {
 export interface PrCreateClaimResult {
   deny: string[];
   warn: string[];
+}
+
+export interface RegistryClaimSupersedeInput {
+  /** `claimed_issues_at[N]` da cópia local do registro (1ª reivindicação), quando existe. */
+  registryClaimAt?: string | null;
+  /** `at` mais recente do marcador `diaria-claim` da mesma sessão nesta issue. */
+  githubClaimAt?: string | null;
+  /** `at` mais recente do marcador `diaria-claim-release` da mesma sessão nesta issue. */
+  githubReleaseAt?: string | null;
+  /** Fim da sessão no log de lifecycle (`endedSessionsFromLifecycle`), quando registrado. */
+  endedAt?: string | null;
+}
+
+const validMs = (iso: string | null | undefined): number | null => {
+  if (typeof iso !== "string") return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+/**
+ * Pura (#15435): a claim que a cópia LOCAL de `data/sessions/` mostra já foi
+ * solta? Devolve o motivo (texto curto) ou `null` quando ela segue valendo.
+ *
+ * Incidente (12/12/2026, #15389): a overnight do 300 soltou a claim com
+ * `unclaim-issue` + `check-pre-dispatch-claim.ts --release`, mas o `gh pr create`
+ * da sessão do Neo foi barrado porque o arquivo da overnight em `data/sessions/`
+ * ainda não tinha sincronizado pelo Drive. O release no GitHub chega na hora.
+ *
+ * Referência da claim: `registryClaimAt` (quando a cópia local o tem), senão o
+ * `githubClaimAt` da mesma sessão. Sem referência nenhuma, a claim segue
+ * valendo (não dá para saber se o release é desta claim ou de uma anterior).
+ * Release no GitHub ou fim no lifecycle com `at` igual ou posterior à
+ * referência soltam a claim; release ANTERIOR (a sessão reivindicou de novo
+ * depois) não solta.
+ */
+export function registryClaimReleasedReason(input: RegistryClaimSupersedeInput): string | null {
+  const ref = validMs(input.registryClaimAt) ?? validMs(input.githubClaimAt);
+  if (ref === null) return null;
+  const rel = validMs(input.githubReleaseAt);
+  if (rel !== null && rel >= ref) return `release no GitHub em ${input.githubReleaseAt}`;
+  const end = validMs(input.endedAt);
+  if (end !== null && end >= ref) return `sessão encerrada no log de lifecycle em ${input.endedAt}`;
+  return null;
 }
 
 function describeHolders(holders: readonly ClaimHolder[]): string {

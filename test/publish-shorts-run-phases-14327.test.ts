@@ -37,6 +37,7 @@ describe("#14327 mainUnlocked chama as fases extraídas na ordem do código inli
       "shortsPlanDryRunManifest({",
       "await consumeShortsPlanAuthorization({",
       "await updateShortVideoRedirects(dir, aammdd)",
+      "await ensureCorteTimerVideosInR2({", // #15477: antes do "pode publicar"
       "authorizeCortePublish({",
       "takeCorteManualLock(plan.items, dir, corte, requireCorteAuth, corteTimerDestinationsFor(shortsCfg))",
       "for (const item of plan.items)",

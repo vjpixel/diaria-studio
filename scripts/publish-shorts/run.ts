@@ -72,7 +72,7 @@ import { runShortsReplacePhase, selectShortsReplacement, takeShortsReplaceLock, 
 import { resolveShortsRunTarget } from "./run-args.ts";
 import { fetchShortsVideoFromDrive } from "./run-drive.ts";
 import { buildShortsRunPlan } from "./run-plan.ts";
-import { authorizeCortePublish, takeCorteManualLock } from "./run-corte.ts";
+import { authorizeCortePublish, ensureCorteTimerVideosInR2, takeCorteManualLock } from "./run-corte.ts";
 import { corteGuidedSchedulePublishRefusal } from "../lib/diaria/corte-guided-instagram.ts";
 
 // #14204: a etapa do YouTube mora em youtube.ts; a entrada reexporta daqui.
@@ -101,6 +101,7 @@ export interface ShortsRunPhases {
   consumeShortsPlanAuthorization: typeof consumeShortsPlanAuthorization;
   updateShortVideoRedirects: typeof updateShortVideoRedirects;
   authorizeCortePublish: typeof authorizeCortePublish;
+  ensureCorteTimerVideosInR2: typeof ensureCorteTimerVideosInR2;
   takeCorteManualLock: typeof takeCorteManualLock;
   sendDestinationItem: typeof sendDestinationItem;
   syncCorteAgendamento: typeof syncCorteAgendamento;
@@ -114,6 +115,7 @@ export const defaultShortsRunPhases: ShortsRunPhases = {
   consumeShortsPlanAuthorization,
   updateShortVideoRedirects,
   authorizeCortePublish,
+  ensureCorteTimerVideosInR2,
   takeCorteManualLock,
   sendDestinationItem,
   syncCorteAgendamento,
@@ -250,7 +252,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   // #14422: as fases vêm do objeto injetável, com os nomes dos módulos (a rodada real usa os módulos).
   const {
     resolveShortsRunTarget, takeShortsReplaceLock, fetchShortsVideoFromDrive, buildShortsRunPlan, consumeShortsPlanAuthorization,
-    updateShortVideoRedirects, authorizeCortePublish, takeCorteManualLock, sendDestinationItem, syncCorteAgendamento,
+    updateShortVideoRedirects, authorizeCortePublish, ensureCorteTimerVideosInR2, takeCorteManualLock, sendDestinationItem, syncCorteAgendamento,
   } = phases;
   // #14327: argumentos, corte avulso, confirmação do --publish, pasta e escritor em run-args.ts.
   const target = await resolveShortsRunTarget(argv);
@@ -444,6 +446,35 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     // #12735/#12786/#13709: link fixo da bio e link por edição, fail-soft, em run-authorize.ts.
     await updateShortVideoRedirects(dir, aammdd);
   }
+  // Sobe o vertical no máximo uma vez por rodada (Instagram agendado, X e Threads pessoal usam).
+  // #11410/#11432: objeto do dia já no bucket com o mesmo conteúdo (tamanho e ETag) é reaproveitado (sem novo PUT).
+  // #11355: memo por chave, porque o corte do Instagram tem objeto próprio.
+  const uploadedByKey = new Map<string, Promise<string>>();
+  // #11774: chaves do R2 que esta rodada usa (capa e vertical); a poda de retenção
+  // de `shorts/` no upload seguinte não as apaga, mesmo de edição com mais de 7 dias.
+  const r2KeysInUse = new Set<string>();
+  // #15310: os bytes vêm de quem chama (o vídeo próprio do destino sobe na chave dele).
+  const uploadBytesAt = (key: string, bytes: Buffer) => {
+    if (!r2.ready) throw new Error(`R2 não configurado (${r2.missing.join(", ")})`);
+    let uploaded = uploadedByKey.get(key);
+    if (!uploaded) {
+      r2KeysInUse.add(key);
+      uploaded = reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config, key, bytes, "video/mp4", { keep: [...r2KeysInUse] }).then((r) => {
+        console.error(`[ok] vertical no R2 ${r.reused ? "reaproveitado (mesmo conteúdo, sem novo upload)" : "enviado"}: ${r.url}`);
+        return r.url;
+      });
+      uploadedByKey.set(key, uploaded);
+    }
+    return uploaded;
+  };
+  if (corte) {
+    // #15477: o vídeo de cada destino que fica com o timer do 300 sobe ao R2 antes do "pode publicar":
+    // o mp4 não chega ao 300 pelo data/, e o upload preguiçoso abaixo só roda para destino desta rodada.
+    const r2Refused = await ensureCorteTimerVideosInR2({
+      corte, requireCorteAuth, owners: plan.owners, file, destinationVideos, upload: uploadBytesAt, log: (l) => console.error(l),
+    });
+    if (r2Refused !== null) return r2Refused;
+  }
   // #11912: só o --publish confirmado do corte grava o "pode publicar" (e o --only usado) no
   // corte.json; o timer do 300 não publica sem ele. Dry-run, --mark e --update-scheduled já
   // saíram acima. Fica DEPOIS de todas as validações que abortam (confirmação, escopo dos
@@ -468,27 +499,6 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       results.push(shortsResult.failed(r.target.destination, r.error, { phase: r.phase, ...(r.outcome === "uncertain" ? { uncertain: true as const } : {}) }));
     }
   }
-  // Sobe o vertical no máximo uma vez por rodada (Instagram agendado, X e Threads pessoal usam).
-  // #11410/#11432: objeto do dia já no bucket com o mesmo conteúdo (tamanho e ETag) é reaproveitado (sem novo PUT).
-  // #11355: memo por chave, porque o corte do Instagram tem objeto próprio.
-  const uploadedByKey = new Map<string, Promise<string>>();
-  // #11774: chaves do R2 que esta rodada usa (capa e vertical); a poda de retenção
-  // de `shorts/` no upload seguinte não as apaga, mesmo de edição com mais de 7 dias.
-  const r2KeysInUse = new Set<string>();
-  // #15310: os bytes vêm de quem chama (o vídeo próprio do destino sobe na chave dele).
-  const uploadBytesAt = (key: string, bytes: Buffer) => {
-    if (!r2.ready) throw new Error(`R2 não configurado (${r2.missing.join(", ")})`);
-    let uploaded = uploadedByKey.get(key);
-    if (!uploaded) {
-      r2KeysInUse.add(key);
-      uploaded = reuseOrUploadToR2({ fetch: (u, i) => fetch(u, i), now: () => new Date() }, r2.config, key, bytes, "video/mp4", { keep: [...r2KeysInUse] }).then((r) => {
-        console.error(`[ok] vertical no R2 ${r.reused ? "reaproveitado (mesmo conteúdo, sem novo upload)" : "enviado"}: ${r.url}`);
-        return r.url;
-      });
-      uploadedByKey.set(key, uploaded);
-    }
-    return uploaded;
-  };
   const uploadVideoAt = (key: string) => uploadBytesAt(key, file);
   // #12279: o vídeo novo da substituição vai para uma chave PRÓPRIA no R2: sobrescrever a do dia
   // trocaria os bytes por trás de um post que ainda aponta para ela (Reels na fila, X agendado).

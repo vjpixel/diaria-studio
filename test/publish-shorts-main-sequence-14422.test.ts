@@ -105,6 +105,10 @@ async function run(s: Scenario): Promise<{ code: number; calls: string[]; dir: s
       assert.equal(input.corte.hook, "reconferido", "a autorização confere o corte devolvido pelo Drive");
       return null;
     },
+    ensureCorteTimerVideosInR2: async () => {
+      calls.push("corte-r2-timer");
+      return null;
+    },
     takeCorteManualLock: (_items, _dir, corte) => {
       calls.push("corte-lock");
       return { dests: corte ? [DEST] : [], busy: null, release: () => calls.push("corte-lock-release") };
@@ -153,13 +157,14 @@ describe("#14422 main roda as fases na ordem (fakes, sem publicação)", () => {
     assert.deepEqual(r.markerAtSend, [true], "o marcador de envio está gravado quando a etapa do destino roda");
   });
 
-  it("corte --publish --from-drive: argumentos → Drive → plano → autorização do corte → lock do timer → envio → solta o lock → agenda do corte", async () => {
+  it("corte --publish --from-drive: argumentos → Drive → plano → vídeos do timer no R2 → autorização do corte → lock do timer → envio → solta o lock → agenda do corte", async () => {
     const r = await run({ corte: true });
     assert.equal(r.code, 0, r.out.join("\n"));
     assert.deepEqual(r.calls, [
       "args",
       "from-drive",
       "plan",
+      "corte-r2-timer",
       "corte-authorization",
       "corte-lock",
       `send:${DEST}`,
@@ -187,7 +192,7 @@ describe("#14422 main roda as fases na ordem (fakes, sem publicação)", () => {
       }),
     });
     assert.equal(r.code, 2);
-    assert.deepEqual(r.calls, ["args", "from-drive", "plan", "corte-authorization"]);
+    assert.deepEqual(r.calls, ["args", "from-drive", "plan", "corte-r2-timer", "corte-authorization"]);
   });
 
   it("autorização do plano recusada: sem KV, sem envio, e o lock da troca é solto", async () => {
@@ -215,7 +220,7 @@ describe("#14422 main roda as fases na ordem (fakes, sem publicação)", () => {
     });
     assert.equal(r.code, 1);
     assert.ok(!r.calls.includes(`send:${DEST}`), r.calls.join(","));
-    assert.deepEqual(r.calls, ["args", "from-drive", "plan", "corte-authorization", "corte-lock", "corte-lock-release", "corte-agendamento"]);
+    assert.deepEqual(r.calls, ["args", "from-drive", "plan", "corte-r2-timer", "corte-authorization", "corte-lock", "corte-lock-release", "corte-agendamento"]);
   });
 
   it("Drive recusado: o exit code é o dele e o plano não roda", async () => {
@@ -236,6 +241,7 @@ describe("#14422 main roda as fases na ordem (fakes, sem publicação)", () => {
       "authorizeCortePublish",
       "buildShortsRunPlan",
       "consumeShortsPlanAuthorization",
+      "ensureCorteTimerVideosInR2",
       "fetchShortsVideoFromDrive",
       "resolveShortsRunTarget",
       "sendDestinationItem",
