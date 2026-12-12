@@ -23,7 +23,7 @@ import {
   type YouTubeUploadDeps,
 } from "../lib/diaria/youtube-upload.ts";
 import { resolveYouTubeState } from "../lib/publish-state.ts";
-import { youtubeShortsCoverRecord, youtubeShortsVerticalCoverWarning } from "../lib/diaria/short-cover.ts";
+import { withFirstFrameCoverOrigin, youtubeShortsCoverRecord, youtubeShortsVerticalCoverWarning } from "../lib/diaria/short-cover.ts";
 import { FIRST_FRAME_FFMPEG_TIMEOUT_MS, prepareYouTubeFirstFrameCover, type FirstFrameCoverDeps } from "../lib/diaria/short-first-frame-cover.ts";
 import { readShortReplacements } from "../lib/diaria/shorts-published-store.ts";
 import type { PublishOutcome } from "./facebook.ts";
@@ -137,6 +137,7 @@ export async function sendYouTubeShortItem(
     file: yt.file,
     firstFrame: yt.firstFrame,
     cover: ctx.shortCover.bytes,
+    ...(ctx.coverOrigin ? { coverOrigin: ctx.coverOrigin } : {}),
     force: ctx.forceYouTube,
     // #12279: o Short antigo de uma troca (private sem agendamento no canal) nunca conta como "já está lá".
     ignoreVideoIds: replacedYouTubeIds(ctx.dir),
@@ -188,6 +189,12 @@ export async function publishYouTubeShort(input: {
    * "first_frame_cover"` + `first_frame_ms`, sem afirmar que o feed mostra a capa.
    */
   firstFrame?: { ms: number } | null;
+  /**
+   * #15442: a `cover` é o 1º frame do próprio vídeo (corte sem `--cover`). O
+   * registro leva `origin: "first_frame"` e sai sem `vertical_feed`: o feed de
+   * Shorts já começa nesse frame, e o passo do Studio web (B3a) não vale.
+   */
+  coverOrigin?: "first_frame";
   /**
    * #11795: corte avulso — só o título conta como "já está no canal". A marca
    * da edição e o dia acusariam o Short da EDIÇÃO do mesmo dia.
@@ -261,7 +268,8 @@ export async function publishYouTubeShort(input: {
   const failed = failedUploadStatus(result.rereadStatus);
   // #11547: `thumbnails.set` vale para Short (medido em 28/10/2026); falha só vira registro.
   // #12100: o sucesso troca só a miniatura 16:9; a capa do feed de Shorts vira aviso de passo manual.
-  const cover = youtubeShortsCoverRecord(result.thumbnail, input.firstFrame ?? null);
+  const thumbRecord = youtubeShortsCoverRecord(result.thumbnail, input.firstFrame ?? null);
+  const cover = input.coverOrigin === "first_frame" ? withFirstFrameCoverOrigin(thumbRecord) : thumbRecord;
   if (cover && !cover.ok) warnings.push(`capa não aplicada (${cover.error}) — troque no YouTube Studio (Miniatura → Enviar arquivo)`);
   const verticalWarning = youtubeShortsVerticalCoverWarning(result.videoId, cover);
   if (verticalWarning) warnings.push(verticalWarning);
