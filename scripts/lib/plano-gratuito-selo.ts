@@ -22,8 +22,12 @@
  *   - nenhum texto corrido do item pode trazer "Plano gratuito:" escrito à mão,
  *     que passaria por fora destas travas.
  *
- * Formato do texto que chega ao leitor: `Plano gratuito: sim` ou
- * `Plano gratuito: não`. Sem seta, sem emoji, sem parênteses.
+ * Formato do texto que chega ao leitor: `Plano gratuito: sim` ou, no lugar
+ * de "não", os planos em que o recurso vale (#15399): `Planos: Pro, Max e Team`
+ * (`Plano: Enterprise` com um só). Sem seta, sem emoji, sem parênteses. A lista
+ * vem do campo `planos` do selo, e cada plano tem de estar escrito no trecho
+ * (`exigePlanos` no Claude em Dia e no Atualiza AI). O Manual de Bolso segue
+ * com `Plano gratuito: não` na linha do guia.
  */
 
 export type PlanoGratuitoValor = "sim" | "nao";
@@ -33,6 +37,12 @@ export interface PlanoGratuitoSelo {
   valor: PlanoGratuitoValor;
   /** Frase literal da fonte oficial que sustenta o selo. Vazia = selo sem fonte (recusado). */
   trecho: string;
+  /**
+   * #15399: com `valor: "nao"`, os planos pagos em que o recurso vale, como o
+   * trecho os nomeia ("Pro", "Team"…). Cada um tem de estar no trecho. Ausente
+   * no Manual de Bolso, que segue com "Plano gratuito: não".
+   */
+  planos?: string[];
 }
 
 export const PLANO_GRATUITO_LABEL = "Plano gratuito";
@@ -44,9 +54,48 @@ export function planoGratuitoValorTexto(valor: PlanoGratuitoValor): string {
   return valor === "sim" ? "sim" : "não";
 }
 
+/**
+ * #15399: planos pagos que o selo lista, na ordem de preço (individuais antes
+ * dos de organização). O escritor grava o nome como a fonte escreve; aqui ele
+ * vira o nome canônico ("Teams" e "team" viram "Team").
+ */
+export const PLANOS_PAGOS = ["Plus", "Pro", "Premium", "Max", "Ultra", "Team", "Business", "Enterprise"] as const;
+export type PlanoPago = (typeof PLANOS_PAGOS)[number];
+
+/** Pure: o nome canônico do plano, ou `null` fora da lista. */
+export function canonicalPlanoPago(nome: string): PlanoPago | null {
+  const n = nome.trim().toLowerCase().replace(/^teams$/, "team");
+  return PLANOS_PAGOS.find((p) => p.toLowerCase() === n) ?? null;
+}
+
+/** Pure: os planos do selo, canônicos, sem repetição e na ordem de `PLANOS_PAGOS`. Nome fora da lista sai. */
+export function planosOrdenados(planos: readonly string[]): PlanoPago[] {
+  const set = new Set(planos.map(canonicalPlanoPago).filter((p): p is PlanoPago => p !== null));
+  return PLANOS_PAGOS.filter((p) => set.has(p));
+}
+
+/** "Pro, Max e Team". */
+function listaPt(nomes: readonly string[]): string {
+  return nomes.length <= 1 ? (nomes[0] ?? "") : `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}`;
+}
+
+/**
+ * Pure: rótulo e valor do selo como o leitor lê. "sim" = `Plano gratuito` /
+ * `sim`; "não" com planos = `Planos` / `Pro, Max e Team` (#15399); "não" sem
+ * planos (Manual de Bolso, mensagens de erro) = `Plano gratuito` / `não`.
+ *
+ * @pure
+ */
+export function planoGratuitoSeloPartes(valor: PlanoGratuitoValor, planos: readonly string[] = []): { label: string; texto: string } {
+  const lista = valor === "nao" ? planosOrdenados(planos) : [];
+  if (lista.length === 0) return { label: PLANO_GRATUITO_LABEL, texto: planoGratuitoValorTexto(valor) };
+  return { label: lista.length === 1 ? "Plano" : "Planos", texto: listaPt(lista) };
+}
+
 /** Pure: o texto do selo que vai ao leitor. */
-export function formatPlanoGratuitoSelo(valor: PlanoGratuitoValor): string {
-  return `${PLANO_GRATUITO_LABEL}: ${planoGratuitoValorTexto(valor)}`;
+export function formatPlanoGratuitoSelo(valor: PlanoGratuitoValor, planos: readonly string[] = []): string {
+  const { label, texto } = planoGratuitoSeloPartes(valor, planos);
+  return `${label}: ${texto}`;
 }
 
 /**
@@ -75,7 +124,14 @@ export function parsePlanoGratuitoSelo(raw: unknown): ParsedPlanoGratuitoSelo {
   const valor = valorRaw === "não" ? "nao" : valorRaw;
   if (valor !== "sim" && valor !== "nao") return { kind: "erro", error: `valor ${JSON.stringify(r.valor)} inválido (use "sim" ou "nao")` };
   if (r.trecho !== undefined && typeof r.trecho !== "string") return { kind: "erro", error: "trecho não é texto" };
-  return { kind: "ok", selo: { valor, trecho: typeof r.trecho === "string" ? r.trecho.trim() : "" } };
+  if (r.planos !== undefined && (!Array.isArray(r.planos) || r.planos.some((p) => typeof p !== "string"))) {
+    return { kind: "erro", error: 'planos não é uma lista de nomes (ex.: ["Pro", "Max"])' };
+  }
+  const planos = Array.isArray(r.planos) ? (r.planos as string[]).map((p) => p.trim()).filter(Boolean) : [];
+  return {
+    kind: "ok",
+    selo: { valor, trecho: typeof r.trecho === "string" ? r.trecho.trim() : "", ...(planos.length > 0 ? { planos } : {}) },
+  };
 }
 
 /** Normaliza para a busca literal: caixa, aspas tipográficas e espaços. */
@@ -98,10 +154,11 @@ function normalizeForMatch(s: string): string {
  * As até 4 palavras entre "all"/"todos os" e "paid"/"pagos" nunca são uma
  * palavra de gratuito (#14689): "all free and paid users" inclui o gratuito, e
  * engolir o "free" ali fazia `Plano gratuito: não` passar com essa fonte.
+ * "Sem custo adicional/extra" é o pago sem cobrança a mais, não o gratuito (#15386).
  */
-const NOT_FREE_WORD_GAP = String.raw`(?:(?!free\b|gratuit|gr[áa]tis\b)[^\s,.;]+\s+){0,4}?`;
+const NOT_FREE_WORD_GAP = String.raw`(?:(?!free\b|gratuit|gr[áa]tis\b|gra[çc]a\b|custo)[^\s,.;]+\s+){0,4}?`;
 const NOT_FREE_PLAN_RE = new RegExp(
-  String.raw`\bfree[\s-]+trials?\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b` +
+  String.raw`\bfree[\s-]+trials?\b|\bsem\s+custos?\s+(adiciona(l|is)|extras?)\b|\btrial\s+gratuit[oa]\b|\bteste\s+(gr[áa]tis|gratuito)\b|\bper[íi]odo\s+(de\s+teste\s+)?gratuito\b` +
     String.raw`|\b(all|every)\s+(users?|plans?|customers?|subscribers?)?\s*${NOT_FREE_WORD_GAP}paid\s*(users?|plans?|subscribers?)?\b` +
     String.raw`|\btodos\s+os\s+(planos|usu[áa]rios|assinantes)\s+${NOT_FREE_WORD_GAP}pag(os|antes)\b`,
   "gi",
@@ -115,8 +172,18 @@ const NOT_FREE_PLAN_RE = new RegExp(
  */
 const BENIGN_NEGATION_RE =
   /\b(?:don't|do\s+not|doesn't|does\s+not|won't|will\s+not|n[ãa]o)\s+(?:need|needs|precisa(?:m|r[ãa]o)?)(?:\s+(?:to|de))?(?:\s+(?:upgrade|pay|subscribe|sign\s+up|pagar|assinar|fazer\s+upgrade))?\b|\bnot\s+(?:just|only)\b|\bn[ãa]o\s+(?:s[óo](?=[\s,.;]|$)|apenas\b|somente\b)/gi;
-/** "sim": a fonte menciona o plano gratuito (ou todos os planos/usuários). */
-const FREE_PLAN_RE = /\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\ball (users|plans)\b|\bevery (user|plan)\b|\btodos os (planos|usu[áa]rios)\b/i;
+/**
+ * "sim": a fonte menciona o plano gratuito (ou todos os planos/usuários).
+ * Entre "all"/"every" e "plans"/"users" cabe UMA palavra de marca ("all Claude
+ * plans", #15397), nunca "paid"/"pagos" (e "all paid plans" já saiu antes, em
+ * `NOT_FREE_PLAN_RE`). "De graça" e "sem custo" também contam (#15386).
+ */
+const FREE_PLAN_BRAND_GAP = String.raw`(?:(?!(?:paid|pag\w*|teams|${PLANOS_PAGOS.join("|")})\b)[\w-]+\s+)?`;
+const FREE_PLAN_RE = new RegExp(
+  String.raw`\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\bde\s+gra[çc]a\b|\bsem\s+custos?\b` +
+    String.raw`|\ball\s+${FREE_PLAN_BRAND_GAP}(users|plans)\b|\bevery\s+${FREE_PLAN_BRAND_GAP}(user|plan)\b|\btodos\s+os\s+(planos|usu[áa]rios)\b`,
+  "i",
+);
 /**
  * O gratuito EXCLUÍDO, com a negação antes ("not available on the Free plan",
  * "exceto no plano gratuito", "no longer available to free users") ou depois
@@ -125,7 +192,7 @@ const FREE_PLAN_RE = /\bfree\b|\bgratuit[oa]s?\b|\bgr[áa]tis\b|\ball (users|pla
  * users will get it later", "terão acesso em breve", "can join the waitlist",
  * "can upgrade") também não é incluído: conta como excluído.
  */
-const FREE_WORD = String.raw`(free|gratuit[oa]s?|gr[áa]tis)`;
+const FREE_WORD = String.raw`(free|gratuit[oa]s?|gr[áa]tis|de\s+gra[çc]a|sem\s+custos?)`;
 // Sem "no" solto: em português é preposição ("no plano gratuito").
 const FREE_NEG_BEFORE = String.raw`(not|isn't|aren't|n[ãa]o|no\s+longer|except|excluding|exceto|menos|coming|soon|then|later|em\s+breve)`;
 const FREE_NEG_AFTER = String.raw`(cannot|can't|can\s?not|not|don't|doesn't|isn't|aren't|won't|n[ãa]o|nem|no\s+longer|lose|loses|losing|perder[ãa]o|must\s+upgrade|need\s+to\s+upgrade|needs\s+to\s+upgrade|will\s+need|can\s+upgrade|upgrade|precisa(m)?\s+assinar|podem\s+assinar|excluded|exclu[íi]dos?|unavailable|indispon[íi]vel|coming|soon|later|em\s+breve|ter[ãa]o|will\s+get|will\s+have|waitlist|wait\s*list|lista\s+de\s+espera)`;
@@ -169,6 +236,21 @@ export interface PlanoGratuitoSeloCheck {
   sourceTexts: readonly string[];
   /** Prefixo das mensagens (onde está o item). */
   where: string;
+  /**
+   * #15399: o canal mostra os planos no lugar de "Plano gratuito: não" (Claude
+   * em Dia e Atualiza AI). Com `true`, selo "não" sem `planos` é recusado:
+   * trecho que só diz "paid plans", sem nomear os planos, fica sem selo.
+   */
+  exigePlanos?: boolean;
+}
+
+/** Pure: o plano (canônico) está escrito no trecho? Nome com maiúscula, ou depois de "plano(s)"/antes de "plan(s)". */
+export function trechoNomeiaPlano(trecho: string, plano: PlanoPago): boolean {
+  const nome = plano === "Team" ? "Teams?" : plano;
+  return (
+    new RegExp(String.raw`\b${nome}\b`).test(trecho) ||
+    new RegExp(String.raw`\bplan(?:o|os|s)?\s+${nome}\b|\b${nome}\s+plans?\b`, "i").test(trecho)
+  );
 }
 
 /**
@@ -204,6 +286,41 @@ export function planoGratuitoSeloProblems(selo: PlanoGratuitoSelo, c: PlanoGratu
     out.push(`${w}: "${formatPlanoGratuitoSelo("nao")}" com trecho que não menciona plano pago ("${t80}")`);
   } else if (selo.valor === "nao" && trechoIncluiPlanoGratuito(selo.trecho)) {
     out.push(`${w}: "${formatPlanoGratuitoSelo("nao")}" com trecho que inclui o plano gratuito ("${t80}")`);
+  }
+  out.push(...planosDoSeloProblems(selo, c));
+  return out;
+}
+
+/**
+ * Pure (#15399): a lista de planos do selo. Só existe com "não"; cada nome é um
+ * plano conhecido (`PLANOS_PAGOS`) escrito no trecho; com `exigePlanos`, selo
+ * "não" sem a lista é recusado.
+ *
+ * @pure
+ */
+function planosDoSeloProblems(selo: PlanoGratuitoSelo, c: PlanoGratuitoSeloCheck): string[] {
+  const out: string[] = [];
+  const w = c.where;
+  const planos = selo.planos ?? [];
+  if (selo.valor === "sim") {
+    if (planos.length > 0) out.push(`${w}: selo "${formatPlanoGratuitoSelo("sim")}" com lista de planos (a lista só vale no lugar de "não", #15399)`);
+    return out;
+  }
+  if (planos.length === 0) {
+    if (c.exigePlanos) {
+      out.push(
+        `${w}: selo "não" sem a lista de planos: grave em "planos" os planos que o trecho nomeia (ex.: ["Pro", "Max"]); trecho que só diz "paid plans", sem nomear, fica sem selo (#15399)`,
+      );
+    }
+    return out;
+  }
+  for (const p of planos) {
+    const canon = canonicalPlanoPago(p);
+    if (!canon) {
+      out.push(`${w}: plano "${p}" fora da lista conhecida (${PLANOS_PAGOS.join(", ")}) (#15399)`);
+    } else if (!trechoNomeiaPlano(selo.trecho, canon)) {
+      out.push(`${w}: plano "${canon}" não está escrito no trecho do selo ("${selo.trecho.slice(0, 80)}") — liste só os planos que a fonte nomeia (#15399)`);
+    }
   }
   return out;
 }

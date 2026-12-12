@@ -10,7 +10,13 @@ cara"). Decisão do editor no briefing overnight 261201b.
 Texto curto, sempre igual:
 
 - `Plano gratuito: sim`
-- `Plano gratuito: não`
+- no lugar de "não", os planos em que o recurso vale (#15399, Claude em Dia e
+  Atualiza AI): `Planos: Pro, Max, Ultra e Team`, `Planos: Team e Enterprise`,
+  `Plano: Enterprise` (um só). A lista mostra onde o recurso funciona; "Plano
+  gratuito: não" dizia só o que o leitor não tem. Os planos saem na ordem de
+  preço (Plus, Pro, Premium, Max, Ultra, Team, Business, Enterprise), seja qual
+  for a ordem da fonte.
+- `Plano gratuito: não` continua só no Manual de Bolso (linha do guia, abaixo).
 
 Sem seta, sem emoji, sem parênteses, sem adjetivo ("funciona até no gratuito!").
 Item sem informação da fonte fica **sem selo**: a ausência não quer dizer "não".
@@ -22,8 +28,11 @@ fabricante (blog, changelog, docs, central de ajuda, página de preços). Notíc
 imprensa, post de comunidade e dedução ("é recurso novo, então deve ser pago") não
 contam.
 
-- **sim**: a fonte cita o plano gratuito ("Free", "gratuito", "todos os planos",
-  "all users") como incluído. Não sustentam "sim": frase que exclui o gratuito,
+- **sim**: a fonte cita o plano gratuito ("Free", "gratuito", "de graça", "sem
+  custo", "todos os planos", "all users", "all Claude plans") como incluído.
+  Entre "all"/"every" e "plans"/"users" cabe uma palavra de marca (#15397), nunca
+  "paid" nem nome de plano pago ("all Pro users" não é gratuito). "Sem custo
+  adicional/extra" é o pago sem cobrança a mais, não o gratuito (#15386). Não sustentam "sim": frase que exclui o gratuito,
   com a negação antes ("not available on the Free plan") ou depois ("Free plan
   users cannot access", "Free users lose access", "Free users must upgrade",
   "no longer available to free users"); gratuito no futuro ou condicional
@@ -34,6 +43,12 @@ contam.
   "paid plans"; nome de plano com maiúscula, ou "plano Pro"). Frase que inclui
   o gratuito ("Available on Free, Pro and Max plans") não sustenta "não";
   gratuito só no futuro ou condicional ("coming soon to Free") não atrapalha.
+  Nos dois e-mails o "não" leva também `planos`, a lista dos planos que o
+  trecho NOMEIA (#15399): cada plano da lista tem de estar escrito no trecho
+  (com maiúscula, ou "plano Pro"/"Pro plan"), e nome fora da lista conhecida é
+  recusado. Trecho que só diz "paid plans"/"planos pagos", sem nomear os
+  planos, fica **sem selo** (premissa da rodada 261212: sem os nomes, não há
+  lista para mostrar, e "Planos pagos" não diria onde o recurso vale).
 
 As duas recusas valem nos três canais (a conferência é a mesma,
 `planoGratuitoSeloProblems` em `scripts/lib/plano-gratuito-selo.ts`).
@@ -42,8 +57,8 @@ As duas recusas valem nos três canais (a conferência é a mesma,
 
 | Canal | Onde o selo vive | Quem confere |
 |---|---|---|
-| Claude em Dia (`/diaria-claude-semanal`) | campo `plano_gratuito: { "valor": "sim" \| "nao", "trecho": "…" }` do item em `02-draft.json` (agente `claude-semanal-writer`) | `claudeSemanalDraftProblems` (`scripts/lib/claude-semanal.ts`), no dry-run da prévia e no `--send` de `publish-claude-semanal-kit.ts`: o trecho tem de estar literal no título ou no resumo do candidato |
-| Atualiza AI (e-mail da Stack, `/diaria-stack`) | campo `planoGratuito: { "valor", "trecho" }` da nota do item em `circle-stack-copy.json` (agente `stack-writer`), aplicado na seleção | `parseStackCopy` (`scripts/lib/circle-stack-copy.ts`) e a leitura da seleção em `publish-circle-stack.ts`: o trecho tem de estar literal no título, no corpo ou no "por que importa" do item, e o link tem de ser oficial |
+| Claude em Dia (`/diaria-claude-semanal`) | campo `plano_gratuito: { "valor": "sim" \| "nao", "trecho": "…", "planos": ["Pro", "Max"] }` do item (`planos` só com "nao", obrigatório) em `02-draft.json` (agente `claude-semanal-writer`) | `claudeSemanalDraftProblems` (`scripts/lib/claude-semanal.ts`), no dry-run da prévia e no `--send` de `publish-claude-semanal-kit.ts`: o trecho tem de estar literal no título ou no resumo do candidato |
+| Atualiza AI (e-mail da Stack, `/diaria-stack`) | campo `planoGratuito: { "valor", "trecho", "planos" }` da nota (`planos` só com "nao", obrigatório) do item em `circle-stack-copy.json` (agente `stack-writer`), aplicado na seleção | `parseStackCopy` (`scripts/lib/circle-stack-copy.ts`) e a leitura da seleção em `publish-circle-stack.ts`: o trecho tem de estar literal no título, no corpo ou no "por que importa" do item, e o link tem de ser oficial |
 | Manual de Bolso (`/diaria-manual-bolso`, guia mensal em HTML + PDF) | linha `Plano gratuito: sim` ou `Plano gratuito: não` no topo do guia `{slug}.md` e, nos passos que pedem plano pago, a linha `Alternativa gratuita: …` com o próprio selo; link oficial e trecho entre aspas na mesma linha ou numa linha `Fonte:` logo abaixo (formato abaixo) | `npx tsx scripts/check-plano-gratuito-selo.ts --file {guia}.md` durante a escrita (Passo 2 da skill) e, como gate mecânico, `publish-manual-de-bolso.ts` no dry-run e no `--push` (Passo 5.2): busca a página de cada fonte, confere o trecho contra ela e recusa (exit 2, nada no KV) selo sem fonte, fonte que não abre, trecho fora da página ou HTML cujos selos não batem com os do `.md` |
 
 Nos dois e-mails o selo sai pelo render, nunca escrito no texto corrido: "Plano
