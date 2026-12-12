@@ -10,9 +10,11 @@
  * locais, que começam em 260417. As edições anteriores (desde 2025) só existem
  * no arquivo Beehiiv; este módulo fecha esse buraco para o dedup do Stage 1.
  *
- * Só o dedup do Stage 1 (`scripts/dedup.ts`) consome: lá a lista comparada é
- * de CANDIDATOS a notícia, e um link de rodapé/CTA do HTML antigo nunca casa
- * com um. Consumidores que conferem os links do próprio `02-reviewed.md`
+ * Só o dedup do Stage 1 (`scripts/dedup.ts`) consome, e lá o match REMOVE o
+ * candidato. Por isso só entra o link que é o ITEM publicado (manchete, item
+ * de lista, card), nunca link citado no meio de uma frase (#15352): uma
+ * referência de passagem a `github.com/openai/codex` numa edição de 2025 não
+ * pode tirar do pool o lançamento novo que aponta para a mesma URL. Consumidores que conferem os links do próprio `02-reviewed.md`
  * (invariante de repetição do Stage 4) NÃO devem usar este conjunto: o
  * rodapé da edição corrente casaria com o rodapé arquivado.
  *
@@ -39,12 +41,64 @@ export interface BeehiivArchivePost {
   content?: { free?: { web?: string | null; email?: string | null } | null } | null;
 }
 
-/** Pure: URLs canônicas dos links de um post do arquivo (sem os hosts próprios). */
+/**
+ * Fronteira de bloco do HTML do post: o texto visível entre a última delas e
+ * o `<a` é o que precede o link DENTRO do mesmo parágrafo/célula/item.
+ */
+const BLOCK_BOUNDARY_RE = /<\/?(?:p|li|ul|ol|td|tr|table|tbody|div|h[1-6]|blockquote)\b[^>]*>|<br\s*\/?>/gi;
+
+/**
+ * Texto antes do link que ainda o faz ser o item, nos formatos antigos do
+ * arquivo: rótulo curto com dois-pontos ("Saiba mais:", "Pesquisa:", "Fonte:")
+ * ou título do item seguido de hífen e do link da fonte ("OpenAI adquire
+ * Statsig - <a>OpenAI</a>", formato de 2025, caso real do #15183). O travessão
+ * "—" fica de fora: é o separador do crédito de foto ("Cartagena — <a>").
+ */
+const ITEM_LABEL_RE = /^[^.,;!?()]{1,40}:$/;
+const ITEM_SOURCE_SEPARATOR_RE = /\s[-–]$/;
+
+/**
+ * O `<a>` que começa em `anchorIndex` é o link do ITEM publicado (#15352)?
+ * Sim quando é a manchete (`class="headline"`) ou quando abre o próprio bloco
+ * (título em `<h1>`, item de lista, célula do card, parágrafo que é só o
+ * link), sem texto antes dele no bloco além de um rótulo como "Saiba mais:".
+ * Link no meio de uma frase ("Um par de <a>cegonhas</a>", crédito de foto,
+ * "(<a>ganhe um mês</a>)", referência no corpo do destaque) é citação, não o
+ * item: ele nunca entra no dedup, que REMOVE o candidato que casa.
+ */
+function isItemAnchor(html: string, anchorIndex: number, blockStart: number): boolean {
+  const tagEnd = html.indexOf(">", anchorIndex);
+  const openTag = html.slice(anchorIndex, tagEnd < 0 ? undefined : tagEnd + 1);
+  if (/\bclass="[^"]*\bheadline\b/.test(openTag)) return true;
+  const text = html
+    .slice(blockStart, anchorIndex)
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text === "" || ITEM_LABEL_RE.test(text) || ITEM_SOURCE_SEPARATOR_RE.test(text);
+}
+
+/**
+ * Pure: URLs canônicas dos links de ITEM de um post do arquivo (sem os hosts
+ * próprios). Só a âncora que é o item publicado entra (`isItemAnchor`, #15352):
+ * link de referência no corpo de um destaque (repositório, página de modelo,
+ * produto citado de passagem) não é o item e, se entrasse, removeria do pool
+ * um lançamento legítimo que aponta para a mesma URL oficial.
+ */
 export function readBeehiivPostUrls(post: BeehiivArchivePost): string[] {
   const html = post.content?.free?.web ?? post.content?.free?.email ?? "";
   if (!html) return [];
   const out = new Set<string>();
-  for (const m of html.matchAll(/href="(https?:\/\/[^"]+)"/g)) {
+  // Fim de cada fronteira de bloco, em ordem; os links vêm em ordem também,
+  // então um ponteiro só acha a última fronteira antes de cada `<a`.
+  const boundaryEnds = [...html.matchAll(BLOCK_BOUNDARY_RE)].map((b) => b.index! + b[0].length);
+  let bi = 0;
+  let blockStart = 0;
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref="(https?:\/\/[^"]+)"/g)) {
+    const at = m.index!;
+    while (bi < boundaryEnds.length && boundaryEnds[bi] <= at) blockStart = boundaryEnds[bi++];
+    if (!isItemAnchor(html, at, blockStart)) continue;
     const raw = m[1].replace(/&amp;/g, "&");
     let host: string;
     try {

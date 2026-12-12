@@ -24,13 +24,17 @@ import { canonicalize } from "../scripts/lib/url-utils.ts";
 const OLD_LINK = "https://openai.com/index/vijaye-raji-to-become-cto-of-applications-with-acquisition-of-statsig/";
 const SLUG = "openai-anuncia-controles-parentais-para-chatgpt";
 
-/** Recorte do HTML real do post de 04/09/2025 (UTM do próprio envio + rodapé). */
+/**
+ * Recorte do HTML real do post de 04/09/2025 (UTM do próprio envio + rodapé).
+ * Desde o #15352 só o link do ITEM entra; o Statsig segue o formato de lista
+ * de 2025 ("título - <a>fonte</a>").
+ */
 const WEB_HTML = [
-  '<a href="https://diaria.beehiiv.com/authors/angelo-pixel">Angelo Pixel</a>',
-  `<a href="${OLD_LINK}?utm_source=diar.ia.br&amp;utm_medium=newsletter&amp;utm_campaign=${SLUG}">Statsig</a>`,
-  '<a href="https://www.midoo.ai/?utm_source=diar.ia.br&amp;utm_medium=newsletter">Midoo</a>',
-  '<a href="https://apoia.se/diaria">Apoie</a>',
-  '<a href="https://diar.ia.br/?utm_source=rodape">diar.ia.br</a>',
+  '<p><span><a href="https://diaria.beehiiv.com/authors/angelo-pixel">Angelo Pixel</a></span></p>',
+  `<ul><li><p>OpenAI adquire Statsig por US$ 1,1 bilhão para acelerar desenvolvimento de produtos - <a class="link" href="${OLD_LINK}?utm_source=diar.ia.br&amp;utm_medium=newsletter&amp;utm_campaign=${SLUG}">OpenAI</a></p></li>`,
+  '<li><p><a class="link" href="https://www.midoo.ai/?utm_source=diar.ia.br&amp;utm_medium=newsletter">Midoo</a></p></li></ul>',
+  '<p><a href="https://apoia.se/diaria">Apoie</a></p>',
+  '<p><a href="https://diar.ia.br/?utm_source=rodape">diar.ia.br</a></p>',
 ].join("\n");
 
 function post(overrides: Record<string, unknown> = {}) {
