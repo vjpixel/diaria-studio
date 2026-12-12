@@ -47,7 +47,7 @@ Grave em `02-draft.json` exatamente esta forma:
 ```
 
 - `week`: igual ao do insumo.
-- `subject`: a 1ª das `subject_options`. O script acrescenta o prefixo fixo "Claude na semana: ", e o total tem de caber em 70 caracteres, então cada opção fica em até 52. Fato concreto (o nome do recurso ou do produto), sem pergunta, sem exclamação.
+- `subject`: a 1ª das `subject_options`. O script acrescenta o prefixo fixo "Claude em Dia: " (o nome da recompensa, #15390), e o total tem de caber em 70 caracteres, então cada opção fica em até 52. Fato concreto (o nome do recurso ou do produto), sem pergunta, sem exclamação.
 - `intro`: 1 ou 2 frases, até 320 caracteres, com os 2 fatos que mais mudam o uso do Claude nesta semana. Sem saudação, sem "nesta edição", sem fecho genérico.
 - `url`: exatamente a URL do candidato. Nunca troque por outra, nunca invente. **Nunca o changelog do Claude como link** (#14845): `claude.com/changelog`, release notes dos apps (`support.claude.com/.../release-notes`) ou da plataforma. Candidato com essa URL não vira item (o script recusa o rascunho); cada novidade entra como um item próprio, com a URL da página própria dela vinda de outro candidato. Se a novidade só existe no changelog, deixe-a de fora e conte-a no `FALTAM:`. Exceção: o Claude Code, cujo release (`anthropics/claude-code`, `code.claude.com/docs/en/changelog`) segue sendo o link.
 - **Um item por novidade**: nunca junte duas novidades num item só para não repetir link.

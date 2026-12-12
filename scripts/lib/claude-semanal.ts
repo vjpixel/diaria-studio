@@ -53,7 +53,8 @@ export function isClaudeSemanalSectionId(v: unknown): v is ClaudeSemanalSectionI
 }
 
 /** Prefixo fixo do assunto: diz por que o e-mail chegou, fora da cadência diária. */
-export const CLAUDE_SEMANAL_SUBJECT_PREFIX = "Claude na semana: ";
+/** Nome da recompensa (Claude em Dia), o mesmo da central de preferências e dos níveis (#15390). */
+export const CLAUDE_SEMANAL_SUBJECT_PREFIX = "Claude em Dia: ";
 /** Mesmo teto do assunto do D1 (CLAUDE.md, #11254). */
 export const CLAUDE_SEMANAL_SUBJECT_MAX_CHARS = 70;
 export const CLAUDE_SEMANAL_TITLE_MAX_CHARS = 120;
@@ -1462,7 +1463,7 @@ export function renderClaudeSemanalEmail(
       <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;background:${PAPER};border-radius:12px;overflow:hidden;">
         <tr><td style="padding:36px 32px 32px;">
           <p style="margin:0 0 6px;font-family:${SANS};font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:${INK};opacity:.7;">${escHtml(range)}</p>
-          <h1 style="margin:0 0 20px;font-family:${SERIF};font-size:26px;line-height:1.25;color:${INK};">O Claude na semana</h1>
+          <h1 style="margin:0 0 20px;font-family:${SERIF};font-size:26px;line-height:1.25;color:${INK};">Claude em Dia</h1>
           <p style="margin:0 0 16px;font-family:${SANS};font-size:16px;line-height:1.6;color:${INK};">${escHtml(draft.intro)}</p>
 ${htmlSections.join("\n")}
           <p style="margin:28px 0 0;font-family:${SANS};font-size:13px;line-height:1.6;color:${INK};opacity:.7;">${escHtml(footer)}</p>
