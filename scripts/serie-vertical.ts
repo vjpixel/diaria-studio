@@ -37,6 +37,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, rea
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, findUnknownFlags } from "./lib/cli-args.ts";
+import { validateCorteSlug } from "./lib/diaria/short-corte.ts";
 import {
   avulsoCorteSlug,
   captionsMissing,
@@ -80,6 +81,9 @@ interface RegisteredCorte {
   slug: string;
   authorized: boolean;
   date: string | null;
+  unreadable?: boolean;
+  /** Corte deste fluxo: a skill grava o `serie-captions.json` na pasta (séries e avulsos). */
+  vertical: boolean;
 }
 
 /** Cortes em `data/cortes/` com `corte.json` (ilegível conta como registrado sem autorização). */
@@ -91,19 +95,30 @@ function registeredCortes(cortesDir: string): RegisteredCorte[] {
     if (!d.isDirectory() || !existsSync(spec)) continue;
     try {
       const j = JSON.parse(readFileSync(spec, "utf8")) as { publish_confirmed_at?: unknown; date?: unknown };
-      out.push({ slug: d.name, authorized: typeof j.publish_confirmed_at === "string", date: typeof j.date === "string" ? j.date : null });
+      out.push({
+        slug: d.name,
+        authorized: typeof j.publish_confirmed_at === "string",
+        date: typeof j.date === "string" ? j.date : null,
+        vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")),
+      });
     } catch (e) {
       console.error(`[aviso] ${spec} ilegível (${(e as Error).message}): conta como não autorizado`);
-      out.push({ slug: d.name, authorized: false, date: null });
+      out.push({ slug: d.name, authorized: false, date: null, unreadable: true, vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")) });
     }
   }
   return out;
 }
 
-/** Data do último vertical já autorizado em `data/cortes/`, fora o próprio slug (1 vertical por dia). */
-function lastAuthorizedDate(registered: RegisteredCorte[], exceptSlug: string | null): string | null {
-  const dates = registered.filter((r) => r.authorized && r.slug !== exceptSlug && r.date && /^\d{6}$/.test(r.date)).map((r) => r.date!);
-  return dates.length ? dates.sort().at(-1)! : null;
+/**
+ * Último vertical deste fluxo já autorizado em `data/cortes/` (pasta com
+ * `serie-captions.json`), fora o próprio slug: 1 vertical por dia. Cortes de
+ * outros fluxos (`guia-*`, agendados dias à frente) não empurram a data.
+ */
+function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null): { slug: string; date: string } | null {
+  const rs = registered.filter((r) => r.authorized && r.vertical && r.slug !== exceptSlug && r.date && /^\d{6}$/.test(r.date));
+  if (!rs.length) return null;
+  const last = rs.sort((a, b) => a.date!.localeCompare(b.date!)).at(-1)!;
+  return { slug: last.slug, date: last.date! };
 }
 
 function sha256File(path: string): Promise<string> {
@@ -142,10 +157,15 @@ async function main(argv: string[]): Promise<number> {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) fail(`--at precisa ser HH:MM (recebido ${at})`);
     return at;
   };
+  let dataBloqueadaPor: { slug: string; date: string } | null = null;
   const resolveDate = (at: string, exceptSlug: string | null) => {
     if (dateArg !== undefined) return dateArg;
-    const date = defaultEpisodeDate(new Date(), at, lastAuthorizedDate(registered, exceptSlug));
-    console.error(`Data não informada — assumindo ${date} às ${at} (BRT; 1 vertical por dia, depois do último autorizado em data/cortes/). Passe --date AAMMDD para outra.`);
+    const last = lastAuthorized(registered, exceptSlug);
+    const date = defaultEpisodeDate(new Date(), at, last?.date ?? null);
+    if (last && date > last.date && defaultEpisodeDate(new Date(), at) <= last.date) dataBloqueadaPor = last;
+    console.error(
+      `Data não informada — assumindo ${date} às ${at} (BRT; 1 vertical por dia${last ? `, último autorizado: ${last.slug} em ${last.date}` : ""}). Passe --date AAMMDD para outra.`,
+    );
     return date;
   };
   const acceptMissing = hasFlag(argv, "aceitar-faltantes");
@@ -166,9 +186,18 @@ async function main(argv: string[]): Promise<number> {
       if (!existsSync(exportsDir)) fail(`pasta não existe: ${exportsDir}`);
       const at = resolveAt(cfg);
       const slugArg = getStringArg(argv, "slug", { example: "dica-261215" });
-      if (slugArg !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(slugArg)) fail(`--slug precisa ser minúsculas, números e hífen (recebido ${slugArg})`);
+      if (slugArg !== undefined) {
+        const bad = validateCorteSlug(slugArg);
+        if (bad) fail(bad.replace("--corte", "--slug"));
+      }
       const date = resolveDate(at, slugArg ?? null);
       const slug = slugArg ?? avulsoCorteSlug(nome, date);
+      // Slug no espaço de uma série ({serie}-{N}) sobrescreveria as cópias e o corte.json do episódio.
+      const seriesSlugs = Object.keys(config.publishing?.series ?? {}).filter((k) => !k.endsWith("_note"));
+      const clash = seriesSlugs.find((sl) => slug === sl || new RegExp(`^${sl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-\\d+$`).test(slug));
+      if (clash) fail(`slug ${slug} cai no espaço da série ${clash} ({serie}-{N}); passe --slug com outro nome`);
+      const badSlug = validateCorteSlug(slug);
+      if (badSlug) fail(`${badSlug}; passe --slug mais curto`);
       if (!slugArg) console.error(`Slug não informado — assumindo ${slug}. Passe --slug para outro.`);
       corteDir = join(cortesDir, slug);
       plan = planVerticalAvulso({
@@ -206,6 +235,7 @@ async function main(argv: string[]): Promise<number> {
       const serieDir = join(videoRoot, preset.pasta);
       if (!existsSync(serieDir)) fail(`pasta da série não existe: ${serieDir}`);
       exportsDir = preset.editados_dir ? join(serieDir, preset.editados_dir) : serieDir;
+      if (!existsSync(exportsDir)) fail(`pasta dos exports não existe: ${exportsDir} (editados_dir "${preset.editados_dir}")`);
       const names = listDir(serieDir);
       const at = resolveAt(cfg);
       const slug = episodeCorteSlug(preset, episodio);
@@ -216,7 +246,7 @@ async function main(argv: string[]): Promise<number> {
         episodio,
         serieDir: serieDir.replace(/\\/g, "/"),
         names,
-        editadosNames: preset.editados_dir ? (existsSync(exportsDir) ? listDir(exportsDir) : []) : names,
+        editadosNames: preset.editados_dir ? listDir(exportsDir) : names,
         date,
         at,
         corteDir: corteDir.replace(/\\/g, "/"),
@@ -227,8 +257,13 @@ async function main(argv: string[]): Promise<number> {
     fail((e as Error).message);
   }
 
-  if (plan.unversioned.length) console.error(`[aviso] export sem "V" na versão, lido como V{n}: ${plan.unversioned.join(", ")}`);
-  const needsEditor = plan.missing.length > 0 || Object.keys(plan.ambiguous).length > 0;
+  // --date explícito: avisar se o dia já tem outro vertical autorizado (1 por dia).
+  const mesmoDia = registered.filter((r) => r.authorized && r.vertical && r.slug !== plan.slug && r.date === plan.date).map((r) => r.slug);
+  if (mesmoDia.length) plan.avisos.push(`${plan.date} já tem vertical autorizado: ${mesmoDia.join(", ")}`);
+  for (const a of plan.avisos) console.error(`[aviso] ${a}`);
+  // corte.json ilegível pode esconder um episódio já publicado (o padrão voltaria nele): o editor confere.
+  const cortesIlegiveis = registered.filter((r) => r.unreadable).map((r) => r.slug);
+  const needsEditor = plan.missing.length > 0 || Object.keys(plan.ambiguous).length > 0 || cortesIlegiveis.length > 0;
   const copied: string[] = [];
   const copyStale: string[] = [];
   if (!needsEditor) {
@@ -273,14 +308,19 @@ async function main(argv: string[]): Promise<number> {
     copy_pending: copyStale,
     /** Destinos sem legenda no captionsFile (`null` = arquivo ainda não escrito). */
     captions_missing,
+    /** `corte.json` ilegíveis em data/cortes/ (bloqueiam: podem esconder um vertical já publicado). */
+    cortes_ilegiveis: cortesIlegiveis,
+    /** Corte autorizado que empurrou a data padrão (1 vertical por dia). */
+    data_bloqueada_por: dataBloqueadaPor,
     needs_editor: needsEditor,
-    command_line: shellJoin(plan.command),
+    command_line: needsEditor ? null : shellJoin(plan.command),
   };
   console.log(JSON.stringify(out, null, 2));
   if (needsEditor) {
     const parts = [
       ...(plan.missing.length ? [`sem export de ${plan.missing.join(", ")} em ${exportsDir} (nome esperado: ${plan.expectedName})`] : []),
       ...Object.entries(plan.ambiguous).map(([r, f]) => `${r} ambíguo: ${(f ?? []).join(" | ")}`),
+      ...(cortesIlegiveis.length ? [`corte.json ilegível em data/cortes/: ${cortesIlegiveis.join(", ")}`] : []),
     ];
     console.error(`serie-vertical: precisa do editor — ${parts.join("; ")}`);
     return 3;

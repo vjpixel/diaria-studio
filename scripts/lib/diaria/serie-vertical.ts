@@ -73,6 +73,8 @@ export interface SeriePreset extends VerticalPublishCfg {
   export_prefix: string;
   projeto_prefix: string;
   episodios: Record<number, SerieEpisodeCfg>;
+  /** De onde veio o `cta` da série: dela mesma ou de `vertical_por_rede`. */
+  cta_origem: "serie" | "padrao";
 }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -110,13 +112,17 @@ function parsePublishCfg(r: Record<string, unknown>, where: string): VerticalPub
   for (const [dest, rede] of Object.entries(versoesRaw as Record<string, unknown>)) {
     if (!isRede(rede)) throw new Error(`${where}.versoes.${dest} precisa ser uma de ${SERIE_REDES.join(", ")}`);
     if (!(r["destinos"] as string[]).includes(dest)) throw new Error(`${where}.versoes.${dest}: destino fora de destinos`);
+    if (CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS.includes(dest)) throw new Error(`${where}.versoes.${dest}: destino sem vídeo próprio na rota de corte`);
     versoes[dest] = rede;
   }
   const author = r["instagram_author"];
   if (author !== null && (typeof author !== "string" || !author.trim())) throw new Error(`${where}.instagram_author precisa ser slug ou null`);
-  const collab = r["instagram_collab"] ?? [];
+  // Sem default implícito: lista vazia explícita = nenhum (#15393, herança não esconde remoção).
+  if (r["instagram_collab"] === undefined) throw new Error(`${where}.instagram_collab ausente ([] = nenhum)`);
+  if (r["hashtags"] === undefined) throw new Error(`${where}.hashtags ausente ([] = nenhuma)`);
+  const collab = r["instagram_collab"];
   if (!Array.isArray(collab) || !collab.every((x) => typeof x === "string" && x.trim())) throw new Error(`${where}.instagram_collab precisa ser lista de usernames`);
-  const hashtags = r["hashtags"] ?? [];
+  const hashtags = r["hashtags"];
   if (!Array.isArray(hashtags) || !hashtags.every((x) => typeof x === "string" && x.startsWith("#"))) throw new Error(`${where}.hashtags precisa ser lista de #hashtags`);
   return {
     horario: r["horario"],
@@ -129,6 +135,14 @@ function parsePublishCfg(r: Record<string, unknown>, where: string): VerticalPub
     cta: parseCta(r["cta"], `${where}.cta`),
   };
 }
+
+/** Pure: chave fora da lista lança (erro de digitação não pode virar herança silenciosa, #15393). */
+function rejectUnknownKeys(r: Record<string, unknown>, allowed: readonly string[], where: string): void {
+  const extra = Object.keys(r).filter((k) => !allowed.includes(k));
+  if (extra.length) throw new Error(`${where}: chave desconhecida ${extra.join(", ")} (aceitas: ${allowed.join(", ")})`);
+}
+
+const SERIE_KEYS = [...PUBLISH_KEYS, "nome", "pasta", "editados_dir", "export_prefix", "projeto_prefix", "episodios"] as const;
 
 function publishing(config: unknown): Record<string, unknown> {
   return ((config as { publishing?: Record<string, unknown> } | null)?.publishing ?? {}) as Record<string, unknown>;
@@ -146,6 +160,7 @@ function rawDefaults(config: unknown): Record<string, unknown> {
 /** Pure: config do vertical avulso (`publishing.vertical_por_rede`, validado). */
 export function parseVerticalDefaults(config: unknown): VerticalPublishCfg {
   if (!publishing(config)["vertical_por_rede"]) throw new Error("platform.config.json sem publishing.vertical_por_rede");
+  rejectUnknownKeys(rawDefaults(config), PUBLISH_KEYS, "publishing.vertical_por_rede");
   return parsePublishCfg(rawDefaults(config), "publishing.vertical_por_rede");
 }
 
@@ -165,6 +180,7 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   }
   const r = raw as Record<string, unknown>;
   const where = `publishing.series.${slug}`;
+  rejectUnknownKeys(r, SERIE_KEYS, where);
   for (const k of ["nome", "pasta", "projeto_prefix"] as const) {
     if (typeof r[k] !== "string" || !(r[k] as string).trim()) throw new Error(`${where}.${k} precisa ser texto não vazio`);
   }
@@ -173,6 +189,7 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   }
   if (typeof r["export_prefix"] !== "string") throw new Error(`${where}.export_prefix precisa ser texto ("" = sem prefixo)`);
   const defaults = rawDefaults(config);
+  rejectUnknownKeys(defaults, PUBLISH_KEYS, "publishing.vertical_por_rede");
   const merged: Record<string, unknown> = {};
   for (const k of PUBLISH_KEYS) merged[k] = k in r ? r[k] : defaults[k];
   const pub = parsePublishCfg(merged, where);
@@ -182,7 +199,9 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
     if (!epRaw || typeof epRaw !== "object" || Array.isArray(epRaw)) throw new Error(`${where}.episodios precisa ser objeto N → {export, cta}`);
     for (const [n, v] of Object.entries(epRaw as Record<string, unknown>)) {
       if (!/^\d+$/.test(n)) throw new Error(`${where}.episodios.${n}: chave precisa ser o número do episódio`);
-      const e = (v ?? {}) as Record<string, unknown>;
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${where}.episodios.${n} precisa ser objeto {export, cta}`);
+      const e = v as Record<string, unknown>;
+      rejectUnknownKeys(e, ["export", "cta"], `${where}.episodios.${n}`);
       if (e["export"] !== undefined && (typeof e["export"] !== "string" || !e["export"].trim())) throw new Error(`${where}.episodios.${n}.export precisa ser texto`);
       const cfg: SerieEpisodeCfg = { export: (e["export"] as string | undefined) ?? null };
       if ("cta" in e) cfg.cta = parseCta(e["cta"], `${where}.episodios.${n}.cta`);
@@ -198,6 +217,7 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
     export_prefix: r["export_prefix"],
     projeto_prefix: r["projeto_prefix"] as string,
     episodios,
+    cta_origem: "cta" in r ? "serie" : "padrao",
   };
 }
 
@@ -282,6 +302,12 @@ export function pickSerieExports(names: readonly string[], exportPrefix: string,
   const ambiguous: SerieExportPick["ambiguous"] = {};
   const unversioned: string[] = [];
   for (const [rede, list] of byRede) {
+    // Número sem V só vale quando a rede não tem nenhum _V{n}: misturado, pode ser
+    // resolução ou data ("_1080") vencendo a V3. O editor decide.
+    if (list.some((e) => e.semV) && list.some((e) => !e.semV)) {
+      ambiguous[rede] = list.map((e) => e.file).sort();
+      continue;
+    }
     const max = Math.max(...list.map((e) => e.version));
     const top = list.filter((e) => e.version === max);
     if (top.length > 1) ambiguous[rede] = top.map((e) => e.file).sort();
@@ -317,7 +343,8 @@ export function nextEpisodeNumber(registeredCorteSlugs: readonly string[], prese
   let max = 0;
   for (const s of registeredCorteSlugs) {
     const m = re.exec(s);
-    if (m) max = Math.max(max, Number(m[1]));
+    // N de 4+ dígitos é slug de avulso com data (`{serie}-261215`), não episódio.
+    if (m && m[1]!.length <= 3) max = Math.max(max, Number(m[1]));
   }
   return max + 1;
 }
@@ -392,6 +419,10 @@ export interface VerticalPlan {
   ambiguous: Partial<Record<SerieRede, string[]>>;
   /** Exports escolhidos sem `V` no nome (`_Instagram_1`). */
   unversioned: string[];
+  /** Redes ausentes aceitas com `--aceitar-faltantes` (seus destinos vão no vídeo da rede padrão). */
+  missing_aceitos: SerieRede[];
+  /** Avisos para o gate repetir ao editor (versão sem V, faltantes aceitos, CTA herdado, palavra do Instagram ausente). */
+  avisos: string[];
   /** Nome que o export de cada rede ausente deveria ter (para a mensagem ao editor). */
   expectedName: string;
   /** Destinos que, por falta da versão própria, cairiam no vídeo da rede padrão (`--aceitar-faltantes`). */
@@ -440,6 +471,7 @@ export function planVerticalTrio(input: {
   cta: SerieCta | null;
   srts: string[];
   acceptMissing?: boolean;
+  extraAvisos?: string[];
 }): VerticalPlan {
   const { cfg, slug, date, at } = input;
   const { picked, ambiguous, unversioned } = pickSerieExports(input.exportNames, input.exportPrefix, input.label);
@@ -449,7 +481,8 @@ export function planVerticalTrio(input: {
     if (e) exports[rede] = joinPath(input.exportsDir, e.file);
   }
   const needed = new Set<SerieRede>([cfg.rede_padrao, ...Object.values(cfg.versoes)]);
-  const missing = [...needed].filter((r) => !exports[r]).sort();
+  // Rede ambígua tem arquivo (dois): não é "sem export".
+  const missing = [...needed].filter((r) => !exports[r] && !ambiguous[r]).sort();
   const copies = [...needed]
     .filter((r) => exports[r])
     .sort()
@@ -498,6 +531,17 @@ export function planVerticalTrio(input: {
     videoFor,
     video,
     missing: input.acceptMissing ? missing.filter((r) => r === cfg.rede_padrao) : missing,
+    missing_aceitos: input.acceptMissing ? missing.filter((r) => r !== cfg.rede_padrao) : [],
+    avisos: [
+      ...unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`),
+      ...(input.acceptMissing && missing.some((r) => r !== cfg.rede_padrao)
+        ? [`sem versão própria, aceitas no vídeo ${cfg.rede_padrao}: ${missing.filter((r) => r !== cfg.rede_padrao).join(", ")} (destinos ${Object.entries(cfg.versoes).filter(([, r]) => missing.includes(r)).map(([d]) => d).join(", ")})`]
+        : []),
+      ...("instagram" in cfg.versoes && !input.cta?.palavra_instagram
+        ? ["a versão Instagram termina com \"Comenta {PALAVRA}\", e este vertical não tem cta.palavra_instagram: pegar a palavra da fala ou do editor no gate"]
+        : []),
+      ...(input.extraAvisos ?? []),
+    ],
     ambiguous,
     unversioned,
     expectedName: `${input.exportPrefix ? `${input.exportPrefix}_` : ""}${input.label}_{Rede}_V{n}.mp4`,
@@ -535,6 +579,12 @@ export function planSerieEpisode(input: {
     throw new Error(`episódio ${episodio} sem .xml/.srt "${preset.projeto_prefix}_${episodio} {Tema}" na pasta da série (episódios na pasta: ${known.join(", ") || "nenhum"})`);
   }
   const ep = preset.episodios[episodio];
+  const epCta = ep && ep.cta !== undefined;
+  const ctaAvisos: string[] = [];
+  // Série com CTA por episódio e este episódio sem o seu: herda o da série, que pode não casar com a fala.
+  if (!epCta && Object.values(preset.episodios).some((e) => e.cta !== undefined)) {
+    ctaAvisos.push(`episódio ${episodio} sem cta próprio em episodios.${episodio}: herdou o da ${preset.cta_origem === "serie" ? "série" : "vertical_por_rede"}${preset.cta?.palavra_instagram ? ` (Comente ${preset.cta.palavra_instagram})` : ""}; conferir com o final do vídeo`);
+  }
   const trio = planVerticalTrio({
     cfg: preset,
     slug: episodeCorteSlug(preset, episodio),
@@ -545,9 +595,10 @@ export function planSerieEpisode(input: {
     date: input.date,
     at: input.at,
     corteDir: input.corteDir,
-    cta: ep && ep.cta !== undefined ? ep.cta : preset.cta,
+    cta: epCta ? (ep!.cta as SerieCta | null) : preset.cta,
     srts: episodeSrts(input.names, preset.projeto_prefix, episodio).map((n) => joinPath(serieDir, n)),
     acceptMissing: input.acceptMissing,
+    extraAvisos: ctaAvisos,
   });
   return { ...trio, episodio, tema };
 }
@@ -559,7 +610,10 @@ export function planSerieEpisode(input: {
 export function avulsoSrts(names: readonly string[], nome: string): string[] {
   const want = normalizeTema(nome);
   return names
-    .filter((n) => /\.srt$/i.test(n) && normalizeTema(n).startsWith(want))
+    .filter((n) => {
+      const norm = normalizeTema(n);
+      return /\.srt$/i.test(n) && norm.startsWith(want) && /^( - | |\.|_)/.test(norm.slice(want.length));
+    })
     .sort((a, b) => a.length - b.length || a.localeCompare(b));
 }
 

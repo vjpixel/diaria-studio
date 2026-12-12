@@ -15,6 +15,7 @@ import {
   avulsoCorteSlug,
   avulsoSrts,
   ctaExpired,
+  nextEpisodeNumber,
   parseSeriePreset,
   parseVerticalDefaults,
   pickSerieExports,
@@ -193,5 +194,63 @@ describe("serie-vertical (#15393): skill", () => {
     assert.match(skill, /--avulso --nome/);
     assert.match(skill, /palavra_instagram/);
     assert.match(skill, /vertical_por_rede/);
+  });
+});
+
+describe("serie-vertical (#15393): achados do review da PR #15398", () => {
+  const preset = parseSeriePreset(CONFIG, "quiz-e-dica");
+  const base = CONFIG.publishing.series["quiz-e-dica"];
+  const withSerie = (over: Record<string, unknown>) => ({ publishing: { ...CONFIG.publishing, series: { q: { ...base, ...over } } } });
+
+  it("chave digitada errada na série ou no episódio é recusada (não vira herança)", () => {
+    assert.throws(() => parseSeriePreset(withSerie({ destino: ["instagram"] }), "q"), /chave desconhecida destino/);
+    assert.throws(() => parseSeriePreset(withSerie({ episodios: { "2": { export: "Quiz 2", CTA: {} } } }), "q"), /chave desconhecida CTA/);
+    assert.throws(() => parseSeriePreset(withSerie({ episodios: { "2": "Quiz 2" } }), "q"), /precisa ser objeto/);
+  });
+
+  it("destino proibido no --video-for não entra em versoes; collab/hashtags ausentes nos dois níveis recusam", () => {
+    const d = CONFIG.publishing.vertical_por_rede;
+    const cfg = (over: Record<string, unknown>) => ({ publishing: { vertical_por_rede: { ...d, ...over } } });
+    assert.throws(() => parseVerticalDefaults(cfg({ destinos: [...d.destinos, "linkedin_page_repost"], versoes: { ...d.versoes, linkedin_page_repost: "youtube" } })), /sem vídeo próprio/);
+    const { instagram_collab: _c, ...semCollab } = d;
+    assert.throws(() => parseVerticalDefaults({ publishing: { vertical_por_rede: semCollab } }), /instagram_collab ausente/);
+  });
+
+  it("episódio sem CTA próprio numa série com CTA por episódio: aviso de CTA herdado", () => {
+    const p = planSerieEpisode({ preset, episodio: 3, serieDir: QUIZ_DIR, names: QUIZ_NAMES, editadosNames: QUIZ_NAMES, date: "261214", at: "12:00", corteDir: corte("quiz-e-dica-3") });
+    assert.ok(p.avisos.some((a) => /episódio 3 sem cta próprio.*Comente AULA/.test(a)), p.avisos.join(" | "));
+    const p1 = planSerieEpisode({ preset, episodio: 1, serieDir: QUIZ_DIR, names: QUIZ_NAMES, editadosNames: QUIZ_NAMES, date: "261214", at: "12:00", corteDir: corte("quiz-e-dica-1") });
+    assert.ok(!p1.avisos.some((a) => /sem cta próprio/.test(a)));
+    assert.ok(p1.avisos.some((a) => /sem "V".*Quiz 1_Instagram_1/.test(a)), "versão sem V vai aos avisos do gate");
+  });
+
+  it("avulso sem palavra do Instagram: aviso para o gate", () => {
+    const p = planVerticalAvulso({ cfg: parseVerticalDefaults(CONFIG), nome: "Dica", slug: "dica-261215", dir: QUIZ_DIR, names: QUIZ_NAMES, date: "261215", at: "12:00", corteDir: corte("dica-261215") });
+    assert.ok(p.avisos.some((a) => /palavra_instagram/.test(a)));
+  });
+
+  it("número sem V misturado com _V{n} na mesma rede é ambíguo, e ambíguo não aparece como ausente", () => {
+    const names = ["Dica_Instagram_V3.mp4", "Dica_Instagram_1080.mp4", "Dica_Tiktok_V1.mp4", "Dica_Youtube_V1.mp4"];
+    assert.deepEqual(pickSerieExports(names, "", "Dica").ambiguous.instagram, ["Dica_Instagram_1080.mp4", "Dica_Instagram_V3.mp4"]);
+    const p = planVerticalAvulso({ cfg: parseVerticalDefaults(CONFIG), nome: "Dica", slug: "dica-261215", dir: QUIZ_DIR, names, date: "261215", at: "12:00", corteDir: corte("dica-261215") });
+    assert.deepEqual(p.missing, []);
+    assert.ok(p.ambiguous.instagram);
+  });
+
+  it("--aceitar-faltantes guarda a rede aceita em missing_aceitos e avisa", () => {
+    const names = QUIZ_NAMES.filter((n) => n !== "Dica_Instagram_V1.mp4");
+    const p = planSerieEpisode({ preset, episodio: 3, serieDir: QUIZ_DIR, names, editadosNames: names, date: "261214", at: "12:00", corteDir: corte("quiz-e-dica-3"), acceptMissing: true });
+    assert.deepEqual(p.missing, []);
+    assert.deepEqual(p.missing_aceitos, ["instagram"]);
+    assert.ok(p.avisos.some((a) => /aceitas no vídeo tiktok: instagram/.test(a)));
+  });
+
+  it("slug de avulso com data no espaço da série não vira episódio 261215", () => {
+    assert.equal(nextEpisodeNumber(["quiz-e-dica-1", "quiz-e-dica-261215"], preset), 2);
+  });
+
+  it(".srt do avulso exige fronteira depois do nome", () => {
+    assert.deepEqual(avulsoSrts(["Dicas extras - legendas.srt", "Dica - legendas.srt", "Dica.srt"], "Dica"), ["Dica.srt", "Dica - legendas.srt"]);
+    assert.deepEqual(avulsoSrts(["quiz-e-dica_1 Quiz de nivel - legendas.srt"], "Quiz"), []);
   });
 });

@@ -1,6 +1,6 @@
 ---
 name: diaria-serie-vertical
-description: Publica um vertical com versão por rede (YouTube, Instagram, TikTok) pela rota de corte avulso do publish-shorts (#15382, #15393) — o episódio de uma série ("IA em 1 minuto", "Quiz e dica") ou um vertical avulso de série nenhuma; acha as versões no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Uso — `/diaria-serie-vertical [--serie SLUG] [--episodio N] [--date AAMMDD] [--at HH:MM]` ou `/diaria-serie-vertical --avulso --nome NOME --pasta DIR [--slug SLUG] [--date AAMMDD]`.
+description: Publica um vertical com versão por rede (YouTube, Instagram, TikTok) pela rota de corte avulso do publish-shorts (#15382/#15393) — o episódio de uma série ("IA em 1 minuto", "Quiz e dica") ou um vertical avulso de série nenhuma; acha as versões no Drive, escreve título, legendas por rede e comentário do YouTube, gate único do editor, publica por API e pelo timer do 300, e faz os passos guiados. Standalone, fora da edição. Uso — `/diaria-serie-vertical [--serie SLUG] [--episodio N] [--date AAMMDD] [--at HH:MM]` ou `/diaria-serie-vertical --avulso --nome NOME --pasta DIR [--slug SLUG] [--date AAMMDD]`.
 disable-model-invocation: true
 ---
 
@@ -61,15 +61,21 @@ repetir o banner ao editor e seguir.
 O JSON traz `modo`, `label`, `tema` (série), `exports` por rede, `copies`
 (export → pasta do corte), `videoFor`, `srts`, `cta` (já o do episódio, quando
 o preset define), `cta_expired`, `captionsFile`, `youtubeCommentFile`,
-`unversioned` e o `command` do plano (com `{TITULO}` e `{GANCHO}`).
-Export em `unversioned` (`_Instagram_1`, sem `V`) entrou como V1: repetir o
-aviso no gate.
+`unversioned`, `avisos`, `missing_aceitos`, `cortes_ilegiveis`,
+`data_bloqueada_por` e o `command` do plano (com `{TITULO}` e `{GANCHO}`).
+**Todo item de `avisos` vai ao gate** (versão sem `V` lida como V1,
+faltantes aceitos, CTA herdado da série num episódio que não tem o seu,
+vertical sem `palavra_instagram`, outro vertical autorizado no mesmo dia).
+Número sem `V` misturado com `_V{n}` na mesma rede sai como ambíguo.
 
 - **exit 3 (`needs_editor`)**: falta o export de uma rede ou há dois no mesmo
   `V{n}`. Mostrar ao editor o que falta (`missing`, `ambiguous`, e o nome
   esperado da mensagem) e esperar o export. Na série, export com nome
   diferente do tema (ex.: "Quiz 2" para "Quiz autoavaliacao") pede a entrada
-  `episodios.{N}.export` no preset: propor a linha ao editor. Só com o editor dizendo para seguir sem a versão: rodar de novo com
+  `episodios.{N}.export` no preset: propor a linha ao editor, com o `cta`
+  do episódio quando o final do vídeo pede outra palavra. `cortes_ilegiveis`
+  não vazio também dá exit 3: um `corte.json` corrompido pode esconder um
+  vertical já publicado. Só com o editor dizendo para seguir sem a versão: rodar de novo com
   `--aceitar-faltantes` (o destino recebe a versão TikTok e aparece em
   `fallbackToDefault`; relatar no gate). A versão TikTok ausente nunca tem
   fallback.
@@ -80,7 +86,9 @@ aviso no gate.
 
 Ler o `.srt` principal (`srts[0]`; a variante `- link` só se precisar da fala
 do final do YouTube) e o `corte.json` do episódio anterior
-(`data/cortes/{serie}-{N-1}/corte.json`), que é o modelo de voz e formato. No
+(`data/cortes/{serie}-{N-1}/corte.json`), que é o modelo de voz e formato;
+sem ele (episódio 1, avulso), o do último vertical autorizado de qualquer
+série (`data/cortes/ia-em-1-minuto-{maior N}/corte.json`). No
 avulso, `srts` traz os `.srt` da pasta cujo nome começa pelo `--nome`; sem
 nenhum, escrever a partir do que o editor disse no pedido (este fluxo não
 transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
@@ -106,6 +114,11 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
 4. **Comentário do YouTube** (`youtubeCommentFile`, texto puro): o CTA com a
    URL, que é o "link nos comentários" do vídeo.
 
+Com `cta: null` (avulso, ou série sem CTA): a palavra do Instagram sai da
+fala da versão Instagram (o `.srt`, ou o editor no gate), e o comentário do
+YouTube leva o link da diar.ia.br (`https://diar.ia.br`) até o editor dar
+outro no gate, marcado como pendência. Nunca inventar palavra nem link.
+
 Com `cta_expired: true` (passou o `valido_ate`), não usar o CTA antigo:
 escrever as legendas sem CTA e perguntar o novo CTA no gate (Passo 3), junto
 da aprovação. O comentário do YouTube não pode ficar vazio (o vídeo termina
@@ -122,7 +135,8 @@ arquivos com Write (a pasta do corte pode não existir ainda: criá-la).
 npx tsx scripts/serie-vertical.ts {os mesmos argumentos do Passo 0} --date {AAMMDD} --at {HH:MM} --copiar
 ```
 
-(No avulso, repetir o `--slug` que o Passo 0 assumiu: a data fixa o slug.)
+(No avulso, repetir o `--slug` que o Passo 0 assumiu: o slug deriva da data,
+e um "ajustar" do gate que mude a data mudaria a pasta do corte.)
 
 Copia cada export para `data/cortes/{slug}/{slug}--{rede}.mp4` (o timer do
 300 só lê `data/`, #15322; cópia com o mesmo sha256 é pulada). Conferir no
@@ -149,7 +163,8 @@ Passo 5.
 Uma pergunta só (`AskUserQuestion`), com o plano inteiro na mesma mensagem:
 tabela destino × versão do vídeo × horário × rota (API, timer do 300,
 guiado), o título, o gancho, cada legenda por extenso, o comentário do
-YouTube e os avisos (`fallbackToDefault`, `warnings`, CTA vencido). Opções:
+YouTube e os avisos (`avisos` do Passo 0, `fallbackToDefault` e
+`missing_aceitos`, `warnings` do plano, CTA vencido ou ausente). Opções:
 "pode publicar", "ajustar" (o editor diz o quê: reescrever, Passo 2 de novo,
 nova pergunta) e "abortar". É o único ponto em que a skill para: publicar é
 irreversível para terceiros (critério 1 do "Perguntar é exceção"). Falha do
