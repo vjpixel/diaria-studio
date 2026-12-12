@@ -2,7 +2,9 @@
 /**
  * scripts/clarice-dashboard-precompute.ts (#5217)
  *
- * Precompute HORÁRIO do dashboard `clarice-dashboard` (workers/brevo-dashboard):
+ * Precompute do dashboard `clarice-dashboard` (workers/brevo-dashboard), às
+ * 11:00 e às 20:00 BRT desde o #15350 (era HORÁRIO desde o #5217; tasks
+ * `Diaria-Clarice-Dashboard-Precompute` e `-Noite`):
  * bate `GET /` (SEM `?fresh=1`) autenticado via `Authorization: Bearer
  * <AUTH_TOKEN>` — auth máquina-a-máquina que reusa o MESMO token do login
  * humano por cookie (decisão do editor, 13/08/2026: nenhum secret novo; ver
