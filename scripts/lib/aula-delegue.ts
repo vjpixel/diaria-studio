@@ -117,12 +117,14 @@ export interface InscritosArgs {
   template?: string;
   out?: string;
   deJson?: string;
+  /** Rodada da task agendada (#15447): só até a data de fim da aula. */
+  agendado: boolean;
   help: boolean;
 }
 
 /** @pure */
 export function parseInscritosArgs(argv: readonly string[]): InscritosArgs {
-  checkFlags(argv, ["form", "grupo", "template", "out", "de-json"], ["sem-grupo", "help"]);
+  checkFlags(argv, ["form", "grupo", "template", "out", "de-json"], ["sem-grupo", "agendado", "help"]);
   const formRaw = flagValue(argv, "--form");
   if (formRaw !== undefined && !/^[1-9]\d*$/.test(formRaw)) {
     throw new Error(`--form deve ser o id numérico do form (recebido: ${formRaw})`);
@@ -137,6 +139,7 @@ export function parseInscritosArgs(argv: readonly string[]): InscritosArgs {
     template: flagValue(argv, "--template"),
     out: flagValue(argv, "--out"),
     deJson: flagValue(argv, "--de-json"),
+    agendado: argv.includes("--agendado"),
     help: argv.includes("--help"),
   };
 }

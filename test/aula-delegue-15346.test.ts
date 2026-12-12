@@ -258,7 +258,7 @@ describe("#15346 situação e grupo", () => {
 describe("#15346 argumentos", () => {
   it("inscritos: defaults e flags", () => {
     assert.deepEqual(parseInscritosArgs([]), {
-      formId: undefined, grupo: undefined, semGrupo: false, template: undefined, out: undefined, deJson: undefined, help: false,
+      formId: undefined, grupo: undefined, semGrupo: false, template: undefined, out: undefined, deJson: undefined, agendado: false, help: false,
     });
     const a = parseInscritosArgs(["--form", "123", "--grupo=data/x.json", "--out", "data/y.html"]);
     assert.equal(a.formId, 123);

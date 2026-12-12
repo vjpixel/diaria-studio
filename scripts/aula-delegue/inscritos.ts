@@ -1,13 +1,18 @@
 /**
- * scripts/aula-delegue/inscritos.ts (#15346)
+ * scripts/aula-delegue/inscritos.ts (#15346, #15447)
  *
- * Gera a página "Inscritos da aula de 17/12": lê o form da aula no Kit dos
- * cursos (reusa `fetchKitCursosInscritos`, #15273), marca quem está no grupo
- * do WhatsApp (mapa em `data/`, fora do git) e preenche o `template.html`.
- * Substitui o par `kit-form.mjs` + `build.mjs` do scratchpad.
+ * Atualiza a lista de inscritos da aula de 17/12: lê o form da aula no Kit
+ * dos cursos (reusa `fetchKitCursosInscritos`, #15273), marca quem está no
+ * grupo do WhatsApp (mapa em `data/`, fora do git) e grava, em
+ * `data/aula-delegue/`, o snapshot que a página do Studio lê
+ * (`inscritos.json`, #15438), a página avulsa (`inscritos.html`) e o status
+ * da atualização (`inscritos-status.json`). O núcleo é
+ * `scripts/lib/aula-inscritos-atualizacao.ts`, o mesmo do botão "Atualizar
+ * agora" do Studio.
  *
- * Uso (raiz do diaria-studio):
- *   doppler run -- npx tsx scripts/aula-delegue/inscritos.ts [flags]
+ * Uso (raiz do diaria-studio; a key vem do `.env`, sem Doppler):
+ *   npm run inscritos
+ *   npx tsx scripts/aula-delegue/inscritos.ts [flags]
  *
  *   --form ID        form do Kit dos cursos (default: o único de kit_cursos.utm_forms)
  *   --grupo PATH     mapa do grupo do WhatsApp (default: data/aula-delegue/grupo-whatsapp.json)
@@ -15,60 +20,86 @@
  *   --template PATH  default: scripts/aula-delegue/template.html
  *   --out PATH       default: data/aula-delegue/inscritos.html (só data/ ou fora do repo: dado pessoal)
  *   --de-json PATH   usa um payload salvo de list-kit-cursos-inscritos.ts em vez da API
+ *   --agendado       modo das tasks Diaria-Aula-Inscritos* (#15447): só roda até o
+ *                    teste.fim do produto da aula em data/anuncios/produtos.json;
+ *                    depois dele sai 0 sem chamar a API; sem data de fim, sai 1
  *
- * Exit: 0 ok; 1 erro (key, API, arquivo); 2 argumento inválido.
+ * Falha (Kit fora, key vencida, mapa inválido) não apaga a última página boa:
+ * o erro vai para o status e para o run-log.
+ *
+ * Exit: 0 ok (ou pulado: outra atualização em andamento, aula encerrada);
+ * 1 erro (key, API, arquivo, sem data de fim no --agendado); 2 argumento inválido.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
+import { parseInscritosArgs, type InscritosArgs } from "../lib/aula-delegue.ts";
+import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
+import { loadKitCursosConfig, type KitCursosConfig } from "../lib/kit-cursos-utm.ts";
+import { pickForm } from "../lib/kit-cursos-inscritos.ts";
 import {
-  DEFAULTS,
-  chavesOrfasDoGrupo,
-  parseGrupoWhatsapp,
-  parseInscritosArgs,
-  renderInscritosHtml,
-  toContatos,
-  type InscritosArgs,
-} from "../lib/aula-delegue.ts";
-import { fetchKitCursosInscritos, resolveInscritosOutPath, type InscritosPayload } from "../lib/kit-cursos-inscritos.ts";
+  atualizarInscritos,
+  carregarGrupo,
+  decidirAgendado,
+  hojeBrt,
+  resolverFimDaAula,
+  type AtualizarInscritosOpts,
+  type DecisaoAgendado,
+  type ResultadoAtualizacao,
+} from "../lib/aula-inscritos-atualizacao.ts";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Lê o mapa do grupo. Ausente sem `--sem-grupo` é erro: a página diria que ninguém entrou. */
 export function loadGrupo(args: Pick<InscritosArgs, "grupo" | "semGrupo">, root = ROOT): Record<string, boolean> {
-  if (args.semGrupo) return {};
-  const path = resolve(root, args.grupo ?? DEFAULTS.grupo);
-  if (!existsSync(path)) {
-    throw new Error(
-      `mapa do grupo do WhatsApp não encontrado em ${path}. Crie a partir de scripts/aula-delegue/grupo-whatsapp.example.json ou passe --sem-grupo.`,
-    );
-  }
-  return parseGrupoWhatsapp(JSON.parse(readFileSync(path, "utf8")));
+  return carregarGrupo(root, args);
 }
 
-export async function runInscritos(args: InscritosArgs, root = ROOT): Promise<string> {
-  // Valida destino e mapa antes da API: recusa não gasta requisição.
-  const outPath = resolveInscritosOutPath(args.out ?? DEFAULTS.inscritosHtml, root);
-  const grupo = loadGrupo(args, root);
-  const template = readFileSync(resolve(root, args.template ?? DEFAULTS.template), "utf8");
-  const payload: InscritosPayload = args.deJson
-    ? (JSON.parse(readFileSync(resolve(root, args.deJson), "utf8")) as InscritosPayload)
-    : await fetchKitCursosInscritos({ formId: args.formId });
-  const contatos = toContatos(payload);
-  const html = renderInscritosHtml(template, contatos, grupo, new Date());
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, html);
-  const noGrupo = contatos.filter((c) => grupo[c.id]).length;
-  const orfas = chavesOrfasDoGrupo(grupo, contatos);
-  if (orfas.length) {
-    process.stderr.write(`[aula-delegue/inscritos] AVISO: ${orfas.length} chave(s) do mapa do grupo não casam com nenhum inscrito: ${orfas.join(", ")}\n`);
+/** Decide se a rodada agendada chama a API (data de fim da aula). */
+export function decidirRodadaAgendada(
+  args: Pick<InscritosArgs, "formId">,
+  root = ROOT,
+  agora: Date = new Date(),
+  loadConfig: () => KitCursosConfig = () => loadKitCursosConfig(resolve(root, "platform.config.json")),
+): DecisaoAgendado {
+  const form = pickForm(loadConfig(), args.formId);
+  const fim = resolverFimDaAula(loadAnunciosConfig(root).config, form.id);
+  return decidirAgendado(fim, hojeBrt(agora), form.id);
+}
+
+/**
+ * Roda a atualização. Lança quando ela falha (o CLI sai 1); `pulado` volta
+ * normalmente com a nota.
+ */
+export async function runInscritos(
+  args: InscritosArgs,
+  root = ROOT,
+  extra: Pick<AtualizarInscritosOpts, "buscar" | "registrar" | "agora"> = {},
+): Promise<ResultadoAtualizacao> {
+  const r = await atualizarInscritos({
+    root,
+    origem: args.agendado ? "agendado" : "terminal",
+    formId: args.formId,
+    grupo: args.grupo,
+    semGrupo: args.semGrupo,
+    template: args.template,
+    out: args.out,
+    deJson: args.deJson,
+    ...extra,
+  });
+  if (r.estado === "falhou") throw new Error(r.erro);
+  if (r.estado === "pulado") {
+    process.stderr.write(`[aula-delegue/inscritos] ${r.nota}\n`);
+    return r;
   }
-  process.stderr.write(`[aula-delegue/inscritos] ${contatos.length} inscritos, ${noGrupo} no grupo → ${outPath}\n`);
-  return outPath;
+  if (r.orfas.length) {
+    process.stderr.write(`[aula-delegue/inscritos] AVISO: ${r.orfas.length} chave(s) do mapa do grupo não casam com nenhum inscrito: ${r.orfas.join(", ")}\n`);
+  }
+  process.stderr.write(`[aula-delegue/inscritos] ${r.total} inscritos, ${r.noGrupo} no grupo → ${r.outPath}\n`);
+  return r;
 }
 
 async function main(): Promise<void> {
@@ -82,11 +113,21 @@ async function main(): Promise<void> {
   }
   if (args.help) {
     process.stdout.write(
-      "Uso: doppler run -- npx tsx scripts/aula-delegue/inscritos.ts [--form ID] [--grupo PATH | --sem-grupo] [--template PATH] [--out PATH] [--de-json PATH]\n",
+      "Uso: npm run inscritos -- [--form ID] [--grupo PATH | --sem-grupo] [--template PATH] [--out PATH] [--de-json PATH] [--agendado]\n",
     );
     return;
   }
   loadProjectEnv();
+  if (args.agendado) {
+    const d = decidirRodadaAgendada(args);
+    if (!d.rodar) {
+      if (d.motivo === "encerrada") {
+        process.stderr.write(`[aula-delegue/inscritos] SKIP: ${d.mensagem}\n`);
+        return;
+      }
+      throw new Error(d.mensagem);
+    }
+  }
   await runInscritos(args);
 }
 

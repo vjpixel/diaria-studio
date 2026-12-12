@@ -13,6 +13,7 @@
   "scripts": {
     "knip": "knip --reporter compact",
     "sync-sources": "tsx scripts/sync-sources.ts",
+    "inscritos": "tsx scripts/aula-delegue/inscritos.ts",
     "discover-rss": "tsx scripts/discover-rss.ts",
     "validate-feeds": "tsx scripts/validate-feeds.ts",
     "smoke": "tsx scripts/smoke-test.ts",
