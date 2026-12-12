@@ -33,6 +33,49 @@ export function parsePeriodoId(v: string | null | undefined): PeriodoId {
   return PERIODOS.some((p) => p.id === v) ? (v as PeriodoId) : PERIODO_PADRAO;
 }
 
+/** Valor do dropdown de produto que mostra todos (#15444). Também o default. */
+export const PRODUTO_TODOS = "todos";
+
+export interface FiltroProduto<T> {
+  /** Produtos que a página mostra: todos, ou só o escolhido. */
+  produtos: T[];
+  /** Id do produto escolhido; `null` em "Todos" (inclusive quando o id da URL não existe). */
+  selecionado: string | null;
+  /** Aviso quando o id da URL não bate com nenhum produto; `null` nos outros casos. */
+  aviso: string | null;
+}
+
+/**
+ * Filtro do dropdown de produto (#15444): `?produto=<id>` restringe a página
+ * a um produto. Ausente, vazio ou "todos" mostra todos; id desconhecido cai
+ * em "Todos" com aviso, sem quebrar a página. Só filtra o que já está na
+ * configuração: nenhuma coleta. @pure
+ */
+export function filtrarProdutos<T extends { id: string }>(produtos: readonly T[], id: string | null | undefined): FiltroProduto<T> {
+  const pedido = id?.trim() ?? "";
+  if (!pedido || pedido === PRODUTO_TODOS) return { produtos: [...produtos], selecionado: null, aviso: null };
+  const achado = produtos.find((p) => p.id === pedido);
+  if (achado) return { produtos: [achado], selecionado: achado.id, aviso: null };
+  return {
+    produtos: [...produtos],
+    selecionado: null,
+    aviso: `produto "${pedido}" não existe em data/anuncios/produtos.json; mostrando todos`,
+  };
+}
+
+/**
+ * Query string do painel, compondo `fresh`, `periodo` e `produto` (#15444).
+ * Produto `null` (Todos) fica fora da URL. Devolve o texto cru (com `&`),
+ * para o chamador escapar ao pôr em atributo HTML. @pure
+ */
+export function queryDoPainel(o: { periodo: PeriodoId; produto: string | null; fresh?: boolean }): string {
+  const partes: string[] = [];
+  if (o.fresh) partes.push("fresh=1");
+  partes.push(`periodo=${encodeURIComponent(o.periodo)}`);
+  if (o.produto) partes.push(`produto=${encodeURIComponent(o.produto)}`);
+  return `?${partes.join("&")}`;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function somarDias(dia: string, n: number): string {
