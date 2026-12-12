@@ -307,6 +307,30 @@ describe("ensureAlarmIssue — reabre issue fechada em vez de reusar silenciosam
     assert.ok(reopenArgs!.includes("--comment"), "reopen deveria comentar o motivo (preserva histórico do achado)");
   });
 
+  it("#15404: o comentário de reabertura traz o corpo do achado ATUAL, não só o fingerprint", () => {
+    // #7478-#7481 reabriram em 12/12/2026 por uma falha de 03/12, mas o
+    // comentário só citava o fingerprint e o corpo da issue era o de setembro
+    // (lacuna 23/08-03/09): a reabertura foi diagnosticada pelo motivo errado.
+    let comment = null as string | null;
+    const run: GhRunFn = (args) => {
+      if (args[0] === "issue" && args[1] === "reopen") {
+        comment = args[args.indexOf("--comment") + 1];
+        return ok("");
+      }
+      throw new Error(`não deveria chamar ${args.join(" ")}`);
+    };
+    const finding = { ...FINDING_A, body: "captura falhou (exit != 0) para: 2026-12-03" };
+    ensureAlarmIssue(
+      finding,
+      { issueNumber: 7478, url: "https://github.com/x/y/issues/7478", closedAt: "2026-12-11T23:08:39Z" },
+      CWD,
+      run,
+    );
+    assert.ok(comment, "deveria ter comentado na reabertura");
+    assert.ok(comment!.includes(finding.fingerprint));
+    assert.ok(comment!.includes("captura falhou (exit != 0) para: 2026-12-03"), comment!);
+  });
+
   it("sem cache, mas findExistingAlarmIssue acha issue CLOSED via marcador -> reabre também", () => {
     const marker = alarmFindingMarker(FINDING_A.check, FINDING_A.fingerprint);
     let reopenCalled = false;
