@@ -35,13 +35,14 @@ describe("resolveMainCheckoutRoot (#15121)", () => {
   });
 });
 
-function fakeDisk(plans: Record<string, string | null>): TimelinePlanTargetDeps {
+function fakeDisk(plans: Record<string, string | null>, root = "/r"): TimelinePlanTargetDeps {
   // chaves: "overnight/261208" → session_id do plano (null = sem session_id)
+  const data = resolve(root, "data");
   return {
-    listDirs: (dir) => Object.keys(plans).filter((k) => resolve("/r/data", k, "..") === resolve(dir)).map((k) => k.split("/")[1]),
-    exists: (p) => Object.keys(plans).some((k) => resolve("/r/data", k, "plan.json") === resolve(p)),
+    listDirs: (dir) => Object.keys(plans).filter((k) => resolve(data, k, "..") === resolve(dir)).map((k) => k.split("/")[1]),
+    exists: (p) => Object.keys(plans).some((k) => resolve(data, k, "plan.json") === resolve(p)),
     readSessionId: (p) => {
-      const key = Object.keys(plans).find((k) => resolve("/r/data", k, "plan.json") === resolve(p));
+      const key = Object.keys(plans).find((k) => resolve(data, k, "plan.json") === resolve(p));
       return key === undefined ? null : plans[key];
     },
   };
@@ -82,6 +83,20 @@ describe("resolveTimelinePlanTarget (#15120)", () => {
     const legacy = fakeDisk({ "overnight/261103b": null });
     assert.deepEqual(resolveTimelinePlanTarget({ ...base, edition: "261103b", sessionId: "sess-X" }, legacy),
       { ok: true, planPath: resolve("/r/data/overnight/261103b/plan.json") });
+  });
+
+  // #15453: o ramo `--plan` devolvia `resolve(root, plan)` e os demais
+  // `join(root, ...)`. Com raiz relativa (ou `/r` sem drive no Windows) o mesmo
+  // plano saía com dois caminhos diferentes conforme o ramo.
+  it("todo ramo devolve o mesmo caminho absoluto, inclusive com raiz relativa (#15453)", () => {
+    const rel = "rodada-relativa-15453";
+    const relDisk = fakeDisk({ "overnight/261208": "sess-A", "overnight/261208b": "sess-B" }, rel);
+    const expected = resolve(rel, "data/overnight/261208b/plan.json");
+    const viaSession = resolveTimelinePlanTarget({ root: rel, agent: "overnight", edition: "261208", sessionId: "sess-B" }, relDisk);
+    const viaExact = resolveTimelinePlanTarget({ root: rel, agent: "overnight", edition: "261208b" }, relDisk);
+    const viaPlan = resolveTimelinePlanTarget(
+      { root: rel, agent: "overnight", edition: "261208", plan: "data/overnight/261208b/plan.json" }, relDisk);
+    for (const r of [viaSession, viaExact, viaPlan]) assert.deepEqual(r, { ok: true, planPath: expected });
   });
 });
 

@@ -46,12 +46,15 @@ export function resolveTimelinePlanTarget(
   const sessionId = opts.sessionId?.trim() || null;
   const base = roundEditionBase(edition);
   if (!base) return { ok: false, reason: `--edition ${edition} fora do formato AAMMDD[sufixo]` };
-  const agentDir = join(root, "data", agent);
+  // `resolve`, não `join` (#15453): todo ramo devolve o mesmo caminho absoluto
+  // que o ramo `--plan` (`resolve(root, opts.plan)`). Com `join`, raiz sem
+  // letra de drive no Windows (`/r`) ou relativa saía sem resolver.
+  const agentDir = resolve(root, "data", agent);
 
   if (opts.plan) {
     const planPath = resolve(root, opts.plan);
     const runDir = basename(dirname(planPath));
-    if (basename(planPath) !== "plan.json" || resolve(dirname(dirname(planPath))) !== resolve(agentDir) || roundEditionBase(runDir) === null) {
+    if (basename(planPath) !== "plan.json" || dirname(dirname(planPath)) !== agentDir || roundEditionBase(runDir) === null) {
       return { ok: false, reason: `--plan ${opts.plan} fora de data/${agent}/AAMMDD[sufixo]/plan.json` };
     }
     if (roundEditionBase(runDir) !== base) {
