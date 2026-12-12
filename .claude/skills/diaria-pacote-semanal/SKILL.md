@@ -432,6 +432,13 @@ mesmo endereço:
   e os passes só nesse item), post de feed se a manchete mudou;
 - escolher o empate de outro jeito:
   `weekly-shared-selection.ts --saturday {S} --pick clicked|linkedin --urls u1,u2`;
+- ordem das manchetes do LinkedIn diferente da ordem por taxa (#15385):
+  `weekly-shared-selection.ts --saturday {S} --order u1,u2,u3`, com
+  exatamente as URLs do recorte linkedin. Fica gravada em
+  `overrides.order` e a re-seleção `--require-approved` do Passo 7 a
+  reaplica: nunca reordenar `ln-selection.json` à mão. Zera a aprovação como
+  `--pick`/`--swap`; troca posterior que mude as manchetes descarta a ordem,
+  com aviso;
 - texto (resumo, nota da Stack, post de feed): editar e repassar só aquele
   texto pelo humanizador/Clarice, com os guards de cada skill;
 - Use Melhor do LinkedIn (#11777): `select-linkedin-weekly.ts ... --use-melhor-url`;
@@ -444,7 +451,7 @@ mesmo endereço:
   isolada. Depois, a prévia (`--check-audience`) é refeita. Não existe ajuste
   "pular a semana".
 
-**Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick`,
+**Invalidar o rascunho após ajustes:** depois de `--swap` ou `--pick` (ou `--order`),
 reexecutar a seleção e o render dos produtos afetados. Se o HTML ou título
 do LinkedIn mudar (também por ajuste do Use Melhor), marcar o rascunho
 anterior como defasado e voltar ao paste e à auditoria do Passo 5 antes de
