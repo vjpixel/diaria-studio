@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  captionsMissing,
   ctaExpired,
   defaultEpisodeDate,
   episodeSrts,
@@ -77,8 +78,19 @@ describe("serie-vertical (#15382): índice da pasta", () => {
     assert.deepEqual([...idx.entries()].sort(), [[1, "Skill"], [2, "Prompt"], [5, "Alucinacao"]]);
   });
 
-  it("dois temas no mesmo N lança (episódio ambíguo)", () => {
-    assert.throws(() => parseEpisodeIndex(["ia-em-1-minuto_3 Tokens.xml", "ia-em-1-minuto_3 Modelo.xml"], "ia-em-1-minuto"), /dois temas/);
+  it("dois temas no mesmo N: só aquele episódio fica ambíguo (null), os outros seguem", () => {
+    const idx = parseEpisodeIndex(["ia-em-1-minuto_3 Tokens.xml", "ia-em-1-minuto_3 Modelo.xml", ...NAMES], "ia-em-1-minuto");
+    assert.equal(idx.get(3), null);
+    assert.equal(idx.get(2), "Prompt");
+    const names = ["ia-em-1-minuto_3 Tokens.xml", "ia-em-1-minuto_3 Modelo.xml", ...NAMES];
+    assert.throws(() => planSerieEpisode({ preset: preset(), episodio: 3, serieDir: SERIE_DIR, names, editadosNames: EDITADOS, date: "261213", at: "12:00", corteDir: CORTE_DIR }), /dois temas/);
+    assert.equal(planSerieEpisode({ preset: preset(), episodio: 2, serieDir: SERIE_DIR, names, editadosNames: EDITADOS, date: "261211", at: "12:00", corteDir: CORTE_DIR }).tema, "Prompt");
+  });
+
+  it("zero à esquerda: o índice e as legendas leem _03 como 3", () => {
+    const names = ["ia-em-1-minuto_03 Tokens.xml", "ia-em-1-minuto_03 Tokens - legendas.srt"];
+    assert.equal(parseEpisodeIndex(names, "ia-em-1-minuto").get(3), "Tokens");
+    assert.deepEqual(episodeSrts(names, "ia-em-1-minuto", 3), ["ia-em-1-minuto_03 Tokens - legendas.srt"]);
   });
 
   it("legendas do episódio: a principal antes da variante", () => {
@@ -136,7 +148,18 @@ describe("serie-vertical (#15382): plano do episódio", () => {
     const cmd = plan.command;
     const val = (f: string) => cmd[cmd.indexOf(f) + 1];
     assert.equal(val("--corte"), "ia-em-1-minuto-2");
-    assert.equal(val("--video-for"), `instagram=${CORTE_DIR}/ia-em-1-minuto-2--instagram.mp4,youtube_shorts=${CORTE_DIR}/ia-em-1-minuto-2--youtube.mp4`);
+    // Mapa inteiro: destino sem versão própria vai como `default` (apaga entrada antiga do corte.json).
+    assert.equal(
+      val("--video-for"),
+      [
+        "facebook:diaria=default",
+        "facebook:vjpixel=default",
+        `instagram=${CORTE_DIR}/ia-em-1-minuto-2--instagram.mp4`,
+        "linkedin_profile=default",
+        "threads_profile=default",
+        `youtube_shorts=${CORTE_DIR}/ia-em-1-minuto-2--youtube.mp4`,
+      ].join(","),
+    );
     assert.equal(val("--instagram-author"), "vjpixel");
     assert.equal(val("--instagram-collab"), "diar.ia.br");
     assert.equal(val("--captions-file"), `${CORTE_DIR}/serie-captions.json`);
@@ -158,6 +181,10 @@ describe("serie-vertical (#15382): plano do episódio", () => {
     const plan = planSerieEpisode({ preset: preset(), episodio: 2, serieDir: SERIE_DIR, names: NAMES, editadosNames: editados, date: "261211", at: "12:00", corteDir: CORTE_DIR, acceptMissing: true });
     assert.deepEqual(plan.missing, []);
     assert.deepEqual(plan.fallbackToDefault, ["youtube_shorts"]);
+    // Regressão do review da PR #15388: o fallback precisa apagar a versão própria antiga
+    // gravada no corte.json por um dry-run anterior, senão o timer publica a cópia rejeitada.
+    const cmd = plan.command;
+    assert.match(cmd[cmd.indexOf("--video-for") + 1]!, /(^|,)youtube_shorts=default(,|$)/);
   });
 
   it("rede padrão ausente nunca tem fallback", () => {
@@ -177,6 +204,7 @@ describe("serie-vertical (#15382): plano do episódio", () => {
 
 describe("serie-vertical (#15382): defaults", () => {
   it("próximo episódio = maior N registrado + 1", () => {
+    // O CLI passa só os autorizados (publish_confirmed_at): o abortado no gate não conta.
     assert.equal(nextEpisodeNumber(["ia-em-1-minuto-1", "ia-em-1-minuto-2", "guia-261112", "ia-em-1-minuto-10x"], preset()), 3);
     assert.equal(nextEpisodeNumber([], preset()), 1);
   });
@@ -184,8 +212,12 @@ describe("serie-vertical (#15382): defaults", () => {
   it("data: hoje se faltam 30 min para o horário, senão amanhã (BRT)", () => {
     // 12/12/2026 10:00 BRT = 13:00Z
     assert.equal(defaultEpisodeDate(new Date("2026-12-12T13:00:00Z"), "12:00"), "261212");
-    // 11:45 BRT: falta menos de 30 min
-    assert.equal(defaultEpisodeDate(new Date("2026-12-12T14:45:00Z"), "12:00"), "261213");
+    // 10:45 BRT: falta menos de 90 min
+    assert.equal(defaultEpisodeDate(new Date("2026-12-12T13:45:00Z"), "12:00"), "261213");
+    // episódio anterior já agendado para hoje: vai para amanhã
+    assert.equal(defaultEpisodeDate(new Date("2026-12-12T12:00:00Z"), "12:00", "261212"), "261213");
+    // anterior no futuro (agendado para amanhã): dia seguinte a ele
+    assert.equal(defaultEpisodeDate(new Date("2026-12-12T12:00:00Z"), "12:00", "261213"), "261214");
     // 31/12 23:00 BRT vira o ano
     assert.equal(defaultEpisodeDate(new Date("2027-01-01T02:00:00Z"), "12:00"), "270101");
   });
@@ -234,5 +266,16 @@ describe("serie-vertical (#15382): skill", () => {
   it("gate único antes do --publish e sem encadear outra skill", () => {
     assert.match(skill, /Gate único do editor/);
     assert.match(skill, /\*\*não encadeia\*\*/);
+  });
+});
+
+describe("serie-vertical (#15382): legendas por destino", () => {
+  it("destino sem legenda própria é listado (cairia na genérica sem CTA)", () => {
+    assert.deepEqual(captionsMissing(preset(), { "facebook:diaria": "x", instagram: "y", youtube_shorts: "z", linkedin_profile: "  " }), [
+      "facebook:vjpixel",
+      "linkedin_profile",
+      "threads_profile",
+    ]);
+    assert.deepEqual(captionsMissing(preset(), null), RAW_PRESET.destinos);
   });
 });

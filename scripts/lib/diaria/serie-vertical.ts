@@ -18,6 +18,8 @@
  *     vezes grava `.mp4.mp4`). Vale o maior `V{n}` de cada rede.
  */
 
+import { CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS } from "./short-corte.ts";
+
 /** Redes com export próprio na pasta `Editados/`. */
 export const SERIE_REDES = ["youtube", "instagram", "tiktok"] as const;
 export type SerieRede = (typeof SERIE_REDES)[number];
@@ -129,23 +131,23 @@ function escapeRegex(s: string): string {
  * Pure: índice N → tema a partir dos nomes da pasta da série
  * (`{projeto_prefix}_{N} {Tema}.xml`, `… - legendas.srt` e variantes da
  * sequência como `… - link.xml`/`… - link - legendas.srt`: o tema é o trecho
- * antes do 1º " - "). N repetido com temas diferentes lança: o episódio
- * ficaria ambíguo.
+ * antes do 1º " - "). N repetido com temas diferentes vira `null` (episódio
+ * ambíguo): só o episódio pedido barra o plano, nunca os outros da pasta.
  */
-export function parseEpisodeIndex(names: readonly string[], projetoPrefix: string): Map<number, string> {
+export function parseEpisodeIndex(names: readonly string[], projetoPrefix: string): Map<number, string | null> {
   const re = new RegExp(`^${escapeRegex(projetoPrefix)}_(\\d+) (.+)\\.(?:xml|srt)$`, "i");
-  const out = new Map<number, string>();
+  const out = new Map<number, string | null>();
   for (const name of names) {
     const m = re.exec(name);
     if (!m) continue;
     const n = Number(m[1]);
     const tema = m[2]!.split(" - ")[0]!.trim();
     if (!tema) continue;
-    const prev = out.get(n);
-    if (prev !== undefined && normalizeTema(prev) !== normalizeTema(tema)) {
-      throw new Error(`episódio ${n} com dois temas na pasta da série: "${prev}" e "${tema}"`);
+    if (!out.has(n)) out.set(n, tema);
+    else {
+      const prev = out.get(n);
+      if (prev !== null && normalizeTema(prev!) !== normalizeTema(tema)) out.set(n, null);
     }
-    if (prev === undefined) out.set(n, tema);
   }
   return out;
 }
@@ -155,7 +157,8 @@ export function parseEpisodeIndex(names: readonly string[], projetoPrefix: strin
  * as variantes como `- link`), para a skill ler a fala ao escrever as legendas.
  */
 export function episodeSrts(names: readonly string[], projetoPrefix: string, episodio: number): string[] {
-  const re = new RegExp(`^${escapeRegex(projetoPrefix)}_${episodio} .+\\.srt$`, "i");
+  // `0*`: o índice lê "_03" como 3 (Number), as legendas também.
+  const re = new RegExp(`^${escapeRegex(projetoPrefix)}_0*${episodio} .+\\.srt$`, "i");
   return names.filter((n) => re.test(n)).sort((a, b) => a.split(" - ").length - b.split(" - ").length || a.localeCompare(b));
 }
 
@@ -205,8 +208,10 @@ export function episodeCorteSlug(preset: SeriePreset, n: number): string {
 }
 
 /**
- * Pure: próximo episódio = maior N já registrado em `data/cortes/{slug}-{N}`
- * (com `corte.json`) + 1. Sem nenhum, 1.
+ * Pure: próximo episódio = maior N já AUTORIZADO em `data/cortes/{slug}-{N}`
+ * (`corte.json` com `publish_confirmed_at`) + 1. O `corte.json` nasce no
+ * dry-run, antes do gate: contar o episódio abortado no gate pularia ele. Sem
+ * nenhum, 1.
  */
 export function nextEpisodeNumber(registeredCorteSlugs: readonly string[], preset: SeriePreset): number {
   const re = new RegExp(`^${escapeRegex(preset.slug)}-(\\d+)$`);
@@ -239,17 +244,21 @@ function addDaysAammdd(aammdd: string, days: number): string {
 }
 
 /** Folga mínima entre o plano e o horário: abaixo disso o episódio vai para o dia seguinte. */
-export const SERIE_MIN_LEAD_MINUTES = 30;
+export const SERIE_MIN_LEAD_MINUTES = 90;
 
 /**
  * Pure: data padrão do episódio (1 por dia): hoje em BRT se ainda faltam
- * `SERIE_MIN_LEAD_MINUTES` para o horário; senão amanhã. A skill imprime o
+ * `SERIE_MIN_LEAD_MINUTES` para o horário (a sessão escreve, passa pelo gate e
+ * só então publica); senão amanhã. Nunca no dia do episódio anterior ou antes. A skill imprime o
  * banner com a data assumida e nunca para para confirmar (#5321).
  */
-export function defaultEpisodeDate(now: Date, hhmm: string): string {
+export function defaultEpisodeDate(now: Date, hhmm: string, previousEpisodeDate: string | null = null): string {
   const { aammdd, minutes } = brtNow(now);
   const [h, m] = hhmm.split(":").map(Number) as [number, number];
-  return minutes + SERIE_MIN_LEAD_MINUTES <= h * 60 + m ? aammdd : addDaysAammdd(aammdd, 1);
+  const byClock = minutes + SERIE_MIN_LEAD_MINUTES <= h * 60 + m ? aammdd : addDaysAammdd(aammdd, 1);
+  // 1 por dia: nunca no mesmo dia (ou antes) do episódio anterior já agendado.
+  if (previousEpisodeDate && /^\d{6}$/.test(previousEpisodeDate) && byClock <= previousEpisodeDate) return addDaysAammdd(previousEpisodeDate, 1);
+  return byClock;
 }
 
 /** Pure: o CTA do preset ainda vale na data do episódio? `null` sem CTA. */
@@ -316,6 +325,7 @@ export function planSerieEpisode(input: {
   const { preset, episodio, serieDir, date, at } = input;
   const index = parseEpisodeIndex(input.names, preset.projeto_prefix);
   const tema = index.get(episodio);
+  if (tema === null) throw new Error(`episódio ${episodio} com dois temas diferentes na pasta da série: renomeie o .xml/.srt errado`);
   if (!tema) {
     const known = [...index.keys()].sort((a, b) => a - b);
     throw new Error(`episódio ${episodio} sem .xml/.srt "${preset.projeto_prefix}_${episodio} {Tema}" na pasta da série (episódios na pasta: ${known.join(", ") || "nenhum"})`);
@@ -355,8 +365,14 @@ export function planSerieEpisode(input: {
     "--hook", "{GANCHO}",
     "--video", video ?? "{VIDEO_AUSENTE}",
   ];
-  const vf = Object.entries(videoFor).sort(([a], [b]) => a.localeCompare(b));
-  if (vf.length) command.push("--video-for", vf.map(([d, f]) => `${d}=${f}`).join(","));
+  // Sempre o mapa inteiro: destino sem versão própria vai como `default`, que
+  // apaga a entrada antiga do corte.json (mergeCorteVideos preserva o que a
+  // flag não cita; sem isso, um fallback aceito publicaria a cópia rejeitada).
+  const vf = preset.destinos
+    .filter((d) => !CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS.includes(d))
+    .map((d) => [d, videoFor[d] ?? "default"] as const)
+    .sort(([a], [b]) => a.localeCompare(b));
+  command.push("--video-for", vf.map(([d, f]) => `${d}=${f}`).join(","));
   command.push("--captions-file", captionsFile);
   command.push("--instagram-author", preset.instagram_author ?? "null");
   command.push("--instagram-collab", preset.instagram_collab.length ? preset.instagram_collab.join(",") : "none");
@@ -380,6 +396,16 @@ export function planSerieEpisode(input: {
     youtubeCommentFile,
     command,
   };
+}
+
+/**
+ * Pure: destinos do preset sem legenda própria no `captionsFile`. Destino sem
+ * chave cai na legenda montada com título + gancho, sem CTA e sem erro
+ * (`applyCorteCaptions`): a skill para antes do plano.
+ */
+export function captionsMissing(preset: SeriePreset, captions: unknown): string[] {
+  const obj = captions && typeof captions === "object" && !Array.isArray(captions) ? (captions as Record<string, unknown>) : {};
+  return preset.destinos.filter((d) => typeof obj[d] !== "string" || !(obj[d] as string).trim());
 }
 
 /** Pure: argv → linha de shell com aspas duplas onde precisa (espaço, vírgula com espaço, chaves). */

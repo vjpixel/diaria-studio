@@ -35,9 +35,11 @@ no site ou nos relatórios da edição.
 npx tsx scripts/serie-vertical.ts [--episodio N] [--date AAMMDD] [--at HH:MM] [--serie SLUG]
 ```
 
-Sem argumentos, assume o próximo episódio (maior N em `data/cortes/{serie}-{N}`
-+ 1), o horário do preset e a data de hoje em BRT se faltam 30 min para o
-horário (senão amanhã), e imprime o banner com o que assumiu. Não parar para
+Sem argumentos, assume o próximo episódio (maior N já autorizado em
+`data/cortes/{serie}-{N}` + 1; o `corte.json` de um episódio abortado no gate
+não conta e sai num `[aviso]`), o horário do preset e a data de hoje em BRT se
+faltam 90 min para o horário (senão amanhã, e nunca no dia do episódio
+anterior), e imprime o banner com o que assumiu. Não parar para
 confirmar (#5321): repetir o banner ao editor e seguir.
 
 O JSON traz `tema`, `exports` por rede, `copies` (export → pasta do corte),
@@ -50,8 +52,8 @@ O JSON traz `tema`, `exports` por rede, `copies` (export → pasta do corte),
   `--aceitar-faltantes` (o destino recebe a versão TikTok e aparece em
   `fallbackToDefault`; relatar no gate). A versão TikTok ausente nunca tem
   fallback.
-- **exit 1**: config, pasta ou episódio sem `.xml`/`.srt` na pasta da série.
-  Relatar a mensagem; não contornar.
+- **exit 1**: config, pasta, episódio sem `.xml`/`.srt` (ou com dois temas)
+  na pasta da série, ou cópia que falhou. Relatar a mensagem; não contornar.
 
 ## Passo 1 — Texto do episódio
 
@@ -78,8 +80,11 @@ Escrever:
    URL, que é o "link nos comentários" do vídeo.
 
 Com `cta_expired: true` (passou o `valido_ate`), não usar o CTA antigo:
-escrever sem CTA e perguntar o novo CTA no gate (Passo 3), junto da
-aprovação. Regras de texto: as de `context/editorial-rules.md` que valem fora
+escrever as legendas sem CTA e perguntar o novo CTA no gate (Passo 3), junto
+da aprovação. O comentário do YouTube não pode ficar vazio (o vídeo termina
+com "o link tá nos comentários" e o corte recusa comentário vazio): até o
+editor responder, ele leva o link da diar.ia.br (`https://diar.ia.br`), e o
+gate mostra isso como pendência. Regras de texto: as de `context/editorial-rules.md` que valem fora
 da newsletter (nunca `→`/`←`, sempre "agêntico", sem markdown), e a skill
 `humanizador` completa em cada legenda antes de gravar. Gravar os dois
 arquivos com Write (a pasta do corte pode não existir ainda: criá-la).
@@ -91,12 +96,17 @@ npx tsx scripts/serie-vertical.ts --episodio {N} --date {AAMMDD} --at {HH:MM} --
 ```
 
 Copia cada export para `data/cortes/{slug}/{slug}--{rede}.mp4` (o timer do
-300 só lê `data/`, #15322; cópia do mesmo tamanho é pulada). Depois, o
-`command_line` do JSON com `{TITULO}` e `{GANCHO}` trocados pelo texto do
-Passo 1 (dry-run, não publica nada; grava o `corte.json`):
+300 só lê `data/`, #15322; cópia com o mesmo sha256 é pulada). Conferir no
+JSON: `copy_pending` vazio e `captions_missing` vazio. Destino em
+`captions_missing` sairia com a legenda genérica (título + gancho, sem CTA),
+em silêncio: completar o `captionsFile` antes de seguir. Depois, o `command`
+do JSON com `{TITULO}` e `{GANCHO}` trocados pelo texto do Passo 1, montado a
+partir do array (não por troca de texto no `command_line`, que quebra com
+aspas, `$` ou crase no título). Dry-run, não publica nada; grava o
+`corte.json`:
 
 ```bash
-npx tsx scripts/publish-shorts.ts --corte {slug} --date {AAMMDD} --at {HH:MM} --title "{título}" --hook "{gancho}" --video {…--tiktok.mp4} --video-for instagram={…--instagram.mp4},youtube_shorts={…--youtube.mp4} --captions-file {captionsFile} --instagram-author vjpixel --instagram-collab diar.ia.br --youtube-comment-file {youtubeCommentFile} --only {destinos}
+npx tsx scripts/publish-shorts.ts --corte {slug} --date {AAMMDD} --at {HH:MM} --title "{título}" --hook "{gancho}" --video {…--tiktok.mp4} --video-for facebook:diaria=default,…,instagram={…--instagram.mp4},youtube_shorts={…--youtube.mp4} --captions-file {captionsFile} --instagram-author vjpixel --instagram-collab diar.ia.br --youtube-comment-file {youtubeCommentFile} --only {destinos}
 ```
 
 Conferir no JSON do plano: um item por destino do `--only`, `corte_videos`
@@ -144,7 +154,9 @@ antes de contar com ele.
 Só quando o item `instagram` do plano veio `guided`, e só na máquina Windows
 do editor (Claude in Chrome). Autora **@vjpixel** (a conta da automação de
 AULA e do Ads), com a @diar.ia.br em collab: o oposto da edição, que é feita
-pela @diar.ia.br. O arquivo é a versão comprimida que o `--publish` gerou
+pela @diar.ia.br. O `detail` do item guiado fala em @diar.ia.br autora e em
+`--confirm-instagram`: isso vale para a edição, não para a série; ignorar.
+O arquivo é a versão comprimida que o `--publish` gerou
 (`upload` do item, até 10 MB), nunca o original. Horário no futuro: agendar
 no Meta Business Suite para o horário do episódio; horário já chegado:
 postar no instagram.com. Legenda = a do `instagram` no `captionsFile`.
