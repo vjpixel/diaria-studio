@@ -67,7 +67,7 @@ import { isTerminalForBar } from "../overnight-statusline.ts";
 import { resolveClaudeBin } from "../lib/resolve-claude-bin.ts";
 import { getScheduledTaskByName } from "../lib/scheduled-tasks.ts";
 import { hasActiveSessionOfKind } from "../lib/session-registry.ts";
-import { NO_BACKGROUND_DIRECTIVE, dataAddDirArgs } from "../lib/edition-stage-runner.ts";
+import { NO_BACKGROUND_DIRECTIVE, dataAddDirArgs, looksLikeBackgroundWaitExit } from "../lib/edition-stage-runner.ts";
 import { claudeCliEnv } from "../edicao-agendada/run-scheduled-edicao.ts";
 import {
   DISABLE_CLAUDEAI_CONNECTORS_ENV,
@@ -230,12 +230,21 @@ export function buildOvernightClaudeArgs(
 }
 
 /**
+ * Desliga o fork-mode do CLI (#15358). Com ele ligado o schema do Agent perde
+ * `run_in_background` e todo subagente volta como task em background: na
+ * rodada 261212 os 5 `dev-implementador` da onda w1 voltaram assim, a sessão
+ * single-turn encerrou sem PRs e o trabalho ficou órfão em worktrees. "0"
+ * explícito vence o default/gate do CLI; o Agent volta ao modo síncrono.
+ */
+export const OVERNIGHT_SYNC_AGENT_ENV = { CLAUDE_CODE_FORK_SUBAGENT: "0" } as const;
+
+/**
  * Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714), sem
  * auto-updater (#6891) e sem os conectores claude.ai (#14930: o overnight não
  * usa nenhum; corta ~39k tokens de contexto fixo por turno).
  */
 export function buildOvernightEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV };
+  return { ...claudeCliEnv(env), DISABLE_AUTOUPDATER: "1", ...DISABLE_CLAUDEAI_CONNECTORS_ENV, ...OVERNIGHT_SYNC_AGENT_ENV };
 }
 
 /**
@@ -864,6 +873,11 @@ export function runOvernight(repoRootAbs: string, claudeBin: string, deps: Night
         pending = read.status === "ok" ? pendingRoundIssues(JSON.stringify(read.plan)) : ["plano ausente/ilegível"];
       } catch { pending = ["plano ausente/ilegível"]; }
       if (pending.length > 0) {
+        if (looksLikeBackgroundWaitExit(result?.result ?? "")) {
+          deps.log(
+            "overnight: SUBAGENTES EM BACKGROUND (#15358) — a sessão encerrou esperando notificação; os subagentes podem seguir VIVOS em worktrees overnight/*. Conferir `git worktree list` e processos antes de ler a rodada como sem resultado",
+          );
+        }
         deps.log(`overnight: RODADA INCOMPLETA — ${path}: ${pending.join(", ")}; turns=${result?.numTurns ?? "?"}; verificar worktrees e PRs overnight antes de retomar; alarme via exit 6`);
         return done({ status: "rodada-incompleta", exitCode: 0 });
       }

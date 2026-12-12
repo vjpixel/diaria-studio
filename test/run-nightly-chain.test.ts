@@ -175,6 +175,11 @@ describe("run-nightly-chain — invocação headless do overnight", () => {
     assert.equal(env.KEEP, "y");
   });
 
+  it("#15358: o env do overnight desliga o fork-mode (Agent síncrono)", () => {
+    assert.equal(buildOvernightEnv({}).CLAUDE_CODE_FORK_SUBAGENT, "0");
+    assert.equal(buildOvernightEnv({ CLAUDE_CODE_FORK_SUBAGENT: "1" }).CLAUDE_CODE_FORK_SUBAGENT, "0");
+  });
+
   it("o env passado de fato ao spawn do overnight não carrega ANTHROPIC_API_KEY", () => {
     const { deps, calls } = harness({ status: 0 }, { status: 0 });
     main(makeRepo(), deps);
@@ -729,6 +734,25 @@ describe("rodada incompleta (#11665)", () => {
     deps.findRoundTrace = findRoundTraceSince;
     assert.equal(main(root, deps), 6);
     assert.ok(logs.some(line => line.includes("#11726:elegivel")));
+  });
+
+  it("#15358: sessão que encerra esperando subagente em background loga o estado real", () => {
+    const root = makeRepo();
+    const dir = join(root, "data/overnight/261212");
+    mkdirSync(dir, { recursive: true });
+    const result = JSON.stringify({ type: "result", num_turns: 9, is_error: false, result: "5 subagentes em background. Waiting for the background tasks to complete." });
+    const { deps, logs } = harness({ status: 0 }, { status: 0, stdout: result });
+    const spawn = deps.spawn;
+    deps.spawn = ((command, args, options) => {
+      if (command !== "bash") {
+        writeFileSync(join(dir, "plan.json"), JSON.stringify({ issues: [{ number: 15350, status: "elegivel", in_round: true, pr: null, timeline: {} }] }));
+        writeFileSync(join(dir, "report.md"), '<!-- overnight-delivery: {"implementedUnits":0,"openedPrs":0} -->');
+      }
+      return spawn(command, args, options);
+    }) as typeof deps.spawn;
+    deps.findRoundTrace = findRoundTraceSince;
+    assert.equal(main(root, deps), 6);
+    assert.ok(logs.some(line => line.includes("SUBAGENTES EM BACKGROUND (#15358)")));
   });
 
   for (const turns of [1, 2, 38, 46]) {
