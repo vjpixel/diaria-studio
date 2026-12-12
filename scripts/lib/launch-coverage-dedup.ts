@@ -40,8 +40,9 @@
  *      oficial é o lançamento daquele produto, não uma novidade de uma linha
  *      contínua ("Google Vids", "Google Tradutor").
  *   b. O título do candidato não traz termo de funcionalidade ausente do
- *      título/slug oficial (`hasUnmatchedFeatureTerms`): se sobra termo de
- *      conteúdo e nenhum deles aparece no oficial, é outra funcionalidade.
+ *      título/slug oficial (`hasUnmatchedFeatureTerms`): termo de conteúdo
+ *      sem eco no oficial é outra funcionalidade, mesmo que outro termo do
+ *      título ecoe (#15351; tolerância de 1 termo descrita na função).
  *
  * Puro, sem I/O.
  */
@@ -200,18 +201,33 @@ function sameTerm(a: string, b: string): boolean {
 
 /**
  * O título do candidato fala de funcionalidade que o título/slug oficial não
- * cita? `true` quando sobra termo de conteúdo no candidato (fora do par de
- * produto) e NENHUM deles aparece no oficial. Título que só nomeia o produto
- * ("Anthropic lança Claude Ship") não tem termo sobrando: `false`.
+ * cita? Título que só nomeia o produto ("Anthropic lança Claude Ship") não tem
+ * termo sobrando: `false`.
+ *
+ * #15351: basta um termo com eco no oficial para o resto NÃO ser ignorado.
+ * "Anthropic lança integração do Claude Ship com GitLab para revisar código"
+ * ecoa "revisar"/"código" do anúncio, mas "integração" e "GitLab" são a
+ * novidade: `true` (marca). A regra é "todo termo de conteúdo do candidato
+ * ecoa no oficial", com UMA tolerância estreita, para a manchete de imprensa
+ * que descreve o próprio anúncio com uma palavra a mais (caso real do #15260,
+ * "... revisa, corrige e aprova código", contra "revisa, corrige e aprova pull
+ * requests"): um único termo sem eco passa quando ao menos 2 termos ecoam e
+ * ele não é nome capitalizado (produto/plataforma nova, "GitLab"). Fora disso,
+ * qualquer termo sem eco é funcionalidade nova.
  */
 export function hasUnmatchedFeatureTerms(candidateTitle: string, launch: PastOfficialLaunch, shared: ReadonlyArray<string>): boolean {
   const pairWords = new Set(shared.flatMap((p) => p.split(" ")));
   const cand = featureTerms(candidateTitle, pairWords);
   if (cand.size === 0) return false;
   const official = new Set([...featureTerms(launch.title, pairWords), ...featureTerms(slugAsTitle(launch.url), pairWords)]);
+  const unmatched: string[] = [];
+  let matched = 0;
   for (const c of cand) {
-    for (const o of official) if (sameTerm(c, o)) return false;
+    if ([...official].some((o) => sameTerm(c, o))) matched++;
+    else unmatched.push(c);
   }
+  if (unmatched.length === 0) return false;
+  if (unmatched.length === 1 && matched >= 2 && !capitalizedNames(candidateTitle).has(unmatched[0])) return false;
   return true;
 }
 

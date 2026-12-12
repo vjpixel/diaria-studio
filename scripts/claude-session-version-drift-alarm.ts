@@ -37,7 +37,10 @@
  * Escopo deliberadamente mínimo (#6927 "alarme, sem política"): o alarme só
  * nomeia o estado e não repara nada. O achado passa pelo portão `notifyEditor`
  * (que pode abrir issue) e, quando o drift deixa de reproduzir, a rotina fecha
- * as issues de alarme superadas via `closeSupersededAlarmIssues` (#15333).
+ * as issues de alarme superadas via `closeSupersededAlarmIssues` (#15333) —
+ * nunca numa execução com sessão `unresolved`, que é ruído de leitura
+ * (#15355, `planClaudeSessionDriftClose`). O fluxo vive em
+ * `runClaudeSessionDriftAlarm(argv, deps)`, com I/O injetável.
  */
 import { existsSync, readFileSync, mkdirSync, readlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -46,8 +49,8 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
-import { notifyEditor } from "./lib/editor-notify.ts";
-import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
+import { notifyEditor, type NotifyEditorFinding, type NotifyEditorResult } from "./lib/editor-notify.ts";
+import { closeSupersededAlarmIssues, type CloseSupersededResult } from "./lib/alarm-issues.ts";
 import {
   evaluateSessionDrift,
   isSessionDriftPending,
@@ -56,7 +59,7 @@ import {
   emptyClaudeSessionDriftAlarmState,
   buildClaudeSessionDriftAlarmEmail,
   claudeSessionDriftFindingKey,
-  claudeSessionDriftCurrentFingerprint,
+  planClaudeSessionDriftClose,
   type ClaudeSessionProcess,
   type SessionDriftEvaluation,
   type ClaudeSessionDriftAlarmState,
@@ -167,14 +170,34 @@ export const CLI_SPEC: CliSpec = {
   values: ["to", "threshold-hours"],
 };
 
-async function main(): Promise<void> {
-  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
-  if (cliExit !== null) {
-    process.exitCode = cliExit;
-    return;
-  }
-  loadProjectEnv(ROOT);
-  const argv = process.argv.slice(2);
+/** `/proc/<pid>` ainda existe? Distingue "o processo morreu entre o `ps` e o
+ * `readlink`" (#15355, não é sessão nenhuma) de "não deu pra ler o exe de um
+ * processo vivo" (`unresolved` legítimo). */
+export function processExists(pid: number): boolean {
+  return existsSync(`/proc/${pid}`);
+}
+
+/** Injeção de I/O de `runClaudeSessionDriftAlarm` (#15355) — testes trocam
+ * plataforma, descoberta de processos, estado, notificação e fechamento por
+ * fakes; produção usa os defaults reais. Mesmo molde de
+ * `NpmVersionDriftAlarmDeps` (#15266). */
+export interface ClaudeSessionDriftAlarmDeps {
+  platform?: NodeJS.Platform;
+  listProcesses?: () => ClaudeSessionProcess[];
+  readExeLink?: (pid: number) => string | null;
+  processExists?: (pid: number) => boolean;
+  loadState?: () => ClaudeSessionDriftAlarmState;
+  saveState?: (state: ClaudeSessionDriftAlarmState) => void;
+  notify?: (finding: NotifyEditorFinding, opts: { cwd: string; emailTo?: string }) => Promise<NotifyEditorResult>;
+  closeSuperseded?: (check: string, currentFingerprint: string | null, cwd: string) => CloseSupersededResult;
+  now?: () => Date;
+  cwd?: string;
+}
+
+const CHECK = "claude-session-version-drift-alarm";
+
+export async function runClaudeSessionDriftAlarm(argv: string[], deps: ClaudeSessionDriftAlarmDeps = {}): Promise<void> {
+  const cwd = deps.cwd ?? ROOT;
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getStringArg(argv, "to");
   const thresholdArg = getStringArg(argv, "threshold-hours");
@@ -183,26 +206,38 @@ async function main(): Promise<void> {
     throw new Error(`--threshold-hours deve ser um número positivo, recebido "${thresholdArg}"`);
   }
 
-  if (process.platform !== "linux") {
-    console.log(`${LOG_PREFIX} plataforma ${process.platform} não suportada (depende de /proc/<pid>/exe) — nada a checar.`);
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "linux") {
+    console.log(`${LOG_PREFIX} plataforma ${platform} não suportada (depende de /proc/<pid>/exe) — nada a checar.`);
     return;
   }
 
-  const processes = listLongLivedClaudeProcesses();
-  const evaluations: SessionDriftEvaluation[] = processes.map((session) => {
+  const readExe = deps.readExeLink ?? ((pid: number) => readExeLink(pid));
+  const isAlive = deps.processExists ?? processExists;
+  const processes = (deps.listProcesses ?? (() => listLongLivedClaudeProcesses()))();
+  const evaluations: SessionDriftEvaluation[] = [];
+  for (const session of processes) {
     const ageHours = session.ageSeconds / 3600;
-    const exeLinkTarget = ageHours >= thresholdHours ? readExeLink(session.pid) : null;
-    return evaluateSessionDrift(session, exeLinkTarget, thresholdHours);
-  });
+    const exeLinkTarget = ageHours >= thresholdHours ? readExe(session.pid) : null;
+    // #15355: o processo morreu entre o `ps` e o `readlink` — não é sessão
+    // nenhuma, e contá-lo como `unresolved` abria uma issue que a execução
+    // seguinte fechava.
+    if (ageHours >= thresholdHours && exeLinkTarget === null && !isAlive(session.pid)) {
+      console.log(`${LOG_PREFIX} pid ${session.pid}: terminou durante a checagem — ignorado.`);
+      continue;
+    }
+    evaluations.push(evaluateSessionDrift(session, exeLinkTarget, thresholdHours));
+  }
 
   for (const e of evaluations) console.log(`${LOG_PREFIX} ${e.message}`);
-  if (evaluations.length === 0) console.log(`${LOG_PREFIX} nenhum processo claude --remote-control encontrado.`);
+  if (evaluations.length === 0) console.log(`${LOG_PREFIX} nenhum processo claude --remote-control em avaliação.`);
 
   const pending = evaluations.filter(isSessionDriftPending);
-  const state = loadState();
+  const state = (deps.loadState ?? (() => loadState()))();
+  const now = (deps.now ?? (() => new Date()))();
 
   if (shouldAlarmClaudeSessionDrift(state, evaluations)) {
-    const { subject, body } = buildClaudeSessionDriftAlarmEmail(evaluations, thresholdHours, new Date());
+    const { subject, body } = buildClaudeSessionDriftAlarmEmail(evaluations, thresholdHours, now);
     if (isDryRun) {
       console.log(`${LOG_PREFIX} --dry-run: registraria alarme:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
     } else {
@@ -212,15 +247,16 @@ async function main(): Promise<void> {
       // sem o editor ter recebido nada (#7960: migrado pro portão
       // notifyEditor — severidade "acao", issue sem e-mail sob
       // `email_policy: "urgent_only"`).
-      const result = await notifyEditor(
+      const notify = deps.notify ?? ((f, o) => notifyEditor(f, o));
+      const result = await notify(
         {
-          check: "claude-session-version-drift-alarm",
+          check: CHECK,
           fingerprint: claudeSessionDriftFindingKey(evaluations),
           severity: "acao",
           subject,
           body,
         },
-        { cwd: ROOT, emailTo: toOverride },
+        { cwd, emailTo: toOverride },
       );
       if (result.issue?.action === "failed") {
         throw new Error(`ensureAlarmIssue falhou: ${result.issue.error}`);
@@ -238,16 +274,32 @@ async function main(): Promise<void> {
 
   // #15333: sem sessão em drift (ou conjunto mudou), a issue antiga descreve
   // um estado que não existe mais — fecha. Fail-soft: retry na próxima.
-  const closeRes = closeSupersededAlarmIssues(
-    "claude-session-version-drift-alarm",
-    claudeSessionDriftCurrentFingerprint(evaluations),
-    ROOT,
-  );
-  if (!closeRes.listed) console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento adiado.`);
-  for (const n of closeRes.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (drift não reproduz mais).`);
-  for (const n of closeRes.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
+  // #15355: com sessão `unresolved` (ruído de leitura) nada fecha nesta
+  // execução — ver `planClaudeSessionDriftClose`.
+  const closePlan = planClaudeSessionDriftClose(evaluations);
+  if (closePlan.action === "skip") {
+    console.log(
+      `${LOG_PREFIX} fechamento de issues adiado: pid(s) ${closePlan.unresolvedPids.join(", ")} sem leitura de /proc/<pid>/exe nesta execução.`,
+    );
+  } else {
+    const closeSuperseded = deps.closeSuperseded ?? ((c, f, d) => closeSupersededAlarmIssues(c, f, d));
+    const closeRes = closeSuperseded(CHECK, closePlan.fingerprint, cwd);
+    if (!closeRes.listed) console.warn(`${LOG_PREFIX} não foi possível listar issues de alarme abertas — fechamento adiado.`);
+    for (const n of closeRes.closed) console.log(`${LOG_PREFIX} issue #${n} fechada (drift não reproduz mais).`);
+    for (const n of closeRes.failed) console.error(`${LOG_PREFIX} falha ao fechar #${n} — retry na próxima execução.`);
+  }
 
-  saveState(advanceClaudeSessionDriftAlarmState(evaluations, new Date()));
+  (deps.saveState ?? ((s) => saveState(s)))(advanceClaudeSessionDriftAlarmState(evaluations, now));
+}
+
+async function main(): Promise<void> {
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
+  loadProjectEnv(ROOT);
+  await runClaudeSessionDriftAlarm(process.argv.slice(2));
 }
 
 if (isMainModule(import.meta.url)) {
