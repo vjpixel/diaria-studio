@@ -158,6 +158,7 @@ describe("#15389 — sync no modo inverso (a tag reúne quem não quer a diária
       niveis: ["patrono"],
       push: true,
       // Sem force (review #15413): é o caminho de produção do Passo 3f.
+      forceBlastRadius: false,
       log: silent,
       optOut,
       optOutMode: "only",
@@ -174,6 +175,7 @@ describe("#15389 — sync no modo inverso (a tag reúne quem não quer a diária
       tagName: "optout-diaria",
       niveis: ["patrono"],
       push: true,
+      forceBlastRadius: false,
       log: silent,
       optOutMode: "only",
       deps: deps(piloto, [{ id: 1, email: "ana@x.com" }], reg),
