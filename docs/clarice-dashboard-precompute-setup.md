@@ -1,6 +1,8 @@
-# Precompute horário do dashboard clarice-dashboard (Diaria-Clarice-Dashboard-Precompute)
+# Precompute do dashboard clarice-dashboard, 11:00 e 20:00 BRT (Diaria-Clarice-Dashboard-Precompute e -Noite)
 
-Issues: [#5217](https://github.com/vjpixel/diaria-studio/issues/5217), [#5216](https://github.com/vjpixel/diaria-studio/issues/5216).
+Issues: [#5217](https://github.com/vjpixel/diaria-studio/issues/5217), [#5216](https://github.com/vjpixel/diaria-studio/issues/5216), [#15350](https://github.com/vjpixel/diaria-studio/issues/15350).
+
+**Cadência desde o #15350 (12/12/2026):** só às 11:00 e às 20:00 BRT, por decisão do editor. Era horária (24×/dia) desde o #5217. O painel `/painel/clarice` abre com o retrato das 11h ou das 20h; o "Atualizar agora" (`?fresh=1`) segue buscando ao vivo. São duas entradas `daily` no registro, `Diaria-Clarice-Dashboard-Precompute` (11:00, log `data/clarice-dashboard/.precompute.log`) e `Diaria-Clarice-Dashboard-Precompute-Noite` (20:00, log `data/clarice-dashboard/.precompute-noite.log`), com o mesmo script. O schema só aceita um horário por `daily`, e o par `Diaria-Clarice-Novos`/`-Novos-Tarde` já fazia assim; o motivo completo está no comentário da entrada em `scripts/lib/scheduled-tasks-table.ts`.
 
 ## O problema (causa raiz — cache órfão, não rate-limit)
 
@@ -14,7 +16,7 @@ Achado ao vivo (13/08/2026): `dash:lastgood:campaigns` estava parado desde 16/07
 
 ## O que a task faz
 
-`scripts/clarice-dashboard-precompute.ts` bate `GET https://clarice-dashboard.diaria.workers.dev/` (**sem** `?fresh=1`), autenticado via `Authorization: Bearer <CLARICE_DASHBOARD_AUTH_TOKEN>`. A rota `/` roda o **mesmo caminho de código** que uma visita humana normal (`buildDashboardResponse` → `fetchRecentCampaigns` etc.) — o script não duplica nenhuma lógica de fetch, só aciona o caminho que já existe. Fora de `?fresh=1`, a request é tratada como `!isFresh` e passa pelo write-through de `dash:lastgood:campaigns`, que desde o #5216 é **gated por hash de conteúdo** (`dash:lastgood:campaigns:hash`, djb2) — só grava de fato quando `{ campaigns, scheduled, campaignsLimit }` mudou desde o último write bem-sucedido, então rodar a task 24×/dia nunca vira 24 escritas/dia se o conteúdo estiver estável.
+`scripts/clarice-dashboard-precompute.ts` bate `GET https://clarice-dashboard.diaria.workers.dev/` (**sem** `?fresh=1`), autenticado via `Authorization: Bearer <CLARICE_DASHBOARD_AUTH_TOKEN>`. A rota `/` roda o **mesmo caminho de código** que uma visita humana normal (`buildDashboardResponse` → `fetchRecentCampaigns` etc.) — o script não duplica nenhuma lógica de fetch, só aciona o caminho que já existe. Fora de `?fresh=1`, a request é tratada como `!isFresh` e passa pelo write-through de `dash:lastgood:campaigns`, que desde o #5216 é **gated por hash de conteúdo** (`dash:lastgood:campaigns:hash`, djb2) — só grava de fato quando `{ campaigns, scheduled, campaignsLimit }` mudou desde o último write bem-sucedido, então uma execução com o conteúdo estável não vira escrita (o gate foi pensado para as 24 execuções/dia da cadência horária; com 2/dia segue valendo).
 
 ## Auth: reusa o AUTH_TOKEN existente — trade-off aceito
 
@@ -26,7 +28,7 @@ Decisão do editor (13/08/2026): **nenhum secret novo**. O Worker já expõe `AU
 
 ## Custo
 
-Execução morna: ~2 chamadas Brevo (créditos do plano + agendadas, antes das campanhas enviadas — a maior parte do payload vem de KV/cache no caminho comum). Cadência horária (24 execuções/dia) usa ~44/100 do teto real de 100 req/hora da Brevo (#5215) — folgado. O editor checa o painel a partir das 10:00 — a cadência horária garante dado fresco já na 1ª olhada do dia sem precisar de um horário-âncora dedicado.
+Execução morna: ~2 chamadas Brevo (créditos do plano + agendadas, antes das campanhas enviadas — a maior parte do payload vem de KV/cache no caminho comum). Na cadência horária (até o #15350) quase toda execução era morna. Com 9 a 15 horas entre as execuções das 11:00 e das 20:00, o cache `stats:{id}` (TTL de 70min para campanha <48h, 4h para 48h-7d) já venceu, então cada execução tende a ser fria: até ~57 chamadas num render completo, pela medição do #7007, abaixo do teto de 100 req/hora da Brevo (#5215). Nenhuma outra task Clarice/Brevo dispara às 11:00 nem às 20:00; a `Diaria-Clarice-Backfill-Campaigns` (11:20) confere a folga da cota antes de gastar (reserva 30) e pula o dia se faltar.
 
 ## Setup (ação local do coordenador/editor, DEPOIS do merge)
 
@@ -36,11 +38,12 @@ Requer `CLARICE_DASHBOARD_AUTH_TOKEN` no `.env` (mesmo valor do secret `AUTH_TOK
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Dashboard-Precompute
+npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Dashboard-Precompute-Noite
 systemctl --user daemon-reload
-systemctl --user enable --now diaria-clarice-dashboard-precompute.timer
+systemctl --user enable --now diaria-clarice-dashboard-precompute.timer diaria-clarice-dashboard-precompute-noite.timer
 ```
 
-Confirmar: `systemctl --user is-active diaria-clarice-dashboard-precompute.timer` deve devolver `active`.
+Confirmar: `systemctl --user is-active` dos dois timers devolve `active`, e `systemctl --user list-timers | grep clarice-dashboard-precompute` mostra só 11:00 e 20:00. Rearmar a entrada de 11:00 reescreve no lugar a unit horária antiga (o nome não mudou), então não sobra timer de hora em hora.
 
 **Deploy do Worker**: `workers/brevo-dashboard` tem deploy automático via `.github/workflows/deploy-brevo-dashboard.yml` — dispara `wrangler deploy` a cada push em `master` que toque `workers/brevo-dashboard/**`. O merge desta PR já aciona esse deploy sozinho; **não é necessário** rodar `wrangler deploy` manualmente.
 
@@ -51,6 +54,6 @@ npx tsx scripts/clarice-dashboard-precompute.ts --dry-run   # imprime o que fari
 npx tsx scripts/clarice-dashboard-precompute.ts             # GET / real, autenticado
 ```
 
-Log da task agendada: `data/clarice-dashboard/.precompute.log`.
+Logs das tasks agendadas: `data/clarice-dashboard/.precompute.log` (11:00) e `data/clarice-dashboard/.precompute-noite.log` (20:00).
 
 **Nenhuma execução ao vivo desta task rodou nesta unidade** (worktree isolado, sem `CLARICE_DASHBOARD_AUTH_TOKEN` real configurado nem chamada de rede real permitida pela regra de dispatch overnight #738/#3453) — validado só via testes com a lógica pura + `fetchFn` mockado (`test/clarice-dashboard-precompute-5217.test.ts`, `test/brevo-dashboard-lastgood-hash-gate-5216.test.ts`) e via `test/scheduled-tasks.test.ts` (estrutura do registro), mesma disciplina do #4320/#4382/#4490/#4534/#4723/#4750/#4910/#5005/#5058/#5220.

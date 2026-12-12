@@ -453,7 +453,7 @@ describe("#5229 — Diaria-Beehiiv-Backup registrada, semanal, systemd-only", ()
       }
       // `interval` bate em múltiplos de N horas a partir da meia-noite —
       // 03:00 só colidiria com um interval que divida 3 (1h ou 3h).
-      // #5217: um interval de 1h (ex: Diaria-Clarice-Dashboard-Precompute)
+      // #5217: um interval de 1h (ex: Diaria-Studio-Liveness-Alarm)
       // bate em TODO horário cheio, por definição — "colidiria" com
       // qualquer daily/weekly/monthly agendado em minute:0, incluindo este.
       // Isso não é uma colisão evitável nem um sinal de mau agendamento (são
@@ -626,7 +626,7 @@ describe("#5025/#5026/#5027 — par Diaria-Clarice-Envio / Diaria-Clarice-Envio-
     assert.ok(t);
     assert.equal(t!.schedule.kind, "daily");
     const s = t!.schedule as { kind: "daily"; hour: number; minute: number };
-    assert.notEqual(s.minute, 0, "voltar pra :00 reintroduz a colisão diária com Diaria-Clarice-Dashboard-Precompute (interval hours:1) que o #5826 corrigiu — achado ao vivo: as duas arrancaram 19:00:08 em 01/09/2026");
+    assert.notEqual(s.minute, 0, "voltar pra :00 reintroduz a colisão com as tasks interval hours:1 do registro, a classe que o #5826 corrigiu — achado ao vivo: Envio e Diaria-Clarice-Dashboard-Precompute (então horária, diária 11:00/20:00 desde o #15350) arrancaram 19:00:08 em 01/09/2026");
   });
 
   it("#5826: 19:10 não colide com nenhuma outra daily do registro", () => {
@@ -915,22 +915,52 @@ describe("#5128/#5130 — Diaria-Bing-Seo-Monthly-Pull registrada, mensal, syste
   });
 });
 
-describe("#5217 — Diaria-Clarice-Dashboard-Precompute registrada, horária, systemd-only", () => {
-  it("está presente no registro, com o step apontando pro script correto, interval de 1h", () => {
+describe("#5217, #15350 — Diaria-Clarice-Dashboard-Precompute só às 11:00 e 20:00 BRT, systemd-only", () => {
+  const PRECOMPUTE_SCRIPT = "scripts/clarice-dashboard-precompute.ts";
+
+  it("11:00 diária na entrada original (nome mantido: rearmar reescreve a unit horária antiga)", () => {
     const t = getScheduledTaskByName("Diaria-Clarice-Dashboard-Precompute");
     assert.ok(t, "Diaria-Clarice-Dashboard-Precompute ausente de SCHEDULED_TASKS");
-    assert.deepEqual(
-      t!.steps.map((s) => s.script),
-      ["scripts/clarice-dashboard-precompute.ts"],
-    );
-    assert.deepEqual(t!.schedule, { kind: "interval", hours: 1 });
+    assert.deepEqual(t!.steps.map((s) => s.script), [PRECOMPUTE_SCRIPT]);
+    assert.deepEqual(t!.schedule, { kind: "daily", hour: 11, minute: 0 });
   });
 
-  it("nenhum outro step do registro aponta pro mesmo script (task nova, não reaproveitamento)", () => {
-    const t = getScheduledTaskByName("Diaria-Clarice-Dashboard-Precompute")!;
-    const script = t.steps[0].script;
-    const others = SCHEDULED_TASKS.filter((o) => o.name !== t.name && o.steps.some((s) => s.script === script));
-    assert.deepEqual(others, [], `script ${script} também referenciado por: ${others.map((o) => o.name).join(", ")}`);
+  it("20:00 diária na entrada -Noite, mesmo script", () => {
+    const t = getScheduledTaskByName("Diaria-Clarice-Dashboard-Precompute-Noite");
+    assert.ok(t, "Diaria-Clarice-Dashboard-Precompute-Noite ausente de SCHEDULED_TASKS");
+    assert.deepEqual(t!.steps.map((s) => s.script), [PRECOMPUTE_SCRIPT]);
+    assert.deepEqual(t!.schedule, { kind: "daily", hour: 20, minute: 0 });
+  });
+
+  it("#15350: o script roda EXATAMENTE nas 2 entradas, nenhuma de cadência interval (voltar a rodar de hora em hora reprova)", () => {
+    const users = SCHEDULED_TASKS.filter((o) => o.steps.some((s) => s.script === PRECOMPUTE_SCRIPT));
+    assert.deepEqual(
+      users.map((o) => o.name).sort(),
+      ["Diaria-Clarice-Dashboard-Precompute", "Diaria-Clarice-Dashboard-Precompute-Noite"],
+    );
+    for (const o of users) {
+      assert.notEqual(o.schedule.kind, "interval", `${o.name} voltou a ser interval — #15350 pede só 11:00 e 20:00`);
+    }
+  });
+
+  it("#15350: log próprio por entrada (o status lê a última execução do log; log comum esconderia a falha das 11h)", () => {
+    const manha = getScheduledTaskByName("Diaria-Clarice-Dashboard-Precompute")!;
+    const noite = getScheduledTaskByName("Diaria-Clarice-Dashboard-Precompute-Noite")!;
+    assert.equal(manha.logPath, "clarice-dashboard/.precompute.log");
+    assert.notEqual(noite.logPath, manha.logPath);
+  });
+
+  it("#15350: nenhuma outra task Clarice/Brevo dispara no mesmo minuto (11:00, 20:00)", () => {
+    const slots = new Set(["11:0", "20:0"]);
+    const brevoScripts = /clarice|brevo/i;
+    const clashes = SCHEDULED_TASKS.filter(
+      (o) =>
+        !o.name.startsWith("Diaria-Clarice-Dashboard-Precompute") &&
+        o.schedule.kind === "daily" &&
+        slots.has(`${o.schedule.hour}:${o.schedule.minute}`) &&
+        o.steps.some((s) => brevoScripts.test(s.script)),
+    );
+    assert.deepEqual(clashes.map((o) => o.name), []);
   });
 });
 

@@ -429,16 +429,48 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // docstring do script) e aciona o MESMO caminho de código de uma visita
     // humana, incluindo o write-through gated por hash do #5216 (só grava
     // quando o conteúdo mudou).
-    description: "precompute horario do dashboard clarice-dashboard (dash:lastgood:campaigns) via GET / autenticado",
+    description: "precompute do dashboard clarice-dashboard (dash:lastgood:campaigns) via GET / autenticado, 11:00 BRT (par da -Noite, 20:00)",
     steps: [{ key: "precompute", script: "scripts/clarice-dashboard-precompute.ts" }],
     logPath: "clarice-dashboard/.precompute.log",
-    // Horária (24x/dia) — decisão do editor 13/08/2026. Custo medido: ~2
-    // chamadas Brevo/execução morna, ~44/100 do teto real de 100 req/hora
-    // (#5215). Editor checa o painel a partir das 10:00 — a cadência horária
-    // já garante dado fresco na 1ª olhada do dia sem precisar de um
-    // horário-âncora dedicado.
-    schedule: { kind: "interval", hours: 1 },
-    issue: "#5217, #5216, #5215",
+    // #15350 (decisão do editor 12/12/2026): só às 11:00 e às 20:00 BRT. Era
+    // horária (24x/dia, decisão de 13/08/2026, #5217). O painel passa a abrir
+    // com o retrato das 11h ou das 20h; o "Atualizar agora" segue ao vivo.
+    //
+    // Duas entradas `daily` (esta + `Diaria-Clarice-Dashboard-Precompute-Noite`)
+    // em vez de um `daily` com vários horários: o schema
+    // (`ScheduledTaskSchedule`) aceita um horário por entrada, e estendê-lo
+    // mexeria em `scheduleToOnCalendar`, na staleness/overdue de
+    // `scheduled-task-status.ts` e em todo leitor do `daily`. O par
+    // `Diaria-Clarice-Novos`/`-Novos-Tarde` é o precedente. O nome desta
+    // entrada fica igual: rearmá-la reescreve a unit horária antiga no lugar.
+    // Log próprio por entrada (mesma convenção do par Novos): o status lê a
+    // ÚLTIMA execução do log, e um log comum deixaria o sucesso das 20h
+    // esconder a falha das 11h.
+    //
+    // Minuto: nenhuma outra task Brevo cai às 11:00 nem às 20:00 (a
+    // `Diaria-Doppler-Token-Expiry-Alarm` das 11:00 não fala com a Brevo). A
+    // `Diaria-Clarice-Backfill-Campaigns` (11:20) é auto-throttled pela cota
+    // horária (reserva 30) e pula sem gasto se faltar folga; a
+    // `Diaria-Clarice-Envio` (19:10) e a `Diaria-Clarice-Cohorts-Crawl`
+    // (21:00) ficam fora da hora cheia das 20:00. Com 9-15h entre execuções o
+    // cache `stats:{id}` (TTL de 70min/4h) já venceu, então cada execução
+    // tende a ser fria: até ~57 chamadas num render completo (medição do
+    // #7007), contra ~2 de uma execução morna. Menos execuções, cada uma mais
+    // cara; o total diário depende de visitas humanas aquecerem o cache.
+    schedule: { kind: "daily", hour: 11, minute: 0 },
+    issue: "#5217, #5216, #5215, #15350",
+  },
+  {
+    name: "Diaria-Clarice-Dashboard-Precompute-Noite",
+    failover: "catchup",
+    // #15350: 2ª execução diária do mesmo precompute (ver a entrada
+    // `Diaria-Clarice-Dashboard-Precompute` acima, que documenta a escolha
+    // de duas entradas e o minuto). Mesmo script, log próprio.
+    description: "precompute do dashboard clarice-dashboard (dash:lastgood:campaigns) via GET / autenticado, 20:00 BRT (par da 11:00)",
+    steps: [{ key: "precompute", script: "scripts/clarice-dashboard-precompute.ts" }],
+    logPath: "clarice-dashboard/.precompute-noite.log",
+    schedule: { kind: "daily", hour: 20, minute: 0 },
+    issue: "#15350",
   },
   {
     name: "Diaria-Clarice-Backfill-Campaigns",
@@ -2435,7 +2467,8 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     // detectável em <=2 ciclos). `ScheduledTaskSchedule.interval` só suporta
     // granularidade de HORA inteira (`hours: number`, sem `minutes` — ver
     // `scheduleToOnCalendar` em systemd-units.ts, `0/N:00:00`); o precedente
-    // mais fino já registrado é 1h (Diaria-Clarice-Dashboard-Precompute).
+    // mais fino já registrado é 1h (Diaria-Clarice-Dashboard-Precompute na
+    // época; diária 11:00/20:00 desde o #15350).
     // Estender o schema pra granularidade de minuto tocaria
     // `scheduled-task-status.ts` (cálculo de staleness/overdue usado por
     // várias tasks) de forma mais ampla que o escopo desta issue — decisão:

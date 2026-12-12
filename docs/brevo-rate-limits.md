@@ -26,10 +26,12 @@ código — não hardcodar o número de novo em outro lugar.
 
 ## Consumo medido
 
-A task horária `Diaria-Clarice-Dashboard-Precompute` (#5217) gasta ~2
-chamadas Brevo por execução morna (créditos do plano + agendadas; o grosso do
-payload de campanhas enviadas vem do KV cacheado) — ~44/100 RPH por execução,
-folgado mesmo somando visitas humanas no mesmo período. Ver
+A task `Diaria-Clarice-Dashboard-Precompute` (#5217) roda só às 11:00 e às
+20:00 BRT desde o #15350 (par `-Noite` para as 20:00; antes era horária). Uma
+execução morna gasta ~2 chamadas Brevo (créditos do plano + agendadas; o grosso
+do payload de campanhas enviadas vem do KV cacheado). Com 9 a 15 horas entre
+execuções o cache de stats já venceu, então cada uma tende a ser fria: até ~57
+chamadas num render completo (#7007), abaixo das 100 RPH. Ver
 `docs/clarice-dashboard-precompute-setup.md`.
 
 ## `mapLimit(5)` continua certo (reavaliado, não mudado)

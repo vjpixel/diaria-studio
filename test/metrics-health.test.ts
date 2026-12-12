@@ -329,6 +329,59 @@ describe("evaluateFrescorFromCapturaLog — buraco em captura-log.jsonl (F2)", (
       assert.match(finding!.motivo, new RegExp(hoje));
     });
   });
+
+  describe("#15343: dia com falha recuperado pela captura seguinte não é buraco", () => {
+    const hoje = "2026-12-12";
+    const dias = dias14(hoje);
+    const diaFalho = "2026-12-03";
+    // Reproduz 03/12/2026: 17 execuções com exit:1 e nenhum sucesso no dia;
+    // a captura de 04/12 relê o roster inteiro do Kit e recupera os cadastros.
+    const falhas17 = Array.from({ length: 17 }, (_, i) => ({
+      ...capturaEntry(diaFalho),
+      captura_id: `kit-${diaFalho}-falha-${i}`,
+      captured_at: `${diaFalho}T${String(4 + i).padStart(2, "0")}:25:00Z`,
+      exit: 1,
+    }));
+
+    it("falha em 03/12 seguida de sucesso em 04/12 não alarma", () => {
+      const capturaLog = [...dias.filter((d) => d !== diaFalho).map(capturaEntry), ...falhas17];
+      assert.equal(evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLog, hoje), null);
+    });
+
+    it("falha sem nenhum sucesso posterior segue alarmando", () => {
+      const capturaLog = [...dias.filter((d) => d < diaFalho).map(capturaEntry), ...falhas17];
+      const finding = evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLog, hoje);
+      assert.ok(finding);
+      assert.match(finding!.motivo, /captura falhou/);
+      assert.match(finding!.motivo, new RegExp(diaFalho));
+    });
+
+    it("dias seguidos de falha são todos recuperados pelo 1º sucesso depois deles", () => {
+      const falhos = new Set(["2026-12-03", "2026-12-04", "2026-12-05"]);
+      const capturaLog = dias.map((d) => (falhos.has(d) ? { ...capturaEntry(d), exit: 1 } : capturaEntry(d)));
+      assert.equal(evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLog, hoje), null);
+    });
+
+    it("dia sem execução nenhuma segue buraco mesmo com sucesso depois (fora da decisão)", () => {
+      const capturaLog = dias.filter((d) => d !== diaFalho).map(capturaEntry);
+      const finding = evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLog, hoje);
+      assert.ok(finding);
+      assert.match(finding!.motivo, /sem execução registrada/);
+      assert.match(finding!.motivo, new RegExp(diaFalho));
+    });
+
+    it("recuperação de um dia não esconde a falha de outro sem sucesso posterior", () => {
+      const ontem = dias[dias.length - 2];
+      const capturaLog = dias.map((d) =>
+        d === diaFalho || d === ontem || d === hoje ? { ...capturaEntry(d), exit: 1 } : capturaEntry(d),
+      );
+      const finding = evaluateFrescorFromCapturaLog("cadastros-dia", dias, capturaLog, hoje);
+      assert.ok(finding);
+      assert.doesNotMatch(finding!.motivo, new RegExp(diaFalho));
+      assert.match(finding!.motivo, new RegExp(ontem));
+      assert.match(finding!.motivo, new RegExp(hoje));
+    });
+  });
 });
 
 describe("evaluateMetaSinal", () => {
