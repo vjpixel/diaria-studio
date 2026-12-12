@@ -19,6 +19,11 @@ import {
   CORTES,
   atribuirPagos,
   brl,
+  chavesOrfasDoGrupo,
+  confDoEstado,
+  ehMediumPago,
+  porTeto,
+  verificarColetaKit,
   corCtr,
   corCusto,
   fmtBrt,
@@ -161,17 +166,92 @@ describe("#15346 renderRanking", () => {
 });
 
 describe("#15346 atribuirPagos", () => {
-  it("casa pelo ad set e, na falta dele, pelo código ADnn do utm_content", () => {
+  it("casa pelo ad set; o código ADnn só vale sem utm_term", () => {
     const lista = [ad({ id: "a", nome: "AD41 · Pare", conjunto: "111" }), ad({ id: "b", nome: "AD 39 · Prova", conjunto: "222" })];
     const semDono = atribuirPagos(lista, [
       { conjunto: "111", anuncio: "", medium: "paid" },
-      { conjunto: "999", anuncio: "ad-39", medium: "nextags" },
-      { conjunto: "999", anuncio: "AD50", medium: "paid" },
+      { conjunto: "", anuncio: "ad-39", medium: "nextags" },
+      { conjunto: "999", anuncio: "ad-39", medium: "paid" }, // utm_term de outra campanha: não credita
+      { conjunto: "", anuncio: "AD50", medium: "paid" },
       { conjunto: "", anuncio: "sem-codigo", medium: "paid" },
     ]);
     assert.equal(lista[0].kit, 1);
     assert.equal(lista[1].kit, 1);
-    assert.equal(semDono.length, 2);
+    assert.equal(semDono.length, 3);
+  });
+
+  it("ad set com mais de um anúncio desempata pelo código; sem código fica sem dono e ambíguo", () => {
+    const lista = [ad({ id: "a", nome: "AD41", conjunto: "111" }), ad({ id: "b", nome: "AD42", conjunto: "111" })];
+    const ambiguas: { conjunto: string; anuncio: string; medium: string }[] = [];
+    const semDono = atribuirPagos(
+      lista,
+      [
+        { conjunto: "111", anuncio: "ad-42", medium: "paid" },
+        { conjunto: "111", anuncio: "", medium: "paid" },
+      ],
+      ambiguas,
+    );
+    assert.deepEqual(lista.map((x) => x.kit), [0, 1]);
+    assert.equal(semDono.length, 1);
+    assert.equal(ambiguas.length, 1);
+  });
+
+  it("utm_medium paid/nextags sem diferenciar caixa", () => {
+    assert.equal(ehMediumPago(" Paid "), true);
+    assert.equal(ehMediumPago("NEXTAGS"), true);
+    assert.equal(ehMediumPago("organic"), false);
+    assert.equal(ehMediumPago(null), false);
+  });
+
+  it("verificarColetaKit: falha alto sem atribuição ou com gasto e zero pagos", () => {
+    assert.throws(() => verificarColetaKit({ comAtribuicao: 0, pagos: 0, gasto: 0 }), /attribution/);
+    assert.throws(() => verificarColetaKit({ comAtribuicao: 10, pagos: 0, gasto: 5 }), /zero inscrições pagas/);
+    verificarColetaKit({ comAtribuicao: 10, pagos: 0, gasto: 0 });
+    verificarColetaKit({ comAtribuicao: 10, pagos: 3, gasto: 50 });
+  });
+});
+
+describe("#15346 ordenação por teto", () => {
+  it("menor teto primeiro, sem teto por último, piso desempata", () => {
+    const xs = [
+      { n: "sem", piso: 0, teto: Infinity },
+      { n: "b", piso: 2, teto: 4 },
+      { n: "a", piso: 1, teto: 4 },
+      { n: "c", piso: 0.5, teto: 3 },
+    ].sort(porTeto);
+    assert.deepEqual(xs.map((x) => x.n), ["c", "a", "b", "sem"]);
+  });
+
+  it("no ranking, anúncio pouco testado (piso 0, sem teto) não fica no topo", () => {
+    const t = renderRanking([
+      ad({ id: "1", nome: "POUCO", gasto: 1, kit: 0 }),
+      ad({ id: "2", nome: "TESTADO", gasto: 30, kit: 4 }),
+    ]);
+    assert.ok(t.indexOf("TESTADO") < t.indexOf("POUCO"));
+  });
+
+  it("totais mostram inscrições pagas sem anúncio", () => {
+    const t = renderRanking([ad({ gasto: 5 })], { totalPagos: 10, semDono: 2 });
+    assert.match(t, /SEM ANÚNCIO 2 inscrições pagas sem anúncio \(de 10 pagas no Kit\)/);
+  });
+});
+
+describe("#15346 situação e grupo", () => {
+  it("cancelled/complained têm rótulo próprio; desconhecido vira não confirmado", () => {
+    assert.equal(confDoEstado("cancelled"), "cancelado");
+    assert.equal(confDoEstado("complained"), "cancelado");
+    assert.equal(confDoEstado("inactive"), "nao");
+    assert.equal(confDoEstado("active"), "sim");
+  });
+
+  it("chaves do grupo sem inscrito correspondente", () => {
+    assert.deepEqual(chavesOrfasDoGrupo({ "1": true, "2": true }, [{ id: "1" }]), ["2"]);
+  });
+
+  it("toContatos aceita kit_id ausente (JSON antigo)", () => {
+    const base = { nome: null, email: "x@e.com", whatsapp: null, inscrito_em: null, origem: {}, estado: "active" };
+    const c = toContatos({ inscritos: [base] } as unknown as InscritosPayload);
+    assert.equal(c[0].id, "");
   });
 });
 

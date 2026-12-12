@@ -30,16 +30,23 @@ import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
 import {
   DEFAULTS,
   atribuirPagos,
+  ehMediumPago,
   parseAdsColetaArgs,
   parseAulaDelegueConfig,
   parseEquipeIds,
   type AdLido,
   type AdsColetaArgs,
   type InscricaoPaga,
+  verificarColetaKit,
 } from "../lib/aula-delegue.ts";
 import { envObrigatoria, graphList } from "./meta-graph.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+const EFFECTIVE_STATUS = [
+  "ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES", "PENDING_REVIEW", "DISAPPROVED",
+  "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED", "ADSET_PAUSED",
+];
 
 const PRINCIPAIS = new Set([
   "instagram/feed",
@@ -64,23 +71,24 @@ function loadEquipe(args: AdsColetaArgs, root: string): Set<number> {
   return parseEquipeIds(readFileSync(path, "utf8"));
 }
 
-async function kitPagos(fora: Set<number>): Promise<InscricaoPaga[]> {
+async function kitPagos(fora: Set<number>): Promise<{ pagos: InscricaoPaga[]; comAtribuicao: number }> {
   const cfg = loadKitCursosConfig();
   const key = resolveKitCursosApiKey(cfg);
   if (!key.ok) throw new Error(key.reason);
-  const vistos = new Set<number>();
   const pagos: InscricaoPaga[] = [];
-  for (const status of ["active", "inactive", "bounced"] as const) {
-    const subs = await listAllKitSubscribers({ apiKey: key.apiKey }, { status, includeAttribution: true });
-    for (const s of subs) {
-      // utm_term/utm_content vêm no bloco attribution, fora do tipo declarado.
-      const at = (s.attribution ?? {}) as unknown as Record<string, string | null | undefined>;
-      if (fora.has(s.id) || vistos.has(s.id) || !["paid", "nextags"].includes(at.utm_medium ?? "")) continue;
-      vistos.add(s.id);
-      pagos.push({ conjunto: String(at.utm_term ?? ""), anuncio: String(at.utm_content ?? ""), medium: String(at.utm_medium) });
-    }
+  let comAtribuicao = 0;
+  // status "all": cancelled/complained também contam (paga, gastou no anúncio).
+  const subs = await listAllKitSubscribers({ apiKey: key.apiKey }, { status: "all", includeAttribution: true });
+  const vistos = new Set<number>();
+  for (const s of subs) {
+    // utm_term/utm_content vêm no bloco attribution, fora do tipo declarado.
+    const at = (s.attribution ?? null) as unknown as Record<string, string | null | undefined> | null;
+    if (at && Object.values(at).some((v) => v != null && v !== "")) comAtribuicao++;
+    if (!at || fora.has(s.id) || vistos.has(s.id) || !ehMediumPago(at.utm_medium)) continue;
+    vistos.add(s.id);
+    pagos.push({ conjunto: String(at.utm_term ?? ""), anuncio: String(at.utm_content ?? ""), medium: String(at.utm_medium) });
   }
-  return pagos;
+  return { pagos, comAtribuicao };
 }
 
 export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<string> {
@@ -94,6 +102,8 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
   const ads = await graphList(`${conta}/ads`, {
     fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",
+    // A listagem esconde ARCHIVED/DELETED por padrão, mas o insights traz o gasto deles.
+    effective_status: JSON.stringify(EFFECTIVE_STATUS),
     filtering,
     limit: "200",
   });
@@ -112,7 +122,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
     fields: "ad_id,impressions,inline_link_clicks",
     limit: "500",
   });
-  const pagos = await kitPagos(equipe);
+  const { pagos, comAtribuicao } = await kitPagos(equipe);
 
   const out: Record<string, AdLido & Record<string, unknown>> = {};
   for (const a of ads) {
@@ -121,9 +131,13 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
       gasto: 0, imp: 0, alc: 0, freq: 0, cli: 0, cpm: 0, lpv: 0, meta: 0, eng: 0, nP: 0, cP: 0, kit: 0,
     };
   }
+  const orfaos: { ad_id: string; nome: string; gasto: number }[] = [];
   for (const l of base) {
     const o = out[l.ad_id];
-    if (!o) continue;
+    if (!o) {
+      orfaos.push({ ad_id: String(l.ad_id), nome: String(l.ad_name ?? ""), gasto: +l.spend });
+      continue;
+    }
     Object.assign(o, { gasto: +l.spend, imp: +l.impressions, alc: +l.reach, freq: +l.frequency, cli: +(l.inline_link_clicks ?? 0), cpm: +(l.cpm ?? 0) });
     for (const x of l.actions ?? []) {
       if (x.action_type === "landing_page_view") o.lpv = +x.value;
@@ -140,10 +154,20 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
     }
   }
   const lista = Object.values(out).sort((x, y) => x.id.localeCompare(y.id));
-  const semDono = atribuirPagos(lista, pagos);
+  const gastoTotal = base.reduce((t, l) => t + (+l.spend || 0), 0);
+  verificarColetaKit({ comAtribuicao, pagos: pagos.length, gasto: gastoTotal });
+  const ambiguas: InscricaoPaga[] = [];
+  const semDono = atribuirPagos(lista, pagos, ambiguas);
+  if (orfaos.length) {
+    const g = orfaos.reduce((t, o) => t + o.gasto, 0);
+    process.stderr.write(`[aula-delegue/ads-coleta] AVISO: ${orfaos.length} linha(s) de insights sem anúncio na lista, gasto R$ ${g.toFixed(2)}: ${orfaos.map((o) => o.ad_id).join(", ")}\n`);
+  }
+  if (ambiguas.length) {
+    process.stderr.write(`[aula-delegue/ads-coleta] AVISO: ${ambiguas.length} inscrição(ões) em ad set com mais de um anúncio, sem código ADnn que desempate (ficam sem dono)\n`);
+  }
 
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, JSON.stringify({ lidoEm: new Date().toISOString(), campanhas, ads: lista, totalPagos: pagos.length, semDono }, null, 1));
+  writeFileSync(outPath, JSON.stringify({ lidoEm: new Date().toISOString(), campanhas, ads: lista, totalPagos: pagos.length, semDono, ambiguas: ambiguas.length, orfaos }, null, 1));
   console.table(lista.map((o) => ({ nome: o.nome, st: o.status, gasto: o.gasto, imp: o.imp, cli: o.cli, lpv: o.lpv, nP: o.nP, cP: o.cP, kit: o.kit, meta: o.meta })));
   process.stderr.write(`[aula-delegue/ads-coleta] pagos no Kit: ${pagos.length}, sem anúncio: ${semDono.length} → ${outPath}\n`);
   return outPath;

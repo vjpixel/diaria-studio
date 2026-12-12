@@ -26,7 +26,7 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--lin);verti
 th{font-size:13px;color:var(--mut);font-weight:600}
 td.n{white-space:nowrap;color:var(--mut);font-size:14px}
 .tag{display:inline-block;padding:2px 10px;border-radius:12px;font-size:14px;white-space:nowrap}
-.sim{color:var(--ok);background:light-dark(#e3f3f3,#123333)}.nao{color:var(--no);background:light-dark(#f8e9e2,#3a2118)}.invalido{color:var(--mut);background:var(--lin)}
+.sim{color:var(--ok);background:light-dark(#e3f3f3,#123333)}.nao{color:var(--no);background:light-dark(#f8e9e2,#3a2118)}.invalido,.cancelado{color:var(--mut);background:var(--lin)}
 label.g{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 label.g input{width:22px;height:22px;accent-color:var(--ok)}
 .nota{color:var(--mut);font-size:14px;margin-top:16px}
@@ -56,7 +56,7 @@ let G=JSON.parse(document.getElementById('grupo').textContent||'{}');
 let filtro='todos',busca='';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fone=w=>{const d=w.startsWith('55')&&w.length>11?w.slice(2):w;return d.length===11?`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`:w;};
-const CONF={sim:'Ativo',nao:'Não confirmado',invalido:'E-mail devolvido'};
+const CONF={sim:'Ativo',nao:'Não confirmado',invalido:'E-mail devolvido',cancelado:'Cancelou'};
 const st=document.getElementById('st');
 document.getElementById('sub').textContent='Delegue ao Claude · dados do Kit em '+D.atualizado;
 function render(){

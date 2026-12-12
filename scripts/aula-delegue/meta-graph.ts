@@ -6,7 +6,9 @@
  * `FB_ACCESS_TOKEN_PERMANENTE` (Doppler / `.env`).
  */
 
-export const GRAPH = "https://graph.facebook.com/v25.0";
+import { META_ADS_GRAPH_VERSION, metaGraphBase } from "../lib/shared/meta-graph.ts";
+
+export const GRAPH = metaGraphBase(META_ADS_GRAPH_VERSION);
 
 /** Variável de ambiente obrigatória, sem aspas em volta. */
 export function envObrigatoria(nome: string, env: Record<string, string | undefined> = process.env): string {

@@ -266,7 +266,7 @@ export interface Contato {
   data: string;
   ts: string;
   origem: string;
-  conf: "sim" | "nao" | "invalido";
+  conf: "sim" | "nao" | "invalido" | "cancelado";
 }
 
 const p2 = (n: number): string => String(n).padStart(2, "0");
@@ -277,18 +277,32 @@ export function fmtBrt(iso: string): string {
   return `${p2(d.getUTCDate())}/${p2(d.getUTCMonth() + 1)} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
 }
 
+/** Situação no Kit para a página: cancelou/reclamou não é "não confirmado". @pure */
+export function confDoEstado(estado: string): Contato["conf"] {
+  if (estado === "active") return "sim";
+  if (estado === "bounced") return "invalido";
+  if (estado === "cancelled" || estado === "complained") return "cancelado";
+  return "nao";
+}
+
+/** Chaves do mapa do grupo que não casam com nenhum inscrito (erro de digitação ou gente fora do form). @pure */
+export function chavesOrfasDoGrupo(grupo: Record<string, boolean>, contatos: Pick<Contato, "id">[]): string[] {
+  const ids = new Set(contatos.map((c) => c.id));
+  return Object.keys(grupo).filter((k) => !ids.has(k));
+}
+
 /** Inscritos do payload de `list-kit-cursos-inscritos` no formato da página, mais recente primeiro. @pure */
 export function toContatos(payload: InscritosPayload): Contato[] {
   return payload.inscritos
     .map((i): Contato => ({
-      id: i.kit_id === null ? "" : String(i.kit_id),
+      id: i.kit_id == null ? "" : String(i.kit_id),
       nome: i.nome ?? "",
       email: i.email,
       whats: i.whatsapp ?? "",
       data: i.inscrito_em ? fmtBrt(i.inscrito_em) : "",
       ts: i.inscrito_em ?? "",
       origem: i.origem.utm_source ?? "direto",
-      conf: i.estado === "active" ? "sim" : i.estado === "bounced" ? "invalido" : "nao",
+      conf: confDoEstado(i.estado),
     }))
     .sort((a, b) => b.ts.localeCompare(a.ts));
 }
@@ -434,6 +448,12 @@ export function ranquearAnuncio(a: AdLido, rotulos: Record<string, string> = {})
   return { ...a, rot: rotulos[a.id] ?? a.nome, custo, piso, teto, grupo: grupoDoAnuncio({ piso, teto, gasto: a.gasto }), ctr, lo, hi };
 }
 
+/** Custo por inscrição: menor teto primeiro, sem teto (Infinity) por último, piso desempata (#15349). @pure */
+export function porTeto(x: { piso: number; teto: number }, y: { piso: number; teto: number }): number {
+  if (x.teto !== y.teto) return x.teto === Infinity ? 1 : y.teto === Infinity ? -1 : x.teto - y.teto;
+  return x.piso - y.piso;
+}
+
 /** @pure */
 export function brl(x: number): string {
   return `R$ ${x.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -457,11 +477,11 @@ const inscricoes = (k: number): string => `inscriç${k === 1 ? "ão" : "ões"}`;
  *
  * @pure
  */
-export function renderRanking(ads: AdLido[], opts: { rotulos?: Record<string, string>; foraDoPrincipal?: string[] } = {}): string {
+export function renderRanking(ads: AdLido[], opts: { rotulos?: Record<string, string>; foraDoPrincipal?: string[]; totalPagos?: number; semDono?: number } = {}): string {
   const L = ads.map((a) => ranquearAnuncio(a, opts.rotulos));
   const linhas: string[] = [];
   for (const g of ["Excelente", "Em teste", "Arquivado"] as const) {
-    const rows = L.filter((x) => x.grupo === g).sort((x, y) => x.piso - y.piso);
+    const rows = L.filter((x) => x.grupo === g).sort(porTeto);
     linhas.push(`\n=== ${g} (${rows.length})`);
     linhas.push(
       rows
@@ -504,6 +524,9 @@ export function renderRanking(ads: AdLido[], opts: { rotulos?: Record<string, st
   linhas.push(
     `\n=== TOTAIS ${JSON.stringify(tot)} cpi ${div(tot.gasto, tot.kit)} | principal ${brl(pg)} ${pk} ${div(pg, pk)} faixa ${div(pg, b)} ${a ? brl(pg / a) : "sem teto"}`,
   );
+  if (opts.semDono !== undefined) {
+    linhas.push(`=== SEM ANÚNCIO ${opts.semDono} ${inscricoes(opts.semDono)} pagas sem anúncio${opts.totalPagos !== undefined ? ` (de ${opts.totalPagos} pagas no Kit)` : ""}`);
+  }
   return linhas.join("\n") + "\n";
 }
 
@@ -521,18 +544,48 @@ export interface InscricaoPaga {
 
 const codigoAd = (s: string): string | undefined => s.match(/AD[\s-]?\d+/i)?.[0].replace(/[\s-]/, "").toUpperCase();
 
+/** `utm_medium` de tráfego pago, sem diferenciar caixa. @pure */
+export const ehMediumPago = (m: string | null | undefined): boolean => ["paid", "nextags"].includes((m ?? "").trim().toLowerCase());
+
 /**
- * Soma cada inscrição paga ao anúncio do mesmo ad set (`utm_term`) ou, sem
- * ad set que bata, ao anúncio cujo nome tem o mesmo código `ADnn` do
- * `utm_content`. Devolve as que não acharam dono. Muta `ads[i].kit`.
+ * Soma cada inscrição paga ao anúncio do mesmo ad set (`utm_term`). Com
+ * `utm_term` que não casa com nenhum ad set desta aula, NÃO cai no código
+ * `ADnn` (poderia creditar inscrição de outra campanha): fica sem dono. Só
+ * sem `utm_term` o código `ADnn` do `utm_content` decide. Ad set com mais de
+ * um anúncio resolve pelo código `ADnn`; sem código que case, fica sem dono
+ * e entra em `ambiguas`. Devolve as sem dono. Muta `ads[i].kit`.
  */
-export function atribuirPagos(ads: AdLido[], pagos: InscricaoPaga[]): InscricaoPaga[] {
+export function atribuirPagos(ads: AdLido[], pagos: InscricaoPaga[], ambiguas: InscricaoPaga[] = []): InscricaoPaga[] {
   const semDono: InscricaoPaga[] = [];
   for (const p of pagos) {
     const cod = codigoAd(p.anuncio);
-    const dono = ads.find((x) => x.conjunto === p.conjunto) ?? (cod ? ads.find((x) => codigoAd(x.nome) === cod) : undefined);
+    let dono: AdLido | undefined;
+    if (p.conjunto) {
+      const doConjunto = ads.filter((x) => x.conjunto === p.conjunto);
+      if (doConjunto.length === 1) dono = doConjunto[0];
+      else if (doConjunto.length > 1) {
+        dono = cod ? doConjunto.find((x) => codigoAd(x.nome) === cod) : undefined;
+        if (!dono) ambiguas.push(p);
+      }
+    } else if (cod) {
+      dono = ads.find((x) => codigoAd(x.nome) === cod);
+    }
     if (dono) dono.kit += 1;
     else semDono.push(p);
   }
   return semDono;
+}
+
+/**
+ * Falha alto quando a coleta do Kit não serve: nenhum inscrito com atribuição
+ * (a API não devolveu `attribution`) ou gasto sem nenhuma inscrição paga.
+ * @pure
+ */
+export function verificarColetaKit(o: { comAtribuicao: number; pagos: number; gasto: number }): void {
+  if (o.comAtribuicao === 0) {
+    throw new Error("nenhum inscrito do Kit veio com `attribution`: a coleta não serve para ranquear (key/conta errada ou API sem o bloco)");
+  }
+  if (o.pagos === 0 && o.gasto > 0) {
+    throw new Error(`gasto de R$ ${o.gasto.toFixed(2)} no Meta e zero inscrições pagas no Kit: utm_medium diferente de paid/nextags? Confira antes de ranquear`);
+  }
 }

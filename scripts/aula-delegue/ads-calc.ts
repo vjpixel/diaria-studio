@@ -43,13 +43,22 @@ function loadRotulos(args: AdsCalcArgs, root: string): Record<string, string> {
 }
 
 export function runAdsCalc(args: AdsCalcArgs, root = ROOT): string {
-  const { ads } = JSON.parse(readFileSync(resolve(root, args.entrada ?? DEFAULTS.adsJson), "utf8")) as { ads: AdLido[] };
+  const { ads, totalPagos, semDono } = JSON.parse(readFileSync(resolve(root, args.entrada ?? DEFAULTS.adsJson), "utf8")) as {
+    ads: AdLido[];
+    totalPagos?: number;
+    semDono?: unknown[];
+  };
   if (!Array.isArray(ads)) throw new Error("JSON de entrada sem a lista `ads` (gerado pelo ads-coleta.ts?)");
   const foraDoPrincipal =
     args.foraDoPrincipal ??
     parseAulaDelegueConfig((JSON.parse(readFileSync(resolve(root, "platform.config.json"), "utf8")) as Record<string, unknown>).aula_delegue)
       .foraDoPrincipal;
-  const texto = renderRanking(ads, { rotulos: loadRotulos(args, root), foraDoPrincipal });
+  const texto = renderRanking(ads, {
+    rotulos: loadRotulos(args, root),
+    foraDoPrincipal,
+    totalPagos,
+    semDono: Array.isArray(semDono) ? semDono.length : undefined,
+  });
   if (args.out) {
     const outPath = resolve(root, args.out);
     mkdirSync(dirname(outPath), { recursive: true });

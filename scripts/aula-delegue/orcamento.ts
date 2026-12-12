@@ -17,8 +17,13 @@ import { parseOrcamentoArgs, type OrcamentoArgs } from "../lib/aula-delegue.ts";
 import { graphGet, graphPost } from "./meta-graph.ts";
 
 async function run(args: OrcamentoArgs): Promise<void> {
-  const antes = await graphGet(args.adset, "name,status,daily_budget");
+  const antes = await graphGet(args.adset, "name,status,daily_budget,campaign_id");
   console.log("antes:", antes.name, antes.status, antes.daily_budget);
+  if (antes.daily_budget == null) {
+    const msg = `ad set ${args.adset} sem daily_budget: o orçamento provavelmente é da campanha (CBO, campanha ${antes.campaign_id ?? "?"}). Altere o daily_budget da campanha, não do ad set.`;
+    if (args.centavos !== undefined && args.aplicar) throw new Error(msg);
+    console.log(`AVISO: ${msg}`);
+  }
   if (args.centavos === undefined) return;
   if (!args.aplicar) {
     console.log(`dry-run: gravaria daily_budget=${args.centavos}. Rode de novo com --aplicar para gravar.`);

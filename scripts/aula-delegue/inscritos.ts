@@ -27,6 +27,7 @@ import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import {
   DEFAULTS,
+  chavesOrfasDoGrupo,
   parseGrupoWhatsapp,
   parseInscritosArgs,
   renderInscritosHtml,
@@ -62,6 +63,10 @@ export async function runInscritos(args: InscritosArgs, root = ROOT): Promise<st
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, html);
   const noGrupo = contatos.filter((c) => grupo[c.id]).length;
+  const orfas = chavesOrfasDoGrupo(grupo, contatos);
+  if (orfas.length) {
+    process.stderr.write(`[aula-delegue/inscritos] AVISO: ${orfas.length} chave(s) do mapa do grupo não casam com nenhum inscrito: ${orfas.join(", ")}\n`);
+  }
   process.stderr.write(`[aula-delegue/inscritos] ${contatos.length} inscritos, ${noGrupo} no grupo → ${outPath}\n`);
   return outPath;
 }
