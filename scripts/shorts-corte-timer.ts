@@ -121,7 +121,7 @@ import { resolveEditionScheduledAt } from "./lib/edition-scheduled-at.ts";
 import { notifyEditor, type NotifySeverity } from "./lib/editor-notify.ts";
 import { type ShortsTimerNotifyDeps, withEmailCredentialPreflight } from "./lib/diaria/shorts-timer-email-preflight.ts";
 import { MAX_FIRE_LATENESS_MS } from "./lib/linkedin-personal.ts";
-import { knownDestinationIds, loadShortsConfig, mp4DurationSeconds, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
+import { isDestinationDone, knownDestinationIds, loadShortsConfig, mp4DurationSeconds, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
 import { CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, corteTimerDestinationsFor, CORTE_TIMER_TASK, CORTES_REL_DIR, corteBaseCommand, parseCorteSpec, resolveCorteVideo, type CorteSpec } from "./lib/diaria/short-corte.ts";
 import { clearShortSendingAll, openSendingMarks, readShortsSending, type ShortSendingMark } from "./lib/diaria/shorts-sending-marker.ts";
 import { SHORTS_TIMER_LOCK_STALE_MS } from "./lib/diaria/vertical-download-guard.ts";
@@ -338,7 +338,9 @@ export function decideCorteTimerRun(input: {
     // Registro ilegível lança: nunca vira "nada publicado" (duplicaria o post). #12998/#12999: o
     // `aammdd` do arquivo não é comparado com spec.date (o corte reagendado mantém o registro da data anterior).
     for (const e of parseShortsPublishedFile(raw, spec.date, path, { corte: true }).entries) {
-      done.add(e.destination);
+      // #15461: a entrada cancelada (`--cancel`, #13000) fica no registro, mas o destino não está
+      // no ar: segue pendente (o republicar reenvia, #15445) e o alarme de destino faltante vale.
+      if (!e.cancelled_at) done.add(e.destination);
       entries.push(e);
     }
   }
@@ -975,7 +977,7 @@ export function corteGuidedTimerDestinations(dir: string, spec: CorteSpec, deps:
   if (!(deltaMs >= 0 && deltaMs <= CORTE_TIMER_HORIZON_MS)) return [];
   if (!(corteAuthorizedDestinations(spec) ?? []).includes(CORTE_GUIDED_IG_DESTINATION)) return [];
   if (!corteTimerDestinations(deps.config).includes(CORTE_GUIDED_IG_DESTINATION)) return [];
-  if (readShortsRegistry(dir, spec.date).entries.some((e) => e.destination === CORTE_GUIDED_IG_DESTINATION)) return [];
+  if (isDestinationDone(readShortsRegistry(dir, spec.date), CORTE_GUIDED_IG_DESTINATION)) return [];
   const path = resolveCorteVideo(dir, corteInstagramVideoRef(spec));
   if (!existsSync(path)) return [];
   const duration = (deps.videoDurationSeconds ?? readMp4Duration)(path);
@@ -995,7 +997,7 @@ export async function runCorteGuidedInstagramFor(dir: string, dryRun: boolean, d
   const specPath = join(dir, CORTE_SPEC_FILE);
   const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
   const dest = CORTE_GUIDED_IG_DESTINATION;
-  if (readShortsRegistry(dir, spec.date).entries.some((e) => e.destination === dest)) return 0;
+  if (isDestinationDone(readShortsRegistry(dir, spec.date), dest)) return 0;
   const at = resolveEditionScheduledAt(spec.date, spec.hhmm);
   const deltaMs = deps.now.getTime() - Date.parse(at);
   if (dryRun) {
@@ -1020,7 +1022,7 @@ export async function runCorteGuidedInstagramFor(dir: string, dryRun: boolean, d
   };
   try {
     // Relido sob o lock: um --mark (ou outra execução) pode ter registrado no meio.
-    if (readShortsRegistry(dir, spec.date).entries.some((e) => e.destination === dest)) return 0;
+    if (isDestinationDone(readShortsRegistry(dir, spec.date), dest)) return 0;
     const author = corteInstagramAuthorPage(deps.config, spec);
     const sinceIso = new Date(Date.parse(at) - CORTE_GUIDED_IG_WINDOW_MS).toISOString();
     let media: Awaited<ReturnType<CorteGuidedInstagramDeps["readMedia"]>>;
