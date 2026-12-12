@@ -9,10 +9,12 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, parseCorteSpec, type CorteSpec } from "../lib/diaria/short-corte.ts";
+import {
+  CORTE_SPEC_FILE, CORTE_TIMER_LOCK_FILE, CORTE_TIMER_TASK, corteDestinationVideoR2Key, corteR2Key, parseCorteSpec, type CorteSpec,
+} from "../lib/diaria/short-corte.ts";
 import { corteContentFingerprintFromBytes, withDestinationVideoHashes } from "../lib/diaria/corte-content.ts";
 import { acquireTimerLock, TIMER_LOCK_HEARTBEAT_MS } from "../lib/diaria/timer-lock.ts";
-import type { ShortsPlanItem } from "./_shared.ts";
+import type { ShortsDestinationOwner, ShortsPlanItem } from "./_shared.ts";
 import { corteManualTimerDestinations, registerCorteLockCleanup, corteTimerLockBusyError } from "./run-checks.ts";
 import { type CorteAuthorizationRefusal, corteTimerChildRefusal, recordCortePublishAuthorization } from "./corte.ts";
 import { corteGuidedSchedulePublishRefusal } from "../lib/diaria/corte-guided-instagram.ts";
@@ -77,6 +79,83 @@ export function authorizeCortePublish(input: {
       console.error(`publish-shorts: ${(e as Error).message}`);
       return 2;
     }
+  }
+  return null;
+}
+
+/** #15477: um objeto do R2 que o timer do corte vai precisar baixar (chave, bytes e os destinos dele). */
+export interface CorteTimerR2Upload {
+  key: string;
+  bytes: Buffer;
+  destinations: string[];
+}
+
+/**
+ * Puro (#15477): os vídeos que o timer do corte (`Diaria-Shorts-Cortes`, no
+ * 300) vai baixar do R2 para os destinos que esta rodada deixa com ele (os
+ * donos `timer-300` do plano, já com o `--only`). O mp4 não chega ao 300 pelo
+ * `data/` e o timer recupera do R2 (`corte-r2-recover.ts`): o `video` comum
+ * (`corteR2Key`, que ele confere sempre) e o vídeo próprio de cada destino
+ * dele (`corteDestinationVideoR2Key`). Uma entrada por chave; destino sem
+ * vídeo próprio cai na chave comum. Sem dono do timer: lista vazia.
+ */
+export function corteTimerR2Uploads(input: {
+  corte: Pick<CorteSpec, "slug" | "videos">;
+  owners: readonly Pick<ShortsDestinationOwner, "destination" | "by" | "task">[];
+  /** Bytes do `video` comum do corte (os que a rodada aprova). */
+  file: Buffer;
+  /** #15310: bytes do vídeo próprio de cada destino (`null` = ausente nesta máquina). */
+  destinationVideos: ReadonlyMap<string, { file: Buffer | null }>;
+}): CorteTimerR2Upload[] {
+  const timerDests = input.owners.filter((o) => o.by === "timer-300" && o.task === CORTE_TIMER_TASK).map((o) => o.destination);
+  if (!timerDests.length) return [];
+  const commonKey = corteR2Key(input.corte.slug, "video");
+  const byKey = new Map<string, CorteTimerR2Upload>([[commonKey, { key: commonKey, bytes: input.file, destinations: [] }]]);
+  for (const dest of timerDests) {
+    const key = corteDestinationVideoR2Key(input.corte, dest);
+    const own = input.corte.videos?.[dest] ? input.destinationVideos.get(dest)?.file : undefined;
+    // Vídeo próprio ausente: nada a subir; a autorização logo depois recusa o destino
+    // (`recordCortePublishAuthorization`, #15310), a única fonte dessa recusa.
+    if (key !== commonKey && !own) continue;
+    const entry = byKey.get(key) ?? { key, bytes: own ?? input.file, destinations: [] };
+    entry.destinations.push(dest);
+    byKey.set(key, entry);
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * #15477: a rodada manual do corte que deixa destinos com o timer do 300 sobe
+ * ao R2, ANTES de gravar o "pode publicar", o vídeo que cada um deles vai
+ * buscar. O upload do resto da rodada é preguiçoso (só quando um destino
+ * DESTA rodada usa a URL): com só o Facebook manual (vídeo direto na Graph
+ * API), nada subia, e o timer alarmava `missing-video` em todos os destinos
+ * dele. O filho do timer (`--require-corte-authorization`) não sobe nada.
+ * Falha no upload recusa a rodada (`1`, nada publicado, "pode publicar" não
+ * gravado); `null` segue.
+ */
+export async function ensureCorteTimerVideosInR2(input: {
+  corte: CorteSpec;
+  requireCorteAuth: boolean;
+  owners: readonly Pick<ShortsDestinationOwner, "destination" | "by" | "task">[];
+  file: Buffer;
+  destinationVideos: ReadonlyMap<string, { file: Buffer | null }>;
+  /** O upload da rodada (`reuseOrUploadToR2` com memo por chave): devolve a URL pública. */
+  upload: (key: string, bytes: Buffer) => Promise<string>;
+  log: (line: string) => void;
+}): Promise<number | null> {
+  if (input.requireCorteAuth) return null;
+  for (const u of corteTimerR2Uploads(input)) {
+    try {
+      await input.upload(u.key, u.bytes);
+    } catch (e) {
+      input.log(
+        `publish-shorts: o vídeo que o timer do corte baixa (${u.key}${u.destinations.length ? `, para ${u.destinations.join(", ")}` : ""}) não subiu ao R2: ` +
+        `${(e as Error).message} — nada publicado, "pode publicar" não gravado; o timer do 300 não acharia o mp4 (#15477)`,
+      );
+      return 1;
+    }
+    input.log(`[ok] corte "${input.corte.slug}": ${u.key} no R2 para o timer do 300${u.destinations.length ? ` (${u.destinations.join(", ")})` : " (vídeo comum)"} (#15477)`);
   }
   return null;
 }

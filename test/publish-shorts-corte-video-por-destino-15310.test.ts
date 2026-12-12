@@ -260,6 +260,7 @@ describe("#15310 envio: cada destino sobe os bytes dele", () => {
         seen.auth = input.destinationVideoHashes;
         return null;
       },
+      ensureCorteTimerVideosInR2: async () => null,
       takeCorteManualLock: () => ({ dests: [], busy: null, release: () => {} }),
       sendDestinationItem: async (ctx, it) => {
         sent[it.destination] = { file: ctx.file.toString(), hash: ctx.videoHash, path: ctx.videoPath };
