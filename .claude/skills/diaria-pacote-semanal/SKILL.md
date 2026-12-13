@@ -156,9 +156,11 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
    registrar a premissa. Sem `--no-gates`, levar o `slotCurto` ao topo do
    gate (Passo 6, item 1).
    **Slot do Claude em Dia (#15394):** o envio é `{D}` às 08:00 BRT
-   (`kit_claude_semanal.send_weekday`/`send_time_brt`). Se faltarem menos de
-   120 min para esse horário, registrar `claudeSlotCurto`; se já passou, o
-   publicador agenda para daqui a pouco e marca `late: true` (Passo 5 de
+   (`kit_claude_semanal.send_weekday`/`send_time_brt`). A folga sai de
+   `npx tsx scripts/claude-semanal-passes.ts slot --week {D}` (#15428):
+   `status: "curto"` (menos de 120 min) registra `claudeSlotCurto`;
+   `status: "late"` (o horário já passou) quer dizer que o publicador agenda
+   para daqui a pouco e marca `late: true` (Passo 5 de
    `/diaria-claude-semanal`). Os dois vão ao topo do gate; o horário não muda
    (premissa da #15394).
 3. `npx tsx scripts/kit-sync.ts` (#7629), uma vez para retro, LinkedIn e Stack.
@@ -181,8 +183,9 @@ O `{cycle}` sai impresso pelo Passo 1 (`weekly-shared-selection.ts`).
    Texto já escrito e já passado pelo humanizador/Clarice também é
    reaproveitado: os trilhos de cada produto (`06-summaries.json` com
    `summary_clarice`, `circle-stack-copy.json` aplicado na seleção,
-   `ln-feed-post-review.json`, o `02-draft.json` do Claude em Dia) dizem o
-   que falta.
+   `ln-feed-post-review.json`, o `02-draft.json` do Claude em Dia com os
+   carimbos lidos por `claude-semanal-passes.ts status --week {D}`, #15428)
+   dizem o que falta.
 
 ## Passo 1 — Seleção compartilhada
 
@@ -297,8 +300,11 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
    instruções de campo das skills isoladas: não tocar `url`, `title`,
    `summary_raw`, `carouselKey`, `cycle` (e, no Claude em Dia, `week`, `id`,
    `url` nem `plano_gratuito`, que é cópia literal da fonte, #14538).
-   Depois: `weekly-summaries-passes.ts humanized --path {P}` (cada modo) e
-   tirar todo travessão do post de feed antes da Clarice.
+   Depois: `weekly-summaries-passes.ts humanized --path {P}` (cada modo),
+   `claude-semanal-passes.ts humanized --week {D}` (#15428) e tirar todo
+   travessão do post de feed antes da Clarice. O Claude em Dia entra no
+   humanizador só se `claude-semanal-passes.ts status --week {D}` listar
+   `humanizador` em `falta` (retomada, #15428).
 3. **Clarice, uma chamada por texto, em série (#4952)**, cada lista de
    sugestões filtrada por `clarice-filter.ts` antes de aplicar:
    - resumos: `weekly-summaries-passes.ts clarice --path {P} --suggestions ...`
@@ -326,7 +332,9 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
    - Claude em Dia: intro, assunto, resumo e "como usar" de cada item, como
      no item 2 do Passo 4 de `/diaria-claude-semanal` (fallback REST
      `clarice-correct.ts` quando o MCP falta; exit 6 `clarice_unavailable`
-     segue com o texto humanizado e vira aviso no gate, nunca halt).
+     segue com o texto humanizado e vira aviso no gate, nunca halt). Depois,
+     `claude-semanal-passes.ts clarice --week {D}` (ou com `--indisponivel
+     "<motivo>"` no exit 6), para a retomada saber que já passou (#15428).
 
 ## Passo 5 — Renders e rascunho do LinkedIn (antes do gate)
 

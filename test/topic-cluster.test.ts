@@ -24,6 +24,13 @@ import {
   type EmbeddingStats,
 } from "../scripts/topic-cluster.ts";
 
+// #15499: os testes de CLI rodam o tsx do próprio repo (node + cli.mjs), nunca
+// `npx tsx` com shell. O teste do config corrompido usa cwd num tmpdir, onde o
+// `npx` não acha o tsx do projeto e cai no cache global do npx/registry: em
+// shards paralelos da CI isso falhava em ~0,5 s sem relação com o diff.
+const TSX_CLI = resolve(import.meta.dirname, "..", "node_modules/tsx/dist/cli.mjs");
+const TOPIC_CLUSTER = resolve(import.meta.dirname, "..", "scripts/topic-cluster.ts");
+
 describe("tokenize", () => {
   it("normaliza case, remove acentos e tokens curtos", () => {
     const set = tokenize("O Brasil avança em IA");
@@ -667,9 +674,9 @@ describe("topic-cluster CLI main() — legacy shape não crasha (#1671 — site 
       const env = { ...process.env };
       delete env.GEMINI_API_KEY; // jaccard determinístico, sem network
       const r = spawnSync(
-        "npx",
-        ["tsx", "scripts/topic-cluster.ts", "--in", inPath, "--out", outPath, "--threshold", "0.5"],
-        { cwd: ROOT, env, encoding: "utf8", shell: true, timeout: 120000 },
+        process.execPath,
+        [TSX_CLI, TOPIC_CLUSTER, "--in", inPath, "--out", outPath, "--threshold", "0.5"],
+        { cwd: ROOT, env, encoding: "utf8", timeout: 120000 },
       );
       assert.equal(r.status, 0, `CLI deve sair 0 (legacy não crasha). stderr: ${r.stderr?.slice(0, 400)}`);
       assert.ok(existsSync(outPath), "output deve ser escrito (não abortado pré-write)");
@@ -696,13 +703,13 @@ describe("topic-cluster CLI main() — legacy shape não crasha (#1671 — site 
       const env = { ...process.env };
       delete env.GEMINI_API_KEY; // sem key — caminho esperado, key_present=false
       const r = spawnSync(
-        "npx",
+        process.execPath,
         [
-          "tsx", "scripts/topic-cluster.ts",
+          TSX_CLI, TOPIC_CLUSTER,
           "--in", inPath, "--out", outPath, "--threshold", "0.5",
           "--log-root-dir", dir, // #3311: isola o run-log do worktree real
         ],
-        { cwd: ROOT, env, encoding: "utf8", shell: true, timeout: 120000 },
+        { cwd: ROOT, env, encoding: "utf8", timeout: 120000 },
       );
       assert.equal(r.status, 0, `CLI deve sair 0. stderr: ${r.stderr?.slice(0, 400)}`);
       const statsPath = join(dir, "topic-cluster-stats.json");
@@ -744,13 +751,13 @@ describe("topic-cluster CLI main() — legacy shape não crasha (#1671 — site 
       const env = { ...process.env };
       delete env.GEMINI_API_KEY;
       const r = spawnSync(
-        "npx",
+        process.execPath,
         [
-          "tsx", resolve(ROOT, "scripts/topic-cluster.ts"),
+          TSX_CLI, TOPIC_CLUSTER,
           "--in", inPath, "--out", outPath, "--threshold", "0.5",
           "--log-root-dir", dir,
         ],
-        { cwd: dir, env, encoding: "utf8", shell: true, timeout: 120000 },
+        { cwd: dir, env, encoding: "utf8", timeout: 120000 },
       );
       assert.equal(r.status, 0, `CLI deve sair 0 mesmo com config corrompido. stderr: ${r.stderr?.slice(0, 400)}`);
 

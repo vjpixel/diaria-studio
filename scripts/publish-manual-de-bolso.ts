@@ -30,8 +30,9 @@
  * Gate do selo "Plano gratuito: sim/não" (#14538), no dry-run e no `--push`,
  * antes de gravar: o `.md` passa pelo lint de `check-plano-gratuito-selo.ts`
  * (link oficial, trecho literal entre aspas que fala do plano e está na página
- * da fonte, buscada por GET) e o HTML tem de ter o mesmo número de selos que o
- * `.md`. Problema = exit 2, nada publicado. Regra:
+ * da fonte, buscada por GET) e o HTML tem de ter os mesmos selos que o `.md`,
+ * na mesma ordem e com o mesmo texto (`Planos: Pro e Max` incluído, #15501).
+ * Problema = exit 2, nada publicado. Regra:
  * `context/selo-plano-gratuito.md`.
  *
  * `--check` (read-only) sai 0 com as duas chaves presentes, 1 com alguma ausente.
@@ -52,7 +53,7 @@ import {
   parseManualDeBolsoAamm,
 } from "./lib/shared/manual-de-bolso.ts";
 import { checkGuideSelos, defaultFetchSourceHtml, type FetchSourceHtml } from "./lib/plano-gratuito-guia.ts";
-import { guideSeloValores, htmlSeloValores, htmlSelosForaDeLinha } from "./lib/plano-gratuito-selo.ts";
+import { guideSeloTextos, htmlSeloTextos, htmlSelosForaDeLinha } from "./lib/plano-gratuito-selo.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG = "[publish-manual-de-bolso]";
@@ -153,9 +154,11 @@ export interface ManualDeBolsoSeloCheck {
  * Gate do selo "Plano gratuito: sim/não" no guia (#14538). Roda no dry-run e
  * no `--push`, antes de qualquer gravação:
  *   - com o `.md`: `checkGuideSelos` (link oficial, trecho entre aspas que
- *     fala do plano e está na página buscada) e a mesma SEQUÊNCIA de valores
- *     (sim/não) no HTML gerado, lida com a mesma regra de linha (selo a mais
- *     ou trocado no HTML foi escrito à mão, por fora do lint);
+ *     fala do plano e está na página buscada) e a mesma SEQUÊNCIA de selos
+ *     no HTML gerado, com o texto que o leitor lê ("Plano gratuito: sim",
+ *     "Planos: Pro e Max", #15501), lida com a mesma regra de linha (selo a
+ *     mais, trocado ou com outra lista de planos no HTML foi escrito à mão,
+ *     por fora do lint);
  *   - sem o `.md`: HTML com selo é recusado (não há fonte para conferir).
  * Guia sem selo no topo só gera aviso: sem fonte oficial que confirme, o selo
  * fica de fora (`context/selo-plano-gratuito.md`).
@@ -165,26 +168,26 @@ export async function checkManualDeBolsoSelos(
   html: string,
   fetchHtml: FetchSourceHtml,
 ): Promise<ManualDeBolsoSeloCheck> {
-  const htmlValores = htmlSeloValores(html);
+  const htmlTextos = htmlSeloTextos(html);
   const foraDeLinha = htmlSelosForaDeLinha(html).map(
     (l) => `o HTML tem selo de plano gratuito fora de linha própria ("${l.slice(0, 80)}"): o lint não confere selo assim; ponha-o numa linha só dele no .md e gere o HTML de novo`,
   );
   if (foraDeLinha.length > 0) return { problems: foraDeLinha, warnings: [] };
   if (markdown === null) {
-    if (htmlValores.length > 0) {
+    if (htmlTextos.length > 0) {
       return {
-        problems: [`o HTML tem ${htmlValores.length} selo(s) de plano gratuito, mas a pasta não tem o .md fonte para conferir a fonte de cada um`],
+        problems: [`o HTML tem ${htmlTextos.length} selo(s) de plano gratuito, mas a pasta não tem o .md fonte para conferir a fonte de cada um`],
         warnings: [],
       };
     }
     return { problems: [], warnings: ["a pasta não tem o .md fonte do guia: o selo de plano gratuito não foi conferido"] };
   }
   const { problems, semSeloNoTopo } = await checkGuideSelos(markdown, fetchHtml);
-  const mdValores = guideSeloValores(markdown);
+  const mdTextos = guideSeloTextos(markdown);
   const out = [...problems];
-  if (htmlValores.join(",") !== mdValores.join(",")) {
+  if (JSON.stringify(htmlTextos) !== JSON.stringify(mdTextos)) {
     out.push(
-      `os selos de plano gratuito do HTML (${htmlValores.join(", ") || "nenhum"}) não batem com os do .md (${mdValores.join(", ") || "nenhum"}): gere o HTML de novo a partir do .md conferido`,
+      `os selos de plano gratuito do HTML (${htmlTextos.join("; ") || "nenhum"}) não batem com os do .md (${mdTextos.join("; ") || "nenhum"}): gere o HTML de novo a partir do .md conferido`,
     );
   }
   return {

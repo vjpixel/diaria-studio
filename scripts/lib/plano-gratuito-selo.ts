@@ -26,8 +26,9 @@
  * de "não", os planos em que o recurso vale (#15399): `Planos: Pro, Max e Team`
  * (`Plano: Enterprise` com um só). Sem seta, sem emoji, sem parênteses. A lista
  * vem do campo `planos` do selo, e cada plano tem de estar escrito no trecho
- * (`exigePlanos` no Claude em Dia e no Atualiza AI). O Manual de Bolso segue
- * com `Plano gratuito: não` na linha do guia.
+ * (`exigePlanos` no Claude em Dia e no Atualiza AI). O Manual de Bolso usa o
+ * mesmo formato na linha do guia desde o #15501 (`Planos: Pro e Max`); a linha
+ * antiga `Plano gratuito: não` é recusada lá.
  */
 
 export type PlanoGratuitoValor = "sim" | "nao";
@@ -39,8 +40,8 @@ export interface PlanoGratuitoSelo {
   trecho: string;
   /**
    * #15399: com `valor: "nao"`, os planos pagos em que o recurso vale, como o
-   * trecho os nomeia ("Pro", "Team"…). Cada um tem de estar no trecho. Ausente
-   * no Manual de Bolso, que segue com "Plano gratuito: não".
+   * trecho os nomeia ("Pro", "Team"…). Cada um tem de estar no trecho. No
+   * Manual de Bolso vem da própria linha do guia (`Planos: Pro e Max`, #15501).
    */
   planos?: string[];
 }
@@ -81,8 +82,9 @@ function listaPt(nomes: readonly string[]): string {
 
 /**
  * Pure: rótulo e valor do selo como o leitor lê. "sim" = `Plano gratuito` /
- * `sim`; "não" com planos = `Planos` / `Pro, Max e Team` (#15399); "não" sem
- * planos (Manual de Bolso, mensagens de erro) = `Plano gratuito` / `não`.
+ * `sim`; "não" com planos = `Planos` / `Pro, Max e Team` (#15399, e no
+ * Manual de Bolso desde o #15501); "não" sem planos (mensagens de erro, linha
+ * antiga do guia) = `Plano gratuito` / `não`.
  *
  * @pure
  */
@@ -344,6 +346,12 @@ export function hasPlanoGratuitoSeloLiteral(text: string): boolean {
 //   Plano gratuito: sim
 //   Fonte: https://{página oficial} — "{frase literal da página}"
 //
+// no lugar de "não", os planos que a fonte nomeia (#15501, mesmo formato dos
+// e-mails, #15399), em ordem de preço:
+//
+//   Planos: Pro, Max e Team
+//   Fonte: https://{página oficial} — "{frase literal que nomeia os planos}"
+//
 // e, num passo que pede plano pago, a alternativa gratuita com o próprio selo:
 //
 //   Alternativa gratuita: {o que fazer}. Plano gratuito: sim
@@ -359,6 +367,20 @@ const LINE_PREFIX = String.raw`^\s*(?:>\s*)*(?:[-+]\s+|\d+[.)]\s+)?`;
 const VALOR_END = String.raw`(sim|n[ãa]o)(?=\s*(?:$|[(\[—–.,;:-]|fonte\b|https?:))`;
 /** Selo do guia/passo: a linha É o selo. */
 const GUIDE_SELO_RE = new RegExp(`${LINE_PREFIX}plano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
+/** Um plano pago pelo nome ("Teams" vira "Team" em `canonicalPlanoPago`). */
+const PLANO_NOME = String.raw`(?:${PLANOS_PAGOS.join("|")}|Teams)\b`;
+/** "Pro", "Pro e Max", "Pro, Max e Team". */
+const PLANOS_LISTA = String.raw`${PLANO_NOME}(?:\s*,\s*${PLANO_NOME})*(?:\s+e\s+${PLANO_NOME})?`;
+/** O fim da lista: fim de linha, pontuação, "Fonte" ou link (mesma regra de `VALOR_END`). */
+const LISTA_END = String.raw`(?=\s*(?:$|[(\[—–.,;:-]|fonte\b|https?:))`;
+/**
+ * #15501: o "não" do guia como os e-mails mostram, `Planos: Pro, Max e Team`
+ * (`Plano: Enterprise` com um só). A linha É o selo e a lista só tem planos
+ * conhecidos: "Plano: assinar o Pro" não é selo.
+ */
+const GUIDE_PLANOS_RE = new RegExp(`${LINE_PREFIX}(planos?)\\s*:\\s*(${PLANOS_LISTA})${LISTA_END}`, "i");
+/** A lista de planos em qualquer posição, fechada como `SELO_ANYWHERE_RE`. */
+const PLANOS_ANYWHERE_RE = new RegExp(String.raw`\bplanos?\s*:\s*${PLANOS_LISTA}(?![\p{L}\p{N}])(?!\s+[\p{L}\p{N}])`, "iu");
 /** Alternativa gratuita de um passo, com o selo no fim. */
 const GUIDE_ALT_SELO_RE = new RegExp(`${LINE_PREFIX}alternativa\\s+gratuita\\s*:.*\\bplano\\s+gratuito\\s*:\\s*${VALOR_END}`, "i");
 /**
@@ -382,7 +404,8 @@ const SELO_ANYWHERE_RE = /\bplano\s+gratuito\s*:\s*(sim|n[ãa]o)(?![\p{L}\p{N}])
  * @pure
  */
 export function isSeloForaDeLinhaPropria(line: string): boolean {
-  return SELO_ANYWHERE_RE.test(plainLine(line)) && matchSeloLine(line) === null;
+  const p = plainLine(line);
+  return (SELO_ANYWHERE_RE.test(p) || PLANOS_ANYWHERE_RE.test(p)) && matchSeloLine(line) === null;
 }
 /** Linha "Fonte:" (aceita citação, lista e negrito, que `plainLine` já tirou). */
 const GUIDE_FONTE_LINE_RE = new RegExp(`${LINE_PREFIX}fonte\\b`, "i");
@@ -399,13 +422,25 @@ function lineUrls(line: string): string[] {
   return (line.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
 }
 
+interface SeloLine {
+  valor: PlanoGratuitoValor;
+  alternativa: boolean;
+  /** #15501: os planos da linha `Planos: …`, como escritos; ausente na linha "Plano gratuito:". */
+  planos?: string[];
+  /** #15501: a linha `Planos: …` como está escrita (rótulo e lista), para conferir a forma canônica. */
+  escrito?: string;
+}
+
 /** Pure: lê uma linha como selo; `null` quando a linha não é selo. */
-function matchSeloLine(line: string): { valor: PlanoGratuitoValor; alternativa: boolean } | null {
+function matchSeloLine(line: string): SeloLine | null {
   const p = plainLine(line);
   const alt = GUIDE_ALT_SELO_RE.exec(p);
   const m = alt ?? GUIDE_SELO_RE.exec(p);
-  if (!m) return null;
-  return { valor: m[1].toLowerCase() === "sim" ? "sim" : "nao", alternativa: alt !== null };
+  if (m) return { valor: m[1].toLowerCase() === "sim" ? "sim" : "nao", alternativa: alt !== null };
+  const pl = GUIDE_PLANOS_RE.exec(p);
+  if (!pl) return null;
+  const planos = pl[2].split(/\s*,\s*|\s+e\s+/i).map((x) => x.trim()).filter(Boolean);
+  return { valor: "nao", alternativa: false, planos, escrito: `${pl[1]}: ${pl[2].replace(/\s+/g, " ").trim()}` };
 }
 
 function quoted(s: string): string {
@@ -430,6 +465,10 @@ export interface GuideSelo {
   urls: string[];
   /** A linha é a alternativa gratuita de um passo. */
   alternativa: boolean;
+  /** #15501: os planos da linha `Planos: …` (selo "não" no formato novo). Ausente na linha "Plano gratuito:". */
+  planos?: string[];
+  /** #15501: a linha `Planos: …` como está escrita, para conferir rótulo e ordem. */
+  escrito?: string;
 }
 
 /**
@@ -451,9 +490,21 @@ export function parseGuideSelos(markdown: string): GuideSelo[] {
       trecho: quoted(fonte) || quoted(afterFirstUrl(line)),
       urls: [...new Set([...lineUrls(line), ...lineUrls(fonte)])],
       alternativa: sel.alternativa,
+      ...(sel.planos ? { planos: sel.planos, escrito: sel.escrito } : {}),
     });
   });
   return out;
+}
+
+/**
+ * Pure (#15501): o texto canônico de um selo do guia, como o leitor lê
+ * ("Plano gratuito: sim", "Planos: Pro e Max"). É o que o gate compara entre
+ * o `.md` e o HTML.
+ *
+ * @pure
+ */
+export function guideSeloTexto(s: Pick<GuideSelo, "valor" | "planos">): string {
+  return formatPlanoGratuitoSelo(s.valor, s.planos ?? []);
 }
 
 /**
@@ -524,6 +575,17 @@ export function guideSeloProblems(
     const where = `linha ${s.line}`;
     if (s.alternativa && s.valor !== "sim") {
       out.push(`${where}: alternativa gratuita com "${formatPlanoGratuitoSelo(s.valor)}" (a alternativa precisa ser "${formatPlanoGratuitoSelo("sim")}")`);
+    } else if (s.valor === "nao" && !s.planos) {
+      // #15501: o "não" do guia mostra os planos, como os e-mails (#15399).
+      out.push(
+        `${where}: "${formatPlanoGratuitoSelo("nao")}" não é mais o formato do guia: escreva os planos que o trecho da fonte nomeia, em ordem de preço (ex.: "Planos: Pro e Max", "Plano: Enterprise"); trecho que só diz "paid plans", sem nomear, fica sem selo (#15501)`,
+      );
+    }
+    if (s.planos && s.escrito !== undefined) {
+      const canonico = guideSeloTexto(s);
+      if (s.escrito !== canonico) {
+        out.push(`${where}: escreva o selo como "${canonico}" (rótulo no singular com um plano só, planos em ordem de preço, sem repetir) (#15501)`);
+      }
     }
     if (s.urls.length === 0) {
       out.push(`${where}: selo de plano gratuito sem fonte (cite o link oficial na mesma linha ou numa linha "Fonte:" logo abaixo)`);
@@ -547,7 +609,10 @@ export function guideSeloProblems(
       }
     }
     out.push(
-      ...planoGratuitoSeloProblems({ valor: s.valor, trecho: s.trecho }, { url: s.urls[0], isOfficialUrl, sourceTexts, where }),
+      ...planoGratuitoSeloProblems(
+        { valor: s.valor, trecho: s.trecho, ...(s.planos ? { planos: s.planos } : {}) },
+        { url: s.urls[0], isOfficialUrl, sourceTexts, where },
+      ),
     );
   }
   return out;
@@ -595,6 +660,17 @@ export function guideSeloValores(markdown: string): PlanoGratuitoValor[] {
   return parseGuideSelos(markdown).map((s) => s.valor);
 }
 
+/**
+ * Pure (#15501): os selos de um guia em Markdown como o leitor lê, na ordem
+ * ("Plano gratuito: sim", "Planos: Pro e Max"). O gate compara esta sequência
+ * com a do HTML: lista de planos trocada no HTML também é escrita à mão.
+ *
+ * @pure
+ */
+export function guideSeloTextos(markdown: string): string[] {
+  return parseGuideSelos(markdown).map(guideSeloTexto);
+}
+
 /** Pure: quantos selos há num Markdown. */
 export function countGuideSelos(markdown: string): number {
   return guideSeloValores(markdown).length;
@@ -612,6 +688,21 @@ export function htmlSeloValores(html: string): PlanoGratuitoValor[] {
   for (const b of htmlTextLines(html)) {
     const s = matchSeloLine(b);
     if (s) out.push(s.valor);
+  }
+  return out;
+}
+
+/**
+ * Pure (#15501): os selos do HTML gerado como o leitor lê, na ordem, com a
+ * MESMA regra de linha do `.md` (ver `guideSeloTextos`).
+ *
+ * @pure
+ */
+export function htmlSeloTextos(html: string): string[] {
+  const out: string[] = [];
+  for (const b of htmlTextLines(html)) {
+    const s = matchSeloLine(b);
+    if (s) out.push(guideSeloTexto(s));
   }
   return out;
 }
