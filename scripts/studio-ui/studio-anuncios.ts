@@ -66,6 +66,7 @@ import {
   type ResumoProduto,
 } from "../lib/anuncios-painel-core.ts";
 import { funilDoProduto, type FunilProduto, type SituacaoEtapa } from "../lib/anuncios-funil.ts";
+import { alertasDoProduto, type AlertaAnuncio } from "../lib/anuncios-alertas.ts";
 import { corDoCtr, rankingDoProduto, type AnuncioRanqueado, type RankingProduto } from "../lib/anuncios-ranking.ts";
 import type { ProdutoAnuncio } from "../lib/anuncios-produtos-config.ts";
 import { brtDay } from "../lib/shared/hotmart-abandono.ts";
@@ -256,6 +257,13 @@ function renderFunil(f: FunilProduto): string {
   return `<article class="an-funil" data-produto="${escHtml(f.produto.id)}"><h3>${escHtml(f.produto.nome)} <span class="hint">${escHtml(periodo)}</span></h3>${tabela}${trava}${avisos}</article>`;
 }
 
+function renderAlertas(produto: ProdutoAnuncio, alertas: AlertaAnuncio[]): string {
+  const corpo = alertas.length
+    ? `<ul class="an-alertas">${alertas.map((a) => `<li class="an-alerta an-alerta-${a.severidade}" data-alerta="${escHtml(a.id)}"><strong>${escHtml(a.titulo)}</strong><br />${escHtml(a.acao)}</li>`).join("")}</ul>`
+    : `<p class="hint">Nenhum alerta agora.</p>`;
+  return `<article class="an-alertas-produto" data-produto="${escHtml(produto.id)}"><h3>${escHtml(produto.nome)}</h3>${corpo}</article>`;
+}
+
 function renderLinhaRanking(a: AnuncioRanqueado, p: ProdutoAnuncio): string {
   const l = a.linha;
   const mini = l.miniatura ? `<img src="${escHtml(l.miniatura)}" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer" />` : "";
@@ -370,6 +378,12 @@ export function renderAnunciosHtml(v: AnunciosView): string {
           return intro + avisosDeSecao(snap, ["anuncios"]).map((a) => `<p class="alert-banner" role="alert">${escHtml(a)}</p>`).join("") + produtos.map((p) => renderRanking(rankingDoProduto(p, snap))).join("");
         }),
       );
+      blocos.push(
+        secaoFailSoft("an-alertas", "Alertas de decisão", () => {
+          const intro = `<p class="hint">Só leitura: o painel sugere, nunca mexe na conta da Meta. Estrutura A: gasto do preço inteiro sem venda; B: 65% do preço. Dentro do CPA nas últimas 48 horas: pode subir 20% a 30%. CTR abaixo de 1% com CPC acima de R$ 3: trocar o gancho. Frequência 4 ou mais com CPM subindo: criativo saturado.</p>`;
+          return intro + produtos.map((p) => renderAlertas(p, alertasDoProduto(p, snap, v.hoje))).join("");
+        }),
+      );
     }
   }
 
@@ -412,6 +426,10 @@ export function renderAnunciosHtml(v: AnunciosView): string {
     .an-ctr-bom { color: var(--status-ok); }
     .an-ctr-atencao { color: var(--status-warn); }
     .an-ctr-ruim { color: var(--status-danger); }
+    .an-alertas { margin: 0.25rem 0; padding-left: 1.1rem; font-size: 0.9rem; }
+    .an-alerta-acao { color: var(--status-danger); }
+    .an-alerta-atencao { color: var(--status-warn); }
+    .an-alerta-oportunidade { color: var(--status-ok); }
     .an-grupo h4 { margin: 0.75rem 0 0.25rem; }
   </style>
 </head>
