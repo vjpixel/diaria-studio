@@ -171,6 +171,7 @@ describe("#15491 o --publish confirmado grava a duração do vídeo do Instagram
       onlyArg: "instagram,linkedin_profile,threads_profile",
       onlyList: ["instagram", "linkedin_profile", "threads_profile"],
       known: new Set(["instagram", "linkedin_profile", "threads_profile", "youtube_shorts"]),
+      publishedEntries: [],
     });
     assert.equal(refused, null);
     const written = parseCorteSpec(readFileSync(join(dir, CORTE_SPEC_FILE), "utf8"), "corte.json");
@@ -193,6 +194,7 @@ describe("#15491 o --publish confirmado grava a duração do vídeo do Instagram
       destinationVideoHashes: { instagram: sha("ig-mp4") }, instagramDurationSeconds: null,
       coverUnreadable: undefined, requireCorteAuth: false, onlyArg: "instagram", onlyList: ["instagram"],
       known: new Set(["instagram"]),
+      publishedEntries: [],
     });
     const written = parseCorteSpec(readFileSync(join(dir, CORTE_SPEC_FILE), "utf8"), "corte.json");
     assert.ok(written.publish_confirmed_at);

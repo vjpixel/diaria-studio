@@ -181,9 +181,16 @@ export function corteGuidedSchedulePublishRefusal(input: {
   destinations: readonly string[];
   /** sha256 do vídeo que o Instagram sobe nesta rodada (`null` = ausente). */
   instagramVideoSha256: string | null;
+  /**
+   * #15510: o registro do corte (`published.json`). Com o `instagram` já registrado e sem
+   * `cancelled_at` (o timer gravou o Reel guiado), a marca não diz mais nada: o post não está
+   * mais agendado à mão, e a recusa mandaria excluir em scheduled_content/ um Reel já no ar.
+   */
+  entries: readonly ShortPublishedEntry[];
 }): string | null {
   const g = input.spec.instagram_guided_scheduled;
   if (!g || !input.destinations.includes(CORTE_GUIDED_IG_DESTINATION)) return null;
+  if (input.entries.some((e) => e.destination === CORTE_GUIDED_IG_DESTINATION && !e.cancelled_at)) return null;
   const sameVideo = g.video_sha256 !== null && g.video_sha256 === input.instagramVideoSha256;
   if (!input.spec.cancelled_at && sameVideo) return null;
   const why = input.spec.cancelled_at

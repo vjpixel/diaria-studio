@@ -596,7 +596,7 @@ describe("#11912: o filho do timer só confere a autorização, nunca concede ne
 
   it("#14327 authorizeCortePublish: o filho confere sem gravar (exit 2 sem o 'pode publicar'); a rodada manual grava", () => {
     const dir = corteDir();
-    const input = { dir, file: Buffer.from("mp4"), coverBytes: null, coverUnreadable: undefined, onlyArg: "instagram", onlyList: ["instagram"], known: KNOWN };
+    const input = { dir, file: Buffer.from("mp4"), coverBytes: null, coverUnreadable: undefined, onlyArg: "instagram", onlyList: ["instagram"], known: KNOWN, publishedEntries: [] };
     const [err, log] = [console.error, console.log];
     const out: string[] = [];
     console.error = () => {};
