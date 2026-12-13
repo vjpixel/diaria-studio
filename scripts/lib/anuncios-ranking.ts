@@ -31,7 +31,6 @@ import { campanhaDoProduto } from "./anuncios-produtos-config.ts";
 import type { AnuncioLinha, AnunciosSnapshot } from "./anuncios-snapshot.ts";
 import { ACOES_PADRAO, valorAcao } from "./anuncios-funil.ts";
 import { classificarSrc } from "./anuncios-painel-core.ts";
-
 /** z de 85% bilateral (Φ⁻¹(0,925)). */
 export const Z_85 = 1.4395314709384563;
 export const CONFIANCA_RANKING = 0.85;
@@ -43,19 +42,6 @@ export const IMPRESSOES_MIN_EXCELENTE = 500;
 export const CUSTO_INSCRICAO_LIMITE_PADRAO = 5;
 /** Gasto mínimo para arquivar um anúncio da aula pelo custo. */
 export const GASTO_MIN_ARQUIVAR = 25;
-
-/**
- * Posicionamentos principais (`publisher_platform:platform_position` da
- * Meta): feed, stories e reels de Facebook e Instagram.
- */
-export const POSICIONAMENTOS_PRINCIPAIS: ReadonlySet<string> = new Set([
-  "facebook:feed",
-  "facebook:story",
-  "facebook:facebook_reels",
-  "instagram:stream",
-  "instagram:story",
-  "instagram:reels",
-]);
 
 /** `effective_status` que contam como anúncio pausado. */
 const STATUS_PAUSADO = new Set(["PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "ARCHIVED", "DELETED"]);

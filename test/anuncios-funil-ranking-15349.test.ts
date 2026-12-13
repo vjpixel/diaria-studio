@@ -415,7 +415,7 @@ describe("anuncios-coleta por anúncio (#15349)", () => {
     const linhas = agregarAnunciosMeta(
       [{ ad_id: "9", ad_name: "AD09", campaign_id: "1", campaign_name: "C", spend: "50", impressions: "3000", inline_link_clicks: "60", frequency: "1.8", actions: [{ action_type: "initiate_checkout", value: "4" }] }],
       [
-        { ad_id: "9", publisher_platform: "instagram", platform_position: "stream", impressions: "1000", inline_link_clicks: "30" },
+        { ad_id: "9", publisher_platform: "instagram", platform_position: "feed", impressions: "1000", inline_link_clicks: "30" },
         { ad_id: "9", publisher_platform: "facebook", platform_position: "feed", impressions: "500", inline_link_clicks: "10" },
         { ad_id: "9", publisher_platform: "audience_network", platform_position: "classic", impressions: "1500", inline_link_clicks: "20" },
       ],
@@ -467,7 +467,7 @@ describe("anuncios-coleta por anúncio (#15349)", () => {
     const tudoOk = async (url: string) => {
       if (url.includes("/ads?")) return new Response(JSON.stringify({ data: [{ id: "9", effective_status: "PAUSED" }] }));
       if (url.includes("breakdowns=publisher_platform,platform_position")) {
-        return new Response(JSON.stringify({ data: [{ ad_id: "9", publisher_platform: "instagram", platform_position: "reels", impressions: "100", inline_link_clicks: "3" }] }));
+        return new Response(JSON.stringify({ data: [{ ad_id: "9", publisher_platform: "instagram", platform_position: "instagram_reels", impressions: "100", inline_link_clicks: "3" }] }));
       }
       return new Response(JSON.stringify({ data: [{ ad_id: "9", ad_name: "AD09", campaign_id: "1", campaign_name: "C", spend: "5", impressions: "100" }] }));
     };

@@ -27,6 +27,7 @@ import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
 import { listAllKitSubscribers } from "../lib/kit-subscribers.ts";
+import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "../lib/meta-posicionamentos.ts";
 import {
   DEFAULTS,
   atribuirPagos,
@@ -42,20 +43,6 @@ import {
 import { envObrigatoria, graphList } from "./meta-graph.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-const EFFECTIVE_STATUS = [
-  "ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "IN_PROCESS", "WITH_ISSUES", "PENDING_REVIEW", "DISAPPROVED",
-  "PREAPPROVED", "PENDING_BILLING_INFO", "CAMPAIGN_PAUSED", "ADSET_PAUSED",
-];
-
-const PRINCIPAIS = new Set([
-  "instagram/feed",
-  "instagram/instagram_stories",
-  "instagram/instagram_reels",
-  "facebook/feed",
-  "facebook/facebook_stories",
-  "facebook/facebook_reels",
-]);
 
 export function loadAulaDelegueConfig(root = ROOT) {
   const cfg = JSON.parse(readFileSync(resolve(root, "platform.config.json"), "utf8")) as Record<string, unknown>;
@@ -103,7 +90,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const ads = await graphList(`${conta}/ads`, {
     fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",
     // A listagem esconde ARCHIVED/DELETED por padrão, mas o insights traz o gasto deles.
-    effective_status: JSON.stringify(EFFECTIVE_STATUS),
+    effective_status: JSON.stringify(EFFECTIVE_STATUS_TODOS),
     filtering,
     limit: "200",
   });
@@ -148,7 +135,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   }
   for (const l of brk) {
     const o = out[l.ad_id];
-    if (o && PRINCIPAIS.has(`${l.publisher_platform}/${l.platform_position}`)) {
+    if (o && ehPosicionamentoPrincipal(l.publisher_platform, l.platform_position)) {
       o.nP += +l.impressions;
       o.cP += +(l.inline_link_clicks ?? 0);
     }
