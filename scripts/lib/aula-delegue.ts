@@ -9,10 +9,22 @@
  * Nada aqui toca rede nem disco: config, argumentos, ranking (Poisson 85% no
  * custo por inscrição, Wilson 85% no CTR, cortes de R$ 5/10/25, as regras de
  * `fluxo-criativo/scripts/email-anuncios-ativos.mts`), o mapa do grupo do
- * WhatsApp e o HTML que os artefatos recebem.
+ * WhatsApp e o HTML que os artefatos recebem. A estatística e o código `ADnn`
+ * vêm de `anuncios-ranking.ts` (#15427) e os posicionamentos principais de
+ * `meta-posicionamentos.ts` (#15508), os mesmos do painel de anúncios.
  */
 
+import {
+  CONFIANCA_RANKING,
+  CTR_LIMITE,
+  CUSTO_INSCRICAO_LIMITE_PADRAO,
+  GASTO_MIN_ARQUIVAR,
+  codigoAnuncio,
+  poissonFaixa,
+  wilson,
+} from "./anuncios-ranking.ts";
 import { findUnknownFlags } from "./cli-args.ts";
+import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
 import type { InscritosPayload } from "./kit-cursos-inscritos.ts";
 
 // ---------------------------------------------------------------------------
@@ -50,6 +62,27 @@ export function parseAulaDelegueConfig(raw: unknown): AulaDelegueConfig {
     throw new Error("platform.config.json → aula_delegue.conversao_meta deve ser o action_type da conversão");
   }
   return { campanhas: ids("campanhas", false), conversaoMeta: conversao, foraDoPrincipal: ids("fora_do_principal", true) };
+}
+
+/**
+ * Conta de anúncios da Meta que o `ads-coleta` lê, no formato `act_{id}`
+ * (#15427). Ordem: `META_ADS_AD_ACCOUNT_ID` no ambiente, `FB_AD_ACCOUNT_ID`
+ * (o nome antigo, aceito para quem já tem no Doppler) e, sem nenhuma das
+ * duas, a constante `META_ADS_AD_ACCOUNT_ID` de `meta-ads-ingest.ts`, a mesma
+ * conta que o painel `/painel/anuncios` usa. Antes a env antiga era
+ * obrigatória e, ausente, o script parava.
+ *
+ * @pure
+ */
+export function contaMetaDaAula(env: Record<string, string | undefined>): { conta: string; origem: string } {
+  for (const nome of ["META_ADS_AD_ACCOUNT_ID", "FB_AD_ACCOUNT_ID"]) {
+    const v = (env[nome] ?? "").trim().replace(/^["']|["']$/g, "").replace(/^act_/, "");
+    if (v) {
+      if (!ID_RE.test(v)) throw new Error(`${nome} deve ser o id numérico da conta de anúncios (recebido: ${v})`);
+      return { conta: `act_${v}`, origem: nome };
+    }
+  }
+  return { conta: `act_${META_ADS_AD_ACCOUNT_ID}`, origem: "constante META_ADS_AD_ACCOUNT_ID (meta-ads-ingest.ts)" };
 }
 
 // ---------------------------------------------------------------------------
@@ -333,65 +366,44 @@ export function renderInscritosHtml(
 // Ranking de anúncios
 // ---------------------------------------------------------------------------
 
-/** z de 85% bilateral (as regras do fluxo-criativo usam 1,44). */
-export const Z85 = 1.44;
+// A estatística (Wilson e Poisson a 85%, z, limites de R$ 5 e R$ 25, CTR de
+// 1,5%) mora em `anuncios-ranking.ts`, a mesma do ranking do painel
+// `/painel/anuncios` (#15427): duas cópias já deixaram entrar uma ordenação
+// divergente (#15346). Aqui ficam só os adaptadores para o formato de tupla
+// que o ranking da aula usa.
 
 /** Cortes do custo por inscrição, em reais. */
 export const CORTES = {
   /** Abaixo disso o custo é verde; teto abaixo disso = "Excelente". */
-  bom: 5,
+  bom: CUSTO_INSCRICAO_LIMITE_PADRAO,
   /** Até aqui o custo é amarelo. */
   limite: 10,
   /** Gasto mínimo para arquivar um anúncio com piso acima de `bom`. */
-  gastoParaArquivar: 25,
+  gastoParaArquivar: GASTO_MIN_ARQUIVAR,
 } as const;
 
 /** Intervalo de Wilson (85%) para `c` sucessos em `n`. `[0, 1]` sem amostra. @pure */
 export function wilson85(c: number, n: number): [number, number] {
-  if (!n) return [0, 1];
-  const p = c / n;
-  const z2 = Z85 * Z85;
-  const centro = (p + z2 / (2 * n)) / (1 + z2 / n);
-  const margem = (Z85 * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / (1 + z2 / n);
-  return [Math.max(0, centro - margem), Math.min(1, centro + margem)];
-}
-
-/** P(X ≤ k) para X ~ Poisson(λ). @pure */
-export function poissonCdf(k: number, lambda: number): number {
-  let termo = Math.exp(-lambda);
-  let soma = termo;
-  for (let i = 1; i <= k; i++) {
-    termo *= lambda / i;
-    soma += termo;
-  }
-  return Math.min(1, soma);
+  const f = wilson(c, n);
+  return f ? [f.piso, f.teto] : [0, 1];
 }
 
 /**
  * Intervalo exato (85%, 7,5% em cada cauda) da taxa de Poisson dado `k`
- * eventos observados, por bisseção. `k = 0` tem limite inferior 0.
+ * eventos observados (Garwood, `poissonFaixa`). `k = 0` tem limite inferior 0.
  *
  * @pure
  */
 export function poissonInterval85(k: number): [number, number] {
-  const raiz = (n: number, alvo: number): number => {
-    let a = 0;
-    let b = n * 3 + 50;
-    for (let i = 0; i < 80; i++) {
-      const m = (a + b) / 2;
-      if (poissonCdf(n, m) > alvo) a = m;
-      else b = m;
-    }
-    return (a + b) / 2;
-  };
-  return [k === 0 ? 0 : raiz(k - 1, 0.925), raiz(k, 0.075)];
+  const f = poissonFaixa(k, CONFIANCA_RANKING);
+  return [f.piso, f.teto];
 }
 
 export type Cor = "good" | "mid" | "bad";
 
 /** @pure */
 export function corCtr(x: number): Cor {
-  return x > 0.015 ? "good" : x >= 0.01 ? "mid" : "bad";
+  return x > CTR_LIMITE ? "good" : x >= 0.01 ? "mid" : "bad";
 }
 
 /** @pure */
@@ -545,7 +557,8 @@ export interface InscricaoPaga {
   medium: string;
 }
 
-const codigoAd = (s: string): string | undefined => s.match(/AD[\s-]?\d+/i)?.[0].replace(/[\s-]/, "").toUpperCase();
+/** Código `ADnn` do anúncio, o mesmo parser do ranking do painel (#15427). */
+const codigoAd = (s: string): number | null => codigoAnuncio(s);
 
 /** `utm_medium` de tráfego pago, sem diferenciar caixa. @pure */
 export const ehMediumPago = (m: string | null | undefined): boolean => ["paid", "nextags"].includes((m ?? "").trim().toLowerCase());
@@ -567,10 +580,10 @@ export function atribuirPagos(ads: AdLido[], pagos: InscricaoPaga[], ambiguas: I
       const doConjunto = ads.filter((x) => x.conjunto === p.conjunto);
       if (doConjunto.length === 1) dono = doConjunto[0];
       else if (doConjunto.length > 1) {
-        dono = cod ? doConjunto.find((x) => codigoAd(x.nome) === cod) : undefined;
+        dono = cod !== null ? doConjunto.find((x) => codigoAd(x.nome) === cod) : undefined;
         if (!dono) ambiguas.push(p);
       }
-    } else if (cod) {
+    } else if (cod !== null) {
       dono = ads.find((x) => codigoAd(x.nome) === cod);
     }
     if (dono) dono.kit += 1;

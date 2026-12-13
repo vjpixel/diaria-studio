@@ -521,6 +521,42 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     issue: "#15447",
   },
   {
+    name: "Diaria-Anuncios-Coleta",
+    failover: "catchup",
+    // #15349: coleta do /painel/anuncios às 8h e às 20h de Brasília (decisão
+    // do editor de 12/12/2026), deslocada para :25 (minuto :00 é proibido no
+    // registro, #5826; 08:10/20:10 são da Diaria-Aula-Inscritos, que também
+    // lê o Kit dos cursos; 20:15 fica livre por test/scheduled-tasks.test.ts). Só leitura na Meta, na Hotmart e no Kit; grava
+    // data/anuncios/snapshot.json, o mesmo arquivo do "Atualizar agora".
+    // Fonte que falha mantém o último dado bom; exit 1 só sem config ou com
+    // todas as fontes fora (scripts/anuncios-coleta-agendada.ts). Sem
+    // retryOnTransientNetwork de propósito: o limite da Meta é compartilhado
+    // com o /trafego-* e o conector, e a próxima rodada é 12h depois.
+    description: "coleta do /painel/anuncios (Meta, Hotmart, Kit dos cursos; so leitura) -> data/anuncios/snapshot.json, 08:25 BRT (par da 20:25)",
+    steps: [{ key: "coleta", script: "scripts/anuncios-coleta-agendada.ts" }],
+    logPath: "anuncios/.coleta-manha.log",
+    schedule: { kind: "daily", hour: 8, minute: 25 },
+    guard: {
+      requiredFile: "anuncios/produtos.json",
+      abortMessage: "data/anuncios/produtos.json ausente (junction data/ nao montada?) -- painel de anuncios nao atualizado.",
+    },
+    issue: "#15349",
+  },
+  {
+    name: "Diaria-Anuncios-Coleta-Noite",
+    failover: "catchup",
+    // #15349: 2ª execução diária (ver `Diaria-Anuncios-Coleta` acima). Log próprio.
+    description: "coleta do /painel/anuncios (Meta, Hotmart, Kit dos cursos; so leitura) -> data/anuncios/snapshot.json, 20:25 BRT (par da 08:25)",
+    steps: [{ key: "coleta", script: "scripts/anuncios-coleta-agendada.ts" }],
+    logPath: "anuncios/.coleta-noite.log",
+    schedule: { kind: "daily", hour: 20, minute: 25 },
+    guard: {
+      requiredFile: "anuncios/produtos.json",
+      abortMessage: "data/anuncios/produtos.json ausente (junction data/ nao montada?) -- painel de anuncios nao atualizado.",
+    },
+    issue: "#15349",
+  },
+  {
     name: "Diaria-Clarice-Backfill-Campaigns",
     failover: "catchup",
     // #8857: o #8115 entregou o script (`clarice-backfill-campaigns.ts`) e o

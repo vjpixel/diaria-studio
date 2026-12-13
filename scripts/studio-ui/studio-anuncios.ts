@@ -15,7 +15,11 @@
  *     repetidos: uma coleta por vez (as chamadas simultâneas esperam a mesma)
  *     e nenhuma nova coleta dentro de 5 minutos da última tentativa;
  *   - fail-soft por seção: a fonte que falha mostra o aviso com o horário do
- *     último dado bom, e as outras seguem (`mesclarColeta`).
+ *     último dado bom, e as outras seguem (`mesclarColeta`);
+ *   - às 8h e às 20h a task `Diaria-Anuncios-Coleta{,-Noite}`
+ *     (`scripts/anuncios-coleta-agendada.ts`) roda a mesma coleta
+ *     (`coletarEGravar`, em `scripts/lib/anuncios-atualizacao.ts`) e grava o
+ *     mesmo snapshot.
  *
  * Página nativa do menu (`nav-core.js`, grupo "📊 Negócio"), com a mesma
  * barra de status e os tokens do design system. Sessão sem `data/` (cloud)
@@ -43,15 +47,9 @@ import { resolve } from "node:path";
 
 import { escHtml } from "../lib/html-escape.ts";
 import { loadAnunciosConfig, type AnunciosConfig, type AnunciosConfigResult } from "../lib/anuncios-produtos-config.ts";
-import {
-  FONTES_ANUNCIOS,
-  gravarSnapshot,
-  lerSnapshot,
-  mesclarColeta,
-  type AnunciosSnapshot,
-  type FonteAnuncios,
-} from "../lib/anuncios-snapshot.ts";
-import { buscarJanelaHotmart, coletarAnuncios, type FontesColeta } from "../lib/anuncios-coleta.ts";
+import { FONTES_ANUNCIOS, lerSnapshot, type AnunciosSnapshot, type FonteAnuncios } from "../lib/anuncios-snapshot.ts";
+import type { FontesColeta } from "../lib/anuncios-coleta.ts";
+import { coletarEGravar, fontesReais } from "../lib/anuncios-atualizacao.ts";
 import {
   PERIODOS,
   PRODUTO_TODOS,
@@ -71,48 +69,12 @@ import { funilDoProduto, type FunilProduto, type SituacaoEtapa } from "../lib/an
 import { corDoCtr, rankingDoProduto, type AnuncioRanqueado, type RankingProduto } from "../lib/anuncios-ranking.ts";
 import type { ProdutoAnuncio } from "../lib/anuncios-produtos-config.ts";
 import { brtDay } from "../lib/shared/hotmart-abandono.ts";
-import { META_ADS_AD_ACCOUNT_ID } from "../lib/meta-ads-ingest.ts";
-import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
-import { listAllFormSubscribers } from "../lib/kit-subscribers.ts";
-import { listAllTagSubscriberEmails } from "../lib/kit-broadcasts.ts";
 
 /** Intervalo mínimo entre duas coletas ao vivo (proteção contra cliques repetidos). */
 export const FRESH_MIN_INTERVAL_MS = 5 * 60 * 1000;
-const HOTMART_BASE_URL_PADRAO = "https://diar.ia.br";
 
-// ── fontes reais (rede, só leitura) ──────────────────────────────────────
-
-/**
- * Liga os clientes reais. Credencial ausente vira `{ indisponivel }` na fonte
- * dela (aviso só na seção), nunca exceção. Só presença: o valor do token
- * nunca vai para a página.
- */
-export function fontesReais(config: AnunciosConfig, env: Record<string, string | undefined> = process.env): FontesColeta {
-  const tokenMeta = env.META_ADS_ACCESS_TOKEN?.trim() || env.FB_ACCESS_TOKEN_PERMANENTE?.trim();
-  const meta: FontesColeta["meta"] = tokenMeta
-    ? { fetchImpl: fetch, accessToken: tokenMeta, contaId: config.contaMeta ?? META_ADS_AD_ACCOUNT_ID }
-    : { indisponivel: "META_ADS_ACCESS_TOKEN (ou FB_ACCESS_TOKEN_PERMANENTE) ausente no ambiente" };
-
-  const tokenHotmart = env.HOTMART_VENDAS_TOKEN?.trim();
-  const baseHotmart = env.HOTMART_VENDAS_BASE_URL?.trim() || HOTMART_BASE_URL_PADRAO;
-  const hotmart: FontesColeta["hotmart"] = tokenHotmart
-    ? { buscarJanela: (de, ate) => buscarJanelaHotmart(fetch, baseHotmart, tokenHotmart, de, ate) }
-    : { indisponivel: "HOTMART_VENDAS_TOKEN ausente no ambiente" };
-
-  let kit: FontesColeta["kit"];
-  try {
-    const key = resolveKitCursosApiKey(loadKitCursosConfig(), env);
-    kit = key.ok
-      ? {
-          listarFormulario: (formId) => listAllFormSubscribers(formId, { apiKey: key.apiKey }, { status: "all" }),
-          listarEmailsDaTag: (tagId) => listAllTagSubscriberEmails(tagId, { apiKey: key.apiKey }),
-        }
-      : { indisponivel: key.reason };
-  } catch (e) {
-    kit = { indisponivel: `configuração kit_cursos inválida: ${e instanceof Error ? e.message : String(e)}` };
-  }
-  return { meta, hotmart, kit };
-}
+/** Reexportado para quem já importava daqui; a implementação mora em `anuncios-atualizacao.ts`. */
+export { coletarEGravar, fontesReais };
 
 // ── coleta com trava ─────────────────────────────────────────────────────
 
@@ -155,11 +117,7 @@ export async function atualizarSnapshot(
   }
   let nota = "Coleta ao vivo concluída.";
   coletaEmCurso = (async () => {
-    const coleta = await coletarAnuncios(config, fontes(), agora);
-    // Relê o snapshot logo antes de mesclar: a tarefa agendada pode ter gravado no meio.
-    const base = lerSnapshot(rootDir).snapshot ?? anterior;
-    gravarSnapshot(rootDir, mesclarColeta(base, coleta, agora.toISOString()));
-    const falhas = FONTES_ANUNCIOS.filter((f) => coleta[f] && !coleta[f]!.ok);
+    const { falhas } = await coletarEGravar(rootDir, config, fontes(), agora, anterior);
     if (falhas.length > 0) nota = `Coleta ao vivo concluída com falha em: ${falhas.map((f) => ROTULO_FONTE[f]).join(", ")}.`;
   })();
   try {
