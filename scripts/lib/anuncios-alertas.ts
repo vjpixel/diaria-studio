@@ -75,7 +75,7 @@ function alertaGastoSemVenda(produto: ProdutoAnuncio, snap: AnunciosSnapshot, ho
   const g = gastoMeta(produto, snap, j.de, j.ate);
   const r = resultadosNoPeriodo(produto, snap, j);
   if (!g || !r || r.n > 0) return null;
-  const limite = produto.estrutura === "A" ? produto.preco : produto.preco * GASTO_SEM_VENDA_B;
+  const limite = produto.estrutura === "A" ? produto.preco : r2(produto.preco * GASTO_SEM_VENDA_B);
   if (g.gasto < limite) return null;
   const regua = produto.estrutura === "A" ? "o preço inteiro" : "65% do preço";
   return {
@@ -112,7 +112,7 @@ function alertasPorAnuncio(produto: ProdutoAnuncio, snap: AnunciosSnapshot, hoje
   for (const l of ativos) {
     if (l.impressoesPrincipais >= IMPRESSOES_MIN_ALERTA) {
       const ctr = l.cliquesPrincipais / l.impressoesPrincipais;
-      const cpc = l.cliquesPrincipais > 0 ? l.gasto / l.cliquesPrincipais : null;
+      const cpc = l.cliquesLink > 0 ? l.gasto / l.cliquesLink : null;
       if (ctr < CTR_ALERTA && cpc !== null && cpc > CPC_ALERTA) {
         out.push({
           id: "trocar-gancho",

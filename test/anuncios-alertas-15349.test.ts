@@ -80,11 +80,11 @@ describe("alerta dentro do CPA há 48 horas", () => {
 
 describe("alertas por anúncio", () => {
   it("gancho: CTR < 1% e CPC > R$ 3, só com 500 impressões e anúncio ativo", () => {
-    const s = snap([m("2026-12-10", 10)], [], [ad({ impressoesPrincipais: 5000, cliquesPrincipais: 20, gasto: 100 })]);
+    const s = snap([m("2026-12-10", 10)], [], [ad({ impressoesPrincipais: 5000, cliquesPrincipais: 20, cliquesLink: 20, gasto: 100 })]);
     assert.ok(ids(alertasDoProduto(produto("A"), s, HOJE)).includes("trocar-gancho"));
     const pausado = snap([m("2026-12-10", 10)], [], [ad({ status: "PAUSED", cliquesPrincipais: 20 })]);
     assert.ok(!ids(alertasDoProduto(produto("A"), pausado, HOJE)).includes("trocar-gancho"));
-    const poucas = snap([m("2026-12-10", 10)], [], [ad({ impressoesPrincipais: 100, cliquesPrincipais: 0 })]);
+    const poucas = snap([m("2026-12-10", 10)], [], [ad({ impressoesPrincipais: 400, cliquesPrincipais: 2, cliquesLink: 2, gasto: 100 })]);
     assert.ok(!ids(alertasDoProduto(produto("A"), poucas, HOJE)).includes("trocar-gancho"));
   });
   it("saturação: frequência ≥ 4 só com CPM subindo", () => {
@@ -93,6 +93,15 @@ describe("alertas por anúncio", () => {
     assert.ok(ids(alertasDoProduto(produto("A"), sobe, HOJE)).includes("criativo-saturado"));
     const cai = snap([m("2026-12-08", 40, 2000), m("2026-12-12", 10, 2000)], [], [ad({ frequencia: 4.2 })]);
     assert.ok(!ids(alertasDoProduto(produto("A"), cai, HOJE)).includes("criativo-saturado"));
+  });
+});
+
+describe("bordas", () => {
+  it("B dispara exatamente em 65% do preço (97 → 63,05) e kit nunca recebe gasto-sem-venda", () => {
+    const p = produto("B", { preco: 97 });
+    assert.ok(ids(alertasDoProduto(p, snap([m("2026-12-10", 63.05)]), HOJE)).includes("gasto-sem-venda"));
+    const k = produto("B", { resultado: "inscricao_kit", hotmart: undefined, kit: { form_id: 1 } });
+    assert.ok(!ids(alertasDoProduto(k, snap([m("2026-12-10", 500)]), HOJE)).includes("gasto-sem-venda"));
   });
 });
 
