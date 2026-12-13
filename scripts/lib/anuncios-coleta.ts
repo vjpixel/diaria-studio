@@ -409,8 +409,10 @@ export async function coletarHotmart(
  * `utm_medium` de tráfego orgânico das redes da Meta: link da bio, post
  * orgânico, compartilhamento (`scripts/lib/shared/utm-registry.ts`,
  * `docs/utm-superficies-externas.md`). Com `utm_source=instagram` ou
- * `facebook`, eles separam o perfil do anúncio. `nextags` NÃO entra: a coleta
- * da própria aula (`ehMediumPago`, #15346) conta o chatbot como pago.
+ * `facebook`, eles separam o perfil do anúncio. `nextags` NÃO entra: a origem
+ * do chatbot é mista (post orgânico e anúncio), e a convenção decidida pelo
+ * editor é contá-lo como anúncio, igual à coleta da aula (`ehMediumPago`,
+ * #15346). Ver `NEXTAGS_ATRIBUICAO` no `utm-registry.ts` (#15460).
  */
 export const MEDIUMS_ORGANICOS: ReadonlySet<string> = new Set([
   "bio",

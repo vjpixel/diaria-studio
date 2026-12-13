@@ -10,6 +10,8 @@
  *              (retomada): `falta` diz o que rodar; carimbo de texto que mudou
  *              depois não vale (`texto_mudou: true`).
  *   humanized  Carimba o fim do humanizador (`humanizado_at`). Zera a Clarice.
+ *              No-op se o humanizador já está carimbado sobre o texto atual
+ *              (retomada que repete o carimbo, #15532).
  *   clarice    Carimba o fim da Clarice (`clarice_at`). Com `--indisponivel
  *              "motivo"` grava que ela não revisou (exit 6 do REST), para o
  *              gate avisar; a retomada tenta a Clarice de novo.

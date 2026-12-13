@@ -300,11 +300,13 @@ resumos de cada modo, `data/weekly/{S}-{modo}/_internal/06-summaries.json`
    instruções de campo das skills isoladas: não tocar `url`, `title`,
    `summary_raw`, `carouselKey`, `cycle` (e, no Claude em Dia, `week`, `id`,
    `url` nem `plano_gratuito`, que é cópia literal da fonte, #14538).
+   O Claude em Dia entra no humanizador só se `claude-semanal-passes.ts
+   status --week {D}` listar `humanizador` em `falta` (retomada, #15428).
    Depois: `weekly-summaries-passes.ts humanized --path {P}` (cada modo),
-   `claude-semanal-passes.ts humanized --week {D}` (#15428) e tirar todo
-   travessão do post de feed antes da Clarice. O Claude em Dia entra no
-   humanizador só se `claude-semanal-passes.ts status --week {D}` listar
-   `humanizador` em `falta` (retomada, #15428).
+   `claude-semanal-passes.ts humanized --week {D}` só quando o Claude em Dia
+   passou pelo humanizador nesta chamada (#15532; repetido sem texto novo, o
+   carimbo é no-op e não apaga a Clarice) e tirar todo travessão do post de
+   feed antes da Clarice.
 3. **Clarice, uma chamada por texto, em série (#4952)**, cada lista de
    sugestões filtrada por `clarice-filter.ts` antes de aplicar:
    - resumos: `weekly-summaries-passes.ts clarice --path {P} --suggestions ...`
