@@ -283,3 +283,23 @@ describe("#6320 — o desbloqueio por credencial-escopo escapa do probe por labe
     assert.equal(r.ok, true);
   });
 });
+
+describe("#15498 — issue CLOSED não reprova nem exige justificativa", () => {
+  it("mergeada + CLOSED + label windows → ok, sem finding", () => {
+    const r = checkDevelopLabelCleared(
+      [{ number: 15407, status: "mergeada" }],
+      [{ number: 15407, labels: ["bug", "windows"], state: "CLOSED" }],
+    );
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.findings, []);
+    assert.deepEqual(r.cleared, [15407]);
+  });
+
+  it("mergeada + OPEN + label windows continua reprovando", () => {
+    const r = checkDevelopLabelCleared(
+      [{ number: 1, status: "mergeada" }],
+      [{ number: 1, labels: ["windows"], state: "OPEN" }],
+    );
+    assert.equal(r.ok, false);
+  });
+});

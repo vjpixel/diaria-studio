@@ -65,7 +65,7 @@ function fetchIssue(issueNumber: number, cwd: string, repo?: string): FetchedIss
   const result = spawnSync(
     "gh",
     // #10618 (fatia 4): `repo` = outro repo da allowlist → `-R owner/repo`.
-    ["issue", "view", String(issueNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body"],
+    ["issue", "view", String(issueNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body,state"],
     // Sem `shell: true` de propósito: com array de argumentos ele NÃO escapa
     // nada (só concatena — o Node emite `DEP0190` avisando exatamente isso), e
     // é desnecessário: `spawnSync("gh", [...])` resolve `gh.exe` no Windows
@@ -80,11 +80,12 @@ function fetchIssue(issueNumber: number, cwd: string, repo?: string): FetchedIss
     const parsed = JSON.parse(result.stdout) as {
       labels?: Array<{ name?: string } | string>;
       body?: string;
+      state?: string;
     };
     const labels = (parsed.labels ?? [])
       .map((l) => (typeof l === "string" ? l : l?.name))
       .filter((n): n is string => typeof n === "string" && n !== "");
-    return { number: issueNumber, labels, body: parsed.body ?? "" };
+    return { number: issueNumber, labels, body: parsed.body ?? "", state: parsed.state };
   } catch (e) {
     return { number: issueNumber, labels: [], error: `JSON malformado: ${(e as Error).message}` };
   }

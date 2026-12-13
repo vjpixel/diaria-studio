@@ -159,6 +159,8 @@ export interface DevelopGateIssueState {
   number: number;
   labels: string[];
   body?: string;
+  /** `OPEN`/`CLOSED` (gh `state`). Issue CLOSED nunca é resíduo de fila (#15498). */
+  state?: string;
 }
 
 export interface DevelopGateFinding {
@@ -245,6 +247,13 @@ export function checkDevelopLabelCleared(
     if (localNumberOfPlanEntry(issue) === null) continue;
     const state = byNumber.get(issue.number);
     if (!state) continue; // sem dado — nunca acusa por ausência
+
+    // #15498: issue CLOSED não entra em fila nem triagem — não há sink a
+    // evitar, então nem label nem justificativa são cobradas.
+    if (typeof state.state === "string" && state.state.toUpperCase() === "CLOSED") {
+      cleared.push(issue.number);
+      continue;
+    }
 
     const track: ExecTrack = classifyExecTrack({ labels: state.labels, body: state.body ?? "" });
     if (track !== "develop") {

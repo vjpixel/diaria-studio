@@ -813,8 +813,8 @@ describe("#10618 fatia 4 — gates de fim de rodada avaliam a entrada do design 
       "develop/261022",
     );
     const { env, calls } = fakeGh(root, {
-      "issue_view_default_21_labels,body": { labels: [{ name: "bug" }], body: "" },
-      [`issue_view_${DESIGN}_21_labels,body`]: { labels: [{ name: "windows" }], body: "" },
+      "issue_view_default_21_labels,body,state": { labels: [{ name: "bug" }], body: "" },
+      [`issue_view_${DESIGN}_21_labels,body,state`]: { labels: [{ name: "windows" }], body: "" },
     });
     const r = runCli(root, env, "check-develop-label-cleared.ts", ["--plan", planPath]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
