@@ -15,7 +15,7 @@
 // Só nega quando o caminho protegido é ALVO de escrita; leitura segue livre.
 // Fail-open em erro: um hook quebrado não pode travar Bash legítimo.
 
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   protectedPathWriteReason,
@@ -78,6 +78,8 @@ export function runHook(data, write = (s) => process.stdout.write(s)) {
       const finding = shouldBlockProtectedPathWrite(payload, {
         projectDirs: [process.env.CLAUDE_PROJECT_DIR ?? ""],
         readFile: readScript,
+        // #15546: o `.git` de um clone no scratchpad devolve o cwd à raiz do projeto.
+        exists: existsSync,
       });
       if (!finding) return;
       write(

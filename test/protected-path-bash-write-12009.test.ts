@@ -1,6 +1,6 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -530,6 +530,64 @@ describe("script com caminho montado por concatenação (#15541)", () => {
     // Script versionado do repo continua opaco, também de .claude/worktrees.
     passes(`cd .claude/worktrees && npx tsx ../../scripts/x.ts`, opts);
     passes(`npx tsx scripts/x.ts`, { ...opts, cwd: `${PROJ}/.claude/worktrees/agent-x` });
+  });
+});
+
+describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
+  // Regressão da #15542: com o cwd num clone do scratchpad (fallback de
+  // worktree disputado), `npx tsx scripts/stage-0-run.ts` passou a ser lido e
+  // bloqueado como script solto. O clone (com `.git`) volta a contar como raiz;
+  // script solto no scratchpad segue lido e bloqueado.
+  const WRITER = "const fs = require('fs');\nfs.writeFileSync('.claude/skills/a/SKILL.md', 'x');\n";
+  const PROJ = "/home/u/diaria-studio";
+  const base = mkdtempSync(join(tmpdir(), "guard-15546-"));
+  const scratch = join(base, "sess", "scratchpad");
+  const clone = join(scratch, "clone");
+  const solto = join(scratch, "solto");
+  mkdirSync(join(clone, ".git"), { recursive: true });
+  mkdirSync(join(clone, "scripts"), { recursive: true });
+  mkdirSync(solto, { recursive: true });
+  writeFileSync(join(clone, "scripts", "stage-0-run.ts"), WRITER);
+  writeFileSync(join(solto, "stage-0-run.ts"), WRITER);
+  writeFileSync(join(scratch, "rep.cjs"), WRITER);
+  const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
+  const opts = (cwd: string) => ({ cwd, projectDirs: [PROJ], readFile: read, exists: existsSync });
+  after(() => rmSync(base, { recursive: true, force: true }));
+
+  it("script versionado do clone não é lido nem bloqueado", () => {
+    passes(`npx tsx scripts/stage-0-run.ts`, opts(clone));
+    passes(`cd ${clone} && npx tsx scripts/stage-0-run.ts`, opts(PROJ));
+    // De um subdiretório do clone, a raiz é a do `.git` (ancestral).
+    passes(`npx tsx stage-0-run.ts`, opts(join(clone, "scripts")));
+  });
+  it("script solto no scratchpad segue lido e bloqueado (#15541)", () => {
+    blocks(`cd ${scratch} && node rep.cjs`, opts(PROJ));
+    blocks(`node rep.cjs`, opts(scratch));
+    blocks(`npx tsx stage-0-run.ts`, opts(solto));
+    // Do clone, script fora dele (no scratchpad) continua solto.
+    blocks(`node ../rep.cjs`, opts(clone));
+  });
+  it("sem `exists` (filtro do despachante) o clone não vira raiz", () => {
+    blocks(`npx tsx scripts/stage-0-run.ts`, { cwd: clone, projectDirs: [PROJ], readFile: read });
+  });
+  it("`.git` no próprio scratchpad não transforma script solto em versionado", () => {
+    const b2 = mkdtempSync(join(tmpdir(), "guard-15546-"));
+    try {
+      const s2 = join(b2, "scratchpad");
+      mkdirSync(join(s2, ".git"), { recursive: true });
+      writeFileSync(join(s2, "rep.cjs"), WRITER);
+      blocks(`node rep.cjs`, opts(s2));
+    } finally {
+      rmSync(b2, { recursive: true, force: true });
+    }
+  });
+  it("processo do hook: clone passa, script solto nega", () => {
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: PROJ };
+    const hook = (cwd: string, command: string) =>
+      spawnSync("node", [HOOK], { input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }), encoding: "utf8", env });
+    assert.equal(hook(clone, "npx tsx scripts/stage-0-run.ts").stdout, "");
+    const deny = hook(scratch, "node rep.cjs");
+    assert.equal(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecision, "deny");
   });
 });
 
