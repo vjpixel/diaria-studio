@@ -100,6 +100,14 @@ describe("#15427 código ADnn igual ao do painel", () => {
 });
 
 describe("#15427 conta de anúncios do ads-coleta", () => {
+  it("#15535: conta_meta do produtos.json vence a env, como no painel", () => {
+    const r = contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123", FB_AD_ACCOUNT_ID: "456" }, "act_999");
+    assert.equal(r.conta, "act_999");
+    assert.match(r.origem, /conta_meta/);
+    assert.equal(contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123" }, null).conta, "act_123");
+    assert.throws(() => contaMetaDaAula({}, "abc"), /conta_meta/);
+  });
+
   it("META_ADS_AD_ACCOUNT_ID no ambiente vence", () => {
     assert.deepEqual(contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123", FB_AD_ACCOUNT_ID: "456" }), { conta: "act_123", origem: "META_ADS_AD_ACCOUNT_ID" });
   });
@@ -123,7 +131,7 @@ describe("#15427 conta de anúncios do ads-coleta", () => {
   it("o ads-coleta não lê mais FB_AD_ACCOUNT_ID como obrigatória", () => {
     const src = readFileSync("scripts/aula-delegue/ads-coleta.ts", "utf8");
     assert.doesNotMatch(src, /envObrigatoria\("FB_AD_ACCOUNT_ID"\)/);
-    assert.match(src, /contaMetaDaAula\(process\.env\)/);
+    assert.match(src, /contaMetaDaAula\(process\.env,\s*loadAnunciosConfig\(root\)\.config\?\.contaMeta\)/);
   });
 });
 

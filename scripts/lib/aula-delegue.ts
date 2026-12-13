@@ -66,7 +66,8 @@ export function parseAulaDelegueConfig(raw: unknown): AulaDelegueConfig {
 
 /**
  * Conta de anúncios da Meta que o `ads-coleta` lê, no formato `act_{id}`
- * (#15427). Ordem: `META_ADS_AD_ACCOUNT_ID` no ambiente, `FB_AD_ACCOUNT_ID`
+ * (#15427). Ordem (a do painel, #15535): `conta_meta` de
+ * `data/anuncios/produtos.json` (`contaConfig`), `META_ADS_AD_ACCOUNT_ID` no ambiente, `FB_AD_ACCOUNT_ID`
  * (o nome antigo, aceito para quem já tem no Doppler) e, sem nenhuma das
  * duas, a constante `META_ADS_AD_ACCOUNT_ID` de `meta-ads-ingest.ts`, a mesma
  * conta que o painel `/painel/anuncios` usa. Antes a env antiga era
@@ -74,7 +75,15 @@ export function parseAulaDelegueConfig(raw: unknown): AulaDelegueConfig {
  *
  * @pure
  */
-export function contaMetaDaAula(env: Record<string, string | undefined>): { conta: string; origem: string } {
+export function contaMetaDaAula(
+  env: Record<string, string | undefined>,
+  contaConfig?: string | null,
+): { conta: string; origem: string } {
+  const c = (contaConfig ?? "").trim().replace(/^act_/, "");
+  if (c) {
+    if (!ID_RE.test(c)) throw new Error(`conta_meta deve ser o id numérico da conta de anúncios (recebido: ${c})`);
+    return { conta: `act_${c}`, origem: "conta_meta (data/anuncios/produtos.json)" };
+  }
   for (const nome of ["META_ADS_AD_ACCOUNT_ID", "FB_AD_ACCOUNT_ID"]) {
     const v = (env[nome] ?? "").trim().replace(/^["']|["']$/g, "").replace(/^act_/, "");
     if (v) {

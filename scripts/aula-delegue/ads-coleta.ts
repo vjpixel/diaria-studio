@@ -27,6 +27,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { loadAnunciosConfig } from "../lib/anuncios-produtos-config.ts";
 import { isMainModule } from "../lib/cli-args.ts";
 import { loadProjectEnv } from "../lib/env-loader.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey } from "../lib/kit-cursos-utm.ts";
@@ -90,7 +91,7 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const outPath = resolve(root, args.out ?? DEFAULTS.adsJson);
   const equipe = loadEquipe(args, root);
 
-  const { conta, origem } = contaMetaDaAula(process.env);
+  const { conta, origem } = contaMetaDaAula(process.env, loadAnunciosConfig(root).config?.contaMeta);
   process.stderr.write(`[aula-delegue/ads-coleta] conta ${conta} (${origem})\n`);
   const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
   const ads = await graphList(`${conta}/ads`, {
