@@ -116,6 +116,10 @@
  * Cada sub-script é invocado por SPAWN (`process.execPath --import tsx`,
  * nunca `npx tsx` — guard #4343), nunca por import — preserva o contrato de
  * exit code + stdout de cada sub-script, sem duplicar guards internos.
+ * Exceção estreita (#14525/#14599): `scripts/lib/stage-run-inprocess.ts`
+ * roda no mesmo processo os contratos exatos de log-event,
+ * find-current-edition --resolve e update-stage-status, com o mesmo
+ * exit code + stdout/stderr; o resto segue por spawn.
  *
  * Exit codes:
  *   0 — sucesso (preflight concluído / continue concluído, mesmo com
@@ -146,7 +150,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, win32 as pathWin32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tryStageRunLog } from "./lib/stage-run-log.ts";
+import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { type FacebookCredentialsFile, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts";
@@ -187,8 +191,8 @@ export type AsyncExecFn = (scriptRelPath: string, args: string[], label?: string
 
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
-    const logged = tryStageRunLog(scriptRelPath, args, rootDir);
-    if (logged) return logged;
+    const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599
+    if (inProcess) return inProcess;
     const abs = resolve(rootDir, ...scriptRelPath.split("/"));
     const result = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
       cwd: rootDir,
