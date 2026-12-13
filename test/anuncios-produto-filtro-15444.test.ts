@@ -126,16 +126,16 @@ describe("buildAnunciosPage com produto (#15444)", () => {
     assert.match(html, /<option value="conteudo-autentico">Conteúdo Autêntico<\/option>/);
     assert.match(html, /<option value="aula-delegue">Aula Delegue ao Claude<\/option>/);
     assert.match(html, /<input type="hidden" name="periodo" value="7d" \/>/);
-    // Todos: as duas seções de cada produto continuam na página.
-    assert.equal((html.match(/data-produto="conteudo-autentico"/g) ?? []).length, 3);
-    assert.equal((html.match(/data-produto="aula-delegue"/g) ?? []).length, 3);
+    // Todos: as quatro seções de cada produto continuam na página.
+    assert.equal((html.match(/data-produto="conteudo-autentico"/g) ?? []).length, 4, "card + funil + alertas + ranking");
+    assert.equal((html.match(/data-produto="aula-delegue"/g) ?? []).length, 4, "card + funil + alertas + ranking");
   });
 
   it("produto escolhido filtra cards, funil e ranking, sem coletar", async () => {
     const html = await buildAnunciosPage({ rootDir: root, fontes: nuncaChamar, agora, produto: "aula-delegue", periodo: "teste" });
     assert.match(html, /<option value="aula-delegue" selected>/);
     assert.doesNotMatch(html, /<option value="todos" selected>/);
-    assert.equal((html.match(/data-produto="aula-delegue"/g) ?? []).length, 3, "card + funil + ranking do produto");
+    assert.equal((html.match(/data-produto="aula-delegue"/g) ?? []).length, 4, "card + funil + alertas (#15349) + ranking do produto");
     assert.doesNotMatch(html, /data-produto="conteudo-autentico"/);
     // Composição na query: período e "Atualizar agora" levam o produto junto.
     assert.match(html, /href="\?fresh=1&amp;periodo=teste&amp;produto=aula-delegue"/);
