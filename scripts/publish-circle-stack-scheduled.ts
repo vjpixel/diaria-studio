@@ -25,6 +25,8 @@
  *               aprovada. Re-aprovação com outra seleção cancela o agendado
  *               (exclusão conferida) e recria; e-mail já saído não se refaz.
  *               Falha do e-mail não desfaz a aprovação do Circle (exit 1).
+ *               Na própria segunda (antes das 06:00) não agenda: a task envia
+ *               o e-mail, numa máquina só (#15492).
  *   --revoke    apaga a aprovação do ciclo (a task de segunda não envia) e
  *               cancela o e-mail agendado que ainda não saiu (#15391).
  *   --help      uso, sai 0 sem efeito; argv inválido sai 2 sem efeito (#15395).
@@ -178,6 +180,32 @@ export function describeApprovalStackEmail(o: StackEmailOutcome, now: Date, appr
     case "nao-tentado":
       return "E-mail aos apoiadores Clube+ não agendado.";
   }
+}
+
+/**
+ * Pure (#15492): o `--approve` deixa o e-mail aos apoiadores para a task de
+ * segunda 06:00? Sim quando a aprovação cai na própria segunda de publicação
+ * (em BRT; depois das 06:00 o `approveCircleStackCycle` já recusou).
+ *
+ * O `--approve` roda no Neo e a task no `300`; a task só sabe que o e-mail já
+ * foi agendado pelo registro do ciclo em `data/`, que chega pelo Drive, e o
+ * lock é local. Agendando daqui na madrugada de segunda, o Drive pode levar a
+ * aprovação ao `300` antes do registro, e a task cria um 2º broadcast: os
+ * apoiadores recebem duas vezes. Deixando para a task, uma máquina só escreve
+ * o e-mail do ciclo, como antes do #15391. Escolha entre as duas saídas da
+ * issue: esta é determinística e não depende de listar broadcasts no Kit.
+ */
+export function stackEmailApprovalDefersToTask(now: Date, publishMonday: string): boolean {
+  return circleStackWallClock(now).aammdd === publishMonday;
+}
+
+/** Pure (#15492): a linha do `--approve` quando o e-mail fica para a task de segunda. */
+export function describeApprovalStackEmailDeferred(publishMonday: string): string {
+  return (
+    `E-mail aos apoiadores Clube+ (Kit) NÃO agendado agora: hoje é a segunda de publicação (${publishMonday}) e a task das ` +
+    `${String(CIRCLE_STACK_PUBLISH_HOUR).padStart(2, "0")}:00 BRT envia o e-mail junto com o Circle. Agendar daqui, em outra ` +
+    "máquina, poderia duplicar o envio (#15492). Um e-mail já agendado antes para este ciclo segue como está."
+  );
 }
 
 /** Pure (#15391): a linha do `--revoke` sobre o e-mail aos apoiadores. */
@@ -475,6 +503,11 @@ export async function runScheduledCircleStack(argv: string[], deps: ScheduledCir
     console.log(`Ciclo ${paths.cycle} aprovado para o envio de ${publishMonday} às 06:00 BRT: ${res.approvalPath} (sha256 ${res.sha256.slice(0, 12)}).`);
     console.log("Mudar a seleção ou o Markdown renderizado depois daqui invalida a aprovação; aprove de novo.");
     if (!deps.scheduleStackEmail) return 0;
+    // #15492: na própria segunda o e-mail fica com a task (uma máquina só escreve o broadcast).
+    if (stackEmailApprovalDefersToTask(now(), publishMonday)) {
+      console.log(describeApprovalStackEmailDeferred(publishMonday));
+      return 0;
+    }
     // #15391: o e-mail aos apoiadores sai no sábado 12:00 BRT (ou na hora, se a aprovação veio depois).
     const email = await deps.scheduleStackEmail(paths, res.sha256);
     const line = describeApprovalStackEmail(email, now(), res.sha256);

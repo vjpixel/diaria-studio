@@ -262,7 +262,9 @@ aprovada e as mesmas travas do envio (conteúdo, audiência, releitura). A saíd
 diz o horário ("agendado para DD/MM HH:MM BRT"); levar a linha ao editor.
 Re-aprovar com a seleção editada cancela o agendado (exclusão conferida) e
 recria; com o e-mail já saído, a nova seleção vale só para o Circle. O
-`--revoke` cancela o e-mail que ainda não saiu. E-mail recusado ou com
+`--revoke` cancela o e-mail que ainda não saiu. Aprovando na própria segunda
+(antes das 06:00), o e-mail não é agendado: a task das 06:00 o envia, para
+que só uma máquina crie o broadcast do ciclo (#15492). E-mail recusado ou com
 incidente sai `exit 1` com a aprovação do Circle gravada: levar o motivo
 literal ao editor.
 
