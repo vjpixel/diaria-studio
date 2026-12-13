@@ -34,6 +34,7 @@
 import { readFileSync } from "node:fs";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 import { isInheritedBlockStale } from "./lib/stale-inherited-block.ts";
+import { isClaimLifecycleComment } from "./lib/github-claim-marker.ts";
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import { formatIssueRef, loadIssueRepos, parseIssueRef, type IssueRef } from "./lib/issue-repos.ts";
 import { normalizeIssues, type IssuesBearing } from "./lib/plan-issues-normalize.ts";
@@ -73,9 +74,23 @@ export function isOwnClassificationComment(body: string | undefined): boolean {
   return /^\s*<!-- (?:route-issue:|bloqueio-execucao:)/.test(body ?? "");
 }
 
+/**
+ * Marcadores que as rodadas gravam sozinhas como comentário, com a mesma conta
+ * OWNER do editor (#15511): agenda (`aguardando-ate`) e os relatórios do
+ * contínuo sobre PR travada/escalada/revisada. Nenhum deles destrava a issue.
+ * O ciclo de claim (`diaria-claim`/`diaria-claim-release`) vem de
+ * `isClaimLifecycleComment`, fonte única com quem grava o marcador.
+ */
+const AUTOMATED_MARKER_RE = /^\s*<!--\s*(?:aguardando-ate:|continuo-escalate:|continuo-stuck:|continuo-review:)/;
+
+/** Comentário automático das rodadas: classificação, claim, agenda ou relatório de PR (#15429, #15511). */
+export function isAutomatedRoundComment(body: string | undefined): boolean {
+  return isOwnClassificationComment(body) || isClaimLifecycleComment(body) || AUTOMATED_MARKER_RE.test(body ?? "");
+}
+
 /** Decide uma issue já com a thread lida. Pura. */
 export function decide(issue: string, since: string | null, fullThread: IssueThread): CheckResult {
-  const thread = { ...fullThread, comments: fullThread.comments.filter((c) => !isOwnClassificationComment(c.body)) };
+  const thread = { ...fullThread, comments: fullThread.comments.filter((c) => !isAutomatedRoundComment(c.body)) };
   if (thread.state.toLowerCase() === "closed") return { issue, verdict: "closed", since };
   const stale = isInheritedBlockStale(since, thread.comments);
   if (!stale) return { issue, verdict: "valid", since };

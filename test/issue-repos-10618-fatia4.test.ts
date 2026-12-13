@@ -813,8 +813,9 @@ describe("#10618 fatia 4 — gates de fim de rodada avaliam a entrada do design 
       "develop/261022",
     );
     const { env, calls } = fakeGh(root, {
-      "issue_view_default_21_labels,body": { labels: [{ name: "bug" }], body: "" },
-      [`issue_view_${DESIGN}_21_labels,body`]: { labels: [{ name: "windows" }], body: "" },
+      // #15498: o CLI pede também `state`.
+      "issue_view_default_21_labels,body,state": { labels: [{ name: "bug" }], body: "", state: "OPEN" },
+      [`issue_view_${DESIGN}_21_labels,body,state`]: { labels: [{ name: "windows" }], body: "", state: "OPEN" },
     });
     const r = runCli(root, env, "check-develop-label-cleared.ts", ["--plan", planPath]);
     assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -822,6 +823,24 @@ describe("#10618 fatia 4 — gates de fim de rodada avaliam a entrada do design 
     assert.match(r.stdout, /--issue vjpixel\/diaria-design#21 --track/);
     assert.doesNotMatch(r.stdout, /^\s+#21 \(status/m, "a studio#21 não é acusada");
     assert.equal(calls().length, 2);
+  });
+
+  it("#15498 check-develop-label-cleared: design#21 FECHADA lida no repo dela sai da checagem; studio#21 aberta com windows acusa", () => {
+    const root = tmpRepoRoot();
+    const planPath = writePlan(
+      root,
+      { issues: { [`${DESIGN}#21`]: { status: "mergeada" }, "21": { status: "mergeada" } } },
+      "develop/261022",
+    );
+    const { env } = fakeGh(root, {
+      "issue_view_default_21_labels,body,state": { labels: [{ name: "windows" }], body: "", state: "OPEN" },
+      [`issue_view_${DESIGN}_21_labels,body,state`]: { labels: [{ name: "windows" }], body: "", state: "CLOSED" },
+    });
+    const r = runCli(root, env, "check-develop-label-cleared.ts", ["--plan", planPath]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /FECHADA\(S\).*vjpixel\/diaria-design#21/);
+    assert.match(r.stdout, /^\s+#21 \(status: mergeada\)/m, "a studio#21 aberta segue acusada");
+    assert.doesNotMatch(r.stdout, /vjpixel\/diaria-design#21 \(status/);
   });
 
   it("check-overnight-comment-coverage: design#21 pulada sem comentário → acusada como owner/repo#N", () => {

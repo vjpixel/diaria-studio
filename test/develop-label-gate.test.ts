@@ -166,6 +166,36 @@ describe("#6271 — o gate acusa resíduo e só resíduo", () => {
     assert.deepEqual(r.findings, []);
   });
 
+  it("#15498: issue MERGEADA e FECHADA com label windows → fora da checagem, sem exigir justificativa", () => {
+    // Rodada develop 261212b: #15407/#15426/#15453/#15434/#15463 reprovadas
+    // com status mergeada já CLOSED pelo merge. Issue fechada não volta à fila.
+    const r = checkDevelopLabelCleared(
+      [
+        { number: 15407, status: "mergeada" },
+        { number: 15426, status: "mergeada" },
+      ],
+      [
+        { number: 15407, labels: ["bug", "windows"], state: "CLOSED" },
+        { number: 15426, labels: DEV_LABELS, state: "closed" },
+      ],
+    );
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.findings, []);
+    assert.deepEqual(r.closed, [15407, 15426]);
+    assert.deepEqual(r.cleared, [], "fechada não é 'limpa': é fora de escopo");
+  });
+
+  it("#15498: estado ABERTO ou ilegível segue avaliando as labels (fail-closed)", () => {
+    for (const state of ["OPEN", undefined, "", "desconhecido"]) {
+      const r = checkDevelopLabelCleared(
+        [{ number: 15434, status: "mergeada" }],
+        [{ number: 15434, labels: ["bug", "windows"], state }],
+      );
+      assert.equal(r.ok, false, `state ${JSON.stringify(state)} não deveria pular a checagem`);
+      assert.deepEqual(r.closed, []);
+    }
+  });
+
   it("issue que virou BLOQUEADA depois do merge → limpa (é o caso #6114 → #6269)", () => {
     // `bloqueada` não é `develop`: a issue saiu do track, que é exatamente o
     // desfecho correto. O gate não opina sobre QUAL track é o verdadeiro.

@@ -4,11 +4,13 @@ import {
   checkPlan,
   normalizeSince,
   decide,
+  isAutomatedRoundComment,
   runCli,
   type RunIo,
   type ThreadReader,
 } from "../scripts/check-inherited-block-stale.ts";
 import type { IssueThread } from "../scripts/read-issue-thread.ts";
+import { formatClaimComment, formatReleaseComment } from "../scripts/lib/github-claim-marker.ts";
 
 const STUDIO = "vjpixel/diaria-studio";
 const DESIGN = "vjpixel/diaria-design";
@@ -177,6 +179,36 @@ test("#15429: comentário route-issue/bloqueio-execucao da própria rodada não 
   assert.equal(decide("x#1", since, thread(1, [mk("<!-- bloqueio-execucao: not-this-week -->")])).verdict, "valid");
   assert.equal(decide("x#1", since, thread(1, [mk("<!-- decisao-editor: sim -->")])).verdict, "stale");
   assert.equal(decide("x#1", since, thread(1, [mk("libera aí")])).verdict, "stale");
+});
+
+test("#15511: claim/release, aguardando-ate e relatórios do contínuo depois de since não tornam stale", () => {
+  const mk = (body: string) => ({ ...c("2026-12-12T01:00:00Z"), body });
+  const since = "2026-12-12T00:00:00Z";
+  // Corpos reais, gerados por quem grava o marcador (fonte única).
+  const claim = formatClaimComment({ kind: "overnight", sessionId: "78b727d8-a9cb", host: "300", at: "2026-12-12T01:00:00.000Z" });
+  const release = formatReleaseComment({ sessionId: "78b727d8-a9cb", at: "2026-12-12T02:00:00.000Z" });
+  // Cenário da issue: a rodada anterior reivindicou, soltou e pulou.
+  const r = runCli(["--issue", "7", "--since", since], io({ [`${STUDIO}#7`]: thread(7, [mk(claim), mk(release)]) }));
+  assert.equal(r.code, 0);
+  assert.equal(JSON.parse(r.stdout).results[0].verdict, "valid");
+  for (const body of [
+    "<!-- aguardando-ate: 2026-12-20 -->",
+    "<!-- continuo-escalate: head=abc -->\nPR travada",
+    "<!-- continuo-stuck: update-branch -->",
+    "<!-- continuo-review: verdict=reject -->",
+  ]) {
+    assert.equal(decide("x#1", since, thread(1, [mk(body)])).verdict, "valid", body);
+  }
+  // Humano depois do claim continua tornando stale; marcador citado no meio do texto também.
+  assert.equal(decide("x#1", since, thread(1, [mk(claim), mk("pode atacar")])).verdict, "stale");
+  assert.equal(decide("x#1", since, thread(1, [mk("veja o <!-- diaria-claim: v=1 --> acima")])).verdict, "stale");
+});
+
+test("isAutomatedRoundComment: só marcador no início do corpo", () => {
+  assert.equal(isAutomatedRoundComment("<!-- diaria-claim-release: v=1 session=s at=a -->"), true);
+  assert.equal(isAutomatedRoundComment("  <!-- route-issue: track=overnight -->"), true);
+  assert.equal(isAutomatedRoundComment("<!-- decisao-editor: sim -->"), false);
+  assert.equal(isAutomatedRoundComment(undefined), false);
 });
 
 test("#15429: --since com hora e sem fuso é rejeitado", () => {
