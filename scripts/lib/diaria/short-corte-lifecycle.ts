@@ -164,11 +164,17 @@ export function planCorteLifecycle(input: {
   }
   // Destinos do timer do 300 ainda não publicados: seguem o corte.json.
   const pendingTimer = (corteAuthorizedDestinations(spec) ?? []).filter((d) => (input.timerDestinations ?? CORTE_TIMER_DESTINATIONS).includes(d) && !registered.has(d));
-  for (const d of pendingTimer) items.push({ destination: d, action: "corte_timer" });
   // #15451: o Reel agendado à mão (passo guiado) não está no registro até o horário: só a marca do corte.json o mostra.
   const guided = spec.instagram_guided_scheduled;
   const igLive = input.entries.some((e) => e.destination === CORTE_GUIDED_IG_DESTINATION && !e.cancelled_at);
-  if (guided && !igLive) {
+  const guidedManual = Boolean(guided) && !igLive;
+  // #15510: com a marca, o Instagram é só passo manual: fora dos destinos do timer (e do `cancelled_destinations`
+  // que o --cancel grava a partir deles), senão o corte.json afirma cancelado um Reel ainda programado na plataforma.
+  for (const d of pendingTimer) {
+    if (guidedManual && d === CORTE_GUIDED_IG_DESTINATION) continue;
+    items.push({ destination: d, action: "corte_timer" });
+  }
+  if (guided && guidedManual) {
     items.push({
       destination: CORTE_GUIDED_IG_DESTINATION,
       action: "manual",

@@ -18,6 +18,7 @@ import type { ShortsDestinationOwner, ShortsPlanItem } from "./_shared.ts";
 import { corteManualTimerDestinations, registerCorteLockCleanup, corteTimerLockBusyError } from "./run-checks.ts";
 import { type CorteAuthorizationRefusal, corteTimerChildRefusal, recordCortePublishAuthorization } from "./corte.ts";
 import { corteGuidedSchedulePublishRefusal } from "../lib/diaria/corte-guided-instagram.ts";
+import type { ShortPublishedEntry } from "../lib/diaria/short-video.ts";
 
 /**
  * #11912: só o `--publish` confirmado do corte grava o "pode publicar" (e o
@@ -45,6 +46,8 @@ export function authorizeCortePublish(input: {
   onlyArg: string | undefined;
   onlyList: string[] | null;
   known: ReadonlySet<string>;
+  /** #15510: o registro do corte (`published.json`), para a recusa do Reel guiado enxergar o Instagram já registrado. */
+  publishedEntries: readonly ShortPublishedEntry[];
 }): number | null {
   const { corte, dir } = input;
   // #11912: a impressão digital é dos bytes que esta rodada sobe (o vídeo já lido, a capa do readShortCover).
@@ -74,6 +77,7 @@ export function authorizeCortePublish(input: {
       spec: input.corte,
       destinations: input.onlyList ?? [...input.known],
       instagramVideoSha256: corteContent.videos_sha256?.instagram ?? corteContent.video_sha256,
+      entries: input.publishedEntries,
     });
     if (guidedRefusal) {
       console.error(`publish-shorts: ${guidedRefusal} — nada publicado`);

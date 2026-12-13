@@ -147,6 +147,7 @@ import { publishConfirmArgs, publishConfirmSuffix } from "./lib/diaria/publish-c
 import { CORTE_YT_COMMENT_STATE_FILE, CorteYoutubeCommentStateError, runCorteYoutubeCommentStep, type CorteYoutubeCommentDeps } from "./lib/diaria/corte-youtube-comment.ts";
 import { attemptYouTubeComment, deliverYouTubeCommentNotice, type CommentAttempt } from "./lib/diaria/youtube-comment.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, YOUTUBE_STATE_REREAD_WARNING } from "./lib/diaria/youtube-upload.ts";
+import { CORTE_COVER_REJECTED_WARNING } from "./lib/diaria/corte-first-frame-cover.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
 // Só tipo: importar o publish-shorts em runtime carregaria o .env no import.
 import type { ShortsPlanItem } from "./publish-shorts.ts";
@@ -223,7 +224,14 @@ export type CorteTimerAlarmKey =
    * Reel casou, ou a leitura da conta falhou): pode ter saído com outra legenda,
    * ou não saiu.
    */
-  | "guided-unregistered";
+  | "guided-unregistered"
+  /**
+   * #15478: o post saiu e está registrado, mas a capa do 1º frame do corte foi
+   * recusada no envio (o JPEG não tem o sha256 do sidecar: trocado à mão depois
+   * da geração, fora da impressão digital do "pode publicar") e o destino saiu
+   * com o frame automático. Sem retry: o destino está registrado.
+   */
+  | "cover-rejected";
 
 /** O post pode estar (ou está) no ar: `acao`, e o corpo nunca manda publicar de novo. */
 const MAYBE_PUBLISHED_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set([
@@ -253,7 +261,8 @@ const RETRY_KEYS: ReadonlySet<CorteTimerAlarmKey> = new Set(["missing-video", "c
 
 export function corteAlarmSeverity(key: CorteTimerAlarmKey): NotifySeverity {
   // #11912: autorização derrubada ou com destino desconhecido é decisão pendente do editor, não falha: urgência normal.
-  return MAYBE_PUBLISHED_KEYS.has(key) || key === "revoked" || key === "unknown-destination" ? "acao" : "urgente";
+  // #15478: capa recusada é aviso sobre um post já no ar (com o frame automático), não falha de envio.
+  return MAYBE_PUBLISHED_KEYS.has(key) || key === "revoked" || key === "unknown-destination" || key === "cover-rejected" ? "acao" : "urgente";
 }
 
 /** Destinos do timer que o config liga (#11911: a mesma lista que a vigia dos timers da edição usa). */
@@ -555,6 +564,11 @@ export function interpretCorteTimerOutput(exitCode: number | null, stdout: strin
         if (notPublic !== undefined) {
           return { destination, kind: "alarm", key: "published-not-public", detail: `o Short foi enviado e registrado (${where}), mas a releitura não o achou público: ${String(notPublic)}` };
         }
+        // #15478: a capa do 1º frame foi recusada (sha256 fora do sidecar): o post saiu com o frame automático, nunca `done` em silêncio.
+        const coverRejected = (result.warnings ?? []).find((w: unknown) => String(w).startsWith(CORTE_COVER_REJECTED_WARNING));
+        if (coverRejected !== undefined) {
+          return { destination, kind: "alarm", key: "cover-rejected", detail: `publicado (${e.status} ${where}) com o frame automático: ${String(coverRejected)}` };
+        }
         return { destination, kind: "done", detail: `${result.alreadyRegistered ? "já registrado" : "publicado"}: ${e.status} ${where}` };
       }
       if (e) return { destination, kind: "alarm", key: "published-unregistered", detail: `o post SAIU (${where}), mas o registro não foi gravado: ${result.error ?? "?"}` };
@@ -701,6 +715,17 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
       ...(spec.youtube_comment ? ["- O comentário do Short só sai depois de o vídeo ficar público: o timer segue tentando por 3 h depois do horário e avisa se esgotar; passado isso, comente à mão."] : []),
     );
     subject = `[diar.ia.br] Corte "${spec.slug}": o Short subiu, mas não está público (${key})`;
+    return { subject, body: lines.join("\n") };
+  }
+  if (key === "cover-rejected") {
+    lines.push(
+      "O post saiu pelo timer e está no registro do corte, mas a capa do 1º frame foi recusada no envio: o JPEG no disco não é o que o publish-shorts gerou (sha256 diferente do sidecar `_internal/04-youtube-short-capa.first-frame.json`). O destino saiu com o frame automático. O timer não tenta de novo e NÃO é para postar de novo.",
+      "A capa trocada à mão fica fora da impressão digital do \"pode publicar\" (#11912), por isso o envio não a usa.",
+      "O que fazer:",
+      "- Se o frame automático serve: nada.",
+      `- Se a capa importa: troque a capa do post na plataforma, à mão. Para os próximos cortes, a capa própria entra com \`${base} --cover JPG\` antes do --publish (vira capa manual e entra no "pode publicar").`,
+    );
+    subject = `[diar.ia.br] Corte "${spec.slug}": ${destination} saiu sem a capa (capa do 1º frame recusada)`;
     return { subject, body: lines.join("\n") };
   }
   if (key === "comment-state-unreadable") {
@@ -1325,7 +1350,8 @@ async function runCortePublishDecided(dir: string, dryRun: boolean, deps: CorteT
         }
       }
       const delivered = await alarm(dir, spec, o.destination, o.key, o.detail, variant);
-      if (!delivered || o.key !== "late") failed = true;
+      // #15478: a capa recusada acompanha um post que saiu: alarma, mas a rodada não falhou.
+      if (!delivered || (o.key !== "late" && o.key !== "cover-rejected")) failed = true;
     }
     return failed ? 1 : 0;
   } finally {

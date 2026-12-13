@@ -189,14 +189,14 @@ describe("#15451 Reel agendado à mão no passo guiado", () => {
   it("o --publish com o Reel ainda agendado à mão recusa troca de vídeo e republicar depois do --cancel; mesmo vídeo passa", () => {
     const spec = { ...SPEC, instagram_guided_scheduled: GUIDED };
     const dests = ["facebook:diaria", "instagram"];
-    assert.equal(corteGuidedSchedulePublishRefusal({ spec, destinations: dests, instagramVideoSha256: SHA_V1 }), null);
-    assert.match(corteGuidedSchedulePublishRefusal({ spec, destinations: dests, instagramVideoSha256: SHA_V2 }) ?? "", /não é o que foi agendado à mão.*instagram=unscheduled/);
+    assert.equal(corteGuidedSchedulePublishRefusal({ spec, destinations: dests, instagramVideoSha256: SHA_V1, entries: [] }), null);
+    assert.match(corteGuidedSchedulePublishRefusal({ spec, destinations: dests, instagramVideoSha256: SHA_V2, entries: [] }) ?? "", /não é o que foi agendado à mão.*instagram=unscheduled/);
     const cancelled = { ...spec, cancelled_at: "2026-12-12T14:00:00.000Z" };
-    assert.match(corteGuidedSchedulePublishRefusal({ spec: cancelled, destinations: dests, instagramVideoSha256: SHA_V1 }) ?? "", /foi cancelado/);
+    assert.match(corteGuidedSchedulePublishRefusal({ spec: cancelled, destinations: dests, instagramVideoSha256: SHA_V1, entries: [] }) ?? "", /foi cancelado/);
     // Sem o Instagram na rodada (--only), nada a recusar.
-    assert.equal(corteGuidedSchedulePublishRefusal({ spec: cancelled, destinations: ["facebook:diaria"], instagramVideoSha256: SHA_V2 }), null);
+    assert.equal(corteGuidedSchedulePublishRefusal({ spec: cancelled, destinations: ["facebook:diaria"], instagramVideoSha256: SHA_V2, entries: [] }), null);
     // Marca sem sha: não dá para saber se é o mesmo vídeo, recusa.
-    assert.match(corteGuidedSchedulePublishRefusal({ spec: { ...SPEC, instagram_guided_scheduled: { ...GUIDED, video_sha256: null } }, destinations: dests, instagramVideoSha256: SHA_V1 }) ?? "", /não tem o sha/);
+    assert.match(corteGuidedSchedulePublishRefusal({ spec: { ...SPEC, instagram_guided_scheduled: { ...GUIDED, video_sha256: null } }, destinations: dests, instagramVideoSha256: SHA_V1, entries: [] }) ?? "", /não tem o sha/);
   });
 
   it("o passo guiado do plano já diz para gravar a marca, e a conta sai como @usuario", () => {

@@ -306,7 +306,17 @@ export interface FirstFrameCoverRead {
 export interface CorteFirstFrameCovers {
   origin: CorteCoverOrigin;
   covers: Record<string, FirstFrameCoverRead>;
+  /**
+   * #15478: chave do sidecar → motivo, para a capa do 1º frame RECUSADA no envio
+   * (o JPEG no disco não tem o sha256 do sidecar: trocado à mão depois da
+   * geração, ou ilegível). O destino sai com o frame automático; o motivo vira
+   * aviso no resultado do destino e alarme do timer do corte, nunca silêncio.
+   */
+  rejected?: Record<string, string>;
 }
+
+/** #15478: prefixo do aviso no resultado do destino cuja capa do 1º frame foi recusada (o timer do corte o lê). */
+export const CORTE_COVER_REJECTED_WARNING = "capa do 1º frame recusada (#15478)";
 
 /**
  * Lê as capas do 1º frame do corte para o envio. Só valem as do sidecar cujo
@@ -316,6 +326,7 @@ export function readCorteFirstFrameCovers(dir: string, defaultCoverBytes: Buffer
   const sidecar = readSidecar(dir);
   const origin = corteCoverOrigin(defaultCoverBytes && defaultCoverBytes.length ? sha256Hex(defaultCoverBytes) : null, sidecar);
   const covers: Record<string, FirstFrameCoverRead> = {};
+  const rejected: Record<string, string> = {};
   if (origin === "manual" || !sidecar) return { origin, covers };
   for (const [key, e] of Object.entries(sidecar.covers)) {
     const path = join(dir, e.file);
@@ -323,15 +334,31 @@ export function readCorteFirstFrameCovers(dir: string, defaultCoverBytes: Buffer
       if (!existsSync(path)) continue;
       const bytes = readFileSync(path);
       if (sha256Hex(bytes) !== e.cover_sha256) {
-        log(`[aviso] capa do 1º frame de ${key} (${path}) não é a registrada no sidecar; ${key} sai com o frame automático (#15442)`);
+        // #15478: capa trocada à mão depois da geração (fora da impressão digital do "pode publicar"): recusada, com alarme.
+        rejected[key] = `${path} não tem o sha256 registrado no sidecar (trocada à mão depois da geração?): sai o frame automático; para usar uma capa própria, --cover`;
+        log(`[aviso] capa do 1º frame de ${key} (${path}) não é a registrada no sidecar; ${key} sai com o frame automático (#15442, #15478)`);
         continue;
       }
       covers[key] = { path, bytes, video_sha256: e.video_sha256 };
     } catch (e2) {
-      log(`[aviso] capa do 1º frame de ${key} ilegível (${(e2 as Error).message}); sai o frame automático (#15442)`);
+      rejected[key] = `${path} ilegível (${(e2 as Error).message}): sai o frame automático`;
+      log(`[aviso] capa do 1º frame de ${key} ilegível (${(e2 as Error).message}); sai o frame automático (#15442, #15478)`);
     }
   }
-  return { origin, covers };
+  return Object.keys(rejected).length ? { origin, covers, rejected } : { origin, covers };
+}
+
+/**
+ * Pure (#15478): o aviso do destino cuja capa do 1º frame foi recusada no
+ * envio (`rejected` de `readCorteFirstFrameCovers`), ou `null`. A chave é a
+ * mesma de `firstFrameCoverForDestination`: a do próprio destino com vídeo
+ * próprio, senão `default`. Capa manual: nunca (o 1º frame não vale).
+ */
+export function corteCoverRejectedWarning(covers: CorteFirstFrameCovers | null, input: { destination: string; ownVideo: boolean }): string | null {
+  if (!covers || covers.origin === "manual") return null;
+  const key = input.ownVideo ? input.destination : FIRST_FRAME_DEFAULT_KEY;
+  const why = covers.rejected?.[key];
+  return why === undefined ? null : `${CORTE_COVER_REJECTED_WARNING}: ${why}`;
 }
 
 /**
