@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { checkSessionClose, worktreeArgs } from "../scripts/session-close-check.ts";
+import { branchAtSessionStart, checkSessionClose, worktreeArgs } from "../scripts/session-close-check.ts";
 import type { SessionRecord } from "../scripts/lib/session-registry.ts";
 import { captureDirtySnapshot } from "../.claude/hooks/lib/session-dirty-snapshot.mjs";
 
@@ -369,21 +369,86 @@ describe("#12307 session-close-check lista PRs pela REST, não pelo gh pr list (
 });
 
 describe("#15437 PR da branch trocada por outra sessão no checkout compartilhado", () => {
-  const prOf = (branch: string) => (cmd: string, args: string[]): string => {
+  // Session started 2026-10-29T00:00:00Z = 1793232000 s. Reflog lines are newest first.
+  const AFTER = 1793235600; // 1h after the start
+  const BEFORE = 1793228400; // 1h before the start
+  const prOf = (branch: string, reflog = "") => (cmd: string, args: string[]): string => {
     if (cmd === "git" && args[0] === "branch") return `${branch}\n`;
+    if (cmd === "git" && args[0] === "reflog") return reflog;
     if (cmd === "gh" && args[1] !== "--paginate") return JSON.stringify([{ number: 15423, url: "u", headRefName: branch }]);
     return cmd === "gh" ? "" : clean(cmd, args);
   };
   const withMain: SessionRecord = { ...session, worktrees: [{ path: "/repo" }] };
-  it("HEAD do principal em branch que não é a da sessão: PR vai pra foreign e não bloqueia", () => {
-    const result = checkSessionClose("/repo", withMain, [], prOf("site/produto-x"));
+  const peerSwitch = `HEAD@{${AFTER}}\tcheckout: moving from feature/own to site/produto-x\n`
+    + `HEAD@{${BEFORE}}\tcheckout: moving from master to feature/own\n`;
+  it("HEAD do principal trocado depois do início da sessão: PR vai pra foreign e não bloqueia", () => {
+    const result = checkSessionClose("/repo", withMain, [], prOf("site/produto-x", peerSwitch));
     assert.ok(!result.pending.some(p => p.startsWith("PR aberta")), result.pending.join("\n"));
     assert.ok(result.foreign.some(f => f.includes("#15423") && f.includes("site/produto-x")), result.foreign.join("\n"));
   });
-  it("PR da branch registrada da própria sessão continua bloqueando", () => {
-    const result = checkSessionClose("/repo", withMain, [], prOf("feature/own"));
+  it("PR da branch em que o principal já estava no início da sessão continua bloqueando", () => {
+    const result = checkSessionClose("/repo", withMain, [], prOf("feature/own", peerSwitch.split("\n")[1]));
     assert.ok(result.pending.some(p => p.startsWith("PR aberta: #15423")), result.pending.join("\n"));
     assert.deepEqual(result.foreign, []);
+  });
+  it("#15507: o beacon regravou record.branch com a branch do peer antes do check, e a PR segue foreign", () => {
+    // The real flow: session-beacon.mjs runs on the PreToolUse of the very Bash call that runs this check and
+    // writes `branch: readCurrentBranch(cwd)`, so `record.branch` equals the peer's branch here.
+    const rewritten: SessionRecord = { ...withMain, branch: "site/produto-x" };
+    const result = checkSessionClose("/repo", rewritten, [], prOf("site/produto-x", peerSwitch));
+    assert.ok(!result.pending.some(p => p.startsWith("PR aberta")), result.pending.join("\n"));
+    assert.ok(result.foreign.some(f => f.includes("#15423")), result.foreign.join("\n"));
+  });
+  it("falha ao ler o reflog: PR fica pendente (lado conservador) e vira aviso", () => {
+    const result = checkSessionClose("/repo", withMain, [], (cmd, args) => {
+      if (args[0] === "reflog") throw new Error("boom");
+      return prOf("site/produto-x")(cmd, args);
+    });
+    assert.ok(result.pending.some(p => p.startsWith("PR aberta: #15423")), result.pending.join("\n"));
+    assert.ok(result.warnings.some(w => w.includes("reflog")), result.warnings.join("\n"));
+  });
+  it("worktree próprio (fora do principal) nunca lê o reflog nem marca foreign", () => {
+    const calls: string[] = [];
+    const result = checkSessionClose("/repo", session, [], (cmd, args) => {
+      calls.push(args[0]);
+      return prOf("feature/other", peerSwitch)(cmd, args);
+    });
+    assert.ok(!calls.includes("reflog"));
+    assert.deepEqual(result.foreign, []);
+  });
+});
+
+describe("#15507 branchAtSessionStart", () => {
+  const start = Date.parse("2026-10-29T00:00:00Z");
+  const s = start / 1000;
+  it("sem checkout depois do início: a branch atual é a do início", () => {
+    assert.equal(branchAtSessionStart(`HEAD@{${s - 10}}\tcheckout: moving from a to cur\n`, start, "cur"), "cur");
+    assert.equal(branchAtSessionStart("", start, "cur"), "cur");
+  });
+  it("usa o 'from' do checkout mais antigo depois do início, ignorando commit/reset", () => {
+    const reflog = [
+      `HEAD@{${s + 30}}\tcheckout: moving from b to c`,
+      `HEAD@{${s + 20}}\tcommit: x`,
+      `HEAD@{${s + 10}}\tcheckout: moving from a to b`,
+      `HEAD@{${s - 10}}\tcheckout: moving from z to a`,
+    ].join("\n");
+    assert.equal(branchAtSessionStart(reflog, start, "c"), "a");
+  });
+  it("início desconhecido não muda nada", () => {
+    assert.equal(branchAtSessionStart(`HEAD@{${s + 10}}\tcheckout: moving from a to b`, NaN, "b"), "b");
+  });
+  it("lê o formato real do git reflog", () => {
+    const dir = mkdtempSync(join(tmpdir(), "close-check-reflog-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+      git("init", "-q", "-b", "main");
+      git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init");
+      const before = Date.now() - 5_000;
+      git("checkout", "-q", "-b", "feat-x");
+      const reflog = git("reflog", "show", "--date=unix", "--format=%gd%x09%gs", "HEAD");
+      assert.equal(branchAtSessionStart(reflog, before, "feat-x"), "main", reflog);
+      assert.equal(branchAtSessionStart(reflog, Date.now() + 60_000, "feat-x"), "feat-x");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 
