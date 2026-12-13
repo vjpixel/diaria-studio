@@ -16,6 +16,10 @@
  *   --sem-equipe     não exclui a equipe
  *   --out PATH       default: data/aula-delegue/ads.json
  *
+ * Conta de anúncios: `META_ADS_AD_ACCOUNT_ID` no ambiente, depois
+ * `FB_AD_ACCOUNT_ID` (nome antigo) e, sem as duas, a conta do painel
+ * (`contaMetaDaAula`, #15427).
+ *
  * Exit: 0 ok; 1 erro; 2 argumento inválido.
  */
 
@@ -31,6 +35,7 @@ import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "../lib/meta-p
 import {
   DEFAULTS,
   atribuirPagos,
+  contaMetaDaAula,
   ehMediumPago,
   parseAdsColetaArgs,
   parseAulaDelegueConfig,
@@ -40,7 +45,7 @@ import {
   type InscricaoPaga,
   verificarColetaKit,
 } from "../lib/aula-delegue.ts";
-import { envObrigatoria, graphList } from "./meta-graph.ts";
+import { graphList } from "./meta-graph.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -85,7 +90,8 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const outPath = resolve(root, args.out ?? DEFAULTS.adsJson);
   const equipe = loadEquipe(args, root);
 
-  const conta = `act_${envObrigatoria("FB_AD_ACCOUNT_ID").replace(/^act_/, "")}`;
+  const { conta, origem } = contaMetaDaAula(process.env);
+  process.stderr.write(`[aula-delegue/ads-coleta] conta ${conta} (${origem})\n`);
   const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
   const ads = await graphList(`${conta}/ads`, {
     fields: "id,name,status,effective_status,adset{id,name,status,daily_budget},campaign{id,status,daily_budget}",

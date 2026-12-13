@@ -37,7 +37,6 @@ import {
   parseOrcamentoArgs,
   parsePausarArgs,
   pct,
-  poissonCdf,
   poissonInterval85,
   ranquearAnuncio,
   renderInscritosHtml,
@@ -46,6 +45,7 @@ import {
   wilson85,
   type AdLido,
 } from "../scripts/lib/aula-delegue.ts";
+import { poissonCdf } from "../scripts/lib/anuncios-ranking.ts";
 import { parseAtualizarArgs } from "../scripts/aula-delegue/atualizar.ts";
 import type { InscritosPayload } from "../scripts/lib/kit-cursos-inscritos.ts";
 
@@ -80,9 +80,10 @@ describe("#15346 Wilson 85%", () => {
   });
 
   it("15 cliques em 1000 impressões", () => {
+    // z exato de 85% (1,43953, o do painel, #15427), não o 1,44 arredondado.
     const [lo, hi] = wilson85(15, 1000);
-    close(lo, 0.0103839, 1e-6);
-    close(hi, 0.0216233, 1e-6);
+    close(lo, 0.0103851, 1e-6);
+    close(hi, 0.0216208, 1e-6);
   });
 
   it("fica dentro de [0, 1] nos extremos", () => {
@@ -131,7 +132,7 @@ describe("#15346 cortes e grupos", () => {
   it("CTR e Wilson vêm dos posicionamentos principais; rótulo sobrepõe o nome", () => {
     const r = ranquearAnuncio(ad({ id: "77", nP: 1000, cP: 15 }), { "77": "AD77 · Rótulo" });
     assert.equal(r.ctr, 0.015);
-    close(r.lo, 0.0103839, 1e-6);
+    close(r.lo, 0.0103851, 1e-6);
     assert.equal(r.rot, "AD77 · Rótulo");
   });
 
