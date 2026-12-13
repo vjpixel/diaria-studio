@@ -481,9 +481,21 @@ export function parseSemanalFrioPauseState(raw: string | null): SemanalFrioPause
  * `paused: false` sem `broadcast_id` faz a vigia repausar na rodada seguinte
  * pelo mesmo broadcast.
  */
-export function buildSemanalFrioVigiaAlarmBody(reasons: readonly string[], broadcastId: number | undefined): string {
+export function buildSemanalFrioVigiaAlarmBody(
+  reasons: readonly string[],
+  broadcastId: number | undefined,
+  acknowledgedBroadcastId?: number,
+): string {
   const resume =
-    broadcastId !== undefined
+    broadcastId === undefined && acknowledgedBroadcastId !== undefined
+      ? // #15509 — pausa pela queda no Gmail com a semanal madura já reconhecida:
+        // retomar sem o ack faria a rodada seguinte medir essa semanal de novo.
+        "Pra retomar depois de investigar: gravar " +
+        `\`{"paused": false, "acknowledged_broadcast_id": ${acknowledgedBroadcastId}}\` ` +
+        `(a semanal ${acknowledgedBroadcastId} já tinha a reclamação avaliada na retomada anterior). Esta pausa não veio ` +
+        "da reclamação de uma semanal (veio da queda no Gmail): se a queda seguir, a rodada seguinte repausa. " +
+        `Gravar só \`{"paused": false}\` perde o ack e a vigia volta a medir a semanal ${acknowledgedBroadcastId}.`
+      : broadcastId !== undefined
       ? "Pra retomar depois de investigar: gravar " +
         `\`{"paused": false, "acknowledged_broadcast_id": ${broadcastId}}\` ` +
         `(a semanal ${broadcastId} é a que a vigia mediu). A vigia deixa de pausar pela reclamação dessa semanal ` +
