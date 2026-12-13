@@ -254,8 +254,29 @@ logadas no mesmo Chrome:
    Compartilhar na hora.
 6. Conferir em `instagram.com/scheduled_content/` (visão semanal; "Próxima
    semana" para datas seguintes).
+7. Só quando programou (passo 5, Programar; no Compartilhar na hora não há
+   marca): registrar o agendamento à mão no corte (#15459, #15451):
 
-Não há `--mark` manual: o timer registra sozinho depois do horário (#15411).
+   ```bash
+   npx tsx scripts/publish-shorts.ts --corte {slug} --mark instagram=scheduled [--scheduled-at ISO]
+   ```
+
+   Sem `--scheduled-at` vale o horário do corte (premissa registrada). A marca
+   vai para o `corte.json` (não para o registro do vertical, senão o timer acha
+   o destino feito e para de registrar o Reel). Com ela de pé, `--cancel` e
+   `--reschedule` listam o Reel como passo **manual** ("excluir/reagendar em
+   instagram.com/scheduled_content/ na conta @X"), saem com exit 1 e
+   `manual_pending` enquanto a marca existir, e o `--publish` recusa levar o
+   Instagram enquanto ela existir (salvo re-execução com o mesmo vídeo, sem
+   cancelamento e com o sha na marca). Depois de **excluir** à mão (cancel),
+   tirar a marca com `--mark instagram=unscheduled`; depois de **reagendar** à
+   mão, regravá-la com `--mark instagram=scheduled --scheduled-at {novo ISO}`
+   (nunca `unscheduled`: o Reel segue programado e um 2º publish passaria). Sem
+   a marca o script não vê o Reel programado à mão e o `--cancel` não o lista.
+
+Não há `--mark instagram=URL` depois do Share: o timer registra o Reel sozinho
+depois do horário (#15411). A marca `scheduled` do passo 7 é outra coisa: só
+sinaliza o agendamento à mão.
 O `Diaria-Shorts-Cortes` lê as mídias da conta autora e grava o único Reel
 com a legenda do corte a até 90 min do horário. Sem Reel 3 h depois, ou com
 mais de um candidato, ele alarma o editor com os candidatos, e aí o registro
