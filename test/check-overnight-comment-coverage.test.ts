@@ -9,6 +9,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { formatRouteIssueMarker } from "../scripts/lib/issue-route.ts";
 import {
   checkCoverage,
   checkLabelCoverage,
@@ -16,6 +17,7 @@ import {
   deriveLabelCandidates,
   hasOvernightComment,
   isRefsNotClosesBody,
+  isRouteIssueReasonComment,
   isScheduledByWaitUntil,
   requiredLabelForMotivo,
   sessionKindFromPlanPath,
@@ -65,6 +67,20 @@ describe("hasOvernightComment", () => {
 
   it("false quando nenhum comentário contém 'overnight'", () => {
     assert.equal(hasOvernightComment([{ body: "comentário do editor" }, { body: null }]), false);
+  });
+
+  it("#15500: comentário do route-issue com motivo cobre (qualquer kind)", () => {
+    const body = formatRouteIssueMarker("develop") + "\n\nRoteado para **develop** — exige o editor presente";
+    assert.equal(hasOvernightComment([{ body }]), true);
+    assert.equal(hasOvernightComment([{ body }], "overnight"), true);
+    assert.equal(isRouteIssueReasonComment(body), true);
+  });
+
+  it("#15500: route-issue sem motivo (ou sem marcador no início) não cobre", () => {
+    const semMotivo = formatRouteIssueMarker("develop") + "\n\nRoteado para **develop**.";
+    assert.equal(hasOvernightComment([{ body: semMotivo }], "overnight"), false);
+    const semMarcador = "Roteado para **develop** — motivo";
+    assert.equal(hasOvernightComment([{ body: semMarcador }], "overnight"), false);
   });
 
   it("array vazio → false", () => {

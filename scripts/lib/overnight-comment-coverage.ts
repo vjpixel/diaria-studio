@@ -84,6 +84,7 @@
  */
 
 import { parseWaitUntil, type ExecTrack } from "./issue-exec-track.ts";
+import { parseRouteIssueMarkerAtStart } from "./issue-route.ts";
 
 // Record exaustivo: um novo ExecTrack exige decisão explícita neste gate.
 const OUTSIDE_ROUND_TRACKS = {
@@ -238,7 +239,21 @@ export function hasOvernightComment(
   kind?: CoverageSessionKind,
 ): boolean {
   const token = kind ? KIND_TOKENS[kind] : /(overnight|(diaria-)?develop|(diaria-)?continuo)/i;
-  return comments.some((c) => typeof c.body === "string" && token.test(c.body));
+  return comments.some(
+    (c) => typeof c.body === "string" && (token.test(c.body) || isRouteIssueReasonComment(c.body)),
+  );
+}
+
+/**
+ * #15500: comentário postado por `route-issue.ts` — abre com o marcador
+ * `<!-- route-issue: track=X -->` e traz o motivo (`Roteado para **X** — motivo`,
+ * só quando `--reason` foi passado). Cobre a issue sem exigir o token da sessão:
+ * o roteamento com motivo já É o comentário explicativo que o gate cobra.
+ * Sem motivo (`Roteado para **X**.`) não cobre.
+ */
+export function isRouteIssueReasonComment(body: string): boolean {
+  if (parseRouteIssueMarkerAtStart(body) === null) return false;
+  return /Roteado para \*\*[^*]+\*\* — \s*\S/.test(body);
 }
 
 /**
