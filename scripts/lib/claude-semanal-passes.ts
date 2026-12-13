@@ -98,11 +98,20 @@ export function claudeSemanalPassesStatus(draft: Record<string, unknown>): Claud
  * Pure: carimba o fim do humanizador. Zera a Clarice: ela roda depois, sobre
  * o texto humanizado.
  *
+ * No-op quando o humanizador já está carimbado sobre o texto atual (#15532):
+ * `humanizado_at` presente e `passes_texto_sha` igual ao hash do texto. É a
+ * retomada que repete o carimbo sem o humanizador ter mudado nada; zerar a
+ * Clarice ali faria ela rodar de novo à toa e, com ela fora do ar, o gate
+ * diria "Clarice não revisou" sobre um texto que ela já revisou. Se o
+ * humanizador mudou o texto, o hash difere e o carimbo zera a Clarice.
+ *
  * @pure
  */
 export function markClaudeSemanalHumanized(draft: Record<string, unknown>, now: Date): Record<string, unknown> {
+  const sha = claudeSemanalTextSha(draft);
+  if (typeof draft.humanizado_at === "string" && draft.passes_texto_sha === sha) return { ...draft };
   const { clarice_at: _c, clarice_indisponivel: _i, ...rest } = draft;
-  return { ...rest, humanizado_at: now.toISOString(), passes_texto_sha: claudeSemanalTextSha(draft) };
+  return { ...rest, humanizado_at: now.toISOString(), passes_texto_sha: sha };
 }
 
 /** Erro de ordem dos passes (Clarice antes do humanizador). */
