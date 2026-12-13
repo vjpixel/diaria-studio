@@ -105,6 +105,16 @@ export function formatReleaseComment(marker: GithubReleaseMarker): string {
   );
 }
 
+/**
+ * Comentário que É um claim ou release (o corpo abre com o marcador, como
+ * `formatClaimComment`/`formatReleaseComment` gravam). Usado por quem lê a
+ * thread procurando atividade humana e precisa ignorar o ciclo de claim das
+ * rodadas (#15511). Marcador citado no meio de um texto não conta.
+ */
+export function isClaimLifecycleComment(body: string | undefined | null): boolean {
+  return /^\s*<!--\s*diaria-claim(?:-release)?:/.test(body ?? "");
+}
+
 function parseFields(inner: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of inner.trim().split(/\s+/)) {

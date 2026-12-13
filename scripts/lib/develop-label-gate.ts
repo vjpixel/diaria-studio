@@ -159,6 +159,13 @@ export interface DevelopGateIssueState {
   number: number;
   labels: string[];
   body?: string;
+  /**
+   * `state` do `gh issue view --json state` (`OPEN`/`CLOSED`). Issue FECHADA
+   * sai da checagem (#15498): não entra em fila nem triagem nenhuma, então a
+   * label de máquina que ficou nela não faz o Develop crescer. Ausente ou
+   * ilegível → avalia as labels como antes (fail-closed).
+   */
+  state?: string;
 }
 
 export interface DevelopGateFinding {
@@ -175,6 +182,8 @@ export interface DevelopGateResult {
   cleared: number[];
   /** Issues com `develop_track_justificado` preenchido — passam, mas ficam visíveis. */
   justified: number[];
+  /** Issues já FECHADAS no GitHub — fora da checagem, sem exigir justificativa (#15498). */
+  closed: number[];
 }
 
 /**
@@ -234,6 +243,7 @@ export function checkDevelopLabelCleared(
   const findings: DevelopGateFinding[] = [];
   const cleared: number[] = [];
   const justified: number[] = [];
+  const closed: number[] = [];
 
   for (const issue of planIssues) {
     if (!isWorkFinished(issue)) continue;
@@ -245,6 +255,12 @@ export function checkDevelopLabelCleared(
     if (localNumberOfPlanEntry(issue) === null) continue;
     const state = byNumber.get(issue.number);
     if (!state) continue; // sem dado — nunca acusa por ausência
+    // #15498: issue fechada (o merge com `Closes`) não volta pra fila nenhuma,
+    // então a label `windows`/`develop-track` que ficou nela não é resíduo.
+    if (typeof state.state === "string" && state.state.trim().toUpperCase() === "CLOSED") {
+      closed.push(issue.number);
+      continue;
+    }
 
     const track: ExecTrack = classifyExecTrack({ labels: state.labels, body: state.body ?? "" });
     if (track !== "develop") {
@@ -269,5 +285,5 @@ export function checkDevelopLabelCleared(
     });
   }
 
-  return { ok: findings.length === 0, findings, cleared, justified };
+  return { ok: findings.length === 0, findings, cleared, justified, closed };
 }
