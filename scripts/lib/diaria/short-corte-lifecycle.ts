@@ -266,7 +266,7 @@ export async function executeCorteLifecycle(plan: CorteLifecyclePlan, entries: r
             bufferId: item.bufferId,
             tool: "edit_post",
             dueAt: plan.newAt!,
-            note: `a Buffer exige reenviar text + assets (+ metadata.tiktok) no edit_post: leia o post com get_post antes; depois registre com --mark ${item.destination}=buffer:${item.bufferId} --scheduled-at ${plan.newAt}`,
+            note: `no edit_post omita assets (mantém vídeo e capa; reenviado, substitui tudo); text e metadata.tiktok vão de novo: leia o post com get_post antes; depois registre com --mark ${item.destination}=buffer:${item.bufferId} --scheduled-at ${plan.newAt}`,
           },
       });
       continue;

@@ -22,7 +22,9 @@ export type BufferPrepResult = ShortsHandoffResult | ShortsFailedResult;
 export type ShortsBufferStep = { kind: "settled"; result: BufferPrepResult };
 
 /**
- * O que a skill passa pra Buffer `create_post`. `thumbnailOffset` (#11547, ms)
+ * O que a skill passa pra Buffer. `videoUrl` vai no `upload_asset`, e o
+ * `create_post` recebe o vídeo pelo id do asset, `{ video: { id } }` (#15520).
+ * `thumbnailOffset` (#11547, ms)
  * vai em `assets[0].video.metadata.thumbnailOffset`; ausente = a Buffer
  * escolhe o frame (ela não aceita imagem de capa em vídeo).
  */
