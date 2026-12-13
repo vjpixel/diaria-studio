@@ -69,6 +69,10 @@ describe("ENTITY_KEYWORD_PATTERNS x ENTITY_LOADERS", () => {
     assert.ok(ENTITY_EXCLUDED_EDITIONS["pl-2338"].includes("soberania-ia-pu-blica-nacional"));
   });
 
+  it("TSE exclui a edição de 01/12/2026 (falso positivo, #15537)", () => {
+    assert.ok(ENTITY_EXCLUDED_EDITIONS["tse"].includes("amodei-propoe-freio-legal-ao-ritmo-dos-modelos"));
+  });
+
   it("BODY_ONLY_COVERAGE_SLUGS só lista entidades reais", () => {
     for (const slug of BODY_ONLY_COVERAGE_SLUGS) assert.ok(slug in ENTITY_LOADERS, slug);
   });

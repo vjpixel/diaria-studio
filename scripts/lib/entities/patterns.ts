@@ -145,4 +145,12 @@ export const ENTITY_EXCLUDED_EDITIONS: Record<string, readonly string[]> = {
     // `pl-2338.ts` explica a ausência ao leitor (#8350).
     "soberania-ia-pu-blica-nacional",
   ],
+  tse: [
+    // 2026-12-01, "Amodei propõe freio legal ao ritmo dos modelos" — falso
+    // positivo do padrão: o match vem só de um item secundário de manchete
+    // ("Regras do TSE não barraram deepfakes na eleição, diz Lupa"), sem
+    // desenvolvimento próprio no corpo da edição. Decisão do editor
+    // (13/12/2026, #15537).
+    "amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+  ],
 };
