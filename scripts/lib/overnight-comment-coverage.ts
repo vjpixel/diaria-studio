@@ -253,7 +253,7 @@ export function hasOvernightComment(
  */
 export function isRouteIssueReasonComment(body: string): boolean {
   if (parseRouteIssueMarkerAtStart(body) === null) return false;
-  return /Roteado para \*\*[^*]+\*\* — \S/.test(body);
+  return /Roteado para \*\*[^*]+\*\* — \s*\S/.test(body);
 }
 
 /**
