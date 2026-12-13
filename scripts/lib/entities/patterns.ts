@@ -145,4 +145,13 @@ export const ENTITY_EXCLUDED_EDITIONS: Record<string, readonly string[]> = {
     // `pl-2338.ts` explica a ausência ao leitor (#8350).
     "soberania-ia-pu-blica-nacional",
   ],
+  tse: [
+    // 2026-12-01, "Amodei propõe freio legal ao ritmo dos modelos" — o match
+    // vem do destaque "Regras do TSE não barraram deepfakes na eleição, diz
+    // Lupa" (balanço final da VigIA). Excluído por decisão editorial do
+    // editor em 13/12/2026 (#15537, "falso positivo"); a revisão da PR
+    // #15544 apontou que o corpo traz cobertura própria, reconsiderar se
+    // o editor quiser incluir.
+    "amodei-propoe-freio-legal-ao-ritmo-dos-modelos",
+  ],
 };

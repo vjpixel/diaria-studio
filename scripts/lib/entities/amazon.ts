@@ -96,6 +96,14 @@ const MENTIONS: EntityContent["mentions"] = [
     summary:
       "A Amazon anunciou investimento adicional de US$ 5 bilhões na Anthropic e compromisso de mais de US$ 100 bilhões em despesas de AWS ao longo de uma década, incluindo acesso a múltiplos gigawatts de TPUs de próxima geração — a Anthropic ancora sua expansão de infraestrutura na nuvem da Amazon em vez de construir data centers próprios, reforçando o bloco Amazon-Anthropic frente à aliança Microsoft-OpenAI.",
   },
+  {
+    date: "2026-12-03",
+    headline: "Amazon lança Ergo, modelo aberto para programar com agentes",
+    editionUrl: "https://diar.ia.br/p/amazon-lanca-ergo-modelo-aberto-para-programar-com-agentes",
+    editionTitle: "Amazon lança Ergo, modelo aberto para programar com agentes",
+    summary:
+      "A Amazon lançou o Ergo, modelo de pesos abertos para programação e agentes, a US$ 1 por milhão de tokens de entrada e US$ 3 por milhão de saída no Amazon Bedrock, com os pesos também disponíveis no Hugging Face sob licença que permite uso comercial. Segundo a empresa, o modelo ficou em primeiro nos sete testes de programação entre os modelos abertos dos EUA (três deles internos), gera 400 tokens por segundo no Bedrock e funciona dentro de ferramentas como Claude Code, Codex e Kiro.",
+  },
 ];
 
 /** Nota de metodologia DERIVADA de `MENTIONS` — mesma disciplina de
@@ -121,7 +129,7 @@ export function getAmazonEntity(): EntityContent {
     faq: [
       {
         question: "Quantas vezes a Amazon apareceu na diar.ia.br?",
-        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)} — de um estudo sobre adoção de IA no Brasil até o compromisso de US$ 100 bilhões com a Anthropic.`,
+        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)} — de um estudo sobre adoção de IA no Brasil até o lançamento do Ergo, modelo aberto da própria Amazon.`,
       },
       {
         question: "A Amazon tem um hub temático dedicado na diar.ia.br?",
@@ -145,7 +153,7 @@ export function getAmazonEntity(): EntityContent {
       },
     ],
     publishedDate: "2026-08-14",
-    updatedDate: "2026-08-14",
+    updatedDate: "2026-12-03",
     methodologyNote: buildMethodologyNote(MENTIONS),
     footerNavUtm: entityFooterNavUtm("amazon"),
   };
