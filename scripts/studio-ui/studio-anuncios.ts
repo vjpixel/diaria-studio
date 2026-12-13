@@ -67,6 +67,8 @@ import {
 } from "../lib/anuncios-painel-core.ts";
 import { funilDoProduto, type FunilProduto, type SituacaoEtapa } from "../lib/anuncios-funil.ts";
 import { alertasDoProduto, type AlertaAnuncio } from "../lib/anuncios-alertas.ts";
+import { atribuicaoDoProduto, evolucaoDoProduto, ORIGENS_ORDEM, ROTULO_ORIGEM, type AtribuicaoProduto, type EvolucaoProduto } from "../lib/anuncios-atribuicao.ts";
+import { checksDeSaude, type CheckSaude } from "../lib/anuncios-saude.ts";
 import { corDoCtr, rankingDoProduto, type AnuncioRanqueado, type RankingProduto } from "../lib/anuncios-ranking.ts";
 import type { ProdutoAnuncio } from "../lib/anuncios-produtos-config.ts";
 import { brtDay } from "../lib/shared/hotmart-abandono.ts";
@@ -264,6 +266,29 @@ function renderAlertas(produto: ProdutoAnuncio, alertas: AlertaAnuncio[]): strin
   return `<article class="an-alertas-produto" data-produto="${escHtml(produto.id)}"><h3>${escHtml(produto.nome)}</h3>${corpo}</article>`;
 }
 
+function renderAtribuicao(a: AtribuicaoProduto): string {
+  const avisos = a.avisos.length ? `<ul class="an-avisos">${a.avisos.map((x) => `<li>${escHtml(x)}</li>`).join("")}</ul>` : "";
+  if (!a.porOrigem) return `<article class="an-atrib" data-produto="${escHtml(a.produto.id)}"><h3>${escHtml(a.produto.nome)}</h3>${avisos}</article>`;
+  const linhas = ORIGENS_ORDEM.map((o) => `<tr><td>${escHtml(ROTULO_ORIGEM[o])}</td><td>${INT.format(a.porOrigem![o])}</td></tr>`).join("");
+  const cmp = `<p>Compras que a Meta atribui: <strong>${a.comprasMeta === null ? "sem dado" : INT.format(a.comprasMeta)}</strong> · vendas com src=meta: <strong>${INT.format(a.vendasSrcMeta ?? 0)}</strong></p>`;
+  return `<article class="an-atrib" data-produto="${escHtml(a.produto.id)}"><h3>${escHtml(a.produto.nome)}</h3><div class="an-tabela"><table><thead><tr><th>Origem</th><th>Vendas</th></tr></thead><tbody>${linhas}<tr><td><strong>Total</strong></td><td><strong>${INT.format(a.total)}</strong></td></tr></tbody></table></div>${cmp}${avisos}</article>`;
+}
+
+function renderEvolucao(e: EvolucaoProduto): string {
+  const avisos = e.avisos.length ? `<ul class="an-avisos">${e.avisos.map((x) => `<li>${escHtml(x)}</li>`).join("")}</ul>` : "";
+  const corpo = e.dias.length
+    ? `<div class="an-tabela"><table><thead><tr><th>Dia</th><th>Gasto</th><th>Resultados</th><th>Custo por resultado</th><th>Marcas</th></tr></thead><tbody>${e.dias
+        .map((d) => `<tr><td>${escHtml(d.dia)}</td><td>${brl(d.gasto)}</td><td>${d.resultados === null ? "—" : INT.format(d.resultados)}</td><td>${brl(d.custoPorResultado)}</td><td>${escHtml(d.marcas.join(", "))}</td></tr>`)
+        .join("")}</tbody></table></div>`
+    : `<p class="hint">Sem dias no período.</p>`;
+  return `<article class="an-evolucao" data-produto="${escHtml(e.produto.id)}"><h3>${escHtml(e.produto.nome)}</h3>${corpo}${avisos}</article>`;
+}
+
+function renderSaude(checks: CheckSaude[]): string {
+  const rot = { ok: "ok", alerta: "atenção", nao_coletado: "ainda não coletado" } as const;
+  return `<ul class="an-saude">${checks.map((c) => `<li class="an-saude-${c.estado}" data-check="${escHtml(c.id)}"><strong>${escHtml(c.rotulo)}</strong>: ${rot[c.estado]}. ${escHtml(c.detalhe)}</li>`).join("")}</ul>`;
+}
+
 function renderLinhaRanking(a: AnuncioRanqueado, p: ProdutoAnuncio): string {
   const l = a.linha;
   const mini = l.miniatura ? `<img src="${escHtml(l.miniatura)}" alt="" width="48" height="48" loading="lazy" referrerpolicy="no-referrer" />` : "";
@@ -309,6 +334,8 @@ export interface AnunciosView {
   produto?: string | null;
   hoje: string;
   nota: string | null;
+  /** Ambiente só para a seção 8 checar PRESENÇA de credencial (nunca o valor). */
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -384,6 +411,24 @@ export function renderAnunciosHtml(v: AnunciosView): string {
           return intro + produtos.map((p) => renderAlertas(p, alertasDoProduto(p, snap, v.hoje))).join("");
         }),
       );
+      blocos.push(
+        secaoFailSoft("an-atribuicao", "Vendas reais e atribuição", () => {
+          const intro = `<p class="hint">Vendas da Hotmart por origem (src). A compra que a Meta atribui pode ter vindo de outro canal: escolha anúncio pelas vendas com src=meta.</p>`;
+          return intro + avisosDeSecao(snap, ["hotmart"]).map((a) => `<p class="alert-banner" role="alert">${escHtml(a)}</p>`).join("") + produtos.map((p) => renderAtribuicao(atribuicaoDoProduto(p, snap, v.periodo, v.hoje))).join("");
+        }),
+      );
+      blocos.push(
+        secaoFailSoft("an-evolucao", "Evolução diária", () => {
+          const intro = `<p class="hint">Gasto, resultados e custo por resultado por dia. As marcas do diário de anúncios ainda não entram; só o início do teste ativo.</p>`;
+          return intro + produtos.map((p) => renderEvolucao(evolucaoDoProduto(p, snap, v.periodo, v.hoje))).join("");
+        }),
+      );
+      blocos.push(
+        secaoFailSoft("an-saude", "Saúde da conta e da medição", () => {
+          const intro = `<p class="hint">Credenciais: só presença, nunca o valor. Checks marcados como ainda não coletados dependem de dados que a coleta não traz; sem alerta ali não quer dizer que está tudo certo.</p>`;
+          return intro + renderSaude(checksDeSaude(snap, v.env ?? {}));
+        }),
+      );
     }
   }
 
@@ -430,6 +475,9 @@ export function renderAnunciosHtml(v: AnunciosView): string {
     .an-alerta-acao { color: var(--status-danger); }
     .an-alerta-atencao { color: var(--status-warn); }
     .an-alerta-oportunidade { color: var(--status-ok); }
+    .an-saude { margin: 0.25rem 0; padding-left: 1.1rem; font-size: 0.9rem; }
+    .an-saude-alerta { color: var(--status-warn); }
+    .an-saude-nao_coletado { opacity: 0.75; }
     .an-grupo h4 { margin: 0.75rem 0 0.25rem; }
   </style>
 </head>
@@ -495,6 +543,7 @@ export async function buildAnunciosPage(opts: AnunciosPageOptions): Promise<stri
     produto: opts.produto ?? null,
     hoje,
     nota,
+    env: process.env,
   });
 }
 
