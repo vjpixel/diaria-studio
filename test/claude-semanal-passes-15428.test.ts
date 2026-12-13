@@ -93,11 +93,26 @@ describe("carimbos dos passes (#15428)", () => {
     assert.equal(claudeSemanalPassesStatus(ok).clarice_indisponivel, null);
   });
 
-  it("humanizador de novo zera a Clarice", () => {
+  it("humanizador de novo, que mudou o texto, zera a Clarice", () => {
     const c = markClaudeSemanalClarice(markClaudeSemanalHumanized(draft(), T0), T1);
-    const h2 = markClaudeSemanalHumanized(c, T1);
+    const h2 = markClaudeSemanalHumanized({ ...c, intro: "Intro da semana, humanizada de novo." }, T1);
     assert.equal(h2.clarice_at, undefined);
+    assert.equal(h2.humanizado_at, T1.toISOString());
     assert.deepEqual(claudeSemanalPassesStatus(h2).falta, ["clarice"]);
+  });
+
+  it("carimbo humanized repetido na retomada, sem texto novo, não apaga a Clarice (#15532)", () => {
+    const h = markClaudeSemanalHumanized(draft(), T0);
+    const c = markClaudeSemanalClarice({ ...h, intro: "Intro da semana, corrigida." }, T1);
+    const again = markClaudeSemanalHumanized(c, new Date("2026-12-12T16:00:00Z"));
+    assert.equal(again.clarice_at, T1.toISOString());
+    assert.equal(again.humanizado_at, T0.toISOString());
+    assert.deepEqual(claudeSemanalPassesStatus(again).falta, []);
+    // Clarice indisponível registrada também sobrevive ao carimbo repetido.
+    const ind = markClaudeSemanalClarice(h, T1, "MCP e REST fora");
+    const again2 = markClaudeSemanalHumanized(ind, T1);
+    assert.deepEqual(again2.clarice_indisponivel, ind.clarice_indisponivel);
+    assert.equal(claudeSemanalPassesStatus(again2).clarice_indisponivel, "MCP e REST fora");
   });
 });
 

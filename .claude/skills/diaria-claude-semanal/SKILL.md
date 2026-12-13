@@ -231,7 +231,7 @@ ajuste à mão) não vale: `texto_mudou: true` e os dois passes voltam a faltar.
    do `{"failure"}` do stdout); nunca seguir em silêncio.
 3. Carimbar cada passe logo que ele termina, com o arquivo já regravado:
    `npx tsx scripts/claude-semanal-passes.ts humanized --week {AAMMDD}` depois
-   do item 1 e `npx tsx scripts/claude-semanal-passes.ts clarice --week {AAMMDD}`
+   do item 1 (só quando ele rodou; repetido sem texto novo é no-op, #15532) e `npx tsx scripts/claude-semanal-passes.ts clarice --week {AAMMDD}`
    depois do item 2 (no exit 6, `clarice --week {AAMMDD} --indisponivel
    "<motivo>"`: o gate lê o motivo em `clarice_indisponivel` e a retomada
    tenta a Clarice de novo). Clarice sem o humanizador carimbado sai exit 2.
