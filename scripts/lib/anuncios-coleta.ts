@@ -40,7 +40,7 @@ import { HOTMART_VENDAS_PATH, type VendaRecord } from "./shared/hotmart-vendas.t
 import { parseRespostaVendas, planejarJanelas } from "./hotmart-vendas-espelho.ts";
 import { META_ADS_GRAPH_VERSION, metaGraphBase } from "./shared/meta-graph.ts";
 import { acaoGuardada, acoesConfiguradas } from "./anuncios-funil.ts";
-import { POSICIONAMENTOS_PRINCIPAIS } from "./anuncios-ranking.ts";
+import { EFFECTIVE_STATUS_TODOS, ehPosicionamentoPrincipal } from "./meta-posicionamentos.ts";
 import { ORIGENS_META } from "./anuncios-painel-core.ts";
 import { extractFormSubscriberUtm, type KitFormSubscriberReferrer } from "./kit-cursos-utm.ts";
 
@@ -243,8 +243,7 @@ export function agregarAnunciosMeta(
   for (const r of porPosicionamento) {
     const id = idTexto(r?.ad_id);
     if (!id) continue;
-    const pos = `${String(r.publisher_platform ?? "").toLowerCase()}:${String(r.platform_position ?? "").toLowerCase()}`;
-    if (!POSICIONAMENTOS_PRINCIPAIS.has(pos)) continue;
+    if (!ehPosicionamentoPrincipal(r.publisher_platform, r.platform_position)) continue;
     const atual = principais.get(id) ?? { impressoes: 0, cliques: 0 };
     atual.impressoes += numero(r.impressions);
     atual.cliques += numero(r.inline_link_clicks);
@@ -313,7 +312,14 @@ export async function coletarAnunciosMeta(
     "insights por posicionamento",
   );
   if (!porPos.ok) return porPos;
-  const anuncios = await buscarPaginasMeta(fonte, `${base}/ads?fields=id,effective_status,creative%7Bthumbnail_url%7D&limit=500`, "anúncios");
+  // Sem `effective_status` a listagem omite ARCHIVED/DELETED, que os insights
+  // trazem com gasto: o anúncio entraria com status nulo (#15508).
+  const status = encodeURIComponent(JSON.stringify(EFFECTIVE_STATUS_TODOS));
+  const anuncios = await buscarPaginasMeta(
+    fonte,
+    `${base}/ads?fields=id,effective_status,creative%7Bthumbnail_url%7D&effective_status=${status}&limit=500`,
+    "anúncios",
+  );
   if (!anuncios.ok) return anuncios;
   return { ok: true, dados: { de: periodo.de, ate: periodo.ate, linhas: agregarAnunciosMeta(totais.rows, porPos.rows, anuncios.rows, extras) } };
 }
