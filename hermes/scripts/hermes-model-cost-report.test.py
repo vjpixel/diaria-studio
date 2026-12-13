@@ -24,6 +24,8 @@ Cobre:
   8. #15493: o custo NULL chega cru ao `_is_leak` pelo caminho real
      (`collect()`/`collect_tick_composition()` sobre banco com linha de
      custo NULL, inclusive grupo misto NULL + 0), sem `or 0`/`COALESCE`.
+  9. #15497: grupo parcialmente NULL exibe/soma os custos conhecidos em
+     `custo_real` (o fail-closed do grupo NULL fica so no `_is_leak`).
 
 #6912 (01/09/2026): também cobre `collect_tick_composition` — o detector de
 degradação silenciosa POR TICK do job `continuo` (fallback local invisível
@@ -541,6 +543,53 @@ def main() -> int:
             ticks["semcusto"]["paid_fallback_calls"] == 2 and ticks["semcusto"]["other_calls"] == 0
             and ticks["zero"]["paid_fallback_calls"] == 0 and ticks["zero"]["other_calls"] == 2,
         )
+    # --- #15497: grupo parcialmente NULL exibe e soma os custos conhecidos ---
+    # O fail-closed do ACTUAL_COST_SQL (grupo inteiro NULL) vale so para o
+    # _is_leak; `custo_real` e o total do relatorio somam o que foi cobrado.
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(
+            "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, "
+            "api_call_count INTEGER, input_tokens INTEGER, output_tokens INTEGER, "
+            "actual_cost_usd REAL, estimated_cost_usd REAL, first_seen REAL)"
+        )
+        now = time.time()
+        paid = "anthropic/claude-sonnet-4"  # modelo pago qualquer (nao gratuito)
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?)",
+            [
+                # modelo pago: uma sessao cobrou 0,80, a outra veio sem custo
+                ("p-cobrou", paid, "openrouter", 1, 10, 10, 0.80, 0.80, now),
+                ("p-semcusto", paid, "openrouter", 1, 10, 10, None, 0.10, now),
+                # roteador gratuito misto: 0,30 cobrado + linha sem custo
+                ("f-cobrou", "openrouter/free", "openrouter", 1, 10, 10, 0.30, 0.0, now),
+                ("f-semcusto", "openrouter/free", "openrouter", 1, 10, 10, None, 0.0, now),
+            ],
+        )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            rows = mod.collect(days=1)
+        finally:
+            mod.STATE_DB = old_db
+        by_model = {r["modelo"]: r for r in rows}
+        assert_true(
+            "#15497: collect() — modelo pago com custo 0,80 + NULL exibe custo_real == 0.8",
+            by_model[paid]["custo_real"] == 0.8,
+        )
+        assert_true(
+            "#15497: collect() — roteador gratuito misto (0,30 + NULL) exibe 0.3 e segue vazamento_pago=True (fail-closed)",
+            by_model["openrouter/free"]["custo_real"] == 0.3
+            and by_model["openrouter/free"]["vazamento_pago"] is True,
+        )
+        assert_true(
+            "#15497: total real do relatorio soma os custos conhecidos (1.1)",
+            round(sum(r["custo_real"] for r in rows), 6) == 1.1,
+        )
+
     if FAILED:
         print(f"\n{FAILED} asserção(ões) falharam")
         return 1

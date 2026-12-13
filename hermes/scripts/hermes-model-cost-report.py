@@ -236,10 +236,16 @@ def _is_leak(model: str, provider: str, actual_cost: float | None = None,
 # para o roteador gratuito (FREE_ROUTER_MODELS). Antes, `SUM(COALESCE(..., 0))`
 # + `actual or 0` no chamador transformavam "custo desconhecido" em "custo 0"
 # e o ramo `actual_cost is None` do `_is_leak` nunca era exercitado.
+#
+# #15497: esse valor fail-closed serve SO ao `_is_leak`. Para exibicao e
+# totais (`custo_real`, total "real" do relatorio) vale KNOWN_COST_SQL, a soma
+# dos custos conhecidos: com o fail-closed, um grupo com 0,80 cobrado + uma
+# linha sem custo exibia $0 e sumia do total, subnotificando o gasto.
 ACTUAL_COST_SQL = (
     "CASE WHEN COUNT(u.actual_cost_usd) = COUNT(*) "
     "THEN SUM(u.actual_cost_usd) END"
 )
+KNOWN_COST_SQL = "SUM(u.actual_cost_usd)"
 
 
 def collect(days: int) -> list[dict]:
@@ -253,19 +259,20 @@ def collect(days: int) -> list[dict]:
                SUM(u.api_call_count),
                SUM(u.input_tokens),
                SUM(u.output_tokens),
+               {KNOWN_COST_SQL},
                {ACTUAL_COST_SQL},
                SUM(u.estimated_cost_usd)
           FROM session_model_usage u
          WHERE u.first_seen > ?
          GROUP BY dia, u.model, u.billing_provider
-         ORDER BY dia DESC, 8 DESC, 4 DESC
+         ORDER BY dia DESC, 9 DESC, 4 DESC
         """,
         (cutoff,),
     ).fetchall()
     con.close()
 
     out = []
-    for dia, model, prov, calls, tin, tout, actual, est in rows:
+    for dia, model, prov, calls, tin, tout, known, actual, est in rows:
         model = model or "?"
         out.append(
             {
@@ -275,7 +282,8 @@ def collect(days: int) -> list[dict]:
                 "chamadas": calls or 0,
                 "tokens_in": tin or 0,
                 "tokens_out": tout or 0,
-                "custo_real": round(actual or 0, 6),
+                # #15497: custos conhecidos do grupo, mesmo com linha sem custo.
+                "custo_real": round(known or 0, 6),
                 "custo_estimado": round(est or 0, 6),
                 # #15493: custo cru — None (custo nao informado) tem de chegar
                 # ao _is_leak para o fail-closed do roteador gratuito valer.

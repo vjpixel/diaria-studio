@@ -144,8 +144,10 @@ export interface KitFrioDeps {
    * Abre/reusa a issue de alarme da vigia (fail-soft no caller).
    * `broadcastId` = semanal cuja reclamação disparou a pausa (#15403), pra o
    * texto de retomada apontar o `acknowledged_broadcast_id` certo.
+   * `acknowledgedBroadcastId` = ack vigente que a pausa preservou (#15509),
+   * pra o texto de retomada mandar mantê-lo.
    */
-  raiseAlarm: (reasons: string[], broadcastId?: number) => void;
+  raiseAlarm: (reasons: string[], broadcastId?: number, acknowledgedBroadcastId?: number) => void;
   appendLog: (line: string) => void;
   /**
    * #11294 item 1 — cache por broadcast do engajamento já maduro
@@ -436,6 +438,10 @@ export async function runKitFrioSync(
               since: new Date(deps.nowMs).toISOString(),
               reasons: vigia.reasons,
               ...(complaintBroadcastId !== undefined ? { broadcast_id: complaintBroadcastId } : {}),
+              // #15509 — pausa por outro motivo (queda no Gmail) com a semanal
+              // madura já reconhecida: o ack vigente segue no arquivo novo, senão
+              // a retomada mede a mesma semanal de novo e repausa por ela.
+              ...(acknowledged !== undefined ? { acknowledged_broadcast_id: acknowledged } : {}),
             });
           } catch (e) {
             log(`ERRO: pausa da semanal NÃO gravada (${(e as Error).message}) — alarme segue mesmo assim.`);
@@ -443,7 +449,7 @@ export async function runKitFrioSync(
           }
         }
         try {
-          deps.raiseAlarm(alarmReasons, complaintBroadcastId);
+          deps.raiseAlarm(alarmReasons, complaintBroadcastId, acknowledged);
         } catch (e) {
           log(`aviso: issue de alarme da vigia não aberta (${(e as Error).message}).`);
         }
@@ -589,12 +595,12 @@ async function main(): Promise<void> {
       mkdirSync(dirname(DEFAULT_SEMANAL_FRIO_PAUSE_PATH), { recursive: true });
       writeFileSync(DEFAULT_SEMANAL_FRIO_PAUSE_PATH, JSON.stringify(s, null, 2) + "\n");
     },
-    raiseAlarm: (reasons, broadcastId) =>
+    raiseAlarm: (reasons, broadcastId, acknowledgedBroadcastId) =>
       raiseKitFrioAlarm({
         check: "kit-semanal-frio-vigia",
         fingerprintSuffix: "pausa",
         title: "Vigia da semanal de frio do Kit pausou o envio (#11221)",
-        body: buildSemanalFrioVigiaAlarmBody(reasons, broadcastId),
+        body: buildSemanalFrioVigiaAlarmBody(reasons, broadcastId, acknowledgedBroadcastId),
       }),
     appendLog: (line) => appendFileWithRetry(DEFAULT_KIT_FRIO_LOG_PATH, line),
   });
