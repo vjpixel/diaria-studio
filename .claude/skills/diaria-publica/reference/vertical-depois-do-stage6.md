@@ -36,7 +36,7 @@ Com o item `guided`, o `--publish` do Passo B3, depois de publicar os destinos d
 5. Colar a legenda do `caption` do item.
 6. **Add collaborators:** digitar `vjpixel` e escolher a conta na lista.
 7. **Share.** O processamento leva de 30 a 60 s depois do clique. A tela de "publicado" não é confirmação.
-8. **Confirmar pela API** (lê `/{ig-user}/media`, só leitura, e grava a entrada `instagram` em `06-shorts-published.json`):
+8. **Registrar o Reel.** Desde #15450 (#15411) o timer do 300 (`shorts-instagram-timer.ts`) registra sozinho o Reel guiado da edição, em `06-shorts-published.instagram-timer.json`: lê as mídias recentes da conta autora e grava o único Reel a até 90 min do horário do vertical cuja legenda começa pelo título do D1. Depois do Share, não rodar o `--confirm-instagram` por reflexo: relatar "o timer registra sozinho". O comando abaixo fica só para quando o timer alarma (`guided-unregistered`, 3 h sem achar o Reel, ou `guided-ambiguous`, dois ou mais candidatos, com a lista no e-mail) e como registro manual antes do horário se for postado como @vjpixel (item acima). Confirmar pela API (lê `/{ig-user}/media`, só leitura, e grava a entrada `instagram` em `06-shorts-published.json`):
 
    ```bash
    npx tsx scripts/publish-shorts.ts {AAMMDD} --confirm-instagram
