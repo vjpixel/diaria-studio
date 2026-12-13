@@ -129,7 +129,7 @@ export function getAmazonEntity(): EntityContent {
     faq: [
       {
         question: "Quantas vezes a Amazon apareceu na diar.ia.br?",
-        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)} — de um estudo sobre adoção de IA no Brasil até o compromisso de US$ 100 bilhões com a Anthropic.`,
+        answer: `${MENTIONS.length} vezes, entre ${formatMonthYear(MENTIONS[0].date)} e ${formatMonthYear(MENTIONS[MENTIONS.length - 1].date)} — de um estudo sobre adoção de IA no Brasil até o lançamento do Ergo, modelo aberto da própria Amazon.`,
       },
       {
         question: "A Amazon tem um hub temático dedicado na diar.ia.br?",
