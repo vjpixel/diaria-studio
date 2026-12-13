@@ -63,6 +63,16 @@
 // Erro ao analisar um comando não libera os seguintes; o que crashou bloqueia
 // se citar caminho protegido.
 //
+// #15541 (develop 261213): script no scratchpad que montava o alvo por
+// concatenação (`W + '15503/.claude/skills/...'`) rodado com `cd
+// .claude/worktrees`. Agora: (a) literal partido entre strings (`'.claude/' +
+// 'skills'`, pathlib `/ ".claude" / "skills"`) conta como citação; (b) cwd em
+// diretório temporário (scratchpad, `/tmp`) não é raiz de projeto, então
+// `cd <scratchpad> && node rep.cjs` lê o script; (c) caminho do Git Bash
+// (`/c/Users/...`) também é lido como `C:/Users/...`; (d) script fora do
+// projeto ILEGÍVEL rodado de `.claude/` ou `.claude/worktrees/` (pai dos
+// worktrees) bloqueia.
+//
 // LIMITES CONHECIDOS (aceitos): caminho montado em variável opaca
 // (`f=.claude/x; echo > "$f"` passa — `$f` não é resolvido), script de
 // interpretador do próprio repo com argumento posicional (`npx tsx
@@ -1066,6 +1076,10 @@ const PROTECTED_IN_TEXT_RES = [
   new RegExp(`['"]\\.claude['"]\\s*,\\s*['"](?:${CLAUDE_ENTRY_ALT})['"]`),
   /(?:^|[^A-Za-z0-9_.-])\.mcp\.json\b/,
   /(?:^|[^A-Za-z0-9_.-])\.git[\\/]+(?:hooks|config)\b/,
+  // #15541: caminho montado por concatenação de literais, com o `.claude` e a
+  // entrada em strings separadas (`W + '/.claude/' + 'skills/x'`,
+  // `".claude" + "/hooks"`), e o `/` do pathlib (`Path(w) / ".claude" / "skills"`).
+  new RegExp(`(?:^|[^A-Za-z0-9_.-])\\.claude[\\\\/]*['"\`]\\s*[+/]\\s*['"\`][\\\\/]*(?:${CLAUDE_ENTRY_ALT})(?![A-Za-z0-9_-])`),
 ];
 
 /** API de escrita em arquivo, por linguagem (reconhecida em qualquer uma). */
@@ -1160,7 +1174,9 @@ function isInside(dir, p) {
  * raízes cujos scripts NÃO são lidos (repo e worktree — script versionado
  * passa por review). `opts.readFile(path)`: lê um script fora dessas raízes
  * (`/tmp/fix.py`) e devolve o texto ou `null`; sem ele, script em arquivo é
- * opaco.
+ * opaco. `opts.exists(path)`: o caminho existe? Usado só para achar o `.git`
+ * de um clone dentro de diretório temporário (#15546), que volta a contar
+ * como raiz do projeto.
  */
 export function findProtectedPathWrite(command, opts = {}, depth = 0) {
   if (typeof command !== "string" || depth > 4) return null;
@@ -1261,7 +1277,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
         // argumento protegido basta, esteja o script onde estiver.
         const protArg = shOps.slice(1).find((a) => isProtectedPath(a, cwd));
         if (file && protArg) return found({ kind: `${head} script (argumento)`, path: protArg });
-        const text = file ? readOutsideScript(file, cwd, projectDirs, opts.readFile) : null;
+        const text = file ? readOutsideScript(file, cwd, projectDirs, opts) : null;
         if (text) scripts.push(text);
       }
     }
@@ -1281,19 +1297,27 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     // código não o cita. Bloqueia quando o código usa API de escrita (ou não
     // pôde ser lido); script que só lê o argumento passa. Script versionado
     // do repo segue opaco (passa por review), como o código dele.
-    if (scriptFile && scriptFile !== "-" && !insideProject(scriptFile, cwd, projectDirs)) {
+    if (scriptFile && scriptFile !== "-" && !insideProject(scriptFile, cwd, projectDirs, opts.exists)) {
       const after = args.slice(args.indexOf(scriptFile) + 1);
       const protArg = after.find((a) => isProtectedPath(a, cwd) || (a.includes("=") && isProtectedPath(a.slice(a.indexOf("=") + 1), cwd)));
       if (protArg) {
-        const text = readOutsideScript(scriptFile, cwd, projectDirs, opts.readFile);
+        const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
         if (text == null || WRITE_API_RES.some((re) => re.test(text))) {
           return found({ kind: `${head} script fora do projeto (argumento)`, path: protArg });
         }
       }
     }
     if (scriptFile && scriptFile !== "-") {
-      const text = readOutsideScript(scriptFile, cwd, projectDirs, opts.readFile);
+      const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
       if (text) sources.push(text);
+      // #15541: script fora do projeto que não deu para ler, rodado de um cwd
+      // de onde caminho relativo alcança o `.claude/` dos worktrees (o próprio
+      // `.claude/worktrees`, ou `.claude/`), ou de cwd já protegido. O código
+      // monta o alvo relativo a esse cwd (`W + '15503/.claude/skills/...'`) e
+      // não há como conferir: bloqueia. Fora desses cwds, ilegível segue opaco.
+      else if (!insideProject(scriptFile, cwd, projectDirs, opts.exists) && cwdReachesClaudeTree(cwd)) {
+        return found({ kind: `${head} script ilegível rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
+      }
     }
     if (sources.some((code) => codeWritesProtectedPath(code, cwd))) {
       return found({ kind: `${head} (código)`, path: protectedRefIn(sources) ?? cwd, source: INTERPRETER_CODE_SOURCE });
@@ -1392,29 +1416,104 @@ function protectedRefIn(sources) {
   return null;
 }
 
+/**
+ * Diretório temporário (scratchpad da sessão, `/tmp`, `%TEMP%`)? Cwd assim
+ * não é raiz de projeto (#15541): `cd <scratchpad> && node rep.cjs` tratava o
+ * script como versionado e não o lia.
+ */
+function isTempDir(dir) {
+  const d = `${normalizePosix(toPosix(dir))}/`;
+  return /\/scratchpad\//i.test(d) || /^\/(?:tmp|var\/tmp)\//.test(d) || /\/(?:AppData\/Local\/)?Temp\//i.test(d);
+}
+
+/**
+ * Cwd de onde um caminho relativo alcança o `.claude/` de outro checkout
+ * (#15541): o próprio `.claude/` ou `.claude/worktrees/` (pai dos worktrees),
+ * ou cwd já protegido. DENTRO de um worktree (`.claude/worktrees/X/...`) não
+ * conta: é o cwd normal dos subagentes.
+ */
+function cwdReachesClaudeTree(cwd) {
+  if (!cwd) return false;
+  if (isProtectedPath(".", cwd)) return true;
+  const segs = normalizePosix(toPosix(cwd)).split("/").filter(Boolean);
+  const idx = segs.lastIndexOf(".claude");
+  return idx !== -1 && idx >= segs.length - 2 && (segs[idx + 1] ?? "worktrees") === "worktrees";
+}
+
+/**
+ * Raiz de repositório git que contém `cwd` DENTRO do diretório temporário
+ * (#15546): o próprio cwd ou um ancestral abaixo do scratchpad/`/tmp`/`Temp`
+ * mais interno, com `.git` (diretório ou arquivo). É o clone do fallback de
+ * worktree disputado (`git clone` no scratchpad). O diretório temporário em
+ * si nunca conta, nem nada acima dele. `exists(path)` vem do hook; sem ele
+ * (testes puros, filtro do despachante) não há raiz.
+ */
+function tempGitRoot(cwd, exists) {
+  if (typeof exists !== "function") return null;
+  const norm = normalizePosix(toPosix(cwd));
+  const abs = norm.startsWith("/");
+  const segs = norm.split("/").filter(Boolean);
+  let tempIdx = -1;
+  segs.forEach((s, i) => {
+    if (/^(?:scratchpad|temp)$/i.test(s)) tempIdx = i;
+  });
+  if (tempIdx === -1 && abs && segs[0] === "tmp") tempIdx = 0;
+  if (tempIdx === -1 && abs && segs[0] === "var" && segs[1] === "tmp") tempIdx = 1;
+  if (tempIdx === -1) return null;
+  for (let i = segs.length; i > tempIdx + 1; i--) {
+    const dir = (abs ? "/" : "") + segs.slice(0, i).join("/");
+    for (const candidate of readCandidates(`${dir}/.git`)) {
+      try {
+        if (exists(candidate)) return dir;
+      } catch {
+        // tenta a próxima forma do caminho
+      }
+    }
+  }
+  return null;
+}
+
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
-function insideProject(file, cwd, projectDirs) {
+function insideProject(file, cwd, projectDirs, exists) {
   const p = toPosix(file);
   // `$S/fix.py`: onde mora só se sabe ao rodar; não prova que é do projeto
   // (0 usos com argumento protegido nos transcripts, #12812).
   if (p.startsWith("$")) return false;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  return [...projectDirs, cwd].filter(Boolean).some((r) => isInside(r, abs));
+  // O cwd conta como raiz (clone fora do CLAUDE_PROJECT_DIR, item 33), salvo
+  // diretório temporário: lá mora script solto, não versionado (#15541). Num
+  // clone git dentro do temporário (#15546), a raiz é a do clone.
+  const cwdRoot = !cwd ? null : isTempDir(cwd) ? tempGitRoot(cwd, exists) : cwd;
+  const roots = cwdRoot ? [...projectDirs, cwdRoot] : projectDirs;
+  return roots.filter(Boolean).some((r) => isInside(r, abs));
+}
+
+/**
+ * Caminho no formato do Git Bash (`/c/Users/...`) também na forma do Windows
+ * (`C:/Users/...`), que o `node` nativo do hook consegue abrir (#15541).
+ */
+function readCandidates(abs) {
+  const m = /^\/([A-Za-z])\/(.*)$/.exec(abs);
+  return m ? [abs, `${m[1].toUpperCase()}:/${m[2]}`] : [abs];
 }
 
 /** Texto de um script em arquivo FORA das raízes do projeto, ou `null`. */
-function readOutsideScript(file, cwd, projectDirs, readFile) {
+function readOutsideScript(file, cwd, projectDirs, opts) {
+  const readFile = opts?.readFile;
   if (typeof readFile !== "function") return null;
   const p = toPosix(file);
   if (p.startsWith("$")) return null;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  if (insideProject(file, cwd, projectDirs)) return null;
-  try {
-    const text = readFile(abs);
-    return typeof text === "string" ? text : null;
-  } catch {
-    return null;
+  if (insideProject(file, cwd, projectDirs, opts.exists)) return null;
+  for (const candidate of readCandidates(isAnchored(p) ? abs : normalizePosix(abs))) {
+    try {
+      const text = readFile(candidate);
+      if (typeof text === "string") return text;
+    } catch {
+      // tenta a próxima forma do caminho
+    }
   }
+  return null;
 }
 
 /** Decisão completa do hook: achado ou `null`. */

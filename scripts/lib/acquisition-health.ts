@@ -308,6 +308,22 @@ export interface AcquisitionHealthState {
   lastAlarmedFingerprint: string | null;
 }
 
+/**
+ * Canais que o editor já declarou legítimos (#15531) — contam como
+ * "conhecidos" para `canal_desconhecido` mesmo antes de aparecerem em
+ * `knownChannels`, e sobrevivem a um reset de baseline (troca de fonte do
+ * #8243, state apagado). Chave no formato de `resolveGroupKey`
+ * (`utm_source` minúsculo, sem espaços nas pontas).
+ *
+ * - `linktree`: link da bio (Linktree pessoal do editor,
+ *   `perfil-linktree-pixel*` em `scripts/lib/shared/utm-registry.ts`) —
+ *   canal orgânico, decisão do editor de 13/12/2026 na #15531.
+ *
+ * Os outros sinais (sobrevivência, CTR, `canal_parou`) seguem valendo para
+ * estes canais: só a novidade deixa de ser achado.
+ */
+export const PRE_REGISTERED_KNOWN_CHANNELS: readonly string[] = ["linktree"];
+
 export function emptyAcquisitionHealthState(): AcquisitionHealthState {
   return {
     knownChannels: [],
@@ -363,7 +379,7 @@ export function detectAcquisitionHealthFindings(
   thresholds: AcquisitionHealthThresholds = DEFAULT_ACQUISITION_HEALTH_THRESHOLDS,
 ): DetectAcquisitionHealthResult {
   const isFirstRun = state.lastCheckedSnapshotDate === null;
-  const knownSet = new Set(state.knownChannels);
+  const knownSet = new Set([...state.knownChannels, ...PRE_REGISTERED_KNOWN_CHANNELS]);
   const previousByChannel = new Map((previous ?? []).map((c) => [c.channel, c]));
 
   // Base de CTR: mediana dos canais elegíveis NA MESMA semana (guard 3 —

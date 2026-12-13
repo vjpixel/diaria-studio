@@ -112,7 +112,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tryStageRunLog } from "./lib/stage-run-log.ts";
+import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
@@ -137,8 +137,8 @@ export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => 
 
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
-    const logged = tryStageRunLog(scriptRelPath, args, rootDir);
-    if (logged) return logged;
+    const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599
+    if (inProcess) return inProcess;
     const abs = resolve(rootDir, ...scriptRelPath.split("/"));
     const result = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
       cwd: rootDir,

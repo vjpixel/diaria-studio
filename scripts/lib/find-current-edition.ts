@@ -319,23 +319,36 @@ export function describeDataUnavailable(rootDir: string, path: string): string |
 // CLI
 // ---------------------------------------------------------------------------
 
+/**
+ * `--resolve <AAMMDD>` do CLI sem tocar em `process` (#14599): mesmo exit
+ * code e mesmo stdout/stderr do `main()`, com `cwd` explícito. Os runners de
+ * etapa chamam isto no mesmo processo (`scripts/lib/stage-run-inprocess.ts`)
+ * em vez de subir um `node --import tsx` só para resolver o path.
+ */
+export function runResolveCli(
+  aammdd: string,
+  cwd: string,
+): { code: number; stdout: string; stderr: string } {
+  if (!AAMMDD_RE.test(aammdd)) {
+    return { code: 1, stdout: "", stderr: "Uso: find-current-edition.ts --resolve <AAMMDD>\n" };
+  }
+  const editionsRootDir = resolve(cwd, EDITIONS_DIR);
+  const unavailable = describeDataUnavailable(cwd, editionsRootDir);
+  if (unavailable) {
+    return { code: 1, stdout: "", stderr: `[erro] ${unavailable}\n` };
+  }
+  const dir = resolveEditionDir(editionsRootDir, aammdd);
+  return { code: 0, stdout: relative(cwd, dir).replaceAll("\\", "/") + "\n", stderr: "" };
+}
+
 function main(): void {
   const args = parseArgs(process.argv.slice(2));
 
   if (args["resolve"]) {
-    const aammdd = args["resolve"];
-    if (!AAMMDD_RE.test(aammdd)) {
-      console.error("Uso: find-current-edition.ts --resolve <AAMMDD>");
-      process.exit(1);
-    }
-    const editionsRootDir = resolve(process.cwd(), EDITIONS_DIR);
-    const unavailable = describeDataUnavailable(process.cwd(), editionsRootDir);
-    if (unavailable) {
-      console.error(`[erro] ${unavailable}`);
-      process.exit(1);
-    }
-    const dir = resolveEditionDir(editionsRootDir, aammdd);
-    process.stdout.write(relative(process.cwd(), dir).replaceAll("\\", "/") + "\n");
+    const r = runResolveCli(args["resolve"], process.cwd());
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr);
+    if (r.code !== 0) process.exit(r.code);
     return;
   }
 

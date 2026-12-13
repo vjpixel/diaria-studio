@@ -1,6 +1,6 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -464,6 +464,130 @@ describe("mensagem de bloqueio: contorno para texto citado no código (#12780)",
     const opts = { readFile, projectDirs: ["/home/u/diaria-studio"] };
     passes(`node ${SCRATCH}/nota-12780.cjs ${PLAN} ${SCRATCH}/nota-12780.txt`, opts);
     blocks(`node ${SCRATCH}/ruim-12780.cjs`, opts);
+  });
+});
+
+describe("script com caminho montado por concatenação (#15541)", () => {
+  // develop 261213 (Neo): `rep.cjs` no scratchpad, rodado com `cd
+  // .claude/worktrees`, editou `.claude/skills/diaria-develop/SKILL.md` de dois
+  // worktrees sem o guard negar.
+  const PROJ = "/home/u/diaria-studio";
+  const SCRATCH = "/tmp/claude-1000/proj/sess/scratchpad";
+  const INCIDENT = [
+    "const fs = require('fs');",
+    "function rep(file, a, b) { const t = fs.readFileSync(file, 'utf8').replace(a, b); fs.writeFileSync(file, t); }",
+    "const W = 'develop-fix-';",
+    "rep(W + '15503/.claude/skills/diaria-develop/SKILL.md', 'x', 'y');",
+    "rep(W + '15502/.claude/skills/diaria-develop/SKILL.md', 'x', 'y');",
+  ].join("\n");
+  const SPLIT = "const fs = require('fs');\nconst f = W + '15503/.claude/' + 'skills/diaria-develop/SKILL.md';\nfs.writeFileSync(f, t);\n";
+  const SPLIT2 = "const fs = require('fs');\nconst f = base + \".claude\" + \"/hooks/x.mjs\";\nfs.writeFileSync(f, t);\n";
+  const PATHLIB = "from pathlib import Path\np = Path(w) / \".claude\" / \"skills\" / \"a\" / \"SKILL.md\"\np.write_text(t)\n";
+  const READER = "const fs = require('fs');\nconst W = 'develop-fix-';\nconsole.log(fs.readFileSync(W + '15503/.claude/skills/diaria-develop/SKILL.md', 'utf8').length);\n";
+  const SPLIT_READER = "const fs = require('fs');\nconsole.log(fs.readFileSync(w + '/.claude/' + 'skills/a/SKILL.md', 'utf8'));\n";
+  const files: Record<string, string> = {
+    [`${SCRATCH}/rep.cjs`]: INCIDENT,
+    [`${SCRATCH}/split.cjs`]: SPLIT,
+    [`${SCRATCH}/split2.cjs`]: SPLIT2,
+    [`${SCRATCH}/pathlib.py`]: PATHLIB,
+    [`${SCRATCH}/reader.cjs`]: READER,
+    [`${SCRATCH}/split-reader.cjs`]: SPLIT_READER,
+    ["C:/Users/u/AppData/Local/Temp/claude/sess/scratchpad/rep.cjs"]: INCIDENT,
+  };
+  const opts = { cwd: PROJ, projectDirs: [PROJ], readFile: (p: string) => files[p] ?? null };
+
+  it("o comando do incidente bloqueia (cd .claude/worktrees + script do scratchpad)", () => {
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/rep.cjs`, opts);
+    blocks(`cd ${PROJ}/.claude/worktrees && node ${SCRATCH}/rep.cjs`, opts);
+  });
+  it("cd para o scratchpad e script relativo: o cwd temporário não é raiz de projeto", () => {
+    blocks(`cd ${SCRATCH} && node rep.cjs`, opts);
+    blocks(`cd ${SCRATCH} && node ./rep.cjs`, opts);
+  });
+  it("literal partido entre strings e pathlib contam como citação", () => {
+    blocks(`node ${SCRATCH}/split.cjs`, opts);
+    blocks(`node ${SCRATCH}/split2.cjs`, opts);
+    blocks(`python3 ${SCRATCH}/pathlib.py`, opts);
+    assert.ok(codeWritesProtectedPath(SPLIT));
+    assert.ok(codeWritesProtectedPath(PATHLIB));
+  });
+  it("caminho do Git Bash (/c/Users/...) é lido na forma do Windows", () => {
+    blocks(`cd .claude/worktrees && node /c/Users/u/AppData/Local/Temp/claude/sess/scratchpad/rep.cjs`, opts);
+  });
+  it("script ilegível rodado de .claude/worktrees (pai dos worktrees) bloqueia", () => {
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/sumiu.cjs`, opts);
+    blocks(`cd ${PROJ}/.claude && node ${SCRATCH}/sumiu.cjs`, opts);
+    blocks(`cd .claude/worktrees && node "$S/rep.cjs"`, opts);
+  });
+  it("sem falso positivo: leitura, ilegível fora de .claude/, e script do repo", () => {
+    passes(`cd .claude/worktrees && node ${SCRATCH}/reader.cjs`, opts);
+    passes(`node ${SCRATCH}/split-reader.cjs`, opts);
+    passes(`cd ${SCRATCH} && node reader.cjs`, opts);
+    // Ilegível no cwd normal de subagente (dentro de UM worktree) segue opaco.
+    passes(`node ${SCRATCH}/sumiu.cjs`, { ...opts, cwd: `${PROJ}/.claude/worktrees/agent-x` });
+    passes(`cd .claude/worktrees/develop-fix-15503 && node ${SCRATCH}/sumiu.cjs`, opts);
+    passes(`node ${SCRATCH}/sumiu.cjs`, opts);
+    // Script versionado do repo continua opaco, também de .claude/worktrees.
+    passes(`cd .claude/worktrees && npx tsx ../../scripts/x.ts`, opts);
+    passes(`npx tsx scripts/x.ts`, { ...opts, cwd: `${PROJ}/.claude/worktrees/agent-x` });
+  });
+});
+
+describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
+  // Regressão da #15542: com o cwd num clone do scratchpad (fallback de
+  // worktree disputado), `npx tsx scripts/stage-0-run.ts` passou a ser lido e
+  // bloqueado como script solto. O clone (com `.git`) volta a contar como raiz;
+  // script solto no scratchpad segue lido e bloqueado.
+  const WRITER = "const fs = require('fs');\nfs.writeFileSync('.claude/skills/a/SKILL.md', 'x');\n";
+  const PROJ = "/home/u/diaria-studio";
+  const base = mkdtempSync(join(tmpdir(), "guard-15546-"));
+  const scratch = join(base, "sess", "scratchpad");
+  const clone = join(scratch, "clone");
+  const solto = join(scratch, "solto");
+  mkdirSync(join(clone, ".git"), { recursive: true });
+  mkdirSync(join(clone, "scripts"), { recursive: true });
+  mkdirSync(solto, { recursive: true });
+  writeFileSync(join(clone, "scripts", "stage-0-run.ts"), WRITER);
+  writeFileSync(join(solto, "stage-0-run.ts"), WRITER);
+  writeFileSync(join(scratch, "rep.cjs"), WRITER);
+  const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
+  const opts = (cwd: string) => ({ cwd, projectDirs: [PROJ], readFile: read, exists: existsSync });
+  after(() => rmSync(base, { recursive: true, force: true }));
+
+  it("script versionado do clone não é lido nem bloqueado", () => {
+    passes(`npx tsx scripts/stage-0-run.ts`, opts(clone));
+    passes(`cd ${clone} && npx tsx scripts/stage-0-run.ts`, opts(PROJ));
+    // De um subdiretório do clone, a raiz é a do `.git` (ancestral).
+    passes(`npx tsx stage-0-run.ts`, opts(join(clone, "scripts")));
+  });
+  it("script solto no scratchpad segue lido e bloqueado (#15541)", () => {
+    blocks(`cd ${scratch} && node rep.cjs`, opts(PROJ));
+    blocks(`node rep.cjs`, opts(scratch));
+    blocks(`npx tsx stage-0-run.ts`, opts(solto));
+    // Do clone, script fora dele (no scratchpad) continua solto.
+    blocks(`node ../rep.cjs`, opts(clone));
+  });
+  it("sem `exists` (filtro do despachante) o clone não vira raiz", () => {
+    blocks(`npx tsx scripts/stage-0-run.ts`, { cwd: clone, projectDirs: [PROJ], readFile: read });
+  });
+  it("`.git` no próprio scratchpad não transforma script solto em versionado", () => {
+    const b2 = mkdtempSync(join(tmpdir(), "guard-15546-"));
+    try {
+      const s2 = join(b2, "scratchpad");
+      mkdirSync(join(s2, ".git"), { recursive: true });
+      writeFileSync(join(s2, "rep.cjs"), WRITER);
+      blocks(`node rep.cjs`, opts(s2));
+    } finally {
+      rmSync(b2, { recursive: true, force: true });
+    }
+  });
+  it("processo do hook: clone passa, script solto nega", () => {
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: PROJ };
+    const hook = (cwd: string, command: string) =>
+      spawnSync("node", [HOOK], { input: JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }), encoding: "utf8", env });
+    assert.equal(hook(clone, "npx tsx scripts/stage-0-run.ts").stdout, "");
+    const deny = hook(scratch, "node rep.cjs");
+    assert.equal(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecision, "deny");
   });
 });
 

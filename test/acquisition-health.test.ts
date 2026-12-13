@@ -20,6 +20,7 @@ import {
   windowsDivergeBeyondTolerance,
   emptyAcquisitionHealthState,
   DEFAULT_ACQUISITION_HEALTH_THRESHOLDS,
+  PRE_REGISTERED_KNOWN_CHANNELS,
   type AcquisitionHealthState,
   type ChannelStats,
 } from "../scripts/lib/acquisition-health.ts";
@@ -396,6 +397,26 @@ describe("detectAcquisitionHealthFindings — sinal 3b (canal_desconhecido)", ()
     };
     const { findings } = detectAcquisitionHealthFindings(current, null, state);
     assert.ok(findings.some((f) => f.type === "canal_desconhecido" && f.channel === "novo-canal"));
+  });
+
+  it("#15531: linktree (link da bio) é canal pré-registrado — nunca vira canal_desconhecido, mesmo fora de knownChannels", () => {
+    assert.ok(PRE_REGISTERED_KNOWN_CHANNELS.includes("linktree"));
+    // Cenário real da issue: store, 1 cadastro novo via linktree, state sem o canal.
+    const current = [
+      bigChannelStats({ channel: "google-ads" }),
+      bigChannelStats({ channel: "linktree", amostraNova: true, cadastros: 1 }),
+      bigChannelStats({ channel: "outro-novo", amostraNova: true, cadastros: 1 }),
+    ];
+    const state: AcquisitionHealthState = {
+      ...emptyAcquisitionHealthState(),
+      source: "store",
+      knownChannels: ["google-ads"],
+      lastCheckedSnapshotDate: "2026-12-06",
+    };
+    const { findings } = detectAcquisitionHealthFindings(current, null, state);
+    assert.ok(!findings.some((f) => f.type === "canal_desconhecido" && f.channel === "linktree"));
+    // O alarme segue vivo para canais realmente novos.
+    assert.ok(findings.some((f) => f.type === "canal_desconhecido" && f.channel === "outro-novo"));
   });
 });
 
