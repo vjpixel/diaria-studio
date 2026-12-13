@@ -189,6 +189,13 @@ voltar ao Passo 2 com a dica do agente e chamá-lo de novo.
 Igual à diária, sobre `02-draft.json` ({D}): este passo roda o humanizador e
 chama a Clarice; nenhum script faz isso sozinho.
 
+**Carimbos (#15428).** O rascunho guarda o que já passou sobre o texto atual
+(`humanizado_at`, `clarice_at`, com o hash do texto). Antes do item 1, e em
+toda retomada (rascunho reaproveitado, pacote retomado), rodar
+`npx tsx scripts/claude-semanal-passes.ts status --week {AAMMDD}` e rodar só o
+que vier em `falta`. Carimbo de texto que mudou depois (writer regravou,
+ajuste à mão) não vale: `texto_mudou: true` e os dois passes voltam a faltar.
+
 1. Humanizador, passe completo:
    Skill("humanizador", "Leia {D}, humanize SÓ os campos intro, subject_options, subject e, em cada item de sections[].items, title, resumo e como_usar (passe completo), e salve no mesmo arquivo sem tocar week, id, url nem plano_gratuito (o trecho é cópia literal da fonte, #14538). Tetos: subject e cada subject_option até 55 caracteres; intro 320; title 120; resumo 2 a 3 frases e 480 caracteres; como_usar uma linha e 220 caracteres. Sem markdown, sem URL, sem emoji, sem seta, sem bajulação. Nomes de produto e de recurso ficam como estão.")
 2. Clarice: `mcp__clarice__correct_text` sobre a intro, o assunto e o resumo e
@@ -222,6 +229,12 @@ chama a Clarice; nenhum script faz isso sozinho.
    decisão do editor de 08/12, não depender da Clarice. Seguir com o texto
    humanizado e dizer no gate que a Clarice não revisou o e-mail (e por quê,
    do `{"failure"}` do stdout); nunca seguir em silêncio.
+3. Carimbar cada passe logo que ele termina, com o arquivo já regravado:
+   `npx tsx scripts/claude-semanal-passes.ts humanized --week {AAMMDD}` depois
+   do item 1 e `npx tsx scripts/claude-semanal-passes.ts clarice --week {AAMMDD}`
+   depois do item 2 (no exit 6, `clarice --week {AAMMDD} --indisponivel
+   "<motivo>"`: o gate lê o motivo em `clarice_indisponivel` e a retomada
+   tenta a Clarice de novo). Clarice sem o humanizador carimbado sai exit 2.
 
 <!-- anchor: passo-5 -->
 ## Passo 5 — Audiência e prévia

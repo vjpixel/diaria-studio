@@ -67,7 +67,7 @@ const GUIA_OK = [
   "## Passo 1",
   "",
   "Use Projetos.",
-  `Plano gratuito: não (fonte: ${PRICING}, "${PAID_TRECHO}")`,
+  `Planos: Pro e Max (fonte: ${PRICING}, "${PAID_TRECHO}")`,
   "",
   `Alternativa gratuita: colar o contexto no início da conversa. Plano gratuito: sim`,
   `Fonte: ${PRICING} "${FREE_TRECHO}"`,
@@ -190,6 +190,7 @@ describe("Manual de Bolso: leitura dos selos do guia (#14538)", () => {
       [
         [3, "sim", FREE_TRECHO, [PRICING], false],
         [9, "nao", PAID_TRECHO, [PRICING], false],
+        // #15501: a linha `Planos: …` é o "não" do guia.
         [11, "sim", FREE_TRECHO, [PRICING], true],
       ],
     );
@@ -431,9 +432,12 @@ describe("Manual de Bolso: gate do selo em publish-manual-de-bolso (#14538)", ()
 
   it("I: HTML com selo a mais, ou com valor trocado, é recusado", async () => {
     const extra = await checkManualDeBolsoSelos("# Guia\n", "<html><body><p>Plano gratuito: sim</p></body></html>", okFetch);
-    assert.match(extra.problems.join("\n"), /HTML \(sim\) não batem com os do \.md \(nenhum\)/);
-    const trocado = await checkManualDeBolsoSelos(GUIA_OK, htmlFrom(GUIA_OK.replace("Plano gratuito: não", "Plano gratuito: sim")), okFetch);
-    assert.match(trocado.problems.join("\n"), /HTML \(sim, sim, sim\) não batem com os do \.md \(sim, nao, sim\)/);
+    assert.match(extra.problems.join("\n"), /HTML \(Plano gratuito: sim\) não batem com os do \.md \(nenhum\)/);
+    const trocado = await checkManualDeBolsoSelos(GUIA_OK, htmlFrom(GUIA_OK.replace("Planos: Pro e Max", "Plano gratuito: sim")), okFetch);
+    assert.match(
+      trocado.problems.join("\n"),
+      /HTML \(Plano gratuito: sim; Plano gratuito: sim; Plano gratuito: sim\) não batem com os do \.md \(Plano gratuito: sim; Planos: Pro e Max; Plano gratuito: sim\)/,
+    );
   });
 
   it("re-review 1: selo no meio de frase do HTML recusa, com ou sem .md", async () => {

@@ -2,15 +2,20 @@
 /**
  * scripts/check-plano-gratuito-selo.ts (#14538)
  *
- * Lint do selo "Plano gratuito: sim/não" num guia do Manual de Bolso em
- * Markdown (fonte do PDF, `data/manual-de-bolso/{AAMM}-{slug}/*.md`). Cada
+ * Lint do selo de plano num guia do Manual de Bolso em Markdown (fonte do
+ * PDF, `data/manual-de-bolso/{AAMM}-{slug}/*.md`): `Plano gratuito: sim` ou,
+ * no lugar de "não", os planos em que o recurso vale, `Planos: Pro, Max e
+ * Team` / `Plano: Enterprise` (#15501, mesmo formato do Claude em Dia e do
+ * Atualiza AI, #15399; a linha antiga `Plano gratuito: não` é recusada). Cada
  * selo precisa:
  *   - citar o link oficial que o sustenta, na mesma linha ou numa linha
  *     "Fonte:" logo abaixo (`isPlanoGratuitoSourceUrl`: site do fabricante ou
  *     página da Anthropic/Claude);
  *   - trazer, entre aspas, o trecho literal da fonte, que fala do plano na
- *     direção do valor ("sim" cita o gratuito, "não" cita plano pago);
+ *     direção do valor ("sim" cita o gratuito, a lista cita plano pago e
+ *     NOMEIA cada plano listado);
  *   - e esse trecho tem de estar na página do link (o lint busca a página).
+ * A lista sai em ordem de preço, com "Plano:" no singular para um só.
  * "Alternativa gratuita" num passo só entra com o próprio selo "sim" e fonte.
  * Regra: `context/selo-plano-gratuito.md`.
  *

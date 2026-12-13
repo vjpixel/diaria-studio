@@ -72,13 +72,14 @@ describe("#15399: lista de planos no lugar de 'Plano gratuito: não'", () => {
     assert.deepEqual(planoGratuitoSeloProblems({ valor: "nao", trecho: pro, planos: ["Pro", "Max"] }, check([pro], true)), []);
   });
 
-  it("canal que exige a lista recusa 'não' sem planos ('paid plans' sem nomes fica sem selo); Manual de Bolso não exige", () => {
+  it("canal que exige a lista recusa 'não' sem planos ('paid plans' sem nomes fica sem selo); o Manual de Bolso também, desde o #15501", () => {
     const t = "This feature is available on paid plans";
     const exigido = planoGratuitoSeloProblems({ valor: "nao", trecho: t }, check([t], true));
     assert.ok(exigido.some((p) => /sem a lista de planos/.test(p)), exigido.join("\n"));
     assert.deepEqual(planoGratuitoSeloProblems({ valor: "nao", trecho: t }, check([t], false)), []);
-    const guia = 'Plano gratuito: não\nFonte: https://support.claude.com/x — "Projects are available for Pro and Max users"\n';
-    assert.deepEqual(guideSeloProblems(guia, () => true), []);
+    const fonte = '\nFonte: https://support.claude.com/x — "Projects are available for Pro and Max users"\n';
+    assert.match(guideSeloProblems("Plano gratuito: não" + fonte, () => true).join("\n"), /não é mais o formato do guia/);
+    assert.deepEqual(guideSeloProblems("Planos: Pro e Max" + fonte, () => true), []);
   });
 
   it("'sim' com lista de planos é recusado", () => {

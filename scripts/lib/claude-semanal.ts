@@ -451,6 +451,20 @@ export function defaultClaudeSemanalWeek(now: Date, sendWeekday: number): string
   return toAammdd(today + delta * DAY_MS);
 }
 
+/**
+ * Pure: o instante configurado do envio (epoch ms), o horário BRT no dia da
+ * semana, sem o ajuste de atraso de `resolveClaudeSemanalSendAt`. Usado também
+ * pela checagem de folga do pacote (#15428).
+ *
+ * @pure
+ */
+export function claudeSemanalConfiguredSendMs(week: string, sendTimeBrt: string): number {
+  const p = parseAammdd(week);
+  const hm = parseHhMm(sendTimeBrt);
+  if (!p || !hm) throw new ClaudeSemanalGuardError(`semana/horário inválidos: ${week} ${sendTimeBrt}`);
+  return Date.UTC(p.y, p.mo - 1, p.d, hm.h + BRT_OFFSET_H, hm.m);
+}
+
 /** Antecedência mínima do `send_at` sobre o momento da criação (o Kit exige futuro). */
 export const CLAUDE_SEMANAL_MIN_LEAD_MIN = 10;
 
@@ -467,10 +481,7 @@ export function resolveClaudeSemanalSendAt(
   sendTimeBrt: string,
   now: Date,
 ): { sendAt: string; late: boolean } {
-  const p = parseAammdd(week);
-  const hm = parseHhMm(sendTimeBrt);
-  if (!p || !hm) throw new ClaudeSemanalGuardError(`semana/horário inválidos: ${week} ${sendTimeBrt}`);
-  const configured = Date.UTC(p.y, p.mo - 1, p.d, hm.h + BRT_OFFSET_H, hm.m);
+  const configured = claudeSemanalConfiguredSendMs(week, sendTimeBrt);
   const earliest = now.getTime() + CLAUDE_SEMANAL_MIN_LEAD_MIN * 60_000;
   if (configured >= earliest) return { sendAt: new Date(configured).toISOString(), late: false };
   return { sendAt: new Date(Math.ceil(earliest / 60_000) * 60_000).toISOString(), late: true };

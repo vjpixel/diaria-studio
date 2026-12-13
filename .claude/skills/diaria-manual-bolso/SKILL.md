@@ -111,9 +111,11 @@ checklist. Texto ao leitor passa pelo **humanizador** antes do gate.
 **Selo "Plano gratuito" (#14538).** Regra e formato:
 `context/selo-plano-gratuito.md` §"Manual de Bolso: formato no guia".
 
-- **Topo do guia** (antes da primeira seção `##`): `Plano gratuito: sim` ou
-  `Plano gratuito: não`, dizendo se o guia inteiro roda no plano gratuito da
-  ferramenta. **Só quando o guia usa uma única ferramenta e a frase da fonte
+- **Topo do guia** (antes da primeira seção `##`): `Plano gratuito: sim` ou,
+  no lugar de "não", os planos que a fonte nomeia, em ordem de preço
+  (`Planos: Pro e Max`, `Plano: Enterprise`; #15501, o mesmo formato do
+  Claude em Dia e do Atualiza AI), dizendo se o guia inteiro roda no plano
+  gratuito da ferramenta. A linha `Plano gratuito: não` é recusada pelo lint. **Só quando o guia usa uma única ferramenta e a frase da fonte
   cobre todos os passos**; guia com várias ferramentas, ou com passo que a
   frase não cobre, fica sem selo no topo e leva selo por passo.
 - **Cada passo que pede recurso pago**: o selo do passo numa linha própria e,
@@ -176,7 +178,7 @@ para terceiros. Um `AskUserQuestion` só, com tudo junto:
 ```
 📘 Manual de Bolso de {mês} — tema: {tema} ({votação {ciclo} | informado pelo editor})
 Guia: {pasta}/{arquivo}.pdf + .html ({N} páginas) — URL: https://retrospectiva.diar.ia.br/manual-de-bolso/{AAMM}
-Plano gratuito (topo): {sim | não | sem selo, sem fonte oficial} — {N} alternativa(s) gratuita(s) nos passos — gate do selo: {ok | recusado: …} — fonte de cada selo é do fabricante do passo: {conferido | divergente: …}
+Plano gratuito (topo): {sim | Planos: … | sem selo, sem fonte oficial} — {N} alternativa(s) gratuita(s) nos passos — gate do selo: {ok | recusado: …} — fonte de cada selo é do fabricante do passo: {conferido | divergente: …}
 Página (Passo 5): {guia no KV | vai publicar} — allowlist R$ 25+: {N} e-mails (dry-run do Passo 5.1; o diff contra o KV só sai no --push)
 
 E-mail do guia (Kit, tag {audience_tag}, rascunho):
