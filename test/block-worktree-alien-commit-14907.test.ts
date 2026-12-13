@@ -225,10 +225,20 @@ describe("#14907: custo", () => {
     for (const shape of shapes) {
       // Aquecimento (JIT).
       minMs(shape(1000));
-      const small = minMs(shape(1000));
-      const big = minMs(shape(4000));
-      const ratio = big / Math.max(small, 0.5);
-      assert.ok(ratio < 8, `${shape(1).slice(0, 40)}: ${small.toFixed(1)} ms -> ${big.toFixed(1)} ms (x${ratio.toFixed(1)})`);
+      // #15499: carga do runner infla uma medição isolada. Crescimento
+      // quadrático dá razão ~16 em TODA tentativa; ruído passa em alguma.
+      let best = Infinity;
+      let msg = "";
+      for (let attempt = 0; attempt < 4 && best >= 8; attempt++) {
+        const small = minMs(shape(1000));
+        const big = minMs(shape(4000));
+        const ratio = big / Math.max(small, 0.5);
+        if (ratio < best) {
+          best = ratio;
+          msg = `${shape(1).slice(0, 40)}: ${small.toFixed(1)} ms -> ${big.toFixed(1)} ms (x${ratio.toFixed(1)})`;
+        }
+      }
+      assert.ok(best < 8, msg);
     }
   });
 
