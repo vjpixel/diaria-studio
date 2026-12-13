@@ -65,7 +65,7 @@ function fetchIssue(issueNumber: number, cwd: string, repo?: string): FetchedIss
   const result = spawnSync(
     "gh",
     // #10618 (fatia 4): `repo` = outro repo da allowlist → `-R owner/repo`.
-    ["issue", "view", String(issueNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body"],
+    ["issue", "view", String(issueNumber), ...(repo ? ["-R", repo] : []), "--json", "labels,body,state"],
     // Sem `shell: true` de propósito: com array de argumentos ele NÃO escapa
     // nada (só concatena — o Node emite `DEP0190` avisando exatamente isso), e
     // é desnecessário: `spawnSync("gh", [...])` resolve `gh.exe` no Windows
@@ -80,11 +80,14 @@ function fetchIssue(issueNumber: number, cwd: string, repo?: string): FetchedIss
     const parsed = JSON.parse(result.stdout) as {
       labels?: Array<{ name?: string } | string>;
       body?: string;
+      state?: string;
     };
     const labels = (parsed.labels ?? [])
       .map((l) => (typeof l === "string" ? l : l?.name))
       .filter((n): n is string => typeof n === "string" && n !== "");
-    return { number: issueNumber, labels, body: parsed.body ?? "" };
+    // `state` ausente/não-string → undefined: o gate avalia as labels (fail-closed, #15498).
+    const state = typeof parsed.state === "string" ? parsed.state : undefined;
+    return { number: issueNumber, labels, body: parsed.body ?? "", state };
   } catch (e) {
     return { number: issueNumber, labels: [], error: `JSON malformado: ${(e as Error).message}` };
   }
@@ -164,11 +167,12 @@ function main(): void {
   // uma issue "não consultada" (achado do fleet review, #6320). Filtrar aqui
   // colapsa isso pro que de fato importa — num plano de 42 issues com 3
   // mergeadas, são 3 buscas em vez de 42.
-  const result: { ok: boolean; findings: Array<{ label: string; issueArg: string; status: string; developLabels: string[] }>; cleared: string[]; justified: string[] } = {
+  const result: { ok: boolean; findings: Array<{ label: string; issueArg: string; status: string; developLabels: string[] }>; cleared: string[]; justified: string[]; closed: string[] } = {
     ok: true,
     findings: [],
     cleared: [],
     justified: [],
+    closed: [],
   };
   let statesTotal = 0;
   let toFetchTotal = 0;
@@ -200,6 +204,7 @@ function main(): void {
     }
     result.cleared.push(...r.cleared.map((n) => labelInRepo(g.repo, n)));
     result.justified.push(...r.justified.map((n) => labelInRepo(g.repo, n)));
+    result.closed.push(...r.closed.map((n) => labelInRepo(g.repo, n)));
   }
 
   // Toda busca falhou E havia o que buscar → é rede/CLI, não veredito.
@@ -225,7 +230,11 @@ function main(): void {
     );
   }
 
-
+  if (result.closed.length > 0) {
+    process.stdout.write(
+      `${LOG_PREFIX} ${result.closed.length} issue(s) já FECHADA(S) no GitHub, fora da checagem (#15498): ${result.closed.join(", ")}\n`,
+    );
+  }
 
   for (const j of result.justified) {
     process.stdout.write(
@@ -246,7 +255,8 @@ function main(): void {
     ];
     const ressalva = ressalvas.length > 0 ? ` — ATENÇÃO: ${ressalvas.join("; ")}` : "";
     process.stdout.write(
-      `${LOG_PREFIX} ok — ${result.cleared.length} issue(s) terminada(s) confirmada(s) sem resíduo${ressalva}.\n`,
+      `${LOG_PREFIX} ok — ${result.cleared.length} issue(s) terminada(s) confirmada(s) sem resíduo` +
+        `${result.closed.length > 0 ? ` (+${result.closed.length} fechada(s))` : ""}${ressalva}.\n`,
     );
     return;
   }
