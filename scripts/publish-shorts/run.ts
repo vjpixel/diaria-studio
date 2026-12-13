@@ -608,9 +608,6 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     const ownVideo = videoCtx !== baseSendCtx;
     // #15442: a capa do 1º frame da versão que este destino sobe (corte sem --cover).
     const sendCtx = shortsSendContextWithFirstFrameCover(videoCtx, item.destination, firstFrameCovers, ownVideo, uploadCoverAt);
-    // #15478: X/TikTok (Buffer) não levam o JPEG (offset 0): a recusa só vale para quem sobe a capa.
-    const rejectedWarning = item.action === "buffer" ? null : corteCoverRejectedWarning(firstFrameCovers, { destination: item.destination, ownVideo });
-    if (rejectedWarning) coverRejected.set(item.destination, rejectedWarning);
     // #12279: depois do cancelamento, toda saída sem envio cita o post antigo já cancelado.
     const afterCancel = (msg: string) => afterCancelMessage(replaceTargetOf(item.destination), msg);
     if (item.action === "buffer" || item.action === "publish" || item.action === "enqueue") {
@@ -651,6 +648,9 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       continue;
     }
     if (item.action !== "publish" && item.action !== "enqueue") continue;
+    // #15478: só os destinos de API sobem a capa (X/TikTok da Buffer, acima, usam o offset 0): a recusa vale para eles.
+    const rejectedWarning = corteCoverRejectedWarning(firstFrameCovers, { destination: item.destination, ownVideo });
+    if (rejectedWarning) coverRejected.set(item.destination, rejectedWarning);
     // #12100 opção 2 (review da PR #12844): o encode da capa no 1º frame roda ANTES do
     // marcador de envio — um processo morto no ffmpeg (até minutos) não deixa o marcador
     // "pode ter saído" preso — e só com a credencial do canal presente (sem ela,

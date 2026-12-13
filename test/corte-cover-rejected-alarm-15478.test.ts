@@ -120,7 +120,9 @@ describe("#15478 capa do 1º frame trocada à mão: recusa com alarme", () => {
 
   it("fiação: o laço do --publish calcula a recusa por destino (fora da Buffer) e o timer não conta o alarme como falha", () => {
     const run = readFileSync(join(import.meta.dirname, "..", "scripts/publish-shorts/run.ts"), "utf8");
-    assert.match(run, /item\.action === "buffer" \? null : corteCoverRejectedWarning\(firstFrameCovers/);
+    const gate = run.indexOf('if (item.action !== "publish" && item.action !== "enqueue") continue;');
+    const call = run.indexOf("corteCoverRejectedWarning(firstFrameCovers");
+    assert.ok(gate > 0 && call > gate, "a recusa é calculada depois do desvio da Buffer (só destinos de API)");
     assert.ok(run.indexOf("withCoverRejectedWarnings(results, coverRejected)") < run.indexOf("const summary = {"), "o aviso entra antes do JSON final");
     const timer = readFileSync(join(import.meta.dirname, "..", "scripts/shorts-corte-timer.ts"), "utf8");
     assert.match(timer, /o\.key !== "late" && o\.key !== "cover-rejected"/);
