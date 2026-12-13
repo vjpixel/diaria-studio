@@ -542,8 +542,9 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
         caption: text,
         scheduledAt: schedule.mode === "scheduled" ? schedule.at : null,
         detail:
-          "Buffer create_post no canal @diariabr com o vídeo de results[].buffer.videoUrl (o --publish sobe o vertical pro R2); " +
-          "com results[].buffer.thumbnailOffset presente, o asset vai como { video: { url, metadata: { thumbnailOffset } } } (ms, a capa do X, #11547); " +
+          "Buffer upload_asset com results[].buffer.videoUrl (o --publish sobe o vertical pro R2) até status ready, " +
+          "depois create_post no canal @diariabr com o asset por id, { video: { id } } (#15520: o conector não aceita mais video.url); " +
+          "com results[].buffer.thumbnailOffset presente, o asset vai como { video: { id, metadata: { thumbnailOffset } } } (ms, a capa do X, #11547); " +
           "registre com --mark x=buffer:{id do post} --scheduled-at {dueAt} (+ --thumbnail-offset {ms} se passou o offset)",
       };
     }
@@ -574,7 +575,8 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
         channelId,
         tiktok: { title: post.title, isAiGenerated: false },
         detail:
-          `Buffer create_post no canal TikTok ${channelId} com o vídeo de results[].buffer.videoUrl (o --publish sobe o vertical pro R2), ` +
+          `Buffer upload_asset com results[].buffer.videoUrl (o --publish sobe o vertical pro R2) até status ready, ` +
+          `depois create_post no canal TikTok ${channelId} com o asset por id, { video: { id } } (#15520), ` +
           "metadata.tiktok de results[].buffer.metadata.tiktok (title, isAiGenerated: false); " +
           "registre com --mark tiktok=buffer:{id do post} --scheduled-at {dueAt} (+ --thumbnail-offset {ms} se passou o offset)",
       };

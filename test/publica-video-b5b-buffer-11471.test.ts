@@ -39,12 +39,13 @@ describe("#11471: Passo B5b — create_post da Buffer para o X", () => {
 
   it("assets vai como array JSON", () => {
     assert.match(B5B, /`assets` vai como \*\*array JSON\*\*/);
-    assert.match(B5B, /assets: \[\{ video: \{ url: videoUrl \} \}\]/);
+    // #15520: o asset de vídeo vai por id (upload_asset antes), não mais por url.
+    assert.match(B5B, /assets: \[\{ video: \{ id: \{id do asset\} \} \}\]/);
   });
 
   it("o formato do asset de vídeo deixou de ser premissa não verificada", () => {
     assert.doesNotMatch(B5B, /premissa não verificada/);
-    assert.match(B5B, /Formato verificado na execução real de 261028/);
+    assert.match(B5B, /Formato verificado na execução real de 13\/12\/2026 \(#15520\)/);
   });
 
   it("diz como confirmar o X depois de status sending", () => {
