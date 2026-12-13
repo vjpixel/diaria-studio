@@ -30,7 +30,6 @@ td.n{white-space:nowrap;color:var(--mut);font-size:14px}
 label.g{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 label.g input{width:22px;height:22px;accent-color:var(--ok)}
 .nota{color:var(--mut);font-size:14px;margin-top:16px}
-#st{font-size:14px;color:var(--mut);min-height:20px}
 @media(max-width:600px){.kpis{grid-template-columns:1fr 1fr}.kpis .k:last-child{grid-column:1/-1}
 table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--lin)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut)}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
@@ -50,14 +49,12 @@ table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 <script type="application/json" id="dados">__DADOS__</script>
 <script type="application/json" id="grupo">__GRUPO__</script>
 <script>{
-const SRC='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
 const D=JSON.parse(document.getElementById('dados').textContent);
 let G=JSON.parse(document.getElementById('grupo').textContent||'{}');
 let filtro='todos',busca='';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fone=w=>{const d=w.startsWith('55')&&w.length>11?w.slice(2):w;return d.length===11?`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`:w;};
 const CONF={sim:'Ativo',nao:'Não confirmado',invalido:'E-mail devolvido',cancelado:'Cancelou'};
-const st=document.getElementById('st');
 document.getElementById('sub').textContent='Delegue ao Claude · dados do Kit em '+D.atualizado;
 function render(){
   const C=D.contatos,n=C.length,conf=C.filter(c=>c.conf==='sim').length,gr=C.filter(c=>G[c.id]).length;

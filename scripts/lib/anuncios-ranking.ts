@@ -79,6 +79,11 @@ function logCdfPoisson(k: number, lambda: number): number {
   return max + Math.log(soma);
 }
 
+/** P(X ≤ k) para X ~ Poisson(λ). @pure */
+export function poissonCdf(k: number, lambda: number): number {
+  return Math.min(1, Math.exp(logCdfPoisson(Math.max(0, Math.floor(k)), lambda)));
+}
+
 function bissecao(f: (x: number) => number, lo: number, hi: number): number {
   for (let i = 0; i < 200 && hi - lo > 1e-9 * Math.max(1, hi); i++) {
     const meio = (lo + hi) / 2;
