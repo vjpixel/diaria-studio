@@ -510,11 +510,21 @@ export function stackEmailShouldReplace(record: StackEmailSent, mode: SendMode, 
 /**
  * #15391: apaga o broadcast agendado e confere a exclusão (404 na releitura).
  * Devolve `null` quando a exclusão se confirmou, ou o motivo da falha.
+ *
+ * #15505: 404 no próprio DELETE também é exclusão confirmada (idempotente): o
+ * broadcast já não existe, caso de quem seguiu a mensagem do incidente e
+ * cancelou no painel antes de reaprovar. Tratado como falha, a reaprovação e o
+ * `--revoke` entravam em loop de incidente.
  */
-async function deleteBroadcastConfirmed(broadcastId: number, deps: StackEmailDeps, kitConfig: KitConfig): Promise<string | null> {
+export async function deleteBroadcastConfirmed(
+  broadcastId: number,
+  deps: Pick<StackEmailDeps, "deleteBroadcast" | "getBroadcast">,
+  kitConfig: KitConfig,
+): Promise<string | null> {
   try {
     await deps.deleteBroadcast(broadcastId, kitConfig);
   } catch (e) {
+    if (e instanceof KitApiError && e.status === 404) return null;
     return `o DELETE falhou (${(e as Error).message})`;
   }
   try {
