@@ -48,7 +48,7 @@ import { reuseOrUploadToR2 } from "../lib/r2-object-upload.ts";
 import { postToWorkerQueue } from "../lib/worker-queue-client.ts";
 import { resolveShortEntryState } from "../lib/publish-state.ts";
 import { withCoverOriginEntry, withMissingCoverRecord } from "../lib/diaria/short-cover.ts";
-import { firstFrameCoverForDestination, firstFrameCoverR2Key, readCorteFirstFrameCovers, type CorteFirstFrameCovers } from "../lib/diaria/corte-first-frame-cover.ts";
+import { corteCoverRejectedWarning, firstFrameCoverForDestination, firstFrameCoverR2Key, readCorteFirstFrameCovers, type CorteFirstFrameCovers } from "../lib/diaria/corte-first-frame-cover.ts";
 import { THREADS_PROFILE_DESTINATION, ThreadsTimerGateError } from "../lib/threads-personal-video.ts";
 import { ROOT, shouldUpdateLatestVideoOnPublish, assignShortsDestinationOwners, ownersContextAfterPublish, type ShortsPlanItem } from "./_shared.ts";
 import { uploadCoverOrFallback, type ReelCoverUpload, prepareInstagramChromeStep } from "./instagram.ts";
@@ -215,6 +215,19 @@ export function shortsSendContextWithFirstFrameCover(
   };
 }
 
+/**
+ * Pure (#15478): acrescenta o aviso da capa do 1º frame recusada (o JPEG
+ * trocado à mão depois da geração) ao resultado `sent` do destino. O post saiu
+ * com o frame automático; o aviso no `results[]` é o que o timer do corte lê
+ * para alarmar (`cover-rejected`), em vez de o destino sair `done` em silêncio.
+ */
+export function withCoverRejectedWarnings(results: readonly ShortsRunResult[], rejected: ReadonlyMap<string, string>): ShortsRunResult[] {
+  return results.map((r) => {
+    const w = rejected.get(r.destination);
+    return w !== undefined && r.status === "sent" ? { ...r, warnings: [...(r.warnings ?? []), w] } : r;
+  });
+}
+
 export async function main(argv: string[] = process.argv.slice(2), phases: ShortsRunPhases = defaultShortsRunPhases): Promise<number> {
   try {
     return await mainUnlocked(argv, phases);
@@ -375,6 +388,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
         corte_cover: {
           origin: firstFrameCovers.origin,
           first_frame: Object.fromEntries(Object.entries(firstFrameCovers.covers).map(([k, c]) => [k, { path: c.path, video_sha256: c.video_sha256 }])),
+          // #15478: capa do 1º frame recusada (sha256 fora do sidecar): o destino sai com o frame automático.
+          ...(firstFrameCovers.rejected ? { rejected: firstFrameCovers.rejected } : {}),
         },
       }
     : {};
@@ -410,6 +425,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       spec: corte,
       destinations: onlyList ?? [...knownDestinationIds(shortsCfg)],
       instagramVideoSha256: instagramVideo ? instagramVideo.hash : videoHash,
+      entries: published.entries,
     });
     if (guidedRefusal) console.error(`[aviso] o --publish recusaria: ${guidedRefusal}`);
   }
@@ -486,7 +502,7 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
     const refused = authorizeCortePublish({
       corte, dir, file, coverBytes: shortCover.bytes, coverUnreadable: shortCover.unreadable, requireCorteAuth,
       onlyArg: values["only"], onlyList, known: knownDestinationIds(shortsCfg),
-      destinationVideoHashes,
+      destinationVideoHashes, publishedEntries: published.entries,
       // #15491: a duração do vídeo do Instagram (o próprio, senão o comum), para o timer decidir o guiado sem o mp4.
       instagramDurationSeconds: instagramVideo ? instagramVideo.duration : duration,
     });
@@ -495,6 +511,8 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
   console.error(`[premissa] duração ${duration === null ? "desconhecida" : `${duration.toFixed(1)} s`} → Facebook via ${facebookUploadRoute(duration)}`);
   const deps = defaultGraphDeps;
   const results: ShortsRunResult[] = [];
+  // #15478: destino → aviso da capa do 1º frame recusada (vai para o resultado `sent` no fim).
+  const coverRejected = new Map<string, string>();
   // #12279 (F1 do review da PR #13107): falha ou incerteza do cancelamento entra no resultado e no exit code.
   for (const r of replaceResults) {
     if (r.outcome === "failed" || r.outcome === "uncertain") {
@@ -630,6 +648,9 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
       continue;
     }
     if (item.action !== "publish" && item.action !== "enqueue") continue;
+    // #15478: só os destinos de API sobem a capa (X/TikTok da Buffer, acima, usam o offset 0): a recusa vale para eles.
+    const rejectedWarning = corteCoverRejectedWarning(firstFrameCovers, { destination: item.destination, ownVideo });
+    if (rejectedWarning) coverRejected.set(item.destination, rejectedWarning);
     // #12100 opção 2 (review da PR #12844): o encode da capa no 1º frame roda ANTES do
     // marcador de envio — um processo morto no ffmpeg (até minutos) não deixa o marcador
     // "pode ter saído" preso — e só com a credencial do canal presente (sem ela,
@@ -809,6 +830,11 @@ async function mainUnlocked(argv: string[], phases: ShortsRunPhases): Promise<nu
         plan.owners.filter(o => o.by === "timer-300").map(o => o.destination), new Date(),
       ),
     );
+  }
+  if (coverRejected.size) {
+    const annotated = withCoverRejectedWarnings(results, coverRejected);
+    results.splice(0, results.length, ...annotated);
+    for (const r of annotated) if (r.status === "sent" && coverRejected.has(r.destination)) console.error(`[alarme] ${r.destination}: ${coverRejected.get(r.destination)}`);
   }
   const summary = {
     published: results.filter((r) => r.ok && shortsResultEntry(r)?.status === "published").length,
