@@ -640,8 +640,31 @@ export const NEXTAGS_EDICAO_UTM = {
  * #14918 e `utm_campaign` a palavra, para o clique não colapsar com a captação
  * nem com a mensagem "edição". O link mora no painel da NexTags: o editor cola o
  * que `nextagsKeywordLink` (`latest-edition-redirect.ts`) imprime.
+ *
+ * Origem MISTA (#15460, decisão do editor de 13/12/2026): os comentários com a
+ * palavra-chave (`AULA`, `QUIZ`) que disparam a DM vêm tanto de post orgânico
+ * da @vjpixel quanto de anúncio pago da Meta, e o link da DM é o mesmo nos dois
+ * casos. Pela UTM não dá para separar um do outro. Ver `NEXTAGS_ATRIBUICAO`.
  */
 export const NEXTAGS_KEYWORD_MEDIUM = "nextags" as const;
+
+/**
+ * Como a medição trata o clique/cadastro que chega com `utm_medium=nextags`
+ * (#15460). A origem é `mista` (post orgânico + anúncio, docblock acima), e a
+ * convenção decidida pelo editor é contar como ANÚNCIO: com `utm_source` da
+ * Meta, o painel de anúncios (`origemDaInscricao`,
+ * `scripts/lib/anuncios-coleta.ts`, que deixa `nextags` fora de
+ * `MEDIUMS_ORGANICOS`) e a coleta da aula (`ehMediumPago`,
+ * `scripts/lib/aula-delegue.ts`) põem esse inscrito no lado pago. Efeito
+ * conhecido e aceito: o inscrito vindo do post orgânico entra no denominador do
+ * custo por inscrição, que fica um pouco abaixo do real. Mudar a convenção é
+ * decisão do editor, não ajuste de código.
+ */
+export const NEXTAGS_ATRIBUICAO = { origem: "mista", contaComo: "anuncio" } as const;
+
+/** Nota da origem mista (#15460) que fecha a descrição dos emissores da NexTags disparados por comentário no Instagram. */
+export const NEXTAGS_ORIGEM_MISTA_NOTA =
+  "Origem mista (#15460): o comentário vem de post orgânico da @vjpixel ou de anúncio da Meta, e a UTM não separa os dois; com utm_source da Meta o painel de anúncios conta como anúncio (`NEXTAGS_ATRIBUICAO`).";
 
 /** Redes onde a DM por palavra-chave pode rodar (o `utm_source` de cada uma). */
 export const NEXTAGS_KEYWORD_SOURCES = ["instagram", "tiktok"] as const;
@@ -1247,7 +1270,8 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
     campaignPattern: NEXTAGS_CAPTACAO_UTM.campaign,
     originFile: "scripts/lib/shared/latest-edition-redirect.ts",
     description:
-      "Link de cadastro que a automação de comentário da NexTags AI manda por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. O link mora no painel da NexTags; `nextagsCaptureLink` monta a URL.",
+      "Link de cadastro que a automação de comentário da NexTags AI manda por DM (#14918): o lead toca o link e se cadastra no formulário de sempre. O link mora no painel da NexTags; `nextagsCaptureLink` monta a URL. " +
+      NEXTAGS_ORIGEM_MISTA_NOTA,
     status: "ativo" as const,
   },
   {
@@ -1280,7 +1304,7 @@ export const UTM_EMITTERS: readonly UtmEmitter[] = [
           : "Leva à inscrição da aula (formulário do Kit dos cursos, que recebe a URL com as UTMs no referrer), não ao cadastro da diária.") +
         (source === "tiktok"
           ? " Sem automação de comentário do TikTok no painel (#15049): o post pede a palavra na DM. Ramo TikTok ainda sem teste com DM real (#15217)."
-          : ""),
+          : ` ${NEXTAGS_ORIGEM_MISTA_NOTA}`),
       status: "ativo" as const,
       noSignupExpected: true as const,
     })),
