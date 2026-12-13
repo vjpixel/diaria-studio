@@ -70,6 +70,43 @@ const fileMtimeMs = (abs: string): number | undefined => {
 
 type Query = (command: string, args: string[], cwd?: string) => string | undefined;
 
+/** Session start (ms): the earliest of the registry `startedAt` and the start-of-session snapshot; NaN if neither. */
+function sessionStartMs(record: SessionRecord, snapshot: DirtySnapshot | null): number {
+  const times = [Date.parse(record.startedAt), Date.parse(snapshot?.capturedAt ?? "")].filter(Number.isFinite);
+  return times.length ? Math.min(...times) : NaN;
+}
+
+/**
+ * Branch of a checkout's HEAD when the session started (#15507), from `git reflog show --date=unix
+ * --format=%gd%x09%gs HEAD` (newest first, `HEAD@{<unix seconds>}\t<subject>`). The oldest `checkout: moving from
+ * X to Y` at or after `startMs` says X was the branch then (`git switch` writes the same subject); none means HEAD
+ * never moved since, so `current` is the start branch. Unknown start or unparsable lines change nothing.
+ */
+export function branchAtSessionStart(reflog: string, startMs: number, current: string): string {
+  if (!Number.isFinite(startMs)) return current;
+  let start = current;
+  for (const line of reflog.split("\n")) {
+    const m = /^\S*@\{(\d+)\}\tcheckout: moving from (\S+) to \S+$/.exec(line.trim());
+    if (m && Number(m[1]) * 1000 >= startMs) start = m[2];
+  }
+  return start;
+}
+
+/**
+ * Start branch of the shared main checkout (#15507). A reflog failure keeps the branch as the session's own (its
+ * PR stays pending: blocking is the conservative side) and says so in `warnings`.
+ */
+function mainCheckoutStartBranch(path: string, current: string, startMs: number, run: Run, report: CloseReport): string {
+  if (!Number.isFinite(startMs)) return current;
+  try {
+    const reflog = run("git", ["reflog", "show", "--date=unix", "--format=%gd%x09%gs", "HEAD"], path);
+    return branchAtSessionStart(reflog, startMs, current);
+  } catch (error) {
+    report.warnings.push(`reflog do HEAD ilegível (${path}): ${String(error)}; PR da branch atual tratada como da sessão`);
+    return current;
+  }
+}
+
 /**
  * Commits that would vanish with the checkout (#13991). With an upstream: commits ahead of it (pending) and behind it
  * (warning, never blocks). Without one, or with an upstream whose remote branch is gone: commits not in ANY remote
@@ -274,9 +311,13 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
     const branch = query("git", ["branch", "--show-current"], path)?.trim();
     if (branch) {
       branches.add(branch);
-      // #15437: HEAD of the shared main checkout on a branch other than the one this session registered was
-      // switched by a peer; its PR is foreign (same authorship criterion as the dirt). Other checkouts stay own.
-      if (inMainCheckout && record.branch && branch !== record.branch) foreignBranches.add(branch);
+      // #15437: HEAD of the shared main checkout on a branch other than the one it was on when this session
+      // started was switched by a peer; its PR is foreign (same authorship criterion as the dirt). Other
+      // checkouts stay own. #15507: the start branch comes from the HEAD reflog, never from `record.branch`,
+      // which `session-beacon.mjs` rewrites with the current HEAD on every tool call (this check included).
+      const startBranch = inMainCheckout && session
+        ? mainCheckoutStartBranch(path, branch, sessionStartMs(record, snapshot), run, report) : branch;
+      if (startBranch !== branch) foreignBranches.add(branch);
       else foreignBranches.delete(branch);
       branchDirs.set(branch, (branchDirs.get(branch) ?? new Set()).add(path));
     } else if (branch === "") report.errors.push(`HEAD detached: ${path}; conferir commits da sessão.`);
