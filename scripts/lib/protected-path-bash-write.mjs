@@ -63,6 +63,16 @@
 // Erro ao analisar um comando não libera os seguintes; o que crashou bloqueia
 // se citar caminho protegido.
 //
+// #15541 (develop 261213): script no scratchpad que montava o alvo por
+// concatenação (`W + '15503/.claude/skills/...'`) rodado com `cd
+// .claude/worktrees`. Agora: (a) literal partido entre strings (`'.claude/' +
+// 'skills'`, pathlib `/ ".claude" / "skills"`) conta como citação; (b) cwd em
+// diretório temporário (scratchpad, `/tmp`) não é raiz de projeto, então
+// `cd <scratchpad> && node rep.cjs` lê o script; (c) caminho do Git Bash
+// (`/c/Users/...`) também é lido como `C:/Users/...`; (d) script fora do
+// projeto ILEGÍVEL rodado de `.claude/` ou `.claude/worktrees/` (pai dos
+// worktrees) bloqueia.
+//
 // LIMITES CONHECIDOS (aceitos): caminho montado em variável opaca
 // (`f=.claude/x; echo > "$f"` passa — `$f` não é resolvido), script de
 // interpretador do próprio repo com argumento posicional (`npx tsx
@@ -1066,6 +1076,10 @@ const PROTECTED_IN_TEXT_RES = [
   new RegExp(`['"]\\.claude['"]\\s*,\\s*['"](?:${CLAUDE_ENTRY_ALT})['"]`),
   /(?:^|[^A-Za-z0-9_.-])\.mcp\.json\b/,
   /(?:^|[^A-Za-z0-9_.-])\.git[\\/]+(?:hooks|config)\b/,
+  // #15541: caminho montado por concatenação de literais, com o `.claude` e a
+  // entrada em strings separadas (`W + '/.claude/' + 'skills/x'`,
+  // `".claude" + "/hooks"`), e o `/` do pathlib (`Path(w) / ".claude" / "skills"`).
+  new RegExp(`(?:^|[^A-Za-z0-9_.-])\\.claude[\\\\/]*['"\`]\\s*[+/]\\s*['"\`][\\\\/]*(?:${CLAUDE_ENTRY_ALT})(?![A-Za-z0-9_-])`),
 ];
 
 /** API de escrita em arquivo, por linguagem (reconhecida em qualquer uma). */
@@ -1294,6 +1308,14 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     if (scriptFile && scriptFile !== "-") {
       const text = readOutsideScript(scriptFile, cwd, projectDirs, opts.readFile);
       if (text) sources.push(text);
+      // #15541: script fora do projeto que não deu para ler, rodado de um cwd
+      // de onde caminho relativo alcança o `.claude/` dos worktrees (o próprio
+      // `.claude/worktrees`, ou `.claude/`), ou de cwd já protegido. O código
+      // monta o alvo relativo a esse cwd (`W + '15503/.claude/skills/...'`) e
+      // não há como conferir: bloqueia. Fora desses cwds, ilegível segue opaco.
+      else if (!insideProject(scriptFile, cwd, projectDirs) && cwdReachesClaudeTree(cwd)) {
+        return found({ kind: `${head} script ilegível rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
+      }
     }
     if (sources.some((code) => codeWritesProtectedPath(code, cwd))) {
       return found({ kind: `${head} (código)`, path: protectedRefIn(sources) ?? cwd, source: INTERPRETER_CODE_SOURCE });
@@ -1392,6 +1414,30 @@ function protectedRefIn(sources) {
   return null;
 }
 
+/**
+ * Diretório temporário (scratchpad da sessão, `/tmp`, `%TEMP%`)? Cwd assim
+ * não é raiz de projeto (#15541): `cd <scratchpad> && node rep.cjs` tratava o
+ * script como versionado e não o lia.
+ */
+function isTempDir(dir) {
+  const d = `${normalizePosix(toPosix(dir))}/`;
+  return /\/scratchpad\//i.test(d) || /^\/(?:tmp|var\/tmp)\//.test(d) || /\/(?:AppData\/Local\/)?Temp\//i.test(d);
+}
+
+/**
+ * Cwd de onde um caminho relativo alcança o `.claude/` de outro checkout
+ * (#15541): o próprio `.claude/` ou `.claude/worktrees/` (pai dos worktrees),
+ * ou cwd já protegido. DENTRO de um worktree (`.claude/worktrees/X/...`) não
+ * conta: é o cwd normal dos subagentes.
+ */
+function cwdReachesClaudeTree(cwd) {
+  if (!cwd) return false;
+  if (isProtectedPath(".", cwd)) return true;
+  const segs = normalizePosix(toPosix(cwd)).split("/").filter(Boolean);
+  const idx = segs.lastIndexOf(".claude");
+  return idx !== -1 && idx >= segs.length - 2 && (segs[idx + 1] ?? "worktrees") === "worktrees";
+}
+
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
 function insideProject(file, cwd, projectDirs) {
   const p = toPosix(file);
@@ -1399,7 +1445,19 @@ function insideProject(file, cwd, projectDirs) {
   // (0 usos com argumento protegido nos transcripts, #12812).
   if (p.startsWith("$")) return false;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  return [...projectDirs, cwd].filter(Boolean).some((r) => isInside(r, abs));
+  // O cwd conta como raiz (clone fora do CLAUDE_PROJECT_DIR, item 33), salvo
+  // diretório temporário: lá mora script solto, não versionado (#15541).
+  const roots = cwd && !isTempDir(cwd) ? [...projectDirs, cwd] : projectDirs;
+  return roots.filter(Boolean).some((r) => isInside(r, abs));
+}
+
+/**
+ * Caminho no formato do Git Bash (`/c/Users/...`) também na forma do Windows
+ * (`C:/Users/...`), que o `node` nativo do hook consegue abrir (#15541).
+ */
+function readCandidates(abs) {
+  const m = /^\/([A-Za-z])\/(.*)$/.exec(abs);
+  return m ? [abs, `${m[1].toUpperCase()}:/${m[2]}`] : [abs];
 }
 
 /** Texto de um script em arquivo FORA das raízes do projeto, ou `null`. */
@@ -1409,12 +1467,15 @@ function readOutsideScript(file, cwd, projectDirs, readFile) {
   if (p.startsWith("$")) return null;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
   if (insideProject(file, cwd, projectDirs)) return null;
-  try {
-    const text = readFile(abs);
-    return typeof text === "string" ? text : null;
-  } catch {
-    return null;
+  for (const candidate of readCandidates(isAnchored(p) ? abs : normalizePosix(abs))) {
+    try {
+      const text = readFile(candidate);
+      if (typeof text === "string") return text;
+    } catch {
+      // tenta a próxima forma do caminho
+    }
   }
+  return null;
 }
 
 /** Decisão completa do hook: achado ou `null`. */
