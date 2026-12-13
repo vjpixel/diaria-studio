@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ShortPublishedEntry } from "../lib/diaria/short-video.ts";
+import type { ShortPublishedEntry, ShortsPublishedFile } from "../lib/diaria/short-video.ts";
 import { checkYouTubeAudio, describeYouTubeAudioCheck, mp4HasAudioTrack } from "../lib/diaria/youtube-audio-check.ts";
 import { buildYouTubeInsertRequest, buildYouTubeTags, type YouTubeScheduleDecision } from "../lib/diaria/youtube-video.ts";
 import {
@@ -113,6 +113,17 @@ export function replacedYouTubeIds(dir: string): string[] {
 }
 
 /**
+ * #15506: IDs de Short que o `--cancel` do corte tirou de cena (#13000). O
+ * cancelamento não apaga o vídeo: ele fica `private` sem `publishAt` no canal,
+ * com o mesmo título. Sem ignorá-lo, o republicar no mesmo slug (#15445) casa o
+ * Short cancelado por título (`matchTitleOnly` no corte) e o vídeo novo nunca
+ * sobe. Puro: lê o registro da rodada.
+ */
+export function cancelledYouTubeIds(file: ShortsPublishedFile): string[] {
+  return file.entries.filter((e) => e.destination === "youtube_shorts" && !!e.cancelled_at && !!e.id).map((e) => e.id);
+}
+
+/**
  * #14204: etapa do YouTube Short no laço do `--publish` (`mainUnlocked`).
  * `prepared` é o arquivo que o laço montou ANTES do marcador de envio (capa no
  * 1º frame, #12100 opção 2); `null` = sem credencial, sobe o original e
@@ -140,7 +151,8 @@ export async function sendYouTubeShortItem(
     ...(ctx.coverOrigin ? { coverOrigin: ctx.coverOrigin } : {}),
     force: ctx.forceYouTube,
     // #12279: o Short antigo de uma troca (private sem agendamento no canal) nunca conta como "já está lá".
-    ignoreVideoIds: replacedYouTubeIds(ctx.dir),
+    // #15506: nem o Short que o `--cancel` do corte deixou private (republicar com o mesmo título).
+    ignoreVideoIds: [...replacedYouTubeIds(ctx.dir), ...cancelledYouTubeIds(ctx.registry.current())],
     matchTitleOnly: corte !== null,
     ...(corte ? { corteSlug: corte.slug } : {}),
     // Grava send_unknown antes do PUT: um processo morto no upload não duplica o Short.
