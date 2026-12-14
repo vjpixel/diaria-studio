@@ -668,7 +668,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "use-melhor-carousel-stale",
-    description: "carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — a regeração do pré-render falhou (ex.: Georgia ausente) e o Stage 5 pularia o 4º post (#10879, warning-only)",
+    description: "carrossel do 4º post (USE MELHOR) defasado em relação ao '## um' no gate — '## um' editado no gate sem regerar os cards (#15556) ou regeração do pré-render falhou (ex.: Georgia ausente); o Stage 5 pularia o 4º post (#10879, warning-only)",
     source_issue: "#10879",
     stage: 4,
     run: (editionDir) => checkUseMelhorCarouselStaleAtGate(editionDir),
