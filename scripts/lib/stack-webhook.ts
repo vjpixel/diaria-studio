@@ -141,10 +141,16 @@ function responsePost(response: unknown): Record<string, unknown> | null {
   return post && typeof post === "object" && !Array.isArray(post) ? (post as Record<string, unknown>) : null;
 }
 
-/** `post.id` inteiro positivo (o Circle usa id numérico); string numérica não conta. */
-function circlePostId(response: unknown): number | null {
-  const id = responsePost(response)?.id;
-  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
+/**
+ * Id inteiro positivo do post (o Circle usa id numérico); string numérica não conta.
+ * `post.id` (Circle repassado) ou `id` no topo (formato `{ok,url,id}` do n8n, #12556).
+ */
+function circlePostId(response: unknown, includeTopLevel = true): number | null {
+  const candidates = [responsePost(response)?.id, includeTopLevel ? (response as { id?: unknown } | null)?.id : undefined];
+  for (const id of candidates) {
+    if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return id;
+  }
+  return null;
 }
 
 /**
@@ -158,10 +164,11 @@ export function isStackPostConfirmed(response: unknown): boolean {
   const ok = (response as { ok?: unknown }).ok;
   if (ok === true) return true;
   if (ok === false) return false;
-  return circlePostId(response) !== null;
+  // id solto no topo NÃO prova publicação (só `ok:true` ou `post.id`); ele só alimenta a identidade.
+  return circlePostId(response, false) !== null;
 }
 
-/** Pure (#13104): `post.id`/`post.slug` da resposta do Circle, quando vieram. */
+/** Pure (#13104, #12556): `post.id` (ou `id` no topo) e `post.slug` da resposta, quando vieram. */
 export function extractStackPostIdentity(response: unknown): { postId: number | null; postSlug: string | null } {
   const slug = responsePost(response)?.slug;
   return {
@@ -170,12 +177,12 @@ export function extractStackPostIdentity(response: unknown): { postId: number | 
   };
 }
 
-/** Campos em que o n8n da Stack pode devolver o link do post (#12556; hoje devolve só `{"ok": true}`). */
+/** Campos em que o n8n da Stack devolve o link do post (#12556: `{"ok": true, "url", "id"}`; resposta antiga `{"ok": true}` segue aceita). */
 export const STACK_POST_URL_FIELDS = ["url", "post_url", "postUrl", "link", "permalink"] as const;
 
 /**
- * Pure (#12556): link do post na resposta do webhook. Hoje o contrato devolve
- * só `{"ok": true}` (→ `null`); se a Stack passar a mandar a URL num dos campos
+ * Pure (#12556): link do post na resposta do webhook. O contrato é
+ * `{"ok": true, "url", "id"}`; a resposta antiga `{"ok": true}` dá `null`. A URL vem num dos campos
  * de `STACK_POST_URL_FIELDS` (no topo ou em `post`), ela é gravada no state e
  * mostrada ao editor. Só `https://` conta.
  */

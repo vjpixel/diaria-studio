@@ -298,6 +298,8 @@ export interface CircleStackPublishedLike {
   title?: string | null;
   /** Link do post no Circle, quando o webhook o devolve (#12556). Não entra no estado. */
   post_url?: string | null;
+  /** Id do post no Circle, quando o webhook o devolve (#12556). Não entra no estado. */
+  post_id?: number | null;
 }
 
 /**
