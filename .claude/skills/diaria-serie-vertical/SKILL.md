@@ -277,18 +277,22 @@ cada vídeo, #11912) e:
   motivo e seguir, o X não bloqueia os outros destinos. Sem a confirmação
   ainda, o Passo 6 relata o X como agendado.
 - **X pessoal** (`x_profile`, @vjpixel, #15519): igual ao X acima, com o
-  `results[].buffer` do item `x_profile`. O plano traz o `channelHandle`
-  (`vjpixel`), não o id: resolver o canal com `list_channels` da Buffer pelo
-  handle. **Canal ausente (o editor ainda não conectou o @vjpixel por OAuth):
-  parar esse destino com erro explícito no relatório**, nunca Chrome nem post
-  manual, e seguir com os demais. Registrar com `--mark
-  x_profile=buffer:{id} --scheduled-at {dueAt}` e confirmar depois do horário
-  como o X (`--mark x_profile={URL}`).
+  `results[].buffer` do item `x_profile` (`text`, `dueAt`, `videoUrl`,
+  `thumbnailOffset`). Esse item não traz canal: o handle (`vjpixel`) está no
+  item do plano do dry-run e em `publishing.shorts.x_profile_handle`; resolver
+  o canal com `list_channels` da Buffer por ele. **Canal ausente (o editor
+  ainda não conectou o @vjpixel por OAuth): parar esse destino com erro
+  explícito no relatório**, nunca Chrome nem post manual, e seguir com os
+  demais. Registrar com `npx tsx scripts/publish-shorts.ts --corte {slug}
+  --mark x_profile=buffer:{id} --scheduled-at {dueAt} [--thumbnail-offset
+  {ms}]` e confirmar depois do horário como o X (`--corte {slug} --mark
+  x_profile={URL}`).
 - **TikTok** (@diar.ia.br, pela Buffer, #15519): mesmo `create_post` do X,
   com o `results[].buffer` do item `tiktok` (`channelId`, `metadata.tiktok`
   com `title` e `isAiGenerated: false`) e a versão TikTok do vídeo, como no
-  Passo B5b do reference (parágrafo "TikTok"). Registrar com `--mark
-  tiktok=buffer:{id} --scheduled-at {dueAt}`. Se a Buffer recusar, registrar
+  Passo B5b do reference (parágrafo "TikTok"). Registrar com `npx tsx
+  scripts/publish-shorts.ts --corte {slug} --mark tiktok=buffer:{id}
+  --scheduled-at {dueAt}`. Se a Buffer recusar, registrar
   o motivo e seguir: o TikTok não bloqueia os outros destinos.
 - **Fila do plano free da Buffer:** antes dos `create_post`, conferir com
   `list_posts` (agendados) a fila de cada canal (X, X pessoal, TikTok): o
@@ -380,8 +384,10 @@ npx tsx scripts/video-publish-registry-status.ts --corte {slug}
 
 Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
-pendente), mais: comentário do YouTube a fixar no Studio, o X (agendado
-na Buffer até o `get_post` confirmar, Passo 4), o repost da página
+pendente), mais: comentário do YouTube a fixar no Studio, o X, o X pessoal
+e o TikTok (agendados na Buffer até o `get_post` confirmar, Passo 4; X
+pessoal sem canal: "x_profile: @vjpixel não conectado na Buffer"; fila
+cheia: o canal e o que ficou de fora), o repost da página
 (pendente do timer, junto com o perfil), `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
 exports já existem). O Instagram guiado agendado não tem URL antes do
@@ -399,7 +405,7 @@ versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
 `_internal/04-youtube-short-capa.first-frame.json`. Cada rede recebe o 1º
 frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
 (`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`).
-X e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
+X, X pessoal e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
 é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
 
 Premissa do YouTube: o 1º frame basta. O Short sobe sem a capa posta na
