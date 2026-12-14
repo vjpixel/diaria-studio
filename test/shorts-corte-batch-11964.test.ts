@@ -102,8 +102,10 @@ describe("#11964 rodada manual do corte não publica destino do timer na janela 
     // Os destinos que a API agenda/publica sozinha seguem saindo nesta rodada.
     assert.equal(action(p, "facebook:diaria"), "publish");
     assert.equal(action(p, "youtube_shorts"), "publish");
-    // O repost da página espera o vídeo do perfil (que agora sai pelo timer).
-    assert.equal(action(p, "linkedin_page_repost"), "skip_invalid");
+    // O repost da página vai junto com o vídeo do perfil no timer do corte (#13733); #15569: antes
+    // ficava `skip_invalid` com dono `agent-scheduled-task` (task one-shot em paralelo com o timer).
+    assert.equal(action(p, "linkedin_page_repost"), "skip_delegated");
+    assert.equal(p.owners.find((o) => o.destination === "linkedin_page_repost")?.task, CORTE_TIMER_TASK);
   });
 
   it("Reels acima do teto da API não é delegado (o timer também não publica): segue o passo guiado desta rodada", () => {
