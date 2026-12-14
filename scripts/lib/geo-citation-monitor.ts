@@ -1233,8 +1233,12 @@ export interface GeoCitationRecord {
    * (#8061) = HTTP 429 cujo corpo indica cota/crédito ESGOTADO (falha
    * PERMANENTE — só volta com ação do editor), não rate-limit transitório
    * (que resolveria sozinho e continua `"http"`+`httpStatus:429`). Ver
-   * `classifyHttp429ErrorKind` pro critério de classificação por provider. */
-  errorKind?: "http" | "network" | "parse" | "extract" | "provider" | "quota";
+   * `classifyHttp429ErrorKind` pro critério de classificação por provider.
+   * `"auth"` (#14555) = só o provedor `codex`: o login ChatGPT do Codex CLI
+   * foi recusado (401, sessão expirada, não logado). Também PERMANENTE — só
+   * volta com `codex login` na máquina que roda a task. Ver
+   * `classifyCodexFailure` em `geo-codex-provider.ts`. */
+  errorKind?: "http" | "network" | "parse" | "extract" | "provider" | "quota" | "auth";
   /** Painel de origem da pergunta (#4900 item a) — `"geral"` (`GEO_QUESTIONS`),
    * `"hubs"` (`GEO_HUB_QUESTIONS`), `"acervo"` (`GEO_ACERVO_QUESTIONS`,
    * #8334) ou `"entidades"` (`GEO_ENTITY_QUESTIONS`, #8344). **Opcional de propósito**: registros
@@ -1738,13 +1742,30 @@ export function detectPersistentQuotaProviders(
   minRounds: number = GEO_QUOTA_PERSISTENT_ROUNDS,
   currentRoundProviders?: Iterable<GeoProviderId>,
 ): GeoProviderId[] {
+  return detectPersistentErrorKindProviders(records, "quota", minRounds, currentRoundProviders);
+}
+
+/**
+ * Pure (#14555): mesma regra de `detectPersistentQuotaProviders`, para um
+ * `errorKind` qualquer — providers cujas últimas `minRounds` rodadas foram
+ * TODAS 100% erro desse tipo. O CLI usa com `"auth"` para o `codex`: o login
+ * ChatGPT recusado com 401 nos domingos 06 e 13/12/2026 (96 de 96 consultas)
+ * só gerou o AVISO de falha total por rodada, e o teste em paralelo da #14555
+ * passou 2 semanas sem nenhum dado.
+ */
+export function detectPersistentErrorKindProviders(
+  records: readonly Pick<GeoCitationRecord, "date" | "provider" | "error" | "errorKind">[],
+  kind: NonNullable<GeoCitationRecord["errorKind"]>,
+  minRounds: number = GEO_QUOTA_PERSISTENT_ROUNDS,
+  currentRoundProviders?: Iterable<GeoProviderId>,
+): GeoProviderId[] {
   const allowed = currentRoundProviders ? new Set(currentRoundProviders) : null;
   const byProvider = new Map<GeoProviderId, Map<string, boolean>>();
   for (const r of records) {
     if (allowed && !allowed.has(r.provider)) continue;
     const rounds = byProvider.get(r.provider) ?? new Map<string, boolean>();
-    const allQuota = (rounds.get(r.date) ?? true) && Boolean(r.error) && r.errorKind === "quota";
-    rounds.set(r.date, allQuota);
+    const allOfKind = (rounds.get(r.date) ?? true) && Boolean(r.error) && r.errorKind === kind;
+    rounds.set(r.date, allOfKind);
     byProvider.set(r.provider, rounds);
   }
   const out: GeoProviderId[] = [];

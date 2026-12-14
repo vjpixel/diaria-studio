@@ -159,6 +159,14 @@ geo_citation_monitor_codex` (default `gpt-5.6-luna`, `low`, 300 s); o
 - **Falha nunca é "não citado":** exit != 0, `turn.failed`, timeout ou
   resposta vazia gravam `error`; "usage limit" do plano vira
   `errorKind: "quota"` e entra no alarme de cota persistente (#13634).
+- **Login recusado alarma:** 401 ou sessão expirada do login ChatGPT vira
+  `errorKind: "auth"`. Com 2 rodadas seguidas 100% `auth`, a task imprime
+  ERRO e sai 1 sob `--strict` (unit `failed`, sweep do
+  `systemd-failed-units-alarm.ts`). A ação é `codex login` (conta ChatGPT)
+  na máquina que roda a task. Registro antigo gravado como `"provider"` com o
+  401 é reclassificado na leitura, sem reescrever o arquivo. Foi o que deixou
+  os domingos 06 e 13/12/2026 sem nenhum dado do `codex` (96 de 96 consultas
+  com `workspace routing discovery unauthorized (401)`).
 - **Resposta e fontes:** `cited` é a citação na resposta final (comparável
   ao `openai`); `citedInSources`/`sourcesSnippet` dizem se o domínio apareceu
   nas buscas que o Codex fez. `searchCount` conta as buscas.
