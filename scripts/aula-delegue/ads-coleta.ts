@@ -16,9 +16,12 @@
  *   --sem-equipe     não exclui a equipe
  *   --out PATH       default: data/aula-delegue/ads.json
  *
- * Conta de anúncios: `META_ADS_AD_ACCOUNT_ID` no ambiente, depois
- * `FB_AD_ACCOUNT_ID` (nome antigo) e, sem as duas, a conta do painel
- * (`contaMetaDaAula`, #15427).
+ * Conta de anúncios: a mesma do painel `/painel/anuncios` (`contaMetaDaAula`
+ * → `resolverContaMeta`, #15588): `conta_meta` de `data/anuncios/produtos.json`
+ * e, sem ela, a constante `META_ADS_AD_ACCOUNT_ID` de `meta-ads-ingest.ts`.
+ * `META_ADS_AD_ACCOUNT_ID`/`FB_AD_ACCOUNT_ID` no ambiente não decidem a
+ * conta; com outro valor, saem como AVISO no stderr. `produtos.json` com
+ * problema (ausente, inválido, conta_meta ignorada) também sai como AVISO.
  *
  * Exit: 0 ok; 1 erro; 2 argumento inválido.
  */
@@ -91,7 +94,13 @@ export async function runAdsColeta(args: AdsColetaArgs, root = ROOT): Promise<st
   const outPath = resolve(root, args.out ?? DEFAULTS.adsJson);
   const equipe = loadEquipe(args, root);
 
-  const { conta, origem } = contaMetaDaAula(process.env, loadAnunciosConfig(root).config?.contaMeta);
+  const anuncios = loadAnunciosConfig(root);
+  const { conta, origem, avisos } = contaMetaDaAula(process.env, anuncios.config?.contaMeta);
+  // Avisos do produtos.json (#15588): um arquivo inválido devolve `config: null`
+  // e a conta cai na constante; sem o aviso, a troca de conta passaria calada.
+  for (const a of [...anuncios.avisos.map((x) => `data/anuncios/produtos.json: ${x}`), ...avisos]) {
+    process.stderr.write(`[aula-delegue/ads-coleta] AVISO: ${a}\n`);
+  }
   process.stderr.write(`[aula-delegue/ads-coleta] conta ${conta} (${origem})\n`);
   const filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campanhas }]);
   const ads = await graphList(`${conta}/ads`, {
