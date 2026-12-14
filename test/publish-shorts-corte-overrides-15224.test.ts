@@ -110,6 +110,12 @@ describe("#15224 legenda própria por destino no plano do corte", () => {
 describe("#15224 validação da legenda própria", () => {
   it("tetos por rede: X ponderado, Threads, Instagram; YouTube recusa < e >", () => {
     assert.equal(corteCaptionProblem("instagram", "ok"), null);
+    // #15609: TikTok sem link na legenda
+    for (const bad of ["veja https://x.com/a", "acesse diar.ia.br hoje", "Link na bio!", "www.foo.org"]) {
+      assert.match(corteCaptionProblem("tiktok", bad)!, /não pode ter link/, bad);
+    }
+    assert.equal(corteCaptionProblem("tiktok", "IA no dia a dia #ia"), null);
+    assert.equal(corteCaptionProblem("instagram", "https://diar.ia.br"), null);
     assert.match(corteCaptionProblem("x", "a".repeat(281))!, /passou de 280/);
     assert.match(corteCaptionProblem("threads_profile", "a".repeat(501))!, /passou de 500/);
     assert.match(corteCaptionProblem("instagram", "a".repeat(2201))!, /passou de 2200/);
