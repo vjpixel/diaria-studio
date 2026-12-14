@@ -533,6 +533,16 @@ describe("script com caminho montado por concatenação (#15541)", () => {
   });
 });
 
+/** `git init` + `git add` (índice v2) em `dir`, sem commit (#15548). */
+function gitInitAdd(dir: string, files: string[]) {
+  const git = (...a: string[]) => {
+    const r = spawnSync("git", ["-c", "init.defaultBranch=master", "-c", "index.version=2", ...a], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, `git ${a.join(" ")}: ${r.stderr}`);
+  };
+  git("init", "-q");
+  if (files.length) git("add", "--", ...files);
+}
+
 describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
   // Regressão da #15542: com o cwd num clone do scratchpad (fallback de
   // worktree disputado), `npx tsx scripts/stage-0-run.ts` passou a ser lido e
@@ -544,10 +554,11 @@ describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
   const scratch = join(base, "sess", "scratchpad");
   const clone = join(scratch, "clone");
   const solto = join(scratch, "solto");
-  mkdirSync(join(clone, ".git"), { recursive: true });
   mkdirSync(join(clone, "scripts"), { recursive: true });
   mkdirSync(solto, { recursive: true });
   writeFileSync(join(clone, "scripts", "stage-0-run.ts"), WRITER);
+  // #15548: o clone é repositório de verdade, com o script no índice.
+  gitInitAdd(clone, ["scripts/stage-0-run.ts"]);
   writeFileSync(join(solto, "stage-0-run.ts"), WRITER);
   writeFileSync(join(scratch, "rep.cjs"), WRITER);
   const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
@@ -588,6 +599,151 @@ describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
     assert.equal(hook(clone, "npx tsx scripts/stage-0-run.ts").stdout, "");
     const deny = hook(scratch, "node rep.cjs");
     assert.equal(JSON.parse(deny.stdout).hookSpecificOutput.permissionDecision, "deny");
+  });
+});
+
+describe("clone no temporário exige repositório de verdade e script versionado (#15548)", () => {
+  // Achados do review 1.5b da rodada 261213c sobre a #15546: (1) `.git` falso
+  // num subdiretório do scratchpad tornava o script solto opaco; (2) o teto da
+  // busca era o segmento temporário mais INTERNO, e um subdiretório do clone
+  // chamado `temp`/`scratchpad` escondia o `.git`; (3) faltava teste com
+  // caminho no formato Windows/Git Bash.
+  const WRITER = "const fs = require('fs');\nfs.writeFileSync('.claude/skills/a/SKILL.md', 'x');\n";
+  const PROJ = "/home/u/diaria-studio";
+  const base = mkdtempSync(join(tmpdir(), "guard-15548-"));
+  const scratch = join(base, "sess", "scratchpad");
+  const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
+  const opts = (cwd: string) => ({ cwd, projectDirs: [PROJ], readFile: read, exists: existsSync });
+  const mk = (dir: string, file = "rep.cjs") => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, file), WRITER);
+    return dir;
+  };
+  after(() => rmSync(base, { recursive: true, force: true }));
+
+  it("`.git` vazio (`mkdir -p x/.git`) não transforma script solto em versionado", () => {
+    const x = mk(join(scratch, "x"));
+    mkdirSync(join(x, ".git"), { recursive: true });
+    blocks(`node rep.cjs`, opts(x));
+    blocks(`cd ${x} && node rep.cjs`, opts(PROJ));
+    // `.git` com HEAD mas sem objects/ também não é repositório.
+    writeFileSync(join(x, ".git", "HEAD"), "ref: refs/heads/master\n");
+    blocks(`node rep.cjs`, opts(x));
+  });
+
+  it("`git init` sem `git add`: script fora do índice segue lido e bloqueado", () => {
+    const y = mk(join(scratch, "y"));
+    gitInitAdd(y, []);
+    blocks(`node rep.cjs`, opts(y));
+    blocks(`cd ${y} && node rep.cjs`, opts(PROJ));
+    // Índice existe, mas sem este script: segue bloqueado.
+    writeFileSync(join(y, "outro.txt"), "x");
+    gitInitAdd(y, ["outro.txt"]);
+    blocks(`node rep.cjs`, opts(y));
+  });
+
+  it("script no índice de um `git init` deliberado passa (limite aceito, documentado)", () => {
+    // Exige `git add` do próprio script: etapa deliberada, mesma opacidade de
+    // um script não versionado na raiz do repo (prioridade P3 da issue).
+    const z = mk(join(scratch, "z"));
+    gitInitAdd(z, ["rep.cjs"]);
+    passes(`node rep.cjs`, opts(z));
+  });
+
+  it("caminho `dir/rep.cjs` no índice não versiona `rep.cjs` da raiz", () => {
+    const w = mk(join(scratch, "w"));
+    mk(join(w, "dir"));
+    gitInitAdd(w, ["dir/rep.cjs"]);
+    blocks(`node rep.cjs`, opts(w));
+    passes(`node dir/rep.cjs`, opts(w));
+  });
+
+  it("arquivo `.git` (gitdir:) só conta apontando para repositório de verdade", () => {
+    const g = mk(join(scratch, "g"));
+    writeFileSync(join(g, ".git"), "gitdir: /nao/existe\n");
+    blocks(`node rep.cjs`, opts(g));
+    writeFileSync(join(g, ".git"), "lixo\n");
+    blocks(`node rep.cjs`, opts(g));
+  });
+
+  it("subdiretório do clone chamado `temp`/`scratchpad` não esconde o `.git` do clone", () => {
+    const clone = join(scratch, "clone");
+    mk(join(clone, "scripts"), "stage-0-run.ts");
+    gitInitAdd(clone, ["scripts/stage-0-run.ts"]);
+    for (const sub of ["temp", "Temp", "scratchpad", "tmp"]) {
+      const d = join(clone, "test", sub);
+      mkdirSync(d, { recursive: true });
+      passes(`npx tsx ../../scripts/stage-0-run.ts`, opts(d));
+      // Script solto dentro desse subdiretório (fora do índice) segue lido.
+      mk(d);
+      blocks(`node rep.cjs`, opts(d));
+    }
+  });
+
+  it("`.git` acima do scratchpad nunca vira raiz (o teto é o scratchpad)", () => {
+    const sess = join(base, "sess2");
+    const s = mk(join(sess, "scratchpad", "a"));
+    gitInitAdd(sess, ["scratchpad/a/rep.cjs"]);
+    blocks(`node rep.cjs`, opts(s));
+  });
+
+  describe("caminhos no formato Windows/Git Bash (fs simulado)", () => {
+    // Árvore simulada só na forma `C:/...` (a que o `node` nativo do hook
+    // abre); o cwd chega como `C:/...`, `C:\...` ou `/c/...` (Git Bash).
+    const TEMP = "C:/Users/u/AppData/Local/Temp/claude";
+    const WIN = `${TEMP}/proj/sess/scratchpad`;
+    const HEAD = "ref: refs/heads/master\n";
+    const INDEX_V2 = "DIRC\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0001" + "x".repeat(40) + "\u0000\u0016scripts/stage-0-run.ts\u0000\u0000";
+    const files = new Map<string, string>([
+      [`${WIN}/clone/.git/HEAD`, HEAD],
+      [`${WIN}/clone/.git/index`, INDEX_V2],
+      [`${WIN}/clone/scripts/stage-0-run.ts`, WRITER],
+      [`${WIN}/clone/rep.cjs`, WRITER],
+      [`${WIN}/fake/rep.cjs`, WRITER],
+      [`${WIN}/rep.cjs`, WRITER],
+      [`${WIN}/v4/.git/HEAD`, HEAD],
+      [`${WIN}/v4/.git/index`, INDEX_V2.replace("\u0002", "\u0004")],
+      [`${WIN}/v4/scripts/stage-0-run.ts`, WRITER],
+      [`${WIN}/big/.git/HEAD`, HEAD],
+      [`${WIN}/big/scripts/stage-0-run.ts`, WRITER],
+      // `.git` válido ACIMA do scratchpad, dentro do Temp: não conta.
+      [`${TEMP}/.git/HEAD`, HEAD],
+      [`${TEMP}/.git/index`, "DIRC\u0000\u0000\u0000\u0002proj/sess/scratchpad/rep.cjs\u0000"],
+    ]);
+    const dirs = new Set([
+      `${WIN}/clone/.git`, `${WIN}/clone/.git/objects`, `${WIN}/fake/.git`,
+      `${WIN}/v4/.git`, `${WIN}/v4/.git/objects`,
+      `${WIN}/big/.git`, `${WIN}/big/.git/objects`,
+      `${TEMP}/.git`, `${TEMP}/.git/objects`,
+    ]);
+    // `big/.git/index` existe mas a leitura recusa (acima do teto de 512 KB do hook).
+    const exists = (p: string) => files.has(p) || dirs.has(p) || p === `${WIN}/big/.git/index`;
+    const readFile = (p: string) => files.get(p) ?? null;
+    const wopts = (cwd: string) => ({ cwd, projectDirs: [PROJ], readFile, exists });
+    const bash = (p: string) => p.replace(/^C:/, "/c");
+    const backslash = (p: string) => p.replace(/\//g, "\\");
+
+    it("clone com script no índice passa, nas três formas do caminho", () => {
+      for (const form of [(p: string) => p, bash, backslash]) {
+        passes(`npx tsx scripts/stage-0-run.ts`, wopts(form(`${WIN}/clone`)));
+        passes(`npx tsx ../scripts/stage-0-run.ts`, wopts(form(`${WIN}/clone/scripts`)));
+        // Subdiretório do clone com nome de temporário (achado 2).
+        passes(`npx tsx ../../scripts/stage-0-run.ts`, wopts(form(`${WIN}/clone/test/Temp`)));
+        // Script fora do índice do clone segue lido.
+        blocks(`node rep.cjs`, wopts(form(`${WIN}/clone`)));
+      }
+    });
+    it("`.git` falso, índice v4 e `.git` acima do scratchpad seguem bloqueando", () => {
+      for (const form of [(p: string) => p, bash, backslash]) {
+        blocks(`node rep.cjs`, wopts(form(`${WIN}/fake`)));
+        blocks(`npx tsx scripts/stage-0-run.ts`, wopts(form(`${WIN}/v4`)));
+        blocks(`node rep.cjs`, wopts(form(WIN)));
+      }
+    });
+    it("índice ilegível (acima do teto de leitura do hook) aceita o clone (#15546)", () => {
+      passes(`npx tsx scripts/stage-0-run.ts`, wopts(`${WIN}/big`));
+      passes(`npx tsx scripts/stage-0-run.ts`, wopts(bash(`${WIN}/big`)));
+    });
   });
 });
 
