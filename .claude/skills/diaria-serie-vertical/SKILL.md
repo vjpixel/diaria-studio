@@ -14,7 +14,11 @@ finais diferentes, e cada rede recebe a sua (#15310):
 |---|---|---|
 | `_Youtube_V{n}` | "o link tá nos comentários" | `youtube_shorts` |
 | `_Instagram_V{n}` | "Comenta {PALAVRA}" (automação de DM da @vjpixel: AULA, QUIZ…) | `instagram` |
-| `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`) |
+| `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`, `x`) |
+
+O repost da página diar.ia.br no LinkedIn (`linkedin_page_repost`) também é
+destino padrão desde a #15562, mas não tem vídeo nem legenda próprios: ele
+reposta o post do `linkedin_profile` como está.
 
 Dois modos (#15393):
 
@@ -150,6 +154,15 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
      Instagram: se a fala diz outra, vale a fala, e o gate avisa a divergência
      com o preset.
    - `youtube_shorts`: a descrição do Short, com o CTA e a URL.
+   - `x` (#15562): até 280 caracteres (contagem ponderada do X: URL conta
+     23), com o CTA e a URL; o vídeo é a versão TikTok. Sai no @diariabr
+     pela Buffer (Passo 4).
+   - `linkedin_page_repost`: sem chave. O repost não tem texto próprio, e o
+     `captions_missing` não o cobra.
+
+   **Todas as legendas antes do gate**, `x` incluída: mudar o `captionsFile`
+   depois do `--publish` derruba o "pode publicar" do corte inteiro (aconteceu
+   no episódio 3, 13/12/2026).
 4. **Comentário do YouTube** (`youtubeCommentFile`, texto puro): o CTA com a
    URL, que é o "link nos comentários" do vídeo.
 
@@ -201,7 +214,8 @@ Passo 5.
 
 Uma pergunta só (`AskUserQuestion`), com o plano inteiro na mesma mensagem:
 tabela destino × versão do vídeo × horário × rota (API, timer do 300,
-guiado), o título, o gancho, cada legenda por extenso, o comentário do
+Buffer, guiado), o título, o gancho, cada legenda por extenso (a do `x`
+também, com a contagem de caracteres), o comentário do
 YouTube e os avisos (`avisos` do Passo 0, `fallbackToDefault` e
 `missing_aceitos`, `warnings` do plano, CTA vencido ou ausente). Opções:
 "pode publicar", "ajustar" (o editor diz o quê: reescrever, Passo 2 de novo,
@@ -228,9 +242,37 @@ cada vídeo, #11912) e:
   quando o vídeo está público. **Fixar o comentário só pelo Studio**: fica
   como pendente no relatório até a auditoria sair.
 
-Relatar "sai pelo timer do 300" para esses destinos, sem criar task one-shot.
-Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a task no 300
-antes de contar com ele.
+- **Repost da página no LinkedIn** (`linkedin_page_repost`): também sai pelo
+  timer do 300, sem task one-shot e sem Chrome. A execução do timer que
+  publica o `linkedin_profile` leva o repost junto e o põe na fila do Worker
+  `diaria-linkedin-cron` com a URN recém-gravada (#13733, #11121), no horário
+  da grade da página. Fila recusada vira o alarme `repost-failed`; repost sem
+  registro 3 h depois do horário, o alarme `unregistered` (#13731). Só com
+  um desses alarmes o repost vira passo guiado: abrir o post do perfil no
+  Chrome como a página, "Repostar" e registrar com `npx tsx
+  scripts/publish-shorts.ts --corte {slug} --mark linkedin_page_repost={URL}`.
+- **X** (@diariabr, pela Buffer): a skill posta, como no Passo B5b do
+  reference (seção "X"), com o `results[].buffer` do item `x` do `--publish`:
+  `upload_asset` com a `videoUrl` do R2 e o `organizationId` do canal, depois
+  `create_post` no canal do X com o `text`, `schedulingType: "automatic"`,
+  `assets: [{ video: { id, metadata: { thumbnailOffset } } }]` e
+  `mode: "customScheduled"` + `dueAt` (com `dueAt` null, `shareNow`).
+  Registrar no corte:
+
+  ```bash
+  npx tsx scripts/publish-shorts.ts --corte {slug} --mark x=buffer:{id do post} --scheduled-at {dueAt} [--thumbnail-offset {ms}]
+  ```
+
+  Depois do horário, `get_post` com o id do Buffer: `sent` com o
+  `externalLink` confirma, e o registro passa à URL do tweet com `--mark
+  x={URL}` (a entrada `buffer:` é só agendamento, #573); `error` é falha
+  (registrar o motivo e postar à mão). Buffer recusou o vídeo: registrar o
+  motivo e seguir, o X não bloqueia os outros destinos. Sem a confirmação
+  ainda, o Passo 6 relata o X como agendado.
+
+Relatar "sai pelo timer do 300" para os destinos do timer, sem criar task
+one-shot. Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a
+task no 300 antes de contar com ele.
 
 ## Passo 5 — Instagram guiado (acima de 40 s)
 
@@ -251,8 +293,19 @@ logadas no mesmo Chrome:
 1. Mais > Trocar de conta > a autora do preset (**vjpixel**).
 2. Criar > Postar > `file_upload` do arquivo comprimido.
 3. Proporção **Original** (o padrão corta em 1:1), Avançar duas vezes.
-4. Legenda; Adicionar colaboradores > `diar.ia.br` (os collabs do preset) >
-   Concluir.
+4. **Colaboradores antes da legenda** (#15563): Adicionar colaboradores >
+   `diar.ia.br` (os collabs do preset) > Concluir. Depois, a legenda,
+   **terminada com um espaço** depois da última hashtag: o espaço fecha o
+   menu de sugestões de hashtag. Com o menu aberto, ele fica por cima dos
+   campos de baixo, e um clique fora escolhe uma sugestão no lugar da última
+   hashtag e manda o que se digita em seguida para a legenda (episódio 3,
+   13/12/2026: `#Tokens` virou `#tokensespañol` e o `diar.ia.br` do campo de
+   colaboradores entrou no texto). Não usar `Escape` para fechar o menu: ele
+   abre "Descartar post?" (dá para cancelar, mas não é o caminho). Antes de
+   seguir, conferir o texto final no campo:
+   `document.querySelector('[aria-label="Adicione uma legenda..."]').innerText`,
+   que tem de bater com a legenda do `instagram` no `captionsFile`. Diferente:
+   apagar e redigitar a legenda.
 5. Horário no futuro: **Programar conteúdo** ligado > data e hora do
    episódio (campos Hours/Minutes) > **Programar**. Horário já chegado:
    Compartilhar na hora.
@@ -302,7 +355,9 @@ npx tsx scripts/video-publish-registry-status.ts --corte {slug}
 
 Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
-pendente), mais: comentário do YouTube a fixar no Studio, `fallbackToDefault`
+pendente), mais: comentário do YouTube a fixar no Studio, o X (agendado
+na Buffer até o `get_post` confirmar, Passo 4), o repost da página
+(pendente do timer, junto com o perfil), `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
 exports já existem). O Instagram guiado agendado não tem URL antes do
 horário: a linha dele fica "agendado no instagram.com, o timer registra
@@ -334,10 +389,10 @@ autorização).
 
 ## Fora do escopo
 
-- X, TikTok e o repost da página no LinkedIn não estão nos destinos padrão
-  (episódios 1 e 2 da "IA em 1 minuto" saíram sem eles). Para incluir, o
-  editor pede e o `destinos` de `vertical_por_rede` (ou da série) muda (X e TikTok seguem pela Buffer, Passo B5b do
-  reference).
+- TikTok não está nos destinos padrão (X e o repost da página no LinkedIn
+  entraram na #15562). Para incluir, o editor pede e o `destinos` de
+  `vertical_por_rede` (ou da série) muda; o TikTok segue pela Buffer como o
+  X (Passo B5b do reference).
 - Capa própria: segue a regra do corte avulso (`gen-youtube-thumb.ts
   --short-cover`, `--cover` no Passo 2), e o `--cover` tem precedência sobre o
   1º frame (seção "Capa" acima).

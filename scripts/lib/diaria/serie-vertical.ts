@@ -767,13 +767,22 @@ export function planVerticalAvulso(input: {
 }
 
 /**
+ * #15562: destinos sem texto próprio. O repost da página reposta o post do
+ * perfil (`linkedin_profile`) como está, sem legenda; por isso não é cobrado
+ * no `captionsFile`.
+ */
+export const CAPTIONLESS_DESTINATIONS: readonly string[] = ["linkedin_page_repost"];
+
+/**
  * Pure: destinos do preset sem legenda própria no `captionsFile`. Destino sem
  * chave cai na legenda montada com título + gancho, sem CTA e sem erro
- * (`applyCorteCaptions`): a skill para antes do plano.
+ * (`applyCorteCaptions`): a skill para antes do plano. O `x` (#15562) é
+ * cobrado como os outros; o repost da página (`CAPTIONLESS_DESTINATIONS`)
+ * não tem texto e nunca entra na lista.
  */
 export function captionsMissing(preset: Pick<VerticalPublishCfg, "destinos">, captions: unknown): string[] {
   const obj = captions && typeof captions === "object" && !Array.isArray(captions) ? (captions as Record<string, unknown>) : {};
-  return preset.destinos.filter((d) => typeof obj[d] !== "string" || !(obj[d] as string).trim());
+  return preset.destinos.filter((d) => !CAPTIONLESS_DESTINATIONS.includes(d) && (typeof obj[d] !== "string" || !(obj[d] as string).trim()));
 }
 
 /** Pure: argv → linha de shell com aspas duplas onde precisa (espaço, vírgula com espaço, chaves). */
