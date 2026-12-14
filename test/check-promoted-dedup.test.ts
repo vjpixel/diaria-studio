@@ -337,6 +337,7 @@ import { execSync } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 describe("#2315 — check-promoted-dedup CLI stdout smoke", () => {
   it("stdout é JSON parseable e limpo no caso sem demotions", () => {
@@ -361,7 +362,7 @@ describe("#2315 — check-promoted-dedup CLI stdout smoke", () => {
     const stdout = execSync(
       `node --import=tsx/esm scripts/check-promoted-dedup.ts --categorized "${fixturePath}" --past-editions "${pastEditionsPath}"`,
       {
-        cwd: new URL("..", import.meta.url).pathname.replace(/\/$/, "").replace(/^\/([A-Za-z]:)/, "$1"),
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
         encoding: "utf8",
       },
     );
