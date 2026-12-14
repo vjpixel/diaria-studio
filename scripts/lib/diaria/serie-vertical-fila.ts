@@ -32,7 +32,9 @@
  * fila, em `fora`, com o motivo, para o gate mostrar. Export sem versão
  * (`{rótulo}_{Rede}.mp4`) vale como V1, com aviso; `.mp4` da pasta da série que
  * começa pelo `export_prefix` e não casa com o padrão (rede digitada errado)
- * também vai para `fora`, um por arquivo, com o motivo (#15554).
+ * também vai para `fora`, um por arquivo, com o motivo (#15554), exceto quando
+ * o rótulo casa com um episódio já publicado (slug autorizado ou sha256 do trio):
+ * aí é sobra do reexport e não pede ação (#15579).
  */
 
 import { validateCorteSlug } from "./short-corte.ts";
@@ -200,7 +202,7 @@ function serieCandidates(
   src: FilaSerieSource,
   fonte: number,
   fora: FilaFora[],
-): { candidates: Candidate[]; sobras: string[] } {
+): { candidates: Candidate[]; sobras: string[]; naoReconhecidos: FilaFora[] } {
   const { preset } = src;
   const index = parseEpisodeIndex(src.serieNames, preset.projeto_prefix);
   const nums = [...new Set([...index.keys(), ...Object.keys(preset.episodios).map(Number)])].sort((a, b) => a - b);
@@ -237,13 +239,15 @@ function serieCandidates(
     candidates.push({ tipo: "serie", serie: preset.slug, episodio: n, tema, nome: label, pasta: src.exports.dir, slug: episodeCorteSlug(preset, n), exports: r.exports, mtimeMs: r.mtimeMs, avisos, fonte });
   }
   // #15554: .mp4 do prefixo da série fora do padrão (rede digitada errado) vai para
-  // `fora` com o motivo, um por arquivo; antes sumia em silêncio da fila.
+  // `fora` com o motivo, um por arquivo; antes sumia em silêncio da fila. Volta
+  // separado: o chamador descarta o do episódio já publicado (#15579).
+  const naoReconhecidos: FilaFora[] = [];
   for (const u of unrecognizedSerieExports(src.exports.names, preset.export_prefix)) {
     const full = normalizeTema(preset.export_prefix ? `${preset.export_prefix}_${u.label}` : u.label);
     const n = byLabel.get(full)?.[0] ?? null;
-    fora.push({ nome: u.file, pasta: src.exports.dir, serie: preset.slug, episodio: n, motivo: u.motivo });
+    naoReconhecidos.push({ nome: u.file, pasta: src.exports.dir, serie: preset.slug, episodio: n, motivo: u.motivo });
   }
-  return { candidates, sobras };
+  return { candidates, sobras, naoReconhecidos };
 }
 
 /** Pure: algum export do trio é um vídeo já aprovado? Hash só quando há o que comparar. */
@@ -311,19 +315,29 @@ export function buildVerticalQueue(input: {
   };
 
   input.series.forEach((src, i) => {
-    const { candidates, sobras } = serieCandidates(src, i, fora);
+    const { candidates, sobras, naoReconhecidos } = serieCandidates(src, i, fora);
     const vivos: Candidate[] = [];
+    // Episódios desta série já publicados (por slug ou pelo sha256 do trio).
+    const episodiosPublicados = new Set<number>();
     for (const c of candidates) {
       if (input.published.slugs.has(c.slug!)) {
         publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "slug", ref: c.slug! });
+        episodiosPublicados.add(c.episodio!);
         continue;
       }
       const sha = shaPublished(c, input.published, input.shaOf, src.preset.rede_padrao);
       if (sha) {
         publicados.push({ nome: c.nome, pasta: c.pasta, serie: c.serie, episodio: c.episodio, por: "sha256", ref: sha });
+        episodiosPublicados.add(c.episodio!);
         continue;
       }
       vivos.push(c);
+    }
+    // #15579: .mp4 fora do padrão de um episódio já publicado (o export com typo que
+    // ficou na pasta depois do reexport certo) não pede mais ação: não vai para `fora`.
+    for (const u of naoReconhecidos) {
+      if (u.episodio !== null && (episodiosPublicados.has(u.episodio) || input.published.slugs.has(episodeCorteSlug(src.preset, u.episodio)))) continue;
+      fora.push(u);
     }
     streams.push(vivos.sort((a, b) => a.episodio! - b.episodio!));
     for (const label of sobras) addAvulso(src.exports, label, [`rótulo ${label} na pasta da série ${src.preset.slug} não casa com nenhum episódio (episodios.{N}.export ou tema do índice): entra como avulso`]);
