@@ -25,12 +25,12 @@
  * Uso:
  *   npx tsx scripts/replace-linkedin-post.ts --edition-dir DIR --destaque um [--old-urn URN] [--new-urn URN] [--confirm]
  *
- * Exit: 0 replaced/dry_run; 1 parou antes de apagar ou falha; 2 uso inválido.
+ * Exit: 0 replaced/dry_run; 3 awaiting_new_urn (esperado na 1ª rodada); 1 parou antes de apagar ou falha; 2 uso inválido.
  */
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -88,8 +88,19 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const posts = readSocialPublished(publishedPath).posts ?? [];
   const oldEntry = posts.find((p) => p.platform === "linkedin" && p.destaque === destaque && (p.subtype ?? "main") === "main");
   const key = replacementIdempotencyKey(editionDate, destaque);
-  const alreadyPublished = oldEntry?.worker_queue_key === key || (oldEntry as Record<string, unknown> | undefined)?.replaces_urn !== undefined;
-  const oldUrn = resolveOldUrn(oldEntry, values["old-urn"]);
+  // Estado da substituição em curso, gravado ANTES do dispatch: o dispatchEntry faz upsert
+  // na mesma chave da entry antiga e a sobrescreve (#15610 review).
+  const statePath = resolve(editionDir, "_internal", `linkedin-replace-${destaque}.json`);
+  const state = existsSync(statePath)
+    ? (JSON.parse(readFileSync(statePath, "utf8")) as { old_urn: string; old_entry: PostEntry | null })
+    : null;
+  const alreadyPublished = state !== null;
+  const origEntry = state ? state.old_entry : (oldEntry ?? null);
+  if (!state && (oldEntry as Record<string, unknown> | undefined)?.replaces_urn !== undefined) {
+    console.error("replace-linkedin-post: este post já é um substituto (replaces_urn) — nada a fazer.");
+    return 2;
+  }
+  const oldUrn = state?.old_urn ?? resolveOldUrn(oldEntry, values["old-urn"]);
   if (!isPostUrn(oldUrn)) {
     console.error("replace-linkedin-post: URN do post antigo ausente no registro — passe --old-urn urn:li:share:…");
     return 2;
@@ -126,6 +137,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       const built = buildUseMelhorLinkedInPost({ socialMd, plan: umPlan, images });
       if (!built.ok) return { ok: false, reason: built.reason };
       const upload = defaultLinkedInPdfUploader(config as LinkedInPdfUploaderConfig);
+      writeFileSync(statePath, JSON.stringify({ old_urn: oldUrn, old_entry: origEntry, key }, null, 2), "utf8");
       const entry = await dispatchEntry(
         {
           destaque,
@@ -149,6 +161,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         },
         { publishedPath, webhookUrl: "", workerUrl, workerToken, useWorkerForScheduled: true, editionDate, rootDir: ROOT },
       );
+      if (entry.status !== "scheduled" && origEntry) {
+        // dispatch falhou: devolve a entry antiga ao registro (o post antigo segue no ar).
+        rewriteSocialPosts(publishedPath, (all) => all.map((p) => (socialEntryKey(p) === socialEntryKey(origEntry) ? origEntry : p)));
+        try { unlinkSync(statePath); } catch { /* já ausente */ }
+      }
       return entry.status === "scheduled" ? { ok: true } : { ok: false, reason: `dispatch: ${entry.status} ${entry.reason ?? ""}`.trim() };
     },
     resolveNewUrn: async () => newUrnFlag ?? null,
@@ -156,10 +173,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     deleteOld: (urn) => deleteLinkedInPost(urn, token, version),
     record: ({ oldUrn: o, newUrn: n, deleteOutcome }) => {
       const at = new Date().toISOString();
-      appendFileSync(logPath, JSON.stringify({ retracted_at: at, destaque, reason: "replaced", old_urn: o, new_urn: n, delete_outcome: deleteOutcome, entry: oldEntry ?? null }) + "\n", "utf8");
+      appendFileSync(logPath, JSON.stringify({ retracted_at: at, destaque, reason: "replaced", old_urn: o, new_urn: n, delete_outcome: deleteOutcome, entry: origEntry }) + "\n", "utf8");
       rewriteSocialPosts(publishedPath, (all) =>
         all.map((p) =>
-          p.platform === "linkedin" && p.destaque === destaque && (p.subtype ?? "main") === "main" && socialEntryKey(p) === socialEntryKey(oldEntry ?? p)
+          p.platform === "linkedin" && p.destaque === destaque && (p.subtype ?? "main") === "main" && socialEntryKey(p) === socialEntryKey(origEntry ?? p)
             ? { ...p, linkedin_post_urn: n, replaces_urn: o }
             : p,
         ),
@@ -168,6 +185,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   });
 
   console.log(JSON.stringify({ destaque, confirm, idempotency_key: key, ...result }, null, 2));
+  if (result.status === "replaced") {
+    try { unlinkSync(statePath); } catch { /* já ausente */ }
+  }
+  if (result.status === "awaiting_new_urn") return 3; // esperado ao fim da 1ª rodada
   return result.status === "replaced" || result.status === "dry_run" ? 0 : 1;
 }
 
