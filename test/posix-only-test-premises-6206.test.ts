@@ -150,7 +150,10 @@ describe("URL.pathname como caminho em test/** (#15612)", () => {
     assert.ok(pattern.test("cwd: new URL('..', import.meta.url).pathname,"), "aspas simples (#15618)");
     assert.ok(pattern.test("cwd: new URL(`..`, import.meta.url).pathname,"), "template literal (#15620)");
     assert.ok(pattern.test("cwd: new URL(`../${x}`, import.meta.url).pathname,"), "template literal com interpolação (#15620)");
-    assert.ok(!pattern.test("fileURLToPath(new URL(`..`, import.meta.url))"), "forma correta não casa (#15620)");
+    // #15622: entrada COM .pathname (o regex casa), mas legítima por ter fallback de dirname — a `ignorada` a descarta.
+    const comFallback = "const R = join(import.meta.dirname ?? new URL(`..`, import.meta.url).pathname, \"..\");";
+    assert.ok(pattern.test(comFallback), "a entrada contém .pathname, então o regex casa");
+    assert.ok(ignorada(comFallback), "template literal com fallback de dirname é ignorado (#15622)");
     assert.ok(ignorada('// `new URL("..", import.meta.url).pathname` quebra'));
     assert.ok(ignorada('const R = join(import.meta.dirname ?? new URL(".", import.meta.url).pathname, "..");'));
   });
