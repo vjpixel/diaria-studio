@@ -17,6 +17,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseAvulsosDir, parseSeriePreset, parseVerticalDefaults } from "../scripts/lib/diaria/serie-vertical.ts";
 import { buildVerticalQueue, filaStartDate, trioLabels, type FilaDirListing } from "../scripts/lib/diaria/serie-vertical-fila.ts";
 
@@ -210,7 +211,7 @@ describe("fila (#15401): CLI com pasta fixture", () => {
   let root: string;
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ["--import", "tsx", "scripts/serie-vertical.ts", "--raiz-video", join(root, "video"), "--cortes-dir", join(root, "cortes"), ...args], {
-      cwd: new URL("..", import.meta.url).pathname,
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
       encoding: "utf8",
     });
   const put = (rel: string, content: string, mtimeSec: number) => {
