@@ -1297,7 +1297,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     // código não o cita. Bloqueia quando o código usa API de escrita (ou não
     // pôde ser lido); script que só lê o argumento passa. Script versionado
     // do repo segue opaco (passa por review), como o código dele.
-    if (scriptFile && scriptFile !== "-" && !insideProject(scriptFile, cwd, projectDirs, opts.exists)) {
+    if (scriptFile && scriptFile !== "-" && !insideProject(scriptFile, cwd, projectDirs, opts)) {
       const after = args.slice(args.indexOf(scriptFile) + 1);
       const protArg = after.find((a) => isProtectedPath(a, cwd) || (a.includes("=") && isProtectedPath(a.slice(a.indexOf("=") + 1), cwd)));
       if (protArg) {
@@ -1315,7 +1315,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       // `.claude/worktrees`, ou `.claude/`), ou de cwd já protegido. O código
       // monta o alvo relativo a esse cwd (`W + '15503/.claude/skills/...'`) e
       // não há como conferir: bloqueia. Fora desses cwds, ilegível segue opaco.
-      else if (!insideProject(scriptFile, cwd, projectDirs, opts.exists) && cwdReachesClaudeTree(cwd)) {
+      else if (!insideProject(scriptFile, cwd, projectDirs, opts) && cwdReachesClaudeTree(cwd)) {
         return found({ kind: `${head} script ilegível rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
       }
     }
@@ -1440,52 +1440,141 @@ function cwdReachesClaudeTree(cwd) {
   return idx !== -1 && idx >= segs.length - 2 && (segs[idx + 1] ?? "worktrees") === "worktrees";
 }
 
+/** Nome de segmento que marca diretório temporário (`scratchpad`, `Temp`, `tmp`). */
+const TEMP_SEGMENT_RE = /^(?:scratchpad|temp|tmp)$/i;
+
 /**
- * Raiz de repositório git que contém `cwd` DENTRO do diretório temporário
- * (#15546): o próprio cwd ou um ancestral abaixo do scratchpad/`/tmp`/`Temp`
- * mais interno, com `.git` (diretório ou arquivo). É o clone do fallback de
- * worktree disputado (`git clone` no scratchpad). O diretório temporário em
- * si nunca conta, nem nada acima dele. `exists(path)` vem do hook; sem ele
- * (testes puros, filtro do despachante) não há raiz.
+ * Teto da busca de `.git` num cwd temporário: índice do segmento temporário
+ * MAIS EXTERNO (#15548), ou -1. O `scratchpad` da sessão tem precedência: com
+ * ele no caminho, a busca nunca sobe acima dele (no Windows ele fica dentro de
+ * `AppData/Local/Temp`, e subir até o `Temp` abriria o resto do temporário).
+ * Sem scratchpad, vale o `Temp`/`temp` mais externo ou o `/tmp`/`/var/tmp` da
+ * raiz. Mais externo, e não mais interno: um subdiretório do clone chamado
+ * `temp` ou `scratchpad` (`<scratchpad>/clone/test/temp`) não pode esconder o
+ * `.git` do clone acima dele.
  */
-function tempGitRoot(cwd, exists) {
-  if (typeof exists !== "function") return null;
-  const norm = normalizePosix(toPosix(cwd));
-  const abs = norm.startsWith("/");
-  const segs = norm.split("/").filter(Boolean);
-  let tempIdx = -1;
-  segs.forEach((s, i) => {
-    if (/^(?:scratchpad|temp)$/i.test(s)) tempIdx = i;
-  });
-  if (tempIdx === -1 && abs && segs[0] === "tmp") tempIdx = 0;
-  if (tempIdx === -1 && abs && segs[0] === "var" && segs[1] === "tmp") tempIdx = 1;
-  if (tempIdx === -1) return null;
-  for (let i = segs.length; i > tempIdx + 1; i--) {
-    const dir = (abs ? "/" : "") + segs.slice(0, i).join("/");
-    for (const candidate of readCandidates(`${dir}/.git`)) {
-      try {
-        if (exists(candidate)) return dir;
-      } catch {
-        // tenta a próxima forma do caminho
-      }
+function tempCeilingIndex(segs, abs) {
+  const scratch = segs.findIndex((s) => /^scratchpad$/i.test(s));
+  if (scratch !== -1) return scratch;
+  if (abs && segs[0] === "tmp") return 0;
+  if (abs && segs[0] === "var" && segs[1] === "tmp") return 1;
+  return segs.findIndex((s) => /^temp$/i.test(s));
+}
+
+/** Chama `fn` em cada forma do caminho (Git Bash e Windows); 1º resultado não nulo/verdadeiro. */
+function firstCandidate(path, fn) {
+  for (const candidate of readCandidates(path)) {
+    try {
+      const r = fn(candidate);
+      if (r) return r;
+    } catch {
+      // tenta a próxima forma do caminho
     }
   }
   return null;
 }
 
+/** Texto de um arquivo pela `readFile` injetada, em qualquer forma do caminho; `null` se ilegível. */
+function readAny(path, readFile) {
+  if (typeof readFile !== "function") return null;
+  return firstCandidate(path, (c) => {
+    const t = readFile(c);
+    return typeof t === "string" ? t : null;
+  });
+}
+
+/**
+ * Diretório git de verdade sob `dir` (#15548), ou `null`: um `.git` que é só
+ * diretório vazio (`mkdir -p x/.git`) não faz de `x` um repositório. Aceita
+ * `.git/` com `HEAD` válido (`ref: refs/...` ou hash) e `objects/`, ou arquivo
+ * `.git` com `gitdir: <caminho>` apontando para um diretório com `HEAD` válido
+ * (worktree/submódulo). Devolve o caminho do gitdir (onde fica o `index`).
+ */
+function realGitDir(dir, exists, readFile) {
+  const dotGit = `${dir}/.git`;
+  if (!firstCandidate(dotGit, exists)) return null;
+  const validHead = (gd) => {
+    const head = readAny(`${gd}/HEAD`, readFile);
+    return head != null && /^(?:ref: refs\/\S+|[0-9a-f]{40}(?:[0-9a-f]{24})?)\s*$/.test(head);
+  };
+  const asFile = readAny(dotGit, readFile);
+  if (asFile != null) {
+    const m = /^gitdir:\s*(\S.*?)\s*$/m.exec(asFile);
+    if (!m) return null;
+    const target = toPosix(m[1]);
+    const gd = isAnchored(target) ? normalizePosix(target) : normalizePosix(`${dir}/${target}`);
+    return validHead(gd) ? gd : null;
+  }
+  return validHead(dotGit) && firstCandidate(`${dotGit}/objects`, exists) ? dotGit : null;
+}
+
+/**
+ * O arquivo `rel` (relativo à raiz do clone) está no índice do git (#15548)?
+ * Sem `index` (`git init` sem `git add`), não está. Índice v2/v3 guarda o
+ * caminho inteiro terminado em NUL; o v4 comprime o prefixo e não dá para
+ * conferir assim, então conta como não versionado (o script é lido: mais
+ * bloqueio, nunca menos). Índice que existe mas a leitura recusa (acima do
+ * teto de 512 KB do `readScript` do hook, como o do diaria-studio) não dá para
+ * conferir: aceita, que é o caso do clone de verdade do fallback (#15546).
+ */
+function trackedInIndex(gitDir, rel, exists, readFile) {
+  const indexPath = `${gitDir}/index`;
+  if (!firstCandidate(indexPath, exists)) return false;
+  const text = readAny(indexPath, readFile);
+  if (text == null) return true;
+  if (!text.startsWith("DIRC") || text.charCodeAt(7) === 4) return false;
+  const needle = `${rel}\u0000`;
+  for (let pos = text.indexOf(needle); pos !== -1; pos = text.indexOf(needle, pos + 1)) {
+    // `dir/rep.cjs` no índice não versiona `rep.cjs` da raiz.
+    if (pos === 0 || text[pos - 1] !== "/") return true;
+  }
+  return false;
+}
+
+/**
+ * Raiz de repositório git que contém `cwd` DENTRO do diretório temporário
+ * (#15546): o próprio cwd ou um ancestral abaixo do teto temporário
+ * (`tempCeilingIndex`), com um `.git` de verdade (`realGitDir`, #15548). É o
+ * clone do fallback de worktree disputado (`git clone` no scratchpad). O
+ * diretório temporário em si nunca conta, nem nada acima dele, nem um
+ * diretório com nome de temporário dentro dele. `exists(path)` vem do hook;
+ * sem ele (testes puros, filtro do despachante) não há raiz. Devolve
+ * `{ root, gitDir }` ou `null`.
+ */
+function tempGitRoot(cwd, exists, readFile) {
+  if (typeof exists !== "function") return null;
+  const norm = normalizePosix(toPosix(cwd));
+  const abs = norm.startsWith("/");
+  const segs = norm.split("/").filter(Boolean);
+  const tempIdx = tempCeilingIndex(segs, abs);
+  if (tempIdx === -1) return null;
+  for (let i = segs.length; i > tempIdx + 1; i--) {
+    if (TEMP_SEGMENT_RE.test(segs[i - 1])) continue;
+    const dir = (abs ? "/" : "") + segs.slice(0, i).join("/");
+    const gitDir = realGitDir(dir, exists, readFile);
+    if (gitDir) return { root: dir, gitDir };
+  }
+  return null;
+}
+
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
-function insideProject(file, cwd, projectDirs, exists) {
+function insideProject(file, cwd, projectDirs, opts = {}) {
   const p = toPosix(file);
   // `$S/fix.py`: onde mora só se sabe ao rodar; não prova que é do projeto
   // (0 usos com argumento protegido nos transcripts, #12812).
   if (p.startsWith("$")) return false;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
+  if (projectDirs.filter(Boolean).some((r) => isInside(r, abs))) return true;
+  if (!cwd) return false;
   // O cwd conta como raiz (clone fora do CLAUDE_PROJECT_DIR, item 33), salvo
   // diretório temporário: lá mora script solto, não versionado (#15541). Num
-  // clone git dentro do temporário (#15546), a raiz é a do clone.
-  const cwdRoot = !cwd ? null : isTempDir(cwd) ? tempGitRoot(cwd, exists) : cwd;
-  const roots = cwdRoot ? [...projectDirs, cwdRoot] : projectDirs;
-  return roots.filter(Boolean).some((r) => isInside(r, abs));
+  // clone git dentro do temporário (#15546), a raiz é a do clone, e só o
+  // script que está no índice dele conta como versionado (#15548).
+  if (!isTempDir(cwd)) return isInside(cwd, abs);
+  const clone = tempGitRoot(cwd, opts.exists, opts.readFile);
+  if (!clone || !isInside(clone.root, abs)) return false;
+  const rel = normalizePosix(toPosix(abs)).slice(normalizePosix(toPosix(clone.root)).replace(/\/+$/, "").length + 1);
+  return trackedInIndex(clone.gitDir, rel, opts.exists, opts.readFile);
 }
 
 /**
@@ -1504,7 +1593,7 @@ function readOutsideScript(file, cwd, projectDirs, opts) {
   const p = toPosix(file);
   if (p.startsWith("$")) return null;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  if (insideProject(file, cwd, projectDirs, opts.exists)) return null;
+  if (insideProject(file, cwd, projectDirs, opts)) return null;
   for (const candidate of readCandidates(isAnchored(p) ? abs : normalizePosix(abs))) {
     try {
       const text = readFile(candidate);
