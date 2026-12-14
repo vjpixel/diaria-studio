@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (201 arquivos)
+## Índice (202 arquivos)
 
-### `docs/` (185)
+### `docs/` (186)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -86,6 +86,7 @@
 | [`doppler-env-sync.md`](./doppler-env-sync.md) | Sync de `.env` entre máquinas via Doppler (#5149) | O projeto usa ~40 credenciais (`.env`, ver `.env.example`) espalhadas por Beehiiv, Brevo, Cloudflare, Clarice, Facebook/Instagram/Threads, Stripe, apoia.se… |
 | [`edicao-anual.md`](./edicao-anual.md) | Edição ANUAL (`/diaria-anual`, #7569) | Movido do `CLAUDE.md` no #14002: lá fica só a regra, com ponteiro para cá. Fluxo completo: `.claude/skills/diaria-anual/SKILL.md`. |
 | [`editorial-invariants.md`](./editorial-invariants.md) | Editorial invariants (auto-generated) |  |
+| [`encerra.md`](./encerra.md) | Encerramento de sessão: leitura do session-close-check | O `/memelab:encerra` roda `npx tsx scripts/session-close-check.ts` na etapa 2 (`encerra.checkCommand` em `.claude/memelab.config.json`). Este arquivo diz como… |
 | [`entity-page-candidates.md`](./entity-page-candidates.md) | Candidatas a página de entidade (#5125 item 4) | Levantamento mecânico do corpus (`data/beehiiv-cache/posts/*.json`, 249 edições, auditado 14/08/2026) para identificar candidatas de cauda longa ao formato… |
 | [`entity-pages-regen-setup.md`](./entity-pages-regen-setup.md) | Regeneração automática das páginas de entidade (`especial.diar.ia.br/entidades/`) | Atualização #7147 (02/09/2026): as 2 metades abaixo passaram a rodar em CADENCES diferentes — a task diária armada em 17/08 (ver "Setup" no fim deste doc) hoje… |
 | [`envio-caneca-nucleo.md`](./envio-caneca-nucleo.md) | Envio da caneca do Núcleo (Uma Penca) | Procedimento manual, de baixa frequência (#15334). O painel Apoios avisa "providenciar caneca" quando o apoiador do Núcleo completa 6 meses (#14546). |
