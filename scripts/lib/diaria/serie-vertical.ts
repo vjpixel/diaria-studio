@@ -21,7 +21,8 @@
  *     `{export_prefix}_{Rótulo}_{Rede}_V{n}.mp4` (prefixo vazio = sem prefixo).
  *     Rótulo = o tema, ou `episodios.{N}.export` quando o export tem outro nome
  *     ("Quiz 1" × "Quiz de nivel"). O Premiere às vezes grava `.mp4.mp4`, e
- *     `_Instagram_1` (sem `V`) vale como V1, com aviso.
+ *     `_Instagram_1` (sem `V`) vale como V1, com aviso; `_Instagram.mp4` (sem
+ *     versão nenhuma) também, com aviso (#15554).
  */
 
 import { CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS } from "./short-corte.ts";
@@ -302,8 +303,13 @@ export interface SerieExportPick {
   picked: Partial<Record<SerieRede, SerieExport>>;
   /** Redes com dois arquivos no mesmo maior V: o editor escolhe. */
   ambiguous: Partial<Record<SerieRede, string[]>>;
-  /** Escolhidos com versão sem `V` (`_Instagram_1`), lidos como V{n}: aviso, não erro. */
+  /**
+   * Escolhidos com versão sem `V` (`_Instagram_1`, lidos como V{n}) ou sem
+   * versão nenhuma (`_Instagram.mp4`, lidos como V1, #15554): aviso, não erro.
+   */
   unversioned: string[];
+  /** #15554: subconjunto de `unversioned` sem número nenhum (`{rótulo}_{Rede}.mp4`), lido como V1. */
+  semVersao: string[];
   /**
    * #15408: escolhidos que são cópia do Drive em conflito de sync
    * (`Dica_Instagram_V2 (1).mp4`): aviso. Com o original no mesmo V, a rede
@@ -315,36 +321,89 @@ export interface SerieExportPick {
 /**
  * Sufixo do export (`_{Rede}_{V}{n}` + extensão), comum à escolha e à fila
  * (#15401). Aceita `.mp4.mp4` do Premiere e a cópia de conflito do Drive
- * (`… (1).mp4`, #15408), que volta no grupo 5.
+ * (`… (1).mp4`, #15408), que volta no grupo 5. A versão é opcional (#15554):
+ * `{rótulo}_{Rede}.mp4` casa com os grupos 3 e 4 indefinidos e vale como V1.
  */
-export const SERIE_EXPORT_SUFFIX_RE = String.raw`_(youtube|instagram|tiktok)_(V?)(\d+)(?:\.mp4)*( \(\d+\))?(?:\.mp4)+$`;
+export const SERIE_EXPORT_SUFFIX_RE = String.raw`_(youtube|instagram|tiktok)(?:_(V?)(\d+))?(?:\.mp4)*( \(\d+\))?(?:\.mp4)+$`;
 
 /** Aviso da cópia do Drive escolhida (#15408). */
 export function driveCopyAviso(file: string): string {
   return `cópia do Drive em conflito de sync (" (n)" no nome) escolhida: ${file}; conferir se é a versão certa e renomear`;
 }
 
+/** Aviso do export escolhido sem `V` (`_1`) ou sem versão nenhuma (#15554). */
+export function unversionedAviso(file: string, semVersao: boolean): string {
+  return semVersao ? `export sem versão no nome, lido como V1: ${file}` : `export sem "V" na versão, lido como V{n}: ${file}`;
+}
+
+export interface SerieExportUnrecognized {
+  file: string;
+  /** Rótulo antes do `_{Rede}` (sem o `export_prefix`); `""` quando não dá para separar. */
+  label: string;
+  /** O trecho no lugar da rede (`Instaram`); `""` quando o nome não tem `_`. */
+  rede: string;
+  motivo: string;
+}
+
+/**
+ * Pure (#15554): `.mp4` da pasta de exports que começa pelo `export_prefix`
+ * (prefixo vazio: qualquer `.mp4` com `_` no nome, para não pegar o bruto da
+ * câmera) e não casa com o padrão `{rótulo}_{Rede}[_V{n}].mp4`. Antes sumia em
+ * silêncio da fila e do modo explícito; agora volta com o motivo (rede
+ * digitada errado, nome fora do padrão).
+ */
+export function unrecognizedSerieExports(names: readonly string[], exportPrefix: string): SerieExportUnrecognized[] {
+  const prefix = exportPrefix ? `${escapeRegex(exportPrefix)}_` : "";
+  const ok = new RegExp(`^${prefix}(.+)${SERIE_EXPORT_SUFFIX_RE}`, "i");
+  const starts = new RegExp(`^${prefix}`, "i");
+  const esperado = `${exportPrefix ? `${exportPrefix}_` : ""}{rótulo}_{Youtube|Instagram|Tiktok}_V{n}.mp4`;
+  const out: SerieExportUnrecognized[] = [];
+  for (const file of names) {
+    if (!/\.mp4$/i.test(file) || ok.test(file)) continue;
+    const m = starts.exec(file);
+    if (!m) continue;
+    const rest = file
+      .slice(m[0].length)
+      .replace(/(?:\.mp4)+$/i, "")
+      .replace(/ \(\d+\)$/, "")
+      .replace(/(?:\.mp4)+$/i, "")
+      .replace(/_V?\d+$/i, "");
+    const cut = rest.lastIndexOf("_");
+    if (!exportPrefix && cut < 0) continue;
+    const label = cut < 0 ? "" : rest.slice(0, cut);
+    const rede = cut < 0 ? rest : rest.slice(cut + 1);
+    const known = (SERIE_REDES as readonly string[]).includes(rede.toLowerCase());
+    const motivo = known || !rede ? `nome fora do padrão (esperado ${esperado})` : `rede não reconhecida: ${rede} (esperado ${esperado})`;
+    out.push({ file, label, rede, motivo });
+  }
+  return out.sort((a, b) => a.file.localeCompare(b.file));
+}
+
 /**
  * Pure: escolhe, por rede, o export de maior versão do rótulo
  * (`{export_prefix}_{Rótulo}_{Rede}_V{n}.mp4`; prefixo vazio = sem prefixo;
- * `.mp4.mp4` e `_1` sem `V` aceitos).
+ * `.mp4.mp4`, `_1` sem `V` e, #15554, `_{Rede}.mp4` sem versão (= V1) aceitos).
  */
 export function pickSerieExports(names: readonly string[], exportPrefix: string, label: string): SerieExportPick {
   const prefix = exportPrefix ? `${escapeRegex(exportPrefix)}_` : "";
   const re = new RegExp(`^${prefix}(.+)${SERIE_EXPORT_SUFFIX_RE}`, "i");
   const want = normalizeTema(label);
-  const byRede = new Map<SerieRede, (SerieExport & { semV: boolean; copia: boolean })[]>();
+  const byRede = new Map<SerieRede, (SerieExport & { semV: boolean; semVersao: boolean; copia: boolean })[]>();
   for (const name of names) {
     const m = re.exec(name);
     if (!m || normalizeTema(m[1]!) !== want) continue;
     const rede = m[2]!.toLowerCase() as SerieRede;
     const list = byRede.get(rede) ?? [];
-    list.push({ rede, file: name, version: Number(m[4]), semV: m[3] === "", copia: m[5] !== undefined });
+    // Sem número nenhum (#15554): V1. Não entra na regra do "número sem V misturado"
+    // abaixo (lá o risco é "_1080" ser resolução); com um _V1 na mesma rede, empata e fica ambíguo.
+    const semVersao = m[4] === undefined;
+    list.push({ rede, file: name, version: semVersao ? 1 : Number(m[4]), semV: m[3] === "", semVersao, copia: m[5] !== undefined });
     byRede.set(rede, list);
   }
   const picked: SerieExportPick["picked"] = {};
   const ambiguous: SerieExportPick["ambiguous"] = {};
   const unversioned: string[] = [];
+  const semVersaoList: string[] = [];
   const driveCopies: string[] = [];
   for (const [rede, list] of byRede) {
     // Número sem V só vale quando a rede não tem nenhum _V{n}: misturado, pode ser
@@ -357,13 +416,14 @@ export function pickSerieExports(names: readonly string[], exportPrefix: string,
     const top = list.filter((e) => e.version === max);
     if (top.length > 1) ambiguous[rede] = top.map((e) => e.file).sort();
     else {
-      const { semV, copia, ...e } = top[0]!;
+      const { semV, semVersao, copia, ...e } = top[0]!;
       picked[rede] = e;
-      if (semV) unversioned.push(e.file);
+      if (semV || semVersao) unversioned.push(e.file);
+      if (semVersao) semVersaoList.push(e.file);
       if (copia) driveCopies.push(e.file);
     }
   }
-  return { picked, ambiguous, unversioned: unversioned.sort(), driveCopies: driveCopies.sort() };
+  return { picked, ambiguous, unversioned: unversioned.sort(), semVersao: semVersaoList.sort(), driveCopies: driveCopies.sort() };
 }
 
 /** Pure: slug do corte do episódio (`ia-em-1-minuto-3`). */
@@ -526,7 +586,10 @@ export function planVerticalTrio(input: {
   extraAvisos?: string[];
 }): VerticalPlan {
   const { cfg, slug, date, at } = input;
-  const { picked, ambiguous, unversioned, driveCopies } = pickSerieExports(input.exportNames, input.exportPrefix, input.label);
+  const { picked, ambiguous, unversioned, semVersao, driveCopies } = pickSerieExports(input.exportNames, input.exportPrefix, input.label);
+  // #15554: export deste rótulo com a rede digitada errado não some em silêncio.
+  const want = normalizeTema(input.label);
+  const naoReconhecidos = unrecognizedSerieExports(input.exportNames, input.exportPrefix).filter((u) => normalizeTema(u.label) === want);
   const exports: Partial<Record<SerieRede, string>> = {};
   for (const rede of SERIE_REDES) {
     const e = picked[rede];
@@ -585,8 +648,9 @@ export function planVerticalTrio(input: {
     missing: input.acceptMissing ? missing.filter((r) => r === cfg.rede_padrao) : missing,
     missing_aceitos: input.acceptMissing ? missing.filter((r) => r !== cfg.rede_padrao) : [],
     avisos: [
-      ...unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`),
+      ...unversioned.map((f) => unversionedAviso(f, semVersao.includes(f))),
       ...driveCopies.map(driveCopyAviso),
+      ...naoReconhecidos.map((u) => `export ignorado, ${u.motivo}: ${u.file}`),
       ...(input.acceptMissing && missing.some((r) => r !== cfg.rede_padrao)
         ? [`sem versão própria, aceitas no vídeo ${cfg.rede_padrao}: ${missing.filter((r) => r !== cfg.rede_padrao).join(", ")} (destinos ${Object.entries(cfg.versoes).filter(([, r]) => missing.includes(r)).map(([d]) => d).join(", ")})`]
         : []),

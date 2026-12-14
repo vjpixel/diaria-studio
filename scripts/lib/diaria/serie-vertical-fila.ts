@@ -29,7 +29,10 @@
  *    aviso; não pula para amanhã.
  *
  * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
- * fila, em `fora`, com o motivo, para o gate mostrar.
+ * fila, em `fora`, com o motivo, para o gate mostrar. Export sem versão
+ * (`{rótulo}_{Rede}.mp4`) vale como V1, com aviso; `.mp4` da pasta da série que
+ * começa pelo `export_prefix` e não casa com o padrão (rede digitada errado)
+ * também vai para `fora`, um por arquivo, com o motivo (#15554).
  */
 
 import { validateCorteSlug } from "./short-corte.ts";
@@ -43,6 +46,8 @@ import {
   pickSerieExports,
   SERIE_EXPORT_SUFFIX_RE,
   driveCopyAviso,
+  unrecognizedSerieExports,
+  unversionedAviso,
   SERIE_REDES,
   type SeriePreset,
   type SerieRede,
@@ -170,7 +175,7 @@ function resolveTrio(
   listing: FilaDirListing,
   label: string,
 ): { exports: Partial<Record<SerieRede, string>>; mtimeMs: number; avisos: string[] } | { motivo: string } {
-  const { picked, ambiguous, unversioned, driveCopies } = pickSerieExports(listing.names, "", label);
+  const { picked, ambiguous, unversioned, semVersao, driveCopies } = pickSerieExports(listing.names, "", label);
   const amb = Object.entries(ambiguous);
   if (amb.length) return { motivo: `ambíguo: ${amb.map(([r, f]) => `${r} (${(f ?? []).join(" | ")})`).join("; ")}` };
   const missing = neededRedes(cfg).filter((r) => !picked[r]);
@@ -183,7 +188,7 @@ function resolveTrio(
     exports[r] = e.file;
     mtimeMs = Math.max(mtimeMs, listing.mtimes[e.file] ?? 0);
   }
-  return { exports, mtimeMs, avisos: [...unversioned.map((f) => `export sem "V" na versão, lido como V{n}: ${f}`), ...driveCopies.map(driveCopyAviso)] };
+  return { exports, mtimeMs, avisos: [...unversioned.map((f) => unversionedAviso(f, semVersao.includes(f))), ...driveCopies.map(driveCopyAviso)] };
 }
 
 /**
@@ -230,6 +235,13 @@ function serieCandidates(
     const avisos = [...r.avisos];
     if (ns.length > 1) avisos.push(`rótulo ${label} casa com os episódios ${ns.join(", ")} de ${preset.slug}: assumido o ${n}`);
     candidates.push({ tipo: "serie", serie: preset.slug, episodio: n, tema, nome: label, pasta: src.exports.dir, slug: episodeCorteSlug(preset, n), exports: r.exports, mtimeMs: r.mtimeMs, avisos, fonte });
+  }
+  // #15554: .mp4 do prefixo da série fora do padrão (rede digitada errado) vai para
+  // `fora` com o motivo, um por arquivo; antes sumia em silêncio da fila.
+  for (const u of unrecognizedSerieExports(src.exports.names, preset.export_prefix)) {
+    const full = normalizeTema(preset.export_prefix ? `${preset.export_prefix}_${u.label}` : u.label);
+    const n = byLabel.get(full)?.[0] ?? null;
+    fora.push({ nome: u.file, pasta: src.exports.dir, serie: preset.slug, episodio: n, motivo: u.motivo });
   }
   return { candidates, sobras };
 }
