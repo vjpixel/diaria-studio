@@ -41,7 +41,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { closeSupersededAlarmIssues } from "./lib/alarm-issues.ts";
-import { spawnGhSync } from "./lib/shared/gh-run.ts";
+import { spawnGhSync, GH_SPAWN_TIMEOUT_MS, type GhSpawnResult } from "./lib/shared/gh-run.ts";
 import { trustedCommentBodies } from "./lib/trusted-comment-author.ts";
 import {
   findRouteMarkerStaleness,
@@ -111,16 +111,100 @@ export function parseOpenIssuesForStaleness(stdout: string): FetchedIssue[] | nu
   }
 }
 
+/** #15553 — tentativas por chamada ao `gh` (1 + 2 retries). */
+export const GH_RETRY_ATTEMPTS = 3;
+
+/** #15553 — teto da listagem. O default de `spawnGhSync` (10s) é curto pra
+ * `gh issue list` de ~300 issues com `body` e `comments`: quando o GraphQL
+ * demora, o processo é morto (`status: null`, stderr vazio) e a unit cai
+ * com "'gh issue list' falhou". 60s por tentativa mantém o teto finito. */
+export const LIST_GH_TIMEOUT_MS = 60_000;
+
+/** Linhas do stderr do `gh` levadas ao log quando a chamada falha. */
+const STDERR_LOG_LINES = 5;
+
+type GhSpawnFn = (args: string[], cwd: string, timeoutMs?: number) => GhSpawnResult;
+
+/** Dependências injetáveis do retry (#15553) — produção usa os defaults;
+ * o teste injeta `spawn` falhando N vezes e `sleep` que não dorme. */
+export interface GhRetryDeps {
+  spawn?: GhSpawnFn;
+  sleep?: (ms: number) => void;
+  attempts?: number;
+  /** Espera antes da tentativa `attempt + 1` (attempt começa em 1). */
+  backoffMs?: (attempt: number) => number;
+  log?: (msg: string) => void;
+}
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const defaultBackoffMs = (attempt: number): number => 2_000 * attempt;
+
+/** Falha que repetir não resolve: a issue/PR citada não existe. */
+function isPermanentGhFailure(res: GhSpawnResult): boolean {
+  return /could not resolve to an? (issue|pull ?request)/i.test(res.stderr);
+}
+
+/** Pure: resume uma falha do `gh` pro log — status (ou morte por
+ * timeout/sinal) e as primeiras linhas do stderr. Exportado pra teste. */
+export function describeGhFailure(res: GhSpawnResult, timeoutMs: number | undefined): string {
+  const status =
+    res.status === null
+      ? `processo morto (timeout de ${timeoutMs ?? "?"}ms ou sinal)`
+      : `exit ${res.status}`;
+  const stderrLines = res.stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .slice(0, STDERR_LOG_LINES);
+  return stderrLines.length > 0 ? `${status}; stderr: ${stderrLines.join(" | ")}` : `${status}; stderr vazio`;
+}
+
+/** #15553 — `spawnGhSync` com até `attempts` tentativas e backoff entre
+ * elas. Devolve o resultado da última tentativa (sucesso ou a última
+ * falha) e quantas tentativas foram feitas. Exportado pra teste. */
+export function spawnGhWithRetry(
+  args: string[],
+  cwd: string,
+  timeoutMs: number | undefined,
+  deps: GhRetryDeps = {},
+): { result: GhSpawnResult; attempts: number } {
+  const spawn = deps.spawn ?? spawnGhSync;
+  const sleep = deps.sleep ?? sleepSync;
+  const attempts = Math.max(1, deps.attempts ?? GH_RETRY_ATTEMPTS);
+  const backoffMs = deps.backoffMs ?? defaultBackoffMs;
+  let result: GhSpawnResult = { status: null, stdout: "", stderr: "" };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    result = spawn(args, cwd, timeoutMs);
+    if (result.status === 0) return { result, attempts: attempt };
+    if (isPermanentGhFailure(result) || attempt === attempts) return { result, attempts: attempt };
+    sleep(backoffMs(attempt));
+  }
+  return { result, attempts };
+}
+
 /** Lista TODAS as issues abertas (labels/body/state/comments/url/title) via
- * `gh issue list`. `null` em falha do `gh` — caller nunca inventa achado a
- * partir de um `gh` que não respondeu. */
-export function listOpenIssuesForStaleness(cwd: string = ROOT): FetchedIssue[] | null {
-  const res = spawnGhSync(
+ * `gh issue list`, com retry (#15553). `null` em falha do `gh` depois das
+ * tentativas (o motivo, com o stderr, vai pro `log`) — caller nunca inventa
+ * achado a partir de um `gh` que não respondeu. */
+export function listOpenIssuesForStaleness(cwd: string = ROOT, deps: GhRetryDeps = {}): FetchedIssue[] | null {
+  const log = deps.log ?? ((m: string) => console.error(m));
+  const { result, attempts } = spawnGhWithRetry(
     ["issue", "list", "--state", "open", "--json", "number,labels,body,state,comments,url,title", "--limit", "300"],
     cwd,
+    LIST_GH_TIMEOUT_MS,
+    deps,
   );
-  if (res.status !== 0) return null;
-  return parseOpenIssuesForStaleness(res.stdout);
+  if (result.status !== 0) {
+    log(`${LOG_PREFIX} 'gh issue list' falhou após ${attempts} tentativa(s): ${describeGhFailure(result, LIST_GH_TIMEOUT_MS)}`);
+    return null;
+  }
+  const parsed = parseOpenIssuesForStaleness(result.stdout);
+  if (parsed === null) log(`${LOG_PREFIX} 'gh issue list' respondeu JSON inválido (${result.stdout.length} bytes).`);
+  return parsed;
 }
 
 /** Consultor real — memoiza `gh issue view --json state` por issue (várias
@@ -132,8 +216,16 @@ export function listOpenIssuesForStaleness(cwd: string = ROOT): FetchedIssue[] |
  * issues DISTINTAS consultadas/`"UNKNOWN"`) em vez de engolir a falha em
  * silêncio: o `caller` (`main()`) usa isso pra logar sempre e, quando a
  * fração de `"UNKNOWN"` é alta, tratar o resultado como varredura PARCIAL
- * — ver `describeConsultorCoverage`. */
-function buildRealConsultor(cwd: string): { consultor: RouteMarkerStalenessConsultor; coverage: ConsultorCoverage } {
+ * — ver `describeConsultorCoverage`.
+ *
+ * #15553 — cada consulta passa por `spawnGhWithRetry` (falha transitória do
+ * GitHub deixava 29% a 43% das consultas em `"UNKNOWN"`), e a falha que
+ * sobra depois das tentativas é logada com o stderr. Exportado pra teste. */
+export function buildRealConsultor(
+  cwd: string,
+  deps: GhRetryDeps = {},
+): { consultor: RouteMarkerStalenessConsultor; coverage: ConsultorCoverage } {
+  const log = deps.log ?? ((m: string) => console.warn(m));
   const cache = new Map<number, IssueLookupState>();
   const coverage: ConsultorCoverage = { queried: 0, unknown: 0 };
   const consultor: RouteMarkerStalenessConsultor = {
@@ -141,7 +233,12 @@ function buildRealConsultor(cwd: string): { consultor: RouteMarkerStalenessConsu
       const cached = cache.get(issueNumber);
       if (cached) return cached;
       coverage.queried++;
-      const res = spawnGhSync(["issue", "view", String(issueNumber), "--json", "state"], cwd);
+      const { result: res, attempts } = spawnGhWithRetry(
+        ["issue", "view", String(issueNumber), "--json", "state"],
+        cwd,
+        GH_SPAWN_TIMEOUT_MS,
+        deps,
+      );
       let value: IssueLookupState = "UNKNOWN";
       if (res.status === 0 && res.stdout) {
         try {
@@ -151,6 +248,8 @@ function buildRealConsultor(cwd: string): { consultor: RouteMarkerStalenessConsu
         } catch {
           value = "UNKNOWN";
         }
+      } else {
+        log(`${LOG_PREFIX} 'gh issue view ${issueNumber}' falhou após ${attempts} tentativa(s): ${describeGhFailure(res, GH_SPAWN_TIMEOUT_MS)}`);
       }
       if (value === "UNKNOWN") coverage.unknown++;
       cache.set(issueNumber, value);
@@ -221,7 +320,9 @@ async function main(): Promise<void> {
 
   const issues = listOpenIssuesForStaleness();
   if (issues === null) {
-    console.error(`${LOG_PREFIX} 'gh issue list' falhou — não avalia, não alarma. Checar 'gh auth status'.`);
+    // #15553: o motivo (status + stderr do gh) já foi logado por
+    // `listOpenIssuesForStaleness`; a dica fixa de `gh auth status` saiu.
+    console.error(`${LOG_PREFIX} sem a lista de issues abertas — não avalia, não alarma.`);
     process.exit(1);
   }
 
