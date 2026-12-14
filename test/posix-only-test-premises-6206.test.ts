@@ -127,7 +127,7 @@ describe("premissas POSIX-only não voltam pro repo (#6206)", () => {
  * sempre define dirname) não contam.
  */
 describe("URL.pathname como caminho em test/** (#15612)", () => {
-  const pattern = /new URL\(\s*"[^"]*"\s*,\s*import\.meta\.url\s*\)\.pathname/;
+  const pattern = /new URL\(\s*(?:"[^"]*"|'[^']*'|`[^`]*`)\s*,\s*import\.meta\.url\s*\)\.pathname/;
   const ignorada = (l: string) => /^\s*(\/\/|\*|\/\*)/.test(l) || /import\.meta\.dirname\s*\?\?/.test(l);
 
   it("nenhum teste usa new URL(rel, import.meta.url).pathname como caminho", () => {
@@ -147,6 +147,10 @@ describe("URL.pathname como caminho em test/** (#15612)", () => {
 
   it("o detector pega o caso da #15612 e ignora comentário/fallback", () => {
     assert.ok(pattern.test('cwd: new URL("..", import.meta.url).pathname,') && !ignorada('cwd: new URL("..", import.meta.url).pathname,'));
+    assert.ok(pattern.test("cwd: new URL('..', import.meta.url).pathname,"), "aspas simples (#15618)");
+    assert.ok(pattern.test("cwd: new URL(`..`, import.meta.url).pathname,"), "template literal (#15620)");
+    assert.ok(pattern.test("cwd: new URL(`../${x}`, import.meta.url).pathname,"), "template literal com interpolação (#15620)");
+    assert.ok(!pattern.test("fileURLToPath(new URL(`..`, import.meta.url))"), "forma correta não casa (#15620)");
     assert.ok(ignorada('// `new URL("..", import.meta.url).pathname` quebra'));
     assert.ok(ignorada('const R = join(import.meta.dirname ?? new URL(".", import.meta.url).pathname, "..");'));
   });
