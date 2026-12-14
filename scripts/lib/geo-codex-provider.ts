@@ -28,7 +28,9 @@
  * Falha nunca vira "não citado" (mesma classe do #5310): exit != 0, evento
  * `turn.failed`/`error`, timeout ou resposta final vazia gravam `error` +
  * `errorKind`. Cota do plano esgotada ("usage limit") vira `errorKind:
- * "quota"`, que alimenta o alarme de cota persistente (#13634).
+ * "quota"`, que alimenta o alarme de cota persistente (#13634). Login
+ * ChatGPT recusado (401, sessão expirada) vira `errorKind: "auth"`, com
+ * alarme próprio de rodadas seguidas no CLI (#14555).
  *
  * A resposta final (`--output-last-message`, com fallback no último
  * `agent_message` do `--json`) e as buscas feitas (itens `web_search` do
@@ -198,10 +200,21 @@ export function parseCodexExecJsonl(stdout: string): CodexExecEvents {
   return out;
 }
 
+/** Assinaturas de login ChatGPT recusado no Codex CLI. A primeira é a que
+ * gravou 96 de 96 falhas nos domingos 06 e 13/12/2026 (`workspace routing
+ * discovery unauthorized (401)`): o token do `auth.json` deixou de valer e só
+ * um `codex login` na máquina resolve. */
+const CODEX_AUTH_FAILURE_RE =
+  /unauthorized|\b401\b|not logged in|please (?:run )?[`'"]?codex login|re-?login|log in again|sign in again|refresh[\s_-]*token|token[\s_-]*(?:has[\s_-]*)?expired|chatgpt login is disabled|api key login is disabled/i;
+
 /** Pure: cota/limite do plano ChatGPT esgotado vira `"quota"` (#13634);
- * qualquer outra falha do Codex vira `"provider"`. */
-export function classifyCodexFailure(text: string): "quota" | "provider" {
-  return /usage[\s_-]*limit|insufficient[\s_-]*quota|quota[\s_-]*exceeded|limite de uso/i.test(text) ? "quota" : "provider";
+ * login ChatGPT recusado vira `"auth"` (#14555, também permanente, alarma
+ * depois de rodadas seguidas no CLI); qualquer outra falha vira
+ * `"provider"`. Cota vem antes: o texto de cota não traz 401. */
+export function classifyCodexFailure(text: string): "quota" | "auth" | "provider" {
+  if (/usage[\s_-]*limit|insufficient[\s_-]*quota|quota[\s_-]*exceeded|limite de uso/i.test(text)) return "quota";
+  if (CODEX_AUTH_FAILURE_RE.test(text)) return "auth";
+  return "provider";
 }
 
 export interface CodexRunResult {
@@ -220,7 +233,7 @@ export type CodexQueryResult =
       sourcesText: string;
       searchCount: number;
     }
-  | { ok: false; error: string; errorKind: "network" | "provider" | "quota" };
+  | { ok: false; error: string; errorKind: "network" | "provider" | "quota" | "auth" };
 
 /**
  * Runner real: reusa o spawn com kill da árvore, o ambiente sem API key e o
