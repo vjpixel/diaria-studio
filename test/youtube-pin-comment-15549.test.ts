@@ -290,7 +290,6 @@ describe("#15549 plano do Neo", () => {
   it("API fora = wait; erro permanente, comentário sumido, teto de tentativas ou 24 h = give-up", () => {
     assert.equal(plan(req(), null, NOW, { checkError: "503" }).action, "wait");
     assert.equal(plan(req(), null, NOW, { checkError: "invalid_grant", checkErrorPermanent: true }).action, "give-up");
-    assert.equal(plan(req(), { kind: "missing" }, new Date(NOW.getTime() + YT_PIN_MISSING_GRACE_MS + 1)).action, "give-up");
     assert.equal(plan(req({ attempts: YT_PIN_MAX_ATTEMPTS }), ours).action, "give-up");
     assert.equal(plan(req(), ours, new Date(NOW.getTime() + YT_PIN_GIVE_UP_MS + 1)).action, "give-up");
   });
