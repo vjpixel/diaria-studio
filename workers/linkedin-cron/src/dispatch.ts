@@ -398,7 +398,7 @@ async function fireLinkedInCarousel(
       headers: restHeaders,
       body: JSON.stringify({
         author: creds.authorUrn,
-        commentary: caption,
+        commentary: escapeLinkedInCommentary(caption),
         visibility: "PUBLIC",
         distribution: {
           feedDistribution: "MAIN_FEED",
@@ -650,7 +650,7 @@ async function fireLinkedInDocument(
       headers: restHeaders,
       body: JSON.stringify({
         author: creds.authorUrn,
-        commentary: caption,
+        commentary: escapeLinkedInCommentary(caption),
         visibility: "PUBLIC",
         distribution: {
           feedDistribution: "MAIN_FEED",
@@ -730,6 +730,36 @@ async function classifyLinkedInCreate(res: Response, label: string): Promise<Fir
 }
 
 /**
+ * #15603: `commentary` da Posts API usa o "little text format"; caracteres
+ * reservados sem escape truncam o texto no primeiro ocorrido (ex.: `1)`).
+ * Hashtag `#Palavra` vira `{hashtag|\#|Palavra}`; demais reservados ganham `\`.
+ * Idempotente: `\X` já escapado e `{hashtag|...}` pronto passam intactos.
+ */
+export function escapeLinkedInCommentary(text: string): string {
+  const reserved = "()[]{}<>@|*_~\\#";
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && i + 1 < text.length && reserved.includes(text[i + 1])) {
+      out += c + text[++i];
+      continue;
+    }
+    if (c === "{") {
+      const m = /^\{hashtag\|\\#\|[^{}|]*\}/.exec(text.slice(i));
+      if (m) { out += m[0]; i += m[0].length - 1; continue; }
+    }
+    if (c === "#") {
+      const m = /^#([\p{L}\p{N}_]+)/u.exec(text.slice(i));
+      if (m && (i === 0 || !/[\p{L}\p{N}_]/u.test(text[i - 1]))) {
+        out += `{hashtag|\\#|${m[1]}}`; i += m[0].length - 1; continue;
+      }
+    }
+    out += reserved.includes(c) ? "\\" + c : c;
+  }
+  return out;
+}
+
+/**
  * #11121 — a página reposta um post existente (o vídeo vertical do perfil do
  * editor). Posts API: `POST /rest/posts` com `author` = página e
  * `reshareContext.parent` = URN do post original; `commentary` é o texto da
@@ -742,7 +772,7 @@ async function fireLinkedInRepost(targetUrn: string, commentary: string, creds: 
       headers: linkedInRestHeaders(creds),
       body: JSON.stringify({
         author: creds.authorUrn,
-        commentary,
+        commentary: escapeLinkedInCommentary(commentary),
         visibility: "PUBLIC",
         distribution: {
           feedDistribution: "MAIN_FEED",
