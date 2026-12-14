@@ -190,7 +190,7 @@ D1 trocado em edição sem vídeo: rodar o `set-d1-no-video.ts` do
    npx tsx scripts/splice-social-sections.ts --edition-dir {EDITION_DIR} --destaque d{N}   # 2 slots: --destaque d1,d3
    ```
 3. `npx tsx scripts/stage4-cascade-status.ts --edition-dir {EDITION_DIR}/ --mark --highlight d{N} --piece social --state done`
-4. Receita K (re-humanização scoped de `main_d{N}` e `main_d{N}-cards`), depois re-render do social (receita M).
+4. Receita K (re-humanização scoped de `main_d{N}` e `main_d{N}-cards`), depois re-render do social (receita M, que regera e sobe os cards de `## um`/`## d{N}-cards`, #15556).
 
 Linha em branco entre 2 itens do MESMO card do `## um`: linha só com
 `{quebra}` (#9866).
@@ -256,8 +256,10 @@ npx tsx scripts/render-kit-html-preview.ts {EDITION_DIR}/
 npx tsx scripts/embed-images-base64.ts --require-all-embedded --html {EDITION_DIR}/_internal/newsletter-final.html --images {EDITION_DIR}/06-public-images.json --edition-dir {EDITION_DIR}/ --out {EDITION_DIR}/_internal/newsletter-final-embedded.html
 ```
 
-Social:
+Social (gen e upload só regeram o que mudou):
 ```bash
+npx tsx scripts/gen-carousel-cards.ts --edition-dir {EDITION_DIR}/
+npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode social
 npx tsx scripts/render-social-html.ts --md {EDITION_DIR}/03-social.md --out {EDITION_DIR}/_internal/social-preview.html --images {EDITION_DIR}/06-public-images.json
 npx tsx scripts/embed-images-base64.ts --require-all-embedded --html {EDITION_DIR}/_internal/social-preview.html --images {EDITION_DIR}/06-public-images.json --edition-dir {EDITION_DIR}/ --out {EDITION_DIR}/_internal/social-preview-embedded.html
 ```

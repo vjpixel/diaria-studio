@@ -276,7 +276,10 @@ export function checkUseMelhorPublicImageKeysHaveFiles(editionDir: string): Inva
 
 /**
  * (#10879) Carrossel do 4º post (`04-um-carousel-*`) defasado em relação ao
- * `## um` atual NO GATE. O pré-render do Stage 4 (`upload-images-public.ts
+ * `## um` atual NO GATE. #15556: também acusa o `## um` editado DENTRO do gate
+ * (receita J) sem regerar os cards — a mensagem nomeia as duas causas e o
+ * re-render; a receita M passou a rodar gen + upload antes do render social.
+ * O pré-render do Stage 4 (`upload-images-public.ts
  * --mode social`) já regera o carrossel defasado sozinho (#10834); se ele
  * continua defasado aqui, a regeração falhou — caso típico: a máquina não tem
  * a fonte Georgia (servidor 300) — e o Stage 5 vai pular o 4º post no
@@ -302,12 +305,13 @@ export function checkUseMelhorCarouselStaleAtGate(
     {
       rule: "use-melhor-carousel-stale",
       message:
-        `carrossel do 4º post (USE MELHOR) está DEFASADO em relação ao '## ${USE_MELHOR_POST_ID}' atual de 03-social.md ` +
-        `e o pré-render não conseguiu regerar (causa mais comum: fonte Georgia ausente nesta máquina, #10879). ` +
+        `carrossel do 4º post (USE MELHOR) está DEFASADO em relação ao '## ${USE_MELHOR_POST_ID}' atual de 03-social.md: ` +
+        `os cards que o editor vê no preview têm o texto ANTERIOR. Causas: o '## ${USE_MELHOR_POST_ID}' foi editado no gate ` +
+        `sem regerar os cards (#15556), ou o pré-render não conseguiu regerar (fonte Georgia ausente nesta máquina, #10879). ` +
         `Sem conserto, o Stage 5 PULA o 4º post no LinkedIn/Instagram/Facebook. Conserto: numa máquina com Georgia, ` +
         `"npx tsx scripts/gen-carousel-cards.ts --edition-dir ${editionDir}" + ` +
         `"npx tsx scripts/upload-images-public.ts --edition-dir ${editionDir} --mode social" ` +
-        `(o motivo exato sai no stderr do upload).`,
+        `+ re-render do preview social (receita M de context/stage-4-gate-receitas.md; o motivo exato sai no stderr do upload).`,
       source_issue: "#10879",
       severity: "warning",
       file: resolve(editionDir, "03-social.md"),
