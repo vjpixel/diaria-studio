@@ -29,6 +29,7 @@ import {
   parseYouTubePinRequest,
   parseYouTubePinStaleAlarmed,
   readYouTubePinCheck,
+  YT_PIN_MAX_PAGES,
   readYouTubePinQueue,
   staleYouTubePinRequests,
   writeYouTubePinRequest,
@@ -283,6 +284,53 @@ describe("#15549 verificação pela API (order=relevance: o fixado vem 1º)", ()
     assert.equal(!disabled.ok && disabled.permanent, true);
     const down = await readYouTubePinCheck({ fetch: withStatus(503, "backend"), now: () => NOW }, creds, CHANNEL, req());
     assert.equal(!down.ok && down.permanent, false);
+  });
+
+  it("#15586 comentário abaixo da 1ª página é achado paginando (not-on-top, não missing); 1ª página basta p/ ours-on-top", async () => {
+    const creds = { clientId: "c", clientSecret: "s", refreshToken: "r" };
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const urls: string[] = [];
+    const fetchPaged = async (url: string) => {
+      if (url.includes("oauth2")) return ok({ access_token: "t", expires_in: 3600 });
+      urls.push(url);
+      if (!url.includes("pageToken=p2")) return ok({ items: [thread("Ugx-l1", "UCleitor", "oi")], nextPageToken: "p2" });
+      return ok({ items: [thread("Ugx-nosso", CHANNEL, TEXT)] });
+    };
+    const r = await readYouTubePinCheck({ fetch: fetchPaged, now: () => NOW }, creds, CHANNEL, req());
+    assert.deepEqual(r, { ok: true, check: { kind: "not-on-top", commentId: "Ugx-nosso", topCommentId: "Ugx-l1" } });
+    assert.equal(urls.length, 2);
+    // ours-on-top na 1ª página: não gasta quota com a 2ª.
+    const urls2: string[] = [];
+    const fetchTop = async (url: string) => {
+      if (url.includes("oauth2")) return ok({ access_token: "t", expires_in: 3600 });
+      urls2.push(url);
+      return ok({ items: [thread("Ugx-nosso", CHANNEL, TEXT)], nextPageToken: "p2" });
+    };
+    const top = await readYouTubePinCheck({ fetch: fetchTop, now: () => NOW }, creds, CHANNEL, req());
+    assert.equal(top.ok && top.check.kind, "ours-on-top");
+    assert.equal(urls2.length, 1);
+  });
+
+  it("#15586 teto de páginas: nunca acha = missing após YT_PIN_MAX_PAGES; docstring de quota não diz 'desistir já'", async () => {
+    const creds = { clientId: "c", clientSecret: "s", refreshToken: "r" };
+    let calls = 0;
+    const fetchInf = async (url: string) => {
+      if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }), { status: 200 });
+      calls++;
+      return new Response(JSON.stringify({ items: [thread(`Ugx-${calls}`, "UCleitor", "x")], nextPageToken: `p${calls}` }), { status: 200 });
+    };
+    const r = await readYouTubePinCheck({ fetch: fetchInf, now: () => NOW }, creds, CHANNEL, req());
+    assert.deepEqual(r, { ok: true, check: { kind: "missing" } });
+    assert.equal(calls, YT_PIN_MAX_PAGES);
+    const src = readFileSync(join(ROOT, "scripts/lib/diaria/youtube-pin-comment.ts"), "utf8");
+    assert.doesNotMatch(src, /credencial recusada, quota\)/);
+    // quotaExceeded é transitório: wait, não give-up.
+    const quota = async (url: string) =>
+      url.includes("oauth2")
+        ? new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }), { status: 200 })
+        : new Response('{"error":{"errors":[{"reason":"quotaExceeded"}]}}', { status: 403 });
+    const q = await readYouTubePinCheck({ fetch: quota, now: () => NOW }, creds, CHANNEL, req());
+    assert.equal(!q.ok && q.permanent, false);
   });
 
   it("#15571 exceção inesperada no refresh do token (não YouTubeUploadError) é transitória, não give-up imediato", async () => {
