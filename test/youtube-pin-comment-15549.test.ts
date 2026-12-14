@@ -79,16 +79,62 @@ describe("#15549 fila: o 300 só cria, nunca reescreve", () => {
     assert.equal(readFileSync(path, "utf8"), before);
   });
 
-  it("pedido antigo resolvido (pinned/failed/skipped): ok:false com o motivo (cai no e-mail), arquivo intacto", () => {
-    for (const status of ["pinned", "failed", "skipped"] as const) {
+  it("pedido antigo failed: ok:false com o motivo (cai no e-mail), arquivo intacto", () => {
+    const { queue } = queueRoot();
+    writeYouTubePinRequest(queue, req({ status: "failed", last_reason: "x" }));
+    const path = join(queue, `${VIDEO}.json`);
+    const before = readFileSync(path, "utf8");
+    const r = enqueueYouTubePinRequest(queue, target, new Date(NOW.getTime() + H));
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.error : "", /status failed/);
+    assert.equal(readFileSync(path, "utf8"), before, "o 300 nunca reescreve o pedido do Neo");
+  });
+
+  it("#15578: re-run do MESMO comentário já pinned/skipped devolve exists (sem e-mail falso), arquivo intacto", () => {
+    for (const status of ["pinned", "skipped"] as const) {
+      // mesmo comment_id (texto pode ter mudado de espaço) e, sem id de um dos lados, mesmo texto
+      for (const t of [target, { ...target, text: `  ${TEXT}\r\n` }, { ...target, comment_id: "?" }]) {
+        const { queue } = queueRoot();
+        writeYouTubePinRequest(queue, req({ status, last_reason: status === "pinned" ? undefined : "x", resolved_at: NOW.toISOString() }));
+        const path = join(queue, `${VIDEO}.json`);
+        const before = readFileSync(path, "utf8");
+        const r = enqueueYouTubePinRequest(queue, t, new Date(NOW.getTime() + H));
+        assert.deepEqual(r.ok && r.action, "exists", `${status} ${JSON.stringify(t)}`);
+        assert.equal(readFileSync(path, "utf8"), before, "o 300 nunca reescreve o pedido do Neo");
+      }
+    }
+  });
+
+  it("#15578: pinned/skipped de OUTRO comentário segue mismatch (o novo não seria fixado)", () => {
+    for (const status of ["pinned", "skipped"] as const) {
       const { queue } = queueRoot();
-      writeYouTubePinRequest(queue, req({ status, last_reason: status === "pinned" ? undefined : "x" }));
-      const path = join(queue, `${VIDEO}.json`);
-      const before = readFileSync(path, "utf8");
-      const r = enqueueYouTubePinRequest(queue, target, new Date(NOW.getTime() + H));
+      writeYouTubePinRequest(queue, req({ status, comment_id: "Ugx-antigo" }));
+      const r = enqueueYouTubePinRequest(queue, target, NOW);
       assert.equal(r.ok, false, status);
-      assert.match(!r.ok ? r.error : "", new RegExp(`status ${status}`));
-      assert.equal(readFileSync(path, "utf8"), before, "o 300 nunca reescreve o pedido do Neo");
+      assert.match(!r.ok ? r.error : "", new RegExp(`status ${status} de outro comentário \\(Ugx-antigo\\)`));
+      // sem id de um dos lados, texto diferente = outro comentário
+      const t = enqueueYouTubePinRequest(queue, { ...target, comment_id: "?", text: "outro texto" }, NOW);
+      assert.equal(t.ok, false, `${status} texto`);
+    }
+  });
+
+  it("#15578: re-run da entrega com o comentário já fixado não manda o e-mail 'fixe à mão'", async () => {
+    for (const status of ["pinned", "skipped"] as const) {
+      const { queue } = queueRoot();
+      writeYouTubePinRequest(queue, req({ status, resolved_at: NOW.toISOString(), pin_evidence: "selo Fixado" }));
+      const job = buildYouTubeCommentJob({ videoId: VIDEO, text: TEXT, at: new Date(NOW.getTime() + 2 * 60_000).toISOString(), now: NOW });
+      const notice = youtubeCommentNotice(job, { outcome: "posted", commentId: "Ugx-nosso", attempts: 1 }, "corte:abc");
+      let emails = 0;
+      const d = await deliverYouTubeCommentNotice(notice, {
+        enqueuePin: async (t) => enqueueYouTubePinRequest(queue, t, new Date(NOW.getTime() + H)),
+        sendEmail: async () => {
+          emails++;
+          return { ok: true };
+        },
+        notify: async () => ({ ok: true }),
+      });
+      assert.equal(emails, 0, status);
+      assert.deepEqual(d, { via: "fila", action: "exists" }, status);
     }
   });
 
@@ -110,10 +156,11 @@ describe("#15549 fila: o 300 só cria, nunca reescreve", () => {
     assert.equal(existsSync(queue), false);
   });
 
-  it("o log diz 'gravado' só no created; exists diz que já estava pendente", () => {
+  it("o log diz 'gravado' só no created; exists diz que já existia (pendente ou resolvido, #15578)", () => {
     assert.match(youtubePinQueueLogLine("created"), /gravado/);
     assert.doesNotMatch(youtubePinQueueLogLine("exists"), /gravado/);
-    assert.match(youtubePinQueueLogLine("exists"), /já estava pendente/);
+    assert.match(youtubePinQueueLogLine("exists"), /já existia/);
+    assert.doesNotMatch(youtubePinQueueLogLine("exists"), /já estava pendente/);
     assert.ok(youtubePinQueueLogLine("exists").includes(YT_PIN_QUEUE_REL_DIR));
   });
 
