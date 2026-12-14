@@ -14,7 +14,10 @@ import { parseSeriePreset, parseVerticalDefaults } from "../scripts/lib/diaria/s
 import { knownDestinationIds, listShortDestinations, loadShortsConfig } from "../scripts/lib/diaria/short-video.ts";
 import { planShortsPublish } from "../scripts/publish-shorts/plan.ts";
 import { buildMarkEntry, parseMarkArg } from "../scripts/publish-shorts/run-checks.ts";
-import { corteCaptionProblem } from "../scripts/lib/diaria/short-corte.ts";
+import { applyCorteCaptions, corteCaptionProblem } from "../scripts/lib/diaria/short-corte.ts";
+import { planScheduledUpdates } from "../scripts/lib/diaria/short-scheduled-update.ts";
+import type { ShortPublishedEntry } from "../scripts/lib/diaria/short-video.ts";
+import { parseDestaques } from "../scripts/extract-destaques.ts";
 
 const CONFIG = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8"));
 
@@ -124,5 +127,31 @@ describe("#15519 --mark e legenda", () => {
   it("a legenda do x_profile respeita 280 ponderados, como o x", () => {
     assert.equal(corteCaptionProblem("x_profile", "curto https://diar.ia.br/x"), null);
     assert.match(corteCaptionProblem("x_profile", "a".repeat(300))!, /passou de 280/);
+  });
+});
+
+// P2 do review do PR #15601: o --update-scheduled não pode sobrescrever a legenda
+// da série/corte no x_profile. update-scheduled.ts aplica planScheduledUpdates e
+// depois applyCorteCaptions; o teste reproduz essa composição.
+describe("#15519 --update-scheduled do x_profile", () => {
+  const entries: ShortPublishedEntry[] = [
+    { destination: "x_profile", status: "scheduled", id: "buffer:bxp1", scheduled_at: "2026-12-15T15:00:00.000Z", at: "t" },
+  ];
+  const now = new Date("2026-12-14T10:00:00.000Z");
+  const d1 = parseDestaques(REVIEWED).find((d) => d.n === 1)!;
+  const known = knownDestinationIds(loadShortsConfig(CONFIG));
+
+  it("mantém a legenda própria do corte (captions.x_profile), não volta ao texto do vertical diário", () => {
+    const items = applyCorteCaptions(planScheduledUpdates({ entries, d1, now, coverPresent: false, known }), { x_profile: "Legenda da série" }, known);
+    const item = items[0] as { action: string; text: string; bufferId: string };
+    assert.equal(item.action, "buffer_edit");
+    assert.equal(item.bufferId, "bxp1");
+    assert.equal(item.text, "Legenda da série");
+  });
+
+  it("sem legenda própria, o texto da troca é o mesmo que o publish agendou", () => {
+    const published = plan(["x_profile"]).items.find((i) => i.destination === "x_profile") as { caption: string };
+    const items = planScheduledUpdates({ entries, d1, now, coverPresent: false, known, horizontalLink: null });
+    assert.equal((items[0] as { text: string }).text, published.caption);
   });
 });
