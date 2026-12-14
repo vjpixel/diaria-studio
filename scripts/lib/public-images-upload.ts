@@ -44,6 +44,7 @@ import {
 import { D1_PLAY_HERO_FILE, D1_PLAY_IMAGE_KEY, D1_PLAY_STAMP_FILE } from "./diaria/d1-video-hero.ts"; // #10784
 import type { D1PlayImageResult } from "./diaria/d1-play-image.ts"; // #10784 (sharp só carrega via import dinâmico)
 import { isCarouselSwipeIndicatorEnabled } from "./carousel-swipe-indicator.ts"; // #15052 (módulo folha)
+import { readCascadeStatus, type CascadeState } from "./stage4-cascade-status.ts"; // #15570 (só fs/path)
 
 export interface PublicImage {
   /** Cloudflare KV key (target=cloudflare). Entries legadas `target=drive` guardam o file_id do Drive. #1119 */
@@ -554,6 +555,35 @@ export function assertCacheCompleteness(
   }
 }
 
+/**
+ * #15570: chaves de imagem que uma cascata do gate da Etapa 4 (receita E de
+ * `context/stage-4-gate-receitas.md`) ainda está regerando em background,
+ * mapeadas para a peça (`image`/`carousel`) que as escreve. A receita M roda
+ * este upload enquanto `image-generate.ts` + `gen-social-card-4x5.ts` (peça
+ * `image`) ou `gen-carousel-cards.ts` (peça `carousel`) podem estar no meio
+ * da escrita: subir o arquivo nessa hora publica um JPEG pela metade no
+ * preview. Só peças `pending` contam; `done`/`error` liberam o upload.
+ *
+ * Peça `image`: card 4:5, capa do carrossel (derivada do card) e o hero 2:1.
+ * Peça `carousel`: os 4 slides sem foto (p1-p3 + cta).
+ */
+export function cascadeHeldImageKeys(state: CascadeState | null): Map<string, "image" | "carousel"> {
+  const held = new Map<string, "image" | "carousel">();
+  if (!state) return held;
+  for (const [highlight, entry] of Object.entries(state)) {
+    if (!/^d[1-3]$/.test(highlight)) continue;
+    if (entry.pieces.image === "pending") {
+      for (const key of [`${highlight}_4x5`, `${highlight}_carousel_cover`, hero2x1KeyFor(highlight)]) {
+        held.set(key, "image");
+      }
+    }
+    if (entry.pieces.carousel === "pending") {
+      for (const slot of ["p1", "p2", "p3", "cta"]) held.set(`${highlight}_carousel_${slot}`, "carousel");
+    }
+  }
+  return held;
+}
+
 /** #14859: chave do slide de CTA do TikTok (= `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`, literal pelo ciclo de módulos). */
 const TIKTOK_CTA_KEY = "carousel_cta_tiktok";
 
@@ -698,6 +728,22 @@ export async function uploadPublicImages(
   if (tiktokCtaFailed) {
     delete images[TIKTOK_CTA_KEY];
     specs = specs.filter((s) => s.key !== TIKTOK_CTA_KEY);
+  }
+
+  // #15570: peça de cascata do gate ainda em geração — o arquivo pode estar
+  // pela metade. Não sobe agora; o cache mantém a URL anterior (o preview
+  // segue com a arte velha + badge "regenerando") e o próximo upload, depois
+  // do `--mark ... --state done`, pega o arquivo inteiro.
+  const held = cascadeHeldImageKeys(readCascadeStatus(resolve(editionDir, "_internal", "stage4-cascade-status.json")));
+  if (held.size > 0) {
+    const deferred = specs.filter((s) => held.has(s.key));
+    specs = specs.filter((s) => !held.has(s.key));
+    for (const s of deferred) {
+      warnings.push(
+        `${s.key} (${s.filename}): peça "${held.get(s.key)}" da cascata do gate ainda em geração — upload adiado, ` +
+          `cache mantém a URL anterior. Rodar este upload de novo depois do --mark done (#15570).`,
+      );
+    }
   }
 
   // #1865: uploaders injetáveis (default = reais). Testes stubbam pra exercitar
