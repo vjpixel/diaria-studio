@@ -67,8 +67,10 @@ amanhã.
 
 O JSON (`modo: "fila"`) traz `itens` (cada um com `tipo`, `serie`,
 `episodio`, `nome`, `date`, `at`, `imediato`, `avisos` e os `args` do modo
-explícito), `fora` (trio incompleto, ambíguo, episódio sem `.xml`/`.srt`, com
-o `motivo`), `publicados` e `avisos`. Processar os itens de hoje e de amanhã
+explícito), `fora` (trio incompleto, ambíguo, episódio sem `.xml`/`.srt`, e
+cada `.mp4` da pasta da série que começa pelo `export_prefix` sem casar com o
+padrão, como a rede digitada errado, #15554; sempre com o `motivo`),
+`publicados` e `avisos`. Processar os itens de hoje e de amanhã
 (no máximo 2; mais só se o editor pedir): para cada um, o Passo 0 com os
 `args` do item, e os Passos 1 e 2. O gate do Passo 3 é um só para todos, e
 mostra também a fila inteira (vídeo, série ou avulso, data e hora), o `fora`
@@ -98,7 +100,9 @@ O JSON traz `modo`, `label`, `tema` (série), `exports` por rede, `copies`
 o preset define), `cta_expired`, `captionsFile`, `youtubeCommentFile`,
 `unversioned`, `avisos`, `missing_aceitos`, `cortes_ilegiveis`,
 `data_bloqueada_por` e o `command` do plano (com `{TITULO}` e `{GANCHO}`).
-**Todo item de `avisos` vai ao gate** (versão sem `V` lida como V1,
+**Todo item de `avisos` vai ao gate** (versão sem `V` lida como V1, export
+sem versão nenhuma, `{rótulo}_{Rede}.mp4`, lido como V1 (#15554), export do
+rótulo ignorado por rede não reconhecida,
 faltantes aceitos, CTA herdado da série num episódio que não tem o seu,
 vertical sem `palavra_instagram`, outro vertical autorizado no mesmo dia).
 Número sem `V` misturado com `_V{n}` na mesma rede sai como ambíguo.
