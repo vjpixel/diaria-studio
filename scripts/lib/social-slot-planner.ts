@@ -362,6 +362,7 @@ const SHORTS_DESTINATION_ACCOUNTS: Readonly<Record<string, string>> = Object.fre
   linkedin_profile: socialAccountKey("linkedin", "pessoal"),
   linkedin_page_repost: socialAccountKey("linkedin", "diaria"),
   x: socialAccountKey("twitter", "diaria"),
+  x_profile: socialAccountKey("twitter", "vjpixel"),
   threads_profile: socialAccountKey("threads", "pessoal"),
 });
 

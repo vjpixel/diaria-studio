@@ -124,10 +124,10 @@ export function publicVideoUnavailableCause(backend: InstagramBackend, r2Missing
 }
 
 /** Destinos que só o skill faz (Chrome; o X e o TikTok pela Buffer MCP, #10772/#11515). */
-export const GUIDED_DESTINATIONS = new Set(["youtube_shorts", "facebook_profile", "linkedin_page_repost", "x", "tiktok"]);
+export const GUIDED_DESTINATIONS = new Set(["youtube_shorts", "facebook_profile", "linkedin_page_repost", "x", "x_profile", "tiktok"]);
 
 /** #11515: destinos que saem pela Buffer (`--mark {destino}=buffer:{id}`). */
-export const BUFFER_DESTINATIONS = new Set(["x", "tiktok"]);
+export const BUFFER_DESTINATIONS = new Set(["x", "x_profile", "tiktok"]);
 
 /**
  * Destinos que `--mark` aceita: os guiados + o `instagram`, que vira passo
@@ -180,6 +180,8 @@ export type ShortsPlanItem =
       caption: string;
       scheduledAt: string | null;
       detail: string;
+      /** #15519: `x_profile`: handle que `list_channels` precisa devolver; sem canal conectado a skill PARA com erro (nada de Chrome). */
+      channelHandle?: string;
       /** #11515: canal da Buffer quando o destino não é o X (o do X vem de `publishing.social.twitter`). */
       channelId?: string;
       /** #11515: `metadata.tiktok` do `create_post` (título e a declaração de conteúdo de IA). */

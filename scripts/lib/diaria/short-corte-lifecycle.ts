@@ -150,7 +150,7 @@ export function planCorteLifecycle(input: {
       items.push({ destination: e.destination, action: "youtube", videoId: e.id, currentAt: at });
     } else if (e.destination.startsWith("facebook:")) {
       items.push({ destination: e.destination, action: "facebook", slug: e.destination.slice("facebook:".length), videoId: e.id, currentAt: at });
-    } else if ((e.destination === "x" || e.destination === "tiktok") && e.id.startsWith("buffer:")) {
+    } else if ((e.destination === "x" || e.destination === "x_profile" || e.destination === "tiktok") && e.id.startsWith("buffer:")) {
       items.push({ destination: e.destination, action: "buffer", bufferId: e.id.slice("buffer:".length), currentAt: at });
     } else {
       items.push({

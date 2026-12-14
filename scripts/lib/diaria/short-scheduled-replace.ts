@@ -82,7 +82,7 @@ export function isApiReplaceableDestination(destination: string): boolean {
 
 /** Destino da Buffer (a skill apaga e cria pela MCP). */
 export function isBufferReplaceableDestination(destination: string, id: string): boolean {
-  return (destination === "x" || destination === "tiktok") && BUFFER_ID_RE.test(id);
+  return (destination === "x" || destination === "x_profile" || destination === "tiktok") && BUFFER_ID_RE.test(id);
 }
 
 /**

@@ -406,7 +406,7 @@
     },
     "vertical_por_rede": {
       "horario": "12:00",
-      "destinos": ["youtube_shorts", "instagram", "facebook:diaria", "facebook:vjpixel", "linkedin_profile", "threads_profile", "x", "linkedin_page_repost"],
+      "destinos": ["youtube_shorts", "instagram", "facebook:diaria", "facebook:vjpixel", "linkedin_profile", "threads_profile", "x", "x_profile", "tiktok", "linkedin_page_repost"],
       "rede_padrao": "tiktok",
       "versoes": { "youtube_shorts": "youtube", "instagram": "instagram" },
       "instagram_author": "vjpixel",
@@ -439,7 +439,7 @@
         }
       },
       "quiz-e-dica_note": "#15393: exports na raiz da pasta (editados_dir vazio) e sem prefixo, com nome diferente do tema do projeto: episodios.{N}.export liga o episodio ao rotulo do export (1 Quiz de nivel = 'Quiz 1', 3 Dica facil = 'Dica'); episodio sem entrada usa o tema. Episodio 2 (Quiz autoavaliacao) sem export em 12/12/2026: ao exportar, acrescentar a entrada se o nome nao for o tema. CTA por episodio: o 1 termina com 'Comenta QUIZ' (link do quiz nivel-ia, #15179); o 3 com 'Comenta AULA' (evento de 17/12, o CTA da serie). Destinos e autoria herdados de vertical_por_rede.",
-      "ia-em-1-minuto_note": "#15382: preset da serie de verticais publicada por /diaria-serie-vertical (scripts/serie-vertical.ts, miolo em scripts/lib/diaria/serie-vertical.ts), pela rota de corte avulso do publish-shorts (--corte). Horario, destinos, versoes e autoria herdados de vertical_por_rede (#15393). pasta = relativa a diaria-studio-video da diaria.editor; exports em Editados/{export_prefix}_{Tema}_{Rede}_V{n}.mp4 (maior V vale), indice N -> tema pelos {projeto_prefix}_{N} {Tema}.xml/.srt da pasta. Versoes (#15310): Youtube = 'o link ta nos comentarios' (youtube_shorts), Instagram = 'Comenta AULA' (automacao de DM da @vjpixel), Tiktok = sem CTA, o --video dos demais destinos. destinos = os dos episodios 1 e 2 (10-11/12/2026) mais YouTube e Instagram, que sairam fora da rota; #15562 (pedido do editor, 13/12/2026): X (@diariabr, pela Buffer, legenda x no captionsFile) e o repost da pagina no LinkedIn (linkedin_page_repost, sem legenda, vai junto com o linkedin_profile pelo timer do 300, #13733) entram sempre; o TikTok segue fora ate o editor pedir. Instagram com a @vjpixel autora e a @diar.ia.br em collab (#15224); acima do teto de 40 s da @vjpixel vira passo guiado no Chrome. cta = chamada do evento nas legendas e no comentario do YouTube; depois de valido_ate a skill pede o CTA novo no gate."
+      "ia-em-1-minuto_note": "#15382: preset da serie de verticais publicada por /diaria-serie-vertical (scripts/serie-vertical.ts, miolo em scripts/lib/diaria/serie-vertical.ts), pela rota de corte avulso do publish-shorts (--corte). Horario, destinos, versoes e autoria herdados de vertical_por_rede (#15393). pasta = relativa a diaria-studio-video da diaria.editor; exports em Editados/{export_prefix}_{Tema}_{Rede}_V{n}.mp4 (maior V vale), indice N -> tema pelos {projeto_prefix}_{N} {Tema}.xml/.srt da pasta. Versoes (#15310): Youtube = 'o link ta nos comentarios' (youtube_shorts), Instagram = 'Comenta AULA' (automacao de DM da @vjpixel), Tiktok = sem CTA, o --video dos demais destinos. destinos = os dos episodios 1 e 2 (10-11/12/2026) mais YouTube e Instagram, que sairam fora da rota; #15519 (13/12/2026): x_profile (X pessoal @vjpixel, pela Buffer) e tiktok (Buffer, versao Tiktok, legenda sem link) tambem entram sempre; #15562 (pedido do editor, 13/12/2026): X (@diariabr, pela Buffer, legenda x no captionsFile) e o repost da pagina no LinkedIn (linkedin_page_repost, sem legenda, vai junto com o linkedin_profile pelo timer do 300, #13733) entram sempre; o TikTok entra por #15519. Instagram com a @vjpixel autora e a @diar.ia.br em collab (#15224); acima do teto de 40 s da @vjpixel vira passo guiado no Chrome. cta = chamada do evento nas legendas e no comentario do YouTube; depois de valido_ate a skill pede o CTA novo no gate."
     },
     "shorts": {
       "facebook_pages": ["diaria", "vjpixel"],
@@ -454,6 +454,9 @@
       "linkedin_profile": true,
       "linkedin_page_repost": true,
       "x": true,
+      "x_profile": true,
+      "x_profile_handle": "vjpixel",
+      "x_profile_note": "#15519 (decisao do editor, 13/12/2026): o X dos verticais com versao por rede e o @vjpixel (pessoal), 3o canal da Buffer (o editor conecta por OAuth), por create_post pela API; nunca Chrome nem post manual. O canal sai de list_channels pelo handle; sem ele conectado a skill PARA com erro explicito. So entra com --only x_profile (corte avulso/serie): o vertical diario nao o inclui.",
       "tiktok": true,
       "tiktok_buffer_channel_id": "6ae86defe29c69a17136bace",
       "tiktok_link_note": "#13709 (decisao do editor no briefing do overnight 261120, opcao b): TikTok sem link. A flag tiktok_bio_link (#13209) saiu: a legenda do TikTok nunca diz 'link na bio' e, com a fala cta_vertical no roteiro + vertical do horizontal publicado (#13209/#13280), leva a chamada sem link 'Video completo no canal diar.ia.br do YouTube' (#13274). Instagram e Threads levam o link por edicao diar.ia.br/video/{AAMMDD} no 1o comentario do Reels e na resposta ao proprio post.",

@@ -196,7 +196,7 @@ export function planCoverDestination(
   const d = item.destination;
   if (d === "threads_profile") return "unsupported (a Threads API não tem parâmetro de capa)";
   // #11515: o TikTok sai pela Buffer como o X: a capa é só o `thumbnailOffset`.
-  if (d === "x" || d === "tiktok") {
+  if (d === "x" || d === "x_profile" || d === "tiktok") {
     if (!ctx.coverPath) return "automatic";
     return ctx.bufferOffsetMs === null
       ? "automatic (sem timecode do Still no nome: a Buffer escolhe o frame)"

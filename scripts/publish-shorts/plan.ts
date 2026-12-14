@@ -188,7 +188,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     if (unknown.length) throw new Error(`--only com destino desconhecido: ${unknown.join(", ")} (válidos: ${[...known].join(", ")})`);
   }
 
-  const destinations = listShortDestinations(cfg).filter((d) => !only || only.has(d.id));
+  const destinations = listShortDestinations(cfg).filter((d) => (only ? only.has(d.id) : d.kind !== "x_profile"));
   // #12250: destino com horário próprio (ex.: YouTube Shorts 06:30) vira premissa explícita.
   for (const d of destinations) {
     const t = timeFor(d.id);
@@ -210,7 +210,7 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
     if (d.kind === "facebook_page") return !input.pages.find((p) => p.slug === d.slug)!.missing.length;
     if (d.kind === "instagram") return input.instagramReady && igFit.fits;
     if (d.kind === "linkedin_profile") return input.linkedinPersonal?.ready === true;
-    if (d.kind === "x" || d.kind === "tiktok") return input.publicVideo?.ready === true;
+    if (d.kind === "x" || d.kind === "x_profile" || d.kind === "tiktok") return input.publicVideo?.ready === true;
     if (d.kind === "threads_profile") return input.threadsPersonal?.ready === true && input.publicVideo?.ready === true;
     return false;
   }
@@ -552,6 +552,36 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
           "depois create_post no canal @diariabr com o asset por id, { video: { id } } (#15520: o conector não aceita mais video.url); " +
           "com results[].buffer.thumbnailOffset presente, o asset vai como { video: { id, metadata: { thumbnailOffset } } } (ms, a capa do X, #11547); " +
           "registre com --mark x=buffer:{id do post} --scheduled-at {dueAt} (+ --thumbnail-offset {ms} se passou o offset)",
+      };
+    }
+    if (dest.kind === "x_profile") {
+      // #15519: X pessoal pela Buffer, só com --only explícito (filtro acima).
+      if (input.publicVideo?.ready !== true) {
+        const reason = `o X pessoal recebe o vídeo por URL pública, indisponível nesta rodada (${input.publicVideo?.ready === false ? input.publicVideo.reason : "não conferido"})`;
+        warnings.push(`x_profile: ${reason}`);
+        return { destination: dest.id, mode: "guided", action: "skip_missing_credentials", detail: reason, cause: "public_video" };
+      }
+      let text: string;
+      try {
+        text = socialText("x");
+      } catch (e) {
+        warnings.push(`x_profile: ${(e as Error).message}`);
+        return { destination: dest.id, mode: "guided", action: "skip_invalid", detail: (e as Error).message };
+      }
+      const slot = slotOf.get(dest.id)!;
+      const schedule = scheduleFor(slot);
+      const handle = cfg.xProfileHandle;
+      return {
+        destination: dest.id,
+        mode: "guided",
+        action: "buffer",
+        caption: text,
+        scheduledAt: schedule.mode === "scheduled" ? schedule.at : null,
+        channelHandle: handle,
+        detail:
+          `Buffer list_channels: achar o canal X @${handle}. Se NÃO estiver conectado, PARE com erro explícito (o editor conecta o @${handle} na Buffer via OAuth; nunca Chrome, nunca publicar à mão). ` +
+          "Com o canal: upload_asset com results[].buffer.videoUrl até status ready, depois create_post nesse canal com { video: { id } }; " +
+          "registre com --mark x_profile=buffer:{id do post} --scheduled-at {dueAt}",
       };
     }
     if (dest.kind === "tiktok") {
