@@ -536,6 +536,8 @@ describe("sufixo com honorífico + domínio (#15626)", () => {
   it("não corta sufixo comum que não é o veículo (falso positivo)", () => {
     const t = "Anthropic lança Claude novo - o maior modelo";
     assert.equal(normalizeItemTitle(t, url), t);
+    const t2 = "Anthropic lança Claude novo - Professor Fulano Silva";
+    assert.equal(normalizeItemTitle(t2, url), t2);
   });
   it("rótulo do host curto (<6) não casa por honorífico", () => {
     assert.equal(suffixMatchesUrlHost("Professor Abc", "https://abc.com.br/x"), false);

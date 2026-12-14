@@ -218,6 +218,7 @@ function compactName(s: string): string {
  * (sem acento/espaço/pontuação), bate com um rótulo do hostname da URL
  * (ou com o hostname inteiro sem `www.` e sem os rótulos de TLD).
  * Ex: "Saúde Digital News" ↔ saudedigitalnews.com.br.
+ * #15626: honorífico inicial (professor, dr, blog...) é descartado se o resto tiver ≥ 6 chars.
  * Sem URL (ou URL inválida) → false: o comportamento antigo fica intacto.
  *
  * @pure
