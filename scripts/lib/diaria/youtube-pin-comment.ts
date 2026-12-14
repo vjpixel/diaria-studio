@@ -63,6 +63,19 @@ export const YT_PIN_GIVE_UP_MS = 24 * 3_600_000;
  * com a desistência do próprio Neo.
  */
 export const YT_PIN_STALE_ALARM_MS = 30 * 3_600_000;
+/**
+ * Comentário que ainda não aparece no `commentThreads.list` (propagação da
+ * API, retenção para revisão) não é desistência enquanto o pedido tiver
+ * menos que isto: o plano devolve `wait` (#15571). Passado, `give-up`.
+ */
+export const YT_PIN_MISSING_GRACE_MS = 6 * 3_600_000;
+/**
+ * `failed` com `failure_notice_delivered: false` só alarma no `300` depois
+ * disto, contado do `resolved_at` (#15571). O CLI do Neo grava `failed` com
+ * `false`, manda o e-mail e só então regrava `true`: o Drive pode levar o
+ * estado intermediário ao `300`, e sem esta folga o alarme sairia em dobro.
+ */
+export const YT_PIN_FAILED_NOTICE_GRACE_MS = 3_600_000;
 /** Pedido mais velho que isto não é mais olhado pela rede de segurança (alarme já saiu dentro da janela). */
 export const YT_PIN_STALE_HORIZON_MS = 7 * 24 * 3_600_000;
 /** Fingerprints já alarmados pela rede de segurança; arquivo só do `300` (escritor único), fora do padrão `{id}.json`. */
@@ -312,7 +325,9 @@ export async function readYouTubePinCheck(
   try {
     token = await refreshYouTubeAccessToken(deps, { ...creds, channelId });
   } catch (e) {
-    const transient = e instanceof YouTubeUploadError ? e.transient : false;
+    // Exceção que não é `YouTubeUploadError` (bug, rede antes da classificação)
+    // conta como transitória: o teto de 24 h do plano decide a desistência (#15571).
+    const transient = e instanceof YouTubeUploadError ? e.transient : true;
     return { ok: false, error: e instanceof Error ? e.message : String(e), permanent: !transient };
   }
   const url = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(request.video_id)}&maxResults=50&order=relevance`;
@@ -387,6 +402,10 @@ export function decideYouTubePin(input: {
   }
   switch (input.check.kind) {
     case "missing":
+      // Recém-postado pode ainda não aparecer na lista (propagação/retenção): espera antes de desistir (#15571).
+      if (age < YT_PIN_MISSING_GRACE_MS) {
+        return { ...base, action: "wait", reason: `o comentário${r.comment_id ? ` ${r.comment_id}` : ""} ainda não aparece em ${base.watch_url} (pedido de ${Math.round(age / 3_600_000)} h; desiste com ${YT_PIN_MISSING_GRACE_MS / 3_600_000} h)` };
+      }
       return { ...base, action: "give-up", reason: `o comentário${r.comment_id ? ` ${r.comment_id}` : ""} não aparece em ${base.watch_url} (apagado, ou retido pelo YouTube)` };
     case "other-channel-on-top":
       // A API não diz se o outro está fixado ou só é o mais relevante: só o selo no Studio decide.
@@ -463,9 +482,22 @@ export interface YouTubePinStaleFinding {
 }
 
 /**
+ * Pure: o `failed` sem e-mail já passou da folga do `resolved_at`? Sem
+ * `resolved_at` legível (pedido antigo ou editado à mão) conta como vencido:
+ * na dúvida, alarma.
+ */
+function failedNoticeOverdue(r: YouTubePinRequest, now: Date): boolean {
+  const resolved = r.resolved_at ? Date.parse(r.resolved_at) : Number.NaN;
+  if (Number.isNaN(resolved)) return true;
+  return now.getTime() - resolved > YT_PIN_FAILED_NOTICE_GRACE_MS;
+}
+
+/**
  * Pure: pedidos que o Neo não resolveu nem avisou — `pending` passado
  * `YT_PIN_STALE_ALARM_MS` (a task do Neo não rodou), ou `failed` cujo e-mail
- * de falha não saiu. Dentro de `YT_PIN_STALE_HORIZON_MS`; o dedup é o
+ * de falha não saiu, com `resolved_at` mais velho que
+ * `YT_PIN_FAILED_NOTICE_GRACE_MS` (o CLI regrava `true` logo depois do
+ * e-mail; antes disso é o estado intermediário, #15571). Dentro de `YT_PIN_STALE_HORIZON_MS`; o dedup é o
  * fingerprint do alarme (issue já aberta não reenvia e-mail).
  */
 export function staleYouTubePinRequests(requests: readonly YouTubePinRequest[], now: Date): YouTubePinStaleFinding[] {
@@ -483,7 +515,7 @@ export function staleYouTubePinRequests(requests: readonly YouTubePinRequest[], 
           `O pedido de fixação de ${url} (${r.source}) está pendente desde ${r.requested_at} e a task do Neo (diaria-youtube-fixar-comentario, #15549) não o resolveu: ` +
           `o Neo pode estar desligado ou o app Claude fechado. Fixe à mão (app do YouTube: ⋮ do comentário → Fixar) e confira a task no Neo.\n\nTexto do comentário:\n\n${r.text}`,
       });
-    } else if (r.status === "failed" && r.failure_notice_delivered === false) {
+    } else if (r.status === "failed" && r.failure_notice_delivered === false && failedNoticeOverdue(r, now)) {
       out.push({
         video_id: r.video_id,
         fingerprint: `${r.video_id}:pin-failed`,

@@ -20,8 +20,12 @@
  * site): merge segue o fluxo normal (CI verde → coordenador/sessão). Depois
  * do merge, as cópias locais idênticas a origin/master são descartadas por
  * quem atualiza o checkout: o pull pós-merge do trem
- * (`syncLocalCheckoutAfterMerge`, #12223) e o `sync-code.ts` do início da
- * próxima edição (#11562, `discardCollisionsIdenticalToUpstream`). Desde o
+ * (`syncLocalCheckoutAfterMerge`, #12223), o mesmo pull exposto como
+ * `scripts/pull-master.ts` para o sync e o pull pós-merge de
+ * `/diaria-develop` e `/diaria-overnight` (#15573, que eram `git pull` cru) e
+ * o `sync-code.ts` do início da próxima edição (#11562,
+ * `discardCollisionsIdenticalToUpstream`). Um `git pull` digitado fora desses
+ * caminhos continua recusando enquanto as cópias estiverem lá. Desde o
  * #13852 o `sync-code.ts` descarta também a cópia local que DIFERE do master
  * (snapshot da mesma data gerado pelo Stage 0 de outra máquina): o master é
  * a cópia canônica e o conteúdo local fica como blob no `.git`. O pull do
