@@ -177,7 +177,7 @@ const TARGET_EFFECTIVE_MODEL_PROBE = "effective-model-probe.ts";
 // identifica o detentor pelo `session_id` (um fork de sessão ganha id novo).
 // Incondicional: acquire/release exigem a flag; `status` a ignora.
 const TARGET_EDITION_LOCK = "edition-lock.ts";
-// #13444: `session-close-check.ts` é o 8º alvo — o `/diaria-encerra` roda o
+// #13444: `session-close-check.ts` é o 8º alvo — o `/memelab:encerra` roda o
 // script pra saber se a sessão pode encerrar, e ele aborta sem `--session-id`
 // (fora do elo Codex, que usa `DIARIA_INJECTED_SESSION_ID`). Incondicional:
 // o script não tem subcomando.

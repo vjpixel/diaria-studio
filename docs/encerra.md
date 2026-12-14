@@ -1,33 +1,7 @@
----
-name: diaria-encerra
-description: Encerra uma sessão interativa verificando achados sem issue e pendências da sessão. Use para “esquecemos alguma issue?” e “posso encerrar esta sessão?”.
----
+# Encerramento de sessão: leitura do session-close-check
 
-# /diaria-encerra
+O `/memelab:encerra` roda `npx tsx scripts/session-close-check.ts` na etapa 2 (`encerra.checkCommand` em `.claude/memelab.config.json`). Este arquivo diz como ler o resultado, no lugar da antiga `/diaria-encerra`.
 
-Execute as duas etapas na ordem. Standalone: não encadeie outra skill ou stage.
-
-## 1. Issues esquecidas
-
-Releia a sessão inteira disponível (incluindo resumos de contexto e resultados de
-tasks): bugs vistos de passagem, “depois a gente vê”, workarounds sem registro,
-promessas não cumpridas e follow-ups de PRs mergeadas. Monte uma lista com a
-evidência de cada achado. Se o histórico estiver incompleto, declare o limite;
-não afirme que revisou trechos indisponíveis.
-
-Deduplicate cada candidato no GitHub antes de criar: `gh issue list --state all
---search '<termos específicos>' --json number,title,state,url`, variando os termos
-e lendo corpo/comentários relevantes dos resultados. Consulte abertas e fechadas
-recentes; uma issue fechada só cobre o achado se sua resolução também o cobrir.
-Se a consulta falhar, registre a checagem como inconclusiva e não crie duplicatas
-às cegas. Crie as faltantes diretamente, sem perguntar, com tipo e exatamente uma
-prioridade P0/P1/P2/P3, justificativa da prioridade e evidência no corpo.
-Achado vira issue e para ali: não implemente o backlog encontrado.
-
-Mostre número + título das criadas, as já cobertas, ou “nenhuma faltando” com o
-que foi conferido. Prossiga para a segunda etapa mesmo se houver checagem inconclusiva.
-
-## 2. Pode encerrar?
 
 Rode no repositório, como comando standalone (sem `&&`, `;`, pipe ou heredoc):
 o hook `inject-session-id.mjs` injeta o `--session-id` real desta sessão

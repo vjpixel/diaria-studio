@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SessionStart hook: foto do checkout sujo no início da sessão (#11785).
 //
-// `scripts/session-close-check.ts` (usado por `/diaria-encerra`) compara o
+// `scripts/session-close-check.ts` (usado por `/memelab:encerra`) compara o
 // `git status` do encerramento com esta foto e só bloqueia o que apareceu ou
 // mudou de hash depois dela; o resto sai em `preExisting`, sem afetar
 // `canClose`. Captura e comparação moram em `lib/session-dirty-snapshot.mjs`.

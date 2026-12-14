@@ -1,0 +1,31 @@
+{
+  "testCommand": "npm test",
+  "mergePolicy": "auto",
+  "issueLanguage": "pt-BR",
+  "priorityLabels": [
+    "P0",
+    "P1",
+    "P2",
+    "P3"
+  ],
+  "disabledHooks": [
+    "block-bash-protected-path-write",
+    "block-gh-comment-secrets",
+    "block-handwritten-pr-checks-loop",
+    "block-npm-install-node-modules-symlink",
+    "block-pr-create-tsc-failure",
+    "block-worktree-bare-push",
+    "pr-create-review",
+    "notify-sound",
+    "session-start-snapshot"
+  ],
+  "overnight": {
+    "extraRules": [
+      "Neste repo a rodada autônoma é /diaria-overnight (registry, merge lock entre sessões, agent-eval). Se você está em /memelab:overnight, não despache implementador nem mergeie: diga ao editor para usar /diaria-overnight e encerre."
+    ]
+  },
+  "encerra": {
+    "checkCommand": "npx tsx scripts/session-close-check.ts",
+    "notes": "Antes da etapa 2, leia docs/encerra.md: ele diz como passar --worktree e como ler o JSON do session-close-check (canClose, pending, warnings, ignored, preExisting, manualChecks)."
+  }
+}

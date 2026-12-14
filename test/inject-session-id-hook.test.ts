@@ -460,7 +460,7 @@ describe("buildUpdatedCommand (#5156)", () => {
     );
   });
 
-  it("injeta --session-id em session-close-check.ts standalone (#13444 — /diaria-encerra)", () => {
+  it("injeta --session-id em session-close-check.ts standalone (#13444 — /memelab:encerra)", () => {
     assert.equal(needsSessionId("npx tsx scripts/session-close-check.ts"), true);
     assert.equal(
       buildUpdatedCommand("npx tsx scripts/session-close-check.ts", "sess-abc", 4242),
