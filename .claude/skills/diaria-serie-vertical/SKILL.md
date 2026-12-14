@@ -221,8 +221,10 @@ cada vídeo, #11912) e:
   ficam `pending_schedule` com dono `timer-300` (`Diaria-Shorts-Cortes`), que
   publica na 1ª execução depois do horário. O YouTube sobe público sem
   `publishAt` (projeto não auditado, #15227) e o timer posta o comentário
-  quando o vídeo está público. **Fixar o comentário só pelo Studio**: fica
-  como pendente no relatório até a auditoria sair.
+  quando o vídeo está público. **Fixar o comentário só pelo Studio**: desde
+  a #15549 o timer deixa o pedido em `data/youtube-pin-queue/` e a task do Neo
+  `diaria-youtube-fixar-comentario` fixa; o editor só recebe e-mail se a
+  fixação falhar.
 
 Relatar "sai pelo timer do 300" para esses destinos, sem criar task one-shot.
 Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a task no 300

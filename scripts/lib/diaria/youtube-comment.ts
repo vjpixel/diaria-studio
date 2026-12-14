@@ -8,10 +8,12 @@
  * comentário igual já postado pelo canal, faz `commentThreads.insert` (escopo
  * `youtube.force-ssl`) e tenta de novo a cada 5 min por 1 h.
  *
- * A API não fixa comentário (decisão do editor, 10/12/2026: comentar pela API
- * e ele fixa pelo celular). Por isso o desfecho sempre chega ao editor:
- * comentário postado = e-mail para fixar, sem issue (#15246: o `acao` abria
- * uma issue de alarme por episódio); falha ou janela esgotada = `urgente` pelo
+ * A API não fixa comentário. Desde a #15549 (decisão do editor, 13/12/2026,
+ * opção a) o comentário postado vira um PEDIDO de fixação na fila
+ * `data/youtube-pin-queue/` (`youtube-pin-comment.ts`), que a task do Neo
+ * fixa pelo YouTube Studio no Chrome logado; o e-mail "fixe o comentário"
+ * só sai se o pedido não puder ser gravado (com o motivo), e a falha da
+ * fixação o Neo avisa. Falha ou janela esgotada da POSTAGEM = `urgente` pelo
  * `notifyEditor`, issue + e-mail (requisito 1 do comentário de 10/12 na
  * #15227: o script avulso do episódio #1 só registrava no journal). No fim, com ou sem
  * sucesso, a pasta do job é apagada (requisito 2: o avulso deixava
@@ -37,6 +39,7 @@ import {
   type FetchLike,
   type YouTubeCredentials,
 } from "./youtube-upload.ts";
+import type { YouTubePinTarget } from "./youtube-pin-comment.ts";
 
 /** Intervalo entre tentativas (o avulso do episódio #1 usava 5 min). */
 export const YT_COMMENT_RETRY_INTERVAL_MS = 5 * 60_000;
@@ -270,17 +273,19 @@ export async function attemptYouTubeComment(deps: YouTubeCommentDeps, creds: You
 }
 
 /**
- * O aviso ao editor (entregue por `deliverYouTubeCommentNotice`).
- * - `email` (#15246): o comentário está no vídeo e falta só fixar. E-mail
- *   direto, sem issue: uma issue de alarme por episódio era ruído, e sob
- *   `email_policy: "urgent_only"` o `acao` nem mandava e-mail.
+ * O aviso de cada desfecho (entregue por `deliverYouTubeCommentNotice`).
+ * - `pin` (#15549): o comentário está no vídeo e falta só fixar. Vira pedido
+ *   na fila do Neo (`pin`), sem e-mail; `subject`/`body` são o e-mail de
+ *   fallback, que só sai se o pedido não puder ser gravado.
  * - `urgente`: o comentário não saiu. Issue + e-mail pelo `notifyEditor`.
  */
 export interface YouTubeCommentNotice {
-  channel: "email" | "urgente";
+  channel: "pin" | "urgente";
   fingerprint: string;
   subject: string;
   body: string;
+  /** Só no `pin`: o pedido de fixação. */
+  pin?: YouTubePinTarget;
 }
 
 export interface RunYouTubeCommentJobResult {
@@ -291,8 +296,12 @@ export interface RunYouTubeCommentJobResult {
   notice: YouTubeCommentNotice;
 }
 
-/** Pure: o aviso de cada desfecho. */
-export function youtubeCommentNotice(job: YouTubeCommentJob, r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number }): YouTubeCommentNotice {
+/** Pure: o aviso de cada desfecho. `source` identifica o pedido de fixação (#15549). */
+export function youtubeCommentNotice(
+  job: YouTubeCommentJob,
+  r: { outcome: "posted" | "already" | "failed"; commentId?: string; reason?: string; attempts: number },
+  source = "youtube-post-comment",
+): YouTubeCommentNotice {
   const url = `https://www.youtube.com/watch?v=${job.video_id}`;
   if (r.outcome === "failed") {
     return {
@@ -305,12 +314,13 @@ export function youtubeCommentNotice(job: YouTubeCommentJob, r: { outcome: "post
     };
   }
   return {
-    channel: "email",
+    channel: "pin",
     fingerprint: `${job.video_id}:pin`,
     subject: `Fixar o comentário do YouTube: ${job.video_id}`,
     body:
       `${r.outcome === "posted" ? "Comentário postado" : "O comentário já estava no vídeo"} pela API em ${url}` +
-      `${r.commentId ? ` (id ${r.commentId})` : ""}. A API não fixa comentário: fixe pelo app do YouTube no celular (decisão de 10/12/2026, #15227).\n\nTexto:\n\n${job.text}`,
+      `${r.commentId ? ` (id ${r.commentId})` : ""}, mas o pedido de fixação para a task do Neo (#15549) não foi gravado. Fixe à mão (app do YouTube: ⋮ do comentário → Fixar).\n\nTexto:\n\n${job.text}`,
+    pin: { video_id: job.video_id, comment_id: r.commentId && r.commentId !== "?" ? r.commentId : null, text: job.text, source },
   };
 }
 
@@ -346,8 +356,10 @@ export function isYouTubeCommentJobDir(dir: string): boolean {
   return new RegExp(`^${YT_COMMENT_JOB_PREFIX}[A-Za-z0-9_-]{11}-\\d{8}-\\d{6}Z$`).test(base);
 }
 
-/** O que a entrega do aviso usa (o CLI liga no Gmail e no `notifyEditor`). */
+/** O que a entrega do aviso usa (o CLI liga na fila, no Gmail e no `notifyEditor`). */
 export interface YouTubeCommentNoticeDeps {
+  /** Grava o pedido de fixação na fila do Neo (`enqueueYouTubePinRequest`, #15549); nunca lança. */
+  enqueuePin: (target: YouTubePinTarget) => Promise<{ ok: boolean; error?: string }>;
   /** E-mail direto ao editor (`sendPushNotification`); nunca lança. */
   sendEmail: (m: { subject: string; body: string }) => Promise<{ ok: boolean; error?: string }>;
   /** Alarme pelo portão (`notifyEditor`, issue + e-mail no `urgente`); `ok: false` = a issue não abriu. */
@@ -356,22 +368,39 @@ export interface YouTubeCommentNoticeDeps {
 
 /** Como o aviso chegou (ou não) ao editor. */
 export type YouTubeCommentDelivery =
-  | { via: "email" }
-  | { via: "alarme"; ok: boolean; emailError?: string; error?: string };
+  | { via: "fila" }
+  | { via: "email"; queueError: string }
+  | { via: "alarme"; ok: boolean; queueError?: string; emailError?: string; error?: string };
 
 /**
- * Entrega o aviso (#15246). Sucesso vai por e-mail, sem issue; se o e-mail
- * falhar, cai no alarme `acao` (issue), para o "fixe o comentário" nunca
- * sumir em silêncio. Falha vai sempre pelo `urgente`.
+ * Entrega o aviso. Sucesso (#15549) vira pedido na fila do Neo, sem e-mail;
+ * se o pedido não for gravado, o e-mail "fixe à mão" sai com o motivo, e se
+ * o e-mail também falhar cai no alarme `acao` (issue), para o "fixe o
+ * comentário" nunca sumir em silêncio (#15246). Falha da postagem vai sempre
+ * pelo `urgente`.
  */
 export async function deliverYouTubeCommentNotice(notice: YouTubeCommentNotice, deps: YouTubeCommentNoticeDeps): Promise<YouTubeCommentDelivery> {
-  const { fingerprint, subject, body } = notice;
-  if (notice.channel === "email") {
+  const { fingerprint, subject } = notice;
+  if (notice.channel === "pin") {
+    let queueError: string;
+    if (notice.pin) {
+      let q: { ok: boolean; error?: string };
+      try {
+        q = await deps.enqueuePin(notice.pin);
+      } catch (e) {
+        q = { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+      if (q.ok) return { via: "fila" };
+      queueError = q.error ?? "erro desconhecido";
+    } else {
+      queueError = "aviso sem pedido de fixação";
+    }
+    const body = `${notice.body}\n\n(Pedido de fixação não gravado: ${queueError}.)`;
     const sent = await deps.sendEmail({ subject, body });
-    if (sent.ok) return { via: "email" };
+    if (sent.ok) return { via: "email", queueError };
     const r = await deps.notify({ severity: "acao", fingerprint, subject, body: `${body}\n\n(O e-mail deste aviso não saiu: ${sent.error ?? "erro desconhecido"}.)` });
-    return { via: "alarme", ok: r.ok, emailError: sent.error ?? "erro desconhecido", error: r.error };
+    return { via: "alarme", ok: r.ok, queueError, emailError: sent.error ?? "erro desconhecido", error: r.error };
   }
-  const r = await deps.notify({ severity: "urgente", fingerprint, subject, body });
+  const r = await deps.notify({ severity: "urgente", fingerprint, subject, body: notice.body });
   return { via: "alarme", ok: r.ok, error: r.error };
 }

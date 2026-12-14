@@ -5,8 +5,9 @@
  * Comentário de um vídeo do @diariabr no horário de publicação, sem o editor:
  * o vídeo diz "link nos comentários", mas vídeo privado/agendado não aceita
  * comentário e a API não fixa. Arma um timer único no 300 que comenta quando
- * o vídeo fica público e avisa o editor para fixar pelo celular (decisão de
- * 10/12/2026). Lógica e testes em `scripts/lib/diaria/youtube-comment.ts`.
+ * o vídeo fica público e deixa o pedido de fixação na fila do Neo
+ * (`data/youtube-pin-queue/`, #15549), que fixa pelo YouTube Studio. Lógica e
+ * testes em `scripts/lib/diaria/youtube-comment.ts` e `youtube-pin-comment.ts`.
  *
  * Uso:
  *   npx tsx scripts/youtube-post-comment.ts --video ID --text-file ARQ --at ISO [--dry-run]
@@ -16,7 +17,8 @@
  *     apagado pelo próprio timer no fim. `--dry-run` só imprime o plano.
  *   npx tsx scripts/youtube-post-comment.ts --run --job DIR
  *     O que o timer roda: tenta a cada 5 min por 1 h depois do `--at`; postado
- *     (ou já existente) → e-mail para fixar, sem issue (#15246; se o e-mail
+ *     (ou já existente) → pedido de fixação na fila do Neo, sem e-mail (#15549;
+ *     pedido não gravado → e-mail "fixe à mão" com o motivo, e se o e-mail
  *     falhar, alarme `acao`); falha → alarme `urgente` (issue + e-mail).
  *   npx tsx scripts/youtube-post-comment.ts --video ID --text-file ARQ --run-now
  *     Comenta agora (mesma conferência e o mesmo aviso), sem timer.
@@ -37,6 +39,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
+import { YT_PIN_QUEUE_REL_DIR, enqueueYouTubePinRequest } from "./lib/diaria/youtube-pin-comment.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, type YouTubeCredentials } from "./lib/diaria/youtube-upload.ts";
 import {
   YT_COMMENT_JOB_FILE,
@@ -84,12 +87,15 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null): Promise<nu
   }
   try {
     const d = await deliverYouTubeCommentNotice(notice, {
+      enqueuePin: async (t) => enqueueYouTubePinRequest(join(ROOT, YT_PIN_QUEUE_REL_DIR), t, new Date()),
       sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
       notify: async (n) => {
         const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
         return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
       },
     });
+    if (d.via === "fila") console.error(`[ok] pedido de fixação gravado em ${YT_PIN_QUEUE_REL_DIR}/ (a task do Neo fixa, #15549)`);
+    if (d.via !== "fila" && d.queueError) console.error(`[aviso] pedido de fixação não gravado (${d.queueError}); o editor recebe o aviso para fixar à mão`);
     if (d.via === "alarme" && d.emailError) console.error(`[aviso] e-mail ao editor não saiu (${d.emailError}); aviso foi para o alarme`);
     if (d.via === "alarme" && !d.ok) console.error(`[aviso] aviso ao editor não entregue (issue: ${d.error ?? "?"}): ${notice.subject}`);
   } catch (e) {
@@ -171,7 +177,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     console.error(`youtube-post-comment: systemd-run falhou (${r.status ?? r.error?.message}): ${(r.stderr ?? "").trim()}`);
     return 1;
   }
-  console.error(`[ok] timer armado: comentário em ${job.video_id} às ${job.at} (tenta até ${job.deadline}); o editor recebe o aviso para fixar`);
+  console.error(`[ok] timer armado: comentário em ${job.video_id} às ${job.at} (tenta até ${job.deadline}); a fixação fica com a task do Neo (#15549)`);
   console.log(JSON.stringify({ armed: true, job, job_dir: jobDir, unit: args.find((a) => a.startsWith("--unit="))?.slice(7) }, null, 2));
   return 0;
 }

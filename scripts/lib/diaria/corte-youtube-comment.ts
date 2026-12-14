@@ -17,8 +17,8 @@
  *   2. a tentativa é a mesma do `youtube-post-comment.ts`
  *      (`attemptYouTubeComment`: confere o canal e o vídeo PÚBLICO, não
  *      duplica comentário igual do canal, `commentThreads.insert`);
- *   3. `nextCorteYoutubeCommentState` (puro): postado (ou já lá) = aviso para
- *      fixar; erro que não melhora, ou a janela de 3 h depois do horário
+ *   3. `nextCorteYoutubeCommentState` (puro): postado (ou já lá) = pedido de
+ *      fixação na fila do Neo (#15549; e-mail só se o pedido não for gravado); erro que não melhora, ou a janela de 3 h depois do horário
  *      esgotada, = alarme `urgente` (o padrão do `runYouTubeCommentJob`); vídeo
  *      ainda privado ou rede = tenta na próxima execução (de hora em hora).
  *
@@ -59,7 +59,7 @@ export interface CorteYoutubeCommentState {
   last_reason?: string;
   first_attempt_at: string;
   updated_at: string;
-  /** O aviso do desfecho final (fixar, ou a falha) chegou ao editor. */
+  /** O aviso do desfecho final chegou: o pedido de fixação na fila do Neo (#15549), ou a falha ao editor. */
   notice_delivered: boolean;
   /**
    * Desfecho final SEM tentativa (#15312): o passo não pôde nem tentar comentar
@@ -230,7 +230,7 @@ export function corteCommentBlockedNotice(
   const fix =
     code === "horizon"
       ? "Comente e fixe à mão (app do YouTube ou Studio)."
-      : `Confira o canal e registre o Short com \`${base} --mark youtube_shorts=URL\` (o timer comenta na próxima execução e manda o aviso para fixar), ou comente e fixe à mão (app do YouTube ou Studio).`;
+      : `Confira o canal e registre o Short com \`${base} --mark youtube_shorts=URL\` (o timer comenta na próxima execução e pede a fixação ao Neo), ou comente e fixe à mão (app do YouTube ou Studio).`;
   return {
     channel: "urgente",
     fingerprint: `${spec.slug}:yt-comment-${code}:${createHash("sha256").update(entry.id).digest("hex").slice(0, 8)}`,
@@ -245,6 +245,8 @@ export function nextCorteYoutubeCommentState(
   job: YouTubeCommentJob,
   attempt: CommentAttempt,
   now: Date,
+  /** Quem pede a fixação (#15549): `corte:{slug}`. */
+  source = "corte",
 ): { state: CorteYoutubeCommentState; notice: YouTubeCommentNotice | null } {
   const attempts = (previous?.attempts ?? 0) + 1;
   const base = {
@@ -258,13 +260,13 @@ export function nextCorteYoutubeCommentState(
   };
   if (attempt.kind === "posted" || attempt.kind === "already") {
     const state: CorteYoutubeCommentState = { ...base, outcome: attempt.kind, comment_id: attempt.commentId };
-    return { state, notice: youtubeCommentNotice(job, { outcome: attempt.kind, commentId: attempt.commentId, attempts }) };
+    return { state, notice: youtubeCommentNotice(job, { outcome: attempt.kind, commentId: attempt.commentId, attempts }, source) };
   }
   const expired = now.getTime() >= Date.parse(job.deadline);
   if (attempt.kind === "fatal" || expired) {
     const reason = attempt.kind === "fatal" ? attempt.reason : `${attempt.reason} (janela de ${CORTE_YT_COMMENT_WINDOW_MS / 3_600_000} h depois do horário esgotada)`;
     const state: CorteYoutubeCommentState = { ...base, outcome: "failed", last_reason: reason };
-    return { state, notice: youtubeCommentNotice(job, { outcome: "failed", reason, attempts }) };
+    return { state, notice: youtubeCommentNotice(job, { outcome: "failed", reason, attempts }, source) };
   }
   return { state: { ...base, outcome: "pending", last_reason: attempt.reason }, notice: null };
 }
@@ -274,7 +276,7 @@ export interface CorteYoutubeCommentDeps {
   now: () => Date;
   /** Uma tentativa (`attemptYouTubeComment` com as credenciais do `.env`); nunca lança. */
   attempt: (videoId: string, text: string) => Promise<CommentAttempt>;
-  /** Entrega o aviso (`deliverYouTubeCommentNotice`); `true` = chegou ao editor (e-mail ou alarme). */
+  /** Entrega o aviso (`deliverYouTubeCommentNotice`); `true` = chegou (pedido na fila do Neo, e-mail ou alarme). */
   deliver: (notice: YouTubeCommentNotice) => Promise<boolean>;
 }
 
@@ -319,7 +321,7 @@ export async function runCorteYoutubeCommentStep(
     next = decision.state;
     notice = decision.state.outcome === "failed"
       ? youtubeCommentNotice(decision.job, { outcome: "failed", reason: decision.state.last_reason ?? "?", attempts: decision.state.attempts })
-      : youtubeCommentNotice(decision.job, { outcome: decision.state.outcome as "posted" | "already", commentId: decision.state.comment_id, attempts: decision.state.attempts });
+      : youtubeCommentNotice(decision.job, { outcome: decision.state.outcome as "posted" | "already", commentId: decision.state.comment_id, attempts: decision.state.attempts }, `corte:${spec.slug}`);
   } else if (decision.kind === "blocked") {
     next = decision.state ?? corteYoutubeCommentBlockedState(decision, spec.youtube_comment ?? "", deps.now());
     notice = corteCommentBlockedNotice(spec, decision.code, decision.entry);
@@ -329,7 +331,7 @@ export async function runCorteYoutubeCommentStep(
     }
   } else {
     const attempt = await deps.attempt(decision.job.video_id, decision.job.text);
-    const r = nextCorteYoutubeCommentState(decision.previous, decision.job, attempt, deps.now());
+    const r = nextCorteYoutubeCommentState(decision.previous, decision.job, attempt, deps.now(), `corte:${spec.slug}`);
     next = r.state;
     notice = r.notice;
     log(`comentário do Short ${decision.job.video_id}: ${attempt.kind}${"reason" in attempt ? ` — ${attempt.reason}` : ""}${"commentId" in attempt ? ` (${attempt.commentId})` : ""}`);

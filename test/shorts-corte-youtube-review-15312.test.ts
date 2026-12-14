@@ -192,7 +192,7 @@ describe("#15312 D: send_unknown e horizonte de 48 h não saem calados", () => {
     writeFileSync(join(dir, "_internal", "06-shorts-published.json"), JSON.stringify({ aammdd: SPEC.date, entries: [ytEntry({ at: at(90 * MIN).toISOString() })] }));
     assert.equal(await runFor(dir, at(100 * MIN), deps), 0);
     assert.deepEqual(calls.attempt, [NEW_ID]);
-    assert.equal(calls.deliver.at(-1)!.channel, "email");
+    assert.equal(calls.deliver.at(-1)!.channel, "pin");
   });
 
   it("passou das 48 h sem estado: aviso urgente único com o texto (nada de skip calado)", async () => {

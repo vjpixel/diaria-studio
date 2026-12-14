@@ -36,7 +36,8 @@ Medido no `300` em 10/11/2026, com o `data/` ainda no OneDrive
 
 1. **Três máquinas escrevem em `data/`.** `data/sessions/` tem hoje registros
    de `300`, `Neo` e `Zenbook` (96, 28+9 e 5 arquivos). As 128 tasks rodam só no
-   `300`; a única task fora dele é `diaria-short-video-relacionado`, no Neo
+   `300`; as tasks fora dele são `diaria-short-video-relacionado` e, desde a
+   #15549, `diaria-youtube-fixar-comentario`, as duas no Neo
    (`DESKTOP_SCHEDULED_TASKS` em `scripts/lib/scheduled-tasks.ts`). Edições, `/diaria-develop`,
    `/diaria-video-montagem` e `/diaria-publica` rodam no Neo ou no `300`.
 2. **Depois do cutover o `300` sincroniza em rodadas, não em tempo real.** O
@@ -555,6 +556,11 @@ couber em nenhum grupo, ganha um grupo novo na seção 4.
 
 Task fora do systemd: `diaria-short-video-relacionado` (Neo, `5 6 * * 1-5`,
 `.claude/skills/diaria-publica-video/short-related-task.md`), grupos G3 e G4.
+
+Task fora do systemd: `diaria-youtube-fixar-comentario` (Neo, `20 7,12,17,21 * * *`,
+`.claude/skills/diaria-publica-video/youtube-pin-comment-task.md`), grupo G4: lê e
+atualiza `data/youtube-pin-queue/{video_id}.json`, que o `300` cria (#15549; um
+escritor por fase, o `300` só cria e o Neo só atualiza).
 
 | Task | Agenda | Estado | Script principal | Log em `data/` | Arquivo exigido | Grupos |
 |---|---|---|---|---|---|---|
