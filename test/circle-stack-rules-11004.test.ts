@@ -34,7 +34,7 @@ import {
   publishCircleStackCycle,
   publishCircleStackHello,
 } from "../scripts/publish-circle-stack.ts";
-import { buildStackPostPayload, escapeLooseAngleBrackets } from "../scripts/lib/stack-webhook.ts";
+import { buildStackPostPayload, prepareStackText, stackN8nVisibleText } from "../scripts/lib/stack-webhook.ts";
 import { SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
 const cand = (over: Partial<WeeklyRawCandidate>): WeeklyRawCandidate => ({
@@ -268,13 +268,26 @@ describe("publishCircleStackHello — marcador contra 2º 'Olá, mundo' (#10977)
   });
 });
 
-describe("escape de `<` solto no payload (#10977)", () => {
-  it("autolink vira URL nua; tag e `<` solto viram \\<; já escapado fica", () => {
-    assert.equal(escapeLooseAngleBrackets("veja <https://ex.com/a> agora"), "veja https://ex.com/a agora");
-    assert.equal(escapeLooseAngleBrackets("use <tag> e a<<b"), "use \\<tag> e a\\<\\<b");
-    assert.equal(escapeLooseAngleBrackets("já \\<ok"), "já \\<ok");
+describe("`<` no payload como o n8n da Stack trata (#10977, #11237)", () => {
+  it("autolink vira URL nua; `<` segue puro (sem `\\<`, que o n8n publicaria com a barra)", () => {
+    assert.equal(prepareStackText("veja <https://ex.com/a> agora"), "veja https://ex.com/a agora");
+    assert.equal(prepareStackText("use <tag> e a<<b"), "use <tag> e a<<b");
+    assert.equal(prepareStackText("já \\<ok"), "já <ok");
+    const p = buildStackPostPayload("Modelo < 1B supera GPT", "Custo < US$ 1");
+    assert.equal(p.titulo, "Modelo < 1B supera GPT");
+    assert.equal(p.corpo, "Custo < US$ 1");
+    assert.ok(!p.titulo.includes("\\") && !p.corpo.includes("\\"));
   });
-  it("texto da edição com `<tag>` não derruba mais a prévia", () => {
+  it("visão do n8n: some o trecho entre `<` e `>` (e script/style inteiros), `<` sem `>` fica", () => {
+    assert.deepEqual(stackN8nVisibleText("a < b"), { text: "a < b", removed: [] });
+    assert.deepEqual(stackN8nVisibleText("O modelo <Mercury> chegou"), { text: "O modelo  chegou", removed: ["<Mercury>"] });
+    assert.deepEqual(stackN8nVisibleText("a \\< b > c"), { text: "a \\ c", removed: ["< b >"] });
+    assert.deepEqual(stackN8nVisibleText("x<script>alert(1)</script>y<style>p{}</style>z"), {
+      text: "xyz",
+      removed: ["<script>alert(1)</script>", "<style>p{}</style>"],
+    });
+  });
+  it("texto da edição com `<tag>` não derruba a prévia", () => {
     assert.doesNotThrow(() => buildStackPostPayload("T", "O modelo <Mercury> chegou"));
   });
 });

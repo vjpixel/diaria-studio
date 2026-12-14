@@ -15,7 +15,7 @@ import {
   type CircleStackItem,
   type CircleStackSelection,
 } from "../scripts/lib/circle-stack-render.ts";
-import { buildStackPostPayload, escapeLooseAngleBrackets } from "../scripts/lib/stack-webhook.ts";
+import { buildStackPostPayload, prepareStackText } from "../scripts/lib/stack-webhook.ts";
 import { buildCircleStackApproval, checkCircleStackApproval, sha256Hex } from "../scripts/lib/circle-stack-schedule.ts";
 import { buildStackWriterInput } from "../scripts/lib/circle-stack-copy.ts";
 import { scoreCandidate } from "../scripts/lib/circle-stack-select.ts";
@@ -144,16 +144,16 @@ describe("#14428 — follow-ups", () => {
   });
   it("Markdown do Circle preserva títulos, negrito e links no payload", () => {
     const post = renderCircleStackPost(selection());
-    assert.equal(escapeLooseAngleBrackets(post.markdown), post.markdown);
+    assert.equal(prepareStackText(post.markdown), post.markdown);
     assert.deepEqual(buildStackPostPayload(post.title, post.markdown), { titulo: post.title, corpo: post.markdown });
   });
-  it("payload escapa sinais soltos sem danificar os links da edição", () => {
+  it("payload leva sinais soltos sem escape e sem danificar os links da edição (#11237)", () => {
     const sel = selection();
     sel.destaques[0].body = "Modelo < 1B e custo > US$ 1.\nTrecho omitido.";
     const post = renderCircleStackPost(sel);
     const payload = buildStackPostPayload(post.title, post.markdown);
-    assert.equal(payload.corpo, escapeLooseAngleBrackets(post.markdown));
-    assert.ok(payload.corpo.includes("Modelo \\< 1B e custo > US$ 1."));
+    assert.equal(payload.corpo, prepareStackText(post.markdown));
+    assert.ok(payload.corpo.includes("Modelo < 1B e custo > US$ 1."));
     assert.ok(payload.corpo.includes(`[Edição de 02/11](${editionHref(2)})`));
     assert.ok(!payload.corpo.includes("Trecho omitido"));
   });

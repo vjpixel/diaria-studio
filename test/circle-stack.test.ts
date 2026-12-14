@@ -64,17 +64,18 @@ describe("buildStackPostPayload", () => {
   it("monta titulo/corpo", () => {
     assert.deepEqual(buildStackPostPayload("T", "**x**"), { titulo: "T", corpo: "**x**" });
   });
-  it("recusa vazio e imagem; `<` solto é escapado, não derruba a prévia (#10977)", () => {
+  it("recusa vazio e imagem; `<` solto não derruba a prévia (#10977)", () => {
     assert.throws(() => buildStackPostPayload(" ", "x"), /Título/);
-    assert.equal(buildStackPostPayload("T", "<p>x</p>").corpo, "\\<p>x\\</p>");
+    assert.equal(buildStackPostPayload("T", "<p>x</p>").corpo, "<p>x</p>");
     assert.throws(() => buildStackPostPayload("T", "![a](https://x/a.png)"), /imagem/);
   });
-  it("título com `<` solto recebe o mesmo escape do corpo (#11197)", () => {
-    // Regressão: o título (1º destaque, #11192) ia cru e um `<` solto podia
-    // ser cortado pela remoção de HTML do webhook.
-    assert.equal(buildStackPostPayload("Modelo < 1B supera GPT", "c").titulo, "Modelo \\< 1B supera GPT");
-    assert.equal(buildStackPostPayload("O <Mercury> chegou", "c").titulo, "O \\<Mercury> chegou");
-    assert.equal(buildStackPostPayload("Já \\< escapado", "c").titulo, "Já \\< escapado");
+  it("título e corpo vão sem `\\<`: o n8n não remove a barra e ela apareceria no post (#11237)", () => {
+    // Regressão: o escape da #11197 mandava `Modelo \< 1B`, e o título é texto
+    // puro no n8n (resposta da Stack, 11/12/2026): a barra saía publicada.
+    assert.equal(buildStackPostPayload("Modelo < 1B supera GPT", "c").titulo, "Modelo < 1B supera GPT");
+    assert.equal(buildStackPostPayload("O <Mercury> chegou", "c").titulo, "O <Mercury> chegou");
+    assert.equal(buildStackPostPayload("Já \\< escapado", "c").titulo, "Já < escapado");
+    assert.equal(buildStackPostPayload("T", "Custo < US$ 1").corpo, "Custo < US$ 1");
     assert.equal(buildStackPostPayload("Sem colchete", "c").titulo, "Sem colchete");
   });
 });

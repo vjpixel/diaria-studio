@@ -28,7 +28,7 @@ import {
 } from "../scripts/lib/circle-stack-copy.ts";
 import { renderCircleStackPost, type CircleStackItem, type CircleStackSelection } from "../scripts/lib/circle-stack-render.ts";
 import { buildStackPostPayload } from "../scripts/lib/stack-webhook.ts";
-import { circleStackPreviewTitle, runCircleStack } from "../scripts/publish-circle-stack.ts";
+import { circleStackN8nStripWarnings, circleStackPreviewBody, circleStackPreviewTitle, runCircleStack } from "../scripts/publish-circle-stack.ts";
 import { runCircleStackCopy, circleStackCopyPaths } from "../scripts/circle-stack-copy.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -230,50 +230,88 @@ describe("CLI circle-stack-copy.ts", () => {
   });
 });
 
-describe("prévia mostra o payload.titulo real (#11237 item 2)", () => {
-  it("título sem `<` sai igual; com `<` mostra o escapado e o original", () => {
-    assert.equal(circleStackPreviewTitle("Modelo novo", buildStackPostPayload("Modelo novo", "c")), "Modelo novo");
-    const t = circleStackPreviewTitle("Modelo < 1B supera GPT", buildStackPostPayload("Modelo < 1B supera GPT", "c"));
-    assert.match(t, /^Modelo \\< 1B supera GPT \(/);
-    assert.match(t, /sem escape: Modelo < 1B supera GPT\)$/);
+describe("prévia mostra título e corpo como o n8n da Stack trata (#11237)", () => {
+  it("título é texto puro: `<` sem `>` depois sai literal, sem barra", () => {
+    assert.equal(circleStackPreviewTitle(buildStackPostPayload("Modelo novo", "c")), "Modelo novo");
+    const payload = buildStackPostPayload("Modelo < 1B supera GPT", "c");
+    assert.equal(payload.titulo, "Modelo < 1B supera GPT");
+    assert.equal(circleStackPreviewTitle(payload), "Modelo < 1B supera GPT");
+    assert.deepEqual(circleStackN8nStripWarnings(payload), []);
   });
 
-  it("dry-run grava o título escapado no cabeçalho da prévia", async () => {
+  it("trecho entre `<` e `>` some na prévia, com aviso por campo", () => {
+    const payload = buildStackPostPayload("O modelo <Mercury> chegou", "Custo < US$ 1 e latência > 2s.\nResto");
+    assert.equal(circleStackPreviewTitle(payload), "O modelo  chegou");
+    assert.equal(circleStackPreviewBody(payload), "Custo  2s.\nResto");
+    const w = circleStackN8nStripWarnings(payload);
+    assert.equal(w.length, 2);
+    assert.match(w[0], /^Título: .*"<Mercury>"/);
+    assert.match(w[1], /^Corpo: .*"< US\$ 1 e latência >"/);
+  });
+
+  async function dryRun(mutate: (s: ReturnType<typeof sel>) => void) {
     const root = mkdtempSync(join(tmpdir(), "stack-preview-"));
+    const p = circleStackCopyPaths(root, "261102");
+    mkdirSync(dirname(p.selectionPath), { recursive: true });
+    const s = sel();
+    s.cycle = p.cycle;
+    mutate(s);
+    writeFileSync(p.selectionPath, JSON.stringify(s, null, 2));
+    const logs: string[] = [];
+    const warns: string[] = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...a: unknown[]) => logs.push(a.join(" "));
+    console.warn = (...a: unknown[]) => warns.push(a.join(" "));
     try {
-      const p = circleStackCopyPaths(root, "261102");
-      mkdirSync(dirname(p.selectionPath), { recursive: true });
-      const s = sel();
-      s.cycle = p.cycle;
-      s.destaques[0].title = "Modelo < 1B supera GPT";
-      writeFileSync(p.selectionPath, JSON.stringify(s, null, 2));
-      const logs: string[] = [];
-      const origLog = console.log;
-      const origWarn = console.warn;
-      console.log = (...a: unknown[]) => logs.push(a.join(" "));
-      console.warn = () => {};
-      try {
-        await runCircleStack(["--publish-monday", "261102", "--data-root", root], {
-          rootDir: ROOT,
-          platformConfig: {},
-          env: {},
-          translateCall: () => {
-            throw new Error("tradução não deveria rodar com seleção gravada");
-          },
-          send: async () => {
-            throw new Error("dry-run não envia");
-          },
-        });
-      } finally {
-        console.log = origLog;
-        console.warn = origWarn;
-      }
-      const md = readFileSync(join(dirname(dirname(p.selectionPath)), `circle-stack-${p.cycle}.md`), "utf8");
-      assert.match(md.split("\n")[0], /^# Modelo \\< 1B supera GPT \(título enviado ao webhook; sem escape: Modelo < 1B supera GPT\)$/);
-      assert.ok(logs.some((l) => l.startsWith("[dry-run] Modelo \\< 1B")), logs.join("\n"));
-      assert.ok(existsSync(join(dirname(p.selectionPath), "circle-stack-payload.json")));
+      await runCircleStack(["--publish-monday", "261102", "--data-root", root], {
+        rootDir: ROOT,
+        platformConfig: {},
+        env: {},
+        translateCall: () => {
+          throw new Error("tradução não deveria rodar com seleção gravada");
+        },
+        send: async () => {
+          throw new Error("dry-run não envia");
+        },
+      });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+    const md = readFileSync(join(dirname(dirname(p.selectionPath)), `circle-stack-${p.cycle}.md`), "utf8");
+    const payloadJson = JSON.parse(readFileSync(join(dirname(p.selectionPath), "circle-stack-payload.json"), "utf8"));
+    const html = readFileSync(join(dirname(p.selectionPath), "circle-stack-preview.html"), "utf8");
+    return { root, md, logs, warns, payloadJson, html };
+  }
+
+  it("dry-run: título com `<` vai e aparece sem escape (prévia, log e payload)", async () => {
+    const r = await dryRun((s) => {
+      s.destaques[0].title = "Modelo < 1B supera GPT";
+    });
+    try {
+      assert.equal(r.md.split("\n")[0], "# Modelo < 1B supera GPT");
+      assert.ok(r.logs.some((l) => l === "[dry-run] Modelo < 1B supera GPT"), r.logs.join("\n"));
+      assert.equal(r.payloadJson.titulo, "Modelo < 1B supera GPT");
+      assert.ok(!r.md.includes("\\<"), "a prévia não mostra barra de escape");
+      assert.ok(!r.warns.some((w) => w.includes("o n8n da Stack apaga")), r.warns.join("\n"));
+    } finally {
+      rmSync(r.root, { recursive: true, force: true });
+    }
+  });
+
+  it("dry-run: trecho entre `<` e `>` some da prévia e vira aviso (log e HTML)", async () => {
+    const r = await dryRun((s) => {
+      s.destaques[0].title = "Modelo <Mercury> chega";
+    });
+    try {
+      assert.equal(r.md.split("\n")[0], "# Modelo  chega");
+      assert.ok(!r.md.includes("<Mercury>"), r.md);
+      assert.equal(r.payloadJson.titulo, "Modelo <Mercury> chega", "o envio não muda: só a prévia mostra o que o n8n apaga");
+      assert.ok(r.warns.some((w) => /Título: o n8n da Stack apaga .*<Mercury>/.test(w)), r.warns.join("\n"));
+      assert.match(r.html, /o n8n da Stack apaga/);
+    } finally {
+      rmSync(r.root, { recursive: true, force: true });
     }
   });
 });

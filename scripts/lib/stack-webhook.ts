@@ -12,7 +12,7 @@
  *   - Corpo `{ "titulo": string, "corpo": string }`; `corpo` em Markdown
  *     (negrito, itálico, links, #/##/###, listas "- " e "1. ", linha em
  *     branco = parágrafo, emojis). HTML é removido do lado deles; imagens
- *     no texto não são aceitas.
+ *     no texto não são aceitas. `titulo` é texto puro (#11237).
  *   - 200 com `{"ok": true}` = publicado. 502 = o Circle recusou/falhou.
  *   - O post sai PUBLICADO na hora — não há rascunho.
  *   - #13104: 200 com a resposta da Admin API v2 do Circle repassada sem mexer
@@ -29,7 +29,7 @@ declare const stackPostPayloadBrand: unique symbol;
 /**
  * Corpo do POST. Marcado (#10977): só `buildStackPostPayload` produz um valor
  * deste tipo, então nada chega a `sendStackPost` sem passar pela validação e
- * pelo escape de `<`.
+ * por `prepareStackText` (#11237).
  */
 export type StackPostPayload = {
   readonly titulo: string;
@@ -37,34 +37,63 @@ export type StackPostPayload = {
 } & { readonly [stackPostPayloadBrand]: true };
 
 /**
- * Pure (#10977): neutraliza `<` solto no Markdown. O webhook da Stack remove
- * HTML, então `<tag>` vindo do texto de uma edição sumiria (ou levaria texto
- * junto). Antes isso lançava erro e derrubava a prévia da semana inteira.
- *   - autolink `<https://…>` vira a URL nua (o conversor linka URL solta);
- *   - qualquer outro `<` vira `\<` (escape do Markdown, aparece como `<`).
- * `<` já escapado (`\<`) fica como está.
+ * Pure (#11237): prepara `titulo`/`corpo` para o n8n da Stack.
+ *
+ * Como o n8n trata o texto (resposta da Stack/PM3, 11/12/2026):
+ *   - `titulo` é texto puro, vai direto ao campo `name` do Circle;
+ *   - `corpo` é convertido de um Markdown simples;
+ *   - nos dois, ANTES da conversão, o nó remove tudo que parece tag:
+ *     qualquer trecho entre `<` e `>` (e `<script>`/`<style>`);
+ *   - barra invertida nunca é removida: `\<` aparece com a barra.
+ *
+ * Por isso o escape `\<` da #10977/#11197 saiu: não protegia nada (o trecho
+ * entre `<` e `>` some com ou sem barra) e, sem `>` depois, deixava a `\`
+ * visível no post. Aqui:
+ *   - autolink `<https://…>` vira a URL nua (senão o n8n apagaria a URL);
+ *   - `\<` já escapado volta a `<` (a barra apareceria no post);
+ *   - qualquer outro `<` segue puro. O que o n8n ainda vai apagar (um `<`
+ *     com `>` depois) a prévia mostra e avisa: `stackN8nVisibleText`.
  */
-export function escapeLooseAngleBrackets(md: string): string {
-  return md
+export function prepareStackText(text: string): string {
+  return text
     .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, "$1")
-    .replace(/(?<!\\)</g, "\\<");
+    .replace(/\\</g, "<");
 }
 
 /**
- * Pure: valida e monta o corpo do POST (com `<` solto escapado, #10977).
+ * Pure (#11237): o texto como o n8n da Stack o deixa depois de remover o que
+ * parece tag (`<script>`/`<style>` com o conteúdo, depois qualquer trecho
+ * entre `<` e `>`). `removed` lista os trechos apagados, na ordem, para o
+ * aviso da prévia. É uma reprodução da regra descrita pela Stack, não o
+ * código deles: serve para a prévia e o aviso, nunca altera o envio.
+ */
+export function stackN8nVisibleText(text: string): { text: string; removed: string[] } {
+  const removed: string[] = [];
+  const strip = (re: RegExp) => (s: string) =>
+    s.replace(re, (m) => {
+      removed.push(m);
+      return "";
+    });
+  let out = text;
+  out = strip(/<script\b[\s\S]*?<\/script\s*>/gi)(out);
+  out = strip(/<style\b[\s\S]*?<\/style\s*>/gi)(out);
+  out = strip(/<[^>]*>/g)(out);
+  return { text: out, removed };
+}
+
+/**
+ * Pure: valida e monta o corpo do POST (#10977, #11237).
  *
- * O título recebe o mesmo escape (#11197): desde a #11192 ele repete o
- * título do 1º destaque (texto editorial livre), então "Modelo < 1B supera
- * GPT" pode chegar aqui. Se o webhook também remover HTML do título (o
- * contrato não diz; não dá pra conferir sem publicar), o `<` cru cortaria o
- * texto. O custo do escape, se o título for texto puro do lado deles, é um
- * `\` visível — preferível a perder metade do título.
+ * Título e corpo passam por `prepareStackText` (autolink vira URL nua; sem
+ * escape de `<`, que o n8n não desfaz). Desde a #11192 o título repete o do
+ * 1º destaque (texto editorial livre), então "Modelo < 1B supera GPT" pode
+ * chegar aqui: sem `>` depois, o `<` sai literal no post.
  */
 export function buildStackPostPayload(titulo: string, corpo: string): StackPostPayload {
   if (!titulo.trim()) throw new Error("Título do post vazio");
   if (!corpo.trim()) throw new Error("Corpo do post vazio");
   if (/!\[[^\]]*\]\(/.test(corpo)) throw new Error("Corpo contém imagem Markdown — o webhook da Stack não aceita imagens no texto");
-  return { titulo: escapeLooseAngleBrackets(titulo), corpo: escapeLooseAngleBrackets(corpo) } as StackPostPayload;
+  return { titulo: prepareStackText(titulo), corpo: prepareStackText(corpo) } as StackPostPayload;
 }
 
 type FetchLike = typeof fetch;
