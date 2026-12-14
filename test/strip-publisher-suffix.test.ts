@@ -524,3 +524,20 @@ describe("sufixo de veículo reconhecido pelo domínio da URL (#10313)", () => {
     assert.equal(suffixMatchesUrlHost("Saúde Digital News", undefined), false);
   });
 });
+
+describe("sufixo com honorífico + domínio (#15626)", () => {
+  const url = "https://diogopuiatti.com.br/como-criar-imagens-com-gemini/";
+  it("corta '- Professor Diogo Puiatti' (caso real 261215)", () => {
+    assert.equal(
+      normalizeItemTitle("Como Criar Imagens com Gemini: Passo a Passo para Iniciantes - Professor Diogo Puiatti", url),
+      "Como Criar Imagens com Gemini: Passo a Passo para Iniciantes",
+    );
+  });
+  it("não corta sufixo comum que não é o veículo (falso positivo)", () => {
+    const t = "Anthropic lança Claude novo - o maior modelo";
+    assert.equal(normalizeItemTitle(t, url), t);
+  });
+  it("rótulo do host curto (<6) não casa por honorífico", () => {
+    assert.equal(suffixMatchesUrlHost("Professor Abc", "https://abc.com.br/x"), false);
+  });
+});
