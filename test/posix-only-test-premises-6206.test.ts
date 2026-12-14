@@ -118,3 +118,36 @@ describe("premissas POSIX-only não voltam pro repo (#6206)", () => {
     });
   }
 });
+
+/**
+ * #15612: `new URL("..", import.meta.url).pathname` usado como caminho em
+ * `test/**` (cwd de spawnSync, readFileSync...) vira "/C:/Users/..." no
+ * Windows. Escopo só `test/` (os scripts de produção são outra issue). Linhas
+ * de comentário e o fallback morto `import.meta.dirname ?? ...` (Node >= 20.11
+ * sempre define dirname) não contam.
+ */
+describe("URL.pathname como caminho em test/** (#15612)", () => {
+  const pattern = /new URL\(\s*"[^"]*"\s*,\s*import\.meta\.url\s*\)\.pathname/;
+  const ignorada = (l: string) => /^\s*(\/\/|\*|\/\*)/.test(l) || /import\.meta\.dirname\s*\?\?/.test(l);
+
+  it("nenhum teste usa new URL(rel, import.meta.url).pathname como caminho", () => {
+    const violacoes = walk("test")
+      .filter((f) => f !== SELF)
+      .filter((f) =>
+        readFileSync(join(ROOT, f), "utf8")
+          .split("\n")
+          .some((l) => !ignorada(l) && pattern.test(l)),
+      );
+    assert.deepEqual(
+      violacoes,
+      [],
+      "use fileURLToPath(new URL(rel, import.meta.url)) — no Windows o pathname vem como /C:/... (cwd inválido, spawn com status null)",
+    );
+  });
+
+  it("o detector pega o caso da #15612 e ignora comentário/fallback", () => {
+    assert.ok(pattern.test('cwd: new URL("..", import.meta.url).pathname,') && !ignorada('cwd: new URL("..", import.meta.url).pathname,'));
+    assert.ok(ignorada('// `new URL("..", import.meta.url).pathname` quebra'));
+    assert.ok(ignorada('const R = join(import.meta.dirname ?? new URL(".", import.meta.url).pathname, "..");'));
+  });
+});
