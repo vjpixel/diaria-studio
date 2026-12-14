@@ -303,6 +303,15 @@
     "refreshInterval": 30
   },
   "enabledPlugins": {
-    "pr-review-toolkit@claude-plugins-official": true
+    "pr-review-toolkit@claude-plugins-official": true,
+    "memelab@memelab": true
+  },
+  "extraKnownMarketplaces": {
+    "memelab": {
+      "source": {
+        "source": "github",
+        "repo": "vjpixel/memelab"
+      }
+    }
   }
 }

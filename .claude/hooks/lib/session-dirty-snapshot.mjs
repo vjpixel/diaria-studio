@@ -1,6 +1,6 @@
 // Foto do checkout sujo no início da sessão (#11785).
 //
-// `/diaria-encerra` (via `scripts/session-close-check.ts`) precisa responder
+// `/memelab:encerra` (via `scripts/session-close-check.ts`) precisa responder
 // "esta sessão deixou algo para trás?", não "este checkout está limpo?". Em
 // checkout compartilhado as duas respostas divergem: a sujeira de outras
 // sessões já estava no `git status` antes desta sessão começar. Esta foto

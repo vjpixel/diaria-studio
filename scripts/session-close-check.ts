@@ -1,4 +1,4 @@
-/** Read-only evidence for /diaria-encerra (#11524). Unknown checks block closure. */
+/** Read-only evidence for /memelab:encerra (#11524). Unknown checks block closure. */
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { relative, resolve } from "node:path";
