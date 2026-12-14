@@ -379,15 +379,20 @@ describe("#15437 PR da branch trocada por outra sessão no checkout compartilhad
     return cmd === "gh" ? "" : clean(cmd, args);
   };
   const withMain: SessionRecord = { ...session, worktrees: [{ path: "/repo" }] };
+  // #15585: the reflog only counts with another active session on the machine (the peers of `foreignOwner`).
+  const activePeer: SessionRecord = { ...session, sessionId: "peer", branch: "site/produto-x", worktrees: [] };
+  type RunFn = (cmd: string, args: string[], cwd: string) => string;
+  const check = (s: SessionRecord, run: RunFn, peers: SessionRecord[] = [activePeer]) =>
+    checkSessionClose("/repo", s, [], run, undefined, undefined, undefined, peers);
   const peerSwitch = `HEAD@{${AFTER}}\tcheckout: moving from feature/own to site/produto-x\n`
     + `HEAD@{${BEFORE}}\tcheckout: moving from master to feature/own\n`;
   it("HEAD do principal trocado depois do início da sessão: PR vai pra foreign e não bloqueia", () => {
-    const result = checkSessionClose("/repo", withMain, [], prOf("site/produto-x", peerSwitch));
+    const result = check(withMain, prOf("site/produto-x", peerSwitch));
     assert.ok(!result.pending.some(p => p.startsWith("PR aberta")), result.pending.join("\n"));
     assert.ok(result.foreign.some(f => f.includes("#15423") && f.includes("site/produto-x")), result.foreign.join("\n"));
   });
   it("PR da branch em que o principal já estava no início da sessão continua bloqueando", () => {
-    const result = checkSessionClose("/repo", withMain, [], prOf("feature/own", peerSwitch.split("\n")[1]));
+    const result = check(withMain, prOf("feature/own", peerSwitch.split("\n")[1]));
     assert.ok(result.pending.some(p => p.startsWith("PR aberta: #15423")), result.pending.join("\n"));
     assert.deepEqual(result.foreign, []);
   });
@@ -395,12 +400,12 @@ describe("#15437 PR da branch trocada por outra sessão no checkout compartilhad
     // The real flow: session-beacon.mjs runs on the PreToolUse of the very Bash call that runs this check and
     // writes `branch: readCurrentBranch(cwd)`, so `record.branch` equals the peer's branch here.
     const rewritten: SessionRecord = { ...withMain, branch: "site/produto-x" };
-    const result = checkSessionClose("/repo", rewritten, [], prOf("site/produto-x", peerSwitch));
+    const result = check(rewritten, prOf("site/produto-x", peerSwitch));
     assert.ok(!result.pending.some(p => p.startsWith("PR aberta")), result.pending.join("\n"));
     assert.ok(result.foreign.some(f => f.includes("#15423")), result.foreign.join("\n"));
   });
   it("falha ao ler o reflog: PR fica pendente (lado conservador) e vira aviso", () => {
-    const result = checkSessionClose("/repo", withMain, [], (cmd, args) => {
+    const result = check(withMain, (cmd, args) => {
       if (args[0] === "reflog") throw new Error("boom");
       return prOf("site/produto-x")(cmd, args);
     });
@@ -409,12 +414,27 @@ describe("#15437 PR da branch trocada por outra sessão no checkout compartilhad
   });
   it("worktree próprio (fora do principal) nunca lê o reflog nem marca foreign", () => {
     const calls: string[] = [];
-    const result = checkSessionClose("/repo", session, [], (cmd, args) => {
+    const result = check(session, (cmd, args) => {
       calls.push(args[0]);
       return prOf("feature/other", peerSwitch)(cmd, args);
     });
     assert.ok(!calls.includes("reflog"));
     assert.deepEqual(result.foreign, []);
+  });
+  describe("#15585 a própria sessão trocou a branch do principal", () => {
+    // The issue scenario: the session started on master, ran `git checkout -b fix/x`, committed and opened a PR.
+    const ownSwitch = `HEAD@{${AFTER}}\tcheckout: moving from master to fix/x\n`;
+    it("sem outra sessão ativa: a PR da branch nova fica pendente e canClose é false", () => {
+      const result = check({ ...withMain, branch: "fix/x" }, prOf("fix/x", ownSwitch), []);
+      assert.ok(result.pending.some(p => p.startsWith("PR aberta: #15423")), result.pending.join("\n"));
+      assert.deepEqual(result.foreign, []);
+      assert.equal(result.canClose, false);
+    });
+    it("sem outra sessão ativa o reflog nem é lido", () => {
+      const calls: string[] = [];
+      check(withMain, (cmd, args, cwd) => { calls.push(args[0]); return prOf("fix/x", ownSwitch)(cmd, args); }, []);
+      assert.ok(!calls.includes("reflog"));
+    });
   });
 });
 
