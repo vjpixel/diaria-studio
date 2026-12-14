@@ -207,21 +207,23 @@ export function resultadosNoPeriodo(
   produto: ProdutoAnuncio,
   snapshot: AnunciosSnapshot,
   p: { de: string; ate: string },
-): { n: number; srcQuebrado: number; organicas: number } | null {
+): { n: number; srcQuebrado: number; semOrigem: number; organicas: number } | null {
   if (produto.hotmart) {
     const dados = snapshot.hotmart.dados;
     if (!dados) return null;
     const { produtoId, ofertas } = produto.hotmart;
     let n = 0;
     let srcQuebrado = 0;
+    let semOrigem = 0;
     for (const l of dados.linhas) {
       if (l.produtoId !== produtoId || !dentro(l.dia, p)) continue;
       if (ofertas.length > 0 && (!l.oferta || !ofertas.includes(l.oferta))) continue;
       const c = classificarSrc(l.src);
       if (c.quebrado) srcQuebrado += l.vendas;
+      if (c.origem === "sem_origem") semOrigem += l.vendas;
       if (c.origem === "meta") n += l.vendas;
     }
-    return { n, srcQuebrado, organicas: 0 };
+    return { n, srcQuebrado, semOrigem, organicas: 0 };
   }
   if (produto.kit) {
     const dados = snapshot.kit.dados;
@@ -234,7 +236,7 @@ export function resultadosNoPeriodo(
       n += l.inscricoes;
       organicas += l.organicas;
     }
-    return { n, srcQuebrado: 0, organicas };
+    return { n, srcQuebrado: 0, semOrigem: 0, organicas };
   }
   return null;
 }

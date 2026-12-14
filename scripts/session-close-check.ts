@@ -93,7 +93,7 @@ export function branchAtSessionStart(reflog: string, startMs: number, current: s
 }
 
 /**
- * Start branch of the shared main checkout (#15507). A reflog failure keeps the branch as the session's own (its
+ * Start branch of the shared main checkout (#15507), read only with an active peer (#15585). A reflog failure keeps the branch as the session's own (its
  * PR stays pending: blocking is the conservative side) and says so in `warnings`.
  */
 function mainCheckoutStartBranch(path: string, current: string, startMs: number, run: Run, report: CloseReport): string {
@@ -315,7 +315,10 @@ export function checkSessionClose(root: string, session: SessionRecord | undefin
       // started was switched by a peer; its PR is foreign (same authorship criterion as the dirt). Other
       // checkouts stay own. #15507: the start branch comes from the HEAD reflog, never from `record.branch`,
       // which `session-beacon.mjs` rewrites with the current HEAD on every tool call (this check included).
-      const startBranch = inMainCheckout && session
+      // #15585: the reflog does not say WHO moved HEAD. Without another active session on this machine (the
+      // `peers` condition of `foreignOwner`) the switch can only be this session's own (`git checkout -b`, merge
+      // with `--delete-branch`), so its PR stays pending; the reflog is not even read.
+      const startBranch = inMainCheckout && session && peers.length
         ? mainCheckoutStartBranch(path, branch, sessionStartMs(record, snapshot), run, report) : branch;
       if (startBranch !== branch) foreignBranches.add(branch);
       else foreignBranches.delete(branch);

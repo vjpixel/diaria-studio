@@ -8,6 +8,8 @@
  * Réguas por estrutura da campanha (não se misturam):
  *   - A (1:3:1): gastou o PREÇO inteiro sem vender;
  *   - B (1:1:1): gastou 65% do preço sem vender.
+ *   Com a coleta da Hotmart defasada ou venda sem src/src quebrado no
+ *   período, o alerta cai de "ação" para "atenção", com o motivo (#15589).
  * Comuns:
  *   - dentro do CPA há 48 horas (hoje e ontem): pode subir 20% a 30%;
  *   - CTR do link abaixo de 1% e CPC acima de R$ 3 (por anúncio): trocar o gancho;
@@ -69,6 +71,34 @@ function janelaDoProduto(produto: ProdutoAnuncio, hoje: string): { de: string; a
   return { de: somarDias(hoje, -29), ate: hoje };
 }
 
+/**
+ * Motivos para NÃO afirmar "gastou sem vender" com severidade de ação
+ * (#15589): a coleta da Hotmart não cobre o trecho da janela que a Meta cobre
+ * (rodada falhou e `mesclarColeta` manteve o último dado bom, com `ate`
+ * antigo, enquanto o gasto segue acumulando), ou há venda no período que pode
+ * ser da Meta sem ter sido contada (src vazio ou quebrado). @pure
+ */
+function motivosDeIncerteza(
+  snap: AnunciosSnapshot,
+  j: { de: string; ate: string },
+  r: { srcQuebrado: number; semOrigem: number },
+): string[] {
+  const out: string[] = [];
+  const hm = snap.hotmart.dados;
+  const mt = snap.meta.dados;
+  if (hm && mt) {
+    // Só o trecho da janela que a Meta cobre: é nele que o gasto foi somado.
+    const de = j.de > mt.de ? j.de : mt.de;
+    const ate = j.ate < mt.ate ? j.ate : mt.ate;
+    if (de <= ate && (hm.de > de || hm.ate < ate)) {
+      out.push(`a coleta da Hotmart cobre ${hm.de} a ${hm.ate}, e o gasto da Meta vai de ${de} a ${ate}: venda fora desse trecho não foi contada`);
+    }
+  }
+  if (r.srcQuebrado > 0) out.push(`${r.srcQuebrado} venda(s) no período com src quebrado`);
+  if (r.semOrigem > 0) out.push(`${r.semOrigem} venda(s) no período sem src, que podem ter vindo dos anúncios`);
+  return out;
+}
+
 function alertaGastoSemVenda(produto: ProdutoAnuncio, snap: AnunciosSnapshot, hoje: string): AlertaAnuncio | null {
   if (produto.resultado !== "venda_hotmart" || produto.preco === null || produto.preco <= 0 || !produto.estrutura) return null;
   const j = janelaDoProduto(produto, hoje);
@@ -78,11 +108,23 @@ function alertaGastoSemVenda(produto: ProdutoAnuncio, snap: AnunciosSnapshot, ho
   const limite = produto.estrutura === "A" ? produto.preco : r2(produto.preco * GASTO_SEM_VENDA_B);
   if (g.gasto < limite) return null;
   const regua = produto.estrutura === "A" ? "o preço inteiro" : "65% do preço";
+  const titulo = `${produto.nome}: ${brl(g.gasto)} gastos sem venda (estrutura ${produto.estrutura}, limite ${regua} = ${brl(limite)})`;
+  const incerteza = motivosDeIncerteza(snap, j, r);
+  if (incerteza.length > 0) {
+    // Rebaixado (#15589): o dado não sustenta "ação"; o editor confere antes.
+    return {
+      id: "gasto-sem-venda",
+      severidade: "atencao",
+      produtoId: produto.id,
+      titulo: `${titulo}, sem confirmação`,
+      acao: `Conferir as vendas na Hotmart antes de cortar: ${incerteza.join("; ")}.`,
+    };
+  }
   return {
     id: "gasto-sem-venda",
     severidade: "acao",
     produtoId: produto.id,
-    titulo: `${produto.nome}: ${brl(g.gasto)} gastos sem venda (estrutura ${produto.estrutura}, limite ${regua} = ${brl(limite)})`,
+    titulo,
     acao: "Revisar a oferta e a página antes de gastar mais; rodar /trafego-otimizar.",
   };
 }
