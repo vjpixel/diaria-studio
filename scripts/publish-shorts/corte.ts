@@ -186,9 +186,16 @@ export function prepareCorteRun(input: {
     // #15354: só o vídeo próprio mudou → só caem os destinos cujo vídeo próprio é outro; o
     // `--video-for` de um destino não derruba o "pode publicar" dos demais (o Short do timer).
     // Vídeo comum, texto, data ou horário mudados seguem derrubando todos.
-    const onlyVideos = merged.changed.every((k) => k === "videos");
-    const scope = onlyVideos ? corteVideosChangedDestinations(existing.videos, merged.spec.videos) : undefined;
-    const reason = scope ? `o vídeo próprio de ${scope.join(", ")} mudou (videos)` : `o plano do corte mudou (${merged.changed.join(", ")})`;
+    // #15607: o vídeo comum (`video`) trocado só derruba os destinos que o usam (sem vídeo próprio).
+    const onlyVideoKeys = merged.changed.every((k) => k === "video" || k === "videos");
+    let scope: string[] | undefined;
+    if (onlyVideoKeys) {
+      const own = merged.spec.videos ?? {};
+      const viaOwn = merged.changed.includes("videos") ? corteVideosChangedDestinations(existing.videos, merged.spec.videos) : [];
+      const viaCommon = merged.changed.includes("video") ? (corteAuthorizedDestinations(spec) ?? []).filter((d) => !(d in own)) : [];
+      scope = [...new Set([...viaOwn, ...viaCommon])].sort();
+    }
+    const reason = scope ? `o vídeo ${merged.changed.includes("video") ? "comum" : "próprio"} de ${scope.join(", ")} mudou (${merged.changed.join(", ")})` : `o plano do corte mudou (${merged.changed.join(", ")})`;
     spec = revokeCorteAuthorization(spec, nowIso, reason, kind, input, scope);
   }
   const warningChanged = input.unwatchedDirWarning !== undefined && spec.unwatched_dir_warning !== input.unwatchedDirWarning;
@@ -211,7 +218,7 @@ export function prepareCorteRun(input: {
   }
   // #11912: só esta rodada trazendo conteúdo (capa, vídeo) confere contra o aprovado.
   if (coverSrc === null && values["video"] === undefined && values["video-for"] === undefined) return spec;
-  return syncCorteAuthorizationWithContent(input.dir, nowIso, input);
+  return syncCorteAuthorizationWithContent(input.dir, nowIso, input, { rebaseCommonVideo: merged.changed.includes("video") });
 }
 
 /**
@@ -265,9 +272,21 @@ export function syncCorteAuthorizationWithContent(
   dir: string,
   nowIso: string,
   io: { log: (line: string) => void; onRevoked?: (r: CorteRevocation) => void },
+  opts: { rebaseCommonVideo?: boolean } = {},
 ): CorteSpec {
   const specPath = join(dir, CORTE_SPEC_FILE);
-  const spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+  let spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
+  // #15607: o `--video` já derrubou só os destinos que usam o vídeo comum; quem ficou autorizado tem
+  // vídeo próprio, então o vídeo comum novo vira a referência dele (não é conteúdo que ele publica).
+  if (opts.rebaseCommonVideo && spec.publish_confirmed_content) {
+    const kept = corteAuthorizedDestinations(spec);
+    const own = spec.videos ?? {};
+    const commonSha = corteContentFingerprint(dir, spec).video_sha256;
+    if (kept && commonSha !== null && kept.every((d) => d in own)) {
+      spec = { ...spec, publish_confirmed_content: { ...spec.publish_confirmed_content, video_sha256: commonSha } };
+      writeFileAtomic(specPath, JSON.stringify(spec, null, 2) + "\n");
+    }
+  }
   if (!corteAuthorizedDestinations(spec)) {
     // #11923: título e --cover na mesma rodada: a queda `plan` já gravada (antes da cópia da capa)
     // vira `content` quando o arquivo deixa de ser o aprovado — o alarme diz o motivo certo e o
