@@ -164,13 +164,27 @@ export function parseYouTubePinRequest(raw: string, path: string): YouTubePinReq
 export type EnqueueYouTubePinResult = { ok: true; action: "created" | "exists"; path: string } | { ok: false; error: string };
 
 /**
- * Pure: o pedido já gravado serve para o alvo novo? Só se ainda estiver
- * `pending` e for do MESMO comentário (mesmo `comment_id` quando os dois têm
- * um, e o mesmo texto). Senão devolve o motivo: o alvo novo não seria fixado
- * por ninguém, e o chamador precisa do e-mail "fixe à mão".
+ * Pure: o pedido já gravado serve para o alvo novo? Devolve `null` (serve) ou
+ * o motivo (o alvo novo não seria fixado por ninguém, e o chamador precisa do
+ * e-mail "fixe à mão").
+ *
+ * - `pending`: serve se for do MESMO comentário (mesmo `comment_id` quando os
+ *   dois têm um, e o mesmo texto).
+ * - `pinned`/`skipped` (#15578): o caso já foi resolvido pelo Neo; re-passar o
+ *   MESMO comentário (re-run do `youtube-post-comment.ts`, estado local
+ *   apagado) serve, sem e-mail. Mesmo comentário = mesmo `comment_id` quando
+ *   os dois têm um; sem id de um dos lados, o mesmo texto. `skipped` serve
+ *   igual: o Neo viu o selo "Fixado" em OUTRO comentário e o pedido de novo
+ *   daria o mesmo resultado.
+ * - `failed`: nunca serve (o Neo desistiu; o novo não seria tentado).
  */
 export function youtubePinExistingMismatch(existing: YouTubePinRequest, target: YouTubePinTarget): string | null {
   const newId = buildYouTubePinRequest(target, new Date(0)).comment_id;
+  if (existing.status === "pinned" || existing.status === "skipped") {
+    const same = existing.comment_id !== null && newId !== null ? existing.comment_id === newId : norm(existing.text) === norm(target.text);
+    if (same) return null;
+    return `já existe pedido de fixação para ${existing.video_id} com status ${existing.status} de outro comentário${existing.comment_id ? ` (${existing.comment_id})` : ""}: o pedido novo não seria atendido`;
+  }
   if (existing.status !== "pending") {
     return `já existe pedido de fixação para ${existing.video_id} com status ${existing.status}${existing.last_reason ? ` (${existing.last_reason})` : ""}: o pedido novo não seria atendido`;
   }
@@ -184,8 +198,9 @@ export function youtubePinExistingMismatch(existing: YouTubePinRequest, target: 
 /**
  * Cria o pedido na fila (`queueDir` = `{repo}/data/youtube-pin-queue`). Nunca
  * reescreve um pedido existente do mesmo vídeo (o Neo é quem o atualiza):
- * pedido pendente do mesmo comentário devolve `exists`; resolvido ou de outro
- * comentário devolve `ok: false` com o motivo (`youtubePinExistingMismatch`),
+ * pedido pendente, `pinned` ou `skipped` do mesmo comentário devolve
+ * `exists` (#15578); `failed` ou de outro comentário devolve `ok: false` com
+ * o motivo (`youtubePinExistingMismatch`),
  * sem tocar no arquivo. Exige o `data/` (pai da fila) já presente e o
  * backend de sync alcançável (`dataBackend`, de `detectDataSyncBackend`): sem
  * isso, a escrita criaria um `data/` local que não sincroniza, e o pedido
@@ -225,11 +240,15 @@ export interface YouTubePinQueueRead {
   unreadable: string[];
 }
 
-/** Pure: a linha de log do pedido na fila; `exists` não diz "gravado" (o pedido já estava lá). */
+/**
+ * Pure: a linha de log do pedido na fila; `exists` não diz "gravado" (o pedido
+ * já estava lá) nem "pendente" (desde o #15578 `exists` cobre também o pedido
+ * já resolvido `pinned`/`skipped` do mesmo comentário).
+ */
 export function youtubePinQueueLogLine(action: "created" | "exists"): string {
   return action === "created"
     ? `[ok] pedido de fixação gravado em ${YT_PIN_QUEUE_REL_DIR}/ (a task do Neo fixa, #15549)`
-    : `[ok] pedido de fixação já estava pendente em ${YT_PIN_QUEUE_REL_DIR}/ (arquivo intacto; a task do Neo fixa, #15549)`;
+    : `[ok] pedido de fixação do mesmo comentário já existia em ${YT_PIN_QUEUE_REL_DIR}/ (arquivo intacto: pendente, a task do Neo fixa; já resolvido, nada a refazer; #15549, #15578)`;
 }
 
 /** Lê a fila inteira: pedidos válidos e os arquivos que não deu para ler (nunca some em silêncio). */
