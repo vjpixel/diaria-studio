@@ -2,7 +2,6 @@
 
 O `/memelab:encerra` roda `npx tsx scripts/session-close-check.ts` na etapa 2 (`encerra.checkCommand` em `.claude/memelab.config.json`). Este arquivo diz como ler o resultado, no lugar da antiga `/diaria-encerra`.
 
-
 Rode no repositório, como comando standalone (sem `&&`, `;`, pipe ou heredoc):
 o hook `inject-session-id.mjs` injeta o `--session-id` real desta sessão
 (#13444). Não escreva nem invente o ID; encadeado, o hook nega o comando:
@@ -67,11 +66,3 @@ quando as duas etapas forem conclusivas, `canClose=true` e as checagens manuais
 estiverem livres. Caso contrário, **“ainda não”** com o que falta e quem está
 responsável. Não peça confirmação pós-sucesso nem encadeie implementação de issues.
 
-## Migração da memória após merge (#11524)
-
-Depois de confirmar que a PR desta skill foi mergeada, substitua a entrada local
-`feedback_frases-de-encerramento-de-sessao.md` por um ponteiro para esta skill e
-ajuste a linha correspondente no `MEMORY.md` do projeto. Localize a memória real
-da máquina, preserve outras entradas e não crie uma cópia versionada da memória.
-Se não houver acesso à memória na máquina do editor, registre essa pendência no
-handoff pós-merge; não declare a migração feita. Antes do merge, preserve a memória.
