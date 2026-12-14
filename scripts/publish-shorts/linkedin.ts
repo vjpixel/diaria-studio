@@ -54,15 +54,31 @@ export function corteRepostTimerDetail(slug: string, aammdd: string): string {
  * `skip_delegated`: o timer publica o perfil e, na mesma execução, põe o repost
  * na fila do Worker (`shorts-corte-timer.ts`, `corteTimerCompanions`). Fora desse
  * par, os itens voltam iguais.
+ *
+ * #15569: o mesmo vale com o perfil em `skip_delegated` (rodada manual na janela
+ * do timer do corte, `corteTimerOwnsNow`; no corte os timers da edição nunca são
+ * donos, `timersBlind`). Ali o repost sai `skip_invalid` com `retryAt` (#12761) e
+ * o `owners[]` mandava a skill criar uma task one-shot, em paralelo com o timer
+ * que já o leva junto. Sem `retryAt` (perfil sem saída automática, cadeia
+ * vencida) o bloqueio fica como está: o timer não o levaria.
  */
 export function delegateCorteRepostToTimer(items: ShortsPlanItem[], slug: string, aammdd: string): ShortsPlanItem[] {
-  const profileToTimer = items.some((i) => i.destination === "linkedin_profile" && i.action === "pending_schedule");
-  if (!profileToTimer) return items;
-  return items.map((i) =>
-    i.destination === PAGE_REPOST_DESTINATION && i.action === "guided"
-      ? { destination: i.destination, mode: "api", action: "skip_delegated", detail: corteRepostTimerDetail(slug, aammdd) }
-      : i,
-  );
+  const profile = items.find((i) => i.destination === "linkedin_profile");
+  if (profile?.action === "pending_schedule") {
+    return items.map((i) =>
+      i.destination === PAGE_REPOST_DESTINATION && i.action === "guided"
+        ? { destination: i.destination, mode: "api", action: "skip_delegated", detail: corteRepostTimerDetail(slug, aammdd) }
+        : i,
+    );
+  }
+  if (profile?.action === "skip_delegated") {
+    return items.map((i) =>
+      i.destination === PAGE_REPOST_DESTINATION && i.action === "skip_invalid" && i.retryAt !== undefined
+        ? { destination: i.destination, mode: "api", action: "skip_delegated", detail: corteRepostTimerDetail(slug, aammdd) }
+        : i,
+    );
+  }
+  return items;
 }
 
 /** Pure (#12761): o perfil passou do teto da cadeia de re-agendamento do repost? */

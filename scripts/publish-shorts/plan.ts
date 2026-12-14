@@ -58,6 +58,7 @@ import { corteTimerHeartbeatStale } from "../lib/diaria/corte-timer-heartbeat.ts
 import { corteGuidedInstagramDetail } from "../lib/diaria/corte-guided-instagram.ts";
 import { resolveYouTubeSchedule, stripInlineMarkdown, youtubeVideoFileName } from "../lib/diaria/youtube-video.ts";
 import { MAX_FIRE_LATENESS_MS } from "../lib/linkedin-personal.ts";
+import { PAGE_REPOST_DESTINATION } from "../lib/diaria/video-publish-plan.ts";
 import { planCoverDestination } from "../lib/diaria/short-cover.ts";
 import {
   DIARIA_HOME_URL,
@@ -398,9 +399,14 @@ export function planShortsPublish(input: ShortsPlanInput): ShortsPlan {
 
   // #13733: no corte com o timer, o vídeo do perfil sai depois pelo timer do corte, que entrega o
   // repost à fila do Worker na mesma execução (a URN só existe depois do perfil): o repost é dele.
-  const plannedItems: ShortsPlanItem[] = corteTimer && corte
-    ? delegateCorteRepostToTimer(destinations.map((dest) => planDestination(dest)), corte.slug, input.aammdd)
-    : destinations.map((dest) => planDestination(dest));
+  const rawItems = destinations.map((dest) => planDestination(dest));
+  const plannedItems: ShortsPlanItem[] = corteTimer && corte ? delegateCorteRepostToTimer(rawItems, corte.slug, input.aammdd) : rawItems;
+  // #15569: o repost bloqueado que passou ao timer do corte não fica com o aviso de "repost só depois do perfil".
+  const rawRepost = rawItems.find((i) => i.destination === PAGE_REPOST_DESTINATION);
+  if (rawRepost?.action === "skip_invalid" && plannedItems.find((i) => i.destination === PAGE_REPOST_DESTINATION)?.action === "skip_delegated") {
+    const stale = `${PAGE_REPOST_DESTINATION}: ${rawRepost.detail}`;
+    for (let k = warnings.length - 1; k >= 0; k--) if (warnings[k] === stale) warnings.splice(k, 1);
+  }
   // #15224: legenda própria do corte por destino (link da aula, "Comenta AULA") no lugar da montada com título + gancho.
   const items: ShortsPlanItem[] = corte?.captions ? applyCorteCaptions(plannedItems, corte.captions, known) : plannedItems;
   if (corte?.captions) {
