@@ -52,7 +52,7 @@ function plan(only?: string[], shorts: Record<string, unknown> = {}, publicVideo
     now: new Date("2026-12-14T03:00:00Z"),
     ...(only ? { only } : {}),
     horizontalVideo: { recordTitle: null, noVideo: true, url: null, ctaVertical: false },
-  } as Parameters<typeof planShortsPublish>[0]);
+  } as unknown as Parameters<typeof planShortsPublish>[0]);
 }
 
 describe("#15519 destinos padrão", () => {
