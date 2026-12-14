@@ -104,34 +104,31 @@ describe("#15427 conta de anúncios do ads-coleta", () => {
     const r = contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123", FB_AD_ACCOUNT_ID: "456" }, "act_999");
     assert.equal(r.conta, "act_999");
     assert.match(r.origem, /conta_meta/);
-    assert.equal(contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123" }, null).conta, "act_123");
     assert.throws(() => contaMetaDaAula({}, "abc"), /conta_meta/);
   });
 
-  it("META_ADS_AD_ACCOUNT_ID no ambiente vence", () => {
-    assert.deepEqual(contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123", FB_AD_ACCOUNT_ID: "456" }), { conta: "act_123", origem: "META_ADS_AD_ACCOUNT_ID" });
+  it("#15588: a env não decide a conta; divergente, vira aviso", () => {
+    const r = contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "123", FB_AD_ACCOUNT_ID: "act_456" }, null);
+    assert.equal(r.conta, `act_${META_ADS_AD_ACCOUNT_ID}`);
+    assert.equal(r.avisos.length, 2);
+    assert.match(r.avisos[0], /META_ADS_AD_ACCOUNT_ID=123 no ambiente é ignorada/);
+    assert.match(r.avisos[1], /FB_AD_ACCOUNT_ID=456/);
+    // Igual à conta resolvida (com aspas ou act_), não avisa.
+    assert.deepEqual(contaMetaDaAula({ FB_AD_ACCOUNT_ID: `"act_${META_ADS_AD_ACCOUNT_ID}"` }).avisos, []);
   });
 
-  it("FB_AD_ACCOUNT_ID (nome antigo) é aceito como fallback, com ou sem act_ e aspas", () => {
-    assert.equal(contaMetaDaAula({ FB_AD_ACCOUNT_ID: "act_456" }).conta, "act_456");
-    assert.equal(contaMetaDaAula({ FB_AD_ACCOUNT_ID: '"789"' }).conta, "act_789");
-    assert.equal(contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "  ", FB_AD_ACCOUNT_ID: "456" }).origem, "FB_AD_ACCOUNT_ID");
-  });
-
-  it("sem nenhuma das duas, usa a conta do painel em vez de parar", () => {
+  it("sem conta_meta, usa a conta do painel em vez de parar", () => {
     const r = contaMetaDaAula({});
     assert.equal(r.conta, `act_${META_ADS_AD_ACCOUNT_ID}`);
     assert.match(r.origem, /constante/);
+    assert.deepEqual(r.avisos, []);
   });
 
-  it("valor não numérico falha alto", () => {
-    assert.throws(() => contaMetaDaAula({ META_ADS_AD_ACCOUNT_ID: "conta-x" }), /id numérico/);
-  });
-
-  it("o ads-coleta não lê mais FB_AD_ACCOUNT_ID como obrigatória", () => {
+  it("o ads-coleta não lê mais FB_AD_ACCOUNT_ID como obrigatória e mostra os avisos do produtos.json", () => {
     const src = readFileSync("scripts/aula-delegue/ads-coleta.ts", "utf8");
     assert.doesNotMatch(src, /envObrigatoria\("FB_AD_ACCOUNT_ID"\)/);
-    assert.match(src, /contaMetaDaAula\(process\.env,\s*loadAnunciosConfig\(root\)\.config\?\.contaMeta\)/);
+    assert.match(src, /contaMetaDaAula\(process\.env,\s*anuncios\.config\?\.contaMeta\)/);
+    assert.match(src, /anuncios\.avisos/);
   });
 });
 

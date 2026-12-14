@@ -11,10 +11,18 @@
  */
 import type { AnunciosSnapshot, FonteAnuncios } from "./anuncios-snapshot.ts";
 import { FONTES_ANUNCIOS } from "./anuncios-snapshot.ts";
+import { ENV_TOKEN_HOTMART, ENVS_TOKEN_META, primeiraEnvPresente } from "./anuncios-credenciais.ts";
 
-export const CREDENCIAIS_ANUNCIOS: ReadonlyArray<{ nome: string; uso: string }> = [
-  { nome: "FB_ACCESS_TOKEN_PERMANENTE", uso: "Meta (Graph API, só leitura)" },
-  { nome: "KIT_CURSOS_API_KEY", uso: "Kit dos cursos" },
+/**
+ * Credenciais conferidas, com a MESMA regra da coleta (`fontesReais`, #15587):
+ * `nomes` são alternativas em ordem de preferência (a primeira presente vale,
+ * e o detalhe diz qual). Derivado das constantes de `anuncios-credenciais.ts`
+ * para não divergir da coleta de novo.
+ */
+export const CREDENCIAIS_ANUNCIOS: ReadonlyArray<{ id: string; nomes: readonly string[]; uso: string }> = [
+  { id: "cred-meta", nomes: ENVS_TOKEN_META, uso: "Meta (Graph API, só leitura)" },
+  { id: `cred-${ENV_TOKEN_HOTMART}`, nomes: [ENV_TOKEN_HOTMART], uso: "vendas da Hotmart (rota do Worker)" },
+  { id: "cred-KIT_CURSOS_API_KEY", nomes: ["KIT_CURSOS_API_KEY"], uso: "Kit dos cursos" },
 ];
 
 export type EstadoCheck = "ok" | "alerta" | "nao_coletado";
@@ -38,8 +46,10 @@ export const CHECKS_NAO_COLETADOS: ReadonlyArray<{ id: string; rotulo: string }>
 export function checksDeSaude(snap: AnunciosSnapshot | null, env: Record<string, string | undefined>): CheckSaude[] {
   const out: CheckSaude[] = [];
   for (const c of CREDENCIAIS_ANUNCIOS) {
-    const ok = typeof env[c.nome] === "string" && env[c.nome]!.trim() !== "";
-    out.push({ id: `cred-${c.nome}`, rotulo: `Credencial ${c.nome}`, estado: ok ? "ok" : "alerta", detalhe: ok ? `presente (${c.uso})` : `ausente (${c.uso})` });
+    const achada = primeiraEnvPresente(c.nomes, env)?.nome ?? null;
+    const rotulo = `Credencial ${c.nomes.join(" ou ")}`;
+    const detalhe = achada ? `presente${c.nomes.length > 1 ? ` em ${achada}` : ""} (${c.uso})` : `ausente (${c.uso})`;
+    out.push({ id: c.id, rotulo, estado: achada ? "ok" : "alerta", detalhe });
   }
   const rot: Record<FonteAnuncios, string> = { meta: "Meta", hotmart: "Hotmart", kit: "Kit", anuncios: "Meta (por anúncio)" };
   for (const f of FONTES_ANUNCIOS) {

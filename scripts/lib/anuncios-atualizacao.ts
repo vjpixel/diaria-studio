@@ -14,7 +14,7 @@ import { buscarJanelaHotmart, coletarAnuncios, type FontesColeta } from "./anunc
 import type { AnunciosConfig } from "./anuncios-produtos-config.ts";
 import { FONTES_ANUNCIOS, gravarSnapshot, lerSnapshot, mesclarColeta, type AnunciosSnapshot, type FonteAnuncios } from "./anuncios-snapshot.ts";
 import { fontesUsadas } from "./anuncios-painel-core.ts";
-import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
+import { ENV_TOKEN_HOTMART, ENVS_TOKEN_META, resolverContaMeta, tokenHotmartDoAmbiente, tokenMetaDoAmbiente } from "./anuncios-credenciais.ts";
 import { loadKitCursosConfig, resolveKitCursosApiKey } from "./kit-cursos-utm.ts";
 import { listAllFormSubscribers } from "./kit-subscribers.ts";
 import { listAllTagSubscriberEmails } from "./kit-broadcasts.ts";
@@ -27,16 +27,17 @@ const HOTMART_BASE_URL_PADRAO = "https://diar.ia.br";
  * nunca vai para a página.
  */
 export function fontesReais(config: AnunciosConfig, env: Record<string, string | undefined> = process.env): FontesColeta {
-  const tokenMeta = env.META_ADS_ACCESS_TOKEN?.trim() || env.FB_ACCESS_TOKEN_PERMANENTE?.trim();
+  // Mesma regra que a seção de saúde confere (#15587) e mesma conta que a aula lê (#15588).
+  const tokenMeta = tokenMetaDoAmbiente(env)?.valor;
   const meta: FontesColeta["meta"] = tokenMeta
-    ? { fetchImpl: fetch, accessToken: tokenMeta, contaId: config.contaMeta ?? META_ADS_AD_ACCOUNT_ID }
-    : { indisponivel: "META_ADS_ACCESS_TOKEN (ou FB_ACCESS_TOKEN_PERMANENTE) ausente no ambiente" };
+    ? { fetchImpl: fetch, accessToken: tokenMeta, contaId: resolverContaMeta(config.contaMeta).id }
+    : { indisponivel: `${ENVS_TOKEN_META.join(" (ou ")}) ausente no ambiente` };
 
-  const tokenHotmart = env.HOTMART_VENDAS_TOKEN?.trim();
+  const tokenHotmart = tokenHotmartDoAmbiente(env);
   const baseHotmart = env.HOTMART_VENDAS_BASE_URL?.trim() || HOTMART_BASE_URL_PADRAO;
   const hotmart: FontesColeta["hotmart"] = tokenHotmart
     ? { buscarJanela: (de, ate) => buscarJanelaHotmart(fetch, baseHotmart, tokenHotmart, de, ate) }
-    : { indisponivel: "HOTMART_VENDAS_TOKEN ausente no ambiente" };
+    : { indisponivel: `${ENV_TOKEN_HOTMART} ausente no ambiente` };
 
   let kit: FontesColeta["kit"];
   try {

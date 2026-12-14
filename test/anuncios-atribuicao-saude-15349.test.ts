@@ -87,7 +87,7 @@ describe("saúde (seção 8)", () => {
   it("credencial só por presença e checks sem dado ficam como não coletado", () => {
     const checks = checksDeSaude(snap([], []), { FB_ACCESS_TOKEN_PERMANENTE: "segredo-xyz", KIT_CURSOS_API_KEY: "" });
     const por = Object.fromEntries(checks.map((c) => [c.id, c]));
-    assert.equal(por["cred-FB_ACCESS_TOKEN_PERMANENTE"].estado, "ok");
+    assert.equal(por["cred-meta"].estado, "ok");
     assert.equal(por["cred-KIT_CURSOS_API_KEY"].estado, "alerta");
     assert.equal(por["sem-utm"].estado, "nao_coletado");
     assert.equal(por["fonte-kit"].estado, "alerta");
