@@ -12,7 +12,8 @@
  *   3. slot 0 cede quando a mesma caixa já ocupa um slot fixo (auto desligada);
  *   4. caixa vencida pelo `expires:` não sai no slot 0;
  *   5. o `platform.config.json` REAL: quiz ou aula em 261210..261216, aula em
- *      261217, nada em 261209 e 261218.
+ *      261217, nada em 261209 e 261218 — no SLOT 1 desde o #15551 (o pedido
+ *      do slot 0 saiu errado); o mecanismo de slot 0 (itens 1-4) segue valendo.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -198,15 +199,18 @@ describe("#15184 — resolver com pin no slot 0", () => {
   });
 });
 
-describe("#15184 — platform.config.json real", () => {
-  it("quiz ou aula no slot 0 de 261210 a 261216, aula em 261217, nada fora", () => {
+describe("#15184 — platform.config.json real (slot corrigido para 1 no #15551)", () => {
+  it("quiz ou aula no slot 1 de 261210 a 261216, aula em 261217, nada fora, nunca no slot 0", () => {
     const pins = loadBoxesDivulgacaoAutoConfig(REPO_CONFIG).scheduledPins ?? [];
+    for (let d = 10; d <= 17; d++) {
+      assert.equal(activeScheduledPins(pins, `2026-12-${d}`).get(0), undefined, `2026-12-${d}: slot 0`);
+    }
     for (let d = 10; d <= 16; d++) {
-      const file = activeScheduledPins(pins, `2026-12-${d}`).get(0)?.file;
+      const file = activeScheduledPins(pins, `2026-12-${d}`).get(1)?.file;
       assert.ok(file === QUIZ || file === AULA, `2026-12-${d}: ${file}`);
     }
-    assert.equal(activeScheduledPins(pins, "2026-12-17").get(0)?.file, AULA);
-    assert.equal(activeScheduledPins(pins, "2026-12-09").get(0), undefined);
-    assert.equal(activeScheduledPins(pins, "2026-12-18").get(0), undefined);
+    assert.equal(activeScheduledPins(pins, "2026-12-17").get(1)?.file, AULA);
+    assert.equal(activeScheduledPins(pins, "2026-12-09").get(1), undefined);
+    assert.equal(activeScheduledPins(pins, "2026-12-18").get(1), undefined);
   });
 });
