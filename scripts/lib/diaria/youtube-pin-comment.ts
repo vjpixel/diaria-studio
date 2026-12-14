@@ -69,6 +69,12 @@ export const YT_PIN_STALE_ALARM_MS = 30 * 3_600_000;
  * menos que isto: o plano devolve `wait` (#15571). Passado, `give-up`.
  */
 export const YT_PIN_MISSING_GRACE_MS = 6 * 3_600_000;
+/** Teto de páginas de `commentThreads.list` por leitura (#15586): 1 unidade de quota cada. */
+export const YT_PIN_MAX_PAGES = 5;
+/** Custo em quota de uma página de `commentThreads.list` (#15586). */
+export const YT_PIN_QUOTA_UNITS_PER_PAGE = 1;
+/** Teto de unidades de quota gastas numa leitura (#15586). */
+export const YT_PIN_MAX_QUOTA_UNITS = 5;
 /**
  * `failed` com `failure_notice_delivered: false` só alarma no `300` depois
  * disto, contado do `resolved_at` (#15571). O CLI do Neo grava `failed` com
@@ -332,7 +338,9 @@ export type YouTubePinCheckRead = { ok: true; check: YouTubePinCheck } | { ok: f
 /**
  * Lê os comentários do vídeo por relevância (o fixado vem primeiro) e
  * classifica o nosso. Nunca lança: rede/5xx/quota = `permanent: false`
- * (tenta na próxima execução), credencial recusada/vídeo sem comentários = `true`.
+ * (tenta na próxima execução), credencial recusada/vídeo sem comentários = `true`. `quotaExceeded` é transitório
+ * (`isTransientYouTubeHttpError`): espera até o teto de 24 h. Pagina até
+ * `YT_PIN_MAX_PAGES` quando o nosso não está na 1ª página (#15586).
  */
 export async function readYouTubePinCheck(
   deps: Pick<YouTubeUploadDeps, "fetch" | "now">,
@@ -349,16 +357,29 @@ export async function readYouTubePinCheck(
     const transient = e instanceof YouTubeUploadError ? e.transient : true;
     return { ok: false, error: e instanceof Error ? e.message : String(e), permanent: !transient };
   }
-  const url = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(request.video_id)}&maxResults=50&order=relevance`;
+  const baseUrl = `${YOUTUBE_API_BASE}/commentThreads?part=snippet&videoId=${encodeURIComponent(request.video_id)}&maxResults=50&order=relevance`;
+  const classifyInput = { channelId, commentId: request.comment_id, text: request.text };
   try {
-    const res = await deps.fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) {
-      const body = (await res.text().catch(() => "")).slice(0, 300);
-      return { ok: false, error: `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`, permanent: !isTransientYouTubeHttpError(res.status, body) };
+    // Pagina só se o nosso não achou na 1ª página (#15586): `ours-on-top` só exige a
+    // 1ª; as seguintes distinguem `missing` de `not-on-top`. Teto de páginas/quota.
+    const all: PinThreadItem[] = [];
+    let pageToken: string | undefined;
+    const maxPages = Math.min(YT_PIN_MAX_PAGES, Math.floor(YT_PIN_MAX_QUOTA_UNITS / YT_PIN_QUOTA_UNITS_PER_PAGE));
+    for (let page = 0; page < maxPages; page++) {
+      const url = pageToken ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}` : baseUrl;
+      const res = await deps.fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) {
+        const body = (await res.text().catch(() => "")).slice(0, 300);
+        return { ok: false, error: `commentThreads.list: ${explainYouTubeUploadError(res.status, body, "reread")}`, permanent: !isTransientYouTubeHttpError(res.status, body) };
+      }
+      const json = (await res.json().catch(() => null)) as { items?: PinThreadItem[]; nextPageToken?: string } | null;
+      if (!json || !Array.isArray(json.items)) return { ok: false, error: "commentThreads.list devolveu corpo sem items", permanent: false };
+      all.push(...json.items);
+      const check = classifyYouTubePin(all, classifyInput);
+      if (check.kind !== "missing" || !json.nextPageToken) return { ok: true, check };
+      pageToken = json.nextPageToken;
     }
-    const json = (await res.json().catch(() => null)) as { items?: PinThreadItem[] } | null;
-    if (!json || !Array.isArray(json.items)) return { ok: false, error: "commentThreads.list devolveu corpo sem items", permanent: false };
-    return { ok: true, check: classifyYouTubePin(json.items, { channelId, commentId: request.comment_id, text: request.text }) };
+    return { ok: true, check: classifyYouTubePin(all, classifyInput) };
   } catch (e) {
     return { ok: false, error: `sem rede para listar os comentários: ${e instanceof Error ? e.message : String(e)}`, permanent: false };
   }
@@ -397,7 +418,7 @@ export function decideYouTubePin(input: {
   request: YouTubePinRequest;
   check: YouTubePinCheck | null;
   checkError?: string;
-  /** `true` = erro da API que não melhora (credencial recusada, quota): desistir já. */
+  /** `true` = erro da API que não melhora (credencial recusada, comentários desativados): desistir já. */
   checkErrorPermanent?: boolean;
   now: Date;
   channelId: string;
