@@ -105,9 +105,9 @@ export function planScheduledUpdates(input: {
         scheduledAt,
         cover: input.coverPresent,
       });
-    } else if ((e.destination === "x" || e.destination === "tiktok") && e.id.startsWith("buffer:")) {
+    } else if ((e.destination === "x" || e.destination === "x_profile" || e.destination === "tiktok") && e.id.startsWith("buffer:")) {
       const bufferId = e.id.slice("buffer:".length);
-      if (e.destination === "x") {
+      if (e.destination === "x" || e.destination === "x_profile") {
         out.push({ destination: e.destination, action: "buffer_edit", bufferId, text: buildShortSocialText({ platform: "x", d1: input.d1, horizontalLink: input.horizontalLink }), scheduledAt });
       } else {
         const post = buildTikTokPost({ d1: input.d1, ctaVertical: input.ctaVertical === true });

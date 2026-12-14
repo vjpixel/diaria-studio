@@ -17,7 +17,7 @@ export const USAGE =
   "                       [--linkedin-timer | --instagram-timer | --threads-timer] [--force-youtube] [--keep-video]\n" +
   "                       [--edition-dir DIR] [--edition-url URL] [--edition AAMMDD]\n" +
   "     publish-shorts.ts AAMMDD --mark youtube_shorts=URL | facebook_profile=URL | linkedin_page_repost=URL | linkedin_profile=URL | threads_profile=URL\n" +
-  "     publish-shorts.ts AAMMDD --mark x=buffer:ID | tiktok=buffer:ID [--scheduled-at ISO] [--thumbnail-offset MS]\n" +
+  "     publish-shorts.ts AAMMDD --mark x=buffer:ID | x_profile=buffer:ID | tiktok=buffer:ID [--scheduled-at ISO] [--thumbnail-offset MS]\n" +
   "     publish-shorts.ts AAMMDD --replace-scheduled --video PATH_PROPRIO [--only ...] [--publish --confirm-publish AAMMDD]\n" +
   "                                                                                 # troca o VÍDEO dos posts JÁ AGENDADOS (V1 por V2) no mesmo horário (#12279): plano sem --publish;\n" +
   "                                                                                 # o --publish só sai com o grant --replace-scheduled do plano; Buffer via skill (--mark-replaced x=buffer:ANTIGO, depois --mark ... --replaces buffer:ANTIGO --video-sha256 H)\n" +

@@ -694,6 +694,15 @@ export interface ShortsConfig {
    * desde o 1º dia, sem auditoria de app). `false` no código; o
    * `platform.config.json` liga.
    */
+  /**
+   * #15519: X PESSOAL (@vjpixel) pela Buffer, 3º canal do plano free. Só sai com
+   * `--only x_profile` explícito (corte avulso/série): o vertical diário não o
+   * inclui. O canal é resolvido por `list_channels` pelo handle; sem ele
+   * conectado a skill falha explícito (sem Chrome, sem publicação manual).
+   */
+  xProfile: boolean;
+  /** #15519: handle do X pessoal que `list_channels` precisa devolver (sem `@`). */
+  xProfileHandle: string;
   tiktok: boolean;
   /** #11515: canal TikTok na Buffer (`list_channels`, org "My Organization"). Obrigatório com `tiktok: true`. */
   tiktokBufferChannelId: string | null;
@@ -751,6 +760,8 @@ export const DEFAULT_SHORTS_CONFIG: Readonly<ShortsConfig> = Object.freeze({
   // #11223: ligado no código; o platform.config.json pausa durante a viagem.
   facebookProfile: true,
   // #11515: desligado no código; o platform.config.json liga com o canal da Buffer.
+  xProfile: false,
+  xProfileHandle: "vjpixel",
   tiktok: false,
   tiktokBufferChannelId: null,
   // #11795: desligado no código; o platform.config.json liga junto com o arme da task no 300.
@@ -775,6 +786,8 @@ function defaultShortsConfig(): ShortsConfig {
     threadsProfileViaTimer: DEFAULT_SHORTS_CONFIG.threadsProfileViaTimer,
     instagramBackend: DEFAULT_SHORTS_CONFIG.instagramBackend,
     facebookProfile: DEFAULT_SHORTS_CONFIG.facebookProfile,
+    xProfile: DEFAULT_SHORTS_CONFIG.xProfile,
+    xProfileHandle: DEFAULT_SHORTS_CONFIG.xProfileHandle,
     tiktok: DEFAULT_SHORTS_CONFIG.tiktok,
     tiktokBufferChannelId: DEFAULT_SHORTS_CONFIG.tiktokBufferChannelId,
     corteViaTimer: DEFAULT_SHORTS_CONFIG.corteViaTimer,
@@ -869,12 +882,23 @@ export function loadShortsConfig(config: unknown): ShortsConfig {
     threadsProfileViaTimer: optionalBool(raw, "threads_profile_via_timer", DEFAULT_SHORTS_CONFIG.threadsProfileViaTimer),
     instagramBackend: backend,
     facebookProfile: optionalBool(raw, "facebook_profile", DEFAULT_SHORTS_CONFIG.facebookProfile),
+    xProfile: optionalBool(raw, "x_profile", DEFAULT_SHORTS_CONFIG.xProfile),
+    xProfileHandle: loadXProfileHandle(raw.x_profile_handle),
     tiktok,
     tiktokBufferChannelId: tiktokChannel,
     corteViaTimer: optionalBool(raw, "corte_via_timer", DEFAULT_SHORTS_CONFIG.corteViaTimer),
     corteYoutubeViaTimer: optionalBool(raw, "corte_youtube_via_timer", DEFAULT_SHORTS_CONFIG.corteYoutubeViaTimer),
     diariaProfiles: loadDiariaProfiles(raw.diaria_profiles),
   };
+}
+
+/** #15519: handle (sem `@`) do X pessoal; default `vjpixel`. */
+function loadXProfileHandle(raw: unknown): string {
+  if (raw === undefined || raw === null) return DEFAULT_SHORTS_CONFIG.xProfileHandle;
+  if (typeof raw !== "string" || !/^[A-Za-z0-9_]{1,15}$/.test(raw)) {
+    throw new Error("[shorts] publishing.shorts.x_profile_handle precisa ser o handle do X sem @ (1 a 15 caracteres) (#15519).");
+  }
+  return raw;
 }
 
 /** Um destino do vídeo curto. `api` = o script publica; `guided` = passo no Chrome com o editor. */
@@ -889,6 +913,8 @@ export type ShortDestination =
   | { id: "linkedin_page_repost"; kind: "linkedin_page_repost"; mode: "guided" }
   /** #10772: Buffer só é alcançável pela skill (MCP); o script prepara texto, horário e URL do vídeo. */
   | { id: "x"; kind: "x"; mode: "guided" }
+  /** #15519: X pessoal (@vjpixel) pela Buffer; só com `--only x_profile`. */
+  | { id: "x_profile"; kind: "x_profile"; mode: "guided" }
   /** #11515: TikTok pela Buffer, mesmo caminho do X (a skill chama a MCP; o script prepara texto, horário e URL). */
   | { id: "tiktok"; kind: "tiktok"; mode: "guided" }
   /** #11122: Threads API no perfil pessoal (não agenda — publica na hora, como o LinkedIn). */
@@ -908,6 +934,7 @@ export function listShortDestinations(cfg: ShortsConfig): ShortDestination[] {
   if (cfg.linkedinProfile) out.push({ id: "linkedin_profile", kind: "linkedin_profile", mode: "api" });
   if (cfg.linkedinProfile && cfg.linkedinPageRepost) out.push({ id: "linkedin_page_repost", kind: "linkedin_page_repost", mode: "guided" });
   if (cfg.x) out.push({ id: "x", kind: "x", mode: "guided" });
+  if (cfg.xProfile) out.push({ id: "x_profile", kind: "x_profile", mode: "guided" });
   if (cfg.tiktok) out.push({ id: "tiktok", kind: "tiktok", mode: "guided" });
   if (cfg.threadsProfile) out.push({ id: "threads_profile", kind: "threads_profile", mode: "api" });
   if (cfg.facebookProfile) out.push({ id: "facebook_profile", kind: "facebook_profile", mode: "guided" });
@@ -1101,6 +1128,7 @@ export const SCHEDULE_DESTINATION_IDS: ReadonlySet<Exclude<ShortDestination["id"
   "linkedin_profile",
   "linkedin_page_repost",
   "x",
+  "x_profile",
   "tiktok",
   "threads_profile",
 ] as const);
@@ -1258,6 +1286,8 @@ export function shortDestinationAccount(dest: ShortDestination, cfg: Pick<Shorts
   if (dest.kind === "linkedin_profile") return LINKEDIN_PERSONAL_ACCOUNT;
   // X sai pela skill (Buffer), mas o horário (`dueAt`) vem da grade como os destinos de API.
   if (dest.kind === "x") return socialAccountKey("twitter", "diaria");
+  // #15519: X pessoal @vjpixel, conta própria na grade.
+  if (dest.kind === "x_profile") return socialAccountKey("twitter", "vjpixel");
   // #11515: idem pro TikTok (Buffer).
   if (dest.kind === "tiktok") return socialAccountKey("tiktok", "diaria");
   if (dest.kind === "threads_profile") return THREADS_PERSONAL_ACCOUNT;

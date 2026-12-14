@@ -156,7 +156,7 @@ export function planPublishedTextUpdates(input: {
       } else {
         out.push({ destination: e.destination, action: "not_editable", reason: `o Threads só edita até 15 min depois de publicar (publicado em ${e.at})` });
       }
-    } else if (e.destination === "x") {
+    } else if (e.destination === "x" || e.destination === "x_profile") {
       out.push({ destination: e.destination, action: "not_editable", reason: "o X só edita post com plano Plus, que a @diariabr não tem: fica o texto antigo" });
     } else if (e.destination === "tiktok") {
       out.push({ destination: e.destination, action: "not_editable", reason: "o TikTok não edita a legenda depois de publicar: fica o texto antigo" });

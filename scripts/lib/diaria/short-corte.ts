@@ -68,7 +68,7 @@ export interface CorteSpec {
   videos?: Record<string, string>;
   /**
    * #15224: legenda própria por destino (id do destino, ex. `instagram`,
-   * `facebook:diaria`, `linkedin_profile`, `threads_profile`, `x`, `tiktok`,
+   * `facebook:diaria`, `linkedin_profile`, `threads_profile`, `x`, `x_profile`, `tiktok`,
    * `youtube_shorts` = descrição do Short). Substitui a legenda que o plano
    * monta com título + gancho; destino sem chave segue a legenda padrão.
    * Gravada por `--captions-file` (JSON `{ destino: texto }`). Mudar é queda
@@ -660,7 +660,7 @@ export function corteCaptionProblem(destination: string, text: string): string |
   if (destination === "tiktok") return over(TIKTOK_CAPTION_MAX_CHARS);
   if (destination === "linkedin_profile") return over(LINKEDIN_COMMENTARY_MAX_CHARS);
   if (destination === "threads_profile") return over(THREADS_TEXT_MAX_CHARS, threadsTextLength(text));
-  if (destination === "x") return over(TWITTER_CHAR_LIMIT, computeTwitterWeightedLength(text));
+  if (destination === "x" || destination === "x_profile") return over(TWITTER_CHAR_LIMIT, computeTwitterWeightedLength(text));
   if (destination === "youtube_shorts") {
     if (/[<>]/.test(text)) return `captions.${destination}: o YouTube recusa < e > na descrição`;
     return over(YOUTUBE_DESCRIPTION_MAX_CHARS);
