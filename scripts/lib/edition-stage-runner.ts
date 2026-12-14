@@ -277,17 +277,24 @@ export function buildStagePrompt(opts: {
 
 /**
  * Pós-condição/skip do Stage 4 em pré-gate (#14034). `skip` = não spawnar
- * (gate já aprovado numa sessão anterior, ou pré-gate já concluído para o
- * conteúdo atual); `ok` = o spawn deixou o marcador para o conteúdo atual.
+ * (gate já aprovado numa sessão anterior, ou pré-gate já concluído E usável
+ * para o conteúdo atual); `ok` = o spawn deixou o marcador para o conteúdo
+ * atual.
+ *
+ * **`pregateDone` × `pregateUsable` (#15555).** Um marcador gravado com
+ * bloqueio (`reason: "blocked"`) é `completed` (o spawn fez o trabalho dele,
+ * a pós-condição aceita) mas não `usable`. Para o SKIP só vale `usable`: o
+ * bloqueio é exatamente o caso em que o editor decide algo e reexecuta, e
+ * pular ali deixava o resumo eternamente sem `usable: true` (edição 261214).
  */
 export function stage4PregateState(
   editionDir: string,
   assertSentinelFn: typeof assertSentinelImpl,
   checkPregateFn: typeof checkStage4Pregate,
-): { gateDone: boolean; pregateDone: boolean; reason: string } {
+): { gateDone: boolean; pregateDone: boolean; pregateUsable: boolean; reason: string; blocking: string[] } {
   const gateDone = assertSentinelFn(editionDir, 4).ok;
   const c = checkPregateFn(editionDir);
-  return { gateDone, pregateDone: c.completed, reason: c.reason };
+  return { gateDone, pregateDone: c.completed, pregateUsable: c.usable, reason: c.reason, blocking: c.blocking };
 }
 
 /** Teto de turnos POR STAGE (era o teto da edição inteira antes do #5738). */
@@ -989,15 +996,22 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
     const preGate = stage4PreGate && stage === 4;
     if (preGate) {
       // #14034: gate já aprovado (sentinel do Stage 4) ou pré-gate já
-      // concluído para o conteúdo atual — nada a spawnar. Marcador defasado
-      // (conteúdo mudou depois) re-spawna o pré-gate.
+      // concluído E usável para o conteúdo atual — nada a spawnar. Marcador
+      // defasado (conteúdo mudou depois) re-spawna o pré-gate. #15555:
+      // marcador BLOQUEADO também re-spawna — o editor resolveu o bloqueio e
+      // reexecutou; pular ali deixava o resumo sem `usable: true`.
       const st = stage4PregateState(editionDir, assertSentinelFn, checkPregateFn);
-      if (st.gateDone || st.pregateDone) {
+      if (st.gateDone || st.pregateUsable) {
         onProgress(
           `SKIP stage 4 pré-gate (/${skill}) — ${st.gateDone ? "gate já aprovado (sentinela em disco)" : "pré-gate já concluído para o conteúdo atual"}`,
         );
         outcomes.push({ stage, skill, status: "skipped", exitCode: 0, durationMs: 0 });
         continue;
+      }
+      if (st.pregateDone && st.reason === "blocked") {
+        onProgress(
+          `Stage 4 pré-gate: marcador anterior BLOQUEADO (${st.blocking.join("; ") || "sem motivo registrado"}) — reexecutando §4a–§4c`,
+        );
       }
     } else {
       const before = assertSentinelFn(editionDir, stage);
