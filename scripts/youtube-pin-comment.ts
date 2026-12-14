@@ -13,16 +13,21 @@
  *
  * Uso:
  *   npx tsx scripts/youtube-pin-comment.ts --plan [--json]
- *     Um item por pedido pendente: action `pin` | `skip-other-pinned` |
- *     `wait` | `give-up` (pedido resolvido não aparece). Só lê.
- *   npx tsx scripts/youtube-pin-comment.ts --record pinned --video ID
- *     Relê os comentários por relevância e só grava `pinned` se o nosso for
- *     o 1º; senão sai 1 sem gravar (registre `failed`).
+ *     Um item por pedido pendente: action `pin` | `wait` | `give-up` (pedido
+ *     resolvido não aparece). Só lê. Outro comentário em 1º também é `pin`:
+ *     só o selo no Studio diz se ele está fixado (a API não expõe o fixado).
+ *   npx tsx scripts/youtube-pin-comment.ts --record pinned --video ID --evidence "..."
+ *     `--evidence` (obrigatória): o texto do selo "Fixado" lido no Studio no
+ *     nosso comentário; fica no pedido (`pin_evidence`) para auditoria. Relê
+ *     os comentários por relevância e só grava `pinned` se o nosso for o 1º;
+ *     senão sai 1 sem gravar (registre `failed`). A API confere só a ORDEM;
+ *     o selo é a outra metade (`verification: "order+badge"` no stdout).
  *   npx tsx scripts/youtube-pin-comment.ts --record failed --video ID --note "..." [--final]
  *     Conta a tentativa; na 3ª, passado 24 h do pedido, ou com `--final`,
  *     marca `failed` e manda ao editor o e-mail com o motivo (uma vez).
- *   npx tsx scripts/youtube-pin-comment.ts --record skipped --video ID --note "..."
- *     Outro comentário já fixado de propósito: encerra o pedido sem e-mail.
+ *   npx tsx scripts/youtube-pin-comment.ts --record skipped --video ID --note "..." --evidence "..."
+ *     Outro comentário com o selo "Fixado" no Studio: encerra o pedido sem
+ *     e-mail. `--evidence` (obrigatória): o selo lido e em qual comentário.
  *
  * Credenciais (#8237): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e
  * `YOUTUBE_REFRESH_TOKEN` do `.env` do REPO vencem o ambiente (o app desktop
@@ -53,12 +58,16 @@ import {
 } from "./lib/diaria/youtube-pin-comment.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const KNOWN = ["plan", "json", "record", "video", "note", "final", "queue-dir"];
+const KNOWN = ["plan", "json", "record", "video", "note", "evidence", "final", "queue-dir"];
 
-function readRepoEnvFile(): Record<string, string> {
+/** `.env` do repo; ausente = `{}`. Ilegível por outro motivo é logado (as credenciais do ambiente seguem valendo, #8237). */
+export function readRepoEnvFile(path: string = join(ROOT, ".env")): Record<string, string> {
   try {
-    return dotenvParse(readFileSync(join(ROOT, ".env"), "utf8"));
-  } catch {
+    return dotenvParse(readFileSync(path, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      console.error(`[erro] ${path} ilegível (${e instanceof Error ? e.message : String(e)}): as credenciais do YouTube saem só do ambiente`);
+    }
     return {};
   }
 }
@@ -114,7 +123,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const kind = values["record"];
   const videoId = values["video"];
   if (!kind || !["pinned", "failed", "skipped"].includes(kind) || !videoId) {
-    console.error("uso: youtube-pin-comment.ts --plan [--json] | --record pinned|failed|skipped --video ID [--note \"...\"] [--final]");
+    console.error("uso: youtube-pin-comment.ts --plan [--json] | --record pinned|failed|skipped --video ID [--note \"...\"] [--evidence \"...\"] [--final]");
     return 2;
   }
   const request = queue.requests.find((r) => r.video_id === videoId);
@@ -127,6 +136,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 0;
   }
   const note = (values["note"] ?? "").trim();
+  const evidence = (values["evidence"] ?? "").trim();
+  if ((kind === "pinned" || kind === "skipped") && !evidence) {
+    console.error(`youtube-pin-comment: --record ${kind} exige --evidence "<texto do selo "Fixado" lido no Studio${kind === "skipped" ? ", e em qual comentário" : ""}>" (a API não expõe o fixado); nada gravado`);
+    return 2;
+  }
   let outcome: YouTubePinOutcome;
   if (kind === "pinned") {
     // #573: o clique só conta com a API mostrando o nosso comentário em 1º por relevância.
@@ -139,31 +153,59 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       console.error(`youtube-pin-comment: a API não mostra o nosso comentário em 1º (${read.check.kind}); pinned NÃO gravado. Registre --record failed --note "..."`);
       return 1;
     }
-    outcome = { kind: "pinned" };
+    outcome = { kind: "pinned", evidence };
   } else if (kind === "skipped") {
     if (!note) {
       console.error("youtube-pin-comment: --record skipped exige --note com o motivo");
       return 2;
     }
-    outcome = { kind: "skipped", reason: note };
+    outcome = { kind: "skipped", reason: note, evidence };
   } else {
     outcome = { kind: "failed", reason: note || "falha sem motivo registrado", final: flags.has("final") };
   }
   const now = new Date();
   const next = nextYouTubePinRequest(request, outcome, now);
-  writeYouTubePinRequest(queueDir, next.request);
-  console.log(JSON.stringify({ video_id: videoId, status: next.request.status, attempts: next.request.attempts, reason: next.request.last_reason ?? null }, null, 2));
+  try {
+    writeYouTubePinRequest(queueDir, next.request);
+  } catch (e) {
+    console.error(`youtube-pin-comment: resultado de ${videoId} NÃO gravado em ${queueDir} (${e instanceof Error ? e.message : String(e)}); rode o mesmo --record de novo`);
+    return 1;
+  }
+  console.log(
+    JSON.stringify(
+      {
+        video_id: videoId,
+        status: next.request.status,
+        attempts: next.request.attempts,
+        reason: next.request.last_reason ?? null,
+        // A API confere só a ordem (o nosso em 1º); o selo vem do Studio, pela --evidence.
+        ...(kind === "pinned" ? { verification: "order+badge", evidence } : kind === "skipped" ? { verification: "badge", evidence } : {}),
+      },
+      null,
+      2,
+    ),
+  );
   if (!next.notice) return 0;
   const sent = await sendPushNotification(next.notice, { platformConfigPath: join(ROOT, "platform.config.json") });
   if (!sent.ok) {
     console.error(`youtube-pin-comment: e-mail de falha ao editor NÃO saiu (${sent.error ?? "?"}); o timer do 300 alarma pelo pedido (failure_notice_delivered=false)`);
     return 1;
   }
-  writeYouTubePinRequest(queueDir, { ...next.request, failure_notice_delivered: true });
+  try {
+    writeYouTubePinRequest(queueDir, { ...next.request, failure_notice_delivered: true });
+  } catch (e) {
+    console.error(`youtube-pin-comment: e-mail de falha enviado, mas a marca de entrega NÃO foi gravada (${e instanceof Error ? e.message : String(e)}); o timer do 300 pode repetir o aviso`);
+    return 1;
+  }
   console.error(`[ok] e-mail de falha enviado ao editor: ${next.notice.subject}`);
   return 0;
 }
 
 if (isMainModule(import.meta.url)) {
-  main().then((code) => process.exit(code));
+  main()
+    .then((code) => process.exit(code))
+    .catch((e) => {
+      console.error(`youtube-pin-comment: falhou sem registrar o resultado (${e instanceof Error ? e.message : String(e)}); o pedido segue como estava na fila`);
+      process.exit(1);
+    });
 }

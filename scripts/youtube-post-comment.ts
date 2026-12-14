@@ -39,7 +39,8 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor } from "./lib/editor-notify.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
-import { YT_PIN_QUEUE_REL_DIR, enqueueYouTubePinRequest } from "./lib/diaria/youtube-pin-comment.ts";
+import { YT_PIN_QUEUE_REL_DIR, enqueueYouTubePinRequest, youtubePinQueueLogLine } from "./lib/diaria/youtube-pin-comment.ts";
+import { detectDataSyncBackend } from "./lib/exec-mode.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, type YouTubeCredentials } from "./lib/diaria/youtube-upload.ts";
 import {
   YT_COMMENT_JOB_FILE,
@@ -87,14 +88,14 @@ async function runJob(job: YouTubeCommentJob, jobDir: string | null): Promise<nu
   }
   try {
     const d = await deliverYouTubeCommentNotice(notice, {
-      enqueuePin: async (t) => enqueueYouTubePinRequest(join(ROOT, YT_PIN_QUEUE_REL_DIR), t, new Date()),
+      enqueuePin: async (t) => enqueueYouTubePinRequest(join(ROOT, YT_PIN_QUEUE_REL_DIR), t, new Date(), { dataBackend: detectDataSyncBackend({ projectRoot: ROOT }) }),
       sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
       notify: async (n) => {
         const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
         return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
       },
     });
-    if (d.via === "fila") console.error(`[ok] pedido de fixação gravado em ${YT_PIN_QUEUE_REL_DIR}/ (a task do Neo fixa, #15549)`);
+    if (d.via === "fila") console.error(youtubePinQueueLogLine(d.action));
     if (d.via !== "fila" && d.queueError) console.error(`[aviso] pedido de fixação não gravado (${d.queueError}); o editor recebe o aviso para fixar à mão`);
     if (d.via === "alarme" && d.emailError) console.error(`[aviso] e-mail ao editor não saiu (${d.emailError}); aviso foi para o alarme`);
     if (d.via === "alarme" && !d.ok) console.error(`[aviso] aviso ao editor não entregue (issue: ${d.error ?? "?"}): ${notice.subject}`);

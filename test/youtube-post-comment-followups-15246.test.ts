@@ -153,7 +153,7 @@ describe("#15246 item 3 / #15549: sucesso vira pedido de fixação, sem issue po
     const notice = youtubeCommentNotice(job(), { outcome: "posted", commentId: "Ugx", attempts: 1 });
     assert.equal(notice.channel, "pin");
     const { d, calls } = fakeNoticeDeps(true);
-    assert.deepEqual(await deliverYouTubeCommentNotice(notice, d), { via: "fila" });
+    assert.deepEqual(await deliverYouTubeCommentNotice(notice, d), { via: "fila", action: "created" });
     assert.equal(calls.queue, 1);
     assert.equal(calls.email, 0, "sucesso não manda e-mail ao editor");
     assert.equal(calls.notify.length, 0, "nenhuma issue de alarme no sucesso");

@@ -17,6 +17,7 @@ import {
   YT_PIN_STALE_ALARMED_FILE,
   YT_PIN_STALE_ALARM_MS,
   YT_PIN_STALE_HORIZON_MS,
+  YT_PIN_QUEUE_REL_DIR,
   buildYouTubePinRequest,
   classifyYouTubePin,
   decideYouTubePin,
@@ -29,11 +30,14 @@ import {
   readYouTubePinQueue,
   staleYouTubePinRequests,
   writeYouTubePinRequest,
+  youtubePinQueueLogLine,
   type PinThreadItem,
   type YouTubePinRequest,
 } from "../scripts/lib/diaria/youtube-pin-comment.ts";
 import { buildYouTubeCommentJob, deliverYouTubeCommentNotice, youtubeCommentNotice } from "../scripts/lib/diaria/youtube-comment.ts";
-import { runYouTubePinStaleCheck } from "../scripts/shorts-corte-timer.ts";
+import { runYouTubePinStaleCheck, withYouTubePinStaleCheck } from "../scripts/shorts-corte-timer.ts";
+import { main as pinCliMain, readRepoEnvFile } from "../scripts/youtube-pin-comment.ts";
+import { is300Machine } from "../scripts/lib/machine-id.ts";
 import { DESKTOP_SCHEDULED_TASKS, SCHEDULED_TASKS } from "../scripts/lib/scheduled-tasks.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -59,7 +63,7 @@ const thread = (id: string, author: string, text: string): PinThreadItem => ({
 });
 
 describe("#15549 fila: o 300 só cria, nunca reescreve", () => {
-  it("cria o pedido pendente; a 2ª chamada devolve exists sem tocar no arquivo (o Neo é quem atualiza)", () => {
+  it("cria o pedido pendente; a 2ª chamada do mesmo comentário devolve exists sem tocar no arquivo", () => {
     const { queue } = queueRoot();
     const a = enqueueYouTubePinRequest(queue, target, NOW);
     assert.deepEqual(a.ok && a.action, "created");
@@ -67,11 +71,48 @@ describe("#15549 fila: o 300 só cria, nunca reescreve", () => {
     const first = parseYouTubePinRequest(readFileSync(path, "utf8"), path);
     assert.equal(first.status, "pending");
     assert.equal(first.comment_id, "Ugx-nosso");
-    // O Neo atualizou: o 300 não pode desfazer.
-    writeYouTubePinRequest(queue, { ...first, status: "pinned" });
+    const before = readFileSync(path, "utf8");
     const b = enqueueYouTubePinRequest(queue, target, new Date(NOW.getTime() + H));
     assert.deepEqual(b.ok && b.action, "exists");
-    assert.equal(parseYouTubePinRequest(readFileSync(path, "utf8"), path).status, "pinned");
+    assert.equal(readFileSync(path, "utf8"), before);
+  });
+
+  it("pedido antigo resolvido (pinned/failed/skipped): ok:false com o motivo (cai no e-mail), arquivo intacto", () => {
+    for (const status of ["pinned", "failed", "skipped"] as const) {
+      const { queue } = queueRoot();
+      writeYouTubePinRequest(queue, req({ status, last_reason: status === "pinned" ? undefined : "x" }));
+      const path = join(queue, `${VIDEO}.json`);
+      const before = readFileSync(path, "utf8");
+      const r = enqueueYouTubePinRequest(queue, target, new Date(NOW.getTime() + H));
+      assert.equal(r.ok, false, status);
+      assert.match(!r.ok ? r.error : "", new RegExp(`status ${status}`));
+      assert.equal(readFileSync(path, "utf8"), before, "o 300 nunca reescreve o pedido do Neo");
+    }
+  });
+
+  it("pedido pendente de OUTRO comentário do mesmo vídeo: ok:false (o novo não seria fixado por ninguém)", () => {
+    const { queue } = queueRoot();
+    writeYouTubePinRequest(queue, req({ comment_id: "Ugx-antigo" }));
+    const r = enqueueYouTubePinRequest(queue, target, NOW);
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.error : "", /outro comentário \(Ugx-antigo/);
+    const t = enqueueYouTubePinRequest(queue, { ...target, comment_id: "Ugx-antigo", text: "outro texto" }, NOW);
+    assert.equal(t.ok, false);
+  });
+
+  it("data/ no Google Drive inacessível (gdrive-unreachable): ok:false, nada escrito", () => {
+    const { queue } = queueRoot();
+    const r = enqueueYouTubePinRequest(queue, target, NOW, { dataBackend: "gdrive-unreachable" });
+    assert.equal(r.ok, false);
+    assert.match(!r.ok ? r.error : "", /inacessível/);
+    assert.equal(existsSync(queue), false);
+  });
+
+  it("o log diz 'gravado' só no created; exists diz que já estava pendente", () => {
+    assert.match(youtubePinQueueLogLine("created"), /gravado/);
+    assert.doesNotMatch(youtubePinQueueLogLine("exists"), /gravado/);
+    assert.match(youtubePinQueueLogLine("exists"), /já estava pendente/);
+    assert.ok(youtubePinQueueLogLine("exists").includes(YT_PIN_QUEUE_REL_DIR));
   });
 
   it("sem data/ montado: erro, sem criar um data/ local que não sincroniza", () => {
@@ -119,7 +160,18 @@ describe("#15549 entrega: sucesso da postagem vira pedido, não e-mail", () => {
       },
       notify: async () => ({ ok: true }),
     });
-    assert.deepEqual(d, { via: "fila" });
+    assert.deepEqual(d, { via: "fila", action: "created" });
+    assert.equal(emails, 0);
+    // 2ª entrega do mesmo comentário (retry do timer): exists chega ao chamador, sem e-mail.
+    const again = await deliverYouTubeCommentNotice(notice, {
+      enqueuePin: async (t) => enqueueYouTubePinRequest(queue, t, NOW),
+      sendEmail: async () => {
+        emails++;
+        return { ok: true };
+      },
+      notify: async () => ({ ok: true }),
+    });
+    assert.deepEqual(again, { via: "fila", action: "exists" });
     assert.equal(emails, 0);
     const saved = readYouTubePinQueue(queue).requests;
     assert.equal(saved.length, 1);
@@ -198,9 +250,17 @@ describe("#15549 plano do Neo", () => {
     assert.match(top.studio_url, new RegExp(`/video/${VIDEO}/comments$`));
   });
 
-  it("resolvido = done (não fixa de novo); outro do canal em 1º = skip-other-pinned", () => {
+  it("resolvido = done (não fixa de novo)", () => {
     assert.equal(plan(req({ status: "pinned" }), ours).action, "done");
-    assert.equal(plan(req(), { kind: "other-channel-on-top", commentId: "Ugx-o", ours: "Ugx-nosso" }).action, "skip-other-pinned");
+  });
+
+  it("outro comentário do canal em 1º mas SEM selo conhecido: o plano não encerra, manda abrir o Studio (pin)", () => {
+    // A API não diz se o outro está fixado: só o selo na página decide entre skipped e fixar o nosso.
+    const p = plan(req(), { kind: "other-channel-on-top", commentId: "Ugx-o", ours: "Ugx-nosso" });
+    assert.equal(p.action, "pin");
+    assert.match(p.reason, /selo "Fixado"/);
+    assert.match(p.reason, /--evidence/);
+    assert.equal(p.comment_id, "Ugx-nosso");
   });
 
   it("API fora = wait; erro permanente, comentário sumido, teto de tentativas ou 24 h = give-up", () => {
@@ -213,13 +273,15 @@ describe("#15549 plano do Neo", () => {
 });
 
 describe("#15549 registro do resultado: e-mail só na falha", () => {
-  it("pinned e skipped encerram o pedido sem e-mail", () => {
-    const p = nextYouTubePinRequest(req({ attempts: 1, last_reason: "x" }), { kind: "pinned" }, NOW);
+  it("pinned e skipped encerram o pedido sem e-mail e guardam a evidência do selo", () => {
+    const p = nextYouTubePinRequest(req({ attempts: 1, last_reason: "x" }), { kind: "pinned", evidence: "Fixado por diar.ia.br" }, NOW);
     assert.equal(p.request.status, "pinned");
     assert.equal(p.request.last_reason, undefined);
+    assert.equal(p.request.pin_evidence, "Fixado por diar.ia.br");
     assert.equal(p.notice, null);
-    const s = nextYouTubePinRequest(req(), { kind: "skipped", reason: "outro fixado" }, NOW);
+    const s = nextYouTubePinRequest(req(), { kind: "skipped", reason: "outro fixado", evidence: "Fixado por diar.ia.br em 'Ugx-o'" }, NOW);
     assert.equal(s.request.status, "skipped");
+    assert.equal(s.request.pin_evidence, "Fixado por diar.ia.br em 'Ugx-o'");
     assert.equal(s.notice, null);
   });
 
@@ -259,25 +321,101 @@ describe("#15549 rede de segurança no 300", () => {
     assert.deepEqual(findings.map((f) => f.fingerprint), [`${VIDEO}:pin-stale`, "ccccccccccc:pin-failed"]);
   });
 
-  it("runYouTubePinStaleCheck alarma urgente uma vez por vídeo (lista do 300) e alarma a fila ilegível", async () => {
+  type NotifyFn = Parameters<typeof runYouTubePinStaleCheck>[4];
+  const on300 = { isAlarmHost: true } as const;
+  const recorder = (result: Record<string, unknown> = { issue: { action: "created" }, emailSent: true }) => {
+    const sent: Array<{ severity: string; fingerprint: string }> = [];
+    const fn = (async (f: { severity: string; fingerprint: string }) => {
+      sent.push({ severity: f.severity, fingerprint: f.fingerprint });
+      return result;
+    }) as unknown as NotifyFn;
+    return { sent, fn };
+  };
+
+  it("runYouTubePinStaleCheck alarma urgente uma vez por vídeo (lista do 300)", async () => {
     const { queue } = queueRoot();
     writeYouTubePinRequest(queue, req({ requested_at: new Date(NOW.getTime() - YT_PIN_STALE_ALARM_MS - H).toISOString() }));
-    writeFileSync(join(queue, "zzzzzzzzzzz.json"), "{quebrado");
-    const sent: Array<{ severity: string; fingerprint: string }> = [];
-    const notifyFn = (async (f: { severity: string; fingerprint: string }) => {
-      sent.push({ severity: f.severity, fingerprint: f.fingerprint });
-      return { issue: { action: "created" } };
-    }) as unknown as Parameters<typeof runYouTubePinStaleCheck>[4];
+    const { sent, fn } = recorder();
     const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
-    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, notifyFn), 0);
-    assert.equal(sent.length, 2);
-    assert.ok(sent.every((s) => s.severity === "urgente"));
-    assert.ok(sent.some((s) => s.fingerprint === `${VIDEO}:pin-stale`));
-    assert.ok(sent.some((s) => s.fingerprint.startsWith("pin-queue-unreadable:")));
-    assert.equal(parseYouTubePinStaleAlarmed(readFileSync(join(queue, YT_PIN_STALE_ALARMED_FILE), "utf8")).length, 2);
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, on300), 0);
+    assert.deepEqual(sent, [{ severity: "urgente", fingerprint: `${VIDEO}:pin-stale` }]);
+    assert.deepEqual(parseYouTubePinStaleAlarmed(readFileSync(join(queue, YT_PIN_STALE_ALARMED_FILE), "utf8")).fingerprints, [`${VIDEO}:pin-stale`]);
     // Próxima execução: nada repete.
-    assert.equal(await runYouTubePinStaleCheck(queue, new Date(NOW.getTime() + H), false, deps, notifyFn), 0);
+    assert.equal(await runYouTubePinStaleCheck(queue, new Date(NOW.getTime() + H), false, deps, fn, on300), 0);
+    assert.equal(sent.length, 1);
+  });
+
+  it("pedido ilegível só alarma na 2ª execução seguida (sync parcial não alarma; persistente sim)", async () => {
+    const { queue } = queueRoot();
+    mkdirSync(queue, { recursive: true });
+    writeFileSync(join(queue, "zzzzzzzzzzz.json"), "{quebrado");
+    const { sent, fn } = recorder();
+    const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, on300), 0);
+    assert.equal(sent.length, 0, "1ª execução: pode ser sync parcial");
+    assert.deepEqual(parseYouTubePinStaleAlarmed(readFileSync(join(queue, YT_PIN_STALE_ALARMED_FILE), "utf8")).unreadable_seen, ["zzzzzzzzzzz.json"]);
+    assert.equal(await runYouTubePinStaleCheck(queue, new Date(NOW.getTime() + H), false, deps, fn, on300), 0);
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].fingerprint.startsWith("pin-queue-unreadable:"));
+    // Sync parcial que se resolveu: o arquivo volta legível antes da 2ª execução, sem alarme.
+    const other = queueRoot().queue;
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, `${VIDEO}.json`), "{meio");
+    const r2 = recorder();
+    await runYouTubePinStaleCheck(other, NOW, false, deps, r2.fn, on300);
+    writeYouTubePinRequest(other, req());
+    await runYouTubePinStaleCheck(other, new Date(NOW.getTime() + H), false, deps, r2.fn, on300);
+    assert.equal(r2.sent.length, 0);
+    assert.deepEqual(parseYouTubePinStaleAlarmed(readFileSync(join(other, YT_PIN_STALE_ALARMED_FILE), "utf8")).unreadable_seen, []);
+  });
+
+  it("fora do 300 o arquivo de estado nunca é escrito (escritor único)", async () => {
+    const { queue } = queueRoot();
+    writeYouTubePinRequest(queue, req({ requested_at: new Date(NOW.getTime() - YT_PIN_STALE_ALARM_MS - H).toISOString() }));
+    const { sent, fn } = recorder();
+    const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, { isAlarmHost: false }), 0);
+    assert.equal(sent.length, 1);
+    assert.equal(existsSync(join(queue, YT_PIN_STALE_ALARMED_FILE)), false);
+    assert.equal(is300Machine("300"), true);
+    assert.equal(is300Machine("neo"), false);
+  });
+
+  it("issue criada mas e-mail falhou: não conta como entregue (notifyEditorResultReachedEditor), tenta de novo", async () => {
+    const { queue } = queueRoot();
+    writeYouTubePinRequest(queue, req({ requested_at: new Date(NOW.getTime() - YT_PIN_STALE_ALARM_MS - H).toISOString() }));
+    const { sent, fn } = recorder({ issue: { action: "created" }, emailSent: false, emailError: "gmail fora" });
+    const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, on300), 1);
+    assert.equal(existsSync(join(queue, YT_PIN_STALE_ALARMED_FILE)), false);
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, on300), 1);
     assert.equal(sent.length, 2);
+  });
+
+  it("data/ no Google Drive inacessível: alarme 'fila inacessível', nunca lista vazia", async () => {
+    const { queue } = queueRoot(false);
+    const { sent, fn } = recorder();
+    const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, fn, { isAlarmHost: true, dataBackend: "gdrive-unreachable" }), 0);
+    assert.deepEqual(sent.map((s) => s.fingerprint), ["pin-queue-inaccessible"]);
+  });
+
+  it("a rede de segurança roda mesmo se os cortes lançarem (config ilegível, R2), e a exceção sobe depois", async () => {
+    let pinRuns = 0;
+    await assert.rejects(
+      withYouTubePinStaleCheck(
+        async () => {
+          throw new SyntaxError("platform.config.json ilegível");
+        },
+        async () => {
+          pinRuns++;
+          return 0;
+        },
+      ),
+      /platform\.config\.json ilegível/,
+    );
+    assert.equal(pinRuns, 1);
+    assert.equal(await withYouTubePinStaleCheck(async () => 0, async () => 1), 1);
   });
 
   it("alarme que não abriu: exit 1 e tenta de novo (não entra na lista); dry-run não alarma", async () => {
@@ -289,19 +427,21 @@ describe("#15549 rede de segurança no 300", () => {
       return { issue: { action: "failed", error: "gh fora" } };
     }) as unknown as Parameters<typeof runYouTubePinStaleCheck>[4];
     const deps = { cwd: ROOT, emailCredentialsPresent: () => true };
-    assert.equal(await runYouTubePinStaleCheck(queue, NOW, true, deps, failing), 0);
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, true, deps, failing, on300), 0);
     assert.equal(calls, 0);
-    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, failing), 1);
+    assert.equal(await runYouTubePinStaleCheck(queue, NOW, false, deps, failing, on300), 1);
     assert.equal(existsSync(join(queue, YT_PIN_STALE_ALARMED_FILE)), false);
   });
 
-  it("lista de já alarmados: ilegível lança, teto preserva os mais novos", () => {
-    assert.deepEqual(parseYouTubePinStaleAlarmed(null), []);
+  it("lista de já alarmados: ilegível lança, teto preserva os mais novos, formato antigo sem unreadable_seen lê", () => {
+    assert.deepEqual(parseYouTubePinStaleAlarmed(null), { fingerprints: [], unreadable_seen: [] });
     assert.throws(() => parseYouTubePinStaleAlarmed('{"version":2}'));
+    assert.deepEqual(parseYouTubePinStaleAlarmed('{"version":1,"fingerprints":["a"]}'), { fingerprints: ["a"], unreadable_seen: [] });
     const many = Array.from({ length: 600 }, (_, i) => `v${i}`);
-    const next = parseYouTubePinStaleAlarmed(nextYouTubePinStaleAlarmed(many, ["novo"]));
-    assert.equal(next.length, 500);
-    assert.equal(next.at(-1), "novo");
+    const next = parseYouTubePinStaleAlarmed(nextYouTubePinStaleAlarmed({ fingerprints: many, unreadable_seen: [] }, ["novo"], ["x.json"]));
+    assert.equal(next.fingerprints.length, 500);
+    assert.equal(next.fingerprints.at(-1), "novo");
+    assert.deepEqual(next.unreadable_seen, ["x.json"]);
   });
 });
 
@@ -319,15 +459,62 @@ describe("#15549 task local do Neo", () => {
   it("o roteiro usa o plano, os três registros e nunca troca um fixado", () => {
     assert.ok(task);
     const playbook = readFileSync(resolve(ROOT, task.playbook), "utf8");
-    for (const cmd of ["youtube-pin-comment.ts --plan --json", "--record pinned --video", "--record failed --video", "--record skipped --video", "--final", "skip-other-pinned", "give-up"]) {
+    for (const cmd of ["youtube-pin-comment.ts --plan --json", "--record pinned --video", "--record failed --video", "--record skipped --video", "--final", "--evidence", "give-up"]) {
       assert.ok(playbook.includes(cmd), `roteiro sem ${cmd}`);
     }
     assert.match(playbook, /OUTRO comentário tem o selo "Fixado", não troque/);
+    assert.match(playbook, /Nunca encerre um pedido sem abrir o Studio/);
+    assert.doesNotMatch(playbook, /skip-other-pinned/);
   });
 
   it("docs/scheduled-tasks-registry.md documenta a task e a rede de segurança", () => {
     const doc = readFileSync(resolve(ROOT, "docs/scheduled-tasks-registry.md"), "utf8");
     assert.ok(doc.includes("diaria-youtube-fixar-comentario"));
     assert.ok(doc.includes("data/youtube-pin-queue/"));
+  });
+});
+
+describe("#15549 CLI do Neo: --evidence obrigatória e erros visíveis", () => {
+  const pendingQueue = () => {
+    const { queue } = queueRoot();
+    writeYouTubePinRequest(queue, req());
+    return queue;
+  };
+
+  it("--record pinned sem --evidence: exit 2, nada gravado (antes de qualquer leitura da API)", async () => {
+    const queue = pendingQueue();
+    const before = readFileSync(join(queue, `${VIDEO}.json`), "utf8");
+    assert.equal(await pinCliMain(["--record", "pinned", "--video", VIDEO, "--queue-dir", queue]), 2);
+    assert.equal(readFileSync(join(queue, `${VIDEO}.json`), "utf8"), before);
+  });
+
+  it("--record skipped sem --evidence: exit 2 (outro em 1º sem selo visto não encerra o pedido)", async () => {
+    const queue = pendingQueue();
+    assert.equal(await pinCliMain(["--record", "skipped", "--video", VIDEO, "--note", "outro em 1º", "--queue-dir", queue]), 2);
+    assert.equal(readYouTubePinQueue(queue).requests[0].status, "pending");
+  });
+
+  it("--record skipped com --evidence grava o selo no pedido", async () => {
+    const queue = pendingQueue();
+    assert.equal(await pinCliMain(["--record", "skipped", "--video", VIDEO, "--note", "outro fixado", "--evidence", "Fixado por diar.ia.br", "--queue-dir", queue]), 0);
+    const r = readYouTubePinQueue(queue).requests[0];
+    assert.equal(r.status, "skipped");
+    assert.equal(r.pin_evidence, "Fixado por diar.ia.br");
+  });
+
+  it(".env ausente é silencioso; ilegível por outro motivo loga [erro]", () => {
+    const dir = mkdtempSync(join(tmpdir(), "yt-pin-env-15549-"));
+    const errors: string[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      assert.deepEqual(readRepoEnvFile(join(dir, "nao-existe.env")), {});
+      assert.equal(errors.length, 0);
+      assert.deepEqual(readRepoEnvFile(dir), {}); // diretório: EISDIR
+    } finally {
+      console.error = orig;
+    }
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /^\[erro\]/);
   });
 });

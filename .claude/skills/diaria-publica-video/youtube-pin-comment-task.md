@@ -18,8 +18,7 @@ O JSON traz `pending` e um item por pedido pendente, com `video_id`, `comment_id
 
 - `pending: 0`: encerre com "fila vazia".
 - Para cada item, conforme `action`:
-  - `pin`: Passos 2 e 3.
-  - `skip-other-pinned`: outro comentário do canal já está em 1º, tratado como fixado de propósito. Não abra o Studio. Rode `--record skipped` (Passo 4) com o `reason` do plano como nota.
+  - `pin`: Passos 2 e 3. Vale também quando o `reason` diz que OUTRO comentário está em 1º: a API não mostra se ele está fixado ou só é o mais relevante, e quem decide é o selo no Studio (Passo 3, item 2). Nunca encerre um pedido sem abrir o Studio.
   - `wait`: a API não respondeu agora (rede, 5xx, quota). Não faça nada; a próxima execução tenta.
   - `give-up`: rode `--record failed --final` (Passo 4) com o `reason` do plano como nota. É isso que manda o e-mail ao editor.
 
@@ -33,7 +32,7 @@ O JSON traz `pending` e um item por pedido pendente, com `video_id`, `comment_id
 ## Passo 3: fixar e conferir
 
 1. Ache o comentário do canal (autor diar.ia.br) com o texto do pedido. Com `comment_id`, prefira conferir pelo link do comentário (`lc={comment_id}`) quando a página mostrar.
-2. **Idempotência na página:** se o NOSSO comentário já tem o selo "Fixado" (ou "Fixado por diar.ia.br"), não clique em nada e vá direto ao `--record pinned` do Passo 4. Se OUTRO comentário tem o selo "Fixado", não troque: registre `--record skipped` com a nota "outro comentário fixado no Studio: {início do texto}".
+2. **Idempotência na página:** se o NOSSO comentário já tem o selo "Fixado" (ou "Fixado por diar.ia.br"), não clique em nada e vá direto ao `--record pinned` do Passo 4. Se OUTRO comentário tem o selo "Fixado", não troque: registre `--record skipped` com a nota "outro comentário fixado no Studio: {início do texto}" e a `--evidence` com o texto do selo e o início do comentário que o tem (do canal ou de espectador: o fixado de espectador só aparece aqui, a API não o distingue). Se nenhum comentário tem o selo, siga para o item 3 mesmo que outro esteja em 1º.
 3. No nosso comentário, abra o menu **⋮** e clique em **"Fixar"**. Se aparecer o diálogo "Fixar este comentário?" (ele avisa que substitui um fixado anterior), confirme só se nenhum outro comentário tinha o selo no item 2.
 4. Releia a página (recarregue a aba de comentários) e confira o selo "Fixado" no nosso comentário. Sem o selo, tente uma vez mais o item 3; sem o selo de novo, registre `failed` com a nota do que a página mostrou.
 
@@ -44,10 +43,10 @@ O JSON traz `pending` e um item por pedido pendente, com `video_id`, `comment_id
 Sucesso (selo "Fixado" no nosso comentário):
 
 ```bash
-npx tsx scripts/youtube-pin-comment.ts --record pinned --video {video_id}
+npx tsx scripts/youtube-pin-comment.ts --record pinned --video {video_id} --evidence "{texto do selo lido no Studio, ex. Fixado por diar.ia.br}"
 ```
 
-O script relê os comentários pela API por relevância e só grava `pinned` se o nosso vier em 1º. Exit 1 sem gravar quer dizer que a API ainda não mostra o nosso em 1º (pode ser atraso de alguns minutos): espere 2 minutos e rode o mesmo comando uma vez mais; se repetir, registre `failed` com a nota "API não mostra o comentário em 1º depois do clique".
+`--evidence` é obrigatória (sem ela o script sai 2 sem gravar): é a metade da verificação que só a página dá, e fica no pedido (`pin_evidence`) para auditoria. Copie o texto do selo como a página mostra, nunca invente. O script relê os comentários pela API por relevância e só grava `pinned` se o nosso vier em 1º; a API confere só a ordem, e o stdout diz isso (`verification: "order+badge"`). Exit 1 sem gravar quer dizer que a API ainda não mostra o nosso em 1º (pode ser atraso de alguns minutos): espere 2 minutos e rode o mesmo comando uma vez mais; se repetir, registre `failed` com a nota "API não mostra o comentário em 1º depois do clique".
 
 Falha (qualquer passo acima), uma por item:
 
@@ -57,10 +56,10 @@ npx tsx scripts/youtube-pin-comment.ts --record failed --video {video_id} --note
 
 Acrescente `--final` quando o plano disse `give-up` ou quando tentar de novo não adianta (login, canal errado). Sem `--final`, o pedido segue pendente até a 3ª falha ou 24 h depois do pedido; aí o script marca `failed` e manda ao editor **um** e-mail com o motivo. Exit 1 depois de `failed` = o e-mail não saiu: diga isso no resumo. O timer do `300` alarma esse caso sozinho (pedido `failed` sem e-mail entregue).
 
-Outro comentário fixado de propósito:
+Outro comentário com o selo "Fixado" no Studio (só com o selo visto; sem ele, o caminho é fixar o nosso):
 
 ```bash
-npx tsx scripts/youtube-pin-comment.ts --record skipped --video {video_id} --note "{motivo}"
+npx tsx scripts/youtube-pin-comment.ts --record skipped --video {video_id} --note "{motivo}" --evidence "{texto do selo e início do comentário que o tem}"
 ```
 
 ## Fim

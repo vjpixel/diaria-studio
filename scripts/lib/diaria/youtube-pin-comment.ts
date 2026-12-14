@@ -17,17 +17,22 @@
  *   - O Neo é o único que ATUALIZA o arquivo (`nextYouTubePinRequest`): com
  *     um escritor por fase, o bisync do Drive não gera cópia de conflito.
  *
- * Verificação (#573): o clique no Studio não conta sozinho. Depois dele, o
- * `--record pinned` relê `commentThreads.list` com `order=relevance` — o
- * comentário fixado vem primeiro — e só marca `pinned` se o primeiro for o
- * nosso (`classifyYouTubePin`). A ordem é condição necessária, não
- * suficiente (sem fixado, o nosso pode estar em 1º por relevância): por isso
- * o roteiro do Neo também relê o selo "Fixado" na página.
+ * Verificação (#573), em duas metades: a API e a página. A API não expõe se
+ * um comentário está fixado. O `--record pinned` relê `commentThreads.list`
+ * com `order=relevance` (o fixado vem primeiro) e só aceita `pinned` com o
+ * nosso em 1º (`classifyYouTubePin`), mas a ordem é condição necessária, não
+ * suficiente: sem fixado, o nosso pode estar em 1º só por relevância. A outra
+ * metade é o selo "Fixado" que o roteiro do Neo lê no Studio, registrado como
+ * `--evidence` no pedido (`pin_evidence`) para auditoria; sem ela o
+ * `--record pinned` recusa.
  *
  * Idempotência: pedido resolvido (`pinned`/`skipped`/`failed`) não volta à
- * fila; outro comentário DO CANAL em 1º lugar é tratado como fixado de
- * propósito (`other-channel-on-top`) e o pedido sai `skipped`, sem clique e
- * sem e-mail — nunca troca o fixado.
+ * fila. "Não troca o fixado" depende da checagem do selo no roteiro, não da
+ * API: um comentário de espectador fixado só aparece como fixado no Studio
+ * (pela API ele é só o 1º da lista, como seria por relevância). Por isso
+ * outro comentário em 1º, do canal ou não, nunca encerra o pedido sozinho:
+ * o plano manda abrir o Studio (`pin`), e o pedido só sai `skipped` se o
+ * roteiro vir o selo "Fixado" no OUTRO comentário (`--evidence` obrigatória).
  *
  * Tudo que fala com rede/disco entra por parâmetro (testes sem rede).
  */
@@ -35,6 +40,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../atomic-write.ts";
+import type { DataSyncBackend } from "../exec-mode.ts";
 import {
   YOUTUBE_API_BASE,
   YouTubeUploadError,
@@ -63,6 +69,12 @@ export const YT_PIN_STALE_HORIZON_MS = 7 * 24 * 3_600_000;
 export const YT_PIN_STALE_ALARMED_FILE = "_300-stale-alarmed.json";
 /** Teto da lista acima (os mais antigos saem; o horizonte de 7 dias já os tirou do alarme). */
 export const YT_PIN_STALE_ALARMED_MAX = 500;
+/**
+ * Pedido ilegível só alarma na 2ª execução seguida em que segue ilegível:
+ * um sync parcial do Drive (arquivo chegando pela metade) se resolve na
+ * execução seguinte e não vira alarme. Ilegível persistente alarma.
+ */
+export const YT_PIN_UNREADABLE_RUNS_TO_ALARM = 2;
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -86,6 +98,12 @@ export interface YouTubePinRequest extends YouTubePinTarget {
   attempts: number;
   last_reason?: string;
   resolved_at?: string;
+  /**
+   * Em `pinned`/`skipped`: o que o roteiro leu no Studio (o texto do selo
+   * "Fixado" e de qual comentário), para auditoria. A API não expõe o
+   * fixado; esta é a metade da verificação que só a página dá.
+   */
+  pin_evidence?: string;
   /** Só em `failed`: o e-mail de falha chegou ao editor. */
   failure_notice_delivered?: boolean;
 }
@@ -133,20 +151,49 @@ export function parseYouTubePinRequest(raw: string, path: string): YouTubePinReq
 export type EnqueueYouTubePinResult = { ok: true; action: "created" | "exists"; path: string } | { ok: false; error: string };
 
 /**
+ * Pure: o pedido já gravado serve para o alvo novo? Só se ainda estiver
+ * `pending` e for do MESMO comentário (mesmo `comment_id` quando os dois têm
+ * um, e o mesmo texto). Senão devolve o motivo: o alvo novo não seria fixado
+ * por ninguém, e o chamador precisa do e-mail "fixe à mão".
+ */
+export function youtubePinExistingMismatch(existing: YouTubePinRequest, target: YouTubePinTarget): string | null {
+  const newId = buildYouTubePinRequest(target, new Date(0)).comment_id;
+  if (existing.status !== "pending") {
+    return `já existe pedido de fixação para ${existing.video_id} com status ${existing.status}${existing.last_reason ? ` (${existing.last_reason})` : ""}: o pedido novo não seria atendido`;
+  }
+  if (existing.comment_id !== null && newId !== null && existing.comment_id !== newId) {
+    return `já existe pedido pendente para ${existing.video_id} de outro comentário (${existing.comment_id}, o novo é ${newId})`;
+  }
+  if (norm(existing.text) !== norm(target.text)) return `já existe pedido pendente para ${existing.video_id} com outro texto de comentário`;
+  return null;
+}
+
+/**
  * Cria o pedido na fila (`queueDir` = `{repo}/data/youtube-pin-queue`). Nunca
  * reescreve um pedido existente do mesmo vídeo (o Neo é quem o atualiza):
- * devolve `exists`. Exige o `data/` (pai da fila) já presente: sem ele, a
- * escrita criaria um `data/` local que não sincroniza, e o pedido sumiria.
- * Nunca lança: o chamador manda o e-mail de fallback com o `error`.
+ * pedido pendente do mesmo comentário devolve `exists`; resolvido ou de outro
+ * comentário devolve `ok: false` com o motivo (`youtubePinExistingMismatch`),
+ * sem tocar no arquivo. Exige o `data/` (pai da fila) já presente e o
+ * backend de sync alcançável (`dataBackend`, de `detectDataSyncBackend`): sem
+ * isso, a escrita criaria um `data/` local que não sincroniza, e o pedido
+ * sumiria. Nunca lança: o chamador manda o e-mail de fallback com o `error`.
  */
-export function enqueueYouTubePinRequest(queueDir: string, target: YouTubePinTarget, now: Date): EnqueueYouTubePinResult {
+export function enqueueYouTubePinRequest(
+  queueDir: string,
+  target: YouTubePinTarget,
+  now: Date,
+  opts: { dataBackend?: DataSyncBackend } = {},
+): EnqueueYouTubePinResult {
   if (!VIDEO_ID_RE.test(target.video_id)) return { ok: false, error: `video_id inválido para a fila de fixação: ${JSON.stringify(target.video_id)}` };
   const dataDir = dirname(queueDir);
+  if (opts.dataBackend === "gdrive-unreachable") return { ok: false, error: `${dataDir} aponta para o Google Drive, que está inacessível nesta máquina: o pedido não chegaria ao Neo` };
   if (!existsSync(dataDir)) return { ok: false, error: `${dataDir} não existe nesta máquina (data/ não montado): o pedido não chegaria ao Neo` };
   const path = join(queueDir, youtubePinRequestFileName(target.video_id));
   try {
     if (existsSync(path)) {
-      parseYouTubePinRequest(readFileSync(path, "utf8"), path);
+      const existing = parseYouTubePinRequest(readFileSync(path, "utf8"), path);
+      const mismatch = youtubePinExistingMismatch(existing, target);
+      if (mismatch) return { ok: false, error: mismatch };
       return { ok: true, action: "exists", path };
     }
     mkdirSync(queueDir, { recursive: true });
@@ -157,11 +204,27 @@ export function enqueueYouTubePinRequest(queueDir: string, target: YouTubePinTar
   }
 }
 
+export interface YouTubePinQueueRead {
+  requests: YouTubePinRequest[];
+  /** Uma mensagem por arquivo que não deu para ler. */
+  errors: string[];
+  /** Os nomes desses arquivos, na mesma ordem de `errors` (chave estável do alarme). */
+  unreadable: string[];
+}
+
+/** Pure: a linha de log do pedido na fila; `exists` não diz "gravado" (o pedido já estava lá). */
+export function youtubePinQueueLogLine(action: "created" | "exists"): string {
+  return action === "created"
+    ? `[ok] pedido de fixação gravado em ${YT_PIN_QUEUE_REL_DIR}/ (a task do Neo fixa, #15549)`
+    : `[ok] pedido de fixação já estava pendente em ${YT_PIN_QUEUE_REL_DIR}/ (arquivo intacto; a task do Neo fixa, #15549)`;
+}
+
 /** Lê a fila inteira: pedidos válidos e os arquivos que não deu para ler (nunca some em silêncio). */
-export function readYouTubePinQueue(queueDir: string): { requests: YouTubePinRequest[]; errors: string[] } {
-  if (!existsSync(queueDir)) return { requests: [], errors: [] };
+export function readYouTubePinQueue(queueDir: string): YouTubePinQueueRead {
+  if (!existsSync(queueDir)) return { requests: [], errors: [], unreadable: [] };
   const requests: YouTubePinRequest[] = [];
   const errors: string[] = [];
+  const unreadable: string[] = [];
   for (const name of readdirSync(queueDir).sort()) {
     // Só `{id}.json`: cópia de conflito do Drive (`x (1).json`) e temporário do write atômico ficam de fora.
     if (!/^[A-Za-z0-9_-]{11}\.json$/.test(name)) continue;
@@ -170,9 +233,10 @@ export function readYouTubePinQueue(queueDir: string): { requests: YouTubePinReq
       requests.push(parseYouTubePinRequest(readFileSync(path, "utf8"), path));
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
+      unreadable.push(name);
     }
   }
-  return { requests, errors };
+  return { requests, errors, unreadable };
 }
 
 /** Grava o pedido atualizado (só o Neo chama). */
@@ -193,7 +257,10 @@ export interface PinThreadItem {
 export type YouTubePinCheck =
   /** O nosso é o 1º por relevância: coerente com fixado (confirmar o selo na página). */
   | { kind: "ours-on-top"; commentId: string }
-  /** Outro comentário DO CANAL em 1º: fixado de propósito, não mexer. */
+  /**
+   * Outro comentário DO CANAL em 1º: pode estar fixado de propósito, ou só
+   * ser o mais relevante. A API não diz qual: o roteiro confere o selo no Studio.
+   */
   | { kind: "other-channel-on-top"; commentId: string; ours: string }
   /** O nosso está no vídeo, mas não em 1º: não fixado. */
   | { kind: "not-on-top"; commentId: string; topCommentId: string | null }
@@ -268,12 +335,14 @@ export async function readYouTubePinCheck(
 // ---------------------------------------------------------------------------
 
 export type YouTubePinAction =
-  /** Abrir o Studio e fixar (o roteiro confere o selo antes de clicar). */
+  /**
+   * Abrir o Studio e fixar. O roteiro confere o selo antes de clicar: se o
+   * nosso já tem o selo, só registra `pinned`; se OUTRO comentário tem o
+   * selo, registra `skipped` com a evidência; sem selo nenhum, fixa o nosso.
+   */
   | "pin"
   /** Pedido resolvido: nada a fazer. */
   | "done"
-  /** Outro comentário do canal fixado de propósito: registrar `skipped`, sem clique. */
-  | "skip-other-pinned"
   /** Sem leitura da API agora (rede/5xx): tenta na próxima execução. */
   | "wait"
   /** Desistir: registrar `failed --final` (manda o e-mail com o motivo). */
@@ -320,7 +389,13 @@ export function decideYouTubePin(input: {
     case "missing":
       return { ...base, action: "give-up", reason: `o comentário${r.comment_id ? ` ${r.comment_id}` : ""} não aparece em ${base.watch_url} (apagado, ou retido pelo YouTube)` };
     case "other-channel-on-top":
-      return { ...base, action: "skip-other-pinned", reason: `outro comentário do canal (${input.check.commentId}) está em 1º: tratado como fixado de propósito, o nosso (${input.check.ours}) fica como está` };
+      // A API não diz se o outro está fixado ou só é o mais relevante: só o selo no Studio decide.
+      return {
+        ...base,
+        comment_id: r.comment_id ?? input.check.ours,
+        action: "pin",
+        reason: `outro comentário do canal (${input.check.commentId}) está em 1º: no Studio, se ELE tiver o selo "Fixado", registre skipped com --evidence; sem selo, fixe o nosso (${input.check.ours})`,
+      };
     case "ours-on-top":
       return { ...base, comment_id: r.comment_id ?? input.check.commentId, action: "pin", reason: "o nosso já está em 1º por relevância: conferir o selo \"Fixado\" no Studio antes de clicar" };
     case "not-on-top":
@@ -333,8 +408,10 @@ export function decideYouTubePin(input: {
 // ---------------------------------------------------------------------------
 
 export type YouTubePinOutcome =
-  | { kind: "pinned" }
-  | { kind: "skipped"; reason: string }
+  /** `evidence`: o selo "Fixado" lido no Studio (a API só confere a ordem). */
+  | { kind: "pinned"; evidence: string }
+  /** `evidence`: o selo "Fixado" lido no OUTRO comentário. */
+  | { kind: "skipped"; reason: string; evidence: string }
   /** `final`: desistir já (o plano disse `give-up`, ou o Chrome/conta não deixam tentar de novo). */
   | { kind: "failed"; reason: string; final?: boolean };
 
@@ -360,9 +437,11 @@ export function nextYouTubePinRequest(request: YouTubePinRequest, outcome: YouTu
   const at = now.toISOString();
   if (outcome.kind === "pinned") {
     const { last_reason: _drop, ...rest } = request;
-    return { request: { ...rest, status: "pinned", resolved_at: at }, notice: null };
+    return { request: { ...rest, status: "pinned", resolved_at: at, pin_evidence: outcome.evidence }, notice: null };
   }
-  if (outcome.kind === "skipped") return { request: { ...request, status: "skipped", last_reason: outcome.reason, resolved_at: at }, notice: null };
+  if (outcome.kind === "skipped") {
+    return { request: { ...request, status: "skipped", last_reason: outcome.reason, resolved_at: at, pin_evidence: outcome.evidence }, notice: null };
+  }
   const attempts = request.attempts + 1;
   const expired = now.getTime() - Date.parse(request.requested_at) > YT_PIN_GIVE_UP_MS;
   if (outcome.final || attempts >= YT_PIN_MAX_ATTEMPTS || expired) {
@@ -416,18 +495,27 @@ export function staleYouTubePinRequests(requests: readonly YouTubePinRequest[], 
   return out;
 }
 
-/** Pure: lê a lista de fingerprints já alarmados (`null` = arquivo ausente). Ilegível lança. */
-export function parseYouTubePinStaleAlarmed(raw: string | null): string[] {
-  if (raw === null) return [];
-  const d = JSON.parse(raw) as { version?: unknown; fingerprints?: unknown };
-  if (d?.version !== 1 || !Array.isArray(d.fingerprints) || !d.fingerprints.every((f) => typeof f === "string")) {
-    throw new Error("formato inválido (esperado { version: 1, fingerprints: string[] })");
-  }
-  return d.fingerprints as string[];
+/** Estado do `300` na fila: fingerprints já alarmados e os pedidos ilegíveis vistos na execução anterior. */
+export interface YouTubePinStaleState {
+  fingerprints: string[];
+  /** Nomes de arquivo ilegíveis na execução anterior (`YT_PIN_UNREADABLE_RUNS_TO_ALARM`). */
+  unreadable_seen: string[];
 }
 
-/** Pure: a lista nova, com os entregues agora no fim e o teto aplicado. */
-export function nextYouTubePinStaleAlarmed(previous: readonly string[], delivered: readonly string[]): string {
-  const merged = [...previous.filter((f) => !delivered.includes(f)), ...delivered].slice(-YT_PIN_STALE_ALARMED_MAX);
-  return JSON.stringify({ version: 1, fingerprints: merged }, null, 2) + "\n";
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((f) => typeof f === "string");
+
+/** Pure: lê o estado do `300` (`null` = arquivo ausente). Ilegível lança. */
+export function parseYouTubePinStaleAlarmed(raw: string | null): YouTubePinStaleState {
+  if (raw === null) return { fingerprints: [], unreadable_seen: [] };
+  const d = JSON.parse(raw) as { version?: unknown; fingerprints?: unknown; unreadable_seen?: unknown };
+  if (d?.version !== 1 || !isStringArray(d.fingerprints) || (d.unreadable_seen !== undefined && !isStringArray(d.unreadable_seen))) {
+    throw new Error("formato inválido (esperado { version: 1, fingerprints: string[], unreadable_seen?: string[] })");
+  }
+  return { fingerprints: d.fingerprints, unreadable_seen: d.unreadable_seen ?? [] };
+}
+
+/** Pure: o estado novo, com os entregues agora no fim, o teto aplicado e os ilegíveis desta execução. */
+export function nextYouTubePinStaleAlarmed(previous: YouTubePinStaleState, delivered: readonly string[], unreadableNow: readonly string[]): string {
+  const merged = [...previous.fingerprints.filter((f) => !delivered.includes(f)), ...delivered].slice(-YT_PIN_STALE_ALARMED_MAX);
+  return JSON.stringify({ version: 1, fingerprints: merged, unreadable_seen: [...unreadableNow] }, null, 2) + "\n";
 }

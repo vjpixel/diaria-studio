@@ -359,7 +359,7 @@ export function isYouTubeCommentJobDir(dir: string): boolean {
 /** O que a entrega do aviso usa (o CLI liga na fila, no Gmail e no `notifyEditor`). */
 export interface YouTubeCommentNoticeDeps {
   /** Grava o pedido de fixação na fila do Neo (`enqueueYouTubePinRequest`, #15549); nunca lança. */
-  enqueuePin: (target: YouTubePinTarget) => Promise<{ ok: boolean; error?: string }>;
+  enqueuePin: (target: YouTubePinTarget) => Promise<{ ok: boolean; error?: string; action?: "created" | "exists" }>;
   /** E-mail direto ao editor (`sendPushNotification`); nunca lança. */
   sendEmail: (m: { subject: string; body: string }) => Promise<{ ok: boolean; error?: string }>;
   /** Alarme pelo portão (`notifyEditor`, issue + e-mail no `urgente`); `ok: false` = a issue não abriu. */
@@ -368,7 +368,8 @@ export interface YouTubeCommentNoticeDeps {
 
 /** Como o aviso chegou (ou não) ao editor. */
 export type YouTubeCommentDelivery =
-  | { via: "fila" }
+  /** `created` = pedido novo; `exists` = o mesmo pedido já estava pendente na fila. */
+  | { via: "fila"; action: "created" | "exists" }
   | { via: "email"; queueError: string }
   | { via: "alarme"; ok: boolean; queueError?: string; emailError?: string; error?: string };
 
@@ -384,13 +385,13 @@ export async function deliverYouTubeCommentNotice(notice: YouTubeCommentNotice, 
   if (notice.channel === "pin") {
     let queueError: string;
     if (notice.pin) {
-      let q: { ok: boolean; error?: string };
+      let q: { ok: boolean; error?: string; action?: "created" | "exists" };
       try {
         q = await deps.enqueuePin(notice.pin);
       } catch (e) {
         q = { ok: false, error: e instanceof Error ? e.message : String(e) };
       }
-      if (q.ok) return { via: "fila" };
+      if (q.ok) return { via: "fila", action: q.action ?? "created" };
       queueError = q.error ?? "erro desconhecido";
     } else {
       queueError = "aviso sem pedido de fixação";
