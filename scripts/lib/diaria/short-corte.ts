@@ -657,7 +657,13 @@ export function corteCaptionProblem(destination: string, text: string): string |
   const chars = Array.from(text).length;
   const over = (max: number, n = chars) => (n > max ? `captions.${destination} passou de ${max} caracteres (${n})` : null);
   if (destination === "instagram") return over(INSTAGRAM_CAPTION_MAX_CHARS);
-  if (destination === "tiktok") return over(TIKTOK_CAPTION_MAX_CHARS);
+  if (destination === "tiktok") {
+    // #15609 (regra #13709): TikTok sem link na legenda (URL, domínio solto, "link na bio").
+    if (/https?:\/\/|www\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|br|org|net|io|ai|app|dev|co)\b|link\s+(?:na|da|in)\s+bio/i.test(text)) {
+      return `captions.${destination} não pode ter link (URL, domínio ou "link na bio"; #13709)`;
+    }
+    return over(TIKTOK_CAPTION_MAX_CHARS);
+  }
   if (destination === "linkedin_profile") return over(LINKEDIN_COMMENTARY_MAX_CHARS);
   if (destination === "threads_profile") return over(THREADS_TEXT_MAX_CHARS, threadsTextLength(text));
   if (destination === "x" || destination === "x_profile") return over(TWITTER_CHAR_LIMIT, computeTwitterWeightedLength(text));
