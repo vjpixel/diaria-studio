@@ -24,7 +24,7 @@ import {
   wilson,
 } from "./anuncios-ranking.ts";
 import { findUnknownFlags } from "./cli-args.ts";
-import { META_ADS_AD_ACCOUNT_ID } from "./meta-ads-ingest.ts";
+import { resolverContaMeta } from "./anuncios-credenciais.ts";
 import type { InscritosPayload } from "./kit-cursos-inscritos.ts";
 
 // ---------------------------------------------------------------------------
@@ -66,32 +66,22 @@ export function parseAulaDelegueConfig(raw: unknown): AulaDelegueConfig {
 
 /**
  * Conta de anúncios da Meta que o `ads-coleta` lê, no formato `act_{id}`
- * (#15427). Ordem (a do painel, #15535): `conta_meta` de
- * `data/anuncios/produtos.json` (`contaConfig`), `META_ADS_AD_ACCOUNT_ID` no ambiente, `FB_AD_ACCOUNT_ID`
- * (o nome antigo, aceito para quem já tem no Doppler) e, sem nenhuma das
- * duas, a constante `META_ADS_AD_ACCOUNT_ID` de `meta-ads-ingest.ts`, a mesma
- * conta que o painel `/painel/anuncios` usa. Antes a env antiga era
- * obrigatória e, ausente, o script parava.
+ * (#15427). Delegada a `resolverContaMeta` (`anuncios-credenciais.ts`), a
+ * MESMA função que o painel `/painel/anuncios` usa (#15588; o #15535 alinhou
+ * só pela metade): `conta_meta` de `data/anuncios/produtos.json`
+ * (`contaConfig`) e, sem ela, a constante `META_ADS_AD_ACCOUNT_ID` de
+ * `meta-ads-ingest.ts`. `META_ADS_AD_ACCOUNT_ID`/`FB_AD_ACCOUNT_ID` no
+ * ambiente não decidem mais a conta (antes a aula as lia e o painel não, e os
+ * dois liam contas diferentes); presentes com outro valor, saem em `avisos`.
  *
  * @pure
  */
 export function contaMetaDaAula(
   env: Record<string, string | undefined>,
   contaConfig?: string | null,
-): { conta: string; origem: string } {
-  const c = (contaConfig ?? "").trim().replace(/^act_/, "");
-  if (c) {
-    if (!ID_RE.test(c)) throw new Error(`conta_meta deve ser o id numérico da conta de anúncios (recebido: ${c})`);
-    return { conta: `act_${c}`, origem: "conta_meta (data/anuncios/produtos.json)" };
-  }
-  for (const nome of ["META_ADS_AD_ACCOUNT_ID", "FB_AD_ACCOUNT_ID"]) {
-    const v = (env[nome] ?? "").trim().replace(/^["']|["']$/g, "").replace(/^act_/, "");
-    if (v) {
-      if (!ID_RE.test(v)) throw new Error(`${nome} deve ser o id numérico da conta de anúncios (recebido: ${v})`);
-      return { conta: `act_${v}`, origem: nome };
-    }
-  }
-  return { conta: `act_${META_ADS_AD_ACCOUNT_ID}`, origem: "constante META_ADS_AD_ACCOUNT_ID (meta-ads-ingest.ts)" };
+): { conta: string; origem: string; avisos: string[] } {
+  const r = resolverContaMeta(contaConfig, env);
+  return { conta: `act_${r.id}`, origem: r.origem, avisos: r.avisos };
 }
 
 // ---------------------------------------------------------------------------
