@@ -246,7 +246,8 @@ describe("#15227 comentário do Short pelo timer do corte", () => {
     assert.equal(fatal.notice?.channel, "urgente");
     const posted = nextCorteYoutubeCommentState(null, d.job, { kind: "posted", commentId: "Ugz1" }, at(10 * MIN));
     assert.equal(posted.state.outcome, "posted");
-    assert.equal(posted.notice?.channel, "email");
+    assert.equal(posted.notice?.channel, "pin");
+    assert.equal(posted.notice?.pin?.comment_id, "Ugz1");
     assert.match(posted.notice!.subject, /Fixar/);
   });
 
@@ -282,7 +283,7 @@ describe("#15227 comentário do Short pelo timer do corte", () => {
     assert.equal(r1.outcome, "posted");
     assert.equal(calls.attempt, 1);
     assert.equal(calls.deliver.length, 1);
-    assert.equal(calls.deliver[0].channel, "email");
+    assert.equal(calls.deliver[0].channel, "pin");
     const state = JSON.parse(readFileSync(join(dir, CORTE_YT_COMMENT_STATE_FILE), "utf8"));
     assert.equal(state.comment_id, "UgzhqehV_6pQa56GTC94AaABAg");
     assert.equal(state.notice_delivered, true);
@@ -349,7 +350,7 @@ describe("#15227 comentário do Short pelo timer do corte", () => {
     assert.equal(code, 0);
     assert.ok(args.join(" ").includes("youtube_shorts"));
     assert.equal(calls.attempt, 1);
-    assert.equal(calls.deliver[0].channel, "email");
+    assert.equal(calls.deliver[0].channel, "pin");
   });
 
   it("corte_via_timer desligado: o timer não comenta", async () => {

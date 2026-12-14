@@ -423,6 +423,32 @@ export const DESKTOP_SCHEDULED_TASKS: readonly DesktopScheduledTaskDefinition[] 
       reviewedOn: "2026-11-02",
     },
   },
+  {
+    taskId: "diaria-youtube-fixar-comentario",
+    title: "diar.ia.br: fixar o comentário da série no YouTube",
+    description: "Fixa pelo YouTube Studio o comentário \"link nos comentários\" que o timer do 300 postou pela API, a partir da fila data/youtube-pin-queue/ (#15549)",
+    machine: "neo",
+    // 4 vezes por dia: os comentários saem quando o vídeo fica público
+    // (horizontal 06:00, Short 06:30, cortes no horário de cada um), e uma
+    // fixação horas depois cumpre o objetivo da #15227 (sem passo manual).
+    // Fila vazia encerra na 1ª chamada do script; o teto de gasto é 4 sessões/dia.
+    cronExpression: "20 7,12,17,21 * * *",
+    playbook: ".claude/skills/diaria-publica-video/youtube-pin-comment-task.md",
+    prompt: [
+      "Task da diar.ia.br (#15549): fixar no YouTube Studio do canal @diariabr os comentários \"link nos comentários\" que o timer do 300 postou pela API e deixou como pedido em data/youtube-pin-queue/.",
+      "",
+      "Trabalhe no checkout C:\\Users\\vjpix\\Projects\\diaria-studio (todos os comandos a partir dele). Leia o arquivo .claude/skills/diaria-publica-video/youtube-pin-comment-task.md inteiro e siga-o à risca: ele é a fonte canônica dos passos (plano com scripts/youtube-pin-comment.ts --plan --json, Claude in Chrome no Studio aberto pela lista de conteúdo do canal, registro do resultado com --record, que confere pela API antes de gravar).",
+      "",
+      "Regras: só clique em \"Fixar\" quando o plano disser action=pin; nunca troque um comentário que já esteja fixado, nunca apague, edite ou responda comentário, nunca altere outro campo do vídeo nem digite senha; nunca pergunte nada (ninguém está olhando): na dúvida, registre failed. Termine com um resumo de uma linha por pedido: video_id e ação final.",
+    ].join("\n"),
+    issue: "#15549",
+    serverException: {
+      reason:
+        "Fixar comentário só existe na interface do YouTube: a YouTube Data API v3 posta o comentário (commentThreads.insert) mas não tem campo nem endpoint para fixá-lo. Sem API, o clique é do Claude in Chrome logado no @diariabr, que o 300 não tem; o 300 só enfileira o pedido em data/.",
+      decidedIn: "#15549",
+      reviewedOn: "2026-12-13",
+    },
+  },
 ];
 
 /** Linhas da listagem `--desktop` (uma por task, separadas por tab). */

@@ -71,6 +71,18 @@ export function isNeoMachine(id: string = getMachineId()): boolean {
   return id.trim().toLowerCase() === NEO_MACHINE_ID;
 }
 
+/** Hostname do `300` (servidor Linux das tasks agendadas; ex-helios/predator). */
+export const SERVER_300_MACHINE_ID = "300";
+
+/**
+ * #15549 — "esta execução roda no `300`?", para estado que só o `300` escreve
+ * em `data/` (escritor único por arquivo, sem cópia de conflito do Drive).
+ * Mesmo sinal de `scripts/data-conflict-alarm.ts`: hostname.
+ */
+export function is300Machine(id: string = getMachineId()): boolean {
+  return id.trim().toLowerCase() === SERVER_300_MACHINE_ID;
+}
+
 // CLI guard: só executa como main module, importável sem efeito colateral.
 if (isMainModule(import.meta.url)) {
   process.stdout.write(getMachineId() + "\n");

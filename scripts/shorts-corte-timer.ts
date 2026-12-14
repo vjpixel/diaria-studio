@@ -87,9 +87,14 @@
  *
  * #15227: depois da publicação, o comentário do Short (`youtube_comment` do
  * `corte.json`): com o `youtube_shorts` no registro e o vídeo público, posta
- * pela API e manda o e-mail para o editor fixar; falha (ou 3 h sem conseguir)
- * vira alarme `urgente`. Estado em `_internal/06-youtube-comment.json`
+ * pela API e deixa o pedido de fixação na fila do Neo (#15549); falha (ou 3 h
+ * sem conseguir) vira alarme `urgente`. Estado em `_internal/06-youtube-comment.json`
  * (`scripts/lib/diaria/corte-youtube-comment.ts`): não comenta duas vezes.
+ *
+ * #15549: no fim de toda execução (com ou sem corte), a rede de segurança da fixação: pedido da
+ * fila `data/youtube-pin-queue/` que a task do Neo não resolveu em 30 h (Neo
+ * desligado, app fechado), ou falha cujo e-mail o Neo não conseguiu mandar,
+ * vira alarme `urgente` (`staleYouTubePinRequests`; o fingerprint deduplica).
  *
  * #15411: o Instagram com o vídeo acima do teto da API na conta autora sai
  * pelo passo guiado (agendado à mão no instagram.com, #15406) e fica fora do
@@ -110,6 +115,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -118,7 +124,9 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { resolveEditionScheduledAt } from "./lib/edition-scheduled-at.ts";
-import { notifyEditor, type NotifySeverity } from "./lib/editor-notify.ts";
+import { notifyEditor, notifyEditorResultReachedEditor, type NotifySeverity } from "./lib/editor-notify.ts";
+import { detectDataSyncBackend, type DataSyncBackend } from "./lib/exec-mode.ts";
+import { is300Machine } from "./lib/machine-id.ts";
 import { type ShortsTimerNotifyDeps, withEmailCredentialPreflight } from "./lib/diaria/shorts-timer-email-preflight.ts";
 import { MAX_FIRE_LATENESS_MS } from "./lib/linkedin-personal.ts";
 import { isDestinationDone, knownDestinationIds, loadShortsConfig, mp4DurationSeconds, parseShortsPublishedFile, type ShortPublishedEntry } from "./lib/diaria/short-video.ts";
@@ -149,6 +157,19 @@ import { attemptYouTubeComment, deliverYouTubeCommentNotice, type CommentAttempt
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, YOUTUBE_STATE_REREAD_WARNING } from "./lib/diaria/youtube-upload.ts";
 import { CORTE_COVER_REJECTED_WARNING } from "./lib/diaria/corte-first-frame-cover.ts";
 import { sendPushNotification } from "./lib/push-notify.ts";
+import {
+  YT_PIN_QUEUE_REL_DIR,
+  YT_PIN_STALE_ALARMED_FILE,
+  YT_PIN_UNREADABLE_RUNS_TO_ALARM,
+  enqueueYouTubePinRequest,
+  youtubePinQueueLogLine,
+  nextYouTubePinStaleAlarmed,
+  parseYouTubePinStaleAlarmed,
+  readYouTubePinQueue,
+  staleYouTubePinRequests,
+  type YouTubePinQueueRead,
+  type YouTubePinStaleState,
+} from "./lib/diaria/youtube-pin-comment.ts";
 // Só tipo: importar o publish-shorts em runtime carregaria o .env no import.
 import type { ShortsPlanItem } from "./publish-shorts.ts";
 
@@ -733,7 +754,7 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
       `O estado do comentário do Short (data/cortes/${spec.slug}/${CORTE_YT_COMMENT_STATE_FILE}) está ilegível ou inválido, e o timer não comenta sem ele (poderia comentar duas vezes). O timer não tenta de novo sozinho.`,
       "O que fazer:",
       "- Confira no vídeo do Short se o comentário já está lá.",
-      "- Se está: conserte o JSON ou apague o arquivo (sem ele o timer relê os comentários do canal, reconhece o seu e só manda o aviso para fixar, sem comentar de novo).",
+      "- Se está: conserte o JSON ou apague o arquivo (sem ele o timer relê os comentários do canal, reconhece o seu e só pede a fixação ao Neo, sem comentar de novo).",
       "- Se não está: apague o arquivo e o timer comenta na próxima execução, ou comente à mão e apague o arquivo.",
     );
     subject = `[diar.ia.br] Corte "${spec.slug}": estado do comentário do Short ilegível (${key})`;
@@ -753,7 +774,7 @@ export function buildCorteTimerAlarm(input: { spec: CorteSpec; destination: stri
     }
     if (key === "send-unknown" && destination === "youtube_shorts" && spec.youtube_comment) {
       // #15312: o comentário do Short espera o registro; o timer avisa à parte, mas o editor lê isto primeiro.
-      lines.push(`- O corte tem comentário pendente (youtube_comment): ele só sai depois de o Short estar registrado (${mark}); depois disso o timer comenta e manda o aviso para fixar. Sem registrar, comente e fixe à mão.`);
+      lines.push(`- O corte tem comentário pendente (youtube_comment): ele só sai depois de o Short estar registrado (${mark}); depois disso o timer comenta e pede a fixação ao Neo (#15549). Sem registrar, comente e fixe à mão.`);
     }
     if (key === "account-check") {
       lines.push(`- Se o vídeo que a conferência acusou é de outra edição ou outro corte, a publicação pelo script vai parar no mesmo ponto: poste à mão e registre com ${mark}.`);
@@ -1372,8 +1393,8 @@ export function corteCommentMissingCredentials(env: Record<string, string | unde
 
 /**
  * #15227: o comentário de verdade — as credenciais do `publish-youtube.ts`
- * (sem elas, `fatal`: alarme `urgente` na hora, #15312), o
- * e-mail para fixar e o alarme de falha do `youtube-post-comment.ts`.
+ * (sem elas, `fatal`: alarme `urgente` na hora, #15312), o pedido de
+ * fixação na fila do Neo (#15549) e o alarme de falha do `youtube-post-comment.ts`.
  */
 export function defaultCorteYoutubeCommentDeps(): CorteYoutubeCommentDeps {
   return {
@@ -1393,13 +1414,16 @@ export function defaultCorteYoutubeCommentDeps(): CorteYoutubeCommentDeps {
     },
     deliver: async (notice) => {
       const d = await deliverYouTubeCommentNotice(notice, {
+        enqueuePin: async (t) => enqueueYouTubePinRequest(join(ROOT, YT_PIN_QUEUE_REL_DIR), t, new Date(), { dataBackend: detectDataSyncBackend({ projectRoot: ROOT }) }),
         sendEmail: (m) => sendPushNotification(m, { platformConfigPath: join(ROOT, "platform.config.json") }),
         notify: async (n) => {
           const res = await notifyEditor({ check: "youtube-comment", family: "evento", ...n }, { cwd: ROOT });
           return res.issue?.action === "failed" ? { ok: false, error: res.issue.error } : { ok: true };
         },
       });
-      return d.via === "email" || d.ok;
+      if (d.via === "fila") console.error(`${LOG_PREFIX} ${youtubePinQueueLogLine(d.action)}`);
+      if (d.via !== "fila" && d.queueError) console.error(`${LOG_PREFIX} pedido de fixação não gravado (${d.queueError}); o editor recebe o aviso para fixar à mão`);
+      return d.via !== "alarme" || d.ok;
     },
   };
 }
@@ -1452,7 +1476,136 @@ async function main(): Promise<number> {
   }
 }
 
+/**
+ * #15549: pedidos de fixação que o Neo não resolveu (ou cuja falha não
+ * conseguiu avisar) viram alarme `urgente` (issue + e-mail na criação). Cada
+ * fingerprint alarma uma vez: o `300` guarda os já entregues num arquivo só
+ * dele na fila (`YT_PIN_STALE_ALARMED_FILE`), escrito só quando o host é o
+ * `300` (`isAlarmHost`, escritor único: rodada à mão no Neo não gera cópia de
+ * conflito no Drive). Um alarme só conta como entregue com
+ * `notifyEditorResultReachedEditor` (issue tratada E e-mail sem falha).
+ * Pedido ilegível só alarma na `YT_PIN_UNREADABLE_RUNS_TO_ALARM`-ésima
+ * execução seguida (sync parcial do Drive se resolve sozinho); fila
+ * inteira ilegível, ou `data/` no Google Drive inacessível (`dataBackend`
+ * `gdrive-unreachable`), alarma na hora: nunca vira "fila vazia".
+ * Devolve 0/1 (1 = algum alarme não entregue).
+ */
+export async function runYouTubePinStaleCheck(
+  queueDir: string,
+  now: Date,
+  dryRun: boolean,
+  notifyDeps: ShortsTimerNotifyDeps,
+  notifyFn: typeof notifyEditor = notifyEditor,
+  opts: { isAlarmHost?: boolean; dataBackend?: DataSyncBackend } = {},
+): Promise<number> {
+  const isAlarmHost = opts.isAlarmHost ?? is300Machine();
+  type Finding = { fingerprint: string; subject: string; body: string };
+  const findings: Finding[] = [];
+  let queue: YouTubePinQueueRead = { requests: [], errors: [], unreadable: [] };
+  if (opts.dataBackend === "gdrive-unreachable") {
+    findings.push({
+      fingerprint: "pin-queue-inaccessible",
+      subject: "Fila de fixação do YouTube inacessível",
+      body: `O data/ desta máquina aponta para o Google Drive, que está inacessível: o timer não lê ${queueDir} e não sabe se há comentário sem fixar. Confira a montagem do Drive no 300 e os vídeos publicados nas últimas 30 h.`,
+    });
+  } else {
+    try {
+      queue = readYouTubePinQueue(queueDir);
+    } catch (e) {
+      findings.push({
+        fingerprint: "pin-queue-inaccessible",
+        subject: "Fila de fixação do YouTube inacessível",
+        body: `fila ${queueDir} ilegível: ${e instanceof Error ? e.message : String(e)}\n\nO timer não sabe se há comentário sem fixar: confira a pasta e os vídeos publicados nas últimas 30 h.`,
+      });
+    }
+  }
+  const alarmedPath = join(queueDir, YT_PIN_STALE_ALARMED_FILE);
+  let state: YouTubePinStaleState;
+  try {
+    state = parseYouTubePinStaleAlarmed(existsSync(alarmedPath) ? readFileSync(alarmedPath, "utf8") : null);
+  } catch (e) {
+    // Ilegível: alarma de novo (duplicar é melhor que calar) e regrava o arquivo do zero.
+    console.error(`${LOG_PREFIX} ${alarmedPath} ilegível (${e instanceof Error ? e.message : String(e)}); os alarmes da fixação podem repetir`);
+    state = { fingerprints: [], unreadable_seen: [] };
+  }
+  findings.push(...staleYouTubePinRequests(queue.requests, now));
+  queue.unreadable.forEach((name, i) => {
+    if (!state.unreadable_seen.includes(name)) {
+      console.error(`${LOG_PREFIX} pedido de fixação ilegível (${name}); alarma se seguir assim na próxima execução: ${queue.errors[i]}`);
+      return;
+    }
+    findings.push({
+      fingerprint: `pin-queue-unreadable:${createHash("sha256").update(name).digest("hex").slice(0, 8)}`,
+      subject: "Fila de fixação do YouTube com pedido ilegível",
+      body: `${queue.errors[i]}\n\nIlegível em ${YT_PIN_UNREADABLE_RUNS_TO_ALARM} execuções seguidas do timer. A task do Neo (#15549) não lê este pedido: confira o arquivo e fixe à mão se for preciso.`,
+    });
+  });
+  let failed = false;
+  const delivered: string[] = [];
+  for (const f of findings) {
+    if (state.fingerprints.includes(f.fingerprint)) continue;
+    console.log(`${LOG_PREFIX} fixação do YouTube: ${f.subject}`);
+    if (dryRun) continue;
+    try {
+      const res = await notifyFn(
+        withEmailCredentialPreflight({ check: "youtube-pin", family: "evento", severity: "urgente", fingerprint: f.fingerprint, subject: f.subject, body: f.body }, notifyDeps),
+        notifyDeps,
+      );
+      if (notifyEditorResultReachedEditor(res)) delivered.push(f.fingerprint);
+      else {
+        const why = res.issue?.action === "failed" ? `issue: ${res.issue.error ?? "?"}` : res.emailError ? `e-mail: ${res.emailError}` : "não chegou ao editor";
+        console.error(`${LOG_PREFIX} alarme da fixação não entregue (${f.fingerprint}): ${why}; tenta na próxima execução`);
+        failed = true;
+      }
+    } catch (e) {
+      console.error(`${LOG_PREFIX} alarme da fixação não saiu (${f.fingerprint}): ${e instanceof Error ? e.message : String(e)}`);
+      failed = true;
+    }
+  }
+  const unreadableChanged = queue.unreadable.join("\n") !== state.unreadable_seen.join("\n");
+  if (!dryRun && isAlarmHost && opts.dataBackend !== "gdrive-unreachable" && (delivered.length || unreadableChanged)) {
+    try {
+      writeFileAtomic(alarmedPath, nextYouTubePinStaleAlarmed(state, delivered, queue.unreadable));
+    } catch (e) {
+      console.error(`${LOG_PREFIX} ${alarmedPath} não gravado (${e instanceof Error ? e.message : String(e)}); os alarmes da fixação podem repetir`);
+    }
+  } else if (!dryRun && !isAlarmHost && delivered.length) {
+    console.error(`${LOG_PREFIX} fora do 300: ${YT_PIN_STALE_ALARMED_FILE} não gravado (escritor único é o 300); o 300 pode repetir estes alarmes`);
+  }
+  return failed ? 1 : 0;
+}
+
+/**
+ * #15549: roda os cortes e, aconteça o que acontecer neles (config ilegível,
+ * R2, deps que lançam), a rede de segurança da fixação. A exceção dos cortes
+ * sobe depois da checagem.
+ */
+export async function withYouTubePinStaleCheck(run: () => Promise<number>, pinCheck: () => Promise<number>): Promise<number> {
+  let exit = 0;
+  let crash: { error: unknown } | null = null;
+  try {
+    exit = await run();
+  } catch (e) {
+    crash = { error: e };
+  }
+  let pin = 1;
+  try {
+    pin = await pinCheck();
+  } catch (e) {
+    console.error(`${LOG_PREFIX} rede de segurança da fixação falhou: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (crash) throw crash.error;
+  return Math.max(exit, pin);
+}
+
 async function runCortes(dirs: string[], cortesDir: string, dryRun: boolean): Promise<number> {
+  // #15549: a rede de segurança da fixação roda em toda execução, com ou sem corte, mesmo se os cortes lançarem.
+  const pinCheck = () =>
+    runYouTubePinStaleCheck(join(ROOT, YT_PIN_QUEUE_REL_DIR), new Date(), dryRun, { cwd: ROOT }, notifyEditor, { dataBackend: detectDataSyncBackend({ projectRoot: ROOT }) });
+  return withYouTubePinStaleCheck(() => runCortesOnly(dirs, cortesDir, dryRun), pinCheck);
+}
+
+async function runCortesOnly(dirs: string[], cortesDir: string, dryRun: boolean): Promise<number> {
   if (!dirs.length) {
     console.log(`${LOG_PREFIX} nenhum corte em ${cortesDir} — nada a fazer`);
     return 0;

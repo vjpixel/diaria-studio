@@ -129,10 +129,14 @@ describe("#15246 item 2: retry x desistir pelo erro estruturado, não pelo texto
   });
 });
 
-describe("#15246 item 3: sucesso vai por e-mail, sem issue por episódio", () => {
-  function fakeNoticeDeps(emailOk: boolean) {
-    const calls: { email: number; notify: Array<{ severity: string; body: string }> } = { email: 0, notify: [] };
+describe("#15246 item 3 / #15549: sucesso vira pedido de fixação, sem issue por episódio", () => {
+  function fakeNoticeDeps(emailOk: boolean, queueOk = true) {
+    const calls: { email: number; queue: number; notify: Array<{ severity: string; body: string }> } = { email: 0, queue: 0, notify: [] };
     const d: YouTubeCommentNoticeDeps = {
+      enqueuePin: async () => {
+        calls.queue++;
+        return queueOk ? { ok: true } : { ok: false, error: "data/ não montado" };
+      },
       sendEmail: async () => {
         calls.email++;
         return emailOk ? { ok: true } : { ok: false, error: "gmail fora" };
@@ -145,22 +149,33 @@ describe("#15246 item 3: sucesso vai por e-mail, sem issue por episódio", () =>
     return { d, calls };
   }
 
-  it("postado: aviso de fixar sai por e-mail e não abre issue", async () => {
+  it("postado: vira pedido na fila do Neo, sem e-mail e sem issue (#15549)", async () => {
     const notice = youtubeCommentNotice(job(), { outcome: "posted", commentId: "Ugx", attempts: 1 });
-    assert.equal(notice.channel, "email");
+    assert.equal(notice.channel, "pin");
     const { d, calls } = fakeNoticeDeps(true);
-    assert.deepEqual(await deliverYouTubeCommentNotice(notice, d), { via: "email" });
-    assert.equal(calls.email, 1);
+    assert.deepEqual(await deliverYouTubeCommentNotice(notice, d), { via: "fila", action: "created" });
+    assert.equal(calls.queue, 1);
+    assert.equal(calls.email, 0, "sucesso não manda e-mail ao editor");
     assert.equal(calls.notify.length, 0, "nenhuma issue de alarme no sucesso");
   });
 
-  it("e-mail do sucesso falhou: cai no alarme acao, dizendo que o e-mail não saiu", async () => {
+  it("pedido não gravado: o e-mail 'fixe à mão' sai com o motivo (#15549)", async () => {
+    const notice = youtubeCommentNotice(job(), { outcome: "posted", commentId: "Ugx", attempts: 1 });
+    const { d, calls } = fakeNoticeDeps(true, false);
+    const r = await deliverYouTubeCommentNotice(notice, d);
+    assert.deepEqual(r, { via: "email", queueError: "data/ não montado" });
+    assert.equal(calls.email, 1);
+    assert.equal(calls.notify.length, 0);
+  });
+
+  it("pedido não gravado e e-mail falhou: cai no alarme acao, dizendo os dois motivos", async () => {
     const notice = youtubeCommentNotice(job(), { outcome: "already", commentId: "Ugx", attempts: 1 });
-    const { d, calls } = fakeNoticeDeps(false);
+    const { d, calls } = fakeNoticeDeps(false, false);
     const r = await deliverYouTubeCommentNotice(notice, d);
     assert.equal(r.via, "alarme");
     assert.equal(calls.notify.length, 1);
     assert.equal(calls.notify[0].severity, "acao");
+    assert.match(calls.notify[0].body, /Pedido de fixação não gravado: data\/ não montado/);
     assert.match(calls.notify[0].body, /e-mail deste aviso não saiu: gmail fora/);
   });
 
@@ -170,6 +185,7 @@ describe("#15246 item 3: sucesso vai por e-mail, sem issue por episódio", () =>
     const { d, calls } = fakeNoticeDeps(true);
     await deliverYouTubeCommentNotice(notice, d);
     assert.equal(calls.email, 0);
+    assert.equal(calls.queue, 0, "falha da postagem nunca vira pedido de fixação");
     assert.deepEqual(calls.notify.map((n) => n.severity), ["urgente"]);
   });
 });

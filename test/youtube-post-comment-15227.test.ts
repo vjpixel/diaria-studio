@@ -89,9 +89,11 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.equal(r.commentId, "Ugx-novo");
     assert.equal(r.attempts, 3);
     assert.equal(calls.filter((c) => c.startsWith("POST") && c.includes("commentThreads")).length, 1, "um insert só");
-    assert.equal(r.notice.channel, "email");
+    // #15549: o sucesso vira pedido de fixação na fila do Neo; subject/body são o fallback.
+    assert.equal(r.notice.channel, "pin");
+    assert.deepEqual(r.notice.pin, { video_id: VIDEO, comment_id: "Ugx-novo", text: TEXT, source: "youtube-post-comment" });
     assert.match(r.notice.subject, /Fixar/);
-    assert.match(r.notice.body, /fixe pelo app/);
+    assert.match(r.notice.body, /Fixe à mão/);
     assert.match(r.notice.body, new RegExp(TEXT.replace(/[.?/]/g, "\\$&")));
   });
 
@@ -101,7 +103,8 @@ describe("#15227 runYouTubeCommentJob", () => {
     assert.equal(r.outcome, "already");
     assert.equal(r.commentId, "Ugx-velho");
     assert.ok(!calls.some((c) => c.startsWith("POST") && c.includes("commentThreads")), calls.join("\n"));
-    assert.equal(r.notice.channel, "email");
+    assert.equal(r.notice.channel, "pin");
+    assert.equal(r.notice.pin?.comment_id, "Ugx-velho");
   });
 
   it("vídeo que nunca fica público: desiste no fim da janela de 1 h com aviso URGENTE", async () => {
