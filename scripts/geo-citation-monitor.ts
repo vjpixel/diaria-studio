@@ -140,6 +140,7 @@ import {
   detectProviderDrop,
   detectProviderTotalFailure,
   detectPersistentQuotaProviders,
+  detectPersistentErrorKindProviders,
   detectSafeBackupConflictFiles,
   detectHighErrorRateProviders,
   errorRatePct,
@@ -152,6 +153,7 @@ import {
 } from "./lib/geo-citation-monitor.ts";
 import type { GeoCitationRecord } from "./lib/geo-citation-monitor.ts";
 import {
+  classifyCodexFailure,
   compareProvidersByQuestion,
   readCodexGeoConfig,
   runCodexGeoCitations,
@@ -348,6 +350,23 @@ export function readHistoryRecordsForPanel(
 }
 
 /**
+ * `errorKind` efetivo de um registro do `codex` lido do histórico (#14555):
+ * as falhas gravadas antes de `classifyCodexFailure` conhecer `"auth"` (os
+ * domingos 06 e 13/12/2026, 401 em 100% das consultas) ficaram como
+ * `"provider"`. Reclassifica só na LEITURA pelo texto do `error`, nunca
+ * reescreve o arquivo (mesma regra do #8341); os demais providers e
+ * registros passam intactos.
+ */
+export function effectiveCodexErrorKind(
+  r: Pick<GeoCitationRecord, "provider" | "error" | "errorKind">,
+): GeoCitationRecord["errorKind"] {
+  if (r.provider === CODEX_GEO_PROVIDER_ID && r.errorKind === "provider" && typeof r.error === "string") {
+    return classifyCodexFailure(r.error);
+  }
+  return r.errorKind;
+}
+
+/**
  * Lê `history.jsonl` do painel com os campos de erro que
  * `detectPersistentQuotaProviders` precisa (#13634). Mesma disciplina
  * fail-soft de `readHistoryRecordsForPanel`.
@@ -370,7 +389,7 @@ export function readHistoryErrorsForPanel(
       const r = JSON.parse(line) as Partial<GeoCitationRecord>;
       if (typeof r.date !== "string" || typeof r.provider !== "string") continue;
       if (normalizeHistoryPanel(r.panel) !== panel) continue;
-      out.push({ date: r.date, provider: r.provider, error: r.error, errorKind: r.errorKind });
+      out.push({ date: r.date, provider: r.provider, error: r.error, errorKind: effectiveCodexErrorKind({ provider: r.provider, error: r.error, errorKind: r.errorKind }) });
     } catch {
       continue;
     }
@@ -874,6 +893,30 @@ async function main(): Promise<number> {
         `${GEO_QUOTA_PERSISTENT_ROUNDS}+ rodadas seguidas (painel "${panel}"). Impacto: MEDIÇÃO CEGA nesse provider — ` +
         "as citações dele não estão sendo medidas e a série não diferencia 'não citou' de 'não mediu'. " +
         "Ação do editor: recarregar crédito/revisar o plano da conta (#13634).",
+    );
+    if (strict) quotaAlarmCode = 1;
+  }
+
+  // #14555: login ChatGPT do `codex` recusado (401/sessão expirada) em 100%
+  // das consultas há rodadas seguidas. Mesma classe da cota acima: medição
+  // cega que só volta com ação do editor, e o aviso de falha total por rodada
+  // deixou o teste em paralelo 2 domingos sem dado (06 e 13/12/2026). O
+  // histórico entra com `errorKind` reclassificado na leitura
+  // (`readHistoryErrorsForPanel` → `effectiveCodexErrorKind`).
+  const persistentAuth = detectPersistentErrorKindProviders(
+    [
+      ...priorErrorHistory,
+      ...records.map((r) => ({ date: r.date, provider: r.provider, error: r.error, errorKind: r.errorKind })),
+    ],
+    "auth",
+    GEO_QUOTA_PERSISTENT_ROUNDS,
+    records.map((r) => r.provider),
+  );
+  if (persistentAuth.length > 0) {
+    console.error(
+      `[geo-citation-monitor] ERRO: ${persistentAuth.join(", ")} com login recusado (401/sessão expirada) em 100% das consultas há ` +
+        `${GEO_QUOTA_PERSISTENT_ROUNDS}+ rodadas seguidas (painel "${panel}"). Impacto: MEDIÇÃO CEGA nesse provider. ` +
+        "Ação do editor: rodar `codex login` (conta ChatGPT, nunca API key) na máquina que roda a task (#14555).",
     );
     if (strict) quotaAlarmCode = 1;
   }
