@@ -68,7 +68,10 @@ async function main(): Promise<void> {
   // rodar parseArgsSimple pra eles não serem "engolidos" como valor de um
   // --key anterior (no parser local eles também nunca eram consumidos como
   // valor — o branch booleano rodava primeiro pra esses tokens).
-  const BOOL_FLAG_TOKENS = new Set(["--no-cache", "--no-require-keys", "--force-reupload"]);
+  // #15591: --respect-cascade adia as peças pending da cascata do gate (só
+  // receita M e passo 6.9 do gate da Etapa 4); sem ela o estado é ignorado.
+  const BOOL_FLAG_TOKENS = new Set(["--no-cache", "--no-require-keys", "--force-reupload", "--respect-cascade"]);
+  const respectCascade = argv.includes("--respect-cascade");
   const noCache = argv.includes("--no-cache");
   const noRequireKeys = argv.includes("--no-require-keys");
   const forceReupload = argv.includes("--force-reupload");
@@ -76,10 +79,11 @@ async function main(): Promise<void> {
   const editionDirArg = args["edition-dir"];
   if (typeof editionDirArg !== "string") {
     console.error(
-      "Uso: upload-images-public.ts --edition-dir <path> [--mode social|newsletter|all] [--target cloudflare] [--no-cache] [--force-reupload]\n" +
+      "Uso: upload-images-public.ts --edition-dir <path> [--mode social|newsletter|all] [--target cloudflare] [--no-cache] [--force-reupload] [--respect-cascade]\n" +
         "\n" +
         "Target: sempre 'cloudflare' (KV). O ramo Drive foi removido no #11414.\n" +
-        "--force-reupload: ignora cache md5/target e força re-upload (recovery após bytes locais mudarem).",
+        "--force-reupload: ignora cache md5/target e força re-upload (recovery após bytes locais mudarem).\n" +
+        "--respect-cascade: adia as imagens da cascata do gate da Etapa 4 ainda em geração (só receita M / passo 6.9, #15591).",
     );
     process.exit(1);
   }
@@ -102,7 +106,7 @@ async function main(): Promise<void> {
   }
   const target: UploadTarget | undefined = targetArg === "cloudflare" ? targetArg : undefined;
 
-  const result = await uploadPublicImages({ editionDir, mode, skipExisting, target, forceReupload });
+  const result = await uploadPublicImages({ editionDir, mode, skipExisting, target, forceReupload, respectCascade });
   console.log(JSON.stringify(result, null, 2));
 
   // #1275: validate cache completeness por default. Opt-out via --no-require-keys
