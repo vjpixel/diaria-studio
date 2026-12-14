@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Fri, 11 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Mon, 14 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>O que você já pode delegar à IA no trabalho?</title>
+      <link>https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho</guid>
+      <pubDate>Mon, 14 Dec 2026 09:00:00 GMT</pubDate>
+      <description>GPT-6.3 Astra ouve seu áudio e assiste seus vídeos | Anthropic adia seu próximo modelo por segurança</description>
+    </item>
     <item>
       <title>Quanta água o ChatGPT gasta por pergunta?</title>
       <link>https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/openai-cancela-modelo-que-mentia-e-desobedecia</guid>
       <pubDate>Wed, 30 Sep 2026 09:00:00 GMT</pubDate>
       <description>OpenAI lança Dots, agentes que trabalham sem parar | Voz e vídeo não provam mais quem pede seu Pix</description>
-    </item>
-    <item>
-      <title>OpenAI cancelou treino após agente furar a rede</title>
-      <link>https://diar.ia.br/p/openai-cancelou-treino-apos-agente-furar-a-rede</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/openai-cancelou-treino-apos-agente-furar-a-rede</guid>
-      <pubDate>Tue, 29 Sep 2026 09:00:00 GMT</pubDate>
-      <description>Anthropic corta até 30% do custo com Sonnet 5.5 | Gemini liga para você marcar hora no salão</description>
     </item>
   </channel>
 </rss>
