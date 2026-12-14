@@ -185,7 +185,7 @@ export function prepareCorteRun(input: {
     const kind: CorteRevocationKind = merged.changed.includes("video") || merged.changed.includes("videos") ? "content" : "plan";
     // #15354: só o vídeo próprio mudou → só caem os destinos cujo vídeo próprio é outro; o
     // `--video-for` de um destino não derruba o "pode publicar" dos demais (o Short do timer).
-    // Vídeo comum, texto, data ou horário mudados seguem derrubando todos.
+    // Texto, data ou horário mudados seguem derrubando todos.
     // #15607: o vídeo comum (`video`) trocado só derruba os destinos que o usam (sem vídeo próprio).
     const onlyVideoKeys = merged.changed.every((k) => k === "video" || k === "videos");
     let scope: string[] | undefined;
@@ -281,9 +281,11 @@ export function syncCorteAuthorizationWithContent(
   if (opts.rebaseCommonVideo && spec.publish_confirmed_content) {
     const kept = corteAuthorizedDestinations(spec);
     const own = spec.videos ?? {};
-    const commonSha = corteContentFingerprint(dir, spec).video_sha256;
+    const now = corteContentFingerprint(dir, spec);
+    const commonSha = now.video_sha256;
     if (kept && commonSha !== null && kept.every((d) => d in own)) {
-      spec = { ...spec, publish_confirmed_content: { ...spec.publish_confirmed_content, video_sha256: commonSha } };
+      // A capa do 1º frame regerada do vídeo comum também não é deles (cada um usa a capa do próprio vídeo).
+      spec = { ...spec, publish_confirmed_content: { ...spec.publish_confirmed_content, video_sha256: commonSha, cover_sha256: now.cover_sha256 } };
       writeFileAtomic(specPath, JSON.stringify(spec, null, 2) + "\n");
     }
   }
