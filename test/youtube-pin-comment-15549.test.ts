@@ -12,8 +12,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  YT_PIN_FAILED_NOTICE_GRACE_MS,
   YT_PIN_GIVE_UP_MS,
   YT_PIN_MAX_ATTEMPTS,
+  YT_PIN_MISSING_GRACE_MS,
   YT_PIN_STALE_ALARMED_FILE,
   YT_PIN_STALE_ALARM_MS,
   YT_PIN_STALE_HORIZON_MS,
@@ -235,6 +237,28 @@ describe("#15549 verificação pela API (order=relevance: o fixado vem 1º)", ()
     const down = await readYouTubePinCheck({ fetch: withStatus(503, "backend"), now: () => NOW }, creds, CHANNEL, req());
     assert.equal(!down.ok && down.permanent, false);
   });
+
+  it("#15571 exceção inesperada no refresh do token (não YouTubeUploadError) é transitória, não give-up imediato", async () => {
+    const creds = { clientId: "c", clientSecret: "s", refreshToken: "r" };
+    // Erro de rede no fetch o refresh já embrulha como YouTubeUploadError transitório;
+    // o caso aqui é a exceção que escapa DEPOIS do fetch (resposta que quebra ao ser lida).
+    const boom = async (url: string): Promise<Response> => {
+      if (url.includes("oauth2")) {
+        return {
+          get ok(): boolean {
+            throw new TypeError("bug inesperado");
+          },
+        } as unknown as Response;
+      }
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    };
+    const r = await readYouTubePinCheck({ fetch: boom, now: () => NOW }, creds, CHANNEL, req());
+    assert.equal(r.ok, false);
+    assert.equal(!r.ok && r.permanent, false);
+    // E o plano espera (o teto de 24 h decide), em vez de desistir.
+    const p = decideYouTubePin({ request: req(), check: null, checkError: !r.ok ? r.error : undefined, checkErrorPermanent: !r.ok ? r.permanent : undefined, now: NOW, channelId: CHANNEL });
+    assert.equal(p.action, "wait");
+  });
 });
 
 describe("#15549 plano do Neo", () => {
@@ -266,9 +290,17 @@ describe("#15549 plano do Neo", () => {
   it("API fora = wait; erro permanente, comentário sumido, teto de tentativas ou 24 h = give-up", () => {
     assert.equal(plan(req(), null, NOW, { checkError: "503" }).action, "wait");
     assert.equal(plan(req(), null, NOW, { checkError: "invalid_grant", checkErrorPermanent: true }).action, "give-up");
-    assert.equal(plan(req(), { kind: "missing" }).action, "give-up");
+    assert.equal(plan(req(), { kind: "missing" }, new Date(NOW.getTime() + YT_PIN_MISSING_GRACE_MS + 1)).action, "give-up");
     assert.equal(plan(req({ attempts: YT_PIN_MAX_ATTEMPTS }), ours).action, "give-up");
     assert.equal(plan(req(), ours, new Date(NOW.getTime() + YT_PIN_GIVE_UP_MS + 1)).action, "give-up");
+  });
+
+  it("#15571 comentário ainda não visível na API = wait enquanto o pedido tiver menos de 6 h", () => {
+    const fresh = plan(req(), { kind: "missing" });
+    assert.equal(fresh.action, "wait");
+    assert.match(fresh.reason, /ainda não aparece/);
+    assert.equal(plan(req(), { kind: "missing" }, new Date(NOW.getTime() + YT_PIN_MISSING_GRACE_MS - 1)).action, "wait");
+    assert.equal(plan(req(), { kind: "missing" }, new Date(NOW.getTime() + YT_PIN_MISSING_GRACE_MS + 1)).action, "give-up");
   });
 });
 
@@ -319,6 +351,17 @@ describe("#15549 rede de segurança no 300", () => {
       NOW,
     );
     assert.deepEqual(findings.map((f) => f.fingerprint), [`${VIDEO}:pin-stale`, "ccccccccccc:pin-failed"]);
+  });
+
+  it("#15571 failed sem e-mail só alarma com resolved_at mais velho que a folga (estado intermediário do CLI não vira alarme em dobro)", () => {
+    const at = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+    const failed = (id: string, resolvedAgo: number) =>
+      req({ video_id: id, requested_at: at(10 * H), status: "failed", failure_notice_delivered: false, last_reason: "login", resolved_at: at(resolvedAgo) });
+    const findings = staleYouTubePinRequests(
+      [failed("fffffffffff", 5 * 60_000), failed("ggggggggggg", YT_PIN_FAILED_NOTICE_GRACE_MS - 1), failed("hhhhhhhhhhh", YT_PIN_FAILED_NOTICE_GRACE_MS + 1)],
+      NOW,
+    );
+    assert.deepEqual(findings.map((f) => f.fingerprint), ["hhhhhhhhhhh:pin-failed"]);
   });
 
   type NotifyFn = Parameters<typeof runYouTubePinStaleCheck>[4];
