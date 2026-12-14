@@ -446,6 +446,18 @@ export interface UploadOptions {
    * Desligado, a capa `d{N}_carousel_cover` não sobe e sai do cache.
    */
   swipeIndicator?: boolean;
+  /**
+   * #15591: adia as chaves de peça `pending` da cascata do gate da Etapa 4
+   * (`_internal/stage4-cascade-status.json`, #15570). Opt-in: só a receita M
+   * e o passo 6.9 do gate passam (`--respect-cascade` no CLI). Sem ele (Etapa
+   * 5, pré-render da Etapa 4, recovery), o upload ignora o estado e sobe o
+   * arquivo do disco, como antes do #15583 — estado de cascata que sobrou
+   * nunca congela a arte publicada. Mesmo com ele, entrada mais velha que
+   * `CASCADE_PENDING_TTL_MS` é ignorada, com aviso.
+   */
+  respectCascade?: boolean;
+  /** #15591: seam do relógio usado no TTL da cascata (default `Date.now()`). */
+  nowMs?: number;
 }
 
 export interface UploadDeps {
@@ -564,18 +576,42 @@ export function assertCacheCompleteness(
  * da escrita: subir o arquivo nessa hora publica um JPEG pela metade no
  * preview. Só peças `pending` contam; `done`/`error` liberam o upload.
  *
- * Peça `image`: card 4:5, capa do carrossel (derivada do card) e o hero 2:1.
+ * Peça `image`: card 4:5, capa do carrossel (derivada do card) e o hero 2:1;
+ * no D1 também a cópia do hero com o convite do vídeo (`d1_play`, derivada do
+ * hero, #15591).
  * Peça `carousel`: os 4 slides sem foto (p1-p3 + cta).
+ *
+ * #15591: com `opts.nowMs`, entrada cujo `updated_at` é mais velho que
+ * `opts.ttlMs` (default `CASCADE_PENDING_TTL_MS`) ou ilegível não retém nada:
+ * é cascata que morreu sem `--mark` (sessão caiu, job em background morto), e
+ * segurá-la congelaria a arte antiga no cache para sempre. Sem `nowMs`, sem
+ * filtro de idade (forma pura usada nos testes do #15570).
  */
-export function cascadeHeldImageKeys(state: CascadeState | null): Map<string, "image" | "carousel"> {
+export const CASCADE_PENDING_TTL_MS = 15 * 60 * 1000;
+
+/** #15591: a entrada de cascata passou do TTL (ou tem `updated_at` ilegível)? */
+export function isStaleCascadeEntry(
+  entry: { updated_at: string },
+  nowMs: number,
+  ttlMs: number = CASCADE_PENDING_TTL_MS,
+): boolean {
+  const t = Date.parse(entry.updated_at);
+  return !Number.isFinite(t) || nowMs - t > ttlMs;
+}
+
+export function cascadeHeldImageKeys(
+  state: CascadeState | null,
+  opts: { nowMs?: number; ttlMs?: number } = {},
+): Map<string, "image" | "carousel"> {
   const held = new Map<string, "image" | "carousel">();
   if (!state) return held;
   for (const [highlight, entry] of Object.entries(state)) {
     if (!/^d[1-3]$/.test(highlight)) continue;
+    if (opts.nowMs !== undefined && isStaleCascadeEntry(entry, opts.nowMs, opts.ttlMs)) continue;
     if (entry.pieces.image === "pending") {
-      for (const key of [`${highlight}_4x5`, `${highlight}_carousel_cover`, hero2x1KeyFor(highlight)]) {
-        held.set(key, "image");
-      }
+      const keys = [`${highlight}_4x5`, `${highlight}_carousel_cover`, hero2x1KeyFor(highlight)];
+      if (highlight === "d1") keys.push(D1_PLAY_IMAGE_KEY);
+      for (const key of keys) held.set(key, "image");
     }
     if (entry.pieces.carousel === "pending") {
       for (const slot of ["p1", "p2", "p3", "cta"]) held.set(`${highlight}_carousel_${slot}`, "carousel");
@@ -671,6 +707,28 @@ export async function uploadPublicImages(
   }
   specs = imageSpecsFor(mode, editionDir, { useMelhorSlots });
 
+  // #15570/#15591: peças da cascata do gate ainda em geração — só quando o
+  // caller pede (receita M, passo 6.9). Calculado antes da cópia do hero com o
+  // convite (`d1_play`), que é derivada do hero e não pode ser gerada a partir
+  // de um hero pela metade.
+  const cascadeWarnings: string[] = [];
+  let held = new Map<string, "image" | "carousel">();
+  if (opts.respectCascade) {
+    const nowMs = opts.nowMs ?? Date.now();
+    const state = readCascadeStatus(resolve(editionDir, "_internal", "stage4-cascade-status.json"));
+    for (const [highlight, entry] of Object.entries(state ?? {})) {
+      const pending = Object.values(entry.pieces).some((s) => s === "pending");
+      if (pending && /^d[1-3]$/.test(highlight) && isStaleCascadeEntry(entry, nowMs)) {
+        cascadeWarnings.push(
+          `cascata do gate de ${highlight} com peça pending sem atualização desde ${entry.updated_at} ` +
+            `(mais de ${CASCADE_PENDING_TTL_MS / 60000} min) — estado sobrado ignorado, arquivos do disco sobem (#15591). ` +
+            `Limpar com "npx tsx scripts/stage4-cascade-status.ts --clear".`,
+        );
+      }
+    }
+    held = cascadeHeldImageKeys(state, { nowMs });
+  }
+
   // #11125: edição marcada como sem vídeo (`_internal/no-video.json`) — a
   // cópia com o convite não é gerada nem sobe, e a que sobrou de uma rodada
   // anterior (com o carimbo) sai do disco; a chave `d1_play` sai do cache logo
@@ -689,7 +747,7 @@ export async function uploadPublicImages(
   // antes do upload sempre que o hero mudou. Fail-soft: sem a cópia, a
   // newsletter usa o hero original SEM link pro vídeo/canal (#10995 —
   // `d1VideoHeroFields` devolve `{}`).
-  if (mode !== "social" && specs.some((s) => s.key === D1_PLAY_IMAGE_KEY)) {
+  if (mode !== "social" && specs.some((s) => s.key === D1_PLAY_IMAGE_KEY) && !held.has(D1_PLAY_IMAGE_KEY)) {
     const ensure =
       opts.ensureD1PlayImage ??
       (async (dir: string) => (await import("./diaria/d1-play-image.ts")).ensureD1PlayImage(dir));
@@ -733,8 +791,9 @@ export async function uploadPublicImages(
   // #15570: peça de cascata do gate ainda em geração — o arquivo pode estar
   // pela metade. Não sobe agora; o cache mantém a URL anterior (o preview
   // segue com a arte velha + badge "regenerando") e o próximo upload, depois
-  // do `--mark ... --state done`, pega o arquivo inteiro.
-  const held = cascadeHeldImageKeys(readCascadeStatus(resolve(editionDir, "_internal", "stage4-cascade-status.json")));
+  // do `--mark ... --state done`, pega o arquivo inteiro. Só com
+  // `respectCascade` (#15591; `held` vazio sem ele).
+  warnings.push(...cascadeWarnings);
   if (held.size > 0) {
     const deferred = specs.filter((s) => held.has(s.key));
     specs = specs.filter((s) => !held.has(s.key));

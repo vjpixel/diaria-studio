@@ -259,7 +259,7 @@ npx tsx scripts/embed-images-base64.ts --require-all-embedded --html {EDITION_DI
 Social (gen e upload só regeram o que mudou; upload adia peça pending da receita E, #15570):
 ```bash
 npx tsx scripts/gen-carousel-cards.ts --edition-dir {EDITION_DIR}/
-npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode social
+npx tsx scripts/upload-images-public.ts --edition-dir {EDITION_DIR}/ --mode social --respect-cascade
 npx tsx scripts/render-social-html.ts --md {EDITION_DIR}/03-social.md --out {EDITION_DIR}/_internal/social-preview.html --images {EDITION_DIR}/06-public-images.json
 npx tsx scripts/embed-images-base64.ts --require-all-embedded --html {EDITION_DIR}/_internal/social-preview.html --images {EDITION_DIR}/06-public-images.json --edition-dir {EDITION_DIR}/ --out {EDITION_DIR}/_internal/social-preview-embedded.html
 ```

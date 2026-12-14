@@ -56,6 +56,7 @@ describe("#15570: cascadeHeldImageKeys", () => {
         ["cover", "image"],
         ["d1_4x5", "image"],
         ["d1_carousel_cover", "image"],
+        ["d1_play", "image"], // #15591: cópia do hero com o convite é derivada do hero
         ["d2_carousel_cta", "carousel"],
         ["d2_carousel_p1", "carousel"],
         ["d2_carousel_p2", "carousel"],
@@ -79,6 +80,7 @@ describe("#15570: upload da receita M não sobe peça da cascata em geração", 
         editionDir: dir,
         mode: "social",
         swipeIndicator: false,
+        respectCascade: true, // #15591: adiamento é opt-in (receita M)
         uploaders: recordingUploader(uploaded),
       });
       assert.ok(!uploaded.some((k) => k.includes("04-d1-4x5")), `d1 4x5 subiu em geração: ${uploaded.join(",")}`);
@@ -99,6 +101,7 @@ describe("#15570: upload da receita M não sobe peça da cascata em geração", 
         editionDir: dir,
         mode: "social",
         swipeIndicator: false,
+        respectCascade: true, // #15591: adiamento é opt-in (receita M)
         uploaders: recordingUploader(uploaded),
       });
       assert.ok(uploaded.some((k) => k.includes("04-d1-4x5")), `d1 4x5 devia subir: ${uploaded.join(",")}`);
