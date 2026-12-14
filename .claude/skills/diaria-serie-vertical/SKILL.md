@@ -14,7 +14,7 @@ finais diferentes, e cada rede recebe a sua (#15310):
 |---|---|---|
 | `_Youtube_V{n}` | "o link tá nos comentários" | `youtube_shorts` |
 | `_Instagram_V{n}` | "Comenta {PALAVRA}" (automação de DM da @vjpixel: AULA, QUIZ…) | `instagram` |
-| `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`, `x`) |
+| `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`, `x`, `x_profile`, `tiktok`) |
 
 O repost da página diar.ia.br no LinkedIn (`linkedin_page_repost`) também é
 destino padrão desde a #15562, mas não tem vídeo nem legenda próprios: ele
@@ -157,6 +157,11 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
    - `x` (#15562): até 280 caracteres (contagem ponderada do X: URL conta
      23), com o CTA e a URL; o vídeo é a versão TikTok. Sai no @diariabr
      pela Buffer (Passo 4).
+   - `x_profile` (#15519): mesma regra do `x` (280 ponderados, CTA e URL),
+     para o @vjpixel (Passo 4).
+   - `tiktok` (#15519): sem URL (o TikTok não tem link clicável na legenda,
+     #13709) e sem "link na bio"; o CTA vai só em texto. Teto de 2.200
+     caracteres.
    - `linkedin_page_repost`: sem chave. O repost não tem texto próprio, e o
      `captions_missing` não o cobra.
 
@@ -271,6 +276,28 @@ cada vídeo, #11912) e:
   (registrar o motivo e postar à mão). Buffer recusou o vídeo: registrar o
   motivo e seguir, o X não bloqueia os outros destinos. Sem a confirmação
   ainda, o Passo 6 relata o X como agendado.
+- **X pessoal** (`x_profile`, @vjpixel, #15519): igual ao X acima, com o
+  `results[].buffer` do item `x_profile` (`text`, `dueAt`, `videoUrl`,
+  `thumbnailOffset`). Esse item não traz canal: o handle (`vjpixel`) está no
+  item do plano do dry-run e em `publishing.shorts.x_profile_handle`; resolver
+  o canal com `list_channels` da Buffer por ele. **Canal ausente (o editor
+  ainda não conectou o @vjpixel por OAuth): parar esse destino com erro
+  explícito no relatório**, nunca Chrome nem post manual, e seguir com os
+  demais. Registrar com `npx tsx scripts/publish-shorts.ts --corte {slug}
+  --mark x_profile=buffer:{id} --scheduled-at {dueAt} [--thumbnail-offset
+  {ms}]` e confirmar depois do horário como o X (`--corte {slug} --mark
+  x_profile={URL}`).
+- **TikTok** (@diar.ia.br, pela Buffer, #15519): mesmo `create_post` do X,
+  com o `results[].buffer` do item `tiktok` (`channelId`, `metadata.tiktok`
+  com `title` e `isAiGenerated: false`) e a versão TikTok do vídeo, como no
+  Passo B5b do reference (parágrafo "TikTok"). Registrar com `npx tsx
+  scripts/publish-shorts.ts --corte {slug} --mark tiktok=buffer:{id}
+  --scheduled-at {dueAt}`. Se a Buffer recusar, registrar
+  o motivo e seguir: o TikTok não bloqueia os outros destinos.
+- **Fila do plano free da Buffer:** antes dos `create_post`, conferir com
+  `list_posts` (agendados) a fila de cada canal (X, X pessoal, TikTok): o
+  plano free aceita até 10 posts agendados por canal. Fila cheia: relatar no
+  Passo 6 e postar quando abrir vaga, sem apagar post já agendado.
 
 Relatar "sai pelo timer do 300" para os destinos do timer, sem criar task
 one-shot. Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a
@@ -357,8 +384,10 @@ npx tsx scripts/video-publish-registry-status.ts --corte {slug}
 
 Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
-pendente), mais: comentário do YouTube a fixar no Studio, o X (agendado
-na Buffer até o `get_post` confirmar, Passo 4), o repost da página
+pendente), mais: comentário do YouTube a fixar no Studio, o X, o X pessoal
+e o TikTok (agendados na Buffer até o `get_post` confirmar, Passo 4; X
+pessoal sem canal: "x_profile: @vjpixel não conectado na Buffer"; fila
+cheia: o canal e o que ficou de fora), o repost da página
 (pendente do timer, junto com o perfil), `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
 exports já existem). O Instagram guiado agendado não tem URL antes do
@@ -376,7 +405,7 @@ versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
 `_internal/04-youtube-short-capa.first-frame.json`. Cada rede recebe o 1º
 frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
 (`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`).
-X e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
+X, X pessoal e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
 é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
 
 Premissa do YouTube: o 1º frame basta. O Short sobe sem a capa posta na
@@ -391,10 +420,6 @@ autorização).
 
 ## Fora do escopo
 
-- TikTok não está nos destinos padrão (X e o repost da página no LinkedIn
-  entraram na #15562). Para incluir, o editor pede e o `destinos` de
-  `vertical_por_rede` (ou da série) muda; o TikTok segue pela Buffer como o
-  X (Passo B5b do reference).
 - Capa própria: segue a regra do corte avulso (`gen-youtube-thumb.ts
   --short-cover`, `--cover` no Passo 2), e o `--cover` tem precedência sobre o
   1º frame (seção "Capa" acima).
