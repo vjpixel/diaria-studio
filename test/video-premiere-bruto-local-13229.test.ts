@@ -586,3 +586,23 @@ describe("#13229: main (saídas 0/2/3)", () => {
     assert.equal(await silent(e.base), 2, "XML de outra raiz: nenhum vídeo sob a pasta local");
   });
 });
+
+describe("#13229 — platform.config.json traz a pasta local do Mac (decisão de 14/12/2026)", () => {
+  const cfg = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8"));
+  const video = cfg.publishing.video;
+
+  it("premiere_bruto_root está preenchida, é absoluta e passa no validador único", () => {
+    const r = parsePremiereBrutoRoot(video.premiere_bruto_root);
+    assert.ok("ok" in r && r.ok, `valor recusado: ${JSON.stringify(r)}`);
+    assert.equal(premiereBrutoRootFrom(cfg), r.ok);
+  });
+
+  it("a pasta local não fica dentro do premiere_root nem do CloudStorage do Drive (checagem por texto; o script do Mac confere o realpath)", () => {
+    assert.equal(typeof video.premiere_root, "string", "premiere_root saiu do config");
+    const r = parsePremiereBrutoRoot(video.premiere_bruto_root);
+    assert.ok("ok" in r && r.ok);
+    assert.equal(r.ok.includes("/Library/CloudStorage/"), false, "a cópia local não pode morar no Drive");
+    assert.equal(isInsidePath(r.ok, video.premiere_root), false);
+    assert.equal(isInsidePath(video.premiere_root, r.ok), false);
+  });
+});
