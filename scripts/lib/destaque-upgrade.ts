@@ -301,6 +301,29 @@ export interface RepeatedDestaque {
 }
 
 /**
+ * Pure (#13883, #15689): fontes do cluster do artigo com `published_at`
+ * posterior a `latest` (YYYY-MM-DD, a publicação mais recente da URL),
+ * ignorando a própria URL. É o indício mecânico de fato novo, compartilhado
+ * pelo gate 1 (marcador) e pelo gate 4 (invariante).
+ */
+export function countNewerClusterSources(
+  article: Record<string, unknown>,
+  latest: string,
+  keyOf: (url: string) => string,
+  selfUrl: string,
+): number {
+  const cluster = Array.isArray(article.cluster_sources) ? article.cluster_sources : [];
+  let n = 0;
+  for (const cs of cluster) {
+    const c = cs as { url?: unknown; published_at?: unknown } | null;
+    if (typeof c?.published_at !== "string" || typeof c.url !== "string") continue;
+    if (keyOf(c.url) === keyOf(selfUrl)) continue;
+    if (c.published_at.slice(0, 10) > latest) n++;
+  }
+  return n;
+}
+
+/**
  * Pure (#13883): destaques aprovados cuja URL já saiu na janela de dedup.
  * `pastPublications` = chave de URL (a mesma `keyOf` aplicada aqui) →
  * publicações passadas. O marcador do dedup (`DESTAQUE_ONLY_FIELD`) separa o
@@ -322,15 +345,7 @@ export function findRepeatedDestaques(
     if (!pubs || pubs.length === 0) return;
     const origins = [...pubs].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     const art = ((h as { article?: unknown }).article ?? h) as Record<string, unknown>;
-    const latest = origins[0].date;
-    const cluster = Array.isArray(art.cluster_sources) ? art.cluster_sources : [];
-    let newerSources = 0;
-    for (const cs of cluster) {
-      const c = cs as { url?: unknown; published_at?: unknown } | null;
-      if (typeof c?.published_at !== "string" || typeof c.url !== "string") continue;
-      if (keyOf(c.url) === keyOf(url)) continue;
-      if (c.published_at.slice(0, 10) > latest) newerSources++;
-    }
+    const newerSources = countNewerClusterSources(art, origins[0].date, keyOf, url);
     const marker = art[DESTAQUE_ONLY_FIELD];
     out.push({
       position: idx + 1,

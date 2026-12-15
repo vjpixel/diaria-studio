@@ -45,7 +45,8 @@ import { roundFailureStreak, type OutcomeLike } from "./lib/source-runs.ts";
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
 import { apoiaSeUrlForCampaign, APOIO_UTM_CAMPAIGN_INTRO } from "./lib/canonical-urls.ts"; // #15715
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
-import { DESTAQUE_ONLY_FIELD, formatPastPublications, readDestaqueOnlyOrigin } from "./lib/destaque-upgrade.ts"; // #13883
+import { DESTAQUE_ONLY_FIELD, countNewerClusterSources, formatPastPublications, readDestaqueOnlyOrigin } from "./lib/destaque-upgrade.ts"; // #13883, #15689
+import { dedupUrlKey } from "./lib/url-utils.ts"; // #15689
 import { readSourceDownloads, readSourceReadability, type SourceDownloads } from "./lib/diaria/source-readability.ts"; // #13884
 import { isPaidHighlightArticle } from "./lib/diaria/paywall-section-policy.ts"; // #14790
 import { isPaywall } from "./lib/paywalls.ts"; // #14790
@@ -178,6 +179,18 @@ export function destaqueOnlyMarker(article: Article): string | null {
   if (typeof note !== "string" || !note) return null;
   const origins = readDestaqueOnlyOrigin(article);
   const where = origins.length > 0 ? `já saiu em ${formatPastPublications(origins)}` : "já saiu fora dos destaques na janela";
+  // #15689: o aviso do gate 4 (`destaque-repeated-past-edition`) já chega aqui,
+  // antes da escrita: sem fonte do cluster posterior à publicação, a troca
+  // depois de texto, imagem e carrossel prontos é cara. Só avisa: não bloqueia
+  // o upgrade nem mexe no score (decisão do editor, 15/12/2026).
+  if (origins.length > 0 && typeof article.url === "string") {
+    const latest = origins.map((p) => p.date).sort().pop() as string;
+    const newer = countNewerClusterSources(article as Record<string, unknown>, latest, dedupUrlKey, article.url);
+    if (newer === 0) {
+      return `⚠️🔁 (${where}; nenhuma fonte do cluster é posterior à publicação: se a notícia é a mesma, trocar o destaque agora, antes da escrita, #15689)`;
+    }
+    return `🔁 (${where}; ${newer} fonte(s) do cluster com data posterior: conferir se trazem fato novo, #13883)`;
+  }
   return `🔁 (${where}; só volta como destaque e com fato novo, #13883)`;
 }
 
