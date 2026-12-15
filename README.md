@@ -89,7 +89,7 @@ Etapa 1  Pesquisa     source-researcher ×N || discovery-searcher ×M || É IA? 
                       → 01-categorized.md [gate]
 
 Etapa 2  Escrita      writer-destaque ×3 || social-writer || social-curto
-                      → writer-pool + merge → humanizador ×2 → Clarice ×2
+                      → merge → writer-pool → humanizador ×2 → Clarice ×2
                       → 02-reviewed.md + 03-social.md [gate]
 
 Etapa 3  Imagens      É IA? + imagem por destaque (Gemini por padrão) + carrosséis
@@ -124,7 +124,7 @@ Outputs em `data/editions/{AAMMDD}/`. Scripts, subagentes e arquivos de cada eta
 | `linkedin-cron` | Fila de posts agendados (LinkedIn, Instagram e Threads) |
 | `kit-events`, `meta-leads` | Webhooks do Kit e do Meta Lead Ads |
 | `reativar` | Reativação de assinantes |
-| `draft` | Prévia HTML publicada (digest mensal e uploads avulsos) |
+| `draft` | HTML publicado: prévia social, relatório da edição e prévia do digest mensal |
 | `diaria-dashboard`, `brevo-dashboard` | Dashboards operacionais |
 | `infra-watchdog` | Vigia da infraestrutura |
 
@@ -162,7 +162,7 @@ CI automática em push/PR — ver [`.github/workflows/ci.yml`](./.github/workflo
 .github/
   workflows/                 # CI, checks de PR e deploy dos Workers
   pull_request_template.md
-.mcp.json                    # MCPs: clarice, kit, google-ads, doppler (Gmail é conector do claude.ai; Claude in Chrome, extensão)
+.mcp.json                    # MCPs: clarice, kit (declarado, não usado), google-ads, doppler (Gmail é conector do claude.ai; Claude in Chrome, extensão)
 context/                     # contexto dos agentes, lido sob demanda
   editorial-rules.md
   audience-profile.md        # gerado
