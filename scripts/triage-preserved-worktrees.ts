@@ -57,6 +57,7 @@ import {
   type WorktreeEntry,
 } from "./cleanup-merged-worktrees.ts";
 import {
+  buildPreservedSection,
   classifyForDiscard,
   DEFAULT_MIN_IDLE_MS,
   DEFAULT_RESCUE_LIMITS,
@@ -68,6 +69,7 @@ import {
   summarizePorcelainStatus,
   summarizePrState,
   untrackedOverLimit,
+  upsertPreservedSection,
   type PrSummary,
   type RescueLimits,
   type TriageDecision,
@@ -474,6 +476,84 @@ export function runTriage(args: Record<string, string>, repoRoot: string, deps: 
   }
   deps.log(`[triage-preserved-worktrees] descarte: ${removed} removido(s), ${failed} falha(s).`);
   return failed > 0 ? 1 : 0;
+}
+
+export interface ReportIo {
+  exists: (path: string) => boolean;
+  read: (path: string) => string;
+  write: (path: string, content: string) => void;
+}
+
+const realReportIo: ReportIo = {
+  exists: existsSync,
+  read: (p) => readFileSync(p, "utf8"),
+  write: (p, c) => writeFileSync(p, c, "utf8"),
+};
+
+/**
+ * #15651 — grava (ou substitui) a seção `## Worktrees preservados` no
+ * `report.md` da rodada. Fail-soft: nunca lança; devolve `ok: false` com o
+ * motivo para o chamador imprimir como aviso. Relatório ausente NÃO é criado:
+ * um `report.md` que só tem esta seção faria a rodada parecer ter gravado
+ * relatório (o runner da cadeia usa a existência dele como sinal, #10808).
+ */
+export function writePreservedSectionToReport(
+  reportPath: string,
+  triageOutput: string | null,
+  opts: { nowIso: string; warning?: string },
+  io: ReportIo = realReportIo,
+): { ok: boolean; message: string } {
+  try {
+    if (!io.exists(reportPath)) {
+      return { ok: false, message: `relatório ${reportPath} não existe; seção de preservados não gravada` };
+    }
+    const before = io.read(reportPath);
+    const after = upsertPreservedSection(before, buildPreservedSection(triageOutput, opts.nowIso, opts.warning));
+    if (after !== before) io.write(reportPath, after);
+    return { ok: true, message: `seção "Worktrees preservados" gravada em ${reportPath}` };
+  } catch (e) {
+    return { ok: false, message: `falha ao gravar a seção de preservados em ${reportPath}: ${(e as Error).message}` };
+  }
+}
+
+/**
+ * #15651 — a triagem somente leitura que o cleanup roda no fim (#15004) e,
+ * com `reportPath`, a gravação da seção no `report.md`. O que a triagem
+ * imprime continua indo para `deps.log`; a mesma saída alimenta a seção.
+ * Triagem que falha (exit ≠ 0) vira a linha de aviso da seção. Nunca lança;
+ * devolve o exit da triagem (a gravação do relatório não muda esse código).
+ */
+export function runTriageWithReport(
+  args: Record<string, string>,
+  repoRoot: string,
+  deps: TriageDeps,
+  reportPath: string | undefined,
+  io: ReportIo = realReportIo,
+): number {
+  const captured: string[] = [];
+  const tee: TriageDeps = { ...deps, log: (line) => { captured.push(line); deps.log(line); } };
+  let code: number;
+  let thrown: string | undefined;
+  try {
+    // Nunca descarte por aqui: o relatório é só da triagem somente leitura.
+    const { discard: _discard, ...readOnly } = args;
+    code = runTriage(readOnly, repoRoot, tee);
+  } catch (e) {
+    code = 2;
+    thrown = (e as Error).message;
+    deps.log(`[triage-preserved-worktrees] triagem lançou: ${thrown}`);
+  }
+  if (reportPath !== undefined) {
+    const warning = code === 0 ? undefined : `triagem dos preservados falhou (exit ${code}): ${thrown ?? (captured.join(" ").trim() || "sem mensagem")}`;
+    const r = writePreservedSectionToReport(
+      reportPath,
+      code === 0 ? captured.join("\n") : null,
+      { nowIso: new Date(deps.nowMs).toISOString(), warning },
+      io,
+    );
+    deps.log(r.ok ? `[triage-preserved-worktrees] ${r.message}.` : `[triage-preserved-worktrees] aviso: ${r.message}.`);
+  }
+  return code;
 }
 
 export function realTriageDeps(repoRoot: string): TriageDeps {
