@@ -5,9 +5,9 @@ Pipeline Claude Code fim-a-fim para produção da newsletter **[diar.ia.br](http
 ## Stack
 
 - **Runtime**: [Claude Code](https://claude.com/claude-code) CLI como orquestrador.
-- **Linguagem**: TypeScript + Node 22.18 ou superior.
-- **MCPs**: Clarice (revisão de PT-BR), Kit (newsletter), Gmail (inbox editorial e e-mail de teste), Claude in Chrome (publicação web), Google Ads e Doppler (opcionais). A Beehiiv é só arquivo histórico desde o #11225: a conta segue com posts, site, estatísticas e assinantes arquivados, mas não envia e o pipeline não depende dela.
-- **APIs**: Kit (newsletter), Brevo (edição diária para reativação e digest mensal), Google Gemini (imagens), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal).
+- **Linguagem**: TypeScript + Node 22.18 ou superior (recomendado: a versão do `.nvmrc`, a mesma da CI).
+- **MCPs**: Clarice (revisão de PT-BR), Gmail (inbox editorial e e-mail de teste), Claude in Chrome (publicação web), Google Ads e Doppler (opcionais). A Beehiiv é só arquivo histórico desde o #11225: a conta segue com posts, site, estatísticas e assinantes arquivados, mas não envia e o pipeline não depende dela.
+- **APIs**: Kit v4 (newsletter; o conector MCP do Kit não é usado, #15273), Brevo (edição diária para reativação e digest mensal), Google Gemini (imagens), Facebook Graph, Buffer (X e TikTok), YouTube (vídeos) e Google Drive (digest mensal e vídeo bruto).
 - **Cloudflare Workers**: site, páginas públicas, votação do "É IA?", fila de agendamento social e dashboards (ver [Workers](#workers)).
 - **CI**: GitHub Actions com typecheck, testes (em 4 shards) e smoke; cada Worker tem seu workflow de deploy.
 
@@ -35,7 +35,7 @@ A edição é sempre a do dia seguinte (D+1). Sequência de um dia normal, cada 
 
 A Etapa 5 não publica sem o link do vídeo no D1 (#12588). Em dia sem vídeo, rode `npx tsx scripts/set-d1-no-video.ts AAMMDD` e depois `/diaria-5-publicacao AAMMDD`.
 
-Se uma edição for interrompida, rode `/diaria-edicao` com a mesma data: ela retoma da etapa em que parou.
+Se a edição for interrompida nas Etapas 1 a 4, rode `/diaria-edicao` com a mesma data: ela retoma da etapa em que parou. Nas Etapas 5 e 6, retome com `/diaria-5-publicacao` ou `/diaria-6-agendamento`.
 
 ### Edição diária
 
@@ -50,7 +50,7 @@ Se uma edição for interrompida, rode `/diaria-edicao` com a mesma data: ela re
 | `/diaria-6-agendamento [AAMMDD]` | Etapa 6 isolada, para retomar o agendamento. |
 | `/diaria-video-roteiro [AAMMDD]` | Roteiro de fala do vídeo (horizontal + 2 verticais). |
 | `/diaria-video-montagem [AAMMDD]` | Transcrição, decupagem, checagem da fala, XML do Premiere e legendas. |
-| `/diaria-publica AAMMDD [--so horizontal\|vertical]` | Publica os vídeos e, entre eles, roda as Etapas 5 e 6. |
+| `/diaria-publica AAMMDD [--so horizontal\|vertical]` | Publica os vídeos e, entre eles, roda as Etapas 5 e 6. Aliases: `/diaria-publica-video`, `/diaria-youtube` (só horizontal) e `/diaria-shorts` (só vertical). |
 
 ### Semanais, mensais e anuais
 
@@ -89,13 +89,13 @@ Etapa 1  Pesquisa     source-researcher ×N || discovery-searcher ×M || É IA? 
                       → 01-categorized.md [gate]
 
 Etapa 2  Escrita      writer-destaque ×3 || social-writer || social-curto
-                      → merge → humanizador → Clarice
+                      → writer-pool + merge → humanizador ×2 → Clarice ×2
                       → 02-reviewed.md + 03-social.md [gate]
 
 Etapa 3  Imagens      É IA? + imagem por destaque (Gemini por padrão) + carrosséis
                       → 01-eia.md + 04-d{1,2,3}-2x1.jpg + cards 4x5 [gate]
 
-Etapa 4  Revisão      pré-render (HTML + imagens) → checagem de fatos
+Etapa 4  Revisão      pré-render (HTML + upload de imagens + close-poll) → checagem de fatos
                       → resumo consolidado [gate humano]
 
 Etapa 5  Publicação   rascunho do e-mail no Kit
@@ -124,7 +124,7 @@ Outputs em `data/editions/{AAMMDD}/`. Scripts, subagentes e arquivos de cada eta
 | `linkedin-cron` | Fila de posts agendados (LinkedIn, Instagram e Threads) |
 | `kit-events`, `meta-leads` | Webhooks do Kit e do Meta Lead Ads |
 | `reativar` | Reativação de assinantes |
-| `draft` | Prévia das edições |
+| `draft` | Prévia HTML publicada (digest mensal e uploads avulsos) |
 | `diaria-dashboard`, `brevo-dashboard` | Dashboards operacionais |
 | `infra-watchdog` | Vigia da infraestrutura |
 
