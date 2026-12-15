@@ -19,6 +19,8 @@ import { urlsMatch } from "../../url-utils.ts";
 import { readDestaqueCount } from "../stage-3.ts";
 import { hero2x1KeyFor, isDestaqueImagePresent } from "../../shared/public-image-keys.ts"; // #7399, extraído em #7596
 import { type PublicImagesJson } from "./_shared.ts";
+import { parseDestaques } from "../../destaques-parse.ts"; // #15705
+import { hashCardTitle, readCardTitleHashes } from "../../card-title-stamp.ts"; // #15705
 
 /**
  * `06-public-images.json` deve ter, pra cada destaque d1/d2/d3, uma URL
@@ -476,6 +478,65 @@ export function checkStarryNightDetected(editionDir: string): InvariantViolation
  * dura pra GERAÇÃO. Este check cobre o passo seguinte — UPLOAD — que pode
  * falhar independente da geração ter dado certo (rede, cache stale, etc).
  */
+/**
+ * #15705: o título do destaque está rasterizado no card 4:5 e na capa do
+ * carrossel. Editar o título em `02-reviewed.md` depois de gerar os cards
+ * deixa a arte com o título ANTIGO (261216: o editor só viu olhando o preview
+ * social). Compara o hash do título gravado por `generateCard`
+ * (`_internal/.card-title-hash.json`) com o título atual de `02-reviewed.md`.
+ *
+ * - divergência = error (a arte publicada diria outra coisa que a newsletter);
+ * - card no disco sem entrada no carimbo (edição anterior ao #15705) = warning,
+ *   "não sei" não bloqueia o gate.
+ * Premissa: o carimbo cobre só o título do próprio destaque; o tamanho de fonte
+ * compartilhado entre os cards (#5852) pode mudar com o título de outro, e isso
+ * fica de fora (o conserto de um título regera os cards de qualquer jeito).
+ */
+export function checkCardTitleStale(editionDir: string): InvariantViolation[] {
+  const reviewedPath = resolve(editionDir, "02-reviewed.md");
+  if (!existsSync(reviewedPath)) return [];
+  const destaques = parseDestaques(readFileSync(reviewedPath, "utf8"));
+  const stored = readCardTitleHashes(editionDir);
+  const violations: InvariantViolation[] = [];
+  const fix =
+    `Fix: "npx tsx scripts/gen-social-card-4x5.ts --edition-dir ${editionDir}" ` +
+    `(regera o card e a capa do carrossel), depois "npx tsx scripts/upload-images-public.ts --edition-dir ${editionDir}".`;
+  for (let i = 0; i < destaques.length; i++) {
+    const key = `d${i + 1}`;
+    const title = destaques[i].title ?? "";
+    const card = resolve(editionDir, `04-${key}-4x5.jpg`);
+    const cover = resolve(editionDir, `04-${key}-carousel-cover-4x5.jpg`);
+    if (!existsSync(card) && !existsSync(cover)) continue; // sem card, nada rasterizado
+    const carimbo = stored[key];
+    if (!carimbo) {
+      violations.push({
+        rule: "card-title-stale",
+        message:
+          `04-${key}-4x5.jpg existe mas _internal/.card-title-hash.json não tem entrada pra ${key}: ` +
+          `não dá pra verificar se o título gravado no card e na capa do carrossel é o ATUAL de 02-reviewed.md. ${fix}`,
+        source_issue: "#15705",
+        severity: "warning",
+        file: reviewedPath,
+      });
+      continue;
+    }
+    const atual = hashCardTitle(title);
+    if (carimbo !== atual) {
+      violations.push({
+        rule: "card-title-stale",
+        message:
+          `o card 4:5 e a capa do carrossel de ${key} foram gerados com outro título que o atual de ` +
+          `02-reviewed.md ("${title}", carimbo ${carimbo}, atual ${atual}); o título está rasterizado ` +
+          `na imagem e sairia velho nas redes. ${fix}`,
+        source_issue: "#15705",
+        severity: "error",
+        file: reviewedPath,
+      });
+    }
+  }
+  return violations;
+}
+
 export function checkCard4x5UploadMismatch(editionDir: string): InvariantViolation[] {
   const imagesPath = resolve(editionDir, "06-public-images.json");
   const destaqueCount = readDestaqueCount(editionDir);

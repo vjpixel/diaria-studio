@@ -86,6 +86,7 @@ import {
 } from "./stage-4/html.ts";
 import {
   checkCard4x5UploadMismatch,
+  checkCardTitleStale,
   checkCropReviewWarnings,
   checkImageContentFresh,
   checkPublicImagesPopulated,
@@ -597,6 +598,13 @@ export const STAGE_4_RULES: InvariantRule[] = [
     run: checkCard4x5UploadMismatch,
   },
   {
+    id: "card-title-stale",
+    description: "card 4:5 / capa do carrossel gerados com título diferente do atual em 02-reviewed.md — o título está rasterizado na imagem (#15705; warning sem carimbo)",
+    source_issue: "#15705",
+    stage: 4,
+    run: checkCardTitleStale,
+  },
+  {
     id: "carousel-cards-missing",
     description: "ausência TOTAL dos slides do carrossel diário (0 dos N×4) pra edição com texto de destaque — gen-carousel-cards.ts provavelmente nunca rodou (#6740)",
     source_issue: "#6740",
@@ -826,6 +834,7 @@ export {
   checkStarryNightDetected,
   checkBoxDivulgacaoAltMissing,
   checkCard4x5UploadMismatch,
+  checkCardTitleStale,
   checkCarouselCardsMissing,
   checkCarouselCardsStale,
   checkCarouselUploadIncomplete,

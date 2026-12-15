@@ -23,7 +23,7 @@ export async function swapUseMelhorPost(editionDir: string, url: string) {
   // Persistir antes das etapas derivadas: falha no render não pode apagar a pendência editorial.
   writeFileSync(resolve(editionDir, "_internal/use-melhor-refresh-pending.json"), JSON.stringify({ url: selected.state.item!.url }));
   console.log(
-    "Reescreva # Social ## um e # Curto ## um para a nova fonte; depois regenere carrossel e preview e rode refresh-use-melhor-post.ts --done. " +
+    "Reescreva # Social ## um e # Curto ## um para a nova fonte (tmps em _internal/03-social.tmp.md e 03-curto.tmp.md) e encaixe com `npx tsx scripts/splice-social-sections.ts --edition-dir <dir> --destaque um` (#15706); depois regenere carrossel e preview e rode refresh-use-melhor-post.ts --done. " +
       useMelhorUmShapeInstruction(selected.state.item, basename(resolve(editionDir))),
   );
   await assertBrandSerifAvailable("swap-use-melhor-post");
