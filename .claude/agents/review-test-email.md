@@ -300,7 +300,7 @@ Achados ao vivo documentados em `scripts/publish-newsletter-kit.ts`
 
 **Diferente do restante desta seção, isto não foi verificado ao vivo.** O
 K10 (`lint-test-email-link-tracking.ts`) tem um allowlist de artefatos
-conhecidos (`beehiiv_footer_artifact`, `bot_blocked` em domínios Beehiiv
+conhecidos (`kit_footer_artifact` para preferências, `beehiiv_footer_artifact`, `bot_blocked` em domínios Beehiiv
 específicos). O Kit reescreve os links no click tracking
 (`*.click.kit-mail3.com/...`, K6 item 7), mas o comportamento do HEAD nesse
 domínio não foi calibrado como o da Beehiiv em `link.diaria.beehiiv.com`.
@@ -308,7 +308,7 @@ Rodar o K10 normalmente, mas: se ele reportar `email:link_dead`/`link_redirect_c
 num domínio que não reconhece nenhum destino final esperado (nem o site de
 origem do link nem `diaria.beehiiv.com`), aplicar o guard de
 confirmação independente do K11 antes de reportar — a
-allowlist desse script foi calibrada só contra artefatos da Beehiiv, então
+allowlist desse script não cobre o tracking editorial do Kit, então
 um falso-positivo específico do Kit ainda não tem entrada nela. Se
 confirmar um padrão novo e reproduzível, registrar como achado (não editar
 a allowlist só por suspeita).
@@ -328,6 +328,13 @@ manual a cada edição. Antes de registrar qualquer issue:
 5. **Artefatos conhecidos de test-send (#3480/#3482):** link Amazon 404
    (bot-block) e `fonts.gstatic.com`/`fonts.googleapis.com` 404 (degradação
    cosmética de fonte). Não reportar.
+   **Rodapé Kit (#15629):** `preferences.kit-mail3.com` ("Update your profile")
+   também é artefato de test-send, tratado pelo K10 como `kit_footer_artifact`.
+   [O Kit documenta](https://help.kit.com/en/articles/4600311-subscriber-preferences-link)
+   que esses links são gerados no envio real e não funcionam em previews.
+   Não reportar esse host como `email:link_dead` nem terminar em
+   `issues_unfixable` por ele. A exceção não cobre `*.click.kit-mail3.com`
+   nem seus destinos editoriais, que continuam sujeitos ao K10/K11.
 6. **429 de QUALQUER domínio = anti-bot**, nunca link quebrado (#3941).
 7. **"Seção ausente" só depois de grep/lint estruturado confirmar** (K6
    item 6, K12) — nunca por impressão de leitura.
