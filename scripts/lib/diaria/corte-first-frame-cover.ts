@@ -189,6 +189,18 @@ function corteVideosByKey(dir: string, spec: Pick<CorteSpec, "video" | "videos">
   ];
 }
 
+/**
+ * #15668: a capa do corte (`SHORT_COVER_FILE`) está no modo 1º frame — o
+ * sidecar existe e a capa no disco é a gerada dele, ou foi apagada por ele
+ * (vídeo comum ausente). Nesse modo o destino com vídeo próprio usa a capa da
+ * própria versão, nunca esta. Capa manual (`--cover`, ou JPEG trocado à mão)
+ * vale para todos os destinos: `false`.
+ */
+export function corteDefaultCoverIsFirstFrame(dir: string): boolean {
+  const sidecar = readSidecar(dir);
+  return sidecar !== null && corteCoverOrigin(fileSha(join(dir, SHORT_COVER_FILE)), sidecar) !== "manual";
+}
+
 /** O `--cover` desta rodada torna a capa manual: o sidecar sai e nenhum 1º frame vale mais. */
 export function dropFirstFrameSidecar(dir: string, log: (line: string) => void): void {
   const p = join(dir, CORTE_FIRST_FRAME_SIDECAR);

@@ -1141,7 +1141,9 @@ export function corteVideosChangedDestinations(
  * OneDrive atrasada: alarme, nunca derrubada); `changed` quando o arquivo é
  * outro. `reason` em português, para o alarme e para a recusa do
  * `publish-shorts`. `destinations` (#15322) restringe o vídeo próprio por
- * destino aos que a execução publica; ausente/`null` confere todos.
+ * destino aos que a execução publica; ausente/`null` confere todos. Quando
+ * todos os `destinations` têm vídeo próprio (#15668), o vídeo comum não entra
+ * na comparação: nenhum deles o publica.
  */
 export type CorteContentCheck = { kind: "ok" } | { kind: "missing" | "changed"; reason: string };
 
@@ -1162,7 +1164,10 @@ export function corteContentCheck(
   const missingVideos = Object.keys(currentVideos).filter((k) => currentVideos[k] === null).sort();
   if (missingVideos.length) return { kind: "missing", reason: `vídeo do corte para ${missingVideos.join(", ")} ausente nesta máquina` };
   const changed: string[] = [];
-  if (approved.video_sha256 !== current.video_sha256) changed.push("o vídeo");
+  // #15668: destinos que TODOS têm vídeo próprio (no aprovado e agora) não publicam o vídeo comum:
+  // trocá-lo (outro --video, --from-drive, cópia que chegou depois do rebase) não muda o que eles sobem.
+  const allOwn = !!destinations?.length && destinations.every((d) => d in approvedVideos && d in currentVideos);
+  if (!allOwn && approved.video_sha256 !== current.video_sha256) changed.push("o vídeo");
   const videoDests = [...new Set([...Object.keys(approvedVideos), ...Object.keys(currentVideos)])].sort();
   const changedDests = videoDests.filter((k) => approvedVideos[k] !== currentVideos[k]);
   if (changedDests.length) changed.push(`o vídeo de ${changedDests.join(", ")}`);

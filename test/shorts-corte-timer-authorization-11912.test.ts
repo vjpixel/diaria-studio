@@ -478,7 +478,8 @@ describe("#11912: trocar vídeo ou capa depois do 'pode publicar' não herda a a
     // #14327: o download e o sync moram em run-drive.ts; o mainUnlocked chama a fase antes de ler o vídeo.
     const drive = MOD("run-drive");
     const download = drive.indexOf("await downloadDriveFileById(");
-    const sync = drive.indexOf("syncCorteAuthorizationWithContent(dir,");
+    // #15668: o sync pós-download passa pelo wrapper que rebaseia o vídeo comum.
+    const sync = drive.indexOf("syncCorteAfterDriveDownload(dir,");
     assert.ok(download > 0 && sync > download, `ordem na fase: download ${download} < sync ${sync}`);
     assert.match(drive.slice(sync - 80, sync), /if \(corte && !requireCorteAuth\) corte = $/);
     assert.match(drive.slice(sync), /^[^\n]*\n\s*return \{ corte \};/, "o corte reconferido volta ao mainUnlocked");

@@ -65,7 +65,20 @@ export async function fetchShortsVideoFromDrive(input: {
     // #13540/#13541: arquivo ainda subindo para o Drive — exit próprio, que os timers leem como espera.
     return e instanceof DriveDownloadEmptyError ? PUBLISH_SHORTS_DRIVE_NOT_READY_EXIT : 1;
   }
-  // #11912: outro arquivo no lugar do vídeo aprovado não herda o "pode publicar".
-  if (corte && !requireCorteAuth) corte = syncCorteAuthorizationWithContent(dir, new Date().toISOString(), { log: (l) => console.error(l), onRevoked: input.onRevoked });
+  if (corte && !requireCorteAuth) corte = syncCorteAfterDriveDownload(dir, new Date().toISOString(), { log: (l) => console.error(l), onRevoked: input.onRevoked });
   return { corte };
+}
+
+/**
+ * #11912: outro arquivo no lugar do vídeo aprovado não herda o "pode publicar".
+ * #15668: o `--from-drive` sempre grava o vídeo COMUM do corte; como o
+ * `--video` (#15607), só derruba os destinos que o usam e rebaseia a
+ * referência de quem tem vídeo próprio (antes derrubava todos em seguida).
+ */
+export function syncCorteAfterDriveDownload(
+  dir: string,
+  nowIso: string,
+  io: { log: (line: string) => void; onRevoked?: (r: CorteRevocation) => void },
+): CorteSpec {
+  return syncCorteAuthorizationWithContent(dir, nowIso, io, { rebaseCommonVideo: true });
 }
