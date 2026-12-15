@@ -121,6 +121,41 @@ describe("#13883 gate 1 mostra o upgrade", () => {
     assert.ok(urls.includes(`"${GEMINI}"`), `parser perdeu a URL: ${urls}`);
   });
 
+  it("#15689: sem fonte do cluster posterior, o gate 1 avisa antes da escrita (sem bloquear)", () => {
+    const base = {
+      url: GEMINI,
+      title: GEMINI_TITLE,
+      [DESTAQUE_ONLY_FIELD]: NOTE,
+      [DESTAQUE_ONLY_ORIGIN_FIELD]: [{ date: "2026-11-23", section: "RADAR" }],
+    };
+    const semNova = {
+      ...base,
+      cluster_sources: [{ url: "https://outro.com/a", published_at: "2026-11-22" }],
+    };
+    const m = destaqueOnlyMarker(semNova) ?? "";
+    assert.match(m, /^⚠️🔁 /);
+    assert.match(m, /nenhuma fonte do cluster é posterior/);
+    assert.match(m, /antes da escrita/);
+    // Sem cluster algum também conta como "sem fonte nova".
+    assert.match(destaqueOnlyMarker(base) ?? "", /^⚠️🔁 /);
+    // O parser do gate continua achando a URL.
+    const parsed = parseSections(`## Destaques\n\n${renderLine(semNova, true, false, 2)}\n`);
+    assert.ok(JSON.stringify(parsed).includes(`"${GEMINI}"`));
+  });
+
+  it("#15689: com fonte posterior, só o 🔁 informativo (sem ⚠️)", () => {
+    const art = {
+      url: GEMINI,
+      title: GEMINI_TITLE,
+      [DESTAQUE_ONLY_FIELD]: NOTE,
+      [DESTAQUE_ONLY_ORIGIN_FIELD]: [{ date: "2026-11-23", section: "RADAR" }],
+      cluster_sources: [{ url: "https://outro.com/b", published_at: "2026-11-24" }],
+    };
+    const m = destaqueOnlyMarker(art) ?? "";
+    assert.match(m, /^🔁 /);
+    assert.match(m, /1 fonte\(s\) do cluster com data posterior/);
+  });
+
   it("sem o campo de origem o marcador ainda aparece; sem marcador do dedup, nada", () => {
     assert.match(destaqueOnlyMarker({ url: GEMINI, [DESTAQUE_ONLY_FIELD]: NOTE }) ?? "", /fora dos destaques/);
     assert.equal(destaqueOnlyMarker({ url: GEMINI }), null);
