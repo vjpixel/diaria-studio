@@ -27,6 +27,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
+import { writeCardTitleHash } from "./card-title-stamp.ts"; // #15705
 import { COLORS, FONTS } from "./shared/design-tokens.ts";
 import { computeCarouselTitleFontSize } from "./weekly-carousel-font-size.ts";
 import { DAILY_CAROUSEL_BODY_SIZE } from "./daily-carousel-body-size.ts";
@@ -372,6 +373,9 @@ export async function generateCard(
     .composite([{ input: overlay(opts.swipeIndicator === true), top: 0, left: 0 }])
     .jpeg({ quality: 88 })
     .toFile(outOverlay);
+  // #15705: carimbo do título só no card DIÁRIO (sem outPath/kicker: o semanal,
+  // a anual e a mensal compõem cards que não são o d{N} da edição).
+  if (!opts.outPath && !kicker) writeCardTitleHash(editionDir, destaque, title);
   if (opts.carouselCover) {
     // #14893: capa do carrossel = o mesmo card, com o indicador de deslize.
     const coverPath = opts.carouselCover.outPath ?? resolve(editionDir, carouselSwipeCoverFilename(destaque, ratio));
