@@ -370,7 +370,11 @@ export function buildVerticalQueue(input: {
   const today = brtNow(input.now).aammdd;
   // #15649: cursor = o último horário ocupado (o autorizado, depois cada item da fila).
   const lastDate = input.lastAuthorizedDate && /^\d{6}$/.test(input.lastAuthorizedDate) ? input.lastAuthorizedDate : null;
-  let cursor: GradeSlot | null = input.startDate === undefined && lastDate ? { date: lastDate, at: input.lastAuthorizedAt ?? null } : null;
+  // #15656: com `--at` a grade vira `[at]` e vale "1 vertical por dia" (como o `resolveSlot` do plano
+  // de um vertical só): o dia do último autorizado conta inteiro, senão um `hhmm` anterior ao `--at`
+  // deixava o 1º item no mesmo dia.
+  const lastAt = input.at !== undefined ? null : input.lastAuthorizedAt ?? null;
+  let cursor: GradeSlot | null = input.startDate === undefined && lastDate ? { date: lastDate, at: lastAt } : null;
   let from = input.startDate ?? (lastDate && lastDate > today ? lastDate : today);
   const itens: FilaItem[] = [];
   for (const c of ordered) {

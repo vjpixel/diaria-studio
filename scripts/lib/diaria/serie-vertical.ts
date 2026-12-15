@@ -903,6 +903,8 @@ export function planCommandOutput(command: readonly string[], needsEditor: boole
 export interface SerieRegistroEntry {
   destination: string;
   status: string;
+  /** ID do post na plataforma (o par destino/ID do `06-shorts-replaced.json`, #15655). */
+  id?: string;
   at?: string;
   scheduled_at?: string | null;
   cancelled_at?: string;
@@ -914,6 +916,40 @@ export interface SerieEpisodioRegistro {
   slugs: string[];
   /** Entradas não canceladas de todos os slugs do episódio; `[]` = nenhum registro. */
   entries: SerieRegistroEntry[];
+  /**
+   * #15655: destinos que o timer do 300 publica no horário do corte, já
+   * autorizados ("pode publicar") e ainda sem registro (`serieTimerScheduledEntries`).
+   * Contam como agendados no `scheduled_at` do corte quando o destino não tem
+   * entrada em `entries`. Ausente = nenhum.
+   */
+  timer?: SerieRegistroEntry[];
+}
+
+/** #15655: o repost da página sai junto com o vídeo do perfil no timer do corte (#13733). */
+const SERIE_TIMER_REPOST_DESTINATION = "linkedin_page_repost";
+
+/**
+ * Pure (#15655): entradas "agendadas pelo timer" de um corte autorizado, no
+ * critério do `syncCorteAgendamento` (`scripts/publish-shorts/corte.ts`): os
+ * destinos autorizados (`corteAuthorizedDestinations`) que o timer do corte
+ * publica com a config atual (`timerDestinations`), mais o
+ * `linkedin_page_repost` autorizado quando o `linkedin_profile` sai pelo timer
+ * (vai junto, precisa da URN do vídeo do perfil). `scheduled_at` = o slot do
+ * corte. Sem autorização (`null`) ou sem `hhmm` válido = nenhuma.
+ */
+export function serieTimerScheduledEntries(input: {
+  authorized: readonly string[] | null;
+  timerDestinations: readonly string[];
+  date: string;
+  hhmm: string | null | undefined;
+}): SerieRegistroEntry[] {
+  if (!input.authorized?.length || !/^\d{6}$/.test(input.date) || !input.hhmm || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.hhmm)) return [];
+  const viaTimer = input.authorized.filter((d) => input.timerDestinations.includes(d));
+  if (viaTimer.includes("linkedin_profile") && input.authorized.includes(SERIE_TIMER_REPOST_DESTINATION) && !viaTimer.includes(SERIE_TIMER_REPOST_DESTINATION)) {
+    viaTimer.push(SERIE_TIMER_REPOST_DESTINATION);
+  }
+  const scheduled_at = brtSlotIso(input.date, input.hhmm);
+  return viaTimer.map((destination) => ({ destination, status: "timer_authorized", scheduled_at }));
 }
 
 export interface OrdemPorConta {
@@ -933,7 +969,7 @@ export function brtSlotIso(aammdd: string, hhmm: string): string {
  * Pure (#15649, decisão do editor de 15/12/2026): um episódio só sai numa
  * conta depois de os anteriores da série já estarem nela. Para cada destino do
  * plano, lista os episódios 1..N-1 que faltam nele (sem entrada não cancelada
- * no registro) e os que estão agendados nele para depois do horário planejado
+ * no registro nem timer autorizado, #15655) e os que estão agendados nele para depois do horário planejado
  * do N. Só alerta: o reagendamento (o horário vai para o atrasado mais antigo
  * e o novo sai depois) fica com o editor no gate.
  */
@@ -952,7 +988,10 @@ export function serieEpisodeOrderByAccount(input: {
     const faltando: number[] = [];
     const depois: number[] = [];
     for (let k = 1; k < input.episodio; k++) {
-      const hits = (byEp.get(k)?.entries ?? []).filter((e) => e.destination === destino && !e.cancelled_at);
+      const reg = byEp.get(k);
+      let hits = (reg?.entries ?? []).filter((e) => e.destination === destino && !e.cancelled_at);
+      // #15655: sem registro, o destino que o timer do corte já tem autorizado conta como agendado no slot do corte.
+      if (!hits.length) hits = (reg?.timer ?? []).filter((e) => e.destination === destino);
       if (!hits.length) {
         faltando.push(k);
         continue;

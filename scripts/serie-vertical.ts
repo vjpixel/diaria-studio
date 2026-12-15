@@ -47,7 +47,10 @@ import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openS
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, findUnknownFlags } from "./lib/cli-args.ts";
-import { validateCorteSlug } from "./lib/diaria/short-corte.ts";
+import { CORTE_SPEC_FILE, corteAuthorizedDestinations, validateCorteSlug, type CorteSpec } from "./lib/diaria/short-corte.ts";
+import { corteUnscheduledDestinations } from "./lib/diaria/corte-owner-watch.ts";
+import { loadShortsConfig } from "./lib/diaria/short-video.ts";
+import { listShortsRegistryFiles, readShortReplacements, type ShortReplacementRecord } from "./lib/diaria/shorts-published-store.ts";
 import {
   avulsoCorteSlug,
   captionsMissing,
@@ -66,6 +69,7 @@ import {
   brtSlotIso,
   serieEpisodeOfSlug,
   serieEpisodeOrderByAccount,
+  serieTimerScheduledEntries,
   type OrdemPorConta,
   type SerieEpisodePlan,
   type SerieEpisodioRegistro,
@@ -192,11 +196,16 @@ function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null
 }
 
 /**
- * #15649: registro (`_internal/06-shorts-published.json`) de cada episódio já
- * registrado da série em `data/cortes/`, unindo `{serie}-{k}` e `-v{M}`.
- * Registro ilegível vira aviso (o episódio conta como sem registro).
+ * #15649: registro de cada episódio já registrado da série em `data/cortes/`,
+ * unindo `{serie}-{k}` e `-v{M}`. #15655: lê todos os arquivos do registro
+ * (`06-shorts-published*.json`: o principal, os dos timers e as cópias), sem a
+ * entrada AGENDADA de um par destino/ID do `06-shorts-replaced.json` (como o
+ * `readShortsRegistry`), e junta os destinos que o timer do corte já tem
+ * autorizados (`serieTimerScheduledEntries`), que contam como agendados no
+ * slot do corte enquanto o timer não dispara. Arquivo ilegível vira aviso: o
+ * registro conta como ausente (o `corte.json`, como sem timer autorizado).
  */
-function episodeRegistries(cortesDir: string, preset: SeriePreset, avisos: string[]): SerieEpisodioRegistro[] {
+function episodeRegistries(cortesDir: string, preset: SeriePreset, avisos: string[], timerDestinations: readonly string[]): SerieEpisodioRegistro[] {
   if (!existsSync(cortesDir)) return [];
   const byEp = new Map<number, SerieEpisodioRegistro>();
   for (const d of readdirSync(cortesDir, { withFileTypes: true })) {
@@ -206,16 +215,41 @@ function episodeRegistries(cortesDir: string, preset: SeriePreset, avisos: strin
     const reg = byEp.get(k) ?? { episodio: k, slugs: [], entries: [] };
     reg.slugs.push(d.name);
     byEp.set(k, reg);
-    const file = join(cortesDir, d.name, "_internal", "06-shorts-published.json");
-    if (!existsSync(file)) continue;
-    try {
-      const j = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
-      if (!Array.isArray(j.entries)) throw new Error('sem lista "entries"');
-      for (const e of j.entries as SerieRegistroEntry[]) {
-        if (e && typeof e.destination === "string" && !e.cancelled_at) reg.entries.push(e);
+    const dir = join(cortesDir, d.name);
+    const specFile = join(dir, CORTE_SPEC_FILE);
+    if (existsSync(specFile)) {
+      try {
+        const j = JSON.parse(readFileSync(specFile, "utf8")) as Partial<CorteSpec>;
+        const timer = serieTimerScheduledEntries({
+          authorized: typeof j.publish_confirmed_at === "string" && Array.isArray(j.publish_confirmed_destinations) ? corteAuthorizedDestinations(j as CorteSpec) : null,
+          timerDestinations,
+          date: typeof j.date === "string" ? j.date : "",
+          hhmm: typeof j.hhmm === "string" ? j.hhmm : null,
+        });
+        if (timer.length) (reg.timer ??= []).push(...timer);
+      } catch (e) {
+        avisos.push(`ordem por conta (#15655): ${specFile} ilegível (${(e as Error).message}), o timer do episódio #${k} não conta`);
       }
+    }
+    let replaced: ShortReplacementRecord[];
+    try {
+      replaced = readShortReplacements(dir);
     } catch (e) {
-      avisos.push(`ordem por conta (#15649): ${file} ilegível (${(e as Error).message}), o episódio #${k} conta como sem registro`);
+      avisos.push(`ordem por conta (#15655): ${(e as Error).message}; o registro de ${d.name} conta como ausente`);
+      continue;
+    }
+    for (const file of listShortsRegistryFiles(dir)) {
+      try {
+        const j = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
+        if (!Array.isArray(j.entries)) throw new Error('sem lista "entries"');
+        for (const e of j.entries as SerieRegistroEntry[]) {
+          if (!e || typeof e.destination !== "string" || e.cancelled_at) continue;
+          if (e.status === "scheduled" && replaced.some((r) => r.destination === e.destination && r.id === e.id)) continue;
+          reg.entries.push(e);
+        }
+      } catch (e) {
+        avisos.push(`ordem por conta (#15649): ${file} ilegível (${(e as Error).message}), o episódio #${k} conta como sem esse registro`);
+      }
     }
   }
   return [...byEp.values()];
@@ -389,7 +423,8 @@ async function main(argv: string[]): Promise<number> {
       episodio: (plan as SerieEpisodePlan).episodio,
       destinos: cfg!.destinos,
       plannedAt: brtSlotIso(plan.date, plan.at),
-      anteriores: episodeRegistries(cortesDir, preset, plan.avisos),
+      // #15655: os destinos que o timer do corte publica (o mesmo `enabled` do timer); timer desligado = nenhum.
+      anteriores: episodeRegistries(cortesDir, preset, plan.avisos, loadShortsConfig(config).corteViaTimer ? corteUnscheduledDestinations(config) : []),
     });
     ordemPorConta = ordem.contas;
     plan.avisos.push(...ordem.avisos);
