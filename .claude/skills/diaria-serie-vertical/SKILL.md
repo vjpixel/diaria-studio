@@ -367,9 +367,10 @@ o caso normal: o `linkedin_profile` sai pelo timer do 300 depois do horário.
 5. Sem a URN ainda, criar a task one-shot no Neo, onde está o Chrome logado
    (mesmo MCP `scheduled-tasks` da capa do YouTube, seção "Capa"):
    `create_scheduled_task` com `taskId: "diaria-linkedin-collab-{slug}"`,
-   `description: "Collab da diar.ia.br no post do LinkedIn do corte {slug}"`,
-   `fireAt` = horário do corte + 90 min (o timer do 300 roda de hora em hora),
-   em ISO com `-03:00`, e este `prompt`, com os valores trocados:
+   `description: "Collab da diar.ia.br no post do LinkedIn do corte {slug},
+   tentativa 1"`, `fireAt` = horário do corte + 90 min (o timer do 300 roda
+   de hora em hora), em ISO com `-03:00`, e este `prompt`, com os valores
+   trocados e `{N}` = 1:
 
    ```text
    Collab da página diar.ia.br no post do LinkedIn do corte {slug} da
@@ -377,11 +378,13 @@ o caso normal: o `linkedin_profile` sai pelo timer do 300 depois do horário.
    C:/Users/vjpix/Projects/diaria-studio, ler o "Passo 4b" de
    .claude/skills/diaria-serie-vertical/SKILL.md e rodar os passos 1 a 4
    para o corte {slug}, com o Claude in Chrome logado no perfil do editor.
-   Nunca repostar nem publicar nada além da collab. Sem a entrada
-   linkedin_profile no registro: se o relógio estiver antes de
-   {horário + 4 h}, criar de novo esta task (taskId
-   diaria-linkedin-collab-{slug}-r2, -r3..., fireAt daqui a 60 min) e
-   encerrar; depois disso, encerrar com a collab pendente no resumo, citando
+   Nunca repostar nem publicar nada além da collab. Esta é a tentativa {N}
+   (a 1ª task é N=1, taskId sem sufixo). Sem a entrada linkedin_profile no
+   registro: se o relógio estiver antes de {horário + 4 h}, criar de novo
+   esta task (create_scheduled_task, taskId
+   diaria-linkedin-collab-{slug}-r{N+1}, description "Collab da diar.ia.br
+   no post do LinkedIn do corte {slug}, tentativa {N+1}", fireAt daqui a
+   60 min, este prompt com {N} trocado por {N+1}) e encerrar; depois disso, encerrar com a collab pendente no resumo, citando
    a task Diaria-Shorts-Cortes do 300. Resumo final: convite adicionado e
    aceite como página, separados, com o link do post.
    ```

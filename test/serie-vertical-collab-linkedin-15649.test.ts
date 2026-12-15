@@ -87,6 +87,10 @@ describe("#15649 skill /diaria-serie-vertical", () => {
     );
     assert.match(p4b, /video-publish-registry-status\.ts\s+--corte \{slug\}/);
     assert.match(p4b, /diaria-linkedin-collab-\{slug\}/);
+    assert.match(p4b, /diaria-linkedin-collab-\{slug\}-r\{N\+1\}/);
+    assert.match(p4b, /Esta é a tentativa \{N\}\s+\(a 1ª task é N=1, taskId sem sufixo\)/);
+    assert.match(p4b, /este prompt com \{N\} trocado por \{N\+1\}/);
+    assert.match(p4b, /corte \{slug\},\s+tentativa 1"/);
     assert.match(p4b, /Nunca repostar/);
   });
 

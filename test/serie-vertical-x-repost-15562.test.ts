@@ -5,10 +5,15 @@
  * (@diariabr, pela Buffer) e no repost da página diar.ia.br no LinkedIn. Nos
  * episódios 3 e 4 da "IA em 1 minuto" (14 e 15/12/2026) os dois entraram à
  * mão, e a legenda do X, acrescentada depois do `--publish`, derrubou o "pode
- * publicar" do corte inteiro. Trava: os dois nos `destinos` padrão (e nas
+ * publicar" do corte inteiro. Trava: o X nos `destinos` padrão (e nas
  * séries, que herdam), o `captions_missing` cobrando a legenda `x` antes do
- * gate e nunca o repost (que não tem texto), o comando do plano com os dois no
+ * gate e nunca o repost (que não tem texto), o comando do plano com o X no
  * `--only` e o repost fora do `--video-for`.
+ *
+ * #15649 (decisão do editor de 15/12/2026): o repost da página saiu dos
+ * destinos da série (a página entra como colaboradora do post do perfil, Passo
+ * 4b da skill). As asserções do repost aqui passam a exigir a AUSÊNCIA dele nos
+ * destinos, no `--only` e no Passo 4.
  *
  * #15563: o Passo 5 (Instagram guiado no instagram.com) põe os colaboradores
  * antes da legenda, termina a legenda com espaço e confere o texto final.
