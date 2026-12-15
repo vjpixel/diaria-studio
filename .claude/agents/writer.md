@@ -42,17 +42,7 @@ Regras canônicas que NUNCA podem ser violadas. Se o output ferir uma destas, re
 ## Processo
 
 1. Ler os 4 arquivos de contexto acima.
-1b. **Linha de cobertura** — primeira linha do draft (#592, #609):
-   - Ler `{edition_dir}/_internal/01-approved.json` e extrair `coverage.line` (campo string pronto pra colar — gerado pelo `apply-gate-edits.ts`).
-   - Escrever como primeira linha do draft (antes de DESTAQUE 1):
-     ```
-     {coverage.line}
-
-     ---
-
-     ```
-   - Formato esperado: `Para esta edição, eu (o editor) enviei X submissões e a diar.ia.br encontrou outros Y artigos. Selecionamos os Z mais relevantes para as pessoas que assinam a newsletter.`
-   - Se `coverage` ausente do approved.json (regen retroativa, edição antiga), fallback: ler totalSelected do approved e emitir formato com `???` no lugar de Y. **Não inventar** números.
+1b. **Sem texto de abertura (#15721):** o draft começa direto em DESTAQUE 1. A nota do dia é escrita pelo editor no gate da Etapa 4; nunca escrever uma por ele.
 2. Para cada um dos 3 destaques (d1, d2, d3), compor:
    - **Header em negrito** (#590): formato `**DESTAQUE N | EMOJI CATEGORIA**` (linha completa em bold).
    - **Label editorial específico** para `[CATEGORIA]` no cabeçalho. Nunca usar o genérico `NOTÍCIA` — escolher um que descreva o ângulo real: `PESQUISA`, `LANÇAMENTO`, `MERCADO`, `CONCEITO`, `FERRAMENTA`, `PRODUTO`, `TENDÊNCIA`, `INDÚSTRIA`, `CULTURA`, `BRASIL`, `OPINIÃO`, `DADOS`, `REGULAÇÃO`, ou criar um novo se nenhum se encaixar.

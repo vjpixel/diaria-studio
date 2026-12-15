@@ -250,10 +250,13 @@ describe("stitchNewsletter (#1463)", () => {
       assert.match(result, /body2/);
       // Ordem canonical (#2546, VÍDEO/RADAR trocados em #3100, VÍDEO subiu pra
       // antes de LANÇAMENTOS em #3820, USE MELHOR > LANÇAMENTOS > É IA? em
-      // #6323): coverage > D1 > D2 > D3 >
+      // #6323): D1 > D2 > D3 >
       // USE MELHOR > LANÇAMENTOS > É IA? > VÍDEO > RADAR > ERRO > SORTEIO > PARA ENCERRAR
       // RADAR mergea radar + radar em uma só seção (papers + notícias).
-      assert.match(result, /enviei 5 e a Diar\.ia 100/);
+      // #15721: sem texto fixo de abertura; a contagem fica só no approved.json.
+      assert.doesNotMatch(result, /enviei 5 e a Diar\.ia 100/);
+      assert.doesNotMatch(result, /considere apoiar o projeto|Olá! Eu sou/);
+      assert.match(result, /^\*\*DESTAQUE 1/, "a edição começa direto no D1, nunca em `---`");
       const d2Pos = result.indexOf("DESTAQUE 2");
       const eiaPos = result.indexOf("É IA?");
       const d3Pos = result.indexOf("DESTAQUE 3");
@@ -1345,20 +1348,16 @@ describe("#4274 — boxes_divulgacao config-driven (slot0, introdução)", () =>
   it("idempotência: box já presente na região de intro não é duplo-injetado", () => {
     const { dir, internalDir, cleanup } = setupEdition();
     try {
-      // Simula um bloco de box já presente na região de intro (fundido na
-      // própria coverage line pra fim de fixture) — mesma técnica das
-      // demais idempotências deste arquivo (glue direto no draft/coverage).
+      // Simula um bloco de box já presente na região de intro (colado antes
+      // do header no draft do D1) — mesma técnica das demais idempotências
+      // deste arquivo (glue direto no draft).
       // #4338: precisa carregar o marcador sentinel — sem ele,
       // `extractBoxDivulgacao0` (agora detecção por marcador explícito, não
       // mais por posição) não reconheceria esse bloco como box0 "já
       // presente" e o slot0 configurado seria injetado por cima.
       writeFileSync(
-        join(internalDir, "01-approved-capped.json"),
-        JSON.stringify({
-          coverage: {
-            line: `Para esta edição, selecionamos 10 itens.\n\n---\n\n${BOX0_SENTINEL}\n🔧 Já presente: [x](https://link.example/x)`,
-          },
-        }),
+        join(internalDir, "02-d1-draft.md"),
+        `${BOX0_SENTINEL}\n🔧 Já presente: [x](https://link.example/x)\n\n---\n\n**DESTAQUE 1 | 🚀 LANÇAMENTO**\n\n[**T1**](https://e.com/d1)\n\nbody1`,
       );
       const out = stitchNewsletter(base(dir, internalDir, {
         boxesDivulgacao: { slot1: null, slot2: null, slot3: null, slot0: STABLE_SLOT1_FILE },

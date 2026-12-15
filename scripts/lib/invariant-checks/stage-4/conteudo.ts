@@ -15,6 +15,7 @@ import {
 import type { InvariantViolation } from "../types.ts";
 import { findHtmlEntityLeaks } from "../../decode-text-entities.ts"; // #14680
 import { readMarker } from "../../pipeline-state.ts";
+import { hasCoverageCountOpening } from "../../newsletter-parse.ts"; // #15721
 import { computeIntakeFingerprint } from "../../newsletter-intake-fingerprint.ts"; // #12188
 import { linkScoreBlocks, linkTitleBlocks } from "../../newsletter-intake-link-rules.ts"; // #12593
 import { lintIntroCount, countSelectedItems } from "../../newsletter-count.ts";
@@ -461,6 +462,23 @@ export function checkCaptureFailedSubmissionCount(editionDir: string): Invariant
     | { capture_failed?: boolean; capture_error?: string }
     | undefined;
   if (!details?.capture_failed) return [];
+  // #15721: sem a linha de cobertura, a contagem não chega ao leitor e nada
+  // mentiroso é publicado. A captura perdida segue visível, como aviso.
+  const mdPath = resolve(editionDir, "02-reviewed.md");
+  const md = existsSync(mdPath) ? readFileSync(mdPath, "utf8") : null;
+  if (md !== null && !hasCoverageCountOpening(md)) {
+    return [
+      {
+        rule: "capture-failed-submission-count",
+        message:
+          `Captura de newsletters (Stage 0 passo 0b-bis) falhou: ${details.capture_error ?? "motivo desconhecido"}. ` +
+          `A edição pode ter perdido links das newsletters. A contagem não aparece no e-mail, então não bloqueia.`,
+        source_issue: "#2878",
+        severity: "warning",
+        file: mdPath,
+      },
+    ];
+  }
   return [
     {
       rule: "capture-failed-submission-count",

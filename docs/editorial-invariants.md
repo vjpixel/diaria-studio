@@ -89,7 +89,7 @@ Cada regra é verificada por `check-invariants.ts` antes do gate humano de cada 
 | `box-divulgacao-raw-html` | box de divulgação (slot 0-3) do 02-reviewed.md com tag HTML crua (<p>, <a …) — o render escapa e o leitor vê as tags como texto (#12202) | #12202 |
 | `box-divulgacao-runtime-excluded` | slot de boxes_divulgacao aponta pra snippet runtime:false — injetaria conteúdo de doc/referência verbatim (#4504) | #4504 |
 | `box-selection-config-drift` | boxes_divulgacao.slotN trocado no config depois do stitch, sem efeito no render (#9253, warning-only) | #9253 |
-| `capture-failed-submission-count` | captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878) | #2878 |
+| `capture-failed-submission-count` | captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878); só aviso quando a edição não tem a linha (#15721) | #2878 |
 | `card-4x5-upload-missing` | card 4:5 existe no disco mas 06-public-images.json não tem a entry d{N}_4x5 (#4090, warning-only) | #4090 |
 | `card-title-stale` | card 4:5 / capa do carrossel gerados com título diferente do atual em 02-reviewed.md — o título está rasterizado na imagem (#15705; warning sem carimbo) | #15705 |
 | `carousel-cards-missing` | ausência TOTAL dos slides do carrossel diário (0 dos N×4) pra edição com texto de destaque — gen-carousel-cards.ts provavelmente nunca rodou (#6740) | #6740 |

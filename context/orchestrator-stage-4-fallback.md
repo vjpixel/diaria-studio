@@ -531,6 +531,23 @@ Tratar cada substituição D{N} ↔ item do pool como as 2 operações independe
 
 **Doc editável (#9964):** o último `apply` roda no ramo `sim` de §4d ("\"sim\" com doc editável") — inclusive no fast path do painel do Studio (#6444), que pula o loop do §4d; aqui só se CONFERE, mecanicamente: `npx tsx scripts/stage4-docs-sync.ts check --edition-dir {EDITION_DIR}` — exige `final_apply` (gravado só por `apply --final` sem conflito e apagado por qualquer apply posterior), nenhum `pending_conflict` e arquivos com o mesmo sha de logo depois do apply final. Exit 0 → seguir (sem doc ou sync desativado também saem 0). Exit ≠ 0 → **não escrever o sentinel**: rodar agora o ramo `sim` de §4d (atalho `read` → `--no-edits` quando o doc está intocado, senão export + `apply --final`, com os mesmos bloqueios) e conferir de novo — é o caminho do fast path do Studio, que chega aqui sem ter passado pelo §4d; o `reason` do JSON diz o que faltou (conflito pendente, apply final não rodou, arquivo mudou depois dele). Em `auto_approve` o §4b step 3b não cria doc e desliga o de uma sessão anterior (`disable`), então o `check` sai 0.
 
+## §4d nota do dia (#15721)
+
+A nota do dia substitui o texto fixo de abertura: 1 a 2 frases do editor, assinadas "Pixel", ligadas à edição (o que ele testou, achou ou discorda). Sem nota, a edição começa direto no DESTAQUE 1.
+
+**A cada apresentação:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`.
+- `note` preenchida: mostrar o texto em `{editor_note_line}`. Se for um texto antigo de edição em andamento, `note` vem `null` e o topo segue o antigo até gravar uma nota ou rodar `--remove`.
+- `note` `null`: `sem nota (a edição começa no D1)` e, abaixo, 2 ou 3 perguntas curtas tiradas dos destaques, que só o editor sabe responder. Ex.: "Você já usou o {produto do D1}?", "Concorda com {afirmação do D2}?". Encerrar com `responda "nota: ..."`. As perguntas saem só na 1ª apresentação; nas seguintes, só a linha do estado.
+
+**Ao receber `nota: ...`** (ou uma resposta às perguntas que seja claramente a nota):
+1. Limpar o ditado: pontuação, repetição, termo mal transcrito. **Nunca acrescentar fato, teste, experiência ou opinião que o editor não disse**, nem completar frase curta. Resposta seca ("sim, usei") não é nota: perguntar o que ele achou, uma vez só.
+2. Gravar o texto num arquivo temporário e rodar `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --text-file {arquivo}`. O script assina "Pixel" e recusa (exit 1, com o motivo) o que quebraria a edição. Nunca escrever a nota direto em `02-reviewed.md`: sem o marcador `<!-- nota -->` ela não sai no e-mail, e o lint `coverage-line-format` reprova.
+3. Re-renderizar (receita M) e voltar ao gate com o texto gravado. `nota` não é aprovação.
+
+Tirar a nota: `--remove` no lugar de `--text-file`, e re-renderizar.
+
+**Nunca segura o gate.** `sim` sem nota aprova sem nota; em `auto_approve` e na aprovação pelo painel do Studio não se pergunta. Nunca voltar ao texto antigo. O pedido de apoio fica no rodapé e nas caixas; a contagem de conteúdos fica só em `01-approved.json`.
+
 ## §4e — contagem da intro e revalidação do erro intencional: incidente (#12594, #7243)
 
 **Contagem da intro pelo conteúdo FINAL (#12594) — antes da revalidação abaixo, em TODA aprovação (`sim`, fast-path do painel do Studio #6444, `auto_approve`).** Corte ou troca de item no gate (Studio, doc editável, `ajustar`) muda a contagem depois do §4b; caso 261109: o editor cortou 13 → 10 itens e a intro seguiu dizendo 12. Rodar `npx tsx scripts/sync-intro-count.ts --md {EDITION_DIR}/02-reviewed.md`; com `"changed": true` no JSON, re-rodar o pré-render (`render-newsletter-html.ts` + `substitute-image-urls.ts`, comandos em §4c.6b) antes do sentinel, senão ele recusa por `newsletter-html-not-behind-reviewed`. Exit ≠ 0 = logar warn e seguir (o sentinel reprova pelo `intro-count-consistent` se a contagem ainda divergir). **Revalidação final do erro intencional, GATE-BLOCKING (#7243).** `check-invariants.ts --stage 4` (§4b step 5) rodou ANTES do editor ver o gate — qualquer edição feita depois (loop `ajustar` de §4d.1, edição via Studio seguida do fast-path do painel #6444 em §4d, que pula o resumo/loop inteiro) fica fora daquela checagem. Incidente real: edição 260902, o editor podou o RADAR (7→3 itens) dentro do gate e levou junto o item que carregava o erro intencional — nada acusou, e o reveal da 260903 ia publicar uma afirmação falsa. Re-rodar SÓ esta regra (mais barata que o conjunto inteiro) contra o `02-reviewed.md` como ele está agora, independente de qual caminho levou até aqui — **inclusive em `auto_approve = true`**, onde este passo roda do mesmo jeito, imediatamente após §4b, sem esperar gate nenhum:

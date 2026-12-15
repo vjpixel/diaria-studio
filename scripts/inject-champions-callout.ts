@@ -158,6 +158,10 @@ export function insertChampionsCallout(
         "precedência: callout existente vence (patrocínio ou outro motivo) — callout do sorteio NÃO injetado nesta edição.",
     };
   }
+  // #15721: sem abertura nem bloco TÍTULO, o arquivo começa direto no DESTAQUE 1.
+  if (/^\s*\*\*DESTAQUE/.test(reviewedText)) {
+    return { text: `**${calloutInner}**\n\n---\n\n${reviewedText.trimStart()}`, skippedReason: null };
+  }
   if (!SEP_BEFORE_DESTAQUE.test(reviewedText)) {
     return {
       text: null,

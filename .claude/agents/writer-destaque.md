@@ -156,11 +156,11 @@ Retorne JSON:
 
 ## Diferenças vs writer (parent)
 
-`writer` faz a newsletter **inteira** sequencialmente: cobertura + 3 destaques + É IA? + LANÇAMENTOS/RADAR + ERRO INTENCIONAL + ASSINE. Wall-clock ~30min em prod.
+`writer` faz a newsletter **inteira** sequencialmente: 3 destaques + É IA? + LANÇAMENTOS/RADAR + ERRO INTENCIONAL + ASSINE. Wall-clock ~30min em prod.
 
 `writer-destaque` faz **só 1 destaque**. 3 instâncias em paralelo cortam wall-clock pra ~10min (max do mais lento). Coordenador (writer ou orchestrator) faz merge:
 
-- Pré: cobertura line + extract destaques metadata
+- Pré: extract destaques metadata
 - Paralelo: 3× dispatch writer-destaque
 - Pós: stitch destaques + emit É IA? + sections (LANÇAMENTOS, RADAR — #1569) + ERRO INTENCIONAL (placeholder do writer; `render-erro-intencional.ts` substitui pós-Clarice com reveal da edição anterior, composto a partir da declaração de primeira pessoa que o EDITOR preencheu naquela edição — o writer nunca escreve o reveal) + SORTEIO + PARA ENCERRAR (blocos fixos — este último inclui, desde #3219, o parágrafo de apoio via Apoia.se + convite social, carregados de `data/snippets/encerramento-social-apoio.md` por `scripts/stitch-newsletter.ts`; nenhum writer-destaque escreve esse texto)
 

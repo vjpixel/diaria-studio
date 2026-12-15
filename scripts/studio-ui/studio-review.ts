@@ -669,7 +669,7 @@ function lintReviewed(md: string, rootDir: string, editionDir: string): LintRepo
     runCheck("why-matters-format", "'Por que isso importa' sem abertura 'Para [audiência],'", true, () => checkWhyMattersFormat(md)),
     runCheck("eai-section", "Seção É IA? presente", true, () => checkEaiSection(md)),
     runCheck("intro-count", "Intro bate com contagem real de itens (#743)", true, () => lintIntroCount(md)),
-    runCheck("coverage-line-format", "Linha de cobertura no formato canônico", true, () => checkCoverageLine(md)),
+    runCheck("coverage-line-format", "Abertura: nota do dia marcada ou nenhuma (#15721)", true, () => checkCoverageLine(md)),
     runCheck("destaque-min-chars", "Destaque acima do mínimo de chars", true, () => checkDestaqueMinChars(md)),
     runCheck("destaque-max-chars", "Destaque abaixo do máximo de chars", true, () => checkDestaqueMaxChars(md)),
     runCheck("section-item-format", "Itens de seção secundária no formato esperado", true, () => checkSectionItemFormat(md)),

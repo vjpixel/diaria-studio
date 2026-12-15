@@ -45,6 +45,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { resolveEditorEmail, readInboxLinkCountFromMarker, readSubmissionCountFromMarker, getTotalEditorSubmissions, countEditorSubmissions, countableCapturedNewsletters, loadApprovedSenderPredicate } from "./lib/inbox-stats.ts";
 import { countSelectedItems as sharedCountSelectedItems } from "./lib/newsletter-count.ts";
+import { hasCoverageCountOpening } from "./lib/newsletter-parse.ts"; // #15721
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
 
@@ -407,6 +408,12 @@ function main(): void {
   if (!existsSync(mdPath)) {
     console.error(`02-reviewed.md ausente em ${mdPath}`);
     process.exit(1);
+  }
+  // #15721: edição com nota do dia ou sem abertura não tem contagem a
+  // sincronizar. No-op de sucesso, inclusive em --check.
+  if (!hasCoverageCountOpening(readFileSync(mdPath, "utf8"))) {
+    console.log(JSON.stringify({ changed: false, skipped: "sem_linha_de_cobertura", mdPath }, null, 2));
+    process.exit(0);
   }
   if (!existsSync(poolPath)) {
     console.error(`tmp-articles-raw.json ausente em ${poolPath} — sem isso não dá pra calcular X/Y`);
