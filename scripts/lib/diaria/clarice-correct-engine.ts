@@ -448,7 +448,7 @@ export async function correctTextViaREST(
 
 /**
  * O endpoint pode envelopar a resposta de jeitos diferentes (paragraphs[].suggestions[],
- * results[], top-level array). Tenta achatar pra um array uniforme que valida
+ * results[], corrections[].corrections[], top-level array). Achata para um array que valida
  * via ClariceSuggestionsSchema.
  *
  * Exporta pra teste — caller normal usa `correctTextViaREST`.
@@ -462,6 +462,14 @@ function flatten(raw: unknown): unknown[] {
   if (Array.isArray(raw)) return raw;
   if (raw && typeof raw === "object") {
     const obj = raw as Record<string, unknown>;
+    // O contrato novo também envia suggestions: []; ler corrections primeiro.
+    if (Array.isArray(obj.corrections)) {
+      return obj.corrections.flatMap((group: unknown) => {
+        if (!group || typeof group !== "object") return [];
+        const corrections = (group as Record<string, unknown>).corrections;
+        return Array.isArray(corrections) ? corrections : [];
+      });
+    }
     if (Array.isArray(obj.suggestions)) return obj.suggestions;
     if (Array.isArray(obj.paragraphs)) {
       return (obj.paragraphs as Array<Record<string, unknown>>).flatMap((p) =>

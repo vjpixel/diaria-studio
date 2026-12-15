@@ -1,0 +1,46 @@
+{
+  "corrections": [
+    {
+      "corrections": [
+        {
+          "incorrect": "menino",
+          "length": 6,
+          "title": "Adicionar artigo definido",
+          "description": "Adição do artigo definido 'O' no início da frase para garantir a concordância e a estrutura gramatical correta.",
+          "offset": 0,
+          "paragraph_offset": 0,
+          "replacement": "O menino",
+          "label": "Correções",
+          "source": "gec",
+          "category": "correction"
+        },
+        {
+          "incorrect": "pra escola onten",
+          "length": 16,
+          "title": "Corrigir ortografia e norma culta",
+          "description": "A palavra 'pra' é uma forma coloquial, devendo-se usar 'para a', e 'onten' apresenta erro de grafia, devendo ser 'ontem'.",
+          "offset": 11,
+          "paragraph_offset": 0,
+          "replacement": "para a escola ontem.",
+          "label": "Correções",
+          "source": "gec",
+          "category": "correction"
+        }
+      ]
+    }
+  ],
+  "suggestions": [],
+  "tokens": {
+    "input": 5,
+    "output": 6,
+    "total": 11
+  },
+  "budget": {
+    "limit": 500,
+    "used": 0.3085959999999996,
+    "remaining": 499.691404,
+    "currency": "BRL",
+    "year": 2026,
+    "month": 12
+  }
+}
