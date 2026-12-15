@@ -102,3 +102,14 @@ describe("#15657 — os motivos de bloqueio por plataforma", () => {
     assert.equal(motivoValidationError("kit"), undefined);
   });
 });
+
+describe("#15657 — a skill /diaria-desbloqueia não ensina o motivo aposentado", () => {
+  it("a lista de --motivo do SKILL.md usa só motivos válidos", async () => {
+    const { readFileSync } = await import("node:fs");
+    const skill = readFileSync(new URL("../.claude/skills/diaria-desbloqueia/SKILL.md", import.meta.url), "utf8");
+    const linha = skill.split("\n").find((l) => l.includes("--motivo conta-de-terceiro"));
+    assert.ok(linha, "linha da lista de motivos de bloqueada não encontrada");
+    assert.doesNotMatch(linha, /--motivo [^`]*\|\s*plataforma\s*\|/, "lista ainda oferece `plataforma` como motivo");
+    assert.match(linha, /\| beehiiv \(/);
+  });
+});

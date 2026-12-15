@@ -317,7 +317,7 @@ classificada `overnight` e o `300` ia tentar executá-la e falhar.
 Comentar não basta: rotear.
 
 ```bash
-npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track bloqueada   --reason "{motivo do bloqueio-execucao já registrado na thread}"   # --motivo conta-de-terceiro | plataforma | kit | execucao — conforme a thread
+npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}" --track bloqueada   --reason "{motivo do bloqueio-execucao já registrado na thread}"   # --motivo conta-de-terceiro (qualquer plataforma ou conta de terceiro) | beehiiv (só a Beehiiv) | kit | execucao — conforme a thread; `plataforma` foi aposentado e é recusado (#15657)
 ```
 
 Se `dependenciasNaoResolvidas` no relatório não estiver vazio, o estado das
