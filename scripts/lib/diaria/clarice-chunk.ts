@@ -187,13 +187,27 @@ export function splitIntoChunks(text: string, maxChars = CLARICE_CHUNK_THRESHOLD
 }
 
 /**
+ * Posição de `from` no texto atual quando o `offset` da sugestão o confirma (#15677),
+ * senão `null`. O offset da Clarice é relativo ao texto do chunk enviado; depois de um
+ * apply que mudou o tamanho antes dele, o trecho não bate e a sugestão segue pulada.
+ */
+function anchorByOffset(text: string, s: ClariceChunkSuggestion): number | null {
+  const { offset, from } = s;
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) return null;
+  const length = typeof s.length === "number" ? s.length : from.length;
+  if (length !== from.length) return null;
+  return text.slice(offset, offset + length) === from ? offset : null;
+}
+
+/**
  * Aplica as sugestões do Clarice ao texto de UM chunk (chunk-local).
  *
  * Política de ambiguidade (fix #2606):
  *   - Uma sugestão `{from, to}` é aplicada somente se `from` aparece EXATAMENTE
  *     1× no estado ATUAL do texto do chunk (após sugestões anteriores do mesmo chunk).
  *   - Se `from` aparece 0× no chunk: skip ("from não encontrado").
- *   - Se `from` aparece 2+× no chunk: skip ("âncora ambígua").
+ *   - Se `from` aparece 2+× no chunk: usa `offset`/`length` da sugestão quando o trecho
+ *     naquela posição é exatamente `from` (#15677); sem offset válido: skip ("âncora ambígua").
  *   - Isso evita substituições globais indesejadas (ex: `"os"→""` aplicado em todo o texto).
  *
  * A aplicação é feita SOMENTE no `chunk.text` — não no texto completo. Isso elimina
@@ -249,6 +263,15 @@ export function applyChunkSuggestions(
     }
 
     if (count > 1) {
+      // Âncora ambígua: o formato novo da Clarice manda `offset`/`length` (#15677).
+      // Só vale se o trecho do offset, no estado ATUAL do chunk, é o próprio `from`;
+      // senão (offset ausente, deslocado por apply anterior, ou fora do texto) pula.
+      const pos = anchorByOffset(text, suggestion);
+      if (pos !== null) {
+        text = text.slice(0, pos) + to + text.slice(pos + from.length);
+        applied.push(suggestion);
+        continue;
+      }
       const reason = `âncora ambígua — "${from}" aparece ${count}× no chunk (pular para evitar replace global)`;
       log(`[clarice-chunk] SKIP: ${JSON.stringify(from)} → ${reason}`);
       skipped.push({ ...suggestion, reason });

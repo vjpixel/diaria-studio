@@ -90,7 +90,8 @@
  *
  * Input: JSON array de { thread_id, from, subject, date?, body? }.
  * Output JSON: { total, replies: CapturedReply[], automatedSubjectCount,
- *   possibleStaleAutomatedSubjects, droppedByToCount, droppedByToSenders, clariceReplies } (cada reply com `trivial`).
+ *   possibleStaleAutomatedSubjects, droppedByToCount, droppedByToSenders,
+ *   droppedByToRelevantCount, droppedByToRelevantSenders (#9167), clariceReplies } (cada reply com `trivial`).
  *
  * #15197: o `body` de cada item de `replies[]` sai REDUZIDO ao texto novo do
  * leitor (`compactReplyBody`: sem citação/assinatura, teto
@@ -142,6 +143,12 @@ import {
 import type { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DB_PATH as CLARICE_DB_DEFAULT, openClariceDbReadOnly } from "./lib/clarice-db.ts";
 import { resolveOptinEmail } from "./clarice-optin.ts";
+import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
+import {
+  DEFAULT_DB_PATH as DIARIA_SUBSCRIBERS_DB_DEFAULT,
+  findSubscriberIdsByEmail,
+  openDiariaSubscribersDbSafe,
+} from "./lib/diaria-subscribers-db.ts";
 
 export interface CapturedReply {
   message_id?: string;
@@ -843,6 +850,18 @@ export interface FilterResult {
    * `to` — pra o editor conferir no Gmail se alguma era assinante real. */
   droppedByToSenders: string[];
   /**
+   * #9167: dos `droppedByToCount`, quantas threads vieram de remetente
+   * RELEVANTE (assinante conhecido ou quem já apareceu em `replies[]` de
+   * edição anterior). É só esta contagem que sobe para o resumo do gate; o
+   * resto (`droppedByToCount - droppedByToRelevantCount`, tipicamente suporte
+   * de fornecedor endereçado à caixa pessoal) segue no stderr/log. Sem
+   * `isKnownSubscriber` nem `knownResponders` (ou com o lookup falhando), todo
+   * remetente conta como relevante: fail-open, o alerta aparece como antes.
+   */
+  droppedByToRelevantCount: number;
+  /** #9167: amostra (até `DROPPED_BY_TO_SAMPLE_MAX`, únicos) dos remetentes relevantes. */
+  droppedByToRelevantSenders: string[];
+  /**
    * #9792: quantas threads foram excluídas por já terem sido processadas numa
    * captura ANTERIOR (`opts.previouslyCaptured` — mesma `thread_id` + mesma
    * `date`). Usado pela 2ª passada de §0-replies no Stage 6 (replies que
@@ -919,6 +938,64 @@ function readCapturedFile(path: string): CapturedReply[] {
   return Array.isArray(parsed) ? parsed : Array.isArray(parsed?.threads) ? parsed.threads : [];
 }
 
+/**
+ * #9167: o remetente descartado pelo check de `to` merece o alerta do gate?
+ * Sim quando é assinante conhecido ou já apareceu em `replies[]` de edição
+ * anterior. Fail-open: sem nenhuma fonte, ou com o lookup lançando, vale
+ * `true` (o alerta aparece como antes do #9167, nunca some por falha).
+ */
+export function isRelevantDroppedSender(
+  email: string,
+  isKnownSubscriber?: (email: string) => boolean,
+  knownResponders?: Iterable<string>,
+): boolean {
+  if (!isKnownSubscriber && knownResponders === undefined) return true;
+  const keys = new Set([email, canonicalizeGmail(email)]);
+  if (knownResponders !== undefined) {
+    for (const r of knownResponders) {
+      if (keys.has(r.trim().toLowerCase())) return true;
+    }
+  }
+  if (isKnownSubscriber) {
+    try {
+      for (const k of keys) if (isKnownSubscriber(k)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * #9167: e-mails que já apareceram em `replies[]` de edições anteriores,
+ * refiltrando o `_internal/captured-replies.json` de cada edição (menos o do
+ * `skipPath`, a captura corrente). Fail-soft: arquivo ausente/ilegível não
+ * contribui (o lado seguro é subir menos "respondente anterior", e o
+ * assinante conhecido ainda cobre).
+ */
+export function collectPriorRespondentEmails(
+  editionsRoot: string,
+  campaignSubjects: Iterable<string>,
+  skipPath?: string,
+): string[] {
+  const subjects = [...campaignSubjects];
+  const out = new Set<string>();
+  for (const dir of enumerateEditionDirs(editionsRoot).values()) {
+    const path = join(dir, "_internal", "captured-replies.json");
+    if (!existsSync(path) || (skipPath && resolve(path) === resolve(skipPath))) continue;
+    try {
+      const { replies } = filterSubscriberReplies(readCapturedFile(path), { campaignSubjects: subjects });
+      for (const r of replies) {
+        const e = extractEmail(r.from ?? "");
+        if (e) out.add(e);
+      }
+    } catch {
+      // ilegível: ignora
+    }
+  }
+  return [...out];
+}
+
 export function filterSubscriberReplies(
   threads: CapturedReply[],
   opts: {
@@ -930,6 +1007,10 @@ export function filterSubscriberReplies(
     clariceDraftedKeys?: Iterable<string>;
     /** #15038: o remetente já tem `priority_optin` no store (`priorityOptinChecker`). */
     isClariceOptedIn?: (email: string) => boolean;
+    /** #9167: o e-mail é assinante conhecido (base da diária). Lançar = lookup falhou: fail-open. */
+    isKnownSubscriber?: (email: string) => boolean;
+    /** #9167: e-mails que já apareceram em `replies[]` de edição anterior. */
+    knownResponders?: Iterable<string>;
   } = {},
 ): FilterResult {
   const draftedKeys = new Set(opts.clariceDraftedKeys ?? []);
@@ -958,6 +1039,13 @@ export function filterSubscriberReplies(
   const baseCandidates = humanReplies.filter((t) => !isClariceNewsReply(t));
   const droppedByTo = baseCandidates.filter((t) => isDroppedByTo(t, campaignSubjects));
   const droppedByToSenders = [...new Set(droppedByTo.map((t) => extractEmail(t.from ?? "")))].slice(
+    0,
+    DROPPED_BY_TO_SAMPLE_MAX,
+  );
+  const relevantDropped = droppedByTo.filter((t) =>
+    isRelevantDroppedSender(extractEmail(t.from ?? ""), opts.isKnownSubscriber, opts.knownResponders),
+  );
+  const droppedByToRelevantSenders = [...new Set(relevantDropped.map((t) => extractEmail(t.from ?? "")))].slice(
     0,
     DROPPED_BY_TO_SAMPLE_MAX,
   );
@@ -991,6 +1079,8 @@ export function filterSubscriberReplies(
     possibleStaleAutomatedSubjects,
     droppedByToCount: droppedByTo.length,
     droppedByToSenders,
+    droppedByToRelevantCount: relevantDropped.length,
+    droppedByToRelevantSenders,
     alreadyProcessedCount,
     clariceReplies,
     clariceDraftReplies: selectClariceDraftReplies(clariceReplies),
@@ -1300,6 +1390,27 @@ function main(): void {
       );
     }
   }
+  // #9167: fontes do alerta de `droppedByTo`: assinante da base da diária e
+  // respondente anterior. Store ausente/ilegível: sem `isKnownSubscriber`, e o
+  // alerta segue como antes (fail-open). Checar a existência antes de abrir
+  // evita criar um store vazio que faria todo remetente parecer desconhecido.
+  let subscribersDb: DatabaseSync | null = null;
+  let isKnownSubscriber: ((email: string) => boolean) | undefined;
+  if (existsSync(DIARIA_SUBSCRIBERS_DB_DEFAULT)) {
+    subscribersDb = openDiariaSubscribersDbSafe();
+    if (subscribersDb) {
+      const sdb = subscribersDb;
+      isKnownSubscriber = (email) => findSubscriberIdsByEmail(sdb, email).length > 0;
+    }
+  }
+  if (!isKnownSubscriber) {
+    console.error("ℹ️  store de assinantes da diária indisponível — alerta de `to` fora dos domínios sem filtro de assinante (#9167).");
+  }
+  const knownResponders = collectPriorRespondentEmails(
+    resolve(ROOT, "data", "editions"),
+    campaignSubjects,
+    resolve(ROOT, inArg as string),
+  );
   let result: FilterResult;
   try {
     result = filterSubscriberReplies(threads, {
@@ -1308,9 +1419,12 @@ function main(): void {
       clariceTriagePlans,
       clariceDraftedKeys,
       isClariceOptedIn,
+      isKnownSubscriber,
+      knownResponders,
     });
   } finally {
     clariceDb?.close();
+    subscribersDb?.close();
   }
   console.log(JSON.stringify(result, null, 2));
   // #15197: captura com a newsletter citada inteira — a saída acima já saiu
@@ -1377,6 +1491,13 @@ function main(): void {
       `${lead}  🚫 ${result.droppedByToCount} thread(s) "Re:" de remetente humano descartada(s) por \`to\` fora dos ` +
         `domínios dedicados (ex: reply-to antigo) — conferir no Gmail se alguma era assinante: ` +
         `${result.droppedByToSenders.join(", ")}${extra}`,
+    );
+    // #9167: só os de assinante/respondente anterior sobem ao gate.
+    const other = result.droppedByToCount - result.droppedByToRelevantCount;
+    console.error(
+      `     ↳ ${result.droppedByToRelevantCount} de assinante/respondente anterior (sobem ao gate)` +
+        (result.droppedByToRelevantCount > 0 ? `: ${result.droppedByToRelevantSenders.join(", ")}` : "") +
+        `; ${other} demais só aqui.`,
     );
   }
   // #12947: respostas à Clarice News — encaminhadas, nunca descartadas em silêncio.
