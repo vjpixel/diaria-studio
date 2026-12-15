@@ -173,3 +173,36 @@ test("#15690 item 1: fact-recurrence também compara com os itens PUBLICADOS da 
   // Edição de outra data não entra como evidência.
   assert.deepEqual(findFactRecurrences([item], pastMd, "261026", [{ ...published[0], aammdd: "261001" }]), []);
 });
+
+test("#15695: Stage 1 (01-approved.json) passa summary e pega os widgets EN×PT cedo", async () => {
+  const { checkPoolStoryTwice } = await import("../scripts/lib/invariant-checks/stage-1.ts");
+  const dir = mkdtempSync(join(tmpdir(), "bridge-15695-"));
+  try {
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    const pick = ({ url, title, summary }: { url: string; title: string; summary: string }) => ({ url, title, summary });
+    writeFileSync(
+      join(dir, "_internal", "01-approved.json"),
+      JSON.stringify({
+        highlights: [],
+        lancamento: [pick(WIDGETS_LANC), pick(PHONON)],
+        radar: [pick(WIDGETS_RADAR), pick(SKYDIVE_USE)],
+      }),
+    );
+    const v = checkPoolStoryTwice(dir);
+    assert.equal(v.length, 1, v.map((x) => x.message).join("\n"));
+    assert.equal(v[0].severity, "warning");
+    assert.ok(v[0].message.includes(WIDGETS_RADAR.url) && v[0].message.includes(WIDGETS_LANC.url));
+    // Sem summary a ponte não dispara (era o comportamento antes do #15695).
+    writeFileSync(
+      join(dir, "_internal", "01-approved.json"),
+      JSON.stringify({
+        highlights: [],
+        lancamento: [{ url: WIDGETS_LANC.url, title: WIDGETS_LANC.title }],
+        radar: [{ url: WIDGETS_RADAR.url, title: WIDGETS_RADAR.title }],
+      }),
+    );
+    assert.equal(checkPoolStoryTwice(dir).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
