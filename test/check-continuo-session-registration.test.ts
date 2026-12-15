@@ -545,10 +545,37 @@ describe("#14666 — pre-script.log do cron como 3ª fonte de registro", () => {
       const r = runCheck(ticks, sessions, now, { preScriptLogPath: log });
       assert.equal(r.status, "alarm");
       assert.equal(r.unregisteredTicks.length, 1);
+      assert.equal(r.unregisteredTicks[0].sessionId, "cron_5d791ef6fc2c_20261215_105900");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  // #15673: borda da janela (60min a frente + 15min de folga = 75min).
+  for (const [offsetMin, expected] of [[74, "ok"], [76, "alarm"]] as const) {
+    it(`#15673: tick com 1º evento ${offsetMin}min depois do register exit=0 => ${expected}`, () => {
+      const root = mkdtempSync(join(tmpdir(), "registration-prescript-edge-"));
+      try {
+        const ticks = join(root, "tick-sidecars");
+        const sessions = join(root, "sessions");
+        mkdirSync(ticks);
+        mkdirSync(sessions);
+        const registerMs = Date.parse("2026-12-15T10:00:00Z");
+        const firstAt = new Date(registerMs + offsetMin * 60 * 1000).toISOString();
+        writeFileSync(join(ticks, "cron_edge_20261215_100000.json"), JSON.stringify({
+          sessionId: "cron_edge_20261215_100000",
+          firstAt,
+          lastAt: new Date(registerMs + (offsetMin + 30) * 60 * 1000).toISOString(),
+        }));
+        writeFileSync(join(root, "session-lifecycle.jsonl"), "");
+        const log = join(root, "pre-script.log");
+        writeFileSync(log, "2026-12-15T10:00:00Z hermes-cron-edge [register-continuo-tick] register tentativa 1/2 exit=0: ok\n");
+        assert.equal(runCheck(ticks, sessions, "2026-12-15T16:00:00.000Z", { preScriptLogPath: log }).status, expected);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 
   it("defaultPreScriptLogPath segue a precedência do register-continuo-tick.sh", () => {
     assert.equal(defaultPreScriptLogPath({ HERMES_CONTINUO_PRE_SCRIPT_LOG: "/x/p.log", HOME: "/h" }), "/x/p.log");

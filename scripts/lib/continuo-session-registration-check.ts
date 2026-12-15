@@ -191,7 +191,16 @@ const PRE_SCRIPT_REGISTER_OK_RE =
  *  o `register exit=0` precedeu o 1º evento em 17min, 17min e 47min, além da
  *  folga de 15min, e o checker alarmou 3 ticks que registraram. O registro
  *  vale por esta janela à frente (nunca como ponto), que com a folga cobre o
- *  atraso medido sem alcançar o tick vizinho (intervalo entre ticks > 3h). */
+ *  atraso medido sem alcançar o tick vizinho (intervalo entre ticks > 3h).
+ *
+ *  `lastHeartbeat` desta janela é SINTÉTICO: o fim da janela de correlação
+ *  (`startedAt` + esta constante), não um heartbeat real de sessão; nada deve
+ *  lê-lo como sinal de vida.
+ *
+ *  Ponto cego aceito (#15680): um tick fora de cadência (manual ou retomado)
+ *  a menos de ~75min (60 + folga de 15) de um `register exit=0` anterior fica
+ *  coberto por ele, e um register falho desse tick não alarma. Risco baixo,
+ *  não tratado. */
 export const PRE_SCRIPT_FORWARD_MINUTES = 60;
 
 export function parsePreScriptRegistrations(text: string): RegisteredSessionWindow[] {
