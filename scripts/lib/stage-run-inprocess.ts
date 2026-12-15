@@ -19,10 +19,13 @@
  * spawn: exit code + stdout/stderr como texto; nada escreve no stdout do
  * runner, que é o JSON que o orchestrator lê.
  *
- * Fica de fora de propósito (resíduo da #14599): scripts com rede
- * (`render-halt-banner.ts` manda push por e-mail), com `console.*` espalhado
- * em funções de lib (`pipeline-sentinel.ts`) ou com efeitos maiores; esses
- * pedem conversão própria com teste de equivalência por script.
+ *   - `scripts/render-halt-banner.ts` e `scripts/pipeline-sentinel.ts`
+ *     (#14599, resíduo), por handler registrado pelos runners
+ *     (`scripts/stage-run-inprocess-handlers.ts`): `lib/` não importa CLI de
+ *     topo, e o sentinel é pesado (~1-2 s de import), então só entra nas fases
+ *     que o chamam.
+ *
+ * Fica de fora de propósito: scripts com rede ou com efeitos maiores.
  */
 import { format } from "node:util";
 import { runUpdateStageStatus } from "./stage-status-cli.ts";
@@ -59,6 +62,21 @@ export function captureConsoleSync<T>(fn: () => T): { value: T; stdout: string; 
 }
 
 const RESOLVE_SCRIPT = "scripts/lib/find-current-edition.ts";
+/**
+ * Handlers que os runners (`scripts/`) registram para scripts que `lib/` não
+ * pode importar (a regra 5 de `test/lib-boundary.test.ts`: lib não importa CLI
+ * de topo): `render-halt-banner.ts` e `pipeline-sentinel.ts`, em
+ * `scripts/stage-run-inprocess-handlers.ts`. Devolver `undefined` = esta
+ * forma não roda in-process (spawn).
+ */
+export type InProcessHandler = (argv: string[], rootDir: string) => InProcessStepResult | undefined;
+const registered = new Map<string, InProcessHandler>();
+
+export function registerInProcessHandler(script: string, handler: InProcessHandler | undefined): void {
+  if (handler) registered.set(script, handler);
+  else registered.delete(script);
+}
+
 const STAGE_STATUS_SCRIPT = "scripts/update-stage-status.ts";
 
 /** `--edition-dir X` + exatamente uma das 3 formas que os runners usam. */
@@ -78,6 +96,9 @@ export function tryStageRunInProcess(script: string, argv: string[], rootDir: st
     if (argv.length !== 2 || argv[0] !== "--resolve" || !argv[1] || argv[1].startsWith("--")) return undefined;
     return runCaptured(() => runResolveCli(argv[1], rootDir));
   }
+
+  const handler = registered.get(script);
+  if (handler) return handler(argv, rootDir);
 
   if (script === STAGE_STATUS_SCRIPT) {
     if (!isRunnerStageStatusContract(argv)) return undefined;

@@ -160,7 +160,8 @@ test("formas fora do contrato dos runners ficam no spawn (#14599)", () => {
     ["--edition-dir", "x", "--stage", "1", "--status", "bogus"],
     ["--edition-dir", "x", "--init", "--reconcile-running"],
   ]) assert.equal(tryStageRunInProcess(STAGE_STATUS, argv, root), undefined, argv.join(" "));
-  assert.equal(tryStageRunInProcess("scripts/render-halt-banner.ts", ["--stage", "1"], root), undefined);
+  // pipeline-sentinel sem o handler carregado (`enableSentinelInProcess`): spawn.
+  assert.equal(tryStageRunInProcess("scripts/pipeline-sentinel.ts", ["assert", "--edition", "261216", "--step", "1"], root), undefined);
 });
 
 for (const [stage, factory] of [stage0, stage1, stage2].entries()) {

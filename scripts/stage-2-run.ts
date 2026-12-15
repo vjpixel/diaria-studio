@@ -113,6 +113,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
+import { enableSentinelInProcess, registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { CLARICE_NORMAL_DEADLINE_MS, resolveClariceStage2DeadlineForEdition, type ClariceStage2Deadline } from "./lib/clarice-stage2-deadline.ts";
@@ -135,6 +136,7 @@ export interface StepResult {
 /** `label` (opcional) só serve à medição por passo (#14032); o spawn real ignora. */
 export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => StepResult;
 
+registerHaltBannerInProcess(); // #14599: banner sem e-mail no mesmo processo
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
     const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599
@@ -1606,8 +1608,15 @@ function runStage2Phase(opts: Stage2RunOptions, deps: Stage2RunDeps): Stage2RunR
 }
 
 if (isMainModule(import.meta.url)) {
-  runStage2(process.argv.slice(2), productionDeps(ROOT)).then((r) => {
-    console.log(JSON.stringify(r, null, 2));
-    process.exitCode = r.code;
-  });
+  const argv = process.argv.slice(2);
+  // #14599: o sentinel roda no mesmo processo só nas fases que o chamam
+  // (assert do pre-dispatch, write do post-gate).
+  let phase: string | undefined;
+  try { phase = getStringArg(argv, "phase"); } catch { /* argv inválido: o runner responde com o erro de sempre */ }
+  (phase === "pre-dispatch" || phase === "post-gate" ? enableSentinelInProcess() : Promise.resolve())
+    .then(() => runStage2(argv, productionDeps(ROOT)))
+    .then((r) => {
+      console.log(JSON.stringify(r, null, 2));
+      process.exitCode = r.code;
+    });
 }
