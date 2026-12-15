@@ -53,6 +53,10 @@
  *   a flag é o sinal, passada pelo runner. Zero perguntas por desenho, e o
  *   loop estendido vem pré-fixado em `s` — por isso este `reason` exige
  *   `loop_estendido: true` na raiz do plano e `loop_estendido_asked` falso.
+ * - `"sem-precisa-resposta"` (#15675) — editor presente, zero issues
+ *   `precisa-resposta` e a pergunta isolada de loop-estendido dispensada por
+ *   não mudar o trabalho ("Perguntar é exceção"). Silêncio esperado: não é
+ *   suspeito, o gate não avisa.
  * - `"desconhecido"` — nenhuma das causas legítimas acima explica a
  *   ausência da pergunta. Este é o valor que torna (b) do relato acima
  *   visível: rodada com sinal de editor presente e `asked: false` sem causa
@@ -64,6 +68,7 @@ export const OVERNIGHT_BRIEFING_REASONS = [
   "plano-legado",
   "sem-editor-presente",
   "agendado-desassistido",
+  "sem-precisa-resposta",
   "desconhecido",
 ] as const;
 
@@ -152,6 +157,19 @@ export function checkOvernightPlanBriefingFromRoot(
     }
     if (briefing.loop_estendido_asked === true) {
       problems.push(`briefing.reason "agendado-desassistido" com loop_estendido_asked: true — o modo agendado não pergunta (#10552)`);
+    }
+  }
+
+  // #15675: "sem-precisa-resposta" só vale com a contagem gravada e igual a zero;
+  // contagem > 0 ou ausente é o caso (b) do #7497 mascarado (o que "desconhecido" expunha).
+  if (reason === "sem-precisa-resposta") {
+    if (briefing.precisa_resposta_count !== 0) {
+      problems.push(
+        `briefing.reason "sem-precisa-resposta" exige precisa_resposta_count: 0 (#15675): ${JSON.stringify(briefing.precisa_resposta_count)}`,
+      );
+    }
+    if (briefing.loop_estendido_asked === true) {
+      problems.push(`briefing.reason "sem-precisa-resposta" com loop_estendido_asked: true — a pergunta não foi feita (#15675)`);
     }
   }
 
