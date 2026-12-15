@@ -271,7 +271,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 ## N. Outros pedidos
 
 - **Pesquisa nova** ("busca mais 2 tutoriais"): `npx tsx scripts/check-pending-research.ts --write --edition-dir {EDITION_DIR}/ --bucket {use_melhor|radar|lancamento|video} --request "{pedido}"`, sempre, mesmo com a busca bem-sucedida. Desistiu: `--resolve --reason "{motivo}"` (§4d.1 passo 0).
-- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` (URL, fato, tema, estudo); exit 1 = achado em `violations[]`, 2 = falha (#15209). Achado: item + edição anterior ao editor; corte = receita F (pool) ou I (destaque D1-D3).
+- **Dedup da edição** (#15127): `npx tsx scripts/check-invariants.ts --preset dedup --edition-dir {EDITION_DIR}/` ; exit 1 = achado em `violations[]`, 2 = falha. Ler os pares de `scripts/dedup-candidate-pairs.ts` (#15691). Achado ao editor; corte = receita F (pool) ou I (destaque D1-D3).
 - **Sem vídeo hoje**: rodar os `no_video_steps` de `npx tsx scripts/d1-video-invite-status.ts --edition-dir {EDITION_DIR} --json` e re-apresentar; não é aprovação (§4d, regras de apresentação).
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
 - **Domínio** (`dominio=retirar`/`manter`): `npx tsx scripts/editorial-domain-cuts.ts --record --edition {AAMMDD} --answers "dominio=retirar" --open-apply-issue`. Nunca `--apply-to-code` no checkout compartilhado.
