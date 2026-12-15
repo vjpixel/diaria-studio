@@ -174,6 +174,15 @@
  * Uso:
  *   npx tsx scripts/cleanup-merged-worktrees.ts [--dry-run] [--root <repoRoot>]
  *       [--confirm-shared] [--session-id <id>] [--reclaim-open-pr]
+ *       [--report <data/overnight/AAMMDD/report.md>]
+ *
+ * `--report` (#15651) grava a tabela da triagem dos preservados (a mesma que
+ * sai no stdout ao final) no `report.md` da rodada, numa seção
+ * `## Worktrees preservados` entre marcadores: rodar de novo substitui o bloco,
+ * nunca duplica. Fail-soft: relatório ausente (não é criado), erro de escrita
+ * ou triagem que falhou viram aviso (a falha da triagem vira a linha de aviso
+ * da seção); o exit do cleanup não muda. Grava também com `--dry-run`, que só
+ * evita remover worktrees.
  *
  * `--session-id` (#7304) é injetado por `.claude/hooks/inject-session-id.mjs`
  * e faz a sessão chamadora não se contar como "outra sessão ativa" ao decidir
@@ -1720,12 +1729,33 @@ function main(): void {
   // pulada. Só na CLI (o disk-guard usa `runCleanupWithRealCheckers`) e nunca
   // com `--discard`. Import dinâmico: o módulo da triagem importa este.
   const sessionId = args["session-id"];
+  // #15651: `--report <report.md>` grava a tabela dos preservados no relatório
+  // da rodada (seção `## Worktrees preservados`, idempotente, fail-soft).
+  const reportPath = resolveReportArg(args.report);
+  if (args.report !== undefined && reportPath === undefined) {
+    console.warn("[cleanup-merged-worktrees] aviso: --report sem caminho; seção de preservados não gravada.");
+  }
   import("./triage-preserved-worktrees.ts")
     .then((t) => {
-      const code = t.runTriage(sessionId ? { "session-id": sessionId } : {}, repoRoot, t.realTriageDeps(repoRoot));
+      const code = t.runTriageWithReport(
+        sessionId ? { "session-id": sessionId } : {},
+        repoRoot,
+        t.realTriageDeps(repoRoot),
+        reportPath,
+      );
       if (code !== 0) console.warn("[cleanup-merged-worktrees] aviso: triagem dos preservados falhou.");
     })
     .catch((e) => console.warn(`[cleanup-merged-worktrees] aviso: triagem dos preservados falhou: ${(e as Error).message}`));
+}
+
+/**
+ * #15651 — caminho do `--report`. `parseArgsWithTrueDefault` dá `"true"` à
+ * flag sem valor: isso não é caminho, vira `undefined` (o chamador avisa).
+ * Relativo resolve contra o cwd, como os outros caminhos de CLI.
+ */
+export function resolveReportArg(value: string | undefined): string | undefined {
+  if (value === undefined || value === "true" || value.trim() === "") return undefined;
+  return resolve(value);
 }
 
 /**
