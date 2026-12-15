@@ -434,8 +434,14 @@ existe no registro depois dele:
 
 1. Ler o estado: `npx tsx scripts/short-vertical-cover.ts status {AAMMDD}
    --edition-dir data/cortes/{slug}`, com o `{AAMMDD}` do corte (o `--date`
-   do `corte.json`). Exit 0 = feito (`studio_web`) ou sem `youtube_shorts`;
-   exit 1 = pendente, com o `video_id` quando o Short já subiu.
+   do `corte.json`). Decidir pelo `state` do JSON do stdout, nunca só pelo
+   exit code (o exit 0 junta dois casos opostos): exit 0 com `state: "done"`
+   = feito (`studio_web`); exit 0 com `state: "not-applicable"` e `reason`
+   começando por "sem youtube_shorts" = o timer ainda não publicou o Short
+   (antes do horário, o caso normal); `not-applicable` com outro `reason`
+   (agendamento cancelado) = nada a fazer; exit 1 com `state: "pending"` =
+   falta a capa, com o `video_id` (que vem `null` se o registro ainda não tem
+   o id); exit 2 = uso errado ou registro ilegível.
 2. Com o `video_id`: abrir `https://studio.youtube.com/video/{id}/edit` no
    Chrome logado no canal @diariabr, em **Detalhes → Miniatura** chamar
    `file_upload` no `<input type="file">` com o caminho local da capa (JPG
@@ -461,9 +467,11 @@ existe no registro depois dele:
    MCP `scheduled-tasks` do app Claude desktop (o mesmo das tasks locais do
    Neo em `docs/scheduled-tasks-registry.md`, como a
    `diaria-youtube-fixar-comentario`), `create_scheduled_task` com
-   `taskId: "diaria-capa-yt-{slug}"`, `fireAt` = horário do YouTube + 90 min
-   (o timer do 300 roda de hora em hora e publica na 1ª execução depois do
-   horário), em ISO com `-03:00`, e este `prompt`, com os valores trocados:
+   `taskId: "diaria-capa-yt-{slug}"`, `description: "Capa vertical do
+   YouTube Short do corte {slug}, tentativa 1"`, `fireAt` = horário do
+   YouTube + 90 min (o timer do 300 roda de hora em hora e publica na 1ª
+   execução depois do horário), em ISO com `-03:00`, e este `prompt`, com os
+   valores trocados e `{N}` = 1:
 
    ```text
    Capa vertical do YouTube Short do corte {slug} da /diaria-serie-vertical
@@ -472,12 +480,19 @@ existe no registro depois dele:
    .claude/skills/diaria-serie-vertical/SKILL.md e rodar os passos 1 a 4 para
    o corte {slug}, AAMMDD {AAMMDD}, capa data/cortes/{slug}/{capa}, com o
    Claude in Chrome logado no canal @diariabr. Nunca reenviar o vídeo nem
-   publicar nada além da miniatura. Se o passo 1 sair 0 (já studio_web),
-   encerrar. Se o Short ainda não tiver video_id no registro e o relógio
-   estiver antes de {horário + 4 h}, criar de novo esta task
-   (create_scheduled_task, taskId diaria-capa-yt-{slug}-r{N+1}, fireAt
-   daqui a 60 min, mesmo prompt) e encerrar; depois disso, encerrar com a
-   capa pendente no resumo, citando a task Diaria-Shorts-Cortes do 300.
+   publicar nada além da miniatura. Esta é a tentativa {N} (a 1ª task é
+   N=1, taskId sem sufixo). Decidir pelo campo state do JSON do passo 1,
+   nunca pelo exit code: state "done" = já studio_web, encerrar;
+   state "not-applicable" com reason de agendamento cancelado = encerrar
+   sem capa; state "not-applicable" com reason "sem youtube_shorts no
+   registro do vertical" (o timer ainda não publicou) ou state "pending"
+   com video_id null = o Short ainda não subiu: se o relógio estiver antes
+   de {horário + 4 h}, criar de novo esta task (create_scheduled_task,
+   taskId diaria-capa-yt-{slug}-r{N+1}, description "Capa vertical do
+   YouTube Short do corte {slug}, tentativa {N+1}", fireAt daqui a 60 min,
+   este prompt com {N} trocado por {N+1}) e encerrar; depois disso,
+   encerrar com a capa pendente no resumo, citando a task
+   Diaria-Shorts-Cortes do 300. State "pending" com video_id: passos 2 a 4.
    Resumo final: persistência no Studio e veredito do sardefault.jpg,
    separados.
    ```

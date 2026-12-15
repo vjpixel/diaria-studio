@@ -52,9 +52,21 @@ describe("#15647 SKILL.md da série: capa do YouTube pelo Studio web", () => {
     assert.match(capa, /--edition-dir data\/cortes\/\{slug\}/);
     assert.match(capa, /diaria-capa-yt-\{slug\}/, "task one-shot quando o Short ainda não subiu");
     assert.match(capa, /MCP `scheduled-tasks`/, "a ferramenta da task está nomeada");
-    assert.match(capa, /`create_scheduled_task` com\s+`taskId: "diaria-capa-yt-\{slug\}"`, `fireAt`/);
+    assert.match(capa, /`create_scheduled_task` com\s+`taskId: "diaria-capa-yt-\{slug\}"`, `description:[^`]*`, `fireAt`/);
     assert.match(capa, /```text\n\s*Capa vertical do YouTube Short do corte \{slug\}/, "prompt da task pronto");
     assert.match(capa, /list_scheduled_tasks/, "o registro de quem faz o passo");
+  });
+
+  it("a task decide pelo state do status, não pelo exit code (exit 0 também é 'não publicado')", () => {
+    assert.doesNotMatch(capa, /Se o passo 1 sair 0/, "exit 0 não significa studio_web");
+    assert.match(capa, /Decidir pelo `state` do JSON do stdout, nunca só pelo\s+exit code/);
+    assert.match(capa, /exit 0 com `state: "done"`\s+= feito/);
+    assert.match(capa, /Decidir pelo campo state do JSON do passo 1,\s+nunca pelo exit code/);
+    assert.match(capa, /reason "sem youtube_shorts no\s+registro do vertical" \(o timer ainda não publicou\)/);
+    assert.match(capa, /state "pending"\s+com video_id null/);
+    assert.match(capa, /taskId diaria-capa-yt-\{slug\}-r\{N\+1\}, description/);
+    assert.match(capa, /N=1, taskId sem sufixo/);
+    assert.match(capa, /`description: "Capa vertical do\s+YouTube Short do corte \{slug\}, tentativa 1"`/);
   });
 
   it("Passo 4 aponta para o bloco da capa e Passo 6 relata a capa vertical", () => {
@@ -117,6 +129,16 @@ describe("#15647 short-vertical-cover.ts no registro de um corte", () => {
     writeFileSync(join(dir, SHORTS_PUBLISHED_FILE), JSON.stringify({ aammdd: CORTE_DATE, entries: [ytEntry, fbEntry] }, null, 2));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("antes do timer (sem youtube_shorts): status sai 0 com not-applicable e o reason que o prompt da task cita", async () => {
+    writeFileSync(join(dir, SHORTS_PUBLISHED_FILE), JSON.stringify({ aammdd: CORTE_DATE, entries: [fbEntry] }, null, 2));
+    assert.equal(await coverMain(["status", CORTE_DATE, "--edition-dir", dir], deps()), 0, "exit 0 mesmo sem a capa: por isso a task lê o state");
+    const st = JSON.parse(out.join("\n"));
+    assert.equal(st.state, "not-applicable");
+    assert.equal(st.reason, "sem youtube_shorts no registro do vertical");
+    const cited = /reason "([^"]+)"\s*\(o timer ainda não publicou\)/.exec(capa.replace(/\s+/g, " "));
+    assert.equal(cited?.[1], st.reason, "o prompt cita o reason exato do script");
+  });
 
   it("status: pendente com o video_id; confirm: studio_web, resto do registro intacto", async () => {
     assert.equal(await coverMain(["status", CORTE_DATE, "--edition-dir", dir], deps()), 1);
