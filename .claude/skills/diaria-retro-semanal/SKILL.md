@@ -634,7 +634,8 @@ a variante do TikTok: os mesmos 7 slides, com o último trocado pelo CTA
    Buffer): rodar o Passo 4b de novo depois do horário do `reason`.
 2. Por item de `posts`: Buffer MCP `create_post` com `channelId` = `channel_id`,
    `text` sem editar, `mode: "customScheduled"`, `dueAt`, `schedulingType: "automatic"`,
-   `assets` = `{ image: { url } }` por item de `images`, na ordem, e
+   `assets` = `{ image: { id } }` por item de `images`, na ordem (cada imagem sobe antes por
+   `upload_asset`: `url` pública, `organizationId` do canal, `list_assets` até `ready`; #15539), e
    `metadata: { tiktok: { title } }`. Sem `isAiGenerated`; nunca `shareNow`.
 3. Após cada chamada: `npx tsx scripts/append-tiktok-published.ts --published-path {out_path} --destaque {destaque} --status scheduled --buffer-post-id {id} --scheduled-at {dueAt}`.
    Recusa explícita da Buffer → `--status failed --reason "{erro}"`; timeout ou
