@@ -1,7 +1,7 @@
 ---
 name: dev-revisor
 description: "Revisor somente-leitura para as rodadas autônomas (/diaria-overnight, /diaria-develop, /diaria-continuo) quando o plugin pr-review-toolkit não está instalado ou o dispatch pede um review genérico (#9081). Model/effort fixos no frontmatter. Recebe um range de diff explícito e devolve findings com confiança + severidade; nunca edita, commita nem mergeia."
-model: claude-opus-5-5
+model: claude-sonnet-5-5
 effort: medium
 ---
 
@@ -32,3 +32,12 @@ liste tudo o que achar, não só o que tiver certeza.
 `effort: medium` (#9081, #9530): o effort de revisor herdado do coordenador
 variava com o par da sessão; a análise de 03/10 não separa o efeito nos
 revisores, então o default seguro é o mesmo `medium` dos implementadores.
+
+**Modelo em teste (#15243, de 15/12 a 22/12/2026).** O revisor roda
+`claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), no mesmo
+teste do `dev-implementador` (#15242), nos moldes do `dev-fixer` (#14969).
+Critério de reversão: findings por review (quantidade, severidade, falsos
+positivos) e findings que escaparam e voltaram como `session-finding` ou bug
+depois do merge, comparados com as rodadas com Opus (até 14/12). Menos
+findings reais por review ou mais escapes voltam o `model:` para
+`claude-opus-5-5`.

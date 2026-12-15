@@ -64,16 +64,23 @@ function collectFrontmatterFiles(): string[] {
  * dedicados `dev-*` em Opus 5.5/medium, #9081 — travados abaixo). #14963
  * (07/12/2026): o coordenador do develop entra pelo mesmo motivo, decidido
  * pelo editor depois da medição de tokens por papel. #14969 (07/12/2026): o
- * `dev-fixer` entra como teste de 1 semana (adotado pelo editor em 14/12/2026), único subagente da tabela. Nenhum
- * outro arquivo ganha a exceção por tabela.
+ * `dev-fixer` entra como teste de 1 semana (adotado pelo editor em 14/12/2026). #15242/#15243
+ * (15/12/2026): `dev-implementador` e `dev-revisor` entram como teste de 15 a
+ * 22/12/2026, nos moldes do #14969. Nenhum outro arquivo ganha a exceção por
+ * tabela.
  */
 const SONNET_MEDIUM_DECIDED = new Set([
   ".claude/skills/diaria-overnight/SKILL.md",
   ".claude/skills/diaria-develop/SKILL.md",
   // #14969 (07/12/2026): teste de 1 semana (07 a 14/12), adotado em 14/12/2026, só do dev-fixer em
-  // Sonnet 5.5/medium, decidido pelo editor depois do replay de 4 PRs. O
-  // implementador e o revisor seguem em Opus (travados abaixo).
+  // Sonnet 5.5/medium, decidido pelo editor depois do replay de 4 PRs.
   ".claude/agents/dev-fixer.md",
+  // #15242/#15243 (15/12/2026): teste de 15 a 22/12/2026 do implementador e do
+  // revisor em Sonnet 5.5/medium (antes Opus 5.5/medium, #9530), decidido pelo
+  // editor para depois do fim do teste do dev-fixer. Critério de reversão no
+  // corpo de cada agent.
+  ".claude/agents/dev-implementador.md",
+  ".claude/agents/dev-revisor.md",
 ]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
@@ -83,11 +90,22 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
     assert.match(fm!, /^effort:\s*medium\s*$/m);
   });
   for (const agent of ["dev-implementador", "dev-revisor"]) {
-    it(`${agent}: claude-opus-5-5 + effort medium, sem tools: (toolset do general-purpose) (#9081)`, () => {
+    it(`${agent}: claude-sonnet-5-5 + effort medium em teste (#15242/#15243), sem tools: (toolset do general-purpose) (#9081)`, () => {
       const fm = frontmatter(readFileSync(join(AGENTS_DIR, `${agent}.md`), "utf8"));
-      assert.match(fm!, /^model:\s*claude-opus-5-5\s*$/m);
+      assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
       assert.match(fm!, /^effort:\s*medium\s*$/m);
       assert.doesNotMatch(fm!, /^tools:/m, "tools: restringiria o toolset — o implementador precisa commitar/pushar");
+    });
+  }
+  for (const [agent, issue, criterio] of [
+    ["dev-implementador", "15242", /draft-ci-vermelho/],
+    ["dev-revisor", "15243", /session-finding/],
+  ] as const) {
+    it(`${agent}: corpo registra o teste (#${issue}) com janela e critério de reversão`, () => {
+      const body = readFileSync(join(AGENTS_DIR, `${agent}.md`), "utf8");
+      assert.match(body, new RegExp(`Modelo em teste \\(#${issue}, de 15/12 a 22/12/2026\\)`));
+      assert.match(body, criterio, "critério de reversão da issue");
+      assert.match(body, /volta(m)?\s+o\s+`model:`\s+para\s+`claude-opus-5-5`/, "o caminho da reversão fica escrito");
     });
   }
   it("dev-fixer: claude-sonnet-5-5 + effort medium adotado em 14/12/2026 (#14969), sem tools", () => {
