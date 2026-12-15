@@ -51,7 +51,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV, KV_READBACK_STALE_RETRY_DELAYS_MS } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
   manualDeBolsoKvKey,
@@ -250,6 +250,8 @@ export interface PublishManualDeBolsoDeps {
   /** #14596: escrita/releitura binárias do PDF (`--pdf-binario`). */
   uploadBinary: (bytes: Uint8Array, key: string, cfg: { kvNamespaceId: string }) => Promise<void>;
   readBinary: (key: string, cfg: { kvNamespaceId: string }) => Promise<Uint8Array | null>;
+  /** Espera entre releituras do PDF binário (#15704). Ausente = `setTimeout` real. */
+  sleep?: (ms: number) => Promise<void>;
   /** GET da página da fonte oficial de cada selo (#14538). Ausente = `defaultFetchSourceHtml`. */
   fetchSourceHtml?: FetchSourceHtml;
   /** stderr */
@@ -289,6 +291,31 @@ export async function runPublishManualDeBolso(argv: string[], deps: PublishManua
     deps.log(`${input ? "ERRO" : "erro fatal"}: ${(e as Error).message}`);
     return input ? 2 : 1;
   }
+}
+
+/**
+ * #15704: a leitura REST de uma chave sobrescrita devolve o valor antigo (o
+ * base64 do rollout, ou 404 em chave nova) do cache de borda por ~60 s
+ * (#15412, #15683). Relê com a janela estendida do módulo do KV até bater;
+ * esgotada, devolve a última leitura e o chamador reporta divergência como
+ * antes. Erro de leitura (throw) não retenta: segue como falha da releitura.
+ */
+async function readBinaryUntilMatch(
+  key: string,
+  expected: Uint8Array,
+  kvNamespaceId: string,
+  deps: PublishManualDeBolsoDeps,
+): Promise<Uint8Array | null> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const want = Buffer.from(expected);
+  let lido = await deps.readBinary(key, { kvNamespaceId });
+  for (const delay of KV_READBACK_STALE_RETRY_DELAYS_MS) {
+    if (lido !== null && Buffer.from(lido).equals(want)) return lido;
+    deps.log(`${key}: releitura ainda não bate (cache de borda); nova tentativa em ${delay} ms.`);
+    await sleep(delay);
+    lido = await deps.readBinary(key, { kvNamespaceId });
+  }
+  return lido;
 }
 
 async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDeps): Promise<number> {
@@ -360,7 +387,7 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   for (const u of uploads) {
     try {
       if (u.bytes) {
-        const lido = await deps.readBinary(u.key, { kvNamespaceId });
+        const lido = await readBinaryUntilMatch(u.key, u.bytes, kvNamespaceId, deps);
         if (lido === null || !Buffer.from(lido).equals(Buffer.from(u.bytes))) {
           divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.byteLength} bytes`}, enviado ${u.bytes.byteLength})`);
         }
