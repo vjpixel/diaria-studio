@@ -9,6 +9,7 @@
 import { recurringEventThemes, editionDaysBefore } from "../../event-dedup.ts";
 import {
   findFactRecurrences,
+  type PublishedPastItem, // #15690
   findIntraEditionFactRecurrences,
   type IntraEditionItem,
 } from "../../fact-recurrence.ts";
@@ -118,14 +119,21 @@ export function checkSponsoredSourceMarkers(editionDir: string): InvariantViolat
  * palavra que abre cada frase do parágrafo (#11109). Severity "warning": o
  * editor confirma se é fato novo.
  */
-export function checkFactRecurrence(editionDir: string, pastMd?: string): InvariantViolation[] {
+export function checkFactRecurrence(
+  editionDir: string,
+  pastMd?: string,
+  publishedPast?: PublishedPastItem[], // #15690: sem isto e sem `pastMd` injetado, lê data/editions
+): InvariantViolation[] {
   const file = resolve(editionDir, "02-reviewed.md");
   if (!existsSync(file)) return [];
   const md = readFileSync(file, "utf8");
   // Each editorial paragraph carries its own link and context, across all sections.
   const items = md.split(/\n\s*\n/).flatMap(title =>
     extractUrlsWithLines(title).map(({ url }) => ({ title, url })));
-  return findFactRecurrences(items, pastMd ?? readPastEditionsMd(resolve(ROOT, "data/past-editions.md")), basename(editionDir))
+  const published = publishedPast ?? (pastMd === undefined
+    ? readPastStoryItems(resolve(ROOT, "data/editions"), basename(editionDir), 30, 30).map(p => ({ aammdd: p.aammdd, title: p.title }))
+    : []);
+  return findFactRecurrences(items, pastMd ?? readPastEditionsMd(resolve(ROOT, "data/past-editions.md")), basename(editionDir), published)
     .map(w => ({ rule: "fact-recurrence", source_issue: "#11083", severity: "warning" as const, file,
       message: `Possível mesmo fato: ${w.item_title} (${w.item_url}) vs ${w.matched_edition} “${w.matched_title}”; score=${w.score}, entidades=${w.shared_entities.join(", ")}. ${w.possible_new_fact} Heurístico: o editor confirma a novidade.` }));
 }

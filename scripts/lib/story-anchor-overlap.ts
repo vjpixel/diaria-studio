@@ -51,6 +51,8 @@ function stripVehicleSuffix(title: string): string {
 export interface AnchorOverlapItem {
   title: string;
   url?: string;
+  /** Resumo/corpo (#15690): só a ponte EN×PT (`bridgeOverlap`) o lê. */
+  summary?: string;
 }
 
 export interface AnchorOverlapMatch {
@@ -209,4 +211,139 @@ export function anchorOverlap(a: AnchorOverlapItem, b: AnchorOverlapItem): Ancho
 /** Rótulo curto do sinal para a mensagem do aviso. */
 export function formatAnchorSignal(m: AnchorOverlapMatch): string {
   return `termos em comum: ${m.shared.join(", ")}`;
+}
+
+// ---------------------------------------------------------------------------
+// #15690: ponte EN×PT por conceito + resumo
+// ---------------------------------------------------------------------------
+//
+// `anchorOverlap` compara palavras literais do título e do slug; a mesma
+// história em inglês (TechCrunch) e em português (CNN Brasil, Canaltech) tem
+// vocabulário disjunto: “hacks” × “hackers”, “websites” × “sites”, “government”
+// × “governo”, “phone” × “celular”. Dois casos reais da 261216, nenhum
+// apontado pelo dedup:
+//
+//   - RADAR TechCrunch “A fresh wave of AI-led hacks hit dozens of US
+//     government websites” repetia o D3 de 261215 “Falha da Microsoft abriu 80
+//     sites dos EUA a hackers” (CNN Brasil): mesma falha em servidores web da
+//     Microsoft, mesma invasão de sites do governo dos EUA.
+//   - LANÇAMENTOS “Make your own phone widgets with Claude” (claude.com) e
+//     RADAR Canaltech “Claude agora consegue criar widgets para a tela inicial
+//     do seu celular”: o mesmo recurso, em beta.
+//
+// Regra: tokens de título+slug (`head`) e de título+slug+resumo (`all`),
+// colapsados por plural simples e por um glossário EN/PT curto. Casa quando
+// os dois lados dividem 2+ tokens de `head` E 4+ tokens no total. O resumo
+// sozinho nunca casa (2 manchetes têm de concordar), e empresa continua fora.
+
+/** Glossário EN/PT → token canônico. Só conceitos medidos; cresce sob demanda. */
+const BRIDGE_CANON: Record<string, string> = {
+  hack: "hacker", hacks: "hacker", hacked: "hacker", hacking: "hacker", hackers: "hacker",
+  website: "site", websites: "site", sites: "site", sitio: "site",
+  government: "governo", governments: "governo", governmental: "governo", governamental: "governo",
+  governamentais: "governo", federal: "governo",
+  phone: "celular", phones: "celular", smartphone: "celular", smartphones: "celular", celulares: "celular",
+  flaw: "falha", flaws: "falha", vulnerability: "falha", vulnerabilidade: "falha", bug: "falha",
+  falhas: "falha",
+  server: "servidor", servers: "servidor", servidores: "servidor",
+  widgets: "widget",
+  home: "inicial", screen: "tela",
+};
+
+/** Palavras de resumo que aparecem em qualquer notícia (só entram no `all`). */
+const SUMMARY_NOISE = new Set<string>([
+  "recurso", "recursos", "funcao", "segundo", "mesmo", "mesma", "pode", "podem", "fazer", "feito",
+  "permite", "permitem", "agora", "forma", "parte", "outro", "outra", "outros", "outras", "todo",
+  "toda", "todos", "todas", "cada", "tambem", "alem", "desde", "durante", "mostra", "mostram",
+  "passo", "ficou", "fica", "deixa", "deixam", "partir", "alguns", "algumas", "novas", "novos",
+  "sobre", "entre", "mais", "menos", "ate", "apos", "pelo", "pela", "com", "sem", "por",
+]);
+
+const PT_MARKERS = new Set<string>([
+  "de", "da", "do", "das", "dos", "que", "para", "com", "uma", "um", "em", "no", "na", "nos", "nas", "por",
+  "como", "mais", "foi", "sao", "ao", "aos", "seu", "sua", "seus", "suas", "voce", "nao", "pra", "ja", "ate",
+  "apos", "sobre", "agora", "vai", "tem", "esta", "este", "pelo", "pela", "contra", "entre", "quando",
+]);
+const EN_MARKERS = new Set<string>([
+  "the", "of", "to", "and", "in", "for", "with", "is", "on", "are", "how", "why", "what", "your", "its",
+  "has", "have", "will", "its", "from", "at", "by", "an", "be", "this", "that", "as", "it", "new", "after",
+  "over", "into", "about", "just", "now", "more", "than", "was", "were", "can", "could", "get", "gets",
+]);
+
+/** Idioma do título: "pt", "en" ou null (sem sinal claro). Heurística por palavras funcionais. */
+export function titleLanguage(title: string): "pt" | "en" | null {
+  const text = stripVehicleSuffix(title ?? "");
+  let pt = /[ãõçáéíóúâêô]/i.test(text) ? 1 : 0;
+  let en = 0;
+  for (const w of text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/)) {
+    if (PT_MARKERS.has(w)) pt++;
+    if (EN_MARKERS.has(w)) en++;
+  }
+  if (pt > en) return "pt";
+  if (en > pt) return "en";
+  return null;
+}
+
+function bridgeCanon(raw: string): string | null {
+  let t = BRIDGE_CANON[raw] ?? raw;
+  if (!(t in BRIDGE_CANON) && t.length > 4 && t.endsWith("s") && !t.endsWith("ss")) t = t.slice(0, -1);
+  t = BRIDGE_CANON[t] ?? t;
+  if (STOP.has(t) || STOP.has(raw) || SUMMARY_NOISE.has(t) || SUMMARY_NOISE.has(raw)) return null;
+  return t;
+}
+
+function bridgeSet(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of tokenize(text)) {
+    const t = bridgeCanon(raw);
+    if (t) out.add(t);
+  }
+  return out;
+}
+
+/** `head`: título + slug; `all`: head + resumo. */
+export function bridgeTokens(item: AnchorOverlapItem): { head: Set<string>; all: Set<string> } {
+  const head = bridgeSet(`${stripVehicleSuffix(item.title ?? "")} ${urlSlugText(item.url)}`);
+  const summary = (item.summary ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\bwww\.\S+/g, " ");
+  const all = new Set<string>([...head, ...bridgeSet(summary)]);
+  return { head, all };
+}
+
+/** Mínimo de tokens de título+slug em comum. */
+export const BRIDGE_MIN_HEAD = 2;
+/** Mínimo de tokens em comum contando o resumo. */
+export const BRIDGE_MIN_ALL = 4;
+
+/**
+ * Mesma história EN×PT por conceito + resumo? `null` quando não casa. Só
+ * sinaliza (warning); `shared` traz os tokens de título/slug primeiro.
+ */
+export function bridgeOverlap(a: AnchorOverlapItem, b: AnchorOverlapItem): AnchorOverlapMatch | null {
+  // Só o par EN×PT: dentro do mesmo idioma, `anchorOverlap` já cobre o que é
+  // seguro, e medido no acervo (136 edições) a ponte PT×PT só acrescentava
+  // falso positivo (pautas vizinhas com 2 palavras de título em comum).
+  const la = titleLanguage(a.title);
+  const lb = titleLanguage(b.title);
+  if (!la || !lb || la === lb) return null;
+  const ta = bridgeTokens(a);
+  const tb = bridgeTokens(b);
+  const head = [...ta.head].filter((t) => tb.head.has(t)).sort();
+  if (head.length < BRIDGE_MIN_HEAD) return null;
+  const all = [...ta.all].filter((t) => tb.all.has(t));
+  if (all.length < BRIDGE_MIN_ALL) return null;
+  const rest = all.filter((t) => !head.includes(t)).sort();
+  return { shared: [...head, ...rest], acronyms: [] };
+}
+
+/** Rótulo do sinal da ponte EN×PT. */
+export function formatBridgeSignal(m: AnchorOverlapMatch): string {
+  return `termos em comum (EN×PT, com resumo): ${m.shared.join(", ")}`;
+}
+
+/** Sinal de mesma história: termos-âncora literais, ou a ponte EN×PT. */
+export function storyOverlapSignal(a: AnchorOverlapItem, b: AnchorOverlapItem): string | null {
+  const m = anchorOverlap(a, b);
+  if (m) return formatAnchorSignal(m);
+  const bridge = bridgeOverlap(a, b);
+  return bridge ? formatBridgeSignal(bridge) : null;
 }
