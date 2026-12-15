@@ -4,7 +4,7 @@
  * Agrega bugs do GitHub via `gh issue list --label bug --state all` e gera
  * heatmap por stage. Output: markdown com ASCII heatmap + tabela detalhada.
  *
- * Pré-requisito: issues precisam ter labels `stage-{0..5}`, `stage-publish`,
+ * Pré-requisito: issues precisam ter labels `stage-{0..6}`, `stage-publish`,
  * `stage-research` aplicadas (manual ou via backfill — editor-side).
  *
  * Uso:
@@ -53,13 +53,14 @@ export interface StageStats {
   example_issues: number[]; // até 5 issue numbers pra inspeção rápida
 }
 
-const STAGES = [
+export const STAGES = [
   "stage-0",
   "stage-1",
   "stage-2",
   "stage-3",
   "stage-4",
   "stage-5",
+  "stage-6",
   "stage-publish",
   "stage-research",
   "(unlabeled)",

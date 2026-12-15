@@ -9,6 +9,7 @@ import {
   renderTable,
   renderReport,
   formatMttr,
+  STAGES,
   type GhIssueRaw,
 } from "../scripts/bug-heatmap.ts";
 
@@ -90,7 +91,7 @@ describe("timeToFixHours", () => {
 describe("aggregateByStage", () => {
   it("vazio: stages com count 0", () => {
     const stats = aggregateByStage([]);
-    assert.equal(stats.length, 9); // 6 stages numéricos + publish + research + unlabeled
+    assert.equal(stats.length, 10); // 7 stages numéricos (0..6) + publish + research + unlabeled
     assert.ok(stats.every((s) => s.total === 0));
   });
 
@@ -269,5 +270,11 @@ describe("renderReport", () => {
     assert.match(report, /## ASCII Heatmap/);
     assert.match(report, /## Tabela detalhada/);
     assert.match(report, /## Como interpretar/);
+  });
+});
+
+describe("STAGES cobre as etapas do pipeline (#15723)", () => {
+  it("inclui stage-0 a stage-6, com o agendamento", () => {
+    for (let n = 0; n <= 6; n++) assert.ok((STAGES as readonly string[]).includes(`stage-${n}`));
   });
 });

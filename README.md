@@ -175,7 +175,7 @@ workers/                     # Cloudflare Workers
 hermes/                      # skill e scripts do agente Hermes (fila técnica)
 test/                        # testes + fixtures
   fixtures/edition-sample/   # fixture pro smoke test
-seed/sources.csv             # 65 fontes cadastradas
+seed/sources.csv             # fontes cadastradas (a contagem vive no CSV)
 data/                        # outputs e caches (gitignored)
   past-editions.md           # gerado (#1847: movido de context/ — regenera todo Stage 0)
   editions/{AAMMDD}/         # outputs por edição
