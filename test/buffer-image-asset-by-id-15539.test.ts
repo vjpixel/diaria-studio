@@ -39,7 +39,7 @@ for (const p of [...PLAYBOOKS, ...PREP_SCRIPTS]) {
 
 test("#15539: Stage 5 §5c-3b e §5c-3e pedem upload_asset antes do create_post", () => {
   const s = read(".claude", "agents", "orchestrator-stage-5.md");
-  const x = s.slice(s.indexOf("**Passo 5c-3b:"), s.indexOf("**Passo 5c-3c:"));
+  const x = s.slice(s.indexOf("**Passo 5c-3b:"), s.indexOf("**Passo 5c-3e:"));
   const tt = s.slice(s.indexOf("**Passo 5c-3e:"));
   assert.match(x, /upload_asset/);
   assert.match(x, /list_assets/);
