@@ -22,8 +22,8 @@ import {
 } from "../scripts/lib/overnight-plan-briefing.ts";
 
 describe("OVERNIGHT_BRIEFING_REASONS", () => {
-  it("inclui os 6 valores do vocabulário fechado", () => {
-    for (const reason of ["asked", "dry-run", "plano-legado", "sem-editor-presente", "agendado-desassistido", "desconhecido"]) {
+  it("inclui os 7 valores do vocabulário fechado", () => {
+    for (const reason of ["asked", "dry-run", "plano-legado", "sem-editor-presente", "agendado-desassistido", "sem-precisa-resposta", "desconhecido"]) {
       assert.ok(isOvernightBriefingReason(reason), `"${reason}" deveria estar no vocabulário`);
     }
   });
@@ -202,5 +202,38 @@ describe("#10552 — reason agendado-desassistido (cadeia noturna, /diaria-overn
   it("os outros reasons continuam não exigindo loop_estendido (sem regressão)", () => {
     const plan: OvernightPlanRootLike = { loop_estendido: false, briefing: { asked: false, reason: "sem-editor-presente" } };
     assert.deepEqual(checkOvernightPlanBriefingFromRoot(plan), { status: "ok", present: true });
+  });
+});
+
+describe("#15675 — reason sem-precisa-resposta (editor presente, nada a perguntar)", () => {
+  const plan: OvernightPlanRootLike = {
+    briefing: {
+      asked: false,
+      reason: "sem-precisa-resposta",
+      precisa_resposta_count: 0,
+      loop_estendido_asked: false,
+      batch_approval_asked: false,
+    },
+  };
+
+  it("pertence ao vocabulário fechado e o gate o aceita", () => {
+    assert.ok(isOvernightBriefingReason("sem-precisa-resposta"));
+    assert.deepEqual(checkOvernightPlanBriefingFromRoot(plan), { status: "ok", present: true });
+  });
+
+  it("não é suspeito (sem o aviso 'nenhuma causa legítima conhecida')", () => {
+    assert.equal(isSuspiciousMissingBriefing(plan), false);
+  });
+
+  it("asked=true com esse reason continua inconsistente", () => {
+    const bad: OvernightPlanRootLike = { briefing: { asked: true, reason: "sem-precisa-resposta" } };
+    assert.equal(checkOvernightPlanBriefingFromRoot(bad).status, "invalid");
+  });
+
+  it("desconhecido continua sendo o único reason suspeito", () => {
+    for (const reason of OVERNIGHT_BRIEFING_REASONS) {
+      const suspicious = isSuspiciousMissingBriefing({ briefing: { asked: false, reason } });
+      assert.equal(suspicious, reason === "desconhecido", reason);
+    }
   });
 });
