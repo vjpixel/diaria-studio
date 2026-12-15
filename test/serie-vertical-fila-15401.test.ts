@@ -19,7 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAvulsosDir, parseSeriePreset, parseVerticalDefaults } from "../scripts/lib/diaria/serie-vertical.ts";
-import { buildVerticalQueue, filaStartDate, trioLabels, type FilaDirListing } from "../scripts/lib/diaria/serie-vertical-fila.ts";
+import { buildVerticalQueue, trioLabels, type FilaDirListing } from "../scripts/lib/diaria/serie-vertical-fila.ts";
+import { nextQueueSlot } from "../scripts/lib/diaria/serie-vertical.ts";
 
 const CONFIG = JSON.parse(readFileSync(new URL("../platform.config.json", import.meta.url), "utf8"));
 const CFG = parseVerticalDefaults(CONFIG);
@@ -49,6 +50,8 @@ const quizSource = (names = QUIZ_NAMES, mtime?: (n: string) => number) => ({ pre
 // 10:00 BRT de 12/12/2026 (13:00 UTC).
 const MANHA = new Date("2026-12-12T13:00:00Z");
 const TARDE = new Date("2026-12-12T16:30:00Z");
+// 18:00 BRT: as 12:00 e as 17:30 da grade (#15649) já passaram.
+const NOITE = new Date("2026-12-12T21:00:00Z");
 const NONE = { slugs: new Set<string>(), shas: new Set<string>() };
 const noSha = () => null;
 
@@ -70,26 +73,32 @@ describe("fila (#15401): revisão do PR 15410", () => {
 });
 
 describe("fila (#15401): critério de pronto", () => {
-  it("Quiz 1 hoje e Dica amanhã às 12:00, solto em CONTEÚDOS/ como avulso", () => {
+  it("Quiz 1 hoje às 12:00 e Dica hoje às 17:30 (grade da série, #15649), solto em CONTEÚDOS/ como avulso no 12:00 seguinte", () => {
     const solto = listing("V:/CONTEÚDOS", ["Natal_Youtube_V1.mp4", "Natal_Instagram_V1.mp4", "Natal_Tiktok_V1.mp4", "roteiro.docx"], () => 5000);
     const f = buildVerticalQueue({ cfg: CFG, series: [quizSource()], avulsoDirs: [solto], published: NONE, shaOf: noSha, now: MANHA, lastAuthorizedDate: null });
     assert.deepEqual(
       f.itens.map((i) => [i.tipo, i.serie, i.episodio, i.nome, i.date, i.at]),
       [
         ["serie", "quiz-e-dica", 1, "Quiz 1", "261212", "12:00"],
-        ["serie", "quiz-e-dica", 3, "Dica", "261213", "12:00"],
-        ["avulso", null, null, "Natal", "261214", "12:00"],
+        ["serie", "quiz-e-dica", 3, "Dica", "261212", "17:30"],
+        ["avulso", null, null, "Natal", "261213", "12:00"],
       ],
     );
     assert.deepEqual(f.itens[0]!.args, ["--serie", "quiz-e-dica", "--episodio", "1", "--date", "261212", "--at", "12:00"]);
-    assert.deepEqual(f.itens[2]!.args, ["--avulso", "--nome", "Natal", "--pasta", "V:/CONTEÚDOS", "--slug", "natal-261214", "--date", "261214", "--at", "12:00"]);
+    assert.deepEqual(f.itens[2]!.args, ["--avulso", "--nome", "Natal", "--pasta", "V:/CONTEÚDOS", "--slug", "natal-261213", "--date", "261213", "--at", "12:00"]);
     assert.equal(f.itens[0]!.imediato, false);
     assert.ok(f.itens[0]!.avisos.some((a) => /sem "V".*Quiz 1_Instagram_1/.test(a)));
   });
 
-  it("hoje com as 12:00 já passadas: sai hoje, na hora, com aviso (não pula para amanhã)", () => {
+  it("hoje com as 12:00 já passadas e 17:30 livre: sai às 17:30 de hoje, sem 'na hora' (#15649)", () => {
     const f = buildVerticalQueue({ cfg: CFG, series: [quizSource()], avulsoDirs: [], published: NONE, shaOf: noSha, now: TARDE, lastAuthorizedDate: null });
+    assert.deepEqual(f.itens.map((i) => [i.date, i.at, i.imediato]), [["261212", "17:30", false], ["261213", "12:00", false]]);
+  });
+
+  it("hoje com todos os horários da grade já passados: sai hoje, na hora, com aviso (não pula para amanhã)", () => {
+    const f = buildVerticalQueue({ cfg: CFG, series: [quizSource()], avulsoDirs: [], published: NONE, shaOf: noSha, now: NOITE, lastAuthorizedDate: null });
     assert.equal(f.itens[0]!.date, "261212");
+    assert.equal(f.itens[0]!.at, "17:30");
     assert.equal(f.itens[0]!.imediato, true);
     assert.ok(f.itens[0]!.avisos.some((a) => /já passou: sai na hora/.test(a)));
     assert.equal(f.itens[1]!.imediato, false);
@@ -152,7 +161,8 @@ describe("fila (#15401): ordem", () => {
     const solto = listing("V:/CONTEÚDOS", ["B_Youtube_V1.mp4", "B_Instagram_V1.mp4", "B_Tiktok_V1.mp4", "A_Youtube_V1.mp4", "A_Instagram_V1.mp4", "A_Tiktok_V1.mp4"], (n) => (n.startsWith("A") ? 4000 : 1000));
     const f = buildVerticalQueue({ cfg: CFG, series: [quiz], avulsoDirs: [solto], published: NONE, shaOf: noSha, now: MANHA, lastAuthorizedDate: null });
     assert.deepEqual(f.itens.map((i) => i.nome), ["B", "Quiz 1", "Dica", "A"]);
-    assert.deepEqual(f.itens.map((i) => i.date), ["261212", "261213", "261214", "261215"]);
+    // #15649: série na grade 12:00/17:30; avulso no 12:00 de vertical_por_rede.
+    assert.deepEqual(f.itens.map((i) => [i.date, i.at]), [["261212", "12:00"], ["261212", "17:30"], ["261213", "12:00"], ["261214", "12:00"]]);
   });
 
   it("série com export_prefix casa o episódio pelo tema do índice", () => {
@@ -174,11 +184,12 @@ describe("fila (#15401): ordem", () => {
     assert.deepEqual(f.itens.map((i) => [i.date, i.at]), [["261220", "18:30"], ["261221", "18:30"]]);
   });
 
-  it("filaStartDate: hoje, ou o dia seguinte ao último autorizado quando é hoje ou depois", () => {
-    assert.equal(filaStartDate(MANHA, null), "261212");
-    assert.equal(filaStartDate(MANHA, "261210"), "261212");
-    assert.equal(filaStartDate(MANHA, "261212"), "261213");
-    assert.equal(filaStartDate(MANHA, "261231"), "270101");
+  it("1º dia da fila (grade de 1 horário, #15649 trocou filaStartDate por nextQueueSlot): hoje, ou o dia seguinte ao último autorizado quando é hoje ou depois", () => {
+    const first = (last: string | null) => nextQueueSlot({ grade: ["12:00"], after: last ? { date: last, at: null } : null, from: last && last > "261212" ? last : "261212", now: MANHA }).date;
+    assert.equal(first(null), "261212");
+    assert.equal(first("261210"), "261212");
+    assert.equal(first("261212"), "261213");
+    assert.equal(first("261231"), "270101");
   });
 
   it("trioLabels agrupa sem caixa nem acento e ignora o resto", () => {
@@ -242,7 +253,7 @@ describe("fila (#15401): CLI com pasta fixture", () => {
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.modo, "fila");
-    assert.deepEqual(out.itens.map((i: { nome: string; date: string }) => [i.nome, i.date]), [["Quiz 1", "261214"], ["Dica", "261215"], ["Natal", "261216"]]);
+    assert.deepEqual(out.itens.map((i: { nome: string; date: string }) => [i.nome, i.date]), [["Quiz 1", "261214"], ["Dica", "261214"], ["Natal", "261215"]]);
     assert.ok(out.fora.some((f: { nome: string; motivo: string }) => f.nome === "Meio" && /trio incompleto/.test(f.motivo)));
     assert.ok(out.avisos.some((a: string) => /série ia-em-1-minuto: pasta não existe/.test(a)));
   });

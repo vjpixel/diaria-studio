@@ -23,9 +23,10 @@
  *    de modificação do export. Entre as séries e os avulsos, a fila intercala
  *    pela data do export da cabeça de cada uma (o mais antigo primeiro), sem
  *    nunca inverter a ordem dos episódios de uma série.
- * 5. Um dia por vídeo a partir do primeiro livre (hoje, ou o dia seguinte ao
- *    último vertical já autorizado), sempre no horário do preset. Hoje com o
- *    horário já passado: sai na hora (o editor pediu "publica o de hoje"), com
+ * 5. Um vídeo por horário da grade (`horarios` do preset; #15649, antes era
+ *    um por dia) a partir do primeiro livre depois do último vertical já
+ *    autorizado. Hoje: o primeiro horário que ainda não passou; se todos os de
+ *    hoje já passaram, sai na hora (o editor pediu "publica o de hoje"), com
  *    aviso; não pula para amanhã.
  *
  * Trio incompleto (falta uma rede) ou ambíguo (dois no mesmo V) fica fora da
@@ -39,8 +40,9 @@
 
 import { validateCorteSlug } from "./short-corte.ts";
 import {
-  addDaysAammdd,
   avulsoCorteSlug,
+  nextQueueSlot,
+  type GradeSlot,
   brtNow,
   episodeCorteSlug,
   normalizeTema,
@@ -269,16 +271,6 @@ function shaPublished(
 }
 
 /**
- * Pure: primeiro dia livre da fila: hoje (BRT), ou o dia seguinte ao último
- * vertical já autorizado quando ele é hoje ou depois (1 vertical por dia).
- */
-export function filaStartDate(now: Date, lastAuthorizedDate: string | null): string {
-  const today = brtNow(now).aammdd;
-  if (lastAuthorizedDate && /^\d{6}$/.test(lastAuthorizedDate) && lastAuthorizedDate >= today) return addDaysAammdd(lastAuthorizedDate, 1);
-  return today;
-}
-
-/**
  * Pure: monta a fila. `shaOf` devolve o sha256 de um caminho absoluto (ou
  * `null` se ilegível); só é chamado para trio completo que o slug não tirou.
  */
@@ -293,6 +285,11 @@ export function buildVerticalQueue(input: {
   now: Date;
   /** Data do último vertical deste fluxo já autorizado (`null` = nenhum). */
   lastAuthorizedDate: string | null;
+  /**
+   * #15649: horário (HH:MM) desse último vertical. Ausente/`null` = o dia
+   * inteiro conta como ocupado (o modo antigo, 1 por dia).
+   */
+  lastAuthorizedAt?: string | null;
   /** Sobrescreve o horário do preset (`--at`). */
   at?: string;
   /** Sobrescreve o 1º dia da fila (`--date`). */
@@ -370,14 +367,15 @@ export function buildVerticalQueue(input: {
     heads[best]!++;
   }
 
-  const start = input.startDate ?? filaStartDate(input.now, input.lastAuthorizedDate);
-  const { aammdd: today, minutes } = brtNow(input.now);
+  const today = brtNow(input.now).aammdd;
+  // #15649: cursor = o último horário ocupado (o autorizado, depois cada item da fila).
+  const lastDate = input.lastAuthorizedDate && /^\d{6}$/.test(input.lastAuthorizedDate) ? input.lastAuthorizedDate : null;
+  let cursor: GradeSlot | null = input.startDate === undefined && lastDate ? { date: lastDate, at: input.lastAuthorizedAt ?? null } : null;
+  let from = input.startDate ?? (lastDate && lastDate > today ? lastDate : today);
   const itens: FilaItem[] = [];
   for (const c of ordered) {
-    const date = addDaysAammdd(start, itens.length);
-    const at = input.at ?? (c.tipo === "serie" ? input.series[c.fonte]!.preset.horario : input.cfg.horario);
-    const [h, m] = at.split(":").map(Number) as [number, number];
-    const imediato = date === today && minutes >= h * 60 + m;
+    const grade = input.at !== undefined ? [input.at] : c.tipo === "serie" ? input.series[c.fonte]!.preset.horarios : input.cfg.horarios;
+    const { date, at, imediato } = nextQueueSlot({ grade, after: cursor, from, now: input.now });
     let slug = c.slug;
     if (!slug) {
       try {
@@ -419,6 +417,8 @@ export function buildVerticalQueue(input: {
       args,
       avisos: [...c.avisos, ...(imediato ? [`${at} de hoje já passou: sai na hora (Facebook publica direto; o resto na próxima execução do timer do 300)`] : [])],
     });
+    cursor = { date, at };
+    from = date;
   }
   if (!itens.length) avisos.push("nenhum vertical pronto e não publicado nas pastas varridas");
   return { itens, fora, publicados, avisos };
