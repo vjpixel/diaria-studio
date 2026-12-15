@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 14 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 15 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Skydive: o ChatGPT agora usa seu computador por você</title>
+      <link>https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</guid>
+      <pubDate>Tue, 15 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Estudo da Anthropic prevê salto da IA até 2028 | Falha da Microsoft abriu 80 sites dos EUA a hackers</description>
+    </item>
     <item>
       <title>O que você já pode delegar à IA no trabalho?</title>
       <link>https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/seu-proximo-modelo-de-codigo-pode-ser-o-argon</guid>
       <pubDate>Thu, 01 Oct 2026 09:00:00 GMT</pubDate>
       <description>GPT-6.1 Sol encosta no Astra por um quinto do preço | Gemini aposenta os Gems e aposta nas skills</description>
-    </item>
-    <item>
-      <title>OpenAI cancela modelo que mentia e desobedecia</title>
-      <link>https://diar.ia.br/p/openai-cancela-modelo-que-mentia-e-desobedecia</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/openai-cancela-modelo-que-mentia-e-desobedecia</guid>
-      <pubDate>Wed, 30 Sep 2026 09:00:00 GMT</pubDate>
-      <description>OpenAI lança Dots, agentes que trabalham sem parar | Voz e vídeo não provam mais quem pede seu Pix</description>
     </item>
   </channel>
 </rss>
