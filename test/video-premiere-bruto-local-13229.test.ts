@@ -597,9 +597,11 @@ describe("#13229 — platform.config.json traz a pasta local do Mac (decisão de
     assert.equal(premiereBrutoRootFrom(cfg), r.ok);
   });
 
-  it("a pasta local não fica dentro do premiere_root (Drive): o script do Mac aborta nesse caso", () => {
+  it("a pasta local não fica dentro do premiere_root nem do CloudStorage do Drive (checagem por texto; o script do Mac confere o realpath)", () => {
+    assert.equal(typeof video.premiere_root, "string", "premiere_root saiu do config");
     const r = parsePremiereBrutoRoot(video.premiere_bruto_root);
     assert.ok("ok" in r && r.ok);
+    assert.equal(r.ok.includes("/Library/CloudStorage/"), false, "a cópia local não pode morar no Drive");
     assert.equal(isInsidePath(r.ok, video.premiere_root), false);
     assert.equal(isInsidePath(video.premiere_root, r.ok), false);
   });
