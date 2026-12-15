@@ -732,7 +732,8 @@ async function classifyLinkedInCreate(res: Response, label: string): Promise<Fir
 /**
  * #15603: `commentary` da Posts API usa o "little text format"; caracteres
  * reservados sem escape truncam o texto no primeiro ocorrido (ex.: `1)`).
- * Hashtag `#Palavra` vira `{hashtag|\#|Palavra}`; demais reservados ganham `\`.
+ * Hashtag `#Palavra` vira `{hashtag|\#|Palavra}`; tag sem letra (`#1`) só
+ * ganha `\#` (#15654); demais reservados ganham `\`.
  * Idempotente: `\X` já escapado e `{hashtag|...}` pronto passam intactos.
  */
 export function escapeLinkedInCommentary(text: string): string {
@@ -750,7 +751,10 @@ export function escapeLinkedInCommentary(text: string): string {
     }
     if (c === "#") {
       const m = /^#([\p{L}\p{N}_]+)/u.exec(text.slice(i));
-      if (m && (i === 0 || !/[\p{L}\p{N}_]/u.test(text[i - 1]))) {
+      // #15654: tag sem nenhuma letra (`#1`, `#2026`) não é hashtag no LinkedIn
+      // e não vira template (mesma regra de `toLittleText`, #15648): cai no
+      // escape `\#` abaixo e os dígitos seguem como texto.
+      if (m && /\p{L}/u.test(m[1]) && (i === 0 || !/[\p{L}\p{N}_]/u.test(text[i - 1]))) {
         out += `{hashtag|\\#|${m[1]}}`; i += m[0].length - 1; continue;
       }
     }
