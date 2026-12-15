@@ -265,6 +265,13 @@ export function computeExpiresAt(now: Date, expiresInSec: number): Date {
  * escape para continuar clicável (o post do vertical no perfil pessoal cita a
  * página da diar.ia.br, `diariaFollowLine`). Só o nome dentro dos colchetes é
  * escapado; qualquer outro `@`/`[`/`(` segue escapado.
+ *
+ * #15648: tag sem nenhuma letra (`#1`, `#2026`) não é hashtag no LinkedIn
+ * (a própria interface não cria hashtag só de dígitos) e NÃO vira template:
+ * sai escapada (`\#1`), lida como o texto "#1". O título da série "IA em 1
+ * minuto #1" virava `{hashtag|\#|1}`, e os posts de vídeo da série (#1, #2,
+ * #3, 10-14/12/2026) saíram no perfil com toda a marcação crua (hashtags E a
+ * menção à página), enquanto os episódios sem `#N` saíram limpos.
  */
 export function toLittleText(text: string): string {
   const escape = (s: string) => s.replace(/[\\|{}@[\]()<>#*_~]/g, (c) => `\\${c}`);
@@ -273,8 +280,9 @@ export function toLittleText(text: string): string {
     let last = 0;
     const re = /(^|\s)#([\p{L}\p{N}_]+)/gu;
     for (const m of chunk.matchAll(re)) {
+      if (!/\p{L}/u.test(m[2]!)) continue; // #15648: só dígitos/`_` fica texto escapado
       const start = m.index ?? 0;
-      out += escape(chunk.slice(last, start)) + m[1] + `{hashtag|\\#|${escape(m[2])}}`;
+      out += escape(chunk.slice(last, start)) + m[1] + `{hashtag|\\#|${escape(m[2]!)}}`;
       last = start + m[0].length;
     }
     return out + escape(chunk.slice(last));

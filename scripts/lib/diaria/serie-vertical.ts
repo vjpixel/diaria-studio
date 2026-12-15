@@ -41,8 +41,14 @@ export interface SerieCta {
 
 /** O que publica um vertical, com ou sem série (`publishing.vertical_por_rede` + sobrescritas da série). */
 export interface VerticalPublishCfg {
-  /** HH:MM (BRT) do horário padrão. */
+  /** HH:MM (BRT) do horário padrão (= `horarios[0]`). */
   horario: string;
+  /**
+   * #15649: grade do dia, HH:MM (BRT) em ordem crescente. Um vertical por
+   * horário da grade (não mais um por dia). Sem `horarios` no config, é
+   * `[horario]` (o comportamento de antes, 1 por dia).
+   */
+  horarios: string[];
   /** Destinos do `publish-shorts.ts` (vão no `--only`). */
   destinos: string[];
   /** Rede cujo export é o `--video` (o vídeo dos destinos sem versão própria). */
@@ -80,7 +86,7 @@ export interface SeriePreset extends VerticalPublishCfg {
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const PUBLISH_KEYS = ["horario", "destinos", "rede_padrao", "versoes", "instagram_author", "instagram_collab", "hashtags", "cta"] as const;
+const PUBLISH_KEYS = ["horario", "horarios", "destinos", "rede_padrao", "versoes", "instagram_author", "instagram_collab", "hashtags", "cta"] as const;
 type PublishKey = (typeof PUBLISH_KEYS)[number];
 
 function isStringArray(v: unknown): v is string[] {
@@ -110,7 +116,18 @@ function parseCta(raw: unknown, where: string): SerieCta | null {
  */
 function parsePublishCfg(r: Record<string, unknown>, whereOf: string | ((key: PublishKey) => string)): VerticalPublishCfg {
   const w = (k: PublishKey) => (typeof whereOf === "string" ? whereOf : whereOf(k));
-  if (typeof r["horario"] !== "string" || !HHMM.test(r["horario"])) throw new Error(`${w("horario")}.horario precisa ser HH:MM`);
+  let horarios: string[];
+  if (r["horarios"] !== undefined) {
+    // #15649: grade com mais de um horário por dia. `horario` junto seria ambíguo.
+    if (r["horario"] !== undefined) throw new Error(`${w("horarios")}: use horarios OU horario, não os dois`);
+    const hs = r["horarios"];
+    if (!Array.isArray(hs) || hs.length === 0 || !hs.every((h) => typeof h === "string" && HHMM.test(h))) throw new Error(`${w("horarios")}.horarios precisa ser lista não vazia de HH:MM`);
+    for (let i = 1; i < hs.length; i++) if (!((hs[i] as string) > (hs[i - 1] as string))) throw new Error(`${w("horarios")}.horarios precisa estar em ordem crescente, sem repetir`);
+    horarios = hs as string[];
+  } else {
+    if (typeof r["horario"] !== "string" || !HHMM.test(r["horario"])) throw new Error(`${w("horario")}.horario precisa ser HH:MM`);
+    horarios = [r["horario"]];
+  }
   if (!isStringArray(r["destinos"]) || r["destinos"].length === 0) throw new Error(`${w("destinos")}.destinos precisa ser lista não vazia`);
   if (!isRede(r["rede_padrao"])) throw new Error(`${w("rede_padrao")}.rede_padrao precisa ser uma de ${SERIE_REDES.join(", ")}`);
   const versoesRaw = r["versoes"];
@@ -132,7 +149,8 @@ function parsePublishCfg(r: Record<string, unknown>, whereOf: string | ((key: Pu
   const hashtags = r["hashtags"];
   if (!Array.isArray(hashtags) || !hashtags.every((x) => typeof x === "string" && x.startsWith("#"))) throw new Error(`${w("hashtags")}.hashtags precisa ser lista de #hashtags`);
   return {
-    horario: r["horario"],
+    horario: horarios[0]!,
+    horarios,
     destinos: r["destinos"] as string[],
     rede_padrao: r["rede_padrao"],
     versoes,
@@ -217,9 +235,15 @@ export function parseSeriePreset(config: unknown, slug: string): SeriePreset {
   const defaults = rawDefaults(config);
   rejectUnknownKeys(defaults, DEFAULTS_KEYS, "publishing.vertical_por_rede");
   const merged: Record<string, unknown> = {};
-  for (const k of PUBLISH_KEYS) merged[k] = k in r ? r[k] : defaults[k];
+  // #15649: `horario`/`horarios` são uma chave só (a grade): a série que define
+  // uma das duas não herda a outra do vertical_por_rede.
+  const ownGrade = "horario" in r || "horarios" in r;
+  for (const k of PUBLISH_KEYS) {
+    if (k === "horario" || k === "horarios") merged[k] = ownGrade ? r[k] : defaults[k];
+    else merged[k] = k in r ? r[k] : defaults[k];
+  }
   // #15408: o erro cita a chave de onde o valor veio (a série ou o vertical_por_rede herdado).
-  const pub = parsePublishCfg(merged, (k) => (k in r ? where : "publishing.vertical_por_rede"));
+  const pub = parsePublishCfg(merged, (k) => ((k === "horario" || k === "horarios" ? ownGrade : k in r) ? where : "publishing.vertical_por_rede"));
   const episodios: Record<number, SerieEpisodeCfg> = {};
   const epRaw = r["episodios"];
   if (epRaw !== undefined) {
@@ -498,6 +522,78 @@ export function defaultEpisodeDate(now: Date, hhmm: string, previousDate: string
   const byClock = minutes + SERIE_MIN_LEAD_MINUTES <= h * 60 + m ? aammdd : addDaysAammdd(aammdd, 1);
   if (previousDate && /^\d{6}$/.test(previousDate) && byClock <= previousDate) return addDaysAammdd(previousDate, 1);
   return byClock;
+}
+
+/**
+ * #15649: um horário ocupado ou planejado. `at: null` = o dia inteiro (corte
+ * registrado sem `hhmm`, ou o modo antigo de 1 vertical por dia).
+ */
+export interface GradeSlot {
+  date: string;
+  at: string | null;
+}
+
+function hhmmMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number) as [number, number];
+  return h * 60 + m;
+}
+
+/** Pure (#15649): (date, at) vem depois de `prev`? Sem `prev`, sempre. */
+export function slotIsAfter(date: string, at: string, prev: GradeSlot | null): boolean {
+  if (!prev) return true;
+  if (date !== prev.date) return date > prev.date;
+  return prev.at !== null && at > prev.at;
+}
+
+/** Teto da busca de horário livre (dias): só protege contra laço infinito. */
+const GRADE_MAX_DAYS = 800;
+
+/**
+ * Pure (#15649): horário padrão do vertical na grade (`horarios`): o primeiro
+ * (dia, horário) depois de `previous` (o último vertical já autorizado) com
+ * `SERIE_MIN_LEAD_MINUTES` de folga quando é hoje. Com grade de 1 horário e
+ * `previous.at` nulo, dá a mesma data que `defaultEpisodeDate`. A skill
+ * imprime o banner com o horário assumido e nunca para (#5321).
+ */
+export function defaultEpisodeSlot(now: Date, grade: readonly string[], previous: GradeSlot | null): { date: string; at: string } {
+  const { aammdd: today, minutes } = brtNow(now);
+  let d = previous && /^\d{6}$/.test(previous.date) && previous.date > today ? previous.date : today;
+  for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
+    for (const at of grade) {
+      if (d === today && minutes + SERIE_MIN_LEAD_MINUTES > hhmmMinutes(at)) continue;
+      if (slotIsAfter(d, at, previous)) return { date: d, at };
+    }
+  }
+  throw new Error(`grade ${grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
+}
+
+/**
+ * Pure (#15649): com a data dada (`--date`) e sem `--at`, o primeiro horário
+ * da grade naquele dia depois de `previous`; nenhum livre = o 1º da grade (o
+ * aviso de horário ocupado do CLI mostra o choque).
+ */
+export function gradeSlotOnDate(date: string, grade: readonly string[], previous: GradeSlot | null): string {
+  return grade.find((at) => slotIsAfter(date, at, previous)) ?? grade[0]!;
+}
+
+/**
+ * Pure (#15649): horário de um item da fila. Procura a partir de `from` o
+ * primeiro horário da grade depois de `after` (o item anterior, ou o último
+ * autorizado). Hoje: o primeiro horário que ainda não passou; se todos os
+ * livres de hoje já passaram, o último deles com `imediato` (o editor pediu
+ * "publica o de hoje", não pula para amanhã, #15401).
+ */
+export function nextQueueSlot(input: { grade: readonly string[]; after: GradeSlot | null; from: string; now: Date }): { date: string; at: string; imediato: boolean } {
+  const { aammdd: today, minutes } = brtNow(input.now);
+  let d = input.from;
+  for (let i = 0; i < GRADE_MAX_DAYS; i++, d = addDaysAammdd(d, 1)) {
+    const livres = input.grade.filter((at) => slotIsAfter(d, at, input.after));
+    if (!livres.length) continue;
+    if (d !== today) return { date: d, at: livres[0]!, imediato: false };
+    const futuro = livres.find((at) => minutes < hhmmMinutes(at));
+    return futuro ? { date: d, at: futuro, imediato: false } : { date: d, at: livres[livres.length - 1]!, imediato: true };
+  }
+  throw new Error(`grade ${input.grade.join(", ")} sem horário livre em ${GRADE_MAX_DAYS} dias`);
 }
 
 /** Pure: o CTA ainda vale na data? `null` sem CTA. Aceita o preset ou o plano (os dois têm `cta`). */
@@ -799,4 +895,87 @@ export function shellJoin(argv: readonly string[]): string {
 export function planCommandOutput(command: readonly string[], needsEditor: boolean): { command: string[] | null; command_line: string | null } {
   if (needsEditor || command.includes("{VIDEO_AUSENTE}")) return { command: null, command_line: null };
   return { command: [...command], command_line: shellJoin(command) };
+}
+
+// ─── Ordem dos episódios por conta (#15649) ─────────────────────────────────
+
+/** Entrada mínima do `_internal/06-shorts-published.json` de um corte. */
+export interface SerieRegistroEntry {
+  destination: string;
+  status: string;
+  at?: string;
+  scheduled_at?: string | null;
+  cancelled_at?: string;
+}
+
+/** O que um episódio anterior da série já tem registrado (todos os slugs dele: `{serie}-{k}` e `-v{M}`). */
+export interface SerieEpisodioRegistro {
+  episodio: number;
+  slugs: string[];
+  /** Entradas não canceladas de todos os slugs do episódio; `[]` = nenhum registro. */
+  entries: SerieRegistroEntry[];
+}
+
+export interface OrdemPorConta {
+  destino: string;
+  /** Episódios anteriores que ainda não estão nesta conta (nem agendados). */
+  faltando: number[];
+  /** Episódios anteriores agendados nesta conta para DEPOIS do horário planejado. */
+  depois: number[];
+}
+
+/** Pure (#15649): `AAMMDD` + `HH:MM` BRT em ISO (o Brasil não tem horário de verão desde 2019). */
+export function brtSlotIso(aammdd: string, hhmm: string): string {
+  return `20${aammdd.slice(0, 2)}-${aammdd.slice(2, 4)}-${aammdd.slice(4, 6)}T${hhmm}:00-03:00`;
+}
+
+/**
+ * Pure (#15649, decisão do editor de 15/12/2026): um episódio só sai numa
+ * conta depois de os anteriores da série já estarem nela. Para cada destino do
+ * plano, lista os episódios 1..N-1 que faltam nele (sem entrada não cancelada
+ * no registro) e os que estão agendados nele para depois do horário planejado
+ * do N. Só alerta: o reagendamento (o horário vai para o atrasado mais antigo
+ * e o novo sai depois) fica com o editor no gate.
+ */
+export function serieEpisodeOrderByAccount(input: {
+  episodio: number;
+  destinos: readonly string[];
+  /** ISO do horário planejado do episódio N. */
+  plannedAt: string;
+  /** Registro de cada episódio anterior (os ausentes contam como sem registro). */
+  anteriores: readonly SerieEpisodioRegistro[];
+}): { contas: OrdemPorConta[]; avisos: string[] } {
+  const planned = Date.parse(input.plannedAt);
+  const byEp = new Map(input.anteriores.map((r) => [r.episodio, r]));
+  const contas: OrdemPorConta[] = [];
+  for (const destino of input.destinos) {
+    const faltando: number[] = [];
+    const depois: number[] = [];
+    for (let k = 1; k < input.episodio; k++) {
+      const hits = (byEp.get(k)?.entries ?? []).filter((e) => e.destination === destino && !e.cancelled_at);
+      if (!hits.length) {
+        faltando.push(k);
+        continue;
+      }
+      const when = Math.min(...hits.map((e) => Date.parse(e.scheduled_at ?? e.at ?? "")).filter((t) => Number.isFinite(t)));
+      if (Number.isFinite(when) && Number.isFinite(planned) && when > planned) depois.push(k);
+    }
+    if (faltando.length || depois.length) contas.push({ destino, faltando, depois });
+  }
+  const avisos = contas.map((c) =>
+    [
+      `ordem por conta (#15649): ${c.destino}`,
+      c.faltando.length ? ` sem o${c.faltando.length > 1 ? "s" : ""} episódio${c.faltando.length > 1 ? "s" : ""} ${c.faltando.map((k) => `#${k}`).join(", ")}` : "",
+      c.faltando.length && c.depois.length ? ";" : "",
+      c.depois.length ? ` ${c.depois.map((k) => `#${k}`).join(", ")} agendado${c.depois.length > 1 ? "s" : ""} para depois do #${input.episodio}` : "",
+      ` — o horário vai para o atrasado mais antigo e o #${input.episodio} sai depois dele`,
+    ].join(""),
+  );
+  return { contas, avisos };
+}
+
+/** Pure (#15649): slugs de `data/cortes/` que são do episódio `k` da série (`{serie}-{k}` e `{serie}-{k}-v{M}`). */
+export function serieEpisodeOfSlug(slug: string, preset: Pick<SeriePreset, "slug">): number | null {
+  const m = new RegExp(`^${escapeRegex(preset.slug)}-(\\d{1,3})(?:-v\\d+)?$`).exec(slug);
+  return m ? Number(m[1]) : null;
 }

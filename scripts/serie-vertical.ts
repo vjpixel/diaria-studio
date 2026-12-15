@@ -30,9 +30,10 @@
  *
  * Defaults (banner no stderr, nunca pergunta, #5321): série = a única do
  * config (com mais de uma, `--serie` é obrigatório); episódio = maior N já
- * autorizado em `data/cortes/{serie}-{N}` + 1; horário = `horario` do preset;
- * data = hoje em BRT se faltam 90 min para o horário, senão amanhã, e nunca no
- * dia do último vertical já autorizado em `data/cortes/` (1 por dia); raiz de
+ * autorizado em `data/cortes/{serie}-{N}` + 1; data e horário = o primeiro
+ * horário da grade do preset (`horarios`, #15649; sem ela, `[horario]`) com
+ * 90 min de folga e depois do último vertical já autorizado em `data/cortes/`
+ * (1 por horário da grade; com grade de 1 horário, 1 por dia); raiz de
  * vídeo = `diaria-studio-video` ao lado do alvo do link `data/`; `--pasta` do
  * avulso relativa a ela (ou absoluta); slug do avulso = `{nome}-{AAMMDD}`.
  * Sem `--copiar`, o JSON lista em `copy_pending` as cópias ausentes ou de
@@ -52,7 +53,9 @@ import {
   captionsMissing,
   ctaExpired,
   defaultEpisodeDate,
+  defaultEpisodeSlot,
   episodeCorteSlug,
+  gradeSlotOnDate,
   nextEpisodeNumber,
   parseAvulsosDir,
   parseSeriePreset,
@@ -60,6 +63,13 @@ import {
   planSerieEpisode,
   planCommandOutput,
   planVerticalAvulso,
+  brtSlotIso,
+  serieEpisodeOfSlug,
+  serieEpisodeOrderByAccount,
+  type OrdemPorConta,
+  type SerieEpisodePlan,
+  type SerieEpisodioRegistro,
+  type SerieRegistroEntry,
   type SeriePreset,
   type VerticalPlan,
   type VerticalPublishCfg,
@@ -94,6 +104,8 @@ interface RegisteredCorte {
   /** sha256 dos vídeos aprovados no "pode publicar" (#11912, #15310): a fila (#15401) tira o export igual. */
   approvedShas: string[];
   date: string | null;
+  /** #15649: `hhmm` do `corte.json` (null = ausente: o dia inteiro conta como ocupado). */
+  at: string | null;
   unreadable?: boolean;
   /** Corte deste fluxo: a skill grava o `serie-captions.json` na pasta (séries e avulsos). */
   vertical: boolean;
@@ -107,18 +119,19 @@ function registeredCortes(cortesDir: string): RegisteredCorte[] {
     const spec = join(cortesDir, d.name, "corte.json");
     if (!d.isDirectory() || !existsSync(spec)) continue;
     try {
-      const j = JSON.parse(readFileSync(spec, "utf8")) as { publish_confirmed_at?: unknown; date?: unknown; publish_confirmed_content?: unknown };
+      const j = JSON.parse(readFileSync(spec, "utf8")) as { publish_confirmed_at?: unknown; date?: unknown; hhmm?: unknown; publish_confirmed_content?: unknown };
       const authorized = typeof j.publish_confirmed_at === "string";
       out.push({
         slug: d.name,
         authorized,
         approvedShas: authorized ? approvedShas(j.publish_confirmed_content) : [],
         date: typeof j.date === "string" ? j.date : null,
+        at: typeof j.hhmm === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(j.hhmm) ? j.hhmm : null,
         vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")),
       });
     } catch (e) {
       console.error(`[aviso] ${spec} ilegível (${(e as Error).message}): conta como não autorizado`);
-      out.push({ slug: d.name, authorized: false, approvedShas: [], date: null, unreadable: true, vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")) });
+      out.push({ slug: d.name, authorized: false, approvedShas: [], date: null, at: null, unreadable: true, vertical: existsSync(join(cortesDir, d.name, "serie-captions.json")) });
     }
   }
   return out;
@@ -165,14 +178,47 @@ function listingOf(dir: string): FilaDirListing {
 
 /**
  * Último vertical deste fluxo já autorizado em `data/cortes/` (pasta com
- * `serie-captions.json`), fora o próprio slug: 1 vertical por dia. Cortes de
- * outros fluxos (`guia-*`, agendados dias à frente) não empurram a data.
+ * `serie-captions.json`), fora o próprio slug: 1 vertical por horário da grade
+ * (#15649). Cortes de outros fluxos (`guia-*`, agendados dias à frente) não
+ * empurram a data. Sem `hhmm` no corte, `at` nulo = o dia inteiro.
  */
-function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null): { slug: string; date: string } | null {
+function lastAuthorized(registered: RegisteredCorte[], exceptSlug: string | null): { slug: string; date: string; at: string | null } | null {
   const rs = registered.filter((r) => r.authorized && r.vertical && r.slug !== exceptSlug && r.date && /^\d{6}$/.test(r.date));
   if (!rs.length) return null;
-  const last = rs.sort((a, b) => a.date!.localeCompare(b.date!)).at(-1)!;
-  return { slug: last.slug, date: last.date! };
+  // Sem hora vem depois de qualquer hora do mesmo dia (ocupa o dia inteiro).
+  const key = (r: RegisteredCorte) => `${r.date}${r.at ?? "99:99"}`;
+  const last = rs.sort((a, b) => key(a).localeCompare(key(b))).at(-1)!;
+  return { slug: last.slug, date: last.date!, at: last.at };
+}
+
+/**
+ * #15649: registro (`_internal/06-shorts-published.json`) de cada episódio já
+ * registrado da série em `data/cortes/`, unindo `{serie}-{k}` e `-v{M}`.
+ * Registro ilegível vira aviso (o episódio conta como sem registro).
+ */
+function episodeRegistries(cortesDir: string, preset: SeriePreset, avisos: string[]): SerieEpisodioRegistro[] {
+  if (!existsSync(cortesDir)) return [];
+  const byEp = new Map<number, SerieEpisodioRegistro>();
+  for (const d of readdirSync(cortesDir, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const k = serieEpisodeOfSlug(d.name, preset);
+    if (k === null) continue;
+    const reg = byEp.get(k) ?? { episodio: k, slugs: [], entries: [] };
+    reg.slugs.push(d.name);
+    byEp.set(k, reg);
+    const file = join(cortesDir, d.name, "_internal", "06-shorts-published.json");
+    if (!existsSync(file)) continue;
+    try {
+      const j = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
+      if (!Array.isArray(j.entries)) throw new Error('sem lista "entries"');
+      for (const e of j.entries as SerieRegistroEntry[]) {
+        if (e && typeof e.destination === "string" && !e.cancelled_at) reg.entries.push(e);
+      }
+    } catch (e) {
+      avisos.push(`ordem por conta (#15649): ${file} ilegível (${(e as Error).message}), o episódio #${k} conta como sem registro`);
+    }
+  }
+  return [...byEp.values()];
 }
 
 function sha256File(path: string): Promise<string> {
@@ -206,28 +252,42 @@ async function main(argv: string[]): Promise<number> {
   } catch (e) {
     fail(`raiz de vídeo não resolvida (${(e as Error).message}); passe --raiz-video`);
   }
-  const resolveAt = (cfg: VerticalPublishCfg) => {
-    const at = atArg ?? cfg.horario;
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) fail(`--at precisa ser HH:MM (recebido ${at})`);
-    return at;
-  };
-  let dataBloqueadaPor: { slug: string; date: string } | null = null;
-  const resolveDate = (at: string, exceptSlug: string | null) => {
-    if (dateArg !== undefined) return dateArg;
+  if (atArg !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(atArg)) fail(`--at precisa ser HH:MM (recebido ${atArg})`);
+  let dataBloqueadaPor: { slug: string; date: string; at: string | null } | null = null;
+  /**
+   * #15649: data e horário do vertical. `--at` explícito segue o modo antigo
+   * (1 por dia naquele horário); sem `--at`, o primeiro horário livre da grade
+   * (`horarios`) depois do último autorizado.
+   */
+  const resolveSlot = (cfg: VerticalPublishCfg, exceptSlug: string | null): { date: string; at: string } => {
     const last = lastAuthorized(registered, exceptSlug);
-    const date = defaultEpisodeDate(new Date(), at, last?.date ?? null);
-    if (last && date > last.date && defaultEpisodeDate(new Date(), at) <= last.date) dataBloqueadaPor = last;
+    const prev = last ? { date: last.date, at: last.at } : null;
+    const lastTxt = last ? `, último autorizado: ${last.slug} em ${last.date}${last.at ? ` ${last.at}` : ""}` : "";
+    if (atArg !== undefined) {
+      if (dateArg !== undefined) return { date: dateArg, at: atArg };
+      const date = defaultEpisodeDate(new Date(), atArg, last?.date ?? null);
+      if (last && date > last.date && defaultEpisodeDate(new Date(), atArg) <= last.date) dataBloqueadaPor = last;
+      console.error(`Data não informada — assumindo ${date} às ${atArg} (BRT; --at explícito: 1 vertical por dia${lastTxt}). Passe --date AAMMDD para outra.`);
+      return { date, at: atArg };
+    }
+    if (dateArg !== undefined) {
+      const at = gradeSlotOnDate(dateArg, cfg.horarios, prev);
+      if (cfg.horarios.length > 1) console.error(`Horário não informado — assumindo ${at} de ${dateArg} (grade ${cfg.horarios.join(" e ")} BRT${lastTxt}). Passe --at HH:MM para outro.`);
+      return { date: dateArg, at };
+    }
+    const slot = defaultEpisodeSlot(new Date(), cfg.horarios, prev);
+    const livre = defaultEpisodeSlot(new Date(), cfg.horarios, null);
+    if (last && (slot.date !== livre.date || slot.at !== livre.at)) dataBloqueadaPor = last;
     console.error(
-      `Data não informada — assumindo ${date} às ${at} (BRT; 1 vertical por dia${last ? `, último autorizado: ${last.slug} em ${last.date}` : ""}). Passe --date AAMMDD para outra.`,
+      `Data não informada — assumindo ${slot.date} às ${slot.at} (BRT; grade ${cfg.horarios.join(" e ")}, 1 vertical por horário${lastTxt}). Passe --date AAMMDD e --at HH:MM para outro.`,
     );
-    return date;
+    return slot;
   };
   const acceptMissing = hasFlag(argv, "aceitar-faltantes");
 
   // #15401: sem --serie/--episodio/--avulso, a fila automática.
   if (!avulso && getStringArg(argv, "serie") === undefined && getStringArg(argv, "episodio") === undefined) {
     if (hasFlag(argv, "copiar") || acceptMissing) fail("--copiar/--aceitar-faltantes são do plano de um vertical: rode com os args do item da fila");
-    if (atArg !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(atArg)) fail(`--at precisa ser HH:MM (recebido ${atArg})`);
     return runQueue(config, videoRoot!, registered, { at: atArg, startDate: dateArg });
   }
 
@@ -245,13 +305,12 @@ async function main(argv: string[]): Promise<number> {
       if (!pastaArg) fail("--avulso precisa de --pasta (relativa à raiz de vídeo, ou absoluta)");
       exportsDir = isAbsolute(pastaArg) ? pastaArg : join(videoRoot, pastaArg);
       if (!existsSync(exportsDir)) fail(`pasta não existe: ${exportsDir}`);
-      const at = resolveAt(cfg);
       const slugArg = getStringArg(argv, "slug", { example: "dica-261215" });
       if (slugArg !== undefined) {
         const bad = validateCorteSlug(slugArg);
         if (bad) fail(bad.replace("--corte", "--slug"));
       }
-      const date = resolveDate(at, slugArg ?? null);
+      const { date, at } = resolveSlot(cfg, slugArg ?? null);
       const slug = slugArg ?? avulsoCorteSlug(nome, date);
       // Slug no espaço de uma série ({serie}-{N}) sobrescreveria as cópias e o corte.json do episódio.
       const seriesSlugs = Object.keys(config.publishing?.series ?? {}).filter((k) => !k.endsWith("_note"));
@@ -298,9 +357,8 @@ async function main(argv: string[]): Promise<number> {
       exportsDir = preset.editados_dir ? join(serieDir, preset.editados_dir) : serieDir;
       if (!existsSync(exportsDir)) fail(`pasta dos exports não existe: ${exportsDir} (editados_dir "${preset.editados_dir}")`);
       const names = listDir(serieDir);
-      const at = resolveAt(cfg);
       const slug = episodeCorteSlug(preset, episodio);
-      const date = resolveDate(at, slug);
+      const { date, at } = resolveSlot(cfg, slug);
       corteDir = join(cortesDir, slug);
       plan = planSerieEpisode({
         preset,
@@ -318,9 +376,24 @@ async function main(argv: string[]): Promise<number> {
     fail((e as Error).message);
   }
 
-  // --date explícito: avisar se o dia já tem outro vertical autorizado (1 por dia).
-  const mesmoDia = registered.filter((r) => r.authorized && r.vertical && r.slug !== plan.slug && r.date === plan.date).map((r) => r.slug);
-  if (mesmoDia.length) plan.avisos.push(`${plan.date} já tem vertical autorizado: ${mesmoDia.join(", ")}`);
+  // --date/--at explícitos: avisar se o horário já tem outro vertical autorizado
+  // (#15649: 1 por horário da grade; corte sem `hhmm` ocupa o dia inteiro).
+  const mesmoHorario = registered
+    .filter((r) => r.authorized && r.vertical && r.slug !== plan.slug && r.date === plan.date && (r.at === null || r.at === plan.at))
+    .map((r) => r.slug);
+  if (mesmoHorario.length) plan.avisos.push(`${plan.date} ${plan.at} já tem vertical autorizado: ${mesmoHorario.join(", ")}`);
+  // #15649: ordem dos episódios por conta (alerta; o gate mostra).
+  let ordemPorConta: OrdemPorConta[] | null = null;
+  if (preset) {
+    const ordem = serieEpisodeOrderByAccount({
+      episodio: (plan as SerieEpisodePlan).episodio,
+      destinos: cfg!.destinos,
+      plannedAt: brtSlotIso(plan.date, plan.at),
+      anteriores: episodeRegistries(cortesDir, preset, plan.avisos),
+    });
+    ordemPorConta = ordem.contas;
+    plan.avisos.push(...ordem.avisos);
+  }
   for (const a of plan.avisos) console.error(`[aviso] ${a}`);
   // corte.json ilegível pode esconder um episódio já publicado (o padrão voltaria nele): o editor confere.
   const cortesIlegiveis = registered.filter((r) => r.unreadable).map((r) => r.slug);
@@ -361,6 +434,8 @@ async function main(argv: string[]): Promise<number> {
     nome: preset?.nome ?? plan.label,
     ...plan,
     cta_expired: ctaExpired(plan, plan.date),
+    /** #15649: por destino, episódios anteriores que faltam nele ou saem depois deste (`null` = avulso). */
+    ordem_por_conta: ordemPorConta,
     hashtags: cfg.hashtags,
     instagram_author: cfg.instagram_author,
     instagram_collab: cfg.instagram_collab,
@@ -442,6 +517,7 @@ function runQueue(
     shaOf: sha256FileSync,
     now: new Date(),
     lastAuthorizedDate: last?.date ?? null,
+    lastAuthorizedAt: last?.at ?? null,
     at: opts.at,
     startDate: opts.startDate,
   });
