@@ -211,7 +211,8 @@ export function fetchCurrentLogin(runner: GhRunner): string {
 /**
  * Prova de ancestralidade da categoria `train-closed` (#15729): o tip da branch
  * da unidade tem de estar contido no head do PR-trem citado no comentário
- * (compare da API). O `headRefOid` da PR fechada pode ter andado entre a
+ * (compare da API) e o PR-trem tem de estar MERGEADO (`state === "MERGED"` e
+ * `mergedAt`, na mesma consulta). O `headRefOid` da PR fechada pode ter andado entre a
  * integração e o `gh pr close`; sem esta prova, a branch pode ter commit que
  * nunca entrou no master. Qualquer dúvida (PR-trem ilegível, compare falhou,
  * não ancestral) MANTÉM a branch.
@@ -226,8 +227,15 @@ export function verifyTrainClosedDecisions(
     if (trainHeads.has(n)) return trainHeads.get(n) ?? null;
     let sha: string | null = null;
     try {
-      const v = JSON.parse(runner.gh(["pr", "view", String(n), "--json", "headRefOid"])) as { headRefOid?: unknown };
-      if (typeof v.headRefOid === "string" && /^[0-9a-f]{40}$/.test(v.headRefOid)) sha = v.headRefOid;
+      const v = JSON.parse(runner.gh(["pr", "view", String(n), "--json", "headRefOid,state,mergedAt"])) as {
+        headRefOid?: unknown;
+        state?: unknown;
+        mergedAt?: unknown;
+      };
+      // O PR-trem tem de estar MERGEADO: aberto ou fechado sem merge, o código
+      // não está no master e a ancestralidade sozinha não prova nada.
+      const merged = v.state === "MERGED" && typeof v.mergedAt === "string" && v.mergedAt !== "";
+      if (merged && typeof v.headRefOid === "string" && /^[0-9a-f]{40}$/.test(v.headRefOid)) sha = v.headRefOid;
     } catch {
       sha = null;
     }
@@ -240,7 +248,7 @@ export function verifyTrainClosedDecisions(
     const pr = prs.find((p) => p.headRefName === d.branch && p.state === "CLOSED" && p.trainClosed && p.headRefOid === d.sha);
     if (!pr?.trainPr) return keep(d, "comentário do trem sem número de PR-trem legível: ancestralidade não verificável");
     const head = trainHeadOf(pr.trainPr);
-    if (!head) return keep(d, `head do PR-trem #${pr.trainPr} ilegível: ancestralidade não verificável`);
+    if (!head) return keep(d, `PR-trem #${pr.trainPr} ilegível ou não mergeado (state/mergedAt): ancestralidade não verificável`);
     try {
       const status = String((JSON.parse(runner.gh(["api", `repos/{owner}/{repo}/compare/${d.sha}...${head}`])) as { status?: unknown }).status ?? "");
       if (status === "ahead" || status === "identical") return d;

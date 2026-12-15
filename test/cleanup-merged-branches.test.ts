@@ -237,6 +237,7 @@ test("isCrossRepository ausente é fail-closed também na classificação: a PR 
   assert.equal(classifyBranches([br("fix/y", "a")], [noField])[0].category, "no-pr");
 });
 
+const TRAIN_VIEW = JSON.stringify({ headRefOid: sha("9"), state: "MERGED", mergedAt: "2026-12-14T10:00:00Z" });
 const trainDecision = (): { decisions: Decision[]; prs: PrRecord[] } => {
   const prs = [pr(7, "CLOSED", "continuo/fix-7-x", "a", { trainClosed: true, trainPr: 99 })];
   return { prs, decisions: classifyBranches([br("continuo/fix-7-x", "a")], prs) };
@@ -248,7 +249,7 @@ test("verifyTrainClosedDecisions: tip ancestral do head do PR-trem mantém a dec
   const out = verifyTrainClosedDecisions(decisions, prs, {
     gh(args) {
       calls.push(args);
-      return args[0] === "pr" ? JSON.stringify({ headRefOid: sha("9") }) : JSON.stringify({ status: "ahead" });
+      return args[0] === "pr" ? TRAIN_VIEW : JSON.stringify({ status: "ahead" });
     },
   });
   assert.deepEqual([out[0].action, out[0].category], ["delete", "train-closed"]);
@@ -258,7 +259,7 @@ test("verifyTrainClosedDecisions: tip ancestral do head do PR-trem mantém a dec
 test("verifyTrainClosedDecisions: unidade andou entre a integração e o fechamento (não ancestral): branch MANTIDA", () => {
   const { decisions, prs } = trainDecision();
   const out = verifyTrainClosedDecisions(decisions, prs, {
-    gh: (args) => (args[0] === "pr" ? JSON.stringify({ headRefOid: sha("9") }) : JSON.stringify({ status: "diverged" })),
+    gh: (args) => (args[0] === "pr" ? TRAIN_VIEW : JSON.stringify({ status: "diverged" })),
   });
   assert.deepEqual([out[0].action, out[0].category], ["keep", "train-unverified"]);
   assert.match(out[0].reason, /não é ancestral/);
@@ -271,11 +272,28 @@ test("verifyTrainClosedDecisions: não verificável (sem PR-trem no comentário,
   for (const gh of [
     (args: string[]) => { if (args[0] === "pr") throw new Error("rede"); return "{}"; },
     (args: string[]) => (args[0] === "pr" ? JSON.stringify({ headRefOid: "curto" }) : "{}"),
-    (args: string[]) => { if (args[0] === "api") throw new Error("404"); return JSON.stringify({ headRefOid: sha("9") }); },
-    (args: string[]) => (args[0] === "api" ? "não é json" : JSON.stringify({ headRefOid: sha("9") })),
+    (args: string[]) => { if (args[0] === "api") throw new Error("404"); return TRAIN_VIEW; },
+    (args: string[]) => (args[0] === "api" ? "não é json" : TRAIN_VIEW),
   ]) {
     const out = verifyTrainClosedDecisions(base.decisions, base.prs, { gh });
     assert.deepEqual([out[0].action, out[0].category], ["keep", "train-unverified"]);
+  }
+});
+
+test("verifyTrainClosedDecisions: PR-trem OPEN, CLOSED sem merge ou sem state: branch MANTIDA (train-unverified)", () => {
+  const { decisions, prs } = trainDecision();
+  const sha9 = sha("9");
+  for (const view of [
+    { headRefOid: sha9, state: "OPEN", mergedAt: null },
+    { headRefOid: sha9, state: "CLOSED", mergedAt: null },
+    { headRefOid: sha9, mergedAt: "2026-12-14T10:00:00Z" },
+    { headRefOid: sha9, state: "MERGED" },
+    { headRefOid: sha9 },
+  ]) {
+    const out = verifyTrainClosedDecisions(decisions, prs, {
+      gh: (args) => (args[0] === "pr" ? JSON.stringify(view) : JSON.stringify({ status: "ahead" })),
+    });
+    assert.deepEqual([out[0].action, out[0].category], ["keep", "train-unverified"], JSON.stringify(view));
   }
 });
 
@@ -289,7 +307,7 @@ test("verifyTrainClosedDecisions: não toca mergeadas nem as já mantidas, e bus
   let views = 0;
   const out = verifyTrainClosedDecisions(ds, prs, {
     gh(args) {
-      if (args[0] === "pr") { views++; return JSON.stringify({ headRefOid: sha("9") }); }
+      if (args[0] === "pr") { views++; return TRAIN_VIEW; }
       return JSON.stringify({ status: "identical" });
     },
   });

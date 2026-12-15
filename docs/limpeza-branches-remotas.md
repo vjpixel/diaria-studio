@@ -64,8 +64,10 @@ conta comenta):
 - ancestralidade: o tip da branch tem de ser ancestral do head do PR-trem `#N`
   citado no comentário (compare da API). O `headRefOid` da PR fechada pode ter
   andado entre a integração e o `gh pr close` (ex.: um fixer), então só "o tip
-  é o head da PR" não prova que o commit entrou no master. Sem a prova (PR-trem
-  ilegível, compare falhou, não ancestral) a branch fica, categoria
+  é o head da PR" não prova que o commit entrou no master. O PR-trem também tem
+  de estar MERGEADO (`state === "MERGED"` e `mergedAt` presente, lidos na mesma
+  `gh pr view`): aberto ou fechado sem merge, o código não está no master. Sem a
+  prova (PR-trem ilegível ou não mergeado, compare falhou, não ancestral) a branch fica, categoria
   `train-unverified` no relatório.
 
 `isCrossRepository` ausente na PR conta como fork (não apaga). O `git push` em
