@@ -247,7 +247,9 @@ cada vídeo, #11912) e:
   quando o vídeo está público. **Fixar o comentário só pelo Studio**: desde
   a #15549 o timer deixa o pedido em `data/youtube-pin-queue/` e a task do Neo
   `diaria-youtube-fixar-comentario` fixa; o editor só recebe e-mail se a
-  fixação falhar.
+  fixação falhar. A capa vertical do feed não sai pelo timer: depois do
+  `--publish`, seguir o bloco "YouTube: a capa também sobe pelo Studio web"
+  da seção "Capa" (task one-shot no Neo enquanto o Short não subiu).
 
 - **Repost da página no LinkedIn** (`linkedin_page_repost`): também sai pelo
   timer do 300, sem task one-shot e sem Chrome. A execução do timer que
@@ -384,7 +386,9 @@ npx tsx scripts/video-publish-registry-status.ts --corte {slug}
 
 Tabela final, uma linha por destino com o estado lido do registro
 (publicado/agendado com URL, pendente do timer com horário, guiado
-pendente), mais: comentário do YouTube a fixar no Studio, o X, o X pessoal
+pendente), mais: comentário do YouTube a fixar no Studio, a capa vertical
+do YouTube (`studio_web` confirmado com o veredito do `sardefault.jpg`, ou
+pendente com a task `diaria-capa-yt-{slug}` e o horário dela), o X, o X pessoal
 e o TikTok (agendados na Buffer até o `get_post` confirmar, Passo 4; X
 pessoal sem canal: "x_profile: @vjpixel não conectado na Buffer"; fila
 cheia: o canal e o que ficou de fora), o repost da página
@@ -404,13 +408,65 @@ versão do vídeo e grava na pasta do corte: o do `--video` (versão TikTok) em
 `04-youtube-short-capa--{destino}.jpg`, com a origem em
 `_internal/04-youtube-short-capa.first-frame.json`. Cada rede recebe o 1º
 frame da própria versão, nunca o de outra: Instagram (`cover_url`), Facebook
-(`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`).
+(`/thumbnails`), LinkedIn (`uploadThumbnail`) e YouTube (`thumbnails.set`,
+só a miniatura 16:9; a vertical do feed, no bloco do YouTube abaixo).
 X, X pessoal e TikTok pela Buffer não aceitam imagem: vão com `thumbnailOffset: 0`, que
 é o 1º frame. O registro de cada destino traz `cover.origin: "first_frame"`.
 
-Premissa do YouTube: o 1º frame basta. O Short sobe sem a capa posta na
-frente do vídeo (ele já começa nela) e o Passo B3a (capa vertical pelo Studio
-web) não vale para a série.
+### YouTube: a capa também sobe pelo Studio web (#15647)
+
+O 1º frame não chega ao feed de Shorts. O `thumbnails.set` só troca a
+miniatura 16:9 (`maxresdefault`). A aba Shorts do canal mostra
+`sardefault.jpg` só quando o Short tem miniatura vertical própria, e essa
+miniatura só o Studio cria (web ou app). Sem ela, o feed usa um frame que o
+YouTube escolhe (`oar*.jpg`), que não é o 1º frame (#12100, #12251; os 5
+verticais da série publicados até 14/12/2026 saíram todos com `oar*`). Por
+isso o YouTube da série segue o Passo B3a do vertical da edição (#13708),
+como em `.claude/skills/diaria-publica/reference/vertical-depois-do-stage6.md`,
+seção "Passo B3a": a mesma capa do 1º frame (decisão do editor de
+15/12/2026: sem capa desenhada) sobe também pela Miniatura do Studio web.
+
+A capa é a que o plano deu ao `youtube_shorts` no `corte_cover` do dry-run:
+`04-youtube-short-capa--youtube_shorts.jpg` quando o YouTube tem vídeo
+próprio, senão `04-youtube-short-capa.jpg`; com `--cover`, a do `--cover`.
+O Short sai pelo timer do 300 depois do horário (Passo 4), então o id só
+existe no registro depois dele:
+
+1. Ler o estado: `npx tsx scripts/short-vertical-cover.ts status {AAMMDD}
+   --edition-dir data/cortes/{slug}`, com o `{AAMMDD}` do corte (o `--date`
+   do `corte.json`). Exit 0 = feito (`studio_web`) ou sem `youtube_shorts`;
+   exit 1 = pendente, com o `video_id` quando o Short já subiu.
+2. Com o `video_id`: abrir `https://studio.youtube.com/video/{id}/edit` no
+   Chrome logado no canal @diariabr, em **Detalhes → Miniatura** chamar
+   `file_upload` no `<input type="file">` com o caminho local da capa (JPG
+   1080x1920; nunca reenviar o vídeo), **Salvar**, recarregar e conferir que
+   a miniatura persistiu.
+3. Conferir o feed com o `sardefault.jpg`:
+
+   ```bash
+   npx tsx scripts/check-short-feed-cover.ts --id {id} --cover data/cortes/{slug}/{capa} > {scratchpad}/feed-{id}.json
+   ```
+
+   Exit 0 = o feed mostra a capa; exit 1 = outro frame ou
+   `sem-capa-vertical` (404: a miniatura não pegou); exit 2 = falha ao
+   baixar. O limiar não foi medido contra o `sardefault.jpg` real (#12377
+   item 4): exit 1 com distância perto dele vai ao editor com a distância.
+4. Com a persistência confirmada: `npx tsx scripts/short-vertical-cover.ts
+   confirm {AAMMDD} --id {id} --studio-persisted --feed-check
+   {scratchpad}/feed-{id}.json --edition-dir data/cortes/{slug}`, que
+   troca só o `cover.vertical_feed` da entrada `youtube_shorts` do registro do
+   corte para `"studio_web"`.
+5. Sem o `video_id` ainda (o caso normal: a sessão roda antes do horário),
+   criar uma task agendada one-shot no Neo (o Chrome logado no canal),
+   meia hora depois do horário do YouTube, que roda os passos 1 a 4 deste
+   bloco para o `{slug}`. Nome `diaria-capa-yt-{slug}`. É a exceção ao
+   "sem task one-shot" do Passo 4: o timer publica o Short, mas não aplica a
+   capa vertical. O `short-vertical-cover.ts defer` não serve aqui (o
+   comando que ele grava é o `/diaria-publica` da edição).
+
+Relatar separadamente a persistência no Studio e o veredito do feed, nunca só
+"capa ok"; sem Chrome nem task, a capa fica pendente no relato, com o link do
+Studio. Não devolver a troca ao editor como tarefa no app do YouTube.
 
 Conferir no JSON do dry-run o `corte_cover` (`origin` e uma entrada por
 versão) e repetir no gate os `[aviso]` de 1º frame não extraído: falha do
