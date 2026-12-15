@@ -129,6 +129,34 @@ describe("uploadImageToWorkerKV — integridade (#15384)", () => {
     assert.equal(sent!.length, full.length);
   });
 
+  for (const persists of [false, true]) {
+    it(`404 em cache negativo por ~60 s ${persists ? "persistente lança" : "seguido do valor certo passa"} (#15683)`, async () => {
+      const full = fakeJpeg();
+      let elapsed = 0;
+      let puts = 0;
+      const { fetchImpl, count } = kvFetch(() =>
+        persists || elapsed < 60_000
+          ? new Response("", { status: 404 })
+          : new Response(new Uint8Array(full)),
+      );
+      const upload = uploadImageToWorkerKV("slide.jpg", "img-new", CFG, {
+        readFile: () => full,
+        fileSize: () => full.length,
+        put: async () => { puts++; },
+        fetchImpl,
+        sleep: async (ms) => { elapsed += ms; },
+      });
+      if (persists) {
+        await assert.rejects(upload, /não confere na leitura de volta: chave ausente \(404\)/);
+      } else {
+        assert.equal(await upload, "https://w.example/img/img-new");
+      }
+      assert.ok(elapsed >= 60_000 && elapsed <= 70_000, `janela: ${elapsed} ms`);
+      assert.equal(count(), 7);
+      assert.equal(puts, 1, "retenta apenas a leitura, sem repetir o PUT");
+    });
+  }
+
   it("sobrescrita: KV serve valor antigo ÍNTEGRO e depois o novo → passa com janela estendida (#15412)", async () => {
     const novo = fakeJpeg(20_000);
     const antigo = fakeJpeg(21_000);

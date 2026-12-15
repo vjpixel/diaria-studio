@@ -98,9 +98,9 @@ const LOCAL_READ_RETRY_DELAYS_MS = [500, 1500];
 /** Esperas entre tentativas de leitura de volta do KV (consistência eventual logo após o PUT). */
 const KV_READBACK_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /**
- * Janela estendida (~60 s) só quando o KV devolve um valor ÍNTEGRO mas diferente
- * do enviado: é a chave sendo SOBRESCRITA com o valor antigo ainda em cache de
- * borda (#15412). 404 e valor truncado seguem na janela curta.
+ * Janela estendida (~60 s) para valor antigo ÍNTEGRO em cache de borda
+ * (#15412) e 404 após o PUT: chave nova pode ficar em cache negativo por
+ * ~60 s (#15683). Valor truncado segue na janela curta.
  */
 const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
@@ -200,16 +200,19 @@ async function verifyKvReadback(
   const expectedHash = sha256Hex(sent);
   let lastProblem = "";
   let staleComplete: Buffer | Uint8Array | null = null;
+  let missing = false;
   for (let attempt = 0; ; attempt++) {
-    const delays = staleComplete ? KV_READBACK_STALE_RETRY_DELAYS_MS : KV_READBACK_RETRY_DELAYS_MS;
+    const delays = staleComplete || missing ? KV_READBACK_STALE_RETRY_DELAYS_MS : KV_READBACK_RETRY_DELAYS_MS;
     if (attempt > delays.length) break;
     if (attempt > 0) await sleep(KV_READBACK_STALE_RETRY_DELAYS_MS[attempt - 1] ?? delays[attempt - 1]);
     const got = await getBinaryFromWorkerKV(key, cfg, deps.fetchImpl ?? fetch);
     if (got === null) {
       staleComplete = null;
+      missing = true;
       lastProblem = "chave ausente (404) na leitura de volta";
       continue;
     }
+    missing = false;
     if (got.length === sent.length && sha256Hex(got) === expectedHash) return;
     // Valor íntegro de OUTRO hash = valor antigo de uma chave sobrescrita.
     staleComplete = checkMediaCompleteness(got) === null ? got : null;
