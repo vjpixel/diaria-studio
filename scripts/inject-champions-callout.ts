@@ -149,6 +149,12 @@ export function insertChampionsCallout(
   reviewedText: string,
   calloutInner: string,
 ): { text: string; skippedReason: null } | { text: null; skippedReason: string } {
+  // #15730: arquivo CRLF recebia a caixa com `\n` puro (fim de linha misto).
+  // Trabalha em LF e devolve no fim de linha do arquivo.
+  if (reviewedText.includes("\r\n")) {
+    const r = insertChampionsCallout(reviewedText.replace(/\r\n/g, "\n"), calloutInner.replace(/\r\n/g, "\n"));
+    return r.text === null ? r : { text: r.text.replace(/\n/g, "\r\n"), skippedReason: null };
+  }
   const existing = extractIntroCallout(reviewedText);
   if (existing !== null) {
     return {
