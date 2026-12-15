@@ -647,6 +647,21 @@ const IG_USERNAME_RE = /^[A-Za-z0-9._]{1,30}$/;
 export const YOUTUBE_DESCRIPTION_MAX_CHARS = 5000;
 
 /**
+ * #15609/#15642 (regra #13709): link na legenda do TikTok = URL (`https://`),
+ * `www.`, domínio seguido de caminho (`site.com/aula`) ou "link na bio".
+ * Domínio solto SEM caminho passa: é nome de marca ou de produto
+ * (`diar.ia.br`, `Claude.ai`), e a própria chamada oficial do TikTok,
+ * `TIKTOK_NO_BIO_CTA_LINE`, cita o canal diar.ia.br (#13274).
+ */
+const TIKTOK_CAPTION_LINK_RE =
+  /https?:\/\/|www\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|br|org|net|io|ai|app|dev|co)\/|link\s+(?:na|da|in)\s+bio/i;
+
+/** Pure (#15642): a legenda do TikTok tem link (ver `TIKTOK_CAPTION_LINK_RE`)? */
+export function tiktokCaptionHasLink(text: string): boolean {
+  return TIKTOK_CAPTION_LINK_RE.test(text);
+}
+
+/**
  * Pure (#15224): o texto próprio de um destino cabe no teto da rede? `null` =
  * cabe. Mesmos tetos que a legenda padrão confere (`buildReelsCaption`,
  * `buildShortSocialText`, `buildTikTokPost`), para a legenda própria não falhar
@@ -658,9 +673,9 @@ export function corteCaptionProblem(destination: string, text: string): string |
   const over = (max: number, n = chars) => (n > max ? `captions.${destination} passou de ${max} caracteres (${n})` : null);
   if (destination === "instagram") return over(INSTAGRAM_CAPTION_MAX_CHARS);
   if (destination === "tiktok") {
-    // #15609 (regra #13709): TikTok sem link na legenda (URL, domínio solto, "link na bio").
-    if (/https?:\/\/|www\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|br|org|net|io|ai|app|dev|co)\b|link\s+(?:na|da|in)\s+bio/i.test(text)) {
-      return `captions.${destination} não pode ter link (URL, domínio ou "link na bio"; #13709)`;
+    // #15609 (regra #13709): TikTok sem link na legenda; marca/produto sem caminho passa (#15642).
+    if (tiktokCaptionHasLink(text)) {
+      return `captions.${destination} não pode ter link (URL, domínio com caminho ou "link na bio"; #13709)`;
     }
     return over(TIKTOK_CAPTION_MAX_CHARS);
   }
