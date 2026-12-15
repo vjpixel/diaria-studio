@@ -84,7 +84,7 @@ export interface TikTokPrepPost {
   /** `metadata.tiktok.title` (sem `isAiGenerated`: só vale para vídeo na Buffer, Fase 0). */
   title: string;
   dueAt: string;
-  /** `assets` do `create_post`, na ordem do carrossel: `{ image: { url } }` por entry. */
+  /** `assets` do `create_post`, na ordem do carrossel. Cada `url` sobe antes por `upload_asset`; o `create_post` leva `{ image: { id } }` (#15539). */
   images: Array<{ url: string }>;
 }
 

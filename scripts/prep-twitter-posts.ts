@@ -77,7 +77,7 @@
  * Output (stdout, JSON): { enabled, published_path, posts: [{destaque, text, dueAt, imageUrl, altText, images}], skipped: [...], skipped_image: [...] }
  * `posts` é a lista que o orchestrator deve efetivamente postar via Buffer MCP
  * (`mode: "customScheduled"`, `dueAt` = `post.dueAt`; quando `images` não é
- * vazio, passar `assets: post.images.map(({url, altText}) => ({ image: { url, metadata: { altText } } }))`
+ * vazio, subir cada `url` com `upload_asset` (antes do `create_post`, #15539) e passar `assets: post.images.map(({altText}, i) => ({ image: { id: assetIds[i], metadata: { altText } } }))`
  * — **1 ou várias entries, nunca só a 1ª**. A ferramenta é
  * `mcp__claude_ai_Buffer__create_post`, que no conector atual tipa `assets`
  * como array (#11564, edição 261029). O `execute_mutation` do #8056 (260912)

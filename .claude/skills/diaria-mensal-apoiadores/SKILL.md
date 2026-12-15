@@ -621,8 +621,13 @@ Pulado post a post por `--skip` ou já `done` sem `--force` (#9508).
    `create_post` tipa `assets` como array; armadilha do #8056 e fallback no
    Passo 5c-3b de `.claude/agents/orchestrator-stage-5.md`) com `{
    channelId, text, mode: "customScheduled", schedulingType: "automatic", dueAt,
-   assets: [{ image: { url, metadata: { altText } } }, ...] }` — um asset por
-   item de `images`, na ordem — e gravar:
+   assets: [{ image: { id, metadata: { altText } } }, ...] }` — um asset por
+   item de `images`, na ordem — e gravar. O `id` vem de um `upload_asset`
+   feito antes para cada imagem (`url` pública, `organizationId` do canal,
+   `list_assets` até `ready` se vier `processing`; #15539: o `create_post`
+   não aceita mais `image.url`; asset que não fica `ready`, ou falha após 1
+   retry, cai no `--status failed` do passo seguinte, sem só-texto). O prefixo do conector varia por sessão:
+   chamar as ferramentas pelo nome (`create_post`, `upload_asset`, `list_assets`):
    ```bash
    npx tsx scripts/append-twitter-published.ts --published-path {publishedPath} \
      --destaque especial-retrospectiva --status scheduled --buffer-post-id {id} --scheduled-at {dueAt}

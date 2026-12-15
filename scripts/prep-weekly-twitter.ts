@@ -45,7 +45,8 @@
  * um `create_post` por entry, com:
  *   - `text`: post.text
  *   - `mode`: "customScheduled", `dueAt`: post.dueAt
- *   - `assets`: post.images.map(({url, altText}) => ({ image: { url, metadata: { altText } } }))
+ *   - `assets`: cada `url` sobe antes por `upload_asset` (#15539); depois
+ *     post.images.map(({altText}, i) => ({ image: { id: assetIds[i], metadata: { altText } } }))
  * Depois de cada `create_post`, o caller deve gravar o resultado via:
  *   npx tsx scripts/append-twitter-published.ts --published-path {out_path}
  *     --destaque {destaque} --status scheduled --scheduled-at {dueAt}
