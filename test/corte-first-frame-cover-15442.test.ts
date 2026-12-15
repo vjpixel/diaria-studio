@@ -5,8 +5,8 @@
  * Cobre: precedência do `--cover`; 1º frame por versão de rede (nunca o de
  * outra); capa de vídeo que mudou não é usada; `thumbnailOffset: 0` na Buffer;
  * falha do ffmpeg vira aviso sem derrubar; registro com `origin: "first_frame"`
- * e sem o passo B3a no YouTube; a capa não muda por baixo de um corte já
- * autorizado.
+ * e, desde o #15647, com o passo B3a no YouTube (o `vertical_feed` e o aviso
+ * do Studio web ficam); a capa não muda por baixo de um corte já autorizado.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -252,12 +252,12 @@ describe("#15442 envio: capa por destino, offset 0 na Buffer, registro", () => {
     assert.equal(shortsSendContextWithFirstFrameCover(edition, "instagram", covers, true, async () => "u"), edition);
   });
 
-  it("registro: origin first_frame; no Short sai o vertical_feed e o aviso do B3a", () => {
+  it("registro: origin first_frame; no Short o vertical_feed e o aviso do B3a ficam (#15647)", () => {
     const thumb = youtubeShortsCoverRecord({ attempted: true, ok: true });
     assert.ok(youtubeShortsVerticalCoverWarning("abc", thumb), "sem a origem, o aviso do Studio web acende");
     const ff = withFirstFrameCoverOrigin(thumb)!;
-    assert.deepEqual(ff, { method: "thumbnails_set", ok: true, origin: "first_frame" });
-    assert.equal(youtubeShortsVerticalCoverWarning("abc", ff), null);
+    assert.deepEqual(ff, { method: "thumbnails_set", ok: true, vertical_feed: "manual", origin: "first_frame" });
+    assert.ok(youtubeShortsVerticalCoverWarning("abc", ff), "com a origem 1º frame, o aviso do Studio web segue aceso");
     const fb = withCoverOriginEntry({ destination: "facebook:diaria", status: "scheduled", id: "1", scheduled_at: null, at: "t", cover: { method: "thumbnail_upload", ok: true } }, "first_frame");
     assert.equal(fb.cover?.origin, "first_frame");
     const missing = withCoverOriginEntry({ destination: "instagram", status: "scheduled", id: "1", scheduled_at: null, at: "t", cover: { method: "missing_local", ok: false } }, "first_frame");
