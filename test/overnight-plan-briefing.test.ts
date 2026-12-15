@@ -221,6 +221,18 @@ describe("#15675 — reason sem-precisa-resposta (editor presente, nada a pergun
     assert.deepEqual(checkOvernightPlanBriefingFromRoot(plan), { status: "ok", present: true });
   });
 
+  it("contagem > 0 ou ausente com esse reason é invalid (não mascara o caso b do #7497)", () => {
+    const comContagem: OvernightPlanRootLike = { briefing: { asked: false, reason: "sem-precisa-resposta", precisa_resposta_count: 2 } };
+    const semContagem: OvernightPlanRootLike = { briefing: { asked: false, reason: "sem-precisa-resposta" } };
+    assert.equal(checkOvernightPlanBriefingFromRoot(comContagem).status, "invalid");
+    assert.equal(checkOvernightPlanBriefingFromRoot(semContagem).status, "invalid");
+  });
+
+  it("loop_estendido_asked true com esse reason é invalid", () => {
+    const bad: OvernightPlanRootLike = { briefing: { asked: false, reason: "sem-precisa-resposta", precisa_resposta_count: 0, loop_estendido_asked: true } };
+    assert.equal(checkOvernightPlanBriefingFromRoot(bad).status, "invalid");
+  });
+
   it("não é suspeito (sem o aviso 'nenhuma causa legítima conhecida')", () => {
     assert.equal(isSuspiciousMissingBriefing(plan), false);
   });

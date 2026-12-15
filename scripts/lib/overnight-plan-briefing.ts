@@ -160,6 +160,19 @@ export function checkOvernightPlanBriefingFromRoot(
     }
   }
 
+  // #15675: "sem-precisa-resposta" só vale com a contagem gravada e igual a zero;
+  // contagem > 0 ou ausente é o caso (b) do #7497 mascarado (o que "desconhecido" expunha).
+  if (reason === "sem-precisa-resposta") {
+    if (briefing.precisa_resposta_count !== 0) {
+      problems.push(
+        `briefing.reason "sem-precisa-resposta" exige precisa_resposta_count: 0 (#15675): ${JSON.stringify(briefing.precisa_resposta_count)}`,
+      );
+    }
+    if (briefing.loop_estendido_asked === true) {
+      problems.push(`briefing.reason "sem-precisa-resposta" com loop_estendido_asked: true — a pergunta não foi feita (#15675)`);
+    }
+  }
+
   if (briefing.precisa_resposta_count !== undefined) {
     const count = briefing.precisa_resposta_count;
     if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
