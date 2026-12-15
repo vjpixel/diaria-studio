@@ -14,16 +14,40 @@ import { test } from 'node:test';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-for (const skill of ['diaria-overnight', 'diaria-develop']) {
-  test(`${skill}: anexa ao report.md a triagem que o cleanup já imprimiu (#15004)`, () => {
+// #15651: o caminho do `--report` precisa apontar para o relatório DESTA
+// sessão; com sufixo de colisão, o slot sem sufixo é o de outra sessão.
+const REPORT_PATH = {
+  overnight: {
+    flag: 'data/overnight/\\{AAMMDD\\}/report\\.md',
+    suffix: /com o sufixo de colisão se houver/,
+  },
+  develop: {
+    flag: 'data/develop/\\{AAMMDD\\}\\{suffix\\}/report\\.md',
+    suffix: /resolve-develop-plan-path\.ts` resolveu[^.]*derived-after-collision`, com o sufixo/,
+  },
+} as const;
+
+for (const [skill, kind] of [['diaria-overnight', 'overnight'], ['diaria-develop', 'develop']] as const) {
+  test(`${skill}: o cleanup grava no report.md a triagem que já imprime (#15004, #15651)`, () => {
     const text = read(`.claude/skills/${skill}/SKILL.md`);
     const line = text.split('\n').find((l) => l.includes('Worktrees preservados')) ?? '';
     assert.ok(line, 'linha da seção "## Worktrees preservados" não encontrada');
     assert.match(line, /cleanup-merged-worktrees\.ts` imprime ao final/);
-    assert.match(line, /a tabela que o cleanup já imprimiu/);
     assert.doesNotMatch(line, /rodar `npx tsx scripts\/triage-preserved-worktrees\.ts`/);
+    // #15651: a tabela entra no relatório pela flag `--report`, não anexada à mão.
+    const reportFlag = new RegExp(
+      `npx tsx scripts/cleanup-merged-worktrees\\.ts --report ${REPORT_PATH[kind].flag}`,
+    );
+    assert.match(line, reportFlag);
+    assert.match(line, REPORT_PATH[kind].suffix, 'o caminho do --report não menciona o sufixo de colisão');
+    assert.doesNotMatch(line, /anexar ao fim do `report\.md`/);
   });
 }
+
+test('o --report que a prosa do #15651 descreve continua no cleanup', () => {
+  const cleanup = read('scripts/cleanup-merged-worktrees.ts');
+  assert.match(cleanup, /resolveReportArg\(args\.report\)/);
+});
 
 test('o código que a prosa do #15004 descreve continua lá', () => {
   const cleanup = read('scripts/cleanup-merged-worktrees.ts');
