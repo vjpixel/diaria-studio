@@ -693,6 +693,11 @@ export function extractCoverageLine(text: string): string | null {
  */
 export const EDITOR_NOTE_MARKER = "<!-- nota -->";
 
+/** Começo de cada parágrafo automático das aberturas antigas (e o aviso #2878). Mora aqui (#15730) porque a caixa de callout termina nele. */
+export const OLD_OPENING_PARAGRAPH_RE =
+  /^(?:Olá! Eu sou o |Todos os dias, junto com a IA |Nesta edi[çc][ãa]o, a IA analisou |Se este trabalho faz diferença|Para esta edi[çc][ãa]o, (?:eu \(o editor\) enviei|a diar\.ia\.br analisou) |⚠️ contagem de submissões indisponível)/im;
+
+
 /** Tudo antes do 1º `**DESTAQUE` (o texto inteiro quando não há destaque). */
 function introRegionOf(text: string): string {
   return text.split(/^\*\*DESTAQUE/m)[0];
@@ -1021,7 +1026,11 @@ function findIntroCalloutMatch(
     const explicit = /^[ \t]*<!-- callout -->[ \t]*/m.exec(seg.text);
     // #15721: a nota do dia colada na caixa encerra a caixa.
     const noteIdx = explicit ? seg.text.indexOf(EDITOR_NOTE_MARKER, explicit.index) : -1;
-    const end = noteIdx === -1 ? seg.text.length : noteIdx;
+    // #15730: texto antigo de abertura colado sem `---` também encerra a caixa.
+    const afterOpen = explicit ? explicit.index + explicit[0].length : 0;
+    const oldIdx = explicit ? seg.text.slice(afterOpen).search(OLD_OPENING_PARAGRAPH_RE) : -1;
+    const oldAt = oldIdx === -1 ? -1 : afterOpen + oldIdx;
+    const end = Math.min(...[noteIdx, oldAt].filter((i) => i !== -1), seg.text.length);
     if (explicit && seg.text.slice(explicit.index + explicit[0].length, end).trim()) {
       return {
         groupText: seg.text.slice(explicit.index, end).trim(),
