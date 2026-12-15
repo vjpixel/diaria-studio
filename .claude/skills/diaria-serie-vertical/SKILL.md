@@ -6,8 +6,9 @@ disable-model-invocation: true
 
 # /diaria-serie-vertical
 
-Verticais publicados fora da edição diária, 1 por dia (desde 07/12/2026).
-Cada um tem **uma versão de vídeo por rede**, `{Nome}_{Rede}_V{n}.mp4`, com
+Verticais publicados fora da edição diária, **1 por horário da grade**:
+12:00 e 17:30 BRT (`horarios` do preset, decisão do editor de 15/12/2026,
+#15649; de 07/12 a 14/12/2026 era 1 por dia). Cada um tem **uma versão de vídeo por rede**, `{Nome}_{Rede}_V{n}.mp4`, com
 finais diferentes, e cada rede recebe a sua (#15310):
 
 | Versão | Final do vídeo | Destinos |
@@ -16,9 +17,13 @@ finais diferentes, e cada rede recebe a sua (#15310):
 | `_Instagram_V{n}` | "Comenta {PALAVRA}" (automação de DM da @vjpixel: AULA, QUIZ…) | `instagram` |
 | `_Tiktok_V{n}` | sem CTA | todos os demais (`facebook:diaria`, `facebook:vjpixel`, `linkedin_profile`, `threads_profile`, `x`, `x_profile`, `tiktok`) |
 
-O repost da página diar.ia.br no LinkedIn (`linkedin_page_repost`) também é
-destino padrão desde a #15562, mas não tem vídeo nem legenda próprios: ele
-reposta o post do `linkedin_profile` como está.
+No LinkedIn, a página diar.ia.br entra como **colaboradora** do post do
+perfil (post colaborativo), nunca por repost (decisão do editor de
+15/12/2026, #15649). O `linkedin_page_repost` saiu dos destinos da série e
+do avulso (`vertical_por_rede.destinos`); o vertical da edição
+(`/diaria-publica`) segue com o repost. A Posts API do LinkedIn não aceita
+colaborador (constatado na #15653), então a collab é passo guiado no Chrome
+logo depois do post do perfil (Passo 4b).
 
 Dois modos (#15393):
 
@@ -63,11 +68,11 @@ com o episódio pelo rótulo (`episodios.{N}.export`, senão o tema do índice);
 o que não casa entra como avulso, com aviso. Tira da fila o que já tem corte
 autorizado em `data/cortes/` (slug do episódio, ou export com o mesmo sha256
 de um vídeo aprovado). Ordem: episódios de cada série pelo número, avulsos
-pela data do export, intercalados pela data do export mais antigo. Um dia por
-vídeo a partir do primeiro livre (hoje, ou o dia seguinte ao último vertical
-autorizado), no horário do preset (12:00). Hoje com o horário já passado: o
+pela data do export, intercalados pela data do export mais antigo. Um vídeo
+por horário da grade (12:00 e 17:30, #15649) a partir do primeiro livre depois
+do último vertical autorizado. Hoje com todos os horários já passados: o
 item sai hoje mesmo, na hora (`imediato: true`, com aviso), sem pular para
-amanhã.
+amanhã. Com `--at` explícito, a fila volta a 1 vídeo por dia naquele horário.
 
 O JSON (`modo: "fila"`) traz `itens` (cada um com `tipo`, `serie`,
 `episodio`, `nome`, `date`, `at`, `imediato`, `avisos` e os `args` do modo
@@ -75,7 +80,7 @@ explícito), `fora` (trio incompleto, ambíguo, episódio sem `.xml`/`.srt`, e
 cada `.mp4` da pasta da série que começa pelo `export_prefix` sem casar com o
 padrão, como a rede digitada errado, #15554; sempre com o `motivo`),
 `publicados` e `avisos`. Processar os itens de hoje e de amanhã
-(no máximo 2; mais só se o editor pedir): para cada um, o Passo 0 com os
+(no máximo 4, um por horário da grade; mais só se o editor pedir): para cada um, o Passo 0 com os
 `args` do item, e os Passos 1 e 2. O gate do Passo 3 é um só para todos, e
 mostra também a fila inteira (vídeo, série ou avulso, data e hora), o `fora`
 e os `avisos`: o editor só corrige ali se quiser outra ordem ou outra data
@@ -93,10 +98,12 @@ npx tsx scripts/serie-vertical.ts --avulso --nome "{Nome}" --pasta "{pasta}" [--
 `"CONTEÚDOS/Quiz e dica"`) ou absoluta; `--nome` é o trecho antes de
 `_{Rede}_V{n}.mp4`. Sem `--episodio`, assume o próximo episódio (maior N já
 autorizado em `data/cortes/{serie}-{N}` + 1; o `corte.json` de um episódio
-abortado no gate não conta e sai num `[aviso]`). Sem `--date`, hoje em BRT se
-faltam 90 min para o horário (senão amanhã) e nunca no dia do último vertical
-já autorizado em `data/cortes/`, de qualquer série ou avulso (1 por dia). O
-script imprime o banner com o que assumiu. Não parar para confirmar (#5321):
+abortado no gate não conta e sai num `[aviso]`). Sem `--date` nem `--at`, o
+primeiro horário da grade (12:00 ou 17:30 BRT) com 90 min de folga e depois
+do último vertical já autorizado em `data/cortes/`, de qualquer série ou
+avulso (1 por horário, #15649). Só `--date`: o primeiro horário livre da
+grade naquele dia. `--at` explícito volta ao modo antigo, 1 por dia naquele
+horário. O script imprime o banner com o que assumiu. Não parar para confirmar (#5321):
 repetir o banner ao editor e seguir.
 
 O JSON traz `modo`, `label`, `tema` (série), `exports` por rede, `copies`
@@ -108,8 +115,19 @@ o preset define), `cta_expired`, `captionsFile`, `youtubeCommentFile`,
 sem versão nenhuma, `{rótulo}_{Rede}.mp4`, lido como V1 (#15554), export do
 rótulo ignorado por rede não reconhecida,
 faltantes aceitos, CTA herdado da série num episódio que não tem o seu,
-vertical sem `palavra_instagram`, outro vertical autorizado no mesmo dia).
+vertical sem `palavra_instagram`, outro vertical autorizado no mesmo horário,
+e os de `ordem por conta`, abaixo).
 Número sem `V` misturado com `_V{n}` na mesma rede sai como ambíguo.
+
+Na série, o JSON traz também `ordem_por_conta` (#15649; `null` no avulso):
+uma entrada por destino onde a ordem dos episódios quebra, com `faltando`
+(episódios anteriores que ainda não estão nessa conta, nem agendados) e
+`depois` (anteriores agendados nessa conta para depois do horário deste).
+Lista vazia = a ordem está certa em todas as contas. A regra (decisão do
+editor de 15/12/2026): um episódio só sai numa conta depois de os anteriores
+já estarem nela; onde faltar algum, o horário vai para o atrasado mais antigo
+e o novo episódio sai depois. O script só alerta; o reagendamento passa pelo
+gate (Passo 3).
 
 - **exit 3 (`needs_editor`)**: falta o export de uma rede ou há dois no mesmo
   `V{n}`. Mostrar ao editor o que falta (`missing`, `ambiguous`, e o nome
@@ -162,8 +180,8 @@ transcreve) e marcar no gate que o texto não saiu da fala. Escrever:
    - `tiktok` (#15519): sem URL (o TikTok não tem link clicável na legenda,
      #13709) e sem "link na bio"; o CTA vai só em texto. Teto de 2.200
      caracteres.
-   - `linkedin_page_repost`: sem chave. O repost não tem texto próprio, e o
-     `captions_missing` não o cobra.
+   - A collab da página no LinkedIn (Passo 4b) não tem chave: ela entra no
+     próprio post do `linkedin_profile`, com o texto dele.
 
    **Todas as legendas antes do gate**, `x` incluída: mudar o `captionsFile`
    depois do `--publish` derruba o "pode publicar" do corte inteiro (aconteceu
@@ -222,7 +240,23 @@ tabela destino × versão do vídeo × horário × rota (API, timer do 300,
 Buffer, guiado), o título, o gancho, cada legenda por extenso (a do `x`
 também, com a contagem de caracteres), o comentário do
 YouTube e os avisos (`avisos` do Passo 0, `fallbackToDefault` e
-`missing_aceitos`, `warnings` do plano, CTA vencido ou ausente). Opções:
+`missing_aceitos`, `warnings` do plano, CTA vencido ou ausente), e a linha da
+collab no LinkedIn (Passo 4b, guiado no Chrome depois do post do perfil).
+
+**Ordem por conta (#15649).** Na série, mostrar o `ordem_por_conta` do
+Passo 0 numa tabela própria (destino × episódios faltando × episódios
+agendados depois), ou a linha "ordem por conta: ok em todos os destinos"
+quando vier vazio. Com entrada, a proposta padrão no gate segue a decisão do
+editor: em cada conta listada, o atrasado mais antigo pega este horário, e o
+episódio novo vai para um horário da grade depois do último atrasado (o corte
+inteiro: refazer o Passo 2 com o `--date`/`--at` novo). Mostrar o que muda,
+por conta: episódio, horário antigo e novo, e a rota (`--reschedule --date
+--at` do corte do atrasado, quando ele atrasou em todas as contas do timer;
+`edit_post` com `dueAt` novo na Buffer, para X, X pessoal e TikTok; quando o
+atrasado nunca saiu naquela conta, a rota de publicação dele é decidida com o
+editor no próprio gate, nunca republicada sozinha). "Pode publicar" aprova também esses reagendamentos; o
+editor pode responder "publicar sem reordenar". Na fila (Passo 0a), cada item
+tem o seu `ordem_por_conta`, conferido no mesmo gate. Opções:
 "pode publicar", "ajustar" (o editor diz o quê: reescrever, Passo 2 de novo,
 nova pergunta) e "abortar". É o único ponto em que a skill para: publicar é
 irreversível para terceiros (critério 1 do "Perguntar é exceção"). Falha do
@@ -251,15 +285,9 @@ cada vídeo, #11912) e:
   `--publish`, seguir o bloco "YouTube: a capa também sobe pelo Studio web"
   da seção "Capa" (task one-shot no Neo enquanto o Short não subiu).
 
-- **Repost da página no LinkedIn** (`linkedin_page_repost`): também sai pelo
-  timer do 300, sem task one-shot e sem Chrome. A execução do timer que
-  publica o `linkedin_profile` leva o repost junto e o põe na fila do Worker
-  `diaria-linkedin-cron` com a URN recém-gravada (#13733, #11121), no horário
-  da grade da página. Fila recusada vira o alarme `repost-failed`; repost sem
-  registro 3 h depois do horário, o alarme `unregistered` (#13731). Só com
-  um desses alarmes o repost vira passo guiado: abrir o post do perfil no
-  Chrome como a página, "Repostar" e registrar com `npx tsx
-  scripts/publish-shorts.ts --corte {slug} --mark linkedin_page_repost={URL}`.
+- **Página diar.ia.br no LinkedIn**: sem repost (`linkedin_page_repost` fora
+  do `--only`, #15649). A página entra como colaboradora do post do
+  `linkedin_profile`, no Passo 4b.
 - **X** (@diariabr, pela Buffer): a skill posta, como no Passo B5b do
   reference (seção "X"), com o `results[].buffer` do item `x` do `--publish`:
   `upload_asset` com a `videoUrl` do R2 e o `organizationId` do canal, depois
@@ -302,8 +330,64 @@ cada vídeo, #11912) e:
   Passo 6 e postar quando abrir vaga, sem apagar post já agendado.
 
 Relatar "sai pelo timer do 300" para os destinos do timer, sem criar task
-one-shot. Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a
+one-shot (exceções: a capa vertical do YouTube e a collab do LinkedIn, Passo
+4b). Aviso `timer-stale` nos `warnings`: repetir ao editor e conferir a
 task no 300 antes de contar com ele.
+
+## Passo 4b — Collab da página no LinkedIn (guiado no Chrome, #15649)
+
+Decisão do editor de 15/12/2026: o post do perfil do editor sai com a página
+diar.ia.br (company `110742958`) como colaboradora, no lugar do repost. A
+Posts API não aceita colaborador (#15653), então é Chrome, logo depois do
+post do perfil. Dá para adicionar a colaboradora em post já publicado, que é
+o caso normal: o `linkedin_profile` sai pelo timer do 300 depois do horário.
+
+1. A URN do post do perfil: `npx tsx scripts/video-publish-registry-status.ts
+   --corte {slug}`. A linha `linkedin_profile` traz a `url`
+   `https://www.linkedin.com/feed/update/{urn}/`; a URN é o trecho entre
+   `feed/update/` e a barra final (o mesmo valor é o `id` da entrada em
+   `data/cortes/{slug}/_internal/06-shorts-published.json`). Sem a linha, o
+   timer ainda não publicou (antes do horário, o caso normal):
+   ir ao passo 5.
+2. No Chrome logado no perfil do editor, abrir a `url` do post > menu do post
+   (`…`) > **Editar publicação** > **Adicionar colaboradores** > `diar.ia.br`
+   > **Salvar**. Recarregar e conferir que a página aparece como convidada.
+3. Aceitar o convite como a página, abrindo no mesmo Chrome:
+
+   ```text
+   https://www.linkedin.com/feed/update/{urn}/?actorCompanyId=110742958&openCollaboratorList=false&autoAcceptCollabInvitation=true
+   ```
+
+   Recarregar o post e conferir que a diar.ia.br aparece como coautora. Não
+   há `--mark` para a collab: ela é relatada no Passo 6 (feita, com o link do
+   post, ou pendente).
+4. Nunca repostar pela página nem criar outro post: a collab é no post do
+   perfil que já existe. Convite que não aparece ou aceite que não pega:
+   relatar ao editor com o link do post, sem repetir em loop.
+5. Sem a URN ainda, criar a task one-shot no Neo, onde está o Chrome logado
+   (mesmo MCP `scheduled-tasks` da capa do YouTube, seção "Capa"):
+   `create_scheduled_task` com `taskId: "diaria-linkedin-collab-{slug}"`,
+   `description: "Collab da diar.ia.br no post do LinkedIn do corte {slug}"`,
+   `fireAt` = horário do corte + 90 min (o timer do 300 roda de hora em hora),
+   em ISO com `-03:00`, e este `prompt`, com os valores trocados:
+
+   ```text
+   Collab da página diar.ia.br no post do LinkedIn do corte {slug} da
+   /diaria-serie-vertical (#15649). No checkout
+   C:/Users/vjpix/Projects/diaria-studio, ler o "Passo 4b" de
+   .claude/skills/diaria-serie-vertical/SKILL.md e rodar os passos 1 a 4
+   para o corte {slug}, com o Claude in Chrome logado no perfil do editor.
+   Nunca repostar nem publicar nada além da collab. Sem a entrada
+   linkedin_profile no registro: se o relógio estiver antes de
+   {horário + 4 h}, criar de novo esta task (taskId
+   diaria-linkedin-collab-{slug}-r2, -r3..., fireAt daqui a 60 min) e
+   encerrar; depois disso, encerrar com a collab pendente no resumo, citando
+   a task Diaria-Shorts-Cortes do 300. Resumo final: convite adicionado e
+   aceite como página, separados, com o link do post.
+   ```
+
+   Sessão fora do Neo: relatar a collab pendente, sem dono, com o prompt já
+   preenchido para a próxima sessão no Neo criar a task.
 
 ## Passo 5 — Instagram guiado (acima de 40 s)
 
@@ -391,8 +475,10 @@ do YouTube (`studio_web` confirmado com o veredito do `sardefault.jpg`, ou
 pendente com a task `diaria-capa-yt-{slug}` e o horário dela), o X, o X pessoal
 e o TikTok (agendados na Buffer até o `get_post` confirmar, Passo 4; X
 pessoal sem canal: "x_profile: @vjpixel não conectado na Buffer"; fila
-cheia: o canal e o que ficou de fora), o repost da página
-(pendente do timer, junto com o perfil), `fallbackToDefault`
+cheia: o canal e o que ficou de fora), a collab da página no LinkedIn
+(Passo 4b: feita, com o link do post, ou pendente com a task
+`diaria-linkedin-collab-{slug}` e o horário dela), os reagendamentos da
+ordem por conta aprovados no gate, `fallbackToDefault`
 se houve, e o próximo episódio (`N+1`, tema pelo índice da pasta, se os
 exports já existem). O Instagram guiado agendado não tem URL antes do
 horário: a linha dele fica "agendado no instagram.com, o timer registra
