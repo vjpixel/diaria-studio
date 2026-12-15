@@ -162,7 +162,7 @@ CI automática em push/PR — ver [`.github/workflows/ci.yml`](./.github/workflo
 .github/
   workflows/                 # CI, checks de PR e deploy dos Workers
   pull_request_template.md
-.mcp.json                    # MCPs: clarice, kit (declarado, não usado), google-ads, doppler (Gmail é conector do claude.ai; Claude in Chrome, extensão)
+.mcp.json                    # MCPs: clarice, google-ads, doppler (Gmail é conector do claude.ai; Claude in Chrome, extensão)
 context/                     # contexto dos agentes, lido sob demanda
   editorial-rules.md
   audience-profile.md        # gerado

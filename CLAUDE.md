@@ -200,7 +200,7 @@ Model mix (definido no frontmatter de cada agente):
   agents/         # subagentes (1 arquivo = 1 subagente)
   skills/         # slash commands invocáveis (1 diretório com SKILL.md = 1 skill)
   settings.json   # permissions, hooks
-.mcp.json         # MCPs: clarice, kit, google-ads (opcional), doppler (lista real: `.mcp.json`) — Beehiiv/Gmail são conectores nativos claude.ai, não vivem aqui
+.mcp.json         # MCPs: clarice, google-ads (opcional), doppler (Kit só pela API v4, #15724) (lista real: `.mcp.json`) — Beehiiv/Gmail são conectores nativos claude.ai, não vivem aqui
 context/          # carregado no system prompt → cacheado
   editorial-rules.md
   audience-profile.md   # gerado
