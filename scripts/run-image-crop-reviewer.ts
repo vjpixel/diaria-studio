@@ -1096,6 +1096,11 @@ async function main(): Promise<void> {
           edition,
           pairs,
           out_path: partialOut,
+          // #15707: o script NÃO grava este arquivo — arquivo ausente é o sinal de
+          // que o subagente falhou (o persist sai 1). Os pairs vão no prompt.
+          out_path_note:
+            "out_path é o arquivo de SAÍDA que o subagente grava; não existe antes disso. " +
+            "Passe os pairs (e edition) no prompt do Agent, nunca o caminho como entrada.",
           persist_command:
             `npx tsx scripts/run-image-crop-reviewer.ts --edition-dir ${editionArg}/ --only ${args.only}${outFlag} ` +
             `--input-json ${partialOut}`,

@@ -196,6 +196,23 @@ describe("cardCropReviewRerunTargets (#12109)", () => {
 });
 
 describe("run-image-crop-reviewer --only: o subagente nunca grava no veredito principal (#12109)", () => {
+  it("descoberta --only não grava o out_path e o stdout diz que é SAÍDA do subagente, com os pairs no prompt (#15707)", () => {
+    const dir = makeTmpEdition();
+    try {
+      writeFileSync(join(dir, "04-d1-2x1.jpg"), "d1 2x1");
+      writeFileSync(join(dir, "04-d1-4x5.jpg"), "d1 card");
+      const disc = runScript("run-image-crop-reviewer.ts", ["--edition-dir", dir, "--only", "d1:4x5"]);
+      assert.equal(disc.status, 0, disc.stderr);
+      const parsed = JSON.parse(disc.stdout) as { out_path: string; out_path_note?: string };
+      assert.equal(existsSync(parsed.out_path), false, "out_path é saída do subagente: ausente até ele gravar");
+      assert.match(parsed.out_path_note ?? "", /SAÍDA/);
+      assert.match(parsed.out_path_note ?? "", /pairs/);
+      assert.match(parsed.out_path_note ?? "", /prompt/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("descoberta --only devolve out_path parcial e persist_command; o persist mantém os outros destaques", () => {
     const dir = makeTmpEdition();
     try {
