@@ -146,6 +146,23 @@ export const DIARIA_TIKTOK_URL = `https://www.${DIARIA_TIKTOK_SLUG}`;
  */
 export const DIARIA_APOIASE_URL = "https://apoia.se/diaria";
 
+/** `utm_source`/`utm_medium` dos links de apoio da newsletter (mesmo par do CTA do voto do tema). */
+export const APOIO_UTM_SOURCE = "newsletter";
+export const APOIO_UTM_MEDIUM = "email";
+
+/**
+ * `utm_campaign` por POSIÇÃO do link de apoio na edição (#15715). O Kit agrega
+ * cliques por URL; sem um valor por posição, intro, rodapé e boxes colapsam em
+ * `apoia.se/diaria`. Box de snippet usa o nome da própria box.
+ */
+export const APOIO_UTM_CAMPAIGN_INTRO = "apoio-intro";
+export const APOIO_UTM_CAMPAIGN_RODAPE = "apoio-rodape";
+
+/** `https://apoia.se/diaria?utm_source=newsletter&utm_medium=email&utm_campaign={campaign}` (#15715). */
+export function apoiaSeUrlForCampaign(campaign: string): string {
+  return `${DIARIA_APOIASE_URL}?utm_source=${APOIO_UTM_SOURCE}&utm_medium=${APOIO_UTM_MEDIUM}&utm_campaign=${encodeURIComponent(campaign)}`;
+}
+
 /**
  * URL canônica da página "Cursos sobre IA" (#3698) — domínio de marca
  * (Workers Custom Domain, `workers/cursos/wrangler.toml`) em vez do
