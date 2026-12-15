@@ -949,19 +949,21 @@ export function isRelevantDroppedSender(
   isKnownSubscriber?: (email: string) => boolean,
   knownResponders?: Iterable<string>,
 ): boolean {
-  if (!isKnownSubscriber && knownResponders === undefined) return true;
+  // #15702: o fail-open depende só da store. O main() sempre passa
+  // `knownResponders` (array, possivelmente vazio), então sem a store o
+  // alerta nunca pode depender dele: todo remetente descartado conta.
+  if (!isKnownSubscriber) return true;
   const keys = new Set([email, canonicalizeGmail(email)]);
   if (knownResponders !== undefined) {
     for (const r of knownResponders) {
-      if (keys.has(r.trim().toLowerCase())) return true;
+      const rl = r.trim().toLowerCase();
+      if (keys.has(rl) || keys.has(canonicalizeGmail(rl))) return true;
     }
   }
-  if (isKnownSubscriber) {
-    try {
-      for (const k of keys) if (isKnownSubscriber(k)) return true;
-    } catch {
-      return true;
-    }
+  try {
+    for (const k of keys) if (isKnownSubscriber(k)) return true;
+  } catch {
+    return true;
   }
   return false;
 }

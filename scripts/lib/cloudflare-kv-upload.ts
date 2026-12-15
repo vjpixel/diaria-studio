@@ -102,7 +102,7 @@ const KV_READBACK_RETRY_DELAYS_MS = [1000, 2000, 4000];
  * (#15412) e 404 após o PUT: chave nova pode ficar em cache negativo por
  * ~60 s (#15683). Valor truncado segue na janela curta.
  */
-const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+export const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
 /**
  * #15384: lê o arquivo inteiro e só devolve quando o tamanho lido bate com o

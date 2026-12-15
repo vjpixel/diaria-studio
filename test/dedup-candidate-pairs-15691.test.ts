@@ -10,6 +10,8 @@ import {
   readPastItems,
   findCandidatePairs,
   formatTable,
+  conceptsOf,
+  slugText,
 } from "../scripts/dedup-candidate-pairs.ts";
 
 const REVIEWED = `TÍTULO
@@ -104,5 +106,40 @@ describe("dedup-candidate-pairs (#15691)", () => {
   it("só olha edições anteriores à corrente e dentro da janela", () => {
     assert.equal(readPastItems(PAST, "261215", 5).length, 1);
     assert.equal(readPastItems(PAST, "261216", 1).length, 2);
+  });
+});
+
+describe("dedup-candidate-pairs: ruído de slug/host (#15703)", () => {
+  it("slugText: só o último segmento, sem host nem seções do caminho", () => {
+    assert.equal(
+      slugText("https://exame.com/inteligencia-artificial/claude-ganha-widgets/"),
+      "claude ganha widgets",
+    );
+    assert.equal(slugText("https://blog.google/innovation-and-ai/products/gemini-app-update.html"), "gemini app update");
+    assert.equal(slugText("https://example.com/12345"), "");
+    assert.equal(slugText("não é url"), "");
+  });
+
+  it("host e seção do caminho não viram conceito", () => {
+    const c = conceptsOf({
+      title: "Itaú compra startup de dados",
+      url: "https://exame.com/inteligencia-artificial/itau-compra-startup/",
+    });
+    for (const w of ["exame", "inteligencia", "artificial"]) assert.ok(!c.has(w), `${w} não devia entrar`);
+    assert.ok(c.has("itau"));
+  });
+
+  it("duas matérias sem relação sob /inteligencia-artificial/ do mesmo veículo não formam par", () => {
+    const a = {
+      label: "RADAR",
+      title: "Itaú compra startup de dados",
+      url: "https://exame.com/inteligencia-artificial/itau-compra-startup/",
+    };
+    const b = {
+      label: "RADAR",
+      title: "Governo lança plano de chips",
+      url: "https://exame.com/inteligencia-artificial/governo-plano-chips/",
+    };
+    assert.deepEqual(findCandidatePairs([a, b], []), []);
   });
 });

@@ -59,7 +59,10 @@ const STOPWORDS = new Set(
     "has have had will can could new novo nova novos novas now agora lanca lancou launch launches launched " +
     "ia ai how why what who when after before over into than via vs com www http https html php amp " +
     "diz says say mostra shows show tem ter faz fazer ganha ganhou chega chegou ficar fica passa " +
-    "dia dias day days week semana ano anos year years primeiro primeira first"
+    "dia dias day days week semana ano anos year years primeiro primeira first " +
+    // Genéricas do domínio (#15703): em toda edição, não dizem assunto.
+    "inteligencia artificial intelligence blog blogs innovation innovations news noticia noticias " +
+    "article articles post posts resource resources report reports update updates tech technology tecnologia"
   ).split(/\s+/),
 );
 
@@ -95,21 +98,29 @@ function stem(w: string): string {
   return w;
 }
 
-/** Tokens do slug/host da URL: o "claude.com/.../make-widgets" também diz assunto. */
-function urlText(url: string): string {
+/**
+ * Tokens do ÚLTIMO segmento do slug da URL (#15703). Sem o host (é o veículo,
+ * não a história) e sem as seções do caminho ("/inteligencia-artificial/",
+ * "blog.google/innovation-and-ai/"): elas casavam itens sem relação. Mesma
+ * regra de `urlSlugText` em `lib/story-anchor-overlap.ts`, copiada de propósito
+ * (script autocontido, ver docstring): o último segmento com hífen ou
+ * underscore, sem extensão; ids puros ficam de fora.
+ */
+export function slugText(url: string): string {
+  let path: string;
   try {
-    const u = new URL(url);
-    const host = u.hostname.replace(/^www\./, "").split(".").slice(0, -1).join(" ");
-    const path = decodeURIComponent(u.pathname).replace(/[/_-]+/g, " ");
-    return `${host} ${path}`;
+    path = decodeURIComponent(new URL(url).pathname);
   } catch {
     return "";
   }
+  const slugs = path.split("/").filter((seg) => /[-_]/.test(seg));
+  const last = slugs[slugs.length - 1];
+  return last ? last.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_-]+/g, " ") : "";
 }
 
 /** Conceitos de um item: tokens sem stopword/número, com EN e PT unidos. */
 export function conceptsOf(item: Pick<PairItem, "title" | "url" | "extra">): Set<string> {
-  const text = fold(`${item.title} ${item.extra ?? ""} ${urlText(item.url)}`);
+  const text = fold(`${item.title} ${item.extra ?? ""} ${slugText(item.url)}`);
   const out = new Set<string>();
   for (const raw of text.split(/[^a-z0-9]+/)) {
     if (raw.length < 3 || /^\d+$/.test(raw)) continue;
