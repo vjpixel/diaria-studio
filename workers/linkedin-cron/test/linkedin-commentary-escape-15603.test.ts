@@ -12,7 +12,15 @@ describe("escapeLinkedInCommentary (#15603)", () => {
   });
   it("converte hashtags e escapa # solto", () => {
     assert.equal(esc("oi #IA #Tecnologia"), "oi {hashtag|\\#|IA} {hashtag|\\#|Tecnologia}");
-    assert.equal(esc("item #1 a#b"), "item {hashtag|\\#|1} a\\#b");
+    assert.equal(esc("item #1 a#b"), "item \\#1 a\\#b");
+  });
+  it("#15654: tag sem letra não vira hashtag, #IA segue clicável, menção escapada", () => {
+    assert.equal(esc("#1 minuto de IA"), "\\#1 minuto de IA");
+    assert.equal(esc("vídeo #2026 e #_1"), "vídeo \\#2026 e \\#\\_1");
+    assert.equal(esc("episódio #1 #IA @Fulano"), "episódio \\#1 {hashtag|\\#|IA} \\@Fulano");
+    assert.equal(esc("#IA2026 #2026IA"), "{hashtag|\\#|IA2026} {hashtag|\\#|2026IA}");
+    const once = esc("#1 #IA");
+    assert.equal(esc(once), once);
   });
   it("escapa demais reservados", () => {
     assert.equal(esc("a_b*c[d]{e}<f>@g|h~i\\j"), "a\\_b\\*c\\[d\\]\\{e\\}\\<f\\>\\@g\\|h\\~i\\\\j");
