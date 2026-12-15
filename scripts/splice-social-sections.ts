@@ -31,7 +31,7 @@
  *
  * Uso:
  *   npx tsx scripts/splice-social-sections.ts --edition-dir data/editions/AAMMDD \
- *     --destaque d2[,d3] [--social-tmp P] [--curto-tmp P] [--keep-tmp]
+ *     --destaque d2[,d3|um] [--social-tmp P] [--curto-tmp P] [--keep-tmp]
  *
  * Exit codes:
  *   0 — splice feito (JSON em stdout)
@@ -46,7 +46,8 @@ import { carouselCardsSectionId, extractDestaqueBlock } from "./lib/extract-sect
 import { detectToolCallArtifactsAnywhere } from "./lib/lint-checks/no-xml-artifacts.ts";
 import { stripHtmlComments } from "./merge-social-md.ts";
 
-const DESTAQUE_RE = /^d[1-3]$/;
+/** d1-d3 + `um` (4º post do USE MELHOR, #15706). */
+const DESTAQUE_RE = /^(d[1-3]|um)$/;
 
 export interface SectionSpan {
   /** Índice do primeiro caractere depois da linha `## id`. */
@@ -191,7 +192,7 @@ export interface SpliceResult {
 
 export function runSplice(opts: SpliceOptions): SpliceResult {
   for (const d of opts.destaques) {
-    if (!DESTAQUE_RE.test(d)) throw new Error(`--destaque inválido: "${d}" (esperado d1, d2 ou d3)`);
+    if (!DESTAQUE_RE.test(d)) throw new Error(`--destaque inválido: "${d}" (esperado d1, d2, d3 ou um)`);
   }
   const editionDir = resolve(opts.editionDir);
   const outPath = resolve(editionDir, "03-social.md");
@@ -288,7 +289,7 @@ function parseArgs(argv: string[]): SpliceOptions | string {
   const editionDir = get("--edition-dir");
   const destaque = get("--destaque");
   if (!editionDir || !destaque) {
-    return "uso: splice-social-sections.ts --edition-dir <dir> --destaque d{N}[,d{M}] [--social-tmp P] [--curto-tmp P] [--keep-tmp]";
+    return "uso: splice-social-sections.ts --edition-dir <dir> --destaque d{N}|um[,d{M}] [--social-tmp P] [--curto-tmp P] [--keep-tmp]";
   }
   return {
     editionDir,
