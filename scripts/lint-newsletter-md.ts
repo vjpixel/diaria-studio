@@ -925,9 +925,10 @@ const CHECK_HANDLERS: Record<string, (args: Record<string, string>, root: string
   "agradecimento-hardcoded": run_agradecimentoHardcoded,
 };
 
-function main(): void {
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const parsedArgs = parseCliArgs(process.argv.slice(2));
+  const parsedArgs = parseCliArgs(argv);
   const args = parsedArgs.values;
 
   // Modo --stage <2|4> --json (#5416) — agregador em lote, ver docstring de

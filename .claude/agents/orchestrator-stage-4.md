@@ -207,7 +207,16 @@ Coletar e organizar todas as informações da edição final para apresentar ao 
   ```
   (String vazia é valor legítimo: gravar.) Incluído no gate (§4d), que lê de volta deste arquivo. Informativo: trocar o preview text em produção é decisão do editor (→ fallback §4c.1c). Vazio → `⚠️ sugestão indisponível`, sem bloquear.
 
-**4c.2 — Lints consolidados:**
+**4c.2 + 4c.2b num processo só (#14599) — caminho normal:**
+```bash
+npx tsx scripts/stage-4-checks-run.ts --edition-dir {EDITION_DIR}
+```
+Roda, na ordem e com os argumentos dos comandos avulsos abaixo, os 9 passos de §4c.2 e §4c.2b (`validate-lancamentos`, `domain-diversity`, `amazon-affiliate-tags`, `newsletter-lint`, `erro-intencional-placeholder`, `intentional-error-flagged`, `social-lint`, `humanizer-check`, `humanizer-provenance`), cada um com o mesmo código do script avulso no mesmo processo. Com `--no-gates`, acrescentar `--headless` (vira o `--headless true` do `intentional-error-flagged`). JSON no stdout: `{ code, steps: [{ id, exit, status, json | stdout, stderr }], fixes: [{ id, exit, action }], gateNotes }`; `exit`, `json` e `stderr` de cada passo são os do comando avulso, e a regra de cada falha continua a desta seção e de §4c.2b, indexada pelo `id`. Codes:
+- `0` → nenhum passo GATE-BLOCKING falhou. `gateNotes` (warn-only dos agregadores, aviso de categoria do erro intencional, linhas da proveniência do social) vai ao resumo do gate e ao `{violations_block}`.
+- `3` → **GATE-BLOCKING:** NÃO montar o gate. `fixes[]` traz os `id` (no `humanizer-check`, exit 1 ou 2 como em §4c.2b); corrigir pela regra do `id` e re-rodar só esses passos com `--only id,id`, até `0`.
+- `1`, runner ausente ou saída que não é JSON → fallback: rodar os comandos avulsos abaixo, um por um (`--spawn` refaz o runner com um processo por passo, para diagnóstico).
+
+**4c.2 — Lints consolidados (comandos avulsos: fallback do runner e debug de um check):**
 ```bash
 npx tsx scripts/validate-lancamentos.ts {EDITION_DIR}/02-reviewed.md
 npx tsx scripts/validate-domain-diversity.ts {EDITION_DIR}/02-reviewed.md
@@ -229,7 +238,7 @@ Demais `id` do agregador — GATE-BLOCKING: `secondary-items-have-summary`, `sec
 
 **Erro intencional ainda placeholder ao montar o gate (#5566):** se algum dos 5 campos de `_internal/intentional-error.json` ainda contém `{PREENCHER}`, o Stage 2 pulou a declaração. Antes de propor um candidato, → fallback §4c.2 erro intencional placeholder (`propose-intentional-error-candidate.ts` primeiro; com `candidate: null`, `--list-recent` e `--check-wrong`/`--check-correct` antes de montar à mão; 2 regras + 3 diretrizes; nunca tratar histórico ilegível como "sem repetição"). Preencher os campos antes de aprovar o gate.
 
-**4c.2b — Lint social + consistência post_pixel + sentinel humanizador (#2145, #2279):**
+**4c.2b — Lint social + consistência post_pixel + sentinel humanizador (#2145, #2279)** (no runner de §4c.2: passos `social-lint`, `humanizer-check` e `humanizer-provenance`; os comandos abaixo são o fallback):
 ```bash
 npx tsx scripts/lint-social-md.ts --stage 4 --json --edition-dir {EDITION_DIR}
 ```
