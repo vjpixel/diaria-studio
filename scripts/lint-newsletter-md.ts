@@ -1034,11 +1034,11 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     const sectionErrors = result.errors.filter((e) => e.section !== "coverage_line");
     const coverageErrors = result.errors.filter((e) => e.section === "coverage_line");
     if (coverageErrors.length > 0) {
-      console.error(`\n❌ Linha de cobertura ausente ou em formato inválido (#592, #609).`);
+      console.error(`\n❌ Texto na introdução que não vai para o e-mail (#15721).`);
       console.error(
-        `  Esperado: "Para esta edição, eu (o editor) enviei X submissões e a Diar.ia encontrou outros Y artigos. Selecionamos os Z mais relevantes para as pessoas que assinam a newsletter."`,
+        `  Esperado: nota do dia gravada por set-editor-note.ts (marcador <!-- nota -->) ou nenhuma abertura.`,
       );
-      console.error(`  Encontrado (primeira linha): "${coverageErrors[0].title}"`);
+      console.error(`  Encontrado: "${coverageErrors[0].title}"`);
     }
     if (sectionErrors.length > 0) console.error(`\n❌ ${sectionErrors.length} erro(s) de seção:`);
     for (const e of sectionErrors) {

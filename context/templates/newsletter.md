@@ -6,15 +6,11 @@ Formato exato do output da edição. Seguir rigorosamente.
 
 **Formato URL (#599 — atualizado):** URL fica **embedada no próprio título via markdown link** `[Título](URL)` em vez de linha solo separada. Aplica-se tanto a destaques (cada uma das 3 opções) quanto a seções secundárias (cada item). Vantagem: menos ruído visual, título vira CTA clicável, mobile-friendly. Parsers aceitam ambos os formatos (legacy URL solo + inline) durante a transição.
 
-**Linha de cobertura (#592, #609):** primeira linha do reviewed.md, formato literal copiado de `_internal/01-approved.json` campo `coverage.line`. Padrão esperado:
+**Abertura (#15721):** a edição começa direto no DESTAQUE 1. A nota do dia (1 a 2 frases do editor, assinadas "Pixel", sob o marcador `<!-- nota -->`) é opcional e só entra no gate da Etapa 4, por `scripts/set-editor-note.ts`. O writer nunca escreve abertura.
 
 **Negrito em headers/títulos (#590):** nomes de seção e títulos saem em **negrito** (`**...**`) para hierarquia visual no review (mobile). URLs e parágrafos seguem plain. Markdown link `[Título](URL)` é compatível com bold via `**[Título](URL)**`.
 
 ```
-Para esta edição, eu (o editor) enviei X submissões e a diar.ia.br encontrou outros Y artigos. Selecionamos os Z mais relevantes para as pessoas que assinam a newsletter.
-
----
-
 **DESTAQUE 1 | [CATEGORIA]**
 
 **[Opção de título 1 — máx. 52 chars](URL)**
@@ -175,7 +171,7 @@ Toda edição pode ser encaminhada (WhatsApp, e-mail) pra quem nunca assinou. Au
 
 | Bloco | Classificação | Nota |
 |---|---|---|
-| Linha de cobertura (intro) | Autocontido | Menciona "diar.ia.br" e a mecânica de curadoria — não pressupõe assinatura prévia. |
+| Nota do dia (abertura, opcional) | Autocontido | Texto do editor, assinado "Pixel" — não pressupõe assinatura prévia. |
 | DESTAQUE 1-3 | Autocontido | Notícia completa, com contexto próprio (parágrafos de abertura/desenvolvimento). |
 | USE MELHOR | Autocontido | Dica de ferramenta, standalone. |
 | **É IA?** — painel de voto | Autocontido | Mecânica do jogo explicada na própria pergunta ("Clique na imagem que foi gerada por IA"). Link de voto usa token opaco por assinante desde #4487 (item 1 do critério de pronto) — quem recebe encaminhado não herda mais a identidade do remetente nem vê o e-mail dele na URL. |

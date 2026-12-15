@@ -1,3 +1,5 @@
+import { extractCoverageLine, findIntroCountLine, findUnrenderedIntroText, hasEditorNote } from "../newsletter-parse.ts";
+
 /**
  * lint-checks/coverage-line-format.ts (#1737 item 2 — extraído de lint-newsletter-md.ts)
  *
@@ -144,11 +146,26 @@ function stripTituloSubtituloBlock(md: string): string {
  * `firstLine` continua reportando a primeira linha real pra mensagem de erro
  * quando a linha de cobertura está genuinamente ausente.
  */
+/*
+ * #15721: a abertura deixou de ser obrigatória. Passa: nota do dia (marcador
+ * `<!-- nota -->`), nenhuma abertura, ou os formatos antigos acima. Reprova o
+ * texto na introdução que o render descartaria (ex.: nota digitada à mão sem o
+ * marcador, linha de cobertura malformada).
+ */
 export function checkCoverageLine(md: string): { ok: boolean; firstLine: string } {
   let body = stripFrontmatter(md);
   body = stripTituloSubtituloBlock(body);
   const lines = body.split("\n").map((l) => l.trim());
   const firstNonEmpty = lines.find((l) => l.length > 0) ?? "";
-  const ok = lines.some((l) => COVERAGE_LINE_RE.test(l));
-  return { ok, firstLine: firstNonEmpty };
+  // Contagem junto da nota do dia: nada a reconcilia, o número sairia velho.
+  const strayCount = hasEditorNote(body) ? findIntroCountLine(body) : null;
+  if (strayCount) return { ok: false, firstLine: strayCount };
+  if (lines.some((l) => COVERAGE_LINE_RE.test(l))) return { ok: true, firstLine: firstNonEmpty };
+  if (!firstNonEmpty) return { ok: false, firstLine: firstNonEmpty };
+  // "Para esta edição..." fora do formato é renderizado, mas com contagem errada.
+  const malformed = hasEditorNote(body) ? undefined : extractCoverageLine(body);
+  const bad = malformed ? [malformed] : findUnrenderedIntroText(body);
+  return bad.length > 0
+    ? { ok: false, firstLine: bad[0].split(/\r?\n/, 1)[0].trim() }
+    : { ok: true, firstLine: firstNonEmpty };
 }

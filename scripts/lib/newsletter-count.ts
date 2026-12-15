@@ -26,7 +26,7 @@
 
 import { SECTION_EMOJI_PREFIX } from "./section-naming.ts"; // #1836 fonte única do prefixo de emoji
 import { FOOTER_DOMAINS } from "./canonical-urls.ts"; // #2695 fonte única (antes cópia local)
-import { COVERAGE_COUNT_VERB_FRAGMENT } from "./newsletter-parse.ts"; // #4358 fonte única do fragmento de verbos (evita divergência com reconcileCoverageCount)
+import { COVERAGE_COUNT_VERB_FRAGMENT, hasEditorNote } from "./newsletter-parse.ts"; // #4358 fonte única do fragmento de verbos (evita divergência com reconcileCoverageCount)
 
 export interface SelectedCounts {
   destaques: number;
@@ -266,7 +266,11 @@ export function locateIntroClaimedCount(md: string): IntroClaimedCountMatch | nu
   // Strip frontmatter primeiro pra evitar matchar `description: "Selecionamos
   // os 5..."` em YAML (review #1591 — futuro template pode poluir).
   const body = stripFrontmatter(md);
-  const introMatch = INTRO_CLAIMED_COUNT_RE.exec(body);
+  // #15721: só a introdução declara contagem, e a nota do dia é texto do
+  // editor. Sem isto, uma frase do corpo ("reunimos os 5 ...") era lida como
+  // contagem (e reescrita por sync-intro-count) em edição sem a linha.
+  if (hasEditorNote(body)) return null;
+  const introMatch = INTRO_CLAIMED_COUNT_RE.exec(body.split(/^\*\*DESTAQUE/m)[0]);
   if (!introMatch) return null;
   const digits = introMatch[1];
   // O grupo de dígitos fecha o match — seu início é o fim do match menos o tamanho.

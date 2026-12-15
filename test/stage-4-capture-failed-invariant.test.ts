@@ -48,6 +48,22 @@ describe("checkCaptureFailedSubmissionCount (#2878)", () => {
     }
   });
 
+  it("#15721: sem linha de contagem no e-mail → aviso, não bloqueia", () => {
+    const dir = makeEditionDir();
+    try {
+      writeMarker(dir, "inject-inbox-urls", { capture_failed: true, capture_error: "invalid_client" });
+      for (const top of ["", "<!-- nota -->\nTestei ontem.\n\nPixel\n\n---\n\n"]) {
+        writeFileSync(resolve(dir, "02-reviewed.md"), `${top}**DESTAQUE 1 | 🚀 LANÇAMENTO**\n\nCorpo.\n`);
+        const violations = checkCaptureFailedSubmissionCount(dir);
+        assert.equal(violations.length, 1);
+        assert.equal(violations[0].severity, "warning");
+        assert.match(violations[0].message, /invalid_client/);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("(b) marker legítimo com 0 (sem capture_failed) → [] (não bloqueia)", () => {
     const dir = makeEditionDir();
     try {

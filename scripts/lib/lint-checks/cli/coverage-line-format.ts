@@ -16,9 +16,9 @@ export function runCli(args: Record<string, string>, root: string): void {
   const result = checkCoverageLine(md);
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) {
-    console.error(`\n❌ coverage-line-format: primeira linha não bate com regex canônico.`);
+    console.error(`\n❌ coverage-line-format: texto na introdução que não vai para o e-mail (#15721).`);
     console.error(
-      `   Esperado: "Para esta edição, eu (o editor) enviei X submissões e a Diar.ia encontrou outros Y artigos. Selecionamos os Z mais relevantes para as pessoas que assinam a newsletter."`,
+      `   Esperado: nota do dia gravada por set-editor-note.ts (marcador <!-- nota -->) ou nenhuma abertura.`,
     );
     console.error(`   Encontrado: "${result.firstLine.slice(0, 120)}"`);
     process.exit(1);

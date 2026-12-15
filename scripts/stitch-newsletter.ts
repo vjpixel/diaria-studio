@@ -81,7 +81,6 @@ interface ArticleLike {
 // (o título sai sempre verbatim, #1634).
 
 interface ApprovedJsonShape {
-  coverage?: { line?: string };
   highlights?: Array<{ article: ArticleLike & { verify_verdict?: string; highlight_only?: boolean } }>;
   lancamento?: ArticleLike[];
   // #1629: buckets renomeados
@@ -347,9 +346,8 @@ export function loadDivulgacaoSnippet(file: string | null | undefined, rootDir?:
 
 /**
  * Caixa de AGRADECIMENTO a novos apoiadores (Apoia.se), da região de intro —
- * entra imediatamente APÓS a coverage line (que termina na frase-CTA "considere
- * apoiar o projeto") e ANTES do `---` que abre o DESTAQUE 1. O parser aceita
- * parágrafos extras nessa região desde #3477.
+ * entra no topo, ANTES do `---` que abre o DESTAQUE 1 (#15721: não há mais
+ * texto fixo de abertura; a nota do dia entra acima dela no gate da Etapa 4).
  *
  * Fonte: `data/snippets/agradecimento-apoiadores.md`. O nome de cada apoiador
  * é preenchido no lugar do placeholder `{apoiadores}` a cada edição.
@@ -680,9 +678,6 @@ export function stitchNewsletter(input: StitchInput): string {
     throw new Error(`stitch: approved-capped.json corrompido (parse falhou): ${input.approvedCappedPath} — ${(parseErr as Error).message}`);
   }
 
-  const coverageLine = approved.coverage?.line ??
-    "Para esta edição, eu (o editor) enviei N submissões e a diar.ia.br encontrou outros M artigos. Selecionamos os Z mais relevantes para as pessoas que assinam a newsletter.";
-
   const eiaBlock = readEiaBlock(input.editionDir);
 
   // #1752: USE MELHOR (bucket use_melhor) era tipado mas NUNCA renderizado —
@@ -753,28 +748,26 @@ export function stitchNewsletter(input: StitchInput): string {
   // independente do que estiver configurado.
   const slot3Box: string | null = null;
 
-  // Caixa de agradecimento a novos apoiadores: entra logo após a coverage line
-  // (que termina na frase-CTA de apoio), ainda dentro da região de intro.
+  // Caixa de agradecimento a novos apoiadores: entra na região de intro.
   const agradecimentoBox = loadAgradecimentoSnippet(undefined, input.snippetsRootDir);
 
   // #4274: box de divulgação slot 0 (introdução) — SEMPRE o ÚLTIMO bloco
   // `---`-isolado antes de `**DESTAQUE 1` (depois de qualquer agradecimento
   // a apoiadores já presente) — mesma posição que `locateBoxAtIntro`
   // (newsletter-parse.ts) varre de trás pra frente. Idempotência: sonda a
-  // MESMA forma final (coverage line + agradecimento, se houver, + D1) via
+  // MESMA forma final (agradecimento, se houver, + D1) via
   // `extractBoxDivulgacao0` — mesma técnica de `boxAlreadyPresentInGap`/
   // `boxAlreadyPresentAfterLastDestaque` acima.
   function boxAlreadyPresentAtIntro(
-    cov: string,
     agr: string | null,
     firstDestaqueText: string,
   ): boolean {
-    const probeParts = [cov, "", "---", ""];
+    const probeParts: string[] = [];
     if (agr) probeParts.push(agr, "", "---", "");
     probeParts.push(firstDestaqueText);
     return extractBoxDivulgacao0(probeParts.join("\n")) !== null;
   }
-  const slot0AlreadyPresent = boxAlreadyPresentAtIntro(coverageLine, agradecimentoBox, d1);
+  const slot0AlreadyPresent = boxAlreadyPresentAtIntro(agradecimentoBox, d1);
   const slot0Box = wantSponsor && !slot0AlreadyPresent
     ? loadDivulgacaoSnippet(boxesCfg.slot0, input.snippetsRootDir)
     : null;
@@ -833,15 +826,14 @@ export function stitchNewsletter(input: StitchInput): string {
   const d2Final = withHubLink(withPaidMarker(d2, 1), 1);
   const d3Final = d3 !== null ? withHubLink(withPaidMarker(d3, 2), 2) : null;
 
-  const parts: string[] = [
-    coverageLine,
-    "",
-  ];
+  // #15721: sem texto fixo de abertura. O arquivo nunca começa com `---`, que
+  // seria lido como frontmatter (`insert-titulo-subtitulo.ts`).
+  const parts: string[] = [];
   // A caixa precisa ficar ISOLADA por `---` (seção própria) pra `extractIntroCallout`
-  // detectá-la e renderizar com fundo. Colada logo após a coverage line, ela é
-  // absorvida pela captura da coverage (#3477) e sai como parágrafo plano.
+  // detectá-la e renderizar com fundo. Colada na nota do dia, ela seria
+  // absorvida pela captura da abertura (#3477) e sairia como parágrafo plano.
   if (agradecimentoBox) {
-    parts.push("---", "", agradecimentoBox, "");
+    parts.push(agradecimentoBox, "", "---", "");
   }
   // #4274: slot0 vai por ÚLTIMO na região de intro — logo antes do `---` que
   // abre D1 (mesma posição que `locateBoxAtIntro` espera). #4338: prefixado
@@ -850,11 +842,9 @@ export function stitchNewsletter(input: StitchInput): string {
   // por posição, o que causava duplicação do parágrafo de intro quando não
   // havia box0 real configurado, ver docstring de `locateBoxAtIntro`).
   if (slot0Box) {
-    parts.push("---", "", BOX0_SENTINEL, slot0Box, "");
+    parts.push(BOX0_SENTINEL, slot0Box, "", "---", "");
   }
   parts.push(
-    "---",
-    "",
     d1Final,
     "",
     "---",
