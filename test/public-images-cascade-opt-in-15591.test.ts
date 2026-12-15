@@ -14,7 +14,11 @@
  *  2. mesmo com ele, entrada pending sem atualização há mais que o TTL é
  *     ignorada, com aviso;
  *  3. (P3) com o hero do D1 em geração, a cópia com o convite (`d1_play`) não
- *     é gerada nem sobe.
+ *     é gerada nem sobe. #15594: é PREPARAÇÃO — `cover`/`d1_play` só existem
+ *     no modo newsletter/all, e nenhum caller documentado passa a flag nesse
+ *     modo (a receita M e o 6.9 usam `--mode social`). O teste exercita o
+ *     ramo com `mode: "all"` forçado; a trava do fim do arquivo impede que a
+ *     cobertura pareça maior do que é.
  */
 
 import { describe, it } from "node:test";
@@ -164,7 +168,7 @@ describe("#15591: estado pending que sobrou não congela as imagens", () => {
     }
   });
 
-  it("P3: hero do D1 em geração COM respectCascade → d1_play não é gerado nem sobe", async () => {
+  it("P3 (preparação, #15594: só mode newsletter/all, sem caller real hoje): hero do D1 em geração COM respectCascade → d1_play não é gerado nem sobe", async () => {
     const { root, dir, statusPath } = editionDir();
     try {
       startCascade(statusPath, { highlight: "d1", reason: "título", pieces: ["image"] });
@@ -212,5 +216,55 @@ describe("#15591: só a receita M e o passo 6.9 pedem o adiamento", () => {
     const s5 = read(".claude/agents/orchestrator-stage-5.md");
     assert.ok(s5.includes("upload-images-public.ts"), "Etapa 5 chama o upload");
     assert.ok(!s5.includes("--respect-cascade"));
+  });
+
+  // #15594: a premissa do docblock de `respectCascade` — `cover`/`d1_play` só
+  // são adiados em modo newsletter/all, e nenhum caller passa a flag nesses
+  // modos. Se um caller newsletter passar a usar a flag, este teste quebra e
+  // o docblock (e o nome do teste "P3" acima) precisa ser revisto.
+  it("#15594: toda chamada documentada com --respect-cascade é --mode social", () => {
+    const callers = [
+      "context/stage-4-gate-receitas.md",
+      "context/orchestrator-stage-4-fallback.md",
+      "context/publishers/newsletter-prerender.md",
+      ".claude/agents/orchestrator-stage-4.md",
+      ".claude/agents/orchestrator-stage-4-gate.md",
+      ".claude/agents/orchestrator-stage-5.md",
+      "scripts/apply-box-slot.ts",
+    ];
+    let withFlag = 0;
+    for (const p of callers) {
+      for (const line of read(p).split("\n")) {
+        if (!line.includes("--respect-cascade")) continue;
+        withFlag++;
+        assert.match(line, /upload-images-public\.ts[^\n]*--mode social[^\n]*--respect-cascade/, `${p}: ${line}`);
+      }
+    }
+    assert.ok(withFlag >= 2, "receita M e passo 6.9 passam a flag");
+  });
+
+  it("#15594: modo social COM respectCascade e hero do D1 pending → cover nem entra no upload", async () => {
+    const { root, dir, statusPath } = editionDir();
+    try {
+      startCascade(statusPath, { highlight: "d1", reason: "título", pieces: ["image"] });
+      const uploaded: string[] = [];
+      let playCalls = 0;
+      const out = await uploadPublicImages({
+        editionDir: dir,
+        mode: "social",
+        swipeIndicator: false,
+        respectCascade: true,
+        uploaders: recorder(uploaded),
+        ensureD1PlayImage: async () => (playCalls++, { status: "generated" as const, path: "x" }),
+        refreshUseMelhorCarousel: async () => ({ status: "fresh" }) as never,
+      });
+      assert.equal(playCalls, 0, "modo social não gera d1_play");
+      assert.ok(!uploaded.some((k) => k.includes("04-d1-2x1")), uploaded.join(","));
+      assert.ok(!uploaded.some((k) => k.includes("04-d1-4x5")), "card do D1 adiado: " + uploaded.join(","));
+      assert.ok(!out.warnings.some((w) => w.startsWith("cover ")), "cover não é chave do modo social: " + out.warnings.join("\n"));
+      assert.equal(out.images.cover.url, "https://x/old-cover", "cover do cache intocado");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
