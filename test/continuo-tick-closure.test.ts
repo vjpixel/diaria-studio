@@ -691,3 +691,29 @@ describe("#14700 scratch consumido pelo daily-review", () => {
     assert.ok(resetIdx < calls.findIndex((c) => c[1] === "commit"));
   });
 });
+
+describe("#15742 rascunhos rev*.tmp.md nunca viram PR de rescue", () => {
+  it("isReviewScratchPath casa rev*.tmp.md só na raiz", () => {
+    for (const p of ["rev15699.tmp.md", "rev15710.tmp.md"]) {
+      assert.equal(isReviewScratchPath(p), true, p);
+    }
+    for (const p of ["docs/rev1.tmp.md", "rev15699.md", "rev15699.tmp.txt", "review.md"]) {
+      assert.equal(isReviewScratchPath(p), false, p);
+    }
+  });
+
+  it("reprodução da PR #15725: árvore só com rev*.tmp.md → clean, nenhuma branch/commit", () => {
+    const { spawn, calls } = makeFakeSpawn({
+      "git status": [ok("?? rev15699.tmp.md\n?? rev15710.tmp.md\n")],
+    });
+    const result = rescueOrphanedWork(spawn, "2026-12-15T21:50:00.000Z", NOOP_LOCK);
+    assert.equal(result.outcome, "clean");
+    assert.equal(calls.length, 1);
+  });
+
+  it("rev*.tmp.md rastreado e modificado continua sendo trabalho", () => {
+    const split = splitReviewScratch(" M rev15699.tmp.md\n?? rev15710.tmp.md\n");
+    assert.deepEqual(split.scratch, ["rev15710.tmp.md"]);
+    assert.deepEqual(split.work, [" M rev15699.tmp.md"]);
+  });
+});
