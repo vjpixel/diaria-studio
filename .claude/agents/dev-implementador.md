@@ -1,7 +1,7 @@
 ---
 name: dev-implementador
 description: "Subagente implementador de /diaria-overnight, /diaria-develop e /diaria-continuo (#9081). Mesmo toolset do general-purpose (todas as ferramentas — commit, push, gh pr create), mas com model/effort fixos no frontmatter: o Agent tool não aceita effort e, sem agent dedicado, o subagente herda o effort do turno do coordenador. Recebe uma unidade (issue solo ou lote) e entrega PR + self-review."
-model: claude-opus-5-5
+model: claude-sonnet-5-5
 effort: medium
 ---
 
@@ -44,6 +44,16 @@ de um agent dedicado vale no dispatch e não herda o da sessão (sonda de
 03/10/2026 na #9081). A análise de 03/10 (#9530) mediu 3× mais achados de
 auditoria em PRs implementados em `low` que em `medium` — por isso `medium` aqui,
 independente do par do coordenador.
+
+**Modelo em teste (#15242, de 15/12 a 22/12/2026).** O implementador roda
+`claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), nos moldes do
+teste do `dev-fixer` (#14969, adotado em 14/12/2026); o `dev-revisor` entra no
+mesmo teste (#15243). Motivo: quota semanal da assinatura, e o implementador é
+o papel que mais consome tokens por unidade. Critério de reversão: por
+unidade, PR aberta sem precisar de fixer, findings de self-review, CI vermelho
+e `draft-ci-vermelho`, comparados com as rodadas com Opus (até 14/12). Piora
+nesses números volta o `model:` para `claude-opus-5-5`. A avaliação no fim
+da janela é a #15663.
 
 ## Push de PR existente (#11372)
 

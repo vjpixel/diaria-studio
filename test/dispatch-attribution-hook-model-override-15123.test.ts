@@ -51,19 +51,20 @@ describe("hook block-dispatch-dictated-attribution: model do dispatch (#15123)",
   });
 
   // Processo real com o frontmatter do repo: `dev-implementador` é pinado em
-  // Opus, então só o `model` do dispatch explica o veredito.
-  it("processo real (dev-implementador, Opus no frontmatter): model: sonnet com assinatura Sonnet não nega", () => {
+  // Sonnet desde o teste do #15242 (era Opus), então o dispatch usa `model:
+  // opus` e só ele explica o veredito.
+  it("processo real (dev-implementador, Sonnet no frontmatter): model: opus com assinatura Opus não nega", () => {
     const r = spawnSync(process.execPath, [HOOK], {
-      input: JSON.stringify(payload("Claude Sonnet 5.5", "sonnet", "dev-implementador")),
+      input: JSON.stringify(payload("Claude Opus 5.5", "opus", "dev-implementador")),
       encoding: "utf8",
     });
     assert.equal(r.status, 0);
     assert.equal(r.stdout.trim(), "");
   });
 
-  it("processo real (dev-implementador): model: sonnet com assinatura Opus nega", () => {
+  it("processo real (dev-implementador): model: opus com assinatura Sonnet nega", () => {
     const r = spawnSync(process.execPath, [HOOK], {
-      input: JSON.stringify(payload("Claude Opus 5.5", "sonnet", "dev-implementador")),
+      input: JSON.stringify(payload("Claude Sonnet 5.5", "opus", "dev-implementador")),
       encoding: "utf8",
     });
     assert.equal(r.status, 0);

@@ -136,6 +136,39 @@ describe("#15354 --video-for só derruba o destino cujo vídeo próprio mudou", 
   });
 });
 
+describe("#15607 --video (comum) só derruba os destinos sem vídeo próprio", () => {
+  it("troca do vídeo comum derruba o destino que o usa e mantém o que tem vídeo próprio", () => {
+    const base: CorteSpec = { ...BASE, videos: { instagram: "ig.mp4" } };
+    const fp = { video_sha256: sha("mp4-main"), cover_sha256: null, videos_sha256: { instagram: sha("mp4-ig") } };
+    const step1 = withCortePublishAuthorization(base, ["youtube_shorts", "instagram"], fp, T1).spec;
+    const dir = corteDir(step1, { "ig.mp4": "mp4-ig", "new.mp4": "mp4-new" });
+    const revs: CorteRevocation[] = [];
+    try {
+      prepareCorteRun({ slug: SLUG, dir, values: { video: join(dir, "new.mp4") }, positionalDate: "", log: () => {}, onRevoked: (r) => revs.push(r), now: () => new Date(T2) });
+      const spec = readSpec(dir);
+      assert.deepEqual(corteRevokedDestinations(spec), ["youtube_shorts"]);
+      assert.deepEqual(corteAuthorizedDestinations(spec), ["instagram"]);
+      assert.equal(spec.publish_revoked_reason_kind, "content");
+      assert.deepEqual(revs.map((r) => r.destinations), [["youtube_shorts"]]);
+    } finally {
+      rmSync(join(dir, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("vídeo comum junto com título segue derrubando todos", () => {
+    const base: CorteSpec = { ...BASE, videos: { instagram: "ig.mp4" } };
+    const fp = { video_sha256: sha("mp4-main"), cover_sha256: null, videos_sha256: { instagram: sha("mp4-ig") } };
+    const step1 = withCortePublishAuthorization(base, ["youtube_shorts", "instagram"], fp, T1).spec;
+    const dir = corteDir(step1, { "ig.mp4": "mp4-ig", "new.mp4": "mp4-new" });
+    try {
+      prepareCorteRun({ slug: SLUG, dir, values: { video: join(dir, "new.mp4"), title: "Outro" }, positionalDate: "", log: () => {}, now: () => new Date(T2) });
+      assert.deepEqual(corteRevokedDestinations(readSpec(dir)), ["youtube_shorts", "instagram"]);
+    } finally {
+      rmSync(join(dir, ".."), { recursive: true, force: true });
+    }
+  });
+});
+
 describe("#15332 destino autorizado com vídeo próprio ausente nesta máquina não cai como content", () => {
   const WITH_VIDEOS: CorteSpec = { ...BASE, videos: { x: "x.mp4", tiktok: "tt.mp4" } };
   const BOTH = { ...MAIN, videos_sha256: { x: sha("x"), tiktok: sha("tt") } };
