@@ -39,15 +39,12 @@ import {
   hasEditorNote,
   locateOpeningRange,
   maskIntroBoxes,
+  OLD_OPENING_PARAGRAPH_RE,
 } from "./lib/newsletter-parse.ts";
 
 const EDITOR_NOTE_SIGNATURE = "Pixel";
 /** Acima disso a nota deixou de ser 1 a 2 frases: avisa, não recusa. */
 const EDITOR_NOTE_SOFT_MAX_CHARS = 400;
-
-/** Começo de cada parágrafo automático das aberturas antigas (e o aviso #2878). */
-const OLD_OPENING_PARAGRAPH_RE =
-  /^(?:Olá! Eu sou o |Todos os dias, junto com a IA |Nesta edi[çc][ãa]o, a IA analisou |Se este trabalho faz diferença|Para esta edi[çc][ãa]o, (?:eu \(o editor\) enviei|a diar\.ia\.br analisou) |⚠️ contagem de submissões indisponível)/im;
 
 /** Motivo da recusa, ou `null`. Só barra o que quebraria o parse ou uma regra de copy. */
 export function rejectEditorNote(text: string): string | null {
@@ -102,8 +99,12 @@ function findOldParagraph(md: string): { start: number; end: number } | null {
   const intro = maskIntroBoxes(md.split(/^\*\*DESTAQUE/m)[0]);
   const m = OLD_OPENING_PARAGRAPH_RE.exec(intro);
   if (!m) return null;
-  const len = intro.slice(m.index).search(/\n[ \t]*\n|\n---/);
-  return { start: m.index, end: len === -1 ? intro.length : m.index + len };
+  // #15730: o parágrafo antigo acaba na 1ª linha que fecha a frase; a linha do
+  // editor colada logo abaixo, sem linha em branco, não sai junto.
+  const rest = intro.slice(m.index);
+  const stop = /([.!?)\]*_"”])[ \t]*(?=\r?\n)|\n[ \t]*\n|\n---/.exec(rest);
+  const end = !stop ? intro.length : m.index + stop.index + (stop[1] ? stop[1].length : 0);
+  return { start: m.index, end };
 }
 
 /** Texto fixo que ainda abre a edição (`null` com nota ou sem abertura). */
