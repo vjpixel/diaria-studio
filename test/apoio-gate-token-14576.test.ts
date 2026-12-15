@@ -130,7 +130,18 @@ async function fixture(opts: { acceptEmail?: string; throwOnToken?: boolean } = 
   };
   const allowlistReads: string[] = [];
   const env = {
-    ARTICLES: { async get(k: string) { return articles[k] ?? null; } },
+    ARTICLES: {
+      // #14596: como o KV real, `get(k, "arrayBuffer")` devolve os bytes do valor.
+      async get(k: string, type?: string) {
+        const v = articles[k] ?? null;
+        if (type === "arrayBuffer") {
+          if (v === null) return null;
+          const b = Buffer.from(v, "utf-8");
+          return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+        }
+        return v;
+      },
+    },
     ALLOWLIST: {
       async get(k: string) {
         allowlistReads.push(k);
