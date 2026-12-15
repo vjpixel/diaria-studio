@@ -24,7 +24,7 @@
 import { extractCompanyMentionsIntra, isIntraEditionDuplicate } from "../dedup-intra-edition.ts";
 import { findSameFactMatches, extractVersionedProducts, extractProductVariants } from "./same-fact-check.ts";
 import { canonicalize } from "./url-utils.ts";
-import { anchorOverlap, formatAnchorSignal } from "./story-anchor-overlap.ts"; // #15016
+import { storyOverlapSignal } from "./story-anchor-overlap.ts"; // #15016, #15690
 
 export interface StoryItem {
   /** "D1".."D3" para destaque; nome da seção para item do pool. */
@@ -135,12 +135,12 @@ export function findPoolStoryTwice(pool: StoryItem[]): StoryTwiceWarning[] {
       // #15016: termos-âncora em título+slug (caso 261208, Reuters × Axios
       // sobre a NSA: “NSA” tem 3 letras e o entity-match pede 4+).
       const topics = !match && sharedPoolTopics(item, other);
-      const anchor = !match && !topics ? anchorOverlap(item, other) : null;
+      const anchor = !match && !topics ? storyOverlapSignal(item, other) : null;
       if (!match && !topics && !anchor) continue;
       warnings.push({
         scope: "edition", item_label: item.label, item_title: item.title, item_url: item.url,
         matched_label: other.label, matched_title: other.title, matched_url: other.url,
-        signal: match?.match_type ?? (anchor ? formatAnchorSignal(anchor) : "entity_topic"),
+        signal: match?.match_type ?? anchor ?? "entity_topic",
       });
       break;
     }
@@ -155,8 +155,8 @@ function sharedAnchors(
 ): { match_type: string; matched_highlight: string } | null {
   for (const h of against) {
     if (canonicalize(h.url) === canonicalize(item.url)) continue;
-    const m = anchorOverlap(item, h);
-    if (m) return { match_type: formatAnchorSignal(m), matched_highlight: h.title };
+    const m = storyOverlapSignal(item, h);
+    if (m) return { match_type: m, matched_highlight: h.title };
   }
   return null;
 }
@@ -249,7 +249,7 @@ export function findStoryTwice(
       if (warned.has(canonicalize(item.url))) continue;
       for (const p of past) {
         if (canonicalize(p.url) === canonicalize(item.url)) continue;
-        const m = anchorOverlap(item, p);
+        const m = storyOverlapSignal(item, p);
         if (!m) continue;
         warnings.push({
           scope: "past",
@@ -260,7 +260,7 @@ export function findStoryTwice(
           matched_title: p.title,
           matched_url: p.url,
           matched_edition: p.aammdd,
-          signal: formatAnchorSignal(m),
+          signal: m,
         });
         warned.add(canonicalize(item.url));
         break;
