@@ -34,6 +34,7 @@ import {
 } from "./circle-stack-render.ts";
 import { buildHtmlDocument } from "./shared/html-document.ts";
 import { formatPlanoGratuitoSelo } from "./plano-gratuito-selo.ts";
+import { prepareStackText, stackN8nVisibleText } from "./stack-webhook.ts";
 
 export interface CircleStackPreviewHtmlInput {
   /** Seleção com as exclusões já aplicadas (a mesma que o render recebe). */
@@ -56,6 +57,17 @@ export interface CircleStackPreviewHtmlInput {
 
 function esc(s: string): string {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+/**
+ * #15605: o texto como o n8n da Stack vai publicá-lo — o mesmo preparo do
+ * payload (`prepareStackText`) seguido da remoção do trecho entre `<` e `>`
+ * (`stackN8nVisibleText`). A prévia monta o corpo item a item a partir da
+ * seleção, não do `payload.corpo`; sem isto ela mostrava o trecho que some na
+ * publicação. O aviso do que sumiu continua vindo de `warnings`.
+ */
+function n8n(s: string): string {
+  return stackN8nVisibleText(prepareStackText(s)).text;
 }
 
 function safeHref(u: string): string | null {
@@ -127,8 +139,8 @@ function listSection(heading: string, items: readonly CircleStackItem[], sel: Ci
   const lis = items
     .map((it) => {
       const note = it.stackNote?.trim();
-      const desc = note ? stackBlock(note) : paras(it.body);
-      return `<li><h3>${esc(it.title)}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${seloLine(it)}${sourceRef(it)}</li>`;
+      const desc = note ? stackBlock(n8n(note)) : paras(n8n(it.body));
+      return `<li><h3>${esc(n8n(it.title))}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${seloLine(it)}${sourceRef(it)}</li>`;
     })
     .join("\n");
   return `<section class="box"><h2>${esc(heading)}</h2><ul class="items">\n${lis}\n</ul></section>`;
@@ -174,16 +186,16 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
   }
 
   parts.push(
-    `<section class="box"><h2>Abertura</h2>${ownOpening ? stackBlock(opening.text, "Abertura escrita para a Stack") : paras(opening.text)}` +
+    `<section class="box"><h2>Abertura</h2>${ownOpening ? stackBlock(n8n(opening.text), "Abertura escrita para a Stack") : paras(n8n(opening.text))}` +
       (ownOpening ? "" : `<p class="small">Abertura automática (${opening.source === "resumo" ? "resumo dos destaques" : "texto de reserva"}): a seleção não tem o campo opening.</p>`) +
       `</section>`,
   );
 
   if (sel.video && sel.video.url.trim() && sel.video.title.trim()) {
     parts.push(
-      `<section class="box"><h2>Principal vídeo da semana</h2><h3>${a(buildCircleStackUrl(sel.video.url, sel.cycle, "video"), sel.video.title)}</h3>` +
+      `<section class="box"><h2>Principal vídeo da semana</h2><h3>${a(buildCircleStackUrl(sel.video.url, sel.cycle, "video"), n8n(sel.video.title))}</h3>` +
         `<div class="small">Edição de ${esc(ddmm(sel.video.editionDate))}</div>` +
-        (sel.video.description?.trim() ? stackBlock(sel.video.description, "Descrição do vídeo") : "") +
+        (sel.video.description?.trim() ? stackBlock(n8n(sel.video.description), "Descrição do vídeo") : "") +
         `</section>`,
     );
   }
@@ -191,7 +203,7 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
   const destaques = sel.destaques
     .map(
       (h) =>
-        `<li><h3>${esc(h.title)}</h3>${originalLine(h)}${editionLink(sel, h, h.destaqueN)}${paras(firstParagraph(h.body))}${sourceRef(h)}` +
+        `<li><h3>${esc(n8n(h.title))}</h3>${originalLine(h)}${editionLink(sel, h, h.destaqueN)}${paras(n8n(firstParagraph(h.body)))}${sourceRef(h)}` +
         `</li>`,
     )
     .join("\n");
@@ -206,7 +218,7 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
       `<section class="box"><h2>Outros destaques da semana</h2>${others
         .map(
           ({ edition, titles }) =>
-            `<h3>${a(buildCircleStackUrl(edition.url, sel.cycle, "edicao"), ddmm(edition.editionDate))}</h3><ul>${titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`,
+            `<h3>${a(buildCircleStackUrl(edition.url, sel.cycle, "edicao"), ddmm(edition.editionDate))}</h3><ul>${titles.map((t) => `<li>${esc(n8n(t))}</li>`).join("")}</ul>`,
         )
         .join("")}<p class="small">Só no Circle: o e-mail aos apoiadores Núcleo não leva esta seção.</p></section>`,
     );
