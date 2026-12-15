@@ -69,6 +69,11 @@ export interface ApoioNotification {
 }
 
 /**
+ * Template novo (#15698, desde 16/11/2026): `{NOME} ({email}) acabou de
+ * apoiar a sua campanha diar.ia.br com R$ {valor}. Parabéns!` — email entre
+ * parênteses, "a sua", valor sem "o valor de" nem asteriscos. Os dois
+ * formatos são aceitos.
+ *
  * `{NOME} <{email}> acabou de apoiar sua campanha diar.ia.br com o valor de
  * *R${valor}* !` — não-ganancioso no nome ([^\n<>]+?) pra não engolir o `<`
  * do email; asterisco tolerado dos DOIS LADOS do `R$` (antes E logo depois,
@@ -79,7 +84,7 @@ export interface ApoioNotification {
  * normalizada pra ponto.
  */
 const APOIO_LINE_RE =
-  /([^\n<>]+?)\s*<\s*([^\s<>]+@[^\s<>]+)\s*>\s*acabou de apoiar sua campanha diar\.ia\.br com o valor de\s*\*?\s*R\$\s*\*?\s*(\d+(?:[.,]\d+)?)\s*\*?\s*!?/i;
+  /([^\n<>()]+?)\s*(?:<\s*([^\s<>]+@[^\s<>]+)\s*>|\(\s*([^\s<>()]+@[^\s<>()]+)\s*\))\s*acabou de apoiar (?:a )?sua campanha diar\.ia\.br com (?:o valor de\s*)?\*?\s*R\$\s*\*?\s*(\d+(?:[.,]\d+)?)\s*\*?\s*[!.]?/i;
 
 /**
  * Parseia o corpo text/plain de uma notificação "novo apoio" da apoia.se.
@@ -92,8 +97,8 @@ export function parseApoioNotificationEmail(bodyText: string): ApoioNotification
   const m = APOIO_LINE_RE.exec(bodyText);
   if (!m) return null;
   const name = m[1].trim();
-  const email = m[2].trim().toLowerCase();
-  const value = Number(m[3].replace(",", "."));
+  const email = (m[2] ?? m[3] ?? "").trim().toLowerCase();
+  const value = Number(m[4].replace(",", "."));
   if (!name || !email || !Number.isFinite(value)) return null;
   return { name, email, value };
 }
@@ -103,6 +108,10 @@ export function parseApoioNotificationEmail(bodyText: string): ApoioNotification
 export type PromessaNotification = ApoioNotification;
 
 /**
+ * Template novo (#15698): `{NOME} ({email}) acabou de prometer um apoio de
+ * R$ {valor} por mês para a sua campanha diar.ia.br.` — aceito junto do
+ * antigo.
+ *
  * `{NOME} <{email}> recém prometeu um apoio de R$ *{valor}*` — mesma
  * tolerância de template do parser de apoio confirmado, com asterisco tolerado
  * dos DOIS LADOS do `R$` (#4171: o corpo real confirmado ao vivo em 260727
@@ -113,7 +122,7 @@ export type PromessaNotification = ApoioNotification;
  * (sem acento) ambos casam.
  */
 const PROMESSA_LINE_RE =
-  /([^\n<>]+?)\s*<\s*([^\s<>]+@[^\s<>]+)\s*>\s*rec[eé]m prometeu um apoio de\s*\*?\s*R\$\s*\*?\s*(\d+(?:[.,]\d+)?)\s*\*?\s*!?/i;
+  /([^\n<>()]+?)\s*(?:<\s*([^\s<>]+@[^\s<>]+)\s*>|\(\s*([^\s<>()]+@[^\s<>()]+)\s*\))\s*(?:rec[eé]m prometeu|acabou de prometer) um apoio de\s*\*?\s*R\$\s*\*?\s*(\d+(?:[.,]\d+)?)\s*\*?/i;
 
 /**
  * Parseia o corpo text/plain de uma notificação "nova promessa" da apoia.se
@@ -126,8 +135,8 @@ export function parsePromessaEmail(bodyText: string): PromessaNotification | nul
   const m = PROMESSA_LINE_RE.exec(bodyText);
   if (!m) return null;
   const name = m[1].trim();
-  const email = m[2].trim().toLowerCase();
-  const value = Number(m[3].replace(",", "."));
+  const email = (m[2] ?? m[3] ?? "").trim().toLowerCase();
+  const value = Number(m[4].replace(",", "."));
   if (!name || !email || !Number.isFinite(value)) return null;
   return { name, email, value };
 }

@@ -786,3 +786,42 @@ describe("drainApoiaSeNotifications (#3859)", () => {
     }
   });
 });
+
+// ─── templates novos da apoia.se (#15698, desde 16/11/2026) ──────────────
+
+describe("templates novos da apoia.se — email entre parênteses (#15698)", () => {
+  it("apoio: 'NOME (email) acabou de apoiar a sua campanha ... com R$ 25. Parabéns!'", () => {
+    const body =
+      "APOIA.se\r\n\r\nVocê recebeu um novo apoio!\r\n\r\nEKATERINI (egoudouris@gmail.com) acabou de apoiar a sua campanha diar.ia.br com R$ 25. Parabéns!\r\n\r\nQue tal dar boas-vindas pelo chat da APOIA.se?";
+    assert.deepEqual(parseApoioNotificationEmail(body), {
+      name: "EKATERINI",
+      email: "egoudouris@gmail.com",
+      value: 25,
+    });
+  });
+
+  it("promessa: 'NOME (email) acabou de prometer um apoio de R$ 10 por mês ...'", () => {
+    const body =
+      "APOIA.se\r\n\r\nVocê recebeu uma nova promessa de apoio!\r\n\r\nKELLY (kelly.06011981@gmail.com) acabou de prometer um apoio de R$ 10 por mês para a sua campanha diar.ia.br.\r\n\r\nIMPORTANTE: recomendamos";
+    assert.deepEqual(parsePromessaEmail(body), {
+      name: "KELLY",
+      email: "kelly.06011981@gmail.com",
+      value: 10,
+    });
+  });
+
+  it("os templates novos não se cruzam (apoio não vira promessa e vice-versa)", () => {
+    const apoio = "Ana (ana@x.com) acabou de apoiar a sua campanha diar.ia.br com R$ 10. Parabéns!";
+    const promessa = "Marcus (m@x.com) acabou de prometer um apoio de R$ 25 por mês para a sua campanha diar.ia.br.";
+    assert.equal(parsePromessaEmail(apoio), null);
+    assert.equal(parseApoioNotificationEmail(promessa), null);
+  });
+
+  it("formatos antigos continuam aceitos", () => {
+    assert.equal(
+      parseApoioNotificationEmail("A <a@x.com> acabou de apoiar sua campanha diar.ia.br com o valor de *R$25* !")?.value,
+      25,
+    );
+    assert.equal(parsePromessaEmail("A <a@x.com> recém prometeu um apoio de R$ *10*")?.value, 10);
+  });
+});
