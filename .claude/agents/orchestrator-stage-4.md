@@ -207,18 +207,14 @@ Coletar e organizar todas as informações da edição final para apresentar ao 
   ```
   (String vazia é valor legítimo: gravar.) Incluído no gate (§4d), que lê de volta deste arquivo. Informativo: trocar o preview text em produção é decisão do editor (→ fallback §4c.1c). Vazio → `⚠️ sugestão indisponível`, sem bloquear.
 
+**4c.2 + 4c.2b — runner (#14599):** `npx tsx scripts/stage-4-checks-run.ts --edition-dir {EDITION_DIR}` (`--headless` com `--no-gates`) roda §4c.2/§4c.2b num processo (`steps[]` com o `exit`/`json`/`stderr` do avulso, regra por `id`). `0` → `gateNotes` ao `{violations_block}`. `3` → NÃO montar o gate; corrigir os `id` de `fixes[]`, re-rodar `--only id,id`. `1`/sem JSON → avulsos (→ fallback §4c.2 comandos avulsos). **`--only` é parcial (`partial: true`):** a ÚLTIMA execução antes de montar o gate é sempre o runner COMPLETO. **O runner não substitui os passos incondicionais:** recorrência dos invariantes e o passo incondicional do agregador (§4c.2), com `01-same-fact-removed.json`, `01-same-fact-demoted.json`, `01-generic-study-demoted.json`, `{generic_study_questions_block}`.
+
 **4c.2 — Lints consolidados:**
-```bash
-npx tsx scripts/validate-lancamentos.ts {EDITION_DIR}/02-reviewed.md
-npx tsx scripts/validate-domain-diversity.ts {EDITION_DIR}/02-reviewed.md
-npx tsx scripts/validate-amazon-affiliate-tags.ts {EDITION_DIR}/02-reviewed.md --audience diaria
-npx tsx scripts/lint-newsletter-md.ts --stage 4 --json --edition-dir {EDITION_DIR}
-```
 (#5416) O último comando é o agregador de `lint-newsletter-md.ts`: JSON `{ stage: 4, passed, checks: [{ id, source_issue, severity, ok, result }] }`; `passed` já reflete "nenhum `gate-blocking` falhou". Para cada `checks[]` com `ok:false`: `gate-blocking` → ❌ e **ler a entrada do `id` no catálogo** (→ fallback §4c.2, rationale e ação por check) antes de corrigir; `warn-only` → ⚠️ no `{violations_block}`, nunca bloqueia. `url-bucket`, `md-exists`, `erro-intencional-placeholder` e `intentional-error-flagged` têm invocação própria (fallback §4c.2). Avisos de recorrência dos invariantes do Stage 4 vão ao `{violations_block}`, warn-only, o editor decide o corte e nada é removido sozinho: `fact-recurrence` (#11083), `story-twice-in-edition` e `theme-cross-source-repeat` (#11496; mensagem sem 🚨 = ⚠️ conferência, #11517) e `study-source-recurrence` (#11763) como 🚨; `story-continuation` (#11897) como ℹ️. **Passo incondicional — `same_fact_warnings` (#9216, resíduo do #9100), WARN-ONLY, roda sempre (não é check do agregador, não depende de nenhum `id` falhar):** com Stage 1 em `--no-gates` o `🚨 MESMO FATO` do gate 1 não aparece; ler `_internal/01-highlight-theme-check.json` (campo `same_fact_warnings`; ausente/ilegível = ignorar) e listar como 🚨 no `{violations_block}` os itens cujo `item_url` ainda está em `02-reviewed.md` (item_title + matched_edition + matched_title). Nunca bloqueia. **Desde #9386**, ler também `_internal/01-same-fact-removed.json` (campo `removed[]`; ausente = ignorar): itens de RADAR/LANÇAMENTOS que o Stage 1 em `--no-gates` REMOVEU do pool por MESMO FATO — listar como 🗑️ no `{violations_block}` (bucket + title + matched_edition + matched_title), para o editor reverter se for follow-up legítimo. **#13844:** o mesmo log inclui remoções contra os destaques finais da edição (`scope: "current-edition"`), também em USE MELHOR e no modo com gate 1. Apresentar todas; se o editor pedir restauração, recolocar `removed[].item` integralmente no bucket indicado do approved e reinserir o item na seção correspondente de `02-reviewed.md` antes de regenerar a prévia. Nunca reaplicar a remoção após essa decisão no gate 4. **Desde #9100**, ler também `_internal/01-same-fact-demoted.json` (campos `demoted[]` e `kept[]`; ausente = ignorar): `demoted[]` lista como ⬇️ no `{violations_block}` os candidatos REBAIXADOS do destaque no Stage 1 por repetirem fato dos D1–D3 recentes (title + from_rank + bucket + match.matched_edition + match.matched_title) — seguem no pool, o editor pode promovê-los de volta; `kept[]` lista como 🚨 os repetidos que ficaram no destaque por falta de substituto. Item que já sai como ⬇️ (URL em `demoted[]`) não ganha também o 🚨 do `same_fact_warnings` — um aviso por item. **Desde #9462**, ler também `_internal/01-generic-study-demoted.json` (campos `applied`, `demoted[]`, `kept[]`; ausente/ilegível = ignorar): com `applied: true`, listar cada `demoted[]` como ⬇️ ESTUDO/CASE GENÉRICO no `{violations_block}` (title + from_rank + bucket + signals + replaced_by) — saiu do destaque no Stage 1 e segue no pool, o editor promove de volta se houver fato novo; `kept[]` como ⚠️ (genérico que ficou por falta de substituto ou por ser o único negativo). Com `applied: false` (flag desligada, modo sombra), `demoted[]` NÃO vai para o `{violations_block}`: vira a pergunta explícita sim/não por item no TOPO do gate (`{generic_study_questions_block}`, §4d, #9673) — perdida no meio dos avisos o editor não responde. Nunca bloqueia.
 
 `validate-domain-diversity.ts` (#5735) e `validate-amazon-affiliate-tags.ts --audience diaria` (#8059): **GATE-BLOCKING** quando exit 1 — NÃO montar o gate; ler o `stderr` e corrigir (excedente de domínio; link Amazon sem `tag=`, com tag de outra audiência ou encurtado) antes de re-rodar até exit 0 (→ fallback §4c.2).
 
-`erro-intencional-placeholder` e `intentional-error-flagged` (#2078, #3489, #5566): fora do agregador. Se o Stage 2 deixou passar, rodar os dois aqui, **GATE-BLOCKING**, antes de montar o gate:
+`erro-intencional-placeholder` e `intentional-error-flagged` (#2078, #3489, #5566): fora do agregador, passos próprios do runner, **GATE-BLOCKING**:
 ```bash
 npx tsx scripts/lint-newsletter-md.ts --check erro-intencional-placeholder --md {EDITION_DIR}/02-reviewed.md
 npx tsx scripts/lint-newsletter-md.ts --check intentional-error-flagged --md {EDITION_DIR}/02-reviewed.md [--headless true]
@@ -229,17 +225,10 @@ Demais `id` do agregador — GATE-BLOCKING: `secondary-items-have-summary`, `sec
 
 **Erro intencional ainda placeholder ao montar o gate (#5566):** se algum dos 5 campos de `_internal/intentional-error.json` ainda contém `{PREENCHER}`, o Stage 2 pulou a declaração. Antes de propor um candidato, → fallback §4c.2 erro intencional placeholder (`propose-intentional-error-candidate.ts` primeiro; com `candidate: null`, `--list-recent` e `--check-wrong`/`--check-correct` antes de montar à mão; 2 regras + 3 diretrizes; nunca tratar histórico ilegível como "sem repetição"). Preencher os campos antes de aprovar o gate.
 
-**4c.2b — Lint social + consistência post_pixel + sentinel humanizador (#2145, #2279):**
-```bash
-npx tsx scripts/lint-social-md.ts --stage 4 --json --edition-dir {EDITION_DIR}
-```
+**4c.2b — Lint social + consistência post_pixel + sentinel humanizador (#2145, #2279)** (`social-lint`):
 (#5416) Agregador de `lint-social-md.ts`: mesmo JSON do §4c.2. Todos os `id` deste stage são `gate-blocking`: cada `checks[]` com `ok:false` é ❌ e não deixa aprovar (`sim`) até o lint ficar verde. `id`s: `post_pixel-matches-d1` (#1861), `no-xml-artifacts` (#4118), `banned-lexicon` (#7260), `curto-x-weight` (#10180: o mesmo cálculo é invariante do Stage 4 e o sentinel recusa post do `# Curto` acima de 280; encurtar só aquele post e regravar o selo), `no-antithesis-reveal` (#2526) e `no-trailing-editorial-hook` (#2658). Rationale e ação de cada um: → fallback §4c.2b.
 
-**Guard determinístico do humanizador social (#2279, #2529):**
-```bash
-npx tsx scripts/check-humanizer-social.ts --check --edition-dir {EDITION_DIR}/
-```
-Exit code handling:
+**Guard determinístico do humanizador social (#2279, #2529)** (`humanizer-check`):
 - `0` → humanizador rodou e `03-social.md` não foi editado depois. Continuar.
 - `1` → **GATE-BLOCKING:** sentinel ausente — humanizador não rodou no social ou sentinel não foi gravado. Ação: re-rodar humanizador, depois `--write`, antes de aprovar.
 - `2` → **GATE-BLOCKING:** `03-social.md` foi editado/reordenado após humanização (hash diverge — caso real: edição inline em §4d.1 ou reorder de destaques).

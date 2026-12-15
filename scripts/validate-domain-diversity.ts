@@ -210,9 +210,10 @@ export function domainDiversityStepsAfterDestaqueChange(input: DestaqueChangeDiv
   });
 }
 
-function main(): void {
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const { values, positional } = parseCliArgs(process.argv.slice(2));
+  const { values, positional } = parseCliArgs(argv);
   const mdArg = values["md"] ?? positional[0];
   if (!mdArg) {
     console.error("Uso: validate-domain-diversity.ts <md-path> [--max N]");

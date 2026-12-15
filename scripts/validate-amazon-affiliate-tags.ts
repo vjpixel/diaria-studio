@@ -62,8 +62,9 @@ export function validateAmazonAffiliateTags(
   return { ok: issues.length === 0, audience, issues };
 }
 
-function main(): void {
-  const { values, positional } = parseCliArgs(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { values, positional } = parseCliArgs(argv);
   const fileArg = values["file"] ?? positional[0];
   const audience = values["audience"];
   if (!fileArg || (audience !== "diaria" && audience !== "clarice")) {

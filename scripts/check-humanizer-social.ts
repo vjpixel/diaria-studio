@@ -704,8 +704,9 @@ export function resealSurgical(editionDir: string, reason: string): { changed_se
   }
 }
 
-function main(): void {
-  const { values, flags } = parseArgs(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { values, flags } = parseArgs(argv);
   const editionDirArg = values["edition-dir"];
 
   if (!editionDirArg) {

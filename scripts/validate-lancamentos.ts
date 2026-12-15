@@ -976,11 +976,12 @@ function mainApproved(args: Record<string, string>, ROOT: string): void {
   }
 }
 
-function main(): void {
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   // #926: usar parser compartilhado. Adiciona suporte a --md/--in (#902) sem
   // quebrar compatibilidade com posicional `<md-path>`.
-  const { values: flagArgs, positional } = parseCliArgs(process.argv.slice(2));
+  const { values: flagArgs, positional } = parseCliArgs(argv);
 
   // Modo approved-json (#876)
   if (flagArgs.approved) {

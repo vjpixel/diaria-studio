@@ -401,8 +401,9 @@ export function runStage2SocialLintReport(editionDir: string): SocialStageLintRe
   return { stage: 2, passed, checks };
 }
 
-function main(): void {
-  const parsedArgs = parseArgsStructured(process.argv.slice(2));
+/** CLI exportada para os runners (#14599, `scripts/lib/cli-in-process.ts`); `argv` default = `process.argv.slice(2)`. */
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const parsedArgs = parseArgsStructured(argv);
   const args = parsedArgs.values;
 
   // Modo --stage <2|4> --json (#5416) — agregador em lote, ver docstring de
