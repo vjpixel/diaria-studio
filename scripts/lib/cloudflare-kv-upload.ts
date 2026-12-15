@@ -22,6 +22,7 @@ import { readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import https from "node:https";
 import { DIARIA_EIA_URL } from "./canonical-urls.ts"; // #3904
+import { isPublicImageKey } from "./shared/kv-image.ts"; // #15749
 
 export interface CloudflareKVConfig {
   /** Account ID Cloudflare. Lê de process.env.CLOUDFLARE_ACCOUNT_ID por default. */
@@ -99,10 +100,16 @@ const LOCAL_READ_RETRY_DELAYS_MS = [500, 1500];
 const KV_READBACK_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /**
  * Janela estendida (~60 s) para valor antigo ÍNTEGRO em cache de borda
- * (#15412) e 404 após o PUT: chave nova pode ficar em cache negativo por
- * ~60 s (#15683). Valor truncado segue na janela curta.
+ * (#15412). Valor truncado segue na janela curta.
  */
 export const KV_READBACK_STALE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+/**
+ * Janela própria do 404 após o PUT (#15683, #15744): chave nova pode ficar em
+ * cache negativo por "até ~60 s" contados do primeiro 404. A lista soma 70 s
+ * para a última leitura cair com folga depois disso. Separada da lista
+ * compartilhada do caso #15412, que segue em 60 s.
+ */
+export const KV_READBACK_MISSING_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 10000];
 
 /**
  * #15384: lê o arquivo inteiro e só devolve quando o tamanho lido bate com o
@@ -176,6 +183,14 @@ export async function uploadImageToWorkerKV(
     throw new Error("uploadImageToWorkerKV: cfg.kvNamespaceId obrigatório");
   }
 
+  // #15749: o Worker só serve em /img/ as chaves da allowlist (#4112). Chave
+  // fora dela grava no KV, passa no readback e devolve uma URL que dá 404.
+  if (!isPublicImageKey(key)) {
+    throw new Error(
+      `uploadImageToWorkerKV: chave '${key}' fora da allowlist de /img/ (#4112): o Worker só serve chaves que começam com 'img-' (padrão ${"/^img-[^:]+$/"}); a URL pública devolveria 404 (#15749). Renomeie a chave, ex.: 'img-${key}'.`,
+    );
+  }
+
   const buf = await readCompleteMediaFile(filePath, deps);
   const put = deps.put ?? ((b: Buffer) => httpsPutKvValue(accountId, token, cfg.kvNamespaceId, key, b));
   await put(buf);
@@ -202,9 +217,15 @@ async function verifyKvReadback(
   let staleComplete: Buffer | Uint8Array | null = null;
   let missing = false;
   for (let attempt = 0; ; attempt++) {
-    const delays = staleComplete || missing ? KV_READBACK_STALE_RETRY_DELAYS_MS : KV_READBACK_RETRY_DELAYS_MS;
+    const delays = missing
+      ? KV_READBACK_MISSING_RETRY_DELAYS_MS
+      : staleComplete
+        ? KV_READBACK_STALE_RETRY_DELAYS_MS
+        : KV_READBACK_RETRY_DELAYS_MS;
     if (attempt > delays.length) break;
-    if (attempt > 0) await sleep(KV_READBACK_STALE_RETRY_DELAYS_MS[attempt - 1] ?? delays[attempt - 1]);
+    // As três listas compartilham o prefixo [1000, 2000, 4000]: trocar de lista
+    // no meio não muda as esperas já feitas.
+    if (attempt > 0) await sleep(delays[attempt - 1]);
     const got = await getBinaryFromWorkerKV(key, cfg, deps.fetchImpl ?? fetch);
     if (got === null) {
       staleComplete = null;

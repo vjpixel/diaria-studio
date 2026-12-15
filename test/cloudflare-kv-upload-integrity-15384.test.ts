@@ -130,12 +130,12 @@ describe("uploadImageToWorkerKV — integridade (#15384)", () => {
   });
 
   for (const persists of [false, true]) {
-    it(`404 em cache negativo por ~60 s ${persists ? "persistente lança" : "seguido do valor certo passa"} (#15683)`, async () => {
+    it(`404 em cache negativo por ~60 s (devolve só depois de 61 s) ${persists ? "persistente lança" : "seguido do valor certo passa"} (#15683)`, async () => {
       const full = fakeJpeg();
       let elapsed = 0;
       let puts = 0;
       const { fetchImpl, count } = kvFetch(() =>
-        persists || elapsed < 60_000
+        persists || elapsed < 61_000
           ? new Response("", { status: 404 })
           : new Response(new Uint8Array(full)),
       );
@@ -151,11 +151,33 @@ describe("uploadImageToWorkerKV — integridade (#15384)", () => {
       } else {
         assert.equal(await upload, "https://w.example/img/img-new");
       }
-      assert.ok(elapsed >= 60_000 && elapsed <= 70_000, `janela: ${elapsed} ms`);
-      assert.equal(count(), 7);
+      // #15744: lista própria de 70 s; a última leitura cai depois dos 60 s do cache negativo.
+      assert.equal(elapsed, 70_000, `janela: ${elapsed} ms`);
+      assert.equal(count(), 8);
       assert.equal(puts, 1, "retenta apenas a leitura, sem repetir o PUT");
     });
   }
+
+  it("chave fora da allowlist de /img/ lança antes do PUT, citando img- (#15749)", async () => {
+    const full = fakeJpeg();
+    let puts = 0;
+    let reads = 0;
+    for (const key of ["ig-vjpixel-quiz-autoavaliacao-261215-1.jpg", "weekly/cover.jpg", "img-a:b.jpg", ""]) {
+      await assert.rejects(
+        uploadImageToWorkerKV("slide.jpg", key, CFG, {
+          readFile: () => { reads++; return full; },
+          fileSize: () => full.length,
+          put: async () => { puts++; },
+          fetchImpl: kvFetch(() => new Response(new Uint8Array(full))).fetchImpl,
+          sleep: noSleep,
+        }),
+        /fora da allowlist.*img-.*#15749/s,
+        `chave '${key}'`,
+      );
+    }
+    assert.equal(puts, 0, "nunca chama o put");
+    assert.equal(reads, 0, "nem lê o arquivo");
+  });
 
   it("sobrescrita: KV serve valor antigo ÍNTEGRO e depois o novo → passa com janela estendida (#15412)", async () => {
     const novo = fakeJpeg(20_000);
