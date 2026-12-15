@@ -484,6 +484,31 @@ describe("classifyKnownArtifact (#3480/#3481/#3482 — post-mortem 260716)", () 
 });
 
 describe("checkLinkTracking — allowlist de artefatos de test-send não mascara link real quebrado", () => {
+  it("#15629: preferências Kit não fazem HEAD; tracking editorial e hosts parecidos continuam verificados", async () => {
+    const preferences = "https://preferences.kit-mail3.com/subscriber-token";
+    const realLinks = [
+      "https://account.click.kit-mail3.com/token/article",
+      "https://preferences.kit-mail3.com.evil.example/profile",
+      "https://kit-mail3.com/article",
+      "https://example.com/preferences.kit-mail3.com",
+    ];
+    const fetched: string[] = [];
+    const fetchStub = async (url: string | URL | Request): Promise<Response> => {
+      fetched.push(String(url));
+      return new Response(null, { status: 404 });
+    };
+    const html = [preferences, ...realLinks].map((url) => `<a href="${url}">link</a>`).join("");
+    const r = await checkLinkTracking(html, fetchStub as never);
+    assert.equal(fetched.includes(preferences), false);
+    assert.deepEqual(r.skipped.map((s) => s.reason), ["kit_footer_artifact"]);
+    assert.equal(r.issues.length, realLinks.length);
+    for (const url of realLinks) {
+      assert.equal(classifyKnownArtifact(url), null);
+      assert.ok(fetched.includes(url));
+    }
+    assert.ok(r.issues.every((issue) => issue.type === "link_dead"));
+  });
+
   it("#3480: Amazon 404 vira known-artifact (skipped), não error — sem HEAD", async () => {
     const html = '<a href="https://www.amazon.com.br/dp/B0XYZ">produto</a>';
     let called = false;

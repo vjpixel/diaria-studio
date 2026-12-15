@@ -120,6 +120,7 @@ export interface LinkSkip {
     | "amazon_bot_block"
     | "font_degradation"
     | "beehiiv_footer_artifact"
+    | "kit_footer_artifact"
     | "generic_send_merge_tag";
   domain?: string;
   /** Status HTTP quando bot_blocked. */
@@ -320,7 +321,7 @@ const AMAZON_DOMAINS = new Set([
 const FONT_DOMAINS = new Set(["fonts.gstatic.com", "fonts.googleapis.com"]);
 
 export interface KnownArtifact {
-  reason: "amazon_bot_block" | "font_degradation" | "beehiiv_footer_artifact";
+  reason: "amazon_bot_block" | "font_degradation" | "beehiiv_footer_artifact" | "kit_footer_artifact";
   note: string;
 }
 
@@ -359,6 +360,16 @@ export function classifyKnownArtifact(rawUrl: string): KnownArtifact | null {
     hostname = new URL(rawUrl).hostname.toLowerCase();
   } catch {
     return null;
+  }
+
+  // #15629: Kit generates subscriber preferences at send time; previews
+  // have no working subscriber page. Keep editorial click tracking outside
+  // this exception: https://help.kit.com/en/articles/4600311-subscriber-preferences-link
+  if (hostname === "preferences.kit-mail3.com") {
+    return {
+      reason: "kit_footer_artifact",
+      note: "preferências do rodapé Kit são geradas no envio real e não funcionam em preview — artefato de test-send, ver #15629",
+    };
   }
 
   if (AMAZON_DOMAINS.has(hostname) || hostname.endsWith(".amazon.com") || hostname.endsWith(".amazon.com.br")) {
