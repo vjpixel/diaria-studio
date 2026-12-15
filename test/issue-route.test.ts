@@ -810,10 +810,12 @@ describe("routeIssue — validacao pos-escrita falha ruidosamente", () => {
   });
 
   it("a mesma issue de alarme roteada pra 'fora-de-rodada' valida ok e mantem a proveniencia (#6223)", () => {
+    // #15632: sem --motivo, issue de alarme so engaveta (on-hold) com --force.
     const gh = fakeGh({ labels: ["alarm"], body: "", state: "OPEN", comments: [] });
     const result = routeIssue({
       issue: 49,
       track: "fora-de-rodada",
+      force: true,
       cwd: "/tmp",
       ghRun: gh.run,
     });

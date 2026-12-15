@@ -64,13 +64,13 @@ function collectFrontmatterFiles(): string[] {
  * dedicados `dev-*` em Opus 5.5/medium, #9081 — travados abaixo). #14963
  * (07/12/2026): o coordenador do develop entra pelo mesmo motivo, decidido
  * pelo editor depois da medição de tokens por papel. #14969 (07/12/2026): o
- * `dev-fixer` entra como teste de 1 semana, único subagente da tabela. Nenhum
+ * `dev-fixer` entra como teste de 1 semana (adotado pelo editor em 14/12/2026), único subagente da tabela. Nenhum
  * outro arquivo ganha a exceção por tabela.
  */
 const SONNET_MEDIUM_DECIDED = new Set([
   ".claude/skills/diaria-overnight/SKILL.md",
   ".claude/skills/diaria-develop/SKILL.md",
-  // #14969 (07/12/2026): teste de 1 semana (até 14/12) só do dev-fixer em
+  // #14969 (07/12/2026): teste de 1 semana (07 a 14/12), adotado em 14/12/2026, só do dev-fixer em
   // Sonnet 5.5/medium, decidido pelo editor depois do replay de 4 PRs. O
   // implementador e o revisor seguem em Opus (travados abaixo).
   ".claude/agents/dev-fixer.md",
@@ -90,7 +90,7 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
       assert.doesNotMatch(fm!, /^tools:/m, "tools: restringiria o toolset — o implementador precisa commitar/pushar");
     });
   }
-  it("dev-fixer: claude-sonnet-5-5 + effort medium no teste de 1 semana, sem tools: (#14969)", () => {
+  it("dev-fixer: claude-sonnet-5-5 + effort medium adotado em 14/12/2026 (#14969), sem tools", () => {
     const fm = frontmatter(readFileSync(join(AGENTS_DIR, "dev-fixer.md"), "utf8"));
     assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
     assert.match(fm!, /^effort:\s*medium\s*$/m);

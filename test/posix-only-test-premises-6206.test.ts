@@ -125,9 +125,14 @@ describe("premissas POSIX-only não voltam pro repo (#6206)", () => {
  * Windows. Escopo só `test/` (os scripts de produção são outra issue). Linhas
  * de comentário e o fallback morto `import.meta.dirname ?? ...` (Node >= 20.11
  * sempre define dirname) não contam.
+ *
+ * O 1º argumento é literal de string nas três grafias do JS: aspas duplas,
+ * simples (#15618) e template literal (#15620, com ou sem `${}`). Argumento
+ * não literal (variável, chamada) fica de fora, como antes: o escopo segue o
+ * padrão com causa raiz medida.
  */
 describe("URL.pathname como caminho em test/** (#15612)", () => {
-  const pattern = /new URL\(\s*"[^"]*"\s*,\s*import\.meta\.url\s*\)\.pathname/;
+  const pattern = /new URL\(\s*(?:"[^"]*"|'[^']*'|`[^`]*`)\s*,\s*import\.meta\.url\s*\)\.pathname/;
   const ignorada = (l: string) => /^\s*(\/\/|\*|\/\*)/.test(l) || /import\.meta\.dirname\s*\?\?/.test(l);
 
   it("nenhum teste usa new URL(rel, import.meta.url).pathname como caminho", () => {
@@ -145,8 +150,41 @@ describe("URL.pathname como caminho em test/** (#15612)", () => {
     );
   });
 
-  it("o detector pega o caso da #15612 e ignora comentário/fallback", () => {
-    assert.ok(pattern.test('cwd: new URL("..", import.meta.url).pathname,') && !ignorada('cwd: new URL("..", import.meta.url).pathname,'));
+  // Uma linha por grafia do literal; o mesmo trecho de código nas três.
+  const grafias: ReadonlyArray<readonly [string, (rel: string) => string]> = [
+    ["aspas duplas (#15612)", (rel) => `"${rel}"`],
+    ["aspas simples (#15618)", (rel) => `'${rel}'`],
+    ["template literal (#15620)", (rel) => "`" + rel + "`"],
+  ];
+
+  for (const [grafia, lit] of grafias) {
+    it(`o detector pega a forma proibida com ${grafia}`, () => {
+      const linha = `cwd: new URL(${lit("..")}, import.meta.url).pathname,`;
+      assert.ok(pattern.test(linha), `deveria casar: ${linha}`);
+      assert.ok(!ignorada(linha), `não deveria ser ignorada: ${linha}`);
+    });
+
+    it(`o detector não casa a forma correta nem .pathname de outra URL, com ${grafia}`, () => {
+      // Forma correta: sem `.pathname` depois do `new URL(...)`. Falha se o
+      // `.pathname` do regex virar opcional.
+      const correta = `const dir = fileURLToPath(new URL(${lit("..")}, import.meta.url));`;
+      assert.ok(!pattern.test(correta), `não deveria casar: ${correta}`);
+      // `.pathname` presente na linha, mas de uma URL que não vem de
+      // import.meta.url e depois da forma correta (#15622/#15625). Falha se o
+      // regex atravessar o `)` do fileURLToPath ou aceitar qualquer base.
+      const comPathname = `${correta} const rota = new URL(req.url).pathname;`;
+      assert.ok(!pattern.test(comPathname), `não deveria casar: ${comPathname}`);
+      // Outra propriedade da file URL: só `.pathname` é o problema.
+      const href = `const u = new URL(${lit("..")}, import.meta.url).href;`;
+      assert.ok(!pattern.test(href), `não deveria casar: ${href}`);
+    });
+  }
+
+  it("o detector pega template literal com interpolação (#15620)", () => {
+    assert.ok(pattern.test("const p = new URL(`./${nome}.json`, import.meta.url).pathname;"));
+  });
+
+  it("linha de comentário e o fallback de import.meta.dirname são ignorados", () => {
     assert.ok(ignorada('// `new URL("..", import.meta.url).pathname` quebra'));
     assert.ok(ignorada('const R = join(import.meta.dirname ?? new URL(".", import.meta.url).pathname, "..");'));
   });
