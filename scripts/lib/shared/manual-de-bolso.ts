@@ -151,3 +151,23 @@ export function decodeManualDeBolsoPdf(base64: string): Uint8Array | null {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
+
+/**
+ * #14596: o PDF do KV tem dois formatos durante a transição: base64 em texto
+ * (o antigo, gravado por `publish-manual-de-bolso.ts` até 15/12/2026) e os
+ * bytes do PDF direto (o novo, `--pdf-binario`). O Worker lê sempre como
+ * `arrayBuffer` e este resolve o formato pela assinatura `%PDF-`: bytes que
+ * começam com ela são o PDF binário e saem como estão, sem decodificar; o
+ * resto é tratado como o base64 antigo. `null` quando nenhum dos dois é um PDF.
+ *
+ * @pure
+ */
+export function resolveManualDeBolsoPdfBytes(raw: ArrayBuffer | Uint8Array): Uint8Array | null {
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (bytes.byteLength === 0) return null;
+  const isPdf =
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  if (isPdf) return bytes;
+  return decodeManualDeBolsoPdf(new TextDecoder().decode(bytes));
+}

@@ -387,6 +387,10 @@ function pubDeps(opts: { files: string[]; md?: string; html: string; fetch?: Fet
       kv.set(key, v);
     },
     read: async (key) => kv.get(key) ?? null,
+    uploadBinary: async (_b, key) => {
+      calls.push(`uploadBinary ${key}`);
+    },
+    readBinary: async () => null,
     fetchSourceHtml: async (u) => {
       calls.push(`fetch ${u}`);
       return (opts.fetch ?? okFetch)(u);

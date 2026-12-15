@@ -26,6 +26,7 @@ import {
   manualDeBolsoUrl,
   MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
   MANUAL_DE_BOLSO_NIVEIS,
+  resolveManualDeBolsoPdfBytes,
 } from "../scripts/lib/shared/manual-de-bolso.ts";
 import { classifyRetrospectivaPath } from "../scripts/lib/shared/retrospectiva-path.ts";
 import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
@@ -147,7 +148,7 @@ const PDF = Buffer.from("%PDF-1.7\nMARCADOR-DO-PDF");
 const CONSELHO = "conselho@x.com";
 const CLUBE = "clube@x.com";
 
-function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; throwArticles?: boolean; guia?: string | null; pdf?: string | null } = {}): Env {
+function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; throwArticles?: boolean; guia?: string | null; pdf?: string | null; pdfBytes?: Uint8Array } = {}): Env {
   const allow: Record<string, string | null> = {
     // A Retrospectiva (Clube+) tem as duas pessoas; o guia, só o Conselho.
     emails: JSON.stringify([CLUBE, CONSELHO]),
@@ -159,8 +160,18 @@ function env(opts: { manualAllowlist?: string | null; throwAllowlist?: boolean; 
   };
   return {
     ARTICLES: {
-      async get(k: string) {
+      // #14596: como o KV real, `get(k, "arrayBuffer")` devolve os bytes do valor
+      // (os do PDF binário, se `pdfBytes`; senão o texto em UTF-8).
+      async get(k: string, type?: string) {
         if (opts.throwArticles) throw new Error("KV fora do ar");
+        if (type === "arrayBuffer") {
+          const bin = k.endsWith(":pdf") ? opts.pdfBytes : undefined;
+          const v = articles[k] ?? null;
+          if (bin) return bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength);
+          if (v === null) return null;
+          const b = Buffer.from(v, "utf-8");
+          return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+        }
         return articles[k] ?? null;
       },
     },
@@ -215,6 +226,31 @@ describe("#14545 — gate do Manual de Bolso no Worker da Retrospectiva", () => 
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Content-Type"), "application/pdf");
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), PDF);
+  });
+
+  it("#14596: o PDF gravado em BINÁRIO sai igual, sem decodificar (formato novo)", async () => {
+    const bin = new Uint8Array(PDF);
+    const res = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdfBytes: bin }));
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Content-Type"), "application/pdf");
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), PDF);
+  });
+
+  it("#14596: binário com bytes não-UTF-8 (PDF real) sai byte a byte; chave ausente = 404; binário que não é PDF = 500", async () => {
+    const real = new Uint8Array([...Buffer.from("%PDF-1.7\n"), 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28]);
+    const res = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdfBytes: real }));
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), real);
+    assert.equal((await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdf: null }))).status, 404);
+    const lixo = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdfBytes: new Uint8Array([1, 2, 3, 4, 5, 6]) }));
+    assert.equal(lixo.status, 500);
+  });
+
+  it("#14596: resolveManualDeBolsoPdfBytes aceita os dois formatos e recusa o resto", () => {
+    const bin = new Uint8Array(PDF);
+    assert.deepEqual(resolveManualDeBolsoPdfBytes(bin), bin);
+    assert.deepEqual(resolveManualDeBolsoPdfBytes(new TextEncoder().encode(PDF.toString("base64"))), bin);
+    assert.equal(resolveManualDeBolsoPdfBytes(new Uint8Array()), null);
+    assert.equal(resolveManualDeBolsoPdfBytes(new TextEncoder().encode("<html>")), null);
   });
 
   it("404 só para chave ausente; leitura que falha é 503 e PDF corrompido é 500, nunca bytes quebrados", async () => {
@@ -470,6 +506,15 @@ describe("#14545 — publicação do guia no KV", () => {
     assert.deepEqual(decodeManualDeBolsoPdf(pdfUp.value), pdf);
   });
 
+  it("#14596: com pdfBinario o plano leva os bytes do PDF, sem base64", () => {
+    const pdf = new Uint8Array(Buffer.from("%PDF-1.4 bytes"));
+    const [pdfUp, html] = planManualDeBolsoUpload("2612", GUIA, pdf, { pdfBinario: true });
+    assert.deepEqual(pdfUp.bytes, pdf);
+    assert.equal(pdfUp.value, "");
+    assert.equal(html.bytes, undefined);
+    assert.equal(planManualDeBolsoUpload("2612", GUIA, pdf)[0].bytes, undefined, "o default segue base64");
+  });
+
   it("recusa HTML sem </body>, arquivo que não é PDF e AAMM inválido", () => {
     const pdf = new Uint8Array(Buffer.from("%PDF-1.4"));
     assert.throws(() => planManualDeBolsoUpload("2612", "<p>x</p>", pdf), /<\/body>/);
@@ -488,9 +533,10 @@ describe("#14545 — publicação do guia no KV", () => {
 
 const DIR = "/guias/2612-guia-de-prompts";
 
-function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: boolean; readThrows?: boolean } = {}) {
+function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: boolean; readThrows?: boolean; binCorrupt?: boolean } = {}) {
   const calls: string[] = [];
   const kv = opts.kv ?? new Map<string, string>();
+  const kvBin = new Map<string, Uint8Array>();
   const logs: string[] = [];
   const outs: string[] = [];
   const deps: PublishManualDeBolsoDeps = {
@@ -511,10 +557,19 @@ function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: bo
       if (opts.readThrows) throw new Error("KV fora do ar");
       return kv.get(key) ?? null;
     },
+    uploadBinary: async (bytes, key) => {
+      calls.push(`uploadBinary ${key}`);
+      kvBin.set(key, opts.binCorrupt ? bytes.slice(0, 3) : bytes);
+    },
+    readBinary: async (key) => {
+      calls.push(`readBinary ${key}`);
+      if (opts.readThrows) throw new Error("KV fora do ar");
+      return kvBin.get(key) ?? null;
+    },
     log: (m) => logs.push(m),
     out: (l) => outs.push(l),
   };
-  return { deps, calls, kv, logs, outs };
+  return { deps, calls, kv, kvBin, logs, outs };
 }
 
 describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () => {
@@ -544,6 +599,38 @@ describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () =>
       "read manual-de-bolso:2612",
     ]);
     assert.equal(JSON.parse(t.outs[0]).url, manualDeBolsoUrl("2612"));
+  });
+
+  it("#14596: --push sem --pdf-binario segue base64 (default seguro)", async () => {
+    const t = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push"], t.deps), 0);
+    assert.ok(!t.calls.some((c) => c.startsWith("uploadBinary") || c.startsWith("readBinary")));
+    assert.equal(t.kv.get("manual-de-bolso:2612:pdf"), PDF.toString("base64"));
+  });
+
+  it("#14596: --push --pdf-binario grava o PDF em bytes e confere por releitura binária", async () => {
+    const t = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--pdf-binario"], t.deps), 0);
+    assert.deepEqual(t.calls, [
+      "env",
+      "uploadBinary manual-de-bolso:2612:pdf",
+      "upload manual-de-bolso:2612",
+      "readBinary manual-de-bolso:2612:pdf",
+      "read manual-de-bolso:2612",
+    ]);
+    assert.deepEqual(Buffer.from(t.kvBin.get("manual-de-bolso:2612:pdf")!), PDF);
+    assert.equal(t.kv.has("manual-de-bolso:2612:pdf"), false);
+  });
+
+  it("#14596: --pdf-binario com releitura binária divergente ou falhando: 1; dry-run não grava", async () => {
+    const div = kvDeps({ binCorrupt: true });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--pdf-binario"], div.deps), 1);
+    assert.match(div.logs.join("\n"), /releitura do KV não bate/);
+    const falha = kvDeps({ readThrows: true });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--pdf-binario"], falha.deps), 1);
+    const dry = kvDeps();
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--pdf-binario"], dry.deps), 0);
+    assert.deepEqual(dry.calls, []);
   });
 
   it("--push com releitura divergente ou falhando: 1", async () => {
