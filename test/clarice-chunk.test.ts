@@ -395,3 +395,58 @@ describe("CLARICE_CHUNK_THRESHOLD — seções >5k dividem (regressão #2798)", 
     assert.equal(chunks.map((c) => c.text).join(""), text, "concatenação reconstrói o original");
   });
 });
+
+// ---------------------------------------------------------------------------
+// applyChunkSuggestions — âncora ambígua desambiguada por offset (#15677)
+// ---------------------------------------------------------------------------
+
+describe("applyChunkSuggestions com offset (#15677)", () => {
+  const text = "O menino viu o menino correr. O menino riu.";
+  const chunk: TextChunk = { text, startOffset: 0 };
+  const second = text.indexOf("menino", text.indexOf("menino") + 1);
+
+  it("âncora ambígua + offset que bate → aplica só na posição certa", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [{ from: "menino", to: "garoto", offset: second, length: 6 }],
+      () => {},
+    );
+    assert.equal(result.text, "O menino viu o garoto correr. O menino riu.");
+    assert.equal(result.applied.length, 1);
+    assert.equal(result.skipped.length, 0);
+  });
+
+  it("âncora ambígua + offset que NÃO bate → pula como antes", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [{ from: "menino", to: "garoto", offset: second + 1, length: 6 }],
+      () => {},
+    );
+    assert.equal(result.text, text);
+    assert.equal(result.applied.length, 0);
+    assert.ok(result.skipped[0].reason.includes("ambígua"));
+  });
+
+  it("âncora ambígua sem offset, com length incoerente ou offset fora do texto → pula", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "menino", to: "garoto" },
+        { from: "menino", to: "garoto", offset: second, length: 3 },
+        { from: "menino", to: "garoto", offset: 9999, length: 6 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, text);
+    assert.equal(result.skipped.length, 3);
+  });
+
+  it("âncora única continua aplicando sem consultar offset", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [{ from: "riu", to: "sorriu", offset: 0, length: 3 }],
+      () => {},
+    );
+    assert.equal(result.text, "O menino viu o menino correr. O menino sorriu.");
+  });
+});
