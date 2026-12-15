@@ -457,12 +457,42 @@ existe no registro depois dele:
    troca só o `cover.vertical_feed` da entrada `youtube_shorts` do registro do
    corte para `"studio_web"`.
 5. Sem o `video_id` ainda (o caso normal: a sessão roda antes do horário),
-   criar uma task agendada one-shot no Neo (o Chrome logado no canal),
-   meia hora depois do horário do YouTube, que roda os passos 1 a 4 deste
-   bloco para o `{slug}`. Nome `diaria-capa-yt-{slug}`. É a exceção ao
-   "sem task one-shot" do Passo 4: o timer publica o Short, mas não aplica a
-   capa vertical. O `short-vertical-cover.ts defer` não serve aqui (o
-   comando que ele grava é o `/diaria-publica` da edição).
+   criar a task one-shot no Neo, onde está o Chrome logado no @diariabr: o
+   MCP `scheduled-tasks` do app Claude desktop (o mesmo das tasks locais do
+   Neo em `docs/scheduled-tasks-registry.md`, como a
+   `diaria-youtube-fixar-comentario`), `create_scheduled_task` com
+   `taskId: "diaria-capa-yt-{slug}"`, `fireAt` = horário do YouTube + 90 min
+   (o timer do 300 roda de hora em hora e publica na 1ª execução depois do
+   horário), em ISO com `-03:00`, e este `prompt`, com os valores trocados:
+
+   ```text
+   Capa vertical do YouTube Short do corte {slug} da /diaria-serie-vertical
+   (#15647). No checkout C:/Users/vjpix/Projects/diaria-studio, ler o bloco
+   "YouTube: a capa também sobe pelo Studio web" da seção "Capa" de
+   .claude/skills/diaria-serie-vertical/SKILL.md e rodar os passos 1 a 4 para
+   o corte {slug}, AAMMDD {AAMMDD}, capa data/cortes/{slug}/{capa}, com o
+   Claude in Chrome logado no canal @diariabr. Nunca reenviar o vídeo nem
+   publicar nada além da miniatura. Se o passo 1 sair 0 (já studio_web),
+   encerrar. Se o Short ainda não tiver video_id no registro e o relógio
+   estiver antes de {horário + 4 h}, criar de novo esta task
+   (create_scheduled_task, taskId diaria-capa-yt-{slug}-r{N+1}, fireAt
+   daqui a 60 min, mesmo prompt) e encerrar; depois disso, encerrar com a
+   capa pendente no resumo, citando a task Diaria-Shorts-Cortes do 300.
+   Resumo final: persistência no Studio e veredito do sardefault.jpg,
+   separados.
+   ```
+
+   Quem faz o passo fica registrado na própria task: o `taskId`
+   `diaria-capa-yt-{slug}` e o `fireAt` aparecem no `list_scheduled_tasks`
+   do app no Neo, e o Passo 6 relata os dois. O `short-vertical-cover.ts
+   defer` não serve aqui: exige o `video_id` (que só existe depois do timer)
+   e grava o comando `/diaria-publica` da edição. Na retomada, o passo 1
+   (`status`) e o `list_scheduled_tasks` dizem se a capa está feita, com
+   dono ou sem dono. É a exceção ao "sem task one-shot" do Passo 4: o timer
+   publica o Short, mas não aplica a capa vertical. Sessão fora do Neo:
+   sem o MCP `scheduled-tasks` do app no Neo, relatar a capa pendente sem
+   dono, com o prompt acima já preenchido para a próxima sessão no Neo
+   criar a task.
 
 Relatar separadamente a persistência no Studio e o veredito do feed, nunca só
 "capa ok"; sem Chrome nem task, a capa fica pendente no relato, com o link do

@@ -203,8 +203,9 @@ export async function publishYouTubeShort(input: {
   firstFrame?: { ms: number } | null;
   /**
    * #15442: a `cover` é o 1º frame do próprio vídeo (corte sem `--cover`). O
-   * registro leva `origin: "first_frame"` e sai sem `vertical_feed`: o feed de
-   * Shorts já começa nesse frame, e o passo do Studio web (B3a) não vale.
+   * registro leva `origin: "first_frame"` e mantém o `vertical_feed` (#15647):
+   * o feed de Shorts não mostra o 1º frame, então o passo do Studio web (B3a)
+   * e o aviso dele valem também para o corte.
    */
   coverOrigin?: "first_frame";
   /**

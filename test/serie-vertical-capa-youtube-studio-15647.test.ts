@@ -24,6 +24,13 @@ import { join } from "node:path";
 import { main as coverMain } from "../scripts/short-vertical-cover.ts";
 import { SHORTS_PUBLISHED_FILE, type ShortPublishedEntry } from "../scripts/lib/diaria/short-video.ts";
 import { CORTE_SPEC_FILE } from "../scripts/lib/diaria/short-corte.ts";
+import {
+  keepStudioWebVerticalFeed,
+  withCoverOriginEntry,
+  withFirstFrameCoverOrigin,
+  youtubeShortsCoverRecord,
+  youtubeShortsVerticalCoverWarning,
+} from "../scripts/lib/diaria/short-cover.ts";
 
 const skill = readFileSync(new URL("../.claude/skills/diaria-serie-vertical/SKILL.md", import.meta.url), "utf8");
 const capa = skill.slice(skill.indexOf("## Capa: o 1º frame de cada versão"), skill.indexOf("## Fora do escopo"));
@@ -44,6 +51,10 @@ describe("#15647 SKILL.md da série: capa do YouTube pelo Studio web", () => {
     assert.match(capa, /short-vertical-cover\.ts\s+confirm \{AAMMDD\} --id \{id\} --studio-persisted/);
     assert.match(capa, /--edition-dir data\/cortes\/\{slug\}/);
     assert.match(capa, /diaria-capa-yt-\{slug\}/, "task one-shot quando o Short ainda não subiu");
+    assert.match(capa, /MCP `scheduled-tasks`/, "a ferramenta da task está nomeada");
+    assert.match(capa, /`create_scheduled_task` com\s+`taskId: "diaria-capa-yt-\{slug\}"`, `fireAt`/);
+    assert.match(capa, /```text\n\s*Capa vertical do YouTube Short do corte \{slug\}/, "prompt da task pronto");
+    assert.match(capa, /list_scheduled_tasks/, "o registro de quem faz o passo");
   });
 
   it("Passo 4 aponta para o bloco da capa e Passo 6 relata a capa vertical", () => {
@@ -51,6 +62,28 @@ describe("#15647 SKILL.md da série: capa do YouTube pelo Studio web", () => {
     const p6 = skill.slice(skill.indexOf("## Passo 6"), skill.indexOf("## Capa:"));
     assert.match(p4, /A capa vertical do feed não sai pelo timer/);
     assert.match(p6, /a capa vertical\s+do YouTube/);
+  });
+});
+
+describe("#15647 registro do Short de corte com capa do 1º frame", () => {
+  it("withCoverOriginEntry mantém vertical_feed manual e o aviso do Studio web", () => {
+    const cover = youtubeShortsCoverRecord({ attempted: true, ok: true });
+    const entry = withCoverOriginEntry(
+      { destination: "youtube_shorts", status: "published", id: "Wu6r5oDEzoQ", scheduled_at: null, at: "t", cover: cover! },
+      "first_frame",
+    );
+    assert.equal(entry.cover?.origin, "first_frame");
+    assert.equal(entry.cover?.vertical_feed, "manual", "antes do #15647 o vertical_feed saía e o B3a sumia");
+    const warning = youtubeShortsVerticalCoverWarning("Wu6r5oDEzoQ", entry.cover);
+    assert.ok(warning, "o aviso do Studio web acende para o corte");
+    assert.match(warning!, /Studio web/);
+    assert.match(warning!, /check-short-feed-cover\.ts --id Wu6r5oDEzoQ/);
+  });
+
+  it("o studio_web aplicado no B3a sobrevive à re-execução (--update-scheduled) do corte", () => {
+    const prior = { method: "thumbnails_set" as const, ok: true, vertical_feed: "studio_web" as const, origin: "first_frame" as const };
+    const next = withFirstFrameCoverOrigin(youtubeShortsCoverRecord({ attempted: true, ok: true }));
+    assert.equal(keepStudioWebVerticalFeed(next, prior)?.vertical_feed, "studio_web");
   });
 });
 
