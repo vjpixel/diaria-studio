@@ -44,8 +44,9 @@ agent dedicado, o effort seria herdado do turno do coordenador.
 `claude-sonnet-5-5`/`medium`; implementador e revisores seguem em Opus. O replay
 de 07/12 mostrou que o Sonnet aplica o finding mecânico igual ao Opus, mas pula
 o de julgamento ("decisão do coordenador"). A semana de teste (07 a 14/12) fechou
-com "P2 pulados: 0" nas rodadas 261207b, 261208 e 261210, e o editor manteve o
-Sonnet. O indicador continua valendo: o pulo de P2 é o sinal para reabrir a troca.
+com "P2 pulados: 0" nas rodadas 261207b, 261208 e 261210 (relatórios do overnight),
+e o editor manteve o Sonnet. O indicador continua valendo: o pulo de P2, contado
+pelo coordenador do overnight no relatório da rodada, é o sinal para reabrir a troca.
 
 ## P2 pulados no retorno (#14969)
 
