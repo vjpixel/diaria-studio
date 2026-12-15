@@ -184,6 +184,16 @@ describe("fila (#15401): ordem", () => {
     assert.deepEqual(f.itens.map((i) => [i.date, i.at]), [["261220", "18:30"], ["261221", "18:30"]]);
   });
 
+  it("#15656: --at explícito mantém 1 vertical por dia mesmo com o último autorizado mais cedo no mesmo dia", () => {
+    // 10:00 BRT de 15/12, último autorizado 261215 12:00, --at 17:30: o dia 15 já tem vertical.
+    const now = new Date("2026-12-15T13:00:00Z");
+    const f = buildVerticalQueue({ cfg: CFG, series: [quizSource()], avulsoDirs: [], published: NONE, shaOf: noSha, now, lastAuthorizedDate: "261215", lastAuthorizedAt: "12:00", at: "17:30" });
+    assert.deepEqual(f.itens.map((i) => [i.date, i.at]), [["261216", "17:30"], ["261217", "17:30"]]);
+    // Sem --at a grade 12:00/17:30 segue valendo: o 17:30 do mesmo dia está livre.
+    const g = buildVerticalQueue({ cfg: CFG, series: [quizSource()], avulsoDirs: [], published: NONE, shaOf: noSha, now, lastAuthorizedDate: "261215", lastAuthorizedAt: "12:00" });
+    assert.deepEqual(g.itens[0] && [g.itens[0].date, g.itens[0].at], ["261215", "17:30"]);
+  });
+
   it("1º dia da fila (grade de 1 horário, #15649 trocou filaStartDate por nextQueueSlot): hoje, ou o dia seguinte ao último autorizado quando é hoje ou depois", () => {
     const first = (last: string | null) => nextQueueSlot({ grade: ["12:00"], after: last ? { date: last, at: null } : null, from: last && last > "261212" ? last : "261212", now: MANHA }).date;
     assert.equal(first(null), "261212");
