@@ -27,7 +27,7 @@ import {
   withCorteShortsOverrides,
   type CorteSpec,
 } from "../scripts/lib/diaria/short-corte.ts";
-import { loadShortsConfig, resolveInstagramApiMaxSeconds } from "../scripts/lib/diaria/short-video.ts";
+import { TIKTOK_NO_BIO_CTA_LINE, loadShortsConfig, resolveInstagramApiMaxSeconds } from "../scripts/lib/diaria/short-video.ts";
 import type { ResolvedFacebookPage } from "../scripts/lib/facebook-pages.ts";
 
 const SCHEDULE = { rotation_times: ["06:30", "08:00", "12:00"], rotation_start: "2026-10-26", rotation_end: "2026-11-13", default_time: "12:00" };
@@ -111,11 +111,20 @@ describe("#15224 validação da legenda própria", () => {
   it("tetos por rede: X ponderado, Threads, Instagram; YouTube recusa < e >", () => {
     assert.equal(corteCaptionProblem("instagram", "ok"), null);
     // #15609: TikTok sem link na legenda
-    for (const bad of ["veja https://x.com/a", "acesse diar.ia.br hoje", "Link na bio!", "www.foo.org"]) {
+    // #15642: domínio solto sem caminho é marca (diar.ia.br) e passa; com caminho é link.
+    for (const bad of ["veja https://x.com/a", "acesse diar.ia.br/aula hoje", "Link na bio!", "www.foo.org"]) {
       assert.match(corteCaptionProblem("tiktok", bad)!, /não pode ter link/, bad);
     }
     assert.equal(corteCaptionProblem("tiktok", "IA no dia a dia #ia"), null);
     assert.equal(corteCaptionProblem("instagram", "https://diar.ia.br"), null);
+    // #15642: a chamada oficial sem link do TikTok e nomes de marca/produto passam.
+    assert.equal(corteCaptionProblem("tiktok", TIKTOK_NO_BIO_CTA_LINE), null);
+    for (const ok of ["Testei o Claude.ai no trabalho", "Notícias da diar.ia.br", `IA em 1 minuto\n\n${TIKTOK_NO_BIO_CTA_LINE}`]) {
+      assert.equal(corteCaptionProblem("tiktok", ok), null, ok);
+    }
+    for (const bad of ["https://diar.ia.br", "http://claude.ai", "www.diar.ia.br", "claude.ai/download", "link da bio", "link in bio"]) {
+      assert.match(corteCaptionProblem("tiktok", bad)!, /não pode ter link/, bad);
+    }
     assert.match(corteCaptionProblem("x", "a".repeat(281))!, /passou de 280/);
     assert.match(corteCaptionProblem("threads_profile", "a".repeat(501))!, /passou de 500/);
     assert.match(corteCaptionProblem("instagram", "a".repeat(2201))!, /passou de 2200/);
