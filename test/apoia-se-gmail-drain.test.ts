@@ -792,20 +792,20 @@ describe("drainApoiaSeNotifications (#3859)", () => {
 describe("templates novos da apoia.se — email entre parênteses (#15698)", () => {
   it("apoio: 'NOME (email) acabou de apoiar a sua campanha ... com R$ 25. Parabéns!'", () => {
     const body =
-      "APOIA.se\r\n\r\nVocê recebeu um novo apoio!\r\n\r\nEKATERINI (egoudouris@gmail.com) acabou de apoiar a sua campanha diar.ia.br com R$ 25. Parabéns!\r\n\r\nQue tal dar boas-vindas pelo chat da APOIA.se?";
+      "APOIA.se\r\n\r\nVocê recebeu um novo apoio!\r\n\r\nEKATERINI (ekaterini@x.com) acabou de apoiar a sua campanha diar.ia.br com R$ 25. Parabéns!\r\n\r\nQue tal dar boas-vindas pelo chat da APOIA.se?";
     assert.deepEqual(parseApoioNotificationEmail(body), {
       name: "EKATERINI",
-      email: "egoudouris@gmail.com",
+      email: "ekaterini@x.com",
       value: 25,
     });
   });
 
   it("promessa: 'NOME (email) acabou de prometer um apoio de R$ 10 por mês ...'", () => {
     const body =
-      "APOIA.se\r\n\r\nVocê recebeu uma nova promessa de apoio!\r\n\r\nKELLY (kelly.06011981@gmail.com) acabou de prometer um apoio de R$ 10 por mês para a sua campanha diar.ia.br.\r\n\r\nIMPORTANTE: recomendamos";
+      "APOIA.se\r\n\r\nVocê recebeu uma nova promessa de apoio!\r\n\r\nKELLY (kelly@x.com) acabou de prometer um apoio de R$ 10 por mês para a sua campanha diar.ia.br.\r\n\r\nIMPORTANTE: recomendamos";
     assert.deepEqual(parsePromessaEmail(body), {
       name: "KELLY",
-      email: "kelly.06011981@gmail.com",
+      email: "kelly@x.com",
       value: 10,
     });
   });
