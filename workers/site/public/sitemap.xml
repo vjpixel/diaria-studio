@@ -1389,4 +1389,16 @@
       <news:title>Skydive: o ChatGPT agora usa seu computador por você</news:title>
     </news:news>
   </url>
+  <url>
+    <loc>https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta</loc>
+    <lastmod>2026-12-16</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-16T00:00:00.000Z</news:publication_date>
+      <news:title>Nubank deixa assistentes lerem sua conta</news:title>
+    </news:news>
+  </url>
 </urlset>

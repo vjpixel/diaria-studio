@@ -28,6 +28,7 @@ import {
   MANUAL_DE_BOLSO_NIVEIS,
   resolveManualDeBolsoPdfBytes,
 } from "../scripts/lib/shared/manual-de-bolso.ts";
+import { KV_READBACK_STALE_RETRY_DELAYS_MS } from "../scripts/lib/cloudflare-kv-upload.ts";
 import { classifyRetrospectivaPath } from "../scripts/lib/shared/retrospectiva-path.ts";
 import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
 import { injectManualPdfLink, renderManualPaywall, renderManualEmailForm } from "../workers/retrospectiva/src/render-manual.ts";
@@ -533,7 +534,9 @@ describe("#14545 — publicação do guia no KV", () => {
 
 const DIR = "/guias/2612-guia-de-prompts";
 
-function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: boolean; readThrows?: boolean; binCorrupt?: boolean } = {}) {
+function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: boolean; readThrows?: boolean; binCorrupt?: boolean; staleReads?: number } = {}) {
+  const sleeps: number[] = [];
+  let binReads = 0;
   const calls: string[] = [];
   const kv = opts.kv ?? new Map<string, string>();
   const kvBin = new Map<string, Uint8Array>();
@@ -564,12 +567,17 @@ function kvDeps(opts: { files?: string[]; kv?: Map<string, string>; corrupt?: bo
     readBinary: async (key) => {
       calls.push(`readBinary ${key}`);
       if (opts.readThrows) throw new Error("KV fora do ar");
+      // #15704: as primeiras N leituras devolvem o valor antigo (base64 do rollout) do cache de borda.
+      if (++binReads <= (opts.staleReads ?? 0)) return new Uint8Array(Buffer.from("valor-antigo-em-cache"));
       return kvBin.get(key) ?? null;
+    },
+    sleep: async (ms) => {
+      sleeps.push(ms);
     },
     log: (m) => logs.push(m),
     out: (l) => outs.push(l),
   };
-  return { deps, calls, kv, kvBin, logs, outs };
+  return { deps, calls, kv, kvBin, logs, outs, sleeps };
 }
 
 describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () => {
@@ -631,6 +639,21 @@ describe("#14579 — publish-manual-de-bolso.ts: main() com I/O injetado", () =>
     const dry = kvDeps();
     assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--pdf-binario"], dry.deps), 0);
     assert.deepEqual(dry.calls, []);
+  });
+
+  it("#15704: --pdf-binario relê com retry quando o KV serve o valor antigo e confere quando o novo chega", async () => {
+    const t = kvDeps({ staleReads: 3 });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--pdf-binario"], t.deps), 0);
+    assert.equal(t.calls.filter((c) => c === "readBinary manual-de-bolso:2612:pdf").length, 4);
+    assert.deepEqual(t.sleeps, KV_READBACK_STALE_RETRY_DELAYS_MS.slice(0, 3));
+  });
+
+  it("#15704: --pdf-binario com valor antigo para sempre esgota a janela estendida e falha como antes", async () => {
+    const t = kvDeps({ staleReads: 1000 });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--pdf-binario"], t.deps), 1);
+    assert.match(t.logs.join("\n"), /releitura do KV não bate/);
+    assert.deepEqual(t.sleeps, KV_READBACK_STALE_RETRY_DELAYS_MS);
+    assert.equal(t.calls.filter((c) => c === "readBinary manual-de-bolso:2612:pdf").length, KV_READBACK_STALE_RETRY_DELAYS_MS.length + 1);
   });
 
   it("--push com releitura divergente ou falhando: 1", async () => {
