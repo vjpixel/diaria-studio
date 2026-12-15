@@ -118,7 +118,16 @@ class FakeTrainRunner implements TrainRunner {
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(noThreadsJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body"), () => ok(notRetidoJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("title,body,commits"), () => ok(JSON.stringify({ title: "fix: exemplo", body: "Closes #10" })))
-      .withBaseFresh();
+      .withBaseFresh()
+      .withBranchDeleteOk();
+  }
+
+  /** #15729: leitura da PR já fechada, conferência de PR aberta e `git push --delete` da branch da unidade. */
+  withBranchDeleteOk(): this {
+    return this.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("headRefName,headRefOid,state,isCrossRepository"), (a) =>
+        ok(JSON.stringify({ headRefName: `develop/fix-${a[2]}`, headRefOid: headShaOf(a[2]), state: "CLOSED", isCrossRepository: false })))
+      .on("gh", (a) => a[0] === "pr" && a[1] === "list" && a.includes("--head"), () => ok("[]"))
+      .on("git", (a) => a[0] === "push" && a.some((x) => x.startsWith(":refs/heads/")), () => ok());
   }
 
   /** #13461: HEAD de cada PR (`headRefOid`) e a comparação com a base. Por
@@ -149,6 +158,12 @@ class FakeTrainRunner implements TrainRunner {
     // teste use `fullRunner()` como base genérica e SOBRESCREVA só a
     // chamada que importa pro cenário específico, registrando depois.
     const found = [...this.handlers].reverse().find((h) => h.cmd === cmd && h.match(args, cwd));
+    if (!found && cmd === "git" && args[0] === "rev-parse" && args[1] === "FETCH_HEAD") {
+      // #15729: o SHA que o último `git fetch origin develop/fix-N` trouxe (o mesmo que o
+      // `gh pr view` do fake devolve como headRefOid da PR N), salvo teste que roteie outro.
+      const lastFetch = [...this.calls].reverse().find((c) => c.cmd === "git" && c.args[0] === "fetch" && /^develop\/fix-/.test(c.args[2] ?? ""));
+      return lastFetch ? ok(`${headShaOf(lastFetch.args[2].replace("develop/fix-", ""))}\n`) : fail("sem fetch");
+    }
     if (!found) throw new Error(`FakeTrainRunner: chamada não roteirizada: ${cmd} ${args.join(" ")} (cwd=${cwd ?? "default"})`);
     return found.handler(args, cwd);
   }
@@ -325,6 +340,8 @@ describe("buildIntegrationBranch — worktree isolado (2ª rodada do fleet revie
     assert.equal(result.ok, true);
     assert.equal(result.branchName, "merge-train/lote-1");
     assert.ok(result.worktreePath.length > 0);
+    // #15729: o SHA de FETCH_HEAD de cada PR fica registrado (prova do que o trem integrou).
+    assert.deepEqual(result.integratedShas, { 100: headShaOf(100), 101: headShaOf(101) });
     // Ordem importa: os 2 merges acontecem na ordem do lote, no worktree.
     const mergeCalls = runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "merge");
     assert.equal(mergeCalls.length, 2);
@@ -526,6 +543,8 @@ describe("pollTrainCi", () => {
   });
 });
 
+const INTEGRATED_SHAS = { 100: headShaOf(100), 101: headShaOf(101) };
+
 describe("mergeTrainBatch", () => {
   const batch: TrainBatch = { prs: [100, 101] };
   const prInfos: TrainPrInfo[] = [makePrInfo({ pr: 100 }), makePrInfo({ pr: 101, issueNumbers: [11] })];
@@ -544,6 +563,75 @@ describe("mergeTrainBatch", () => {
     assert.equal(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "comment").length, 2);
   });
 
+  it("#15729: apaga a branch de cada unidade fechada e NÃO mexe na branch de PR que não fechou", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", (a) => (a[2] === "101" ? fail("sem permissão") : ok()));
+
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: INTEGRATED_SHAS });
+    assert.equal(result.ok, true);
+    const deletes = runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").map((c) => c.args[c.args.length - 1]);
+    assert.deepEqual(deletes, [":refs/heads/develop/fix-100"], "a 101 não fechou: a branch dela fica");
+    assert.match(result.error ?? "", /fechar PR #101 falhou/);
+  });
+
+  it("#15729: falha ao apagar a branch nunca derruba o merge nem vira erro", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok())
+      .on("git", (a) => a[0] === "push", () => fail("remote: permission denied"));
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: INTEGRATED_SHAS });
+    assert.equal(result.ok, true);
+    assert.ok(runner.warnings.some((w) => /preservada \(#15729\)/.test(w)));
+    assert.match(result.error ?? "", /preservada \(#15729\).*permission denied/, "o motivo vai nos warnings devolvidos, não só no runner.warn (#15729)");
+  });
+
+  it("#15729: unidade andou entre a integração e o fechamento: a branch fica e o motivo volta nos warnings", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok());
+    // O trem integrou outro SHA: o head lido no fechamento (headShaOf) é commit novo.
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: { 100: "9".repeat(40), 101: "9".repeat(40) } });
+    assert.equal(result.ok, true);
+    assert.equal(runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").length, 0, "nenhuma deleção");
+    assert.match(result.error ?? "", /andou depois da integração/);
+  });
+
+  it("#15729: sem SHA integrado registrado, a branch fica (fail-closed)", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok());
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b" });
+    assert.equal(result.ok, true);
+    assert.equal(runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").length, 0);
+  });
+
+  it("#15729: comentário-marcador não gravado: fecha a PR mas preserva a branch e avisa", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", (a) => (a[2] === "100" ? fail("rate limit") : ok()))
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok());
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: INTEGRATED_SHAS });
+    assert.equal(result.ok, true);
+    const deletes = runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").map((c) => c.args[c.args.length - 1]);
+    assert.deepEqual(deletes, [":refs/heads/develop/fix-101"]);
+    assert.match(result.error ?? "", /comentário-marcador não gravado/);
+  });
+
   it("PR do lote mergeada fora do trem (#13388): fora do Gate 2 e do fechamento, sem erro", () => {
     const runner = new FakeTrainRunner().withGate2Green().withLockOk();
     runner
@@ -553,7 +641,7 @@ describe("mergeTrainBatch", () => {
       .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
       .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok());
 
-    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b" });
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b", integratedShas: INTEGRATED_SHAS });
     assert.deepEqual(result, { ok: true });
     const closed = runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "close").map((c) => c.args[2]);
     assert.deepEqual(closed, ["101"]);

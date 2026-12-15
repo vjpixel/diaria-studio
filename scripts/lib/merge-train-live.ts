@@ -84,6 +84,7 @@ import { extractRemovalDeclaration } from "./pr-removal-declaration.ts"; // #108
 import { extractPendingDataWrites, type PendingDataWrite } from "./pending-data-writes.ts"; // #12026
 import { evaluatePrRetido, type PrRetidoResult } from "./pr-retido-para-editor.ts";
 import { checkReviewThreads, EXIT_OK as THREADS_EXIT_OK } from "../resolve-review-threads.ts"; // #11269
+import { deleteTrainUnitBranch, trainClosedComment } from "./merge-train-branch-delete.ts"; // #15729
 
 export interface ExecResult {
   ok: boolean;
@@ -461,6 +462,10 @@ export interface IntegrationBranchResult {
   /** Presente só quando ok=false — o PR cujo merge conflitou. */
   conflictOnPr?: number;
   error?: string;
+  /** #15729: SHA (`FETCH_HEAD`) que a integração levou de cada PR do lote. É a
+   * única prova de qual commit entrou no PR-trem: a limpeza da branch da
+   * unidade só vale se o head dela, relido no fechamento, for igual a este. */
+  integratedShas?: Record<number, string>;
 }
 
 /**
@@ -497,6 +502,7 @@ export function buildIntegrationBranch(
     return { ok: false, branchName: opts.branchName, worktreePath, error: `git worktree add falhou: ${addWorktree.stderr}` };
   }
 
+  const integratedShas: Record<number, string> = {};
   for (const pr of batch.prs) {
     const info = byNumber.get(pr);
     if (!info) {
@@ -506,6 +512,11 @@ export function buildIntegrationBranch(
     if (!fetchPr.ok) {
       return { ok: false, branchName: opts.branchName, worktreePath, conflictOnPr: pr, error: `git fetch da branch do PR #${pr} falhou: ${fetchPr.stderr}` };
     }
+    // #15729: o SHA exato que este merge vai integrar. Ilegível = sem registro,
+    // e sem registro a branch da unidade nunca é apagada.
+    const fetched = runner.exec("git", ["rev-parse", "FETCH_HEAD"], worktreePath);
+    const fetchedSha = fetched.ok ? fetched.stdout.trim() : "";
+    if (/^[0-9a-f]{40}$/.test(fetchedSha)) integratedShas[pr] = fetchedSha;
     const merge = runner.exec("git", ["merge", "--no-edit", "--no-ff", "FETCH_HEAD"], worktreePath);
     if (!merge.ok) {
       // Aborta o merge conflituoso — o worktree é DESCARTÁVEL (removido em
@@ -531,7 +542,7 @@ export function buildIntegrationBranch(
   const push = runner.exec("git", ["push", "-u", "origin", opts.branchName], worktreePath);
   if (!push.ok) return { ok: false, branchName: opts.branchName, worktreePath, error: `git push falhou: ${push.stderr}` };
 
-  return { ok: true, branchName: opts.branchName, worktreePath };
+  return { ok: true, branchName: opts.branchName, worktreePath, integratedShas };
 }
 
 /** Abre o PR-trem descartável (`gh pr create`) e devolve o número. */
@@ -832,7 +843,7 @@ export function mergeTrainBatch(
   trainPrNumber: number,
   batch: TrainBatch,
   prInfos: readonly TrainPrInfo[],
-  opts: { sessionId: string; kind: string; commitTitle: string; commitBody: string; baseBranch?: string },
+  opts: { sessionId: string; kind: string; commitTitle: string; commitBody: string; baseBranch?: string; integratedShas?: Record<number, string> },
 ): MergeTrainBatchResult {
   // #13388: PR mergeada fora do trem entre a descoberta e o merge é terminal
   // ok — fora da revalidação do Gate 2 e do fechamento (já está MERGED).
@@ -931,11 +942,30 @@ export function mergeTrainBatch(
       "comment",
       String(pr),
       "--body",
-      `Mergeado via trem de merge (#6300) — PR-trem #${trainPrNumber}, commit squash \`${opts.commitTitle}\`.`,
+      trainClosedComment(trainPrNumber, opts.commitTitle),
     ]);
     if (!comment.ok) closeFailures.push(`comentário no PR #${pr} falhou: ${comment.stderr}`);
     const close = runner.exec("gh", ["pr", "close", String(pr)]);
-    if (!close.ok) closeFailures.push(`fechar PR #${pr} falhou: ${close.stderr}`);
+    if (!close.ok) {
+      closeFailures.push(`fechar PR #${pr} falhou: ${close.stderr}`);
+      continue; // PR ainda aberta: nunca mexer na branch dela
+    }
+    // #15729: a unidade foi incluída no PR-trem; a branch dela não tem mais
+    // função. Best-effort, nunca fatal (o merge já aconteceu).
+    // Sem o comentário-marcador a limpeza em massa não reconheceria a PR; e a
+    // branch é o único rastro da unidade. Preserva e avisa.
+    if (!comment.ok) {
+      const msg = `branch da unidade do PR #${pr} preservada (#15729): comentário-marcador não gravado`;
+      runner.warn(msg);
+      closeFailures.push(msg);
+      continue;
+    }
+    const del = deleteTrainUnitBranch(runner, pr, { integratedSha: opts.integratedShas?.[pr], trainHeadSha: trainHead.sha });
+    if (!del.deleted && del.reason && !/já não existe/.test(del.reason)) {
+      const msg = `branch da unidade do PR #${pr} preservada (#15729): ${del.reason}`;
+      runner.warn(msg);
+      closeFailures.push(msg);
+    }
   }
 
   const warnings = [...(syncWarning ? [syncWarning] : []), ...closeFailures];
@@ -1455,6 +1485,7 @@ export async function runMergeTrain(
         commitTitle: buildTrainMergeCommitTitle(batch),
         commitBody: buildTrainMergeCommitBody(batch, prInfos),
         baseBranch,
+        integratedShas: integ.integratedShas,
       });
       let lockRetries = 0;
       while (!mergeResult.ok && mergeResult.lockDenied && lockRetries < MAX_LOCK_RETRIES) {
@@ -1466,6 +1497,7 @@ export async function runMergeTrain(
           commitTitle: buildTrainMergeCommitTitle(batch),
           commitBody: buildTrainMergeCommitBody(batch, prInfos),
           baseBranch,
+          integratedShas: integ.integratedShas,
         });
       }
       // O PR-trem SÓ é fechado explicitamente se o merge não aconteceu —
@@ -1482,7 +1514,8 @@ export async function runMergeTrain(
         outcomes.push({
           batch,
           status: "solo-merged",
-          detail: mergeResult.error ?? `revalidado sobre a base atual (PR-trem #${trainPrNumber}, CI verde) e squash-mergeado (${why})`,
+          // #15729: avisos do fechamento (branch preservada etc.) acompanham a descrição, não a substituem.
+          detail: `revalidado sobre a base atual (PR-trem #${trainPrNumber}, CI verde) e squash-mergeado (${why})${mergeResult.error ? `; avisos: ${mergeResult.error}` : ""}`,
           ciRuns: 1,
         });
       } else if (mergeResult.staleBase) {
@@ -1504,7 +1537,7 @@ export async function runMergeTrain(
           });
         }
       } else if (mergeResult.ok) {
-        outcomes.push({ batch, status: "merged", detail: mergeResult.error ?? `PR-trem #${trainPrNumber} squash-mergeado`, ciRuns: 1 });
+        outcomes.push({ batch, status: "merged", detail: `PR-trem #${trainPrNumber} squash-mergeado${mergeResult.error ? `; avisos: ${mergeResult.error}` : ""}`, ciRuns: 1 });
       } else if (mergeResult.retidoPr !== undefined) {
         // #10294: 1 PR do lote ficou retido para o editor DEPOIS da
         // descoberta. Nunca prende o resto: o retido sai (terminal

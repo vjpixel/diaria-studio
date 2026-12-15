@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (202 arquivos)
+## Índice (203 arquivos)
 
-### `docs/` (186)
+### `docs/` (187)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -125,6 +125,7 @@
 | [`late-refresh-github-feeds.md`](./late-refresh-github-feeds.md) | Refresh tardio do gate 4: feeds do GitHub de xAI, DeepSeek e Qwen (#9424) | O refresh tardio (`scripts/late-refresh-candidates.ts`, miolo em `scripts/lib/late-refresh.ts`, §4c.9 do Stage 4) lista o que saiu nas fontes oficiais dos… |
 | [`lead-rewrite-analysis-10791.md`](./lead-rewrite-analysis-10791.md) | Análise das reescritas de lead (#10791) | Decisão do editor no briefing do overnight 261022b: comparar o texto gerado com o final e ajustar `writer-destaque`/`writer`/`context/templates/newsletter.md`… |
 | [`lean-canvas-vigil-ia.md`](./lean-canvas-vigil-ia.md) | Lean Canvas — Vigil.ia.br (#856) | Versão: draft 2026-05-08 · Owner: Pixel · Status: living document |
+| [`limpeza-branches-remotas.md`](./limpeza-branches-remotas.md) | Limpeza de branches remotas (#15729) | Em 15/12/2026 o repo tinha 3.249 branches remotas: o merge é squash e não usa `--delete-branch`, `delete_branch_on_merge` está desligado, e a task… |
 | [`linkedin-cron-worker-setup.md`](./linkedin-cron-worker-setup.md) | Cloudflare Worker `diaria-linkedin-cron` Setup | One-time setup pra ativar agendamento real de posts LinkedIn da diar.ia.br. Substitui a abordagem Make.com Data Store (que não funcionou — ver… |
 | [`linkedin-personal-setup.md`](./linkedin-personal-setup.md) | LinkedIn pessoal automatizado (#9568) | O post diário do 4º item no perfil pessoal foi APOSENTADO em 27/10/2026 (#11398, pedido do editor). O Stage 6 não arma nem lembra mais esse post, e a task… |
 | [`linkedin-weekly-staleness-alarm-setup.md`](./linkedin-weekly-staleness-alarm-setup.md) | Alarme de staleness da newsletter semanal do LinkedIn | `scripts/linkedin-weekly-staleness-alarm.ts` + `scripts/lib/linkedin-weekly-staleness-alarm.ts` fecham o buraco de observabilidade encontrado ao vivo em… |
