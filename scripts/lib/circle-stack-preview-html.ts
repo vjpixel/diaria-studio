@@ -25,6 +25,7 @@ import {
   circleStackEditionUrl,
   circleStackOtherHighlights,
   ddmm,
+  DEFAULT_CIRCLE_STACK_CLOSING,
   firstParagraph,
   withDestaqueAnchor,
   resolveCircleStackOpening,
@@ -34,7 +35,7 @@ import {
 } from "./circle-stack-render.ts";
 import { buildHtmlDocument } from "./shared/html-document.ts";
 import { formatPlanoGratuitoSelo } from "./plano-gratuito-selo.ts";
-import { prepareStackText, stackN8nVisibleText } from "./stack-webhook.ts";
+import { prepareStackText, stackN8nVisibleSegments } from "./stack-webhook.ts";
 
 export interface CircleStackPreviewHtmlInput {
   /** Seleção com as exclusões já aplicadas (a mesma que o render recebe). */
@@ -49,6 +50,11 @@ export interface CircleStackPreviewHtmlInput {
   warnings: readonly string[];
   /** Conteúdo de `--opening-file`, se passado. */
   openingOverride?: string;
+  /**
+   * Conteúdo de `--closing-file`, se passado (#15639). Não aparece na prévia;
+   * entra só no cálculo do apagão do n8n, porque o fecho é a última linha do corpo.
+   */
+  closing?: string;
   /** Link do post, quando o webhook o devolveu (#12556). */
   postUrl?: string | null;
   /** Caminho (relativo à raiz) da prévia em Markdown. */
@@ -60,14 +66,69 @@ function esc(s: string): string {
 }
 
 /**
- * #15605: o texto como o n8n da Stack vai publicá-lo — o mesmo preparo do
- * payload (`prepareStackText`) seguido da remoção do trecho entre `<` e `>`
- * (`stackN8nVisibleText`). A prévia monta o corpo item a item a partir da
- * seleção, não do `payload.corpo`; sem isto ela mostrava o trecho que some na
- * publicação. O aviso do que sumiu continua vindo de `warnings`.
+ * #15605/#15639: o texto de cada campo como o n8n da Stack vai publicá-lo — o
+ * mesmo preparo do payload (`prepareStackText`) seguido da remoção do trecho
+ * entre `<` e `>`. A prévia monta o corpo campo a campo a partir da seleção,
+ * não do `payload.corpo`, mas o n8n roda sobre o corpo INTEIRO: um `<` num item
+ * e um `>` num item posterior apagam tudo no meio (#15639). Por isso os campos
+ * entram aqui na ordem em que aparecem no corpo (`renderCircleStackPost`) e a
+ * remoção roda sobre todos juntos (`stackN8nVisibleSegments`). O texto fixo do
+ * template entre os campos (títulos de seção, linha "Edição de DD/MM") não tem
+ * `<` nem `>` e não muda o que casa; os títulos de seção seguem na prévia
+ * mesmo quando o apagão os engole no post. O aviso do que sumiu continua vindo
+ * de `warnings`.
  */
-function n8n(s: string): string {
-  return stackN8nVisibleText(prepareStackText(s)).text;
+interface N8nListItem {
+  title: string;
+  desc: string;
+}
+
+interface N8nView {
+  opening: string;
+  videoTitle: string;
+  videoDesc: string;
+  destaques: { title: string; lead: string }[];
+  lancamentos: N8nListItem[];
+  useMelhor: N8nListItem[];
+  radar: N8nListItem[];
+  others: string[][];
+}
+
+function n8nView(sel: CircleStackSelection, openingText: string, closing?: string): N8nView {
+  const segs: string[] = [];
+  const push = (s: string): number => segs.push(prepareStackText(s)) - 1;
+  const opening = push(openingText);
+  const hasVideo = Boolean(sel.video && sel.video.url.trim() && sel.video.title.trim());
+  const videoTitle = hasVideo ? push(sel.video!.title) : -1;
+  const videoDesc = hasVideo && sel.video!.description?.trim() ? push(sel.video!.description) : -1;
+  const destaques = sel.destaques.map((h) => ({ title: push(h.title), lead: push(firstParagraph(h.body)) }));
+  const list = (items: readonly CircleStackItem[]) =>
+    items.map((it) => {
+      const r = { title: push(it.title), desc: push(it.stackNote?.trim() || it.body) };
+      // O selo entra no corpo depois da descrição; a prévia o mostra à parte, mas ele conta no apagão.
+      if (it.planoGratuito?.trecho?.trim()) push(formatPlanoGratuitoSelo(it.planoGratuito.valor, it.planoGratuito.planos));
+      return r;
+    });
+  const lancamentos = list(sel.lancamentos);
+  const useMelhor = list(sel.useMelhor);
+  const radar = list(sel.radar);
+  const others = circleStackOtherHighlights(sel).map(({ titles }) => titles.map(push));
+  // O fecho é a última linha do corpo: um `>` nele fecha um `<` deixado num item acima.
+  push(closing?.trim() || DEFAULT_CIRCLE_STACK_CLOSING);
+
+  const vis = stackN8nVisibleSegments(segs);
+  const at = (i: number) => (i < 0 ? "" : vis[i]);
+  const item = (r: { title: number; desc: number }) => ({ title: at(r.title), desc: at(r.desc) });
+  return {
+    opening: at(opening),
+    videoTitle: at(videoTitle),
+    videoDesc: at(videoDesc),
+    destaques: destaques.map((d) => ({ title: at(d.title), lead: at(d.lead) })),
+    lancamentos: lancamentos.map(item),
+    useMelhor: useMelhor.map(item),
+    radar: radar.map(item),
+    others: others.map((ts) => ts.map(at)),
+  };
 }
 
 function safeHref(u: string): string | null {
@@ -134,13 +195,13 @@ function sourceRef(it: CircleStackItem): string {
   return `<div class="small">Fonte (só no e-mail aos apoiadores): ${a(it.url, it.url)}</div>`;
 }
 
-function listSection(heading: string, items: readonly CircleStackItem[], sel: CircleStackSelection): string {
+function listSection(heading: string, items: readonly CircleStackItem[], sel: CircleStackSelection, visible: readonly N8nListItem[]): string {
   if (items.length === 0) return "";
   const lis = items
-    .map((it) => {
-      const note = it.stackNote?.trim();
-      const desc = note ? stackBlock(n8n(note)) : paras(n8n(it.body));
-      return `<li><h3>${esc(n8n(it.title))}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${seloLine(it)}${sourceRef(it)}</li>`;
+    .map((it, i) => {
+      const v = visible[i];
+      const desc = it.stackNote?.trim() ? stackBlock(v.desc) : paras(v.desc);
+      return `<li><h3>${esc(v.title)}</h3>${originalLine(it)}${editionLink(sel, it)}${desc}${seloLine(it)}${sourceRef(it)}</li>`;
     })
     .join("\n");
   return `<section class="box"><h2>${esc(heading)}</h2><ul class="items">\n${lis}\n</ul></section>`;
@@ -160,6 +221,7 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
   const ownOpening = opening.source === "selecao" || opening.source === "arquivo";
   const weekRange = sel.contentWindow.length > 0 ? `${ddmm(sel.contentWindow[0])} a ${ddmm(sel.contentWindow[sel.contentWindow.length - 1])}` : "";
   const editions = sel.weeklyEditions.map((e) => ddmm(e.editionDate)).join(", ");
+  const v = n8nView(sel, opening.text, input.closing);
 
   const parts: string[] = [];
   parts.push("<main>");
@@ -186,39 +248,39 @@ export function renderCircleStackPreviewHtml(input: CircleStackPreviewHtmlInput)
   }
 
   parts.push(
-    `<section class="box"><h2>Abertura</h2>${ownOpening ? stackBlock(n8n(opening.text), "Abertura escrita para a Stack") : paras(n8n(opening.text))}` +
+    `<section class="box"><h2>Abertura</h2>${ownOpening ? stackBlock(v.opening, "Abertura escrita para a Stack") : paras(v.opening)}` +
       (ownOpening ? "" : `<p class="small">Abertura automática (${opening.source === "resumo" ? "resumo dos destaques" : "texto de reserva"}): a seleção não tem o campo opening.</p>`) +
       `</section>`,
   );
 
   if (sel.video && sel.video.url.trim() && sel.video.title.trim()) {
     parts.push(
-      `<section class="box"><h2>Principal vídeo da semana</h2><h3>${a(buildCircleStackUrl(sel.video.url, sel.cycle, "video"), n8n(sel.video.title))}</h3>` +
+      `<section class="box"><h2>Principal vídeo da semana</h2><h3>${a(buildCircleStackUrl(sel.video.url, sel.cycle, "video"), v.videoTitle)}</h3>` +
         `<div class="small">Edição de ${esc(ddmm(sel.video.editionDate))}</div>` +
-        (sel.video.description?.trim() ? stackBlock(n8n(sel.video.description), "Descrição do vídeo") : "") +
+        (sel.video.description?.trim() ? stackBlock(v.videoDesc, "Descrição do vídeo") : "") +
         `</section>`,
     );
   }
 
   const destaques = sel.destaques
     .map(
-      (h) =>
-        `<li><h3>${esc(n8n(h.title))}</h3>${originalLine(h)}${editionLink(sel, h, h.destaqueN)}${paras(n8n(firstParagraph(h.body)))}${sourceRef(h)}` +
+      (h, i) =>
+        `<li><h3>${esc(v.destaques[i].title)}</h3>${originalLine(h)}${editionLink(sel, h, h.destaqueN)}${paras(v.destaques[i].lead)}${sourceRef(h)}` +
         `</li>`,
     )
     .join("\n");
   parts.push(`<section class="box"><h2>Destaques da semana</h2><p class="small">Só o 1º parágrafo da diária (#14420), no Circle e no e-mail.</p><ul class="items">\n${destaques}\n</ul></section>`);
-  parts.push(listSection("Lançamentos", sel.lancamentos, sel));
-  parts.push(listSection("Use melhor", sel.useMelhor, sel));
-  parts.push(listSection("Radar", sel.radar, sel));
+  parts.push(listSection("Lançamentos", sel.lancamentos, sel, v.lancamentos));
+  parts.push(listSection("Use melhor", sel.useMelhor, sel, v.useMelhor));
+  parts.push(listSection("Radar", sel.radar, sel, v.radar));
 
   const others = circleStackOtherHighlights(sel);
   if (others.length > 0) {
     parts.push(
       `<section class="box"><h2>Outros destaques da semana</h2>${others
         .map(
-          ({ edition, titles }) =>
-            `<h3>${a(buildCircleStackUrl(edition.url, sel.cycle, "edicao"), ddmm(edition.editionDate))}</h3><ul>${titles.map((t) => `<li>${esc(n8n(t))}</li>`).join("")}</ul>`,
+          ({ edition }, i) =>
+            `<h3>${a(buildCircleStackUrl(edition.url, sel.cycle, "edicao"), ddmm(edition.editionDate))}</h3><ul>${v.others[i].map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`,
         )
         .join("")}<p class="small">Só no Circle: o e-mail aos apoiadores Núcleo não leva esta seção.</p></section>`,
     );
