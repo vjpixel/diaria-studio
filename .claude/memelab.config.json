@@ -24,6 +24,24 @@
       "Neste repo a rodada autônoma é /diaria-overnight (registry, merge lock entre sessões, agent-eval). Se você está em /memelab:overnight, não despache implementador nem mergeie: diga ao editor para usar /diaria-overnight e encerre."
     ]
   },
+  "desbloqueia": {
+    "extraRules": [
+      "Neste repo a sessão de desbloqueio é /diaria-desbloqueia (classificação de scripts/lib/issue-exec-track.ts, re-roteamento por route-issue.ts, registry entre máquinas). Se você está em /memelab:desbloqueia, não pergunte nada ao editor nem grave comentário ou label: diga ao editor para usar /diaria-desbloqueia e encerre."
+    ]
+  },
+  "triage": {
+    "labels": {
+      "outOfRound": ["on-hold", "wontfix"],
+      "blocked": ["external-blocker", "kit-migration", "beehiiv", "bloqueio-execucao"],
+      "deferred": ["not-this-week", "next-month"],
+      "attended": ["develop-track", "windows", "claude-dir"],
+      "tradeOff": "trade-off-real",
+      "dependency": "dependencia-aberta",
+      "noDirection": "sem-direcao-acionavel",
+      "resolved": ["decisao-registrada", "alarm", "epic-guarda-chuva"],
+      "triaged": ["triada-overnight", "alarm-evento", "alarm-acao"]
+    }
+  },
   "encerra": {
     "checkCommand": "npx tsx scripts/session-close-check.ts",
     "notes": "Antes da etapa 2, leia docs/encerra.md: ele diz como passar --worktree e como ler o JSON do session-close-check (canClose, pending, warnings, ignored, preExisting, manualChecks)."
