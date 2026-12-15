@@ -90,6 +90,10 @@ __pycache__/
 # rescue #11514 saiu só com `.rv11490.md`/`.rv11493.md`/`.rv11510.md`.
 # `continuo-tick-closure.ts` (REVIEW_SCRATCH_PATTERNS) também filtra a família.
 /.rv*.md
+# #15742: variante sem ponto inicial (`rev15699.tmp.md`, `rev15710.tmp.md`),
+# rascunhos de comentário de review já postados que a PR de rescue #15725
+# versionou. Âncora na raiz. Comentário em linha PRÓPRIA (ver #6691).
+/rev*.tmp.md
 
 # #9960: nomes de dispositivo reservados do Windows. Um `> nul` digitado num
 # shell Unix (Git Bash/Claude Code no Windows) cria um ARQUIVO literal `nul`
