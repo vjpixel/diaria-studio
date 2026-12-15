@@ -454,6 +454,14 @@ export interface UploadOptions {
    * arquivo do disco, como antes do #15583 — estado de cascata que sobrou
    * nunca congela a arte publicada. Mesmo com ele, entrada mais velha que
    * `CASCADE_PENDING_TTL_MS` é ignorada, com aviso.
+   *
+   * #15594: os dois callers passam `--mode social`, então na prática só o
+   * card 4:5, a capa do carrossel, os slides e o hero 2:1 de D2/D3 são
+   * adiados. `cover` e `d1_play` só existem no modo newsletter/all, que nenhum
+   * caminho documentado roda com a flag: o gate não sobe imagem em modo
+   * newsletter (o preview do e-mail embute os bytes do disco,
+   * `embed-images-base64.ts --edition-dir`). O adiamento dessas duas chaves é
+   * preparação para um futuro caller newsletter com a flag, não proteção ativa.
    */
   respectCascade?: boolean;
   /** #15591: seam do relógio usado no TTL da cascata (default `Date.now()`). */
@@ -578,7 +586,8 @@ export function assertCacheCompleteness(
  *
  * Peça `image`: card 4:5, capa do carrossel (derivada do card) e o hero 2:1;
  * no D1 também a cópia do hero com o convite do vídeo (`d1_play`, derivada do
- * hero, #15591).
+ * hero, #15591). `cover` (hero do D1) e `d1_play` só caem no upload em modo
+ * newsletter/all, que hoje ninguém roda com `respectCascade` (#15594).
  * Peça `carousel`: os 4 slides sem foto (p1-p3 + cta).
  *
  * #15591: com `opts.nowMs`, entrada cujo `updated_at` é mais velho que
