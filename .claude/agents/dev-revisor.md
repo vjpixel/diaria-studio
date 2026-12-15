@@ -40,4 +40,4 @@ Critério de reversão: findings por review (quantidade, severidade, falsos
 positivos) e findings que escaparam e voltaram como `session-finding` ou bug
 depois do merge, comparados com as rodadas com Opus (até 14/12). Menos
 findings reais por review ou mais escapes voltam o `model:` para
-`claude-opus-5-5`.
+`claude-opus-5-5`. A avaliação no fim da janela é a #15663.

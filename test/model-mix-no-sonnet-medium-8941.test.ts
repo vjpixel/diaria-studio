@@ -58,10 +58,10 @@ function collectFrontmatterFiles(): string[] {
 
 /**
  * #9530 (03/10/2026) — exceções nominais à proibição de Sonnet+medium, cada uma
- * decidida explicitamente pelo editor. Só COORDENADORES (overnight #9530, develop #14963): a
+ * decidida explicitamente pelo editor. Começou só com COORDENADORES (overnight #9530, develop #14963): a
  * análise de 03/10 mediu que o modelo do coordenador não afeta a qualidade, e
  * os implementadores/fixers/revisores não herdam mais o effort dele (agents
- * dedicados `dev-*` em Opus 5.5/medium, #9081 — travados abaixo). #14963
+ * dedicados `dev-*`, #9081 — par travado abaixo). #14963
  * (07/12/2026): o coordenador do develop entra pelo mesmo motivo, decidido
  * pelo editor depois da medição de tokens por papel. #14969 (07/12/2026): o
  * `dev-fixer` entra como teste de 1 semana (adotado pelo editor em 14/12/2026). #15242/#15243

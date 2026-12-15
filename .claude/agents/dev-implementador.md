@@ -52,7 +52,8 @@ mesmo teste (#15243). Motivo: quota semanal da assinatura, e o implementador é
 o papel que mais consome tokens por unidade. Critério de reversão: por
 unidade, PR aberta sem precisar de fixer, findings de self-review, CI vermelho
 e `draft-ci-vermelho`, comparados com as rodadas com Opus (até 14/12). Piora
-nesses números volta o `model:` para `claude-opus-5-5`.
+nesses números volta o `model:` para `claude-opus-5-5`. A avaliação no fim
+da janela é a #15663.
 
 ## Push de PR existente (#11372)
 
