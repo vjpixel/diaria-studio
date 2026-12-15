@@ -282,3 +282,49 @@ export function renderTriageReport(rows: Array<{ facts: TriageFacts; decision: T
   }
   return lines.join("\n");
 }
+
+/**
+ * #15651 — seção `## Worktrees preservados` do `report.md` da rodada.
+ *
+ * Até o #15651 o coordenador anexava à mão, no fim do relatório, a tabela que
+ * o cleanup imprime. Com `--report` o cleanup grava a seção sozinho, entre
+ * marcadores, e uma 2ª execução substitui o bloco em vez de duplicá-lo (mesmo
+ * padrão do bloco de `overnight-report-reconcile.ts`).
+ */
+export const PRESERVED_SECTION_START = "<!-- worktrees-preservados:start -->";
+export const PRESERVED_SECTION_END = "<!-- worktrees-preservados:end -->";
+export const PRESERVED_SECTION_HEADING = "## Worktrees preservados";
+
+/**
+ * Monta o bloco a partir da saída da triagem (`renderTriageReport`). O título
+ * H1 da triagem sai (a seção já tem o seu H2). Com `warning` (triagem que
+ * falhou), uma linha de aviso entra no lugar da tabela: a seção existe de
+ * qualquer jeito, e o leitor sabe que a triagem rodou e não deu.
+ */
+export function buildPreservedSection(triageOutput: string | null, nowIso: string, warning?: string): string {
+  const lines = [PRESERVED_SECTION_START, PRESERVED_SECTION_HEADING, ""];
+  lines.push(`Gerado em ${nowIso} por \`scripts/cleanup-merged-worktrees.ts --report\` (#15651), triagem somente leitura (#12374).`);
+  lines.push("");
+  if (warning !== undefined || triageOutput === null) {
+    lines.push(`Aviso: ${warning ?? "a triagem dos preservados não produziu saída"}.`);
+  } else {
+    const body = triageOutput
+      .split("\n")
+      .filter((l, i) => !(i === 0 && /^# /.test(l)))
+      .join("\n")
+      .trim();
+    lines.push(body === "" ? "Triagem sem saída." : body);
+  }
+  lines.push(PRESERVED_SECTION_END);
+  return lines.join("\n");
+}
+
+/** Substitui o bloco existente ou o acrescenta no fim do relatório. Idempotente. */
+export function upsertPreservedSection(report: string, block: string): string {
+  const s = report.indexOf(PRESERVED_SECTION_START);
+  const e = report.indexOf(PRESERVED_SECTION_END);
+  if (s !== -1 && e !== -1 && e > s) {
+    return report.slice(0, s) + block + report.slice(e + PRESERVED_SECTION_END.length);
+  }
+  return `${report.replace(/\s+$/, "")}\n\n${block}\n`;
+}
