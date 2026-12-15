@@ -75,9 +75,17 @@ describe("#15330 'pode publicar' em duas etapas com --only", () => {
     assert.equal(r.spec.publish_revoked_reason_kind, "content");
   });
 
-  it("vídeo comum trocado segue derrubando", () => {
+  it("vídeo comum trocado não derruba o x, que tem vídeo próprio (#15668)", () => {
+    // #15607/#15668: o x publica o vídeo próprio, nunca o comum.
     const r = withCortePublishAuthorization(step1, ["tiktok"], { ...comTiktok, video_sha256: sha("main-v2") }, T2);
-    assert.deepEqual(corteRevokedDestinations(r.spec), ["x"]);
+    assert.deepEqual(corteRevokedDestinations(r.spec), []);
+    assert.deepEqual(corteAuthorizedDestinations(r.spec), ["x", "tiktok"]);
+  });
+
+  it("vídeo comum trocado derruba o destino autorizado sem vídeo próprio (#15668)", () => {
+    const withIg = withCortePublishAuthorization(BASE, ["x", "instagram"], comTiktok, T1).spec;
+    const r = withCortePublishAuthorization(withIg, ["tiktok"], { ...comTiktok, video_sha256: sha("main-v2") }, T2);
+    assert.deepEqual(corteRevokedDestinations(r.spec).sort(), ["instagram", "x"], "o escopo misto (x com, instagram sem vídeo próprio) segue conferindo o vídeo comum");
     assert.equal(r.spec.publish_revoked_reason_kind, "content");
   });
 

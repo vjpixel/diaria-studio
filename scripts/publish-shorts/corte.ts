@@ -48,7 +48,7 @@ import { persistShortEntry, readShortsRegistry } from "../lib/diaria/shorts-publ
 import { openSendingMarks, readShortsSending } from "../lib/diaria/shorts-sending-marker.ts";
 import { defaultYouTubeUploadDeps, missingYouTubeCredentials, rescheduleScheduledVideo } from "../lib/diaria/youtube-upload.ts";
 import { SHORT_COVER_FILE } from "../lib/diaria/short-cover.ts";
-import { dropFirstFrameSidecar, refreshCorteFirstFrameCovers, type CorteFirstFrameIo } from "../lib/diaria/corte-first-frame-cover.ts";
+import { corteDefaultCoverIsFirstFrame, dropFirstFrameSidecar, refreshCorteFirstFrameCovers, type CorteFirstFrameIo } from "../lib/diaria/corte-first-frame-cover.ts";
 import {
   CORTE_GUIDED_MARK_UNSCHEDULED,
   buildCorteGuidedSchedule,
@@ -189,13 +189,15 @@ export function prepareCorteRun(input: {
     // #15607: o vídeo comum (`video`) trocado só derruba os destinos que o usam (sem vídeo próprio).
     const onlyVideoKeys = merged.changed.every((k) => k === "video" || k === "videos");
     let scope: string[] | undefined;
+    let reason = `o plano do corte mudou (${merged.changed.join(", ")})`;
     if (onlyVideoKeys) {
       const own = merged.spec.videos ?? {};
       const viaOwn = merged.changed.includes("videos") ? corteVideosChangedDestinations(existing.videos, merged.spec.videos) : [];
-      const viaCommon = merged.changed.includes("video") ? (corteAuthorizedDestinations(spec) ?? []).filter((d) => !(d in own)) : [];
+      // Quem perdeu o vídeo próprio nesta rodada já está em `viaOwn` (o motivo é o vídeo próprio dele).
+      const viaCommon = merged.changed.includes("video") ? (corteAuthorizedDestinations(spec) ?? []).filter((d) => !(d in own) && !viaOwn.includes(d)) : [];
       scope = [...new Set([...viaOwn, ...viaCommon])].sort();
+      reason = corteVideoRevocationReason(viaCommon, viaOwn, merged.changed);
     }
-    const reason = scope ? `o vídeo ${merged.changed.includes("video") ? "comum" : "próprio"} de ${scope.join(", ")} mudou (${merged.changed.join(", ")})` : `o plano do corte mudou (${merged.changed.join(", ")})`;
     spec = revokeCorteAuthorization(spec, nowIso, reason, kind, input, scope);
   }
   const warningChanged = input.unwatchedDirWarning !== undefined && spec.unwatched_dir_warning !== input.unwatchedDirWarning;
@@ -218,7 +220,22 @@ export function prepareCorteRun(input: {
   }
   // #11912: só esta rodada trazendo conteúdo (capa, vídeo) confere contra o aprovado.
   if (coverSrc === null && values["video"] === undefined && values["video-for"] === undefined) return spec;
-  return syncCorteAuthorizationWithContent(input.dir, nowIso, input, { rebaseCommonVideo: merged.changed.includes("video") });
+  // #15668: o `--video` desta rodada é o vídeo comum, mesmo no caminho de antes (bytes trocados).
+  return syncCorteAuthorizationWithContent(input.dir, nowIso, input, { rebaseCommonVideo: values["video"] !== undefined });
+}
+
+/**
+ * Pure (#15668): o motivo da queda por vídeo, separando quem caiu pelo vídeo
+ * comum de quem caiu pelo vídeo próprio (com `video` e `videos` mudando juntos,
+ * o motivo antigo chamava todos de "comum").
+ */
+export function corteVideoRevocationReason(viaCommon: readonly string[], viaOwn: readonly string[], changed: readonly string[]): string {
+  const parts = [
+    ...(viaCommon.length ? [`o vídeo comum de ${[...viaCommon].sort().join(", ")}`] : []),
+    ...(viaOwn.length ? [`o vídeo próprio de ${[...viaOwn].sort().join(", ")}`] : []),
+  ];
+  if (!parts.length) return `o vídeo do corte mudou (${changed.join(", ")})`;
+  return `${parts.join(" e ")} ${parts.length > 1 ? "mudaram" : "mudou"} (${changed.join(", ")})`;
 }
 
 /**
@@ -266,7 +283,8 @@ function revokeCorteAuthorization(
  * `--from-drive`) → derruba a autorização (`content`) e grava. Vídeo ou capa
  * aprovada AUSENTE nesta máquina não derruba (cópia do OneDrive atrasada: o
  * timer alarma). Só chamada quando a rodada trouxe conteúdo novo. Devolve a
- * spec atual.
+ * spec atual. `rebaseCommonVideo` (a rodada gravou o vídeo comum: `--video`,
+ * `--from-drive`): só caem os destinos sem vídeo próprio (#15607, #15668).
  */
 export function syncCorteAuthorizationWithContent(
   dir: string,
@@ -276,19 +294,7 @@ export function syncCorteAuthorizationWithContent(
 ): CorteSpec {
   const specPath = join(dir, CORTE_SPEC_FILE);
   let spec = parseCorteSpec(readFileSync(specPath, "utf8"), specPath);
-  // #15607: o `--video` já derrubou só os destinos que usam o vídeo comum; quem ficou autorizado tem
-  // vídeo próprio, então o vídeo comum novo vira a referência dele (não é conteúdo que ele publica).
-  if (opts.rebaseCommonVideo && spec.publish_confirmed_content) {
-    const kept = corteAuthorizedDestinations(spec);
-    const own = spec.videos ?? {};
-    const now = corteContentFingerprint(dir, spec);
-    const commonSha = now.video_sha256;
-    if (kept && commonSha !== null && kept.every((d) => d in own)) {
-      // A capa do 1º frame regerada do vídeo comum também não é deles (cada um usa a capa do próprio vídeo).
-      spec = { ...spec, publish_confirmed_content: { ...spec.publish_confirmed_content, video_sha256: commonSha, cover_sha256: now.cover_sha256 } };
-      writeFileAtomic(specPath, JSON.stringify(spec, null, 2) + "\n");
-    }
-  }
+  if (opts.rebaseCommonVideo) spec = rebaseCorteCommonVideo(dir, specPath, spec, nowIso, io);
   if (!corteAuthorizedDestinations(spec)) {
     // #11923: título e --cover na mesma rodada: a queda `plan` já gravada (antes da cópia da capa)
     // vira `content` quando o arquivo deixa de ser o aprovado — o alarme diz o motivo certo e o
@@ -307,6 +313,52 @@ export function syncCorteAuthorizationWithContent(
   const check = corteContentCheck(spec.publish_confirmed_content, corteContentFingerprint(dir, spec), corteAuthorizedDestinations(spec));
   if (check.kind !== "changed") return spec;
   const next = revokeCorteAuthorization(spec, nowIso, check.reason, "content", io);
+  writeFileAtomic(specPath, JSON.stringify(next, null, 2) + "\n");
+  return next;
+}
+
+/**
+ * #15607/#15668: a rodada trocou o vídeo comum (`--video`, ou o `--from-drive`
+ * depois do download). Só caem os destinos autorizados que o usam (sem vídeo
+ * próprio), e só se os bytes mudaram; quem tem vídeo próprio segue autorizado
+ * e o vídeo comum novo vira a referência dele (não é conteúdo que ele publica).
+ * A capa entra no rebase só no modo 1º frame (a do vídeo comum não é deles);
+ * capa manual vale para todos e segue conferida. Vídeo comum novo AUSENTE nesta
+ * máquina não derruba ninguém (o timer alarma) e não rebaseia o vídeo: o
+ * `corteContentCheck` já não compara o vídeo comum de quem só tem vídeo próprio.
+ * Grava quando muda; devolve a spec atual.
+ */
+function rebaseCorteCommonVideo(
+  dir: string,
+  specPath: string,
+  spec: CorteSpec,
+  nowIso: string,
+  io: { log: (line: string) => void; onRevoked?: (r: CorteRevocation) => void },
+): CorteSpec {
+  const approved = spec.publish_confirmed_content;
+  const authorized = corteAuthorizedDestinations(spec);
+  if (!approved || !authorized) return spec;
+  const own = spec.videos ?? {};
+  const now = corteContentFingerprint(dir, spec);
+  const users = authorized.filter((d) => !(d in own));
+  let next = spec;
+  if (users.length) {
+    // Ausente: alarme do timer, nunca queda; igual: nada a fazer (e quem o usa segura o rebase).
+    if (now.video_sha256 === null || now.video_sha256 === approved.video_sha256) return spec;
+    next = revokeCorteAuthorization(spec, nowIso, corteVideoRevocationReason(users, [], ["video"]), "content", io, users);
+    if (!corteAuthorizedDestinations(next)) {
+      writeFileAtomic(specPath, JSON.stringify(next, null, 2) + "\n");
+      return next;
+    }
+  }
+  const base = next.publish_confirmed_content ?? approved;
+  const rebased = {
+    ...base,
+    ...(now.video_sha256 !== null ? { video_sha256: now.video_sha256 } : {}),
+    ...(corteDefaultCoverIsFirstFrame(dir) ? { cover_sha256: now.cover_sha256 } : {}),
+  };
+  if (next === spec && rebased.video_sha256 === base.video_sha256 && rebased.cover_sha256 === base.cover_sha256) return spec;
+  next = { ...next, publish_confirmed_content: rebased };
   writeFileAtomic(specPath, JSON.stringify(next, null, 2) + "\n");
   return next;
 }

@@ -65,10 +65,11 @@ describe("#15322 conferência de conteúdo só com os destinos da execução", (
     assert.equal(corteContentCheck(approved.publish_confirmed_content, semYt, ["instagram", "threads_profile"]).kind, "ok");
     assert.equal(corteContentCheck(approved.publish_confirmed_content, semYt, ["youtube_shorts"]).kind, "missing");
     assert.equal(corteContentCheck(approved.publish_confirmed_content, semYt).kind, "missing", "sem escopo: o comportamento do #15310");
-    // Vídeo do destino do escopo trocado segue changed; o vídeo comum também.
+    // Vídeo do destino do escopo trocado segue changed.
     const igNovo = { ...CONTENT, videos_sha256: { youtube_shorts: null, instagram: sha("ig-v2") } };
     assert.equal(corteContentCheck(approved.publish_confirmed_content, igNovo, ["instagram"]).kind, "changed");
-    assert.equal(corteContentCheck(approved.publish_confirmed_content, { ...semYt, video_sha256: sha("outro") }, ["instagram"]).kind, "changed");
+    // #15668: escopo só com vídeo próprio não confere o vídeo comum (nenhum deles o publica).
+    assert.equal(corteContentCheck(approved.publish_confirmed_content, { ...semYt, video_sha256: sha("outro") }, ["instagram"]).kind, "ok");
   });
 
   it("filho do timer: --only sem o YouTube publica com o mp4 do YouTube ausente nesta máquina", () => {
