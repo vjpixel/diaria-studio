@@ -60,6 +60,9 @@ export function prepareStackText(text: string): string {
     .replace(/\\</g, "<");
 }
 
+/** As remoções do n8n, na ordem em que ele as aplica (cada uma sobre o resultado da anterior). */
+const STACK_N8N_STRIP_PATTERNS: readonly RegExp[] = [/<script\b[\s\S]*?<\/script\s*>/gi, /<style\b[\s\S]*?<\/style\s*>/gi, /<[^>]*>/g];
+
 /**
  * Pure (#11237): o texto como o n8n da Stack o deixa depois de remover o que
  * parece tag (`<script>`/`<style>` com o conteúdo, depois qualquer trecho
@@ -69,16 +72,50 @@ export function prepareStackText(text: string): string {
  */
 export function stackN8nVisibleText(text: string): { text: string; removed: string[] } {
   const removed: string[] = [];
-  const strip = (re: RegExp) => (s: string) =>
-    s.replace(re, (m) => {
+  let out = text;
+  for (const re of STACK_N8N_STRIP_PATTERNS) {
+    out = out.replace(re, (m) => {
       removed.push(m);
       return "";
     });
-  let out = text;
-  out = strip(/<script\b[\s\S]*?<\/script\s*>/gi)(out);
-  out = strip(/<style\b[\s\S]*?<\/style\s*>/gi)(out);
-  out = strip(/<[^>]*>/g)(out);
+  }
   return { text: out, removed };
+}
+
+/**
+ * Pure (#15639): `stackN8nVisibleText` aplicado a vários trechos como se
+ * fossem um texto só, unidos por `sep` (sem `<` nem `>`), devolvendo o que
+ * resta de cada trecho. É o caso do `payload.corpo`: o n8n roda sobre o corpo
+ * inteiro, então um `<` num item e um `>` num item posterior apagam tudo no
+ * meio, inclusive os itens intermediários inteiros. Aplicar a remoção campo a
+ * campo (a prévia HTML antes daqui) não mostra esse apagão.
+ */
+export function stackN8nVisibleSegments(segments: readonly string[], sep = "\n\n"): string[] {
+  const joined = segments.join(sep);
+  const keep = new Array<boolean>(joined.length).fill(true);
+  for (const re of STACK_N8N_STRIP_PATTERNS) {
+    // Cada passada roda sobre o que sobrou da anterior; `idx` leva de volta à posição no texto unido.
+    const idx: number[] = [];
+    let visible = "";
+    for (let i = 0; i < joined.length; i++) {
+      if (!keep[i]) continue;
+      idx.push(i);
+      visible += joined[i];
+    }
+    for (const m of visible.matchAll(re)) {
+      const start = m.index ?? 0;
+      for (let k = start; k < start + m[0].length; k++) keep[idx[k]] = false;
+    }
+  }
+  const out: string[] = [];
+  let pos = 0;
+  for (const seg of segments) {
+    let s = "";
+    for (let i = pos; i < pos + seg.length; i++) if (keep[i]) s += joined[i];
+    out.push(s);
+    pos += seg.length + sep.length;
+  }
+  return out;
 }
 
 /**

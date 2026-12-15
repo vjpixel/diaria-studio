@@ -1411,9 +1411,10 @@ export async function runCircleStack(argv: string[], deps: RunCircleStackDeps): 
   for (const w of warnings) console.warn(`⚠ ${w}`);
 
   const openingOverride = readTextArg(argv, "opening-file");
+  const closingOverride = readTextArg(argv, "closing-file");
   const rendered = renderCircleStackPost(selection, {
     opening: openingOverride,
-    closing: readTextArg(argv, "closing-file"),
+    closing: closingOverride,
     subscribeUrl: cfg.subscribeUrl ?? undefined,
   });
 
@@ -1474,6 +1475,7 @@ ${circleStackPreviewBody(payload)}
         publishState,
         warnings,
         openingOverride,
+        closing: closingOverride,
         postUrl: publishState === "published" && typeof publishedRecord?.post_url === "string" ? publishedRecord.post_url : null,
         mdPath: `${weeklyLinkedinRelDir(cycle)}/circle-stack-${cycle}.md`,
       }),
