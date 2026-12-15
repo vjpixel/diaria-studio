@@ -495,3 +495,66 @@ export function detectIgnoredLatestRoute(input: Omit<RecentUnblockInput, "now">)
     `("roteada para ${previousTrack} em DD/MM, mas ...") ou use --override-reroute "motivo" (#12744).`
   );
 }
+
+// ─── Alarme engavetado por `fora-de-rodada` sem `--motivo` (#15632) ─────────
+//
+// `--track fora-de-rodada` sem `--motivo` aplica o default genérico `on-hold`
+// (`TRACK_ADD_LABEL`), que ENGAVETA a issue: o /diaria-desbloqueia deixa de
+// varrê-la e o alarme some da vista. Em 14/12 (/diaria-desbloqueia) a #13044
+// e a #8096, issues de alarme de estado (label `alarm`) com `decisao-editor`
+// mandando manter o alarme ativo, foram roteadas assim e ganharam `on-hold`
+// em silêncio; a correção foi re-rotear à mão com `--motivo alarme-estado`.
+//
+// Regra: sem `--motivo` explícito, `--track fora-de-rodada` é recusado
+// quando a issue carrega `alarm`/`alarm-evento` ou quando a `--reason` diz
+// para manter algo ativo. `--motivo` explícito (qualquer um) passa: a
+// escolha da label deixou de ser o default silencioso. `--force` sobrepõe
+// (engavetar um alarme de propósito, com `on-hold`).
+//
+// Mesma limitação de regex das seções acima: "manter ativo" dito com outro
+// vocabulário passa; a label é o sinal forte, a razão é a rede extra.
+
+/** Labels que marcam a issue como alarme (proveniência, `PROVENIENCE_LABELS`). */
+export const ALARM_LABELS: readonly string[] = ["alarm", "alarm-evento"];
+
+/** A razão pede para manter algo ativo ("manter o alarme ativo", "segue
+ * ativo", "deixar ativo", "não desligar o alarme"). */
+const KEEP_ACTIVE_RE =
+  /\b(?:manter|mant[ée]m|mantenha|mantid[oa]s?|deixar|deixa|deixe|seguir|segue|continuar|continua|ficar|fica)\b[^.;\n]{0,40}?\bativ[oa]s?\b|\bn[ãa]o\s+(?:desligar|desativar|engavetar)\b/iu;
+
+export function reasonAsksToKeepActive(reason: string): boolean {
+  return KEEP_ACTIVE_RE.test(reason);
+}
+
+export interface AlarmShelvingInput {
+  track: string;
+  /** `--motivo` EXPLÍCITO do caller (nunca o auto-derivado). */
+  motivo?: string;
+  /** Labels atuais da issue. */
+  labels: readonly string[];
+  reason: string;
+}
+
+/**
+ * `null` = pode rotear. String = motivo da recusa: `fora-de-rodada` sem
+ * `--motivo` aplicaria `on-hold` numa issue de alarme (label) ou cuja razão
+ * pede para mantê-la ativa.
+ */
+export function detectAlarmShelving(input: AlarmShelvingInput): string | null {
+  const { track, motivo, labels, reason } = input;
+  if (track !== "fora-de-rodada" || motivo !== undefined) return null;
+  const alarmLabel = labels.find((l) => ALARM_LABELS.includes(l));
+  const keepActive = reasonAsksToKeepActive(reason);
+  if (!alarmLabel && !keepActive) return null;
+  const why = alarmLabel
+    ? `a issue tem a label \`${alarmLabel}\``
+    : "a --reason pede para manter a issue ativa";
+  const fix = alarmLabel === "alarm-evento"
+    ? "para alarme de evento use --track overnight --motivo alarme-evento; para alarme de estado, --track fora-de-rodada --motivo alarme-estado"
+    : "para alarme de estado use --motivo alarme-estado (aplica `alarm`, sem engavetar)";
+  return (
+    `${why} e --track fora-de-rodada sem --motivo aplica \`on-hold\`, que engaveta a issue ` +
+    `(o desbloqueia deixa de varrê-la e o alarme some da vista). ${fix}; ` +
+    `outro motivo válido: sem-direcao, decisao. Para engavetar de propósito com on-hold, use --force (#15632).`
+  );
+}

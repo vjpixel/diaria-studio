@@ -109,6 +109,13 @@
  *   --track fora-de-rodada: sem-direcao, decisao, alarme-estado
  *   --track overnight:     alarme-evento
  *
+ * `--track fora-de-rodada` sem `--motivo` aplica `on-hold`, que engaveta a
+ * issue. Desde o #15632 isso é recusado quando a issue tem a label `alarm`
+ * ou `alarm-evento`, ou quando a `--reason` pede para mantê-la ativa: alarme
+ * de estado vai com `--motivo alarme-estado` (aplica `alarm`, sem
+ * engavetar). `--force` sobrepõe, para engavetar de propósito
+ * (`detectAlarmShelving`, `scripts/lib/route-reason-guard.ts`).
+ *
  * ## 3b — preservação de label específica (#6197)
  *
  * Roteando pra `bloqueada` sem `--motivo`, se a issue já carrega uma label
@@ -257,6 +264,7 @@ import { formatExecutionBlockMarker, latestDecisionFor, type SessionKind } from 
 import { isTrustedCommentAuthor } from "./lib/trusted-comment-author.ts";
 import { parseDependsOn } from "./lib/issue-depends-on.ts";
 import {
+  detectAlarmShelving,
   detectIgnoredDecision,
   detectIgnoredLatestRoute,
   detectIgnoredRecentUnblock,
@@ -320,7 +328,8 @@ export interface RouteIssueOptions {
    * não-data em `--track agendada --reason`. NÃO dispensa `--reason`
    * (motivo vazio continua recusado incondicionalmente) — só bypassa a
    * recusa por PADRÃO de texto (fatia de escopo, dependência, gatilho
-   * condicional). */
+   * condicional). Também sobrepõe a recusa do #15632 (`fora-de-rodada` sem
+   * `--motivo` em issue de alarme), para engavetar com `on-hold` de propósito. */
   force?: boolean;
   /** #11301 — instante da leitura que fundamentou o veredito. */
   triagedAt?: string;
@@ -642,6 +651,22 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
     const ignored = detectIgnoredDecision({ track, reason: reasonTrimmed, decision, motivo: options.motivo });
     if (ignored) {
       return failResult(`--track ${track} recusado na issue ${issueLabel}: ${ignored} Nenhuma escrita realizada.`);
+    }
+  }
+
+  // #15632 — `fora-de-rodada` sem `--motivo` aplica `on-hold` e engaveta a
+  // issue. Em issue de alarme (label `alarm`/`alarm-evento`) ou com a razão
+  // pedindo para mantê-la ativa, isso é quase sempre o default esquecido
+  // (#13044, #8096): exige `--motivo` explícito. `--force` sobrepõe.
+  if (!options.force) {
+    const shelving = detectAlarmShelving({
+      track,
+      motivo: options.motivo,
+      labels: fetchedBefore.data.labels,
+      reason: reasonTrimmed,
+    });
+    if (shelving) {
+      return failResult(`--track ${track} recusado na issue ${issueLabel}: ${shelving} Nenhuma escrita realizada.`);
     }
   }
 
