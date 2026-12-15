@@ -15,7 +15,11 @@
  * criador ou veículo independente) e `apoio_decisao` (o que pesa na decisão de
  * apoiar a diar.ia.br, texto livre). Os textos livres (relato, `apoio_decisao`
  * e "Outro/Outra") só saem AQUI, no terminal de quem roda; nunca vão para o perfil de audiência nem para arquivo versionado.
- * Não grava nada, não chama o Kit.
+ * Não grava nada. #15701: acrescenta o nome (`first_name` do Kit pela API v4,
+ * só leitura; sem o Kit ou sem nome fica vazio, nunca adivinhado pelo endereço)
+ * e se a pessoa é apoiadora ativa, resolvido por `data/apoia-se/contacts.jsonl`
+ * (todos os e-mails do contato) contra o retrato do mês corrente em
+ * `data/apoia-se/diaria/AAAA-MM.json`, com o valor pago. Saída só local.
  *
  * Filtros (todos opcionais, combinam com E; sem diferença de
  * maiúscula/acento). Os de texto casam por trecho:
@@ -32,7 +36,7 @@
  *   npx tsx scripts/onboarding-form-conversas.ts --situacao "próprio negócio" --uso-ia "elaboradas"
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
@@ -40,6 +44,10 @@ import { isMainModule } from "./lib/cli-args.ts";
 import { CliExit, runCli } from "./lib/cli-exit.ts";
 import { latestFormResponses, otherTextFieldId, splitMultiAnswer, unsentFormDrafts, type FormDraft, type FormResponse } from "./lib/onboarding-form-contract.ts";
 import { resolveFollowupConfig, type FollowupConfigRaw } from "./lib/onboarding-followup.ts";
+import { findSubscriberByEmail } from "./lib/kit-client.ts";
+import { resolveKitConfig } from "./lib/kit-config.ts";
+import { competenceMonth, defaultCacheDir, readMonthCacheDetailed, type BackerStatus } from "./lib/apoia-se.ts";
+import { loadContacts, normalizeEmailList, type ApoioContact } from "./lib/apoio-contacts-store.ts";
 import { fetchFormDraftsReal, fetchFormResponsesReal } from "./onboarding-followup-run.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,6 +68,16 @@ export interface ConversaRow {
   apoio_independente: string;
   /** #14350 (v4): texto livre, o que pesa na decisão de apoiar a diar.ia.br. */
   apoio_decisao: string;
+  /** #15701: primeiro nome do Kit; vazio quando não há (nunca adivinhado). */
+  nome: string;
+  /** #15701: de onde veio o nome ("Kit"), vazio quando `nome` é vazio. */
+  nome_fonte: string;
+  /** #15701: `true`/`false` pelo retrato do mês; `null` = sem retrato do mês (desconhecido). */
+  apoiador_ativo: boolean | null;
+  /** #15701: valor pago no mês (R$), só com `apoiador_ativo`. */
+  apoio_valor: number | null;
+  /** #15701: o e-mail do apoia.se quando difere do do formulário (contato com vários e-mails). */
+  apoio_email: string;
 }
 
 /** Filtros por pergunta (trecho) e data mínima. */
@@ -144,6 +162,11 @@ export function conversaRows(responses: readonly FormResponse[], filters: Conver
       relato_falha: a.relato_falha ?? "",
       apoio_independente: a.apoio_independente ?? "",
       apoio_decisao: a.apoio_decisao ?? "",
+      nome: "",
+      nome_fonte: "",
+      apoiador_ativo: null,
+      apoio_valor: null,
+      apoio_email: "",
     });
   }
   const keep = rows.filter((row) => {
@@ -164,12 +187,74 @@ export function conversaRows(responses: readonly FormResponse[], filters: Conver
   return keep.sort((x, y) => (x.data < y.data ? 1 : x.data > y.data ? -1 : 0));
 }
 
+/**
+ * @pure (#15701) — apoiador ativo de um e-mail do formulário: junta TODOS os
+ * e-mails do contato de `contacts.jsonl` que o contém (a pessoa pode apoiar
+ * com outro endereço) e confere cada um contra o retrato do mês. Sem retrato
+ * (`monthStatuses` nulo) devolve `null`, nunca "não apoia" inventado.
+ */
+export function resolveApoio(
+  email: string,
+  contacts: readonly Pick<ApoioContact, "emails">[],
+  monthStatuses: Readonly<Record<string, BackerStatus>> | null,
+): { apoiador_ativo: boolean | null; apoio_valor: number | null; apoio_email: string } {
+  if (!monthStatuses) return { apoiador_ativo: null, apoio_valor: null, apoio_email: "" };
+  const own = normalizeEmailList([email])[0] ?? "";
+  const all = new Set<string>([own]);
+  for (const c of contacts) {
+    const es = normalizeEmailList(c.emails);
+    if (es.includes(own)) for (const e of es) all.add(e);
+  }
+  for (const e of all) {
+    const s = monthStatuses[e];
+    if (s?.isPaidThisMonth) {
+      return { apoiador_ativo: true, apoio_valor: s.thisMonthPaidValue ?? null, apoio_email: e === own ? "" : e };
+    }
+  }
+  return { apoiador_ativo: false, apoio_valor: null, apoio_email: "" };
+}
+
+export interface ConversaEnrichDeps {
+  /** `first_name` do Kit para o e-mail; `null` quando não há. Pode lançar (vira nome vazio). */
+  kitFirstName?: (email: string) => Promise<string | null>;
+  contacts: readonly Pick<ApoioContact, "emails">[];
+  /** Retrato do mês corrente; `null` = ausente/ilegível. */
+  monthStatuses: Readonly<Record<string, BackerStatus>> | null;
+}
+
+/** Acrescenta nome e apoio a cada linha (função de I/O injetável; sem Kit o nome fica vazio). */
+export async function enrichConversaRows(rows: readonly ConversaRow[], deps: ConversaEnrichDeps): Promise<ConversaRow[]> {
+  const out: ConversaRow[] = [];
+  for (const r of rows) {
+    let nome = "";
+    if (deps.kitFirstName) {
+      try {
+        nome = (await deps.kitFirstName(r.email))?.trim() ?? "";
+      } catch {
+        nome = "";
+      }
+    }
+    out.push({ ...r, nome, nome_fonte: nome ? "Kit" : "", ...resolveApoio(r.email, deps.contacts, deps.monthStatuses) });
+  }
+  return out;
+}
+
+function apoioLabel(r: ConversaRow): string {
+  if (r.apoiador_ativo === null) return "sem retrato do mês";
+  if (!r.apoiador_ativo) return "não";
+  const valor = r.apoio_valor != null ? ` R$ ${r.apoio_valor}` : "";
+  const via = r.apoio_email ? ` (pelo e-mail ${r.apoio_email})` : "";
+  return `sim${valor}${via}`;
+}
+
 /** @pure — tabela em texto, um bloco por pessoa (o relato pode ser longo). */
 export function renderConversaTable(rows: readonly ConversaRow[]): string {
   if (rows.length === 0) return "Ninguém marcou a conversa (com esses filtros).";
   const out = [`${rows.length} pessoa(s) toparam conversar:`, ""];
   for (const r of rows) {
     out.push(`${r.data}  ${r.email}${r.enviou ? "" : "  (não enviou)"}`);
+    out.push(`  nome:         ${r.nome ? `${r.nome} (${r.nome_fonte})` : ""}`);
+    out.push(`  apoiador:     ${apoioLabel(r)}`);
     out.push(`  uso de IA:    ${r.uso_ia}`);
     out.push(`  situação:     ${r.situacao}`);
     out.push(`  área:         ${r.area}`);
@@ -232,7 +317,23 @@ async function main(): Promise<void> {
   } catch (e) {
     process.stderr.write(`[onboarding-form-conversas] ⚠ rascunhos não lidos (${(e as Error).message}): a lista sai só com quem enviou.\n`);
   }
-  const rows = conversaRows(responses, args.filters, drafts);
+  const base = conversaRows(responses, args.filters, drafts);
+  const kit = resolveKitConfig();
+  if (!kit.ok) process.stderr.write(`[onboarding-form-conversas] ⚠ ${kit.reason} Nomes ficam vazios.\n`);
+  let contacts: ApoioContact[] = [];
+  try {
+    contacts = loadContacts(ROOT);
+  } catch (e) {
+    process.stderr.write(`[onboarding-form-conversas] ⚠ contacts.jsonl não lido (${(e as Error).message}): só o e-mail do formulário conta.\n`);
+  }
+  const month = readMonthCacheDetailed(defaultCacheDir("diaria"), competenceMonth());
+  const monthExists = existsSync(resolve(defaultCacheDir("diaria"), `${competenceMonth()}.json`));
+  if (!monthExists || month.corrupted) process.stderr.write(`[onboarding-form-conversas] ⚠ sem retrato de ${competenceMonth()} em data/apoia-se/diaria: apoiador fica "sem retrato".\n`);
+  const rows = await enrichConversaRows(base, {
+    kitFirstName: kit.ok ? async (email) => (await findSubscriberByEmail(email, kit.config))?.first_name ?? null : undefined,
+    contacts,
+    monthStatuses: monthExists && !month.corrupted ? month.cache : null,
+  });
   console.log(args.json ? JSON.stringify(rows, null, 2) : renderConversaTable(rows));
 }
 

@@ -391,6 +391,8 @@ export interface KitSubscriberSummary {
   email_address: string;
   state: "active" | "inactive" | "bounced" | "complained" | "cancelled";
   created_at: string;
+  /** Primeiro nome; `null`/ausente quando o inscrito não tem (#15701). */
+  first_name?: string | null;
   /** Presente só quando `include=tags` é passado. */
   tags?: { id: number; name: string }[];
 }
@@ -429,6 +431,18 @@ export async function listSubscribers(
     end_cursor: null,
     per_page: opts.perPage ?? 500,
   } };
+}
+
+/**
+ * #15701 — o inscrito de um e-mail (qualquer estado), ou `null` se o Kit não o
+ * conhece. `GET /subscribers?email_address=` é o filtro exato da v4; o e-mail
+ * vai codificado e nunca é logado aqui (dado pessoal).
+ */
+export async function findSubscriberByEmail(email: string, config?: KitConfig): Promise<KitSubscriberSummary | null> {
+  const qs = new URLSearchParams({ email_address: email, status: "all" }).toString();
+  const data = await kitFetch<{ subscribers?: KitSubscriberSummary[] } | undefined>(`/subscribers?${qs}`, { config });
+  const want = email.trim().toLowerCase();
+  return (data?.subscribers ?? []).find((s) => s.email_address?.trim().toLowerCase() === want) ?? null;
 }
 
 // ---------------------------------------------------------------------------

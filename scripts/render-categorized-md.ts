@@ -43,6 +43,7 @@ import {
 import { readEiaAnswer } from "./lib/eia-answer.ts";
 import { roundFailureStreak, type OutcomeLike } from "./lib/source-runs.ts";
 import { pluralPtBr, coverageSelPhrase } from "./lib/coverage-words.ts";
+import { apoiaSeUrlForCampaign, APOIO_UTM_CAMPAIGN_INTRO } from "./lib/canonical-urls.ts"; // #15715
 import { parseArgs as parseArgsLib, isMainModule } from "./lib/cli-args.ts";
 import { DESTAQUE_ONLY_FIELD, formatPastPublications, readDestaqueOnlyOrigin } from "./lib/destaque-upgrade.ts"; // #13883
 import { readSourceDownloads, readSourceReadability, type SourceDownloads } from "./lib/diaria/source-readability.ts"; // #13884
@@ -683,7 +684,7 @@ export function formatCoverageLineUnknownTotal(editorSubmissions: number, totalS
     "Olá! Eu sou o [Pixel](https://www.linkedin.com/in/vjpixel/), editor desta newsletter.",
     "Todos os dias, junto com a IA da diar.ia.br, seleciono e resumo as notícias mais importantes para economizar o seu tempo.",
     `Nesta edição, a IA analisou ??? conteúdos (${editorSubmissions} ${enviadosWord} por mim e ??? encontrados automaticamente) e ${selPhrase}.`,
-    "Se este trabalho faz diferença para você, [considere apoiar o projeto](https://apoia.se/diaria).",
+    `Se este trabalho faz diferença para você, [considere apoiar o projeto](${apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_INTRO)}).`,
   ].join("\n\n");
 }
 
