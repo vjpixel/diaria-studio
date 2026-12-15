@@ -74,7 +74,7 @@ import {
   isManualDeBolsoPath,
   classifyManualDeBolsoPath,
   manualDeBolsoKvKey,
-  decodeManualDeBolsoPdf,
+  resolveManualDeBolsoPdfBytes,
   MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY,
   type ManualDeBolsoPath,
 } from "../../../scripts/lib/shared/manual-de-bolso.ts"; // #14545
@@ -494,23 +494,24 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
 
   // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo) e PDF
   // corrompido é 500 (problema nosso), para o monitoramento não confundir os três.
-  let value: string | null;
-  try {
-    value = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, formato));
-  } catch (e) {
-    console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
-    return htmlResponse(manual.renderManualUnavailable(), 503);
-  }
-  if (!value) return htmlResponse(manual.renderManualNotFound(aamm), 404);
-
+  // #14596: o PDF é lido como arrayBuffer e aceita os dois formatos (base64 antigo
+  // e binário novo); o HTML segue texto.
   if (formato === "pdf") {
-    const bytes = decodeManualDeBolsoPdf(value);
+    let raw: ArrayBuffer | null;
+    try {
+      raw = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, formato), "arrayBuffer");
+    } catch (e) {
+      console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
+      return htmlResponse(manual.renderManualUnavailable(), 503);
+    }
+    if (!raw || raw.byteLength === 0) return htmlResponse(manual.renderManualNotFound(aamm), 404);
+    const bytes = resolveManualDeBolsoPdfBytes(raw);
     if (!bytes) {
-      console.error(`[retrospectiva] manual-de-bolso:${aamm}:pdf não decodifica como PDF`);
+      console.error(`[retrospectiva] manual-de-bolso:${aamm}:pdf não é PDF (nem binário, nem base64)`);
       return htmlResponse(manual.renderManualUnavailable(), 500);
     }
-    // `bytes` nasce de `new Uint8Array(n)` em `decodeManualDeBolsoPdf`: o
-    // buffer é exatamente o PDF, e o cast só acerta o tipo do BodyInit.
+    // Nos dois formatos `bytes` cobre o buffer inteiro (o do KV ou o de
+    // `new Uint8Array(n)`): o cast só acerta o tipo do BodyInit.
     return new Response(bytes.buffer as ArrayBuffer, {
       status: 200,
       headers: {
@@ -520,6 +521,15 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
       },
     });
   }
+  // 404 só para chave AUSENTE; erro de leitura é 503 (tentar de novo).
+  let value: string | null;
+  try {
+    value = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, formato));
+  } catch (e) {
+    console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
+    return htmlResponse(manual.renderManualUnavailable(), 503);
+  }
+  if (!value) return htmlResponse(manual.renderManualNotFound(aamm), 404);
   const credencial: manual.ManualPdfCredencial =
     identity.via === "token" ? { via: "token", token: identity.token } : { via: "email", email: normalized };
   return htmlResponse(manual.injectManualPdfLink(value, aamm, credencial));

@@ -7,7 +7,7 @@
  * 01/12/2026: o guia fica atrás do gate de apoio, como a Retrospectiva, e não
  * mais no Drive por link). Grava no KV `ARTICLES`, nesta ordem:
  *
- *   - `manual-de-bolso:AAMM:pdf`  → o PDF, em base64
+ *   - `manual-de-bolso:AAMM:pdf`  → o PDF, em base64 (default) ou binário (`--pdf-binario`, #14596)
  *   - `manual-de-bolso:AAMM`      → o HTML do guia (o mesmo da produção)
  *
  * O PDF sobe ANTES: o HTML servido já traz o link do PDF, e um upload de PDF
@@ -35,6 +35,12 @@
  * Problema = exit 2, nada publicado. Regra:
  * `context/selo-plano-gratuito.md`.
  *
+ * `--pdf-binario` (#14596, opt-in): grava o PDF em bytes, sem base64, e confere
+ * por releitura binária. O default segue base64 de propósito: o Worker antigo só
+ * lê base64 e serviria 500 para um PDF binário. Ordem de rollout: merge, deploy
+ * do Worker `retrospectiva` que lê os dois formatos (workflow deploy-*.yml, pelo
+ * push no master), e só então republicar com `--pdf-binario`.
+ *
  * `--check` (read-only) sai 0 com as duas chaves presentes, 1 com alguma ausente.
  *
  * Exit: 0 ok (dry-run ou push conferido) · 1 erro de execução/releitura
@@ -45,7 +51,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { uploadTextToWorkerKV, getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
   manualDeBolsoKvKey,
@@ -85,7 +91,10 @@ export function pickManualDeBolsoFiles(fileNames: readonly string[]): { html: st
 
 export interface ManualDeBolsoUpload {
   key: string;
+  /** Texto gravado (HTML ou PDF em base64). Vazio quando `bytes` está presente. */
   value: string;
+  /** #14596: PDF gravado em binário (`--pdf-binario`). Ausente = grava `value` como texto. */
+  bytes?: Uint8Array;
   contentType: string;
   /** Tamanho do arquivo de origem, em bytes (para o log). */
   sourceBytes: number;
@@ -98,7 +107,12 @@ export interface ManualDeBolsoUpload {
  *
  * @pure
  */
-export function planManualDeBolsoUpload(aamm: string, html: string, pdf: Uint8Array): ManualDeBolsoUpload[] {
+export function planManualDeBolsoUpload(
+  aamm: string,
+  html: string,
+  pdf: Uint8Array,
+  opts: { pdfBinario?: boolean } = {},
+): ManualDeBolsoUpload[] {
   if (!parseManualDeBolsoAamm(aamm)) {
     throw new ManualDeBolsoInputError(`--aamm inválido: "${aamm}" (esperado AAMM, ex. 2612)`);
   }
@@ -113,8 +127,9 @@ export function planManualDeBolsoUpload(aamm: string, html: string, pdf: Uint8Ar
   return [
     {
       key: manualDeBolsoKvKey(aamm, "pdf"),
-      value: Buffer.from(pdf).toString("base64"),
-      contentType: "text/plain; charset=utf-8",
+      ...(opts.pdfBinario
+        ? { value: "", bytes: pdf, contentType: "application/octet-stream" }
+        : { value: Buffer.from(pdf).toString("base64"), contentType: "text/plain; charset=utf-8" }),
       sourceBytes: pdf.byteLength,
     },
     {
@@ -232,6 +247,9 @@ export interface PublishManualDeBolsoDeps {
   namespaceId: () => string;
   upload: (value: string, key: string, cfg: { kvNamespaceId: string; contentType: string }) => Promise<void>;
   read: (key: string, cfg: { kvNamespaceId: string }) => Promise<string | null>;
+  /** #14596: escrita/releitura binárias do PDF (`--pdf-binario`). */
+  uploadBinary: (bytes: Uint8Array, key: string, cfg: { kvNamespaceId: string }) => Promise<void>;
+  readBinary: (key: string, cfg: { kvNamespaceId: string }) => Promise<Uint8Array | null>;
   /** GET da página da fonte oficial de cada selo (#14538). Ausente = `defaultFetchSourceHtml`. */
   fetchSourceHtml?: FetchSourceHtml;
   /** stderr */
@@ -251,6 +269,8 @@ export function defaultPublishManualDeBolsoDeps(): PublishManualDeBolsoDeps {
     namespaceId: () => readRetrospectivaNamespaceId("ARTICLES"),
     upload: (value, key, cfg) => uploadTextToWorkerKV(value, key, cfg),
     read: (key, cfg) => getTextFromWorkerKV(key, cfg),
+    uploadBinary: (bytes, key, cfg) => putBinaryToWorkerKV(key, bytes, cfg),
+    readBinary: (key, cfg) => getBinaryFromWorkerKV(key, cfg),
     log: (msg) => console.error(`${LOG} ${msg}`),
     out: (line) => console.log(line),
   };
@@ -300,7 +320,8 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   const mdName = pickManualDeBolsoMarkdown(fileNames);
   const html = deps.readText(join(dir, files.html));
   const pdf = deps.readBytes(join(dir, files.pdf));
-  const uploads = planManualDeBolsoUpload(aamm, html, pdf);
+  const pdfBinario = hasFlag(argv, "pdf-binario");
+  const uploads = planManualDeBolsoUpload(aamm, html, pdf, { pdfBinario });
 
   // Selo "Plano gratuito" (#14538): recusa antes de qualquer gravação, também no dry-run.
   const selo = await checkManualDeBolsoSelos(
@@ -316,7 +337,10 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   }
 
   for (const u of uploads) {
-    deps.log(`${u.key} ← ${u.sourceBytes} bytes (${u.value.length} no KV)`);
+    deps.log(`${u.key} ← ${u.sourceBytes} bytes (${u.bytes ? "binário" : `${u.value.length} chars`} no KV)`);
+  }
+  if (pdfBinario) {
+    deps.log("PDF em BINÁRIO (--pdf-binario): só vale com o Worker retrospectiva que lê os dois formatos já no ar (#14596).");
   }
   deps.log(`URL: ${manualDeBolsoUrl(aamm)} (PDF: ${manualDeBolsoUrl(aamm, "pdf")})`);
 
@@ -328,19 +352,25 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   deps.loadEnv();
   const kvNamespaceId = deps.namespaceId();
   for (const u of uploads) {
-    await deps.upload(u.value, u.key, { kvNamespaceId, contentType: u.contentType });
+    if (u.bytes) await deps.uploadBinary(u.bytes, u.key, { kvNamespaceId });
+    else await deps.upload(u.value, u.key, { kvNamespaceId, contentType: u.contentType });
   }
   // Releitura: o 2xx do upload não prova o que ficou gravado.
   const divergentes: string[] = [];
   for (const u of uploads) {
-    let lido: string | null;
     try {
-      lido = await deps.read(u.key, { kvNamespaceId });
+      if (u.bytes) {
+        const lido = await deps.readBinary(u.key, { kvNamespaceId });
+        if (lido === null || !Buffer.from(lido).equals(Buffer.from(u.bytes))) {
+          divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.byteLength} bytes`}, enviado ${u.bytes.byteLength})`);
+        }
+      } else {
+        const lido = await deps.read(u.key, { kvNamespaceId });
+        if (lido !== u.value) divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.length} chars`})`);
+      }
     } catch (e) {
       divergentes.push(`${u.key} (releitura falhou: ${(e as Error).message})`);
-      continue;
     }
-    if (lido !== u.value) divergentes.push(`${u.key} (lido ${lido === null ? "ausente" : `${lido.length} chars`})`);
   }
   if (divergentes.length > 0) {
     deps.log(`ERRO: releitura do KV não bate com o enviado: ${divergentes.join("; ")}`);
