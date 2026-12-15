@@ -97,11 +97,17 @@
  *
  * Valores válidos (fonte: `MOTIVO_LABEL` em `issue-route.ts`):
  *
- *   --track bloqueada:     conta-de-terceiro, plataforma, kit, execucao,
+ *   --track bloqueada:     conta-de-terceiro (qualquer plataforma ou conta de
+ *                          terceiro: `external-blocker`), beehiiv (só a
+ *                          Beehiiv: label `beehiiv`), kit, execucao,
  *                          not-this-week, next-month (#6272 — as duas
  *                          últimas gravam automaticamente um marcador
  *                          `aguardando-ate:` D+7/D+30, ver docstring de
  *                          `VAGUE_DEFERRAL_AUTO_DEFER_DAYS` em `issue-route.ts`)
+ *
+ * `--motivo plataforma` foi aposentado (#15657): aplicava `beehiiv` a qualquer
+ * plataforma. Hoje é recusado com a mensagem que aponta `beehiiv` ou
+ * `conta-de-terceiro` (`RETIRED_MOTIVOS` em `issue-route.ts`).
  *   --track develop:        claude-dir (#11255 — fix escreve em `.claude/`,
  *                          negado no overnight agendado; sem --motivo,
  *                          aplica `develop-track`)
@@ -238,7 +244,7 @@ import {
   diffRouteLabelPlan,
   formatRouteIssueMarker,
   labelsForNewIssue,
-  MOTIVO_LABEL,
+  motivoValidationError,
   planRouteLabels,
   parseRouteIssueMarkerAtStart,
   ROUTE_TRACKS,
@@ -546,9 +552,8 @@ export function routeIssue(options: RouteIssueOptions): RouteIssueResult {
   }
 
   // Validation antés da I/O: --motivo explícito, e --until só com agendada.
-  if (options.motivo && !(options.motivo in MOTIVO_LABEL)) {
-    return failResult(`--motivo desconhecido: "${options.motivo}". Válidos: ${Object.keys(MOTIVO_LABEL).join(", ")}`);
-  }
+  const motivoError = motivoValidationError(options.motivo);
+  if (motivoError) return failResult(motivoError);
   if (track === "agendada" && !until) {
     return failResult(`--track agendada exige --until AAAA-MM-DD (sem data não há como produzir esse vereditado).`);
   }
@@ -1151,9 +1156,8 @@ export interface ForCreateResult {
  * ausente compõe com `scripts/lib/alarm-issues.ts` separadamente).
  */
 export function routeIssueForCreate(options: ForCreateOptions): ForCreateResult {
-  if (options.motivo && !(options.motivo in MOTIVO_LABEL)) {
-    return { ok: false, labels: [], body: options.body ?? "", error: `--motivo desconhecido: "${options.motivo}". Válidos: ${Object.keys(MOTIVO_LABEL).join(", ")}` };
-  }
+  const motivoError = motivoValidationError(options.motivo);
+  if (motivoError) return { ok: false, labels: [], body: options.body ?? "", error: motivoError };
   if (options.track === "agendada" && !options.until) {
     return { ok: false, labels: [], body: options.body ?? "", error: `--track agendada exige --until AAAA-MM-DD.` };
   }
@@ -1259,9 +1263,8 @@ export function parseArgs(argv: string[]): RouteIssueOptions | { error: string }
   if (!track || !(ROUTE_TRACKS as string[]).includes(track)) {
     return { error: `--track é obrigatório, um de: ${ROUTE_TRACKS.join(", ")}` };
   }
-  if (motivo && !(motivo in MOTIVO_LABEL)) {
-    return { error: `--motivo desconhecido: "${motivo}". Válidos: ${Object.keys(MOTIVO_LABEL).join(", ")}` };
-  }
+  const motivoError = motivoValidationError(motivo);
+  if (motivoError) return { error: motivoError };
   let dependsOn: number | undefined;
   if (raw.dependsOn !== undefined) {
     dependsOn = Number(raw.dependsOn.replace(/^#/, ""));
