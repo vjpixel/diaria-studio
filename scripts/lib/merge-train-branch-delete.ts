@@ -24,9 +24,45 @@ export function trainClosedComment(trainPrNumber: number, commitTitle: string): 
   return `${TRAIN_CLOSED_MARKER} — PR-trem #${trainPrNumber}, commit squash \`${commitTitle}\`.`;
 }
 
-/** O corpo de um comentário é o do fechamento por lote do trem? */
-export function isTrainClosedComment(body: string): boolean {
-  return body.includes(TRAIN_CLOSED_MARKER);
+/**
+ * O comentário é o do fechamento por lote do trem? O repo é público: qualquer
+ * conta comenta, então a marca só vale (a) no INÍCIO do corpo (após trim) e
+ * (b) de um autor da lista `allowedAuthors` (a conta que roda o trem). Sem
+ * autor conhecido ou lista vazia, nunca vale (fail-closed).
+ */
+export function isTrainClosedComment(body: string, author: string | undefined, allowedAuthors: readonly string[]): boolean {
+  if (!author || allowedAuthors.length === 0) return false;
+  if (!allowedAuthors.some((a) => a.toLowerCase() === author.toLowerCase())) return false;
+  return body.trim().startsWith(TRAIN_CLOSED_MARKER);
+}
+
+/** Número do PR-trem citado no comentário de fechamento ("PR-trem #N"). */
+export function parseTrainPrNumber(body: string): number | undefined {
+  const m = /PR-trem #(\d+)/.exec(body);
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * O commit `unitSha` já está contido em `containerSha` (ancestral ou igual)?
+ * Pela API de compare do GitHub (não precisa do objeto local). `ok: false`
+ * com `reason` quando não deu para verificar: o chamador MANTÉM a branch.
+ */
+export function isShaContainedViaCompare(
+  runner: Pick<TrainRunner, "exec">,
+  unitSha: string,
+  containerSha: string,
+): { ok: boolean; reason?: string } {
+  const res = runner.exec("gh", ["api", `repos/{owner}/{repo}/compare/${unitSha}...${containerSha}`]);
+  if (!res.ok) return { ok: false, reason: `compare ${unitSha.slice(0, 12)}...${containerSha.slice(0, 12)} falhou: ${res.stderr.trim() || "sem saída"}` };
+  let status = "";
+  try {
+    const parsed = JSON.parse(res.stdout) as { status?: unknown };
+    status = typeof parsed.status === "string" ? parsed.status : "";
+  } catch {
+    return { ok: false, reason: `compare ${unitSha.slice(0, 12)}...${containerSha.slice(0, 12)}: JSON malformado` };
+  }
+  if (status === "ahead" || status === "identical") return { ok: true };
+  return { ok: false, reason: `commit ${unitSha.slice(0, 12)} não é ancestral de ${containerSha.slice(0, 12)} (compare: ${status || "vazio"})` };
 }
 
 /** Branches que nenhuma limpeza apaga, em qualquer fluxo. */
@@ -53,12 +89,19 @@ export interface TrainBranchDeleteResult {
  * `deleted: false` com o motivo. A deleção usa `--force-with-lease` com o SHA
  * lido da PR, então um push concorrente na branch faz o git recusar.
  *
+ * O lease sozinho NÃO basta: ele usa o `headRefOid` lido NA HORA do fechamento,
+ * e um push entre a integração e o `gh pr close` passaria no lease e apagaria
+ * commit que nunca entrou no master. Por isso `integratedSha` (o SHA que o
+ * trem de fato integrou, `FETCH_HEAD`) é OBRIGATÓRIO e tem de ser igual ao
+ * `headRefOid`; e, com `trainHeadSha`, o commit tem de ser ancestral do head
+ * do PR-trem (compare da API). Sem `integratedSha`, preserva.
+ *
  * Nunca lança nem derruba o trem: o merge já aconteceu quando isto roda.
  */
 export function deleteTrainUnitBranch(
   runner: TrainRunner,
   prNumber: number,
-  opts: { protectedBranches?: readonly string[] } = {},
+  opts: { protectedBranches?: readonly string[]; integratedSha?: string; trainHeadSha?: string } = {},
 ): TrainBranchDeleteResult {
   const view = runner.exec("gh", ["pr", "view", String(prNumber), "--json", "headRefName,headRefOid,state,isCrossRepository"]);
   if (!view.ok) return { deleted: false, reason: `gh pr view falhou pro PR #${prNumber}: ${view.stderr.trim() || "sem saída"}` };
@@ -74,6 +117,16 @@ export function deleteTrainUnitBranch(
   if (info.isCrossRepository !== false) return { deleted: false, reason: `PR #${prNumber} vem de fork ou o campo não veio, branch preservada` };
   if (!/^[0-9a-f]{40}$/.test(sha)) return { deleted: false, reason: `PR #${prNumber}: headRefOid ilegível, branch preservada` };
   if (isNeverDeleteBranch(branch, opts.protectedBranches ?? [])) return { deleted: false, reason: `branch "${branch}" é protegida/padrão, preservada` };
+  if (!opts.integratedSha || !/^[0-9a-f]{40}$/.test(opts.integratedSha)) {
+    return { deleted: false, reason: `PR #${prNumber}: SHA integrado pelo trem desconhecido, branch "${branch}" preservada` };
+  }
+  if (opts.integratedSha !== sha) {
+    return { deleted: false, reason: `PR #${prNumber}: a branch andou depois da integração (integrado ${opts.integratedSha.slice(0, 12)}, atual ${sha.slice(0, 12)}), branch "${branch}" preservada` };
+  }
+  if (opts.trainHeadSha) {
+    const anc = isShaContainedViaCompare(runner, sha, opts.trainHeadSha);
+    if (!anc.ok) return { deleted: false, reason: `PR #${prNumber}: ${anc.reason}, branch "${branch}" preservada` };
+  }
 
   const open = runner.exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "number", "--limit", "1"]);
   if (!open.ok) return { deleted: false, reason: `não consegui conferir PR aberta em "${branch}": ${open.stderr.trim() || "sem saída"}` };

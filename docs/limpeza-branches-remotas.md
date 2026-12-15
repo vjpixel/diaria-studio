@@ -11,9 +11,13 @@ Três peças, na ordem em que o editor as aciona:
    original de uma unidade como incluída no PR-trem, apaga também a branch dela
    (`deleteTrainUnitBranch`, `scripts/lib/merge-train-branch-delete.ts`).
    Best-effort e fail-closed: só apaga com a PR `CLOSED`, do próprio repo, sem
-   outra PR aberta no mesmo nome, fora das branches protegidas, e com
-   `--force-with-lease` no SHA da PR (push concorrente faz o git recusar).
-   Falha vira aviso do trem, nunca derruba o merge.
+   outra PR aberta no mesmo nome, fora das branches protegidas, com o comentário
+   de fechamento gravado, e com `--force-with-lease` no SHA da PR. O lease sozinho
+   não basta (usa o head lido no fechamento): o trem registra o SHA de
+   `FETCH_HEAD` que integrou de cada PR e só apaga se o head relido for IGUAL a
+   ele e ancestral do head do PR-trem (compare da API). Unidade que andou depois
+   da integração, SHA não registrado ou compare não verificável: a branch fica e
+   o motivo vai nos avisos do lote (`detail` do relatório), não só no log.
 2. **Limpeza única do acumulado:** `scripts/cleanup-merged-branches.ts`.
 3. **`delete_branch_on_merge` no GitHub:** resolve as próximas mergeadas fora do
    trem (merge solo, merge manual).
@@ -51,7 +55,24 @@ do #4706: pode ser o único registro de um trabalho suspenso).
 
 Branches antigas do trem: a PR original fechada leva o comentário "Mergeado via
 trem de merge (#6300) — PR-trem #N ...". Esse texto (`TRAIN_CLOSED_MARKER`) é a
-marca que torna a branch candidata. `--no-train-closed` as devolve ao relatório.
+marca que torna a branch candidata, com duas condições (repo público, qualquer
+conta comenta):
+
+- o comentário é da conta do trem (padrão: a conta autenticada no `gh`;
+  `--train-author a,b` troca) e a marca está no INÍCIO do corpo. Sem conta
+  conhecida, a categoria fica desligada;
+- ancestralidade: o tip da branch tem de ser ancestral do head do PR-trem `#N`
+  citado no comentário (compare da API). O `headRefOid` da PR fechada pode ter
+  andado entre a integração e o `gh pr close` (ex.: um fixer), então só "o tip
+  é o head da PR" não prova que o commit entrou no master. Sem a prova (PR-trem
+  ilegível, compare falhou, não ancestral) a branch fica, categoria
+  `train-unverified` no relatório.
+
+`isCrossRepository` ausente na PR conta como fork (não apaga). O `git push` em
+lote é `--atomic`; se falhar, a retentativa é branch a branch e "remote ref does
+not exist" vale como já apagada.
+
+`--no-train-closed` devolve a categoria ao relatório.
 
 Prefixos cobertos por padrão: `overnight/`, `continuo/`, `develop/`, `fix/`,
 `site/`, `site-publish/`, `feat/`, `chore/` (`--prefix a/,b/` troca a lista).

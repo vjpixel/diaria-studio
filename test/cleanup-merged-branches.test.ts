@@ -13,6 +13,9 @@ import {
   parseLsRemoteHeadsWithSha,
   classifyBranches,
   fetchPrRecords,
+  fetchCurrentLogin,
+  verifyTrainClosedDecisions,
+  type Decision,
   fetchProtectedBranches,
   deleteInBatches,
   buildPushDeleteArgs,
@@ -46,7 +49,7 @@ test("prefixos padrão cobrem os 8 usados pelo repo (#15729)", () => {
 
 const br = (name: string, c: string): RemoteBranch => ({ name, sha: sha(c) });
 const pr = (n: number, state: PrRecord["state"], head: string, c: string, extra: Partial<PrRecord> = {}): PrRecord => ({
-  number: n, state, headRefName: head, headRefOid: sha(c), ...extra,
+  number: n, state, headRefName: head, headRefOid: sha(c), isCrossRepository: false, ...extra,
 });
 
 test("PR mergeada com tip igual ao head da PR é apagada (squash: ancestralidade não entra)", () => {
@@ -129,15 +132,16 @@ test("fetchPrRecords: UMA consulta de todas as PRs + UMA das fechadas, não uma 
         ]);
       }
       return JSON.stringify([
-        { number: 2, comments: [{ body: trainClosedComment(99, "trem(#6300): lote") }] },
-        { number: 3, comments: [{ body: "fechando por duplicata" }] },
+        { number: 2, comments: [{ body: trainClosedComment(99, "trem(#6300): lote"), author: { login: "vjpixel" } }] },
+        { number: 3, comments: [{ body: "fechando por duplicata", author: { login: "vjpixel" } }] },
       ]);
     },
   };
-  const recs = fetchPrRecords(runner, 1000);
+  const recs = fetchPrRecords(runner, 1000, ["vjpixel"]);
   assert.equal(calls.length, 2, "2 chamadas no total, independente do número de branches");
   assert.ok(calls[0].includes("--limit") && calls[0].includes("1000"));
   assert.equal(recs.find((r) => r.number === 2)?.trainClosed, true);
+  assert.equal(recs.find((r) => r.number === 2)?.trainPr, 99, "número do PR-trem extraído do comentário");
   assert.equal(recs.find((r) => r.number === 3)?.trainClosed, false);
   assert.equal(recs.find((r) => r.number === 1)?.trainClosed, false);
 });
@@ -190,6 +194,7 @@ test("buildPushDeleteArgs: lease no SHA lido por ref e refspec de deleção", ()
   const args = buildPushDeleteArgs([{ branch: "fix/a", sha: sha("1") }, { branch: "develop/b", sha: sha("2") }]);
   assert.deepEqual(args, [
     "push",
+    "--atomic",
     `--force-with-lease=refs/heads/fix/a:${sha("1")}`,
     `--force-with-lease=refs/heads/develop/b:${sha("2")}`,
     "origin",
@@ -203,4 +208,107 @@ test("dry-run é o padrão: sem --push o script não importa nenhum executor de 
   const src = readFileSync(new URL("../scripts/cleanup-merged-branches.ts", import.meta.url), "utf8");
   assert.match(src, /const push = flags\.has\("push"\)/);
   assert.match(src, /if \(!push\) \{[\s\S]*?return;\s*\}[\s\S]*?deleteInBatches\(/, "o return do dry-run vem antes da deleção");
+});
+
+// ── #15729: autor do comentário, ancestralidade, atomic, fail-closed ──
+
+test("fetchPrRecords: comentário de TERCEIRO com a marca (repo público) não conta, nem sem conta do trem conhecida", () => {
+  const mk = (author: string | undefined, body: string): GhRunner => ({
+    gh(args) {
+      if (args.includes("all")) return JSON.stringify([pr(2, "CLOSED", "fix/b", "b")]);
+      return JSON.stringify([{ number: 2, comments: [{ body, author: author ? { login: author } : undefined }] }]);
+    },
+  });
+  const forged = trainClosedComment(99, "t");
+  assert.equal(fetchPrRecords(mk("intruso", forged), 1000, ["vjpixel"])[0].trainClosed, false);
+  assert.equal(fetchPrRecords(mk(undefined, forged), 1000, ["vjpixel"])[0].trainClosed, false);
+  assert.equal(fetchPrRecords(mk("vjpixel", forged), 1000, [])[0].trainClosed, false, "sem lista de autores, nada vale");
+  assert.equal(fetchPrRecords(mk("vjpixel", `citando: ${forged}`), 1000, ["vjpixel"])[0].trainClosed, false, "marca fora do início");
+  assert.equal(fetchPrRecords(mk("vjpixel", forged), 1000, ["vjpixel"])[0].trainClosed, true);
+});
+
+test("fetchCurrentLogin: lê o login do gh e lança se vazio", () => {
+  assert.equal(fetchCurrentLogin({ gh: () => "vjpixel\n" }), "vjpixel");
+  assert.throws(() => fetchCurrentLogin({ gh: () => "  " }), /vazio/);
+});
+
+test("isCrossRepository ausente é fail-closed também na classificação: a PR não conta", () => {
+  const noField = { number: 1, state: "MERGED", headRefName: "fix/y", headRefOid: sha("a") } as PrRecord;
+  assert.equal(classifyBranches([br("fix/y", "a")], [noField])[0].category, "no-pr");
+});
+
+const trainDecision = (): { decisions: Decision[]; prs: PrRecord[] } => {
+  const prs = [pr(7, "CLOSED", "continuo/fix-7-x", "a", { trainClosed: true, trainPr: 99 })];
+  return { prs, decisions: classifyBranches([br("continuo/fix-7-x", "a")], prs) };
+};
+
+test("verifyTrainClosedDecisions: tip ancestral do head do PR-trem mantém a decisão de apagar", () => {
+  const { decisions, prs } = trainDecision();
+  const calls: string[][] = [];
+  const out = verifyTrainClosedDecisions(decisions, prs, {
+    gh(args) {
+      calls.push(args);
+      return args[0] === "pr" ? JSON.stringify({ headRefOid: sha("9") }) : JSON.stringify({ status: "ahead" });
+    },
+  });
+  assert.deepEqual([out[0].action, out[0].category], ["delete", "train-closed"]);
+  assert.ok(calls.some((c) => c[0] === "api" && c[1].includes(`compare/${sha("a")}...${sha("9")}`)));
+});
+
+test("verifyTrainClosedDecisions: unidade andou entre a integração e o fechamento (não ancestral): branch MANTIDA", () => {
+  const { decisions, prs } = trainDecision();
+  const out = verifyTrainClosedDecisions(decisions, prs, {
+    gh: (args) => (args[0] === "pr" ? JSON.stringify({ headRefOid: sha("9") }) : JSON.stringify({ status: "diverged" })),
+  });
+  assert.deepEqual([out[0].action, out[0].category], ["keep", "train-unverified"]);
+  assert.match(out[0].reason, /não é ancestral/);
+});
+
+test("verifyTrainClosedDecisions: não verificável (sem PR-trem no comentário, head ilegível, compare falha, JSON ruim): MANTIDA", () => {
+  const base = trainDecision();
+  const noTrain = verifyTrainClosedDecisions(base.decisions, [{ ...base.prs[0], trainPr: undefined }], { gh: () => "{}" });
+  assert.equal(noTrain[0].action, "keep");
+  for (const gh of [
+    (args: string[]) => { if (args[0] === "pr") throw new Error("rede"); return "{}"; },
+    (args: string[]) => (args[0] === "pr" ? JSON.stringify({ headRefOid: "curto" }) : "{}"),
+    (args: string[]) => { if (args[0] === "api") throw new Error("404"); return JSON.stringify({ headRefOid: sha("9") }); },
+    (args: string[]) => (args[0] === "api" ? "não é json" : JSON.stringify({ headRefOid: sha("9") })),
+  ]) {
+    const out = verifyTrainClosedDecisions(base.decisions, base.prs, { gh });
+    assert.deepEqual([out[0].action, out[0].category], ["keep", "train-unverified"]);
+  }
+});
+
+test("verifyTrainClosedDecisions: não toca mergeadas nem as já mantidas, e busca cada PR-trem uma vez", () => {
+  const prs = [
+    pr(1, "MERGED", "fix/m", "a"),
+    pr(7, "CLOSED", "fix/t1", "b", { trainClosed: true, trainPr: 99 }),
+    pr(8, "CLOSED", "fix/t2", "c", { trainClosed: true, trainPr: 99 }),
+  ];
+  const ds = classifyBranches([br("fix/m", "a"), br("fix/t1", "b"), br("fix/t2", "c")], prs);
+  let views = 0;
+  const out = verifyTrainClosedDecisions(ds, prs, {
+    gh(args) {
+      if (args[0] === "pr") { views++; return JSON.stringify({ headRefOid: sha("9") }); }
+      return JSON.stringify({ status: "identical" });
+    },
+  });
+  assert.equal(views, 1, "head do PR-trem 99 em cache");
+  assert.deepEqual(out.map((d) => d.category), ["merged", "train-closed", "train-closed"]);
+});
+
+test("deleteInBatches: ref que já não existe na retentativa conta como já apagada, não como falha", async () => {
+  const rep = await deleteInBatches(
+    items(3),
+    {
+      pushDelete: (it) =>
+        it.length > 1 ? { ok: false, error: "error: unable to delete 'fix/b1': remote ref does not exist" }
+          : it[0].branch === "fix/b1" ? { ok: false, error: "error: unable to delete 'fix/b1': remote ref does not exist" }
+          : { ok: true },
+      sleep: async () => {},
+    },
+    { batchSize: 10, pauseMs: 0 },
+  );
+  assert.deepEqual(rep.deleted, ["fix/b0", "fix/b1", "fix/b2"]);
+  assert.equal(rep.failed.length, 0);
 });

@@ -16,8 +16,12 @@
  *     remoto é exatamente o `headRefOid` dessa PR (commit novo depois do
  *     merge = trabalho não mergeado, preservado);
  *   - branch cuja PR foi FECHADA pelo trem de merge como incluída no lote
- *     (comentário com o marcador de `merge-train-branch-delete.ts`), mesmo
- *     critério de tip. `--no-train-closed` desliga esta categoria.
+ *     (comentário com o marcador de `merge-train-branch-delete.ts`, gravado pela
+ *     conta do trem e no INÍCIO do corpo; padrão: a conta autenticada no gh,
+ *     ou `--train-author`), mesmo critério de tip, MAIS a prova de que esse tip
+ *     é ancestral do head do PR-trem citado no comentário (compare da API). Sem
+ *     a prova, a branch fica (categoria `train-unverified`). `--no-train-closed`
+ *     desliga esta categoria.
  *
  * O que NUNCA é apagado: branch com PR aberta (mesmo reaproveitando o nome de
  * uma PR antiga mergeada), `master`/`main`, a branch padrão e as protegidas
@@ -33,7 +37,7 @@
  *
  * Uso:
  *   npx tsx scripts/cleanup-merged-branches.ts [--push] [--root DIR]
- *     [--prefix overnight/,develop/,...] [--no-train-closed]
+ *     [--prefix overnight/,develop/,...] [--no-train-closed] [--train-author LOGIN[,LOGIN]]
  *     [--max-delete N] [--batch-size N] [--pause-ms N] [--pr-limit N]
  *     [--report-file CAMINHO.json] [--list N]
  */
@@ -42,7 +46,7 @@ import { writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { isNeverDeleteBranch, isTrainClosedComment } from "./lib/merge-train-branch-delete.ts";
+import { isNeverDeleteBranch, isTrainClosedComment, parseTrainPrNumber } from "./lib/merge-train-branch-delete.ts";
 
 export const DEFAULT_PREFIXES = ["overnight/", "continuo/", "develop/", "fix/", "site/", "site-publish/", "feat/", "chore/"];
 export const DEFAULT_MAX_DELETE = 500;
@@ -63,11 +67,14 @@ export interface PrRecord {
   isCrossRepository?: boolean;
   /** PR fechada pelo trem de merge como incluída no lote (comentário com o marcador). */
   trainClosed?: boolean;
+  /** Número do PR-trem citado no comentário-marcador (para a prova de ancestralidade). */
+  trainPr?: number;
 }
 
 export type Category =
   | "merged"
   | "train-closed"
+  | "train-unverified"
   | "open"
   | "protected"
   | "moved-after-pr"
@@ -119,7 +126,8 @@ export function classifyBranches(
   const includeTrain = opts.includeTrainClosed !== false;
   const byHead = new Map<string, PrRecord[]>();
   for (const pr of prs) {
-    if (pr.isCrossRepository) continue;
+    // Fail-closed (#15729): fork OU campo ausente não conta como PR do repo.
+    if (pr.isCrossRepository !== false) continue;
     const list = byHead.get(pr.headRefName);
     if (list) list.push(pr);
     else byHead.set(pr.headRefName, [pr]);
@@ -168,7 +176,11 @@ export interface GhRunner {
  * chegar no limite (possível truncamento: apagar com lista incompleta
  * mandaria branch de PR aberta para a categoria "sem PR").
  */
-export function fetchPrRecords(runner: GhRunner, limit: number = DEFAULT_PR_LIMIT): PrRecord[] {
+export function fetchPrRecords(
+  runner: GhRunner,
+  limit: number = DEFAULT_PR_LIMIT,
+  trainAuthors: readonly string[] = [],
+): PrRecord[] {
   const raw = JSON.parse(
     runner.gh(["pr", "list", "--state", "all", "--limit", String(limit), "--json", "number,state,headRefName,headRefOid,isCrossRepository"]),
   ) as PrRecord[];
@@ -176,13 +188,67 @@ export function fetchPrRecords(runner: GhRunner, limit: number = DEFAULT_PR_LIMI
   if (raw.length >= limit) throw new Error(`gh pr list devolveu ${raw.length} PRs, o limite (${limit}): lista possivelmente truncada, suba --pr-limit`);
   const closedRaw = JSON.parse(
     runner.gh(["pr", "list", "--state", "closed", "--limit", String(limit), "--json", "number,comments"]),
-  ) as { number: number; comments?: { body?: string }[] }[];
+  ) as { number: number; comments?: { body?: string; author?: { login?: string } }[] }[];
   if (!Array.isArray(closedRaw)) throw new Error("gh pr list --state closed: payload inesperado");
-  const train = new Set<number>();
+  // Repo público: só vale comentário da conta do trem, com a marca no início.
+  const train = new Map<number, number | undefined>();
   for (const c of closedRaw) {
-    if ((c.comments ?? []).some((cm) => typeof cm.body === "string" && isTrainClosedComment(cm.body))) train.add(c.number);
+    const hit = (c.comments ?? []).find(
+      (cm) => typeof cm.body === "string" && isTrainClosedComment(cm.body, cm.author?.login, trainAuthors),
+    );
+    if (hit) train.set(c.number, parseTrainPrNumber(hit.body as string));
   }
-  return raw.map((p) => ({ ...p, trainClosed: p.state === "CLOSED" && train.has(p.number) }));
+  return raw.map((p) => ({ ...p, trainClosed: p.state === "CLOSED" && train.has(p.number), trainPr: train.get(p.number) }));
+}
+
+/** Login da conta autenticada no `gh` (a que roda o trem). Lança em falha. */
+export function fetchCurrentLogin(runner: GhRunner): string {
+  const login = runner.gh(["api", "user", "--jq", ".login"]).trim();
+  if (!login) throw new Error("gh api user devolveu login vazio");
+  return login;
+}
+
+/**
+ * Prova de ancestralidade da categoria `train-closed` (#15729): o tip da branch
+ * da unidade tem de estar contido no head do PR-trem citado no comentário
+ * (compare da API). O `headRefOid` da PR fechada pode ter andado entre a
+ * integração e o `gh pr close`; sem esta prova, a branch pode ter commit que
+ * nunca entrou no master. Qualquer dúvida (PR-trem ilegível, compare falhou,
+ * não ancestral) MANTÉM a branch.
+ */
+export function verifyTrainClosedDecisions(
+  decisions: readonly Decision[],
+  prs: readonly PrRecord[],
+  runner: GhRunner,
+): Decision[] {
+  const trainHeads = new Map<number, string | null>();
+  const trainHeadOf = (n: number): string | null => {
+    if (trainHeads.has(n)) return trainHeads.get(n) ?? null;
+    let sha: string | null = null;
+    try {
+      const v = JSON.parse(runner.gh(["pr", "view", String(n), "--json", "headRefOid"])) as { headRefOid?: unknown };
+      if (typeof v.headRefOid === "string" && /^[0-9a-f]{40}$/.test(v.headRefOid)) sha = v.headRefOid;
+    } catch {
+      sha = null;
+    }
+    trainHeads.set(n, sha);
+    return sha;
+  };
+  const keep = (d: Decision, reason: string): Decision => ({ ...d, action: "keep", category: "train-unverified", reason });
+  return decisions.map((d) => {
+    if (d.action !== "delete" || d.category !== "train-closed") return d;
+    const pr = prs.find((p) => p.headRefName === d.branch && p.state === "CLOSED" && p.trainClosed && p.headRefOid === d.sha);
+    if (!pr?.trainPr) return keep(d, "comentário do trem sem número de PR-trem legível: ancestralidade não verificável");
+    const head = trainHeadOf(pr.trainPr);
+    if (!head) return keep(d, `head do PR-trem #${pr.trainPr} ilegível: ancestralidade não verificável`);
+    try {
+      const status = String((JSON.parse(runner.gh(["api", `repos/{owner}/{repo}/compare/${d.sha}...${head}`])) as { status?: unknown }).status ?? "");
+      if (status === "ahead" || status === "identical") return d;
+      return keep(d, `tip ${d.sha.slice(0, 12)} não é ancestral do PR-trem #${pr.trainPr} (compare: ${status || "vazio"}): há commit que o trem não integrou`);
+    } catch (e) {
+      return keep(d, `compare com o PR-trem #${pr.trainPr} falhou (${(e as Error).message}): ancestralidade não verificável`);
+    }
+  });
 }
 
 /** Branch padrão + branches protegidas do GitHub. Lança em falha (fail-closed). */
@@ -204,7 +270,7 @@ export interface DeleteItem {
 }
 
 export interface DeleteDeps {
-  /** Apaga as refs de uma vez (um `git push`); `ok:false` se o push falhou. */
+  /** Apaga as refs de uma vez (um `git push --atomic`); `ok:false` se o push falhou. */
   pushDelete(items: DeleteItem[]): { ok: boolean; error?: string };
   sleep(ms: number): Promise<void>;
 }
@@ -216,10 +282,15 @@ export interface DeleteReport {
   deferred: number;
 }
 
+/** "A ref já não existe": alguém (ou o delete_branch_on_merge) apagou antes. */
+const REMOTE_REF_GONE = /remote ref does not exist|unable to delete .*remote ref does not exist/i;
+
 /**
  * Apaga `items` em lotes com pausa entre eles, no máximo `maxDelete` por
- * execução. Lote que falha cai para tentativa branch a branch (uma ref
- * ausente derruba o push inteiro), assim uma ruim não perde as outras.
+ * execução. O push do lote é `--atomic` (tudo ou nada); lote que falha cai
+ * para tentativa branch a branch, assim uma ref ruim (lease recusado, por
+ * exemplo) não impede as outras. Ref que já não existe no remoto na
+ * retentativa conta como já apagada, não como falha.
  */
 export async function deleteInBatches(
   items: readonly DeleteItem[],
@@ -239,7 +310,7 @@ export async function deleteInBatches(
     } else {
       for (const item of chunk) {
         const one = deps.pushDelete([item]);
-        if (one.ok) report.deleted.push(item.branch);
+        if (one.ok || (one.error !== undefined && REMOTE_REF_GONE.test(one.error))) report.deleted.push(item.branch);
         else report.failed.push({ branch: item.branch, error: one.error ?? res.error ?? "falha sem mensagem" });
       }
     }
@@ -277,6 +348,7 @@ function listRemoteBranches(cwd: string, prefixes: string[]): RemoteBranch[] {
 export function buildPushDeleteArgs(items: readonly DeleteItem[]): string[] {
   return [
     "push",
+    "--atomic",
     ...items.map((i) => `--force-with-lease=refs/heads/${i.branch}:${i.sha}`),
     "origin",
     ...items.map((i) => `:refs/heads/${i.branch}`),
@@ -293,7 +365,7 @@ function realPushDelete(cwd: string): DeleteDeps["pushDelete"] {
 
 export function summarize(decisions: readonly Decision[]): Record<Category, number> {
   const counts: Record<Category, number> = {
-    merged: 0, "train-closed": 0, open: 0, protected: 0, "moved-after-pr": 0, "closed-unmerged": 0, "no-pr": 0,
+    merged: 0, "train-closed": 0, "train-unverified": 0, open: 0, protected: 0, "moved-after-pr": 0, "closed-unmerged": 0, "no-pr": 0,
   };
   for (const d of decisions) counts[d.category]++;
   return counts;
@@ -328,18 +400,33 @@ async function main(): Promise<void> {
       }
       console.warn(`${tag} aviso: não consegui ler as branches protegidas (${(e as Error).message}); o dry-run segue só com a lista fixa.`);
     }
-    const prs = fetchPrRecords(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT));
-    const decisions = classifyBranches(branches, prs, { protectedBranches, includeTrainClosed });
+    // Autor do comentário-marcador: repo público, qualquer conta forja a marca.
+    // `--train-author a,b` ou, por padrão, a conta autenticada no gh (a que roda o trem).
+    let trainAuthors: string[] = [];
+    let trainClosedOn = includeTrainClosed;
+    if (includeTrainClosed) {
+      try {
+        trainAuthors = values["train-author"]
+          ? values["train-author"].split(",").map((a) => a.trim()).filter(Boolean)
+          : [fetchCurrentLogin(gh)];
+      } catch (e) {
+        trainClosedOn = false;
+        console.warn(`${tag} aviso: não consegui descobrir a conta do trem (${(e as Error).message}); categoria train-closed desligada (fail-closed).`);
+      }
+    }
+    const prs = fetchPrRecords(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT), trainAuthors);
+    // Prova de ancestralidade (compare da API) em toda candidata train-closed; sem prova, mantém.
+    const decisions = verifyTrainClosedDecisions(classifyBranches(branches, prs, { protectedBranches, includeTrainClosed: trainClosedOn }), prs, gh);
     const counts = summarize(decisions);
     const toDelete = decisions.filter((d) => d.action === "delete");
 
     console.log(`${tag} ${branches.length} branch(es) remota(s) sob ${prefixes.join(", ")}; ${prs.length} PR(s) consultada(s) em lote.`);
     console.log(`${tag} apagar: ${toDelete.length} (mergeadas ${counts.merged}, fechadas pelo trem ${counts["train-closed"]}).`);
     console.log(
-      `${tag} manter: PR aberta ${counts.open}, protegidas ${counts.protected}, commit novo depois da PR ${counts["moved-after-pr"]}, ` +
+      `${tag} manter: PR aberta ${counts.open}, protegidas ${counts.protected}, commit novo depois da PR ${counts["moved-after-pr"]}, ancestralidade do trem não provada ${counts["train-unverified"]}, ` +
         `fechadas sem merge ${counts["closed-unmerged"]}, sem PR ${counts["no-pr"]}.`,
     );
-    for (const cat of ["open", "protected", "moved-after-pr", "closed-unmerged", "no-pr"] as Category[]) {
+    for (const cat of ["open", "protected", "train-unverified", "moved-after-pr", "closed-unmerged", "no-pr"] as Category[]) {
       const rows = decisions.filter((d) => d.category === cat);
       for (const d of rows.slice(0, listN)) console.log(`${tag}   mantida [${cat}] ${d.branch}: ${d.reason}`);
       if (rows.length > listN) console.log(`${tag}   ... +${rows.length - listN} em [${cat}] (use --report-file para a lista inteira)`);
