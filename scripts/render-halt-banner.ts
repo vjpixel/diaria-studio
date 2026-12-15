@@ -245,6 +245,48 @@ export async function notifyHaltViaPush(
   writeHaltDedupRecord(rootDir, markNotified(record, key, nowMs));
 }
 
+export interface HaltBannerRunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface HaltBannerRunEnv {
+  rootDir: string;
+  /** Ambiente lido por `shouldUseColor` (default `process.env`). */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * O CLI como função (#14599), para os runners de etapa rodarem o banner no
+ * mesmo processo (`scripts/lib/stage-run-inprocess.ts`) em vez de um
+ * `node --import tsx` novo. Devolve o que o processo filho escreveria: exit,
+ * stdout e stderr. O filho dos runners tem o stdout num pipe, então aqui o
+ * TTY é sempre `false` (sem bell, e a cor só com `FORCE_COLOR`).
+ *
+ * Devolve `undefined` quando o banner precisa disparar a notificação por
+ * e-mail (halt com `push` e política `legacy`): essa parte é assíncrona e tem
+ * rede, e o runner segue pelo spawn de sempre. Com `--warning`, `--no-push` ou
+ * `notifications.email_policy = "urgent_only"` o banner é só texto e roda
+ * aqui (`notifyHaltViaPush` voltaria sem fazer nada).
+ */
+export function runHaltBannerSync(argv: string[], run: HaltBannerRunEnv): HaltBannerRunResult | undefined {
+  const opts = parseHaltBannerArgs(argv);
+  if (opts === null) {
+    return {
+      code: 2,
+      stdout: "",
+      stderr: "Usage: render-halt-banner.ts --stage <stage> --reason <reason> --action <action> [--no-push] [--warning]\n",
+    };
+  }
+  const plan = planBannerOutput(opts);
+  if (plan.push && resolveEmailPolicy(`${run.rootDir}/platform.config.json`) !== "urgent_only") return undefined;
+  const env = run.env ?? process.env;
+  const useColor = !env.NO_COLOR && Boolean(env.FORCE_COLOR);
+  const colored = useColor ? `${plan.color}${plan.text}${RESET}` : plan.text;
+  return { code: 0, stdout: colored + "\n", stderr: "" };
+}
+
 async function main(): Promise<void> {
   const opts = parseHaltBannerArgs(process.argv.slice(2));
   if (opts === null) {

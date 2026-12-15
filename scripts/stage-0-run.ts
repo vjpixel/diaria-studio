@@ -119,7 +119,8 @@
  * Exceção estreita (#14525/#14599): `scripts/lib/stage-run-inprocess.ts`
  * roda no mesmo processo os contratos exatos de log-event,
  * find-current-edition --resolve e update-stage-status, com o mesmo
- * exit code + stdout/stderr; o resto segue por spawn.
+ * exit code + stdout/stderr; o banner de halt sem e-mail também
+ * (`scripts/stage-run-inprocess-handlers.ts`); o resto segue por spawn.
  *
  * Exit codes:
  *   0 — sucesso (preflight concluído / continue concluído, mesmo com
@@ -151,6 +152,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve, win32 as pathWin32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryStageRunInProcess } from "./lib/stage-run-inprocess.ts";
+import { registerHaltBannerInProcess } from "./stage-run-inprocess-handlers.ts";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { type FacebookCredentialsFile, loadFacebookPagesConfig, resolveFacebookPages } from "./lib/facebook-pages.ts";
@@ -189,6 +191,7 @@ export interface StepResult {
 export type ExecFn = (scriptRelPath: string, args: string[], label?: string) => StepResult;
 export type AsyncExecFn = (scriptRelPath: string, args: string[], label?: string) => Promise<StepResult>;
 
+registerHaltBannerInProcess(); // #14599: banner sem e-mail no mesmo processo
 export function realExec(rootDir: string): ExecFn {
   return (scriptRelPath, args) => {
     const inProcess = tryStageRunInProcess(scriptRelPath, args, rootDir); // #14525/#14599

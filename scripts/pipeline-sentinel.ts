@@ -564,8 +564,15 @@ export function parseWaitArgs(values: Record<string, string>): { waitMs: number;
   return { waitMs: wait * 1000, intervalMs: poll * 1000 };
 }
 
-function main(): void {
-  const [, , subcmd, ...rest] = process.argv;
+/**
+ * O CLI inteiro com `argv` (sem `node` e sem o script) e `cwd` explícitos
+ * (#14599): os runners de etapa o rodam no mesmo processo
+ * (`scripts/lib/stage-run-inprocess.ts`, via `runCliInProcess`) em vez de
+ * subir um `node --import tsx` por chamada. Mesmo código do CLI: o `exit`
+ * continua sendo `process.exit` e a saída continua sendo `console.*`.
+ */
+export function runSentinelCli(argv: string[], cwd: string): void {
+  const [subcmd, ...rest] = argv;
   const parsedArgs = parseCliArgs(rest);
   const args = parsedArgs.values;
 
@@ -574,7 +581,7 @@ function main(): void {
     process.exit(1);
   }
 
-  const editionDir = resolveEditionDir(args, process.cwd());
+  const editionDir = resolveEditionDir(args, cwd);
 
   // Marker subcmds só precisam de --name. Step subcmds precisam de --step.
   const isMarkerCmd = subcmd === "write-marker" || subcmd === "assert-marker";
@@ -850,5 +857,5 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  runSentinelCli(process.argv.slice(2), process.cwd());
 }
