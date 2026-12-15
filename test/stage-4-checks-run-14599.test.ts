@@ -15,6 +15,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +23,10 @@ import { CliExitSignal, runCliInProcess } from "../scripts/lib/cli-in-process.ts
 import {
   STEP_IDS,
   buildSteps,
+  extractHumanizerTics,
   inProcessExec,
+  provenanceNote,
+  runCli,
   runStage4Checks,
   spawnExec,
   type ExecFn,
@@ -115,7 +119,8 @@ function fakeExec(map: Record<string, Partial<StepResult>>, calls: Array<{ scrip
           ? "humanizer-check"
           : script;
     const r = map[key] ?? {};
-    return { code: r.code ?? 0, stdout: r.stdout ?? "{}", stderr: r.stderr ?? "" };
+    const defaultOut = args.includes("--json") ? JSON.stringify({ stage: 4, passed: true, checks: [] }) : "{}";
+    return { code: r.code ?? 0, stdout: r.stdout ?? defaultOut, stderr: r.stderr ?? "" };
   };
 }
 
@@ -192,7 +197,7 @@ describe("runStage4Checks — passos e mapeamento de exit (#14599)", () => {
 
   it("proveniência vai inteira para gateNotes; falha dela é só nota, nunca bloqueia", () => {
     const ok = runStage4Checks(dir, { exec: fakeExec({ "humanizer-provenance": { stderr: "  d1: humanizador sim · Clarice NÃO\n" } }, []) });
-    assert.deepEqual(ok.gateNotes, ["  d1: humanizador sim · Clarice NÃO"]);
+    assert.deepEqual(ok.gateNotes, ["⚠️ proveniência do social, d1: humanizador sim · Clarice NÃO"]);
     const fail = runStage4Checks(dir, { exec: fakeExec({ "humanizer-provenance": { code: 1, stderr: "03-social.md não existe" } }, []) });
     assert.equal(fail.code, 0);
     assert.equal(fail.steps.find((s) => s.id === "humanizer-provenance")!.status, "info");
@@ -271,6 +276,115 @@ describe("equivalência in-process × processo filho numa edição de fixture (#
   });
 });
 
+describe("review da PR #15670: parcial, avisos e saída fora do contrato (#14599)", () => {
+  const dir = resolve(tmpdir(), "edicao-fake");
+
+  it("--only marca partial: true e ecoa os ids; execução completa sai partial: false sem only", () => {
+    const part = runStage4Checks(dir, { only: ["domain-diversity"], exec: fakeExec({}, []) });
+    assert.equal(part.code, 0);
+    assert.equal(part.partial, true);
+    assert.deepEqual(part.only, ["domain-diversity"]);
+    const full = runStage4Checks(dir, { exec: fakeExec({}, []) });
+    assert.equal(full.partial, false);
+    assert.equal("only" in full, false);
+  });
+
+  it("exit 0 com ⚠️ no stderr de qualquer passo (não-produto do validate-lancamentos) vira warn com nota", () => {
+    const stderr = "\n⚠️ 1 item(ns) de LANÇAMENTOS parece(m) governança\n  linha 3: https://x.com/a\n";
+    const r = runStage4Checks(dir, { exec: fakeExec({ "scripts/validate-lancamentos.ts": { stderr } }, []) });
+    assert.equal(r.code, 0);
+    assert.equal(r.steps[0].status, "warn");
+    assert.ok(r.gateNotes.some((n) => n.startsWith("⚠️ validate-lancamentos: ⚠️ 1 item(ns)") && n.includes("linha 3")));
+  });
+
+  it("stderr de resumo do agregador (com ⚠️) não vira nota duplicada: vale o JSON", () => {
+    const json = { stage: 4, passed: true, checks: [] };
+    const r = runStage4Checks(dir, {
+      exec: fakeExec({ "scripts/lint-social-md.ts": { stdout: JSON.stringify(json), stderr: "  ⚠️ [x/1] severity=warn-only\n" } }, []),
+    });
+    assert.equal(r.steps.find((s) => s.id === "social-lint")!.status, "ok");
+    assert.deepEqual(r.gateNotes, []);
+  });
+
+  it("agregador com exit 0 e stdout sem o JSON esperado → error, code 1", () => {
+    for (const stdout of ["", "não é json", "{}"]) {
+      const r = runStage4Checks(dir, { exec: fakeExec({ "scripts/lint-newsletter-md.ts": { stdout } }, []) });
+      assert.equal(r.code, 1, `stdout=${JSON.stringify(stdout)}`);
+      assert.equal(r.steps.find((s) => s.id === "newsletter-lint")!.status, "error");
+    }
+  });
+
+  it("humanizer-check exit 2: os tics do stderr vão a gateNotes", () => {
+    const stderr = [
+      "[check-humanizer-social] FAIL — 03-social.md mudou após humanização (hash diverge).",
+      "[check-humanizer-social] ⚠️  TICS DE IA DETECTADOS no social editado pós-humanizador (#2529):",
+      '  linha 12 [antítese-revelação/nao-e]: "...não é X, é Y..."',
+      "[check-humanizer-social] ⚠️  Considere re-humanizar antes de aprovar o gate.",
+      "[check-humanizer-social] SEÇÕES ALTERADAS (re-humanizar apenas estas): d1",
+    ].join("\n");
+    assert.deepEqual(extractHumanizerTics(stderr), ['linha 12 [antítese-revelação/nao-e]: "...não é X, é Y..."']);
+    const r = runStage4Checks(dir, { exec: fakeExec({ "humanizer-check": { code: 2, stderr } }, []) });
+    assert.equal(r.code, 3);
+    assert.ok(r.gateNotes.some((n) => n.includes("acusa tics de IA")));
+    assert.ok(r.gateNotes.some((n) => n.includes("linha 12 [antítese-revelação")));
+  });
+
+  it("sem tics no exit 2 (só remoção de tic), nenhuma nota de tics", () => {
+    assert.deepEqual(extractHumanizerTics("[check-humanizer-social] ℹ️  Lint de tics: nenhum tic detectado"), []);
+  });
+
+  it("proveniência: só NÃO/PENDENTE/aceita sem prova ganham ⚠️", () => {
+    assert.equal(provenanceNote("  d1: humanizador sim · Clarice sim"), "d1: humanizador sim · Clarice sim");
+    assert.match(provenanceNote("  d2: humanizador sim · Clarice PENDENTE (clarice_unavailable)"), /^⚠️ .*d2: /);
+    assert.match(provenanceNote("  d3: humanizador sim · Clarice sim · aceita sem prova (--unproven-ok)"), /^⚠️ .*d3: /);
+    assert.match(provenanceNote("  um: humanizador NÃO · Clarice NÃO"), /^⚠️ .*um: /);
+  });
+});
+
+describe("runCli — argumentos do runner (#14599)", () => {
+  const editionDir = mkdtempSync(join(tmpdir(), "stage4-checks-cli-"));
+  const calls: Array<{ script: string; args: string[] }> = [];
+  const exec = fakeExec({}, calls);
+  const flaggedArgs = () => calls.find((c) => c.args.includes("intentional-error-flagged"))!.args;
+
+  it("--headless sem valor e --headless true passam --headless true ao intentional-error-flagged", () => {
+    for (const argv of [["--edition-dir", editionDir, "--headless"], ["--edition-dir", editionDir, "--headless", "true"]]) {
+      calls.length = 0;
+      const r = runCli(argv, exec);
+      assert.equal(r.code, 0);
+      assert.deepEqual(flaggedArgs().slice(-2), ["--headless", "true"]);
+    }
+    calls.length = 0;
+    runCli(["--edition-dir", editionDir], exec);
+    assert.ok(!flaggedArgs().includes("--headless"));
+  });
+
+  it("--only com id desconhecido, --only vazio, --edition-dir ausente ou inexistente → code 1 com error, sem rodar passo", () => {
+    calls.length = 0;
+    for (const argv of [
+      ["--edition-dir", editionDir, "--only", "foo"],
+      ["--edition-dir", editionDir, "--only"],
+      [],
+      ["--edition-dir"],
+      ["--edition-dir", join(editionDir, "nao-existe")],
+    ]) {
+      const r = runCli(argv, exec);
+      assert.equal(r.code, 1, JSON.stringify(argv));
+      assert.ok(r.error, JSON.stringify(argv));
+      assert.equal(r.partial, false);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("o exit do processo é o code do JSON (CLI real, edition-dir inexistente)", () => {
+    const res = spawnSync(process.execPath, ["--import", "tsx", resolve(ROOT, "scripts/stage-4-checks-run.ts"), "--edition-dir", join(editionDir, "nao-existe")], { cwd: ROOT, encoding: "utf8" });
+    const json = JSON.parse(res.stdout) as { code: number };
+    assert.equal(json.code, 1);
+    assert.equal(res.status, json.code);
+    rmSync(editionDir, { recursive: true, force: true });
+  });
+});
+
 describe("playbook do Stage 4 cita o runner (#14599)", () => {
   const playbook = readFileSync(resolve(ROOT, ".claude/agents/orchestrator-stage-4.md"), "utf8");
 
@@ -288,6 +402,24 @@ describe("playbook do Stage 4 cita o runner (#14599)", () => {
       "npx tsx scripts/check-humanizer-social.ts --check --edition-dir {EDITION_DIR}/",
     ]) {
       assert.ok(playbook.includes(cmd), `fallback sem: ${cmd}`);
+    }
+  });
+});
+
+describe("playbook: --only parcial e passos incondicionais (#14599, review #15670)", () => {
+  const playbook = readFileSync(resolve(ROOT, ".claude/agents/orchestrator-stage-4.md"), "utf8");
+
+  it("manda a última execução antes do gate ser o runner completo", () => {
+    assert.match(playbook, /`--only` é parcial \(`partial: true`\)/);
+    assert.match(playbook, /ÚLTIMA execução antes de montar o gate é sempre o runner COMPLETO/);
+  });
+
+  it("diz que os passos incondicionais seguem obrigatórios no caminho normal", () => {
+    const i = playbook.indexOf("O runner não substitui os passos incondicionais");
+    assert.ok(i > 0);
+    const para = playbook.slice(i, i + 1200);
+    for (const s of ["same_fact_warnings", "01-same-fact-removed.json", "01-same-fact-demoted.json", "01-generic-study-demoted.json", "{generic_study_questions_block}", "fact-recurrence"]) {
+      assert.ok(para.includes(s), `sem ${s}`);
     }
   });
 });

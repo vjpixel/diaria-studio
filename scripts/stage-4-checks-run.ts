@@ -38,6 +38,16 @@
  *   3 — pelo menos um passo GATE-BLOCKING falhou: NÃO montar o gate; `fixes[]`
  *       lista os `id`, corrigir e re-rodar (`--only` com os mesmos `id`)
  *
+ * `--only` devolve `partial: true` e ecoa `only`: o `code` vale só para os
+ * passos pedidos e `gateNotes` fica incompleto. A ÚLTIMA execução antes de
+ * montar o gate é sempre a completa (sem `--only`): só ela libera o gate.
+ *
+ * Avisos que vão a `gateNotes`: warn-only dos agregadores, `⚠️` no stderr de
+ * passo com exit 0 (ex.: não-produto do validate-lancamentos, categoria de
+ * risco do erro intencional), tics de IA do exit 2 do humanizador e as linhas
+ * da proveniência (com ⚠️ nas seções NÃO/PENDENTE/aceita sem prova).
+ * Agregador com exit 0 sem o JSON esperado é `error` (code 1).
+ *
  * Uso:
  *   npx tsx scripts/stage-4-checks-run.ts --edition-dir {EDITION_DIR} [--headless] [--only id,id] [--spawn]
  *
@@ -235,6 +245,14 @@ export interface Stage4ChecksResult {
   fixes: Fix[];
   /** Linhas para o resumo do gate: warn-only do agregador e proveniência do social. */
   gateNotes: string[];
+  /**
+   * `true` quando a execução rodou só parte dos passos (`--only`): o `code`
+   * vale só para eles e `gateNotes` fica incompleto. Só a execução COMPLETA
+   * libera o gate e fornece os `gateNotes` do resumo.
+   */
+  partial: boolean;
+  /** Os `id` pedidos em `--only`, ecoados quando `partial`. */
+  only?: string[];
   error?: string;
 }
 
@@ -260,18 +278,48 @@ function warnOnlyFailures(json: unknown): string[] {
   return checks.filter((c) => c && c.ok === false && c.severity === "warn-only").map((c) => String(c.id));
 }
 
+const AGGREGATOR_IDS = new Set(["newsletter-lint", "social-lint"]);
+
 export function classifyStep(def: StepDef, r: StepResult): StepStatus {
   if (r.code === 0) {
-    if (def.id === "newsletter-lint" || def.id === "social-lint") {
-      return warnOnlyFailures(parseJsonStdout(r.stdout)).length > 0 ? "warn" : "ok";
+    if (AGGREGATOR_IDS.has(def.id)) {
+      // Exit 0 sem o JSON do agregador = saída fora do contrato: o gate não
+      // pode tratar como "passou" um relatório que não chegou.
+      const json = parseJsonStdout(r.stdout);
+      if (json === undefined || !Array.isArray((json as { checks?: unknown }).checks)) return "error";
+      return warnOnlyFailures(json).length > 0 ? "warn" : "ok";
     }
-    // `intentional-error-flagged` sai 0 com aviso de categoria de risco no stderr.
-    if (def.id === "intentional-error-flagged" && r.stderr.includes("⚠️")) return "warn";
+    // Exit 0 com aviso no stderr (categoria de risco do erro intencional,
+    // não-produto do validate-lancamentos, ...) leva o aviso ao gate.
+    if (!def.informational && r.stderr.includes("⚠️")) return "warn";
     return "ok";
   }
   if (def.informational) return "info";
   if (def.blockingExits.includes(r.code)) return "blocking";
   return "error";
+}
+
+/** Bloco de tics do exit 2 do `check-humanizer-social --check` (#2529). */
+export function extractHumanizerTics(stderr: string): string[] {
+  const lines = stderr.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.includes("TICS DE IA DETECTADOS"));
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (const l of lines.slice(start + 1)) {
+    if (l.includes("Considere re-humanizar") || l.startsWith("[check-humanizer-social]")) break;
+    if (l.trim()) out.push(l.trim());
+  }
+  return out;
+}
+
+/** Linha da proveniência: seção sem prova, pendente ou aceita sem prova ganha ⚠️ (#11534). */
+export function provenanceNote(line: string): string {
+  const t = line.trim();
+  if (/\bNÃO\b|PENDENTE|aceita sem prova/.test(t)) {
+    // A linha já começa pelo nome da seção (`d1: humanizador ...`).
+    return `⚠️ proveniência do social, ${t}`;
+  }
+  return t;
 }
 
 export function runStage4Checks(
@@ -280,7 +328,8 @@ export function runStage4Checks(
 ): Stage4ChecksResult {
   const exec = opts.exec ?? inProcessExec(ROOT);
   const all = buildSteps(editionDir, { headless: opts.headless });
-  const steps = opts.only && opts.only.length > 0 ? all.filter((s) => opts.only!.includes(s.id)) : all;
+  const partial = !!opts.only && opts.only.length > 0;
+  const steps = partial ? all.filter((s) => opts.only!.includes(s.id)) : all;
 
   const outcomes: StepOutcome[] = [];
   const fixes: Fix[] = [];
@@ -303,45 +352,65 @@ export function runStage4Checks(
     if (status === "blocking") fixes.push({ id: def.id, exit: r.code, action: def.action });
     if (status === "error") {
       hardError = true;
-      fixes.push({ id: def.id, exit: r.code, action: `exit ${r.code} fora do contrato: ler o stderr; fallback = comando avulso do playbook` });
+      fixes.push({ id: def.id, exit: r.code, action: `exit ${r.code} fora do contrato (ou exit 0 sem o JSON esperado): ler o stderr; fallback = comando avulso do playbook` });
     }
-    if (status === "warn" && (def.id === "newsletter-lint" || def.id === "social-lint")) {
-      for (const id of warnOnlyFailures(json)) gateNotes.push(`⚠️ ${def.id}: ${id} (warn-only)`);
+    if (status === "warn") {
+      if (AGGREGATOR_IDS.has(def.id)) {
+        for (const id of warnOnlyFailures(json)) gateNotes.push(`⚠️ ${def.id}: ${id} (warn-only)`);
+      } else {
+        gateNotes.push(`⚠️ ${def.id}: ${r.stderr.trim()}`);
+      }
     }
-    if (status === "warn" && def.id === "intentional-error-flagged") {
-      gateNotes.push(`⚠️ intentional-error-flagged: ${r.stderr.trim()}`);
+    if (def.id === "humanizer-check" && r.code === 2) {
+      const tics = extractHumanizerTics(r.stderr);
+      if (tics.length > 0) {
+        gateNotes.push("⚠️ Social editado pós-humanizador acusa tics de IA (lista abaixo) — considere re-humanizar");
+        for (const t of tics) gateNotes.push(`  ${t}`);
+      }
     }
     if (def.id === "humanizer-provenance") {
       if (status === "info") gateNotes.push(`⚠️ Proveniência do social indisponível: ${r.stderr.trim()}`);
-      else for (const line of r.stderr.split(/\r?\n/)) if (line.trim()) gateNotes.push(line.trimEnd());
+      else for (const line of r.stderr.split(/\r?\n/)) if (line.trim()) gateNotes.push(provenanceNote(line));
     }
   }
 
   const code: 0 | 1 | 3 = hardError ? 1 : fixes.length > 0 ? 3 : 0;
-  return { code, editionDir, steps: outcomes, fixes, gateNotes };
+  return { code, editionDir, steps: outcomes, fixes, gateNotes, partial, ...(partial ? { only: opts.only } : {}) };
 }
 
-function main(): void {
-  const argv = process.argv.slice(2);
+/**
+ * CLI testável: devolve o resultado (o JSON impresso) sem tocar o processo.
+ * `exec` só para teste; o default segue `--spawn`.
+ */
+export function runCli(argv: string[], exec?: ExecFn): Stage4ChecksResult {
+  try {
+    return runCliUnsafe(argv, exec);
+  } catch (e) {
+    return { code: 1, steps: [], fixes: [], gateNotes: [], partial: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function runCliUnsafe(argv: string[], exec?: ExecFn): Stage4ChecksResult {
   const dirArg = getStringArg(argv, "edition-dir");
   const onlyArg = getStringArg(argv, "only");
   const only = onlyArg ? onlyArg.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
-  const fail = (error: string): void => {
-    const result: Stage4ChecksResult = { code: 1, steps: [], fixes: [], gateNotes: [], error };
-    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-    process.exitCode = 1;
-  };
+  const fail = (error: string): Stage4ChecksResult => ({ code: 1, steps: [], fixes: [], gateNotes: [], partial: false, error });
   if (!dirArg) return fail("Uso: stage-4-checks-run.ts --edition-dir {EDITION_DIR} [--headless] [--only id,id] [--spawn]");
+  if (onlyArg !== undefined && (!only || only.length === 0)) return fail("--only vazio (válidos: " + STEP_IDS.join(", ") + ")");
   const unknown = (only ?? []).filter((id) => !(STEP_IDS as readonly string[]).includes(id));
   if (unknown.length > 0) return fail(`--only com id desconhecido: ${unknown.join(", ")} (válidos: ${STEP_IDS.join(", ")})`);
   const editionDir = resolve(ROOT, dirArg);
   if (!existsSync(editionDir)) return fail(`edition-dir não existe: ${editionDir}`);
 
-  const result = runStage4Checks(editionDir, {
+  return runStage4Checks(editionDir, {
     headless: hasFlag(argv, "headless") || ["true", "1"].includes(getStringArg(argv, "headless") ?? ""),
     only,
-    exec: hasFlag(argv, "spawn") ? spawnExec(ROOT) : inProcessExec(ROOT),
+    exec: exec ?? (hasFlag(argv, "spawn") ? spawnExec(ROOT) : inProcessExec(ROOT)),
   });
+}
+
+function main(): void {
+  const result = runCli(process.argv.slice(2));
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   process.exitCode = result.code;
 }
