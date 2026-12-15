@@ -447,7 +447,7 @@ export const STAGE_4_RULES: InvariantRule[] = [
   },
   {
     id: "capture-failed-submission-count",
-    description: "captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878)",
+    description: "captura de newsletters (0b-bis) falhou — coverage line não pode afirmar '0 submissões' (#2878); só aviso quando a edição não tem a linha (#15721)",
     source_issue: "#2878",
     stage: 4,
     run: checkCaptureFailedSubmissionCount,

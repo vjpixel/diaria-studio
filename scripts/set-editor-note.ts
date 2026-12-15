@@ -35,9 +35,9 @@ import {
   locateOpeningRange,
 } from "./lib/newsletter-parse.ts";
 
-export const EDITOR_NOTE_SIGNATURE = "Pixel";
+const EDITOR_NOTE_SIGNATURE = "Pixel";
 /** Acima disso a nota deixou de ser 1 a 2 frases: avisa, não recusa. */
-export const EDITOR_NOTE_SOFT_MAX_CHARS = 400;
+const EDITOR_NOTE_SOFT_MAX_CHARS = 400;
 
 /** Motivo da recusa, ou `null`. Só barra o que quebraria o parse ou uma regra de copy. */
 export function rejectEditorNote(text: string): string | null {
@@ -85,7 +85,7 @@ export function setEditorNote(md: string, note: string): string {
   return `${bare.slice(0, pos)}${EDITOR_NOTE_MARKER}\n${note}\n\n---\n\n${bare.slice(pos)}`;
 }
 
-export function currentEditorNote(md: string): string | null {
+function currentEditorNote(md: string): string | null {
   return hasEditorNote(md) ? extractCoverageLine(md) : null;
 }
 

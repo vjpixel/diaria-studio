@@ -585,10 +585,10 @@ DESTAQUE 1 | NOTÍCIA
         "  A: ia",
         "Para esta edição, eu (o editor) enviei 5 submissões...",
       ].join("\n");
-      // `---` é primeira linha, regex falha — comportamento esperado, não crash.
+      // Nada é pulado e a linha de cobertura está fora do formato: falha, não crash.
       const r = checkCoverageLine(md);
       assert.equal(r.ok, false);
-      assert.equal(r.firstLine, "---");
+      assert.match(r.firstLine, /^Para esta edição/, "#15721: aponta o texto fora do formato");
     });
 
     it("CRLF: aceita cover line após frontmatter com line endings Windows", () => {
