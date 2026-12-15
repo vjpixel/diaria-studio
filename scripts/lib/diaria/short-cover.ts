@@ -351,17 +351,16 @@ export function withCoverRecord(entry: ShortPublishedEntry, cover: ShortCoverRec
 }
 
 /**
- * Pure (#15442): marca no registro que a capa veio do 1º frame. No
- * `thumbnails_set` do Short, o 1º frame já é o início do próprio vídeo: o
- * `vertical_feed` (passo do Studio web, B3a) e o `first_frame_ms` não se
- * aplicam e saem — premissa do corte em série: o 1º frame basta, o B3a não
- * vale para ele. `missing_local` e registro ausente passam iguais.
+ * Pure (#15442): marca no registro que a capa veio do 1º frame, sem mexer no
+ * resto. #15647: o `vertical_feed` do Short fica (`manual` até o Passo B3a):
+ * o feed de Shorts não mostra o 1º frame, só a miniatura vertical que o Studio
+ * cria (`sardefault.jpg`), então o aviso do Studio web segue aceso para o
+ * corte. `missing_local` e registro ausente passam iguais.
  */
 export function withFirstFrameCoverOrigin(cover: ShortCoverRecord | null | undefined): ShortCoverRecord | null {
   if (!cover) return null;
   if (cover.method === "missing_local") return cover;
-  const { vertical_feed: _vf, first_frame_ms: _ms, ...rest } = cover;
-  return { ...(cover.method === "thumbnails_set" ? rest : cover), origin: "first_frame" };
+  return { ...cover, origin: "first_frame" };
 }
 
 /** Pure (#15442): `withFirstFrameCoverOrigin` na entrada do registro (sem `origin`, a entrada passa igual). */
