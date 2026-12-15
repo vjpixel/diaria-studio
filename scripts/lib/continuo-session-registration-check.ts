@@ -177,13 +177,22 @@ export function findUnregisteredTicks(
  * executa o tick (fora de `data/`), então não sofre esse conflito.
  *
  * Só a linha de `register tentativa N/2 exit=0` conta: tentativa com exit
- * não-zero não prova registro. A janela vira um ponto (`startedAt` = hora da
- * linha, sem heartbeat) — o registro acontece no início do tick, e o ponto
- * cai dentro da folga de `DEFAULT_CORRELATION_BUFFER_MINUTES`. Linha
+ * não-zero não prova registro. A janela vai de `startedAt` (hora da linha) até
+ * `PRE_SCRIPT_FORWARD_MINUTES` à frente (#15673), mais a folga de
+ * `DEFAULT_CORRELATION_BUFFER_MINUTES`. Linha
  * ilegível é pulada, nunca vira registro.
  */
 const PRE_SCRIPT_REGISTER_OK_RE =
   /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (\S+) \[register-continuo-tick\] register tentativa \d+\/\d+ exit=0:/;
+
+/** #15673: o pré-script roda ANTES do tick, e o 1º evento do sidecar
+ *  (`firstAt`) só chega depois da fila do cron/boot do modelo: nos ticks
+ *  `cron_5d791ef6fc2c_20261214_234215`, `_20261215_033921` e `_20261215_070833`
+ *  o `register exit=0` precedeu o 1º evento em 17min, 17min e 47min, além da
+ *  folga de 15min, e o checker alarmou 3 ticks que registraram. O registro
+ *  vale por esta janela à frente (nunca como ponto), que com a folga cobre o
+ *  atraso medido sem alcançar o tick vizinho (intervalo entre ticks > 3h). */
+export const PRE_SCRIPT_FORWARD_MINUTES = 60;
 
 export function parsePreScriptRegistrations(text: string): RegisteredSessionWindow[] {
   const out: RegisteredSessionWindow[] = [];
@@ -191,7 +200,8 @@ export function parsePreScriptRegistrations(text: string): RegisteredSessionWind
     const m = PRE_SCRIPT_REGISTER_OK_RE.exec(line);
     if (!m) continue;
     if (!Number.isFinite(Date.parse(m[1]))) continue;
-    out.push({ sessionId: m[2], startedAt: m[1], lastHeartbeat: null });
+    const endMs = Date.parse(m[1]) + PRE_SCRIPT_FORWARD_MINUTES * 60 * 1000;
+    out.push({ sessionId: m[2], startedAt: m[1], lastHeartbeat: new Date(endMs).toISOString() });
   }
   return out;
 }
