@@ -24,7 +24,7 @@
 import { extractCompanyMentionsIntra, isIntraEditionDuplicate } from "../dedup-intra-edition.ts";
 import { findSameFactMatches, extractVersionedProducts, extractProductVariants } from "./same-fact-check.ts";
 import { canonicalize } from "./url-utils.ts";
-import { storyOverlapSignal } from "./story-anchor-overlap.ts"; // #15016, #15690
+import { storyOverlapSignal, storyAnchorTokens } from "./story-anchor-overlap.ts"; // #15016, #15690, #15692
 
 export interface StoryItem {
   /** "D1".."D3" para destaque; nome da seção para item do pool. */
@@ -161,15 +161,68 @@ function sharedAnchors(
   return null;
 }
 
+/**
+ * Tokens-âncora (título + slug) no máximo: o item é "a página do produto", não
+ * uma matéria que só cita o nome. "Nano Banana, Google DeepMind" em
+ * deepmind.google/models/nano-banana/ tem 2 (nano, banana).
+ */
+export const FAMILY_PAGE_MAX_ANCHOR_TOKENS = 3;
+
+/**
+ * #15692: página/hub genérica de uma FAMÍLIA de produto com a versão só no
+ * RESUMO. O destaque passado diz "Nano Banana 3"; o item diz "Nano Banana" no
+ * título e no slug (sem versão) e traz "Nano Banana 3" no resumo. Nenhum dos
+ * outros sinais olha o resumo do item (produto+versão é do título, os termos-
+ * âncora são de título+slug), então o par passava. Exige os três juntos, para
+ * manter o falso positivo baixo:
+ *   - a palavra do produto do destaque passado é termo-âncora do item (título
+ *     ou slug); nomes genéricos (Claude, Gemini, GPT...) saem do conjunto de
+ *     âncoras e nunca disparam isto;
+ *   - o item é página do produto, com no máximo 3 termos-âncora;
+ *   - o resumo do item cita o MESMO produto+versão do destaque (aqui a versão
+ *     inteira vale, "Nano Banana 3": a família já está ancorada no título),
+ *     sem variante nomeada diferente, e o título não traz outra versão.
+ * Warning-only, como o resto do módulo.
+ */
+function familyVersionInSummary(item: StoryItem, p: PastStoryItem): string | null {
+  const summary = item.summary ?? "";
+  if (!summary) return null;
+  const pastProducts = extractVersionedProducts(p.title);
+  if (pastProducts.size === 0) return null;
+  const anchors = storyAnchorTokens(item);
+  if (anchors.size === 0 || anchors.size > FAMILY_PAGE_MAX_ANCHOR_TOKENS) return null;
+  const inSummary = extractVersionedProducts(summary);
+  if (inSummary.size === 0) return null;
+  const titleProducts = extractVersionedProducts(item.title);
+  const pastVariants = extractProductVariants(p.title);
+  const summaryVariants = extractProductVariants(summary);
+  for (const product of pastProducts) {
+    const word = product.split(" ")[0].normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (!anchors.has(word)) continue;
+    if (!inSummary.has(product)) continue;
+    // Título com outra versão do mesmo produto: é outro fato, não a página genérica.
+    if ([...titleProducts].some((t) => t.split(" ")[0] === product.split(" ")[0])) continue;
+    const a = pastVariants.get(product);
+    const b = summaryVariants.get(product);
+    if (a !== undefined && b !== undefined && a !== b) continue;
+    return `produto na família (título/slug) + versão no resumo: ${product}`;
+  }
+  return null;
+}
+
 export function findStoryTwice(
   highlights: StoryItem[],
   pool: StoryItem[],
   past: PastStoryItem[] = [],
+  /** #15692: janela mais larga de DESTAQUES passados, só para o sinal de família+versão no resumo
+   *  (alta precisão). Sem ele, usa `past`. */
+  familyPast?: PastStoryItem[],
 ): StoryTwiceWarning[] {
   const warnings: StoryTwiceWarning[] = [];
   const warned = new Set<string>();
   pool = pool.filter((it) => !STORY_TWICE_EXCLUDED_SECTION_RE.test(it.label));
   past = past.filter((p) => p.highlight);
+  const wide = (familyPast ?? past).filter((p) => p.highlight);
   const hlByTitle = new Map(highlights.map((h) => [h.title, h]));
   const hlUrls = new Set(highlights.map((h) => canonicalize(h.url)));
 
@@ -208,7 +261,7 @@ export function findStoryTwice(
     warned.add(canonicalize(warning.item_url));
   }
 
-  if (past.length > 0) {
+  if (past.length > 0 || wide.length > 0) {
     const all = [...highlights, ...pool].filter((it) => !warned.has(canonicalize(it.url)));
     const byUrl = new Map(all.map((it) => [it.url, it]));
     const pastByKey = new Map(past.map((p) => [`${p.aammdd}\u0000${p.title}`, p]));
@@ -250,6 +303,31 @@ export function findStoryTwice(
       for (const p of past) {
         if (canonicalize(p.url) === canonicalize(item.url)) continue;
         const m = storyOverlapSignal(item, p);
+        if (!m) continue;
+        warnings.push({
+          scope: "past",
+          item_label: item.label,
+          item_title: item.title,
+          item_url: item.url,
+          matched_label: p.label,
+          matched_title: p.title,
+          matched_url: p.url,
+          matched_edition: p.aammdd,
+          signal: m,
+        });
+        warned.add(canonicalize(item.url));
+        break;
+      }
+    }
+    // #15692: página genérica da família (versão só no resumo) × destaque
+    // passado versionado. Caso 261216: RADAR “Nano Banana, Google DeepMind”
+    // (deepmind.google/models/nano-banana/) × D1 de 261209 “Google lança Nano
+    // Banana 3 e edita só o objeto”.
+    for (const item of all) {
+      if (warned.has(canonicalize(item.url))) continue;
+      for (const p of wide) {
+        if (canonicalize(p.url) === canonicalize(item.url)) continue;
+        const m = familyVersionInSummary(item, p);
         if (!m) continue;
         warnings.push({
           scope: "past",

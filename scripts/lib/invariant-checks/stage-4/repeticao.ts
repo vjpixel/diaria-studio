@@ -192,6 +192,14 @@ export function checkIntraEditionFactRecurrence(editionDir: string): InvariantVi
  *  provável desdobramento que repetição. */
 export const STORY_TWICE_PAST_WINDOW = 3;
 
+/** #15692: janela dos DESTAQUES passados para o sinal de família de produto +
+ *  versão no resumo (página genérica do produto). Mais larga que a de 3: o
+ *  Nano Banana 3 foi o D1 de 261209 e a página genérica entrou no RADAR de
+ *  261216, 5 edições depois. Premissa declarada na PR: o sinal exige palavra de
+ *  produto no título/slug + a MESMA versão no resumo, então é de alta precisão
+ *  (0 avisos novos medidos no acervo). */
+export const STORY_FAMILY_PAST_WINDOW = 10;
+
 /**
  * #11496: itens PUBLICADOS (`02-reviewed.md`) das `window` edições anteriores
  * a `currentAammdd` em `editionsRoot` (layout flat ou nested). Arquivo
@@ -243,7 +251,8 @@ export function checkStoryTwiceInEdition(
   if (!existsSync(file)) return [];
   const { highlights, pool } = readIntraEditionItems(readFileSync(file, "utf8"));
   const past = readPastStoryItems(editionsRoot, basename(editionDir));
-  return findStoryTwice(highlights, pool, past).map(w => ({
+  const familyPast = readPastStoryItems(editionsRoot, basename(editionDir), STORY_FAMILY_PAST_WINDOW).filter(p => p.highlight);
+  return findStoryTwice(highlights, pool, past, familyPast).map(w => ({
     rule: "story-twice-in-edition", source_issue: "#11496", severity: "warning" as const, file,
     message: w.scope === "edition"
       ? `🚨 Mesma história duas vezes na edição: [${w.item_label}] “${w.item_title}” (${w.item_url}) repete ${w.matched_label} “${w.matched_title}” (sinal: ${w.signal}). Cortar um dos dois no gate, salvo desdobramento.`
