@@ -234,8 +234,9 @@ export async function uploadFacebookVideoResumable(
 /**
  * #11547: capa do vídeo da Página — `POST /{video-id}/thumbnails` com o JPEG
  * (`source`) e `is_preferred=true`, o mesmo que o editor fez à mão na 261029
- * (HTTP 200 nas duas páginas). Nunca lança: a capa é opcional e o vídeo já
- * subiu; a falha volta no registro (`ok: false`).
+ * (HTTP 200 nas duas páginas). #15737: aceitar o POST não prova persistência.
+ * Confere o ID enviado em is_preferred, repetindo apenas a capa no mesmo vídeo.
+ * Preserva o registro do vídeo mesmo na falha para impedir upload duplicado.
  */
 export async function setFacebookVideoThumbnail(
   deps: GraphDeps,
@@ -244,20 +245,34 @@ export async function setFacebookVideoThumbnail(
   apiVersion: string,
   jpeg: Buffer,
 ): Promise<ShortCoverRecord> {
-  try {
-    const form = new FormData();
-    form.append("access_token", token);
-    form.append("is_preferred", "true");
-    form.append("source", new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }), "capa.jpg");
-    const res = await deps.fetch(`${GRAPH}/${apiVersion}/${videoId}/thumbnails`, { method: "POST", body: form });
-    const json = await readJson(res);
-    if (!res.ok || json.error || json.success === false) {
-      return { method: "thumbnail_upload", ok: false, error: `POST ${videoId}/thumbnails: ${res.status} ${JSON.stringify(json.error ?? json)}` };
+  let error = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const form = new FormData();
+      form.append("access_token", token);
+      form.append("is_preferred", "true");
+      form.append("source", new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }), "capa.jpg");
+      const res = await deps.fetch(`${GRAPH}/${apiVersion}/${videoId}/thumbnails`, {
+        method: "POST", body: form, signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json.error || json.success === false) throw graphError("POST", `${videoId}/thumbnails`, res, json);
+      if (typeof json.id !== "string" || !json.id) throw new Error(`POST ${videoId}/thumbnails sem ID da capa — persistência não comprovada`);
+      const after = await graphGet(deps, `${videoId}/thumbnails`, {
+        fields: "id,is_preferred", access_token: token,
+      }, apiVersion);
+      if (Array.isArray(after.data) && after.data.some((t: any) => t.id === json.id && t.is_preferred === true)) {
+        return { method: "thumbnail_upload", ok: true };
+      }
+      throw new Error(`GET ${videoId}/thumbnails: capa ${json.id} não persistiu como preferida`);
+    } catch (e) {
+      error = (e as Error).message;
+      deps.log(`[aviso] capa do vídeo ${videoId}: ${error} (tentativa ${attempt}/3)`);
+      if (isGraphAuthError(e)) break;
     }
-    return { method: "thumbnail_upload", ok: true };
-  } catch (e) {
-    return { method: "thumbnail_upload", ok: false, error: `POST ${videoId}/thumbnails: ${(e as Error).message}` };
+    if (attempt < 3) await deps.sleep(5_000);
   }
+  return { method: "thumbnail_upload", ok: false, error };
 }
 
 /**

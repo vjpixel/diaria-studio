@@ -112,7 +112,7 @@ function mp4(seconds: number): Buffer {
 
 describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", () => {
   it("Reels (≤90 s): source + is_preferred=true, registro cover ok", async () => {
-    const { deps, calls } = fakeGraph([{ video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, { success: true }]);
+    const { deps, calls } = fakeGraph([{ video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, { id: "cover1" }, { data: [{ id: "cover1", is_preferred: true }] }]);
     const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
     const thumb = calls[4];
     assert.match(thumb.url, /\/v25\.0\/v1\/thumbnails$/);
@@ -129,7 +129,8 @@ describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", (
       { start_offset: String(big.length), end_offset: String(big.length) },
       { success: true },
       { status: { video_status: "ready" } },
-      { success: true },
+      { id: "cover2" },
+      { data: [{ id: "cover2", is_preferred: true }] },
     ]);
     const out = await publishFacebookReel(deps, page, "v25.0", big, "legenda", null, JPEG);
     assert.match(calls[4].url, /\/v2\/thumbnails$/);
@@ -144,6 +145,54 @@ describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", (
       assert.equal(out.entry.cover?.ok, false);
       assert.match(out.entry.cover?.error ?? "", /thumbnails/);
       assert.match((out.warnings ?? []).join("\n"), /capa não aplicada/);
+    }
+  });
+
+  it("#15737: diária confirma, vjpixel só persiste na segunda tentativa; não republica vídeo", async () => {
+    for (const slug of ["diaria", "vjpixel"]) {
+      const firstRead = { data: [{ id: "automatic", is_preferred: true }, { id: "custom", is_preferred: false }] };
+      const verified = { data: [{ id: "custom", is_preferred: true }] };
+      const { deps, calls } = fakeGraph([
+        { video_id: slug }, { success: true }, { success: true }, { status: { video_status: "ready" } },
+        { id: "custom" }, slug === "diaria" ? verified : firstRead,
+        ...(slug === "vjpixel" ? [{ id: "custom" }, verified] : []),
+      ]);
+      const out = await publishFacebookReel(deps, { ...page, slug }, "v25.0", mp4(60), "legenda", null, JPEG);
+      assert.equal(out.entry.cover?.ok, true);
+      assert.equal(calls.filter(c => c.form?.source).length, slug === "diaria" ? 1 : 2);
+      assert.equal(calls.filter(c => c.form?.upload_phase === "start").length, 1);
+      assert.ok(calls.filter(c => c.url.includes("/thumbnails?")).every(c => c.url.includes(`/${slug}/thumbnails?`)));
+    }
+  });
+
+  it("#15737: POST aceito sem persistência esgota retries e preserva ID + aviso de falha", async () => {
+    for (const result of [{ data: [] }, { data: [{ id: "other", is_preferred: true }] }, { data: [{ id: "custom", is_preferred: false }] }]) {
+      const { deps, calls } = fakeGraph([
+        { video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } },
+        ...Array.from({ length: 3 }, () => [{ id: "custom" }, result]).flat(),
+      ]);
+      const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+      assert.equal(out.entry.id, "v1");
+      assert.equal(out.entry.cover?.ok, false);
+      assert.match(out.entry.cover?.error ?? "", /não persistiu/);
+      assert.match(out.warnings?.join(" ") ?? "", /capa não aplicada/);
+      assert.equal(calls.filter(c => c.form?.source).length, 3);
+    }
+  });
+
+  it("#15737: resposta sem ID e erro de releitura nunca comprovam capa", async () => {
+    for (const attempts of [
+      [{ success: true }, { success: true }, { success: true }],
+      ...[{ __http: 503, error: { message: "unavailable" } }, new Error("ECONNRESET")].map(failure =>
+        Array.from({ length: 3 }, () => [{ id: "custom" }, failure]).flat()),
+    ]) {
+      const { deps } = fakeGraph([
+        { video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, ...attempts,
+      ]);
+      const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+      assert.equal(out.entry.id, "v1");
+      assert.equal(out.entry.cover?.ok, false);
+      assert.ok(out.warnings?.length);
     }
   });
 
