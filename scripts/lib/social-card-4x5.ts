@@ -375,7 +375,11 @@ export async function generateCard(
     .toFile(outOverlay);
   // #15705: carimbo do título só no card DIÁRIO (sem outPath/kicker: o semanal,
   // a anual e a mensal compõem cards que não são o d{N} da edição).
-  if (!opts.outPath && !kicker) writeCardTitleHash(editionDir, destaque, title);
+  // #15745: grava também o tamanho de fonte efetivo (compartilhado entre os cards).
+  if (!opts.outPath && !kicker) {
+    const fontSize = opts.fontSizeOverride ?? overlayFittingFontSize(title, dims.w - PAD * 2, opts.wrap);
+    writeCardTitleHash(editionDir, destaque, title, fontSize);
+  }
   if (opts.carouselCover) {
     // #14893: capa do carrossel = o mesmo card, com o indicador de deslize.
     const coverPath = opts.carouselCover.outPath ?? resolve(editionDir, carouselSwipeCoverFilename(destaque, ratio));

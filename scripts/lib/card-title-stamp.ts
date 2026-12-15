@@ -17,6 +17,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { resolve } from "node:path";
 
 export type CardTitleHashes = Record<string, string>;
+/** Tamanho de fonte (px) com que cada card diário foi gerado (#15745). */
+export type CardFontSizes = Record<string, number>;
 
 export function cardTitleStampPath(editionDir: string): string {
   return resolve(editionDir, "_internal", ".card-title-hash.json");
@@ -40,12 +42,51 @@ export function readCardTitleHashes(editionDir: string): CardTitleHashes {
   }
 }
 
-/** Mescla a entrada de `destaque` no carimbo (tmp + rename). */
-export function writeCardTitleHash(editionDir: string, destaque: string, title: string): void {
+/**
+ * Tamanhos de fonte carimbados (#15745). O tamanho dos 3 cards é COMPARTILHADO
+ * (o menor `overlayFittingFontSize` do conjunto, #5852): o título de OUTRO
+ * destaque pode mudá-lo sem tocar o hash do título deste. Formato legado
+ * (carimbo do #15705, sem `font_sizes`) → `{}`: sem entrada = não dá pra
+ * verificar o tamanho, e o invariante só confere o título (nunca acusa em
+ * massa edição antiga). Ausente/ilegível → `{}`, nunca lança.
+ */
+export function readCardFontSizes(editionDir: string): CardFontSizes {
+  const path = cardTitleStampPath(editionDir);
+  if (!existsSync(path)) return {};
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8")) as { font_sizes?: unknown };
+    const raw = data.font_sizes;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: CardFontSizes = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Mescla a entrada de `destaque` no carimbo (tmp + rename). `fontSize` (#15745)
+ * é o tamanho efetivo do overlay; omitido preserva o que já estava gravado.
+ */
+export function writeCardTitleHash(
+  editionDir: string,
+  destaque: string,
+  title: string,
+  fontSize?: number,
+): void {
   const path = cardTitleStampPath(editionDir);
   mkdirSync(resolve(editionDir, "_internal"), { recursive: true });
   const merged = { ...readCardTitleHashes(editionDir), [destaque]: hashCardTitle(title) };
+  const sizes = { ...readCardFontSizes(editionDir) };
+  if (fontSize !== undefined) sizes[destaque] = fontSize;
   const tmp = path + ".tmp";
-  writeFileSync(tmp, JSON.stringify({ hashes: merged, generated_at: new Date().toISOString() }, null, 2) + "\n", "utf8");
+  writeFileSync(
+    tmp,
+    JSON.stringify({ hashes: merged, font_sizes: sizes, generated_at: new Date().toISOString() }, null, 2) + "\n",
+    "utf8",
+  );
   renameSync(tmp, path);
 }
