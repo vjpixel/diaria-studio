@@ -151,7 +151,7 @@ sem `social` se o texto não mudou.
 | Restaurar backup explícito, substituindo o slot atual | `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR} --from {dir-do-backup}` |
 | Trouxe o rebaixado de volta | 2º swap + `npx tsx scripts/swap-destaque.ts --restore d{N} --edition-dir {EDITION_DIR}` |
 
-O rebaixado vai para RADAR por padrão: tudo que passa no dedup deve permanecer na edição (#14503). Acima do cap do RADAR (#1629) ou de 13 conteúdos na edição (#9785), os scripts avisam sem descartar (#14539). `--drop` só a pedido explícito de descarte do editor. `--restore --from` substitui o slot mesmo com outra URL; arquivos existentes ainda exigem `--force`.
+Antes da troca, ler → fallback §receitas-swap (destino, caps e restauração).
 
 Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
 `next_steps`/`rerenders_needed` do JSON NA ORDEM:
@@ -168,9 +168,6 @@ Promover com 3 destaques é SUBSTITUIR, nunca somar um D4 (#3369). Seguir o
 5. Social do D{N} (receita J), e só depois do splice `refresh-social-hash.ts`.
 6. Imagem: cascata (receita E), 2 slots trocados = 2 cascatas (`--highlight` cada).
 7. Fact-check (receita L) e invariantes.
-
-D1 trocado em edição sem vídeo: rodar o `set-d1-no-video.ts` do
-`next_steps` logo antes do upload, no gate (#12946).
 
 ## J. Reescrever o social de um destaque (§4d.1a passo e)
 
@@ -275,9 +272,7 @@ Com o servidor `--watch` vivo, reescrever o arquivo servido basta; sem ele, o
 - **Resposta 🔎** ("1 sim", "2 não"): `npx tsx scripts/generic-study-gate-feedback.ts --edition-dir {EDITION_DIR} --record --answers "N=sim"`, assim que chega. O `sim` do gate nunca vira `--answers`.
 - **`nota: {texto}`**: `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --text-file {arq}` e M (§4d).
 - **Domínio** (`dominio=retirar`/`manter`): `npx tsx scripts/editorial-domain-cuts.ts --record --edition {AAMMDD} --answers "dominio=retirar" --open-apply-issue`. Nunca `--apply-to-code` no checkout compartilhado.
-- **`doc`** (criar o doc editável, opt-in desde #14116): rodar o step 3b de §4b do `orchestrator-stage-4.md` (`stage4-docs-sync.ts render` → conector → `set-url`) e re-apresentar com o link. Já tem `doc_url`: só re-apresentar.
-- **Puxar doc**: export do conector para `_internal/04-docs-gate-export.md` e `npx tsx scripts/stage4-docs-sync.ts apply --edition-dir {EDITION_DIR} --doc-export {EDITION_DIR}/_internal/04-docs-gate-export.md`, sem `--final`; `pulled[]` = tratar como `ajustar` aplicado. Conflito: `apply --resolve "{file}=arquivo@{resolve_token}"` ou `=doc@{resolve_token}` (§4d, "Doc editável").
-- **Atualizar doc**: export, `apply`, `stage4-docs-sync.ts render ... --doc-version {doc_version}`, substituir com `container.version`, `confirm` (§4d).
+- **Doc editável**: antes de executar `doc`, `puxar doc` ou `atualizar doc`, ler → fallback §receitas-doc.
 - **Erro intencional sumiu**: `npx tsx scripts/replant-intentional-error.ts --edition-dir {EDITION_DIR}/ [--entity X] [--section Y] [--dry-run]`, ou `{"no_error": true}`; re-render antes do sentinel (§4e).
 
 ## O. Respostas terminais
