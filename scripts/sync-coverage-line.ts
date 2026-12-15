@@ -410,8 +410,13 @@ function main(): void {
     process.exit(1);
   }
   // #15721: edição com nota do dia ou sem abertura não tem contagem a
-  // sincronizar. No-op de sucesso, inclusive em --check.
+  // sincronizar. No-op de sucesso, inclusive em --check. Captura falha não tem
+  // conserto aqui, mas é dita no stderr (o Stage 4 repete como aviso).
   if (!hasCoverageCountOpening(readFileSync(mdPath, "utf8"))) {
+    const capture = readCaptureFailedFromMarker(root);
+    if (capture.failed) {
+      console.error(`warn: captura de newsletters falhou (${capture.error ?? "motivo desconhecido"}); a edição pode ter perdido links`);
+    }
     console.log(JSON.stringify({ changed: false, skipped: "sem_linha_de_cobertura", mdPath }, null, 2));
     process.exit(0);
   }

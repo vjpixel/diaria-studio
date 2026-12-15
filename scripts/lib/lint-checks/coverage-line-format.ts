@@ -1,4 +1,4 @@
-import { extractCoverageLine, findUnrenderedIntroText, hasEditorNote } from "../newsletter-parse.ts";
+import { extractCoverageLine, findIntroCountLine, findUnrenderedIntroText, hasEditorNote } from "../newsletter-parse.ts";
 
 /**
  * lint-checks/coverage-line-format.ts (#1737 item 2 — extraído de lint-newsletter-md.ts)
@@ -157,6 +157,9 @@ export function checkCoverageLine(md: string): { ok: boolean; firstLine: string 
   body = stripTituloSubtituloBlock(body);
   const lines = body.split("\n").map((l) => l.trim());
   const firstNonEmpty = lines.find((l) => l.length > 0) ?? "";
+  // Contagem junto da nota do dia: nada a reconcilia, o número sairia velho.
+  const strayCount = hasEditorNote(body) ? findIntroCountLine(body) : null;
+  if (strayCount) return { ok: false, firstLine: strayCount };
   if (lines.some((l) => COVERAGE_LINE_RE.test(l))) return { ok: true, firstLine: firstNonEmpty };
   if (!firstNonEmpty) return { ok: false, firstLine: firstNonEmpty };
   // "Para esta edição..." fora do formato é renderizado, mas com contagem errada.

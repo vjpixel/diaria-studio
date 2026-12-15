@@ -530,6 +530,9 @@ export function resolvePublicImagesPath(editionDir: string): string {
  * de intro do #4266 (`renderPendingIntroHtml`) já cobre "por que você está
  * recebendo isso"; manter a saudação normal em cima dele duplicava a
  * explicação com tom incompatível.
+ *
+ * #15721: a nota do dia também ocupa `coverageLine` e sai daqui de propósito:
+ * é assinada e fala com quem já acompanha a edição.
  */
 export function stripGreetingAndSupporterBlocks(content: NewsletterContent): NewsletterContent {
   return { ...content, coverageLine: null, coverageLineTrailer: null, introCallout: null };

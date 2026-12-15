@@ -18,9 +18,14 @@
  * Idempotente. Em edição com o texto antigo, gravar ou remover o substitui.
  * Depois de mudar, re-renderizar o HTML (Stage 4).
  *
+ * O texto antigo pode ter um parágrafo que o editor acrescentou. Nesse caso
+ * nada é gravado (exit 1, com o parágrafo no stderr); `--force` apaga assim mesmo.
+ *
  * Stdout: JSON `{ action, note }`, com `action` em inserted | updated |
- * removed | no_change | show.
- * Exit: 0 ok · 1 arquivo ausente ou nota recusada · 2 uso inválido.
+ * removed | no_change | show. `--show` traz também `old_opening`: o texto fixo
+ * que ainda abre a edição, ou `null`.
+ * Exit: 0 ok · 1 arquivo ausente, nota recusada ou texto do editor em risco ·
+ * 2 uso inválido.
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -33,11 +38,16 @@ import {
   extractCoverageLine,
   hasEditorNote,
   locateOpeningRange,
+  maskIntroBoxes,
 } from "./lib/newsletter-parse.ts";
 
 const EDITOR_NOTE_SIGNATURE = "Pixel";
 /** Acima disso a nota deixou de ser 1 a 2 frases: avisa, não recusa. */
 const EDITOR_NOTE_SOFT_MAX_CHARS = 400;
+
+/** Começo de cada parágrafo automático das aberturas antigas (e o aviso #2878). */
+const OLD_OPENING_PARAGRAPH_RE =
+  /^(?:Olá! Eu sou o |Todos os dias, junto com a IA |Nesta edi[çc][ãa]o, a IA analisou |Se este trabalho faz diferença|Para esta edi[çc][ãa]o, (?:eu \(o editor\) enviei|a diar\.ia\.br analisou) |⚠️ contagem de submissões indisponível)/im;
 
 /** Motivo da recusa, ou `null`. Só barra o que quebraria o parse ou uma regra de copy. */
 export function rejectEditorNote(text: string): string | null {
@@ -46,6 +56,8 @@ export function rejectEditorNote(text: string): string | null {
   if (text.includes("<!--")) return "comentário HTML não é permitido na nota";
   if (/^\s*\*\*/m.test(text)) return "linha começando em negrito vira caixa ou cabeçalho; tire os `**`";
   if (/^\s*(?:T[ÍI]TULO|SUBT[ÍI]TULO|DESTAQUE \d.*)\s*$/m.test(text)) return "linha igual a um cabeçalho da edição";
+  if (/^\s*(?:#{1,6}|[-*])\s/m.test(text)) return "marcação de título ou lista sairia literal no e-mail";
+  if (OLD_OPENING_PARAGRAPH_RE.test(text)) return "é uma frase do texto antigo de abertura";
   if (hasArrowForm(text)) return "seta não entra em texto para o leitor (#9721)";
   return null;
 }
@@ -53,7 +65,7 @@ export function rejectEditorNote(text: string): string | null {
 /** Acrescenta a assinatura em linha própria, se o texto ainda não termina nela. */
 export function signEditorNote(text: string): string {
   const t = text.replace(/\r\n/g, "\n").trim().replace(/\n{3,}/g, "\n\n");
-  return new RegExp(`(?:^|[\\s,.!?—–-])${EDITOR_NOTE_SIGNATURE}\\.?$`).test(t)
+  return new RegExp(`(?:^|\\n|[,.!?—–-]\\s*)${EDITOR_NOTE_SIGNATURE}[.!]?$`).test(t)
     ? t
     : `${t}\n\n${EDITOR_NOTE_SIGNATURE}`;
 }
@@ -71,11 +83,48 @@ function contentStart(md: string): number {
 /** Pura: devolve o MD sem abertura nenhuma (nota ou texto antigo). */
 export function removeOpening(md: string): string {
   const range = locateOpeningRange(md);
-  if (!range) return md;
-  const before = md.slice(0, range.start);
-  // O `---` que fechava a abertura sai junto; callout colado a ela fica.
-  const after = md.slice(range.end).replace(/^\s*(?:---[ \t]*\n\s*)?/, "");
-  return before + after;
+  let out = range ? cutBlock(md, range.start, range.end) : md;
+  // Sobras do texto fixo fora da faixa: o que vinha depois de uma caixa colada
+  // no meio dele (#3705) e o aviso de captura falha.
+  for (let at = findOldParagraph(out); at; at = findOldParagraph(out)) out = cutBlock(out, at.start, at.end);
+  return out;
+}
+
+/** Tira [start, end) e, se o bloco ficou vazio, o `---` que o fechava. */
+function cutBlock(md: string, start: number, end: number): string {
+  const before = md.slice(0, start);
+  const after = md.slice(end).trimStart();
+  const blockEmptied = before.slice(contentStart(md)).trim() === "" || /(?:^|\n)---[ \t]*\n\s*$/.test(before);
+  return before + (blockEmptied ? after.replace(/^---[ \t]*\n\s*/, "") : after);
+}
+
+function findOldParagraph(md: string): { start: number; end: number } | null {
+  const intro = maskIntroBoxes(md.split(/^\*\*DESTAQUE/m)[0]);
+  const m = OLD_OPENING_PARAGRAPH_RE.exec(intro);
+  if (!m) return null;
+  const len = intro.slice(m.index).search(/\n[ \t]*\n|\n---/);
+  return { start: m.index, end: len === -1 ? intro.length : m.index + len };
+}
+
+/** Texto fixo que ainda abre a edição (`null` com nota ou sem abertura). */
+function currentOldOpening(md: string): string | null {
+  if (!hasEditorNote(md)) {
+    const range = locateOpeningRange(md);
+    if (range) return md.slice(range.start, range.end);
+  }
+  const p = findOldParagraph(md);
+  return p ? md.slice(p.start, p.end) : null;
+}
+
+/** Parágrafos do editor dentro do texto antigo, que `removeOpening` apagaria. */
+export function editorTextInOldOpening(md: string): string[] {
+  const range = hasEditorNote(md) ? null : locateOpeningRange(md);
+  if (!range) return [];
+  return md
+    .slice(range.start, range.end)
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p && !OLD_OPENING_PARAGRAPH_RE.test(p));
 }
 
 /** Pura: grava `note` (já assinada) no topo, trocando a abertura que houver. */
@@ -90,7 +139,7 @@ function currentEditorNote(md: string): string | null {
 }
 
 const USAGE =
-  "uso: set-editor-note.ts --edition-dir DIR (--text-file ARQ | --text TEXTO | --remove | --show)";
+  "uso: set-editor-note.ts --edition-dir DIR (--text-file ARQ | --text TEXTO | --remove | --show) [--force]";
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   const { flags, values } = parseArgs(argv);
@@ -106,11 +155,21 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   }
   const raw = readFileSync(path, "utf8");
   const crlf = raw.includes("\r\n");
-  const md = raw.replace(/\r\n/g, "\n");
+  const bom = raw.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const md = raw.slice(bom.length).replace(/\r\n/g, "\n");
   const before = currentEditorNote(md);
   if (flags.has("show")) {
-    console.log(JSON.stringify({ action: "show", note: before }));
+    console.log(JSON.stringify({ action: "show", note: before, old_opening: currentOldOpening(md) }));
     return 0;
+  }
+
+  const atRisk = editorTextInOldOpening(md);
+  if (atRisk.length > 0 && !flags.has("force")) {
+    console.error(
+      "set-editor-note: o texto antigo tem parágrafo que não é automático e seria apagado. " +
+        `Nada foi gravado; leve-o para a nota ou repita com --force:\n${atRisk.join("\n\n")}`,
+    );
+    return 1;
   }
 
   let next: string;
@@ -134,7 +193,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     next = setEditorNote(md, note);
   }
   const changed = next !== md;
-  if (changed) writeFileSync(path, crlf ? next.replace(/\n/g, "\r\n") : next, "utf8");
+  if (changed) writeFileSync(path, bom + (crlf ? next.replace(/\n/g, "\r\n") : next), "utf8");
   const action = !changed ? "no_change" : flags.has("remove") ? "removed" : before ? "updated" : "inserted";
   console.log(JSON.stringify({ action, note: currentEditorNote(next) }));
   return 0;

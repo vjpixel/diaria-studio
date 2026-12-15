@@ -709,8 +709,29 @@ export function hasEditorNote(text: string): boolean {
  * ou sem abertura: aí não há contagem a sincronizar nem a conferir.
  */
 export function hasCoverageCountOpening(text: string): boolean {
-  if (/^⚠️ contagem de submissões indisponível/m.test(introRegionOf(text))) return true;
+  // A contagem colada sob o marcador da nota também conta: ela vai pro e-mail.
+  if (findIntroCountLine(text) !== null) return true;
   return !hasEditorNote(text) && findCoverageStart(text) !== null;
+}
+
+const INTRO_COUNT_LINE_RE =
+  /^(?:Para esta edi[çc][ãa]o, (?:eu \(o editor\) enviei|a diar\.ia\.br analisou) |Nesta edi[çc][ãa]o, a IA analisou (?:\d+|\?\?\?) |⚠️ contagem de submissões indisponível)[^\n]*/im;
+
+/** #15721: linha automática de contagem (ou o aviso de captura falha) na intro, fora de caixas. */
+export function findIntroCountLine(text: string): string | null {
+  return maskIntroBoxes(introRegionOf(text)).match(INTRO_COUNT_LINE_RE)?.[0].trim() ?? null;
+}
+
+/**
+ * #15721: apaga com espaços o box0 e o callout da intro, preservando offsets.
+ * Texto de caixa ("Para esta edição, 30% de desconto") nunca é a abertura.
+ */
+export function maskIntroBoxes(region: string): string {
+  const masked = maskBox0Block(region);
+  const callout = findIntroCalloutMatch(region);
+  if (!callout) return masked;
+  const { matchStart, matchEnd } = callout;
+  return masked.slice(0, matchStart) + masked.slice(matchStart, matchEnd).replace(/[^\r\n]/g, " ") + masked.slice(matchEnd);
 }
 
 /**
@@ -749,7 +770,10 @@ export function findUnrenderedIntroText(text: string): string[] {
     const segEnd = seg.offset + seg.text.length;
     const hasCallout = !!callout && callout.matchStart >= seg.offset && callout.matchStart < segEnd;
     const isTrailer = prevWasClosedCallout;
-    prevWasClosedCallout = hasCallout && masked.slice(callout!.matchEnd, segEnd).trim() === "";
+    // Callout com `---` interno (#3741) atravessa segmentos: o trailer vem
+    // depois do segmento em que ele TERMINA, não do que o abre.
+    const closesCallout = !!callout && callout.matchEnd > seg.offset && callout.matchEnd <= segEnd;
+    prevWasClosedCallout = closesCallout && masked.slice(callout!.matchEnd, segEnd).trim() === "";
     if (isTrailer) continue;
     // Apaga do segmento o que o render emite: a abertura e o callout (e o
     // trailer colado nele, `extractCoverageLineTrailer`).
@@ -760,7 +784,7 @@ export function findUnrenderedIntroText(text: string): string[] {
       if (b > a) rest = rest.slice(0, a) + " ".repeat(b - a) + rest.slice(b);
     };
     if (opening) blank(opening.start, opening.end);
-    if (hasCallout) blank(callout!.matchStart, segEnd);
+    if (callout) blank(callout.matchStart, hasCallout || closesCallout ? segEnd : callout.matchEnd);
     rest = rest.replace(/<!--[\s\S]*?-->/g, "").trim();
     if (rest) lost.push(rest);
   }
@@ -787,7 +811,8 @@ function findCoverageStart(
   const noteIdx = text.indexOf(EDITOR_NOTE_MARKER);
   if (noteIdx !== -1) return { kind: "note", index: noteIdx + EDITOR_NOTE_MARKER.length };
 
-  const anchorMatch = text.match(
+  const outsideBoxes = maskIntroBoxes(text);
+  const anchorMatch = outsideBoxes.match(
     /^Olá! Eu sou o [\s\S]*?considere apoiar o projeto\]\([^)]+\)\./m,
   );
   if (anchorMatch) return { kind: "welcome", index: anchorMatch.index ?? 0 };
@@ -798,10 +823,10 @@ function findCoverageStart(
   // início "Olá! Eu sou o" é exigido. Sem isso, extractCoverageLine
   // retornava null e a intro inteira sumia do HTML em silêncio (caso real:
   // edição 260720).
-  const welcomeMatch = text.match(/^Olá! Eu sou o [^\n]*$/m);
+  const welcomeMatch = outsideBoxes.match(/^Olá! Eu sou o [^\n]*$/m);
   if (welcomeMatch) return { kind: "welcome", index: welcomeMatch.index ?? 0 };
 
-  const m = text.match(/^Para esta edição,[^\n]+$/m);
+  const m = outsideBoxes.match(/^Para esta edição,[^\n]+$/m);
   return m ? { kind: "legacy", index: m.index ?? 0, legacyLine: m[0] } : null;
 }
 
@@ -994,11 +1019,14 @@ function findIntroCalloutMatch(
   // o render consome o marcador, sem exigir um bold-wrap externo.
   for (const seg of boldWrapSegments(introRegion)) {
     const explicit = /^[ \t]*<!-- callout -->[ \t]*/m.exec(seg.text);
-    if (explicit && seg.text.slice(explicit.index + explicit[0].length).trim()) {
+    // #15721: a nota do dia colada na caixa encerra a caixa.
+    const noteIdx = explicit ? seg.text.indexOf(EDITOR_NOTE_MARKER, explicit.index) : -1;
+    const end = noteIdx === -1 ? seg.text.length : noteIdx;
+    if (explicit && seg.text.slice(explicit.index + explicit[0].length, end).trim()) {
       return {
-        groupText: seg.text.slice(explicit.index).trim(),
+        groupText: seg.text.slice(explicit.index, end).trim(),
         matchStart: seg.offset + explicit.index,
-        matchEnd: seg.offset + seg.text.length,
+        matchEnd: seg.offset + end,
       };
     }
   }
@@ -1110,7 +1138,8 @@ export function extractCoverageLineTrailer(text: string): string | null {
   if (!calloutMatch) return null;
   // #10638: o bloco do box0 nunca é trailer de cobertura (é renderizado como
   // box0) — mascarado pra não ser capturado aqui também.
-  const rest = maskBox0Block(introRegion).slice(calloutMatch.matchEnd);
+  // #15721: a nota do dia abaixo da caixa já sai como abertura, nunca como trailer.
+  const rest = maskBox0Block(introRegion).slice(calloutMatch.matchEnd).split(EDITOR_NOTE_MARKER)[0];
   // O primeiro `---` logo após o callout é o boundary que FECHA o box (#3705)
   // — precisa ser descartado antes de procurar o boundary que fecha o trailer,
   // senão o match cai nele mesmo e o trailer sai vazio.

@@ -45,6 +45,8 @@ const ANTIGA =
   "Nesta edição, a IA analisou 80 conteúdos (10 enviados por mim e 70 encontrados automaticamente) e selecionei os 3 mais relevantes.\n\n" +
   "Se este trabalho faz diferença, [considere apoiar o projeto](https://example.com/apoie).";
 const COM_ANTIGA = `${TITULO}${ANTIGA}\n\n---\n\n${CORPO}`;
+const CONTAGEM = ANTIGA.split("\n\n")[1];
+const CAIXA = "**🎉 Parabéns aos campeões.**";
 const NOTA = "Testei o [agente novo](https://example.com/agente) ontem e ele errou a conta.";
 
 const count = (s: string, sub: string) => s.split(sub).length - 1;
@@ -140,6 +142,8 @@ describe("set-editor-note (#15721)", () => {
     assert.equal(signEditorNote("Oi."), "Oi.\n\nPixel");
     assert.equal(signEditorNote("Oi.\n\nPixel"), "Oi.\n\nPixel");
     assert.equal(signEditorNote("Oi. Pixel."), "Oi. Pixel.");
+    assert.equal(signEditorNote("Abraço, Pixel!"), "Abraço, Pixel!");
+    assert.equal(signEditorNote("Rodei no meu Pixel."), "Rodei no meu Pixel.\n\nPixel");
     assert.equal(signEditorNote("Comprei um GooglePixel"), "Comprei um GooglePixel\n\nPixel");
   });
 
@@ -169,7 +173,7 @@ describe("set-editor-note (#15721)", () => {
   });
 
   it("recusa o que quebraria o parse ou a regra de copy", () => {
-    for (const t of ["  ", "a\n\n---\n\nb", "<!-- x --> a", "**Oi** gente", "DESTAQUE 1 | X", "veja → aqui"]) {
+    for (const t of ["  ", "a\n\n---\n\nb", "<!-- x --> a", "**Oi** gente", "DESTAQUE 1 | X", "veja → aqui", "# Oi", "- item", CONTAGEM]) {
       assert.ok(rejectEditorNote(t), JSON.stringify(t));
     }
     assert.equal(rejectEditorNote(NOTA), null);
@@ -188,6 +192,91 @@ describe("set-editor-note (#15721)", () => {
       assert.equal(main(["--edition-dir", dir, "--text"]), 2, "flag sem valor");
       assert.equal(main(["--edition-dir", dir, "--text", "a", "--remove"]), 2);
       assert.equal(main(["--edition-dir", dir, "--text", " "]), 1);
+    });
+  });
+});
+
+describe("achados do review da PR #15728", () => {
+  it("parágrafo do editor no texto antigo: recusa sem gravar; --force apaga", () => {
+    const md = COM_ANTIGA.replace(CONTAGEM, `${CONTAGEM}\n\nAmanhã tem live às 19h.`);
+    withDir(md, (dir) => {
+      const file = join(dir, "02-reviewed.md");
+      for (const modo of [["--text", "A."], ["--remove"]]) {
+        assert.equal(main(["--edition-dir", dir, ...modo]), 1);
+        assert.equal(readFileSync(file, "utf8"), md);
+      }
+      assert.equal(main(["--edition-dir", dir, "--remove", "--force"]), 0);
+      assert.equal(readFileSync(file, "utf8"), SEM_NOTA);
+    });
+  });
+
+  it("frase de caixa não vira abertura, não duplica e não é apagada", () => {
+    const frase = "Para esta edição, teremos sorteio às 19h.";
+    for (const marca of ["<!-- callout -->", BOX0_SENTINEL]) {
+      const md = `${TITULO}${marca}\nAviso do editor.\n${frase}\n\n---\n\n${CORPO}`;
+      assert.equal(extractCoverageLine(md), null, marca);
+      assert.equal(removeOpening(md), md, marca);
+      assert.equal(count(html(md), "sorteio às 19h"), 1, marca);
+      assert.equal(checkCoverageLine(md).ok, true, marca);
+    }
+  });
+
+  it("contagem sob o marcador da nota: lint reprova e a edição conta como tendo contagem", () => {
+    const md = `${TITULO}${EDITOR_NOTE_MARKER}\nTestei.\n\nPixel\n\n${CONTAGEM}\n\n---\n\n${CORPO}`;
+    assert.equal(hasCoverageCountOpening(md), true);
+    assert.deepEqual(checkCoverageLine(md), { ok: false, firstLine: CONTAGEM });
+  });
+
+  it("caixa no meio do texto antigo (#3705): sai todo o texto fixo, fica a caixa", () => {
+    const [ola, ...resto] = ANTIGA.split("\n\n");
+    const md = `${TITULO}${ola}\n\n${CAIXA}\n\n${resto.join("\n\n")}\n\n---\n\n${CORPO}`;
+    const so = `${TITULO}${CAIXA}\n\n---\n\n${CORPO}`;
+    assert.equal(removeOpening(md), so);
+    assert.equal(setEditorNote(md, "A.\n\nPixel"), setEditorNote(so, "A.\n\nPixel"));
+  });
+
+  it("aviso de captura falha sai com --remove e aparece no --show", () => {
+    const aviso = "⚠️ contagem de submissões indisponível (invalid_client).";
+    const md = `${TITULO}${aviso}\n\n---\n\n${CORPO}`;
+    assert.equal(removeOpening(md), SEM_NOTA);
+    const show = (texto: string) =>
+      withDir(texto, (dir) => {
+        const r = spawnSync(process.execPath, ["--import", "tsx", "scripts/set-editor-note.ts", "--edition-dir", dir, "--show"], { encoding: "utf8" });
+        return JSON.parse(r.stdout);
+      });
+    assert.equal(show(md).old_opening, aviso);
+    assert.deepEqual(show(COM_ANTIGA), { action: "show", note: null, old_opening: ANTIGA });
+    assert.equal(show(SEM_NOTA).old_opening, null);
+  });
+
+  it("nota colada numa caixa sai uma vez, sem vazar o marcador", () => {
+    for (const caixa of ["<!-- callout -->\nCaixa.\n", `${CAIXA}\n\n---\n\n`]) {
+      const md = `${TITULO}${caixa}${EDITOR_NOTE_MARKER}\n${NOTA}\n\nPixel\n\n---\n\n${CORPO}`;
+      const out = html(md);
+      assert.equal(count(out, "errou a conta"), 1);
+      assert.equal(count(out, "!-- nota"), 0);
+      assert.equal(checkCoverageLine(md).ok, true);
+    }
+  });
+
+  it("caixa com `---` interno seguida de texto: o render mostra e o lint passa", () => {
+    const md = `${TITULO}**🎉 Parte A\n\n---\n\nParte B**\n\n---\n\nTexto solto.\n\n---\n\n${CORPO}`;
+    assert.equal(count(html(md), "Texto solto."), 1);
+    assert.equal(checkCoverageLine(md).ok, true);
+  });
+
+  it("caixa dos campeões entra antes do D1 mesmo depois do frontmatter", () => {
+    const fm = "---\neia_answer: A\n---\n\n";
+    const r = insertChampionsCallout(fm + CORPO, "🎉 Parabéns aos campeões.");
+    assert.equal(r.text, `${fm}${CAIXA}\n\n---\n\n${CORPO}`);
+  });
+
+  it("BOM: a nota entra depois do frontmatter e o BOM fica", () => {
+    withDir(`\uFEFF---\neia_answer: A\n---\n\n${CORPO}`, (dir) => {
+      assert.equal(main(["--edition-dir", dir, "--text", "A."]), 0);
+      assert.ok(
+        readFileSync(join(dir, "02-reviewed.md"), "utf8").startsWith(`\uFEFF---\neia_answer: A\n---\n\n${EDITOR_NOTE_MARKER}\nA.`),
+      );
     });
   });
 });

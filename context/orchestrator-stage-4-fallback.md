@@ -536,7 +536,7 @@ Tratar cada substituição D{N} ↔ item do pool como as 2 operações independe
 A nota do dia substitui o texto fixo de abertura: 1 a 2 frases do editor, assinadas "Pixel", ligadas à edição (o que ele testou, achou ou discorda). Sem nota, a edição começa direto no DESTAQUE 1.
 
 **A cada apresentação:** `npx tsx scripts/set-editor-note.ts --edition-dir {EDITION_DIR} --show`.
-- `note` preenchida: mostrar o texto em `{editor_note_line}`. Se for um texto antigo de edição em andamento, `note` vem `null` e o topo segue o antigo até gravar uma nota ou rodar `--remove`.
+- `note` preenchida: mostrar o texto em `{editor_note_line}`. Com `old_opening` preenchido, a edição ainda abre com o texto antigo: dizer isso no lugar de "sem nota" e oferecer gravar a nota ou `--remove`. Exit 1 citando um parágrafo do editor: mostrá-lo e perguntar se entra na nota ou sai (`--force`).
 - `note` `null`: `sem nota (a edição começa no D1)` e, abaixo, 2 ou 3 perguntas curtas tiradas dos destaques, que só o editor sabe responder. Ex.: "Você já usou o {produto do D1}?", "Concorda com {afirmação do D2}?". Encerrar com `responda "nota: ..."`. As perguntas saem só na 1ª apresentação; nas seguintes, só a linha do estado.
 
 **Ao receber `nota: ...`** (ou uma resposta às perguntas que seja claramente a nota):

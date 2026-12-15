@@ -158,11 +158,18 @@ export function insertChampionsCallout(
         "precedência: callout existente vence (patrocínio ou outro motivo) — callout do sorteio NÃO injetado nesta edição.",
     };
   }
-  // #15721: sem abertura nem bloco TÍTULO, o arquivo começa direto no DESTAQUE 1.
-  if (/^\s*\*\*DESTAQUE/.test(reviewedText)) {
-    return { text: `**${calloutInner}**\n\n---\n\n${reviewedText.trimStart()}`, skippedReason: null };
+  // #15721: sem abertura, o DESTAQUE 1 pode vir no começo do arquivo ou logo
+  // depois do frontmatter. O separador só vale se for o do DESTAQUE 1; o
+  // primeiro que casa poderia ser o do 2.
+  const d1 = reviewedText.search(/^\*\*DESTAQUE/m);
+  const sep = reviewedText.match(SEP_BEFORE_DESTAQUE);
+  const sepIsD1 = !!sep && sep.index! + sep[0].length === d1;
+  const head = d1 === -1 ? null : reviewedText.slice(0, d1).trimEnd();
+  if (!sepIsD1 && head !== null && (head === "" || /(?:^|\n)---$/.test(head))) {
+    const prefix = head ? `${head}\n\n` : "";
+    return { text: `${prefix}**${calloutInner}**\n\n---\n\n${reviewedText.slice(d1)}`, skippedReason: null };
   }
-  if (!SEP_BEFORE_DESTAQUE.test(reviewedText)) {
+  if (!sepIsD1) {
     return {
       text: null,
       skippedReason: "separador '---' antes de '**DESTAQUE' não encontrado — formato inesperado de 02-reviewed.md, injeção abortada (fail-safe).",
