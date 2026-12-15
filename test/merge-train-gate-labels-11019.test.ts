@@ -232,7 +232,11 @@ describe("runMergeTrain — PR-trem recebe a label antes do polling de CI (cená
       // #13461: HEAD do PR-trem e base atual contida nele (relida sob o lock).
       .on("gh", (a) => a[1] === "view" && a.includes("headRefOid"), () => ok(JSON.stringify({ headRefOid: "c".repeat(40) })))
       .on("gh", (a) => a[0] === "api" && /\/compare\//.test(a[1] ?? ""), () => ok(JSON.stringify({ status: "ahead", behind_by: 0, base_sha: "b".repeat(40) })))
-      .on("gh", (a) => a[1] === "merge" || a[1] === "comment" || a[1] === "close", () => ok());
+      .on("gh", (a) => a[1] === "merge" || a[1] === "comment" || a[1] === "close", () => ok())
+      // #15729: leitura da branch da unidade após o fechamento; sem SHA integrado conhecido a branch é preservada.
+      .on("gh", (a) => a[1] === "view" && a[3] === "--json" && a[4] === "headRefName,headRefOid,state,isCrossRepository", (a) =>
+        ok(JSON.stringify({ headRefName: `unit-${a[2]}`, headRefOid: "d".repeat(40), state: "CLOSED", isCrossRepository: false })),
+      );
 
     const infos = [info(11007, { changedFiles: [WRITER, "test/w.test.ts"], labels: [AGENT_EVAL_LABEL] }), info(11009), info(11010)];
     const outcomes = await runMergeTrain(r, { prs: [11007, 11009, 11010] }, infos, { sessionId: "s", kind: "overnight", mainCwd: "/repo", ciPollIntervalMs: 1 });

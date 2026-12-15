@@ -103,6 +103,19 @@ export function deleteTrainUnitBranch(
   prNumber: number,
   opts: { protectedBranches?: readonly string[]; integratedSha?: string; trainHeadSha?: string } = {},
 ): TrainBranchDeleteResult {
+  try {
+    return deleteTrainUnitBranchUnsafe(runner, prNumber, opts);
+  } catch (e) {
+    // Executor que lança (gh ausente, rede, fake de teste): fail-closed, branch preservada.
+    return { deleted: false, reason: `PR #${prNumber}: exceção ao apagar a branch (${(e as Error).message}), branch preservada` };
+  }
+}
+
+function deleteTrainUnitBranchUnsafe(
+  runner: TrainRunner,
+  prNumber: number,
+  opts: { protectedBranches?: readonly string[]; integratedSha?: string; trainHeadSha?: string } = {},
+): TrainBranchDeleteResult {
   const view = runner.exec("gh", ["pr", "view", String(prNumber), "--json", "headRefName,headRefOid,state,isCrossRepository"]);
   if (!view.ok) return { deleted: false, reason: `gh pr view falhou pro PR #${prNumber}: ${view.stderr.trim() || "sem saída"}` };
   let info: { headRefName?: unknown; headRefOid?: unknown; state?: unknown; isCrossRepository?: unknown };

@@ -145,3 +145,24 @@ test("comentário do trem: só da conta do trem e com a marca no INÍCIO do corp
   assert.equal(parseTrainPrNumber(trainClosedComment(6400, "t")), 6400);
   assert.equal(parseTrainPrNumber("sem número"), undefined);
 });
+
+test("executor que lança em qualquer chamada: não lança, preserva a branch (fail-closed)", () => {
+  for (const throwOn of ["view", "compare", "list", "push"] as const) {
+    const { runner: base } = runnerWith({});
+    const runner: TrainRunner = {
+      ...base,
+      exec(cmd, args, cwd) {
+        const hit =
+          (throwOn === "view" && cmd === "gh" && args[1] === "view") ||
+          (throwOn === "compare" && cmd === "gh" && args[0] === "api") ||
+          (throwOn === "list" && cmd === "gh" && args[1] === "list") ||
+          (throwOn === "push" && cmd === "git");
+        if (hit) throw new Error(`boom ${throwOn}`);
+        return base.exec(cmd, args, cwd);
+      },
+    };
+    const r = deleteTrainUnitBranch(runner, 1, INTEGRATED);
+    assert.equal(r.deleted, false, throwOn);
+    assert.match(r.reason ?? "", /boom|preservada/, throwOn);
+  }
+});
