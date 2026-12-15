@@ -118,7 +118,16 @@ class FakeTrainRunner implements TrainRunner {
       .on("gh", (a) => a[0] === "api" && a[1] === "graphql", () => ok(noThreadsJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("labels,body"), () => ok(notRetidoJson()))
       .on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("title,body,commits"), () => ok(JSON.stringify({ title: "fix: exemplo", body: "Closes #10" })))
-      .withBaseFresh();
+      .withBaseFresh()
+      .withBranchDeleteOk();
+  }
+
+  /** #15729: leitura da PR já fechada, conferência de PR aberta e `git push --delete` da branch da unidade. */
+  withBranchDeleteOk(): this {
+    return this.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("headRefName,headRefOid,state,isCrossRepository"), (a) =>
+        ok(JSON.stringify({ headRefName: `develop/fix-${a[2]}`, headRefOid: headShaOf(a[2]), state: "CLOSED", isCrossRepository: false })))
+      .on("gh", (a) => a[0] === "pr" && a[1] === "list" && a.includes("--head"), () => ok("[]"))
+      .on("git", (a) => a[0] === "push" && a.some((x) => x.startsWith(":refs/heads/")), () => ok());
   }
 
   /** #13461: HEAD de cada PR (`headRefOid`) e a comparação com a base. Por
@@ -542,6 +551,34 @@ describe("mergeTrainBatch", () => {
     assert.equal(result.ok, true);
     assert.equal(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "close").length, 2);
     assert.equal(runner.calls.filter((c) => c.cmd === "gh" && c.args[1] === "comment").length, 2);
+  });
+
+  it("#15729: apaga a branch de cada unidade fechada e NÃO mexe na branch de PR que não fechou", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", (a) => (a[2] === "101" ? fail("sem permissão") : ok()));
+
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b" });
+    assert.equal(result.ok, true);
+    const deletes = runner.calls.filter((c) => c.cmd === "git" && c.args[0] === "push").map((c) => c.args[c.args.length - 1]);
+    assert.deepEqual(deletes, [":refs/heads/develop/fix-100"], "a 101 não fechou: a branch dela fica");
+    assert.match(result.error ?? "", /fechar PR #101 falhou/);
+  });
+
+  it("#15729: falha ao apagar a branch nunca derruba o merge nem vira erro", () => {
+    const runner = new FakeTrainRunner().withGate2Green().withLockOk();
+    runner
+      .on("gh", (a) => a[0] === "pr" && a[1] === "merge", () => ok())
+      .withLocalOnMaster().on("git", (a) => a[0] === "pull", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "comment", () => ok())
+      .on("gh", (a) => a[0] === "pr" && a[1] === "close", () => ok())
+      .on("git", (a) => a[0] === "push", () => fail("remote: permission denied"));
+    const result = mergeTrainBatch(runner, 6400, batch, prInfos, { sessionId: "s", kind: "develop", commitTitle: "t", commitBody: "b" });
+    assert.deepEqual(result, { ok: true });
+    assert.ok(runner.warnings.some((w) => /preservada \(#15729\)/.test(w)));
   });
 
   it("PR do lote mergeada fora do trem (#13388): fora do Gate 2 e do fechamento, sem erro", () => {

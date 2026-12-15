@@ -84,6 +84,7 @@ import { extractRemovalDeclaration } from "./pr-removal-declaration.ts"; // #108
 import { extractPendingDataWrites, type PendingDataWrite } from "./pending-data-writes.ts"; // #12026
 import { evaluatePrRetido, type PrRetidoResult } from "./pr-retido-para-editor.ts";
 import { checkReviewThreads, EXIT_OK as THREADS_EXIT_OK } from "../resolve-review-threads.ts"; // #11269
+import { deleteTrainUnitBranch, trainClosedComment } from "./merge-train-branch-delete.ts"; // #15729
 
 export interface ExecResult {
   ok: boolean;
@@ -931,11 +932,20 @@ export function mergeTrainBatch(
       "comment",
       String(pr),
       "--body",
-      `Mergeado via trem de merge (#6300) — PR-trem #${trainPrNumber}, commit squash \`${opts.commitTitle}\`.`,
+      trainClosedComment(trainPrNumber, opts.commitTitle),
     ]);
     if (!comment.ok) closeFailures.push(`comentário no PR #${pr} falhou: ${comment.stderr}`);
     const close = runner.exec("gh", ["pr", "close", String(pr)]);
-    if (!close.ok) closeFailures.push(`fechar PR #${pr} falhou: ${close.stderr}`);
+    if (!close.ok) {
+      closeFailures.push(`fechar PR #${pr} falhou: ${close.stderr}`);
+      continue; // PR ainda aberta: nunca mexer na branch dela
+    }
+    // #15729: a unidade foi incluída no PR-trem; a branch dela não tem mais
+    // função. Best-effort, nunca fatal (o merge já aconteceu).
+    const del = deleteTrainUnitBranch(runner, pr);
+    if (!del.deleted && del.reason && !/já não existe/.test(del.reason)) {
+      runner.warn(`branch da unidade do PR #${pr} preservada (#15729): ${del.reason}`);
+    }
   }
 
   const warnings = [...(syncWarning ? [syncWarning] : []), ...closeFailures];
