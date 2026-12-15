@@ -85,6 +85,54 @@ function tsAnyDepth(dir: string): readonly string[] {
 }
 
 /**
+ * #15679: testes que importam `scripts/lib/stage{01,2,4}-playbook.ts` e leem o
+ * playbook por helper, sem citar o caminho. Gerada por varredura de imports; o
+ * teste `which-set-guards.test.ts` reprova a lista defasada do disco.
+ */
+const PLAYBOOK_READER_TESTS: readonly string[] = [
+  "test/8682-playbook-script-exists.test.ts",
+  "test/beehiiv-backend-removed-11225.test.ts",
+  "test/beehiiv-playbook-exit-codes.test.ts",
+  "test/card-crop-review-rerun-12109.test.ts",
+  "test/clarice-factcheck-guard-12329.test.ts",
+  "test/clarice-unavailable-12257.test.ts",
+  "test/edition-lock-10309.test.ts",
+  "test/generic-study-feedback-9673.test.ts",
+  "test/orchestrator-prompt.test.ts",
+  "test/orchestrator-stage-4-clarice-filter-11886.test.ts",
+  "test/orchestrator-stage-4-same-fact-warnings-9216.test.ts",
+  "test/orchestrator-stage-4-sentinel-exit1-10263.test.ts",
+  "test/playbook-stage4-guard-factcheck-11712-11685.test.ts",
+  "test/pool-sources-gate-13884.test.ts",
+  "test/propose-intentional-error-candidate-wired-8592.test.ts",
+  "test/research-reviewer-out-path.test.ts",
+  "test/skill-snapshot-name-drift-7191.test.ts",
+  "test/skill-stage2-social-source-text-paths-10058.test.ts",
+  "test/skill-stage2-writer-pool-parity-13952.test.ts",
+  "test/social-curto-source-text-9808.test.ts",
+  "test/social-newsletter-alignment-9881.test.ts",
+  "test/social-tic-reaudit-4505.test.ts",
+  "test/stage01-playbook-split-14030.test.ts",
+  "test/stage0-chrome-preflight-14108.test.ts",
+  "test/stage2-playbook-split-14113.test.ts",
+  "test/stage2-playbook-strip-emdashes-9379.test.ts",
+  "test/stage4-cascade-card-after-native-14081.test.ts",
+  "test/stage4-gate-recipes-flags-14033.test.ts",
+  "test/stage4-intro-count-sync-12594.test.ts",
+  "test/stage4-lock-order-regen-plan-10354-10346.test.ts",
+  "test/stage4-preview-detached-9678.test.ts",
+  "test/stage4-preview-watch-wired.test.ts",
+  "test/stage-playbook-byte-budget-14033.test.ts",
+  "test/stale-edition-guard-11690.test.ts",
+  "test/starry-night-followups-10325.test.ts",
+  "test/use-melhor-post-list-9789.test.ts",
+  "test/use-melhor-source-text-prompts-9871.test.ts",
+  "test/video-before-publish-10943.test.ts",
+  "test/writer-inputs-record-9648.test.ts",
+  "test/writer-prompt.test.ts",
+];
+
+/**
  * Levantamento inicial (#7056), não exaustivo — ver docstring do módulo.
  * Adicionar aqui quando um guard novo varrer um conjunto (workers, hubs,
  * seeds, tasks, etc.) em vez de cobrir 1 arquivo.
@@ -193,6 +241,19 @@ export const SET_GUARDS: readonly SetGuardRule[] = [
       "isoladamente é 'o' arquivo de teste tocado, então a disciplina de #2959 não pegava. Já derrubou master " +
       "1x (PR #7271, #6767). Rodar com NODE_TEST_SNAPSHOTS=1 quando a mudança for intencional (ver docstring " +
       "de test/orchestrator-prompt.test.ts) — formatReport() não passa a env var, só nomeia o teste a rodar.",
+  },
+  {
+    id: "stage-playbook-readers-15679",
+    description:
+      "testes que leem os playbooks de stage por helper (scripts/lib/stage{01,2,4}-playbook.ts) e o teto de " +
+      "bytes por playbook (#9216, #14033)",
+    testFiles: PLAYBOOK_READER_TESTS,
+    triggerPatterns: ORCHESTRATOR_FILES.map((f) => orchestratorFileRepoPath(f)),
+    reason:
+      "a PR #15670 (#14599) editou orchestrator-stage-4.md, rodou os testes que CITAM o caminho e caiu em 2 " +
+      "shards do CI: os testes leem o playbook por readStage4TurnPlaybook (e afins), sem citar o path, e o " +
+      "stage-playbook-byte-budget-14033 soma bytes do conjunto (51.004 contra o teto de 48.500). Um grep pelo " +
+      "nome do arquivo não os acha. test/which-set-guards.test.ts confere a lista contra os imports do disco",
   },
   // #14215: os 7 abaixo derrubaram ~10 ciclos de dev-fixer (medição da #14120)
   // porque o implementador não os rodava antes do push. O gatilho de cada um

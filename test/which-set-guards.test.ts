@@ -13,7 +13,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -140,6 +140,54 @@ describe("regressão do #7277 — orchestrator-stage-*.md dispara o guard de sna
   it("arquivo de agent que NÃO é orchestrator não dispara o guard (pattern não vira catch-all)", () => {
     const report = matchingSetGuards([".claude/agents/writer-destaque.md"]);
     assert.equal(report.hits.some((h) => h.ruleId === "orchestrator-prompt-snapshot"), false);
+  });
+});
+
+/**
+ * #15679: um diff num playbook de stage lista os testes que o leem por helper
+ * (readStage4TurnPlaybook e afins), que não citam o caminho. Repro: PR #15670.
+ */
+describe("#15679 — playbook de stage dispara os testes que o leem por helper", () => {
+  const RULE = "stage-playbook-readers-15679";
+  const IMPORT_RE = /(?:from|import\()\s*["'][^"']*\/lib\/stage(?:01|2|4)-playbook(?:\.ts)?["']/;
+
+  function scanReaders(dir: string): string[] {
+    const out: string[] = [];
+    for (const e of readdirSync(resolve(ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) out.push(...scanReaders(rel));
+      else if (e.name.endsWith(".ts") && IMPORT_RE.test(readFileSync(resolve(ROOT, rel), "utf8"))) out.push(rel);
+    }
+    return out;
+  }
+
+  it("orchestrator-stage-4.md lista o teto de bytes e o teste do §4c.2 (repro da PR #15670)", () => {
+    const report = matchingSetGuards([".claude/agents/orchestrator-stage-4.md"]);
+    assert.ok(report.hits.some((h) => h.ruleId === RULE));
+    for (const f of [
+      "test/stage-playbook-byte-budget-14033.test.ts",
+      "test/orchestrator-stage-4-same-fact-warnings-9216.test.ts",
+    ]) {
+      assert.ok(report.testFilesToRun.includes(f), `${f} devia constar em testFilesToRun`);
+    }
+  });
+
+  it("todo arquivo de ORCHESTRATOR_FILES (inclusive o fallback em context/) dispara a regra", () => {
+    for (const file of ORCHESTRATOR_FILES) {
+      const report = matchingSetGuards([orchestratorFileRepoPath(file)]);
+      assert.ok(report.hits.some((h) => h.ruleId === RULE), `${orchestratorFileRepoPath(file)} devia disparar ${RULE}`);
+    }
+  });
+
+  it("agent que não é orchestrator não dispara a regra", () => {
+    const report = matchingSetGuards([".claude/agents/writer-destaque.md"]);
+    assert.equal(report.hits.some((h) => h.ruleId === RULE), false);
+  });
+
+  it("a lista de testFiles é exatamente o conjunto de testes que importam stage{01,2,4}-playbook", () => {
+    const rule = SET_GUARDS.find((r) => r.id === RULE);
+    assert.ok(rule);
+    assert.deepEqual([...rule.testFiles].sort(), scanReaders("test").sort());
   });
 });
 
