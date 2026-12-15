@@ -72,7 +72,7 @@ describe("planRouteLabels — round-trip dos 5 motivos #6197 (3a)", () => {
   const cases: Array<[RouteTrack, string]> = [
     // bloqueada
     ["bloqueada", "conta-de-terceiro"],
-    ["bloqueada", "plataforma"],
+    ["bloqueada", "beehiiv"],
     ["bloqueada", "kit"],
     ["bloqueada", "execucao"],
     // #6272 — deferimento vago; o round-trip PURO aqui (planRouteLabels +
@@ -271,8 +271,8 @@ describe("autoMotivoForTrack — #6197 item 3b", () => {
     assert.equal(autoMotivoForTrack("bloqueada", ["kit-migration"]), "kit");
   });
 
-  it("bloqueada + beehiiv presente devolve motivo plataforma", () => {
-    assert.equal(autoMotivoForTrack("bloqueada", ["beehiiv"]), "plataforma");
+  it("bloqueada + beehiiv presente devolve motivo beehiiv (#15657, era plataforma)", () => {
+    assert.equal(autoMotivoForTrack("bloqueada", ["beehiiv"]), "beehiiv");
   });
 
   it("bloqueada sem label de bloqueio devolve undefined (usa default generico)", () => {

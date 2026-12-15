@@ -237,7 +237,10 @@ export const AGENDADA_PRESERVED_LABELS: readonly string[] = [
 export const MOTIVO_LABEL: Readonly<Record<string, string>> = {
   // bloqueada
   "conta-de-terceiro": "external-blocker",
-  "plataforma": "beehiiv",
+  // #15657 — era `plataforma`, nome genérico que aplicava `beehiiv` a qualquer
+  // plataforma de terceiro. O motivo leva o nome da label que aplica; o nome
+  // antigo segue reconhecido só para recusar (`RETIRED_MOTIVOS`).
+  "beehiiv": "beehiiv",
   "kit": "kit-migration",
   "execucao": "bloqueio-execucao",
   // #7270 — bloqueio por DEPENDÊNCIA de outra issue usa a label dedicada
@@ -277,6 +280,36 @@ export const MOTIVO_LABEL: Readonly<Record<string, string>> = {
   // trade-off que não existe.
   "triada": TRIAGED_OVERNIGHT_LABEL,
 };
+
+/**
+ * Motivos aposentados (#15657): o nome é reconhecido só para recusar com uma
+ * mensagem que aponta o substituto, em vez do genérico "desconhecido".
+ *
+ * `plataforma` aplicava a label `beehiiv` a qualquer plataforma: a #15217
+ * (NexTags/TikTok) foi roteada com ele e ficou com `beehiiv`. Recusar (e não
+ * remapear em silêncio) obriga quem chama a escolher entre os dois sentidos
+ * possíveis do nome antigo.
+ */
+export const RETIRED_MOTIVOS: Readonly<Record<string, string>> = {
+  "plataforma":
+    '--motivo plataforma foi aposentado (#15657): aplicava a label `beehiiv` a qualquer plataforma. ' +
+    "Use --motivo beehiiv (bloqueio da Beehiiv) ou --motivo conta-de-terceiro " +
+    "(qualquer outra plataforma de terceiro, label `external-blocker`).",
+};
+
+/**
+ * Valida um `--motivo` (#15657): `undefined` quando ausente ou válido; senão a
+ * mensagem de erro (motivo aposentado ou desconhecido). Fonte única das 4
+ * validações de `scripts/route-issue.ts` e de `planRouteLabels`.
+ */
+export function motivoValidationError(motivo: string | undefined): string | undefined {
+  if (motivo === undefined || motivo === "") return undefined;
+  if (Object.prototype.hasOwnProperty.call(RETIRED_MOTIVOS, motivo)) return RETIRED_MOTIVOS[motivo];
+  if (!Object.prototype.hasOwnProperty.call(MOTIVO_LABEL, motivo)) {
+    return `--motivo desconhecido: "${motivo}". Válidos: ${Object.keys(MOTIVO_LABEL).join(", ")}`;
+  }
+  return undefined;
+}
 
 /**
  * #6272 — "not-this-week"/"next-month" são deferimento VAGO (sem data): a
@@ -390,9 +423,8 @@ export function labelsForNewIssue(track: RouteTrack, motivo?: RouteMotivo): read
 }
 
 export function planRouteLabels(track: RouteTrack, motivo?: RouteMotivo): RouteLabelPlan {
-  if (motivo && !(motivo in MOTIVO_LABEL)) {
-    throw new Error(`--motivo desconhecido: "${motivo}". Válidos: ${Object.keys(MOTIVO_LABEL).join(", ")}`);
-  }
+  const motivoError = motivoValidationError(motivo);
+  if (motivoError) throw new Error(motivoError);
   const addLabel = motivo ? MOTIVO_LABEL[motivo] : TRACK_ADD_LABEL[track];
   const addList = addLabel ? [addLabel] : [];
   const remove = ROUTABLE_LABELS.filter(
