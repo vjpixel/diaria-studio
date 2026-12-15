@@ -62,4 +62,18 @@ describe("droppedByTo relevantes (#9167)", () => {
       true,
     );
   });
+  it("#15702: sem store + knownResponders vazio (combinação do main): todos relevantes", () => {
+    const r = filterSubscriberReplies(threads, { isKnownSubscriber: undefined, knownResponders: [] });
+    assert.equal(r.droppedByToRelevantCount, 2);
+    assert.equal(isRelevantDroppedSender("x@y.com", undefined, []), true);
+  });
+
+  it("#15702: com store, knownResponders vazio segue filtrando", () => {
+    assert.equal(isRelevantDroppedSender("x@y.com", () => false, []), false);
+  });
+
+  it("#15702: knownResponders canonicaliza os dois lados (john.doe x johndoe)", () => {
+    assert.equal(isRelevantDroppedSender("john.doe@gmail.com", () => false, ["johndoe@gmail.com"]), true);
+    assert.equal(isRelevantDroppedSender("johndoe@gmail.com", () => false, ["John.Doe@gmail.com"]), true);
+  });
 });
