@@ -339,8 +339,9 @@ describe("orchestrator-prompt (#634)", () => {
       "orchestrator-stage-4.md": 565,
       "orchestrator-stage-4-gate.md": 485,
       // #14929/#14944: fallback do Stage 4 (context/), lido só por ponteiro;
-      // ~530 linhas. O teto que pesa é o de bytes do teste #14033.
-      "orchestrator-stage-4-fallback.md": 570,
+      // #15733: +prosa do fast path e consultas do cartão; ~580 linhas.
+      // O teto de bytes do fallback segue intacto no teste #14033.
+      "orchestrator-stage-4-fallback.md": 590,
       // #464 (PR #6096): +53 linhas (wiring do dispatch por backend —
       // `publishing.newsletter.backend`, #461: passo 5c-1-kit inteiro
       // [Newsletter Kit via `publish-newsletter-kit.ts`, sem browser

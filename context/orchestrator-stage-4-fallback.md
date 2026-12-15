@@ -563,3 +563,17 @@ Tirar a nota: `--remove` no lugar de `--text-file`, e re-renderizar.
     --action "replante o erro em outro item (scripts/replant-intentional-error.ts) OU declare {\"no_error\": true} em _internal/intentional-error.json, depois re-rode /diaria-4-revisao"
   ```
   **Nunca prosseguir pra Etapa 5 sozinho neste caso** — publicar um reveal falso na edição seguinte é exatamente o dano que este invariante existe pra prevenir (#7243); "sem editor pra perguntar, então segue" reproduziria em modo headless o mesmo buraco que o incidente 260902 já expôs em modo interativo.
+
+## receitas-doc — Doc editável no cartão do gate (#15733)
+- **`doc`** (criar o doc editável, opt-in desde #14116): rodar o step 3b de §4b do `orchestrator-stage-4.md` (`stage4-docs-sync.ts render` → conector → `set-url`) e re-apresentar com o link. Já tem `doc_url`: só re-apresentar.
+- **Puxar doc**: export do conector para `_internal/04-docs-gate-export.md` e `npx tsx scripts/stage4-docs-sync.ts apply --edition-dir {EDITION_DIR} --doc-export {EDITION_DIR}/_internal/04-docs-gate-export.md`, sem `--final`; `pulled[]` = tratar como `ajustar` aplicado. Conflito: `apply --resolve "{file}=arquivo@{resolve_token}"` ou `=doc@{resolve_token}` (§4d, "Doc editável").
+- **Atualizar doc**: export, `apply`, `stage4-docs-sync.ts render ... --doc-version {doc_version}`, substituir com `container.version`, `confirm` (§4d).
+
+## 4d.1 fast-path — Ajuste de texto simples (#8123, #15733)
+**Fast path para ajuste de TEXTO simples (#8123 Fatia 2).** Pedido de palavra, frase, título, link ou remoção de item (nunca troca/reordenação de destaque, nunca mudança de código/config — esses caem no fluxo completo de §4d.1, passos 3/4): aplicar a `Edit` cirúrgica do passo 2 **primeiro**, sem reler esta seção do zero nem rodar nenhum check antes. Responder ao editor só **"aplicado" + o trecho alterado (antes→depois)** — não o resumo consolidado de §4d, que só volta a pedido explícito ou na re-apresentação do gate após a aprovação. Meta: ≤2 chamadas de ferramenta entre o pedido e o preview atualizado (hoje 11-27). Os passos 2 (xml check), 3/4 (cascata de título/reorder, quando aplicável), 5 (log) e 6 (re-humanização + lints) continuam **obrigatórios e sem exceção** — só deixam de bloquear a resposta imediata, rodando logo em seguida, não antes dela (ver mecanismo de background/coalescing de §4d.1). Um achado bloqueante nesses passos tardios (xml artifact, tic-lint, fact-check) nunca invalida o "aplicado" ou o preview já mostrado — só impede aceitar `sim` no gate até resolvido (passo 7 exige os passos 2-6 já verdes antes de re-apresentar).
+
+## receitas-swap — Destino e restauração na troca de destaque (#15733)
+O rebaixado vai para RADAR por padrão: tudo que passa no dedup deve permanecer na edição (#14503). Acima do cap do RADAR (#1629) ou de 13 conteúdos na edição (#9785), os scripts avisam sem descartar (#14539). `--drop` só a pedido explícito de descarte do editor. `--restore --from` substitui o slot mesmo com outra URL; arquivos existentes ainda exigem `--force`.
+
+D1 trocado em edição sem vídeo: rodar o `set-d1-no-video.ts` do
+`next_steps` logo antes do upload, no gate (#12946).
