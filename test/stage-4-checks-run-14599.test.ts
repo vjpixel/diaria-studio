@@ -393,15 +393,24 @@ describe("playbook do Stage 4 cita o runner (#14599)", () => {
     assert.match(playbook, /stage-4-checks-run[\s\S]{0,2000}`3`/);
   });
 
-  it("os comandos avulsos seguem descritos como fallback", () => {
+  it("os comandos avulsos seguem descritos no fallback, e o turno aponta para a seção", () => {
+    assert.ok(playbook.includes("→ fallback §4c.2 comandos avulsos"));
+    const fallback = readFileSync(resolve(ROOT, "context/orchestrator-stage-4-fallback.md"), "utf8");
+    const start = fallback.indexOf("## §4c.2 comandos avulsos");
+    assert.ok(start > 0, "seção §4c.2 comandos avulsos ausente no fallback");
+    const section = fallback.slice(start, fallback.indexOf("\n## ", start + 5));
     for (const cmd of [
+      "npx tsx scripts/validate-amazon-affiliate-tags.ts {EDITION_DIR}/02-reviewed.md --audience diaria",
+      "npx tsx scripts/lint-newsletter-md.ts --check erro-intencional-placeholder --md {EDITION_DIR}/02-reviewed.md",
+      "npx tsx scripts/lint-newsletter-md.ts --check intentional-error-flagged --md {EDITION_DIR}/02-reviewed.md",
+      "npx tsx scripts/check-humanizer-social.ts --provenance --edition-dir {EDITION_DIR}/",
       "npx tsx scripts/validate-lancamentos.ts {EDITION_DIR}/02-reviewed.md",
       "npx tsx scripts/validate-domain-diversity.ts {EDITION_DIR}/02-reviewed.md",
       "npx tsx scripts/lint-newsletter-md.ts --stage 4 --json --edition-dir {EDITION_DIR}",
       "npx tsx scripts/lint-social-md.ts --stage 4 --json --edition-dir {EDITION_DIR}",
       "npx tsx scripts/check-humanizer-social.ts --check --edition-dir {EDITION_DIR}/",
     ]) {
-      assert.ok(playbook.includes(cmd), `fallback sem: ${cmd}`);
+      assert.ok(section.includes(cmd), `fallback sem: ${cmd}`);
     }
   });
 });
@@ -418,7 +427,7 @@ describe("playbook: --only parcial e passos incondicionais (#14599, review #1567
     const i = playbook.indexOf("O runner não substitui os passos incondicionais");
     assert.ok(i > 0);
     const para = playbook.slice(i, i + 1200);
-    for (const s of ["same_fact_warnings", "01-same-fact-removed.json", "01-same-fact-demoted.json", "01-generic-study-demoted.json", "{generic_study_questions_block}", "fact-recurrence"]) {
+    for (const s of ["passo incondicional do agregador (§4c.2)", "01-same-fact-removed.json", "01-same-fact-demoted.json", "01-generic-study-demoted.json", "{generic_study_questions_block}", "recorrência dos invariantes"]) {
       assert.ok(para.includes(s), `sem ${s}`);
     }
   });
