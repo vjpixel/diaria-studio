@@ -10,6 +10,7 @@ import {
   APOIO_UTM_CAMPAIGN_RODAPE,
   DIARIA_APOIASE_URL,
 } from "../scripts/lib/canonical-urls.ts";
+import { readFileSync } from "node:fs";
 import { formatCoverageLine } from "../scripts/lib/inbox-stats.ts";
 
 const apoioUrlOf = (md: string): URL => {
@@ -35,5 +36,17 @@ describe("UTM de apoio por posição (#15715)", () => {
     assert.equal(u.searchParams.get("utm_source"), "newsletter");
     assert.equal(u.searchParams.get("utm_medium"), "email");
     assert.equal(u.searchParams.get("utm_campaign"), "apoio-box-x");
+  });
+
+  it("template do rodapé (PARA ENCERRAR) carrega utm_campaign=apoio-rodape, distinto da intro", () => {
+    const tpl = readFileSync(new URL("../context/templates/newsletter.md", import.meta.url), "utf8");
+    const rodape = apoioUrlOf(tpl);
+    assert.equal(rodape.href, apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_RODAPE));
+    assert.equal(rodape.searchParams.get("utm_campaign"), "apoio-rodape");
+    const intro = apoioUrlOf(
+      formatCoverageLine({ editorSubmissions: 1, diariaDiscovered: 2, selected: 3 }),
+    );
+    assert.equal(intro.searchParams.get("utm_campaign"), "apoio-intro");
+    assert.notEqual(rodape.searchParams.get("utm_campaign"), intro.searchParams.get("utm_campaign"));
   });
 });
