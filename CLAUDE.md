@@ -200,7 +200,7 @@ Model mix (definido no frontmatter de cada agente):
   agents/         # subagentes (1 arquivo = 1 subagente)
   skills/         # slash commands invocáveis (1 diretório com SKILL.md = 1 skill)
   settings.json   # permissions, hooks
-.mcp.json         # MCPs: clarice, kit, google-ads (opcional) — Beehiiv/Gmail são conectores nativos claude.ai, não vivem aqui
+.mcp.json         # MCPs: clarice, kit, google-ads (opcional), doppler (lista real: `.mcp.json`) — Beehiiv/Gmail são conectores nativos claude.ai, não vivem aqui
 context/          # carregado no system prompt → cacheado
   editorial-rules.md
   audience-profile.md   # gerado
@@ -208,7 +208,7 @@ context/          # carregado no system prompt → cacheado
   templates/
   publishers/            # roteiros Claude in Chrome por plataforma (Beehiiv, LinkedIn, Facebook)
   snippets/README.md     # spec do formato dos boxes de divulgação/CTA — só o README; conteúdo migrou pra data/snippets/ (#5227)
-seed/sources.csv  # 49 fontes cadastradas (cresceu do seed inicial de 35)
+seed/sources.csv  # fontes cadastradas (a contagem vive no CSV, não aqui)
 scripts/          # utilitários TypeScript (Node)
   lib/shared/     # genérico usado por diária E mensal (design-tokens, newsletter-styles) — NÃO importa de diaria/ nem mensal/
   lib/mensal/     # mensal-específico (monthly-*) — cruzamento com diária só via shared/
