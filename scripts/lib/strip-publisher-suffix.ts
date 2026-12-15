@@ -201,6 +201,9 @@ const MIDDOT_ONLY_PUBLISHERS = new Set(["hugging face"]);
 /** Comprimento mínimo do nome compactado pra casar com o domínio (#10313). */
 const MIN_DOMAIN_MATCH_LEN = 4;
 
+/** #15626: honoríficos/prefixos genéricos no início do sufixo de autor/veículo. */
+const HONORIFIC_PREFIX_RE = /^\s*(?:(?:professor(?:a)?|prof\.?|dr\.?|dra\.?|blog|canal|portal|site)\s+)+/i;
+
 /** Lowercase, sem diacríticos, só [a-z0-9] — "Saúde Digital News" → "saudedigitalnews". */
 function compactName(s: string): string {
   return s
@@ -215,6 +218,7 @@ function compactName(s: string): string {
  * (sem acento/espaço/pontuação), bate com um rótulo do hostname da URL
  * (ou com o hostname inteiro sem `www.` e sem os rótulos de TLD).
  * Ex: "Saúde Digital News" ↔ saudedigitalnews.com.br.
+ * #15626: honorífico inicial (professor, dr, blog...) é descartado se o resto tiver ≥ 6 chars.
  * Sem URL (ou URL inválida) → false: o comportamento antigo fica intacto.
  *
  * @pure
@@ -229,14 +233,19 @@ export function suffixMatchesUrlHost(suffix: string, url: string | undefined): b
   }
   const compactSuffix = compactName(suffix);
   if (compactSuffix.length < MIN_DOMAIN_MATCH_LEN) return false;
+  // #15626: honorífico/prefixo genérico no INÍCIO do sufixo ("Professor Diogo
+  // Puiatti" ↔ diogopuiatti.com.br). Só vale com o resto ≥ 6 caracteres.
+  const stripped = compactName(suffix.replace(HONORIFIC_PREFIX_RE, ""));
   const labels = host.replace(/^www\./, "").split(".");
   // Descarta TLD (e o 2º nível genérico de ccTLD: com.br, co.uk, org.br...).
   const tldParts = new Set(["com", "org", "net", "gov", "edu", "co", "br", "uk", "pt", "io", "ai", "news", "info"]);
   let end = labels.length;
   while (end > 1 && tldParts.has(labels[end - 1])) end--;
   const nameLabels = labels.slice(0, end);
-  if (nameLabels.some((l) => compactName(l) === compactSuffix)) return true;
-  return compactName(nameLabels.join("")) === compactSuffix;
+  const matches = (c: string): boolean =>
+    nameLabels.some((l) => compactName(l) === c) || compactName(nameLabels.join("")) === c;
+  if (matches(compactSuffix)) return true;
+  return stripped !== compactSuffix && stripped.length >= 6 && matches(stripped);
 }
 
 function isKnownPublisherSuffix(suffix: string, middot: boolean, url?: string): boolean {
