@@ -659,7 +659,9 @@ export function checkPoolStoryTwice(editionDir: string): InvariantViolation[] {
   for (const bucket of ["radar", "lancamento"] as const) {
     for (const item of data[bucket] ?? []) {
       if (!item.url || !item.title || highlights.has(canonicalize(item.url))) continue;
-      pool.push({ label: bucket, url: item.url, title: item.title });
+      // #15695: o resumo alimenta a ponte EN×PT (sem ele o caso só saía no Stage 4).
+      const summary = typeof item.summary === "string" && item.summary.trim() ? item.summary : undefined;
+      pool.push({ label: bucket, url: item.url, title: item.title, summary });
     }
   }
   return findPoolStoryTwice(pool).map(w => ({
