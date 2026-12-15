@@ -46,7 +46,7 @@ import { latestFormResponses, otherTextFieldId, splitMultiAnswer, unsentFormDraf
 import { resolveFollowupConfig, type FollowupConfigRaw } from "./lib/onboarding-followup.ts";
 import { findSubscriberByEmail } from "./lib/kit-client.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
-import { competenceMonth, defaultCacheDir, readMonthCacheDetailed, type BackerStatus } from "./lib/apoia-se.ts";
+import { competenceMonth, CURRENT_MONTH_CACHE_TTL_HOURS, defaultCacheDir, isCacheEntryStale, readMonthCacheDetailed, type BackerStatus } from "./lib/apoia-se.ts";
 import { loadContacts, normalizeEmailList, type ApoioContact } from "./lib/apoio-contacts-store.ts";
 import { fetchFormDraftsReal, fetchFormResponsesReal } from "./onboarding-followup-run.ts";
 
@@ -78,6 +78,8 @@ export interface ConversaRow {
   apoio_valor: number | null;
   /** #15701: o e-mail do apoia.se quando difere do do formulário (contato com vários e-mails). */
   apoio_email: string;
+  /** #15743: `true` quando nenhum e-mail do contato paga e alguma entrada do retrato está fora do TTL (8h): o "não" seria suposição; `apoiador_ativo` fica `null`. */
+  apoio_desatualizado: boolean;
 }
 
 /** Filtros por pergunta (trecho) e data mínima. */
@@ -167,6 +169,7 @@ export function conversaRows(responses: readonly FormResponse[], filters: Conver
       apoiador_ativo: null,
       apoio_valor: null,
       apoio_email: "",
+      apoio_desatualizado: false,
     });
   }
   const keep = rows.filter((row) => {
@@ -191,14 +194,17 @@ export function conversaRows(responses: readonly FormResponse[], filters: Conver
  * @pure (#15701) — apoiador ativo de um e-mail do formulário: junta TODOS os
  * e-mails do contato de `contacts.jsonl` que o contém (a pessoa pode apoiar
  * com outro endereço) e confere cada um contra o retrato do mês. Sem retrato
- * (`monthStatuses` nulo) devolve `null`, nunca "não apoia" inventado.
+ * (`monthStatuses` nulo) devolve `null`, nunca "não apoia" inventado. Entrada
+ * "não pagou" fora do TTL de 8h (`isCacheEntryStale`, #15743) também não vira
+ * "não": sem e-mail pago, `apoio_desatualizado: true` e `apoiador_ativo: null`.
  */
 export function resolveApoio(
   email: string,
   contacts: readonly Pick<ApoioContact, "emails">[],
-  monthStatuses: Readonly<Record<string, BackerStatus>> | null,
-): { apoiador_ativo: boolean | null; apoio_valor: number | null; apoio_email: string } {
-  if (!monthStatuses) return { apoiador_ativo: null, apoio_valor: null, apoio_email: "" };
+  monthStatuses: Readonly<Record<string, BackerStatus & { fetchedAt?: string }>> | null,
+  now: Date = new Date(),
+): { apoiador_ativo: boolean | null; apoio_valor: number | null; apoio_email: string; apoio_desatualizado: boolean } {
+  if (!monthStatuses) return { apoiador_ativo: null, apoio_valor: null, apoio_email: "", apoio_desatualizado: false };
   const own = normalizeEmailList([email])[0] ?? "";
   const all = new Set<string>([own]);
   for (const c of contacts) {
@@ -208,10 +214,16 @@ export function resolveApoio(
   for (const e of all) {
     const s = monthStatuses[e];
     if (s?.isPaidThisMonth) {
-      return { apoiador_ativo: true, apoio_valor: s.thisMonthPaidValue ?? null, apoio_email: e === own ? "" : e };
+      return { apoiador_ativo: true, apoio_valor: s.thisMonthPaidValue ?? null, apoio_email: e === own ? "" : e, apoio_desatualizado: false };
     }
   }
-  return { apoiador_ativo: false, apoio_valor: null, apoio_email: "" };
+  let desatualizado = false;
+  for (const e of all) {
+    const s = monthStatuses[e];
+    if (s && isCacheEntryStale(s, now, CURRENT_MONTH_CACHE_TTL_HOURS)) desatualizado = true;
+  }
+  if (desatualizado) return { apoiador_ativo: null, apoio_valor: null, apoio_email: "", apoio_desatualizado: true };
+  return { apoiador_ativo: false, apoio_valor: null, apoio_email: "", apoio_desatualizado: false };
 }
 
 export interface ConversaEnrichDeps {
@@ -219,7 +231,9 @@ export interface ConversaEnrichDeps {
   kitFirstName?: (email: string) => Promise<string | null>;
   contacts: readonly Pick<ApoioContact, "emails">[];
   /** Retrato do mês corrente; `null` = ausente/ilegível. */
-  monthStatuses: Readonly<Record<string, BackerStatus>> | null;
+  monthStatuses: Readonly<Record<string, BackerStatus & { fetchedAt?: string }>> | null;
+  /** Relógio injetável (#15743, teste do TTL). */
+  now?: Date;
 }
 
 /** Acrescenta nome e apoio a cada linha (função de I/O injetável; sem Kit o nome fica vazio). */
@@ -234,12 +248,13 @@ export async function enrichConversaRows(rows: readonly ConversaRow[], deps: Con
         nome = "";
       }
     }
-    out.push({ ...r, nome, nome_fonte: nome ? "Kit" : "", ...resolveApoio(r.email, deps.contacts, deps.monthStatuses) });
+    out.push({ ...r, nome, nome_fonte: nome ? "Kit" : "", ...resolveApoio(r.email, deps.contacts, deps.monthStatuses, deps.now) });
   }
   return out;
 }
 
 function apoioLabel(r: ConversaRow): string {
+  if (r.apoio_desatualizado) return `desatualizado (retrato com mais de ${CURRENT_MONTH_CACHE_TTL_HOURS}h; rode /diaria-apoios-sync)`;
   if (r.apoiador_ativo === null) return "sem retrato do mês";
   if (!r.apoiador_ativo) return "não";
   const valor = r.apoio_valor != null ? ` R$ ${r.apoio_valor}` : "";
