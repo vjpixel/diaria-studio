@@ -1377,4 +1377,16 @@
       <news:title>O que você já pode delegar à IA no trabalho?</news:title>
     </news:news>
   </url>
+  <url>
+    <loc>https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</loc>
+    <lastmod>2026-12-15</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-15T00:00:00.000Z</news:publication_date>
+      <news:title>Skydive: o ChatGPT agora usa seu computador por você</news:title>
+    </news:news>
+  </url>
 </urlset>
