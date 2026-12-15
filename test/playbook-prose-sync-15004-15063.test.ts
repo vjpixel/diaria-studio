@@ -14,6 +14,19 @@ import { test } from 'node:test';
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
+// #15651: o caminho do `--report` precisa apontar para o relatório DESTA
+// sessão; com sufixo de colisão, o slot sem sufixo é o de outra sessão.
+const REPORT_PATH = {
+  overnight: {
+    flag: 'data/overnight/\\{AAMMDD\\}/report\\.md',
+    suffix: /com o sufixo de colisão se houver/,
+  },
+  develop: {
+    flag: 'data/develop/\\{AAMMDD\\}\\{suffix\\}/report\\.md',
+    suffix: /resolve-develop-plan-path\.ts` resolveu[^.]*derived-after-collision`, com o sufixo/,
+  },
+} as const;
+
 for (const [skill, kind] of [['diaria-overnight', 'overnight'], ['diaria-develop', 'develop']] as const) {
   test(`${skill}: o cleanup grava no report.md a triagem que já imprime (#15004, #15651)`, () => {
     const text = read(`.claude/skills/${skill}/SKILL.md`);
@@ -23,9 +36,10 @@ for (const [skill, kind] of [['diaria-overnight', 'overnight'], ['diaria-develop
     assert.doesNotMatch(line, /rodar `npx tsx scripts\/triage-preserved-worktrees\.ts`/);
     // #15651: a tabela entra no relatório pela flag `--report`, não anexada à mão.
     const reportFlag = new RegExp(
-      `npx tsx scripts/cleanup-merged-worktrees\\.ts --report data/${kind}/\\{AAMMDD\\}/report\\.md`,
+      `npx tsx scripts/cleanup-merged-worktrees\\.ts --report ${REPORT_PATH[kind].flag}`,
     );
     assert.match(line, reportFlag);
+    assert.match(line, REPORT_PATH[kind].suffix, 'o caminho do --report não menciona o sufixo de colisão');
     assert.doesNotMatch(line, /anexar ao fim do `report\.md`/);
   });
 }
