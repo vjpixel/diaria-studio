@@ -276,3 +276,70 @@ describe("#9003 item 3 — /diaria-zerar-fila", () => {
     assert.match(fm!, /^effort:\s*medium\s*$/m);
   });
 });
+
+/**
+ * #15242/#15243 (15/12/2026) — com `dev-implementador`/`dev-revisor` em Sonnet,
+ * prosa que ainda atribui `claude-opus-5-5` a eles (ou a `dev-*`) é falsa: o
+ * review da PR #15662 achou 7 menções assim em skills e docs. Varre a prosa
+ * viva; os arquivos de histórico ficam de fora, e a menção ao par antigo
+ * ("antes `claude-opus-5-5`") ou ao caminho da reversão ("volta o `model:`
+ * para `claude-opus-5-5`") é legítima.
+ */
+const STALE_PAIR_SCAN_EXCLUDED = new Set([
+  "docs/rodadas-autonomas-historico.md",
+  "docs/model-mix-historico.md",
+]);
+
+function collectProseFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name === "worktrees" || e.name === "node_modules") continue;
+        walk(p);
+      } else if (e.name.endsWith(".md")) out.push(p);
+    }
+  };
+  for (const d of [".claude", "docs", "context"]) walk(resolve(ROOT, d));
+  out.push(resolve(ROOT, "CLAUDE.md"));
+  return out.filter((f) => !STALE_PAIR_SCAN_EXCLUDED.has(f.slice(ROOT.length + 1).replace(/\\/g, "/")));
+}
+
+/** Menções de `dev-implementador`/`dev-revisor`/`dev-*` seguidas, na mesma frase, de `claude-opus-5-5` como par atual. */
+function findStaleDevOpusMentions(text: string): string[] {
+  const re = /`dev-(?:implementador|revisor|\*)`([^.]{0,80}?)`claude-opus-5-5`/g;
+  const hits: string[] = [];
+  for (const m of text.matchAll(re)) {
+    if (/\b(antes|volta|voltam|era)\b/i.test(m[1])) continue;
+    // Outro agent nomeado no meio (`adhoc-opus-medium`, Opus de fato) é dono do modelo citado.
+    if (/`[a-z]+-[a-z-]+`/.test(m[1])) continue;
+    hits.push(m[0].replace(/\s+/g, " "));
+  }
+  return hits;
+}
+
+describe("#15242/#15243 — prosa não atribui Opus aos dev-* em Sonnet", () => {
+  it("detector: pega a menção velha e libera 'antes' e o caminho da reversão", () => {
+    assert.equal(findStaleDevOpusMentions("`dev-revisor` (`claude-opus-5-5`/`medium` no frontmatter)").length, 1);
+    assert.equal(findStaleDevOpusMentions("os agents `dev-*` (`claude-opus-5-5` + `effort: medium`)").length, 1);
+    assert.equal(findStaleDevOpusMentions("`dev-implementador` (`claude-sonnet-5-5`, antes `claude-opus-5-5`)").length, 0);
+    assert.equal(findStaleDevOpusMentions("`dev-revisor` piorou. Depois `claude-opus-5-5` volta.").length, 0, "outra frase não conta");
+    assert.equal(
+      findStaleDevOpusMentions("se o `dev-revisor` também não resolver, `adhoc-opus-medium` (agent dedicado, `claude-opus-5-5`)").length,
+      0,
+      "o modelo é do adhoc-opus-medium",
+    );
+  });
+  it("skills, agents, docs, context e CLAUDE.md sem a menção velha", () => {
+    const offenders: string[] = [];
+    for (const f of collectProseFiles()) {
+      if (!existsSync(f)) continue;
+      for (const hit of findStaleDevOpusMentions(readFileSync(f, "utf8"))) {
+        offenders.push(`${f.slice(ROOT.length + 1).replace(/\\/g, "/")}: ${hit}`);
+      }
+    }
+    assert.deepEqual(offenders, [], "par antigo citado como atual:\n" + offenders.join("\n"));
+  });
+});
