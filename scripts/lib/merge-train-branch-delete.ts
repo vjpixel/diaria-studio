@@ -74,6 +74,21 @@ export function isNeverDeleteBranch(branch: string, extra: readonly string[] = [
   return NEVER_DELETE_BRANCHES.includes(b) || extra.includes(b);
 }
 
+/** "A ref já não existe no remoto" na forma clara do git. */
+export const REMOTE_REF_GONE = /remote ref does not exist|unable to delete .*remote ref does not exist/i;
+/** Recusa do `--force-with-lease` com a ref ausente OU com SHA diferente: ambígua, exige `ls-remote` (#15816). */
+export const STALE_INFO = /stale info/i;
+
+/**
+ * `true` = o `git ls-remote` rodou e a ref NÃO está no remoto; `false` = a ref existe; `null` = não deu
+ * para saber (falha do ls-remote), e aí o chamador trata como falha, nunca como "já apagada".
+ */
+export function isRemoteRefAbsent(runner: Pick<TrainRunner, "exec">, branch: string): boolean | null {
+  const r = runner.exec("git", ["ls-remote", "--heads", "origin", `refs/heads/${branch}`]);
+  if (!r.ok) return null;
+  return r.stdout.trim() === "";
+}
+
 export interface TrainBranchDeleteResult {
   deleted: boolean;
   /** Preenchido quando NÃO apagou: o motivo (nunca silencioso). */
@@ -151,13 +166,98 @@ function deleteTrainUnitBranchUnsafe(
   }
   if (!Array.isArray(openList) || openList.length > 0) return { deleted: false, reason: `outra PR aberta usa a branch "${branch}", preservada` };
 
+  // #15816: a branch que é BASE de PR aberta (empilhada) fica. Apagá-la por `git push :ref`
+  // (e não pelo fluxo de merge) fecha a PR dependente em vez de redirecioná-la.
+  const dependents = runner.exec("gh", ["pr", "list", "--base", branch, "--state", "open", "--json", "number", "--limit", "1"]);
+  if (!dependents.ok) return { deleted: false, reason: `não consegui conferir PR aberta com base em "${branch}": ${dependents.stderr.trim() || "sem saída"}` };
+  let dependentList: unknown;
+  try {
+    dependentList = JSON.parse(dependents.stdout || "[]");
+  } catch {
+    return { deleted: false, reason: `JSON malformado ao conferir PR aberta com base em "${branch}"` };
+  }
+  if (!Array.isArray(dependentList) || dependentList.length > 0) return { deleted: false, reason: `a branch "${branch}" é base de PR aberta (empilhada), preservada` };
+
   const del = runner.exec("git", ["push", `--force-with-lease=refs/heads/${branch}:${sha}`, "origin", `:refs/heads/${branch}`]);
   if (!del.ok) {
     // Branch já inexistente (ex.: apagada pelo delete_branch_on_merge) é sucesso silencioso.
-    if (/remote ref does not exist|unable to delete .* remote ref does not exist/i.test(del.stderr)) {
+    if (REMOTE_REF_GONE.test(del.stderr)) {
+      return { deleted: false, reason: `branch "${branch}" já não existe no remoto` };
+    }
+    // #15816: com `--force-with-lease` e a ref ausente, o git recusa com "(stale info)" em vez de
+    // "remote ref does not exist". Só vale como "já apagada" com a prova de `ls-remote` (ref ausente);
+    // ref presente com outro SHA é push concorrente de verdade e a falha segue.
+    if (STALE_INFO.test(del.stderr) && isRemoteRefAbsent(runner, branch) === true) {
       return { deleted: false, reason: `branch "${branch}" já não existe no remoto` };
     }
     return { deleted: false, reason: `git push --delete de "${branch}" falhou: ${del.stderr.trim() || "sem saída"}` };
   }
   return { deleted: true };
+}
+
+export interface TrainClosedUnitCheck {
+  ok: boolean;
+  /** Preenchido quando NÃO é unidade fechada pelo trem: o motivo (nunca silencioso). */
+  reason?: string;
+}
+
+/**
+ * #15809 — o worktree cuja branch é `branch` e cujo HEAD é `headSha` guarda uma unidade que o
+ * trem já integrou e fechou? Depois do #15729 a branch remota da unidade é apagada, e o squash
+ * não põe os commits dela no master: nenhuma ref remota contém mais o HEAD do worktree, e os
+ * seletores de "mergeada"/"já enviada" de `cleanup-merged-worktrees.ts` deixam de pegá-lo.
+ *
+ * Mesmo critério `train-closed` da limpeza de branches (`cleanup-merged-branches.ts`), por branch:
+ *   - nenhuma PR ABERTA com essa head (reuso do nome = trabalho vivo);
+ *   - uma PR CLOSED do próprio repo cujo `headRefOid` é EXATAMENTE `headSha` (commit novo no
+ *     worktree depois do fechamento = trabalho que o trem não levou, preservado);
+ *   - essa PR tem o comentário-marcador do trem, de um autor de `trainAuthors`, no início do corpo;
+ *   - o PR-trem citado está MERGEADO e `headSha` é ancestral dele (compare da API).
+ * Fail-closed: qualquer leitura falha, JSON ruim ou dúvida devolve `ok: false`.
+ */
+export function checkTrainClosedUnit(
+  runner: Pick<TrainRunner, "exec">,
+  branch: string,
+  headSha: string,
+  trainAuthors: readonly string[],
+): TrainClosedUnitCheck {
+  try {
+    if (!/^[0-9a-f]{40}$/.test(headSha)) return { ok: false, reason: "HEAD do worktree ilegível" };
+    if (isNeverDeleteBranch(branch)) return { ok: false, reason: `branch "${branch}" é protegida/padrão` };
+    const list = runner.exec("gh", [
+      "pr", "list", "--head", branch, "--state", "all", "--limit", "100",
+      "--json", "number,state,headRefOid,isCrossRepository,comments",
+    ]);
+    if (!list.ok) return { ok: false, reason: `gh pr list --head "${branch}" falhou: ${list.stderr.trim() || "sem saída"}` };
+    const prs = JSON.parse(list.stdout || "[]") as {
+      number?: number;
+      state?: string;
+      headRefOid?: string;
+      isCrossRepository?: boolean;
+      comments?: { body?: string; author?: { login?: string } }[];
+    }[];
+    if (!Array.isArray(prs)) return { ok: false, reason: "payload inesperado de gh pr list" };
+    if (prs.length >= 100) return { ok: false, reason: `"${branch}" tem 100 PRs ou mais: lista possivelmente truncada` };
+    if (prs.some((p) => p.state === "OPEN")) return { ok: false, reason: `há PR aberta em "${branch}"` };
+    const unit = prs.find((p) => p.state === "CLOSED" && p.isCrossRepository === false && p.headRefOid === headSha);
+    if (!unit) return { ok: false, reason: `nenhuma PR fechada de "${branch}" com head igual ao HEAD do worktree` };
+    const hit = (unit.comments ?? []).find(
+      (c) => typeof c.body === "string" && isTrainClosedComment(c.body, c.author?.login, trainAuthors),
+    );
+    if (!hit) return { ok: false, reason: `PR #${unit.number} sem o comentário-marcador do trem` };
+    const trainPr = parseTrainPrNumber(hit.body as string);
+    if (trainPr === undefined) return { ok: false, reason: `PR #${unit.number}: comentário do trem sem número de PR-trem legível` };
+    const view = runner.exec("gh", ["pr", "view", String(trainPr), "--json", "headRefOid,state,mergedAt"]);
+    if (!view.ok) return { ok: false, reason: `gh pr view do PR-trem #${trainPr} falhou: ${view.stderr.trim() || "sem saída"}` };
+    const t = JSON.parse(view.stdout) as { headRefOid?: unknown; state?: unknown; mergedAt?: unknown };
+    const merged = t.state === "MERGED" && typeof t.mergedAt === "string" && t.mergedAt !== "";
+    if (!merged || typeof t.headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(t.headRefOid)) {
+      return { ok: false, reason: `PR-trem #${trainPr} ilegível ou não mergeado` };
+    }
+    const anc = isShaContainedViaCompare(runner, headSha, t.headRefOid);
+    if (!anc.ok) return { ok: false, reason: anc.reason };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: `exceção ao conferir a unidade fechada pelo trem (${e instanceof Error ? e.message : String(e)})` };
+  }
 }

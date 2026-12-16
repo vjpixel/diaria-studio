@@ -117,6 +117,18 @@ workflows). Nada depende da branch existir depois que a PR foi mergeada:
   de PRs, não leem a ref remota.
 - **`check-fixer-pushed.ts`** faz `git fetch origin <branch>`, mas para PR
   ABERTA em correção (o fixer ainda empurra); nunca roda em PR mergeada.
+- **Worktrees das unidades** (#15809): `cleanup-merged-worktrees.ts` reconhecia o
+  worktree de uma unidade pela branch remota (PR mergeada, HEAD contido no remoto),
+  e a deleção do #15729 a tira. O seletor `selectTrainClosedForRemoval` recupera o
+  caso pelo mesmo critério `train-closed` da limpeza de branches: PR fechada com o
+  comentário-marcador do trem, head da PR == HEAD do worktree, PR-trem mergeado e
+  HEAD ancestral dele. Commit novo no worktree, PR aberta no nome ou qualquer
+  dúvida preservam (o guard de sujeira segue como último filtro).
+- **Base de PR empilhada** (#15816): a branch que é `baseRefName` de uma PR ABERTA
+  não é apagada (categoria `base-of-open`, no cleanup em lote e no trem); apagá-la
+  por `git push :ref` fecha a PR dependente. Uma recusa `(stale info)` do
+  `--force-with-lease` só conta como "já apagada" com `git ls-remote` provando a
+  ref ausente.
 - **`branch-cleanup.ts`** (#6802) limpa só branch local, e já usa o estado da
   PR (`gh pr list --state all`), com a mesma lógica de squash.
 
