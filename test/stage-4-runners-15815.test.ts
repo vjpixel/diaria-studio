@@ -68,7 +68,8 @@ describe("runCliInProcess restaura process.env (#15815)", () => {
 });
 
 describe("spawns sem piscar console (#15815)", () => {
-  for (const f of ["scripts/stage-4-checks-run.ts", "scripts/lib/cli-step-exec.ts"]) {
+  // executor único (#14599): o stage-4-checks-run.ts usa o do cli-step-exec.ts
+  for (const f of ["scripts/lib/cli-step-exec.ts"]) {
     it(`${f} passa windowsHide: true ao spawnSync`, () => {
       const src = readFileSync(resolve(ROOT, f), "utf8");
       const m = src.match(/spawnSync\(process\.execPath[\s\S]*?\}\);/);
@@ -76,4 +77,11 @@ describe("spawns sem piscar console (#15815)", () => {
       assert.match(m![0], /windowsHide:\s*true/);
     });
   }
+});
+
+describe("executor único do runner das checagens (#14599)", () => {
+  it("stage-4-checks-run.ts não tem spawnSync próprio (usa o de cli-step-exec.ts)", () => {
+    const src = readFileSync(resolve(ROOT, "scripts/stage-4-checks-run.ts"), "utf8");
+    assert.doesNotMatch(src, /spawnSync\(/);
+  });
 });
