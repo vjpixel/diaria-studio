@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   THIRD_PARTY_RETENTION_DAYS,
   aggregateTitleResearchVideos,
@@ -191,8 +191,8 @@ test("varredura sem data/editions nem benchmark não falha", () => {
 });
 
 test("dataDirFromEditionDir acha o data/ de uma edição e devolve null fora de editions/", () => {
-  assert.equal(dataDirFromEditionDir("/x/repo/data/editions/2612/261211/"), "/x/repo/data");
-  assert.equal(dataDirFromEditionDir("/x/repo/data/editions/261211"), "/x/repo/data");
+  assert.equal(dataDirFromEditionDir("/x/repo/data/editions/2612/261211/"), resolve("/x/repo/data"));
+  assert.equal(dataDirFromEditionDir("/x/repo/data/editions/261211"), resolve("/x/repo/data"));
   assert.equal(dataDirFromEditionDir("/tmp/qualquer/261211"), null);
 });
 

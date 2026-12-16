@@ -131,7 +131,7 @@ describe("#6293: invariante estrutural — só web-gate.ts emite sessão, e só 
   it("#14138: issueConfirmedSessionAfterMagicLink só é chamada por handleConfirmMerge, depois de consumir o token", () => {
     const files = walk(join(REPO_ROOT, "workers/poll/src"));
     const callers = files.filter((f) => f !== WEB_GATE_PATH && /issueConfirmedSessionAfterMagicLink\s*\(/.test(readFileSync(f, "utf8")));
-    assert.deepEqual(callers.map((f) => f.slice(REPO_ROOT.length + 1)), ["workers/poll/src/magic-link.ts"]);
+    assert.deepEqual(callers.map((f) => f.slice(REPO_ROOT.length + 1).replace(/\\/g, "/")), ["workers/poll/src/magic-link.ts"]);
     const ml = readFileSync(join(REPO_ROOT, "workers/poll/src/magic-link.ts"), "utf8");
     const consumeAt = ml.indexOf("await consumePendingMerge(bEnv, token)");
     const issueAt = ml.indexOf("await issueConfirmedSessionAfterMagicLink(");
