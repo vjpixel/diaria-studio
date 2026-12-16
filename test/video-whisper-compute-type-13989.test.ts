@@ -42,7 +42,11 @@ try:
 except tw.ComputeTypeError as e:
     print("ERR:" + str(e))
 `;
-  const r = spawnSync(PY!, ["-c", code, JSON.stringify(supported), JSON.stringify(override)], { encoding: "utf8" });
+  const r = spawnSync(PY!, ["-c", code, JSON.stringify(supported), JSON.stringify(override)], {
+    encoding: "utf8",
+    // Sem isso o Python do Windows imprime em cp1252 e o "não é" do stdout chega corrompido.
+    env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+  });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 }
