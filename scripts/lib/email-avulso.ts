@@ -657,16 +657,28 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
     const tagId = await deps.resolveTestTagId();
     const testFilter = buildTagFilter(tagId);
     const testAt = new Date((opts.nowMs ?? Date.now()) + 2 * 60_000).toISOString();
-    const testInput = buildAvulsoKitBroadcastInput({ ...input, subject: `[TESTE] ${input.subject}` }, testFilter, testAt);
+    // #15811: o teste nasce em RASCUNHO (como o principal), o filtro é relido e só então vem o
+    // horário. Filtro descartado pelo Kit = base inteira; agendado de cara, o "[TESTE]" sairia em 2 min.
+    const testInput = buildAvulsoKitBroadcastInput({ ...input, subject: `[TESTE] ${input.subject}` }, testFilter, null);
     testInput.description = `${buildAvulsoKitDescription(input.slug)} [TESTE]`;
     const testBroadcast = await deps.kitCreateBroadcast(testInput);
     state.kitTestBroadcastIds = [...(state.kitTestBroadcastIds ?? []), testBroadcast.id];
     deps.writeState(state);
-    const re = await deps.kitGetBroadcast(testBroadcast.id);
-    const f = verifyAvulsoKitFilter(re.subscriber_filter, testFilter);
-    const sch = verifyKitBroadcastSchedule(re, testAt);
-    if (!f.ok || !sch.ok) {
-      throw new Error(`[email-avulso] broadcast de teste ${testBroadcast.id} não confirmou: ${!f.ok ? f.reason : !sch.ok ? sch.reason : ""}`);
+    const draftRead = await deps.kitGetBroadcast(testBroadcast.id);
+    const f = verifyAvulsoKitFilter(draftRead.subscriber_filter, testFilter);
+    if (!f.ok) {
+      throw new Error(
+        `[email-avulso] broadcast de teste ${testBroadcast.id} NÃO foi agendado (fica em rascunho; apague-o no Kit): ${f.reason}`,
+      );
+    }
+    try {
+      await patchKitBroadcastKeepingSchedule(deps, testBroadcast.id, {}, testAt, testFilter);
+    } catch (e) {
+      // Releitura divergente depois do PATCH: devolve a rascunho (melhor esforço) para não sair.
+      await deps.kitUpdateBroadcast(testBroadcast.id, { send_at: null }).catch(() => undefined);
+      throw new Error(
+        `[email-avulso] broadcast de teste ${testBroadcast.id} não confirmou o agendamento (devolvido a rascunho, melhor esforço; confira no Kit): ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
     steps.push(`Kit: broadcast de teste ${testBroadcast.id} agendado para ${testAt} (só a tag ${KIT_TEST_SEND_TAG_NAME})`);
   }

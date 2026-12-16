@@ -374,6 +374,41 @@ describe("runAvulso", () => {
     assert.deepEqual(getState()?.kitTestBroadcastIds, [testBroadcast?.id], "id do broadcast de teste vai para o estado");
   });
 
+  it("teste do Kit nasce em rascunho e só agenda depois de reler o filtro (#15811)", async () => {
+    const { deps, calls, kitStore } = makeDeps();
+    const created: (string | null)[] = [];
+    const orig = deps.kitCreateBroadcast;
+    deps.kitCreateBroadcast = async (input) => {
+      created.push(input.send_at ?? null);
+      return orig(input);
+    };
+    await runAvulso(INPUT, { ...RUN, brevo: false, push: true, teste: true, testeEmail: "e@x.com", nowMs: Date.parse("2026-12-15T12:00:00Z") }, deps);
+    assert.deepEqual(created, [null, null], "principal e teste criados sem send_at");
+    assert.ok(calls.includes("kit.patch"));
+    assert.ok([...kitStore.values()].some((b) => b.send_at === "2026-12-15T12:02:00.000Z"));
+  });
+
+  it("teste do Kit com filtro descartado na releitura nunca é agendado (#15811)", async () => {
+    const { deps, kitStore, getState } = makeDeps({ resolveTestTagId: async () => 7 });
+    const origCreate = deps.kitCreateBroadcast;
+    let n = 0;
+    deps.kitCreateBroadcast = async (input) => {
+      const b = await origCreate(input);
+      n++;
+      // O 2o create é o de teste: o Kit "descarta" o filtro de tag (base inteira).
+      if (n === 2) kitStore.set(b.id, { ...kitStore.get(b.id)!, subscriber_filter: [] } as unknown as KitBroadcastDetail);
+      return b;
+    };
+    await assert.rejects(
+      runAvulso(INPUT, { ...RUN, brevo: false, push: true, teste: true, testeEmail: "e@x.com", nowMs: Date.parse("2026-12-15T12:00:00Z") }, deps),
+      /NÃO foi agendado/,
+    );
+    const testId = getState()?.kitTestBroadcastIds?.[0];
+    assert.ok(testId !== undefined);
+    assert.equal(kitStore.get(testId)?.send_at, null, "teste segue em rascunho");
+    assert.equal(kitStore.get(testId)?.status, "draft");
+  });
+
   it("público do Kit vazio recusa no push em vez de cair na base inteira", async () => {
     const { deps, calls } = makeDeps({ listKitActive: async () => [{ email: "f@x.com", tags: ["frio"] }] });
     await assert.rejects(runAvulso(INPUT, { ...RUN, push: true }, deps), (e: unknown) => e instanceof AvulsoRefusal && e.code === 3);
