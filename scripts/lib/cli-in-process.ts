@@ -17,6 +17,7 @@
  *     processo real, onde ela mata tudo): se um `try/catch` do próprio `main`
  *     engolir o sinal, o que ele escrever depois não é capturado e um segundo
  *     `process.exit` não muda o código;
+ *   - `process.env` — snapshot e restauração (o spawn isolaria as escritas);
  *   - `process.exitCode` — salvo e restaurado; `main` que termina sem
  *     `process.exit` sai com o `exitCode` que deixou (default 0).
  *
@@ -63,6 +64,9 @@ export function runCliInProcess(fn: () => unknown): InProcessCliResult {
   const savedErr = process.stderr.write;
   const savedExit = process.exit;
   const savedExitCode = process.exitCode;
+  // `main` pode escrever no process.env (ex.: loadProjectEnv do check-invariants);
+  // o spawn isolaria isso no filho, então restauramos ao fim (#15815).
+  const savedEnv = { ...process.env };
 
   const makeWriter = (target: "out" | "err"): WriteFn =>
     ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
@@ -106,6 +110,12 @@ export function runCliInProcess(fn: () => unknown): InProcessCliResult {
     process.stderr.write = savedErr;
     process.exit = savedExit;
     process.exitCode = savedExitCode;
+    for (const k of Object.keys(process.env)) {
+      if (!(k in savedEnv)) delete process.env[k];
+    }
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (process.env[k] !== v) process.env[k] = v;
+    }
   }
   return { code, stdout, stderr };
 }

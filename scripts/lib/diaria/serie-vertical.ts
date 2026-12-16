@@ -989,9 +989,12 @@ export function serieEpisodeOrderByAccount(input: {
     const depois: number[] = [];
     for (let k = 1; k < input.episodio; k++) {
       const reg = byEp.get(k);
-      let hits = (reg?.entries ?? []).filter((e) => e.destination === destino && !e.cancelled_at);
+      const doDestino = (reg?.entries ?? []).filter((e) => e.destination === destino && !e.cancelled_at);
+      // #15813: `failed` (publicador ou reconciliação, #15738) não está na conta: o episódio segue faltando.
+      let hits = doDestino.filter((e) => e.status !== "failed");
       // #15655: sem registro, o destino que o timer do corte já tem autorizado conta como agendado no slot do corte.
-      if (!hits.length) hits = (reg?.timer ?? []).filter((e) => e.destination === destino);
+      // Com um `failed` no destino o timer já rodou e não publicou: não volta a contar.
+      if (!hits.length && !doDestino.length) hits = (reg?.timer ?? []).filter((e) => e.destination === destino);
       if (!hits.length) {
         faltando.push(k);
         continue;
