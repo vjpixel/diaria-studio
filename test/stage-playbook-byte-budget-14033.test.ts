@@ -122,6 +122,16 @@ describe("#14033: teto de bytes dos playbooks de stage", () => {
     });
   }
 
+  it("#15733: cartão e gate reservam pelo menos 1 KiB para novas receitas", () => {
+    for (const [path, budget] of [
+      [STAGE4_GATE_RECIPES_FILE, RECIPES_BYTE_BUDGET],
+      [".claude/agents/orchestrator-stage-4-gate.md", PER_FILE_BYTE_BUDGET["orchestrator-stage-4-gate.md"]],
+    ] as const) {
+      const headroom = budget - statSync(resolve(ROOT, path)).size;
+      assert.ok(headroom >= 1024, `${path}: folga ${headroom} bytes; ${MOVE_HINT}`);
+    }
+  });
+
   it("todo arquivo com teto ainda existe na lista de playbooks", () => {
     for (const file of Object.keys(PER_FILE_BYTE_BUDGET)) {
       assert.ok((ORCHESTRATOR_FILES as readonly string[]).includes(file), `${file} tem teto mas saiu de ORCHESTRATOR_FILES`);
@@ -161,7 +171,7 @@ describe("#14033: divisão do playbook da Etapa 4", () => {
     const sections = [...fallback.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     assert.ok(sections.length >= 20, `fallback com só ${sections.length} seções`);
     let checked = 0;
-    for (const [name, text] of [["pré-gate", pre], ["gate", gate]] as const) {
+    for (const [name, text] of [["pré-gate", pre], ["gate", gate], ["receitas", recipes]] as const) {
       const pointers = extractFallbackPointers(text);
       assert.ok(pointers.length > 0, `${name} sem ponteiro para o fallback`);
       for (const ptr of pointers) {

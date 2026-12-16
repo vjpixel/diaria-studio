@@ -59,6 +59,7 @@ export function hasUncommittedWork(porcelain: string): boolean {
  * com esse nome continua sendo trabalho a resgatar. */
 export const REVIEW_SCRATCH_PATTERNS: readonly RegExp[] = [
   /^\.re?v[^/]*\.md$/, // .rv11490.md, .rev9801.md, .review-i1.md
+  /^rev[^/]*\.tmp\.md$/, // rev15699.tmp.md (#15742): sem ponto inicial, extensão .tmp.md
   /^\.dr-[^/]*$/,
   /^\.daily-review-issue-body\.md$/, // #14700: corpo já consumido pelo daily-review
 ];

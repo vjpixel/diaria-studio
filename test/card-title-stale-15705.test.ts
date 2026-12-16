@@ -15,7 +15,8 @@ import sharp from "sharp";
 import { generateCard } from "../scripts/lib/social-card-4x5.ts";
 import { checkCardTitleStale } from "../scripts/lib/invariant-checks/stage-4/imagens.ts";
 import { STAGE_4_RULES } from "../scripts/lib/invariant-checks/stage-4.ts";
-import { cardTitleStampPath, hashCardTitle } from "../scripts/lib/card-title-stamp.ts";
+import { cardTitleStampPath, hashCardTitle, readCardFontSizes } from "../scripts/lib/card-title-stamp.ts";
+import { computeCarouselTitleFontSize } from "../scripts/lib/weekly-carousel-font-size.ts";
 
 function reviewed(title: string): string {
   return [
@@ -102,5 +103,77 @@ describe("card-title-stale (#15705)", () => {
   it("card com outPath (semanal) não grava carimbo", async () => {
     await generateCard(dir, "d1", "Título", "PRODUTO", "4x5", { outPath: join(dir, "weekly.jpg") });
     assert.equal(existsSync(cardTitleStampPath(dir)), false);
+  });
+
+  // #15745: o tamanho de fonte é compartilhado entre os cards.
+  describe("tamanho de fonte compartilhado (#15745)", () => {
+    const CURTO = "IA curta";
+    const LONGO = "Nubank libera assistente de IA para ler extratos da conta";
+    const multi = (t1: string, t2: string) => reviewed(t1) + "\n---\n\n" + reviewed(t2);
+
+    async function gerarTodos(t1: string, t2: string) {
+      await sharp({ create: { width: 800, height: 400, channels: 3, background: "#336" } })
+        .jpeg()
+        .toFile(join(dir, "04-d2-2x1.jpg"));
+      writeFileSync(join(dir, "02-reviewed.md"), multi(t1, t2));
+      const size = computeCarouselTitleFontSize([t1, t2]);
+      await generateCard(dir, "d1", t1, "PRODUTO", "4x5", { fontSizeOverride: size });
+      await generateCard(dir, "d2", t2, "PRODUTO", "4x5", { fontSizeOverride: size });
+    }
+
+    it("precondição: os dois conjuntos de títulos dão tamanhos comuns diferentes", () => {
+      assert.notEqual(
+        computeCarouselTitleFontSize([CURTO, CURTO]),
+        computeCarouselTitleFontSize([CURTO, LONGO]),
+      );
+    });
+
+    it("generateCard grava o tamanho efetivo no carimbo", async () => {
+      await gerarTodos(CURTO, CURTO);
+      const sizes = readCardFontSizes(dir);
+      assert.equal(sizes.d1, computeCarouselTitleFontSize([CURTO, CURTO]));
+      assert.equal(sizes.d2, sizes.d1);
+      assert.deepEqual(checkCardTitleStale(dir), []);
+    });
+
+    it("REGRESSÃO: mudar o título do D2 e alterar o tamanho comum faz o check do D1 falhar", async () => {
+      await gerarTodos(CURTO, CURTO);
+      // D1 e D2 geraram a fonte antiga; D2 muda de título (carimbo do D2 também diverge).
+      writeFileSync(join(dir, "02-reviewed.md"), multi(CURTO, LONGO));
+      // regera só o D2 (como `--destaque d2`): o tamanho comum novo vai pro carimbo do D2.
+      const novo = computeCarouselTitleFontSize([CURTO, LONGO]);
+      await generateCard(dir, "d2", LONGO, "PRODUTO", "4x5", { fontSizeOverride: novo });
+      const v = checkCardTitleStale(dir);
+      assert.equal(v.length, 1);
+      assert.equal(v[0].severity, "error");
+      assert.match(v[0].message, /d1/);
+      assert.match(v[0].message, /px/);
+      assert.equal(v[0].source_issue, "#15745");
+      // Regerar o D1 com o tamanho comum zera.
+      await generateCard(dir, "d1", CURTO, "PRODUTO", "4x5", { fontSizeOverride: novo });
+      assert.deepEqual(checkCardTitleStale(dir), []);
+    });
+
+    it("carimbo LEGADO (#15705, sem font_sizes) não acusa tamanho: só confere o título", async () => {
+      await gerarTodos(CURTO, CURTO);
+      const legado = {
+        hashes: { d1: hashCardTitle(CURTO), d2: hashCardTitle(LONGO) },
+        generated_at: "2026-12-15T00:00:00.000Z",
+      };
+      writeFileSync(cardTitleStampPath(dir), JSON.stringify(legado));
+      writeFileSync(join(dir, "02-reviewed.md"), multi(CURTO, LONGO));
+      assert.deepEqual(readCardFontSizes(dir), {});
+      assert.deepEqual(checkCardTitleStale(dir), []);
+    });
+
+    it("font_sizes malformado é tratado como legado, sem lançar", async () => {
+      await gerarTodos(CURTO, CURTO);
+      writeFileSync(
+        cardTitleStampPath(dir),
+        JSON.stringify({ hashes: { d1: hashCardTitle(CURTO), d2: hashCardTitle(CURTO) }, font_sizes: ["x", { d1: "70" }] }),
+      );
+      assert.deepEqual(readCardFontSizes(dir), {});
+      assert.deepEqual(checkCardTitleStale(dir), []);
+    });
   });
 });
