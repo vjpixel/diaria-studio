@@ -186,6 +186,9 @@ def cuda_usable(model_name: str):
             encoding="utf-8",
             errors="replace",
             timeout=PROBE_TIMEOUT_S,
+            # O filho escreve o stderr (pipe) na codepage ANSI do Windows; sem isto o
+            # decode utf-8 acima troca os acentos do [aviso] no motivo (#15778).
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
     except Exception as e:  # noqa: BLE001 — timeout, executável ausente
         return False, f"sonda da GPU não rodou: {e}"
@@ -901,7 +904,9 @@ def spawn_server(model_name: str, device_req: str):
         log = open(log_path, "a", encoding="utf-8")
     except OSError:
         log = subprocess.DEVNULL
-    kw = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "close_fds": True}
+    # O log é lido como utf-8; sem isto o filho grava na codepage ANSI do Windows (#15788).
+    kw = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "close_fds": True,
+          "env": {**os.environ, "PYTHONIOENCODING": "utf-8"}}
     if os.name == "nt":
         kw["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:

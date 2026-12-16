@@ -358,3 +358,48 @@ describe("#13504 cache do veredito da sonda da GPU", { skip: PY ? false : "sem p
     assert.throws(() => readFileSync(cacheFile(env), "utf8"));
   });
 });
+
+describe("#15778 sonda da GPU: filho recebe PYTHONIOENCODING=utf-8", { skip: PY ? false : "sem python3" }, () => {
+  it("cuda_usable passa PYTHONIOENCODING=utf-8 no env do subprocesso e preserva o resto", () => {
+    const code = [
+      "import importlib.util, json, os, subprocess, sys",
+      "spec = importlib.util.spec_from_file_location('tw', sys.argv[1])",
+      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+      "seen = {}",
+      "def fake(*a, **kw):",
+      "    seen['env'] = kw.get('env')",
+      "    return subprocess.CompletedProcess(a, 0, stdout=m.PROBE_OK, stderr='')",
+      "subprocess.run = fake",
+      "m.cuda_usable('tiny')",
+      "env = seen['env']",
+      "print(json.dumps({'enc': env and env.get('PYTHONIOENCODING'), 'path': bool(env and env.get('PATH') == os.environ.get('PATH'))}))",
+    ].join("\n");
+    const r = spawnSync(PY!, ["-P", "-c", code, HELPER], { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split(/\r?\n/).pop()!);
+    assert.equal(out.enc, "utf-8");
+    assert.equal(out.path, true);
+  });
+
+  it("spawn_server passa PYTHONIOENCODING=utf-8 no env do Popen do residente (#15788)", () => {
+    const code = [
+      "import importlib.util, json, os, subprocess, sys, tempfile",
+      "spec = importlib.util.spec_from_file_location('tw', sys.argv[1])",
+      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+      "seen = {}",
+      "def fake(*a, **kw):",
+      "    seen['env'] = kw.get('env')",
+      "    return None",
+      "subprocess.Popen = fake",
+      "m.server_state_path = lambda: os.path.join(tempfile.mkdtemp(), 'srv.json')",
+      "m.spawn_server('tiny', 'auto')",
+      "env = seen['env']",
+      "print(json.dumps({'enc': env and env.get('PYTHONIOENCODING'), 'path': bool(env and env.get('PATH') == os.environ.get('PATH'))}))",
+    ].join("\n");
+    const r = spawnSync(PY!, ["-P", "-c", code, HELPER], { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split(/\r?\n/).pop()!);
+    assert.equal(out.enc, "utf-8");
+    assert.equal(out.path, true);
+  });
+});
