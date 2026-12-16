@@ -25,6 +25,7 @@
  *     versão nenhuma) também, com aviso (#15554).
  */
 
+import { MAX_FIRE_LATENESS_MS } from "../linkedin-personal.ts";
 import { CORTE_VIDEO_FOR_FORBIDDEN_DESTINATIONS } from "./short-corte.ts";
 
 /** Redes com export próprio. */
@@ -935,9 +936,10 @@ const SERIE_TIMER_REPOST_DESTINATION = "linkedin_page_repost";
  * publica com a config atual (`timerDestinations`), mais o
  * `linkedin_page_repost` autorizado quando o `linkedin_profile` sai pelo timer
  * (vai junto, precisa da URN do vídeo do perfil). `scheduled_at` = o slot do
- * corte. Sem autorização (`null`) ou sem `hhmm` válido = nenhuma.
+ * corte, até o limite de atraso do timer (#15665). Sem autorização (`null`) ou sem `hhmm` válido = nenhuma.
  */
 export function serieTimerScheduledEntries(input: {
+  now: Date;
   authorized: readonly string[] | null;
   timerDestinations: readonly string[];
   date: string;
@@ -949,6 +951,7 @@ export function serieTimerScheduledEntries(input: {
     viaTimer.push(SERIE_TIMER_REPOST_DESTINATION);
   }
   const scheduled_at = brtSlotIso(input.date, input.hhmm);
+  if (input.now.getTime() - Date.parse(scheduled_at) > MAX_FIRE_LATENESS_MS) return [];
   return viaTimer.map((destination) => ({ destination, status: "timer_authorized", scheduled_at }));
 }
 

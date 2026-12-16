@@ -221,6 +221,7 @@ function episodeRegistries(cortesDir: string, preset: SeriePreset, avisos: strin
       try {
         const j = JSON.parse(readFileSync(specFile, "utf8")) as Partial<CorteSpec>;
         const timer = serieTimerScheduledEntries({
+          now: new Date(),
           authorized: typeof j.publish_confirmed_at === "string" && Array.isArray(j.publish_confirmed_destinations) ? corteAuthorizedDestinations(j as CorteSpec) : null,
           timerDestinations,
           date: typeof j.date === "string" ? j.date : "",

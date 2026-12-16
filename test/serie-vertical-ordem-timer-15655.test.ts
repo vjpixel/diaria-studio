@@ -24,7 +24,7 @@ const TIMER = ["linkedin_profile", "threads_profile", "instagram", "youtube_shor
 
 describe("#15655 serieTimerScheduledEntries", () => {
   it("autorizados ∩ timer, mais o repost quando o perfil sai pelo timer, no slot do corte", () => {
-    const r = serieTimerScheduledEntries({ authorized: ["instagram", "tiktok", "linkedin_profile", "linkedin_page_repost"], timerDestinations: TIMER, date: "261215", hhmm: "12:00" });
+    const r = serieTimerScheduledEntries({ now: new Date("2026-12-15T15:00:00Z"), authorized: ["instagram", "tiktok", "linkedin_profile", "linkedin_page_repost"], timerDestinations: TIMER, date: "261215", hhmm: "12:00" });
     assert.deepEqual(
       r.map((e) => [e.destination, e.scheduled_at]),
       [
@@ -35,11 +35,11 @@ describe("#15655 serieTimerScheduledEntries", () => {
     );
   });
   it("sem autorização, sem hhmm ou sem o perfil no timer: nada (ou sem o repost)", () => {
-    assert.deepEqual(serieTimerScheduledEntries({ authorized: null, timerDestinations: TIMER, date: "261215", hhmm: "12:00" }), []);
-    assert.deepEqual(serieTimerScheduledEntries({ authorized: ["instagram"], timerDestinations: TIMER, date: "261215", hhmm: null }), []);
-    assert.deepEqual(serieTimerScheduledEntries({ authorized: ["instagram"], timerDestinations: [], date: "261215", hhmm: "12:00" }), []);
+    assert.deepEqual(serieTimerScheduledEntries({ now: new Date("2026-12-15T15:00:00Z"), authorized: null, timerDestinations: TIMER, date: "261215", hhmm: "12:00" }), []);
+    assert.deepEqual(serieTimerScheduledEntries({ now: new Date("2026-12-15T15:00:00Z"), authorized: ["instagram"], timerDestinations: TIMER, date: "261215", hhmm: null }), []);
+    assert.deepEqual(serieTimerScheduledEntries({ now: new Date("2026-12-15T15:00:00Z"), authorized: ["instagram"], timerDestinations: [], date: "261215", hhmm: "12:00" }), []);
     assert.deepEqual(
-      serieTimerScheduledEntries({ authorized: ["linkedin_profile", "linkedin_page_repost"], timerDestinations: ["instagram"], date: "261215", hhmm: "12:00" }),
+      serieTimerScheduledEntries({ now: new Date("2026-12-15T15:00:00Z"), authorized: ["linkedin_profile", "linkedin_page_repost"], timerDestinations: ["instagram"], date: "261215", hhmm: "12:00" }),
       [],
     );
   });
@@ -90,32 +90,32 @@ describe("#15655 CLI: timer autorizado e 06-shorts-replaced.json", () => {
     for (const r of ["Youtube", "Instagram", "Tiktok"]) put(`${q}/Dica_${r}_V1.mp4`, `dica-${r}`);
     put(`${q}/quiz-e-dica_3 Dica facil.xml`, "");
     // #1 publicado em tudo; o tiktok saiu agendado e depois foi trocado (--replace-scheduled): o ID antigo não conta.
-    put("cortes/quiz-e-dica-1/corte.json", JSON.stringify({ date: "261214", hhmm: "12:00", publish_confirmed_at: "2026-12-13T12:00:00Z", publish_confirmed_destinations: ALL }));
+    put("cortes/quiz-e-dica-1/corte.json", JSON.stringify({ date: "991214", hhmm: "12:00", publish_confirmed_at: "2099-12-13T12:00:00Z", publish_confirmed_destinations: ALL }));
     put("cortes/quiz-e-dica-1/serie-captions.json", "{}");
     put(
       "cortes/quiz-e-dica-1/_internal/06-shorts-published.json",
       published(
-        "261214",
-        ALL.map((d) => (d === "tiktok" ? { destination: d, status: "scheduled", id: "old-tt", at: "2026-12-13T12:00:00Z", scheduled_at: "2026-12-14T15:00:00Z" } : { destination: d, status: "published", id: `p-${d}`, at: "2026-12-14T15:00:00Z" })),
+        "991214",
+        ALL.map((d) => (d === "tiktok" ? { destination: d, status: "scheduled", id: "old-tt", at: "2099-12-13T12:00:00Z", scheduled_at: "2099-12-14T15:00:00Z" } : { destination: d, status: "published", id: `p-${d}`, at: "2099-12-14T15:00:00Z" })),
       ),
     );
-    put("cortes/quiz-e-dica-1/_internal/06-shorts-replaced.json", JSON.stringify({ replaced: [{ destination: "tiktok", id: "old-tt", scheduled_at: "2026-12-14T15:00:00Z", replaced_at: "2026-12-13T13:00:00Z", new_video_sha256: null }] }));
-    // #2 autorizado para hoje 12:00 em tudo; o timer ainda não disparou: só os destinos da API agendada
+    put("cortes/quiz-e-dica-1/_internal/06-shorts-replaced.json", JSON.stringify({ replaced: [{ destination: "tiktok", id: "old-tt", scheduled_at: "2099-12-14T15:00:00Z", replaced_at: "2099-12-13T13:00:00Z", new_video_sha256: null }] }));
+    // #2 autorizado para um slot futuro às 12:00 em tudo; o timer ainda não disparou: só os destinos da API agendada
     // (facebook, x, tiktok) já têm registro.
-    put("cortes/quiz-e-dica-2/corte.json", JSON.stringify({ date: "261215", hhmm: "12:00", publish_confirmed_at: "2026-12-15T09:00:00Z", publish_confirmed_destinations: ALL }));
+    put("cortes/quiz-e-dica-2/corte.json", JSON.stringify({ date: "991215", hhmm: "12:00", publish_confirmed_at: "2099-12-15T09:00:00Z", publish_confirmed_destinations: ALL }));
     put("cortes/quiz-e-dica-2/serie-captions.json", "{}");
     put(
       "cortes/quiz-e-dica-2/_internal/06-shorts-published.json",
       published(
-        "261215",
-        ["facebook:diaria", "facebook:vjpixel", "x", "x_profile", "tiktok"].map((d) => ({ destination: d, status: "scheduled", id: `s-${d}`, at: "2026-12-15T09:00:00Z", scheduled_at: "2026-12-15T15:00:00Z" })),
+        "991215",
+        ["facebook:diaria", "facebook:vjpixel", "x", "x_profile", "tiktok"].map((d) => ({ destination: d, status: "scheduled", id: `s-${d}`, at: "2099-12-15T09:00:00Z", scheduled_at: "2099-12-15T15:00:00Z" })),
       ),
     );
   });
   after(() => rmSync(root, { recursive: true, force: true }));
 
   it("o #3 às 17:30 não acusa o #2 nos destinos do timer; o tiktok do #1 trocado falta", () => {
-    const r = cli("--serie", "quiz-e-dica", "--episodio", "3", "--date", "261215", "--at", "17:30");
+    const r = cli("--serie", "quiz-e-dica", "--episodio", "3", "--date", "991215", "--at", "17:30");
     assert.equal(r.status === 0 || r.status === 3, true, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.deepEqual(out.ordem_por_conta, [{ destino: "tiktok", faltando: [1], depois: [] }]);
