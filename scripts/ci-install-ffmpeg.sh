@@ -29,6 +29,15 @@
 # 6. Esgotadas as tentativas (ou o prazo), sai 1 com mensagem clara: o job
 #    fica vermelho no passo certo, em minutos, em vez de pendurado.
 #
+# 7. Antes de tudo, desliga o repositório apt da Microsoft (#15796). O runner
+#    ubuntu-26.04 traz `packages.microsoft.com` em sources.list.d e, quando o
+#    InRelease dele devolve 403, o `apt-get update` sai 100 em todas as
+#    tentativas e o shard cai antes de rodar teste. O ffmpeg vem do Ubuntu, não
+#    precisa desse repositório. Arquivo de lista que só tem a Microsoft é
+#    renomeado para `*.disabled-15796` (o apt ignora); linha da Microsoft num
+#    arquivo misto com repositório do Ubuntu é comentada. FFMPEG_INSTALL_APT_DIR
+#    (default /etc/apt) existe para o teste.
+#
 # Travado por `test/ci-install-ffmpeg-15101.test.ts`.
 #
 # SUDO (default `sudo`) existe para o teste rodar sem root: SUDO= roda o
@@ -80,6 +89,47 @@ run_capped() {
   # shellcheck disable=SC2086 # SUDO vazio precisa sumir da linha de comando
   timeout --kill-after="$KILL_AFTER" "$t" $SUDO "$@"
 }
+
+# Desliga o repositório da Microsoft (#15796). Fail-soft: qualquer falha aqui
+# vira aviso e a instalação segue como antes.
+disable_microsoft_repo() {
+  local dir="${FFMPEG_INSTALL_APT_DIR:-/etc/apt}" f content out line changed
+  for f in "$dir"/sources.list.d/*.list "$dir"/sources.list.d/*.sources "$dir"/sources.list; do
+    [ -f "$f" ] || continue
+    content="$(<"$f")"
+    case "$content" in *packages.microsoft.com*) ;; *) continue ;; esac
+    case "$content" in
+      *ubuntu.com*|*ubuntu-ports*)
+        if [ "${f##*/}" = sources.list ] || [ "${f##*.}" = list ]; then
+          out="" changed=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+              '#'*) ;;
+              *packages.microsoft.com*) line="# (#15796) $line"; changed=1 ;;
+            esac
+            out+="$line"$'\n'
+          done <<<"$content"
+          if [ "$changed" = 1 ] && printf '%s' "$out" | $SUDO tee "$f" >/dev/null; then
+            echo "[ci-install-ffmpeg] repositório da Microsoft comentado em $f (#15796)."
+          else
+            echo "[ci-install-ffmpeg] aviso: não consegui comentar a Microsoft em $f (#15796)."
+          fi
+        else
+          echo "[ci-install-ffmpeg] aviso: $f mistura Microsoft e Ubuntu num .sources; deixado como está (#15796)."
+        fi
+        ;;
+      *)
+        if $SUDO mv "$f" "$f.disabled-15796"; then
+          echo "[ci-install-ffmpeg] repositório da Microsoft desligado: $f (#15796)."
+        else
+          echo "[ci-install-ffmpeg] aviso: não consegui desligar $f (#15796)."
+        fi
+        ;;
+    esac
+  done
+}
+
+disable_microsoft_repo
 
 attempt=1
 while [ "$attempt" -le "$ATTEMPTS" ]; do
