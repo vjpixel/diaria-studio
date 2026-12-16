@@ -33,6 +33,8 @@ import { computeContentHash } from "../scripts/lib/fact-check-staleness.ts";
 import { planScopeForEdition } from "../scripts/run-fact-checker.ts";
 import { hashContent } from "../scripts/lib/fact-check-staleness.ts";
 
+import { removeOpening, setEditorNote } from "../scripts/set-editor-note.ts";
+
 const D1_URL = "https://example.com/d1";
 const D2_URL = "https://example.com/d2";
 const D3_URL = "https://example.com/d3";
@@ -139,6 +141,23 @@ const SOURCES: UnitSourceInputs = {
 function changedUnits(a: ReturnType<typeof computeUnitHashes>, b: ReturnType<typeof computeUnitHashes>): string[] {
   return Object.keys(b.units).filter((k) => a.units[k] !== b.units[k]);
 }
+
+describe("#15861: nota do dia não invalida o fact-check", () => {
+  it("inserir, reescrever ou remover só a nota mantém escopo NENHUMA", () => {
+    const bare = newsletter().replace("Olá! Intro.\n\n---\n\n", "");
+    const first = setEditorNote(bare, "Hoje quero ouvir vocês.\n\nPixel");
+    const changed = setEditorNote(first, "Outra reflexão do editor.\nEm duas linhas.\n\nPixel");
+    const stamp = computeUnitHashes(first, social(), SOURCES);
+    for (const md of [bare, changed, removeOpening(changed), changed.replace(/\n/g, "\r\n")]) {
+      const current = computeUnitHashes(md, social(), SOURCES);
+      assert.deepEqual(current, stamp);
+      assert.equal(planFactCheckScope(stamp, current, { hasPreviousResult: true }).mode, "none");
+    }
+    const poolChanged = computeUnitHashes(changed.replace("grátis por 30 dias", "grátis por 60 dias"), social(), SOURCES);
+    assert.deepEqual(planFactCheckScope(stamp, poolChanged, { hasPreviousResult: true }).units, ["pool"]);
+    assert.notDeepEqual(computeContentHash(first, social()), computeContentHash(changed, social()));
+  });
+});
 
 describe("#14035: partição em unidades", () => {
   it("newsletter: bloco do destaque vai até o `---`; box entre destaques e RADAR caem no pool; nenhuma linha se perde", () => {
