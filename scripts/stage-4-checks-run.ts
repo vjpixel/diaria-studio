@@ -54,12 +54,17 @@
  * @see .claude/agents/orchestrator-stage-4.md §4c.2 (chamada e fallback)
  * @see scripts/stage-2-run.ts (molde dos runners de etapa)
  */
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
-import { runCliInProcess, type InProcessCliResult } from "./lib/cli-in-process.ts";
+import {
+  inProcessStepExec,
+  parseJsonStdout,
+  spawnStepExec,
+  type ExecFn,
+  type StepResult,
+} from "./lib/cli-step-exec.ts";
 import { main as validateLancamentosMain } from "./validate-lancamentos.ts";
 import { main as validateDomainDiversityMain } from "./validate-domain-diversity.ts";
 import { main as validateAmazonTagsMain } from "./validate-amazon-affiliate-tags.ts";
@@ -69,10 +74,7 @@ import { main as humanizerSocialMain } from "./check-humanizer-social.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export type StepResult = InProcessCliResult;
-
-/** Executa `script` com `args`; o default roda o `main` no mesmo processo. */
-export type ExecFn = (scriptRelPath: string, args: string[]) => StepResult;
+export type { StepResult, ExecFn };
 
 const IN_PROCESS_MAINS: Record<string, (argv: string[]) => void> = {
   "scripts/validate-lancamentos.ts": validateLancamentosMain,
@@ -83,33 +85,11 @@ const IN_PROCESS_MAINS: Record<string, (argv: string[]) => void> = {
   "scripts/check-humanizer-social.ts": humanizerSocialMain,
 };
 
-export function spawnExec(rootDir: string): ExecFn {
-  return (scriptRelPath, args) => {
-    const abs = resolve(rootDir, ...scriptRelPath.split("/"));
-    const r = spawnSync(process.execPath, ["--import", "tsx", abs, ...args], {
-      cwd: rootDir,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      windowsHide: true,
-    });
-    if (r.error || r.status === null) {
-      return {
-        code: 1,
-        stdout: r.stdout ?? "",
-        stderr: (r.stderr ?? "") + `\nERRO: o passo nao executou (falha de spawn): ${r.error?.message ?? "status null"}\n`,
-      };
-    }
-    return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-  };
-}
+/** Executor por processo filho: o de `scripts/lib/cli-step-exec.ts` (#14599, um só para os dois runners). */
+export const spawnExec = spawnStepExec;
 
 export function inProcessExec(rootDir: string): ExecFn {
-  const fallback = spawnExec(rootDir);
-  return (scriptRelPath, args) => {
-    const main = IN_PROCESS_MAINS[scriptRelPath];
-    if (!main) return fallback(scriptRelPath, args);
-    return runCliInProcess(() => main(args));
-  };
+  return inProcessStepExec(rootDir, IN_PROCESS_MAINS);
 }
 
 // ---------------------------------------------------------------------------
@@ -255,16 +235,6 @@ export interface Stage4ChecksResult {
   /** Os `id` pedidos em `--only`, ecoados quando `partial`. */
   only?: string[];
   error?: string;
-}
-
-function parseJsonStdout(stdout: string): unknown {
-  const t = stdout.trim();
-  if (!t || (t[0] !== "{" && t[0] !== "[")) return undefined;
-  try {
-    return JSON.parse(t);
-  } catch {
-    return undefined;
-  }
 }
 
 interface AggregatorCheck {

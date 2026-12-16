@@ -5,9 +5,9 @@
  * (`node --import tsx`), que é o fallback (`--spawn`) e a referência dos
  * testes de equivalência.
  *
- * Usado por `scripts/stage-4-local-run.ts`. O `scripts/stage-4-checks-run.ts`
- * tem a própria cópia desse par (anterior a este módulo); se um dia os dois
- * convergirem, é só trocar lá os dois por estes.
+ * Executor único dos runners do Stage 4: `scripts/stage-4-local-run.ts` e
+ * `scripts/stage-4-checks-run.ts` (que re-exporta como `spawnExec`/
+ * `inProcessExec`, #14599).
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
