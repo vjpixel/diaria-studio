@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fatalAsExit2, runCliInProcess } from "../scripts/lib/cli-in-process.ts";
 import { inProcessStepExec, spawnStepExec, type ExecFn } from "../scripts/lib/cli-step-exec.ts";
 import {
   editionsDirArgs,
@@ -182,7 +183,7 @@ test("d1-previews: exit fora do contrato do previews ou JSON incompleto = code 2
 
 // --- invariants -----------------------------------------------------------
 
-test("invariants: edição vazia (violations error) in-process == spawn, sem snapshot (#14599)", async (t) => {
+test("invariants: edição vazia (violations error) in-process == spawn, COM snapshot (paridade com a sequência avulsa, #14599)", async (t) => {
   const rootA = tmp(t, "s4l-inv-spawn-");
   const rootB = tmp(t, "s4l-inv-inproc-");
   const a = makeEdition(rootA);
@@ -191,8 +192,7 @@ test("invariants: edição vazia (violations error) in-process == spawn, sem sna
   const viaInProc = runInvariantsBlock(b, "261215", await inProc("invariants"), REPO);
   assert.equal(viaSpawn.code, 1, viaSpawn.error ?? viaSpawn.steps[0]?.stderr);
   assert.equal(viaInProc.code, 1);
-  assert.equal(viaInProc.steps.length, 1, "exit 1 não grava o snapshot (imutável por edição)");
-  assert.equal(viaInProc.steps[0].id, "check-invariants");
+  assert.deepEqual(viaInProc.steps.map((s) => s.id), ["check-invariants", "snapshot-stage4"], "exit 1 também grava o snapshot (errors interativos se resolvem no gate)");
   assert.ok(viaInProc.steps[0].json, "stdout do check-invariants parseado");
   assert.equal(normalizeResult(viaInProc, rootB), normalizeResult(viaSpawn, rootA));
 });
@@ -204,6 +204,7 @@ test("invariants: exit 0 segue para o snapshot com --editions-dir fora do repo; 
     if (script === "scripts/check-invariants.ts") return { code: 0, stdout: '{"passed":true,"violations":[]}\n', stderr: "" };
     return { code: snapCode, stdout: "", stderr: snapCode ? "snapshot falhou" : "" };
   };
+  const logged: string[] = [];
   const ok = runInvariantsBlock("/tmp/ed/2612/261215", "261215", mk(0), REPO);
   assert.equal(ok.code, 0);
   assert.deepEqual(ok.steps.map((s) => s.id), ["check-invariants", "snapshot-stage4"]);
@@ -211,10 +212,68 @@ test("invariants: exit 0 segue para o snapshot com --editions-dir fora do repo; 
   assert.deepEqual(calls[1].slice(0, 4), ["scripts/derive-editor-requests.ts", "snapshot-stage4", "--edition", "261215"]);
   assert.equal(calls[1][4], "--editions-dir");
 
-  const warned = runInvariantsBlock("/tmp/ed/2612/261215", "261215", mk(2), REPO);
+  const warned = runInvariantsBlock("/tmp/ed/2612/261215", "261215", mk(2), REPO, (m) => logged.push(m));
   assert.equal(warned.code, 0, "snapshot nunca bloqueia");
   assert.equal(warned.warnings.length, 1);
   assert.match(warned.warnings[0], /snapshot-stage4 saiu 2: snapshot falhou/);
+  assert.equal(logged.length, 1, "falha do snapshot também vai ao run-log (warn)");
+  assert.match(logged[0], /snapshot-stage4 saiu 2/);
+});
+
+test("invariants: exit 1 com JSON de violations ainda grava o snapshot e segue code 1 (#14599)", () => {
+  const calls: string[] = [];
+  const exec: ExecFn = (script) => {
+    calls.push(script);
+    if (script === "scripts/check-invariants.ts") return { code: 1, stdout: '{"passed":false,"violations":[{"rule":"source-not-read","severity":"error"}]}\n', stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const r = runInvariantsBlock("/tmp/ed/2612/261215", "261215", exec, REPO);
+  assert.equal(r.code, 1);
+  assert.deepEqual(calls, ["scripts/check-invariants.ts", "scripts/derive-editor-requests.ts"]);
+});
+
+test("invariants: exit 1 sem JSON de violations (crash/saída truncada) = code 2, sem snapshot (#14599)", () => {
+  const calls: string[] = [];
+  const exec: ExecFn = (script) => {
+    calls.push(script);
+    return { code: 1, stdout: "", stderr: "Error: boom\n    at stack" };
+  };
+  const r = runInvariantsBlock("/tmp/ed/2612/261215", "261215", exec, REPO);
+  assert.equal(r.code, 2);
+  assert.deepEqual(calls, ["scripts/check-invariants.ts"]);
+});
+
+test("invariants: exit 0 só vale com passed:true (#14599)", () => {
+  const exec: ExecFn = () => ({ code: 0, stdout: '{"passed":false,"violations":[]}\n', stderr: "" });
+  assert.equal(runInvariantsBlock("/tmp/ed/2612/261215", "261215", exec, REPO).code, 2);
+});
+
+test("crash do main: in-process e spawn devolvem o mesmo code (2) com Fatal no stderr (#14599)", (t) => {
+  const boom = (): void => {
+    throw new Error("boom");
+  };
+  const inProc = runCliInProcess(() => fatalAsExit2(boom)());
+  assert.equal(inProc.code, 2);
+  assert.match(inProc.stderr, /Fatal:/);
+  // sem o wrapper, a exceção cairia em exit 1 ("violations" para o playbook)
+  assert.equal(runCliInProcess(boom).code, 1);
+  // exit explícito do main passa intacto pelo wrapper
+  assert.equal(runCliInProcess(() => fatalAsExit2(() => process.exit(1))()).code, 1);
+
+  // mesmo contrato num processo real: o isMainModule do check-invariants faz Fatal + exit 2
+  const dir = tmp(t, "s4l-crash-");
+  const script = join(dir, "crash.mts");
+  writeFileSync(script, 'try { throw new Error("boom"); } catch (e) { console.error("Fatal:", e); process.exit(2); }\n');
+  const spawned = spawnSync(process.execPath, ["--import", TSX, script], { cwd: REPO, encoding: "utf8" });
+  assert.equal(spawned.status, inProc.code);
+});
+
+test("loadMains(invariants): o main do check-invariants entra embrulhado (crash = 2), o derive não (#14599)", async () => {
+  const mains = await loadMains("invariants");
+  const inv = await import("../scripts/check-invariants.ts");
+  const derive = await import("../scripts/derive-editor-requests.ts");
+  assert.notEqual(mains["scripts/check-invariants.ts"], inv.main);
+  assert.equal(mains["scripts/derive-editor-requests.ts"], derive.main);
 });
 
 test("invariants: exit fora do contrato (2) = code 2 e sem snapshot (#14599)", () => {
@@ -274,7 +333,14 @@ test("runCli: argumentos inválidos = code 2 com a mensagem de uso (#14599)", as
   assert.match((await runCli(["--block", "d1-previews"])).error ?? "", /Uso:/);
   assert.match((await runCli(["--block", "outro", "--edition-dir", dir])).error ?? "", /desconhecido/);
   assert.match((await runCli(["--block", "d1-previews", "--edition-dir", join(root, "nao-existe")])).error ?? "", /não existe/);
-  assert.match((await runCli(["--block", "d1-previews", "--edition-dir", dir, "--edition", "abc"])).error ?? "", /inválida/);
+  assert.match((await runCli(["--block", "d1-previews", "--edition-dir", dir, "--edition", "abc"])).error ?? "", /diverge/);
+  const other = await runCli(["--block", "invariants", "--edition-dir", dir, "--edition", "261216"], { exec: () => { throw new Error("não deveria executar"); } });
+  assert.equal(other.code, 2);
+  assert.match(other.error ?? "", /diverge do nome da pasta/);
+  // pasta com nome que não é AAMMDD e sem --edition: continua inválida
+  const bad = join(root, "2612", "abc");
+  mkdirSync(bad, { recursive: true });
+  assert.match((await runCli(["--block", "d1-previews", "--edition-dir", bad])).error ?? "", /inválida/);
 });
 
 test("CLI do runner: processo real imprime o JSON e sai com o code do bloco (#14599)", (t) => {

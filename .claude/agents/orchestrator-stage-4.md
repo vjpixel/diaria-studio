@@ -167,10 +167,10 @@ npx tsx scripts/render-halt-banner.ts \
    ```bash
    npx tsx scripts/stage-4-local-run.ts --block invariants --edition-dir {EDITION_DIR}/ --edition {AAMMDD}
    ```
-   Runner (#14599): `check-invariants --stage 4` e, com exit 0, o snapshot do pré-render (#5731, imutável). `code` 1 = pausar com as violations de `steps[0].stderr`; o editor corrige e re-roda. `2`/sem JSON → avulsos (→ fallback §4b step 5). Warning nunca pausa e vai para o `{violations_block}` do gate (§4d); error segue o conserto da própria mensagem do invariante. O que cada invariante acusa (crop, Noite Estrelada, card 4:5, carrossel, render warnings, `max-content-items`, erro intencional): → fallback §4b step 5. **Esta chamada roda ANTES do editor ver o gate; §4e re-roda `intentional-error-present-in-final` logo antes do sentinel (#7243).**
+   Runner (#14599): `check-invariants --stage 4` e, com exit 0 ou 1, o snapshot do pré-render (#5731, imutável; roda também com violation de erro, como no avulso). `code` 1 = pausar com as violations de `steps[0].stderr`; o editor corrige e re-roda. `2`/sem JSON → avulsos (→ fallback §4b step 5). Warning nunca pausa e vai para o `{violations_block}` do gate (§4d); error segue o conserto da própria mensagem do invariante. O que cada invariante acusa (crop, Noite Estrelada, card 4:5, carrossel, render warnings, `max-content-items`, erro intencional): → fallback §4b step 5. **Esta chamada roda ANTES do editor ver o gate; §4e re-roda `intentional-error-present-in-final` logo antes do sentinel (#7243).**
 
   - **`image-starry-night-detected` (#10312), `source-not-read` (#12258, #13884) e `paywall-destaque-conditions` (#12537) têm tratamento próprio, interativo e em `auto_approve`:** quando acusarem, antes de agir ler → fallback §4b step 5. Nunca registrar aceite (`ack-source-not-read.ts`) sem a resposta do editor; em `auto_approve` o exit 1 para a edição com halt banner, nunca segue para a Etapa 5. Antes do halt (#10346) por `image-starry-night-detected`: se a mensagem sugerir `--estilo-regen-plan`, rodar o loop do plano (§4d.1a) e re-rodar os invariantes; halt só se o erro persistir.
-  - **Snapshot pós-pre-render (#5731):** o runner acima o grava; falha vira `warnings[]`, nunca bloqueia.
+  - **Snapshot pós-pre-render (#5731):** o runner acima o grava; falha vira `warnings[]` (e warn no run-log), nunca bloqueia.
 
 ### 4c. Montar resumo consolidado da edição
 
