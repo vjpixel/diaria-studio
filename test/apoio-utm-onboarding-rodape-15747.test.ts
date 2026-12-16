@@ -2,7 +2,8 @@
  * #15747: o link de apoia.se do e-mail de onboarding (Brevo) leva
  * `utm_source`/`utm_medium` do PRÓPRIO canal e um `utm_campaign` distinto das
  * posições da newsletter (#15715). `encerramento-social-apoio.md` é o rodapé da
- * newsletter (não é post social): usa `apoio-rodape`.
+ * newsletter (não é post social): usa `apoio-rodape`. #15792: o `&` do href do
+ * template sai como `&amp;` (HTML válido).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -10,6 +11,7 @@ import { readFileSync } from "node:fs";
 import {
   apoiaSeUrlForCampaign,
   apoiaSeUrlOnboarding,
+  apoiaSeHrefOnboarding,
   APOIO_UTM_CAMPAIGN_INTRO,
   APOIO_UTM_CAMPAIGN_RODAPE,
   APOIO_UTM_CAMPAIGN_ONBOARDING,
@@ -70,6 +72,18 @@ describe("UTM de apoio no onboarding (#15747)", () => {
     );
     const hrefs = [...html.matchAll(/href="(https:\/\/apoia\.se\/diaria[^"]*)"/g)].map((m) => m[1]);
     assert.equal(hrefs.length, 2);
-    for (const h of hrefs) assert.equal(h, apoiaSeUrlOnboarding());
+    // #15792: no atributo HTML o `&` vai escapado como `&amp;`; decodificado, é a URL do helper.
+    for (const h of hrefs) {
+      assert.equal(h, apoiaSeHrefOnboarding());
+      assert.ok(!/&(?!amp;)/.test(h), "nenhum & cru no href");
+      assert.equal(h.replace(/&amp;/g, "&"), apoiaSeUrlOnboarding());
+    }
+  });
+
+  it("apoiaSeHrefOnboarding escapa todos os & e preserva os parâmetros (#15792)", () => {
+    const h = apoiaSeHrefOnboarding();
+    assert.equal(h.split("&amp;").length, 3);
+    const u = new URL(h.replace(/&amp;/g, "&"));
+    assert.equal(u.searchParams.get("utm_campaign"), APOIO_UTM_CAMPAIGN_ONBOARDING);
   });
 });

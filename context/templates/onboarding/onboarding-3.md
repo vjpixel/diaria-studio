@@ -23,8 +23,8 @@ data/snippets/_arquivo/.
 -->
 <p>Olá! Tudo bem?</p>
 <p>Esse é o último e-mail da série de boas-vindas, e vou ser direto.</p>
-<p>A diar.ia.br é gratuita e vai continuar sendo. Mas fazer uma edição todo dia útil tem custo: tempo, ferramentas, revisão. Dá pra ajudar a partir de R$5/mês em <a target="_blank" rel="noopener noreferrer nofollow" class="link" href="https://apoia.se/diaria?utm_source=brevo&utm_medium=email&utm_campaign=apoio-onboarding">apoia.se/diaria</a>.</p>
+<p>A diar.ia.br é gratuita e vai continuar sendo. Mas fazer uma edição todo dia útil tem custo: tempo, ferramentas, revisão. Dá pra ajudar a partir de R$5/mês em <a target="_blank" rel="noopener noreferrer nofollow" class="link" href="https://apoia.se/diaria?utm_source=brevo&amp;utm_medium=email&amp;utm_campaign=apoio-onboarding">apoia.se/diaria</a>.</p>
 <p>A edição diária chega igual pra todo mundo, apoiando ou não. A partir de R$10/mês, você recebe também o Artigo Especial, um mergulho fundo numa pergunta do momento, publicado toda terceira semana do mês. Tem níveis acima desse também, se fizer sentido pra você.</p>
 <p>Se a diar.ia.br te poupa tempo, considera apoiar? Se não fizer sentido agora, sem problema: a newsletter continua igual.</p>
-<p><a target="_blank" rel="noopener noreferrer nofollow" class="link" href="https://apoia.se/diaria?utm_source=brevo&utm_medium=email&utm_campaign=apoio-onboarding">apoia.se/diaria</a></p>
+<p><a target="_blank" rel="noopener noreferrer nofollow" class="link" href="https://apoia.se/diaria?utm_source=brevo&amp;utm_medium=email&amp;utm_campaign=apoio-onboarding">apoia.se/diaria</a></p>
 <p>Obrigado,<br>Pixel</p>
