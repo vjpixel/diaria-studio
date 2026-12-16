@@ -1302,7 +1302,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       const protArg = after.find((a) => isProtectedPath(a, cwd) || (a.includes("=") && isProtectedPath(a.slice(a.indexOf("=") + 1), cwd)));
       if (protArg) {
         const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
-        if (text == null || WRITE_API_RES.some((re) => re.test(text))) {
+        if (text == null || isUnresolvedPathToken(scriptFile) || readViaTempMap(scriptFile, cwd, projectDirs, opts) || readViaCwdExpansion(scriptFile, cwd, projectDirs, opts) || WRITE_API_RES.some((re) => re.test(text))) {
           return found({ kind: `${head} script fora do projeto (argumento)`, path: protArg });
         }
       }
@@ -1559,10 +1559,15 @@ function tempGitRoot(cwd, exists, readFile) {
 
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
 function insideProject(file, cwd, projectDirs, opts = {}) {
-  const p = toPosix(file);
+  const env = opts.env ?? process.env;
+  cwd = expandEnvPath(cwd, env);
+  const p = toPosix(expandEnvPath(file, env));
   // `$S/fix.py`: onde mora só se sabe ao rodar; não prova que é do projeto
   // (0 usos com argumento protegido nos transcripts, #12812).
   if (p.startsWith("$")) return false;
+  // #15731: a expansão serve só para LER o script e acrescentar bloqueio, nunca
+  // para provar que ele é do projeto: `$HOME/...` e `~/...` seguem "fora".
+  if (/^[$~]/.test(file)) return false;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
   if (projectDirs.filter(Boolean).some((r) => isInside(r, abs))) return true;
   if (!cwd) return false;
@@ -1581,28 +1586,109 @@ function insideProject(file, cwd, projectDirs, opts = {}) {
  * Caminho no formato do Git Bash (`/c/Users/...`) também na forma do Windows
  * (`C:/Users/...`), que o `node` nativo do hook consegue abrir (#15541).
  */
-function readCandidates(abs) {
-  const m = /^\/([A-Za-z])\/(.*)$/.exec(abs);
-  return m ? [abs, `${m[1].toUpperCase()}:/${m[2]}`] : [abs];
+function readCandidates(abs, platform = process.platform) {
+  const out = [];
+  const addForms = (p) => {
+    out.push(p);
+    const m = /^\/([A-Za-z])\/(.*)$/.exec(p);
+    if (m) out.push(`${m[1].toUpperCase()}:/${m[2]}`);
+  };
+  addForms(abs);
+  // #15731: `/tmp` e `/var/tmp` do Git Bash são o `%TEMP%` do Windows, que o
+  // `node` nativo do hook não sabe: lá `/tmp/x.mjs` vira `C:\tmp\x.mjs`, que
+  // não existe, e o script passava sem ser lido. Tenta também sob os
+  // diretórios temporários do ambiente (no Linux o 1º candidato já serve).
+  // Só no Windows: em Linux/macOS `/tmp` é o próprio `/tmp` (sem mudança).
+  const t = platform === "win32" ? /^\/(?:var\/)?tmp(\/.*)?$/.exec(abs) : null;
+  if (t) {
+    for (const v of TEMP_ENV_VARS) {
+      const dir = process.env[v];
+      if (dir) addForms(`${toPosix(dir).replace(/\/+$/, "")}${t[1] ?? ""}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * Token de script cujo caminho só o shell resolveria: `$VAR/..`, `${VAR}/..`,
+ * `~/..` (#15731). O hook lê o arquivo
+ * por expansão própria, mas esse caminho continua "não verificável": onde o
+ * script ficava ilegível e bloqueava, segue bloqueando.
+ */
+function isUnresolvedPathToken(file) {
+  if (typeof file !== "string") return false;
+  if (/^[$~]/.test(file)) return true;
+  return false;
+}
+
+/** Variáveis que apontam para o diretório temporário (#15731). */
+const TEMP_ENV_VARS = Object.freeze(["TMPDIR", "TEMP", "TMP"]);
+
+/** Variáveis expandidas num caminho iniciado por `$VAR`, `${VAR}` ou `~` (#15731). */
+const EXPANDABLE_ENV_VARS = Object.freeze([...TEMP_ENV_VARS, "HOME", "USERPROFILE", "LOCALAPPDATA"]);
+
+/**
+ * `$TEMP/ed.mjs`, `${TMPDIR}/ed.mjs`, `~/ed.mjs` → caminho real (#15731). No
+ * Windows o hábito é gravar o script em `$TEMP`; o hook roda sem shell e via
+ * `$` no início o caminho nunca era resolvido, então o script não era lido.
+ * Só variáveis de diretório temporário e de home (nunca `CLAUDE_PROJECT_DIR`:
+ * script do projeto segue opaco, passa por review). Variável não definida
+ * deixa o caminho como está.
+ */
+function expandEnvPath(p, env) {
+  if (typeof p !== "string" || !env) return p;
+  const m = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|(~))(?=[\\/]|$)/.exec(p);
+  if (!m) return p;
+  const name = m[1] ?? m[2];
+  const value = name ? (EXPANDABLE_ENV_VARS.includes(name) ? env[name] : undefined) : env.HOME ?? env.USERPROFILE;
+  if (!value) return p;
+  return `${toPosix(value).replace(/\/+$/, "")}${toPosix(p.slice(m[0].length))}`;
+}
+
+/**
+ * #15731: o script só foi lido por causa do remapeamento `/tmp` -> `%TEMP%`
+ * do Windows (nenhuma forma literal do caminho existe)? Então, para o gate de
+ * argumento protegido, segue "não verificável", como era antes: bloqueia.
+ */
+function readViaTempMap(file, cwd, projectDirs, opts) {
+  return readOutsideScriptEx(file, cwd, projectDirs, opts).viaTemp;
+}
+
+/**
+ * #15731: o script relativo só foi achado porque o CWD (`$TEMP/..`, `~/..`) foi
+ * expandido? O cwd original é "não verificável" (no master caía em temp dir e
+ * script ilegível bloqueava): a expansão só acrescenta bloqueio, nunca libera.
+ */
+function readViaCwdExpansion(file, cwd, projectDirs, opts) {
+  return readOutsideScriptEx(file, cwd, projectDirs, opts).viaCwd;
 }
 
 /** Texto de um script em arquivo FORA das raízes do projeto, ou `null`. */
 function readOutsideScript(file, cwd, projectDirs, opts) {
+  return readOutsideScriptEx(file, cwd, projectDirs, opts).text;
+}
+
+function readOutsideScriptEx(file, cwd, projectDirs, opts) {
+  const none = { text: null, viaTemp: false, viaCwd: false };
   const readFile = opts?.readFile;
-  if (typeof readFile !== "function") return null;
-  const p = toPosix(file);
-  if (p.startsWith("$")) return null;
-  const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  if (insideProject(file, cwd, projectDirs, opts)) return null;
-  for (const candidate of readCandidates(isAnchored(p) ? abs : normalizePosix(abs))) {
+  if (typeof readFile !== "function") return none;
+  const env = opts.env ?? process.env;
+  const p = toPosix(expandEnvPath(file, env));
+  if (p.startsWith("$")) return none;
+  const abs = isAnchored(p) ? p : `${toPosix(expandEnvPath(cwd, env))}/${p}`;
+  const viaCwd = !isAnchored(p) && typeof cwd === "string" && expandEnvPath(cwd, env) !== cwd;
+  if (insideProject(file, cwd, projectDirs, opts)) return none;
+  const target = isAnchored(p) ? abs : normalizePosix(abs);
+  const literal = new Set(readCandidates(target, "linux"));
+  for (const candidate of readCandidates(target, opts.platform ?? process.platform)) {
     try {
       const text = readFile(candidate);
-      if (typeof text === "string") return text;
+      if (typeof text === "string") return { text, viaTemp: !literal.has(candidate), viaCwd };
     } catch {
       // tenta a próxima forma do caminho
     }
   }
-  return null;
+  return none;
 }
 
 /** Decisão completa do hook: achado ou `null`. */
