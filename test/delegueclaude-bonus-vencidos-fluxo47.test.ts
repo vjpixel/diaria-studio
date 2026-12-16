@@ -1,0 +1,81 @@
+/**
+ * test/delegueclaude-bonus-vencidos-fluxo47.test.ts (vjpixel/fluxo-criativo#47)
+ *
+ * Os bônus da primeira onda da turma "Delegue ao Claude sem programar" valem
+ * até 21/12/2026, às 23h59 de Brasília. Depois disso a turma continua à venda
+ * pelo mesmo preço, e a página `/produto/delegueclaude` não pode seguir
+ * oferecendo bônus vencidos. O HTML marca com `data-bonus` tudo o que fala
+ * deles, e o `script.js` remove esses trechos depois do prazo.
+ *
+ *  1. Fora dos trechos `data-bonus`, a página não cita "21/12" nem as
+ *     "20 primeiras compras" (nada sobre os bônus escapa da marcação).
+ *  2. Os bônus sem prazo (o Guia de Prompt Engineering) continuam na página.
+ *  3. O script, rodado com o relógio antes do prazo, não remove nada; depois
+ *     do prazo, remove todos os trechos marcados; `?fim_bonus=1` simula o depois.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DIR = resolve(ROOT, "workers/site/public/produto/delegueclaude");
+const html = readFileSync(resolve(DIR, "index.html"), "utf8");
+const script = readFileSync(resolve(DIR, "script.js"), "utf8");
+
+/** Tira do HTML os elementos marcados com data-bonus (span e li, sem aninhamento). */
+function semBonus(source: string): string {
+  return source
+    .replace(/<span data-bonus>[\s\S]*?<\/span>/g, "")
+    .replace(/<li class="bonus" data-bonus>[\s\S]*?<\/li>/g, "");
+}
+
+/** Roda o script.js com o relógio e a URL dados; devolve quantos elementos foram removidos. */
+function rodar(agora: string, search = ""): number {
+  let removidos = 0;
+  const marcados = Array.from({ length: 8 }, () => ({ remove: () => { removidos++; } }));
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    static now() { return RealDate.parse(agora); }
+  }
+  const context = {
+    URL,
+    URLSearchParams,
+    Date: FakeDate,
+    window: { location: { search }, __DIA_INTERNO__: true, addEventListener() {} },
+    document: {
+      documentElement: { scrollHeight: 1 },
+      querySelectorAll: (sel: string) => (sel === "[data-bonus]" ? marcados : []),
+    },
+  };
+  vm.runInNewContext(script, context);
+  return removidos;
+}
+
+describe("delegueclaude: bônus vencidos depois de 21/12 (fluxo-criativo#47)", () => {
+  it("todo trecho com o prazo dos bônus está marcado com data-bonus", () => {
+    assert.ok(html.includes("data-bonus"), "a página deveria marcar os trechos dos bônus");
+    const resto = semBonus(html);
+    assert.ok(!resto.includes("21/12"), "sobrou menção a 21/12 fora de data-bonus");
+    assert.ok(!resto.includes("20 primeiras"), "sobrou a conversa das 20 primeiras compras fora de data-bonus");
+  });
+
+  it("os bônus sem prazo continuam na página", () => {
+    assert.match(semBonus(html), /Guia de Prompt Engineering em PDF/);
+    assert.match(semBonus(html), /A turma não tem limite de vagas\./);
+  });
+
+  it("antes do prazo, nada é removido", () => {
+    assert.equal(rodar("2026-12-21T23:59:00-03:00"), 0);
+  });
+
+  it("depois do prazo, todos os trechos marcados saem", () => {
+    assert.equal(rodar("2026-12-22T00:00:01-03:00"), 8);
+  });
+
+  it("?fim_bonus=1 simula o depois, para conferir a página antes do prazo", () => {
+    assert.equal(rodar("2026-12-16T12:00:00-03:00", "?fim_bonus=1"), 8);
+  });
+});
