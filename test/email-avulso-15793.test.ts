@@ -1,0 +1,383 @@
+/**
+ * #15793 — e-mail avulso aos assinantes (Kit + Brevo). Só mocks: nada toca
+ * Kit nem Brevo, nem leitura.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  AvulsoRefusal,
+  buildAvulsoBrevoCampaignInput,
+  buildAvulsoKitBroadcastInput,
+  buildAvulsoKitDescription,
+  chunkEmails,
+  computeAudiencePreview,
+  ensureBrevoUnsubscribe,
+  kitFilterForPublico,
+  parseAvulsoSendAt,
+  patchKitBroadcastKeepingSchedule,
+  recipientsDivergenceWarning,
+  runAvulso,
+  validateAvulsoInput,
+  verifyAvulsoKitFilter,
+  type AvulsoDeps,
+  type AvulsoInput,
+  type AvulsoState,
+  type KitActiveSubscriber,
+} from "../scripts/lib/email-avulso.ts";
+import { buildSegmentFilter, buildAllSubscribersFilter } from "../scripts/lib/kit-broadcasts.ts";
+import { isKnownKitExtraSend, KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-extra-send.ts";
+import { parseAvulsoCli } from "../scripts/email-avulso.ts";
+import type { KitBroadcastDetail } from "../scripts/lib/kit-client.ts";
+
+const INPUT: AvulsoInput = {
+  slug: "aula-delegue",
+  subject: "Aula: delegue ao Claude",
+  previewText: "Quarta, 12h",
+  bodyHtml: "<p>Oi</p>",
+  publico: "sem-frios",
+};
+
+const KIT: KitActiveSubscriber[] = [
+  { email: "a@x.com", tags: [] },
+  { email: "B@x.com", tags: [] },
+  { email: "frio1@x.com", tags: ["frio"] },
+  { email: "frio2@x.com", tags: ["suprimido"] },
+  { email: "dois@x.com", tags: ["envio-brevo"] },
+];
+const BREVO = ["a@x.com", "dois@x.com", "soBrevo@x.com", "frio1@x.com"];
+
+describe("prefixo registrado (#15793)", () => {
+  it("description do script e a do broadcast 27675142 são envio extra conhecido", () => {
+    assert.ok(buildAvulsoKitDescription("aula-delegue").startsWith(KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX));
+    assert.equal(isKnownKitExtraSend(buildAvulsoKitDescription("aula-delegue")), true);
+    assert.equal(isKnownKitExtraSend("diar.ia.br aula Delegue ao Claude — 16/12 12h"), true);
+    assert.equal(isKnownKitExtraSend("outra coisa qualquer"), false);
+  });
+});
+
+describe("montagem do payload", () => {
+  it("broadcast Kit: public false, rascunho por padrão, description com prefixo", () => {
+    const filter = buildSegmentFilter(599796);
+    const p = buildAvulsoKitBroadcastInput(INPUT, filter, null);
+    assert.equal(p.public, false);
+    assert.equal(p.send_at, null);
+    assert.equal(p.description, "diar.ia.br e-mail avulso — aula-delegue");
+    assert.equal(p.preview_text, "Quarta, 12h");
+    assert.deepEqual(p.subscriber_filter, filter);
+    assert.equal(buildAvulsoKitBroadcastInput(INPUT, filter, "2026-12-16T15:00:00.000Z").send_at, "2026-12-16T15:00:00.000Z");
+  });
+
+  it("campanha Brevo: lista própria, remetente da diária e descadastro garantido", () => {
+    const c = buildAvulsoBrevoCampaignInput(INPUT, { sender_name: "diar.ia.br", sender_email: "oi@x.com", reply_to: "r@x.com" }, 99);
+    assert.deepEqual(c.recipients, { listIds: [99] });
+    assert.deepEqual(c.sender, { name: "diar.ia.br", email: "oi@x.com" });
+    assert.equal(c.replyTo, "r@x.com");
+    assert.match(String(c.htmlContent), /\{\{ unsubscribe \}\}/);
+    const already = "<p>x {{ unsubscribe }}</p>";
+    assert.equal(ensureBrevoUnsubscribe(already), already);
+  });
+
+  it("valida assunto longo, slug ruim e corpo vazio", () => {
+    assert.deepEqual(validateAvulsoInput(INPUT), []);
+    assert.equal(validateAvulsoInput({ ...INPUT, subject: "x".repeat(71) }).length, 1);
+    assert.equal(validateAvulsoInput({ ...INPUT, slug: "Aula Delegue" }).length, 1);
+    assert.equal(validateAvulsoInput({ ...INPUT, bodyHtml: " " }).length, 1);
+  });
+
+  it("chunkEmails respeita o teto de 150 por chamada", () => {
+    const parts = chunkEmails(Array.from({ length: 301 }, (_, i) => `${i}@x.com`));
+    assert.deepEqual(parts.map((p) => p.length), [150, 150, 1]);
+  });
+});
+
+describe("público COM e SEM frios e exclusão entre canais", () => {
+  const p = computeAudiencePreview(KIT, BREVO, []);
+
+  it("mostra os dois números do Kit", () => {
+    assert.equal(p.kitAtivos, 5);
+    assert.equal(p.kitFrios, 2);
+    assert.equal(p.todos.kit, 5);
+    assert.equal(p.semFrios.kit, 2); // a e b: frio, suprimido e envio-brevo ficam fora
+  });
+
+  it("quem está nos dois canais recebe só pelo Kit", () => {
+    // COM frios: a@x, dois@x e frio1@x estão no Kit, então saem da Brevo; sobra só soBrevo.
+    assert.deepEqual(p.todos.brevoEmails, ["sobrevo@x.com"]);
+    assert.deepEqual(p.todos.brevoExcluded, ["a@x.com", "dois@x.com", "frio1@x.com"]);
+    assert.equal(p.todos.total, 6);
+    // SEM frios: dois@x (envio-brevo) e frio1@x voltam para a Brevo, pois o Kit não os entrega.
+    assert.deepEqual(p.semFrios.brevoEmails, ["dois@x.com", "frio1@x.com", "sobrevo@x.com"]);
+    assert.deepEqual(p.semFrios.brevoExcluded, ["a@x.com"]);
+    assert.equal(p.semFrios.total, 5);
+  });
+
+  it("nenhum e-mail aparece nos dois canais do mesmo público", () => {
+    for (const c of [p.todos, p.semFrios]) {
+      const kit = new Set(c.kitEmails);
+      assert.deepEqual(c.brevoEmails.filter((e) => kit.has(e)), []);
+    }
+  });
+
+  it("sondas do editor ficam nas duas pontas de propósito", () => {
+    const seed = computeAudiencePreview([{ email: "sonda@x.com", tags: [] }], ["Sonda@x.com"], ["sonda@x.com"]);
+    assert.deepEqual(seed.todos.brevoEmails, ["sonda@x.com"]);
+    assert.equal(seed.todos.total, 2);
+  });
+});
+
+describe("horário", () => {
+  const now = new Date("2026-12-15T12:00:00Z");
+  it("lê AAAA-MM-DDTHH:mm em BRT", () => {
+    const r = parseAvulsoSendAt("2026-12-16T12:00", now);
+    assert.deepEqual(r, { ok: true, iso: "2026-12-16T15:00:00.000Z" });
+  });
+  it("aceita ISO com offset e recusa passado e lixo", () => {
+    assert.deepEqual(parseAvulsoSendAt("2026-12-16T15:00:00Z", now), { ok: true, iso: "2026-12-16T15:00:00.000Z" });
+    assert.equal(parseAvulsoSendAt("2026-12-14T12:00", now).ok, false);
+    assert.equal(parseAvulsoSendAt("amanhã", now).ok, false);
+  });
+});
+
+describe("conferências por releitura", () => {
+  it("filtro: base inteira exige [] e segmento exige o mesmo id", () => {
+    assert.equal(verifyAvulsoKitFilter([], buildAllSubscribersFilter()).ok, true);
+    assert.equal(verifyAvulsoKitFilter(buildSegmentFilter(1), buildAllSubscribersFilter()).ok, false);
+    assert.equal(verifyAvulsoKitFilter(buildSegmentFilter(599796), buildSegmentFilter(599796)).ok, true);
+    assert.equal(verifyAvulsoKitFilter(buildSegmentFilter(2), buildSegmentFilter(599796)).ok, false);
+    assert.equal(verifyAvulsoKitFilter(undefined, buildSegmentFilter(599796)).ok, false);
+  });
+  it("recipients divergente vira aviso", () => {
+    assert.match(recipientsDivergenceWarning(1192, 1189) ?? "", /1192/);
+    assert.equal(recipientsDivergenceWarning(1189, 1189), null);
+    assert.equal(recipientsDivergenceWarning(undefined, 1189), null);
+  });
+  it("sem-frios sem segmento recusa em vez de cair na base inteira", () => {
+    assert.throws(() => kitFilterForPublico("sem-frios", null), AvulsoRefusal);
+    assert.deepEqual(kitFilterForPublico("sem-frios", 599796), buildSegmentFilter(599796));
+  });
+});
+
+/** Dublê do Kit e da Brevo: guarda tudo o que seria escrito. */
+function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWithout?: boolean } = {}) {
+  const calls: string[] = [];
+  const patches: Record<string, unknown>[] = [];
+  const kitStore = new Map<number, KitBroadcastDetail>();
+  let nextId = 100;
+  let state: AvulsoState | null = null;
+  const deps: AvulsoDeps = {
+    listKitActive: async () => KIT,
+    listBrevoListEmails: async () => BREVO,
+    resolveKitFilter: async (publico) => kitFilterForPublico(publico, 599796),
+    resolveTestTagId: async () => 7,
+    kitCreateBroadcast: async (input) => {
+      calls.push("kit.create");
+      const b = { id: nextId++, send_at: input.send_at ?? null, status: input.send_at ? "scheduled" : "draft", subscriber_filter: input.subscriber_filter } as unknown as KitBroadcastDetail;
+      kitStore.set(b.id, b);
+      return b;
+    },
+    kitUpdateBroadcast: async (id, input) => {
+      calls.push("kit.patch");
+      patches.push(input as Record<string, unknown>);
+      const cur = kitStore.get(id)!;
+      const hasSendAt = Object.prototype.hasOwnProperty.call(input, "send_at");
+      const sendAt = hasSendAt ? (input.send_at ?? null) : opts.zeroSendAtOnPatchWithout ? null : cur.send_at;
+      const next = { ...cur, send_at: sendAt, status: sendAt ? "scheduled" : "draft" } as KitBroadcastDetail;
+      kitStore.set(id, next);
+      return next;
+    },
+    kitGetBroadcast: async (id) => kitStore.get(id)!,
+    kitGetStats: async () => ({ recipients: 1192 }),
+    brevoSender: () => ({ sender_name: "diar.ia.br", sender_email: "oi@x.com" }),
+    brevoCreateList: async (name) => {
+      calls.push(`brevo.list:${name}`);
+      return 55;
+    },
+    brevoAddContacts: async (_id, emails) => {
+      calls.push(`brevo.add:${emails.join(",")}`);
+    },
+    brevoCreateCampaign: async () => {
+      calls.push("brevo.campaign");
+      return 9;
+    },
+    brevoSendTest: async (_id, to) => {
+      calls.push(`brevo.test:${to.join(",")}`);
+    },
+    brevoSchedule: async (_id, at) => {
+      calls.push(`brevo.schedule:${at}`);
+    },
+    brevoGetCampaign: async () => ({ status: "queued", scheduledAt: "2026-12-16T12:00:00.000-03:00" }),
+    readState: () => state,
+    writeState: (s) => {
+      state = JSON.parse(JSON.stringify(s)) as AvulsoState;
+    },
+    log: () => {},
+    ...over,
+  };
+  return { deps, calls, patches, kitStore, getState: () => state };
+}
+
+const RUN = { push: false, brevo: true, teste: false, sendAtIso: null as string | null };
+
+describe("runAvulso", () => {
+  it("dry-run não escreve nada e mostra o público", async () => {
+    const { deps, calls } = makeDeps();
+    const r = await runAvulso(INPUT, RUN, deps);
+    assert.equal(calls.length, 0);
+    assert.equal(r.preview.todos.total, 6);
+    assert.equal(r.preview.semFrios.total, 5);
+    assert.match(r.steps.join("\n"), /nada foi escrito/);
+  });
+
+  it("--horario e --teste sem --push são recusados antes de ler", async () => {
+    const { deps } = makeDeps();
+    await assert.rejects(runAvulso(INPUT, { ...RUN, sendAtIso: "2026-12-16T15:00:00.000Z" }, deps), AvulsoRefusal);
+    await assert.rejects(runAvulso(INPUT, { ...RUN, teste: true }, deps), AvulsoRefusal);
+  });
+
+  it("push cria rascunho Kit e lista Brevo sem quem o Kit já cobre", async () => {
+    const { deps, calls, getState } = makeDeps();
+    const r = await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.ok(calls.includes("kit.create"));
+    assert.ok(calls.includes("brevo.list:avulso-aula-delegue"));
+    // sem-frios: a@x já está no Kit, então só dois, frio1 e soBrevo vão para a lista.
+    assert.ok(calls.includes("brevo.add:dois@x.com,frio1@x.com,sobrevo@x.com"));
+    assert.equal(getState()?.kitBroadcastId, 100);
+    assert.equal(getState()?.brevoCampaignId, 9);
+    assert.ok(r.warnings.some((w) => /recipients/.test(w)), "divergência de recipients vira aviso");
+  });
+
+  it("segunda rodada reusa o broadcast e a lista (não duplica)", async () => {
+    const { deps, calls } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    const before = calls.filter((c) => c === "kit.create" || c === "brevo.campaign").length;
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.equal(calls.filter((c) => c === "kit.create" || c === "brevo.campaign").length, before);
+  });
+
+  it("queda no meio da carga da Brevo: a próxima rodada completa a carga em vez de pular (#15797)", async () => {
+    let fail = true;
+    const base = makeDeps();
+    const { deps, calls, getState } = base;
+    const okAdd = deps.brevoAddContacts;
+    deps.brevoAddContacts = async (id, emails) => {
+      if (fail) throw new Error("429");
+      return okAdd(id, emails);
+    };
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true }, deps), /429/);
+    assert.equal(getState()?.brevoListId, 55);
+    assert.notEqual(getState()?.brevoListLoaded, true);
+    assert.equal(getState()?.brevoCampaignId, undefined, "campanha não sai para lista incompleta");
+    fail = false;
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.ok(calls.includes("brevo.add:dois@x.com,frio1@x.com,sobrevo@x.com"), "recarregou os contatos");
+    assert.equal(calls.filter((c) => c.startsWith("brevo.list:")).length, 1, "não criou outra lista");
+    assert.equal(getState()?.brevoListLoaded, true);
+    assert.equal(getState()?.brevoCampaignId, 9);
+    const addsBefore = calls.filter((c) => c.startsWith("brevo.add:")).length;
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.equal(calls.filter((c) => c.startsWith("brevo.add:")).length, addsBefore, "carga concluída não repete");
+  });
+
+  it("agendar exige --confirmo-total igual ao total do público", async () => {
+    const { deps, calls } = makeDeps();
+    const at = "2026-12-16T15:00:00.000Z";
+    await assert.rejects(
+      runAvulso(INPUT, { ...RUN, push: true, sendAtIso: at }, deps),
+      (e: unknown) => e instanceof AvulsoRefusal && e.code === 4,
+    );
+    await assert.rejects(
+      runAvulso(INPUT, { ...RUN, push: true, sendAtIso: at, confirmoTotal: 6 }, deps),
+      (e: unknown) => e instanceof AvulsoRefusal && e.code === 4,
+    );
+    assert.equal(calls.length, 0, "recusa antes de escrever");
+    const r = await runAvulso(INPUT, { ...RUN, push: true, sendAtIso: at, confirmoTotal: 5 }, deps);
+    assert.match(r.steps.join("\n"), /agendado para 2026-12-16T15:00:00.000Z/);
+    assert.ok(calls.includes(`brevo.schedule:${at}`));
+  });
+
+  it("Brevo agendada fora do instante pedido derruba a rodada", async () => {
+    const { deps } = makeDeps({ brevoGetCampaign: async () => ({ status: "queued", scheduledAt: "2026-12-16T13:00:00.000-03:00" }) });
+    await assert.rejects(
+      runAvulso(INPUT, { ...RUN, push: true, sendAtIso: "2026-12-16T15:00:00.000Z", confirmoTotal: 5 }, deps),
+      /releitura/,
+    );
+  });
+
+  it("teste do Kit vai só para a tag de teste e exige e-mail explícito", async () => {
+    const { deps, calls, kitStore, getState } = makeDeps();
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true, teste: true }, deps), AvulsoRefusal);
+    const t = await runAvulso(INPUT, { ...RUN, push: true, teste: true, testeEmail: "e@x.com", nowMs: Date.parse("2026-12-15T12:00:00Z") }, deps);
+    assert.ok(calls.includes("brevo.test:e@x.com"));
+    const testBroadcast = [...kitStore.values()].find((b) => b.send_at === "2026-12-15T12:02:00.000Z");
+    assert.deepEqual(testBroadcast?.subscriber_filter, [{ all: [{ type: "tag", ids: [7] }] }]);
+    assert.match(t.steps.join("\n"), /só a tag diaria-test-email/);
+    assert.deepEqual(getState()?.kitTestBroadcastIds, [testBroadcast?.id], "id do broadcast de teste vai para o estado");
+  });
+
+  it("público do Kit vazio recusa no push em vez de cair na base inteira", async () => {
+    const { deps, calls } = makeDeps({ listKitActive: async () => [{ email: "f@x.com", tags: ["frio"] }] });
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true }, deps), (e: unknown) => e instanceof AvulsoRefusal && e.code === 3);
+    assert.equal(calls.length, 0);
+  });
+
+  it("broadcast já enviado não é editado", async () => {
+    const { deps, kitStore } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    kitStore.set(100, { ...kitStore.get(100)!, status: "completed" });
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true }, deps), (e: unknown) => e instanceof AvulsoRefusal && e.code === 5);
+  });
+
+  it("estado criado com outro público é recusado", async () => {
+    const { deps } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    await assert.rejects(runAvulso({ ...INPUT, publico: "todos" }, { ...RUN, push: true }, deps), (e: unknown) => e instanceof AvulsoRefusal && e.code === 5);
+  });
+});
+
+describe("PATCH do Kit reenvia send_at e relê (#15793)", () => {
+  it("todo PATCH leva send_at, mesmo com patch parcial", async () => {
+    const { deps, patches, kitStore } = makeDeps();
+    const created = await deps.kitCreateBroadcast(buildAvulsoKitBroadcastInput(INPUT, buildSegmentFilter(1), "2026-12-16T15:00:00.000Z"));
+    await patchKitBroadcastKeepingSchedule(deps, created.id, { subject: "novo" }, "2026-12-16T15:00:00.000Z", buildSegmentFilter(1));
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].send_at, "2026-12-16T15:00:00.000Z");
+    assert.equal(kitStore.get(created.id)?.send_at, "2026-12-16T15:00:00.000Z");
+  });
+
+  it("releitura com horário zerado derruba a rodada (regressão do PATCH que zerava send_at)", async () => {
+    const { deps } = makeDeps({}, { zeroSendAtOnPatchWithout: true });
+    const created = await deps.kitCreateBroadcast(buildAvulsoKitBroadcastInput(INPUT, buildSegmentFilter(1), "2026-12-16T15:00:00.000Z"));
+    // Um chamador que esquecesse o send_at: o mock zera o horário e a conferência acusa.
+    await deps.kitUpdateBroadcast(created.id, { subject: "sem send_at" });
+    await assert.rejects(
+      patchKitBroadcastKeepingSchedule(
+        { kitUpdateBroadcast: async () => (await deps.kitGetBroadcast(created.id)), kitGetBroadcast: deps.kitGetBroadcast },
+        created.id,
+        {},
+        "2026-12-16T15:00:00.000Z",
+      ),
+      /send_at relido/,
+    );
+  });
+});
+
+describe("CLI", () => {
+  const files: Record<string, string> = { "corpo.html": "<p>oi</p>" };
+  const read = (p: string): string => {
+    if (!(p in files)) throw new Error("ENOENT");
+    return files[p];
+  };
+  it("sem --push o pedido sai como dry-run e o público padrão é sem-frios", () => {
+    const r = parseAvulsoCli(["--slug", "s", "--assunto", "A", "--preheader", "P", "--corpo", "corpo.html"], read);
+    assert.ok(!("error" in r));
+    if ("error" in r) return;
+    assert.equal(r.push, false);
+    assert.equal(r.input.publico, "sem-frios");
+  });
+  it("recusa público desconhecido, corpo ausente e total não inteiro", () => {
+    const base = ["--slug", "s", "--assunto", "A", "--preheader", "P", "--corpo", "corpo.html"];
+    assert.ok("error" in parseAvulsoCli([...base, "--publico", "ativos"], read));
+    assert.ok("error" in parseAvulsoCli(["--slug", "s", "--assunto", "A", "--preheader", "P", "--corpo", "nao.html"], read));
+    assert.ok("error" in parseAvulsoCli([...base, "--confirmo-total", "abc"], read));
+  });
+});

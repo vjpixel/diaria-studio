@@ -141,8 +141,9 @@ export const DIARIA_TIKTOK_URL = `https://www.${DIARIA_TIKTOK_SLUG}`;
 
 /**
  * URL canônica de apoio financeiro via Apoia.se (#3219) — CTA de apoio à
- * curadoria no bloco ENCERRAMENTO/PARA ENCERRAR (diário e mensal). Ver
- * `data/snippets/encerramento-social-apoio.md`.
+ * curadoria da newsletter (intro, rodapé `encerramento-social-apoio.md` e boxes
+ * de snippet) e do e-mail de onboarding. Os helpers abaixo acrescentam o UTM
+ * por posição/superfície (#15715, #15747).
  */
 export const DIARIA_APOIASE_URL = "https://apoia.se/diaria";
 
@@ -161,10 +162,9 @@ export const APOIO_UTM_CAMPAIGN_RODAPE = "apoio-rodape";
 /**
  * `utm_source`/`utm_medium` por SUPERFÍCIE do link de apoio (#15747). O padrão
  * `newsletter/email` vale só pra edição enviada pelo Kit; o e-mail de onboarding
- * sai pela Brevo e o encerramento dos posts sociais vive em rede social, então
- * cada um carrega o par do próprio canal (mesmo vocabulário de
- * `FOREIGN_AUDIENCE_UTM_SOURCES`: `brevo`; e `organic_social` como nos CTAs
- * de rede de `utm-registry.ts`).
+ * sai pela Brevo, então carrega o par do próprio canal (mesmo vocabulário de
+ * `FOREIGN_AUDIENCE_UTM_SOURCES`: `brevo`). O encerramento que a #15747 chamou
+ * de "social" é na verdade o rodapé da newsletter e usa o par newsletter/email.
  */
 export interface ApoioUtmSurface {
   source: string;
@@ -194,6 +194,15 @@ export function apoiaSeUrlForCampaign(
 /** Link de apoio do e-mail de onboarding (Brevo). */
 export function apoiaSeUrlOnboarding(): string {
   return apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_ONBOARDING, APOIO_UTM_SURFACE_BREVO);
+}
+
+/**
+ * Mesmo link do onboarding, pronto para colar num atributo `href` de HTML:
+ * o `&` entre os parâmetros UTM sai como `&amp;` (HTML válido, #15792). O
+ * navegador decodifica de volta para `apoiaSeUrlOnboarding()`.
+ */
+export function apoiaSeHrefOnboarding(): string {
+  return apoiaSeUrlOnboarding().replace(/&/g, "&amp;");
 }
 
 /**
