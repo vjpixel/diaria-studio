@@ -625,6 +625,19 @@ describe("#15549 CLI do Neo: --evidence obrigatória e erros visíveis", () => {
     assert.equal(readFileSync(join(queue, `${VIDEO}.json`), "utf8"), before);
   });
 
+  it("mensagem de --evidence ausente aceita o selo lido no Studio ou na página pública (#15852)", async () => {
+    const queue = pendingQueue();
+    const orig = console.error;
+    const msgs: string[] = [];
+    console.error = (...a: unknown[]) => { msgs.push(a.join(" ")); };
+    try {
+      assert.equal(await pinCliMain(["--record", "pinned", "--video", VIDEO, "--queue-dir", queue]), 2);
+    } finally {
+      console.error = orig;
+    }
+    assert.match(msgs.join("\n"), /lido no Studio ou na página pública/);
+  });
+
   it("--record skipped sem --evidence: exit 2 (outro em 1º sem selo visto não encerra o pedido)", async () => {
     const queue = pendingQueue();
     assert.equal(await pinCliMain(["--record", "skipped", "--video", VIDEO, "--note", "outro em 1º", "--queue-dir", queue]), 2);
