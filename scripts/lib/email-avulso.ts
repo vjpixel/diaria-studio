@@ -80,6 +80,14 @@ export const AVULSO_PUBLICOS: readonly AvulsoPublico[] = ["todos", "sem-frios"];
  * segmento da diária (599796: ativos sem `envio-brevo`, `frio`, `suprimido` e
  * `optout-diaria`), cuja membresia a API não lista; é uma aproximação local
  * para contar e para decidir quem a Brevo cobre.
+ *
+ * ATENÇÃO (decisão do editor, 16/12/2026, #15811): com `--brevo`, a lista Brevo
+ * é a lista da diária (`brevo_diaria`) menos quem o Kit ENTREGA. Quem o
+ * `sem-frios` tira do Kit por `suprimido` ou `optout-diaria` (e também por
+ * `frio` e `envio-brevo`) deixa de contar como "entregue pelo Kit" e, se estiver
+ * na lista `brevo_diaria`, VOLTA a receber o avulso pela Brevo. É o
+ * comportamento mantido de propósito: sem mudança de público. Fixado em
+ * `test/email-avulso-15793.test.ts`.
  */
 export const AVULSO_KIT_EXCLUDED_TAGS: Record<AvulsoPublico, readonly string[]> = {
   todos: [],
@@ -192,6 +200,8 @@ function countsFor(
   seedEmails: readonly string[],
 ): AudienceModeCounts {
   const kitEmails = kitEmailsFor(kitActive, publico);
+  // #15811: a exclusão da Brevo usa só quem o Kit entrega neste público, então
+  // `suprimido`/`optout-diaria` fora do Kit voltam pela Brevo (mantido de propósito).
   const brevoExcluded = computeKitActiveExclusions({ brevoListEmails, kitActiveEmails: kitEmails, seedEmails });
   const excludedSet = new Set(brevoExcluded);
   const brevoEmails = [...new Set(brevoListEmails.map(normalizeEmail))].filter((e) => !excludedSet.has(e)).sort();

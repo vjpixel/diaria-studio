@@ -115,6 +115,18 @@ describe("público COM e SEM frios e exclusão entre canais", () => {
     assert.equal(p.semFrios.total, 5);
   });
 
+  it("sem-frios mantém: suprimido e optout-diaria fora do Kit voltam pela Brevo (#15811, decisão do editor)", () => {
+    const kit: KitActiveSubscriber[] = [
+      { email: "ok@x.com", tags: [] },
+      { email: "supr@x.com", tags: ["suprimido"] },
+      { email: "optout@x.com", tags: ["optout-diaria"] },
+    ];
+    const q = computeAudiencePreview(kit, ["ok@x.com", "supr@x.com", "optout@x.com"], []);
+    assert.deepEqual(q.semFrios.kitEmails, ["ok@x.com"]);
+    assert.deepEqual(q.semFrios.brevoEmails, ["optout@x.com", "supr@x.com"]);
+    assert.deepEqual(q.semFrios.brevoExcluded, ["ok@x.com"]);
+  });
+
   it("nenhum e-mail aparece nos dois canais do mesmo público", () => {
     for (const c of [p.todos, p.semFrios]) {
       const kit = new Set(c.kitEmails);
