@@ -158,9 +158,49 @@ export const APOIO_UTM_MEDIUM = "email";
 export const APOIO_UTM_CAMPAIGN_INTRO = "apoio-intro";
 export const APOIO_UTM_CAMPAIGN_RODAPE = "apoio-rodape";
 
-/** `https://apoia.se/diaria?utm_source=newsletter&utm_medium=email&utm_campaign={campaign}` (#15715). */
-export function apoiaSeUrlForCampaign(campaign: string): string {
-  return `${DIARIA_APOIASE_URL}?utm_source=${APOIO_UTM_SOURCE}&utm_medium=${APOIO_UTM_MEDIUM}&utm_campaign=${encodeURIComponent(campaign)}`;
+/**
+ * `utm_source`/`utm_medium` por SUPERFÍCIE do link de apoio (#15747). O padrão
+ * `newsletter/email` vale só pra edição enviada pelo Kit; o e-mail de onboarding
+ * sai pela Brevo e o encerramento dos posts sociais vive em rede social, então
+ * cada um carrega o par do próprio canal (mesmo vocabulário de
+ * `FOREIGN_AUDIENCE_UTM_SOURCES`: `brevo`; e `organic_social` como nos CTAs
+ * de rede de `utm-registry.ts`).
+ */
+export interface ApoioUtmSurface {
+  source: string;
+  medium: string;
+}
+export const APOIO_UTM_SURFACE_NEWSLETTER: ApoioUtmSurface = {
+  source: APOIO_UTM_SOURCE,
+  medium: APOIO_UTM_MEDIUM,
+};
+export const APOIO_UTM_SURFACE_BREVO: ApoioUtmSurface = { source: "brevo", medium: "email" };
+export const APOIO_UTM_SURFACE_SOCIAL: ApoioUtmSurface = { source: "social", medium: "organic_social" };
+
+/** `utm_campaign` do e-mail de onboarding (Brevo, `onboarding-3.md`) e do encerramento social (#15747). */
+export const APOIO_UTM_CAMPAIGN_ONBOARDING = "apoio-onboarding";
+export const APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL = "apoio-encerramento-social";
+
+/**
+ * `https://apoia.se/diaria?utm_source=…&utm_medium=…&utm_campaign={campaign}`
+ * (#15715). `surface` default = newsletter/email; onboarding e encerramento
+ * social passam o par do próprio canal (#15747).
+ */
+export function apoiaSeUrlForCampaign(
+  campaign: string,
+  surface: ApoioUtmSurface = APOIO_UTM_SURFACE_NEWSLETTER,
+): string {
+  return `${DIARIA_APOIASE_URL}?utm_source=${encodeURIComponent(surface.source)}&utm_medium=${encodeURIComponent(surface.medium)}&utm_campaign=${encodeURIComponent(campaign)}`;
+}
+
+/** Link de apoio do e-mail de onboarding (Brevo). */
+export function apoiaSeUrlOnboarding(): string {
+  return apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_ONBOARDING, APOIO_UTM_SURFACE_BREVO);
+}
+
+/** Link de apoio do encerramento dos posts sociais. */
+export function apoiaSeUrlEncerramentoSocial(): string {
+  return apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL, APOIO_UTM_SURFACE_SOCIAL);
 }
 
 /**
