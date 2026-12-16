@@ -78,3 +78,10 @@ describe("spawns sem piscar console (#15815)", () => {
     });
   }
 });
+
+describe("executor único do runner das checagens (#14599)", () => {
+  it("stage-4-checks-run.ts não tem spawnSync próprio (usa o de cli-step-exec.ts)", () => {
+    const src = readFileSync(resolve(ROOT, "scripts/stage-4-checks-run.ts"), "utf8");
+    assert.doesNotMatch(src, /spawnSync\(/);
+  });
+});
