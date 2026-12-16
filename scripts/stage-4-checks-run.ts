@@ -90,6 +90,7 @@ export function spawnExec(rootDir: string): ExecFn {
       cwd: rootDir,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     });
     if (r.error || r.status === null) {
       return {
@@ -295,7 +296,15 @@ export function classifyStep(def: StepDef, r: StepResult): StepStatus {
     return "ok";
   }
   if (def.informational) return "info";
-  if (def.blockingExits.includes(r.code)) return "blocking";
+  if (def.blockingExits.includes(r.code)) {
+    // Exit 1 do agregador sem o JSON com `checks[]` é crash (o runCliInProcess
+    // converte exceção em exit 1 com stdout vazio), não bloqueio do editor (#15815).
+    if (AGGREGATOR_IDS.has(def.id)) {
+      const json = parseJsonStdout(r.stdout);
+      if (json === undefined || !Array.isArray((json as { checks?: unknown }).checks)) return "error";
+    }
+    return "blocking";
+  }
   return "error";
 }
 
