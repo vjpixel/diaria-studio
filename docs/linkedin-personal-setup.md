@@ -133,3 +133,11 @@ mesmas chaves.
   segue manual.
 - Se o editor postar à mão numa edição já armada, o automático também posta.
   Quem arma é o `ok` do Stage 6; o lembrete diz quando o post é automático.
+
+## Post avulso fora da edição (#15748)
+
+`npx tsx scripts/publish-linkedin-personal-avulso.ts --text-file post.txt [--image capa.png] [--log arquivo.jsonl] [--publish]`
+
+- Default é dry-run (sem rede): valida texto (até 3000 caracteres), imagem (png/jpg/gif, até 8 MB) e credenciais. Só `--publish` cria o post; `--dry-run` explícito vence.
+- Publica por `postToPersonalProfile` e grava uma linha em `data/linkedin-personal-avulso.jsonl` (URN, URL, hash do texto, resultado da conferência). Exit 5 = estado ambíguo: conferir o perfil antes de repetir.
+- Conferência: o script tenta `GET /rest/posts/{urn}`. Com o token pessoal (`w_member_social`) a LinkedIn responde 403 `partnerApiPostsExternal.GET` (medido em 15/12/2026), então o log registra `unverifiable` e a prova é o 201 com `x-restli-id`. Ler o post exigiria um app com acesso de leitura a posts (Community Management API / programa de parceiros), que o app pessoal não tem.
