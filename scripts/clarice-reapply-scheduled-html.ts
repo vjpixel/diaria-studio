@@ -138,6 +138,7 @@ import { isMainModule, getArg } from "./lib/cli-args.ts";
 import { renderHaltBanner } from "./lib/gate-banner.ts";
 import { rewriteAmazonAffiliateTagsInText, assertNoAmazonAffiliateTagIssues } from "./lib/amazon-affiliate.ts";
 import { applyHourCellUtm } from "./lib/shared/utm-registry.ts";
+import { normalizeHtmlForVerify, describeHtmlDivergence } from "./lib/brevo-html-verify.ts";
 
 import { prepareBoxSwap, applyBoxSwap, applyStoredBoxSwap, saveBoxSwap } from "./lib/clarice-campaign-box-swap.ts";
 
@@ -323,28 +324,9 @@ export function buildPlanLines(toUpdate: BrevoCampaignListItem[], skipped: Brevo
   return lines;
 }
 
-/**
- * #12053: `&amp;` (e as formas numéricas `&#38;`/`&#x26;`) que NÃO iniciam
- * outra entidade. `&amp;utm_medium=` casa; `&amp;lt;` não — aquilo é o texto
- * literal "&lt;", e virar "<" seria mudança real de conteúdo.
- */
-const ESCAPED_AMPERSAND_RE = /&(?:amp|#0*38|#x0*26);(?!(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);)/gi;
-
-/**
- * Normalização usada SÓ na comparação do GET-verify (#12053) — o HTML que
- * vai no PUT nunca passa por aqui. A Brevo grava o `htmlContent` com `&amp;`
- * dentro de `href` desfeito em `&` (achado ao vivo na campanha #395, ciclo
- * 2610-11); o render (`cloudflare-preview.html`) sempre escreve `&amp;` nos
- * links com UTM. As duas formas são o mesmo HTML para o navegador.
- *
- * Deliberadamente mínima: só a equivalência do `&`. Espaço, quebra de linha,
- * aspas e qualquer outra entidade continuam contando como diferença — um
- * afrouxamento maior aceitaria HTML realmente diferente (link trocado,
- * parágrafo faltando) como "verificado". Pure.
- */
-export function normalizeHtmlForVerify(html: string): string {
-  return html.replace(ESCAPED_AMPERSAND_RE, "&");
-}
+// `normalizeHtmlForVerify` e `describeHtmlDivergence` moraram aqui (#12053, #15077); vivem em
+// lib/brevo-html-verify.ts desde o #15821 (o e-mail avulso reusa) e seguem exportados daqui.
+export { normalizeHtmlForVerify, describeHtmlDivergence };
 
 export type HtmlVerifyResult =
   | { ok: true }
@@ -366,25 +348,6 @@ export function verifyReappliedHtml(expected: string, actual: string | undefined
     ok: false,
     reason: `GET-verify pós-PUT htmlContent: corpo não bate com o esperado (mesmo normalizando &amp; ↔ &). ${divergence}`,
   };
-}
-
-/**
- * Compara dois HTMLs com a mesma normalização do GET-verify (#12053) e
- * descreve a 1ª divergência (offset + trecho dos dois lados), ou `null` se
- * forem equivalentes. Compartilhado pelo GET-verify pós-PUT e pela checagem
- * de divergência da fila (`--check-drift`, #15077). Pure.
- */
-export function describeHtmlDivergence(expected: string, actual: string): string | null {
-  const a = normalizeHtmlForVerify(expected);
-  const b = normalizeHtmlForVerify(actual);
-  if (a === b) return null;
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i++;
-  const snippet = (s: string): string => JSON.stringify(s.slice(Math.max(0, i - 40), i + 80));
-  return (
-    `1ª divergência no offset ${i} (normalizado; esperado ${a.length} chars, Brevo ${b.length}): ` +
-    `esperado ${snippet(a)} | Brevo ${snippet(b)}`
-  );
 }
 
 /**
