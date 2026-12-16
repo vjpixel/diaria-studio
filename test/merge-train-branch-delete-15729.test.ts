@@ -166,3 +166,20 @@ test("executor que lança em qualquer chamada: não lança, preserva a branch (f
     assert.match(r.reason ?? "", /boom|preservada/, throwOn);
   }
 });
+
+test("#15771: executor que lança algo que não é Error: o motivo nunca sai undefined", () => {
+  const { runner: base } = runnerWith({});
+  for (const thrown of ["falha em string", 42, { code: "E" }, null]) {
+    const runner: TrainRunner = {
+      ...base,
+      exec() {
+        throw thrown;
+      },
+    };
+    const r = deleteTrainUnitBranch(runner, 7, INTEGRATED);
+    assert.equal(r.deleted, false);
+    assert.doesNotMatch(r.reason ?? "", /undefined/);
+    assert.match(r.reason ?? "", /branch preservada/);
+    assert.ok((r.reason ?? "").includes(String(thrown)));
+  }
+});
