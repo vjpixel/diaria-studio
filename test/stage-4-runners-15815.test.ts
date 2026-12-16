@@ -69,19 +69,40 @@ describe("runCliInProcess restaura process.env (#15815)", () => {
 
 describe("spawns sem piscar console (#15815)", () => {
   // executor único (#14599): o stage-4-checks-run.ts usa o do cli-step-exec.ts
-  for (const f of ["scripts/lib/cli-step-exec.ts"]) {
-    it(`${f} passa windowsHide: true ao spawnSync`, () => {
-      const src = readFileSync(resolve(ROOT, f), "utf8");
-      const m = src.match(/spawnSync\(process\.execPath[\s\S]*?\}\);/);
-      assert.ok(m, "chamada spawnSync não encontrada");
-      assert.match(m![0], /windowsHide:\s*true/);
-    });
-  }
+  const f = "scripts/lib/cli-step-exec.ts";
+  it(`${f} passa windowsHide: true ao spawnSync`, () => {
+    const src = readFileSync(resolve(ROOT, f), "utf8");
+    const m = src.match(/spawnSync\(process\.execPath[\s\S]*?\}\);/);
+    assert.ok(m, "chamada spawnSync não encontrada");
+    assert.match(m![0], /windowsHide:\s*true/);
+  });
+});
+
+/**
+ * Detecta import/require de `child_process` (com ou sem prefixo `node:`),
+ * ignorando comentários. Cobre spawn/spawnSync/execFileSync/execSync (#15853).
+ */
+function importsChildProcess(src: string): boolean {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  return /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)["'](?:node:)?child_process["']/.test(code);
+}
+
+describe("importsChildProcess (#15853)", () => {
+  it("pega import nomeado, com node: e require", () => {
+    assert.ok(importsChildProcess('import { spawn } from "node:child_process";'));
+    assert.ok(importsChildProcess("import { execSync } from 'child_process';"));
+    assert.ok(importsChildProcess('const cp = require("child_process");'));
+    assert.ok(importsChildProcess('const cp = await import("node:child_process");'));
+  });
+  it("não falha por comentário que cita spawnSync( ou child_process", () => {
+    assert.ok(!importsChildProcess("// usa spawnSync(...) via cli-step-exec\nconst x = 1;"));
+    assert.ok(!importsChildProcess('/* from "node:child_process" */\nconst x = 1;'));
+  });
 });
 
 describe("executor único do runner das checagens (#14599)", () => {
-  it("stage-4-checks-run.ts não tem spawnSync próprio (usa o de cli-step-exec.ts)", () => {
+  it("stage-4-checks-run.ts não importa child_process (usa o executor de cli-step-exec.ts)", () => {
     const src = readFileSync(resolve(ROOT, "scripts/stage-4-checks-run.ts"), "utf8");
-    assert.doesNotMatch(src, /spawnSync\(/);
+    assert.ok(!importsChildProcess(src), "o runner voltou a importar child_process: spawn sem windowsHide");
   });
 });

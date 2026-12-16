@@ -359,7 +359,7 @@ export function runStage4Checks(
 
 /**
  * CLI testável: devolve o resultado (o JSON impresso) sem tocar o processo.
- * `exec` só para teste; o default segue `--spawn`.
+ * `exec` só para teste; o default é `inProcessExec`; `--spawn` troca por `spawnExec`.
  */
 export function runCli(argv: string[], exec?: ExecFn): Stage4ChecksResult {
   try {

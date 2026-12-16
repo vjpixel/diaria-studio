@@ -17,7 +17,7 @@
  *     resolvido não aparece). Só lê. Outro comentário em 1º também é `pin`:
  *     só o selo no Studio diz se ele está fixado (a API não expõe o fixado).
  *   npx tsx scripts/youtube-pin-comment.ts --record pinned --video ID --evidence "..."
- *     `--evidence` (obrigatória): o texto do selo "Fixado" lido no Studio no
+ *     `--evidence` (obrigatória): o texto do selo "Fixado" lido no Studio ou na página pública no
  *     nosso comentário; fica no pedido (`pin_evidence`) para auditoria. Relê
  *     os comentários por relevância e só grava `pinned` se o nosso for o 1º;
  *     senão sai 1 sem gravar (registre `failed`). A API confere só a ORDEM;
@@ -138,7 +138,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const note = (values["note"] ?? "").trim();
   const evidence = (values["evidence"] ?? "").trim();
   if ((kind === "pinned" || kind === "skipped") && !evidence) {
-    console.error(`youtube-pin-comment: --record ${kind} exige --evidence "<texto do selo "Fixado" lido no Studio${kind === "skipped" ? ", e em qual comentário" : ""}>" (a API não expõe o fixado); nada gravado`);
+    console.error(`youtube-pin-comment: --record ${kind} exige --evidence "<texto do selo "Fixado" lido no Studio ou na página pública${kind === "skipped" ? ", e em qual comentário" : ""}>" (a API não expõe o fixado); nada gravado`);
     return 2;
   }
   let outcome: YouTubePinOutcome;
