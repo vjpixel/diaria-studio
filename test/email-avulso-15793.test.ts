@@ -14,6 +14,8 @@ import {
   buildAvulsoBrevoContentUpdate,
   ensureBrevoUnsubscribe,
   verifyBrevoCampaignContent,
+  brevoContentAction,
+  BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX,
   kitFilterForPublico,
   parseAvulsoSendAt,
   patchKitBroadcastKeepingSchedule,
@@ -416,6 +418,117 @@ describe("PATCH do Kit reenvia send_at e relê (#15793)", () => {
       ),
       /send_at relido/,
     );
+  });
+});
+
+describe("releitura tolerante da Brevo (#15821)", () => {
+  it("verifyBrevoCampaignContent tolera &amp; desfeito e utm reescrito, mas não link trocado nem utm removido", () => {
+    const body = '<p><a href="https://x.com/p?utm_source=a&amp;utm_medium=b&amp;id=1">link</a></p>';
+    const expected = buildAvulsoBrevoContentUpdate({ ...INPUT, bodyHtml: body });
+    const reread = (html: string) => verifyBrevoCampaignContent({ ...expected, htmlContent: html }, expected).ok;
+    assert.equal(reread(expected.htmlContent.replace(/&amp;/g, "&").replace("utm_source=a", "utm_source=brevo")), true);
+    assert.equal(reread(expected.htmlContent.replace("id=1", "id=2")), false, "link de fato trocado continua divergindo");
+    assert.equal(reread(expected.htmlContent.replace("utm_source=a&amp;", "")), false, "param utm removido continua divergindo");
+  });
+
+  it("fluxo completo: PUT devolve HTML com &amp; desfeito e o agendamento não trava", async () => {
+    const body = '<p><a href="https://x.com/p?utm_source=a&amp;utm_medium=b">link</a></p>';
+    const { deps } = makeDeps();
+    await runAvulso({ ...INPUT, bodyHtml: body }, { ...RUN, push: true }, deps);
+    const fixed: AvulsoInput = { ...INPUT, bodyHtml: `${body}<p>corrigido</p>` };
+    // Dublê que regrava como a Brevo: `&amp;` vira `&` e o utm_source é reescrito.
+    let stored = { subject: "", previewText: "", htmlContent: "" };
+    deps.brevoUpdateContent = async (_id, c) => {
+      stored = { ...c, htmlContent: c.htmlContent.replace(/&amp;/g, "&").replace("utm_source=a", "utm_source=brevo") };
+    };
+    const at = "2026-12-16T15:00:00.000Z";
+    deps.brevoGetCampaign = async () => ({ ...stored, status: "queued", scheduledAt: new Date(at).toISOString() });
+    const r = await runAvulso(fixed, { ...RUN, push: true, sendAtIso: at, confirmoTotal: 5 }, deps);
+    assert.match(r.steps.join("\n"), /agendada e confirmada por releitura/);
+  });
+});
+
+describe("status da campanha Brevo antes do PUT de texto (#15822)", () => {
+  const AT = "2026-12-16T15:00:00.000Z";
+  type Seeded = ReturnType<typeof makeDeps>;
+
+  /** Cria a campanha (rodada 1) e põe o dublê da Brevo no status e no texto pedidos. */
+  async function seeded(status: string, sameText: boolean): Promise<Seeded & { next: AvulsoInput }> {
+    const m = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, m.deps);
+    const next: AvulsoInput = sameText ? INPUT : { ...INPUT, bodyHtml: "<p>Oi, corrigido</p>" };
+    const stored = buildAvulsoBrevoContentUpdate(INPUT);
+    let current = { ...stored };
+    m.deps.brevoUpdateContent = async (_id, c) => {
+      m.calls.push("brevo.update");
+      current = { ...c };
+    };
+    let st = status;
+    m.deps.brevoGetCampaign = async () => {
+      m.calls.push("brevo.get");
+      // Depois do PUT de agenda a Brevo fica queued, como na API de verdade.
+      return { ...current, status: st, scheduledAt: new Date(AT).toISOString() };
+    };
+    const origSchedule = m.deps.brevoSchedule;
+    m.deps.brevoSchedule = async (id, at) => {
+      await origSchedule(id, at);
+      if (st === "draft" || st === "suspended") st = "queued";
+    };
+    m.calls.length = 0;
+    return { ...m, next };
+  }
+
+  it("draft: faz o PUT do texto e confere", async () => {
+    const m = await seeded("draft", false);
+    await runAvulso(m.next, { ...RUN, push: true, sendAtIso: AT, confirmoTotal: 5 }, m.deps);
+    assert.ok(m.calls.includes("brevo.update"));
+    assert.ok(m.calls.indexOf("brevo.get") < m.calls.indexOf("brevo.update"), "o status é lido antes do PUT");
+  });
+
+  it("queued com o texto igual: pula o PUT e ainda reagenda", async () => {
+    const m = await seeded("queued", true);
+    const r = await runAvulso(m.next, { ...RUN, push: true, sendAtIso: AT, confirmoTotal: 5 }, m.deps);
+    assert.ok(!m.calls.includes("brevo.update"), "texto igual, sem PUT");
+    assert.ok(m.calls.includes(`brevo.schedule:${AT}`));
+    assert.match(r.steps.join("\n"), /PUT pulado/);
+  });
+
+  it("queued com o texto divergente: faz o PUT", async () => {
+    const m = await seeded("queued", false);
+    await runAvulso(m.next, { ...RUN, push: true, sendAtIso: AT, confirmoTotal: 5 }, m.deps);
+    assert.ok(m.calls.includes("brevo.update"));
+  });
+
+  it("sent e in_process: recusa com AvulsoRefusal exit 5, sem PUT nem agenda", async () => {
+    for (const status of ["sent", "in_process"]) {
+      const m = await seeded(status, false);
+      await assert.rejects(
+        runAvulso(m.next, { ...RUN, push: true, sendAtIso: AT, confirmoTotal: 5 }, m.deps),
+        (e: unknown) => e instanceof AvulsoRefusal && e.code === 5 && new RegExp(status).test(e.message),
+        status,
+      );
+      assert.ok(!m.calls.includes("brevo.update"), `${status}: sem PUT`);
+      assert.ok(!m.calls.some((c) => c.startsWith("brevo.schedule:")), `${status}: sem agendar`);
+    }
+  });
+
+  it("brevoContentAction: suspended escreve, status desconhecido recusa", () => {
+    const expected = buildAvulsoBrevoContentUpdate(INPUT);
+    assert.equal(brevoContentAction({ status: "suspended" }, expected), "write");
+    assert.equal(brevoContentAction({ status: "archive", ...expected }, expected), "refuse");
+    assert.equal(brevoContentAction({ status: "banana", ...expected }, expected), "refuse");
+    assert.equal(brevoContentAction({ status: "scheduled", ...expected }, expected), "skip");
+  });
+
+  it("orçamento: a pior rodada gasta no máximo BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX requisições /emailCampaigns", async () => {
+    const m = await seeded("draft", false);
+    m.deps.brevoSendTest = async (id, to) => {
+      m.calls.push(`brevo.test:${to.join(",")}`);
+      void id;
+    };
+    await runAvulso(m.next, { ...RUN, push: true, teste: true, testeEmail: "e@x.com", sendAtIso: AT, confirmoTotal: 5 }, m.deps);
+    const campaignRequests = m.calls.filter((c) => c === "brevo.get" || c === "brevo.update" || c.startsWith("brevo.test:") || c.startsWith("brevo.schedule:")).length;
+    assert.equal(campaignRequests, BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX);
   });
 });
 
