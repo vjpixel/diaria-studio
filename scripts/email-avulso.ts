@@ -130,6 +130,9 @@ export function productionDeps(rootDir: string, platform: PlatformSlice, kit: Ki
     brevoSendTest: async (campaignId, emailTo) => {
       await brevoPost(needKey(), `/emailCampaigns/${campaignId}/sendTest`, { emailTo });
     },
+    brevoUpdateContent: async (campaignId, content) => {
+      await brevoPut(needKey(), `/emailCampaigns/${campaignId}`, content);
+    },
     brevoSchedule: async (campaignId, scheduledAtIso) => {
       await brevoPut(needKey(), `/emailCampaigns/${campaignId}`, { scheduledAt: scheduledAtIso });
     },

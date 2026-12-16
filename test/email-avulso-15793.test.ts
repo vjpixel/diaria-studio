@@ -11,7 +11,9 @@ import {
   buildAvulsoKitDescription,
   chunkEmails,
   computeAudiencePreview,
+  buildAvulsoBrevoContentUpdate,
   ensureBrevoUnsubscribe,
+  verifyBrevoCampaignContent,
   kitFilterForPublico,
   parseAvulsoSendAt,
   patchKitBroadcastKeepingSchedule,
@@ -164,6 +166,8 @@ function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWitho
   const kitStore = new Map<number, KitBroadcastDetail>();
   let nextId = 100;
   let state: AvulsoState | null = null;
+  // Campanha da Brevo como o dublê a guarda: o que o POST/PUT gravaram por último (#15801).
+  let brevoCampaign: { subject?: string; previewText?: string; htmlContent?: string } = {};
   const deps: AvulsoDeps = {
     listKitActive: async () => KIT,
     listBrevoListEmails: async () => BREVO,
@@ -195,9 +199,14 @@ function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWitho
     brevoAddContacts: async (_id, emails) => {
       calls.push(`brevo.add:${emails.join(",")}`);
     },
-    brevoCreateCampaign: async () => {
+    brevoCreateCampaign: async (payload) => {
       calls.push("brevo.campaign");
+      brevoCampaign = { subject: payload.subject as string, previewText: payload.previewText as string, htmlContent: payload.htmlContent as string };
       return 9;
+    },
+    brevoUpdateContent: async (_id, content) => {
+      calls.push("brevo.update");
+      brevoCampaign = { ...content };
     },
     brevoSendTest: async (_id, to) => {
       calls.push(`brevo.test:${to.join(",")}`);
@@ -205,7 +214,7 @@ function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWitho
     brevoSchedule: async (_id, at) => {
       calls.push(`brevo.schedule:${at}`);
     },
-    brevoGetCampaign: async () => ({ status: "queued", scheduledAt: "2026-12-16T12:00:00.000-03:00" }),
+    brevoGetCampaign: async () => ({ ...brevoCampaign, status: "queued", scheduledAt: "2026-12-16T12:00:00.000-03:00" }),
     readState: () => state,
     writeState: (s) => {
       state = JSON.parse(JSON.stringify(s)) as AvulsoState;
@@ -276,6 +285,55 @@ describe("runAvulso", () => {
     const addsBefore = calls.filter((c) => c.startsWith("brevo.add:")).length;
     await runAvulso(INPUT, { ...RUN, push: true }, deps);
     assert.equal(calls.filter((c) => c.startsWith("brevo.add:")).length, addsBefore, "carga concluída não repete");
+  });
+
+  it("corpo corrigido entre o rascunho e o agendamento chega à Brevo e é conferido (#15801)", async () => {
+    const { deps, calls, getState } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.ok(!calls.includes("brevo.update"), "campanha recém-criada já nasce com o texto atual");
+    const fixed: AvulsoInput = { ...INPUT, subject: "Aula: delegue tudo ao Claude", previewText: "Quarta, 12h30", bodyHtml: "<p>Oi, corrigido</p>" };
+    const at = "2026-12-16T15:00:00.000Z";
+    const r = await runAvulso(fixed, { ...RUN, push: true, sendAtIso: at, confirmoTotal: 5 }, deps);
+    const iUpdate = calls.indexOf("brevo.update");
+    const iSchedule = calls.indexOf(`brevo.schedule:${at}`);
+    assert.ok(iUpdate >= 0 && iUpdate < iSchedule, "o PUT do texto vem antes do agendamento");
+    assert.equal(getState()?.brevoCampaignId, 9);
+    const reread = await deps.brevoGetCampaign(9);
+    assert.equal(reread.subject, fixed.subject);
+    assert.equal(reread.previewText, fixed.previewText);
+    assert.match(reread.htmlContent ?? "", /Oi, corrigido/);
+    assert.match(r.steps.join("\n"), /atualizada com o texto desta rodada/);
+  });
+
+  it("Brevo que não grava o texto novo derruba a rodada antes de agendar (#15801)", async () => {
+    const { deps, calls } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    deps.brevoUpdateContent = async () => {
+      calls.push("brevo.update");
+    };
+    const fixed: AvulsoInput = { ...INPUT, bodyHtml: "<p>Oi, corrigido</p>" };
+    const at = "2026-12-16T15:00:00.000Z";
+    await assert.rejects(runAvulso(fixed, { ...RUN, push: true, sendAtIso: at, confirmoTotal: 5 }, deps), /htmlContent/);
+    assert.ok(!calls.includes(`brevo.schedule:${at}`), "não agendou a Brevo com texto velho");
+  });
+
+  it("agendar sem --brevo com campanha Brevo no estado recusa com exit 5 antes de escrever (#15801)", async () => {
+    const { deps, calls } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    const before = calls.length;
+    await assert.rejects(
+      runAvulso(INPUT, { ...RUN, brevo: false, push: true, sendAtIso: "2026-12-16T15:00:00.000Z", confirmoTotal: 2 }, deps),
+      (e: unknown) => e instanceof AvulsoRefusal && e.code === 5 && /sem --brevo/.test(e.message),
+    );
+    assert.equal(calls.length, before, "nada escrito na recusa");
+  });
+
+  it("verifyBrevoCampaignContent: campo ausente na releitura é divergência", () => {
+    const expected = buildAvulsoBrevoContentUpdate(INPUT);
+    assert.equal(verifyBrevoCampaignContent({ ...expected }, expected).ok, true);
+    assert.equal(verifyBrevoCampaignContent({ ...expected, htmlContent: `${expected.htmlContent}\r\n` }, expected).ok, true, "fim de linha e espaço final não contam");
+    assert.equal(verifyBrevoCampaignContent({ subject: expected.subject, previewText: expected.previewText }, expected).ok, false);
+    assert.equal(verifyBrevoCampaignContent({ ...expected, subject: "outro" }, expected).ok, false);
   });
 
   it("agendar exige --confirmo-total igual ao total do público", async () => {
