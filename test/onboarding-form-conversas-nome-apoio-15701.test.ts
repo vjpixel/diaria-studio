@@ -37,6 +37,22 @@ describe("#15701 resolveApoio", () => {
     assert.equal(r.apoiador_ativo, null);
     assert.equal(r.apoio_desatualizado, true);
   });
+  it("#15802: contato ausente em retrato velho é desatualizado, nunca 'não'", () => {
+    const retratoVelho = { "outro@x.com": { isBacker: false, isPaidThisMonth: false, fetchedAt: "2026-12-12T10:00:00Z" } };
+    const r = resolveApoio("novo@x.com", [], retratoVelho, NOW);
+    assert.equal(r.apoiador_ativo, null);
+    assert.equal(r.apoio_desatualizado, true);
+  });
+  it("#15802: contato ausente em retrato fresco segue 'não'", () => {
+    const r = resolveApoio("novo@x.com", [], month, NOW);
+    assert.equal(r.apoiador_ativo, false);
+    assert.equal(r.apoio_desatualizado, false);
+  });
+  it("#15802: retrato sem nenhum fetchedAt legível e contato ausente é desatualizado", () => {
+    const r = resolveApoio("novo@x.com", [], { "x@x.com": { isBacker: true, isPaidThisMonth: true } }, NOW);
+    assert.equal(r.apoio_desatualizado, true);
+    assert.equal(r.apoiador_ativo, null);
+  });
   it("#15743: entrada sem fetchedAt (legado) também é desatualizada", () => {
     const r = resolveApoio("parou@x.com", [], { "parou@x.com": { isBacker: true, isPaidThisMonth: false } }, NOW);
     assert.equal(r.apoio_desatualizado, true);
