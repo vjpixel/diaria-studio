@@ -1082,6 +1082,9 @@ const PROTECTED_IN_TEXT_RES = [
   new RegExp(`(?:^|[^A-Za-z0-9_.-])\\.claude[\\\\/]*['"\`]\\s*[+/]\\s*['"\`][\\\\/]*(?:${CLAUDE_ENTRY_ALT})(?![A-Za-z0-9_-])`),
 ];
 
+/** Comandos de shell que escrevem, citados em `subprocess`/`exec` (#15781). */
+const SHELL_WRITE_CMDS = "cp|mv|rm|tee|install|ln|rsync|scp|dd|touch|mkdir|rmdir|truncate|chmod|chown|patch|sponge|unlink|shred";
+
 /** API de escrita em arquivo, por linguagem (reconhecida em qualquer uma). */
 const WRITE_API_RES = [
   // Python
@@ -1106,6 +1109,12 @@ const WRITE_API_RES = [
   /\bFileUtils\.\w+/,
   // Shell-out pra um escritor de shell (`os.system("sed -i ...")`)
   /\bsed\s+-[a-zA-Z]*i/,
+  // #15781: escrita indireta por processo filho com comando de escrita no
+  // mesmo call (Python `subprocess.*`/`os.system`/`os.popen`/`os.exec*`/
+  // `os.spawn*`; Node `child_process.exec*`/`spawn*`, com ou sem o prefixo).
+  // O comando de escrita (`cp`, `mv`, `tee`...) vem como palavra solta, em
+  // string ou em lista (`['cp', 'x', alvo]`).
+  new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?<![\\w./-])(?:${SHELL_WRITE_CMDS})(?![\\w-])`),
 ];
 
 /** Código que cita caminho protegido e usa alguma API de escrita. */
