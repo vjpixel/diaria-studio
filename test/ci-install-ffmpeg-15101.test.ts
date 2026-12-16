@@ -104,7 +104,7 @@ describe("#15101 scripts/ci-install-ffmpeg.sh com apt-get falso", { skip: !canRu
     const dir = join(base, name);
     const bin = join(dir, "bin");
     spawnSync("mkdir", ["-p", bin]);
-    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir", "rm"]) {
+    for (const tool of ["bash", "timeout", "sleep", "env", "cat", "echo", "touch", "chmod", "mkdir", "rm", "mv", "tee"]) {
       const p = which(tool).stdout.trim();
       if (p && p.startsWith("/")) symlinkSync(p, join(bin, tool));
     }
@@ -261,6 +261,70 @@ exit 0`,
     assert.equal(r.status, 0, r.out);
     assert.deepEqual(r.seq, ["1 update", "2 install"]);
     assert.ok(existsSync(join(bin, "ffmpeg")));
+  });
+
+  // #15796: o repositório da Microsoft devolve 403 no InRelease e derruba o
+  // `apt-get update` em todas as tentativas. O apt-get falso reproduz: sai 100
+  // enquanto houver arquivo ou linha da Microsoft ativos no diretório de apt.
+  const MS_FAIL = `if grep_ms; then echo "E: Failed to fetch https://packages.microsoft.com/ubuntu/26.04/prod/dists/resolute/InRelease  403  Forbidden" >&2; exit 100; fi
+if [ "$sub" = install ]; then mk_ffmpeg; fi
+exit 0`;
+  // grep_ms: há linha ativa (não comentada) com packages.microsoft.com no apt dir?
+  const MS_HELPER = `grep_ms() { for f in "$APT"/sources.list.d/*.list "$APT"/sources.list.d/*.sources "$APT"/sources.list; do [ -f "$f" ] || continue; while IFS= read -r l || [ -n "$l" ]; do case "$l" in '#'*) ;; *packages.microsoft.com*) return 0;; esac; done < "$f"; done; return 1; }`;
+
+  function msSandbox(name: string, files: Record<string, string>) {
+    const apt = join(base, `${name}-apt`);
+    spawnSync("mkdir", ["-p", join(apt, "sources.list.d")]);
+    for (const [rel, body] of Object.entries(files)) writeFileSync(join(apt, rel), body);
+    const sb = sandbox(name, `APT='${apt}'\n${MS_HELPER}\n${MS_FAIL}`);
+    return { ...sb, apt, runMs: () => sb.run({ FFMPEG_INSTALL_APT_DIR: apt }) };
+  }
+
+  it("#15796: arquivo só da Microsoft em sources.list.d é desligado antes do update e o install passa", () => {
+    const { runMs, apt, bin } = msSandbox("ms-arquivo", {
+      "sources.list.d/microsoft-prod.list": "deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+      "sources.list.d/ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n",
+    });
+    const r = runMs();
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, ["1 update", "2 install"]);
+    assert.ok(!existsSync(join(apt, "sources.list.d/microsoft-prod.list")));
+    assert.ok(existsSync(join(apt, "sources.list.d/microsoft-prod.list.disabled-15796")));
+    assert.ok(existsSync(join(apt, "sources.list.d/ubuntu.sources")), "repositório do Ubuntu não pode ser tocado");
+    assert.match(r.out, /repositório da Microsoft desligado/);
+    assert.ok(existsSync(join(bin, "ffmpeg")));
+  });
+
+  it("#15796: linha da Microsoft em sources.list misto é comentada e a do Ubuntu fica", () => {
+    const { runMs, apt } = msSandbox("ms-misto", {
+      "sources.list": "deb http://archive.ubuntu.com/ubuntu resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+    });
+    const r = runMs();
+    assert.equal(r.status, 0, r.out);
+    const txt = readFileSync(join(apt, "sources.list"), "utf8");
+    assert.match(txt, /^deb http:\/\/archive\.ubuntu\.com\/ubuntu resolute main$/m);
+    assert.match(txt, /^# \(#15796\) deb https:\/\/packages\.microsoft\.com/m);
+    assert.deepEqual(r.calls, ["1 update", "2 install"]);
+  });
+
+  it("#15796: sem repositório da Microsoft nada é tocado (mesma sequência de antes)", () => {
+    const { runMs, apt } = msSandbox("ms-ausente", {
+      "sources.list.d/ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\n",
+    });
+    const r = runMs();
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.calls, ["1 update", "2 install"]);
+    assert.ok(existsSync(join(apt, "sources.list.d/ubuntu.sources")));
+    assert.doesNotMatch(r.out, /Microsoft/);
+  });
+
+  it("#15796: o desligar não consome o prazo nem muda os tetos (cabe nos 780 s)", () => {
+    const src = readFileSync(SCRIPT, "utf8");
+    assert.match(src, /FFMPEG_INSTALL_DEADLINE:-780/);
+    // Chamado uma vez, antes do laço de tentativas, sem apt nem timeout.
+    const fnBody = /disable_microsoft_repo\(\) \{[\s\S]*?\n\}\n/.exec(src)?.[0] ?? "";
+    assert.ok(fnBody.length > 0 && !/apt-get|timeout|sleep/.test(fnBody));
+    assert.ok(src.indexOf("\ndisable_microsoft_repo\n") < src.indexOf("attempt=1"));
   });
 
   it("prazo total corta os tetos: apt travado com tetos longos desiste dentro do prazo", () => {
