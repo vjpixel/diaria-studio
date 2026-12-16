@@ -410,6 +410,11 @@ describe("register-report.ts: guard de contagem (#5521)", () => {
     assert.equal(r.code, 1);
     assert.match(r.stderr, /cabeçalho inválido.*Issue\(s\).*PR/);
     assert.match(r.stderr, /nada foi registrado/);
+    // #15770: defeito do relatório não manda corrigir o --title.
+    assert.match(r.stderr, /tabela de unidades fora do formato/);
+    assert.match(r.stderr, /Corrija o relatório/);
+    assert.doesNotMatch(r.stderr, /--title/);
+    assert.doesNotMatch(r.stderr, /título não bate/);
     assert.equal(r.stdout.trim(), "");
     assert.deepEqual(registeredLines(), []);
   });
