@@ -110,7 +110,7 @@ const defaultOps: SessionDiscoveryOps = { execFileSync, readlinkSync };
 
 /**
  * Enumera processos `claude ... --remote-control` vivos via `ps -eo
- * pid=,etimes=,args=` — só sessões de vida longa via Remote Control (tmux,
+ * pid=,etimes=,comm=,args=` — só sessões de vida longa via Remote Control (tmux,
  * sem terminal anexado) contam (o achado do #6875 foi medido nelas; uma
  * sessão comum num terminal anexado não fica dias viva).
  *
@@ -131,16 +131,19 @@ const defaultOps: SessionDiscoveryOps = { execFileSync, readlinkSync };
  * cursor de idempotência fica intacto pra próxima tentativa.
  */
 export function listLongLivedClaudeProcesses(ops: SessionDiscoveryOps = defaultOps): ClaudeSessionProcess[] {
-  const raw = ops.execFileSync("ps", ["-eo", "pid=,etimes=,args="], { encoding: "utf8" });
+  const raw = ops.execFileSync("ps", ["-eo", "pid=,etimes=,comm=,args="], { encoding: "utf8" });
 
   const sessions: ClaudeSessionProcess[] = [];
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const match = trimmed.match(/^(\d+)\s+(\d+)\s+(.*)$/);
+    const match = trimmed.match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
     if (!match) continue;
-    const [, pidStr, etimesStr, cmd] = match;
-    if (!cmd.includes("claude") || !cmd.includes("--remote-control")) continue;
+    const [, pidStr, etimesStr, comm, cmd] = match;
+    // #15841: tmux guarda o comando Claude no argv do servidor.
+    // comm identifica o executável, sem confundir argumentos com sessões.
+    if (comm !== "claude" && comm !== "claude.exe") continue;
+    if (!cmd.includes("--remote-control")) continue;
     const pid = Number(pidStr);
     const ageSeconds = Number(etimesStr);
     if (!Number.isFinite(pid) || !Number.isFinite(ageSeconds)) continue;
