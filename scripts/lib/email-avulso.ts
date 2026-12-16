@@ -33,7 +33,7 @@
  * 100 req/h por CONTA na família `/emailCampaigns`. Uma rodada completa gasta
  * no máximo `BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX` dessas (criar ou atualizar, teste, PUT de
  * agenda, GET de releitura) mais, quando a campanha já existia de uma rodada
- * anterior, o PUT do texto atual e o GET que o confere (#15801). A lista e os contatos são `/contacts` (36.000 RPH).
+ * anterior, o GET de status (#15822), o PUT do texto atual e o GET que o confere (#15801). A lista e os contatos são `/contacts` (36.000 RPH).
  *
  * Tudo aqui é puro ou recebe as dependências por injeção (`AvulsoDeps`): os
  * testes nunca tocam Kit nem Brevo.
@@ -57,6 +57,7 @@ import {
 } from "./kit-broadcasts.ts";
 import type { KitBroadcastDetail, KitBroadcastStats } from "./kit-client.ts";
 import { KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX } from "./shared/kit-extra-send.ts";
+import { describeHtmlDivergence } from "./brevo-html-verify.ts";
 import { lintBrevoCampaignPayload, formatBrevoTemplateIssues } from "./brevo-template-lint.ts";
 
 /** Tag que tira o apoiador do piloto da diária (#15389); o segmento 599796 a exclui. */
@@ -64,10 +65,11 @@ export const KIT_OPTOUT_DIARIA_TAG_NAME = "optout-diaria";
 
 /**
  * Requisições `/emailCampaigns` de uma rodada completa: a pior é a de campanha já
- * existente (PUT do texto, GET que o confere, sendTest, PUT agenda, GET) = 5; a
- * que cria gasta criar, sendTest, PUT agenda, GET = 4 (#15801).
+ * existente (GET de status, PUT do texto, GET que o confere, sendTest, PUT agenda,
+ * GET) = 6; a que cria gasta criar, sendTest, PUT agenda, GET = 4. Campanha
+ * `queued` com o texto igual pula o PUT e o GET que o confere (#15801, #15822).
  */
-export const BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX = 5;
+export const BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX = 6;
 
 export type AvulsoPublico = "todos" | "sem-frios";
 
@@ -286,7 +288,7 @@ export function buildAvulsoBrevoContentUpdate(input: AvulsoInput): { subject: st
   return { subject: input.subject, previewText: input.previewText, htmlContent: ensureBrevoUnsubscribe(input.bodyHtml) };
 }
 
-function normalizeHtmlForCompare(html: string): string {
+function normalizeLineEndings(html: string): string {
   return html.replace(/\r\n?/g, "\n").trim();
 }
 
@@ -302,11 +304,39 @@ export function verifyBrevoCampaignContent(
   const bad: string[] = [];
   if (reread.subject !== expected.subject) bad.push(`subject (${JSON.stringify(reread.subject ?? null)})`);
   if (reread.previewText !== expected.previewText) bad.push(`previewText (${JSON.stringify(reread.previewText ?? null)})`);
-  if (reread.htmlContent === undefined || normalizeHtmlForCompare(reread.htmlContent) !== normalizeHtmlForCompare(expected.htmlContent)) {
+  // A Brevo regrava o HTML ao salvar: `&amp;` de href vira `&` e o GA tracking reescreve o valor de
+  // `utm_*`. Comparar cru reprovava texto igual e travava o agendamento (#15821).
+  if (
+    reread.htmlContent === undefined ||
+    describeHtmlDivergence(normalizeLineEndings(expected.htmlContent), normalizeLineEndings(reread.htmlContent), { ignoreUtmValues: true }) !== null
+  ) {
     bad.push("htmlContent");
   }
   if (bad.length > 0) return { ok: false, reason: `a releitura difere do texto da rodada em ${bad.join(", ")}.` };
   return { ok: true, warnings: [] };
+}
+
+/**
+ * Pura — o que fazer com o texto de uma campanha Brevo que já existe, pelo status lido (#15822).
+ * `refuse`: já saiu ou está saindo (`sent`, `in_process`, `archive`) ou status que não
+ * conhecemos (mais seguro recusar que escrever às cegas). `write`: `draft`/`suspended`, ou
+ * `queued`/`scheduled` com o texto diferente do gravado. `skip`: `queued`/`scheduled` com o texto
+ * já igual (poupa o PUT e o GET que o confere).
+ */
+export function brevoContentAction(
+  current: Pick<BrevoCampaignRead, "status" | "subject" | "previewText" | "htmlContent">,
+  expected: { subject: string; previewText: string; htmlContent: string },
+): "write" | "skip" | "refuse" {
+  switch (current.status) {
+    case "draft":
+    case "suspended":
+      return "write";
+    case "queued":
+    case "scheduled":
+      return verifyBrevoCampaignContent(current, expected).ok ? "skip" : "write";
+    default:
+      return "refuse";
+  }
 }
 
 /** Pura — problemas de Template Language do payload da Brevo, antes de qualquer escrita (#14357). */
@@ -588,15 +618,30 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
       steps.push(`Brevo: campanha ${campaignId} criada em rascunho`);
     } else {
       // Campanha de uma rodada anterior: o corpo pode ter sido corrigido desde então, e o Kit já
-      // recebeu o texto novo acima. Atualiza ANTES do teste e do agendamento e confere por
-      // releitura; divergência derruba a rodada (#15801).
+      // recebeu o texto novo acima. Lê o status ANTES de escrever (#15822): `sent`/`in_process`
+      // recusa (o Kit já foi alterado, então o erro tem de ser claro); `queued`/`scheduled` só
+      // recebe o PUT se o texto divergir do gravado; `draft`/`suspended` recebe o PUT. Depois do
+      // PUT confere por releitura; divergência derruba a rodada (#15801).
+      const campaignId = state.brevoCampaignId;
       const content = buildAvulsoBrevoContentUpdate(input);
-      await deps.brevoUpdateContent(state.brevoCampaignId, content);
-      const reread = await deps.brevoGetCampaign(state.brevoCampaignId);
-      const v = verifyBrevoCampaignContent(reread, content);
-      if (!v.ok) throw new Error(`[email-avulso] campanha Brevo ${state.brevoCampaignId}: ${v.reason}`);
-      warnings.push(...v.warnings);
-      steps.push(`Brevo: campanha ${state.brevoCampaignId} atualizada com o texto desta rodada e confirmada por releitura`);
+      const before = await deps.brevoGetCampaign(campaignId);
+      const action = brevoContentAction(before, content);
+      if (action === "refuse") {
+        throw new AvulsoRefusal(
+          `a campanha Brevo ${campaignId} está ${before.status}: o texto não pode mais ser trocado. O Kit já recebeu o texto desta rodada; use outro --slug para um novo envio.`,
+          5,
+        );
+      }
+      if (action === "skip") {
+        steps.push(`Brevo: campanha ${campaignId} (${before.status}) já tem o texto desta rodada; PUT pulado`);
+      } else {
+        await deps.brevoUpdateContent(campaignId, content);
+        const reread = await deps.brevoGetCampaign(campaignId);
+        const v = verifyBrevoCampaignContent(reread, content);
+        if (!v.ok) throw new Error(`[email-avulso] campanha Brevo ${campaignId}: ${v.reason}`);
+        warnings.push(...v.warnings);
+        steps.push(`Brevo: campanha ${campaignId} atualizada com o texto desta rodada e confirmada por releitura`);
+      }
     }
   }
 
