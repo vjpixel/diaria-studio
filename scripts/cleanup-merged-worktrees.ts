@@ -218,6 +218,7 @@ import {
   cleanupPartialRemovalLeftover,
   type GitRemovalResult,
 } from "./lib/worktree-remove.ts"; // #8209, #8661, #14335
+import { checkTrainClosedUnit } from "./lib/merge-train-branch-delete.ts"; // #15809
 import { describeRescue, makeOrphanRescuer, type OrphanRescueFn } from "./lib/orphan-rescue.ts"; // #14335
 import { listProcessesForWorktreeGuard, listProcessesStrict, type ProcessInfo } from "./lib/list-processes.ts"; // #8661, #14335
 // #7044 + #7048: a extração pro módulo compartilhado vale pro guard PURO
@@ -654,6 +655,41 @@ export function selectMergedViaRemoteForRemoval(
   return result;
 }
 
+/**
+ * #15809 — worktree de unidade que o TREM de merge integrou e fechou. Desde o #15729 o trem apaga a
+ * branch remota da unidade; como o squash não põe os commits dela no master, depois disso nenhuma ref
+ * remota contém o HEAD do worktree: `selectMergedForRemoval` (a PR está CLOSED, não MERGED),
+ * `selectMergedViaRemoteForRemoval` (`remoteBranchesOf` volta vazio) e `selectPushedCleanForRemoval`
+ * (`isHeadOnRemote` falha) deixam de pegá-lo, e ele só sairia pelo piso de 14 dias dos abandonados.
+ *
+ * Aqui o critério é o mesmo `train-closed` da limpeza de branches: `isTrainClosedUnit(branch, headSha)`
+ * (injetável) prova PR fechada com o comentário-marcador do trem, head da PR == HEAD do worktree (commit
+ * novo no worktree = trabalho que o trem não levou, preservado), PR-trem mergeado e HEAD ancestral dele.
+ * Só entra worktree de rodada autônoma (`isAutonomousWorktreeBranch`, #11458) e sem PR aberta na branch.
+ * O guard de sujeira (#7304) segue como último filtro. Fail-soft para o lado seguro: HEAD ilegível
+ * (`null`) ou checagem falha nunca seleciona.
+ */
+export function selectTrainClosedForRemoval(
+  entries: WorktreeEntry[],
+  alreadySelected: WorktreeEntry[],
+  headShaOf: (path: string) => string | null,
+  isTrainClosedUnit: (branch: string, headSha: string) => boolean,
+  hasOpenPr: (branch: string) => boolean,
+): WorktreeEntry[] {
+  const alreadyPaths = new Set(alreadySelected.map((e) => e.path));
+  const result: WorktreeEntry[] = [];
+  for (const e of entries) {
+    if (alreadyPaths.has(e.path)) continue;
+    if (e.branch === null || !isAutonomousWorktreeBranch(e.branch)) continue;
+    const sha = headShaOf(e.path);
+    if (sha === null) continue;
+    if (hasOpenPr(e.branch)) continue;
+    if (!isTrainClosedUnit(e.branch, sha)) continue;
+    result.push(e);
+  }
+  return result;
+}
+
 // ─── I/O real (fail-soft) ────────────────────────────────────────────────
 
 const GH_TIMEOUT_MS = 10_000;
@@ -743,6 +779,42 @@ export function checkBranchMergedViaGh(branch: string, cwd: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** #15809 — SHA do HEAD do worktree, ou `null` (diretório sumiu, git falhou, saída ilegível). */
+export function getWorktreeHeadShaSafe(path: string): string | null {
+  try {
+    if (!existsSync(path)) return null;
+    const r = spawnSync("git", ["rev-parse", "HEAD"], { cwd: path, encoding: "utf8", timeout: GH_TIMEOUT_MS });
+    if (r.status !== 0) return null;
+    const sha = (r.stdout ?? "").trim();
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #15809 — `checkTrainClosedUnit` com `gh`/`git` reais. A conta do trem (autora do comentário-marcador)
+ * é a autenticada no `gh`, lida uma vez; sem ela a categoria inteira fica desligada (fail-closed).
+ */
+export function makeTrainClosedUnitChecker(cwd: string): (branch: string, headSha: string) => boolean {
+  const runner = {
+    exec(cmd: string, args: string[]) {
+      const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+      return { ok: r.status === 0, stdout: r.stdout ?? "", stderr: r.stderr ?? r.error?.message ?? "" };
+    },
+  };
+  let authors: string[] | null | undefined;
+  return (branch, headSha) => {
+    if (authors === undefined) {
+      const me = runner.exec("gh", ["api", "user", "--jq", ".login"]);
+      const login = me.ok ? me.stdout.trim() : "";
+      authors = login ? [login] : null;
+    }
+    if (authors === null) return false;
+    return checkTrainClosedUnit(runner, branch, headSha, authors).ok;
+  };
 }
 
 /** #13283 — teto de branches remotas conferidas por worktree (cada uma custa um `gh`). */
@@ -1397,6 +1469,10 @@ export function runMainWithCheckers(
     /** #13283 — opcional: branches remotas que contêm o HEAD do worktree.
      *  Sem ele, o seletor de merge pela branch remota fica desligado. */
     remoteBranchesContainingHead?: (path: string) => string[];
+    /** #15809 — opcionais: sem os dois, o seletor de unidade fechada pelo trem
+     *  fica desligado (comportamento anterior). `main()` passa os reais. */
+    headSha?: (path: string) => string | null;
+    isTrainClosedUnit?: (branch: string, headSha: string) => boolean;
     nowMs?: number;
     /** #12457 — relógio para medir o tempo de cada remoção e o total da
      *  varredura. Injetável só para teste; default `Date.now`. */
@@ -1615,12 +1691,24 @@ export function runMainWithCheckers(
             { includeOpenPr: reclaimOpenPr, autonomousOnly: !reclaimOpenPr },
           )
         : [];
+    // #15809: unidade que o trem fechou e cuja branch remota ele apagou (#15729) — ver
+    // docblock de `selectTrainClosedForRemoval`.
+    const trainClosedRemoval =
+      checkers.headSha && checkers.isTrainClosedUnit
+        ? selectTrainClosedForRemoval(
+            candidates,
+            [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval],
+            checkers.headSha,
+            checkers.isTrainClosedUnit,
+            checkers.hasOpenPr,
+          )
+        : [];
     // #7304: último filtro, depois de toda a elegibilidade por histórico —
     // worktree com trabalho não-commitado nunca é removido, mesmo com branch
     // mergeada, mesmo órfão+stale, mesmo abandonado, mesmo já enviado
     // (#11446). Ver docblock de `filterOutDirtyWorktrees`.
     const { kept: toRemove, skipped: dirtySkipped } = filterOutDirtyWorktrees(
-      [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval],
+      [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval, ...trainClosedRemoval],
       checkers.isWorktreeDirty,
     );
 
@@ -1632,7 +1720,8 @@ export function runMainWithCheckers(
         `${orphanedStaleRemoval.length} órfão(s) parado(s) há mais de 7 dias (#5418), ` +
         `${abandonedRemoval.length} abandonado(s) — issue fechada há mais de 14 dias (#7650), ` +
         `${pushedCleanRemoval.length} já enviado(s) — HEAD no remoto, parado há 3h ou mais` +
-        `${reclaimOpenPr ? ", incluindo PR aberta e qualquer branch" : ", só worktree-agent-*/overnight/* (#11458)"} (#11446).`,
+        `${reclaimOpenPr ? ", incluindo PR aberta e qualquer branch" : ", só worktree-agent-*/overnight/* (#11458)"} (#11446), ` +
+        `${trainClosedRemoval.length} unidade(s) fechada(s) pelo trem, HEAD == head da PR (#15809).`,
     );
 
     if (mergedOpenPrSkipped.skipped.length > 0) {
@@ -1672,7 +1761,9 @@ export function runMainWithCheckers(
             ? "órfão + stale (#5418)"
             : abandonedRemoval.includes(entry)
               ? "abandonado + issue fechada (#7650)"
-              : "já enviado + parado há 3h (#11446)";
+              : trainClosedRemoval.includes(entry)
+                ? "unidade fechada pelo trem de merge (#15809)"
+                : "já enviado + parado há 3h (#11446)";
       if (dryRun) {
         console.log(`[cleanup-merged-worktrees] (dry-run) removeria: ${entry.path} (branch ${entry.branch}, motivo: ${reason})`);
         continue;
@@ -1779,6 +1870,8 @@ export function buildRealCheckers(repoRoot: string): Parameters<typeof runMainWi
     isHeadOnRemote: (path) => isHeadOnRemoteSafe(path),
     lastActivityMs: (path) => getWorktreeLastActivityMsSafe(path),
     remoteBranchesContainingHead: (path) => remoteBranchesContainingHeadSafe(path),
+    headSha: (path) => getWorktreeHeadShaSafe(path), // #15809
+    isTrainClosedUnit: makeTrainClosedUnitChecker(repoRoot), // #15809
     isMerged: (branch) => checkBranchMergedViaGh(branch, repoRoot),
     hasOpenPr: (branch) => checkBranchHasOpenPrViaGh(branch, repoRoot),
     branchExistsLocally: (branch) => checkBranchExistsLocally(branch, repoRoot),
