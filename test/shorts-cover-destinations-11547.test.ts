@@ -110,14 +110,21 @@ function mp4(seconds: number): Buffer {
   return Buffer.concat([Buffer.from([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), Buffer.from([0, 0, 0, 116, 0x6d, 0x6f, 0x6f, 0x76]), mvhd]);
 }
 
+const READY = [{ video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }];
+const AUTO = { id: "auto", is_preferred: true };
+const isThumbPost = (c: { url: string; form: Record<string, unknown> | null }) => c.url.endsWith("/thumbnails") && !!c.form?.source;
+
 describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", () => {
-  it("Reels (≤90 s): source + is_preferred=true, registro cover ok", async () => {
-    const { deps, calls } = fakeGraph([{ video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, { id: "cover1" }, { data: [{ id: "cover1", is_preferred: true }] }]);
+  it("Reels (≤90 s): lê antes, POST {success:true} (formato real), relê; registro cover ok com 1 POST", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { success: true }, { data: [{ ...AUTO, is_preferred: false }, { id: "cover1", is_preferred: true }] }]);
     const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
-    const thumb = calls[4];
+    assert.match(calls[4].url, /\/v25\.0\/v1\/thumbnails\?/);
+    assert.equal(calls[4].form, null, "a leitura anterior é GET");
+    const thumb = calls[5];
     assert.match(thumb.url, /\/v25\.0\/v1\/thumbnails$/);
     assert.equal(thumb.form?.is_preferred, "true");
     assert.ok(thumb.form?.source instanceof Blob);
+    assert.equal(calls.filter(isThumbPost).length, 1);
     assert.deepEqual(out.entry.cover, { method: "thumbnail_upload", ok: true });
     assert.equal(out.entry.status, "published");
   });
@@ -129,70 +136,86 @@ describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", (
       { start_offset: String(big.length), end_offset: String(big.length) },
       { success: true },
       { status: { video_status: "ready" } },
-      { id: "cover2" },
+      { data: [] },
+      { success: true },
       { data: [{ id: "cover2", is_preferred: true }] },
     ]);
     const out = await publishFacebookReel(deps, page, "v25.0", big, "legenda", null, JPEG);
-    assert.match(calls[4].url, /\/v2\/thumbnails$/);
+    assert.match(calls[5].url, /\/v2\/thumbnails$/);
     assert.equal(out.entry.cover?.ok, true);
   });
 
-  it("falha da capa (HTTP 400 ou rede) NÃO derruba o vídeo: registra ok=false + aviso", async () => {
-    for (const fail of [{ __http: 400, error: { message: "bad image" } }, new Error("ECONNRESET")]) {
-      const { deps } = fakeGraph([{ video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, fail]);
+  it("resposta com id também serve, mas só vale a preferida com esse id", async () => {
+    const { deps } = fakeGraph([...READY, { data: [AUTO] }, { success: true, id: "mine" }, { data: [AUTO, { id: "other", is_preferred: true }] }, { data: [AUTO, { id: "other", is_preferred: true }] }, { data: [{ id: "mine", is_preferred: true }] }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, true);
+  });
+
+  it("#15737 (caso real): POST success:true mas releitura sem NOVA preferida → falha registrada, vídeo preservado", async () => {
+    // Só a miniatura automática segue preferida: o código antigo marcava ok com o success:true.
+    const { deps, calls } = fakeGraph([
+      ...READY, { data: [AUTO] },
+      ...Array.from({ length: 3 }, () => [{ success: true }, { data: [AUTO] }, { data: [AUTO] }, { data: [AUTO] }]).flat(),
+    ]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.id, "v1");
+    assert.equal(out.entry.status, "published");
+    assert.equal(out.entry.cover?.ok, false);
+    assert.match(out.entry.cover?.error ?? "", /nenhuma capa nova/);
+    assert.match(out.warnings?.join(" ") ?? "", /capa não aplicada/);
+    assert.equal(calls.filter(isThumbPost).length, 3);
+    assert.equal(calls.filter(c => c.form?.upload_phase === "start").length, 1, "vídeo não é reenviado");
+  });
+
+  it("persistência assíncrona: nova preferida só aparece na 2ª releitura → 1 POST", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { success: true }, { data: [AUTO] }, { data: [AUTO, { id: "late", is_preferred: true }] }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, true);
+    assert.equal(calls.filter(isThumbPost).length, 1);
+  });
+
+  it("falha de transporte e 5xx repetem o POST; a 2ª tentativa confirma", async () => {
+    for (const fail of [new Error("ECONNRESET"), { __http: 503, error: { message: "unavailable" } }]) {
+      const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, fail, { success: true }, { data: [{ id: "new", is_preferred: true }] }]);
       const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
-      assert.equal(out.entry.id, "v1");
-      assert.equal(out.entry.cover?.ok, false);
-      assert.match(out.entry.cover?.error ?? "", /thumbnails/);
-      assert.match((out.warnings ?? []).join("\n"), /capa não aplicada/);
+      assert.equal(out.entry.cover?.ok, true);
+      assert.equal(calls.filter(isThumbPost).length, 2);
     }
   });
 
-  it("#15737: diária confirma, vjpixel só persiste na segunda tentativa; não republica vídeo", async () => {
+  it("4xx definitivo no POST: 1 chamada só, sem repetir 3x; vídeo preservado", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { __http: 400, error: { message: "bad image", code: 100 } }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.id, "v1");
+    assert.equal(out.entry.cover?.ok, false);
+    assert.match(out.entry.cover?.error ?? "", /thumbnails/);
+    assert.match((out.warnings ?? []).join("\n"), /capa não aplicada/);
+    assert.equal(calls.filter(isThumbPost).length, 1);
+  });
+
+  it("token inválido (190) na releitura interrompe sem novo POST", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { success: true }, { __http: 400, error: { message: "token", code: 190 } }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, false);
+    assert.equal(calls.filter(isThumbPost).length, 1);
+  });
+
+  it("leitura anterior falha (5xx): não posta cego, repete e depois confirma", async () => {
+    const { deps, calls } = fakeGraph([...READY, { __http: 503, error: { message: "x" } }, { data: [AUTO] }, { success: true }, { data: [{ id: "new", is_preferred: true }] }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, true);
+    assert.equal(calls.filter(isThumbPost).length, 1);
+  });
+
+  it("diária e vjpixel usam a própria Página nas leituras", async () => {
     for (const slug of ["diaria", "vjpixel"]) {
-      const firstRead = { data: [{ id: "automatic", is_preferred: true }, { id: "custom", is_preferred: false }] };
-      const verified = { data: [{ id: "custom", is_preferred: true }] };
       const { deps, calls } = fakeGraph([
         { video_id: slug }, { success: true }, { success: true }, { status: { video_status: "ready" } },
-        { id: "custom" }, slug === "diaria" ? verified : firstRead,
-        ...(slug === "vjpixel" ? [{ id: "custom" }, verified] : []),
+        { data: [AUTO] }, { success: true }, { data: [{ id: "custom", is_preferred: true }] },
       ]);
       const out = await publishFacebookReel(deps, { ...page, slug }, "v25.0", mp4(60), "legenda", null, JPEG);
       assert.equal(out.entry.cover?.ok, true);
-      assert.equal(calls.filter(c => c.form?.source).length, slug === "diaria" ? 1 : 2);
-      assert.equal(calls.filter(c => c.form?.upload_phase === "start").length, 1);
       assert.ok(calls.filter(c => c.url.includes("/thumbnails?")).every(c => c.url.includes(`/${slug}/thumbnails?`)));
-    }
-  });
-
-  it("#15737: POST aceito sem persistência esgota retries e preserva ID + aviso de falha", async () => {
-    for (const result of [{ data: [] }, { data: [{ id: "other", is_preferred: true }] }, { data: [{ id: "custom", is_preferred: false }] }]) {
-      const { deps, calls } = fakeGraph([
-        { video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } },
-        ...Array.from({ length: 3 }, () => [{ id: "custom" }, result]).flat(),
-      ]);
-      const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
-      assert.equal(out.entry.id, "v1");
-      assert.equal(out.entry.cover?.ok, false);
-      assert.match(out.entry.cover?.error ?? "", /não persistiu/);
-      assert.match(out.warnings?.join(" ") ?? "", /capa não aplicada/);
-      assert.equal(calls.filter(c => c.form?.source).length, 3);
-    }
-  });
-
-  it("#15737: resposta sem ID e erro de releitura nunca comprovam capa", async () => {
-    for (const attempts of [
-      [{ success: true }, { success: true }, { success: true }],
-      ...[{ __http: 503, error: { message: "unavailable" } }, new Error("ECONNRESET")].map(failure =>
-        Array.from({ length: 3 }, () => [{ id: "custom" }, failure]).flat()),
-    ]) {
-      const { deps } = fakeGraph([
-        { video_id: "v1" }, { success: true }, { success: true }, { status: { video_status: "ready" } }, ...attempts,
-      ]);
-      const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
-      assert.equal(out.entry.id, "v1");
-      assert.equal(out.entry.cover?.ok, false);
-      assert.ok(out.warnings?.length);
     }
   });
 

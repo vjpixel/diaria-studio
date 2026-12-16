@@ -74,8 +74,8 @@ export async function graphPost(deps: GraphDeps, path: string, params: Record<st
   return json;
 }
 
-export async function graphGet(deps: GraphDeps, path: string, params: Record<string, string>, apiVersion: string): Promise<any> {
-  const res = await deps.fetch(`${GRAPH}/${apiVersion}/${path}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS) });
+export async function graphGet(deps: GraphDeps, path: string, params: Record<string, string>, apiVersion: string, timeoutMs = GRAPH_REQUEST_TIMEOUT_MS): Promise<any> {
+  const res = await deps.fetch(`${GRAPH}/${apiVersion}/${path}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(timeoutMs) });
   const json = await readJson(res);
   if (!res.ok || json.error) throw graphError("GET", path, res, json);
   return json;
@@ -231,12 +231,40 @@ export async function uploadFacebookVideoResumable(
   return videoId;
 }
 
+/** #15737: timeout do GET de releitura da capa (menor que o do POST: o pior caso do passo fica contido). */
+const THUMBNAIL_READ_TIMEOUT_MS = 20_000;
+const THUMBNAIL_POST_ATTEMPTS = 3;
+const THUMBNAIL_READ_ATTEMPTS = 3;
+const THUMBNAIL_READ_WAIT_MS = 2_000;
+
+/** Falha que repetir pode resolver: transporte (não é GraphResponseError), 5xx, 408 ou 429. 4xx definitivo não. */
+function isRetryableThumbnailError(e: unknown): boolean {
+  if (!(e instanceof GraphResponseError)) return true;
+  return e.status >= 500 || e.status === 408 || e.status === 429;
+}
+
+/** Lê `GET /{video}/thumbnails?fields=id,is_preferred`; devolve só as entradas com `id` string. */
+async function readFacebookThumbnails(
+  deps: GraphDeps, videoId: string, token: string, apiVersion: string,
+): Promise<Array<{ id: string; is_preferred: boolean }>> {
+  const json = await graphGet(deps, `${videoId}/thumbnails`, { fields: "id,is_preferred", access_token: token }, apiVersion, THUMBNAIL_READ_TIMEOUT_MS);
+  if (!Array.isArray(json.data)) throw new Error(`GET ${videoId}/thumbnails: resposta sem a lista data`);
+  return json.data
+    .filter((t: any) => typeof t?.id === "string" && t.id)
+    .map((t: any) => ({ id: t.id as string, is_preferred: t.is_preferred === true }));
+}
+
 /**
  * #11547: capa do vídeo da Página — `POST /{video-id}/thumbnails` com o JPEG
  * (`source`) e `is_preferred=true`, o mesmo que o editor fez à mão na 261029
- * (HTTP 200 nas duas páginas). #15737: aceitar o POST não prova persistência.
- * Confere o ID enviado em is_preferred, repetindo apenas a capa no mesmo vídeo.
- * Preserva o registro do vídeo mesmo na falha para impedir upload duplicado.
+ * (HTTP 200 nas duas páginas). #15737: a Graph responde só `{ "success": true }`
+ * (sem `id`) e aceitar o POST não prova persistência. Lê as miniaturas ANTES,
+ * posta e relê (com espera curta, a persistência pode ser assíncrona): ok só
+ * se existir miniatura `is_preferred: true` que não estava na leitura anterior
+ * (ou cujo id veio na resposta, se vier). Repete o POST apenas em falha de
+ * transporte, 5xx/408/429 ou releitura sem a nova preferida após a espera;
+ * 4xx definitivo e token inválido (190) interrompem. Nunca lança; preserva o
+ * registro do vídeo mesmo na falha para impedir upload duplicado.
  */
 export async function setFacebookVideoThumbnail(
   deps: GraphDeps,
@@ -246,8 +274,12 @@ export async function setFacebookVideoThumbnail(
   jpeg: Buffer,
 ): Promise<ShortCoverRecord> {
   let error = "";
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  let before: Set<string> | null = null;
+  for (let attempt = 1; attempt <= THUMBNAIL_POST_ATTEMPTS; attempt++) {
+    let stop = false;
     try {
+      if (!before) before = new Set((await readFacebookThumbnails(deps, videoId, token, apiVersion)).map(t => t.id));
+      const known: Set<string> = before;
       const form = new FormData();
       form.append("access_token", token);
       form.append("is_preferred", "true");
@@ -257,20 +289,28 @@ export async function setFacebookVideoThumbnail(
       });
       const json = await readJson(res);
       if (!res.ok || json.error || json.success === false) throw graphError("POST", `${videoId}/thumbnails`, res, json);
-      if (typeof json.id !== "string" || !json.id) throw new Error(`POST ${videoId}/thumbnails sem ID da capa — persistência não comprovada`);
-      const after = await graphGet(deps, `${videoId}/thumbnails`, {
-        fields: "id,is_preferred", access_token: token,
-      }, apiVersion);
-      if (Array.isArray(after.data) && after.data.some((t: any) => t.id === json.id && t.is_preferred === true)) {
-        return { method: "thumbnail_upload", ok: true };
+      const postedId = typeof json.id === "string" && json.id ? json.id : null; // opcional: o contrato real não traz
+      error = `GET ${videoId}/thumbnails: nenhuma capa nova ficou como preferida`;
+      for (let read = 1; read <= THUMBNAIL_READ_ATTEMPTS; read++) {
+        await deps.sleep(THUMBNAIL_READ_WAIT_MS);
+        try {
+          const after = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+          if (after.some(t => t.is_preferred && (postedId ? t.id === postedId : !known.has(t.id)))) {
+            return { method: "thumbnail_upload", ok: true };
+          }
+        } catch (e) {
+          error = (e as Error).message;
+          if (!isRetryableThumbnailError(e)) { stop = true; break; }
+        }
       }
-      throw new Error(`GET ${videoId}/thumbnails: capa ${json.id} não persistiu como preferida`);
+      if (stop) { deps.log(`[aviso] capa do vídeo ${videoId}: ${error}`); break; }
     } catch (e) {
       error = (e as Error).message;
-      deps.log(`[aviso] capa do vídeo ${videoId}: ${error} (tentativa ${attempt}/3)`);
-      if (isGraphAuthError(e)) break;
+      if (isGraphAuthError(e) || !isRetryableThumbnailError(e)) stop = true;
     }
-    if (attempt < 3) await deps.sleep(5_000);
+    deps.log(`[aviso] capa do vídeo ${videoId}: ${error} (tentativa ${attempt}/${THUMBNAIL_POST_ATTEMPTS})`);
+    if (stop) break;
+    if (attempt < THUMBNAIL_POST_ATTEMPTS) await deps.sleep(5_000);
   }
   return { method: "thumbnail_upload", ok: false, error };
 }
