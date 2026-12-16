@@ -190,6 +190,17 @@ export function conversaRows(responses: readonly FormResponse[], filters: Conver
   return keep.sort((x, y) => (x.data < y.data ? 1 : x.data > y.data ? -1 : 0));
 }
 
+/** @pure (#15802) — retrato inteiro vencido: o `fetchedAt` mais recente fora do TTL de 8h; sem nenhum legível, vencido. */
+function isSnapshotStale(monthStatuses: Readonly<Record<string, BackerStatus & { fetchedAt?: string }>>, now: Date): boolean {
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const s of Object.values(monthStatuses)) {
+    const t = s.fetchedAt ? Date.parse(s.fetchedAt) : Number.NaN;
+    if (!Number.isNaN(t) && t > newest) newest = t;
+  }
+  if (newest === Number.NEGATIVE_INFINITY) return true;
+  return isCacheEntryStale({ isBacker: false, isPaidThisMonth: false, fetchedAt: new Date(newest).toISOString() }, now, CURRENT_MONTH_CACHE_TTL_HOURS);
+}
+
 /**
  * @pure (#15701) — apoiador ativo de um e-mail do formulário: junta TODOS os
  * e-mails do contato de `contacts.jsonl` que o contém (a pessoa pode apoiar
@@ -218,10 +229,18 @@ export function resolveApoio(
     }
   }
   let desatualizado = false;
+  let temEntrada = false;
   for (const e of all) {
     const s = monthStatuses[e];
-    if (s && isCacheEntryStale(s, now, CURRENT_MONTH_CACHE_TTL_HOURS)) desatualizado = true;
+    if (!s) continue;
+    temEntrada = true;
+    if (isCacheEntryStale(s, now, CURRENT_MONTH_CACHE_TTL_HOURS)) desatualizado = true;
   }
+  // #15802: sem entrada para nenhum e-mail do contato, quem fala é a idade do
+  // retrato inteiro (o `fetchedAt` mais recente). Retrato velho, ou sem nenhum
+  // `fetchedAt` legível, não prova que a pessoa não apoia (quem começou a
+  // apoiar depois do último sync não está lá).
+  if (!temEntrada && isSnapshotStale(monthStatuses, now)) desatualizado = true;
   if (desatualizado) return { apoiador_ativo: null, apoio_valor: null, apoio_email: "", apoio_desatualizado: true };
   return { apoiador_ativo: false, apoio_valor: null, apoio_email: "", apoio_desatualizado: false };
 }
