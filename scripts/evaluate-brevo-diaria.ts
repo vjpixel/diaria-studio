@@ -374,6 +374,7 @@ import { loadBeehiivConfig, beehiivApiBase } from "./lib/beehiiv-config.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { brevoGet, brevoPut } from "./lib/brevo-client.ts";
+import { syncTransactionalUnsubs, transactionalUnsubDeps } from "./sync-brevo-transactional-unsubs-to-kit.ts";
 import { eventTimestampMs, latestEventTime } from "./lib/brevo-stats.ts";
 import {
   buildDuplicateWindowEntry,
@@ -446,7 +447,8 @@ interface BrevoDiariaConfig {
   list_id: number | null;
 }
 interface PlatformConfig {
-  brevo_diaria?: BrevoDiariaConfig & { semanal?: unknown };
+  onboarding?: { sender_email?: string };
+  brevo_diaria?: BrevoDiariaConfig & { semanal?: unknown; sender_email?: string };
   /** #9835 — `kit.doiFormId`: designer form de DOI usado no reenvio.
    *  #9986 — `kit.doiResendFormId`: 2º designer form de DOI, usado só pra
    *  quem já respondeu 200 no `doiFormId` (ver `doiResendTargetForm`). */
@@ -3721,6 +3723,28 @@ export async function main(): Promise<number> {
     log(
       `detalhe das falhas:${result.failedContacts.map((f) => `${f.email} [${f.reason}]`).join(" | ")}`,
     );
+  }
+
+  // #15789: lista transacional é independente de emailBlacklisted e do store.
+  // Roda mesmo com inBrevo vazio; depois da avaliação para não reativar alguém
+  // que acabamos de cancelar. Falhas entram no exit parcial existente.
+  if (brevoApiKey && kitApiKey) {
+    try {
+      const sync = await syncTransactionalUnsubs({
+        push,
+        senders: [platformConfig.onboarding?.sender_email, brevoDiaria.sender_email]
+          .filter((sender): sender is string => typeof sender === "string" && sender.length > 0),
+        log,
+        deps: transactionalUnsubDeps(brevoApiKey, kitApiKey),
+      });
+      result.failed += sync.failed;
+    } catch {
+      result.failed++;
+      log("warn: leitura transacional Brevo→Kit indisponível (#15789); nenhuma sincronização aplicada.");
+    }
+  } else {
+    result.failed++;
+    log("warn: sincronização transacional Brevo→Kit pulada por falta de credencial (#15789).");
   }
 
   // Windows fix (#4651, mesma classe do #4638/#1401): tanto o branch
