@@ -348,10 +348,11 @@ export interface AvulsoState {
   publico: AvulsoPublico;
   kitBroadcastId?: number;
   brevoListId?: number;
+  /** true só depois de TODOS os lotes de `contacts/add` terem passado; ausente = recarregar (a Brevo ignora e-mail repetido). */
+  brevoListLoaded?: boolean;
   brevoCampaignId?: number;
-  /** Último horário agendado (UTC ISO), por canal. */
-  kitSendAt?: string | null;
-  brevoScheduledAt?: string | null;
+  /** Ids dos broadcasts de teste do Kit (um por `--teste`), para o editor achar e apagar antes do disparo. */
+  kitTestBroadcastIds?: number[];
 }
 
 export interface BrevoCampaignRead {
@@ -497,7 +498,6 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
   if (state.kitBroadcastId === undefined) {
     const created = await deps.kitCreateBroadcast(buildAvulsoKitBroadcastInput(input, filter, null));
     state.kitBroadcastId = created.id;
-    state.kitSendAt = null;
     deps.writeState(state);
     steps.push(`Kit: rascunho ${created.id} criado`);
   }
@@ -525,16 +525,20 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
   // 2. Brevo: lista própria sem quem o Kit cobre + campanha em rascunho.
   if (useBrevo && sender) {
     if (state.brevoListId === undefined) {
-      const listId = await deps.brevoCreateList(avulsoBrevoListName(input.slug));
-      state.brevoListId = listId;
+      state.brevoListId = await deps.brevoCreateList(avulsoBrevoListName(input.slug));
       deps.writeState(state);
-      for (const batch of chunkEmails(chosen.brevoEmails)) await deps.brevoAddContacts(listId, batch);
-      steps.push(`Brevo: lista ${listId} com ${chosen.brevoEmails.length} e-mails (${chosen.brevoExcluded.length} ficaram de fora: o Kit entrega)`);
+    }
+    // A lista pode ter nascido numa rodada que caiu no meio da carga: só `brevoListLoaded`
+    // prova que os contatos entraram. Recarregar é seguro (contacts/add ignora repetido).
+    if (!state.brevoListLoaded) {
+      for (const batch of chunkEmails(chosen.brevoEmails)) await deps.brevoAddContacts(state.brevoListId, batch);
+      state.brevoListLoaded = true;
+      deps.writeState(state);
+      steps.push(`Brevo: lista ${state.brevoListId} com ${chosen.brevoEmails.length} e-mails (${chosen.brevoExcluded.length} ficaram de fora: o Kit entrega)`);
     }
     if (state.brevoCampaignId === undefined) {
       const campaignId = await deps.brevoCreateCampaign(buildAvulsoBrevoCampaignInput(input, sender, state.brevoListId));
       state.brevoCampaignId = campaignId;
-      state.brevoScheduledAt = null;
       deps.writeState(state);
       steps.push(`Brevo: campanha ${campaignId} criada em rascunho`);
     }
@@ -555,6 +559,8 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
     const testInput = buildAvulsoKitBroadcastInput({ ...input, subject: `[TESTE] ${input.subject}` }, testFilter, testAt);
     testInput.description = `${buildAvulsoKitDescription(input.slug)} [TESTE]`;
     const testBroadcast = await deps.kitCreateBroadcast(testInput);
+    state.kitTestBroadcastIds = [...(state.kitTestBroadcastIds ?? []), testBroadcast.id];
+    deps.writeState(state);
     const re = await deps.kitGetBroadcast(testBroadcast.id);
     const f = verifyAvulsoKitFilter(re.subscriber_filter, testFilter);
     const sch = verifyKitBroadcastSchedule(re, testAt);
@@ -567,8 +573,6 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
   // 4. Agendamento: Kit com send_at reenviado + releitura; Brevo com PUT + releitura.
   if (opts.sendAtIso !== null) {
     const sched = await patchKitBroadcastKeepingSchedule(deps, kitId, {}, opts.sendAtIso, filter);
-    state.kitSendAt = opts.sendAtIso;
-    deps.writeState(state);
     warnings.push(...sched.warnings);
     steps.push(`Kit: broadcast ${kitId} agendado para ${opts.sendAtIso} e confirmado por releitura`);
     if (useBrevo && state.brevoCampaignId !== undefined) {
@@ -579,8 +583,6 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
           `[email-avulso] campanha Brevo ${state.brevoCampaignId}: releitura com status=${re.status}, scheduledAt=${re.scheduledAt ?? "null"} (esperado queued em ${opts.sendAtIso}).`,
         );
       }
-      state.brevoScheduledAt = opts.sendAtIso;
-      deps.writeState(state);
       steps.push(`Brevo: campanha ${state.brevoCampaignId} agendada e confirmada por releitura (queued)`);
     }
   }

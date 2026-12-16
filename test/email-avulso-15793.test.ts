@@ -254,6 +254,30 @@ describe("runAvulso", () => {
     assert.equal(calls.filter((c) => c === "kit.create" || c === "brevo.campaign").length, before);
   });
 
+  it("queda no meio da carga da Brevo: a próxima rodada completa a carga em vez de pular (#15797)", async () => {
+    let fail = true;
+    const base = makeDeps();
+    const { deps, calls, getState } = base;
+    const okAdd = deps.brevoAddContacts;
+    deps.brevoAddContacts = async (id, emails) => {
+      if (fail) throw new Error("429");
+      return okAdd(id, emails);
+    };
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true }, deps), /429/);
+    assert.equal(getState()?.brevoListId, 55);
+    assert.notEqual(getState()?.brevoListLoaded, true);
+    assert.equal(getState()?.brevoCampaignId, undefined, "campanha não sai para lista incompleta");
+    fail = false;
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.ok(calls.includes("brevo.add:dois@x.com,frio1@x.com,sobrevo@x.com"), "recarregou os contatos");
+    assert.equal(calls.filter((c) => c.startsWith("brevo.list:")).length, 1, "não criou outra lista");
+    assert.equal(getState()?.brevoListLoaded, true);
+    assert.equal(getState()?.brevoCampaignId, 9);
+    const addsBefore = calls.filter((c) => c.startsWith("brevo.add:")).length;
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    assert.equal(calls.filter((c) => c.startsWith("brevo.add:")).length, addsBefore, "carga concluída não repete");
+  });
+
   it("agendar exige --confirmo-total igual ao total do público", async () => {
     const { deps, calls } = makeDeps();
     const at = "2026-12-16T15:00:00.000Z";
@@ -280,13 +304,14 @@ describe("runAvulso", () => {
   });
 
   it("teste do Kit vai só para a tag de teste e exige e-mail explícito", async () => {
-    const { deps, calls, kitStore } = makeDeps();
+    const { deps, calls, kitStore, getState } = makeDeps();
     await assert.rejects(runAvulso(INPUT, { ...RUN, push: true, teste: true }, deps), AvulsoRefusal);
     const t = await runAvulso(INPUT, { ...RUN, push: true, teste: true, testeEmail: "e@x.com", nowMs: Date.parse("2026-12-15T12:00:00Z") }, deps);
     assert.ok(calls.includes("brevo.test:e@x.com"));
     const testBroadcast = [...kitStore.values()].find((b) => b.send_at === "2026-12-15T12:02:00.000Z");
     assert.deepEqual(testBroadcast?.subscriber_filter, [{ all: [{ type: "tag", ids: [7] }] }]);
     assert.match(t.steps.join("\n"), /só a tag diaria-test-email/);
+    assert.deepEqual(getState()?.kitTestBroadcastIds, [testBroadcast?.id], "id do broadcast de teste vai para o estado");
   });
 
   it("público do Kit vazio recusa no push em vez de cair na base inteira", async () => {
