@@ -31,8 +31,9 @@
  * ## Orçamento da Brevo (docs/brevo-rate-limits.md)
  *
  * 100 req/h por CONTA na família `/emailCampaigns`. Uma rodada completa gasta
- * no máximo `BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX` dessas (criar, teste, PUT de
- * agenda, GET de releitura). A lista e os contatos são `/contacts` (36.000 RPH).
+ * no máximo `BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX` dessas (criar ou atualizar, teste, PUT de
+ * agenda, GET de releitura) mais, quando a campanha já existia de uma rodada
+ * anterior, o PUT do texto atual e o GET que o confere (#15801). A lista e os contatos são `/contacts` (36.000 RPH).
  *
  * Tudo aqui é puro ou recebe as dependências por injeção (`AvulsoDeps`): os
  * testes nunca tocam Kit nem Brevo.
@@ -61,8 +62,12 @@ import { lintBrevoCampaignPayload, formatBrevoTemplateIssues } from "./brevo-tem
 /** Tag que tira o apoiador do piloto da diária (#15389); o segmento 599796 a exclui. */
 export const KIT_OPTOUT_DIARIA_TAG_NAME = "optout-diaria";
 
-/** Requisições `/emailCampaigns` de uma rodada completa: criar, sendTest, PUT agenda, GET. */
-export const BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX = 4;
+/**
+ * Requisições `/emailCampaigns` de uma rodada completa: a pior é a de campanha já
+ * existente (PUT do texto, GET que o confere, sendTest, PUT agenda, GET) = 5; a
+ * que cria gasta criar, sendTest, PUT agenda, GET = 4 (#15801).
+ */
+export const BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX = 5;
 
 export type AvulsoPublico = "todos" | "sem-frios";
 
@@ -276,6 +281,34 @@ export function buildAvulsoBrevoCampaignInput(input: AvulsoInput, sender: BrevoS
   };
 }
 
+/** Corpo do PUT que põe na campanha da Brevo o texto da rodada atual (#15801). */
+export function buildAvulsoBrevoContentUpdate(input: AvulsoInput): { subject: string; previewText: string; htmlContent: string } {
+  return { subject: input.subject, previewText: input.previewText, htmlContent: ensureBrevoUnsubscribe(input.bodyHtml) };
+}
+
+function normalizeHtmlForCompare(html: string): string {
+  return html.replace(/\r\n?/g, "\n").trim();
+}
+
+/**
+ * Pura — a releitura da campanha da Brevo traz o texto da rodada atual? Assunto,
+ * pré-cabeçalho e HTML; campo ausente na releitura conta como divergência (não
+ * dá para afirmar que o texto certo vai sair) (#15801).
+ */
+export function verifyBrevoCampaignContent(
+  reread: Pick<BrevoCampaignRead, "subject" | "previewText" | "htmlContent">,
+  expected: { subject: string; previewText: string; htmlContent: string },
+): Verification {
+  const bad: string[] = [];
+  if (reread.subject !== expected.subject) bad.push(`subject (${JSON.stringify(reread.subject ?? null)})`);
+  if (reread.previewText !== expected.previewText) bad.push(`previewText (${JSON.stringify(reread.previewText ?? null)})`);
+  if (reread.htmlContent === undefined || normalizeHtmlForCompare(reread.htmlContent) !== normalizeHtmlForCompare(expected.htmlContent)) {
+    bad.push("htmlContent");
+  }
+  if (bad.length > 0) return { ok: false, reason: `a releitura difere do texto da rodada em ${bad.join(", ")}.` };
+  return { ok: true, warnings: [] };
+}
+
 /** Pura — problemas de Template Language do payload da Brevo, antes de qualquer escrita (#14357). */
 export function lintAvulsoBrevoPayload(payload: Record<string, unknown>): string | null {
   const issues = lintBrevoCampaignPayload(payload);
@@ -358,6 +391,9 @@ export interface AvulsoState {
 export interface BrevoCampaignRead {
   status: string;
   scheduledAt?: string | null;
+  subject?: string;
+  previewText?: string;
+  htmlContent?: string;
 }
 
 export interface AvulsoDeps {
@@ -378,6 +414,8 @@ export interface AvulsoDeps {
   brevoAddContacts(listId: number, emails: string[]): Promise<void>;
   brevoCreateCampaign(payload: Record<string, unknown>): Promise<number>;
   brevoSendTest(campaignId: number, emailTo: string[]): Promise<void>;
+  /** PUT: troca assunto, pré-cabeçalho e HTML de uma campanha existente (#15801). */
+  brevoUpdateContent(campaignId: number, content: { subject: string; previewText: string; htmlContent: string }): Promise<void>;
   brevoSchedule(campaignId: number, scheduledAtIso: string): Promise<void>;
   brevoGetCampaign(campaignId: number): Promise<BrevoCampaignRead>;
   readState(slug: string): AvulsoState | null;
@@ -493,6 +531,13 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
   if (state.publico !== input.publico) {
     throw new AvulsoRefusal(`o estado de ${input.slug} foi criado com o público ${state.publico}; passe o mesmo ou use outro --slug.`, 5);
   }
+  // Agendar sem --brevo deixaria a campanha da Brevo em rascunho e confirmaria só o total do Kit (#15801).
+  if (opts.sendAtIso !== null && !useBrevo && state.brevoCampaignId !== undefined) {
+    throw new AvulsoRefusal(
+      `o estado de ${input.slug} tem a campanha Brevo ${state.brevoCampaignId}: agendar sem --brevo deixaria o Kit agendado e a Brevo em rascunho. Passe --brevo (com o --confirmo-total de Kit + Brevo) ou use outro --slug.`,
+      5,
+    );
+  }
 
   // 1. Kit: rascunho (ou o já criado), sempre com send_at conferido.
   if (state.kitBroadcastId === undefined) {
@@ -541,6 +586,17 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
       state.brevoCampaignId = campaignId;
       deps.writeState(state);
       steps.push(`Brevo: campanha ${campaignId} criada em rascunho`);
+    } else {
+      // Campanha de uma rodada anterior: o corpo pode ter sido corrigido desde então, e o Kit já
+      // recebeu o texto novo acima. Atualiza ANTES do teste e do agendamento e confere por
+      // releitura; divergência derruba a rodada (#15801).
+      const content = buildAvulsoBrevoContentUpdate(input);
+      await deps.brevoUpdateContent(state.brevoCampaignId, content);
+      const reread = await deps.brevoGetCampaign(state.brevoCampaignId);
+      const v = verifyBrevoCampaignContent(reread, content);
+      if (!v.ok) throw new Error(`[email-avulso] campanha Brevo ${state.brevoCampaignId}: ${v.reason}`);
+      warnings.push(...v.warnings);
+      steps.push(`Brevo: campanha ${state.brevoCampaignId} atualizada com o texto desta rodada e confirmada por releitura`);
     }
   }
 
