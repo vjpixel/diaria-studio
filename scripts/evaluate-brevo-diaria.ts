@@ -447,6 +447,7 @@ interface BrevoDiariaConfig {
   list_id: number | null;
 }
 interface PlatformConfig {
+  onboarding?: { sender_email?: string };
   brevo_diaria?: BrevoDiariaConfig & { semanal?: unknown; sender_email?: string };
   /** #9835 — `kit.doiFormId`: designer form de DOI usado no reenvio.
    *  #9986 — `kit.doiResendFormId`: 2º designer form de DOI, usado só pra
@@ -3731,7 +3732,8 @@ export async function main(): Promise<number> {
     try {
       const sync = await syncTransactionalUnsubs({
         push,
-        senders: ["oi@diar.ia.br", ...(brevoDiaria.sender_email ? [brevoDiaria.sender_email] : [])],
+        senders: [platformConfig.onboarding?.sender_email, brevoDiaria.sender_email]
+          .filter((sender): sender is string => typeof sender === "string" && sender.length > 0),
         log,
         deps: transactionalUnsubDeps(brevoApiKey, kitApiKey),
       });

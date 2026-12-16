@@ -102,6 +102,7 @@ describe("Brevo transacional → Kit (#15789)", () => {
     const main = source.slice(source.indexOf("export async function main()"));
     assert.match(main, /await syncTransactionalUnsubs\(\{\s*push,/);
     assert.match(main, /deps: transactionalUnsubDeps\(brevoApiKey, kitApiKey\)/);
+    assert.match(main, /senders: \[platformConfig.onboarding\?\.sender_email, brevoDiaria.sender_email\]/);
     assert.match(main, /result.failed \+= sync.failed/);
   });
 });
