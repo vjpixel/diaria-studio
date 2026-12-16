@@ -186,17 +186,47 @@ export function splitIntoChunks(text: string, maxChars = CLARICE_CHUNK_THRESHOLD
   return chunks;
 }
 
+/** Edição já aplicada, em coordenadas do texto ORIGINAL do chunk (#15810). */
+interface AppliedEdit {
+  origStart: number;
+  origEnd: number;
+  delta: number;
+}
+
 /**
  * Posição de `from` no texto atual quando o `offset` da sugestão o confirma (#15677),
- * senão `null`. O offset da Clarice é relativo ao texto do chunk enviado; depois de um
- * apply que mudou o tamanho antes dele, o trecho não bate e a sugestão segue pulada.
+ * senão `null`. O offset da Clarice é relativo ao texto ORIGINAL do chunk; as edições
+ * já aplicadas (`edits`) deslocam o texto atual, então o offset é traduzido somando o
+ * delta de cada edição que terminou antes dele (#15810). Edição que sobrepõe o trecho
+ * invalida o offset (null). O trecho na posição traduzida ainda precisa ser `from`.
  */
-function anchorByOffset(text: string, s: ClariceChunkSuggestion): number | null {
+function anchorByOffset(text: string, s: ClariceChunkSuggestion, edits: AppliedEdit[]): number | null {
   const { offset, from } = s;
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) return null;
   const length = typeof s.length === "number" ? s.length : from.length;
   if (length !== from.length) return null;
-  return text.slice(offset, offset + length) === from ? offset : null;
+  let shift = 0;
+  for (const e of edits) {
+    if (e.origEnd <= offset) shift += e.delta;
+    else if (e.origStart < offset + length) return null;
+  }
+  const pos = offset + shift;
+  return text.slice(pos, pos + length) === from ? pos : null;
+}
+
+/** Posição no texto atual → posição no texto original, desfazendo o deslocamento das edições anteriores. */
+function currentToOriginal(pos: number, edits: AppliedEdit[]): number {
+  let shift = 0;
+  for (const e of edits) {
+    if (e.origEnd + shift + e.delta <= pos) shift += e.delta;
+    else break;
+  }
+  return pos - shift;
+}
+
+function recordEdit(edits: AppliedEdit[], origStart: number, fromLen: number, toLen: number): void {
+  edits.push({ origStart, origEnd: origStart + fromLen, delta: toLen - fromLen });
+  edits.sort((a, b) => a.origStart - b.origStart);
 }
 
 /**
@@ -231,6 +261,7 @@ export function applyChunkSuggestions(
   const applied: ClariceChunkSuggestion[] = [];
   const skipped: Array<ClariceChunkSuggestion & { reason: string }> = [];
   let text = chunk.text;
+  const edits: AppliedEdit[] = [];
 
   for (const suggestion of suggestions) {
     const { from, to } = suggestion;
@@ -264,10 +295,11 @@ export function applyChunkSuggestions(
 
     if (count > 1) {
       // Âncora ambígua: o formato novo da Clarice manda `offset`/`length` (#15677).
-      // Só vale se o trecho do offset, no estado ATUAL do chunk, é o próprio `from`;
-      // senão (offset ausente, deslocado por apply anterior, ou fora do texto) pula.
-      const pos = anchorByOffset(text, suggestion);
+      // O offset é do texto ORIGINAL: traduzido pelo delta das edições já aplicadas (#15810)
+      // e só vale se o trecho ali é o próprio `from`; senão (ausente, sobreposto ou fora) pula.
+      const pos = anchorByOffset(text, suggestion, edits);
       if (pos !== null) {
+        recordEdit(edits, currentToOriginal(pos, edits), from.length, to.length);
         text = text.slice(0, pos) + to + text.slice(pos + from.length);
         applied.push(suggestion);
         continue;
@@ -280,6 +312,7 @@ export function applyChunkSuggestions(
 
     // Exatamente 1 ocorrência — substituição segura. Forma-função evita interpretação
     // de $ patterns em `to`.
+    recordEdit(edits, currentToOriginal(text.indexOf(from), edits), from.length, to.length);
     text = text.replace(from, () => to);
     applied.push(suggestion);
   }
