@@ -450,3 +450,75 @@ describe("applyChunkSuggestions com offset (#15677)", () => {
     assert.equal(result.text, "O menino viu o menino correr. O menino sorriu.");
   });
 });
+
+describe("applyChunkSuggestions: offset deslocado por apply anterior (#15810)", () => {
+  // "para a casa": o offset da crase (1 char) aponta o "a" isolado; a 1a sugestão
+  // insere ", " antes dele e desloca o texto, de modo que o offset bruto cairia no
+  // último "a" de "para".
+  const text = "Ele foi para a casa de Ana e a Maria.";
+  const chunk: TextChunk = { text, startOffset: 0 };
+  const crase = text.indexOf(" a casa") + 1;
+
+  it("1a sugestão muda o tamanho antes: crase cai na ocorrência certa", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "Ele foi", to: "Ele, então, foi" },
+        { from: "a", to: "à", offset: crase, length: 1 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, "Ele, então, foi para à casa de Ana e a Maria.");
+    assert.equal(result.applied.length, 2);
+  });
+
+  it("deslocamento negativo (palavra mais curta antes) também é corrigido", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "Ele foi", to: "Foi" },
+        { from: "a", to: "à", offset: crase, length: 1 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, "Foi para à casa de Ana e a Maria.");
+  });
+
+  it("sugestão única (sem offset) antes também entra na conta do deslocamento", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "casa de Ana", to: "casa grande de Ana" },
+        { from: "a", to: "à", offset: crase, length: 1 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, "Ele foi para à casa grande de Ana e a Maria.");
+  });
+
+  it("edição posterior ao offset não desloca", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "Maria", to: "Mariana" },
+        { from: "a", to: "à", offset: crase, length: 1 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, "Ele foi para à casa de Ana e a Mariana.");
+  });
+
+  it("edição que sobrepõe o trecho do offset: pula em vez de errar", () => {
+    const result = applyChunkSuggestions(
+      chunk,
+      [
+        { from: "para a casa", to: "pra casa" },
+        { from: "a", to: "à", offset: crase, length: 1 },
+      ],
+      () => {},
+    );
+    assert.equal(result.text, "Ele foi pra casa de Ana e a Maria.");
+    assert.equal(result.skipped.length, 1);
+  });
+});
+
