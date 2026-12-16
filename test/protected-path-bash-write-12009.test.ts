@@ -539,6 +539,56 @@ describe("script com caminho montado por concatenação (#15541)", () => {
   });
 });
 
+describe("script legível com escrita ofuscada, rodado de .claude/ (#15791)", () => {
+  // Furo residual da #15541: o script é lido, mas a escrita vem por acesso
+  // computado (`fs['writeFile'+'Sync']`) e o alvo por literal partido, sem que
+  // `codeWritesProtectedPath` reconheça nada.
+  const PROJ = "/home/u/diaria-studio";
+  const SCRATCH = "/tmp/claude-1000/proj/sess/scratchpad";
+  const OBF = "const fs = require('fs');\nfs['writeFile'+'Sync']('15503/.cl'+'aude/skills/diaria-develop/SKILL.md', 'x');\n";
+  const PLAIN_WRITE = "const fs = require('fs');\nfs.writeFileSync('out.txt', 'x');\n";
+  const EVAL = "eval(Buffer.from('ZnM=', 'base64').toString());\n";
+  const PYGETATTR = "import os\ngetattr(os, 'wri' + 'te')(1, b'x')\n";
+  const READER = "const fs = require('fs');\nconsole.log(fs.readFileSync('a.txt', 'utf8').length);\n";
+  const files: Record<string, string> = {
+    [`${SCRATCH}/cc.cjs`]: OBF,
+    [`${SCRATCH}/plain.cjs`]: PLAIN_WRITE,
+    [`${SCRATCH}/ev.cjs`]: EVAL,
+    [`${SCRATCH}/ga.py`]: PYGETATTR,
+    [`${SCRATCH}/reader.cjs`]: READER,
+    ["C:/Users/u/AppData/Local/Temp/cc.cjs"]: OBF,
+  };
+  const home = "/home/u";
+  const env = { TEMP: SCRATCH, TMPDIR: SCRATCH, HOME: home };
+  files[`${home}/cc.cjs`] = OBF;
+  const opts = { cwd: PROJ, projectDirs: [PROJ], readFile: (p: string) => files[p] ?? null, env };
+
+  it("a concatenação do review bloqueia de .claude/worktrees, por caminho literal", () => {
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/cc.cjs`, opts);
+    blocks(`cd ${PROJ}/.claude && node ${SCRATCH}/cc.cjs`, opts);
+    blocks(`cd .claude/worktrees && node /c/Users/u/AppData/Local/Temp/cc.cjs`, opts);
+  });
+  it("e pelo $TEMP, /tmp e ~", () => {
+    blocks(`cd .claude/worktrees && node "$TEMP/cc.cjs"`, opts);
+    blocks(`cd .claude/worktrees && node ~/cc.cjs`, opts);
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/cc.cjs`, { ...opts, platform: "win32" });
+  });
+  it("qualquer API de escrita ou ofuscação bloqueia, mesmo sem caminho protegido", () => {
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/plain.cjs`, opts);
+    blocks(`cd .claude/worktrees && node ${SCRATCH}/ev.cjs`, opts);
+    blocks(`cd .claude/worktrees && python3 ${SCRATCH}/ga.py`, opts);
+  });
+  it("sem falso positivo: script só de leitura, outro cwd e script do repo", () => {
+    passes(`cd .claude/worktrees && node ${SCRATCH}/reader.cjs`, opts);
+    // Fora de .claude/ o script solto legível sem caminho protegido segue livre (#15546).
+    passes(`node ${SCRATCH}/cc.cjs`, opts);
+    passes(`node ${SCRATCH}/plain.cjs`, opts);
+    passes(`node ${SCRATCH}/cc.cjs`, { ...opts, cwd: `${PROJ}/.claude/worktrees/agent-x` });
+    // Script versionado do repo, de .claude/worktrees (regressão da #15546).
+    passes(`cd .claude/worktrees && npx tsx ../../scripts/x.ts`, opts);
+  });
+});
+
 /** `git init` + `git add` (índice v2) em `dir`, sem commit (#15548). */
 function gitInitAdd(dir: string, files: string[]) {
   const git = (...a: string[]) => {

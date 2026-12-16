@@ -1117,6 +1117,25 @@ const WRITE_API_RES = [
   new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?<![\\w./-])(?:${SHELL_WRITE_CMDS})(?![\\w-])`),
 ];
 
+/**
+ * Ofuscação que esconde a API de escrita ou o alvo (#15791): acesso computado
+ * por concatenação (`fs['writeFile'+'Sync']`), `eval`/`new Function`,
+ * `String.fromCharCode`, base64, `getattr`/`__import__` do Python e `require`
+ * de módulo montado. Só pesa quando o script já roda de um cwd que alcança o
+ * `.claude/` de outro checkout; código legítimo raramente usa isso.
+ */
+const OBFUSCATED_CODE_RES = [
+  /\[\s*['"`][^'"`\]\n]*['"`]\s*\+/,
+  /\+\s*['"`][^'"`\]\n]*['"`]\s*\]\s*\(/,
+  /\beval\s*\(/,
+  /\bnew\s+Function\s*\(/,
+  /\bFunction\s*\(\s*['"`]/,
+  /\bString\.fromCharCode\b/,
+  /\batob\s*\(|\bbase64\b|\bb64decode\b/,
+  /\bgetattr\s*\(|\b__import__\s*\(/,
+  /\brequire\s*\(\s*[^'"`\s)][^)]*\)|\brequire\s*\(\s*['"`][^'"`)]*['"`]\s*\+/,
+];
+
 /** Código que cita caminho protegido e usa alguma API de escrita. */
 export function codeWritesProtectedPath(code, cwd = "") {
   if (typeof code !== "string" || code === "") return false;
@@ -1318,7 +1337,19 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
     }
     if (scriptFile && scriptFile !== "-") {
       const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
-      if (text) sources.push(text);
+      if (text) {
+        sources.push(text);
+        // #15791: script legível, de fora do projeto, rodado de um cwd que
+        // alcança o `.claude/` de outro checkout. O alvo é relativo ao cwd e
+        // pode vir ofuscado (`fs['writeFile'+'Sync']('15503/.cl'+'aude/...')`),
+        // sem caminho protegido literal nem API de escrita reconhecível:
+        // qualquer escrita ou ofuscação no código bloqueia. Script só de
+        // leitura segue livre; versionado do repo nunca chega aqui (`text`
+        // vem nulo quando o script é do projeto).
+        if (cwdReachesClaudeTree(cwd) && (WRITE_API_RES.some((re) => re.test(text)) || OBFUSCATED_CODE_RES.some((re) => re.test(text)))) {
+          return found({ kind: `${head} script com escrita rodado de dentro de .claude/`, path: cwd, source: INTERPRETER_CODE_SOURCE });
+        }
+      }
       // #15541: script fora do projeto que não deu para ler, rodado de um cwd
       // de onde caminho relativo alcança o `.claude/` dos worktrees (o próprio
       // `.claude/worktrees`, ou `.claude/`), ou de cwd já protegido. O código
