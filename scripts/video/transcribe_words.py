@@ -186,7 +186,7 @@ def cuda_usable(model_name: str):
             encoding="utf-8",
             errors="replace",
             timeout=PROBE_TIMEOUT_S,
-            # O filho escreve o stderr na codepage do console no Windows; sem isto o
+            # O filho escreve o stderr (pipe) na codepage ANSI do Windows; sem isto o
             # decode utf-8 acima troca os acentos do [aviso] no motivo (#15778).
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
