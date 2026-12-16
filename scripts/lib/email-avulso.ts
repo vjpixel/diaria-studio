@@ -1,0 +1,604 @@
+/**
+ * scripts/lib/email-avulso.ts (#15793)
+ *
+ * Miolo do e-mail AVULSO aos assinantes (convite, aviso): um assunto, um corpo,
+ * um público e um horário, entregue pelo Kit (broadcast `public: false`) e,
+ * opcionalmente, pela Brevo (quem só recebe por lá, lista `brevo_diaria`).
+ * Antes disto o e-mail da aula "Delegue ao Claude" (15/12/2026) saiu de dois
+ * scripts escritos na hora, fora do repo e sem teste.
+ *
+ * ## Premissas (declaradas no corpo da PR #15793)
+ *
+ * 1. **Dry-run por padrão.** Nada é escrito sem `--push`. O dry-run só LÊ.
+ * 2. **O público aparece em números COM e SEM frios**, antes de qualquer
+ *    escrita. "Assinantes ativos" tem dois sentidos: no caso real o segmento da
+ *    diária dava 799 e todos os ativos, 1.192, com 393 `frio`. O agendamento
+ *    exige `--confirmo-total N` igual ao total do público escolhido, para o
+ *    editor ter visto o número.
+ * 3. **Quem está nos dois canais recebe uma vez só**, pelo Kit. A Brevo ganha
+ *    uma lista própria do envio (`avulso-{slug}`) com os e-mails da lista da
+ *    diária MENOS os que o Kit vai entregar (`computeKitActiveExclusions`,
+ *    sondas do editor isentas de propósito).
+ * 4. **No Kit, todo PATCH reenvia `send_at` e relê.** Um PATCH sem `send_at`
+ *    zerou o agendamento ao vivo (15/12/2026). `patchKitBroadcastKeepingSchedule`
+ *    é o único caminho de escrita sobre um broadcast existente.
+ * 5. **`description` com prefixo registrado** em `shared/kit-extra-send.ts`
+ *    (`KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX`), senão o `hub-sources.ts` acusa
+ *    "sem slug resolvível" depois do envio (classe de #15079/#15087).
+ * 6. **`recipients` do `/stats` não é prova** de público (segue no número antigo
+ *    depois de descadastros); vira aviso de divergência, nunca falha.
+ *
+ * ## Orçamento da Brevo (docs/brevo-rate-limits.md)
+ *
+ * 100 req/h por CONTA na família `/emailCampaigns`. Uma rodada completa gasta
+ * no máximo `BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX` dessas (criar, teste, PUT de
+ * agenda, GET de releitura). A lista e os contatos são `/contacts` (36.000 RPH).
+ *
+ * Tudo aqui é puro ou recebe as dependências por injeção (`AvulsoDeps`): os
+ * testes nunca tocam Kit nem Brevo.
+ */
+
+import { EDITOR_SEED_EMAILS } from "./editor-copy.ts";
+import { computeKitActiveExclusions } from "./brevo-kit-active-exclusion.ts";
+import { normalizeEmail } from "./brevo-diaria-store.ts";
+import { KIT_FRIO_TAG_NAME, KIT_SUPRIMIDO_TAG_NAME } from "./kit-frio.ts";
+import { KIT_ENVIO_BREVO_TAG_NAME, verifyDiariaAudienceFilter } from "./kit-diaria-audience.ts";
+import {
+  buildAllSubscribersFilter,
+  buildSegmentFilter,
+  buildTagFilter,
+  KIT_TEST_SEND_TAG_NAME,
+  type AllSubscribersFilter,
+  type CreateBroadcastInput,
+  type KitAudienceFilter,
+  type KitSubscriberFilter,
+  type UpdateBroadcastInput,
+} from "./kit-broadcasts.ts";
+import type { KitBroadcastDetail, KitBroadcastStats } from "./kit-client.ts";
+import { KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX } from "./shared/kit-extra-send.ts";
+import { lintBrevoCampaignPayload, formatBrevoTemplateIssues } from "./brevo-template-lint.ts";
+
+/** Tag que tira o apoiador do piloto da diária (#15389); o segmento 599796 a exclui. */
+export const KIT_OPTOUT_DIARIA_TAG_NAME = "optout-diaria";
+
+/** Requisições `/emailCampaigns` de uma rodada completa: criar, sendTest, PUT agenda, GET. */
+export const BREVO_AVULSO_CAMPAIGN_REQUESTS_MAX = 4;
+
+export type AvulsoPublico = "todos" | "sem-frios";
+
+export const AVULSO_PUBLICOS: readonly AvulsoPublico[] = ["todos", "sem-frios"];
+
+/**
+ * Tags cujo portador NÃO recebe pelo Kit em cada público. `sem-frios` espelha o
+ * segmento da diária (599796: ativos sem `envio-brevo`, `frio`, `suprimido` e
+ * `optout-diaria`), cuja membresia a API não lista; é uma aproximação local
+ * para contar e para decidir quem a Brevo cobre.
+ */
+export const AVULSO_KIT_EXCLUDED_TAGS: Record<AvulsoPublico, readonly string[]> = {
+  todos: [],
+  "sem-frios": [KIT_FRIO_TAG_NAME, KIT_SUPRIMIDO_TAG_NAME, KIT_ENVIO_BREVO_TAG_NAME, KIT_OPTOUT_DIARIA_TAG_NAME],
+};
+
+// ---------------------------------------------------------------------------
+// Entrada
+// ---------------------------------------------------------------------------
+
+export interface AvulsoInput {
+  /** Identificador curto do envio (minúsculas, dígitos, hífen). Vai na `description` e no nome da lista Brevo. */
+  slug: string;
+  subject: string;
+  previewText: string;
+  /** HTML do corpo (o mesmo vai para o Kit e para a Brevo). */
+  bodyHtml: string;
+  publico: AvulsoPublico;
+}
+
+export function isValidAvulsoSlug(slug: string): boolean {
+  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 48;
+}
+
+export function validateAvulsoInput(input: AvulsoInput): string[] {
+  const errs: string[] = [];
+  if (!isValidAvulsoSlug(input.slug)) errs.push(`slug inválido (${JSON.stringify(input.slug)}): use minúsculas, dígitos e hífen, até 48 caracteres.`);
+  if (!input.subject.trim()) errs.push("assunto vazio.");
+  // Limite do assunto do e-mail (CLAUDE.md, destaques do D1): 70 caracteres.
+  if (input.subject.length > 70) errs.push(`assunto com ${input.subject.length} caracteres (máx. 70).`);
+  if (!input.previewText.trim()) errs.push("pré-cabeçalho vazio.");
+  if (!input.bodyHtml.trim()) errs.push("corpo vazio.");
+  if (!AVULSO_PUBLICOS.includes(input.publico)) errs.push(`público inválido (${JSON.stringify(input.publico)}): use ${AVULSO_PUBLICOS.join(" ou ")}.`);
+  return errs;
+}
+
+const BRT_OFFSET = "-03:00";
+
+/**
+ * Pura — horário do envio como instante UTC ISO. Aceita ISO com offset
+ * (`2026-12-16T12:00:00-03:00`, `...Z`) ou `AAAA-MM-DDTHH:mm` sem offset, lido
+ * em BRT (UTC-3, sem horário de verão desde 2019). Recusa inválido e passado.
+ */
+export function parseAvulsoSendAt(raw: string, now: Date = new Date()): { ok: true; iso: string } | { ok: false; reason: string } {
+  const trimmed = raw.trim();
+  const hasOffset = /(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed);
+  const shaped = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?/.test(trimmed);
+  if (!shaped) return { ok: false, reason: `horário ${JSON.stringify(raw)} fora do formato AAAA-MM-DDTHH:mm (BRT) ou ISO com offset.` };
+  const withOffset = hasOffset ? trimmed : `${trimmed.length === 16 ? `${trimmed}:00` : trimmed}${BRT_OFFSET}`;
+  const ms = Date.parse(withOffset);
+  if (Number.isNaN(ms)) return { ok: false, reason: `horário ${JSON.stringify(raw)} não é uma data válida.` };
+  if (ms <= now.getTime()) return { ok: false, reason: `horário ${new Date(ms).toISOString()} já passou.` };
+  return { ok: true, iso: new Date(ms).toISOString() };
+}
+
+/** Pura — dois timestamps ISO são o MESMO instante? (a Brevo devolve no offset da conta, #5851.) */
+export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  return !Number.isNaN(x) && !Number.isNaN(y) && x === y;
+}
+
+// ---------------------------------------------------------------------------
+// Público
+// ---------------------------------------------------------------------------
+
+export interface KitActiveSubscriber {
+  email: string;
+  /** Nomes das tags do assinante. */
+  tags: readonly string[];
+}
+
+export interface AudienceModeCounts {
+  kit: number;
+  brevo: number;
+  total: number;
+  /** E-mails que o Kit entrega neste público (normalizados). */
+  kitEmails: string[];
+  /** E-mails da lista da Brevo que ficam de fora porque o Kit já entrega. */
+  brevoExcluded: string[];
+  /** E-mails que a Brevo entrega neste público (normalizados, sem os que o Kit cobre). */
+  brevoEmails: string[];
+}
+
+export interface AudiencePreview {
+  /** Ativos no Kit, todos os públicos. */
+  kitAtivos: number;
+  /** Ativos com `frio` ou `suprimido`. */
+  kitFrios: number;
+  brevoLista: number;
+  todos: AudienceModeCounts;
+  semFrios: AudienceModeCounts;
+}
+
+function kitEmailsFor(kitActive: readonly KitActiveSubscriber[], publico: AvulsoPublico): string[] {
+  const excluded = new Set(AVULSO_KIT_EXCLUDED_TAGS[publico]);
+  const out = new Set<string>();
+  for (const s of kitActive) {
+    if (s.tags.some((t) => excluded.has(t))) continue;
+    out.add(normalizeEmail(s.email));
+  }
+  return [...out].sort();
+}
+
+function countsFor(
+  kitActive: readonly KitActiveSubscriber[],
+  brevoListEmails: readonly string[],
+  publico: AvulsoPublico,
+  seedEmails: readonly string[],
+): AudienceModeCounts {
+  const kitEmails = kitEmailsFor(kitActive, publico);
+  const brevoExcluded = computeKitActiveExclusions({ brevoListEmails, kitActiveEmails: kitEmails, seedEmails });
+  const excludedSet = new Set(brevoExcluded);
+  const brevoEmails = [...new Set(brevoListEmails.map(normalizeEmail))].filter((e) => !excludedSet.has(e)).sort();
+  // Sonda do editor nas duas pontas de propósito: conta nas duas, e o total é a
+  // soma de ENTREGAS, não de pessoas distintas.
+  return { kit: kitEmails.length, brevo: brevoEmails.length, total: kitEmails.length + brevoEmails.length, kitEmails, brevoExcluded, brevoEmails };
+}
+
+/** Pura — números do público COM e SEM frios, mais a exclusão entre canais. */
+export function computeAudiencePreview(
+  kitActive: readonly KitActiveSubscriber[],
+  brevoListEmails: readonly string[],
+  seedEmails: readonly string[] = EDITOR_SEED_EMAILS,
+): AudiencePreview {
+  const frios = kitActive.filter((s) => s.tags.includes(KIT_FRIO_TAG_NAME) || s.tags.includes(KIT_SUPRIMIDO_TAG_NAME)).length;
+  return {
+    kitAtivos: kitActive.length,
+    kitFrios: frios,
+    brevoLista: new Set(brevoListEmails.map(normalizeEmail)).size,
+    todos: countsFor(kitActive, brevoListEmails, "todos", seedEmails),
+    semFrios: countsFor(kitActive, brevoListEmails, "sem-frios", seedEmails),
+  };
+}
+
+export function countsOf(preview: AudiencePreview, publico: AvulsoPublico): AudienceModeCounts {
+  return publico === "todos" ? preview.todos : preview.semFrios;
+}
+
+/** Pura — as linhas do quadro de público mostrado antes de qualquer escrita. */
+export function formatAudienceTable(p: AudiencePreview): string[] {
+  const row = (nome: string, c: AudienceModeCounts) =>
+    `  ${nome.padEnd(10)} Kit ${String(c.kit).padStart(5)} + Brevo ${String(c.brevo).padStart(5)} = ${String(c.total).padStart(5)}` +
+    `  (${c.brevoExcluded.length} da lista Brevo já cobertos pelo Kit)`;
+  return [
+    `Kit: ${p.kitAtivos} ativos, ${p.kitFrios} com tag ${KIT_FRIO_TAG_NAME}/${KIT_SUPRIMIDO_TAG_NAME}. Lista Brevo: ${p.brevoLista}.`,
+    row("COM frios", p.todos),
+    row("SEM frios", p.semFrios),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Payloads
+// ---------------------------------------------------------------------------
+
+/** `description` do broadcast Kit: prefixo registrado + slug. */
+export function buildAvulsoKitDescription(slug: string): string {
+  return `${KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX}${slug}`;
+}
+
+export function buildAvulsoKitBroadcastInput(
+  input: AvulsoInput,
+  filter: KitAudienceFilter,
+  sendAtIso: string | null,
+): CreateBroadcastInput {
+  return {
+    subject: input.subject,
+    content: input.bodyHtml,
+    description: buildAvulsoKitDescription(input.slug),
+    public: false,
+    send_at: sendAtIso,
+    preview_text: input.previewText,
+    subscriber_filter: filter,
+  };
+}
+
+/** Link de descadastro da Brevo; acrescentado quando o corpo não o traz. */
+export const BREVO_UNSUBSCRIBE_TAG = "{{ unsubscribe }}";
+
+export function ensureBrevoUnsubscribe(html: string): string {
+  if (/\{\{\s*unsubscribe\s*\}\}/.test(html)) return html;
+  return `${html}\n<p style="font-size:12px;line-height:16px;">Para deixar de receber, <a href="${BREVO_UNSUBSCRIBE_TAG}">descadastre-se aqui</a>.</p>`;
+}
+
+export interface BrevoSenderConfig {
+  sender_name: string;
+  sender_email: string;
+  reply_to?: string;
+}
+
+export function buildAvulsoBrevoCampaignInput(input: AvulsoInput, sender: BrevoSenderConfig, listId: number): Record<string, unknown> {
+  return {
+    name: `diar.ia.br e-mail avulso — ${input.slug}`,
+    subject: input.subject,
+    previewText: input.previewText,
+    sender: { name: sender.sender_name, email: sender.sender_email },
+    ...(sender.reply_to ? { replyTo: sender.reply_to } : {}),
+    recipients: { listIds: [listId] },
+    htmlContent: ensureBrevoUnsubscribe(input.bodyHtml),
+  };
+}
+
+/** Pura — problemas de Template Language do payload da Brevo, antes de qualquer escrita (#14357). */
+export function lintAvulsoBrevoPayload(payload: Record<string, unknown>): string | null {
+  const issues = lintBrevoCampaignPayload(payload);
+  return issues.length === 0 ? null : formatBrevoTemplateIssues(issues);
+}
+
+export function avulsoBrevoListName(slug: string): string {
+  return `avulso-${slug}`;
+}
+
+/** Brevo aceita até 150 e-mails por `contacts/add`. */
+export function chunkEmails(emails: readonly string[], size = 150): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < emails.length; i += size) out.push(emails.slice(i, i + size));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Conferência por releitura
+// ---------------------------------------------------------------------------
+
+export type Verification = { ok: true; warnings: string[] } | { ok: false; reason: string };
+
+/** Pura — o filtro relido do broadcast bate com o enviado? `todos` = `[]`; ausente vira aviso. */
+export function verifyAvulsoKitFilter(reread: unknown, expected: KitAudienceFilter): Verification {
+  if ((expected as readonly unknown[]).length === 0) {
+    if (reread === undefined || reread === null) {
+      return { ok: true, warnings: ["a releitura não trouxe subscriber_filter; base inteira é o que se queria, mas não foi confirmada."] };
+    }
+    if (Array.isArray(reread) && reread.length === 0) return { ok: true, warnings: [] };
+    return { ok: false, reason: `esperava base inteira (subscriber_filter vazio) e a releitura trouxe ${JSON.stringify(reread)}.` };
+  }
+  const v = verifyDiariaAudienceFilter(reread, expected as KitSubscriberFilter);
+  return v.ok ? { ok: true, warnings: [] } : { ok: false, reason: v.reason };
+}
+
+/**
+ * Pura — a releitura do broadcast confirma o estado pedido? Com `sendAtIso`,
+ * `status` precisa ser `scheduled` e `send_at` o mesmo instante; sem ele, o
+ * broadcast precisa seguir rascunho (`send_at` nulo).
+ */
+export function verifyKitBroadcastSchedule(reread: Pick<KitBroadcastDetail, "send_at" | "status">, sendAtIso: string | null): Verification {
+  if (sendAtIso === null) {
+    if (reread.send_at !== null) return { ok: false, reason: `esperava rascunho sem send_at e a releitura trouxe send_at=${reread.send_at}.` };
+    return { ok: true, warnings: [] };
+  }
+  if (!sameInstant(reread.send_at, sendAtIso)) {
+    return { ok: false, reason: `send_at relido (${reread.send_at ?? "null"}) difere do pedido (${sendAtIso}): o PATCH zerou ou trocou o horário.` };
+  }
+  if (reread.status !== "scheduled") return { ok: false, reason: `broadcast com send_at correto, mas status=${reread.status} (esperado scheduled).` };
+  return { ok: true, warnings: [] };
+}
+
+/** Pura — `recipients` do /stats contra o total do Kit calculado aqui; só aviso (item 6 das premissas). */
+export function recipientsDivergenceWarning(recipients: number | undefined, expectedKit: number): string | null {
+  if (typeof recipients !== "number") return null;
+  if (recipients === expectedKit) return null;
+  return (
+    `recipients do /stats = ${recipients}, contagem local do Kit = ${expectedKit}. ` +
+    "O /stats segue no número antigo depois de descadastros (#15793); confira o público no painel antes de agendar."
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Casca com dependências injetadas
+// ---------------------------------------------------------------------------
+
+export interface AvulsoState {
+  slug: string;
+  publico: AvulsoPublico;
+  kitBroadcastId?: number;
+  brevoListId?: number;
+  /** true só depois de TODOS os lotes de `contacts/add` terem passado; ausente = recarregar (a Brevo ignora e-mail repetido). */
+  brevoListLoaded?: boolean;
+  brevoCampaignId?: number;
+  /** Ids dos broadcasts de teste do Kit (um por `--teste`), para o editor achar e apagar antes do disparo. */
+  kitTestBroadcastIds?: number[];
+}
+
+export interface BrevoCampaignRead {
+  status: string;
+  scheduledAt?: string | null;
+}
+
+export interface AvulsoDeps {
+  /** GET: ativos do Kit com as tags. */
+  listKitActive(): Promise<KitActiveSubscriber[]>;
+  /** GET: e-mails da lista da diária na Brevo. */
+  listBrevoListEmails(): Promise<string[]>;
+  /** GET: resolve o filtro do público no Kit (segmento da diária para `sem-frios`). */
+  resolveKitFilter(publico: AvulsoPublico): Promise<KitAudienceFilter>;
+  /** GET: id da tag de teste (`diaria-test-email`). */
+  resolveTestTagId(): Promise<number>;
+  kitCreateBroadcast(input: CreateBroadcastInput): Promise<KitBroadcastDetail>;
+  kitUpdateBroadcast(id: number, input: UpdateBroadcastInput): Promise<KitBroadcastDetail>;
+  kitGetBroadcast(id: number): Promise<KitBroadcastDetail>;
+  kitGetStats(id: number): Promise<Pick<KitBroadcastStats, "recipients">>;
+  brevoSender(): BrevoSenderConfig | null;
+  brevoCreateList(name: string): Promise<number>;
+  brevoAddContacts(listId: number, emails: string[]): Promise<void>;
+  brevoCreateCampaign(payload: Record<string, unknown>): Promise<number>;
+  brevoSendTest(campaignId: number, emailTo: string[]): Promise<void>;
+  brevoSchedule(campaignId: number, scheduledAtIso: string): Promise<void>;
+  brevoGetCampaign(campaignId: number): Promise<BrevoCampaignRead>;
+  readState(slug: string): AvulsoState | null;
+  writeState(state: AvulsoState): void;
+  log(msg: string): void;
+}
+
+/**
+ * PATCH de um broadcast Kit que NUNCA deixa o `send_at` de fora e relê. O Kit
+ * zera o agendamento de um PATCH sem `send_at` (15/12/2026). `sendAtIso = null`
+ * mantém rascunho. Lança se a releitura não confirmar horário, status ou filtro.
+ */
+export async function patchKitBroadcastKeepingSchedule(
+  deps: Pick<AvulsoDeps, "kitUpdateBroadcast" | "kitGetBroadcast">,
+  id: number,
+  patch: Omit<UpdateBroadcastInput, "send_at">,
+  sendAtIso: string | null,
+  expectedFilter?: KitAudienceFilter,
+): Promise<{ broadcast: KitBroadcastDetail; warnings: string[] }> {
+  await deps.kitUpdateBroadcast(id, { ...patch, send_at: sendAtIso });
+  const reread = await deps.kitGetBroadcast(id);
+  const sched = verifyKitBroadcastSchedule(reread, sendAtIso);
+  if (!sched.ok) throw new Error(`[email-avulso] broadcast ${id}: ${sched.reason}`);
+  const warnings = [...sched.warnings];
+  if (expectedFilter) {
+    const f = verifyAvulsoKitFilter(reread.subscriber_filter, expectedFilter);
+    if (!f.ok) throw new Error(`[email-avulso] broadcast ${id}: ${f.reason}`);
+    warnings.push(...f.warnings);
+  }
+  return { broadcast: reread, warnings };
+}
+
+export interface RunAvulsoOptions {
+  /** Sem `push`, só lê e mostra: nenhuma escrita. */
+  push: boolean;
+  /** Cria o rascunho da Brevo (lista própria + campanha). */
+  brevo: boolean;
+  /** Dispara o teste (tag `diaria-test-email` no Kit; sendTest na Brevo). */
+  teste: boolean;
+  testeEmail?: string;
+  /** Relógio injetável (teste do Kit sai em +2 min). */
+  nowMs?: number;
+  /** Agenda (instante UTC ISO). Exige `confirmoTotal`. */
+  sendAtIso: string | null;
+  confirmoTotal?: number;
+}
+
+export interface RunAvulsoReport {
+  preview: AudiencePreview;
+  publico: AvulsoPublico;
+  /** Linhas do que seria/foi feito. */
+  steps: string[];
+  warnings: string[];
+  state: AvulsoState | null;
+}
+
+export class AvulsoRefusal extends Error {
+  constructor(message: string, readonly code: number) {
+    super(message);
+    this.name = "AvulsoRefusal";
+  }
+}
+
+/**
+ * Orquestra uma rodada. Lê sempre; escreve só com `push`. Ordem das escritas:
+ * rascunho Kit, lista + rascunho Brevo, teste, agendamento — cada uma relida.
+ * Qualquer recusa lança `AvulsoRefusal` ANTES de escrever (público, total,
+ * lint da Brevo); falha de releitura lança depois, com o estado já gravado para
+ * a próxima rodada retomar o mesmo broadcast em vez de criar outro.
+ */
+export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps: AvulsoDeps): Promise<RunAvulsoReport> {
+  const errs = validateAvulsoInput(input);
+  if (errs.length > 0) throw new AvulsoRefusal(errs.join(" "), 2);
+  if (opts.sendAtIso !== null && !opts.push) throw new AvulsoRefusal("--horario só vale com --push.", 2);
+  if (opts.teste && !opts.push) throw new AvulsoRefusal("--teste só vale com --push.", 2);
+
+  const [kitActive, brevoList] = await Promise.all([deps.listKitActive(), opts.brevo ? deps.listBrevoListEmails() : Promise.resolve([])]);
+  const preview = computeAudiencePreview(kitActive, brevoList);
+  const chosen = countsOf(preview, input.publico);
+  const useBrevo = opts.brevo;
+  const steps: string[] = [];
+  const warnings: string[] = [];
+  const total = useBrevo ? chosen.total : chosen.kit;
+
+  for (const line of formatAudienceTable(preview)) deps.log(line);
+  deps.log(`Público escolhido: ${input.publico} (${useBrevo ? "Kit + Brevo" : "só Kit"}): ${total} entregas.`);
+
+  const filter = await deps.resolveKitFilter(input.publico);
+  const sender = useBrevo ? deps.brevoSender() : null;
+  if (useBrevo && !sender) throw new AvulsoRefusal("brevo_diaria ausente ou sem remetente em platform.config.json; rode sem --brevo.", 2);
+  if (useBrevo && sender) {
+    const lint = lintAvulsoBrevoPayload(buildAvulsoBrevoCampaignInput(input, sender, 0));
+    if (lint) throw new AvulsoRefusal(`Template Language da Brevo inválido: ${lint}`, 2);
+  }
+  if (opts.sendAtIso !== null && opts.confirmoTotal !== total) {
+    throw new AvulsoRefusal(
+      `agendar exige --confirmo-total ${total} (o total do público ${input.publico}${useBrevo ? " com Brevo" : ""} acima); recebido ${opts.confirmoTotal ?? "nada"}.`,
+      4,
+    );
+  }
+
+  if (!opts.push) {
+    steps.push(`dry-run: criaria rascunho Kit (${buildAvulsoKitDescription(input.slug)}, filtro ${input.publico})`);
+    if (useBrevo) steps.push(`dry-run: criaria lista ${avulsoBrevoListName(input.slug)} com ${chosen.brevo} e-mails e a campanha Brevo (rascunho)`);
+    if (opts.teste) steps.push("dry-run: dispararia o teste");
+    steps.push("dry-run: nada foi escrito (use --push)");
+    return { preview, publico: input.publico, steps, warnings, state: deps.readState(input.slug) };
+  }
+
+  if (chosen.kit === 0) throw new AvulsoRefusal("o público do Kit está vazio: recusando em vez de mandar para a base inteira.", 3);
+
+  const state: AvulsoState = deps.readState(input.slug) ?? { slug: input.slug, publico: input.publico };
+  if (state.publico !== input.publico) {
+    throw new AvulsoRefusal(`o estado de ${input.slug} foi criado com o público ${state.publico}; passe o mesmo ou use outro --slug.`, 5);
+  }
+
+  // 1. Kit: rascunho (ou o já criado), sempre com send_at conferido.
+  if (state.kitBroadcastId === undefined) {
+    const created = await deps.kitCreateBroadcast(buildAvulsoKitBroadcastInput(input, filter, null));
+    state.kitBroadcastId = created.id;
+    deps.writeState(state);
+    steps.push(`Kit: rascunho ${created.id} criado`);
+  }
+  const kitId = state.kitBroadcastId;
+  // O horário vigente é o do Kit AGORA (alguém pode ter mexido no painel), não o do estado local.
+  const current = await deps.kitGetBroadcast(kitId);
+  if (current.status === "sending" || current.status === "completed") {
+    throw new AvulsoRefusal(`o broadcast ${kitId} já está ${current.status}; não há o que editar. Use outro --slug.`, 5);
+  }
+  const keep = current.send_at;
+  // Releitura do rascunho: filtro e horário, antes de qualquer outra escrita.
+  const first = await patchKitBroadcastKeepingSchedule(
+    deps,
+    kitId,
+    { subject: input.subject, content: input.bodyHtml, preview_text: input.previewText, description: buildAvulsoKitDescription(input.slug) },
+    keep,
+    filter,
+  );
+  warnings.push(...first.warnings);
+  steps.push(`Kit: broadcast ${kitId} conferido por releitura (filtro e send_at)`);
+  const stats = await deps.kitGetStats(kitId).catch(() => ({ recipients: undefined }));
+  const div = recipientsDivergenceWarning(stats.recipients, chosen.kit);
+  if (div) warnings.push(div);
+
+  // 2. Brevo: lista própria sem quem o Kit cobre + campanha em rascunho.
+  if (useBrevo && sender) {
+    if (state.brevoListId === undefined) {
+      state.brevoListId = await deps.brevoCreateList(avulsoBrevoListName(input.slug));
+      deps.writeState(state);
+    }
+    // A lista pode ter nascido numa rodada que caiu no meio da carga: só `brevoListLoaded`
+    // prova que os contatos entraram. Recarregar é seguro (contacts/add ignora repetido).
+    if (!state.brevoListLoaded) {
+      for (const batch of chunkEmails(chosen.brevoEmails)) await deps.brevoAddContacts(state.brevoListId, batch);
+      state.brevoListLoaded = true;
+      deps.writeState(state);
+      steps.push(`Brevo: lista ${state.brevoListId} com ${chosen.brevoEmails.length} e-mails (${chosen.brevoExcluded.length} ficaram de fora: o Kit entrega)`);
+    }
+    if (state.brevoCampaignId === undefined) {
+      const campaignId = await deps.brevoCreateCampaign(buildAvulsoBrevoCampaignInput(input, sender, state.brevoListId));
+      state.brevoCampaignId = campaignId;
+      deps.writeState(state);
+      steps.push(`Brevo: campanha ${campaignId} criada em rascunho`);
+    }
+  }
+
+  // 3. Teste.
+  if (opts.teste) {
+    const to = opts.testeEmail;
+    if (!to) throw new AvulsoRefusal("--teste exige --teste-email (nunca um padrão silencioso).", 2);
+    if (useBrevo && state.brevoCampaignId !== undefined) {
+      await deps.brevoSendTest(state.brevoCampaignId, [to]);
+      steps.push(`Brevo: teste enviado para ${to}`);
+    }
+    // O Kit não tem teste nativo: broadcast REAL escopado à tag de teste (kit-broadcasts.ts).
+    const tagId = await deps.resolveTestTagId();
+    const testFilter = buildTagFilter(tagId);
+    const testAt = new Date((opts.nowMs ?? Date.now()) + 2 * 60_000).toISOString();
+    const testInput = buildAvulsoKitBroadcastInput({ ...input, subject: `[TESTE] ${input.subject}` }, testFilter, testAt);
+    testInput.description = `${buildAvulsoKitDescription(input.slug)} [TESTE]`;
+    const testBroadcast = await deps.kitCreateBroadcast(testInput);
+    state.kitTestBroadcastIds = [...(state.kitTestBroadcastIds ?? []), testBroadcast.id];
+    deps.writeState(state);
+    const re = await deps.kitGetBroadcast(testBroadcast.id);
+    const f = verifyAvulsoKitFilter(re.subscriber_filter, testFilter);
+    const sch = verifyKitBroadcastSchedule(re, testAt);
+    if (!f.ok || !sch.ok) {
+      throw new Error(`[email-avulso] broadcast de teste ${testBroadcast.id} não confirmou: ${!f.ok ? f.reason : !sch.ok ? sch.reason : ""}`);
+    }
+    steps.push(`Kit: broadcast de teste ${testBroadcast.id} agendado para ${testAt} (só a tag ${KIT_TEST_SEND_TAG_NAME})`);
+  }
+
+  // 4. Agendamento: Kit com send_at reenviado + releitura; Brevo com PUT + releitura.
+  if (opts.sendAtIso !== null) {
+    const sched = await patchKitBroadcastKeepingSchedule(deps, kitId, {}, opts.sendAtIso, filter);
+    warnings.push(...sched.warnings);
+    steps.push(`Kit: broadcast ${kitId} agendado para ${opts.sendAtIso} e confirmado por releitura`);
+    if (useBrevo && state.brevoCampaignId !== undefined) {
+      await deps.brevoSchedule(state.brevoCampaignId, opts.sendAtIso);
+      const re = await deps.brevoGetCampaign(state.brevoCampaignId);
+      if (!sameInstant(re.scheduledAt, opts.sendAtIso) || re.status !== "queued") {
+        throw new Error(
+          `[email-avulso] campanha Brevo ${state.brevoCampaignId}: releitura com status=${re.status}, scheduledAt=${re.scheduledAt ?? "null"} (esperado queued em ${opts.sendAtIso}).`,
+        );
+      }
+      steps.push(`Brevo: campanha ${state.brevoCampaignId} agendada e confirmada por releitura (queued)`);
+    }
+  }
+
+  deps.writeState(state);
+  return { preview, publico: input.publico, steps, warnings, state };
+}
+
+/** Pura — filtro Kit de cada público a partir do segmento da diária. */
+export function kitFilterForPublico(publico: AvulsoPublico, segmentId: number | null): KitAudienceFilter {
+  if (publico === "todos") return buildAllSubscribersFilter() satisfies AllSubscribersFilter;
+  if (segmentId === null) {
+    throw new AvulsoRefusal(
+      "público sem-frios precisa de kit.diaria_exclusion_segment ligado em platform.config.json (o segmento exclui frio): recusando em vez de cair na base inteira.",
+      2,
+    );
+  }
+  return buildSegmentFilter(segmentId);
+}
