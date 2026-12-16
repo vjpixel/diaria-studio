@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Tue, 15 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Wed, 16 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Nubank deixa assistentes lerem sua conta</title>
+      <link>https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta</guid>
+      <pubDate>Wed, 16 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Claude agora cria widgets para seu celular | Seu emprego já usa IA? Google analisou 60 milhões</description>
+    </item>
     <item>
       <title>Skydive: o ChatGPT agora usa seu computador por você</title>
       <link>https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/voce-viu-bonner-anunciar-pesquisa-era-deepfake</guid>
       <pubDate>Fri, 02 Oct 2026 09:00:00 GMT</pubDate>
       <description>Anthropic desafia mercado arisco com IPO em novembro | Golpistas usam o próprio ChatGPT para invadir PCs</description>
-    </item>
-    <item>
-      <title>Seu próximo modelo de código pode ser o Argon?</title>
-      <link>https://diar.ia.br/p/seu-proximo-modelo-de-codigo-pode-ser-o-argon</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/seu-proximo-modelo-de-codigo-pode-ser-o-argon</guid>
-      <pubDate>Thu, 01 Oct 2026 09:00:00 GMT</pubDate>
-      <description>GPT-6.1 Sol encosta no Astra por um quinto do preço | Gemini aposenta os Gems e aposta nas skills</description>
     </item>
   </channel>
 </rss>
