@@ -1368,14 +1368,6 @@
   <url>
     <loc>https://diar.ia.br/p/o-que-voce-ja-pode-delegar-a-ia-no-trabalho</loc>
     <lastmod>2026-12-14</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-14T00:00:00.000Z</news:publication_date>
-      <news:title>O que você já pode delegar à IA no trabalho?</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</loc>
@@ -1399,6 +1391,18 @@
       </news:publication>
       <news:publication_date>2026-12-16T00:00:00.000Z</news:publication_date>
       <news:title>Nubank deixa assistentes lerem sua conta</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/camara-acelera-marco-legal-da-ia-sem-relatorio</loc>
+    <lastmod>2026-12-17</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-17T00:00:00.000Z</news:publication_date>
+      <news:title>Câmara acelera Marco Legal da IA sem relatório</news:title>
     </news:news>
   </url>
 </urlset>
