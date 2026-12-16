@@ -40,7 +40,13 @@ describe("#14116 — doc do gate opt-in", () => {
     // #14929: a regra encurtou ("a linha vira"); o texto longo foi para o fallback.
     assert.match(gate, /[Ss]em doc \(default, #14116\) → a linha (?:toda )?vira `📝 Doc editável: responda doc para criar`/);
     const receitas = read("context/stage-4-gate-receitas.md");
-    assert.match(receitas, /\*\*`doc`\*\* \(criar o doc editável, opt-in desde #14116\)/);
+    // #15733: cartão aponta para a receita completa, preservada no fallback.
+    assert.match(receitas, /`doc`[^\n]*→ fallback §receitas-doc/);
+    const fallback = read("context/orchestrator-stage-4-fallback.md");
+    const doc = fallback.split("## receitas-doc —")[1]?.split("\n## ")[0] ?? "";
+    assert.match(doc, /\*\*`doc`\*\* \(criar o doc editável, opt-in desde #14116\)/);
+    assert.match(doc, /stage4-docs-sync\.ts render/);
+    assert.match(doc, /apply --resolve/);
   });
 
   it("sem doc_url o check do §4e passa (o gate não trava sem doc)", () => {

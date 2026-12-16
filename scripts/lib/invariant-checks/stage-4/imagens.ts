@@ -20,7 +20,8 @@ import { readDestaqueCount } from "../stage-3.ts";
 import { hero2x1KeyFor, isDestaqueImagePresent } from "../../shared/public-image-keys.ts"; // #7399, extraído em #7596
 import { type PublicImagesJson } from "./_shared.ts";
 import { parseDestaques } from "../../destaques-parse.ts"; // #15705
-import { hashCardTitle, readCardTitleHashes } from "../../card-title-stamp.ts"; // #15705
+import { hashCardTitle, readCardFontSizes, readCardTitleHashes } from "../../card-title-stamp.ts"; // #15705, #15745
+import { computeCarouselTitleFontSize } from "../../weekly-carousel-font-size.ts"; // #15745
 
 /**
  * `06-public-images.json` deve ter, pra cada destaque d1/d2/d3, uma URL
@@ -488,15 +489,25 @@ export function checkStarryNightDetected(editionDir: string): InvariantViolation
  * - divergência = error (a arte publicada diria outra coisa que a newsletter);
  * - card no disco sem entrada no carimbo (edição anterior ao #15705) = warning,
  *   "não sei" não bloqueia o gate.
- * Premissa: o carimbo cobre só o título do próprio destaque; o tamanho de fonte
- * compartilhado entre os cards (#5852) pode mudar com o título de outro, e isso
- * fica de fora (o conserto de um título regera os cards de qualquer jeito).
+ * - #15745: o tamanho de fonte dos cards é COMPARTILHADO (#5852, o menor
+ *   `overlayFittingFontSize` do conjunto de títulos). Título de OUTRO destaque
+ *   que muda esse tamanho deixa este card com a tipografia antiga: o carimbo
+ *   guarda o tamanho efetivo (`font_sizes`) e diverge do que o conjunto ATUAL
+ *   produz = error. Carimbo legado (#15705, sem `font_sizes` pra o destaque)
+ *   só confere o título, nunca acusa o tamanho.
  */
 export function checkCardTitleStale(editionDir: string): InvariantViolation[] {
   const reviewedPath = resolve(editionDir, "02-reviewed.md");
   if (!existsSync(reviewedPath)) return [];
   const destaques = parseDestaques(readFileSync(reviewedPath, "utf8"));
   const stored = readCardTitleHashes(editionDir);
+  const storedSizes = readCardFontSizes(editionDir);
+  let sharedSize: number | null = null;
+  try {
+    if (destaques.length > 0) sharedSize = computeCarouselTitleFontSize(destaques.map((d) => d.title ?? ""));
+  } catch {
+    sharedSize = null; // título que não cabe é do lint/gerador; aqui "não sei" não acusa
+  }
   const violations: InvariantViolation[] = [];
   const fix =
     `Fix: "npx tsx scripts/gen-social-card-4x5.ts --edition-dir ${editionDir}" ` +
@@ -529,6 +540,20 @@ export function checkCardTitleStale(editionDir: string): InvariantViolation[] {
           `02-reviewed.md ("${title}", carimbo ${carimbo}, atual ${atual}); o título está rasterizado ` +
           `na imagem e sairia velho nas redes. ${fix}`,
         source_issue: "#15705",
+        severity: "error",
+        file: reviewedPath,
+      });
+      continue;
+    }
+    const tamanhoGravado = storedSizes[key];
+    if (sharedSize !== null && tamanhoGravado !== undefined && tamanhoGravado !== sharedSize) {
+      violations.push({
+        rule: "card-title-stale",
+        message:
+          `o card 4:5 e a capa do carrossel de ${key} foram gerados a ${tamanhoGravado}px, mas o conjunto ATUAL ` +
+          `dos títulos de 02-reviewed.md produz ${sharedSize}px (o tamanho é compartilhado entre os cards: ` +
+          `título de outro destaque mudou); a tipografia ficaria diferente entre os cards. ${fix}`,
+        source_issue: "#15745",
         severity: "error",
         file: reviewedPath,
       });

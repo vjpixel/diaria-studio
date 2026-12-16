@@ -1,6 +1,8 @@
 /** #13009: leitura pós-disparo por ID de Reels, Shorts e YouTube horizontal.
- * Só GET nas plataformas. Erros de leitura preservam o registro; vencido sem
- * confirmação vira send_unknown (nunca failed/republicável). Stage 0 olha 3 dias.
+ * Só leituras nas plataformas (GET/consulta GraphQL). Erros de leitura preservam o registro; vencido sem
+ * confirmação vira send_unknown nas edições. Cortes vencidos não públicos
+ * viram failed + alarme (#15738), após a tolerância de 6 h. Stage 0 olha
+ * 3 dias de edições e todos os cortes (sem inferir data pelo slug).
  * Uso: tsx scripts/reconcile-published-videos.ts --edition-dir DIR [--lookback-days 3] [--dry-run]
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -14,6 +16,7 @@ import { withFileLock } from "./lib/file-lock.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { loadResolvedFacebookPages } from "./lib/facebook-pages.ts";
 import { lookbackEditions } from "./lib/social-reconcile-targets.ts";
+import { defaultFetchBufferPost, type BufferPostResponse } from "./verify-twitter-posts.ts";
 import { editionDir } from "./lib/edition-paths.ts";
 import { resolveYouTubeReadCredentials } from "./lib/diaria/youtube-short-related.ts";
 import { defaultYouTubeUploadDeps, refreshYouTubeAccessToken } from "./lib/diaria/youtube-upload.ts";
@@ -25,27 +28,29 @@ export interface VideoObservation {
   publishedAt?: string;
   url?: string;
   scheduledAt?: string;
+  failureReason?: string;
 }
 
 /** Ausência de sinal não é evidência de falha. A API deve confirmar o estado. */
-export function reconcileVideoRecord(entry: RecordData, observation: VideoObservation, now: Date, horizontal = false): RecordData {
+export function reconcileVideoRecord(entry: RecordData, observation: VideoObservation, now: Date, horizontal = false, corte = false): RecordData {
   const statusKey = horizontal ? "state" : "status";
   if (entry.cancelled_at || !["scheduled", "send_unknown", "unknown"].includes(entry[statusKey])) return entry;
   if (observation.published === true) {
     return { ...entry, [statusKey]: "published", url: observation.url ?? entry.url,
       ...(observation.publishedAt ? { published_at: observation.publishedAt } : {}),
-      verification_note: undefined };
+      verification_note: undefined, failure_reason: undefined };
   }
   const scheduledAt = observation.scheduledAt ?? entry.scheduled_at ?? entry.requested?.publishAt;
   const ms = Date.parse(scheduledAt ?? "");
   if (observation.published !== false || !Number.isFinite(ms) || now.getTime() - ms < 6 * 3_600_000) return entry;
+  if (corte) return { ...entry, status: "failed", failure_reason: observation.failureReason ?? "video_not_public_after_schedule", verification_note: "video_not_public_after_schedule" };
   return { ...entry, [statusKey]: horizontal ? "unknown" : "send_unknown", verification_note: "video_not_public_after_schedule" };
 }
 
 export type VideoReader = (entry: RecordData, horizontal: boolean) => Promise<VideoObservation | null>;
 
 /** Leitura fora do lock; reaplica só se a entrada não mudou nesse intervalo. */
-export async function reconcileVideoFile(path: string, reader: VideoReader, now: Date, dryRun = false): Promise<number> {
+export async function reconcileVideoFile(path: string, reader: VideoReader, now: Date, dryRun = false, corte = false): Promise<number> {
   const raw = JSON.parse(readFileSync(path, "utf8")) as RecordData;
   const horizontal = !Array.isArray(raw.entries);
   const entries: RecordData[] = horizontal ? [raw] : raw.entries;
@@ -57,7 +62,7 @@ export async function reconcileVideoFile(path: string, reader: VideoReader, now:
     try {
       const observation = await reader(entry, horizontal);
       if (!observation) continue;
-      const next = reconcileVideoRecord(entry, observation, now, horizontal);
+      const next = reconcileVideoRecord(entry, observation, now, horizontal, corte);
       if (JSON.stringify(next) === JSON.stringify(entry)) continue;
       replacements.set(JSON.stringify(entry), next);
       if (next.verification_note) console.error(`ALARME #13009: ${path} ${entry.id ?? entry.videoId}: ${next.verification_note}`);
@@ -80,6 +85,26 @@ export function videoRegistryPaths(dir: string): string[] {
   return readdirSync(internal).filter((name) => name === "05-youtube-published.json" || /^06-shorts-published.*\.json$/.test(name)).sort().map((name) => join(internal, name));
 }
 
+/** Buffer query failures never prove absence; a successful non-public state does. */
+export function bufferVideoObservation(post: BufferPostResponse): VideoObservation | null {
+  if (post.queryError || !post.status) return null;
+  if (post.externalLink && /^https:\/\//.test(post.externalLink)) {
+    return { published: true, url: post.externalLink, publishedAt: post.sentAt ?? undefined };
+  }
+  // A sent post without its permalink still requires verification in the account.
+  if (post.status === "sent") return null;
+  return { published: false, failureReason: post.error?.message };
+}
+
+/** Cuts have arbitrary slugs/dates: discover all registries, filter due entries in reconcileVideoFile. */
+export function corteVideoRegistryPaths(dataDir: string): string[] {
+  const dir = join(dataDir, "cortes");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((e) => videoRegistryPaths(join(dir, e.name)));
+}
+
 async function main(): Promise<number> {
   loadProjectEnv(ROOT);
   const { values, flags } = parseArgs(process.argv.slice(2));
@@ -92,6 +117,12 @@ async function main(): Promise<number> {
   const reader: VideoReader = async (entry, horizontal) => {
     const id = horizontal ? entry.videoId : entry.id;
     if (typeof id !== "string" || !id || id.startsWith("send_unknown-")) return null;
+    if (!horizontal && id.startsWith("buffer:")) {
+      if (!process.env.BUFFER_ACCESS_TOKEN) throw new Error("credenciais Buffer ausentes");
+      const observation = bufferVideoObservation(await defaultFetchBufferPost(id.slice("buffer:".length), process.env.BUFFER_ACCESS_TOKEN));
+      if (!observation) throw new Error("Buffer read inconclusivo");
+      return observation;
+    }
     if (horizontal || entry.destination === "youtube_shorts") {
       if (!yt.credentials) throw new Error("credenciais YouTube ausentes");
       token ??= refreshYouTubeAccessToken(defaultYouTubeUploadDeps, { ...yt.credentials, channelId: "" });
@@ -131,8 +162,10 @@ async function main(): Promise<number> {
   if (!Number.isInteger(lookback) || lookback < 1 || lookback > 30) throw new Error("--lookback-days deve ser 1–30");
   const dates = lookbackEditions(basename(dir), lookback);
   const dirs = [dir, ...dates.slice(1).map((date) => resolve(ROOT, editionDir(date)))];
-  for (const d of dirs) for (const path of videoRegistryPaths(d)) {
-    const changes = await reconcileVideoFile(path, reader, new Date(), flags.has("dry-run"));
+  const cortes = corteVideoRegistryPaths(join(ROOT, "data"));
+  const paths = [...new Set([...dirs.flatMap(videoRegistryPaths), ...cortes])];
+  for (const path of paths) {
+    const changes = await reconcileVideoFile(path, reader, new Date(), flags.has("dry-run"), cortes.includes(path));
     console.log(`[reconcile-published-videos] ${path}: ${changes} atualização(ões)${flags.has("dry-run") ? " (dry-run)" : ""}.`);
   }
   return 0;

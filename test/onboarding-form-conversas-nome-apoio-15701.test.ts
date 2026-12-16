@@ -11,24 +11,49 @@ import { FORM_CONVERSA_SIM, type FormResponse } from "../scripts/lib/onboarding-
 import { conversaRows, enrichConversaRows, renderConversaTable, resolveApoio } from "../scripts/onboarding-form-conversas.ts";
 
 const R = (email: string, at: string): FormResponse => ({ email, submitted_at: at, answers: { conversa: FORM_CONVERSA_SIM } });
-const month = { "apoio@outro.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 }, "parou@x.com": { isBacker: true, isPaidThisMonth: false } };
+const month = { "apoio@outro.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 25 }, "parou@x.com": { isBacker: true, isPaidThisMonth: false, fetchedAt: "2026-12-15T10:00:00Z" } };
+const NOW = new Date("2026-12-15T12:00:00Z");
 const contacts = [{ emails: ["form@x.com", "apoio@outro.com"] }];
 
 describe("#15701 resolveApoio", () => {
   it("acha o apoiador que paga com outro e-mail do mesmo contato", () => {
-    assert.deepEqual(resolveApoio("Form@x.com", contacts, month), { apoiador_ativo: true, apoio_valor: 25, apoio_email: "apoio@outro.com" });
+    assert.deepEqual(resolveApoio("Form@x.com", contacts, month, NOW), { apoiador_ativo: true, apoio_valor: 25, apoio_email: "apoio@outro.com", apoio_desatualizado: false });
   });
   it("só pelo e-mail do formulário daria 'não' (o erro que a issue relata)", () => {
-    assert.equal(resolveApoio("form@x.com", [], month).apoiador_ativo, false);
+    assert.equal(resolveApoio("form@x.com", [], month, NOW).apoiador_ativo, false);
   });
   it("e-mail do formulário que paga direto não traz apoio_email", () => {
-    assert.deepEqual(resolveApoio("apoio@outro.com", [], month), { apoiador_ativo: true, apoio_valor: 25, apoio_email: "" });
+    assert.deepEqual(resolveApoio("apoio@outro.com", [], month, NOW), { apoiador_ativo: true, apoio_valor: 25, apoio_email: "", apoio_desatualizado: false });
   });
   it("sem retrato do mês é desconhecido, não 'não'", () => {
     assert.equal(resolveApoio("form@x.com", contacts, null).apoiador_ativo, null);
   });
   it("e-mail que não paga: false", () => {
-    assert.equal(resolveApoio("parou@x.com", contacts, month).apoiador_ativo, false);
+    assert.equal(resolveApoio("parou@x.com", contacts, month, NOW).apoiador_ativo, false);
+  });
+  it("#15743: 'não pagou' fora do TTL de 8h é desatualizado, nunca 'não'", () => {
+    const velho = { "parou@x.com": { isBacker: true, isPaidThisMonth: false, fetchedAt: "2026-12-14T10:00:00Z" } };
+    const r = resolveApoio("parou@x.com", [], velho, NOW);
+    assert.equal(r.apoiador_ativo, null);
+    assert.equal(r.apoio_desatualizado, true);
+  });
+  it("#15743: entrada sem fetchedAt (legado) também é desatualizada", () => {
+    const r = resolveApoio("parou@x.com", [], { "parou@x.com": { isBacker: true, isPaidThisMonth: false } }, NOW);
+    assert.equal(r.apoio_desatualizado, true);
+  });
+  it("#15743: pago nunca expira, mesmo velho", () => {
+    const r = resolveApoio("p@x.com", [], { "p@x.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 10, fetchedAt: "2026-11-01T00:00:00Z" } }, NOW);
+    assert.equal(r.apoiador_ativo, true);
+  });
+  it("#15743: outro e-mail do contato pago vence o velho; e a tabela mostra 'desatualizado'", () => {
+    const velho = { "a@x.com": { isBacker: true, isPaidThisMonth: false, fetchedAt: "2026-12-01T00:00:00Z" }, "b@x.com": { isBacker: true, isPaidThisMonth: true, thisMonthPaidValue: 5 } };
+    assert.equal(resolveApoio("a@x.com", [{ emails: ["a@x.com", "b@x.com"] }], velho, NOW).apoiador_ativo, true);
+    const rows = enrichConversaRows(conversaRows([R("a@x.com", "2026-12-02T00:00:00Z")]), { contacts: [], monthStatuses: { "a@x.com": velho["a@x.com"] }, now: NOW });
+    return rows.then((rs) => {
+      const out = renderConversaTable(rs);
+      assert.match(out, /apoiador:\s+desatualizado/);
+      assert.doesNotMatch(out, /apoiador:\s+não/);
+    });
   });
 });
 
