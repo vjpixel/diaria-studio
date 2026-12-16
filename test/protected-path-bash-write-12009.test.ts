@@ -2,7 +2,7 @@ import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { tmpdir } from "node:os";
 import {
   findProtectedPathWrite,
@@ -22,6 +22,12 @@ const ROOT = join(import.meta.dirname, "..");
 const HOOK = join(ROOT, ".claude", "hooks", "block-bash-protected-path-write.mjs");
 const CWD = "/home/u/diaria-studio/.claude/worktrees/agent-x";
 const SKILL = ".claude/skills/diaria-video-montagem/SKILL.md";
+
+// Caminho como o Git Bash o escreve no comando: barra normal. `tmpdir()` no
+// Windows devolve `C:\...`, e barra invertida fora de aspas é escape no bash
+// (`cd C:\Users\x` vira `C:Usersx`): o comando do teste não seria o de uma
+// sessão real (#15731).
+const sh = (p: string) => p.replace(/\\/g, "/");
 
 const find = (cmd: string, opts: Record<string, unknown> = {}) => findProtectedPathWrite(cmd, { cwd: CWD, ...opts });
 const blocks = (cmd: string, opts: Record<string, unknown> = {}) => assert.notEqual(find(cmd, opts), null, `devia bloquear: ${cmd}`);
@@ -567,12 +573,12 @@ describe("clone git no scratchpad continua raiz do projeto (#15546)", () => {
 
   it("script versionado do clone não é lido nem bloqueado", () => {
     passes(`npx tsx scripts/stage-0-run.ts`, opts(clone));
-    passes(`cd ${clone} && npx tsx scripts/stage-0-run.ts`, opts(PROJ));
+    passes(`cd ${sh(clone)} && npx tsx scripts/stage-0-run.ts`, opts(PROJ));
     // De um subdiretório do clone, a raiz é a do `.git` (ancestral).
     passes(`npx tsx stage-0-run.ts`, opts(join(clone, "scripts")));
   });
   it("script solto no scratchpad segue lido e bloqueado (#15541)", () => {
-    blocks(`cd ${scratch} && node rep.cjs`, opts(PROJ));
+    blocks(`cd ${sh(scratch)} && node rep.cjs`, opts(PROJ));
     blocks(`node rep.cjs`, opts(scratch));
     blocks(`npx tsx stage-0-run.ts`, opts(solto));
     // Do clone, script fora dele (no scratchpad) continua solto.
@@ -625,7 +631,7 @@ describe("clone no temporário exige repositório de verdade e script versionado
     const x = mk(join(scratch, "x"));
     mkdirSync(join(x, ".git"), { recursive: true });
     blocks(`node rep.cjs`, opts(x));
-    blocks(`cd ${x} && node rep.cjs`, opts(PROJ));
+    blocks(`cd ${sh(x)} && node rep.cjs`, opts(PROJ));
     // `.git` com HEAD mas sem objects/ também não é repositório.
     writeFileSync(join(x, ".git", "HEAD"), "ref: refs/heads/master\n");
     blocks(`node rep.cjs`, opts(x));
@@ -635,7 +641,7 @@ describe("clone no temporário exige repositório de verdade e script versionado
     const y = mk(join(scratch, "y"));
     gitInitAdd(y, []);
     blocks(`node rep.cjs`, opts(y));
-    blocks(`cd ${y} && node rep.cjs`, opts(PROJ));
+    blocks(`cd ${sh(y)} && node rep.cjs`, opts(PROJ));
     // Índice existe, mas sem este script: segue bloqueado.
     writeFileSync(join(y, "outro.txt"), "x");
     gitInitAdd(y, ["outro.txt"]);
@@ -781,5 +787,72 @@ describe("shouldBlockProtectedPathWrite / hook (#12009)", () => {
     );
     assert.ok(dispatcherArmed, "despachante não registrado no settings.json");
     assert.ok(armedBashPreToolUseGuards().includes("block-bash-protected-path-write.mjs"), "hook fora do despachante");
+  });
+});
+
+describe("script solto em $TEMP, /tmp e ~ é lido também no Windows (#15731)", () => {
+  // Incidente de 15/12/2026 (Neo, #15721): 4 arquivos de `.claude/agents/`
+  // saíram por `node $TEMP/ed.mjs`, com o caminho protegido literal no script e
+  // `writeFileSync`, sem o guard negar. Causa: o hook roda sem shell, então
+  // `$TEMP`, `~` e o `/tmp` do Git Bash chegavam ao `readFile` sem resolver
+  // (`$`: nunca lido; `/tmp/x` no `node` do Windows é `C:\tmp\x`, que não
+  // existe) e o script saía como ilegível, ou seja, liberado.
+  const SCRIPT =
+    "import { readFileSync, writeFileSync } from 'node:fs';\n" +
+    "function ed(f, a, b) { writeFileSync(f, readFileSync(f, 'utf8').replace(a, b)); }\n" +
+    "ed('.claude/agents/orchestrator-stage-4-gate.md', 'a', 'b');\n";
+  const dir = mkdtempSync(join(tmpdir(), "guard-15731-"));
+  const name = "ed15731.mjs";
+  writeFileSync(join(dir, name), SCRIPT);
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : null);
+  const WT = "/home/u/diaria-studio/.claude/worktrees/agent-x";
+  const opts = (env: Record<string, string>) => ({ cwd: WT, projectDirs: ["/home/u/diaria-studio"], readFile: read, exists: existsSync, env });
+  const envTemp = { TEMP: dir, TMP: dir, HOME: dirname(dir) };
+
+  it("`$TEMP`, `${TEMP}`, aspas e `$TMP` resolvem para o script", () => {
+    blocks(`node $TEMP/${name}`, opts(envTemp));
+    blocks(`node "$TEMP/${name}"`, opts(envTemp));
+    blocks(`node \${TEMP}/${name}`, opts(envTemp));
+    blocks(`node $TMP/${name}`, opts(envTemp));
+  });
+  it("`cd $TEMP && node ed.mjs` lê o script do cwd temporário", () => {
+    blocks(`cd $TEMP && node ${name}`, opts(envTemp));
+    blocks(`cd "$TEMP" && node ./${name}`, opts(envTemp));
+  });
+  it("`~/...` resolve pelo HOME", () => {
+    blocks(`node ~/${basename(dir)}/${name}`, opts(envTemp));
+  });
+  it("TEMP no formato do Windows (barra invertida) também resolve", () => {
+    blocks(`node $TEMP/${name}`, opts({ TEMP: dir.replace(/\//g, "\\") }));
+  });
+  it("variável não definida ou fora da lista segue opaca (sem regressão)", () => {
+    passes(`node $TEMP/${name}`, opts({}));
+    passes(`node $OUTRA/${name}`, opts({ OUTRA: dir }));
+  });
+  it("script lido que só lê (sem escrita) continua passando", () => {
+    writeFileSync(join(dir, "leitor15731.mjs"), "import { readFileSync } from 'node:fs';\nconsole.log(readFileSync('.claude/agents/x.md', 'utf8'));\n");
+    passes(`node $TEMP/leitor15731.mjs`, opts(envTemp));
+  });
+  it("`/tmp/ed.mjs` do Git Bash cai no diretório temporário do ambiente", () => {
+    const old = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+    process.env.TEMP = dir;
+    process.env.TMP = dir;
+    delete process.env.TMPDIR;
+    try {
+      // Linux: `/tmp/<nome>` não existe lá; o candidato sob `TEMP` o acha.
+      blocks(`node /tmp/${name}`, opts({}));
+      blocks(`cd /tmp && node ${name}`, opts({}));
+    } finally {
+      for (const [k, v] of Object.entries(old)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+  it("processo do hook: `node $TEMP/ed.mjs` nega", () => {
+    const env = { ...process.env, TEMP: dir, TMP: dir, CLAUDE_PROJECT_DIR: "/home/u/diaria-studio" };
+    const r = spawnSync("node", [HOOK], { input: JSON.stringify({ tool_name: "Bash", cwd: WT, tool_input: { command: `node $TEMP/${name}` } }), encoding: "utf8", env });
+    assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
   });
 });

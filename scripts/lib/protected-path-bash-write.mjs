@@ -1559,7 +1559,9 @@ function tempGitRoot(cwd, exists, readFile) {
 
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
 function insideProject(file, cwd, projectDirs, opts = {}) {
-  const p = toPosix(file);
+  const env = opts.env ?? process.env;
+  cwd = expandEnvPath(cwd, env);
+  const p = toPosix(expandEnvPath(file, env));
   // `$S/fix.py`: onde mora só se sabe ao rodar; não prova que é do projeto
   // (0 usos com argumento protegido nos transcripts, #12812).
   if (p.startsWith("$")) return false;
@@ -1582,17 +1584,59 @@ function insideProject(file, cwd, projectDirs, opts = {}) {
  * (`C:/Users/...`), que o `node` nativo do hook consegue abrir (#15541).
  */
 function readCandidates(abs) {
-  const m = /^\/([A-Za-z])\/(.*)$/.exec(abs);
-  return m ? [abs, `${m[1].toUpperCase()}:/${m[2]}`] : [abs];
+  const out = [];
+  const addForms = (p) => {
+    out.push(p);
+    const m = /^\/([A-Za-z])\/(.*)$/.exec(p);
+    if (m) out.push(`${m[1].toUpperCase()}:/${m[2]}`);
+  };
+  addForms(abs);
+  // #15731: `/tmp` e `/var/tmp` do Git Bash são o `%TEMP%` do Windows, que o
+  // `node` nativo do hook não sabe: lá `/tmp/x.mjs` vira `C:\tmp\x.mjs`, que
+  // não existe, e o script passava sem ser lido. Tenta também sob os
+  // diretórios temporários do ambiente (no Linux o 1º candidato já serve).
+  const t = /^\/(?:var\/)?tmp(\/.*)?$/.exec(abs);
+  if (t) {
+    for (const v of TEMP_ENV_VARS) {
+      const dir = process.env[v];
+      if (dir) addForms(`${toPosix(dir).replace(/\/+$/, "")}${t[1] ?? ""}`);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** Variáveis que apontam para o diretório temporário (#15731). */
+const TEMP_ENV_VARS = Object.freeze(["TMPDIR", "TEMP", "TMP"]);
+
+/** Variáveis expandidas num caminho iniciado por `$VAR`, `${VAR}` ou `~` (#15731). */
+const EXPANDABLE_ENV_VARS = Object.freeze([...TEMP_ENV_VARS, "HOME", "USERPROFILE", "LOCALAPPDATA"]);
+
+/**
+ * `$TEMP/ed.mjs`, `${TMPDIR}/ed.mjs`, `~/ed.mjs` → caminho real (#15731). No
+ * Windows o hábito é gravar o script em `$TEMP`; o hook roda sem shell e via
+ * `$` no início o caminho nunca era resolvido, então o script não era lido.
+ * Só variáveis de diretório temporário e de home (nunca `CLAUDE_PROJECT_DIR`:
+ * script do projeto segue opaco, passa por review). Variável não definida
+ * deixa o caminho como está.
+ */
+function expandEnvPath(p, env) {
+  if (typeof p !== "string" || !env) return p;
+  const m = /^(?:\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)|(~))(?=[\\/]|$)/.exec(p);
+  if (!m) return p;
+  const name = m[1] ?? m[2];
+  const value = name ? (EXPANDABLE_ENV_VARS.includes(name) ? env[name] : undefined) : env.HOME ?? env.USERPROFILE;
+  if (!value) return p;
+  return `${toPosix(value).replace(/\/+$/, "")}${toPosix(p.slice(m[0].length))}`;
 }
 
 /** Texto de um script em arquivo FORA das raízes do projeto, ou `null`. */
 function readOutsideScript(file, cwd, projectDirs, opts) {
   const readFile = opts?.readFile;
   if (typeof readFile !== "function") return null;
-  const p = toPosix(file);
+  const env = opts.env ?? process.env;
+  const p = toPosix(expandEnvPath(file, env));
   if (p.startsWith("$")) return null;
-  const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
+  const abs = isAnchored(p) ? p : `${toPosix(expandEnvPath(cwd, env))}/${p}`;
   if (insideProject(file, cwd, projectDirs, opts)) return null;
   for (const candidate of readCandidates(isAnchored(p) ? abs : normalizePosix(abs))) {
     try {
