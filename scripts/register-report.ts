@@ -135,6 +135,17 @@ function assertTitleMatchesReport(root: string, kind: string, title: string, htm
   }
   if (check.problems.length === 0) return;
 
+  // #15770: tabela ilegível é defeito do RELATÓRIO, não do --title; a moldura
+  // "título não bate / corrija o --title" mandava mexer no lugar errado.
+  if (check.kind === "unreadable") {
+    process.stderr.write(
+      `[register-report] tabela de unidades fora do formato em ${htmlPath} (#5521, #12980):\n` +
+        check.problems.map((p) => `  - ${p}\n`).join("") +
+        `  Corrija o relatório e rode de novo (nada foi registrado, nenhum e-mail saiu).\n`,
+    );
+    process.exit(1);
+  }
+
   const detail =
     check.kind === "checked"
       ? `  Sufixo correto pela tabela: "${check.suggestion}"\n  Nota: ${check.issuesNote}\n`

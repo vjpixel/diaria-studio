@@ -39,10 +39,17 @@
  *   npx tsx scripts/cleanup-merged-branches.ts [--push] [--root DIR]
  *     [--prefix overnight/,develop/,...] [--no-train-closed] [--train-author LOGIN[,LOGIN]]
  *     [--max-delete N] [--batch-size N] [--pause-ms N] [--pr-limit N]
- *     [--report-file CAMINHO.json] [--list N]
+ *     [--report-file CAMINHO.json] [--from-report CAMINHO.json] [--list N]
+ *
+ * Limpeza em massa (#15771): a 1ª execução grava `--report-file`; as seguintes usam
+ * `--from-report` com o MESMO arquivo e pulam a classificação (gh pr list, comentários,
+ * compare por branch). Só o `ls-remote` atual, as protegidas e as PRs abertas são relidos;
+ * branch que sumiu é ignorada e a que andou ou ganhou PR aberta é mantida. Cada deleção
+ * segue com lease no tip lido agora. Com o relatório velho demais para confiar (PR
+ * reaberta, regra mudada), rode sem `--from-report` para gerar outro.
  */
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
@@ -259,6 +266,97 @@ export function verifyTrainClosedDecisions(
   });
 }
 
+// ─── Reuso da classificação de uma execução anterior (#15771) ────────────
+
+/**
+ * Lê o `--report-file` de uma execução anterior e devolve SÓ as candidatas à
+ * deleção (`action: "delete"`, categoria `merged` ou `train-closed`, esta já
+ * com a ancestralidade provada: ancestralidade de um SHA fixo não muda).
+ * Fail-closed: JSON ilegível, formato fora do esperado ou candidata sem SHA de
+ * 40 hex lança (nada é apagado a partir de um relatório duvidoso).
+ */
+export function parseReportCandidates(json: string): Decision[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (e) {
+    throw new Error(`relatório ilegível (JSON malformado): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const decisions = (parsed as { decisions?: unknown } | null)?.decisions;
+  if (!Array.isArray(decisions)) throw new Error("relatório sem a lista `decisions`");
+  const out: Decision[] = [];
+  for (const raw of decisions as Partial<Decision>[]) {
+    if (raw?.action !== "delete") continue;
+    if (raw.category !== "merged" && raw.category !== "train-closed") {
+      throw new Error(`relatório com candidata de categoria inesperada (${String(raw.category)}) em ${String(raw.branch)}`);
+    }
+    if (typeof raw.branch !== "string" || !raw.branch || typeof raw.sha !== "string" || !/^[0-9a-f]{40}$/.test(raw.sha)) {
+      throw new Error(`relatório com candidata sem branch/SHA válido: ${JSON.stringify(raw)}`);
+    }
+    out.push({ branch: raw.branch, sha: raw.sha, action: "delete", category: raw.category, reason: String(raw.reason ?? "") });
+  }
+  return out;
+}
+
+export interface RevalidateResult {
+  decisions: Decision[];
+  /** Candidatas que já não existem no remoto (apagadas por um --push anterior ou pelo delete_branch_on_merge). */
+  gone: number;
+}
+
+/**
+ * Revalida as candidatas de um relatório anterior contra o ESTADO ATUAL, sem
+ * refazer a classificação (#15771). Só o necessário muda desde o relatório:
+ * a existência da ref e o tip (`ls-remote` atual), uma PR aberta no mesmo nome
+ * e a lista de protegidas. Qualquer divergência MANTÉM a branch:
+ *   - sumiu do remoto: não entra (conta em `gone`);
+ *   - tip diferente do SHA do relatório: `moved-after-pr`;
+ *   - protegida/padrão: `protected`;
+ *   - há PR aberta com esse nome (de qualquer origem): `open`.
+ * Quem sobra mantém `delete` e o SHA lido AGORA, e a deleção segue com
+ * `--force-with-lease` nesse SHA.
+ */
+export function revalidateCandidates(
+  candidates: readonly Decision[],
+  current: readonly RemoteBranch[],
+  opts: { protectedBranches: readonly string[]; openHeads: ReadonlySet<string> },
+): RevalidateResult {
+  const tips = new Map(current.map((b) => [b.name, b.sha]));
+  let gone = 0;
+  const decisions: Decision[] = [];
+  for (const c of candidates) {
+    const tip = tips.get(c.branch);
+    if (tip === undefined) {
+      gone++;
+      continue;
+    }
+    if (isNeverDeleteBranch(c.branch, opts.protectedBranches)) {
+      decisions.push({ branch: c.branch, sha: tip, action: "keep", category: "protected", reason: "branch protegida/padrão" });
+    } else if (opts.openHeads.has(c.branch)) {
+      decisions.push({ branch: c.branch, sha: tip, action: "keep", category: "open", reason: "há PR aberta com este nome" });
+    } else if (tip !== c.sha) {
+      decisions.push({
+        branch: c.branch,
+        sha: tip,
+        action: "keep",
+        category: "moved-after-pr",
+        reason: `o tip atual ${tip.slice(0, 12)} difere do SHA classificado no relatório (${c.sha.slice(0, 12)}): há commit novo`,
+      });
+    } else {
+      decisions.push({ ...c, sha: tip });
+    }
+  }
+  return { decisions, gone };
+}
+
+/** Uma consulta das PRs ABERTAS (nomes de head), para a revalidação. Lança no limite (lista truncada). */
+export function fetchOpenHeads(runner: GhRunner, limit: number = DEFAULT_PR_LIMIT): Set<string> {
+  const raw = JSON.parse(runner.gh(["pr", "list", "--state", "open", "--limit", String(limit), "--json", "headRefName"])) as { headRefName?: string }[];
+  if (!Array.isArray(raw)) throw new Error("gh pr list --state open: payload inesperado");
+  if (raw.length >= limit) throw new Error(`gh pr list --state open devolveu ${raw.length} PRs, o limite (${limit}): lista possivelmente truncada, suba --pr-limit`);
+  return new Set(raw.map((p) => p.headRefName).filter((n): n is string => typeof n === "string"));
+}
+
 /** Branch padrão + branches protegidas do GitHub. Lança em falha (fail-closed). */
 export function fetchProtectedBranches(runner: GhRunner): string[] {
   const def = runner.gh(["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]).trim();
@@ -408,27 +506,40 @@ async function main(): Promise<void> {
       }
       console.warn(`${tag} aviso: não consegui ler as branches protegidas (${(e as Error).message}); o dry-run segue só com a lista fixa.`);
     }
-    // Autor do comentário-marcador: repo público, qualquer conta forja a marca.
-    // `--train-author a,b` ou, por padrão, a conta autenticada no gh (a que roda o trem).
-    let trainAuthors: string[] = [];
-    let trainClosedOn = includeTrainClosed;
-    if (includeTrainClosed) {
-      try {
-        trainAuthors = values["train-author"]
-          ? values["train-author"].split(",").map((a) => a.trim()).filter(Boolean)
-          : [fetchCurrentLogin(gh)];
-      } catch (e) {
-        trainClosedOn = false;
-        console.warn(`${tag} aviso: não consegui descobrir a conta do trem (${(e as Error).message}); categoria train-closed desligada (fail-closed).`);
+    let decisions: Decision[];
+    let header: string;
+    if (values["from-report"]) {
+      // #15771: reaproveita a classificação (e a prova do trem) de uma execução anterior;
+      // só o tip atual, as protegidas e as PRs abertas são relidos.
+      const candidates = parseReportCandidates(readFileSync(resolve(values["from-report"]), "utf8"));
+      const openHeads = fetchOpenHeads(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT));
+      const res = revalidateCandidates(candidates, branches, { protectedBranches, openHeads });
+      decisions = res.decisions;
+      header = `${candidates.length} candidata(s) do relatório ${resolve(values["from-report"])} revalidada(s) contra ${branches.length} branch(es) remota(s) atuais; ${res.gone} já não existe(m) no remoto; classificação NÃO refeita.`;
+    } else {
+      // Autor do comentário-marcador: repo público, qualquer conta forja a marca.
+      // `--train-author a,b` ou, por padrão, a conta autenticada no gh (a que roda o trem).
+      let trainAuthors: string[] = [];
+      let trainClosedOn = includeTrainClosed;
+      if (includeTrainClosed) {
+        try {
+          trainAuthors = values["train-author"]
+            ? values["train-author"].split(",").map((a) => a.trim()).filter(Boolean)
+            : [fetchCurrentLogin(gh)];
+        } catch (e) {
+          trainClosedOn = false;
+          console.warn(`${tag} aviso: não consegui descobrir a conta do trem (${(e as Error).message}); categoria train-closed desligada (fail-closed).`);
+        }
       }
+      const prs = fetchPrRecords(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT), trainAuthors);
+      // Prova de ancestralidade (compare da API) em toda candidata train-closed; sem prova, mantém.
+      decisions = verifyTrainClosedDecisions(classifyBranches(branches, prs, { protectedBranches, includeTrainClosed: trainClosedOn }), prs, gh);
+      header = `${branches.length} branch(es) remota(s) sob ${prefixes.join(", ")}; ${prs.length} PR(s) consultada(s) em lote.`;
     }
-    const prs = fetchPrRecords(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT), trainAuthors);
-    // Prova de ancestralidade (compare da API) em toda candidata train-closed; sem prova, mantém.
-    const decisions = verifyTrainClosedDecisions(classifyBranches(branches, prs, { protectedBranches, includeTrainClosed: trainClosedOn }), prs, gh);
     const counts = summarize(decisions);
     const toDelete = decisions.filter((d) => d.action === "delete");
 
-    console.log(`${tag} ${branches.length} branch(es) remota(s) sob ${prefixes.join(", ")}; ${prs.length} PR(s) consultada(s) em lote.`);
+    console.log(`${tag} ${header}`);
     console.log(`${tag} apagar: ${toDelete.length} (mergeadas ${counts.merged}, fechadas pelo trem ${counts["train-closed"]}).`);
     console.log(
       `${tag} manter: PR aberta ${counts.open}, protegidas ${counts.protected}, commit novo depois da PR ${counts["moved-after-pr"]}, ancestralidade do trem não provada ${counts["train-unverified"]}, ` +
@@ -440,7 +551,7 @@ async function main(): Promise<void> {
       if (rows.length > listN) console.log(`${tag}   ... +${rows.length - listN} em [${cat}] (use --report-file para a lista inteira)`);
     }
     if (values["report-file"]) {
-      writeFileSync(resolve(values["report-file"]), JSON.stringify({ counts, decisions }, null, 2) + "\n", "utf8");
+      writeFileSync(resolve(values["report-file"]), JSON.stringify({ generatedAt: new Date().toISOString(), counts, decisions }, null, 2) + "\n", "utf8");
       console.log(`${tag} relatório completo em ${resolve(values["report-file"])}`);
     }
 
