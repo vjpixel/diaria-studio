@@ -13,7 +13,7 @@
  *   npx tsx scripts/email-avulso.ts --slug aula-delegue --assunto "..." \
  *     --preheader "..." --corpo corpo.html --publico sem-frios --brevo
  *   ... --push                                      # rascunho Kit (+ lista e rascunho Brevo)
- *   ... --push --teste --teste-email voce@dominio   # teste (Kit: tag diaria-test-email)
+ *   ... --push --teste --teste-email SEU_EMAIL   # teste (Kit: tag diaria-test-email)
  *   ... --push --horario 2026-12-16T12:00 --confirmo-total N   # agenda (BRT)
  *
  * `--horario` lê `AAAA-MM-DDTHH:mm` em BRT (ou ISO com offset). `--confirmo-total`
@@ -175,7 +175,7 @@ export function parseAvulsoCli(argv: string[], readFile: (path: string) => strin
     push: hasFlag(argv, "push"),
     brevo: hasFlag(argv, "brevo"),
     teste: hasFlag(argv, "teste"),
-    testeEmail: getStringArg(argv, "teste-email", { example: "voce@dominio.com" }),
+    testeEmail: getStringArg(argv, "teste-email", { example: "SEU_EMAIL" }),
     horario: getStringArg(argv, "horario", { example: "2026-12-16T12:00" }),
     confirmoTotal,
   };
