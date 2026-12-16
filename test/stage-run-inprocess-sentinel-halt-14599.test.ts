@@ -209,3 +209,79 @@ test("pipeline-sentinel: sem enableSentinelInProcess tudo vai pelo spawn (#14599
   disableSentinelInProcess();
   assert.equal(tryStageRunInProcess(SENTINEL, ["assert", "--edition", "261216", "--step", "1"], process.cwd()), undefined);
 });
+
+/** Hora e duração são relógio entre chamadas (o stage-status.md traz as duas): variam por execução. */
+function normalizeStandard(text: string, root: string): string {
+  return normalize(text, root)
+    .replace(/"(duration_ms|pipeline_ms)"\s*:\s*\d+/g, '"$1":<MS>')
+    .replace(/\b\d{2}:\d{2}(:\d{2})?\b/g, "<HH:MM>")
+    .replace(/\b\d+(\.\d+)?\s?(ms|s|min|h)\b/g, "<DUR>");
+}
+
+function snapshotStandardTree(root: string): Record<string, string> {
+  const dir = join(root, "data", "editions");
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    if (!existsSync(d)) return;
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out[p.slice(dir.length).replaceAll("\\", "/")] = normalizeStandard(readFileSync(p, "utf8"), root);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test("pipeline-sentinel: layout padrão (AAMMDD sem --dir) com _internal/stage-status.json in-process == spawn (#14599, lacuna do review da #15740)", async (t) => {
+  await enableSentinelInProcess();
+  t.after(() => disableSentinelInProcess());
+  const rootA = tmp(t, "sent-std-spawn-");
+  const rootB = tmp(t, "sent-std-inproc-");
+  const rel = "data/editions/2612/261216";
+  const status = (root: string, ...args: string[]) => {
+    // mesmo estado inicial dos dois roots, pelo CLI real (spawn) nos dois
+    const r = spawnCli("scripts/update-stage-status.ts", ["--edition-dir", join(root, rel), ...args], root);
+    assert.equal(r.code, 0, r.stderr);
+  };
+  for (const root of [rootA, rootB]) {
+    mkdirSync(join(root, rel, "_internal"), { recursive: true });
+    writeFileSync(join(root, rel, "out.md"), "x");
+    status(root, "--init");
+    status(root, "--stage", "1", "--status", "running");
+  }
+  const base = ["--edition", "261216"];
+  const sequence: string[][] = [
+    ["exists", ...base, "--step", "1"], // ausente: exit 1
+    ["assert", ...base, "--step", "1"], // ausente: exit 1
+    ["write", ...base, "--step", "1", "--outputs", "out.md", "--session-id", "sessao-teste"], // gate de invariantes do Stage 1 (#6009)
+    ["write", ...base, "--step", "1", "--outputs", "out.md", "--session-id", "sessao-teste", "--bypass-reason", "teste de equivalência"],
+    ["assert", ...base, "--step", "1", "--outputs", "out.md"], // ok
+    ["exists", ...base, "--step", "1"], // ok
+    ["write", ...base, "--step", "1", "--outputs", "out.md", "--session-id", "sessao-teste", "--bypass-reason", "teste de equivalência"], // resume: sentinel já existe
+    ["assert", ...base, "--step", "2"], // outro stage ausente
+  ];
+  const cwdBefore = process.cwd();
+  let sawStatusDone = false;
+  for (const argv of sequence) {
+    const viaSpawn = spawnCli(SENTINEL, argv, rootA);
+    process.chdir(rootB);
+    let inProc;
+    try {
+      inProc = tryStageRunInProcess(SENTINEL, argv, rootB);
+    } finally {
+      process.chdir(cwdBefore);
+    }
+    const label = argv.join(" ");
+    assert.ok(inProc, label);
+    assert.equal(inProc.code, viaSpawn.code, `exit de ${label}`);
+    assert.equal(normalizeStandard(inProc.stdout, rootB), normalizeStandard(viaSpawn.stdout, rootA), `stdout de ${label}`);
+    assert.equal(normalizeStandard(inProc.stderr, rootB), normalizeStandard(viaSpawn.stderr, rootA), `stderr de ${label}`);
+    assert.deepEqual(snapshotStandardTree(rootB), snapshotStandardTree(rootA), `arquivos depois de ${label}`);
+    if (/stage-status auto-updated/.test(inProc.stdout)) sawStatusDone = true;
+  }
+  assert.ok(sawStatusDone, "o auto-update do stage-status (#1563) foi exercitado");
+  const statusJson = readFileSync(join(rootB, rel, "_internal", "stage-status.json"), "utf8");
+  assert.match(statusJson, /"done"/);
+  assert.equal(process.cwd(), cwdBefore);
+});
