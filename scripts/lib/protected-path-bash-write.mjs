@@ -93,6 +93,8 @@
  * subagentes; o `.claude/` ANINHADO dentro de um worktree volta a ser
  * protegido), assim como `projects/` (memória do usuário) e o resto.
  */
+import { readFileSync, statSync } from "node:fs";
+
 export const PROTECTED_CLAUDE_ENTRIES = Object.freeze([
   "skills",
   "agents",
@@ -1597,6 +1599,90 @@ function tempGitRoot(cwd, exists, readFile) {
   return null;
 }
 
+/**
+ * Raiz git (`.git` de verdade, #15548) mais próxima de `abs`, subindo a
+ * partir do diretório do arquivo (#15814). `{ root, gitDir }` ou `null`.
+ */
+function gitRootOf(abs, exists, readFile) {
+  if (typeof exists !== "function") return null;
+  const segs = normalizePosix(toPosix(abs)).split("/").filter(Boolean);
+  const lead = abs.startsWith("/") ? "/" : "";
+  for (let i = segs.length - 1; i > 0; i--) {
+    const dir = lead + segs.slice(0, i).join("/");
+    const gitDir = realGitDir(dir, exists, readFile);
+    if (gitDir) return { root: dir, gitDir };
+  }
+  return null;
+}
+
+/**
+ * O índice inteiro como Buffer (#15814). O `readFile` do hook recusa arquivo
+ * acima de 512 KB e o índice do repositório real passa disso, então, com
+ * `exists` (processo do hook, nunca o filtro do despachante nem os testes
+ * puros), lê direto do disco. `null` se não der.
+ */
+function readIndexBuffer(indexPath, opts) {
+  const injected = readAny(indexPath, opts.readFile);
+  if (injected != null) return Buffer.from(injected, "utf8");
+  if (typeof opts.exists !== "function") return null;
+  for (const candidate of readCandidates(indexPath)) {
+    try {
+      if (statSync(candidate).size > INDEX_MAX_BYTES) return null;
+      return readFileSync(candidate);
+    } catch {
+      // tenta a próxima forma do caminho
+    }
+  }
+  return null;
+}
+
+const INDEX_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * `rel` está no índice `gitDir/index`? `true`/`false`, ou `null` quando não
+ * dá para afirmar (índice ilegível ou v4, que comprime o prefixo do caminho).
+ * Sem `index` (`git init` sem `git add`) é `false`.
+ */
+function indexHasPath(gitDir, rel, opts) {
+  const indexPath = `${gitDir}/index`;
+  if (!firstCandidate(indexPath, opts.exists)) return false;
+  const buf = readIndexBuffer(indexPath, opts);
+  if (buf == null || buf.length < 12 || buf.toString("latin1", 0, 4) !== "DIRC" || buf.readUInt32BE(4) === 4) return null;
+  const needle = Buffer.concat([Buffer.from(rel, "utf8"), Buffer.from([0])]);
+  for (let pos = buf.indexOf(needle); pos !== -1; pos = buf.indexOf(needle, pos + 1)) {
+    // `dir/rep.cjs` no índice não versiona `rep.cjs` da raiz.
+    if (pos === 0 || buf[pos - 1] !== 0x2f) return true;
+  }
+  return false;
+}
+
+/**
+ * Script sob uma raiz do projeto: é versionado (#15814)? Só um arquivo que o
+ * git de fato desconhece (`false`) deixa de ser "do projeto"; sem como saber
+ * (sem `exists`, sem `.git`, índice ilegível ou v4) segue valendo como do
+ * projeto, que era o comportamento anterior. No filtro do despachante (sem
+ * `exists`) o `readFile` é chamado uma vez como sonda, para o hook rodar de
+ * verdade e conferir o índice (custo: um processo do hook por interpretador
+ * com arquivo de script dentro do projeto).
+ */
+function versionedInProject(abs, cwd, opts) {
+  if (typeof opts.exists !== "function") {
+    if (typeof opts.readFile === "function") {
+      try {
+        opts.readFile(abs);
+      } catch {
+        // sonda: só avisa que o hook precisa decidir
+      }
+    }
+    return true;
+  }
+  const root = gitRootOf(abs, opts.exists, opts.readFile);
+  if (!root) return true;
+  const rootNorm = normalizePosix(toPosix(root.root)).replace(/\/+$/, "");
+  const rel = normalizePosix(toPosix(abs)).slice(rootNorm.length + 1);
+  return indexHasPath(root.gitDir, rel, opts) !== false;
+}
+
 /** `file` (relativo a `cwd`) mora dentro de uma raiz do projeto ou do cwd? */
 function insideProject(file, cwd, projectDirs, opts = {}) {
   const env = opts.env ?? process.env;
@@ -1609,13 +1695,17 @@ function insideProject(file, cwd, projectDirs, opts = {}) {
   // para provar que ele é do projeto: `$HOME/...` e `~/...` seguem "fora".
   if (/^[$~]/.test(file)) return false;
   const abs = isAnchored(p) ? p : `${toPosix(cwd)}/${p}`;
-  if (projectDirs.filter(Boolean).some((r) => isInside(r, abs))) return true;
+  // #15814: sob uma raiz do projeto, "do projeto" só vale para script
+  // versionado; arquivo que o git não conhece (`fix.cjs` solto na raiz do
+  // worktree, `.claude/worktrees/rep.cjs`) não passou por review e é lido como
+  // os de fora.
+  if (projectDirs.filter(Boolean).some((r) => isInside(r, abs))) return versionedInProject(abs, cwd, opts);
   if (!cwd) return false;
   // O cwd conta como raiz (clone fora do CLAUDE_PROJECT_DIR, item 33), salvo
   // diretório temporário: lá mora script solto, não versionado (#15541). Num
   // clone git dentro do temporário (#15546), a raiz é a do clone, e só o
   // script que está no índice dele conta como versionado (#15548).
-  if (!isTempDir(cwd)) return isInside(cwd, abs);
+  if (!isTempDir(cwd)) return isInside(cwd, abs) && versionedInProject(abs, cwd, opts);
   const clone = tempGitRoot(cwd, opts.exists, opts.readFile);
   if (!clone || !isInside(clone.root, abs)) return false;
   const rel = normalizePosix(toPosix(abs)).slice(normalizePosix(toPosix(clone.root)).replace(/\/+$/, "").length + 1);

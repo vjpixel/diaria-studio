@@ -126,7 +126,7 @@ class FakeTrainRunner implements TrainRunner {
   withBranchDeleteOk(): this {
     return this.on("gh", (a) => a[0] === "pr" && a[1] === "view" && a.includes("headRefName,headRefOid,state,isCrossRepository"), (a) =>
         ok(JSON.stringify({ headRefName: `develop/fix-${a[2]}`, headRefOid: headShaOf(a[2]), state: "CLOSED", isCrossRepository: false })))
-      .on("gh", (a) => a[0] === "pr" && a[1] === "list" && a.includes("--head"), () => ok("[]"))
+      .on("gh", (a) => a[0] === "pr" && a[1] === "list" && (a.includes("--head") || a.includes("--base")), () => ok("[]"))
       .on("git", (a) => a[0] === "push" && a.some((x) => x.startsWith(":refs/heads/")), () => ok());
   }
 

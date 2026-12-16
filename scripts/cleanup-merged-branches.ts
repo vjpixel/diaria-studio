@@ -24,7 +24,8 @@
  *     desliga esta categoria.
  *
  * O que NUNCA é apagado: branch com PR aberta (mesmo reaproveitando o nome de
- * uma PR antiga mergeada), `master`/`main`, a branch padrão e as protegidas
+ * uma PR antiga mergeada), branch que é BASE de PR aberta (empilhada, #15816:
+ * apagá-la por `git push :ref` fecha a PR dependente), `master`/`main`, a branch padrão e as protegidas
  * (consultadas no GitHub; sem a consulta, `--push` recusa). PR fechada SEM
  * merge e SEM a marca do trem, e branch sem PR, só entram no relatório com o
  * motivo (decisão do #4706: pode ser o único registro de um trabalho suspenso).
@@ -53,7 +54,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { isNeverDeleteBranch, isTrainClosedComment, parseTrainPrNumber } from "./lib/merge-train-branch-delete.ts";
+import { isNeverDeleteBranch, isTrainClosedComment, parseTrainPrNumber, REMOTE_REF_GONE, STALE_INFO } from "./lib/merge-train-branch-delete.ts";
 
 export const DEFAULT_PREFIXES = ["overnight/", "continuo/", "develop/", "fix/", "site/", "site-publish/", "feat/", "chore/"];
 export const DEFAULT_MAX_DELETE = 500;
@@ -71,6 +72,8 @@ export interface PrRecord {
   state: "OPEN" | "MERGED" | "CLOSED";
   headRefName: string;
   headRefOid: string;
+  /** Base da PR (#15816): uma branch que é base de PR ABERTA nunca é apagada. */
+  baseRefName?: string;
   isCrossRepository?: boolean;
   /** PR fechada pelo trem de merge como incluída no lote (comentário com o marcador). */
   trainClosed?: boolean;
@@ -83,6 +86,7 @@ export type Category =
   | "train-closed"
   | "train-unverified"
   | "open"
+  | "base-of-open"
   | "protected"
   | "moved-after-pr"
   | "closed-unmerged"
@@ -139,6 +143,13 @@ export function classifyBranches(
     if (list) list.push(pr);
     else byHead.set(pr.headRefName, [pr]);
   }
+  // #15816: base de PR ABERTA (empilhada). Vale para PR de qualquer origem (inclusive fork: a base
+  // é branch deste repo). Apagar a base por `git push :ref` fecha a PR dependente, em vez de
+  // redirecioná-la como o fluxo de merge faz.
+  const openBases = new Map<string, number>();
+  for (const pr of prs) {
+    if (pr.state === "OPEN" && pr.baseRefName && !openBases.has(pr.baseRefName)) openBases.set(pr.baseRefName, pr.number);
+  }
   return branches.map((b): Decision => {
     const base = { branch: b.name, sha: b.sha };
     if (isNeverDeleteBranch(b.name, opts.protectedBranches ?? [])) {
@@ -151,6 +162,10 @@ export function classifyBranches(
     if (eligible.length > 0) {
       const match = eligible.find((p) => p.headRefOid === b.sha);
       if (match) {
+        const dependent = openBases.get(b.name);
+        if (dependent !== undefined) {
+          return { ...base, action: "keep", category: "base-of-open", reason: `é base da PR aberta #${dependent} (empilhada)` };
+        }
         return match.state === "MERGED"
           ? { ...base, action: "delete", category: "merged", reason: `PR #${match.number} mergeada` }
           : { ...base, action: "delete", category: "train-closed", reason: `PR #${match.number} fechada pelo trem como incluída no lote` };
@@ -189,7 +204,7 @@ export function fetchPrRecords(
   trainAuthors: readonly string[] = [],
 ): PrRecord[] {
   const raw = JSON.parse(
-    runner.gh(["pr", "list", "--state", "all", "--limit", String(limit), "--json", "number,state,headRefName,headRefOid,isCrossRepository"]),
+    runner.gh(["pr", "list", "--state", "all", "--limit", String(limit), "--json", "number,state,headRefName,headRefOid,baseRefName,isCrossRepository"]),
   ) as PrRecord[];
   if (!Array.isArray(raw)) throw new Error("gh pr list --state all: payload inesperado");
   if (raw.length >= limit) throw new Error(`gh pr list devolveu ${raw.length} PRs, o limite (${limit}): lista possivelmente truncada, suba --pr-limit`);
@@ -312,14 +327,15 @@ export interface RevalidateResult {
  *   - sumiu do remoto: não entra (conta em `gone`);
  *   - tip diferente do SHA do relatório: `moved-after-pr`;
  *   - protegida/padrão: `protected`;
- *   - há PR aberta com esse nome (de qualquer origem): `open`.
+ *   - há PR aberta com esse nome (de qualquer origem): `open`;
+ *   - é base de PR aberta (`opts.openBases`, #15816): `base-of-open`.
  * Quem sobra mantém `delete` e o SHA lido AGORA, e a deleção segue com
  * `--force-with-lease` nesse SHA.
  */
 export function revalidateCandidates(
   candidates: readonly Decision[],
   current: readonly RemoteBranch[],
-  opts: { protectedBranches: readonly string[]; openHeads: ReadonlySet<string> },
+  opts: { protectedBranches: readonly string[]; openHeads: ReadonlySet<string>; openBases?: ReadonlySet<string> },
 ): RevalidateResult {
   const tips = new Map(current.map((b) => [b.name, b.sha]));
   let gone = 0;
@@ -334,6 +350,8 @@ export function revalidateCandidates(
       decisions.push({ branch: c.branch, sha: tip, action: "keep", category: "protected", reason: "branch protegida/padrão" });
     } else if (opts.openHeads.has(c.branch)) {
       decisions.push({ branch: c.branch, sha: tip, action: "keep", category: "open", reason: "há PR aberta com este nome" });
+    } else if (opts.openBases?.has(c.branch)) {
+      decisions.push({ branch: c.branch, sha: tip, action: "keep", category: "base-of-open", reason: "é base de PR aberta (empilhada, #15816)" });
     } else if (tip !== c.sha) {
       decisions.push({
         branch: c.branch,
@@ -349,12 +367,24 @@ export function revalidateCandidates(
   return { decisions, gone };
 }
 
-/** Uma consulta das PRs ABERTAS (nomes de head), para a revalidação. Lança no limite (lista truncada). */
-export function fetchOpenHeads(runner: GhRunner, limit: number = DEFAULT_PR_LIMIT): Set<string> {
-  const raw = JSON.parse(runner.gh(["pr", "list", "--state", "open", "--limit", String(limit), "--json", "headRefName"])) as { headRefName?: string }[];
+/**
+ * Uma consulta das PRs ABERTAS: nomes de head e de BASE (#15816), para a revalidação. Lança no limite
+ * (lista truncada).
+ */
+export function fetchOpenPrRefs(runner: GhRunner, limit: number = DEFAULT_PR_LIMIT): { heads: Set<string>; bases: Set<string> } {
+  const raw = JSON.parse(
+    runner.gh(["pr", "list", "--state", "open", "--limit", String(limit), "--json", "headRefName,baseRefName"]),
+  ) as { headRefName?: string; baseRefName?: string }[];
   if (!Array.isArray(raw)) throw new Error("gh pr list --state open: payload inesperado");
   if (raw.length >= limit) throw new Error(`gh pr list --state open devolveu ${raw.length} PRs, o limite (${limit}): lista possivelmente truncada, suba --pr-limit`);
-  return new Set(raw.map((p) => p.headRefName).filter((n): n is string => typeof n === "string"));
+  const names = (pick: (p: { headRefName?: string; baseRefName?: string }) => string | undefined): Set<string> =>
+    new Set(raw.map(pick).filter((n): n is string => typeof n === "string"));
+  return { heads: names((p) => p.headRefName), bases: names((p) => p.baseRefName) };
+}
+
+/** Só os nomes de head das PRs abertas (compatível com o #15771). */
+export function fetchOpenHeads(runner: GhRunner, limit: number = DEFAULT_PR_LIMIT): Set<string> {
+  return fetchOpenPrRefs(runner, limit).heads;
 }
 
 /** Branch padrão + branches protegidas do GitHub. Lança em falha (fail-closed). */
@@ -379,6 +409,11 @@ export interface DeleteDeps {
   /** Apaga as refs de uma vez (um `git push --atomic`); `ok:false` se o push falhou. */
   pushDelete(items: DeleteItem[]): { ok: boolean; error?: string };
   sleep(ms: number): Promise<void>;
+  /**
+   * #15816: `true` se um `git ls-remote` confirma que a ref NÃO está no remoto, `false` se está,
+   * `null` se não deu para saber. Opcional: sem ele, "stale info" segue como falha.
+   */
+  remoteRefAbsent?(branch: string): boolean | null;
 }
 
 export interface DeleteReport {
@@ -387,9 +422,6 @@ export interface DeleteReport {
   /** Candidatas que ficaram para a próxima execução pelo teto `maxDelete`. */
   deferred: number;
 }
-
-/** "A ref já não existe": alguém (ou o delete_branch_on_merge) apagou antes. */
-const REMOTE_REF_GONE = /remote ref does not exist|unable to delete .*remote ref does not exist/i;
 
 /**
  * Apaga `items` em lotes com pausa entre eles, no máximo `maxDelete` por
@@ -416,7 +448,12 @@ export async function deleteInBatches(
     } else {
       for (const item of chunk) {
         const one = deps.pushDelete([item]);
-        if (one.ok || (one.error !== undefined && REMOTE_REF_GONE.test(one.error))) report.deleted.push(item.branch);
+        // Com `--force-with-lease` e a ref ausente o git costuma recusar com "(stale info)", não com
+        // "remote ref does not exist" (#15816): só conta como já apagada com a prova do ls-remote.
+        const gone =
+          one.error !== undefined &&
+          (REMOTE_REF_GONE.test(one.error) || (STALE_INFO.test(one.error) && deps.remoteRefAbsent?.(item.branch) === true));
+        if (one.ok || gone) report.deleted.push(item.branch);
         else report.failed.push({ branch: item.branch, error: one.error ?? res.error ?? "falha sem mensagem" });
       }
     }
@@ -461,6 +498,14 @@ export function buildPushDeleteArgs(items: readonly DeleteItem[]): string[] {
   ];
 }
 
+function realRemoteRefAbsent(cwd: string): NonNullable<DeleteDeps["remoteRefAbsent"]> {
+  return (branch) => {
+    const r = spawnSync("git", ["ls-remote", "--heads", "origin", `refs/heads/${branch}`], { cwd, encoding: "utf8", timeout: GIT_TIMEOUT_MS });
+    if (r.status !== 0) return null;
+    return (r.stdout ?? "").trim() === "";
+  };
+}
+
 function realPushDelete(cwd: string): DeleteDeps["pushDelete"] {
   return (items) => {
     const r = spawnSync("git", buildPushDeleteArgs(items), { cwd, encoding: "utf8", timeout: GIT_TIMEOUT_MS });
@@ -471,7 +516,7 @@ function realPushDelete(cwd: string): DeleteDeps["pushDelete"] {
 
 export function summarize(decisions: readonly Decision[]): Record<Category, number> {
   const counts: Record<Category, number> = {
-    merged: 0, "train-closed": 0, "train-unverified": 0, open: 0, protected: 0, "moved-after-pr": 0, "closed-unmerged": 0, "no-pr": 0,
+    merged: 0, "train-closed": 0, "train-unverified": 0, open: 0, "base-of-open": 0, protected: 0, "moved-after-pr": 0, "closed-unmerged": 0, "no-pr": 0,
   };
   for (const d of decisions) counts[d.category]++;
   return counts;
@@ -512,8 +557,8 @@ async function main(): Promise<void> {
       // #15771: reaproveita a classificação (e a prova do trem) de uma execução anterior;
       // só o tip atual, as protegidas e as PRs abertas são relidos.
       const candidates = parseReportCandidates(readFileSync(resolve(values["from-report"]), "utf8"));
-      const openHeads = fetchOpenHeads(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT));
-      const res = revalidateCandidates(candidates, branches, { protectedBranches, openHeads });
+      const open = fetchOpenPrRefs(gh, num(values["pr-limit"], DEFAULT_PR_LIMIT));
+      const res = revalidateCandidates(candidates, branches, { protectedBranches, openHeads: open.heads, openBases: open.bases });
       decisions = res.decisions;
       header = `${candidates.length} candidata(s) do relatório ${resolve(values["from-report"])} revalidada(s) contra ${branches.length} branch(es) remota(s) atuais; ${res.gone} já não existe(m) no remoto; classificação NÃO refeita.`;
     } else {
@@ -542,10 +587,10 @@ async function main(): Promise<void> {
     console.log(`${tag} ${header}`);
     console.log(`${tag} apagar: ${toDelete.length} (mergeadas ${counts.merged}, fechadas pelo trem ${counts["train-closed"]}).`);
     console.log(
-      `${tag} manter: PR aberta ${counts.open}, protegidas ${counts.protected}, commit novo depois da PR ${counts["moved-after-pr"]}, ancestralidade do trem não provada ${counts["train-unverified"]}, ` +
+      `${tag} manter: PR aberta ${counts.open}, base de PR aberta ${counts["base-of-open"]}, protegidas ${counts.protected}, commit novo depois da PR ${counts["moved-after-pr"]}, ancestralidade do trem não provada ${counts["train-unverified"]}, ` +
         `fechadas sem merge ${counts["closed-unmerged"]}, sem PR ${counts["no-pr"]}.`,
     );
-    for (const cat of ["open", "protected", "train-unverified", "moved-after-pr", "closed-unmerged", "no-pr"] as Category[]) {
+    for (const cat of ["open", "base-of-open", "protected", "train-unverified", "moved-after-pr", "closed-unmerged", "no-pr"] as Category[]) {
       const rows = decisions.filter((d) => d.category === cat);
       for (const d of rows.slice(0, listN)) console.log(`${tag}   mantida [${cat}] ${d.branch}: ${d.reason}`);
       if (rows.length > listN) console.log(`${tag}   ... +${rows.length - listN} em [${cat}] (use --report-file para a lista inteira)`);
@@ -564,7 +609,7 @@ async function main(): Promise<void> {
 
     const report = await deleteInBatches(
       toDelete.map((d) => ({ branch: d.branch, sha: d.sha })),
-      { pushDelete: realPushDelete(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
+      { pushDelete: realPushDelete(repoRoot), remoteRefAbsent: realRemoteRefAbsent(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) },
       {
         maxDelete: num(values["max-delete"], DEFAULT_MAX_DELETE),
         batchSize: num(values["batch-size"], DEFAULT_BATCH_SIZE),
