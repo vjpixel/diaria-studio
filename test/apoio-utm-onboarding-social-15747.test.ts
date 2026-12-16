@@ -1,7 +1,8 @@
 /**
- * #15747: o link de apoia.se do e-mail de onboarding (Brevo) e do encerramento
- * dos posts sociais leva `utm_source`/`utm_medium` do PRÓPRIO canal e um
- * `utm_campaign` distinto das posições da newsletter (#15715).
+ * #15747: o link de apoia.se do e-mail de onboarding (Brevo) leva
+ * `utm_source`/`utm_medium` do PRÓPRIO canal e um `utm_campaign` distinto das
+ * posições da newsletter (#15715). `encerramento-social-apoio.md` é o rodapé da
+ * newsletter (não é post social): usa `apoio-rodape`.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -9,17 +10,15 @@ import { readFileSync } from "node:fs";
 import {
   apoiaSeUrlForCampaign,
   apoiaSeUrlOnboarding,
-  apoiaSeUrlEncerramentoSocial,
   APOIO_UTM_CAMPAIGN_INTRO,
   APOIO_UTM_CAMPAIGN_RODAPE,
   APOIO_UTM_CAMPAIGN_ONBOARDING,
-  APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL,
   DIARIA_APOIASE_URL,
 } from "../scripts/lib/canonical-urls.ts";
 import { extractSnippetEventKeys, resolveSnippetAudience } from "../scripts/lib/shared/snippet-header.ts";
 import { isNonBoxSnippetFileName } from "../scripts/lib/shared/non-box-snippets.ts";
 
-describe("UTM de apoio no onboarding e no encerramento social (#15747)", () => {
+describe("UTM de apoio no onboarding (#15747)", () => {
   it("onboarding: brevo/email + apoio-onboarding", () => {
     const u = new URL(apoiaSeUrlOnboarding());
     assert.equal(u.origin + u.pathname, DIARIA_APOIASE_URL);
@@ -28,21 +27,20 @@ describe("UTM de apoio no onboarding e no encerramento social (#15747)", () => {
     assert.equal(u.searchParams.get("utm_campaign"), APOIO_UTM_CAMPAIGN_ONBOARDING);
   });
 
-  it("encerramento social: social/organic_social + apoio-encerramento-social", () => {
-    const u = new URL(apoiaSeUrlEncerramentoSocial());
-    assert.equal(u.searchParams.get("utm_source"), "social");
-    assert.equal(u.searchParams.get("utm_medium"), "organic_social");
-    assert.equal(u.searchParams.get("utm_campaign"), APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL);
-  });
-
-  it("os 4 utm_campaign de apoio (intro, rodapé, onboarding, social) são distintos", () => {
+  it("os 3 utm_campaign de apoio (intro, rodapé, onboarding) são distintos", () => {
     const all = [
       APOIO_UTM_CAMPAIGN_INTRO,
       APOIO_UTM_CAMPAIGN_RODAPE,
       APOIO_UTM_CAMPAIGN_ONBOARDING,
-      APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL,
     ];
     assert.equal(new Set(all).size, all.length);
+  });
+
+  it("rodapé (inclui o encerramento da newsletter): newsletter/email + apoio-rodape", () => {
+    const u = new URL(apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_RODAPE));
+    assert.equal(u.searchParams.get("utm_source"), "newsletter");
+    assert.equal(u.searchParams.get("utm_medium"), "email");
+    assert.equal(u.searchParams.get("utm_campaign"), "apoio-rodape");
   });
 
   it("sem 2º argumento, o default segue newsletter/email (#15715 intacto)", () => {
@@ -55,9 +53,9 @@ describe("UTM de apoio no onboarding e no encerramento social (#15747)", () => {
     const onb = apoiaSeUrlOnboarding();
     assert.deepEqual(extractSnippetEventKeys("", [onb]), ["apoio-onboarding"]);
     assert.deepEqual(resolveSnippetAudience("", [onb]), { audience: "brevo", source: "utm_source" });
-    const soc = apoiaSeUrlEncerramentoSocial();
-    assert.deepEqual(extractSnippetEventKeys("", [soc]), ["apoio-encerramento-social"]);
-    assert.equal(resolveSnippetAudience("", [soc]).audience, "diaria");
+    const rod = apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_RODAPE);
+    assert.deepEqual(extractSnippetEventKeys("", [rod]), ["apoio-rodape"]);
+    assert.equal(resolveSnippetAudience("", [rod]).audience, "diaria");
   });
 
   it("os dois arquivos seguem fora do pool de boxes (não entram no ranking por cliques)", () => {

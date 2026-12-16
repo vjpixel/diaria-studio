@@ -175,16 +175,14 @@ export const APOIO_UTM_SURFACE_NEWSLETTER: ApoioUtmSurface = {
   medium: APOIO_UTM_MEDIUM,
 };
 export const APOIO_UTM_SURFACE_BREVO: ApoioUtmSurface = { source: "brevo", medium: "email" };
-export const APOIO_UTM_SURFACE_SOCIAL: ApoioUtmSurface = { source: "social", medium: "organic_social" };
 
-/** `utm_campaign` do e-mail de onboarding (Brevo, `onboarding-3.md`) e do encerramento social (#15747). */
+/** `utm_campaign` do e-mail de onboarding (Brevo, `onboarding-3.md`, #15747). */
 export const APOIO_UTM_CAMPAIGN_ONBOARDING = "apoio-onboarding";
-export const APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL = "apoio-encerramento-social";
 
 /**
  * `https://apoia.se/diaria?utm_source=…&utm_medium=…&utm_campaign={campaign}`
- * (#15715). `surface` default = newsletter/email; onboarding e encerramento
- * social passam o par do próprio canal (#15747).
+ * (#15715). `surface` default = newsletter/email; o onboarding (Brevo) passa o
+ * par do próprio canal (#15747).
  */
 export function apoiaSeUrlForCampaign(
   campaign: string,
@@ -196,11 +194,6 @@ export function apoiaSeUrlForCampaign(
 /** Link de apoio do e-mail de onboarding (Brevo). */
 export function apoiaSeUrlOnboarding(): string {
   return apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_ONBOARDING, APOIO_UTM_SURFACE_BREVO);
-}
-
-/** Link de apoio do encerramento dos posts sociais. */
-export function apoiaSeUrlEncerramentoSocial(): string {
-  return apoiaSeUrlForCampaign(APOIO_UTM_CAMPAIGN_ENCERRAMENTO_SOCIAL, APOIO_UTM_SURFACE_SOCIAL);
 }
 
 /**
