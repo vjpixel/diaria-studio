@@ -48,6 +48,18 @@ export const KIT_ONBOARDING_DESCRIPTION_PREFIX = "diar.ia.br onboarding — ";
  * publicador grava este prefixo; a edição diária sai sem `description`.
  */
 export const KIT_RASCUNHO_MANUAL_DESCRIPTION_PREFIX = "RASCUNHO ";
+/**
+ * E-mail avulso aos assinantes (convite, aviso), `scripts/email-avulso.ts`
+ * (#15793). O publicador monta `description` como prefixo + slug.
+ */
+export const KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX = "diar.ia.br e-mail avulso — ";
+/**
+ * Broadcast 27675142 (aula "Delegue ao Claude", 16/12/2026), montado antes do
+ * script avulso existir, com a `description` "diar.ia.br aula Delegue ao
+ * Claude…". Fica registrado para o `hub-sources.ts` não acusar "sem slug
+ * resolvível" depois do envio (#15793).
+ */
+export const KIT_AULA_DELEGUE_DESCRIPTION_PREFIX = "diar.ia.br aula Delegue ao Claude";
 
 export const KIT_EXTRA_SEND_DESCRIPTION_PREFIXES: readonly string[] = [
   KIT_CLAUDE_SEMANAL_DESCRIPTION_PREFIX,
@@ -59,6 +71,8 @@ export const KIT_EXTRA_SEND_DESCRIPTION_PREFIXES: readonly string[] = [
   KIT_VOTO_TEMA_DESCRIPTION_PREFIX,
   KIT_ONBOARDING_DESCRIPTION_PREFIX,
   KIT_RASCUNHO_MANUAL_DESCRIPTION_PREFIX,
+  KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX,
+  KIT_AULA_DELEGUE_DESCRIPTION_PREFIX,
 ];
 
 export function isKnownKitExtraSend(description: string | undefined): boolean {
