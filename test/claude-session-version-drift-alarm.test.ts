@@ -200,12 +200,12 @@ function fakeOps(overrides: Partial<SessionDiscoveryOps> = {}): SessionDiscovery
 }
 
 describe("listLongLivedClaudeProcesses (#6927) — I/O", () => {
-  it("filtra só linhas com 'claude' E '--remote-control'", () => {
+  it("filtra executáveis Claude com --remote-control", () => {
     const psOutput = [
-      "1111 100 claude --model sonnet --remote-control",
-      "2222 200 /usr/bin/some-other-process --remote-control",
-      "3333 300 claude --model opus --effort high",
-      "4444 400 claude --model haiku --remote-control",
+      "1111 100 claude claude --model sonnet --remote-control",
+      "2222 200 other /usr/bin/some-other-process --remote-control",
+      "3333 300 claude claude --model opus --effort high",
+      "4444 400 claude.exe claude --model haiku --remote-control",
       "",
     ].join("\n");
     const ops = fakeOps({ execFileSync: (() => psOutput) as unknown as SessionDiscoveryOps["execFileSync"] });
@@ -217,6 +217,27 @@ describe("listLongLivedClaudeProcesses (#6927) — I/O", () => {
     assert.equal(result[0].ageSeconds, 100);
   });
 
+  it("ignora servidor tmux cujo argv contém Claude Remote Control (#15841)", () => {
+    const psOutput = [
+      "3504140 477720 tmux tmux new-session -d -s sonnet-diaria-medium claude --model sonnet --remote-control",
+      "3504141 136800 claude.exe /usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe --model sonnet --remote-control",
+      "3504142 136800 bash bash -c 'claude --remote-control'",
+      "3504143 136800 fake-claude fake-claude --remote-control",
+    ].join("\n");
+    const ops = fakeOps({
+      execFileSync: ((file, args) => {
+        assert.equal(file, "ps");
+        assert.deepEqual(args, ["-eo", "pid=,etimes=,comm=,args="]);
+        return psOutput;
+      }) as SessionDiscoveryOps["execFileSync"],
+    });
+    assert.deepEqual(listLongLivedClaudeProcesses(ops), [{
+      pid: 3504141,
+      ageSeconds: 136800,
+      cmd: "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe --model sonnet --remote-control",
+    }]);
+  });
+
   it("`ps` lançando erro -> PROPAGA (nunca vira lista vazia — achado #6953: numa run Linux, `ps` falhar é anomalia real, não 'zero sessões')", () => {
     const ops = fakeOps({
       execFileSync: (() => {
@@ -226,8 +247,8 @@ describe("listLongLivedClaudeProcesses (#6927) — I/O", () => {
     assert.throws(() => listLongLivedClaudeProcesses(ops), /ps: command not found/);
   });
 
-  it("linha que não casa o formato pid/etimes/args é ignorada, não derruba o parse das demais", () => {
-    const psOutput = ["garbage line without the right shape", "5555 500 claude --remote-control"].join("\n");
+  it("linha que não casa o formato pid/etimes/comm/args é ignorada, não derruba o parse das demais", () => {
+    const psOutput = ["garbage line without the right shape", "5555 500 claude claude --remote-control"].join("\n");
     const ops = fakeOps({ execFileSync: (() => psOutput) as unknown as SessionDiscoveryOps["execFileSync"] });
     const result = listLongLivedClaudeProcesses(ops);
     assert.deepEqual(
