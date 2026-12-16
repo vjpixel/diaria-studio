@@ -194,8 +194,9 @@ const FIELD_BY_FLAG: Record<string, keyof Omit<Stage4CaptureState, "capturedAt">
 //       --whatsapp-url "https://…" --meta-description-suggestion "…"
 //   Ler (imprime o JSON completo em stdout):
 //     npx tsx scripts/lib/stage4-capture-state.ts --edition-dir <dir> --read
-if (isMainModule(import.meta.url)) {
-  const argv = process.argv.slice(2);
+/** CLI (#14599: `main(argv)` exportada; `scripts/stage-4-local-run.ts` a roda no mesmo
+ * processo via `runCliInProcess`, mesmo contrato de exit/stdout/stderr). */
+export function main(argv: string[] = process.argv.slice(2)): void {
   const parsed = parseArgs(argv);
   const editionDir = parsed.values["edition-dir"];
   if (!editionDir) {
@@ -235,3 +236,5 @@ if (isMainModule(import.meta.url)) {
     console.log(JSON.stringify(next));
   }
 }
+
+if (isMainModule(import.meta.url)) main();

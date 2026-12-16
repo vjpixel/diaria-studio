@@ -371,13 +371,17 @@ function walkMd(dir: string, visit: (path: string) => void): void {
   }
 }
 
-async function main(): Promise<void> {
+/**
+ * `argv` explícito e `main` síncrono (#14599): `scripts/stage-4-local-run.ts`
+ * roda este CLI no mesmo processo via `runCliInProcess`, que só aceita `main`
+ * síncrono (o corpo nunca teve `await`).
+ */
+export function main(argv: string[] = process.argv.slice(2)): void {
   // Load .env antes de checar env vars (#923, consolidado #4820) — Stage 0 e 4
   // dependem de BEEHIIV_API_KEY, FACEBOOK_*, DIARIA_LINKEDIN_CRON_*.
   // DIARIA_PROJECT_ROOT permite override pra teste e2e sem hijack do
   // `.env` real do projeto (#1010 item 4).
   loadProjectEnv(process.env.DIARIA_PROJECT_ROOT);
-  const argv = process.argv.slice(2);
   const isStatic = argv.includes("--static");
   const editionDir = getArg(argv, "edition-dir") || undefined;
   const onlyRule = getArg(argv, "rule") || undefined;
@@ -492,8 +496,10 @@ async function main(): Promise<void> {
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((e) => {
+  try {
+    main();
+  } catch (e) {
     console.error("Fatal:", e);
     process.exit(2);
-  });
+  }
 }

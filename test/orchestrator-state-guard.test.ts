@@ -126,6 +126,10 @@ function loadCombinedPlaybookText(): { combined: string; perFile: Map<string, st
   for (const file of STAGE_FILES) {
     perFile.set(file, readFileSync(resolve(AGENTS_DIR, file), "utf8"));
   }
+  // #14599: o Stage 4 chama `stage4-capture-state.ts` pelo runner
+  // `stage-4-local-run.ts`; os comandos avulsos (com as flags) moraram no
+  // fallback do Stage 4, que é a prosa que o guard precisa continuar lendo.
+  perFile.set("orchestrator-stage-4-fallback.md", readFileSync(resolve(ROOT, "context/orchestrator-stage-4-fallback.md"), "utf8"));
   return { combined: [...perFile.values()].join("\n"), perFile };
 }
 

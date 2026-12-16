@@ -2212,8 +2212,8 @@ function deriveStage1(editionDir: string, edition: string): number {
 /**
  * CLI
  */
-function main(): void {
-  const parsed = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const parsed = parseArgs(argv);
   const args = parsed.values;
   const command = parsed.positional[0];
 
