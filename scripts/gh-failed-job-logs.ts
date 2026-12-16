@@ -2,7 +2,8 @@
 /**
  * scripts/gh-failed-job-logs.ts (#12733)
  *
- * Imprime o fim do log de cada job que falhou numa run do GitHub Actions,
+ * Salva o log completo e imprime falhas, resumos de batch e o fim de cada
+ * job que falhou numa run do GitHub Actions,
  * lendo pelo REST (`GET /repos/{owner}/{repo}/actions/jobs/{id}/logs`).
  *
  * Por que existe: no `300`, o `gh` instalado (2.46.0) devolve ZERO linhas em
@@ -17,12 +18,14 @@
  *
  * Uso:
  *   npx tsx scripts/gh-failed-job-logs.ts --run R [--attempt A] [--job J]
- *     [--repo owner/name] [--tail 100]
+ *     [--repo owner/name] [--tail 100] [--out DIR]
  *
  * Sem `--job`, lista os jobs da run (da tentativa `--attempt`, ou da última)
  * e imprime os que terminaram `failure`/`timed_out`. `--tail` limita as
  * linhas por job (padrão 100, `0` = log inteiro), contadas antes da limpeza
- * pós-job do runner, que fica de fora.
+ * pós-job do runner, que fica de fora do stdout. O arquivo job-{id}.log em
+ * --out DIR (padrão: diretório temporário exclusivo) preserva o log completo,
+ * inclusive a limpeza. O caminho é impresso para consulta posterior.
  *
  * Fallback quando o log não baixa (#14769): o `GET .../logs` responde com um
  * redirect para o armazenamento de blobs do Actions, host diferente do
@@ -37,9 +40,12 @@
  * falha na run (ou na tentativa pedida). Exit 2: algum job saiu só pelo
  * fallback (steps + annotations, sem o log); a causa costuma estar nas
  * annotations, e se não estiver, reproduzir local. Exit 3: erro de uso ou de
- * consulta (a lista de jobs não veio, ou um job ficou sem log e sem
+ * consulta/escrita (não salvou o log, a lista não veio, ou um job ficou sem log e sem
  * fallback; a mensagem diz qual).
  */
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { isMainModule, parseArgs } from "./lib/cli-args.ts";
 
@@ -204,6 +210,24 @@ export function tailLines(text: string, n: number): string {
   return lines.slice(-n).join("\n");
 }
 
+/** Falhas e diagnósticos de batch do log inteiro, antes de aplicar --tail. */
+export function logHighlights(text: string): string {
+  return text.split(/\r?\n/).filter((line) => {
+    const clean = line.replace(/\x1b\[[0-9;]*m/g, "");
+    return /\bnot ok\b|✖/.test(clean) ||
+      (/run-tests:/.test(clean) && /batch|RESUMO AGREGADO/i.test(clean)) ||
+      /(?:#|ℹ) (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/.test(clean);
+  }).join("\n");
+}
+
+/** Persiste exatamente a resposta REST, sem tail nem remoção da limpeza. */
+export function saveJobLog(directory: string, job: number, text: string): string {
+  mkdirSync(directory, { recursive: true });
+  const path = resolve(directory, `job-${job}.log`);
+  writeFileSync(path, text, "utf8");
+  return path;
+}
+
 export function jobHeader(job: RunJob): string {
   return `===== job ${job.id} — ${job.name} (${job.conclusion ?? "?"}) =====`;
 }
@@ -264,7 +288,7 @@ function main(): number {
     return 3;
   }
   if (run === undefined && jobId === undefined) {
-    console.error("[gh-failed-job-logs] uso: --run R [--attempt A] [--job J] [--repo owner/name] [--tail 100]");
+    console.error("[gh-failed-job-logs] uso: --run R [--attempt A] [--job J] [--repo owner/name] [--tail 100] [--out DIR]");
     return 3;
   }
 
@@ -289,15 +313,29 @@ function main(): number {
     return 1;
   }
 
+  let outputDirectory = values.out;
   let errors = 0;
   let fallbacks = 0;
   for (const job of jobs) {
     console.log(jobHeader(job));
+    let log: string | undefined;
     try {
-      console.log(tailLines(stripPostJobCleanup(ghApi(jobLogApiPath(job.id, repo))), tail));
-      continue;
+      log = ghApi(jobLogApiPath(job.id, repo));
     } catch (e) {
       console.error(`[gh-failed-job-logs] log do job ${job.id} indisponível: ${e instanceof Error ? e.message : e}`);
+    }
+    if (log !== undefined) {
+      try {
+        outputDirectory ??= mkdtempSync(join(tmpdir(), "gh-failed-job-logs-"));
+        console.log(`Log completo: ${saveJobLog(outputDirectory, job.id, log)}`);
+      } catch (e) {
+        errors++;
+        console.error(`[gh-failed-job-logs] erro ao salvar log do job ${job.id}: ${e instanceof Error ? e.message : e}`);
+      }
+      const highlights = logHighlights(log);
+      if (highlights) console.log(`Falhas e resumos (log completo):\n${highlights}`);
+      console.log(`Contexto final:\n${tailLines(stripPostJobCleanup(log), tail)}`);
+      continue;
     }
     const fallback = fallbackFor(job, repo);
     if (fallback === null) {
