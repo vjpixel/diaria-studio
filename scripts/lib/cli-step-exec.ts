@@ -25,6 +25,7 @@ export function spawnStepExec(rootDir: string): ExecFn {
       cwd: rootDir,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     });
     if (r.error || r.status === null) {
       return {
