@@ -216,12 +216,15 @@ describe("playbooks apontam os CLIs versionados (#15195)", () => {
     assert.doesNotMatch(step4, /allocateRaffleNumber\(loadRaffleRegistry/, "passo 4.4 ainda manda montar a alocação à mão");
   });
 
-  it("Stage 4 §4c.1b/§4c.1c usam scripts/stage4-d1-previews.ts", () => {
+  it("Stage 4 §4c.1b/§4c.1c usam o runner stage-4-local-run.ts (#14599), que roda scripts/stage4-d1-previews.ts", () => {
     const s4 = readFileSync(join(root, ".claude/agents/orchestrator-stage-4.md"), "utf8");
     const sec = s4.slice(s4.indexOf("**4c.1b"), s4.indexOf("**4c.2"));
     assert.ok(sec.length > 0, "§4c.1b..§4c.2 não encontrado");
-    assert.ok(sec.includes("npx tsx scripts/stage4-d1-previews.ts --edition-dir {EDITION_DIR}"));
+    assert.ok(sec.includes("npx tsx scripts/stage-4-local-run.ts --block d1-previews --edition-dir {EDITION_DIR}"));
     assert.ok(!sec.includes("corpo_d1_json_stringificado"), "§4c.1c ainda interpola o corpo do D1 no código");
+    // o comando avulso (fallback) segue apontando o CLI versionado, nunca um `npx tsx -e`
+    const fallback = readFileSync(join(root, "context/orchestrator-stage-4-fallback.md"), "utf8");
+    assert.ok(fallback.includes("npx tsx scripts/stage4-d1-previews.ts --edition-dir {EDITION_DIR}"));
   });
 });
 

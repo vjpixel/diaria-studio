@@ -20,6 +20,9 @@ import {
   deleteInBatches,
   buildPushDeleteArgs,
   summarize,
+  parseReportCandidates,
+  revalidateCandidates,
+  fetchOpenHeads,
   DEFAULT_PREFIXES,
   type PrRecord,
   type RemoteBranch,
@@ -329,4 +332,74 @@ test("deleteInBatches: ref que já não existe na retentativa conta como já apa
   );
   assert.deepEqual(rep.deleted, ["fix/b0", "fix/b1", "fix/b2"]);
   assert.equal(rep.failed.length, 0);
+});
+
+// ── #15771: reuso da classificação (--from-report) ──
+
+const cand = (branch: string, c: string, category: "merged" | "train-closed" = "merged"): Decision => ({
+  branch, sha: sha(c), action: "delete", category, reason: "r",
+});
+
+test("#15771 parseReportCandidates: só as candidatas à deleção, a partir do relatório gravado", () => {
+  const report = JSON.stringify({
+    generatedAt: "2026-12-16T00:00:00Z",
+    counts: {},
+    decisions: [
+      cand("a", "a"),
+      cand("b", "b", "train-closed"),
+      { branch: "c", sha: sha("c"), action: "keep", category: "open", reason: "x" },
+    ],
+  });
+  assert.deepEqual(parseReportCandidates(report).map((d) => d.branch), ["a", "b"]);
+});
+
+test("#15771 parseReportCandidates: relatório duvidoso lança (fail-closed)", () => {
+  assert.throws(() => parseReportCandidates("{nao-json"), /malformado/);
+  assert.throws(() => parseReportCandidates(JSON.stringify({ counts: {} })), /decisions/);
+  assert.throws(() => parseReportCandidates(JSON.stringify({ decisions: [{ ...cand("a", "a"), sha: "abc" }] })), /SHA válido/);
+  assert.throws(() => parseReportCandidates(JSON.stringify({ decisions: [{ ...cand("a", "a"), category: "no-pr" }] })), /categoria inesperada/);
+});
+
+test("#15771 revalidateCandidates: tip igual apaga; sumiu é ignorada; andou, aberta e protegida ficam", () => {
+  const candidates = [cand("ok", "a"), cand("sumiu", "b"), cand("andou", "c"), cand("reaberta", "d"), cand("master", "e"), cand("prot", "f", "train-closed")];
+  const current: RemoteBranch[] = [
+    { name: "ok", sha: sha("a") },
+    { name: "andou", sha: sha("9") },
+    { name: "reaberta", sha: sha("d") },
+    { name: "master", sha: sha("e") },
+    { name: "prot", sha: sha("f") },
+  ];
+  const r = revalidateCandidates(candidates, current, { protectedBranches: ["prot"], openHeads: new Set(["reaberta"]) });
+  assert.equal(r.gone, 1);
+  const by = Object.fromEntries(r.decisions.map((d) => [d.branch, d]));
+  assert.equal(by.ok.action, "delete");
+  assert.equal(by.ok.category, "merged");
+  assert.equal(by.andou.category, "moved-after-pr");
+  assert.equal(by.andou.sha, sha("9"));
+  assert.equal(by.reaberta.category, "open");
+  assert.equal(by.master.category, "protected");
+  assert.equal(by.prot.category, "protected");
+  assert.equal(by.sumiu, undefined);
+  assert.deepEqual(r.decisions.filter((d) => d.action === "delete").map((d) => d.branch), ["ok"]);
+});
+
+test("#15771 revalidateCandidates: a deleção que sobra usa o lease no tip atual", () => {
+  const r = revalidateCandidates([cand("x", "a", "train-closed")], [{ name: "x", sha: sha("a") }], { protectedBranches: [], openHeads: new Set() });
+  const args = buildPushDeleteArgs(r.decisions.filter((d) => d.action === "delete").map((d) => ({ branch: d.branch, sha: d.sha })));
+  assert.ok(args.includes(`--force-with-lease=refs/heads/x:${sha("a")}`));
+});
+
+test("#15771 revalidateCandidates: segunda passada sobre o mesmo relatório pula o que a primeira apagou", () => {
+  const candidates = [cand("a", "a"), cand("b", "b")];
+  const first = revalidateCandidates(candidates, [{ name: "a", sha: sha("a") }, { name: "b", sha: sha("b") }], { protectedBranches: [], openHeads: new Set() });
+  assert.equal(first.decisions.length, 2);
+  const second = revalidateCandidates(candidates, [{ name: "b", sha: sha("b") }], { protectedBranches: [], openHeads: new Set() });
+  assert.equal(second.gone, 1);
+  assert.deepEqual(second.decisions.map((d) => d.branch), ["b"]);
+});
+
+test("#15771 fetchOpenHeads: nomes das PRs abertas; no limite lança (lista truncada)", () => {
+  const runner: GhRunner = { gh: () => JSON.stringify([{ headRefName: "a" }, { headRefName: "b" }]) };
+  assert.deepEqual([...fetchOpenHeads(runner, 10)].sort(), ["a", "b"]);
+  assert.throws(() => fetchOpenHeads(runner, 2), /truncada/);
 });

@@ -37,6 +37,8 @@ import type { StepResult } from "../scripts/stage-0-run.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ED = "/ed/261126";
+// O CLI faz resolve() do --edition-dir: no Windows "/ed/261126" vira "C:\\ed\\261126".
+const ED_ABS = resolve(ED);
 
 type Call = { script: string; args: string[] };
 type Responder = (script: string, args: string[]) => Partial<StepResult> | undefined;
@@ -440,15 +442,15 @@ describe("#14116 stage4-social-reseal seal", () => {
       const bare = rsDeps(() => undefined, existing);
       assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r", "--sections", "main_d1", "--clarice-unavailable"], bare.deps), 0);
       assert.deepEqual(bare.calls[0].args, [
-        "--record-clarice-pending", "--reason", "clarice_unavailable", "--sections", "main_d1", "--edition-dir", ED,
+        "--record-clarice-pending", "--reason", "clarice_unavailable", "--sections", "main_d1", "--edition-dir", ED_ABS,
       ]);
       assert.deepEqual(bare.calls[1].args.slice(0, 3), ["--write", "--bypass-reason", "r"]);
-      assert.deepEqual(bare.calls[bare.calls.length - 1].args, ["--check", "--edition-dir", ED]);
+      assert.deepEqual(bare.calls[bare.calls.length - 1].args, ["--check", "--edition-dir", ED_ABS]);
 
       const withDetail = rsDeps(() => undefined, existing);
       assert.equal(resealMain(["seal", "--edition-dir", ED, "--reason", "r", "--clarice-unavailable", "MCP desconectado"], withDetail.deps), 0);
       assert.deepEqual(withDetail.calls[0].args, [
-        "--record-clarice-pending", "--reason", "clarice_unavailable", "--detail", "MCP desconectado", "--edition-dir", ED,
+        "--record-clarice-pending", "--reason", "clarice_unavailable", "--detail", "MCP desconectado", "--edition-dir", ED_ABS,
       ]);
 
       for (const argv of [
@@ -599,7 +601,7 @@ describe("#15262 seal recusa seção que falhou no verify do after-humanizer", (
 
   it("seção fora do escopo do selo não é barrada; veredito ilegível lança (CLI vira exit 6)", () => {
     assert.deepEqual(unprovenSealSections({ verdict: "untouched", sections: ["main_d1", "main_d2"], untouched_targets: ["main_d2"] }, ["main_d1"]), []);
-    const files = new Map([[join(ED, VERIFY_STATE), "{nao-json"]]);
+    const files = new Map([[join(ED_ABS, VERIFY_STATE), "{nao-json"]]);
     const { deps, calls } = rsDeps(() => undefined, existing, files);
     const orig = { log: console.log, error: console.error };
     console.log = () => {};

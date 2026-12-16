@@ -107,7 +107,7 @@ export function deleteTrainUnitBranch(
     return deleteTrainUnitBranchUnsafe(runner, prNumber, opts);
   } catch (e) {
     // Executor que lança (gh ausente, rede, fake de teste): fail-closed, branch preservada.
-    return { deleted: false, reason: `PR #${prNumber}: exceção ao apagar a branch (${(e as Error).message}), branch preservada` };
+    return { deleted: false, reason: `PR #${prNumber}: exceção ao apagar a branch (${e instanceof Error ? e.message : String(e)}), branch preservada` };
   }
 }
 

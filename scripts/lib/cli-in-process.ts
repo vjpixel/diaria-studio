@@ -109,3 +109,22 @@ export function runCliInProcess(fn: () => unknown): InProcessCliResult {
   }
   return { code, stdout, stderr };
 }
+
+/**
+ * Contrato de crash do `check-invariants` (`isMainModule`: `console.error("Fatal:", e);
+ * process.exit(2)`), dado ao `main` rodado in-process (#14599). Sem isto,
+ * `runCliInProcess` converte a exceção em exit 1, que o playbook lê como
+ * "violations para o editor corrigir"; no spawn o mesmo crash sai 2. O
+ * `CliExitSignal` (o `process.exit` interceptado) passa intacto.
+ */
+export function fatalAsExit2<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => unknown {
+  return (...args: A) => {
+    try {
+      return fn(...args);
+    } catch (e) {
+      if (e instanceof CliExitSignal) throw e;
+      console.error("Fatal:", e);
+      process.exit(2);
+    }
+  };
+}

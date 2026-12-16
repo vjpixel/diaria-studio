@@ -44,6 +44,20 @@ function normalizeStatus(text: string): string {
     .replace(/\b\d+(\.\d+)?\s?(ms|s|min|h)\b/g, "<DUR>");
 }
 
+/**
+ * Troca o diretório temporário por um token, nas 3 grafias em que ele aparece:
+ * a crua, a escapada de JSON (no Windows o stdout do CLI traz `C:\\\\Users\\\\...`
+ * com a barra dobrada, #15732) e a com `/`. No Linux as 3 coincidem, então o
+ * resultado é o mesmo de um `replaceAll(root, token)` simples.
+ */
+function scrubRoot(text: string, root: string, token: string): string {
+  const jsonEscaped = JSON.stringify(root).slice(1, -1);
+  return text
+    .replaceAll(jsonEscaped, token)
+    .replaceAll(root, token)
+    .replaceAll(root.replaceAll("\\", "/"), token);
+}
+
 function readStatusFiles(editionDir: string): string {
   return ["stage-status.md", "_internal/stage-status.json"]
     .map((f) => join(editionDir, f))
@@ -89,13 +103,13 @@ test("update-stage-status: in-process == spawn (exit, stdout, stderr, arquivos) 
     const label = tail.join(" ");
     assert.equal(inProc.code, viaSpawn.code, `exit de ${label}`);
     assert.equal(
-      normalizeStatus(inProc.stdout.replaceAll(rootB, "<ROOT>")),
-      normalizeStatus(viaSpawn.stdout.replaceAll(rootA, "<ROOT>")),
+      normalizeStatus(scrubRoot(inProc.stdout, rootB, "<ROOT>")),
+      normalizeStatus(scrubRoot(viaSpawn.stdout, rootA, "<ROOT>")),
       `stdout de ${label}`,
     );
     assert.equal(
-      normalizeStatus(inProc.stderr.replaceAll(rootB, "<ROOT>").replaceAll(rel, "<REL>")),
-      normalizeStatus(viaSpawn.stderr.replaceAll(join(rootA, rel), "<REL>").replaceAll(rootA, "<ROOT>")),
+      normalizeStatus(scrubRoot(inProc.stderr, rootB, "<ROOT>").replaceAll(rel, "<REL>")),
+      normalizeStatus(scrubRoot(scrubRoot(viaSpawn.stderr, join(rootA, rel), "<REL>"), rootA, "<ROOT>")),
       `stderr de ${label}`,
     );
     assert.equal(readStatusFiles(join(rootB, rel)), readStatusFiles(join(rootA, rel)), `arquivos depois de ${label}`);

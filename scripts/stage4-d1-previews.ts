@@ -61,8 +61,8 @@ export function computeD1Previews(reviewedMd: string, edition: string): D1Previe
 
 const USAGE = "Uso: stage4-d1-previews.ts --edition-dir DIR [--edition AAMMDD]";
 
-function main(): void {
-  const { values } = parseArgs(process.argv.slice(2));
+export function main(argv: string[] = process.argv.slice(2)): void {
+  const { values } = parseArgs(argv);
   const editionDir = values["edition-dir"];
   if (!editionDir) {
     console.error(USAGE);
