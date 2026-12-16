@@ -91,9 +91,11 @@ export function bufferVideoObservation(post: BufferPostResponse): VideoObservati
   if (post.externalLink && /^https:\/\//.test(post.externalLink)) {
     return { published: true, url: post.externalLink, publishedAt: post.sentAt ?? undefined };
   }
-  // A sent post without its permalink still requires verification in the account.
-  if (post.status === "sent") return null;
-  return { published: false, failureReason: post.error?.message };
+  // Só `error` é terminal e prova que não foi ao ar (#15840). `scheduled`, `draft`,
+  // `needs_approval`, `sending` e `sent` sem permalink são "ainda não verificável":
+  // devolver published:false ali gravaria `failed` num corte só atrasado na fila.
+  if (post.status === "error") return { published: false, failureReason: post.error?.message };
+  return null;
 }
 
 /** Cuts have arbitrary slugs/dates: discover all registries, filter due entries in reconcileVideoFile. */
