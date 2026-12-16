@@ -28,7 +28,14 @@
  *
  * Exit codes: 0 ok (publicado ou dry-run válido); 1 uso/entrada inválida;
  * 3 credenciais indisponíveis; 4 falha antes do envio (nada foi criado);
- * 5 estado ambíguo (o post pode ter saído: conferir o perfil ANTES de repetir).
+ * 5 estado ambíguo (o post pode ter saído: conferir o perfil ANTES de repetir);
+ * 6 repetição recusada (#15812).
+ *
+ * Anti-repetição (#15812): antes de publicar, o log é lido. Entrada com o mesmo
+ * `text_sha256` (e a mesma imagem, quando o log registra `image_sha256`) e
+ * `outcome` `published` ou `send_unknown` recusa o envio (exit 6). Só
+ * `--repetir` libera, depois de conferir o perfil. `failed_before_send` não conta:
+ * nada foi criado. Log ilegível também recusa (fail-closed), salvo `--repetir`.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
@@ -56,7 +63,7 @@ export const MAX_TEXT_CHARS = 3000;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif"] as const;
 
-export const EXIT = { ok: 0, usage: 1, unavailable: 3, beforeSend: 4, ambiguous: 5 } as const;
+export const EXIT = { ok: 0, usage: 1, unavailable: 3, beforeSend: 4, ambiguous: 5, duplicate: 6 } as const;
 
 type Env = Record<string, string | undefined>;
 
@@ -131,6 +138,8 @@ export interface AvulsoLogEntry {
   post_urn: string | null;
   post_url: string | null;
   text_sha256: string;
+  /** SHA-256 dos bytes da imagem; null sem imagem. Ausente em entradas anteriores ao #15812. */
+  image_sha256?: string | null;
   text_chars: number;
   image: string | null;
   image_used: boolean;
@@ -147,6 +156,10 @@ export interface AvulsoOptions {
   now: Date;
   fetchFn: FetchFn;
   logPath: string;
+  /** #15812: libera repetir texto+imagem já publicados (ou em `send_unknown`). */
+  repeat?: boolean;
+  /** Injetável nos testes; default lê o JSONL (ausente = vazio, ilegível lança). */
+  readLog?: (path: string) => AvulsoLogEntry[];
   /** Injetável nos testes; default grava JSONL (append) criando a pasta. */
   appendLog?: (path: string, entry: AvulsoLogEntry) => void;
   out?: (line: string) => void;
@@ -156,6 +169,38 @@ export interface AvulsoOptions {
 function defaultAppendLog(path: string, entry: AvulsoLogEntry): void {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, JSON.stringify(entry) + "\n", "utf8");
+}
+
+function defaultReadLog(path: string): AvulsoLogEntry[] {
+  if (!existsSync(path)) return [];
+  const entries: AvulsoLogEntry[] = [];
+  for (const line of readFileSync(path, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line) as AvulsoLogEntry);
+    } catch {
+      // linha corrompida (ex.: escrita cortada): ignorada, as outras ainda valem.
+    }
+  }
+  return entries;
+}
+
+/**
+ * Entradas do log que tornam este envio uma repetição (#15812): mesmo texto,
+ * resultado `published`/`send_unknown`, e mesma imagem quando a entrada a
+ * registra (entrada antiga, sem `image_sha256`, casa só pelo texto: o lado seguro).
+ */
+export function findDuplicates(
+  entries: readonly AvulsoLogEntry[],
+  textSha256: string,
+  imageSha256: string | null,
+): AvulsoLogEntry[] {
+  return entries.filter(
+    (e) =>
+      e.text_sha256 === textSha256 &&
+      (e.outcome === "published" || e.outcome === "send_unknown") &&
+      (e.image_sha256 === undefined || e.image_sha256 === imageSha256),
+  );
 }
 
 export async function runAvulso(opts: AvulsoOptions): Promise<number> {
@@ -174,6 +219,28 @@ export async function runAvulso(opts: AvulsoOptions): Promise<number> {
     return EXIT.unavailable;
   }
   const textHash = createHash("sha256").update(inputs.text).digest("hex");
+  const imageHash = inputs.image ? createHash("sha256").update(inputs.image.bytes).digest("hex") : null;
+
+  let duplicates: AvulsoLogEntry[] = [];
+  let logError: string | null = null;
+  try {
+    duplicates = findDuplicates((opts.readLog ?? defaultReadLog)(opts.logPath), textHash, imageHash);
+  } catch (e) {
+    logError = (e as Error).message;
+  }
+  if (!opts.repeat && (duplicates.length > 0 || logError)) {
+    const reason = logError
+      ? `log ilegível (${logError}); não dá para descartar repetição`
+      : `texto${imageHash ? " + imagem" : ""} já registrado no log (${duplicates
+          .map((d) => `${d.outcome} em ${d.at}${d.post_url ? ` ${d.post_url}` : ""}`)
+          .join("; ")})`;
+    if (opts.dryRun) {
+      out(`[dry-run] ATENÇÃO #15812: --publish seria recusado: ${reason}. Conferir o perfil e, só se for repetir de propósito, usar --repetir.`);
+    } else {
+      err(`#15812: envio recusado: ${reason}. Conferir o perfil; para repetir de propósito, usar --repetir.`);
+      return EXIT.duplicate;
+    }
+  }
 
   if (opts.dryRun) {
     out("[dry-run] nada foi publicado. Texto:");
@@ -195,6 +262,7 @@ export async function runAvulso(opts: AvulsoOptions): Promise<number> {
   const base = {
     at: opts.now.toISOString(),
     text_sha256: textHash,
+    image_sha256: imageHash,
     text_chars: inputs.text.length,
     image: inputs.image?.path ?? null,
   };
@@ -238,7 +306,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   const { flags, values } = parseArgs([...argv]);
   const textFile = values["text-file"];
   if (!textFile) {
-    console.error("Uso: npx tsx scripts/publish-linkedin-personal-avulso.ts --text-file X [--image Y] [--log Z] [--dry-run | --publish]");
+    console.error("Uso: npx tsx scripts/publish-linkedin-personal-avulso.ts --text-file X [--image Y] [--log Z] [--dry-run | --publish [--repetir]]");
     return EXIT.usage;
   }
   const dryRun = flags.has("dry-run") || !flags.has("publish");
@@ -250,6 +318,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     now: new Date(),
     fetchFn: fetch,
     logPath: resolve(ROOT, values.log ?? DEFAULT_LOG_PATH),
+    repeat: flags.has("repetir"),
   });
 }
 
