@@ -954,7 +954,9 @@ export interface ShortPublishedEntry {
    * criação do post do LinkedIn, ou no `threads_publish` do Threads, #11122). Conta como feito — re-tentar arriscaria
    * vídeo duplicado no perfil; o editor confere e registra com `--mark`.
    */
-  status: "published" | "scheduled" | "send_unknown";
+  status: "published" | "scheduled" | "send_unknown" | "failed";
+  /** #15738: falha confirmada pela reconciliação pós-disparo. */
+  failure_reason?: string;
   /** id do vídeo/mídia na plataforma; nos destinos guiados (`--mark`), a própria URL. */
   id: string;
   url?: string;
@@ -1070,7 +1072,7 @@ export function parseShortsPublishedFile(raw: string, aammdd: string, where = SH
     if (!e || typeof e.destination !== "string" || !e.destination || typeof e.id !== "string" || !e.id) {
       throw new Error(`${where}: entrada ${i} sem destination/id`);
     }
-    if (e.status !== "published" && e.status !== "scheduled" && e.status !== "send_unknown") {
+    if (e.status !== "published" && e.status !== "scheduled" && e.status !== "send_unknown" && e.status !== "failed") {
       throw new Error(`${where}: entrada ${i} com status inválido (${e.status})`);
     }
   }
