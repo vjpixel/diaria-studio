@@ -841,8 +841,40 @@ describe("script solto em $TEMP, /tmp e ~ é lido também no Windows (#15731)", 
     delete process.env.TMPDIR;
     try {
       // Linux: `/tmp/<nome>` não existe lá; o candidato sob `TEMP` o acha.
-      blocks(`node /tmp/${name}`, opts({}));
-      blocks(`cd /tmp && node ${name}`, opts({}));
+      blocks(`node /tmp/${name}`, { ...opts({}), platform: "win32" });
+      blocks(`cd /tmp && node ${name}`, { ...opts({}), platform: "win32" });
+    } finally {
+      for (const [k, v] of Object.entries(old)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+  it("a expansão só acrescenta bloqueio: script de `$`/`~`/`/tmp` com argumento protegido nunca libera", () => {
+    writeFileSync(join(dir, "ro15731.py"), "import subprocess, sys\nsubprocess.run(['cp', 'x', sys.argv[1]])\n");
+    const o = (extra: object = {}) => ({ ...opts({ ...envTemp, HOME: dirname(dir) }), ...extra });
+    blocks(`python $TEMP/ro15731.py .claude/agents/x.md`, o());
+    blocks(`python $HOME/${basename(dir)}/ro15731.py .claude/agents/x.md`, o());
+    blocks(`python ~/${basename(dir)}/ro15731.py .claude/agents/x.md`, o());
+    const old = { TEMP: process.env.TEMP, TMP: process.env.TMP, TMPDIR: process.env.TMPDIR };
+    process.env.TEMP = dir;
+    process.env.TMP = dir;
+    delete process.env.TMPDIR;
+    try {
+      blocks(`python /tmp/ro15731.py .claude/agents/x.md`, o({ platform: "win32" }));
+    } finally {
+      for (const [k, v] of Object.entries(old)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+  it("fora do Windows o `/tmp` não é remapeado para o temporário do ambiente", () => {
+    const old = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+    process.env.TEMP = dir;
+    process.env.TMP = dir;
+    try {
+      passes(`node /tmp/${name}`, { ...opts({}), platform: "linux" });
     } finally {
       for (const [k, v] of Object.entries(old)) {
         if (v === undefined) delete process.env[k];
