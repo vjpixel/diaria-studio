@@ -1302,7 +1302,7 @@ function analyzeCommand(cmd, cmds, command, cwd, projectDirs, opts, depth) {
       const protArg = after.find((a) => isProtectedPath(a, cwd) || (a.includes("=") && isProtectedPath(a.slice(a.indexOf("=") + 1), cwd)));
       if (protArg) {
         const text = readOutsideScript(scriptFile, cwd, projectDirs, opts);
-        if (text == null || isUnresolvedPathToken(scriptFile) || readViaTempMap(scriptFile, cwd, projectDirs, opts) || WRITE_API_RES.some((re) => re.test(text))) {
+        if (text == null || isUnresolvedPathToken(scriptFile) || readViaTempMap(scriptFile, cwd, projectDirs, opts) || readViaCwdExpansion(scriptFile, cwd, projectDirs, opts) || WRITE_API_RES.some((re) => re.test(text))) {
           return found({ kind: `${head} script fora do projeto (argumento)`, path: protArg });
         }
       }
@@ -1654,26 +1654,36 @@ function readViaTempMap(file, cwd, projectDirs, opts) {
   return readOutsideScriptEx(file, cwd, projectDirs, opts).viaTemp;
 }
 
+/**
+ * #15731: o script relativo só foi achado porque o CWD (`$TEMP/..`, `~/..`) foi
+ * expandido? O cwd original é "não verificável" (no master caía em temp dir e
+ * script ilegível bloqueava): a expansão só acrescenta bloqueio, nunca libera.
+ */
+function readViaCwdExpansion(file, cwd, projectDirs, opts) {
+  return readOutsideScriptEx(file, cwd, projectDirs, opts).viaCwd;
+}
+
 /** Texto de um script em arquivo FORA das raízes do projeto, ou `null`. */
 function readOutsideScript(file, cwd, projectDirs, opts) {
   return readOutsideScriptEx(file, cwd, projectDirs, opts).text;
 }
 
 function readOutsideScriptEx(file, cwd, projectDirs, opts) {
-  const none = { text: null, viaTemp: false };
+  const none = { text: null, viaTemp: false, viaCwd: false };
   const readFile = opts?.readFile;
   if (typeof readFile !== "function") return none;
   const env = opts.env ?? process.env;
   const p = toPosix(expandEnvPath(file, env));
   if (p.startsWith("$")) return none;
   const abs = isAnchored(p) ? p : `${toPosix(expandEnvPath(cwd, env))}/${p}`;
+  const viaCwd = !isAnchored(p) && typeof cwd === "string" && expandEnvPath(cwd, env) !== cwd;
   if (insideProject(file, cwd, projectDirs, opts)) return none;
   const target = isAnchored(p) ? abs : normalizePosix(abs);
   const literal = new Set(readCandidates(target, "linux"));
   for (const candidate of readCandidates(target, opts.platform ?? process.platform)) {
     try {
       const text = readFile(candidate);
-      if (typeof text === "string") return { text, viaTemp: !literal.has(candidate) };
+      if (typeof text === "string") return { text, viaTemp: !literal.has(candidate), viaCwd };
     } catch {
       // tenta a próxima forma do caminho
     }

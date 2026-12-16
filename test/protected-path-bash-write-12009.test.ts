@@ -869,6 +869,26 @@ describe("script solto em $TEMP, /tmp e ~ é lido também no Windows (#15731)", 
       }
     }
   });
+  it("a expansão do CWD (`$`/`~`) só acrescenta bloqueio: script relativo com argumento protegido (#15731)", () => {
+    const ro = "import subprocess, sys\nsubprocess.run(['cp', 'x', sys.argv[1]])\n";
+    mkdirSync(join(dir, "sub", "scratchpad"), { recursive: true });
+    writeFileSync(join(dir, "sub", "scratchpad", "ro.py"), ro);
+    const home = mkdtempSync(join(tmpdir(), "home15731-"));
+    try {
+      mkdirSync(join(home, "AppData", "Local", "Temp"), { recursive: true });
+      mkdirSync(join(home, "sub", "scratchpad"), { recursive: true });
+      writeFileSync(join(home, "AppData", "Local", "Temp", "ro.py"), ro);
+      writeFileSync(join(home, "sub", "scratchpad", "ro.py"), ro);
+      const o = { ...opts({ ...envTemp, HOME: home }), platform: "win32" as const };
+      blocks(`cd $TEMP/sub/scratchpad && python ro.py .claude/agents/x.md`, o);
+      blocks(`cd "$TEMP/sub/scratchpad" && python ./ro.py .claude/agents/x.md`, o);
+      blocks(`cd ~/AppData/Local/Temp && python ro.py .claude/agents/x.md`, o);
+      blocks(`cd $HOME/AppData/Local/Temp && python ro.py .claude/agents/x.md`, o);
+      blocks(`cd ~/sub/scratchpad && python ro.py .claude/agents/x.md`, o);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
   it("fora do Windows o `/tmp` não é remapeado para o temporário do ambiente", () => {
     const old = { TEMP: process.env.TEMP, TMP: process.env.TMP };
     process.env.TEMP = dir;
