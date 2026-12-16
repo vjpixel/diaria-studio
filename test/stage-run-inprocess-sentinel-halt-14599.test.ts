@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { tryStageRunInProcess } from "../scripts/lib/stage-run-inprocess.ts";
@@ -210,9 +210,18 @@ test("pipeline-sentinel: sem enableSentinelInProcess tudo vai pelo spawn (#14599
   assert.equal(tryStageRunInProcess(SENTINEL, ["assert", "--edition", "261216", "--step", "1"], process.cwd()), undefined);
 });
 
+/**
+ * A evidência do sentinel ausente ("Arquivo mais recente da edição aqui: X, modificado há
+ * IDADE (ISO).", #11729) depende de qual arquivo tem o mtime mais novo e de quando cada root
+ * foi criado: nos dois roots os arquivos nascem com poucos ms de diferença, então o "mais
+ * recente" muda de uma execução para outra (#15807). A frase inteira é relógio, não contrato.
+ */
+const NEWEST_EVIDENCE_RE = /Arquivo mais recente da edição aqui: .*?, modificado há .*? \((?:<ISO>|\d{4}-[^)]*)\)\./g;
+
 /** Hora e duração são relógio entre chamadas (o stage-status.md traz as duas): variam por execução. */
 function normalizeStandard(text: string, root: string): string {
   return normalize(text, root)
+    .replace(NEWEST_EVIDENCE_RE, "<NEWEST-FILE-EVIDENCE>")
     .replace(/"(duration_ms|pipeline_ms)"\s*:\s*\d+/g, '"$1":<MS>')
     .replace(/\b\d{2}:\d{2}(:\d{2})?\b/g, "<HH:MM>")
     .replace(/\b\d+(\.\d+)?\s?(ms|s|min|h)\b/g, "<DUR>");
@@ -284,4 +293,41 @@ test("pipeline-sentinel: layout padrão (AAMMDD sem --dir) com _internal/stage-s
   const statusJson = readFileSync(join(rootB, rel, "_internal", "stage-status.json"), "utf8");
   assert.match(statusJson, /"done"/);
   assert.equal(process.cwd(), cwdBefore);
+});
+
+test("pipeline-sentinel: evidência do arquivo mais recente com mtimes e idades diferentes entre os roots não reprova a equivalência (#15807)", async (t) => {
+  await enableSentinelInProcess();
+  t.after(() => disableSentinelInProcess());
+  const rootA = tmp(t, "sent-mtime-spawn-");
+  const rootB = tmp(t, "sent-mtime-inproc-");
+  const rel = "data/editions/2612/261216";
+  const now = Date.now() / 1000;
+  // A: stage-status.md o mais novo, ~agora. B: out.md o mais novo, ha 2 h e meia (outra idade, outro arquivo, outro ISO).
+  const plan = [
+    { root: rootA, newest: "stage-status.md", age: 0 },
+    { root: rootB, newest: "out.md", age: 9000 },
+  ];
+  for (const { root, newest, age } of plan) {
+    mkdirSync(join(root, rel, "_internal"), { recursive: true });
+    for (const f of ["stage-status.md", "out.md"]) writeFileSync(join(root, rel, f), "x");
+    for (const f of ["stage-status.md", "out.md"]) {
+      const t0 = now - age - (f === newest ? 0 : 1000);
+      utimesSync(join(root, rel, f), t0, t0);
+    }
+  }
+  const argv = ["exists", "--edition", "261216", "--step", "1"];
+  const viaSpawn = spawnCli(SENTINEL, argv, rootA);
+  const cwdBefore = process.cwd();
+  process.chdir(rootB);
+  let inProc;
+  try {
+    inProc = tryStageRunInProcess(SENTINEL, argv, rootB);
+  } finally {
+    process.chdir(cwdBefore);
+  }
+  assert.ok(inProc);
+  assert.match(viaSpawn.stderr, /Arquivo mais recente da edição aqui: stage-status\.md, modificado há agora/);
+  assert.match(inProc.stderr, /Arquivo mais recente da edição aqui: out\.md, modificado há 2 h 30 min/);
+  assert.equal(inProc.code, viaSpawn.code);
+  assert.equal(normalizeStandard(inProc.stderr, rootB), normalizeStandard(viaSpawn.stderr, rootA));
 });
