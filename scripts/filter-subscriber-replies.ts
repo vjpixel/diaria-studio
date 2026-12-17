@@ -132,6 +132,7 @@ import {
 } from "./lib/newsletter-reply-addresses.ts";
 import {
   collectBrevoDiariaSubjects,
+  collectKitBroadcastSubjects,
   collectOnboardingSubjects,
 } from "./lib/campaign-reply-subjects.ts";
 import {
@@ -144,6 +145,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DEFAULT_DB_PATH as CLARICE_DB_DEFAULT, openClariceDbReadOnly } from "./lib/clarice-db.ts";
 import { resolveOptinEmail } from "./clarice-optin.ts";
 import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
+import { loadProjectEnv } from "./lib/env-loader.ts";
 import {
   DEFAULT_DB_PATH as DIARIA_SUBSCRIBERS_DB_DEFAULT,
   findSubscriberIdsByEmail,
@@ -1201,7 +1203,7 @@ export function formatClariceRepliesReport(clariceReplies: ClariceNewsReply[]): 
   return lines;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { values, flags } = parseCliArgs(process.argv.slice(2));
   const inArg = values["in"];
@@ -1315,6 +1317,13 @@ function main(): void {
     ...collectBrevoDiariaSubjects(resolve(ROOT, "data", "editions")),
     ...collectOnboardingSubjects(resolve(ROOT, "data", "snippets")),
   ];
+  // #15899: broadcasts do Kit (API v4) fora da edição diária. Fail-soft: sem chave/API, só avisa.
+  loadProjectEnv();
+  const kit = await collectKitBroadcastSubjects();
+  campaignSubjects.push(...kit.subjects);
+  if (kit.skippedReason) {
+    console.error(`ℹ️  assuntos de broadcasts do Kit não coletados (${kit.skippedReason}) — respostas a broadcasts fora da diária seguem em droppedByTo; use --campaign-subjects (#15899).`);
+  }
   const extraArg = values["campaign-subjects"];
   if (typeof extraArg === "string" && extraArg) {
     const extraPath = resolve(ROOT, extraArg);
@@ -1519,5 +1528,8 @@ function main(): void {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
 }
