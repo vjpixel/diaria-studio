@@ -195,7 +195,9 @@ export function checkAudienceNotEmpty(
       ok: false,
       reason:
         `tag "${tagName}" resolveu (id válido) mas está VAZIA — 0 membros. Recusando criar um broadcast ` +
-        `que reportaria sucesso sem entregar a ninguém. Rode '${syncCommand}' e confira se há assinante ` +
+        `que reportaria sucesso sem entregar a ninguém. Pode ser atraso de propagação do Kit: se a tag foi ` +
+        `preenchida agora, aguarde até 5 minutos e repita apenas o publisher, sem refazer o sync. ` +
+        `Se continuar vazia, confira o resultado de '${syncCommand}' e se há assinante ` +
         `com apoio_nivel ${quais} gravado no Kit (sync-apoio-nivel-kit.ts).`,
     };
   }

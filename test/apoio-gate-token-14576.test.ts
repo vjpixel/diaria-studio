@@ -36,6 +36,7 @@ import { RETROSPECTIVA_DO_MES_NIVEIS } from "../scripts/build-apoiador-allowlist
 import { handleGet, type Env } from "../workers/retrospectiva/src/index.ts";
 import { injectManualPdfLink } from "../workers/retrospectiva/src/render-manual.ts";
 import {
+  assertGateTokenFieldReady,
   kitHasGateTokenField,
   selectGateTokenMembers,
   writeGateTokens,
@@ -333,6 +334,18 @@ describe("#14576 — scripts/apoio-gate-tokens.ts", () => {
       selectGateTokenMembers(subs).map((m) => [m.id, m.email]),
       [[1, CLUBE], [2, CONSELHO]],
     );
+  });
+
+  it("#15951: campo recém-criado ausente orienta esperar e mantém a recusa", () => {
+    assert.throws(() => assertGateTokenFieldReady([
+      { id: 1, email_address: CLUBE, state: "active", fields: { apoio_nivel: "apoiador" } },
+    ]), (error: Error) => {
+      assert.match(error.message, /atraso de propagação do Kit/);
+      assert.match(error.message, /aguarde até 5 minutos/);
+      assert.match(error.message, /apenas apoio-gate-tokens.ts --push, sem recriar o campo nem refazer o sync/);
+      return true;
+    });
+    assert.doesNotThrow(() => assertGateTokenFieldReady(subs));
   });
 
   it("detecta o custom field ausente no Kit (PATCH seria descartado em silêncio)", () => {
