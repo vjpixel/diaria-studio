@@ -1,0 +1,237 @@
+/**
+ * scripts/lib/shared/hotmart-boas-vindas.ts (vjpixel/fluxo-criativo#46)
+ *
+ * E-mail de boas-vindas automático para quem compra a turma ao vivo
+ * "Delegue ao Claude sem programar" (produto 9237893 da Hotmart).
+ *
+ * Gatilho: o webhook de compra aprovada (`PURCHASE_APPROVED`) que o Worker
+ * `site` já recebe em `POST /webhooks/hotmart` e grava em `hotmart-vendas.ts`.
+ * Depois que a venda é gravada, `enviarBoasVindas` manda o e-mail pela API
+ * transacional da Brevo (`POST /v3/smtp/email`), com o remetente
+ * pixel@diar.ia.br (domínio autenticado na Brevo, o que o DMARC p=reject da
+ * raiz exige).
+ *
+ * Regras:
+ * - Só compra aprovada do produto 9237893 com `purchase.status` APPROVED.
+ *   Cancelamento, reembolso e chargeback nunca disparam boas-vindas.
+ * - Um e-mail por transação: a chave `hotmart:boas-vindas:{transacao}` no KV
+ *   `CURSOS_SUBSCRIBERS` marca o envio, e o reenvio do webhook pela Hotmart
+ *   encontra a chave e não manda de novo. A chave é gravada depois do envio:
+ *   se a Brevo falhar, o worker responde 5xx, a Hotmart reenvia e o e-mail
+ *   sai na nova tentativa.
+ * - 1ª onda: compra aprovada até 21/12/2026, às 23h59 de Brasília, leva o
+ *   texto com os bônus. Depois disso, o texto sem eles.
+ * - Conversa individual: só para as 20 primeiras compras da 1ª onda, contadas
+ *   pelas marcas de envio da 1ª onda no KV (a listagem do KV pode atrasar até
+ *   ~1 minuto, então duas compras no mesmo minuto perto da 20ª podem passar
+ *   do limite por uma).
+ *
+ * Nada pessoal é gravado: a marca leva só onda, posição e data. O e-mail do
+ * comprador sai do payload direto para a Brevo e não vai para log nem KV.
+ */
+
+export const TURMA_PRODUTO_ID = 9237893;
+export const BOAS_VINDAS_KV_PREFIX = "hotmart:boas-vindas:";
+export const BOAS_VINDAS_TTL_SECONDS = 400 * 24 * 60 * 60;
+/** 21/12/2026 às 23h59min59s em Brasília (UTC-3). */
+export const FIM_BONUS_MS = Date.UTC(2026, 11, 22, 2, 59, 59, 999);
+export const VAGAS_CONVERSA_INDIVIDUAL = 20;
+export const GRUPO_TURMA_URL = "https://chat.whatsapp.com/JtvTzBm6u9d2OktYWVyJwS";
+export const REMETENTE_PADRAO = { email: "pixel@diar.ia.br", name: "Pixel" };
+
+export interface BoasVindasEnv {
+  CURSOS_SUBSCRIBERS?: KVNamespace;
+  /** Chave da API da Brevo com permissão de e-mail transacional. */
+  BREVO_API_KEY?: string;
+  /** Opcional: troca o remetente padrão (pixel@diar.ia.br). */
+  BOAS_VINDAS_SENDER_EMAIL?: string;
+}
+
+export interface Comprador {
+  email: string;
+  primeiroNome: string | null;
+}
+
+export interface Marca {
+  onda: 1 | 2;
+  posicao: number | null;
+  enviado_em: string;
+}
+
+export type ResultadoBoasVindas =
+  | { status: "fora_do_escopo" }
+  | { status: "sem_email" }
+  | { status: "ja_enviado" }
+  | { status: "nao_configurado" }
+  | { status: "enviado"; onda: 1 | 2; conversa: boolean }
+  | { status: "erro"; motivo: string };
+
+function obj(v: unknown): Record<string, unknown> | undefined {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+
+/** Payload de compra aprovada da turma, com status APPROVED. */
+export function ehCompraDaTurma(payload: unknown): boolean {
+  const root = obj(payload);
+  if (!root || root.event !== "PURCHASE_APPROVED") return false;
+  const data = obj(root.data);
+  if (Number(obj(data?.product)?.id) !== TURMA_PRODUTO_ID) return false;
+  const status = obj(data?.purchase)?.status;
+  return status === undefined || status === "APPROVED";
+}
+
+export function lerComprador(payload: unknown): Comprador | null {
+  const buyer = obj(obj(obj(payload)?.data)?.buyer);
+  const email = typeof buyer?.email === "string" ? buyer.email.trim() : "";
+  if (!EMAIL_RE.test(email) || email.length > 254) return null;
+  const nomeBruto = typeof buyer?.first_name === "string" && buyer.first_name.trim()
+    ? buyer.first_name
+    : typeof buyer?.name === "string" ? buyer.name : "";
+  const primeiro = nomeBruto.trim().split(/\s+/)[0] ?? "";
+  const limpo = primeiro.replace(/[^\p{L}'-]/gu, "").slice(0, 40);
+  const primeiroNome = limpo ? limpo.charAt(0).toUpperCase() + limpo.slice(1).toLowerCase() : null;
+  return { email, primeiroNome };
+}
+
+/** Hora da aprovação (ms), com a data do evento e a do recebimento de reserva. */
+export function horaDaCompra(payload: unknown, recebidoMs: number): number {
+  const root = obj(payload);
+  const candidatos = [obj(obj(root?.data)?.purchase)?.approved_date, root?.creation_date];
+  for (const c of candidatos) {
+    const n = typeof c === "string" ? Number(c) : c;
+    if (typeof n === "number" && Number.isFinite(n) && n > 1_500_000_000_000) return n;
+  }
+  return recebidoMs;
+}
+
+export function ondaDaCompra(ms: number): 1 | 2 {
+  return ms <= FIM_BONUS_MS ? 1 : 2;
+}
+
+function escapar(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+export interface Mensagem {
+  assunto: string;
+  texto: string;
+  html: string;
+}
+
+/** Monta o e-mail. Parágrafos em texto simples; o HTML é o mesmo texto. */
+export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, conversa: boolean): Mensagem {
+  const saudacao = primeiroNome ? `Oi, ${primeiroNome}!` : "Oi!";
+  const paragrafos: string[] = [
+    saudacao,
+    "Que bom ter você na turma do Delegue ao Claude sem programar. Sua compra foi aprovada e sua vaga está garantida.",
+    "Os encontros são ao vivo, em 4 noites seguidas: de segunda, 11/01, a quinta, 14/01, das 19h às 21h (horário de Brasília). Todos ficam gravados na área de membros da Hotmart.",
+    `Entre agora no grupo da turma no WhatsApp. É por lá que chegam os avisos e o link dos encontros: ${GRUPO_TURMA_URL}`,
+    "Antes de 11/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e escolha a tarefa do seu trabalho que você quer delegar. É com ela que você vai trabalhar nas 4 noites.",
+  ];
+  if (onda === 1) {
+    const bonus = [
+      "Como você comprou até 21/12, também ganhou os bônus da 1ª onda:",
+      "- o exercício de planejamento em PDF, para chegar ao primeiro encontro com a tarefa bem escolhida;",
+    ];
+    if (conversa) {
+      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 06/01, para escolher e ajustar a sua tarefa. Para marcar, responda este e-mail com dois ou três dias e horários que funcionam para você;");
+    }
+    bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 17/01 e 21/01. Perto da data, eu aviso como marcar.");
+    paragrafos.push(bonus.join("\n"));
+  }
+  paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
+  paragrafos.push("Até 11/01,\nPixel");
+
+  const texto = paragrafos.join("\n\n");
+  const html = `<!doctype html><html lang="pt-BR"><body style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.55;color:#171411">${paragrafos
+    .map((p) => `<p>${escapar(p).replace(GRUPO_TURMA_URL, `<a href="${GRUPO_TURMA_URL}">${GRUPO_TURMA_URL}</a>`).replace(/\n/g, "<br>")}</p>`)
+    .join("")}</body></html>`;
+  return { assunto: "Você está na turma do Delegue ao Claude", texto, html };
+}
+
+export function marcaKey(transacao: string): string {
+  return `${BOAS_VINDAS_KV_PREFIX}${transacao}`;
+}
+
+/** Quantas marcas da 1ª onda já existem (para o limite da conversa individual). */
+export async function contarPrimeiraOnda(kv: KVNamespace): Promise<number> {
+  let total = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list<Marca>({ prefix: BOAS_VINDAS_KV_PREFIX, ...(cursor ? { cursor } : {}) });
+    for (const k of page.keys) if (k.metadata?.onda === 1) total++;
+    cursor = page.list_complete ? undefined : (page as { cursor?: string }).cursor;
+  } while (cursor);
+  return total;
+}
+
+/**
+ * Manda o e-mail de boas-vindas, se for compra aprovada da turma e ainda não
+ * tiver saído para esta transação. `transacao` vem do registro da venda.
+ */
+export async function enviarBoasVindas(
+  payload: unknown,
+  transacao: string,
+  env: BoasVindasEnv,
+  recebidoMs: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ResultadoBoasVindas> {
+  if (!ehCompraDaTurma(payload)) return { status: "fora_do_escopo" };
+  const comprador = lerComprador(payload);
+  if (!comprador) return { status: "sem_email" };
+  const kv = env.CURSOS_SUBSCRIBERS;
+  if (!kv || !env.BREVO_API_KEY) return { status: "nao_configurado" };
+
+  const key = marcaKey(transacao);
+  try {
+    if ((await kv.get(key)) !== null) return { status: "ja_enviado" };
+  } catch (err) {
+    return { status: "erro", motivo: `kv_get: ${err instanceof Error ? err.message : String(err)}` };
+  }
+
+  const onda = ondaDaCompra(horaDaCompra(payload, recebidoMs));
+  let posicao: number | null = null;
+  if (onda === 1) {
+    try {
+      posicao = (await contarPrimeiraOnda(kv)) + 1;
+    } catch (err) {
+      return { status: "erro", motivo: `kv_list: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  const conversa = onda === 1 && posicao !== null && posicao <= VAGAS_CONVERSA_INDIVIDUAL;
+  const msg = montarMensagem(comprador.primeiroNome, onda, conversa);
+  const remetente = env.BOAS_VINDAS_SENDER_EMAIL
+    ? { ...REMETENTE_PADRAO, email: env.BOAS_VINDAS_SENDER_EMAIL }
+    : REMETENTE_PADRAO;
+
+  let res: Response;
+  try {
+    res = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: remetente,
+        replyTo: { email: REMETENTE_PADRAO.email, name: REMETENTE_PADRAO.name },
+        to: [{ email: comprador.email, ...(comprador.primeiroNome ? { name: comprador.primeiroNome } : {}) }],
+        subject: msg.assunto,
+        htmlContent: msg.html,
+        textContent: msg.texto,
+        tags: ["boas-vindas-turma-delegue"],
+      }),
+    });
+  } catch (err) {
+    return { status: "erro", motivo: `brevo_rede: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (!res.ok) return { status: "erro", motivo: `brevo_${res.status}` };
+
+  const marca: Marca = { onda, posicao, enviado_em: new Date(recebidoMs).toISOString() };
+  try {
+    await kv.put(key, JSON.stringify(marca), { metadata: marca, expirationTtl: BOAS_VINDAS_TTL_SECONDS });
+  } catch (err) {
+    // O e-mail já saiu: não devolver erro, senão o reenvio da Hotmart manda de novo.
+    console.error(`hotmart-boas-vindas: e-mail enviado, mas a marca não gravou em ${key}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { status: "enviado", onda, conversa };
+}

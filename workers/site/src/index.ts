@@ -126,6 +126,9 @@ import {
   lerVendas,
   saldoLiquido,
 } from "../../../scripts/lib/shared/hotmart-vendas.ts";
+// vjpixel/fluxo-criativo#46: boas-vindas por e-mail a quem compra a turma
+// Delegue ao Claude (produto 9237893), na compra aprovada.
+import { enviarBoasVindas } from "../../../scripts/lib/shared/hotmart-boas-vindas.ts";
 import { secretMatches } from "../../../scripts/lib/shared/secret-compare.ts";
 import {
   QUIZ_NIVEL_RESULTADO_PATH,
@@ -219,6 +222,13 @@ export interface Env {
    *  HOTMART_VENDAS_TOKEN --name diaria-site`. Ausente = a leitura recusa
    *  tudo (503). */
   HOTMART_VENDAS_TOKEN?: string;
+  /** vjpixel/fluxo-criativo#46: chave da Brevo (e-mail transacional) para o
+   *  e-mail de boas-vindas da turma Delegue ao Claude. Provisionada com
+   *  `wrangler secret put BREVO_API_KEY --name diaria-site`. Ausente = a venda
+   *  é gravada e o e-mail não sai (aviso no log). */
+  BREVO_API_KEY?: string;
+  /** Opcional: remetente do e-mail de boas-vindas (padrão pixel@diar.ia.br). */
+  BOAS_VINDAS_SENDER_EMAIL?: string;
   /** Quiz "Qual seu nível no uso de chatbots de IA?": token da leitura
    *  `GET /quiz/nivel-ia/resultados` (cabeçalho `Authorization: Bearer
    *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name
@@ -348,6 +358,19 @@ async function handleHotmartVenda(payload: unknown, bodyHash: string, env: Env):
     return jsonResponse({ ok: false, error: "storage_error" }, 500);
   }
   console.log(`hotmart-webhook: venda gravada ${key}`);
+
+  // vjpixel/fluxo-criativo#46: boas-vindas da turma. Falha da Brevo ou do KV
+  // devolve 502 para a Hotmart reenviar; a venda regravada cai na mesma chave
+  // e a marca de envio impede e-mail duplicado.
+  const bv = await enviarBoasVindas(payload, record.transacao, env, Date.now());
+  if (bv.status === "erro") {
+    console.error(`hotmart-webhook: boas-vindas falhou em ${record.transacao}: ${bv.motivo}`);
+    return jsonResponse({ ok: false, error: "boas_vindas_error" }, 502);
+  }
+  if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente`);
+  else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}`);
+  else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (onda ${bv.onda}${bv.conversa ? ", com conversa" : ""})`);
+  else if (bv.status === "ja_enviado") console.log(`hotmart-webhook: boas-vindas já enviado em ${record.transacao}`);
   return jsonResponse({ ok: true });
 }
 
