@@ -31,8 +31,8 @@
  * `--own-shas a,b,c` (#13606): mede só a soma dos diffs desses commits (os
  * `merged_sha` do plano da sessão), não `base..head` inteiro — que inclui os
  * merges de sessões concorrentes (ex: overnight do 300 durante um develop) e
- * os atribui à rodada. Lista vazia (`--own-shas ""`) = a sessão não mergeou
- * nada = diff zero. Sem a flag, mantém o diff `base..head` de sempre.
+ * os atribui à rodada. Lista vazia (`--own-shas ""`) é recusada sem persistir
+ * evento (#15893). Sem a flag, mantém o diff `base..head` de sempre.
  *
  * `--dry-run` calcula e imprime, mas NÃO grava no run-log.
  *
@@ -108,6 +108,12 @@ async function main(): Promise<number | void> {
   const dryRun = hasFlag(argv, "dry-run");
   const ownShasGiven = argv.some((a) => a === "--own-shas" || a.startsWith("--own-shas="));
   const ownShasArg = getArg(argv, "own-shas");
+  const ownShas = ownShasArg.split(",").map((x) => x.trim()).filter(Boolean);
+
+  if (ownShasGiven && ownShas.length === 0) {
+    console.error(`${LOG_PREFIX} --own-shas veio vazio: informe ao menos um SHA; nada persistido.`);
+    return 1;
+  }
 
   if (!base || !sessionKind) {
     console.error(`${LOG_PREFIX} uso: --base <sha> --session-kind ${VALID_ROUND_SESSION_KINDS.join("|")} [--head <sha>] [--edition AAMMDD] [--dry-run]`);
@@ -152,7 +158,7 @@ async function main(): Promise<number | void> {
     stats =
       !ownShasGiven
         ? getDiffLineStats(base, head, { cwd })
-        : getOwnCommitsDiffStats(ownShasArg.split(",").map((x) => x.trim()).filter(Boolean), { cwd });
+        : getOwnCommitsDiffStats(ownShas, { cwd });
   } catch (e) {
     console.error(`${LOG_PREFIX} ${(e as Error).message}`);
     return 1;
