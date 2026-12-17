@@ -1372,14 +1372,6 @@
   <url>
     <loc>https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce</loc>
     <lastmod>2026-12-15</lastmod>
-    <news:news>
-      <news:publication>
-        <news:name>diar.ia.br</news:name>
-        <news:language>pt</news:language>
-      </news:publication>
-      <news:publication_date>2026-12-15T00:00:00.000Z</news:publication_date>
-      <news:title>Skydive: o ChatGPT agora usa seu computador por você</news:title>
-    </news:news>
   </url>
   <url>
     <loc>https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta</loc>
@@ -1403,6 +1395,18 @@
       </news:publication>
       <news:publication_date>2026-12-17T00:00:00.000Z</news:publication_date>
       <news:title>Câmara acelera Marco Legal da IA sem relatório</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes</loc>
+    <lastmod>2026-12-18</lastmod>
+    <news:news>
+      <news:publication>
+        <news:name>diar.ia.br</news:name>
+        <news:language>pt</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-18T00:00:00.000Z</news:publication_date>
+      <news:title>Hackers admitem usar ChatGPT e Claude em extorsões</news:title>
     </news:news>
   </url>
 </urlset>
