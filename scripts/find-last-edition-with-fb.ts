@@ -54,19 +54,23 @@ export function findLastEditionWithFb(
   return null;
 }
 
-function main(): void {
-  const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const args = parseArgs(process.argv.slice(2));
+export function runFindLastEditionWithFbCli(
+  argv: string[],
+  rootDir = resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+): { code: number; stdout: string; stderr: string } {
+  const args = parseArgs(argv);
   const current = args.current;
   if (!current || !/^\d{6}$/.test(current)) {
-    console.error("Uso: find-last-edition-with-fb.ts --current AAMMDD");
-    process.exit(1);
+    return { code: 1, stdout: "", stderr: "Uso: find-last-edition-with-fb.ts --current AAMMDD\n" };
   }
-  const editionsDir = resolve(ROOT, editionsRoot());
+  const editionsDir = resolve(rootDir, editionsRoot());
   const result = findLastEditionWithFb(editionsDir, current);
-  process.stdout.write(result ?? "");
+  return { code: 0, stdout: result ?? "", stderr: "" };
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  const result = runFindLastEditionWithFbCli(process.argv.slice(2));
+  process.stdout.write(result.stdout);
+  process.stderr.write(result.stderr);
+  process.exitCode = result.code;
 }
