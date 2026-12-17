@@ -40,13 +40,56 @@ Arquivo existente é recusado para impedir reenvio acidental. Antes do publish,
 o estado é salvo como `send_unknown`; interrupção exige conferir o perfil e o
 container antes de qualquer nova tentativa. Falha ambígua reutiliza o mesmo
 container segundo `publishInstagramImmediate`; nunca cria outro para republicar.
-Se publicado sem permalink, consultar o mediaId; não reenviar. Se o processo
-cair com `preparing`/`reserved`, conferir o estado antes de criar outro registro.
+Se publicado sem permalink, consultar o mediaId do registro; ele pode ser `null`
+em `recovered: container_status` (o publish foi confirmado só pelo status do
+container), e nesse caso conferir o perfil @vjpixel e o `ig_container_id` do
+registro. Nunca reenviar. Se o processo cair com `preparing`/`reserved`,
+conferir o estado antes de criar outro registro.
 
-Agendamento: **suporte pendente**. `--schedule` é rejeitado antes de upload ou
-publicação. Não passa pela fila diária: a autoria e o ciclo de registro do
-avulso precisam de integração própria; containers não devem ser criados com
-antecedência para esperar no scheduler.
+Dedup: antes de reservar o registro, o script recusa um `--utm-content` que já
+consta em outro `*.json` da mesma pasta do `--registro` (qualquer status que não
+seja `failed`). Reenviar com outro nome de registro na mesma pasta não republica
+o post por engano; registros em pastas diferentes não são comparados. Espaços ao
+redor de cada caminho em `--imagens` são aparados. Resposta da Graph que não é
+JSON vira o erro fixo `resposta não-JSON`, sem trecho do corpo no registro.
+
+## Agendamento (#15894): limite da Graph API
+
+`--schedule` **não é suportado e continua recusado** (antes de ler credenciais,
+reservar registro, subir imagem ou chamar a Graph). Motivo: a Instagram
+Content Publishing API só publica na hora (`media_publish` de um container
+`FINISHED`). O parâmetro `scheduled_publish_time` existe para posts de Página
+do Facebook, não para mídia do Instagram, e um container criado com
+antecedência expira (cerca de 24 h) e não é um agendamento. Não passa pela fila
+diária, e containers não devem ser criados antes da hora para esperar.
+
+Alternativas, nesta ordem:
+1. Rodar o comando no horário desejado, com o editor presente ou por um timer
+   (systemd/cron) que ele mesmo registrar: o script publica na hora em que
+   roda, então o horário é o do timer. Só com autorização do editor para aquele
+   post, como no uso manual.
+2. Agendar pelo Meta Business Suite ou pelo app do Instagram (agendamento
+   nativo, fora desta rota), e registrar o `utm_content` à mão.
+
+## Token: prazo de acesso a dados (#15902)
+
+`FACEBOOK_VJPIXEL_PAGE_ACCESS_TOKEN` é um token de Página que não expira
+(`expires_at: 0`), mas o `debug_token` de 17/12/2026 mostrou
+`data_access_expires_at: 1800417798`, ou seja, **19/01/2027**. Depois dessa
+data o acesso a dados do app para esse token deixa de valer e o script
+passaria a falhar na checagem da conta, sem aviso prévio.
+
+Antes de 19/01/2027 (ação do editor, não automática):
+1. Reautorizar o app no Facebook Login com a conta que administra a Página e o
+   @vjpixel, mantendo `instagram_basic` e `instagram_content_publish`
+   (reautorizar renova o `data_access_expires_at`).
+2. Gerar de novo o token de Página de longa duração e atualizar o valor de
+   `FACEBOOK_VJPIXEL_PAGE_ACCESS_TOKEN` no Doppler/`.env`. Nunca colar o valor
+   em issue, PR, registro ou arquivo versionado.
+3. Conferir no Graph API Explorer ou no Access Token Debugger da Meta:
+   `is_valid: true`, o escopo `instagram_content_publish` e um novo
+   `data_access_expires_at` no futuro.
+4. Registrar a nova data aqui e na #15902.
 
 Depois de publicar, criar **separadamente** a automação NexTags daquele post
 (memória operacional `nextags-automacao-por-post`). O registro fica com

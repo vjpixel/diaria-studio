@@ -1,5 +1,5 @@
 /** #15750: post fora da edição. Ver docs/instagram-avulso.md. */
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -22,7 +22,7 @@ export interface AvulsoInput {
   schedule?: string;
 }
 export function validateAvulso(input: AvulsoInput): void {
-  if (input.schedule !== undefined) throw new Error('--schedule: suporte pendente; nenhum post foi enfileirado.');
+  if (input.schedule !== undefined) throw new Error('--schedule: a Graph API do Instagram não agenda publicação (ver docs/instagram-avulso.md); nenhum post foi enfileirado.');
   if (input.conta !== 'vjpixel') throw new Error('--conta deve ser vjpixel');
   // Limite conservador compartilhado com os publishers existentes.
   if (input.imagens.length < 1 || input.imagens.length > 10 || input.imagens.some(p => !p.trim())) throw new Error('Informe de 1 a 10 imagens, na ordem do carrossel.');
@@ -77,7 +77,9 @@ export async function publishAvulso(input: AvulsoInput, deps: {
       await response.body?.cancel();
       throw new Error(`Graph ${path}: HTTP ${response.status}`);
     }
-    const data = await response.json() as any;
+    // SyntaxError de json() pode ecoar trecho do corpo; mensagem fixa (#15895).
+    let data: any;
+    try { data = await response.json(); } catch { throw new Error(`Graph ${path}: resposta não-JSON`); }
     if (data.error) throw new Error(`Graph ${path}: API error (code ${data.error.code ?? 'unknown'})`);
     return data;
   }
@@ -145,25 +147,50 @@ export async function publishAvulso(input: AvulsoInput, deps: {
   }
 }
 
-export async function main(argv = process.argv.slice(2)): Promise<number> {
+/** Registros vizinhos (mesma pasta) que já usaram este utm_content (#15895 item 2). */
+export function findUtmContentConflict(registroPath: string, utmContent: string): string | null {
+  const dir = dirname(registroPath);
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return null; }
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const file = resolve(dir, name);
+    if (file === registroPath) continue;
+    try {
+      const rec = JSON.parse(readFileSync(file, 'utf8'));
+      if (rec?.utm_content === utmContent && rec?.status !== 'failed') return file;
+    } catch { /* arquivo alheio ou ilegível: ignora */ }
+  }
+  return null;
+}
+
+export interface MainDeps {
+  loadEnv?: () => void;
+  readConfig?: () => any;
+  publish?: typeof publishAvulso;
+}
+
+export async function main(argv = process.argv.slice(2), deps: MainDeps = {}): Promise<number> {
   const { values, flags } = parseArgs(argv);
   const input: AvulsoInput = {
-    conta: values.conta ?? '', imagens: (values.imagens ?? '').split(','),
+    conta: values.conta ?? '', imagens: (values.imagens ?? '').split(',').map(p => p.trim()),
     legenda: values.legenda ? readFileSync(resolve(values.legenda), 'utf8').trim() : '',
     utmContent: values['utm-content'] ?? '',
     ...(('schedule' in values || flags.has('schedule')) ? { schedule: values.schedule ?? '' } : {}),
   };
   validateAvulso(input);
   if (!values.registro) throw new Error('--registro é obrigatório (JSON novo; arquivo existente nunca é reenviado).');
-  loadProjectEnv();
+  (deps.loadEnv ?? loadProjectEnv)();
   const token = process.env.FACEBOOK_VJPIXEL_PAGE_ACCESS_TOKEN ?? '';
   if (!token) throw new Error('FACEBOOK_VJPIXEL_PAGE_ACCESS_TOKEN ausente');
-  const config = JSON.parse(readFileSync(resolve(ROOT, 'platform.config.json'), 'utf8'));
+  const config = deps.readConfig ? deps.readConfig() : JSON.parse(readFileSync(resolve(ROOT, 'platform.config.json'), 'utf8'));
   if (!config.poll?.kv_namespace_id) throw new Error('poll.kv_namespace_id ausente');
   const path = resolve(values.registro);
+  const conflict = findUtmContentConflict(path, input.utmContent);
+  if (conflict) throw new Error(`--utm-content já usado no registro ${conflict}; use um identificador novo ou remova o registro antigo após conferir o perfil.`);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ status: 'reserved' }), { flag: 'wx' });
-  const record = await publishAvulso(input, {
+  writeFileSync(path, JSON.stringify({ status: 'reserved', utm_content: input.utmContent }), { flag: 'wx' });
+  const record = await (deps.publish ?? publishAvulso)(input, {
     token, save: entry => writeFileSync(path, JSON.stringify(entry, null, 2) + '\n'),
     upload: () => prepareAvulsoImages(input.imagens, (file, key) => uploadImageToWorkerKV(file, key, {
       kvNamespaceId: config.poll.kv_namespace_id, workerUrl: config.poll.worker_url,
