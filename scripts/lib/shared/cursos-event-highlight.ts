@@ -20,7 +20,6 @@
  * script de build.
  */
 import { escHtml as esc } from "../html-escape.ts";
-import { CURSOS_EVENT_HIGHLIGHT_UTM, DELEGUECLAUDE_AULA_URL } from "./utm-registry.ts";
 
 export interface CursosEventHighlight {
   /** Rótulo curto acima do título (ex.: "Aula gratuita ao vivo"). */
@@ -35,16 +34,14 @@ export interface CursosEventHighlight {
   ate: string;
 }
 
-/** #15178: aula gratuita do Delegue ao Claude, 17/12/2026 às 19h BRT. Sai às 18h BRT (21:00Z), 1h antes da aula. */
-export const CURSOS_EVENT_HIGHLIGHT: CursosEventHighlight | null = {
-  eyebrow: "Aula gratuita ao vivo · quinta, 17/12, às 19h",
-  title: "Delegue ao Claude a tarefa que você repete",
-  description:
-    "Em uma hora, você ensina ao Claude uma tarefa que repete toda semana e depois pede em uma linha, na conta gratuita.",
-  cta: "Quero participar da aula",
-  url: `${DELEGUECLAUDE_AULA_URL}?utm_source=${CURSOS_EVENT_HIGHLIGHT_UTM.source}&utm_medium=${CURSOS_EVENT_HIGHLIGHT_UTM.medium}&utm_campaign=${CURSOS_EVENT_HIGHLIGHT_UTM.campaign}`,
-  ate: "2026-12-17T21:00:00Z",
-};
+/**
+ * Destaque vigente. `null` = nenhum bloco no HTML-fonte (#15244). A aula
+ * gratuita do Delegue ao Claude (17/12/2026) saiu daqui depois do evento: o
+ * Worker já removia o bloco do HTML servido, mas o HTML-fonte ainda o tinha e
+ * `test/cursos-gate.test.ts` (servido x fonte) quebrou. Novo destaque: preencher
+ * o objeto, registrar o UTM em `utm-registry.ts` e regenerar os dois HTMLs.
+ */
+export const CURSOS_EVENT_HIGHLIGHT: CursosEventHighlight | null = null;
 
 export const EVENT_HIGHLIGHT_START_PREFIX = "<!-- destaque-evento:inicio ate=";
 export const EVENT_HIGHLIGHT_END = "<!-- destaque-evento:fim -->";
