@@ -870,6 +870,24 @@ export const REVIEW_FLEET_MAX = [
  */
 export const REVIEW_FLEET_HIGH = ["pr-review-toolkit:silent-failure-hunter"];
 
+/**
+ * #15868: o review automatizado da PR #15759 viu o `throw` "sem ID da capa" e o
+ * classificou como média/P2 sem conferir o contrato da Graph API: o POST
+ * `/{video-id}/thumbnails` devolve só `{ "success": true }`, sem `id`. O código
+ * exigia um campo inexistente e as fixtures repetiam o mesmo contrato
+ * inventado, então os testes passavam sem provar nada sobre a API real.
+ * A regra vai em TODO effort (low/high/max e no fallback), junto do tagging de
+ * confiança, e o texto é o mesmo do `dev-revisor.md` (teste de regressão em
+ * `test/pr-review-external-api-contract-15868.test.ts` mantém os dois alinhados).
+ */
+export const EXTERNAL_API_CONTRACT_RULE =
+  "EXTERNAL API CONTRACT (#15868): when the diff depends on the shape of a response from an external API " +
+  "(Graph/Meta, YouTube, Kit, Brevo, Buffer, Cloudflare...), check that shape against the official documentation or " +
+  "against a real recorded response, never against the code itself or its test fixtures. A field the code REQUIRES " +
+  "(a `throw` or failure path when it is missing) that the documentation does not guarantee is a HIGH-confidence " +
+  "finding, at least P1 when the code is a publisher or sender. Also flag any test fixture whose response shape cites " +
+  "no source (documentation link or captured response): a fixture written from the same assumption as the code proves nothing.";
+
 export function buildReviewInstruction(prUrl, effort, warning = null) {
   const effortNote =
     effort === "low"
@@ -911,6 +929,7 @@ export function buildReviewInstruction(prUrl, effort, warning = null) {
     `simplification/efficiency, test-coverage, security) — never skip the review silently (#4234).${fallbackDepth} ` +
     "Tag every finding with its confidence (alta/média/baixa) and severity (P0..P3): ranking and filtering are a " +
     "SEPARATE downstream step (the auto-merge gate of #5251 reads those tags), never the reviewing agent's job (#5304). " +
+    `${EXTERNAL_API_CONTRACT_RULE} ` +
     "Then post the findings as inline PR comments (`gh pr comment`/`gh api`). " +
     "If you need a scratch file for the comment body (`--body-file`), write it OUTSIDE the checkout (`$TMPDIR`/`/tmp`), never in the repo root (e.g. `.rev{N}.md`): the shared checkout is swept by the continuo rescue, which would open a spurious PR (#9833). " +
     "Do NOT use cloud `ultra` (it is user-triggered/billed and cannot be self-launched). " +
