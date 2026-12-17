@@ -49,7 +49,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { isMainModule } from "./lib/cli-args.ts";
-import { classifyClariceNoise, type ClariceNoiseReason } from "./lib/diaria/clarice-suggestion-guard.ts";
+import { classifyClariceNoise, classifyClariceMarkupRemoval, type ClariceNoiseReason, type ClariceMarkupReason } from "./lib/diaria/clarice-suggestion-guard.ts";
 import { countOccurrences } from "./lib/diaria/clarice-chunk.ts";
 
 export interface ClariceSuggestion {
@@ -60,7 +60,7 @@ export interface ClariceSuggestion {
 }
 
 export interface SkippedSuggestion extends ClariceSuggestion {
-  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason;
+  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason | ClariceMarkupReason;
   count: number;
 }
 
@@ -117,7 +117,8 @@ export function applyClariceSuggestions(
 
     // Ruído do servidor MCP (#11798): só whitespace, ou `to` injetando quebra
     // de linha/caractere de código. Nunca é correção de texto — recusar.
-    const noise = classifyClariceNoise(s.from, s.to, patched);
+    // Inclui remoção de marcação markdown (#15874, mesma regra do clarice-filter, #15859).
+    const noise = classifyClariceNoise(s.from, s.to, patched) ?? classifyClariceMarkupRemoval(s.from, s.to);
     if (noise) {
       skipped.push({ ...s, reason: noise, count: 0 });
       continue;
