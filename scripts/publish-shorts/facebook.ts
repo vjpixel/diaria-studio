@@ -247,7 +247,7 @@ function isRetryableThumbnailError(e: unknown): boolean {
 async function readFacebookThumbnails(
   deps: GraphDeps, videoId: string, token: string, apiVersion: string,
 ): Promise<Array<{ id: string; is_preferred: boolean }>> {
-  const json = await graphGet(deps, `${videoId}/thumbnails`, { fields: "id,is_preferred", access_token: token }, apiVersion, THUMBNAIL_READ_TIMEOUT_MS);
+  const json = await graphGet(deps, `${videoId}/thumbnails`, { fields: "id,is_preferred", limit: "100", access_token: token }, apiVersion, THUMBNAIL_READ_TIMEOUT_MS);
   if (!Array.isArray(json.data)) throw new Error(`GET ${videoId}/thumbnails: resposta sem a lista data`);
   return json.data
     .filter((t: any) => typeof t?.id === "string" && t.id)
@@ -275,10 +275,17 @@ export async function setFacebookVideoThumbnail(
 ): Promise<ShortCoverRecord> {
   let error = "";
   let before: Set<string> | null = null;
+  let baselineReliable = false;
   for (let attempt = 1; attempt <= THUMBNAIL_POST_ATTEMPTS; attempt++) {
     let stop = false;
     try {
-      if (!before) before = new Set((await readFacebookThumbnails(deps, videoId, token, apiVersion)).map(t => t.id));
+      if (!before) {
+        const prior = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+        before = new Set(prior.map(t => t.id));
+        // #15866: sem miniatura preferida na leitura anterior (lista vazia, ou a Meta ainda
+        // não gerou as automáticas), uma "nova preferida" depois pode ser a automática tardia.
+        baselineReliable = prior.some(t => t.is_preferred);
+      }
       const known: Set<string> = before;
       const form = new FormData();
       form.append("access_token", token);
@@ -290,11 +297,19 @@ export async function setFacebookVideoThumbnail(
       const json = await readJson(res);
       if (!res.ok || json.error || json.success === false) throw graphError("POST", `${videoId}/thumbnails`, res, json);
       const postedId = typeof json.id === "string" && json.id ? json.id : null; // opcional: o contrato real não traz
+      if (!postedId && !baselineReliable) {
+        // POST aceito, mas não há como distinguir a nossa capa da automática: não repete o POST (duplicaria).
+        error = `GET ${videoId}/thumbnails: capa não confirmada, a leitura anterior ao POST não tinha miniatura preferida; confira a capa à mão na Página`;
+        deps.log(`[aviso] capa do vídeo ${videoId}: ${error}`);
+        return { method: "thumbnail_upload", ok: false, error };
+      }
       error = `GET ${videoId}/thumbnails: nenhuma capa nova ficou como preferida`;
+      let readOk = false;
       for (let read = 1; read <= THUMBNAIL_READ_ATTEMPTS; read++) {
         await deps.sleep(THUMBNAIL_READ_WAIT_MS);
         try {
           const after = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+          readOk = true;
           if (after.some(t => t.is_preferred && (postedId ? t.id === postedId : !known.has(t.id)))) {
             return { method: "thumbnail_upload", ok: true };
           }
@@ -302,6 +317,11 @@ export async function setFacebookVideoThumbnail(
           error = (e as Error).message;
           if (!isRetryableThumbnailError(e)) { stop = true; break; }
         }
+      }
+      // #15866: POST com success:true e nenhuma releitura legível: repetir o POST sobe miniatura duplicada.
+      if (!readOk && !stop) {
+        error = `POST ${videoId}/thumbnails aceito (success:true), mas nenhuma releitura funcionou (${error}); capa não confirmada, não repete o POST`;
+        stop = true;
       }
       if (stop) { deps.log(`[aviso] capa do vídeo ${videoId}: ${error}`); break; }
     } catch (e) {
