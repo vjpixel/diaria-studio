@@ -47,6 +47,33 @@ describe("sufixo de outro caminho no índice não versiona o script (#15885)", (
   it("fix.cjs versionado na raiz segue opaco", () => {
     passes("node fix.cjs", opts(mk("d", ["fix.cjs", "scripts/hotfix.cjs"])));
   });
+  it("índice com nome >= 128 bytes (bytes altos no flags) ainda acha o script", () => {
+    const longName = `${"x".repeat(140)}.txt`;
+    passes("node fix.cjs", opts(mk("e", ["fix.cjs", longName])));
+    blocks("node fix.cjs", opts(mk("f", [longName])));
+  });
+  it("índice v3 com extended flag (git add -N) é percorrido", () => {
+    const proj = mk("g", ["scripts/gen.cjs"]);
+    const n = spawnSync("git", ["add", "-N", "--", "fix.cjs"], { cwd: proj, encoding: "utf8" });
+    assert.equal(n.status, 0, n.stderr);
+    passes("node fix.cjs", opts(proj));
+    const other = join(proj, "other.cjs");
+    writeFileSync(other, LITERAL);
+    blocks("node other.cjs", opts(proj));
+  });
+  it("índice v4 (prefixo comprimido) não afirma nada e segue opaco", () => {
+    const proj = join(base, "h");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(join(proj, "fix.cjs"), LITERAL);
+    writeFileSync(join(proj, "a.txt"), "x\n");
+    const r = spawnSync("git", ["-c", "init.defaultBranch=master", "-c", "index.version=4", "init", "-q"], { cwd: proj, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const u = spawnSync("git", ["update-index", "--index-version", "4"], { cwd: proj, encoding: "utf8" });
+    assert.equal(u.status, 0, u.stderr);
+    const a = spawnSync("git", ["add", "--", "a.txt"], { cwd: proj, encoding: "utf8" });
+    assert.equal(a.status, 0, a.stderr);
+    passes("node fix.cjs", opts(proj));
+  });
 });
 
 // #15784 — comando de escrita chamado por caminho absoluto.
@@ -67,6 +94,17 @@ describe("escrita indireta com comando por caminho absoluto (#15784)", () => {
   it("caminho absoluto de comando de leitura segue livre", () => {
     const f = { "/tmp/c.py": "import subprocess, sys\nsubprocess.run(['/bin/cat', sys.argv[1]])\n" };
     assert.equal(run(`python3 /tmp/c.py ${AGENT}`, f), null);
+  });
+  it("diretório com nome de comando dentro de argumento (/opt/install/notes) não conta", () => {
+    const f = { "/tmp/e.py": "import subprocess, sys\nsubprocess.run(['ls', '/opt/install/notes', sys.argv[1]])\n" };
+    assert.equal(run(`python3 /tmp/e.py ${AGENT}`, f), null);
+  });
+  it("comando por caminho absoluto depois de crase, ponto e vírgula, & e |", () => {
+    for (const lead of ["`", "; ", "& ", "| "]) {
+      const body = lead === "`" ? "execSync(`/bin/cp x ${process.argv[2]}`);" : `execSync("true${lead}/bin/cp x " + process.argv[2]);`;
+      const f = { "/tmp/g.mjs": `import { execSync } from "node:child_process";\n${body}\n` };
+      assert.notEqual(run(`node /tmp/g.mjs x ${AGENT}`, f), null, `lead ${lead}`);
+    }
   });
   it("nome que só termina em cp (/usr/bin/xcp) não conta", () => {
     const f = { "/tmp/d.py": "import subprocess, sys\nsubprocess.run(['/usr/bin/xcp', sys.argv[1]])\n" };
