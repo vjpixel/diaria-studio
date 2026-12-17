@@ -136,6 +136,7 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
     saudacao,
     "Que bom ter você na turma do Delegue ao Claude sem programar. Sua compra foi aprovada e sua vaga está garantida.",
     "Os encontros são ao vivo, em 4 noites seguidas: de segunda, 11/01, a quinta, 14/01, das 19h às 21h (horário de Brasília). Todos ficam gravados na área de membros da Hotmart.",
+    "Depois dos encontros, você também recebe o Guia do Curso em PDF, com o método e o passo a passo das 4 noites (até 21/01), e as skills usadas nas demonstrações, prontas para adaptar à sua tarefa.",
     "O acesso à área de membros chega num e-mail separado, enviado pela própria Hotmart. Se não encontrar, procure na caixa de spam ou de promoções.",
     `Entre agora no grupo da turma no WhatsApp. É por lá que chegam os avisos e o link dos encontros: ${GRUPO_TURMA_URL}`,
     "Antes de 11/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e planeje a tarefa do seu trabalho que você quer delegar. É com ela que você vai trabalhar nas 4 noites.",

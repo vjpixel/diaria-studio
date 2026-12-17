@@ -138,7 +138,13 @@ describe("boas-vindas da turma: regras puras", () => {
     const semConversa = montarMensagem("Maria", 1, false, Date.UTC(2026, 11, 18, 22, 0)).texto;
     assert.ok(semConversa.includes("A Ficha de Planejamento chega por e-mail no domingo, 20/12.") && !semConversa.includes("agenda"));
     assert.ok(antes.includes("área de membros chega num e-mail separado"));
-    assert.ok(!/PDF/.test(antes));
+    assert.ok(!/Ficha de Planejamento[^.]*PDF/.test(antes));
+  });
+
+  it("todas as versões citam o Guia do Curso e as skills", () => {
+    for (const m of [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)]) {
+      assert.ok(m.texto.includes("Guia do Curso em PDF") && m.texto.includes("as skills usadas nas demonstrações"));
+    }
   });
 
   it("escapa o nome no HTML", () => {
