@@ -201,10 +201,10 @@ const TOTAL = 8, MAX_RODADAS = 3;
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sorteia = a => a[Math.floor(Math.random()*a.length)];
-// Até cada pergunta ter 5 respostas (p.r, contadas quando a página foi gerada),
-// as que têm menos respostas saem mais: peso 6 sem nenhuma resposta, 1 a partir de 5.
+// Até cada pergunta ter 10 respostas (p.r, contadas pelo site ou na geração da página),
+// as que têm menos respostas saem mais: peso 11 sem nenhuma resposta, 1 a partir de 10.
 const sorteiaMenosRespondidas = a => {
-  const w = a.map(p => 6 - Math.min(p.r || 0, 5));
+  const w = a.map(p => 11 - Math.min(p.r || 0, 10));
   let x = Math.random() * w.reduce((s, v) => s + v, 0);
   for (let i = 0; i < a.length; i++){ if ((x -= w[i]) < 0) return a[i]; }
   return a[a.length - 1];
