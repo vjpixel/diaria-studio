@@ -20,6 +20,7 @@
 import { resolve } from "node:path";
 import { runCliInProcess } from "./lib/cli-in-process.ts";
 import { registerInProcessHandler } from "./lib/stage-run-inprocess.ts";
+import { runFindLastEditionWithFbCli } from "./find-last-edition-with-fb.ts";
 import { runHaltBannerSync } from "./render-halt-banner.ts";
 
 export const HALT_BANNER_SCRIPT = "scripts/render-halt-banner.ts";
@@ -59,4 +60,12 @@ export async function enableSentinelInProcess(): Promise<void> {
 /** Desliga o handler do sentinel (testes). */
 export function disableSentinelInProcess(): void {
   registerInProcessHandler(SENTINEL_SCRIPT, undefined);
+}
+
+/** Consulta local do Stage 0; flags fora do contrato seguem por spawn. */
+export function registerFbLookupInProcess(): void {
+  registerInProcessHandler("scripts/find-last-edition-with-fb.ts", (argv, rootDir) => {
+    if (argv.length !== 2 || argv[0] !== "--current" || !/^\d{6}$/.test(argv[1])) return undefined;
+    return runFindLastEditionWithFbCli(argv, rootDir);
+  });
 }
