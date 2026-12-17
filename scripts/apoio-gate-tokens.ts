@@ -98,6 +98,18 @@ export function kitHasGateTokenField(subs: readonly SelectableKitSubscriber[]): 
   return subs.some((s) => s.fields !== undefined && Object.prototype.hasOwnProperty.call(s.fields, APOIO_GATE_TOKEN_KIT_FIELD));
 }
 
+/** Recusa gravar tokens enquanto o campo não estiver visível na API do Kit. */
+export function assertGateTokenFieldReady(subs: readonly SelectableKitSubscriber[]): void {
+  if (!kitHasGateTokenField(subs)) {
+    throw new ApoioGateTokensError(
+      `custom field "${APOIO_GATE_TOKEN_KIT_FIELD}" ainda não aparece no Kit — o PATCH seria descartado em silêncio (#9663). ` +
+        "Pode ser atraso de propagação do Kit: se acabou de criar o campo, aguarde até 5 minutos e repita " +
+        "apenas apoio-gate-tokens.ts --push, sem recriar o campo nem refazer o sync. " +
+        "Se continuar ausente, confira o campo no painel do Kit (Subscribers > Custom fields) antes de criar.",
+    );
+  }
+}
+
 export interface GateTokenDeps {
   putReverse: (token: ApoioGateToken, email: string) => Promise<void>;
   patchKit: (id: number, token: ApoioGateToken) => Promise<void>;
@@ -158,12 +170,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     log("dry-run (default) — nada gravado. Use --push para gravar.");
     return;
   }
-  if (!kitHasGateTokenField(subs)) {
-    throw new ApoioGateTokensError(
-      `custom field "${APOIO_GATE_TOKEN_KIT_FIELD}" não existe no Kit — o PATCH seria descartado em silêncio (#9663). ` +
-        "Criar o campo no painel do Kit (Subscribers > Custom fields) e rodar de novo.",
-    );
-  }
+  assertGateTokenFieldReady(subs);
   const secret = process.env.POLL_SECRET;
   if (!secret || !secret.trim()) throw new ApoioGateTokensError("POLL_SECRET ausente — necessário para calcular o token.");
 

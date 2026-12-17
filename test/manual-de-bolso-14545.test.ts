@@ -923,6 +923,17 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
     }
   });
 
+  it("#15951: tag recém-preenchida ainda vazia orienta esperar sem refazer sync", async () => {
+    const t = kitDeps({ members: 0 });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    const message = t.logs.join(" ");
+    assert.match(message, /atraso de propagação do Kit/);
+    assert.match(message, /aguarde até 5 minutos/);
+    assert.match(message, /repita apenas o publisher, sem refazer o sync/);
+    assert.ok(!t.calls.includes("create"));
+    assert.deepEqual(t.written, []);
+  });
+
   it("argumento malformado sai 2, nunca 1", async () => {
     for (const argv of [
       ["--aamm", "--publico", "guia", "--assunto", "x", "--corpo", "/tmp/email.html"],
