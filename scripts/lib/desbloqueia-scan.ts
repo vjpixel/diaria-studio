@@ -166,6 +166,7 @@ import {
   latestAcaoAdiadaFor,
   latestDecisionFor,
   latestExecutionBlockFor,
+  parseExecutionBlockMarkers,
   type AcaoAdiada,
   type ExecutionBlock,
   parseDecisionMarkers,
@@ -433,7 +434,16 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
   }
 
   const decision = latestDecisionFor(input.comments);
-  const executionBlock = latestExecutionBlockFor(input.comments);
+  // #15920 — um `route-issue` para fora de `bloqueada` posterior ao marcador
+  // `bloqueio-execucao` torna o bloqueio obsoleto: quem rotea assim tirou a
+  // issue do bloqueio de propósito (a label sumiu junto). Sem isto, a issue
+  // roteada para `overnight` sem `--motivo` voltava como `sem-sinal` +
+  // `bloqueio-confirmado` e o Passo 2 a devolvia a `bloqueada`.
+  const executionBlockBruto = latestExecutionBlockFor(input.comments);
+  const executionBlock =
+    executionBlockBruto && bloqueioSupersedidoPorRoute(input.comments, executionBlockBruto)
+      ? null
+      : executionBlockBruto;
   const acaoAdiada = latestAcaoAdiadaFor(input.comments);
   const adiamentoSuprime = isAcaoAdiadaAtiva(acaoAdiada, {
     now: input.now,
@@ -528,6 +538,27 @@ function roteadaDesdeDecisao(comments: readonly string[], decision: IssueDecisio
     }
   });
   return decisionIdx >= 0 && routeIdx > decisionIdx && routeTrack === track;
+}
+
+/**
+ * #15920 — existe, DEPOIS do comentário do `bloqueio-execucao` dado, um
+ * comentário `route-issue` (marcador no início) cujo track não é `bloqueada`
+ * nem `agendada`? Compara por posição na thread, como `roteadaDesdeDecisao`
+ * (o marcador de rota não carrega timestamp). Um `route-issue --track
+ * bloqueada` novo embute um novo marcador de bloqueio, que passa a ser o
+ * mais recente e portanto não é supersedido.
+ */
+function bloqueioSupersedidoPorRoute(comments: readonly string[], block: ExecutionBlock): boolean {
+  let blockIdx = -1;
+  comments.forEach((body, i) => {
+    if (parseExecutionBlockMarkers([body]).some((b) => b.recorded_at === block.recorded_at)) blockIdx = i;
+  });
+  if (blockIdx < 0) return false;
+  for (let i = blockIdx + 1; i < comments.length; i++) {
+    const t = parseRouteIssueMarkerAtStart(comments[i]);
+    if (t !== null && t !== "bloqueada" && t !== "agendada") return true;
+  }
+  return false;
 }
 
 function decideStatus(args: {
