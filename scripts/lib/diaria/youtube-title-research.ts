@@ -172,14 +172,19 @@ export function buildResearchQueries(d1: ResearchD1, overrides: string[] = []): 
  * Inclui siglas curtas e números de versões; normaliza acentos (#15860).
  */
 export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean {
+  const strip = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  // STOPWORDS tem formas acentuadas; compara-se depois de tirar os acentos (#15879).
+  const plainStopwords = new Set([...STOPWORDS].map(strip));
+  // "ia"/"ai" ficam fora dos termos em comum: quem cuida deles é o aiContext (#15879).
+  // Números de 1 dígito também não contam.
   const terms = (text: string) => new Set(
-    (text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-      .filter((w) => w === "ia" || w === "ai" || (!STOPWORDS.has(w) && (w.length >= 3 || /^\d+$/.test(w)))),
+    (strip(text).match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((w) => !plainStopwords.has(w) && (/^\d+$/.test(w) ? w.length >= 2 : w.length >= 3)),
   );
   const videoTerms = terms(title);
   const aiContext = /\b(?:ia|ai|inteligencia artificial|artificial intelligence)\b/;
-  const normalizedD1 = [...terms(d1.title)].join(" ");
-  const normalizedVideo = title.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const normalizedD1 = strip(d1.title);
+  const normalizedVideo = strip(title);
   if (aiContext.test(normalizedD1) && !aiContext.test(normalizedVideo)) return false;
   let slug = "";
   try {
