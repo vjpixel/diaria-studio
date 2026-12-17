@@ -37,8 +37,12 @@ export async function listTransactionalBlocks(apiKey: string): Promise<Transacti
  * Pode preservar leitores adicionais; nunca cancela por subcontar essa fronteira.
  * Não usar /stats?email_sent_after: isso filtra ENVIOS, não ABERTURAS.
  */
+export function opensAfterDay(blockedAt: string): string {
+  return new Date(Date.parse(blockedAt) - 86_400_000).toISOString().slice(0, 10);
+}
+
 export function opensFilter(blockedAt: string, cursor?: string): Record<string, unknown> {
-  const after = new Date(Date.parse(blockedAt) - 86_400_000).toISOString().slice(0, 10);
+  const after = opensAfterDay(blockedAt);
   return {
     all: [{ type: "opens", count_greater_than: 1, after }],
     counting_mode: "raw",
@@ -104,15 +108,31 @@ export async function syncTransactionalUnsubs(params: {
     const previous = candidates.get(email);
     if (!previous || ms < Date.parse(previous.blockedAt)) candidates.set(email, block);
   }
+  // #15886: o filtro do Kit é por DIA (`after`); candidatos do mesmo dia
+  // compartilham uma única drenagem dentro da rodada. Falha não fica em cache.
+  const readersByDay = new Map<string, Promise<Set<string>>>();
+  const getReadersOnce = (blockedAt: string): Promise<Set<string>> => {
+    const day = opensAfterDay(blockedAt);
+    let cached = readersByDay.get(day);
+    if (!cached) {
+      cached = deps.getReaders(blockedAt);
+      readersByDay.set(day, cached);
+      cached.catch(() => readersByDay.delete(day));
+    }
+    return cached;
+  };
   for (const [email, block] of candidates) {
     try {
       const subscriber = await deps.getSubscriber(email);
       if (!subscriber || subscriber.state !== "active") continue;
       // Novo cadastro posterior ao bloqueio não é um pedido contra esta inscrição.
+      // Premissa NÃO verificada no Kit (#15827): se a reinscrição reativar o
+      // registro mantendo o `created_at` antigo, este teste não a enxerga; a
+      // proteção restante é só o filtro de aberturas abaixo.
       const created = Date.parse(subscriber.created_at);
       if (!Number.isFinite(created)) throw new Error("cadastro Kit sem data");
       if (created > Date.parse(block.blockedAt)) { result.preserved++; continue; }
-      const readers = await deps.getReaders(block.blockedAt);
+      const readers = await getReadersOnce(block.blockedAt);
       if (readers.has(email)) { result.preserved++; continue; }
       result.eligible++;
       if (push) {

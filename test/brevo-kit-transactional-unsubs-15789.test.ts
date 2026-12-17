@@ -149,3 +149,36 @@ describe("contratos de transporte, sem rede real (#15789)", () => {
     } finally { globalThis.fetch = original; }
   });
 });
+
+describe("drenagem do filtro do Kit memoizada por dia (#15886)", () => {
+  it("N candidatos com o mesmo blockedAt fazem 1 drenagem", async () => {
+    const f = fixture([1, 2, 3, 4, 5].map((n) => block(`n${n}@example.com`)));
+    let drains = 0;
+    f.deps.getReaders = async () => { drains++; return new Set(); };
+    const r = await f.run(false);
+    assert.equal(r.eligible, 5);
+    assert.equal(drains, 1);
+  });
+
+  it("blockedAt no mesmo dia de `after` compartilha; dia diferente drena de novo", async () => {
+    const f = fixture([
+      block("a@example.com", { blockedAt: "2026-10-04T01:00:00Z" }),
+      block("b@example.com", { blockedAt: "2026-10-04T23:00:00Z" }),
+      block("c@example.com", { blockedAt: "2026-10-09T10:00:00Z" }),
+    ]);
+    const seen: string[] = [];
+    f.deps.getReaders = async (at) => { seen.push(at); return new Set(); };
+    await f.run(false);
+    assert.equal(seen.length, 2);
+  });
+
+  it("falha de drenagem não fica em cache: o próximo candidato tenta de novo", async () => {
+    const f = fixture([block("a@example.com"), block("b@example.com")]);
+    let calls = 0;
+    f.deps.getReaders = async () => { calls++; if (calls === 1) throw new Error("HTTP 429"); return new Set(); };
+    const r = await f.run(false);
+    assert.equal(calls, 2);
+    assert.equal(r.failed, 1);
+    assert.equal(r.eligible, 1);
+  });
+});
