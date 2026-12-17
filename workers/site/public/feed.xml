@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Wed, 16 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Thu, 17 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Câmara acelera Marco Legal da IA sem relatório</title>
+      <link>https://diar.ia.br/p/camara-acelera-marco-legal-da-ia-sem-relatorio</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/camara-acelera-marco-legal-da-ia-sem-relatorio</guid>
+      <pubDate>Thu, 17 Dec 2026 09:00:00 GMT</pubDate>
+      <description>100 contratos em menos de 1 segundo: o novo modelo do Google | Setores que usam IA produzem mais, e o salário não sobe</description>
+    </item>
     <item>
       <title>Nubank deixa assistentes lerem sua conta</title>
       <link>https://diar.ia.br/p/nubank-deixa-assistentes-lerem-sua-conta</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/cloudflare-lanca-modelos-que-decidem-nao-conversam</guid>
       <pubDate>Mon, 05 Oct 2026 09:00:00 GMT</pubDate>
       <description>A cultura da OpenAI está quebrada, diz quem saiu | Aleph Alpha abre um modelo que admite &quot;não sei&quot;</description>
-    </item>
-    <item>
-      <title>Você viu Bonner anunciar pesquisa? Era deepfake</title>
-      <link>https://diar.ia.br/p/voce-viu-bonner-anunciar-pesquisa-era-deepfake</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/voce-viu-bonner-anunciar-pesquisa-era-deepfake</guid>
-      <pubDate>Fri, 02 Oct 2026 09:00:00 GMT</pubDate>
-      <description>Anthropic desafia mercado arisco com IPO em novembro | Golpistas usam o próprio ChatGPT para invadir PCs</description>
     </item>
   </channel>
 </rss>
