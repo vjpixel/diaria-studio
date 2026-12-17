@@ -2,13 +2,13 @@
  * test/measure-round-diff-stats-own-shas.test.ts (#13606)
  *
  * Rodada com 1 merge próprio e 2 merges alheios no mesmo intervalo mede só o
- * próprio quando `--own-shas` é passado; sem PR da sessão (`--own-shas ""`) o
- * diff é zero; sem a flag, o comportamento `base..head` não muda.
+ * próprio quando `--own-shas` é passado; lista vazia é recusada (#15893);
+ * sem a flag, o comportamento `base..head` não muda.
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -61,11 +61,24 @@ describe("measure-round-diff-stats --own-shas (#13606)", () => {
     assert.match(r.stdout, /\+5\/-0 \(1 arquivo/);
   });
 
-  it("sem PR da sessão o diff é zero", () => {
-    const r = run(["--base", base, "--head", head, "--session-kind", "develop", "--own-shas", ""]);
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /\+0\/-0 \(0 arquivo/);
-  });
+  for (const ownArgs of [["--own-shas", ""], ["--own-shas="], ["--own-shas", "  , ,  "], ["--own-shas"]]) {
+    for (const dryRun of [false, true]) {
+      it(`recusa lista vazia ${JSON.stringify(ownArgs)} (dry-run=${dryRun}) sem gravar evento (#15893)`, () => {
+        const logPath = join(repo, "data/run-log.jsonl");
+        mkdirSync(join(repo, "data"), { recursive: true });
+        const existingLog = '{"sentinel":true}\n';
+        writeFileSync(logPath, existingLog);
+        const r = spawnSync(process.execPath, ["--import", TSX, CLI,
+          "--base", base, "--head", head, "--session-kind", "develop",
+          ...ownArgs, ...(dryRun ? ["--dry-run"] : []),
+        ], { encoding: "utf8", cwd: repo });
+        assert.equal(r.status, 1, r.stderr);
+        assert.match(r.stderr, /--own-shas.*vazi.*nada persistido/);
+        assert.doesNotMatch(r.stdout, /round_diff_stats|\+0\/-0/);
+        assert.equal(readFileSync(logPath, "utf8"), existingLog);
+      });
+    }
+  }
 
   it("sem a flag mantém base..head inteiro", () => {
     const r = run(["--base", base, "--head", head, "--session-kind", "develop"]);
