@@ -31,6 +31,7 @@ import {
   buildArchiveIndexFeed,
   buildArchiveIndexHtml,
   checkArchiveIndexLinkConsistency,
+  countIndexableEditions,
   monthLabel,
   resolveArchiveIndexCover,
   resolveLastArchiveRegenTimestamp,
@@ -247,6 +248,24 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
   const locs = parseSitemap(sitemapXml).map((e) => e.loc);
   const editionLocs = locs.filter((loc) => /^https:\/\/diar\.ia\.br\/p\//.test(loc));
   const indexLocs = locs.filter((loc) => /^https:\/\/diar\.ia\.br\/archive(\/\d+)?$/.test(loc));
+  const readPageHtml = (slug: string): string | null => {
+    const path = join(PUBLIC_DIR, "p", slug, "index.html");
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  };
+  const sitemapEntries = parseSitemap(sitemapXml);
+  const resolveDate = (loc: string): string | null => {
+    const entry = sitemapEntries.find((e) => e.loc === loc);
+    return entry ? resolveEditorialDate(entry, readPageHtml) : null;
+  };
+  const lastRegenAt = resolveLastArchiveRegenTimestamp(ROOT);
+  // #15942: só as edições que o índice já deve conter (sem a de amanhã).
+  const indexableCount = countIndexableEditions(
+    editionLocs,
+    resolveDate,
+    brtDateString(),
+    lastRegenAt,
+    (loc) => resolvePagePublishedAt(loc, ROOT),
+  );
 
   it("public/archive/index.html existe (a rota que respondia 404)", () => {
     assert.ok(
@@ -256,7 +275,7 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
   });
 
   it("todas as páginas do índice existem em disco", () => {
-    const expected = archiveIndexPageCount(editionLocs.length, ARCHIVE_INDEX_PAGE_SIZE);
+    const expected = archiveIndexPageCount(indexableCount, ARCHIVE_INDEX_PAGE_SIZE);
     for (let page = 1; page <= expected; page++) {
       assert.ok(
         existsSync(join(PUBLIC_DIR, archiveIndexFilePath(page))),
@@ -296,23 +315,13 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
    */
   it("cada edição do sitemap é linkada por exatamente 1 página do índice", () => {
     const linked = new Map<string, number>();
-    const total = archiveIndexPageCount(editionLocs.length, ARCHIVE_INDEX_PAGE_SIZE);
+    const total = archiveIndexPageCount(indexableCount, ARCHIVE_INDEX_PAGE_SIZE);
     for (let page = 1; page <= total; page++) {
       const html = readFileSync(join(PUBLIC_DIR, archiveIndexFilePath(page)), "utf8");
       for (const loc of editionLocs) {
         if (html.includes(`href="${loc}"`)) linked.set(loc, (linked.get(loc) ?? 0) + 1);
       }
     }
-    const readPageHtml = (slug: string): string | null => {
-      const path = join(PUBLIC_DIR, "p", slug, "index.html");
-      return existsSync(path) ? readFileSync(path, "utf8") : null;
-    };
-    const sitemapEntries = parseSitemap(sitemapXml);
-    const resolveDate = (loc: string): string | null => {
-      const entry = sitemapEntries.find((e) => e.loc === loc);
-      return entry ? resolveEditorialDate(entry, readPageHtml) : null;
-    };
-    const lastRegenAt = resolveLastArchiveRegenTimestamp(ROOT);
     const { missing, duplicated } = checkArchiveIndexLinkConsistency(
       editionLocs,
       resolveDate,
@@ -332,7 +341,7 @@ describe("artefato commitado — /archive não é mais 404 (#8353 item 2)", () =
   });
 
   it("página fora do range NÃO existe em disco e não é confundida com /p/{slug}", () => {
-    const beyond = archiveIndexPageCount(editionLocs.length, ARCHIVE_INDEX_PAGE_SIZE) + 1;
+    const beyond = archiveIndexPageCount(indexableCount, ARCHIVE_INDEX_PAGE_SIZE) + 1;
     assert.equal(
       existsSync(join(PUBLIC_DIR, archiveIndexFilePath(beyond))),
       false,
@@ -828,5 +837,42 @@ describe("entrada estática do sitemap é allowlist, não heurística (#8353, fi
     assert.equal(isKnownStaticSitemapPath("https://diar.ia.br/archive/12"), true);
     assert.equal(isKnownStaticSitemapPath("https://diar.ia.br/archive/tema/ia"), false);
     assert.equal(isKnownStaticSitemapPath("https://diar.ia.br/qualquer-coisa"), false);
+  });
+});
+
+describe("countIndexableEditions — fronteira de página com a edição de amanhã (#15942)", () => {
+  const TODAY = "2026-12-17";
+  const mk = (n: number) =>
+    Array.from({ length: n }, (_, i) => `https://diar.ia.br/p/ed-${i}`);
+  const resolveWith = (locs: string[], futureLocs: string[]) => (loc: string) =>
+    futureLocs.includes(loc) ? "2026-12-18" : locs.includes(loc) ? "2026-12-10" : null;
+
+  it("REGRESSÃO: 30 edições passadas + a de amanhã não exigem a página 2", () => {
+    const passadas = mk(ARCHIVE_INDEX_PAGE_SIZE);
+    const amanha = "https://diar.ia.br/p/amanha";
+    const locs = [...passadas, amanha];
+    // Contagem crua (bug): 31 edições => 2 páginas, `archive/2/index.html` inexistente.
+    assert.equal(archiveIndexPageCount(locs.length, ARCHIVE_INDEX_PAGE_SIZE), 2);
+    const n = countIndexableEditions(locs, resolveWith(passadas, [amanha]), TODAY);
+    assert.equal(n, ARCHIVE_INDEX_PAGE_SIZE);
+    assert.equal(archiveIndexPageCount(n, ARCHIVE_INDEX_PAGE_SIZE), 1);
+  });
+
+  it("depois do regen, a edição (agora passada) conta e a página 2 passa a ser exigida", () => {
+    const locs = mk(ARCHIVE_INDEX_PAGE_SIZE + 1);
+    const n = countIndexableEditions(locs, resolveWith(locs, []), TODAY);
+    assert.equal(archiveIndexPageCount(n, ARCHIVE_INDEX_PAGE_SIZE), 2);
+  });
+
+  it("edição publicada hoje depois do último regen também não conta (#8734)", () => {
+    const locs = mk(3);
+    const n = countIndexableEditions(
+      locs,
+      resolveWith(locs, []),
+      TODAY,
+      "2026-12-17T09:00:00Z",
+      (loc) => (loc === locs[0] ? "2026-12-17T20:00:00Z" : null),
+    );
+    assert.equal(n, 2);
   });
 });
