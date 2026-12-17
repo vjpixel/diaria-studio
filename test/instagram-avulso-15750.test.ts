@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import sharp from 'sharp';
-import { publishAvulso, prepareAvulsoImages, validateAvulso } from '../scripts/publish-instagram-avulso.ts';
+import { publishAvulso, prepareAvulsoImages, validateAvulso, main, findUtmContentConflict } from '../scripts/publish-instagram-avulso.ts';
 const input = { conta: 'vjpixel', imagens: ['a.png'], legenda: 'Comente QUIZ', utmContent: 'quiz-post-15750' };
 for (const count of [1, 3]) test(`Graph offline: ${count} imagens, ordem, legenda e permalink`, async () => {
   const calls: { path: string; params: URLSearchParams }[] = [];
@@ -81,6 +81,83 @@ test('PNG vira JPEG íntegro com prefixo img- e chave estável', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('schedule e conta diferente são recusados antes de efeitos', () => {
-  assert.throws(() => validateAvulso({ ...input, schedule: '2027-01-01' }), /pendente/);
+  assert.throws(() => validateAvulso({ ...input, schedule: '2027-01-01' }), /não agenda/);
   assert.throws(() => validateAvulso({ ...input, conta: 'diaria' }), /vjpixel/);
+});
+
+// --- main() (#15895): tudo offline, deps injetadas, registro temporário ---
+async function withTmp<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(resolve(tmpdir(), 'avulso-main-'));
+  try { return await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+function mainDeps(over: Record<string, unknown> = {}) {
+  const trace = { env: 0, publish: 0 };
+  const deps = {
+    loadEnv: () => { trace.env++; process.env.FACEBOOK_VJPIXEL_PAGE_ACCESS_TOKEN = 'secret'; },
+    readConfig: () => ({ poll: { kv_namespace_id: 'kv', worker_url: 'https://w' } }),
+    publish: (async () => { trace.publish++; return { status: 'published' }; }) as any,
+    ...over,
+  };
+  return { deps, trace };
+}
+function baseArgv(dir: string, extra: string[] = []) {
+  const legenda = resolve(dir, 'l.txt');
+  writeFileSync(legenda, 'Comente QUIZ');
+  return ['--conta', 'vjpixel', '--imagens', 'a.png', '--legenda', legenda, '--utm-content', 'quiz-main-15895', ...extra];
+}
+const silent = async <T>(fn: () => Promise<T>): Promise<T> => {
+  const orig = console.log; console.log = () => {};
+  try { return await fn(); } finally { console.log = orig; }
+};
+test('main: --registro obrigatório; nada de env nem publish', async () => withTmp(async dir => {
+  const { deps, trace } = mainDeps();
+  await assert.rejects(main(baseArgv(dir), deps), /--registro é obrigatório/);
+  assert.deepEqual(trace, { env: 0, publish: 0 });
+}));
+test('main: --schedule recusado antes de loadEnv e da reserva do registro', async () => withTmp(async dir => {
+  const { deps, trace } = mainDeps();
+  const registro = resolve(dir, 'r.json');
+  await assert.rejects(main(baseArgv(dir, ['--registro', registro, '--schedule', '2027-01-01T10:00']), deps), /não agenda/);
+  assert.deepEqual(trace, { env: 0, publish: 0 });
+  assert.throws(() => readFileSync(registro), /ENOENT/);
+}));
+test('main: registro existente é recusado (wx) e não é sobrescrito', async () => withTmp(async dir => {
+  const { deps, trace } = mainDeps();
+  const registro = resolve(dir, 'r.json');
+  writeFileSync(registro, '{"status":"published","utm_content":"outro"}');
+  await assert.rejects(main(baseArgv(dir, ['--registro', registro]), deps), /EEXIST/);
+  assert.equal(trace.publish, 0);
+  assert.equal(readFileSync(registro, 'utf8'), '{"status":"published","utm_content":"outro"}');
+}));
+test('main: reserva o registro e publica; imagens com espaço são aparadas', async () => withTmp(async dir => {
+  let seen: string[] = [];
+  const { deps, trace } = mainDeps({ publish: async (i: any) => { seen = i.imagens; return { status: 'published' }; } });
+  const registro = resolve(dir, 'r.json');
+  const argv = baseArgv(dir, ['--registro', registro]);
+  argv[argv.indexOf('a.png')] = ' a.png , b.png ';
+  assert.equal(await silent(() => main(argv, deps)), 0);
+  assert.deepEqual(seen, ['a.png', 'b.png']);
+  assert.equal(trace.env, 1);
+  assert.equal(JSON.parse(readFileSync(registro, 'utf8')).status, 'reserved');
+}));
+test('main: reenvio com outro --registro e mesmo utm_content é recusado', async () => withTmp(async dir => {
+  const { deps, trace } = mainDeps();
+  writeFileSync(resolve(dir, 'antigo.json'), JSON.stringify({ status: 'send_unknown', utm_content: 'quiz-main-15895' }));
+  await assert.rejects(main(baseArgv(dir, ['--registro', resolve(dir, 'novo.json')]), deps), /já usado/);
+  assert.equal(trace.publish, 0);
+  assert.throws(() => readFileSync(resolve(dir, 'novo.json')), /ENOENT/);
+}));
+test('findUtmContentConflict: failed e arquivo ilegível não bloqueiam', async () => withTmp(async dir => {
+  writeFileSync(resolve(dir, 'falhou.json'), JSON.stringify({ status: 'failed', utm_content: 'x-1' }));
+  writeFileSync(resolve(dir, 'lixo.json'), 'não é json');
+  assert.equal(findUtmContentConflict(resolve(dir, 'n.json'), 'x-1'), null);
+}));
+test('resposta não-JSON da Graph não ecoa o corpo no registro', async () => {
+  const records: any[] = [];
+  await assert.rejects(publishAvulso(input, {
+    token: 'secret', upload: async () => [], save: r => records.push(structuredClone(r)),
+    fetch: async () => new Response('<html>segredo-no-corpo</html>', { status: 200 }),
+  }), /resposta não-JSON/);
+  assert.ok(!JSON.stringify(records).includes('segredo-no-corpo'));
+  assert.equal(records.at(-1).status, 'failed');
 });
