@@ -27,6 +27,14 @@
  * A pasta precisa ter exatamente 1 `.html` e 1 `.pdf` (a saída do `gerar.py`),
  * e no máximo 1 `.md` (a fonte do guia).
  *
+ * `--sem-pdf` (#15910): modo só com link. O guia fica num lugar só (o PDF no
+ * Drive, linkado pela própria página). Não exige `.pdf` na pasta (se houver, é
+ * ignorado), grava só `manual-de-bolso:AAMM` e NÃO grava `:pdf`; o `--check`
+ * confere só a chave do HTML. O Worker, sem a chave `:pdf`, não injeta o
+ * "Baixar o guia em PDF" e `/manual-de-bolso/AAMM.pdf` redireciona para a
+ * página. Publicar em `--sem-pdf` um mês que já tinha `:pdf` NÃO apaga a chave
+ * antiga: apagá-la é ação operacional à parte.
+ *
  * Gate do selo "Plano gratuito: sim/não" (#14538), no dry-run e no `--push`,
  * antes de gravar: o `.md` passa pelo lint de `check-plano-gratuito-selo.ts`
  * (link oficial, trecho literal entre aspas que fala do plano e está na página
@@ -73,7 +81,10 @@ export class ManualDeBolsoInputError extends Error {}
  *
  * @pure
  */
-export function pickManualDeBolsoFiles(fileNames: readonly string[]): { html: string; pdf: string } {
+export function pickManualDeBolsoFiles(
+  fileNames: readonly string[],
+  opts: { semPdf?: boolean } = {},
+): { html: string; pdf: string | null } {
   const html = fileNames.filter((f) => extname(f).toLowerCase() === ".html");
   const pdf = fileNames.filter((f) => extname(f).toLowerCase() === ".pdf");
   if (html.length !== 1) {
@@ -81,6 +92,7 @@ export function pickManualDeBolsoFiles(fileNames: readonly string[]): { html: st
       `a pasta precisa ter exatamente 1 arquivo .html (achei ${html.length}: ${html.join(", ") || "nenhum"})`,
     );
   }
+  if (opts.semPdf) return { html: html[0], pdf: null };
   if (pdf.length !== 1) {
     throw new ManualDeBolsoInputError(
       `a pasta precisa ter exatamente 1 arquivo .pdf (achei ${pdf.length}: ${pdf.join(", ") || "nenhum"})`,
@@ -110,7 +122,7 @@ export interface ManualDeBolsoUpload {
 export function planManualDeBolsoUpload(
   aamm: string,
   html: string,
-  pdf: Uint8Array,
+  pdf: Uint8Array | null,
   opts: { pdfBinario?: boolean } = {},
 ): ManualDeBolsoUpload[] {
   if (!parseManualDeBolsoAamm(aamm)) {
@@ -119,6 +131,14 @@ export function planManualDeBolsoUpload(
   if (!/<\/body\s*>/i.test(html)) {
     throw new ManualDeBolsoInputError("o HTML do guia não tem </body> (é o documento completo gerado pelo gerar.py?)");
   }
+  const htmlUpload: ManualDeBolsoUpload = {
+    key: manualDeBolsoKvKey(aamm, "html"),
+    value: html,
+    contentType: "text/html; charset=utf-8",
+    sourceBytes: Buffer.byteLength(html, "utf-8"),
+  };
+  // #15910: sem PDF (modo só com link), só o HTML.
+  if (pdf === null) return [htmlUpload];
   const head = Buffer.from(pdf.subarray(0, 5)).toString("latin1");
   if (head !== "%PDF-") {
     throw new ManualDeBolsoInputError("o arquivo .pdf não começa com a assinatura %PDF- (arquivo corrompido ou errado)");
@@ -132,12 +152,7 @@ export function planManualDeBolsoUpload(
         : { value: Buffer.from(pdf).toString("base64"), contentType: "text/plain; charset=utf-8" }),
       sourceBytes: pdf.byteLength,
     },
-    {
-      key: manualDeBolsoKvKey(aamm, "html"),
-      value: html,
-      contentType: "text/html; charset=utf-8",
-      sourceBytes: Buffer.byteLength(html, "utf-8"),
-    },
+    htmlUpload,
   ];
 }
 
@@ -325,7 +340,8 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
     deps.loadEnv();
     const kvNamespaceId = deps.namespaceId();
     const presentes: Record<string, boolean> = {};
-    for (const formato of ["html", "pdf"] as const) {
+    const formatos = hasFlag(argv, "sem-pdf") ? (["html"] as const) : (["html", "pdf"] as const);
+    for (const formato of formatos) {
       const key = manualDeBolsoKvKey(aamm, formato);
       presentes[key] = (await deps.read(key, { kvNamespaceId })) !== null;
     }
@@ -343,11 +359,13 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   if (mismatch) deps.log(`AVISO: ${mismatch}`);
 
   const fileNames = deps.listDir(dir);
-  const files = pickManualDeBolsoFiles(fileNames);
+  const semPdf = hasFlag(argv, "sem-pdf");
+  const files = pickManualDeBolsoFiles(fileNames, { semPdf });
   const mdName = pickManualDeBolsoMarkdown(fileNames);
   const html = deps.readText(join(dir, files.html));
-  const pdf = deps.readBytes(join(dir, files.pdf));
+  const pdf = files.pdf === null ? null : deps.readBytes(join(dir, files.pdf));
   const pdfBinario = hasFlag(argv, "pdf-binario");
+  if (semPdf && pdfBinario) throw new ManualDeBolsoInputError("--sem-pdf e --pdf-binario são excludentes");
   const uploads = planManualDeBolsoUpload(aamm, html, pdf, { pdfBinario });
 
   // Selo "Plano gratuito" (#14538): recusa antes de qualquer gravação, também no dry-run.
@@ -369,7 +387,7 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
   if (pdfBinario) {
     deps.log("PDF em BINÁRIO (--pdf-binario): só vale com o Worker retrospectiva que lê os dois formatos já no ar (#14596).");
   }
-  deps.log(`URL: ${manualDeBolsoUrl(aamm)} (PDF: ${manualDeBolsoUrl(aamm, "pdf")})`);
+  deps.log(semPdf ? `URL: ${manualDeBolsoUrl(aamm)} (--sem-pdf: sem cópia do PDF no KV)` : `URL: ${manualDeBolsoUrl(aamm)} (PDF: ${manualDeBolsoUrl(aamm, "pdf")})`);
 
   if (!hasFlag(argv, "push")) {
     deps.log("dry-run — nada gravado. Use --push para publicar no KV ARTICLES.");
@@ -404,7 +422,7 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
     return 1;
   }
   deps.log(`publicado e conferido por releitura. ${manualDeBolsoUrl(aamm)}`);
-  deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), pdf_url: manualDeBolsoUrl(aamm, "pdf"), keys: uploads.map((u) => u.key) }));
+  deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), pdf_url: semPdf ? null : manualDeBolsoUrl(aamm, "pdf"), keys: uploads.map((u) => u.key) }));
   return 0;
 }
 

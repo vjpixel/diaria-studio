@@ -504,7 +504,14 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
       console.error(`[retrospectiva] falha lendo manual-de-bolso:${aamm} (${formato}): ${e instanceof Error ? e.message : e}`);
       return htmlResponse(manual.renderManualUnavailable(), 503);
     }
-    if (!raw || raw.byteLength === 0) return htmlResponse(manual.renderManualNotFound(aamm), 404);
+    if (!raw || raw.byteLength === 0) {
+      // #15910: modo só com link (sem cópia do PDF no KV): o guia vive no Drive e
+      // a página atrás do gate traz o link. Redireciona para a página, com a
+      // mesma credencial (querystring), em vez de 404 para quem tem o link antigo.
+      const pagina = new URL(url.toString());
+      pagina.pathname = `/manual-de-bolso/${encodeURIComponent(aamm)}`;
+      return new Response(null, { status: 302, headers: { Location: pagina.pathname + pagina.search, "Cache-Control": "private, no-store" } });
+    }
     const bytes = resolveManualDeBolsoPdfBytes(raw);
     if (!bytes) {
       console.error(`[retrospectiva] manual-de-bolso:${aamm}:pdf não é PDF (nem binário, nem base64)`);
@@ -530,6 +537,17 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
     return htmlResponse(manual.renderManualUnavailable(), 503);
   }
   if (!value) return htmlResponse(manual.renderManualNotFound(aamm), 404);
+  // #15910: sem a chave `:pdf` (modo só com link) não há o que baixar, então o
+  // link não é injetado. Erro de leitura da chave também não injeta (link quebrado
+  // é pior que ausência); a página já serve o link do Drive.
+  let temPdf = false;
+  try {
+    const pdfRaw = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, "pdf"), "arrayBuffer");
+    temPdf = !!pdfRaw && pdfRaw.byteLength > 0;
+  } catch (e) {
+    console.error(`[retrospectiva] falha checando manual-de-bolso:${aamm}:pdf: ${e instanceof Error ? e.message : e}`);
+  }
+  if (!temPdf) return htmlResponse(value);
   const credencial: manual.ManualPdfCredencial =
     identity.via === "token" ? { via: "token", token: identity.token } : { via: "email", email: normalized };
   return htmlResponse(manual.injectManualPdfLink(value, aamm, credencial));
