@@ -15,10 +15,10 @@ describe("playbook do Stage 4 chama resolve-consensus-titles.ts (#15918)", () =>
   it("cita o script com --edition-dir antes do scorer-chunk do consenso", () => {
     const call = playbook.indexOf("scripts/resolve-consensus-titles.ts --edition-dir");
     assert.ok(call > 0, "linha do resolve-consensus-titles.ts ausente do playbook");
+    const antes = playbook.slice(Math.max(0, call - 120), call);
     assert.ok(
-      playbook.slice(call, call + 400).includes("scorer-chunk") ||
-        playbook.slice(Math.max(0, call - 200), call).includes("scorer-chunk"),
-      "a linha deve se ligar ao dispatch do scorer-chunk do consenso",
+      antes.includes("Depois da auditoria e antes do dispatch do `scorer-chunk` do consenso"),
+      "a linha deve dizer que roda depois da auditoria e antes do dispatch do scorer-chunk do consenso",
     );
   });
 
