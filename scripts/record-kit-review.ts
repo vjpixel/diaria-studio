@@ -167,8 +167,13 @@ if (isMainModule(import.meta.url)) {
     let intentionalErrorCheck: IntentionalErrorCheck | undefined;
     if (args["email-file"]) {
       const stale = staleEmailFileReason(editionDir, args["email-file"]);
-      if (stale) throw new Error(stale);
-      const res = checkEditionEmail(editionDir, args["email-file"]);
+      // inconclusive (#15956): o registro precisa ser gravado mesmo com corpo velho, senão o gate da
+      // Etapa 6 mostra "review automático NÃO rodou". Vira aviso e a checagem do erro intencional
+      // (que leria o corpo velho) é pulada. ok e issues_unfixable seguem recusando.
+      if (stale && args.status !== "inconclusive") throw new Error(stale);
+      const res = stale
+        ? { check: undefined, warnings: [`${stale} — checagem do erro intencional pulada (status inconclusive, #15956)`] }
+        : checkEditionEmail(editionDir, args["email-file"]);
       intentionalErrorCheck = res.check;
       for (const w of res.warnings) {
         console.error(`record-kit-review: WARN ${w}`);
