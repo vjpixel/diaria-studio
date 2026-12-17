@@ -37,6 +37,7 @@ import { join } from "node:path";
 import { hashContent } from "./fact-check-staleness.ts";
 import { extraSourceFileName, readExtrasManifest } from "./fact-check-extra-sources.ts";
 import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "./section-naming.ts";
+import { hasEditorNote, locateOpeningRange } from "./newsletter-parse.ts";
 import { canonicalize } from "./url-utils.ts";
 import { POOL_SOURCES_DIR, readPoolSourcesManifest } from "./diaria/pool-sources.ts";
 
@@ -247,7 +248,14 @@ export function computeUnitHashes(
   socialMd: string | null | undefined,
   src: UnitSourceInputs,
 ): FactCheckUnitHashes {
-  const part = partitionNewsletter(newsletterMd ?? "");
+  // #15861: a nota pessoal do editor não é pool nem pede fact-check.
+  // Use os mesmos limites do parser; preserve caixas e conteúdo vizinho.
+  let md = (newsletterMd ?? "").replace(/\r\n/g, "\n");
+  const note = hasEditorNote(md) ? locateOpeningRange(md) : null;
+  if (note) {
+    md = md.slice(0, note.start) + md.slice(note.end).replace(/^\s*---[ \t]*(?:\n|$)\s*/, "");
+  }
+  const part = partitionNewsletter(md);
   const nl = part.units;
   const so = splitSocialUnits(socialMd ?? "");
   const destaques = new Set<number>();
