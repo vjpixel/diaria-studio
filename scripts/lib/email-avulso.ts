@@ -360,6 +360,20 @@ export function avulsoBrevoListName(slug: string): string {
 }
 
 /** Brevo aceita até 150 e-mails por `contacts/add`. */
+/**
+ * Pura (#15804) — o que falta na lista `avulso-{slug}` para ela ser igual ao
+ * público Brevo de agora (`toAdd`) e o que o Kit passou a cobrir ou saiu do
+ * público (`toRemove`). Compara por e-mail normalizado.
+ */
+export function diffBrevoAvulsoList(current: readonly string[], desired: readonly string[]): { toAdd: string[]; toRemove: string[] } {
+  const cur = new Set(current.map(normalizeEmail));
+  const want = new Set(desired.map(normalizeEmail));
+  return {
+    toAdd: [...want].filter((e) => !cur.has(e)).sort(),
+    toRemove: [...cur].filter((e) => !want.has(e)).sort(),
+  };
+}
+
 export function chunkEmails(emails: readonly string[], size = 150): string[][] {
   const out: string[][] = [];
   for (let i = 0; i < emails.length; i += size) out.push(emails.slice(i, i + size));
@@ -452,6 +466,10 @@ export interface AvulsoDeps {
   brevoSender(): BrevoSenderConfig | null;
   brevoCreateList(name: string): Promise<number>;
   brevoAddContacts(listId: number, emails: string[]): Promise<void>;
+  /** GET: e-mails hoje na lista `avulso-{slug}` (#15804). */
+  brevoListContactsOf(listId: number): Promise<string[]>;
+  /** POST: tira e-mails da lista `avulso-{slug}` (#15804). */
+  brevoRemoveContacts(listId: number, emails: string[]): Promise<void>;
   brevoCreateCampaign(payload: Record<string, unknown>): Promise<number>;
   brevoSendTest(campaignId: number, emailTo: string[]): Promise<void>;
   /** PUT: troca assunto, pré-cabeçalho e HTML de uma campanha existente (#15801). */
@@ -695,7 +713,27 @@ export async function runAvulso(input: AvulsoInput, opts: RunAvulsoOptions, deps
 
   // 4. Agendamento: Kit com send_at reenviado + releitura; Brevo com PUT + releitura.
   if (opts.sendAtIso !== null) {
-    const sched = await patchKitBroadcastKeepingSchedule(deps, kitId, {}, opts.sendAtIso, filter);
+    // #15804: a lista da Brevo foi montada no 1º --push; quem entrou ou saiu do Kit desde então
+    // deixaria o total confirmado (chosen.total, de agora) diferente do que a Brevo vai enviar.
+    // Relê a lista e iguala a chosen.brevoEmails ANTES de agendar o Kit (falha aqui não deixa o Kit agendado sozinho).
+    if (useBrevo && state.brevoListId !== undefined) {
+      const listId = state.brevoListId;
+      const { toAdd, toRemove } = diffBrevoAvulsoList(await deps.brevoListContactsOf(listId), chosen.brevoEmails);
+      for (const batch of chunkEmails(toAdd)) await deps.brevoAddContacts(listId, batch);
+      for (const batch of chunkEmails(toRemove)) await deps.brevoRemoveContacts(listId, batch);
+      const after = diffBrevoAvulsoList(await deps.brevoListContactsOf(listId), chosen.brevoEmails);
+      if (after.toAdd.length > 0 || after.toRemove.length > 0) {
+        throw new Error(
+          `[email-avulso] lista Brevo ${listId} segue divergente do público confirmado (${after.toAdd.length} faltam, ${after.toRemove.length} sobram); nada foi agendado.`,
+        );
+      }
+      steps.push(
+        toAdd.length + toRemove.length === 0
+          ? `Brevo: lista ${listId} já igual ao público confirmado`
+          : `Brevo: lista ${listId} reconciliada antes de agendar (+${toAdd.length} / -${toRemove.length})`,
+      );
+    }
+    const sched =await patchKitBroadcastKeepingSchedule(deps, kitId, {}, opts.sendAtIso, filter);
     warnings.push(...sched.warnings);
     steps.push(`Kit: broadcast ${kitId} agendado para ${opts.sendAtIso} e confirmado por releitura`);
     if (useBrevo && state.brevoCampaignId !== undefined) {
