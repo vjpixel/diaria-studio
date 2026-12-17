@@ -144,13 +144,7 @@ export function slugWords(url: string): string[] {
   return contentWords(slug.replace(/\.[a-z]{2,5}$/i, "").replace(/[-_]+/g, " "));
 }
 
-/**
- * 2 a 3 queries a partir do D1 (#12552): os nomes próprios do título (vale em
- * PT e EN), nomes + termo principal do título (PT) e nomes + termos do slug
- * da URL (EN, quando o slug traz palavra que o título não tem). Sem nome
- * próprio, cai nas 3-4 primeiras palavras de conteúdo do título.
- * `overrides` (do editor) substitui tudo.
- */
+/** Queries com contexto do título e do slug; nunca um nome isolado (#15860). */
 export function buildResearchQueries(d1: ResearchD1, overrides: string[] = []): string[] {
   const clean = (q: string) => q.replace(/\s+/g, " ").trim();
   const dedup = (qs: string[]) => {
@@ -164,16 +158,38 @@ export function buildResearchQueries(d1: ResearchD1, overrides: string[] = []): 
   const titleTerms = contentWords(d1.title).filter((w) => !nounKeys.has(w));
   const slugTerms = slugWords(d1.url).filter((w) => !nounKeys.has(w) && !titleTerms.includes(w));
 
-  const queries: string[] = [];
-  if (nouns.length) {
-    queries.push(nouns.join(" "));
-    if (titleTerms.length) queries.push([...nouns, ...titleTerms.slice(0, 2)].join(" "));
-    if (slugTerms.length) queries.push([...nouns, ...slugTerms.slice(0, 2)].join(" "));
-  } else {
-    if (titleTerms.length) queries.push(titleTerms.slice(0, 4).join(" "));
-    if (slugTerms.length) queries.push(slugTerms.slice(0, 4).join(" "));
+  const queries = [d1.title];
+  if (nouns.length && titleTerms.length) {
+    queries.push([...nouns, ...titleTerms.slice(0, 4)].join(" "));
+  }
+  if (slugTerms.length) {
+    queries.push([...nouns, ...slugTerms.slice(0, 6)].join(" "));
   }
   return dedup(queries).slice(0, MAX_RESEARCH_QUERIES);
+}
+
+/** Conservador: exige dois termos do assunto na mesma língua, antes do ranking.
+ * Inclui siglas curtas e números de versões; normaliza acentos (#15860).
+ */
+export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean {
+  const terms = (text: string) => new Set(
+    (text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+      .filter((w) => w === "ia" || w === "ai" || (!STOPWORDS.has(w) && (w.length >= 3 || /^\d+$/.test(w)))),
+  );
+  const videoTerms = terms(title);
+  const aiContext = /\b(?:ia|ai|inteligencia artificial|artificial intelligence)\b/;
+  const normalizedD1 = [...terms(d1.title)].join(" ");
+  const normalizedVideo = title.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  if (aiContext.test(normalizedD1) && !aiContext.test(normalizedVideo)) return false;
+  let slug = "";
+  try {
+    slug = new URL(d1.url).pathname.split("/").filter(Boolean).at(-1) ?? "";
+  } catch {
+    // Roteiro pode não ter URL.
+  }
+  return [d1.title, slug].some((source) =>
+    [...terms(source)].filter((w) => videoTerms.has(w)).length >= 2,
+  );
 }
 
 // ─── URLs da API ─────────────────────────────────────────────────────────────
@@ -381,9 +397,13 @@ export async function runTitleResearch(fetchFn: ResearchFetch, input: RunResearc
     return emptyResearch("error", (e as Error).message, { ...base, warnings });
   }
 
-  const ranked = rankVideos(videos, input.maxVideos ?? DEFAULT_RESEARCH_MAX_VIDEOS);
+  const relevant = videos.filter((v) =>
+    isRelevantResearchVideo(v.title, input.d1) ||
+    (input.queryOverrides ?? []).some((title) => isRelevantResearchVideo(v.title, { title, url: "" })),
+  );
+  const ranked = rankVideos(relevant, input.maxVideos ?? DEFAULT_RESEARCH_MAX_VIDEOS);
   if (!ranked.length) {
-    return { ...emptyResearch("no_results", `nenhum vídeo dos últimos ${days} dias para as queries`, { ...base, warnings }), published_after: publishedAfter };
+    return { ...emptyResearch("no_results", `busca sem resultado relevante nos últimos ${days} dias`, { ...base, warnings }), published_after: publishedAfter };
   }
   return {
     schema_version: YOUTUBE_TITLE_RESEARCH_SCHEMA_VERSION,
@@ -428,7 +448,7 @@ export function formatGateBlock(research: YouTubeTitleResearch | null): string {
     return `⚠️ Pesquisa de títulos no YouTube indisponível (${research.reason ?? research.status})`;
   }
   if (research.status === "no_results") {
-    return `ℹ️ YouTube: nenhum vídeo recente sobre o D1 (queries: ${research.queries.map((q) => `"${q}"`).join(", ")})`;
+    return `ℹ️ YouTube: busca sem resultado relevante — nenhum vídeo recente sobre o D1 (queries: ${research.queries.map((q) => `"${q}"`).join(", ")})`;
   }
   const lines: string[] = [];
   const pt = research.videos.filter((v) => /^pt/i.test(v.language ?? "")).length;

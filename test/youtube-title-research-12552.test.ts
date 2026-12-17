@@ -70,8 +70,8 @@ test("queries: nomes próprios do título + termo principal (PT) + slug da URL (
   assert.deepEqual(extractProperNouns(D1.title), ["Nvidia", "CEO"]);
   const qs = buildResearchQueries(D1);
   assert.equal(qs.length, 3);
-  assert.equal(qs[0], "Nvidia CEO");
-  assert.match(qs[1], /^Nvidia CEO admite caso$/);
+  assert.equal(qs[0], D1.title);
+  assert.match(qs[1], /^Nvidia CEO admite caso suposta espiã$/);
   assert.match(qs[2], /affair/);
   assert.deepEqual(buildResearchQueries(D1, ["a", "A", "b", "c", "d"]), ["a", "b", "c"]);
 });
