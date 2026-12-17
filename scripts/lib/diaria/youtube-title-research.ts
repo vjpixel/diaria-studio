@@ -169,17 +169,46 @@ export function buildResearchQueries(d1: ResearchD1, overrides: string[] = []): 
 }
 
 /** Conservador: exige dois termos do assunto na mesma língua, antes do ranking.
- * Inclui siglas curtas e números de versões; normaliza acentos (#15860).
+ * Termos: palavras com 3+ letras fora das stopwords (comparadas sem acento) e
+ * números de 2+ dígitos. "ia"/"ai" e número de 1 dígito soltos não contam, mas
+ * o número de 1 dígito colado a um termo de letras vira o par "nome versão"
+ * ("claude 4"), e "ai"/"ia" ao lado de sigla ou nome próprio vira par ("eu ai",
+ * "ai act"); a guarda `aiContext` cuida do "IA" em si (#15860, #15879).
  */
 export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean {
-  const terms = (text: string) => new Set(
-    (text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-      .filter((w) => w === "ia" || w === "ai" || (!STOPWORDS.has(w) && (w.length >= 3 || /^\d+$/.test(w)))),
-  );
+  const strip = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  // STOPWORDS tem formas acentuadas; compara-se depois de tirar os acentos (#15879).
+  const plainStopwords = new Set([...STOPWORDS].map(strip));
+  const terms = (text: string) => {
+    const raws = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const words = raws.map(strip);
+    const isName = (i: number) => /^\p{L}+$/u.test(words[i]) && words[i].length >= 3 && !plainStopwords.has(words[i]);
+    const out = new Set<string>();
+    words.forEach((w, i) => {
+      if (/^\d+$/.test(w)) {
+        if (w.length >= 2) out.add(w);
+        else if (i > 0 && isName(i - 1)) out.add(`${words[i - 1]} ${w}`);
+        return;
+      }
+      if (w === "ia" || w === "ai") {
+        for (const j of [i - 1, i + 1]) {
+          const raw = raws[j];
+          if (!raw || !/^\p{L}{2,}$/u.test(raw) || plainStopwords.has(words[j]) || words[j] === "ia" || words[j] === "ai") continue;
+          // Sigla ("EU") ou nome próprio fora do início da frase ("Act"); "usar IA" não vale.
+          if (raw === raw.toUpperCase() || (j > 0 && raw[0] === raw[0].toUpperCase())) {
+            out.add(j < i ? `${words[j]} ${w}` : `${w} ${words[j]}`);
+          }
+        }
+        return;
+      }
+      if (!plainStopwords.has(w) && w.length >= 3) out.add(w);
+    });
+    return out;
+  };
   const videoTerms = terms(title);
   const aiContext = /\b(?:ia|ai|inteligencia artificial|artificial intelligence)\b/;
-  const normalizedD1 = [...terms(d1.title)].join(" ");
-  const normalizedVideo = title.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const normalizedD1 = strip(d1.title);
+  const normalizedVideo = strip(title);
   if (aiContext.test(normalizedD1) && !aiContext.test(normalizedVideo)) return false;
   let slug = "";
   try {
