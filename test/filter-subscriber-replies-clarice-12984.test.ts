@@ -120,7 +120,7 @@ describe("#12984 item 2: resposta já triada não repete o alarme", () => {
     const res = spawnSync(
       process.execPath,
       ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath, "--clarice-triage-dir", triageDir],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" } },
     );
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).clariceReplies[0].triaged_in, plan.batch_id);

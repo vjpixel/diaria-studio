@@ -116,7 +116,7 @@ describe("CLI (#15197)", () => {
     const inPath = join(dir, "captured-replies.json");
     writeFileSync(inPath, JSON.stringify(threads()));
     const res = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath], {
-      encoding: "utf8",
+      encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" },
     });
     assert.equal(res.status, 0, res.stderr);
     assert.ok(res.stdout.length < 5000, `stdout com ${res.stdout.length} caracteres`);

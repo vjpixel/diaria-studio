@@ -6,7 +6,8 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { collectKitBroadcastSubjects } from "../scripts/lib/campaign-reply-subjects.ts";
+import { listAllBroadcasts } from "../scripts/lib/kit-client.ts";
+import { KIT_SUBJECTS_MAX_PAGES, collectKitBroadcastSubjects } from "../scripts/lib/campaign-reply-subjects.ts";
 import { filterSubscriberReplies } from "../scripts/filter-subscriber-replies.ts";
 
 const SUBJECT = "Que tarefa você quer ver automatizada no Delegue ao Claude?";
@@ -73,5 +74,48 @@ describe("collectKitBroadcastSubjects (#15899)", () => {
     const r = filterSubscriberReplies([thread], { campaignSubjects: subjects });
     assert.equal(r.droppedByToCount, 0);
     assert.equal(r.replies.length, 1);
+  });
+
+  // #15922: mais de 3 páginas, ordem antigo primeiro. Fixture offline, sem rede:
+  // `listFn` do kit-client injetado com paginação por cursor (forma de
+  // `pagination` conforme KitPagination do kit-client).
+  const paged = (total: number, recentFrom: number) => async (o: { after?: string }) => {
+    const start = o.after ? Number(o.after) : 0;
+    const items = Array.from({ length: Math.min(100, total - start) }, (_, i) => {
+      const n = start + i;
+      return {
+        id: n,
+        subject: `Assunto ${n}`,
+        send_at: n >= recentFrom ? "2026-12-15T10:00:00Z" : "2025-01-10T10:00:00Z",
+        published_at: null,
+        created_at: "2025-01-01T00:00:00Z",
+      };
+    });
+    const next = start + items.length;
+    return {
+      broadcasts: items,
+      pagination: { has_next_page: next < total, end_cursor: next < total ? String(next) : null },
+    } as never;
+  };
+
+  it("regressão #15922: 450 broadcasts, antigo primeiro, os recentes ficam na 5ª página e são lidos", async () => {
+    const r = await collectKitBroadcastSubjects({
+      now,
+      hasKey: true,
+      listFn: () => listAllBroadcasts({ status: "completed", maxPages: KIT_SUBJECTS_MAX_PAGES }, paged(450, 440) as never),
+    });
+    assert.equal(r.subjects.length, 10);
+    assert.ok(r.subjects.includes("Assunto 449"));
+    assert.equal(r.skippedReason, null);
+  });
+
+  it("lista truncada no teto vira skippedReason (não silêncio)", async () => {
+    const r = await collectKitBroadcastSubjects({
+      now,
+      hasKey: true,
+      listFn: () => listAllBroadcasts({ status: "completed", maxPages: 3 }, paged(450, 440) as never),
+    });
+    assert.deepEqual(r.subjects, []);
+    assert.match(r.skippedReason ?? "", /truncada/);
   });
 });
