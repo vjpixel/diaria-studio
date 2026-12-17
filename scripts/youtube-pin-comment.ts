@@ -15,7 +15,7 @@
  *   npx tsx scripts/youtube-pin-comment.ts --plan [--json]
  *     Um item por pedido pendente: action `pin` | `wait` | `give-up` (pedido
  *     resolvido não aparece). Só lê. Outro comentário em 1º também é `pin`:
- *     só o selo no Studio diz se ele está fixado (a API não expõe o fixado).
+ *     só o selo, no Studio ou na página pública, diz se ele está fixado (a API não expõe o fixado).
  *   npx tsx scripts/youtube-pin-comment.ts --record pinned --video ID --evidence "..."
  *     `--evidence` (obrigatória): o texto do selo "Fixado" lido no Studio ou na página pública no
  *     nosso comentário; fica no pedido (`pin_evidence`) para auditoria. Relê
@@ -26,7 +26,7 @@
  *     Conta a tentativa; na 3ª, passado 24 h do pedido, ou com `--final`,
  *     marca `failed` e manda ao editor o e-mail com o motivo (uma vez).
  *   npx tsx scripts/youtube-pin-comment.ts --record skipped --video ID --note "..." --evidence "..."
- *     Outro comentário com o selo "Fixado" no Studio: encerra o pedido sem
+ *     Outro comentário com o selo "Fixado" (Studio ou página pública): encerra o pedido sem
  *     e-mail. `--evidence` (obrigatória): o selo lido e em qual comentário.
  *
  * Credenciais (#8237): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e
@@ -178,7 +178,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         status: next.request.status,
         attempts: next.request.attempts,
         reason: next.request.last_reason ?? null,
-        // A API confere só a ordem (o nosso em 1º); o selo vem do Studio, pela --evidence.
+        // A API confere só a ordem (o nosso em 1º); o selo vem do Studio ou da página pública, pela --evidence.
         ...(kind === "pinned" ? { verification: "order+badge", evidence } : kind === "skipped" ? { verification: "badge", evidence } : {}),
       },
       null,
