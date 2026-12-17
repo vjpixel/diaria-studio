@@ -676,14 +676,17 @@ describe("#8555 — CLI main()", () => {
         const code = await confirmMain(
           ["--send", "--validate-only", "--conversion-action-id", "555", "--customer-id", "2369219639", "--snapshot-root", dir, "--index", idx],
           fetchFn as unknown as typeof fetch,
-          async () => [sub(1)],
+          // A CLI usa o relógio real: a fixture fixa de setembro expira após 90 dias.
+          async () => [sub(1, { created_at: `${yesterday()}T12:00:00Z` })],
+          () => {},
         );
         assert.equal(code, 0);
-        assert.ok(fetchFn.mock.callCount() >= 1);
+        assert.equal(fetchFn.mock.callCount(), 2); // refresh token + ingest
         assert.equal(existsSync(idx), false);
         const lastCall = fetchFn.mock.calls[fetchFn.mock.calls.length - 1];
         const body = JSON.parse(String((lastCall.arguments[1] as RequestInit).body));
         assert.equal(body.validateOnly, true);
+        assert.equal(body.events.length, 1);
       } finally {
         process.env = saved;
       }
