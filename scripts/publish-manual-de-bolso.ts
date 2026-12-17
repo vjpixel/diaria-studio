@@ -333,20 +333,36 @@ async function readBinaryUntilMatch(
   return lido;
 }
 
+/**
+ * O guia do mês está no KV `ARTICLES`? Fonte única do `--check` e da trava do
+ * e-mail (#15907): `publish-manual-de-bolso-kit.ts --push` recusa criar o
+ * rascunho para os apoiadores se isto não passar. Só lê o KV. `semPdf` confere só
+ * o HTML (modo só com link, #15910). O chamador carrega o env antes.
+ */
+export async function checkManualDeBolsoGuideInKv(
+  aamm: string,
+  deps: Pick<PublishManualDeBolsoDeps, "namespaceId" | "read">,
+  opts: { semPdf?: boolean } = {},
+): Promise<{ ok: boolean; presentes: Record<string, boolean>; missing: string[] }> {
+  const kvNamespaceId = deps.namespaceId();
+  const presentes: Record<string, boolean> = {};
+  const formatos = opts.semPdf ? (["html"] as const) : (["html", "pdf"] as const);
+  for (const formato of formatos) {
+    const key = manualDeBolsoKvKey(aamm, formato);
+    presentes[key] = (await deps.read(key, { kvNamespaceId })) !== null;
+  }
+  const missing = Object.entries(presentes).filter(([, ok]) => !ok).map(([key]) => key);
+  return { ok: missing.length === 0, presentes, missing };
+}
+
 async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDeps): Promise<number> {
   const aamm = inputArg(argv, "aamm", "2612");
   if (hasFlag(argv, "check")) {
     if (!aamm || !parseManualDeBolsoAamm(aamm)) throw new ManualDeBolsoInputError(`--aamm inválido: "${aamm ?? ""}"`);
     deps.loadEnv();
-    const kvNamespaceId = deps.namespaceId();
-    const presentes: Record<string, boolean> = {};
-    const formatos = hasFlag(argv, "sem-pdf") ? (["html"] as const) : (["html", "pdf"] as const);
-    for (const formato of formatos) {
-      const key = manualDeBolsoKvKey(aamm, formato);
-      presentes[key] = (await deps.read(key, { kvNamespaceId })) !== null;
-    }
+    const { presentes, ok } = await checkManualDeBolsoGuideInKv(aamm, deps, { semPdf: hasFlag(argv, "sem-pdf") });
     deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), presentes }));
-    return Object.values(presentes).some((p) => !p) ? 1 : 0;
+    return ok ? 0 : 1;
   }
   const dirArg = inputArg(argv, "dir", "data/manual-de-bolso/2612-guia-de-prompts");
   if (!aamm || !dirArg) {

@@ -31,7 +31,10 @@
  * qualquer um, recusa (exit 2) e manda rodar `apoio-gate-tokens.ts --push`:
  * sem isso o e-mail sairia com `?t=` vazio e o assinante cairia no form.
  *
- * Exit: 0 ok · 1 erro de execução / audiência não confirmada · 2 guard (entrada, tag, idempotência, token).
+ * Trava do guia (#15907): o `--push` lê o KV e recusa (exit 2) se `manual-de-bolso:{AAMM}`
+ * ou `:pdf` faltarem, antes de criar o rascunho; `--sem-pdf` confere só o HTML (#15910).
+ *
+ * Exit: 0 ok · 1 erro de execução / audiência não confirmada · 2 guard (entrada, tag, idempotência, token, guia fora do KV).
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -54,6 +57,7 @@ import { kitHasGateTokenField, selectGateTokenMembers } from "./apoio-gate-token
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
+import { checkManualDeBolsoGuideInKv, defaultPublishManualDeBolsoDeps } from "./publish-manual-de-bolso.ts";
 import {
   APOIO_GATE_TOKEN_KIT_FIELD,
   APOIO_GATE_TOKEN_MERGE_TAG,
@@ -221,6 +225,8 @@ export interface PublishManualDeBolsoKitDeps {
   listKitSubscribers: (config: KitConfig) => Promise<SelectableKitSubscriber[]>;
   /** Só leitura (#14647): e-mails de quem tem a tag do público. */
   listTagSubscriberEmails: (tagId: number, config: KitConfig) => Promise<string[]>;
+  /** Só leitura (#15907): o guia do mês está no KV? Trava do `--push`. */
+  checkGuideInKv: (aamm: string, opts: { semPdf: boolean }) => Promise<{ ok: boolean; missing: string[] }>;
   now: () => Date;
   log: (msg: string) => void;
   out: (line: string) => void;
@@ -244,6 +250,7 @@ export function defaultPublishManualDeBolsoKitDeps(): PublishManualDeBolsoKitDep
     getBroadcast,
     listKitSubscribers: (config) => listAllKitSubscribers(config),
     listTagSubscriberEmails: (tagId, config) => listAllTagSubscriberEmails(tagId, config),
+    checkGuideInKv: (aamm, opts) => checkManualDeBolsoGuideInKv(aamm, defaultPublishManualDeBolsoDeps(), opts),
     now: () => new Date(),
     log,
     out: (line) => console.log(line),
@@ -317,6 +324,17 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
     deps.log(`[DRY RUN] assunto: ${subject}`);
     deps.log(`[DRY RUN] corpo: ${html.length} bytes. Rascunho (send_at: null), public: false. Nada criado.`);
     return;
+  }
+
+  // #15907: o e-mail leva o apoiador à página do guia. Sem o guia no KV o rascunho
+  // sairia com link que cai em 404; recusa antes de criar qualquer coisa no Kit.
+  const guide = await deps.checkGuideInKv(aamm, { semPdf: hasFlag(argv, "sem-pdf") });
+  if (!guide.ok) {
+    throw new ManualDeBolsoGuardError(
+      `o guia ${aamm} não está inteiro no KV (faltando: ${guide.missing.join(", ")}). ` +
+        `Rode o Passo 5.2 (publish-manual-de-bolso.ts --aamm ${aamm} --dir <pasta> --push) e confira com --check antes do e-mail. ` +
+        `Mês só com link, sem cópia do PDF: --sem-pdf aqui.`,
+    );
   }
 
   const kitConfigResult = deps.resolveKit();

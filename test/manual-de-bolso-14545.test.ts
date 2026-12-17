@@ -65,7 +65,7 @@ import {
   stateFilePath,
   type PublishManualDeBolsoKitDeps,
 } from "../scripts/publish-manual-de-bolso-kit.ts";
-import { runPublishManualDeBolso, type PublishManualDeBolsoDeps } from "../scripts/publish-manual-de-bolso.ts";
+import { checkManualDeBolsoGuideInKv, runPublishManualDeBolso, type PublishManualDeBolsoDeps } from "../scripts/publish-manual-de-bolso.ts";
 import { buildManualDeBolsoTagSyncOptions } from "../scripts/sync-apoio-manual-de-bolso-tag-kit.ts";
 import { runKitApoioTagSync } from "../scripts/lib/kit-apoio-tag-sync.ts";
 import type { PrefStoreDeps } from "../scripts/lib/apoio-preferencias-store.ts";
@@ -704,6 +704,7 @@ function kitDeps(
     body?: string;
     subs?: KitSub[];
     tagEmails?: string[];
+    guideInKv?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
@@ -747,6 +748,7 @@ function kitDeps(
       calls.push("listTag");
       return opts.tagEmails ?? [];
     },
+    checkGuideInKv: async () => { calls.push("checkGuide"); return { ok: opts.guideInKv !== false, missing: opts.guideInKv === false ? ["manual-de-bolso:2612"] : [] }; },
     now: () => new Date("2026-12-01T12:00:00.000Z"),
     log: (m) => logs.push(m),
     out: () => {},
@@ -788,7 +790,7 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
   it("--push: tag, rascunho, releitura e estado confirmado, 0", async () => {
     const t = kitDeps();
     assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 0);
-    assert.deepEqual(t.calls, ["findTag tag-do-guia", "count", "create", "reread"]);
+    assert.deepEqual(t.calls, ["checkGuide", "findTag tag-do-guia", "count", "create", "reread"]);
     assert.equal(t.written.length, 1);
     assert.equal(t.written[0].path, t.statePath);
     assert.deepEqual(JSON.parse(t.written[0].content).guia, {
@@ -797,6 +799,58 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
       audienceConfirmed: true,
       createdAt: "2026-12-01T12:00:00.000Z",
     });
+  });
+
+  it("#15907: guia fora do KV recusa o --push (2) antes de qualquer chamada ao Kit, sem estado", async () => {
+    const t = kitDeps({ guideInKv: false });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 2);
+    assert.deepEqual(t.calls, ["checkGuide"]);
+    assert.deepEqual(t.written, []);
+    assert.ok(t.logs.some((l) => /não está inteiro no KV/.test(l) && /manual-de-bolso:2612/.test(l)), t.logs.join("\n"));
+    // Vale também para o convite da Hora Prática, que leva à mesma página.
+    const hora = kitDeps({ guideInKv: false });
+    const argv = [...KIT_ARGV, "--push"];
+    argv[3] = "hora-pratica";
+    assert.equal(await runPublishManualDeBolsoKit(argv, hora.deps), 2);
+    assert.deepEqual(hora.calls, ["checkGuide"]);
+  });
+
+  it("#15907: dry-run não lê o KV; --sem-pdf chega à conferência", async () => {
+    const t = kitDeps({ guideInKv: false });
+    assert.equal(await runPublishManualDeBolsoKit(KIT_ARGV, t.deps), 0);
+    assert.deepEqual(t.calls, []);
+    let semPdf: boolean | undefined;
+    const u = kitDeps();
+    u.deps.checkGuideInKv = async (_aamm, o) => {
+      semPdf = o.semPdf;
+      return { ok: true, missing: [] };
+    };
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push", "--sem-pdf"], u.deps), 0);
+    assert.equal(semPdf, true);
+  });
+
+  it("#15907: falha ao ler o KV na trava: 1 (falha fechada), sem Kit e sem estado", async () => {
+    const t = kitDeps();
+    t.deps.checkGuideInKv = async () => {
+      t.calls.push("checkGuide");
+      throw new Error("KV 503");
+    };
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 1);
+    assert.deepEqual(t.calls, ["checkGuide"]);
+    assert.deepEqual(t.written, []);
+  });
+
+  it("#15907: checkManualDeBolsoGuideInKv confere HTML e PDF (ou só o HTML com semPdf)", async () => {
+    const kv = new Map<string, string>([[manualDeBolsoKvKey("2612", "html"), "<html/>"]]);
+    const deps = { namespaceId: () => "ns", read: async (key: string) => kv.get(key) ?? null };
+    const completo = await checkManualDeBolsoGuideInKv("2612", deps);
+    assert.equal(completo.ok, false);
+    assert.deepEqual(completo.missing, [manualDeBolsoKvKey("2612", "pdf")]);
+    const soLink = await checkManualDeBolsoGuideInKv("2612", deps, { semPdf: true });
+    assert.equal(soLink.ok, true);
+    assert.deepEqual(soLink.missing, []);
+    kv.delete(manualDeBolsoKvKey("2612", "html"));
+    assert.equal((await checkManualDeBolsoGuideInKv("2612", deps, { semPdf: true })).ok, false);
   });
 
   it("idempotência é conferida ANTES de qualquer chamada ao Kit: 2", async () => {
@@ -867,7 +921,7 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
   it("campo e tokens em dia: cria o rascunho, 0", async () => {
     const t = kitDeps({ body: LINK_BODY, subs: OK_SUBS, tagEmails: ["ana@x.com", "BIA@x.com"] });
     assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 0);
-    assert.deepEqual(t.calls, ["findTag tag-do-guia", "count", "listSubs", "listTag", "create", "reread"]);
+    assert.deepEqual(t.calls, ["checkGuide", "findTag tag-do-guia", "count", "listSubs", "listTag", "create", "reread"]);
   });
 
   it("campo apoio_token inexistente no Kit: 2, sem criar broadcast nem gravar estado", async () => {
