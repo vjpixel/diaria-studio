@@ -12,6 +12,7 @@ import {
   chunkEmails,
   computeAudiencePreview,
   buildAvulsoBrevoContentUpdate,
+  diffBrevoAvulsoList,
   ensureBrevoUnsubscribe,
   verifyBrevoCampaignContent,
   brevoContentAction,
@@ -28,6 +29,7 @@ import {
   type AvulsoState,
   type KitActiveSubscriber,
 } from "../scripts/lib/email-avulso.ts";
+import { describeHtmlDivergence } from "../scripts/lib/brevo-html-verify.ts";
 import { buildSegmentFilter, buildAllSubscribersFilter } from "../scripts/lib/kit-broadcasts.ts";
 import { isKnownKitExtraSend, KIT_EMAIL_AVULSO_DESCRIPTION_PREFIX } from "../scripts/lib/shared/kit-extra-send.ts";
 import { parseAvulsoCli } from "../scripts/email-avulso.ts";
@@ -180,6 +182,8 @@ function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWitho
   const kitStore = new Map<number, KitBroadcastDetail>();
   let nextId = 100;
   let state: AvulsoState | null = null;
+  // Lista `avulso-{slug}` da Brevo como o dublê a guarda (#15804).
+  const avulsoList = new Set<string>();
   // Campanha da Brevo como o dublê a guarda: o que o POST/PUT gravaram por último (#15801).
   let brevoCampaign: { subject?: string; previewText?: string; htmlContent?: string } = {};
   const deps: AvulsoDeps = {
@@ -212,6 +216,12 @@ function makeDeps(over: Partial<AvulsoDeps> = {}, opts: { zeroSendAtOnPatchWitho
     },
     brevoAddContacts: async (_id, emails) => {
       calls.push(`brevo.add:${emails.join(",")}`);
+      for (const e of emails) avulsoList.add(e.toLowerCase());
+    },
+    brevoListContactsOf: async () => [...avulsoList],
+    brevoRemoveContacts: async (_id, emails) => {
+      calls.push(`brevo.remove:${emails.join(",")}`);
+      for (const e of emails) avulsoList.delete(e.toLowerCase());
     },
     brevoCreateCampaign: async (payload) => {
       calls.push("brevo.campaign");
@@ -367,6 +377,36 @@ describe("runAvulso", () => {
     assert.ok(calls.includes(`brevo.schedule:${at}`));
   });
 
+  it("#15804: quem entra no Kit depois do rascunho sai da lista da Brevo antes de agendar, e quem sai do Kit entra", async () => {
+    let kit = KIT;
+    const { deps, calls } = makeDeps({ listKitActive: async () => kit });
+    const at = "2026-12-16T15:00:00.000Z";
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    // soBrevo@ passa a ser assinante do Kit (a Brevo não deve mais entregar); a@ sai do Kit.
+    kit = [...KIT.filter((k) => k.email !== "a@x.com"), { email: "soBrevo@x.com", tags: [] }];
+    const p = computeAudiencePreview(kit, BREVO);
+    const total = INPUT.publico === "todos" ? p.todos.total : p.semFrios.total;
+    calls.length = 0;
+    const r = await runAvulso(INPUT, { ...RUN, push: true, sendAtIso: at, confirmoTotal: total }, deps);
+    assert.ok(calls.some((c) => c.startsWith("brevo.remove:") && c.includes("sobrevo@x.com")), "soBrevo sai da lista");
+    assert.ok(calls.some((c) => c.startsWith("brevo.add:") && c.includes("a@x.com")), "a entra na lista");
+    assert.ok(calls.indexOf(`brevo.schedule:${at}`) > calls.findIndex((c) => c.startsWith("brevo.remove:")), "reconcilia antes de agendar");
+    assert.match(r.steps.join("\n"), /reconciliada antes de agendar/);
+  });
+
+  it("#15804: lista que segue divergente depois da reconciliação derruba a rodada antes de agendar o Kit", async () => {
+    const { deps, kitStore } = makeDeps();
+    await runAvulso(INPUT, { ...RUN, push: true }, deps);
+    deps.brevoRemoveContacts = async () => {};
+    deps.brevoListContactsOf = async () => ["intruso@x.com"];
+    await assert.rejects(runAvulso(INPUT, { ...RUN, push: true, sendAtIso: "2026-12-16T15:00:00.000Z", confirmoTotal: 5 }, deps), /divergente/);
+    assert.ok([...kitStore.values()].every((b) => b.send_at === null), "Kit segue em rascunho");
+  });
+
+  it("diffBrevoAvulsoList compara por e-mail normalizado (#15804)", () => {
+    assert.deepEqual(diffBrevoAvulsoList(["A@x.com", "b@x.com"], ["a@x.com", "c@x.com"]), { toAdd: ["c@x.com"], toRemove: ["b@x.com"] });
+  });
+
   it("Brevo agendada fora do instante pedido derruba a rodada", async () => {
     const { deps } = makeDeps({ brevoGetCampaign: async () => ({ status: "queued", scheduledAt: "2026-12-16T13:00:00.000-03:00" }) });
     await assert.rejects(
@@ -475,7 +515,25 @@ describe("releitura tolerante da Brevo (#15821)", () => {
     const reread = (html: string) => verifyBrevoCampaignContent({ ...expected, htmlContent: html }, expected).ok;
     assert.equal(reread(expected.htmlContent.replace(/&amp;/g, "&").replace("utm_source=a", "utm_source=brevo")), true);
     assert.equal(reread(expected.htmlContent.replace("id=1", "id=2")), false, "link de fato trocado continua divergindo");
-    assert.equal(reread(expected.htmlContent.replace("utm_source=a&amp;", "")), false, "param utm removido continua divergindo");
+    assert.equal(reread(expected.htmlContent.replace("utm_source=a&amp;", "")), true, "utm_source removido é reescrita da Brevo (#15826)");
+  });
+
+  it("#15826: trio utm removido ou utm_campaign cru com espaço é tolerado; utm_term/utm_content e link continuam comparados", () => {
+    const ign = { ignoreUtmValues: true };
+    const eq = (a: string, b: string) => describeHtmlDivergence(a, b, ign) === null;
+    const camp = "diar.ia.br e-mail avulso — x";
+    const withTrio = `<a href="https://x.com/p?utm_source=a&amp;utm_medium=b&amp;utm_campaign=${camp}&amp;id=1">l</a>`;
+    assert.ok(eq(withTrio, '<a href="https://x.com/p?id=1">l</a>'), "trio removido por inteiro");
+    assert.ok(eq('<a href="https://x.com/p?id=1&amp;utm_source=a&amp;utm_medium=b&amp;utm_campaign=c">l</a>', '<a href="https://x.com/p?id=1">l</a>'), "trio depois do id");
+    assert.ok(eq('<a href="https://x.com/p?utm_source=a&amp;utm_medium=b&amp;utm_campaign=c">l</a>', '<a href="https://x.com/p">l</a>'), "query só de utm some junto com o ?");
+    assert.ok(
+      eq(`<a href="https://x.com/p?utm_source=a&utm_medium=b&utm_campaign=${camp}">l</a>`, '<a href="https://x.com/p?utm_source=brevo&utm_medium=email&utm_campaign=outro">l</a>'),
+      "utm_campaign cru com espaço e travessão",
+    );
+    assert.ok(!eq('<a href="https://x.com/p?utm_source=a&amp;utm_term=1">l</a>', '<a href="https://x.com/p?utm_source=a&amp;utm_term=2">l</a>'), "utm_term trocado diverge");
+    assert.ok(!eq('<a href="https://x.com/p?utm_content=a">l</a>', '<a href="https://x.com/p">l</a>'), "utm_content removido diverge");
+    assert.ok(!eq(withTrio, withTrio.replace("id=1", "id=2")), "link trocado diverge");
+    assert.notEqual(describeHtmlDivergence(withTrio, '<a href="https://x.com/p?id=1">l</a>'), null, "sem a opção nada é ignorado");
   });
 
   it("fluxo completo: PUT devolve HTML com &amp; desfeito e o agendamento não trava", async () => {

@@ -16,16 +16,36 @@
  */
 const ESCAPED_AMPERSAND_RE = /&(?:amp|#0*38|#x0*26);(?!(?:[a-z][a-z0-9]*|#[0-9]+|#x[0-9a-f]+);)/gi;
 
-/** Parâmetro `utm_*` numa URL já com `&` simples: casa a chave e o valor até o próximo delimitador. */
-const UTM_PARAM_RE = /(\butm_[a-z0-9_]+)=[^&"'#<>\s]*/gi;
+/**
+ * #15826: trio `utm_source|utm_medium|utm_campaign` (chave E valor) com o `&` ou `?`
+ * que o antecede. A Brevo reescreve o valor ou remove o trio inteiro no save, e o
+ * `utm_campaign` pode voltar com o nome da campanha cru (com espaço e travessão), então
+ * o valor dele vai até `&`, aspa, `#` ou `<`/`>`; o dos outros dois, até o 1º espaço.
+ * `utm_term`/`utm_content` ficam de fora: a Brevo os preserva e uma troca real deve divergir.
+ */
+const UTM_TRIO_AFTER_AMP_RE = /&utm_(?:campaign=[^&"'#<>]*|(?:source|medium)=[^&"'#<>\s]*)/gi;
+const UTM_TRIO_AFTER_QMARK_AMP_RE = /\?utm_(?:campaign=[^&"'#<>]*|(?:source|medium)=[^&"'#<>\s]*)&/gi;
+const UTM_TRIO_AFTER_QMARK_RE = /\?utm_(?:campaign=[^&"'#<>]*|(?:source|medium)=[^&"'#<>\s]*)/gi;
+
+/** Remove o trio utm_* e deixa a query bem formada (`?a&b` vira `?b`, `?a` some). */
+function stripUtmTrio(html: string): string {
+  let out = html.replace(UTM_TRIO_AFTER_AMP_RE, "");
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(UTM_TRIO_AFTER_QMARK_AMP_RE, "?");
+  } while (out !== prev);
+  return out.replace(UTM_TRIO_AFTER_QMARK_RE, "");
+}
 
 export interface HtmlNormalizeOptions {
   /**
-   * Ignora o VALOR dos parâmetros `utm_*` (a chave continua contando). O GA
-   * tracking da conta Brevo reescreve `utm_source`/`utm_medium`/`utm_campaign`
-   * no save do `htmlContent`, inclusive pela API (memória
-   * `brevo-ga-tracking-rewrites-utms-on-save`). Só liga onde essa reescrita é
-   * esperada e o link em si, não o rótulo de campanha, é o que se confere (#15821).
+   * Ignora o trio `utm_source`/`utm_medium`/`utm_campaign` por inteiro, chave e
+   * valor (#15826). O GA tracking da conta Brevo reescreve o valor, remove o trio
+   * ou devolve `utm_campaign` com o nome cru no save do `htmlContent`, inclusive
+   * pela API (memória `brevo-ga-tracking-rewrites-utms-on-save`). `utm_term` e
+   * `utm_content` seguem comparados. Só liga onde essa reescrita é esperada e o
+   * link em si, não o rótulo de campanha, é o que se confere (#15821).
    */
   ignoreUtmValues?: boolean;
 }
@@ -43,7 +63,7 @@ export interface HtmlNormalizeOptions {
  */
 export function normalizeHtmlForVerify(html: string, opts: HtmlNormalizeOptions = {}): string {
   const base = html.replace(ESCAPED_AMPERSAND_RE, "&");
-  return opts.ignoreUtmValues ? base.replace(UTM_PARAM_RE, "$1=") : base;
+  return opts.ignoreUtmValues ? stripUtmTrio(base) : base;
 }
 
 /**
