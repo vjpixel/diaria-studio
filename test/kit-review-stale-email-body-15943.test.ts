@@ -7,7 +7,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fetchTestEmail, type FetchDeps } from "../scripts/fetch-test-email.ts";
 import { staleEmailFileReason } from "../scripts/record-kit-review.ts";
@@ -131,4 +131,32 @@ describe("record-kit-review recusa --email-file anterior ao test_sent_at (#15943
       rmSync(dir, { recursive: true });
     }
   });
+
+  for (const status of ["ok", "issues_unfixable", "inconclusive"] as const) {
+    it(`CLI #15956: --status ${status} com corpo velho ${status === "inconclusive" ? "grava com aviso (exit 0)" : "recusa (exit 1, sem registro)"}`, () => {
+      const { dir, internal, body } = setup();
+      try {
+        const old = new Date(sentMs - 3_600_000);
+        utimesSync(body, old, old);
+        const r = spawnSync(
+          process.execPath,
+          ["--import", "tsx", "scripts/record-kit-review.ts", "--edition-dir", dir, "--status", status, "--email-file", body],
+          { encoding: "utf8" },
+        );
+        const recordPath = resolve(internal, "05-review-kit.json");
+        if (status === "inconclusive") {
+          assert.equal(r.status, 0, r.stderr);
+          assert.match(r.stderr, /WARN .*anterior ao envio do teste atual/);
+          assert.equal(existsSync(recordPath), true);
+          assert.equal(JSON.parse(readFileSync(recordPath, "utf8")).review_status, "inconclusive");
+        } else {
+          assert.equal(r.status, 1, r.stderr);
+          assert.match(r.stderr, /#15943/);
+          assert.equal(existsSync(recordPath), false);
+        }
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    });
+  }
 });

@@ -18,7 +18,13 @@ import {
   mergedStudioPrsFromPlan,
   parsePrList,
 } from "../scripts/lib/round-own-shas.ts";
-import { dedupeRoundDiffStatsByRound, type RoundDiffStatsRecord } from "../scripts/lib/round-diff-stats.ts";
+import {
+  buildRoundDiffStatsRecord,
+  dedupeRoundDiffStatsByRound,
+  parseRoundDiffStatsEvents,
+  ROUND_DIFF_STATS_MESSAGE,
+  type RoundDiffStatsRecord,
+} from "../scripts/lib/round-diff-stats.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
@@ -92,6 +98,50 @@ describe("dedupeRoundDiffStatsByRound (#15940)", () => {
       rec({ added: 1, capturedAt: "2026-12-17T01:00:00.000Z" }),
     ]);
     assert.equal(out[0].added, 9);
+  });
+});
+
+describe("dedupeRoundDiffStatsByRound com ownShas (#15955)", () => {
+  const rec = (over: Partial<RoundDiffStatsRecord>): RoundDiffStatsRecord => ({
+    sessionKind: "develop", base: "abc1234", head: "h", files: 1, added: 1, removed: 0, ratio: null, net: 1,
+    capturedAt: "2026-12-17T01:00:00.000Z", ...over,
+  });
+
+  it("rodadas distintas com mesma base e sessionKind ficam ambas", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({ ownShas: [A], added: 10 }),
+      rec({ ownShas: [B], added: 20, capturedAt: "2026-12-17T02:00:00.000Z" }),
+    ]);
+    assert.equal(out.length, 2);
+  });
+
+  it("a re-medição da mesma rodada (mesmos SHAs, ou ampliados) continua substituindo", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({ ownShas: [A], added: 10 }),
+      rec({ ownShas: [A.toUpperCase(), B], added: 30, capturedAt: "2026-12-17T02:00:00.000Z" }),
+    ]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].added, 30);
+  });
+
+  it("evento antigo sem ownShas segue deduplicando só pela base", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({}),
+      rec({ ownShas: [A], added: 5, capturedAt: "2026-12-17T02:00:00.000Z" }),
+    ]);
+    assert.equal(out.length, 1);
+  });
+
+  it("build/parse preservam ownShas e aceitam evento sem o campo", () => {
+    const r = buildRoundDiffStatsRecord({
+      sessionKind: "develop", base: "b", head: "h",
+      stats: { files: 1, added: 2, removed: 1 }, ownShas: [A],
+    });
+    assert.deepEqual(r.ownShas, [A]);
+    const ev = (d: object) => ({ message: ROUND_DIFF_STATS_MESSAGE, details: d });
+    const [withShas, legacy] = parseRoundDiffStatsEvents([ev(r), ev({ ...r, ownShas: undefined })]);
+    assert.deepEqual(withShas.ownShas, [A]);
+    assert.equal(legacy.ownShas, undefined);
   });
 });
 

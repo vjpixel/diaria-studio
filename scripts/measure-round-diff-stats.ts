@@ -237,7 +237,13 @@ async function main(): Promise<number | void> {
     return 1;
   }
 
-  const record = buildRoundDiffStatsRecord({ sessionKind, base, head, stats });
+  const record = buildRoundDiffStatsRecord({
+    sessionKind,
+    base,
+    head,
+    stats,
+    ownShas: ownShasGiven || derive ? allOwn : undefined,
+  });
   const ratioLabel = record.ratio === null ? "sem remoções" : `${record.ratio.toFixed(1)}:1`;
   console.log(
     `${LOG_PREFIX} ${sessionKind} ${base}..${head}: +${record.added}/-${record.removed} ` +
