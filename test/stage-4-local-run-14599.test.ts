@@ -259,13 +259,28 @@ test("crash do main: in-process e spawn devolvem o mesmo code (2) com Fatal no s
   assert.equal(runCliInProcess(boom).code, 1);
   // exit explícito do main passa intacto pelo wrapper
   assert.equal(runCliInProcess(() => fatalAsExit2(() => process.exit(1))()).code, 1);
+});
 
-  // mesmo contrato num processo real: o isMainModule do check-invariants faz Fatal + exit 2
-  const dir = tmp(t, "s4l-crash-");
-  const script = join(dir, "crash.mts");
-  writeFileSync(script, 'try { throw new Error("boom"); } catch (e) { console.error("Fatal:", e); process.exit(2); }\n');
-  const spawned = spawnSync(process.execPath, ["--import", TSX, script], { cwd: REPO, encoding: "utf8" });
-  assert.equal(spawned.status, inProc.code);
+test("crash REAL do check-invariants: in-process (loadMains) e spawn devolvem code 2 com Fatal (#14599)", async (t) => {
+  // 02-reviewed.md como DIRETÓRIO faz o readFileSync de uma regra estourar EISDIR:
+  // crash de verdade do check-invariants, não um script sintético.
+  const rootA = tmp(t, "s4l-realcrash-spawn-");
+  const rootB = tmp(t, "s4l-realcrash-inproc-");
+  const dirs = [rootA, rootB].map((r) => {
+    const d = makeEdition(r);
+    mkdirSync(join(d, "02-reviewed.md"));
+    return d;
+  });
+  const args = (d: string): string[] => ["--stage", "4", "--edition-dir", d];
+  const spawned = spawnStepExec(REPO)("scripts/check-invariants.ts", args(dirs[0]));
+  const inProcessed = (await inProc("invariants"))("scripts/check-invariants.ts", args(dirs[1]));
+  assert.equal(spawned.code, 2, "spawn: o isMainModule do check-invariants converte o crash em exit 2");
+  assert.equal(inProcessed.code, spawned.code);
+  assert.match(spawned.stderr, /Fatal:/);
+  assert.match(inProcessed.stderr, /Fatal:/);
+  assert.match(spawned.stderr, /EISDIR/);
+  assert.match(inProcessed.stderr, /EISDIR/);
+  assert.equal(runInvariantsBlock(dirs[1], "261215", await inProc("invariants"), REPO).code, 2, "o bloco trata o crash como code 2, sem snapshot");
 });
 
 test("loadMains(invariants): o main do check-invariants entra embrulhado (crash = 2), o derive não (#14599)", async () => {
