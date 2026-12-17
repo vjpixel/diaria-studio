@@ -122,6 +122,10 @@ export function productionDeps(rootDir: string, platform: PlatformSlice, kit: Ki
     brevoAddContacts: async (listId, emails) => {
       await brevoPost(needKey(), `/contacts/lists/${listId}/contacts/add`, { emails });
     },
+    brevoListContactsOf: (listId) => brevoListContacts(needKey(), listId),
+    brevoRemoveContacts: async (listId, emails) => {
+      await brevoPost(needKey(), `/contacts/lists/${listId}/contacts/remove`, { emails });
+    },
     brevoCreateCampaign: async (payload) => {
       const resp = (await brevoPost(needKey(), "/emailCampaigns", payload)) as { id?: unknown };
       if (typeof resp.id !== "number") throw new Error(`POST /emailCampaigns sem id: ${JSON.stringify(resp)}`);

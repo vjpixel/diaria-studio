@@ -1115,8 +1115,10 @@ const WRITE_API_RES = [
   // mesmo call (Python `subprocess.*`/`os.system`/`os.popen`/`os.exec*`/
   // `os.spawn*`; Node `child_process.exec*`/`spawn*`, com ou sem o prefixo).
   // O comando de escrita (`cp`, `mv`, `tee`...) vem como palavra solta, em
-  // string ou em lista (`['cp', 'x', alvo]`).
-  new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?<![\\w./-])(?:${SHELL_WRITE_CMDS})(?![\\w-])`),
+  // string ou em lista (`['cp', 'x', alvo]`). #15784: também chamado por
+  // caminho absoluto (`/bin/cp`, `/usr/bin/mv`): o lookbehind aceita um
+  // prefixo `/dir/.../` que começa depois de um delimitador.
+  new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?:(?<![\\w./-])|(?<=[\\s'"\`\\[(,=;&|]\\/(?:[\\w.+-]+\\/)*))(?:${SHELL_WRITE_CMDS})(?![\\w./-])`),
 ];
 
 /**
@@ -1622,18 +1624,22 @@ function gitRootOf(abs, exists, readFile) {
  * puros), lê direto do disco. `null` se não der.
  */
 function readIndexBuffer(indexPath, opts) {
-  const injected = readAny(indexPath, opts.readFile);
-  if (injected != null) return Buffer.from(injected, "utf8");
-  if (typeof opts.exists !== "function") return null;
-  for (const candidate of readCandidates(indexPath)) {
-    try {
-      if (statSync(candidate).size > INDEX_MAX_BYTES) return null;
-      return readFileSync(candidate);
-    } catch {
-      // tenta a próxima forma do caminho
+  if (typeof opts.exists === "function") {
+    for (const candidate of readCandidates(indexPath)) {
+      try {
+        if (statSync(candidate).size > INDEX_MAX_BYTES) return null;
+        return readFileSync(candidate);
+      } catch {
+        // tenta a próxima forma do caminho
+      }
     }
   }
-  return null;
+  const injected = readAny(indexPath, opts.readFile);
+  // O `readFile` injetado decodifica como UTF-8: byte >= 0x80 do índice
+  // (flags de nome longo, sha) vira U+FFFD e já não é o índice. Sem como
+  // reconstituir, não afirma nada (`null`).
+  if (injected == null || injected.includes("�")) return null;
+  return Buffer.from(injected, "utf8");
 }
 
 const INDEX_MAX_BYTES = 256 * 1024 * 1024;
@@ -1647,11 +1653,24 @@ function indexHasPath(gitDir, rel, opts) {
   const indexPath = `${gitDir}/index`;
   if (!firstCandidate(indexPath, opts.exists)) return false;
   const buf = readIndexBuffer(indexPath, opts);
-  if (buf == null || buf.length < 12 || buf.toString("latin1", 0, 4) !== "DIRC" || buf.readUInt32BE(4) === 4) return null;
-  const needle = Buffer.concat([Buffer.from(rel, "utf8"), Buffer.from([0])]);
-  for (let pos = buf.indexOf(needle); pos !== -1; pos = buf.indexOf(needle, pos + 1)) {
-    // `dir/rep.cjs` no índice não versiona `rep.cjs` da raiz.
-    if (pos === 0 || buf[pos - 1] !== 0x2f) return true;
+  if (buf == null || buf.length < 12 || buf.toString("latin1", 0, 4) !== "DIRC") return null;
+  const version = buf.readUInt32BE(4);
+  if (version !== 2 && version !== 3) return null;
+  const want = Buffer.from(rel, "utf8");
+  // #15885: percorre as entradas (62 bytes fixos, +2 com o extended flag do
+  // v3, o caminho até o NUL e o preenchimento até múltiplo de 8). Comparar o
+  // caminho da entrada inteira não casa o fim de outro nome (`fix.cjs` em
+  // `scripts/hotfix.cjs`) nem depende do comprimento no campo flags.
+  const count = buf.readUInt32BE(8);
+  let pos = 12;
+  for (let n = 0; n < count; n++) {
+    if (pos + 62 > buf.length) return null;
+    const flags = buf.readUInt16BE(pos + 60);
+    const nameAt = pos + 62 + (version === 3 && (flags & 0x4000) !== 0 ? 2 : 0);
+    const end = buf.indexOf(0, nameAt);
+    if (end === -1) return null;
+    if (end - nameAt === want.length && buf.compare(want, 0, want.length, nameAt, end) === 0) return true;
+    pos += Math.ceil((end + 1 - pos) / 8) * 8;
   }
   return false;
 }
