@@ -257,8 +257,10 @@ no nível desde o último mês; sem ele, o link sai com o token vazio e cai no f
 
 Trava do guia (#15907): o `--push` lê o KV e recusa (exit 2) criar o rascunho se
 `manual-de-bolso:{AAMM}` ou `:pdf` faltarem, com o Passo 5.2 como saída; mês só
-com link (#15910) leva `--sem-pdf` também aqui e confere só o HTML. Vale para os
-dois públicos (guia e Hora Prática), que levam à mesma página.
+com link (#15910): publicar o Passo 5.2 com `--sem-pdf` e acrescentar `--sem-pdf`
+ao `--push` do publisher do Kit aqui e no Passo 8; a trava confere só o HTML.
+Sem a flag num mês só com link, o `--push` recusa por falta do `:pdf`. Vale para
+os dois públicos (guia e Hora Prática), que levam à mesma página.
 
 O publisher resolve a tag por nome (nunca cria), recusa tag vazia, cria
 **rascunho** `public: false` e relê o `subscriber_filter` (audiência não

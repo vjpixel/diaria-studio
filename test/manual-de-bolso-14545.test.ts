@@ -829,6 +829,17 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
     assert.equal(semPdf, true);
   });
 
+  it("#15907: falha ao ler o KV na trava: 1 (falha fechada), sem Kit e sem estado", async () => {
+    const t = kitDeps();
+    t.deps.checkGuideInKv = async () => {
+      t.calls.push("checkGuide");
+      throw new Error("KV 503");
+    };
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], t.deps), 1);
+    assert.deepEqual(t.calls, ["checkGuide"]);
+    assert.deepEqual(t.written, []);
+  });
+
   it("#15907: checkManualDeBolsoGuideInKv confere HTML e PDF (ou só o HTML com semPdf)", async () => {
     const kv = new Map<string, string>([[manualDeBolsoKvKey("2612", "html"), "<html/>"]]);
     const deps = { namespaceId: () => "ns", read: async (key: string) => kv.get(key) ?? null };
