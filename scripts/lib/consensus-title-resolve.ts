@@ -17,7 +17,7 @@ import { realTitle } from "./newsletter-consensus.ts";
 
 export const TITLE_FETCH_TIMEOUT_MS = 8000;
 const MAX_HTML_CHARS = 300_000;
-const USER_AGENT = "diar.ia.br/1.0 (https://diar.ia.br; diariaeditor@gmail.com)";
+const USER_AGENT = "diar.ia.br/1.0 (+https://diar.ia.br)";
 /** Título de página de desafio/bloqueio: não é o título do artigo. */
 const CHALLENGE_TITLE = /^(just a moment|attention required|access denied|please wait|verifying|are you a robot|403 forbidden|404|not found|page not found|sign in|log in|login)\b/i;
 
