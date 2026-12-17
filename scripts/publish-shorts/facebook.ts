@@ -262,7 +262,9 @@ async function readFacebookThumbnails(
  * posta e relê (com espera curta, a persistência pode ser assíncrona): ok só
  * se existir miniatura `is_preferred: true` que não estava na leitura anterior
  * (ou cujo id veio na resposta, se vier). Repete o POST apenas em falha de
- * transporte, 5xx/408/429 ou releitura sem a nova preferida após a espera;
+ * transporte, 5xx/408/429 ou releitura sem a nova preferida após a espera
+ * (#15866: nunca quando o POST deu success:true e nenhuma releitura funcionou, nem
+ * quando a leitura anterior não tinha preferida: aí devolve ok:false sem repetir);
  * 4xx definitivo e token inválido (190) interrompem. Nunca lança; preserva o
  * registro do vídeo mesmo na falha para impedir upload duplicado.
  */
@@ -299,7 +301,7 @@ export async function setFacebookVideoThumbnail(
       const postedId = typeof json.id === "string" && json.id ? json.id : null; // opcional: o contrato real não traz
       if (!postedId && !baselineReliable) {
         // POST aceito, mas não há como distinguir a nossa capa da automática: não repete o POST (duplicaria).
-        error = `GET ${videoId}/thumbnails: capa não confirmada, a leitura anterior ao POST não tinha miniatura preferida; confira a capa à mão na Página`;
+        error = `capa não confirmada: o POST foi aceito, mas a leitura anterior a ele não tinha miniatura preferida; confira a capa à mão na Página`;
         deps.log(`[aviso] capa do vídeo ${videoId}: ${error}`);
         return { method: "thumbnail_upload", ok: false, error };
       }
