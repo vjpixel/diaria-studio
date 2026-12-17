@@ -114,7 +114,11 @@ export function buildNewsletterConsensus(links: ConsensusLink[], metadata: Item[
   keyOf: (url: string) => string, alwaysSenders: ReadonlySet<string> = new Set()): NewsletterConsensus[] {
   const byUrl = new Map<string, Item>();
   for (const item of metadata) for (const alias of [item.url, item.original_url, item.resolvedFrom]) {
-    if (typeof alias === "string") byUrl.set(keyOf(alias), {...byUrl.get(keyOf(alias)), ...item});
+    if (typeof alias !== "string") continue;
+    const prev = byUrl.get(keyOf(alias));
+    // #15913: título placeholder de fonte posterior não apaga um título real já resolvido.
+    const keepTitle = prev && typeof prev.title === "string" && realTitle(prev.title) && !(typeof item.title === "string" && realTitle(item.title));
+    byUrl.set(keyOf(alias), {...prev, ...item, ...(keepTitle ? {title: prev.title} : {})});
   }
   const enriched = links.map((l) => {
     const meta = byUrl.get(keyOf(l.url));

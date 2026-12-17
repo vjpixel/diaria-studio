@@ -388,7 +388,9 @@ export function main(argv = process.argv.slice(2)): void {
   const metadata = ["tmp-dates-reviewed.json", "captured-newsletter-articles.json"].map((f) => optional(resolve(internal, f)));
   // O bruto segue como fonte de título/metadado dos links que saíram antes do scoring.
   if (pool !== rawPool) metadata.push(rawPool);
-  metadata.push(cache(resolve(internal, "newsletter-link-scores.json")), cache(resolve(internal, "newsletter-unscored.json")));
+  metadata.push(cache(resolve(internal, "newsletter-link-scores.json")), cache(resolve(internal, "newsletter-unscored.json")),
+    // #15913: títulos buscados por resolve-consensus-titles.ts (o scorer-chunk não lê URL em headless).
+    cache(resolve(internal, "newsletter-resolved-titles.json")));
   const reviewedPath = resolve(editionDir, "02-reviewed.md");
   const final = existsSync(reviewedPath) ? reviewedEntries(readFileSync(reviewedPath, "utf8")) : optional(resolve(internal, "01-approved.json"));
   const config = optional(resolve("platform.config.json")) as {newsletter_auto_capture?: {always_consider_senders?: string[]; bulk_service_domains?: string[]}} | undefined;
