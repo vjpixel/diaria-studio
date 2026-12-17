@@ -234,7 +234,7 @@ describe("filterSubscriberReplies (#1797)", () => {
       ]),
     );
     const res = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath], {
-      encoding: "utf8",
+      encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" },
     });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).replies.length, 0);
@@ -305,7 +305,7 @@ describe("filterSubscriberReplies (#1797)", () => {
       ]),
     );
     const res = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath], {
-      encoding: "utf8",
+      encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" },
     });
     assert.equal(res.status, 0, res.stderr);
     assert.equal(JSON.parse(res.stdout).replies[0].hasPendingDraft, true, "passthrough no JSON");
@@ -882,7 +882,7 @@ describe("campaign-reply-subjects (#9313)", () => {
     const res = spawnSync(
       process.execPath,
       ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath, "--campaign-subjects", subjPath],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" } },
     );
     assert.equal(res.status, 0, res.stderr);
     const out = JSON.parse(res.stdout);
@@ -942,7 +942,7 @@ describe("#9792: --exclude-captured / previouslyCaptured (2ª passada de §0-rep
       spawnSync(
         process.execPath,
         ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath, "--exclude-captured", prev],
-        { encoding: "utf8" },
+        { encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" } },
       );
     const res = run(prevPath);
     assert.equal(res.status, 0, res.stderr);
@@ -976,7 +976,7 @@ describe("#9792: --exclude-captured / previouslyCaptured (2ª passada de §0-rep
   // (`--record-processed`) — nunca na hora do filtro.
   const runCli = (args: string[]) =>
     spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", ...args], {
-      encoding: "utf8",
+      encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" },
     });
   const setupStage6 = (prefix: string) => {
     const dir = mkdtempSync(join(tmpdir(), prefix));

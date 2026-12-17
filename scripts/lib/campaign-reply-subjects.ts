@@ -27,7 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { enumerateEditionDirs } from "./find-current-edition.ts";
 import { parseOnboardingSnippet } from "./onboarding-state.ts";
-import { listAllBroadcasts, type KitBroadcastSummary } from "./kit-client.ts";
+import { KIT_LIST_ALL_BROADCASTS_MAX_PAGES, listAllBroadcasts, type KitBroadcastSummary } from "./kit-client.ts";
 import { resolveKitConfig } from "./kit-config.ts";
 
 /** Janela default — replies chegam dias depois do envio; 30 edições cobre com folga a janela de 14d da query. */
@@ -72,12 +72,18 @@ export function collectOnboardingSubjects(snippetsDir: string): string[] {
 /** Janela dos broadcasts do Kit: a query do §0-replies olha 14d; 45d cobre com folga o gap entre envio e resposta. */
 export const KIT_SUBJECTS_WINDOW_DAYS = 45;
 
-/** Teto de páginas (×100) lidas do `GET /broadcasts` — a coleta só precisa dos envios recentes. */
-export const KIT_SUBJECTS_MAX_PAGES = 3;
+/**
+ * Teto de páginas (×100) lidas do `GET /broadcasts` (#15922). A ordem da lista do
+ * Kit não é garantida (docstring de `listAllBroadcasts`), então ler só as
+ * primeiras páginas pode perder justamente os envios recentes: usa o teto
+ * padrão do kit-client (2.000 broadcasts), como `reconcile-send-audiences.ts`.
+ * Se ainda assim truncar, o coletor avisa em `skippedReason`.
+ */
+export const KIT_SUBJECTS_MAX_PAGES = KIT_LIST_ALL_BROADCASTS_MAX_PAGES;
 
 export interface KitBroadcastSubjectsResult {
   subjects: string[];
-  /** Motivo de não ter coletado (sem chave, falha de API). `null` quando a coleta rodou. */
+  /** Motivo de não ter coletado ou de ter coletado incompleto (sem chave, falha de API, lista truncada). `null` quando a coleta rodou inteira. */
   skippedReason: string | null;
 }
 
@@ -96,7 +102,7 @@ export async function collectKitBroadcastSubjects(
     now?: Date;
     windowDays?: number;
     hasKey?: boolean;
-    listFn?: () => Promise<{ broadcasts: Array<Pick<KitBroadcastSummary, "subject" | "send_at" | "published_at" | "created_at">> }>;
+    listFn?: () => Promise<{ broadcasts: Array<Pick<KitBroadcastSummary, "subject" | "send_at" | "published_at" | "created_at">>; truncated?: boolean }>;
   } = {},
 ): Promise<KitBroadcastSubjectsResult> {
   const hasKey = opts.hasKey ?? resolveKitConfig().ok;
@@ -106,7 +112,7 @@ export async function collectKitBroadcastSubjects(
   try {
     const listFn =
       opts.listFn ?? (() => listAllBroadcasts({ status: "completed", maxPages: KIT_SUBJECTS_MAX_PAGES }));
-    const { broadcasts } = await listFn();
+    const { broadcasts, truncated } = await listFn();
     const out: string[] = [];
     for (const b of broadcasts) {
       if (typeof b.subject !== "string" || !b.subject.trim()) continue;
@@ -115,7 +121,13 @@ export async function collectKitBroadcastSubjects(
       if (Number.isFinite(when) && when < cutoff) continue;
       out.push(b.subject);
     }
-    return { subjects: out, skippedReason: null };
+    // #15922: lista truncada pelo teto de páginas pode ter deixado de fora os envios recentes.
+    return {
+      subjects: out,
+      skippedReason: truncated
+        ? `lista de broadcasts do Kit truncada no teto de ${KIT_SUBJECTS_MAX_PAGES} páginas; assuntos recentes podem faltar`
+        : null,
+    };
   } catch (err) {
     return { subjects: [], skippedReason: `falha na API do Kit: ${(err as Error).message}` };
   }

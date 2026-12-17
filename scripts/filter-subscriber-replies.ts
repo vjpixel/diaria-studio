@@ -1322,7 +1322,7 @@ async function main(): Promise<void> {
   const kit = await collectKitBroadcastSubjects();
   campaignSubjects.push(...kit.subjects);
   if (kit.skippedReason) {
-    console.error(`ℹ️  assuntos de broadcasts do Kit não coletados (${kit.skippedReason}) — respostas a broadcasts fora da diária seguem em droppedByTo; use --campaign-subjects (#15899).`);
+    console.error(`ℹ️  assuntos de broadcasts do Kit não coletados ou incompletos (${kit.skippedReason}) — respostas a broadcasts fora da diária seguem em droppedByTo; use --campaign-subjects (#15899).`);
   }
   const extraArg = values["campaign-subjects"];
   if (typeof extraArg === "string" && extraArg) {
