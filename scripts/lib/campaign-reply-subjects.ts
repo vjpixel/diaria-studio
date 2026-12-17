@@ -84,7 +84,7 @@ export interface KitBroadcastSubjectsResult {
 /**
  * #15899: assuntos dos broadcasts do Kit já enviados (API v4, nunca o conector
  * MCP, #15273). Respostas a broadcasts fora da edição diária (ex.: "Que tarefa
- * você quer ver automatizada…") chegam em `pixel@diar.ia.br` e, sem o assunto
+ * você quer ver automatizada…") chegam no reply-to de campanha e, sem o assunto
  * na lista de campanhas, caíam em `droppedByTo`.
  *
  * Fail-soft como as outras fontes: sem `KIT_API_KEY` ou com falha de API
