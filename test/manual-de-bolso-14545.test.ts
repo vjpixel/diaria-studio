@@ -853,6 +853,35 @@ describe("#14579 — publish-manual-de-bolso-kit.ts: main() com I/O injetado", (
     assert.equal((await checkManualDeBolsoGuideInKv("2612", deps, { semPdf: true })).ok, false);
   });
 
+  it("#15932: checkManualDeBolsoGuideInKv com keyExists não baixa o valor (nem o PDF)", async () => {
+    const lidas: string[] = [];
+    const existentes = new Set([manualDeBolsoKvKey("2612", "html"), manualDeBolsoKvKey("2612", "pdf")]);
+    const deps = {
+      namespaceId: () => "ns",
+      read: async (key: string) => { lidas.push(key); return "x"; },
+      keyExists: async (key: string) => existentes.has(key),
+    };
+    const r = await checkManualDeBolsoGuideInKv("2612", deps);
+    assert.equal(r.ok, true);
+    assert.deepEqual(lidas, []);
+    existentes.delete(manualDeBolsoKvKey("2612", "pdf"));
+    const falta = await checkManualDeBolsoGuideInKv("2612", deps);
+    assert.equal(falta.ok, false);
+    assert.deepEqual(falta.missing, [manualDeBolsoKvKey("2612", "pdf")]);
+  });
+
+  it("#15932: --sem-pdf recusa corpo que linka a URL .pdf do mês: 2, sem KV nem Kit", async () => {
+    const t = kitDeps({ body: '<p><a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612.pdf">PDF</a></p>' });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push", "--sem-pdf"], t.deps), 2);
+    assert.deepEqual(t.calls, []);
+    assert.ok(t.logs.some((l) => l.includes("daria 404")));
+    // Link da página HTML e outro mês não disparam; sem --sem-pdf o link do PDF é livre.
+    const ok = kitDeps({ body: '<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612">guia</a> <a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2611.pdf">x</a>' });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push", "--sem-pdf"], ok.deps), 0);
+    const comPdf = kitDeps({ body: '<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612.pdf">PDF</a>' });
+    assert.equal(await runPublishManualDeBolsoKit([...KIT_ARGV, "--push"], comPdf.deps), 0);
+  });
+
   it("idempotência é conferida ANTES de qualquer chamada ao Kit: 2", async () => {
     const state = JSON.stringify({ guia: { broadcastId: 7, tagName: "t", audienceConfirmed: true, createdAt: "x" } });
     const t = kitDeps({ state });

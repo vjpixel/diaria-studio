@@ -32,7 +32,8 @@
  * sem isso o e-mail sairia com `?t=` vazio e o assinante cairia no form.
  *
  * Trava do guia (#15907): o `--push` lê o KV e recusa (exit 2) se `manual-de-bolso:{AAMM}`
- * ou `:pdf` faltarem, antes de criar o rascunho; `--sem-pdf` confere só o HTML (#15910).
+ * ou `:pdf` faltarem, antes de criar o rascunho (por listagem de chaves, sem baixar o PDF, #15932);
+ * `--sem-pdf` confere só o HTML (#15910) e recusa corpo que linka a URL `.pdf` do mês (#15932).
  *
  * Exit: 0 ok · 1 erro de execução / audiência não confirmada · 2 guard (entrada, tag, idempotência, token, guia fora do KV).
  */
@@ -56,7 +57,7 @@ import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import { kitHasGateTokenField, selectGateTokenMembers } from "./apoio-gate-tokens.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
-import { parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
+import { manualDeBolsoUrl, parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
 import { checkManualDeBolsoGuideInKv, defaultPublishManualDeBolsoDeps } from "./publish-manual-de-bolso.ts";
 import {
   APOIO_GATE_TOKEN_KIT_FIELD,
@@ -306,6 +307,14 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   }
   const html = withManualPrefFooter(magic.html, deps);
   const push = hasFlag(argv, "push");
+
+  // #15932: sem cópia do PDF no KV a URL `.pdf` do mês dá 404; o corpo não pode linká-la.
+  if (hasFlag(argv, "sem-pdf") && html.toLowerCase().includes(manualDeBolsoUrl(aamm, "pdf").toLowerCase())) {
+    throw new ManualDeBolsoGuardError(
+      `--sem-pdf, mas o corpo do e-mail linka ${manualDeBolsoUrl(aamm, "pdf")}, que daria 404 sem o PDF no KV. ` +
+        `Tire o link do PDF do corpo ou publique o PDF (sem --sem-pdf).`,
+    );
+  }
 
   const statePath = stateFilePath(deps.rootDir, aamm);
   const state = parseManualDeBolsoKitState(deps.exists(statePath) ? deps.readText(statePath) : null);

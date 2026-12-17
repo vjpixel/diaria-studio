@@ -59,7 +59,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getStringArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV, KV_READBACK_STALE_RETRY_DELAYS_MS } from "./lib/cloudflare-kv-upload.ts";
+import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBinaryFromWorkerKV, listWorkerKVKeys, KV_READBACK_STALE_RETRY_DELAYS_MS } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
   manualDeBolsoKvKey,
@@ -265,6 +265,11 @@ export interface PublishManualDeBolsoDeps {
   /** #14596: escrita/releitura binárias do PDF (`--pdf-binario`). */
   uploadBinary: (bytes: Uint8Array, key: string, cfg: { kvNamespaceId: string }) => Promise<void>;
   readBinary: (key: string, cfg: { kvNamespaceId: string }) => Promise<Uint8Array | null>;
+  /**
+   * #15932: a chave existe? Conferência que não baixa o valor (o `:pdf` tem vários
+   * MB): listagem por prefixo, nome exato. Ausente = cai em `read` (testes antigos).
+   */
+  keyExists?: (key: string, cfg: { kvNamespaceId: string }) => Promise<boolean>;
   /** Espera entre releituras do PDF binário (#15704). Ausente = `setTimeout` real. */
   sleep?: (ms: number) => Promise<void>;
   /** GET da página da fonte oficial de cada selo (#14538). Ausente = `defaultFetchSourceHtml`. */
@@ -288,6 +293,7 @@ export function defaultPublishManualDeBolsoDeps(): PublishManualDeBolsoDeps {
     read: (key, cfg) => getTextFromWorkerKV(key, cfg),
     uploadBinary: (bytes, key, cfg) => putBinaryToWorkerKV(key, bytes, cfg),
     readBinary: (key, cfg) => getBinaryFromWorkerKV(key, cfg),
+    keyExists: async (key, cfg) => (await listWorkerKVKeys(key, cfg)).includes(key),
     log: (msg) => console.error(`${LOG} ${msg}`),
     out: (line) => console.log(line),
   };
@@ -341,7 +347,7 @@ async function readBinaryUntilMatch(
  */
 export async function checkManualDeBolsoGuideInKv(
   aamm: string,
-  deps: Pick<PublishManualDeBolsoDeps, "namespaceId" | "read">,
+  deps: Pick<PublishManualDeBolsoDeps, "namespaceId" | "read" | "keyExists">,
   opts: { semPdf?: boolean } = {},
 ): Promise<{ ok: boolean; presentes: Record<string, boolean>; missing: string[] }> {
   const kvNamespaceId = deps.namespaceId();
@@ -349,7 +355,10 @@ export async function checkManualDeBolsoGuideInKv(
   const formatos = opts.semPdf ? (["html"] as const) : (["html", "pdf"] as const);
   for (const formato of formatos) {
     const key = manualDeBolsoKvKey(aamm, formato);
-    presentes[key] = (await deps.read(key, { kvNamespaceId })) !== null;
+    // #15932: sem baixar o valor quando há `keyExists` (o PDF tem vários MB).
+    presentes[key] = deps.keyExists
+      ? await deps.keyExists(key, { kvNamespaceId })
+      : (await deps.read(key, { kvNamespaceId })) !== null;
   }
   const missing = Object.entries(presentes).filter(([, ok]) => !ok).map(([key]) => key);
   return { ok: missing.length === 0, presentes, missing };
