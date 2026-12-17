@@ -1298,9 +1298,28 @@ describe("#13689 — ja-destravada já roteada depois da decisão", () => {
     }
   });
 
-  it("sem route-issue posterior, acao-adiada não muda o status", () => {
+  it("#15898 — sem route-issue posterior, acao-adiada ativa e posterior à decisão → acao-adiada", () => {
     const now = new Date("2026-11-19T00:00:00Z");
     const c = classifyDesbloqueioCandidate(baseInput({ comments: [decisao, adiada("2026-11-18T00:00:00Z")], now }));
+    assert.equal(c?.status, "acao-adiada");
+    assert.equal(c?.jaRoteadaDesdeDecisao, false);
+  });
+
+  it("#15898 — route-issue com track diferente do atual + acao-adiada ativa → acao-adiada", () => {
+    const now = new Date("2026-11-19T00:00:00Z");
+    // baseInput usa labels que resolvem para `bloqueada`; o route-issue cita `overnight`.
+    const c = classifyDesbloqueioCandidate(
+      baseInput({ comments: [decisao, rota("overnight"), adiada("2026-11-18T00:00:00Z")], now }),
+    );
+    assert.equal(c?.status, "acao-adiada");
+    assert.equal(c?.jaRoteadaDesdeDecisao, false);
+  });
+
+  it("#15898 — acao-adiada anterior à decisão não suprime ja-destravada", () => {
+    const now = new Date("2026-11-19T00:00:00Z");
+    const c = classifyDesbloqueioCandidate(
+      baseInput({ comments: [adiada("2026-11-09T00:00:00Z"), decisao], now }),
+    );
     assert.equal(c?.status, "ja-destravada");
   });
 });
