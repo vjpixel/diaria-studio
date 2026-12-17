@@ -215,8 +215,11 @@ renomeados)? O arquivo carrega (`npx tsc --noEmit` se coberto pelo tsconfig,
 senão import smoke via tsx)? O cenário REAL da issue tem teste (não só a
 aritmética adjacente)? Se o diff depende do formato da resposta de uma API
 externa, ele foi conferido na documentação ou numa resposta real, e as
-fixtures citam essa fonte? (parágrafo **Contrato de API externa (#15868)** de
-`.claude/agents/dev-revisor.md`, #15909) **O output esperado são os findings listados como
+fixtures citam essa fonte? Campo que o código exige e a documentação não
+garante sai como confiança `alta`, no mínimo `P1` em publicador ou envio;
+fixture adicionada ou alterada sem fonte, `P2` — essa tag é o que o
+`--low-severity-only` lê, então nunca rebaixar. (parágrafo **Contrato de API
+externa (#15868)** de `.claude/agents/dev-revisor.md`, #15909) **O output esperado são os findings listados como
 comentários inline no PR** (não fixes imediatos). Finding grande demais para o
 coordenador aplicar direto → comentário inline detalhando a mudança
 necessária. **Nunca `AskUserQuestion` durante o self-review**, nas três
