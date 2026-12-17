@@ -39,6 +39,7 @@ import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-a
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import {
   computeAllRoundDiffStatsWindows,
+  dedupeRoundDiffStatsByRound,
   evaluateRoundDiffAlarm,
   excludeInvalidatedRoundDiffStats,
   findRoundDiffStatsInvalidation,
@@ -94,7 +95,7 @@ export function readAllRoundDiffStatsRecords(rootDir: string = ROOT): RoundDiffS
       continue;
     }
   }
-  return parseRoundDiffStatsEvents(entries);
+  return dedupeRoundDiffStatsByRound(parseRoundDiffStatsEvents(entries));
 }
 
 function loadAlarmState(statePath: string = ALARM_STATE_PATH): AlarmIssuesState {
