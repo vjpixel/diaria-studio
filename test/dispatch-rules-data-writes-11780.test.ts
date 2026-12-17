@@ -53,3 +53,13 @@ describe("#11780 escrita em data/ volta ao coordenador", () => {
     assert.match(src, /item 35 de",\s*\n\s*"`context\/overnight-dispatch-rules\.md`, #11780\)/);
   });
 });
+
+describe("#15939 item 3: npm ci no próprio worktree é obrigatório para o preflight", () => {
+  it("diz que o npm ci no worktree é obrigatório e que a proibição é só do principal/symlink", () => {
+    const s = section(3);
+    assert.match(s, /DENTRO do worktree é obrigatório/);
+    assert.match(s, /loader\.mjs/);
+    assert.match(s, /não dispensa o `npm ci`\s+no próprio worktree/);
+    assert.doesNotMatch(s, /já tem seu próprio `node_modules\/`/);
+  });
+});
