@@ -42,13 +42,16 @@ describe("rubrico de contrato de API externa no hook (#15868)", () => {
 describe("fallback e repasse (#15868)", () => {
   it("o fallback general-purpose também carrega a regra", () => {
     const text = buildReviewInstruction(URL, "max");
-    assert.ok(text.indexOf(EXTERNAL_API_CONTRACT_RULE) > text.indexOf("fall back to `general-purpose`"));
+    const fallbackAt = text.indexOf("fall back to `general-purpose`");
+    assert.ok(fallbackAt >= 0, "a instrução de fallback sumiu do texto");
+    assert.ok(text.indexOf(EXTERNAL_API_CONTRACT_RULE) > fallbackAt);
   });
 
   it("a regra manda repassar o texto aos agentes despachados e limita a fixture ao diff", () => {
     assert.match(EXTERNAL_API_CONTRACT_RULE, /verbatim in the prompt of every agent/);
-    assert.match(EXTERNAL_API_CONTRACT_RULE, /ADDED OR CHANGED in this diff/);
-    assert.match(EXTERNAL_API_CONTRACT_RULE, /at least P1/);
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /flag, as P2, any test fixture ADDED OR CHANGED in this diff/);
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /at least P1 when the code is a publisher or sender/);
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /never against the code itself or its test fixtures/);
   });
 });
 
@@ -60,9 +63,21 @@ const PT_PROMPTS: Array<[string, string]> = [
   ["opus-daily-diff-review", "hermes/scripts/opus-daily-diff-review.sh"],
 ];
 
+// Nos .sh, só o texto da string PROMPT="..." chega ao modelo: uma frase que
+// migrasse para um comentário bash fora dela não pode deixar o teste verde.
+function promptText(path: string): string {
+  const raw = readFileSync(join(ROOT, path), "utf8");
+  if (!path.endsWith(".sh")) return raw.replace(/\s+/g, " ");
+  const start = raw.indexOf('PROMPT="');
+  assert.ok(start >= 0, `${path}: PROMPT="..." não encontrado`);
+  const end = raw.indexOf('"\n', start + 'PROMPT="'.length);
+  assert.ok(end > start, `${path}: fim do PROMPT não encontrado`);
+  return raw.slice(start, end).replace(/\s+/g, " ");
+}
+
 describe("rubrico de contrato de API externa nos prompts em português (#15868)", () => {
   for (const [name, path] of PT_PROMPTS) {
-    const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
+    const text = promptText(path);
     it(`${name}: cita a issue, a fonte oficial, a confiança alta e P1 em publicador`, () => {
       assert.match(text, /#15868/, name);
       assert.match(text, /documentação oficial ou num[ao]? (registro|resposta real)/, name);
@@ -74,9 +89,10 @@ describe("rubrico de contrato de API externa nos prompts em português (#15868)"
 
   it("dev-revisor e review do contínuo limitam a fixture sem fonte ao diff, como P2", () => {
     for (const path of [".claude/agents/dev-revisor.md", "hermes/scripts/continuo-pr-review.sh"]) {
-      const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
-      assert.match(text, /fixture[\s\S]{0,40}(ADICIONADA OU ALTERADA|adicionada ou alterada)/i, path);
-      assert.match(text, /P2/, path);
+      const text = promptText(path);
+      // O P2 tem que estar amarrado à cláusula da fixture: o prompt do contínuo
+      // já cita "P2/P3" em outro ponto, e um /P2/ solto passaria sempre.
+      assert.match(text, /(como `?P2`?,? fixture[^.]*(ADICIONADA OU ALTERADA|adicionada ou alterada)|fixture (ADICIONADA OU ALTERADA|adicionada ou alterada)[^.]*como P2)/, path);
     }
   });
 });

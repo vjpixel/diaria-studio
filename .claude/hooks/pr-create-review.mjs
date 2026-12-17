@@ -880,8 +880,11 @@ export const REVIEW_FLEET_HIGH = ["pr-review-toolkit:silent-failure-hunter"];
  * confiança. A mesma regra mora, em português, no `dev-revisor.md` e nos
  * prompts de `hermes/scripts/continuo-pr-review.sh` (o review que errou na
  * #15759) e `opus-daily-diff-review.sh`; o teste de regressão em
- * `test/pr-review-external-api-contract-15868.test.ts` confere os pontos
- * essenciais (fonte oficial, alta confiança, P1 em publicador, fixture) nos quatro.
+ * `test/pr-review-external-api-contract-15868.test.ts` confere fonte oficial,
+ * alta confiança e P1 em publicador nos quatro, e a cláusula da fixture no
+ * hook, no `dev-revisor` e no review do contínuo. O review diário não a leva
+ * de propósito: o diff dele é o acumulado do dia e só vira issue o que tem
+ * confiança alta ou média, e fixture sem fonte é P2 de PR, não de range.
  */
 export const EXTERNAL_API_CONTRACT_RULE =
   "EXTERNAL API CONTRACT (#15868): when the diff depends on the shape of a response from an external API " +
