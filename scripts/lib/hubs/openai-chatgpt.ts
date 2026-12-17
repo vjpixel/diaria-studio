@@ -174,7 +174,21 @@ const PUBLISHED_DATE = "2026-08-09";
 // a OpenAI é o ALVO e a resposta passou a listar os episódios que conta;
 // (4) removidos os "mais recente do período" que a cobertura nova desmentiu.
 // O gatilho de "3ª manchete de Brasil" (nota de 02/09) continua sem disparar.
-const UPDATED_DATE = "2026-11-27";
+//
+// 2026-12-17 (#7103, alarme Diaria-Hub-Staleness-Check): `generate-hub-sources.ts`
+// trouxe 2 edições novas, 11/12 ("Quanta água o ChatGPT gasta por pergunta?",
+// estimativa da própria OpenAI de energia e água por pergunta) e 15/12
+// ("Skydive: o ChatGPT agora usa seu computador por você", agente que opera o
+// Mac por voz). Decisão: **manter fechado, sem seção nova.** Nenhuma casa os
+// padrões literais deste arquivo (`LAUNCH_PATTERN` ancora em "OpenAI lança";
+// as duas manchetes são de produto/estudo sem esse formato). A da água é o
+// único dado do eixo ambiental no hub, sem série atrás; o Skydive é mais um
+// passo do ChatGPT-como-agente, tema já coberto pela cobertura de agentes
+// em `sections` e que ainda não tem meses de acúmulo próprio. Bump de PISO
+// (`validateHubContent` exige `updatedDate >= sourceEditions[0].date`) e do
+// FAQ derivado de janela de cobertura, nenhuma prosa hand-authored cita as
+// datas novas.
+const UPDATED_DATE = "2026-12-17";
 
 /** `matchedHeadlines` vem em NFD (mesmo achado de `anthropic-claude.ts`) —
  * ver a nota completa em `countMatching`, agora em
