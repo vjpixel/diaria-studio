@@ -120,26 +120,41 @@ export interface Mensagem {
   html: string;
 }
 
-/** Monta o e-mail. Parágrafos em texto simples; o HTML é o mesmo texto. */
-export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, conversa: boolean): Mensagem {
+/** Domingo, 20/12/2026, 00h00 em Brasília: dia do envio da Ficha de Planejamento
+ *  e da agenda da conversa individual. Compra a partir daí recebe "em breve". */
+export const ENVIO_FICHA_MS = Date.UTC(2026, 11, 20, 3, 0, 0);
+
+/**
+ * Monta o e-mail. Parágrafos em texto simples; o HTML é o mesmo texto.
+ * `compraMs` decide se a Ficha e a agenda "chegam no domingo, 20/12" (compra
+ * antes do domingo) ou "chegam em breve" (compra no domingo ou depois).
+ */
+export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, conversa: boolean, compraMs: number = 0): Mensagem {
   const saudacao = primeiroNome ? `Oi, ${primeiroNome}!` : "Oi!";
+  const quando = compraMs < ENVIO_FICHA_MS ? "no domingo, 20/12" : "em breve";
   const paragrafos: string[] = [
     saudacao,
     "Que bom ter você na turma do Delegue ao Claude sem programar. Sua compra foi aprovada e sua vaga está garantida.",
     "Os encontros são ao vivo, em 4 noites seguidas: de segunda, 11/01, a quinta, 14/01, das 19h às 21h (horário de Brasília). Todos ficam gravados na área de membros da Hotmart.",
+    "O acesso à área de membros chega num e-mail separado, enviado pela própria Hotmart. Se não encontrar, procure na caixa de spam ou de promoções.",
     `Entre agora no grupo da turma no WhatsApp. É por lá que chegam os avisos e o link dos encontros: ${GRUPO_TURMA_URL}`,
-    "Antes de 11/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e escolha a tarefa do seu trabalho que você quer delegar. É com ela que você vai trabalhar nas 4 noites.",
+    "Antes de 11/01, faça duas coisas: crie a sua conta no Claude (claude.ai) e planeje a tarefa do seu trabalho que você quer delegar. É com ela que você vai trabalhar nas 4 noites.",
   ];
   if (onda === 1) {
     const bonus = [
       "Como você comprou até 21/12, também ganhou os bônus da 1ª onda:",
-      "- o exercício de planejamento em PDF, para chegar ao primeiro encontro com a tarefa bem escolhida;",
+      "- a Ficha de Planejamento, com as perguntas que ajudam você a escolher e planejar a sua tarefa antes do primeiro encontro;",
     ];
     if (conversa) {
-      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 06/01, para escolher e ajustar a sua tarefa. Para marcar, responda este e-mail com dois ou três dias e horários que funcionam para você;");
+      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 06/01, para ajustar o planejamento da sua tarefa;");
     }
     bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 17/01 e 21/01. Perto da data, eu aviso como marcar.");
     paragrafos.push(bonus.join("\n"));
+    paragrafos.push(
+      conversa
+        ? `A Ficha de Planejamento e a agenda para marcar a sua conversa chegam por e-mail ${quando}.`
+        : `A Ficha de Planejamento chega por e-mail ${quando}.`,
+    );
   }
   paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
   paragrafos.push("Até 11/01,\nPixel");
@@ -179,9 +194,10 @@ export async function enviarBoasVindas(
     return { status: "erro", motivo: `kv_get: ${err instanceof Error ? err.message : String(err)}` };
   }
 
-  const onda = ondaDaCompra(horaDaCompra(payload, recebidoMs));
+  const compraMs = horaDaCompra(payload, recebidoMs);
+  const onda = ondaDaCompra(compraMs);
   const conversa = onda === 1 && env.BOAS_VINDAS_SEM_CONVERSA !== "1";
-  const msg = montarMensagem(comprador.primeiroNome, onda, conversa);
+  const msg = montarMensagem(comprador.primeiroNome, onda, conversa, compraMs);
   const remetente = env.BOAS_VINDAS_SENDER_EMAIL
     ? { ...REMETENTE_PADRAO, email: env.BOAS_VINDAS_SENDER_EMAIL }
     : REMETENTE_PADRAO;

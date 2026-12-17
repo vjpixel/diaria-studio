@@ -125,9 +125,20 @@ describe("boas-vindas da turma: regras puras", () => {
     assert.ok(!/bônus|conversa individual|sessão individual/i.test(m2.texto));
     assert.ok(m2.texto.includes(GRUPO_TURMA_URL) && m2.texto.includes("11/01") && m2.texto.includes("19h às 21h"));
     const m1 = montarMensagem("Maria", 1, true);
-    assert.ok(m1.texto.includes("conversa individual") && m1.texto.includes("17/01 e 21/01") && m1.texto.includes("exercício de planejamento"));
+    assert.ok(m1.texto.includes("conversa individual") && m1.texto.includes("17/01 e 21/01") && m1.texto.includes("Ficha de Planejamento"));
     const m1sem = montarMensagem("Maria", 1, false);
     assert.ok(!m1sem.texto.includes("conversa individual") && m1sem.texto.includes("17/01 e 21/01"));
+  });
+
+  it("a Ficha e a agenda chegam no domingo, 20/12, para compra antes dele; em breve, depois", () => {
+    const antes = montarMensagem("Maria", 1, true, Date.UTC(2026, 11, 18, 22, 0)).texto;
+    assert.ok(antes.includes("A Ficha de Planejamento e a agenda para marcar a sua conversa chegam por e-mail no domingo, 20/12."));
+    const domingo = montarMensagem("Maria", 1, true, Date.UTC(2026, 11, 20, 15, 0)).texto;
+    assert.ok(domingo.includes("chegam por e-mail em breve.") && !domingo.includes("domingo"));
+    const semConversa = montarMensagem("Maria", 1, false, Date.UTC(2026, 11, 18, 22, 0)).texto;
+    assert.ok(semConversa.includes("A Ficha de Planejamento chega por e-mail no domingo, 20/12.") && !semConversa.includes("agenda"));
+    assert.ok(antes.includes("área de membros chega num e-mail separado"));
+    assert.ok(!/PDF/.test(antes));
   });
 
   it("escapa o nome no HTML", () => {
@@ -180,7 +191,7 @@ describe("boas-vindas da turma: webhook", () => {
     const kv = makeTrackedKv({}, { listPageSize: 1 });
     await worker.fetch(webhook(payload()), envWith(kv, { BOAS_VINDAS_SEM_CONVERSA: "1" }));
     const texto = String(chamadas[0]!.body.textContent);
-    assert.ok(texto.includes("exercício de planejamento"));
+    assert.ok(texto.includes("Ficha de Planejamento"));
     assert.ok(!texto.includes("conversa individual"));
   });
 
