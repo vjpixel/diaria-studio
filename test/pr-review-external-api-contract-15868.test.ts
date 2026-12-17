@@ -125,9 +125,9 @@ describe("rubrico inline das rodadas cita a regra de contrato de API externa (#1
     const consolidated = section(".claude/skills/diaria-overnight/SKILL.md", "rodar **UM** code-review pesado", "Saídas explícitas");
     // Casa a frase nova: o trecho já citava `adhoc-opus-medium` antes, na
     // instrumentação de tokens, e um `.*adhoc-opus-medium` passaria sem ela.
-    assert.match(consolidated, /Contrato de API externa \(#15868\)[^.]*inclusive quando o dispatch cai no fallback/);
+    assert.match(consolidated, /Contrato de API externa \(#15868\).{0,120}inclusive quando o dispatch cai no fallback/);
     const foreign = section(".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "3. **CI genuína**");
-    assert.match(foreign, /Contrato de API externa \(#15868\)[^.]*também no fallback/);
+    assert.match(foreign, /Contrato de API externa \(#15868\).{0,120}também no fallback/);
   });
 
   it("o self-review leva a gravidade, não só a pergunta", () => {
