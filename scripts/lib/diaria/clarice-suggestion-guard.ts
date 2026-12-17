@@ -271,11 +271,32 @@ export function classifyClariceNoise(from: string, to: string, text?: string): C
  */
 export type ClariceMeaningReason = "identifier_swap" | "degree_change";
 
+/** Remoção de marcação markdown (#15859). */
+export type ClariceMarkupReason = "markup_removal";
+
+/**
+ * Remoção de marcação markdown (#15859): o `**` das seções `d{N}-cards` do
+ * `03-social.md` é o trecho destacado de cada card do carrossel (#12094); a
+ * Clarice sugere "Remover formatação em negrito" (`"**"` → `""`) e aplicar
+ * quebra o card. Recusa quando a única mudança é `to` ter menos marcadores de negrito (`**`,
+ * `__`) ou tachado (`~~`) que `from`. Aplica a qualquer seção: texto final
+ * da edição não depende de a Clarice tirar markup.
+ */
+export function classifyClariceMarkupRemoval(from: string, to: string): ClariceMarkupReason | null {
+  const markers = ["**", "__", "~~"];
+  if (!markers.some((m) => from.split(m).length > to.split(m).length)) return null;
+  // Sugestão mista (#15859): se o texto muda além da marcação (`**afim** de`
+  // → `a fim de`), a correção real não se perde; só descarta quando tirar os
+  // marcadores é a mudança inteira.
+  const strip = (x: string) => markers.reduce((acc, m) => acc.split(m).join(""), x);
+  return strip(from) === strip(to) ? "markup_removal" : null;
+}
+
 export interface FilteredClariceSuggestions<T> {
   kept: T[];
   dropped: Array<{
     suggestion: T;
-    reason: ClariceNoiseReason | ClariceMeaningReason | "invalid_shape" | "fact_check_protected";
+    reason: ClariceNoiseReason | ClariceMeaningReason | ClariceMarkupReason | "invalid_shape" | "fact_check_protected";
   }>;
 }
 
@@ -497,7 +518,8 @@ function touchesCorrectedFact(from: string, to: string, corrected: string): bool
  * `touchesCorrectedFact`, #12362) e remoções de verbos condicionais. Em todo
  * fluxo, recusa também a mudança de sentido (`classifyClariceMeaningChange`,
  * #13052): identificador de produto/modelo trocado e comparativo virando
- * superlativo.
+ * superlativo. Recusa ainda a remoção pura de marcação markdown (`**`/`__`/
+ * `~~`, `classifyClariceMarkupRemoval`, #15859).
  */
 export function filterClariceSuggestions<T>(
   suggestions: T[],
@@ -523,7 +545,9 @@ export function filterClariceSuggestions<T>(
     );
     const reason = protectedChange
       ? "fact_check_protected"
-      : classifyClariceNoise(o.from, o.to) ?? classifyClariceMeaningChange(o.from, o.to);
+      : classifyClariceNoise(o.from, o.to) ??
+        classifyClariceMeaningChange(o.from, o.to) ??
+        classifyClariceMarkupRemoval(o.from, o.to);
     if (reason) dropped.push({ suggestion: s, reason });
     else kept.push(s);
   }

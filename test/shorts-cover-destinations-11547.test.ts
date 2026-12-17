@@ -136,13 +136,44 @@ describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", (
       { start_offset: String(big.length), end_offset: String(big.length) },
       { success: true },
       { status: { video_status: "ready" } },
-      { data: [] },
+      { data: [AUTO] },
       { success: true },
       { data: [{ id: "cover2", is_preferred: true }] },
     ]);
     const out = await publishFacebookReel(deps, page, "v25.0", big, "legenda", null, JPEG);
     assert.match(calls[5].url, /\/v2\/thumbnails$/);
     assert.equal(out.entry.cover?.ok, true);
+  });
+
+  // Formato do POST: Graph API `POST /{video-id}/thumbnails` devolve só { "success": true } (lição #15759/#15868, sem `id`).
+  it("#15866: leitura anterior vazia + POST {success:true} + 'nova preferida' → NÃO confirma (pode ser a automática tardia), 1 POST", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [] }, { success: true }, { data: [{ id: "auto-late", is_preferred: true }] }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, false);
+    assert.match(out.entry.cover?.error ?? "", /capa não confirmada/);
+    assert.equal(calls.filter(isThumbPost).length, 1, "não repete o POST");
+    assert.equal(out.entry.id, "v1");
+  });
+
+  it("#15866: leitura anterior só com não-preferidas também não confirma", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [{ id: "a", is_preferred: false }] }, { success: true }, { data: [{ id: "n", is_preferred: true }] }]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, false);
+    assert.equal(calls.filter(isThumbPost).length, 1);
+  });
+
+  it("#15866: GET de /thumbnails pede limit=100", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { success: true }, { data: [{ id: "n", is_preferred: true }] }]);
+    await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.match(calls[4].url, /limit=100/);
+  });
+
+  it("#15866: POST success:true e as 3 releituras falham por transporte → não repete o POST", async () => {
+    const { deps, calls } = fakeGraph([...READY, { data: [AUTO] }, { success: true }, new Error("ECONNRESET"), new Error("ECONNRESET"), new Error("ECONNRESET")]);
+    const out = await publishFacebookReel(deps, page, "v25.0", mp4(60), "legenda", null, JPEG);
+    assert.equal(out.entry.cover?.ok, false);
+    assert.match(out.entry.cover?.error ?? "", /aceito \(success:true\).*não repete o POST/);
+    assert.equal(calls.filter(isThumbPost).length, 1);
   });
 
   it("resposta com id também serve, mas só vale a preferida com esse id", async () => {
