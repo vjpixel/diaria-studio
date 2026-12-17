@@ -92,7 +92,7 @@ describe("#12947: respostas à Clarice News no §0-replies", () => {
     const inPath = join(dir, "captured.json");
     writeFileSync(inPath, JSON.stringify([unsubscribe]));
     const res = spawnSync(process.execPath, ["--import", "tsx", "scripts/filter-subscriber-replies.ts", "--in", inPath], {
-      encoding: "utf8",
+      encoding: "utf8", env: { ...process.env, KIT_API_KEY: "" },
     });
     assert.equal(res.status, 0, res.stderr);
     const out = JSON.parse(res.stdout);

@@ -303,6 +303,7 @@ describe("#14576 — links do e-mail de entrega levam o token", () => {
         { id: 1, email_address: "x@y.z", state: "active", fields: { apoio_nivel: "mantenedor", [APOIO_GATE_TOKEN_KIT_FIELD]: "tok" } },
       ],
       listTagSubscriberEmails: async () => ["x@y.z"],
+      checkGuideInKv: async () => ({ ok: true, missing: [] }),
       now: () => new Date("2026-12-02T12:00:00.000Z"),
       log: (m) => logs.push(m),
       out: () => {},

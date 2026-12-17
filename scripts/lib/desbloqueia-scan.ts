@@ -449,8 +449,11 @@ export function classifyDesbloqueioCandidate(input: DesbloqueioIssueInput): Desb
   let status = decideStatus({ decision, executionBlock, adiamentoSuprime, escopo, input });
   let jaRoteadaDesdeDecisao =
     status === "ja-destravada" && decision !== null && roteadaDesdeDecisao(input.comments, decision, track);
+  // #15898 — `acao-adiada` ativo e posterior à decisão vence `ja-destravada`
+  // roteada ou não (e com qualquer track no último `route-issue`): o cooldown
+  // vale mesmo quando o track atual difere do citado pelo route-issue.
   if (
-    jaRoteadaDesdeDecisao &&
+    status === "ja-destravada" &&
     adiamentoSuprime &&
     acaoAdiada !== null &&
     decision !== null &&

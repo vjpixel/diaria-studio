@@ -39,6 +39,7 @@ export const INTAKE_INPUT_FILES = [
   "captured-newsletter-articles.json",
   "newsletter-unscored.enrich.json",
   "newsletter-fetch-failures.json",
+  "newsletter-resolved-titles.json", // #15913
 ] as const;
 
 export interface ReviewedEntry { url: string; title: string; destination: string }
