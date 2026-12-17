@@ -237,11 +237,11 @@ describe("#14545 — gate do Manual de Bolso no Worker da Retrospectiva", () => 
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), PDF);
   });
 
-  it("#14596: binário com bytes não-UTF-8 (PDF real) sai byte a byte; chave ausente = 404; binário que não é PDF = 500", async () => {
+  it("#14596: binário com bytes não-UTF-8 (PDF real) sai byte a byte; chave ausente = redireciona para a página (#15910); binário que não é PDF = 500", async () => {
     const real = new Uint8Array([...Buffer.from("%PDF-1.7\n"), 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28]);
     const res = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdfBytes: real }));
     assert.deepEqual(new Uint8Array(await res.arrayBuffer()), real);
-    assert.equal((await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdf: null }))).status, 404);
+    assert.equal((await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdf: null }))).status, 302);
     const lixo = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdfBytes: new Uint8Array([1, 2, 3, 4, 5, 6]) }));
     assert.equal(lixo.status, 500);
   });
@@ -947,5 +947,76 @@ describe("#14647 — --push confere campo apoio_token e tokens da tag antes do r
   it("checkGateTokensReady é pura e normaliza e-mail", () => {
     assert.deepEqual(checkGateTokensReady(OK_SUBS, [" ANA@X.COM "], "SYNC"), { ok: true });
     assert.equal(checkGateTokensReady(OK_SUBS, ["zeca@x.com"], "SYNC").ok, false);
+  });
+});
+
+describe("#15910 — Manual de Bolso só com link (sem PDF no KV)", () => {
+  it("Worker: sem a chave :pdf, a página não ganha o link 'Baixar o guia em PDF'", async () => {
+    const res = await get(`/manual-de-bolso/2612?email=${CONSELHO}`, env({ pdf: null }));
+    const body = await res.text();
+    assert.equal(res.status, 200);
+    assert.match(body, /MARCADOR-DO-GUIA-PAGO/);
+    assert.doesNotMatch(body, /Baixar o guia em PDF/);
+    assert.doesNotMatch(body, /manual-de-bolso-pdf/);
+  });
+
+  it("Worker: com a chave :pdf o link segue injetado (regressão do modo antigo)", async () => {
+    const body = await (await get(`/manual-de-bolso/2612?email=${CONSELHO}`)).text();
+    assert.match(body, /Baixar o guia em PDF/);
+  });
+
+  it("Worker: leitura da chave :pdf que falha não injeta link quebrado, e a página abre", async () => {
+    const base = env();
+    const e = {
+      ...base,
+      ARTICLES: {
+        async get(k: string, type?: string) {
+          if (k.endsWith(":pdf")) throw new Error("KV fora do ar");
+          return (base.ARTICLES as unknown as { get(k: string, t?: string): Promise<unknown> }).get(k, type);
+        },
+      },
+    } as unknown as Env;
+    const res = await get(`/manual-de-bolso/2612?email=${CONSELHO}`, e);
+    assert.equal(res.status, 200);
+    assert.doesNotMatch(await res.text(), /Baixar o guia em PDF/);
+  });
+
+  it("Worker: /AAMM.pdf sem a chave redireciona para a página, com a credencial; sem gate não redireciona", async () => {
+    const res = await get(`/manual-de-bolso/2612.pdf?email=${CONSELHO}`, env({ pdf: null }));
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("Location"), `/manual-de-bolso/2612?email=${CONSELHO}`);
+    const semGate = await get(`/manual-de-bolso/2612.pdf?email=${CLUBE}`, env({ pdf: null }));
+    assert.notEqual(semGate.status, 302);
+  });
+
+  it("pickManualDeBolsoFiles --sem-pdf: não exige nem devolve PDF", () => {
+    assert.deepEqual(pickManualDeBolsoFiles(["guia.html", "guia.md"], { semPdf: true }), { html: "guia.html", pdf: null });
+    assert.deepEqual(pickManualDeBolsoFiles(["guia.html", "x.pdf"], { semPdf: true }), { html: "guia.html", pdf: null });
+    assert.throws(() => pickManualDeBolsoFiles(["guia.html"]), /\.pdf/);
+    assert.throws(() => pickManualDeBolsoFiles(["a.html", "b.html"], { semPdf: true }), ManualDeBolsoInputError);
+  });
+
+  it("planManualDeBolsoUpload com pdf null: só a chave do HTML", () => {
+    const ups = planManualDeBolsoUpload("2612", GUIA, null);
+    assert.deepEqual(ups.map((u) => u.key), ["manual-de-bolso:2612"]);
+    assert.throws(() => planManualDeBolsoUpload("2612", "<p>x</p>", null), /<\/body>/);
+  });
+
+  it("--push --sem-pdf: grava e relê só o HTML, nunca a chave :pdf", async () => {
+    const t = kvDeps({ files: ["guia.html"] });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--push", "--sem-pdf"], t.deps), 0);
+    assert.deepEqual(t.calls, ["env", "upload manual-de-bolso:2612", "read manual-de-bolso:2612"]);
+    assert.equal(JSON.parse(t.outs[0]).pdf_url, null);
+  });
+
+  it("--sem-pdf com --pdf-binario é entrada inválida (2)", async () => {
+    const t = kvDeps({ files: ["guia.html"] });
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--dir", DIR, "--sem-pdf", "--pdf-binario"], t.deps), 2);
+  });
+
+  it("--check --sem-pdf: só o HTML basta; sem a flag a falta do PDF segue sendo 1", async () => {
+    const kv = new Map([["manual-de-bolso:2612", "x"]]);
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--check", "--sem-pdf"], kvDeps({ kv }).deps), 0);
+    assert.equal(await runPublishManualDeBolso(["--aamm", "2612", "--check"], kvDeps({ kv }).deps), 1);
   });
 });
