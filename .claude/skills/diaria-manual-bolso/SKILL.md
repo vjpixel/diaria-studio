@@ -255,6 +255,11 @@ Link mágico (#14576): o publisher reescreve todo link do corpo para
 `apoio-gate-tokens.ts --push` antes dele preenche esse campo para quem entrou
 no nível desde o último mês; sem ele, o link sai com o token vazio e cai no form.
 
+Trava do guia (#15907): o `--push` lê o KV e recusa (exit 2) criar o rascunho se
+`manual-de-bolso:{AAMM}` ou `:pdf` faltarem, com o Passo 5.2 como saída; mês só
+com link (#15910) leva `--sem-pdf` também aqui e confere só o HTML. Vale para os
+dois públicos (guia e Hora Prática), que levam à mesma página.
+
 O publisher resolve a tag por nome (nunca cria), recusa tag vazia, cria
 **rascunho** `public: false` e relê o `subscriber_filter` (audiência não
 confirmada = exit 1, conferir no painel antes de qualquer envio). Rascunho já
