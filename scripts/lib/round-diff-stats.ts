@@ -161,6 +161,32 @@ export function parseRoundDiffStatsEvents(entries: readonly unknown[]): RoundDif
 }
 
 /**
+ * #15940: medição repetida da mesma rodada SUBSTITUI a anterior. O run-log é
+ * append-only e replicado entre máquinas (mesma razão do #10422), então a
+ * linha velha não é apagada: o leitor fica só com a mais recente por rodada
+ * (`sessionKind` + `base`; base curta ou completa casam por prefixo). Ordem
+ * de saída = ordem do 1º aparecimento da rodada.
+ */
+export function dedupeRoundDiffStatsByRound(records: readonly RoundDiffStatsRecord[]): RoundDiffStatsRecord[] {
+  const sameBase = (a: string, b: string) => {
+    const x = a.toLowerCase();
+    const y = b.toLowerCase();
+    return x.startsWith(y) || y.startsWith(x);
+  };
+  const out: RoundDiffStatsRecord[] = [];
+  for (const r of records) {
+    const i = out.findIndex((o) => o.sessionKind === r.sessionKind && sameBase(o.base, r.base));
+    if (i === -1) {
+      out.push(r);
+      continue;
+    }
+    const prev = Date.parse(out[i].capturedAt);
+    if (!Number.isFinite(prev) || Date.parse(r.capturedAt) >= prev) out[i] = r;
+  }
+  return out;
+}
+
+/**
  * Eventos `round_diff_stats` já persistidos e sabidamente inválidos (#10422).
  * `data/run-log.jsonl` é append-only e vive replicado entre máquinas via
  * OneDrive — editar à mão uma linha numa máquina não corrige as outras e

@@ -34,6 +34,16 @@
  * os atribui à rodada. Lista vazia (`--own-shas ""`) é recusada sem persistir
  * evento (#15893). Sem a flag, mantém o diff `base..head` de sempre.
  *
+ * `--plan data/overnight/AAMMDDx/plan.json` ou `--prs 12,34` (#15940) derivam
+ * os SHAs próprios sozinhos: `mergeCommit` da PR, ou o commit `trem(#6300)` de
+ * `base..head` que cita o número (PR do trem fica fechada sem `mergeCommit`).
+ * `--plan` mede as PRs do estúdio com `timeline.merged`. PR sem SHA resolvido
+ * recusa (exit 1, nada persistido). Soma-se a `--own-shas` explícito.
+ *
+ * Medição repetida da mesma rodada (mesmo `--session-kind` + `--base`) substitui
+ * a anterior: o run-log segue append-only, o `round-diff-stats-report` fica com
+ * a mais recente por rodada (#15940).
+ *
  * `--dry-run` calcula e imprime, mas NÃO grava no run-log.
  *
  * Falha ALTA (exit 1) se `--base`/`--session-kind` faltarem ou o `git diff`
@@ -55,6 +65,8 @@ import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { checkIsAncestor, getDiffLineStats, getOwnCommitsDiffStats } from "./lib/diff-line-stats.ts";
 import { logEvent } from "./lib/run-log.ts";
+import { readPlanJson } from "./lib/plan-safe-backup.ts";
+import { deriveOwnShas, mergedStudioPrsFromPlan, parsePrList } from "./lib/round-own-shas.ts";
 import {
   buildRoundDiffStatsRecord,
   buildRoundDiffStatsRunLogEvent,
@@ -99,6 +111,35 @@ export function resolveDefaultHead(cwd: string): { head: string; error?: string 
   return { head: "HEAD" };
 }
 
+/** `--plan plan.json` (PRs com timeline.merged) ou `--prs 1,2,3`; exatamente um dos dois. */
+export function resolvePrsFromArgs(
+  planPath: string,
+  prsRaw: string | null,
+): { prs: number[] } | { error: string } {
+  if (planPath && prsRaw !== null) return { error: "--plan e --prs são exclusivos" };
+  let prs: number[];
+  if (prsRaw !== null) {
+    const parsed = parsePrList(prsRaw);
+    if (!parsed) return { error: `--prs inválido: '${prsRaw}' (esperado: números de PR separados por vírgula)` };
+    prs = parsed;
+  } else {
+    const read = readPlanJson(resolve(planPath));
+    if (read.status !== "ok") return { error: read.message };
+    prs = mergedStudioPrsFromPlan(read.plan);
+  }
+  if (prs.length === 0) {
+    return { error: "nenhuma PR para medir (plano sem timeline.merged / --prs vazio); rodada sem merge pula a medição" };
+  }
+  return { prs };
+}
+
+/** `mergeCommit.oid` da PR, ou `null` (PR fechada pelo trem, não mergeada ou `gh` indisponível). */
+function mergeCommitOfPr(pr: number, cwd: string): string | null {
+  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "mergeCommit", "-q", ".mergeCommit.oid"], { cwd, encoding: "utf8" });
+  const oid = r.status === 0 ? (r.stdout ?? "").trim() : "";
+  return /^[0-9a-f]{40}$/.test(oid) ? oid : null;
+}
+
 async function main(): Promise<number | void> {
   const argv = process.argv.slice(2);
   const base = getArg(argv, "base");
@@ -109,10 +150,23 @@ async function main(): Promise<number | void> {
   const ownShasGiven = argv.some((a) => a === "--own-shas" || a.startsWith("--own-shas="));
   const ownShasArg = getArg(argv, "own-shas");
   const ownShas = ownShasArg.split(",").map((x) => x.trim()).filter(Boolean);
+  const planPath = getArg(argv, "plan");
+  const prsGiven = argv.some((a) => a === "--prs" || a.startsWith("--prs="));
+  const prsArg = getArg(argv, "prs");
+  const derive = Boolean(planPath) || prsGiven;
 
   if (ownShasGiven && ownShas.length === 0) {
     console.error(`${LOG_PREFIX} --own-shas veio vazio: informe ao menos um SHA; nada persistido.`);
     return 1;
+  }
+  let derivePrs: number[] = [];
+  if (derive) {
+    const prs = resolvePrsFromArgs(planPath, prsGiven ? prsArg : null);
+    if ("error" in prs) {
+      console.error(`${LOG_PREFIX} ${prs.error}; nada persistido.`);
+      return 1;
+    }
+    derivePrs = prs.prs;
   }
 
   if (!base || !sessionKind) {
@@ -153,12 +207,31 @@ async function main(): Promise<number | void> {
     return 1;
   }
 
+  const allOwn = [...ownShas];
+  if (derive) {
+    const derived = deriveOwnShas({
+      prs: derivePrs,
+      mergeCommitOf: (pr) => mergeCommitOfPr(pr, cwd),
+      logLines: spawnSync("git", ["log", `${base}..${head}`, "--format=%H %s"], { cwd, encoding: "utf8" }).stdout ?? "",
+    });
+    if (derived.unresolved.length > 0) {
+      console.error(
+        `${LOG_PREFIX} recusado, nada persistido: sem mergeCommit nem commit trem(#6300) em ${base}..${head} para a(s) PR(s) ` +
+          `${derived.unresolved.map((n) => `#${n}`).join(", ")}; a medição sairia incompleta. ` +
+          `Confira se a PR mergeou e se --base/--head cobrem o merge, ou passe --own-shas explícito.`,
+      );
+      return 1;
+    }
+    for (const sha of derived.shas) if (!allOwn.includes(sha)) allOwn.push(sha);
+    console.log(`${LOG_PREFIX} SHAs próprios derivados de ${derivePrs.map((n) => `#${n}`).join(", ")}: ${derived.shas.join(", ")}`);
+  }
+
   let stats;
   try {
     stats =
-      !ownShasGiven
+      !ownShasGiven && !derive
         ? getDiffLineStats(base, head, { cwd })
-        : getOwnCommitsDiffStats(ownShas, { cwd });
+        : getOwnCommitsDiffStats(allOwn, { cwd });
   } catch (e) {
     console.error(`${LOG_PREFIX} ${(e as Error).message}`);
     return 1;
