@@ -75,6 +75,33 @@ function promptText(path: string): string {
   return raw.slice(start, end).replace(/\s+/g, " ");
 }
 
+// #15909: nas rodadas, quem revisa é o coordenador, que despacha o
+// pr-review-toolkit:code-reviewer com prompt próprio. Cada ponto de dispatch
+// (e o self-review do implementador) tem que mandar copiar o parágrafo do
+// dev-revisor, e o título que eles citam tem que existir lá.
+const CITED_HEADING = "Contrato de API externa (#15868)";
+const DISPATCH_SITES: Array<[string, string, number]> = [
+  ["develop: fleet pré-merge e Fase 1.5", ".claude/skills/diaria-develop/SKILL.md", 2],
+  ["overnight: PR alheia e review consolidado", ".claude/skills/diaria-overnight/SKILL.md", 2],
+  ["continuo: review consolidado", ".claude/skills/diaria-continuo/SKILL.md", 1],
+  ["self-review do implementador", "context/overnight-dispatch-rules.md", 1],
+];
+
+describe("rubrico inline das rodadas cita a regra de contrato de API externa (#15909)", () => {
+  it("o título citado existe no dev-revisor", () => {
+    const agent = readFileSync(join(ROOT, ".claude/agents/dev-revisor.md"), "utf8");
+    assert.ok(agent.includes(`**${CITED_HEADING}.**`));
+  });
+
+  for (const [name, path, min] of DISPATCH_SITES) {
+    it(`${name} manda levar o parágrafo ao revisor (${min}x)`, () => {
+      const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
+      const cites = text.split(`**${CITED_HEADING}** de \`.claude/agents/dev-revisor.md\``).length - 1;
+      assert.ok(cites >= min, `${path}: ${cites} citação(ões), esperado ${min}`);
+    });
+  }
+});
+
 describe("rubrico de contrato de API externa nos prompts em português (#15868)", () => {
   for (const [name, path] of PT_PROMPTS) {
     const text = promptText(path);
