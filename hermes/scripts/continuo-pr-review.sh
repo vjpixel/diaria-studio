@@ -1307,7 +1307,8 @@ Procure, nesta ordem de prioridade:
 1. Bugs de correção (lógica errada, edge case quebrado, regressão de comportamento).
 2. Violações das regras do CLAUDE.md (ex: bugfix sem teste de regressão #633, edição não-cirúrgica #495).
 3. Falhas silenciosas (catch vazio, fallback que mascara erro).
-4. Simplificação/eficiência óbvia que não muda comportamento.
+4. Contrato de API externa (#15868): quando o diff depende do formato da resposta de uma API externa (Graph/Meta, YouTube, Kit, Brevo, Buffer, Cloudflare...), confira esse formato na documentação oficial ou numa resposta real registrada, nunca contra o próprio código nem contra as fixtures de teste. Campo que o código EXIGE (um throw ou caminho de falha quando ele falta) e que a documentação não garante é achado de confiança ALTA, no mínimo P1 quando o código é publicador ou envio. Aponte também fixture adicionada ou alterada neste diff cujo formato de resposta não cita fonte (link da documentação ou captura real), como P2.
+5. Simplificação/eficiência óbvia que não muda comportamento.
 
 Reporte TODOS os achados, incluindo baixa confiança — a filtragem por confiança/severidade é um passo separado, não seu trabalho aqui (mesma regra do #5304 já aplicada ao review automatizado deste repo). Tag cada achado com confiança (alta/média/baixa) e severidade (P0-P3).
 

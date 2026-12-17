@@ -108,6 +108,7 @@ Procure, nesta ordem de prioridade:
 2. Interações ENTRE mudanças do range (dois PRs que se pisam; fix supersedido; mesma constante alterada 2x de formas incompatíveis).
 3. Violações das regras do CLAUDE.md (ex: bugfix sem teste de regressão #633, edição não-cirúrgica #495, custo recorrente novo).
 4. Falhas silenciosas (catch vazio, fallback que mascara erro).
+5. Contrato de API externa (#15868): quando o diff depende do formato da resposta de uma API externa (Graph/Meta, YouTube, Kit, Brevo, Buffer, Cloudflare...), confira esse formato na documentação oficial ou numa resposta real registrada, nunca contra o próprio código nem contra as fixtures de teste. Campo que o código EXIGE (um throw ou caminho de falha quando ele falta) e que a documentação não garante é finding de confiança alta, no mínimo P1 quando o código é publicador ou envio.
 
 Para CADA finding com confiança alta ou média: crie uma issue via \`gh issue create\` com label de tipo (bug/enhancement) + prioridade P0-P3 justificada no corpo (regra do CLAUDE.md: nunca perguntar, sempre criar com prioridade), corpo citando arquivo:linha e o commit do range. Prefixe o título com [daily-review]. Antes de criar, cheque \`gh issue list --search\` para não duplicar issue aberta equivalente.
 
