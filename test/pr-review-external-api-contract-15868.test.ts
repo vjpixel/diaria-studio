@@ -86,7 +86,7 @@ const CITED_HEADING = "Contrato de API externa (#15868)";
 const DISPATCH_SITES: Array<[string, string, string, string]> = [
   ["develop: fleet pré-merge", ".claude/skills/diaria-develop/SKILL.md", "**REVIEW DE FLEET PRÉ-MERGE**", "Achados agregados"],
   ["develop: Fase 1.5", ".claude/skills/diaria-develop/SKILL.md", "Roda só se houve ≥1 merge e o diff", "Review falhou"],
-  ["overnight: PR alheia", ".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "não leem as regras do repo."],
+  ["overnight: PR alheia", ".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "3. **CI genuína**"],
   ["overnight: review consolidado", ".claude/skills/diaria-overnight/SKILL.md", "rodar **UM** code-review pesado", "Saídas explícitas"],
   ["continuo: review consolidado", ".claude/skills/diaria-continuo/SKILL.md", "**Reusa a Fase 1.5 de review consolidado**", "mesma cadência"],
   ["self-review do implementador", "context/overnight-dispatch-rules.md", "## 7. Self-review obrigatório", "Retornar: o número"],
@@ -123,13 +123,17 @@ describe("rubrico inline das rodadas cita a regra de contrato de API externa (#1
     const phase15 = section(".claude/skills/diaria-develop/SKILL.md", "Roda só se houve ≥1 merge e o diff", "Review falhou");
     assert.match(phase15, /\*\*Fallback obrigatório\*\*.*contrato de API externa/);
     const consolidated = section(".claude/skills/diaria-overnight/SKILL.md", "rodar **UM** code-review pesado", "Saídas explícitas");
-    assert.match(consolidated, /Contrato de API externa \(#15868\).*adhoc-opus-medium/);
+    // Casa a frase nova: o trecho já citava `adhoc-opus-medium` antes, na
+    // instrumentação de tokens, e um `.*adhoc-opus-medium` passaria sem ela.
+    assert.match(consolidated, /Contrato de API externa \(#15868\)[^.]*inclusive quando o dispatch cai no fallback/);
+    const foreign = section(".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "3. **CI genuína**");
+    assert.match(foreign, /Contrato de API externa \(#15868\)[^.]*também no fallback/);
   });
 
   it("o self-review leva a gravidade, não só a pergunta", () => {
     const text = section("context/overnight-dispatch-rules.md", "## 7. Self-review obrigatório", "Retornar: o número");
     assert.match(text, /confiança `alta`, no mínimo `P1` em publicador/);
-    assert.match(text, /`P2`/);
+    assert.match(text, /sem fonte, `P2`/);
   });
 });
 
