@@ -9,7 +9,7 @@
  *
  *  1. Fora dos trechos `data-bonus`, a página não cita "21/12" nem as
  *     "20 primeiras compras" (nada sobre os bônus escapa da marcação).
- *  2. Os bônus sem prazo (o guia "Como pedir bem à IA") continuam na página.
+ *  2. Os bônus sem prazo (o guia "As 6 partes de um bom prompt") continuam na página.
  *  3. O script, rodado com o relógio antes do prazo, não remove nada; depois
  *     do prazo, remove todos os trechos marcados; `?fim_bonus=1` simula o depois.
  */
@@ -63,7 +63,7 @@ describe("delegueclaude: bônus vencidos depois de 21/12 (fluxo-criativo#47)", (
   });
 
   it("os bônus sem prazo continuam na página", () => {
-    assert.match(semBonus(html), /guia "Como pedir bem à IA", em PDF/);
+    assert.match(semBonus(html), /guia "As 6 partes de um bom prompt", em PDF/);
     assert.match(semBonus(html), /A turma não tem limite de vagas\./);
   });
 
