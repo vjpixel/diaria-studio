@@ -1263,5 +1263,29 @@
       "https://openai.com/index/introducing-gpt-6-2-astra-sol"
     ],
     "editionTitle": "OpenAI lança GPT-6.2 e corta preço em 20%"
+  },
+  {
+    "date": "2026-12-11",
+    "editionSlug": "quanta-agua-o-chatgpt-gasta-por-pergunta",
+    "url": "https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta",
+    "matchedHeadlines": [
+      "Quanta água o ChatGPT gasta por pergunta?"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/how-much-water-and-electricity-does-ai-use"
+    ],
+    "editionTitle": "Quanta água o ChatGPT gasta por pergunta?"
+  },
+  {
+    "date": "2026-12-15",
+    "editionSlug": "skydive-o-chatgpt-agora-usa-seu-computador-por-voce",
+    "url": "https://diar.ia.br/p/skydive-o-chatgpt-agora-usa-seu-computador-por-voce",
+    "matchedHeadlines": [
+      "Skydive: o ChatGPT agora usa seu computador por você"
+    ],
+    "primarySourceUrls": [
+      "https://openai.com/index/meet-skydive/"
+    ],
+    "editionTitle": "Skydive: o ChatGPT agora usa seu computador por você"
   }
 ]
