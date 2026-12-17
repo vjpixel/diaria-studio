@@ -877,16 +877,20 @@ export const REVIEW_FLEET_HIGH = ["pr-review-toolkit:silent-failure-hunter"];
  * exigia um campo inexistente e as fixtures repetiam o mesmo contrato
  * inventado, então os testes passavam sem provar nada sobre a API real.
  * A regra vai em TODO effort (low/high/max e no fallback), junto do tagging de
- * confiança, e o texto é o mesmo do `dev-revisor.md` (teste de regressão em
- * `test/pr-review-external-api-contract-15868.test.ts` mantém os dois alinhados).
+ * confiança. A mesma regra mora, em português, no `dev-revisor.md` e nos
+ * prompts de `hermes/scripts/continuo-pr-review.sh` (o review que errou na
+ * #15759) e `opus-daily-diff-review.sh`; o teste de regressão em
+ * `test/pr-review-external-api-contract-15868.test.ts` confere os pontos
+ * essenciais (fonte oficial, alta confiança, P1 em publicador, fixture) nos quatro.
  */
 export const EXTERNAL_API_CONTRACT_RULE =
   "EXTERNAL API CONTRACT (#15868): when the diff depends on the shape of a response from an external API " +
   "(Graph/Meta, YouTube, Kit, Brevo, Buffer, Cloudflare...), check that shape against the official documentation or " +
   "against a real recorded response, never against the code itself or its test fixtures. A field the code REQUIRES " +
   "(a `throw` or failure path when it is missing) that the documentation does not guarantee is a HIGH-confidence " +
-  "finding, at least P1 when the code is a publisher or sender. Also flag any test fixture whose response shape cites " +
-  "no source (documentation link or captured response): a fixture written from the same assumption as the code proves nothing.";
+  "finding, at least P1 when the code is a publisher or sender. Also flag, as P2, any test fixture ADDED OR CHANGED in " +
+  "this diff whose response shape cites no source (documentation link or captured response): a fixture written from " +
+  "the same assumption as the code proves nothing. Include this rule verbatim in the prompt of every agent you dispatch.";
 
 export function buildReviewInstruction(prUrl, effort, warning = null) {
   const effortNote =

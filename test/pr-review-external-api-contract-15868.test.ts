@@ -39,13 +39,44 @@ describe("rubrico de contrato de API externa no hook (#15868)", () => {
   });
 });
 
-describe("rubrico de contrato de API externa no dev-revisor (#15868)", () => {
-  const agent = readFileSync(join(ROOT, ".claude/agents/dev-revisor.md"), "utf8");
+describe("fallback e repasse (#15868)", () => {
+  it("o fallback general-purpose também carrega a regra", () => {
+    const text = buildReviewInstruction(URL, "max");
+    assert.ok(text.indexOf(EXTERNAL_API_CONTRACT_RULE) > text.indexOf("fall back to `general-purpose`"));
+  });
 
-  it("o agent traz a mesma regra, em português", () => {
-    assert.match(agent, /Contrato de API externa \(#15868\)/);
-    assert.match(agent, /documentação oficial ou num registro/);
-    assert.match(agent, /confiança `alta`/);
-    assert.match(agent, /fixture/);
+  it("a regra manda repassar o texto aos agentes despachados e limita a fixture ao diff", () => {
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /verbatim in the prompt of every agent/);
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /ADDED OR CHANGED in this diff/);
+    assert.match(EXTERNAL_API_CONTRACT_RULE, /at least P1/);
+  });
+});
+
+// Os prompts em português: o do dev-revisor e os dois do hermes. O review do
+// contínuo é o que errou na #15759, então ele não pode ficar de fora.
+const PT_PROMPTS: Array<[string, string]> = [
+  ["dev-revisor", ".claude/agents/dev-revisor.md"],
+  ["continuo-pr-review", "hermes/scripts/continuo-pr-review.sh"],
+  ["opus-daily-diff-review", "hermes/scripts/opus-daily-diff-review.sh"],
+];
+
+describe("rubrico de contrato de API externa nos prompts em português (#15868)", () => {
+  for (const [name, path] of PT_PROMPTS) {
+    const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
+    it(`${name}: cita a issue, a fonte oficial, a confiança alta e P1 em publicador`, () => {
+      assert.match(text, /#15868/, name);
+      assert.match(text, /documentação oficial ou num[ao]? (registro|resposta real)/, name);
+      assert.match(text, /nunca contra o próprio código nem contra as fixtures/, name);
+      assert.match(text, /confiança (`alta`|ALTA|alta)/, name);
+      assert.match(text, /no mínimo `?P1`? quando o código é publicador ou envio/, name);
+    });
+  }
+
+  it("dev-revisor e review do contínuo limitam a fixture sem fonte ao diff, como P2", () => {
+    for (const path of [".claude/agents/dev-revisor.md", "hermes/scripts/continuo-pr-review.sh"]) {
+      const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
+      assert.match(text, /fixture[\s\S]{0,40}(ADICIONADA OU ALTERADA|adicionada ou alterada)/i, path);
+      assert.match(text, /P2/, path);
+    }
   });
 });

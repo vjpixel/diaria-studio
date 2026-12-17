@@ -35,10 +35,10 @@ Cloudflare...), confira esse formato na documentação oficial ou num registro
 real de resposta, nunca contra o próprio código nem contra as fixtures de
 teste. Campo que o código EXIGE (um `throw` ou caminho de falha quando ele
 falta) e que a documentação não garante é finding de confiança `alta`, no
-mínimo `P1` quando o código é publicador ou envio. Aponte também fixture de
-teste cujo formato de resposta não cita fonte (link da documentação ou captura
-real): uma fixture escrita a partir da mesma suposição do código não prova
-nada. Caso de origem: a PR #15759 exigia `id` na resposta de
+mínimo `P1` quando o código é publicador ou envio. Aponte também, como `P2`, fixture
+de teste ADICIONADA OU ALTERADA no diff cujo formato de resposta não cita fonte
+(link da documentação ou captura real): uma fixture escrita a partir da mesma
+suposição do código não prova nada. Caso de origem: a PR #15759 exigia `id` na resposta de
 `POST /{video-id}/thumbnails`, que devolve só `{ "success": true }`.
 
 `effort: medium` (#9081, #9530): o effort de revisor herdado do coordenador
