@@ -7,7 +7,7 @@
  * - reenvio do mesmo webhook não manda de novo;
  * - outro produto, reembolso e chargeback não mandam;
  * - 1ª onda (até 21/12, 23h59 de Brasília) leva os bônus; depois, sem eles;
- * - a conversa individual vai só para as 20 primeiras compras da 1ª onda;
+ * - BOAS_VINDAS_SEM_CONVERSA=1 tira a conversa individual do texto;
  * - falha da Brevo devolve 502 (a Hotmart reenvia) e não grava a marca;
  * - sem BREVO_API_KEY a venda é gravada, o e-mail não sai e o webhook dá 200.
  * Nenhum teste toca a rede: `fetch` é substituído.
@@ -176,14 +176,9 @@ describe("boas-vindas da turma: webhook", () => {
     assert.ok(!/bônus/i.test(String(chamadas[0]!.body.textContent)));
   });
 
-  it("a 21ª compra da 1ª onda não recebe a conversa individual", async () => {
-    const seed: Record<string, string> = {};
-    const kv = makeTrackedKv(seed, { listPageSize: 7 });
-    for (let i = 0; i < 20; i++) {
-      await kv.put(`${BOAS_VINDAS_KV_PREFIX}HPOLD${i}`, "{}", { metadata: { onda: 1, posicao: i + 1, enviado_em: "x" } });
-    }
-    await kv.put(`${BOAS_VINDAS_KV_PREFIX}HPONDA2`, "{}", { metadata: { onda: 2, posicao: null, enviado_em: "x" } });
-    await worker.fetch(webhook(payload({ transacao: "HP21" })), envWith(kv));
+  it("com BOAS_VINDAS_SEM_CONVERSA=1 a 1ª onda sai sem a conversa individual", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    await worker.fetch(webhook(payload()), envWith(kv, { BOAS_VINDAS_SEM_CONVERSA: "1" }));
     const texto = String(chamadas[0]!.body.textContent);
     assert.ok(texto.includes("exercício de planejamento"));
     assert.ok(!texto.includes("conversa individual"));

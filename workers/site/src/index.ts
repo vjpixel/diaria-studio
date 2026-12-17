@@ -229,6 +229,8 @@ export interface Env {
   BREVO_API_KEY?: string;
   /** Opcional: remetente do e-mail de boas-vindas (padrão pixel@diar.ia.br). */
   BOAS_VINDAS_SENDER_EMAIL?: string;
+  /** "1" tira a conversa individual do e-mail da 1ª onda (vagas esgotadas). */
+  BOAS_VINDAS_SEM_CONVERSA?: string;
   /** Quiz "Qual seu nível no uso de chatbots de IA?": token da leitura
    *  `GET /quiz/nivel-ia/resultados` (cabeçalho `Authorization: Bearer
    *  ...`). Provisionado com `wrangler secret put QUIZ_RESULTADOS_TOKEN --name

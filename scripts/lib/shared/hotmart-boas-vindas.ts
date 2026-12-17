@@ -21,12 +21,11 @@
  *   sai na nova tentativa.
  * - 1ª onda: compra aprovada até 21/12/2026, às 23h59 de Brasília, leva o
  *   texto com os bônus. Depois disso, o texto sem eles.
- * - Conversa individual: só para as 20 primeiras compras da 1ª onda, contadas
- *   pelas marcas de envio da 1ª onda no KV (a listagem do KV pode atrasar até
- *   ~1 minuto, então duas compras no mesmo minuto perto da 20ª podem passar
- *   do limite por uma).
+ * - Conversa individual: entra no texto da 1ª onda até o editor desligar à
+ *   mão, com a variável `BOAS_VINDAS_SEM_CONVERSA=1` no Worker (decisão do
+ *   usuário em 17/12/2026: ele mesmo desliga quando as 20 vagas acabarem).
  *
- * Nada pessoal é gravado: a marca leva só onda, posição e data. O e-mail do
+ * Nada pessoal é gravado: a marca leva só onda, conversa e data. O e-mail do
  * comprador sai do payload direto para a Brevo e não vai para log nem KV.
  */
 
@@ -35,7 +34,6 @@ export const BOAS_VINDAS_KV_PREFIX = "hotmart:boas-vindas:";
 export const BOAS_VINDAS_TTL_SECONDS = 400 * 24 * 60 * 60;
 /** 21/12/2026 às 23h59min59s em Brasília (UTC-3). */
 export const FIM_BONUS_MS = Date.UTC(2026, 11, 22, 2, 59, 59, 999);
-export const VAGAS_CONVERSA_INDIVIDUAL = 20;
 export const GRUPO_TURMA_URL = "https://chat.whatsapp.com/JtvTzBm6u9d2OktYWVyJwS";
 export const REMETENTE_PADRAO = { email: "pixel@diar.ia.br", name: "Pixel" };
 
@@ -45,6 +43,8 @@ export interface BoasVindasEnv {
   BREVO_API_KEY?: string;
   /** Opcional: troca o remetente padrão (pixel@diar.ia.br). */
   BOAS_VINDAS_SENDER_EMAIL?: string;
+  /** "1" tira a conversa individual do texto da 1ª onda (vagas esgotadas). */
+  BOAS_VINDAS_SEM_CONVERSA?: string;
 }
 
 export interface Comprador {
@@ -54,7 +54,7 @@ export interface Comprador {
 
 export interface Marca {
   onda: 1 | 2;
-  posicao: number | null;
+  conversa: boolean;
   enviado_em: string;
 }
 
@@ -155,18 +155,6 @@ export function marcaKey(transacao: string): string {
   return `${BOAS_VINDAS_KV_PREFIX}${transacao}`;
 }
 
-/** Quantas marcas da 1ª onda já existem (para o limite da conversa individual). */
-export async function contarPrimeiraOnda(kv: KVNamespace): Promise<number> {
-  let total = 0;
-  let cursor: string | undefined;
-  do {
-    const page = await kv.list<Marca>({ prefix: BOAS_VINDAS_KV_PREFIX, ...(cursor ? { cursor } : {}) });
-    for (const k of page.keys) if (k.metadata?.onda === 1) total++;
-    cursor = page.list_complete ? undefined : (page as { cursor?: string }).cursor;
-  } while (cursor);
-  return total;
-}
-
 /**
  * Manda o e-mail de boas-vindas, se for compra aprovada da turma e ainda não
  * tiver saído para esta transação. `transacao` vem do registro da venda.
@@ -192,15 +180,7 @@ export async function enviarBoasVindas(
   }
 
   const onda = ondaDaCompra(horaDaCompra(payload, recebidoMs));
-  let posicao: number | null = null;
-  if (onda === 1) {
-    try {
-      posicao = (await contarPrimeiraOnda(kv)) + 1;
-    } catch (err) {
-      return { status: "erro", motivo: `kv_list: ${err instanceof Error ? err.message : String(err)}` };
-    }
-  }
-  const conversa = onda === 1 && posicao !== null && posicao <= VAGAS_CONVERSA_INDIVIDUAL;
+  const conversa = onda === 1 && env.BOAS_VINDAS_SEM_CONVERSA !== "1";
   const msg = montarMensagem(comprador.primeiroNome, onda, conversa);
   const remetente = env.BOAS_VINDAS_SENDER_EMAIL
     ? { ...REMETENTE_PADRAO, email: env.BOAS_VINDAS_SENDER_EMAIL }
@@ -226,7 +206,7 @@ export async function enviarBoasVindas(
   }
   if (!res.ok) return { status: "erro", motivo: `brevo_${res.status}` };
 
-  const marca: Marca = { onda, posicao, enviado_em: new Date(recebidoMs).toISOString() };
+  const marca: Marca = { onda, conversa, enviado_em: new Date(recebidoMs).toISOString() };
   try {
     await kv.put(key, JSON.stringify(marca), { metadata: marca, expirationTtl: BOAS_VINDAS_TTL_SECONDS });
   } catch (err) {
