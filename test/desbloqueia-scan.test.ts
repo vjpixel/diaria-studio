@@ -1519,3 +1519,40 @@ describe("#15309 — foraDoEscopoTracks traz o track mecânico das issues fora d
     assert.deepEqual(report.foraDoEscopoTracks.map((f) => [f.number, f.track]), [[6, "fora-de-rodada"]]);
   });
 });
+
+describe("#15920 — bloqueio supersedido por route-issue posterior (caso #15048)", () => {
+  const bloco = formatExecutionBlockMarker({
+    recorded_at: "2026-12-16T10:00:00Z",
+    motivo: "depende da sessão entrar no run-log",
+    sessao: "overnight",
+    condicao: { tipo: "externo", descricao: "sessão no run-log" },
+  });
+
+  it("route-issue track=overnight depois do bloqueio, sem label → não é bloqueio-confirmado", () => {
+    const r = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["bug"], comments: [bloco, formatRouteIssueMarker("overnight")] }),
+    );
+    assert.equal(r?.escopo, "sem-sinal");
+    assert.equal(r?.status, "sem-sinal-nao-triada");
+    assert.equal(r?.executionBlock, null);
+  });
+
+  it("controle: sem o route-issue posterior, o mesmo caso segue bloqueio-confirmado", () => {
+    const r = classifyDesbloqueioCandidate(baseInput({ labels: ["bug"], comments: [bloco] }));
+    assert.equal(r?.status, "bloqueio-confirmado");
+  });
+
+  it("route-issue anterior ao bloqueio não o invalida", () => {
+    const r = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["bug"], comments: [formatRouteIssueMarker("overnight"), bloco] }),
+    );
+    assert.equal(r?.status, "bloqueio-confirmado");
+  });
+
+  it("route-issue track=bloqueada posterior não supersede", () => {
+    const r = classifyDesbloqueioCandidate(
+      baseInput({ labels: ["bug"], comments: [bloco, formatRouteIssueMarker("bloqueada")] }),
+    );
+    assert.equal(r?.status, "bloqueio-confirmado");
+  });
+});
