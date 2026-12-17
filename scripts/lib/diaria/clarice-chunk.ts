@@ -31,7 +31,7 @@
  * Se o texto inteiro for ≤ threshold, retorna um único chunk (sem split).
  */
 
-import { classifyClariceNoise } from "./clarice-suggestion-guard.ts";
+import { classifyClariceNoise, classifyClariceMarkupRemoval } from "./clarice-suggestion-guard.ts";
 import type { ClariceSuggestion } from "../schemas/clarice-suggestions.ts";
 
 /**
@@ -274,7 +274,8 @@ export function applyChunkSuggestions(
 
     // Ruído do servidor (#11798): só whitespace, ou `to` injetando quebra de
     // linha/caractere de código. Paridade com clarice-apply.ts.
-    const noise = classifyClariceNoise(from, to, text);
+    // Remoção de marcação markdown (#15874, mesma regra do clarice-filter, #15859).
+    const noise = classifyClariceNoise(from, to, text) ?? classifyClariceMarkupRemoval(from, to);
     if (noise) {
       log(`[clarice-chunk] SKIP: ${JSON.stringify(from)} → ${JSON.stringify(to)} (${noise})`);
       skipped.push({ ...suggestion, reason: noise });
