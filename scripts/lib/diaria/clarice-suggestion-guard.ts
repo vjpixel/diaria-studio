@@ -269,7 +269,22 @@ export function classifyClariceNoise(from: string, to: string, text?: string): C
  * Carbon" → "1.5 Flash-8B", alucinação que adultera um fato) e comparativo
  * virando superlativo ("foi pior" → "foi o pior", claim de ineditismo).
  */
-export type ClariceMeaningReason = "identifier_swap" | "degree_change";
+export type ClariceMeaningReason = "identifier_swap" | "degree_change" | "markup_removal";
+
+/**
+ * Remoção de marcação markdown (#15859): o `**` das seções `d{N}-cards` do
+ * `03-social.md` é o trecho destacado de cada card do carrossel (#12094); a
+ * Clarice sugere "Remover formatação em negrito" (`"**"` → `""`) e aplicar
+ * quebra o card. Recusa quando `to` tem menos marcadores de negrito (`**`,
+ * `__`) ou tachado (`~~`) que `from`. Aplica a qualquer seção: texto final
+ * da edição não depende de a Clarice tirar markup.
+ */
+export function classifyClariceMarkupRemoval(from: string, to: string): "markup_removal" | null {
+  for (const marker of ["**", "__", "~~"]) {
+    if (from.split(marker).length > to.split(marker).length) return "markup_removal";
+  }
+  return null;
+}
 
 export interface FilteredClariceSuggestions<T> {
   kept: T[];
@@ -523,7 +538,9 @@ export function filterClariceSuggestions<T>(
     );
     const reason = protectedChange
       ? "fact_check_protected"
-      : classifyClariceNoise(o.from, o.to) ?? classifyClariceMeaningChange(o.from, o.to);
+      : classifyClariceNoise(o.from, o.to) ??
+        classifyClariceMeaningChange(o.from, o.to) ??
+        classifyClariceMarkupRemoval(o.from, o.to);
     if (reason) dropped.push({ suggestion: s, reason });
     else kept.push(s);
   }
