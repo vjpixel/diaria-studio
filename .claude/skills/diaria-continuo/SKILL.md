@@ -445,7 +445,8 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   explícito (alias: o parâmetro `model` do Agent tool só aceita
   `sonnet`/`opus`/`haiku`/`fable` e devolve `InputValidationError` pra ID
   pinado como `claude-opus-5-5`, que só vale em frontmatter de agent, #10946) — `effort` não é parâmetro do Agent tool e o agente do plugin herda o
-  do turno; plugin ausente → `dev-revisor`, #9081 — sobre o diff acumulado desde `base_sha`) — mesma cadência de
+  do turno; plugin ausente → `dev-revisor`, #9081 — sobre o diff acumulado desde `base_sha`, com o parágrafo
+  **Contrato de API externa (#15868)** de `.claude/agents/dev-revisor.md` copiado no prompt, #15909) — mesma cadência de
   `findings_depth` (cap 2) documentada lá.
 - **NÃO mergeia PR que toca caminho de publicação/render público** (#6277).
   Antes de abrir a PR e de novo antes do merge, rodar `npx tsx
