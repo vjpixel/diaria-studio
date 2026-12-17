@@ -21,10 +21,10 @@
  * desdobramento ou corte.
  */
 
-import { extractCompanyMentionsIntra, isIntraEditionDuplicate } from "../dedup-intra-edition.ts";
+import { extractCompanyMentionsFromUrl, extractCompanyMentionsIntra, isIntraEditionDuplicate } from "../dedup-intra-edition.ts";
 import { findSameFactMatches, extractVersionedProducts, extractProductVariants } from "./same-fact-check.ts";
 import { canonicalize } from "./url-utils.ts";
-import { storyOverlapSignal, storyAnchorTokens } from "./story-anchor-overlap.ts"; // #15016, #15690, #15692
+import { storyOverlapSignal, storyAnchorTokens, bridgeTokens, urlSlugText } from "./story-anchor-overlap.ts"; // #15016, #15690, #15692, #15923
 
 export interface StoryItem {
   /** "D1".."D3" para destaque; nome da seção para item do pool. */
@@ -124,6 +124,73 @@ function sharedPoolTopics(a: StoryItem, b: StoryItem): boolean {
   return (shared[0] || shared[3]) && shared.filter(Boolean).length >= 2;
 }
 
+/**
+ * #15923: mesma história pool × pool quando o par é "empresa + órgão regulador
+ * + assunto", com a empresa só na URL de um lado e o regulador só no resumo.
+ * Caso 261218: RADAR blog.google "Providing schools and parents controls for AI
+ * products" (oficial) × RADAR Chalkbeat "Google reverses course on AI search
+ * features in schools under pressure from the feds" (imprensa), o acordo do
+ * Google com a FTC sobre IA nas escolas. Os dois títulos são em inglês e quase
+ * não dividem palavra; "Google" só está na URL do primeiro e "FTC" só no
+ * resumo do primeiro e no slug do segundo.
+ *
+ * Exige os três juntos (conservador, só aviso): (1) empresa em comum no título
+ * ou no host/caminho da URL; (2) o MESMO órgão regulador em título, slug ou
+ * resumo dos dois; (3) 2+ termos de assunto em comum no resumo/título/slug,
+ * sem contar empresa nem regulador. Duas matérias sobre o mesmo regulador e a
+ * mesma empresa mas assuntos diferentes (antitruste de anúncios × escolas) não
+ * dividem 2 termos de assunto.
+ */
+const REGULATOR_RES: Array<[string, RegExp]> = [
+  ["ftc", /\b(?:ftc|federal trade commission|comissao federal de comercio)\b/],
+  ["doj", /\b(?:doj|department of justice|departamento de justica)\b/],
+  ["fcc", /\b(?:fcc|federal communications commission)\b/],
+  ["comissao europeia", /\b(?:european commission|comissao europeia)\b/],
+];
+
+/** EN/PT → termo canônico, só para o assunto comum (local, não altera `BRIDGE_CANON`). */
+const REGULATOR_STORY_CANON: Record<string, string> = {
+  school: "escola", schools: "escola", escola: "escola", escolas: "escola",
+  search: "busca", buscador: "busca", buscadores: "busca", busca: "busca", buscas: "busca",
+  parents: "pai", parent: "pai", pais: "pai", pai: "pai",
+  children: "crianca", kids: "crianca", criancas: "crianca", crianca: "crianca",
+  students: "aluno", student: "aluno", alunos: "aluno", aluno: "aluno",
+};
+
+function foldText(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function regulatorsOf(item: StoryItem): Set<string> {
+  const text = foldText(`${item.title} ${urlSlugText(item.url).replace(/-/g, " ")} ${item.summary ?? ""}`);
+  return new Set(REGULATOR_RES.filter(([, re]) => re.test(text)).map(([name]) => name));
+}
+
+function companiesOf(item: StoryItem): Set<string> {
+  return new Set([...extractCompanyMentionsIntra(item.title), ...extractCompanyMentionsFromUrl(item.url)]);
+}
+
+function regulatorStorySignal(a: StoryItem, b: StoryItem): string | null {
+  const company = [...companiesOf(a)].filter(c => companiesOf(b).has(c));
+  if (company.length === 0) return null;
+  const rb = regulatorsOf(b);
+  const regulator = [...regulatorsOf(a)].filter(r => rb.has(r));
+  if (regulator.length === 0) return null;
+  const topics = (item: StoryItem): Set<string> => {
+    const out = new Set<string>();
+    for (const t of bridgeTokens(item).all) {
+      const canon = REGULATOR_STORY_CANON[t] ?? t;
+      if (canon === "ftc" || canon === "doj" || canon === "fcc") continue;
+      out.add(canon);
+    }
+    return out;
+  };
+  const tb = topics(b);
+  const shared = [...topics(a)].filter(t => tb.has(t) && !company.includes(t));
+  if (shared.length < 2) return null;
+  return `empresa + órgão regulador + assunto: ${company[0]}, ${regulator[0]}, ${shared.sort().join(", ")}`;
+}
+
 /** Warning-only pool × pool check, shared by Stage 1 and final Stage 4. */
 export function findPoolStoryTwice(pool: StoryItem[]): StoryTwiceWarning[] {
   const eligible = pool.filter(it => !STORY_TWICE_EXCLUDED_SECTION_RE.test(it.label));
@@ -136,11 +203,12 @@ export function findPoolStoryTwice(pool: StoryItem[]): StoryTwiceWarning[] {
       // sobre a NSA: “NSA” tem 3 letras e o entity-match pede 4+).
       const topics = !match && sharedPoolTopics(item, other);
       const anchor = !match && !topics ? storyOverlapSignal(item, other) : null;
-      if (!match && !topics && !anchor) continue;
+      const regulator = !match && !topics && !anchor ? regulatorStorySignal(item, other) : null;
+      if (!match && !topics && !anchor && !regulator) continue;
       warnings.push({
         scope: "edition", item_label: item.label, item_title: item.title, item_url: item.url,
         matched_label: other.label, matched_title: other.title, matched_url: other.url,
-        signal: match?.match_type ?? anchor ?? "entity_topic",
+        signal: match?.match_type ?? anchor ?? regulator ?? "entity_topic",
       });
       break;
     }
