@@ -305,6 +305,32 @@ export function resolvePagePublishedAt(
  * aparecesse — não deveria acontecer, mas não é este guard que teria que
  * decidir isso.
  */
+/**
+ * #15942: quantas edições do sitemap o índice `/archive/*` já DEVE conter.
+ *
+ * Mesmo corte de `checkArchiveIndexLinkConsistency` (data editorial futura,
+ * #8688, e publicada depois do último regen, #8734): a edição de amanhã entra
+ * no `sitemap.xml` na véspera, mas o índice só é regerado às 06:00 BRT. Contar
+ * `editionLocs.length` cru exigia `archive/{N+1}/index.html` quando a edição
+ * nova fazia o total passar de um múltiplo do tamanho da página, arquivo que só
+ * nasce no regen seguinte (PR da página do site vermelho a cada ~30 edições).
+ */
+export function countIndexableEditions(
+  editionLocs: string[],
+  resolveDate: (loc: string) => string | null,
+  todayBrt: string,
+  lastRegenAt: string | null = null,
+  resolvePublishedAt: (loc: string) => string | null = () => null,
+): number {
+  let n = 0;
+  for (const loc of editionLocs) {
+    if (isFutureEditorialDate(resolveDate(loc), todayBrt)) continue;
+    if (isAfter(resolvePublishedAt(loc), lastRegenAt)) continue;
+    n++;
+  }
+  return n;
+}
+
 export function checkArchiveIndexLinkConsistency(
   editionLocs: string[],
   resolveDate: (loc: string) => string | null,
