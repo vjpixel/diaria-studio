@@ -44,6 +44,9 @@
  *   {edition_dir}/_internal/.email-body.tmp           corpo HTML (ou text/plain se não houver HTML)
  *   {edition_dir}/_internal/lint-size-{AAMMDD}.json   resultado do lint de tamanho entregue
  * Sempre grava `{edition_dir}/_internal/test-email-fetch.json` (o mesmo resumo do stdout).
+ * (#15943) Apaga o `.email-body.tmp` da busca anterior ANTES de buscar: um
+ * `not_found_timeout` (exit 3) nunca deixa em disco o corpo de um teste velho,
+ * que o `record-kit-review --email-file` aceitaria como o e-mail atual.
  *
  * Exit:
  *   0 = encontrado (passar `email_file`/`email_subject` ao review-test-email)
@@ -58,7 +61,7 @@
  *       teste antigo) → §5f grava `inconclusive`, reason `ui_test_not_marked`
  */
 
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { isMainModule, parseArgsSimple } from "./lib/cli-args.ts";
 import type { GmailMessagePart } from "./lib/schemas/gmail.ts";
@@ -339,6 +342,11 @@ export async function fetchTestEmail(
     lint_size: null,
     error: null,
   };
+
+  // #15943: o corpo da busca anterior é obsoleto desde já. Sem isto, qualquer
+  // saída que não seja `found` (exit 3/4/5) deixaria o e-mail de um teste
+  // velho no disco, e o `record-kit-review` o gravaria como "ok".
+  rmSync(resolve(internalDir, EMAIL_BODY_FILENAME), { force: true });
 
   // #10395: teste pela UI sem `--mark-ui-test-sent` → não há âncora pro
   // `--sent-after`; buscar sem corte acharia um teste antigo do mesmo dia.
