@@ -75,6 +75,68 @@ function promptText(path: string): string {
   return raw.slice(start, end).replace(/\s+/g, " ");
 }
 
+// #15909: nas rodadas, quem revisa é o coordenador, que despacha o
+// pr-review-toolkit:code-reviewer com prompt próprio. Cada ponto de dispatch
+// (e o self-review do implementador) tem que mandar copiar o parágrafo do
+// dev-revisor, e o título que eles citam tem que existir lá.
+const CITED_HEADING = "Contrato de API externa (#15868)";
+// Cada ponto de dispatch é um trecho próprio do arquivo (do marcador `from`
+// até o primeiro `to` depois dele): duas citações no mesmo ponto não cobrem
+// o outro.
+const DISPATCH_SITES: Array<[string, string, string, string]> = [
+  ["develop: fleet pré-merge", ".claude/skills/diaria-develop/SKILL.md", "**REVIEW DE FLEET PRÉ-MERGE**", "Achados agregados"],
+  ["develop: Fase 1.5", ".claude/skills/diaria-develop/SKILL.md", "Roda só se houve ≥1 merge e o diff", "Review falhou"],
+  ["overnight: PR alheia", ".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "3. **CI genuína**"],
+  ["overnight: review consolidado", ".claude/skills/diaria-overnight/SKILL.md", "rodar **UM** code-review pesado", "Saídas explícitas"],
+  ["continuo: review consolidado", ".claude/skills/diaria-continuo/SKILL.md", "**Reusa a Fase 1.5 de review consolidado**", "mesma cadência"],
+  ["self-review do implementador", "context/overnight-dispatch-rules.md", "## 7. Self-review obrigatório", "Retornar: o número"],
+  // O SKILL.md do hermes-diaria-continuo fica de fora: está no teto de
+  // tamanho (#6712), e quem decide o merge ali é o continuo-pr-review.sh,
+  // que já leva a regra (testado acima).
+];
+
+function section(path: string, from: string, to: string): string {
+  const text = readFileSync(join(ROOT, path), "utf8").replace(/\s+/g, " ");
+  const start = text.indexOf(from.replace(/\s+/g, " "));
+  assert.ok(start >= 0, `${path}: marcador de início sumiu: ${from}`);
+  const end = text.indexOf(to.replace(/\s+/g, " "), start + from.length);
+  assert.ok(end > start, `${path}: marcador de fim sumiu: ${to}`);
+  return text.slice(start, end);
+}
+
+describe("rubrico inline das rodadas cita a regra de contrato de API externa (#15909)", () => {
+  it("o título citado existe no dev-revisor", () => {
+    const agent = readFileSync(join(ROOT, ".claude/agents/dev-revisor.md"), "utf8");
+    assert.ok(agent.includes(`**${CITED_HEADING}.**`));
+  });
+
+  for (const [name, path, from, to] of DISPATCH_SITES) {
+    it(`${name} manda levar o parágrafo ao revisor`, () => {
+      const text = section(path, from, to);
+      assert.ok(text.includes(`**${CITED_HEADING}** de \`.claude/agents/dev-revisor.md\``), `${name}: sem a citação no trecho`);
+    });
+  }
+
+  it("o fallback de 2º nível (adhoc-opus-medium, sem a regra no corpo) também a recebe", () => {
+    const fleet = section(".claude/skills/diaria-develop/SKILL.md", "**REVIEW DE FLEET PRÉ-MERGE**", "Achados agregados");
+    assert.match(fleet, /\*\*Fallback obrigatório\*\*.*contrato de API externa/);
+    const phase15 = section(".claude/skills/diaria-develop/SKILL.md", "Roda só se houve ≥1 merge e o diff", "Review falhou");
+    assert.match(phase15, /\*\*Fallback obrigatório\*\*.*contrato de API externa/);
+    const consolidated = section(".claude/skills/diaria-overnight/SKILL.md", "rodar **UM** code-review pesado", "Saídas explícitas");
+    // Casa a frase nova: o trecho já citava `adhoc-opus-medium` antes, na
+    // instrumentação de tokens, e um `.*adhoc-opus-medium` passaria sem ela.
+    assert.match(consolidated, /Contrato de API externa \(#15868\).{0,120}inclusive quando o dispatch cai no fallback/);
+    const foreign = section(".claude/skills/diaria-overnight/SKILL.md", "**Review independente de verdade**", "3. **CI genuína**");
+    assert.match(foreign, /Contrato de API externa \(#15868\).{0,120}também no fallback/);
+  });
+
+  it("o self-review leva a gravidade, não só a pergunta", () => {
+    const text = section("context/overnight-dispatch-rules.md", "## 7. Self-review obrigatório", "Retornar: o número");
+    assert.match(text, /confiança `alta`, no mínimo `P1` em publicador/);
+    assert.match(text, /sem fonte, `P2`/);
+  });
+});
+
 describe("rubrico de contrato de API externa nos prompts em português (#15868)", () => {
   for (const [name, path] of PT_PROMPTS) {
     const text = promptText(path);
