@@ -58,6 +58,21 @@ Stdout: `{ "added": true|false, "edition": "{AAMMDD}" }`. Falha (`exit != 0`)
 não bloqueia — o lint do passo 0 já garantiu `_internal/intentional-error.json`;
 falha aqui é issue de I/O. Logar warning e prosseguir.
 
+#### 0.2 Placar do É IA? perto do envio (#15934)
+
+O "Resultado da última edição: N% das pessoas acertaram" nasce no Stage 1
+(`fetch-poll-stats.ts` grava `_internal/04-eia-poll-stats.json`), mas os votos da
+edição anterior continuam chegando até o envio (261218: 46% em 35 votos às 14:45
+BRT, 44% em 41 às 16:27). Por isso o `scripts/sync-intro-count.ts --md {edition_dir}/02-reviewed.md`
+(§4b antes do pré-render, e na aprovação do gate antes do sentinel) também refaz
+o fetch, regrava o JSON e alinha a linha do `02-reviewed.md` e do `01-eia.md`
+(`scripts/lib/eia-poll-refresh.ts`). O HTML lê o JSON, então basta re-renderizar:
+o `"changed": true` do stdout cobre as duas mudanças (intro e placar) e já manda
+re-rodar o pré-render no gate. O número vale para o instante em `poll_refresh.as_of`
+do stdout ("votos até HH:MM BRT de DD/MM", o `fetched_at` do JSON). Fetch que falha
+mantém o número anterior (`poll_refresh.status: "kept_old_fetch_failed"`), nunca
+apaga o placar; `--no-poll-refresh` desliga.
+
 ### 1. Pré-render
 
 Gera HTML completo + sobe imagens pro Cloudflare Worker KV.
