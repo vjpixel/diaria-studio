@@ -31,3 +31,25 @@ test("vídeo realmente do assunto continua passando", () => {
     true,
   );
 });
+
+// Nome + versão de 1 dígito é um termo (#15879, finding do review da PR #15882).
+const launchPairs = [
+  { d1: "Anthropic lança Claude 4", url: "https://example.com/anthropic-lanca-claude-4", video: "Claude 4 review: is it good?" },
+  { d1: "OpenAI lança GPT-5", url: "https://example.com/openai-gpt-5", video: "GPT 5 hands-on" },
+  { d1: "Meta libera Llama 3", url: "https://example.com/meta-llama-3", video: "Llama 3 explained" },
+  { d1: "Sora 2 chega ao Brasil", url: "https://example.com/x", video: "Sora 2 testado" },
+  { d1: "EU AI Act entra em vigor", url: "https://example.com/x", video: "EU AI Act: what changes" },
+];
+
+for (const { d1, url, video } of launchPairs) {
+  test(`lançamento com versão de 1 dígito não é rejeitado: ${video}`, () => {
+    assert.equal(isRelevantResearchVideo(video, { title: d1, url }), true);
+  });
+}
+
+test("número solto sem nome ao lado segue não contando", () => {
+  assert.equal(
+    isRelevantResearchVideo("Resumo de 2026 em 2 minutos", { title: "Balanço de 2026 em 2 passos", url: "https://example.com/x" }),
+    false,
+  );
+});
