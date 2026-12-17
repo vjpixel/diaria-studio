@@ -1115,8 +1115,10 @@ const WRITE_API_RES = [
   // mesmo call (Python `subprocess.*`/`os.system`/`os.popen`/`os.exec*`/
   // `os.spawn*`; Node `child_process.exec*`/`spawn*`, com ou sem o prefixo).
   // O comando de escrita (`cp`, `mv`, `tee`...) vem como palavra solta, em
-  // string ou em lista (`['cp', 'x', alvo]`).
-  new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?<![\\w./-])(?:${SHELL_WRITE_CMDS})(?![\\w-])`),
+  // string ou em lista (`['cp', 'x', alvo]`). #15784: também chamado por
+  // caminho absoluto (`/bin/cp`, `/usr/bin/mv`): o lookbehind aceita um
+  // prefixo `/dir/.../` que começa depois de um delimitador.
+  new RegExp(`\\b(?:subprocess\\.\\w+|os\\.(?:system|popen|exec\\w*|spawn\\w*)|exec(?:File)?(?:Sync)?|spawn(?:Sync)?)\\s*\\([\\s\\S]{0,300}?(?:(?<![\\w./-])|(?<=[\\s'"\\[(,=]\\/(?:[\\w.+-]+\\/)*))(?:${SHELL_WRITE_CMDS})(?![\\w-])`),
 ];
 
 /**
@@ -1651,7 +1653,14 @@ function indexHasPath(gitDir, rel, opts) {
   const needle = Buffer.concat([Buffer.from(rel, "utf8"), Buffer.from([0])]);
   for (let pos = buf.indexOf(needle); pos !== -1; pos = buf.indexOf(needle, pos + 1)) {
     // `dir/rep.cjs` no índice não versiona `rep.cjs` da raiz.
-    if (pos === 0 || buf[pos - 1] !== 0x2f) return true;
+    if (pos > 0 && buf[pos - 1] === 0x2f) continue;
+    // #15885: o nome tem que começar na entrada, não no meio de outro
+    // (`fix.cjs` casaria o fim de `scripts/hotfix.cjs`). Os 12 bits baixos do
+    // campo flags, 2 bytes antes do nome (4 com o extended flag do v3), são o
+    // comprimento do nome (0xfff quando passa disso).
+    const len = Math.min(needle.length - 1, 0xfff);
+    if (pos >= 2 && (buf.readUInt16BE(pos - 2) & 0xfff) === len) return true;
+    if (pos >= 4 && (buf.readUInt16BE(pos - 4) & 0x4000) !== 0 && (buf.readUInt16BE(pos - 4) & 0xfff) === len) return true;
   }
   return false;
 }
