@@ -122,7 +122,7 @@ describe("boas-vindas da turma: regras puras", () => {
 
   it("o texto da 2ª onda não fala em bônus; o da 1ª fala, com ou sem conversa", () => {
     const m2 = montarMensagem("Maria", 2, false);
-    assert.ok(!/bônus|conversa individual|sessão individual/i.test(m2.texto));
+    assert.ok(!/bônus da 1ª onda|Ficha de Planejamento|conversa individual|sessão individual/i.test(m2.texto));
     assert.ok(m2.texto.includes(GRUPO_TURMA_URL) && m2.texto.includes("11/01") && m2.texto.includes("19h às 21h"));
     const m1 = montarMensagem("Maria", 1, true);
     assert.ok(m1.texto.includes("conversa individual") && m1.texto.includes("17/01 e 21/01") && m1.texto.includes("Ficha de Planejamento"));
@@ -144,6 +144,12 @@ describe("boas-vindas da turma: regras puras", () => {
   it("todas as versões citam o Guia do Curso e as skills", () => {
     for (const m of [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)]) {
       assert.ok(m.texto.includes("Guia do Curso em PDF") && m.texto.includes("as skills usadas nas demonstrações"));
+    }
+  });
+
+  it("todas as versões dizem que o guia das 6 partes já está na área de membros", () => {
+    for (const m of [montarMensagem("Maria", 1, true), montarMensagem("Maria", 2, false)]) {
+      assert.ok(m.texto.includes('Lá já está disponível o bônus para todos: o guia "As 6 partes de um bom prompt", em PDF.'));
     }
   });
 
@@ -186,11 +192,11 @@ describe("boas-vindas da turma: webhook", () => {
     assert.deepEqual(marcas(kv), []);
   });
 
-  it("compra depois de 21/12 recebe o texto sem bônus", async () => {
+  it("compra depois de 21/12 recebe o texto sem os bônus da 1ª onda", async () => {
     const kv = makeTrackedKv({}, { listPageSize: 1 });
     await worker.fetch(webhook(payload({ aprovada: APROVADA_2A_ONDA })), envWith(kv));
     assert.equal(chamadas.length, 1);
-    assert.ok(!/bônus/i.test(String(chamadas[0]!.body.textContent)));
+    assert.ok(!/bônus da 1ª onda/i.test(String(chamadas[0]!.body.textContent)));
   });
 
   it("com BOAS_VINDAS_SEM_CONVERSA=1 a 1ª onda sai sem a conversa individual", async () => {
