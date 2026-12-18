@@ -675,6 +675,53 @@ describe("main() — integração", () => {
     }
   });
 
+  it("#15971: --send-test pós-Stage 6 preserva scheduled/scheduled_at e registra o novo teste", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-main-"));
+    try {
+      writePlatformConfig(root, "kit");
+      const editionDir = writeEdition(root, "261218");
+      const scheduledAt = "2026-12-19T09:00:00Z";
+      writePublishedState(editionDir, {
+        broadcast_id: 555, subject: "s", preview_text: "p",
+        status: "scheduled", scheduled_at: scheduledAt,
+        test_broadcast_ids: [900], test_sent_at: "2026-12-17T12:00:00Z",
+      });
+      let testSendAt: string | undefined;
+      mockFetch((call) => {
+        if (call.method === "GET" && call.pathname === "/v4/tags") {
+          return jsonRes(200, {
+            tags: [{ id: 42, name: "diaria-test-email", created_at: "x" }],
+            pagination: { has_previous_page: false, has_next_page: false, start_cursor: null, end_cursor: null, per_page: 500 },
+          });
+        }
+        if (call.pathname === "/v4/broadcasts/555" && ["PATCH", "GET"].includes(call.method)) {
+          if (call.method === "PATCH") assert.equal((call.body as { send_at: string }).send_at, scheduledAt);
+          return jsonRes(200, { broadcast: { id: 555, send_at: scheduledAt } });
+        }
+        if (call.method === "POST" && call.pathname === "/v4/broadcasts") {
+          testSendAt = (call.body as { send_at: string }).send_at;
+          return jsonRes(201, { broadcast: { id: 556 } });
+        }
+        throw new Error(`chamada inesperada: ${call.method} ${call.pathname}`);
+      });
+      process.argv = ["node", "publish-newsletter-kit.ts", editionDir, "--send-test"];
+      process.exitCode = undefined;
+      await main(root);
+      assert.equal(process.exitCode, undefined);
+      const state = readPublishedState(editionDir);
+      assert.equal(state?.status, "scheduled");
+      assert.equal(state?.scheduled_at, scheduledAt);
+      assert.equal(state?.broadcast_id, 555);
+      assert.deepEqual(state?.test_broadcast_ids, [900, 556]);
+      assert.ok(testSendAt);
+      assert.equal(state?.test_sent_at, testSendAt);
+      assert.equal(state?.test_mode, "broadcast");
+    } finally {
+      process.exitCode = undefined;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("#7420: broadcast SEM public_url ainda grava 05-edition-url.txt (URL própria não depende do Kit)", async () => {
     const root = mkdtempSync(join(tmpdir(), "kit-main-"));
     try {
