@@ -118,6 +118,27 @@ describe("#10509 — landings fora de /p/ entram no invariante do sitemap", () =
     }
   });
 
+  it("#15987: paginação nova do regen --no-sitemap é opcional; /archive e landings continuam obrigatórias", () => {
+    const pub = makePublic({ "p/a": HTML, "archive": HTML, "archive/2": HTML, "archive/12": HTML });
+    const sm = join(pub, "sitemap.xml");
+    const declared = ["https://diar.ia.br/p/a", "https://diar.ia.br/archive"];
+    const args = ["--check", "--pages-dir", join(pub, "p"), "--sitemap", sm, "--public-dir", pub];
+    try {
+      writeFileSync(sm, sitemap(declared), "utf8");
+      assert.equal(cliMain(args), 0);
+      assert.equal(readFileSync(sm, "utf8"), sitemap(declared), "check não altera o sitemap");
+      assert.deepEqual(findLandingOrphanPaths(pub, sitemap([])), ["/archive"]);
+      mkdirSync(join(pub, "produto/novo"), { recursive: true });
+      writeFileSync(join(pub, "produto/novo/index.html"), HTML);
+      assert.equal(cliMain(args), 2, "landing nova continua reprovando");
+      for (const path of ["/archive", "/archive/0", "/archive/1", "/archive/12/extra", "/archive/novo"]) {
+        assert.equal(isExcludedFromSitemap(path), false, path);
+      }
+    } finally {
+      rmSync(pub, { recursive: true, force: true });
+    }
+  });
+
   it("isNoindexHtml aceita ordem de atributos e googlebot; não confunde com index,follow", () => {
     assert.equal(isNoindexHtml('<meta content="noindex, nofollow" name="robots">'), true);
     assert.equal(isNoindexHtml("<meta name='googlebot' content='noindex'>"), true);
