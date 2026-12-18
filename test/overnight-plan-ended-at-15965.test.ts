@@ -38,3 +38,30 @@ test("report registration closes the matching round and rejects late train/stale
     assert.deepEqual(JSON.parse(readFileSync(active, "utf8")), original);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// #15974: falha ao fechar o plano não pode impedir o registro do relatório.
+for (const [nome, planBody] of [
+  ["sem started_at", JSON.stringify({ issues: [] })],
+  ["started_at no formato AAMMDD (#3841)", JSON.stringify({ started_at: "261218", issues: [] })],
+  ["plan.json truncado", '{"started_at": "2026-12-1'],
+] as const) {
+  test(`registerReport registra o relatório mesmo com plano ${nome} (#15974)`, () => {
+    const root = mkdtempSync(join(tmpdir(), "overnight-close-15974-"));
+    const origErr = console.error;
+    const msgs: string[] = [];
+    console.error = (...a: unknown[]) => { msgs.push(a.join(" ")); };
+    try {
+      const dir = join(root, "data/overnight/261218d");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "plan.json"), planBody);
+      writeFileSync(join(dir, "report.md"), "Report");
+      const r = registerReport(root, { kind: "overnight", sessionId: "261218d", title: "Report", htmlPath: "data/overnight/261218d/report.md" });
+      assert.equal(r.ok, true);
+      assert.notEqual(r.entry, null);
+      assert.ok(msgs.some((m) => m.includes("closeOvernightPlan falhou")));
+    } finally {
+      console.error = origErr;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
