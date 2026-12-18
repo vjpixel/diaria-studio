@@ -15,6 +15,20 @@ test("produto com versão mais um termo comum passa (#15884)", () => {
   assert.equal(isRelevantResearchVideo("Google Gemini 3 com IA: lançamento e testes", { title: "Google lança Gemini 3 com IA", url }), true);
 });
 
+test("pares independentes valem 1 termo cada; par com componente em comum vale 1 só (#15884)", () => {
+  assert.equal(isRelevantResearchVideo("GPT-5 vs Claude 4 comparado", { title: "GPT-5 contra Claude 4 no teste", url }), true);
+  // "eu ai" e "ai act" dividem "ai": um grupo, 1 termo, insuficiente.
+  assert.equal(isRelevantResearchVideo("EU AI Act", { title: "EU AI Act vira lei", url }), false);
+});
+
+test("marca de IA com versão colada ('gpt4o') vale como contexto de IA (#15880)", () => {
+  assert.equal(isRelevantResearchVideo("gpt4o muda tudo no mercado", { title: "Novo gpt4o muda tudo no mercado com IA", url }), true);
+});
+
+test("par sozinho em comum é recusado, por premissa conservadora (#15884)", () => {
+  assert.equal(isRelevantResearchVideo("Claude 4 review", { title: "Anthropic lança Claude 4", url }), false);
+});
+
 // #15883: título NFD não parte palavras nos acentos.
 test("título NFD casa como NFC (#15883)", () => {
   const d1 = { title: "Câmara aprova urgência do Marco Legal da IA", url };

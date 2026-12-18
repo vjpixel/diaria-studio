@@ -174,6 +174,16 @@ export function buildResearchQueries(d1: ResearchD1, overrides: string[] = []): 
  * o número de 1 dígito colado a um termo de letras vira o par "nome versão"
  * ("claude 4"), e "ai"/"ia" ao lado de sigla ou nome próprio vira par ("eu ai",
  * "ai act"); a guarda `aiContext` cuida do "IA" em si (#15860, #15879).
+ *
+ * Contagem (#15884): cada grupo de pares que dividem um componente ("eu ai" e
+ * "ai act") vale 1 termo; pares independentes ("gpt 5", "claude 4") valem 1 cada;
+ * o nome que é componente de um par não conta à parte. Só a marca de IA no vídeo,
+ * sem "IA" solta, pede 3 termos (#15880). Premissa: título só com o par em
+ * comum ("Claude 4 review" vs "Anthropic lança Claude 4") é recusado, porque o
+ * par sozinho não distingue o lançamento de qualquer outro vídeo do produto;
+ * o falso negativo vira no_results e o editor corrige com `--query`.
+ * Limite do NFC: só junta letras que têm forma composta; marca combinante
+ * sobre letra sem forma composta continua partindo a palavra (#15883).
  */
 export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean {
   const strip = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -210,7 +220,7 @@ export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean 
   const aiContext = /\b(?:ia|ai|inteligencia artificial|artificial intelligence)\b/;
   // No vídeo, marca de IA também vale como contexto: "OpenAI"/"ChatGPT" não casam \bai\b (#15880).
   const videoAiContext =
-    /\b(?:ia|ai|inteligencia artificial|artificial intelligence|openai|chatgpt|gpt|gemini|claude|anthropic|copilot|llm|llms|llama|deepseek|grok|midjourney|sora)\b/;
+    /\b(?:ia|ai|inteligencia artificial|artificial intelligence|openai|chatgpt|gpt\w*|gemini|claude|anthropic|copilot|llm|llms|llama|deepseek|grok|midjourney|sora)\b/;
   const normalizedD1 = strip(d1.title);
   const normalizedVideo = strip(title);
   if (aiContext.test(normalizedD1) && !videoAiContext.test(normalizedVideo)) return false;
@@ -229,7 +239,21 @@ export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean 
     const pairs = shared.filter((w) => w.includes(" "));
     const components = new Set(pairs.flatMap((p) => p.split(" ")));
     const plain = shared.filter((w) => !w.includes(" ") && !components.has(w));
-    return plain.length + (pairs.length ? 1 : 0);
+    // Pares que dividem um componente formam um grupo só (union-find simples).
+    const parent = new Map<string, string>();
+    const find = (x: string): string => {
+      let r = x;
+      while ((parent.get(r) ?? r) !== r) r = parent.get(r)!;
+      return r;
+    };
+    for (const p of pairs) {
+      for (const c of p.split(" ")) {
+        const a = find(p);
+        const b = find(c);
+        if (a !== b) parent.set(a, b);
+      }
+    }
+    return plain.length + new Set(pairs.map((p) => find(p))).size;
   };
   return [d1.title, slug].some((source) => sharedCount(source) >= needed);
 }
