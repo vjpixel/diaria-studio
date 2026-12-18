@@ -741,6 +741,17 @@ export const CONTEUDO_AUTENTICO_PATH = "/produto/conteudo-autentico";
 /** Versão para onde `CONTEUDO_AUTENTICO_PATH` redireciona. Trocar aqui ao trocar de versão. */
 export const CONTEUDO_AUTENTICO_VERSAO_ATIVA = "b";
 
+/** Páginas da inscrição na aula de 17/12/2026, que redirecionam para a turma. */
+export const DELEGUE_TURMA_PATH = "/produto/delegueclaude";
+export const DELEGUE_INSCRICAO_PATHS: ReadonlySet<string> = new Set([
+  "/evento/delegueclaude",
+  "/evento/delegueclaude/",
+  "/evento/delegueclaude/confirme",
+  "/evento/delegueclaude/confirme/",
+  "/evento/delegueclaude/confirmado",
+  "/evento/delegueclaude/confirmado/",
+]);
+
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
@@ -841,6 +852,22 @@ export default {
       (reqUrl.pathname === CONTEUDO_AUTENTICO_PATH || reqUrl.pathname === `${CONTEUDO_AUTENTICO_PATH}/`)
     ) {
       const target = new URL(`${CONTEUDO_AUTENTICO_PATH}/${CONTEUDO_AUTENTICO_VERSAO_ATIVA}`, reqUrl);
+      target.search = reqUrl.search;
+      return Response.redirect(target.toString(), 302);
+    }
+
+    // /evento/delegueclaude — a página de inscrição da aula gratuita de 17/12/2026
+    // perdeu a função depois da aula. A raiz e as duas páginas do fluxo de
+    // inscrição (`confirme`, `confirmado`) redirecionam (302) para a página da
+    // turma, levando a query string inteira (UTMs e fbclid chegam ao `sck` do
+    // checkout). Links antigos de anúncio, e-mail e quiz continuam valendo. Os
+    // arquivos em `/evento/delegueclaude/assets/` NÃO redirecionam: a página da
+    // turma ainda usa as fotos e o `medicao.js` de lá.
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      DELEGUE_INSCRICAO_PATHS.has(reqUrl.pathname)
+    ) {
+      const target = new URL(DELEGUE_TURMA_PATH, reqUrl);
       target.search = reqUrl.search;
       return Response.redirect(target.toString(), 302);
     }

@@ -200,6 +200,12 @@ export const SITEMAP_EXCLUDED_PATHS: readonly SitemapExclusion[] = [
       "variantes de criativo de anúncio (a–f) de /evento/agente-ia — mesmo conteúdo da landing canônica; " +
       "entrar no sitemap seria anunciar duplicata",
   },
+  {
+    path: "/evento/delegueclaude",
+    reason:
+      "inscrição da aula gratuita de 17/12/2026, já realizada: o Worker redireciona (302) para " +
+      "/produto/delegueclaude, que é a URL do sitemap",
+  },
 ];
 
 /** Normaliza um path público: sem barra final, exceto a raiz. */
