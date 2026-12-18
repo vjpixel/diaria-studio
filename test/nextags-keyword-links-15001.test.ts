@@ -107,7 +107,7 @@ describe("#15001 a UTM sobrevive até a inscrição da aula", () => {
     assert.ok(ini >= 0, "linkAula ausente");
     const bloco = quiz.slice(ini, ini + 800);
     for (const k of ["utm_source", "utm_medium", "utm_campaign"]) assert.ok(bloco.includes(`"${k}"`), `${k} não repassado`);
-    assert.match(bloco, /\/evento\/delegueclaude\//);
+    assert.match(bloco, /\/produto\/delegueclaude\//);
   });
 });
 
