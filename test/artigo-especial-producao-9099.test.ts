@@ -218,12 +218,14 @@ describe("#9099 (a) — registro nos 5 arquivos do Worker (contra os arquivos re
     assert.equal(registerInGatedArticles(r.text, reg).changed, false);
   });
 
-  it("run_worker_first ganha os 2 paths, lidos pelo mesmo regex do teste #9226", () => {
-    const r = registerInWranglerToml(read("workers/artigos/wrangler.toml"), reg);
-    const m = r.text.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\]/m)!;
-    const paths = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
-    assert.ok(paths.includes("/2026/teste-x/") && paths.includes("/2026/teste-x/index.html"));
-    assert.ok(paths.includes("/2026/o-jev/"), "não perde os existentes");
+  it("run_worker_first=true já cobre novos artigos; mantém suporte à lista legada", () => {
+    const current = read("workers/artigos/wrangler.toml");
+    assert.match(current, /^run_worker_first\s*=\s*true/m);
+    assert.equal(registerInWranglerToml(current, reg).changed, false);
+    const legacy = 'run_worker_first = [\n  "/2026/o-jev/",\n]';
+    const r = registerInWranglerToml(legacy, reg);
+    assert.ok(r.changed && r.text.includes('"/2026/teste-x/"'));
+    assert.ok(r.text.includes('"/2026/teste-x/index.html"'));
     assert.equal(registerInWranglerToml(r.text, reg).changed, false);
   });
 
@@ -275,7 +277,7 @@ describe("#9099 (a) — runRenderArtigoEspecialHtml ponta a ponta numa cópia do
     writeFileSync(resolve(root, "workers/artigos/public/2026/teste-x/capa.jpg"), "jpg");
 
     const dry = runRenderArtigoEspecialHtml({ root, ano: "2026", slug: "teste-x", dryRun: true });
-    assert.equal(dry.changed.length, 8);
+    assert.equal(dry.changed.length, 7);
     assert.equal(existsSync(resolve(root, "workers/artigos/articles-src/teste-x.html")), false, "dry-run não escreve");
 
     const r = runRenderArtigoEspecialHtml({ root, ano: "2026", slug: "teste-x" });
@@ -287,7 +289,6 @@ describe("#9099 (a) — runRenderArtigoEspecialHtml ponta a ponta numa cópia do
       "workers/artigos/public/sitemap.xml",
       "workers/artigos/src/gated-articles.ts",
       "workers/artigos/src/teste-x-full.generated.ts",
-      "workers/artigos/wrangler.toml",
     ]);
     assert.ok(readFileSync(resolve(root, "workers/artigos/public/2026/teste-x/index.html"), "utf8").includes(GATE_CTA_ID));
     // 2ª execução: ARTICLES (no arquivo de `root`) já termina em teste-x —

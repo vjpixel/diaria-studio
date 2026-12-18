@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * poll — Cloudflare Worker (#469)
  *
@@ -1806,7 +1807,7 @@ function handleRobotsTxt(): Response {
 // period — todos URLs antigos com TTL 12h já expiraram. Keys no KV ainda
 // existem mas inacessíveis via Worker (KV TTL eventually expira sozinho).
 
-export default {
+export default withPageUsage("poll", {
   // #3983: 3º parâmetro `ctx` (ExecutionContext), OPCIONAL — o Workers
   // runtime sempre injeta um real em produção; testes (Node, sem runtime CF)
   // já chamam `worker.fetch(request, env)` sem ele (dezenas de call sites
@@ -1890,7 +1891,7 @@ export default {
   // #1077 → #1345: cron de reset mensal removido. Leaderboard agora é
   // indexado por publication date (score-by-month:{YYYY-MM}:{email}); reset
   // não é mais necessário — meses são naturalmente isolados.
-};
+});
 
 /**
  * #3521: dispatch de rotas extraído de `fetch()` pra permitir pós-processar

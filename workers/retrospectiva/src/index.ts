@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * workers/retrospectiva/src/index.ts (#7581, unificado em #7658)
  *
@@ -588,7 +589,7 @@ export async function handleGet(request: Request, env: Env, fetchImpl: typeof fe
     : handleCadastro(request, env, classified, canonical, fetchImpl);
 }
 
-export default {
+export default withPageUsage("retrospectiva", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -615,6 +616,6 @@ export default {
     if (url.pathname === "/robots.txt") return robotsResponse();
     return handleGet(request, env);
   },
-};
+});
 
 export { normalizeEmail };

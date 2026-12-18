@@ -44,3 +44,8 @@ enabled = true
 [vars]
 RESULTS_URL = ""
 RESULTS_PUBLISHED_AT = ""
+
+# #15967: cookie-free, classified page usage; dataset created on first write.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

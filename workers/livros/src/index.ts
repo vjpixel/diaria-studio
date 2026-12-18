@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * workers/livros — Cloudflare Worker (#4558 Parte C).
  *
@@ -40,7 +41,7 @@ export interface Env {
   INDEXNOW_KEY?: string;
 }
 
-export default {
+export default withPageUsage("livros", {
   async fetch(request: Request, env: Env): Promise<Response> {
     // #5097 item D: fecha o host genérico `livros.diaria.workers.dev` —
     // confirmado ao vivo (#5097) servindo 200 com o conteúdo INTEIRO em
@@ -76,4 +77,4 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-};
+});

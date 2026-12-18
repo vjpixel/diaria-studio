@@ -173,3 +173,8 @@ SUBSCRIBE_BACKEND = "kit"
 # VAR, nao secret — id de form nao e sensivel. Precisa andar junto com
 # platform.config.json -> kit.doiFormId.
 KIT_DOI_FORM_ID = "9897918"
+
+# #15967: cookie-free, classified page usage; dataset created on first write.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

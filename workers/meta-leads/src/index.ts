@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * workers/meta-leads/src/index.ts (#7769)
  *
@@ -240,7 +241,7 @@ export async function handleWebhookPost(request: Request, env: Env, fetchImpl: t
   return json({ ok: true, processed: outcomes.length });
 }
 
-export default {
+export default withPageUsage("meta-leads", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/webhook" && request.method === "GET") {
@@ -254,4 +255,4 @@ export default {
     }
     return new Response("Not found", { status: 404 });
   },
-};
+});

@@ -34,6 +34,7 @@ on:
   push:
     branches: [master]
     paths:
+      - 'scripts/lib/shared/page-usage.ts'
       - 'workers/brevo-dashboard/**'
       # #10637: módulos de fora de workers/brevo-dashboard/ que entram no bundle
       # (fecho de imports a partir do `main`). Sem eles, mudar só o módulo

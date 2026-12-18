@@ -109,6 +109,8 @@ export function registerInGatedArticles(text: string, a: Pick<RegisterArticle, "
 
 /** 3. os 2 paths em `run_worker_first` (workers/artigos/wrangler.toml). */
 export function registerInWranglerToml(text: string, a: Pick<RegisterArticle, "slug" | "ano">): RegisterEdit {
+  // #15967: every page now passes through telemetry; all future gates covered.
+  if (/^run_worker_first\s*=\s*true\s*$/m.test(text)) return { text, changed: false };
   const base = `/${a.ano}/${a.slug}/`;
   const m = text.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\n\]/m);
   if (!m) throw new ArtigoEspecialRegisterError("wrangler.toml: bloco run_worker_first = [ ... ] não encontrado.");

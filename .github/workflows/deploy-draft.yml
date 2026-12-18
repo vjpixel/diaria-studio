@@ -19,6 +19,7 @@ on:
   push:
     branches: [master]
     paths:
+      - 'scripts/lib/shared/page-usage.ts'
       - 'workers/draft/**'
   workflow_dispatch:
 

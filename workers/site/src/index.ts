@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * workers/site — fallback pra Kit quando a página estática do acervo não existe (#6429).
  *
@@ -741,7 +742,7 @@ export const CONTEUDO_AUTENTICO_PATH = "/produto/conteudo-autentico";
 /** Versão para onde `CONTEUDO_AUTENTICO_PATH` redireciona. Trocar aqui ao trocar de versão. */
 export const CONTEUDO_AUTENTICO_VERSAO_ATIVA = "b";
 
-export default {
+export default withPageUsage("site", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
     // mesmo racional de /img/{key} e /confirmada abaixo (rota, não asset).
@@ -964,4 +965,4 @@ export default {
     target.search = url.search;
     return Response.redirect(target.toString(), 302);
   },
-};
+});

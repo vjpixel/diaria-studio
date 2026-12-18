@@ -1,3 +1,4 @@
+import { createStudioUsage } from "./page-usage.ts";
 /**
  * server.ts (#3555) — studio-server: fundação da EPIC "Studio UI" (#3554).
  *
@@ -1553,8 +1554,10 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
   const apoiosGmailDrain = opts.apoiosGmailDrain;
   const integrationsFetchImpl = opts.integrationsFetchImpl;
 
+  const trackUsage = createStudioUsage(rootDir, readFileSync(new URL(import.meta.url), "utf8"));
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     try {
+      if (trackUsage(req, res)) return;
       const urlPath = (req.url ?? "/").split("?")[0];
 
       // #3559: exceção estreita ao invariante read-only (ver nota no topo do

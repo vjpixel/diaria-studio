@@ -56,3 +56,8 @@ service = "poll"
 # fonte primária. Proteções que seguem valendo: cache de borda 5min (Cache
 # API, #2144) limita a 1 fetch Brevo real a cada 5min mesmo com múltiplos
 # visitantes; STATS_CACHE (#2144) cacheia stats imutáveis (campanhas >7d).
+
+# #15967: cookie-free, classified page usage; dataset created on first write.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

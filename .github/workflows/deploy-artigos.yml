@@ -32,6 +32,7 @@ on:
   push:
     branches: [master]
     paths:
+      - 'scripts/lib/shared/page-usage.ts'
       - 'workers/artigos/**'
       # #10637: módulos de fora de workers/artigos/ que entram no bundle
       # (fecho de imports a partir do `main`). Sem eles, mudar só o módulo

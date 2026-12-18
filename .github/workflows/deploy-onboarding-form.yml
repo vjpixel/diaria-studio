@@ -15,6 +15,7 @@ on:
   push:
     branches: [master]
     paths:
+      - 'scripts/lib/shared/page-usage.ts'
       - 'workers/onboarding-form/**'
       # #10630: o Worker importa o contrato compartilhado com o executor
       # (FORM_QUESTIONS, parseFormSubmission). Mudar só o contrato sem

@@ -52,3 +52,19 @@ async function mountNav() {
 }
 
 mountNav();
+
+// #15967: only fixed tab identifiers reach the server, never DOM labels.
+function recordUsageTab(target) {
+  const tab = target.dataset.pane ?? target.dataset.slug ?? target.dataset.view;
+  if (!tab) return;
+  try { navigator.sendBeacon?.(`/api/page-usage/tab?tab=${encodeURIComponent(tab)}`); } catch { /* telemetry is optional */ }
+}
+const usageTabs = new MutationObserver((records) => {
+  const activated = new Set();
+  for (const { target, oldValue } of records) {
+    if (oldValue !== "true" && target.getAttribute("aria-selected") === "true") activated.add(target);
+  }
+  for (const target of activated) recordUsageTab(target);
+});
+usageTabs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["aria-selected"], attributeOldValue: true });
+for (const tab of document.querySelectorAll('[role="tab"][aria-selected="true"]')) recordUsageTab(tab);

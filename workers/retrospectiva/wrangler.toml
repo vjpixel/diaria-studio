@@ -72,3 +72,8 @@ APOIO_GATE_ACCEPT_EMAIL = "true"
 [observability]
 enabled = true
 head_sampling_rate = 1
+
+# #15967: cookie-free, classified page usage; dataset created on first write.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

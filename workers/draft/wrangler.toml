@@ -15,3 +15,8 @@ id = "2e0d0417f6734075b2225b616747afda"
 # ADMIN_SECRET: usar mesmo secret do poll pra compat de assinatura
 # HMAC. Setar via:
 #   cd workers/draft && npx wrangler secret put ADMIN_SECRET
+
+# #15967: cookie-free, classified page usage; dataset created on first write.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

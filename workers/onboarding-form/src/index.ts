@@ -1,3 +1,4 @@
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
 /**
  * workers/onboarding-form/src/index.ts (#10605)
  *
@@ -160,7 +161,7 @@ function rejectLink(route: "/" | "/enviar", reason: FormSigRejection): Response 
   return html(renderInvalidLinkHtml(), 403);
 }
 
-export default {
+export default withPageUsage("onboarding-form", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // #10809: antes do check de KV — robots.txt não depende de configuração.
@@ -317,4 +318,4 @@ export default {
 
     return new Response("not found", { status: 404 });
   },
-};
+});

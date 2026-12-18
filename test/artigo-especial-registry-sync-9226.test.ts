@@ -21,6 +21,7 @@ const WORKER_DIR = resolve(import.meta.dirname, "..", "workers", "artigos");
 
 function runWorkerFirstPaths(): string[] {
   const toml = readFileSync(resolve(WORKER_DIR, "wrangler.toml"), "utf8");
+  if (/^run_worker_first\s*=\s*true\s*$/m.test(toml)) return [...gatedArticlePaths()];
   const m = toml.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\]/m);
   assert.ok(m, "run_worker_first ausente em workers/artigos/wrangler.toml");
   return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);

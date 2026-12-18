@@ -27,6 +27,7 @@ on:
   push:
     branches: [master]
     paths:
+      - 'scripts/lib/shared/page-usage.ts'
       - 'workers/diaria-dashboard/**'
       # #13994: módulo de fora de workers/diaria-dashboard/ que entra no bundle
       # (fecho de imports a partir do `main`). Sem ele, mudar só o módulo
