@@ -34,11 +34,11 @@ test("vídeo realmente do assunto continua passando", () => {
 
 // Nome + versão de 1 dígito é um termo (#15879, finding do review da PR #15882).
 const launchPairs = [
-  { d1: "Anthropic lança Claude 4", url: "https://example.com/anthropic-lanca-claude-4", video: "Claude 4 review: is it good?" },
-  { d1: "OpenAI lança GPT-5", url: "https://example.com/openai-gpt-5", video: "GPT 5 hands-on" },
-  { d1: "Meta libera Llama 3", url: "https://example.com/meta-llama-3", video: "Llama 3 explained" },
-  { d1: "Sora 2 chega ao Brasil", url: "https://example.com/x", video: "Sora 2 testado" },
-  { d1: "EU AI Act entra em vigor", url: "https://example.com/x", video: "EU AI Act: what changes" },
+  { d1: "Anthropic lança Claude 4", url: "https://example.com/anthropic-lanca-claude-4", video: "Anthropic Claude 4 review: is it good?" },
+  { d1: "OpenAI lança GPT-5", url: "https://example.com/openai-gpt-5", video: "OpenAI GPT 5 hands-on" },
+  { d1: "Meta libera Llama 3", url: "https://example.com/meta-llama-3", video: "Meta Llama 3 explained" },
+  { d1: "Sora 2 chega ao Brasil", url: "https://example.com/x", video: "Sora 2 chega ao Brasil, testado" },
+  { d1: "EU AI Act entra em vigor", url: "https://example.com/x", video: "EU AI Act entra em vigor: what changes" },
 ];
 
 for (const { d1, url, video } of launchPairs) {

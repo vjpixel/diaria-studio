@@ -11,7 +11,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import {
   buildTestEmailQueries,
   EXIT_BY_STATUS,
@@ -162,6 +162,22 @@ describe("fetchTestEmail (#9886)", () => {
       );
       assert.equal(s.lint_size?.over_limit, true);
       assert.deepEqual(s.lint_size?.issues, ["warning: delivered_size_over_clip"]);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("#15963: lint-size velho é apagado quando a busca não acha o e-mail", async () => {
+    const dir = makeEditionDir("fetch-test-email-15963-");
+    try {
+      const lint = resolve(dir, "_internal", `lint-size-${basename(dir)}.json`);
+      writeFileSync(lint, "{\"over_limit\":true}\n");
+      const s = await fetchTestEmail(
+        { editionDir: dir, platform: "kit", title: "T", waitSeconds: 0, timeoutSeconds: 1, pollSeconds: 5 },
+        deps({ "threads?": { threads: [] } }),
+      );
+      assert.equal(s.status, "not_found_timeout");
+      assert.equal(existsSync(lint), false, "lint-size do teste anterior não pode sobrar");
     } finally {
       rmSync(dir, { recursive: true });
     }
