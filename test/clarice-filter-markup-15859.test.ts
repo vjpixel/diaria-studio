@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { classifyClariceMarkupRemoval, filterClariceSuggestions } from "../scripts/lib/diaria/clarice-suggestion-guard.ts";
+import { classifyClariceMarkupRemoval, filterClariceSuggestions, restoreClariceMarkup } from "../scripts/lib/diaria/clarice-suggestion-guard.ts";
+import { applyClariceSuggestions } from "../scripts/clarice-apply.ts";
 
 test("remoção de negrito é descartada (caso 261217)", () => {
   const suggestions = [
@@ -42,6 +43,30 @@ test("sugestão mista não perde a correção real", () => {
   const { kept, dropped } = filterClariceSuggestions([{ from: "**afim** de", to: "a fim de" }]);
   assert.equal(dropped.length, 0);
   assert.equal(kept.length, 1);
+});
+
+test("#15881: sugestão mista recoloca o ** no to (caso do card)", () => {
+  assert.deepEqual(restoreClariceMarkup("**afim** de", "a fim de"), { kind: "restored", to: "**a fim** de" });
+  const { kept } = filterClariceSuggestions([{ from: "**afim** de", to: "a fim de" }]);
+  assert.deepEqual(kept, [{ from: "**afim** de", to: "**a fim** de" }]);
+});
+
+test("#15881: marcador dentro do trecho reescrito é ambíguo e descarta a sugestão", () => {
+  assert.deepEqual(restoreClariceMarkup("**ab** **cd**", "xyz"), { kind: "ambiguous" });
+  const { kept, dropped } = filterClariceSuggestions([{ from: "**ab** **cd**", to: "xyz" }]);
+  assert.equal(kept.length, 0);
+  assert.equal(dropped[0].reason, "markup_removal_ambiguous");
+});
+
+test("#15881: sem remoção de marcador, nada muda", () => {
+  assert.deepEqual(restoreClariceMarkup("**a** b", "**a** c"), { kind: "unchanged" });
+  assert.deepEqual(restoreClariceMarkup("afim de", "a fim de"), { kind: "unchanged" });
+});
+
+test("#15881: clarice-apply aplica a sugestão mista preservando o **", () => {
+  const r = applyClariceSuggestions("Isso é **afim** de outra coisa.", [{ from: "**afim** de", to: "a fim de" }]);
+  assert.equal(r.patched, "Isso é **a fim** de outra coisa.");
+  assert.equal(r.skipped.length, 0);
 });
 
 test("classifyClariceMarkupRemoval: adicionar marcador não é remoção", () => {

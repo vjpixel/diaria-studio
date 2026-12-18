@@ -49,7 +49,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { isMainModule } from "./lib/cli-args.ts";
-import { classifyClariceNoise, classifyClariceMarkupRemoval, type ClariceNoiseReason, type ClariceMarkupReason } from "./lib/diaria/clarice-suggestion-guard.ts";
+import { classifyClariceNoise, classifyClariceMarkupRemoval, restoreClariceMarkup, type ClariceNoiseReason, type ClariceMarkupReason } from "./lib/diaria/clarice-suggestion-guard.ts";
 import { countOccurrences } from "./lib/diaria/clarice-chunk.ts";
 
 export interface ClariceSuggestion {
@@ -60,7 +60,7 @@ export interface ClariceSuggestion {
 }
 
 export interface SkippedSuggestion extends ClariceSuggestion {
-  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason | ClariceMarkupReason;
+  reason: "ambiguous" | "not_found" | "empty_from" | "duplicate" | "invalid_shape" | ClariceNoiseReason | ClariceMarkupReason | "markup_removal_ambiguous";
   count: number;
 }
 
@@ -99,7 +99,8 @@ export function applyClariceSuggestions(
   // retornar a mesma sugestão duas vezes, causando double-apply #219).
   const appliedKeys = new Set<string>();
 
-  for (const [idx, s] of suggestions.entries()) {
+  for (const [idx, original] of suggestions.entries()) {
+    let s = original;
     // Validar shape antes de acessar s.from (protege contra {}, null, etc. #220).
     if (s === null || typeof s !== "object") {
       skipped.push({ from: String(s ?? "null"), to: "", reason: "invalid_shape", count: 0 });
@@ -123,6 +124,14 @@ export function applyClariceSuggestions(
       skipped.push({ ...s, reason: noise, count: 0 });
       continue;
     }
+
+    // Sugestão mista (#15881): recoloca os marcadores no `to`, ou pula.
+    const restore = restoreClariceMarkup(s.from, s.to);
+    if (restore.kind === "ambiguous") {
+      skipped.push({ ...s, reason: "markup_removal_ambiguous", count: 0 });
+      continue;
+    }
+    if (restore.kind === "restored") s = { ...s, to: restore.to };
 
     // Dedup check (#219)
     const key = `${s.from}\0${s.to}`;

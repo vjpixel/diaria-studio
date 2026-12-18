@@ -292,11 +292,82 @@ export function classifyClariceMarkupRemoval(from: string, to: string): ClariceM
   return strip(from) === strip(to) ? "markup_removal" : null;
 }
 
+const MARKUP_MARKERS = ["**", "__", "~~"];
+
+/** Texto sem marcadores + posição (no texto sem marcadores) de cada marcador. */
+function splitMarkers(s: string): { plain: string; marks: Array<{ pos: number; marker: string }> } {
+  const marks: Array<{ pos: number; marker: string }> = [];
+  let plain = "";
+  for (let i = 0; i < s.length; ) {
+    const marker = MARKUP_MARKERS.find((m) => s.startsWith(m, i));
+    if (marker) {
+      marks.push({ pos: plain.length, marker });
+      i += marker.length;
+    } else {
+      plain += s[i];
+      i++;
+    }
+  }
+  return { plain, marks };
+}
+
+export type ClariceMarkupRestore =
+  | { kind: "unchanged" }
+  | { kind: "restored"; to: string }
+  | { kind: "ambiguous" };
+
+/**
+ * Sugestão mista (#15881): a Clarice corrige o texto E tira marcadores de
+ * negrito/tachado (`**afim** de` → `a fim de`). Aplicada como veio, apaga o `**`
+ * do trecho destacado (card do carrossel, #12094). Aqui os marcadores de `from`
+ * são recolocados em `to` quando o mapeamento é sem ambiguidade: o marcador cai
+ * no prefixo ou no sufixo que `from` e `to` compartilham (sem marcadores), e é
+ * deslocado pelo delta de tamanho no sufixo. Marcador dentro do trecho que a
+ * correção reescreveu é ambíguo (`ambiguous`): quem chama descarta a sugestão
+ * para revisão manual. `unchanged` = a sugestão não perde marcador (inclui a
+ * remoção pura, que é de `classifyClariceMarkupRemoval`).
+ */
+export function restoreClariceMarkup(from: string, to: string): ClariceMarkupRestore {
+  const removes = MARKUP_MARKERS.some((m) => from.split(m).length > to.split(m).length);
+  if (!removes) return { kind: "unchanged" };
+  const f = splitMarkers(from);
+  const t = splitMarkers(to);
+  if (f.plain === t.plain) return { kind: "unchanged" };
+  const max = Math.min(f.plain.length, t.plain.length);
+  let prefix = 0;
+  while (prefix < max && f.plain[prefix] === t.plain[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < max - prefix && f.plain[f.plain.length - 1 - suffix] === t.plain[t.plain.length - 1 - suffix]) suffix++;
+  const delta = t.plain.length - f.plain.length;
+  const placed: Array<{ pos: number; marker: string }> = [];
+  for (const m of f.marks) {
+    if (m.pos <= prefix) placed.push({ pos: m.pos, marker: m.marker });
+    else if (m.pos >= f.plain.length - suffix) placed.push({ pos: m.pos + delta, marker: m.marker });
+    else return { kind: "ambiguous" };
+  }
+  // Marcador de abertura e fechamento do mesmo trecho não podem se cruzar.
+  for (let i = 1; i < placed.length; i++) if (placed[i].pos < placed[i - 1].pos) return { kind: "ambiguous" };
+  let out = "";
+  let at = 0;
+  for (const p of placed) {
+    out += t.plain.slice(at, p.pos) + p.marker;
+    at = p.pos;
+  }
+  out += t.plain.slice(at);
+  return { kind: "restored", to: out };
+}
+
 export interface FilteredClariceSuggestions<T> {
   kept: T[];
   dropped: Array<{
     suggestion: T;
-    reason: ClariceNoiseReason | ClariceMeaningReason | ClariceMarkupReason | "invalid_shape" | "fact_check_protected";
+    reason:
+      | ClariceNoiseReason
+      | ClariceMeaningReason
+      | ClariceMarkupReason
+      | "markup_removal_ambiguous"
+      | "invalid_shape"
+      | "fact_check_protected";
   }>;
 }
 
@@ -548,7 +619,14 @@ export function filterClariceSuggestions<T>(
       : classifyClariceNoise(o.from, o.to) ??
         classifyClariceMeaningChange(o.from, o.to) ??
         classifyClariceMarkupRemoval(o.from, o.to);
-    if (reason) dropped.push({ suggestion: s, reason });
+    if (reason) {
+      dropped.push({ suggestion: s, reason });
+      continue;
+    }
+    // Sugestão mista (#15881): recoloca os marcadores no `to`, ou descarta.
+    const restore = restoreClariceMarkup(o.from, o.to);
+    if (restore.kind === "ambiguous") dropped.push({ suggestion: s, reason: "markup_removal_ambiguous" });
+    else if (restore.kind === "restored") kept.push({ ...s, to: restore.to } as T);
     else kept.push(s);
   }
   return { kept, dropped };
