@@ -7,14 +7,19 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { fetchTestEmail, type FetchDeps } from "../scripts/fetch-test-email.ts";
 import { staleEmailFileReason } from "../scripts/record-kit-review.ts";
 import { makeEditionDir } from "./_helpers/make-edition-dir.ts";
 
 const SENT_AT = "2026-12-18T09:00:00.000Z";
 const sentMs = Date.parse(SENT_AT);
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+const TSX_URL = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 function setup() {
   const dir = makeEditionDir("kit-review-stale-15943-");
@@ -138,11 +143,21 @@ describe("record-kit-review recusa --email-file anterior ao test_sent_at (#15943
       try {
         const old = new Date(sentMs - 3_600_000);
         utimesSync(body, old, old);
+        // #15960: cwd em tmp, senão o logEvent do caminho inconclusive grava no
+        // data/run-log.jsonl real do repo (replicado entre máquinas).
+        const logCwd = mkdtempSync(resolve(tmpdir(), "kit-review-cwd-15960-"));
         const r = spawnSync(
           process.execPath,
-          ["--import", "tsx", "scripts/record-kit-review.ts", "--edition-dir", dir, "--status", status, "--email-file", body],
-          { encoding: "utf8" },
+          ["--import", TSX_URL, resolve(REPO_ROOT, "scripts/record-kit-review.ts"), "--edition-dir", dir, "--status", status, "--email-file", body],
+          { encoding: "utf8", cwd: logCwd },
         );
+        try {
+          if (status === "inconclusive") {
+            assert.match(readFileSync(resolve(logCwd, "data/run-log.jsonl"), "utf8"), /record-kit-review/);
+          }
+        } finally {
+          rmSync(logCwd, { recursive: true, force: true });
+        }
         const recordPath = resolve(internal, "05-review-kit.json");
         if (status === "inconclusive") {
           assert.equal(r.status, 0, r.stderr);

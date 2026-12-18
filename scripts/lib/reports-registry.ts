@@ -584,8 +584,16 @@ export function registerReport(
     url: `/relatorios/${id}`,
     registeredAt,
   };
+  // #15974: fechar o plano é contabilidade; falha dele (plan.json ilegível,
+  // started_at inválido) nunca pode impedir o relatório de entrar em /relatorios.
+  if (input.kind === "overnight") {
+    try {
+      closeOvernightPlan(resolve(rootDir, input.htmlPath));
+    } catch (err) {
+      console.error(`[reports-registry] closeOvernightPlan falhou (relatório segue registrado): ${(err as Error).message}`);
+    }
+  }
   try {
-    if (input.kind === "overnight") closeOvernightPlan(resolve(rootDir, input.htmlPath));
     mkdirSync(resolve(rootDir, REPORTS_DIR), { recursive: true });
     // #14135: só o arquivo desta máquina é reescrito; o legado e os das outras
     // máquinas ficam intactos.

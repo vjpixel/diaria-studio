@@ -132,6 +132,32 @@ describe("dedupeRoundDiffStatsByRound com ownShas (#15955)", () => {
     assert.equal(out.length, 1);
   });
 
+  it("medição sem ownShas nunca vira coringa: A / sem SHAs / B (#15961)", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({ ownShas: [A], added: 10 }),
+      rec({ added: 99, capturedAt: "2026-12-17T02:00:00.000Z" }),
+      rec({ ownShas: [B], added: 20, capturedAt: "2026-12-17T03:00:00.000Z" }),
+    ]);
+    assert.deepEqual(out.map((o) => o.added).sort((x, y) => x - y), [10, 20]);
+  });
+
+  it("A / B / sem SHAs: a medição sem SHAs não substitui nem duplica ninguém (#15961)", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({ ownShas: [A], added: 10 }),
+      rec({ ownShas: [B], added: 20, capturedAt: "2026-12-17T02:00:00.000Z" }),
+      rec({ added: 99, capturedAt: "2026-12-17T03:00:00.000Z" }),
+    ]);
+    assert.deepEqual(out.map((o) => o.added), [10, 20]);
+  });
+
+  it("duas medições sem SHAs na mesma base ainda se substituem (#15961)", () => {
+    const out = dedupeRoundDiffStatsByRound([
+      rec({ added: 1 }),
+      rec({ added: 2, capturedAt: "2026-12-17T02:00:00.000Z" }),
+    ]);
+    assert.deepEqual(out.map((o) => o.added), [2]);
+  });
+
   it("build/parse preservam ownShas e aceitam evento sem o campo", () => {
     const r = buildRoundDiffStatsRecord({
       sessionKind: "develop", base: "b", head: "h",
