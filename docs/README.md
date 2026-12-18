@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (204 arquivos)
+## Índice (205 arquivos)
 
-### `docs/` (188)
+### `docs/` (189)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -152,6 +152,7 @@
 | [`overnight-watchdog-setup.md`](./overnight-watchdog-setup.md) | Watchdog de Stall Overnight | O watchdog detecta stall em rodadas overnight de forma independente do coordenador. O coordenador é event-driven — não roda entre eventos, então se todos os… |
 | [`pipeline-detail.md`](./pipeline-detail.md) | Pipeline — detalhe por etapa (scripts/subagentes/outputs) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228. A fonte viva desse detalhe são os playbooks `.claude/agents/orchestrator-stage-{0-preflight… |
 | [`plugin-review-drift-check-setup.md`](./plugin-review-drift-check-setup.md) | Drift-check do system prompt do plugin `pr-review-toolkit` | `REVIEW_AGENT = "pr-review-toolkit:code-reviewer"` (`.claude/hooks/pr-create-review.mjs`) resolve pra um arquivo do marketplace, fora deste repo: |
+| [`post-schedule-edit.md`](./post-schedule-edit.md) | Correção de texto após a Etapa 6 | Depois de editar e revisar `02-reviewed.md`, use explicitamente a pasta da edição: |
 | [`postmaster-spam-sync-setup.md`](./postmaster-spam-sync-setup.md) | Sync automático do spamRate do Google Postmaster Tools | Substitui a leitura MANUAL do painel do Google Postmaster Tools (`scripts/postmaster-spam-entry.ts`, mantido como fallback) por um sync automático. |
 | [`pr-review-effort.md`](./pr-review-effort.md) | Effort do review automatizado (#4234) | Movido do `CLAUDE.md` na rodada de enxugamento do #8228 — a regra viva ficou lá em 1-2 linhas; a trajetória de decisão e o mecanismo completo ficam aqui. |
 | [`preflight-utm-cookie-roteiro.md`](./preflight-utm-cookie-roteiro.md) | Roteiro do preflight — UTM (#5522) + cookies de atribuição (#5543) | Reescrito no #7359 (03/09/2026) pro fluxo real. A versão anterior deste documento descrevia o widget JS da Beehiiv com double opt-in hospedado na publicação… |
