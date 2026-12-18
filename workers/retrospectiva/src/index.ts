@@ -543,8 +543,11 @@ async function handleManualDeBolso(request: Request, env: Env, manualPath: Manua
   // é pior que ausência); a página já serve o link do Drive.
   let temPdf = false;
   try {
-    const pdfRaw = await env.ARTICLES.get(manualDeBolsoKvKey(aamm, "pdf"), "arrayBuffer");
-    temPdf = !!pdfRaw && pdfRaw.byteLength > 0;
+    // #15975: só a EXISTÊNCIA da chave importa; `list` por prefixo não baixa o
+    // valor (o `:pdf` tem vários MB). Nome exato, nunca prefixo de outra chave.
+    const pdfKey = manualDeBolsoKvKey(aamm, "pdf");
+    const listed = await env.ARTICLES.list({ prefix: pdfKey, limit: 1 });
+    temPdf = listed.keys.some((k) => k.name === pdfKey);
   } catch (e) {
     console.error(`[retrospectiva] falha checando manual-de-bolso:${aamm}:pdf: ${e instanceof Error ? e.message : e}`);
   }

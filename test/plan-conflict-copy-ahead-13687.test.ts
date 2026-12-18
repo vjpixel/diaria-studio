@@ -153,5 +153,5 @@ test("várias cópias à frente → promove a mais adiantada da cadeia", () => {
 test("state-changed-tracker grava o plano de forma atômica (sem writeFileSync cru)", () => {
   const src = readFileSync(join(import.meta.dirname, "..", "scripts", "lib", "state-changed-tracker.ts"), "utf8");
   assert.doesNotMatch(src, /writeFileSync\(/);
-  assert.match(src, /writeFileAtomic\(planPath/);
+  assert.match(src, /writePlanJsonAtomic\(planPath/);
 });
