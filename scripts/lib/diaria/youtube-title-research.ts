@@ -180,7 +180,8 @@ export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean 
   // STOPWORDS tem formas acentuadas; compara-se depois de tirar os acentos (#15879).
   const plainStopwords = new Set([...STOPWORDS].map(strip));
   const terms = (text: string) => {
-    const raws = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+    // NFC antes do match: em NFD a marca combinante não é letra e parte a palavra (#15883).
+    const raws = text.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [];
     const words = raws.map(strip);
     const isName = (i: number) => /^\p{L}+$/u.test(words[i]) && words[i].length >= 3 && !plainStopwords.has(words[i]);
     const out = new Set<string>();
@@ -207,18 +208,30 @@ export function isRelevantResearchVideo(title: string, d1: ResearchD1): boolean 
   };
   const videoTerms = terms(title);
   const aiContext = /\b(?:ia|ai|inteligencia artificial|artificial intelligence)\b/;
+  // No vídeo, marca de IA também vale como contexto: "OpenAI"/"ChatGPT" não casam \bai\b (#15880).
+  const videoAiContext =
+    /\b(?:ia|ai|inteligencia artificial|artificial intelligence|openai|chatgpt|gpt|gemini|claude|anthropic|copilot|llm|llms|llama|deepseek|grok|midjourney|sora)\b/;
   const normalizedD1 = strip(d1.title);
   const normalizedVideo = strip(title);
-  if (aiContext.test(normalizedD1) && !aiContext.test(normalizedVideo)) return false;
+  if (aiContext.test(normalizedD1) && !videoAiContext.test(normalizedVideo)) return false;
+  // Só a marca (sem "IA" solta) é contexto mais fraco: pede 3 termos em comum, não 2 (#15880).
+  const needed = aiContext.test(normalizedD1) && !aiContext.test(normalizedVideo) ? 3 : 2;
   let slug = "";
   try {
     slug = new URL(d1.url).pathname.split("/").filter(Boolean).at(-1) ?? "";
   } catch {
     // Roteiro pode não ter URL.
   }
-  return [d1.title, slug].some((source) =>
-    [...terms(source)].filter((w) => videoTerms.has(w)).length >= 2,
-  );
+  // Par "nome versão"/"sigla ai" conta como UM termo, e o nome sozinho (componente do par)
+  // não vale como 2º: exige-se ao menos um termo comum fora do par (#15884).
+  const sharedCount = (source: string) => {
+    const shared = [...terms(source)].filter((w) => videoTerms.has(w));
+    const pairs = shared.filter((w) => w.includes(" "));
+    const components = new Set(pairs.flatMap((p) => p.split(" ")));
+    const plain = shared.filter((w) => !w.includes(" ") && !components.has(w));
+    return plain.length + (pairs.length ? 1 : 0);
+  };
+  return [d1.title, slug].some((source) => sharedCount(source) >= needed);
 }
 
 // ─── URLs da API ─────────────────────────────────────────────────────────────
