@@ -129,7 +129,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveRunLogPath } from "./lib/run-log.ts";
 import { mtimeMs } from "./lib/mtime.ts";
 import { applyCliAction, type CliSpec, isMainModule } from "./lib/cli-args.ts";
-import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { listActiveSessions, type SessionRecord } from "./lib/session-registry.ts";
 import { readPhase as readOvernightSessionMarkerPhase } from "./overnight-session-marker.ts";
 import { readPlanFromDir, type PlanFileReaders } from "./overnight-statusline.ts";
@@ -1615,7 +1615,7 @@ async function runWatchdogForKind(
   // readPlanFromDir/overnight-statusline.ts).
   plan.stall_events = [...(plan.stall_events ?? []), stallEvent];
   try {
-    writeFileAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
+    writePlanJsonAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
   } catch {
     process.stderr.write(`[watchdog] Erro ao gravar stall_event em plan.json.\n`);
   }
@@ -1653,7 +1653,7 @@ async function runWatchdogForKind(
   if (reachedEditor && !alreadyDelivered) {
     plan.stall_alert_delivered = true;
     try {
-      writeFileAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
+      writePlanJsonAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
     } catch {
       // Fail-soft: no pior caso o editor recebe o alerta 2x nesta rodada —
       // preferível a perdê-lo.
@@ -1673,7 +1673,7 @@ async function runWatchdogForKind(
     if (escalated) {
       plan.stall_escalated = true;
       try {
-        writeFileAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
+        writePlanJsonAtomic(planPath, JSON.stringify(plan, null, 2) + "\n");
       } catch {
         process.stderr.write(`[watchdog] Erro ao gravar stall_escalated em plan.json.\n`);
       }

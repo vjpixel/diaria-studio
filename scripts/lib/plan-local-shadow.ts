@@ -53,7 +53,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { normalizeIssues } from "./plan-issues-normalize.ts";
 
@@ -205,6 +205,19 @@ export function notePlanWrite(planPath: string, raw: string, env: NodeJS.Process
 
 /** Escrita atômica do plano + registro na sombra (#14813). Para os escritores. */
 export function writePlanJsonAtomic(planPath: string, raw: string): void {
+  // #15965: late timeline/backfill/train events stay in run-log/report.md.
+  // Check the live file, not the caller's potentially stale snapshot.
+  if (basename(dirname(dirname(planPath))) === "overnight") {
+    try {
+      const live = JSON.parse(readFileSync(planPath, "utf8"));
+      if (live.ended_at) {
+        console.warn(`[plan] escrita tardia ignorada em plano encerrado: ${planPath}`);
+        return;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
   writeFileAtomic(planPath, raw);
   notePlanWrite(planPath, raw);
 }
@@ -224,7 +237,7 @@ export function reconcilePlanWithLocalShadow(planPath: string, env: NodeJS.Proce
   } catch {
     return { action: "none" };
   }
-  if (parseObject(liveRaw) === null) return { action: "none" };
+  if (parseObject(liveRaw) === null || parseObject(liveRaw)?.ended_at) return { action: "none" };
   try {
     const shadowPath = shadowPathFor(dir, planPath);
     const shadow = readShadow(shadowPath);
