@@ -205,11 +205,21 @@ export function dedupeRoundDiffStatsByRound(records: readonly RoundDiffStatsReco
     const set = new Set(a.map((x) => x.toLowerCase()));
     return b.some((x) => set.has(x.toLowerCase()));
   };
+  const hasShas = (x: RoundDiffStatsRecord) => (x.ownShas?.length ?? 0) > 0;
   const out: RoundDiffStatsRecord[] = [];
   for (const r of records) {
-    const i = out.findIndex(
-      (o) => o.sessionKind === r.sessionKind && sameBase(o.base, r.base) && sameShaSet(o.ownShas, r.ownShas),
-    );
+    const sameRound = (o: RoundDiffStatsRecord) =>
+      o.sessionKind === r.sessionKind && sameBase(o.base, r.base);
+    // #15961: medição sem `ownShas` nunca substitui nem funde com uma que tem
+    // (virava coringa). Casa só com outra sem SHAs; se a base só tem registros
+    // com SHAs, a medição sem SHAs é descartada e a rodada identificada fica.
+    let i: number;
+    if (!hasShas(r)) {
+      i = out.findIndex((o) => sameRound(o) && !hasShas(o));
+      if (i === -1 && out.some((o) => sameRound(o) && hasShas(o))) continue;
+    } else {
+      i = out.findIndex((o) => sameRound(o) && sameShaSet(o.ownShas, r.ownShas));
+    }
     if (i === -1) {
       out.push(r);
       continue;

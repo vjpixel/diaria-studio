@@ -165,6 +165,22 @@ export function kitHasPrefTokenField(subs: readonly SelectableKitSubscriber[]): 
   return subs.some((s) => s.fields !== undefined && Object.prototype.hasOwnProperty.call(s.fields, KIT_PREF_TOKEN_FIELD));
 }
 
+/**
+ * Recusa gravar tokens enquanto o campo `pref_token` não estiver visível na API
+ * do Kit (#15962). Mesma orientação de `assertGateTokenFieldReady`
+ * (`apoio-gate-tokens.ts`, #15951): pode ser atraso de propagação do Kit.
+ */
+export function assertPrefTokenFieldReady(subs: readonly SelectableKitSubscriber[]): void {
+  if (!kitHasPrefTokenField(subs)) {
+    throw new ApoioPreferenciasError(
+      `custom field "${KIT_PREF_TOKEN_FIELD}" ainda não aparece no Kit — o PATCH seria descartado em silêncio (#9663). ` +
+        "Pode ser atraso de propagação do Kit: se acabou de criar o campo, aguarde até 5 minutos e repita " +
+        "apenas apoio-preferencias-tokens.ts --push, sem recriar o campo nem refazer o sync. " +
+        "Se continuar ausente, confira o campo no painel do Kit (Subscribers > Custom fields) antes de criar.",
+    );
+  }
+}
+
 export interface PrefTokensRunInput {
   push: boolean;
   config: ApoioPreferenciasConfig;
@@ -198,12 +214,7 @@ export async function runPrefTokens(input: PrefTokensRunInput): Promise<TokenRun
         "token gravado sem página leva o apoiador a um link que não funciona.",
     );
   }
-  if (!kitHasPrefTokenField(input.subs)) {
-    throw new ApoioPreferenciasError(
-      `custom field "${KIT_PREF_TOKEN_FIELD}" não existe no Kit — o PATCH seria descartado em silêncio (#9663). ` +
-        "Criar o campo no painel do Kit (Subscribers > Custom fields) e rodar de novo.",
-    );
-  }
+  assertPrefTokenFieldReady(input.subs);
   const secret = input.secret;
   if (!secret) throw new ApoioPreferenciasError("POLL_SECRET ausente — necessário para calcular o token.");
 
@@ -292,12 +303,7 @@ export async function runPrefTestSend(input: PrefTestSendInput): Promise<PrefTes
   }
   const subs: SelectableKitSubscriber[] = [];
   for (const m of tagMembers) subs.push(await deps.getSubscriber(m.id));
-  if (!kitHasPrefTokenField(subs)) {
-    throw new ApoioPreferenciasError(
-      `custom field "${KIT_PREF_TOKEN_FIELD}" não existe no Kit — o PATCH seria descartado em silêncio (#9663). ` +
-        "Criar o campo no painel do Kit (Subscribers > Custom fields) e rodar de novo.",
-    );
-  }
+  assertPrefTokenFieldReady(subs);
   // Só quem veio da tag de teste: o id da lista da tag manda, o e-mail vem dela também.
   const members: PilotMember[] = tagMembers.map((m, i) => ({
     id: m.id,

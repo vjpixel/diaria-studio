@@ -31,7 +31,7 @@
  * Se o texto inteiro for ≤ threshold, retorna um único chunk (sem split).
  */
 
-import { classifyClariceNoise, classifyClariceMarkupRemoval } from "./clarice-suggestion-guard.ts";
+import { classifyClariceNoise, classifyClariceMarkupRemoval, restoreClariceMarkup } from "./clarice-suggestion-guard.ts";
 import type { ClariceSuggestion } from "../schemas/clarice-suggestions.ts";
 
 /**
@@ -263,8 +263,10 @@ export function applyChunkSuggestions(
   let text = chunk.text;
   const edits: AppliedEdit[] = [];
 
-  for (const suggestion of suggestions) {
-    const { from, to } = suggestion;
+  for (const original of suggestions) {
+    let suggestion = original;
+    const { from } = suggestion;
+    let to = suggestion.to;
 
     // Guarda whitespace-only além de vazio (paridade com clarice-apply.ts).
     if (!from || !from.trim() || from === to) {
@@ -280,6 +282,18 @@ export function applyChunkSuggestions(
       log(`[clarice-chunk] SKIP: ${JSON.stringify(from)} → ${JSON.stringify(to)} (${noise})`);
       skipped.push({ ...suggestion, reason: noise });
       continue;
+    }
+
+    // Sugestão mista (#15881): recoloca os marcadores no `to`, ou pula.
+    const restore = restoreClariceMarkup(from, to);
+    if (restore.kind === "ambiguous") {
+      log(`[clarice-chunk] SKIP: ${JSON.stringify(from)} → ${JSON.stringify(to)} (markup_removal_ambiguous)`);
+      skipped.push({ ...suggestion, reason: "markup_removal_ambiguous" });
+      continue;
+    }
+    if (restore.kind === "restored") {
+      to = restore.to;
+      suggestion = { ...suggestion, to };
     }
 
     // Avaliar contra o estado ATUAL do texto do chunk (já com applies anteriores deste

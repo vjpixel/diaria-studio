@@ -47,6 +47,7 @@
  * (#15943) Apaga o `.email-body.tmp` da busca anterior ANTES de buscar: um
  * `not_found_timeout` (exit 3) nunca deixa em disco o corpo de um teste velho,
  * que o `record-kit-review --email-file` aceitaria como o e-mail atual.
+ * (#15963) O mesmo vale para o `lint-size-{AAMMDD}.json` da busca anterior.
  *
  * Exit:
  *   0 = encontrado (passar `email_file`/`email_subject` ao review-test-email)
@@ -347,6 +348,9 @@ export async function fetchTestEmail(
   // saída que não seja `found` (exit 3/4/5) deixaria o e-mail de um teste
   // velho no disco, e o `record-kit-review` o gravaria como "ok".
   rmSync(resolve(internalDir, EMAIL_BODY_FILENAME), { force: true });
+  // #15963: o lint-size do teste anterior é obsoleto pelo mesmo motivo; sem
+  // apagar, um exit 3/4/5 deixaria o tamanho velho ao lado de um corpo ausente.
+  rmSync(resolve(internalDir, `lint-size-${edition}.json`), { force: true });
 
   // #10395: teste pela UI sem `--mark-ui-test-sent` → não há âncora pro
   // `--sent-after`; buscar sem corte acharia um teste antigo do mesmo dia.

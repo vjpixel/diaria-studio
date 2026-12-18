@@ -423,6 +423,23 @@ export interface PublishResult {
    * Ausente/`false` = fetch ok (ou caminho legado, sem fetch).
    */
   fetchStale?: boolean;
+  /**
+   * #15972: `gh pr create` recusou com "No commits between" — a branch pushada
+   * é idêntica a `master`, ou seja, a página gerada já é a publicada. É
+   * "nada mudou", não falha de push; sem `prUrl`, `prCreated: false`.
+   */
+  noChanges?: boolean;
+}
+
+/** #15972: motivo gravado quando a página gerada é idêntica à de `master`. */
+export const NO_CHANGES_REASON =
+  "nada mudou: a página gerada é idêntica à já publicada em master (gh pr create: 'No commits between'), nenhum PR necessário (#15972)";
+
+/** #15972: o `gh pr create` recusa branch sem commit à frente da base com "No commits between". */
+export function isNoCommitsBetweenError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  const stderr = (e as { stderr?: unknown } | null)?.stderr;
+  return /No commits between/i.test(msg) || /No commits between/i.test(String(stderr ?? ""));
 }
 
 export interface PublishPageDeps {
@@ -2085,7 +2102,7 @@ export function commitAndPushSitePage(
   // conteúdo certo já está no worktree, e copiar do checkout compartilhado
   // sobrescreveria com o estado (defasado) de lá.
   worktreePrepared = false,
-): { committed: boolean; pushed: boolean; prUrl?: string; prNumber?: number; prCreated: boolean; fetchStale: boolean } {
+): { committed: boolean; pushed: boolean; prUrl?: string; prNumber?: number; prCreated: boolean; fetchStale: boolean; noChanges?: boolean } {
   // #8636: no caminho legado, salva o branch original pra voltar depois.
   let originalBranch = "";
   if (!worktreeDir) {
@@ -2143,6 +2160,7 @@ export function commitAndPushSitePage(
   let prUrl: string | undefined;
   let prNumber: number | undefined;
   let prCreated = false;
+  let noChanges = false; // #15972
   // #8689: sinal estruturado da falha do fetch best-effort (antes só stderr).
   let fetchStale = false;
 
@@ -2396,28 +2414,37 @@ export function commitAndPushSitePage(
       prCreated = false;
     } else {
       renewSitePublishLock(rootDir, lockSessionId, lock);
-      const createOut = gh(
-        [
-          "pr",
-          "create",
-          "--base",
-          "master",
-          "--head",
-          branchName,
-          "--title",
-          `chore(site): publica página da edição /p/${slug} (#6598)`,
-          "--body",
-          buildSitePagePrBody(slug),
-        ],
-        rootDir,
-      );
+      let createOut = "";
+      try {
+        createOut = gh(
+          [
+            "pr",
+            "create",
+            "--base",
+            "master",
+            "--head",
+            branchName,
+            "--title",
+            `chore(site): publica página da edição /p/${slug} (#6598)`,
+            "--body",
+            buildSitePagePrBody(slug),
+          ],
+          rootDir,
+        );
+      } catch (e) {
+        // #15972: branch igual a master = a página gerada já é a publicada.
+        if (!isNoCommitsBetweenError(e)) throw e;
+        noChanges = true;
+      }
       // `gh pr create` imprime a URL do PR criado como última linha do stdout.
-      prUrl = createOut
-        .trim()
-        .split("\n")
-        .pop()
-        ?.trim();
-      prCreated = true;
+      prUrl = noChanges
+        ? undefined
+        : createOut
+            .trim()
+            .split("\n")
+            .pop()
+            ?.trim();
+      prCreated = !noChanges;
       // #8158 (achado ao implementar o auto-merge): até aqui `prNumber`
       // NUNCA era populado neste ramo (só no ramo `existing`, que lê
       // `--json number` de `gh pr list`) — `gh pr create` só imprime a URL.
@@ -2478,7 +2505,7 @@ export function commitAndPushSitePage(
     releaseSitePublishLock(rootDir, lockSessionId, lock);
   }
 
-  return { committed, pushed, prUrl, prNumber, prCreated, fetchStale };
+  return { committed, pushed, prUrl, prNumber, prCreated, fetchStale, ...(noChanges ? { noChanges } : {}) };
 }
 
 /** Regenera no checkout que será staged, com a mesma política fail-soft. */
@@ -2681,6 +2708,10 @@ export function productionDeps(
       // #8158 (revoga #6598): só tenta mergear quando há um PR de verdade
       // pra checar — `prNumber` ausente (gh pr create/list não devolveu URL
       // parseável) não é motivo pra lançar aqui, é motivo pra não tentar.
+      if (committedResult.noChanges) {
+        // #15972: nada a mergear — a página já está em master.
+        return { pushed, prCreated, noChanges: true, merged: true, mergeReason: NO_CHANGES_REASON, fetchStale };
+      }
       if (prNumber === undefined) {
         return { pushed, prUrl, prNumber, prCreated, merged: false, mergeReason: "sem prNumber — nada a mergear", fetchStale };
       }
@@ -2747,6 +2778,15 @@ export function publishEditionSitePage(
     const reason = "edição sem newsletter-final.html ou sem 05-published.json — nada a publicar ainda";
     deps.log(reason);
     return { code: 2, reason };
+  }
+
+  // #15972: o HTML foi renderizado de OUTRA versão do `02-reviewed.md` (o
+  // carimbo do render, #10258, difere do hash atual): a página sairia com o
+  // texto velho. Recusa já, dizendo o que rodar. Sem carimbo, checagem pulada.
+  const staleHtml = checkHtmlRenderedFromCurrentReviewed(editionDir);
+  if (staleHtml) {
+    deps.log(staleHtml);
+    return { code: 4, reason: staleHtml };
   }
 
   const built = buildEditionArchivePost(inputs);
@@ -2923,6 +2963,18 @@ export function publishEditionSitePage(
   // nunca inferido do sucesso de `deps.writePage`/da ausência de exceção.
   // #6598: `published: true` não significa mais "já no próximo deploy" —
   // significa "branch pushada, PR aberto/reusado, aguardando merge".
+  if (publishResult.noChanges) {
+    deps.log(`${NO_CHANGES_REASON} — /p/${built.post.slug}`);
+    return {
+      code: 0,
+      slug: built.post.slug,
+      bytes: html.length,
+      published: true,
+      merged: true,
+      mergeReason: NO_CHANGES_REASON,
+      ...(publishResult.fetchStale ? { fetchStale: true } : {}),
+    };
+  }
   if (publishResult.pushed) {
     // #8158 (revoga #6598): "merge pendente pro deploy" só é verdade quando
     // `waitAndMergeSitePagePr` não conseguiu mergear sozinho — o caso comum
@@ -3487,6 +3539,22 @@ export function sitePageHtmlRenderedFrom(editionDirAbs: string): string | undefi
  */
 export function sitePageCurrentReviewedSha256(editionDirAbs: string): string | undefined {
   return sha256OfFileOrNull(join(editionDirAbs, REVIEWED_MD)) ?? undefined;
+}
+
+/**
+ * #15972: `null` quando o `newsletter-final.html` veio do `02-reviewed.md`
+ * atual (ou não dá para saber); senão a mensagem de recusa com o que rodar.
+ */
+export function checkHtmlRenderedFromCurrentReviewed(editionDirAbs: string): string | null {
+  const rendered = sitePageHtmlRenderedFrom(editionDirAbs);
+  const current = sitePageCurrentReviewedSha256(editionDirAbs);
+  if (!rendered || !current || rendered === current) return null;
+  return (
+    `newsletter-final.html está defasado: foi renderizado de outra versão do 02-reviewed.md ` +
+    `(carimbo ${rendered.slice(0, 8)} != atual ${current.slice(0, 8)}) (#15972). A página sairia com o texto velho. ` +
+    `Re-renderize antes: npx tsx scripts/render-newsletter-html.ts e depois npx tsx scripts/substitute-image-urls.ts ` +
+    `(passos 1.1-1.3 de context/publishers/newsletter-prerender.md) e rode este script de novo.`
+  );
 }
 
 function safeReviewedDigest(editionDirAbs: string): string | undefined {

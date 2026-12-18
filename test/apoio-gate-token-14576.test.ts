@@ -142,6 +142,10 @@ async function fixture(opts: { acceptEmail?: string; throwOnToken?: boolean } = 
         }
         return v;
       },
+      // #15975: a chave :pdf é conferida por listagem.
+      async list(o: { prefix?: string }) {
+        return { keys: Object.keys(articles).filter((k) => k.startsWith(o.prefix ?? "")).map((name) => ({ name })) };
+      },
     },
     ALLOWLIST: {
       async get(k: string) {
