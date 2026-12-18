@@ -11,6 +11,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assertPrefTokenFieldReady,
   kitHasPrefTokenField,
   runPrefTokens,
   type TokenDeps,
@@ -57,6 +58,19 @@ describe("#14655 — kitHasPrefTokenField", () => {
     assert.equal(kitHasPrefTokenField(COM_CAMPO), true);
     assert.equal(kitHasPrefTokenField([{ id: 3, email_address: "c@x.com", state: "active" }]), false);
     assert.equal(kitHasPrefTokenField([]), true);
+  });
+});
+
+describe("#15962 — assertPrefTokenFieldReady", () => {
+  it("campo ausente orienta esperar o atraso do Kit, como o apoio-gate-tokens (#15951)", () => {
+    assert.throws(() => assertPrefTokenFieldReady(SEM_CAMPO), (error: Error) => {
+      assert.ok(error instanceof ApoioPreferenciasError);
+      assert.match(error.message, /atraso de propagação do Kit/);
+      assert.match(error.message, /aguarde até 5 minutos/);
+      assert.match(error.message, /apenas apoio-preferencias-tokens.ts --push, sem recriar o campo nem refazer o sync/);
+      return true;
+    });
+    assert.doesNotThrow(() => assertPrefTokenFieldReady(COM_CAMPO));
   });
 });
 
