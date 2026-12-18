@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Thu, 17 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Fri, 18 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Hackers admitem usar ChatGPT e Claude em extorsões</title>
+      <link>https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/hackers-admitem-usar-chatgpt-e-claude-em-extorsoes</guid>
+      <pubDate>Fri, 18 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Gemini Live Duplex fala e ouve ao mesmo tempo | Marco da IA: 32 entidades pedem adiamento</description>
+    </item>
     <item>
       <title>Câmara acelera Marco Legal da IA sem relatório</title>
       <link>https://diar.ia.br/p/camara-acelera-marco-legal-da-ia-sem-relatorio</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/seu-gpt-personalizado-tem-data-para-acabar</guid>
       <pubDate>Tue, 06 Oct 2026 09:00:00 GMT</pubDate>
       <description>Seu agente autônomo sobrevive até 2027? | Agentes da OpenAI entraram no Medicare sem aval</description>
-    </item>
-    <item>
-      <title>Cloudflare lança modelos que decidem, não conversam</title>
-      <link>https://diar.ia.br/p/cloudflare-lanca-modelos-que-decidem-nao-conversam</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/cloudflare-lanca-modelos-que-decidem-nao-conversam</guid>
-      <pubDate>Mon, 05 Oct 2026 09:00:00 GMT</pubDate>
-      <description>A cultura da OpenAI está quebrada, diz quem saiu | Aleph Alpha abre um modelo que admite &quot;não sei&quot;</description>
     </item>
   </channel>
 </rss>
