@@ -498,6 +498,8 @@ export type PublishPageResult =
       mergeReason?: string;
       /** #8689: ver `PublishResult.fetchStale`. */
       fetchStale?: boolean;
+      /** #15992: página idêntica à de master (#15972) — `merged: true` sem PR. */
+      noChanges?: boolean;
     }
   | { code: 2; reason: string }
   | { code: 3; reason: string }
@@ -2972,6 +2974,7 @@ export function publishEditionSitePage(
       published: true,
       merged: true,
       mergeReason: NO_CHANGES_REASON,
+      noChanges: true, // #15992
       ...(publishResult.fetchStale ? { fetchStale: true } : {}),
     };
   }
@@ -3671,6 +3674,8 @@ export function writeSitePageState(
     mergeReason: "mergeReason" in result ? result.mergeReason : undefined,
     // #8689: worktree nasceu de um origin/master possivelmente desatualizado.
     fetchStale: "fetchStale" in result ? result.fetchStale : undefined,
+    // #15992: o gate do Stage 6 aceita `merged: true` sem `prUrl` só com isto.
+    noChanges: "noChanges" in result && result.noChanges === true ? true : undefined,
     // #9278: PR aberto e NÃO mergeado = /p/{slug} (link de WhatsApp do
     // e-mail) dá 404 no envio. Texto pronto pro gate 6 exibir como bloqueio.
     mergeBlocker: sitePageMergeBlocker({
