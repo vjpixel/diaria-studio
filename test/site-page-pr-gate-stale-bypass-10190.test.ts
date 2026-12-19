@@ -207,3 +207,27 @@ describe("#10191: --bypass-reason", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("#15992: noChanges (#15972) sem prUrl", () => {
+  it("REGRESSÃO: state com noChanges, published e merged, sem prUrl, dá 'merged' (exit 0)", () => {
+    const dir = edition(OLD_TITLE);
+    writeSitePageState(dir, { code: 0, slug: seoSlug(OLD_TITLE), bytes: 1, published: true, merged: true, noChanges: true });
+    const state = readState(dir);
+    assert.equal(state.noChanges, true);
+    assert.equal(state.prUrl, undefined);
+    const verdict = runSitePagePrGate("/repo", dir, { gh: never, sleep: () => {} });
+    assert.equal(verdict.kind, "merged");
+    assert.equal(exitCodeForVerdict(verdict), 0);
+    assert.deepEqual(checkSitePagePrMerged(dir), []);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("merged: true sem prUrl e SEM noChanges continua 'no-pr' (exit 4)", () => {
+    const dir = edition(OLD_TITLE);
+    writeState(dir, { code: 0, slug: seoSlug(OLD_TITLE), published: true, merged: true });
+    const verdict = runSitePagePrGate("/repo", dir, { gh: never, sleep: () => {} });
+    assert.equal(verdict.kind, "no-pr");
+    assert.equal(exitCodeForVerdict(verdict), 4);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
