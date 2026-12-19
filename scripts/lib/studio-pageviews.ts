@@ -11,7 +11,7 @@
  * Fail-soft: qualquer erro de escrita é engolido; registrar nunca derruba a
  * requisição. Sem serviço externo. A coleta nos Workers fica fora desta fatia.
  */
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { getMachineId } from "./machine-id.ts";
 
@@ -47,16 +47,32 @@ export function classifyRoute(urlPath: string): PageviewKind | null {
   return "page";
 }
 
-/** Registra a visita. Nunca lança. Retorna true se gravou. */
+/** E/S injetável (testes simulam disco lento ou com falha). */
+export interface PageviewIo {
+  mkdir: (dir: string) => Promise<unknown>;
+  append: (file: string, data: string) => Promise<void>;
+}
+
+const defaultIo: PageviewIo = {
+  mkdir: (dir) => mkdir(dir, { recursive: true }),
+  append: (file, data) => appendFile(file, data, "utf8"),
+};
+
+/**
+ * Registra a visita de forma ASSÍNCRONA (#15998): `data/` pode ser mount do
+ * Drive e escrita síncrona que trava pararia o Studio inteiro. O chamador NÃO
+ * deve dar await; a promessa nunca rejeita (resolve true se gravou).
+ */
 export function recordPageview(
   rootDir: string,
   urlPath: string,
   now: Date = new Date(),
   machine: string = getMachineId(),
-): boolean {
+  io: PageviewIo = defaultIo,
+): Promise<boolean> {
   try {
     const kind = classifyRoute(urlPath);
-    if (!kind) return false;
+    if (!kind) return Promise.resolve(false);
     const rec: PageviewRecord = {
       ts: now.toISOString(),
       route: normalizeRoute(urlPath),
@@ -64,10 +80,15 @@ export function recordPageview(
       machine,
     };
     const file = pageviewsPath(rootDir);
-    mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, JSON.stringify(rec) + "\n", "utf8");
-    return true;
+    const line = JSON.stringify(rec) + "\n";
+    return Promise.resolve()
+      .then(() => io.mkdir(dirname(file)))
+      .then(() => io.append(file, line))
+      .then(
+        () => true,
+        () => false,
+      );
   } catch {
-    return false;
+    return Promise.resolve(false);
   }
 }
