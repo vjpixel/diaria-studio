@@ -90,8 +90,12 @@ describe("studio-pageviews (#15967)", () => {
       await ok.text();
       assert.equal(ok.status, 200);
       const f = pageviewsPath(root);
-      for (let i = 0; i < 40 && !existsSync(f); i++) await new Promise((r) => setTimeout(r, 25));
-      const body = existsSync(f) ? readFileSync(f, "utf8") : "";
+      const read = () => (existsSync(f) ? readFileSync(f, "utf8") : "");
+      // a escrita é assíncrona (#15998): espera o CONTEÚDO (o arquivo pode existir vazio), teto 5s
+      for (let i = 0; i < 250 && !read().includes("/api/state"); i++) await new Promise((r) => setTimeout(r, 20));
+      // folga para uma escrita indevida do 404 aparecer, se existisse
+      await new Promise((r) => setTimeout(r, 150));
+      const body = read();
       assert.ok(body.includes("/api/state"), "rota resolvida registra");
       assert.ok(!body.includes("rota-que-nao-existe-15998"), "404 não registra");
     } finally {
