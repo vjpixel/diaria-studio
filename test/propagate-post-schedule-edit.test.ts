@@ -25,7 +25,7 @@ it('preserves live send_at and verifies via GET before site', async () => {
   await propagatePostScheduleEdit(true, deps);
   assert.deepEqual(events, ['get', 'render', 'get', 'update', 'get', 'site']);
 });
-for (const change of [{ send_at: '2099-01-02T09:00:00Z' }, { content: 'wrong' }, { status: 'completed' }]) {
+for (const change of [{ send_at: '2099-01-02T09:00:00Z' }, { content: 'wrong' }, { status: 'completed' }, { status: 'aborted' }]) {
   it(`stops site when reread differs: ${JSON.stringify(change)}`, async () => {
     const { deps, events } = fixture();
     const get = deps.get;
@@ -35,8 +35,8 @@ for (const change of [{ send_at: '2099-01-02T09:00:00Z' }, { content: 'wrong' },
     assert.ok(!events.includes('site'));
   });
 }
-it('refuses draft, sent and imminent broadcasts before rendering', async () => {
-  for (const change of [{ status: 'draft' }, { status: 'sent' }, { send_at: null }, { send_at: '1970-01-01T00:01:00Z' }]) {
+it('refuses draft, sent, aborted and imminent broadcasts before rendering (#15997)', async () => {
+  for (const change of [{ status: 'draft' }, { status: 'sent' }, { status: 'aborted' },{ send_at: null }, { send_at: '1970-01-01T00:01:00Z' }]) {
     const { deps, events, snapshot } = fixture();
     deps.get = async () => ({ ...snapshot, ...change });
     await assert.rejects(propagatePostScheduleEdit(true, deps), /Broadcast precisa/);
