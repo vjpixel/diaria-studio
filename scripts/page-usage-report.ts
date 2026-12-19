@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
-import { pageviewsPath, type PageviewRecord } from "./studio-ui/studio-pageviews.ts";
+import { pageviewsPath, type PageviewRecord } from "./lib/studio-pageviews.ts";
 
 export interface RouteUsage {
   route: string;

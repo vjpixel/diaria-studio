@@ -8,7 +8,7 @@ import {
   classifyRoute,
   normalizeRoute,
   pageviewsPath,
-} from "../scripts/studio-ui/studio-pageviews.ts";
+} from "../scripts/lib/studio-pageviews.ts";
 import { buildReport, readPageviews, formatReport } from "../scripts/page-usage-report.ts";
 
 const NOW = new Date("2026-12-19T12:00:00Z");

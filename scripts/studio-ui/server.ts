@@ -396,7 +396,7 @@ import { watchStudioSource, type StudioSourceChange, type StudioSourceWatchHandl
 // #5894: sendJson + readRequestBody extraídos pra http-utils.ts; handlers de
 // Caixas extraídos pra routes/boxes.ts — server.ts encolheu de 2389 → ~1700 linhas.
 import { sendJson, readRequestBody } from "./http-utils.ts";
-import { recordPageview } from "./studio-pageviews.ts"; // #15967
+import { recordPageview } from "../lib/studio-pageviews.ts"; // #15967
 import {
   handleApiBoxesList,
   handleApiBoxGet,

@@ -3,12 +3,17 @@
  * visitas ao Studio: `data/studio-pageviews.jsonl`, uma linha JSON por
  * requisição de página ou de API (assets estáticos não entram).
  *
+ * Vive em `scripts/lib/` (não em `scripts/studio-ui/`) porque o relatório
+ * `scripts/page-usage-report.ts` também importa daqui, e a fronteira do
+ * `test/lib-boundary.test.ts` (#5899, #14000) proíbe scripts fora de
+ * studio-ui/ de importar studio-ui/**.
+ *
  * Fail-soft: qualquer erro de escrita é engolido; registrar nunca derruba a
  * requisição. Sem serviço externo. A coleta nos Workers fica fora desta fatia.
  */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { getMachineId } from "../lib/machine-id.ts";
+import { getMachineId } from "./machine-id.ts";
 
 export type PageviewKind = "page" | "api";
 
