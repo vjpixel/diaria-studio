@@ -131,7 +131,7 @@ type UnmergedVerdict =
   | { kind: "stale"; prNumber?: number; reason: string };
 
 export type SitePagePrGateVerdict =
-  | { kind: "merged"; prNumber: number; reason: string }
+  | { kind: "merged"; prNumber?: number; reason: string }
   | UnmergedVerdict
   | { kind: "bypassed"; bypassReason: string; bypassed: UnmergedVerdict; unrecoverable?: true };
 
@@ -265,6 +265,13 @@ function evaluateGate(rootDir: string, editionDirAbs: string, deps: SitePagePrGa
     sitePageCurrentReviewedSha256(editionDirAbs), // #11987
   );
   if (stale) return { kind: "stale", ...(prNumber !== undefined ? { prNumber } : {}), reason: stale };
+  // #15992: `noChanges` (#15972) — a página já era igual à de master, sem PR por
+  // construção; `merged: true` sem `prUrl` é legítimo (o invariante
+  // `site-page-pr-merged` também aceita). Só com o marcador: `merged: true`
+  // sem PR e sem `noChanges` segue `no-pr`.
+  if (prNumber === undefined && state.noChanges === true && state.merged === true) {
+    return { kind: "merged", reason: "state file registra noChanges: página idêntica à de master, sem PR necessário (#15972)" };
+  }
   if (prNumber === undefined) {
     return { kind: "no-pr", reason: `PR da página não identificado no state file (branch site-publish/${String(state.slug ?? "?")})` };
   }
