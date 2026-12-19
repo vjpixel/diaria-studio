@@ -1557,7 +1557,11 @@ export async function startStudioServer(opts: StudioServerOptions = {}): Promise
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     try {
       const urlPath = (req.url ?? "/").split("?")[0];
-      recordPageview(rootDir, urlPath); // #15967: fail-soft, nunca lança
+      // #15967/#15998: registra só DEPOIS de a rota resolver (404/405 = rota
+      // inexistente, não conta) e sem await: a escrita é assíncrona e fail-soft.
+      res.once("finish", () => {
+        if (res.statusCode !== 404 && res.statusCode !== 405) void recordPageview(rootDir, urlPath);
+      });
 
       // #3559: exceção estreita ao invariante read-only (ver nota no topo do
       // arquivo) — só estas 3 rotas aceitam método de escrita, e só pra

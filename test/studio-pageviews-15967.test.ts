@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync,writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   normalizeRoute,
   pageviewsPath,
 } from "../scripts/lib/studio-pageviews.ts";
+import { startStudioServer } from "../scripts/studio-ui/server.ts";
 import { buildReport, readPageviews, formatReport } from "../scripts/page-usage-report.ts";
 
 const NOW = new Date("2026-12-19T12:00:00Z");
@@ -26,12 +27,12 @@ describe("studio-pageviews (#15967)", () => {
     assert.equal(normalizeRoute("/"), "/");
   });
 
-  it("grava uma linha JSON por visita e ignora asset", () => {
+  it("grava uma linha JSON por visita e ignora asset", async () => {
     const root = mkdtempSync(join(tmpdir(), "pv-"));
     try {
-      assert.equal(recordPageview(root, "/apoios", NOW, "m1"), true);
-      assert.equal(recordPageview(root, "/api/state", NOW, "m1"), true);
-      assert.equal(recordPageview(root, "/x.css", NOW, "m1"), false);
+      assert.equal(await recordPageview(root, "/apoios", NOW, "m1"), true);
+      assert.equal(await recordPageview(root, "/api/state", NOW, "m1"), true);
+      assert.equal(await recordPageview(root, "/x.css", NOW, "m1"), false);
       const lines = readFileSync(pageviewsPath(root), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       assert.deepEqual(lines, [
         { ts: NOW.toISOString(), route: "/apoios", kind: "page", machine: "m1" },
@@ -42,13 +43,63 @@ describe("studio-pageviews (#15967)", () => {
     }
   });
 
-  it("fail-soft: falha de escrita não lança", () => {
+  it("fail-soft: falha de escrita não lança", async () => {
     const root = mkdtempSync(join(tmpdir(), "pv-"));
     try {
       // `data` é um arquivo: mkdir/append falham
       writeFileSync(join(root, "data"), "x");
-      assert.equal(recordPageview(root, "/apoios", NOW, "m1"), false);
+      assert.equal(await recordPageview(root, "/apoios", NOW, "m1"), false);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("#15998: escrita lenta não bloqueia o chamador; erro de E/S não rejeita", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let wrote = false;
+    const slow = {
+      mkdir: async () => {},
+      append: async () => {
+        await gate;
+        wrote = true;
+      },
+    };
+    const p = recordPageview("/x", "/apoios", NOW, "m1", slow);
+    assert.equal(wrote, false, "retorna antes de a E/S terminar");
+    release();
+    assert.equal(await p, true);
+    assert.equal(wrote, true);
+    const failing = {
+      mkdir: async () => {},
+      append: async () => {
+        throw new Error("mount travado");
+      },
+    };
+    assert.equal(await recordPageview("/x", "/apoios", NOW, "m1", failing), false);
+  });
+
+  it("#15998: server não registra rota inexistente (404) e registra rota resolvida", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pv-"));
+    const server = await startStudioServer({ port: 0, rootDir: root, pollIntervalMs: 30 });
+    try {
+      const missing = await fetch(new URL("/api/rota-que-nao-existe-15998", server.url));
+      assert.equal(missing.status, 404);
+      await missing.text();
+      const ok = await fetch(new URL("/api/state", server.url));
+      await ok.text();
+      assert.equal(ok.status, 200);
+      const f = pageviewsPath(root);
+      const read = () => (existsSync(f) ? readFileSync(f, "utf8") : "");
+      // a escrita é assíncrona (#15998): espera o CONTEÚDO (o arquivo pode existir vazio), teto 5s
+      for (let i = 0; i < 250 && !read().includes("/api/state"); i++) await new Promise((r) => setTimeout(r, 20));
+      // folga para uma escrita indevida do 404 aparecer, se existisse
+      await new Promise((r) => setTimeout(r, 150));
+      const body = read();
+      assert.ok(body.includes("/api/state"), "rota resolvida registra");
+      assert.ok(!body.includes("rota-que-nao-existe-15998"), "404 não registra");
+    } finally {
+      await server.close();
       rmSync(root, { recursive: true, force: true });
     }
   });
