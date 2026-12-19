@@ -55,6 +55,20 @@ export interface ShortCoverRecord {
   ok: boolean;
   /** Só no `thumbnail_offset`. */
   offset_ms?: number;
+  /** #15877: evidência da Graph, vinculada à edição/destino pelo registro pai; sem tokens. */
+  facebook_thumbnail_observations?: Array<{
+    video_id: string;
+    phase: "before" | "post" | "after";
+    attempt: number;
+    read?: number;
+    started_at: string;
+    completed_at: string;
+    outcome: "response" | "error";
+    status?: number;
+    thumbnails?: Array<{ id: string; is_preferred: boolean }>;
+    success?: boolean;
+    posted_id?: string;
+  }>;
   error?: string;
   /**
    * #12100: só no `thumbnails_set`. `manual` e `studio_web` só com `ok: true`;
