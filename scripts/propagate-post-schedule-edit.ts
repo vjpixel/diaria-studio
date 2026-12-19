@@ -27,7 +27,7 @@ export interface PropagateDeps {
 // Estados que provam "não agendado / já saiu". `status` ausente ou de valor desconhecido
 // não reprova sozinho (mesma premissa de `assessBroadcastStillDraft`, #10410): quem decide
 // é `send_at` futuro.
-const NOT_SCHEDULED_STATUSES = new Set(['draft', 'sent', 'completed', 'sending', 'failed', 'cancelled', 'canceled']);
+const NOT_SCHEDULED_STATUSES = new Set(['draft', 'sent', 'completed', 'sending', 'failed', 'aborted', 'cancelled', 'canceled']);
 
 /** Comando de reagendamento citado nas mensagens de erro. */
 export function rescheduleCommand(editionDir: string, sendAt: string): string {
