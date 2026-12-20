@@ -41,7 +41,8 @@ function isGenericTitle(title: string): boolean {
   // "Home | Marca", "Marca - Home": um dos lados do separador é genérico.
   return t.split(/\s+[|–—-]\s+/).some((part) => GENERIC_TITLE_RE.test(part.trim()));
 }
-export const realTitle = (title: string) => !!title && !isNonDescriptiveTitle(title) && !isGenericTitle(title);
+// A auditoria pode persistir o rótulo de pendingTitleLabel sem title_unresolved (#16019).
+export const realTitle = (title: string) => !!title && !/^título pendente(?:\s*\(|\s*$)/i.test(title.trim()) && !isNonDescriptiveTitle(title) && !isGenericTitle(title);
 /** Para juntar URLs DIFERENTES o título precisa de corpo: 1-2 palavras ("Anthropic", "GPT-Live Model") só juntam pela URL. */
 const MIN_MATCH_WORDS = 3;
 const matchableTitle = (title: string) => realTitle(title) && title.trim().split(/\s+/).length >= MIN_MATCH_WORDS;
