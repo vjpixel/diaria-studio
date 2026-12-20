@@ -13,9 +13,9 @@
 - **Arquivos que não são markdown** (JSON de medição, propostas de import) entram no índice só pelo nome.
 - **Fora do índice:** `docs/audience-history/` (snapshots datados do perfil de audiência, gerados por `/diaria-atualiza-audiencia`; não são docs de referência).
 
-## Índice (206 arquivos)
+## Índice (207 arquivos)
 
-### `docs/` (190)
+### `docs/` (191)
 
 | Doc | Título | Primeira linha |
 |---|---|---|
@@ -25,6 +25,7 @@
 | [`agent-eval-pr-14532.md`](./agent-eval-pr-14532.md) | Evidência do gate de eval — PR #14532 | A run 46533600137 falhou porque o diff alterou o corpo de `.claude/agents/writer-destaque.md` sem resultado de eval registrado (label `agent-eval:passed`… |
 | [`agent-migration-triage.md`](./agent-migration-triage.md) | Triagem: agentes LLM → scripts TS determinísticos (#1094) | Decisão por agente atual em `.claude/agents/`, com follow-ups concretos. Substitui (consolida) as análises prévias em `archive/llm-ts-migration-analysis.md` e… |
 | [`ai-crawlers-policy.md`](./ai-crawlers-policy.md) | Crawlers de IA ficam liberados nas nossas superfícies | Movido do `CLAUDE.md` (#6935 PR 2 — curadoria do teto de bytes). Enforcement real é a config de zona da Cloudflare + os `robots.txt` servidos pelos Workers de… |
+| [`antigravity-image.md`](./antigravity-image.md) | Backend de imagem Antigravity (#16011) | Opcional: `image_generator: "antigravity"` usa `antigravity.model` e `antigravity.timeout_seconds`. `antigravity.fallback` configura um único fallback (o… |
 | [`apex-cutover-rollback.md`](./apex-cutover-rollback.md) | Plano de rollback do cutover do apex `diar.ia.br` (#467) | Preparado em 25/08/2026, antes de qualquer ação. Existe porque a capacidade central do cutover — `custom_domain = true` no apex depois que a Beehiiv soltar o… |
 | [`apex-cutover-status-5125.md`](./apex-cutover-status-5125.md) | Verificação do cutover do apex — #5125 |  |
 | [`apoia-se-campanha-exemplos-8498.md`](./apoia-se-campanha-exemplos-8498.md) | Texto da campanha Apoia.se — exemplos, enquadramento e cumulatividade (#8498, Parte 2) | Ação do editor no painel do Apoia.se (não é código). Tempo estimado: ~5 min (colar 4 trechos). O texto abaixo está pronto pra colar; as recompensas ficam em… |
