@@ -27,7 +27,7 @@ Mesmo store de antes: `apoiopref:{sha256(email)}` no `POLL`, lido pelos `sync-ap
 2. `npx tsx scripts/apoiador-tokens.ts` (dry-run) e depois `--push`.
 3. Deploy deste Worker: o `[[routes]]` com `custom_domain = true` cria o DNS de `apoiador.diar.ia.br` no primeiro `wrangler deploy`. O deploy roda no merge pelo Actions (`.github/workflows/deploy-apoiador.yml`, caller fino de `deploy-worker.yml`) e o DNS é criado nesse primeiro deploy. Nunca comentar a rota depois (derruba o domínio).
 4. Conferir uma página real com o token de uma pessoa de teste (e a do vínculo: Kit com um e-mail, apoia.se com outro).
-5. Só então trocar o rodapé dos e-mails do apoio para o link novo (`buildApoioPrefFooterHtml`, hoje aponta para `especial.diar.ia.br/preferencias`).
+5. Só então definir `apoio_preferencias.pagina_apoiador: true` no `platform.config.json`. O rodapé compartilhado dos e-mails do apoio passa a apontar para `apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}`. Quem ainda não tem o campo novo recebe o link antigo com `pref_token`; sem nenhum dos campos, o bloco não aparece. Campo ausente ou `false` mantém o rodapé antigo. Esta ativação não foi feita; os links de entrega dos bônus continuam como antes.
 
 ## Retirada dos tokens antigos (não feita)
 
