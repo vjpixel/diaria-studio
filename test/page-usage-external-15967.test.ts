@@ -108,12 +108,35 @@ test("relatório externo: só humano conta, origem aparece, janela de 60d proteg
   assert.equal(by["/confirmado"].removalCandidate, "nao");
   assert.equal(by["/velha"].d90, 0, "visitante não classificado não é uso humano");
   assert.equal(by["/velha"].unclassified90, 9);
-  assert.equal(by["/velha"].removalCandidate, "sim");
+  assert.equal(by["/velha"].removalCandidate, "indeterminado", "não classificado > 0 nunca fecha 'sim' (#16006)");
   assert.equal(by["/antiga"].d90, 2);
   assert.equal(by["/antiga"].removalCandidate, "sim");
   const curto = buildExternalReport(rows, now, { coverageSince: new Date("2026-12-01") });
   assert.ok(curto.every((r) => r.removalCandidate === "indeterminado"), "coleta < 60d não conclui nada");
   assert.ok(formatExternal(longo).includes("candidata_remocao"));
+});
+
+test("navegador embutido do iOS (Instagram/Facebook) é humano, não 'unknown' (#16006)", () => {
+  const instagram =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21C62 Instagram 312.0.0.22.114 (iPhone14,5; iOS 17_2; pt_BR; pt-BR; scale=3.00; 1170x2532; 540786329)";
+  const facebook =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21C62 [FBAN/FBIOS;FBAV/450.0.0.38.108;FBBV/565;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/17.2;FBSS/3;FBID/phone;FBLC/pt_BR]";
+  assert.equal(classifyVisitor(instagram), "human");
+  assert.equal(classifyVisitor(facebook), "human");
+  assert.equal(classifyVisitor("Mozilla/5.0 (iPhone) Mobile/15E148 Googlebot/2.1"), "bot");
+  assert.equal(classifyVisitor("Mozilla/5.0 (compatible; foo)"), "unknown");
+});
+
+test("relatório: unclassified90 > 0 com d60=0 é indeterminado; com d60>0 segue 'nao' (#16006)", () => {
+  const now = new Date("2026-12-20T00:00:00Z");
+  const { rows } = parseExternal([
+    { surface: "poll", path: "/x", visitor: "unknown", origin: "external", day: "2026-12-10 00:00:00", visits: 3 },
+    { surface: "poll", path: "/y", visitor: "unknown", origin: "external", day: "2026-12-10 00:00:00", visits: 3 },
+    { surface: "poll", path: "/y", visitor: "human", origin: "external", day: "2026-12-10 00:00:00", visits: 1 },
+  ]);
+  const by = Object.fromEntries(buildExternalReport(rows, now, { coverageSince: new Date("2026-08-01") }).map((r) => [r.path, r]));
+  assert.equal(by["/x"].removalCandidate, "indeterminado");
+  assert.equal(by["/y"].removalCandidate, "nao");
 });
 
 test("log do Studio: polling de API na mesma rota não cresce sem limite", async () => {

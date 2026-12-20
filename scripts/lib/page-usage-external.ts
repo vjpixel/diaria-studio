@@ -126,7 +126,8 @@ export function buildExternalReport(
     out.push({
       ...u,
       topOrigin: top ? top[0] : null,
-      removalCandidate: !enough ? "indeterminado" : u.d60 === 0 ? "sim" : "nao",
+      // Visita não classificada pode ser pessoa: nunca fechar "sim" com unclassified90 > 0 (#16006).
+      removalCandidate: !enough ? "indeterminado" : u.d60 > 0 ? "nao" : u.unclassified90 > 0 ? "indeterminado" : "sim",
     });
   }
   return out.sort((a, b) => b.d30 - a.d30 || b.d90 - a.d90 || a.surface.localeCompare(b.surface) || a.path.localeCompare(b.path));
