@@ -464,6 +464,7 @@ function main() {
     generator === "comfyui"     ? "comfyui-run.js" :
     generator === "cloudflare"  ? "cloudflare-image.js" :
     generator === "openai"      ? "openai-image.js" :
+    generator === "antigravity" ? "antigravity-image.js" :
     generator === "codex"       ? "codex-image.js" :
     "gemini-image.js";
   const imageScript = resolve(ROOT, "scripts", scriptName);

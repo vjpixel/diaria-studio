@@ -1,0 +1,106 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import {
+  sanitizedEnv, STRIPPED_ENV_VARS, buildAntigravityArgs,
+  parseAntigravityResult, generateWithAntigravity,
+  // @ts-expect-error — módulo JS sem declaração de tipos
+} from '../scripts/antigravity-image.js';
+import { resolveImageFallback, IMAGE_FALLBACK_SCRIPTS, usesGeminiModel } from '../scripts/lib/image-backends.ts';
+import { parsePlatformConfig } from '../scripts/lib/schemas/platform-config.ts';
+import { resolveImageScriptName } from '../scripts/eia-compose.ts';
+import { imageCreditCaption } from '../scripts/lib/shared/image-tool-name.ts';
+
+const sd = { positive: 'a lighthouse', negative: 'starry night, spirals', final_width: 200, final_height: 100 };
+
+describe('Antigravity #16011', () => {
+  it('removes paid API credentials and routing without mutating the parent env', () => {
+    const env = Object.fromEntries(STRIPPED_ENV_VARS.map((key: string) => [key, 'secret']));
+    env.PATH = '/bin';
+    env.HOME = '/home/test';
+    assert.deepEqual(sanitizedEnv(env), { PATH: '/bin', HOME: '/home/test' });
+    assert.equal(env.GEMINI_API_KEY, 'secret');
+    for (const key of ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_GENAI_USE_VERTEXAI']) {
+      assert.ok(STRIPPED_ENV_VARS.includes(key));
+    }
+  });
+
+  it('passes literal prompt, explicit model, JSON mode and timeout', () => {
+    const prompt = 'a lighthouse; $(touch unsafe)';
+    const args = buildAntigravityArgs({ model: 'gemini-4-neon-low', timeout_seconds: 90 }, prompt);
+    assert.equal(args[args.indexOf('-p') + 1], prompt);
+    for (const [flag, value] of [['--model', 'gemini-4-neon-low'], ['--mode', 'auto'], ['--output-format', 'json'], ['--print-timeout', '90']]) {
+      assert.equal(args[args.indexOf(flag) + 1], value);
+    }
+  });
+
+  it('requires valid JSON and an explicit SUCCESS status', () => {
+    for (const output of ['done', '{}', 'null', '{"status":"ERROR"}', '{"status":"success"}']) {
+      assert.throws(() => parseAntigravityResult(output), /ANTIGRAVITY_/);
+    }
+    assert.equal(parseAntigravityResult('{"status":"SUCCESS","response":"image.png","usage":{}}').status, 'SUCCESS');
+  });
+
+  it('crops 16:9 to target JPEG and cleans its private directory', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-test-'));
+    let workdir = '';
+    try {
+      const out = path.join(dir, 'out.jpg');
+      await generateWithAntigravity(sd, out, {}, async (args: string[], cwd: string) => {
+        workdir = cwd;
+        assert.match(args[1], /starry night, spirals/);
+        await sharp({ create: { width: 320, height: 180, channels: 3, background: 'red' } }).png().toFile(path.join(cwd, 'image.png'));
+        return { status: 0, stdout: '{"status":"SUCCESS"}' };
+      });
+      const meta = await sharp(out).metadata();
+      assert.equal(meta.format, 'jpeg');
+      assert.equal(meta.width, 200);
+      assert.equal(meta.height, 100);
+      assert.equal(fs.existsSync(workdir), false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects CLI failure, missing file, invalid image and timeout; always cleans up', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-fail-'));
+    try {
+      for (const failure of ['exit', 'status', 'missing', 'invalid', 'timeout', 'spawn']) {
+        let cwdUsed = '';
+        await assert.rejects(generateWithAntigravity(sd, path.join(dir, 'out.jpg'), {}, async (_args: string[], cwd: string) => {
+          cwdUsed = cwd;
+          if (failure === 'invalid') fs.writeFileSync(path.join(cwd, 'image.png'), 'not an image');
+          return {
+            status: failure === 'exit' ? 1 : 0,
+            stdout: JSON.stringify({ status: failure === 'status' ? 'ERROR' : 'SUCCESS' }),
+            error: failure === 'timeout' ? { code: 'ETIMEDOUT' } : failure === 'spawn' ? { code: 'ENOENT', message: 'agy missing' } : undefined,
+          };
+        }));
+        assert.equal(fs.existsSync(cwdUsed), false);
+        assert.equal(fs.existsSync(path.join(dir, 'out.jpg')), false);
+      }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('rejects unvalidated references before invoking agy', async () => {
+    await assert.rejects(generateWithAntigravity({ ...sd, reference_images: ['ref.jpg'] }, 'unused.jpg', {}, () => {
+      assert.fail('must not invoke agy');
+    }), /ANTIGRAVITY_REFERENCE_UNVALIDATED/);
+  });
+
+  it('registers primary/fallback routing, schema and reader credit', () => {
+    assert.equal(parsePlatformConfig({ image_generator: 'antigravity', antigravity: { model: 'gemini-4-neon-low', fallback: 'codex' } }).image_generator, 'antigravity');
+    assert.equal(resolveImageScriptName('antigravity'), 'scripts/antigravity-image.js');
+    assert.equal(IMAGE_FALLBACK_SCRIPTS.antigravity, 'antigravity-image.js');
+    for (const gen of ['codex', 'gemini']) {
+      const cfg = { image_generator: gen, [gen]: { fallback: 'antigravity' } };
+      parsePlatformConfig(cfg);
+      assert.equal(resolveImageFallback(cfg), 'antigravity');
+    }
+    assert.equal(resolveImageFallback({ image_generator: 'antigravity', antigravity: { fallback: 'codex' } }), 'codex');
+    assert.equal(resolveImageFallback({ image_generator: 'antigravity', antigravity: { fallback: 'antigravity' } }), undefined);
+    assert.equal(usesGeminiModel({ image_generator: 'antigravity', antigravity: { fallback: 'gemini' } }), true);
+    assert.equal(imageCreditCaption('antigravity'), 'Criada com Gemini');
+  });
+});

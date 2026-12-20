@@ -6,9 +6,10 @@
  * inline equivalente — dois lugares pra divergir ao adicionar um backend.
  * Caminhos relativos a `scripts/`.
  */
-export type CodexFallback = "gemini" | "comfyui" | "cloudflare" | "openai";
+export type CodexFallback = "gemini" | "comfyui" | "cloudflare" | "openai" | "antigravity";
 
 export const CODEX_FALLBACK_SCRIPTS: Record<CodexFallback, string> = {
+  antigravity: "antigravity-image.js",
   gemini: "gemini-image.js",
   comfyui: "comfyui-run.js",
   cloudflare: "cloudflare-image.js",
@@ -37,11 +38,13 @@ export function resolveImageFallback(cfg: {
   image_generator?: string;
   codex?: { fallback?: string };
   gemini?: { fallback?: string };
+  antigravity?: { fallback?: string };
 }): ImageFallback | undefined {
   const gen = (cfg.image_generator ?? "gemini").toLowerCase();
   const raw =
     gen === "codex" ? cfg.codex?.fallback :
     gen === "gemini" ? cfg.gemini?.fallback :
+    gen === "antigravity" ? cfg.antigravity?.fallback :
     undefined;
   const fb = raw?.toLowerCase();
   if (!fb || fb === gen) return undefined;
@@ -64,8 +67,9 @@ export function backendNeedsEnglishPrompt(backend: string): boolean {
 export function usesGeminiModel(cfg: {
   image_generator?: string;
   codex?: { fallback?: string };
+  antigravity?: { fallback?: string };
 }): boolean {
   const gen = (cfg.image_generator ?? "gemini").toLowerCase();
   if (gen === "gemini") return true;
-  return gen === "codex" && (cfg.codex?.fallback ?? "").toLowerCase() === "gemini";
+  return resolveImageFallback(cfg) === "gemini";
 }
