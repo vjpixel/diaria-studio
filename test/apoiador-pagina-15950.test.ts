@@ -61,6 +61,7 @@ import {
   selectApoiadorTokenMembers,
   writeApoiadorTokens,
 } from "../scripts/apoiador-tokens.ts";
+import { fetchKitCustomFieldKeys } from "../scripts/lib/kit-worker-custom-fields-guard.ts";
 import type { SelectableKitSubscriber } from "../scripts/lib/shared/kit-apoio-tag.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -575,14 +576,28 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
     ]);
   });
 
-  it("recusa o --push quando o custom field apoiador_token ainda não existe no Kit", () => {
-    const sem = [sub(1, "a@x.com", "amigo")];
-    const com = [sub(1, "a@x.com", "amigo", { apoiador_token: null })];
+  // Formato de GET /v4/custom_fields: exemplo oficial de "List custom fields"
+  // (https://developers.kit.com/api-reference/custom-fields/list-custom-fields,
+  // lido em 20/12/2026): custom_fields[{id,name,key,label}] + pagination.
+  // fetchKitCustomFieldKeys lê `key` de cada item (mesma rota do #9663).
+  const customFieldsPage = (keys: string[]) => ({
+    custom_fields: keys.map((key, i) => ({ id: i + 1, name: `ck_field_${i + 1}_${key}`, key, label: key })),
+    pagination: { has_previous_page: false, has_next_page: false, start_cursor: "WzFd", end_cursor: "WzFd", per_page: 500 },
+  });
+
+  it("recusa o --push quando o custom field apoiador_token não existe na conta do Kit", async () => {
+    const sem = await fetchKitCustomFieldKeys(async () => customFieldsPage(["apoio_nivel", "voto_token"]));
     assert.equal(kitHasApoiadorTokenField(sem), false);
-    assert.equal(kitHasApoiadorTokenField(com), true);
-    assert.equal(kitHasApoiadorTokenField([]), true);
-    assert.throws(() => assertApoiadorTokenFieldReady(sem), /apoiador_token/);
-    assert.doesNotThrow(() => assertApoiadorTokenFieldReady(com));
+    assert.throws(() => assertApoiadorTokenFieldReady(sem), /apoiador_token.*não existe/);
+  });
+
+  it("#16023: inscritos com fields: {} e o campo existente em /custom_fields NÃO abortam", async () => {
+    // Exemplo oficial de List subscribers: campo vazio pode vir omitido (`fields: {}`).
+    const inscritos = [{ id: 1, email_address: "a@x.com", state: "active", fields: {} }] as unknown as SelectableKitSubscriber[];
+    assert.equal(selectApoiadorTokenMembers(inscritos).length, 0);
+    const keys = await fetchKitCustomFieldKeys(async () => customFieldsPage(["apoio_nivel", "apoiador_token"]));
+    assert.equal(kitHasApoiadorTokenField(keys), true);
+    assert.doesNotThrow(() => assertApoiadorTokenFieldReady(keys));
   });
 
   it("grava a entrada reversa ANTES do Kit, pula o PATCH de quem está em dia e conta falhas", async () => {
