@@ -72,7 +72,7 @@ import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625
 // "openai", que este arquivo trata como gemini por fallback silencioso,
 // pré-existente, fora do escopo do #4620). Padrão desde #15090: "gemini", com
 // `gemini.fallback` = codex (IMAGE_FALLBACK_SCRIPTS) quando o Gemini falha.
-type ImageGenerator = "gemini" | "comfyui" | "cloudflare" | "codex";
+type ImageGenerator = "antigravity" | "gemini" | "comfyui" | "cloudflare" | "codex";
 
 export interface WikimediaImage {
   title?: string;
@@ -1144,6 +1144,7 @@ export function buildCreditLine(
 export function resolveImageScriptName(imageGenerator: ImageGenerator): string {
   if (imageGenerator === "comfyui") return "scripts/comfyui-run.js";
   if (imageGenerator === "cloudflare") return "scripts/cloudflare-image.js";
+  if (imageGenerator === "antigravity") return "scripts/antigravity-image.js";
   if (imageGenerator === "codex") return "scripts/codex-image.js"; // #9088
   return "scripts/gemini-image.js";
 }
@@ -1185,7 +1186,7 @@ export async function resolveSdPromptDescription(
 ): Promise<{ text: string; locale: "pt" | "en" | "pt_fallback" }> {
   const fallbackText = resolveDescriptionText(image) ?? "";
   const sourceIsPt = isPtDescription(image);
-  const needsEn = resolveImageScriptName(imageGenerator) !== "scripts/gemini-image.js" && imageGenerator !== "codex" && sourceIsPt; // codex (ChatGPT) é multilíngue, #9088
+  const needsEn = resolveImageScriptName(imageGenerator) !== "scripts/gemini-image.js" && imageGenerator !== "codex" && imageGenerator !== "antigravity" && sourceIsPt; // codex (ChatGPT) é multilíngue, #9088
   if (!needsEn) {
     return { text: fallbackText, locale: sourceIsPt ? "pt" : "en" };
   }

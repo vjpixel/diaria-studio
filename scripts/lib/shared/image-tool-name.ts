@@ -25,6 +25,7 @@
 /** Slug de `image_generator` → nome da ferramenta, como o leitor o lê. */
 export const IMAGE_TOOL_NAMES: Readonly<Record<string, string>> = {
   gemini: "Gemini",
+  antigravity: "Gemini",
   openai: "gpt-image-2",
   codex: "ChatGPT",
   cloudflare: "Cloudflare FLUX",
