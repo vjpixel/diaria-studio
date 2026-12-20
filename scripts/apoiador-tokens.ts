@@ -34,7 +34,7 @@
  * `apoiador:`), CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY.
  * Pressupõe o custom field `apoiador_token` já criado no Kit: o Kit descarta
  * campo desconhecido em silêncio (#9663), então o `--push` recusa se o campo não
- * aparece nos assinantes listados.
+ * aparece em `GET /v4/custom_fields` (#16023).
  *
  * Exit: 0 ok · 1 falha em algum assinante / erro fatal · 2 guard (campo, segredo).
  */
@@ -43,6 +43,8 @@ import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
+import { kitFetch } from "./lib/kit-client.ts";
+import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
 import { listAllKitSubscribers, updateSubscriberFields } from "./lib/kit-subscribers.ts";
 import { putTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
@@ -86,21 +88,21 @@ export function selectApoiadorTokenMembers(subs: readonly SelectableKitSubscribe
 }
 
 /**
- * Pure: o custom field `apoiador_token` existe no Kit? O Kit devolve TODOS os
- * custom fields da conta em `fields` de cada assinante (com `null` quando
- * vazio), então a chave ausente em todos os listados quer dizer que o campo não
- * foi criado e o PATCH seria descartado em silêncio (#9663). Lista vazia não
- * prova nada: devolve `true` e deixa o resto decidir.
+ * Pure: o custom field `apoiador_token` existe na conta do Kit? Confere a lista
+ * de custom fields da conta (`GET /v4/custom_fields`), nunca os `fields` dos
+ * assinantes: o Kit pode omitir a chave vazia em `fields` (o exemplo oficial de
+ * List subscribers mostra `fields: {}`), então no 1º `--push`, com ninguém
+ * preenchido, deduzir da lista de inscritos recusava sempre (#16023). Campo
+ * ausente aqui = o PATCH seria descartado em silêncio (#9663).
  */
-export function kitHasApoiadorTokenField(subs: readonly SelectableKitSubscriber[]): boolean {
-  if (subs.length === 0) return true;
-  return subs.some((s) => s.fields !== undefined && Object.prototype.hasOwnProperty.call(s.fields, APOIADOR_TOKEN_KIT_FIELD));
+export function kitHasApoiadorTokenField(fieldKeys: readonly string[]): boolean {
+  return fieldKeys.includes(APOIADOR_TOKEN_KIT_FIELD);
 }
 
-export function assertApoiadorTokenFieldReady(subs: readonly SelectableKitSubscriber[]): void {
-  if (!kitHasApoiadorTokenField(subs)) {
+export function assertApoiadorTokenFieldReady(fieldKeys: readonly string[]): void {
+  if (!kitHasApoiadorTokenField(fieldKeys)) {
     throw new ApoiadorTokensError(
-      `custom field "${APOIADOR_TOKEN_KIT_FIELD}" ainda não aparece no Kit — o PATCH seria descartado em silêncio (#9663). ` +
+      `custom field "${APOIADOR_TOKEN_KIT_FIELD}" não existe na conta do Kit — o PATCH seria descartado em silêncio (#9663). ` +
         "Crie o campo no painel do Kit (Subscribers > Custom fields) e, se acabou de criar, aguarde até 5 minutos " +
         "antes de repetir apoiador-tokens.ts --push.",
     );
@@ -168,7 +170,7 @@ export async function main(rootDir: string = ROOT): Promise<void> {
     log("dry-run (default) — nada gravado. Use --push para gravar.");
     return;
   }
-  assertApoiadorTokenFieldReady(subs);
+  assertApoiadorTokenFieldReady(await fetchKitCustomFieldKeys((path) => kitFetch(path, { config: kit.config })));
   const secret = process.env.POLL_SECRET;
   if (!secret || !secret.trim()) throw new ApoiadorTokensError("POLL_SECRET ausente — necessário para calcular o token.");
 
