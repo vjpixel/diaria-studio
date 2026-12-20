@@ -42,6 +42,7 @@ import {
 } from "../../../scripts/lib/shared/apoiador-token.ts";
 import { APOIO_GATE_TOKEN_KV_PREFIX } from "../../../scripts/lib/shared/apoio-gate-token.ts";
 import { kindsDoNivel } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
+import type { ApoiadorTokenOrigem } from "../../../scripts/lib/shared/apoiador-token.ts";
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #4777
 import { renderApoiadorErroPage, renderApoiadorPage } from "./pagina.ts";
 
@@ -92,7 +93,7 @@ function readers(env: Env): ApoiadorTokenReaders {
 }
 
 type Resolved =
-  | { ok: true; email: string; token: string; nivel: ApoioNivel | null }
+  | { ok: true; email: string; token: string; origem: ApoiadorTokenOrigem; nivel: ApoioNivel | null }
   | { ok: false; response: Response };
 
 async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
@@ -110,7 +111,7 @@ async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
     // e-mail e nunca mostra bônus que não conseguiu confirmar.
     console.error(`[apoiador] falha lendo o nível: ${e instanceof Error ? e.message : e}`);
   }
-  return { ok: true, email: identity.email, token: (raw as string).trim().toLowerCase(), nivel };
+  return { ok: true, email: identity.email, token: (raw as string).trim().toLowerCase(), origem: identity.origem, nivel };
 }
 
 /** Os e-mails que a página mostra para a pessoa. Sem nível conhecido, só a
@@ -132,6 +133,7 @@ export async function handleGet(request: Request, env: Env): Promise<Response> {
       emailMascarado: maskEmail(resolved.email),
       nivel: resolved.nivel,
       token: resolved.token,
+      origem: resolved.origem,
       optouts: await readOptouts(env, resolved.email),
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
@@ -182,6 +184,7 @@ export async function handlePost(
       emailMascarado: maskEmail(resolved.email),
       nivel: resolved.nivel,
       token: resolved.token,
+      origem: resolved.origem,
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
       salvo: true,
