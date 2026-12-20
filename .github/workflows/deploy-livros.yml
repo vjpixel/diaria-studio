@@ -47,6 +47,7 @@ on:
       - 'scripts/lib/canonical-urls.ts'
       - 'scripts/lib/shared/ai-referrer-log.ts'
       - 'scripts/lib/shared/indexnow-key-route.ts'
+      - 'scripts/lib/shared/page-usage.ts'
       - 'scripts/lib/shared/workers-dev-redirect.ts'
       - 'scripts/lib/title-similarity.ts'
   workflow_dispatch:

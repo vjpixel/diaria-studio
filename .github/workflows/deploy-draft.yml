@@ -20,6 +20,7 @@ on:
     branches: [master]
     paths:
       - 'workers/draft/**'
+      - 'scripts/lib/shared/page-usage.ts'
   workflow_dispatch:
 
 concurrency:
