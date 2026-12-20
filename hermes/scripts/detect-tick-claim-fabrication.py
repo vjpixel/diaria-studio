@@ -696,9 +696,12 @@ _CLAIM_QUERY_MARKER = re.compile(r"\bconsulta\s+d[eao]s?\s+$", re.IGNORECASE)
 # #16013: disponibilidade negada e impedimento descrevem claims que não
 # aconteceram. Escopo colado ao keyword, sem ampliar a janela genérica de
 # negação ("nenhuma falha, claim registrada" continua uma afirmação).
+# #16016: aceita um modificador curto (lista fechada, a mesma de
+# `_SEM_VAGA_CLAIM`, mais artigo) entre "impede" e o keyword, e "pra"/"p/".
 _BLOCKED_CLAIM_MARKER = re.compile(
     r"\bnenhuma\s+issue\s+(?:overnight\s+)?(?:aut[ôo]noma\s+)?"
-    r"dispon[íi]vel\s+para\s+$|\bimpede\s+$",
+    r"dispon[íi]vel\s+(?:para|pra|p/)\s+$"
+    r"|\bimpede\s+(?:(?:nov[oa]s?|outr[oa]s?|mais|uma?|o|a|os|as)\s+)?$",
     re.IGNORECASE,
 )
 
