@@ -9,12 +9,12 @@ workers_dev = true
 # `apoiador.diar.ia.br`, subdomínio novo (não `retrospectiva.diar.ia.br/apoio`
 # nem dentro do `diaria-artigos`).
 #
-# ⚠️ NÃO DEPLOYADO e SEM workflow de deploy de propósito: o primeiro
-# `wrangler deploy` com este bloco cria o registro DNS do subdomínio, e DNS é
-# passo de infraestrutura à parte (guard de publicação da rodada). Ordem do
-# rollout em `workers/apoiador/README.md`. NÃO comentar este bloco depois do
-# deploy: comentar uma rota e deployar REMOVE o custom domain e apaga o DNS (o
-# que aconteceu com `anual.`/`artigo.` no cutover do #7658).
+# Deploy: `.github/workflows/deploy-apoiador.yml` roda no merge. O primeiro
+# `wrangler deploy` com este bloco cria o registro DNS do subdomínio (rota
+# custom_domain). NÃO comentar este bloco depois do deploy: comentar uma rota e
+# deployar REMOVE o custom domain e apaga o DNS (o que aconteceu com
+# `anual.`/`artigo.` no cutover do #7658). Ordem do rollout em
+# `workers/apoiador/README.md`.
 [[routes]]
 pattern = "apoiador.diar.ia.br"
 custom_domain = true

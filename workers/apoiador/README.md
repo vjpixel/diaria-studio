@@ -25,9 +25,9 @@ Mesmo store de antes: `apoiopref:{sha256(email)}` no `POLL`, lido pelos `sync-ap
 
 1. Criar o custom field `apoiador_token` no Kit (painel; o Kit descarta campo desconhecido).
 2. `npx tsx scripts/apoiador-tokens.ts` (dry-run) e depois `--push`.
-3. Deploy deste Worker: o `[[routes]]` com `custom_domain = true` cria o DNS de `apoiador.diar.ia.br` no primeiro `wrangler deploy`. Não há workflow de deploy de propósito; o deploy e o DNS são manuais, depois do merge. Nunca comentar a rota depois (derruba o domínio).
+3. Deploy deste Worker: o `[[routes]]` com `custom_domain = true` cria o DNS de `apoiador.diar.ia.br` no primeiro `wrangler deploy`. O deploy roda no merge pelo Actions (`.github/workflows/deploy-apoiador.yml`, caller fino de `deploy-worker.yml`) e o DNS é criado nesse primeiro deploy. Nunca comentar a rota depois (derruba o domínio).
 4. Conferir uma página real com o token de uma pessoa de teste (e a do vínculo: Kit com um e-mail, apoia.se com outro).
-5. Só então trocar o rodapé dos e-mails do apoio para o link novo (`buildApoioPrefFooterHtml`, hoje aponta para `especial.diar.ia.br/preferencias`) e criar o `deploy-apoiador.yml`.
+5. Só então trocar o rodapé dos e-mails do apoio para o link novo (`buildApoioPrefFooterHtml`, hoje aponta para `especial.diar.ia.br/preferencias`).
 
 ## Retirada dos tokens antigos (não feita)
 

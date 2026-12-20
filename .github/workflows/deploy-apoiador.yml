@@ -1,0 +1,31 @@
+name: Deploy apoiador Worker
+
+# #15950: página do apoiador (apoiador.diar.ia.br). Caller fino de
+# deploy-worker.yml, no mesmo formato de deploy-retrospectiva.yml. O deploy
+# ocorre no merge pelo Actions; o DNS do subdomínio é criado no primeiro deploy
+# pela rota custom_domain do wrangler.toml.
+#
+# Secrets reusados (mesmos dos outros deploy-*.yml): CLOUDFLARE_ACCOUNT_ID e
+# CLOUDFLARE_WORKERS_TOKEN.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'workers/apoiador/**'
+      # Módulos de fora de workers/apoiador/ que entram no bundle (fecho de
+      # imports a partir do `main`). Sem eles, mudar só o módulo compartilhado
+      # não redeploya o Worker. Trava: test/workers-deploy-workflow-coverage.test.ts.
+      - 'scripts/lib/shared/**'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-apoiador
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy-worker.yml
+    with:
+      worker: apoiador
+    secrets: inherit

@@ -17,7 +17,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -600,14 +600,13 @@ describe("#15950 — central de preferências fora do piloto, rollout seguro", (
     if (r.ok) assert.deepEqual(sorted(r.config.pilotoNiveis), sorted(["amigo", "apoiador", "mantenedor", "patrono"]));
   });
 
-  it("o Worker novo declara o domínio decidido, não tem workflow de deploy nem rota no apex", () => {
+  it("o Worker novo declara o domínio decidido e tem workflow de deploy (caller fino de deploy-worker.yml)", () => {
     const toml = readFileSync(resolve(ROOT, "workers/apoiador/wrangler.toml"), "utf8");
     assert.match(toml, /pattern = "apoiador\.diar\.ia\.br"\s*\ncustom_domain = true/);
     assert.match(toml, /\[observability\]\s*\nenabled = true/);
-    assert.ok(
-      !existsSync(resolve(ROOT, ".github/workflows/deploy-apoiador.yml")),
-      "o deploy cria o DNS: fica manual, depois do merge (README do Worker)",
-    );
+    const wf = readFileSync(resolve(ROOT, ".github/workflows/deploy-apoiador.yml"), "utf8");
+    assert.match(wf, /uses: \.\/\.github\/workflows\/deploy-worker\.yml/);
+    assert.match(wf, /worker: apoiador/);
   });
 
   it("os KVs do Worker novo são os mesmos dos Workers de origem (POLL, nível, allowlist)", () => {
