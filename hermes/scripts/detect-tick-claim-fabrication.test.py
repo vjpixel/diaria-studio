@@ -473,6 +473,37 @@ def test_regressao_16003_consulta_de_claim_nao_e_reivindicacao():
         assert chk["status"] == "fabrication_suspected", (texto, chk)
 
 
+def test_regressao_16013_disponibilidade_negada_e_cap_impede_claim():
+    mod = _load_module()
+    linha = (
+        "Nenhuma issue overnight autônoma disponível para claim: três já têm "
+        "PR aberta e #15950 depende de decisão; além disso, cap 3/3 impede "
+        "claim novo. Registro deste tick encerrado e verificado inativo."
+    )
+    for texto in (
+        linha,
+        "Nenhuma issue overnight autônoma disponível para claim: #15950 depende de decisão.",
+        "#15950 depende de decisão; além disso, cap 3/3 impede claim novo.",
+    ):
+        assert mod.extract_claimed_issue_refs(texto) == {}, texto
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "not_applicable", chk
+    for texto in (
+        linha + "\n#16000 foi reivindicada neste tick.",
+        "#16000: nenhuma falha nos testes de integração executados, claim registrada.",
+        "#16000: cap impede deploy, claim registrada.",
+        "#16000: cap impede claim novo, mas claim registrada neste tick.",
+    ):
+        chk = mod.check_claimed_issues(
+            texto, set(), True, session_correlated=True,
+            ended_session_in_window=True, ended_claimed_snapshot=set(),
+        )
+        assert chk["status"] == "fabrication_suspected", (texto, chk)
+
+
 def test_regressao_11039_claims_inexistentes():
     """Transcrição real do write_file do tick 20261023_122926 no 300."""
     mod = _load_module()
@@ -1707,6 +1738,7 @@ def main() -> int:
         test_regressao_12046_claim_recusado_e_concorrente()
         test_regressao_11039_claims_inexistentes()
         test_regressao_16003_consulta_de_claim_nao_e_reivindicacao()
+        test_regressao_16013_disponibilidade_negada_e_cap_impede_claim()
         test_regressao_11177_contagem_de_track_nao_e_total()
         test_regressao_10563_sem_claim_e_liberei()
         test_regressao_10894_clausula_sem_ref_atribuida_a_outro_ator()
