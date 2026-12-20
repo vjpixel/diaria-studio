@@ -18,6 +18,20 @@ const fake = (map: Record<string, string | number | Error>): FetchLike => async 
 };
 
 describe("resolução de título do consenso antes do scorer (#15913)", () => {
+  it("resolve título pendente da auditoria sem title_unresolved (#16019)", async () => {
+    const article = {url: "https://x.com/y", title: "título pendente (x.com/y)"};
+    const fetched: string[] = [];
+    const out = await resolveConsensusTitles([article], {fetchImpl: async (url) => {
+      fetched.push(url);
+      return page("<title>Um título real da matéria</title>");
+    }});
+    assert.deepEqual(fetched, [article.url]);
+    assert.deepEqual(out.resolved, [{url: article.url, title: "Um título real da matéria"}]);
+    assert.equal(out.articles[0].title, "Um título real da matéria");
+    assert.deepEqual(out.failures, []);
+    assert.equal(article.title, "título pendente (x.com/y)");
+  });
+
   it("prefere og:title e cai para <title>, decodificando entidades", () => {
     assert.equal(extractPageTitle('<head><title>Site | Foo</title><meta property="og:title" content="Meet Skydive &amp; friends"></head>'), "Meet Skydive & friends");
     assert.equal(extractPageTitle("<title>\n Gemini  Decision 2 </title>"), "Gemini Decision 2");
