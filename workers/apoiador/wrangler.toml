@@ -1,0 +1,52 @@
+name = "diaria-apoiador"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# #15950: página do apoiador (bônus do nível + preferências de e-mail num link
+# só). Domínio decidido pelo editor no briefing overnight 261220b:
+# `apoiador.diar.ia.br`, subdomínio novo (não `retrospectiva.diar.ia.br/apoio`
+# nem dentro do `diaria-artigos`).
+#
+# Deploy: `.github/workflows/deploy-apoiador.yml` roda no merge. O primeiro
+# `wrangler deploy` com este bloco cria o registro DNS do subdomínio (rota
+# custom_domain). NÃO comentar este bloco depois do deploy: comentar uma rota e
+# deployar REMOVE o custom domain e apaga o DNS (o que aconteceu com
+# `anual.`/`artigo.` no cutover do #7658). Ordem do rollout em
+# `workers/apoiador/README.md`.
+[[routes]]
+pattern = "apoiador.diar.ia.br"
+custom_domain = true
+
+# Escolha de e-mails (`apoiopref:{sha256(email)}`) e entrada reversa do token
+# único (`apoiadortoken:{token}`) e do `pref_token` antigo (`preftoken:`). É o
+# MESMO namespace `POLL` de `workers/artigos` e do `poll`: a escolha gravada
+# aqui é a que os `sync-apoio-*-tag-kit.ts` já leem.
+[[kv_namespaces]]
+binding = "POLL"
+id = "72784da4ae39444481eb422ebac357c6"
+
+# Nível de apoio (`apoio:{sha256(email)}` → amigo/apoiador/mantenedor/patrono),
+# o mesmo que o gate dos Artigos Especiais lê. O `sync-artigos-apoio-kv.ts`
+# grava uma linha por e-mail do contato, então quem apoia com um e-mail e lê
+# com outro (vínculo no `contacts.jsonl`) tem nível pelos dois.
+[[kv_namespaces]]
+binding = "ARTIGOS_APOIO_NIVEL"
+id = "5c23c8b443e94c95bfcc3ae7d42a880a"
+
+# Só leitura, para o `apoio_token` antigo (`apoiotoken:{token}`, compatibilidade):
+# o mesmo namespace `ALLOWLIST` do Worker `retrospectiva`.
+[[kv_namespaces]]
+binding = "ALLOWLIST"
+id = "9b06bf0af3b042cdb9670d9a0726f2f0"
+
+# Mostra a edição diária na página. Espelha `workers/artigos/wrangler.toml`
+# (#15389): só "1" liga, e só depois que o segmento da diária exclui a tag de
+# opt-out.
+[vars]
+PREF_DIARIA_ATIVA = "1"
+
+[observability]
+enabled = true
+head_sampling_rate = 1

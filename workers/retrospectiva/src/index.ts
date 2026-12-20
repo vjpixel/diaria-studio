@@ -106,6 +106,7 @@ import {
   isValidApoioGateTokenFormat,
   parseAcceptEmailFlag,
 } from "../../../scripts/lib/shared/apoio-gate-token.ts"; // #14576
+import { apoiadorTokenKvKey, type ApoiadorToken } from "../../../scripts/lib/shared/apoiador-token.ts"; // #15950
 
 /** Host canônico — usado na `Sitemap:` do robots.txt, no `canonical`/`og:url`
  *  das páginas, e como destino dos redirects (legado e `.workers.dev`).
@@ -178,7 +179,13 @@ export async function resolveApoioIdentity(url: URL, env: Env): Promise<ApoioIde
     const token = rawToken.trim().toLowerCase();
     if (isValidApoioGateTokenFormat(token) && env.ALLOWLIST) {
       try {
-        const email = normalizeEmail(await env.ALLOWLIST.get(apoioGateTokenKvKey(token)));
+        // #15950: o token único do apoiador (`apoiadortoken:`) abre o gate como
+        // o `apoio_token` antigo (`apoiotoken:`, janela de compatibilidade). Os
+        // dois têm 32 hex, e as entradas reversas ficam no mesmo KV.
+        const email = normalizeEmail(
+          (await env.ALLOWLIST.get(apoiadorTokenKvKey(token as string as ApoiadorToken))) ??
+            (await env.ALLOWLIST.get(apoioGateTokenKvKey(token))),
+        );
         if (email) return { email, via: "token", token };
       } catch (e) {
         console.error(`[retrospectiva] falha lendo ALLOWLIST/apoiotoken: ${e instanceof Error ? e.message : e}`);
