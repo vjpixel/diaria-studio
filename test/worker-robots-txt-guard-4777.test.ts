@@ -87,6 +87,8 @@ const WORKERS_DIR = resolve(ROOT, "workers");
 // a consolidação NÃO perdeu robots.txt no caminho — só a lista esperada
 // ficou defasada.
 const EXPECTED_HOSTS = [
+  // #15950: página por token do apoiador (noindex; robots próprio via rota em src/).
+  "apoiador:apoiador.diar.ia.br",
   "arquivo:arquivo.diar.ia.br",
   "artigos:especial.diar.ia.br",
   "cursos:cursos.diar.ia.br",

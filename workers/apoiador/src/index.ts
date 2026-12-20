@@ -42,6 +42,7 @@ import {
 } from "../../../scripts/lib/shared/apoiador-token.ts";
 import { APOIO_GATE_TOKEN_KV_PREFIX } from "../../../scripts/lib/shared/apoio-gate-token.ts";
 import { kindsDoNivel } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
+import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #4777
 import { renderApoiadorErroPage, renderApoiadorPage } from "./pagina.ts";
 
 export interface Env {
@@ -188,9 +189,21 @@ export async function handlePost(
   );
 }
 
+// #4777: robots.txt próprio (sem ele o host serviria o default da Cloudflare, que
+// bloqueia crawlers de IA). Política vigente: crawlers de IA liberados; a página
+// é por token e já sai com `noindex, nofollow` (meta + X-Robots-Tag no 404), então
+// o robots não precisa esconder nada. Sem sitemap: não há páginas públicas a listar.
+const ROBOTS_TXT = renderCuradoriaRobotsTxt();
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/robots.txt" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(ROBOTS_TXT, {
+        status: 200,
+        headers: { "Content-Type": "text/plain;charset=utf-8", "Cache-Control": "public, max-age=3600" },
+      });
+    }
     if (url.pathname !== "/" && url.pathname !== "") {
       return new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex" } });
     }
