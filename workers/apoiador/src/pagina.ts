@@ -12,6 +12,7 @@
  * seguinte ACRESCENTA e nunca esconde o que a pessoa já tem.
  */
 import type { ApoioNivel } from "../../../scripts/lib/shared/apoio-nivel-types.ts";
+import type { ApoiadorTokenOrigem } from "../../../scripts/lib/shared/apoiador-token.ts";
 import {
   APOIADOR_NIVEL_LABEL,
   arquivoDoBeneficio,
@@ -78,6 +79,10 @@ export interface ApoiadorPageOptions {
   /** Token do link, já validado (32 hex ou 24 hex): vai nos links do arquivo e
    *  no `action` do formulário. */
   token: string;
+  /** De onde o token veio. Só `unico` e `gate` valem no gate do Retrospectiva
+   *  (32 hex): com `pref` (24 hex, token de escrita) os links do arquivo não
+   *  saem, nem o token vaza para a URL de outro Worker (#16022). */
+  origem: ApoiadorTokenOrigem;
   optouts: readonly ApoioEmailKind[];
   /** E-mails que a página mostra para este nível (`kindsDoNivel`). */
   kinds: readonly ApoioEmailKind[];
@@ -88,13 +93,24 @@ export interface ApoiadorPageOptions {
   podeSalvar?: boolean;
 }
 
-function renderBonus(nivel: ApoioNivel, token: string): string {
+/** O gate do Retrospectiva só aceita o token de 32 hex (`unico`/`gate`). */
+function origemAbreArquivo(origem: ApoiadorTokenOrigem): boolean {
+  return origem === "unico" || origem === "gate";
+}
+
+const AVISO_LINK_ANTIGO =
+  "Este link é de um e-mail antigo e não abre o arquivo. Use o link do e-mail mais recente.";
+
+function renderBonus(nivel: ApoioNivel, token: string, origem: ApoiadorTokenOrigem): string {
+  const abre = origemAbreArquivo(origem);
   return beneficiosDoNivel(nivel)
     .map((b) => {
-      const arquivo = arquivoDoBeneficio(b.id, token);
+      const arquivo = abre ? arquivoDoBeneficio(b.id, token) : [];
       const lista = arquivo.length
         ? `<ul>${arquivo.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`
-        : "";
+        : !abre && arquivoDoBeneficio(b.id, token).length
+          ? `<span>${htmlEscape(AVISO_LINK_ANTIGO)}</span>`
+          : "";
       return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${lista}</div>`;
     })
     .join("\n");
@@ -137,7 +153,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. As escolhas de e-mail abaixo já funcionam.</p>`;
   const bonus = opts.nivel
     ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.token)}
+     ${renderBonus(opts.nivel, opts.token, opts.origem)}
      ${renderProximo(opts.nivel)}`
     : "";
   const form =

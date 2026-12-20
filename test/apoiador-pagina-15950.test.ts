@@ -375,6 +375,39 @@ describe("#15950 — Worker apoiador: GET", () => {
     assert.match(r.body, /class="nivel">Conselho</);
   });
 
+  it("#16022: pref_token (24 hex) nunca vai para a URL do arquivo; avisa e mantém o bônus", async () => {
+    const f = await fixture();
+    const pref = await computePrefToken(SECRET, CONSELHO);
+    assert.match(pref, /^[0-9a-f]{24}$/);
+    f.poll.set(prefTokenKvKey(pref), CONSELHO);
+    const r = await getPage(pref, f.env);
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(r.body, /retrospectiva\.diar\.ia\.br\/[^"]*\?t=[0-9a-f]{24}\b/);
+    assert.doesNotMatch(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br[^"]*${pref}`));
+    assert.doesNotMatch(r.body, /retrospectiva\.diar\.ia\.br/);
+    assert.match(r.body, /Retrospectiva do Mês/);
+    assert.match(r.body, /e-mail mais recente/);
+    // o formulário segue funcionando com o token antigo
+    assert.match(r.body, /<form method="POST"/);
+  });
+
+  it("#16022: token único e token do gate seguem com os links do arquivo", async () => {
+    const f = await fixture();
+    const unico = await tokenOf(CONSELHO);
+    const ru = await getPage(unico, f.env);
+    assert.match(ru.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/\\d{4}\\?t=${unico}`));
+    assert.doesNotMatch(ru.body, /e-mail mais recente/);
+
+    const gate = await computeApoioGateToken(SECRET, CONSELHO);
+    const env = {
+      ...f.env,
+      ALLOWLIST: { async get(k: string) { return k === apoioGateTokenKvKey(gate) ? CONSELHO : null; } },
+    } as unknown as ApoiadorEnv;
+    const rg = await getPage(gate, env);
+    assert.equal(rg.status, 200);
+    assert.match(rg.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/\\d{4}\\?t=${gate}`));
+  });
+
   it("KV de token fora do ar responde 503, não 'link desconhecido'", async () => {
     const f = await fixture();
     const env = { ...f.env, POLL: { get: async () => { throw new Error("fora"); }, put: async () => {} } } as unknown as ApoiadorEnv;
