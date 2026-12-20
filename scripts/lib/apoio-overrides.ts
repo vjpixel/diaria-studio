@@ -59,7 +59,20 @@
  * Como o override é relido do arquivo em TODA execução (nunca depende de um
  * estado anterior persistido), ele se reafirma a cada `--push` — não importa
  * se `data.contacts` (a base do apoia.se) parou de incluir aquele e-mail.
- * Só some se alguém remover a entrada do `data/apoio-overrides.json`.
+ * Só some se alguém remover a entrada do `data/apoio-overrides.json` ou se a
+ * entrada tiver `ate` e a data passar (ver abaixo).
+ *
+ * ## Expiração opcional: campo `ate` (#16018)
+ *
+ * `ate` (AAAA-MM-DD) é opcional. Semântica de borda (premissa registrada na PR):
+ * `ate` é INCLUSIVO — o override vale durante todo o dia `ate` e está vencido
+ * quando a data de hoje em BRT (America/Sao_Paulo) é POSTERIOR a `ate`.
+ * `loadApoioOverrides` descarta a entrada vencida e loga um aviso; como o sync e
+ * o alarme diário relêem o arquivo em toda execução, a expiração entra sozinha
+ * no próximo `--push`. Sem `ate`, o override segue valendo até alguém apagá-lo.
+ * `ate` que não seja uma data AAAA-MM-DD real falha ALTO (nunca ignora o
+ * override em silêncio, nem o trata como "sem prazo"): um prazo mal digitado
+ * que expirasse errado ou nunca expirasse seria pior que a falha.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -75,6 +88,9 @@ export interface ApoioOverrideEntry {
   /** Data (livre, ex: "2026-09-25") — registro de auditoria, não usada em
    *  nenhum cálculo (override não expira sozinho). */
   desde: string;
+  /** Último dia de vigência, inclusivo (AAAA-MM-DD, validado no parse, #16018).
+   *  Ausente = sem prazo. Entrada vencida nunca chega aqui (descartada no load). */
+  ate?: string;
 }
 
 /** Shape mínimo que `applyApoioOverrides` precisa de uma entrada "desejada" —
@@ -91,16 +107,41 @@ export interface DesiredLevelLike {
 
 export const DEFAULT_APOIO_OVERRIDES_PATH = "data/apoio-overrides.json";
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Data de hoje em BRT (AAAA-MM-DD). `Date` de um instante, nunca da string UTC
+ *  crua: entre 21h e 00h BRT a data UTC já é a do dia seguinte. */
+export function todayBrtIso(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+/** true se `ate` é AAAA-MM-DD e um dia de calendário real (2026-02-30 não é). */
+function isRealIsoDate(value: string): boolean {
+  const m = ISO_DATE_RE.exec(value);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
 /**
  * I/O: lê + valida `data/apoio-overrides.json`. Fail-soft na AUSÊNCIA do
  * arquivo (clone fresco, `data/` não montado — devolve `[]`); fail-LOUD em
  * conteúdo malformado (JSON inválido, não-array, entrada sem `email`/`nivel`
- * válido) — um override mal escrito que falhasse em silêncio deixaria a
- * pessoa sem a recompensa fixada sem ninguém perceber.
+ * válido, `ate` que não é data AAAA-MM-DD real) — um override mal escrito que
+ * falhasse em silêncio deixaria a pessoa sem a recompensa fixada sem ninguém
+ * perceber. Entradas com `ate` vencido (hoje BRT > `ate`) são descartadas com
+ * aviso (#16018); `now` existe para o teste fixar o relógio.
  */
 export function loadApoioOverrides(
   root: string,
   relativePath: string = DEFAULT_APOIO_OVERRIDES_PATH,
+  now: Date = new Date(),
 ): ApoioOverrideEntry[] {
   const fullPath = resolve(root, relativePath);
   if (!existsSync(fullPath)) return [];
@@ -112,9 +153,10 @@ export function loadApoioOverrides(
     throw new Error(`${relativePath} malformado — não foi possível fazer parse do JSON: ${(e as Error).message}`);
   }
   if (!Array.isArray(raw)) {
-    throw new Error(`${relativePath} deve ser um array — formato esperado: [{ email, nivel, motivo, desde }]`);
+    throw new Error(`${relativePath} deve ser um array — formato esperado: [{ email, nivel, motivo, desde, ate? }]`);
   }
 
+  const today = todayBrtIso(now);
   const out: ApoioOverrideEntry[] = [];
   for (const [i, entry] of raw.entries()) {
     if (!entry || typeof entry !== "object") {
@@ -129,11 +171,29 @@ export function loadApoioOverrides(
           `são obrigatórios; recebido: ${JSON.stringify(entry)}`,
       );
     }
+    let ate: string | undefined;
+    if (rec.ate !== undefined && rec.ate !== null) {
+      if (typeof rec.ate !== "string" || !isRealIsoDate(rec.ate)) {
+        throw new Error(
+          `${relativePath}[${i}] inválida — ate deve ser uma data AAAA-MM-DD real (último dia de vigência, inclusivo); ` +
+            `recebido: ${JSON.stringify(rec.ate)}`,
+        );
+      }
+      ate = rec.ate;
+    }
+    if (ate !== undefined && today > ate) {
+      console.warn(
+        `[apoio-overrides] override de ${email} (${nivel}) venceu em ${ate} (hoje ${today} BRT) — ignorado; ` +
+          `remova a entrada de ${relativePath}.`,
+      );
+      continue;
+    }
     out.push({
       email,
       nivel,
       motivo: typeof rec.motivo === "string" ? rec.motivo : "",
       desde: typeof rec.desde === "string" ? rec.desde : "",
+      ...(ate !== undefined ? { ate } : {}),
     });
   }
   return out;
