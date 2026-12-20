@@ -51,9 +51,6 @@ export const APOIADOR_TOKEN_QUERY_PARAM = "t";
  *  descarta campo desconhecido em silêncio (#9663). */
 export const APOIADOR_TOKEN_KIT_FIELD = "apoiador_token";
 
-/** Merge tag Liquid do Kit que o link do e-mail usa. */
-export const APOIADOR_TOKEN_MERGE_TAG = `{{ subscriber.${APOIADOR_TOKEN_KIT_FIELD} }}`;
-
 /** Prefixo da entrada reversa token → e-mail (nos KVs `POLL` e `ALLOWLIST`). */
 export const APOIADOR_TOKEN_KV_PREFIX = "apoiadortoken:";
 
