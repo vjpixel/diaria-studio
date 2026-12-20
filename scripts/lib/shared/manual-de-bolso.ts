@@ -54,6 +54,16 @@ export const MANUAL_DE_BOLSO_HOST = "https://retrospectiva.diar.ia.br";
  */
 export const MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY = "emails-manual-de-bolso";
 
+/**
+ * Guias já publicados (AAMM de entrega), do mais recente para o mais antigo.
+ * A página do apoiador (#15950) lista o arquivo a partir daqui; o Worker não
+ * tem como listar o KV `ARTICLES` sem custo, e uma lista explícita é o mesmo
+ * racional de `RETROSPECTIVAS_PUBLICADAS`. Cada guia novo entra aqui no passo de
+ * publicação da `/diaria-manual-bolso`. Guia ausente da lista segue abrindo pelo
+ * link do e-mail, só não aparece no arquivo da página.
+ */
+export const MANUAL_DE_BOLSO_PUBLICADOS: readonly string[] = ["2612"];
+
 export type ManualDeBolsoFormato = "html" | "pdf";
 
 export interface ManualDeBolsoPath {
