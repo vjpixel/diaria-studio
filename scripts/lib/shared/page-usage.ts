@@ -31,7 +31,10 @@ const BOT_RE =
 export function classifyVisitor(ua: string | null): VisitorClass {
   if (!ua) return "unknown";
   if (BOT_RE.test(ua)) return "bot";
-  return /Mozilla\/5\.0.*(?:Chrome|Safari|Firefox|Edg)\//i.test(ua) ? "human" : "unknown";
+  if (!/^Mozilla\/5\.0/i.test(ua)) return "unknown";
+  // Navegador embutido do iOS (Instagram, Facebook, LinkedIn) termina em `Mobile/15E148 ...`
+  // sem `Safari/`; sem token de bot (BOT_RE já passou), é pessoa (#16006).
+  return /(?:Chrome|Safari|Firefox|Edg)\/|\bMobile\/[0-9A-Z]+/i.test(ua) ? "human" : "unknown";
 }
 
 /** Categorias fixas: até o hostname de um referer pode carregar ID de pessoa. */

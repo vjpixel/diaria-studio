@@ -21,7 +21,9 @@ Coleta para decidir o que deletar. A remoção é outra issue, só depois de 60 
 
 ### Deploy
 
-Fora desta PR. O binding `[[analytics_engine_datasets]]` está nos `wrangler.toml`; o dataset nasce na primeira escrita depois do deploy de cada Worker. Antes disso o relatório externo fica vazio.
+O merge da #16005 (commit 54f78ba) já publicou os 13 Workers: cada `deploy-*.yml` dispara em `workers/<nome>/**` e o merge mexeu em todos. Os deploys terminaram verdes em 2026-12-20 por volta de 03:50 UTC, então **a coleta começou em 2026-12-20** e a janela de 60 dias fecha em 2027-02-18. O binding `[[analytics_engine_datasets]]` está nos `wrangler.toml`; o dataset nasce na primeira escrita.
+
+Não verificado (#16007): se o Analytics Engine precisa estar habilitado na conta antes da primeira escrita, e se as escritas chegam de fato (nenhuma consulta real ao dataset `page_usage` foi feita). Conferir com a consulta abaixo antes de confiar no relatório; dataset vazio depois de alguns dias de tráfego é sinal de que algo não chegou.
 
 ### Exportar e gerar o relatório
 
@@ -37,9 +39,9 @@ GROUP BY surface, path, visitor, origin, day
 ```
 
 ```
-npx tsx scripts/page-usage-report.ts --external export.json --since 2027-01-05
+npx tsx scripts/page-usage-report.ts --external export.json --since 2026-12-20
 ```
 
-`--since` é o início da coleta (data do último deploy dos Workers). Com menos de 60 dias o marcador `candidata_remocao` sai `indeterminado`. A coluna `origem` mostra a origem mais frequente: página que só recebe tráfego de e-mail ou anúncio (`/confirmada`, landing de ads) não deve virar falso positivo só por ter pouco volume.
+`--since` é o início da coleta (2026-12-20, o deploy do merge da #16005). Com menos de 60 dias o marcador `candidata_remocao` sai `indeterminado`; também sai `indeterminado` (nunca `sim`) quando a página tem visita não classificada (`nao_classificado > 0`) e nenhum humano em 60 dias, porque UA não reconhecido pode ser pessoa. Navegador embutido do iOS (Instagram, Facebook, LinkedIn: `Mobile/...` sem `Safari/`) conta como humano. A coluna `origem` mostra a origem mais frequente: página que só recebe tráfego de e-mail ou anúncio (`/confirmada`, landing de ads) não deve virar falso positivo só por ter pouco volume.
 
 Contrato não verificado ao vivo: o formato da resposta da SQL API e a sintaxe acima seguem a documentação da Cloudflare, mas nenhuma consulta real foi feita (sem credencial nesta rodada). O parser descarta linha malformada e avisa a contagem em vez de falhar.
