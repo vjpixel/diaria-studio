@@ -130,7 +130,8 @@ async function handleGateVerify(request: Request, env: Env): Promise<Response> {
   return json({ ok: true }, 200, { "Set-Cookie": setCookie });
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("artigos", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -177,7 +178,7 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
-};
+});
 
 // Reexportado só pra o `wrangler.toml` comentar contra a MESMA fonte —
 // `run_worker_first` precisa ser uma lista LITERAL no TOML (não lê TS em

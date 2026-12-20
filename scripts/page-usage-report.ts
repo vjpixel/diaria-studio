@@ -5,13 +5,20 @@
  * janelas de 30/60/90 dias e data da última visita. Rotas sem visita só
  * aparecem com zeros se vierem em `--known` (lista separada por vírgula).
  *
+ * Fatia externa (#15967): `--external export.json` soma os Workers públicos a
+ * partir da exportação do Analytics Engine (consulta em docs/page-usage-tracking.md).
+ * Só visita humana conta; `--since AAAA-MM-DD` é o início da coleta e, sem 60 dias
+ * de coleta, o marcador de remoção fica `indeterminado`.
+ *
  * Uso: npx tsx scripts/page-usage-report.ts [--api] [--known /a,/b] [--json] [--now ISO]
+ *        [--external export.json] [--since AAAA-MM-DD]
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { pageviewsPath, type PageviewRecord } from "./lib/studio-pageviews.ts";
+import { buildExternalReport, formatExternal, parseExternal } from "./lib/page-usage-external.ts";
 
 export interface RouteUsage {
   route: string;
@@ -75,7 +82,22 @@ function main(): void {
   const now = args.values["now"] ? new Date(args.values["now"]) : new Date();
   const known = args.values["known"] ? args.values["known"].split(",").filter(Boolean) : [];
   const rows = buildReport(readPageviews(pageviewsPath(root)), now, { includeApi: args.flags.has("api"), known });
-  console.log(args.flags.has("json") ? JSON.stringify(rows, null, 2) : formatReport(rows));
+  const extFile = args.values["external"];
+  if (!extFile) {
+    console.log(args.flags.has("json") ? JSON.stringify(rows, null, 2) : formatReport(rows));
+    return;
+  }
+  const since = args.values["since"] ? new Date(args.values["since"]) : null;
+  if (since && Number.isNaN(since.getTime())) throw new Error(`--since inválido: ${args.values["since"]}`);
+  const parsed = parseExternal(JSON.parse(readFileSync(resolve(extFile), "utf8")));
+  const external = buildExternalReport(parsed.rows, now, { coverageSince: since });
+  if (args.flags.has("json")) {
+    console.log(JSON.stringify({ internal: rows, external, skippedExternalRows: parsed.skipped }, null, 2));
+    return;
+  }
+  console.log("## Studio (interno)\n" + formatReport(rows));
+  console.log("\n## Workers publicos (externo, so visita humana)\n" + formatExternal(external));
+  if (parsed.skipped) console.log(`\naviso: ${parsed.skipped} linha(s) da exportacao descartada(s) por formato invalido`);
 }
 
 if (isMainModule(import.meta.url)) main();

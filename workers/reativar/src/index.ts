@@ -1436,7 +1436,8 @@ export async function handleConfirm(
   return htmlResponse(renderNotConfirmedPage(), 200);
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("reativar", {
   // #5504 hotfix: `ctx` (ExecutionContext) OPCIONAL — 3º parâmetro padrão do
   // runtime Workers, threadeado até `handleConfirm` pra habilitar
   // `ctx.waitUntil()` no disparo CAPI sem atrasar a resposta ao usuário.
@@ -1453,4 +1454,4 @@ export default {
     }
     return handleConfirm(url, env, fetch, undefined, ctx, request.headers);
   },
-};
+});

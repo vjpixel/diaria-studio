@@ -47,6 +47,14 @@ export function classifyRoute(urlPath: string): PageviewKind | null {
   return "page";
 }
 
+/** Janela de dedup das chamadas de API por rota (polling dos painéis). */
+export const API_THROTTLE_MS = 5 * 60_000;
+const lastApiWrite = new Map<string, number>();
+/** Só para testes. */
+export function resetApiThrottle(): void {
+  lastApiWrite.clear();
+}
+
 /** E/S injetável (testes simulam disco lento ou com falha). */
 export interface PageviewIo {
   mkdir: (dir: string) => Promise<unknown>;
@@ -80,6 +88,16 @@ export function recordPageview(
       machine,
     };
     const file = pageviewsPath(rootDir);
+    // Polling de painel não pode inflar o JSONL sem limite (achado da PR #15970):
+    // API repetida na mesma rota dentro da janela conta uma vez só.
+    if (kind === "api") {
+      const key = `${file}\t${rec.route}`;
+      const prev = lastApiWrite.get(key);
+      if (prev !== undefined && now.getTime() - prev < API_THROTTLE_MS && now.getTime() >= prev) {
+        return Promise.resolve(false);
+      }
+      lastApiWrite.set(key, now.getTime());
+    }
     const line = JSON.stringify(rec) + "\n";
     return Promise.resolve()
       .then(() => io.mkdir(dirname(file)))
