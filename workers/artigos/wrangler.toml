@@ -110,3 +110,9 @@ id = "72784da4ae39444481eb422ebac357c6"
 # Mostrar antes faria a pessoa desmarcar e continuar recebendo.
 [vars]
 PREF_DIARIA_ATIVA = "1"
+
+# #15967: contagem de uso por path, sem cookie nem dado pessoal (free tier).
+# O dataset é criado na primeira escrita; nada a provisionar à mão.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"

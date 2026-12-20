@@ -752,7 +752,8 @@ export const DELEGUE_INSCRICAO_PATHS: ReadonlySet<string> = new Set([
   "/evento/delegueclaude/confirmado/",
 ]);
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("site", {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     // #8982: beacon do clique em .checkout-link (evento/agente-ia) — cedo,
     // mesmo racional de /img/{key} e /confirmada abaixo (rota, não asset).
@@ -991,4 +992,4 @@ export default {
     target.search = url.search;
     return Response.redirect(target.toString(), 302);
   },
-};
+});

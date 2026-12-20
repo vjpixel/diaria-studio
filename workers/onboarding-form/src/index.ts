@@ -160,7 +160,8 @@ function rejectLink(route: "/" | "/enviar", reason: FormSigRejection): Response 
   return html(renderInvalidLinkHtml(), 403);
 }
 
-export default {
+import { withPageUsage } from "../../../scripts/lib/shared/page-usage.ts";
+export default withPageUsage("formulario", {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // #10809: antes do check de KV — robots.txt não depende de configuração.
@@ -317,4 +318,4 @@ export default {
 
     return new Response("not found", { status: 404 });
   },
-};
+});

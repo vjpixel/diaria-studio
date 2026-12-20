@@ -49,3 +49,9 @@ run_worker_first = true
 [observability]
 enabled = true
 head_sampling_rate = 1
+
+# #15967: contagem de uso por path, sem cookie nem dado pessoal (free tier).
+# O dataset é criado na primeira escrita; nada a provisionar à mão.
+[[analytics_engine_datasets]]
+binding = "PAGE_USAGE"
+dataset = "page_usage"
