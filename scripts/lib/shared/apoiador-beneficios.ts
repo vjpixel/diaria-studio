@@ -176,7 +176,8 @@ function comToken(url: string, token: string): string {
 
 /**
  * Pure: os links do arquivo de cada bônus que tem página própria, já com o
- * token do apoiador (o gate de `retrospectiva.diar.ia.br` aceita o token único).
+ * token de CONTEÚDO do apoiador (#16024: só leitura, nunca o de escrita, porque
+ * o link é encaminhável; o gate de `retrospectiva.diar.ia.br` aceita os dois).
  * O arquivo da Retrospectiva é a lista de mensais publicados
  * (`RETROSPECTIVAS_PUBLICADAS`, sem as de cadastro grátis); o do Manual de Bolso
  * é `MANUAL_DE_BOLSO_PUBLICADOS`.

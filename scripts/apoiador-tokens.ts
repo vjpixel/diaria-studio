@@ -17,6 +17,15 @@
  * `apoio-preferencias-tokens.ts`: o pior caso de falha no meio é uma entrada KV
  * órfã, nunca um link no e-mail que nenhum Worker reconhece.
  *
+ * Dois tokens por pessoa (#16024). O de ESCRITA (`apoiador_token`, rodapé) grava
+ * preferência e voto; o de CONTEÚDO (`apoiador_conteudo_token`, só leitura) é o
+ * que todo link de conteúdo leva, porque link de conteúdo é encaminhável. O
+ * script grava, para o de conteúdo: a entrada reversa `apoiadorconteudo:{token}`
+ * → e-mail em `POLL` e `ALLOWLIST`, a entrada direta
+ * `apoiadorconteudo-de:{sha256(email)}` → token em `POLL` (a página aberta com o
+ * token de escrita monta os links do arquivo a partir dela) e o custom field
+ * `apoiador_conteudo_token` no Kit. Os DOIS campos precisam existir no Kit.
+ *
  * É ADITIVO: não toca `apoio_token`, `pref_token` nem `voto_token`. Os três
  * seguem preenchidos durante a janela de compatibilidade (os links já enviados
  * continuam valendo), e a retirada deles é outro passo (README do Worker).
@@ -32,9 +41,9 @@
  *
  * Env (só no --push): POLL_SECRET (o mesmo do voto, com domínio próprio
  * `apoiador:`), CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN, KIT_API_KEY.
- * Pressupõe o custom field `apoiador_token` já criado no Kit: o Kit descarta
- * campo desconhecido em silêncio (#9663), então o `--push` recusa se o campo não
- * aparece em `GET /v4/custom_fields` (#16023).
+ * Pressupõe os custom fields `apoiador_token` e `apoiador_conteudo_token` já
+ * criados no Kit: o Kit descarta campo desconhecido em silêncio (#9663), então o
+ * `--push` recusa se algum não aparece em `GET /v4/custom_fields` (#16023).
  *
  * Exit: 0 ok · 1 falha em algum assinante / erro fatal · 2 guard (campo, segredo).
  */
@@ -51,9 +60,13 @@ import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts
 import { resolveApoioPrefKvConfig } from "./lib/apoio-preferencias-store.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
+  APOIADOR_CONTEUDO_KIT_FIELD,
   APOIADOR_TOKEN_KIT_FIELD,
   APOIADOR_TOKEN_NIVEIS,
+  apoiadorConteudoKvKey,
+  apoiadorConteudoPorEmailKvKey,
   apoiadorTokenKvKey,
+  computeApoiadorConteudoToken,
   computeApoiadorToken,
   isNivelComToken,
   normalizeApoiadorEmail,
@@ -70,8 +83,10 @@ export class ApoiadorTokensError extends Error {}
 export interface ApoiadorTokenMember {
   id: number;
   email: string;
-  /** Valor atual do custom field, para pular quem já está em dia. */
+  /** Valor atual do custom field de escrita, para pular quem já está em dia. */
   currentToken: string;
+  /** Valor atual do custom field do token de conteúdo (#16024). */
+  currentConteudoToken: string;
 }
 
 /** Pure: assinantes ativos cujo `apoio_nivel` recebe token (todos os níveis). */
@@ -83,6 +98,7 @@ export function selectApoiadorTokenMembers(subs: readonly SelectableKitSubscribe
       id: s.id,
       email: normalizeApoiadorEmail(s.email_address),
       currentToken: (s.fields?.[APOIADOR_TOKEN_KIT_FIELD] ?? "").trim(),
+      currentConteudoToken: (s.fields?.[APOIADOR_CONTEUDO_KIT_FIELD] ?? "").trim(),
     }))
     .filter((m) => m.email !== "");
 }
@@ -99,20 +115,33 @@ export function kitHasApoiadorTokenField(fieldKeys: readonly string[]): boolean 
   return fieldKeys.includes(APOIADOR_TOKEN_KIT_FIELD);
 }
 
+/** Pure (#16024): o custom field do token de CONTEÚDO existe na conta do Kit? */
+export function kitHasApoiadorConteudoField(fieldKeys: readonly string[]): boolean {
+  return fieldKeys.includes(APOIADOR_CONTEUDO_KIT_FIELD);
+}
+
 export function assertApoiadorTokenFieldReady(fieldKeys: readonly string[]): void {
-  if (!kitHasApoiadorTokenField(fieldKeys)) {
-    throw new ApoiadorTokensError(
-      `custom field "${APOIADOR_TOKEN_KIT_FIELD}" não existe na conta do Kit — o PATCH seria descartado em silêncio (#9663). ` +
-        "Crie o campo no painel do Kit (Subscribers > Custom fields) e, se acabou de criar, aguarde até 5 minutos " +
-        "antes de repetir apoiador-tokens.ts --push.",
-    );
+  for (const [campo, existe] of [
+    [APOIADOR_TOKEN_KIT_FIELD, kitHasApoiadorTokenField(fieldKeys)],
+    [APOIADOR_CONTEUDO_KIT_FIELD, kitHasApoiadorConteudoField(fieldKeys)],
+  ] as const) {
+    if (!existe) {
+      throw new ApoiadorTokensError(
+        `custom field "${campo}" não existe na conta do Kit — o PATCH seria descartado em silêncio (#9663). ` +
+          "Crie o campo no painel do Kit (Subscribers > Custom fields) e, se acabou de criar, aguarde até 5 minutos " +
+          "antes de repetir apoiador-tokens.ts --push.",
+      );
+    }
   }
 }
 
 export interface ApoiadorTokenDeps {
   /** Grava a entrada reversa em TODOS os KVs que resolvem o token. */
   putReverse: (token: ApoiadorToken, email: string) => Promise<void>;
-  patchKit: (id: number, token: ApoiadorToken) => Promise<void>;
+  /** Grava as entradas do token de CONTEÚDO (#16024): reversa nos KVs que o
+   *  resolvem e direta e-mail → token no `POLL`. */
+  putConteudo: (token: ApoiadorToken, email: string) => Promise<void>;
+  patchKit: (id: number, tokens: { escrita: ApoiadorToken; conteudo: ApoiadorToken }) => Promise<void>;
 }
 
 export interface ApoiadorTokenRunResult {
@@ -139,12 +168,14 @@ export async function writeApoiadorTokens(
   for (const m of members) {
     try {
       const token = await computeApoiadorToken(secret, m.email);
+      const conteudo = await computeApoiadorConteudoToken(secret, m.email);
       await deps.putReverse(token, m.email);
-      if (m.currentToken === token) {
+      await deps.putConteudo(conteudo, m.email);
+      if (m.currentToken === token && m.currentConteudoToken === conteudo) {
         skipped++;
         continue;
       }
-      await deps.patchKit(m.id, token);
+      await deps.patchKit(m.id, { escrita: token, conteudo });
       written++;
     } catch (e) {
       failed++;
@@ -164,7 +195,12 @@ export async function main(rootDir: string = ROOT): Promise<void> {
   const subs = await listAllKitSubscribers(kit.config);
   const members = selectApoiadorTokenMembers(subs);
   log(`níveis ${APOIADOR_TOKEN_NIVEIS.join("/")} → ${members.length} assinante(s) ativo(s).`);
-  for (const m of members) log(`  ${m.email}${m.currentToken ? " (já tem token)" : ""}`);
+  for (const m of members) {
+    const tem = [m.currentToken ? "escrita" : "", m.currentConteudoToken ? "conteúdo" : ""].filter(Boolean);
+    log(`  ${m.email}${tem.length ? ` (já tem token: ${tem.join(", ")})` : ""}`);
+  }
+  const semConteudo = members.filter((m) => !m.currentConteudoToken).length;
+  log(`${semConteudo} sem o token de conteúdo (#16024): o --push grava as entradas KV e o campo "${APOIADOR_CONTEUDO_KIT_FIELD}".`);
 
   if (!push) {
     log("dry-run (default) — nada gravado. Use --push para gravar.");
@@ -181,8 +217,17 @@ export async function main(rootDir: string = ROOT): Promise<void> {
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, pollKv);
       await putTextToWorkerKV(apoiadorTokenKvKey(token), email, allowlistKv);
     },
-    patchKit: async (id, token) => {
-      await updateSubscriberFields(id, { [APOIADOR_TOKEN_KIT_FIELD]: token }, kit.config);
+    putConteudo: async (token, email) => {
+      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, pollKv);
+      await putTextToWorkerKV(apoiadorConteudoKvKey(token), email, allowlistKv);
+      await putTextToWorkerKV(await apoiadorConteudoPorEmailKvKey(email), token, pollKv);
+    },
+    patchKit: async (id, tokens) => {
+      await updateSubscriberFields(
+        id,
+        { [APOIADOR_TOKEN_KIT_FIELD]: tokens.escrita, [APOIADOR_CONTEUDO_KIT_FIELD]: tokens.conteudo },
+        kit.config,
+      );
     },
   });
   log(`concluído: ${result.written} gravado(s), ${result.skipped} já em dia, ${result.failed} falha(s).`);

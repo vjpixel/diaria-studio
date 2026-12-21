@@ -12,6 +12,12 @@
  * GET nunca grava: scanners de link de e-mail (Gmail, Outlook) fazem GET
  * sozinhos, e um GET que gravasse mudaria a escolha de alguém sem clique.
  *
+ * Dois escopos (#16024): o token de ESCRITA (rodapé) grava preferência e voto; o
+ * de CONTEÚDO (links de conteúdo, encaminháveis) e o `apoio_token` legado só LEEM:
+ * a página mostra os bônus, sem formulário, sem voto e sem e-mail, e os dois POST
+ * respondem 403 antes de ler o formulário. Os links do arquivo na página levam
+ * sempre o token de conteúdo, nunca o de escrita.
+ *
  * Identidade: `resolveApoiadorIdentity` (`scripts/lib/shared/apoiador-token.ts`).
  * Token único primeiro, depois os antigos (`pref_token`, `apoio_token`), cada um
  * lido do KV do seu Worker de origem. O `voto_token` fica de fora de propósito
@@ -38,7 +44,11 @@ import { verifyApoioLevelViaKv } from "../../../scripts/lib/shared/apoio-level-v
 import type { ApoioNivel } from "../../../scripts/lib/shared/apoio-nivel-types.ts";
 import {
   APOIADOR_TOKEN_QUERY_PARAM,
+  apoiadorConteudoKvKey,
+  apoiadorConteudoPorEmailKvKey,
   apoiadorTokenKvKey,
+  isValidApoiadorTokenFormat,
+  podeEscreverPreferencias,
   resolveApoiadorIdentity,
   type ApoiadorIdentity,
   type ApoiadorToken,
@@ -58,7 +68,8 @@ import { renderApoiadorErroPage, renderApoiadorPage, type VotacaoPagina } from "
 import { lerVotacaoAberta, registrarVoto } from "./voto.ts";
 
 export interface Env {
-  /** `apoiadortoken:` e `preftoken:` (entradas reversas) e `apoiopref:` (a escolha). */
+  /** `apoiadortoken:`, `apoiadorconteudo:` e `preftoken:` (entradas reversas),
+   *  `apoiadorconteudo-de:` (e-mail → token de conteúdo) e `apoiopref:` (a escolha). */
   POLL: KVNamespace;
   /** `apoio:{sha256(email)}` → nível. */
   ARTIGOS_APOIO_NIVEL: KVNamespace;
@@ -98,14 +109,47 @@ const ERROS: Record<Extract<ApoiadorIdentity, { ok: false }>["reason"], { msg: s
 function readers(env: Env): ApoiadorTokenReaders {
   return {
     unico: (t) => env.POLL.get(apoiadorTokenKvKey(t as ApoiadorToken)),
+    conteudo: (t) => env.POLL.get(apoiadorConteudoKvKey(t as ApoiadorToken)),
     pref: (t) => env.POLL.get(`preftoken:${t}`),
     gate: env.ALLOWLIST ? (t) => env.ALLOWLIST!.get(`${APOIO_GATE_TOKEN_KV_PREFIX}${t}`) : undefined,
   };
 }
 
 type Resolved =
-  | { ok: true; email: string; token: string; origem: ApoiadorTokenOrigem; nivel: ApoioNivel | null }
+  | {
+      ok: true;
+      email: string;
+      token: string;
+      origem: ApoiadorTokenOrigem;
+      /** Pode gravar preferência e voto (token de escrita)? */
+      escrita: boolean;
+      /** Token que vai nos links do arquivo; `null` = sem token de leitura conhecido. */
+      tokenConteudo: string | null;
+      nivel: ApoioNivel | null;
+    }
   | { ok: false; response: Response };
+
+const MSG_SO_LEITURA =
+  "Este link é só de leitura e não altera preferências nem voto. Para mudar suas escolhas, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
+
+function somenteLeitura(): Response {
+  return html(renderApoiadorErroPage(MSG_SO_LEITURA), 403);
+}
+
+/** O token de conteúdo que os links do arquivo levam. Link de leitura usa o
+ *  próprio token (32 hex, já conhecido); link de escrita procura o de conteúdo
+ *  pela entrada direta e, sem ele, não monta link nenhum: o token de escrita
+ *  NUNCA vai para a URL de outro Worker. Leitura que falha vira "sem token". */
+async function lerTokenConteudo(env: Env, email: string, token: string, escrita: boolean): Promise<string | null> {
+  if (!escrita) return isValidApoiadorTokenFormat(token) ? token : null;
+  try {
+    const t = (await env.POLL.get(await apoiadorConteudoPorEmailKvKey(email)))?.trim().toLowerCase() ?? "";
+    return isValidApoiadorTokenFormat(t) && t !== token ? t : null;
+  } catch (e) {
+    console.error(`[apoiador] falha lendo o token de conteúdo: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
+}
 
 async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
   const raw = new URL(request.url).searchParams.get(APOIADOR_TOKEN_QUERY_PARAM);
@@ -122,7 +166,17 @@ async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
     // e-mail e nunca mostra bônus que não conseguiu confirmar.
     console.error(`[apoiador] falha lendo o nível: ${e instanceof Error ? e.message : e}`);
   }
-  return { ok: true, email: identity.email, token: (raw as string).trim().toLowerCase(), origem: identity.origem, nivel };
+  const token = (raw as string).trim().toLowerCase();
+  const escrita = podeEscreverPreferencias(identity.origem);
+  return {
+    ok: true,
+    email: identity.email,
+    token,
+    origem: identity.origem,
+    escrita,
+    tokenConteudo: await lerTokenConteudo(env, identity.email, token, escrita),
+    nivel,
+  };
 }
 
 /** Os e-mails que a página mostra para a pessoa. Sem nível conhecido, só a
@@ -182,12 +236,15 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       emailMascarado: maskEmail(resolved.email),
       nivel: resolved.nivel,
       token: resolved.token,
-      origem: resolved.origem,
-      optouts: await readOptouts(env, resolved.email),
+      tokenConteudo: resolved.tokenConteudo,
+      somenteLeitura: !resolved.escrita,
+      optouts: resolved.escrita ? await readOptouts(env, resolved.email) : [],
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
-      votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
-      contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
+      // Voto grava: sem escrita a seção nem é lida (#16024).
+      votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
+      // A data de entrada no Núcleo é dado pessoal: link de conteúdo encaminhado não a mostra (#16024).
+      contagem: resolved.escrita ? await lerContagem(env, resolved.email, resolved.nivel, agora) : null,
     }),
   );
 }
@@ -199,6 +256,7 @@ export async function handlePost(
 ): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
+  if (!resolved.escrita) return somenteLeitura();
 
   const naoRecebi = () =>
     html(renderApoiadorErroPage("Não recebi o formulário. Volte e clique em Salvar escolhas."), 400);
@@ -236,7 +294,7 @@ export async function handlePost(
       emailMascarado: maskEmail(resolved.email),
       nivel: resolved.nivel,
       token: resolved.token,
-      origem: resolved.origem,
+      tokenConteudo: resolved.tokenConteudo,
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
       salvo: true,
@@ -254,6 +312,7 @@ export async function handleVotar(
 ): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
+  if (!resolved.escrita) return somenteLeitura();
   let form: FormData;
   try {
     form = await request.formData();
@@ -279,7 +338,7 @@ export async function handleVotar(
       emailMascarado: maskEmail(resolved.email),
       nivel: resolved.nivel,
       token: resolved.token,
-      origem: resolved.origem,
+      tokenConteudo: resolved.tokenConteudo,
       optouts: await readOptouts(env, resolved.email),
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
