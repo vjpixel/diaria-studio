@@ -86,6 +86,12 @@ export interface ClaricePendingEntry {
   /** Desfecho da tentativa (exit, mensagem do stderr), texto livre e opcional. */
   detail?: string;
   at: string;
+  /**
+   * #16033: seção aceita sem prova do humanizador (`--unproven-ok`, p.ex. o
+   * humanizador a devolveu idêntica) e sem a Clarice. A pendência fica no rastro
+   * mesmo sem prova do humanizador, e o gate a mostra.
+   */
+  humanizador_unproven?: true;
 }
 
 export function emptyRunRecord(): HumanizerRunRecord {
@@ -323,7 +329,8 @@ export function sectionProof(
   const clarice = record.clarice.includes(hash);
   const humanizador = clarice || record.humanizador.includes(hash);
   // #13848: a pendência só conta sobre texto humanizado e sem prova da Clarice.
-  const pending = humanizador && !clarice && claricePendingFor(hash, record) !== undefined;
+  const entry = claricePendingFor(hash, record);
+  const pending = !clarice && entry !== undefined && (humanizador || entry.humanizador_unproven === true);
   return { humanizador, clarice, ...(pending ? { clarice_pending: true as const } : {}) };
 }
 
@@ -357,7 +364,7 @@ export function planClaricePending(
   current: HumanizerRunRecord,
   currentMd: string,
   reason: SocialClaricePendingReason,
-  opts: { sections?: string[]; detail?: string; now?: Date } = {},
+  opts: { sections?: string[]; detail?: string; now?: Date; unprovenSections?: string[] } = {},
 ): ClaricePendingPlan {
   const now = (opts.now ?? new Date()).toISOString();
   const detail = opts.detail?.trim() || undefined;
@@ -373,14 +380,21 @@ export function planClaricePending(
       skipped.push({ section: name, reason: "já tem prova da Clarice" });
       continue;
     }
-    if (!p.humanizador) {
+    const unprovenAccepted = opts.unprovenSections?.includes(name) === true;
+    if (!p.humanizador && !unprovenAccepted) {
       skipped.push({
         section: name,
         reason: "sem prova do humanizador — rodar o humanizador e registrar com --record-run antes (#11534)",
       });
       continue;
     }
-    const entry: ClaricePendingEntry = { hash, reason, ...(detail ? { detail } : {}), at: now };
+    const entry: ClaricePendingEntry = {
+      hash,
+      reason,
+      ...(detail ? { detail } : {}),
+      at: now,
+      ...(!p.humanizador ? { humanizador_unproven: true as const } : {}),
+    };
     const i = pending.findIndex((e) => e.hash === hash);
     if (i >= 0) pending[i] = entry;
     else pending.push(entry);

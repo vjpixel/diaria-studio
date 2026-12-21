@@ -44,6 +44,10 @@ export const EiaMetaSchema = z.object({
   ai_image_file: z.string(),
   real_image_file: z.string(),
   ai_side: z.enum(["A", "B"]),
+  // #16032: backend/modelo/prompt que geraram o lado IA (opcionais: meta antigo não tem).
+  ai_backend: z.string().optional(),
+  ai_model: z.string().optional(),
+  sd_prompt_positive: z.string().optional(),
   wikimedia: WikimediaInfoSchema,
   // #2869: rastreabilidade de COMO a edição foi escolhida no É IA? mensal
   // (`/diaria-mensal`, Etapa 3) — ausente na composição diária (Stage 3 da
