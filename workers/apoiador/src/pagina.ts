@@ -12,7 +12,6 @@
  * seguinte ACRESCENTA e nunca esconde o que a pessoa já tem.
  */
 import type { ApoioNivel } from "../../../scripts/lib/shared/apoio-nivel-types.ts";
-import type { ApoiadorTokenOrigem } from "../../../scripts/lib/shared/apoiador-token.ts";
 import {
   APOIADOR_NIVEL_LABEL,
   arquivoDoBeneficio,
@@ -93,13 +92,16 @@ export interface ApoiadorPageOptions {
   emailMascarado: string;
   /** `null` = o nível ainda não está na tabela de sync (ver `README.md`). */
   nivel: ApoioNivel | null;
-  /** Token do link, já validado (32 hex ou 24 hex): vai nos links do arquivo e
-   *  no `action` do formulário. */
+  /** Token do link, já validado (32 hex ou 24 hex): vai no `action` dos
+   *  formulários, que só existem com escrita. NUNCA vai nos links do arquivo. */
   token: string;
-  /** De onde o token veio. Só `unico` e `gate` valem no gate do Retrospectiva
-   *  (32 hex): com `pref` (24 hex, token de escrita) os links do arquivo não
-   *  saem, nem o token vaza para a URL de outro Worker (#16022). */
-  origem: ApoiadorTokenOrigem;
+  /** Token de CONTEÚDO (só leitura, #16024) que os links do arquivo levam. `null`
+   *  = não há um conhecido: os links não saem, e o token de escrita nunca vaza
+   *  para a URL de outro Worker (#16022). */
+  tokenConteudo: string | null;
+  /** Link de leitura (token de conteúdo ou `apoio_token` legado, #16024): sem
+   *  formulário de e-mails, sem voto e sem o e-mail mascarado. */
+  somenteLeitura?: boolean;
   optouts: readonly ApoioEmailKind[];
   /** E-mails que a página mostra para este nível (`kindsDoNivel`). */
   kinds: readonly ApoioEmailKind[];
@@ -116,13 +118,11 @@ export interface ApoiadorPageOptions {
   contagem?: NucleoContagem | null;
 }
 
-/** O gate do Retrospectiva só aceita o token de 32 hex (`unico`/`gate`). */
-function origemAbreArquivo(origem: ApoiadorTokenOrigem): boolean {
-  return origem === "unico" || origem === "gate";
-}
+const AVISO_SEM_ARQUIVO =
+  "O arquivo abre pelos links dos e-mails de entrega, ou por este mesmo link num e-mail mais recente.";
 
-const AVISO_LINK_ANTIGO =
-  "Este link é de um e-mail antigo e não abre o arquivo. Use o link do e-mail mais recente.";
+const AVISO_SO_LEITURA =
+  "Este link é só de leitura. Para mudar suas escolhas de e-mail, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
 
 /** Pure: a linha de contagem de um bônus do Núcleo, ou `""`. */
 export function renderContagem(id: string, c: NucleoContagem | null | undefined): string {
@@ -141,18 +141,16 @@ export function renderContagem(id: string, c: NucleoContagem | null | undefined)
 
 function renderBonus(
   nivel: ApoioNivel,
-  token: string,
-  origem: ApoiadorTokenOrigem,
+  tokenConteudo: string | null,
   contagem?: NucleoContagem | null,
 ): string {
-  const abre = origemAbreArquivo(origem);
   return beneficiosDoNivel(nivel)
     .map((b) => {
-      const arquivo = abre ? arquivoDoBeneficio(b.id, token) : [];
+      const arquivo = tokenConteudo ? arquivoDoBeneficio(b.id, tokenConteudo) : [];
       const lista = arquivo.length
         ? `<ul>${arquivo.map((a) => `<li><a href="${htmlEscape(a.url)}">${htmlEscape(a.rotulo)}</a></li>`).join("")}</ul>`
-        : !abre && arquivoDoBeneficio(b.id, token).length
-          ? `<span>${htmlEscape(AVISO_LINK_ANTIGO)}</span>`
+        : !tokenConteudo && arquivoDoBeneficio(b.id, "x").length
+          ? `<span>${htmlEscape(AVISO_SEM_ARQUIVO)}</span>`
           : "";
       return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}</div>`;
     })
@@ -220,12 +218,15 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. As escolhas de e-mail abaixo já funcionam.</p>`;
   const bonus = opts.nivel
     ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.token, opts.origem, opts.contagem)}
+     ${renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem)}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";
-  const form =
-    opts.podeSalvar === false || opts.kinds.length === 0
+  const leitura = opts.somenteLeitura === true;
+  const form = leitura
+    ? `<h2>Seus e-mails</h2>
+     <p class="nota">${htmlEscape(AVISO_SO_LEITURA)}</p>`
+    : opts.podeSalvar === false || opts.kinds.length === 0
       ? ""
       : `<h2>Seus e-mails</h2>
      <p class="sub">Marque o que você quer receber.</p>
@@ -243,7 +244,11 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
   return shell(
     "Sua página de apoiador",
     `<h1>Sua página de apoiador</h1>
-     <p class="sub">Link de ${htmlEscape(opts.emailMascarado)}. O link é só seu: não o encaminhe.</p>
+     <p class="sub">${
+       leitura
+         ? "Link de leitura."
+         : `Link de ${htmlEscape(opts.emailMascarado)}. O link é só seu: não o encaminhe.`
+     }</p>
      ${nivelHtml}
      ${bonus}
      ${votacao}

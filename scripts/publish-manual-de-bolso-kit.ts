@@ -55,11 +55,11 @@ import {
 import { getBroadcast } from "./lib/kit-client.ts";
 import { listAllKitSubscribers } from "./lib/kit-subscribers.ts";
 import { kitHasGateTokenField, selectGateTokenMembers } from "./apoio-gate-tokens.ts";
-import { kitHasApoiadorTokenField, selectApoiadorTokenMembers } from "./apoiador-tokens.ts"; // #15950
+import { kitHasApoiadorConteudoField, selectApoiadorTokenMembers } from "./apoiador-tokens.ts"; // #15950, #16024
 import { kitFetch } from "./lib/kit-client.ts";
 import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
-import { APOIADOR_TOKEN_KIT_FIELD } from "./lib/shared/apoiador-token.ts";
-import { APOIADOR_OU_GATE_MERGE_TAG } from "./lib/shared/apoiador-links.ts";
+import { APOIADOR_CONTEUDO_KIT_FIELD } from "./lib/shared/apoiador-token.ts";
+import { CONTEUDO_OU_GATE_MERGE_TAG } from "./lib/shared/apoiador-links.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { manualDeBolsoUrl, parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
@@ -207,14 +207,15 @@ export function checkGateTokensReady(
 export const APOIADOR_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoiador-tokens.ts --push";
 
 /**
- * Pura (#15950): o link de entrega com o token único (`APOIADOR_OU_GATE_MERGE_TAG`)
+ * Pura (#15950, #16024): o link de entrega com o token de CONTEÚDO
+ * (`CONTEUDO_OU_GATE_MERGE_TAG`, só leitura; nunca o `apoiador_token` de escrita)
  * vai funcionar para a tag inteira? Vale quando `apoio_preferencias.pagina_apoiador`
  * está ligado. Recusa quando:
- * - o custom field `apoiador_token` não está em `GET /v4/custom_fields`
+ * - o custom field `apoiador_conteudo_token` não está em `GET /v4/custom_fields`
  *   (`fieldKeys`; o Kit descarta campo desconhecido em silêncio, #9663);
  * - algum membro da tag não tem NENHUM dos dois tokens: o link cairia no
  *   fallback `apoio_token` vazio e o assinante, no form do gate. Quem só tem o
- *   `apoio_token` passa: o link usa o fallback (compatibilidade).
+ *   `apoio_token` passa: o link usa o fallback (compatibilidade, só leitura).
  *
  * @pure
  */
@@ -223,15 +224,15 @@ export function checkApoiadorLinkTokensReady(
   tagEmails: readonly string[],
   fieldKeys: readonly string[],
 ): { ok: true } | { ok: false; reason: string } {
-  if (!kitHasApoiadorTokenField(fieldKeys)) {
+  if (!kitHasApoiadorConteudoField(fieldKeys)) {
     return {
       ok: false,
       reason:
-        `custom field "${APOIADOR_TOKEN_KIT_FIELD}" não existe no Kit — o link de entrega sairia sem o token único (#15950, #9663). ` +
+        `custom field "${APOIADOR_CONTEUDO_KIT_FIELD}" não existe no Kit — o link de entrega sairia sem o token de conteúdo (#16024, #9663). ` +
         `Criar o campo no painel do Kit (Subscribers > Custom fields), rodar \`${APOIADOR_TOKENS_PUSH_COMMAND}\` e repetir.`,
     };
   }
-  const unico = new Map(selectApoiadorTokenMembers(subs).map((m) => [m.email, m.currentToken]));
+  const unico = new Map(selectApoiadorTokenMembers(subs).map((m) => [m.email, m.currentConteudoToken]));
   const gate = new Map(selectGateTokenMembers(subs).map((m) => [m.email, m.currentToken]));
   const emails = tagEmails.map(normalizeApoioGateEmail).filter((e) => e !== "");
   const semToken = emails.filter((e) => !(unico.get(e) ?? "") && !(gate.get(e) ?? ""));
@@ -240,8 +241,8 @@ export function checkApoiadorLinkTokensReady(
   return {
     ok: false,
     reason:
-      `${semToken.length} membro(s) da tag sem "${APOIADOR_TOKEN_KIT_FIELD}" nem "${APOIO_GATE_TOKEN_KIT_FIELD}" no Kit (${amostra}) — ` +
-      `o link de entrega sairia com ?t= vazio para eles (#15950). Rodar \`${APOIADOR_TOKENS_PUSH_COMMAND}\` e repetir.`,
+      `${semToken.length} membro(s) da tag sem "${APOIADOR_CONTEUDO_KIT_FIELD}" nem "${APOIO_GATE_TOKEN_KIT_FIELD}" no Kit (${amostra}) — ` +
+      `o link de entrega sairia com ?t= vazio para eles (#15950, #16024). Rodar \`${APOIADOR_TOKENS_PUSH_COMMAND}\` e repetir.`,
   };
 }
 
@@ -273,7 +274,7 @@ export interface PublishManualDeBolsoKitDeps {
   /** Só leitura (#14647): e-mails de quem tem a tag do público. */
   listTagSubscriberEmails: (tagId: number, config: KitConfig) => Promise<string[]>;
   /** Só leitura (#15950): chaves de `GET /v4/custom_fields`, para conferir o
-   *  campo `apoiador_token` quando o link de entrega usa o token único.
+   *  campo `apoiador_conteudo_token` quando o link de entrega usa o token de conteúdo (#16024).
    *  Opcional para os fakes anteriores; ausente com o token único ligado, o
    *  `--push` recusa. */
   fetchCustomFieldKeys?: (config: KitConfig) => Promise<string[]>;
@@ -364,12 +365,12 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   // token único e cai no `apoio_token` de quem ainda não o tem.
   const tokenUnico = linksUsamTokenUnico(deps);
   const magic = tokenUnico
-    ? withApoioGateTokenLinks(deps.readText(corpoPath), undefined, APOIADOR_OU_GATE_MERGE_TAG)
+    ? withApoioGateTokenLinks(deps.readText(corpoPath), undefined, CONTEUDO_OU_GATE_MERGE_TAG)
     : withApoioGateTokenLinks(deps.readText(corpoPath));
   if (magic.rewritten > 0) {
     deps.log(
       tokenUnico
-        ? `${magic.rewritten} link(s) para o gate de apoio com o token único (${APOIADOR_TOKEN_KIT_FIELD}, com ${APOIO_GATE_TOKEN_KIT_FIELD} de reserva). ` +
+        ? `${magic.rewritten} link(s) para o gate de apoio com o token de conteúdo, só leitura (${APOIADOR_CONTEUDO_KIT_FIELD}, com ${APOIO_GATE_TOKEN_KIT_FIELD} de reserva). ` +
             `O --push confere o campo e os tokens da tag antes do rascunho (#15950); \`${APOIADOR_TOKENS_PUSH_COMMAND}\` preenche.`
         : `${magic.rewritten} link(s) para o gate de apoio com o token (${APOIO_GATE_TOKEN_MERGE_TAG}). ` +
             `O --push confere o campo e os tokens da tag antes do rascunho (#14647); \`${APOIO_GATE_TOKENS_PUSH_COMMAND}\` preenche.`,
@@ -443,7 +444,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
       }
       const tokens = checkApoiadorLinkTokensReady(subs, tagEmails, await deps.fetchCustomFieldKeys(kitConfig));
       if (!tokens.ok) throw new ManualDeBolsoGuardError(tokens.reason);
-      deps.log(`link mágico: campo "${APOIADOR_TOKEN_KIT_FIELD}" presente e ${tagEmails.length} membro(s) da tag com algum token.`);
+      deps.log(`link mágico: campo "${APOIADOR_CONTEUDO_KIT_FIELD}" presente e ${tagEmails.length} membro(s) da tag com algum token.`);
     } else {
       const tokens = checkGateTokensReady(subs, tagEmails, syncCommand);
       if (!tokens.ok) throw new ManualDeBolsoGuardError(tokens.reason);

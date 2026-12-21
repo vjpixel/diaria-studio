@@ -24,7 +24,10 @@ import { fileURLToPath } from "node:url";
 import {
   APOIADOR_TOKEN_NIVEIS,
   apoiadorPageUrl,
+  apoiadorConteudoKvKey,
+  apoiadorConteudoPorEmailKvKey,
   apoiadorTokenKvKey,
+  computeApoiadorConteudoToken,
   computeApoiadorToken,
   isNivelComToken,
   isValidApoiadorTokenFormat,
@@ -235,6 +238,10 @@ async function fixture(opts: { diaria?: boolean; levelDown?: boolean } = {}): Pr
   const nivel = new Map<string, string>();
   const add = async (kitEmail: string, lvl: string, emailsDoContato: string[] = [kitEmail]) => {
     poll.set(apoiadorTokenKvKey(await computeApoiadorToken(SECRET, kitEmail)), kitEmail);
+    // #16024: o token de conteúdo (leitura) e a entrada direta e-mail → token.
+    const conteudo = await computeApoiadorConteudoToken(SECRET, kitEmail);
+    poll.set(apoiadorConteudoKvKey(conteudo), kitEmail);
+    poll.set(await apoiadorConteudoPorEmailKvKey(kitEmail), conteudo);
     for (const e of emailsDoContato) nivel.set(await apoioLevelKvKey(e), lvl);
   };
   await add(NUCLEO, "patrono");
@@ -289,7 +296,10 @@ describe("#15950 — Worker apoiador: GET", () => {
     for (const titulo of ["Retrospectiva do Mês", "Manual de Bolso", "Hora Prática", "Caneca do Núcleo", "Voto do tema do mês"]) {
       assert.ok(r.body.includes(titulo), titulo);
     }
-    assert.match(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/manual-de-bolso/2612\\?t=${t}`));
+    // #16024: o arquivo leva o token de CONTEÚDO, nunca o de escrita da URL.
+    const c = await computeApoiadorConteudoToken(SECRET, NUCLEO);
+    assert.match(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/manual-de-bolso/2612\\?t=${c}`));
+    assert.doesNotMatch(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br[^"]*${t}`));
     assert.equal((r.body.match(/name="receber"/g) ?? []).length, 6);
     assert.doesNotMatch(r.body, /você também recebe/);
     assert.doesNotMatch(r.body, /nucleo@x\.com/, "o e-mail só aparece mascarado");
@@ -376,7 +386,7 @@ describe("#15950 — Worker apoiador: GET", () => {
     assert.match(r.body, /class="nivel">Conselho</);
   });
 
-  it("#16022: pref_token (24 hex) nunca vai para a URL do arquivo; avisa e mantém o bônus", async () => {
+  it("#16022/#16024: pref_token (24 hex) nunca vai para a URL do arquivo; o arquivo leva o token de conteúdo", async () => {
     const f = await fixture();
     const pref = await computePrefToken(SECRET, CONSELHO);
     assert.match(pref, /^[0-9a-f]{24}$/);
@@ -385,18 +395,20 @@ describe("#15950 — Worker apoiador: GET", () => {
     assert.equal(r.status, 200);
     assert.doesNotMatch(r.body, /retrospectiva\.diar\.ia\.br\/[^"]*\?t=[0-9a-f]{24}\b/);
     assert.doesNotMatch(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br[^"]*${pref}`));
-    assert.doesNotMatch(r.body, /retrospectiva\.diar\.ia\.br/);
+    const c = await computeApoiadorConteudoToken(SECRET, CONSELHO);
+    assert.match(r.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/\\d{4}\\?t=${c}`));
     assert.match(r.body, /Retrospectiva do Mês/);
-    assert.match(r.body, /e-mail mais recente/);
     // o formulário segue funcionando com o token antigo
     assert.match(r.body, /<form method="POST"/);
   });
 
-  it("#16022: token único e token do gate seguem com os links do arquivo", async () => {
+  it("#16022/#16024: token único leva o de conteúdo no arquivo; o token do gate (leitura) leva o próprio", async () => {
     const f = await fixture();
     const unico = await tokenOf(CONSELHO);
+    const c = await computeApoiadorConteudoToken(SECRET, CONSELHO);
     const ru = await getPage(unico, f.env);
-    assert.match(ru.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/\\d{4}\\?t=${unico}`));
+    assert.match(ru.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br/\\d{4}\\?t=${c}`));
+    assert.doesNotMatch(ru.body, new RegExp(`retrospectiva\\.diar\\.ia\\.br[^"]*${unico}`));
     assert.doesNotMatch(ru.body, /e-mail mais recente/);
 
     const gate = await computeApoioGateToken(SECRET, CONSELHO);
@@ -571,8 +583,8 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
       sub(5, "e@x.com", "outro"),
     ]);
     assert.deepEqual(members, [
-      { id: 1, email: "a@x.com", currentToken: "" },
-      { id: 2, email: "b@x.com", currentToken: "tok-atual" },
+      { id: 1, email: "a@x.com", currentToken: "", currentConteudoToken: "" },
+      { id: 2, email: "b@x.com", currentToken: "tok-atual", currentConteudoToken: "" },
     ]);
   });
 
@@ -595,7 +607,7 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
     // Exemplo oficial de List subscribers: campo vazio pode vir omitido (`fields: {}`).
     const inscritos = [{ id: 1, email_address: "a@x.com", state: "active", fields: {} }] as unknown as SelectableKitSubscriber[];
     assert.equal(selectApoiadorTokenMembers(inscritos).length, 0);
-    const keys = await fetchKitCustomFieldKeys(async () => customFieldsPage(["apoio_nivel", "apoiador_token"]));
+    const keys = await fetchKitCustomFieldKeys(async () => customFieldsPage(["apoio_nivel", "apoiador_token", "apoiador_conteudo_token"]));
     assert.equal(kitHasApoiadorTokenField(keys), true);
     assert.doesNotThrow(() => assertApoiadorTokenFieldReady(keys));
   });
@@ -603,17 +615,19 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
   it("grava a entrada reversa ANTES do Kit, pula o PATCH de quem está em dia e conta falhas", async () => {
     const ordem: string[] = [];
     const em_dia = await computeApoiadorToken(SECRET, "b@x.com");
+    const conteudo_em_dia = await computeApoiadorConteudoToken(SECRET, "b@x.com");
     const r = await writeApoiadorTokens(
       [
-        { id: 1, email: "a@x.com", currentToken: "" },
-        { id: 2, email: "b@x.com", currentToken: em_dia },
-        { id: 3, email: "c@x.com", currentToken: "" },
+        { id: 1, email: "a@x.com", currentToken: "", currentConteudoToken: "" },
+        { id: 2, email: "b@x.com", currentToken: em_dia, currentConteudoToken: conteudo_em_dia },
+        { id: 3, email: "c@x.com", currentToken: "", currentConteudoToken: "" },
       ],
       SECRET,
       {
         putReverse: async (_t, email) => {
           ordem.push(`kv:${email}`);
         },
+        putConteudo: async () => {},
         patchKit: async (id) => {
           ordem.push(`kit:${id}`);
           if (id === 3) throw new Error("Kit fora");
@@ -628,9 +642,9 @@ describe("#15950 — scripts/apoiador-tokens.ts", () => {
   it("falha na entrada reversa nunca deixa o link no e-mail sem KV: o Kit não é tocado", async () => {
     let patched = 0;
     const r = await writeApoiadorTokens(
-      [{ id: 1, email: "a@x.com", currentToken: "" }],
+      [{ id: 1, email: "a@x.com", currentToken: "", currentConteudoToken: "" }],
       SECRET,
-      { putReverse: async () => { throw new Error("KV 500"); }, patchKit: async () => { patched++; } },
+      { putReverse: async () => { throw new Error("KV 500"); }, putConteudo: async () => {}, patchKit: async () => { patched++; } },
       () => {},
     );
     assert.deepEqual(r, { written: 0, skipped: 0, failed: 1 });

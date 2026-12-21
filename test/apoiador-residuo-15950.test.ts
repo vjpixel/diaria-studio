@@ -16,13 +16,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  APOIADOR_OU_GATE_MERGE_TAG,
+  CONTEUDO_OU_GATE_MERGE_TAG,
 } from "../scripts/lib/shared/apoiador-links.ts";
 import {
   APOIO_GATE_TOKEN_KIT_FIELD,
   withApoioGateTokenLinks,
 } from "../scripts/lib/shared/apoio-gate-token.ts";
-import { APOIADOR_TOKEN_KIT_FIELD, apoiadorTokenKvKey, computeApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
+import { APOIADOR_CONTEUDO_KIT_FIELD, apoiadorTokenKvKey, computeApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import {
   APOIO_DESDE_KV_PREFIX,
   apoioDesdeKvKey,
@@ -60,18 +60,20 @@ const AGORA = new Date("2026-12-21T15:00:00Z"); // 12h em Brasília
 describe("#15950 resíduo — link de entrega com o token único", () => {
   const corpo = `<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?email=a@b.c">guia</a>`;
 
-  it("com a merge tag do token único: apoiador_token, com apoio_token de reserva, num href só", () => {
-    const { html, rewritten } = withApoioGateTokenLinks(corpo, undefined, APOIADOR_OU_GATE_MERGE_TAG);
+  it("com a merge tag do token de conteúdo: apoiador_conteudo_token, com apoio_token de reserva, num href só (nunca o de escrita)", () => {
+    const { html, rewritten } = withApoioGateTokenLinks(corpo, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
     assert.equal(rewritten, 1);
-    assert.ok(html.includes(`manual-de-bolso/2612?t=${APOIADOR_OU_GATE_MERGE_TAG}"`), html);
-    assert.match(APOIADOR_OU_GATE_MERGE_TAG, new RegExp(`subscriber\\.${APOIADOR_TOKEN_KIT_FIELD} != blank`));
-    assert.match(APOIADOR_OU_GATE_MERGE_TAG, new RegExp(`else %\\}\\{\\{ subscriber\\.${APOIO_GATE_TOKEN_KIT_FIELD} \\}\\}`));
+    assert.ok(html.includes(`manual-de-bolso/2612?t=${CONTEUDO_OU_GATE_MERGE_TAG}"`), html);
+    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`subscriber\\.${APOIADOR_CONTEUDO_KIT_FIELD} != blank`));
+    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`else %\\}\\{\\{ subscriber\\.${APOIO_GATE_TOKEN_KIT_FIELD} \\}\\}`));
     assert.doesNotMatch(html, /email=a@b\.c/);
+    // #16024: link de conteúdo é encaminhável, então nunca leva o token de escrita.
+    assert.doesNotMatch(html, /subscriber\.apoiador_token\b/);
   });
 
   it("é idempotente e o default (sem 3º argumento) continua o apoio_token de antes", () => {
-    const um = withApoioGateTokenLinks(corpo, undefined, APOIADOR_OU_GATE_MERGE_TAG);
-    const dois = withApoioGateTokenLinks(um.html, undefined, APOIADOR_OU_GATE_MERGE_TAG);
+    const um = withApoioGateTokenLinks(corpo, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
+    const dois = withApoioGateTokenLinks(um.html, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
     assert.equal(dois.rewritten, 0);
     assert.equal(dois.html, um.html);
     const antigo = withApoioGateTokenLinks(corpo);
@@ -80,20 +82,20 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
   });
 
   const subs: SelectableKitSubscriber[] = [
-    { id: 1, email_address: CLUBE, state: "active", fields: { apoio_nivel: "apoiador", [APOIADOR_TOKEN_KIT_FIELD]: "novo" } },
+    { id: 1, email_address: CLUBE, state: "active", fields: { apoio_nivel: "apoiador", [APOIADOR_CONTEUDO_KIT_FIELD]: "novo" } },
     { id: 2, email_address: CONSELHO, state: "active", fields: { apoio_nivel: "mantenedor", [APOIO_GATE_TOKEN_KIT_FIELD]: "velho" } },
     { id: 3, email_address: NUCLEO, state: "active", fields: { apoio_nivel: "patrono" } },
   ];
 
-  it("recusa quando o custom field apoiador_token não existe na conta do Kit", () => {
+  it("recusa quando o custom field apoiador_conteudo_token não existe na conta do Kit", () => {
     const r = checkApoiadorLinkTokensReady(subs, [CLUBE], ["apoio_nivel", "apoio_token"]);
     assert.equal(r.ok, false);
-    assert.match(r.ok ? "" : r.reason, /apoiador_token/);
+    assert.match(r.ok ? "" : r.reason, /apoiador_conteudo_token/);
     assert.ok((r.ok ? "" : r.reason).includes(APOIADOR_TOKENS_PUSH_COMMAND));
   });
 
   it("passa com o token único OU só com o apoio_token (reserva); recusa quem não tem nenhum", () => {
-    const campos = ["apoio_nivel", "apoio_token", "apoiador_token"];
+    const campos = ["apoio_nivel", "apoio_token", "apoiador_token", "apoiador_conteudo_token"];
     assert.deepEqual(checkApoiadorLinkTokensReady(subs, [CLUBE, CONSELHO], campos), { ok: true });
     const r = checkApoiadorLinkTokensReady(subs, [CLUBE, NUCLEO], campos);
     assert.equal(r.ok, false);
@@ -129,7 +131,7 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
         },
         getBroadcast: async () => ({ subscriber_filter: JSON.parse(JSON.stringify(filter ?? buildTagFilter(42))) }),
         listKitSubscribers: async () => [
-          { id: 1, email_address: "x@y.z", state: "active", fields: { apoio_nivel: "mantenedor", [APOIADOR_TOKEN_KIT_FIELD]: "tok" } },
+          { id: 1, email_address: "x@y.z", state: "active", fields: { apoio_nivel: "mantenedor", [APOIADOR_CONTEUDO_KIT_FIELD]: "tok" } },
         ],
         listTagSubscriberEmails: async () => ["x@y.z"],
         fetchCustomFieldKeys: async () => fields,
@@ -141,23 +143,23 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
     }
     const argv = ["--aamm", "2612", "--publico", "guia", "--assunto", "Guia", "--corpo", "/tmp/email-15950.html", "--push"];
 
-    it("cria o rascunho com o token único e confere o campo antes", async () => {
+    it("cria o rascunho com o token de conteúdo e confere o campo antes", async () => {
       const out = { content: "", logs: [] as string[] };
-      assert.equal(await runPublishManualDeBolsoKit(argv, deps(tmp, ["apoiador_token"], out)), 0);
-      assert.ok(out.content.includes(`manual-de-bolso/2612?t=${APOIADOR_OU_GATE_MERGE_TAG}`), out.content);
-      assert.match(out.logs.join("\n"), /token único/);
+      assert.equal(await runPublishManualDeBolsoKit(argv, deps(tmp, ["apoiador_conteudo_token"], out)), 0);
+      assert.ok(out.content.includes(`manual-de-bolso/2612?t=${CONTEUDO_OU_GATE_MERGE_TAG}`), out.content);
+      assert.match(out.logs.join("\n"), /token de conteúdo/);
     });
 
-    it("recusa (exit 2) o --push sem o campo apoiador_token no Kit, antes de criar o broadcast", async () => {
+    it("recusa (exit 2) o --push sem o campo apoiador_conteudo_token no Kit, antes de criar o broadcast", async () => {
       const out = { content: "", logs: [] as string[] };
       assert.equal(await runPublishManualDeBolsoKit(argv, deps(tmp, ["apoio_token"], out)), 2);
       assert.equal(out.content, "", "nenhum broadcast criado");
-      assert.match(out.logs.join("\n"), /apoiador_token/);
+      assert.match(out.logs.join("\n"), /apoiador_conteudo_token/);
     });
 
     it("sem fetchCustomFieldKeys no publicador, recusa em vez de assumir o campo", async () => {
       const out = { content: "", logs: [] as string[] };
-      const d = deps(tmp, ["apoiador_token"], out);
+      const d = deps(tmp, ["apoiador_conteudo_token"], out);
       delete d.fetchCustomFieldKeys;
       assert.equal(await runPublishManualDeBolsoKit(argv, d), 2);
       assert.equal(out.content, "");

@@ -10,7 +10,7 @@ Página do apoiador em `apoiador.diar.ia.br` (#15950): um link por pessoa que mo
 
 ## Token
 
-`apoiador_token` = `HMAC-SHA256(POLL_SECRET, "apoiador:v1:" + e-mail)` em 32 hex (`scripts/lib/shared/apoiador-token.ts`). `scripts/apoiador-tokens.ts --push` grava a entrada reversa `apoiadortoken:{token}` nos KVs `POLL` e `ALLOWLIST` e o custom field `apoiador_token` no Kit (todos os níveis, inclusive `amigo`).
+`apoiador_token` = `HMAC-SHA256(POLL_SECRET, "apoiador:v1:" + e-mail)` em 32 hex (`scripts/lib/shared/apoiador-token.ts`). `scripts/apoiador-tokens.ts --push` grava a entrada reversa `apoiadortoken:{token}` nos KVs `POLL` e `ALLOWLIST` e o custom field `apoiador_token` no Kit (todos os níveis, inclusive `amigo`), e o par de conteúdo (seção "Dois escopos" abaixo).
 
 A página resolve em ordem: o token único; o `pref_token` antigo (24 hex, `preftoken:` no `POLL`); o `apoio_token` antigo (32 hex, `apoiotoken:` no `ALLOWLIST`). O `voto_token` (`polltoken:`) NÃO abre esta página: sai em todo envio da diária e circula encaminhado, e a página grava preferência. O gate de `retrospectiva.diar.ia.br` também aceita o token único (`apoiadortoken:` no `ALLOWLIST`), ao lado do `apoio_token`.
 
@@ -30,15 +30,30 @@ Só para o Núcleo e só com o início gravado: `apoiodesde:{sha256(email)}` (va
 
 Mesmo store de antes: `apoiopref:{sha256(email)}` no `POLL`, lido pelos `sync-apoio-*-tag-kit.ts`. Cada nível vê só os e-mails a que tem direito (`APOIADOR_EMAIL_KIND_NIVEIS`); a edição diária vale para todos e só aparece com `PREF_DIARIA_ATIVA = "1"`.
 
+## Dois escopos: escrita e conteúdo (#16024)
+
+Link de conteúdo (Retrospectiva, Manual de Bolso, Hora Prática, e-mail de entrega) é encaminhável, e o token único grava preferência e voto. Decisão do editor (briefing 261220c): cada pessoa tem dois tokens.
+
+| Token | Campo no Kit | Entrada KV | Escopo |
+|---|---|---|---|
+| `apoiador_token` (`HMAC "apoiador:v1:"`) | `apoiador_token` | `apoiadortoken:{token}` | escrita: preferências e voto. Só no link do rodapé |
+| `apoiador_conteudo_token` (`HMAC "apoiador-conteudo:v1:"`) | `apoiador_conteudo_token` | `apoiadorconteudo:{token}` (reversa, `POLL` e `ALLOWLIST`) e `apoiadorconteudo-de:{sha256(email)}` (direta, `POLL`) | leitura: abre o gate e a página sem formulário |
+| `apoio_token` legado | `apoio_token` | `apoiotoken:{token}` | leitura (link de entrega já enviado) |
+| `pref_token` legado | `pref_token` | `preftoken:{token}` | escrita (só sai no rodapé) |
+
+Com token de leitura a página mostra nível e bônus com o arquivo, sem o e-mail mascarado, sem o formulário de e-mails e sem a seção de voto, e pede o link do rodapé para mudar escolhas; `POST /` e `POST /votar` respondem 403 antes de ler o corpo. Quem decide é `podeEscreverPreferencias` (lista de origens de escrita, fail-closed). Com token de escrita a página é a de sempre, e os links do arquivo levam o token de CONTEÚDO lido da entrada direta `apoiadorconteudo-de:`; sem ela (push não rodado) a página não monta o link, nunca usa o de escrita. Os links de entrega dos e-mails usam `CONTEUDO_OU_GATE_MERGE_TAG` (`apoiador_conteudo_token`, com `apoio_token` de reserva).
+
+**Janela de compatibilidade.** O gate de `retrospectiva.diar.ia.br` segue aceitando `apoiadortoken:` (o gate só lê, então não dá escrita a ninguém) para os links de conteúdo já enviados com o token de escrita; nenhum envio novo o emite. Esses links antigos abrem o arquivo, e quem os usar em `apoiador.diar.ia.br` continua com escrita: o risco só some quando eles deixarem de circular. Retirar a aceitação do `apoiadortoken:` no gate é o passo seguinte, junto da retirada dos tokens antigos (abaixo).
+
 ## Rollout (nada disto foi executado no PR)
 
-1. Criar o custom field `apoiador_token` no Kit (painel; o Kit descarta campo desconhecido).
+1. Criar os custom fields `apoiador_token` e `apoiador_conteudo_token` no Kit (painel; o Kit descarta campo desconhecido).
 2. `npx tsx scripts/apoiador-tokens.ts` (dry-run) e depois `--push`.
 3. Deploy deste Worker: o `[[routes]]` com `custom_domain = true` cria o DNS de `apoiador.diar.ia.br` no primeiro `wrangler deploy`. O deploy roda no merge pelo Actions (`.github/workflows/deploy-apoiador.yml`, caller fino de `deploy-worker.yml`) e o DNS é criado nesse primeiro deploy. Nunca comentar a rota depois (derruba o domínio).
 4. Conferir uma página real com o token de uma pessoa de teste (e a do vínculo: Kit com um e-mail, apoia.se com outro).
 5. Só então definir `apoio_preferencias.pagina_apoiador: true` no `platform.config.json`. O rodapé compartilhado dos e-mails do apoio passa a apontar para `apoiador.diar.ia.br/?t={{ subscriber.apoiador_token }}`. Quem ainda não tem o campo novo recebe o link antigo com `pref_token`; sem nenhum dos campos, o bloco não aparece. Campo ausente ou `false` mantém o rodapé antigo. Esta ativação não foi feita.
 
-   O mesmo interruptor liga o token único nos links de ENTREGA do `publish-manual-de-bolso-kit.ts` (aviso do guia e convite da Hora Prática): o link passa a levar `{% if subscriber.apoiador_token != blank %}{{ subscriber.apoiador_token }}{% else %}{{ subscriber.apoio_token }}{% endif %}` (um `href` só, com o `apoio_token` de reserva), e o `--push` confere antes do rascunho que o campo `apoiador_token` existe em `GET /v4/custom_fields` e que todo membro da tag tem um dos dois tokens. Com a opção ausente ou `false`, o link é o `apoio_token` de antes.
+   O mesmo interruptor liga o token único nos links de ENTREGA do `publish-manual-de-bolso-kit.ts` (aviso do guia e convite da Hora Prática): o link passa a levar `{% if subscriber.apoiador_conteudo_token != blank %}{{ subscriber.apoiador_conteudo_token }}{% else %}{{ subscriber.apoio_token }}{% endif %}` (um `href` só, com o `apoio_token` de reserva; nunca o `apoiador_token` de escrita, #16024), e o `--push` confere antes do rascunho que o campo `apoiador_conteudo_token` existe em `GET /v4/custom_fields` e que todo membro da tag tem um dos dois tokens. Com a opção ausente ou `false`, o link é o `apoio_token` de antes.
 6. Rodar `npx tsx scripts/apoiador-nucleo-desde.ts` (dry-run) e `--push` para a contagem de meses do Núcleo.
 
 ## Retirada dos tokens antigos (não feita)
