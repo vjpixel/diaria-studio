@@ -38,12 +38,18 @@ Apresentar ao editor o diff impresso em stderr:
 **Mantido pelo #5321 ("Perguntar é exceção"), critério 1: escreve em massa em
 assinantes reais, sem staging reversível equivalente a rascunho.** Perguntar ao
 editor se aplica. Opções:
-- **Aplicar** → rodar com `--push`.
+- **Aplicar** → rodar o nível com `--push` e, depois do Passo 3, o Passo 4 também
+  com `--push`: esta resposta é a decisão explícita que grava nível, tags,
+  allowlists e tokens (#16085), com ou sem `--push` na invocação da skill.
+- **Só projeções** → nenhum `apoio_nivel` é escrito no Kit, e o Passo 4 roda com
+  `--push` (o Passo 3 é pulado). Serve para corrigir tags, allowlists e tokens
+  com o nível já certo ou com a remoção de nível bloqueada.
 - **Não aplicar** → nenhum `apoio_nivel` é escrito no Kit, mas isso NÃO pula o
   Passo 4 (tags, allowlists e tokens, #16080): seguir para o Passo 3 (pulado, nada
-  foi gravado), depois o Passo 4 em dry-run, e então o Passo 5, que atualiza o
-  painel. O diff de nível vazio segue o mesmo caminho: "nada a aplicar" não é
-  "Não aplicar", e o Passo 4 roda do mesmo jeito.
+  foi gravado), depois o Passo 4 em dry-run, sem `--push`, e então o Passo 5, que
+  atualiza o painel. O diff de nível vazio segue o mesmo caminho: "nada a aplicar"
+  não é "Não aplicar", e o Passo 4 roda do mesmo jeito, mas o gate oferece só
+  "Só projeções" ou "Não aplicar" (dry-run das projeções).
 - Guard de blast radius "EXCEDIDO": avisar que ele recusa o `--push` inteiro,
   adições inclusive, e que só `--force-blast-radius` passa. Perguntar se é isso
   mesmo.
@@ -54,7 +60,9 @@ editor se aplica. Opções:
 npx tsx scripts/sync-apoio-nivel-kit.ts --push [--allow-partial] [--force-blast-radius]
 ```
 
-Nunca rodar `--push` sem o editor ter visto o diff do Passo 1.
+Nunca rodar `--push` sem o editor ter visto o diff do Passo 1. O `--push` da
+invocação da skill não substitui este gate nem o dispensa: a autorização de
+gravar vem só da resposta ao gate ("Aplicar" ou "Só projeções").
 
 ## Passo 3 — esperar o nível convergir
 
@@ -72,11 +80,13 @@ Ramo próprio, independente do resultado do Passo 2 (#16080): roda depois de
 "Aplicar" (após a convergência do Passo 3), depois de "Não aplicar" e quando o
 diff de nível está vazio. Executar TODAS as projeções abaixo, inclusive nesses
 dois últimos casos: um apoiador corrigido pode ter nível certo e recompensas
-incompletas, e a recusa do blast radius no nível não tem relação com elas. Sem `--push` na invocação da skill, executar todos os
-comandos no default (dry-run). Com `--push` explícito, mostrar primeiro o
-dry-run de cada comando e só então repetir com `--push`, depois de o editor ver o dry-run (o gate do
-Passo 2 vale para o `apoio_nivel`; aqui o `--push` exige o dry-run mostrado, mesmo
-com "Não aplicar" ou diff vazio no nível).
+incompletas, e a recusa do blast radius no nível não tem relação com elas.
+O `--push` deste passo vem da resposta ao gate do Passo 2, nunca da flag da
+invocação: com "Aplicar" ou "Só projeções", mostrar primeiro o
+dry-run de cada comando e então repetir com `--push`, depois de o editor ver o dry-run
+(a resposta ao gate é a autorização, sem nova pergunta, salvo recusa de guard);
+com "Não aplicar", executar todos os comandos no default (dry-run) e relatar o que
+ficou pendente.
 Nunca propagar automaticamente `--allow-partial` ou `--force-blast-radius`: cada
 recusa exige mostrar o motivo e confirmação específica, como no Passo 2.
 
@@ -164,7 +174,8 @@ Apresentar ao editor:
 ## Regras invioláveis desta skill
 
 - **Dry-run é o default.** `--push` é sempre explícito, nunca implícito por
-  contexto ("roda de novo" não vira `--push`).
+  contexto ("roda de novo" não vira `--push`). Ele vem da resposta ao gate do
+  Passo 2 ("Aplicar" ou "Só projeções"), nunca só da flag da invocação.
 - **Carência de 1 mês e guards são do código** (`scripts/lib/apoio-nivel-sync.ts`).
   Esta skill só invoca, apresenta o resultado e faz o gate humano.
 - **Nunca usar `--force-blast-radius` ou `--allow-partial` sem confirmação
@@ -185,4 +196,5 @@ O Passo 4 desta skill chamava só três syncs de tag, sem regravar o KV: atualiz
 mensal documentava a população da allowlist, mas isso não garantia refresh a
 cada entrada/correção de apoiador. O alarme diário só detecta diff de nível,
 não aplica projeções nem regrava allowlists. O refresh agora faz parte de toda
-execução aplicada desta skill, mesmo sem mudança de nível.
+execução em que o editor responde "Aplicar" ou "Só projeções" no gate do Passo 2,
+mesmo sem mudança de nível (#16085); com "Não aplicar" as projeções rodam só em dry-run.

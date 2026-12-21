@@ -59,6 +59,29 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
     assert.match(projections, /quando o\ndiff de nível está vazio/);
   });
 
+  it("o --push do Passo 4 vem do gate do Passo 2, não da flag da invocação (#16085)", () => {
+    const gate = skill.split("## Passo 2 —")[1].split("## Passo 3 —")[0];
+    // Aplicar sem flag: grava nível E projeções.
+    assert.match(gate, /\*\*Aplicar\*\* → rodar o nível com `--push` e, depois do Passo 3, o Passo 4 também\n  com `--push`/);
+    assert.match(gate, /com ou sem `--push` na invocação da skill/);
+    // Não aplicar com projeções: opção explícita "Só projeções" grava só as projeções.
+    assert.match(gate, /\*\*Só projeções\*\* → nenhum `apoio_nivel` é escrito no Kit, e o Passo 4 roda com\n  `--push`/);
+    assert.match(gate, /gate oferece só\n  "Só projeções" ou "Não aplicar"/);
+    // Não aplicar puro: dry-run.
+    assert.match(gate, /o Passo 4 em dry-run, sem `--push`/);
+    assert.match(gate, /O `--push` da\ninvocação da skill não substitui este gate/);
+    // Passo 4 não depende mais da flag da invocação nem contradiz o gate.
+    assert.doesNotMatch(projections, /Sem `--push` na invocação da skill/);
+    assert.doesNotMatch(projections, /Com `--push` explícito/);
+    assert.doesNotMatch(projections, /mesmo\ncom "Não aplicar"/);
+    assert.match(projections, /O `--push` deste passo vem da resposta ao gate do Passo 2, nunca da flag da\ninvocação/);
+    assert.match(projections, /com "Aplicar" ou "Só projeções", mostrar primeiro o\ndry-run/);
+    assert.match(projections, /com "Não aplicar", executar todos os comandos no default \(dry-run\)/);
+    assert.match(skill, /Ele vem da resposta ao gate do\n {2}Passo 2/);
+    assert.doesNotMatch(skill, /refresh agora faz parte de toda\nexecução aplicada/);
+    assert.match(skill, /com "Não aplicar" as projeções rodam só em dry-run/);
+  });
+
   it("registra que apoiador-tokens.ts fica fora do Passo 4 (#16080)", () => {
     assert.match(projections, /scripts\/apoiador-tokens\.ts/);
     assert.match(projections, /apoiador_conteudo_token/);
