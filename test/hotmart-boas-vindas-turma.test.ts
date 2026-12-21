@@ -39,6 +39,16 @@ const HOTTOK = "hottok-de-teste";
 const APROVADA_1A_ONDA = Date.UTC(2026, 11, 18, 22, 0); // 18/12, 19h em Brasília
 const APROVADA_2A_ONDA = FIM_BONUS_MS + 60_000;
 
+/**
+ * FONTE DA FIXTURE (#16055): NÃO CONFERIDA. A documentação oficial do webhook v2
+ * da Hotmart (https://developers.hotmart.com/docs/pt-BR/v1/webhooks/purchase-completed/)
+ * devolveu 403 do CloudFront à rodada autônoma de 21/12/2026, e não há captura
+ * real no repo. O formato abaixo (event, creation_date e purchase.approved_date em
+ * ms, buyer.email, purchase.status "APPROVED") é a suposição do código de
+ * hotmart-boas-vindas.ts, não uma prova. Conferir à mão na doc ou numa compra real
+ * (sem dado pessoal) e trocar esta fixture por ela; divergência de caminho, unidade
+ * do timestamp ou grafia do status quebra o gatilho em silêncio.
+ */
 function payload(opts: { event?: string; produto?: number; transacao?: string; aprovada?: number; email?: string; nome?: string; status?: string } = {}) {
   return {
     id: `evt-${opts.transacao ?? "HP1"}-${opts.event ?? "PURCHASE_APPROVED"}`,

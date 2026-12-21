@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { runSeal, type ResealDeps } from "../scripts/stage4-social-reseal.ts";
+import { runSeal, VERIFY_STATE, type ResealDeps } from "../scripts/stage4-social-reseal.ts";
 import type { StepResult } from "../scripts/stage-0-run.ts";
 import { STAGE_2_RULES } from "../scripts/lib/invariant-checks/stage-2.ts";
 
@@ -24,7 +24,8 @@ function cli(args: string[]) {
 }
 
 describe("#16033 runSeal: seção mantida idêntica + Clarice indisponível", () => {
-  function deps(nothing: boolean) {
+  /** `untouched`: seções que o último verify marcou como mantidas idênticas (#16056). */
+  function deps(nothing: boolean, untouched: string[] = ["main_um"]) {
     const calls: Array<{ script: string; args: string[] }> = [];
     const d: ResealDeps = {
       exec: (script, args): StepResult => {
@@ -36,7 +37,10 @@ describe("#16033 runSeal: seção mantida idêntica + Clarice indisponível", ()
       },
       exists: () => false,
       copyFile: () => {},
-      readText: () => undefined,
+      readText: (f: string) =>
+        f.endsWith(VERIFY_STATE) && untouched.length
+          ? JSON.stringify({ verdict: "untouched", sections: untouched, untouched_targets: untouched })
+          : undefined,
       writeText: () => {},
       remove: () => {},
     };
@@ -59,8 +63,55 @@ describe("#16033 runSeal: seção mantida idêntica + Clarice indisponível", ()
   });
 
   it("sem --unproven-ok o nothing_to_record continua recusando (exit 2)", () => {
-    const { d, calls } = deps(true);
+    const { d, calls } = deps(true, []);
     const r = runSeal(ED, { reason: "r", sections: ["main_um"], claricePending: "x" }, d);
+    assert.equal(r.exit, 2);
+    assert.ok(!calls.some((c) => c.args[0] === "--write"));
+  });
+});
+
+describe("#16056 runSeal: --unproven-ok-section só leva as seções mantidas idênticas", () => {
+  function mk(untouched: string[]) {
+    const calls: Array<{ args: string[] }> = [];
+    const d: ResealDeps = {
+      exec: (_s, args): StepResult => {
+        calls.push({ args });
+        if (args[0] === "--record-clarice-pending") {
+          return { code: 1, stdout: JSON.stringify({ ok: false, reason: "nothing_to_record" }), stderr: "RECUSADO" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      exists: () => false,
+      copyFile: () => {},
+      readText: (f: string) =>
+        f.endsWith(VERIFY_STATE)
+          ? JSON.stringify({ verdict: "untouched", sections: untouched, untouched_targets: untouched })
+          : undefined,
+      writeText: () => {},
+      remove: () => {},
+    };
+    return { d, calls };
+  }
+
+  it("REGRESSÃO: duas seções em --sections, só a idêntica é aceita; a outra segue barrada", () => {
+    const { d, calls } = mk(["main_um"]);
+    const r = runSeal(
+      ED,
+      { reason: "r", sections: ["main_um", "main_d1"], claricePending: "off", unprovenOk: "idêntica" },
+      d,
+    );
+    assert.equal(r.exit, 0);
+    const w = calls.find((c) => c.args[0] === "--write")!;
+    assert.equal(w.args[w.args.indexOf("--unproven-ok-section") + 1], "main_um");
+  });
+
+  it("nenhuma seção marcada como idêntica: nothing_to_record continua recusando (exit 2)", () => {
+    const { d, calls } = mk([]);
+    const r = runSeal(
+      ED,
+      { reason: "r", sections: ["main_um", "main_d1"], claricePending: "off", unprovenOk: "x" },
+      d,
+    );
     assert.equal(r.exit, 2);
     assert.ok(!calls.some((c) => c.args[0] === "--write"));
   });
