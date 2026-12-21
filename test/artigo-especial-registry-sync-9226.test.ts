@@ -37,7 +37,10 @@ describe("#9226 — registros de Artigo Especial gateado em sincronia", () => {
   });
 
   it("run_worker_first == paths dos artigos gateados (nos dois sentidos)", () => {
-    assert.deepEqual(runWorkerFirstPaths().sort(), gatedArticlePaths().sort());
+    // #15967: a lista também traz padrões com glob (`/*`) e exceções (`!/`);
+    // os caminhos LITERAIS (sem `*` nem `!`) são os dos artigos gateados.
+    const literais = runWorkerFirstPaths().filter((p) => !p.includes("*") && !p.startsWith("!"));
+    assert.deepEqual(literais.sort(), gatedArticlePaths().sort());
   });
 
   it("cada artigo gateado tem public/{ano}/{slug}/capa.jpg", () => {
