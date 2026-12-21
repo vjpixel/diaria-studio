@@ -20,6 +20,7 @@ import {
   proximoNivel,
 } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "../../../scripts/lib/shared/apoio-preferencias.ts";
+import { dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
 
 export function htmlEscape(s: string): string {
   return s
@@ -44,6 +45,9 @@ const BASE_STYLE = `
   .bonus span { display: block; color: #6b6558; font-size: 0.9rem; }
   .bonus ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.9rem; }
   .bonus a { color: var(--ink); text-decoration-color: var(--teal); }
+  .bonus .contagem { color: var(--ink); font-weight: 600; margin-top: 6px; }
+  .voto { border: 1px solid var(--teal); border-radius: 10px; padding: 14px 16px; margin: 16px 0; }
+  .voto .votos { float: right; color: #6b6558; font-size: 0.85rem; }
   .proximo { border-left: 3px solid var(--rule); padding: 4px 0 4px 14px; color: #3a352c; }
   .proximo li { margin-bottom: 6px; }
   .opcao { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; cursor: pointer; }
@@ -71,6 +75,19 @@ function shell(title: string, body: string): string {
 </html>`;
 }
 
+/** Uma votação aberta para a pessoa (montada por `voto.ts`). */
+export interface VotacaoPagina {
+  /** `AAMM`. */
+  ciclo: string;
+  titulo: string;
+  /** Prazo legível em Brasília, quando a cédula tem prazo. */
+  prazoTexto: string | null;
+  total: number;
+  /** `n` da opção em que a pessoa já votou, se votou. */
+  meuVoto: number | null;
+  opcoes: Array<{ n: number; titulo: string; descricao: string; votos: number }>;
+}
+
 export interface ApoiadorPageOptions {
   /** E-mail já mascarado (`maskEmail`), nunca o endereço inteiro. */
   emailMascarado: string;
@@ -91,6 +108,12 @@ export interface ApoiadorPageOptions {
   /** `false` quando o token só identifica (token antigo sem escrita): esconde o
    *  formulário. Hoje sempre `true`; fica para a retirada dos tokens antigos. */
   podeSalvar?: boolean;
+  /** Votação do tema aberta para a pessoa (`voto.ts`); ausente = sem seção. */
+  votacao?: VotacaoPagina | null;
+  /** `true` na resposta do POST `/votar`. */
+  votoSalvo?: boolean;
+  /** Meses no Núcleo e caneca (#15950); só o Núcleo, e só com o início gravado. */
+  contagem?: NucleoContagem | null;
 }
 
 /** O gate do Retrospectiva só aceita o token de 32 hex (`unico`/`gate`). */
@@ -101,7 +124,27 @@ function origemAbreArquivo(origem: ApoiadorTokenOrigem): boolean {
 const AVISO_LINK_ANTIGO =
   "Este link é de um e-mail antigo e não abre o arquivo. Use o link do e-mail mais recente.";
 
-function renderBonus(nivel: ApoioNivel, token: string, origem: ApoiadorTokenOrigem): string {
+/** Pure: a linha de contagem de um bônus do Núcleo, ou `""`. */
+export function renderContagem(id: string, c: NucleoContagem | null | undefined): string {
+  if (!c) return "";
+  const meses = `${c.meses} ${c.meses === 1 ? "mês" : "meses"}`;
+  if (id === "hora-pratica") {
+    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}: ${meses} de Hora Prática.</span>`;
+  }
+  if (id === "caneca") {
+    return c.canecaFechada
+      ? `<span class="contagem">Os 6 meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
+      : `<span class="contagem">${c.meses} de 6 meses. A caneca fecha em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
+  }
+  return "";
+}
+
+function renderBonus(
+  nivel: ApoioNivel,
+  token: string,
+  origem: ApoiadorTokenOrigem,
+  contagem?: NucleoContagem | null,
+): string {
   const abre = origemAbreArquivo(origem);
   return beneficiosDoNivel(nivel)
     .map((b) => {
@@ -111,7 +154,7 @@ function renderBonus(nivel: ApoioNivel, token: string, origem: ApoiadorTokenOrig
         : !abre && arquivoDoBeneficio(b.id, token).length
           ? `<span>${htmlEscape(AVISO_LINK_ANTIGO)}</span>`
           : "";
-      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${lista}</div>`;
+      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}</div>`;
     })
     .join("\n");
 }
@@ -122,6 +165,30 @@ function renderProximo(nivel: ApoioNivel): string {
   const itens = prox.novos.map((b) => `<li><strong>${htmlEscape(b.titulo)}</strong>: ${htmlEscape(b.descricao)}</li>`).join("");
   return `<h2>No ${htmlEscape(prox.label)} você também recebe</h2>
      <div class="proximo"><ul>${itens}</ul></div>`;
+}
+
+/** O voto do tema do mês. Sem JS: um formulário comum que faz POST em `/votar`. */
+export function renderVotacao(v: VotacaoPagina, token: string, votoSalvo: boolean): string {
+  const opcoes = v.opcoes
+    .map((o) => {
+      const checked = v.meuVoto === o.n ? " checked" : "";
+      return `<label class="opcao"><input type="radio" name="opcao" value="${o.n}"${checked} required>
+      <div><strong>${htmlEscape(o.titulo)}</strong><span class="votos">${o.votos} ${o.votos === 1 ? "voto" : "votos"}</span><span>${htmlEscape(o.descricao)}</span></div></label>`;
+    })
+    .join("\n");
+  const aviso = votoSalvo ? `<div class="salvo">Voto registrado. Você pode trocar até o fim da votação.</div>` : "";
+  const prazo = v.prazoTexto ? ` A votação fecha em ${htmlEscape(v.prazoTexto)}.` : "";
+  const proprio = v.meuVoto !== null && !votoSalvo ? " Seu voto atual está marcado; mudar vale até o fim." : "";
+  return `<h2>Voto do tema do mês</h2>
+     <div class="voto">
+       <p class="sub"><strong>${htmlEscape(v.titulo)}</strong>.${prazo}${proprio} Parcial: ${v.total} ${v.total === 1 ? "voto" : "votos"}.</p>
+       ${aviso}
+       <form method="POST" action="/votar?t=${encodeURIComponent(token)}">
+         <input type="hidden" name="ciclo" value="${htmlEscape(v.ciclo)}">
+         ${opcoes}
+         <button class="cta" type="submit">${v.meuVoto !== null ? "Trocar meu voto" : "Votar"}</button>
+       </form>
+     </div>`;
 }
 
 function renderCaixas(kinds: readonly ApoioEmailKind[], optouts: ReadonlySet<ApoioEmailKind>): string {
@@ -153,9 +220,10 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. As escolhas de e-mail abaixo já funcionam.</p>`;
   const bonus = opts.nivel
     ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.token, opts.origem)}
+     ${renderBonus(opts.nivel, opts.token, opts.origem, opts.contagem)}
      ${renderProximo(opts.nivel)}`
     : "";
+  const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";
   const form =
     opts.podeSalvar === false || opts.kinds.length === 0
       ? ""
@@ -178,6 +246,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
      <p class="sub">Link de ${htmlEscape(opts.emailMascarado)}. O link é só seu: não o encaminhe.</p>
      ${nivelHtml}
      ${bonus}
+     ${votacao}
      ${form}`,
   );
 }

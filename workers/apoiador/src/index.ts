@@ -6,7 +6,8 @@
  *
  * Rotas:
  *   GET  /?t=TOKEN → resolve o token, mostra bônus + preferências
- *   POST /?t=TOKEN → grava a escolha de e-mails (única rota que escreve)
+ *   POST /?t=TOKEN → grava a escolha de e-mails
+ *   POST /votar?t=TOKEN → grava o voto do tema do mês (as duas únicas rotas que escrevem)
  *
  * GET nunca grava: scanners de link de e-mail (Gmail, Outlook) fazem GET
  * sozinhos, e um GET que gravasse mudaria a escolha de alguém sem clique.
@@ -15,6 +16,9 @@
  * Token único primeiro, depois os antigos (`pref_token`, `apoio_token`), cada um
  * lido do KV do seu Worker de origem. O `voto_token` fica de fora de propósito
  * (ver o docblock do módulo). Qualquer dúvida não identifica ninguém.
+ *
+ * Voto do tema (`POST /votar`, `voto.ts`) e contagem de meses do Núcleo
+ * (`apoiodesde:{sha256(email)}`, `apoiador-meses.ts`) entram na mesma página.
  *
  * O nível vem de `apoio:{sha256(email)}` no KV `ARTIGOS_APOIO_NIVEL`. Esse sync
  * grava uma linha por e-mail do contato, então quem apoia com um e-mail e lê com
@@ -44,7 +48,14 @@ import { APOIO_GATE_TOKEN_KV_PREFIX } from "../../../scripts/lib/shared/apoio-ga
 import { kindsDoNivel } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import type { ApoiadorTokenOrigem } from "../../../scripts/lib/shared/apoiador-token.ts";
 import { renderCuradoriaRobotsTxt } from "../../../scripts/lib/shared/robots-txt.ts"; // #4777
-import { renderApoiadorErroPage, renderApoiadorPage } from "./pagina.ts";
+import {
+  apoioDesdeKvKey,
+  hojeBrasilia,
+  nucleoContagem,
+  type NucleoContagem,
+} from "../../../scripts/lib/shared/apoiador-meses.ts";
+import { renderApoiadorErroPage, renderApoiadorPage, type VotacaoPagina } from "./pagina.ts";
+import { lerVotacaoAberta, registrarVoto } from "./voto.ts";
 
 export interface Env {
   /** `apoiadortoken:` e `preftoken:` (entradas reversas) e `apoiopref:` (a escolha). */
@@ -121,13 +132,51 @@ function kindsFor(env: Env, nivel: ApoioNivel | null): ApoioEmailKind[] {
   return nivel ? kindsDoNivel(nivel, visiveis) : visiveis.filter((k) => k === "diaria");
 }
 
+/** Meses do Núcleo e caneca: só para o Núcleo e só com o início gravado. Leitura
+ *  que falha vira "sem contagem", nunca um número inventado nem página caída. */
+async function lerContagem(
+  env: Env,
+  email: string,
+  nivel: ApoioNivel | null,
+  now: Date,
+): Promise<NucleoContagem | null> {
+  if (nivel !== "patrono") return null;
+  try {
+    return nucleoContagem(await env.ARTIGOS_APOIO_NIVEL.get(await apoioDesdeKvKey(email)), hojeBrasilia(now));
+  } catch (e) {
+    console.error(`[apoiador] falha lendo o início no Núcleo: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
+}
+
+/** Votação aberta para a pessoa. Falha de leitura esconde a seção (GET), nunca
+ *  derruba a página de bônus e preferências. */
+async function lerVotacao(
+  env: Env,
+  email: string,
+  nivel: ApoioNivel | null,
+  now: Date,
+): Promise<VotacaoPagina | null> {
+  // O eleitorado é o Conselho e o Núcleo (mantenedor/patrono). Quem tem outro
+  // nível, ou nível ilegível, nunca é eleitor: nem chega a listar as cédulas
+  // (`kv.list` é cobrado como escrita e toda visita à página passaria por ele, #16040).
+  if (nivel !== "mantenedor" && nivel !== "patrono") return null;
+  try {
+    return await lerVotacaoAberta(env.POLL, email, now);
+  } catch (e) {
+    console.error(`[apoiador] falha lendo a votação: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
+}
+
 async function readOptouts(env: Env, email: string): Promise<ApoioEmailKind[]> {
   return parsePrefRecord(await env.POLL.get(await prefRecordKvKey(email)))?.optouts ?? [];
 }
 
-export async function handleGet(request: Request, env: Env): Promise<Response> {
+export async function handleGet(request: Request, env: Env, now: () => Date = () => new Date()): Promise<Response> {
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
+  const agora = now();
   return html(
     renderApoiadorPage({
       emailMascarado: maskEmail(resolved.email),
@@ -137,6 +186,8 @@ export async function handleGet(request: Request, env: Env): Promise<Response> {
       optouts: await readOptouts(env, resolved.email),
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
+      votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
+      contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
     }),
   );
 }
@@ -179,6 +230,7 @@ export async function handlePost(
     anteriores: await readOptouts(env, resolved.email),
   });
   await env.POLL.put(await prefRecordKvKey(resolved.email), JSON.stringify(record));
+  const agora = now();
   return html(
     renderApoiadorPage({
       emailMascarado: maskEmail(resolved.email),
@@ -188,6 +240,52 @@ export async function handlePost(
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
       salvo: true,
+      votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
+      contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
+    }),
+  );
+}
+
+/** `POST /votar?t=TOKEN`: grava o voto do tema e devolve a página inteira. */
+export async function handleVotar(
+  request: Request,
+  env: Env,
+  now: () => Date = () => new Date(),
+): Promise<Response> {
+  const resolved = await resolveRequest(request, env);
+  if (!resolved.ok) return resolved.response;
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return html(renderApoiadorErroPage("Não recebi o voto. Volte e clique em Votar."), 400);
+  }
+  const ciclo = form.get("ciclo");
+  const opcao = form.get("opcao");
+  if (typeof ciclo !== "string" || typeof opcao !== "string") {
+    return html(renderApoiadorErroPage("Escolha uma opção antes de votar."), 400);
+  }
+  const agora = now();
+  let resultado;
+  try {
+    resultado = await registrarVoto(env.POLL, resolved.email, ciclo, opcao, agora);
+  } catch (e) {
+    console.error(`[apoiador] falha gravando o voto: ${e instanceof Error ? e.message : e}`);
+    return html(renderApoiadorErroPage("Não consegui registrar o voto agora. Tente de novo em alguns minutos."), 503);
+  }
+  if (!resultado.ok) return html(renderApoiadorErroPage(resultado.mensagem), resultado.status);
+  return html(
+    renderApoiadorPage({
+      emailMascarado: maskEmail(resolved.email),
+      nivel: resolved.nivel,
+      token: resolved.token,
+      origem: resolved.origem,
+      optouts: await readOptouts(env, resolved.email),
+      kinds: kindsFor(env, resolved.nivel),
+      salvo: false,
+      votacao: resultado.votacao,
+      votoSalvo: true,
+      contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
     }),
   );
 }
@@ -206,6 +304,10 @@ export default {
         status: 200,
         headers: { "Content-Type": "text/plain;charset=utf-8", "Cache-Control": "public, max-age=3600" },
       });
+    }
+    if (url.pathname === "/votar") {
+      if (request.method === "POST") return handleVotar(request, env);
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
     }
     if (url.pathname !== "/" && url.pathname !== "") {
       return new Response("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex" } });
