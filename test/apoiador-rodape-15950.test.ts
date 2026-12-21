@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  APOIO_PREF_FOOTER_MARKER,
   appendApoioPrefFooter,
   buildApoioPrefFooterHtml,
   resolveApoioPreferenciasConfig,
@@ -43,10 +44,37 @@ describe("#15950: rodapé unificado com rollout explícito", () => {
       assert.ok(html.indexOf("{% if") < html.indexOf("</body>"));
       assert.equal(withApoioPrefFooter(root, html, () => {}), html);
       assert.equal(appendApoioPrefFooter(original, { enabled: false, paginaApoiador: true }).html, original);
-      const preexisting = "{{ subscriber.apoiador_token }}";
+      const preexisting = `<p>oi</p>${APOIO_PREF_FOOTER_MARKER}`;
       assert.equal(appendApoioPrefFooter(preexisting, { enabled: true, paginaApoiador: true }).html, preexisting);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#16045: o rodapé é detectado pelo bloco, não por merge tag", () => {
+  const cfg = { enabled: true, paginaApoiador: true } as const;
+
+  it("corpo com link do gate (merge tag do token) ainda recebe o rodapé", () => {
+    const body = `<p><a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?t={{ subscriber.apoiador_token }}">Abrir</a></p>`;
+    const out = appendApoioPrefFooter(body, cfg);
+    assert.notEqual(out.placement, "skipped");
+    assert.ok(out.html.includes(APOIO_PREF_FOOTER_MARKER));
+    assert.ok(out.html.includes("Seus benefícios e preferências de e-mail"));
+  });
+
+  it("corpo com o link do token de conteúdo e do token de preferências também recebe", () => {
+    const body = `<a href="x?t={{ subscriber.apoiador_conteudo_token }}">a</a><a href="y?t={{ subscriber.pref_token }}">b</a>`;
+    assert.notEqual(appendApoioPrefFooter(body, cfg).placement, "skipped");
+    assert.notEqual(appendApoioPrefFooter(body, { enabled: true }).placement, "skipped");
+  });
+
+  it("corpo que já tem o rodapé não o duplica, com a página ligada ou não", () => {
+    for (const c of [cfg, { enabled: true }] as const) {
+      const once = appendApoioPrefFooter("<html><body><p>oi</p></body></html>", c);
+      const twice = appendApoioPrefFooter(once.html, c);
+      assert.equal(twice.placement, "skipped");
+      assert.equal(twice.html, once.html);
     }
   });
 });
