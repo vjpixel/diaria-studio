@@ -41,7 +41,7 @@ import { mkdirSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
-import { isTimelineEvent, recordUnitTimeline, allUnitsRetracted } from "./lib/overnight-unit-timeline.ts";
+import { isTimelineEvent, recordUnitTimeline, unitsNotRetracted } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
@@ -217,11 +217,16 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
       const read = readPlanJson(planPath);
       if (read.status !== "ok") throw new Error(read.message);
       const next = recordUnitTimeline(read.plan as Record<string, unknown>, d.issues, name, event.timestamp);
-      if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
-      // #16089: sem mudança só é no-op idempotente se a retratação já consta.
-      if (event.message === "ci_green_retratado" && !allUnitsRetracted(next, d.issues)) {
-        throw new Error("nenhuma unidade com ci_green casa no plano (e não há retratação anterior)");
+      // #16095: tudo ou nada. Confere ANTES de gravar; unidade que não casa
+      // (ausente, ou sem ci_green e sem retratação anterior) aborta sem tocar o plano.
+      // Parte já retratada antes + resto retratado agora segue exit 0.
+      if (event.message === "ci_green_retratado") {
+        const missing = unitsNotRetracted(next, d.issues);
+        if (missing.length > 0) {
+          throw new Error(`unidades sem ci_green a retratar no plano (e sem retratação anterior): ${missing.map((m) => "#" + m).join(", ")}`);
+        }
       }
+      if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
     } catch (err) {
       if (event.message === "ci_green_retratado") {
         console.error(`[log-event] retratação não persistida: ${err instanceof Error ? err.message : String(err)}`);
