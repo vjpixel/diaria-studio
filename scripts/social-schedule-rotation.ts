@@ -38,6 +38,12 @@
  *   # --mention-visual-ok (editor confirmou à vista). --weekly-root troca o
  *   # diretório dos ciclos (default data/weekly; testes).
  *
+ *   # #16091: artigo publicado direto (sem agendar). Exige --time (o horário real).
+ *   # A linha leva `published_direct: true`; se a conferência do post de feed deu
+ *   # `text-differs` (texto publicado difere do revisado) com a menção boa, a gravação
+ *   # passa e a linha leva também `text_unreviewed: true` (ressalva: texto não revisado).
+ *   npx tsx scripts/social-schedule-rotation.ts --record --date 261221 --kind linkedin_article --time 17:30 --published-direct
+ *
  * Nunca publica nem agenda nada — só lê o config e (com `--record`) escreve
  * um arquivo local.
  */
@@ -174,6 +180,13 @@ function main(): void {
       const r = toRecord[0] as RecordedRotationRow;
       if (r.time_differs_from_plan) console.error(`[social-schedule-rotation] horário real ${r.time} difere do planejado ${r.planned_time} — gravado com a marca time_differs_from_plan.`);
     }
+    if (has("--published-direct")) {
+      // #16091: publicado direto, sem agendar: o horário do plano não vale, só o real.
+      if (!has("--time")) throw new Error("--published-direct exige --time HH:MM (o horário real da publicação direta).");
+      if (toRecord.length !== 1 || toRecord[0].kind !== "linkedin_article") {
+        throw new Error("--published-direct só vale com --kind linkedin_article (o artigo semanal do LinkedIn).");
+      }
+    }
     // #13286: linha do artigo semanal do LinkedIn só grava com a conferência
     // da menção @diar.ia.br do post de feed aprovada para o ciclo (#13261).
     if (toRecord.some((r) => r.kind === "linkedin_article")) {
@@ -182,9 +195,15 @@ function main(): void {
         publishDate: article.date,
         weeklyRoot: resolve(ROOT, get("--weekly-root") ?? "data/weekly"),
         allowUnverified: has("--mention-visual-ok"),
+        allowTextDiffers: has("--published-direct"),
       });
       if (!gate.ok) throw new Error(`[#13286] registro do artigo semanal recusado: ${gate.reason}`);
       console.error(`[social-schedule-rotation] menção @diar.ia.br do ciclo ${gate.cycle} conferida (${gate.status}).`);
+      if (has("--published-direct")) {
+        const unreviewed = gate.status === "text-differs";
+        toRecord = toRecord.map((r) => ({ ...r, published_direct: true as const, ...(unreviewed ? { text_unreviewed: true as const } : {}) }));
+        if (unreviewed) console.error("[social-schedule-rotation] ressalva: o post de feed saiu com texto diferente do revisado (text_unreviewed gravado).");
+      }
     }
     const n = recordRotationRows(logPath, toRecord);
     // #10438: "já gravada(s)" sobre o array FILTRADO, não sobre `rows`.

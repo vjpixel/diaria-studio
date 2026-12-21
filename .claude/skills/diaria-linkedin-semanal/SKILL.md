@@ -969,7 +969,10 @@ editor, nesta ordem:
      com o texto completo: avise o editor uma vez com a mensagem do stderr
      (texto puro, link para o site, menção apagada) e siga lendo depois da
      correção. `wrong-field` (o campo lido não tem o texto do post) é
-     leitura do lugar errado, nunca aprovação: siga lendo.
+     leitura do lugar errado, nunca aprovação: siga lendo. `text-differs`
+     (#16091: o campo é o post, mas o texto difere do revisado, com o diff
+     no stderr) não é leitura do lugar errado: avise o editor com o diff;
+     colando o texto revisado de novo a leitura passa a `mention`.
    - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
      diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
      exit 0 antes disso, a conferência fica para a task do item 7.

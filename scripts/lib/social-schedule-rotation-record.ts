@@ -92,7 +92,14 @@ export function recordRotationRows(
  * guarda o que o plano mandava, com `time_differs_from_plan: true` como marca.
  * Linha publicada no horário planejado não leva nenhum dos dois campos.
  */
-export type RecordedRotationRow = RotationPlanRow & { planned_time?: string; time_differs_from_plan?: true };
+export type RecordedRotationRow = RotationPlanRow & {
+  planned_time?: string;
+  time_differs_from_plan?: true;
+  /** #16091: artigo publicado direto, sem agendar: `time` é o horário real e o plano não valia. */
+  published_direct?: true;
+  /** #16091: o post de feed saiu com texto diferente do revisado e a divergência foi aceita no registro. */
+  text_unreviewed?: true;
+};
 
 /**
  * Pure (#11180): aplica o `--time HH:MM` da CLI `--record`. Exige exatamente 1
