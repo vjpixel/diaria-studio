@@ -255,7 +255,7 @@ describe("apoiador pago sem assinante ativo (#16067 item 2)", () => {
     { contactId: "c-pago", contactName: "Fulana Real", emails: ["fulana@x.com"], level: "mantenedor" as const, unresolved: false },
     { contactId: "c-sem-nivel", contactName: "Beltrano", emails: ["bel@x.com"], level: null, unresolved: false },
   ];
-  const current = [{ email: "fulana+news@x.com", subscriptionId: "s1", apoioNivel: null }];
+  const current = [{ email: "fulana+news@x.com", subscriptionId: "s1", apoioNivel: "" }];
 
   it("só entra no alarme quem tem nível; contato sem nível não perde recompensa", () => {
     const diff = diffApoioTags(desired, current);
@@ -300,7 +300,7 @@ describe("apoiador pago sem assinante ativo (#16067 item 2)", () => {
   });
 
   it("lista vazia: nada a alarmar (nenhum contato com nível sem assinante)", () => {
-    const ok = [{ email: "fulana@x.com", subscriptionId: "s1", apoioNivel: null }];
+    const ok = [{ email: "fulana@x.com", subscriptionId: "s1", apoioNivel: "" }];
     const diff = diffApoioTags([desired[0]], ok);
     assert.deepEqual(summarizeNotSubscribed(diff.notSubscribed), []);
   });
