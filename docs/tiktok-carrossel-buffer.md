@@ -77,6 +77,17 @@ não depende do destaque:
 - falha nos dois pontos é aviso, não erro: só o TikTok é pulado, com o motivo
   (`resolveTikTokCarouselImages`, tudo-ou-nada, sem cair no CTA do Instagram).
 
+Desde o #16031 (briefing de 21/12/2026) o mecanismo é uma tabela rede → variante
+(`CAROUSEL_CTA_VARIANTS` em `daily-carousel-card.ts`, gerador em
+`lib/carousel-cta-variants.ts`), com o mesmo 1º parágrafo em todas as redes:
+TikTok e LinkedIn "Assine em diar.ia.br.", Facebook "O link para assinar está na
+legenda deste post.", Instagram e Threads seguem com o slide por destaque
+("link no perfil @diar.ia.br"). Cada rede tem seu arquivo
+(`04-carousel-cta-{rede}-4x5.jpg`), carimbo e chave (`carousel_cta_{rede}`); sem
+o da rede, LinkedIn e Facebook caem no slide padrão com aviso
+(`resolveCarouselImageUrls`, opção `ctaNetwork`), o TikTok segue tudo-ou-nada.
+O carrossel semanal (retro) não mudou.
+
 O 4º post (Use Melhor) mantém o CTA próprio ("Compartilhe!" + siga), que não
 fala de link.
 

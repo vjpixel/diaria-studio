@@ -254,6 +254,11 @@ export function imageSpecsFor(
     // trava a igualdade com `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`/`_FILENAME`.
     // optional: sem ele, só o TikTok é pulado.
     { key: TIKTOK_CTA_KEY, filename: "04-carousel-cta-tiktok-4x5.jpg", optional: true },
+    // #16031: slides de CTA do LinkedIn e do Facebook, um por edição e rede
+    // (literais pelo mesmo ciclo de módulos; o teste trava a igualdade com
+    // `CAROUSEL_CTA_VARIANTS`). optional: sem eles a rede cai no `{d}_carousel_cta`.
+    { key: LINKEDIN_CTA_KEY, filename: "04-carousel-cta-linkedin-4x5.jpg", optional: true },
+    { key: FACEBOOK_CTA_KEY, filename: "04-carousel-cta-facebook-4x5.jpg", optional: true },
   ];
 
   const eaiSpecs = (() => {
@@ -431,6 +436,12 @@ export interface UploadOptions {
    * este seam, não gera nada.
    */
   ensureTikTokCtaSlide?: (editionDir: string) => Promise<{ status: string; reason?: string }>;
+  /**
+   * #16031: seam da geração dos slides de CTA do LinkedIn e do Facebook quando
+   * faltam no disco. Mesmo contrato do `ensureTikTokCtaSlide`: default real
+   * (com o guard da fonte de marca) só com os uploaders reais.
+   */
+  ensureNetworkCtaSlide?: (editionDir: string, network: "linkedin" | "facebook") => Promise<{ status: string; reason?: string }>;
   /** #10784: seam da geração da cópia do hero do D1 com play (default: sharp real). */
   ensureD1PlayImage?: (editionDir: string) => Promise<D1PlayImageResult>;
   /**
@@ -631,6 +642,9 @@ export function cascadeHeldImageKeys(
 
 /** #14859: chave do slide de CTA do TikTok (= `TIKTOK_CAROUSEL_CTA_IMAGE_KEY`, literal pelo ciclo de módulos). */
 const TIKTOK_CTA_KEY = "carousel_cta_tiktok";
+/** #16031: chaves dos slides de CTA do LinkedIn e do Facebook (= `CAROUSEL_CTA_VARIANTS[rede].imageKey`). */
+const LINKEDIN_CTA_KEY = "carousel_cta_linkedin";
+const FACEBOOK_CTA_KEY = "carousel_cta_facebook";
 
 export async function uploadPublicImages(
   opts: UploadOptions,
@@ -649,6 +663,8 @@ export async function uploadPublicImages(
   // #14859: geração do CTA do TikTok falhou nesta rodada — a URL antiga do
   // cache não pode ser reaproveitada (seria a arte de outro texto/layout).
   let tiktokCtaFailed = false;
+  // #16031: idem para os CTAs do LinkedIn e do Facebook.
+  const failedNetworkCtaKeys: string[] = [];
   // #9568: slots do 4º post só quando o carimbo do Stage 3 bate com o texto
   // atual (import dinâmico — o estático fecharia ciclo de módulos, ver
   // `useMelhorSlideSpecs`). Modo newsletter não sobe slides sociais.
@@ -711,6 +727,36 @@ export async function uploadPublicImages(
         warnings.push(msg);
       } else if (tk.status === "generated") {
         console.error("upload-images-public: slide de CTA do TikTok gerado (#14859).");
+      }
+    }
+
+    // #16031: slides de CTA do LinkedIn e do Facebook — fail-soft: sem eles a
+    // rede cai no slide padrão (`resolveCarouselImageUrls`), nada é pulado.
+    const ensureNetworkCta =
+      opts.ensureNetworkCtaSlide ??
+      (opts.uploaders
+        ? null
+        : async (dir: string, network: "linkedin" | "facebook") => {
+            const v = await import("./carousel-cta-variants.ts");
+            const { assertBrandSerifAvailable } = await import("./shared/assert-brand-font.ts");
+            return v.ensureCarouselCtaVariantSlide(dir, network, { assertFont: assertBrandSerifAvailable });
+          });
+    if (ensureNetworkCta) {
+      for (const network of ["linkedin", "facebook"] as const) {
+        let r: { status: string; reason?: string };
+        try {
+          r = await ensureNetworkCta(editionDir, network);
+        } catch (e) {
+          r = { status: "failed", reason: (e as Error).message };
+        }
+        if (r.status === "failed") {
+          failedNetworkCtaKeys.push(network === "linkedin" ? LINKEDIN_CTA_KEY : FACEBOOK_CTA_KEY);
+          const msg = `slide de CTA do ${network} NÃO gerado (${r.reason ?? "sem motivo"}) — a rede sai com o slide de CTA padrão (#16031)`;
+          console.error(`upload-images-public: ${msg}`);
+          warnings.push(msg);
+        } else if (r.status === "generated") {
+          console.error(`upload-images-public: slide de CTA do ${network} gerado (#16031).`);
+        }
       }
     }
   }
@@ -795,6 +841,11 @@ export async function uploadPublicImages(
   if (tiktokCtaFailed) {
     delete images[TIKTOK_CTA_KEY];
     specs = specs.filter((s) => s.key !== TIKTOK_CTA_KEY);
+  }
+  // #16031: CTA do LinkedIn/Facebook não gerado agora — mesma regra (nunca a arte velha).
+  for (const key of failedNetworkCtaKeys) {
+    delete images[key];
+    specs = specs.filter((s) => s.key !== key);
   }
 
   // #15570: peça de cascata do gate ainda em geração — o arquivo pode estar
