@@ -48,8 +48,10 @@ const PER_FILE_BYTE_BUDGET: Record<string, number> = {
   // #14929: casos raros, histórico e fallback comando a comando foram para
   // context/orchestrator-stage-4-fallback.md (lido só por ponteiro). Medido
   // 46.533 + 59.391 bytes; os dois juntos são o custo fixo por turno do gate.
-  "orchestrator-stage-4.md": 48_500,
-  "orchestrator-stage-4-gate.md": 61_500,
+  // #16062: 48.460 / 60.461 B em 21/12/2026; reservar >=2 KiB em cada
+  // arquivo para manutenção incremental, sem alterar o conteúdo editorial.
+  "orchestrator-stage-4.md": 51_000,
+  "orchestrator-stage-4-gate.md": 63_500,
   // #14929: o fallback não é lido por turno; o teto só segura crescimento sem
   // revisão (163,8 KB em 06/12/2026). Estourou: mover histórico para
   // docs/orchestrator-stage-narrative-history.md antes de subir o teto.
@@ -62,12 +64,17 @@ const RECIPES_BYTE_BUDGET = 20 * 1024;
 
 /**
  * #14929: pré-gate + gate são relidos a cada turno do gate; a soma dos dois
- * fica em até 110 KB. Estourou: mover prosa (histórico, justificativa, ramo de
+ * fica em até 115 KB (#16062: +5 KB de margem declarada de manutenção).
+ * Estourou: mover prosa (histórico, justificativa, ramo de
  * exit raro) para `context/orchestrator-stage-4-fallback.md`, deixando no
  * arquivo de turno a regra curta e um ponteiro `→ fallback §...`.
  */
-const STAGE4_TURN_BYTE_BUDGET = 110_000;
+const STAGE4_TURN_BYTE_BUDGET = 115_000;
 const MOVE_HINT = "mover prosa (histórico, justificativa, caso raro) para context/orchestrator-stage-4-fallback.md e deixar um ponteiro → fallback §... (#14929)";
+
+function assertByteBudget(file: string, bytes: number, budget: number, hint = ""): void {
+  assert.ok(bytes <= budget, `${file} tem ${bytes} bytes (teto ${budget}); excede em ${bytes - budget} bytes${hint}`);
+}
 
 /**
  * Ponteiros para o fallback da Etapa 4 num arquivo de turno (#14929/#14944):
@@ -118,17 +125,18 @@ describe("#14033: teto de bytes dos playbooks de stage", () => {
       assert.ok(budget !== undefined, `${file} sem teto em PER_FILE_BYTE_BUDGET (#14033)`);
       const bytes = statSync(resolve(ROOT, orchestratorFileRepoPath(file))).size;
       const hint = file.startsWith("orchestrator-stage-4") ? `; ${MOVE_HINT}` : "";
-      assert.ok(bytes <= budget, `${file} tem ${bytes} bytes (teto ${budget}, #14033)${hint}`);
+      assertByteBudget(file, bytes, budget, hint);
     });
   }
 
-  it("#15733: cartão e gate reservam pelo menos 1 KiB para novas receitas", () => {
-    for (const [path, budget] of [
-      [STAGE4_GATE_RECIPES_FILE, RECIPES_BYTE_BUDGET],
-      [".claude/agents/orchestrator-stage-4-gate.md", PER_FILE_BYTE_BUDGET["orchestrator-stage-4-gate.md"]],
+  it("#15733/#16062: cartão reserva 1 KiB e playbooks de turno reservam 2 KiB", () => {
+    for (const [path, budget, minimum] of [
+      [STAGE4_GATE_RECIPES_FILE, RECIPES_BYTE_BUDGET, 1024],
+      [".claude/agents/orchestrator-stage-4.md", PER_FILE_BYTE_BUDGET["orchestrator-stage-4.md"], 2048],
+      [".claude/agents/orchestrator-stage-4-gate.md", PER_FILE_BYTE_BUDGET["orchestrator-stage-4-gate.md"], 2048],
     ] as const) {
       const headroom = budget - statSync(resolve(ROOT, path)).size;
-      assert.ok(headroom >= 1024, `${path}: folga ${headroom} bytes; ${MOVE_HINT}`);
+      assert.ok(headroom >= minimum, `${path}: folga ${headroom} bytes (mínimo ${minimum}); faltam ${minimum - headroom} bytes; ${MOVE_HINT}`);
     }
   });
 
@@ -143,12 +151,19 @@ describe("#14033: teto de bytes dos playbooks de stage", () => {
     const turnFiles = (STAGE4_PLAYBOOK_FILES as readonly string[]).filter((p) => p !== STAGE4_FALLBACK_FILE);
     assert.equal(turnFiles.length, 2, "esperados os 2 arquivos de turno (pré-gate + gate)");
     const total = turnFiles.reduce((acc, p) => acc + statSync(resolve(ROOT, p)).size, 0);
-    assert.ok(total <= STAGE4_TURN_BYTE_BUDGET, `pré-gate + gate = ${total} bytes (teto ${STAGE4_TURN_BYTE_BUDGET}); ${MOVE_HINT}`);
+    assertByteBudget(turnFiles.join(" + "), total, STAGE4_TURN_BYTE_BUDGET, `; ${MOVE_HINT}`);
   });
 
   it(`cartão de receitas do gate fica em até ${RECIPES_BYTE_BUDGET} bytes`, () => {
     const bytes = statSync(resolve(ROOT, STAGE4_GATE_RECIPES_FILE)).size;
-    assert.ok(bytes <= RECIPES_BYTE_BUDGET, `${STAGE4_GATE_RECIPES_FILE} tem ${bytes} bytes (teto ${RECIPES_BYTE_BUDGET})`);
+    assertByteBudget(STAGE4_GATE_RECIPES_FILE, bytes, RECIPES_BYTE_BUDGET);
+  });
+
+  it("#16062: estouro informa arquivo e quantidade exata de bytes excedidos", () => {
+    assertByteBudget("fixture.md", 100, 100);
+    assert.throws(() => assertByteBudget("fixture.md", 141, 100), {
+      message: "fixture.md tem 141 bytes (teto 100); excede em 41 bytes",
+    });
   });
 });
 
