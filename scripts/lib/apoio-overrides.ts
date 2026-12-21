@@ -70,6 +70,17 @@
  * `loadApoioOverrides` descarta a entrada vencida e loga um aviso; como o sync e
  * o alarme diário relêem o arquivo em toda execução, a expiração entra sozinha
  * no próximo `--push`. Sem `ate`, o override segue valendo até alguém apagá-lo.
+ *
+ * ### Quem está fora do apoia.se (#16044)
+ *
+ * Para quem também é contato do apoia.se, a entrada continua em `desired` com o
+ * nível calculado e o `diffApoioTags` troca/remove normalmente. Para quem só
+ * existe como entrada sintética, descartar o override fazia a pessoa SUMIR de
+ * `desired`, e o diff (que percorre só `desired`) nunca gerava a remoção: o
+ * `apoio_nivel` ficava no Kit sem prazo. Por isso `loadApoioOverridesDetailed`
+ * devolve também os vencidos, e `diffApoioTags(desired, current, expired)` emite
+ * `toRemove` para o e-mail que ainda carrega o nível do override vencido e não
+ * está em `desired` por outra via (apoia.se ou outro override vigente).
  * `ate` que não seja uma data AAAA-MM-DD real falha ALTO (nunca ignora o
  * override em silêncio, nem o trata como "sem prazo"): um prazo mal digitado
  * que expirasse errado ou nunca expirasse seria pior que a falha.
@@ -143,8 +154,24 @@ export function loadApoioOverrides(
   relativePath: string = DEFAULT_APOIO_OVERRIDES_PATH,
   now: Date = new Date(),
 ): ApoioOverrideEntry[] {
+  return loadApoioOverridesDetailed(root, relativePath, now).active;
+}
+
+/** Overrides vigentes + os vencidos (`ate` < hoje BRT), estes só para o sync
+ *  poder removê-los do Kit (#16044). Mesmas regras de parse/validação de
+ *  `loadApoioOverrides`, que delega aqui. */
+export interface LoadedApoioOverrides {
+  active: ApoioOverrideEntry[];
+  expired: ApoioOverrideEntry[];
+}
+
+export function loadApoioOverridesDetailed(
+  root: string,
+  relativePath: string = DEFAULT_APOIO_OVERRIDES_PATH,
+  now: Date = new Date(),
+): LoadedApoioOverrides {
   const fullPath = resolve(root, relativePath);
-  if (!existsSync(fullPath)) return [];
+  if (!existsSync(fullPath)) return { active: [], expired: [] };
 
   let raw: unknown;
   try {
@@ -158,6 +185,7 @@ export function loadApoioOverrides(
 
   const today = todayBrtIso(now);
   const out: ApoioOverrideEntry[] = [];
+  const expired: ApoioOverrideEntry[] = [];
   for (const [i, entry] of raw.entries()) {
     if (!entry || typeof entry !== "object") {
       throw new Error(`${relativePath}[${i}] inválida — esperado objeto { email, nivel, motivo, desde }`);
@@ -181,22 +209,24 @@ export function loadApoioOverrides(
       }
       ate = rec.ate;
     }
-    if (ate !== undefined && today > ate) {
-      console.warn(
-        `[apoio-overrides] override de ${email} (${nivel}) venceu em ${ate} (hoje ${today} BRT) — ignorado; ` +
-          `remova a entrada de ${relativePath}.`,
-      );
-      continue;
-    }
-    out.push({
+    const parsed: ApoioOverrideEntry = {
       email,
       nivel,
       motivo: typeof rec.motivo === "string" ? rec.motivo : "",
       desde: typeof rec.desde === "string" ? rec.desde : "",
       ...(ate !== undefined ? { ate } : {}),
-    });
+    };
+    if (ate !== undefined && today > ate) {
+      console.warn(
+        `[apoio-overrides] override de ${email} (${nivel}) venceu em ${ate} (hoje ${today} BRT) — ignorado; ` +
+          `remova a entrada de ${relativePath}.`,
+      );
+      expired.push(parsed);
+      continue;
+    }
+    out.push(parsed);
   }
-  return out;
+  return { active: out, expired };
 }
 
 /**
