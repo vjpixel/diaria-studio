@@ -1269,7 +1269,8 @@ export async function main(rootDirOverride?: string): Promise<void> {
       subscriber_filter: buildTestSendFilter(tagId),
     });
     log(`test-send disparado: broadcast_id=${testBroadcast.id} (descartável, agendado pra ${sendAt})`);
-    state.status = "test_sent";
+    // #15971: o teste descartável não muda o agendamento do broadcast real.
+    if (state.status !== "scheduled") state.status = "test_sent";
     state.test_broadcast_ids = [...(state.test_broadcast_ids ?? []), testBroadcast.id];
     state.test_sent_at = sendAt; // #9901
     state.test_mode = "broadcast"; // #10395

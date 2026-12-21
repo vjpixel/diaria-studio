@@ -22,7 +22,7 @@ import {
 } from "../scripts/lib/diaria/short-cover.ts";
 import { enqueueInstagramReel, publishInstagramReel } from "../scripts/publish-shorts/instagram.ts";
 import { publishLinkedInProfileVideo } from "../scripts/publish-shorts/linkedin.ts";
-import { publishFacebookReel, type GraphDeps } from "../scripts/publish-shorts/facebook.ts";
+import { setFacebookVideoThumbnail, publishFacebookReel, type GraphDeps } from "../scripts/publish-shorts/facebook.ts";
 import { publishYouTubeShort } from "../scripts/publish-shorts/youtube.ts";
 import {
   buildMarkEntry,
@@ -125,7 +125,12 @@ describe("#11547 Facebook: POST /{video-id}/thumbnails logo depois do upload", (
     assert.equal(thumb.form?.is_preferred, "true");
     assert.ok(thumb.form?.source instanceof Blob);
     assert.equal(calls.filter(isThumbPost).length, 1);
-    assert.deepEqual(out.entry.cover, { method: "thumbnail_upload", ok: true });
+    assert.deepEqual(out.entry.cover, {
+      method: "thumbnail_upload", ok: true,
+      facebook_thumbnail_observations: out.entry.cover?.facebook_thumbnail_observations,
+    });
+    const persisted = parseShortsPublishedFile(JSON.stringify({ aammdd: "261217", entries: [out.entry] }), "261217");
+    assert.deepEqual(persisted?.entries[0].cover?.facebook_thumbnail_observations?.map(o => o.phase), ["before", "post", "after"]);
     assert.equal(out.entry.status, "published");
   });
 
@@ -538,5 +543,51 @@ describe("#11660 capa ausente na pasta da edição vira registro explícito", ()
     assert.equal(withMissingCoverRecord({ ...base, destination: "threads_profile" } as any, false).cover, undefined);
     const prior = { method: "thumbnail_upload", ok: true } as const;
     assert.deepEqual(withMissingCoverRecord({ ...base, destination: "instagram", cover: prior } as any, false).cover, prior);
+  });
+});
+
+
+describe("#15877 observações persistidas da capa Facebook", () => {
+  it("registra sequência, horários e IDs no registro que sobrevive ao JSON, sem token", async () => {
+    const { deps, calls } = fakeGraph([
+      { data: [AUTO] }, { success: true }, { data: [AUTO] },
+      { data: [{ id: "cover", is_preferred: true }] },
+    ]);
+    let tick = 0;
+    deps.now = () => new Date(Date.UTC(2026, 11, 17, 18, 0, tick++));
+    const record = await setFacebookVideoThumbnail(deps, "video", "secret-token", "v25.0", JPEG);
+    assert.equal(record.ok, true);
+    const observations = JSON.parse(JSON.stringify(record)).facebook_thumbnail_observations;
+    assert.deepEqual(observations.map((o: any) => [o.phase, o.attempt, o.read]), [
+      ["before", 1, undefined], ["post", 1, undefined], ["after", 1, 1], ["after", 1, 2],
+    ]);
+    assert.deepEqual(observations[0].thumbnails, [AUTO]);
+    assert.deepEqual(observations[3].thumbnails, [{ id: "cover", is_preferred: true }]);
+    assert.equal(observations[1].success, true);
+    assert.equal(observations[1].status, 200);
+    for (const o of observations) {
+      assert.equal(o.video_id, "video");
+      assert.equal(o.outcome, "response");
+      assert.ok(Date.parse(o.completed_at) > Date.parse(o.started_at));
+    }
+    assert.equal(calls.length, 4);
+    assert.ok(!JSON.stringify(record).includes("secret-token"));
+  });
+  it("baseline vazia permanece não confirmada e registra que não houve releitura", async () => {
+    const { deps, calls } = fakeGraph([{ data: [] }, { success: true }]);
+    const record = await setFacebookVideoThumbnail(deps, "video", "tok", "v25.0", JPEG);
+    assert.equal(record.ok, false);
+    assert.deepEqual(record.facebook_thumbnail_observations?.map(o => o.phase), ["before", "post"]);
+    assert.deepEqual(record.facebook_thumbnail_observations?.[0].thumbnails, []);
+    assert.equal(calls.length, 2);
+  });
+  it("falhas de leitura ficam distintas de lista vazia, sem persistir mensagem bruta", async () => {
+    const { deps } = fakeGraph([{ data: [AUTO] }, { success: true },
+      new Error("transport"), new Error("transport"), new Error("transport")]);
+    const record = await setFacebookVideoThumbnail(deps, "video", "tok", "v25.0", JPEG);
+    assert.equal(record.ok, false);
+    const reads = record.facebook_thumbnail_observations!.filter(o => o.phase === "after");
+    assert.equal(reads.length, 3);
+    assert.ok(reads.every(o => o.outcome === "error" && o.thumbnails === undefined && o.completed_at));
   });
 });
