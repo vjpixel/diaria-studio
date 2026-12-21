@@ -74,6 +74,9 @@ sala da Hora Prática. Nunca escolher sozinho.
    chave (como o `/diaria-mensal-apoiadores` faz com `article:{AAMM}`):
    `npx tsx scripts/publish-manual-de-bolso.ts --aamm {AAMM} --check` (exit 0 =
    `manual-de-bolso:{AAMM}` e `:pdf` presentes; exit 1 = falta o Passo 5.2).
+   Mês só com link (#15910, sem PDF no KV): acrescentar `--sem-pdf`, que confere
+   só o HTML; sem a flag o `--check` dá falso "falta o Passo 5.2" por causa do
+   `:pdf` ausente de propósito (#15932).
    A allowlist é conferida à parte: abrir a página com um e-mail de
    `apoio_gate_editor_emails` e ver o paywall significa allowlist ainda não
    publicada (Passo 5.1), mesmo com o guia no KV.
