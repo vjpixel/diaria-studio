@@ -244,3 +244,28 @@ describe("#14621: diagnóstico do alarme", () => {
     }
   });
 });
+
+describe("#16090: diagnóstico acionável sem marcador de início", () => {
+  const expected = { cycle: "26w51", publishMonday: "261221", publishTime: "09:30", fireAt: "2026-12-21T12:50:00Z" };
+  const now = new Date("2026-12-21T17:00:00Z");
+
+  it("sem marcador: diz o atraso e dá o roteiro de conferência no Neo (app, task, permissão), sem afirmar causa", () => {
+    const d = diagnoseRun(expected, null, [null, null], now);
+    assert.match(d, /sem marcador de início/);
+    assert.match(d, /250 min depois do horário esperado/);
+    assert.match(d, /app Claude desktop estava aberto/);
+    assert.match(d, /diaria-ln-semanal-conferencia-26w51/);
+    assert.match(d, /pedido de permissão/);
+    assert.match(d, /Causas prováveis/);
+    assert.doesNotMatch(d, /COMEÇOU/);
+  });
+  it("marcador de outra semana é dito como de outra run", () => {
+    const d = diagnoseRun(expected, { em: "2026-12-14T12:50:30Z" }, [null, null], now);
+    assert.match(d, /2026-12-14T12:50:30Z, anterior à publicação/);
+  });
+  it("sem `now` (chamada antiga) o texto segue válido, sem o atraso", () => {
+    const d = diagnoseRun(expected, null, [null, null]);
+    assert.match(d, /sem marcador de início/);
+    assert.doesNotMatch(d, /min depois/);
+  });
+});
