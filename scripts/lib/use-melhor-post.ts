@@ -337,6 +337,26 @@ interface StepRun {
 export const USE_MELHOR_SUBSECTION_MAX_STEPS = 4;
 
 
+/** #16078: cabeçalho de FAQ logo antes da lista ("FAQ", "Perguntas frequentes", "Dúvidas comuns"). */
+const FAQ_HEADING =
+  /\bfaq\b|\bperguntas?\s+(?:frequentes|comuns|mais\s+comuns)\b|\bd[uú]vidas\s+(?:frequentes|comuns)\b|\bfrequently\s+asked\b/i;
+
+/** #16078: o item é uma pergunta (termina em "?", ignorando aspas/negrito de fechamento). */
+function endsWithQuestionMark(item: string): boolean {
+  return /\?[\s*_"”'’)\]]*$/.test(item.trim());
+}
+
+/**
+ * Pure (#16078): a lista numerada é um FAQ, não passos — cabeçalho curto de FAQ
+ * antes dela, ou a maioria dos itens é pergunta ("?"). Passo de tutorial é
+ * instrução; só um item ou outro vira pergunta retórica ("Pronto?").
+ */
+function isFaqRun(run: StepRun): boolean {
+  if (run.before.some((l) => l.length <= 80 && FAQ_HEADING.test(l))) return true;
+  const questions = run.items.filter(endsWithQuestionMark).length;
+  return questions * 2 > run.items.length;
+}
+
 /**
  * Pure (#10276): a lista numerada é um tutorial, não um sumário/lista de
  * requisitos/etapas de inscrição? Basta um sinal:
@@ -348,6 +368,10 @@ export const USE_MELHOR_SUBSECTION_MAX_STEPS = 4;
  */
 function isTutorialRun(run: StepRun): boolean {
   if (run.explicit) return true;
+  // #16078: lista numerada de FAQ (perguntas) não é tutorial, mesmo que um
+  // cabeçalho próximo case com TUTORIAL_HEADING ("Como ..."), e mesmo que seja
+  // a mais longa da página (261222: as 6 perguntas venceram os passos reais).
+  if (isFaqRun(run)) return false;
   if (run.before.some((l) => l.length <= 80 && TUTORIAL_HEADING.test(l))) return true;
   const verbs = run.items.filter(startsWithImperative).length;
   return verbs * 2 > run.items.length;
@@ -388,6 +412,9 @@ export function countSubExerciseHeadings(text: string): number {
  * #10276: só conta lista que tenha sinal de TUTORIAL (`isTutorialRun`) — lista
  * numerada de requisitos, prazos ou sumário não vira `steps`, senão o
  * `## um` sai em formato lista com passos inventados (o que o #10246 evita).
+ *
+ * #16078: lista numerada de FAQ (maioria dos itens termina em "?", ou cabeçalho
+ * de FAQ/Perguntas frequentes antes) nunca é tutorial, mesmo sendo a mais longa.
  *
  * #13976: página com 2+ cabeçalhos "Exercise N"/"Módulo N"/"Parte N"
  * (`countSubExerciseHeadings`) → `[]`. Cada lista ali é a mecânica de um
