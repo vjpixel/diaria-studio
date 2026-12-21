@@ -976,7 +976,15 @@ editor, nesta ordem:
      já basta para sair `text-differs`): siga lendo, sem avisar. Só com o
      texto completo e `text-differs` estável por 2 leituras seguidas avise
      o editor, uma vez, com o diff; colando o texto revisado de novo a
-     leitura passa a `mention`.
+     leitura passa a `mention`. Desde o #16094 o texto também é comparado
+     quando o trecho distintivo está presente (divergência fora dele sai
+     `text-differs`), sem contar ruído de renderização ("…ver mais",
+     hashtags, URL, nome da menção sem "@", espaço e quebra de linha). O
+     `--record` só aceita a divergência com a leitura completa
+     (`textComplete: false` é recusado): artigo agendado com a divergência
+     aceita pelo editor, `--accept-text-differs` (grava `text_unreviewed`,
+     nunca `published_direct`); com menção `unverified`, junto de
+     `--mention-visual-ok`.
    - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
      diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
      exit 0 antes disso, a conferência fica para a task do item 7.

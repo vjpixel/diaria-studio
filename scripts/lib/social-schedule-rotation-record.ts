@@ -97,7 +97,7 @@ export type RecordedRotationRow = RotationPlanRow & {
   time_differs_from_plan?: true;
   /** #16091: artigo publicado direto, sem agendar: `time` é o horário real e o plano não valia. */
   published_direct?: true;
-  /** #16091: o post de feed saiu com texto diferente do revisado e a divergência foi aceita no registro. */
+  /** #16091/#16094: o post de feed saiu com texto diferente do revisado e a divergência foi aceita no registro (`--published-direct` ou `--accept-text-differs`). */
   text_unreviewed?: true;
 };
 
