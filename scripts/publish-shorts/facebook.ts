@@ -275,6 +275,21 @@ export async function setFacebookVideoThumbnail(
   apiVersion: string,
   jpeg: Buffer,
 ): Promise<ShortCoverRecord> {
+  // #15877: apenas dados permitidos; nunca persistir URL/token, corpo bruto ou mensagem de erro.
+  const observations: NonNullable<ShortCoverRecord["facebook_thumbnail_observations"]> = [];
+  const observedRead = async (phase: "before" | "after", attempt: number, read?: number) => {
+    const observation: typeof observations[number] = {
+      video_id: videoId, phase, attempt, ...(read === undefined ? {} : { read }),
+      started_at: deps.now().toISOString(), completed_at: "", outcome: "error",
+    };
+    observations.push(observation);
+    try {
+      const thumbnails = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+      observation.thumbnails = thumbnails;
+      observation.outcome = "response";
+      return thumbnails;
+    } finally { observation.completed_at = deps.now().toISOString(); }
+  };
   let error = "";
   let before: Set<string> | null = null;
   let baselineReliable = false;
@@ -282,7 +297,7 @@ export async function setFacebookVideoThumbnail(
     let stop = false;
     try {
       if (!before) {
-        const prior = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+        const prior = await observedRead("before", attempt);
         before = new Set(prior.map(t => t.id));
         // #15866: sem miniatura preferida na leitura anterior (lista vazia, ou a Meta ainda
         // não gerou as automáticas), uma "nova preferida" depois pode ser a automática tardia.
@@ -293,27 +308,39 @@ export async function setFacebookVideoThumbnail(
       form.append("access_token", token);
       form.append("is_preferred", "true");
       form.append("source", new Blob([new Uint8Array(jpeg)], { type: "image/jpeg" }), "capa.jpg");
-      const res = await deps.fetch(`${GRAPH}/${apiVersion}/${videoId}/thumbnails`, {
-        method: "POST", body: form, signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS),
-      });
-      const json = await readJson(res);
-      if (!res.ok || json.error || json.success === false) throw graphError("POST", `${videoId}/thumbnails`, res, json);
-      const postedId = typeof json.id === "string" && json.id ? json.id : null; // opcional: o contrato real não traz
+      const post: typeof observations[number] = {
+        video_id: videoId, phase: "post", attempt,
+        started_at: deps.now().toISOString(), completed_at: "", outcome: "error",
+      };
+      observations.push(post);
+      let postedId: string | null = null;
+      try {
+        const res = await deps.fetch(`${GRAPH}/${apiVersion}/${videoId}/thumbnails`, {
+          method: "POST", body: form, signal: AbortSignal.timeout(GRAPH_REQUEST_TIMEOUT_MS),
+        });
+        post.status = res.status;
+        const json = await readJson(res);
+        if (typeof json.success === "boolean") post.success = json.success;
+        if (!res.ok || json.error || json.success === false) throw graphError("POST", `${videoId}/thumbnails`, res, json);
+        postedId = typeof json.id === "string" && json.id ? json.id : null;
+        if (postedId) post.posted_id = postedId;
+        post.outcome = "response";
+      } finally { post.completed_at = deps.now().toISOString(); }
       if (!postedId && !baselineReliable) {
         // POST aceito, mas não há como distinguir a nossa capa da automática: não repete o POST (duplicaria).
         error = `capa não confirmada: o POST foi aceito, mas a leitura anterior a ele não tinha miniatura preferida; confira a capa à mão na Página`;
         deps.log(`[aviso] capa do vídeo ${videoId}: ${error}`);
-        return { method: "thumbnail_upload", ok: false, error };
+        return { method: "thumbnail_upload", facebook_thumbnail_observations: observations, ok: false, error };
       }
       error = `GET ${videoId}/thumbnails: nenhuma capa nova ficou como preferida`;
       let readOk = false;
       for (let read = 1; read <= THUMBNAIL_READ_ATTEMPTS; read++) {
         await deps.sleep(THUMBNAIL_READ_WAIT_MS);
         try {
-          const after = await readFacebookThumbnails(deps, videoId, token, apiVersion);
+          const after = await observedRead("after", attempt, read);
           readOk = true;
           if (after.some(t => t.is_preferred && (postedId ? t.id === postedId : !known.has(t.id)))) {
-            return { method: "thumbnail_upload", ok: true };
+            return { method: "thumbnail_upload", facebook_thumbnail_observations: observations, ok: true };
           }
         } catch (e) {
           error = (e as Error).message;
@@ -334,7 +361,7 @@ export async function setFacebookVideoThumbnail(
     if (stop) break;
     if (attempt < THUMBNAIL_POST_ATTEMPTS) await deps.sleep(5_000);
   }
-  return { method: "thumbnail_upload", ok: false, error };
+  return { method: "thumbnail_upload", facebook_thumbnail_observations: observations, ok: false, error };
 }
 
 /**
