@@ -111,10 +111,11 @@ describe("divergência com o trecho distintivo presente (#16094 item 2)", () => 
     assert.ok(r.textDiff && r.textDiff.length > 0);
   });
 
-  it("colagem parcial (textComplete false) com o trecho presente continua 'siga lendo': nunca text-differs", () => {
+  it("colagem parcial (textComplete false) com o trecho presente continua 'siga lendo': nunca text-differs nem ok (#16099)", () => {
     const parcial = REVISADO.split("\n\n").slice(0, 2).join("\n\n").replace("@diar.ia.br", "diar.ia.br");
     const r = audit({ text: parcial, anchors: COMPANY });
-    assert.notEqual(r.status, "text-differs");
+    assert.equal(r.status, "incomplete");
+    assert.equal(r.ok, false);
     assert.equal(r.textComplete, false);
   });
 });
