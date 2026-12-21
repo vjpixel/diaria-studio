@@ -15,7 +15,7 @@ import { writePlanJsonAtomic } from "./plan-local-shadow.ts";
  * mesmo HEAD (CI, threads, retido). Separados de `ci_green` para medir onde
  * vai o tempo entre a PR aberta e o merge.
  */
-export const TIMELINE_EVENT_RE = /^(dispatch|pr_opened|ci_green|review_done|gate2|merged|draft|pulada|fix_iteration_[1-9]\d*)$/;
+export const TIMELINE_EVENT_RE = /^(dispatch|pr_opened|ci_green|ci_green_retratado|review_done|gate2|merged|draft|pulada|fix_iteration_[1-9]\d*)$/;
 
 export function isTimelineEvent(event: string): boolean {
   return TIMELINE_EVENT_RE.test(event);
@@ -34,6 +34,15 @@ export function recordUnitTimeline(
     if (!key || !keys.has(key)) return entry;
     const tl = entry.timeline && typeof entry.timeline === "object" && !Array.isArray(entry.timeline)
       ? entry.timeline as Record<string, unknown> : {};
+    // Retraction preserves the incorrect observation and frees ci_green for a
+    // subsequent verified observation. Repeating it must not erase history.
+    if (event === "ci_green_retratado") {
+      if (!tl.ci_green) return entry;
+      const { ci_green, ...rest } = tl;
+      const history = Array.isArray(tl.ci_green_retractions) ? tl.ci_green_retractions : [];
+      return { ...entry, timeline: { ...rest, ci_green_retratado: ci_green,
+        ci_green_retractions: [...history, { timestamp: ci_green, retracted_at: timestamp }] } };
+    }
     // Preserve the first observation, including timestamps written by the coordinator.
     if (tl[event]) return entry;
     return { ...entry, timeline: { ...tl, [event]: timestamp } };

@@ -35,6 +35,8 @@
  * evento (`scripts/lib/timeline-plan-target.ts`).
  */
 
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdirSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
@@ -137,6 +139,34 @@ if (args.informational === "true") {
   }
 }
 
+// #16070: do not trust a coordinator-provided verdict or stale HEAD.
+if (args.message === "ci_green") {
+  try {
+    const d = details && typeof details === "object" && !Array.isArray(details)
+      ? details as Record<string, unknown> : {};
+    const pr = String(d.pr ?? "");
+    if (!/^[1-9]\d*$/.test(pr)) throw new Error("details.pr deve ser o número da PR");
+    const repoArgs = args.repo ? ["--repo", args.repo] : [];
+    const options = { cwd: ROOT, encoding: "utf8" as const, timeout: 45_000 };
+    const head = () => {
+      const sha = execFileSync("gh", ["pr", "view", pr, ...repoArgs,
+        "--json", "headRefOid", "--jq", ".headRefOid"], options).trim();
+      if (!/^[a-f0-9]{40}$/i.test(sha)) throw new Error("HEAD da PR ilegível");
+      return sha;
+    };
+    const before = head();
+    if (d.head_sha !== undefined && d.head_sha !== before) throw new Error("details.head_sha não é o HEAD atual");
+    execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"),
+      fileURLToPath(new URL("./check-pr-checks-gate.ts", import.meta.url)),
+      "--pr", pr, ...repoArgs], options);
+    if (head() !== before) throw new Error("HEAD mudou durante o gate; execute novamente");
+    details = { ...d, head_sha: before };
+  } catch (err) {
+    console.error(`[log-event] ci_green recusado: check-pr-checks-gate deve sair 0 sobre o HEAD atual: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
 const event: LogEvent = {
   timestamp: new Date().toISOString(),
   edition: args.edition ?? null,
@@ -176,6 +206,10 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
       const next = recordUnitTimeline(read.plan as Record<string, unknown>, d.issues, name, event.timestamp);
       if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
     } catch (err) {
+      if (event.message === "ci_green_retratado") {
+        console.error(`[log-event] retratação não persistida: ${err instanceof Error ? err.message : String(err)}`);
+        process.exit(1);
+      }
       console.warn(`[log-event] timeline não persistida: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
