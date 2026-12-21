@@ -100,7 +100,8 @@ export interface ApoioOverrideEntry {
    *  nenhum cálculo (override não expira sozinho). */
   desde: string;
   /** Último dia de vigência, inclusivo (AAAA-MM-DD, validado no parse, #16018).
-   *  Ausente = sem prazo. Entrada vencida nunca chega aqui (descartada no load). */
+   *  Ausente = sem prazo. Entrada vencida fica fora de `active`; só aparece em
+   *  `expired` de `loadApoioOverridesDetailed`, para o diff gerar a remoção (#16044). */
   ate?: string;
 }
 
