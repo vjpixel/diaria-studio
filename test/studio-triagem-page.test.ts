@@ -55,7 +55,8 @@ describe("GET /triagem + GET /api/issues (#3562)", () => {
 
   after(async () => {
     await server.close();
-    rmSync(root, { recursive: true, force: true });
+    // O CI pode observar ENOTEMPTY durante a limpeza do diretório temporário.
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   beforeEach(() => {

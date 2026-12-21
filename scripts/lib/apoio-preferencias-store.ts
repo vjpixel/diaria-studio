@@ -158,7 +158,7 @@ export function withApoioPrefFooter(rootDir: string, html: string, log: (msg: st
     log(
       placement === "skipped"
         ? "preferências do apoio: o HTML já tem o link de preferências, nada acrescentado."
-        : `preferências do apoio: link no rodapé (${placement}), visível só para quem tem ${KIT_PREF_TOKEN_FIELD}.`,
+        : `preferências do apoio: link no rodapé (${placement}), visível só para quem tem ${config.paginaApoiador ? "apoiador_token ou pref_token" : KIT_PREF_TOKEN_FIELD}.`,
     );
   }
   return out;
