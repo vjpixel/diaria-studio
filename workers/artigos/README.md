@@ -88,7 +88,9 @@ reprova artigo gateado sem capa).
    `src/{slug}-full.generated.ts` (conteúdo completo). Adicionar o artigo
    em `ARTICLES` (`scripts/build-artigo-especial-teaser.ts`) e em
    `GATED_ARTICLES` (`src/gated-articles.ts`) — os 2 `run_worker_first` do
-   `wrangler.toml` também precisam da entrada nova.
+   `wrangler.toml` também precisam da entrada nova (a lista também traz `/*`
+   e as exceções `!/*.ext` de asset, #15967; extensão nova em `public/` pede
+   um `!/*.ext`).
 3. Adicionar o artigo em `public/index.html` (raiz do host — índice de
    todos os artigos especiais, #5126 item 3) e em `public/sitemap.xml`
    (#5126 item 1) — os dois são mantidos manualmente, não gerados.
