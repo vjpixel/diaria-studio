@@ -80,6 +80,8 @@ export interface ApoiosDiffAlarmState {
   lastAlarmedFingerprint: string | null;
   /** ISO — só pra REPORTAR ("desde X"), não participa da idempotência. */
   lastCheckedAt: string | null;
+  /** Última contagem aceita; ausente em estados anteriores ao #16081. */
+  lastKitSubscriberCount?: number;
 }
 
 export function emptyApoiosDiffAlarmState(): ApoiosDiffAlarmState {
@@ -191,5 +193,93 @@ export function buildApoiosDiffAlarmEmail(
     );
   }
 
+  return { subject, body: lines.join("\n") };
+}
+
+// ─── Apoiador pago sem assinante ativo (#16067 item 2) ──────────────────────
+//
+// `diff.notSubscribed` de `diffApoioTags`: contato do apoia.se cujos e-mails
+// não casam por e-mail exato com nenhum assinante ATIVO do Kit. Nenhum
+// `--push` resolve (o editor precisa ligar o endereço certo ao contato), então
+// fica fora de `hasPendingDiff` e ganha um alarme PRÓPRIO, com fingerprint e
+// issue separados. Só entra quem tem nível de apoio (`level !== null`): contato
+// sem nível (carência esgotada) sem assinante não perde recompensa nenhuma.
+// Sem dado pessoal: a issue (repo público) leva contagem e `contactId` (id do
+// contato no apoia.se); o nome vai só no e-mail (canal privado).
+
+export interface NotSubscribedAlarmEntry {
+  contactId: string;
+  contactName: string;
+  level: string;
+  /** Quantos candidatos heurísticos o dry-run achou (0 = nenhum confiável). */
+  candidateCount: number;
+}
+
+/** Pure: reduz `diff.notSubscribed` aos apoiadores COM nível (os que perdem
+ * recompensa). Tipo estrutural, para não importar `apoio-nivel-sync.ts`
+ * (que já importa este módulo). */
+export function summarizeNotSubscribed(
+  unmatched: ReadonlyArray<{
+    contactId: string;
+    contactName: string;
+    level: string | null;
+    candidates: readonly unknown[];
+  }>,
+): NotSubscribedAlarmEntry[] {
+  const out: NotSubscribedAlarmEntry[] = [];
+  for (const u of unmatched) {
+    if (u.level === null) continue;
+    out.push({
+      contactId: u.contactId,
+      contactName: u.contactName,
+      level: u.level,
+      candidateCount: u.candidates.length,
+    });
+  }
+  return out;
+}
+
+/** Pure: fingerprint estável (ordem independente) — só os ids, então trocar o
+ * nível ou o nome do mesmo contato não realarma. */
+export function computeNotSubscribedFingerprint(entries: readonly NotSubscribedAlarmEntry[]): string {
+  return entries
+    .map((e) => e.contactId)
+    .sort()
+    .join("|");
+}
+
+/** Pure: e-mail (canal privado) do alarme de apoiador sem assinante ativo. */
+export function buildNotSubscribedAlarmEmail(
+  entries: readonly NotSubscribedAlarmEntry[],
+  issueRef?: { issueNumber: number | null; url: string | null; action: string; error?: string },
+): { subject: string; body: string } {
+  const subject = `[diar.ia.br] apoio_nivel: ${entries.length} apoiador(es) pago(s) sem assinante ativo no Kit`;
+  const lines: string[] = [
+    "Apoiador(es) com nível pago no apoia.se cujos e-mails não casam com nenhum",
+    "assinante ATIVO do Kit. Sem assinante ativo o apoio_nivel não chega a ninguém e",
+    "a pessoa fica fora das audiências de apoio (Retrospectiva, Manual de Bolso,",
+    "Claude em Dia, voto do tema).",
+    "",
+  ];
+  for (const e of entries) {
+    const cand = e.candidateCount > 0 ? `${e.candidateCount} candidato(s) heurístico(s)` : "nenhum candidato heurístico";
+    lines.push(`  - ${e.contactName || e.contactId} (contato ${e.contactId}, ${e.level}): ${cand}`);
+  }
+  lines.push(
+    "",
+    "Para resolver: confirme com a pessoa o endereço que ela lê, adicione-o ao",
+    "`emails` do contato (painel Apoios) e rode /diaria-apoios-sync --push. Os",
+    "candidatos aparecem no stderr de `sync-apoio-nivel-kit.ts` (dry-run).",
+    "",
+    "Este alarme NUNCA liga e-mails sozinho — só avisa.",
+  );
+  if (issueRef) {
+    lines.push(
+      "",
+      issueRef.action === "failed"
+        ? `Issue: falha ao criar/reusar (${issueRef.error})`
+        : `Issue: #${issueRef.issueNumber} (${issueRef.url})`,
+    );
+  }
   return { subject, body: lines.join("\n") };
 }

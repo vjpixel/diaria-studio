@@ -71,6 +71,10 @@ import {
   computeDiffFingerprint,
   buildApoiosDiffAlarmEmail,
   maskEmailForIssue,
+  summarizeNotSubscribed,
+  computeNotSubscribedFingerprint,
+  buildNotSubscribedAlarmEmail,
+  type NotSubscribedAlarmEntry,
   type ApoiosDiffAlarmState,
   type DiffAlarmInput,
 } from "./lib/apoios-diff-alarm.ts";
@@ -103,10 +107,32 @@ export function loadState(statePath: string = STATE_PATH): ApoiosDiffAlarmState 
     const raw = JSON.parse(readFileSync(statePath, "utf8")) as Partial<ApoiosDiffAlarmState>;
     const fingerprint = typeof raw.lastAlarmedFingerprint === "string" || raw.lastAlarmedFingerprint === null ? raw.lastAlarmedFingerprint : null;
     const checkedAt = typeof raw.lastCheckedAt === "string" || raw.lastCheckedAt === null ? raw.lastCheckedAt : null;
-    return { lastAlarmedFingerprint: fingerprint ?? null, lastCheckedAt: checkedAt ?? null };
+    const count = raw.lastKitSubscriberCount;
+    return {
+      lastAlarmedFingerprint: fingerprint ?? null,
+      lastCheckedAt: checkedAt ?? null,
+      ...(typeof count === "number" && Number.isSafeInteger(count) && count > 0
+        ? { lastKitSubscriberCount: count } : {}),
+    };
   } catch {
     return emptyApoiosDiffAlarmState();
   }
+}
+
+/** #16081: leitura suspeita aborta antes de diff, issues, e-mail ou cursor.
+ * Queda >30% exige investigar a leitura; nunca vira uma nova linha de base. */
+export async function fetchValidatedKitState(
+  fetchState: () => ReturnType<typeof fetchCurrentKitState>,
+  previousCount?: number,
+): ReturnType<typeof fetchCurrentKitState> {
+  const current = await fetchState();
+  if (current.length === 0 || (previousCount !== undefined && current.length < previousCount * 0.7)) {
+    throw new Error(
+      `Leitura do Kit suspeita: ${current.length} assinantes ativos (anterior: ${previousCount ?? "desconhecida"}); ` +
+      "lista vazia ou queda acima de 30% — alarme abortado sem avançar estado.",
+    );
+  }
+  return current;
 }
 
 export { saveState };
@@ -167,6 +193,44 @@ export function toAlarmFinding(input: DiffAlarmInput): AlarmFinding {
     title: `[diar.ia.br] apoio_nivel: diff pendente (${input.toApply.length} adição(ões)/troca(s), ${input.toRemove.length} remoção(ões))`,
     body: lines.join("\n"),
     labels: ["enhancement"],
+    priority: "P2",
+  };
+}
+
+/** #16067 item 2: apoiador pago sem assinante ativo vira um achado PRÓPRIO
+ * (issue + e-mail separados do diff pendente — nenhum `--push` o resolve).
+ * Repo público: o corpo leva só contagem, nível e `contactId` (id do contato
+ * no apoia.se), nunca nome nem e-mail; o nome vai só no e-mail (privado). */
+export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry[]): AlarmFinding {
+  const lines = [
+    "Achado automático do alarme `Diaria-Apoios-Diff-Alarm`",
+    "(`scripts/apoios-diff-alarm.ts`, #16067).",
+    "",
+    `Apoiadores pagos sem nenhum e-mail entre os assinantes ativos do Kit: ${entries.length}`,
+    "",
+    "Sem assinante ativo o `apoio_nivel` não chega a ninguém e a pessoa fica fora das",
+    "audiências de apoio. Contatos (id no apoia.se, sem dado pessoal):",
+    "",
+  ];
+  for (const e of [...entries].sort((a, b) => a.contactId.localeCompare(b.contactId))) {
+    lines.push(`  - contato ${e.contactId} (${e.level}), ${e.candidateCount} candidato(s) heurístico(s)`);
+  }
+  lines.push(
+    "",
+    "Nomes e candidatos: e-mail do alarme ou stderr de `sync-apoio-nivel-kit.ts` (dry-run).",
+    "Resolver: confirmar com a pessoa o endereço que ela lê, adicionar ao `emails` do",
+    "contato (painel Apoios) e rodar /diaria-apoios-sync --push.",
+    "",
+    "Issue criada automaticamente; comentada/fechada sozinha quando o caso deixar de",
+    `reproduzir por ${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas.`,
+  );
+  return {
+    check: "apoios-sem-assinante",
+    fingerprint: computeNotSubscribedFingerprint(entries),
+    family: "estado",
+    title: `[diar.ia.br] apoio_nivel: ${entries.length} apoiador(es) pago(s) sem assinante ativo no Kit`,
+    body: lines.join("\n"),
+    labels: ["bug"],
     priority: "P2",
   };
 }
@@ -278,10 +342,12 @@ async function main(): Promise<void> {
   // #8820: mesmo override do sync, senão o alarme acusaria diff que o sync não aplica.
   const { active: overrides, expired: expiredOverrides } = loadApoioOverridesDetailed(ROOT);
   const desired = resolveDesiredApoioLevels(data.contacts, pastSnapshots, currentMonth, overrides);
-  const current = await fetchCurrentKitState(kitConfig.config);
-  const { input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null, expiredOverrides });
-
   const state = loadState();
+  const current = await fetchValidatedKitState(
+    () => fetchCurrentKitState(kitConfig.config), state.lastKitSubscriberCount,
+  );
+  const { diff, input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null, expiredOverrides });
+
   console.log(
     `${LOG_PREFIX} diff: ${input.toApply.length} adição(ões)/troca(s), ${input.toRemove.length} remoção(ões) ` +
       `(último alarme: ${state.lastCheckedAt ?? "nunca"}).`,
@@ -291,10 +357,16 @@ async function main(): Promise<void> {
   // `toAlarmFinding` — nunca 1 issue por assinante, e-mail é mascarado no
   // corpo por ser repo PÚBLICO) ANTES de montar o e-mail. Roda toda execução
   // não-dry-run, independente de um e-mail novo disparar nesta rodada.
-  const alarmFindings = hasPendingDiff(input) ? [toAlarmFinding(input)] : [];
+  const notSubscribedEntries = summarizeNotSubscribed(diff.notSubscribed);
+  console.log(`${LOG_PREFIX} apoiador(es) pago(s) sem assinante ativo: ${notSubscribedEntries.length}.`);
+  const alarmFindings = [
+    ...(hasPendingDiff(input) ? [toAlarmFinding(input)] : []),
+    ...(notSubscribedEntries.length > 0 ? [toNotSubscribedFinding(notSubscribedEntries)] : []),
+  ];
   const alarmState = loadAlarmIssuesState(ALARM_ISSUES_STATE_PATH);
   let issueRef: { issueNumber: number | null; url: string | null; action: string; error?: string } | undefined;
   let findingOutcome: AlarmFindingOutcome | undefined;
+  let notSubscribedOutcome: AlarmFindingOutcome | undefined;
 
   if (isDryRun) {
     const actions = planAlarmReconciliation(alarmFindings, alarmState, CLOSE_ALARM_ISSUE_AFTER_RUNS);
@@ -308,14 +380,19 @@ async function main(): Promise<void> {
       closeAfterRuns: CLOSE_ALARM_ISSUE_AFTER_RUNS,
     });
     saveAlarmIssuesState(nextState, ALARM_ISSUES_STATE_PATH);
-    findingOutcome = findingOutcomes[0];
+    // Os outcomes vêm por achado pendente, não por posição fixa: casar por `check`.
+    findingOutcome = findingOutcomes.find((o) => o.check === "apoios-diff");
+    notSubscribedOutcome = findingOutcomes.find((o) => o.check === "apoios-sem-assinante");
+    for (const o of [findingOutcome, notSubscribedOutcome]) {
+      if (!o) continue;
+      if (o.action === "failed") {
+        console.error(`${LOG_PREFIX} issue (${o.check}) não criada/reusada: ${o.error}`);
+      } else {
+        console.log(`${LOG_PREFIX} issue (${o.check}) #${o.issueNumber} (${o.action}): ${o.url}`);
+      }
+    }
     if (findingOutcome) {
       issueRef = { issueNumber: findingOutcome.issueNumber, url: findingOutcome.url, action: findingOutcome.action, error: findingOutcome.error };
-      if (findingOutcome.action === "failed") {
-        console.error(`${LOG_PREFIX} issue não criada/reusada: ${findingOutcome.error}`);
-      } else {
-        console.log(`${LOG_PREFIX} issue #${findingOutcome.issueNumber} (${findingOutcome.action}): ${findingOutcome.url}`);
-      }
     }
   }
 
@@ -349,13 +426,40 @@ async function main(): Promise<void> {
     console.log(`${LOG_PREFIX} nenhum e-mail necessário (sem diff pendente).`);
   }
 
+  // #16067 item 2: apoiador pago sem assinante ativo, e-mail próprio (a mesma
+  // política de dedupe do diff: só reenvia quando o conjunto de contatos muda).
+  if (notSubscribedEntries.length > 0) {
+    if (isDryRun) {
+      const { subject, body } = buildNotSubscribedAlarmEmail(notSubscribedEntries);
+      const to = toOverride || resolveEditorEmail(PLATFORM_CONFIG_PATH);
+      console.log(`${LOG_PREFIX} --dry-run: enviaria e-mail pra ${to}:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
+    } else {
+      const nsRef = notSubscribedOutcome
+        ? { issueNumber: notSubscribedOutcome.issueNumber, url: notSubscribedOutcome.url, action: notSubscribedOutcome.action, error: notSubscribedOutcome.error }
+        : undefined;
+      const result = await notifyEditorForOutcomes(
+        notSubscribedOutcome ? [notSubscribedOutcome] : [],
+        "acao",
+        () => buildNotSubscribedAlarmEmail(notSubscribedEntries, nsRef),
+        { cwd: ROOT, platformConfigPath: PLATFORM_CONFIG_PATH, emailTo: toOverride, legacyResendIntent: "dedupe-new-occurrences-only" },
+      );
+      if (result.qualifying.length === 0) {
+        console.log(`${LOG_PREFIX} política '${result.emailPolicy}': nenhum e-mail de apoiador sem assinante necessário (já alarmado antes).`);
+      } else if (result.emailSent) {
+        console.log(`${LOG_PREFIX} e-mail de apoiador sem assinante enviado.`);
+      } else {
+        console.error(`${LOG_PREFIX} falha ao enviar e-mail de apoiador sem assinante: ${result.emailError}`);
+      }
+    }
+  }
+
   if (isDryRun) {
     console.log(`${LOG_PREFIX} --dry-run: cursor NÃO avançado.`);
     return;
   }
 
   const nextFingerprint = hasPendingDiff(input) ? computeDiffFingerprint(input) : null;
-  saveState(advanceState(nextFingerprint, now), STATE_PATH);
+  saveState({ ...advanceState(nextFingerprint, now), lastKitSubscriberCount: current.length }, STATE_PATH);
 }
 
 if (isMainModule(import.meta.url)) {

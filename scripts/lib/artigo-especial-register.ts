@@ -6,7 +6,7 @@
  *
  *   1. `ARTICLES`            scripts/build-artigo-especial-teaser.ts
  *   2. `GATED_ARTICLES`      workers/artigos/src/gated-articles.ts (import + entrada)
- *   3. `run_worker_first`    workers/artigos/wrangler.toml (2 paths por artigo)
+ *   3. `run_worker_first`    workers/artigos/wrangler.toml (nada a gravar desde o #15967)
  *   4. lista de artigos      workers/artigos/public/index.html (topo da lista)
  *   5. sitemap               workers/artigos/public/sitemap.xml (+ lastmod da home)
  *
@@ -24,6 +24,7 @@
  */
 
 import { escHtml } from "./html-escape.ts";
+import { parseRunWorkerFirst } from "./wrangler-run-worker-first.ts";
 
 export interface RegisterArticle {
   slug: string;
@@ -107,12 +108,19 @@ export function registerInGatedArticles(text: string, a: Pick<RegisterArticle, "
   };
 }
 
-/** 3. os 2 paths em `run_worker_first` (workers/artigos/wrangler.toml). */
+/**
+ * 3. `run_worker_first` (workers/artigos/wrangler.toml). Desde o #15967 a lista
+ * tem `/*` e o wrangler recusa literal redundante ("rule '/*' makes it
+ * redundant"), então o artigo novo NÃO ganha caminho: o `/*` já o roteia ao
+ * Worker. Só confere que o bloco existe; sem `/*` (lista por artigo, formato
+ * antigo) grava os 2 paths como antes.
+ */
 export function registerInWranglerToml(text: string, a: Pick<RegisterArticle, "slug" | "ano">): RegisterEdit {
   const base = `/${a.ano}/${a.slug}/`;
   const m = text.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\n\]/m);
   if (!m) throw new ArtigoEspecialRegisterError("wrangler.toml: bloco run_worker_first = [ ... ] não encontrado.");
   const body = m[1];
+  if (parseRunWorkerFirst(text)?.includes("/*")) return { text, changed: false };
   const wanted = [base, `${base}index.html`].filter((p) => !body.includes(`"${p}"`));
   if (wanted.length === 0) return { text, changed: false };
   const insertAt = m.index! + m[0].length - "\n]".length;

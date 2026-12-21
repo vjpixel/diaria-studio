@@ -15,9 +15,9 @@ Coleta para decidir o que deletar. A remoção é outra issue, só depois de 60 
 - A escrita vai por `ctx.waitUntil`, fora do caminho da resposta, e uma falha dela nunca muda a resposta.
 - Superfícies: `arquivo`, `artigos`, `cursos`, `livros`, `site`, `formulario` (onboarding-form), `poll`, `retrospectiva`, `reativar`, `meta-leads`, `draft`, `diaria-dashboard`, `brevo-dashboard`.
 
-### Cobertura parcial: `artigos`
+### Cobertura de `artigos` (decisão do editor, 20/12/2026)
 
-`workers/artigos` usa `run_worker_first` em LISTA (só os 3 artigos gateados), para home, páginas de entidade, robots e sitemap seguirem 100% estáticos, sem invocação do script. Trocar por `run_worker_first = true` para contar tudo muda o custo de invocações e exige decisão do editor (premissa de 20/12/2026: não mudar). Logo, em `artigos` só os artigos gateados aparecem no relatório; as demais páginas não têm sinal por esta via (o GA4/Cloudflare Insights que o Worker já tem segue valendo). Quando o editor decidir sobre o custo, a mudança é uma linha no `wrangler.toml` (mais ajustar o guard #9226).
+`workers/artigos` usa `run_worker_first` em lista de padrões (formato da documentação oficial do Cloudflare Workers Static Assets, https://developers.cloudflare.com/workers/static-assets/binding/): `"/*"` mais exceções `!/*.ext` para cada extensão de asset, sem listar os caminhos dos artigos gateados (o `/*` os cobre, e o wrangler recusa o deploy com `rule '/*' makes it redundant` se houver literal; o teste replica essa regra). O Worker roda primeiro só nas rotas de página HTML (home, `/entidades/*`, artigos), então a coleta por path cobre `artigos` por página; imagens, `robots.txt` e `sitemap.xml` seguem servidos direto pelo asset, sem invocação. Negativo tem precedência sobre positivo; `*` casa em profundidade. Asset com extensão nova em `public/` exige um `!/*.ext` na lista: o teste `artigos-run-worker-first-html-15967` falha se faltar. Custo: cada visita a página HTML invoca o Worker (assets seguem gratuitos); em Workers Free, passar da cota diária devolve 429 nas rotas que casam positivo, e as exceções negativas continuam servindo asset.
 
 ### Deploy
 
