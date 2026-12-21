@@ -122,9 +122,10 @@ export interface Mensagem {
 
 /** Ficha de planejamento (Google Forms, vjpixel/fluxo-criativo#54). */
 export const FICHA_PLANEJAMENTO_URL = "https://forms.gle/fxYznqP5EpU42Ffe8";
-/** Página de agendamento da conversa individual de 30 minutos. Vazia: o e-mail
+/** Página de agendamento da conversa individual de 30 minutos (Google Agenda,
+ *  domingo a quinta, 14h às 18h, de 21/12 a 06/01). Vazia: o e-mail
  *  diz que o link para marcar chega em breve. */
-export const AGENDA_CONVERSA_URL = "";
+export const AGENDA_CONVERSA_URL = "https://calendar.google.com/calendar/appointments/schedules/AcZssZ18aVJ_spGgU1FjFE9_iNzX-CnhkHX8IIHnaU1gYAmSOyCVmvMOz8UzsAYfeqiaUWcp-qTZ6WRY";
 
 const LINKS = [GRUPO_TURMA_URL, FICHA_PLANEJAMENTO_URL, AGENDA_CONVERSA_URL].filter(Boolean);
 
