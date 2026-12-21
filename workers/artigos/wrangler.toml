@@ -55,8 +55,8 @@ binding = "ASSETS"
 # nunca chegariam no script, e o gate inteiro ficaria morto (todo mundo
 # sempre veria o teaser, mesmo com sessão de apoiador válida). Lista
 # (não `true`): robots.txt, sitemap.xml e imagens seguem 100% estáticos, sem
-# custo extra de invocação (ver #15967 abaixo). Os literais precisam casar com `gatedArticlePaths()` em
-# `src/gated-articles.ts` — divergir os dois reabre o mesmo buraco silencioso
+# custo extra de invocação (ver #15967 abaixo). Os caminhos de `gatedArticlePaths()` (`src/gated-articles.ts`)
+# precisam casar a regra efetiva — deixar de casar reabre o mesmo buraco silencioso
 # que o #4305 documentou pro cursos.
 #
 # #15967 (decisão do editor, 20/12/2026): além dos artigos gateados, o script
@@ -70,8 +70,14 @@ binding = "ASSETS"
 # positivo; ordem irrelevante; padrão começa com `/` ou `!/`; máximo de 100.
 # https://developers.cloudflare.com/workers/static-assets/binding/
 # Extensão de asset nova em `public/` precisa de um `!/*.ext` aqui: o teste
-# `artigos-run-worker-first-html-15967` falha se esquecer. Os caminhos
-# literais dos artigos gateados seguem listados de propósito (guard #9226).
+# `artigos-run-worker-first-html-15967` falha se esquecer.
+# NÃO listar os caminhos dos artigos gateados: o `/*` já os cobre e o wrangler
+# RECUSA o deploy com "rule '/*' makes it redundant" (#15967, deploy do master
+# quebrado em 21/12/2026); fonte: `validateStaticRoutingRules` em
+# workers-shared/utils/configuration/parseStaticRouting.ts do wrangler (regra
+# terminada em `*` torna redundante outra com o mesmo prefixo; regra repetida
+# também é recusada), replicada em `scripts/lib/wrangler-run-worker-first.ts`.
+# O guard #9226 confere que cada caminho de `gatedArticlePaths()` casa a regra efetiva, sem exigir literal.
 run_worker_first = [
   "/*",
   "!/*.jpg",
@@ -96,12 +102,6 @@ run_worker_first = [
   "!/*.pdf",
   "!/*.mp4",
   "!/*.webmanifest",
-  "/2026/engenharia-de-ilusao/",
-  "/2026/engenharia-de-ilusao/index.html",
-  "/2026/o-agente/",
-  "/2026/o-agente/index.html",
-  "/2026/o-jev/",
-  "/2026/o-jev/index.html",
 ]
 
 # #7030: KV do sync de nível de apoio — chave `apoio:{sha256(email)}` → nível

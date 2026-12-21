@@ -303,7 +303,7 @@ quando o tema é sobre a diar.ia.br, como no `o-jev`), gravada em
    masthead, capa, sumário, `<p class="lede">`, seções `h3.sect`, fontes,
    JSON-LD, marcador `<!-- ESPECIAL:GATE_CUT -->` antes da 2ª seção ou onde
    o draft tiver `<!-- corte -->`); registra o artigo em `ARTICLES`,
-   `GATED_ARTICLES`, `run_worker_first`, `public/index.html` e
+   `GATED_ARTICLES`, `public/index.html` e
    `public/sitemap.xml`; gera o teaser e o `{slug}-full.generated.ts`; e
    relê a fonte com o mesmo `parseArtigoMetaHtml` da divulgação. Exit 2 =
    rascunho/capa/âncora inválidos, slug já usado em outro ano, ou HTML sem
