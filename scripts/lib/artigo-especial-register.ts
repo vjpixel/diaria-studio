@@ -24,6 +24,7 @@
  */
 
 import { escHtml } from "./html-escape.ts";
+import { parseRunWorkerFirst } from "./wrangler-run-worker-first.ts";
 
 export interface RegisterArticle {
   slug: string;
@@ -119,7 +120,7 @@ export function registerInWranglerToml(text: string, a: Pick<RegisterArticle, "s
   const m = text.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\n\]/m);
   if (!m) throw new ArtigoEspecialRegisterError("wrangler.toml: bloco run_worker_first = [ ... ] não encontrado.");
   const body = m[1];
-  if (body.includes('"/*"')) return { text, changed: false };
+  if (parseRunWorkerFirst(text)?.includes("/*")) return { text, changed: false };
   const wanted = [base, `${base}index.html`].filter((p) => !body.includes(`"${p}"`));
   if (wanted.length === 0) return { text, changed: false };
   const insertAt = m.index! + m[0].length - "\n]".length;

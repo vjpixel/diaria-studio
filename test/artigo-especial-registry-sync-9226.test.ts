@@ -42,7 +42,13 @@ describe("#9226 — registros de Artigo Especial gateado em sincronia", () => {
 
   it("todo artigo gateado é roteado ao Worker pela regra efetiva do run_worker_first", () => {
     const list = runWorkerFirstPaths();
-    assert.ok(gatedArticlePaths().length >= 2 * GATED_ARTICLES.length);
+    // Protege contra lista vazia (o loop abaixo passaria sem verificar nada) e
+    // contra `gatedArticlePaths()` deixar de gerar as 2 rotas por artigo.
+    assert.ok(GATED_ARTICLES.length > 0, "esperava ao menos 1 artigo gateado");
+    assert.deepEqual(
+      gatedArticlePaths().sort(),
+      GATED_ARTICLES.flatMap((a) => [`/${a.year}/${a.slug}/`, `/${a.year}/${a.slug}/index.html`]).sort(),
+    );
     for (const p of gatedArticlePaths()) {
       assert.equal(runsWorkerFirst(p, list), true, `${p} serviria o asset sem passar pelo gate`);
     }

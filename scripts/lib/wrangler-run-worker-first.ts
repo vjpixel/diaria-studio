@@ -6,10 +6,10 @@
  * (https://developers.cloudflare.com/workers/static-assets/binding/):
  * `*` casa em profundidade (inclusive `/`), `!` é exceção, negativo vence
  * positivo, o Worker roda primeiro quando um positivo casa e nenhum negativo
- * casa. Além disso o wrangler (medido na 4.128.0) RECUSA o deploy com
- * "rule '/*' makes it redundant" quando um padrão da lista é coberto por
- * outro padrão do mesmo sinal: `redundantPatterns` replica esse erro para o CI
- * pegá-lo antes do deploy automático.
+ * casa. Além disso o wrangler RECUSA o deploy com "rule '/*' makes it
+ * redundant" e "rule is a duplicate": `redundantPatterns` e `duplicatePatterns`
+ * replicam esses erros (fonte da regra no doc de `redundantPatterns`) para o
+ * CI pegá-los antes do deploy automático.
  */
 
 export function globToRegExp(glob: string): RegExp {
@@ -33,18 +33,32 @@ export function runsWorkerFirst(pathname: string, list: string[]): boolean {
 }
 
 /**
- * Padrões que outro padrão do MESMO sinal já cobre (o wrangler rejeita).
- * Um padrão P é coberto por Q (Q != P) quando o glob de Q casa o texto de P,
- * lido com `*` como caractere comum (qualquer `*` de Q absorve o de P).
+ * Regras que o wrangler recusa na validação de `run_worker_first`, replicando
+ * `validateStaticRoutingRules` (workers-shared/utils/configuration/
+ * parseStaticRouting.ts; lido em wrangler 4.128.0, `node_modules/wrangler/
+ * wrangler-dist/cli.js`, e o package declara `^4.126.0`): para cada regra que
+ * TERMINA em `*`, qualquer outra regra que comece com o prefixo dela (sem o
+ * `*` final) é redundante; regra repetida é duplicata. A validação roda em
+ * dois grupos separados: positivas (`/...`) e negativas (`!/...`, comparadas
+ * com o `!`). Regra sem `*` final nunca torna outra redundante, então
+ * `["/*", "!/*.jpg", "!/img/*.jpg"]` é aceito.
  */
 export function redundantPatterns(list: string[]): Array<{ pattern: string; coveredBy: string }> {
   const out: Array<{ pattern: string; coveredBy: string }> = [];
-  for (const sign of [false, true]) {
-    const group = list.filter((p) => p.startsWith("!") === sign).map((p) => (sign ? p.slice(1) : p));
-    group.forEach((p, i) => {
-      const by = group.find((q, j) => j !== i && q !== p && globToRegExp(q).test(p));
-      if (by !== undefined) out.push({ pattern: sign ? `!${p}` : p, coveredBy: sign ? `!${by}` : by });
-    });
+  for (const negative of [false, true]) {
+    const group = list.filter((p) => p.startsWith("!") === negative);
+    for (const rule of group) {
+      if (!rule.endsWith("*")) continue;
+      const prefix = rule.slice(0, -1);
+      for (const other of group) {
+        if (other !== rule && other.startsWith(prefix)) out.push({ pattern: other, coveredBy: rule });
+      }
+    }
   }
   return out;
+}
+
+/** Regras repetidas na lista (o wrangler recusa: "rule is a duplicate"). */
+export function duplicatePatterns(list: string[]): string[] {
+  return [...new Set(list.filter((p, i) => list.indexOf(p) !== i))];
 }

@@ -72,9 +72,12 @@ binding = "ASSETS"
 # Extensão de asset nova em `public/` precisa de um `!/*.ext` aqui: o teste
 # `artigos-run-worker-first-html-15967` falha se esquecer.
 # NÃO listar os caminhos dos artigos gateados: o `/*` já os cobre e o wrangler
-# (4.128.0) RECUSA o deploy com "rule '/*' makes it redundant" (#15967, deploy
-# do master quebrado em 21/12/2026). O guard #9226 confere que cada caminho de
-# `gatedArticlePaths()` casa a regra efetiva, sem exigir literal.
+# RECUSA o deploy com "rule '/*' makes it redundant" (#15967, deploy do master
+# quebrado em 21/12/2026); fonte: `validateStaticRoutingRules` em
+# workers-shared/utils/configuration/parseStaticRouting.ts do wrangler (regra
+# terminada em `*` torna redundante outra com o mesmo prefixo; regra repetida
+# também é recusada), replicada em `scripts/lib/wrangler-run-worker-first.ts`.
+# O guard #9226 confere que cada caminho de `gatedArticlePaths()` casa a regra efetiva, sem exigir literal.
 run_worker_first = [
   "/*",
   "!/*.jpg",

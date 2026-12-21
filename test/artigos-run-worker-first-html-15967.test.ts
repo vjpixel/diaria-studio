@@ -6,7 +6,9 @@
  * O avaliador abaixo segue a documentação oficial do Cloudflare Workers Static
  * Assets (https://developers.cloudflare.com/workers/static-assets/binding/):
  * `*` casa em profundidade, `!` é exceção, negativo vence positivo, o Worker
- * roda primeiro quando um positivo casa e nenhum negativo casa.
+ * roda primeiro quando um positivo casa e nenhum negativo casa. A recusa de
+ * regra redundante/duplicada replica `validateStaticRoutingRules` do wrangler
+ * (ver `scripts/lib/wrangler-run-worker-first.ts`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +17,7 @@ import { join, relative, resolve, sep } from "node:path";
 
 import { gatedArticlePaths } from "../workers/artigos/src/gated-articles.ts";
 import {
+  duplicatePatterns,
   parseRunWorkerFirst,
   redundantPatterns,
   runsWorkerFirst,
@@ -79,6 +82,11 @@ describe("#15967 workers/artigos: run_worker_first só nas rotas de página HTML
     assert.deepEqual(redundantPatterns(list), []);
   });
 
+  it("nenhuma regra repetida: o wrangler recusa ('rule is a duplicate')", () => {
+    assert.deepEqual(duplicatePatterns(list), []);
+    assert.deepEqual(duplicatePatterns(["/*", "!/*.jpg", "!/*.jpg"]), ["!/*.jpg"]);
+  });
+
   it("o detector pega a falha real do deploy do master (literal sob o `/*`)", () => {
     const quebrada = [...list, "/2026/o-agente/", "/2026/o-agente/index.html"];
     assert.deepEqual(
@@ -88,8 +96,16 @@ describe("#15967 workers/artigos: run_worker_first só nas rotas de página HTML
     assert.ok(redundantPatterns(quebrada).every((r) => r.coveredBy === "/*"));
     // exceções distintas entre si não se cobrem
     assert.deepEqual(redundantPatterns(["/*", "!/*.jpg", "!/*.json"]), []);
-    // negativo coberto por outro negativo também é redundante
-    assert.equal(redundantPatterns(["/*", "!/*.jpg", "!/img/*.jpg"]).length, 1);
+    // como o wrangler: só regra terminada em `*` torna outra redundante, então
+    // negativo com `*` no meio (`!/*.jpg` vs `!/img/*.jpg`) é aceito
+    assert.deepEqual(redundantPatterns(["/*", "!/*.jpg", "!/img/*.jpg"]), []);
+    // negativo terminado em `*` cobre outro negativo com o mesmo prefixo
+    assert.deepEqual(
+      redundantPatterns(["/*", "!/img/*", "!/img/a.jpg"]).map((r) => r.pattern),
+      ["!/img/a.jpg"],
+    );
+    // positivo não cobre negativo (grupos separados)
+    assert.deepEqual(redundantPatterns(["/*", "!/*.jpg"]), []);
   });
 
   it("capa de artigo gateado (asset) não passa pelo Worker", () => {
