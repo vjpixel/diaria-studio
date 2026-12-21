@@ -333,3 +333,29 @@ describe("#16024 — scripts/apoiador-tokens.ts grava o token de conteúdo", () 
     assert.equal(patches, 0);
   });
 });
+
+describe("#16046 — POST de preferências com o KV de nível fora do ar", () => {
+  it("responde 503 e não grava nada (nem opt-out da diária)", async () => {
+    const f = await fixture();
+    (f.env as unknown as { ARTIGOS_APOIO_NIVEL: unknown }).ARTIGOS_APOIO_NIVEL = {
+      async get() {
+        throw new Error("KV de nível fora");
+      },
+    };
+    const res = await postPref(await escrita(), f.env);
+    assert.equal(res.status, 503);
+    assert.doesNotMatch(await res.text(), /Escolhas salvas/);
+    assert.deepEqual(f.puts, []);
+  });
+
+  it("o GET com o mesmo KV fora segue abrindo a página (degradação certa)", async () => {
+    const f = await fixture();
+    (f.env as unknown as { ARTIGOS_APOIO_NIVEL: unknown }).ARTIGOS_APOIO_NIVEL = {
+      async get() {
+        throw new Error("KV de nível fora");
+      },
+    };
+    const res = await handleGet(new Request(url(await escrita())), f.env, () => AGORA);
+    assert.equal(res.status, 200);
+  });
+});

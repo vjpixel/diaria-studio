@@ -126,6 +126,8 @@ type Resolved =
       /** Token que vai nos links do arquivo; `null` = sem token de leitura conhecido. */
       tokenConteudo: string | null;
       nivel: ApoioNivel | null;
+      /** A leitura do nível lançou (#16046): `nivel` é `null` por falha, não por ausência. */
+      nivelIndisponivel: boolean;
     }
   | { ok: false; response: Response };
 
@@ -159,12 +161,14 @@ async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
     return { ok: false, response: html(renderApoiadorErroPage(e.msg), e.status) };
   }
   let nivel: ApoioNivel | null = null;
+  let nivelIndisponivel = false;
   try {
     nivel = (await verifyApoioLevelViaKv(env.ARTIGOS_APOIO_NIVEL, identity.email)).level;
   } catch (e) {
     // Nível ilegível = "não encontrei": a página abre só com as escolhas de
     // e-mail e nunca mostra bônus que não conseguiu confirmar.
     console.error(`[apoiador] falha lendo o nível: ${e instanceof Error ? e.message : e}`);
+    nivelIndisponivel = true;
   }
   const token = (raw as string).trim().toLowerCase();
   const escrita = podeEscreverPreferencias(identity.origem);
@@ -176,6 +180,7 @@ async function resolveRequest(request: Request, env: Env): Promise<Resolved> {
     escrita,
     tokenConteudo: await lerTokenConteudo(env, identity.email, token, escrita),
     nivel,
+    nivelIndisponivel,
   };
 }
 
@@ -257,6 +262,10 @@ export async function handlePost(
   const resolved = await resolveRequest(request, env);
   if (!resolved.ok) return resolved.response;
   if (!resolved.escrita) return somenteLeitura();
+  // #16046: sem o nível, `kindsFor` serviria só a diária e os opt-outs das
+  // outras caixas seriam descartados com "Escolhas salvas". No GET degradar é
+  // certo; no POST, recusar sem gravar nada.
+  if (resolved.nivelIndisponivel) return html(renderApoiadorErroPage(MSG_INDISPONIVEL), 503);
 
   const naoRecebi = () =>
     html(renderApoiadorErroPage("Não recebi o formulário. Volte e clique em Salvar escolhas."), 400);
@@ -339,7 +348,8 @@ export async function handleVotar(
       nivel: resolved.nivel,
       token: resolved.token,
       tokenConteudo: resolved.tokenConteudo,
-      optouts: await readOptouts(env, resolved.email),
+      // O voto já está gravado: releitura que falha não vira erro (#16047).
+      optouts: await readOptouts(env, resolved.email).catch(() => []),
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
       votacao: resultado.votacao,

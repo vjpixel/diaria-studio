@@ -148,6 +148,10 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
       assert.equal(await runPublishManualDeBolsoKit(argv, deps(tmp, ["apoiador_conteudo_token"], out)), 0);
       assert.ok(out.content.includes(`manual-de-bolso/2612?t=${CONTEUDO_OU_GATE_MERGE_TAG}`), out.content);
       assert.match(out.logs.join("\n"), /token de conteúdo/);
+      // #16045: o rodapé de preferências sai junto com o link do gate reescrito.
+      assert.ok(out.content.includes("diaria-apoio-pref-footer"), "rodapé presente");
+      assert.ok(out.content.includes("Seus benefícios e preferências de e-mail"));
+      assert.equal(out.content.split("diaria-apoio-pref-footer").length - 1 >= 1, true);
     });
 
     it("recusa (exit 2) o --push sem o campo apoiador_conteudo_token no Kit, antes de criar o broadcast", async () => {
@@ -487,6 +491,40 @@ describe("#15950 resíduo — voto do tema na página", () => {
     const r = await votar(await tokenOf(CONSELHO), [["ciclo", "2701"], ["opcao", "1"]], f.env);
     assert.equal(r.status, 503);
     assert.doesNotMatch(r.body, /Voto registrado/);
+  });
+
+  it("#16047: put ok e releitura (list) que lança: responde voto registrado, não 503", async () => {
+    const f = await worker();
+    f.poll.listDown = true;
+    const r = await votar(await tokenOf(CONSELHO), [["ciclo", "2701"], ["opcao", "2"]], f.env);
+    assert.equal(r.status, 200);
+    assert.match(r.body, /Voto registrado/);
+    assert.doesNotMatch(r.body, /Não consegui registrar/);
+    assert.match(r.body, /value="2" checked/);
+    assert.deepEqual(f.poll.puts, [voteKey("2701", CONSELHO)]);
+  });
+
+  it("#16047: put ok e get de um voto alheio que lança: também é sucesso", async () => {
+    const f = await worker();
+    const base = f.poll;
+    let gravou = false;
+    (f.env as unknown as { POLL: unknown }).POLL = {
+      get: async (k: string) => {
+        if (gravou && k.startsWith("vote:") && k !== voteKey("2701", CONSELHO)) throw new Error("KV 500");
+        return base.get(k);
+      },
+      list: async (o: { prefix?: string }) => {
+        const r = await base.list(o);
+        return { ...r, keys: [...r.keys, { name: voteKey("2701", "alheio@x.com") }] };
+      },
+      put: async (k: string, v: string) => {
+        gravou = true;
+        return base.put(k, v);
+      },
+    };
+    const r = await votar(await tokenOf(CONSELHO), [["ciclo", "2701"], ["opcao", "1"]], f.env);
+    assert.equal(r.status, 200);
+    assert.match(r.body, /Voto registrado/);
   });
 });
 
