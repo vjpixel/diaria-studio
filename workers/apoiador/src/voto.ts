@@ -168,6 +168,15 @@ export async function registrarVoto(
   const voto: VotoRegistrado = { opcao: n, ts: now.toISOString() };
   const chave = voteKey(ciclo, email);
   await kv.put(chave, JSON.stringify(voto));
-  const votos = sobreporVotoProprio(await listVotos(kv, ciclo), chave, voto);
+  // #16047: o voto já está na urna. Se a releitura para montar a visão lançar,
+  // a resposta continua sendo "voto registrado", só com o voto próprio (sem a
+  // parcial dos outros), e nunca o erro de quem não conseguiu gravar.
+  let listados: Awaited<ReturnType<typeof listVotos>> = [];
+  try {
+    listados = await listVotos(kv, ciclo);
+  } catch (e) {
+    console.error(`[apoiador] voto gravado, mas a releitura falhou: ${e instanceof Error ? e.message : e}`);
+  }
+  const votos = sobreporVotoProprio(listados, chave, voto);
   return { ok: true, votacao: visao(ciclo, ballot, votos, n) };
 }

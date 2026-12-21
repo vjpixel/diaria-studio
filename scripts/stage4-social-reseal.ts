@@ -332,22 +332,28 @@ export function runSeal(editionDir: string, opts: SealOptions, deps: ResealDeps)
   // #16033: seção mantida idêntica pelo humanizador não tem prova, e o registro da
   // pendência recusa (`nothing_to_record`). Com `--unproven-ok` e `--sections`, o
   // `--write` aceita essas seções e grava a pendência da Clarice nelas.
-  let clariceUnprovenSections: string[] = [];
+  // #16056: só vale para as seções que o verify marcou como mantidas idênticas
+  // (`untouched_targets`, pré = pós). Seção do `--sections` sem registro do
+  // humanizador não entra: continua barrada pelo `--write`.
+  const verifyState = readVerifyState(editionDir, deps);
+  const keptIdentical =
+    verifyState?.verdict === "untouched" ? unproven.filter((s) => verifyState.untouched_targets.includes(s)) : [];
   if (
     c.code !== 0 &&
     opts.claricePending !== undefined &&
     bypass &&
     opts.sections.length > 0 &&
+    keptIdentical.length > 0 &&
     out(c).includes("nothing_to_record")
   ) {
-    clariceUnprovenSections = opts.sections.filter((s) => !unproven.includes(s));
+    // segue: `keptIdentical` já está em `unproven`, que vai para o `--write`.
   } else if (c.code !== 0) {
     const noop = opts.claricePending === undefined && !opts.clariceNoSuggestions && out(c).includes("noop_without_note");
     return { steps, warnings, ...(noop ? { hint: CLARICE_NOOP_HINT } : {}), exit: 2 };
   }
 
   const writeArgs = ["--write", "--bypass-reason", opts.reason];
-  const unprovenAll = [...unproven, ...clariceUnprovenSections];
+  const unprovenAll = unproven;
   if (unprovenAll.length && bypass) {
     writeArgs.push("--unproven-ok", bypass, "--unproven-ok-section", unprovenAll.join(","));
     // #16033: Clarice fora do ar + seção aceita sem prova → pendência no rastro.

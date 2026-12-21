@@ -399,6 +399,11 @@ export const APOIO_PREF_PAGE_PATH = "/preferencias";
  *  tem o custom field preenchido (`apoio-preferencias-tokens.ts`). */
 export const KIT_PREF_TOKEN_MERGE_TAG = `{{ subscriber.${KIT_PREF_TOKEN_FIELD} }}`;
 
+/** Marcador do bloco do rodapé (#16045). A detecção de "rodapé já presente"
+ *  olha este comentário, nunca uma merge tag: outros trechos do e-mail (os
+ *  links do gate) carregam `subscriber.*_token` sem ser o rodapé. */
+export const APOIO_PREF_FOOTER_MARKER = "<!-- diaria-apoio-pref-footer -->";
+
 /**
  * Pure: o parágrafo do rodapé com o link da página, dentro de um `{% if %}`
  * Liquid. O gate do piloto no e-mail é o próprio custom field: quem não está
@@ -408,6 +413,14 @@ export const KIT_PREF_TOKEN_MERGE_TAG = `{{ subscriber.${KIT_PREF_TOKEN_FIELD} }
  * token único de todos os níveis e mantém esse bloco antigo como fallback.
  */
 export function buildApoioPrefFooterHtml(paginaApoiador = false): string {
+  // O marcador entra logo depois do 1º `{% if %}`: o bloco continua começando
+  // pelo Liquid e o comentário só existe para quem o vê (o if é por pessoa).
+  const block = buildApoioPrefFooterBlock(paginaApoiador);
+  const at = block.indexOf("%}") + 2;
+  return `${block.slice(0, at)}${APOIO_PREF_FOOTER_MARKER}${block.slice(at)}`;
+}
+
+function buildApoioPrefFooterBlock(paginaApoiador: boolean): string {
   if (paginaApoiador) {
     // Um único ramo por destinatário. Sem o campo novo, conserva o link antigo;
     // sem nenhum campo, não emite URL vazia. Não usa o voto_token encaminhável.
@@ -453,7 +466,7 @@ export function appendApoioPrefFooter(
   config: Pick<ApoioPreferenciasConfig, "enabled" | "paginaApoiador">,
 ): { html: string; placement: ApoioPrefFooterPlacement } {
   if (!config.enabled) return { html, placement: "skipped" };
-  if (html.includes(`subscriber.${KIT_PREF_TOKEN_FIELD}`) || html.includes(`subscriber.${APOIADOR_TOKEN_KIT_FIELD}`)) return { html, placement: "skipped" };
+  if (html.includes(APOIO_PREF_FOOTER_MARKER)) return { html, placement: "skipped" };
   const block = buildApoioPrefFooterHtml(config.paginaApoiador);
   const lastTable = html.lastIndexOf("</table>");
   const innerTable = lastTable > 0 ? html.lastIndexOf("</table>", lastTable - 1) : -1;

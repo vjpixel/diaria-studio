@@ -849,3 +849,74 @@ describe("planPushMutations (#11225)", () => {
     assert.deepEqual(plan.entries.map((e) => e.email), ["add@x.com", "rm@x.com"]);
   });
 });
+
+describe("override vencido de quem está fora do apoia.se (#16044)", () => {
+  const sub = (email: string, apoioNivel: string): ApoioSubscriberSnapshot => ({ subscriptionId: `id-${email}`, email, apoioNivel });
+  const expiredEntry = {
+    email: "cortesia@example.com",
+    nivel: "mantenedor" as const,
+    motivo: "30 dias de cortesia",
+    desde: "2026-12-20",
+    ate: "2027-01-19",
+  };
+  const noDesired = () => resolveDesiredApoioLevels([], [], NO_HISTORY_MONTH, []);
+
+  it("regressão: sem o parâmetro, o vencido some de desired e o nível fica no Kit (o bug)", () => {
+    const diff = diffApoioTags(noDesired(), [sub("cortesia@example.com", "mantenedor")]);
+    assert.deepEqual(diff.toRemove, []);
+  });
+
+  it("override sintético vencido + Kit ainda com o nível → toRemove", () => {
+    const diff = diffApoioTags(noDesired(), [sub("cortesia@example.com", "mantenedor")], [expiredEntry]);
+    assert.equal(diff.toRemove.length, 1);
+    assert.equal(diff.toRemove[0].email, "cortesia@example.com");
+    assert.equal(diff.toRemove[0].fromLevel, "mantenedor");
+    assert.equal(diff.toRemove[0].toLevel, null);
+    assert.equal(diff.toRemove[0].subscriptionId, "id-cortesia@example.com");
+    assert.deepEqual(diff.toApply, []);
+  });
+
+  it("entra no plano do push (remoção aplicada) e no diff do alarme", () => {
+    const current = [sub("cortesia@example.com", "mantenedor")];
+    const diff = diffApoioTags(noDesired(), current, [expiredEntry]);
+    const plan = planPushMutations(diff, { blastRadiusBlocked: false, removalsBlocked: false });
+    assert.deepEqual(plan.entries.map((e) => e.toLevel), [null]);
+    const { input } = computeAlarmDiffInput({
+      desired: noDesired(), current, pastSnapshots: [], currentMonth: NO_HISTORY_MONTH, dataError: null, expiredOverrides: [expiredEntry],
+    });
+    assert.deepEqual(input.toRemove.map((e) => e.email), ["cortesia@example.com"]);
+  });
+
+  it("NÃO remove: vencido, mas contato ativo do apoia.se com nível", () => {
+    const c = contact("c1", ["cortesia@example.com"], { label: "apoiando", monthlyValue: 30, matchedEmail: "cortesia@example.com" });
+    const desired = resolveDesiredApoioLevels([c], [], NO_HISTORY_MONTH, []);
+    const diff = diffApoioTags(desired, [sub("cortesia@example.com", "mantenedor")], [expiredEntry]);
+    assert.ok(!diff.toRemove.some((e) => e.email === "cortesia@example.com"));
+  });
+
+  it("NÃO remove: vencido, mas contato do apoia.se sem_dados (nível desconhecido)", () => {
+    const c = contact("c1", ["cortesia@example.com"], { label: "sem_dados" });
+    const desired = resolveDesiredApoioLevels([c], [], NO_HISTORY_MONTH, []);
+    const diff = diffApoioTags(desired, [sub("cortesia@example.com", "mantenedor")], [expiredEntry]);
+    assert.deepEqual(diff.toRemove, []);
+  });
+
+  it("NÃO remove: outro override vigente do mesmo e-mail", () => {
+    const desired = resolveDesiredApoioLevels([], [], NO_HISTORY_MONTH, [{ ...expiredEntry, nivel: "apoiador", ate: "2027-06-30" }]);
+    const diff = diffApoioTags(desired, [sub("cortesia@example.com", "mantenedor")], [expiredEntry]);
+    assert.deepEqual(diff.toRemove, []);
+    assert.equal(diff.toApply.length, 1);
+    assert.equal(diff.toApply[0].toLevel, "apoiador");
+  });
+
+  it("NÃO remove: Kit já limpo, com outro nível (posto por outra via) ou assinante ausente", () => {
+    assert.deepEqual(diffApoioTags(noDesired(), [sub("cortesia@example.com", "")], [expiredEntry]).toRemove, []);
+    assert.deepEqual(diffApoioTags(noDesired(), [sub("cortesia@example.com", "amigo")], [expiredEntry]).toRemove, []);
+    assert.deepEqual(diffApoioTags(noDesired(), [], [expiredEntry]).toRemove, []);
+  });
+
+  it("e-mail vencido duplicado gera uma remoção só", () => {
+    const diff = diffApoioTags(noDesired(), [sub("cortesia@example.com", "mantenedor")], [expiredEntry, expiredEntry]);
+    assert.equal(diff.toRemove.length, 1);
+  });
+});

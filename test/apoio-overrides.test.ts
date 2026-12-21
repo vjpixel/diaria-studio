@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   loadApoioOverrides,
+  loadApoioOverridesDetailed,
   applyApoioOverrides,
   DEFAULT_APOIO_OVERRIDES_PATH,
   todayBrtIso,
@@ -177,6 +178,37 @@ describe("loadApoioOverrides: expiração `ate` (#16018)", () => {
   it("ate null equivale a ausente (sem prazo)", () => {
     const { result } = withOverrides([{ ...entry, ate: null }], new Date("2030-01-01T12:00:00Z"));
     assert.equal(result.length, 1);
+  });
+});
+
+describe("loadApoioOverridesDetailed: devolve os vencidos para o sync remover (#16044)", () => {
+  const venc = { email: "Cortesia@Example.com", nivel: "mantenedor", motivo: "30 dias de cortesia", desde: "2026-12-20", ate: "2027-01-19" };
+  const fixo = { email: "fixo@example.com", nivel: "patrono", motivo: "", desde: "" };
+
+  it("separa vigentes e vencidos; loadApoioOverrides segue devolvendo só os vigentes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoio-ov-16044-"));
+    const warn = mock.method(console, "warn", () => {});
+    try {
+      mkdirSync(join(dir, "data"), { recursive: true });
+      writeFileSync(join(dir, "data/apoio-overrides.json"), JSON.stringify([venc, fixo]));
+      const now = new Date("2027-01-20T15:00:00Z");
+      const detailed = loadApoioOverridesDetailed(dir, undefined, now);
+      assert.deepEqual(detailed.active.map((o) => o.email), ["fixo@example.com"]);
+      assert.deepEqual(detailed.expired.map((o) => [o.email, o.nivel, o.ate]), [["cortesia@example.com", "mantenedor", "2027-01-19"]]);
+      assert.deepEqual(loadApoioOverrides(dir, undefined, now).map((o) => o.email), ["fixo@example.com"]);
+    } finally {
+      warn.mock.restore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sem arquivo: nada vigente nem vencido", () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoio-ov-16044-"));
+    try {
+      assert.deepEqual(loadApoioOverridesDetailed(dir), { active: [], expired: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -251,6 +251,7 @@ export interface ApoioTagDiffResult {
 export function diffApoioTags(
   desired: DesiredApoioLevel[],
   current: ApoioSubscriberSnapshot[],
+  expiredOverrides: readonly ApoioOverrideEntry[] = [],
 ): ApoioTagDiffResult {
   const currentByEmail = new Map<string, ApoioSubscriberSnapshot>();
   for (const s of current) currentByEmail.set(s.email, s);
@@ -297,6 +298,29 @@ export function diffApoioTags(
         toRemove.push(entry);
       }
     }
+  }
+
+  // #16044: override vencido de quem está fora do apoia.se não tem mais entrada
+  // em `desired`, então o loop acima nunca o enxerga. Remove o nível que o
+  // override pôs no Kit, só quando o e-mail não está em `desired` por outra via
+  // (contato do apoia.se, mesmo `sem_dados`, ou outro override vigente) e o
+  // assinante ainda carrega EXATAMENTE o nível do override (um valor diferente
+  // foi posto por outra via, não é nosso para apagar).
+  const desiredEmails = new Set(desired.flatMap((d) => d.emails));
+  const seenExpired = new Set<string>();
+  for (const o of expiredOverrides) {
+    if (seenExpired.has(o.email) || desiredEmails.has(o.email)) continue;
+    seenExpired.add(o.email);
+    const sub = currentByEmail.get(o.email);
+    if (!sub || sub.apoioNivel !== o.nivel) continue;
+    toRemove.push({
+      contactId: `override-expirado:${o.email}`,
+      contactName: o.motivo || o.email,
+      email: sub.email,
+      subscriptionId: sub.subscriptionId,
+      fromLevel: o.nivel,
+      toLevel: null,
+    });
   }
 
   return { toApply, toRemove, unchanged, skippedUnresolved, notSubscribed };
@@ -490,8 +514,10 @@ export function computeAlarmDiffInput(args: {
   pastSnapshots: readonly ApoioMonthSnapshot[];
   currentMonth: string;
   dataError: string | null;
+  /** Overrides vencidos (#16044): a remoção deles entra no diff do alarme. */
+  expiredOverrides?: readonly ApoioOverrideEntry[];
 }): { diff: ApoioTagDiffResult; input: DiffAlarmInput; guardWarnings: DiffAlarmGuardWarnings } {
-  const diff = diffApoioTags(args.desired, [...args.current]);
+  const diff = diffApoioTags(args.desired, [...args.current], args.expiredOverrides);
   const summarize = (e: ApoioTagDiffEntry) => ({ email: e.email, contactName: e.contactName, fromLevel: e.fromLevel, toLevel: e.toLevel });
   const blast = evaluateBlastRadiusGuard(diff.toRemove.length, args.current, false);
   const partial = shouldBlockRemovals(args.dataError, diff, false, {
