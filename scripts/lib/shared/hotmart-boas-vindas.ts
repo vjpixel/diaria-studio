@@ -17,8 +17,19 @@
  * - Um e-mail por transação: a chave `hotmart:boas-vindas:{transacao}` no KV
  *   `CURSOS_SUBSCRIBERS` marca o envio, e o reenvio do webhook pela Hotmart
  *   encontra a chave e não manda de novo. A chave é gravada depois do envio:
- *   se a Brevo falhar, o worker responde 5xx, a Hotmart reenvia e o e-mail
- *   sai na nova tentativa.
+ *   se a Brevo falhar de forma transitória, o worker responde 5xx, a Hotmart
+ *   reenvia e o e-mail sai na nova tentativa.
+ * - Reserva (#16048): antes do POST grava `hotmart:boas-vindas-enviando:{t}`
+ *   (TTL 60s) e relê para conferir o próprio token; um reenvio que chega com o
+ *   1º envio em curso recebe `em_andamento` (o worker responde 502 e a Hotmart
+ *   tenta de novo, já com a marca gravada). O KV é eventualmente consistente e
+ *   sem compare-and-set: a reserva reduz a janela de duplicado, não a elimina.
+ * - O fetch da Brevo tem timeout (`BREVO_TIMEOUT_MS`). Falha de rede/timeout
+ *   mantém a reserva (a Brevo pode ter aceitado); 5xx/408/429 a soltam.
+ * - 4xx permanente da Brevo (destinatário recusado, key inválida) não vira
+ *   retry: `falha_permanente`, o worker responde 200. `nao_configurado`,
+ *   `sem_email` e `falha_permanente` gravam `hotmart:boas-vindas-pendente:{t}`
+ *   (só motivo e data, sem dado pessoal) para o reenvio manual.
  * - 1ª onda: compra aprovada até 21/12/2026, às 23h59 de Brasília, leva o
  *   texto com os bônus. Depois disso, o texto sem eles.
  * - Conversa individual: entra no texto da 1ª onda até o editor desligar à
@@ -32,6 +43,14 @@
 export const TURMA_PRODUTO_ID = 9237893;
 export const BOAS_VINDAS_KV_PREFIX = "hotmart:boas-vindas:";
 export const BOAS_VINDAS_TTL_SECONDS = 400 * 24 * 60 * 60;
+/** Reserva "enviando" (#16048): gravada antes do POST na Brevo. */
+export const BOAS_VINDAS_RESERVA_PREFIX = "hotmart:boas-vindas-enviando:";
+/** Mínimo que o KV aceita em `expirationTtl`. */
+export const BOAS_VINDAS_RESERVA_TTL_SECONDS = 60;
+/** Transação cujo e-mail não saiu e não vai sair sozinho (#16048), para reenvio manual. */
+export const BOAS_VINDAS_PENDENTE_PREFIX = "hotmart:boas-vindas-pendente:";
+/** Teto da chamada à Brevo; a Hotmart não espera mais que isso pela resposta. */
+export const BREVO_TIMEOUT_MS = 8000;
 /** 21/12/2026 às 23h59min59s em Brasília (UTC-3). */
 export const FIM_BONUS_MS = Date.UTC(2026, 11, 22, 2, 59, 59, 999);
 export const GRUPO_TURMA_URL = "https://chat.whatsapp.com/JtvTzBm6u9d2OktYWVyJwS";
@@ -63,6 +82,8 @@ export type ResultadoBoasVindas =
   | { status: "sem_email" }
   | { status: "ja_enviado" }
   | { status: "nao_configurado" }
+  | { status: "em_andamento" }
+  | { status: "falha_permanente"; motivo: string }
   | { status: "enviado"; onda: 1 | 2; conversa: boolean }
   | { status: "erro"; motivo: string };
 
@@ -179,6 +200,30 @@ export function marcaKey(transacao: string): string {
   return `${BOAS_VINDAS_KV_PREFIX}${transacao}`;
 }
 
+export function reservaKey(transacao: string): string {
+  return `${BOAS_VINDAS_RESERVA_PREFIX}${transacao}`;
+}
+
+export function pendenteKey(transacao: string): string {
+  return `${BOAS_VINDAS_PENDENTE_PREFIX}${transacao}`;
+}
+
+/** Grava a pendência; falha do KV só vai para o log, nunca muda o resultado. */
+async function registrarPendente(kv: KVNamespace | undefined, transacao: string, motivo: string, recebidoMs: number): Promise<void> {
+  if (!kv) return;
+  const registro = { motivo, registrado_em: new Date(recebidoMs).toISOString() };
+  try {
+    await kv.put(pendenteKey(transacao), JSON.stringify(registro), { metadata: registro, expirationTtl: BOAS_VINDAS_TTL_SECONDS });
+  } catch (err) {
+    console.error(`hotmart-boas-vindas: pendência não gravada em ${pendenteKey(transacao)}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** 4xx da Brevo que não melhora com repetição. 408 e 429 são transitórios. */
+function ehFalhaPermanente(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
 /**
  * Manda o e-mail de boas-vindas, se for compra aprovada da turma e ainda não
  * tiver saído para esta transação. `transacao` vem do registro da venda.
@@ -192,16 +237,35 @@ export async function enviarBoasVindas(
 ): Promise<ResultadoBoasVindas> {
   if (!ehCompraDaTurma(payload)) return { status: "fora_do_escopo" };
   const comprador = lerComprador(payload);
-  if (!comprador) return { status: "sem_email" };
   const kv = env.CURSOS_SUBSCRIBERS;
-  if (!kv || !env.BREVO_API_KEY) return { status: "nao_configurado" };
+  if (!comprador) {
+    await registrarPendente(kv, transacao, "sem_email", recebidoMs);
+    return { status: "sem_email" };
+  }
+  if (!kv || !env.BREVO_API_KEY) {
+    await registrarPendente(kv, transacao, "nao_configurado", recebidoMs);
+    return { status: "nao_configurado" };
+  }
 
   const key = marcaKey(transacao);
+  const rKey = reservaKey(transacao);
+  const token = crypto.randomUUID();
   try {
     if ((await kv.get(key)) !== null) return { status: "ja_enviado" };
+    if ((await kv.get(rKey)) !== null) return { status: "em_andamento" };
+    await kv.put(rKey, token, { expirationTtl: BOAS_VINDAS_RESERVA_TTL_SECONDS });
+    // Relê: se outra execução reservou no meio, vale o último a gravar.
+    if ((await kv.get(rKey)) !== token) return { status: "em_andamento" };
   } catch (err) {
-    return { status: "erro", motivo: `kv_get: ${err instanceof Error ? err.message : String(err)}` };
+    return { status: "erro", motivo: `kv_reserva: ${err instanceof Error ? err.message : String(err)}` };
   }
+  const soltarReserva = async () => {
+    try {
+      await kv.delete(rKey);
+    } catch {
+      // expira sozinha em 60s
+    }
+  };
 
   const compraMs = horaDaCompra(payload, recebidoMs);
   const onda = ondaDaCompra(compraMs);
@@ -216,6 +280,7 @@ export async function enviarBoasVindas(
     res = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: { "api-key": env.BREVO_API_KEY, "Content-Type": "application/json", Accept: "application/json" },
+      signal: AbortSignal.timeout(BREVO_TIMEOUT_MS),
       body: JSON.stringify({
         sender: remetente,
         replyTo: { email: REMETENTE_PADRAO.email, name: REMETENTE_PADRAO.name },
@@ -227,9 +292,19 @@ export async function enviarBoasVindas(
       }),
     });
   } catch (err) {
+    // Resposta perdida ou timeout: a Brevo pode ter aceitado. A reserva fica
+    // até expirar, para o reenvio imediato da Hotmart não duplicar.
     return { status: "erro", motivo: `brevo_rede: ${err instanceof Error ? err.message : String(err)}` };
   }
-  if (!res.ok) return { status: "erro", motivo: `brevo_${res.status}` };
+  if (!res.ok) {
+    await soltarReserva();
+    const motivo = `brevo_${res.status}`;
+    if (ehFalhaPermanente(res.status)) {
+      await registrarPendente(kv, transacao, motivo, recebidoMs);
+      return { status: "falha_permanente", motivo };
+    }
+    return { status: "erro", motivo };
+  }
 
   const marca: Marca = { onda, conversa, enviado_em: new Date(recebidoMs).toISOString() };
   try {
