@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { fakeGhEnv, writeFakeGh, FAKE_GH_SKIP_WIN32 } from "./_helpers/fake-gh.ts";
 
@@ -92,5 +92,29 @@ it("ci_green_retratado repetido segue no-op idempotente com exit 0 (#16089)", { 
   assert.equal(call("ci_green_retratado").status, 0);
   const r = call("ci_green_retratado");
   assert.equal(r.status, 0, String(r.stderr));
+  assert.equal(plan().issues[0].timeline.ci_green_retractions.length, 1);
+}));
+
+function setPlan(log: string, issues: object[]) {
+  writeFileSync(join(dirname(log), "data/overnight/261220/plan.json"), JSON.stringify({ session_id: "test", issues }));
+}
+it("lote misto com unidade ausente: exit 1, plano intocado e a unidade faltante nomeada (#16095)", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan, log) => {
+  setPlan(log, [{ number: 1, timeline: { ci_green: old } }, { number: 2, timeline: {} }]);
+  const before = JSON.stringify(plan());
+  const r = call("ci_green_retratado", { issues: [1, 2] });
+  assert.equal(r.status, 1, String(r.stderr));
+  assert.match(String(r.stderr), /#2/);
+  assert.doesNotMatch(String(r.stderr), /#1\b/);
+  assert.equal(JSON.stringify(plan()), before);
+  assert.equal(existsSync(log), false);
+}));
+it("lote em que parte já foi retratada antes e o resto agora: exit 0 (#16095)", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan, log) => {
+  setPlan(log, [
+    { number: 1, timeline: { ci_green_retratado: old, ci_green_retractions: [{ timestamp: old, retracted_at: old }] } },
+    { number: 2, timeline: { ci_green: old } },
+  ]);
+  const r = call("ci_green_retratado", { issues: [1, 2] });
+  assert.equal(r.status, 0, String(r.stderr));
+  assert.equal(plan().issues[1].timeline.ci_green, undefined);
   assert.equal(plan().issues[0].timeline.ci_green_retractions.length, 1);
 }));
