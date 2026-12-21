@@ -80,6 +80,8 @@ export interface ApoiosDiffAlarmState {
   lastAlarmedFingerprint: string | null;
   /** ISO — só pra REPORTAR ("desde X"), não participa da idempotência. */
   lastCheckedAt: string | null;
+  /** Última contagem aceita; ausente em estados anteriores ao #16081. */
+  lastKitSubscriberCount?: number;
 }
 
 export function emptyApoiosDiffAlarmState(): ApoiosDiffAlarmState {

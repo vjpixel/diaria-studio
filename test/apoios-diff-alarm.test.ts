@@ -25,7 +25,7 @@ import {
   type DiffAlarmInput,
 } from "../scripts/lib/apoios-diff-alarm.ts";
 import { diffApoioTags } from "../scripts/lib/apoio-nivel-sync.ts";
-import { loadState, saveState, toAlarmFinding, toNotSubscribedFinding } from "../scripts/apoios-diff-alarm.ts";
+import { fetchValidatedKitState, loadState, saveState, toAlarmFinding, toNotSubscribedFinding } from "../scripts/apoios-diff-alarm.ts";
 
 const EMPTY: DiffAlarmInput = { toApply: [], toRemove: [] };
 
@@ -303,5 +303,44 @@ describe("apoiador pago sem assinante ativo (#16067 item 2)", () => {
     const ok = [{ email: "fulana@x.com", subscriptionId: "s1", apoioNivel: "" }];
     const diff = diffApoioTags([desired[0]], ok);
     assert.deepEqual(summarizeNotSubscribed(diff.notSubscribed), []);
+  });
+});
+
+
+describe("leitura degradada do Kit (#16081)", () => {
+  const subscribers = (count: number) => Array.from({ length: count }, (_, i) => ({
+    email: `s${i}@example.com`, subscriptionId: String(i), apoioNivel: "",
+  }));
+
+  it("fetchCurrentKitState devolvendo [] aborta inclusive sem linha de base", async () => {
+    for (const previous of [undefined, 100]) {
+      await assert.rejects(fetchValidatedKitState(async () => [], previous), /Leitura do Kit suspeita/);
+    }
+  });
+
+  it("queda >30% aborta; queda de 30%, crescimento e primeira leitura são aceitos", async () => {
+    await assert.rejects(fetchValidatedKitState(async () => subscribers(69), 100), /queda acima de 30%/);
+    for (const [count, previous] of [[70, 100], [120, 100], [1, undefined]] as const) {
+      assert.equal((await fetchValidatedKitState(async () => subscribers(count), previous)).length, count);
+    }
+  });
+
+  it("falha preserva contagem e cursor anteriores no disco; próxima leitura usa a mesma referência", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoios-kit-count-"));
+    try {
+      const path = resolve(dir, "state.json");
+      const state = { ...advanceState("pendente", new Date("2026-12-21T09:00:00Z")), lastKitSubscriberCount: 100 };
+      saveState(state, path);
+      assert.deepEqual(loadState(path), state);
+      await assert.rejects(fetchValidatedKitState(async () => [], loadState(path).lastKitSubscriberCount));
+      assert.deepEqual(loadState(path), state);
+      await assert.rejects(fetchValidatedKitState(async () => subscribers(69), loadState(path).lastKitSubscriberCount));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("propaga erro do fetch sem tratá-lo como leitura válida", async () => {
+    await assert.rejects(fetchValidatedKitState(async () => { throw new Error("Kit indisponível"); }, 100), /Kit indisponível/);
   });
 });
