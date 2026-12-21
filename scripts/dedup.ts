@@ -710,17 +710,24 @@ export function dedup(
       // #16030: título não casou (ou só casou fraco): mesmo valor monetário +
       // ≥2 entidades no título+resumo de um item publicado.
       if ((!hit || !hit.match.removable) && art.title && typeof art.summary === "string" && art.summary.trim() && pastArticleSummaries.size > 0) {
-        const fact = findSameFact(
-          `${art.title}. ${art.summary}`,
-          eventEntries.map((e) => {
+        // #16054: só REMOVE dentro da janela curta do sinal (C); mais antigo
+        // (ou de distância desconhecida) só sinaliza. Desdobramento semanas
+        // depois repete o valor do acordo ("recebeu US$ 13 bi da Microsoft").
+        const factText = `${art.title}. ${art.summary}`;
+        const withText = (list: typeof eventEntries) =>
+          list.map((e) => {
             const s = pastArticleSummaries.get(e.title);
             return { title: e.title, text: s ? `${e.title}. ${s}` : undefined };
-          }),
-        );
+          });
+        const isNear = (e: { distanceDays?: number }) =>
+          typeof e.distanceDays === "number" && Number.isFinite(e.distanceDays) &&
+          e.distanceDays >= 0 && e.distanceDays <= STRONG_CONCEPT_MAX_DISTANCE_DAYS;
+        const near = findSameFact(factText, withText(eventEntries.filter(isNear)));
+        const fact = near ?? (hit ? null : findSameFact(factText, withText(eventEntries)));
         if (fact) {
           hit = {
             title: fact.title,
-            match: { signal: "entity_value", shared: [...fact.match.entities, ...fact.match.values], removable: true },
+            match: { signal: "entity_value", shared: [...fact.match.entities, ...fact.match.values], removable: near !== null },
           };
         }
       }
@@ -729,7 +736,7 @@ export function dedup(
         continue;
       }
       const note = hit.match.signal === "entity_value"
-        ? `same-fact (#16030, entidade+valor: ${hit.match.shared.join(", ")}) com artigo de edição anterior "${hit.title}"`
+        ? `same-fact (#16030, entidade+valor: ${hit.match.shared.join(", ")}${hit.match.removable ? "" : "; fora de ≤" + STRONG_CONCEPT_MAX_DISTANCE_DAYS + " dias úteis, só sinaliza #16054"}) com artigo de edição anterior "${hit.title}"`
         : `same-event (#9249, ${hit.match.signal}: ${hit.match.shared.join(", ")}) com artigo de edição anterior "${hit.title}"`;
       // #9293: sinal fraco (A2) só marca — remoção apenas em A1/B/C.
       if (art.flag === "editor_submitted" || !hit.match.removable) {

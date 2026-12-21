@@ -80,9 +80,9 @@ it("#16030: readApprovedTitleSummaries respeita o filtro de URL publicada", () =
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-function runDedup(articles: unknown[], approved: unknown) {
+function runDedup(articles: unknown[], approved: unknown, pastEdition = "261218") {
   const root = mkdtempSync(join(tmpdir(), "dedup-16030-"));
-  const ed = join(root, "editions", "261218", "_internal");
+  const ed = join(root, "editions", pastEdition, "_internal");
   mkdirSync(ed, { recursive: true });
   writeFileSync(join(ed, "01-approved.json"), JSON.stringify(approved));
   const past = join(root, "past.md");
@@ -125,4 +125,22 @@ it("#16030: sem summary do candidato o Pass-1f não muda (compat)", () => {
   const lone = mkdtempSync(join(tmpdir(), "fact-sig-empty-16030-"));
   try { assert.equal(extractPastEditionArticleSummaries(join(lone, "nope"), 3, "261221").size, 0); }
   finally { rmSync(lone, { recursive: true, force: true }); }
+});
+
+// #16054: o sinal entidade+valor só REMOVE na janela curta do sinal (C);
+// desdobramento semanas depois que repete o valor do acordo só é sinalizado.
+it("#16054: desdobramento semanas depois repete o valor: fica no pool, sinalizado", () => {
+  const T_DEAL = "Microsoft investe US$ 13 bilhões na OpenAI";
+  const S_DEAL = "A Microsoft investe US$ 13 bilhões na OpenAI em novo acordo.";
+  const URL_NEW = "https://b.example/openai-lanca-x";
+  const { root, result } = runDedup(
+    [{ url: URL_NEW, title: "OpenAI lança modelo X para empresas", summary: "A OpenAI, que recebeu US$ 13 bilhões da Microsoft, lança o modelo X." }],
+    { radar: [{ url: URL_EN, title: T_DEAL, summary: S_DEAL }] },
+    "261130",
+  );
+  try {
+    assert.deepEqual(result.removed, []);
+    assert.deepEqual(result.kept.map((a: { url: string }) => a.url), [URL_NEW]);
+    assert.match(result.kept[0].event_dedup_flagged, /same-fact \(#16030, entidade\+valor: .*só sinaliza #16054\)/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

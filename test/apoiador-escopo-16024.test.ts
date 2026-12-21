@@ -60,13 +60,13 @@ interface Fixture {
 }
 
 /** KV com o dono já provisionado: os dois tokens, a entrada direta e o legado. */
-async function fixture(opts: { semEntradaDireta?: boolean; desde?: string } = {}): Promise<Fixture> {
+async function fixture(opts: { semEntradaDireta?: boolean; desde?: string; semNivel?: boolean } = {}): Promise<Fixture> {
   const poll = new Map<string, string>();
   const nivel = new Map<string, string>();
   poll.set(apoiadorTokenKvKey(await escrita()), DONO);
   poll.set(apoiadorConteudoKvKey(await conteudo()), DONO);
   if (!opts.semEntradaDireta) poll.set(await apoiadorConteudoPorEmailKvKey(DONO), await conteudo());
-  nivel.set(await apoioLevelKvKey(DONO), "patrono");
+  if (!opts.semNivel) nivel.set(await apoioLevelKvKey(DONO), "patrono");
   if (opts.desde) nivel.set(await apoioDesdeKvKey(DONO), opts.desde);
   const legado = await computeApoioGateToken(SECRET, DONO);
   const puts: string[] = [];
@@ -187,6 +187,18 @@ describe("#16024 — Worker apoiador: token de conteúdo e legado só leem", () 
     assert.doesNotMatch(body, /<h2>Voto do tema do mês<\/h2>/, "sem a seção de voto");
     assert.match(body, /só de leitura/);
     assert.match(body, /rodapé/);
+  });
+  it("#16057: sem nível, o token de conteúdo não promete formulário; o de escrita segue prometendo", async () => {
+    const f = await fixture({ semNivel: true });
+    const leitura = await (await handleGet(new Request(url(await conteudo())), f.env, () => AGORA)).text();
+    assert.match(leitura, /Ainda não encontrei o seu nível/);
+    assert.doesNotMatch(leitura, /escolhas de e-mail abaixo já funcionam/);
+    assert.match(leitura, /use o link do rodapé dos e-mails/);
+    assert.doesNotMatch(leitura, /<form/);
+    const dono = await (await handleGet(new Request(url(await escrita())), f.env, () => AGORA)).text();
+    assert.match(dono, /Ainda não encontrei o seu nível/);
+    assert.match(dono, /escolhas de e-mail abaixo já funcionam/);
+    assert.match(dono, /<form/);
   });
   it("GET com o token de conteúdo não mostra a data de entrada no Núcleo (dado pessoal do dono)", async () => {
     const f = await fixture({ desde: "2026-10-05" });
