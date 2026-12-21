@@ -971,8 +971,12 @@ editor, nesta ordem:
      correção. `wrong-field` (o campo lido não tem o texto do post) é
      leitura do lugar errado, nunca aprovação: siga lendo. `text-differs`
      (#16091: o campo é o post, mas o texto difere do revisado, com o diff
-     no stderr) não é leitura do lugar errado: avise o editor com o diff;
-     colando o texto revisado de novo a leitura passa a `mention`.
+     no stderr) não é leitura do lugar errado. Com `textComplete: false`
+     ("texto completo: não") é colagem parcial em andamento (Dice >= 0,6
+     já basta para sair `text-differs`): siga lendo, sem avisar. Só com o
+     texto completo e `text-differs` estável por 2 leituras seguidas avise
+     o editor, uma vez, com o diff; colando o texto revisado de novo a
+     leitura passa a `mention`.
    - **Diálogo fechado** (CLI `--dom-json` com exit 1 "dialogo do post nao aberto" depois de o
      diálogo já ter sido visto aberto): o editor agendou ou desistiu. Sem
      exit 0 antes disso, a conferência fica para a task do item 7.

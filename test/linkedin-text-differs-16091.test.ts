@@ -104,6 +104,21 @@ function withWeekly(audit: unknown, fn: (weeklyRoot: string, dir: string) => voi
 }
 const differs = (mentionStatus: string) => ({ ok: false, status: "text-differs", mentionStatus, message: "texto publicado difere do revisado" });
 
+describe("colagem parcial no diálogo (#16093)", () => {
+  it("colagem parcial sai com textComplete false (colagem em andamento: seguir lendo)", () => {
+    const parcial = REVISADO.split("\n\n").slice(0, 2).join("\n\n").replace("Dos 21", "De 21");
+    const r = auditFeedPostMention({ sourceText: REVISADO, dom: { text: parcial, anchors: COMPANY }, target: TARGET });
+    assert.equal(r.ok, false);
+    assert.equal(r.textComplete, false);
+  });
+
+  it("texto completo que difere sai text-differs com textComplete true (avisar o editor)", () => {
+    const r = auditFeedPostMention({ sourceText: REVISADO, dom: { text: ANTIGO, anchors: COMPANY }, target: TARGET });
+    assert.equal(r.status, "text-differs");
+    assert.equal(r.textComplete, true);
+  });
+});
+
 describe("trava do #13286 com text-differs (#16091)", () => {
   it("recusa por padrão e aponta --published-direct", () => {
     withWeekly(differs("mention"), (weeklyRoot) => {

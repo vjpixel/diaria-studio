@@ -100,7 +100,7 @@ export function diagnoseRun(expected: Expected, started: Row | null, results: (R
   return [
     `Diagnóstico: sem marcador de início da task (ln-postpublish-started.json) posterior à publicação${late}.${stale}`,
     "Causas prováveis: a task não rodou (app desktop fechado, Neo desligado ou dormindo, task não criada) ou o marcador ainda não replicou para o 300.",
-    "O marcador é a 1ª coisa que a task grava (Passo 0, comando Bash, antes do Chrome): sem ele, a run nem chegou ali. Isso cobre também o prompt de permissão no 1º comando (Bash/escrita) que ninguém aprovou, e a task criada sem o modo de permissão do roteiro.",
+    "O marcador é a 1ª coisa que a task grava (Passo 0, comando Bash, antes do Chrome): sem ele, a run nem chegou ali. Isso cobre, como hipótese ainda não verificada no Neo, também o prompt de permissão no 1º comando (Bash/escrita) que ninguém aprovou, e a task criada sem o modo de permissão do roteiro.",
     `Para separar, no Neo: (1) o app Claude desktop estava aberto e o Neo acordado às ${expected.fireAt}? (2) a ${postPublishTaskId(expected.cycle)} aparece nas tasks agendadas, com a próxima execução no horário certo? (3) o histórico dela mostra uma run parada num pedido de permissão (aprove ou ajuste a task) ou nenhuma run?`,
     "Se a run nunca aconteceu, a conferência é manual (caminho abaixo); para as próximas semanas, abra o app antes do horário da task.",
     where,

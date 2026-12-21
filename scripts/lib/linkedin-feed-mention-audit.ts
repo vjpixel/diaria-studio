@@ -236,6 +236,8 @@ function auditFeedPostMentionCore(input: {
 }): FeedMentionAudit {
   const { sourceText, dom, target } = input;
   const name = target.name;
+  // Limitação deliberada (#16093, nota): texto revisado sem "@{name}" sai `not-needed` antes de qualquer
+  // comparação; a divergência de texto só é detectada quando o texto pede menção (mudar isso alteraria o `ok` de `not-needed`).
   if (!feedPostWantsMention(sourceText, name)) {
     return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
   }
