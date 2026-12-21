@@ -39,8 +39,11 @@ Apresentar ao editor o diff impresso em stderr:
 assinantes reais, sem staging reversível equivalente a rascunho.** Perguntar ao
 editor se aplica. Opções:
 - **Aplicar** → rodar com `--push`.
-- **Não aplicar** → pular para o Passo 5, que ainda atualiza o painel; nada foi
-  escrito no Kit.
+- **Não aplicar** → nenhum `apoio_nivel` é escrito no Kit, mas isso NÃO pula o
+  Passo 4 (tags, allowlists e tokens, #16080): seguir para o Passo 3 (pulado, nada
+  foi gravado), depois o Passo 4 em dry-run, e então o Passo 5, que atualiza o
+  painel. O diff de nível vazio segue o mesmo caminho: "nada a aplicar" não é
+  "Não aplicar", e o Passo 4 roda do mesmo jeito.
 - Guard de blast radius "EXCEDIDO": avisar que ele recusa o `--push` inteiro,
   adições inclusive, e que só `--force-blast-radius` passa. Perguntar se é isso
   mesmo.
@@ -65,11 +68,15 @@ gravado.
 
 ## Passo 4 — projetar tags, allowlists e tokens
 
-Depois da convergência, executar TODAS as projeções abaixo, inclusive quando o
-diff de nível estiver vazio: um apoiador corrigido pode ter nível certo e
-recompensas incompletas. Sem `--push` na invocação da skill, executar todos os
+Ramo próprio, independente do resultado do Passo 2 (#16080): roda depois de
+"Aplicar" (após a convergência do Passo 3), depois de "Não aplicar" e quando o
+diff de nível está vazio. Executar TODAS as projeções abaixo, inclusive nesses
+dois últimos casos: um apoiador corrigido pode ter nível certo e recompensas
+incompletas, e a recusa do blast radius no nível não tem relação com elas. Sem `--push` na invocação da skill, executar todos os
 comandos no default (dry-run). Com `--push` explícito, mostrar primeiro o
-dry-run de cada comando e só então repetir com `--push`, após o gate do Passo 2.
+dry-run de cada comando e só então repetir com `--push`, depois de o editor ver o dry-run (o gate do
+Passo 2 vale para o `apoio_nivel`; aqui o `--push` exige o dry-run mostrado, mesmo
+com "Não aplicar" ou diff vazio no nível).
 Nunca propagar automaticamente `--allow-partial` ou `--force-blast-radius`: cada
 recusa exige mostrar o motivo e confirmação específica, como no Passo 2.
 
@@ -113,6 +120,13 @@ O primeiro preenche `apoio_token` e a entrada reversa do link mágico; o segundo
 `pref_token` e sua entrada reversa. Respeitar `apoio_preferencias.enabled` e
 `piloto_niveis`: campo vazio fora do piloto não é falha a corrigir ampliando o
 público. Não criar campos, alterar config nem usar `--test-send` nesta skill.
+
+`scripts/apoiador-tokens.ts` (`apoiador_token`/`apoiador_conteudo_token`, #15950,
+#16024) NÃO faz parte deste passo: quando a página `apoiador.diar.ia.br` for
+ligada, rodar o dry-run dele junto e decidir a inclusão (nova entrada de comando
+e atualização do teste `test/apoios-sync-projecoes-16068.test.ts`) em issue
+própria, nunca ampliando o passo à mão.
+
 Falha de config, campo ou segredo deve aparecer como pendência; não disparar
 e-mail para validar. Em caso de falha, atualizar o painel no Passo 5 e relatar
 a projeção incompleta, sem anunciar sucesso integral.

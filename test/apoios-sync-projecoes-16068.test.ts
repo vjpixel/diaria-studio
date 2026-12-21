@@ -24,7 +24,7 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
     ]);
     for (const { script } of commands) assert.ok(existsSync(resolve(root, script)), script);
     assert.ok(skill.indexOf("## Passo 3") < skill.indexOf("## Passo 4"));
-    assert.match(projections, /inclusive quando o\ndiff de nível estiver vazio/);
+    assert.match(projections, /inclusive nesses\ndois últimos casos/);
   });
 
   it("mantém dry-run default em todos os comandos e exige gate antes das escritas", () => {
@@ -34,8 +34,7 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
     }
     assert.match(projections, /default \(dry-run\)/);
     assert.match(projections, /mostrar primeiro o\ndry-run de cada comando/);
-    assert.match(projections, /após o gate do Passo 2/);
-    assert.match(skill, /Não aplicar\*\* → pular para o Passo 5/);
+    assert.match(projections, /depois de o editor ver o dry-run/);
     assert.match(projections, /Nunca propagar automaticamente/);
   });
 
@@ -47,5 +46,23 @@ describe("apoios-sync: recompensas completas sem executar integrações (#16068)
     assert.match(projections, /projeção incompleta, sem anunciar sucesso integral/);
     assert.match(skill, /Não imprimir\n  valores de tokens/);
     assert.match(skill, /O alarme diário só detecta diff de nível/);
+  });
+
+  it("Passo 4 é ramo próprio: roda após 'Não aplicar' e com diff de nível vazio (#16080)", () => {
+    const gate = skill.split("## Passo 2 —")[1].split("## Passo 3 —")[0];
+    assert.doesNotMatch(skill, /Não aplicar\*\* → pular para o Passo 5/);
+    assert.match(gate, /Não aplicar\*\* → nenhum `apoio_nivel` é escrito/);
+    assert.match(gate, /NÃO pula o\n  Passo 4/);
+    assert.match(gate, /diff de nível vazio/);
+    assert.match(projections, /Ramo próprio, independente do resultado do Passo 2/);
+    assert.match(projections, /depois de "Não aplicar"/);
+    assert.match(projections, /quando o\ndiff de nível está vazio/);
+  });
+
+  it("registra que apoiador-tokens.ts fica fora do Passo 4 (#16080)", () => {
+    assert.match(projections, /scripts\/apoiador-tokens\.ts/);
+    assert.match(projections, /apoiador_conteudo_token/);
+    assert.match(projections, /NÃO faz parte deste passo/);
+    assert.ok(!commands.some((c) => c.script === "scripts/apoiador-tokens.ts"));
   });
 });
