@@ -1,0 +1,72 @@
+import { it } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { fakeGhEnv, writeFakeGh, FAKE_GH_SKIP_WIN32 } from "./_helpers/fake-gh.ts";
+
+const script = resolve("scripts/log-event.ts");
+const sha = "a".repeat(40);
+const old = "2026-12-20T02:26:11Z";
+function fixture(mode: string, run: (call: (message: string, details?: object) => ReturnType<typeof spawnSync>, plan: () => any, log: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "ci-green-16070-"));
+  try {
+    mkdirSync(join(dir, "bin"));
+    mkdirSync(join(dir, "data/overnight/261220"), { recursive: true });
+    const path = join(dir, "data/overnight/261220/plan.json");
+    writeFileSync(path, JSON.stringify({ session_id: "test", issues: [{ number: 16070, timeline: { ci_green: old } }] }));
+    writeFileSync(join(dir, "platform.config.json"), JSON.stringify({ logging: { path: "events.jsonl" } }));
+    // Real gate CLI, fake GitHub only: validates its exit codes end to end.
+    writeFakeGh(join(dir, "bin"), `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv.includes('headRefOid')) {
+ const p = ${JSON.stringify(join(dir, "reads"))};
+ const n = fs.existsSync(p) ? Number(fs.readFileSync(p, 'utf8')) : 0;
+ fs.writeFileSync(p, String(n+1));
+ console.log(${JSON.stringify(mode)} === 'changed' && n > 0 ? 'b'.repeat(40) : 'a'.repeat(40));
+} else {
+ const mode = ${JSON.stringify(mode)};
+ if (mode === 'error') process.exit(1);
+ console.log(JSON.stringify({mergeable:'MERGEABLE', mergeStateStatus:'CLEAN', commits:[], statusCheckRollup: mode === 'pending' ? [] : [{__typename:'CheckRun', name:'tests', status:'COMPLETED', conclusion:mode === 'fail' ? 'FAILURE' : 'SUCCESS'}]}));
+}
+`);
+    const env = fakeGhEnv(join(dir, "bin"));
+    const call = (message: string, details: object = { issues: [16070], pr: 123 }) => spawnSync(process.execPath,
+      ["--import", import.meta.resolve("tsx"), script, "--edition", "261220", "--agent", "overnight", "--session-id", "test", "--message", message, "--details", JSON.stringify(details)],
+      { cwd: dir, encoding: "utf8", env });
+    run(call, () => JSON.parse(readFileSync(path, "utf8")), join(dir, "events.jsonl"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+for (const mode of ["fail", "pending", "error", "changed"]) {
+  it(`ci_green refuses ${mode} without persisting an event or changing the plan`, { skip: FAKE_GH_SKIP_WIN32 }, () => fixture(mode, (call, plan, log) => {
+    const r = call("ci_green");
+    assert.equal(r.status, 1, String(r.stderr));
+    assert.match(String(r.stderr), /ci_green recusado/);
+    assert.equal(plan().issues[0].timeline.ci_green, old);
+    assert.equal(existsSync(log), false);
+  }));
+}
+it("requires a PR and rejects a stale supplied HEAD", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call) => {
+  assert.equal(call("ci_green", { issues: [16070] }).status, 1);
+  assert.equal(call("ci_green", { issues: [16070], pr: 123, head_sha: "b".repeat(40) }).status, 1);
+}));
+it("retracts in plan.json, keeps history, then records the verified green", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan, log) => {
+  assert.equal(call("ci_green_retratado").status, 0);
+  let tl = plan().issues[0].timeline;
+  assert.equal(tl.ci_green, undefined);
+  assert.equal(tl.ci_green_retratado, old);
+  assert.equal(tl.ci_green_retractions[0].timestamp, old);
+  assert.equal(call("ci_green_retratado").status, 0);
+  assert.equal(plan().issues[0].timeline.ci_green_retractions.length, 1);
+  const r = call("ci_green");
+  assert.equal(r.status, 0, String(r.stderr));
+  tl = plan().issues[0].timeline;
+  assert.ok(Date.parse(tl.ci_green) > Date.parse(old));
+  const first = tl.ci_green;
+  assert.equal(call("ci_green").status, 0);
+  assert.equal(plan().issues[0].timeline.ci_green, first);
+  const events = readFileSync(log, "utf8").trim().split("\n").map(l => JSON.parse(l));
+  assert.equal(events.at(-1).details.head_sha, sha);
+}));
