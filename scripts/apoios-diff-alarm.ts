@@ -57,7 +57,7 @@ import { notifyEditorForOutcomes } from "./lib/editor-notify.ts";
 import { resolveEditorEmail } from "./lib/inbox-stats.ts";
 import { readApoiaSeEnv, defaultCacheDir, competenceMonth } from "./lib/apoia-se.ts";
 import { runApoioReconciliationCycle } from "./lib/apoio-reconciliation-cycle.ts";
-import { loadApoioOverrides } from "./lib/apoio-overrides.ts";
+import { loadApoioOverridesDetailed } from "./lib/apoio-overrides.ts";
 import { buildApoiosData, readPastMonthSnapshots, type MonthSnapshot } from "./lib/apoios-data.ts";
 import {
   resolveDesiredApoioLevels,
@@ -276,9 +276,10 @@ async function main(): Promise<void> {
   }
 
   // #8820: mesmo override do sync, senão o alarme acusaria diff que o sync não aplica.
-  const desired = resolveDesiredApoioLevels(data.contacts, pastSnapshots, currentMonth, loadApoioOverrides(ROOT));
+  const { active: overrides, expired: expiredOverrides } = loadApoioOverridesDetailed(ROOT);
+  const desired = resolveDesiredApoioLevels(data.contacts, pastSnapshots, currentMonth, overrides);
   const current = await fetchCurrentKitState(kitConfig.config);
-  const { input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null });
+  const { input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null, expiredOverrides });
 
   const state = loadState();
   console.log(
