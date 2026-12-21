@@ -22,7 +22,10 @@
  * Saída local (raiz da edição): `04-{destaque}-carousel-{p1,p2,p3,cta}-4x5.jpg`.
  * Com o TikTok ligado (`publishing.social.tiktok.enabled`), também o slide de
  * CTA do TikTok, um por edição (`04-carousel-cta-tiktok-4x5.jpg`, "Assine em
- * diar.ia.br", #14859), fail-soft — ver `lib/tiktok-carousel-cta.ts`.
+ * diar.ia.br", #14859), fail-soft — ver `lib/tiktok-carousel-cta.ts`; e os do
+ * LinkedIn ("Assine em diar.ia.br.") e do Facebook ("O link para assinar está
+ * na legenda deste post."), idem, `04-carousel-cta-{linkedin,facebook}-4x5.jpg`
+ * (#16031, `lib/carousel-cta-variants.ts`).
  * `--force` regenera mesmo se nada mudou, mas preserva exceções do editor
  * em carousel-keep-art.json com aviso explícito. Sem ele a idempotência é POR
  * CONTEÚDO (#6064 item 1): pula quando os 4 arquivos existem E o texto do
@@ -87,6 +90,7 @@ import {
   type RenderTikTokCtaFn,
   type TikTokCtaSlideResult,
 } from "./lib/tiktok-carousel-cta.ts"; // #14859
+import { ensureCarouselCtaVariantSlide, type CarouselCtaVariantResult, type RenderCtaVariantFn } from "./lib/carousel-cta-variants.ts"; // #16031
 import {
   CAROUSEL_SLIDE_SLOTS,
   carouselSlideFilename,
@@ -131,6 +135,12 @@ export interface GenCarouselCardsResult {
    * `main()` pede sempre que `publishing.social.tiktok.enabled` não é false.
    */
   tiktok_cta?: TikTokCtaSlideResult;
+  /**
+   * (#16031) Slides de CTA do LinkedIn e do Facebook ("Assine em diar.ia.br." /
+   * "O link para assinar está na legenda deste post."), um por edição e rede.
+   * AUSENTE quando o chamador não pede (`opts.networkCtas`); o `main()` pede sempre.
+   */
+  network_ctas?: Partial<Record<"linkedin" | "facebook", CarouselCtaVariantResult>>;
 }
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -162,6 +172,8 @@ export async function genCarouselCards(
      * TikTok desligado); o `main()` passa `{}` quando o kill switch está ligado.
      */
     tiktokCta?: { render?: RenderTikTokCtaFn };
+    /** #16031: gera os slides de CTA do LinkedIn e do Facebook. Ausente = não gera (testes). */
+    networkCtas?: { render?: RenderCtaVariantFn };
   } = {},
 ): Promise<GenCarouselCardsResult> {
   const render = opts.render ?? renderCarouselSlides;
@@ -360,6 +372,18 @@ export async function genCarouselCards(
       console.error(`gen-carousel-cards: slide de CTA do TikTok NÃO gerado (${result.tiktok_cta.reason}) — o TikTok vai ser pulado na Etapa 5 (#14859).`);
     }
   }
+  // #16031: CTA do LinkedIn e do Facebook, fail-soft — sem ele a rede cai no
+  // slide padrão (`resolveCarouselImageUrls`, com aviso), nunca deixa de publicar.
+  if (opts.networkCtas) {
+    result.network_ctas = {};
+    for (const network of ["linkedin", "facebook"] as const) {
+      const r = await ensureCarouselCtaVariantSlide(editionDir, network, { force: opts.force, render: opts.networkCtas.render });
+      result.network_ctas[network] = r;
+      if (r.status === "failed") {
+        console.error(`gen-carousel-cards: slide de CTA do ${network} NÃO gerado (${r.reason}) — a rede sai com o slide de CTA padrão (#16031).`);
+      }
+    }
+  }
   return result;
 }
 
@@ -432,6 +456,7 @@ async function main(): Promise<void> {
     force,
     translateUseMelhorCoverTitle: agentUseMelhorCoverTitleTranslator({ rootDir: REPO_ROOT }), // #14720
     ...(tiktokCarouselEnabled(platformConfig) ? { tiktokCta: {} } : {}), // #14859
+    networkCtas: {}, // #16031
   });
   console.log(JSON.stringify(result, null, 2));
 }

@@ -80,7 +80,7 @@ function buildDeps(dir: string, publishedPath: string): RescheduleDeps {
     fbPublish: async (slug, destaque, message, at) => {
       const image = resolve(dir, selectSocialCardImageFile(dir, destaque as "d1"));
       // Mesmo formato da Etapa 5: carrossel quando os slides existem, senão o card.
-      const slides = resolveCarouselImageUrls(loadPublicImagesFile(resolve(dir, "06-public-images.json")).images, destaque);
+      const slides = resolveCarouselImageUrls(loadPublicImagesFile(resolve(dir, "06-public-images.json")).images, destaque, { ctaNetwork: "facebook" }); // #16031
       if (!slides && !existsSync(image)) return { kind: "failed", reason: `card ausente: ${image}` };
       const page = fbPage(slug);
       const outcome = await dispatchFacebookPost({

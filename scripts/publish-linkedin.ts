@@ -1479,7 +1479,7 @@ async function main(): Promise<number | void> {
         const imgCache = JSON.parse(readFileSync(imgCachePath, "utf8")) as ImageCacheFile;
         // #14893: o documento PDF desliza — capa com o indicador quando o flag
         // está ligado. A imagem única (`imageUrl`, abaixo) segue o `d{N}_4x5` sem seta.
-        carouselUrlsByDestaque[d] = resolveCarouselImageUrls(imgCache.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled() });
+        carouselUrlsByDestaque[d] = resolveCarouselImageUrls(imgCache.images, d, { swipeCover: isCarouselSwipeIndicatorEnabled(), ctaNetwork: "linkedin" }); // #16031: CTA "Assine em diar.ia.br."
         const entry = imgCache.images?.[d];
         // #4293: card 4:5 (com título) > 1:1 legado — mesma precedência do
         // Instagram/Twitter-X. no_image continua lido da chave base (entry) abaixo.
