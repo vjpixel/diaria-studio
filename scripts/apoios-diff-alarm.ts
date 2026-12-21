@@ -107,10 +107,32 @@ export function loadState(statePath: string = STATE_PATH): ApoiosDiffAlarmState 
     const raw = JSON.parse(readFileSync(statePath, "utf8")) as Partial<ApoiosDiffAlarmState>;
     const fingerprint = typeof raw.lastAlarmedFingerprint === "string" || raw.lastAlarmedFingerprint === null ? raw.lastAlarmedFingerprint : null;
     const checkedAt = typeof raw.lastCheckedAt === "string" || raw.lastCheckedAt === null ? raw.lastCheckedAt : null;
-    return { lastAlarmedFingerprint: fingerprint ?? null, lastCheckedAt: checkedAt ?? null };
+    const count = raw.lastKitSubscriberCount;
+    return {
+      lastAlarmedFingerprint: fingerprint ?? null,
+      lastCheckedAt: checkedAt ?? null,
+      ...(typeof count === "number" && Number.isSafeInteger(count) && count > 0
+        ? { lastKitSubscriberCount: count } : {}),
+    };
   } catch {
     return emptyApoiosDiffAlarmState();
   }
+}
+
+/** #16081: leitura suspeita aborta antes de diff, issues, e-mail ou cursor.
+ * Queda >30% exige investigar a leitura; nunca vira uma nova linha de base. */
+export async function fetchValidatedKitState(
+  fetchState: () => ReturnType<typeof fetchCurrentKitState>,
+  previousCount?: number,
+): ReturnType<typeof fetchCurrentKitState> {
+  const current = await fetchState();
+  if (current.length === 0 || (previousCount !== undefined && current.length < previousCount * 0.7)) {
+    throw new Error(
+      `Leitura do Kit suspeita: ${current.length} assinantes ativos (anterior: ${previousCount ?? "desconhecida"}); ` +
+      "lista vazia ou queda acima de 30% — alarme abortado sem avançar estado.",
+    );
+  }
+  return current;
 }
 
 export { saveState };
@@ -320,10 +342,12 @@ async function main(): Promise<void> {
   // #8820: mesmo override do sync, senão o alarme acusaria diff que o sync não aplica.
   const { active: overrides, expired: expiredOverrides } = loadApoioOverridesDetailed(ROOT);
   const desired = resolveDesiredApoioLevels(data.contacts, pastSnapshots, currentMonth, overrides);
-  const current = await fetchCurrentKitState(kitConfig.config);
+  const state = loadState();
+  const current = await fetchValidatedKitState(
+    () => fetchCurrentKitState(kitConfig.config), state.lastKitSubscriberCount,
+  );
   const { diff, input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null, expiredOverrides });
 
-  const state = loadState();
   console.log(
     `${LOG_PREFIX} diff: ${input.toApply.length} adição(ões)/troca(s), ${input.toRemove.length} remoção(ões) ` +
       `(último alarme: ${state.lastCheckedAt ?? "nunca"}).`,
@@ -435,7 +459,7 @@ async function main(): Promise<void> {
   }
 
   const nextFingerprint = hasPendingDiff(input) ? computeDiffFingerprint(input) : null;
-  saveState(advanceState(nextFingerprint, now), STATE_PATH);
+  saveState({ ...advanceState(nextFingerprint, now), lastKitSubscriberCount: current.length }, STATE_PATH);
 }
 
 if (isMainModule(import.meta.url)) {
