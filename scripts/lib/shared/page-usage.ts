@@ -15,8 +15,9 @@
  * resposta ao leitor. Sem `waitUntil` (testes), a escrita é aguardada.
  *
  * Cobertura: só vê requisições que chegam ao script do Worker. Em Worker com
- * assets e `run_worker_first` em lista (hoje `artigos`), as páginas servidas
- * direto pelo asset não passam aqui (docs/page-usage-tracking.md).
+ * assets, o `run_worker_first` precisa cobrir as rotas de página HTML (hoje
+ * `artigos`: `/*` menos os assets, #15967); o que o asset serve direto não
+ * passa aqui (docs/page-usage-tracking.md).
  */
 export type VisitorClass = "human" | "bot" | "unknown";
 export type UsageKind = "page" | "api";

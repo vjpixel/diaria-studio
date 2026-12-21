@@ -19,9 +19,13 @@ import {
   shouldAlarm,
   buildApoiosDiffAlarmEmail,
   maskEmailForIssue,
+  summarizeNotSubscribed,
+  computeNotSubscribedFingerprint,
+  buildNotSubscribedAlarmEmail,
   type DiffAlarmInput,
 } from "../scripts/lib/apoios-diff-alarm.ts";
-import { loadState, saveState, toAlarmFinding } from "../scripts/apoios-diff-alarm.ts";
+import { diffApoioTags } from "../scripts/lib/apoio-nivel-sync.ts";
+import { fetchValidatedKitState, loadState, saveState, toAlarmFinding, toNotSubscribedFinding } from "../scripts/apoios-diff-alarm.ts";
 
 const EMPTY: DiffAlarmInput = { toApply: [], toRemove: [] };
 
@@ -241,5 +245,102 @@ describe("toAlarmFinding — family (#5558)", () => {
   it("é sempre 'estado' — diff pendente é recomputado a cada execução, condição re-checável", () => {
     const input: DiffAlarmInput = { toApply: [entry("novo@x.com", null, "amigo")], toRemove: [] };
     assert.equal(toAlarmFinding(input).family, "estado");
+  });
+});
+
+describe("apoiador pago sem assinante ativo (#16067 item 2)", () => {
+  // Cenário real da issue: contato pago cujo e-mail do apoia.se não é um
+  // assinante ativo (o ativo é outro endereço, com `+`).
+  const desired = [
+    { contactId: "c-pago", contactName: "Fulana Real", emails: ["fulana@x.com"], level: "mantenedor" as const, unresolved: false },
+    { contactId: "c-sem-nivel", contactName: "Beltrano", emails: ["bel@x.com"], level: null, unresolved: false },
+  ];
+  const current = [{ email: "fulana+news@x.com", subscriptionId: "s1", apoioNivel: "" }];
+
+  it("só entra no alarme quem tem nível; contato sem nível não perde recompensa", () => {
+    const diff = diffApoioTags(desired, current);
+    assert.equal(diff.notSubscribed.length, 2);
+    const entries = summarizeNotSubscribed(diff.notSubscribed);
+    assert.deepEqual(entries.map((e) => e.contactId), ["c-pago"]);
+    assert.equal(entries[0].level, "mantenedor");
+  });
+
+  it("fingerprint é independente da ordem e ignora nome/nível", () => {
+    const a = [
+      { contactId: "2", contactName: "B", level: "amigo", candidateCount: 0 },
+      { contactId: "1", contactName: "A", level: "amigo", candidateCount: 1 },
+    ];
+    const b = [
+      { contactId: "1", contactName: "A2", level: "patrono", candidateCount: 0 },
+      { contactId: "2", contactName: "B", level: "amigo", candidateCount: 0 },
+    ];
+    assert.equal(computeNotSubscribedFingerprint(a), computeNotSubscribedFingerprint(b));
+    assert.notEqual(computeNotSubscribedFingerprint(a), computeNotSubscribedFingerprint([a[0]]));
+  });
+
+  it("achado da issue (repo público) não carrega nome nem e-mail, só contagem e id", () => {
+    const entries = summarizeNotSubscribed(diffApoioTags(desired, current).notSubscribed);
+    const f = toNotSubscribedFinding(entries);
+    assert.equal(f.check, "apoios-sem-assinante");
+    assert.equal(f.family, "estado");
+    assert.match(f.title, /1 apoiador\(es\) pago\(s\) sem assinante ativo/);
+    assert.ok(f.body.includes("c-pago"));
+    assert.ok(!f.body.includes("Fulana"));
+    assert.ok(!f.body.includes("@"));
+    assert.ok(!f.title.includes("Fulana"));
+  });
+
+  it("e-mail (canal privado) cita o nome e nunca promete aplicar sozinho", () => {
+    const entries = summarizeNotSubscribed(diffApoioTags(desired, current).notSubscribed);
+    const { subject, body } = buildNotSubscribedAlarmEmail(entries, { issueNumber: 7, url: "https://x/7", action: "created" });
+    assert.match(subject, /1 apoiador\(es\) pago\(s\) sem assinante ativo/);
+    assert.ok(body.includes("Fulana Real"));
+    assert.ok(body.includes("NUNCA liga e-mails sozinho"));
+    assert.ok(body.includes("#7"));
+  });
+
+  it("lista vazia: nada a alarmar (nenhum contato com nível sem assinante)", () => {
+    const ok = [{ email: "fulana@x.com", subscriptionId: "s1", apoioNivel: "" }];
+    const diff = diffApoioTags([desired[0]], ok);
+    assert.deepEqual(summarizeNotSubscribed(diff.notSubscribed), []);
+  });
+});
+
+
+describe("leitura degradada do Kit (#16081)", () => {
+  const subscribers = (count: number) => Array.from({ length: count }, (_, i) => ({
+    email: `s${i}@example.com`, subscriptionId: String(i), apoioNivel: "",
+  }));
+
+  it("fetchCurrentKitState devolvendo [] aborta inclusive sem linha de base", async () => {
+    for (const previous of [undefined, 100]) {
+      await assert.rejects(fetchValidatedKitState(async () => [], previous), /Leitura do Kit suspeita/);
+    }
+  });
+
+  it("queda >30% aborta; queda de 30%, crescimento e primeira leitura são aceitos", async () => {
+    await assert.rejects(fetchValidatedKitState(async () => subscribers(69), 100), /queda acima de 30%/);
+    for (const [count, previous] of [[70, 100], [120, 100], [1, undefined]] as const) {
+      assert.equal((await fetchValidatedKitState(async () => subscribers(count), previous)).length, count);
+    }
+  });
+
+  it("falha preserva contagem e cursor anteriores no disco; próxima leitura usa a mesma referência", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoios-kit-count-"));
+    try {
+      const path = resolve(dir, "state.json");
+      const state = { ...advanceState("pendente", new Date("2026-12-21T09:00:00Z")), lastKitSubscriberCount: 100 };
+      saveState(state, path);
+      assert.deepEqual(loadState(path), state);
+      await assert.rejects(fetchValidatedKitState(async () => [], loadState(path).lastKitSubscriberCount));
+      assert.deepEqual(loadState(path), state);
+      await assert.rejects(fetchValidatedKitState(async () => subscribers(69), loadState(path).lastKitSubscriberCount));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("propaga erro do fetch sem tratá-lo como leitura válida", async () => {
+    await assert.rejects(fetchValidatedKitState(async () => { throw new Error("Kit indisponível"); }, 100), /Kit indisponível/);
   });
 });

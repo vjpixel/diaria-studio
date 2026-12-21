@@ -463,11 +463,9 @@ export function logDiff(diff: ApoioTagDiffResult, removalsBlocked: boolean, logP
   }
 
   log(`${diff.unchanged.length} já convergido(s) (nenhuma ação).`);
-  // #4485 item 3 (follow-up de #4273): "5 apoiadores pagam e não recebem
-  // nada por e-mail" já sai listado acima (notSubscribed) — TODO pro
-  // editor: decidir se isso deveria virar um ALARME (não só um item de
-  // relatório) quando o mesmo contato persiste sem vínculo por várias
-  // rodadas seguidas. Não implementado — é decisão editorial, não técnica.
+  // #16067 item 2: o `notSubscribed` com nível de apoio também vira alarme
+  // diário (`scripts/apoios-diff-alarm.ts`, issue + e-mail próprios), não só
+  // este stderr.
 }
 
 export function logBlastRadiusGuard(guard: BlastRadiusGuardResult, logPrefix = DEFAULT_LOG_PREFIX): void {

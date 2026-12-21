@@ -9,7 +9,7 @@
  *   1. escreve `workers/artigos/articles-src/{slug}.html`
  *      (`lib/artigo-especial-draft.ts`, CSS base tirado do artigo de
  *      referência — default: o último de `ARTICLES`);
- *   2. registra o artigo em ARTICLES, GATED_ARTICLES, run_worker_first,
+ *   2. registra o artigo em ARTICLES, GATED_ARTICLES (o run_worker_first já cobre via `/*`, #15967),
  *      public/index.html e public/sitemap.xml
  *      (`lib/artigo-especial-register.ts`, idempotente);
  *   3. gera o teaser `public/{ano}/{slug}/index.html` e o

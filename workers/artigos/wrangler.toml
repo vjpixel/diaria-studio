@@ -54,18 +54,54 @@ binding = "ASSETS"
 # paths dos artigos gateados (que TÊM asset correspondente, o teaser)
 # nunca chegariam no script, e o gate inteiro ficaria morto (todo mundo
 # sempre veria o teaser, mesmo com sessão de apoiador válida). Lista
-# EXPLÍCITA (não `true`) porque só os artigos gateados precisam do script — página
-# de entidade, home, robots.txt, sitemap.xml seguem 100% estáticas, sem
-# custo extra de invocação. Precisa casar com `gatedArticlePaths()` em
-# `src/gated-articles.ts` — divergir os dois reabre o mesmo buraco silencioso
+# (não `true`): robots.txt, sitemap.xml e imagens seguem 100% estáticos, sem
+# custo extra de invocação (ver #15967 abaixo). Os caminhos de `gatedArticlePaths()` (`src/gated-articles.ts`)
+# precisam casar a regra efetiva — deixar de casar reabre o mesmo buraco silencioso
 # que o #4305 documentou pro cursos.
+#
+# #15967 (decisão do editor, 20/12/2026): além dos artigos gateados, o script
+# roda primeiro em toda rota de PÁGINA HTML, para a coleta de page-usage
+# (`withPageUsage`) contar home e páginas de entidade por path. Os assets
+# ficam de fora por padrões negativos de extensão, então imagem, robots.txt e
+# sitemap.xml continuam sendo servidos direto, sem invocar o Worker.
+# Formato (documentação oficial do Cloudflare Workers Static Assets, "Binding",
+# seção run_worker_first): lista de padrões com glob `*` (casa em profundidade,
+# inclusive `/`) e prefixo `!` para exceção; negativo tem precedência sobre
+# positivo; ordem irrelevante; padrão começa com `/` ou `!/`; máximo de 100.
+# https://developers.cloudflare.com/workers/static-assets/binding/
+# Extensão de asset nova em `public/` precisa de um `!/*.ext` aqui: o teste
+# `artigos-run-worker-first-html-15967` falha se esquecer.
+# NÃO listar os caminhos dos artigos gateados: o `/*` já os cobre e o wrangler
+# RECUSA o deploy com "rule '/*' makes it redundant" (#15967, deploy do master
+# quebrado em 21/12/2026); fonte: `validateStaticRoutingRules` em
+# workers-shared/utils/configuration/parseStaticRouting.ts do wrangler (regra
+# terminada em `*` torna redundante outra com o mesmo prefixo; regra repetida
+# também é recusada), replicada em `scripts/lib/wrangler-run-worker-first.ts`.
+# O guard #9226 confere que cada caminho de `gatedArticlePaths()` casa a regra efetiva, sem exigir literal.
 run_worker_first = [
-  "/2026/engenharia-de-ilusao/",
-  "/2026/engenharia-de-ilusao/index.html",
-  "/2026/o-agente/",
-  "/2026/o-agente/index.html",
-  "/2026/o-jev/",
-  "/2026/o-jev/index.html",
+  "/*",
+  "!/*.jpg",
+  "!/*.jpeg",
+  "!/*.png",
+  "!/*.gif",
+  "!/*.webp",
+  "!/*.avif",
+  "!/*.svg",
+  "!/*.ico",
+  "!/*.css",
+  "!/*.js",
+  "!/*.mjs",
+  "!/*.map",
+  "!/*.json",
+  "!/*.woff",
+  "!/*.woff2",
+  "!/*.ttf",
+  "!/*.otf",
+  "!/*.txt",
+  "!/*.xml",
+  "!/*.pdf",
+  "!/*.mp4",
+  "!/*.webmanifest",
 ]
 
 # #7030: KV do sync de nível de apoio — chave `apoio:{sha256(email)}` → nível
