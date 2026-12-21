@@ -25,6 +25,8 @@ import {
   ehCompraDaTurma,
   lerComprador,
   montarMensagem,
+  FICHA_PLANEJAMENTO_URL,
+  AGENDA_CONVERSA_URL,
   ondaDaCompra,
 } from "../scripts/lib/shared/hotmart-boas-vindas.ts";
 import { makeTrackedKv, type TrackedKv } from "./_helpers/make-tracked-kv.ts";
@@ -130,15 +132,16 @@ describe("boas-vindas da turma: regras puras", () => {
     assert.ok(!m1sem.texto.includes("conversa individual") && m1sem.texto.includes("17/01 e 21/01"));
   });
 
-  it("a Ficha e a agenda chegam no domingo, 20/12, para compra antes dele; em breve, depois", () => {
-    const antes = montarMensagem("Maria", 1, true, Date.UTC(2026, 11, 18, 22, 0)).texto;
-    assert.ok(antes.includes("A Ficha de Planejamento e a agenda para marcar a sua conversa chegam por e-mail no domingo, 20/12."));
-    const domingo = montarMensagem("Maria", 1, true, Date.UTC(2026, 11, 20, 15, 0)).texto;
-    assert.ok(domingo.includes("chegam por e-mail em breve.") && !domingo.includes("domingo"));
-    const semConversa = montarMensagem("Maria", 1, false, Date.UTC(2026, 11, 18, 22, 0)).texto;
-    assert.ok(semConversa.includes("A Ficha de Planejamento chega por e-mail no domingo, 20/12.") && !semConversa.includes("agenda"));
-    assert.ok(antes.includes("área de membros chega num e-mail separado"));
-    assert.ok(!/Ficha de Planejamento[^.]*PDF/.test(antes));
+  it("a 1ª onda traz o link da Ficha; a conversa, como marcar", () => {
+    const comConversa = montarMensagem("Maria", 1, true);
+    assert.ok(comConversa.texto.includes(`Preencha a Ficha de Planejamento até 10/01: ${FICHA_PLANEJAMENTO_URL}`));
+    assert.ok(comConversa.html.includes(`<a href="${FICHA_PLANEJAMENTO_URL}">`));
+    assert.ok(comConversa.texto.includes(AGENDA_CONVERSA_URL ? AGENDA_CONVERSA_URL : "O link para marcar a sua conversa chega por e-mail em breve."));
+    assert.ok(!/domingo|20\/12/.test(comConversa.texto));
+    const semConversa = montarMensagem("Maria", 1, false).texto;
+    assert.ok(semConversa.includes(FICHA_PLANEJAMENTO_URL) && !semConversa.includes("marcar a sua conversa"));
+    assert.ok(!montarMensagem("Maria", 2, false).texto.includes(FICHA_PLANEJAMENTO_URL));
+    assert.ok(!/Ficha de Planejamento[^.]*PDF/.test(comConversa.texto));
   });
 
   it("todas as versões citam o Guia do Curso e as skills", () => {
