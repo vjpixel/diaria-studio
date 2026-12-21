@@ -285,6 +285,8 @@ class FakeKv {
   readonly puts: string[] = [];
   /** Só o `list` cai (a votação some, o resto da página segue). */
   listDown = false;
+  /** Quantas vezes o `list` foi chamado (cobrado como escrita no KV). */
+  lists = 0;
   async get(k: string) {
     return this.data.get(k) ?? null;
   }
@@ -293,6 +295,7 @@ class FakeKv {
     this.data.set(k, v);
   }
   async list(opts: { prefix?: string }) {
+    this.lists++;
     if (this.listDown) throw new Error("KV fora do ar");
     const keys = [...this.data.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).map((name) => ({ name }));
     return { keys, list_complete: true };
@@ -371,6 +374,28 @@ describe("#15950 resíduo — voto do tema na página", () => {
     assert.equal(r.status, 200);
     assert.doesNotMatch(r.body, /Tema de janeiro/);
     assert.doesNotMatch(r.body, /action="\/votar/);
+  });
+
+  it("GET de quem não pode ser eleitor (Clube, nível ilegível) não chama `list` no KV (#16040)", async () => {
+    const f = await worker();
+    const r = await getPage(await tokenOf(CLUBE), f.env);
+    assert.equal(r.status, 200);
+    assert.equal(f.poll.lists, 0);
+    // Nível ilegível: o ARTIGOS_APOIO_NIVEL falha, a página abre sem votação e sem list.
+    const g = await worker();
+    (g.env as unknown as { ARTIGOS_APOIO_NIVEL: unknown }).ARTIGOS_APOIO_NIVEL = {
+      get: async () => {
+        throw new Error("KV fora");
+      },
+    };
+    const r2 = await getPage(await tokenOf(CONSELHO), g.env);
+    assert.equal(r2.status, 200);
+    assert.equal(g.poll.lists, 0);
+    // Eleitor (Conselho) segue listando: a seção continua aparecendo.
+    const h = await worker();
+    const r3 = await getPage(await tokenOf(CONSELHO), h.env);
+    assert.match(r3.body, /action="\/votar/);
+    assert.ok(h.poll.lists > 0);
   });
 
   it("sem cédula, com resultado final ou depois do prazo: sem seção", async () => {

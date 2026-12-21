@@ -151,7 +151,16 @@ async function lerContagem(
 
 /** Votação aberta para a pessoa. Falha de leitura esconde a seção (GET), nunca
  *  derruba a página de bônus e preferências. */
-async function lerVotacao(env: Env, email: string, now: Date): Promise<VotacaoPagina | null> {
+async function lerVotacao(
+  env: Env,
+  email: string,
+  nivel: ApoioNivel | null,
+  now: Date,
+): Promise<VotacaoPagina | null> {
+  // O eleitorado é o Conselho e o Núcleo (mantenedor/patrono). Quem tem outro
+  // nível, ou nível ilegível, nunca é eleitor: nem chega a listar as cédulas
+  // (`kv.list` é cobrado como escrita e toda visita à página passaria por ele, #16040).
+  if (nivel !== "mantenedor" && nivel !== "patrono") return null;
   try {
     return await lerVotacaoAberta(env.POLL, email, now);
   } catch (e) {
@@ -177,7 +186,7 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       optouts: await readOptouts(env, resolved.email),
       kinds: kindsFor(env, resolved.nivel),
       salvo: false,
-      votacao: await lerVotacao(env, resolved.email, agora),
+      votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
       contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
     }),
   );
@@ -231,7 +240,7 @@ export async function handlePost(
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
       salvo: true,
-      votacao: await lerVotacao(env, resolved.email, agora),
+      votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
       contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
     }),
   );
