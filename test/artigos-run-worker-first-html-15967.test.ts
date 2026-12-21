@@ -6,7 +6,9 @@
  * O avaliador abaixo segue a documentação oficial do Cloudflare Workers Static
  * Assets (https://developers.cloudflare.com/workers/static-assets/binding/):
  * `*` casa em profundidade, `!` é exceção, negativo vence positivo, o Worker
- * roda primeiro quando um positivo casa e nenhum negativo casa.
+ * roda primeiro quando um positivo casa e nenhum negativo casa. A recusa de
+ * regra redundante/duplicada replica `validateStaticRoutingRules` do wrangler
+ * (ver `scripts/lib/wrangler-run-worker-first.ts`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -14,28 +16,21 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 import { gatedArticlePaths } from "../workers/artigos/src/gated-articles.ts";
+import {
+  duplicatePatterns,
+  parseRunWorkerFirst,
+  redundantPatterns,
+  runsWorkerFirst,
+} from "../scripts/lib/wrangler-run-worker-first.ts";
 
 const WORKER_DIR = resolve(import.meta.dirname, "..", "workers", "artigos");
 const PUBLIC_DIR = join(WORKER_DIR, "public");
 
 function patterns(): string[] {
   const toml = readFileSync(join(WORKER_DIR, "wrangler.toml"), "utf8");
-  const m = toml.match(/^run_worker_first\s*=\s*\[([\s\S]*?)\]/m);
-  assert.ok(m, "run_worker_first ausente (ou `true`) em workers/artigos/wrangler.toml");
-  return [...m[1].matchAll(/^\s*"([^"]+)"/gm)].map((x) => x[1]);
-}
-
-function globToRegExp(glob: string): RegExp {
-  const esc = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
-  return new RegExp(`^${esc}$`);
-}
-
-/** true quando o Worker roda ANTES do asset para este pathname. */
-function runsWorkerFirst(pathname: string, list: string[]): boolean {
-  const neg = list.filter((p) => p.startsWith("!")).map((p) => globToRegExp(p.slice(1)));
-  const pos = list.filter((p) => !p.startsWith("!")).map(globToRegExp);
-  if (neg.some((r) => r.test(pathname))) return false;
-  return pos.some((r) => r.test(pathname));
+  const list = parseRunWorkerFirst(toml);
+  assert.ok(list, "run_worker_first ausente (ou `true`) em workers/artigos/wrangler.toml");
+  return list;
 }
 
 function walk(dir: string): string[] {
@@ -77,11 +72,40 @@ describe("#15967 workers/artigos: run_worker_first só nas rotas de página HTML
     assert.equal(runsWorkerFirst("/sitemap.xml", list), false);
   });
 
-  it("os caminhos dos artigos gateados seguem cobertos (o gate nunca fica morto)", () => {
+  it("os caminhos dos artigos gateados casam a regra efetiva (o gate nunca fica morto)", () => {
     for (const p of gatedArticlePaths()) {
       assert.equal(runsWorkerFirst(p, list), true, `${p} (gate) não invocaria o Worker`);
-      assert.ok(list.includes(p), `${p} sumiu da lista literal (guard #9226)`);
     }
+  });
+
+  it("nenhum padrão é redundante: o wrangler recusa o deploy ('rule /* makes it redundant')", () => {
+    assert.deepEqual(redundantPatterns(list), []);
+  });
+
+  it("nenhuma regra repetida: o wrangler recusa ('rule is a duplicate')", () => {
+    assert.deepEqual(duplicatePatterns(list), []);
+    assert.deepEqual(duplicatePatterns(["/*", "!/*.jpg", "!/*.jpg"]), ["!/*.jpg"]);
+  });
+
+  it("o detector pega a falha real do deploy do master (literal sob o `/*`)", () => {
+    const quebrada = [...list, "/2026/o-agente/", "/2026/o-agente/index.html"];
+    assert.deepEqual(
+      redundantPatterns(quebrada).map((r) => r.pattern),
+      ["/2026/o-agente/", "/2026/o-agente/index.html"],
+    );
+    assert.ok(redundantPatterns(quebrada).every((r) => r.coveredBy === "/*"));
+    // exceções distintas entre si não se cobrem
+    assert.deepEqual(redundantPatterns(["/*", "!/*.jpg", "!/*.json"]), []);
+    // como o wrangler: só regra terminada em `*` torna outra redundante, então
+    // negativo com `*` no meio (`!/*.jpg` vs `!/img/*.jpg`) é aceito
+    assert.deepEqual(redundantPatterns(["/*", "!/*.jpg", "!/img/*.jpg"]), []);
+    // negativo terminado em `*` cobre outro negativo com o mesmo prefixo
+    assert.deepEqual(
+      redundantPatterns(["/*", "!/img/*", "!/img/a.jpg"]).map((r) => r.pattern),
+      ["!/img/a.jpg"],
+    );
+    // positivo não cobre negativo (grupos separados)
+    assert.deepEqual(redundantPatterns(["/*", "!/*.jpg"]), []);
   });
 
   it("capa de artigo gateado (asset) não passa pelo Worker", () => {
