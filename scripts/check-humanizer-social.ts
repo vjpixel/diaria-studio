@@ -89,6 +89,12 @@
  *             `--unproven-ok-section`; sem ele, exit 5 listando as seções sem prova
  *             e nada gravado.
  *
+ *   --clarice-unavailable <desfecho>   (#16033, só com --write --unproven-ok) Clarice fora
+ *             do ar: grava `clarice_pending` (com `humanizador_unproven`) para as seções que
+ *             este --write aceitou sem prova, para o --provenance e o gate mostrarem a
+ *             pendência. Cobre a seção que o humanizador devolveu idêntica (sem prova, e
+ *             por isso fora do --record-clarice-pending).
+ *
  *   --unproven-ok-section <seções>   (#12511, só com --unproven-ok) seções aceitas
  *             sem prova, separadas por vírgula: nome completo (`main_d2`,
  *             `main_d2-cards`, `comment_pixel_d1`, `post_pixel`) ou atalho sem
@@ -712,7 +718,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   if (!editionDirArg) {
     console.error(
       "Uso: check-humanizer-social.ts [--write|--check|--reseal-surgical|--record-run|--record-clarice-pending|--provenance] --edition-dir data/editions/AAMMDD/ " +
-        "[--bypass-reason <motivo>] [--unproven-ok <motivo> [--unproven-ok-section d2,...]] [--step humanizador|clarice --pre <arq> --post <arq> [--sections a,b] [--note <motivo>]]",
+        "[--bypass-reason <motivo>] [--unproven-ok <motivo> [--unproven-ok-section d2,...] [--clarice-unavailable <desfecho>]] [--step humanizador|clarice --pre <arq> --post <arq> [--sections a,b] [--note <motivo>]]",
     );
     process.exit(1);
   }
@@ -908,6 +914,22 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   if (flags.has("write")) {
     try {
       const { path, unproven } = writeSentinelDetailed(editionDir, bypassReason, { unprovenOk, unprovenOkSections });
+      // #16033: Clarice indisponível + seção aceita sem prova (humanizador a devolveu
+      // idêntica): grava a pendência da Clarice para essas seções, que o --provenance
+      // e o gate mostram. Sem isso a seção seguia sem revisão e sem registro.
+      const clariceUnavailable = values["clarice-unavailable"];
+      if (clariceUnavailable !== undefined && unproven.length > 0) {
+        const socialMd = readFileSync(resolve(editionDir, "03-social.md"), "utf8");
+        const plan = planClaricePending(readRunRecord(editionDir), socialMd, "clarice_unavailable", {
+          sections: unproven,
+          detail: clariceUnavailable,
+          unprovenSections: unproven,
+        });
+        if (plan.recorded.length > 0) {
+          writeRunRecord(editionDir, plan.record);
+          console.error(`[check-humanizer-social] Clarice PENDENTE (clarice_unavailable) registrada nas seções aceitas sem prova: ${plan.recorded.join(", ")} (#16033)`);
+        }
+      }
       const out: Record<string, unknown> = { ok: true, sentinel_path: path };
       if (bypassReason) out["bypass_reason"] = bypassReason;
       if (unproven.length > 0) {

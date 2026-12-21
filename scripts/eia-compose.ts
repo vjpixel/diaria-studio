@@ -210,6 +210,11 @@ interface EiaMeta {
   ai_image_file: string;
   real_image_file: string;
   ai_side: "A" | "B" | null;
+  // #16032: rastro de QUEM gerou o lado IA. `ai_backend` é o backend que de
+  // fato gerou (depois de um eventual fallback), nunca o configurado.
+  ai_backend?: string;
+  ai_model?: string;
+  sd_prompt_positive?: string;
   wikimedia: {
     title: string;
     image_url: string;
@@ -1128,6 +1133,30 @@ export function buildCreditLine(
 }
 
 /**
+ * #16032: backend efetivo de um gerador configurado. `"openai"` (e qualquer
+ * valor fora do domínio) cai no gemini-image.js, igual a `resolveImageScriptName`.
+ */
+export function effectiveImageBackend(imageGenerator: string): string {
+  return ["comfyui", "cloudflare", "antigravity", "codex"].includes(imageGenerator)
+    ? imageGenerator
+    : "gemini";
+}
+
+/**
+ * #16032: `ai_backend`/`ai_model` gravados no 01-eia-meta.json. `usedBackend`
+ * é o que de fato gerou a imagem (o fallback, quando o primário falhou).
+ * `ai_model` só sai quando o config sabe (comfyui não tem modelo no config).
+ */
+export function resolveAiImageProvenance(
+  usedBackend: string,
+  cfg: unknown,
+): { ai_backend: string; ai_model?: string } {
+  const section = (cfg as Record<string, { model?: unknown } | undefined> | null | undefined)?.[usedBackend];
+  const model = section && typeof section.model === "string" && section.model ? section.model : undefined;
+  return { ai_backend: usedBackend, ...(model ? { ai_model: model } : {}) };
+}
+
+/**
  * #4625 (achado 3 do fleet review do #4623): único ponto de decisão "qual
  * script de backend de imagem esta config dispatcha" — usado tanto pelo
  * dispatch real em `main()` quanto pelo gate "precisa de EN?" de
@@ -1668,6 +1697,9 @@ async function main(): Promise<number | void> {
   let sdPromptSource: SdPromptSource = primaryChoice.source;
   process.stderr.write(`[eia-compose] info: prompt de imagem do É IA? — fonte do texto: ${sdPromptSource}\n`);
   const sdPrompt = buildSdPrompt(primaryChoice.text);
+  // #16032: backend/prompt que de fato geraram a imagem (o fallback sobrescreve).
+  let usedBackend = effectiveImageBackend(imageGenerator);
+  let usedSdPromptPositive = sdPrompt.positive;
   const sdPromptPath = resolve(internalDir, "01-eia-sd-prompt.json");
   writeFileSync(sdPromptPath, JSON.stringify(sdPrompt, null, 2));
   const iaPath = resolve(outDir, iaFilename);
@@ -1700,9 +1732,12 @@ async function main(): Promise<number | void> {
     if (fbChoice.reResolved) {
       sdPromptSource = fbChoice.source;
       process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
-      writeFileSync(sdPromptPath, JSON.stringify(buildSdPrompt(fbChoice.text), null, 2));
+      const fbPrompt = buildSdPrompt(fbChoice.text);
+      writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
+      usedSdPromptPositive = fbPrompt.positive;
     }
     runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
+    usedBackend = fb; // #16032: só depois do fallback ter gerado de fato
   }
 
   // 7. Write 01-eia.md (frontmatter + corpo + opcional resultado da edição anterior #107)
@@ -1820,6 +1855,8 @@ async function main(): Promise<number | void> {
     ai_image_file: iaFilename,
     real_image_file: realFilename,
     ai_side: sides.aiSide,
+    ...resolveAiImageProvenance(usedBackend, platformCfg), // #16032
+    sd_prompt_positive: usedSdPromptPositive,
     wikimedia: {
       title: image.title ?? "",
       image_url: imageUrl,
