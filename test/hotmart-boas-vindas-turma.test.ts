@@ -19,6 +19,10 @@ import type { Env } from "../workers/site/src/index.ts";
 import { HOTMART_WEBHOOK_PATH } from "../scripts/lib/shared/hotmart-abandono.ts";
 import {
   BOAS_VINDAS_KV_PREFIX,
+  BOAS_VINDAS_PENDENTE_PREFIX,
+  BOAS_VINDAS_RESERVA_PREFIX,
+  BOAS_VINDAS_RESERVA_TTL_SECONDS,
+  enviarBoasVindas,
   FIM_BONUS_MS,
   GRUPO_TURMA_URL,
   TURMA_PRODUTO_ID,
@@ -231,3 +235,133 @@ describe("boas-vindas da turma: webhook", () => {
     assert.ok(logs.some((l) => l.includes("BREVO_API_KEY ausente")));
   });
 });
+
+describe("boas-vindas da turma: reserva, pendência e 4xx permanente (#16048)", () => {
+  it("duas execuções concorrentes da mesma transação mandam 1 só POST à Brevo", async () => {
+    const kv = makeTrackedKv({}, { listPageSize: 1 });
+    const env = envWith(kv);
+    const [a, b] = await Promise.all([
+      worker.fetch(webhook(payload()), env),
+      worker.fetch(webhook(payload()), env),
+    ]);
+    assert.equal(chamadas.length, 1);
+    // Quem perdeu a reserva recebe 502 (a Hotmart tenta de novo) ou, se chegou
+    // depois da marca, 200.
+    assert.ok([a.status, b.status].every((x) => x === 200 || x === 502));
+    // O reenvio depois da marca gravada não manda de novo.
+    assert.equal((await worker.fetch(webhook(payload()), env)).status, 200);
+    assert.equal(chamadas.length, 1);
+  });
+
+  it("a reserva é gravada antes do POST, com TTL curto, e o fetch leva timeout", async () => {
+    const kv = makeTrackedKv();
+    let reservaVista = false;
+    let sinal: AbortSignal | null | undefined;
+    const fake = (async (_u: unknown, init?: RequestInit) => {
+      reservaVista = [...kv._map.keys()].some((k) => k.startsWith(BOAS_VINDAS_RESERVA_PREFIX));
+      sinal = init?.signal;
+      return new Response("{}", { status: 201 });
+    }) as typeof fetch;
+    const r = await enviarBoasVindas(payload(), "HP1", { CURSOS_SUBSCRIBERS: kv as unknown as KVNamespace, BREVO_API_KEY: "k" }, Date.now(), fake);
+    assert.equal(r.status, "enviado");
+    assert.ok(reservaVista, "reserva não existia no momento do POST");
+    assert.ok(sinal instanceof AbortSignal, "fetch sem AbortSignal");
+    const put = kv.puts.find((p) => p.key.startsWith(BOAS_VINDAS_RESERVA_PREFIX))!;
+    assert.equal(put.opts?.expirationTtl, BOAS_VINDAS_RESERVA_TTL_SECONDS);
+  });
+
+  it("reserva viva de outro envio: nenhum POST e 502 para a Hotmart tentar depois", async () => {
+    const kv = makeTrackedKv({ [`${BOAS_VINDAS_RESERVA_PREFIX}HP1`]: "outro" });
+    const res = await worker.fetch(webhook(payload()), envWith(kv));
+    assert.equal(res.status, 502);
+    assert.equal(chamadas.length, 0);
+    assert.deepEqual(marcas(kv), []);
+  });
+
+  it("timeout ou resposta perdida mantém a reserva: o reenvio imediato não duplica", async () => {
+    const kv = makeTrackedKv();
+    globalThis.fetch = (async () => { throw new DOMException("timeout", "TimeoutError"); }) as typeof fetch;
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.ok(kv._map.has(`${BOAS_VINDAS_RESERVA_PREFIX}HP1`));
+    let posts = 0;
+    globalThis.fetch = (async () => { posts++; return new Response("{}", { status: 201 }); }) as typeof fetch;
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.equal(posts, 0);
+  });
+
+  it("5xx da Brevo solta a reserva para o reenvio mandar", async () => {
+    const kv = makeTrackedKv();
+    respostaBrevo = () => new Response("{}", { status: 503 });
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.ok(!kv._map.has(`${BOAS_VINDAS_RESERVA_PREFIX}HP1`));
+    assert.ok(!kv._map.has(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`));
+  });
+
+  it("sem BREVO_API_KEY grava a pendência da transação, sem dado pessoal", async () => {
+    const kv = makeTrackedKv();
+    const res = await worker.fetch(webhook(payload()), envWith(kv, { BREVO_API_KEY: undefined }));
+    assert.equal(res.status, 200);
+    const pend = kv._map.get(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`);
+    assert.ok(pend, "pendência não gravada");
+    assert.equal(JSON.parse(pend).motivo, "nao_configurado");
+    assert.ok(!pend.includes("maria"));
+  });
+
+  it("comprador sem e-mail válido grava a pendência e responde 200", async () => {
+    const kv = makeTrackedKv();
+    const res = await worker.fetch(webhook(payload({ email: "sem-arroba" })), envWith(kv));
+    assert.equal(res.status, 200);
+    assert.equal(chamadas.length, 0);
+    assert.equal(JSON.parse(kv._map.get(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`)!).motivo, "sem_email");
+  });
+
+  // Códigos de https://developers.brevo.com/docs/how-it-works
+  it("4xx permanente da Brevo responde 200, grava a pendência e não grava a marca", async () => {
+    for (const status of [400, 401, 403, 404, 405, 406]) {
+      const kv = makeTrackedKv();
+      respostaBrevo = () => new Response(JSON.stringify({ code: "invalid_parameter", message: "x" }), { status });
+      const res = await worker.fetch(webhook(payload()), envWith(kv));
+      assert.equal(res.status, 200, `status ${status}`);
+      assert.equal(JSON.parse(kv._map.get(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`)!).motivo, `brevo_${status}`);
+      assert.deepEqual(marcas(kv), []);
+      assert.ok(!kv._map.has(`${BOAS_VINDAS_RESERVA_PREFIX}HP1`));
+    }
+  });
+
+  it("permanente com corpo vazio ou não JSON segue pelo status", async () => {
+    for (const corpo of ["", "<html>", "{}"]) {
+      const kv = makeTrackedKv();
+      respostaBrevo = () => new Response(corpo, { status: 401 });
+      assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 200);
+      assert.ok(kv._map.has(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`), `corpo ${JSON.stringify(corpo)}`);
+    }
+  });
+
+  it("402, 408 e 429 da Brevo são transitórios: 502, sem pendência, reserva solta", async () => {
+    for (const status of [402, 408, 429]) {
+      const kv = makeTrackedKv();
+      respostaBrevo = () => new Response("{}", { status });
+      assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502, `status ${status}`);
+      assert.ok(!kv._map.has(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`));
+      assert.ok(!kv._map.has(`${BOAS_VINDAS_RESERVA_PREFIX}HP1`));
+    }
+  });
+
+  it("4xx fora da lista da doc (ex.: 409) é transitório", async () => {
+    const kv = makeTrackedKv();
+    respostaBrevo = () => new Response("{}", { status: 409 });
+    assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502);
+    assert.ok(!kv._map.has(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`));
+  });
+
+  it("400 com code de crédito/conta (not_enough_credits etc.) é transitório", async () => {
+    for (const code of ["not_enough_credits", "account_under_validation", "duplicate_request"]) {
+      const kv = makeTrackedKv();
+      respostaBrevo = () => new Response(JSON.stringify({ code, message: "x" }), { status: 400 });
+      assert.equal((await worker.fetch(webhook(payload()), envWith(kv))).status, 502, code);
+      assert.ok(!kv._map.has(`${BOAS_VINDAS_PENDENTE_PREFIX}HP1`));
+      assert.ok(!kv._map.has(`${BOAS_VINDAS_RESERVA_PREFIX}HP1`));
+    }
+  });
+});
+

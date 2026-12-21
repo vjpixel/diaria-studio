@@ -361,16 +361,24 @@ async function handleHotmartVenda(payload: unknown, bodyHash: string, env: Env):
   }
   console.log(`hotmart-webhook: venda gravada ${key}`);
 
-  // vjpixel/fluxo-criativo#46: boas-vindas da turma. Falha da Brevo ou do KV
-  // devolve 502 para a Hotmart reenviar; a venda regravada cai na mesma chave
+  // vjpixel/fluxo-criativo#46: boas-vindas da turma. Falha transitória da Brevo
+  // ou do KV devolve 502 para a Hotmart reenviar (4xx permanente vira 200 com
+  // pendência, #16048); a venda regravada cai na mesma chave
   // e a marca de envio impede e-mail duplicado.
   const bv = await enviarBoasVindas(payload, record.transacao, env, Date.now());
   if (bv.status === "erro") {
     console.error(`hotmart-webhook: boas-vindas falhou em ${record.transacao}: ${bv.motivo}`);
     return jsonResponse({ ok: false, error: "boas_vindas_error" }, 502);
   }
-  if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente`);
-  else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}`);
+  if (bv.status === "em_andamento") {
+    // Outro envio da mesma transação está em curso (ou a resposta da Brevo se perdeu):
+    // 502 faz a Hotmart tentar de novo, já com a marca gravada (#16048).
+    console.warn(`hotmart-webhook: boas-vindas em andamento em ${record.transacao}`);
+    return jsonResponse({ ok: false, error: "boas_vindas_em_andamento" }, 502);
+  }
+  if (bv.status === "falha_permanente") console.error(`hotmart-webhook: boas-vindas recusado pela Brevo em ${record.transacao}: ${bv.motivo}; pendência gravada, sem retry`);
+  else if (bv.status === "nao_configurado") console.error(`hotmart-webhook: boas-vindas não enviado em ${record.transacao}: BREVO_API_KEY ausente; pendência gravada`);
+  else if (bv.status === "sem_email") console.warn(`hotmart-webhook: boas-vindas sem e-mail válido em ${record.transacao}; pendência gravada`);
   else if (bv.status === "enviado") console.log(`hotmart-webhook: boas-vindas enviado em ${record.transacao} (onda ${bv.onda}${bv.conversa ? ", com conversa" : ""})`);
   else if (bv.status === "ja_enviado") console.log(`hotmart-webhook: boas-vindas já enviado em ${record.transacao}`);
   return jsonResponse({ ok: true });
