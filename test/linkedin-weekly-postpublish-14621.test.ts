@@ -130,6 +130,19 @@ describe("#14621: snippet do post publicado", () => {
     const card = new El("article").add(new El("div").add(textBox), comments);
     const body = new El("body").add(new El("main").add(card));
     const a = judge(body);
+    // #16099: o texto perdeu "a @diar.ia.br" (divergência real): text-differs, com a menção lida no texto = missing.
+    assert.equal(a.ok, false);
+    assert.equal(a.status, "text-differs");
+    assert.equal(a.mentionStatus, "missing");
+  });
+  it("re-review: só o NOME some (\"Siga a para receber mais.\"), menção em outro elemento do card: segue missing (#16099)", () => {
+    const textBox = new El("span", {}, "Saiu a edição da semana da newsletter, com o que importou em IA nestes sete dias. Siga a para receber mais.");
+    const comments = new El("div").add(
+      new El("span", {}, "Comentário: ótima edição, sigam a").add(mentionLink("https://www.linkedin.com/company/diar.ia.br/")),
+      new El("span", {}, "Outro comentário longo sobre o tema da semana, com bastante texto para inflar o card inteiro e passar do teto."),
+    );
+    const card = new El("article").add(new El("div").add(textBox), comments);
+    const a = judge(new El("body").add(new El("main").add(card)));
     assert.equal(a.ok, false);
     assert.equal(a.status, "missing");
   });
