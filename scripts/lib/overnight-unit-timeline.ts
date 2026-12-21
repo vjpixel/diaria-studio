@@ -56,6 +56,23 @@ export function recordUnitTimeline(
   return plan;
 }
 
+/**
+ * #16089: true quando TODA unidade de `ids` existe no plano, sem `ci_green` e
+ * com a retratação no histórico. Distingue "já retratado" (no-op idempotente)
+ * de "retratação não aplicada" (unidade ausente ou sem `ci_green` a retratar).
+ */
+export function allUnitsRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): boolean {
+  const keys = ids.map(toIssueKey);
+  if (keys.length === 0 || keys.some((k) => !k)) return false;
+  const entries = normalizeIssues<Record<string, unknown>>(plan as import("./plan-issues-normalize.ts").IssuesBearing<Record<string, unknown>>);
+  return keys.every((key) => entries.some((e) => {
+    if (issueKeyOfPlanEntry(e) !== key) return false;
+    const tl = e.timeline as Record<string, unknown> | undefined;
+    return !!tl && typeof tl === "object" && !tl.ci_green &&
+      Array.isArray(tl.ci_green_retractions) && tl.ci_green_retractions.length > 0;
+  }));
+}
+
 /** Called only for confirmed successful train outcomes, even before report.md exists. */
 export function recordTrainMergedTimeline(planPath: string, prs: readonly number[], timestamp: string): void {
   if (prs.length === 0) return;

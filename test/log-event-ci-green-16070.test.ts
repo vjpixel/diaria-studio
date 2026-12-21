@@ -10,7 +10,7 @@ import { fakeGhEnv, writeFakeGh, FAKE_GH_SKIP_WIN32 } from "./_helpers/fake-gh.t
 const script = resolve("scripts/log-event.ts");
 const sha = "a".repeat(40);
 const old = "2026-12-20T02:26:11Z";
-function fixture(mode: string, run: (call: (message: string, details?: object) => ReturnType<typeof spawnSync>, plan: () => any, log: string) => void) {
+function fixture(mode: string, run: (call: (message: string, details?: object, agent?: string) => ReturnType<typeof spawnSync>, plan: () => any, log: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "ci-green-16070-"));
   try {
     mkdirSync(join(dir, "bin"));
@@ -19,6 +19,11 @@ function fixture(mode: string, run: (call: (message: string, details?: object) =
     writeFileSync(path, JSON.stringify({ session_id: "test", issues: [{ number: 16070, timeline: { ci_green: old } }] }));
     writeFileSync(join(dir, "platform.config.json"), JSON.stringify({ logging: { path: "events.jsonl" } }));
     // Real gate CLI, fake GitHub only: validates its exit codes end to end.
+    // Fonte dos fixtures (#15868): `gh pr view N --json headRefOid --jq .headRefOid` devolve o SHA
+    // de 40 hex; `gh pr view N --json mergeable,mergeStateStatus,commits,statusCheckRollup` devolve
+    // os campos acima, com os itens de statusCheckRollup (`__typename: CheckRun`, `status`,
+    // `conclusion`) no formato de https://cli.github.com/manual/gh_pr_view (JSON fields) e da
+    // CheckRun API do GitHub (https://docs.github.com/en/rest/checks/runs).
     writeFakeGh(join(dir, "bin"), `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv.includes('headRefOid')) {
@@ -33,8 +38,8 @@ if (process.argv.includes('headRefOid')) {
 }
 `);
     const env = fakeGhEnv(join(dir, "bin"));
-    const call = (message: string, details: object = { issues: [16070], pr: 123 }) => spawnSync(process.execPath,
-      ["--import", import.meta.resolve("tsx"), script, "--edition", "261220", "--agent", "overnight", "--session-id", "test", "--message", message, "--details", JSON.stringify(details)],
+    const call = (message: string, details: object = { issues: [16070], pr: 123 }, agent = "overnight") => spawnSync(process.execPath,
+      ["--import", import.meta.resolve("tsx"), script, "--edition", "261220", "--agent", agent, "--session-id", "test", "--message", message, "--details", JSON.stringify(details)],
       { cwd: dir, encoding: "utf8", env });
     run(call, () => JSON.parse(readFileSync(path, "utf8")), join(dir, "events.jsonl"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -69,4 +74,23 @@ it("retracts in plan.json, keeps history, then records the verified green", { sk
   assert.equal(plan().issues[0].timeline.ci_green, first);
   const events = readFileSync(log, "utf8").trim().split("\n").map(l => JSON.parse(l));
   assert.equal(events.at(-1).details.head_sha, sha);
+}));
+
+for (const [name, agent, details] of [
+  ["sem details.issues", "overnight", { pr: 123 }],
+  ["agent fora de overnight/develop", "orchestrator", { issues: [16070] }],
+  ["unidade que não casa no plano", "overnight", { issues: [99999] }],
+] as const) {
+  it(`ci_green_retratado sai 1 e não toca o plano: ${name} (#16089)`, { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan) => {
+    const r = call("ci_green_retratado", details, agent);
+    assert.equal(r.status, 1, String(r.stderr));
+    assert.match(String(r.stderr), /retratação não persistida/);
+    assert.equal(plan().issues[0].timeline.ci_green, old);
+  }));
+}
+it("ci_green_retratado repetido segue no-op idempotente com exit 0 (#16089)", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan) => {
+  assert.equal(call("ci_green_retratado").status, 0);
+  const r = call("ci_green_retratado");
+  assert.equal(r.status, 0, String(r.stderr));
+  assert.equal(plan().issues[0].timeline.ci_green_retractions.length, 1);
 }));

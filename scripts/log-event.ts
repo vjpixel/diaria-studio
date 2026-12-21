@@ -41,7 +41,7 @@ import { mkdirSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { rotateRunLogIfNeeded } from "./lib/run-log-segments.ts";
-import { isTimelineEvent, recordUnitTimeline } from "./lib/overnight-unit-timeline.ts";
+import { isTimelineEvent, recordUnitTimeline, allUnitsRetracted } from "./lib/overnight-unit-timeline.ts";
 import { readPlanJson } from "./lib/plan-safe-backup.ts";
 import { writePlanJsonAtomic } from "./lib/plan-local-shadow.ts";
 import { parseArgs as parseCliArgs } from "./lib/cli-args.ts";
@@ -178,6 +178,19 @@ const event: LogEvent = {
 };
 
 const logPath = getLogPath();
+// #16089: retratação que não chega ao plano nunca sai 0 em silêncio.
+if (event.message === "ci_green_retratado") {
+  const dd = details && typeof details === "object" && !Array.isArray(details) ? details as Record<string, unknown> : null;
+  const reason = event.agent !== "overnight" && event.agent !== "develop" ? "--agent deve ser overnight ou develop"
+    : !event.edition || !/^\d{6}[a-z0-9-]*$/i.test(event.edition) ? "--edition de rodada válida é obrigatória"
+    : !dd || !Array.isArray(dd.issues) || dd.issues.length === 0 ||
+      !dd.issues.every((id) => typeof id === "number" || typeof id === "string") ? "details.issues (lista não vazia) é obrigatório"
+    : null;
+  if (reason) {
+    console.error(`[log-event] retratação não persistida: ${reason}`);
+    process.exit(1);
+  }
+}
 // Lifecycle events already emitted by the coordinator also persist the timeline.
 // Never create a plan or infer the round from the current date (#12011).
 if ((event.agent === "overnight" || event.agent === "develop") &&
@@ -205,6 +218,10 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
       if (read.status !== "ok") throw new Error(read.message);
       const next = recordUnitTimeline(read.plan as Record<string, unknown>, d.issues, name, event.timestamp);
       if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");
+      // #16089: sem mudança só é no-op idempotente se a retratação já consta.
+      if (event.message === "ci_green_retratado" && !allUnitsRetracted(next, d.issues)) {
+        throw new Error("nenhuma unidade com ci_green casa no plano (e não há retratação anterior)");
+      }
     } catch (err) {
       if (event.message === "ci_green_retratado") {
         console.error(`[log-event] retratação não persistida: ${err instanceof Error ? err.message : String(err)}`);
