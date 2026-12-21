@@ -213,9 +213,14 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
           : "Escolhas salvas. Elas valem para os próximos envios."
       }</div>`
     : "";
+  // #16057: no link só de leitura a seção de e-mails não tem formulário; a frase
+  // sobre as escolhas "abaixo" só vale quando há formulário.
+  const fraseEscolhas = opts.somenteLeitura === true
+    ? "Para mudar suas escolhas de e-mail, use o link do rodapé dos e-mails."
+    : "As escolhas de e-mail abaixo já funcionam.";
   const nivelHtml = opts.nivel
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
-    : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. As escolhas de e-mail abaixo já funcionam.</p>`;
+    : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
   const bonus = opts.nivel
     ? `<h2>O que você tem</h2>
      ${renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem)}
