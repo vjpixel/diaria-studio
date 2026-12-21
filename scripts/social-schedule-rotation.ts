@@ -44,6 +44,11 @@
  *   # passa e a linha leva também `text_unreviewed: true` (ressalva: texto não revisado).
  *   npx tsx scripts/social-schedule-rotation.ts --record --date 261221 --kind linkedin_article --time 17:30 --published-direct
  *
+ *   # #16094: divergência de texto aceita em artigo AGENDADO (não publicado direto): --accept-text-differs
+ *   # grava só `text_unreviewed: true`, sem `published_direct`. Ambos os caminhos recusam leitura incompleta
+ *   # (`textComplete: false`) e aceitam menção `unverified` junto com --mention-visual-ok.
+ *   npx tsx scripts/social-schedule-rotation.ts --record --date 261221 --kind linkedin_article --accept-text-differs
+ *
  * Nunca publica nem agenda nada — só lê o config e (com `--record`) escreve
  * um arquivo local.
  */
@@ -187,6 +192,13 @@ function main(): void {
         throw new Error("--published-direct só vale com --kind linkedin_article (o artigo semanal do LinkedIn).");
       }
     }
+    if (has("--accept-text-differs")) {
+      // #16094: aceitar a divergência de um artigo AGENDADO tem caminho próprio: não é `published_direct`.
+      if (has("--published-direct")) throw new Error("--accept-text-differs (artigo agendado) e --published-direct (publicado direto) não combinam: use um só.");
+      if (toRecord.length !== 1 || toRecord[0].kind !== "linkedin_article") {
+        throw new Error("--accept-text-differs só vale com --kind linkedin_article (o artigo semanal do LinkedIn).");
+      }
+    }
     // #13286: linha do artigo semanal do LinkedIn só grava com a conferência
     // da menção @diar.ia.br do post de feed aprovada para o ciclo (#13261).
     if (toRecord.some((r) => r.kind === "linkedin_article")) {
@@ -195,13 +207,15 @@ function main(): void {
         publishDate: article.date,
         weeklyRoot: resolve(ROOT, get("--weekly-root") ?? "data/weekly"),
         allowUnverified: has("--mention-visual-ok"),
-        allowTextDiffers: has("--published-direct"),
+        allowTextDiffers: has("--published-direct") || has("--accept-text-differs"),
       });
       if (!gate.ok) throw new Error(`[#13286] registro do artigo semanal recusado: ${gate.reason}`);
       console.error(`[social-schedule-rotation] menção @diar.ia.br do ciclo ${gate.cycle} conferida (${gate.status}).`);
-      if (has("--published-direct")) {
-        const unreviewed = gate.status === "text-differs";
-        toRecord = toRecord.map((r) => ({ ...r, published_direct: true as const, ...(unreviewed ? { text_unreviewed: true as const } : {}) }));
+      const unreviewed = gate.status === "text-differs";
+      if (has("--published-direct") || unreviewed) {
+        // #16094: `--accept-text-differs` (artigo agendado) grava só `text_unreviewed`, nunca `published_direct`.
+        const direct = has("--published-direct");
+        toRecord = toRecord.map((r) => ({ ...r, ...(direct ? { published_direct: true as const } : {}), ...(unreviewed ? { text_unreviewed: true as const } : {}) }));
         if (unreviewed) console.error("[social-schedule-rotation] ressalva: o post de feed saiu com texto diferente do revisado (text_unreviewed gravado).");
       }
     }

@@ -57,20 +57,23 @@ export function recordUnitTimeline(
 }
 
 /**
- * #16089: true quando TODA unidade de `ids` existe no plano, sem `ci_green` e
- * com a retratação no histórico. Distingue "já retratado" (no-op idempotente)
- * de "retratação não aplicada" (unidade ausente ou sem `ci_green` a retratar).
+ * #16089/#16095: ids de `ids` que NÃO ficaram retratados no plano: ausentes,
+ * ou sem `ci_green` e sem retratação no histórico. Lista vazia = tudo retratado
+ * (no-op idempotente ou retratação aplicada). Chamar com o plano já atualizado
+ * por `recordUnitTimeline`, antes de gravá-lo (tudo ou nada).
  */
-export function allUnitsRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): boolean {
-  const keys = ids.map(toIssueKey);
-  if (keys.length === 0 || keys.some((k) => !k)) return false;
+export function unitsNotRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): string[] {
   const entries = normalizeIssues<Record<string, unknown>>(plan as import("./plan-issues-normalize.ts").IssuesBearing<Record<string, unknown>>);
-  return keys.every((key) => entries.some((e) => {
-    if (issueKeyOfPlanEntry(e) !== key) return false;
-    const tl = e.timeline as Record<string, unknown> | undefined;
-    return !!tl && typeof tl === "object" && !tl.ci_green &&
-      Array.isArray(tl.ci_green_retractions) && tl.ci_green_retractions.length > 0;
-  }));
+  return [...new Set(ids)].filter((id) => {
+    const key = toIssueKey(id);
+    if (!key) return true;
+    return !entries.some((e) => {
+      if (issueKeyOfPlanEntry(e) !== key) return false;
+      const tl = e.timeline as Record<string, unknown> | undefined;
+      return !!tl && typeof tl === "object" && !tl.ci_green &&
+        Array.isArray(tl.ci_green_retractions) && tl.ci_green_retractions.length > 0;
+    });
+  }).map(String);
 }
 
 /** Called only for confirmed successful train outcomes, even before report.md exists. */

@@ -52,8 +52,8 @@ export function checkLinkedinArticleMentionGate(opts: {
   weeklyRoot: string;
   allowUnverified?: boolean;
   /**
-   * #16091: artigo publicado direto (sem agendar) com o texto do post de feed diferente do revisado.
-   * Passa `text-differs` só quando a menção lida no campo era boa (`mentionStatus` `mention`/`not-needed`).
+   * #16091/#16094: aceita a divergência `text-differs` (texto do post de feed diferente do revisado), publicado direto ou agendado.
+   * Só com a leitura completa (`textComplete` não `false`) e a menção lida boa (`mention`/`not-needed`, ou `unverified` com `allowUnverified`).
    */
   allowTextDiffers?: boolean;
 }): LinkedinArticleMentionGate {
@@ -84,17 +84,24 @@ export function checkLinkedinArticleMentionGate(opts: {
   if (status === "unverified" && opts.allowUnverified) {
     return { ok: true, cycle, status, path };
   }
-  if (status === "text-differs" && opts.allowTextDiffers && (o.mentionStatus === "mention" || o.mentionStatus === "not-needed")) {
-    return { ok: true, cycle, status, path };
+  // #16094: divergência aceita só com a leitura COMPLETA (colagem parcial, `textComplete: false`, é "siga lendo")
+  // e com a menção boa no texto publicado; `unverified` passa quando o editor também confirmou à vista.
+  if (status === "text-differs" && opts.allowTextDiffers && o.textComplete !== false) {
+    if (o.mentionStatus === "mention" || o.mentionStatus === "not-needed") return { ok: true, cycle, status, path };
+    if (o.mentionStatus === "unverified" && opts.allowUnverified) return { ok: true, cycle, status, path };
   }
   const msg = typeof o.message === "string" ? ` (${o.message})` : "";
   const hint =
     status === "unverified"
       ? "o editor precisa confirmar a menção à vista; confirmada, repita o --record com --mention-visual-ok"
       : status === "text-differs"
-        ? o.mentionStatus === "mention" || o.mentionStatus === "not-needed"
-          ? "o texto do post difere do revisado (#16091): corrija o texto no post e rode a conferência de novo, ou, com o artigo publicado direto e a divergência aceita pelo editor, repita o --record com --published-direct"
-          : `o texto do post difere do revisado e a menção neste texto também não passou (${String(o.mentionStatus ?? "ausente")}): corrija o post e ${rerun}`
+        ? o.textComplete === false
+          ? `o texto lido do post está incompleto (textComplete false: colagem em andamento ou página ainda carregando): leia de novo e ${rerun}`
+          : o.mentionStatus === "mention" || o.mentionStatus === "not-needed"
+            ? "o texto do post difere do revisado (#16091): corrija o texto no post e rode a conferência de novo, ou, com a divergência aceita pelo editor, repita o --record com --published-direct (artigo publicado direto) ou --accept-text-differs (artigo agendado)"
+            : o.mentionStatus === "unverified"
+              ? "o texto do post difere do revisado e a menção neste texto não tem sinal no DOM: o editor confirma a menção à vista e a divergência, e o --record repete com --mention-visual-ok mais --published-direct (publicado direto) ou --accept-text-differs (agendado)"
+              : `o texto do post difere do revisado e a menção neste texto também não passou (${String(o.mentionStatus ?? "ausente")}): corrija o post e ${rerun}`
         : `corrija a menção no post e ${rerun}`;
   return {
     ok: false,
