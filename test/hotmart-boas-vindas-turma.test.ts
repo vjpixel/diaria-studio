@@ -134,12 +134,13 @@ describe("boas-vindas da turma: regras puras", () => {
 
   it("a 1ª onda traz o link da Ficha; a conversa, como marcar", () => {
     const comConversa = montarMensagem("Maria", 1, true);
-    assert.ok(comConversa.texto.includes(`Preencha a Ficha de Planejamento até 10/01: ${FICHA_PLANEJAMENTO_URL}`));
+    assert.ok(comConversa.texto.includes(`Antes da conversa, preencha a Ficha de Planejamento: ${FICHA_PLANEJAMENTO_URL}`));
+    assert.ok(!comConversa.texto.includes("10/01"));
     assert.ok(comConversa.html.includes(`<a href="${FICHA_PLANEJAMENTO_URL}">`));
     assert.ok(comConversa.texto.includes(AGENDA_CONVERSA_URL ? AGENDA_CONVERSA_URL : "O link para marcar a sua conversa chega por e-mail em breve."));
     assert.ok(!/domingo|20\/12/.test(comConversa.texto));
     const semConversa = montarMensagem("Maria", 1, false).texto;
-    assert.ok(semConversa.includes(FICHA_PLANEJAMENTO_URL) && !semConversa.includes("marcar a sua conversa"));
+    assert.ok(semConversa.includes(`Preencha a Ficha de Planejamento antes do primeiro encontro: ${FICHA_PLANEJAMENTO_URL}`) && !semConversa.includes("marcar a sua conversa"));
     assert.ok(!montarMensagem("Maria", 2, false).texto.includes(FICHA_PLANEJAMENTO_URL));
     assert.ok(!/Ficha de Planejamento[^.]*PDF/.test(comConversa.texto));
   });

@@ -154,13 +154,15 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
     }
     bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 17/01 e 21/01. Perto da data, eu aviso como marcar.");
     paragrafos.push(bonus.join("\n"));
-    paragrafos.push(`Preencha a Ficha de Planejamento até 10/01: ${FICHA_PLANEJAMENTO_URL}`);
     if (conversa) {
       paragrafos.push(
         AGENDA_CONVERSA_URL
-          ? `Para marcar a sua conversa, escolha um horário aqui: ${AGENDA_CONVERSA_URL}\nSe puder, preencha a Ficha antes da conversa: assim a gente usa os 30 minutos para ajustar o seu projeto.`
-          : "O link para marcar a sua conversa chega por e-mail em breve. Se puder, preencha a Ficha antes dela: assim a gente usa os 30 minutos para ajustar o seu projeto.",
+          ? `Para marcar a sua conversa, escolha um horário aqui: ${AGENDA_CONVERSA_URL}`
+          : "O link para marcar a sua conversa chega por e-mail em breve.",
       );
+      paragrafos.push(`Antes da conversa, preencha a Ficha de Planejamento: ${FICHA_PLANEJAMENTO_URL}\nAssim a gente usa os 30 minutos para ajustar o seu projeto.`);
+    } else {
+      paragrafos.push(`Preencha a Ficha de Planejamento antes do primeiro encontro: ${FICHA_PLANEJAMENTO_URL}`);
     }
   }
   paragrafos.push("Qualquer dúvida, é só responder este e-mail ou escrever para pixel@diar.ia.br.");
