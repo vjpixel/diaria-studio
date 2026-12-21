@@ -99,6 +99,8 @@ export type RecordedRotationRow = RotationPlanRow & {
   published_direct?: true;
   /** #16091/#16094: o post de feed saiu com texto diferente do revisado e a divergência foi aceita no registro (`--published-direct` ou `--accept-text-differs`). */
   text_unreviewed?: true;
+  /** #16099: a divergência aceita era de um post publicado MAIS CURTO que o revisado (leitura `textComplete: false`, origem `published`). */
+  text_incomplete?: true;
 };
 
 /**

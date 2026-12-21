@@ -49,6 +49,11 @@
  *   # (`textComplete: false`) e aceitam menção `unverified` junto com --mention-visual-ok.
  *   npx tsx scripts/social-schedule-rotation.ts --record --date 261221 --kind linkedin_article --accept-text-differs
  *
+ *   # #16099: a trava lê a ORIGEM gravada na conferência (`origin`: `dialog` do --snippet, `published` do
+ *   # --post-snippet). `mention` com `textComplete: false` nunca grava. `text-differs` com texto incompleto só grava
+ *   # se a origem é `published` (post publicado mais curto, divergência aceita com --published-direct ou
+ *   # --accept-text-differs): a linha leva `text_unreviewed` e `text_incomplete`. No diálogo, colagem parcial segue recusada.
+ *
  * Nunca publica nem agenda nada — só lê o config e (com `--record`) escreve
  * um arquivo local.
  */
@@ -215,7 +220,13 @@ function main(): void {
       if (has("--published-direct") || unreviewed) {
         // #16094: `--accept-text-differs` (artigo agendado) grava só `text_unreviewed`, nunca `published_direct`.
         const direct = has("--published-direct");
-        toRecord = toRecord.map((r) => ({ ...r, ...(direct ? { published_direct: true as const } : {}), ...(unreviewed ? { text_unreviewed: true as const } : {}) }));
+        const shorter = unreviewed && gate.textIncomplete === true; // #16099: post publicado mais curto
+        toRecord = toRecord.map((r) => ({
+          ...r,
+          ...(direct ? { published_direct: true as const } : {}),
+          ...(unreviewed ? { text_unreviewed: true as const } : {}),
+          ...(shorter ? { text_incomplete: true as const } : {}),
+        }));
         if (unreviewed) console.error("[social-schedule-rotation] ressalva: o post de feed saiu com texto diferente do revisado (text_unreviewed gravado).");
       }
     }
