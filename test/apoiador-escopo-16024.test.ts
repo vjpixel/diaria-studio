@@ -36,6 +36,7 @@ import { CONTEUDO_OU_GATE_MERGE_TAG } from "../scripts/lib/shared/apoiador-links
 import { APOIO_GATE_TOKEN_KIT_FIELD, apoioGateTokenKvKey, computeApoioGateToken } from "../scripts/lib/shared/apoio-gate-token.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
 import { prefRecordKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
+import { apoioDesdeKvKey } from "../scripts/lib/shared/apoiador-meses.ts";
 import { handleGet, handlePost, handleVotar, type Env as ApoiadorEnv } from "../workers/apoiador/src/index.ts";
 import { handleGet as retroGet, type Env as RetroEnv } from "../workers/retrospectiva/src/index.ts";
 import {
@@ -59,13 +60,14 @@ interface Fixture {
 }
 
 /** KV com o dono já provisionado: os dois tokens, a entrada direta e o legado. */
-async function fixture(opts: { semEntradaDireta?: boolean } = {}): Promise<Fixture> {
+async function fixture(opts: { semEntradaDireta?: boolean; desde?: string } = {}): Promise<Fixture> {
   const poll = new Map<string, string>();
   const nivel = new Map<string, string>();
   poll.set(apoiadorTokenKvKey(await escrita()), DONO);
   poll.set(apoiadorConteudoKvKey(await conteudo()), DONO);
   if (!opts.semEntradaDireta) poll.set(await apoiadorConteudoPorEmailKvKey(DONO), await conteudo());
   nivel.set(await apoioLevelKvKey(DONO), "patrono");
+  if (opts.desde) nivel.set(await apoioDesdeKvKey(DONO), opts.desde);
   const legado = await computeApoioGateToken(SECRET, DONO);
   const puts: string[] = [];
   const env = {
@@ -185,6 +187,13 @@ describe("#16024 — Worker apoiador: token de conteúdo e legado só leem", () 
     assert.doesNotMatch(body, /<h2>Voto do tema do mês<\/h2>/, "sem a seção de voto");
     assert.match(body, /só de leitura/);
     assert.match(body, /rodapé/);
+  });
+  it("GET com o token de conteúdo não mostra a data de entrada no Núcleo (dado pessoal do dono)", async () => {
+    const f = await fixture({ desde: "2026-10-05" });
+    const leitura = await (await handleGet(new Request(url(await conteudo())), f.env, () => AGORA)).text();
+    assert.doesNotMatch(leitura, /Núcleo desde|class="contagem"/);
+    const dono = await (await handleGet(new Request(url(await escrita())), f.env, () => AGORA)).text();
+    assert.match(dono, /Você está no Núcleo desde/, "o dono, com o token de escrita, segue vendo a contagem");
   });
 });
 

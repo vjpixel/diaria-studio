@@ -243,7 +243,8 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       salvo: false,
       // Voto grava: sem escrita a seção nem é lida (#16024).
       votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
-      contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
+      // A data de entrada no Núcleo é dado pessoal: link de conteúdo encaminhado não a mostra (#16024).
+      contagem: resolved.escrita ? await lerContagem(env, resolved.email, resolved.nivel, agora) : null,
     }),
   );
 }
