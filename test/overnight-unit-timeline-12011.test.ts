@@ -54,6 +54,9 @@ it("wave CLI and lifecycle CLI populate a renderable timeline without manual pla
   writeFileSync(path, JSON.stringify({ issues: [{ number: 1, batch: null }, { number: 2, batch: null }] }));
   const bin = join(root, "bin");
   mkdirSync(bin);
+  // Fonte dos fixtures (#15868): `gh pr view N --json headRefOid --jq .headRefOid` (SHA de 40 hex) e
+  // `gh pr view N --json mergeable,mergeStateStatus,commits,statusCheckRollup`; formato em
+  // https://cli.github.com/manual/gh_pr_view e CheckRun em https://docs.github.com/en/rest/checks/runs.
   writeFakeGh(bin, `#!/usr/bin/env node
 console.log(process.argv.includes('headRefOid') ? 'a'.repeat(40) : JSON.stringify({mergeable:'MERGEABLE', mergeStateStatus:'CLEAN', commits:[], statusCheckRollup:[{__typename:'CheckRun', name:'tests', status:'COMPLETED', conclusion:'SUCCESS'}]}));
 `);
