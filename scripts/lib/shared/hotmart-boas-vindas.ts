@@ -25,9 +25,9 @@
  *   tenta de novo, já com a marca gravada). O KV é eventualmente consistente e
  *   sem compare-and-set: a reserva reduz a janela de duplicado, não a elimina.
  * - O fetch da Brevo tem timeout (`BREVO_TIMEOUT_MS`). Falha de rede/timeout
- *   mantém a reserva (a Brevo pode ter aceitado); 5xx/408/429 a soltam.
- * - 4xx permanente da Brevo (destinatário recusado, key inválida) não vira
- *   retry: `falha_permanente`, o worker responde 200. `nao_configurado`,
+ *   mantém a reserva (a Brevo pode ter aceitado); 5xx/402/408/429 a soltam.
+ * - 4xx permanente da Brevo (destinatário recusado, key inválida; critério em
+ *   `ehFalhaPermanente`) não vira retry: `falha_permanente`, o worker responde 200. `nao_configurado`,
  *   `sem_email` e `falha_permanente` gravam `hotmart:boas-vindas-pendente:{t}`
  *   (só motivo e data, sem dado pessoal) para o reenvio manual.
  * - 1ª onda: compra aprovada até 21/12/2026, às 23h59 de Brasília, leva o
@@ -219,9 +219,35 @@ async function registrarPendente(kv: KVNamespace | undefined, transacao: string,
   }
 }
 
-/** 4xx da Brevo que não melhora com repetição. 408 e 429 são transitórios. */
-function ehFalhaPermanente(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+/**
+ * Classificação do erro da Brevo em `POST /v3/smtp/email`. Fontes oficiais:
+ * https://developers.brevo.com/docs/how-it-works (tabela de status HTTP e de
+ * `code` do corpo) e https://developers.brevo.com/reference/sendtransacemail
+ * (a página do endpoint documenta 201, 202 e 400; o enum `code` do 400 inclui
+ * `not_enough_credits` e `permission_denied`).
+ *
+ * - Permanente (grava pendência, o worker responde 200, o editor conserta):
+ *   400 parâmetro/destinatário inválido, 401 key inválida ou ausente, 403
+ *   permissão, 404/405/406 endpoint, método ou Content-Type errados (bug nosso).
+ * - Transitório (solta a reserva, o worker responde 502 e a Hotmart reenvia):
+ *   402 conta a ativar ou sem créditos, 408, 429 rate limit, 5xx e qualquer 4xx
+ *   que a doc não lista.
+ * - Exceção no corpo: a doc não amarra `code` a status. Um 4xx permanente com
+ *   `code` de conta/limite (`not_enough_credits`, `account_under_validation`,
+ *   `duplicate_request`) é transitório: não é o destinatário que está errado.
+ */
+const STATUS_PERMANENTES = new Set([400, 401, 403, 404, 405, 406]);
+const CODES_TRANSITORIOS = new Set(["not_enough_credits", "account_under_validation", "duplicate_request"]);
+
+async function ehFalhaPermanente(res: Response): Promise<boolean> {
+  if (!STATUS_PERMANENTES.has(res.status)) return false;
+  try {
+    const corpo = (await res.json()) as { code?: unknown };
+    if (typeof corpo?.code === "string" && CODES_TRANSITORIOS.has(corpo.code)) return false;
+  } catch {
+    // corpo vazio ou não JSON: vale o status
+  }
+  return true;
 }
 
 /**
@@ -299,7 +325,7 @@ export async function enviarBoasVindas(
   if (!res.ok) {
     await soltarReserva();
     const motivo = `brevo_${res.status}`;
-    if (ehFalhaPermanente(res.status)) {
+    if (await ehFalhaPermanente(res)) {
       await registrarPendente(kv, transacao, motivo, recebidoMs);
       return { status: "falha_permanente", motivo };
     }
