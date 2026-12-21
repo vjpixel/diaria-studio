@@ -958,6 +958,65 @@ export function readApprovedTitles(approvedPath: string, publishedUrls?: Set<str
 }
 
 /**
+ * #16030: título → resumo (`summary`) de cada item de `01-approved.json` das
+ * últimas `window` edições, nos mesmos buckets de `readApprovedTitles` e com o
+ * mesmo filtro por URL publicada (#13846/#13866). Alimenta o sinal entidade +
+ * valor do Pass-1f: `past-editions.md` guarda só URL + título, e o resumo é o
+ * único texto do item passado que traz o valor ("US$ 1 bilhão") e o órgão
+ * ("FTC"). Título sem resumo textual fica de fora. Resumos do mesmo título em
+ * edições diferentes: o da edição mais recente vence.
+ */
+export function readApprovedTitleSummaries(approvedPath: string, publishedUrls?: Set<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!existsSync(approvedPath)) return out;
+  let parsed: ApprovedJsonShape;
+  try {
+    parsed = JSON.parse(readFileSync(approvedPath, "utf8")) as ApprovedJsonShape;
+  } catch {
+    return out;
+  }
+  const buckets: ApprovedArticleLike[][] = [
+    parsed.highlights ?? [], parsed.runners_up ?? [], parsed.lancamento ?? [], parsed.radar ?? [],
+    parsed.use_melhor ?? [], parsed.video ?? [], parsed.pesquisa ?? [], parsed.noticias ?? [], parsed.tutorial ?? [],
+  ];
+  for (const bucket of buckets) {
+    for (const item of bucket) {
+      const t = item?.article?.title ?? item?.title;
+      const summary = item?.article?.summary ?? item?.summary;
+      if (!(typeof t === "string" && t.trim() && typeof summary === "string" && summary.trim())) continue;
+      if (publishedUrls && publishedUrls.size > 0) {
+        const u = item?.article?.url ?? item?.url;
+        if (typeof u !== "string" || !publishedUrls.has(canonicalize(u))) continue;
+      }
+      if (!out.has(t.trim())) out.set(t.trim(), summary.trim());
+    }
+  }
+  return out;
+}
+
+export function extractPastEditionArticleSummaries(
+  editionsDir: string,
+  window: number,
+  currentAammdd?: string,
+  publishedUrlsByEdition?: Map<string, Set<string>>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!existsSync(editionsDir)) return out;
+  const editionDirsByAammdd = enumerateEditionDirs(editionsDir);
+  // recentEditionDirs: mais recente primeiro — o 1º resumo de um título vence.
+  for (const aammdd of recentEditionDirs(editionsDir, window, currentAammdd)) {
+    const editionDir = editionDirsByAammdd.get(aammdd);
+    if (!editionDir) continue;
+    for (const path of [resolve(editionDir, "_internal", "01-approved.json"), resolve(editionDir, "01-approved.json")]) {
+      if (!existsSync(path)) continue;
+      for (const [t, s] of readApprovedTitleSummaries(path, publishedUrlsByEdition?.get(aammdd))) if (!out.has(t)) out.set(t, s);
+      break;
+    }
+  }
+  return out;
+}
+
+/**
  * #10641: URL canônica → título real de cada artigo de `01-approved.json`
  * (mesmos buckets de `readApprovedTitles`). Alimenta o título substituto do
  * dedup para artigo da edição corrente que ainda tem título placeholder
