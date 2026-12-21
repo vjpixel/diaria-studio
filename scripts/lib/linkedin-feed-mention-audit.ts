@@ -140,7 +140,27 @@ export const FEED_TEXT_DIFF_MAX_HUNKS = 12;
 
 type DiffOp = { op: "=" | "-" | "+"; a?: string; b?: string };
 
-const diffTokens = (s: string): string[] => s.replace(/@/g, "").split(/\s+/).filter(Boolean);
+/**
+ * #16094: ruído de renderização que não é divergência de texto. SUPOSIÇÃO (sem captura real do DOM do
+ * LinkedIn à mão, só o que a issue lista): o `innerText` do post publicado pode (a) trazer "…ver mais" /
+ * "…see more" no fim, (b) reescrever hashtag como "hashtag#IA" ou "#IA", (c) encurtar URL, (d) trocar
+ * aspas/espaço (nbsp) e (e) mostrar o nome da menção sem "@". Tudo isso sai dos DOIS lados antes do diff;
+ * espaço e quebra de linha já somem no `split(/\s+/)`. Marcador de lista ("- ") e pontuação NÃO são ruído.
+ */
+export function cleanFeedDiffText(s: string, name?: string): string {
+  let t = s
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/(?:…|\.{3})?[ \t]*\b(?:ver mais|see more)\b[ \t]*$/gim, "")
+    .replace(/\bhashtag\s*#\S+/gi, " ")
+    .replace(/#\S+/g, " ")
+    .replace(/\b(?:https?:\/\/|www\.|lnkd\.in\/)\S+/gi, " ");
+  if (name) t = t.split(new RegExp(escapeRe(name), "gi")).join(" ");
+  return t;
+}
+
+const diffTokens = (s: string, name?: string): string[] => cleanFeedDiffText(s, name).replace(/@/g, "").split(/\s+/).filter(Boolean);
 
 /**
  * Pure (#16091): diff por palavra (LCS, sem diferenciar maiúscula/minúscula nem "@") entre o
@@ -149,9 +169,9 @@ const diffTokens = (s: string): string[] => s.replace(/@/g, "").split(/\s+/).fil
  * Pontuação e marcadores de lista ("- ") contam: são justamente o que o rascunho antigo mudava.
  * `null` quando o campo lido tem tokens demais para ser o post.
  */
-export function feedTextDiff(sourceText: string, domText: string): { similarity: number; hunks: string[] } | null {
-  const a = diffTokens(sourceText);
-  const b = diffTokens(domText);
+export function feedTextDiff(sourceText: string, domText: string, name?: string): { similarity: number; hunks: string[] } | null {
+  const a = diffTokens(sourceText, name);
+  const b = diffTokens(domText, name);
   if (!a.length || !b.length || b.length > FEED_DIFF_MAX_TOKENS || a.length > FEED_DIFF_MAX_TOKENS) return null;
   const ka = a.map((t) => t.toLowerCase());
   const kb = b.map((t) => t.toLowerCase());
@@ -246,32 +266,42 @@ function auditFeedPostMentionCore(input: {
   // Sem isso, o corpo do artigo (que tem a âncora para /company/) aprovava, e
   // outro campo do diálogo saía "missing"/"plain-text" e mandava e-mail falso.
   const excerpt = feedPostExcerpt(sourceText, name);
-  if (!input.fieldIsPost && excerpt && !stripMentionName(text, name).includes(excerpt)) {
-    // #16091: campo parecido com o texto revisado = o post, publicado com outro texto. Não é leitura do lugar errado.
-    const diff = feedTextDiff(sourceText, text);
-    if (diff && diff.similarity >= FEED_TEXT_SIMILAR_DICE && diff.hunks.length) {
-      const mention = auditFeedPostMentionCore({ ...input, fieldIsPost: true });
-      const shown = diff.hunks.slice(0, FEED_TEXT_DIFF_MAX_HUNKS);
-      const more = diff.hunks.length - shown.length;
+  const excerptMissing = !stripMentionName(text, name).includes(excerpt);
+  if (!input.fieldIsPost && excerpt) {
+    // #16094: com o trecho distintivo ausente, campo parecido com o revisado = o post, publicado com outro texto.
+    // Com o trecho PRESENTE, o texto também é comparado (divergência fora do trecho), mas só com o texto completo:
+    // colagem parcial no diálogo (`textComplete: false`) continua sendo "siga lendo", nunca divergência.
+    const complete = feedPostTextComplete(sourceText, text);
+    if (excerptMissing || complete) {
+      const diff = feedTextDiff(sourceText, text, name);
+      if (diff && diff.hunks.length && diff.similarity >= FEED_TEXT_SIMILAR_DICE) {
+        // #16091: não é leitura do lugar errado.
+        const mention = auditFeedPostMentionCore({ ...input, fieldIsPost: true });
+        const shown = diff.hunks.slice(0, FEED_TEXT_DIFF_MAX_HUNKS);
+        const more = diff.hunks.length - shown.length;
+        return {
+          ok: false,
+          status: "text-differs",
+          textDiff: more > 0 ? [...shown, `(+${more} trechos)`] : shown,
+          mentionStatus: mention.status,
+          message:
+            `texto publicado difere do revisado (_internal/ln-feed-post.txt), ${diff.hunks.length} trecho(s), similaridade ${diff.similarity.toFixed(2)}: ` +
+            `${shown.join("; ")}${more > 0 ? `; (+${more} trechos)` : ""}. ` +
+            `O campo é o post (não é leitura do lugar errado). Menção neste texto: ${mention.status} (${mention.message}) ` +
+            `Corrigir o texto do post (Editar post, colar o ln-feed-post.txt) ou aceitar a divergência: artigo publicado direto, ` +
+            `--record --published-direct; artigo agendado, --record --accept-text-differs.`,
+        };
+      }
+    }
+    if (excerptMissing) {
       return {
         ok: false,
-        status: "text-differs",
-        textDiff: more > 0 ? [...shown, `(+${more} trechos)`] : shown,
-        mentionStatus: mention.status,
+        status: "wrong-field",
         message:
-          `texto publicado difere do revisado (_internal/ln-feed-post.txt), ${diff.hunks.length} trecho(s), similaridade ${diff.similarity.toFixed(2)}: ` +
-          `${shown.join("; ")}${more > 0 ? `; (+${more} trechos)` : ""}. ` +
-          `O campo é o post (não é leitura do lugar errado). Menção neste texto: ${mention.status} (${mention.message}) ` +
-          `Corrigir o texto do post (Editar post, colar o ln-feed-post.txt) ou aceitar a divergência, e registrar com --published-direct.`,
+          `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
+          `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
       };
     }
-    return {
-      ok: false,
-      status: "wrong-field",
-      message:
-        `o campo lido não tem o texto do post de feed (trecho "${excerpt}" de _internal/ln-feed-post.txt ausente): ` +
-        `não é o diálogo do post. Abrir o diálogo do Next com o texto colado e ler de novo.`,
-    };
   }
   if (feedPostWantsMention(text, name)) {
     return {
@@ -355,6 +385,18 @@ export const FEED_MENTION_DOM_SNIPPET = `(() => {
 /** Teto de crescimento do contêiner ao subir à procura do nome: 1,3× o texto revisado normalizado. */
 export const PUBLISHED_POST_MAX_GROWTH = 1.3;
 
+/** #16094: faixa de tamanho (× o texto revisado normalizado) do contêiner achado sem o trecho exato. */
+export const PUBLISHED_POST_FALLBACK_MIN_LEN = 0.5;
+export const PUBLISHED_POST_FALLBACK_MAX_LEN = 1.6;
+/** #16094: fração mínima das palavras (únicas) do texto revisado que o contêiner precisa conter. */
+export const PUBLISHED_POST_FALLBACK_TOKEN_SHARE = 0.6;
+
+/** Pure (#16094): palavras únicas, normalizadas, do texto revisado (limpo do ruído do diff; só as com 3+ letras) para o fallback do snippet. */
+export function sourceTokens(sourceText: string): string[] {
+  const n = normalizeFeedText(cleanFeedDiffText(sourceText)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return [...new Set(n.split(" ").filter((t) => t.length >= 3))];
+}
+
 /**
  * #14621: snippet para o `javascript_tool` na página do post JÁ PUBLICADO
  * (permalink `/feed/update/...`), em modo leitura. Substitui, na task desktop
@@ -389,8 +431,24 @@ export function buildPublishedPostSnippet(sourceText: string, target: FeedMentio
   const norm = (s) => String(s || "").toLowerCase().replace(/@/g, "").replace(/\\s+/g, " ").trim();
   const strip = (s) => norm(s).split(name).join(" ").replace(/\\s+/g, " ").trim();
   if (!ex) return JSON.stringify({ error: "texto revisado vazio" });
-  const hits = [...document.querySelectorAll("body *")].filter((e) => strip(e.innerText || "").includes(ex));
-  const inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  const all = [...document.querySelectorAll("body *")];
+  const hits = all.filter((e) => strip(e.innerText || "").includes(ex));
+  let inner = hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)));
+  if (!inner.length) {
+    // #16094: post publicado com texto DIFERENTE do revisado (caso 26w51): o trecho exato nao existe na pagina.
+    // Acha o contentor mais interno com tamanho de post e a maioria das palavras do revisado; quem julga a
+    // divergencia e o auditor (--dom-json), nao este snippet.
+    const toks = ${JSON.stringify(sourceTokens(sourceText))};
+    const minLen = Math.floor(srcLen * ${PUBLISHED_POST_FALLBACK_MIN_LEN});
+    const maxFb = Math.ceil(srcLen * ${PUBLISHED_POST_FALLBACK_MAX_LEN});
+    const near = all.filter((e) => {
+      const n = norm(e.innerText || "");
+      if (n.length < minLen || n.length > maxFb) return false;
+      const have = new Set(n.replace(/[^\\p{L}\\p{N}]+/gu, " ").split(" "));
+      return toks.filter((t) => have.has(t)).length >= toks.length * ${PUBLISHED_POST_FALLBACK_TOKEN_SHARE};
+    });
+    inner = near.filter((e) => !near.some((o) => o !== e && e.contains(o)));
+  }
   if (!inner.length) return JSON.stringify({ error: "post nao encontrado na pagina" });
   let box = inner[0];
   const maxLen = Math.ceil(srcLen * ${PUBLISHED_POST_MAX_GROWTH});
