@@ -69,12 +69,23 @@ export type FeedMentionStatus =
    * distintivo do texto revisado. Ex.: o corpo do artigo, que tem a âncora
    * para /company/ e daria "mention" falso.
    */
-  | "wrong-field";
+  | "wrong-field"
+  /**
+   * #16091: o campo lido É o post de feed (o texto é parecido com o revisado), mas o
+   * texto publicado difere do `_internal/ln-feed-post.txt`. Caso 26w51: o post saiu com o
+   * rascunho antigo e a conferência dizia `wrong-field`, que manda investigar o lugar errado.
+   * `textDiff` traz os trechos que mudaram; `mentionStatus` o veredito da menção neste campo.
+   */
+  | "text-differs";
 
 export interface FeedMentionAudit {
   ok: boolean;
   status: FeedMentionStatus;
   message: string;
+  /** #16091: com `status: "text-differs"`, um trecho por linha: `revisado «…» | publicado «…»`. */
+  textDiff?: string[];
+  /** #16091: com `status: "text-differs"`, o veredito da menção lido no campo (o `status` que o campo teria sem a divergência). */
+  mentionStatus?: FeedMentionStatus;
   /**
    * #14421: o campo tem o texto revisado inteiro (comprimento normalizado
    * ≥ `FEED_TEXT_COMPLETE_RATIO` do de `_internal/ln-feed-post.txt`)? É o
@@ -116,6 +127,65 @@ export function feedPostExcerpt(sourceText: string, name?: string): string {
 export function feedPostTextComplete(sourceText: string, domText: string): boolean {
   const src = normalizeFeedText(sourceText).length;
   return src > 0 && normalizeFeedText(domText).length >= FEED_TEXT_COMPLETE_RATIO * src;
+}
+
+/** #16091: similaridade mínima (Dice sobre tokens, na ordem) para o campo lido contar como "o post, com texto diferente". */
+export const FEED_TEXT_SIMILAR_DICE = 0.6;
+
+/** #16091: teto de tokens do campo lido para calcular o diff (acima disso, é página inteira, não o post). */
+const FEED_DIFF_MAX_TOKENS = 1500;
+
+/** #16091: máximo de trechos listados em `textDiff`. */
+export const FEED_TEXT_DIFF_MAX_HUNKS = 12;
+
+type DiffOp = { op: "=" | "-" | "+"; a?: string; b?: string };
+
+const diffTokens = (s: string): string[] => s.replace(/@/g, "").split(/\s+/).filter(Boolean);
+
+/**
+ * Pure (#16091): diff por palavra (LCS, sem diferenciar maiúscula/minúscula nem "@") entre o
+ * texto revisado e o lido do post. `similarity` é o Dice (2·LCS / (n+m)); `hunks` são os trechos
+ * que mudaram, na forma `revisado «…» | publicado «…»`, com o caso original preservado.
+ * Pontuação e marcadores de lista ("- ") contam: são justamente o que o rascunho antigo mudava.
+ * `null` quando o campo lido tem tokens demais para ser o post.
+ */
+export function feedTextDiff(sourceText: string, domText: string): { similarity: number; hunks: string[] } | null {
+  const a = diffTokens(sourceText);
+  const b = diffTokens(domText);
+  if (!a.length || !b.length || b.length > FEED_DIFF_MAX_TOKENS || a.length > FEED_DIFF_MAX_TOKENS) return null;
+  const ka = a.map((t) => t.toLowerCase());
+  const kb = b.map((t) => t.toLowerCase());
+  const w = b.length + 1;
+  const t = new Uint16Array((a.length + 1) * w);
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      t[i * w + j] = ka[i] === kb[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+    }
+  }
+  const ops: DiffOp[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && ka[i] === kb[j]) { ops.push({ op: "=" }); i++; j++; }
+    else if (j >= b.length || (i < a.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) { ops.push({ op: "-", a: a[i++] }); }
+    else { ops.push({ op: "+", b: b[j++] }); }
+  }
+  const lcs = t[0];
+  const hunks: string[] = [];
+  let del: string[] = [];
+  let add: string[] = [];
+  const flush = () => {
+    if (del.length || add.length) hunks.push(`revisado «${del.join(" ") || "(nada)"}» | publicado «${add.join(" ") || "(nada)"}»`);
+    del = [];
+    add = [];
+  };
+  for (const o of ops) {
+    if (o.op === "=") flush();
+    else if (o.op === "-") del.push(o.a as string);
+    else add.push(o.b as string);
+  }
+  flush();
+  return { similarity: (2 * lcs) / (a.length + b.length), hunks };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -161,9 +231,13 @@ function auditFeedPostMentionCore(input: {
   sourceText: string;
   dom: FeedMentionDom;
   target: FeedMentionTarget;
+  /** #16091: o campo já foi reconhecido como o post (texto parecido, mas diferente): pula o `wrong-field`. */
+  fieldIsPost?: boolean;
 }): FeedMentionAudit {
   const { sourceText, dom, target } = input;
   const name = target.name;
+  // Limitação deliberada (#16093, nota): texto revisado sem "@{name}" sai `not-needed` antes de qualquer
+  // comparação; a divergência de texto só é detectada quando o texto pede menção (mudar isso alteraria o `ok` de `not-needed`).
   if (!feedPostWantsMention(sourceText, name)) {
     return { ok: true, status: "not-needed", message: `o texto revisado não tem "@${name}": nada a conferir.` };
   }
@@ -172,7 +246,25 @@ function auditFeedPostMentionCore(input: {
   // Sem isso, o corpo do artigo (que tem a âncora para /company/) aprovava, e
   // outro campo do diálogo saía "missing"/"plain-text" e mandava e-mail falso.
   const excerpt = feedPostExcerpt(sourceText, name);
-  if (excerpt && !stripMentionName(text, name).includes(excerpt)) {
+  if (!input.fieldIsPost && excerpt && !stripMentionName(text, name).includes(excerpt)) {
+    // #16091: campo parecido com o texto revisado = o post, publicado com outro texto. Não é leitura do lugar errado.
+    const diff = feedTextDiff(sourceText, text);
+    if (diff && diff.similarity >= FEED_TEXT_SIMILAR_DICE && diff.hunks.length) {
+      const mention = auditFeedPostMentionCore({ ...input, fieldIsPost: true });
+      const shown = diff.hunks.slice(0, FEED_TEXT_DIFF_MAX_HUNKS);
+      const more = diff.hunks.length - shown.length;
+      return {
+        ok: false,
+        status: "text-differs",
+        textDiff: more > 0 ? [...shown, `(+${more} trechos)`] : shown,
+        mentionStatus: mention.status,
+        message:
+          `texto publicado difere do revisado (_internal/ln-feed-post.txt), ${diff.hunks.length} trecho(s), similaridade ${diff.similarity.toFixed(2)}: ` +
+          `${shown.join("; ")}${more > 0 ? `; (+${more} trechos)` : ""}. ` +
+          `O campo é o post (não é leitura do lugar errado). Menção neste texto: ${mention.status} (${mention.message}) ` +
+          `Corrigir o texto do post (Editar post, colar o ln-feed-post.txt) ou aceitar a divergência, e registrar com --published-direct.`,
+      };
+    }
     return {
       ok: false,
       status: "wrong-field",

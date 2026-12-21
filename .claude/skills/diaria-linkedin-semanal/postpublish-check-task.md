@@ -47,6 +47,7 @@ Na página do permalink do post (Passo 1, item 3), em modo leitura (sem abrir me
    - exit 0: menção confirmada (o nome é link para a página `linkedin.com/company/diar.ia.br` ou elemento de menção), ou o texto revisado não pede menção. Siga.
    - exit 1 com "post nao encontrado na pagina": o texto deste post não está na página aberta (outro post, página errada ou post ainda carregando). Espere 30 s (`sleep 30` pelo Bash), faça `navigate` de novo para o permalink e repita uma vez; repetindo, problema "post do ciclo {CICLO} não encontrado no permalink, menção não conferida".
    - exit 2 com `wrong-field`: idem, leitura do lugar errado; nunca aprovação.
+   - exit 2 com `text-differs` (#16091): o campo É o post, mas o texto publicado difere do revisado (`_internal/ln-feed-post.txt`); o stderr traz o diff por trecho (`revisado «…» | publicado «…»`) e a menção lida neste texto. Não é leitura do lugar errado (post já publicado: com `textComplete: false` a página provavelmente ainda carrega; repita a leitura uma vez antes de reportar): problema "texto publicado do post difere do revisado: {diff}" com a correção "no post publicado, Editar post, colar o texto de ln-feed-post.txt, escolher a página diar.ia.br na lista de menções, Salvar". O registro do Passo 4 não grava sem `--published-direct`.
    - exit 2 nos demais casos (`plain-text`, `site-link`, `missing`, `unverified`): problema com a mensagem do stderr e a correção "no post publicado, Editar post, apagar o @diar.ia.br, digitar @diar.ia.br de novo e escolher a página diar.ia.br na lista de menções, Salvar". Aqui `unverified` (nome sem link nem sinal de menção) é problema: não há editor olhando para confirmar à vista.
    - exit 1 nos demais casos: problema "conferência da menção falhou: {stderr}".
 
@@ -75,6 +76,14 @@ npx tsx scripts/social-schedule-rotation.ts --record --date {SEGUNDA} --kind lin
 ```
 
 A menção confirmada no post publicado grava status `mention`, que o `--record` aceita sem `--mention-visual-ok` (nunca use `--mention-visual-ok` nesta task: ninguém confirmou à vista). Exit 1 do `--record` (linha já gravada com outro horário, trava do #13286): problema com a mensagem do erro e a correção "corrigir à mão a linha do artigo de {SEGUNDA} em `data/social-schedule-rotation.jsonl`". Com a menção reprovada, **não** grave: anote no resumo "registro pendente: menção reprovada".
+
+**Artigo publicado direto, sem agendar (#16091).** O horário do plano não vale e a conferência pode ter dado `text-differs` (post publicado com texto diferente do revisado, divergência aceita pelo editor). O registro tem caminho próprio, sem editar `data/social-schedule-rotation.jsonl` à mão:
+
+```bash
+npx tsx scripts/social-schedule-rotation.ts --record --date {SEGUNDA} --kind linkedin_article --time {HH:MM real} --published-direct
+```
+
+`--published-direct` exige `--time`, grava `published_direct: true` e, com `text-differs` e a menção boa no texto publicado, passa a trava do #13286 e grava também `text_unreviewed: true` (ressalva: texto do post não revisado). `text-differs` com a menção reprovada, ou sem `--published-direct`, segue recusado. Esta task nunca decide aceitar a divergência: quem repete o `--record` com `--published-direct` é o editor ou a sessão com ele, e a task anota "registro pendente: texto publicado difere do revisado".
 
 ## Passo 5: e-mail ao editor (só se a lista de problemas não estiver vazia)
 

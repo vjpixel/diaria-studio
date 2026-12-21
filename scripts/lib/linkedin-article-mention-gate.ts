@@ -51,6 +51,11 @@ export function checkLinkedinArticleMentionGate(opts: {
   publishDate: string;
   weeklyRoot: string;
   allowUnverified?: boolean;
+  /**
+   * #16091: artigo publicado direto (sem agendar) com o texto do post de feed diferente do revisado.
+   * Passa `text-differs` só quando a menção lida no campo era boa (`mentionStatus` `mention`/`not-needed`).
+   */
+  allowTextDiffers?: boolean;
 }): LinkedinArticleMentionGate {
   const aammdd = toAAMMDD(opts.publishDate);
   const res = aammdd ? resolveWeeklyLinkedinCycle(aammdd) : null;
@@ -79,11 +84,18 @@ export function checkLinkedinArticleMentionGate(opts: {
   if (status === "unverified" && opts.allowUnverified) {
     return { ok: true, cycle, status, path };
   }
+  if (status === "text-differs" && opts.allowTextDiffers && (o.mentionStatus === "mention" || o.mentionStatus === "not-needed")) {
+    return { ok: true, cycle, status, path };
+  }
   const msg = typeof o.message === "string" ? ` (${o.message})` : "";
   const hint =
     status === "unverified"
       ? "o editor precisa confirmar a menção à vista; confirmada, repita o --record com --mention-visual-ok"
-      : `corrija a menção no post e ${rerun}`;
+      : status === "text-differs"
+        ? o.mentionStatus === "mention" || o.mentionStatus === "not-needed"
+          ? "o texto do post difere do revisado (#16091): corrija o texto no post e rode a conferência de novo, ou, com o artigo publicado direto e a divergência aceita pelo editor, repita o --record com --published-direct"
+          : `o texto do post difere do revisado e a menção neste texto também não passou (${String(o.mentionStatus ?? "ausente")}): corrija o post e ${rerun}`
+        : `corrija a menção no post e ${rerun}`;
   return {
     ok: false,
     cycle,
