@@ -59,7 +59,7 @@ const REESCRITO_COM_TRECHO = [
 const REESCRITO_SEM_TRECHO =
   "Resumo do que rolou nos grupos de IA: três notícias merecem a sua atenção e estão explicadas passo a passo no artigo da diar.ia.br, sem pressa e sem jargão para ninguém.";
 
-const audit = (text: string, origin: FeedMentionOrigin, anchors = COMPANY, source = REVISADO) =>
+const audit = (text: string, origin: FeedMentionOrigin, anchors: FeedMentionDom["anchors"] = COMPANY, source = REVISADO) =>
   auditFeedPostMention({ sourceText: source, dom: { text, anchors, origin } as FeedMentionDom, target: TARGET });
 
 // ---------------------------------------------------------------------------
