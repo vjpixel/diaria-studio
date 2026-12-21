@@ -223,7 +223,7 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
       if (event.message === "ci_green_retratado") {
         const missing = unitsNotRetracted(next, d.issues);
         if (missing.length > 0) {
-          throw new Error(`unidades sem ci_green a retratar no plano (e sem retratação anterior): ${missing.map((m) => "#" + m).join(", ")}`);
+          throw new Error(`unidades sem ci_green a retratar no plano (e sem retratação anterior): ${missing.map((m) => (m.startsWith("#") ? m : "#" + m)).join(", ")}`);
         }
       }
       if (JSON.stringify(next) !== JSON.stringify(read.plan)) writePlanJsonAtomic(planPath, JSON.stringify(next, null, 2) + "\n");

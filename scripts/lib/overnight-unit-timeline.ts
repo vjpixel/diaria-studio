@@ -64,7 +64,7 @@ export function recordUnitTimeline(
  */
 export function unitsNotRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): string[] {
   const entries = normalizeIssues<Record<string, unknown>>(plan as import("./plan-issues-normalize.ts").IssuesBearing<Record<string, unknown>>);
-  return ids.filter((id) => {
+  return [...new Set(ids)].filter((id) => {
     const key = toIssueKey(id);
     if (!key) return true;
     return !entries.some((e) => {
@@ -74,11 +74,6 @@ export function unitsNotRetracted(plan: Record<string, unknown>, ids: readonly (
         Array.isArray(tl.ci_green_retractions) && tl.ci_green_retractions.length > 0;
     });
   }).map(String);
-}
-
-/** true quando TODA unidade de `ids` ficou retratada (ver `unitsNotRetracted`). */
-export function allUnitsRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): boolean {
-  return ids.length > 0 && unitsNotRetracted(plan, ids).length === 0;
 }
 
 /** Called only for confirmed successful train outcomes, even before report.md exists. */
