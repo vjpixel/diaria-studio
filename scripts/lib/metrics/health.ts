@@ -119,12 +119,16 @@ export interface MetricsHealthThresholds {
   MIN_DIAS_BASELINE: number;
   /** Piso em CADASTROS (contagem) do movimento de uma métrica de razão
    *  (#16189): só vale quando o ponto atual traz `MetricResult.razao`.
-   *  `numerador - baseline * denominador` (na direção ruim) precisa chegar
-   *  a este valor, senão o movimento é 1 cadastro e o alarme não fala. É o
+   *  O excesso sobre o esperado (na direção ruim:
+   *  `numerador - baseline * denominador` em menor-melhor, o inverso em
+   *  maior-melhor) precisa chegar a este valor, senão o alarme não fala. É o
    *  mesmo piso de `QUEDA_MIN_ABS.contagem`: razão sobre denominador pequeno
    *  salta 11 pontos com 1 cadastro (1/9 contra baseline 0), e o piso
-   *  absoluto em razão (0,05) não distingue isso de queda real. Cadastro a
-   *  mais do que o esperado em dia grande (ex. 10 de 50) passa; 1 em 9 não. */
+   *  absoluto em razão (0,05) não distingue isso de queda real. O que cala é
+   *  todo excesso ABAIXO deste valor, não só o de 1 cadastro inteiro: o
+   *  esperado é fracionário, e 3/3 contra baseline 0,4 (excesso 1,8, #16206)
+   *  também fica calado, mesmo sendo 100% do dia. Em dia pequeno o piso pode
+   *  ser inalcançável. 10 de 50 contra baseline 0 passa; 1 em 9 não. */
   RAZAO_MIN_DELTA_CONTAGEM: number;
   /** Fração máxima (0..1) de `MetaStatus.dias_indeterminados` sobre os dias
    *  da janela antes de virar sinal `indeterminado-alto`. */
@@ -561,8 +565,9 @@ export function evaluateQueda(
   // #16189: razão sobre denominador pequeno. Quando o ponto atual traz o
   // numerador e o denominador do dia, o movimento tem que valer pelo menos
   // `RAZAO_MIN_DELTA_CONTAGEM` cadastros além do esperado pela baseline
-  // (`baseline * denominador`). Queda real passa em qualquer tamanho de dia:
-  // o que cala é só o movimento de 1 cadastro.
+  // (`baseline * denominador`). Excesso abaixo disso cala, inclusive o
+  // fracionário acima de 1 (baseline 0,4 e 3/3: 1,8, #16206); dia com
+  // denominador pequeno demais para chegar ao piso nunca alarma.
   const base = atualPonto.resultado.razao;
   if (base) {
     const esperado = baseline * base.denominador;

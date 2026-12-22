@@ -86,7 +86,7 @@ export function readApoiadoresEiaCredit(monthlyDir: string): string | undefined 
   return existsSync(eiaMdPath) ? parseEiaLegend(readFileSync(eiaMdPath, "utf8")) : undefined;
 }
 
-/** #16198: avisos de relink zerado já impressos neste processo (dedupe artigo/trecho). */
+/** #16198: `monthlyDir`s cujo aviso de relink zerado já saiu neste processo (dedupe artigo/trecho). */
 const relinkHealthEmitted = new Set<string>();
 
 /**
@@ -102,15 +102,13 @@ export function relinkApoiadoresKitHtml(html: string, monthlyDir: string, logLab
       `${logLabel}Relink pra edição diária (#4048): ${relinked.relinked} reescritos, ${relinked.servico} mantidos (serviço), ${relinked.naoMapeado} sem mapeamento`,
     );
     // #16198: relink zerado (ou quase) com destaque mapeável. Só stderr: quem lê o
-    // stdout do render não muda. Dedupe por diretório+mensagem: a página web monta
-    // artigo e trecho (duas chamadas, mesmo ciclo) e o aviso sai uma vez só.
+    // stdout do render não muda. Dedupe só por diretório (#16206): a página web
+    // monta artigo e trecho (duas chamadas, mesmo ciclo), com contagens que podem
+    // diferir na mensagem, e o aviso sai uma vez só (o da 1ª chamada com aviso).
     const health = relinkHealthWarning(relinked, relinked.resolverNotes ?? []);
-    if (health) {
-      const key = `${monthlyDir}|${health}`;
-      if (!relinkHealthEmitted.has(key)) {
-        relinkHealthEmitted.add(key);
-        console.error(`${logLabel}aviso: ${health}`);
-      }
+    if (health && !relinkHealthEmitted.has(monthlyDir)) {
+      relinkHealthEmitted.add(monthlyDir);
+      console.error(`${logLabel}aviso: ${health}`);
     }
     if (relinked.ambiguous.length) {
       console.error(
