@@ -387,6 +387,6 @@ describe("#16154 — lote retentado com sucesso é gravado na hora, não no fim 
     const i = src.indexOf("for (const { lot: l } of outcome.succeeded) {");
     const body = src.slice(i, src.indexOf("for (const { item, error } of [...outcome.exhausted", i));
     assert.equal(body.includes("persistLotUpdate"), false);
-    assert.ok(src.includes("onSuccess: (item) => persistLotUpdate(storePath"));
+    assert.ok(src.includes("onSuccess: (item) => {\n        const r = persistLotTracked(ledger, storePath"));
   });
 });
