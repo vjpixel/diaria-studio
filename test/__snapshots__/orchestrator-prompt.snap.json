@@ -27,7 +27,7 @@
 
   "orchestrator-stage-5.md": { "hash": "8e6ef3b37edc7dba", "lines": 566 },
 
-  "orchestrator-stage-6.md": { "hash": "c16dc38d957c5f56", "lines": 606 },
+  "orchestrator-stage-6.md": { "hash": "15b5851f4eb40dab", "lines": 606 },
 
   "_regenerar": "NODE_TEST_SNAPSHOTS=1 npx tsx --test test/orchestrator-prompt.test.ts"
 }

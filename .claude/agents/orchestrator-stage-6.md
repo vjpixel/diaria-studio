@@ -102,14 +102,14 @@ A lista (resumida a ~80 chars por entrada, `[{stage}] {request_type} · {target}
 
 O Passo 1b de `/diaria-edicao` (§0-replies) captura uma vez só, no início da edição, e chegam replies o dia inteiro. Esta 2ª passada roda antes do gate de §6c.
 
-**Condição:** mesma do Passo 1b — só com o editor presente (sem `--no-gates`/`auto_approve`) e com Gmail MCP disponível. Fora disso, logar o skip com as mesmas mensagens de `buildRepliesSkipLogArgs()` (`scripts/lib/replies-skip-log.ts`), trocando só `--stage 0` por `--stage 6`, e seguir — nunca em silêncio nem bloqueia.
+**Condição:** mesma do Passo 1b — só com o editor presente (sem `--no-gates`/`auto_approve`) e com Gmail MCP disponível. Fora disso, logar o skip com as mesmas mensagens de `buildRepliesSkipLogArgs()` (`scripts/lib/replies-skip-log.ts`), trocando só `--stage 0` por `--stage 6`, e seguir — nunca em silêncio, nunca bloqueia.
 
 Seguir os passos 1-5 de `.claude/agents/orchestrator-stage-0-replies.md` § "0-replies" (#14030) com os ajustes abaixo:
 
-0. **Pular thread já processada (#16119).** O prompt do subagente de 1b leva os registros `captured-replies.json` e `captured-replies-late.json` e estas regras; busca e conferência ficam nele. Por `thread_id`, comparar como instantes a maior `date` capturada com a data da mensagem mais recente **do leitor** (`SENT`, rascunho e editor não contam). Igual ou anterior: não abrir, `já processada`. Mais nova, ou thread fora dos registros: `FULL_CONTENT`. Data ausente ou inválida, ou registro ilegível: abrir, nunca presumir repetição (registro ausente = nenhuma captura). Única exceção a "o subagente não filtra nada" (#16110): já está gravada. Ruído nunca se pula (`--annotate` o exclui). Resumo: totais (encontradas, abertas, não abertas) e, por não aberta, `{thread_id} | {domínio do remetente ou desconhecido} | já processada | {data do leitor} <= {data capturada}`, sem corpos nem listagem da busca; a lista vai ao gate de §6c, fora da captura e do ledger.
+0. **Pular thread já processada (#16119).** O prompt do subagente de 1b leva os registros `captured-replies.json` e `captured-replies-late.json` e estas regras. Por `thread_id`, comparar como instantes a maior `date` capturada com a data da mensagem mais recente **do leitor** (`SENT`, rascunho e editor não contam). Igual ou anterior: não abrir, `já processada`. Mais nova, ou thread fora dos registros: `FULL_CONTENT`. Data ausente ou inválida, ou registro ilegível: abrir, nunca presumir repetição (registro ausente = nenhuma captura). Exceção a "o subagente não filtra nada" (#16110): já está gravada. Ruído nunca se pula (`--annotate`). Resumo: totais (encontradas, abertas, não abertas) e, por não aberta, `{thread_id} | {domínio do remetente ou desconhecido} | já processada | {data do leitor} <= {data capturada}`, sem corpos; a lista vai ao gate de §6c, fora da captura e do ledger.
 
 1. Gravar a captura desta passada em `{EDITION_DIR}/_internal/captured-replies-late-pass.json` (sobrescrito a cada execução; nunca sobrescrever `captured-replies.json` do Passo 1b nem o ledger `captured-replies-late.json`).
-2. Filtrar (passo 3) excluindo o que o Passo 1b E execuções anteriores deste Stage 6 já processaram (mesma `thread_id` + `date`) — re-executar o Stage 6 (ex.: retomada via `/diaria-6-agendamento`) não pode rascunhar de novo as replies tardias da execução anterior:
+2. Filtrar (passo 3) excluindo o que o Passo 1b E execuções anteriores deste Stage 6 já processaram (mesma `thread_id` + `date`) — a retomada via `/diaria-6-agendamento` não pode rascunhar de novo as replies tardias:
    ```bash
    npx tsx scripts/filter-subscriber-replies.ts --in {EDITION_DIR}/_internal/captured-replies-late-pass.json \
      --exclude-captured {EDITION_DIR}/_internal/captured-replies.json,{EDITION_DIR}/_internal/captured-replies-late.json
@@ -119,9 +119,9 @@ Seguir os passos 1-5 de `.claude/agents/orchestrator-stage-0-replies.md` § "0-r
    npx tsx scripts/filter-subscriber-replies.ts --in {EDITION_DIR}/_internal/captured-replies-late-pass.json \
      --record-processed {EDITION_DIR}/_internal/captured-replies-late.json --thread-ids {THREAD_IDS_TRATADOS}
    ```
-   `{THREAD_IDS_TRATADOS}` = os `thread_id` cujo passo 4 terminou de fato (draft criado), separados por vírgula — **sempre**, nunca omitido (#9813): sem `--thread-ids` o script grava a passada inteira, e uma reply cujo `create_draft` falhou seria pulada em silêncio na retomada. Nenhuma reply tratada → não rodar o comando (lista vazia é erro de uso). A que ficou de fora volta na retomada (por que reprocessar é aceitável: `docs/orchestrator-stage-narrative-history.md`, "6b-replies").
+   `{THREAD_IDS_TRATADOS}` = os `thread_id` com draft criado, separados por vírgula — **sempre**, nunca omitido (#9813): sem `--thread-ids` o script grava a passada inteira, e uma reply cujo `create_draft` falhou seria pulada em silêncio na retomada. Nenhuma reply tratada → não rodar o comando (lista vazia é erro de uso). A que ficou de fora volta na retomada (ver `docs/orchestrator-stage-narrative-history.md`, "6b-replies").
 
-Os rascunhos criados (com o número do sorteio) entram no gate único de §6c, junto com as linhas agregadas do passo 5 de §0-replies (inclusive a de `result.clariceReplies` e os pedidos de saída nomeados, #12947) e `result.alreadyProcessedCount` (`{N} thread(s) já processada(s) no Passo 1b`). Nunca um gate próprio.
+Os rascunhos criados (com o número do sorteio) entram no gate único de §6c, junto com as linhas agregadas do passo 5 de §0-replies (inclusive a de `result.clariceReplies` e os pedidos de saída nomeados, #12947) e uma linha só de já processadas, `{N} thread(s) já processada(s) no Passo 1b`, com N = as não abertas do passo 0 + `result.alreadyProcessedCount` (conjuntos disjuntos: o filtro só vê o que foi aberto, e uma aberta tem `date` nova). Nunca um gate próprio.
 
 ### 6b-site. Checar o PR da página do site aberto no Stage 5 — roda ANTES do gate (#6202 → #8221 → #10160)
 
