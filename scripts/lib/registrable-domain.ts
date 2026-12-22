@@ -32,9 +32,12 @@ const TWO_LEVEL_SUFFIXES = new Set([
   // #16211: categorias .br de profissional liberal e de pessoa/pequeno negócio
   // (registro.br) — sem elas `silva.adv.br` agruparia como `adv.br`.
   "adv.br",
+  "app.br",
   "arq.br",
   "art.br",
   "blog.br",
+  "coop.br",
+  "dev.br",
   "eco.br",
   "emp.br",
   "eng.br",
@@ -45,6 +48,7 @@ const TWO_LEVEL_SUFFIXES = new Set([
   "jor.br",
   "jus.br",
   "leg.br",
+  "log.br",
   "med.br",
   "mil.br",
   "mp.br",
@@ -52,6 +56,7 @@ const TWO_LEVEL_SUFFIXES = new Set([
   "odo.br",
   "pro.br",
   "psc.br",
+  "rec.br",
   "tec.br",
   "tv.br",
   "vet.br",

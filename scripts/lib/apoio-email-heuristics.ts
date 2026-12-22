@@ -82,7 +82,6 @@ function normalizeLocalPart(email: string): string {
   return localPartOf(email).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-
 function normalizeName(name: string): string {
   return name
     .toLowerCase()
