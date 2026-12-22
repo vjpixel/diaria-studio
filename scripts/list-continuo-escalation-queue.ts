@@ -78,6 +78,7 @@ import { isBotPr, type BotPrLike } from "./lib/bot-pr.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { extractClosingIssueNumbers } from "./lib/continuo-superseded-check.ts";
 import { checkSessionsScanHealth, isIssueClaimedByOther, resolveRepoRoot } from "./lib/session-registry.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 const REPO = "vjpixel/diaria-studio";
 const ESCALATION_LABEL = "continuo-escalado";
@@ -539,7 +540,7 @@ export function runEscalationQueue(deps: QueueDeps, apply: boolean, opts: QueueO
 }
 
 function gh(args: string[]): unknown {
-  return JSON.parse(execFileSync("gh", args, { encoding: "utf8", timeout: 60_000 }));
+  return JSON.parse(execFileSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: GH_SPAWN_MAX_BUFFER }));
 }
 
 function ghRun(args: string[]): void {

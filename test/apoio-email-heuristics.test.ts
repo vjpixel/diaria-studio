@@ -93,6 +93,40 @@ describe("findEmailMatchCandidates (#4490 causa 3)", () => {
     assert.equal(candidates.length, 1);
   });
 
+  it("(c) #16211: subdomínio 'mail' não é comparado com o nome do contato", () => {
+    const candidates = findEmailMatchCandidates("Caio", ["contato.conhecido@example.com"], [
+      { subscriptionId: "sub-1", email: "robo-77@mail.agentexpto.com" },
+      { subscriptionId: "sub-2", email: "robo-78@mail.agentexpto.com.br" },
+    ]);
+    assert.deepEqual(candidates, []);
+  });
+
+  it("(c) #16211: domínio pessoal segue sugerido, com e sem subdomínio e sob sufixo composto", () => {
+    for (const email of [
+      "x@fulanil.com",
+      "x@mail.fulanil.com",
+      "x@fulanil.com.br",
+      "x@mail.fulanil.com.br",
+      "x@fulanil.adv.br",
+      "x@mail.fulanil.eng.br",
+    ]) {
+      const candidates = findEmailMatchCandidates("Fulanil", ["contato.conhecido@example.com"], [
+        { subscriptionId: "sub-1", email },
+      ]);
+      assert.deepEqual(
+        candidates.map((c) => [c.email, c.reason]),
+        [[email, "own-domain"]],
+      );
+    }
+  });
+
+  it("(c) #16211: subdomínio de provedor público não vira domínio próprio", () => {
+    const candidates = findEmailMatchCandidates("Gmaill", ["contato.conhecido@example.com"], [
+      { subscriptionId: "sub-1", email: "x@corp.gmail.com" },
+    ]);
+    assert.deepEqual(candidates, []);
+  });
+
   it("lista vazia de subscriptions -> nenhum candidato", () => {
     assert.deepEqual(findEmailMatchCandidates("Qualquer", ["a@x.com"], []), []);
   });
