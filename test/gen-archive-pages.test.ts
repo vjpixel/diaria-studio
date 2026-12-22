@@ -21,7 +21,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +49,7 @@ import {
   publishDateToIso,
   buildArchiveNeighborNavHtml,
 } from "../scripts/lib/site-archive-pages.ts";
+import { addSlugRedirect } from "../scripts/publish-edition-site-page.ts";
 import { generateArchivePages, loadPosts, loadKitArchivePosts } from "../scripts/gen-archive-pages.ts";
 import type { UnifiedCachedPost } from "../scripts/lib/shared/edition-cache-reader.ts";
 import { SITE_NAV_MARKER } from "../scripts/lib/shared/site-nav.ts";
@@ -1263,21 +1264,60 @@ describe("LEGACY_SLUG_CORRECTIONS / applyLegacySlugCorrections (#7280)", () => {
   });
 
   // Sincronia entre o mapa de correção (o que este código gera) e
-  // `_redirects` (o que o Worker redireciona pra quem bate no link antigo)
-  // — as duas listas divergirem em silêncio deixaria uma URL antiga sem
-  // redirect (link compartilhado quebra) ou um redirect apontando pra um
-  // slug que o gerador não produz mais (redirect morto).
-  it("workers/site/public/_redirects tem 1 linha 301 old→new por entrada do mapa, e nenhuma a mais", () => {
-    const redirectsPath = resolve(ROOT, "workers", "site", "public", "_redirects");
-    const redirects = readFileSync(redirectsPath, "utf8");
+  // `_redirects` (o que o Worker redireciona pra quem bate no link antigo):
+  // URL antiga sem redirect quebra link compartilhado, e redirect pra um slug
+  // sem página é redirect morto. #16262: o arquivo também recebe as regras da
+  // republicação de edição (#10206, `addSlugRedirect`), então a checagem não é
+  // mais de igualdade com o mapa.
+  const siteDir = resolve(ROOT, "workers", "site", "public");
+  const readRedirects = () => readFileSync(join(siteDir, "_redirects"), "utf8");
+  const pageExists = (slug: string) => existsSync(join(siteDir, "p", slug, "index.html"));
 
-    const found: Record<string, string> = {};
-    for (const line of redirects.split("\n")) {
-      const match = line.match(/^\/p\/([a-z0-9-]+)\s+\/p\/([a-z0-9-]+)\s+301\s*$/);
-      if (match) found[match[1]] = match[2];
+  /** Problemas das regras `/p/` de um `_redirects` (vazio = ok). */
+  function redirectProblems(content: string): string[] {
+    const rules = content
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => l.split(/\s+/));
+    const problems: string[] = [];
+    const origins = new Set<string>();
+    for (const [from] of rules) {
+      if (origins.has(from)) problems.push(`origem duplicada: ${from}`);
+      origins.add(from);
     }
+    for (const [oldSlug, newSlug] of Object.entries(LEGACY_SLUG_CORRECTIONS)) {
+      const found = rules.some(([f, t, st]) => f === `/p/${oldSlug}` && t === `/p/${newSlug}` && st === "301");
+      if (!found) problems.push(`falta o redirect legado: /p/${oldSlug} /p/${newSlug} 301`);
+    }
+    for (const [from, to, status] of rules.filter(([f]) => f.startsWith("/p/"))) {
+      const slug = to?.match(/^\/p\/([a-z0-9-]+)$/)?.[1];
+      if (status !== "301" || !slug) problems.push(`regra fora do formato /p/a /p/b 301: ${from} ${to} ${status}`);
+      else if (origins.has(to)) problems.push(`cadeia de 301: ${from} ${to}`);
+      else if (!pageExists(slug)) problems.push(`redirect morto, página inexistente: ${from} ${to}`);
+    }
+    return problems;
+  }
 
-    assert.deepEqual(found, LEGACY_SLUG_CORRECTIONS);
+  it("workers/site/public/_redirects: toda entrada do mapa presente, e toda regra /p/ leva a página existente, sem cadeia", () => {
+    assert.deepEqual(redirectProblems(readRedirects()), []);
+  });
+
+  it("#16262: redirect de republicação (addSlugRedirect) passa com destino existente e falha com destino inexistente", () => {
+    const real = readRedirects();
+    const existing = "openai-lanca-sora-2";
+    assert.deepEqual(redirectProblems(addSlugRedirect(real, "slug-antigo-16262", existing)), []);
+    assert.deepEqual(redirectProblems(addSlugRedirect(real, "slug-antigo-16262", "sem-pagina-16262")), [
+      "redirect morto, página inexistente: /p/slug-antigo-16262 /p/sem-pagina-16262",
+    ]);
+  });
+
+  it("#16262: a checagem acusa redirect legado faltando, cadeia e origem duplicada", () => {
+    const real = readRedirects();
+    const legacy = "/p/openai-lanc-a-sora-2 /p/openai-lanca-sora-2 301";
+    assert.deepEqual(redirectProblems(real.replace(legacy, "")), [`falta o redirect legado: ${legacy}`]);
+    assert.match(redirectProblems(`${real}/p/x-16262 /p/openai-lanc-a-sora-2 301\n`).join(), /cadeia de 301/);
+    assert.match(redirectProblems(`${real}${legacy}\n`).join(), /origem duplicada/);
   });
 
   // Achado do fleet review (#7280): `workers/site/public/sitemap.xml` é
