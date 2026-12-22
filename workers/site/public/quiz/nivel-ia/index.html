@@ -147,7 +147,7 @@ try {
 // Link da inscrição: repassa as UTMs da visita (newsletter, anúncio), com "-quiz-nivel" no utm_content,
 // e, depois do resultado, o nível medido, a autoavaliação e a sessão (vão para campos do Kit na inscrição).
 const NIVEL_NOME = {1: "basico", 2: "intermediario", 3: "avancado"};
-// Até o fim da aula gratuita, o resultado convida para ela; depois, para a turma paga (#16315).
+// Até o fim da aula gratuita, o resultado convida para ela; depois, para a turma paga (#16322).
 // A mesma hora de DELEGUE_AULA_FIM em workers/site/src/index.ts, que tira a inscrição do ar.
 const AULA_FIM = Date.parse("2027-01-14T21:00:00-03:00");
 function aulaAberta(){ return Date.now() < AULA_FIM; }
