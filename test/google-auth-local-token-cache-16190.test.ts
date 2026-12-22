@@ -11,7 +11,7 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -246,6 +246,96 @@ describe("compatibilidade com o formato antigo e com código velho (#16190)", ()
     // O cache já vale para o refresh token novo: a próxima chamada não renova.
     assert.equal(await getAccessToken(), "fresh-at");
     assert.equal(calls, 1);
+  });
+
+  it("releitura do arquivo falha: grava o refresh token novo a partir das creds em memória", async () => {
+    // Arquivo some entre a leitura inicial e a releitura (sync substituindo).
+    writeShared();
+    nextBody = { access_token: "fresh-at", expires_in: 3600, refresh_token: "rt-NOVO" };
+    let n = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      rmSync(credsPath, { force: true }); // a releitura vai lançar
+      n += 1;
+      return new Response(JSON.stringify(nextBody), { status: 200 });
+    }) as typeof fetch;
+    assert.equal(await getAccessToken(), "fresh-at");
+    assert.equal(n, 1);
+    const shared = JSON.parse(readFileSync(credsPath, "utf8"));
+    assert.equal(shared.refresh_token, "rt-NOVO");
+    assert.equal(shared.client_id, "cid");
+    assert.equal(shared.client_secret, "csecret");
+  });
+
+  it("gravação do refresh token falha: avisa sem imprimir valor, devolve o access token e o cache segue valendo", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+    const sub = join(dir, "sub");
+    mkdirSync(sub);
+    const subCreds = join(sub, ".credentials.json");
+    process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV] = subCreds;
+    writeFileSync(subCreds, JSON.stringify({ client_id: "cid", client_secret: "csecret", refresh_token: "rt-1" }) + "\n");
+    const original = readFileSync(subCreds, "utf8");
+    nextBody = { access_token: "fresh-at", expires_in: 3600, refresh_token: "rt-SEGREDO-NOVO" };
+    // Diretório somente leitura: o temp do saveCredentials não pode ser criado.
+    chmodSync(sub, 0o500);
+    const errs: string[] = [];
+    const origErr = console.error;
+    console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+    try {
+      assert.equal(await getAccessToken(), "fresh-at");
+    } finally {
+      console.error = origErr;
+      chmodSync(sub, 0o700);
+    }
+    assert.ok(errs.some((e) => e.includes("refresh token novo não gravado")));
+    assert.ok(!errs.join("\n").includes("rt-SEGREDO-NOVO"), "o aviso não pode conter o valor");
+    assert.equal(readFileSync(subCreds, "utf8"), original);
+    // Cache com a impressão do arquivo que ficou (refresh token antigo): vale.
+    assert.equal(await getAccessToken(), "fresh-at");
+    assert.equal(calls, 1);
+  });
+
+  it("arquivo trocado no meio (outra conta): não grava no compartilhado nem no cache; devolve o access token", async () => {
+    writeShared();
+    nextBody = { access_token: "fresh-at", expires_in: 3600, refresh_token: "rt-DA-CONTA-ANTIGA" };
+    let outraConta = "";
+    globalThis.fetch = (async () => {
+      calls += 1;
+      // oauth-setup roda durante a renovação, com outra conta.
+      outraConta = JSON.stringify({ client_id: "cid", client_secret: "csecret", refresh_token: "rt-CONTA-B", access_token: "b-at", expiry_ms: 1 }, null, 2) + "\n";
+      writeFileSync(credsPath, outraConta);
+      return new Response(JSON.stringify(nextBody), { status: 200 });
+    }) as typeof fetch;
+    const errs: string[] = [];
+    const origErr = console.error;
+    console.error = (...a: unknown[]) => void errs.push(a.join(" "));
+    try {
+      assert.equal(await getAccessToken(), "fresh-at");
+    } finally {
+      console.error = origErr;
+    }
+    assert.equal(readFileSync(credsPath, "utf8"), outraConta);
+    assert.equal(existsSync(cachePath), false);
+    assert.ok(errs.some((e) => e.includes("conta trocada")));
+  });
+
+  it("arquivo trocado no meio com client_id diferente: mesma proteção", async () => {
+    writeShared();
+    nextBody = { access_token: "fresh-at", expires_in: 3600, refresh_token: "rt-NOVO" };
+    let conteudo = "";
+    globalThis.fetch = (async () => {
+      conteudo = JSON.stringify({ client_id: "outro-client", client_secret: "x", refresh_token: "rt-1" }) + "\n";
+      writeFileSync(credsPath, conteudo);
+      return new Response(JSON.stringify(nextBody), { status: 200 });
+    }) as typeof fetch;
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      assert.equal(await getAccessToken(), "fresh-at");
+    } finally {
+      console.error = origErr;
+    }
+    assert.equal(readFileSync(credsPath, "utf8"), conteudo);
+    assert.equal(existsSync(cachePath), false);
   });
 
   it("refresh token igual ao atual: arquivo compartilhado não é reescrito", async () => {

@@ -223,17 +223,47 @@ async function refreshAccessToken(
 
   const data = (await res.json()) as { access_token: string; expires_in: number; refresh_token?: string };
   let current = creds;
+  let cacheFingerprint = credentialsFingerprint(creds);
+  let skipCache = false;
   if (data.refresh_token && data.refresh_token !== creds.refresh_token) {
     // Relê antes de gravar: nunca regravar por cima de uma versão mais nova.
-    current = { ...loadCredentials(), refresh_token: data.refresh_token, refresh_obtained_ms: Date.now() };
-    saveCredentials(current);
+    // Falha na releitura: segue com as `creds` em memória; o refresh token
+    // novo nunca se perde por isso.
+    let base = creds;
+    let swapped = false;
+    try {
+      const fresh = loadCredentials();
+      if (fresh.client_id !== creds.client_id || fresh.refresh_token !== creds.refresh_token) swapped = true;
+      else base = fresh;
+    } catch {
+      base = creds;
+    }
+    if (swapped) {
+      // `oauth-setup.ts` trocou a conta no meio da renovação: o refresh token
+      // novo é da conta antiga. Não grava nada no compartilhado nem no cache.
+      console.error("[google-auth] aviso: as credenciais mudaram durante a renovação (conta trocada); nada gravado (#16190).");
+      skipCache = true;
+    } else {
+      const next = { ...base, refresh_token: data.refresh_token, refresh_obtained_ms: Date.now() };
+      try {
+        saveCredentials(next);
+        current = next;
+        cacheFingerprint = credentialsFingerprint(next);
+      } catch (e) {
+        // O arquivo compartilhado segue com o refresh token antigo: o cache
+        // fica com a impressão dele, senão a próxima leitura o descartaria.
+        console.error(`[google-auth] aviso: refresh token novo não gravado em ${credentialsPath()} (${(e as Error).message}); segue com o access token (#16190).`);
+      }
+    }
   }
-  writeTokenCache({
-    v: 1,
-    fingerprint: credentialsFingerprint(current),
-    access_token: data.access_token,
-    expiry_ms: Date.now() + data.expires_in * 1000,
-  });
+  if (!skipCache) {
+    writeTokenCache({
+      v: 1,
+      fingerprint: cacheFingerprint,
+      access_token: data.access_token,
+      expiry_ms: Date.now() + data.expires_in * 1000,
+    });
+  }
   return { creds: current, access_token: data.access_token };
 }
 
