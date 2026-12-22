@@ -106,6 +106,10 @@ automação desligada e troca manual no gate. A comparação é com o
 - evento repetido também barra candidato automático e fallback, não um pin;
 - troca manual é acusada no gate 4 (`box-repetida-da-edicao-anterior`).
 
+"A mesma caixa" é o mesmo arquivo ou o mesmo destino: as URLs do corpo sem
+query, fora as páginas que caixas diferentes compartilham (home, apoia.se,
+preços da Clarice; lista em `GENERIC_DESTINATIONS`, `scripts/lib/box-usage.ts`).
+
 `boxes_fixos` ("Convide um amigo") e PARA ENCERRAR não ocupam slot e ficam
 de fora.
 

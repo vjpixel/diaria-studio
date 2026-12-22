@@ -21,6 +21,7 @@ import {
   loadSnippets,
   matchSnippetForBox,
   readPreviousEditionBoxes,
+  matchBoxSnippet,
   reviewedMdReader,
 } from "../../box-usage.ts"; // #16293
 import { enumerateEditionDirs } from "../../find-current-edition.ts"; // #16293
@@ -661,7 +662,7 @@ export function checkBoxRepeatedFromPreviousEdition(
 
   const violations: InvariantViolation[] = [];
   for (const u of extractEditionBoxUsages(readFileSync(mdPath, "utf8"), snippets)) {
-    const file = matchSnippetForBox(u.boxText, snippets)?.snippet.file;
+    const file = matchBoxSnippet(u.boxText, snippets)?.file;
     if (!file || !previous.files.has(file)) continue;
     violations.push({
       rule: "box-repetida-da-edicao-anterior",

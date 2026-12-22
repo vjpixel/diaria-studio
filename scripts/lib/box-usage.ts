@@ -250,6 +250,36 @@ function pickBestCandidate(rawUrl: string, baseUrl: string, candidates: SnippetI
   return tied.find((s) => !isSnippetCopyFile(s.file)) ?? tied[0];
 }
 
+/** #16293: páginas que caixas DIFERENTES compartilham (comparadas sem query e
+ * sem `www.`) — não identificam uma caixa. */
+const GENERIC_DESTINATIONS = new Set([
+  "https://diar.ia.br",
+  "https://apoia.se/diaria",
+  "https://clarice.ai/precos-planos",
+  // destino definido pela query
+  "https://amazon.com.br/s",
+  "https://youtube.com/watch",
+  "https://wa.me",
+]);
+
+/** #16293: identidade de uma caixa pelo destino — o conjunto das URLs sem
+ * query, fora as genéricas. Conjunto inteiro, não interseção: um link
+ * secundário em comum não faz duas caixas iguais. `null` = sem destino próprio. */
+export function boxDestinationKey(urls: readonly string[]): string | null {
+  const own = urls
+    .map((u) => toBaseUrl(u).replace("://www.", "://"))
+    .filter((u) => !GENERIC_DESTINATIONS.has(u));
+  return own.length > 0 ? [...new Set(own)].sort().join(" ") : null;
+}
+
+/** #16293: snippet de um box, o mesmo casamento para a edição anterior e a
+ * atual. Caixas da diária primeiro: versões de outra audiência compartilham a
+ * base-URL (#9104). Sem match entre elas, tenta todas (pin de outra audiência). */
+export function matchBoxSnippet(boxText: string, snippets: SnippetInfo[]): SnippetInfo | null {
+  const diaria = snippets.filter(isSnippetEligibleForDiaria);
+  return (matchSnippetForBox(boxText, diaria) ?? matchSnippetForBox(boxText, snippets))?.snippet ?? null;
+}
+
 export type BoxSlot = 0 | 1 | 2 | 3;
 
 const SLOT_EXTRACTORS: Array<[BoxSlot, (text: string) => string | null]> = [
@@ -313,8 +343,11 @@ export const ALL_BOX_SLOTS: ReadonlySet<BoxSlot> = new Set<BoxSlot>([0, 1, 2, 3]
 export interface PreviousEditionBoxes {
   /** Edição anterior lida (a mais recente com `02-reviewed.md`), ou `null`. */
   aammdd: string | null;
-  /** Arquivos de snippet que saíram nela, em qualquer slot. */
+  /** Arquivos de snippet que saíram nela, em qualquer slot, mais as outras
+   * versões com o mesmo destino (`boxDestinationKey`). */
   files: Set<string>;
+  /** Edições mais recentes que `aammdd` puladas por falta de `02-reviewed.md`. */
+  skipped: string[];
   /** Slots com box que não casou com nenhum snippet (a regra não os alcança). */
   unmatchedSlots: BoxSlot[];
 }
@@ -335,23 +368,31 @@ export function readPreviousEditionBoxes(
   slots: ReadonlySet<BoxSlot> = ALL_BOX_SLOTS,
 ): PreviousEditionBoxes {
   const earlier = aammddList.filter((a) => a < currentAammdd).sort((a, b) => b.localeCompare(a));
-  // Caixas da diária primeiro: versões de outra audiência compartilham a
-  // base-URL (#9104). Sem match entre elas, tenta todas (pin de outra audiência).
-  const diaria = snippets.filter(isSnippetEligibleForDiaria);
+  const skipped: string[] = [];
   for (const aammdd of earlier) {
     const md = readReviewedMd(aammdd);
-    if (!md) continue;
+    if (!md) {
+      skipped.push(aammdd);
+      continue;
+    }
     const files = new Set<string>();
     const unmatchedSlots: BoxSlot[] = [];
-    for (const u of extractEditionBoxUsages(md, diaria)) {
+    const destinations = new Set<string>();
+    for (const u of extractEditionBoxUsages(md, snippets)) {
       if (!slots.has(u.slot)) continue;
-      const match = u.snippet ?? matchSnippetForBox(u.boxText, snippets)?.snippet;
+      const key = boxDestinationKey(extractUrls(u.boxText));
+      if (key) destinations.add(key);
+      const match = matchBoxSnippet(u.boxText, snippets);
       if (match) files.add(match.file);
       else unmatchedSlots.push(u.slot);
     }
-    return { aammdd, files, unmatchedSlots };
+    for (const s of snippets) {
+      const key = boxDestinationKey(s.urls);
+      if (key && destinations.has(key)) files.add(s.file);
+    }
+    return { aammdd, files, unmatchedSlots, skipped };
   }
-  return { aammdd: null, files: new Set(), unmatchedSlots: [] };
+  return { aammdd: null, files: new Set(), unmatchedSlots: [], skipped };
 }
 
 /** Só os arquivos de `readPreviousEditionBoxes`. */

@@ -171,3 +171,46 @@ describe("#16293 invariante box-repetida-da-edicao-anterior", () => {
       assert.deepEqual(checkBoxRepeatedFromPreviousEdition(limpa, f.root), []);
     }));
 });
+
+describe("#16293 versões da mesma caixa e pins trocados", () => {
+  const caixa = (href: string) => `**Caixa**\n\n[Link](${href})`;
+  const edicao = (href: string) =>
+    md(null, null).replace("**DESTAQUE 2", `${caixa(href)}\n\n---\n\n**DESTAQUE 2`);
+  const grava = (root: string, file: string, href: string) =>
+    writeFileSync(join(root, "data", "snippets", file), `<!--\nnome: ${file}\n-->\n${caixa(href)}\n`);
+
+  it("outra versão com o mesmo destino é a mesma caixa (invariante e seleção)", () =>
+    withFixture((f) => {
+      // Mesma query nas duas pontas e o outro arquivo primeiro na ordem.
+      grava(f.root, "v1.md", "https://x.com/aula?utm_source=clarice");
+      grava(f.root, "v2.md", "https://x.com/aula?utm_source=diaria");
+      f.edition("261208", edicao("https://x.com/aula?utm_source=diaria"));
+      const atual = f.edition("261209", edicao("https://x.com/aula?utm_source=clarice"));
+      assert.equal(checkBoxRepeatedFromPreviousEdition(atual, f.root).length, 1);
+      assert.equal(f.run("261209", { slot1: "v1.md" }).effective.slot1, null);
+    }));
+
+  it("caixas diferentes na mesma página genérica não reprovam", () =>
+    withFixture((f) => {
+      grava(f.root, "p1.md", "https://apoia.se/diaria?utm_campaign=um");
+      grava(f.root, "p2.md", "https://apoia.se/diaria?utm_campaign=dois");
+      f.edition("261208", edicao("https://apoia.se/diaria?utm_campaign=um"));
+      const atual = f.edition("261209", edicao("https://apoia.se/diaria?utm_campaign=dois"));
+      assert.deepEqual(checkBoxRepeatedFromPreviousEdition(atual, f.root), []);
+      assert.equal(f.run("261209", { slot1: "p2.md" }).effective.slot1, "p2.md");
+    }));
+
+  it("registra o pin fixo e o agendado trocados por repetição, inclusive no slot 0", () =>
+    withFixture((f) => {
+      f.edition("261208", md("a.md", "b.md"));
+      const scheduledPins = parseScheduledPins([{ slot: 0, file: "b.md", from: "2026-12-09", until: "2026-12-09" }]);
+      for (const enabled of [true, false]) {
+        const r = f.run("261209", { slot1: "a.md" }, { enabled, pinnedSlots: new Set<SlotNumber>([1]), scheduledPins });
+        assert.deepEqual(
+          r.selection.flatMap((s) => s.replacedPins ?? []).map((p) => `${p.slot} ${p.kind} ${p.file}`),
+          ["0 agendado b.md", "1 fixo a.md"],
+          `enabled=${enabled}`,
+        );
+      }
+    }));
+});
