@@ -108,14 +108,14 @@ describe("lintCapturedReplies (#16110)", () => {
 
   it("acusa corpo vazio, view MINIMAL, marcador de corte, body_truncated e corpo menor que o snippet", () => {
     const issues = lintCapturedReplies([
-      { thread_id: "a", body: "   " },
-      { thread_id: "b", body: undefined },
+      { thread_id: "a", body: "   ", view: "FULL_CONTENT" },
+      { thread_id: "b", body: undefined, view: "FULL_CONTENT" },
       { thread_id: "c", body: "texto", view: "MINIMAL" },
-      { thread_id: "d", body: "Gostei muito do texto de hoje [truncated]" },
-      { thread_id: "e", body: "curto", body_truncated: true },
-      { thread_id: "f", body: "Oi, gostei", snippet: "Oi, gostei muito da edição de hoje, principalmente do D2…" },
+      { thread_id: "d", body: "Gostei muito do texto de hoje [truncated]", view: "FULL_CONTENT" },
+      { thread_id: "e", body: "curto", body_truncated: true, view: "FULL_CONTENT" },
+      { thread_id: "f", view: "FULL_CONTENT", body: "Oi, gostei", snippet: "Oi, gostei muito da edição de hoje, principalmente do D2…" },
       { thread_id: "g", body: "Oi, gostei muito da edição de hoje, principalmente do D2 e do radar.", snippet: "Oi, gostei muito da edição de hoje…", view: "FULL_CONTENT" },
-      { body: "sem id" },
+      { body: "sem id", view: "FULL_CONTENT" },
     ]);
     const codes = issues.map((i) => `${i.thread_id}:${i.code}`);
     assert.deepEqual(codes, [
@@ -129,8 +129,43 @@ describe("lintCapturedReplies (#16110)", () => {
     ]);
   });
 
-  it("view ausente (captura legada) e reticências do próprio leitor não acusam", () => {
-    assert.deepEqual(lintCapturedReplies([{ thread_id: "x", body: "Quero..." }]), []);
+  it("reticências do próprio leitor não acusam", () => {
+    assert.deepEqual(lintCapturedReplies([{ thread_id: "x", body: "Quero...", view: "FULL_CONTENT" }]), []);
+  });
+
+  it("view ausente acusa view_missing", () => {
+    const issues = lintCapturedReplies([{ thread_id: "x", body: "Quero" }]);
+    assert.deepEqual(issues.map((i) => i.code), ["view_missing"]);
+  });
+
+  describe("snippet com citação (falso positivo da revisão)", () => {
+    const ATTR = "Em seg., 21 de dez. de 2026 às 06:01, diar.ia.br <oi@news.diar.ia.br> escreveu:";
+    const QUOTED = "Bom dia! A edição de hoje traz o D1 sobre agentes, o D2 sobre regulação e o radar com os lançamentos da semana, tudo citado.";
+    const base = { thread_id: "q", view: "FULL_CONTENT" };
+
+    it("Quero + atribuição, snippet com a edição citada: não acusa", () => {
+      const body = `Quero\n\n${ATTR}`;
+      const snippet = `Quero ${ATTR} ${QUOTED}`;
+      assert.ok(body.length < snippet.length, "reproduz o cenário: corpo menor que o snippet");
+      assert.deepEqual(lintCapturedReplies([{ ...base, body, snippet }]), []);
+    });
+
+    it("snippet cortado no meio da atribuição: não acusa", () => {
+      const snippet = "Quero Em seg., 21 de dez. de 2026 às 06:01, diar.ia";
+      assert.deepEqual(lintCapturedReplies([{ ...base, body: `Quero\n\n${ATTR}`, snippet }]), []);
+    });
+
+    it("entidade HTML no snippet: não acusa", () => {
+      const snippet = "Gostei &amp; quero saber mais, &quot;ok&quot; &#39;né&#39; Em seg., 21 de dez. de 2026 às 06:01, x &lt;a@b.c&gt; escreveu:";
+      const body = `Gostei & quero saber mais, "ok" 'né'\n\n${ATTR}`;
+      assert.deepEqual(lintCapturedReplies([{ ...base, body, snippet }]), []);
+    });
+
+    it("corpo realmente cortado segue acusando", () => {
+      const snippet = `Quero muito participar do sorteio e saber mais sobre o D2 ${ATTR} ${QUOTED}`;
+      const issues = lintCapturedReplies([{ ...base, body: "Quero muito", snippet }]);
+      assert.deepEqual(issues.map((i) => i.code), ["body_truncated"]);
+    });
   });
 
   it("relatório nomeia a thread suspeita", () => {
