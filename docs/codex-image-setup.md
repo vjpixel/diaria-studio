@@ -2,7 +2,7 @@
 
 `platform.config.json → image_generator = "codex"` gera as imagens (Stage 1 É IA? e Stage 3 destaques) pelo **Codex CLI**, que usa a **assinatura ChatGPT** — sem cobrança por uso (princípio "Zero custo recorrente"). Backend: `scripts/codex-image.js`, mesmo contrato dos outros (`sdPromptPath outJpgPath filenamePrefix`).
 
-> **#16125: `image_generator_by_use` troca o gerador por uso (`eia`, `2x1`, `4x5`); ver `docs/antigravity-image.md`.** **O É IA? usa o `agy` com Codex de fallback; em máquina sem `agy`, o Codex é o único gerador dele.** **Desde #15090 (08/12/2026) o Codex é o FALLBACK do Gemini** (`image_generator = "gemini"`, `gemini.fallback = "codex"`): o setup abaixo continua necessário para o fallback funcionar, e o preflight do Stage 0 mostra o login sem bloquear. A legenda sai "Criada com ChatGPT" só nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
+> **#16125: `image_generator_by_use` troca o gerador por uso (`eia`, `2x1`, `4x5`); ver `docs/antigravity-image.md`.** **O É IA? usa o `agy` com Codex de fallback; em máquina sem `agy`, o Codex é o único gerador dele.** **Desde #15090 (08/12/2026) o Codex é o FALLBACK do Gemini** (`image_generator = "gemini"`, `gemini.fallback = "codex"`): o setup abaixo continua necessário para o fallback funcionar, e o preflight do Stage 0 mostra o login sem bloquear (só vira bloqueio do Stage 1 se o `agy` também faltar). A legenda sai "Criada com ChatGPT" só nas imagens que o Codex gerou (sidecar do gerador efetivo, #9095).
 
 ## Setup (1x por máquina — Neo E `300`)
 

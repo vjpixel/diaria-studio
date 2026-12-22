@@ -22,6 +22,7 @@ export const ALLOWED_ENV_VARS = [
   'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'OS',
   'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME',
   'TEMP', 'TMP', 'TMPDIR', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TERM',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
   'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
 ];
 
@@ -45,7 +46,7 @@ export function parseAntigravityResult(stdout) {
   try { result = JSON.parse(String(stdout)); }
   catch { throw new Error('ANTIGRAVITY_INVALID_JSON: saída não é JSON válido'); }
   if (result?.status !== 'SUCCESS') {
-    throw new Error('ANTIGRAVITY_FAILED: status diferente de SUCCESS');
+    throw new Error(`ANTIGRAVITY_FAILED: status diferente de SUCCESS (${String(result?.status).slice(0, 60)}): ${String(result?.response ?? result?.error ?? '').slice(0, 200)}`);
   }
   return result;
 }
@@ -72,12 +73,15 @@ export async function generateWithAntigravity(sd, outPath, userCfg = {}, run = d
     const r = await run(buildAntigravityArgs(cfg, prompt), tmp, cfg.timeout_seconds * 1000 + KILL_GRACE_MS);
     if (r.error?.code === 'ETIMEDOUT') throw new Error(`ANTIGRAVITY_TIMEOUT após ${cfg.timeout_seconds}s`);
     if (r.error) throw new Error(`ANTIGRAVITY_SPAWN_FAILED: ${r.error.message}`);
-    if (r.status !== 0) throw new Error(`ANTIGRAVITY_FAILED exit=${r.status}: ${String(r.stderr || r.stdout || '').trim().slice(0, 500)}`);
-    parseAntigravityResult(r.stdout);
+    if (r.status !== 0) throw new Error(`ANTIGRAVITY_FAILED exit=${r.status}: ${String(r.stderr || r.stdout || '').trim().slice(0, 300)}`); // o começo tem a causa; depois vem a ajuda do CLI
+    const result = parseAntigravityResult(r.stdout);
     // Não interpretar caminhos na prosa de response: aceitar só o arquivo
     // solicitado no diretório exclusivo desta geração, nunca saída antiga.
     const png = path.join(tmp, 'image.png');
-    if (!fs.existsSync(png)) throw new Error('NO_IMAGE_FILE: Antigravity terminou sem gravar image.png');
+    if (!fs.existsSync(png)) {
+      // Cota de imagem esgotada sai com exit 0 e SUCCESS; a causa só vem na prosa.
+      throw new Error(`NO_IMAGE_FILE: Antigravity terminou sem gravar image.png: ${String(result.response ?? '').trim().slice(-300)}`);
+    }
     const stat = fs.lstatSync(png);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('ANTIGRAVITY_INVALID_FILE: image.png deve ser arquivo regular');
     const meta = await sharp(png).metadata();

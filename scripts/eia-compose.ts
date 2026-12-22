@@ -63,6 +63,7 @@ import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
+import { redactSecrets } from "./lib/redact-secrets.ts";
 import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
@@ -1448,7 +1449,7 @@ function runScript(cmd: string, args: string[]): void {
 
 /** #16125: fim do stderr do gerador, com chave de API mascarada, para a causa chegar ao run-log. */
 export function stderrTail(stderr: string, max = 400): string {
-  return stderr.replace(/AIza[\w-]{10,}|\bsk-[\w-]{10,}|([?&]key=)[^&\s]+/g, "$1***").trim().slice(-max);
+  return redactSecrets(stderr.replace(/AIza[\w-]{10,}|([?&]key=|Bearer )[^&\s]+/g, "$1***")).trim().slice(-max);
 }
 
 function runNode(cmd: string, args: string[]): void {

@@ -30,7 +30,7 @@ Fallback: se o gerador do uso é o `agy` e ele não está instalado, não está
 logado, falha ou devolve arquivo inválido, a geração segue pelo
 `antigravity.fallback`, hoje `codex` (sem a chave, o padrão do código ainda é
 `gemini`, a API paga: #16277). O preflight do Stage 0 roda `agy usage`; sem o
-`agy`, um Codex sem login passa a bloquear o stage. O backend
+`agy`, um Codex sem login aparece como bloqueio do Stage 1 no aviso. O backend
 que de fato gerou fica no sidecar do hero (`04-d{N}-generator.json`) e, no
 É IA?, em `ai_backend` do `01-eia-meta.json`. Falha dos dois é erro.
 
@@ -60,12 +60,19 @@ Smoke test real no Neo em 22/12/2026, agy 1.6.1, sem GEMINI_API_KEY/GOOGLE_API_K
 no subprocesso: três prompts do É IA? (261221, 261222 e 261223) em paralelo,
 43 a 116 s cada, saída 800x450. O teste achou um defeito que a versão simulada
 não via: `--print-timeout` lê duração Go e recusa `300` sem unidade (exit 2),
-então o script passa `300s`.
+então o script passa a unidade (`180s`). Outras duas gerações reais confirmaram
+o ambiente reduzido e o `--sandbox`. O alcance do `--sandbox` sobre leitura de
+arquivos não foi verificado.
 
 `--ref` e `reference_images` são reconhecidos mas falham explicitamente antes
 de executar o CLI: o suporte a referências por caminho/`--add-dir` ainda
 precisa de validação real no Neo. Isso permite usar o fallback Codex sem
 ignorar silenciosamente uma referência de identidade ou outpaint.
 
-Quota: as medições dão cerca de 0,4 a 0,7 ponto da semana por imagem. O
-`agy usage` arredonda para inteiro, então a conta por imagem é aproximada.
+Quota: o `agy usage` mostra a cota dos modelos de texto (cerca de 0,4 a 0,7
+ponto da semana por imagem), mas **o gerador de imagem tem um limite próprio que
+não aparece ali**. Em 22/12/2026, depois de umas 9 imagens na mesma janela de
+5 h, ele respondeu `HTTP 429 RESOURCE_EXHAUSTED` com o `agy usage` em 89%. O CLI
+sai com exit 0 e `SUCCESS` nesse caso; o script falha por não achar o arquivo,
+mostra a causa e o fallback assume. O É IA? usa uma imagem por dia; destaques,
+regenerações e testes dividem a mesma janela.

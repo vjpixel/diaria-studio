@@ -25,6 +25,8 @@ import {
 } from "../scripts/lib/image-backends.ts";
 import { parsePlatformConfig } from "../scripts/lib/schemas/platform-config.ts";
 import { resolveAiImageProvenance, stderrTail } from "../scripts/eia-compose.ts";
+// @ts-expect-error — módulo JS sem declaração de tipos
+import { generateWithAntigravity } from "../scripts/antigravity-image.js";
 import { checkApiKeyLocks } from "../scripts/lib/preflight-external-locks.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -248,7 +250,7 @@ describe("#16125 preflight e diagnóstico do agy no É IA?", () => {
     let codexCalls = 0;
     const results = checkApiKeyLocks({
       configPath: cfgPath(),
-      runAgyUsage: () => (agyOk ? { status: 0 } : { status: null, error: { code: "ENOENT", message: "agy" } }),
+      runAgyUsage: () => (agyOk ? { status: 0, stdout: "Gemini Models\tWeekly Limit Remaining\t94%\t2026-12-27T14:53:14Z\n" } : { status: null, error: { code: "ENOENT", message: "agy" } }),
       runCodexStatus: () => { codexCalls++; return codexOk ? { status: 0, stdout: "Logged in using ChatGPT" } : { status: 1, stderr: "Not logged in" }; },
       readCodexAuth: () => ({ kind: "fresh", detail: "ok" }),
     });
@@ -274,9 +276,26 @@ describe("#16125 preflight e diagnóstico do agy no É IA?", () => {
     assert.deepEqual(run(false, false).codex.blocks_stages, [1]);
   });
 
+  it("exit 0 sem a linha de cota não conta como logado", () => {
+    const r = checkApiKeyLocks({
+      configPath: cfgPath(), runAgyUsage: () => ({ status: 0, stdout: "Please sign in" }),
+      runCodexStatus: () => ({ status: 0, stdout: "Logged in using ChatGPT" }), readCodexAuth: () => ({ kind: "fresh", detail: "ok" }),
+    }).find((x) => x.dependency.includes("Antigravity CLI"))!;
+    assert.equal(r.state, "missing");
+    assert.match(r.detail ?? "", /Please sign in/);
+  });
+
+  it("a causa sobrevive à ajuda longa do CLI, do agy até o run-log", async () => {
+    const sd = { positive: "x", negative: "", final_width: 800, final_height: 450 };
+    const stderr = `invalid value "300" for flag -print-timeout: time: missing unit in duration "300"\n${"  --flag  texto de ajuda\n".repeat(200)}`;
+    const err = await generateWithAntigravity(sd, "unused.jpg", {}, async () => ({ status: 2, stdout: "", stderr })).then(() => null, (e: Error) => e);
+    assert.match(stderrTail(`${err!.message}\n`), /exit=2: invalid value "300".*missing unit/);
+  });
+
   it("stderrTail leva a causa e mascara chave", () => {
     const out = stderrTail(`x\nANTIGRAVITY_FAILED exit=2: missing unit key AIza${"a".repeat(30)}\n`);
     assert.match(out, /missing unit/);
     assert.doesNotMatch(out, /AIza/);
+    assert.doesNotMatch(stderrTail("Authorization: Bearer abc.def"), /abc/);
   });
 });

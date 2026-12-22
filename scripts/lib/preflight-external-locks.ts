@@ -41,6 +41,7 @@ import { fileURLToPath } from "node:url";
 import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
+import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
 import { resolveImageFallback, resolveImageGenerator, resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./image-backends.ts"; // #15090, #16125
 
@@ -292,14 +293,6 @@ export type CodexAuthFreshness =
   | { kind: "needs-refresh"; detail: string }
   | { kind: "unknown"; detail: string };
 
-/** Mascara qualquer coisa com cara de token antes de ir pra `detail`/log. */
-export function redactSecrets(s: string): string {
-  return s
-    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "<jwt-redigido>")
-    .replace(/\b(sk|rt|sess)-[A-Za-z0-9_-]{8,}/g, "$1-***")
-    .replace(/[A-Za-z0-9_-]{40,}/g, "<token-redigido>");
-}
-
 /** `exp` (ms) do payload de um JWT, sem validar assinatura. `null` se ilegível. */
 function jwtExpMs(jwt: unknown): number | null {
   if (typeof jwt !== "string") return null;
@@ -445,7 +438,12 @@ export interface ApiKeyLockOptions {
   runAgyUsage?: () => CodexStatusResult;
 }
 
-/** #16125: `agy usage` sai diferente de 0 sem login; sem key de API no ambiente, para não validar a conta errada. */
+/**
+ * #16125: a cota da assinatura só aparece com o CLI instalado e a conta logada.
+ * Sem key de API no ambiente, para não validar a conta errada. O "ok" exige a
+ * linha de cota (saída real do agy 1.6.1, 22/12/2026: `Gemini Models\tWeekly
+ * Limit Remaining\t94%\t...`), não só exit 0: a saída sem login não foi observada.
+ */
 export function runAgyUsageStatus(): CodexStatusResult {
   const env = { ...process.env };
   for (const k of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) delete env[k];
@@ -573,7 +571,8 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     let agyDownStages: number[] = [];
     if (generator === "antigravity") {
       const r = (opts.runAgyUsage ?? runAgyUsageStatus)();
-      const ok = r.status === 0;
+      const ok = r.status === 0 && /Limit Remaining/.test(r.stdout ?? "");
+      const why = redactSecrets(r.error?.message || r.stderr || r.stdout || `exit ${r.status}`).trim().slice(0, 160);
       const stages = imageGenerator === "antigravity" || otherUsesAgy ? [1, 3] : [1];
       if (!ok) agyDownStages = stages;
       push({
@@ -581,7 +580,7 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
         state: ok ? "ok" : "missing",
         blocks_stages: ok || fallback ? [] : stages,
         reauth_action: ok ? "" : "Instalar o `agy` e rodar `agy login` nesta máquina (docs/antigravity-image.md)",
-        detail: ok ? "agy usage ok" : `agy ausente ou sem login${fallback ? `; as imagens vão sair pelo fallback (${fallback})` : ""}`,
+        detail: ok ? "agy usage ok" : `agy usage falhou (${why})${fallback ? `; as imagens vão sair pelo fallback (${fallback})` : ""}`,
       });
     }
     push(keyResult(generator, true));

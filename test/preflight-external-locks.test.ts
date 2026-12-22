@@ -37,7 +37,6 @@ import {
   classifyCodexRefreshProbe,
   assessCodexAuthFreshness,
   readCodexAuthFreshness,
-  redactSecrets,
   CODEX_REFRESH_MARGIN_MS,
   checkMcpConnectors,
   preflightExternalLocks,
@@ -46,6 +45,7 @@ import {
   formatRow,
   type LockCheckResult,
 } from "../scripts/lib/preflight-external-locks.ts";
+import { redactSecrets } from "../scripts/lib/redact-secrets.ts";
 import type { TokenHealth } from "../scripts/google-auth.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -614,6 +614,7 @@ describe("preflightExternalLocks integração (#2358)", () => {
       skipOauth: true,
       fetchImpl: mockFetchJson(401, { success: false }),
       apiToken: "tok_invalid_test",
+      apiKeyLockOptions: { configPath: geminiConfigFixture() }, // não chamar agy/codex de verdade
     });
 
     const blocking = results.filter(

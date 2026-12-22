@@ -36,6 +36,13 @@ describe('Antigravity #16011', () => {
     assert.ok(seen!.ms > 10_000);
   });
 
+  it('#16125: exhausted image quota (exit 0, SUCCESS, no file) reports the cause', async () => {
+    // Resposta real do agy 1.6.1, Neo, 22/12/2026, com `agy usage` ainda em 89%.
+    const response = 'Unable to generate `image.png`: the built-in image generator failed due to exhausted quota/capacity (`HTTP 429 / RESOURCE_EXHAUSTED`, quota resets in ~4h7m51s). No image file was created.';
+    await assert.rejects(generateWithAntigravity(sd, 'unused.jpg', {}, async () => ({ status: 0, stdout: JSON.stringify({ status: 'SUCCESS', response }) })),
+      /NO_IMAGE_FILE.*RESOURCE_EXHAUSTED/);
+  });
+
   it('#16125: rejects an image with the wrong aspect ratio instead of cropping it', async () => {
     await assert.rejects(generateWithAntigravity(sd, 'unused.jpg', {}, async (_a: string[], cwd: string) => {
       await sharp({ create: { width: 200, height: 200, channels: 3, background: 'red' } }).png().toFile(path.join(cwd, 'image.png'));
