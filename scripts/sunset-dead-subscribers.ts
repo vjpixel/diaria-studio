@@ -157,8 +157,8 @@ import {
   avisoApoiosIndisponiveis,
   loadApoiadoresAtivos,
   motivoProtecaoApoio,
-  type ApoiadoresAtivos,
   type MotivoProtecaoApoio,
+  type ProtecaoApoio,
 } from "./lib/apoiador-ativo.ts"; // #16244
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -316,7 +316,7 @@ export function selectDeadSubscribers(
   subscribers: readonly BeehiivBackupSubscriber[],
   thresholds: SunsetThresholds,
   snapshotDate: string,
-  apoiadores?: ApoiadoresAtivos,
+  apoiadores: ProtecaoApoio,
 ): SunsetSelectionResult {
   const mature = subscribers
     .map(sunsetInputFromBeehiivSubscriber)
@@ -326,7 +326,7 @@ export function selectDeadSubscribers(
   const protectedList: SunsetSelectionResult["protected"] = [];
   for (const s of mature) {
     if (!isDeadSubscriber(s, snapshotDate, thresholds)) continue;
-    const reason = apoiadores ? motivoProtecaoApoio(apoiadores, s.email) : null;
+    const reason = motivoProtecaoApoio(apoiadores, s.email);
     if (reason) protectedList.push({ email: s.email, reason });
     else selected.push(s);
   }

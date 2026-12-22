@@ -79,6 +79,7 @@ describe("cache de engajamento do frio (#11294 item 1)", () => {
   ];
   function deps(fetched: number[], store: { cache: unknown; writes: number }): KitFrioDeps {
     return {
+      apoiadores: () => "sem-protecao",
       nowMs: NOW,
       log: () => {},
       readDiariaRegistry: () => reg,
@@ -337,6 +338,7 @@ describe("premissa B: unlink relido (#11294 item 3)", () => {
       () => {
         const contacts = [contact("frio@x.com", "kit-sem-abertura:42")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,

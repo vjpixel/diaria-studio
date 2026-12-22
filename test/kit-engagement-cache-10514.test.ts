@@ -101,6 +101,7 @@ async function run(
     writeStore: (s) => void (store = s),
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => false,
     ingestBrevo: async (email) => void moved.push(email),

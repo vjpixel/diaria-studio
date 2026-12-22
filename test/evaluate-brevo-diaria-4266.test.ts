@@ -579,6 +579,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("unsub@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -632,6 +633,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("unsub2@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -684,6 +686,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("unsub3@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -723,6 +726,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("unsub4@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -769,6 +773,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("orfao404@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -805,6 +810,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("bounce-mas-ativo@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -844,6 +850,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("bounce-mas-ativo2@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -885,6 +892,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("active-e-unsub@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -922,6 +930,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("bounce-nao-ativo@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -965,6 +974,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("bounce-push@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -1006,6 +1016,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("hard-bounce@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -1035,6 +1046,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("falha-precheck@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -1069,6 +1081,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("normal@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -1105,6 +1118,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("sem-key@b.com", { opens_count: 1, sends_count: 3 })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -1142,6 +1156,7 @@ describe("runEvaluation — descadastro nativo (#4476 item 7), passo 0 (reescrit
     try {
       const contacts = [contact("falha-estado@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -1188,6 +1203,7 @@ describe("runEvaluation — fail-safe por contato, nunca aborta o run (#4398 fix
         contact("ok@b.com", { opens_count: 1, sends_count: 3 }),
       ];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -1233,6 +1249,7 @@ describe("runEvaluation — fail-safe por contato, nunca aborta o run (#4398 fix
     try {
       const contacts = [contact("erro@b.com"), contact("ok@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -1279,6 +1296,7 @@ describe("runEvaluation — fail-safe por contato, nunca aborta o run (#4398 fix
     try {
       const contacts = [contact("supr@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -1323,6 +1341,7 @@ describe("runEvaluation — fail-safe por contato, nunca aborta o run (#4398 fix
     try {
       const contacts = [contact("supr2@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

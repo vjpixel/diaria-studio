@@ -107,6 +107,7 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
     try {
       const contacts = [contact("colorao1948@gmail.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -146,6 +147,7 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
     try {
       const contacts = [contact("novo@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -186,6 +188,7 @@ describe("runEvaluation — promoção pro Kit checa o estado ANTES do POST (#87
     try {
       const contacts = [contact("lookup-falha@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

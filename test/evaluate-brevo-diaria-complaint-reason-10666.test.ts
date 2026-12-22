@@ -64,6 +64,7 @@ async function evaluate(statistics: Record<string, unknown>, push: boolean) {
   try {
     const contact = movedContact("m@x.com");
     const r = await runEvaluation({
+      apoiadores: "sem-protecao",
       contacts: [contact],
       store: { contacts: [contact] },
       push,

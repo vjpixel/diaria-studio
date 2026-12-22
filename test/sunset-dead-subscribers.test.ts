@@ -280,7 +280,7 @@ describe("selectDeadSubscribers", () => {
       backupSub({ email: "gone@a.com", status: "inactive", stats: { total_received: 30, total_unique_opened: 0, total_unique_clicked: 0 } }),
     ];
 
-    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16");
+    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16", "sem-protecao");
 
     assert.equal(result.mature_active_count, 3); // reader, dead, mpp (new e gone ficam fora)
     assert.deepEqual(result.selected.map((s) => s.email), ["dead@a.com"]);
@@ -291,7 +291,7 @@ describe("selectDeadSubscribers", () => {
     const subscribers: BeehiivBackupSubscriber[] = [
       backupSub({ email: "reader@a.com", stats: { total_received: 30, total_unique_opened: 20, total_unique_clicked: 5 } }),
     ];
-    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16");
+    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16", "sem-protecao");
     assert.equal(result.selected.length, 0);
     assert.equal(result.open_rate_projected, result.open_rate_before);
   });
@@ -314,7 +314,7 @@ describe("selectDeadSubscribers", () => {
       // morto de verdade, cadastro antigo (default do helper) — continua selecionado.
       backupSub({ email: "dead@a.com", stats: { total_received: 30, total_unique_opened: 1, total_unique_clicked: 0 } }),
     ];
-    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, snapshotDate);
+    const result = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, snapshotDate, "sem-protecao");
     assert.deepEqual(result.selected.map((s) => s.email), ["dead@a.com"]);
     // O piso de idade filtra só a SELEÇÃO (quem vira sunset), não o
     // denominador de maturidade — de propósito (mesma leitura do docstring
@@ -688,8 +688,8 @@ describe("dry-run não faz I/O de rede/escrita", () => {
         stats: { total_received: 30, total_unique_opened: 1, total_unique_clicked: 0 },
       },
     ];
-    const r1 = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16");
-    const r2 = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16");
+    const r1 = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16", "sem-protecao");
+    const r2 = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, "2026-08-16", "sem-protecao");
     assert.deepEqual(r1, r2);
   });
 });

@@ -114,7 +114,7 @@ import {
   avisoApoiosIndisponiveis,
   loadApoiadoresAtivos,
   motivoProtecaoApoio,
-  type ApoiadoresAtivos,
+  type ProtecaoApoio,
 } from "./lib/apoiador-ativo.ts"; // #16244
 import {
   BREVO_ORIGEM_ATTRIBUTE,
@@ -194,7 +194,7 @@ export interface KitSemAberturaDeps {
    */
   getApoioNivel: (subscriberId: number) => Promise<string | null>;
   /** #16244 — apoiadores que este passo não move (produção sempre passa). */
-  apoiadores?: () => ApoiadoresAtivos;
+  apoiadores: () => ProtecaoApoio;
   /**
    * #10536 — o e-mail já está `emailBlacklisted` na conta Brevo da diária?
    * 404 (contato inexistente) = `false`. Lança se a leitura falhar (o contato
@@ -526,8 +526,8 @@ export async function runKitSemAberturaSync(
     minMatureSends: minSends,
   });
   // #16244 — 2ª régua além do `apoio_nivel`/tag do Kit: o cache de apoios.
-  const apoiadores = deps.apoiadores?.();
-  if (apoiadores) {
+  const apoiadores = deps.apoiadores();
+  if (apoiadores !== "sem-protecao") {
     if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
     const before = selection.selected.length;
     selection.selected = selection.selected.filter((c) => motivoProtecaoApoio(apoiadores, c.email) === null);

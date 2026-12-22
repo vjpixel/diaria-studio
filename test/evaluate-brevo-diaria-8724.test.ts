@@ -61,6 +61,7 @@ describe("runEvaluation — failedContacts correlaciona email + motivo (#8724)",
         contact("ok-2@b.com"),
       ];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -103,6 +104,7 @@ describe("runEvaluation — failedContacts correlaciona email + motivo (#8724)",
         contact("ok-4@b.com"),
       ];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -127,6 +129,7 @@ describe("runEvaluation — failedContacts correlaciona email + motivo (#8724)",
     try {
       const contacts = [contact("tudo-ok@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

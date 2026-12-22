@@ -88,6 +88,7 @@ async function run(
 ) {
   const contacts = Array.isArray(c) ? c : [c];
   return runEvaluation({
+    apoiadores: "sem-protecao",
     contacts,
     store: { contacts },
     push: true,

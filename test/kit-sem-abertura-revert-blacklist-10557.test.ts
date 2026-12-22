@@ -91,6 +91,7 @@ async function evaluate(opts: { putStatus?: number; stillTagged?: boolean }) {
   try {
     const contact = movedContact("m@x.com");
     const r = await runEvaluation({
+      apoiadores: "sem-protecao",
       contacts: [contact],
       store: { contacts: [contact] },
       push: true,
@@ -188,6 +189,7 @@ function orphanDeps(overrides: Partial<KitSemAberturaDeps>) {
     },
     rolloutPaused: () => false,
     transactionalOnSendDay: async () => 0,
+    apoiadores: () => "sem-protecao",
     getApoioNivel: async () => null,
     isBrevoBlacklisted: async () => true,
     ingestBrevo: async (email) => {

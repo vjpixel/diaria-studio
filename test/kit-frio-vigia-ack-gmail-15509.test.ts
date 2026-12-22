@@ -59,6 +59,7 @@ type Alarm = { reasons: string[]; broadcastId?: number; ack?: number };
 function deps(opts: { file: ReturnType<typeof pauseFile>; gmailDrop: boolean; alarms: Alarm[] }): KitFrioDeps {
   const iso = (daysAgo: number) => new Date(NOW - daysAgo * DAY).toISOString();
   return {
+    apoiadores: () => "sem-protecao",
     nowMs: NOW,
     log: () => {},
     readDiariaRegistry: () => [
