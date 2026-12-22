@@ -60,6 +60,7 @@ import { editionDir as resolveEditionDir } from "./lib/edition-paths.ts";
 import { locateBoxDivulgacaoRange } from "./lib/newsletter-parse.ts";
 import { loadDivulgacaoSnippet } from "./stitch-newsletter.ts";
 import { aammddToIsoDate, readSnippetExpiry } from "./lib/shared/snippet-header.ts"; // #10214
+import { isRetrospectivaBoxBlockedForEdition } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
 import { readSnippetFileRaw } from "./lib/shared/snippet-loader.ts"; // #10214
 
 export interface BoxSelectionEntry {
@@ -326,6 +327,20 @@ export async function applyBoxSlotToEdition(opts: ApplyBoxSlotToEditionOpts): Pr
   const expiryWarnings: string[] = [];
   const editionIso = aammddToIsoDate(edition);
   const newRaw = editionIso ? readSnippetFileRaw(file, rootDir) : null;
+  // #16106: a Retrospectiva só sai até o dia 15 — mesma barreira do stitch.
+  if (editionIso && isRetrospectivaBoxBlockedForEdition(file, editionIso)) {
+    const what = `caixa \`${file}\` fora da janela: a Retrospectiva só sai até o dia 15 do mês (edição ${edition}, ${editionIso}, #16106)`;
+    if (!opts.allowExpired) {
+      return {
+        ok: false,
+        reason: "expired",
+        message:
+          `${what} — o stitch não publicaria essa caixa. Nada foi alterado. ` +
+          `Se o editor decidiu publicá-la mesmo assim: \`${applyBoxSlotCommand(edition, slot, file)} --allow-expired\`.`,
+      };
+    }
+    expiryWarnings.push(`${what} — aplicada mesmo assim (--allow-expired).`);
+  }
   if (editionIso && newRaw !== null) {
     const exp = readSnippetExpiry(newRaw, editionIso);
     if (exp.status === "expired") {

@@ -96,6 +96,7 @@ import {
 } from "./box-click-report.ts";
 import { DEFAULT_KIT_BROADCASTS_DIR } from "./lib/shared/edition-cache-reader.ts";
 import { DEFAULT_SNIPPET_AUDIENCE, aammddToIsoDate, evaluateSnippetExpiry } from "./lib/shared/snippet-header.ts";
+import { isRetrospectivaBoxBlockedForEdition } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
 import { NON_BOX_SNIPPET_FILES, isNonBoxSnippet } from "./lib/shared/non-box-snippets.ts"; // #10832, #12202
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -615,6 +616,9 @@ export function isSnippetExpiredForEdition(
   editionIsoDate: string | null,
 ): boolean {
   if (!file || !editionIsoDate) return false;
+  // #16106: a caixa da Retrospectiva nunca sai depois do dia 15, com ou sem
+  // pin e qualquer que seja o `expires:` do header.
+  if (isRetrospectivaBoxBlockedForEdition(file, editionIsoDate)) return true;
   return evaluateSnippetExpiry(snippetByFile.get(file)?.expires, editionIsoDate).status === "expired";
 }
 
@@ -733,6 +737,12 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   const isExpired = (file: string | null | undefined): boolean =>
     isSnippetExpiredForEdition(file, snippetByFile, editionIsoDate);
   const warnExpired = (where: string, file: string, then: string): void => {
+    if (isRetrospectivaBoxBlockedForEdition(file, editionIsoDate)) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — ${where}: \`${file}\` fora da janela (a Retrospectiva só sai até o dia 15, edição ${editionIsoDate}); ${then} (#16106)\n`,
+      );
+      return;
+    }
     const exp = snippetByFile.get(file)?.expires ?? "?";
     process.stderr.write(
       `[select-boxes-by-clicks] warn — ${where}: \`${file}\` expirou (expires: ${exp}, edição ${editionIsoDate}); ${then} (#10174)\n`,

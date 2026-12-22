@@ -143,7 +143,9 @@ describe("seleção: box da Retrospectiva vencido sai do slot 2 (#13924)", () =>
       const orig = process.stderr.write.bind(process.stderr);
       (process.stderr as unknown as { write: (s: string) => boolean }).write = () => true;
       try {
-        const inside = resolveBoxesForEdition({ ...opts, aammdd: "261130" });
+        // #16106: depois do dia 15 a caixa já não sai, então o "dentro da
+        // validade" do header é conferido numa edição até o dia 15.
+        const inside = resolveBoxesForEdition({ ...opts, aammdd: "261115" });
         assert.equal(inside.effective.slot2, RETROSPECTIVA_BOX_FILENAME);
         const after = resolveBoxesForEdition({ ...opts, aammdd: "261201" });
         assert.equal(after.effective.slot2, null, "box vencido não chega ao stitch");

@@ -105,9 +105,16 @@ describe("#14962 — agenda do box de produto", () => {
     assert.equal(resolveProdutoBoxSnippetName(cfg, "2026-12-01"), "p.md");
   });
 
-  it("platform.config.json registra a decisão: aula de 17/12 até 17/12 (antes o quiz), NEWS65 depois, UTM da Clarice", () => {
-    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-10"), "aula-delegue-claude-1712.md");
-    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-18"), "conteudo-autentico-news65.md");
+  it("platform.config.json: agenda sem entrada vencida (#16115), vale o snippet padrão e a UTM da Clarice", () => {
+    // A entrada da aula de 17/12 (até 17/12) saiu do config na limpeza do #16115:
+    // o mecanismo da agenda é coberto pelo SCHEDULED_CONFIG acima, não pelo
+    // config real, que não pode depender de snippet arquivado.
+    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-10"), CONFIG.monthly_produto_box.snippet);
+    assert.equal(resolveProdutoBoxSnippetName(CONFIG, "2026-12-18"), CONFIG.monthly_produto_box.snippet);
+    assert.ok(
+      resolveProdutoBoxSchedule(CONFIG).every((e: { snippet: string }) => e.snippet !== "aula-delegue-claude-1712.md"),
+      "a agenda não aponta mais para o snippet arquivado",
+    );
     assert.equal(resolveProdutoBoxUtmSource(CONFIG), "clarice");
   });
 });
