@@ -62,6 +62,29 @@ describe("parseStrictMerge aceita --body-file com caminho literal (#16227)", () 
     }
   });
 
+  it("recusa stdin e estado de processo disfarçados de caminho (/dev, /proc)", () => {
+    for (const path of [
+      "/dev/stdin",
+      "/dev/fd/0",
+      "/proc/self/fd/0",
+      "/proc/1/environ",
+      "//dev/stdin",
+      "/./dev/stdin",
+      "/tmp/../dev/stdin",
+    ]) {
+      for (const flag of [`--body-file ${path}`, `--body-file=${path}`]) {
+        assert.equal(repo.parseStrictMerge(`${BASE} ${flag}`), null, flag);
+      }
+    }
+    assert.match(repo.explainStrictMergeRejection(`${BASE} --body-file /dev/stdin`) ?? "", /\/dev\//);
+  });
+
+  it("dev/proc fora da raiz seguem aceitos", () => {
+    for (const path of ["/home/x/dev/body.md", "/tmp/proc/body.md", "/devs/body.md", "C:/dev/body.md"]) {
+      assert.ok(repo.parseStrictMerge(`${BASE} --body-file ${path}`), path);
+    }
+  });
+
   it("a recusa nomeia o critério e aponta --body-file", () => {
     assert.match(repo.explainStrictMergeRejection('gh pr merge 5 --body "a\nb"') ?? "", /--body-file/);
     assert.match(repo.explainStrictMergeRejection(`${BASE} --body-file -`) ?? "", /caminho literal e absoluto/);

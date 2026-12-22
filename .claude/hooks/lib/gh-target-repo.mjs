@@ -60,7 +60,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { dirname, join, posix, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findGhPrMergeInvocations, mergeTargetHints, requiresStrict } from "./gh-pr-merge-command.mjs";
 
@@ -856,6 +856,12 @@ const HEAD_SHA_RE = /^[0-9a-f]{40}$/;
 // repo-alvo. Só caminho LITERAL e absoluto, com `/` (sem aspas, espaço, `$`,
 // `~`, `\` nem metacaractere); exigir a raiz exclui `-` (stdin) e flags.
 const BODY_FILE_PATH_RE = /^(?:[A-Za-z]:)?\/[A-Za-z0-9_./-]*[A-Za-z0-9_.-]$/;
+// `/dev/stdin`, `/proc/self/fd/0` e afins são stdin ou estado de processo com
+// cara de caminho: o conteúdo não é um arquivo que o hook de segredo consiga
+// conferir. Comparado depois de normalizar (`//dev`, `/tmp/../dev`). Com letra
+// de drive (`C:/dev/…`) é um diretório comum do Windows e segue aceito.
+const PSEUDO_FS_PATH_RE = /^\/(?:dev|proc)(?:\/|$)/;
+const isBodyFilePath = (v) => BODY_FILE_PATH_RE.test(v) && !PSEUDO_FS_PATH_RE.test(posix.normalize(v));
 
 /**
  * Lê `gh pr merge` na forma EXATA da whitelist. Devolve `{ repo, pr, cd }`
@@ -889,7 +895,7 @@ function describeBadToken(t) {
   if (t === "--body-file" || t.startsWith("--body-file=")) {
     return (
       "`--body-file` sem caminho literal e absoluto (com `/`; sem `$`, aspas, espaço, `~` nem `\\`; " +
-      "stdin `-` não é aceito)"
+      "stdin `-` não é aceito, nem caminho sob `/dev/` ou `/proc/`)"
     );
   }
   if (t.includes("$")) return `\`${t}\` usa \`$\` (variável/expansão): use o valor literal`;
@@ -979,7 +985,7 @@ function parseStrictMergeDetailed(command) {
     if (t === "--body-file" || fileEq) {
       const v = fileEq ? fileEq[1] : (tokens[k + 1] ?? "");
       if (bodyFile !== null) return fail("`--body-file` repetido");
-      if (!BODY_FILE_PATH_RE.test(v)) return fail(describeBadToken(fileEq ? t : "--body-file"));
+      if (!isBodyFilePath(v)) return fail(describeBadToken(fileEq ? t : "--body-file"));
       bodyFile = v;
       if (!fileEq) k++;
       continue;
