@@ -52,7 +52,7 @@ import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { draftToEmail, eiaEditionFromYymm, parseEiaLegend, captionForGenerator } from "./lib/mensal/monthly-render.ts"; // #2018-fix: captionForGenerator centralizado
-import { relinkMonthlyEditionHtml } from "./monthly-relink-to-diaria.ts"; // #4048
+import { relinkMonthlyEditionHtml, relinkHealthWarning } from "./monthly-relink-to-diaria.ts"; // #4048, #16183
 import { uploadDestaqueImages, uploadEiaImages, uploadLivrosImage, LIVROS_PROMO_FILENAME } from "./lib/mensal/monthly-image-upload.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import {
@@ -325,6 +325,11 @@ export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<Ru
     console.error(
       `Relink pra edição diária (#4048): ${relinked.relinked} reescritos, ${relinked.servico} mantidos (serviço), ${relinked.naoMapeado} sem mapeamento`,
     );
+    // #16183: relink zerado (ou quase) com destaque mapeável era só a linha de
+    // log acima. Vira aviso no JSON de saída; nunca reprova (o modo estrito só
+    // compara a contagem de links /p/ contra o HTML no ar, em previousHtmlRegressions).
+    const health = relinkHealthWarning(relinked, relinked.resolverNotes ?? []);
+    if (health) warn(health);
     if (relinked.ambiguous.length) {
       const msg = `${relinked.ambiguous.length} URL(s) ambíguas entre edições — usada a primeira ocorrência do mês`;
       warnings.push(msg);

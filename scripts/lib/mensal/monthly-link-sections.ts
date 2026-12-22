@@ -67,7 +67,7 @@ import { monthlyDir } from "./monthly-paths.ts";
 import { classifyLinkContent } from "../shared/brevo-link-content.ts";
 // #4405: reusa a resolução de relink (não recalcula slug) pra mapear a URL
 // RELINKADA de cada Destaque — ver buildRelinkedContentAliases abaixo.
-import { buildUrlToEdition, makeEditionUrlResolver, normUrl } from "../../monthly-relink-to-diaria.ts";
+import { buildUrlToEdition, loadEditionUrlResolver, normUrl } from "../../monthly-relink-to-diaria.ts";
 import type { LinkSectionName, LinkSectionMap } from "../dashboard-kv-types.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -251,9 +251,11 @@ export function buildLinkSectionMap(
  * `makeEditionUrlResolver`, ambas puras, de `monthly-relink-to-diaria.ts` —
  * não recalcula slug/âncora).
  *
- * I/O: lê `{monthlyDirPath}/_internal/raw-destaques.json` (por ciclo) e
- * `{root}/data/beehiiv-cache/posts/index.json` (cache local do drain do
- * Beehiiv — não é fetch de rede). `root` (default `REPO_ROOT`, o mesmo
+ * I/O: lê `{monthlyDirPath}/_internal/raw-destaques.json` (por ciclo), o
+ * registro da página publicada de cada edição
+ * (`{root}/data/editions/.../_internal/site-page-published.json`, #16183) e,
+ * de fallback, `{root}/data/beehiiv-cache/posts/index.json` (cache local do
+ * drain do Beehiiv, não é fetch de rede). `root` (default `REPO_ROOT`, o mesmo
  * default de `relinkMonthlyEditionHtml` em `monthly-relink-to-diaria.ts`,
  * que essa função reusa) é injetável só pra teste — permite um `root`
  * temporário (`mkdtempSync`) com um `index.json` fixture, sem tocar o
@@ -283,8 +285,9 @@ export function buildRelinkedContentAliases(
 ): Map<string, string> {
   const aliases = new Map<string, string>();
   const rawPath = join(monthlyDirPath, "_internal", "raw-destaques.json");
-  const idxPath = join(root, "data", "beehiiv-cache", "posts", "index.json");
-  if (!existsSync(rawPath) || !existsSync(idxPath)) return aliases; // ausência esperada, silenciosa
+  // #16183: o índice da Beehiiv ausente não é mais motivo para sair — a URL da
+  // edição vem do registro da página publicada; o índice é só fallback.
+  if (!existsSync(rawPath)) return aliases; // ausência esperada, silenciosa
 
   try {
     const raw = JSON.parse(readFileSync(rawPath, "utf-8"));
@@ -299,8 +302,7 @@ export function buildRelinkedContentAliases(
         `[monthly-link-sections] ${ambiguous.length} URL(s) de Destaque em mais de uma edição — alias de relink usou a 1ª ocorrência (pode apontar pra edição errada): ${ambiguous.map((a) => a.url).join(", ")}`,
       );
     }
-    const idx = JSON.parse(readFileSync(idxPath, "utf-8"));
-    const editionUrl = makeEditionUrlResolver(idx, editionToPostId);
+    const { editionUrl } = loadEditionUrlResolver(root, editionToPostId);
 
     for (const url of destaquesUrls) {
       const edition = urlToEdition.get(normUrl(url));
@@ -310,7 +312,7 @@ export function buildRelinkedContentAliases(
   } catch (err) {
     // arquivo PRESENTE mas quebrado — inesperado, sinaliza (ver docstring acima).
     console.warn(
-      `[monthly-link-sections] falha lendo raw-destaques.json/posts index.json em ${monthlyDirPath} — alias de relink (RC2) fica sem efeito pra este ciclo: ${String(err)}`,
+      `[monthly-link-sections] falha lendo raw-destaques.json em ${monthlyDirPath} — alias de relink (RC2) fica sem efeito pra este ciclo: ${String(err)}`,
     );
     return new Map();
   }

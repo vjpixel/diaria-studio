@@ -36,7 +36,7 @@ const OK_UPLOADS: PreviewDeps = {
   },
   uploadLivros: async () => IMG("04-livros-promo.jpg"),
   fetchPrevResultLine: async () => null,
-  relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, ambiguous: [] }),
+  relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, semUrlEdicao: 0, edicoesSemUrl: [], ambiguous: [], resolverNotes: [] }),
 };
 
 function setup(opts: { draft?: string; files?: string[]; previousHtml?: string } = {}) {

@@ -52,6 +52,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgsSimple as parseArgs, isMainModule } from "./lib/cli-args.ts";
+import { makeSitePageUrlResolver } from "./lib/edition-page-url.ts"; // #16183
 
 /** Hosts que nunca são reescritos para edição diária. */
 export const KEEP_HOSTS = [
@@ -147,6 +148,15 @@ export interface RelinkResult {
   beehiivNormalizados: number;
   pollNormalizados: number;
   ctaSuffixRemovidos: number;
+  /**
+   * #16183: links de destaque que a `urlToEdition` associa a uma edição, mas
+   * cuja URL pública não se resolveu (`editionUrl` devolveu `null`). São os
+   * relinks que o resolvedor deixou de fazer; `naoMapeado` os conta junto com
+   * links que nunca foram de destaque, por isso não serve para o aviso.
+   */
+  semUrlEdicao: number;
+  /** #16183: edições (AAMMDD, ordenadas) sem URL pública resolvida. */
+  edicoesSemUrl: string[];
 }
 
 /**
@@ -180,7 +190,8 @@ export function buildRelink(htmlIn: string, maps: RelinkMaps, campaignOverride?:
     "clarice";
   const source = sourceOverride ?? "clarice"; // #4510
 
-  let relinked = 0, servico = 0, naoMapeado = 0;
+  let relinked = 0, servico = 0, naoMapeado = 0, semUrlEdicao = 0;
+  const edicoesSemUrl = new Set<string>();
   const termsUsed = new Set<string>();
   const log: string[] = [];
   const skipped: string[] = [];
@@ -198,7 +209,12 @@ export function buildRelink(htmlIn: string, maps: RelinkMaps, campaignOverride?:
 
       const ed = maps.urlToEdition.get(key);
       const base = ed ? maps.editionUrl(ed) : null;
-      if (!ed || !base) { naoMapeado++; skipped.push(`sem mapa ${host}`); return full; }
+      if (!ed || !base) {
+        naoMapeado++;
+        skipped.push(`sem mapa ${host}`);
+        if (ed) { semUrlEdicao++; edicoesSemUrl.add(ed); } // #16183
+        return full;
+      }
 
       const anchor = inner.replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/gi, " ").replace(/\s+/g, " ").trim();
       let term = slugifyAnchor(anchor) || `ed-${ed}`;
@@ -224,13 +240,27 @@ export function buildRelink(htmlIn: string, maps: RelinkMaps, campaignOverride?:
   const ctaSuffixRemovidos = (html.match(/utm_campaign=clarice-[0-9-]+-cta-[ab]/gi) ?? []).length;
   html = html.replace(/(utm_campaign=clarice-[0-9-]+)-cta-[ab]/gi, "$1");
 
-  return { html, relinked, servico, naoMapeado, campaign, log, skipped, beehiivNormalizados, pollNormalizados, ctaSuffixRemovidos };
+  return {
+    html, relinked, servico, naoMapeado, campaign, log, skipped, beehiivNormalizados, pollNormalizados, ctaSuffixRemovidos,
+    semUrlEdicao, edicoesSemUrl: [...edicoesSemUrl].sort(),
+  };
 }
 
-/** edição AAMMDD → URL canônica, a partir do índice de posts do Beehiiv. */
+/**
+ * edição AAMMDD → URL canônica.
+ *
+ * Precedência (#16183): 1) `pageUrl`, o registro da página publicada da
+ * própria edição (`_internal/site-page-published.json`, ver
+ * `lib/edition-page-url.ts`); 2) o índice de posts da Beehiiv. O registro vem
+ * primeiro porque é nosso, exato e a única fonte das edições que saem pelo Kit
+ * (o índice é arquivo histórico congelado, #11225); já o índice acha a edição
+ * por `publish_date`, que erra nas importadas. Só as edições antigas, sem
+ * registro de página, caem no índice.
+ */
 export function makeEditionUrlResolver(
   postsIndex: { id: string; web_url: string; publish_date?: number }[],
   editionToPostId: Map<string, string>,
+  pageUrl?: (edition: string) => string | null,
 ): (edition: string) => string | null {
   const byIdPrefix = new Map<string, { web_url: string }>();
   const byDate = new Map<string, { web_url: string }>();
@@ -243,6 +273,8 @@ export function makeEditionUrlResolver(
     }
   }
   return (edition: string) => {
+    const page = pageUrl?.(edition);
+    if (page) return page;
     const pid = editionToPostId.get(edition);
     const p = (pid && byIdPrefix.get(pid)) || byDate.get(edition);
     if (!p?.web_url) return null;
@@ -251,8 +283,55 @@ export function makeEditionUrlResolver(
 }
 
 /**
+ * #16183: resolvedor completo de uma pasta de dados `root` — registro da
+ * página publicada primeiro, índice da Beehiiv como fallback. O índice
+ * AUSENTE não é erro (arquivo histórico, #11225: clone sem o cache, ou cache
+ * não mais atualizado) e o ILEGÍVEL também não derruba o relink, mas os dois
+ * entram em `notes` para o chamador transformar em aviso visível.
+ */
+export function loadEditionUrlResolver(
+  root: string,
+  editionToPostId: Map<string, string>,
+): { editionUrl: (edition: string) => string | null; notes: string[] } {
+  const notes: string[] = [];
+  let idx: { id: string; web_url: string; publish_date?: number }[] = [];
+  const idxPath = resolve(root, "data/beehiiv-cache/posts/index.json");
+  if (existsSync(idxPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(idxPath, "utf8"));
+      if (Array.isArray(parsed)) idx = parsed;
+      else notes.push(`índice da Beehiiv ${idxPath} não é uma lista — ignorado`);
+    } catch (e) {
+      notes.push(`índice da Beehiiv ${idxPath} ilegível (${(e as Error).message}) — ignorado`);
+    }
+  }
+  const pageUrl = makeSitePageUrlResolver(root, (m) => notes.push(`registro da página ${m}`));
+  return { editionUrl: makeEditionUrlResolver(idx, editionToPostId, pageUrl), notes };
+}
+
+/**
+ * #16183: o relink zerou, ou quase, havendo destaque mapeável no HTML?
+ * `candidatos` = links de destaque com edição conhecida (reescritos + os que
+ * ficaram sem URL de edição). Zero candidato não é falha (HTML sem destaque
+ * citado). Devolve a mensagem de aviso, ou `null`. Pura.
+ */
+export function relinkHealthWarning(
+  r: Pick<RelinkResult, "relinked" | "semUrlEdicao" | "edicoesSemUrl">,
+  resolverNotes: readonly string[] = [],
+): string | null {
+  const semUrl = r.semUrlEdicao ?? 0; // dublê de teste/relink antigo sem o campo
+  const candidatos = r.relinked + semUrl;
+  if (!(candidatos > 0)) return null;
+  if (r.relinked * 2 >= candidatos) return null; // metade ou mais reescrita: saudável
+  const quanto = r.relinked === 0 ? "ZEROU" : `quase zerou (${r.relinked} de ${candidatos})`;
+  const eds = r.edicoesSemUrl?.length ? ` Edições sem URL pública: ${r.edicoesSemUrl.join(", ")}.` : "";
+  const notas = resolverNotes.length ? ` ${resolverNotes.join("; ")}.` : "";
+  return `relink dos destaques para a edição diária (#4048) ${quanto}: ${semUrl} link(s) de destaque com edição conhecida ficaram na fonte porque a página da edição não resolveu (sem _internal/site-page-published.json publicado e fora do índice da Beehiiv).${eds}${notas} O leitor vai direto ao veículo.`;
+}
+
+/**
  * #4048: monta os maps de relink (raw-destaques.json + monthly-clicks.json +
- * índice de posts do Beehiiv) e aplica `buildRelink` — MESMA lógica exposta
+ * registro da página publicada e índice de posts do Beehiiv, #16183) e aplica `buildRelink` — MESMA lógica exposta
  * pelo CLI (`main()` abaixo), extraída pra função importável. Ponto único
  * chamado tanto pelo CLI standalone (reanálise ad-hoc de HTML histórico)
  * quanto pelo pipeline real (`scripts/monthly-preview-cloudflare.ts`, que
@@ -268,7 +347,7 @@ export function relinkMonthlyEditionHtml(
   root: string,
   campaignOverride?: string,
   sourceOverride?: string, // #4510 — ver docstring de buildRelink
-): RelinkResult & { ambiguous: { url: string; editions: string[] }[] } {
+): RelinkResult & { ambiguous: { url: string; editions: string[] }[]; resolverNotes: string[] } {
   const rawPath = resolve(monthlyDir, "_internal/raw-destaques.json");
   if (!existsSync(rawPath)) throw new Error(`não achei ${rawPath}`);
   const raw = JSON.parse(readFileSync(rawPath, "utf8"));
@@ -283,11 +362,11 @@ export function relinkMonthlyEditionHtml(
     }
   }
 
-  const idx = JSON.parse(readFileSync(resolve(root, "data/beehiiv-cache/posts/index.json"), "utf8"));
-  const editionUrl = makeEditionUrlResolver(idx, editionToPostId);
+  // #16183: registro da página publicada primeiro, índice da Beehiiv de fallback.
+  const { editionUrl, notes } = loadEditionUrlResolver(root, editionToPostId);
 
   const r = buildRelink(html, { urlToEdition, servicoUrls, editionUrl }, campaignOverride, sourceOverride);
-  return { ...r, ambiguous };
+  return { ...r, ambiguous, resolverNotes: notes };
 }
 
 // ---------------------------------------------------------------------------
