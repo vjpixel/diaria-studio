@@ -18,7 +18,8 @@ import {
   sameStorySignal,
   type PrimarySourceStatus,
 } from "../scripts/lib/diaria/unreadable-highlight-fallback.ts";
-import { replaceUnreadableHighlights } from "../scripts/replace-unreadable-highlights.ts";
+import { MAX_CANDIDATE_FETCHES, replaceUnreadableHighlights } from "../scripts/replace-unreadable-highlights.ts";
+import { POOL_SOURCES_DIR, POOL_SOURCES_MANIFEST } from "../scripts/lib/diaria/pool-sources.ts";
 import { urlKey } from "../scripts/lib/fact-check-extra-sources.ts";
 
 const D1 = "https://tecnoblog.net/noticias/pto-com-a-openai-assinantes-se-revoltam-com-chatgpt-apos-mudanca/";
@@ -154,5 +155,74 @@ describe("replaceUnreadableHighlights — lê o texto do candidato (#16253)", ()
       writeFileSync(path, JSON.stringify(approved));
       assert.doesNotMatch(checkUnreadableHighlightFallback(dir)[0].message, /mesmo assunto/);
     });
+  });
+});
+
+describe("planUnreadableHighlightFallback — dois destaques ilegíveis (#16253)", () => {
+  it("o que ainda vai sair não compara; o substituto já escolhido compara", () => {
+    const repeat = art("https://example.com/ai-labs-early-access", decoder.title as string, decoder.summary as string);
+    // D1 (tecnoblog) e D2 (Voyager) ilegíveis.
+    const slots = [h1, h3, h2].map((a, i) => ({ rank: i + 1, url: a.url, article: a }));
+    const data = { ...edition([decoder, repeat, canaltech]), highlights: slots };
+    assert.ok(sameStorySignal(wrap(decoder), wrap(repeat)), "premissa: o 2º candidato repete o 1º");
+    const actions = planUnreadableHighlightFallback({
+      capped: data,
+      approved: data,
+      manifest: [
+        { destaque: 1, url: D1, status: "blocked", erro: "HTTP 403" },
+        { destaque: 2, url: D3, status: "blocked", erro: "HTTP 403" },
+        { destaque: 3, url: D2, status: "ok", words: 900 },
+      ],
+      extras: [],
+      sourcesDir: "/x",
+      candidateTexts: texts,
+    });
+    assert.deepEqual(
+      actions.map((a) => (a.action === "replaced" ? [a.replacement.url, a.same_story] : a.action)),
+      [[DECODER, undefined], [CANALTECH, undefined]],
+    );
+  });
+});
+
+describe("replaceUnreadableHighlights — teto de downloads (#16253)", () => {
+  it("acima do teto, anota que o candidato foi comparado sem o texto, uma vez por URL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "same-story-cap-16253-"));
+    try {
+      const internal = join(dir, "_internal");
+      const sources = join(internal, "fact-check-sources");
+      const pool = join(internal, POOL_SOURCES_DIR);
+      mkdirSync(sources, { recursive: true });
+      mkdirSync(pool, { recursive: true });
+      // Repetem o D3 pelo texto: o D1 passa por um a um até o teto.
+      const repeats = Array.from({ length: MAX_CANDIDATE_FETCHES }, (_, i) =>
+        art(`https://site${i}.example.com/openai-deals-${i}`, decoder.title as string, decoder.summary as string),
+      );
+      // Acima do teto. Quando o D1 o escolhe, o D2 (só aceita negativo) troca de
+      // `first` para `second`, cujo texto faz o planner rodar outra vez.
+      const overCap = art("https://over.example.net/antigravity-mobile", canaltech.title as string, canaltech.summary as string);
+      const first = art("https://first.example.org/antigravity-app", canaltech.title as string, canaltech.summary as string, { negative_impact: true });
+      const second = art("https://second.example.org/chip-fab-fire", "Incêndio para fábrica de chips em Taiwan", "A produção de semicondutores foi suspensa por uma semana depois do fogo na unidade.", { negative_impact: true });
+      const manifestPool = [first, second].map((c, i) => {
+        writeFileSync(join(pool, `p${i}.txt`), "Outra notícia sem relação.");
+        return { url: c.url, status: "ok", file: `p${i}.txt` };
+      });
+      writeFileSync(join(pool, POOL_SOURCES_MANIFEST), JSON.stringify(manifestPool));
+      const data = edition([...repeats, overCap, first, second]);
+      for (const f of ["01-approved.json", "01-approved-capped.json"]) writeFileSync(join(internal, f), JSON.stringify(data));
+      writeFileSync(join(sources, "manifest.json"), JSON.stringify([MANIFEST[0], { ...MANIFEST[1], status: "blocked" }, MANIFEST[2]]));
+      const fetchImpl = (async () =>
+        new Response(`<html><body><article><p>${DECODER_TEXT}</p></article></body></html>`, { headers: { "content-type": "text/html" } })) as typeof fetch;
+      const r = await replaceUnreadableHighlights(dir, { fetchImpl, dryRun: true });
+      const notes = r.notes.filter((n) => n.startsWith("candidato comparado sem o texto"));
+      assert.equal(notes.length, 1, r.notes.join("\n"));
+      assert.ok(notes[0].endsWith(overCap.url as string), notes[0]);
+      assert.deepEqual(
+        r.actions.map((x) => x.action === "replaced" && x.replacement.url),
+        [overCap.url, second.url],
+        "premissa: houve replanejamento depois do teto",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

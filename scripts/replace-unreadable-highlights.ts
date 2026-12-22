@@ -148,6 +148,7 @@ export async function replaceUnreadableHighlights(
   // texto de quem foi escolhido e replaneja até a escolha não trazer URL nova.
   const candidateTexts = new Map<string, string>();
   let fetches = 0;
+  const uncompared = new Set<string>();
   const planWithTexts = async (input: Parameters<typeof planUnreadableHighlightFallback>[0]): Promise<UnreadableAction[]> => {
     for (;;) {
       const plan = planUnreadableHighlightFallback({ ...input, candidateTexts });
@@ -158,7 +159,13 @@ export async function replaceUnreadableHighlights(
         if (candidateTexts.has(key)) continue;
         let text = readPoolSourceText(internalDir, a.replacement.url)?.text;
         if (text === undefined) {
-          if (fetches >= MAX_CANDIDATE_FETCHES) continue;
+          if (fetches >= MAX_CANDIDATE_FETCHES) {
+            if (!uncompared.has(key)) {
+              uncompared.add(key);
+              result.notes.push(`candidato comparado sem o texto (teto de ${MAX_CANDIDATE_FETCHES} downloads): ${a.replacement.url}`);
+            }
+            continue;
+          }
           fetches++;
           const r = await fetchSourceText(a.replacement.url, opts.fetchImpl ?? fetch);
           if (!r.ok) result.notes.push(`texto do candidato não lido (${r.message}): ${a.replacement.url}`);
