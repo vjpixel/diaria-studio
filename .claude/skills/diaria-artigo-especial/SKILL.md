@@ -159,8 +159,8 @@ não vale para o novo. `failed` é sempre retentável. `mark` recusa gravar
 se o `published.json` estiver ilegível (conserte à mão antes: a leitura
 tolerante o trataria como vazio e a escrita apagaria os canais).
 
-**Onde o state mora.** Sempre no `data/` do checkout PRINCIPAL (a junction
-do OneDrive). Todo `mark`, `status` e `probe --mark` roda com cwd no
+**Onde o state mora.** Sempre no `data/` do checkout PRINCIPAL (o link
+pro Google Drive). Todo `mark`, `status` e `probe --mark` roda com cwd no
 checkout principal — nunca num worktree, cujo `data/` é outro diretório (ou
 nem existe) e esconderia o progresso do próximo resume.
 
@@ -709,7 +709,7 @@ gh pr create --title "chore(#5979): pin box Artigo Especial — {título curto}"
 ```
 
 (`data/snippets/artigo-especial-apoiadores.md` **não** entra no commit — é
-OneDrive, gitignored, já sincroniza sozinho.) Review automatizado dispara
+Google Drive, gitignored, já sincroniza sozinho.) Review automatizado dispara
 via hook (`pr-create-review.mjs`, `CLAUDE.md` "Effort do review
 automatizado") e o merge segue a regra geral de sessão interativa (#5251,
 `CLAUDE.md`): review limpo + CI verde → mergear direto, sem pausar pra

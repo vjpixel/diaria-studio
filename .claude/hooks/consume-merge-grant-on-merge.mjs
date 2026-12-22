@@ -400,7 +400,7 @@ export function findLiveMergeGrantFile(repoRoot, sessionId, now = Date.now(), in
     // `rcloneConflictOriginalName` de `scripts/lib/sync-conflict-copy.ts`.
     const isRcloneConflictCopy = RCLONE_SESSION_CONFLICT_RE.test(name);
     if (!name.endsWith(".json") && !isRcloneConflictCopy) continue;
-    // #6952: as cópias de conflito do OneDrive entram só quando quem chama
+    // #6952: as cópias de conflito do sync entram só quando quem chama
     // pede — ver `consumeGrantUnderLock`. O default segue excluindo, pra não
     // mudar em silêncio o que o resto do arquivo considera "o registro".
     if (!includeBackups && (name.includes("-safeBackup-") || isRcloneConflictCopy)) continue;
@@ -732,7 +732,7 @@ function consumeOneUnderLock(initial, nowIso, attempts = CAS_ATTEMPTS, lockTimeo
       return true;
     } catch (e) {
       // Retry: contenção de lock, ou verify perdido pro caminho advisory
-      // cross-máquina do OneDrive (#6182). O rastro sai UMA vez, depois do laço.
+      // cross-máquina do sync (#6182). O rastro sai UMA vez, depois do laço.
       lastErr = e;
     } finally {
       if (acquired) { try { unlinkSync(lockPath); } catch { /* ignore */ } }
