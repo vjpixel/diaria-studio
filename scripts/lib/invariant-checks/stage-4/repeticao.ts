@@ -235,8 +235,8 @@ export function readPastStoryItems(
 /**
  * #11496: a MESMA HISTÓRIA duas vezes na edição final — destaque × destaque,
  * item do pool × destaque (sinais do dedup intra-edição do Stage 1) — ou
- * qualquer item repetindo, por produto+versão no título, um item publicado nas
- * últimas `STORY_TWICE_PAST_WINDOW` edições. Roda sobre o `02-reviewed.md`
+ * qualquer item repetindo, por produto+versão, um item publicado nas últimas
+ * `STORY_TWICE_PAST_WINDOW` edições (pelo título, ou pelo resumo, #16225). Roda sobre o `02-reviewed.md`
  * FINAL, então pega a duplicata que as trocas do gate (swap/promote/demote)
  * reintroduzem depois do Stage 1 (caso 261029: Siri demovida de D3 voltou ao
  * RADAR repetindo o D2 de 261028; Genie 4 em D2 e em LANÇAMENTOS).

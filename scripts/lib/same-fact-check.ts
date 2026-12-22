@@ -121,6 +121,16 @@ const NON_PRODUCT_WORDS = new Set([
 const PRODUCT_WORD_SRC = String.raw`\p{Lu}[\p{L}]+|\p{Lu}{2,}|\p{Ll}{1,6}\p{Lu}[\p{L}]*`;
 
 /**
+ * #16225: a imprensa e alguns CMS escrevem o nome do modelo com hífen que não
+ * é o ASCII (`GPT‑Live‑1.2`, U+2011), e a extração abaixo só separa por
+ * espaço ou "-". U+2010, U+2011, U+2012 e U+2013 viram "-" antes da extração.
+ * Faixa com meia-risca ("2025–2026") não vira produto: não há palavra antes.
+ */
+function normalizeHyphens(text: string): string {
+  return text.replace(/[\u2010-\u2013]/g, "-");
+}
+
+/**
  * Extrai pares `produto versão` normalizados de um título.
  *
  * Aceita "Sonnet 5.5", "GPT-6.1", "Gemma 4", "Llama 4.1", "o3"-like não
@@ -139,7 +149,7 @@ export function extractVersionedProducts(title: string): Set<string> {
     `(?<![\\p{L}\\p{N}])(${PRODUCT_WORD_SRC})[\\s-](\\d{1,2}(?:[.,]\\d{1,2})?)(?![\\p{N}%]|[.,]\\d|\\s?(?:mil|bi|mi|bilh|milh|billion|million|k\\b))`,
     "gu",
   );
-  for (const m of title.matchAll(re)) {
+  for (const m of normalizeHyphens(title).matchAll(re)) {
     const word = m[1].toLowerCase();
     if (NON_PRODUCT_WORDS.has(word)) continue;
     if (word.length < 2) continue;
@@ -171,7 +181,7 @@ export function extractProductVariants(text: string): Map<string, string> {
     `(?<![\\p{L}\\p{N}])(${PRODUCT_WORD_SRC})[\\s-](\\d{1,2}(?:[.,]\\d{1,2})?)\\s(\\p{Lu}[\\p{L}]+)`,
     "gu",
   );
-  for (const m of text.matchAll(re)) {
+  for (const m of normalizeHyphens(text).matchAll(re)) {
     const variant = m[3].toLowerCase();
     if (NON_VARIANT_WORDS.has(variant)) continue;
     const key = `${m[1].toLowerCase()} ${m[2].replace(",", ".")}`;

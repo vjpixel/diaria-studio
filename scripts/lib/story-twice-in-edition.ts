@@ -15,6 +15,10 @@
  *     produto+versão no TÍTULO (`findSameFactMatches`, #9100), contra o que de
  *     fato saiu nas últimas edições (o `02-reviewed.md` delas, não o
  *     `01-approved.json`, que não reflete as trocas do gate).
+ *   - #16225: manchete de imprensa omite a versão, que só aparece na descrição
+ *     (caso 261223: GPT-Live-1.2 e Claude Opus/Sonnet 5.6). O mesmo sinal lê
+ *     também o RESUMO do item corrente, contra destaques E itens de seção
+ *     passados (`summaryOnlyMatches`).
  *
  * Pure, sem I/O: quem lê os arquivos é a invariante `story-twice-in-edition`
  * (`invariant-checks/stage-4.ts`). Só sinaliza; o editor decide no gate 4 se é
@@ -66,10 +70,14 @@ export const STORY_TWICE_EXCLUDED_SECTION_RE = /USE MELHOR|V[IÍ]DEO|PESQUISA/i;
  * Compara (1) cada destaque com os destaques anteriores, (2) cada item do
  * pool com os destaques e entre si (#12327) e (3) cada item da edição com os DESTAQUES publicados
  * nas edições passadas (produto+versão no título, ou termos-âncora em
- * título+slug da URL desde o #15016 — os dois de alta precisão; item de
- * seção passado fica de fora porque "Gemini 3.8" em dois LANÇAMENTOS seguidos
- * é, no acervo, quase sempre outro anúncio da mesma família). No máximo 1
- * aviso por item, o da própria edição antes do da edição passada.
+ * título+slug da URL desde o #15016 — os dois de alta precisão). Por esses
+ * sinais de TÍTULO, item de seção passado fica de fora porque "Gemini 3.8" em
+ * dois LANÇAMENTOS seguidos é, no acervo, quase sempre outro anúncio da mesma
+ * família. A exceção (#16225) é a evidência pelo RESUMO do item corrente, que
+ * compara também com os itens de seção passados: o ruído medido em 30 edições
+ * foi de 1 aviso, e o caso real (GPT-Live-1.2 em LANÇAMENTOS) só está lá. No
+ * máximo 1 aviso por item, o da própria edição antes do da edição passada.
+ * USE MELHOR/VÍDEO/PESQUISA ficam fora dos dois lados.
  */
 /**
  * Mesmo produto+versão nos TÍTULOS de dois itens da mesma edição, sem segundo
@@ -278,6 +286,43 @@ function familyVersionInSummary(item: StoryItem, p: PastStoryItem): string | nul
   return null;
 }
 
+/**
+ * #16225: MESMO FATO em que a versão do produto só está no RESUMO do item
+ * corrente. Vale a regra do resumo em `findSameFactMatches` (só versão com
+ * ponto). Passados que casariam pelo TÍTULO do item saem da comparação: esse
+ * par é do sinal de título, que não olha item de seção passado. Só aviso,
+ * nunca remoção (#9456: versão no resumo pode ser contexto).
+ */
+function summaryOnlyMatches(items: StoryItem[], past: PastStoryItem[]): StoryTwiceWarning[] {
+  const out: StoryTwiceWarning[] = [];
+  const eligible = past.filter((p) => !STORY_TWICE_EXCLUDED_SECTION_RE.test(p.label));
+  const pastByKey = new Map(eligible.map((p) => [`${p.aammdd}\u0000${p.title}`, p]));
+  for (const item of items) {
+    if (!item.summary) continue;
+    const titleProducts = extractVersionedProducts(item.title);
+    const [w] = findSameFactMatches(
+      [{ kind: item.label, title: "", url: item.url, summary: item.summary }],
+      eligible
+        .filter((p) => ![...extractVersionedProducts(p.title)].some((x) => titleProducts.has(x)))
+        .map((p) => ({ title: p.title, aammdd: p.aammdd, url: p.url, bucket: p.highlight ? "highlight" : p.label })),
+    );
+    if (!w) continue;
+    const p = pastByKey.get(`${w.matched_edition}\u0000${w.matched_title}`);
+    out.push({
+      scope: "past",
+      item_label: item.label,
+      item_title: item.title,
+      item_url: item.url,
+      matched_label: p?.label ?? w.matched_bucket,
+      matched_title: w.matched_title,
+      ...(w.matched_url ? { matched_url: w.matched_url } : {}),
+      matched_edition: w.matched_edition,
+      signal: `produto no resumo: ${w.shared_products.join(", ")}`,
+    });
+  }
+  return out;
+}
+
 export function findStoryTwice(
   highlights: StoryItem[],
   pool: StoryItem[],
@@ -289,6 +334,7 @@ export function findStoryTwice(
   const warnings: StoryTwiceWarning[] = [];
   const warned = new Set<string>();
   pool = pool.filter((it) => !STORY_TWICE_EXCLUDED_SECTION_RE.test(it.label));
+  const allPast = past; // #16225: com itens de seção, só para a evidência por resumo
   past = past.filter((p) => p.highlight);
   const wide = (familyPast ?? past).filter((p) => p.highlight);
   const hlByTitle = new Map(highlights.map((h) => [h.title, h]));
@@ -329,7 +375,7 @@ export function findStoryTwice(
     warned.add(canonicalize(warning.item_url));
   }
 
-  if (past.length > 0 || wide.length > 0) {
+  if (allPast.length > 0 || wide.length > 0) {
     const all = [...highlights, ...pool].filter((it) => !warned.has(canonicalize(it.url)));
     const byUrl = new Map(all.map((it) => [it.url, it]));
     const pastByKey = new Map(past.map((p) => [`${p.aammdd}\u0000${p.title}`, p]));
@@ -411,6 +457,11 @@ export function findStoryTwice(
         warned.add(canonicalize(item.url));
         break;
       }
+    }
+    // #16225: por último, a versão só no resumo (o sinal mais fraco).
+    for (const w of summaryOnlyMatches(all.filter((it) => !warned.has(canonicalize(it.url))), allPast)) {
+      warnings.push(w);
+      warned.add(canonicalize(w.item_url));
     }
   }
   return warnings;

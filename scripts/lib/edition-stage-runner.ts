@@ -321,10 +321,42 @@ export const NO_BACKGROUND_DIRECTIVE =
   "bloqueando até terminar, antes de escrever sua resposta final. " +
   // #9223: edição 261001 — o Stage 2 queimou os 120 turnos em ~15 tentativas
   // de `sleep`/`tasklist`/poll (todas negadas) "esperando" subagentes que já
-  // tinham voltado. Chamada Agent é síncrona: não há o que esperar.
-  "Chamadas Agent são SÍNCRONAS (voltam com o subagente já terminado): nunca faça polling " +
+  // tinham voltado.
+  // #16224: a diretiva não pode GARANTIR que o Agent volta síncrono (na 261223
+  // todos voltaram em background). Quem força o primeiro plano é
+  // `HEADLESS_SYNC_ENV`; o texto cobre o caso em que isso não valer (o
+  // overnight reusa esta diretiva sem aquele env).
+  "Chamadas Agent devem voltar com o subagente já terminado: nunca faça polling " +
   "com sleep/while/tasklist/ls em loop para esperar subagentes — esses comandos são negados " +
-  "aqui e cada tentativa consome um turno do teto --max-turns.";
+  "aqui e cada tentativa consome um turno do teto --max-turns. Se mesmo assim um Agent voltar " +
+  "com \"Async agent launched successfully\", o subagente NÃO terminou: não leia os outputs dele " +
+  "como prontos, não o re-despache e não escreva sentinela; faça o que não depende dele e, não " +
+  "havendo mais nada, encerre o turno com uma linha dizendo quais subagentes faltam (exceção à " +
+  "regra de turno único: o `claude --print` espera o subagente e reabre a sessão com a notificação).";
+
+/**
+ * #16224: ambiente que força subagente em PRIMEIRO PLANO no spawn de stage.
+ *
+ * Doc oficial (https://code.claude.com/docs/en/sub-agents, "Run subagents in
+ * foreground or background"): sem nada configurado, o subagente nasce em
+ * background; com `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, "Claude waits for
+ * subagents to finish before it continues". `CLAUDE_CODE_FORK_SUBAGENT=0`
+ * sozinho não basta: a doc só diz que o modelo PODE esperar, e a sonda de
+ * 22/12/2026 (CLI 2.1.354) voltou assíncrona com ele.
+ *
+ * A mesma variável desliga o background automático de comando Bash que estoura
+ * o timeout (ele passa a ser morto), e o Stage 3 pode passar dos 10 min do
+ * teto padrão. Por isso os dois timeouts sobem junto
+ * (https://code.claude.com/docs/en/env-vars).
+ *
+ * Não mexe em auth: a filtragem de `CLAUDE_CLI_STRIPPED_ENV_VARS` (#5608)
+ * continua sendo feita pelo chamador, em `env`.
+ */
+export const HEADLESS_SYNC_ENV = {
+  CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  BASH_DEFAULT_TIMEOUT_MS: "1800000",
+  BASH_MAX_TIMEOUT_MS: "3600000",
+} as const;
 
 /** #9597: "waiting for this/it/the subagents… to complete/finish" (texto já em minúsculas). */
 const WAIT_FOR_COMPLETION_RE =
@@ -1103,7 +1135,8 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
           cwd: repoRootAbs,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
-          env,
+          // #16224: subagente em primeiro plano; vence valor herdado.
+          env: { ...env, ...HEADLESS_SYNC_ENV },
         },
       );
       // O stdout do sucesso é DESCARTADO no caminho feliz, e é o ponto
@@ -1162,7 +1195,7 @@ export function runEditionStages(opts: RunEditionStagesOptions): RunEditionStage
         const deniedPolling = countDeniedPolling(stdoutText);
         const pollingPart =
           deniedPolling >= DENIED_POLLING_THRESHOLD
-            ? ` | polling negado ×${deniedPolling} (#9223 — Agent é síncrono, não há o que esperar)`
+            ? ` | polling negado ×${deniedPolling} (#9223 — polling não faz o subagente terminar)`
             : "";
         const tail = summarizeFailure(diagnosticText);
         // #9597: motivo de término/turnos do envelope no próprio resumo.

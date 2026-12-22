@@ -131,3 +131,17 @@ describe("findEmailMatchCandidates (#4490 causa 3)", () => {
     assert.deepEqual(findEmailMatchCandidates("Qualquer", ["a@x.com"], []), []);
   });
 });
+
+describe("domínio próprio sob sufixo composto (#16223)", () => {
+  for (const domain of ["fulanil.ia.br", "fulanil.adm.br", "fulanil.psi.br", "fulanil.com.pt"]) {
+    it(`sugere x@${domain} para o contato Fulanil`, () => {
+      const candidates = findEmailMatchCandidates(
+        "Fulanil",
+        ["outro@gmail.com"],
+        [{ subscriptionId: "sub-1", email: `x@${domain}` }],
+      );
+      assert.equal(candidates.length, 1);
+      assert.equal(candidates[0].reason, "own-domain");
+    });
+  }
+});
