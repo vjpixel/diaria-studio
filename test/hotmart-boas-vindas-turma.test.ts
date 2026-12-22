@@ -40,14 +40,15 @@ const APROVADA_1A_ONDA = Date.UTC(2026, 11, 18, 22, 0); // 18/12, 19h em Brasíl
 const APROVADA_2A_ONDA = FIM_BONUS_MS + 60_000;
 
 /**
- * FONTE DA FIXTURE (#16055): NÃO CONFERIDA. A documentação oficial do webhook v2
- * da Hotmart (https://developers.hotmart.com/docs/pt-BR/v1/webhooks/purchase-completed/)
- * devolveu 403 do CloudFront à rodada autônoma de 21/12/2026, e não há captura
- * real no repo. O formato abaixo (event, creation_date e purchase.approved_date em
- * ms, buyer.email, purchase.status "APPROVED") é a suposição do código de
- * hotmart-boas-vindas.ts, não uma prova. Conferir à mão na doc ou numa compra real
- * (sem dado pessoal) e trocar esta fixture por ela; divergência de caminho, unidade
- * do timestamp ou grafia do status quebra o gatilho em silêncio.
+ * FONTE DA FIXTURE (#16055): documentação oficial da Hotmart, webhook v2.0.0,
+ * "Eventos de pedido": https://developers.hotmart.com/docs/pt-BR/2.0.0/webhook/purchase-webhook/
+ * Conferida pelo editor em 21/12/2026 (a doc devolve 403 só para acesso automatizado).
+ * Campos que o código lê, todos conferidos: `event` (string, inclui PURCHASE_APPROVED),
+ * `data.product.id` (integer), `data.purchase.status` (enum com APPROVED),
+ * `data.buyer.email` (string) e `data.purchase.approved_date` (long, em ms desde 1970
+ * UTC); `creation_date` também em ms. O exemplo JSON da doc usa status "STARTED":
+ * copiar o exemplo inteiro como fixture exige trocar para APPROVED. O hottok vem no
+ * cabeçalho X-HOTMART-HOTTOK. Sem captura real de comprador no repo (dado pessoal).
  */
 function payload(opts: { event?: string; produto?: number; transacao?: string; aprovada?: number; email?: string; nome?: string; status?: string } = {}) {
   return {
