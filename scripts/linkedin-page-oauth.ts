@@ -11,18 +11,22 @@
  *   LINKEDIN_PAGE_CLIENT_ID       opcional; default 77tlvy0623oq84
  *
  * Grava, SEM nunca imprimir valor, no Doppler e no `.env` local:
- *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token indefinido, ver abaixo)
+ *   LINKEDIN_ACCESS_TOKEN       token w_organization_social (60 dias; refresh_token: ver abaixo)
  *   LINKEDIN_AUTHOR_URN         urn:li:organization:{id} (via organizationAcls)
  *   LINKEDIN_TOKEN_EXPIRES_AT   ISO — o `doppler-token-expiry-alarm` vigia todo *_EXPIRES_AT
  *
  * Redirect URL a cadastrar no app (aba Auth → "Authorized redirect URLs"):
  *   http://localhost:8767/linkedin/page-callback
  *
+ * Cada renovação vira uma linha em `data/linkedin-page-token-renewals.jsonl`
+ * (data, se veio `refresh_token` e a validade dele; nunca valor de token), que o
+ * alarme de vencimento cita (#16242).
+ *
  * O Worker `linkedin-cron` não lê o Doppler: o script também sobe o token e o
  * URN com `wrangler secret put` e confere com `wrangler secret list` (#8816,
  * #16112). Refresh programático é INDEFINIDO pela doc (vale para parceiros MDP
- * aprovados; nada diz se este app conta): o script imprime se a troca trouxe
- * `refresh_token`, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
+ * aprovados); em 22/12/2026 a troca deste app devolveu um, válido por 365 dias.
+ * O script imprime se veio, sem gravar nem mostrar o valor. `--skip-worker` pula o Worker.
  *
  * Sem `--org`, usa o `LINKEDIN_AUTHOR_URN` configurado se ele estiver entre as
  * páginas administradas; sem os dois, avisa antes de abrir o navegador (#16250).
@@ -40,6 +44,7 @@ import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
 import { describeRefreshToken, makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
+import { appendRenewalRecord, buildRenewalRecord, RENEWAL_RECORD_REL } from "./lib/linkedin-page-renewal-record.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
 import { buildAuthorizeUrl, computeExpiresAt, defaultLinkedInApiVersion, exchangeCodeForToken, type FetchFn } from "./lib/linkedin-personal.ts";
 import {
@@ -115,6 +120,8 @@ export type PageOauthDeps = {
   waitForCode: typeof waitForCode;
   fetchFn: FetchFn;
   persist: (secrets: PageTokenSecrets, skipWorker: boolean) => number;
+  /** Arquivo do registro das renovações (#16242). */
+  recordPath: string;
   log: (m: string) => void;
   err: (m: string) => void;
 };
@@ -188,11 +195,19 @@ export async function main(deps: Partial<PageOauthDeps> = {}): Promise<number> {
     err(`✖ ${picked.reason}. Nada foi gravado.`);
     return 1;
   }
-  const expiresAt = computeExpiresAt(new Date(), token.expiresInSec).toISOString();
+  const now = new Date();
+  const expiresAt = computeExpiresAt(now, token.expiresInSec).toISOString();
 
   if (picked.fromConfig) log(`ℹ Sem --org: usando o ${LINKEDIN_PAGE_ENV.authorUrn} já configurado (${picked.urn}).`);
   log(`✔ Token obtido (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
   log(describeRefreshToken(token));
+  // Registro em data/ (#16242): falhar aqui não pode custar o token já emitido.
+  try {
+    appendRenewalRecord(deps.recordPath ?? resolve(ROOT, RENEWAL_RECORD_REL), buildRenewalRecord(now, token, expiresAt));
+    log(`✔ Registrado em ${RENEWAL_RECORD_REL} (sem valor de token).`);
+  } catch (e) {
+    err(`⚠ Renovação NÃO registrada em ${RENEWAL_RECORD_REL}: ${(e as Error).message}. Anote a linha sobre o refresh_token acima.`);
+  }
   return (deps.persist ?? persistReal)(
     {
       [LINKEDIN_PAGE_ENV.accessToken]: token.accessToken,

@@ -1,6 +1,8 @@
 /** #16250 — sem --org, a página vem do LINKEDIN_AUTHOR_URN configurado; sem os dois, avisa antes do navegador. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { main } from "../scripts/linkedin-page-oauth.ts";
 import { pickOrgUrn, preConsentOrgWarning } from "../scripts/lib/linkedin-page-oauth.ts";
 
@@ -23,6 +25,7 @@ async function run(env: Record<string, string>, argv: string[] = []) {
         ),
         { status: 200 },
       ),
+    recordPath: join(tmpdir(), "nao-existe-16250", "r.jsonl"),
     persist: (secrets) => { saved = secrets; return 0; },
     log: (m) => events.push(m),
     err: (m) => events.push(m),
