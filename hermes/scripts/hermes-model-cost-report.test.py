@@ -294,8 +294,9 @@ def main() -> int:
         and mod._is_leak("poolside/laguna-s-2.1:free", "openrouter") is False,
     )
     assert_true(
-        "primario do continuo esta em SUBSCRIPTION_ROUTE_MODELS (nunca vazamento; mesma classe de erro)",
-        set(mod.CONTINUO_PRIMARY_MODEL_IDS) <= set(mod.SUBSCRIPTION_ROUTE_MODELS),
+        "primario do continuo na rota de assinatura nunca e vazamento (mesma classe de erro)",
+        not any(mod._is_leak(m, "openai-codex", 0.0, 0.0, "subscription_included")
+                for m in mod.CONTINUO_PRIMARY_MODEL_IDS),
     )
 
     # #10431 item 1: o luna da rota de assinatura (openai-codex) nao e
@@ -588,6 +589,91 @@ def main() -> int:
         assert_true(
             "#15497: total real do relatorio soma os custos conhecidos (1.1)",
             round(sum(r["custo_real"] for r in rows), 6) == 1.1,
+        )
+
+    # --- #16214: rota de assinatura isenta pela ROTA, nao por lista de ids ---
+    # Linha real do state.db do 300 em 22/12/2026: gpt-6.1-terra, openai-codex,
+    # billing_mode=subscription_included, custo real e estimado 0 — acusada
+    # como "PAGO FORA DA ALLOWLIST" (P1 falso).
+    route = "subscription_included"
+    assert_true(
+        "#16214: isencao por rota nao depende do id (bump futuro incluso)",
+        mod._is_leak("gpt-6.1-terra", "openai-codex", 0.0, 0.0, route) is False
+        and mod._is_leak("gpt-7-modelo-futuro", "openai-codex", 0.0, 0.0, route) is False,
+    )
+    assert_true(
+        "#16214: qualquer sinal ausente ou custo > 0 segue vazamento",
+        all(mod._is_leak("gpt-6.1-terra", p, a, e, m) is True for p, a, e, m in (
+            ("openai-codex", 0.01, 0.0, route),
+            ("openai-codex", 0.0, 0.01, route),
+            ("openai-codex", None, 0.0, route),
+            ("openai-codex", 0.0, None, route),
+            ("openai-codex", 0.0, 0.0, ""),
+            ("openai-codex", 0.0, 0.0, None),
+            ("openrouter", 0.0, 0.0, route),
+        )),
+    )
+    assert_true(
+        "#16214: gpt-6.1-terra (2 formas) e primario do continuo e fica fora da lista manual",
+        {"gpt-6.1-terra", "openai-codex/gpt-6.1-terra"} <= set(mod.CONTINUO_PRIMARY_MODEL_IDS)
+        and not {"gpt-6.1-terra", "openai-codex/gpt-6.1-terra"} & set(mod.SUBSCRIPTION_ROUTE_MODELS),
+    )
+
+    schema = (
+        "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT, "
+        "billing_mode TEXT, api_call_count INTEGER, input_tokens INTEGER, output_tokens INTEGER, "
+        "actual_cost_usd REAL, estimated_cost_usd REAL, first_seen REAL)"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        db_path = Path(td) / "state.db"
+        con = sqlite3.connect(db_path)
+        con.execute(schema)
+        now = time.time()
+        tick = f"cron_{mod.CONTINUO_JOB_ID}_20261222_010101"
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [
+                (tick, "gpt-6.1-terra", "openai-codex", route, 15, 10, 10, 0.0, 0.0, now),
+                # bump futuro, ainda fora de qualquer lista
+                (tick, "gpt-9-futuro", "openai-codex", route, 2, 10, 10, 0.0, 0.0, now),
+                (tick, "openai/gpt-6.1-terra", "openrouter", route, 1, 10, 10, 0.0, 0.0, now),
+                (tick, "deepseek/deepseek-v4-flash", "openrouter", route, 3, 10, 10, 0.0, 0.64, now),
+                # grupo misto: uma linha de assinatura nao isenta a outra
+                ("m1", "gpt-misto", "openai-codex", route, 1, 10, 10, 0.0, 0.0, now),
+                ("m2", "gpt-misto", "openai-codex", "", 1, 10, 10, 0.0, 0.0, now),
+                ("n1", "gpt-sem-estimado", "openai-codex", route, 1, 10, 10, 0.0, 0.0, now),
+                ("n2", "gpt-sem-estimado", "openai-codex", route, 1, 10, 10, 0.0, None, now),
+            ],
+        )
+        con.commit()
+        con.close()
+        old_db = mod.STATE_DB
+        mod.STATE_DB = db_path
+        try:
+            verdicts = {(r["modelo"], r["provider"]): r["vazamento_pago"] for r in mod.collect(days=1)}
+            ticks = mod.collect_tick_composition(days=1)
+        finally:
+            mod.STATE_DB = old_db
+        assert_true(
+            "#16214: collect() nao acusa gpt-6.1-terra nem bump futuro pela rota de assinatura",
+            verdicts[("gpt-6.1-terra", "openai-codex")] is False
+            and verdicts[("gpt-9-futuro", "openai-codex")] is False,
+        )
+        assert_true(
+            "#16214: collect() — openrouter com subscription_included segue vazamento (terra e deepseek)",
+            verdicts[("openai/gpt-6.1-terra", "openrouter")] is True
+            and verdicts[("deepseek/deepseek-v4-flash", "openrouter")] is True,
+        )
+        assert_true(
+            "#16214: collect() — grupo com billing_mode misto ou estimado NULL e fail-closed",
+            verdicts[("gpt-misto", "openai-codex")] is True
+            and verdicts[("gpt-sem-estimado", "openai-codex")] is True,
+        )
+        t = ticks[0]
+        assert_true(
+            "#16214: tick — terra e primario, bump futuro e 'outros', openrouter e pago",
+            len(ticks) == 1 and t["primary_calls"] == 15 and t["other_calls"] == 2
+            and t["paid_fallback_calls"] == 4,
         )
 
     if FAILED:
