@@ -27,6 +27,11 @@
  * item 1) — `--push` existe no código (a issue pede) mas nenhuma sessão
  * autônoma o invoca contra a Beehiiv/Brevo real; só testado com fetch mockado.
  *
+ * ## Apoiador ativo nunca entra na seleção (#16244)
+ *
+ * `lib/apoiador-ativo.ts`. Cache de apoios ausente/ilegível/velho ⇒ seleção
+ * vazia (ninguém sai por inatividade), com aviso e, no `--push`, exit 1.
+ *
  * ## Push: ingestão Brevo + unsubscribe Beehiiv + store
  *
  * `--push` faz, por selecionado, NESTA ORDEM: (a) **ingestão real na lista
@@ -147,6 +152,14 @@ import {
 import { computeAvailableSlots, computeCurrentActiveCount, ingestContactToBrevo } from "./sync-pending-to-brevo.ts";
 import { loadBrevoDiariaTarget } from "./lib/brevo-diaria-target.ts";
 import { buildOrigin } from "./lib/shared/brevo-diaria-origin.ts"; // #6678
+import { loadProjectEnv } from "./lib/env-loader.ts";
+import {
+  avisoApoiosIndisponiveis,
+  loadApoiadoresAtivos,
+  motivoProtecaoApoio,
+  type ApoiadoresAtivos,
+  type MotivoProtecaoApoio,
+} from "./lib/apoiador-ativo.ts"; // #16244
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_SUNSET_LOG_PATH = resolve(ROOT, "data/brevo-diaria/sunset-log.jsonl");
@@ -287,6 +300,8 @@ export interface SunsetSelectionResult {
    *  denominador do guard de blast radius. */
   mature_active_count: number;
   selected: SunsetInput[];
+  /** #16244 — candidatos a sunset retirados pela proteção de apoio. */
+  protected?: { email: string; reason: MotivoProtecaoApoio }[];
   /** Open rate médio ATUAL entre ativos maduros (fração 0-1). */
   open_rate_before: number;
   /** Open rate médio PROJETADO removendo os selecionados do denominador
@@ -301,12 +316,20 @@ export function selectDeadSubscribers(
   subscribers: readonly BeehiivBackupSubscriber[],
   thresholds: SunsetThresholds,
   snapshotDate: string,
+  apoiadores?: ApoiadoresAtivos,
 ): SunsetSelectionResult {
   const mature = subscribers
     .map(sunsetInputFromBeehiivSubscriber)
     .filter((s) => s.status === "active" && s.totalReceived >= thresholds.receivedMin);
 
-  const selected = mature.filter((s) => isDeadSubscriber(s, snapshotDate, thresholds));
+  const selected: SunsetInput[] = [];
+  const protectedList: SunsetSelectionResult["protected"] = [];
+  for (const s of mature) {
+    if (!isDeadSubscriber(s, snapshotDate, thresholds)) continue;
+    const reason = apoiadores ? motivoProtecaoApoio(apoiadores, s.email) : null;
+    if (reason) protectedList.push({ email: s.email, reason });
+    else selected.push(s);
+  }
   const selectedEmails = new Set(selected.map((s) => s.email));
   const remaining = mature.filter((s) => !selectedEmails.has(s.email));
 
@@ -325,6 +348,7 @@ export function selectDeadSubscribers(
     total_subscribers: subscribers.length,
     mature_active_count: mature.length,
     selected,
+    protected: protectedList,
     open_rate_before: openRateBefore,
     open_rate_projected: openRateProjected,
   };
@@ -641,6 +665,10 @@ export function formatDryRunReport(selection: SunsetSelectionResult): string {
       `  - ${s.email} (recebidas=${s.totalReceived}, cadastro há ${daysSinceSubscribed(s.subscribedAt, selection.snapshot_date)}d, abertura=${computeOpenRatePct(s.totalUniqueOpened, s.totalReceived).toFixed(1)}%, cliques=${s.totalUniqueClicked})`,
     );
   }
+  const porApoio = (selection.protected ?? []).filter((p) => p.reason === "apoiador_ativo").length;
+  if (porApoio > 0) lines.push(`[sunset-dead-subscribers] ${porApoio} fora da seleção: apoiador ativo (#16244).`);
+  const semDados = (selection.protected?.length ?? 0) - porApoio;
+  if (semDados > 0) lines.push(`[sunset-dead-subscribers] ${semDados} fora da seleção: apoios indisponíveis (#16244).`);
   lines.push("");
   lines.push("(dry-run — nenhuma escrita feita; rode com --push pra executar)");
   return lines.join("\n");
@@ -766,6 +794,7 @@ export function appendSunsetRoundLog(
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
+  loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const log = (msg: string) => process.stderr.write(`[sunset-dead-subscribers] ${msg}\n`);
   const push = hasFlag(argv, "push");
@@ -797,7 +826,9 @@ async function main(): Promise<void> {
   }
 
   const subscribers = readSnapshotSubscribers(backupRoot, date);
-  const selection = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, date);
+  const apoiadores = loadApoiadoresAtivos(ROOT);
+  if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
+  const selection = selectDeadSubscribers(subscribers, SUNSET_THRESHOLDS, date, apoiadores);
 
   process.stdout.write(formatDryRunReport(selection) + "\n");
 
@@ -822,10 +853,15 @@ async function main(): Promise<void> {
     snapshot_refresh: snapshotRefresh,
     mature_active_count: selection.mature_active_count,
     eligible_count: selection.selected.length,
+    apoios_indisponiveis: apoiadores.ok ? null : apoiadores.reason,
+    protected_by_apoio_count: selection.protected?.length ?? 0,
     already_in_store_count: excludedEmails.length,
     considered_count: toConsider.length,
   };
-  const alreadyInStoreSkipped = excludedEmails.map((email) => ({ email, reason: "already_in_store" }));
+  const alreadyInStoreSkipped = [
+    ...(selection.protected ?? []),
+    ...excludedEmails.map((email) => ({ email, reason: "already_in_store" })),
+  ];
 
   // #5807 item (d): guard de blast radius avalia os CONSIDERADOS desta
   // rodada (pós-exclusão do store) — quem já foi processado não é risco novo.
@@ -950,7 +986,7 @@ async function main(): Promise<void> {
       ...pushFailedSkipped,
     ],
   });
-  if (failed > 0 || warned > 0) process.exitCode = 1;
+  if (failed > 0 || warned > 0 || !apoiadores.ok) process.exitCode = 1;
 }
 
 if (isMainModule(import.meta.url)) {
