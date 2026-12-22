@@ -166,8 +166,9 @@ describe("#9223 polling negado", () => {
     assert.doesNotMatch(r.outcomes[0].failureTail ?? "", /polling negado/);
     rmSync(tmpRepo, { recursive: true, force: true });
   });
-  it("diretiva headless proíbe polling e diz que Agent é síncrono", () => {
-    assert.match(NO_BACKGROUND_DIRECTIVE, /SÍNCRONAS/);
+  it("diretiva headless proíbe polling e diz o que fazer se o Agent voltar assíncrono (#16224)", () => {
+    assert.match(NO_BACKGROUND_DIRECTIVE, /Async agent launched successfully/);
+    assert.doesNotMatch(NO_BACKGROUND_DIRECTIVE, /SÍNCRONAS/);
     assert.match(NO_BACKGROUND_DIRECTIVE, /polling/);
   });
 });

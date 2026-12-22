@@ -9,19 +9,19 @@
 
   "orchestrator-stage-0-replies.md": { "hash": "899fd52f646b9358", "lines": 42 },
 
-  "orchestrator-stage-1-research.md": { "hash": "ab663ba103c45e95", "lines": 299 },
+  "orchestrator-stage-1-research.md": { "hash": "fd4866ac52358047", "lines": 299 },
 
   "orchestrator-stage-1-fallback.md": { "hash": "dbbc02b4afd834fe", "lines": 509 },
 
-  "orchestrator-stage-2.md": { "hash": "10b4facb400b30c2", "lines": 153 },
+  "orchestrator-stage-2.md": { "hash": "604e926bdd024bbb", "lines": 153 },
 
-  "orchestrator-stage-2-fallback.md": { "hash": "f8d649378e501089", "lines": 508 },
+  "orchestrator-stage-2-fallback.md": { "hash": "f239047ffed21afd", "lines": 508 },
 
   "orchestrator-stage-3.md": { "hash": "cd878e2aa857ac8f", "lines": 148 },
 
   "orchestrator-stage-4.md": { "hash": "955c67ef6f2beeb7", "lines": 335 },
 
-  "orchestrator-stage-4-gate.md": { "hash": "6862847fbfa00adf", "lines": 384 },
+  "orchestrator-stage-4-gate.md": { "hash": "9426d63323a6c806", "lines": 384 },
 
   "orchestrator-stage-4-fallback.md": { "hash": "f87cb2609305194c", "lines": 586 },
 
