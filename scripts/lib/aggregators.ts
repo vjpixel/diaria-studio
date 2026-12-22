@@ -47,7 +47,8 @@ export const AGGREGATOR_HOSTS = new Set<string>([
   "cyberman.ai",
   // Republishers BR de baixa qualidade editorial (reescrevem press releases sem análise própria)
   "docmanagement.com.br",
-  // tldr.tech/ai tratado via AGGREGATOR_PATTERNS (o domínio raiz tem conteúdo primário)
+  // tldr.tech/ai e tldr.tech/story tratados via AGGREGATOR_PATTERNS (o domínio
+  // raiz tem conteúdo primário)
 ]);
 
 /**
@@ -55,7 +56,10 @@ export const AGGREGATOR_HOSTS = new Set<string>([
  * caminho, não por hostname — ex: tldr.tech/ai é agregador mas tldr.tech/
  * em geral não é.
  */
-export const AGGREGATOR_PATTERNS: RegExp[] = [/^tldr\.tech\/ai(\/|$)/i];
+export const AGGREGATOR_PATTERNS: RegExp[] = [
+  /^tldr\.tech\/ai(\/|$)/i,
+  /^tldr\.tech\/story(\/|$)/i, // #16222: resumo de 1 parágrafo com link pro original
+];
 
 /**
  * #6440: nosso próprio host legado na Beehiiv (`diaria.beehiiv.com`, mais o
