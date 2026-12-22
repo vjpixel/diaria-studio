@@ -96,7 +96,16 @@ import {
 } from "./box-click-report.ts";
 import { DEFAULT_KIT_BROADCASTS_DIR } from "./lib/shared/edition-cache-reader.ts";
 import { DEFAULT_SNIPPET_AUDIENCE, aammddToIsoDate, evaluateSnippetExpiry } from "./lib/shared/snippet-header.ts";
-import { isRetrospectivaBoxBlockedForEdition } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
+import { isRetrospectivaBoxBlockedForEdition, RETROSPECTIVA_BOX_FILENAME } from "./lib/shared/retrospectiva-box-window.ts"; // #16106
+import {
+  formatLivroBoxWarnings,
+  loadCuratedBooks,
+  parseRodizioLivrosConfig,
+  pickRodizioBook,
+  readLivroHistory,
+  scanLivroBoxes,
+  type LivroBoxInventory,
+} from "./lib/diaria/livro-rodizio.ts"; // #16243
 import { NON_BOX_SNIPPET_FILES, isNonBoxSnippet } from "./lib/shared/non-box-snippets.ts"; // #10832, #12202
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,6 +113,7 @@ const EDITIONS_DIR = resolve(ROOT, "data/editions");
 const POSTS_DIR = resolve(ROOT, "data/beehiiv-cache/posts");
 const SNIPPETS_DIR = resolve(ROOT, "data/snippets"); // #5227: migrado de context/snippets/
 const CONFIG_PATH = resolve(ROOT, "platform.config.json");
+const BOOKS_PATH = resolve(ROOT, "seed/books/livros-ia.json");
 
 /** #4626: só slot 1/2 entram na rotação automática — ver docstring do módulo
  * pro porquê do slot 0 ficar de fora. **#6748: slot 3 removido da rotação**
@@ -449,6 +459,9 @@ export interface BoxesDivulgacaoAutoConfig {
   lastN: number;
   /** #14334 — ausente = nenhum pin com janela. */
   scheduledPins?: readonly ScheduledBoxPin[];
+  /** #16243 — rodízio de livros no slot 2; ausente = desligado. Só vale com
+   * pelo menos `minBoxes` livros da curadoria com box válido. */
+  rodizioLivros?: { minBoxes: number };
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -549,7 +562,14 @@ export function loadBoxesDivulgacaoAutoConfig(configPath: string = CONFIG_PATH):
     const priorWindow = Number.isFinite(cfg.prior_window) && cfg.prior_window > 0 ? cfg.prior_window : 3;
     const lastN = Number.isFinite(cfg.last_n) && cfg.last_n > 0 ? cfg.last_n : DEFAULT_LAST_N;
     const scheduledPins = parseScheduledPins(cfg.scheduled_pins);
-    return { enabled: cfg.enabled === true, pinnedSlots, recentWindow, priorWindow, lastN, scheduledPins };
+    const rodizio = parseRodizioLivrosConfig(cfg.rodizio_livros);
+    if (rodizio === "invalid") {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — rodizio_livros sem min_boxes inteiro > 0; rodízio de livros desligado (#16243)\n`,
+      );
+    }
+    const rodizioLivros = rodizio === "invalid" || rodizio === null ? undefined : rodizio;
+    return { enabled: cfg.enabled === true, pinnedSlots, recentWindow, priorWindow, lastN, scheduledPins, rodizioLivros };
   } catch {
     return DEFAULT_AUTO_CONFIG;
   }
@@ -581,7 +601,18 @@ export interface SlotSelectionRecord {
    * `scheduled-pin` (#14334): ocupado por um pin com janela de datas
    * (`boxes_divulgacao_auto.scheduled_pins`) — o arquivo NÃO vem de
    * `boxes_divulgacao.slotN`, então não é drift de config. */
-  mode: "disabled" | "pinned" | "auto" | "fallback-no-candidates" | "fallback-ineligible" | "manual" | "scheduled-pin";
+  mode:
+    | "disabled"
+    | "pinned"
+    | "auto"
+    | "fallback-no-candidates"
+    | "fallback-ineligible"
+    | "manual"
+    | "scheduled-pin"
+    /** #16243: slot 2 preenchido pelo rodízio de livros (`file: null` = nenhum livro elegível). */
+    | "rodizio-livros"
+    /** #16243: slot 1 recebendo a Retrospectiva pinada no slot 2, que é do rodízio. */
+    | "retrospectiva-slot1";
   file: string | null;
   /** #9155: só em `mode: "fallback-ineligible"` — o arquivo de
    * `boxes_divulgacao.slotN` que seria usado como fallback e foi recusado
@@ -669,6 +700,8 @@ export interface ResolveBoxesOpts {
    * (ausente vira `[]`). Só usado quando a automação está `enabled`. */
   kitBroadcastsDir?: string;
   snippetsDir?: string;
+  /** #16243 — curadoria de livros (default `seed/books/livros-ia.json`). */
+  booksPath?: string;
   /**
    * #9175 — nº de destaques da edição (2 ou 3). O slot 2 só é renderizado
    * com D3 (`stitchNewsletter`), então numa edição de 2 destaques ele é
@@ -774,6 +807,54 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     }
     effective[SLOT_KEY[slot]] = pin.file;
   }
+  // #16243: rodízio de livros. Abaixo do mínimo (ou sem config) nada muda —
+  // só o aviso. Ativo, o slot 2 é dos livros (pin com janela ainda vence) e a
+  // Retrospectiva pinada ali passa para o slot 1 enquanto estiver na janela.
+  let livros: LivroBoxInventory | null = null;
+  const rodizioCfg = autoCfg.enabled ? autoCfg.rodizioLivros : undefined;
+  if (rodizioCfg) {
+    try {
+      const inventory = scanLivroBoxes({
+        snippetsDir: opts.snippetsDir ?? SNIPPETS_DIR,
+        books: loadCuratedBooks(opts.booksPath ?? BOOKS_PATH),
+        editionIsoDate,
+      });
+      for (const line of formatLivroBoxWarnings(inventory, rodizioCfg.minBoxes)) {
+        process.stderr.write(`[select-boxes-by-clicks] warn — ${line} (#16243)\n`);
+      }
+      if (inventory.validByBook.size >= rodizioCfg.minBoxes) livros = inventory;
+    } catch (e) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — curadoria de livros ilegível, rodízio inativo: ${(e as Error).message} (#16243)\n`,
+      );
+    }
+  }
+  const isRodizio = (s: 1 | 2): boolean => livros !== null && s === 2 && hasSlot2 && !scheduledBySlot.has(2);
+  let retrospectivaNoSlot1 = false;
+  if (livros) {
+    const pinnedSlot2 = autoCfg.pinnedSlots.has(2) ? (opts.boxesCfg.slot2 ?? null) : null;
+    if (isRodizio(2)) effective.slot2 = null;
+    if (pinnedSlot2 === RETROSPECTIVA_BOX_FILENAME) {
+      // Com pin com janela no slot 2 a Retrospectiva também não fica ali.
+      if (!isExpired(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
+        const slot1Fixed = scheduledBySlot.has(1) || (autoCfg.pinnedSlots.has(1) && !!effective.slot1 && !isExpired(effective.slot1));
+        const excluded = [...scheduledBySlot.values()].some((p) => p.excludeFiles.includes(pinnedSlot2));
+        if (slot1Fixed || excluded) {
+          process.stderr.write(
+            `[select-boxes-by-clicks] warn — Retrospectiva fora desta edição: o slot 2 é do rodízio de livros e ${slot1Fixed ? "o slot 1 já tem caixa fixa" : "um pin com janela a exclui"} (#16243)\n`,
+          );
+        } else {
+          effective.slot1 = pinnedSlot2;
+          retrospectivaNoSlot1 = true;
+        }
+      }
+    } else if (pinnedSlot2 && isRodizio(2)) {
+      process.stderr.write(
+        `[select-boxes-by-clicks] warn — slot 2: pin manual de \`${pinnedSlot2}\` ignorado, o slot é do rodízio de livros (use scheduled_pins para um dia específico) (#16243)\n`,
+      );
+    }
+  }
+
   // #15184: pin com janela no slot 0. Cede (slot 0 fica como no config) quando
   // a caixa venceu ou quando a MESMA caixa já ocupa um slot fixo desta edição
   // (pin com janela, `pinned_slots`, ou qualquer slot com a auto-seleção
@@ -784,7 +865,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     const fixedFiles = new Set<string>();
     for (const s of activeSlots) {
       const f = effective[SLOT_KEY[s]];
-      if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || autoCfg.pinnedSlots.has(s))) fixedFiles.add(f);
+      const pinned = autoCfg.pinnedSlots.has(s) || (s === 1 && retrospectivaNoSlot1);
+      if (f && (scheduledBySlot.has(s) || !autoCfg.enabled || pinned)) fixedFiles.add(f);
     }
     if (isExpired(slot0Pin.file)) {
       warnExpired("slot 0 (scheduled_pins)", slot0Pin.file, "pin com janela ignorado nesta edição");
@@ -962,12 +1044,16 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   // #14334: slot com pin de janela ativo conta como pinado (o arquivo já foi
   // validado contra `expires:` acima).
   const isPinnedActive = (s: 1 | 2): boolean =>
-    isScheduled(s) || (autoCfg.pinnedSlots.has(s) && !isExpired(effective[SLOT_KEY[s]]));
+    isScheduled(s) ||
+    (s === 1 && retrospectivaNoSlot1) ||
+    (!isRodizio(s) && autoCfg.pinnedSlots.has(s) && !isExpired(effective[SLOT_KEY[s]]));
   const expiredPins = new Map<1 | 2, string>();
   for (const s of activeSlots) {
-    if (!isScheduled(s) && autoCfg.pinnedSlots.has(s) && isExpired(effective[SLOT_KEY[s]])) expiredPins.set(s, effective[SLOT_KEY[s]]!);
+    if (!isScheduled(s) && !isRodizio(s) && autoCfg.pinnedSlots.has(s) && isExpired(effective[SLOT_KEY[s]])) {
+      expiredPins.set(s, effective[SLOT_KEY[s]]!);
+    }
   }
-  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s));
+  const slotsToAuto = activeSlots.filter((s) => !isPinnedActive(s) && !isRodizio(s));
   const alreadyAssignedFiles = new Set<string>();
   for (const s of activeSlots) {
     if (isPinnedActive(s) && effective[SLOT_KEY[s]]) {
@@ -985,7 +1071,8 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
   const picks = selectBoxesForSlots({
     ranked,
     slotsToFill: slotsToAuto,
-    excludeFiles: scheduledExclude.size > 0 ? new Set([...previousSnippets, ...scheduledExclude]) : previousSnippets,
+    // #16243: com o rodízio ativo, box de livro só entra pelo slot 2.
+    excludeFiles: new Set([...previousSnippets, ...scheduledExclude, ...(livros?.bookIdByFile.keys() ?? [])]),
     alreadyAssignedFiles,
     eventKeysByFile,
     excludeEventKeys: previousEventKeys,
@@ -1000,6 +1087,41 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
 
   const selection: SlotSelectionRecord[] = [];
   for (const slot of activeSlots) {
+    if (livros && isRodizio(slot)) {
+      // Roda depois do slot 1, então `assignedForFallback` já tem a caixa dele.
+      const { lastSeen, unreadable } = readLivroHistory({
+        editionsDir,
+        currentAammdd: opts.aammdd,
+        bookIdByFile: livros.bookIdByFile,
+      });
+      if (unreadable.length > 0) {
+        process.stderr.write(
+          `[select-boxes-by-clicks] warn — box-selection.json ilegível em ${unreadable.join(", ")}; histórico do rodízio incompleto (#16243)\n`,
+        );
+      }
+      const chosen = pickRodizioBook({
+        inventory: livros,
+        lastSeen,
+        isEligible: (file) =>
+          !scheduledExclude.has(file) &&
+          checkFallbackEligibility({ file, snippetByFile, assignedFiles: assignedForFallback, editionIsoDate }) === null,
+      });
+      if (!chosen) {
+        process.stderr.write(`[select-boxes-by-clicks] warn — slot 2: nenhum box de livro elegível; slot fica vazio (#16243)\n`);
+      }
+      effective.slot2 = chosen?.file ?? null;
+      selection.push({
+        slot,
+        mode: "rodizio-livros",
+        file: chosen?.file ?? null,
+        nome: chosen?.book.title ?? null,
+        score: null,
+        trend: null,
+        editionsAppeared: null,
+        seasonal: snippetByFile.get(chosen?.file ?? "")?.seasonal ?? null,
+      });
+      continue;
+    }
     if (isScheduled(slot)) {
       selection.push(scheduledRecord(slot));
       continue;
@@ -1008,7 +1130,7 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
       const snippet = snippetByFile.get(effective[SLOT_KEY[slot]] ?? "");
       selection.push({
         slot,
-        mode: "pinned",
+        mode: slot === 1 && retrospectivaNoSlot1 ? "retrospectiva-slot1" : "pinned",
         file: effective[SLOT_KEY[slot]],
         nome: null,
         score: null,
