@@ -67,6 +67,14 @@ export const SYSTEMD_ALARM_EXTRA_UNITS: readonly SystemdAlarmExtraUnit[] = [
       "timer 11:00 UTC no 300, roda a partir de ~/diaria-studio com o .env e o OAuth do Gmail daqui; " +
       "falha por token da Meta vencido, Hotmart fora ou OAuth revogado ficava sem aviso (#15181)",
   },
+  {
+    unit: "cobranca-bruna.service",
+    priority: "P3",
+    reason:
+      "cobrança por e-mail a cada 3 dias (~/bin/cobranca-bruna.mts, fora do repo), timer 10:00 BRT no 300; " +
+      "falha do OAuth do Gmail ou do gh parava a cobrança sem aviso. Temporária: sai daqui junto com as " +
+      "units quando a #13742 e a #13373 fecharem (#16252)",
+  },
 ];
 
 /** Padrão das units deste repo. */
