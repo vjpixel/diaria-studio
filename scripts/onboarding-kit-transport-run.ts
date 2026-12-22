@@ -1503,6 +1503,13 @@ export interface TagRetryOutcome {
   exhausted: Array<{ item: TagRetryItem; error: Error }>;
   /** Falhou por outro motivo (não retentável). */
   failed: Array<{ item: TagRetryItem; error: Error }>;
+  /** #16154: lotes de `succeeded` cujo `onSuccess` lançou — o broadcast existe
+   *  no Kit mas o store NÃO o tem. O caller precisa regravá-los e alarmar. */
+  unpersisted: Array<{ item: TagRetryItem; error: Error }>;
+  /** #16154: o `stamp`/`onSuccess`/`sleep` lançou e a fila PAROU (não criamos
+   *  mais broadcasts sem conseguir gravar). Os lotes ainda abertos vão para
+   *  `exhausted`, sem nova tentativa nesta rodada. */
+  aborted?: Error;
 }
 
 /**
@@ -1516,6 +1523,11 @@ export async function drainTagRetryQueue(
     sleep: (ms: number) => Promise<void>;
     now: () => number;
     stamp: (lot: KitBroadcastLot) => void;
+    /** #16154: chamado assim que o `run()` de um lote resolve com sucesso,
+     *  ANTES de qualquer espera ou `stamp` de outro lote — o broadcast já está
+     *  agendado no Kit e o sucesso precisa chegar ao store já. Se lançar, a
+     *  fila para (ver `TagRetryOutcome.aborted`/`unpersisted`). */
+    onSuccess?: (item: TagRetryItem) => void;
     budgetEndMs: number;
     rounds?: number;
     intervalMs?: number;
@@ -1525,34 +1537,53 @@ export async function drainTagRetryQueue(
   const rounds = deps.rounds ?? TAG_RETRY_ROUNDS;
   const intervalMs = deps.intervalMs ?? TAG_RETRY_INTERVAL_MS;
   const worst = deps.attemptWorstMs ?? TAG_ATTEMPT_WORST_MS;
-  const out: TagRetryOutcome = { succeeded: [], exhausted: [], failed: [] };
+  const out: TagRetryOutcome = { succeeded: [], exhausted: [], failed: [], unpersisted: [] };
   let open = [...queue];
   const stampAll = () => open.forEach((i) => deps.stamp(i.lot));
   const lastErr = new Map<TagRetryItem, Error>();
-  for (let round = 1; round <= rounds && open.length > 0; round++) {
-    // Cabe a espera + UMA tentativa no pior caso antes do fim do orçamento?
-    if (deps.now() + intervalMs + worst > deps.budgetEndMs) break;
-    stampAll();
-    await deps.sleep(intervalMs);
-    stampAll();
-    for (const item of [...open]) {
-      // A tentativa deste lote ainda cabe? Senão ele fica para `exhausted`
-      // (a fila põe email1 primeiro, o que mais importa).
-      if (deps.now() + worst > deps.budgetEndMs) break;
-      try {
-        await item.run();
-        open = open.filter((i) => i !== item);
-        out.succeeded.push(item);
-      } catch (e) {
-        if (isRetryableLotFailure(e)) {
-          lastErr.set(item, e as Error);
-        } else {
-          open = open.filter((i) => i !== item);
-          out.failed.push({ item, error: e as Error });
-        }
-      }
+  try {
+    for (let round = 1; round <= rounds && open.length > 0; round++) {
+      // Cabe a espera + UMA tentativa no pior caso antes do fim do orçamento?
+      if (deps.now() + intervalMs + worst > deps.budgetEndMs) break;
       stampAll();
+      await deps.sleep(intervalMs);
+      stampAll();
+      for (const item of [...open]) {
+        // A tentativa deste lote ainda cabe? Senão ele fica para `exhausted`
+        // (a fila põe email1 primeiro, o que mais importa).
+        if (deps.now() + worst > deps.budgetEndMs) break;
+        let ok = false;
+        try {
+          await item.run();
+          ok = true;
+        } catch (e) {
+          if (isRetryableLotFailure(e)) {
+            lastErr.set(item, e as Error);
+          } else {
+            open = open.filter((i) => i !== item);
+            out.failed.push({ item, error: e as Error });
+          }
+        }
+        if (ok) {
+          // #16154: o sucesso entra no outcome ANTES de gravar, então uma
+          // exceção do `onSuccess` nunca o esconde do caller.
+          open = open.filter((i) => i !== item);
+          out.succeeded.push(item);
+          try {
+            deps.onSuccess?.(item);
+          } catch (e) {
+            out.unpersisted.push({ item, error: e as Error });
+            throw e;
+          }
+        }
+        stampAll();
+      }
     }
+  } catch (e) {
+    // #16154: falha de gravação (lock, store corrompido) ou da espera: parar é
+    // melhor que seguir criando broadcasts que o store não consegue registrar.
+    // O que já foi gravado fica como está; o resto sai como `exhausted`.
+    out.aborted = e as Error;
   }
   for (const item of open) out.exhausted.push({ item, error: lastErr.get(item) ?? new PilotTagAudienceRetryableError("retentativa não executada (orçamento da rodada)") });
   return out;
@@ -1980,21 +2011,65 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
         l.last_attempt_at = new Date().toISOString();
         persistLotUpdate(storePath, l as OnboardingKitLot);
       },
+      // #16154: grava o lote no instante em que o broadcast fica agendado,
+      // não no fim da fila (que pode levar ~45 min e perder o sucesso).
+      onSuccess: (item) => persistLotUpdate(storePath, item.lot as OnboardingKitLot),
     });
+    // #16154: o `onSuccess` já gravou os lotes de `succeeded`; regravar aqui
+    // sobrescreveria o que o Studio escreveu no store depois. Só regrava os
+    // que o `onSuccess` não conseguiu gravar, e alarma se ainda falhar.
+    const stillUnpersisted: string[] = [];
+    for (const { item, error } of outcome.unpersisted) {
+      try {
+        persistLotUpdate(storePath, item.lot as OnboardingKitLot);
+      } catch (e) {
+        stillUnpersisted.push(item.lot.lot_id);
+        process.stderr.write(
+          `[onboarding-kit-transport] ALERTA: lote ${item.lot.lot_id} tem broadcast ${item.lot.broadcast_id} agendado no Kit mas NÃO foi gravado no store ` +
+            `(${redactEmails(error.message)}; regravação: ${redactEmails((e as Error).message)}). Gravar o lote à mão antes da próxima rodada, ou ela o recria e duplica o e-mail.\n`,
+        );
+      }
+    }
+    if (outcome.aborted) {
+      summary.tag_retry_aborted = redactEmails(outcome.aborted.message);
+      process.stderr.write(`[onboarding-kit-transport] retentativa interrompida (#16154): ${redactEmails(outcome.aborted.message)}\n`);
+    }
+    if (stillUnpersisted.length > 0) {
+      summary.lots_unpersisted = stillUnpersisted;
+      try {
+        await notifyEditor({
+          check: "onboarding-kit-lot-unpersisted",
+          fingerprint: `onboarding-kit-lot-unpersisted-${[...stillUnpersisted].sort().join("+")}`,
+          severity: "urgente",
+          priority: "P1",
+          subject: `[diar.ia.br] Onboarding Kit: ${stillUnpersisted.length} lote(s) agendado(s) no Kit sem registro no store`,
+          body:
+            `O broadcast foi agendado no Kit, mas o store não aceitou a gravação (#16154). ` +
+            `A próxima rodada recria o lote e duplica o e-mail se ele não for gravado à mão:\n\n- ${stillUnpersisted.join("\n- ")}`,
+        }, { cwd: ROOT });
+      } catch (e) {
+        process.stderr.write(`[onboarding-kit-transport] alarme de lote não gravado falhou: ${redactEmails((e as Error).message)}\n`);
+      }
+    }
     for (const { lot: l } of outcome.succeeded) {
-      persistLotUpdate(storePath, l as OnboardingKitLot);
       counters.lots_created++;
       (summary.lots as unknown[]).push({ kind: kindOf.get(l.lot_id), lot_id: l.lot_id, created: true, broadcast_id: l.broadcast_id, recipients: l.recipient_emails.length, send_at: l.send_at, retried: true });
     }
     for (const { item, error } of [...outcome.exhausted, ...outcome.failed]) {
       const l = item.lot;
       counters.lots_failed++;
-      if (outcome.exhausted.some((x) => x.item === item)) {
+      if (outcome.exhausted.some((x) => x.item === item) && !outcome.aborted) {
         counters.lots_failed_retryable = (counters.lots_failed_retryable ?? 0) + 1;
         exhaustedIds.push(l.lot_id);
       }
       l.last_error = l.last_error ?? redactEmails(error.message);
-      persistLotUpdate(storePath, l as OnboardingKitLot);
+      try {
+        persistLotUpdate(storePath, l as OnboardingKitLot);
+      } catch (e) {
+        // #16154: fila interrompida por falha do store — gravar de novo aqui
+        // lançaria de novo e esconderia o resumo (e o sucesso já gravado).
+        if (!outcome.aborted) throw e;
+      }
       (summary.lots as unknown[]).push({ kind: kindOf.get(l.lot_id), lot_id: l.lot_id, created: false, broadcast_id: l.broadcast_id, status: l.status, error: l.last_error });
     }
   }
