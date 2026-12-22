@@ -172,3 +172,7 @@ carrossel de edição mais antiga que ficou `scheduled` (0k falhou naquele dia,
 Buffer fora) não é reconferido sozinho. Até haver varredura de janela, rodar
 `verify-tiktok-posts.ts --edition-dir` à mão na edição em questão (achado do
 review da PR #14941; não implementado).
+
+## Preflight de status.buffer.com (#16073)
+
+`prep-tiktok-posts.ts` consulta `https://status.buffer.com/api/v2/summary.json` (Statuspage v2, timeout 5 s, `scripts/lib/buffer-status-preflight.ts`) antes de devolver os posts. Incidente ativo que cite TikTok (ou componente TikTok fora de operação) vira `WARN status.buffer.com ...` em `notes` e o veredito em `buffer_status`; o orchestrator o destaca no resumo da Etapa 5. É SÓ AVISO e fail-soft: falha da consulta vira `buffer_status.checked: false` com log no stderr, e nada muda no que é agendado. `--no-status-check` desliga. Origem: pane de TikTok photo posts de 18 a 21/12/2026, que derrubou 6 carrosséis.
