@@ -60,6 +60,7 @@
  */
 
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts"; // #9095
+import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { config as dotenvConfig } from "dotenv";
 // override: true necessário pois shell pode ter CLOUDFLARE_ACCOUNT_ID=<placeholder> setado,
 // e dotenv sem override não sobrescreve vars já existentes no processo.
@@ -141,6 +142,7 @@ interface PlatformConfig {
   newsletter_monthly?: string;
   brevo_monthly?: BrevoConfig;
   image_generator?: string; // #2018: "gemini" | "comfyui" | "cloudflare" | etc.
+  image_generator_by_use?: Partial<Record<string, string>>; // #16125: gerador por uso (eia | 2x1 | 4x5)
 }
 
 interface MonthlyPublished {
@@ -653,7 +655,7 @@ export async function main(
     : undefined;
 
   // #2018-fix: legenda via helper centralizado (evita duplicação com monthly-preview-cloudflare).
-  const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, platformConfig.image_generator ?? "gemini")) /* #9095 */;
+  const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, resolveImageGenerator(platformConfig, "2x1") /* #16125 */)) /* #9095 */;
 
   // #2948: "% acertaram" do É IA? mensal do ciclo anterior (brand=clarice) —
   // suporte de render era opt-in desde #2709, este é o fetch real. Fail-soft:

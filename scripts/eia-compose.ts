@@ -63,7 +63,7 @@ import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
 // Domínio real de platform.config.json > image_generator QUE ESTE ARQUIVO
@@ -1671,7 +1671,8 @@ async function main(): Promise<number | void> {
   const platformCfg = parsePlatformConfig(
     JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")),
   );
-  const imageGenerator = platformCfg.image_generator as ImageGenerator;
+  // #16125: gerador do uso "eia" (`image_generator_by_use.eia`, senão o global).
+  const imageGenerator = resolveImageGenerator(platformCfg, "eia") as ImageGenerator;
   // #4625 item 1: `sdPromptLocale` viaja no contrato JSON final (abaixo) pro
   // orchestrator saber quando o prompt SD degradou pra pt-BR num backend
   // não-gemini — antes só auditável no run-log (logEvent dentro de
@@ -1706,39 +1707,44 @@ async function main(): Promise<number | void> {
   // #4625 item 3: mesmo helper que o gate "precisa de EN?" de
   // resolveSdPromptDescription usa — nunca mais pode divergir por construção.
   const imageScriptName = resolveImageScriptName(imageGenerator);
-  try {
-    runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]);
-  } catch (e) {
-    // #9088/#15090: mesmo fallback do image-generate.ts quando o gerador falha
-    // (Codex com login expirado, Gemini fora do ar ou sem cota).
-    const fb = resolveImageFallback(platformCfg);
-    if (!fb) throw e;
-    // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
-    const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
-    console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
-    logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}` });
-    // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
-    // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
-    // a descrição pro backend do fallback antes de gerar.
-    const fbChoice = await resolveFallbackSdPromptChoice(
-      fb,
-      primaryChoice,
-      sdPromptLocale,
-      image,
-      imageDate,
-      edition,
-      sdPromptOverride,
-    );
-    if (fbChoice.reResolved) {
-      sdPromptSource = fbChoice.source;
-      process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
-      const fbPrompt = buildSdPrompt(fbChoice.text);
-      writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
-      usedSdPromptPositive = fbPrompt.positive;
-    }
-    runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
-    usedBackend = fb; // #16032: só depois do fallback ter gerado de fato
-  }
+  // #9088/#15090/#16125: fallback do gerador do uso quando ele falha (Codex com
+  // login expirado, Gemini fora do ar ou sem cota, `agy` ausente, deslogado ou
+  // sem imagem válida). Falha dos dois segue sendo erro. O backend que de fato
+  // gerou vai para o 01-eia-meta.json (#16032).
+  const outcome = await runWithImageFallback({
+    generator: effectiveImageBackend(imageGenerator),
+    fallback: resolveImageFallbackForUse(platformCfg, "eia"),
+    runPrimary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
+    onFallback: (fb, e) => {
+      console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
+      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}` });
+    },
+    runFallback: async (fb) => {
+      // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
+      const fbScript = `scripts/${IMAGE_FALLBACK_SCRIPTS[fb]}`;
+      // #9110 item 5 / #4620: o prompt foi resolvido pro gerador primário (multilíngue, pode
+      // estar em pt-BR). Fallback comfyui/cloudflare precisa de EN — re-resolve
+      // a descrição pro backend do fallback antes de gerar.
+      const fbChoice = await resolveFallbackSdPromptChoice(
+        fb,
+        primaryChoice,
+        sdPromptLocale,
+        image,
+        imageDate,
+        edition,
+        sdPromptOverride,
+      );
+      if (fbChoice.reResolved) {
+        sdPromptSource = fbChoice.source;
+        process.stderr.write(`[eia-compose] info: prompt do fallback ${fb} — fonte do texto: ${fbChoice.source}\n`);
+        const fbPrompt = buildSdPrompt(fbChoice.text);
+        writeFileSync(sdPromptPath, JSON.stringify(fbPrompt, null, 2));
+        usedSdPromptPositive = fbPrompt.positive;
+      }
+      runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
+    },
+  });
+  usedBackend = outcome.backend; // #16032: só depois do gerador (ou do fallback) ter gerado de fato
 
   // 7. Write 01-eia.md (frontmatter + corpo + opcional resultado da edição anterior #107)
   //

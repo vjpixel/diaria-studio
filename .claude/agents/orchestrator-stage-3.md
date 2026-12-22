@@ -82,7 +82,7 @@ Se `dispatchedAt` vier `null` (arquivo ausente — edição pré-#5414, ou dispa
 ### 3b. Imagens de destaque (referência/fallback — coberto por `scripts/stage-3-run.ts`, ver bloco "Runner determinístico" acima)
 
 - `destaque_count` vem de `_internal/01-approved-capped.json` (`highlights.length`; default 3). `_internal/02-d3-prompt.md` só entra **se `destaque_count === 3`**.
-- Se `platform.config.json > image_generator === "comfyui"`, checar `curl -sf http://127.0.0.1:8188/system_stats`; falhou → pausar e instruir o editor a subir o ComfyUI.
+- Se `platform.config.json > image_generator === "comfyui"` (ou algum `image_generator_by_use` for `comfyui`, #16125), checar `curl -sf http://127.0.0.1:8188/system_stats`; falhou → pausar e instruir o editor a subir o ComfyUI.
 - **Lint pre-flight (#810).** Por destaque presente, `npx tsx scripts/lint-image-prompt.ts {EDITION_DIR}/_internal/02-d{N}-prompt.md` antes de gastar API call — detecta "Noite Estrelada"/"Starry Night" (mesmo negado), espiral/redemoinho perto de céu/estrelas/amarelo (#4201), pixels/DPI. Exit `1` = pausar só esse destaque (violações no stderr; editor edita e responde "retry" — nunca chamar `image-generate.ts` antes do lint passar). Exit `2` = I/O error, fatal pra esse destaque.
 - **Gerar via script (sem Agent).** Por destaque, sequencial, DEPOIS do lint:
   ```bash
