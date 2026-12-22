@@ -142,9 +142,9 @@ describe("boas-vindas da turma: regras puras", () => {
     assert.ok(!/bônus da 1ª onda|Ficha de Planejamento|conversa individual|sessão individual/i.test(m2.texto));
     assert.ok(m2.texto.includes(GRUPO_TURMA_URL) && m2.texto.includes("18/01") && m2.texto.includes("19h às 21h"));
     const m1 = montarMensagem("Maria", 1, true);
-    assert.ok(m1.texto.includes("conversa individual") && m1.texto.includes("24/01 e 28/01") && m1.texto.includes("Ficha de Planejamento"));
+    assert.ok(m1.texto.includes("conversa individual") && m1.texto.includes("24/01 e 04/02") && m1.texto.includes("Ficha de Planejamento"));
     const m1sem = montarMensagem("Maria", 1, false);
-    assert.ok(!m1sem.texto.includes("conversa individual") && m1sem.texto.includes("24/01 e 28/01"));
+    assert.ok(!m1sem.texto.includes("conversa individual") && m1sem.texto.includes("24/01 e 04/02"));
   });
 
   it("a 1ª onda traz o link da Ficha; a conversa, como marcar", () => {

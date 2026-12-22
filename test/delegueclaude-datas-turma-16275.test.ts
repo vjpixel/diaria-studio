@@ -4,7 +4,9 @@
  *
  * As datas vivem em dois arquivos sem fonte comum: este teste trava as duas
  * superfícies na mesma turma (segunda a quinta, 18 a 21/01/2027) e impede que
- * uma mude sem a outra. Novo adiamento em janeiro: mudar `INICIO` e `FIM` aqui.
+ * uma mude sem a outra. #16285: a mesma trava vale para as janelas da conversa de
+ * planejamento e da sessão final, e para quem ganha cada uma.
+ * Novo adiamento em janeiro: mudar `INICIO` e `FIM` aqui.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -47,11 +49,34 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     }
   });
 
+  // Dia e mês como "24/1" (página) ou "24/01" (e-mail), em ms de 2027 ou de dezembro de 2026.
+  const dia = (d: string, m: string) => Date.UTC(Number(m) === 12 ? 2026 : 2027, Number(m) - 1, Number(d));
+  const janela = (texto: string, antes: RegExp) => {
+    const m = texto.match(new RegExp(`${antes.source}entre (\\d{1,2})/(\\d{1,2}) e (\\d{1,2})/(\\d{1,2})`));
+    assert.ok(m, `sem janela para ${antes.source}`);
+    return [dia(m[1], m[2]), dia(m[3], m[4])];
+  };
+
   it("a sessão individual fica depois do último encontro, igual na página e no e-mail", () => {
-    const naPagina = pagina.match(/depois do curso \(entre (\d{1,2})\/1 e (\d{1,2})\/1\)/);
-    const noEmail = emails[0].texto.match(/depois do curso, entre (\d{1,2})\/01 e (\d{1,2})\/01/);
-    assert.ok(naPagina && noEmail);
-    assert.deepEqual(naPagina.slice(1), noEmail.slice(1));
-    assert.ok(Number(naPagina[1]) > FIM);
+    const naPagina = janela(pagina, /depois do curso \(/);
+    assert.deepEqual(naPagina, janela(emails[0].texto, /depois do curso, /));
+    assert.deepEqual(naPagina, janela(emails[1].texto, /depois do curso, /));
+    assert.ok(naPagina[0] > Date.UTC(2027, 0, FIM) && naPagina[1] > naPagina[0]);
+  });
+
+  it("a conversa de planejamento acaba antes do primeiro encontro, igual na página e no e-mail (#16285)", () => {
+    const naPagina = janela(pagina, /ajustar o seu projeto \(/);
+    assert.deepEqual(naPagina, janela(emails[0].texto, /30 minutos comigo, /));
+    assert.ok(naPagina[1] < Date.UTC(2027, 0, INICIO));
+  });
+
+  it("a conversa de planejamento é das 20 primeiras compras; a sessão final, de toda a 1ª onda (#16285)", () => {
+    const itens = [...pagina.matchAll(/<li class="bonus" data-bonus>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+    const conversa = itens.filter((t) => t.includes("conversa individual"));
+    const sessao = itens.filter((t) => t.includes("sessão individual"));
+    assert.equal(conversa.length, 1);
+    assert.equal(sessao.length, 1);
+    assert.ok(conversa[0].includes("20 primeiras compras") && !sessao[0].includes("20 primeiras"));
+    assert.ok(!emails[1].texto.includes("conversa individual") && emails[1].texto.includes("sessão individual"));
   });
 });
