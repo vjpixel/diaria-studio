@@ -14,7 +14,7 @@
 // mesmo arquivo — uma única implementação de captura, hash e comparação.
 //
 // A foto mora em `os.tmpdir()`, nunca em `data/`: é estado por máquina e por
-// sessão, não deve sincronizar via OneDrive, e `data/sessions/` só aceita os
+// sessão, não deve sincronizar via Google Drive, e `data/sessions/` só aceita os
 // registros e o `.merge-lock.json` (#6168). Foto ausente (tmp limpo, sessão
 // anterior a este hook, hook que falhou) = atribuição impossível: o chamador
 // cai no comportamento antigo e diz isso no relatório.

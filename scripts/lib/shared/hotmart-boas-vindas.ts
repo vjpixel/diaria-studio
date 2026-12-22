@@ -144,7 +144,7 @@ export interface Mensagem {
 /** Ficha de planejamento (Google Forms, vjpixel/fluxo-criativo#54). */
 export const FICHA_PLANEJAMENTO_URL = "https://forms.gle/fxYznqP5EpU42Ffe8";
 /** Página de agendamento da conversa individual de 30 minutos (Google Agenda,
- *  domingo a quinta, 14h às 18h, de 21/12 a 06/01). Vazia: o e-mail
+ *  domingo a quinta, 14h às 18h, de 21/12 a 13/01). Vazia: o e-mail
  *  diz que o link para marcar chega em breve. */
 export const AGENDA_CONVERSA_URL = "https://calendar.google.com/calendar/appointments/schedules/AcZssZ18aVJ_spGgU1FjFE9_iNzX-CnhkHX8IIHnaU1gYAmSOyCVmvMOz8UzsAYfeqiaUWcp-qTZ6WRY";
 
@@ -171,9 +171,9 @@ export function montarMensagem(primeiroNome: string | null, onda: 1 | 2, convers
       "- a Ficha de Planejamento, com as perguntas que ajudam você a escolher e planejar o seu projeto antes do primeiro encontro;",
     ];
     if (conversa) {
-      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 06/01, para ajustar o planejamento do seu projeto;");
+      bonus.push("- uma conversa individual de 30 minutos comigo, entre 21/12 e 13/01, para ajustar o planejamento do seu projeto;");
     }
-    bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 24/01 e 28/01. Perto da data, eu aviso como marcar.");
+    bonus.push("- uma sessão individual de 30 minutos para tirar dúvidas depois do curso, entre 24/01 e 04/02. Perto da data, eu aviso como marcar.");
     paragrafos.push(bonus.join("\n"));
     if (conversa) {
       paragrafos.push(

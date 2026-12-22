@@ -340,7 +340,7 @@ npx tsx scripts/kit-sync.ts
 Incremental e barato (mesma chamada que o Stage 0 diário faz no batch
 0h.1-kit, #7570) — rodar duas vezes não custa nada. **Não é opcional:** o
 Kit é o canal vivo desde 04/09/2026 (#7388), e numa máquina que não rodou
-Stage 0 recente (clone fresco, `data/` ainda sincronizando pelo OneDrive,
+Stage 0 recente (clone fresco, `data/` ainda sincronizando pelo Google Drive,
 ou um dia sem edição) `data/kit-cache/broadcasts/` pode estar vazio. Aí a
 seleção sairia com **0 cliques pra semana inteira, em silêncio** — o
 manifest do passo 1b NÃO cobre isso (é Beehiiv-only, ver abaixo).

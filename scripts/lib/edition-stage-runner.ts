@@ -482,7 +482,7 @@ function readRunLogLines(runLogPath: string): string[] {
 }
 
 /**
- * #9086 (pure, testável): `data/` é junction/symlink pro OneDrive na máquina
+ * #9086 (pure, testável): `data/` é junction/symlink pro Google Drive na máquina
  * do editor — o caminho REAL da edição fica FORA do diretório de trabalho do
  * `claude -p` filho. `--permission-mode acceptEdits` só auto-aceita escrita
  * DENTRO dos working directories, e sem sessão interativa não há quem aprove
