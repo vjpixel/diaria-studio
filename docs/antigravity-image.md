@@ -1,6 +1,6 @@
 # Backend de imagem Antigravity (#16011)
 
-Opcional: `image_generator: "antigravity"` usa `antigravity.model` e
+`image_generator: "antigravity"` usa `antigravity.model` e
 `antigravity.timeout_seconds`. `antigravity.fallback` configura um único
 fallback (o fallback do fallback nunca roda). Também pode ser escolhido em
 `codex.fallback` ou `gemini.fallback`. O gerador global continua
@@ -27,8 +27,10 @@ Toda leitura passa por `resolveImageGenerator(cfg, uso)` em
 `.image_generator`.
 
 Fallback: se o gerador do uso é o `agy` e ele não está instalado, não está
-logado, falha ou devolve arquivo inválido, a geração segue pela API do Gemini
-(`antigravity.fallback` explícito vale; sem ele o padrão é `gemini`). O backend
+logado, falha ou devolve arquivo inválido, a geração segue pelo
+`antigravity.fallback`, hoje `codex` (sem a chave, o padrão do código ainda é
+`gemini`, a API paga: #16277). O preflight do Stage 0 roda `agy usage`; sem o
+`agy`, um Codex sem login passa a bloquear o stage. O backend
 que de fato gerou fica no sidecar do hero (`04-d{N}-generator.json`) e, no
 É IA?, em `ai_backend` do `01-eia-meta.json`. Falha dos dois é erro.
 
@@ -46,7 +48,8 @@ literais, sem shell.
 
 Instale o CLI oficial e autentique a conta Google da assinatura na máquina
 que vai executar o pipeline; `agy` deve estar no PATH. O subprocesso remove
-credenciais e roteamento de API paga do ambiente, preservando o login local.
+do ambiente tudo que não está em `ALLOWED_ENV_VARS` (nenhuma chave do `.env`
+passa) e usa `--sandbox`, porque o prompt leva texto de terceiros.
 Ausência de CLI/login, timeout ou falta de imagem falham com exit diferente
 de zero, permitindo que os chamadores acionem seu fallback configurado.
 Não configurar API key como solução para falha de autenticação.

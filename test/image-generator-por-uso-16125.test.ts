@@ -9,7 +9,8 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -23,7 +24,8 @@ import {
   usesGeminiModel,
 } from "../scripts/lib/image-backends.ts";
 import { parsePlatformConfig } from "../scripts/lib/schemas/platform-config.ts";
-import { resolveAiImageProvenance } from "../scripts/eia-compose.ts";
+import { resolveAiImageProvenance, stderrTail } from "../scripts/eia-compose.ts";
+import { checkApiKeyLocks } from "../scripts/lib/preflight-external-locks.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -230,5 +232,51 @@ describe("#16125 toda leitura de image_generator passa pelo resolvedor", () => {
     assert.match(eia, /resolveImageGenerator\(platformCfg, "eia"\)/);
     assert.match(eia, /resolveImageFallbackForUse\(platformCfg, "eia"\)/);
     assert.match(eia, /usedBackend = outcome\.backend/);
+  });
+});
+
+describe("#16125 preflight e diagnóstico do agy no É IA?", () => {
+  const cfgPath = (): string => {
+    const p = join(mkdtempSync(join(tmpdir(), "agy-preflight-")), "platform.config.json");
+    writeFileSync(p, JSON.stringify({
+      image_generator: "gemini", gemini: { fallback: "codex" },
+      image_generator_by_use: { eia: "antigravity" }, antigravity: { fallback: "codex" },
+    }));
+    return p;
+  };
+  const run = (agyOk: boolean, codexOk: boolean) => {
+    let codexCalls = 0;
+    const results = checkApiKeyLocks({
+      configPath: cfgPath(),
+      runAgyUsage: () => (agyOk ? { status: 0 } : { status: null, error: { code: "ENOENT", message: "agy" } }),
+      runCodexStatus: () => { codexCalls++; return codexOk ? { status: 0, stdout: "Logged in using ChatGPT" } : { status: 1, stderr: "Not logged in" }; },
+      readCodexAuth: () => ({ kind: "fresh", detail: "ok" }),
+    });
+    const find = (s: string) => results.find((r) => r.dependency.includes(s));
+    return { codexCalls, agy: find("Antigravity CLI")!, codex: find("fallback do antigravity")! };
+  };
+
+  it("agy ok: nada bloqueia, e o login do Codex é sondado uma vez só", () => {
+    const r = run(true, false);
+    assert.equal(r.agy.state, "ok");
+    assert.deepEqual(r.codex.blocks_stages, []);
+    assert.equal(r.codexCalls, 1);
+  });
+
+  it("agy ausente com Codex ok: avisa sem bloquear", () => {
+    const r = run(false, true);
+    assert.equal(r.agy.state, "missing");
+    assert.deepEqual(r.agy.blocks_stages, []);
+    assert.deepEqual(r.codex.blocks_stages, []);
+  });
+
+  it("agy ausente e Codex sem login: bloqueia o Stage 1, onde o É IA? é gerado", () => {
+    assert.deepEqual(run(false, false).codex.blocks_stages, [1]);
+  });
+
+  it("stderrTail leva a causa e mascara chave", () => {
+    const out = stderrTail(`x\nANTIGRAVITY_FAILED exit=2: missing unit key AIza${"a".repeat(30)}\n`);
+    assert.match(out, /missing unit/);
+    assert.doesNotMatch(out, /AIza/);
   });
 });

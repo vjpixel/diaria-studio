@@ -305,7 +305,7 @@
   },
   "antigravity": {
     "model": "gemini-4-neon-low",
-    "timeout_seconds": 300,
+    "timeout_seconds": 180,
     "fallback": "codex"
   },
   "codex": {
