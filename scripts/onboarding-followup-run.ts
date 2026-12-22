@@ -70,7 +70,7 @@ import { withFileLock } from "./lib/file-lock.ts";
 import { resolveNewsletterSubscriberBackend } from "./lib/shared/newsletter-subscriber-source.ts";
 import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { readStore, writeStore, DEFAULT_STORE_PATH, type OnboardingStore } from "./lib/onboarding-store.ts";
-import { buildOnboardingLotFilter, decideLotReconciliation, LOT_STALE_AFTER_MS, refreshKitCandidates, type RefreshKitCandidatesOpts } from "./lib/onboarding-kit-transport.ts";
+import { buildOnboardingLotFilter, decideLotReconciliation, LOT_STALE_AFTER_MS, refreshKitCandidates, type RefreshKitCandidatesOpts, type KitBroadcastLot } from "./lib/onboarding-kit-transport.ts";
 import { isKitTransientError } from "./onboarding-welcome-run.ts";
 import { PilotTagAudienceRetryableError, redactEmails, verifyPilotBroadcastFilter } from "./lib/onboarding-kit-pilot.ts";
 import {
@@ -287,6 +287,13 @@ export function persistFollowupLot(storePath: string, lot: FollowupLot, cadastro
   });
 }
 
+/** #16168: como o guard do registro de último recurso (#16159) acha e devolve um lote das sequências. */
+export const FOLLOWUP_PENDING_BROADCAST_TARGET = {
+  scope: "followup" as const,
+  lotOf: (store: OnboardingStore, lotId: string): KitBroadcastLot | undefined => store.followup?.lots?.[lotId],
+  persist: (storePath: string, lot: KitBroadcastLot, nowMs?: number): number => persistFollowupLot(storePath, lot as FollowupLot, new Map(), nowMs),
+};
+
 /** Aplica uma mutação nas pessoas sob lock (respostas do formulário, pulos `apoia`/`nao_ativo`). */
 export function persistFollowupPeople(storePath: string, mutate: (people: FollowupBlock["people"]) => void): void {
   withStore(storePath, "gravar pessoas", (_store, block) => {
@@ -398,8 +405,10 @@ export interface FollowupRoundDeps {
    * nesta rodada (todos no texto padrão), nunca trava o lembrete.
    */
   fetchFormDrafts?(): Promise<FormDraft[]>;
-  /** Cria/agenda o lote no Kit (muta `lot`; lança se não confirmar). */
-  runLot(lot: FollowupLot, content: { subject: string; body: string; previewText?: string }): Promise<void>;
+  /** Cria/agenda o lote no Kit (muta `lot`; lança se não confirmar).
+   *  `hooks.afterCreate` (#16168) roda assim que o Kit devolve o `broadcast_id`,
+   *  antes de conferir e agendar: é onde o executor grava o lote. */
+  runLot(lot: FollowupLot, content: { subject: string; body: string; previewText?: string }, hooks?: { afterCreate?: (lot: FollowupLot) => void | Promise<void> }): Promise<void>;
   /**
    * #10628: releitura (e limpeza) dos lotes não resolvidos no início do
    * `--send`, pela mesma regra da escada (`confirmOrCleanUpScheduledLot`).
@@ -976,6 +985,21 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   // Com todas travadas: nenhuma chamada ao Kit — só o registro do bloqueio.
   if (apoioBlocked && formBlocked && !resultsLive()) return { run, lots: lotsOut };
 
+  // #16168: broadcast criado numa rodada cujo store não o gravou fica no registro de
+  // último recurso (mesmo mecanismo da escada, #16159). Consultado ANTES de ler o
+  // store pra planejar: com `--send` tenta devolver o lote ao store (a leitura logo
+  // abaixo já o vê, e `reconcileFollowupLots` decide o destino do broadcast); o que
+  // não se resolve barra a etapa (recriar = e-mail em dobro). Ilegível lança.
+  const transport = send ? await import("./onboarding-kit-transport-run.ts") : null;
+  const pendingGuard = transport ? transport.guardPendingBroadcasts(storePath, { restore: true, target: FOLLOWUP_PENDING_BROADCAST_TARGET }) : null;
+  const ledger = transport ? transport.newProductionLotLedger() : null;
+  if (pendingGuard && pendingGuard.unresolved.length > 0) {
+    process.stderr.write(
+      `${LOG} ALERTA (#16168): ${pendingGuard.unresolved.length} broadcast(s) criado(s) no Kit sem registro no store; etapas barradas: ${[...pendingGuard.blockedKinds].join(", ")}. ` +
+        `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}. Grave o lote no store à mão, ou apague o registro (${transport!.pendingBroadcastSidecarPath(storePath, "followup")}) depois de conferir o broadcast no painel do Kit.\n`,
+    );
+  }
+
   const store = readStoreOrThrow(storePath, "planejar");
   const block = store.followup!;
 
@@ -1272,6 +1296,13 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       lotsOut.push({ kind, ...tagVariant, eligible: recipients.length, dry_run: true });
       continue;
     }
+    // #16168: etapa com broadcast criado no Kit e sem registro no store: nunca recriar.
+    if (pendingGuard?.blockedKinds.has(kind)) {
+      run.lots_failed++;
+      bump(kind, "falhou", recipients.length);
+      lotsOut.push({ kind, ...tagVariant, eligible: recipients.length, failed: true, skipped: "pending-broadcasts — há broadcast desta etapa criado no Kit sem registro no store; resolva o registro antes de recriar (#16168)" });
+      continue;
+    }
     const claim = claimFollowupLot(storePath, kind, dateIso, recipients, nowMs, variant);
     if (claim.action === "blocked_concurrent" || claim.action === "reuse") {
       lotsOut.push({ kind, ...tagVariant, lot_id: claim.lot?.lot_id ?? null, skipped: claim.action });
@@ -1290,24 +1321,37 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
         process.stderr.write(`${LOG} GET /account falhou ao criar o lote ${lot.lot_id} — lote sem id de conta (404 numa releitura futura não será tratado como deleção): ${redactEmails((e as Error).message)}\n`);
       }
     }
+    // #16168: nunca lança — falha de gravação vira registro de último recurso. `marked`
+    // é o que o último `persistFollowupLot` gravou (o resumo conta as pessoas marcadas).
+    let marked = 0;
+    const persistLot = (sp: string, l: KitBroadcastLot) => (marked = persistFollowupLot(sp, l as FollowupLot, cadastroById, nowMs));
+    const track = () => {
+      marked = 0;
+      return transport!.persistLotTracked(ledger!, storePath, lot, persistLot, "followup");
+    };
     try {
-      await deps.runLot(lot, {
-        subject: snip.assunto ?? "",
-        // {{FORM_URL}} só existe nas etapas do formulário; num texto de apoio
-        // o `apoioContentGate` já travou (#10657). #12490: {{RESPONDEU_EM}} no
-        // anual; #12495: {{RESULTADOS_URL}} nos resultados.
-        body: renderStepBody(kind, snip.body, {
-          formUrl: cfg.formUrl,
-          results: cfg.results,
-          respondeuEm: isFormAnnualStep(kind) ? monthPick.labels[kind] ?? null : null,
-        }),
-        previewText: snip.previewText ?? undefined,
-      });
-      const marked = persistFollowupLot(storePath, lot, cadastroById, nowMs);
+      await deps.runLot(
+        lot,
+        {
+          subject: snip.assunto ?? "",
+          // {{FORM_URL}} só existe nas etapas do formulário; num texto de apoio
+          // o `apoioContentGate` já travou (#10657). #12490: {{RESPONDEU_EM}} no
+          // anual; #12495: {{RESULTADOS_URL}} nos resultados.
+          body: renderStepBody(kind, snip.body, {
+            formUrl: cfg.formUrl,
+            results: cfg.results,
+            respondeuEm: isFormAnnualStep(kind) ? monthPick.labels[kind] ?? null : null,
+          }),
+          previewText: snip.previewText ?? undefined,
+        },
+        // #16168: grava o lote assim que o Kit devolve o id (antes de conferir e agendar).
+        { afterCreate: transport!.makeProductionAfterCreate(ledger!, storePath, persistLot, "followup") as (l: FollowupLot) => void },
+      );
+      const saved = track();
       run.lots_created++;
       bump(kind, "enviado", marked);
       if (variant) bump(kind, `enviado_${variant}`, marked);
-      lotsOut.push({ kind, ...tagVariant, lot_id: lot.lot_id, created: true, broadcast_id: lot.broadcast_id, recipients: recipients.length, send_at: lot.send_at });
+      lotsOut.push({ kind, ...tagVariant, lot_id: lot.lot_id, created: true, broadcast_id: lot.broadcast_id, recipients: recipients.length, send_at: lot.send_at, ...(saved.persisted ? {} : { persisted: false, recorded_in_sidecar: saved.recorded }) });
     } catch (e) {
       run.lots_failed++;
       // #14338: tag ainda atrasada depois de todas as releituras do guard de
@@ -1317,10 +1361,26 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       const retryable = e instanceof PilotTagAudienceRetryableError && lot.broadcast_id == null && lot.status === "pending";
       if (retryable) run.lots_failed_retryable = (run.lots_failed_retryable ?? 0) + 1;
       lot.last_error = lot.last_error ?? redactEmails((e as Error).message);
-      persistFollowupLot(storePath, lot, cadastroById, nowMs);
+      // #16168: falha dupla de gravação não esconde o resumo nem os outros lotes.
+      const saved = track();
       bump(kind, "falhou", recipients.length);
       if (retryable) process.stderr.write(`${LOG} lote ${lot.lot_id} adiado: tag ainda sem os destinatários depois das releituras; fica pending para a próxima rodada.\n`);
-      lotsOut.push({ kind, ...tagVariant, lot_id: lot.lot_id, created: false, status: lot.status, error: lot.last_error, ...(retryable ? { retryable: true } : {}) });
+      lotsOut.push({ kind, ...tagVariant, lot_id: lot.lot_id, created: false, status: lot.status, error: lot.last_error, ...(retryable ? { retryable: true } : {}), ...(saved.persisted ? {} : { persisted: false, recorded_in_sidecar: saved.recorded }) });
+    }
+  }
+  // #16168: lotes com broadcast no Kit que o store não tem como está. `recorded` = no
+  // registro de último recurso (a próxima rodada restaura); `unprotected` = em lugar
+  // nenhum, só o alarme (conta como falha da rodada).
+  if (ledger) {
+    const alarming = [...ledger.entries.values()].filter((x) => x.level !== "stale_status");
+    if (alarming.some((x) => x.level === "unprotected")) run.lots_failed++;
+    for (const x of alarming) {
+      process.stderr.write(
+        `${LOG} ALERTA: lote ${x.lot_id} tem broadcast ${x.broadcast_id} no Kit mas NÃO foi gravado no store (${x.error}). ` +
+          (x.level === "recorded"
+            ? `Registrado em ${transport!.pendingBroadcastSidecarPath(storePath, "followup")}; a próxima rodada o restaura e não recria a etapa enquanto isso.\n`
+            : "Sem registro de último recurso: gravar o lote à mão antes da próxima rodada, ou ela o recria e duplica o e-mail.\n"),
+      );
     }
   }
   // #10774: quem entrou no store agora (1º envio) nasceu com o e-mail do
@@ -1610,7 +1670,7 @@ function buildRealDeps(kitCfg: KitConfig, cfg: FollowupConfig): FollowupRoundDep
     // #12509: `fetchFormResponsesReal` segue as páginas (`next_cursor`) até a última.
     fetchFormResponses: () => fetchFormResponsesReal(cfg),
     fetchFormDrafts: () => fetchFormDraftsReal(cfg),
-    async runLot(lot, content) {
+    async runLot(lot, content, hooks) {
       // Import tardio: o executor da escada carrega o resto do transporte Kit.
       const { runProductionKitLot, buildPilotKitDeps, productionOrphanAlert } = await import("./onboarding-kit-transport-run.ts");
       const kitIdBySubscription = Object.fromEntries(lot.recipient_subscription_ids.map((id) => [id, Number(id)]));
@@ -1621,6 +1681,8 @@ function buildRealDeps(kitCfg: KitConfig, cfg: FollowupConfig): FollowupRoundDep
         content: content.body,
         previewText: content.previewText,
         sendAtFn: () => new Date(Date.now() + 5 * 60_000).toISOString(),
+        // #16168: grava o lote assim que o Kit devolve o id (mesmo hook da escada, #16159).
+        ...(hooks?.afterCreate ? { afterCreate: (l: KitBroadcastLot) => hooks.afterCreate!(l as FollowupLot) } : {}),
       });
     },
     getBroadcast: (id) => getBroadcast(id, kitCfg),

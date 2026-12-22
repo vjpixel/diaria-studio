@@ -714,6 +714,23 @@ export function stampKitSendRun(storePath: string, run: KitSendRunRecord): void 
 // Main
 // ---------------------------------------------------------------------------
 
+/**
+ * #16167: lote sem `broadcast_id` no store cujo broadcast está no registro de
+ * último recurso (`<store>.pending-broadcasts.json`, #16159). `--cancel-lot` e
+ * `--approve-email3-lot` leem o store direto e diriam "nada a apagar"/"rode
+ * --send" sobre um broadcast que existe no Kit: aqui recusam com a causa real.
+ * Registro ilegível lança (nunca vale como "sem pendência").
+ */
+function refuseIfBroadcastIsOnlyInSidecar(storePath: string, lotId: string, flag: string): void {
+  const rec = readPendingBroadcastSidecar(storePath).find((r) => r.lot_id === lotId);
+  if (rec == null) return;
+  process.stderr.write(
+    `[onboarding-kit-transport] lote "${lotId}" não tem broadcast_id no store, mas o broadcast ${rec.broadcast_id} existe no Kit e está em ${pendingBroadcastSidecarPath(storePath)} (#16159). ` +
+      `${flag} não age sobre ele daqui: rode --send para o registro ser devolvido ao store (ou grave o lote à mão) e repita.\n`,
+  );
+  process.exit(2);
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   loadProjectEnv(args.envRoot);
@@ -823,6 +840,9 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     if (lot.broadcast_id == null) {
+      // #16167: o store sem `broadcast_id` pode ser só a gravação que falhou; o broadcast
+      // existe no Kit e está no registro de último recurso. "Nada a apagar" seria falso.
+      refuseIfBroadcastIsOnlyInSidecar(storePath, args.cancelLotId, "--cancel-lot");
       process.stderr.write(`[onboarding-kit-transport] lote "${args.cancelLotId}" não tem broadcast criado — nada a apagar.\n`);
       process.exit(2);
     }
@@ -862,6 +882,7 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     if (lot.broadcast_id == null) {
+      refuseIfBroadcastIsOnlyInSidecar(storePath, args.approveEmail3LotId, "--approve-email3-lot"); // #16167
       process.stderr.write(`[onboarding-kit-transport] lote "${args.approveEmail3LotId}" não tem broadcast criado ainda — rode --send primeiro.\n`);
       process.exit(2);
     }
@@ -941,7 +962,23 @@ async function main(): Promise<void> {
     // início de cada `--send`). Aqui SEM `deleteBroadcast` — `--reconcile` é
     // só leitura e roda até com o kill switch desligado.
     const { results } = await reconcileOpenLots({ storePath, store, persist: true }, { getBroadcast: (id) => getBroadcast(id, kitCfg) });
-    console.log(JSON.stringify({ mode: "reconcile", results }, null, 2));
+    // #16167: lote que só existe no registro de último recurso não aparece em `results`
+    // (o store não tem o `broadcast_id`); listar evita ler "nada pendente" por engano.
+    let pendingBroadcasts: Array<{ lot_id: string; kind: string; broadcast_id: number }> | undefined;
+    let pendingBroadcastsError: string | undefined;
+    try {
+      const recs = readPendingBroadcastSidecar(storePath);
+      if (recs.length > 0) pendingBroadcasts = recs.map((r) => ({ lot_id: r.lot_id, kind: r.kind, broadcast_id: r.broadcast_id }));
+    } catch (e) {
+      pendingBroadcastsError = (e as Error).message;
+    }
+    console.log(
+      JSON.stringify(
+        { mode: "reconcile", results, ...(pendingBroadcasts ? { pending_broadcasts_not_in_store: pendingBroadcasts } : {}), ...(pendingBroadcastsError ? { pending_broadcasts_error: pendingBroadcastsError } : {}) },
+        null,
+        2,
+      ),
+    );
     return;
   }
 
@@ -1661,9 +1698,9 @@ export async function approveProductionEmail3Lot(
 
 /** Alerta de produção: `notifyEditor` "urgente" (issue + e-mail na criação).
  *  Exportado pro executor das sequências de apoio/formulário (#10604/#10605). */
-export function productionOrphanAlert(): OrphanBroadcastAlert {
+export function productionOrphanAlert(notify: typeof notifyEditor = notifyEditor): OrphanBroadcastAlert {
   return async ({ lot_id, broadcast_id, reason }) => {
-    await notifyEditor({
+    await notify({
       check: "onboarding-kit-transport-orphan-broadcast",
       fingerprint: `onboarding-kit-orphan-broadcast-${broadcast_id}`,
       severity: "urgente",
@@ -1677,7 +1714,7 @@ export function productionOrphanAlert(): OrphanBroadcastAlert {
   };
 }
 
-interface NormalPlanCtx {
+export interface NormalPlanCtx {
   args: CliArgs;
   onboardingCfg: ReturnType<typeof loadOnboardingConfig>;
   store: OnboardingStore;
@@ -1686,6 +1723,58 @@ interface NormalPlanCtx {
   storePath: string;
   /** #10616: espaçamento/cooldown do refresh — injetável só pra teste. */
   refreshOpts?: RefreshKitCandidatesOpts;
+  /** #16167: dependências externas do plano, injetáveis só pra teste (o default
+   *  é o transporte real: Kit, alerta ao editor, snippets em disco). */
+  deps?: Partial<NormalPlanDeps>;
+}
+
+/** #16167: tudo que `runNormalPlan` toca fora do store, pra o teste percorrer a
+ *  ordem real da produção (guard, releitura, reconciliação, plano, lotes) sem
+ *  rede. O default de cada campo é exatamente o que a produção chamava antes. */
+export interface NormalPlanDeps {
+  getBroadcast: ReconcileOpenLotsDeps["getBroadcast"];
+  deleteBroadcast: (id: number) => Promise<void>;
+  getAccountId: () => Promise<string>;
+  fetchSubscription: (e: OnboardingEntry, diag?: Parameters<typeof fetchSubscriptionByIdKit>[3]) => ReturnType<typeof fetchSubscriptionByIdKit>;
+  kit: PilotKitDeps;
+  notify: typeof notifyEditor;
+  /** Persistência do lote no caminho de criação (default `persistLotUpdate`). */
+  persistLot?: (storePath: string, lot: KitBroadcastLot) => unknown;
+}
+
+function realNormalPlanDeps(kitCfg: KitConfig): NormalPlanDeps {
+  return {
+    getBroadcast: (id) => getBroadcast(id, kitCfg),
+    deleteBroadcast: (id) => deleteBroadcast(id, kitCfg),
+    getAccountId: memoizedKitAccountId(kitCfg),
+    fetchSubscription: (e, diag) => fetchSubscriptionByIdKit(kitCfg, e.kit_subscriber_id != null ? String(e.kit_subscriber_id) : e.subscription_id, e.email, diag),
+    kit: buildPilotKitDeps(kitCfg),
+    notify: notifyEditor,
+  };
+}
+
+/** Store com `kit_transport` garantido (o narrowing não sobrevive a `let`). */
+export type StoreWithKitLots = OnboardingStore & { kit_transport: NonNullable<OnboardingStore["kit_transport"]> };
+
+/**
+ * #16167: relê o store DEPOIS de `guardPendingBroadcasts`. O guard devolve o
+ * lote do registro de último recurso só ao DISCO (`persistLotUpdate`, que
+ * também marca `email{1,2}_sent_at` nas entradas); a cópia que `main()` leu
+ * antes continua com o lote `pending` sem `broadcast_id` e as entradas sem o
+ * envio — e dela saíam `reconcileOpenLots`, o plano e o `claimLot` do dia
+ * seguinte, que não achava o lote do dia anterior e criava outro: boas-vindas
+ * em dobro. Ilegível LANÇA (a rodada aborta, nunca segue sobre um store vazio).
+ */
+export function rereadStoreAfterGuard(storePath: string): StoreWithKitLots {
+  const { store, corrupted } = readStore(storePath);
+  if (corrupted) {
+    throw new Error(
+      `[onboarding-kit-transport] store em "${storePath}" está CORROMPIDO (JSON ilegível) na releitura depois do registro de broadcasts pendentes (#16167) — ` +
+        `abortando antes de reconciliar ou planejar sobre uma cópia velha. Repare/restaure o store antes de rodar de novo.`,
+    );
+  }
+  store.kit_transport ??= { lots: {} };
+  return store as StoreWithKitLots;
 }
 
 /**
@@ -1693,9 +1782,13 @@ interface NormalPlanCtx {
  * `counters` À MEDIDA que a rodada avança (o caller registra os parciais se
  * algo lançar no meio). Devolve o resumo impresso.
  */
-async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Promise<Record<string, unknown>> {
-  const { args, onboardingCfg, store, kitCfg, storePath } = ctx;
-  store.kit_transport ??= { lots: {} };
+export async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Promise<Record<string, unknown>> {
+  const { args, onboardingCfg, kitCfg, storePath } = ctx;
+  const deps: NormalPlanDeps = { ...realNormalPlanDeps(kitCfg), ...ctx.deps };
+  // `store` é `let` de propósito (#16167): depois do guard ele é RELIDO e a cópia
+  // que veio do caller nunca mais é usada nem regravada.
+  ctx.store.kit_transport ??= { lots: {} };
+  let store = ctx.store as StoreWithKitLots;
   const email2Days = onboardingCfg.email2_days ?? 3;
   const email3Days = onboardingCfg.email3_days ?? 10;
   const graceDays = onboardingCfg.email3_grace_days ?? 10;
@@ -1703,7 +1796,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   const runStartMs = Date.now(); // #16113: início do orçamento de retentativas
   // #9487: id da conta Kit desta rodada — gravado em cada lote criado e
   // comparado com o gravado quando uma releitura dá 404.
-  const getAccountId = memoizedKitAccountId(kitCfg);
+  const getAccountId = deps.getAccountId;
 
   // #16159: broadcast criado numa rodada cujo store não o gravou fica no
   // registro de último recurso. Consultado ANTES de reler e planejar: com
@@ -1719,7 +1812,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
         `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}\n`,
     );
     try {
-      await notifyEditor({
+      await deps.notify({
         check: "onboarding-kit-pending-broadcast",
         fingerprint: `onboarding-kit-pending-broadcast-${ids.join("+")}`,
         severity: "urgente",
@@ -1734,6 +1827,9 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       process.stderr.write(`[onboarding-kit-transport] alarme de broadcast pendente falhou: ${redactEmails((e as Error).message)}\n`);
     }
   }
+  // #16167: o guard acima pode ter devolvido lotes ao DISCO; relê antes de qualquer
+  // decisão (reconciliação, plano, `store.kit_transport.lots` em memória).
+  store = rereadStoreAfterGuard(storePath);
   const ledger = newProductionLotLedger();
 
   // #9367 item 1: reler os lotes abertos ANTES de planejar — um lote
@@ -1744,8 +1840,8 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   const preSend = await reconcileOpenLots(
     { storePath, store, persist: args.send },
     {
-      getBroadcast: (id) => getBroadcast(id, kitCfg),
-      ...(args.send ? { deleteBroadcast: (id: number) => deleteBroadcast(id, kitCfg), getAccountId } : {}),
+      getBroadcast: deps.getBroadcast,
+      ...(args.send ? { deleteBroadcast: deps.deleteBroadcast, getAccountId } : {}),
     },
   );
   counters.lots_unverified += preSend.stillUnverified;
@@ -1778,7 +1874,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   // "assinante não existe mais no Kit" é crônico por pessoa, não apagão.
   const refreshed = await refreshKitCandidates(
     candidates,
-    (e, diag) => fetchSubscriptionByIdKit(kitCfg, e.kit_subscriber_id != null ? String(e.kit_subscriber_id) : e.subscription_id, e.email, diag),
+    (e, diag) => deps.fetchSubscription(e, diag),
     ctx.refreshOpts,
   );
   const refreshFailedThisRun = refreshed.failed;
@@ -1933,6 +2029,16 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
     const lotPlan = planLot({ kind, dateIso, seq: 1, eligible });
 
     if (!args.send) {
+      // #16167: o dry-run não restaura o registro; o preview mostra o kind barrado em vez de
+      // "recreate_after_timeout" sobre um lote cujo broadcast já existe no Kit.
+      if (pendingGuard.blockedKinds.has(kind)) {
+        (summary.lots as unknown[]).push({
+          kind,
+          eligible: eligible.length,
+          skipped: "pending-broadcasts — há broadcast deste kind criado no Kit sem registro no store; um --send tenta devolvê-lo ao store antes de planejar (#16159, #16167)",
+        });
+        continue;
+      }
       // #7922 (gap #4): mesma fonte de verdade de `claimLot` — o lote MAIS
       // NOVO da chave, nunca fixo no slot seq=1 — senão o preview de
       // dry-run mentiria "reconciliation: recreate_after_timeout" pra
@@ -2025,14 +2131,14 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       const kitIdBySubscription = Object.fromEntries(
         lot.recipient_subscription_ids.map((id) => [id, store.entries[id] != null ? kitIdForEntry(store.entries[id]) : null]),
       );
-      const runLot = () => runProductionKitLot(buildPilotKitDeps(kitCfg), lot, {
-        alert: productionOrphanAlert(),
+      const runLot = () => runProductionKitLot(deps.kit, lot, {
+        alert: productionOrphanAlert(deps.notify),
         kitIdBySubscription,
         subject: snippet?.assunto ?? "",
         content: snippet?.body ?? "",
         previewText: snippet?.previewText ?? undefined,
         // #16159: grava o lote assim que o Kit devolve o id (direto e retentativa).
-        afterCreate: makeProductionAfterCreate(ledger, storePath),
+        afterCreate: makeProductionAfterCreate(ledger, storePath, deps.persistLot),
         // E-mail 3 automático desde 20/10/2026 (#7922): os 3 kinds agendam
         // igual. 5 min de folga: o agendamento é relido depois do PATCH, e o
         // broadcast não pode estar "sending" nessa releitura.
@@ -2065,14 +2171,14 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
         continue;
       }
       // #16159: nunca lança — falha de gravação vira registro de último recurso.
-      const saved = persistLotTracked(ledger, storePath, lot);
+      const saved = persistLotTracked(ledger, storePath, lot, deps.persistLot);
       counters.lots_created++;
       (summary.lots as unknown[]).push({ kind, lot_id: lot.lot_id, created: true, broadcast_id: lot.broadcast_id, recipients: lot.recipient_emails.length, send_at: lot.send_at, ...(saved.persisted ? {} : { persisted: false, recorded_in_sidecar: saved.recorded }) });
     } catch (e) {
       counters.lots_failed++;
       lot.last_error = lot.last_error ?? redactEmails((e as Error).message);
       // #16159: falha dupla de gravação não esconde o resumo nem os outros lotes.
-      const saved = persistLotTracked(ledger, storePath, lot);
+      const saved = persistLotTracked(ledger, storePath, lot, deps.persistLot);
       (summary.lots as unknown[]).push({ kind, lot_id: lot.lot_id, created: false, broadcast_id: lot.broadcast_id, status: lot.status, error: lot.last_error, ...(saved.persisted ? {} : { persisted: false, recorded_in_sidecar: saved.recorded }) });
     }
   }
@@ -2081,7 +2187,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   const exhaustedIds: string[] = [];
   if (retryQueue.length > 0) {
     const kindOf = new Map(retryQueue.map((i) => [i.lot.lot_id, i.kind]));
-    const sleep = buildPilotKitDeps(kitCfg).sleep;
+    const sleep = deps.kit.sleep;
     const outcome = await drainTagRetryQueue(retryQueue, {
       sleep,
       now: () => Date.now(),
@@ -2095,7 +2201,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       // #16159: falha de gravação vira registro de último recurso; só a falha
       // DUPLA lança (a fila para: nenhum broadcast novo sem como registrá-lo).
       onSuccess: (item) => {
-        const r = persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot);
+        const r = persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot, deps.persistLot);
         const e = ledger.entries.get(item.lot.lot_id);
         if (!r.persisted && e?.level === "unprotected") throw new Error(r.error ?? "gravação do lote falhou");
       },
@@ -2103,13 +2209,13 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       // (schedule_failed, 422 "already sent"): grava o status final já, não ao fim da fila.
       onFailure: (item, error) => {
         item.lot.last_error = item.lot.last_error ?? redactEmails(error.message);
-        persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot);
+        persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot, deps.persistLot);
       },
     });
     // #16154: o `onSuccess` já gravou os lotes de `succeeded`; regravar aqui
     // sobrescreveria o que o Studio escreveu no store depois. Só regrava os
     // que o `onSuccess` não conseguiu gravar (a falha entra no ledger/alarme).
-    for (const { item } of outcome.unpersisted) persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot);
+    for (const { item } of outcome.unpersisted) persistLotTracked(ledger, storePath, item.lot as OnboardingKitLot, deps.persistLot);
     if (outcome.aborted) {
       summary.tag_retry_aborted = redactEmails(outcome.aborted.message);
       process.stderr.write(`[onboarding-kit-transport] retentativa interrompida (#16154): ${redactEmails(outcome.aborted.message)}\n`);
@@ -2127,7 +2233,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       }
       l.last_error = l.last_error ?? redactEmails(error.message);
       // #16159: nunca lança (nem com a fila abortada): o resumo e o alarme saem.
-      persistLotTracked(ledger, storePath, l as OnboardingKitLot);
+      persistLotTracked(ledger, storePath, l as OnboardingKitLot, deps.persistLot);
       (summary.lots as unknown[]).push({ kind: kindOf.get(l.lot_id), lot_id: l.lot_id, created: false, broadcast_id: l.broadcast_id, status: l.status, error: l.last_error });
     }
   }
@@ -2152,7 +2258,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       );
     }
     try {
-      await notifyEditor({
+      await deps.notify({
         check: "onboarding-kit-lot-unpersisted",
         fingerprint: `onboarding-kit-lot-unpersisted-${ids.join("+")}${unprotected ? "-sem-registro" : ""}`,
         severity: unprotected ? "urgente" : "acao",
@@ -2175,7 +2281,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   if (exhaustedIds.length > 0) {
     summary.tag_retry_exhausted = exhaustedIds;
     try {
-      await notifyEditor({
+      await deps.notify({
         check: "onboarding-kit-tag-retry-exhausted",
         fingerprint: tagRetryExhaustedFingerprint(exhaustedIds),
         severity: "acao",
@@ -2252,7 +2358,8 @@ export type PendingBroadcastPatch = Partial<
 
 export interface PendingBroadcastRecord {
   lot_id: string;
-  kind: OnboardingKitLotKind;
+  /** `email1|2|3` no registro do onboarding; a etapa (`FollowupStepKind`) no das sequências de apoio/formulário (#16168). */
+  kind: string;
   broadcast_id: number;
   status: string;
   recorded_at: string;
@@ -2260,12 +2367,19 @@ export interface PendingBroadcastRecord {
   patch?: PendingBroadcastPatch;
 }
 
+/** #16168: o executor das sequências de apoio/formulário usa o MESMO mecanismo,
+ *  num arquivo à parte (`<store>.followup-pending-broadcasts.json`): os lotes dele
+ *  vivem em `store.followup.lots`, não em `kit_transport.lots`, e o guard da
+ *  escada trataria um registro dele como "lote ausente" e barraria um kind que
+ *  não é dele. `kit` é o default de todo chamador anterior. */
+export type PendingBroadcastScope = "kit" | "followup";
+
 /** `<store>.pending-broadcasts.json` — registro de último recurso quando o
  *  `persistLotUpdate` falha DEPOIS de um broadcast existir no Kit. Piloto e
  *  produção o usam igual: o piloto exige store isolado (`assertPilotStoreIsolated`),
  *  então cada store tem o seu registro e os dois nunca se misturam (#16159). */
-export function pendingBroadcastSidecarPath(storePath: string): string {
-  return `${storePath}.pending-broadcasts.json`;
+export function pendingBroadcastSidecarPath(storePath: string, scope: PendingBroadcastScope = "kit"): string {
+  return scope === "followup" ? `${storePath}.followup-pending-broadcasts.json` : `${storePath}.pending-broadcasts.json`;
 }
 
 const SIDECAR_KINDS: ReadonlySet<string> = new Set(["email1", "email2", "email3"]);
@@ -2273,8 +2387,8 @@ const SIDECAR_KINDS: ReadonlySet<string> = new Set(["email1", "email2", "email3"
 /** Lê o registro. Ausente = `[]`. ILEGÍVEL (JSON inválido, não-array, item sem
  *  `lot_id`/`kind`/`broadcast_id`) LANÇA: nunca é "sem pendência" (#16159) —
  *  quem chama aborta a rodada em vez de recriar um lote às cegas. */
-export function readPendingBroadcastSidecar(storePath: string): PendingBroadcastRecord[] {
-  const p = pendingBroadcastSidecarPath(storePath);
+export function readPendingBroadcastSidecar(storePath: string, scope: PendingBroadcastScope = "kit"): PendingBroadcastRecord[] {
+  const p = pendingBroadcastSidecarPath(storePath, scope);
   if (!existsSync(p)) return [];
   let parsed: unknown;
   try {
@@ -2285,15 +2399,16 @@ export function readPendingBroadcastSidecar(storePath: string): PendingBroadcast
   if (!Array.isArray(parsed)) throw new Error(`[onboarding-kit-transport] registro "${p}" ilegível (não é array) — confira à mão.`);
   parsed.forEach((r, i) => {
     const x = r as Partial<PendingBroadcastRecord> | null;
-    if (x == null || typeof x.lot_id !== "string" || !SIDECAR_KINDS.has(String(x.kind)) || typeof x.broadcast_id !== "number") {
+    const kindOk = scope === "followup" ? typeof x?.kind === "string" && x.kind !== "" : SIDECAR_KINDS.has(String(x?.kind));
+    if (x == null || typeof x.lot_id !== "string" || !kindOk || typeof x.broadcast_id !== "number") {
       throw new Error(`[onboarding-kit-transport] registro "${p}" ilegível (item ${i} sem lot_id/kind/broadcast_id) — confira à mão.`);
     }
   });
   return parsed as PendingBroadcastRecord[];
 }
 
-function writePendingBroadcastSidecar(storePath: string, records: PendingBroadcastRecord[]): void {
-  const p = pendingBroadcastSidecarPath(storePath);
+function writePendingBroadcastSidecar(storePath: string, records: PendingBroadcastRecord[], scope: PendingBroadcastScope = "kit"): void {
+  const p = pendingBroadcastSidecarPath(storePath, scope);
   const tmp = `${p}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(records, null, 2) + "\n");
   renameSync(tmp, p);
@@ -2303,34 +2418,34 @@ function writePendingBroadcastSidecar(storePath: string, records: PendingBroadca
  *  justamente o que pode ter falhado. O mesmo `lot_id` é substituído (vale o
  *  estado mais recente). Registro existente e ILEGÍVEL lança: nunca é
  *  sobrescrito (apagaria o que ele guarda; #16159). */
-export function appendPendingBroadcastSidecar(storePath: string, rec: PendingBroadcastRecord): void {
+export function appendPendingBroadcastSidecar(storePath: string, rec: PendingBroadcastRecord, scope: PendingBroadcastScope = "kit"): void {
   withFileLock(
-    `${pendingBroadcastSidecarPath(storePath)}.lock`,
+    `${pendingBroadcastSidecarPath(storePath, scope)}.lock`,
     () => {
-      const existing = readPendingBroadcastSidecar(storePath).filter((r) => r.lot_id !== rec.lot_id);
+      const existing = readPendingBroadcastSidecar(storePath, scope).filter((r) => r.lot_id !== rec.lot_id);
       existing.push(rec);
-      writePendingBroadcastSidecar(storePath, existing);
+      writePendingBroadcastSidecar(storePath, existing, scope);
     },
     5_000,
   );
 }
 
 /** Tira do registro os itens que `drop` aceita. Sem arquivo, não cria nada. */
-export function removePendingBroadcastRecords(storePath: string, drop: (r: PendingBroadcastRecord) => boolean): number {
-  if (!existsSync(pendingBroadcastSidecarPath(storePath))) return 0;
+export function removePendingBroadcastRecords(storePath: string, drop: (r: PendingBroadcastRecord) => boolean, scope: PendingBroadcastScope = "kit"): number {
+  if (!existsSync(pendingBroadcastSidecarPath(storePath, scope))) return 0;
   return withFileLock(
-    `${pendingBroadcastSidecarPath(storePath)}.lock`,
+    `${pendingBroadcastSidecarPath(storePath, scope)}.lock`,
     () => {
-      const all = readPendingBroadcastSidecar(storePath);
+      const all = readPendingBroadcastSidecar(storePath, scope);
       const keep = all.filter((r) => !drop(r));
-      if (keep.length !== all.length) writePendingBroadcastSidecar(storePath, keep);
+      if (keep.length !== all.length) writePendingBroadcastSidecar(storePath, keep, scope);
       return all.length - keep.length;
     },
     5_000,
   );
 }
 
-function sidecarRecordOf(lot: OnboardingKitLot): PendingBroadcastRecord {
+function sidecarRecordOf(lot: KitBroadcastLot): PendingBroadcastRecord {
   const patch: PendingBroadcastPatch = {};
   if (lot.tag_id != null) patch.tag_id = lot.tag_id;
   if (lot.send_at != null) patch.send_at = lot.send_at;
@@ -2384,8 +2499,9 @@ export interface PersistOrRecordResult {
  */
 export function persistLotOrRecord(
   storePath: string,
-  lot: OnboardingKitLot,
-  persist: (storePath: string, lot: OnboardingKitLot) => unknown = persistLotUpdate,
+  lot: KitBroadcastLot,
+  persist: (storePath: string, lot: KitBroadcastLot) => unknown = persistLotUpdate as (storePath: string, lot: KitBroadcastLot) => unknown,
+  scope: PendingBroadcastScope = "kit",
 ): PersistOrRecordResult {
   try {
     persist(storePath, lot);
@@ -2393,7 +2509,7 @@ export function persistLotOrRecord(
     const error = redactEmails((pe as Error).message);
     if (lot.broadcast_id == null) return { persisted: false, recorded: false, error }; // nada a proteger: o `pending` do claimLot segue no store
     try {
-      appendPendingBroadcastSidecar(storePath, sidecarRecordOf(lot));
+      appendPendingBroadcastSidecar(storePath, sidecarRecordOf(lot), scope);
       return { persisted: false, recorded: true, error };
     } catch (se) {
       return { persisted: false, recorded: false, error: `${error}; registro de último recurso também falhou: ${redactEmails((se as Error).message)}` };
@@ -2401,7 +2517,7 @@ export function persistLotOrRecord(
   }
   if (lot.broadcast_id != null) {
     try {
-      removePendingBroadcastRecords(storePath, (r) => r.lot_id === lot.lot_id);
+      removePendingBroadcastRecords(storePath, (r) => r.lot_id === lot.lot_id, scope);
     } catch {
       // melhor esforço — ver docstring
     }
@@ -2412,7 +2528,7 @@ export function persistLotOrRecord(
 /** Lote com broadcast no Kit que o store não tem como está agora. */
 export interface UnpersistedLotEntry {
   lot_id: string;
-  kind: OnboardingKitLotKind;
+  kind: string;
   broadcast_id: number;
   /** `recorded`: está no registro de último recurso (a próxima rodada restaura).
    *  `unprotected`: não está em lugar nenhum. `stale_status`: o store já tem o
@@ -2436,10 +2552,11 @@ export function newProductionLotLedger(): ProductionLotLedger {
 export function persistLotTracked(
   ledger: ProductionLotLedger,
   storePath: string,
-  lot: OnboardingKitLot,
-  persist?: (storePath: string, lot: OnboardingKitLot) => unknown,
+  lot: KitBroadcastLot,
+  persist?: (storePath: string, lot: KitBroadcastLot) => unknown,
+  scope: PendingBroadcastScope = "kit",
 ): PersistOrRecordResult {
-  const res = persistLotOrRecord(storePath, lot, persist);
+  const res = persistLotOrRecord(storePath, lot, persist, scope);
   if (res.persisted) {
     ledger.entries.delete(lot.lot_id);
     if (lot.broadcast_id != null) ledger.savedWithBroadcast.add(lot.lot_id);
@@ -2462,12 +2579,12 @@ export function persistLotTracked(
 export function makeProductionAfterCreate(
   ledger: ProductionLotLedger,
   storePath: string,
-  persist?: (storePath: string, lot: OnboardingKitLot) => unknown,
+  persist?: (storePath: string, lot: KitBroadcastLot) => unknown,
+  scope: PendingBroadcastScope = "kit",
 ): (lot: KitBroadcastLot) => void {
-  return (kitLot) => {
-    const lot = kitLot as OnboardingKitLot;
+  return (lot) => {
     lot.last_attempt_at = new Date().toISOString();
-    const res = persistLotTracked(ledger, storePath, lot, persist);
+    const res = persistLotTracked(ledger, storePath, lot, persist, scope);
     if (!res.persisted && !res.recorded) {
       throw new Error(
         `[onboarding-kit-transport] broadcast ${lot.broadcast_id} do lote ${lot.lot_id} criado no Kit mas NÃO gravado no store nem no registro de último recurso (${res.error}); ` +
@@ -2477,7 +2594,7 @@ export function makeProductionAfterCreate(
     if (!res.persisted) {
       process.stderr.write(
         `[onboarding-kit-transport] ALERTA: lote ${lot.lot_id} (broadcast ${lot.broadcast_id}) não gravado no store (${res.error}); ` +
-          `registrado em ${pendingBroadcastSidecarPath(storePath)} — a próxima rodada o restaura e não recria o kind enquanto isso.\n`,
+          `registrado em ${pendingBroadcastSidecarPath(storePath, scope)} — a próxima rodada o restaura e não recria o kind enquanto isso.\n`,
       );
     }
   };
@@ -2490,8 +2607,26 @@ export interface PendingBroadcastGuardResult {
   resolved: string[];
   /** Registros que seguem de pé — o kind fica barrado enquanto existirem. */
   unresolved: Array<PendingBroadcastRecord & { reason: string }>;
-  blockedKinds: Set<OnboardingKitLotKind>;
+  blockedKinds: Set<string>;
 }
+
+/**
+ * Onde o guard acha o lote e como o devolve ao store (#16168): o onboarding
+ * guarda os lotes em `kit_transport.lots` (`persistLotUpdate`); as sequências de
+ * apoio/formulário, em `followup.lots` (`persistFollowupLot`, definido no
+ * executor delas). A lógica de decidir — resolvido, restaurar, barrar — é uma só.
+ */
+export interface PendingBroadcastTarget {
+  scope: PendingBroadcastScope;
+  lotOf(store: OnboardingStore, lotId: string): KitBroadcastLot | undefined;
+  persist(storePath: string, lot: KitBroadcastLot, nowMs?: number): unknown;
+}
+
+export const KIT_PENDING_BROADCAST_TARGET: PendingBroadcastTarget = {
+  scope: "kit",
+  lotOf: (store, lotId) => store.kit_transport?.lots?.[lotId],
+  persist: (storePath, lot, nowMs) => persistLotUpdate(storePath, lot as OnboardingKitLot, nowMs),
+};
 
 const SIDECAR_RESTORABLE_STATUS: ReadonlySet<string> = new Set(["created", "scheduled", "completed", "cancelled"]);
 
@@ -2508,9 +2643,10 @@ const SIDECAR_RESTORABLE_STATUS: ReadonlySet<string> = new Set(["created", "sche
  */
 export function guardPendingBroadcasts(
   storePath: string,
-  opts: { restore: boolean; nowMs?: number } = { restore: false },
+  opts: { restore: boolean; nowMs?: number; target?: PendingBroadcastTarget } = { restore: false },
 ): PendingBroadcastGuardResult {
-  const records = readPendingBroadcastSidecar(storePath);
+  const target = opts.target ?? KIT_PENDING_BROADCAST_TARGET;
+  const records = readPendingBroadcastSidecar(storePath, target.scope);
   const out: PendingBroadcastGuardResult = { restored: [], resolved: [], unresolved: [], blockedKinds: new Set() };
   const done = new Set<string>();
   for (const rec of records) {
@@ -2519,7 +2655,7 @@ export function guardPendingBroadcasts(
       out.unresolved.push({ ...rec, reason: "store ilegível" });
       continue;
     }
-    const disk = store.kit_transport?.lots?.[rec.lot_id];
+    const disk = target.lotOf(store, rec.lot_id);
     if (disk != null && disk.broadcast_id === rec.broadcast_id) {
       out.resolved.push(rec.lot_id);
       done.add(rec.lot_id);
@@ -2542,7 +2678,7 @@ export function guardPendingBroadcasts(
       continue;
     }
     try {
-      persistLotUpdate(
+      target.persist(
         storePath,
         { ...disk, ...rec.patch, broadcast_id: rec.broadcast_id, status: rec.status as OnboardingKitLot["status"] },
         opts.nowMs,
@@ -2555,7 +2691,7 @@ export function guardPendingBroadcasts(
   }
   if (done.size > 0) {
     try {
-      removePendingBroadcastRecords(storePath, (r) => done.has(r.lot_id));
+      removePendingBroadcastRecords(storePath, (r) => done.has(r.lot_id), target.scope);
     } catch (e) {
       // Não desfaz a restauração: a próxima chamada vê o store com o mesmo broadcast_id e descarta.
       process.stderr.write(`[onboarding-kit-transport] limpeza do registro de broadcasts pendentes falhou: ${redactEmails((e as Error).message)}\n`);
