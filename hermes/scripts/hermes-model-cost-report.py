@@ -14,7 +14,8 @@ sufixo :free — 17 chamadas, 202.692 tokens, USD 0,459. Por isso o relatorio
 sinaliza toda linha cobrada num id que NAO termina em ":free" e nao esta na
 allowlist de modelos pagos intencionais (excecoes: rotas de assinatura,
 `stealth/*` e o roteador gratuito `openrouter/free` quando custo real e
-estimado sao 0, #15400).
+estimado sao 0, #15400). A rota de assinatura e reconhecida pelo proprio
+registro de billing (#16214, `_is_subscription_route`), sem depender do id.
 
 Nao instrumenta nada: le `session_model_usage` do state.db, que o proprio
 Hermes ja preenche (model, billing_provider, actual/estimated_cost_usd).
@@ -82,7 +83,11 @@ STATE_DB = Path.home() / ".hermes" / "state.db"
 PAID_ALLOWLIST: frozenset[str] = frozenset()
 
 # Modelos cobrados por ROTA DE ASSINATURA (nao pelo OpenRouter, custo $0 por
-# chamada) — nao sao vazamento. Ate o #10387 viviam dentro do PAID_ALLOWLIST;
+# chamada) — nao sao vazamento. #16214: linha do openai-codex marcada
+# `subscription_included` e isenta pela ROTA (`_is_subscription_route`), sem
+# entrar aqui; a lista so vale para as linhas sem essa marca (historico com
+# billing_mode vazio, billing_provider "main", elo "sonnet"). Bump de modelo
+# na rota do codex NAO pede entrada nova. Ate o #10387 viviam dentro do PAID_ALLOWLIST;
 # sairam pra ca pra que o PAID_ALLOWLIST pudesse ficar vazio sem transformar o
 # orquestrador (luna via openai-codex) e o elo de assinatura do
 # claude-delegate.sh em falso positivo diario.
@@ -156,6 +161,11 @@ CONTINUO_PRIMARY_MODEL_IDS = {
     "openai-codex/gpt-5.6-luna",
     "gpt-6-luna",
     "openai-codex/gpt-6-luna",
+    # #16214: modelo primario do job desde dezembro/2026. Sem as formas aqui
+    # a composicao por tick conta o primario como "outros". Elas NAO entram
+    # no SUBSCRIPTION_ROUTE_MODELS: a isencao vem da rota.
+    "openai-codex/gpt-6.1-terra",
+    "gpt-6.1-terra",
 }
 CONTINUO_LOCAL_FALLBACK_HINT = "qwen"
 # #10431: nao ha mais fallback pago INTENCIONAL do continuo (#10387 tirou o
@@ -192,8 +202,30 @@ FREE_PROVIDERS = {"custom", "ollama"}
 LOCAL_MODEL_HINTS = ("qwen-64k", "qwen3.5", "gemma3", ":latest")
 
 
+# #16214: rota de assinatura reconhecida pelo registro de billing, nao pelo id
+# (o bump de modelo abriu P1 falso 2x: #8738 e #16214).
+SUBSCRIPTION_ROUTE_PROVIDER = "openai-codex"
+SUBSCRIPTION_BILLING_MODE = "subscription_included"
+
+
+def _is_subscription_route(provider: str | None, billing_mode: str | None,
+                           actual_cost: float | None, est_cost: float | None) -> bool:
+    """True so com os 4 sinais juntos; qualquer um ausente e fail-closed.
+
+    `billing_mode` sozinho NAO prova assinatura: o state.db do 300 tem
+    `deepseek/deepseek-v4-flash` via openrouter marcado
+    `subscription_included` com custo estimado > 0.
+    """
+    return (
+        (provider or "").lower() == SUBSCRIPTION_ROUTE_PROVIDER
+        and billing_mode == SUBSCRIPTION_BILLING_MODE
+        and actual_cost == 0
+        and est_cost == 0
+    )
+
+
 def _is_leak(model: str, provider: str, actual_cost: float | None = None,
-             est_cost: float | None = None) -> bool:
+             est_cost: float | None = None, billing_mode: str | None = None) -> bool:
     """True para id pago fora da allowlist (candidato a cobranca indevida).
 
     FAIL-CLOSED em provider desconhecido (finding P2 do review do PR #6446):
@@ -201,7 +233,11 @@ def _is_leak(model: str, provider: str, actual_cost: float | None = None,
     o oposto do proposito do detector. Agora provider ausente so escapa se o
     MODELO em si for comprovadamente gratuito/local; caso contrario, flag.
 
-    `actual_cost`/`est_cost` (#15400) so pesam para FREE_ROUTER_MODELS:
+    `billing_mode` (#16214): com provider openai-codex, "subscription_included"
+    e os dois custos conhecidos e 0, a linha e de assinatura qualquer que seja
+    o id (ver `_is_subscription_route`).
+
+    Para FREE_ROUTER_MODELS, `actual_cost`/`est_cost` (#15400) decidem sozinhos:
     roteador gratuito com max(real, estimado) > 0 cobrou de fato e e
     vazamento; com ambos 0, nao. Sem custo informado (`actual_cost=None`)
     segue FAIL-CLOSED como o resto: quem nao sabe o custo nao pode afirmar
@@ -214,6 +250,8 @@ def _is_leak(model: str, provider: str, actual_cost: float | None = None,
             return True
         return max(actual_cost or 0, est_cost or 0) > 0
     if model.endswith(":free") or model in PAID_ALLOWLIST or model in SUBSCRIPTION_ROUTE_MODELS:
+        return False
+    if _is_subscription_route(provider, billing_mode, actual_cost, est_cost):
         return False
     # stealth/* rodou gratuito durante a janela de preview (ox-alpha, ate
     # 26/08/2026). Sem sufixo :free, mas nunca cobrou.
@@ -248,6 +286,21 @@ ACTUAL_COST_SQL = (
 KNOWN_COST_SQL = "SUM(u.actual_cost_usd)"
 
 
+# #16214: `billing_mode` do grupo, para o `_is_subscription_route`. So vale se
+# TODAS as linhas do grupo sao "subscription_included" e tem estimado conhecido
+# (o real ja e coberto pelo ACTUAL_COST_SQL); grupo misto vira NULL e segue a
+# regra por id, sem deixar uma linha de assinatura esconder outra rota.
+def _billing_mode_sql(con: sqlite3.Connection) -> str:
+    columns = {r[1] for r in con.execute("PRAGMA table_info(session_model_usage)")}
+    if "billing_mode" not in columns:  # esquema antigo: sem isencao por rota
+        return "NULL"
+    return (
+        f"CASE WHEN SUM(COALESCE(u.billing_mode, '') = '{SUBSCRIPTION_BILLING_MODE}') = COUNT(*) "
+        "AND COUNT(u.estimated_cost_usd) = COUNT(*) "
+        f"THEN '{SUBSCRIPTION_BILLING_MODE}' END"
+    )
+
+
 def collect(days: int) -> list[dict]:
     cutoff = (dt.datetime.now() - dt.timedelta(days=days)).timestamp()
     con = _connect()
@@ -261,7 +314,8 @@ def collect(days: int) -> list[dict]:
                SUM(u.output_tokens),
                {KNOWN_COST_SQL},
                {ACTUAL_COST_SQL},
-               SUM(u.estimated_cost_usd)
+               SUM(u.estimated_cost_usd),
+               {_billing_mode_sql(con)}
           FROM session_model_usage u
          WHERE u.first_seen > ?
          GROUP BY dia, u.model, u.billing_provider
@@ -272,7 +326,7 @@ def collect(days: int) -> list[dict]:
     con.close()
 
     out = []
-    for dia, model, prov, calls, tin, tout, known, actual, est in rows:
+    for dia, model, prov, calls, tin, tout, known, actual, est, mode in rows:
         model = model or "?"
         out.append(
             {
@@ -287,7 +341,7 @@ def collect(days: int) -> list[dict]:
                 "custo_estimado": round(est or 0, 6),
                 # #15493: custo cru — None (custo nao informado) tem de chegar
                 # ao _is_leak para o fail-closed do roteador gratuito valer.
-                "vazamento_pago": _is_leak(model, prov or "", actual, est),
+                "vazamento_pago": _is_leak(model, prov or "", actual, est, mode),
             }
         )
     return out
@@ -348,7 +402,10 @@ def collect_tick_composition(days: int) -> list[dict]:
                u.model,
                SUM(u.api_call_count),
                {ACTUAL_COST_SQL},
-               SUM(u.estimated_cost_usd)
+               SUM(u.estimated_cost_usd),
+               CASE WHEN SUM(COALESCE(u.billing_provider, '') = '{SUBSCRIPTION_ROUTE_PROVIDER}') = COUNT(*)
+                    THEN '{SUBSCRIPTION_ROUTE_PROVIDER}' END,
+               {_billing_mode_sql(con)}
           FROM session_model_usage u
          WHERE u.first_seen > ?
            AND (u.session_id LIKE ? ESCAPE '\\' OR u.session_id LIKE ?)
@@ -360,7 +417,7 @@ def collect_tick_composition(days: int) -> list[dict]:
     con.close()
 
     ticks: dict[str, dict] = {}
-    for session_id, dia, model, calls, actual, est in rows:
+    for session_id, dia, model, calls, actual, est, prov, mode in rows:
         model = model or "?"
         calls = calls or 0
         t = ticks.setdefault(
@@ -374,11 +431,12 @@ def collect_tick_composition(days: int) -> list[dict]:
             t["primary_calls"] += calls
         elif CONTINUO_LOCAL_FALLBACK_HINT in model:
             t["local_fallback_calls"] += calls
-        elif _is_leak(model, "", actual, est):  # #15493: custo cru, sem `or 0`
+        elif (not _is_subscription_route(prov, mode, actual, est)  # #16214
+              and _is_leak(model, "", actual, est)):  # #15493: custo cru, sem `or 0`
             # #10431: provider vazio = fail-closed do _is_leak (pago, a menos
             # que :free/stealth/rota de assinatura/hint de modelo local/
-            # roteador gratuito sem custo, #15400) — esta query nao le
-            # billing_provider.
+            # roteador gratuito sem custo, #15400). O billing_provider so e
+            # lido para a rota de assinatura (#16214).
             t["paid_fallback_calls"] += calls
         else:
             t["other_calls"] += calls
