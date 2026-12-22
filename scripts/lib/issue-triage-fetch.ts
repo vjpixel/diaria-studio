@@ -78,6 +78,7 @@ import {
   type ExecTrack,
 } from "./issue-exec-track.ts";
 import { claudeDirCandidateForIssue, type ClaudeDirCandidate } from "./claude-dir-candidate.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./shared/gh-run.ts";
 
 /** Issue já normalizada + classificada — pronta pro coordenador consumir
  * sem precisar rechamar `classifyExecTrack` por conta própria. */
@@ -272,7 +273,7 @@ function fetchOneRepo(
   // #10618: sempre `-R`, inclusive no repo default — sem ele o `gh`
   // resolveria pelo cwd e rotularia como do studio as issues de outro checkout.
   args.push("-R", repo);
-  const result = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 30_000 });
+  const result = spawnSync("gh", args, { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER });
   if (result.error) {
     return { issues: [], error: `gh não pôde ser executado: ${result.error.message}` };
   }

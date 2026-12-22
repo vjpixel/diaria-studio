@@ -78,6 +78,7 @@ import {
 import { formatIssueRef, ISSUE_REPOS_CONFIG_ROOT, legacyIssueNumber, loadIssueRepos, parseIssueRef } from "./lib/issue-repos.ts";
 import type { IssueKey } from "./lib/issue-key.ts";
 import { recoverPlanFromSafeBackupWithWarning } from "./lib/plan-safe-backup.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 /** #10407 — `claimed-por-outra-sessao` só conta na re-classificação numa
  * sessão develop (overnight/continuo não pegam develop/bloqueada, seria
@@ -135,7 +136,7 @@ export function fetchOpenIssuesForConvergence(cwd: string, repo?: string): Fetch
       "--json",
       "number,labels,body",
     ],
-    { cwd, encoding: "utf8", timeout: 30_000 },
+    { cwd, encoding: "utf8", timeout: 30_000, maxBuffer: GH_SPAWN_MAX_BUFFER },
   );
   if (result.error) {
     return { issues: [], error: `gh não pôde ser executado: ${result.error.message}` };

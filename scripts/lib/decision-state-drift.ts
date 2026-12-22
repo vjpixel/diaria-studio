@@ -38,6 +38,7 @@ import {
 } from "./issue-decisions.ts";
 import { readClariceEnvioEnabledState } from "./clarice-envio-enabled.ts";
 import { readClariceNovosEnabledState } from "./clarice-novos-enabled.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./shared/gh-run.ts";
 
 export interface IssueWithComments {
   number: number;
@@ -170,7 +171,7 @@ export function fetchOpenIssuesWithTrustedComments(cwd: string): FetchIssuesResu
   const r = spawnSync(
     "gh",
     ["issue", "list", "--state", "open", "--limit", "500", "--json", "number,title,comments"],
-    { cwd, encoding: "utf8", timeout: 60_000 },
+    { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: GH_SPAWN_MAX_BUFFER },
   );
   if (r.error) return { ok: false, error: `gh falhou: ${r.error.message}` };
   if (r.status !== 0) return { ok: false, error: `gh saiu ${r.status}: ${(r.stderr ?? "").trim().slice(0, 300)}` };

@@ -29,6 +29,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { parseArgs as parseArgsShared, isMainModule } from "./lib/cli-args.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_OUT = resolve(ROOT, "context", "invariants.md");
@@ -159,7 +160,7 @@ export function loadConventionIssues(label: string, state: string): ConventionIs
       "--limit", "100",
       "--json", "number,title,body,state,closedAt,labels",
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", maxBuffer: GH_SPAWN_MAX_BUFFER },
   );
   if (r.status !== 0) {
     throw new Error(`gh issue list falhou: ${r.stderr}`);
