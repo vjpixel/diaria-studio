@@ -158,6 +158,24 @@ export interface OnboardingKitLot {
    * `applyKitLotToEntries`). Ausente = lote ainda aberto.
    */
   superseded_by?: string;
+  /**
+   * #16113: ISO da última tentativa/retentativa do lote ainda `pending` na
+   * rodada em curso, gravada sob o lock a cada passo. `decideLotReconciliation`
+   * mede a idade pelo mais recente entre `created_at` e este campo, então uma
+   * rodada que ainda está retentando o lote nunca parece "parada" (senão uma
+   * rodada concorrente o recriaria com as mesmas pessoas). `created_at` não
+   * muda: `markSupersededPendingLots` compara por ele.
+   */
+  last_attempt_at?: string;
+}
+
+/** #16113: instante da última atividade do lote (o mais recente entre
+ *  `created_at` e `last_attempt_at`); NaN se nenhum é legível. @pure */
+export function lotLastActivityMs(lot: Pick<OnboardingKitLot, "created_at" | "last_attempt_at">): number {
+  const created = Date.parse(lot.created_at);
+  const attempt = lot.last_attempt_at != null ? Date.parse(lot.last_attempt_at) : NaN;
+  if (Number.isFinite(created) && Number.isFinite(attempt)) return Math.max(created, attempt);
+  return Number.isFinite(created) ? created : NaN;
 }
 
 /**
@@ -738,8 +756,9 @@ export function decideLotReconciliation<L extends KitBroadcastLot = OnboardingKi
   // Sem broadcast confirmado — decide por idade do registro local. Data
   // ilegível é tratada como "recente" (fail-safe cauteloso: nunca recria por
   // engano quando não dá pra medir a idade).
-  const createdAtMs = Date.parse(existingLot.created_at);
-  const ageMs = Number.isFinite(createdAtMs) ? nowMs - createdAtMs : 0;
+  // #16113: a idade conta desde a última atividade (retentativa em curso).
+  const lastActivityMs = lotLastActivityMs(existingLot);
+  const ageMs = Number.isFinite(lastActivityMs) ? nowMs - lastActivityMs : 0;
   if (ageMs < staleAfterMs) return { action: "blocked_concurrent", lot: existingLot };
   return { action: "recreate_after_timeout", staleLot: existingLot };
 }
