@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   EXPECTED_EFFORT,
   EXPECTED_MODEL,
+  lastTurnOpener,
   parseAssistantPairs,
   probe,
   resolveTranscriptPath,
@@ -61,5 +62,74 @@ describe("resolveTranscriptPath (#9527, review do PR #9529)", () => {
   });
   it("--newest é opt-in explícito", () => {
     assert.equal(resolveTranscriptPath(["--newest"], deps), "/p/OUTRA-SESSAO.jsonl");
+  });
+});
+
+/**
+ * #16177 — a sonda não aprova no turno da invocação da skill. Formato observado nos
+ * transcripts reais (linhas mínimas sintéticas): o comando da skill é um `user` com
+ * `<command-name>`, o texto da skill vem `isMeta`, tool_result é `user` de array e o
+ * turno 2 abre com um `user` de texto (`<task-notification>` ou mensagem do editor).
+ */
+describe("effective-model-probe: turno da invocação (#16177)", () => {
+  const cmd = JSON.stringify({ type: "user", message: { content: "<command-name>/diaria-overnight</command-name>" } });
+  const skillText = JSON.stringify({ type: "user", isMeta: true, message: { content: [{ type: "text", text: "Base directory" }] } });
+  const toolResult = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "x" }] } });
+  const notification = JSON.stringify({ type: "user", message: { content: "<task-notification>x</task-notification>" } });
+  const editorMsg = JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "segue" }] } });
+  const sonnet = e("claude-sonnet-5-5", "medium");
+  const opus = e("claude-opus-5-5", "medium");
+
+  it("turno 1 em Sonnet e nenhum turno 2 → recusado (exit 3 no CLI), mesmo com o par batendo", () => {
+    const r = probe([cmd, skillText, sonnet, toolResult, sonnet].join("\n"));
+    assert.equal(r.ok, false);
+    assert.equal(r.invocationTurnOnly, true);
+    assert.equal(r.reason, "invocation-turn-only");
+    assert.deepEqual(r.effective, { model: "claude-sonnet-5-5", effort: "medium" });
+  });
+  it("com allowInvocationTurn (modo agendado, single-turn) → passa", () => {
+    const r = probe([cmd, skillText, sonnet].join("\n"), undefined, 0, { allowInvocationTurn: true });
+    assert.equal(r.ok, true);
+    assert.equal(r.reason, undefined);
+  });
+  it("turno 2 aberto por task-notification, em Sonnet → passa", () => {
+    const r = probe([cmd, skillText, sonnet, notification, sonnet].join("\n"));
+    assert.equal(r.ok, true);
+    assert.equal(r.invocationTurnOnly, false);
+  });
+  it("turno 2 aberto por mensagem do editor (array de texto), em Sonnet → passa", () => {
+    assert.equal(probe([cmd, sonnet, editorMsg, sonnet].join("\n")).ok, true);
+  });
+  it("turno 2 em Opus → diverge (ok false, sem reason: é o exit 2)", () => {
+    const r = probe([cmd, skillText, sonnet, notification, opus].join("\n"));
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, undefined);
+    assert.deepEqual(r.effective, { model: "claude-opus-5-5", effort: "medium" });
+  });
+  it("tool_result, isMeta, compaction e sidechain não abrem turno", () => {
+    const compact = JSON.stringify({ type: "user", isCompactSummary: true, message: { content: "resumo" } });
+    const side = JSON.stringify({ type: "user", isSidechain: true, message: { content: "tarefa do subagente" } });
+    const r = probe([cmd, skillText, sonnet, toolResult, compact, side, sonnet].join("\n"));
+    assert.equal(r.reason, "invocation-turn-only");
+  });
+  it("nova invocação da skill depois de um turno 2 volta a ser turno da invocação", () => {
+    assert.equal(probe([cmd, sonnet, notification, opus, cmd, sonnet].join("\n")).reason, "invocation-turn-only");
+  });
+  it("transcript sem comando de skill (formato antigo) não é recusado", () => {
+    assert.equal(lastTurnOpener([sonnet, sonnet].join("\n")), null);
+    assert.equal(probe([sonnet].join("\n")).ok, true);
+  });
+  it("comando local (/model, /clear) não abre turno: mantém o último abridor (#16177, review do coordenador)", () => {
+    const model = JSON.stringify({ type: "user", message: { content: "<command-name>/model</command-name>\n<command-args></command-args>" } });
+    const clear = JSON.stringify({ type: "user", message: { content: "<command-name>/clear</command-name>" } });
+    assert.equal(probe([cmd, sonnet, notification, opus, model, sonnet].join("\n")).ok, true);
+    assert.equal(probe([cmd, sonnet, notification, opus, clear, sonnet].join("\n")).ok, true);
+    assert.equal(probe([cmd, sonnet, model, sonnet].join("\n")).reason, "invocation-turn-only");
+  });
+  it("lastTurnOpener distingue comando de mensagem e respeita sinceLine", () => {
+    assert.equal(lastTurnOpener([cmd, sonnet].join("\n")), "command");
+    assert.equal(lastTurnOpener([cmd, sonnet, notification].join("\n")), "message");
+    assert.equal(lastTurnOpener([cmd, sonnet, notification].join("\n"), 2), "message");
+    assert.equal(lastTurnOpener([cmd, sonnet, notification].join("\n"), 3), null);
   });
 });

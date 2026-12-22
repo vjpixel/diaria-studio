@@ -45,11 +45,13 @@ suposição do código não prova nada. Caso de origem: a PR #15759 exigia `id` 
 variava com o par da sessão; a análise de 03/10 não separa o efeito nos
 revisores, então o default seguro é o mesmo `medium` dos implementadores.
 
-**Modelo em teste (#15243, de 15/12 a 22/12/2026).** O revisor roda
-`claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), no mesmo
-teste do `dev-implementador` (#15242), nos moldes do `dev-fixer` (#14969).
-Critério de reversão: findings por review (quantidade, severidade, falsos
-positivos) e findings que escaparam e voltaram como `session-finding` ou bug
-depois do merge, comparados com as rodadas com Opus (até 14/12). Menos
-findings reais por review ou mais escapes voltam o `model:` para
-`claude-opus-5-5`. A avaliação no fim da janela é a #15663.
+**Modelo adotado (#15243, decisão do editor de 22/12/2026, #15663).** O revisor
+roda `claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), adotado em
+22/12/2026 depois de 1 semana de teste (15 a 22/12), no mesmo par do
+`dev-implementador` (#15242) e nos moldes do `dev-fixer` (#14969). Medido na
+janela (por PR, sem separar o revisor): 1º CI vermelho acima de 150 linhas em 11%
+(Opus) contra 21% (Sonnet), p=0,11; a remedição é em 2 semanas, na issue de
+remedição. Critério de reversão: findings por review (quantidade, severidade,
+falsos positivos) e findings que escaparam e voltaram como `session-finding` ou
+bug depois do merge. Menos findings reais por review ou mais escapes voltam o
+`model:` para `claude-opus-5-5`.

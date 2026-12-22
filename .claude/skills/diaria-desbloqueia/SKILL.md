@@ -615,8 +615,9 @@ aceitável: o relatório só pode nomear `300`/overnight para uma issue
 cujo `track` mecânico, checado nesta mesma rodada, é `overnight`.
 
 **Sonda do par efetivo (#9526), antes do resumo:** rodar
-`npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-opus-5-5 --expect-effort medium`
-**standalone**, em foreground — sem `&&`/pipe/quebra de linha, porque
+`npx tsx scripts/lib/effective-model-probe.ts --expect-model claude-opus-5-5 --expect-effort medium --allow-invocation-turn`
+(#16177: sem a última flag a sonda recusa com `exit 3` quando só há o turno da
+invocação, que é o caso normal aqui) **standalone**, em foreground — sem `&&`/pipe/quebra de linha, porque
 `.claude/hooks/inject-session-id.mjs` só injeta o `--session-id` desta
 sessão em comando não-encadeado (por isso span inline, não bloco cercado). Os dois
 `--expect-*` são obrigatórios: o default da sonda é o par do overnight
