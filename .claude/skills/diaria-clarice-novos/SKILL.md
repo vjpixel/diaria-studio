@@ -52,7 +52,7 @@ npx tsx scripts/lib/clarice-novos-enabled.ts --set disabled --reason "..."  # pa
 
 ## Conferência opcional do HTML antes das 09:00 — `clarice-novos-preflight.ts` (#10157)
 
-O `cloudflare-preview.html` que o envio lê fica em `data/monthly/{ciclo}/_internal/` (OneDrive, fora do git). Quando ele é regenerado numa máquina (ajuste no `draft.md`), a task roda no `300` e lê a cópia que o sync tiver entregado até ali; se o sync atrasar, o envio sai com a versão antiga sem erro nem aviso. Depois de regenerar o HTML, rode no **servidor**, antes do disparo:
+O `cloudflare-preview.html` que o envio lê fica em `data/monthly/{ciclo}/_internal/` (Google Drive, fora do git). Quando ele é regenerado numa máquina (ajuste no `draft.md`), a task roda no `300` e lê a cópia que o sync tiver entregado até ali; se o sync atrasar, o envio sai com a versão antiga sem erro nem aviso. Depois de regenerar o HTML, rode no **servidor**, antes do disparo:
 
 ```bash
 npx tsx scripts/clarice-novos-preflight.ts --expect "Garantir meu ingresso" --expect-sha <sha256 da máquina onde gerou>
@@ -93,6 +93,6 @@ Passo 7 — Relatório sempre gravado (`data/clarice-subscribers/novos-reports/{
 ## Notas operacionais
 
 - **Cadência**: automática, 2x/dia, 09:00 + 18:00 BRT (`Diaria-Clarice-Novos`/`Diaria-Clarice-Novos-Tarde`, #5447 — antes 11:00+15:00 do #5140/#5185, antes 17:00 do #4941) — supera a antiga "~4×/semana manual" do #4347. Invocação manual continua disponível pra qualquer horário fora do padrão.
-- **1 máquina só armada** (decisão do editor, #4941 E4) — `data/` é junction do OneDrive; duas máquinas armadas na mesma janela de sync poderiam resolver a mesma `--key` e criar 2 campanhas. Sem lock novo pra isso — se for armar numa 2ª máquina, desarmar a 1ª antes.
+- **1 máquina só armada** (decisão do editor, #4941 E4) — `data/` é link pro Google Drive; duas máquinas armadas na mesma janela de sync poderiam resolver a mesma `--key` e criar 2 campanhas. Sem lock novo pra isso — se for armar numa 2ª máquina, desarmar a 1ª antes.
 - **Idempotência de campanha**: `--key novos-{AAMMDD}` com sufixo `-2`/`-3`… se a rotina rodar mais de uma vez no mesmo dia (`clarice-novos-resolve-key.ts`). `--create` é idempotente por key (pula se já criada).
 - **Sync do Brevo é 1×/dia (08:30)** — quem fecha o furo de `sends_count` defasado é o guard queued/sent (`fetchSentCampaignListIds`), não a cadência. Nunca pular esse guard mesmo que pareça redundante numa rodada específica.

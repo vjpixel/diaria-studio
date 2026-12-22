@@ -61,7 +61,7 @@
 // vivo em 28/09/2026, contornável com `git branch X && git checkout X`
 // (mesmo comando, sem o `-b`, nunca detectado por `isBranchCreateCheckoutCommand`).
 //
-// `data/sessions/` mora sob o checkout PRINCIPAL (junction OneDrive) — como
+// `data/sessions/` mora sob o checkout PRINCIPAL (link `data/`) — como
 // só prosseguimos além do `isLinkedWorktree` check quando o checkout É o
 // principal, a raiz resolvida (`cwdRoot`, agora a partir de `payload.cwd`)
 // já é a raiz certa para achar `data/sessions/`, sem precisar de `git
@@ -106,7 +106,7 @@
 //     branch (novo vs. já existente), não só o texto do comando — mudança
 //     de escopo maior, fora do que o #8937 pediu (só a detecção de worktree
 //     estava quebrada, não a superfície de comandos cobertos).
-//   - Coordenação cross-máquina via OneDrive duas máquinas fazendo isso ao
+//   - Coordenação cross-máquina via Google Drive duas máquinas fazendo isso ao
 //     mesmo tempo — mesma limitação advisory já documentada em
 //     `session-registry.ts` (#6182) para o merge lock; este guard só
 //     protege contra sessões da MESMA máquina (filtra `record.machineTag`),
@@ -1036,7 +1036,7 @@ export function machineTag() {
  * merge FAIL-CLOSED sobre isso): aqui o custo de um falso negativo
  * (permitir um `git checkout -b` que devia ser bloqueado) é bem menor que o
  * custo de travar QUALQUER `git checkout -b` legítimo por um soluço de I/O
- * transitório do OneDrive — trade-off documentado explicitamente na issue
+ * transitório do sync — trade-off documentado explicitamente na issue
  * de origem (#6509).
  */
 export function readActiveCoordinatorSessionIds(repoRoot, now = Date.now()) {
@@ -1057,7 +1057,7 @@ export function readActiveCoordinatorSessionIds(repoRoot, now = Date.now()) {
       if (!record || typeof record !== "object") continue;
       if (!COORDINATOR_KINDS.has(record.kind)) continue;
       if (typeof record.sessionId !== "string" || record.sessionId === "") continue;
-      // data/sessions/ é compartilhado via OneDrive entre máquinas — uma
+      // data/sessions/ é compartilhado via Google Drive entre máquinas — uma
       // coordenadora de OUTRA máquina não pode ter causado um `git checkout`
       // neste checkout local (#6509 escopo FORA — cross-máquina).
       if (typeof record.machineTag !== "string" || record.machineTag !== myTag) continue;

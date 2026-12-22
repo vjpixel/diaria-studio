@@ -486,7 +486,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   (review/merge) e reporta "overnight ativo: N sessão(ões), fila nova não
   tocada". **`uncertain: true` no mesmo JSON conta como `active: true`** —
   significa que `data/sessions/` existe mas não pôde ser lido (I/O
-  transitório do OneDrive), então `active: false` ali quer dizer "não deu
+  transitório do sync), então `active: false` ali quer dizer "não deu
   pra saber", não "não há overnight"; fail-CLOSED. Sempre reportar também o
   array `stale` quando não-vazio ("não há overnight ativo, mas há N registro
   stale de X") — registro órfão nunca some em silêncio. O check-and-set do
@@ -513,7 +513,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   **merge lock** (`acquireMergeLock`/`releaseMergeLock`) — os dois
   mecanismos que evitam corrida com uma rodada overnight/develop rodando em
   paralelo na mesma máquina ou em máquinas diferentes sincronizadas por
-  `data/` (OneDrive). Nunca reusar `kind: "overnight"` — a decisão do #5293
+  `data/` (Google Drive). Nunca reusar `kind: "overnight"` — a decisão do #5293
   foi criar um kind dedicado precisamente porque misturar no bucket do
   overnight enfraqueceria guards que dependem de "overnight nunca pergunta"
   (`.claude/hooks/block-askuserquestion-overnight-autonomous.mjs` filtra por

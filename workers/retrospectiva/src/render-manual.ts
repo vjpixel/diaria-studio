@@ -23,7 +23,7 @@ const BEGE = "#EBE5D0";
 export type ManualPdfCredencial = { via: "token"; token: string } | { via: "email"; email: string };
 
 /** URL canônica de apoio (espelha `DIARIA_APOIASE_URL`, `scripts/lib/canonical-urls.ts`). */
-const APOIASE_URL = "https://apoia.se/diaria";
+export const APOIASE_URL = "https://apoia.se/diaria";
 
 const MESES = [
   "janeiro", "fevereiro", "março", "abril", "maio", "junho",
@@ -47,7 +47,7 @@ function mesExtenso(aamm: string): string {
   return nome ? `de ${nome} de ${ano}` : aamm;
 }
 
-function shell(title: string, bodyHtml: string): string {
+export function shell(title: string, bodyHtml: string): string {
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
