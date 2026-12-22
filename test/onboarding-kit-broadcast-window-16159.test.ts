@@ -296,6 +296,39 @@ describe("#16159 — rascunho gravado cedo: destino na rodada seguinte", () => {
     assert.equal(readStore(storePath).store.kit_transport!.lots[l.lot_id]!.status, "created");
   });
 
+  it("schedule_failed com atividade recente NÃO é pulado: a releitura o vê agendado (sem lote novo)", async () => {
+    const l = createdLot({ schedule_failed: true, last_attempt_at: new Date().toISOString(), last_error: "PODE ESTAR AGENDADO" });
+    const storePath = storeWith(l);
+    const { store } = readStore(storePath);
+    const sendAt = new Date(Date.now() + 3600_000).toISOString();
+    await reconcileOpenLots(
+      { storePath, store, persist: true },
+      { getBroadcast: async () => ({ status: "scheduled", send_at: sendAt }), deleteBroadcast: async () => { assert.fail("não pode apagar broadcast agendado"); } },
+    );
+    const after = readStore(storePath).store.kit_transport!.lots[l.lot_id]!;
+    assert.equal(after.status, "scheduled");
+    assert.equal(after.schedule_failed, undefined);
+    assert.equal(claimLot(storePath, plan()).decision.action, "reuse");
+  });
+
+  it("lote restaurado do registro com schedule_failed e last_attempt_at recente também é relido", async () => {
+    const storePath = newStore();
+    const lot = claimLot(storePath, plan()).lot as OnboardingKitLot;
+    lot.broadcast_id = 4242;
+    lot.status = "created";
+    lot.schedule_failed = true;
+    lot.last_attempt_at = new Date().toISOString();
+    persistLotOrRecord(storePath, lot, failing);
+    guardPendingBroadcasts(storePath, { restore: true });
+    const { store } = readStore(storePath);
+    const sendAt = new Date(Date.now() + 3600_000).toISOString();
+    await reconcileOpenLots(
+      { storePath, store, persist: true },
+      { getBroadcast: async () => ({ status: "scheduled", send_at: sendAt }), deleteBroadcast: async () => { assert.fail("não apaga"); } },
+    );
+    assert.equal(readStore(storePath).store.kit_transport!.lots[lot.lot_id]!.status, "scheduled");
+  });
+
   it("DELETE do rascunho falha: schedule_failed, as entradas voltam ao plano e o rascunho órfão é contado", async () => {
     const l = createdLot({ last_attempt_at: new Date(Date.now() - 2 * LOT_STALE_AFTER_MS).toISOString() });
     const storePath = storeWith(l);

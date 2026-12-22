@@ -575,8 +575,12 @@ export async function reconcileOpenLots(
     // #16159: lote gravado logo depois do `createBroadcast` por uma rodada que
     // pode ainda estar conferindo/agendando o rascunho: não apagar nem marcar
     // enquanto a atividade for recente (a mesma janela do `blocked_concurrent`).
+    // `schedule_failed` nunca é "em andamento" (a rodada já encerrou o trabalho
+    // nele; as entradas voltaram ao plano): sempre relido, senão um broadcast
+    // "PODE ESTAR AGENDADO" passaria despercebido e o lote novo duplicaria o e-mail.
+    // Vale também pro lote restaurado do registro (o `patch` traz `last_attempt_at`).
     // A rodada seguinte, já com o lote velho, decide pela releitura.
-    if (lot.status === "created" && lot.last_attempt_at != null && nowMs - Date.parse(lot.last_attempt_at) < LOT_STALE_AFTER_MS) {
+    if (lot.status === "created" && lot.schedule_failed !== true && lot.last_attempt_at != null && nowMs - Date.parse(lot.last_attempt_at) < LOT_STALE_AFTER_MS) {
       results.push({ lot_id: lot.lot_id, before: lot.status, after: lot.status, in_flight: true });
       continue;
     }
