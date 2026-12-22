@@ -65,12 +65,13 @@ import { listAllKitSubscribers, getSubscriberById, updateSubscriberFields, getKi
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
 import { findTagIdByName, listAllTagSubscriberEmails, listSubscriberTags, deleteBroadcast, tagSubscriber } from "./lib/kit-broadcasts.ts";
 import { getBroadcast } from "./lib/kit-client.ts";
+import { notifyEditor } from "./lib/editor-notify.ts";
 import { KIT_ENVIO_BREVO_TAG_NAME } from "./lib/kit-diaria-audience.ts";
 import { withFileLock } from "./lib/file-lock.ts";
 import { resolveNewsletterSubscriberBackend } from "./lib/shared/newsletter-subscriber-source.ts";
 import { unixSecondsToBrtDate } from "./lib/beehiiv-publish-date.ts";
 import { readStore, writeStore, DEFAULT_STORE_PATH, type OnboardingStore } from "./lib/onboarding-store.ts";
-import { buildOnboardingLotFilter, decideLotReconciliation, LOT_STALE_AFTER_MS, refreshKitCandidates, type RefreshKitCandidatesOpts, type KitBroadcastLot } from "./lib/onboarding-kit-transport.ts";
+import { buildOnboardingLotFilter, decideLotReconciliation, LOT_STALE_AFTER_MS, isLotInFlight, refreshKitCandidates, type RefreshKitCandidatesOpts, type KitBroadcastLot } from "./lib/onboarding-kit-transport.ts";
 import { isKitTransientError } from "./onboarding-welcome-run.ts";
 import { PilotTagAudienceRetryableError, redactEmails, verifyPilotBroadcastFilter } from "./lib/onboarding-kit-pilot.ts";
 import {
@@ -410,6 +411,12 @@ export interface FollowupRoundDeps {
    *  antes de conferir e agendar: é onde o executor grava o lote. */
   runLot(lot: FollowupLot, content: { subject: string; body: string; previewText?: string }, hooks?: { afterCreate?: (lot: FollowupLot) => void | Promise<void> }): Promise<void>;
   /**
+   * #16168: alerta ao editor (issue + e-mail) para registro de último recurso que
+   * não se resolve e lote sem proteção em lugar nenhum — o mesmo `notifyEditor` da
+   * escada (#16159). Ausente = só stderr e exit != 0 (testes). Sem dado de assinante no texto.
+   */
+  notify?: typeof notifyEditor;
+  /**
    * #10628: releitura (e limpeza) dos lotes não resolvidos no início do
    * `--send`, pela mesma regra da escada (`confirmOrCleanUpScheduledLot`).
    * Ausentes = o lote segue não resolvido: destinatários fora de `due` e a
@@ -636,7 +643,7 @@ export interface FollowupLotReconcileRow {
   kind: FollowupStepKind;
   before: FollowupLot["status"];
   after: FollowupLot["status"];
-  reconciled: "scheduled" | "unscheduled" | "unverified" | "not_attempted";
+  reconciled: "scheduled" | "unscheduled" | "unverified" | "not_attempted" | "in_flight";
   /** Pessoas que ganharam registro de envio com esta releitura. */
   marked: number;
   error?: string | null;
@@ -667,7 +674,14 @@ export async function reconcileFollowupLots(
   const nowIso = new Date(nowMs).toISOString();
   const results: FollowupLotReconcileRow[] = [];
   let unresolved = 0;
-  const open = Object.values(block.lots).filter(isUnresolvedFollowupLot);
+  // #16168: lote gravado logo após o `createBroadcast` por uma rodada que ainda confere/agenda
+  // (mesma regra da escada, #16159): não relê nem apaga, e não conta como não resolvido.
+  // Os destinatários seguem fora do plano (`idsInUnresolvedFollowupLots`, qualquer dia).
+  const unresolvedLots = Object.values(block.lots).filter(isUnresolvedFollowupLot);
+  for (const lot of unresolvedLots) {
+    if (isLotInFlight(lot, nowMs)) results.push({ lot_id: lot.lot_id, kind: lot.kind, before: lot.status, after: lot.status, reconciled: "in_flight", marked: 0, error: null });
+  }
+  const open = unresolvedLots.filter((l) => !isLotInFlight(l, nowMs));
   if (open.length === 0) return { results, unresolved };
   const getB = deps.getBroadcast;
   const delB = deps.deleteBroadcast;
@@ -941,6 +955,16 @@ export async function probeFormLinkEndToEnd(
   }
 }
 
+/** #16168: alerta ao editor; falha do alerta nunca derruba a rodada (o exit != 0 e o stderr já falam). */
+async function notifyFollowup(deps: Pick<FollowupRoundDeps, "notify">, finding: Parameters<typeof notifyEditor>[0]): Promise<void> {
+  if (!deps.notify) return;
+  try {
+    await deps.notify(finding);
+  } catch (e) {
+    process.stderr.write(`${LOG} alerta ao editor falhou: ${redactEmails((e as Error).message)}\n`);
+  }
+}
+
 /**
  * Uma rodada inteira. Devolve o registro da rodada (gravado no store só com
  * `send`). Lança só em erro inesperado (store corrompido etc.) — o caller
@@ -998,6 +1022,21 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
       `${LOG} ALERTA (#16168): ${pendingGuard.unresolved.length} broadcast(s) criado(s) no Kit sem registro no store; etapas barradas: ${[...pendingGuard.blockedKinds].join(", ")}. ` +
         `Motivos: ${pendingGuard.unresolved.map((u) => `${u.lot_id}: ${u.reason}`).join(" | ")}. Grave o lote no store à mão, ou apague o registro (${transport!.pendingBroadcastSidecarPath(storePath, "followup")}) depois de conferir o broadcast no painel do Kit.\n`,
     );
+    // Falha da rodada enquanto o registro não se resolver, haja ou não destinatário devido hoje
+    // (exit 1 e streak do alarme de continuidade): sem isto só o stderr falava.
+    run.lots_unresolved = (run.lots_unresolved ?? 0) + pendingGuard.unresolved.length;
+    const ids = pendingGuard.unresolved.map((u) => u.lot_id).sort();
+    await notifyFollowup(deps, {
+      check: "onboarding-followup-pending-broadcast",
+      fingerprint: `onboarding-followup-pending-broadcast-${ids.join("+")}`,
+      severity: "urgente",
+      priority: "P1",
+      subject: `[diar.ia.br] Onboarding sequências: ${ids.length} broadcast(s) no Kit sem registro no store`,
+      body:
+        `O store não aceitou a gravação de broadcast(s) já criado(s) no Kit e o registro de último recurso (${transport!.pendingBroadcastSidecarPath(storePath, "followup")}) não pôde ser devolvido ao store (#16168). ` +
+        `A etapa fica barrada: criar outro lote duplicaria o e-mail. Grave o lote no store à mão (ou apague o registro depois de conferir o broadcast no painel do Kit):\n\n` +
+        pendingGuard.unresolved.map((u) => `- ${u.lot_id} (broadcast ${u.broadcast_id}): ${u.reason}`).join("\n"),
+    });
   }
 
   const store = readStoreOrThrow(storePath, "planejar");
@@ -1007,7 +1046,7 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   // ANTES de planejar — senão a pessoa segue na janela, entra num lote novo e
   // recebe o mesmo e-mail duas vezes.
   const rec = await reconcileFollowupLots({ storePath, block, persist: send, nowMs }, deps);
-  run.lots_unresolved = rec.unresolved;
+  run.lots_unresolved = (run.lots_unresolved ?? 0) + rec.unresolved;
   for (const r of rec.results) lotsOut.push({ reconcile: true, ...r });
 
   // #10605: o e-mail da base é rascunho até o editor agendar no Kit. Quando a
@@ -1373,7 +1412,8 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
   // nenhum, só o alarme (conta como falha da rodada).
   if (ledger) {
     const alarming = [...ledger.entries.values()].filter((x) => x.level !== "stale_status");
-    if (alarming.some((x) => x.level === "unprotected")) run.lots_failed++;
+    const unprotected = alarming.some((x) => x.level === "unprotected");
+    if (unprotected) run.lots_failed++;
     for (const x of alarming) {
       process.stderr.write(
         `${LOG} ALERTA: lote ${x.lot_id} tem broadcast ${x.broadcast_id} no Kit mas NÃO foi gravado no store (${x.error}). ` +
@@ -1381,6 +1421,22 @@ export async function runFollowupRound(opts: FollowupRoundOpts, deps: FollowupRo
             ? `Registrado em ${transport!.pendingBroadcastSidecarPath(storePath, "followup")}; a próxima rodada o restaura e não recria a etapa enquanto isso.\n`
             : "Sem registro de último recurso: gravar o lote à mão antes da próxima rodada, ou ela o recria e duplica o e-mail.\n"),
       );
+    }
+    if (alarming.length > 0) {
+      const ids = alarming.map((x) => x.lot_id).sort();
+      await notifyFollowup(deps, {
+        check: "onboarding-followup-lot-unpersisted",
+        fingerprint: `onboarding-followup-lot-unpersisted-${ids.join("+")}${unprotected ? "-sem-registro" : ""}`,
+        severity: unprotected ? "urgente" : "acao",
+        priority: unprotected ? "P1" : "P2",
+        subject: `[diar.ia.br] Onboarding sequências: ${ids.length} lote(s) criado(s) no Kit sem gravação no store`,
+        body:
+          `O broadcast existe no Kit, mas o store não aceitou a gravação (#16168). ` +
+          (unprotected
+            ? `Sem registro de último recurso, a próxima rodada recria o lote e duplica o e-mail se ele não for gravado à mão:\n\n`
+            : `Ficou no registro de último recurso: a próxima rodada o devolve ao store sozinha se o store voltar; se não, a etapa fica barrada e o alerta se repete:\n\n`) +
+          alarming.map((x) => `- ${x.lot_id} (broadcast ${x.broadcast_id}, ${x.level})`).join("\n"),
+      });
     }
   }
   // #10774: quem entrou no store agora (1º envio) nasceu com o e-mail do
@@ -1687,6 +1743,7 @@ function buildRealDeps(kitCfg: KitConfig, cfg: FollowupConfig): FollowupRoundDep
     },
     getBroadcast: (id) => getBroadcast(id, kitCfg),
     deleteBroadcast: (id) => deleteBroadcast(id, kitCfg),
+    notify: (finding, nd) => notifyEditor(finding, { cwd: ROOT, ...nd }),
     // #10676: espaçamento/cooldown reais das leituras singulares (#10616).
     sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
     isTransientLookupError: isKitTransientError,

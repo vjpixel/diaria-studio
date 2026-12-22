@@ -179,6 +179,25 @@ export function lotLastActivityMs(lot: Pick<OnboardingKitLot, "created_at" | "la
 }
 
 /**
+ * #16159/#16168: lote gravado logo depois do `createBroadcast` por uma rodada que
+ * pode ainda estar conferindo/agendando o rascunho: `created` (sem
+ * `schedule_failed`) com atividade (`last_attempt_at`) há menos de
+ * `LOT_STALE_AFTER_MS`. A releitura (que pode APAGAR o rascunho) não o toca
+ * enquanto isso. `schedule_failed` nunca é "em andamento" (a rodada já encerrou o
+ * trabalho nele; o rascunho órfão é sempre relido). Fonte única da escada
+ * (`reconcileOpenLots`) e das sequências de apoio/formulário. @pure
+ */
+export function isLotInFlight(
+  lot: Pick<OnboardingKitLot, "status" | "schedule_failed" | "last_attempt_at">,
+  nowMs: number,
+  staleAfterMs: number = LOT_STALE_AFTER_MS,
+): boolean {
+  if (lot.status !== "created" || lot.schedule_failed === true || lot.last_attempt_at == null) return false;
+  const at = Date.parse(lot.last_attempt_at);
+  return Number.isFinite(at) && nowMs - at < staleAfterMs;
+}
+
+/**
  * #10604/#10605: forma de um lote cujo `kind` não é necessariamente uma etapa
  * da escada de boas-vindas — as sequências de apoio (D+30/90/180/360) e de
  * formulário (`onboarding-followup.ts`) reusam a mesma maquinaria segura de

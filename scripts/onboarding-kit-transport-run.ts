@@ -120,6 +120,7 @@ import {
   selectEmail3InactiveExclusions,
   markSupersededPendingLots,
   lotLastActivityMs,
+  isLotInFlight,
   LOT_STALE_AFTER_MS,
   type RefreshKitCandidatesOpts,
   type KitSendRunRecord,
@@ -580,7 +581,7 @@ export async function reconcileOpenLots(
     // "PODE ESTAR AGENDADO" passaria despercebido e o lote novo duplicaria o e-mail.
     // Vale também pro lote restaurado do registro (o `patch` traz `last_attempt_at`).
     // A rodada seguinte, já com o lote velho, decide pela releitura.
-    if (lot.status === "created" && lot.schedule_failed !== true && lot.last_attempt_at != null && nowMs - Date.parse(lot.last_attempt_at) < LOT_STALE_AFTER_MS) {
+    if (isLotInFlight(lot, nowMs)) {
       results.push({ lot_id: lot.lot_id, before: lot.status, after: lot.status, in_flight: true });
       continue;
     }

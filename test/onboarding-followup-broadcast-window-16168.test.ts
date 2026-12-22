@@ -27,11 +27,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseFollowupSnippet, resolveFollowupConfig, type FollowupSnippets } from "../scripts/lib/onboarding-followup.ts";
-import { runFollowupRound, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
+import { parseFollowupSnippet, resolveFollowupConfig, resolveFollowupExitCode, type FollowupSnippets } from "../scripts/lib/onboarding-followup.ts";
+import { runFollowupRound, reconcileFollowupLots, type FollowupRoundDeps } from "../scripts/onboarding-followup-run.ts";
 import { runProductionKitLot, readPendingBroadcastSidecar, pendingBroadcastSidecarPath } from "../scripts/onboarding-kit-transport-run.ts";
 import type { PilotKitDeps } from "../scripts/lib/onboarding-kit-pilot.ts";
-import type { OnboardingKitLot } from "../scripts/lib/onboarding-kit-transport.ts";
+import { isLotInFlight, LOT_STALE_AFTER_MS, type OnboardingKitLot } from "../scripts/lib/onboarding-kit-transport.ts";
 import { emptyStore, readStore, writeStore } from "../scripts/lib/onboarding-store.ts";
 
 const DAY = 86_400;
@@ -258,5 +258,171 @@ describe("#16168 — o broadcast criado nas sequências de apoio/formulário nã
     assert.equal(readPendingBroadcastSidecar(storePath, "followup").length, 1);
     writeFileSync(pendingBroadcastSidecarPath(storePath), JSON.stringify([{ lot_id: "apoio90-x", kind: "apoio90", broadcast_id: 9, status: "created", recorded_at: "2026-12-22T00:00:00Z" }]));
     assert.throws(() => readPendingBroadcastSidecar(storePath), /ilegível/, "etapa de apoio no registro da escada continua inválida");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Lote em voo: a releitura do início da rodada não apaga o rascunho em uso
+// ---------------------------------------------------------------------------
+
+const NOW = day(0);
+function createdLot(over: Record<string, unknown> = {}) {
+  return {
+    lot_id: "apoio90-2026-04-01-01",
+    kind: "apoio90",
+    tag_name: "onboarding-apoio90-2026-04-01-01",
+    tag_id: TAG,
+    broadcast_id: 4201,
+    recipient_subscription_ids: ["1", "2"],
+    recipient_emails: ["1@x.com", "2@x.com"],
+    status: "created",
+    created_at: new Date(NOW - 3600_000).toISOString(),
+    send_at: null,
+    last_reconciled_at: null,
+    last_error: null,
+    ...over,
+  };
+}
+
+function storeWith(lot: Record<string, unknown>): string {
+  const p = tempStore();
+  const { store } = readStore(p);
+  (store.followup!.lots as Record<string, unknown>)[lot.lot_id as string] = lot;
+  writeStore(store, p);
+  return p;
+}
+
+function reconcileDeps() {
+  const calls: string[] = [];
+  return {
+    calls,
+    deps: {
+      async getBroadcast() {
+        calls.push("get");
+        return { status: "draft", send_at: null, subscriber_filter: [{ all: [{ type: "tag", ids: [TAG] }] }] };
+      },
+      async deleteBroadcast() {
+        calls.push("delete");
+      },
+    },
+  };
+}
+
+describe("#16168 — lote em voo (gravado logo após o createBroadcast) não é relido nem apagado", () => {
+  it("isLotInFlight: created recente sim; velho, schedule_failed e outro status não", () => {
+    const at = (msAgo: number) => new Date(NOW - msAgo).toISOString();
+    assert.equal(isLotInFlight({ status: "created", last_attempt_at: at(60_000) }, NOW), true);
+    assert.equal(isLotInFlight({ status: "created", last_attempt_at: at(LOT_STALE_AFTER_MS + 1) }, NOW), false);
+    assert.equal(isLotInFlight({ status: "created", schedule_failed: true, last_attempt_at: at(60_000) }, NOW), false);
+    assert.equal(isLotInFlight({ status: "scheduled", last_attempt_at: at(60_000) }, NOW), false);
+    assert.equal(isLotInFlight({ status: "created" }, NOW), false);
+    assert.equal(isLotInFlight({ status: "created", last_attempt_at: "lixo" }, NOW), false);
+  });
+
+  it("lote recente em voo: nada é lido nem apagado, não conta como não resolvido", async () => {
+    const storePath = storeWith(createdLot({ last_attempt_at: new Date(NOW - 60_000).toISOString() }));
+    const block = readStore(storePath).store.followup!;
+    const k = reconcileDeps();
+    const r = await reconcileFollowupLots({ storePath, block, persist: true, nowMs: NOW }, k.deps);
+    assert.deepEqual(k.calls, []);
+    assert.equal(r.unresolved, 0);
+    assert.equal(r.results[0]!.reconciled, "in_flight");
+    assert.equal(lotsOf(storePath)[0]!.status, "created", "o store não mudou");
+  });
+
+  it("o mesmo lote com atividade velha é relido (rascunho que ninguém agendou é apagado)", async () => {
+    const storePath = storeWith(createdLot({ last_attempt_at: new Date(NOW - LOT_STALE_AFTER_MS - 60_000).toISOString() }));
+    const block = readStore(storePath).store.followup!;
+    const k = reconcileDeps();
+    await reconcileFollowupLots({ storePath, block, persist: true, nowMs: NOW }, k.deps);
+    assert.ok(k.calls.includes("get"));
+    assert.ok(k.calls.includes("delete"));
+  });
+
+  it("schedule_failed recente é sempre relido", async () => {
+    const storePath = storeWith(createdLot({ schedule_failed: true, last_attempt_at: new Date(NOW - 60_000).toISOString() }));
+    const block = readStore(storePath).store.followup!;
+    const k = reconcileDeps();
+    await reconcileFollowupLots({ storePath, block, persist: true, nowMs: NOW }, k.deps);
+    assert.ok(k.calls.includes("get"));
+  });
+
+  it("rodada inteira: lote em voo não vira falha, não é apagado e os destinatários não voltam como devidos (duas rodadas dentro da janela de 15 min)", async () => {
+    const storePath = storeWith(createdLot({ last_attempt_at: new Date(NOW - 60_000).toISOString() }));
+    const k = fakeKit();
+    const calls: string[] = [];
+    const d = roundDeps(k);
+    d.deleteBroadcast = async () => {
+      calls.push("delete");
+    };
+    for (const n of [0, 1]) {
+      const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: NOW + n * 10 * 60_000 }, d);
+      assert.equal(k.created(), 0, `nenhum broadcast novo`);
+      assert.equal(r.run.lots_unresolved, 0);
+      assert.equal(r.run.lots_failed, 0);
+      assert.deepEqual(calls, []);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Alerta que chega a alguém
+// ---------------------------------------------------------------------------
+
+describe("#16168 — registro não resolvido e lote sem proteção alertam o editor e falham a rodada", () => {
+  function sidecarOnlyStore(): string {
+    // lote no store já `cancelled` + registro dele: o guard não restaura.
+    const storePath = storeWith({ ...createdLot(), broadcast_id: null, status: "cancelled" });
+    writeFileSync(
+      pendingBroadcastSidecarPath(storePath, "followup"),
+      JSON.stringify([{ lot_id: "apoio90-2026-04-01-01", kind: "apoio90", broadcast_id: 4201, status: "scheduled", recorded_at: new Date(NOW).toISOString(), patch: {} }]),
+    );
+    return storePath;
+  }
+
+  it("registro não resolvido: notifyEditor urgente + exit 1 mesmo SEM ninguém devido hoje", async () => {
+    const storePath = sidecarOnlyStore();
+    const k = fakeKit();
+    const d = roundDeps(k);
+    d.listActiveSubscribers = async () => [];
+    const sent: Array<{ check: string; severity?: string; body: string }> = [];
+    d.notify = (async (f: { check: string; severity?: string; body: string }) => {
+      sent.push(f);
+    }) as unknown as FollowupRoundDeps["notify"];
+    const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: NOW }, d);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.check, "onboarding-followup-pending-broadcast");
+    assert.equal(sent[0]!.severity, "urgente");
+    assert.equal(r.run.lots_unresolved, 1);
+    assert.equal(resolveFollowupExitCode(r.run), 1);
+    assert.equal(/@/.test(sent[0]!.body), false, "sem e-mail de assinante no alerta");
+  });
+
+  it("lote só no registro (recorded) alerta P2; sem registro (unprotected) alerta P1 e conta falha", async () => {
+    const mkRound = async (breakSidecar: boolean) => {
+      const storePath = tempStore();
+      const k = fakeKit(() => {
+        writeFileSync(storePath, "{ store recusando gravação");
+        if (breakSidecar) mkdirSync(pendingBroadcastSidecarPath(storePath, "followup"));
+      });
+      const d = roundDeps(k);
+      const sent: Array<{ check: string; severity?: string; priority?: string; body: string }> = [];
+      d.notify = (async (f: { check: string; severity?: string; priority?: string; body: string }) => {
+        sent.push(f);
+      }) as unknown as FollowupRoundDeps["notify"];
+      // Com o store fora, a rodada que gravou o registro aborta no fim; a que não gravou segue.
+      const r = await runFollowupRound({ storePath, send: true, cfg, snippets, nowMs: NOW }, d).catch(() => null);
+      return { sent, r };
+    };
+    const rec = await mkRound(false);
+    assert.equal(rec.sent.length, 1, "lote só no registro também avisa o editor");
+    assert.equal(rec.sent[0]!.check, "onboarding-followup-lot-unpersisted");
+    assert.equal(rec.sent[0]!.priority, "P2");
+    const unp = await mkRound(true);
+    assert.equal(unp.sent.length, 1);
+    assert.equal(unp.sent[0]!.check, "onboarding-followup-lot-unpersisted");
+    assert.equal(unp.sent[0]!.priority, "P1");
+    assert.ok(unp.r!.run.lots_failed >= 1);
+    assert.equal(/@/.test(unp.sent[0]!.body), false);
   });
 });
