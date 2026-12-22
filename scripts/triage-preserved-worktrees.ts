@@ -500,7 +500,7 @@ const realReportIo: ReportIo = {
 export function writePreservedSectionToReport(
   reportPath: string,
   triageOutput: string | null,
-  opts: { nowIso: string; warning?: string },
+  opts: { nowIso: string; warning?: string; extra?: string },
   io: ReportIo = realReportIo,
 ): { ok: boolean; message: string } {
   try {
@@ -508,7 +508,7 @@ export function writePreservedSectionToReport(
       return { ok: false, message: `relatório ${reportPath} não existe; seção de preservados não gravada` };
     }
     const before = io.read(reportPath);
-    const after = upsertPreservedSection(before, buildPreservedSection(triageOutput, opts.nowIso, opts.warning));
+    const after = upsertPreservedSection(before, buildPreservedSection(triageOutput, opts.nowIso, opts.warning, opts.extra));
     if (after !== before) io.write(reportPath, after);
     return { ok: true, message: `seção "Worktrees preservados" gravada em ${reportPath}` };
   } catch (e) {
@@ -529,6 +529,8 @@ export function runTriageWithReport(
   deps: TriageDeps,
   reportPath: string | undefined,
   io: ReportIo = realReportIo,
+  /** #16107 — texto extra (tabela dos travados que o cleanup preservou) anexado à saída da seção. */
+  extraOutput?: string,
 ): number {
   const captured: string[] = [];
   const tee: TriageDeps = { ...deps, log: (line) => { captured.push(line); deps.log(line); } };
@@ -547,8 +549,8 @@ export function runTriageWithReport(
     const warning = code === 0 ? undefined : `triagem dos preservados falhou (exit ${code}): ${thrown ?? (captured.join(" ").trim() || "sem mensagem")}`;
     const r = writePreservedSectionToReport(
       reportPath,
-      code === 0 ? captured.join("\n") : null,
-      { nowIso: new Date(deps.nowMs).toISOString(), warning },
+      code === 0 ? [captured.join("\n"), extraOutput ?? ""].join("\n").trimEnd() : null,
+      { nowIso: new Date(deps.nowMs).toISOString(), warning, extra: extraOutput },
       io,
     );
     deps.log(r.ok ? `[triage-preserved-worktrees] ${r.message}.` : `[triage-preserved-worktrees] aviso: ${r.message}.`);
