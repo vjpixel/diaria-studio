@@ -12,6 +12,8 @@ import { parse } from "dotenv";
 import { defaultDopplerRunner, type DopplerRunner } from "./sync-env.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { LINKEDIN_PAGE_ENV } from "./lib/linkedin-page-oauth.ts";
+import { RENEWAL_RECORD_REL, renewalRecordNote } from "./lib/linkedin-page-renewal-record.ts";
 import { RENEW_COMMAND } from "./lib/linkedin-page-worker-secrets.ts";
 import { LINKEDIN_PERSONAL_ENV } from "./lib/linkedin-personal.ts";
 import { applyAlarmReconciliation, loadAlarmIssuesState, planAlarmReconciliation, saveAlarmIssuesState, type AlarmFinding } from "./lib/alarm-issues.ts";
@@ -36,7 +38,12 @@ export const RENEWAL_COMMANDS: Readonly<Record<string, string>> = {
     "(grava Doppler, .env e os secrets do Worker linkedin-cron e confere no fim; só falta aprovar o consentimento no navegador). ",
 };
 
-export function evaluateDopplerExpiries(env: Record<string, string | undefined>, now: Date): AlarmFinding[] {
+/** `pageRenewalNote` (#16242): o que o registro das renovações da página diz, citado no corpo do campo dela. */
+export function evaluateDopplerExpiries(
+  env: Record<string, string | undefined>,
+  now: Date,
+  pageRenewalNote = `Registro das renovações: \`${RENEWAL_RECORD_REL}\`. `,
+): AlarmFinding[] {
   const keys = new Set(Object.keys(env).filter((key) => /^[A-Z][A-Z0-9_]*_EXPIRES_AT$/.test(key)));
   if (env.THREADS_PERSONAL_ACCESS_TOKEN?.trim()) keys.add("THREADS_PERSONAL_TOKEN_EXPIRES_AT");
   for (const key of DEDICATED_EXPIRY_ALARM_KEYS) keys.delete(key);
@@ -53,6 +60,7 @@ export function evaluateDopplerExpiries(env: Record<string, string | undefined>,
       title: `Doppler: ${key} — ${status}`,
       body: `O campo \`${key}\` em \`diaria-studio/dev\` indica: ${status}. ` +
         (RENEWAL_COMMANDS[key] ?? "Verifique a renovação pelo procedimento OAuth da plataforma e a persistência no Doppler. ") +
+        (key === LINKEDIN_PAGE_ENV.expiresAt ? pageRenewalNote : "") +
         "O alarme consulta o vault independentemente da presença do token nesta máquina. " +
         "Nenhum valor de secret é registrado. Esta issue fecha quando o vault indicar mais de 14 dias de validade. " +
         "Este alarme não arma tasks nem renova tokens (o Threads pessoal renova pela task Diaria-Threads-Personal-Token, #10772).",
@@ -83,7 +91,8 @@ export const CLI_SPEC: CliSpec = {
 async function main(): Promise<number> {
   const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
   if (cliExit !== null) return cliExit;
-  const findings = evaluateDopplerExpiries(readDopplerExpiries(), new Date());
+  const note = renewalRecordNote(resolve(ROOT, RENEWAL_RECORD_REL));
+  const findings = evaluateDopplerExpiries(readDopplerExpiries(), new Date(), note);
   console.log(`[doppler-token-expiry-alarm] ${findings.map((f) => `${f.priority}: ${f.title}`).join(" | ") || "nada a alarmar"}`);
   const state = loadAlarmIssuesState(STATE);
   if (hasFlag(process.argv, "dry-run")) {

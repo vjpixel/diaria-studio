@@ -153,7 +153,7 @@ describe("refresh_token na troca do código: só presença e validade, nunca o v
   };
   const base = { access_token: "AT-secreto", expires_in: 5184000, scope: "w_organization_social" };
 
-  it("veio: registra presença e validade, e a mensagem sugere abrir issue sem o valor", async () => {
+  it("veio: registra presença e validade, e a mensagem aponta a #16245 sem o valor", async () => {
     const t = await exchange({ ...base, refresh_token: "RT-secreto", refresh_token_expires_in: 31536000 });
     assert.equal(t.hasRefreshToken, true);
     assert.equal(t.refreshTokenExpiresInSec, 31536000);
@@ -161,7 +161,7 @@ describe("refresh_token na troca do código: só presença e validade, nunca o v
     const msg = describeRefreshToken(t);
     assert.match(msg, /TROUXE refresh_token/);
     assert.match(msg, /365 dia/);
-    assert.match(msg, /abra uma issue/);
+    assert.match(msg, /#16245/);
     assert.ok(!msg.includes("RT-secreto"));
   });
 
