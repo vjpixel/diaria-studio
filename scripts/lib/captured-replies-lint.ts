@@ -7,6 +7,14 @@
  * puro e fica fora do filtro: aponta o que a captura gravou de errado, thread a
  * thread, para o `main()` do filtro avisar e para o gate nomear.
  *
+ * Contrato com o playbook do §0-replies (a prosa vive aqui, não no playbook):
+ *  - o subagente de captura não filtra nada: grava TODA thread da busca;
+ *  - lê em FULL_CONTENT e grava `view`; `view` ausente é `view_missing` (só o `--in` do
+ *    filtro chama o lint, edições antigas lidas por `collectPriorRespondentEmails` não);
+ *  - `snippet` é o da MENSAGEM do leitor (`message_id`), nunca o da thread nem de outra
+ *    mensagem; vem com a citação e entidades HTML, e só o texto novo dele é comparado ao corpo;
+ *  - corpo que não veio inteiro leva `body_truncated: true`.
+ *
  * O que ele NÃO faz: decidir se a thread é resposta de assinante (isso é do
  * filtro) nem tocar o arquivo.
  */

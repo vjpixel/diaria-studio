@@ -182,12 +182,12 @@ describe("CLI --annotate e --lint-only (#16110)", () => {
     const dir = mkdtempSync(join(tmpdir(), "lint-16110-"));
     const bad = join(dir, "bad.json");
     writeFileSync(bad, JSON.stringify([{ thread_id: "a", from: "L <l@e.com>", subject: "Re: x", body: "" }]));
-    const r1 = spawnSync("npx", ["tsx", script, "--in", bad, "--lint-only"], { encoding: "utf8" });
+    const r1 = spawnSync(process.execPath, ["--import", "tsx", script, "--in", bad, "--lint-only"], { encoding: "utf8" });
     assert.equal(r1.status, 1, r1.stderr);
     assert.match(r1.stdout, /body_empty/);
     const good = join(dir, "good.json");
     writeFileSync(good, JSON.stringify(fixture()));
-    const r2 = spawnSync("npx", ["tsx", script, "--in", good, "--lint-only"], { encoding: "utf8" });
+    const r2 = spawnSync(process.execPath, ["--import", "tsx", script, "--in", good, "--lint-only"], { encoding: "utf8" });
     assert.equal(r2.status, 0, r2.stderr);
   });
 
@@ -195,7 +195,7 @@ describe("CLI --annotate e --lint-only (#16110)", () => {
     const dir = mkdtempSync(join(tmpdir(), "annot-16110-"));
     const f = join(dir, "captured-replies.json");
     writeFileSync(f, JSON.stringify(fixture()));
-    const r = spawnSync("npx", ["tsx", script, "--in", f, "--annotate"], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["--import", "tsx", script, "--in", f, "--annotate"], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const after = JSON.parse(readFileSync(f, "utf8")) as CapturedReply[];
     assert.equal(after.length, 18);
