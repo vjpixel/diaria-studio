@@ -20,6 +20,9 @@
  *  5. `validUntil` é lido: passado o dia, `computeDrift` acusa `vencida`.
  *  6. O `/utms` mostra a URL que vai no painel (Apoia.se: só `utm_source`).
  *  7. Link "Aula Delegue ao Claude" do YouTube com UTM, até 17/12.
+ *  8. #15201: em 21/12 as trocas temporárias foram revertidas; as entradas
+ *     viram `aposentado` (não somem, para os cliques antigos) e os links
+ *     adicionais seguem ativos.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -176,8 +179,6 @@ describe("#15179 — superfícies externas do quiz (YouTube e Linktree)", () => 
 });
 
 const ADDITIONAL_URLS: Record<string, string> = {
-  "perfil-instagram-quiz":
-    "https://diar.ia.br/quiz/nivel-ia?utm_source=instagram&utm_medium=bio&utm_campaign=perfil-instagram-quiz",
   "perfil-facebook-quiz":
     "https://diar.ia.br/quiz/nivel-ia?utm_source=facebook&utm_medium=bio&utm_campaign=perfil-facebook-quiz",
   "perfil-threads-quiz":
@@ -197,6 +198,16 @@ const APPLIED_2026_12_09 = [
   "perfil-linktree-pixel-quiz",
   "perfil-twitter-quiz",
   "perfil-linkedin-quiz",
+];
+
+/** #15201: trocas temporárias e nunca aplicadas, aposentadas em 21/12/2026. */
+const RETIRED_IDS = [
+  "perfil-twitter-quiz",
+  "perfil-linkedin-quiz",
+  "perfil-youtube-aula",
+  "perfil-tiktok-quiz",
+  "perfil-apoiase-quiz",
+  "perfil-instagram-quiz",
 ];
 
 const SWAP_URLS: Record<string, string> = {
@@ -227,11 +238,12 @@ describe("#15179 — quiz nas bios das redes", () => {
     }
   });
 
-  it("redes de campo único: troca temporária até 17/12", () => {
+  it("redes de campo único: troca temporária até 17/12, hoje aposentada (#15201)", () => {
     assert.equal(QUIZ_BIO_SWAP_UNTIL, "2026-12-17");
     for (const [id, url] of Object.entries(SWAP_URLS)) {
       const s = findExternalUtmSurface(id);
-      assert.ok(s, `${id} ausente`);
+      assert.ok(s, `${id} ausente: aposentada não sai do inventário (cliques antigos)`);
+      assert.equal(s.status, "aposentado", id);
       assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM, id);
       assert.equal(s.campaign, id, id);
       assert.equal(s.validUntil, QUIZ_BIO_SWAP_UNTIL, id);
@@ -247,6 +259,7 @@ describe("#15179 — quiz nas bios das redes", () => {
     }
     // #15223: estas o editor decidiu nunca aplicar.
     for (const id of ["perfil-instagram-quiz", "perfil-tiktok-quiz", "perfil-apoiase-quiz"]) {
+      assert.ok(findExternalUtmSurface(id), id);
       assert.equal(findExternalUtmSurface(id)?.appliedAt, undefined, id);
     }
   });
@@ -275,27 +288,27 @@ describe("#15179 — quiz nas bios das redes", () => {
     assert.equal(EXTERNAL_UTM_SURFACES.filter((x) => x.source === s.source).length, 1);
   });
 
-  it("tabela da doc: multi-link permanentes, campo único marcado como temporário", () => {
+  it("tabela da doc: só os links adicionais ficam como ativos (#15201)", () => {
     const doc = readFileSync(resolve(ROOT, "docs/utm-superficies-externas.md"), "utf8");
     const row = (id: string) => doc.split("\n").find((l) => l.startsWith("|") && l.includes(`\`${id}\``));
-    for (const id of Object.keys(SWAP_URLS)) {
-      const line = row(id);
-      assert.ok(line, `${id} fora da tabela`);
-      assert.match(line, /até 17\/12\/2026; em 18\/12 volta ao link de assinatura/, id);
-    }
     for (const id of Object.keys(ADDITIONAL_URLS)) {
       const line = row(id);
       assert.ok(line, `${id} fora da tabela`);
       assert.doesNotMatch(line, /até 17\/12/, `${id} é permanente`);
     }
-    assert.ok(row("perfil-youtube-aula"), "perfil-youtube-aula fora da tabela");
+    const ativas = doc.slice(0, doc.indexOf("**Aposentadas"));
+    for (const id of RETIRED_IDS) {
+      assert.ok(!ativas.includes(`\`${id}\``), `${id} aposentada não pode estar na parte de ativas`);
+      assert.ok(row(id)?.includes("revertido") || row(id)?.includes("Nunca aplicada"), `${id} sem linha na tabela de aposentadas`);
+    }
   });
 });
 
 describe("#15179 — link da aula no YouTube", () => {
-  it("perfil-youtube-aula com UTM, base na aula e validade até 17/12", () => {
+  it("perfil-youtube-aula com UTM, base na aula, validade até 17/12 e aposentada", () => {
     const s = findExternalUtmSurface("perfil-youtube-aula");
     assert.ok(s);
+    assert.equal(s.status, "aposentado");
     assert.equal(s.source, "youtube");
     assert.equal(s.medium, EXTERNAL_SURFACE_MEDIUM);
     assert.equal(s.campaign, "perfil-youtube-aula");
@@ -345,14 +358,11 @@ describe("#15179 — drift `vencida` (validUntil lido)", () => {
     assert.deepEqual(f, []);
   });
 
-  it("todas as temporárias do inventário vencem em 18/12 e nenhuma antes", () => {
+  it("temporárias aposentadas (#15201) não acusam `vencida` em nenhuma data", () => {
     const before = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-17", campaignCounts: {} });
     assert.deepEqual(before.filter((x) => x.kind === "vencida"), []);
-    const after = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-18", campaignCounts: {} });
-    assert.deepEqual(
-      after.filter((x) => x.kind === "vencida").map((x) => x.key).sort(),
-      [...Object.keys(SWAP_URLS), "perfil-youtube-aula"].sort(),
-    );
+    const after = computeDrift([], {}, { externals: EXTERNAL_UTM_SURFACES, todayBrt: "2026-12-22", campaignCounts: {} });
+    assert.deepEqual(after.filter((x) => x.kind === "vencida"), []);
   });
 
   it("a tela do /utms sabe rotular `vencida`", () => {
@@ -369,5 +379,38 @@ describe("#15179 — URL mostrada no /utms é a que vai no painel", () => {
     const yt = findExternalUtmSurface("perfil-youtube");
     assert.ok(yt);
     assert.equal(buildExternalSurfaceLiveUrl(yt), buildExternalSurfaceUrl(yt));
+  });
+});
+
+describe("#15201 — reversão das trocas de bio (21/12/2026)", () => {
+  const KEPT_ACTIVE = [
+    "perfil-youtube-quiz",
+    "perfil-threads-quiz",
+    "perfil-facebook-quiz",
+    "perfil-facebook-vjpixel-quiz",
+    "perfil-linktree-pixel-quiz",
+  ];
+
+  it("nenhuma das ids revertidas reaparece como superfície ativa", () => {
+    for (const id of RETIRED_IDS) {
+      const s = findExternalUtmSurface(id);
+      assert.ok(s, `${id} some do inventário: perderia a atribuição dos cliques antigos`);
+      assert.equal(s.status, "aposentado", `${id} voltou a ativa`);
+    }
+    const ativas = EXTERNAL_UTM_SURFACES.filter((x) => x.status === "ativo").map((x) => x.id);
+    for (const id of RETIRED_IDS) assert.ok(!ativas.includes(id), id);
+  });
+
+  it("os links adicionais do quiz seguem ativos", () => {
+    for (const id of KEPT_ACTIVE) {
+      assert.equal(findExternalUtmSurface(id)?.status, "ativo", id);
+    }
+  });
+
+  it("nenhuma superfície temporária (validUntil) segue ativa", () => {
+    assert.deepEqual(
+      EXTERNAL_UTM_SURFACES.filter((x) => x.validUntil && x.status === "ativo").map((x) => x.id),
+      [],
+    );
   });
 });

@@ -2601,6 +2601,14 @@ export interface ExternalUtmSurface {
 export const QUIZ_BIO_SWAP_UNTIL = "2026-12-17";
 
 /**
+ * #15201: data em que o editor reverteu as trocas temporárias do link principal
+ * das bios (X, LinkedIn, TikTok, Apoia.se) e desistiu do quiz no Instagram.
+ * Decisão de 20/12/2026, executada no painel em 21/12/2026. Os links ADICIONAIS
+ * do quiz (YouTube, Threads, Facebook, Linktree) ficam ativos.
+ */
+export const REVERSAO_QUIZ_BIO_EM = "2026-12-21";
+
+/**
  * #15179: superfície do quiz de nível numa bio de rede social (decisões do
  * editor de 10/12/2026 na issue). Dois modos:
  *
@@ -2625,24 +2633,42 @@ function quizBioSurface(o: {
   driftKey?: "campaign" | "source";
   /** Data (YYYY-MM-DD) em que o link foi conferido no ar. */
   appliedAt?: string;
+  /**
+   * #15201: data (YYYY-MM-DD) em que a troca foi desfeita (ou desistida) e a
+   * entrada passou a `aposentado`. A entrada NÃO sai do inventário: os cliques
+   * já feitos seguem atribuídos ao `utm_campaign` (mesma semântica de
+   * `mensal-apoiadores-brevo`).
+   */
+  aposentadoEm?: string;
 }): ExternalUtmSurface {
   // `apoiase-quiz` já traz o sufixo no source (Apoia.se só deixa passar o
   // `utm_source`); as demais ganham a variante `-quiz` no campaign. O id é o
   // próprio campaign: `perfil-{rede}-quiz` nos dois casos.
   const campaign = buildExternalSurfaceCampaign(o.source, o.source.endsWith("-quiz") ? undefined : "quiz");
   const troca = o.modo === "troca";
+  const aposentada = o.aposentadoEm !== undefined;
   return {
     id: campaign,
-    label: troca
-      ? `${o.label} — quiz de nível (temporário, até 17/12/2026)`
-      : `${o.label} — link adicional do quiz de nível`,
+    label: aposentada
+      ? `${o.label} — quiz de nível (aposentado em ${o.aposentadoEm})`
+      : troca
+        ? `${o.label} — quiz de nível (temporário, até 17/12/2026)`
+        : `${o.label} — link adicional do quiz de nível`,
     source: o.source,
     medium: EXTERNAL_SURFACE_MEDIUM,
     campaign,
     panelUrl: o.panelUrl,
     field: o.field,
     description:
-      (troca
+      (aposentada
+        ? `APOSENTADA em ${o.aposentadoEm} (#15201): o editor decidiu manter na bio o valor de ` +
+          `\`${o.permanentId}\` (troca revertida no painel ou nunca aplicada), e só os links ADICIONAIS ` +
+          `do quiz ficam. A entrada segue no inventário só para os cliques já feitos continuarem ` +
+          `atribuídos. `
+        : "") +
+      (aposentada
+        ? ""
+        : troca
         ? `Troca TEMPORÁRIA do link principal da bio para o quiz de nível no uso de IA ` +
           `(diar.ia.br/quiz/nivel-ia, #15179), até a aula de 17/12/2026: a rede tem um campo de link só. ` +
           `Em 18/12 a bio volta ao valor de \`${o.permanentId}\` (que segue neste inventário) e esta ` +
@@ -2652,7 +2678,7 @@ function quizBioSurface(o: {
           `continua no ar: a rede aceita mais de um link. `) +
       `Leva ao quiz, não ao cadastro da diária (\`noSignupExpected\`).` +
       (o.note ? ` ${o.note}` : ""),
-    status: "ativo",
+    status: aposentada ? "aposentado" : "ativo",
     baseUrl: QUIZ_NIVEL_IA_URL,
     noSignupExpected: true,
     ...(troca ? { validUntil: QUIZ_BIO_SWAP_UNTIL } : {}),
@@ -3123,7 +3149,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
   },
   {
     id: "perfil-youtube-aula",
-    label: "YouTube — link 'Aula Delegue ao Claude' do canal (até 17/12/2026)",
+    label: "YouTube — link 'Aula Delegue ao Claude' do canal (aposentado em 2026-12-21)",
     source: "youtube",
     medium: EXTERNAL_SURFACE_MEDIUM,
     campaign: buildExternalSurfaceCampaign("youtube", "aula"),
@@ -3133,10 +3159,11 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
       "Link adicional do canal para a inscrição da aula gratuita do Delegue ao Claude " +
       "(diar.ia.br/evento/delegueclaude), que estava sem UTM (#15179, pedido do editor de pôr UTM em tudo). " +
       "Vale até a aula de 17/12/2026 e sai do perfil em 18/12 (#15201), quando esta entrada vira " +
-      "`aposentado`. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
+      "`aposentado`. APOSENTADA em 21/12/2026 (#15201): o link da aula perdeu o UTM no painel; a entrada " +
+      "fica só para os cliques já feitos. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
       "(`noSignupExpected`). Compartilha `utm_source=youtube` com as outras superfícies do canal: a " +
       "variante `-aula` do `utm_campaign` separa. Aplicado em 09/12/2026.",
-    status: "ativo",
+    status: "aposentado",
     appliedAt: "2026-12-09",
     baseUrl: DELEGUECLAUDE_AULA_URL,
     noSignupExpected: true,
@@ -3167,6 +3194,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "Instagram — link da bio",
     panelUrl: "https://www.instagram.com/diar.ia.br",
     field: "app mobile → Editar perfil → Links → Adicionar link externo (até 5 links)",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-instagram",
   }),
   quizBioSurface({
@@ -3206,6 +3234,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "X — campo Website do perfil",
     panelUrl: "https://x.com/settings/profile",
     field: "Edit profile → Website",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-twitter",
     appliedAt: "2026-12-09",
   }),
@@ -3215,6 +3244,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "LinkedIn — CTA e site da company page",
     panelUrl: "https://www.linkedin.com/company/110742958/admin/dashboard/",
     field: "Editar página → Botão personalizado + Site",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-linkedin",
     note:
       "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
@@ -3228,6 +3258,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "TikTok — campo Site do perfil",
     panelUrl: "https://www.tiktok.com/@diar.ia.br",
     field: "app → Editar perfil → Site (só em conta Empresa)",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-tiktok",
     note: "Só se aplica com o campo Site disponível (conta Empresa, pendente desde 02/11/2026).",
   }),
@@ -3237,6 +3268,7 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     label: "Apoia.se — site da campanha",
     panelUrl: "https://apoia.se/diaria",
     field: "Editar campanha → Identificação → Redes sociais → 1º campo",
+    aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-apoiase",
     driftKey: "source",
     note:

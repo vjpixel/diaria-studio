@@ -47,55 +47,39 @@ utm_source={plataforma nua}   utm_medium=bio   utm_campaign=perfil-{source}[-{va
 | Linktree pessoal (`linktr.ee/vjpixel`) | linktr.ee/admin → Links → URL de cada botão | `perfil-linktree-pixel` (2 botões: `/assinar` e `/produto/conteudo-autentico`) | 261113 (editor) |
 | YouTube — link do quiz de nível | Studio → Personalização → Perfil → Links → Adicionar link | `perfil-youtube-quiz` (base `/quiz/nivel-ia`) | 261209 |
 | Linktree pessoal — botão do quiz de nível | linktr.ee/admin → Links → Adicionar | `perfil-linktree-pixel-quiz` (base `/quiz/nivel-ia`) | 261209 |
-| Instagram — quiz de nível (link adicional, permanente; o de assinatura continua) | **app mobile** → Editar perfil → Links → Adicionar link externo | `perfil-instagram-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
 | Facebook — quiz de nível (link adicional, permanente; o de assinatura continua) | Trocar identidade → Página → Sobre → Links → Adicionar site | `perfil-facebook-quiz` (base `/quiz/nivel-ia`) | 261209 |
 | Facebook — perfil pessoal do editor (VJ pixel), quiz de nível (link adicional, permanente) | Perfil pessoal → Editar detalhes → Links | `perfil-facebook-vjpixel-quiz` (`utm_source=facebook-vjpixel`, base `/quiz/nivel-ia`) | 261209 |
 | Threads — quiz de nível (link adicional, permanente; o de assinatura continua) | Edit profile → Links → Add link | `perfil-threads-quiz` (base `/quiz/nivel-ia`) | 261209 |
-| X — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Edit profile → Website | `perfil-twitter-quiz` (base `/quiz/nivel-ia`) | 261209 |
-| LinkedIn — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Editar página → Botão + Site | `perfil-linkedin-quiz` (base `/quiz/nivel-ia`; convenção `bio`, não a exceção da página) | 261209 |
-| TikTok — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | app → Editar perfil → Site (conta Empresa) | `perfil-tiktok-quiz` (base `/quiz/nivel-ia`) | pendente (#15179) |
-| YouTube — link "Aula Delegue ao Claude" (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura; sai do perfil em 18/12) | Studio → Personalização → Perfil → Links → URL do link da aula | `perfil-youtube-aula` (base `/evento/delegueclaude`) | 261209 |
-| Apoia.se — quiz de nível (temporário: até 17/12/2026; em 18/12 volta ao link de assinatura) | Editar campanha → Identificação → Redes sociais → 1º campo | `perfil-apoiase-quiz` (base `/quiz/nivel-ia`; só `utm_source=apoiase-quiz`) | pendente (#15179) |
 | LinkedIn | Editar página → Botão + Site | `company_page_cta` (exceção) | 260731 |
 
-**Links do quiz de nível (#15179).** As duas linhas do quiz apontam para
-`https://diar.ia.br/quiz/nivel-ia`, não para a home: a entrada leva `baseUrl`, e
-`buildExternalSurfaceLiveUrl(s)` (o que o `/utms` mostra) já devolve a URL certa. Valores a colar:
+**Links do quiz de nível (#15179, #15201).** Só ficam no ar os links ADICIONAIS do
+quiz, e todos apontam para `https://diar.ia.br/quiz/nivel-ia`, não para a home: a
+entrada leva `baseUrl`, e `buildExternalSurfaceLiveUrl(s)` (o que o `/utms` mostra)
+já devolve a URL certa. Valores a colar:
 
 - YouTube: `https://diar.ia.br/quiz/nivel-ia?utm_source=youtube&utm_medium=bio&utm_campaign=perfil-youtube-quiz`
 - Linktree: `https://diar.ia.br/quiz/nivel-ia?utm_source=linktree&utm_medium=bio&utm_campaign=perfil-linktree-pixel-quiz`
+- Facebook: `https://diar.ia.br/quiz/nivel-ia?utm_source=facebook&utm_medium=bio&utm_campaign=perfil-facebook-quiz`
+- Threads: `https://diar.ia.br/quiz/nivel-ia?utm_source=threads&utm_medium=bio&utm_campaign=perfil-threads-quiz`
+- Facebook, perfil pessoal do editor: `https://diar.ia.br/quiz/nivel-ia?utm_source=facebook-vjpixel&utm_medium=bio&utm_campaign=perfil-facebook-vjpixel-quiz`
 
-**Quiz nas bios das redes (#15179, decisões do editor de 10/12/2026).** Regra:
-"sempre que for possível deixar mais de um link, pode deixar".
+Regra do editor (10/12/2026): "sempre que for possível deixar mais de um link,
+pode deixar". O link de assinatura (`perfil-{rede}`) continua no ar ao lado.
 
-- **Redes que aceitam vários links** (Instagram, até 5 na bio; Threads; Facebook,
-  vários sites na página): o quiz entra como link ADICIONAL e permanente, ao lado
-  do link de assinatura (`perfil-{rede}`), que continua no ar.
+**Aposentadas (revertido em 21/12/2026, #15201).** Decisão do editor de 20/12: o
+link PRINCIPAL das bios de campo único volta para a assinatura, e o Instagram
+não ganha o quiz. As entradas seguem no registry com `status:
+"aposentado"` (só os cliques já feitos continuam atribuídos; não emitem tráfego
+novo), e saem da tabela de ativas acima:
 
-  - Instagram: `https://diar.ia.br/quiz/nivel-ia?utm_source=instagram&utm_medium=bio&utm_campaign=perfil-instagram-quiz`
-  - Facebook: `https://diar.ia.br/quiz/nivel-ia?utm_source=facebook&utm_medium=bio&utm_campaign=perfil-facebook-quiz`
-  - Threads: `https://diar.ia.br/quiz/nivel-ia?utm_source=threads&utm_medium=bio&utm_campaign=perfil-threads-quiz`
-  - Facebook, perfil pessoal do editor: `https://diar.ia.br/quiz/nivel-ia?utm_source=facebook-vjpixel&utm_medium=bio&utm_campaign=perfil-facebook-vjpixel-quiz`
-
-- **Redes de campo único** (X, TikTok, LinkedIn da página, Apoia.se): até a aula
-  de 17/12/2026 o link PRINCIPAL aponta para o quiz (`validUntil: "2026-12-17"`).
-  A superfície permanente da rede segue no inventário, intacta, e é o valor que
-  volta em 18/12 (#15201): recolocar o link de assinatura e passar as entradas
-  temporárias para `aposentado`. Se esquecer, o `/utms` acusa drift `vencida` a
-  partir de 18/12.
-
-  - X: `https://diar.ia.br/quiz/nivel-ia?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter-quiz`
-  - LinkedIn (botão e Site): `https://diar.ia.br/quiz/nivel-ia?utm_source=linkedin&utm_medium=bio&utm_campaign=perfil-linkedin-quiz`
-  - TikTok: `https://diar.ia.br/quiz/nivel-ia?utm_source=tiktok&utm_medium=bio&utm_campaign=perfil-tiktok-quiz`
-  - Apoia.se: `https://diar.ia.br/quiz/nivel-ia?utm_source=apoiase-quiz` (a plataforma trunca no `&`; source exclusivo, drift por `source`)
-
-**Link "Aula Delegue ao Claude" do YouTube.** Estava sem UTM; passa a
-`https://diar.ia.br/evento/delegueclaude?utm_source=youtube&utm_medium=bio&utm_campaign=perfil-youtube-aula`
-(`perfil-youtube-aula`, até 17/12/2026, sai do perfil em 18/12 junto com a #15201).
-
-O LinkedIn da troca segue a convenção `bio`: a exceção `company_page_cta` da
-superfície permanente existe para preservar uma série histórica, e esta nasce
-agora.
+| Superfície aposentada | Situação |
+| --- | --- |
+| `perfil-twitter-quiz` | Campo Website do X voltou para `diar.ia.br/?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter` (revertido em 21/12/2026) |
+| `perfil-linkedin-quiz` | Botão da company page já tinha voltado em 12/12; Site revertido em 21/12/2026 |
+| `perfil-youtube-aula` | Link da aula "Delegue ao Claude" perdeu o UTM no Studio (revertido em 21/12/2026) |
+| `perfil-tiktok-quiz` | Nunca aplicada (campo Site pendente em conta Empresa) |
+| `perfil-apoiase-quiz` | Nunca aplicada |
+| `perfil-instagram-quiz` | Nunca aplicada; fora dos links adicionais mantidos pela decisão de 20/12 |
 
 O quiz não leva ao cadastro da diária (`noSignupExpected`), então o `/utms` não
 acusa `sem_conversao` nelas depois de aplicadas. **Como validar depois de
