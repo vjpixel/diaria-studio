@@ -580,7 +580,7 @@ describe("#15950 resíduo — voto do tema na página", () => {
   });
 });
 
-describe("#15950 resíduo — meses da Hora Prática e da caneca na página", () => {
+describe("#15950 resíduo — meses da caneca na página", () => {
   const comDesde = async (desde: string | null, nivelEmail = NUCLEO) => {
     const f = await worker({ ballot: null });
     if (desde) f.nivel.data.set(await apoioDesdeKvKey(nivelEmail), desde);
@@ -589,16 +589,14 @@ describe("#15950 resíduo — meses da Hora Prática e da caneca na página", ()
 
   const FEV = new Date("2027-02-21T15:00:00Z");
 
-  it("Núcleo com início gravado: meses na Hora Prática e N de 6 na caneca", async () => {
+  it("Núcleo com início gravado: N de 6 na caneca, sem a data de entrada", async () => {
     const f = await comDesde("2026-12-15");
     const r = await getPage(await tokenOf(NUCLEO), f.env, FEV);
-    assert.match(r.body, /Você está no Núcleo desde 15\/12\/2026: 2 meses de Hora Prática\./);
+    assert.doesNotMatch(r.body, /Núcleo desde|15\/12\/2026|meses de Hora Prática/);
     assert.match(r.body, /2 de 6 meses\. Você completa os 6 meses em 15\/06\/2027\./);
   });
 
-  it("singular no primeiro mês e caneca fechada depois dos 6 meses", async () => {
-    const um = await getPage(await tokenOf(NUCLEO), (await comDesde("2027-01-21")).env, FEV);
-    assert.match(um.body, /1 mês de Hora Prática/);
+  it("caneca fechada depois dos 6 meses", async () => {
     const seis = await getPage(await tokenOf(NUCLEO), (await comDesde("2026-12-01")).env, new Date("2027-06-21T15:00:00Z"));
     assert.match(seis.body, /Os 6 meses fecharam em 01\/06\/2027: a caneca é sua\./);
   });
@@ -623,7 +621,7 @@ describe("#15950 resíduo — meses da Hora Prática e da caneca na página", ()
       return original(k);
     };
     const r = await getPage(await tokenOf(CONSELHO), f.env);
-    assert.doesNotMatch(r.body, /Você está no Núcleo desde/);
+    assert.doesNotMatch(r.body, /class="contagem"/);
     assert.ok(!lidas.some((k) => k.startsWith(APOIO_DESDE_KV_PREFIX)));
   });
 
@@ -637,6 +635,6 @@ describe("#15950 resíduo — meses da Hora Prática e da caneca na página", ()
     const r = await getPage(await tokenOf(NUCLEO), f.env);
     assert.equal(r.status, 200);
     assert.match(r.body, /Caneca do Núcleo/);
-    assert.doesNotMatch(r.body, /Você está no Núcleo desde/);
+    assert.doesNotMatch(r.body, /class="contagem"/);
   });
 });

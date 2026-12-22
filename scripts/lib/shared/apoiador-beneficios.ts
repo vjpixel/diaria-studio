@@ -35,6 +35,7 @@ import {
   retrospectivaUrl,
 } from "./retrospectiva-index.ts";
 import { classifyRetrospectivaPath } from "./retrospectiva-path.ts";
+import { semanalDataBr, semanalUrl, type SemanalEdicao, type SemanalProduto } from "./semanais-apoio.ts";
 
 /** Do menor para o maior. */
 export const APOIADOR_NIVEIS_ORDEM: readonly ApoioNivel[] = ["amigo", "apoiador", "mantenedor", "patrono"];
@@ -207,6 +208,15 @@ export function kindsDoNivel(nivel: ApoioNivel, kindsVisiveis: readonly ApoioEma
   return kindsVisiveis.filter((k) => APOIADOR_EMAIL_KIND_NIVEIS[k].includes(nivel));
 }
 
+/** Bônus cujo arquivo é a lista semanal lida do KV (#16298). */
+export const BENEFICIO_SEMANAL: Readonly<Partial<Record<BeneficioId, SemanalProduto>>> = {
+  stack: "atualiza-ai",
+  "claude-semanal": "claude-em-dia",
+};
+
+/** Edições por produto, lidas do índice pelo Worker; ausente = sem lista. */
+export type SemanaisIndice = Partial<Record<SemanalProduto, readonly SemanalEdicao[]>>;
+
 export interface ArquivoLink {
   rotulo: string;
   url: string;
@@ -234,9 +244,16 @@ export function manualDeBolsoRotulo(
  * o link é encaminhável; o gate de `retrospectiva.diar.ia.br` aceita os dois).
  * O arquivo da Retrospectiva é a lista de mensais publicados
  * (`RETROSPECTIVAS_PUBLICADAS`, sem as de cadastro grátis); o do Manual de Bolso
- * é `MANUAL_DE_BOLSO_PUBLICADOS`.
+ * é `MANUAL_DE_BOLSO_PUBLICADOS`; o dos semanais vem em `semanais` (#16298).
  */
-export function arquivoDoBeneficio(id: BeneficioId, token: string): ArquivoLink[] {
+export function arquivoDoBeneficio(id: BeneficioId, token: string, semanais: SemanaisIndice = {}): ArquivoLink[] {
+  const semanal = BENEFICIO_SEMANAL[id];
+  if (semanal) {
+    return (semanais[semanal] ?? []).map((e) => ({
+      rotulo: `${e.titulo} (${semanalDataBr(e.data)})`,
+      url: comToken(semanalUrl(semanal, e.data), token),
+    }));
+  }
   if (id === "retrospectiva") {
     return RETROSPECTIVAS_PUBLICADAS.filter((p) => classifyRetrospectivaPath(p)?.kind === "mensal").flatMap((p) => {
       const rotulo = retrospectivaLabel(p);

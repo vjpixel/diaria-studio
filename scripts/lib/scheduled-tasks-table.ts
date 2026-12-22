@@ -82,7 +82,11 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
     name: "Diaria-Artigos-Apoio-Kv-Sync",
     failover: "catchup",
     description: "sync diario do KV ARTIGOS_APOIO_NIVEL (gate dos Artigos Especiais) a partir do CRM apoia.se",
-    steps: [{ key: "sync", script: "scripts/sync-artigos-apoio-kv.ts" }],
+    steps: [
+      { key: "sync", script: "scripts/sync-artigos-apoio-kv.ts" },
+      // #16298: páginas do Atualiza AI (sai sáb 12:00) e do Claude em Dia (dom 08:00).
+      { key: "semanais", script: "scripts/sync-semanais-apoio.ts", args: ["--push"] },
+    ],
     logPath: "apoia-se/.artigos-kv-sync.log",
     // #9300: sem agendamento o KV ficou com a carga inicial (4 chaves para 22
     // apoiadores R$10+) e o gate recusava quase todo mundo. 10:17 — meia hora
