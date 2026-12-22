@@ -64,7 +64,9 @@
 // cobertos nos próprios testes), só a integração específica deste hook.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -247,14 +249,60 @@ function loadCredentials(repoRoot) {
   }
 }
 
+// #16199 — cache LOCAL do access token (#16190). Desde a #16195 o
+// `google-auth.ts` não grava mais `access_token`/`expiry_ms` em
+// `data/.credentials.json`: o token vive em `~/.cache/diaria/`. Sem ler esse
+// cache, este hook renovaria o token a cada aviso (até 4 s a mais num orçamento
+// de 10 s). A lógica abaixo é DUPLICADA de `scripts/lib/google-auth.ts`
+// (self-contained, ver topo) e a paridade é travada por
+// `test/notify-continuo-token-cache-16199.test.ts`. O hook só LÊ o cache.
+const TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_GOOGLE_TOKEN_CACHE_PATH";
+const TOKEN_EXPIRY_MARGIN_MS = 90_000;
+
+/** Duplicado de `credentialsFingerprint`, `google-auth.ts`. */
+export function credentialsFingerprintInline(creds) {
+  return createHash("sha256")
+    .update(JSON.stringify([creds.client_id, creds.refresh_token, creds.scope ?? ""]))
+    .digest("hex");
+}
+
+/** Duplicado de `tokenCachePath`, `google-auth.ts` (mesma ordem de override). */
+export function tokenCachePathInline() {
+  const direct = process.env[TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV];
+  if (direct) return direct;
+  const credsOverride = process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV];
+  if (credsOverride) return `${credsOverride}.token-cache.json`;
+  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return join(base, "diaria", "google-access-token.json");
+}
+
+/** Mesma validação de `readTokenCache`, `google-auth.ts`: versão 1, impressão
+ * digital, tipos, margem de 90 s. Qualquer falha: `null`, nunca lança. */
+export function readLocalTokenCache(creds, nowMs = Date.now()) {
+  try {
+    const raw = JSON.parse(readFileSync(tokenCachePathInline(), "utf8"));
+    if (!raw || typeof raw !== "object") return null;
+    if (raw.v !== 1 || raw.fingerprint !== credentialsFingerprintInline(creds)) return null;
+    if (typeof raw.access_token !== "string" || !raw.access_token) return null;
+    if (typeof raw.expiry_ms !== "number" || !Number.isFinite(raw.expiry_ms)) return null;
+    if (nowMs > raw.expiry_ms - TOKEN_EXPIRY_MARGIN_MS) return null;
+    return raw.access_token;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Garante um `access_token` válido — reusa o já salvo se não estiver perto
- * de expirar (mesmo threshold de 90s de `google-auth.ts`), só faz o fetch de
- * refresh quando necessário (menos I/O no orçamento apertado deste hook).
+ * Garante um `access_token` válido. Ordem (#16199, a mesma de
+ * `getAccessToken`, `google-auth.ts`): cache local, depois o token legado ainda
+ * válido no arquivo compartilhado (mesmo threshold de 90s), e só então o fetch
+ * de refresh (menos I/O no orçamento apertado deste hook).
  * Retorna `null` em qualquer falha (nunca lança).
  */
 export async function ensureAccessToken(creds, fetchFn = fetch, nowMs = Date.now()) {
-  if (nowMs <= (creds.expiry_ms ?? 0) - 90_000) return creds.access_token;
+  const cached = readLocalTokenCache(creds, nowMs);
+  if (cached) return cached;
+  if (creds.access_token && nowMs <= (creds.expiry_ms ?? 0) - TOKEN_EXPIRY_MARGIN_MS) return creds.access_token;
   try {
     const res = await fetchFn(GMAIL_TOKEN_URL, {
       method: "POST",

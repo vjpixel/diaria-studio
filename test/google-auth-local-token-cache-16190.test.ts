@@ -74,7 +74,13 @@ beforeEach(() => {
   process.env[TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV] = cachePath;
   realFetch = globalThis.fetch;
   calls = 0;
-  nextBody = { access_token: "fresh-at", expires_in: 3600 };
+  // Formato da resposta de renovação (grant_type=refresh_token): fonte oficial,
+  // https://developers.google.com/identity/protocols/oauth2/web-server (seção
+  // "Refresh an access token"; conferida em 22/12/2026, #15868, #16199). O
+  // exemplo oficial traz `access_token`, `expires_in` (segundos), `scope` e
+  // `token_type`, sem `refresh_token`. A doc não diz se um refresh token novo
+  // pode vir; os testes de rotação abaixo o incluem como caso defensivo do código.
+  nextBody = { access_token: "fresh-at", expires_in: 3600, token_type: "Bearer" };
   globalThis.fetch = (async () => {
     calls += 1;
     return new Response(JSON.stringify(nextBody), { status: 200 });
