@@ -125,6 +125,7 @@ describe("runEvaluation — instrumentação da janela de duplicidade (#6705)", 
     try {
       const contacts = [contact("kit-ativo@b.com", { beehiiv_subscription_id: "kit:123" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -162,6 +163,7 @@ describe("runEvaluation — instrumentação da janela de duplicidade (#6705)", 
     try {
       const contacts = [contact("kit-dry@b.com", { beehiiv_subscription_id: "kit:456" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: false,
@@ -192,6 +194,7 @@ describe("runEvaluation — instrumentação da janela de duplicidade (#6705)", 
     try {
       const contacts = [contact("kit-pendente@b.com", { beehiiv_subscription_id: "kit:789" })];
       await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -221,6 +224,7 @@ describe("runEvaluation — instrumentação da janela de duplicidade (#6705)", 
     try {
       const contacts = [contact("kit-sem-callback@b.com", { beehiiv_subscription_id: "kit:999" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -252,6 +256,7 @@ describe("runEvaluation — instrumentação da janela de duplicidade (#6705)", 
     try {
       const contacts = [contact("kit-log-falha@b.com", { beehiiv_subscription_id: "kit:111" })];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

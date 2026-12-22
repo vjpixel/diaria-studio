@@ -18,8 +18,12 @@
  *    da URL): título EN + summary PT passa quando há nome próprio/número comum;
  *  - summary multi-matéria (>= 3 trechos separados por " · ") é suspeito: só
  *    passa se o PRIMEIRO trecho casar sozinho;
- *  - pouca evidência (título ou summary com poucos tokens) => ok (não acusa).
+ *  - pouca evidência (título ou summary com poucos tokens) => ok (não acusa);
+ *  - #16254: em domínio oficial, o nome da empresa dona do host no summary é
+ *    evidência (título EN + descrição PT). Em veículo de imprensa, não.
  */
+
+import { officialCompanyNames } from "./official-domains.ts";
 
 export interface SummaryMatchInput {
   title?: string | null;
@@ -161,7 +165,24 @@ function matchText(
   return { ok: sharedNoHost.length >= 2 || sharedEntities.length >= 1, shared: all, enough: true };
 }
 
+/** Nomes da empresa dona do host (só domínio oficial) citados no texto (#16254). */
+function officialMentions(url: string, text: string): string[] {
+  return officialCompanyNames(url).filter((name) => {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // case-sensitive: "Meta" (empresa) não é "meta" (objetivo)
+    return new RegExp("(?<![\\p{L}\\p{N}])" + esc + "(?![\\p{L}\\p{N}])", "u").test(text);
+  });
+}
+
 export function summaryMatchesArticle(input: SummaryMatchInput): SummaryMatchResult {
+  const lexical = lexicalMatch(input);
+  if (lexical.reason !== "no-overlap") return lexical;
+  const company = officialMentions((input.url ?? "").trim(), input.summary ?? "");
+  return company.length ? { ok: true, reason: "ok", shared: company } : lexical;
+}
+
+/** Comparação só entre summary e título/slug, sem a evidência de domínio oficial. */
+function lexicalMatch(input: SummaryMatchInput): SummaryMatchResult {
   const summary = (input.summary ?? "").trim();
   const title = (input.title ?? "").trim();
   const url = (input.url ?? "").trim();
@@ -206,7 +227,10 @@ export function shouldDiscardSummary(
   article: SummaryMatchInput,
   batch: SummaryMatchInput[] = [],
 ): DiscardDecision {
-  const own = summaryMatchesArticle(article);
+  // #16254: a menção à empresa do host só silencia o aviso do lint. O descarte
+  // usa a comparação estrita, para seguir vendo a troca de resumo entre dois
+  // artigos da mesma empresa.
+  const own = lexicalMatch(article);
   if (own.ok) return { discard: false };
   if (own.reason === "multi-story-digest") return { discard: true, reason: "multi-story-digest" };
   const summary = (article.summary ?? "").trim();

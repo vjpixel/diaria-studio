@@ -11,6 +11,7 @@
  * domínio, os dois approved mudam juntos, o log fica para o gate 4, e o item
  * enviado pelo editor nunca é descartado.
  */
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,7 @@ const AP_NEG = "https://apnews.com/article/d5b36b40e9086d99e62387ff016e37dc";
 const LONG = "Resumo longo o bastante para contar como fonte lida pelo Stage 1, com mais de sessenta caracteres.";
 
 function art(url: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { url, title: `título ${url}`, summary: LONG, verify_verdict: "accessible", ...extra };
+  return { url, title: `t${createHash("sha1").update(url).digest("hex")}`, summary: LONG, verify_verdict: "accessible", ...extra };
 }
 function hl(rank: number, url: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { rank, score: 90 - rank, bucket: "radar", url, article: art(url, extra) };

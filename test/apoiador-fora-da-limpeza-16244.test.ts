@@ -220,7 +220,7 @@ describe("sync-kit-frio — frio é desativação por inatividade (#16244)", () 
 it("os CLIs passam a proteção de apoio (#16244)", () => {
   for (const [file, re] of [
     ["scripts/evaluate-brevo-diaria.ts", /\n\s+apoiadores, \/\/ #16244\n/],
-    ["scripts/sync-kit-frio.ts", /apoiadores: \(\) => loadApoiadoresAtivos\(ROOT\)/],
+    ["scripts/sync-kit-frio.ts", /const a = loadApoiadoresAtivos\(ROOT\); \/\/ #16244/],
     ["scripts/sync-kit-sem-abertura-to-brevo.ts", /apoiadores: \(\) => loadApoiadoresAtivos\(ROOT\)/],
   ] as const) {
     assert.match(readFileSync(resolve(ROOT, file), "utf8"), re, file);

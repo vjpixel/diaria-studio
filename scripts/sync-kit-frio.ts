@@ -69,8 +69,9 @@ import {
   avisoApoiosIndisponiveis,
   loadApoiadoresAtivos,
   motivoProtecaoApoio,
-  type ApoiadoresAtivos,
+  type ProtecaoApoio,
 } from "./lib/apoiador-ativo.ts"; // #16244
+import { reconciliarAlarmeApoios } from "./lib/apoios-indisponiveis-alarm.ts"; // #16268
 import type { DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts";
 import type { BroadcastEngagement, DiariaBroadcastRecord } from "./lib/kit-sem-abertura.ts";
 import { createRequestPacer } from "./kit-provider-split.ts";
@@ -135,7 +136,7 @@ export interface KitFrioPlatformConfig {
 
 export interface KitFrioDeps {
   /** #16244 — apoiadores que o frio/suprimido não alcança (produção sempre passa). */
-  apoiadores?: () => ApoiadoresAtivos;
+  apoiadores: () => ProtecaoApoio;
   nowMs: number;
   log: (msg: string) => void;
   readDiariaRegistry: () => DiariaBroadcastRecord[];
@@ -301,15 +302,15 @@ export async function runKitFrioSync(
   };
   const skipped: Record<string, number> = {};
   let keptFrio = 0;
-  const apoiadores = deps.apoiadores?.();
-  if (apoiadores && !apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
+  const apoiadores = deps.apoiadores();
+  if (apoiadores !== "sem-protecao" && !apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
   for (const c of actives) {
     const d = decideKitFrio(c, { nowMs: deps.nowMs, lastSignal, silentStreaks, diariaRecords: diaria, diariaDeliveries, seedEmails });
     if (d.action === "skip") skipped[d.reason] = (skipped[d.reason] ?? 0) + 1;
     else if (d.action === "keep_frio") keptFrio++;
     else {
       // #16244 — tudo que tira da diária ou da semanal; a volta (`remove_frio`) segue.
-      const protecao = d.action !== "remove_frio" && apoiadores ? motivoProtecaoApoio(apoiadores, c.email) : null;
+      const protecao = d.action !== "remove_frio" ? motivoProtecaoApoio(apoiadores, c.email) : null;
       if (protecao) skipped[protecao] = (skipped[protecao] ?? 0) + 1;
       else plan[d.action].push(c);
     }
@@ -589,7 +590,11 @@ async function main(): Promise<void> {
   const result = await runKitFrioSync(cfg, { push }, {
     nowMs: Date.now(),
     log,
-    apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
+    apoiadores: () => {
+      const a = loadApoiadoresAtivos(ROOT); // #16244
+      if (push) reconciliarAlarmeApoios(a, { rootDir: ROOT, log }); // #16268
+      return a;
+    },
     readDiariaRegistry: () => readDiariaBroadcastRegistry(resolve(ROOT, editionsRoot())),
     readSemanalRegistry: () => readSemanalFrioRegistry(resolve(ROOT, editionsRoot())),
     listKitActive: () => listKitActiveCandidates(log, pace),

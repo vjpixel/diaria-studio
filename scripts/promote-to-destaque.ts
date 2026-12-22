@@ -72,6 +72,7 @@ import {
   updateIntentionalErrorProseJson,
   remapErroIntencionalNarrativeInMd,
   reindexCarouselSourceHashes,
+  reindexCardTitleStamp,
   reorderFactCheckSources,
   reorderCropReviewJson,
   invalidatePublicImagesForReorder,
@@ -442,6 +443,8 @@ export function promoteToDestaque(
   //    O recarimbo é um next_step, só depois do splice social.
   const carousel = reindexCarouselSourceHashes(editionDir, newOrder, dryRun);
   if (carousel) rewritten.push(carousel.path);
+  const cardStamp = reindexCardTitleStamp(editionDir, newOrder, dryRun); // #16260
+  if (cardStamp) rewritten.push(cardStamp);
 
   // 5b. Selo do humanizador (#9679): a renumeração dos headers não muda texto.
   //     Re-selar aqui (só se o selo batia antes) faz o check pós-splice apontar

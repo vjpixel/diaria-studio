@@ -105,6 +105,7 @@ function installFetch(k: FakeKit) {
 async function run(c: BrevoDiariaContact | BrevoDiariaContact[], opts: { push?: boolean; kitDoiFormId?: string; log?: (m: string) => void } = {}) {
   const contacts = Array.isArray(c) ? c : [c];
   return runEvaluation({
+    apoiadores: "sem-protecao",
     contacts,
     store: { contacts },
     push: opts.push ?? true,

@@ -57,6 +57,7 @@ function deps(opts: {
   alarms: { reasons: string[]; broadcastId?: number }[];
 }): KitFrioDeps {
   return {
+    apoiadores: () => "sem-protecao",
     nowMs: NOW,
     log: () => {},
     readDiariaRegistry: () => [],

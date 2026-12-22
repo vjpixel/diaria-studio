@@ -42,6 +42,9 @@ import {
   type RenameFileDeps,
 } from "../scripts/reorder-destaques.ts";
 import { hashFromApprovedFile } from "../scripts/lib/social-source-hash.ts";
+import { hashCardTitle, readCardTitleHashes, writeCardTitleHash } from "../scripts/lib/card-title-stamp.ts";
+import { checkCardTitleStale } from "../scripts/lib/invariant-checks/stage-4/imagens.ts";
+import { computeCarouselTitleFontSize } from "../scripts/lib/weekly-carousel-font-size.ts";
 import { syncExtraSources } from "../scripts/lib/fact-check-extra-sources.ts";
 import { checkIntentionalError } from "../scripts/lib/lint-checks/intentional-error.ts";
 import type { IntentionalErrorJson } from "../scripts/lib/intentional-errors.ts";
@@ -2565,5 +2568,36 @@ describe("orchestrator-stage-4.md / diaria-4-revisao SKILL.md citam reorder-dest
     const skillPath = join(projectRoot, ".claude/skills/diaria-4-revisao/SKILL.md");
     const content = readFileSync(skillPath, "utf8");
     assert.match(content, /reorder-destaques\.ts/);
+  });
+});
+
+describe("reorder-destaques CLI (#16260): .card-title-hash.json", () => {
+  it("reorder 3,2,1 com carimbos válidos não gera card-title-stale", () => {
+    const dir = makeEditionDirFixture();
+    try {
+      const titles = ["Primeiro título do dia", "Segundo título do dia", "Terceiro título do dia"];
+      writeFileSync(
+        join(dir, "02-reviewed.md"),
+        buildReviewedMdFixture({
+          d1Title: titles[0], d1Body: "Corpo um.",
+          d2Title: titles[1], d2Body: "Corpo dois.",
+          d3Title: titles[2], d3Body: "Corpo três.",
+        }),
+        "utf8",
+      );
+      const size = computeCarouselTitleFontSize(titles);
+      titles.forEach((title, i) => {
+        writeFileSync(join(dir, `04-d${i + 1}-4x5.jpg`), `card ${i + 1}`);
+        writeCardTitleHash(dir, `d${i + 1}`, title, size);
+      });
+      assert.deepEqual(checkCardTitleStale(dir), []);
+
+      const result = runReorderCli(["--edition", "999999", "--edition-dir", dir, "--new-order", "3,2,1"]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(checkCardTitleStale(dir), []);
+      assert.equal(readCardTitleHashes(dir).d1, hashCardTitle(titles[2]));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
