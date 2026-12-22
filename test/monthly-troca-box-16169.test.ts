@@ -20,6 +20,7 @@ import { join, resolve } from "node:path";
 import { extractProdutoBoxText, PRODUTO_BOX_RECORD } from "../scripts/lib/mensal/monthly-produto-box.ts";
 import { previousHtmlRegressions } from "../scripts/lib/mensal/monthly-preview-strict.ts";
 import { eiaEditionFromYymm } from "../scripts/lib/mensal/monthly-render.ts";
+import { parseMonthlyCycleArg } from "../scripts/lib/mensal/monthly-paths.ts";
 import { previewFlagsProblem, runMonthlyPreview, type PreviewDeps } from "../scripts/monthly-preview-cloudflare.ts";
 import { realRenderPreview, refreshStaleProdutoBox } from "../scripts/monthly-produto-box.ts";
 
@@ -354,6 +355,129 @@ describe("#16164: o render real tem limite de tempo", () => {
     assert.equal(res.status, "failed");
     assert.match(res.message ?? "", /DESFEITA.*nao terminou em 1s e foi encerrado/);
     assert.equal(readFileSync(join(dir, "draft.md"), "utf8"), OLD);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("#16169 revisão: o box a descontar é o do HTML no ar, não o do draft", () => {
+  const IMG_BOX = KV("box-aula.jpg");
+  const AULA = `<!--\nexpires: 2026-12-17\n-->\n\nAula gratuita de 17/12 ![capa](${IMG_BOX})\n\n[Quero a aula](https://diar.ia.br/aula?utm_source=diaria)\n`;
+  const NEWS65 = `<!--\nexpires: 2026-12-31\ncupom: NEWS65\n-->\n\n**DIVULGAÇÃO**\n\nUm assistente que escreve seus posts\n\n→ [Quero montar meu assistente](https://pay.hotmart.com/U107768057V?off=lhwtb1jf&offDiscount=NEWS65)\n`;
+  const CONFIG = { monthly_produto_box: { snippet: "news65.md", schedule: [{ snippet: "aula.md", until: "2026-12-17" }], utm_source: "clarice" } };
+  const OLD_DRAFT = `**DESTAQUE 1 | A**\n\nT1.\n\n---\n\n**DESTAQUE 2 | B**\n\nT2.\n\n---\n\n**DIVULGAÇÃO**\n\nAula gratuita de 17/12 ![capa](${IMG_BOX})\n\n→ [Quero a aula](https://diar.ia.br/aula?utm_source=clarice)\n\n---\n\n**DESTAQUE 3 | C**\n\nT3.\n`;
+  const LIVE_HTML = `<html><img src="${KV("04-d1-2x1.jpg")}"><a href="${IMG_BOX}">capa</a></html>`;
+  const EDIT = "\n\nParagrafo novo que o editor escreveu.\n";
+  const DEPS: PreviewDeps = {
+    uploadEia: async () => ({}),
+    uploadDestaques: async () => ({ 1: KV("04-d1-2x1.jpg") }),
+    uploadLivros: async () => undefined,
+    fetchPrevResultLine: async () => null,
+    relink: (html) => ({ html, relinked: 0, servico: 0, naoMapeado: 0, campaign: "c", log: [], skipped: [], beehiivNormalizados: 0, pollNormalizados: 0, ctaSuffixRemovidos: 0, ambiguous: [] }),
+  };
+
+  function setup(opts: { snippets?: boolean } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "prevbox-16169-"));
+    const dir = join(root, "data", "monthly", CYCLE);
+    mkdirSync(join(dir, "_internal"), { recursive: true });
+    mkdirSync(join(root, "data", "snippets"), { recursive: true });
+    if (opts.snippets !== false) writeFileSync(join(root, "data", "snippets", "aula.md"), AULA);
+    writeFileSync(join(root, "data", "snippets", "news65.md"), NEWS65);
+    writeFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), JSON.stringify({ snippet: "aula.md", expires: "2026-12-17" }));
+    writeFileSync(join(dir, "draft.md"), OLD_DRAFT);
+    writeFileSync(join(dir, "_internal", "cloudflare-preview.html"), LIVE_HTML);
+    writeFileSync(join(root, "platform.config.json"), JSON.stringify(CONFIG));
+    return { root, dir };
+  }
+  const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const orig = console.error;
+    console.error = () => {};
+    try {
+      return await fn();
+    } finally {
+      console.error = orig;
+    }
+  };
+
+  it("tentativa 1 falha com o editor salvando o draft já com o box novo; a 2 (preview estrito real) termina refreshed", async () => {
+    const { root, dir } = setup();
+    const r1 = refreshStaleProdutoBox(CYCLE, "2026-12-19", {
+      rootDir: root,
+      renderPreview: () => {
+        writeFileSync(join(dir, "draft.md"), readFileSync(join(dir, "draft.md"), "utf8") + EDIT);
+        return { ok: false, detail: "exit 1: x" };
+      },
+    });
+    assert.equal(r1.status, "failed");
+    assert.match(readFileSync(join(dir, "draft.md"), "utf8"), /NEWS65/, "draft preservado já tem o box novo");
+
+    let captured: string | null | undefined;
+    const r2 = refreshStaleProdutoBox(CYCLE, "2026-12-19", {
+      rootDir: root,
+      renderPreview: (_c, ctx) => {
+        captured = ctx?.previousBox;
+        return { ok: true, detail: "ok" };
+      },
+    });
+    assert.equal(r2.status, "refreshed");
+    assert.match(captured ?? "", /Aula gratuita de 17\/12/, "desconta o box do HTML no ar (snippet do registro), não o do draft");
+    assert.doesNotMatch(captured ?? "", /assistente/);
+    assert.match(readFileSync(join(dir, "draft.md"), "utf8"), /Paragrafo novo que o editor escreveu/);
+
+    // o preview estrito real, com o box informado, aceita a troca contra o HTML antigo no ar
+    const real = await quiet(() => runMonthlyPreview({ cycle: CYCLE, monthlyDir: dir, root, dryRun: false, strict: true, previousBox: captured, deps: DEPS }));
+    assert.deepEqual(real.problems, []);
+    assert.equal(real.ok, true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("draft com os dois boxes: usa só o snippet antigo (não soma as fontes)", () => {
+    const { root, dir } = setup();
+    writeFileSync(join(dir, "draft.md"), OLD_DRAFT.replace("---\n\n**DESTAQUE 3", `---\n\n**DIVULGAÇÃO**\n\nUm assistente que escreve seus posts\n\n→ [Quero montar meu assistente](https://pay.hotmart.com/U107768057V?off=lhwtb1jf&offDiscount=NEWS65)\n\n---\n\n**DESTAQUE 3`));
+    let captured: string | null | undefined;
+    refreshStaleProdutoBox(CYCLE, "2026-12-19", { rootDir: root, renderPreview: (_c, ctx) => ((captured = ctx?.previousBox), { ok: true, detail: "ok" }) });
+    assert.match(captured ?? "", /Aula gratuita/);
+    assert.equal((captured ?? "").split(IMG_BOX).length - 1, 1, "a imagem do box antigo conta uma vez só");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("draft com o box antigo (caso normal): usa o box do draft; sem box no slot, cai no snippet antigo", () => {
+    const a = setup();
+    let c1: string | null | undefined;
+    refreshStaleProdutoBox(CYCLE, "2026-12-19", { rootDir: a.root, renderPreview: (_c, ctx) => ((c1 = ctx?.previousBox), { ok: true, detail: "ok" }) });
+    assert.match(c1 ?? "", /Aula gratuita/);
+    rmSync(a.root, { recursive: true, force: true });
+    const b = setup();
+    writeFileSync(join(b.dir, "draft.md"), OLD_DRAFT.replace(/\*\*DIVULGAÇÃO\*\*[\s\S]*?\n---\n\n(?=\*\*DESTAQUE 3)/, ""));
+    let c2: string | null | undefined = "(nao chamado)";
+    refreshStaleProdutoBox(CYCLE, "2026-12-19", { rootDir: b.root, renderPreview: (_c, ctx) => ((c2 = ctx?.previousBox), { ok: true, detail: "ok" }) });
+    assert.match(c2 ?? "", /Aula gratuita|^$/, "sem box no draft vale o snippet antigo");
+    rmSync(b.root, { recursive: true, force: true });
+  });
+
+  it("snippet antigo ausente e draft já com o box novo: avisa na mensagem, não lança", () => {
+    const { root, dir } = setup({ snippets: false });
+    writeFileSync(join(dir, "draft.md"), OLD_DRAFT.replace(/\*\*DIVULGAÇÃO\*\*[\s\S]*?\n---\n\n(?=\*\*DESTAQUE 3)/, `**DIVULGAÇÃO**\n\nUm assistente que escreve seus posts\n\n→ [Quero montar meu assistente](https://pay.hotmart.com/U107768057V?off=lhwtb1jf&offDiscount=NEWS65)\n\n---\n\n`));
+    let captured: string | null | undefined = "(nao chamado)";
+    const r = refreshStaleProdutoBox(CYCLE, "2026-12-19", { rootDir: root, renderPreview: (_c, ctx) => ((captured = ctx?.previousBox), { ok: true, detail: "ok" }) });
+    assert.equal(captured, null);
+    assert.equal(r.status, "refreshed");
+    assert.match(r.message ?? "", /box antigo \(aula\.md\) nao foi encontrado.*pode reprovar/);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("o texto do box em argv nunca vira opção nem ciclo: --cycle vence e `--` inicial não é enviado", () => {
+    const argv = ["--cycle", CYCLE, "--require-images", "--previous-box-body", "**DIVULGAÇÃO**\n\n2611 --dry-run [a](https://x.test)"];
+    assert.equal(parseMonthlyCycleArg(argv), CYCLE);
+    assert.equal(argv.includes("--dry-run"), false);
+    assert.equal(argv.includes("--require-images"), true);
+    const root = mkdtempSync(join(tmpdir(), "argv-16169-"));
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    writeFileSync(join(root, "scripts", "monthly-preview-cloudflare.ts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.FAKE_ARGV_FILE, JSON.stringify(process.argv.slice(2)));\n`);
+    symlinkSync(resolve(import.meta.dirname, "..", "node_modules"), join(root, "node_modules"), "dir");
+    process.env.FAKE_ARGV_FILE = join(root, "argv.json");
+    realRenderPreview(root, { timeoutMs: 20_000 })(CYCLE, { previousBox: "--dry-run" });
+    assert.ok(!(JSON.parse(readFileSync(join(root, "argv.json"), "utf8")) as string[]).includes("--previous-box-body"));
+    delete process.env.FAKE_ARGV_FILE;
     rmSync(root, { recursive: true, force: true });
   });
 });

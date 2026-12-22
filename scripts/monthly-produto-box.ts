@@ -362,8 +362,8 @@ export function realRenderPreview(
     const abs = join(rootDir, "scripts", "monthly-preview-cloudflare.ts");
     const args = ["--import", "tsx", abs, "--cycle", cycle, "--require-images"];
     const prev = ctx?.previousBox?.trim();
-    // #16169: o box que sai não conta como perda; texto grande demais não cabe em argv (fica estrito).
-    if (prev && prev.length <= MAX_PREVIOUS_BOX_ARG) args.push("--previous-box-body", prev);
+    // #16169: o box que sai não conta como perda; texto grande demais não cabe em argv e texto que começa com `-` poderia ser lido como opção (fica estrito).
+    if (prev && prev.length <= MAX_PREVIOUS_BOX_ARG && !prev.startsWith("-")) args.push("--previous-box-body", prev);
     const r = spawnSync(process.execPath, args, { cwd: rootDir, encoding: "utf8", timeout, killSignal: "SIGKILL" });
     if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || (r.error && r.signal === "SIGKILL")) {
       return { ok: false, detail: `o preview nao terminou em ${Math.round(timeout / 1000)}s e foi encerrado (SIGKILL)` };
@@ -460,9 +460,19 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
       { path: join(dir, "_internal", PREVIEW_PUBLIC_IMAGES_FILE), label: PREVIEW_PUBLIC_IMAGES_FILE, owner: "child" },
     ]);
     tracked = files;
-    // #16169: o box que está saindo, do draft que gerou o HTML no ar (senão, do snippet antigo).
+    // #16169: o box a descontar é o que está no HTML NO AR, não o do draft. Se o draft já
+    // tem o corpo do box desejado (rollback anterior que preservou o draft do editor), o
+    // HTML e o registro ainda são os do box antigo: vale o corpo do snippet do registro.
+    // Uma fonte só, nunca as duas somadas (o mesmo box contado 2x esconderia a perda de
+    // uma ocorrência editorial da mesma URL).
     const draftBefore = files[1].snapshot;
-    const previousBox = (draftBefore ? extractProdutoBoxText(draftBefore.toString("utf8")) : null) ?? bodyOf(recordSnippet)?.body ?? null;
+    const draftBox = draftBefore ? extractProdutoBoxText(draftBefore.toString("utf8").replace(/\r\n/g, "\n")) : null;
+    const oldSnippetBody = bodyOf(recordSnippet)?.body ?? null;
+    const draftHasWanted = !!draftBox && !!target && draftBox.includes(target.body);
+    const previousBox = draftHasWanted ? oldSnippetBody : (draftBox ?? oldSnippetBody);
+    const boxNote = previousBox === null
+      ? ` Aviso: o box antigo (${recordSnippet ?? "sem registro"}) nao foi encontrado no draft nem em data/snippets; o preview compara sem descontar o box que sai e pode reprovar por imagem ou link dele.`
+      : "";
     const rollback = (): string => {
       const rep = restoreOwned(files, renderStartedMs);
       tracked = null;
@@ -499,11 +509,11 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
     const render = (deps.renderPreview ?? realRenderPreview(deps.rootDir))(cycle, { previousBox });
     if (!render.ok) {
       const back = rollback();
-      return { status: "failed", message: `ATENCAO: troca do box de produto ${cycle} (${recordSnippet} para ${wanted}) DESFEITA: o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo e o box antigo.${back} Para trocar na mao: monthly-produto-box.ts --cycle ${cycle} --force e monthly-preview-cloudflare.ts --cycle ${cycle}.` };
+      return { status: "failed", message: `ATENCAO: troca do box de produto ${cycle} (${recordSnippet} para ${wanted}) DESFEITA: o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo e o box antigo.${back} Para trocar na mao: monthly-produto-box.ts --cycle ${cycle} --force e monthly-preview-cloudflare.ts --cycle ${cycle}.${boxNote}` };
     }
     tracked = null;
     const extra = render.warnings?.length ? ` Avisos do preview: ${render.warnings.join(" | ")}.` : "";
-    return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).${extra}` };
+    return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).${extra}${boxNote}` };
   } catch (e) {
     // #16161: o que já foi gravado volta; nunca lança para o envio. #16169: só o que ainda é da troca.
     let back = "";
