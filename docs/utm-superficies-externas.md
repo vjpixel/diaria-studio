@@ -75,18 +75,17 @@ novo), e saem da tabela de ativas acima:
 | Superfície aposentada | Situação |
 | --- | --- |
 | `perfil-twitter-quiz` | Campo Website do X voltou para `diar.ia.br/?utm_source=twitter&utm_medium=bio&utm_campaign=perfil-twitter` (revertido em 21/12/2026) |
-| `perfil-linkedin-quiz` | Botão da company page voltou em 12/12; o campo Site não foi conferido ao vivo nesta PR |
+| `perfil-linkedin-quiz` | Botão da company page voltou em 12/12; campo Site conferido ao vivo em 21/12/2026: já no link de assinatura |
 | `perfil-youtube-aula` | Link da aula "Delegue ao Claude" perdeu o UTM no Studio (revertido em 21/12/2026) |
-| `perfil-tiktok-quiz` | Nunca aplicada (campo Site pendente em conta Empresa; o Linktree segue como prioridade da bio) |
+| `perfil-tiktok-quiz` | Nunca aplicada: o editor decidiu manter o Linktree como link principal da bio (o quiz entra como botão no Linktree) |
 | `perfil-apoiase-quiz` | Nunca aplicada |
 | `perfil-instagram-quiz` | Nunca aplicada; fora dos links adicionais mantidos pela decisão de 20/12 |
 
 O quiz não leva ao cadastro da diária (`noSignupExpected`), então o `/utms` não
 acusa `sem_conversao` nelas depois de aplicadas. **Como validar depois de
-aplicar:** o drift não cobre estas superfícies, então a conferência é manual:
-abrir o perfil, clicar no link (ou copiar o href) e conferir que a query string
-chegou inteira (no Apoia.se, só `utm_source=apoiase-quiz`); só então gravar o
-`appliedAt`. O `/utms` mostra a URL exata a colar em cada linha. Campaign próprio no Linktree
+aplicar (links ativos):** o drift não cobre estas superfícies, então a
+conferência é manual: abrir o perfil, clicar no link (ou copiar o href) e
+conferir que a query string chegou inteira; só então gravar o `appliedAt`. O `/utms` mostra a URL exata a colar em cada linha. Campaign próprio no Linktree
 porque os outros 2 botões de lá levam ao cadastro e, no mesmo campaign, o drift
 deles mascararia este. A descrição padrão dos vídeos não muda.
 

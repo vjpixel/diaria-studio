@@ -2613,13 +2613,16 @@ export const REVERSAO_QUIZ_BIO_EM = "2026-12-21";
  * #15179: superfície do quiz de nível numa bio de rede social (decisões do
  * editor de 10/12/2026 na issue). Dois modos:
  *
- * - `adicional`: a rede aceita mais de um link no perfil (Instagram, Threads,
- *   Facebook), e o quiz entra como link EXTRA e PERMANENTE, ao lado do link
- *   de assinatura (`perfil-{source}`), que continua no ar. Regra do editor:
+ * - `adicional`: a rede aceita mais de um link no perfil (Threads, Facebook;
+ *   o Instagram também aceita, mas a decisão de 20/12 foi não aplicar o quiz
+ *   lá), e o quiz entra como link EXTRA e PERMANENTE, ao lado do link de
+ *   assinatura (`perfil-{source}`), que continua no ar. Regra do editor:
  *   "sempre que for possível deixar mais de um link, pode deixar".
- * - `troca`: a rede tem campo único (X, TikTok, LinkedIn, Apoia.se), e o link
- *   principal aponta para o quiz até `QUIZ_BIO_SWAP_UNTIL`; em 18/12 volta à
- *   superfície permanente (#15201).
+ * - `troca`: a rede tem campo único (X, TikTok, LinkedIn, Apoia.se). O
+ *   desenho previa o link principal no quiz até `QUIZ_BIO_SWAP_UNTIL`, com
+ *   volta à superfície permanente em 18/12; a decisão de 20/12 (#15201)
+ *   cancelou a troca, e hoje todas as entradas deste modo estão
+ *   `aposentado` (o link principal ficou, ou voltou, na assinatura).
  *
  * Campaign `perfil-{source}-quiz`, para o quiz não colapsar com a série da bio.
  */
@@ -3159,9 +3162,8 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     description:
       "Link adicional do canal para a inscrição da aula gratuita do Delegue ao Claude " +
       "(diar.ia.br/evento/delegueclaude), que estava sem UTM (#15179, pedido do editor de pôr UTM em tudo). " +
-      "Vale até a aula de 17/12/2026 e sai do perfil em 18/12 (#15201), quando esta entrada vira " +
-      "`aposentado`. FOI aposentada em 21/12/2026 (#15201): o link da aula perdeu o UTM no painel; a entrada " +
-      "fica só para os cliques já feitos. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
+      "O link continua no perfil, mas perdeu o UTM em 21/12/2026 (revertido pelo coordenador no Studio, " +
+      "#15201), e a superfície foi aposentada nessa data; a entrada fica só para os cliques já feitos. Leva à inscrição da aula (formulário do Kit dos cursos), não ao cadastro da diária " +
       "(`noSignupExpected`). Compartilha `utm_source=youtube` com as outras superfícies do canal: a " +
       "variante `-aula` do `utm_campaign` separa. Aplicado em 09/12/2026.",
     status: "aposentado",
@@ -3250,7 +3252,8 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     note:
       "Segue a convenção `bio`/`perfil-linkedin-quiz`, não a exceção `organic_social`/`company_page_cta` da " +
       "superfície permanente: a exceção existe para preservar uma série histórica, e esta superfície nasce agora. " +
-      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site).",
+      "Cobre os mesmos dois pontos da página (botão de CTA e campo Site). Campo Site conferido ao vivo em " +
+      "21/12/2026: já no link de assinatura.",
     appliedAt: "2026-12-09",
   }),
   quizBioSurface({
@@ -3261,7 +3264,9 @@ export const EXTERNAL_UTM_SURFACES: readonly ExternalUtmSurface[] = [
     field: "app → Editar perfil → Site (só em conta Empresa)",
     aposentadoEm: REVERSAO_QUIZ_BIO_EM,
     permanentId: "perfil-tiktok",
-    note: "Só se aplica com o campo Site disponível (conta Empresa, pendente desde 02/11/2026).",
+    note:
+      "Nunca aplicada: o editor decidiu manter o Linktree como link principal da bio (o quiz entra como " +
+      "botão do Linktree, `perfil-linktree-pixel-quiz`). O campo Site só existe em conta Empresa.",
   }),
   quizBioSurface({
     modo: "troca",
