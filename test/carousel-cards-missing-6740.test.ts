@@ -33,8 +33,8 @@ import { CAROUSEL_SLIDE_SLOTS, carouselSlideFilename } from "../scripts/lib/dail
 import { checkCarouselCardsMissing } from "../scripts/lib/invariant-checks/stage-4.ts";
 import { getRulesForStage } from "../scripts/lib/invariant-checks/index.ts";
 
-function makeEdition(destaqueCount: 2 | 3 = 3): string {
-  const dir = mkdtempSync(join(tmpdir(), "diaria-carousel-missing-"));
+function makeEdition(destaqueCount: 2 | 3 = 3, prefix = "diaria-carousel-missing-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   mkdirSync(join(dir, "_internal"), { recursive: true });
   writeFileSync(
     join(dir, "_internal", "01-approved-capped.json"),
@@ -79,7 +79,24 @@ describe("checkCarouselCardsMissing (#6740)", () => {
       const violations = checkCarouselCardsMissing(dir);
       assert.equal(violations.length, 1);
       assert.match(violations[0].message, /d1, d2/);
-      assert.ok(!/d3/.test(violations[0].message), "edição de 2 destaques não pode citar d3");
+      // #16135: a mensagem traz o `editionDir` (mkdtemp, sufixo aleatório que pode conter "d3");
+      // a lista de destaques é conferida sem o caminho.
+      assert.ok(!/d3/.test(violations[0].message.split(dir).join("")), "edição de 2 destaques não pode citar d3");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#16135 — edição de 2 destaques em diretório com `d3` no nome: o caminho não conta como destaque", () => {
+    const dir = makeEdition(2, "diaria-carousel-missing-d3-");
+    try {
+      writeSocial(dir, ["d1", "d2"]);
+      const violations = checkCarouselCardsMissing(dir);
+      assert.equal(violations.length, 1);
+      assert.ok(/d3/.test(violations[0].message), "pré-condição: a mensagem inclui o caminho com d3");
+      const semCaminho = violations[0].message.split(dir).join("");
+      assert.match(semCaminho, /d1, d2/);
+      assert.ok(!/d3/.test(semCaminho), "edição de 2 destaques não pode citar d3");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
