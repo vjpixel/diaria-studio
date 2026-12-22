@@ -247,10 +247,10 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
        <input type="hidden" name="enviado" value="1">
        ${renderCaixas(opts.kinds, optouts)}
        <p class="nota">${
-       comDiaria
-         ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
-         : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
-     }</p>
+         comDiaria
+           ? "Seu apoio continua igual, qualquer que seja a escolha. Não use o link de descadastro no fim da diária para parar de recebê-la: ele tira você de todos os e-mails, inclusive os do apoio."
+           : "A edição diária não entra aqui: para deixar de recebê-la, use o link de descadastro no fim dela. Seu apoio continua igual, qualquer que seja a escolha."
+       }</p>
        <button class="cta" type="submit">Salvar escolhas</button>
      </form>`;
   return shell(

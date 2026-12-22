@@ -16,7 +16,7 @@ import {
   manualDeBolsoRotulo,
 } from "../scripts/lib/shared/apoiador-beneficios.ts";
 import { CANECA_MESES, nucleoContagem } from "../scripts/lib/shared/apoiador-meses.ts";
-import { APOIO_EMAIL_KIND_INFO } from "../scripts/lib/shared/apoio-preferencias.ts";
+import { APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "../scripts/lib/shared/apoio-preferencias.ts";
 import {
   MANUAL_DE_BOLSO_PUBLICADOS,
   MANUAL_DE_BOLSO_TITULOS,
@@ -29,14 +29,14 @@ import {
 import { verifyRetrospectivaPage } from "../scripts/verify-retrospectiva-page.ts";
 import { renderApoiadorPage, renderContagem, renderSecaoBonus } from "../workers/apoiador/src/pagina.ts";
 
-const pagina = (nivel: (typeof APOIADOR_NIVEIS_ORDEM)[number]) =>
+const pagina = (nivel: (typeof APOIADOR_NIVEIS_ORDEM)[number], kinds: readonly ApoioEmailKind[] = ["diaria"]) =>
   renderApoiadorPage({
     emailMascarado: "le***@x.com",
     nivel,
     token: "a".repeat(32),
     tokenConteudo: "b".repeat(32),
     optouts: [],
-    kinds: ["diaria"],
+    kinds,
     salvo: false,
   });
 
@@ -104,9 +104,10 @@ describe("#16286 — bônus por nível na página", () => {
   });
 
   it("o aviso sobre o descadastro vem antes do botão de salvar", () => {
-    const html = pagina("amigo");
-    const aviso = html.indexOf("Seu apoio continua igual");
-    assert.ok(aviso > 0 && aviso < html.indexOf("Salvar escolhas"));
+    for (const html of [pagina("amigo"), pagina("apoiador", ["retrospectiva"])]) {
+      const aviso = html.indexOf("Seu apoio continua igual");
+      assert.ok(aviso > 0 && aviso < html.indexOf("Salvar escolhas"));
+    }
   });
 
   it("a Sala do Núcleo aparece só para o Núcleo", () => {
