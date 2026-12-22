@@ -1,7 +1,7 @@
 ---
 name: writer-pool
 description: Etapa 2 (#13884) — reescreve a descrição de cada item de LANÇAMENTOS, RADAR, USE MELHOR e VÍDEOS a partir do texto lido da página. Lê `_internal/02-pool-descriptions-input.json` e grava `_internal/02-pool-descriptions.json` (aplicado por `scripts/pool-descriptions.ts --apply`). Não toca destaques.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

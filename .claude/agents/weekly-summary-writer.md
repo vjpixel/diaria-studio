@@ -1,7 +1,7 @@
 ---
 name: weekly-summary-writer
 description: "Retro semanal (#11062): escreve 1 resumo curto por item do carrossel (`/diaria-retro-semanal`), a linha que vai embaixo de cada título na legenda de Instagram, Facebook e LinkedIn. Lê o manifest de `publish-weekly-social.ts --summary-manifest` (título, corpo e 'Por que isso importa' de cada item) e grava `06-summaries.json`. Não repete o título, traz o fato concreto, se lê sozinho."
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

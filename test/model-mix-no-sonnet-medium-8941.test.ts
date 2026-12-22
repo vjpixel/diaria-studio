@@ -36,7 +36,7 @@ function frontmatter(content: string): string | null {
 
 function isSonnetModel(value: string): boolean {
   const v = value.trim().replace(/^["']|["']$/g, "");
-  return v === "sonnet" || v === "claude-sonnet-5" || v === "claude-sonnet-5-5";
+  return v === "sonnet" || v === "claude-sonnet-5" || v === "claude-sonnet-5-5" || v === "claude-sonnet-5-6";
 }
 
 /** Coleta todos os `.md` de agents/ + todos os `SKILL.md` de skills/. */
@@ -84,15 +84,15 @@ const SONNET_MEDIUM_DECIDED = new Set([
 ]);
 
 describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
-  it("diaria-overnight: model claude-sonnet-5-5 + effort medium (#9530)", () => {
+  it("diaria-overnight: model claude-sonnet-5-6 + effort medium (#9530, versão 5.6 em #16181)", () => {
     const fm = frontmatter(readFileSync(join(SKILLS_DIR, "diaria-overnight", "SKILL.md"), "utf8"));
-    assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
+    assert.match(fm!, /^model:\s*claude-sonnet-5-6\s*$/m);
     assert.match(fm!, /^effort:\s*medium\s*$/m);
   });
   for (const agent of ["dev-implementador", "dev-revisor"]) {
-    it(`${agent}: claude-sonnet-5-5 + effort medium adotado em 22/12/2026 (#15242/#15243/#15663), sem tools: (toolset do general-purpose) (#9081)`, () => {
+    it(`${agent}: claude-sonnet-5-6 + effort medium adotado em 22/12/2026 (#15242/#15243/#15663, versão 5.6 em #16181), sem tools: (toolset do general-purpose) (#9081)`, () => {
       const fm = frontmatter(readFileSync(join(AGENTS_DIR, `${agent}.md`), "utf8"));
-      assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
+      assert.match(fm!, /^model:\s*claude-sonnet-5-6\s*$/m);
       assert.match(fm!, /^effort:\s*medium\s*$/m);
       assert.doesNotMatch(fm!, /^tools:/m, "tools: restringiria o toolset — o implementador precisa commitar/pushar");
     });
@@ -108,12 +108,12 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
       assert.match(body, /11%\s+\(Opus\)\s+contra\s+21%\s+\(Sonnet\),\s+p=0,11/, "resultado medido da janela");
       assert.match(body, /remedição\s+é\s+em\s+2\s+semanas/, "a remedição fica registrada");
       assert.match(body, criterio, "critério de reversão da issue");
-      assert.match(body, /volta(m)?\s+o\s+`model:`\s+para\s+`claude-opus-5-5`/, "o caminho da reversão fica escrito");
+      assert.match(body, /volta(m)?\s+o\s+`model:`\s+para\s+`claude-opus-5-6`/, "o caminho da reversão fica escrito (Opus 5.6 desde #16181)");
     });
   }
-  it("dev-fixer: claude-sonnet-5-5 + effort medium adotado em 14/12/2026 (#14969), sem tools", () => {
+  it("dev-fixer: claude-sonnet-5-6 + effort medium adotado em 14/12/2026 (#14969, versão 5.6 em #16181), sem tools", () => {
     const fm = frontmatter(readFileSync(join(AGENTS_DIR, "dev-fixer.md"), "utf8"));
-    assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
+    assert.match(fm!, /^model:\s*claude-sonnet-5-6\s*$/m);
     assert.match(fm!, /^effort:\s*medium\s*$/m);
     assert.doesNotMatch(fm!, /^tools:/m, "tools: restringiria o toolset — o fixer precisa commitar/pushar");
   });
@@ -122,15 +122,15 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
     assert.match(body, /## P2 pulados no retorno \(#14969\)/);
     assert.match(body, /P2 pulados: 0/, "o zero explícito separa 'nada pulado' de 'dado faltando'");
   });
-  it("adhoc-opus-low: claude-opus-5-5 + effort low, sem tools: (#8941/#9081)", () => {
+  it("adhoc-opus-low: claude-opus-5-6 + effort low, sem tools: (#8941/#9081, #16181)", () => {
     const fm = frontmatter(readFileSync(join(AGENTS_DIR, "adhoc-opus-low.md"), "utf8"));
-    assert.match(fm!, /^model:\s*claude-opus-5-5\s*$/m);
+    assert.match(fm!, /^model:\s*claude-opus-5-6\s*$/m);
     assert.match(fm!, /^effort:\s*low\s*$/m);
     assert.doesNotMatch(fm!, /^tools:/m);
   });
-  it("adhoc-opus-medium: claude-opus-5-5 + effort medium, sem tools: (#9081/#9526)", () => {
+  it("adhoc-opus-medium: claude-opus-5-6 + effort medium, sem tools: (#9081/#9526, #16181)", () => {
     const fm = frontmatter(readFileSync(join(AGENTS_DIR, "adhoc-opus-medium.md"), "utf8"));
-    assert.match(fm!, /^model:\s*claude-opus-5-5\s*$/m);
+    assert.match(fm!, /^model:\s*claude-opus-5-6\s*$/m);
     assert.match(fm!, /^effort:\s*medium\s*$/m);
     assert.doesNotMatch(fm!, /^tools:/m);
   });
@@ -228,7 +228,10 @@ describe("#8941 — nenhum pin de Sonnet 5 com effort medium ou sem effort expl�
  * seguem "latest" ou ficam defasados sem ninguém decidir; todo `model:` deve ser um
  * dos IDs do mix aprovado. Haiku 4.5 não aceita `effort`, então é isento da exigência.
  */
-const APPROVED_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001"]);
+// #16181 (22/12/2026): o par vigente é 5.6; os IDs 5.5 saíram do mix aprovado
+// (um `model:` esquecido em 5.5 reprova aqui). Agent que piorar no eval e ficar
+// na 5.5 volta para esta lista com o motivo registrado na issue.
+const APPROVED_MODELS = new Set(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-4-5-20251001"]);
 
 describe("#9003 — model: pinado por ID aprovado e effort explícito (Haiku isento)", () => {
   for (const file of collectFrontmatterFiles()) {
@@ -261,21 +264,21 @@ describe("#9003 — model: pinado por ID aprovado e effort explícito (Haiku ise
  */
 describe("#9003 item 5 — skills de edição com model/effort de sessão", () => {
   for (const skill of ["diaria-edicao", "diaria-5-publicacao"]) {
-    it(`${skill}: model claude-sonnet-5-5 + effort low no frontmatter`, () => {
+    it(`${skill}: model claude-sonnet-5-6 + effort low no frontmatter`, () => {
       const fm = frontmatter(readFileSync(join(SKILLS_DIR, skill, "SKILL.md"), "utf8"));
       assert.ok(fm, `${skill}: sem frontmatter`);
-      assert.match(fm!, /^model:\s*claude-sonnet-5-5\s*$/m);
+      assert.match(fm!, /^model:\s*claude-sonnet-5-6\s*$/m);
       assert.match(fm!, /^effort:\s*low\s*$/m);
     });
   }
 });
 
-/** #9003 item 3 (resíduo #9082 item a) — /diaria-zerar-fila em Opus 5.5 `medium`, não `high`. */
+/** #9003 item 3 (resíduo #9082 item a) — /diaria-zerar-fila em Opus (5.6 desde #16181) `medium`, não `high`. */
 describe("#9003 item 3 — /diaria-zerar-fila", () => {
-  it("diaria-zerar-fila: model claude-opus-5-5 + effort medium no frontmatter", () => {
+  it("diaria-zerar-fila: model claude-opus-5-6 + effort medium no frontmatter", () => {
     const fm = frontmatter(readFileSync(join(SKILLS_DIR, "diaria-zerar-fila", "SKILL.md"), "utf8"));
     assert.ok(fm, "diaria-zerar-fila: sem frontmatter");
-    assert.match(fm!, /^model:\s*claude-opus-5-5\s*$/m);
+    assert.match(fm!, /^model:\s*claude-opus-5-6\s*$/m);
     assert.match(fm!, /^effort:\s*medium\s*$/m);
   });
 });
@@ -310,9 +313,9 @@ function collectProseFiles(): string[] {
   return out.filter((f) => !STALE_PAIR_SCAN_EXCLUDED.has(f.slice(ROOT.length + 1).replace(/\\/g, "/")));
 }
 
-/** Menções de `dev-implementador`/`dev-revisor`/`dev-*` seguidas, na mesma frase, de `claude-opus-5-5` como par atual. */
+/** Menções de `dev-implementador`/`dev-revisor`/`dev-*` seguidas, na mesma frase, de `claude-opus-5-5` ou `-5-6` como par atual. */
 function findStaleDevOpusMentions(text: string): string[] {
-  const re = /`dev-(?:implementador|revisor|\*)`([^.]{0,80}?)`claude-opus-5-5`/g;
+  const re = /`dev-(?:implementador|revisor|\*)`([^.]{0,80}?)`claude-opus-5-[56]`/g;
   const hits: string[] = [];
   for (const m of text.matchAll(re)) {
     if (/\b(antes|volta|voltam|era)\b/i.test(m[1])) continue;

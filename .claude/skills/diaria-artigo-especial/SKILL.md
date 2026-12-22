@@ -216,7 +216,7 @@ quando o tema é sobre a diar.ia.br, como no `o-jev`), gravada em
 ### Etapa C — rascunho (`draft.md`), iterado como uma edição
 
 1. **Escrita: 1 dispatch** de `adhoc-opus-low` (agent dedicado,
-   `claude-opus-5-5` + `effort: low` no frontmatter, #9081):
+   `claude-opus-5-6` + `effort: low` no frontmatter, #9081):
 
    ```
    Agent(subagent_type="adhoc-opus-low", prompt=<
@@ -413,7 +413,7 @@ fluxo é o mesmo de antes do #9099.
 
 ## Passo 1 — gerar os 4 textos (agente, 1 dispatch)
 
-Dispatch de **1** subagente `adhoc-opus-low` (agent dedicado, `model: claude-opus-5-5` +
+Dispatch de **1** subagente `adhoc-opus-low` (agent dedicado, `model: claude-opus-5-6` +
 `effort: low` no frontmatter — o Agent tool não aceita `effort`, #9081; #2019/#8941 — subagente ad-hoc sempre com model
 explícito), a partir dos metadados do Passo 0 (`title`, `description`,
 `leadParagraphs`, `url`):

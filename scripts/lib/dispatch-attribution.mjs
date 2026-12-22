@@ -29,7 +29,7 @@ function cap(s) {
 
 /**
  * Nome de exibição do modelo a partir do ID pinado no frontmatter.
- * `claude-opus-5-5` → `Claude Opus 5.5`; `claude-haiku-4-5-20251001` →
+ * `claude-opus-5-6` → `Claude Opus 5.6`; `claude-haiku-4-5-20251001` →
  * `Claude Haiku 4.5`; `claude-fable-5` → `Claude Fable 5`. Alias sem versão
  * (`opus`, `sonnet`) → `Claude Opus`. Formato desconhecido → `null`.
  */

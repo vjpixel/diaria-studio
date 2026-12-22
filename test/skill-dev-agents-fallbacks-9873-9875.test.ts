@@ -63,7 +63,7 @@ describe("#9873 — fallbacks nomeiam agents dedicados", () => {
 
   it("adhoc-opus-medium existe como agent do repo com model/effort no frontmatter", () => {
     const agent = readFileSync(join(ROOT, ".claude", "agents", "adhoc-opus-medium.md"), "utf8");
-    assert.match(agent, /^model: claude-opus-5-5$/m);
+    assert.match(agent, /^model: claude-opus-5-6$/m);
     assert.match(agent, /^effort: medium$/m);
   });
 });

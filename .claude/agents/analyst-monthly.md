@@ -1,7 +1,7 @@
 ---
 name: analyst-monthly
 description: Stage 1 da pipeline mensal — agrupa os ~90 destaques do mês por tema e gera `prioritized.md` com 3 destaques temáticos (Brasil garantido) + pool candidato, depois trocado por Use Melhor e Radar por cliques (`monthly-click-sections.ts`). O editor revisa no gate antes do `writer-monthly`.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

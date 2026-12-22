@@ -1,7 +1,7 @@
 ---
 name: beehiiv-exit-history-drain
 description: Drena o timestamp REAL de saída (`unsubscribed_on`) dos assinantes `inactive` da Beehiiv via MCP `list_subscriptions` e persiste em `data/beehiiv-backup/exit-history/subscribers.jsonl` — refina `subscription.exited_at` da data de captura do snapshot para a data real da transição (#7248).
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: low
 tools: Read, Write, Bash, mcp__claude_ai_Beehiiv__list_subscriptions
 ---

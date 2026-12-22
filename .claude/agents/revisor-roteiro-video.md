@@ -1,7 +1,7 @@
 ---
 name: revisor-roteiro-video
-description: "Revisor somente leitura do roteiro de fala do vídeo (/diaria-video-roteiro, Passo 5a, #13131) — critica cada vídeo (horizontal, vertical 1, vertical 2) como peça inteira e devolve problemas e reescritas por id de fala. Nunca edita, publica nem roda scripts. claude-opus-5-5 + medium, sessão própria."
-model: claude-opus-5-5
+description: "Revisor somente leitura do roteiro de fala do vídeo (/diaria-video-roteiro, Passo 5a, #13131) — critica cada vídeo (horizontal, vertical 1, vertical 2) como peça inteira e devolve problemas e reescritas por id de fala. Nunca edita, publica nem roda scripts. claude-opus-5-6 + medium, sessão própria."
+model: claude-opus-5-6
 effort: medium
 tools: Read, Grep, Glob
 ---

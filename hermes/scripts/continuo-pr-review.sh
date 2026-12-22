@@ -125,7 +125,7 @@
 # Dois portões que ESTE script NUNCA decide sozinho — sempre `escalate`,
 # nunca `merge` nem `reject`: caminho sensível de publicação/render, e
 # diff ≥ limiar de effort (a revisão desta sessão é rasa por design,
-# Opus 5.5 `--effort low`, #9003; só decide sobre o que consegue julgar). Nesses
+# Opus 5.6 `--effort low`, #9003/#16181; só decide sobre o que consegue julgar). Nesses
 # casos a PR fica pro pickup do `/diaria-overnight` — que continua
 # existindo, agora como FALLBACK, não mais o único caminho.
 #
@@ -1352,7 +1352,7 @@ VOCÊ NUNCA MERGEIA NADA. Não tente \`gh pr merge\` — não está nas ferramen
     timeout 1800 claude -p \
     --settings "$HEADLESS_TRIM_SETTINGS_JSON" \
     --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)" \
-    --model claude-opus-5-5 --effort low 2>&1 | tee "$REVIEW_OUT_FILE" >&2)
+    --model claude-opus-5-6 --effort low 2>&1 | tee "$REVIEW_OUT_FILE" >&2)
   CLAUDE_RC=$?
   set -e
 

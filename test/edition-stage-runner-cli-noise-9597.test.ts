@@ -81,6 +81,6 @@ describe("#9597 item 3 — ruído unrecognized_model fora do failureTail", () =>
 
   it("title-picker usa um ID do mix aprovado (o aviso não é defeito de frontmatter)", () => {
     const fm = readFileSync(new URL("../.claude/agents/title-picker.md", import.meta.url), "utf8");
-    assert.match(fm, /^model:\s*claude-sonnet-5-5\s*$/m);
+    assert.match(fm, /^model:\s*claude-sonnet-5-6\s*$/m);
   });
 });

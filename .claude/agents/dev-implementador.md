@@ -1,7 +1,7 @@
 ---
 name: dev-implementador
 description: "Subagente implementador de /diaria-overnight, /diaria-develop e /diaria-continuo (#9081). Mesmo toolset do general-purpose (todas as ferramentas — commit, push, gh pr create), mas com model/effort fixos no frontmatter: o Agent tool não aceita effort e, sem agent dedicado, o subagente herda o effort do turno do coordenador. Recebe uma unidade (issue solo ou lote) e entrega PR + self-review."
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 ---
 
@@ -46,15 +46,17 @@ auditoria em PRs implementados em `low` que em `medium` — por isso `medium` aq
 independente do par do coordenador.
 
 **Modelo adotado (#15242, decisão do editor de 22/12/2026, #15663).** O
-implementador roda `claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`),
-adotado em 22/12/2026 depois de 1 semana de teste (15 a 22/12), nos moldes do
+implementador roda `claude-sonnet-5-6`/`medium` (antes `claude-opus-5-5`/`medium`;
+a versão 5.5 do Sonnet passou a 5.6 em 22/12/2026, a pedido do editor, #16181),
+adotado em 22/12/2026 depois de 1 semana de teste (15 a 22/12, em Sonnet 5.5), nos moldes do
 `dev-fixer` (#14969, adotado em 14/12/2026); o `dev-revisor` segue o mesmo par
 (#15243). Motivo: quota semanal da assinatura, e o implementador é o papel que
 mais consome tokens por unidade. Medido na janela: 1º CI vermelho acima de 150
 linhas em 11% (Opus) contra 21% (Sonnet), p=0,11; a remedição é em 2 semanas,
-na issue de remedição. Piora nos números por unidade (PR aberta sem precisar de
+na issue de remedição, que separa as PRs por versão do Sonnet (5.5 até 22/12,
+5.6 depois, #16181). Piora nos números por unidade (PR aberta sem precisar de
 fixer, findings de self-review, CI vermelho, `draft-ci-vermelho`) volta o
-`model:` para `claude-opus-5-5`.
+`model:` para `claude-opus-5-6`.
 
 ## Push de PR existente (#11372)
 

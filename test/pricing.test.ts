@@ -9,6 +9,7 @@ import {
   OPUS_PRICING,
   OPUS_5_5_PRICING,
   SONNET_PRICING,
+  SONNET_5_5_PRICING,
   SONNET_4_PRICING,
   HAIKU_PRICING,
 } from "../scripts/lib/pricing.ts";
@@ -42,8 +43,26 @@ describe("resolvePricing", () => {
     assert.equal(SONNET_PRICING.outputPer1M, 10);
   });
 
-  it("sonnet 5.5 tem o mesmo preço do Sonnet 5", () => {
-    assert.deepEqual(resolvePricing("claude-sonnet-5-5", null), SONNET_PRICING);
+  // Fonte: https://platform.claude.com/docs/en/about-claude/pricing (conferida em
+  // 22/12/2026, #16181): Sonnet 5.5 e 5.6 a $2/$10 com leitura de cache a 0,05x
+  // ($0,10/MTok); Sonnet 5 a $2/$10 com leitura a 0,1x ($0,20/MTok).
+  it("sonnet 5.5 e 5.6 têm o preço de entrada/saída do Sonnet 5 mas leitura de cache 0,05x (#16181)", () => {
+    for (const id of ["claude-sonnet-5-5", "claude-sonnet-5-6"]) {
+      const p = resolvePricing(id, null);
+      assert.deepEqual(p, SONNET_5_5_PRICING, id);
+      assert.equal(p!.inputPer1M, SONNET_PRICING.inputPer1M);
+      assert.equal(p!.outputPer1M, SONNET_PRICING.outputPer1M);
+      assert.equal(p!.cacheReadMultiplier, 0.05);
+    }
+    // o Sonnet 5 segue em 0,1x: as duas gerações não dividem mais a constante
+    assert.equal(SONNET_PRICING.cacheReadMultiplier, 0.1);
+    assert.notDeepEqual(SONNET_5_5_PRICING, SONNET_PRICING);
+  });
+
+  it("opus 5.6 resolve no mesmo preço do 5.5 ($4/$20, leitura 0,05x) — antes devolvia null (#16181)", () => {
+    assert.deepEqual(resolvePricing("claude-opus-5-6", null), OPUS_5_5_PRICING);
+    assert.deepEqual(resolvePricing("claude-opus-5.6", null), OPUS_5_5_PRICING);
+    assert.deepEqual(resolvePricing("claude-opus-5-6[1m]", null), OPUS_5_5_PRICING);
   });
 
   it("opus 5.5 casa antes do genérico opus: $4/$20, leitura 0,05x", () => {
@@ -82,7 +101,7 @@ describe("resolvePricing", () => {
   // sonnet-5-5, haiku-4-5). Todos precisam de preço — `null` deixava o stage
   // como "-" no aggregate-costs e `cost_partial` no recompute.
   it("todo ID versionado presente nos stage-status.json reais tem preço (#9902)", () => {
-    for (const id of ["sonnet-4-6", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "opus-5-5", "sonnet-5", "sonnet-5-5", "haiku-4-5"]) {
+    for (const id of ["sonnet-4-6", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "opus-5-5", "opus-5-6", "sonnet-5", "sonnet-5-5", "sonnet-5-6", "haiku-4-5"]) {
       assert.notEqual(resolvePricing(id, null), null, id);
     }
   });
@@ -154,17 +173,21 @@ describe("estimateCallCostUsd", () => {
   });
 
   // #9003: multiplicador de cache por modelo, não global.
-  it("custo por modelo: sonnet 5.5, opus 5.5 e opus 5 (cache read/write)", () => {
+  it("custo por modelo: sonnet 5.5/5.6, opus 5.5/5.6, sonnet 5 e opus 5 (cache read/write)", () => {
     const usage = {
       input_tokens: 1_000_000,
       output_tokens: 1_000_000,
       cache_creation_input_tokens: 1_000_000,
       cache_read_input_tokens: 1_000_000,
     };
-    // Sonnet 5.5: 2 + 10 + 2*1.25 + 2*0.1 = 14.7
-    assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-sonnet-5-5", null)! - 14.7) < 1e-9);
-    // Opus 5.5: 4 + 20 + 4*1.25 + 4*0.05 = 29.2
+    // Sonnet 5: 2 + 10 + 2*1.25 + 2*0.1 = 14.7
+    assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-sonnet-5", null)! - 14.7) < 1e-9);
+    // Sonnet 5.5 e 5.6: 2 + 10 + 2*1.25 + 2*0.05 = 14.6 (leitura 0,05x, página oficial de preços, #16181)
+    assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-sonnet-5-5", null)! - 14.6) < 1e-9);
+    assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-sonnet-5-6", null)! - 14.6) < 1e-9);
+    // Opus 5.5 e 5.6: 4 + 20 + 4*1.25 + 4*0.05 = 29.2
     assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-opus-5-5", null)! - 29.2) < 1e-9);
+    assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-opus-5-6", null)! - 29.2) < 1e-9);
     // Opus 5: 5 + 25 + 5*1.25 + 5*0.1 = 36.75
     assert.ok(Math.abs(estimateCallCostUsd(usage, "claude-opus-5", null)! - 36.75) < 1e-9);
   });

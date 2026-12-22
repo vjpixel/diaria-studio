@@ -248,7 +248,7 @@ fecha de ponta a ponta com `--skip apoiase`.
 
 ## Passo 1 — gerar os textos (agente, 1 dispatch)
 
-Dispatch de **1** subagente `adhoc-opus-low` (agent dedicado, `model: claude-opus-5-5` +
+Dispatch de **1** subagente `adhoc-opus-low` (agent dedicado, `model: claude-opus-5-6` +
 `effort: low` no frontmatter — o Agent tool não aceita `effort`, #9081; #2019/#8941), a partir do `draft.md` do ciclo:
 
 ```

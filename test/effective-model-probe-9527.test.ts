@@ -15,18 +15,18 @@ const e = (model: string, eff: string, type = "assistant") =>
   JSON.stringify({ type, message: { model }, perTurnEffort: eff });
 
 describe("effective-model-probe (#9527)", () => {
-  it("par-alvo é claude-sonnet-5-5/medium (#9530)", () => {
-    assert.equal(EXPECTED_MODEL, "claude-sonnet-5-5");
+  it("par-alvo é claude-sonnet-5-6/medium (#9530)", () => {
+    assert.equal(EXPECTED_MODEL, "claude-sonnet-5-6");
     assert.equal(EXPECTED_EFFORT, "medium");
   });
   it("1º turno no pin, turno pós task-notification no par da sessão → diverge (o bug)", () => {
-    const j = [e("claude-sonnet-5-5", "medium"), e("claude-opus-5-5", "xhigh")].join("\n");
+    const j = [e("claude-sonnet-5-6", "medium"), e("claude-opus-5-5", "xhigh")].join("\n");
     const r = probe(j);
     assert.equal(r.ok, false);
     assert.deepEqual(r.effective, { model: "claude-opus-5-5", effort: "xhigh" });
   });
-  it("último turno sonnet-5-5/medium → ok", () => {
-    assert.equal(probe([e("claude-opus-5-5", "low"), e("claude-sonnet-5-5", "medium")].join("\n")).ok, true);
+  it("último turno sonnet-5-6/medium → ok", () => {
+    assert.equal(probe([e("claude-opus-5-5", "low"), e("claude-sonnet-5-6", "medium")].join("\n")).ok, true);
   });
   it("ignora linhas inválidas, não-assistant e <synthetic>; sem assistant → effective null", () => {
     const j = ["lixo", e("x", "low", "user"), e("<synthetic>", "low")].join("\n");
@@ -35,8 +35,8 @@ describe("effective-model-probe (#9527)", () => {
     assert.equal(probe(j).ok, false);
   });
   it("sinceLine pula entradas anteriores; tally conta por par", () => {
-    const j = [e("claude-sonnet-5-5", "medium"), e("claude-opus-5-5", "low"), e("claude-opus-5-5", "low")].join("\n");
-    assert.deepEqual(tallyPairs(parseAssistantPairs(j)), { "claude-sonnet-5-5/medium": 1, "claude-opus-5-5/low": 2 });
+    const j = [e("claude-sonnet-5-6", "medium"), e("claude-opus-5-5", "low"), e("claude-opus-5-5", "low")].join("\n");
+    assert.deepEqual(tallyPairs(parseAssistantPairs(j)), { "claude-sonnet-5-6/medium": 1, "claude-opus-5-5/low": 2 });
     assert.equal(parseAssistantPairs(j, 1).length, 2);
   });
 });
@@ -77,7 +77,7 @@ describe("effective-model-probe: turno da invocação (#16177)", () => {
   const toolResult = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "x" }] } });
   const notification = JSON.stringify({ type: "user", message: { content: "<task-notification>x</task-notification>" } });
   const editorMsg = JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "segue" }] } });
-  const sonnet = e("claude-sonnet-5-5", "medium");
+  const sonnet = e("claude-sonnet-5-6", "medium");
   const opus = e("claude-opus-5-5", "medium");
 
   it("turno 1 em Sonnet e nenhum turno 2 → recusado (exit 3 no CLI), mesmo com o par batendo", () => {
@@ -85,7 +85,7 @@ describe("effective-model-probe: turno da invocação (#16177)", () => {
     assert.equal(r.ok, false);
     assert.equal(r.invocationTurnOnly, true);
     assert.equal(r.reason, "invocation-turn-only");
-    assert.deepEqual(r.effective, { model: "claude-sonnet-5-5", effort: "medium" });
+    assert.deepEqual(r.effective, { model: "claude-sonnet-5-6", effort: "medium" });
   });
   it("com allowInvocationTurn (modo agendado, single-turn) → passa", () => {
     const r = probe([cmd, skillText, sonnet].join("\n"), undefined, 0, { allowInvocationTurn: true });

@@ -3,7 +3,7 @@
  *
  * Re-deriva o `cost_usd` já gravado em `_internal/stage-status.json` das
  * edições de um mês (default: setembro/2026, `2609`) com a tabela ATUAL de
- * `scripts/lib/pricing.ts` (#9003 — Sonnet 2/10, Opus 5.5 4/20 com leitura de
+ * `scripts/lib/pricing.ts` (#9003 — Sonnet 2/10, Opus 5.5/5.6 4/20 com leitura de
  * cache 0,05x). Os valores gravados antes do #9003 usaram a tabela antiga e
  * superestimam o custo.
  *

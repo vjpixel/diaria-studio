@@ -6,8 +6,8 @@
  * o primeiro `<task-notification>` / `[Subagent hand-back]` abre um turno novo e a
  * sessão volta ao par DELA. Esta lib lê o par EFETIVO no transcript (campos
  * `message.model` + `perTurnEffort` por entrada `assistant`) pra Fase 0 comparar
- * com o esperado (`claude-sonnet-5-5`/`medium` desde a #9530; era `claude-opus-5-5`/`low`,
- * #8941) e pro relatório contar o par efetivo em vez do configurado.
+ * com o esperado (`claude-sonnet-5-6`/`medium` desde a #9530, na versão 5.6 desde a #16181; era
+ * `claude-opus-5-5`/`low`, #8941) e pro relatório contar o par efetivo em vez do configurado.
  *
  * CLI: `--transcript <path> | --session-id <id> | --newest` `[--expect-model M] [--expect-effort E] [--since-line N] [--allow-invocation-turn]`
  * `--session-id` é injetado por `.claude/hooks/inject-session-id.mjs` (não existe env
@@ -33,7 +33,7 @@ import { join } from "node:path";
 import { getIntArg, getStringArg, isMainModule } from "./cli-args.ts";
 
 /** Par-alvo do coordenador do /diaria-overnight (#9530, decisão do editor 03/10/2026). */
-export const EXPECTED_MODEL = "claude-sonnet-5-5";
+export const EXPECTED_MODEL = "claude-sonnet-5-6";
 export const EXPECTED_EFFORT = "medium";
 
 export interface TurnPair {

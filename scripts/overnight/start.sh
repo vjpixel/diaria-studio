@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# #9527/#9530 — abre /diaria-overnight numa sessão já em claude-sonnet-5-5/medium
+# #9527/#9530 — abre /diaria-overnight numa sessão já em claude-sonnet-5-6/medium
 # (a sonda da Fase 0 passa de primeira). Flags valem só pra esta sessão: não
 # persistem em ~/.claude/settings.json (ao contrário de `/model`/`/effort` digitados).
 #
@@ -17,4 +17,4 @@ exec env \
   -u CLAUDE_CODE_SESSION_ID \
   -u CLAUDE_CODE_CHILD_SESSION \
   -u CLAUDECODE \
-  claude --model claude-sonnet-5-5 --effort medium "/diaria-overnight $*"
+  claude --model claude-sonnet-5-6 --effort medium "/diaria-overnight $*"

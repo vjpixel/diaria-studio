@@ -1,7 +1,7 @@
 ---
 name: image-crop-reviewer
 description: Verifica se o corte das imagens de destaque para o card 4:5 preservou o sentido da composição original e se a imagem gerada saiu com espiral/Noite Estrelada (#8989). Roda no Stage 3, logo após `image-generate.ts`/`gen-social-card-4x5.ts`. Crop vira warning no gate da Etapa 4; Noite Estrelada dispara regeneração e, se persistir, erro no gate.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: low
 tools: Read, Write
 ---

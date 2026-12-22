@@ -1,7 +1,7 @@
 ---
 name: diaria-5-publicacao
 description: Roda as Etapas 5 e 6 numa invocação só (#7983) — publicação auto (rascunho Kit + redes agendadas + Brevo diária), gate humano de agendamento, Schedule e auto-reporter. É a Etapa 5 isolada (dia sem vídeo, retomada, retry de canal); no dia normal a entrada é o `/diaria-publica`. Uso — `/diaria-5-publicacao [all|newsletter|social] AAMMDD`.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: low
 ---
 

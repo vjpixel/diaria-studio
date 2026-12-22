@@ -1,7 +1,7 @@
 ---
 name: claude-semanal-writer
 description: "E-mail semanal 'Claude em Dia' (#14329, #15390) — escolhe de 8 a 15 itens oficiais da semana e escreve, para quem assina o Claude, título, resumo e uma linha 'como usar' por item, mais a intro e 3 assuntos. Lê `_internal/01-candidates.json` e grava `_internal/02-draft.json`. Não publica nada."
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

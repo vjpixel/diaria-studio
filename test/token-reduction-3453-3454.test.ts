@@ -40,10 +40,10 @@ function frontmatter(content: string): string {
   return m![1];
 }
 
-describe("#3453/#5306/#8941/#9530 — overnight: coordenador em claude-sonnet-5-5/medium (histórico: xhigh→high→medium→opus-5-5/low→sonnet-5-5/medium)", () => {
-  it("frontmatter fixa model: claude-sonnet-5-5 + effort: medium (#9530)", () => {
+describe("#3453/#5306/#8941/#9530 — overnight: coordenador em claude-sonnet-5-6/medium (histórico: xhigh→high→medium→opus-5-5/low→sonnet-5-5/medium)", () => {
+  it("frontmatter fixa model: claude-sonnet-5-6 + effort: medium (#9530, #16181)", () => {
     const fm = frontmatter(overnight);
-    assert.match(fm, /^model:\s*claude-sonnet-5-5\s*$/m, "model deve ser claude-sonnet-5-5 (#9530)");
+    assert.match(fm, /^model:\s*claude-sonnet-5-6\s*$/m, "model deve ser claude-sonnet-5-6 (#9530, #16181)");
     assert.match(fm, /^effort:\s*medium\s*$/m, "effort deve ser medium (#9530)");
     assert.doesNotMatch(fm, /^model:\s*sonnet\s*$/m, "alias sonnet não — pin por ID (#9003)");
   });
@@ -60,10 +60,10 @@ describe("#3453/#5306/#8941/#9530 — overnight: coordenador em claude-sonnet-5-
   });
 });
 
-describe("#3454/#8941/#14963 — develop: coordenador pinado em claude-sonnet-5-5/medium", () => {
-  it("frontmatter pina model: claude-sonnet-5-5 + effort: medium", () => {
+describe("#3454/#8941/#14963 — develop: coordenador pinado em claude-sonnet-5-6/medium", () => {
+  it("frontmatter pina model: claude-sonnet-5-6 + effort: medium", () => {
     const fm = frontmatter(develop);
-    assert.match(fm, /^model:\s*claude-sonnet-5-5\s*$/m, "model deve ser claude-sonnet-5-5 (#14963)");
+    assert.match(fm, /^model:\s*claude-sonnet-5-6\s*$/m, "model deve ser claude-sonnet-5-6 (#14963, #16181)");
     assert.match(fm, /^effort:\s*medium\s*$/m, "effort deve ser medium");
   });
 

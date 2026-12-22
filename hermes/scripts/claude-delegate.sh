@@ -249,7 +249,7 @@ SUBSCRIPTION_LANE_MODEL="sonnet"
 # a string nua "sonnet" (a unicidade contra ids "provedor/modelo" da OpenRouter
 # depende disso). O que vai no `--model` do `claude -p` é o ID pinado abaixo —
 # nunca o alias, que resolve pelo default embutido no binário do CLI.
-SUBSCRIPTION_LANE_CLAUDE_MODEL="claude-sonnet-5-5"
+SUBSCRIPTION_LANE_CLAUDE_MODEL="claude-sonnet-5-6"
 is_subscription_lane_model() {
   [ "${1:-}" = "$SUBSCRIPTION_LANE_MODEL" ]
 }

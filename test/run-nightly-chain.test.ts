@@ -151,9 +151,9 @@ describe("run-nightly-chain — o overnight sobe sempre (#10552)", () => {
 describe("run-nightly-chain — invocação headless do overnight", () => {
   it("par sonnet/medium do #9530 e flag --agendado explícita", () => {
     const args = buildOvernightClaudeArgs("/repo", (p) => p.replaceAll("\\", "/"), []);
-    assert.equal(NIGHTLY_OVERNIGHT_MODEL, "claude-sonnet-5-5");
+    assert.equal(NIGHTLY_OVERNIGHT_MODEL, "claude-sonnet-5-6");
     assert.equal(NIGHTLY_OVERNIGHT_EFFORT, "medium");
-    assert.equal(args[args.indexOf("--model") + 1], "claude-sonnet-5-5");
+    assert.equal(args[args.indexOf("--model") + 1], "claude-sonnet-5-6");
     assert.equal(args[args.indexOf("--effort") + 1], "medium");
     const prompt = args[args.length - 1];
     assert.equal(args[args.length - 2], "--", "prompt posicional depois de -- (#9579)");

@@ -1,7 +1,7 @@
 ---
 name: scorer-chunk
 description: Roda no Stage 1 (#1611) como K instâncias paralelas, uma por chunk de `split-articles-for-scoring.ts` — pontua todos os artigos do chunk de 0 a 100 com o rubrico do scorer, sem escolher destaques (a seleção é do scorer-select). Output enxuto com url e score.
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: low
 tools: Read, Write, Bash
 ---

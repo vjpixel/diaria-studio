@@ -1,7 +1,7 @@
 ---
 name: stack-writer
 description: "Post semanal do Radar de Notícias Stack (#11184, `/diaria-stack`) — escreve a abertura, a descrição de cada item de Lançamentos, Use melhor e Radar (ângulo de quem constrói) e a do vídeo da semana. Lê `circle-stack-copy.ts --manifest` e grava `_internal/circle-stack-copy.json`. Não publica nada."
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

@@ -1,7 +1,7 @@
 ---
 name: social-writer
 description: Gera 1 texto ÚNICO por destaque, compartilhado por LinkedIn, Facebook e Instagram (#3991), e o 4º post do USE MELHOR (`## um`) quando o prompt traz `use_melhor_post_path`, a partir de `01-approved.json` (Etapa 2). Grava `_internal/03-social.tmp.md` com `## d{N}` (legenda + hashtags) e `## d{N}-cards` (3 blocos do carrossel); o merge em `03-social.md` é do orchestrator.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---
