@@ -122,6 +122,8 @@ export interface ApoiadorPageOptions {
   contagem?: NucleoContagem | null;
   /** Edições do Atualiza AI e do Claude em Dia (#16298); ausente = sem lista. */
   semanais?: SemanaisIndice;
+  /** Convite do grupo da Sala do Núcleo, já validado (`grupoNucleoUrl`). */
+  grupoNucleo?: string | null;
 }
 
 const AVISO_SEM_ARQUIVO =
@@ -130,15 +132,10 @@ const AVISO_SEM_ARQUIVO =
 const AVISO_SO_LEITURA =
   "Este link é só de leitura. Para mudar suas escolhas de e-mail, abra o link “Seus benefícios e preferências de e-mail” no rodapé de um e-mail da diar.ia.br.";
 
-/** Pure: a linha de contagem de um bônus do Núcleo, ou `""`. */
+/** Pure: a linha de contagem da caneca, ou `""`. A Hora Prática não mostra data
+ *  de entrada nem total de meses (decisão do editor, 22/12/2026). */
 export function renderContagem(id: string, c: NucleoContagem | null | undefined): string {
   if (!c) return "";
-  const meses = `${c.meses} ${c.meses === 1 ? "mês" : "meses"}`;
-  if (id === "hora-pratica") {
-    // #16286: "0 meses de Hora Prática" lia como falta de direito.
-    const total = c.meses > 0 ? `: ${meses} de Hora Prática` : "";
-    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}${total}.</span>`;
-  }
   if (id === "caneca") {
     return c.canecaFechada
       ? `<span class="contagem">Os ${CANECA_MESES} meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
@@ -169,6 +166,7 @@ function renderBonus(
   tokenConteudo: string | null,
   contagem?: NucleoContagem | null,
   semanais?: SemanaisIndice,
+  grupoNucleo?: string | null,
 ): string {
   return beneficiosDoNivel(nivel)
     .map((b) => {
@@ -178,7 +176,10 @@ function renderBonus(
         : !tokenConteudo && arquivoDoBeneficio(b.id, "x", semanais).length
           ? `<span>${htmlEscape(AVISO_SEM_ARQUIVO)}</span>`
           : "";
-      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}</div>`;
+      const grupo = b.id === "sala-nucleo" && grupoNucleo
+        ? `<ul><li><a href="${htmlEscape(grupoNucleo)}">Entrar no grupo</a></li></ul>`
+        : "";
+      return `<div class="bonus"><strong>${htmlEscape(b.titulo)}</strong><span>${htmlEscape(b.descricao)}</span>${renderContagem(b.id, contagem)}${lista}${grupo}</div>`;
     })
     .join("\n");
 }
@@ -248,7 +249,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
   const bonus = opts.nivel
-    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais))}
+    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem, opts.semanais, opts.grupoNucleo))}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";

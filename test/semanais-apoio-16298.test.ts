@@ -13,11 +13,11 @@ import assert from "node:assert/strict";
 import { RETROSPECTIVA_DO_MES_NIVEIS, APOIADOR_ALLOWLIST_KV_KEY } from "../scripts/build-apoiador-allowlist.ts";
 import { APOIADOR_BENEFICIOS, BENEFICIO_SEMANAL } from "../scripts/lib/shared/apoiador-beneficios.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
-import { apoiadorConteudoKvKey, type ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
+import { apoiadorConteudoKvKey, apoiadorTokenKvKey, type ApoiadorToken } from "../scripts/lib/shared/apoiador-token.ts";
 import { MANUAL_DE_BOLSO_NIVEIS } from "../scripts/lib/shared/manual-de-bolso.ts";
 import { SEMANAIS, parseSemanalIndex, semanalDataDoPath, semanalProdutoDoPath } from "../scripts/lib/shared/semanais-apoio.ts";
 import { dataBrasilia, edicoesEnviadas, paginaDoEmail, syncSemanaisApoio, type SyncSemanaisDeps } from "../scripts/sync-semanais-apoio.ts";
-import { handleGet as apoiadorGet, type Env as ApoiadorEnv } from "../workers/apoiador/src/index.ts";
+import { GRUPO_NUCLEO_KV_KEY, grupoNucleoUrl, handleGet as apoiadorGet, type Env as ApoiadorEnv } from "../workers/apoiador/src/index.ts";
 import { ARQUIVO_VISIVEIS, renderApoiadorPage } from "../workers/apoiador/src/pagina.ts";
 import { handleGet as retroGet, type Env as RetroEnv } from "../workers/retrospectiva/src/index.ts";
 
@@ -234,5 +234,34 @@ describe("#16298 — lista na página do apoiador", () => {
     assert.ok(html.includes("Edições anteriores (3)"));
     assert.ok(html.indexOf("/atualiza-ai/261211") < html.indexOf("<details>"));
     assert.ok(html.indexOf("/atualiza-ai/261201") > html.indexOf("<details>"));
+  });
+});
+
+describe("grupo da Sala do Núcleo", () => {
+  const NUCLEO = "nucleo@x.com";
+  const [ESCRITA, CONTEUDO] = ["e".repeat(32), "f".repeat(32)];
+  const CONVITE = "https://chat.whatsapp.com/ExemploDeConvite";
+  const abrir = async (t: string, nivel: string, convite: string | null) => {
+    const r = await apoiadorGet(new Request(`https://apoiador.diar.ia.br/?t=${t}`), {
+      POLL: ns({ [apoiadorTokenKvKey(ESCRITA as ApoiadorToken)]: NUCLEO, [apoiadorConteudoKvKey(CONTEUDO as ApoiadorToken)]: NUCLEO }),
+      ARTIGOS_APOIO_NIVEL: ns({ [await apoioLevelKvKey(NUCLEO)]: nivel }),
+      ARTICLES: ns(convite === null ? {} : { [GRUPO_NUCLEO_KV_KEY]: convite }),
+    });
+    assert.equal(r.status, 200);
+    return r.text();
+  };
+
+  it("sai só para o Núcleo e só no link de escrita", async () => {
+    assert.ok((await abrir(ESCRITA, "patrono", CONVITE)).includes(`<a href="${CONVITE}">Entrar no grupo</a>`));
+    assert.ok(!(await abrir(CONTEUDO, "patrono", CONVITE)).includes("chat.whatsapp.com"), "o link de leitura é encaminhável");
+    assert.ok(!(await abrir(ESCRITA, "mantenedor", CONVITE)).includes("chat.whatsapp.com"));
+  });
+
+  it("convite ausente ou de outro endereço não vira link", async () => {
+    for (const c of [null, "https://exemplo.com/x", "javascript:alert(1)"]) {
+      const h = await abrir(ESCRITA, "patrono", c);
+      assert.ok(h.includes("Sala do Núcleo") && !h.includes("Entrar no grupo"));
+    }
+    assert.equal(grupoNucleoUrl(` ${CONVITE}\n`), CONVITE);
   });
 });

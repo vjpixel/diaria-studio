@@ -233,6 +233,29 @@ async function lerVotacao(
   }
 }
 
+/** Convite do grupo da Sala do Núcleo, no KV `ARTICLES`. O repositório é público:
+ *  o link nunca vai para o código (ver README). */
+export const GRUPO_NUCLEO_KV_KEY = "apoiador:grupo-nucleo";
+
+/** Pure: só um convite do WhatsApp vira link; qualquer outro valor, `null`. */
+export function grupoNucleoUrl(raw: string | null | undefined): string | null {
+  const v = (raw ?? "").trim();
+  return /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]+$/.test(v) ? v : null;
+}
+
+/** Só para o Núcleo e só no link de escrita: o de conteúdo é encaminhável. */
+async function lerGrupoNucleo(env: Env, nivel: ApoioNivel | null, escrita: boolean): Promise<string | null> {
+  if (nivel !== "patrono" || !escrita || !env.ARTICLES) return null;
+  try {
+    const url = grupoNucleoUrl(await env.ARTICLES.get(GRUPO_NUCLEO_KV_KEY));
+    if (!url) console.error("[apoiador] convite do grupo do Núcleo ausente ou inválido no KV");
+    return url;
+  } catch (e) {
+    console.error(`[apoiador] falha lendo o convite do grupo do Núcleo: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
+}
+
 /** Listas dos semanais a que o nível tem direito (#16298). Falha de leitura some
  *  com a lista daquele bônus, nunca com a página. */
 async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<SemanaisIndice> {
@@ -274,6 +297,7 @@ export async function handleGet(request: Request, env: Env, now: () => Date = ()
       optouts: resolved.escrita ? await readOptouts(env, resolved.email) : [],
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
+      grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: false,
       // Voto grava: sem escrita a seção nem é lida (#16024).
       votacao: resolved.escrita ? await lerVotacao(env, resolved.email, resolved.nivel, agora) : null,
@@ -336,6 +360,7 @@ export async function handlePost(
       optouts: record.optouts,
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
+      grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: true,
       votacao: await lerVotacao(env, resolved.email, resolved.nivel, agora),
       contagem: await lerContagem(env, resolved.email, resolved.nivel, agora),
@@ -382,6 +407,7 @@ export async function handleVotar(
       optouts: await readOptouts(env, resolved.email).catch(() => []),
       kinds: kindsFor(env, resolved.nivel),
       semanais: await lerSemanais(env, resolved.nivel),
+      grupoNucleo: await lerGrupoNucleo(env, resolved.nivel, resolved.escrita),
       salvo: false,
       votacao: resultado.votacao,
       votoSalvo: true,
