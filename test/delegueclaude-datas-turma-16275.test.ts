@@ -6,7 +6,7 @@
  * superfícies na mesma turma (segunda a quinta, 18 a 21/01/2027) e impede que
  * uma mude sem a outra. #16285: a mesma trava vale para as janelas da conversa de
  * planejamento e da sessão final, e para quem ganha cada uma.
- * Novo adiamento em janeiro: mudar `INICIO` e `FIM` aqui.
+ * Novo adiamento em janeiro: mudar as datas das constantes abaixo.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +16,9 @@ import { montarMensagem } from "../scripts/lib/shared/hotmart-boas-vindas.ts";
 
 const INICIO = 18;
 const FIM = 21;
+/** Janelas das conversas individuais, em [dia, mês]: decisões do editor em 22/12/2026. */
+const CONVERSA = [[21, 12], [13, 1]];
+const SESSAO = [[24, 1], [4, 2]];
 const pagina = readFileSync(resolve(import.meta.dirname, "../workers/site/public/produto/delegueclaude/index.html"), "utf8");
 const emails = [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)];
 
@@ -49,25 +52,26 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     }
   });
 
-  // Dia e mês como "24/1" (página) ou "24/01" (e-mail), em ms de 2027 ou de dezembro de 2026.
-  const dia = (d: string, m: string) => Date.UTC(Number(m) === 12 ? 2026 : 2027, Number(m) - 1, Number(d));
-  const janela = (texto: string, antes: RegExp) => {
-    const m = texto.match(new RegExp(`${antes.source}entre (\\d{1,2})/(\\d{1,2}) e (\\d{1,2})/(\\d{1,2})`));
-    assert.ok(m, `sem janela para ${antes.source}`);
-    return [dia(m[1], m[2]), dia(m[3], m[4])];
-  };
-
-  it("a sessão individual fica depois do último encontro, igual na página e no e-mail", () => {
-    const naPagina = janela(pagina, /depois do curso \(/);
-    assert.deepEqual(naPagina, janela(emails[0].texto, /depois do curso, /));
-    assert.deepEqual(naPagina, janela(emails[1].texto, /depois do curso, /));
-    assert.ok(naPagina[0] > Date.UTC(2027, 0, FIM) && naPagina[1] > naPagina[0]);
+  it("as janelas da conversa e da sessão são as decididas, na página e no e-mail (#16285)", () => {
+    // A página escreve "24/1" e o e-mail, "24/01": compara os números.
+    const janela = (texto: string, antes: string) => {
+      const m = texto.split(antes)[1]?.match(/^entre (\d{1,2})\/(\d{1,2}) e (\d{1,2})\/(\d{1,2})/);
+      assert.ok(m, `sem janela depois de "${antes}"`);
+      return [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]];
+    };
+    assert.deepEqual(janela(pagina, "ajustar o seu projeto ("), CONVERSA);
+    assert.deepEqual(janela(emails[0].texto, "30 minutos comigo, "), CONVERSA);
+    assert.deepEqual(janela(pagina, "depois do curso ("), SESSAO);
+    assert.deepEqual(janela(emails[0].texto, "depois do curso, "), SESSAO);
+    assert.deepEqual(janela(emails[1].texto, "depois do curso, "), SESSAO);
   });
 
-  it("a conversa de planejamento acaba antes do primeiro encontro, igual na página e no e-mail (#16285)", () => {
-    const naPagina = janela(pagina, /ajustar o seu projeto \(/);
-    assert.deepEqual(naPagina, janela(emails[0].texto, /30 minutos comigo, /));
-    assert.ok(naPagina[1] < Date.UTC(2027, 0, INICIO));
+  it("a conversa acaba antes do primeiro encontro; a sessão começa depois do último", () => {
+    // Dezembro é 2026; os outros meses, 2027.
+    const ms = ([d, m]: number[]) => Date.UTC(m === 12 ? 2026 : 2027, m - 1, d);
+    const [turmaDe, turmaAte] = [ms([INICIO, 1]), ms([FIM, 1])];
+    assert.ok(ms(CONVERSA[0]) < ms(CONVERSA[1]) && ms(CONVERSA[1]) < turmaDe);
+    assert.ok(turmaAte < ms(SESSAO[0]) && ms(SESSAO[0]) < ms(SESSAO[1]));
   });
 
   it("a conversa de planejamento é das 20 primeiras compras; a sessão final, de toda a 1ª onda (#16285)", () => {
@@ -76,7 +80,9 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     const sessao = itens.filter((t) => t.includes("sessão individual"));
     assert.equal(conversa.length, 1);
     assert.equal(sessao.length, 1);
-    assert.ok(conversa[0].includes("20 primeiras compras") && !sessao[0].includes("20 primeiras"));
+    assert.ok(conversa[0].includes("<b>Bônus até 21/12, para as 20 primeiras compras:</b>"));
+    assert.ok(sessao[0].includes("<b>Bônus até 21/12:</b>"));
+    assert.match(pagina, /A conversa individual de 30 minutos [^.<]*vale para as 20 primeiras compras até 21\/12/);
     assert.ok(!emails[1].texto.includes("conversa individual") && emails[1].texto.includes("sessão individual"));
   });
 });
