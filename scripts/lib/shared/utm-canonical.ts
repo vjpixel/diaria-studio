@@ -37,6 +37,7 @@ import {
   HUB_INLINE_UTM,
   EIA_STANDALONE_SOURCE,
   DIARIA_APEX_SOURCE,
+  WHATSAPP_SHARE_UTM,
 } from "./utm-registry.ts";
 
 /**
@@ -95,6 +96,10 @@ const CANONICAL_CHANNEL_ALIASES: Readonly<Record<string, string>> = Object.freez
   "instagram-diaria": "instagram",
   "instagram.com": "instagram",
   "instagram-pessoal": "instagram",
+  // #16009: compartilhamento de leitor pelo WhatsApp (bloco encaminhável e
+  // botão "Convide um amigo"). Do registry, como os demais: se o emissor
+  // trocar o `source`, o alias segue.
+  [WHATSAPP_SHARE_UTM.source]: WHATSAPP_SHARE_UTM.source,
   // #8244: mesmas superfícies de cadastro próprias de `acquisition-class.ts`
   // (`SUPERFICIE_PROPRIA_UTM_SOURCES`) — importadas das mesmas constantes do
   // registry pra não divergir das duas taxonomias de novo (achado #7998: as

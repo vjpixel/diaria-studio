@@ -73,6 +73,7 @@ import {
   emptyRobotsDriftAlarmState,
   buildRobotsDriftAlarmEmail,
   robotsDriftFindingKey,
+  robotsDriftClosesWithCode,
   type RobotsCheckInput,
   type RobotsDriftResult,
   type RobotsDriftAlarmState,
@@ -85,6 +86,7 @@ import {
   loadAlarmIssuesState,
   saveAlarmIssuesState,
   saveState,
+  ALARM_ACTION_LABEL,
   type AlarmFinding,
   type AlarmFindingOutcome,
   type AlarmIssuesState,
@@ -175,7 +177,10 @@ export function toAlarmFinding(r: RobotsDriftResult): AlarmFinding {
       "comentada/fechada sozinha quando o achado deixar de reproduzir por",
       `${CLOSE_ALARM_ISSUE_AFTER_RUNS} execuções consecutivas (mesmo padrão de #5112).`,
     ].join("\n"),
-    labels: ["bug"],
+    // #16116: `alarm-acao` quando o conserto é um diff no Worker (Sitemap:
+    // ausente, bot barrado no próprio robots.txt). Bloco gerenciado da
+    // Cloudflare e falha de rede não são código: ficam só `bug`.
+    labels: robotsDriftClosesWithCode(r) ? ["bug", ALARM_ACTION_LABEL] : ["bug"],
     priority: "P2",
   };
 }

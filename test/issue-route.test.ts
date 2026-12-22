@@ -95,6 +95,8 @@ describe("planRouteLabels — round-trip dos 5 motivos #6197 (3a)", () => {
     ["fora-de-rodada", "alarme-estado"],
     // overnight
     ["overnight", "alarme-evento"],
+    // #16116 — alarme cujo conserto é código.
+    ["overnight", "alarme-acao"],
     // #7493 — trade-off real voltou a ser pergunta de briefing: a label
     // aplica um sinal POSITIVO sem tirar a issue do track overnight.
     ["overnight", "trade-off"],
@@ -861,7 +863,8 @@ describe("planRouteLabels — 5 labels #6197 (3a) em ROUTABLE_LABELS", () => {
   it("rotear pra overnight remove as 2 de veredito e preserva as 3 de proveniencia (#6223)", () => {
     const plan = planRouteLabels("overnight");
     const next = applyRouteLabelPlan(newLabels, plan);
-    assert.deepEqual(new Set(next), new Set(PROVENIENCE_LABELS));
+    // #16116: `alarm-acao` também é proveniência, mas não faz parte deste lote de 5.
+    assert.deepEqual(new Set(next), new Set(PROVENIENCE_LABELS.filter((l) => newLabels.includes(l))));
     // as 2 de veredito puro somem
     assert.ok(!next.includes("epic-guarda-chuva"));
     assert.ok(!next.includes("sem-direcao-acionavel"));
@@ -870,7 +873,10 @@ describe("planRouteLabels — 5 labels #6197 (3a) em ROUTABLE_LABELS", () => {
   it("rotear pra develop preserva as 3 de proveniencia e adiciona develop-track (#6223)", () => {
     const plan = planRouteLabels("develop");
     const next = applyRouteLabelPlan(newLabels, plan);
-    assert.deepEqual(new Set(next), new Set([...PROVENIENCE_LABELS, "develop-track"]));
+    assert.deepEqual(
+      new Set(next),
+      new Set([...PROVENIENCE_LABELS.filter((l) => newLabels.includes(l)), "develop-track"]),
+    );
   });
 });
 

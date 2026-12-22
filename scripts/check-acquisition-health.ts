@@ -106,6 +106,7 @@ import {
   computeFindingsFingerprint,
   buildNextKnownChannels,
   buildAcquisitionHealthEmail,
+  acquisitionAlarmLabels,
   emptyAcquisitionHealthState,
   type AcquisitionHealthState,
 } from "./lib/acquisition-health.ts";
@@ -277,7 +278,15 @@ export async function runOverStore(
         console.log(`${LOG_PREFIX} --dry-run: registraria alarme:\n--- subject ---\n${subject}\n--- body ---\n${body}`);
       } else {
         const result = await notifyEditor(
-          { check: ALARM_CHECK, fingerprint: fingerprint as string, severity: "acao", subject, body },
+          {
+            check: ALARM_CHECK,
+            fingerprint: fingerprint as string,
+            severity: "acao",
+            subject,
+            body,
+            // #16116: `alarm-acao` só quando todo achado fecha com código.
+            labels: acquisitionAlarmLabels(findings),
+          },
           { cwd: ROOT, emailTo: toOverride },
         );
         if (result.issue?.action === "failed") {
@@ -447,7 +456,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       // severidade "acao" (health check, sem envio/dinheiro em risco), issue
       // sem e-mail sob `email_policy: "urgent_only"`.
       const result = await notifyEditor(
-        { check: ALARM_CHECK, fingerprint: fingerprint as string, severity: "acao", subject, body },
+        {
+            check: ALARM_CHECK,
+            fingerprint: fingerprint as string,
+            severity: "acao",
+            subject,
+            body,
+            // #16116: `alarm-acao` só quando todo achado fecha com código.
+            labels: acquisitionAlarmLabels(findings),
+          },
         { cwd: ROOT, emailTo: toOverride },
       );
       if (result.issue?.action === "failed") {

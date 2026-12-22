@@ -325,6 +325,21 @@ export function evaluateRobotsDrift(input: RobotsCheckInput): RobotsDriftResult 
   };
 }
 
+/**
+ * Pura (#16116) — o drift deste host só fecha com mudança no repo? `true`
+ * quando há drift de conteúdo e NENHUM dos motivos é o bloco gerenciado da
+ * Cloudflare: sem `Sitemap:`, bot fora da allowlist ou bot de recuperação
+ * bloqueado vêm do `robots.txt` que o próprio Worker serve, então o conserto é
+ * um diff no Worker. O bloco gerenciado é configuração da zona no painel da
+ * Cloudflare (ação do editor, não código), e um drift que o inclui só fecha
+ * depois dessa ação, mesmo que outros motivos sejam de código. `error` (rede
+ * ou HTTP != 200) tampouco é código: o host precisa voltar a responder.
+ */
+export function robotsDriftClosesWithCode(r: Pick<RobotsDriftResult, "status" | "reasons">): boolean {
+  if (r.status !== "drift") return false;
+  return !r.reasons.some((reason) => reason.includes(CLOUDFLARE_MANAGED_MARKER));
+}
+
 /** Pura — mapeia `evaluateRobotsDrift` sobre uma lista de hosts. */
 export function evaluateAllRobotsDrift(inputs: readonly RobotsCheckInput[]): RobotsDriftResult[] {
   return inputs.map(evaluateRobotsDrift);

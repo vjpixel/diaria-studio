@@ -170,6 +170,10 @@ export const ROUTABLE_LABELS: readonly string[] = [
   "decisao-registrada",
   "alarm",
   "alarm-evento",
+  // #16116 — alarme cujo conserto é código: o veredito é `overnight`, como o
+  // de `alarm-evento`. Aplicável via `--motivo alarme-acao` e, como a
+  // proveniência `alarm`, nunca removida ao rotear (`PROVENIENCE_LABELS`).
+  "alarm-acao",
   "sem-direcao-acionavel",
 ];
 
@@ -180,6 +184,7 @@ export const ROUTABLE_LABELS: readonly string[] = [
 export const PROVENIENCE_LABELS: readonly string[] = [
   "alarm",
   "alarm-evento",
+  "alarm-acao",
   "decisao-registrada",
 ];
 
@@ -266,6 +271,11 @@ export const MOTIVO_LABEL: Readonly<Record<string, string>> = {
   "alarme-estado": "alarm",
   // overnight
   "alarme-evento": "alarm-evento",
+  // #16116 — alarme de estado cuja condição só fecha com mudança no repo: o
+  // emissor deveria ter aplicado `alarm-acao` (#6772) e não aplicou (issue
+  // aberta antes do emissor ser consertado). `--track overnight --motivo
+  // alarme-acao` leva a issue pra fila de código sem engavetá-la.
+  "alarme-acao": "alarm-acao",
   // #7493 — o único motivo que APLICA uma label mantendo o veredito
   // `overnight`. Existe porque o briefing precisa registrar "já triei: é
   // trade-off real, mas o editor respondeu 'decido depois'" de forma durável;

@@ -463,6 +463,16 @@ espera com data (conta de terceiro que retorna em D, `agendada`), plataforma
 sem fix disponível, dependência de outra issue ainda aberta, ou qualquer
 coisa que o editor não consegue resolver sozinho hoje.
 
+**Alarme cujo conserto é código** (#16116): se a condição só fecha com um
+diff no repo (canal novo a declarar, linha no `robots.txt` de um Worker,
+edição a excluir de uma entidade), não existe ação do editor no teclado, e
+"sem ação do editor" não é o destino. Rotear para a fila de código:
+`npx tsx scripts/route-issue.ts --issue {ref} --triaged-at "{triaged_at}"
+--track overnight --motivo alarme-acao` (aplica `alarm-acao`, que leva a issue
+ao overnight sem engavetá-la), e anotar na revisão qual mudança de código
+fecha o alarme. Alarme de dado (volume caiu, métrica fora da faixa) não entra
+aqui.
+
 A pergunta é imperativa, não deliberativa — *"faça isto"*, não *"o que
 acha?"*. Sempre com o comando/passo exato e as 3 saídas:
 

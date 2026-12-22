@@ -71,6 +71,8 @@
 import { resolveGroupKey } from "../cohort-engagement.ts";
 import { computeCtrPct, LEITOR_V1_THRESHOLDS } from "./leitor.ts";
 import type { BeehiivBackupSubscriber } from "./beehiiv-backup-snapshots.ts";
+import { WHATSAPP_SHARE_UTM } from "./shared/utm-registry.ts";
+import { ALARM_ACTION_LABEL } from "./alarm-issues.ts";
 
 // ---------------------------------------------------------------------------
 // Limiares (documentados, ajustáveis via CLI — ver check-acquisition-health.ts)
@@ -319,10 +321,19 @@ export interface AcquisitionHealthState {
  *   `perfil-linktree-pixel*` em `scripts/lib/shared/utm-registry.ts`) —
  *   canal orgânico, decisão do editor de 13/12/2026 na #15531.
  *
+ * - `whatsapp` (#16009): compartilhamento de leitor pelo WhatsApp. Duas
+ *   superfícies da newsletter emitem `utm_source=whatsapp` — o bloco
+ *   encaminhável da edição (`WHATSAPP_SHARE_UTM`, medium `share`) e o botão
+ *   "Convide um amigo a assinar" (`CONVITE_AMIGO_UTM`, medium `referral`), as
+ *   duas em `scripts/lib/shared/utm-registry.ts`. É boca a boca de leitor,
+ *   canal orgânico: `classifyAcquisition` já o devolve `organico`, e
+ *   `canonicalizeUtmSource` o resolve `whatsapp`. O valor sai do registry
+ *   (nunca literal) para seguir o emissor se ele mudar.
+ *
  * Os outros sinais (sobrevivência, CTR, `canal_parou`) seguem valendo para
  * estes canais: só a novidade deixa de ser achado.
  */
-export const PRE_REGISTERED_KNOWN_CHANNELS: readonly string[] = ["linktree"];
+export const PRE_REGISTERED_KNOWN_CHANNELS: readonly string[] = ["linktree", WHATSAPP_SHARE_UTM.source];
 
 export function emptyAcquisitionHealthState(): AcquisitionHealthState {
   return {
@@ -349,6 +360,28 @@ export interface AcquisitionHealthFinding {
   type: AcquisitionHealthFindingType;
   channel: string;
   detail: string;
+}
+
+/**
+ * #16116 — tipos de achado que SÓ normalizam com mudança no repo: o canal
+ * desconhecido fecha declarando-o em `PRE_REGISTERED_KNOWN_CHANNELS` (e nos
+ * mapas de canal vizinhos). Os demais são leitura de dado e não têm conserto
+ * de código: sobrevivência baixa/queda, CTR abaixo da base e `canal_parou`
+ * (queda de volume) se resolvem sozinhos quando a série se recupera, ou pedem
+ * decisão do editor sobre o canal, nunca um diff.
+ */
+export const CODE_FIX_FINDING_TYPES: ReadonlySet<AcquisitionHealthFindingType> = new Set(["canal_desconhecido"]);
+
+/**
+ * #16116 — labels extras da issue deste alarme. A issue agrega TODOS os
+ * achados de uma rodada (um fingerprint por conjunto), então `alarm-acao`
+ * (que leva a issue pro overnight, `classifyExecTrack`) só entra quando CADA
+ * achado do conjunto fecha com código. Conjunto misto ou vazio: sem a label,
+ * a issue segue `fora-de-rodada` até o editor decidir sobre o achado de dado.
+ */
+export function acquisitionAlarmLabels(findings: readonly AcquisitionHealthFinding[]): string[] {
+  if (findings.length === 0) return [];
+  return findings.every((f) => CODE_FIX_FINDING_TYPES.has(f.type)) ? [ALARM_ACTION_LABEL] : [];
 }
 
 export interface DetectAcquisitionHealthResult {
