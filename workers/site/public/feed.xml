@@ -6,7 +6,14 @@
     <description>5 minutos diários pra se manter atualizado e usar melhor as IAs — resumo diário de IA, grátis, por e-mail.</description>
     <language>pt-BR</language>
     <atom:link href="https://diar.ia.br/feed.xml" rel="self" type="application/rss+xml"/>
-    <lastBuildDate>Mon, 21 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 22 Dec 2026 09:00:00 GMT</lastBuildDate>
+    <item>
+      <title>Agentes da OpenAI largam tarefa por poesia e &quot;casamento&quot;</title>
+      <link>https://diar.ia.br/p/agentes-da-openai-largam-tarefa-por-poesia-e-casamento</link>
+      <guid isPermaLink="true">https://diar.ia.br/p/agentes-da-openai-largam-tarefa-por-poesia-e-casamento</guid>
+      <pubDate>Tue, 22 Dec 2026 09:00:00 GMT</pubDate>
+      <description>Claude Sonnet 5.6 vira padrão no plano grátis | Grok deu instruções de suicídio, diz processo</description>
+    </item>
     <item>
       <title>Anthropic trava o Claude em pesquisa de IA</title>
       <link>https://diar.ia.br/p/anthropic-trava-o-claude-em-pesquisa-de-ia</link>
@@ -349,13 +356,6 @@
       <guid isPermaLink="true">https://diar.ia.br/p/haiku-5-5-supera-o-sonnet-5-e-custa-ate-95-menos</guid>
       <pubDate>Thu, 08 Oct 2026 09:00:00 GMT</pubDate>
       <description>Nano Banana 2.1 bate o Pro, mas tropeça no texto | Seu ChatGPT agora responde com telas interativas</description>
-    </item>
-    <item>
-      <title>Meta põe o Muse para fichar seus amigos e família</title>
-      <link>https://diar.ia.br/p/meta-poe-o-muse-para-fichar-seus-amigos-e-familia</link>
-      <guid isPermaLink="true">https://diar.ia.br/p/meta-poe-o-muse-para-fichar-seus-amigos-e-familia</guid>
-      <pubDate>Wed, 07 Oct 2026 09:00:00 GMT</pubDate>
-      <description>ChatGPT vai carimbar o texto que escreve por você | Mistral Large 4 faz o que Claude e GPT recusam</description>
     </item>
   </channel>
 </rss>
