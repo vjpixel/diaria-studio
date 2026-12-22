@@ -19,6 +19,9 @@
  * `--applied` = quantos findings o fixer disse ter aplicado (default 1: sem o
  * número, presume que houve correção a enviar).
  *
+ * #16228: a API de PR pode devolver o HEAD anterior logo depois do push. Antes
+ * de reprovar por causa do HEAD, o script o relê (`HEAD_REREAD_DELAYS_MS`).
+ *
  * Exit: 0 = correção na PR (ou nada a enviar); 1 = correção faltando na PR
  * (motivos no stderr); 3 = erro de consulta (fail-closed: não seguir ao Gate 2).
  * O git roda como processo filho do script, então a forma do comando é a que o
@@ -123,9 +126,26 @@ export function readWorktree(dir: string, branch: string, remoteHead: string): F
   return { dirty, untracked, localHead, localContainedInRemote };
 }
 
-if (isMainModule(import.meta.url)) {
+/** Esperas entre releituras do HEAD (#16228; o atraso observado ficou abaixo de 8s). */
+export const HEAD_REREAD_DELAYS_MS = [2_000, 4_000, 8_000];
+
+/** A reprovação depende do HEAD remoto lido, que pode estar defasado (#16228). */
+function remoteHeadMayBeStale(input: FixerPushInput): boolean {
+  if (input.worktree && !input.worktree.localContainedInRemote) return true;
+  return input.applied > 0 && evaluateFixerPush({ ...input, worktree: undefined }).ok === false;
+}
+
+export interface CheckDeps {
+  run: typeof run;
+  sleep: (ms: number) => Promise<void>;
+}
+
+const REAL_DEPS: CheckDeps = { run, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+
+/** Corpo do CLI; devolve o exit code (0, 1 ou 3). */
+export async function runCheck(argv: string[], deps: CheckDeps = REAL_DEPS): Promise<number> {
   try {
-    const { values, flags } = parseArgs(process.argv.slice(2));
+    const { values, flags } = parseArgs(argv);
     const pr = Number(values.pr);
     const headBefore = values["head-before"];
     if (!Number.isInteger(pr) || pr <= 0 || !headBefore || !/^[0-9a-f]{7,40}$/i.test(headBefore)) {
@@ -137,25 +157,40 @@ if (isMainModule(import.meta.url)) {
     if ((values.worktree !== undefined && values.worktree.trim() === "") || flags.has("worktree")) {
       throw new Error("--worktree exige um caminho (recebido sem valor)");
     }
-    const view = run("gh", [
-      "pr", "view", String(pr), ...(values.repo ? ["-R", values.repo] : []), "--json", "headRefOid,headRefName",
-    ]);
-    if (view.status !== 0) throw new Error(`gh pr view falhou: ${view.stderr}`);
-    const { headRefOid, headRefName } = JSON.parse(view.stdout) as { headRefOid?: string; headRefName?: string };
-    if (!headRefOid || !headRefName) throw new Error("gh pr view sem headRefOid/headRefName");
-    const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) ?? undefined : undefined;
+    const readHead = () => {
+      const view = deps.run("gh", [
+        "pr", "view", String(pr), ...(values.repo ? ["-R", values.repo] : []), "--json", "headRefOid,headRefName",
+      ]);
+      if (view.status !== 0) throw new Error(`gh pr view falhou: ${view.stderr}`);
+      const { headRefOid, headRefName } = JSON.parse(view.stdout) as { headRefOid?: string; headRefName?: string };
+      if (!headRefOid || !headRefName) throw new Error("gh pr view sem headRefOid/headRefName");
+      const worktree = values.worktree ? readWorktree(values.worktree, headRefName, headRefOid) ?? undefined : undefined;
+      return { applied, headBefore, remoteHead: headRefOid, worktree };
+    };
+    let input = readHead();
+    for (const ms of HEAD_REREAD_DELAYS_MS) {
+      if (!remoteHeadMayBeStale(input)) break;
+      console.error(`[check-fixer-pushed] aviso: HEAD da PR pode estar defasado na API; relendo em ${ms / 1000}s`);
+      await deps.sleep(ms);
+      input = readHead();
+    }
+    const { worktree, remoteHead } = input;
     if (values.worktree && !worktree) {
       console.error(`[check-fixer-pushed] aviso: worktree recebido "${values.worktree}" não existe (fixer sem alteração); decidindo só pelo HEAD remoto`);
     }
     if (worktree?.untracked?.length) {
       console.error(`[check-fixer-pushed] aviso: ${worktree.untracked.length} arquivo(s) untracked no worktree do fixer: ${worktree.untracked.slice(0, 5).join(", ")}`);
     }
-    const verdict = evaluateFixerPush({ applied, headBefore, remoteHead: headRefOid, worktree });
-    console.log(JSON.stringify({ pr, remoteHead: headRefOid, ...verdict }));
+    const verdict = evaluateFixerPush(input);
+    console.log(JSON.stringify({ pr, remoteHead, ...verdict }));
     for (const r of verdict.reasons) console.error(`[check-fixer-pushed] ${r}`);
-    process.exitCode = verdict.ok ? 0 : 1;
+    return verdict.ok ? 0 : 1;
   } catch (e) {
     console.error(`[check-fixer-pushed] erro: ${String(e)}`);
-    process.exitCode = 3;
+    return 3;
   }
+}
+
+if (isMainModule(import.meta.url)) {
+  process.exitCode = await runCheck(process.argv.slice(2));
 }

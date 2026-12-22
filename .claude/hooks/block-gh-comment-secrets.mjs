@@ -167,6 +167,8 @@ export function isGhPublishCommand(command) {
   if (typeof command !== "string") return false;
   return (
     /\bgh\s+(?:pr|issue)\s+(?:comment|create|edit|review|close)\b/.test(command) ||
+    // #16227: o corpo do squash (`--body-file`) vira mensagem de commit pública.
+    /\bgh\s+pr\s+merge\b/.test(command) ||
     /\bgh\s+release\s+(?:create|edit)\b/.test(command) ||
     /\bgh\s+gist\s+create\b/.test(command) ||
     // `gh api` só publica quando manda corpo (campo/arquivo) ou método de escrita.

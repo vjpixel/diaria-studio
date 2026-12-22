@@ -1863,8 +1863,9 @@ export function buildRepoHint(targetRepos, complex = false, unlisted = null, str
     return (
       " (#10618) O comando não está na forma que o guard consegue provar (`gh pr merge N|<URL canônica> " +
       "[--squash|--merge|--rebase|-d|--auto|--admin] [-R owner/name] [--match-head-commit <SHA literal de 40 hex>] " +
-      '[--subject "…"] [--body "…"]`, sozinho, sem `$`/clusters, texto de subject/body sem `"` interno, `$`, ' +
-      "crase, `;`, `&`, `|` nem quebra de linha real (`\\n` literal serve), " +
+      '[--subject "…"] [--body-file /caminho/absoluto | --body "…"]`, sozinho, sem `$`/clusters, texto de subject/body ' +
+      'sem `"` interno, `$`, crase, `;`, `&`, `|` nem quebra de linha real. Corpo de várias linhas: grave o arquivo ' +
+      "(Write) e use `--body-file` (no `--body`, `\\n` vai literal para o commit), " +
       "opcionalmente `cd /caminho/absoluto && ` e `2>&1 | tail -N`)." +
       why +
       ` Fora dessa forma o guard confere o lock de todo repo que ele pode tocar (${targetRepos.join(", ")}) e ` +
