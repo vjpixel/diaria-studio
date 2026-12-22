@@ -24,6 +24,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { EXPECTED_MODEL } from "../scripts/lib/effective-model-probe.ts";
+import { NIGHTLY_OVERNIGHT_MODEL } from "../scripts/overnight/run-nightly-chain.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AGENTS_DIR = resolve(ROOT, ".claude/agents");
@@ -171,6 +173,24 @@ describe("#9530/#9081 — par do overnight e agents dedicados de dev", () => {
         `${skillId}: prosa atribui effort low à implementação — implementador é dev-implementador/medium (#9081/#9547)`,
       );
     }
+  });
+});
+
+/**
+ * #16181 — o par do coordenador do overnight vive em 4 lugares que mudam juntos:
+ * o frontmatter da skill, `EXPECTED_MODEL` da sonda, `NIGHTLY_OVERNIGHT_MODEL` do
+ * runner agendado e o `--model` do `start.sh`. Se um ficar para trás, a sonda
+ * reprova a rodada (ou o launcher abre a sessão no modelo errado).
+ */
+describe("#16181 — o modelo do coordenador do overnight é o mesmo nos 4 lugares", () => {
+  it("frontmatter da skill, EXPECTED_MODEL, NIGHTLY_OVERNIGHT_MODEL e start.sh concordam", () => {
+    const fm = frontmatter(readFileSync(join(SKILLS_DIR, "diaria-overnight", "SKILL.md"), "utf8"));
+    const skillModel = fm!.match(/^model:\s*(\S+)\s*$/m)![1];
+    const startSh = readFileSync(resolve(ROOT, "scripts/overnight/start.sh"), "utf8");
+    const startModel = startSh.match(/claude --model (\S+) --effort/)![1];
+    assert.equal(EXPECTED_MODEL, skillModel);
+    assert.equal(NIGHTLY_OVERNIGHT_MODEL, skillModel);
+    assert.equal(startModel, skillModel);
   });
 });
 
@@ -328,6 +348,7 @@ function findStaleDevOpusMentions(text: string): string[] {
 
 describe("#15242/#15243 — prosa não atribui Opus aos dev-* em Sonnet", () => {
   it("detector: pega a menção velha e libera 'antes' e o caminho da reversão", () => {
+    assert.equal(findStaleDevOpusMentions("`dev-revisor` (`claude-opus-5-6`/`medium` no frontmatter)").length, 1, "5.6 também (#16181)");
     assert.equal(findStaleDevOpusMentions("`dev-revisor` (`claude-opus-5-5`/`medium` no frontmatter)").length, 1);
     assert.equal(findStaleDevOpusMentions("os agents `dev-*` (`claude-opus-5-5` + `effort: medium`)").length, 1);
     assert.equal(findStaleDevOpusMentions("`dev-implementador` (`claude-sonnet-5-5`, antes `claude-opus-5-5`)").length, 0);

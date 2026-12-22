@@ -2,9 +2,9 @@
  * test/token-reduction-3453-3454.test.ts (#3453 + #3454)
  *
  * Trava os cortes de token do overnight (#3453) e do develop (#3454):
- *   - overnight coordenador roda `claude-sonnet-5-5`/`medium` (histórico:
+ *   - overnight coordenador roda `claude-sonnet-5-6`/`medium` (#16181; histórico:
  *     xhigh→high→medium/sonnet→opus-5-5/low no #8941→sonnet-5-5/medium no #9530);
- *   - develop pina `model: claude-sonnet-5-5` + `effort: medium` (antes não
+ *   - develop pina `model: claude-sonnet-5-6` + `effort: medium` (antes não
  *     pinava nada; #8941 trocou pra opus, #14963 voltou pra sonnet depois da
  *     medição de tokens, mantendo o effort moderado);
  *   - checklist de dispatch compartilhado (`context/overnight-dispatch-rules.md`)
