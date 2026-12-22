@@ -64,7 +64,15 @@ export function recordUnitTimeline(
  */
 export function unitsNotRetracted(plan: Record<string, unknown>, ids: readonly (number | string)[]): string[] {
   const entries = normalizeIssues<Record<string, unknown>>(plan as import("./plan-issues-normalize.ts").IssuesBearing<Record<string, unknown>>);
-  return [...new Set(ids)].filter((id) => {
+  // #16108: dedup pela chave normalizada (2 e "2" são a mesma unidade); id sem chave fica pelo valor cru.
+  const seen = new Set<string>();
+  const unique = ids.filter((id) => {
+    const k = toIssueKey(id) ?? `raw:${String(id)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return unique.filter((id) => {
     const key = toIssueKey(id);
     if (!key) return true;
     return !entries.some((e) => {

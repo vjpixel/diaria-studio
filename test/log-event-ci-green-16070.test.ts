@@ -118,3 +118,13 @@ it("lote em que parte já foi retratada antes e o resto agora: exit 0 (#16095)",
   assert.equal(plan().issues[1].timeline.ci_green, undefined);
   assert.equal(plan().issues[0].timeline.ci_green_retractions.length, 1);
 }));
+it("lote misto com unidade TOTALMENTE ausente do plano: exit 1, plano intocado e a ausente nomeada (#16108)", { skip: FAKE_GH_SKIP_WIN32 }, () => fixture("pass", (call, plan, log) => {
+  setPlan(log, [{ number: 1, timeline: { ci_green: old } }]);
+  const before = JSON.stringify(plan());
+  const r = call("ci_green_retratado", { issues: [1, 3] });
+  assert.equal(r.status, 1, String(r.stderr));
+  assert.match(String(r.stderr), /#3/);
+  assert.doesNotMatch(String(r.stderr), /#1\b/);
+  assert.equal(JSON.stringify(plan()), before);
+  assert.equal(existsSync(log), false);
+}));
