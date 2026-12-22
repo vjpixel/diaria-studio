@@ -15,6 +15,9 @@
  *    `frio`. **Nunca descadastra** — só tags; nada aqui chama unsubscribe.
  *    Supressão que caiu no meio (`suprimido` + `frio`) é terminada na rodada
  *    seguinte (tira `frio`).
+ *  - apoiador ativo (`lib/apoiador-ativo.ts`, além do `apoio_nivel`/tag do
+ *    Kit) não recebe `frio` nem `suprimido`; com o cache de apoios
+ *    ausente/velho ninguém recebe (#16244). A volta à diária segue;
  *  - vigia: reclamação de spam da semanal > 0,1% ou queda >= 5 pp da
  *    abertura da diária no Gmail depois do início da semanal → grava a pausa
  *    em `data/kit-frio/semanal-pause.json` (o publisher da semanal recusa
@@ -62,6 +65,12 @@ import { enumerateEditionDirs } from "./lib/find-current-edition.ts";
 import { appendFileWithRetry } from "./lib/source-runs.ts";
 import { normalizeEmail } from "./lib/brevo-diaria-store.ts";
 import { EDITOR_SEED_EMAILS } from "./lib/editor-copy.ts";
+import {
+  avisoApoiosIndisponiveis,
+  loadApoiadoresAtivos,
+  motivoProtecaoApoio,
+  type ApoiadoresAtivos,
+} from "./lib/apoiador-ativo.ts"; // #16244
 import type { DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts";
 import type { BroadcastEngagement, DiariaBroadcastRecord } from "./lib/kit-sem-abertura.ts";
 import { createRequestPacer } from "./kit-provider-split.ts";
@@ -125,6 +134,8 @@ export interface KitFrioPlatformConfig {
 }
 
 export interface KitFrioDeps {
+  /** #16244 — apoiadores que o frio/suprimido não alcança (produção sempre passa). */
+  apoiadores?: () => ApoiadoresAtivos;
   nowMs: number;
   log: (msg: string) => void;
   readDiariaRegistry: () => DiariaBroadcastRecord[];
@@ -290,11 +301,18 @@ export async function runKitFrioSync(
   };
   const skipped: Record<string, number> = {};
   let keptFrio = 0;
+  const apoiadores = deps.apoiadores?.();
+  if (apoiadores && !apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
   for (const c of actives) {
     const d = decideKitFrio(c, { nowMs: deps.nowMs, lastSignal, silentStreaks, diariaRecords: diaria, diariaDeliveries, seedEmails });
     if (d.action === "skip") skipped[d.reason] = (skipped[d.reason] ?? 0) + 1;
     else if (d.action === "keep_frio") keptFrio++;
-    else plan[d.action].push(c);
+    else {
+      // #16244 — tudo que tira da diária ou da semanal; a volta (`remove_frio`) segue.
+      const protecao = d.action !== "remove_frio" && apoiadores ? motivoProtecaoApoio(apoiadores, c.email) : null;
+      if (protecao) skipped[protecao] = (skipped[protecao] ?? 0) + 1;
+      else plan[d.action].push(c);
+    }
   }
   // #11221 review — pausa da vigia: ninguém NOVO entra no `frio` (a semanal
   // não sai, e o segmento o tiraria da diária: ficaria sem edição).
@@ -571,6 +589,7 @@ async function main(): Promise<void> {
   const result = await runKitFrioSync(cfg, { push }, {
     nowMs: Date.now(),
     log,
+    apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     readDiariaRegistry: () => readDiariaBroadcastRegistry(resolve(ROOT, editionsRoot())),
     readSemanalRegistry: () => readSemanalFrioRegistry(resolve(ROOT, editionsRoot())),
     listKitActive: () => listKitActiveCandidates(log, pace),

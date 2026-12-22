@@ -111,6 +111,12 @@ import { createRequestPacer, fetchAudience, kitDiariaPublishedPath, newsletterKi
 import { parseDiariaExclusionSegment, KIT_ENVIO_BREVO_TAG_NAME, type DiariaExclusionSegmentConfig } from "./lib/kit-diaria-audience.ts";
 import { KIT_APOIO_NIVEL_FIELD_KEY } from "./lib/apoio-segments-canonical-kit.ts";
 import {
+  avisoApoiosIndisponiveis,
+  loadApoiadoresAtivos,
+  motivoProtecaoApoio,
+  type ApoiadoresAtivos,
+} from "./lib/apoiador-ativo.ts"; // #16244
+import {
   BREVO_ORIGEM_ATTRIBUTE,
   BREVO_ORIGEM_KIT_SEM_ABERTURA,
   DEFAULT_KIT_SEM_ABERTURA_LOG_PATH,
@@ -187,6 +193,8 @@ export interface KitSemAberturaDeps {
    * defasado). `null`/vazio = não é apoiador. Lança se a leitura falhar.
    */
   getApoioNivel: (subscriberId: number) => Promise<string | null>;
+  /** #16244 — apoiadores que este passo não move (produção sempre passa). */
+  apoiadores?: () => ApoiadoresAtivos;
   /**
    * #10536 — o e-mail já está `emailBlacklisted` na conta Brevo da diária?
    * 404 (contato inexistente) = `false`. Lança se a leitura falhar (o contato
@@ -517,6 +525,15 @@ export async function runKitSemAberturaSync(
     seedEmails: EDITOR_SEED_EMAILS,
     minMatureSends: minSends,
   });
+  // #16244 — 2ª régua além do `apoio_nivel`/tag do Kit: o cache de apoios.
+  const apoiadores = deps.apoiadores?.();
+  if (apoiadores) {
+    if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
+    const before = selection.selected.length;
+    selection.selected = selection.selected.filter((c) => motivoProtecaoApoio(apoiadores, c.email) === null);
+    const out = before - selection.selected.length;
+    if (out > 0) log(`${out} fora da seleção: ${apoiadores.ok ? "apoiador ativo" : "apoios indisponíveis"} (#16244).`);
+  }
   log(
     `${actives.length} ativo(s) no Kit → ${selection.selected.length} selecionado(s). Fora: ` +
       Object.entries(selection.excluded)
@@ -951,6 +968,7 @@ async function main(): Promise<void> {
 
   const kitPacer = createRequestPacer(KIT_MIN_INTERVAL_MS);
   const result = await runKitSemAberturaSync(cfg, { push, maxAdd, sendDay }, {
+    apoiadores: () => loadApoiadoresAtivos(ROOT), // #16244
     nowMs: Date.now(),
     log,
     readRegistry: () => readDiariaBroadcastRegistry(resolve(ROOT, editionsRoot())),

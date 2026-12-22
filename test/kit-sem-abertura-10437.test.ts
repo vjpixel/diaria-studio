@@ -268,6 +268,18 @@ function throwingDeps(): KitSemAberturaDeps {
 }
 
 describe("runKitSemAberturaSync (#10437)", () => {
+  it("#16244: apoiador do cache de apoios não é movido; apoios indisponíveis ⇒ ninguém", async () => {
+    for (const apoiadores of [
+      { ok: true as const, emails: new Set(["mover@x.com"]) },
+      { ok: false as const, reason: "cache velho" },
+    ]) {
+      const { deps, calls } = fakeDeps({ apoiadores: () => apoiadores });
+      const r = await runKitSemAberturaSync(cfg(true, true), { push: true }, deps);
+      assert.equal(r.moved, 0);
+      assert.deepEqual(calls.filter((c) => c.startsWith("brevo:") || c.startsWith("tag:")), []);
+    }
+  });
+
   it("flag desligada ⇒ nada roda, nem leitura (comportamento atual)", async () => {
     const r = await runKitSemAberturaSync(cfg(false, false), { push: true }, throwingDeps());
     assert.equal(r.disabled, true);
