@@ -12,8 +12,10 @@
  * `scripts/lib/` não importa CLI de topo). Importar daqui a partir de lib.
  */
 
-import { readFileSync, existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 
 // Raiz do repo: este arquivo mora em scripts/lib/, dois níveis abaixo.
@@ -36,6 +38,33 @@ function credentialsPath(): string {
   return process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV] || resolve(ROOT, "data", ".credentials.json");
 }
 
+/**
+ * #16190: o access token (e o vencimento) NÃO são mais gravados em
+ * `data/.credentials.json`. O arquivo é sincronizado entre máquinas (bisync do
+ * Drive) e era reescrito a cada renovação, de hora em hora, por tasks de várias
+ * máquinas: cada reescrita concorrente virava uma cópia `.conflictN` com a
+ * credencial dentro (8 cópias entre 02/12 e 22/12/2026, nas quais só
+ * `access_token` e `expiry_ms` divergiam). O access token dura 1h e é
+ * descartável; vive num cache LOCAL por máquina, fora de `data/` e do git,
+ * com permissão 0600. O arquivo compartilhado guarda só o que precisa ser
+ * compartilhado: client e refresh token.
+ *
+ * Teste: aponta o cache para um arquivo falso (nunca o `~/.cache` real).
+ * Sem este override, se `DIARIA_TEST_CREDENTIALS_PATH` estiver setado o cache
+ * fica ao lado dele (hermético). **Nunca** setar fora de testes.
+ */
+export const TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV = "DIARIA_TEST_GOOGLE_TOKEN_CACHE_PATH";
+
+/** Caminho do cache local do access token desta máquina (#16190). */
+export function tokenCachePath(): string {
+  const direct = process.env[TOKEN_CACHE_PATH_TEST_OVERRIDE_ENV];
+  if (direct) return direct;
+  const credsOverride = process.env[CREDENTIALS_PATH_TEST_OVERRIDE_ENV];
+  if (credsOverride) return `${credsOverride}.token-cache.json`;
+  const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  return join(base, "diaria", "google-access-token.json");
+}
+
 /** Se as credenciais OAuth do projeto existem nesta máquina (sem ler nem renovar o token, #13334). */
 export function googleCredentialsPresent(): boolean {
   return existsSync(credentialsPath());
@@ -44,9 +73,14 @@ export function googleCredentialsPresent(): boolean {
 export interface GoogleCredentials {
   client_id: string;
   client_secret: string;
-  access_token: string;
+  /** Legado (#16190): só `oauth-setup.ts` ainda grava; o refresh não toca. */
+  access_token?: string;
   refresh_token: string;
-  expiry_ms: number; // epoch ms quando o access_token expira
+  /** Legado (#16190): epoch ms de expiração do `access_token` legado. */
+  expiry_ms?: number;
+  /** #16190: escopos concedidos, gravado pelo `oauth-setup.ts`; entra na
+   * impressão digital do cache. Ausente em creds legadas. */
+  scope?: string;
   /** #1973: epoch ms de quando o REFRESH token foi obtido (oauth-setup).
    * Desde 22/10/2026 o app OAuth está publicado em produção (#10785) e o
    * refresh token não vence mais em 7 dias: o stamp ficou só informativo
@@ -95,11 +129,81 @@ function saveCredentials(creds: GoogleCredentials): void {
   writeFileAtomic(credentialsPath(), JSON.stringify(creds, null, 2) + "\n");
 }
 
+// ── #16190: cache local do access token ──────────────────────────────────────
+
+interface TokenCacheEntry {
+  v: 1;
+  /** Impressão digital de client + refresh token (+ escopo): cache de outra
+   * conta, de outro refresh token ou de outro escopo não vale. */
+  fingerprint: string;
+  access_token: string;
+  expiry_ms: number;
+}
+
+const EXPIRY_MARGIN_MS = 90_000;
+
+/** sha256 de client_id, refresh_token e escopo. Não guarda segredo legível. */
+export function credentialsFingerprint(creds: Pick<GoogleCredentials, "client_id" | "refresh_token" | "scope">): string {
+  return createHash("sha256")
+    .update(JSON.stringify([creds.client_id, creds.refresh_token, creds.scope ?? ""]))
+    .digest("hex");
+}
+
+/** Cache ausente, ilegível, malformado, de outra credencial ou vencido: `null`. */
+function readTokenCache(fingerprint: string, now: number): TokenCacheEntry | null {
+  try {
+    const raw = JSON.parse(readFileSync(tokenCachePath(), "utf8")) as Partial<TokenCacheEntry> | null;
+    if (!raw || typeof raw !== "object") return null;
+    if (raw.v !== 1 || raw.fingerprint !== fingerprint) return null;
+    if (typeof raw.access_token !== "string" || !raw.access_token) return null;
+    if (typeof raw.expiry_ms !== "number" || !Number.isFinite(raw.expiry_ms)) return null;
+    if (now > raw.expiry_ms - EXPIRY_MARGIN_MS) return null;
+    return raw as TokenCacheEntry;
+  } catch {
+    return null;
+  }
+}
+
+/** Falha de escrita do cache não derruba a chamada: o token já foi obtido. */
+function writeTokenCache(entry: TokenCacheEntry): void {
+  const path = tokenCachePath();
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    writeFileAtomic(path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+  } catch (e) {
+    console.error(`[google-auth] aviso: cache local do access token não gravado (${(e as Error).message}); segue sem cache (#16190).`);
+  }
+}
+
+/**
+ * Descarta o cache local do access token desta máquina. `oauth-setup.ts` chama
+ * depois de trocar a conta. Mesmo sem isto o cache de outra credencial é
+ * ignorado pela impressão digital; é a limpeza explícita, não a garantia.
+ */
+export function invalidateGoogleTokenCache(): void {
+  rmSync(tokenCachePath(), { force: true });
+}
+
+/** Access token que ainda estava dentro do arquivo compartilhado (formato antigo). */
+function legacyAccessToken(creds: GoogleCredentials, now: number): string | null {
+  if (typeof creds.access_token !== "string" || !creds.access_token) return null;
+  if (typeof creds.expiry_ms !== "number" || now > creds.expiry_ms - EXPIRY_MARGIN_MS) return null;
+  return creds.access_token;
+}
+
+/**
+ * Renova o access token no Google e o grava no cache LOCAL. O arquivo
+ * compartilhado só é reescrito se o Google devolver um refresh token NOVO (esse
+ * tem de ser compartilhado). Nesse caso `access_token`/`expiry_ms` antigos
+ * ficam intocados: máquina com código velho lê o vencimento antigo, renova por
+ * conta própria e segue funcionando (sem `expiry_ms` ela compararia com NaN e
+ * devolveria `undefined`).
+ */
 async function refreshAccessToken(
   creds: GoogleCredentials,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
-): Promise<GoogleCredentials> {
+): Promise<{ creds: GoogleCredentials; access_token: string }> {
   const res = await fetchImpl(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -117,18 +221,26 @@ async function refreshAccessToken(
     throw new GoogleAuthError(`Token refresh falhou (${res.status}): ${body}`);
   }
 
-  const data = (await res.json()) as { access_token: string; expires_in: number };
-  const updated: GoogleCredentials = {
-    ...creds,
+  const data = (await res.json()) as { access_token: string; expires_in: number; refresh_token?: string };
+  let current = creds;
+  if (data.refresh_token && data.refresh_token !== creds.refresh_token) {
+    // Relê antes de gravar: nunca regravar por cima de uma versão mais nova.
+    current = { ...loadCredentials(), refresh_token: data.refresh_token, refresh_obtained_ms: Date.now() };
+    saveCredentials(current);
+  }
+  writeTokenCache({
+    v: 1,
+    fingerprint: credentialsFingerprint(current),
     access_token: data.access_token,
     expiry_ms: Date.now() + data.expires_in * 1000,
-  };
-  saveCredentials(updated);
-  return updated;
+  });
+  return { creds: current, access_token: data.access_token };
 }
 
 /**
  * Retorna um access_token válido, renovando automaticamente se necessário.
+ * Ordem: cache local (#16190), depois o access token que ainda estiver no
+ * arquivo compartilhado (formato antigo), depois renovação.
  * Chame antes de cada requisição à API.
  *
  * #5980: `signal` opcional é repassado ao fetch de refresh do token OAuth —
@@ -136,12 +248,13 @@ async function refreshAccessToken(
  * caller (ex: `fetchWithRetry`) configurou para o fetch de dados em si.
  */
 export async function getAccessToken(signal?: AbortSignal): Promise<string> {
-  let creds = loadCredentials();
-  // Renova se expira nos próximos 90 segundos
-  if (Date.now() > creds.expiry_ms - 90_000) {
-    creds = await refreshAccessToken(creds, fetch, signal);
-  }
-  return creds.access_token;
+  const creds = loadCredentials();
+  const now = Date.now();
+  const cached = readTokenCache(credentialsFingerprint(creds), now);
+  if (cached) return cached.access_token;
+  const legacy = legacyAccessToken(creds, now);
+  if (legacy) return legacy;
+  return (await refreshAccessToken(creds, fetch, signal)).access_token;
 }
 
 // ── #1973: health-check proativo do token OAuth ──────────────────────────────
@@ -206,7 +319,7 @@ export function renderTokenHealthBanner(health: TokenHealth): string {
  * #1973: checa proativamente a saúde do token OAuth. O refresh é o teste
  * DEFINITIVO de validade (invalid_grant = expirado/revogado). A idade do
  * refresh token vai no resultado só como informação (#10785). Side-effect
- * benéfico: um refresh bem-sucedido renova o access_token salvo.
+ * benéfico: um refresh bem-sucedido renova o access_token do cache local (#16190).
  */
 export async function checkTokenHealth(fetchImpl: typeof fetch = fetch): Promise<TokenHealth> {
   if (!existsSync(credentialsPath())) {
@@ -238,8 +351,7 @@ export async function checkTokenHealth(fetchImpl: typeof fetch = fetch): Promise
 // rejeita (401) um token que julgávamos válido (clock skew, revogação
 // server-side, edge case da lib).
 async function forceRefreshAccessToken(signal?: AbortSignal): Promise<string> {
-  const creds = await refreshAccessToken(loadCredentials(), fetch, signal);
-  return creds.access_token;
+  return (await refreshAccessToken(loadCredentials(), fetch, signal)).access_token;
 }
 
 async function authedFetch(
