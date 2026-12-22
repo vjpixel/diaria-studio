@@ -257,13 +257,29 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
       // Vence hoje ou venceu sem outro snippet na agenda: nada a trocar.
       return { status: "no-current", message: `${live} (sem snippet vigente diferente na agenda; nada trocado)` };
     }
+    const snippetsRoot = deps.snippetsRoot ?? join(deps.rootDir, "data", "snippets");
+    const utmSource = resolveProdutoBoxUtmSource(config);
+    const bodyOf = (name: string | null): { body: string; expires: string | null } | null => {
+      if (!name) return null;
+      try {
+        const p = parseProdutoBoxSnippet(readFileSync(join(snippetsRoot, name), "utf8"));
+        return { body: applyProdutoBoxUtmSource(p.body, utmSource).trim(), expires: p.expires };
+      } catch {
+        return null;
+      }
+    };
+    // Destino também vencido: trocar um box vencido por outro vencido não ajuda.
+    const target = bodyOf(wanted);
+    if (target?.expires && target.expires < onIsoDate) {
+      return { status: "no-current", message: `${live} (a agenda aponta ${wanted}, que também venceu em ${target.expires}; nada trocado)` };
+    }
     const lines: string[] = [];
     const recordBefore = readFileSync(recordPath, "utf8");
     const code = runProdutoBox({
       cycle,
       monthlyDir: dir,
       config,
-      snippetsRoot: deps.snippetsRoot ?? join(deps.rootDir, "data", "snippets"),
+      snippetsRoot,
       dryRun: false,
       force: true,
       todayIso: onIsoDate,
@@ -271,6 +287,15 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
     });
     if (code !== 0) {
       return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${lines.slice(-2).join(" | ")}); o envio segue com ${recordSnippet ?? "o box antigo"}. ${live}` };
+    }
+    // Prova pelo conteúdo do draft (exit 0 também sai com draft ausente ou sem slot).
+    const draftNow = existsSync(join(dir, "draft.md")) ? readFileSync(join(dir, "draft.md"), "utf8").replace(/\r\n/g, "\n") : null;
+    const oldBody = bodyOf(recordSnippet)?.body;
+    const hasNew = !!draftNow && !!target && draftNow.includes(target.body);
+    const hasOld = !!draftNow && !!oldBody && draftNow.includes(oldBody);
+    if (!hasNew || hasOld) {
+      writeFileSync(recordPath, recordBefore, "utf8");
+      return { status: "failed", message: `ATENCAO: box de produto ${cycle} NAO foi trocado no draft (${draftNow === null ? "draft.md ausente" : !hasNew ? "box novo nao encontrado no draft" : "box antigo ainda no draft"}; ${lines.slice(-1).join("")}); o envio segue com ${recordSnippet ?? "o box antigo"}. ${live}` };
     }
     const render = (deps.renderPreview ?? realRenderPreview(deps.rootDir))(cycle);
     if (!render.ok) {

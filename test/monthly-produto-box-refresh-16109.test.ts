@@ -122,6 +122,50 @@ describe("#16109 refreshStaleProdutoBox", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it("draft ausente: exit 0 do runProdutoBox não vira refreshed; falha e registro antigo preservado", () => {
+    const { root, cycle, dir } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
+    rmSync(join(dir, "draft.md"));
+    let rendered = false;
+    const r = refreshStaleProdutoBox(cycle, "2026-12-19", { rootDir: root, renderPreview: () => ((rendered = true), { ok: true, detail: "ok" }) });
+    assert.equal(r.status, "failed");
+    assert.match(r.message ?? "", /^ATENCAO:.*draft\.md ausente/);
+    assert.equal(rendered, false);
+    assert.equal(JSON.parse(readFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), "utf8")).snippet, "aula.md");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("draft sem slot D2/D3: failed, registro antigo preservado", () => {
+    const { root, cycle, dir } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
+    writeFileSync(join(dir, "draft.md"), "texto sem destaques\n");
+    const r = refreshStaleProdutoBox(cycle, "2026-12-19", { rootDir: root, renderPreview: () => ({ ok: true, detail: "ok" }) });
+    assert.equal(r.status, "failed");
+    assert.equal(JSON.parse(readFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), "utf8")).snippet, "aula.md");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("render falha e a 2a chamada (draft já com o box novo, changed:false) passa o render: refreshed", () => {
+    const { root, cycle, dir } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
+    const first = refreshStaleProdutoBox(cycle, "2026-12-19", { rootDir: root, renderPreview: () => ({ ok: false, detail: "KV fora" }) });
+    assert.equal(first.status, "failed");
+    const second = refreshStaleProdutoBox(cycle, "2026-12-19", { rootDir: root, renderPreview: () => ({ ok: true, detail: "ok" }) });
+    assert.equal(second.status, "refreshed");
+    assert.equal(JSON.parse(readFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), "utf8")).snippet, "news65.md");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("destino da agenda também vencido: não troca, no-current com aviso", () => {
+    const { root, cycle, dir } = setup({ recordSnippet: "aula.md", recordExpires: "2026-12-17" });
+    const before = readFileSync(join(dir, "draft.md"), "utf8");
+    let rendered = false;
+    const r = refreshStaleProdutoBox(cycle, "2027-01-02", { rootDir: root, renderPreview: () => ((rendered = true), { ok: true, detail: "ok" }) });
+    assert.equal(r.status, "no-current");
+    assert.match(r.message ?? "", /news65\.md.*também venceu em 2026-12-31/);
+    assert.equal(rendered, false);
+    assert.equal(readFileSync(join(dir, "draft.md"), "utf8"), before);
+    assert.equal(JSON.parse(readFileSync(join(dir, "_internal", PRODUTO_BOX_RECORD), "utf8")).snippet, "aula.md");
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it("ciclo sem registro (anterior ao #14703): fresh", () => {
     const root = mkdtempSync(join(tmpdir(), "refresh-16109-"));
     const r = refreshStaleProdutoBox("2611-12", "2026-12-19", { rootDir: root });
