@@ -93,7 +93,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "./lib/env-loader.ts";
-import { hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
+import { applyCliAction, type CliSpec, hasFlag, getArg, isMainModule } from "./lib/cli-args.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { notifyEditor, type NotifyEditorFinding } from "./lib/editor-notify.ts";
 import { ALARM_ACTION_LABEL } from "./lib/alarm-issues.ts";
@@ -224,7 +224,20 @@ function todayISO(now: Date = new Date()): string {
 
 // ─── main ───────────────────────────────────────────────────────────────────
 
+/** Flags aceitas (inclusive as das tasks: `--skip-alarm`, `--alarm-only`,
+ * `--threshold-days`); o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
+export const CLI_SPEC: CliSpec = {
+  script: "scripts/regenerate-entity-pages.ts",
+  booleans: ["dry-run", "skip-alarm", "alarm-only"],
+  values: ["to", "threshold-days"],
+};
+
 async function main(): Promise<void> {
+  const cliExit = applyCliAction(process.argv.slice(2), CLI_SPEC);
+  if (cliExit !== null) {
+    process.exitCode = cliExit;
+    return;
+  }
   loadProjectEnv(ROOT);
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
