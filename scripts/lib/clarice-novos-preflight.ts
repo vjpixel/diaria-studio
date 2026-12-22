@@ -21,8 +21,20 @@ import { NOVOS_CAMPAIGN_NAME_PREFIX } from "./clarice-novos-state.ts";
  */
 const KV_IMAGE_SRC_RE = /^https:\/\/(?:eia\.diar\.ia\.br|diar\.ia\.br|poll\.diaria\.workers\.dev)\/img\/[^/?#\s]+$/;
 
+/**
+ * Ícones das redes sociais do rodapé do template (#16114): arquivos estáticos
+ * do site em `https://diar.ia.br/icons/social/{rede}.png`, não do KV. Origem
+ * conhecida e estável; qualquer outro caminho em `diar.ia.br/icons/` ou outro
+ * host segue sendo "fora do KV".
+ */
+const KNOWN_STATIC_IMAGE_SRC_RE = /^https:\/\/diar\.ia\.br\/icons\/social\/[A-Za-z0-9_-]+\.png$/;
+
 export function isKvImageUrl(src: string): boolean {
   return KV_IMAGE_SRC_RE.test(src.trim());
+}
+
+export function isKnownStaticImageUrl(src: string): boolean {
+  return KNOWN_STATIC_IMAGE_SRC_RE.test(src.trim());
 }
 
 /** Decodifica as entidades HTML comuns — o suficiente pra casar um marcador
@@ -125,7 +137,10 @@ export function analyzePreviewHtml(html: string, expectMarkers: string[] = []): 
   for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
     srcs.push(attr(m[0], "src") ?? "");
   }
-  const nonKv = srcs.filter((s) => !isKvImageUrl(decodeHtmlEntities(s)));
+  const nonKv = srcs.filter((s) => {
+    const d = decodeHtmlEntities(s);
+    return !isKvImageUrl(d) && !isKnownStaticImageUrl(d);
+  });
 
   const hrefs: string[] = [];
   for (const m of html.matchAll(/<a\b[^>]*>/gi)) {

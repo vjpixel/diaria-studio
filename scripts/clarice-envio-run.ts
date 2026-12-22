@@ -143,7 +143,7 @@ import { monthlyDir as resolveMonthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { unblockOrphanedSentOrQueuedEmails } from "./clarice-build-segment.ts"; // #9761
 import { readGroupCsvEmails } from "./clarice-unblock-orphaned-selections.ts"; // #9761
 import { writeWaveReleasedMarker } from "./lib/clarice-wave-released.ts"; // #9761
-import { readProdutoBoxLiveWarning } from "./monthly-produto-box.ts"; // #14962
+import { readProdutoBoxLiveWarning, refreshStaleProdutoBox } from "./monthly-produto-box.ts"; // #14962
 import type { QueuedHtmlDriftReport } from "./clarice-reapply-scheduled-html.ts"; // #15077
 
 // #5048 — mesmo achado do #4983 (script irmão clarice-novos-run.ts): este é o
@@ -364,6 +364,10 @@ export interface EnvioRunDeps {
    * ciclo de CONTEÚDO e a data de envio (`AAAA-MM-DD`). `null` = nada a
    * avisar. Opcional: ausente = não checa (testes). Só avisa, nunca bloqueia. */
   readProdutoBoxWarning?: (cycle: string, sendIsoDate: string) => string | null;
+  /** #16109 — troca sozinha o box de produto desatualizado e re-renderiza o
+   * HTML antes de montar a onda. Devolve a linha de aviso ou `null`. Opcional:
+   * ausente = não troca (testes). Só roda quando a rodada escreve. */
+  refreshProdutoBox?: (cycle: string, sendIsoDate: string) => string | null;
   /** #15077 — roda `clarice-reapply-scheduled-html.ts --check-drift` (só
    * leitura) para o ciclo: o HTML das campanhas já na fila ainda bate com o
    * render atual? Opcional: ausente = não checa (testes). Só avisa, nunca
@@ -469,6 +473,7 @@ export function productionDeps(rootDir: string = ROOT): EnvioRunDeps {
     readDecisionDrift: () =>
       decisionDriftReportLines(() => fetchOpenIssuesWithTrustedComments(rootDir), productionToggleReader(rootDir)),
     readProdutoBoxWarning: (cycle, sendIsoDate) => readProdutoBoxLiveWarning(cycle, sendIsoDate, { rootDir }),
+    refreshProdutoBox: (cycle, sendIsoDate) => refreshStaleProdutoBox(cycle, sendIsoDate, { rootDir }).message,
     checkQueuedHtmlDrift: (cycle: string) =>
       realExec(rootDir)(QUEUED_HTML_DRIFT_SCRIPT, ["--cycle", cycle, "--check-drift"]),
   };
@@ -982,6 +987,9 @@ export async function runEnvio(deps: EnvioRunDeps, opts: EnvioRunOptions = {}): 
     report.note(`data de envio desta rodada: ${sendDate} (06:00 BRT / 09:00 UTC amanhã).`);
     // #14962: a onda sai amanhã com o HTML já renderizado; avisa se o box de
     // produto vence até lá ou se a agenda já aponta outro snippet.
+    // #16109: antes do aviso, troca sozinho o box desatualizado (não em --plan-only, que não escreve).
+    const refreshMsg = opts.planOnly ? null : deps.refreshProdutoBox?.(cycle, sendDate);
+    if (refreshMsg) report.note(`⚠️  ${refreshMsg}`);
     const boxWarning = deps.readProdutoBoxWarning?.(cycle, sendDate);
     if (boxWarning) report.note(`⚠️  ${boxWarning}`);
     // #15077: o HTML das campanhas já na fila (agendadas em rodadas

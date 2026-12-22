@@ -12,6 +12,7 @@ import { parse } from "dotenv";
 import { defaultDopplerRunner, type DopplerRunner } from "./sync-env.ts";
 import { applyCliAction, type CliSpec, hasFlag, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
+import { RENEW_COMMAND } from "./lib/linkedin-page-worker-secrets.ts";
 import { LINKEDIN_PERSONAL_ENV } from "./lib/linkedin-personal.ts";
 import { applyAlarmReconciliation, loadAlarmIssuesState, planAlarmReconciliation, saveAlarmIssuesState, type AlarmFinding } from "./lib/alarm-issues.ts";
 
@@ -27,6 +28,13 @@ const DAY = 86_400_000;
  * que além do vencimento checa 401/403 na API. O Threads pessoal não tem alarme
  * de issue próprio (a task de refresh só renova), então segue aqui. */
 export const DEDICATED_EXPIRY_ALARM_KEYS: ReadonlySet<string> = new Set([LINKEDIN_PERSONAL_ENV.expiresAt]);
+
+/** Comando exato de renovação por campo, quando existe um (#16112). */
+export const RENEWAL_COMMANDS: Readonly<Record<string, string>> = {
+  LINKEDIN_TOKEN_EXPIRES_AT:
+    `Renove com um comando só, no Neo, logado como admin da página: \`${RENEW_COMMAND}\` ` +
+    "(grava Doppler, .env e os secrets do Worker linkedin-cron e confere no fim; só falta aprovar o consentimento no navegador). ",
+};
 
 export function evaluateDopplerExpiries(env: Record<string, string | undefined>, now: Date): AlarmFinding[] {
   const keys = new Set(Object.keys(env).filter((key) => /^[A-Z][A-Z0-9_]*_EXPIRES_AT$/.test(key)));
@@ -44,7 +52,7 @@ export function evaluateDopplerExpiries(env: Record<string, string | undefined>,
       priority: band === "critical" || band === "expired" ? "P1" : "P2",
       title: `Doppler: ${key} — ${status}`,
       body: `O campo \`${key}\` em \`diaria-studio/dev\` indica: ${status}. ` +
-        "Verifique a renovação pelo procedimento OAuth da plataforma e a persistência no Doppler. " +
+        (RENEWAL_COMMANDS[key] ?? "Verifique a renovação pelo procedimento OAuth da plataforma e a persistência no Doppler. ") +
         "O alarme consulta o vault independentemente da presença do token nesta máquina. " +
         "Nenhum valor de secret é registrado. Esta issue fecha quando o vault indicar mais de 14 dias de validade. " +
         "Este alarme não arma tasks nem renova tokens (o Threads pessoal renova pela task Diaria-Threads-Personal-Token, #10772).",

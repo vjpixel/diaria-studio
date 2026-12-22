@@ -185,7 +185,17 @@ export function buildAuthorizeUrl(clientId: string, state: string, opts: OAuthAp
   return `${LINKEDIN_AUTHORIZE_URL}?${params}`;
 }
 
-export type TokenExchange = { accessToken: string; expiresInSec: number; scope: string };
+/**
+ * `hasRefreshToken`/`refreshTokenExpiresInSec` (#16112): só PRESENÇA e validade do
+ * `refresh_token` da resposta, nunca o valor (não é persistido nem exposto).
+ */
+export type TokenExchange = {
+  accessToken: string;
+  expiresInSec: number;
+  scope: string;
+  hasRefreshToken?: boolean;
+  refreshTokenExpiresInSec?: number;
+};
 
 export async function exchangeCodeForToken(
   fetchFn: FetchFn,
@@ -207,7 +217,7 @@ export async function exchangeCodeForToken(
     }),
   );
   const text = await res.text();
-  let data: { access_token?: string; expires_in?: number; scope?: string; error_description?: string };
+  let data: { access_token?: string; expires_in?: number; scope?: string; error_description?: string; refresh_token?: string; refresh_token_expires_in?: number };
   try {
     data = JSON.parse(text);
   } catch {
@@ -225,7 +235,14 @@ export async function exchangeCodeForToken(
         : `token emitido SEM ${requiredScope} (scope="${scope}") — confira os produtos aprovados do app`,
     );
   }
-  return { accessToken: data.access_token, expiresInSec: data.expires_in ?? LINKEDIN_TOKEN_TTL_DAYS * 86400, scope };
+  const hasRefreshToken = typeof data.refresh_token === "string" && data.refresh_token.length > 0;
+  return {
+    accessToken: data.access_token,
+    expiresInSec: data.expires_in ?? LINKEDIN_TOKEN_TTL_DAYS * 86400,
+    scope,
+    hasRefreshToken,
+    ...(hasRefreshToken && typeof data.refresh_token_expires_in === "number" ? { refreshTokenExpiresInSec: data.refresh_token_expires_in } : {}),
+  };
 }
 
 /** URN da pessoa via OIDC (`/v2/userinfo` → `sub`). */
