@@ -62,6 +62,27 @@ describe("#16198 relinkApoiadoresKitHtml (e-mail Kit dos apoiadores e página we
     assert.equal(err.filter((l) => l.includes("ZEROU")).length, 1, err.join("\n"));
   });
 
+  it("artigo e trecho com contagens diferentes: ainda uma vez só por monthlyDir (#16206)", () => {
+    const { root, dir } = quebrado();
+    const { err } = capture(() => {
+      relinkApoiadoresKitHtml(HTML + HTML, dir, "[artigo] ", root);
+      relinkApoiadoresKitHtml(HTML, dir, "[trecho] ", root);
+    });
+    const avisos = err.filter((l) => l.includes("ZEROU"));
+    assert.equal(avisos.length, 1, err.join("\n"));
+    assert.match(avisos[0], /^\[artigo\] .*: 2 link\(s\)/);
+  });
+
+  it("outro monthlyDir no mesmo processo recebe o próprio aviso (#16206)", () => {
+    const a = quebrado();
+    const b = quebrado();
+    const { err } = capture(() => {
+      relinkApoiadoresKitHtml(HTML, a.dir, "", a.root);
+      relinkApoiadoresKitHtml(HTML, b.dir, "", b.root);
+    });
+    assert.equal(err.filter((l) => l.includes("ZEROU")).length, 2, err.join("\n"));
+  });
+
   it("HTML sem destaque mapeável: nenhum aviso de relink zerado", () => {
     const { root, dir } = quebrado();
     const { err } = capture(() => relinkApoiadoresKitHtml("<p>sem link</p>", dir, "", root));
