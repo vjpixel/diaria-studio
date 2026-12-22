@@ -484,13 +484,15 @@ describe("ensureAlarmIssue — cache-hit confirma estado real pra família 'esta
     const run: GhRunFn = () => {
       throw new Error("não deveria chamar gh nenhum — família 'evento' nunca é checada no cache-hit");
     };
+    // #16179: com a chave de roteamento já conferida (`alarm-evento`), o
+    // cache-hit de evento segue sem NENHUMA chamada `gh`.
     const result = ensureAlarmIssue(
       eventoFinding,
-      { issueNumber: 42, url: "https://x/42", closedAt: null },
+      { issueNumber: 42, url: "https://x/42", closedAt: null, routingLabels: "alarm-evento" },
       CWD,
       run,
     );
-    assert.deepEqual(result, { issueNumber: 42, url: "https://x/42", action: "reused" });
+    assert.deepEqual(result, { issueNumber: 42, url: "https://x/42", action: "reused", routingLabels: "alarm-evento" });
   });
 });
 
@@ -605,7 +607,7 @@ describe("ensureAlarmIssue — contentSignature divergente vira comentário, nun
     };
     const result = ensureAlarmIssue(
       eventoFinding,
-      { issueNumber: 6573, url: "https://x/6573", closedAt: null, contentSignature: "a.json|b.json" },
+      { issueNumber: 6573, url: "https://x/6573", closedAt: null, contentSignature: "a.json|b.json", routingLabels: "alarm-evento" },
       CWD,
       run,
     );

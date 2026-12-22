@@ -576,14 +576,20 @@ describe("#11265 alarme", () => {
     const dir = tmp();
     try {
       // `gh` falso com estado: a issue criada na 1ª execução é achada pelo marcador nas seguintes.
-      const issues: { number: number; url: string; body: string; state: string }[] = [];
+      const issues: { number: number; url: string; body: string; state: string; labels: { name: string }[] }[] = [];
       const ghRun = (args: string[]): GhSpawnResult => {
         if (args[0] === "issue" && args[1] === "list") return { status: 0, stdout: JSON.stringify(issues), stderr: "" };
         if (args[0] === "issue" && args[1] === "create") {
           const body = args[args.indexOf("--body") + 1] ?? "";
           const n = 900 + issues.length;
-          issues.push({ number: n, url: `https://github.com/vjpixel/diaria-studio/issues/${n}`, body, state: "OPEN" });
+          const labels = (args[args.indexOf("--label") + 1] ?? "").split(",").filter(Boolean).map((name) => ({ name }));
+          issues.push({ number: n, url: `https://github.com/vjpixel/diaria-studio/issues/${n}`, body, state: "OPEN", labels });
           return { status: 0, stdout: `${issues.at(-1)!.url}\n`, stderr: "" };
+        }
+        // #16179: reuso confere as labels de roteamento (formato real de `gh issue view --json labels,body,state`).
+        if (args[0] === "issue" && args[1] === "view") {
+          const found = issues.find((i) => String(i.number) === args[2])!;
+          return { status: 0, stdout: JSON.stringify({ body: found.body, labels: found.labels, state: found.state }), stderr: "" };
         }
         throw new Error(`gh inesperado: ${args.join(" ")}`);
       };

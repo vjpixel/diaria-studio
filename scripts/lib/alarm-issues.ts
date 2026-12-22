@@ -113,6 +113,7 @@ import { dirname } from "node:path";
 import { spawnGhSync, type GhSpawnResult } from "./shared/gh-run.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 import { isNodeTestContext, testContextRefusalMessage } from "./test-context-guard.ts";
+import { MANUAL_ROUTING_LABELS, parseWaitUntil } from "./issue-exec-track.ts";
 
 /** Label que este módulo aplica a toda issue de alarme (#5338: precisa
  * existir no repo — nunca existiu antes desta unidade, então `gh issue
@@ -279,6 +280,13 @@ export interface AlarmIssueResult {
    * `"updated"`, comportamento pré-#6798 preservado. */
   action: "created" | "reused" | "reopened" | "updated" | "failed";
   error?: string;
+  /** #16179 — chave (`routingLabelsKey`) das labels de roteamento do achado
+   * que a issue REUSADA comprovadamente já tem (já tinha, ou foram
+   * acrescentadas agora). `undefined` quando não houve o que conferir, a
+   * issue foi pulada (roteamento manual, fechada) ou a leitura/escrita
+   * falhou — nesse caso a próxima execução tenta de novo. Persistida em
+   * `AlarmIssueStateEntry.routingLabels` para não repetir a consulta. */
+  routingLabels?: string;
 }
 
 // ─── Allowlist de achados aceitos como limitação permanente (#5364) ────────
@@ -475,6 +483,10 @@ export interface AlarmIssueStateEntry {
    * `contentSignature` (comportamento inalterado) ou persistida antes do
    * #6798. Ver docstring de `AlarmFinding.contentSignature`. */
   contentSignature?: string;
+  /** #16179 — `routingLabelsKey` já conferida/aplicada nesta issue. Evita
+   * uma consulta `gh` por execução: só reconfere quando o emissor passa a
+   * pedir outro conjunto de labels de roteamento. */
+  routingLabels?: string;
 }
 
 /** Chave do mapa de estado — `check:fingerprint` (fingerprint já inclui o
@@ -575,7 +587,8 @@ export function findExistingAlarmIssue(
   fingerprint: string,
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
-): { issueNumber: number; url: string; state: "OPEN" | "CLOSED" } | null {
+  includeLabels = false,
+): { issueNumber: number; url: string; state: "OPEN" | "CLOSED"; body?: string; labels?: string[] } | null {
   const marker = alarmFindingMarker(check, fingerprint);
   const res = run(
     [
@@ -586,16 +599,16 @@ export function findExistingAlarmIssue(
       "--state",
       "all",
       "--json",
-      "number,url,body,state",
+      includeLabels ? "number,url,body,state,labels" : "number,url,body,state",
       "--limit",
       "30",
     ],
     cwd,
   );
   if (res.status !== 0) return null;
-  let issues: { number: number; url: string; body: string; state?: string }[];
+  let issues: { number: number; url: string; body: string; state?: string; labels?: unknown }[];
   try {
-    issues = JSON.parse(res.stdout) as { number: number; url: string; body: string; state?: string }[];
+    issues = JSON.parse(res.stdout) as { number: number; url: string; body: string; state?: string; labels?: unknown }[];
   } catch {
     return null;
   }
@@ -604,7 +617,29 @@ export function findExistingAlarmIssue(
   // `state` ausente (mock antigo/gh degradado) trata como OPEN — nunca
   // fabrica um "CLOSED" que dispararia reopen sem necessidade.
   const state: "OPEN" | "CLOSED" = match.state === "CLOSED" ? "CLOSED" : "OPEN";
-  return { issueNumber: match.number, url: match.url, state };
+  const labels = parseLabelNames(match.labels);
+  // `body`/`labels` só com `includeLabels` (#16179): quem não pede continua
+  // recebendo exatamente o shape antigo.
+  return {
+    issueNumber: match.number,
+    url: match.url,
+    state,
+    ...(includeLabels ? { body: match.body ?? "", ...(labels ? { labels } : {}) } : {}),
+  };
+}
+
+/** Nomes de label do JSON do `gh` (`[{name}]`; aceita `string[]`). `null` =
+ * campo ausente/ilegível, ou seja "não sei" — NUNCA vira lista vazia, que
+ * seria lida como "sem roteamento manual" (#16179). */
+function parseLabelNames(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const names: string[] = [];
+  for (const l of raw) {
+    if (typeof l === "string") names.push(l);
+    else if (l && typeof l === "object" && typeof (l as { name?: unknown }).name === "string") names.push((l as { name: string }).name);
+    else return null;
+  }
+  return names;
 }
 
 /** Erro de `gh issue create`/`gh label create` quando uma label passada em
@@ -744,6 +779,119 @@ export function fetchAlarmIssueState(
   }
 }
 
+/** #16179 — leitura de estado + labels + corpo numa chamada só
+ * (`gh issue view --json labels,body,state`). `null` em qualquer falha ou
+ * campo ilegível: o chamador trata como "não sei", nunca como "sem labels". */
+export function fetchAlarmIssueSnapshot(
+  issueNumber: number,
+  cwd: string,
+  run: GhRunFn = defaultAlarmGhRun,
+): { state: "OPEN" | "CLOSED"; labels: string[]; body: string } | null {
+  const res = run(["issue", "view", String(issueNumber), "--json", "labels,body,state"], cwd);
+  if (res.status !== 0) return null;
+  try {
+    const parsed = JSON.parse(res.stdout) as { state?: string; labels?: unknown; body?: unknown };
+    const labels = parseLabelNames(parsed.labels);
+    if ((parsed.state !== "OPEN" && parsed.state !== "CLOSED") || !labels) return null;
+    return { state: parsed.state, labels, body: typeof parsed.body === "string" ? parsed.body : "" };
+  } catch {
+    return null;
+  }
+}
+
+/** #16179 — labels de ROTEAMENTO que o emissor pede para o achado: a de
+ * família `evento` e `alarm-acao`. São as que `classifyExecTrack` lê para
+ * tirar o alarme de `fora-de-rodada`. `alarm` e as de tipo/prioridade ficam
+ * de fora: não mudam o roteamento e uma issue criada por este módulo já as
+ * tem. Vazio = nada a conferir, nenhuma chamada `gh` extra. */
+export function routingLabelsFor(finding: AlarmFinding): string[] {
+  const out: string[] = [];
+  if (finding.family === "evento") out.push(ALARM_EVENT_LABEL);
+  if ((finding.labels ?? []).includes(ALARM_ACTION_LABEL)) out.push(ALARM_ACTION_LABEL);
+  return out;
+}
+
+function routingLabelsKey(labels: readonly string[]): string {
+  return [...labels].sort().join(",");
+}
+
+/** `true` se a issue tem roteamento posto à mão (label da lista exportada
+ * por `issue-exec-track.ts` ou marcador `aguardando-ate:`) — nunca mexemos. */
+function hasManualRouting(labels: readonly string[], body: string): boolean {
+  return labels.some((l) => MANUAL_ROUTING_LABELS.has(l)) || parseWaitUntil(body) !== null;
+}
+
+/**
+ * #16179 — ao REUSAR uma issue aberta, acrescenta as labels de roteamento do
+ * achado que faltam (nunca remove nenhuma). Não toca issue fechada nem com
+ * roteamento manual. Fail-soft e NÃO silencioso: falha de leitura ou escrita
+ * vira `console.error` e devolve `undefined` (a próxima execução tenta de
+ * novo), sem derrubar o alarme nem mudar o `action: "reused"`. Estado
+ * desconhecido (leitura falhou) nunca é tratado como "sem roteamento manual".
+ * `snapshot` reaproveita a leitura que o fluxo de reuso já fez.
+ * Devolve a chave a persistir quando as labels estão comprovadamente na issue.
+ */
+function syncRoutingLabelsUnsafe(
+  issueNumber: number,
+  finding: AlarmFinding,
+  snapshot: { state?: string; labels?: string[]; body?: string } | null | undefined,
+  cwd: string,
+  run: GhRunFn,
+): string | undefined {
+  const wanted = routingLabelsFor(finding);
+  if (wanted.length === 0) return undefined;
+  const tag = `[alarm-issues] #${issueNumber} (${finding.check})`;
+  let snap: { state?: string; labels?: string[]; body?: string } | null | undefined = snapshot;
+  if (!snap || !snap.labels) snap = fetchAlarmIssueSnapshot(issueNumber, cwd, run);
+  if (!snap || !snap.labels || (snap.state !== "OPEN")) {
+    if (snap && snap.state === "CLOSED") return undefined;
+    console.error(`${tag}: não foi possível ler labels/estado; labels de roteamento (${wanted.join(", ")}) não conferidas.`);
+    return undefined;
+  }
+  const missing = wanted.filter((l) => !snap!.labels!.includes(l));
+  if (missing.length === 0) return routingLabelsKey(wanted);
+  if (hasManualRouting(snap.labels, snap.body ?? "")) return undefined;
+
+  // Self-heal (#5338): garante a label no repo antes; o POST em /labels também
+  // cria label desconhecida, mas sem cor/descrição nossas.
+  for (const l of missing) ensureLabelExists(l, cwd, run);
+  const args = ["api", "-X", "POST", `repos/{owner}/{repo}/issues/${issueNumber}/labels`];
+  for (const l of missing) args.push("-f", `labels[]=${l}`);
+  const res = run(args, cwd);
+  if (res.status !== 0) {
+    console.error(`${tag}: falha ao acrescentar label(s) ${missing.join(", ")}: ${res.stderr.trim() || `status ${res.status}`}`);
+    return undefined;
+  }
+  let applied: string[] | null = null;
+  try {
+    applied = parseLabelNames(JSON.parse(res.stdout));
+  } catch {
+    applied = null;
+  }
+  if (!applied || missing.some((l) => !applied!.includes(l))) {
+    console.error(`${tag}: label(s) ${missing.join(", ")} não confirmadas na resposta do GitHub.`);
+    return undefined;
+  }
+  return routingLabelsKey(wanted);
+}
+
+/** `syncRoutingLabelsUnsafe` nunca derruba o alarme: `run` é injetável e um
+ * `GhRunFn` que lança (fake, bug) vira warn, como qualquer outra falha. */
+function syncRoutingLabels(
+  issueNumber: number,
+  finding: AlarmFinding,
+  snapshot: { state?: string; labels?: string[]; body?: string } | null | undefined,
+  cwd: string,
+  run: GhRunFn,
+): string | undefined {
+  try {
+    return syncRoutingLabelsUnsafe(issueNumber, finding, snapshot, cwd, run);
+  } catch (err) {
+    console.error(`[alarm-issues] #${issueNumber} (${finding.check}): erro ao sincronizar labels de roteamento: ${(err as Error).message}`);
+    return undefined;
+  }
+}
+
 /**
  * Reabre (#5978) uma issue de achado localizada `CLOSED` — via `gh issue
  * reopen --comment`, nunca silenciosamente tratada como "reused". Fail-soft
@@ -867,7 +1015,9 @@ function commentAlarmIssueUpdated(
  */
 export function ensureAlarmIssue(
   finding: AlarmFinding,
-  cachedEntry: { issueNumber: number; url: string; closedAt?: string | null; contentSignature?: string } | undefined,
+  cachedEntry:
+    | { issueNumber: number; url: string; closedAt?: string | null; contentSignature?: string; routingLabels?: string }
+    | undefined,
   cwd: string,
   run: GhRunFn = defaultAlarmGhRun,
 ): AlarmIssueResult {
@@ -875,21 +1025,39 @@ export function ensureAlarmIssue(
     if (cachedEntry.closedAt) {
       return reopenAlarmIssue(cachedEntry.issueNumber, cachedEntry.url, finding, cwd, run);
     }
+    // #16179 — só consulta labels quando há roteamento a conferir E a
+    // chave ainda não foi comprovada para esta issue.
+    const wanted = routingLabelsFor(finding);
+    const needsRouting = wanted.length > 0 && cachedEntry.routingLabels !== routingLabelsKey(wanted);
+    let snapshot: ReturnType<typeof fetchAlarmIssueSnapshot> | undefined;
     if (finding.family === "estado") {
-      const realState = fetchAlarmIssueState(cachedEntry.issueNumber, cwd, run);
+      let realState: "OPEN" | "CLOSED" | null;
+      if (needsRouting) {
+        // Uma leitura só serve ao estado (#5989) e ao roteamento (#16179).
+        snapshot = fetchAlarmIssueSnapshot(cachedEntry.issueNumber, cwd, run);
+        realState = snapshot?.state ?? fetchAlarmIssueState(cachedEntry.issueNumber, cwd, run);
+      } else {
+        realState = fetchAlarmIssueState(cachedEntry.issueNumber, cwd, run);
+      }
       if (realState === "CLOSED") {
         return reopenAlarmIssue(cachedEntry.issueNumber, cachedEntry.url, finding, cwd, run);
       }
       // realState === "OPEN", ou null (gh falhou/indisponível) -> fail-soft,
       // nunca reabre às cegas sem confirmação POSITIVA de CLOSED.
     }
+    const routingLabels = needsRouting
+      ? syncRoutingLabels(cachedEntry.issueNumber, finding, snapshot, cwd, run)
+      : cachedEntry.routingLabels;
+    const extra = routingLabels !== undefined ? { routingLabels } : {};
     if (finding.contentSignature !== undefined && finding.contentSignature !== cachedEntry.contentSignature) {
-      return commentAlarmIssueUpdated(cachedEntry.issueNumber, cachedEntry.url, finding, cwd, run);
+      const upd = commentAlarmIssueUpdated(cachedEntry.issueNumber, cachedEntry.url, finding, cwd, run);
+      return upd.action === "updated" ? { ...upd, ...extra } : upd;
     }
-    return { issueNumber: cachedEntry.issueNumber, url: cachedEntry.url, action: "reused" };
+    return { issueNumber: cachedEntry.issueNumber, url: cachedEntry.url, action: "reused", ...extra };
   }
 
-  const existing = findExistingAlarmIssue(finding.check, finding.fingerprint, cwd, run);
+  const wantedRouting = routingLabelsFor(finding);
+  const existing = findExistingAlarmIssue(finding.check, finding.fingerprint, cwd, run, wantedRouting.length > 0);
   if (existing) {
     if (existing.state === "CLOSED") {
       return reopenAlarmIssue(existing.issueNumber, existing.url, finding, cwd, run);
@@ -899,7 +1067,13 @@ export function ensureAlarmIssue(
     // nunca dispara "updated" por esse caminho (não é regressão: sem cache,
     // a única alternativa seria comparar contra o corpo já postado, custo
     // de rede que este fallback já evita por design, ver `findExistingAlarmIssue`).
-    return { issueNumber: existing.issueNumber, url: existing.url, action: "reused" };
+    const routingLabels = syncRoutingLabels(existing.issueNumber, finding, existing, cwd, run);
+    return {
+      issueNumber: existing.issueNumber,
+      url: existing.url,
+      action: "reused",
+      ...(routingLabels !== undefined ? { routingLabels } : {}),
+    };
   }
 
   const priority = finding.priority ?? "P2";
@@ -1204,6 +1378,7 @@ export function applyAlarmReconciliation(
               url: cachedEntry.url,
               closedAt: cachedEntry.closedAt,
               contentSignature: cachedEntry.contentSignature,
+              routingLabels: cachedEntry.routingLabels,
             }
           : undefined,
         opts.cwd,
@@ -1236,6 +1411,9 @@ export function applyAlarmReconciliation(
         // nunca a antiga do `cachedEntry` — é essa atualização que faz a
         // PRÓXIMA execução comparar contra o valor certo.
         contentSignature: action.finding.contentSignature,
+        // #16179 — só persiste quando comprovada nesta execução; reaberta/criada
+        // (`undefined`) volta a conferir na próxima.
+        ...(result.routingLabels !== undefined ? { routingLabels: result.routingLabels } : {}),
       };
     } else if (action.kind === "comment_resolved") {
       const ok = commentAlarmIssueResolved(action.issueNumber, now, opts.cwd, run);

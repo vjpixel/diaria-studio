@@ -925,6 +925,33 @@ export function classifyExecTrackWithRule(input: ExecTrackInput): ExecTrackResul
   return { track: "overnight", matched: "default" };
 }
 
+/**
+ * #16179 — labels que um humano (ou uma rodada) põe para ROTEAR a issue à mão.
+ * Quem muda a classificação de uma issue de alarme por baixo (ex.:
+ * `ensureAlarmIssue` acrescentando `alarm-acao` numa issue já aberta) nunca
+ * pode tocar numa issue que carrega alguma delas. Derivada dos Sets
+ * internos acima para não divergir: fora-de-rodada manual, bloqueios,
+ * deferimentos, develop (máquina, `.claude/`, humano, credencial), épica,
+ * trade-off, decisão registrada/sem direção, triagem. `alarm` e as labels
+ * de família de alarme ficam de fora de propósito (são as que o próprio
+ * emissor aplica). O marcador `aguardando-ate:` é conferido à parte
+ * (`parseWaitUntil`), por viver no corpo.
+ */
+export const MANUAL_ROUTING_LABELS: ReadonlySet<string> = new Set([
+  ...OUT_OF_ROUND_LABELS,
+  ...BLOCKED_LABELS,
+  ...DEFERRED_LABELS,
+  ...MACHINE_DEVELOP_LABELS,
+  CLAUDE_DIR_LABEL,
+  CREDENCIAL_ESCOPO_LABEL,
+  DEVELOP_HUMAN_BLOCK_LABEL,
+  TRADE_OFF_LABEL,
+  EPIC_LABEL,
+  TRIAGED_OVERNIGHT_LABEL,
+  "decisao-registrada",
+  "sem-direcao-acionavel",
+]);
+
 /** Assinatura original preservada (#6200) — devolve só o `track`. Callers
  * antigos (`studio-issues.ts`, `state-changed-tracker.ts`, testes) continuam
  * funcionando sem mudança; quem precisa do detalhe da regra migra pra
