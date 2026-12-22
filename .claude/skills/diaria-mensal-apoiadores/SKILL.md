@@ -406,7 +406,8 @@ resposta. **`--dry-run` para aqui.**
 ## Passo 3 — página (canal `pagina`)
 
 Pulado se `--skip pagina` ou já `done` sem `--force`, **menos o item "Mês novo
-na lista" abaixo, que se confere sempre**.
+na lista" abaixo, que se confere sempre que a página do mês estiver no ar com
+trecho público**.
 
 Se o Passo 0 deu `not_live`: publicar (só KV, **sem deploy de Worker**):
 
