@@ -145,7 +145,7 @@ export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
   },
   {
     id: "desconto-curso",
-    titulo: "Desconto no curso Conteúdo Autêntico com IA",
+    titulo: "Desconto em cursos e aulas da diar.ia.br",
     descricao: "No valor do seu apoio mensal. Para usar, responda a qualquer e-mail da diar.ia.br pedindo o seu cupom.",
     niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
   },

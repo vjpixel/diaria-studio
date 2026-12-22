@@ -95,12 +95,18 @@ describe("#16286 — bônus por nível na página", () => {
       assert.match(pagina(n), /<h2>O que você tem<\/h2>\s*<div class="bonus">/, n);
     }
     assert.match(pagina("amigo"), /Nome na lista de quem apoia/);
-    assert.match(pagina("amigo"), /Desconto no curso Conteúdo Autêntico com IA/);
+    assert.match(pagina("amigo"), /Desconto em cursos e aulas da diar\.ia\.br/);
   });
 
   it("sem bônus não sai o título da seção", () => {
     assert.equal(renderSecaoBonus(""), "");
     assert.match(renderSecaoBonus("<p>x</p>"), /O que você tem/);
+  });
+
+  it("o aviso sobre o descadastro vem antes do botão de salvar", () => {
+    const html = pagina("amigo");
+    const aviso = html.indexOf("Seu apoio continua igual");
+    assert.ok(aviso > 0 && aviso < html.indexOf("Salvar escolhas"));
   });
 
   it("a Sala do Núcleo aparece só para o Núcleo", () => {
