@@ -77,7 +77,7 @@ npx tsx scripts/claude-session-version-drift-alarm.ts --threshold-hours 12
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `data/.credentials.json`
+`local` — precisa do junction `data/` (Google Drive) + `data/.credentials.json`
 com o scope `gmail.send`. Roda só em Linux (`300`).
 
 ```bash

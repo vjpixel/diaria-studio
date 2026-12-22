@@ -10,7 +10,7 @@
  * ao acrescentar o 4º kind sem atualizar este parágrafo.) Nasceu pela
  * "Direção sugerida" do #5156, que audita 11 colisões concretas entre as
  * skills coordenadoras rodando em paralelo (mesma máquina ou máquinas
- * diferentes sincronizadas pelo mesmo junction OneDrive `data/`).
+ * diferentes sincronizadas pelo mesmo junction `data/` do Google Drive).
  *
  * Um arquivo por sessão viva: `data/sessions/{kind}-{machineTag}-{sessionId}.json`.
  * `sessionId` é o `session_id` que o harness do Claude Code injeta no payload de
@@ -103,7 +103,7 @@
  *     (#12010: a onda inteira numa escrita só da âncora — mesma semântica por
  *     issue do `--issue`, uma linha de resultado por issue, `exit 1` se
  *     alguma não terminou reivindicada. Preferir isto a N `claim-issue`
- *     seguidos: a rajada de renames na âncora sincronizada pelo OneDrive é o
+ *     seguidos: a rajada de renames na âncora sincronizada pelo Google Drive é o
  *     que gera as cópias de conflito, ver `claimIssuesCheckAndSet`.)
  *   npx tsx scripts/lib/session-registry.ts unclaim-issue --kind ... --issues A,B,C
  *     (#12166: o inverso em lote — solta as issues de uma onda numa escrita
@@ -174,7 +174,7 @@
  *     (#6296 — confirma se existe concessão viva pra esta sessão; `exit 1`
  *     quando não há. #6972: o JSON traz `source` ("real"/"backup") e
  *     `visible_to_merge_gate`, e um grant que só existe em cópia de conflito
- *     do OneDrive imprime aviso em stderr — o gate de merge NÃO o honra, e
+ *     do Google Drive imprime aviso em stderr — o gate de merge NÃO o honra, e
  *     `granted: true` sozinho já mandou duas sessões investigarem a coisa
  *     errada. Ver `findLiveMergeGrant`.)
  *   npx tsx scripts/lib/session-registry.ts consume-merge-grant
@@ -198,7 +198,7 @@
  * injeta quando a flag está AUSENTE, nunca sobrescreve um valor já presente.)
  *
  * **#6130 — conflitos de sync do OneDrive e GC de registros encerrados.**
- * `data/sessions/` vive numa junction OneDrive compartilhada entre máquinas
+ * `data/sessions/` vive numa junction do Google Drive compartilhada entre máquinas
  * e pode bifurcar um arquivo de sessão em cópias de conflito com sufixo
  * `-safeBackup-NNNN` (ex: `continuo-300-{uuid}-300-safeBackup-0001.json`)
  * — o `#5427` já fazia `listActiveSessions` IGNORAR essas cópias pra não
@@ -710,7 +710,7 @@ async function main(): Promise<void> {
         const sessionId = requireSessionId(values);
         // #5797: `--tag` opcional — default `machineTag()` local (comportamento
         // pré-#5797 preservado) permite encerrar o registro de OUTRA máquina
-        // (data/sessions/ é compartilhado via OneDrive) sem exigir rodar o
+        // (data/sessions/ é compartilhado via Google Drive) sem exigir rodar o
         // comando fisicamente naquela máquina.
         const tag = values.tag ?? machineTag();
         // #6922 (revisado): recusa encerrar o tick só quando a sujeira é
@@ -1156,7 +1156,7 @@ async function main(): Promise<void> {
           );
         }
         // #7043 achado 2 — o lock É advisory entre máquinas (#6182: cada
-        // máquina vê um inode distinto no mesmo junction OneDrive, `O_EXCL`
+        // máquina vê um inode distinto no mesmo junction do Google Drive, `O_EXCL`
         // não é exclusão mútua real ali), mas até aqui `acquire` respondia
         // `ok` IDÊNTICO esteja ou não em cenário cross-máquina — quem lê não
         // tinha como saber que a garantia era fraca. Diferente do aviso de

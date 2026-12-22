@@ -51,7 +51,7 @@ function main(): void {
   }
 
   // Arquivo de estado ilegível NUNCA vira "0 tentativas": o merger grava de forma não
-  // atômica em data/ (sincronizado por OneDrive), e ler truncado como zero produziria
+  // atômica em data/ (sincronizado por Google Drive), e ler truncado como zero produziria
   // um falso merger-nao-tenta (review da PR #8455). Sem estado confiável, não afirma.
   let attempts: ReReviewAttempts = {};
   try {

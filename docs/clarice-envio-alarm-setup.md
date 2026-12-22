@@ -43,7 +43,7 @@ Desde o #6831 (02/09/2026) o alarme roda às 22:45, 3h35 depois da task das 19:1
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há falha; a leitura dos relatórios em si não precisa de credencial nenhuma. Requer o junction `data/` (OneDrive) — o guard de registro (`requiredFile: clarice-subscribers/clarice-users.db`) já cobre isso: sem o junction montado, a task aborta cedo em vez de mandar um "nenhum relatório encontrado" enganoso numa máquina que nunca roda o `Diaria-Clarice-Envio` de qualquer forma.
+Requer `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo) — só necessário pra **enviar** o alarme quando há falha; a leitura dos relatórios em si não precisa de credencial nenhuma. Requer o junction `data/` (Google Drive) — o guard de registro (`requiredFile: clarice-subscribers/clarice-users.db`) já cobre isso: sem o junction montado, a task aborta cedo em vez de mandar um "nenhum relatório encontrado" enganoso numa máquina que nunca roda o `Diaria-Clarice-Envio` de qualquer forma.
 
 Linux/systemd (molde da épica #4798, cutover já concluído — desde o #5115 é a única via, nenhuma tarefa `Diaria-*` roda no Windows):
 

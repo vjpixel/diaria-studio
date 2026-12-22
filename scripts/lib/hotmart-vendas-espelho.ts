@@ -30,7 +30,7 @@ import { parseVendaRecord, VENDA_KV_PREFIX, type VendaRecord } from "./shared/ho
 /** Caminho do espelho, relativo a `data/`. */
 export const ESPELHO_REL_PATH = "hotmart/vendas.jsonl";
 
-/** Arquivo que só existe com a junction `data/` do OneDrive montada (o store
+/** Arquivo que só existe com a junction `data/` do Google Drive montada (o store
  * unificado de assinantes), relativo a `data/`. A existência de `data/` não
  * serve de sinal: o runner das tasks (`task-runner.ts`, `defaultAppendLog`)
  * cria `data/` ao gravar o log mesmo com a junction desmontada. Usado pelo

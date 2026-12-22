@@ -327,7 +327,7 @@ export function applyExplorationQuotaBackstop(
 
   // Ler → decidir → gravar acontece TUDO dentro do mesmo lock (#8407). Antes,
   // a leitura ficava fora dele e duas execuções da mesma semana ISO com `data/`
-  // compartilhado via OneDrive podiam apagar o registro uma da outra. A decisão
+  // compartilhado via Google Drive podiam apagar o registro uma da outra. A decisão
   // em si é pura/em memória (nenhum I/O de rede), então segurar o lock por ela
   // é barato perto da janela que fecha.
   const outcome = withExplorationStateLock(statePath, (read) => {
@@ -335,7 +335,7 @@ export function applyExplorationQuotaBackstop(
       // Contador perdido ≠ contador zerado. Seguir com estado vazio daria à
       // semana N slots extras em silêncio — exatamente o cap editorial que a
       // #8370 existe pra respeitar. E não sobrescrever (`next: null`): o
-      // arquivo pode ser recuperável (conflito de sync do OneDrive), e
+      // arquivo pode ser recuperável (conflito de sync do Google Drive), e
       // regravá-lo aqui apagaria o registro das outras edições da semana junto.
       log(
         `[assemble-scored] cota de exploração PULADA: ${statePath} existe mas não deu pra ler ` +

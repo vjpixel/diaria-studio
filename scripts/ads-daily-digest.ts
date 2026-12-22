@@ -41,7 +41,7 @@
  * ignorada em silêncio (nenhuma task do registro a usava; ver
  * `docs/scheduled-tasks-registry.md`).
  *
- * Guard: se o junction `data/` (OneDrive) não estiver montado, aborta
+ * Guard: se o junction `data/` (Google Drive) não estiver montado, aborta
  * graciosamente (exit 0, log informativo) — mesmo padrão de
  * `scripts/ads-test-watch.ts`/`scripts/lib/exec-mode.ts`.
  */

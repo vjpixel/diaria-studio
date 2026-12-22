@@ -14,7 +14,7 @@
  * importavam do servidor do Studio; aqui em `scripts/lib/` o Studio vira folha.
  *
  * **Dado pessoal (LGPD):** contatos vivem SÓ em `data/apoia-se/contacts.jsonl`
- * (junction OneDrive local, blanket-gitignored — nunca no repo, nunca em KV).
+ * (junction do Google Drive local, blanket-gitignored — nunca no repo, nunca em KV).
  * O Studio é loopback-only (127.0.0.1) — PII fica na máquina do editor.
  *
  * **Múltiplos emails por contato** (ressalva da issue): a apoia.se casa por
@@ -633,14 +633,14 @@ export function computeRewardGroups(contacts: ContactWithStatus[], currentMonth:
 
 // ── I/O: contacts.jsonl ──────────────────────────────────────────────────
 
-/** `null` quando `data/` (junction OneDrive) está presente; mensagem de erro
+/** `null` quando `data/` (junction do Google Drive) está presente; mensagem de erro
  * fail-soft caso contrário — distingue "sem contatos ainda" (arquivo
  * ausente, mas `data/` existe) de "sessão sem junction" (#2643 label
  * `local`). */
 export function checkDataDirAvailable(rootDir: string): string | null {
   const dataDir = resolve(rootDir, "data");
   if (!existsSync(dataDir)) {
-    return "data/ (junction OneDrive) não encontrado nesta sessão — o CRM de Apoios requer sessão local (ver CLAUDE.md #2b / issue #2643).";
+    return "data/ (junction do Google Drive) não encontrado nesta sessão — o CRM de Apoios requer sessão local (ver CLAUDE.md #2b / issue #2643).";
   }
   return null;
 }

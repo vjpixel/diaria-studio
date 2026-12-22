@@ -5,11 +5,11 @@ dist/
 # Backup de 1 nível escrito por scripts/sync-env.ts (#5155) antes de
 # sobrescrever .env com o snapshot do Doppler.
 .env.bak
-# data/ inteira mora no OneDrive (junction local) — nada vai pro repo.
+# data/ inteira mora no Google Drive (junction local) — nada vai pro repo.
 # Antes do PR #1355 havia exceções intencionais aqui pra versionar audit
 # trail editorial (data/editions/*/01-categorized.{md,json}, 01-approved.json
 # e data/monthly/*/{prioritized.md,raw-destaques.json}). Foram removidas
-# conscientemente — OneDrive sync + Drive sync cobrem reprodutibilidade
+# conscientemente — o sync do Google Drive cobre reprodutibilidade
 # entre máquinas. Não reverter pra exceções sem revisar essa decisão.
 # Logs append-only por fonte (data/sources/*.jsonl) também moram aqui:
 # crescem indefinidamente, valor analítico só local.
@@ -113,5 +113,3 @@ com[1-9]
 COM[1-9]
 lpt[1-9]
 LPT[1-9]
-# link antigo do data/ (rollback da virada do OneDrive para o Google Drive, #12359)
-/data.onedrive-link

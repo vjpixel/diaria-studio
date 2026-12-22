@@ -21,7 +21,7 @@
  *
  * ## Dia faltando não quebra o cálculo, só amplia a janela do saldo
  *
- * A task pode não rodar num dia (máquina desligada, OneDrive sem sync,
+ * A task pode não rodar num dia (máquina desligada, Google Drive sem sync,
  * etc.) — `computeDailyBalances` NUNCA assume "ontem" como a amostra
  * anterior; usa a amostra IMEDIATAMENTE anterior na série ordenada,
  * qualquer que seja a distância em dias, e reporta `daysSincePrevious` pra

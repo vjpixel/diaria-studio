@@ -3,7 +3,7 @@
  *
  * Quando uma skill `/diaria-*` não acha o sentinel `_internal/.step-N-done.json`
  * (ou os arquivos esperados) de uma etapa, a leitura "etapa não aprovada" só é
- * certa na máquina onde a etapa rodou. `data/` é sincronizado pelo OneDrive
+ * certa na máquina onde a etapa rodou. `data/` é sincronizado pelo Google Drive
  * entre as máquinas do projeto (Neo, `300`): o gate aprovado no Neo leva um
  * tempo para aparecer no `300`, e às vezes não aparece (#5548, #7083). Na
  * edição 261030 o Stage 4 foi aprovado no Neo e o `/diaria-publica-video` no

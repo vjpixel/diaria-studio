@@ -35,7 +35,7 @@
  * Uso:
  *   npx tsx scripts/diaria-subscribers-ingest-contest.ts [--db <p>] [--raffle <p>] [--legacy-jsonl <p>]
  *
- * Stdout: JSON summary. Exit 1 se `data/` (junction OneDrive) não existir —
+ * Stdout: JSON summary. Exit 1 se `data/` (junction do Google Drive) não existir —
  * mesmo guard de `diaria-subscribers-build-db.ts`.
  */
 
@@ -101,7 +101,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     if (existsSync(rafflePath)) {
       // Guard (#7419 fleet review, achado 1): `loadRaffleRegistry` engole
       // QUALQUER falha de JSON.parse e retorna [] — indistinguível de
-      // "arquivo existe, genuinamente vazio". `data/` é um junction OneDrive
+      // "arquivo existe, genuinamente vazio". `data/` é um junction do Google Drive
       // com histórico documentado de conflito de sync (ver
       // onedrive-conflict-backup-durante-edit.md); um JSON corrompido nesse
       // arquivo faria este CLI reportar silenciosamente "0 entradas, 0

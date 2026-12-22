@@ -199,7 +199,7 @@ async function main(): Promise<void> {
 
   if (!existsSync(inputPath)) {
     log(`ERRO: input não encontrado em ${inputPath}.`);
-    log(`Se "data/" for o junction OneDrive (CLAUDE.md #2643) e este é um clone/worktree` +
+    log(`Se "data/" for o junction do Google Drive (CLAUDE.md #2643) e este é um clone/worktree` +
       ` sem o junction criado, rode este script numa sessão local com "data/" montada.`);
     process.exit(2);
   }

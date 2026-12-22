@@ -40,7 +40,7 @@
  *
  * Erros de leitura são logados (nunca engolidos em silêncio) e distinguidos
  * por classe: `ENOENT` (arquivo ausente — caso normal, sem log) vs. outro
- * erro de FS real (`EACCES`/`EPERM`/lock do OneDrive — logado via
+ * erro de FS real (`EACCES`/`EPERM`/lock do Google Drive — logado via
  * `console.error`, mesmo padrão de `stage4-capture-state.ts`) vs. JSON
  * corrompido (logado, degrada). Nenhuma dessas 3 classes lança.
  *
@@ -88,7 +88,7 @@ import {
  * possíveis (nunca lança):
  *   - arquivo ausente (`ENOENT`) → `null`, silencioso (caso normal — stage
  *     que gera esse arquivo ainda não rodou nesta edição);
- *   - erro de FS real (`EACCES`/`EPERM`/`EISDIR`/lock do OneDrive) → `null`,
+ *   - erro de FS real (`EACCES`/`EPERM`/`EISDIR`/lock do Google Drive) → `null`,
  *     mas logado via `console.error` (mesmo padrão de
  *     `readStage4CaptureState`) — é um problema operacional, não "ainda não
  *     rodou", e silenciá-lo faria o painel mostrar a mensagem errada;
@@ -312,7 +312,7 @@ export function recordGenericStudyAnswerFromPanel(
 /** Lê um `.md` fail-soft — mesma disciplina de `readJsonFile` acima (#6449
  * review): ausência (ENOENT, arquivo do stage seguinte ainda não rodou) é
  * silenciosa por design, mas um erro de FS REAL (EACCES/EPERM, lock do
- * OneDrive — classe recorrente neste repo) é logado em vez de se propagar
+ * Google Drive — classe recorrente neste repo) é logado em vez de se propagar
  * sem contexto até o catch genérico do server. */
 function readMdFailSoft(path: string): string {
   try {
@@ -385,7 +385,7 @@ function buildFactCheck(editionDir: string): GateFactCheckState {
   // #9985: mesmo critério do `--check-blocking` — isenção de tempo de
   // leitura conferida contra o `02-reviewed.md` real.
   // #11703: aqui a leitura NÃO é fail-soft. `""` de uma leitura falha (EBUSY
-  // do OneDrive, ENOENT) divergia do carimbo e jogava todo claim bloqueante
+  // do Google Drive, ENOENT) divergia do carimbo e jogava todo claim bloqueante
   // em "sumiu" — checklist verde com claim sem suporte no texto. O CLI lança
   // na mesma situação; aqui o item fica indisponível (não-ok). Sem carimbo
   // não há partição por conteúdo, e a leitura falha não muda a contagem.

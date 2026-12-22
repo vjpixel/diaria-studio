@@ -233,7 +233,7 @@ export function dedupeRoundDiffStatsByRound(records: readonly RoundDiffStatsReco
 /**
  * Eventos `round_diff_stats` já persistidos e sabidamente inválidos (#10422).
  * `data/run-log.jsonl` é append-only e vive replicado entre máquinas via
- * OneDrive — editar à mão uma linha numa máquina não corrige as outras e
+ * Google Drive — editar à mão uma linha numa máquina não corrige as outras e
  * apaga o registro do incidente. Em vez disso, o report ignora o evento
  * aqui, com o motivo versionado.
  *

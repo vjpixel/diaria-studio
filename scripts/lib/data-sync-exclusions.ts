@@ -1,14 +1,10 @@
 /**
  * scripts/lib/data-sync-exclusions.ts (#12357, #12478, épica #12353)
  *
- * FONTE ÚNICA dos arquivos de `data/` que nunca atravessam máquinas, seja qual
- * for o cliente de sync. Três consumidores enquanto durar a transição
- * OneDrive → Google Drive (cutover simultâneo na #12359):
+ * FONTE ÚNICA dos arquivos de `data/` que nunca atravessam máquinas. Dois
+ * consumidores (os dois do Google Drive, via `rclone bisync` no `300`):
  *
- *   1. OneDrive (`abraunegg/onedrive`, `~/.config/onedrive/config`):
- *      `REQUIRED_SKIP_FILE_PATTERNS` de `onedrive-skip-file.ts` é esta lista,
- *      e `scripts/onedrive-skip-file-config.ts` a grava no `skip_file`.
- *   2. Google Drive (`rclone bisync`, #12354/#12356): o bloco gerado de
+ *   1. Bisync do Drive inteiro (`rclone bisync`, #12354/#12356): o bloco gerado de
  *      `scripts/systemd/gdrive-bisync-filters.txt`, com cada padrão escopado
  *      à pasta `diaria-studio-data` dentro do Drive (`renderGdriveDataFilterBlock`).
  *      `test/data-sync-exclusions-12357.test.ts` trava a paridade entre o
@@ -16,19 +12,18 @@
  *      `gdrive-bisync.sh` só instala o filtro novo numa rodada `--resync`
  *      (#12396); até lá o timer segue com o filtro instalado e só avisa a
  *      divergência no journal.
- *   3. Bisync DEDICADO de `data/` (`diaria-gdrive-data-bisync`, #12478): o
+ *   2. Bisync DEDICADO de `data/` (`diaria-gdrive-data-bisync`, #12478): o
  *      bloco gerado de `scripts/systemd/gdrive-data-bisync-filters.txt`
  *      (`renderGdriveDataRootFilterBlock`). A raiz desse bisync JÁ É a pasta
  *      de `data/`, então cada padrão vira uma linha só, sem `/`: o rclone
  *      compila padrão sem `/` inicial como `(^|/)padrão$`, e `- *.mp4` casa
- *      `a.mp4` e `editions/2611/b.mp4` em qualquer profundidade de `data/`
- *      (a mesma semântica do `skip_file` do OneDrive). Marcadores próprios
+ *      `a.mp4` e `editions/2611/b.mp4` em qualquer profundidade de `data/`.
+ *      Marcadores próprios
  *      (`GDRIVE_DATA_ROOT_FILTER_BLOCK_*`), para um bloco nunca ser colado
  *      no arquivo do outro. Mesma regra do `--resync` (#12396).
  *
- * Por que escopar no Drive e não no OneDrive: no OneDrive o `sync_list` do
- * `300` só traz `diaria-studio-data`, então um padrão global de `skip_file`
- * só alcança `data/`. O bisync sincroniza o Drive INTEIRO (#12356): um
+ * Por que escopar no bisync do Drive inteiro: ele sincroniza o Drive INTEIRO
+ * (#12356), e um
  * `- *.mp4` global tiraria do sync os vídeos-fonte da pasta de vídeo, que
  * vivem no Drive. Por isso cada padrão vira duas linhas, ancoradas em
  * `diaria-studio-data/` (raiz e subpastas). Medido com o rclone v1.75.2 do
@@ -38,19 +33,18 @@
  * Drive, e deixam `Video/a.mp4` e `diaria-studio-data-x/a.mp4` no sync (o
  * rclone compila padrão sem `/` inicial como `(^|/)diaria-studio-data/...`).
  *
- * A lista é a do `skip_file` VIVO do `300` (17/08/2026, #5548), que tinha
- * divergido do código: `run-log*.jsonl` (variantes por host do run-log),
- * `inbox*.md` e `drive-cache*.json` (escritos com alta frequência, laço de
- * "Online file integrity failure") e `*safeBackup*` (o lixo que esse laço
- * gera). Os temporários de editor (`~*`, `*.tmp`, …) não entram: são o
- * default do cliente OneDrive e, no Drive, filtro GLOBAL do arquivo de
- * filtros (valem pro Drive inteiro).
+ * A lista nasceu do `skip_file` que o `300` usava no OneDrive, o backend de
+ * `data/` até 11/11/2026 (#5548): `run-log*.jsonl` (variantes por host do
+ * run-log), `inbox*.md` e `drive-cache*.json` (escritos com alta frequência,
+ * laço de "Online file integrity failure") e `*safeBackup*` (o lixo que esse
+ * laço gerava). Os temporários de editor (`~*`, `*.tmp`, …) não entram: são
+ * filtro GLOBAL do arquivo de filtros (valem pro Drive inteiro).
  */
 import { isMainModule } from "./cli-args.ts";
 
 /** Padrões de NOME de arquivo (glob `*`/`?`, sem `/`) que ficam locais por
- * máquina dentro de `data/`. Ordem: os seis históricos do `skip_file`
- * gerado (#5548, #10957), depois os quatro que só existiam na config viva. */
+ * máquina dentro de `data/`. A ordem define os blocos gerados de filtro
+ * (mudar exige `--resync`). */
 export const DATA_LOCAL_ONLY_PATTERNS: readonly string[] = [
   "*.db-shm",
   "*.db-wal",
@@ -64,10 +58,8 @@ export const DATA_LOCAL_ONLY_PATTERNS: readonly string[] = [
   "*safeBackup*",
 ];
 
-/** Nome da pasta de `data/` dentro do Drive (o mesmo que no OneDrive:
- * `~/OneDrive/Documentos/diaria-studio-data`). Onde ela fica no Drive é
- * decisão do cutover (#12359); os filtros casam a pasta em qualquer
- * profundidade, então não dependem disso. */
+/** Nome da pasta de `data/` dentro do Drive. Os filtros casam a pasta em
+ * qualquer profundidade, então não dependem de onde ela fica. */
 export const DATA_DIR_NAME_IN_DRIVE = "diaria-studio-data";
 
 export const GDRIVE_FILTER_BLOCK_BEGIN =

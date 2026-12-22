@@ -17,7 +17,7 @@
  * bold-line/carrinho) por cima deste helper — só a leitura crua é compartilhada.
  *
  * **#5227 (14/08/2026):** `context/snippets/` (git-tracked) migrou pra
- * `data/snippets/` (junction OneDrive, gitignored — mesma pasta compartilhada
+ * `data/snippets/` (junction do Google Drive, gitignored — mesma pasta compartilhada
  * usada por `clarice-subscribers`, `editions`, etc.). Motivo: caixa criada/
  * editada localmente (chat ou Studio) ficava invisível no checkout remoto que
  * serve o Studio até alguém lembrar de commitar+dar push (#5227) — e o Studio
@@ -46,7 +46,7 @@ import { fileURLToPath } from "node:url";
  *
  * `rootDir` (opcional) — override de teste: quando fornecido, resolve
  * `{rootDir}/data/snippets/{filename}` em vez da raiz real do repo (#5227 —
- * `data/snippets/` é gitignored/junction OneDrive, ausente em CI/clone
+ * `data/snippets/` é gitignored/junction do Google Drive, ausente em CI/clone
  * fresco/worktree isolado; sem este override, qualquer teste que precise de
  * conteúdo de snippet REAL não teria como fornecê-lo). Produção nunca passa
  * este parâmetro.

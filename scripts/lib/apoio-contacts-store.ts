@@ -15,7 +15,7 @@
  * studio-apoios ↔ sync-apoio-nivel-kit).
  *
  * LGPD inalterado: contatos vivem SÓ em `data/apoia-se/contacts.jsonl`
- * (junction OneDrive local, blanket-gitignored — nunca no repo, nunca em KV).
+ * (junction do Google Drive local, blanket-gitignored — nunca no repo, nunca em KV).
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";

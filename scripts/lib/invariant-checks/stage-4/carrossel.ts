@@ -594,7 +594,7 @@ export function checkCarouselUploadStale(editionDir: string): InvariantViolation
       }
       // `check-invariants.ts` não tem try/catch POR REGRA: uma exceção aqui
       // derrubaria as ~30 outras regras do Stage 4 junto. Arquivo pode sumir
-      // ou ficar preso entre o existsSync e a leitura (OneDrive, Studio
+      // ou ficar preso entre o existsSync e a leitura (Google Drive, Studio
       // limpando temporário) — degradar pra "não deu pra verificar" é sempre
       // melhor que matar o gate inteiro.
       let localMd5: string;

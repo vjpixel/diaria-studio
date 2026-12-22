@@ -441,7 +441,7 @@ export async function runHeadless(
   }
   const retryingFetch = withMetaAdsFetchRetry(fetchImpl, opts.sleep);
 
-  // `data/` é a junction OneDrive (#5236) — pode estar ausente num worktree
+  // `data/` é a junction do Google Drive (#5236) — pode estar ausente num worktree
   // sem o setup local; garantir o diretório antes de ler/escrever o CSV,
   // sem assumir que já existe.
   const spendDir = dirname(spendPath);
@@ -560,7 +560,7 @@ export async function main(): Promise<number> {
     return META_ADS_INGEST_FAILURE_EXIT_CODE;
   }
 
-  // `data/` é a junction OneDrive (#5236) — pode estar ausente num worktree
+  // `data/` é a junction do Google Drive (#5236) — pode estar ausente num worktree
   // sem o setup local; garantir o diretório antes de ler/escrever o CSV,
   // sem assumir que já existe.
   const spendDir = dirname(spendPath);

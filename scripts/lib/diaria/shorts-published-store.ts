@@ -8,11 +8,11 @@
  * reescrevia o arquivo INTEIRO a cada destino a partir dessa cópia em memória.
  * Com o timer do LinkedIn pessoal no 300 (`shorts-linkedin-profile-timer.ts`,
  * #10982) o arquivo ganhou um 2º escritor em OUTRA máquina, e `data/` é
- * sincronizado pelo OneDrive: um `--mark facebook_profile=URL` no neo,
+ * sincronizado pelo Google Drive: um `--mark facebook_profile=URL` no neo,
  * gravado a partir de uma cópia sem `linkedin_profile`, apagava a entrada do
  * timer, e a execução seguinte do timer publicava o mesmo vídeo de novo no
  * perfil do editor. Mesma classe do #11113 (arquivo inteiro escrito por duas
- * máquinas via OneDrive).
+ * máquinas via Google Drive).
  *
  * #11265: o timer do Instagram no 300 (`shorts-instagram-timer.ts`) virou o
  * 3º escritor, com o mesmo tratamento do timer do LinkedIn. #11410: o timer
@@ -99,7 +99,7 @@ export function shortsRegistryWriterFor(linkedinTimer: boolean, instagramTimer =
  * fica com um escritor por destino se nenhuma outra entrada cair nele: um
  * `--linkedin-timer` sem `--only` no neo gravaria ali as páginas do Facebook e
  * o Instagram, e uma gravação do timer no 300 a partir da cópia sem elas
- * (último a escrever vence no OneDrive) apagaria essas entradas — o próximo
+ * (último a escrever vence no Google Drive) apagaria essas entradas — o próximo
  * `--publish` republicaria os Reels.
  */
 export const SHORTS_TIMER_LEDGER_DESTINATION = "linkedin_profile";

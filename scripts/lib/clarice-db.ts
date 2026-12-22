@@ -19,7 +19,7 @@
  *
  * Usa `node:sqlite` (built-in no Node ≥22.5 / 24) — sem dependência nativa nova.
  *
- * O arquivo .db vive em `data/clarice-subscribers/` (OneDrive, gitignored como
+ * O arquivo .db vive em `data/clarice-subscribers/` (Google Drive, gitignored como
  * todo `data/`). Builder: `scripts/clarice-build-db.ts`. Optin manual:
  * `scripts/clarice-optin.ts`.
  */

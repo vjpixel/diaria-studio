@@ -6,7 +6,7 @@
  * O "pode publicar" grava essa impressão; o timer do 300 e o `publish-shorts`
  * chamado por ele recusam publicar quando o arquivo mudou depois.
  *
- * sha256 e não tamanho+mtime: `data/` sincroniza pelo OneDrive entre as
+ * sha256 e não tamanho+mtime: `data/` sincroniza pelo Google Drive entre as
  * máquinas (o corte é preparado no Neo e publicado pelo 300), e a cópia
  * sincronizada não preserva o mtime de forma confiável, o que daria falso
  * "mudou"; um re-export com o mesmo tamanho daria falso "igual". O custo é ler

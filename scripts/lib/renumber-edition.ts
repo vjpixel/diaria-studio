@@ -556,7 +556,7 @@ export function renumberLocal(
 
   // #12719 — a pasta é movida ANTES de tocar nos stores globais. Antes, os
   // stores eram gravados primeiro: um `renameSync` que falhasse (EPERM/EBUSY
-  // do sync do Drive/OneDrive, arquivo aberto) deixava `edition: to` nos
+  // do sync do Google Drive, arquivo aberto) deixava `edition: to` nos
   // stores com a pasta ainda em `from/`, e toda nova tentativa caía no
   // conflito do `globalStoresRefusal` (exit 2). Agora uma falha aqui deixa os
   // stores intactos, e a retomada é a execução nova de sempre (o conteúdo já

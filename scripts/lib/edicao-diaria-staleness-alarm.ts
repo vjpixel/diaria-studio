@@ -149,7 +149,7 @@ export type EdicaoTimerState = "armed" | "disabled" | "unknown";
  * **#7036 fecha isso**: `queryTimerState` (no script I/O) combina este
  * valor LOCAL com as atestações cross-machine de
  * `edicao-schedule-attestation.ts` (um marcador por agendador em `data/`,
- * sincronizado via OneDrive) — se alguma máquina publicou `armed: true`, o
+ * sincronizado via Google Drive) — se alguma máquina publicou `armed: true`, o
  * veredito final NUNCA silencia por `disabled`, mesmo que o agendador local
  * esteja de fato desarmado. Os dois lados publicam: Windows via
  * `setup-edicao-schedule.ps1`, Linux via `arm-edicao-schedule-systemd.ts`.

@@ -94,7 +94,7 @@ function statePath(editionDir: string): string {
 }
 
 /** `null` = arquivo ausente (legítimo, "nunca escrito"). Propaga qualquer
- * erro de FS real (EACCES/EPERM/EISDIR/lock do OneDrive) — quem chama decide
+ * erro de FS real (EACCES/EPERM/EISDIR/lock do Google Drive) — quem chama decide
  * se isso é fail-soft (leitura) ou deve abortar (escrita, ver
  * `writePreflightState`). */
 function tryReadRaw(p: string): string | null {
@@ -117,7 +117,7 @@ function normalizeState(raw: Partial<PreflightState>): PreflightState {
 }
 
 /** Lê o estado do preflight. Fail-soft — arquivo ausente, erro de FS real
- * (EACCES/EPERM/EISDIR/lock do OneDrive — logado, nunca engolido em
+ * (EACCES/EPERM/EISDIR/lock do Google Drive — logado, nunca engolido em
  * silêncio) ou JSON corrompido/shape inesperado -> todos os campos `null`
  * (equivalente a "nunca verificado"). */
 export function readPreflightState(editionDir: string): PreflightState {
@@ -156,7 +156,7 @@ export function readPreflightStateDetailed(editionDir: string): { state: Preflig
  * próprio campo sem apagar os que já foram gravados antes na mesma execução.
  * Sempre atualiza `capturedAt`. Propaga erro de escrita real (disco cheio,
  * permissão) — e propaga também erro de LEITURA real do arquivo existente
- * (EACCES/EPERM/lock do OneDrive): sobrescrever um arquivo que existe mas
+ * (EACCES/EPERM/lock do Google Drive): sobrescrever um arquivo que existe mas
  * não pôde ser lido apagaria silenciosamente campos já capturados por writes
  * anteriores na mesma edição, então esse caso aborta em vez de fazer merge
  * sobre `DEFAULT_STATE`. Só JSON corrompido é tolerado no caminho de

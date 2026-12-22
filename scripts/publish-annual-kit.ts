@@ -80,7 +80,7 @@ export interface AnnualPublishedState {
  * **Arquivo ausente e arquivo ilegível NÃO são a mesma coisa.** Ausente é o
  * primeiro run (devolve `null`, e o fluxo cria o rascunho). Ilegível é
  * corrupção — escrita truncada por processo morto no meio, conflito de sync
- * do OneDrive, encoding — e tratá-la como "ainda não existe" faz o script
+ * do Google Drive, encoding — e tratá-la como "ainda não existe" faz o script
  * criar um SEGUNDO rascunho da mesma edição no Kit, quebrando em silêncio a
  * idempotência que a skill promete. Por isso corrupção lança: é melhor o
  * editor olhar o arquivo do que descobrir dois broadcasts depois.

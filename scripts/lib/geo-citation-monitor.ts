@@ -1627,7 +1627,7 @@ export async function runGeoCitationMonitor(
 // ---------------------------------------------------------------------------
 // Persistência — JSONL append-only, mesma disciplina de
 // `scripts/lib/source-runs.ts::appendSourceLog` (retry-with-backoff cobre a
-// race de OneDrive Files On-Demand no `data/` junction, ver `appendFileWithRetry`).
+// race de arquivo sob demanda do cliente de sync no `data/` junction, ver `appendFileWithRetry`).
 // ---------------------------------------------------------------------------
 
 /** Path default do log — 1 arquivo único, append-only, cresce ao longo do
@@ -1852,7 +1852,7 @@ export function detectProviderDrop(
 /**
  * Pure: filtra nomes de arquivo que batem o padrão de conflito de escrita
  * do cliente OneDrive Linux (abraunegg, `-safeBackup-`) — sinal de que 2+
- * máquinas escreveram o mesmo log JSONL na mesma janela e o OneDrive
+ * máquinas escreveram o mesmo log JSONL na mesma janela e o Google Drive
  * resolveu RENOMEANDO em vez de mesclar ou avisar (#4900 item c, achado ao
  * vivo, ANTERIOR ao rename da máquina #7682 — o arquivo real leva o nome
  * antigo: `history-helios-safeBackup-0001.jsonl` com 8 registros órfãos que

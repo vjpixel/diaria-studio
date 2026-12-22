@@ -23,7 +23,7 @@
  * Uso:
  *   npx tsx scripts/corpus-index-coverage-report.ts   # imprime + escreve o doc
  *
- * Precisa do junction `data/` (OneDrive) — ver `loadPosts` em
+ * Precisa do junction `data/` (Google Drive) — ver `loadPosts` em
  * `generate-hub-sources.ts`. Sem ele, lança com a mensagem já padronizada
  * daquele helper (label `local`, CLAUDE.md).
  */

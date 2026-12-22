@@ -11,7 +11,7 @@
  * `fetch-drive-video.ts` baixa de novo se precisar; o R2 dos verticais,
  * habilitado em 27/10/2026, #10772, só guarda 7 dias). Não é tarefa
  * agendada: armar a retenção automática é decisão do editor depois de ver
- * o dry-run (`docs/onedrive-sync-setup.md` item 6).
+ * o dry-run.
  *
  * Uso:
  *   npx tsx scripts/prune-edition-videos.ts                  # dry-run, mantém 14 dias
@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { hasFlag, getIntArg, getStringArg, isMainModule } from "./lib/cli-args.ts";
 import { walkFileSizes } from "./lib/walk-file-sizes.ts";
 import { planVideoRetention, DEFAULT_VIDEO_KEEP_DAYS, isEditionVideo, type VideoRetentionPlan } from "./lib/edition-video-retention.ts";
-import { formatBytes } from "./lib/onedrive-quota.ts";
+import { formatBytes } from "./lib/format-bytes.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOG_PREFIX = "[prune-edition-videos]";

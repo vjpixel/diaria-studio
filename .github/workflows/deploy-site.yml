@@ -8,7 +8,7 @@ name: Deploy site Worker
 #
 # Nota: as páginas HTML geradas (workers/site/public/p/**) são COMMITADAS
 # — não geradas em CI. `scripts/gen-archive-pages.ts` roda localmente
-# (precisa do cache data/beehiiv-cache/posts/, que é gitignored/OneDrive,
+# (precisa do cache data/beehiiv-cache/posts/, que é gitignored/Google Drive,
 # indisponível no runner) e o resultado entra no PR como qualquer outro
 # static asset. Rerodar o script + commitar public/p/ quando o cache for
 # atualizado (beehiiv-sync.ts) e quiser refletir o acervo mais recente.

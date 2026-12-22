@@ -312,7 +312,7 @@ export function findPendingWavesToday(
 /**
  * `onInvalid` — achado HIGH do silent-failure-hunter no review da PR: um
  * `group-campaigns.json` corrompido (escrita interrompida, conflito de sync
- * do OneDrive) produzia o MESMO `[]` que "esta onda nunca teve campanha
+ * do Google Drive) produzia o MESMO `[]` que "esta onda nunca teve campanha
  * nenhuma registrada" — downstream, toda onda pendente caía no ramo
  * "campaignId desconhecido", e o operador não tinha como saber que o
  * problema era um arquivo local corrompido, não uma onda nunca registrada.

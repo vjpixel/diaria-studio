@@ -20,7 +20,7 @@
  *
  * Cada fonte pode faltar, e faltar significa coisas diferentes:
  *
- *   - `data/editions/` — é gitignored (junction do OneDrive). Ausente em CI e
+ *   - `data/editions/` — é gitignored (junction do Google Drive). Ausente em CI e
  *     em clone fresco; presente na máquina do editor e no servidor.
  *   - `sitemap.xml` do repo — sempre presente num checkout normal.
  *   - o `sitemap.xml` do apex AO VIVO — depende de rede.

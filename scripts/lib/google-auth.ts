@@ -25,7 +25,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 /**
  * #4344: nome do env var que testes usam para apontar `google-auth.ts` pra um
  * path de credenciais FAKE (mkdtempSync), evitando escrita direta em
- * `data/.credentials.json` REAL — o arquivo compartilhado via OneDrive entre
+ * `data/.credentials.json` REAL — o arquivo compartilhado via Google Drive entre
  * máquinas que `test/drive-sync.test.ts` corrompeu por corrida entre workers
  * paralelos (#4344). Resolvido dinamicamente a cada chamada (função, não um
  * const capturado no import) para que testes possam setar/restaurar o env var

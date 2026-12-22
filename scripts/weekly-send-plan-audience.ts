@@ -8,7 +8,7 @@
  * volumes (maturação >48h → agregado de saúde → semáforo → plano) porque só
  * ele acessa o Brevo ao vivo; este script NÃO recalcula essa decisão — recebe
  * os 3 volumes já decididos como INPUT e só executa a seleção de audiência
- * sobre o store local (SQLite/OneDrive), que o worker não alcança.
+ * sobre o store local (SQLite/Google Drive), que o worker não alcança.
  *
  * Audiência = `segmentRampWarm` (scripts/lib/clarice-segment.ts, #2885): 1º
  * envio (nunca recebeu, `sends_count=0`) + `send_eligible=1` + `mv_bucket=

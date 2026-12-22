@@ -12,8 +12,8 @@
  * edição falhando em silêncio no Windows. Mesma classe de regressão do
  * #5563 (silêncio que não avisa).
  *
- * Desenho (mesmo padrão do canário de `onedrive-sync-alarm.ts`, #5548):
- * um arquivo em `data/` (junction/symlink do OneDrive, já sincronizado
+ * Desenho (canário cross-machine, padrão que veio do #5548):
+ * um arquivo em `data/` (junction/symlink do Google Drive, já sincronizado
  * entre as máquinas do editor — ver CLAUDE.md § Setup) que a máquina que
  * de fato ARMA/DESARMA a task publica com seu próprio estado. O alarme lê
  * esse marcador em vez de perguntar só ao agendador local — `data/overnight-schedule.log`
@@ -40,7 +40,6 @@
  * `resolveEdicaoTimerStateCrossMachine`.
  *
  * @see scripts/lib/edicao-diaria-staleness-alarm.ts (consumidor — combina com `EdicaoTimerState` local)
- * @see scripts/lib/onedrive-sync-alarm.ts (mesmo padrão de canário cross-machine)
  * @see scripts/lib/machine-id.ts (identidade de máquina — mesmo sinal, `os.hostname()`)
  * @see scripts/edicao-agendada/setup-edicao-schedule.ps1 (writer Windows)
  * @see scripts/edicao-agendada/arm-edicao-schedule-systemd.ts (writer Linux)

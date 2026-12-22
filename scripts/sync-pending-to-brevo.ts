@@ -745,7 +745,7 @@ export async function ingestContactToBrevo(
  * `data/brevo-diaria/contacts.json` (`computeContactsToIngest`). `readStore`
  * é fail-soft por design (#4266) e devolve store VAZIO, sem erro, quando o
  * arquivo não existe — correto pro caso legítimo de 1ª execução, mas
- * silenciosamente perigoso se o junction `data/` (OneDrive) não estiver
+ * silenciosamente perigoso se o junction `data/` (Google Drive) não estiver
  * montado: o script reingeriria o pool Pending inteiro, contatos já
  * suprimidos/descadastrados/promovidos incluídos.
  *

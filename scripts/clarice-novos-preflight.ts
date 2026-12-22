@@ -4,7 +4,7 @@
  *
  * Pré-conferência do `cloudflare-preview.html` que os envios `novos` das
  * 09:00/18:00 (`Diaria-Clarice-Novos`/`-Tarde`, no `300`) vão ler. O HTML
- * vive em `data/` (OneDrive): regenerado numa máquina, pode ainda não ter
+ * vive em `data/` (Google Drive): regenerado numa máquina, pode ainda não ter
  * chegado na outra — e o envio sai com a versão antiga sem erro nem aviso.
  *
  * SEM efeito colateral: não envia, não grava state, não chama Brevo/Stripe/MV.

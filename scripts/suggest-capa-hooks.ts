@@ -134,7 +134,7 @@ function readJsonl(path: string): HookHistoryVideoLine[] {
     try {
       out.push(JSON.parse(line) as HookHistoryVideoLine);
     } catch {
-      // linha corrompida (cópia do OneDrive no meio da escrita) não derruba o histórico
+      // linha corrompida (cópia do Google Drive no meio da escrita) não derruba o histórico
     }
   }
   return out;

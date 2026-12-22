@@ -41,7 +41,7 @@
  * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais) pra ENVIAR o alarme; `R2_ACCOUNT_ID` +
  * `R2_BACKUP_*` pro check remoto (no `.env` do 300, que a task systemd lê).
- * Requer o junction `data/` (OneDrive) pra ler os snapshots e persistir o
+ * Requer o junction `data/` (Google Drive) pra ler os snapshots e persistir o
  * state.
  *
  * Estado (idempotência): `data/beehiiv-backup/staleness-alarm-state.json`,

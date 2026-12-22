@@ -162,7 +162,7 @@ MARCO="$REPO/data/continuo/last-daily-review-sha"
 if [ -f "$MARCO" ]; then
   MTIME=$(stat -c %Y "$MARCO" 2>/dev/null || echo "")
   if [ -z "$MTIME" ]; then
-    # arquivo sumiu entre o -f e o stat (sync OneDrive) — indeterminado, nunca "ok"
+    # arquivo sumiu entre o -f e o stat (sync Google Drive) — indeterminado, nunca "ok"
     echo "[watch] review diário: INDETERMINADO (stat falhou)" >&2; FAILS=$((FAILS+1)); MTIME=0
   fi
   AGE_H=$(( ( $(date +%s) - MTIME ) / 3600 ))

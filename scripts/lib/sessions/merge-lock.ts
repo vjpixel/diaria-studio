@@ -192,21 +192,21 @@ export const CROSS_MACHINE_HEARTBEAT_LAG_WARN_MS = 10 * 60 * 1000;
  *
  * ─── Existe um SEGUNDO detector de sync degradado (#7300) ──────────────
  *
- * `scripts/lib/onedrive-sync-alarm.ts` cobre a mesma classe de falha por
+ * `scripts/lib/gdrive-sync-alarm.ts` cobre a mesma classe de falha por
  * outro caminho. Os dois são úteis e NÃO devem ser fundidos — mas quem
  * investigar "o sync estava fora?" precisa saber que há duas fontes, e por
  * que elas podem discordar sobre a mesma janela de tempo:
  *
- * | | esta função | `onedrive-sync-alarm.ts` |
+ * | | esta função | `gdrive-sync-alarm.ts` |
  * |---|---|---|
  * | quando roda | síncrono, no `merge-lock-acquire` | agendado, independente de sessão |
- * | o que observa | `lastHeartbeat` de sessão de OUTRA máquina | `systemctl is-active` + mtime de um canário |
- * | limiar | 10min (`CROSS_MACHINE_HEARTBEAT_LAG_WARN_MS`) | 6h (`--tolerance-hours`, default) |
+ * | o que observa | `lastHeartbeat` de sessão de OUTRA máquina | carimbos de rodada/sucesso do `rclone bisync` |
+ * | limiar | 10min (`CROSS_MACHINE_HEARTBEAT_LAG_WARN_MS`) | 30min no bisync de `data/`; 6h no Drive inteiro |
  * | efeito | aviso no terminal de quem vai mergear | e-mail/issue |
  *
- * **A discordância esperada vem do fator ~36 entre os limiares**, e é
+ * **A discordância esperada vem da diferença entre os limiares**, e é
  * assimétrica: uma janela de 20min de sync morto acende ESTE aviso e deixa
- * o alarme em silêncio (ainda dentro da tolerância de 6h). O inverso —
+ * o alarme em silêncio (ainda dentro da tolerância). O inverso —
  * alarme aceso e este aviso mudo — acontece quando não há sessão de outra
  * máquina registrada, porque esta função só enxerga sync através de
  * heartbeat alheio: sem peer, ela não tem o que medir.
@@ -236,7 +236,7 @@ export function assessCrossMachineSyncFreshness(
 /**
  * Adquire o lock global de merge (item 4 do #5156) — serializa `gh pr merge` +
  * `git pull` entre sessões concorrentes (mesma máquina é atômico via
- * `O_EXCL`; entre máquinas via OneDrive o lock é **advisory** — ver o
+ * `O_EXCL`; entre máquinas via Google Drive o lock é **advisory** — ver o
  * docblock do módulo e o #6182). TTL curto: um lock mais velho que
  * `MERGE_LOCK_TTL_MS` é tratado como abandonado (coordenador crashou
  * segurando o lock) e liberado automaticamente pro próximo adquirente —
@@ -269,7 +269,7 @@ export function assessCrossMachineSyncFreshness(
  * "sem lock" simultaneamente e ambas escreverem, ambas recebendo `true`,
  * quebrando a exclusão mútua NA MESMA MÁQUINA, que é o mínimo esperado
  * deste mecanismo. (O #5161 descrevia esse bug como sendo "o cenário
- * cross-máquina via `data/` OneDrive que o #5156 existe pra proteger" — o
+ * cross-máquina via `data/` Google Drive que o #5156 existe pra proteger" — o
  * #6182 corrigiu essa parte: o fix abaixo resolve a corrida entre processos
  * do MESMO filesystem; entre máquinas o lock segue advisory, e nenhuma das
  * duas partes muda isso.) Fix em duas partes:
@@ -278,7 +278,7 @@ export function assessCrossMachineSyncFreshness(
  *      desde o #14013, com o `writeFileSync(path, data, { flag: "wx" })` de
  *      antes como fallback; os dois falham com `EEXIST` como `O_CREAT | O_EXCL`). Entre processos DIFERENTES no
  *      MESMO kernel/filesystem, no máximo UMA chamada com o MESMO path
- *      ausente pode suceder. **Entre máquinas via OneDrive, NÃO é atômica:**
+ *      ausente pode suceder. **Entre máquinas via Google Drive, NÃO é atômica:**
  *      cada máquina vê um inode distinto no mesmo junction, ambas podem
  *      criar o arquivo e receber `true`. O lock é advisory nesse caso (#6182).
  *      Nenhuma coordenação em memória deste arquivo entra nessa garantia.

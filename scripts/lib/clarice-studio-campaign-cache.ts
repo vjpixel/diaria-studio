@@ -22,7 +22,7 @@
  * `skipKvCache=false` — o código de cache-aside de brevo-api.ts passa a rodar
  * de verdade, só que contra ESTE KV local em vez do namespace de produção.
  *
- * NÃO usa SQLite/WAL: `data/` é uma junction do OneDrive sincronizada entre
+ * NÃO usa SQLite/WAL: `data/` é uma junction do Google Drive sincronizada entre
  * máquinas — WAL + sync em background + múltiplas máquinas escrevendo é risco
  * de corrupção (decisão explícita da issue #6720). Arquivo-por-chave, escrito
  * uma única vez e nunca reescrito, é imune a esse cenário — ou o arquivo
@@ -45,7 +45,7 @@
  *
  * Fail-soft por construção (mesmo padrão de `MemoryKv`/`buildContactsSummaryLocal`
  * em dashboard-clarice.ts): qualquer erro de FS (data/ ausente — sessão cloud
- * sem o junction OneDrive, disco cheio, permissão) degrada silenciosamente —
+ * sem o junction do Google Drive, disco cheio, permissão) degrada silenciosamente —
  * o valor fica só em memória para aquele processo, nunca lança, nunca derruba
  * o render.
  */
@@ -85,7 +85,7 @@ function filePathFor(dir: string, key: string, version: number): string {
 
 /** Write atômico (tmp + rename) — mesmo padrão de `atomicWrite` em
  * scripts/beehiiv-sync.ts. Evita arquivo meio-escrito se o processo morrer
- * no meio do write (sync do OneDrive rodando em paralelo, por exemplo). */
+ * no meio do write (sync do Google Drive rodando em paralelo, por exemplo). */
 function atomicWriteFile(target: string, content: string): void {
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmp, content, "utf8");

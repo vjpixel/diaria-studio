@@ -819,7 +819,7 @@ export function circleStackPublishLockPath(statePath: string): string {
  * outro. Um lock que sobrou de processo morto só custa apagar o arquivo à mão,
  * e o state continua protegendo contra duplicata (tentativa sem confirmação →
  * "unknown"). Limite conhecido: entre máquinas (Windows e `300` pelo
- * OneDrive) o lock só vale depois que o arquivo replica.
+ * Google Drive) o lock só vale depois que o arquivo replica.
  */
 export function acquireCircleStackPublishLock(lockPath: string): () => void {
   mkdirSync(dirname(lockPath), { recursive: true });

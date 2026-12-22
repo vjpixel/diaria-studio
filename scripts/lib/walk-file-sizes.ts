@@ -3,10 +3,10 @@
  *
  * Lista recursiva de arquivos com tamanho, relativa a uma raiz, com `/`
  * como separador. Não segue symlink/junction INTERNO (só a raiz pode ser
- * um link, como `data/` → OneDrive) — um link dentro de `data/` contaria
+ * um link, como `data/` → Google Drive) — um link dentro de `data/` contaria
  * em dobro ou sairia da árvore. Erro de leitura num subdiretório pula
  * aquele ramo em vez de derrubar a varredura inteira (um arquivo que o
- * OneDrive está trocando no meio da leitura não pode apagar o alarme).
+ * Google Drive está trocando no meio da leitura não pode apagar o alarme).
  */
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";

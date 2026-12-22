@@ -134,7 +134,7 @@ export function buildActionItems(data) {
         "store-corrompido",
         "Store do onboarding ilegível",
         "data/onboarding/store.json existe mas o JSON está corrompido. As contagens desta página não valem até isso ser resolvido.",
-        "Abrir o arquivo e corrigir o JSON (ou restaurar a versão anterior do OneDrive)",
+        "Abrir o arquivo e corrigir o JSON (ou restaurar a versão anterior do Google Drive)",
       ),
     );
     return items;

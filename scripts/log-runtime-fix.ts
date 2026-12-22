@@ -39,7 +39,7 @@
  * `{ROOT}/data/editions` (ROOT = raiz do repo onde este script mora,
  * cwd-independente). Testes que spawnam o CLI via subprocess passam essa
  * flag apontando pro próprio tmpdir do teste, evitando qualquer
- * leitura/escrita no `data/editions/` real (junction OneDrive — nunca tocar
+ * leitura/escrita no `data/editions/` real (junction do Google Drive — nunca tocar
  * fora de teste).
  *
  * Severities: P0 (fire), P1 (urgent), P2 (default — vira issue), P3

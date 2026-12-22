@@ -10,7 +10,7 @@
  *   1. `fs.watch` no diretório-pai — reação quase instantânea na maioria dos
  *      setups.
  *   2. Polling de baixa frequência (default 1s, ajustável) — rede de
- *      segurança. `data/` é uma directory junction pro OneDrive (ver
+ *      segurança. `data/` é uma directory junction pro Google Drive (ver
  *      CLAUDE.md § Setup) e o comportamento de `fs.watch` sobre junctions /
  *      pastas sincronizadas varia por SO e client de sync; nunca confiar
  *      só nele pra um requisito de latência (#3555 aceite: "<2s").

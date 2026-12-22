@@ -24,7 +24,7 @@
  * 2ª vez.
  *
  * Atomicidade: usa `fs.renameSync` (rename, NÃO copy-then-delete) — em
- * `data/` (directory junction do OneDrive, business-sensitive), um
+ * `data/` (directory junction do Google Drive, business-sensitive), um
  * copy-then-delete interrompido no meio poderia perder dados durante sync;
  * um rename dentro do MESMO filesystem é atômico. `renameSync` entre
  * `data/editions/{AAMMDD}` e `data/editions/{AAMM}/{AAMMDD}` fica dentro da

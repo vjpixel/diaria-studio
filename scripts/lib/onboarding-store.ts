@@ -23,7 +23,7 @@
  * pública v2, confirmado ao vivo em 22/08/2026), custo zero adicional.
  *
  * Arquivo em `data/onboarding/store.json` (gitignored via blanket de
- * `data/`, sincroniza pelo OneDrive como o resto do diretório).
+ * `data/`, sincroniza pelo Google Drive como o resto do diretório).
  *
  * Toda DECISÃO (quem recebe o quê e quando) é PURA e vive em
  * `onboarding-state.ts`; este módulo guarda só forma + I/O, com `path`

@@ -562,11 +562,11 @@ const OPTIONAL_REFERENCE_FILES = ["01-categorized.md"];
 
 /**
  * #12534 — confere se a edição de referência é LEGÍVEL de verdade, não só
- * presente. Placeholder do OneDrive só-na-nuvem (não hidratado) passa no
+ * presente. Placeholder do Google Drive só-na-nuvem (não hidratado) passa no
  * `existsSync`, mas a leitura falha (ou volta vazia) — a rodada 261108b
  * quebrou no meio do `copyFileSync` do fixture com 261106/261109 assim.
  * Lê o conteúdo inteiro (o que força a hidratação quando o cliente do
- * OneDrive está de pé) e exige JSON válido no `01-approved.json`. Nunca
+ * Google Drive está de pé) e exige JSON válido no `01-approved.json`. Nunca
  * lança. `readFile` é injetável pra teste.
  */
 export function probeEditionReadable(

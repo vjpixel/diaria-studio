@@ -30,7 +30,7 @@
  * conta, que barra o post repetido.
  *
  * Um arquivo por escritor (mesmo motivo do registro, #11157): os timers do 300
- * e as rodadas do neo nunca escrevem o mesmo arquivo pelo OneDrive.
+ * e as rodadas do neo nunca escrevem o mesmo arquivo pelo Google Drive.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";

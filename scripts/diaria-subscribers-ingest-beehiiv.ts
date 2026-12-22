@@ -145,7 +145,7 @@
  * reingestão roda num `.db` de TRABALHO no mesmo diretório
  * (`atomicRebuildTempPath`) e só no fim, com o store completo e a conexão
  * fechada, `atomicCommitRebuild` o instala por `rename` atômico. Motivação:
- * o `.db` é sincronizado via OneDrive entre as máquinas do projeto — o
+ * o `.db` é sincronizado via Google Drive entre as máquinas do projeto — o
  * padrão antigo (apagar e recriar no lugar) propagava a DELEÇÃO antes da
  * recriação terminar, deixando a outra máquina sem store nenhum, só com os
  * sidecars `-wal`/`-shm` órfãos (estado inválido). Agora ela vê o store
@@ -430,7 +430,7 @@ const SIBLING_MANIFEST_FILENAMES = ["kit-ingest-manifest.json", "brevo-ingest-ma
  * outros `rmSync` deste módulo que vivem na mesma janela pós-swap
  * (`atomicCommitRebuild`, sidecars `-wal`/`-shm`/`-journal`): o `.db` e os
  * manifests irmãos moram em `data/diaria-subscribers/`, junctioned pro
- * OneDrive, que segura arquivos por ~100-500ms durante sync no Windows. Se
+ * Google Drive, que segura arquivos por ~100-500ms durante sync no Windows. Se
  * `rmSync` lançasse sem `try/catch`, uma corrida de lock (a) faria a run
  * terminar com `exitCode: 1` mesmo com o reset do `.db` já tendo tido
  * sucesso, e (b) uma falha no 1º arquivo do loop faria o 2º nunca ser
@@ -576,7 +576,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   // abaixo roda num `.db` de TRABALHO no mesmo diretório
   // (`atomicRebuildTempPath`) e só no fim, com o store completo e fechado,
   // `atomicCommitRebuild` o instala por `rename` atômico. O consumidor da
-  // outra máquina (o `.db` é sincronizado via OneDrive) vê o store VELHO
+  // outra máquina (o `.db` é sincronizado via Google Drive) vê o store VELHO
   // (dados desatualizados, estado válido) durante toda a janela — nunca o
   // estado inválido "só sidecars `-wal`/`-shm` sem `.db`" que o apagar-e-
   // recriar produzia. Se esta run abortar no meio (fonte ausente, crash),

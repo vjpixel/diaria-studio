@@ -1,7 +1,8 @@
 # Dependências do `data/` sincronizado e o que pode ir para a Cloudflare (#12736)
 
 Mapa pedido na #12736: tudo que lê ou grava em `data/` por meio do sync de
-arquivo (OneDrive hoje, Google Drive depois do cutover da #12359), separado
+arquivo (Google Drive desde o cutover da #12359, em 11/11/2026; a medição
+abaixo é anterior, ainda com o OneDrive), separado
 entre **arquivo de trabalho**, que fica no Drive, e **estado trocado entre
 máquinas** (registro, sinal, lock, contador), que sofre com sync de arquivo e
 pode ir para KV, R2, D1 ou um Worker.
@@ -442,7 +443,7 @@ orçamento.
 
 ### G13. Alarmes do próprio sync
 
-- **Tasks:** `Diaria-OneDrive-Sync-Alarm`, `Diaria-GDrive-Sync-Alarm`, e o
+- **Tasks:** `Diaria-GDrive-Sync-Alarm` (o do OneDrive saiu no #12360), e o
   `data/sessions/.safebackup-alarm.log` do GC de sessões.
 - **Destino:** saem ou mudam com a #12360. Se os G2, G3 e G5 forem para a
   Cloudflare, o alarme do Drive deixa de proteger estado crítico e pode ter a
@@ -651,7 +652,6 @@ escritor por fase, o `300` só cria e o Neo só atualiza).
 | Diaria-Google-Keyword-Monthly-Pull | monthly day 1 09:30 | armada | `scripts/google-keyword-pull.ts` | `seo/.google-keyword-monthly-pull.log` |  | G10 |
 | Diaria-Editorial-Concentration-Monthly-Measure | monthly day 2 09:00 | armada | `scripts/measure-editorial-concentration.ts` | `editorial-concentration/.measure.log` |  | G10 |
 | Diaria-On-Hold-Vencimento-Alarm | weekly Sunday 11:00 | armada | `scripts/on-hold-vencimento-alarm.ts` | `on-hold-vencimento-alarm/.alarm.log` |  | G10 |
-| Diaria-OneDrive-Sync-Alarm | interval 4h | armada | `scripts/onedrive-sync-alarm.ts` | `onedrive-sync-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-Data-Conflict-Alarm | interval 1h | registro (#14566) | `scripts/data-conflict-alarm.ts` | `data-conflict-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-GDrive-Sync-Alarm | interval 1h | armada | `scripts/gdrive-sync-alarm.ts` | `gdrive-sync-alarm/.alarm.log` |  | G13, G10 |
 | Diaria-Systemd-Failed-Units-Alarm | interval 2h | armada | `scripts/systemd-failed-units-alarm.ts` | `systemd-failed-units-alarm/.alarm.log` |  | G10 |

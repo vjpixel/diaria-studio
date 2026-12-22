@@ -53,7 +53,7 @@ reverte o estado já persistido.
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `BREVO_DIARIA_API_KEY`;
+`local` — precisa do junction `data/` (Google Drive) + `BREVO_DIARIA_API_KEY`;
 alarme por e-mail precisa também de `data/.credentials.json` com o scope
 `gmail.send` (best-effort sem ele).
 

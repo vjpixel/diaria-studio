@@ -113,7 +113,7 @@ export type ScheduledTaskSchedule =
 /**
  * Guard opcional rodado ANTES de qualquer step (achado HIGH do review #4552,
  * `Diaria-Brevo-Diaria-Evaluate` foi a 1ª): abortar sem rodar nada quando um
- * arquivo esperado (tipicamente um store que o junction `data/` do OneDrive
+ * arquivo esperado (tipicamente um store que o junction `data/` (Google Drive)
  * ainda não sincronizou) está ausente, pra não gravar um estado vazio por
  * cima de dado real. Várias tasks já usam este guard (Clarice-Novos,
  * Clarice-Envio, entre outras) — checar `guard?` em cada entrada, não contar
@@ -305,6 +305,11 @@ export {
  *   que já foi arquivado em `/mnt/hd-sata/arquivo-video` fica lá. Desarmar
  *   `diaria-video-bruto-archive.{service,timer}` na `300` é ação manual pós-
  *   merge; até lá, o disparo diário vira no-op aqui.
+ * - `"Diaria-OneDrive-Sync-Alarm"` — removida no #12360 (item 5): desde a
+ *   virada de 11/11/2026 (#12359) o `data/` está no Google Drive, coberto
+ *   pelo `Diaria-GDrive-Sync-Alarm`, e o OneDrive saiu do `300` em
+ *   22/12/2026 (units `diaria-onedrive-sync-alarm.{service,timer}` já
+ *   removidas lá).
  */
 export const RETIRED_TASK_NAMES: ReadonlySet<string> = new Set([
   "Diaria-Clarice-Novos-Abort-Alarm",
@@ -312,6 +317,7 @@ export const RETIRED_TASK_NAMES: ReadonlySet<string> = new Set([
   "Diaria-Microsoft-Ads-Spend-Ingest",
   "Diaria-Kit-Subscriber-Sync",
   "Diaria-Video-Bruto-Archive",
+  "Diaria-OneDrive-Sync-Alarm",
 ]);
 
 /** `true` quando `name` é uma task retirada conhecida (ver `RETIRED_TASK_NAMES`). */

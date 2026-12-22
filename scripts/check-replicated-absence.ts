@@ -5,7 +5,7 @@
  * CLI fino sobre `scripts/lib/replicated-absence.ts` — ferramenta de
  * investigação ad-hoc pra quando uma sessão está prestes a concluir "esta
  * task/alarme nunca rodou" a partir da ausência de um arquivo em `data/`
- * (junction/symlink compartilhada por OneDrive entre máquinas). Existe pra
+ * (junction/symlink sincronizada pelo Google Drive entre máquinas). Existe pra
  * substituir o raciocínio livre que produziu o erro do #7083 (duas sessões
  * independentes, mesma máquina não-executora, mesma conclusão errada) por
  * um veredito mecânico.
@@ -18,12 +18,6 @@
  * store de `300`). Sem a flag (default, e o caso mais comum quando se
  * investiga a partir da máquina do editor), o veredito nunca confirma
  * ausência — só aponta pra checar na máquina executora.
- *
- * Não lê `systemctl`/canário sozinho — se quiser contexto de freshness do
- * sync geral, rode `npx tsx scripts/onedrive-sync-alarm.ts --dry-run`
- * separadamente (este CLI não duplica aquele I/O; ver docstring de
- * `scripts/lib/replicated-absence.ts` pra por que o canário nunca resolve o
- * veredito sozinho de qualquer forma).
  */
 import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";

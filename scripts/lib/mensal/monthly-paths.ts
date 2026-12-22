@@ -598,7 +598,7 @@ export interface ClariceActivityDeps {
   cycleHasActivity: (cycle: string) => boolean;
   /**
    * Erros de IO acumulados durante a varredura (EBUSY/EPERM/EACCES do lock
-   * do OneDrive, p.ex.) — não-vazio significa que `false`/`[]` retornado
+   * do Google Drive, p.ex.) — não-vazio significa que `false`/`[]` retornado
    * pelas duas funções acima pode ser "não consegui ler", não "genuinamente
    * sem atividade" (#4621 follow-up — silent-failure-hunter). Opcional: só
    * as deps de produção (`clariceActivityDepsFromDisk`) e fixtures de teste

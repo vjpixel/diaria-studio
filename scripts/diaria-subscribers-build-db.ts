@@ -20,7 +20,7 @@
  *   npx tsx scripts/diaria-subscribers-build-db.ts [--db <path>]
  *
  * Stdout: JSON summary. Exit 1 com mensagem clara se `data/` (a junction do
- * OneDrive) não existir — mesmo padrão de `clarice-build-db.ts` — em vez do
+ * Google Drive) não existir — mesmo padrão de `clarice-build-db.ts` — em vez do
  * erro nativo opaco de `new DatabaseSync()` num diretório inexistente.
  */
 
