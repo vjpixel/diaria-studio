@@ -59,6 +59,7 @@ import { isMainModule, hasFlag } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { requireMonthlyCycleArg, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { mensalPathFromCycle } from "./lib/shared/retrospectiva-path.ts";
+import { avisoRetrospectivaForaDaLista } from "./lib/shared/retrospectiva-index.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import { getTextFromWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { buildDoneChannelState, buildFailedChannelState, withChannelState } from "./lib/artigo-especial-state.ts";
@@ -204,6 +205,9 @@ export async function verifyRetrospectivaPage(cycle: string, deps: VerifyDeps): 
   }
 
   const { verdict, reason, warnings } = decidePageVerdict({ httpStatus, publicKind, kvArticle, fetchError, kvError });
+  // #16286: página no ar fora da lista não aparece no sitemap, no índice nem na página do apoiador.
+  const foraDaLista = verdict === "not_live" ? null : avisoRetrospectivaForaDaLista(path);
+  if (foraDaLista) warnings.push(foraDaLista);
   return { url, httpStatus, publicKind, kvArticle, kvError, verdict, warnings, reason };
 }
 

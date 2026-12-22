@@ -63,6 +63,7 @@ import { uploadTextToWorkerKV, getTextFromWorkerKV, putBinaryToWorkerKV, getBina
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
   manualDeBolsoKvKey,
+  avisoManualForaDaLista,
   manualDeBolsoUrl,
   parseManualDeBolsoAamm,
 } from "./lib/shared/manual-de-bolso.ts";
@@ -371,6 +372,9 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
     deps.loadEnv();
     const { presentes, ok } = await checkManualDeBolsoGuideInKv(aamm, deps, { semPdf: hasFlag(argv, "sem-pdf") });
     deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), presentes }));
+    // #16286: guia no ar e fora da lista não aparece na página do apoiador.
+    const foraDaLista = ok ? avisoManualForaDaLista(aamm) : null;
+    if (foraDaLista) deps.log(`AVISO: ${foraDaLista}`);
     return ok ? 0 : 1;
   }
   const dirArg = inputArg(argv, "dir", "data/manual-de-bolso/2612-guia-de-prompts");
@@ -447,6 +451,8 @@ async function publishManualDeBolso(argv: string[], deps: PublishManualDeBolsoDe
     return 1;
   }
   deps.log(`publicado e conferido por releitura. ${manualDeBolsoUrl(aamm)}`);
+  const foraDaLista = avisoManualForaDaLista(aamm);
+  if (foraDaLista) deps.log(`AVISO: ${foraDaLista}`);
   deps.out(JSON.stringify({ aamm, url: manualDeBolsoUrl(aamm), pdf_url: semPdf ? null : manualDeBolsoUrl(aamm, "pdf"), keys: uploads.map((u) => u.key) }));
   return 0;
 }

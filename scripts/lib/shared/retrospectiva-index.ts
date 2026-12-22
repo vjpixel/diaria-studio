@@ -42,9 +42,27 @@ export const RETROSPECTIVA_BASE_URL = "https://retrospectiva.diar.ia.br";
  *
  * A anual entra quando tiver trecho publicado; hoje nenhuma tem.
  */
-export const RETROSPECTIVAS_PUBLICADAS: readonly string[] = ["2608", "2607", "2606", "2605"];
+export const RETROSPECTIVAS_PUBLICADAS: readonly string[] = ["2611", "2610", "2609", "2608", "2607", "2606", "2605"];
 
-const MESES = [
+/**
+ * Aviso quando uma retrospectiva no ar não está em `RETROSPECTIVAS_PUBLICADAS`
+ * (#16286: setembro, outubro e novembro de 2026 saíram e ficaram fora do
+ * sitemap, do índice e da página do apoiador). `null` = está na lista.
+ *
+ * @pure
+ */
+export function avisoRetrospectivaForaDaLista(
+  path: string,
+  paths: readonly string[] = RETROSPECTIVAS_PUBLICADAS,
+): string | null {
+  if (paths.includes(path)) return null;
+  return (
+    `"${path}" está no ar mas falta em RETROSPECTIVAS_PUBLICADAS (scripts/lib/shared/retrospectiva-index.ts): ` +
+    "fica fora do sitemap, do índice e da página do apoiador. Acrescente no topo da lista, por PR."
+  );
+}
+
+export const MESES = [
   "janeiro",
   "fevereiro",
   "março",

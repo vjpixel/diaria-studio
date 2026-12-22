@@ -16,12 +16,17 @@
  * `kit_claude_semanal.audience_niveis` do `platform.config.json`. Mudar o nível
  * de um bônus é mudar o canal e esta tabela, e o teste reprova se só um mudar.
  *
+ * Os bônus sem canal de entrega no repo (nome na lista, desconto, Sala do Núcleo,
+ * acesso antecipado, sugestão de temas) seguem a página `apoia.se/diaria`, lida em
+ * 22/12/2026 (#16286): mudou lá, muda aqui.
+ *
  * O Artigo Especial saiu dos níveis em 01/12/2026 (#14533) e não aparece aqui.
  */
 import type { ApoioNivel } from "./apoio-nivel-types.ts";
 import type { ApoioEmailKind } from "./apoio-preferencias.ts";
-import { MANUAL_DE_BOLSO_PUBLICADOS, manualDeBolsoUrl } from "./manual-de-bolso.ts";
+import { MANUAL_DE_BOLSO_PUBLICADOS, MANUAL_DE_BOLSO_TITULOS, manualDeBolsoUrl, parseManualDeBolsoAamm } from "./manual-de-bolso.ts";
 import {
+  MESES,
   RETROSPECTIVAS_PUBLICADAS,
   retrospectivaLabel,
   retrospectivaUrl,
@@ -46,7 +51,12 @@ export type BeneficioId =
   | "manual-de-bolso"
   | "voto-tema"
   | "hora-pratica"
-  | "caneca";
+  | "sala-nucleo"
+  | "caneca"
+  | "acesso-antecipado"
+  | "sugestao-temas"
+  | "nome-na-lista"
+  | "desconto-curso";
 
 export interface Beneficio {
   id: BeneficioId;
@@ -62,8 +72,8 @@ export interface Beneficio {
 export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
   {
     id: "retrospectiva",
-    titulo: "Retrospectiva do Mês",
-    descricao: "O recap do que marcou o mês na IA, na primeira semana do mês.",
+    titulo: "Ligando os Tokens",
+    descricao: "A Retrospectiva do Mês, com o que marcou o mês na IA. Sai na primeira semana do mês.",
     niveis: ["apoiador", "mantenedor", "patrono"],
     kind: "retrospectiva",
   },
@@ -102,10 +112,40 @@ export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
     kind: "hora-pratica",
   },
   {
+    id: "sala-nucleo",
+    titulo: "Sala do Núcleo",
+    descricao: "O grupo no WhatsApp para trocar experiências sobre IA com outros leitores (opcional).",
+    niveis: ["patrono"],
+  },
+  {
     id: "caneca",
     titulo: "Caneca do Núcleo",
-    descricao: "A caneca diar.ia.br, a partir do mês em que você entra no Núcleo.",
+    descricao: "A caneca diar.ia.br, de presente quando você completa 6 meses de apoio no Núcleo.",
     niveis: ["patrono"],
+  },
+  {
+    id: "acesso-antecipado",
+    titulo: "Acesso antecipado",
+    descricao: "Projetos, funcionalidades e experimentos que ainda não foram lançados.",
+    niveis: ["patrono"],
+  },
+  {
+    id: "sugestao-temas",
+    titulo: "Sugestão de temas",
+    descricao: "Você sugere temas para a votação do mês.",
+    niveis: ["patrono"],
+  },
+  {
+    id: "nome-na-lista",
+    titulo: "Nome na lista de quem apoia",
+    descricao: "Seu nome na lista de quem apoia a diar.ia.br (opcional).",
+    niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
+  },
+  {
+    id: "desconto-curso",
+    titulo: "Desconto no curso Conteúdo Autêntico com IA",
+    descricao: "No valor do seu apoio mensal. Para usar, responda a qualquer e-mail da diar.ia.br pedindo o seu cupom.",
+    niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
   },
 ];
 
@@ -174,6 +214,17 @@ function comToken(url: string, token: string): string {
   return `${url}?t=${encodeURIComponent(token)}`;
 }
 
+/** Pure: "Título do guia (dezembro de 2026)"; sem título, só o mês (#16286). */
+export function manualDeBolsoRotulo(
+  aamm: string,
+  titulos: Readonly<Record<string, string>> = MANUAL_DE_BOLSO_TITULOS,
+): string {
+  const p = parseManualDeBolsoAamm(aamm);
+  const quando = p ? `${MESES[p.mes - 1]} de ${p.ano}` : aamm;
+  const titulo = titulos[aamm];
+  return titulo ? `${titulo} (${quando})` : `Manual de Bolso de ${quando}`;
+}
+
 /**
  * Pure: os links do arquivo de cada bônus que tem página própria, já com o
  * token de CONTEÚDO do apoiador (#16024: só leitura, nunca o de escrita, porque
@@ -191,7 +242,7 @@ export function arquivoDoBeneficio(id: BeneficioId, token: string): ArquivoLink[
   }
   if (id === "manual-de-bolso") {
     return MANUAL_DE_BOLSO_PUBLICADOS.map((aamm) => ({
-      rotulo: `Manual de Bolso ${aamm.slice(2)}/20${aamm.slice(0, 2)}`,
+      rotulo: manualDeBolsoRotulo(aamm),
       url: comToken(manualDeBolsoUrl(aamm), token),
     }));
   }

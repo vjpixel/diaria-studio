@@ -129,12 +129,14 @@ export function renderContagem(id: string, c: NucleoContagem | null | undefined)
   if (!c) return "";
   const meses = `${c.meses} ${c.meses === 1 ? "mês" : "meses"}`;
   if (id === "hora-pratica") {
-    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}: ${meses} de Hora Prática.</span>`;
+    // #16286: "0 meses de Hora Prática" lia como falta de direito.
+    const total = c.meses > 0 ? `: ${meses} de Hora Prática` : "";
+    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}${total}.</span>`;
   }
   if (id === "caneca") {
     return c.canecaFechada
       ? `<span class="contagem">Os 6 meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
-      : `<span class="contagem">${c.meses} de 6 meses. A caneca fecha em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
+      : `<span class="contagem">${c.meses > 0 ? `${c.meses} de 6 meses. ` : ""}Você completa os 6 meses em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
   }
   return "";
 }
@@ -221,9 +223,10 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
   const nivelHtml = opts.nivel
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
+  const itens = opts.nivel ? renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem) : "";
   const bonus = opts.nivel
-    ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem)}
+    ? `${itens ? `<h2>O que você tem</h2>
+     ${itens}` : ""}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";

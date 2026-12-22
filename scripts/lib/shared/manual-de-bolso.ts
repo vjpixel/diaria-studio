@@ -64,6 +64,34 @@ export const MANUAL_DE_BOLSO_ALLOWLIST_KV_KEY = "emails-manual-de-bolso";
  */
 export const MANUAL_DE_BOLSO_PUBLICADOS: readonly string[] = ["2612"];
 
+/** Título de cada guia publicado (o `# título` do `.md`), para a página do
+ *  apoiador dizer o tema em vez de só o mês (#16286). Um por item da lista acima. */
+export const MANUAL_DE_BOLSO_TITULOS: Readonly<Record<string, string>> = {
+  "2612": "As 6 partes de um bom prompt",
+};
+
+/**
+ * Aviso quando um guia publicado não está em `MANUAL_DE_BOLSO_PUBLICADOS` ou está
+ * sem título (#16286). `null` = tudo certo.
+ *
+ * @pure
+ */
+export function avisoManualForaDaLista(
+  aamm: string,
+  publicados: readonly string[] = MANUAL_DE_BOLSO_PUBLICADOS,
+  titulos: Readonly<Record<string, string>> = MANUAL_DE_BOLSO_TITULOS,
+): string | null {
+  const faltas = [
+    publicados.includes(aamm) ? "" : "MANUAL_DE_BOLSO_PUBLICADOS",
+    titulos[aamm] ? "" : "MANUAL_DE_BOLSO_TITULOS",
+  ].filter(Boolean);
+  if (faltas.length === 0) return null;
+  return (
+    `o guia ${aamm} falta em ${faltas.join(" e ")} (scripts/lib/shared/manual-de-bolso.ts): ` +
+    "não aparece direito na página do apoiador. Acrescente por PR."
+  );
+}
+
 export type ManualDeBolsoFormato = "html" | "pdf";
 
 export interface ManualDeBolsoPath {

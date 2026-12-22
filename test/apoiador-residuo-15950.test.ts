@@ -593,7 +593,7 @@ describe("#15950 resíduo — meses da Hora Prática e da caneca na página", ()
     const f = await comDesde("2026-12-15");
     const r = await getPage(await tokenOf(NUCLEO), f.env, FEV);
     assert.match(r.body, /Você está no Núcleo desde 15\/12\/2026: 2 meses de Hora Prática\./);
-    assert.match(r.body, /2 de 6 meses\. A caneca fecha em 15\/06\/2027\./);
+    assert.match(r.body, /2 de 6 meses\. Você completa os 6 meses em 15\/06\/2027\./);
   });
 
   it("singular no primeiro mês e caneca fechada depois dos 6 meses", async () => {
