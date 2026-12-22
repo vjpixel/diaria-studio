@@ -77,7 +77,7 @@ function main(): void {
   for (const w of report.domain_limit.warnings) {
     console.error(`[apply-stage2-caps] ⚠️ ${w}`);
   }
-  if (report.domain_limit.removed.length > 0) {
+  if (report.domain_limit.removed.length > 0 || report.domain_limit.warnings.length > 0) {
     const m = inPath.match(/(\d{6})[\\/]_internal[\\/]/);
     logEvent({
       edition: m ? m[1] : null,

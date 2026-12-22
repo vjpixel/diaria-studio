@@ -492,7 +492,8 @@ export function applyStage2Caps(
     use_melhor: umDeduped.kept,
     video: [...(approved.video ?? [])],
   };
-  const domainRemoved = enforceDomainLimit(approved.highlights ?? [], pool);
+  const domainOverflowWarnings: string[] = [];
+  const domainRemoved = enforceDomainLimit(approved.highlights ?? [], pool, domainOverflowWarnings);
   lDeduped.kept = pool.lancamento;
   rDeduped.kept = pool.radar;
   umDeduped.kept = pool.use_melhor;
@@ -647,7 +648,7 @@ export function applyStage2Caps(
   };
 
   // #8593: avisa quando o limite de domínio deixou RADAR/USE MELHOR abaixo do piso.
-  const domainWarnings: string[] = [];
+  const domainWarnings: string[] = [...domainOverflowWarnings];
   if (domainRemoved.length > 0) {
     if (rFinal < STAGE_2_MIN_RADAR) {
       domainWarnings.push(
@@ -720,6 +721,7 @@ const POOL_BUCKETS = ["lancamento", "use_melhor", "video", "radar"] as const;
 function enforceDomainLimit(
   highlights: ScoredHighlight[],
   pool: Record<DomainLimitRemoval["bucket"], StageArticle[]>,
+  overflowWarnings: string[] = [],
 ): DomainLimitRemoval[] {
   const candidates: DomainLimitCandidate[] = [];
   const where: Array<{ bucket: DomainLimitRemoval["bucket"]; item: StageArticle } | null> = [];
@@ -732,7 +734,8 @@ function enforceDomainLimit(
       candidates.push({
         url: item.url,
         score: item.score,
-        protected: false,
+        // #16105: item pinado pelo editor nunca é cortado pelo domínio; ocupa vaga como destaque.
+        protected: isEditorPinned(item),
         priority: BUCKET_PRIORITY[bucket],
         order: candidates.length,
       });
@@ -741,6 +744,19 @@ function enforceDomainLimit(
   }
   const removed: DomainLimitRemoval[] = [];
   const drop = new Set<StageArticle>();
+  // #16105: só protegidos (destaques + pinados) já passam do limite: nada a cortar, mas avisa.
+  const protectedByDomain = new Map<string, number>();
+  for (const c of candidates) {
+    const d = c.protected && c.url ? editorialDomain(c.url) : null;
+    if (d && d.includes(".")) protectedByDomain.set(d, (protectedByDomain.get(d) ?? 0) + 1);
+  }
+  for (const [d, n] of protectedByDomain) {
+    if (n > DEFAULT_MAX_PER_DOMAIN) {
+      overflowWarnings.push(
+        `${d} excede ${DEFAULT_MAX_PER_DOMAIN} URLs/edição só com destaques e itens pinados pelo editor (${n}); mantidos (#16105)`,
+      );
+    }
+  }
   for (const e of selectDomainExcess(candidates, DEFAULT_MAX_PER_DOMAIN)) {
     const w = where[e.order];
     if (!w) continue;
