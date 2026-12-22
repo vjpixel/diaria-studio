@@ -243,6 +243,10 @@
   "boxes_divulgacao_auto": {
     "enabled": true,
     "pinned_slots": [2],
+    "rodizio_livros": {
+      "min_boxes": 14
+    },
+    "note_16243": "#16243 (22/12/2026, pedido do editor no gate 4 da 261223) — um box por livro de seed/books/livros-ia.json (header livro_id:, spec em context/snippets/README.md) e o slot 2 em rodízio: sai o livro há mais tempo sem sair (histórico: _internal/box-selection.json das edições), sem ranking por cliques. min_boxes: o rodízio só vale com pelo menos esse número de livros com box válido; abaixo disso tudo fica como antes e o Stage 2/gate 4 avisam quantos faltam. 14 = duas semanas sem repetir; exigir os 29 faria um box quebrado ou um livro novo na curadoria desligar o rodízio. Ativo: scheduled_pins do slot 2 vence o rodízio; a Retrospectiva pinada no slot 2 passa para o slot 1 na janela dela (dias 1 a 15); qualquer outro pin manual do slot 2 é ignorado; Clarice e curadoria geral disputam só o slot 1. enabled:false desliga.",
     "scheduled_pins": [
       { "slot": 2, "file": "clarice-black-friday-news65.md", "from": "2026-11-30", "until": "2026-11-30", "exclude_files": ["clarice-divulgacao.md"] },
       { "slot": 1, "file": "quiz-nivel-claude.md", "from": "2026-12-07", "until": "2026-12-07" }

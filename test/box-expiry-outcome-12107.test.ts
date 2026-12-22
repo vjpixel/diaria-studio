@@ -102,6 +102,22 @@ describe("box-divulgacao-expiry descreve o que o stitch fez com o slot (#12107)"
     }
   });
 
+  it("rodízio de livros no slot 2 (#16243): não atribui à seleção automática nem manda trocar o config", () => {
+    const { root, editionDir, cleanup } = setup([{ slot: 2, mode: "rodizio-livros", file: "livro-box.md" }]);
+    try {
+      writeFileSync(
+        join(root, "platform.config.json"),
+        JSON.stringify({ boxes_divulgacao: { slot2: "voto-tema-divulgacao.md" } }),
+      );
+      const v = checkBoxDivulgacaoExpiry(editionDir, root);
+      assert.equal(v.length, 1);
+      assert.match(v[0].message, /slot 2 recebeu `livro-box\.md` pelo rodízio de livros/);
+      assert.doesNotMatch(v[0].message, /seleção automática|trocar o slot/);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("readExpiredSlotOutcome: JSON corrompido, slot ausente ou registro apontando a própria caixa vencida → null", () => {
     const corrupt = setup("{nao é json");
     try {
