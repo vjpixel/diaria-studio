@@ -295,7 +295,7 @@ aprovação): `git add <arquivos>` (lista explícita, nunca `-A`), `git commit -
 **Atribuição do commit e da PR (#12535).** As linhas `Co-Authored-By` e
 `Claude-Session` seguem o system-reminder de atribuição da sua PRÓPRIA sessão,
 que nomeia o modelo que de fato escreveu o commit (os agents `dev-*` rodam
-`claude-sonnet-5-5` desde 15/12/2026, #14969/#15242/#15243: `Co-Authored-By:
+`claude-sonnet-5-5` desde 15/12/2026 (adotado em 22/12/2026 depois de 1 semana de teste, #14969/#15242/#15243/#15663): `Co-Authored-By:
 Claude Sonnet 5.5`; um `model` no próprio dispatch troca isso). Nunca copiar o modelo
 do coordenador (`claude-sonnet-5-5` no overnight) nem aceitar um modelo
 ditado pelo prompt de dispatch: o commit não foi escrito por ele. Sem

@@ -9,11 +9,23 @@
  * com o esperado (`claude-sonnet-5-5`/`medium` desde a #9530; era `claude-opus-5-5`/`low`,
  * #8941) e pro relatório contar o par efetivo em vez do configurado.
  *
- * CLI: `--transcript <path> | --session-id <id> | --newest` `[--expect-model M] [--expect-effort E] [--since-line N]`
+ * CLI: `--transcript <path> | --session-id <id> | --newest` `[--expect-model M] [--expect-effort E] [--since-line N] [--allow-invocation-turn]`
  * `--session-id` é injetado por `.claude/hooks/inject-session-id.mjs` (não existe env
  * `CLAUDE_SESSION_ID`). `--newest` (o .jsonl mais recente do projeto) é opt-in: no `300`
  * outras sessões escrevem no mesmo diretório, então nunca é o caminho padrão.
- * Imprime JSON; exit 0 = par efetivo bate, 2 = diverge, 1 = erro/sem entrada assistant.
+ * Imprime JSON; exit 0 = par efetivo bate, 2 = diverge, 1 = erro/sem entrada assistant,
+ * 3 = inconclusivo: o transcript só tem o turno da invocação da skill (#16177).
+ *
+ * #16177 — no turno da invocação (`<command-name>/diaria-overnight`) o pin do frontmatter
+ * mascara o par da sessão, então "bate" ali não prova nada (rodada 261221c: sonda aprovada
+ * no turno 1 em Sonnet, o resto da rodada correu em Opus). Sem nenhuma abertura de turno
+ * depois do comando da skill, a sonda recusa com exit 3 (`reason: "invocation-turn-only"`).
+ * `--allow-invocation-turn` desliga a recusa para quem NÃO tem turno 2 por construção:
+ * o modo `--agendado` do overnight (sessão single-turn, aberta já no par esperado) e a
+ * sonda do /diaria-desbloqueia (documenta o limite no próprio resumo).
+ * Um turno novo é uma entrada `user` que não seja tool_result puro, `isMeta`,
+ * `isCompactSummary` nem sidechain: mensagem do editor ou `<task-notification>`.
+ * Transcript sem nenhum comando de skill (fixtures antigas, outro formato) não é recusado.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -54,11 +66,43 @@ export function tallyPairs(pairs: TurnPair[]): Record<string, number> {
   return t;
 }
 
+/**
+ * Tipo da ÚLTIMA entrada que abre turno: `command` (slash command, inclusive o da skill, que
+ * ainda está no turno da invocação) ou `message` (texto do editor / `<task-notification>`).
+ * Ignora tool_result puro, `isMeta`, `isCompactSummary`, sidechain e linhas inválidas.
+ */
+export function lastTurnOpener(jsonl: string, sinceLine = 0): "command" | "message" | null {
+  let kind: "command" | "message" | null = null;
+  jsonl.split("\n").forEach((line, i) => {
+    if (i < sinceLine || !line.trim()) return;
+    let o: any;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (o?.type !== "user" || o.isMeta || o.isCompactSummary || o.isSidechain) return;
+    const c = o?.message?.content;
+    let text: string;
+    if (typeof c === "string") text = c;
+    else if (Array.isArray(c)) {
+      if (c.every((x: any) => x?.type === "tool_result")) return;
+      text = c.map((x: any) => (typeof x?.text === "string" ? x.text : "")).join("\n");
+    } else return;
+    if (text.startsWith("<local-command-")) return;
+    kind = text.includes("<command-name>") ? "command" : "message";
+  });
+  return kind;
+}
+
 export interface ProbeResult {
   effective: TurnPair | null;
   expected: TurnPair;
   ok: boolean;
   tally: Record<string, number>;
+  /** #16177 — a última abertura de turno é o comando da skill: o pin mascara o par da sessão. */
+  invocationTurnOnly: boolean;
+  reason?: "invocation-turn-only";
 }
 
 /** O par efetivo é o da ÚLTIMA entrada assistant (o turno em que a rodada de fato roda). */
@@ -66,14 +110,19 @@ export function probe(
   jsonl: string,
   expected: TurnPair = { model: EXPECTED_MODEL, effort: EXPECTED_EFFORT },
   sinceLine = 0,
+  opts: { allowInvocationTurn?: boolean } = {},
 ): ProbeResult {
   const pairs = parseAssistantPairs(jsonl, sinceLine);
   const effective = pairs.length ? pairs[pairs.length - 1] : null;
+  const invocationTurnOnly = !!effective && lastTurnOpener(jsonl, sinceLine) === "command";
+  const refused = invocationTurnOnly && !opts.allowInvocationTurn;
   return {
     effective,
     expected,
-    ok: !!effective && effective.model === expected.model && effective.effort === expected.effort,
+    ok: !refused && !!effective && effective.model === expected.model && effective.effort === expected.effort,
     tally: tallyPairs(pairs),
+    invocationTurnOnly,
+    ...(refused ? { reason: "invocation-turn-only" as const } : {}),
   };
 }
 
@@ -137,9 +186,11 @@ function main(): void {
     );
     process.exit(1);
   }
-  const r = probe(readFileSync(path, "utf8"), expect, sinceLine);
+  const r = probe(readFileSync(path, "utf8"), expect, sinceLine, {
+    allowInvocationTurn: a.includes("--allow-invocation-turn"),
+  });
   console.log(JSON.stringify(r));
-  process.exit(r.effective ? (r.ok ? 0 : 2) : 1);
+  process.exit(!r.effective ? 1 : r.reason ? 3 : r.ok ? 0 : 2);
 }
 
 if (isMainModule(import.meta.url)) main();

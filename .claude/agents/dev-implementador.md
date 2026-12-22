@@ -45,15 +45,16 @@ de um agent dedicado vale no dispatch e não herda o da sessão (sonda de
 auditoria em PRs implementados em `low` que em `medium` — por isso `medium` aqui,
 independente do par do coordenador.
 
-**Modelo em teste (#15242, de 15/12 a 22/12/2026).** O implementador roda
-`claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), nos moldes do
-teste do `dev-fixer` (#14969, adotado em 14/12/2026); o `dev-revisor` entra no
-mesmo teste (#15243). Motivo: quota semanal da assinatura, e o implementador é
-o papel que mais consome tokens por unidade. Critério de reversão: por
-unidade, PR aberta sem precisar de fixer, findings de self-review, CI vermelho
-e `draft-ci-vermelho`, comparados com as rodadas com Opus (até 14/12). Piora
-nesses números volta o `model:` para `claude-opus-5-5`. A avaliação no fim
-da janela é a #15663.
+**Modelo adotado (#15242, decisão do editor de 22/12/2026, #15663).** O
+implementador roda `claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`),
+adotado em 22/12/2026 depois de 1 semana de teste (15 a 22/12), nos moldes do
+`dev-fixer` (#14969, adotado em 14/12/2026); o `dev-revisor` segue o mesmo par
+(#15243). Motivo: quota semanal da assinatura, e o implementador é o papel que
+mais consome tokens por unidade. Medido na janela: 1º CI vermelho acima de 150
+linhas em 11% (Opus) contra 21% (Sonnet), p=0,11; a remedição é em 2 semanas,
+na issue de remedição. Piora nos números por unidade (PR aberta sem precisar de
+fixer, findings de self-review, CI vermelho, `draft-ci-vermelho`) volta o
+`model:` para `claude-opus-5-5`.
 
 ## Push de PR existente (#11372)
 

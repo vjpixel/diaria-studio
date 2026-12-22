@@ -41,7 +41,7 @@ das regras).
 agent dedicado, o effort seria herdado do turno do coordenador.
 
 **Modelo adotado (#14969, decisão do editor de 14/12/2026).** Só o fixer roda em
-`claude-sonnet-5-5`/`medium`; implementador e revisor entram no mesmo par em teste desde 15/12/2026 (#15242, #15243). O replay
+`claude-sonnet-5-5`/`medium`; implementador e revisor adotaram o mesmo par em 22/12/2026 (#15242, #15243, #15663). O replay
 de 07/12 mostrou que o Sonnet aplica o finding mecânico igual ao Opus, mas pula
 o de julgamento ("decisão do coordenador"). A semana de teste (07 a 14/12) fechou
 com "P2 pulados: 0" nas rodadas 261207b, 261208 e 261210 (relatórios do overnight),
