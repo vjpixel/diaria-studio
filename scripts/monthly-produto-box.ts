@@ -34,6 +34,7 @@
  *   2  argumento inválido
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -202,6 +203,81 @@ export function readProdutoBoxLiveWarning(cycle: string, onIsoDate: string, deps
     );
   } catch (e) {
     return `box de produto da mensal ${cycle}: registro _internal/${PRODUTO_BOX_RECORD} ou platform.config.json ilegível (${(e as Error).message}); conferir a validade do box antes do envio`;
+  }
+}
+
+export interface RefreshProdutoBoxDeps extends ProdutoBoxLiveWarningDeps {
+  /** Raiz dos snippets; default `{rootDir}/data/snippets`. */
+  snippetsRoot?: string;
+  /** Re-renderiza `cloudflare-preview.html` do ciclo. `ok: false` = a troca
+   * foi gravada no draft mas o HTML não foi regerado. */
+  renderPreview?: (cycle: string) => { ok: boolean; detail: string };
+}
+
+export interface RefreshProdutoBoxResult {
+  /** `fresh`: nada a trocar; `refreshed`: box trocado e HTML re-renderizado;
+   * `failed`: precisava trocar e não deu (aviso com destaque);
+   * `no-current`: vencido/trocado mas sem snippet vigente na agenda (aviso). */
+  status: "fresh" | "refreshed" | "failed" | "no-current";
+  /** Linha pronta para o relatório; `null` quando `fresh`. */
+  message: string | null;
+}
+
+/** Render real: `monthly-preview-cloudflare.ts --cycle` como processo filho. */
+export function realRenderPreview(rootDir: string): (cycle: string) => { ok: boolean; detail: string } {
+  return (cycle) => {
+    const abs = join(rootDir, "scripts", "monthly-preview-cloudflare.ts");
+    const r = spawnSync(process.execPath, ["--import", "tsx", abs, "--cycle", cycle], { cwd: rootDir, encoding: "utf8" });
+    if (r.error || r.status === null) return { ok: false, detail: `falha de spawn: ${r.error?.message ?? "status null"}` };
+    if (r.status !== 0) return { ok: false, detail: `exit ${r.status}: ${(r.stderr ?? "").trim().split("\n").slice(-3).join(" | ")}` };
+    return { ok: true, detail: "ok" };
+  };
+}
+
+/**
+ * #16109: antes de um envio da Clarice, troca sozinho o box de produto que
+ * ficou congelado no draft. "Desatualizado" = o snippet do registro
+ * (`_internal/produto-box.json`) difere do que a agenda de
+ * `monthly_produto_box` aponta em `onIsoDate`. Nesse caso roda `runProdutoBox`
+ * com `force` e re-renderiza o preview. Box vencido cuja agenda não tem outro
+ * snippet vigente NÃO é troca possível: vira aviso (`no-current`), nunca erro.
+ * Nunca lança: qualquer falha vira `failed`, para o chamador destacar o aviso.
+ */
+export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
+  const live = readProdutoBoxLiveWarning(cycle, onIsoDate, deps);
+  if (live === null) return { status: "fresh", message: null };
+  try {
+    const dir = deps.monthlyDir ?? join(deps.rootDir, "data", "monthly", cycle);
+    const recordPath = join(dir, "_internal", PRODUTO_BOX_RECORD);
+    const rec = JSON.parse(readFileSync(recordPath, "utf8")) as Partial<ProdutoBoxRecord>;
+    const config = deps.config ?? JSON.parse(readFileSync(join(deps.rootDir, "platform.config.json"), "utf8"));
+    const wanted = resolveProdutoBoxSnippetName(config, onIsoDate);
+    const recordSnippet = typeof rec.snippet === "string" ? rec.snippet : null;
+    if (!wanted || wanted === recordSnippet) {
+      // Vence hoje ou venceu sem outro snippet na agenda: nada a trocar.
+      return { status: "no-current", message: `${live} (sem snippet vigente diferente na agenda; nada trocado)` };
+    }
+    const lines: string[] = [];
+    const code = runProdutoBox({
+      cycle,
+      monthlyDir: dir,
+      config,
+      snippetsRoot: deps.snippetsRoot ?? join(deps.rootDir, "data", "snippets"),
+      dryRun: false,
+      force: true,
+      todayIso: onIsoDate,
+      log: (m) => lines.push(m),
+    });
+    if (code !== 0) {
+      return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${lines.slice(-2).join(" | ")}); o envio segue com ${recordSnippet ?? "o box antigo"}. ${live}` };
+    }
+    const render = (deps.renderPreview ?? realRenderPreview(deps.rootDir))(cycle);
+    if (!render.ok) {
+      return { status: "failed", message: `ATENCAO: box de produto ${cycle} trocado no draft (${recordSnippet} para ${wanted}), mas o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo. Rodar monthly-preview-cloudflare.ts --cycle ${cycle}.` };
+    }
+    return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).` };
+  } catch (e) {
+    return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${(e as Error).message}). ${live}` };
   }
 }
 
