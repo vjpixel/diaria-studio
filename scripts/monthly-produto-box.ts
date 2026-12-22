@@ -35,7 +35,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getArg, hasFlag, isMainModule } from "./lib/cli-args.ts";
@@ -54,6 +54,7 @@ import {
   resolveProdutoBoxUtmSource,
   type ProdutoBoxInsertAction,
 } from "./lib/mensal/monthly-produto-box.ts";
+import { PREVIEW_HTML_FILE, PREVIEW_PUBLIC_IMAGES_FILE } from "./lib/mensal/monthly-preview-strict.ts"; // #16161
 import { BRT_TIMEZONE, datePartsInTz } from "./lib/next-edition-date.ts";
 import type { SnippetExpiry } from "./lib/shared/snippet-header.ts";
 
@@ -209,9 +210,45 @@ export function readProdutoBoxLiveWarning(cycle: string, onIsoDate: string, deps
 export interface RefreshProdutoBoxDeps extends ProdutoBoxLiveWarningDeps {
   /** Raiz dos snippets; default `{rootDir}/data/snippets`. */
   snippetsRoot?: string;
-  /** Re-renderiza `cloudflare-preview.html` do ciclo. `ok: false` = a troca
-   * foi gravada no draft mas o HTML não foi regerado. */
-  renderPreview?: (cycle: string) => { ok: boolean; detail: string };
+  /** Re-renderiza `cloudflare-preview.html` do ciclo. `ok: false` = o HTML não
+   * foi regerado; a troca é desfeita (draft, registro e HTML, #16161).
+   * `warnings` (render ok) entram na mensagem do relatório. */
+  renderPreview?: (cycle: string) => RenderPreviewResult;
+}
+
+export interface RenderPreviewResult {
+  ok: boolean;
+  detail: string;
+  /** #16161: avisos do preview que não reprovam; aparecem no relatório. */
+  warnings?: string[];
+}
+
+interface FileSnapshot {
+  path: string;
+  /** `null` = o arquivo não existia. */
+  bytes: Buffer | null;
+}
+
+/** #16161: bytes dos arquivos que a troca pode tocar, para desfazer na falha. */
+function snapshotFiles(paths: string[]): FileSnapshot[] {
+  return paths.map((path) => ({ path, bytes: existsSync(path) ? readFileSync(path) : null }));
+}
+
+/** Devolve os arquivos ao estado do snapshot; devolve os erros (nunca lança). */
+function restoreFiles(snaps: FileSnapshot[]): string[] {
+  const errors: string[] = [];
+  for (const { path, bytes } of snaps) {
+    try {
+      const now = existsSync(path) ? readFileSync(path) : null;
+      if (now === null && bytes === null) continue;
+      if (now !== null && bytes !== null && now.equals(bytes)) continue; // nada a desfazer
+      if (bytes === null) rmSync(path, { force: true });
+      else writeFileSync(path, bytes);
+    } catch (e) {
+      errors.push(`${path}: ${(e as Error).message}`);
+    }
+  }
+  return errors;
 }
 
 export interface RefreshProdutoBoxResult {
@@ -223,15 +260,29 @@ export interface RefreshProdutoBoxResult {
   message: string | null;
 }
 
-/** Render real: `monthly-preview-cloudflare.ts --cycle` como processo filho. */
-export function realRenderPreview(rootDir: string): (cycle: string) => { ok: boolean; detail: string } {
+/**
+ * Render real: `monthly-preview-cloudflare.ts --cycle --require-images` como
+ * processo filho (#16161: modo estrito, a troca automática vai para a base sem
+ * revisão humana). Imagem esperada que não subiu faz o filho sair 1 sem gravar.
+ */
+export function realRenderPreview(rootDir: string): (cycle: string) => RenderPreviewResult {
   return (cycle) => {
     const abs = join(rootDir, "scripts", "monthly-preview-cloudflare.ts");
-    const r = spawnSync(process.execPath, ["--import", "tsx", abs, "--cycle", cycle], { cwd: rootDir, encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["--import", "tsx", abs, "--cycle", cycle, "--require-images"], { cwd: rootDir, encoding: "utf8" });
     if (r.error || r.status === null) return { ok: false, detail: `falha de spawn: ${r.error?.message ?? "status null"}` };
     if (r.status !== 0) return { ok: false, detail: `exit ${r.status}: ${(r.stderr ?? "").trim().split("\n").slice(-3).join(" | ")}` };
-    return { ok: true, detail: "ok" };
+    return { ok: true, detail: "ok", warnings: parsePreviewWarnings(r.stdout ?? "") };
   };
+}
+
+/** Avisos do JSON de stdout do preview; ilegível = nenhum (o render já passou). */
+export function parsePreviewWarnings(stdout: string): string[] {
+  try {
+    const j = JSON.parse(stdout) as { warnings?: unknown };
+    return Array.isArray(j.warnings) ? j.warnings.filter((w): w is string => typeof w === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -242,10 +293,13 @@ export function realRenderPreview(rootDir: string): (cycle: string) => { ok: boo
  * com `force` e re-renderiza o preview. Box vencido cuja agenda não tem outro
  * snippet vigente NÃO é troca possível: vira aviso (`no-current`), nunca erro.
  * Nunca lança: qualquer falha vira `failed`, para o chamador destacar o aviso.
+ * #16161: o render é estrito (imagem esperada que não subiu reprova) e a falha
+ * em qualquer ponto desfaz a troca por inteiro (registro, draft e HTML).
  */
 export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
   const live = readProdutoBoxLiveWarning(cycle, onIsoDate, deps);
   if (live === null) return { status: "fresh", message: null };
+  let snap: FileSnapshot[] | null = null; // #16161: preenchido antes de gravar qualquer coisa
   try {
     const dir = deps.monthlyDir ?? join(deps.rootDir, "data", "monthly", cycle);
     const recordPath = join(dir, "_internal", PRODUTO_BOX_RECORD);
@@ -274,7 +328,23 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
       return { status: "no-current", message: `${live} (a agenda aponta ${wanted}, que também venceu em ${target.expires}; nada trocado)` };
     }
     const lines: string[] = [];
-    const recordBefore = readFileSync(recordPath, "utf8");
+    // #16161: snapshot de tudo que a troca grava. Falha em qualquer ponto (exit
+    // ≠ 0, escrita do draft que lança, prova pelo draft, render) devolve registro,
+    // draft e HTML ao estado anterior: o envio segue com o HTML antigo e o
+    // próximo envio vê o box como desatualizado e tenta a troca inteira de novo.
+    snap = snapshotFiles([
+      recordPath,
+      join(dir, "draft.md"),
+      join(dir, "_internal", PREVIEW_HTML_FILE),
+      join(dir, "_internal", PREVIEW_PUBLIC_IMAGES_FILE),
+    ]);
+    const rollback = (): string => {
+      const errs = restoreFiles(snap ?? []);
+      snap = null;
+      return errs.length
+        ? ` ATENCAO: o restauro de ${errs.length} arquivo(s) FALHOU (${errs.join("; ")}); conferir draft.md, _internal/${PRODUTO_BOX_RECORD} e _internal/${PREVIEW_HTML_FILE} de ${cycle} antes do envio.`
+        : " Draft, registro e HTML voltaram ao estado anterior; o proximo envio tenta de novo.";
+    };
     const code = runProdutoBox({
       cycle,
       monthlyDir: dir,
@@ -286,7 +356,8 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
       log: (m) => lines.push(m),
     });
     if (code !== 0) {
-      return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${lines.slice(-2).join(" | ")}); o envio segue com ${recordSnippet ?? "o box antigo"}. ${live}` };
+      const back = rollback();
+      return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${lines.slice(-2).join(" | ")}); o envio segue com ${recordSnippet ?? "o box antigo"}.${back} ${live}` };
     }
     // Prova pelo conteúdo do draft (exit 0 também sai com draft ausente ou sem slot).
     const draftNow = existsSync(join(dir, "draft.md")) ? readFileSync(join(dir, "draft.md"), "utf8").replace(/\r\n/g, "\n") : null;
@@ -294,18 +365,29 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
     const hasNew = !!draftNow && !!target && draftNow.includes(target.body);
     const hasOld = !!draftNow && !!oldBody && draftNow.includes(oldBody);
     if (!hasNew || hasOld) {
-      writeFileSync(recordPath, recordBefore, "utf8");
-      return { status: "failed", message: `ATENCAO: box de produto ${cycle} NAO foi trocado no draft (${draftNow === null ? "draft.md ausente" : !hasNew ? "box novo nao encontrado no draft" : "box antigo ainda no draft"}; ${lines.slice(-1).join("")}); o envio segue com ${recordSnippet ?? "o box antigo"}. ${live}` };
+      const back = rollback();
+      return { status: "failed", message: `ATENCAO: box de produto ${cycle} NAO foi trocado no draft (${draftNow === null ? "draft.md ausente" : !hasNew ? "box novo nao encontrado no draft" : "box antigo ainda no draft"}; ${lines.slice(-1).join("")}); o envio segue com ${recordSnippet ?? "o box antigo"}.${back} ${live}` };
     }
     const render = (deps.renderPreview ?? realRenderPreview(deps.rootDir))(cycle);
     if (!render.ok) {
-      // Devolve o registro antigo: o próximo envio ainda enxerga o box como desatualizado e tenta de novo.
-      writeFileSync(recordPath, recordBefore, "utf8");
-      return { status: "failed", message: `ATENCAO: box de produto ${cycle} trocado no draft (${recordSnippet} para ${wanted}), mas o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo. Rodar monthly-preview-cloudflare.ts --cycle ${cycle}.` };
+      const back = rollback();
+      return { status: "failed", message: `ATENCAO: troca do box de produto ${cycle} (${recordSnippet} para ${wanted}) DESFEITA: o HTML NAO foi re-renderizado (${render.detail}); o envio sai com o HTML antigo e o box antigo.${back} Para trocar na mao: monthly-produto-box.ts --cycle ${cycle} --force e monthly-preview-cloudflare.ts --cycle ${cycle}.` };
     }
-    return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).` };
+    snap = null;
+    const extra = render.warnings?.length ? ` Avisos do preview: ${render.warnings.join(" | ")}.` : "";
+    return { status: "refreshed", message: `box de produto ${cycle} trocado sozinho antes do envio: ${recordSnippet ?? "(sem registro)"} para ${wanted}; HTML re-renderizado (#16109).${extra}` };
   } catch (e) {
-    return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${(e as Error).message}). ${live}` };
+    // #16161: o que já foi gravado volta; nunca lança para o envio.
+    let back = "";
+    try {
+      const errs = restoreFiles(snap ?? []);
+      back = errs.length
+        ? ` ATENCAO: o restauro de ${errs.length} arquivo(s) FALHOU (${errs.join("; ")}); conferir draft.md, _internal/${PRODUTO_BOX_RECORD} e _internal/${PREVIEW_HTML_FILE} de ${cycle} antes do envio.`
+        : snap ? " Draft, registro e HTML voltaram ao estado anterior; o proximo envio tenta de novo." : "";
+    } catch {
+      back = " ATENCAO: o restauro falhou.";
+    }
+    return { status: "failed", message: `ATENCAO: troca automatica do box de produto ${cycle} FALHOU (${(e as Error).message}); o envio segue com o HTML antigo.${back} ${live}` };
   }
 }
 

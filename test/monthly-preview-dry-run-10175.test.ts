@@ -59,10 +59,10 @@ describe("monthly-preview-cloudflare --dry-run não sobrescreve o HTML de envio 
     assert.equal(existsSync(join(internal, "public-images.json")), false);
   });
 
-  it("main() grava só via writePreviewOutputs (sem writeFileSync direto nos caminhos reais)", () => {
+  it("runMonthlyPreview (miolo do main) grava só via writePreviewOutputs (sem writeFileSync direto nos caminhos reais)", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(resolve(here, "../scripts/monthly-preview-cloudflare.ts"), "utf8");
-    const mainBody = src.slice(src.indexOf("async function main()"));
+    const mainBody = src.slice(src.indexOf("export async function runMonthlyPreview("));
     assert.match(mainBody, /writePreviewOutputs\(internalDir, html, publicImages, dryRun\)/);
     assert.doesNotMatch(mainBody, /writeFileSync\(/);
   });
