@@ -204,7 +204,7 @@ export function loadParaEncerrarConfig(): ParaEncerrarConfig {
  * (opcional) — override de teste, ver `loadDivulgacaoSnippet`.
  */
 /**
- * #10783: `image_generator` de `platform.config.json` (default "gemini", mesmo
+ * #10783: `image_generator` de `platform.config.json` (default "codex", mesmo
  * default de `image-generate.ts`). Config ilegível → `null`, que
  * `applyImageToolToCredits` trata como o genérico "IA" — nunca nomeia uma
  * ferramenta que pode não ter gerado as imagens.

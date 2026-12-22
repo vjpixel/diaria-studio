@@ -246,7 +246,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
     kind: "api",
     envVars: ["GEMINI_API_KEY"],
     probe: "env-only",
-    note: "Gerador padrão de imagens desde #15090 (Codex de fallback, gemini.fallback), tradução do É IA? e embeddings.",
+    note: "Texto: tradução do É IA? e embeddings. Imagem só em uso manual pago (--allow-paid-api, #16277).",
   },
   {
     id: "instagram",
@@ -271,7 +271,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
     kind: "api",
     envVars: ["OPENAI_API_KEY"],
     probe: "env-only",
-    note: "Fallback de geração de imagem — só necessário se platform.config.json > image_generator = 'openai'.",
+    note: "Monitor de citação GEO; imagem por API paga só em uso manual (openai-image.js --allow-paid-api, #16277).",
   },
   {
     id: "stripe",

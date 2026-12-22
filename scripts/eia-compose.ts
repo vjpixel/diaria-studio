@@ -64,16 +64,13 @@ import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
 import { redactSecrets } from "./lib/redact-secrets.ts";
-import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
+import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, noPaidFallbackMessage, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageGeneratorName } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
-// Domínio real de platform.config.json > image_generator QUE ESTE ARQUIVO
-// sabe dispatchar (ver resolveImageScriptName, #4625) — não é o
-// schema completo (scripts/lib/schemas/platform-config.ts também aceita
-// "openai", que este arquivo trata como gemini por fallback silencioso,
-// pré-existente, fora do escopo do #4620). Padrão desde #15090: "gemini", com
-// `gemini.fallback` = codex (IMAGE_FALLBACK_SCRIPTS) quando o Gemini falha.
-type ImageGenerator = "antigravity" | "gemini" | "comfyui" | "cloudflare" | "codex";
+// Geradores de `platform.config.json > image_generator` que este arquivo
+// dispatcha (ver resolveImageScriptName, #4625): os mesmos aceitos pelo schema,
+// só assinatura ou local (#16277).
+type ImageGenerator = ImageGeneratorName;
 
 export interface WikimediaImage {
   title?: string;
@@ -1134,13 +1131,11 @@ export function buildCreditLine(
 }
 
 /**
- * #16032: backend efetivo de um gerador configurado. `"openai"` (e qualquer
- * valor fora do domínio) cai no gemini-image.js, igual a `resolveImageScriptName`.
+ * #16032: backend efetivo de um gerador configurado. Valor fora do domínio cai
+ * no Codex, igual a `resolveImageScriptName` (#16277: nunca numa API paga).
  */
-export function effectiveImageBackend(imageGenerator: string): string {
-  return ["comfyui", "cloudflare", "antigravity", "codex"].includes(imageGenerator)
-    ? imageGenerator
-    : "gemini";
+export function effectiveImageBackend(imageGenerator: string): ImageGeneratorName {
+  return imageGenerator === "comfyui" || imageGenerator === "antigravity" ? imageGenerator : "codex";
 }
 
 /**
@@ -1159,55 +1154,30 @@ export function resolveAiImageProvenance(
 
 /**
  * #4625 (achado 3 do fleet review do #4623): único ponto de decisão "qual
- * script de backend de imagem esta config dispatcha" — usado tanto pelo
- * dispatch real em `main()` quanto pelo gate "precisa de EN?" de
- * `resolveSdPromptDescription` abaixo. Antes os dois decidiam
- * independentemente (`imageGenerator === "gemini"` vs.
- * `... ? comfyui : ... ? cloudflare : gemini`) — um valor de config
- * typo'd/futuro (ex: `"Gemini"`, `"openai"`) fazia as duas decisões poderem
- * divergir silenciosamente. Com um helper único, elas NUNCA divergem por
- * construção — `"openai"` (aceito pelo schema Zod mais amplo de
- * `platform-config.ts`, mas fora do domínio que este arquivo sabe dispatchar,
- * ver comentário do `type ImageGenerator` acima) cai no mesmo fallback
- * gemini-image.js que qualquer valor desconhecido, em ambos os call sites.
+ * script de backend de imagem esta config dispatcha", usado tanto pelo dispatch
+ * real em `main()` quanto pelo fallback. #16277: valor inesperado cai no Codex
+ * (assinatura), nunca numa API paga.
  */
 export function resolveImageScriptName(imageGenerator: ImageGenerator): string {
-  if (imageGenerator === "comfyui") return "scripts/comfyui-run.js";
-  if (imageGenerator === "cloudflare") return "scripts/cloudflare-image.js";
-  if (imageGenerator === "antigravity") return "scripts/antigravity-image.js";
-  if (imageGenerator === "codex") return "scripts/codex-image.js"; // #9088
-  return "scripts/gemini-image.js";
+  return `scripts/${IMAGE_FALLBACK_SCRIPTS[effectiveImageBackend(imageGenerator)]}`;
 }
 
 /**
- * #4620: decide qual texto alimenta `buildSdPrompt()` — `image.description.text`
- * (pt-BR nativo desde #4618) é seguro pro Gemini (`gemini-image.js`, multilíngue),
- * mas degradaria silenciosamente a fidelidade de `comfyui-run.js` (o texto vai
- * direto pro `CLIPTextEncode`) ou `cloudflare-image.js` (vira o campo `prompt`
- * da API SDXL/FLUX da Workers AI) — os dois modelos treinados majoritariamente
- * em EN. Só paga o custo de uma 2ª chamada à Wikimedia (mesma data, locale
- * `en`) quando genuinamente precisa: backend != gemini-image.js (via
- * `resolveImageScriptName`, #4625 — não mais um `!== "gemini"` solto que
- * podia divergir do dispatch real) E a description já veio nativa em pt
- * (`isPtDescription`). Fail-soft — se a chamada EN falhar ou vier sem
- * `description.text`, cai de volta pro texto existente (nunca bloqueia a
- * composição da edição por causa disto), mas registra em stderr (debug
- * local) e no run-log (`logEvent`, #612 — `/diaria-log {edition}` torna isso
- * auditável mesmo rodando desatendido em background — ver docstring de
- * `main()` no topo do arquivo sobre o dispatch via Bash).
+ * #4620: decide qual texto alimenta `buildSdPrompt()`. `image.description.text`
+ * (pt-BR nativo desde #4618) serve ao Codex e ao `agy`, multilíngues, mas
+ * degradaria a fidelidade de `comfyui-run.js` (o texto vai direto pro
+ * `CLIPTextEncode`, modelo treinado majoritariamente em EN). Só paga o custo de
+ * uma 2ª chamada à Wikimedia (mesma data, locale `en`) quando o backend precisa
+ * de EN (`backendNeedsEnglishPrompt`) E a description veio nativa em pt
+ * (`isPtDescription`). Fail-soft: se a chamada EN falhar ou vier sem texto, cai
+ * no texto existente e registra em stderr e no run-log (`logEvent`, #612).
  *
- * #4625 (achado 1): o retorno inclui `locale` — sinal de qual idioma
- * efetivamente alimentou o prompt SD, pra `main()` poder propagar no
- * contrato JSON final (`sd_prompt_locale`) que o orchestrator lê. `"pt"` =
- * gemini (multilíngue, pt é aceitável) OU fonte já não-pt tratada como en;
- * `"en"` = backend não-gemini que buscou/já tinha EN com sucesso (caminho
- * saudável); `"pt_fallback"` = backend não-gemini SEM EN disponível — prompt
- * seguiu em pt-BR pro backend treinado majoritariamente em EN, a degradação
- * que este mecanismo existe pra minimizar e que precisa ficar visível pro
- * editor, não só auditável no run-log.
+ * #4625 (achado 1): o retorno inclui `locale`, propagado no JSON final
+ * (`sd_prompt_locale`): `"pt"` = backend multilíngue; `"en"` = fonte EN;
+ * `"pt_fallback"` = backend que precisa de EN ficou sem ele.
  */
 export async function resolveSdPromptDescription(
-  imageGenerator: ImageGenerator,
+  imageGenerator: string,
   image: Pick<WikimediaImage, "description" | "structured">,
   imageDate: string,
   edition: string,
@@ -1216,7 +1186,7 @@ export async function resolveSdPromptDescription(
 ): Promise<{ text: string; locale: "pt" | "en" | "pt_fallback" }> {
   const fallbackText = resolveDescriptionText(image) ?? "";
   const sourceIsPt = isPtDescription(image);
-  const needsEn = resolveImageScriptName(imageGenerator) !== "scripts/gemini-image.js" && imageGenerator !== "codex" && imageGenerator !== "antigravity" && sourceIsPt; // codex (ChatGPT) é multilíngue, #9088
+  const needsEn = backendNeedsEnglishPrompt(imageGenerator) && sourceIsPt;
   if (!needsEn) {
     return { text: fallbackText, locale: sourceIsPt ? "pt" : "en" };
   }
@@ -1234,8 +1204,8 @@ export async function resolveSdPromptDescription(
     return { text: enText, locale: "en" };
   }
   const message = fetchError
-    ? `image_generator="${imageGenerator}" (!= gemini) e description é pt, mas o fetch EN de fallback FALHOU (${fetchError}) — prompt SD seguirá em pt-BR (#4620), pode degradar fidelidade do backend Stable Diffusion.`
-    : `image_generator="${imageGenerator}" (!= gemini) e description é pt, mas o fetch EN de fallback veio SEM texto de descrição (nem description.text nem structured.captions; sem erro — provavelmente não há POTD nessa data no locale en) — prompt SD seguirá em pt-BR (#4620), pode degradar fidelidade do backend Stable Diffusion.`;
+    ? `image_generator="${imageGenerator}" (precisa de EN) e description é pt, mas o fetch EN de fallback FALHOU (${fetchError}) — prompt SD seguirá em pt-BR (#4620), pode degradar fidelidade do backend Stable Diffusion.`
+    : `image_generator="${imageGenerator}" (precisa de EN) e description é pt, mas o fetch EN de fallback veio SEM texto de descrição (nem description.text nem structured.captions; sem erro — provavelmente não há POTD nessa data no locale en) — prompt SD seguirá em pt-BR (#4620), pode degradar fidelidade do backend Stable Diffusion.`;
   process.stderr.write(`[eia-compose] warn: ${message}\n`);
   logEvent({ edition, stage: 3, agent: "eia-compose", level: "warn", message, details: { imageDate, imageGenerator, fetchError } }, rootDir);
   return { text: fallbackText, locale: "pt_fallback" };
@@ -1469,8 +1439,8 @@ function runNode(cmd: string, args: string[]): void {
     let hint = tail ? ` — ${tail}` : "";
     if (!tail && (status === 1 || status === 2)) {
       hint =
-        " — possíveis causas: GEMINI_API_KEY/CLOUDFLARE_WORKERS_TOKEN ausente, " +
-        "arquivo de prompt sd não existe, ou API retornou erro.";
+        " — possíveis causas: gerador de imagem sem login (Codex/agy) ou " +
+        "arquivo de prompt sd não existe.";
     }
     throw new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
@@ -1658,19 +1628,15 @@ async function main(): Promise<number | void> {
   // 5. Build SD prompt + 6. Backend de imagem → escreve no slot oposto à foto real.
   // Dispatch via platform.config.json > image_generator (#329) — mesmo pattern de
   // scripts/image-generate.ts. Antes hardcodava gemini-image.js, o que fazia
-  // eai falhar quando Gemini estava unavailable mesmo com cloudflare/comfyui ativos.
+  // o É IA? falhar mesmo com outro backend ativo.
   //
   // #4620: qual texto vira o prompt positivo (pt nativo vs. refetch EN) é
   // decidido por `resolveSdPromptDescription` — ver docstring lá (fecha o
   // risco documentado no #4618/PR #4619 de prompt pt-BR vazando pra
   // comfyui/cloudflare).
   //
-  // #4625 item 4: valida o shape via `parsePlatformConfig` (schema Zod já
-  // existente) em vez de um cast cru — mesmo padrão pré-existente corrigido
-  // em `scripts/image-generate.ts`. `image_generator` do schema aceita
-  // também `"openai"`, fora do domínio que este arquivo sabe dispatchar
-  // (ver comentário do `type ImageGenerator` no topo) — cai no fallback
-  // gemini-image.js via `resolveImageScriptName`, comportamento inalterado.
+  // #4625 item 4: valida o shape via `parsePlatformConfig` (schema Zod), que
+  // também recusa gerador pago (#16277).
   const platformCfg = parsePlatformConfig(
     JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")),
   );
@@ -1678,7 +1644,7 @@ async function main(): Promise<number | void> {
   const imageGenerator = resolveImageGenerator(platformCfg, "eia") as ImageGenerator;
   // #4625 item 1: `sdPromptLocale` viaja no contrato JSON final (abaixo) pro
   // orchestrator saber quando o prompt SD degradou pra pt-BR num backend
-  // não-gemini — antes só auditável no run-log (logEvent dentro de
+  // que precisa de EN — antes só auditável no run-log (logEvent dentro de
   // resolveSdPromptDescription), não visível no caminho que
   // orchestrator-stage-3.md de fato lê.
   const { text: sdDescriptionText, locale: sdPromptLocale } = await resolveSdPromptDescription(
@@ -1702,7 +1668,7 @@ async function main(): Promise<number | void> {
   process.stderr.write(`[eia-compose] info: prompt de imagem do É IA? — fonte do texto: ${sdPromptSource}\n`);
   const sdPrompt = buildSdPrompt(primaryChoice.text);
   // #16032: backend/prompt que de fato geraram a imagem (o fallback sobrescreve).
-  let usedBackend = effectiveImageBackend(imageGenerator);
+  let usedBackend: string = effectiveImageBackend(imageGenerator);
   let usedSdPromptPositive = sdPrompt.positive;
   const sdPromptPath = resolve(internalDir, "01-eia-sd-prompt.json");
   writeFileSync(sdPromptPath, JSON.stringify(sdPrompt, null, 2));
@@ -1711,8 +1677,8 @@ async function main(): Promise<number | void> {
   // resolveSdPromptDescription usa — nunca mais pode divergir por construção.
   const imageScriptName = resolveImageScriptName(imageGenerator);
   // #9088/#15090/#16125: fallback do gerador do uso quando ele falha (Codex com
-  // login expirado, Gemini fora do ar ou sem cota, `agy` ausente, deslogado ou
-  // sem imagem válida). Falha dos dois segue sendo erro. O backend que de fato
+  // login expirado, `agy` ausente, deslogado ou sem imagem válida). Falha dos
+  // dois segue sendo erro, sem API paga (#16277). O backend que de fato
   // gerou vai para o 01-eia-meta.json (#16032).
   const outcome = await runWithImageFallback({
     generator: effectiveImageBackend(imageGenerator),
@@ -1746,6 +1712,9 @@ async function main(): Promise<number | void> {
       }
       runNode(fbScript, [sdPromptPath, iaPath, "diaria_eia_"]);
     },
+  }).catch((e: unknown) => {
+    console.error(`eia-compose: ${noPaidFallbackMessage(effectiveImageBackend(imageGenerator), resolveImageFallbackForUse(platformCfg, "eia"))}`);
+    throw e;
   });
   usedBackend = outcome.backend; // #16032: só depois do gerador (ou do fallback) ter gerado de fato
 

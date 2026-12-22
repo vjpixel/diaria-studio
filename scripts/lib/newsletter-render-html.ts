@@ -657,7 +657,7 @@ export function imageGeneratorCredit(effectiveGenerator?: string): string {
   return imageCreditCaption(effectiveGenerator ?? configuredImageGenerator());
 }
 
-/** `image_generator` de `platform.config.json` (default "gemini"); `null` se o
+/** `image_generator` de `platform.config.json` (default "codex"); `null` se o
  *  config estiver ilegível (o caller cai no genérico "IA"). */
 export function configuredImageGenerator(): string | null {
   try {

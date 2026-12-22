@@ -2117,20 +2117,14 @@ describe("resolveImageScriptName (#4625 item 3 — helper único compartilhado)"
     assert.equal(resolveImageScriptName("comfyui"), "scripts/comfyui-run.js");
   });
 
-  it("cloudflare → scripts/cloudflare-image.js", () => {
-    assert.equal(resolveImageScriptName("cloudflare"), "scripts/cloudflare-image.js");
+  it("codex e antigravity → o script da assinatura", () => {
+    assert.equal(resolveImageScriptName("codex"), "scripts/codex-image.js");
+    assert.equal(resolveImageScriptName("antigravity"), "scripts/antigravity-image.js");
   });
 
-  it("gemini → scripts/gemini-image.js", () => {
-    assert.equal(resolveImageScriptName("gemini"), "scripts/gemini-image.js");
-  });
-
-  it("valor desconhecido (typo/futuro, ex: openai) cai no mesmo fallback gemini que o dispatch real usaria", () => {
-    // #4625: garante que o gate de resolveSdPromptDescription e o dispatch de
-    // main() NUNCA divergem — os dois chamam este mesmo helper.
-    assert.equal(
-      resolveImageScriptName("openai" as unknown as Parameters<typeof resolveImageScriptName>[0]),
-      "scripts/gemini-image.js",
-    );
+  it("REGRESSÃO #16277: gerador pago ou desconhecido nunca despacha script de API paga", () => {
+    for (const g of ["gemini", "openai", "cloudflare"]) {
+      assert.equal(resolveImageScriptName(g as never), "scripts/codex-image.js");
+    }
   });
 });
