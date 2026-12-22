@@ -47,7 +47,9 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { computeMonthlySendAt, cycleSendYearMonth, resolveMonthlySendSchedule } from "./lib/mensal/monthly-send-schedule.ts";
 import {
   editionsFromRawDestaques,
   findDraftIntentionalErrorLeaks,
@@ -65,6 +67,8 @@ import { findSubjectMonthYear, MONTHLY_SUBJECT_MAX_CHARS } from "./lib/mensal/mo
 import { isMainModule } from "./lib/cli-args.ts";
 import { produtoBoxLinkProblems, PRODUTO_BOX_RECORD } from "./lib/mensal/monthly-produto-box.ts"; // #14703
 import { RESIDUO_BEEHIIV_RE, CREDITO_BREVO_MENSAL } from "./lib/shared/sending-platform-credit.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const LIMITS: Record<string, number> = { D1: 1500, D2: 1200, D3: 1200 };
 
@@ -369,6 +373,49 @@ export function checkImageRenderProbe(draft: string, yymm: string): ImageRenderP
   return { ok: imgCount >= 3, imgCount };
 }
 
+// ─── Data dentro de box de divulgação (#16290) ─────────────────────────────
+
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const BOX_LABEL_RE = /^(CLARICE\s+—\s+)?(DIVULGA[ÇC][ÃA]O|CADASTRO|LIVROS?)\b/i;
+const BOX_DATE_RE = new RegExp(
+  `(?<![\\d/])(\\d{1,2})(?:/(\\d{1,2})(?:/(\\d{4}))?(?![\\d/])|[ºo]? de (${MESES.join("|")})(?: de (\\d{4}))?)`,
+  "gi",
+);
+
+/** Circulação do ciclo: do 1º dia do mês de envio até a véspera do envio seguinte. */
+export function cycleCirculationWindow(cycle: string, schedule: unknown): { from: string; to: string } {
+  const rule = resolveMonthlySendSchedule(schedule as Parameters<typeof resolveMonthlySendSchedule>[0]);
+  const { year, month } = cycleSendYearMonth(cycle);
+  const yymm = (y: number, m: number): string => `${String(y % 100).padStart(2, "0")}${String(m).padStart(2, "0")}`;
+  const nextContent = yymm(year, month);
+  const nextSendMonth = String((month % 12) + 1).padStart(2, "0");
+  const next = computeMonthlySendAt(`${nextContent}-${nextSendMonth}`, rule).iso.slice(0, 10);
+  return { from: `${year}-${String(month).padStart(2, "0")}-01`, to: next };
+}
+
+/**
+ * #16290: datas citadas em box de divulgação que caem enquanto o ciclo ainda
+ * circula (`novos` e rampa seguem saindo com o mesmo HTML). Advisory.
+ */
+export function findBoxDatesInCirculation(draft: string, window: { from: string; to: string }): string[] {
+  const out: string[] = [];
+  for (const section of splitByLabels(draft.replace(/\r\n/g, "\n"))) {
+    const label = normalizeLabel(section.split("\n")[0] ?? "");
+    if (!BOX_LABEL_RE.test(label)) continue;
+    const text = section.replace(/\]\([^)]*\)/g, "]").replace(/\b24\/7\b/g, "");
+    for (const m of text.matchAll(BOX_DATE_RE)) {
+      const day = Number(m[1]);
+      const month = m[2] ? Number(m[2]) : MESES.indexOf(m[4].toLowerCase()) + 1;
+      if (day < 1 || day > 31 || month < 1 || month > 12) continue;
+      const rest = `-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const explicit = m[3] ?? m[5];
+      const years = explicit ? [explicit] : [window.from.slice(0, 4), window.to.slice(0, 4)];
+      if (years.some((y) => `${y}${rest}` >= window.from && `${y}${rest}` < window.to)) out.push(`${label}: "${m[0]}"`);
+    }
+  }
+  return out;
+}
+
 // ─── Assunto (#14709, #14710) ──────────────────────────────────────────────
 
 /** Limite do assunto: mesmo teto de 70 caracteres que o writer-monthly já seguia. */
@@ -561,6 +608,21 @@ function main(): void {
   }
   if (intentional.leaks.advisory.length > 0) {
     console.log(`[lint-monthly] ⚠  ${formatIntentionalErrorAdvisory(intentional.leaks.advisory, "draft.md")}`);
+  }
+  // #16290: convite com data num box que o ciclo ainda vai levar depois dela.
+  let sendSchedule: unknown;
+  try {
+    sendSchedule = JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")).monthly_send_schedule;
+  } catch {
+    sendSchedule = undefined;
+  }
+  const window = cycleCirculationWindow(cycle, sendSchedule);
+  const boxDates = findBoxDatesInCirculation(text, window);
+  if (boxDates.length > 0) {
+    console.log(
+      `[lint-monthly] ⚠  box com data que cai na circulação do ciclo (${window.from} a ${window.to}): ${boxDates.join("; ")} — ` +
+      "os envios seguem depois dela; usar snippet com expires: (platform.config.json → monthly_segundo_box) ou tirar a data. Ver #16290.",
+    );
   }
   if (hasFatal) {
     console.error("[lint-monthly] ══════════════════════════════════════════════════════════════");
