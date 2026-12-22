@@ -300,3 +300,93 @@ describe("#16113 — lote pending abandonado aponta o lote que o substituiu", ()
     assert.equal(after.kit_transport.lots["email1-2026-12-20-01"].status, "pending");
   });
 });
+
+describe("#16154 — lote retentado com sucesso é gravado na hora, não no fim da fila", () => {
+  function twoItems() {
+    const k = fakeKit([[EMAIL]]);
+    const l1 = lot({ lot_id: "email1-2026-12-22-01", kind: "email1" });
+    const l2 = lot({ lot_id: "email2-2026-12-22-01", kind: "email2" });
+    // email2 segue barrado pela tag vazia; só o email1 dá certo.
+    const i1 = item(k, l1);
+    const i2: TagRetryItem = { lot: l2, run: async () => { throw new PilotTagAudienceRetryableError("tag vazia"); } };
+    return { l1, l2, i1, i2 };
+  }
+  function store(lots: OnboardingKitLot[]) {
+    const dir = mkdtempSync(join(tmpdir(), "onb-16154-"));
+    const storePath = join(dir, "store.json");
+    writeFileSync(storePath, JSON.stringify({ version: 1, entries: {}, kit_transport: { lots: Object.fromEntries(lots.map((x) => [x.lot_id, x])) } }));
+    return storePath;
+  }
+  const base = { sleep: async () => {}, now: () => 0, budgetEndMs: TAG_RETRY_BUDGET_MS, intervalMs: 1000, attemptWorstMs: 10 };
+
+  it("stamp que lança depois do sucesso do 1º item deixa o 1º gravado com broadcast_id", async () => {
+    const { l1, l2, i1, i2 } = twoItems();
+    const storePath = store([l1, l2]);
+    let afterSuccess = false;
+    const out = await drainTagRetryQueue([i1, i2], {
+      ...base,
+      onSuccess: (it) => { persistLotUpdate(storePath, it.lot as OnboardingKitLot); afterSuccess = true; },
+      // Como o `stamp` do email2 sob lock: lança assim que o email1 já deu certo.
+      stamp: () => { if (afterSuccess) throw new Error("lock excedeu 30 s"); },
+    });
+    const disk = JSON.parse(readFileSync(storePath, "utf8"));
+    assert.equal(disk.kit_transport.lots[l1.lot_id].broadcast_id, 4242);
+    assert.equal(disk.kit_transport.lots[l1.lot_id].status, "scheduled");
+    assert.equal(out.succeeded.length, 1, "o sucesso não some do outcome");
+    assert.match(out.aborted?.message ?? "", /lock/);
+    assert.deepEqual(out.exhausted.map((x) => x.item.lot.lot_id), [l2.lot_id], "o aberto sai como exhausted, sem nova tentativa");
+    assert.equal(out.unpersisted.length, 0);
+  });
+
+  it("onSuccess é chamado antes de qualquer espera ou stamp seguinte", async () => {
+    const { l1, l2, i1, i2 } = twoItems();
+    const events: string[] = [];
+    await drainTagRetryQueue([i1, i2], {
+      ...base,
+      sleep: async () => { events.push("sleep"); },
+      stamp: (l) => { events.push(`stamp:${l.lot_id}`); },
+      onSuccess: (it) => { events.push(`ok:${it.lot.lot_id}`); },
+      rounds: 2,
+    });
+    const iOk = events.indexOf(`ok:${l1.lot_id}`);
+    assert.ok(iOk > 0);
+    assert.equal(events.slice(0, iOk).filter((e) => e === "sleep").length, 1, "só a espera anterior ao sucesso");
+    assert.equal(events[iOk + 1]?.startsWith("stamp:"), true);
+    assert.equal(events.filter((e) => e === `ok:${l1.lot_id}`).length, 1, "gravado uma única vez");
+    assert.equal(events.slice(iOk + 1).some((e) => e === `stamp:${l1.lot_id}`), false, "lote concluído não é mais carimbado");
+    void l2;
+  });
+
+  it("onSuccess que lança para a fila, mantém o sucesso no outcome e lista o lote como unpersisted", async () => {
+    const { l1, i1, i2 } = twoItems();
+    let runs2 = 0;
+    i2.run = async () => { runs2++; throw new PilotTagAudienceRetryableError("tag vazia"); };
+    const out = await drainTagRetryQueue([i1, i2], {
+      ...base,
+      stamp: () => {},
+      onSuccess: () => { throw new Error("store CORROMPIDO"); },
+    });
+    assert.equal(out.succeeded.length, 1);
+    assert.equal(out.unpersisted.length, 1);
+    assert.equal(out.unpersisted[0]!.item.lot.lot_id, l1.lot_id);
+    assert.match(out.aborted?.message ?? "", /CORROMPIDO/);
+    assert.equal(runs2, 0, "nenhum broadcast novo depois de falhar em gravar");
+  });
+
+  it("sem falha, o caminho de retentativa não muda (orçamento e outcome)", async () => {
+    const { i1, i2 } = twoItems();
+    const out = await drainTagRetryQueue([i1, i2], { ...base, stamp: () => {}, onSuccess: () => {}, rounds: 3 });
+    assert.equal(out.succeeded.length, 1);
+    assert.equal(out.exhausted.length, 1);
+    assert.equal(out.aborted, undefined);
+    assert.equal(out.unpersisted.length, 0);
+  });
+
+  it("o laço final não regrava os lotes de succeeded (não sobrescreve o Studio)", () => {
+    const src = readSrc(new URL("../scripts/onboarding-kit-transport-run.ts", import.meta.url), "utf8");
+    const i = src.indexOf("for (const { lot: l } of outcome.succeeded) {");
+    const body = src.slice(i, src.indexOf("for (const { item, error } of [...outcome.exhausted", i));
+    assert.equal(body.includes("persistLotUpdate"), false);
+    assert.ok(src.includes("onSuccess: (item) => persistLotUpdate(storePath"));
+  });
+});
