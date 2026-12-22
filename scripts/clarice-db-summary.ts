@@ -7,7 +7,7 @@
  * renderiza. Mesmo padrão de `clarice-mv-status.ts` (KV `mv:status`) e
  * `clarice-engagement-cohorts-v2.ts --push` (KV `cohorts:engagement`).
  *
- * O store é local (OneDrive, inalcançável pelo worker) → este script é a ponte.
+ * O store é local (Google Drive, inalcançável pelo worker) → este script é a ponte.
  *
  * Env (só p/ gravar no KV; --dry-run dispensa):
  *   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_WORKERS_TOKEN

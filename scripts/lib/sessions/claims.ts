@@ -262,10 +262,10 @@ function withClaimsLock<T>(repoRoot: string, fn: () => T, timeoutMs: number = CL
  *
  * **Não fecha a janela TOCTOU entre MÁQUINAS diferentes** (mesma ressalva do
  * merge lock, #6182): a leitura de `isIssueClaimedByOther` e a escrita deste
- * claim não são atômicas entre si sobre o junction OneDrive — duas máquinas
+ * claim não são atômicas entre si sobre o junction do Google Drive — duas máquinas
  * podem, na mesma janela de poucos milissegundos, cada uma ler "ninguém
  * segura" e escrever seu próprio claim, porque `O_CREAT|O_EXCL`/leitura+escrita
- * sobre cópias sincronizadas via OneDrive não é uma transação atômica cross-
+ * sobre cópias sincronizadas via Google Drive não é uma transação atômica cross-
  * inode. Dentro da MESMA máquina a janela só fecha por causa do lock de claims
  * (`withClaimsLock`, #14213), que envolve a checagem e a escrita: sem ele, cada
  * sessão travava só o próprio arquivo e as duas da colisão do #6236
@@ -432,7 +432,7 @@ export function downgradedClaimKindNotice(requested: SessionKind, registered: Se
  * **#7003 — "registro ausente" tem duas causas, e tratá-las igual é o bug.**
  * O auto-registro acima assume "sessão nova". A outra causa, medida ao vivo em
  * 01/09/2026, é a âncora SUMIR no meio de uma sessão VIVA (lost-update de
- * escrita sobre o junction OneDrive, #7002): ali o auto-registro converte
+ * escrita sobre o junction do Google Drive, #7002): ali o auto-registro converte
  * perda de ARQUIVO em perda SILENCIOSA de ESTADO — recria o registro zerado e
  * segue. A reprodução: 10 `claim-issue` sequenciais, cada um encontrando (ou
  * recriando) uma âncora vazia, terminaram com 3 das 10 claims — e as outras 7
@@ -532,7 +532,7 @@ export interface BatchClaimIssuesResult {
  * máquina essas escritas já se serializam (`writeJsonSafeWithCas`, lock
  * `{path}.lock`, #6952) e a união do read-path não perde claim — o que a
  * rodada 261103 mediu foi outra coisa: cada escrita é um write-then-rename
- * (inode novo) num diretório sincronizado pelo OneDrive, e a rajada de
+ * (inode novo) num diretório sincronizado pelo Google Drive, e a rajada de
  * renames é o que faz o cliente transformar a âncora em cópia de conflito
  * (`-safeBackup-NNNN`), deixando o `claim-issue` seguinte sem âncora e
  * caindo na reconstrução do #7003. Na mesma rodada, até claims em SÉRIE
@@ -1261,7 +1261,7 @@ export function claimIssue(
  * `readJsonSafe`: "comportamento pré-existente preservado, silencioso").
  * Colapsar os dois em `no-op-session-missing` faria o chamador (a skill)
  * tratar uma claim que está ATIVA no disco — só momentaneamente ilegível,
- * cenário recorrente de sync do OneDrive, ver #5161/#6130/#6326 — como se a
+ * cenário recorrente de sync do Google Drive, ver #5161/#6130/#6326 — como se a
  * sessão nunca tivesse existido, seguindo em frente sem soltar nada e sem
  * nenhum sinal de que algo está errado.
  */
@@ -1321,7 +1321,7 @@ export interface UnclaimIssueResult {
  * - Sessão do próprio `sessionId`/`tag` NUNCA existiu (arquivo ausente) →
  *   `{ ok: false, reason: "no-op-session-missing" }`.
  * - Arquivo EXISTE mas não pôde ser lido (JSON corrompido/parcial — comum
- *   durante sync do OneDrive) → `{ ok: false, reason: "no-op-unreadable" }`,
+ *   durante sync do Google Drive) → `{ ok: false, reason: "no-op-unreadable" }`,
  *   com aviso em stderr (`warnUnclaimUnreadable`) — distinto do caso acima de
  *   propósito (#6337 fleet review item 2): a claim pode estar ATIVA no disco,
  *   só momentaneamente ilegível, e reportar "sessão inexistente" faria o
@@ -1346,7 +1346,7 @@ export interface UnclaimIssueResult {
  * **#6481 — mescla com `-safeBackup-*` ANTES de checar `claimed_issues`,
  * mesma disciplina fail-safe do read-path.** Até aqui esta função lia só o
  * arquivo "real" (`readJsonSafe(path)`) — mas `data/sessions/` é uma junction
- * OneDrive, e um write concorrente (tipicamente o beacon batendo heartbeat no
+ * Google Drive, e um write concorrente (tipicamente o beacon batendo heartbeat no
  * MESMO arquivo entre o `claim-issue` e a tentativa de `unclaim-issue`) pode
  * bifurcar o arquivo em cópias de conflito `-safeBackup-N`, deixando o
  * arquivo "real" com uma versão do `claimed_issues` que NÃO inclui a issue
@@ -1411,7 +1411,7 @@ export interface BatchUnclaimIssuesResult {
  * Unclaim de VÁRIAS issues numa escrita só do arquivo-âncora (#12166) —
  * simétrico a `claimIssuesCheckAndSet` (#12010) e pelo mesmo motivo: soltar
  * as issues de uma onda com N `unclaim-issue` seguidos é uma rajada de N
- * renames na âncora sincronizada pelo OneDrive, o padrão que vira cópia de
+ * renames na âncora sincronizada pelo Google Drive, o padrão que vira cópia de
  * conflito `-safeBackup-NNNN` (rodada 261104b: 19 issues mergeadas, 19
  * chamadas standalone, e a rodada preferiu deixar as claims caírem no `end`).
  *

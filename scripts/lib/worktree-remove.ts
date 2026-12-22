@@ -4,7 +4,7 @@
  * Remoção SEGURA de diretório de worktree que contém junctions (Windows) ou
  * symlinks (Linux/macOS) apontando pra fora dele — tipicamente `node_modules`
  * e `data`, criados pelo padrão documentado de bootstrap de worktree pra
- * evitar reinstalar dependências/duplicar a junction do OneDrive por
+ * evitar reinstalar dependências/duplicar a junction do Google Drive por
  * worktree.
  *
  * ## Causa raiz (#8209)
@@ -20,7 +20,7 @@
  *
  * Apagar uma casca com ferramenta que SEGUE symlink/junction (`rm -rf`,
  * `Remove-Item -Recurse`, Explorer do Windows) pode apagar o CONTEÚDO do
- * alvo — `node_modules` do checkout principal, ou o `data/` do OneDrive.
+ * alvo — `node_modules` do checkout principal, ou o `data/` do Google Drive.
  * `fs.rmSync`/`fs.rmdirSync`/`fs.unlinkSync` do Node, ao encontrar um
  * symlink/junction durante uma varredura, operam sobre o LINK em si (via
  * `lstat`, nunca `stat`) — nunca seguem pra dentro do alvo. Isso é o

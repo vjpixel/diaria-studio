@@ -53,7 +53,7 @@ const SKIP_DIRS = new Set([
   "dist",
   "build",
   ".claude", // worktrees de agente vivem aqui — varrer traria cópias do próprio repo
-  "data", // junction do OneDrive; conteúdo não é código
+  "data", // junction do Google Drive; conteúdo não é código
 ]);
 
 /** Timeout por arquivo. Os atuais rodam em segundos; o teto é anti-trava de CI. */

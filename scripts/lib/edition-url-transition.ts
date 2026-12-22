@@ -44,7 +44,7 @@ export function writeEditionUrlTransition(editionDir: string, t: EditionUrlTrans
 
 /**
  * Apaga o marcador. Fail-soft: o marcador sobrando é inofensivo (`to` = URL
- * atual), então um EPERM/EBUSY (OneDrive segurando o arquivo no Windows) vira
+ * atual), então um EPERM/EBUSY (Google Drive segurando o arquivo no Windows) vira
  * aviso no stderr, nunca exceção — senão o `kit-refresh`, que já gravou os
  * dois arquivos, sairia com exit 1 e o §6d-kit leria como falha do refresh.
  */

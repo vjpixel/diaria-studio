@@ -182,7 +182,7 @@ export function loadEditionRows(
       out.push({ edition, rows, kept });
     } catch (err) {
       // Achado de review do #7976: catch sem discriminação escondia erro de
-      // I/O real (permissão, OneDrive travado, corrida ENOENT) sob o mesmo
+      // I/O real (permissão, Google Drive travado, corrida ENOENT) sob o mesmo
       // rótulo de "JSON malformado desta edição" — e nenhum dos dois casos
       // aparecia em lugar nenhum do relatório. Agora sempre registrado em
       // `skipped`, nunca só um `continue` silencioso.

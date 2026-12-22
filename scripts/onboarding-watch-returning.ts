@@ -153,7 +153,7 @@ async function main(): Promise<void> {
   // apagaria o histórico de onboarding de TODO MUNDO (quem aguarda o e-mail
   // 2 em D+3, quem aguarda a decisão do e-mail 3) num único `writeStore`,
   // sem erro visível. O cenário é concreto neste projeto: junction `data/`
-  // do OneDrive momentaneamente caída no `300` — foi exatamente por isso
+  // do Google Drive momentaneamente caída no `300` — foi exatamente por isso
   // que a task-irmã `Diaria-Onboarding-Welcome-Run` ganhou
   // `guard.requiredFile` no #5956.
   const { store, corrupted } = readStore(storePath);

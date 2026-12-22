@@ -53,7 +53,7 @@
  * que acha o lock de pé sai sem publicar, e a rodada manual que acha o lock do
  * timer não publica esses destinos; (2) a decisão do timer pula o destino com
  * marca "envio em curso" recente (`corteInFlightDestinations`). Entre máquinas
- * as duas proteções dependem de o OneDrive ter sincronizado o lock ou a marca.
+ * as duas proteções dependem de o Google Drive ter sincronizado o lock ou a marca.
  *
  * Conferência da conta antes de publicar (#11795, fecha o limite do review do
  * PR #11894): o `publish-shorts --corte` passa o Instagram pela mesma
@@ -1114,7 +1114,7 @@ export function defaultCorteGuidedInstagramDeps(config: unknown): CorteGuidedIns
 }
 
 /**
- * #12473: tenta trazer do R2 o que o OneDrive não trouxe e devolve as notas
+ * #12473: tenta trazer do R2 o que o Google Drive não trouxe e devolve as notas
  * para o motivo do alarme (vazio = nada faltava, ou tudo recuperado).
  *
  * #14325: `misconfigured` = faltava arquivo aprovado e esta execução não tem
@@ -1311,7 +1311,7 @@ async function runCortePublishDecided(dir: string, dryRun: boolean, deps: CorteT
     const video = resolveCorteVideo(dir, spec.video);
     // #13733: o repost da página vai junto do perfil desta execução (precisa da URN dele).
     const run = [...decision.pending, ...(decision.companions ?? [])];
-    // #12473: vídeo/capa aprovados que o OneDrive não trouxe saem do R2 (já subidos pelos destinos da API),
+    // #12473: vídeo/capa aprovados que o Google Drive não trouxe saem do R2 (já subidos pelos destinos da API),
     // conferidos pelo sha256 aprovado antes de gravar; falha vira o motivo do `missing-video` abaixo.
     // #15322: o vídeo próprio por destino entra, mas só o dos destinos desta execução.
     const recovery = dryRun ? { notes: [] as string[] } : await recoverMissingFromR2(dir, spec, deps, run);
@@ -1329,7 +1329,7 @@ async function runCortePublishDecided(dir: string, dryRun: boolean, deps: CorteT
       return ok ? 0 : 1;
     }
     // #11912: vídeo/capa trocados depois do "pode publicar" não saem (alarme, não silêncio); capa
-    // aprovada ausente (cópia do OneDrive atrasada) alarma como o vídeo ausente e tenta de novo.
+    // aprovada ausente (cópia do Google Drive atrasada) alarma como o vídeo ausente e tenta de novo.
     const content = corteContentFingerprint(dir, spec);
     // #15322: o vídeo próprio de destino fora desta execução (já publicado em outra máquina) não segura os demais.
     const check = corteApprovalCheck(spec, content, run);
@@ -1358,7 +1358,7 @@ async function runCortePublishDecided(dir: string, dryRun: boolean, deps: CorteT
       console.log(`${LOG_PREFIX} ${spec.slug} ${o.destination}: ${o.kind}${o.kind === "alarm" ? ` (${o.key})` : ""} — ${o.detail}`);
       if (o.kind !== "alarm") continue;
       // A recusa do filho relê o corte: a variante é a da queda/arquivo de agora.
-      // #11923: se reler falha (OneDrive), segue com a variante do plano — o alarme não pode se perder por isso.
+      // #11923: se reler falha (Google Drive), segue com a variante do plano — o alarme não pode se perder por isso.
       // #11923: os demais (late, missing-video) levam a variante do plano desta rodada.
       const rereads = o.key === "revoked" || o.key === "content-changed";
       // #11967: sem a releitura, a variante do plano desta rodada (nunca o id fixo).

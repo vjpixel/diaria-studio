@@ -71,7 +71,7 @@
  *
  * Env: `data/.credentials.json` com o scope `gmail.send` só pra ENVIAR
  * (avaliação em si não precisa de credencial nenhuma). Requer o junction
- * `data/` (OneDrive) — sem ele, `registry-mudo` dispara honestamente (nenhum
+ * `data/` (Google Drive) — sem ele, `registry-mudo` dispara honestamente (nenhum
  * insumo local disponível é bem diferente de "0 findings, tudo ok").
  *
  * Estado: `data/metrics-health/.alarm-issues-state.json` (tracking de issue,

@@ -30,7 +30,7 @@
  * funciona rodado a partir da raiz do repo). Requer que o studio-server rode
  * com cwd == a raiz real do projeto — o caso normal (`npm run studio`/
  * `npx tsx scripts/studio-ui/server.ts` a partir da raiz). Com `data/`
- * ausente (sessão cloud, sem o junction OneDrive — label `local`, #2643), o
+ * ausente (sessão cloud, sem o junction do Google Drive — label `local`, #2643), o
  * dashboard renderiza normalmente com todas as seções em estado "sem dados"
  * — graceful, `buildDashboardData()` nunca lança nesse caso (mesmos guards
  * `existsSync`/`loadHealth` "gracioso se não existir" documentados no

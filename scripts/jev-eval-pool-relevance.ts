@@ -29,7 +29,7 @@
  *   npx tsx scripts/jev-eval-pool-relevance.ts [--threshold-pct 30] [--runs 3] [--root /path/pro/checkout/com/data] [--limit 80] [--editions 260427,260622]
  *
  * `--root` existe porque este harness pode rodar de um worktree sem a
- * junction `data/` do OneDrive montada — aponte pro checkout que tem
+ * junction `data/` do Google Drive montada — aponte pro checkout que tem
  * `data/editions/` de verdade (main checkout). `TYPESAFE_API_KEY` vem do
  * `.env`/Doppler via `loadProjectEnv`, resolvido a partir do MESMO `--root`.
  */

@@ -37,7 +37,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function outPath(): string {
   // #5227: asset GERADO passou a viver junto do resto do pool de snippets em
-  // `data/snippets/` (gitignored, junction OneDrive) — não é mais commitado.
+  // `data/snippets/` (gitignored, junction do Google Drive) — não é mais commitado.
   return resolve(ROOT, "data/snippets/hub-divulgacao-rotativo.md");
 }
 

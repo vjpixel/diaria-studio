@@ -33,7 +33,7 @@ O catch-up de opens (`#4688`) roda dentro de todo `clarice-sync-brevo.ts --incre
 
 ## Setup (ação local one-time do editor — NÃO feito nesta unidade)
 
-Requer Linux/systemd + junction `data/` (OneDrive) + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo; o antigo wrapper `.ps1` do Windows foi removido no #5115, cutover final). Depende da task `Diaria-Clarice-Sync` já estar armada — sem ela, `last-opens-catchup-status.json` nunca é escrito e este alarme sempre lê `not_run` (neutro: nunca alarma, mas também nunca detecta falha real).
+Requer Linux/systemd + junction `data/` (Google Drive) + `data/.credentials.json` com o scope `gmail.send` (mesmo requisito dos outros alarmes locais deste repo; o antigo wrapper `.ps1` do Windows foi removido no #5115, cutover final). Depende da task `Diaria-Clarice-Sync` já estar armada — sem ela, `last-opens-catchup-status.json` nunca é escrito e este alarme sempre lê `not_run` (neutro: nunca alarma, mas também nunca detecta falha real).
 
 ```bash
 npx tsx scripts/setup-systemd-timers.ts --task Diaria-Clarice-Opens-Catchup-Alarm

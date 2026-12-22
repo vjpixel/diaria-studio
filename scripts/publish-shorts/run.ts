@@ -148,7 +148,7 @@ export function readCorteDestinationVideos(dir: string, corte: Pick<CorteSpec, "
  * Puro (#15322): os vídeos próprios AUSENTES dos destinos que o plano desta
  * rodada envia. Destino fora do plano (fora do `--only`) ou que o plano pula
  * (`skip_*`: já publicado, sem credencial, atrasado, delegado ao timer) não
- * entra: o arquivo dele, que o OneDrive pode não ter trazido, não barra os
+ * entra: o arquivo dele, que o Google Drive pode não ter trazido, não barra os
  * demais.
  */
 export function corteMissingDestinationVideos(

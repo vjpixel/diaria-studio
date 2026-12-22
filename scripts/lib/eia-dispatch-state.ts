@@ -48,7 +48,7 @@ function statePath(editionDir: string): string {
 }
 
 /** Lê o estado do dispatch do É IA?. Fail-soft — arquivo ausente, erro de FS
- * real (EACCES/EPERM/EISDIR/lock do OneDrive — logado, nunca engolido em
+ * real (EACCES/EPERM/EISDIR/lock do Google Drive — logado, nunca engolido em
  * silêncio) ou JSON corrompido/shape inesperado -> `{bashId: null,
  * dispatchedAt: null}`. */
 export function readEiaDispatchState(editionDir: string): EiaDispatchState {

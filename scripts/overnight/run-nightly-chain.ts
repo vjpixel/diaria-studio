@@ -32,7 +32,7 @@
  *     `effective-model-probe.ts`, `coordinator-usage-estimate.ts`).
  *   - `--add-dir=<alvo real de data/>` quando `data/` resolve pra fora do
  *     repo (#10569, mesmo fix do #9086 no runner da edição): no `300`,
- *     `data` é link pro OneDrive, e `--permission-mode acceptEdits` só
+ *     `data` é link pro Google Drive, e `--permission-mode acceptEdits` só
  *     aceita escrita dentro do diretório de trabalho. Sem isso, o
  *     `plan.json`/`report.md` da rodada seriam negados sem ninguém pra
  *     aprovar.
@@ -432,7 +432,7 @@ export function formatStreamResult(r: StreamResult | null): string {
 /** Arquivos que contam como rastro de uma rodada overnight (#10808). */
 export const ROUND_TRACE_FILES = ["plan.json", "report.md"] as const;
 
-/** Folga de mtime pra granularidade de filesystem/OneDrive. */
+/** Folga de mtime pra granularidade de filesystem/Google Drive. */
 const ROUND_TRACE_MTIME_SLACK_MS = 2000;
 
 /**
@@ -601,7 +601,7 @@ export const LIVE_LOG_REL = (() => {
 /**
  * Sufixo da rotação (#10699 item 3): no início de cada run o log incremental
  * da run anterior vira `{LIVE_LOG_REL}.prev` (sobrescrevendo o `.prev` mais
- * antigo). O arquivo sincroniza pelo OneDrive; sem rotação ele só crescia.
+ * antigo). O arquivo sincroniza pelo Google Drive; sem rotação ele só crescia.
  */
 export const LIVE_LOG_PREV_SUFFIX = ".prev";
 

@@ -237,7 +237,7 @@ async function main(): Promise<void> {
   console.log(`[clarice-mv-status] lendo store ${dbPath}…`);
 
   // Guard: nunca sobrescrever o KV de produção com payload vazio. Em máquina sem
-  // a junction OneDrive (store ausente), abortar cedo com a mesma mensagem de
+  // a junction do Google Drive (store ausente), abortar cedo com a mesma mensagem de
   // sempre em vez de deixar openClariceDb criar um .db vazio no lugar errado.
   if (dbPath !== ":memory:" && !existsSync(dbPath)) {
     console.error(

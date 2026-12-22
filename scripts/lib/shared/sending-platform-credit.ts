@@ -20,7 +20,7 @@
  *
  * A alternativa considerada e descartada era um placeholder (`{{ENVIO}}`) no
  * snippet `data/snippets/encerramento-social-apoio.md`. Descartada porque
- * `data/` sincroniza por OneDrive e o código por git: uma máquina com o
+ * `data/` sincroniza por Google Drive e o código por git: uma máquina com o
  * snippet novo e o código velho publicaria `{{ENVIO}}` **literal** para os
  * leitores.
  *

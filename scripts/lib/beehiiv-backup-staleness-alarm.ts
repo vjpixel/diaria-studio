@@ -230,8 +230,8 @@ export function buildCoverageAlarmEmail(missingMonths: readonly string[]): { sub
       "foram apagados depois de gravados. Nenhum script do repo apaga data/beehiiv-backup/ (gc-data-dir.ts o exclui " +
       "até no --apply); o caso de 14/10/2026 veio do OneDrive remoto.",
     "",
-    "O que fazer: restaurar as pastas YYYY-MM-DD da Lixeira online do OneDrive (onedrive.live.com → Lixeira), que " +
-      "guarda o apagado por ~30 dias. Se a perda for definitiva, listar o mês em " +
+    "O que fazer: restaurar as pastas YYYY-MM-DD da Lixeira do Google Drive (drive.google.com → Lixeira, conta " +
+      "diaria.editor), que guarda o apagado por ~30 dias. Se a perda for definitiva, listar o mês em " +
       "BEEHIIV_BACKUP_ACKNOWLEDGED_LOST_MONTHS (scripts/lib/beehiiv-backup-staleness-alarm.ts) pra este alarme parar.",
   ].join("\n");
   return { subject, body };

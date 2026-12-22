@@ -234,7 +234,7 @@ if (isCli) {
   // em vez de montar `data/editions/{AAMMDD}` à mão (grava num diretório
   // órfão flat quando a edição já existe no layout nested — achado #4278).
   // `--editions-dir` (mesma convenção de log-runtime-fix.ts #3496) isola
-  // testes do `data/editions/` real (junction OneDrive) sem precisar de um
+  // testes do `data/editions/` real (junction do Google Drive) sem precisar de um
   // `--edition-dir` completo — só pra teste, nunca usado em produção.
   const editionsRootDir = args["editions-dir"]
     ? resolve(repoRoot, args["editions-dir"])
@@ -245,7 +245,7 @@ if (isCli) {
   const internalDir = resolve(editionDir, "_internal");
   // `--log-path` (override só pra teste, mesmo espírito de `--editions-dir`
   // acima): sem isso, um teste CLI de ponta a ponta escreveria no
-  // `data/run-log.jsonl` REAL (junction OneDrive) sempre que `cwd` for a raiz
+  // `data/run-log.jsonl` REAL (junction do Google Drive) sempre que `cwd` for a raiz
   // do repo — necessário pra `--import tsx` resolver o pacote a partir de um
   // tmpdir fora da árvore do projeto.
   const logPath = args["log-path"]

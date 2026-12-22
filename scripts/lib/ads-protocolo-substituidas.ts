@@ -14,7 +14,7 @@
  * janela".
  *
  * Miolo separado da CLI/teste de propósito: o arquivo alvo vive em `data/`
- * (junction do OneDrive, ausente em clone fresco e no CI), então o teste que
+ * (junction do Google Drive, ausente em clone fresco e no CI), então o teste que
  * o lê precisa degradar para skip — e sem uma função pura o CI não exercitaria
  * a lógica de detecção em NENHUM cenário. Com ela, o CI roda contra fixtures e
  * a máquina do editor roda também contra o arquivo real.

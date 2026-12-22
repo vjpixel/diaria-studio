@@ -30,7 +30,7 @@ reavaliada/realarmada 2×.
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `BREVO_CLARICE_API_KEY` +
+`local` — precisa do junction `data/` (Google Drive) + `BREVO_CLARICE_API_KEY` +
 `data/.credentials.json` com o scope `gmail.send`.
 
 ```bash

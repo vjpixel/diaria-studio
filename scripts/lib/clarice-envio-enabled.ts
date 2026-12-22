@@ -34,7 +34,7 @@
  *
  * **O risco que esse default cobra, explicitamente aceito:** um arquivo
  * PERDIDO não pausa a automação. Se `data/clarice-envio-enabled.json` sumir —
- * junction `data/` do OneDrive não montada, pasta recriada vazia numa máquina
+ * junction `data/` do Google Drive não montada, pasta recriada vazia numa máquina
  * nova, restore parcial de backup — o estado volta pro default LIGADO, mesmo
  * que o editor tivesse pausado de propósito. No irmão, o mesmo acidente
  * falharia pro lado seguro. Aqui, falha pro lado do envio.
@@ -57,7 +57,7 @@
  *
  * JSON inválido, arquivo vazio, `enabled` de tipo errado ou campo faltando
  * não são sinal de INTENÇÃO nenhuma: são sinal de PROBLEMA (escrita
- * interrompida no meio, conflito de sync do OneDrive, edição manual
+ * interrompida no meio, conflito de sync do Google Drive, edição manual
  * malfeita). Diante de um sinal de problema, o lado seguro de uma automação
  * que dispara e-mail em massa é não disparar. Por isso o fail-soft de leitura
  * aponta pra `false` — deliberadamente diferente do default de ausência.

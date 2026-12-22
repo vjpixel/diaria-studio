@@ -577,7 +577,7 @@ function main() {
   // rodava ali. Pior: esse caminho não exige `--full`, é alcançável pelo passo
   // 0h do Stage 0 que roda em toda edição, e o gatilho não precisa ser mudança
   // de coluna — `split('\n')` deixa o `\r` grudado no cabeçalho, então CRLF
-  // sozinho basta (e `data/` sincroniza entre Windows/macOS/Linux via OneDrive).
+  // sozinho basta (e `data/` sincroniza entre Windows/macOS/Linux via Google Drive).
   // Reproduzido ao vivo: 10 cliques → 0, exit 0, sem backup, logando
   // "Done (incremental)". Agora é `let` e o ramo abaixo a promove.
   let isBootstrap = process.argv.includes('--full') || !fs.existsSync(OUT_CSV);

@@ -129,7 +129,7 @@ export function decideTimerRun(input: {
   /**
    * #11157: os outros arquivos do registro (o do próprio timer,
    * `06-shorts-published.linkedin-timer.json`, e cópias de conflito do
-   * OneDrive). Entrada em qualquer um deles conta como registrada.
+   * Google Drive). Entrada em qualquer um deles conta como registrada.
    */
   otherRegistryRaws?: ReadonlyArray<{ path: string; raw: string }>;
   aammdd: string;

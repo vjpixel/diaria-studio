@@ -17,7 +17,7 @@
  * Garantias (#10213):
  *   - A validação roda sobre uma CÓPIA em diretório temporário do SO (fora de
  *     `data/`), nunca sobre os arquivos reais: `--dry-run` não toca em nada e
- *     um processo morto no meio não deixa estado intermediário pro OneDrive
+ *     um processo morto no meio não deixa estado intermediário pro Google Drive
  *     sincronizar.
  *   - Antes de gravar, relê `02-reviewed.md`; se mudou desde a leitura (save do
  *     editor pelo Studio na janela), aborta sem gravar (#495/#7401).

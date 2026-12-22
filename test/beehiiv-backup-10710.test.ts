@@ -116,12 +116,12 @@ describe("#10710 — findMonthsWithoutSnapshot (cobertura mensal)", () => {
     assert.deepEqual(findMonthsWithoutSnapshot(["2026-10-04"], "2026-10-21", "2026-08", ["2026-08"]), ["2026-09"]);
   });
 
-  it("fingerprint estável por conjunto e e-mail cita a Lixeira do OneDrive", () => {
+  it("fingerprint estável por conjunto e e-mail cita a Lixeira do Google Drive", () => {
     assert.equal(computeCoverageFingerprint(["2026-09", "2026-08"]), computeCoverageFingerprint(["2026-08", "2026-09"]));
     assert.notEqual(computeCoverageFingerprint(["2026-08"]), computeCoverageFingerprint(["2026-08", "2026-09"]));
     const { subject, body } = buildCoverageAlarmEmail(["2026-08", "2026-09"]);
     assert.match(subject, /2026-08, 2026-09/);
-    assert.match(body, /Lixeira online do OneDrive/);
+    assert.match(body, /Lixeira do Google Drive/);
   });
 });
 

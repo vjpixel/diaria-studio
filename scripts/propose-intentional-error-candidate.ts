@@ -49,7 +49,7 @@ import { intentionalErrorsJsonlPathForEditionDir, listRecentErrors, findRecentRe
 /**
  * (#10269, #10292) Lê o histórico em modo ESTRITO. Devolve `null` (o caller sai
  * com exit 1; a mensagem já foi pro stderr) quando o JSONL existe mas é ilegível
- * (lock do OneDrive, permissão) ou tem linhas e nenhuma parseia — nesses casos
+ * (lock do Google Drive, permissão) ou tem linhas e nenhuma parseia — nesses casos
  * `[]` seria lido como "sem repetição na janela" e o Stage 4 proporia um erro
  * repetido. Arquivo ausente, ou `path` nulo (edição fora de `.../editions/`, ex.
  * fixture), = histórico vazio (legítimo em clone novo).

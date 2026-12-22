@@ -14,7 +14,7 @@
  *   - o sidecar `_internal/04-youtube-short-capa.first-frame.json` diz de que
  *     vídeo (sha256) saiu cada capa. É ele que separa a capa gerada da manual:
  *     `SHORT_COVER_FILE` cujo sha256 não é o do sidecar é manual. Capa de um
- *     vídeo que mudou depois (OneDrive atrasado, `--from-drive`) não é usada;
+ *     vídeo que mudou depois (Google Drive atrasado, `--from-drive`) não é usada;
  *   - capa é sempre opcional: falha do ffmpeg vira aviso e frame automático,
  *     nunca derruba a rodada (as funções daqui nunca lançam).
  *

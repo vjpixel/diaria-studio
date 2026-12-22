@@ -275,7 +275,7 @@ export interface ReportRegistryInput {
   title: string;
   /** Path do relatório (HTML ou markdown) já persistido pelo caller,
    * relativo a `rootDir` — NUNCA absoluto (o registry é portável entre
-   * máquinas via o junction `data/` do OneDrive). */
+   * máquinas via o junction `data/` do Google Drive). */
   htmlPath: string;
   /** ISO timestamp — default `now()` no momento do registro. */
   createdAt?: string;
@@ -434,7 +434,7 @@ function resolveReportUrl(entry: ReportEntry): string {
  * `logEvent` (`scripts/lib/run-log.ts`), que NUNCA lança (fail-soft por
  * design — "logging must never mask the original error"). Ou seja, o
  * `catch` abaixo nunca captura uma falha real de escrita em
- * `run-log.jsonl` (permissão, disco cheio, lock do OneDrive) — `notified`
+ * `run-log.jsonl` (permissão, disco cheio, lock do Google Drive) — `notified`
  * fica `true` mesmo que o log não tenha sido gravado. Comportamento
  * PRÉ-EXISTENTE do portão `notifyEditor` (já documentado em
  * `worker-drift-check.ts` como trade-off aceito ao trocar o Gmail — que
@@ -502,7 +502,7 @@ export async function dispatchReportNotify(
  * dois writers leem o mesmo snapshot, o segundo grava por cima do primeiro. A
  * gravação em si vai pra um `.tmp` e só then `renameSync` pro path vivo —
  * `rename` é atômico no filesystem, então uma falha (crash, disco cheio,
- * OneDrive segurando o arquivo — `data/` é junction, ver CLAUDE.md) nunca
+ * Google Drive segurando o arquivo — `data/` é junction, ver CLAUDE.md) nunca
  * deixa o arquivo real truncado ou vazio; na pior hipótese sobra um `.tmp`
  * órfão, nunca a perda do registry inteiro.
  *

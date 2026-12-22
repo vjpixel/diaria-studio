@@ -31,7 +31,7 @@ export interface BackfillResult {
 
 /**
  * `existsSync` engole QUALQUER erro do `stat` interno (ENOENT, EACCES,
- * erro de I/O de junction/OneDrive) e devolve `false` pra todos
+ * erro de I/O de junction/Google Drive) e devolve `false` pra todos
  * indiscriminadamente — não dá pra saber se o arquivo genuinamente não
  * existe ou se algo deu errado checando. `statSync` num try/catch
  * distingue: ENOENT vira "não existe" (caso normal), qualquer outro erro
@@ -83,7 +83,7 @@ export async function processEdition(editionDir: string, edition: string, force:
   }
 
   // Fase 2 — escrever. Erro aqui é tipicamente infraestrutura (disco cheio,
-  // permissão, OneDrive travado) — status DISTINTO de propósito: um
+  // permissão, Google Drive travado) — status DISTINTO de propósito: um
   // ENOSPC no meio de --all vai repetir em toda edição seguinte, e
   // misturar essa classe com "dado malformado" faria o operador investigar
   // edição por edição em vez de checar disco 1x (achado de review do #7975).

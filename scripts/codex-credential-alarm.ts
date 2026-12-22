@@ -91,7 +91,7 @@ function emptyState(): AlarmState {
 /**
  * Exportada, e com o path por parâmetro, pelo mesmo motivo que `loadState` em
  * `scripts/lib/alarm-issues.ts`: permitir o roundtrip em tmpdir sem tocar no
- * estado real sob `data/` — que é junction do OneDrive, não pasta descartável.
+ * estado real sob `data/` — que é junction do Google Drive, não pasta descartável.
  */
 export function readState(path: string): AlarmState {
   if (!existsSync(path)) return emptyState();

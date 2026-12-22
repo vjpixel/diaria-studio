@@ -7595,7 +7595,7 @@ export async function ensureBrutoLocal(ctx: Pick<Ctx, "stateDir" | "edition">, d
 
 /**
  * Modo local (o Neo) com um source.json gravado pelo modo API de outra máquina
- * (o state dir sincroniza pelo OneDrive): o caminho é o cache do 300. Mensagem
+ * (o state dir sincroniza pelo Google Drive): o caminho é o cache do 300. Mensagem
  * clara em vez do erro cru do ffmpeg.
  */
 export function localBrutoMissing(ctx: Pick<Ctx, "stateDir" | "edition">): string | null {

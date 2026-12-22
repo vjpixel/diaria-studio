@@ -153,7 +153,7 @@ function processEdition(editionDir: string, edition: string, weightsHashValue: s
   try {
     writeFileSync(outPath, `${JSON.stringify(out, null, 2)}\n`, "utf8");
   } catch (err) {
-    // Fase de ESCRITA — disco cheio, permissão, OneDrive travado. Status
+    // Fase de ESCRITA — disco cheio, permissão, Google Drive travado. Status
     // distinto de "error" (fase de leitura) de propósito, mesmo padrão de
     // backfill-scoring-features.ts.
     return { edition, status: "error-write", error: err instanceof Error ? err.message : String(err) };

@@ -263,7 +263,7 @@ export function ingestMv(
       .sort();
     for (const f of mvFiles) {
       const path = resolve(cycleDir, f);
-      // statSync E readFileSync no MESMO try: um placeholder OneDrive pode falhar
+      // statSync E readFileSync no MESMO try: um placeholder Google Drive pode falhar
       // em qualquer um dos dois; nenhum pode escapar e abortar a transação aberta
       // (BEGIN acima) — senão TODO o MV já acumulado é descartado no rollback.
       let verifiedAt: string;

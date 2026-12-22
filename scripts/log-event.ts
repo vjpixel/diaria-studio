@@ -237,7 +237,7 @@ if ((event.agent === "overnight" || event.agent === "develop") &&
   }
 }
 mkdirSync(dirname(logPath), { recursive: true });
-// #8634: retry curto com backoff (3x) no append — OneDrive Files On-Demand
+// #8634: retry curto com backoff (3x) no append — arquivo sob demanda do cliente de sync
 // pode retornar UNKNOWN (errno=-4094)/EPERM/EBUSY/EACCES quando o sync agent
 // tem o arquivo locked. Se persistir, degrada pra warn no stderr sem lançar
 // (log nunca deve derrutar o stage).

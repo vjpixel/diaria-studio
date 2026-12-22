@@ -32,7 +32,7 @@
  * mas que custou um ciclo inteiro.
  *
  * `classifyHubGateVerdict` é PURA (sem I/O) — não depende de
- * `data/beehiiv-cache` nem de nenhum junction OneDrive, então roda em
+ * `data/beehiiv-cache` nem de nenhum junction do Google Drive, então roda em
  * QUALQUER checkout (worktree isolado, sessão cloud, CI) só com o
  * conteúdo já commitado em `scripts/lib/hubs/*.ts`. Complementa (não
  * substitui) `scripts/hub-staleness-check.ts`, que SIM depende de

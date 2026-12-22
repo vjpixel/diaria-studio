@@ -87,14 +87,14 @@ export function detectExecMode(opts: ExecModeOptions = {}): ExecMode {
 /**
  * Qual cliente de sync mantém o `data/` desta máquina. Eixo separado de
  * `ExecMode`: `detectExecMode` só pergunta se `data/` resolve como diretório
- * (e por isso já aceita qualquer alvo, OneDrive ou Google Drive, sem mudança);
+ * (e por isso já aceita qualquer alvo, sem olhar o backend);
  * este responde ONDE o alvo mora, pelo caminho real do symlink/junction.
  *
- * Existe pela transição OneDrive → Google Drive (épica #12353, cutover
- * simultâneo nas 3 máquinas na #12359): até lá as duas formas convivem, e o
- * alarme de sync do Drive (`scripts/gdrive-sync-alarm.ts`) usa este eixo pra
- * saber se o sync parado já derruba o `data/` (prioridade maior) ou só a
- * cópia do Drive no HD.
+ * Nasceu na transição OneDrive → Google Drive (épica #12353, virada na #12359);
+ * o backend vigente é o Google Drive, e `onedrive` abaixo só detecta um link
+ * antigo que sobrou numa máquina. O alarme de sync do Drive
+ * (`scripts/gdrive-sync-alarm.ts`) usa este eixo pra saber se o sync parado
+ * derruba o `data/` (prioridade maior) ou só a cópia do Drive no HD.
  *
  * - `onedrive`: um segmento do caminho é `OneDrive` (`~/OneDrive/...`,
  *   `C:\Users\x\OneDrive\...`), `OneDrive - {org}` ou `OneDrive-{conta}`
@@ -199,7 +199,7 @@ export function detectDataSyncBackend(opts: DataSyncBackendOptions = {}): DataSy
  *     nunca de `data/`.
  *
  * A confusão dos dois eixos era a causa raiz do #4800: numa máquina Linux
- * com `data/` presente (OneDrive via symlink), `detectExecMode()` responde
+ * com `data/` presente (symlink do sync; no #4800, o do OneDrive), `detectExecMode()` responde
  * `'local'` corretamente, mas `check-watchdog-armed.ts` inferia dali "então
  * é Windows" e tentava `schtasks`, que não existe lá — dando um falso
  * negativo ("watchdog não armado") quando a verdade era "não foi possível

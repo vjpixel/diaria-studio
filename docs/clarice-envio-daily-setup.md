@@ -106,7 +106,7 @@ Toda invocação (sucesso, pausada, ciclo não pronto, fila insuficiente, sem vo
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `BREVO_CLARICE_API_KEY`. O antigo par de `.ps1` do Windows (`scripts\setup-clarice-envio-schedule.ps1`) foi removido no #5115 (cutover final) — via de arme é só systemd.
+`local` — precisa do junction `data/` (Google Drive) + `BREVO_CLARICE_API_KEY`. O antigo par de `.ps1` do Windows (`scripts\setup-clarice-envio-schedule.ps1`) foi removido no #5115 (cutover final) — via de arme é só systemd.
 
 **Linux (systemd, via o registro declarativo `scripts/lib/scheduled-tasks.ts`, épica #4798) — gera e arma cada task do par:**
 
@@ -123,9 +123,9 @@ Confirmar: `systemctl --user list-timers | grep clarice-envio` deve listar as tr
 
 ## Armar em UMA máquina só
 
-`data/` é junction do OneDrive sincronizada entre máquinas. Duas máquinas armadas resolvem o mesmo dia na mesma janela de latência de sync e podem agendar a MESMA onda duas vezes — envio duplicado real, num domínio que é do **parceiro** (`clarice.ai`). Sem lock cross-máquina pra isso (o lock de `clarice-envio-lock.ts` é por processo/arquivo local, não distribuído) — se for armar numa 2ª máquina, desarme a 1ª antes.
+`data/` é junction do Google Drive sincronizada entre máquinas. Duas máquinas armadas resolvem o mesmo dia na mesma janela de latência de sync e podem agendar a MESMA onda duas vezes — envio duplicado real, num domínio que é do **parceiro** (`clarice.ai`). Sem lock cross-máquina pra isso (o lock de `clarice-envio-lock.ts` é por processo/arquivo local, não distribuído) — se for armar numa 2ª máquina, desarme a 1ª antes.
 
-**Máquina escolhida pelo editor (260811): `300`** — mesma máquina do sync das 08:30 (`Diaria-Clarice-Sync`) e do `Diaria-Clarice-Novos` das 09:00 (#5447, antes 11:00 do #5140, antes 17:00), o que elimina o atraso do OneDrive na leitura do store pra este par e mantém as três tasks Clarice na mesma máquina.
+**Máquina escolhida pelo editor (260811): `300`** — mesma máquina do sync das 08:30 (`Diaria-Clarice-Sync`) e do `Diaria-Clarice-Novos` das 09:00 (#5447, antes 11:00 do #5140, antes 17:00), o que elimina o atraso do Google Drive na leitura do store pra este par e mantém as três tasks Clarice na mesma máquina.
 
 **Ordem relativa a `Diaria-Clarice-Novos` (09:00 + 18:00 desde o #5447, antes 11:00+15:00 do #5140/#5185):** de propósito, a 19:10 roda DEPOIS das DUAS rodadas do dia — os cadastros novos já entraram no store antes do planejamento da onda. Desde o #5410 (16/08/2026), `isNovos` e `isRampWarm` PARTICIONAM a fila de 1º envio (`segmentRampWarm` corta por `readNovosCutoff()`) em vez de um ser subconjunto do outro — a exclusão não depende mais da campanha do `novos` ter assentado em `sent` na Brevo antes das 19:10. `novosFreshness` (guard interno de `clarice-envio-run.ts`) confirma isso a cada rodada.
 

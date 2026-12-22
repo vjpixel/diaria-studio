@@ -8,7 +8,7 @@
  * roda (Neo desligado, app fechado, sessão morrendo antes do Passo 5) não
  * sobra nenhum sinal. Este check roda no `300` (task
  * `Diaria-Short-Related-Missed-Alarm`) depois do prazo de desistência da task
- * e olha só o que ela deixa em disco, em `data/` replicado pelo OneDrive.
+ * e olha só o que ela deixa em disco, em `data/` replicado pelo Google Drive.
  *
  * Alarma numa edição de dia útil com Short registrado
  * (`_internal/06-shorts-published.json` com destino `youtube_shorts`) e sem
@@ -23,12 +23,12 @@
  * nada a fazer. Os dois não alarmam.
  *
  * Ausência em `data/` vista no `300` pode ser atraso de replicação do
- * OneDrive (`context/overnight-dispatch-rules.md` item 23). O alarme sai
+ * Google Drive (`context/overnight-dispatch-rules.md` item 23). O alarme sai
  * mesmo assim, porque o custo de um alarme falso é o editor conferir o
  * Studio (1 minuto), e o de um silêncio é o Short ficar sem vínculo; o corpo
  * do alarme diz isso explicitamente. Desde o #12541 o `missing-record` sai
  * como issue `acao` (sem e-mail urgente, `shortRelatedMissedSeverity`) até o
- * registro do vínculo ganhar um canal fora do OneDrive, e a precondição
+ * registro do vínculo ganhar um canal fora do Google Drive, e a precondição
  * "haveria vídeo" é a mesma do plano da task (`assessEditionVideoEvidence`).
  *
  * Desde o #12541 item 2 o registro também vai para o KV da Cloudflare

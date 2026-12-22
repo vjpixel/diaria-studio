@@ -18,7 +18,7 @@ export interface StepSentinel {
   /**
    * sha256 (hex) do conteúdo de cada output no instante do write (#11698).
    * Liga o sentinel ao conteúdo aprovado: com `data/` sincronizado por
-   * OneDrive, o sentinel pode chegar a outro host antes da versão nova dos
+   * Google Drive, o sentinel pode chegar a outro host antes da versão nova dos
    * outputs, e só o hash distingue "versão aprovada" de "cópia pré-gate".
    * Output inexistente ou que não é arquivo fica fora do mapa. Consequência
    * da ausência (`scripts/lib/stage5-freshness.ts`): no sentinel do Stage 4

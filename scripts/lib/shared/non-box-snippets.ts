@@ -3,7 +3,7 @@
  *
  * Critério EM CÓDIGO de "este arquivo de `data/snippets/` não é box de
  * divulgação da newsletter". `data/snippets/` é gitignored e sincronizado por
- * OneDrive (#5227), então o critério não pode depender de alguém editar o
+ * Google Drive (#5227), então o critério não pode depender de alguém editar o
  * arquivo pra acrescentar um marcador: o nome e o próprio conteúdo já dizem.
  *
  * Incidente que motivou (#12202, edição 261105): `onboarding-2.md` (e-mail de

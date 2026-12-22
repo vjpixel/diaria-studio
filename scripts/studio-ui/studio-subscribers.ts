@@ -28,7 +28,7 @@
  * ## Fail-soft: `data/` ausente ou store sem ingestão ainda
  *
  * Mesmo padrão de `buildContactsSummaryLocal` (`dashboard-clarice.ts`):
- * sessão cloud sem o junction OneDrive, ou store existente mas ainda sem
+ * sessão cloud sem o junction do Google Drive, ou store existente mas ainda sem
  * nenhuma ingestão rodada (`openDiariaSubscribersDbSafe` retorna `null`
  * nos dois casos) degradam pra `db.available: false` — a UI mostra "sem
  * dados", nunca quebra.

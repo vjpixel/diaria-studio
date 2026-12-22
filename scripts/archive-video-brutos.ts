@@ -149,7 +149,7 @@ import {
   isMainModule,
   resolveCliAction,
 } from "./lib/cli-args.ts";
-import { formatBytes } from "./lib/onedrive-quota.ts";
+import { formatBytes } from "./lib/format-bytes.ts";
 import { parseRcloneAboutJson } from "./lib/gdrive-quota.ts";
 import { editionDirUnder, editionVideoPublished, todayBrt } from "./prune-video-montage-cache.ts";
 import {

@@ -36,7 +36,7 @@
  * os critérios de liveness dele. **Nunca cria arquivo real do zero** para um
  * grupo cujo real não existe (só backups órfãos) — ver nota abaixo. Escrita
  * ATÔMICA (`writeFileAtomic`, via `writeJsonSafe` interno do módulo) — nunca
- * `Edit` sequencial, que colide com o sync do OneDrive (memória do projeto).
+ * `Edit` sequencial, que colide com o sync do Google Drive (memória do projeto).
  * `reconcileClaims` RECOMPUTA a união contra o estado relido no momento da
  * escrita (não reaplica cegamente o `addedIssues` do plano) — fecha uma
  * corrida onde uma claim legitimamente removida entre o plano e a escrita
@@ -47,7 +47,7 @@
  * **Por que backup órfão (sem arquivo real) nunca vira arquivo real novo:**
  * um backup sem real correspondente não tem como este script saber se a
  * sessão foi genuinamente encerrada (real removido de propósito, ex: GC
- * anterior ou `endSession`) ou se é uma bifurcação tão extrema do OneDrive
+ * anterior ou `endSession`) ou se é uma bifurcação tão extrema do Google Drive
  * que nem o real sobreviveu — as duas leituras exigem contexto que este
  * script não tem. "Recriar o real com o conteúdo do backup" seria uma
  * decisão de RESSUSCITAR sessão morta, categoricamente diferente de

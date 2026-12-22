@@ -43,7 +43,7 @@ de cabeça) fica direto no docstring de `scripts/postmaster-spam-sync.ts`
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `data/.credentials.json`
+`local` — precisa do junction `data/` (Google Drive) + `data/.credentials.json`
 com o scope `postmaster.readonly` + `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_WORKERS_TOKEN`.
 
 ```bash

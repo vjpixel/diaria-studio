@@ -68,7 +68,7 @@
  *     `GET /api/apoios` (contatos + status cruzado via `checkBacker` +
  *     agregação de campanha) e `PUT /api/apoios/contacts/:id` (editar
  *     contato existente) — ver `apoios-data.ts` pro detalhe. Dado pessoal:
- *     só em `data/apoia-se/contacts.jsonl` (junction OneDrive, nunca no
+ *     só em `data/apoia-se/contacts.jsonl` (junction do Google Drive, nunca no
  *     repo). (#3862: o form manual "Adicionar contato" e a rota
  *     `POST /api/apoios/contacts` que ele chamava foram removidos — contato
  *     passa a existir só via `createContact` chamado in-process pelo drain
@@ -205,7 +205,7 @@
  * disponível via CLI direta.)
  *
  * **Exceção controlada (#3602 — CRM de apoios):** `PUT /api/apoios/contacts/:id`
- * escreve SÓ `data/apoia-se/contacts.jsonl` (dado pessoal, junction OneDrive,
+ * escreve SÓ `data/apoia-se/contacts.jsonl` (dado pessoal, junction do Google Drive,
  * nunca no repo/KV) — nunca toca credenciais nem a API apoia.se em modo de
  * escrita (o cruzamento de status é sempre leitura via `checkBacker`). Toda a
  * lógica mora em `apoios-data.ts`. (#3862: a rota de criação manual,
@@ -230,7 +230,7 @@
  *
  * **Exceção controlada (#3924 — seção "Caixas"):** `PUT /api/boxes/:slug`
  * escreve SÓ o conteúdo de um snippet já existente em `data/snippets/`
- * (junction OneDrive, gitignored — snippets de caixa migraram do repo git
+ * (junction do Google Drive, gitignored — snippets de caixa migraram do repo git
  * pra lá em #5227, não são mais versionados). Mesma classe
  * de exceção que #3559/#3602: escopo estreito (1 arquivo por vez, slug
  * validado contra traversal/`README.md`), guard de mtime idêntico ao #3729.

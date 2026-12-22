@@ -20,7 +20,7 @@ npx tsx scripts/lib/clarice-novos-enabled.ts                 # imprime "enabled"
 
 ## Guard de pré-condição — `data/clarice-subscribers/clarice-users.db`
 
-Igual ao `Diaria-Brevo-Diaria-Evaluate` (#4552): se o store SQLite da Clarice não existir (sinal de que o junction `data/` do OneDrive ainda não montou nesta máquina), a task aborta ANTES de tocar Stripe/MV/Brevo — nunca roda sobre um `data/` vazio. Este guard é INDEPENDENTE do kill switch acima; os dois convivem (um cobre "`data/` ainda não sincronizou", o outro cobre "o editor pausou de propósito").
+Igual ao `Diaria-Brevo-Diaria-Evaluate` (#4552): se o store SQLite da Clarice não existir (sinal de que o junction `data/` do Google Drive ainda não montou nesta máquina), a task aborta ANTES de tocar Stripe/MV/Brevo — nunca roda sobre um `data/` vazio. Este guard é INDEPENDENTE do kill switch acima; os dois convivem (um cobre "`data/` ainda não sincronizou", o outro cobre "o editor pausou de propósito").
 
 ## Log
 
@@ -32,7 +32,7 @@ Toda invocação (sucesso, rodada vazia, pausada pelo toggle, ou abortada por qu
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `STRIPE_API_KEY` + `BREVO_CLARICE_API_KEY` + `MILLION_VERIFIER_API_KEY`. O antigo `.ps1` do Windows (`scripts\setup-clarice-novos-schedule.ps1`) foi removido no #5115 (cutover final) — via de arme é só systemd.
+`local` — precisa do junction `data/` (Google Drive) + `STRIPE_API_KEY` + `BREVO_CLARICE_API_KEY` + `MILLION_VERIFIER_API_KEY`. O antigo `.ps1` do Windows (`scripts\setup-clarice-novos-schedule.ps1`) foi removido no #5115 (cutover final) — via de arme é só systemd.
 
 **Linux (systemd, via o registro declarativo `scripts/lib/scheduled-tasks.ts`, épica #4798):**
 

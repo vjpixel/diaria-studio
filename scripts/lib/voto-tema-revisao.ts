@@ -19,7 +19,7 @@
  * `n`/`titulo`/`descricao`/`proponente` de cada opção). Qualquer edição
  * posterior ao marcador muda o hash e invalida a revisão. Comparar `em` com o
  * mtime do arquivo não serviria: gravar o próprio marcador atualiza o mtime, e
- * o OneDrive reescreve mtime ao sincronizar entre máquinas.
+ * o Google Drive reescreve mtime ao sincronizar entre máquinas.
  *
  * A checagem compara o hash com a cédula LOCAL e com a cédula do KV (a que de
  * fato é renderizada no e-mail). Cédula revisada localmente mas não regravada

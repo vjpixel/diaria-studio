@@ -1,4 +1,4 @@
-/** Local-only cleanup (#11240). OneDrive deletion moves files to its recycle bin;
+/** Local-only cleanup (#11240). Google Drive deletion moves files to its recycle bin;
  * quota is not necessarily released immediately. Never follows paths from ledgers.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";

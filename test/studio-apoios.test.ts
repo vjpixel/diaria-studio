@@ -890,7 +890,7 @@ describe("loadContacts / saveContacts / checkDataDirAvailable (#3602)", () => {
   it("checkDataDirAvailable erra quando data/ não existe", () => {
     const noData = join(root, "no-data-dir");
     mkdirSync(noData, { recursive: true });
-    assert.match(checkDataDirAvailable(noData) ?? "", /junction OneDrive/);
+    assert.match(checkDataDirAvailable(noData) ?? "", /junction do Google Drive/);
   });
 
   it("loadContacts retorna [] quando o arquivo ainda não existe (mas data/ existe)", () => {
@@ -1014,7 +1014,7 @@ describe("buildApoiosData (#3602)", () => {
     const root = mkdtempSync(join(tmpdir(), "studio-apoios-nodatadir-"));
     try {
       const result = await buildApoiosData(root, { now: FIXED_NOW });
-      assert.match(result.error ?? "", /junction OneDrive/);
+      assert.match(result.error ?? "", /junction do Google Drive/);
       assert.deepEqual(result.contacts, []);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1450,7 +1450,7 @@ describe("refreshApoiosData (#3859)", () => {
     const root = mkdtempSync(join(tmpdir(), "studio-apoios-refresh-nodatadir-"));
     try {
       const result = await refreshApoiosData(root, { now: FIXED_NOW });
-      assert.match(result.error ?? "", /junction OneDrive/);
+      assert.match(result.error ?? "", /junction do Google Drive/);
       assert.deepEqual(result.contacts, []);
     } finally {
       rmSync(root, { recursive: true, force: true });

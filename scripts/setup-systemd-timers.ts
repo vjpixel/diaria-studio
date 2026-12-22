@@ -18,7 +18,7 @@
  * --task:    gera só a task nomeada (default: todas as SCHEDULED_TASKS).
  * --out-dir: relativo à raiz do repo (default: ".systemd-units/" — git-
  *            ignorado, ver .gitignore; nunca dentro de data/, que é o
- *            junction do OneDrive e não é lugar pra artefato de infra
+ *            junction do Google Drive e não é lugar pra artefato de infra
  *            local).
  * --node-bin: node absoluto do `ExecStart=` (#13136). Sem ele, o node vem do
  *            nvm que casa com o `.nvmrc` (ou do processo, se ele casar), e

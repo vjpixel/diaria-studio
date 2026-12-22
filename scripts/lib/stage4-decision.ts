@@ -298,7 +298,7 @@ export function resolveStage4DecisionForConsumption(
  * Resolve a mtime (ms) de um content file pro freshness check acima,
  * distinguindo "arquivo genuinamente ausente" (ENOENT — caso normal, mtime
  * 0, nunca invalida a decisão por si só) de qualquer OUTRO erro de I/O
- * (EACCES, EPERM, EBUSY, lock transitório do Windows/OneDrive durante um
+ * (EACCES, EPERM, EBUSY, lock transitório do Windows/Google Drive durante um
  * `Edit`/`Write` concorrente do orchestrator no mesmo arquivo) — esse
  * segundo caso é uma checagem que FALHOU, não uma confirmação de "arquivo
  * não mudou", e tratar os dois igual (retornando 0) permitiria que um erro

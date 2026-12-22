@@ -82,7 +82,7 @@ export const GC_INTERACTIVE_MAX_AGE_MS = 2 * 60 * 60 * 1000;
  * que a realidade):** dizia-se aqui que "por construção, uma sessão viva bate
  * heartbeat no arquivo REAL, nunca só no backup". Isso foi FALSIFICADO ao
  * vivo em 01/09/2026 — o arquivo real de uma coordenadora ativa desapareceu
- * num lost-update sobre o junction OneDrive e as únicas cópias com estado
+ * num lost-update sobre o junction do Google Drive e as únicas cópias com estado
  * fresco eram os backups. A janela × margem continua correta e o valor não
  * muda; o que não vale mais é o "nunca". Um backup órfão com heartbeat DENTRO
  * da janela pode, sim, ser sessão viva — e é justamente por isso que ele nunca
@@ -93,7 +93,7 @@ export const GC_INTERACTIVE_MAX_AGE_MS = 2 * 60 * 60 * 1000;
  * em que o conservadorismo não protege nada real.
  *
  * 4× foi escolhido porque ainda deixa folga generosa sobre falhas
- * transitórias de heartbeat (ex: rate limit, hiccup de I/O do OneDrive) sem
+ * transitórias de heartbeat (ex: rate limit, hiccup de I/O do Google Drive) sem
  * se aproximar da ordem de grandeza de `GC_CONSERVATIVE_MAX_AGE_MS` — pro
  * kind `overnight` (`SOFT_STALE_MS` = 90min) dá 6h; medição ao vivo do #6595
  * encontrou 27 órfãos `overnight`, o mais novo já 6,5× além dos 90min, então
@@ -630,7 +630,7 @@ export function planSessionGc(repoRoot: string, opts: SessionGcOptions = {}): Se
  * Aplica `planSessionGc` — remove (best-effort, `rmSync` por arquivo, nunca
  * lança) todo arquivo de todo grupo com `action: "removed"`. Fail-soft por
  * arquivo: se um `rmSync` individual falhar (ex: I/O transitório do
- * OneDrive), os demais arquivos do plano continuam sendo processados — a
+ * Google Drive), os demais arquivos do plano continuam sendo processados — a
  * próxima execução retenta o que sobrou.
  *
  * #6624: quando o grupo removido tem ARQUIVO REAL coordenador (não é

@@ -451,7 +451,7 @@ export const MAX_SESSION_AGE_MS = 24 * 60 * 60 * 1000;
  * 90 minutos — mesma ordem de grandeza do threshold de stall já usado em
  * outros lugares do repo (#2768/#2896; `OVERNIGHT_STALL_THRESHOLD_MIN`, 60
  * min quando esta constante foi escolhida, 45 desde o #5568), com folga
- * extra para a latência de sync do OneDrive entre máquinas (que o TTL de 24h
+ * extra para a latência de sync do Google Drive entre máquinas (que o TTL de 24h
  * não precisava considerar por ser tão folgado).
  *
  * `listActiveSessions` continua usando `MAX_SESSION_AGE_MS` como corte
@@ -593,7 +593,7 @@ export const MERGE_GRANT_TTL_MS = 10 * 60 * 1000;
  * Teto de `touched_paths`/`dirty_paths` por sessão (#6168 Parte A). Acima
  * disso, `collapseTouchedPaths` troca os caminhos por prefixos de diretório —
  * o beacon roda em TODA chamada de ferramenta, e um registro que cresce sem
- * limite num diretório sincronizado por OneDrive é exatamente o tipo de
+ * limite num diretório sincronizado por Google Drive é exatamente o tipo de
  * arquivo que gera cópia de conflito `-safeBackup-NNNN` (#5427/#6130).
  */
 export const TOUCHED_PATHS_CAP = 200;

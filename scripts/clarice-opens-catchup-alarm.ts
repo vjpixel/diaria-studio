@@ -27,7 +27,7 @@
  *   --to       override do destinatário (default: resolveEditorEmail).
  *
  * Env: `data/.credentials.json` com o scope `gmail.send` + o junction `data/`
- * (OneDrive) — mesmo requisito dos demais alarmes por e-mail do repo.
+ * (Google Drive) — mesmo requisito dos demais alarmes por e-mail do repo.
  *
  * Estado: `data/clarice-subscribers/opens-catchup-alarm-state.json` (streak
  * de falhas, `advanceState`) + `opens-catchup-alarm-issues.json` (tracking
