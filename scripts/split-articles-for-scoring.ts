@@ -37,10 +37,11 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, existsSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve, join, dirname } from "node:path";
 import { annotateUseMelhorBucket, annotateHandsOnAllBuckets, annotatePrimarySourceAllBuckets, loadAudienceSignals } from "./lib/audience-affinity.ts"; // #2063, #4843, #5665
 import { dedupeUseMelhorBucket } from "./lib/use-melhor-curation.ts"; // #2276
 import { annotateDiscontinuedUseMelhor, loadDiscontinuationTopics } from "./lib/use-melhor-discontinued.ts"; // #9599
+import { recordScorerPool, type PrimarySourceAnnotation } from "./lib/scorer-inputs.ts"; // #16233
 import { parseArgsWithTrueDefault as parseArgs, isMainModule } from "./lib/cli-args.ts"; // #2834
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -189,12 +190,14 @@ export function main(): void {
   }
 
   // #5665: propagar o metadado determinístico até o payload do scorer.
+  let primaryAnnotation: PrimarySourceAnnotation = "ok";
   try {
     const primaryAnnotated = annotatePrimarySourceAllBuckets(categorized);
     if (primaryAnnotated > 0) {
       console.error(`[split-articles-for-scoring] primary_source anotado em ${primaryAnnotated} artigo(s)`);
     }
   } catch (e) {
+    primaryAnnotation = "failed";
     console.error(`[split-articles-for-scoring] WARN: primary_source annotation falhou (${(e as Error).message}) — seguindo sem anotação`);
   }
 
@@ -356,6 +359,8 @@ export function main(): void {
   if (absPoolOut) {
     writeFileSync(absPoolOut, JSON.stringify({ categorized }, null, 2), "utf8");
     console.error(`[split-articles-for-scoring] pool capado gravado em ${absPoolOut} (#2496)`);
+    // #16233: cópia enxuta das marcas, que o GC preserva (o pool é tmp-*).
+    recordScorerPool(dirname(absPoolOut), flattenCategorized(categorized), primaryAnnotation);
   }
 
   const manifest: SplitManifest = {
