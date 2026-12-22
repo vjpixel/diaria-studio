@@ -162,6 +162,16 @@ describe("evaluateQueda — piso em cadastros e ponto flutuante (#16189)", () =>
     assert.ok(finding, "9/10 contra 0,7 é excesso de 2 cadastros");
   });
 
+  it("baseline 0,4: 3/3 (excesso 1,8, abaixo do piso de 2) fica calado; 4/4 (excesso 2,4) alarma (#16206)", () => {
+    const baseline: Array<[number, number]> = Array.from({ length: 12 }, () => [2, 5]);
+    const calado = evaluateQueda(INDET_DEF, serie(baseline, [3, 3]), DIAS_COM_INSUMO);
+    assert.equal(calado.finding, null);
+    assert.equal(calado.skipMotivo, null, "avaliada e abaixo do piso, não é skip");
+    // Sem a razão do dia o mesmo ponto passa os dois pisos antigos: quem cala é o piso em cadastros.
+    assert.ok(evaluateQueda(INDET_DEF, serie(baseline, [3, 3], false), DIAS_COM_INSUMO).finding);
+    assert.ok(evaluateQueda(INDET_DEF, serie(baseline, [4, 4]), DIAS_COM_INSUMO).finding);
+  });
+
   it("baseline 0,1 e atual 3/10: excesso de 2 alarma", () => {
     const baseline: Array<[number, number]> = Array.from({ length: 12 }, () => [1, 10]);
     assert.ok(evaluateQueda(INDET_DEF, serie(baseline, [3, 10]), DIAS_COM_INSUMO).finding);
