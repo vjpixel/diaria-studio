@@ -117,3 +117,20 @@ describe("orchestrator-stage-6.md §6h — pré-check da purga pelos 2 backends 
     assert.match(skill, /purge-leaderboard\.ts --check-auth/);
   });
 });
+
+describe("orchestrator-stage-6.md §6b-replies — contagem única de já processadas no gate (#16178)", () => {
+  const stage6 = readFileSync(STAGE_6, "utf8");
+  const start = stage6.indexOf("### 6b-replies.");
+  const section = stage6.slice(start, stage6.indexOf("### 6b-site."));
+
+  it("o N do gate soma as não abertas do passo 0 e result.alreadyProcessedCount", () => {
+    assert.ok(start !== -1, "§6b-replies não encontrada");
+    const gateLine = section.split("\n").find((l) => l.includes("já processada(s) no Passo 1b")) ?? "";
+    assert.match(gateLine, /não abertas do passo 0 \+ `result\.alreadyProcessedCount`/);
+  });
+
+  it("result.alreadyProcessedCount não vira linha própria do gate (só na soma)", () => {
+    const n = section.split("result.alreadyProcessedCount").length - 1;
+    assert.equal(n, 1, `esperava 1 menção (a soma), achei ${n}`);
+  });
+});
