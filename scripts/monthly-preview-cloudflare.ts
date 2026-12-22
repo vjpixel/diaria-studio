@@ -62,7 +62,9 @@ import {
   PREVIEW_PUBLIC_IMAGES_FILE,
   previousHtmlRegressions,
   strictImageProblems,
+  type PreviousHtmlBoxes,
 } from "./lib/mensal/monthly-preview-strict.ts"; // #16161
+import { extractProdutoBoxText } from "./lib/mensal/monthly-produto-box.ts"; // #16169
 import { fetchMonthlyEiaPrevResultLine } from "./lib/mensal/monthly-eia-prev-result.ts"; // #2948
 import {
   parseMonthlyCycleArg,
@@ -189,6 +191,13 @@ export interface RunMonthlyPreviewOptions {
    * automática do box de produto usa; o caminho manual, com gate, não.
    */
   strict?: boolean;
+  /**
+   * #16169 (`--previous-box-body`, só com `--require-images`): texto do box de
+   * produto que estava no draft que gerou o HTML no ar. O que ele trouxe de
+   * imagem do KV e de link `/p/` sai da comparação com o HTML no ar, para a
+   * troca do box não reprovar por conteúdo que sai junto com ele.
+   */
+  previousBox?: string | null;
   deps?: PreviewDeps;
 }
 
@@ -335,7 +344,16 @@ export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<Ru
       uploadErrors,
     );
     const livePath = previewOutputPaths(internalDir, false).htmlPath;
-    if (existsSync(livePath)) problems.push(...previousHtmlRegressions(readFileSync(livePath, "utf8"), html));
+    if (existsSync(livePath)) {
+      const boxes: PreviousHtmlBoxes | undefined = typeof o.previousBox === "string" && o.previousBox.trim()
+        ? {
+            previousBox: o.previousBox,
+            nextBox: extractProdutoBoxText(draft),
+            relinkFragment: (frag) => deps.relink(frag, monthlyDir, root).html,
+          }
+        : undefined;
+      problems.push(...previousHtmlRegressions(readFileSync(livePath, "utf8"), html, boxes));
+    }
     if (problems.length > 0) {
       // Nada gravado: o HTML e o public-images.json de envio ficam como estavam.
       return { ...base, ok: false, problems };
@@ -349,10 +367,24 @@ export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<Ru
   return { ...base, ok: true, problems: [], htmlPath, publicImagesPath };
 }
 
+/**
+ * Combinações de flags inválidas (o `main` sai 2). `--previous-box-body` (#16169)
+ * é só da troca automática: sem `--require-images` o caminho manual, com gate,
+ * nunca desconta box.
+ */
+export function previewFlagsProblem(f: { strict: boolean; dryRun: boolean; hasPreviousBox: boolean; previousBox?: string }): string | null {
+  if (f.strict && f.dryRun) return "--require-images não combina com --dry-run (dry-run não sobe imagens)";
+  if (f.hasPreviousBox && !f.strict) return "--previous-box-body só vale junto com --require-images";
+  if (f.hasPreviousBox && f.previousBox === undefined) return "--previous-box-body exige o texto do box como valor";
+  return null;
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes("--dry-run");
   const strict = argv.includes("--require-images");
+  const prevBoxIdx = argv.indexOf("--previous-box-body");
+  const previousBox = prevBoxIdx >= 0 ? argv[prevBoxIdx + 1] : undefined;
 
   // Aceita --cycle 2605-06 (novo) ou --yymm 2605 (legado compat).
   // --yymm é convertido para ciclo via parseMonthlyCycleArg (que trata
@@ -371,17 +403,18 @@ async function main(): Promise<void> {
   }
   if (!cycle) {
     console.error(
-      "Uso: monthly-preview-cloudflare.ts --cycle YYMM-MM [--dry-run | --require-images]\n" +
+      "Uso: monthly-preview-cloudflare.ts --cycle YYMM-MM [--dry-run | --require-images [--previous-box-body TEXTO]]\n" +
       "Compat: monthly-preview-cloudflare.ts --yymm YYMM [--dry-run]",
     );
     process.exit(2);
   }
-  if (strict && dryRun) {
-    console.error("--require-images não combina com --dry-run (dry-run não sobe imagens)");
+  const flagsProblem = previewFlagsProblem({ strict, dryRun, hasPreviousBox: prevBoxIdx >= 0, previousBox });
+  if (flagsProblem) {
+    console.error(flagsProblem);
     process.exit(2);
   }
 
-  const r = await runMonthlyPreview({ cycle, monthlyDir: resolveMonthlyDir(cycle), root: ROOT, dryRun, strict });
+  const r = await runMonthlyPreview({ cycle, monthlyDir: resolveMonthlyDir(cycle), root: ROOT, dryRun, strict, previousBox });
   if (!r.ok) {
     // Última linha do stderr: é a que o chamador automático mostra no relatório.
     console.error(`[monthly-preview-cloudflare] preview reprovado${strict ? " (modo estrito)" : ""}: ${r.problems.join("; ")}`);

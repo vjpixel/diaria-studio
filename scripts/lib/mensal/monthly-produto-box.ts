@@ -266,6 +266,25 @@ export function insertProdutoBox(draft: string, body: string, opts: { force?: bo
 }
 
 /**
+ * #16169: texto do(s) box(es) do slot entre o D2 e o D3 (`**DIVULGAÇÃO**` e/ou
+ * `**CADASTRO**`), sem o separador, ou `null` sem slot/sem box. É o que o
+ * preview estrito desconta da comparação com o HTML no ar: o box que sai (e o
+ * que entra) não conta como conteúdo editorial perdido. Puro.
+ */
+export function extractProdutoBoxText(draft: string): string | null {
+  const text = draft.replace(/\r\n/g, "\n");
+  const d2 = text.search(D2_LINE_RE);
+  const d3 = text.search(D3_LINE_RE);
+  if (d2 < 0 || d3 < 0 || d3 < d2) return null;
+  const boxes = text
+    .slice(d2, d3)
+    .split(SEPARATOR_RE)
+    .filter((p, i) => i > 0 && (DIVULGACAO_LABEL_RE.test(firstLabel(p)) || CADASTRO_LABEL_RE.test(firstLabel(p))))
+    .map((p) => p.trim());
+  return boxes.length ? boxes.join("\n\n") : null;
+}
+
+/**
  * Aviso de validade do cupom/oferta contra a data de ENVIO (`AAAA-MM-DD`).
  * `null` quando não há nada a avisar (sem `expires:` ou válido no envio).
  */
