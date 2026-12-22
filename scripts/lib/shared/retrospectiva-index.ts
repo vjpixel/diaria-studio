@@ -18,7 +18,8 @@
  * "Outras retrospectivas" de cada trecho público, o bloco de retrospectivas na
  * raiz de `arquivo.diar.ia.br` e a página do apoiador. Acrescentar uma
  * retrospectiva aqui a publica nos cinco lugares de uma vez; não há segunda lista pra esquecer
- * (`test/retrospectiva-index-12032.test.ts` trava isso).
+ * (`test/retrospectiva-index-12032.test.ts` trava os quatro primeiros e
+ * `test/apoiador-conteudo-16286.test.ts`, a página do apoiador).
  *
  * Por que uma lista e não `ARTICLES.list()` no KV: mesmo racional que o
  * Worker já documentava pro sitemap. `list()` custaria uma chamada por

@@ -47,6 +47,13 @@ describe("#16286 — retrospectivas publicadas", () => {
     assert.deepEqual(mensais, [...mensais].sort().reverse());
   });
 
+  it("a página do apoiador lista todas as mensais publicadas", () => {
+    const html = pagina("apoiador");
+    for (const p of RETROSPECTIVAS_PUBLICADAS.filter((x) => /^\d{4}$/.test(x) && !x.startsWith("20"))) {
+      assert.ok(html.includes(`https://retrospectiva.diar.ia.br/${p}?t=`), p);
+    }
+  });
+
   it("mês no ar fora da lista vira aviso no verify; na lista ou fora do ar, não", async () => {
     const no = (status: number) =>
       (async () => new Response('<div id="retrospectiva-paywall">', { status })) as unknown as typeof fetch;

@@ -405,7 +405,8 @@ resposta. **`--dry-run` para aqui.**
 
 ## Passo 3 — página (canal `pagina`)
 
-Pulado se `--skip pagina` ou já `done` sem `--force`.
+Pulado se `--skip pagina` ou já `done` sem `--force`, **menos o item "Mês novo
+na lista" abaixo, que se confere sempre**.
 
 Se o Passo 0 deu `not_live`: publicar (só KV, **sem deploy de Worker**):
 
@@ -422,7 +423,8 @@ foi manual (07/09/2026, #7580).
 mesmo PR do Passo 7 (com `--skip box`, PR próprio). A lista alimenta o sitemap,
 o índice, a nav dos trechos e a página do apoiador; o deploy sai no merge. O
 `verify-retrospectiva-page.ts` abaixo avisa enquanto o mês faltar no checkout
-local: o aviso some com a edição, antes do merge, então confirmar o PR mergeado.
+local: o aviso some com a edição, antes do merge, então o resumo do Passo 8 diz
+o estado do PR (mergeado ou aberto).
 Vale também com `--skip pagina` e na retomada com `pagina` ou `box` já `done`.
 Não bloqueia os passos seguintes.
 
@@ -709,6 +711,9 @@ slot; um 3º valor no slot (drift de config) também é no-op, com aviso. Mesmo
 fluxo de branch/PR quando houver diff.
 
 ## Passo 8 — resumo + registro
+
+Incluir no resumo uma linha com o mês na lista (#16286): `{AAMM}` em
+`RETROSPECTIVAS_PUBLICADAS` na `master`, ou o link do PR ainda aberto.
 
 - `logEvent` (`scripts/lib/run-log.ts`) por canal, `edition: "{ciclo}"`
   (os scripts de página e dos posts públicos já registram o seu).
