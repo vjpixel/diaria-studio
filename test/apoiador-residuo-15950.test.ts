@@ -108,6 +108,23 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
     assert.equal(withConteudoOuGateLinks("<p>sem link</p>").rewritten, 0);
   });
 
+  it("#16128: href do gate fora de <a> fechado (VML) ou em bloco condicional sem ?t= é contado em semToken", () => {
+    const vml = `<!--[if mso]><v:roundrect href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612"></v:roundrect><![endif]-->`;
+    const a = withConteudoOuGateLinks(vml);
+    assert.equal(a.rewritten, 0);
+    assert.equal(a.semToken, 1, "botão VML sem token");
+
+    const blocoSemToken = `{% if subscriber.${APOIADOR_CONTEUDO_KIT_FIELD} != blank %}<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612">guia</a>{% else %}x{% endif %}`;
+    const b = withConteudoOuGateLinks(blocoSemToken);
+    assert.equal(b.rewritten, 0);
+    assert.equal(b.semToken, 1, "link do gate em bloco condicional sem ?t=");
+
+    // corpo normal: tudo reescrito, nada sobra
+    assert.equal(withConteudoOuGateLinks(corpo).semToken, 0);
+    // misto: <a> comum é reescrito, o VML sobra
+    assert.equal(withConteudoOuGateLinks(`${corpo}${vml}`).semToken, 1);
+  });
+
   it("o default de withApoioGateTokenLinks (sem 3º argumento) continua o apoio_token de antes", () => {
     const antigo = withApoioGateTokenLinks(corpo);
     assert.ok(antigo.html.includes(`?t={{ subscriber.${APOIO_GATE_TOKEN_KIT_FIELD} }}"`));

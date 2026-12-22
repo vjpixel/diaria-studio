@@ -173,7 +173,7 @@ export function apoioGateMagicLink(url: string, mergeTag: string = APOIO_GATE_TO
  *  regra de `classifyRetrospectivaPath`) ou `/manual-de-bolso/...`. As
  *  retrospectivas de cadastro grátis (`/AAAA`, `/aniversarioAAAA`), o índice e
  *  o resto do host ficam de fora: lá o token não muda nada. */
-function isApoioGatedPath(pathname: string): boolean {
+export function isApoioGatedPath(pathname: string): boolean {
   const p = pathname.replace(/^\/+/, "").replace(/\/+$/, "").toLowerCase();
   if (p.startsWith("manual-de-bolso/")) return true;
   const m = /^(\d{2})(\d{2})$/.exec(p);
