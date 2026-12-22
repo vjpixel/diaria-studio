@@ -18,7 +18,8 @@
  *
  * Os bônus sem canal de entrega no repo (nome na lista, desconto, Sala do Núcleo,
  * acesso antecipado, sugestão de temas) seguem a página `apoia.se/diaria`, lida em
- * 22/12/2026 (#16286): mudou lá, muda aqui. O agradecimento na edição fica fora
+ * 22/12/2026 (#16286): mudou lá, muda aqui. Exceção: o desconto vale
+ * para cursos e aulas (editor, 22/12/2026), e lá ainda cita só um curso. O agradecimento na edição fica fora
  * de propósito: não está naquela página e é um gesto único, na entrada.
  *
  * O Artigo Especial saiu dos níveis em 01/12/2026 (#14533) e não aparece aqui.
@@ -145,7 +146,7 @@ export const APOIADOR_BENEFICIOS: readonly Beneficio[] = [
   },
   {
     id: "desconto-curso",
-    titulo: "Desconto no curso Conteúdo Autêntico com IA",
+    titulo: "Desconto em cursos e aulas da diar.ia.br",
     descricao: "No valor do seu apoio mensal. Para usar, responda a qualquer e-mail da diar.ia.br pedindo o seu cupom.",
     niveis: ["amigo", "apoiador", "mantenedor", "patrono"],
   },
