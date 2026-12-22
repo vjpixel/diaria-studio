@@ -40,7 +40,7 @@
  * Até o #7170, `saveManifest` rodava a cada post do loop principal — numa
  * reingestão de 256 posts (`--reset`, #7181) isso significou 256 reescritas
  * de `beehiiv-ingest-manifest.json` em ~4 minutos (~1 a cada 940ms). Medido
- * ao vivo: essa cadência bastou pra o cliente Google Drive (`data/` é
+ * ao vivo: essa cadência bastou pra o cliente OneDrive (`data/` é
  * junctioned pra lá, ver CLAUDE.md §2b) perder a corrida contra o próprio
  * rename atômico do `writeFileAtomic` — o arquivo "sumia" no meio da
  * leitura do hash (`ENOENT`), o cliente respondia com 409/`resourceModified`

@@ -197,7 +197,7 @@
  * (`--session-id X` funciona também se passado explicitamente — o hook só
  * injeta quando a flag está AUSENTE, nunca sobrescreve um valor já presente.)
  *
- * **#6130 — conflitos de sync do Google Drive e GC de registros encerrados.**
+ * **#6130 — conflitos de sync do OneDrive e GC de registros encerrados.**
  * `data/sessions/` vive numa junction do Google Drive compartilhada entre máquinas
  * e pode bifurcar um arquivo de sessão em cópias de conflito com sufixo
  * `-safeBackup-NNNN` (ex: `continuo-300-{uuid}-300-safeBackup-0001.json`)

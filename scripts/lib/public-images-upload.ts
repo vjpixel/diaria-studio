@@ -918,7 +918,7 @@ export async function uploadPublicImages(
         // teve sucesso), o `continue` abaixo preserva esse cache antigo sem
         // NENHUMA reverificação — é exatamente esse silêncio que permitiu o
         // incidente ao vivo da edição 260812 (arquivo local sumiu após um
-        // rename malsucedido sob junction do Google Drive, e o cache stale seguiu
+        // rename malsucedido sob junction OneDrive, e o cache stale seguiu
         // sendo servido como se fosse válido). Não bloqueamos o upload (a
         // maioria dos specs `optional` legitimamente nunca teve upload nenhum
         // — `existing[spec.key]` ausente é o caso normal), mas tornamos o

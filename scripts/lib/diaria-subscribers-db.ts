@@ -569,7 +569,7 @@ const REBUILD_TMP_INFIX = ".rebuild-tmp-";
  *
  * **Motivação (#7187):** o `--reset` do builder
  * (`diaria-subscribers-ingest-beehiiv.ts`, #7181) apagava o `.db` e recriava
- * no lugar. Entre máquinas (o store é sincronizado via Google Drive), a DELEÇÃO
+ * no lugar. Entre máquinas (o store é sincronizado via OneDrive), a DELEÇÃO
  * se propagava antes da recriação terminar: a outra máquina ficava sem store
  * nenhum — só os sidecars `-wal`/`-shm` órfãos, estado inválido (um
  * consumidor local falha, ou pior, tenta abrir banco a partir de sidecars que

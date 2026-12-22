@@ -3971,7 +3971,7 @@ export const SCHEDULED_TASKS: RegisteredScheduledTaskDefinition[] = [
   {
     // #9725 — o #7278 entregou scripts/gc-data-dir.ts mas fechou sem
     // agendamento: em 06/10/2026 o dry-run achou 1,08 GB acumulados em ~1
-    // mes desde a ultima limpeza manual (risco: cota do Google Drive estourar e
+    // mes desde a ultima limpeza manual (risco: cota do OneDrive estourar e
     // parar o sync de data/ entre as maquinas). `--apply` SEM
     // `--include-bucket`: o bucket opt-in `mv-cache` (pode guardar resultado
     // MillionVerifier ja pago, ainda nao persistido nos CSVs) fica de fora

@@ -117,7 +117,7 @@ function defaultClaudeDir(): string {
  *  `readdirSync(path, { recursive: true })`, que no Node 24 DESCE em
  *  symlink de diretório (medido: `a/up -> ..` vira `a/up/a/up/...` até o
  *  ELOOP) e materializa a lista inteira em memória. Scratchpads de sessão
- *  guardam symlinks pro `data/` do Google Drive e pro `node_modules` do repo —
+ *  guardam symlinks pro `data/` do OneDrive e pro `node_modules` do repo —
  *  a varredura enumerava o `data/` inteiro a cada sessão e estourava o
  *  heap (4,3 GB, `FATAL ERROR: ... JavaScript heap out of memory`) todo dia
  *  desde 06/10/2026, com a unit `diaria-tmp-cleanup` vermelha. Agora a

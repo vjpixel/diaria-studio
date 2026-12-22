@@ -3,7 +3,7 @@
  *
  * Leitura de arquivo de texto que, em caso de erro, relança com o CAMINHO do
  * arquivo e o código do erro. O `readFileSync` cru, num arquivo marcado como
- * offline pelo Google Drive (atributo `O`, "O provedor de arquivos de nuvem
+ * offline pelo OneDrive (atributo `O`, "O provedor de arquivos de nuvem
  * fechou inesperadamente"), falha só com `UNKNOWN: unknown error, read` — sem
  * nome de arquivo nem pista da causa. Caso de origem: `publish-circle-stack.ts
  * --publish-monday 261109` saiu com exit 1 e essa linha só; levou várias
