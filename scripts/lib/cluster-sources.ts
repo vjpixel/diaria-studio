@@ -21,6 +21,8 @@
  */
 
 import { unionNewsletterMentions } from "./newsletter-mention-bonus.ts"; // #9365
+import { isAggregator } from "./aggregators.ts"; // #16222
+import { isOfficialLancamentoUrl } from "./launch-heuristics.ts";
 
 /** Uma fonte do cluster, preservada no artigo vencedor. */
 export interface ClusterSource {
@@ -114,6 +116,44 @@ export function toClusterSource(a: ClusterArticle): ClusterSource {
   const mentions = unionNewsletterMentions(a.newsletter_mentions);
   if (mentions.length > 0) cs.newsletter_mentions = mentions;
   return cs;
+}
+
+/**
+ * #16222: item em URL de agregador cujo `cluster_sources` já traz o original
+ * passa a apontar pra ele (domínio oficial primeiro, senão a primeira fonte
+ * não-agregadora), em vez de o fato sair do pool junto com o agregador.
+ * `isAllowed` deixa o caller vetar candidatas (blacklist editorial).
+ *
+ * Muta `article` in-place; `aggregator_url` guarda a URL trocada (auditoria).
+ * Devolve `false` sem mexer quando a URL não é de agregador ou não há original.
+ */
+export function promotePrimarySource(
+  article: ClusterArticle,
+  isAllowed: (url: string) => boolean = () => true,
+): boolean {
+  if (!isAggregator(article.url)) return false;
+  const sources = Array.isArray(article.cluster_sources) ? article.cluster_sources : [];
+  const candidates = sources.filter((s) => s.url && !isAggregator(s.url) && isAllowed(s.url));
+  const primary = candidates.find((s) => isOfficialLancamentoUrl(s.url)) ?? candidates[0];
+  if (!primary) return false;
+
+  article.aggregator_url = article.url;
+  article.url = primary.url;
+  if (primary.title) article.title = primary.title;
+  if (primary.source) article.source = primary.source;
+  if (primary.published_at) {
+    article.published_at = primary.published_at;
+    article.date = primary.published_at;
+  }
+  if (primary.flag === "editor_submitted") article.flag = primary.flag;
+  const mentions = unionNewsletterMentions(article.newsletter_mentions, primary.newsletter_mentions);
+  if (mentions.length > 0) article.newsletter_mentions = mentions;
+
+  // links de agregador também não ficam como fonte adicional
+  const rest = sources.filter((s) => s !== primary && !isAggregator(s.url));
+  if (rest.length === 0) delete article.cluster_sources;
+  else article.cluster_sources = rest;
+  return true;
 }
 
 /**
