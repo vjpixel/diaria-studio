@@ -20,6 +20,7 @@
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { isMainModule } from "./lib/cli-args.ts";
+import { GH_SPAWN_MAX_BUFFER } from "./lib/shared/gh-run.ts";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -210,7 +211,7 @@ function fetchBugIssues(): GhIssueRaw[] {
       "--limit", "1000",
       "--json", "number,title,state,createdAt,closedAt,labels",
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", maxBuffer: GH_SPAWN_MAX_BUFFER },
   );
   if (result.status !== 0) {
     throw new Error(`gh issue list falhou: ${result.stderr}`);

@@ -143,18 +143,22 @@ function sleepSync(ms: number): void {
 
 const defaultBackoffMs = (attempt: number): number => 2_000 * attempt;
 
-/** Falha que repetir não resolve: a issue/PR citada não existe. */
+/** Falha que repetir não resolve: a issue/PR citada não existe, ou a saída
+ * passou do `maxBuffer` (#16210: o mesmo backlog estoura de novo). */
 function isPermanentGhFailure(res: GhSpawnResult): boolean {
+  if (res.errorCode === "ENOBUFS") return true;
   return /could not resolve to an? (issue|pull ?request)/i.test(res.stderr);
 }
 
 /** Pure: resume uma falha do `gh` pro log — status (ou morte por
- * timeout/sinal) e as primeiras linhas do stderr. Exportado pra teste. */
+ * `ENOBUFS`, timeout ou sinal) e as primeiras linhas do stderr. Exportado pra teste. */
 export function describeGhFailure(res: GhSpawnResult, timeoutMs: number | undefined): string {
   const status =
-    res.status === null
-      ? `processo morto (timeout de ${timeoutMs ?? "?"}ms ou sinal)`
-      : `exit ${res.status}`;
+    res.errorCode === "ENOBUFS"
+      ? "processo morto (ENOBUFS: stdout acima do limite de maxBuffer)"
+      : res.status === null
+        ? `processo morto (timeout de ${timeoutMs ?? "?"}ms ou sinal)`
+        : `exit ${res.status}`;
   const stderrLines = res.stderr
     .split(/\r?\n/)
     .map((l) => l.trim())
