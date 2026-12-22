@@ -128,7 +128,7 @@ export function readClariceGateBlock(editionDir: string): string {
  * o banner apresentado continua com o texto completo.
  *
  * Espera a linha já com os espaços colapsados. O caminho pode ter espaço
- * (OneDrive no Windows), então vai até ` --edition AAMMDD` ou até o fim da
+ * (Google Drive no Windows), então vai até ` --edition AAMMDD` ou até o fim da
  * linha, nunca até o 1º espaço.
  */
 export function normalizeClariceBannerLine(line: string): string {

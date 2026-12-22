@@ -126,7 +126,7 @@ function lerEdicoes(path: string): EdicaoEmVoo[] {
  * arquivo independentemente, e a leitura de pausa dependia da premissa "erro
  * já reportado pela leitura de braços" para não duplicar warning; a premissa
  * só vale se as duas leituras virem conteúdo IDÊNTICO, o que não é garantido
- * quando `run-state.json` é multi-writer via OneDrive — 2 reads podem ver 2
+ * quando `run-state.json` é multi-writer via Google Drive — 2 reads podem ver 2
  * estados diferentes do arquivo no meio de uma gravação).
  *
  * O fallback de `bracos` são os canais DERIVADOS do CSV, e por isso as duas

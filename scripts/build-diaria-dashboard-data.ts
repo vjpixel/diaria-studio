@@ -724,7 +724,7 @@ export function extractPublishedUseMelhorUrls(reviewedMdPath: string): Set<strin
  */
 export function buildUseMelhorSummary(
   // #2511 self-review (Angle Altitude): params opcionais p/ isolar testes do DATA_DIR
-  // real (junction OneDrive). Default = produção. Testes injetam dir/csv temporário.
+  // real (junction do Google Drive). Default = produção. Testes injetam dir/csv temporário.
   editionsDir: string = join(DATA_DIR, "editions"),
   csvPath: string = join(DATA_DIR, "link-ctr-table.csv"),
 ): UseMelhorSummary | null {

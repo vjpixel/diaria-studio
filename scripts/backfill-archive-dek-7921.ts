@@ -6,7 +6,7 @@
  * (`workers/site/public/p/{slug}/index.html`) que já estavam COMMITTED
  * antes dessa mudança. Regenerar via `gen-archive-pages.ts` exigiria
  * `data/beehiiv-cache/posts/*.json` (gitignored — não disponível fora de
- * uma máquina com a junction do OneDrive, ver CLAUDE.md §2b) — este script
+ * uma máquina com a junction do Google Drive, ver CLAUDE.md §2b) — este script
  * deriva a dek a partir do que JÁ ESTÁ no HTML committed, sem precisar do
  * cache: `<title>` (D1) + `<meta name="description">` (D1 + D2|D3, #6281).
  *

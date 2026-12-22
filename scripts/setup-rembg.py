@@ -37,7 +37,7 @@ def write_output(output, data):
     """Grava o recorte num temporário fora do repo e move para o destino (#11370).
 
     No Neo, o Python do venv às vezes não enxerga um destino sob a junction
-    `data/` (OneDrive) e `write_bytes` direto morre com `[Errno 2]` sem dizer
+    `data/` (Google Drive) e `write_bytes` direto morre com `[Errno 2]` sem dizer
     qual parte do caminho falta. Aqui a pasta é conferida antes, o PNG nasce
     no temporário do sistema (que sempre funcionou) e só então vai para o
     destino; qualquer falha nos dois passos vira erro com a causa e o
@@ -47,7 +47,7 @@ def write_output(output, data):
     if not parent.is_dir():
         raise RuntimeError(
             f"pasta de destino do --output inacessível pelo Python: {parent} "
-            "(não existe ou, sob a junction data/ do OneDrive, não é visível pelo venv). "
+            "(não existe ou, sob a junction data/ do Google Drive, não é visível pelo venv). "
             "Grave fora de data/ (ex.: --output retrato.png na raiz do repo) e copie depois."
         )
     fd, tmp = tempfile.mkstemp(suffix=output.suffix or ".png", prefix="rembg-")
@@ -59,7 +59,7 @@ def write_output(output, data):
         except OSError as error:
             raise RuntimeError(
                 f"destino do --output inacessível pelo Python: {output} ({error}). "
-                "Se está em data/ (junction do OneDrive), grave fora de data/ e copie depois."
+                "Se está em data/ (junction do Google Drive), grave fora de data/ e copie depois."
             ) from error
     finally:
         if os.path.exists(tmp):
@@ -94,7 +94,7 @@ def main():
             parser.error("recorte exige --input e --output")
         if args.input.resolve() == args.output.resolve():
             parser.error("entrada e saída precisam ser diferentes")
-        # Modelo/cache explícitos, fora do OneDrive. Download inicial pelo rembg.
+        # Modelo/cache explícitos, fora do Google Drive. Download inicial pelo rembg.
         os.environ["U2NET_HOME"] = str(VENV / "models")
         from rembg import new_session, remove
         result = remove(args.input.read_bytes(), session=new_session(MODEL, providers=["CPUExecutionProvider"]))

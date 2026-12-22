@@ -89,7 +89,7 @@ npx tsx scripts/npm-version-drift-alarm.ts --threshold-days 7 # default 7
 
 ## Setup (ação local one-time do editor)
 
-`local` — precisa do junction `data/` (OneDrive) + `data/.credentials.json` com
+`local` — precisa do junction `data/` (Google Drive) + `data/.credentials.json` com
 o scope `gmail.send` (só quando há achado pra de fato enviar o e-mail). Roda em
 qualquer plataforma que tenha `npm` — não é específico do `300`.
 

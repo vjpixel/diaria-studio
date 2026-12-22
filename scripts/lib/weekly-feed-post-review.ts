@@ -16,7 +16,7 @@
  * em que as passadas foram atestadas. Qualquer edição posterior (inclusive uma
  * nova versão pedida pelo editor) muda o hash e invalida o marcador, então o
  * check do Passo 9 recusa até as duas passadas rodarem de novo. "Depois da
- * última edição" é medido por conteúdo, não por relógio: o OneDrive reescreve
+ * última edição" é medido por conteúdo, não por relógio: o Google Drive reescreve
  * mtime ao sincronizar.
  *
  * A Clarice deixa evidência no disco: o `{S}-filtrado.json` que o Passo 5 já

@@ -428,7 +428,7 @@ function buildIndex(check: boolean): void {
 
 /** Default `data/hub-fact-check` (produção); testável via `--fact-check-dir`
  * (só usado por testes — aponta pra um dir temporário e nunca toca o
- * `data/` real, que numa máquina local é a junction OneDrive, #495-adjacent:
+ * `data/` real, que numa máquina local é a junction do Google Drive, #495-adjacent:
  * nada aqui deveria escrever em `data/` durante um test run). */
 function factCheckDataDir(override?: string): string {
   return override ? resolve(ROOT, override) : resolve(ROOT, "data/hub-fact-check");

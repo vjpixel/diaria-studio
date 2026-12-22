@@ -67,7 +67,7 @@
  *
  * **Fail-soft na Parte 2, NUNCA bloqueia (#2643, label `local`, mesmo
  * contrato de `hub-staleness-check.ts`).** O cache Beehiiv só existe com o
- * junction `data/` (OneDrive) populado — em sessão cloud, ou antes do 1º
+ * junction `data/` (Google Drive) populado — em sessão cloud, ou antes do 1º
  * `beehiiv-sync.ts`, o diretório não existe. Tratado como "nada a
  * detectar", não como erro: a Parte 1 (regen mecânica, que só depende de
  * código já commitado) roda mesmo assim; só a Parte 2 é pulada com aviso em
@@ -86,7 +86,7 @@
  * nunca rodaram nesta unidade (worktree isolado, sem `data/.credentials.json`
  * real) — a Parte 1 (regen mecânica) FOI validada ao vivo nesta unidade
  * (`npx tsx scripts/regenerate-entity-pages.ts --dry-run`, rodando contra o
- * `data/` real via junction OneDrive, ver PR); a Parte 2 (alarme) só via
+ * `data/` real via junction do Google Drive, ver PR); a Parte 2 (alarme) só via
  * teste com a lógica pura (sem rede/Gmail real).
  */
 import { existsSync, readFileSync, mkdirSync } from "node:fs";

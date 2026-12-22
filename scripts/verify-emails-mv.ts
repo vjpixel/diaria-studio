@@ -1029,7 +1029,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 1;
   }
   // Só cria a pasta do ciclo DEPOIS de validar o store — senão um typo no
-  // --cohort/--db/--since deixa um dir de ciclo vazio órfão (que ainda sincroniza pro OneDrive).
+  // --cohort/--db/--since deixa um dir de ciclo vazio órfão (que ainda sincroniza pro Google Drive).
   ensureDir(cycleDir);
 
   // #4347 Etapa 2d: --since particiona o recorte por cohort (modo NOVO,

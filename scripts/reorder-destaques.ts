@@ -189,7 +189,7 @@ const defaultRenameFileDeps: RenameFileDeps = {
  *
  * `renameSync` retornar sem lançar NÃO garante que o arquivo de destino
  * ainda existe momentos depois: numa pasta sincronizada por um provedor tipo
- * OneDrive (`data/` é uma directory junction), uma sequência de vários
+ * Google Drive (`data/` é uma directory junction), uma sequência de vários
  * renames rápidos em 1-2s pode disparar resolução de conflito do provedor de
  * sync que descarta uma das versões "perdedoras" DEPOIS que a chamada já
  * retornou com sucesso do ponto de vista do Node — não há como detectar isso
@@ -231,7 +231,7 @@ interface PendingFileRename {
 /**
  * Aplica um conjunto de renomeações de arquivo (#5564 — substitui a dança de
  * rename-em-2-passos original→TMP→final que rodava inteiramente DENTRO do
- * diretório sincronizado pelo OneDrive).
+ * diretório sincronizado pelo Google Drive).
  *
  * Causa raiz do #5564: mesmo com `renameSyncVerified` (#5085), um reorder
  * real perdeu conteúdo — a issue documentou uma "reversão pós-hoc":
@@ -240,7 +240,7 @@ interface PendingFileRename {
  * qualquer sinal de erro visível ao script. A causa é estrutural: uma
  * sequência de 6+ renames rápidos (create+delete pairs, já que rename =
  * delete-antigo + create-novo do ponto de vista do provedor de sync) dentro
- * da pasta sincronizada dá ao OneDrive múltiplas oportunidades de resolução
+ * da pasta sincronizada dá ao Google Drive múltiplas oportunidades de resolução
  * de conflito, cada uma podendo descartar a versão "perdedora" de forma
  * assíncrona — nenhum delay de verificação pós-rename elimina essa janela,
  * só encolhe.
@@ -249,7 +249,7 @@ interface PendingFileRename {
  * diretório sincronizado.
  *   1. Cada arquivo que muda de nome é COPIADO (não movido) pro um diretório
  *      de staging local via `mkdtempSync(os.tmpdir())` — genuinamente fora
- *      da junction do OneDrive, nunca sincronizado.
+ *      da junction do Google Drive, nunca sincronizado.
  *   2. Só depois de TODOS os arquivos afetados terem sido capturados com
  *      sucesso no staging, cada um é escrito (via `copyFileSync`, não
  *      `renameSync`) DIRETO no path final dentro do diretório sincronizado —
@@ -309,7 +309,7 @@ interface PendingFileRename {
  * tratamento best-effort já dado à falha síncrona): a deleção resolve o
  * caso comum, e replicar aqui a verificação com delay do Passo 3
  * adicionaria latência real a TODA reordenação de destaque para mitigar
- * um cenário de baixa probabilidade (a janela de reversão do OneDrive é
+ * um cenário de baixa probabilidade (a janela de reversão do Google Drive é
  * mais associada a escritas de conteúdo variável, tipo `run-log.jsonl`,
  * do que a deleções simples) e severidade P2. Se o órfão reaparecer
  * depois de um reorder, é detectável/limpável manualmente — não há
@@ -1211,7 +1211,7 @@ export function reindexCarouselSourceHashes(
  * hoje está em `destaque: newOrder[i]` passa a ser `destaque: i+1`, e o
  * array é reordenado na mesma ordem (posição 0 = D1 novo, etc). O texto
  * pré-baixado (`d{N}.txt`) segue a mesma permutação via
- * `stageAndWriteVerified` — mesmo mecanismo anti-corrida do OneDrive usado
+ * `stageAndWriteVerified` — mesmo mecanismo anti-corrida do Google Drive usado
  * pelas imagens/prompts.
  *
  * Ausente (edição sem fact-check pré-baixado, ou já rodou Stage 5) → no-op
@@ -1363,7 +1363,7 @@ export function reorderFactCheckSources(
 
   // d{N}.txt + d{N}-extra-{k}.txt — mesmo mecanismo staging+verify das
   // imagens/prompts, já que este diretório também mora dentro do `data/`
-  // sincronizado pelo OneDrive. Um lote só: o staging resolve ciclos da
+  // sincronizado pelo Google Drive. Um lote só: o staging resolve ciclos da
   // permutação (d1↔d2) para os dois tipos de arquivo de uma vez.
   const pending: PendingFileRename[] = [];
   for (let i = 0; i < newOrder.length; i++) {
@@ -1850,7 +1850,7 @@ function main(): void {
   // (#8679, review finding #1 — P1) `reorderFactCheckSources` internamente
   // chama `stageAndWriteVerified` pro rename de `d{N}.txt` — a MESMA
   // primitiva de imagens/prompts do passo 1/2 acima, que pode LANÇAR em
-  // conflito de sync do OneDrive (ver docstring de `stageAndWriteVerified`).
+  // conflito de sync do Google Drive (ver docstring de `stageAndWriteVerified`).
   // Ao contrário do passo 1/2 (que roda ANTES de qualquer escrita de texto,
   // justamente pra que um abort ali deixe o disco no estado PRÉ-reorder),
   // este passo roda DEPOIS que `01-approved*.json`/`02-reviewed.md`/

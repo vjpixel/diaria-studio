@@ -370,8 +370,8 @@ export function buildCorrelationComment(
 // ---------------------------------------------------------------------------
 // Idempotência do e-mail — 1 alarme por CONJUNTO de units falhas (reenvia se
 // o conjunto mudar: unit nova falhou, ou uma unit saiu do conjunto e outra
-// permanece — mesmo padrão de OnedriveSyncAlarmState, adaptado pra um
-// conjunto em vez de um único verdict).
+// permanece — estado por conjunto em vez de um
+// único verdict).
 //
 // #5978 — dedup por conjunto sozinho NUNCA expirava: enquanto o mesmo
 // conjunto de units seguisse `failed`, o e-mail nunca era reenviado, por

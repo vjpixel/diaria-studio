@@ -537,7 +537,7 @@ export interface Universe {
   merged: Map<string, Merged>;
   filesCount: number;
   allRecordsCount: number;
-  /** CSVs que falharam ao ler (ex: placeholder OneDrive) → store fica parcial. */
+  /** CSVs que falharam ao ler (ex: placeholder Google Drive) → store fica parcial. */
   skippedFiles: string[];
 }
 
@@ -563,7 +563,7 @@ export function buildUniverse(
     try {
       parsed = readCsv(resolve(dataDir, f));
     } catch (e) {
-      // Um arquivo ilegível (ex: placeholder OneDrive não-hidratado / provedor de
+      // Um arquivo ilegível (ex: placeholder Google Drive não-hidratado / provedor de
       // nuvem offline) não deve crashar o build inteiro — pula com aviso alto.
       // O store fica PARCIAL (faltam os contatos desse arquivo); o caller reporta.
       console.error(`⚠️  pulando CSV ilegível ${f}: ${(e as Error).message}`);

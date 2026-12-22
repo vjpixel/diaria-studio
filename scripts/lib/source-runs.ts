@@ -476,14 +476,14 @@ export function loadHealth(healthPath: string): HealthFile {
 
 export function saveHealth(healthPath: string, health: HealthFile): void {
   mkdirSync(dirname(healthPath), { recursive: true });
-  // #1269: usar writeFileAtomic (com retry em EPERM no Windows + OneDrive
+  // #1269: usar writeFileAtomic (com retry em EPERM no Windows + Google Drive
   // race). Antes usava renameSync direto, crashava intermitente em test runs.
   writeFileAtomic(healthPath, JSON.stringify(health, null, 2) + "\n");
 }
 
 /**
- * #1374: retry-with-backoff em appendFileSync. Windows + OneDrive Files
- * On-Demand pode retornar UNKNOWN (errno=-4094) ou EPERM/EBUSY quando o
+ * #1374: retry-with-backoff em appendFileSync. Windows + arquivo sob demanda
+ * do cliente de sync pode retornar UNKNOWN (errno=-4094) ou EPERM/EBUSY quando o
  * sync agent tem o arquivo locked durante hidratação. Caso real 260519:
  * 22 de 49 slugs falharam no primeiro run; passaram após probe que forçou
  * download.
@@ -519,7 +519,7 @@ export function appendFileWithRetry(
       const e = err as NodeJS.ErrnoException;
       const code = e?.code;
       const errno = e?.errno;
-      // UNKNOWN errno=-4094 (OneDrive race), EPERM, EBUSY, EACCES → retry.
+      // UNKNOWN errno=-4094 (Google Drive race), EPERM, EBUSY, EACCES → retry.
       // Outros codes propagam imediato.
       const isTransient =
         code === "UNKNOWN" ||
@@ -541,7 +541,7 @@ export function appendSourceLog(
 ): string {
   const sourceLogPath = resolve(rootDir, `data/sources/${slug}.jsonl`);
   mkdirSync(dirname(sourceLogPath), { recursive: true });
-  // #1374: retry-with-backoff cobre OneDrive Files On-Demand race
+  // #1374: retry-with-backoff cobre a race de arquivo sob demanda do cliente de sync
   appendFileWithRetry(sourceLogPath, JSON.stringify(logEntry) + "\n");
   return sourceLogPath;
 }

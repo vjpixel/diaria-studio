@@ -9,7 +9,7 @@
  * formato que motivou esta issue (snapshot à data desta issue: 7 linhas
  * gravadas entre 09-17/09/2026 sem `braco` nem `registrado_em_utc`).
  *
- * NUNCA reescreve o arquivo — é JSONL append-only (vive no OneDrive,
+ * NUNCA reescreve o arquivo — é JSONL append-only (vive no Google Drive,
  * escrito por várias sessões concorrentes); esta CLI só faz `appendFile`.
  *
  * Uso:

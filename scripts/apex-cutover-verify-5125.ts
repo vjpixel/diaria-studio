@@ -10,7 +10,7 @@
  * Uso:
  *   npx tsx scripts/apex-cutover-verify-5125.ts
  *
- * Não precisa do junction `data/` (OneDrive) — diferente de
+ * Não precisa do junction `data/` (Google Drive) — diferente de
  * `corpus-index-coverage-report.ts`, este script lê o apex já cutovado via
  * HTTP, não o cache local. Funciona em qualquer worktree/sessão com
  * acesso de rede de saída.

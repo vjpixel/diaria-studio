@@ -32,7 +32,7 @@
  * **Guard de máquina sem systemd `--user`** (sessão cloud, clone fresco, ou
  * qualquer máquina sem `systemctl`): a chamada falha com ENOENT — tratado
  * como "nenhuma unit falha detectável nesta máquina", nunca como alarme
- * (fail-soft honesto, mesmo padrão de `onedrive-sync-alarm.ts`).
+ * (fail-soft honesto, mesmo padrão de `gdrive-sync-alarm.ts`).
  *
  * Uso:
  *   npx tsx scripts/systemd-failed-units-alarm.ts               # avalia + alarma se necessário
@@ -101,8 +101,7 @@ const LOG_PREFIX = "[systemd-failed-units-alarm]";
 /** Cadência recomendada é a cada 2h (ver scripts/lib/scheduled-tasks.ts) —
  * 2 execuções limpas consecutivas = ~4h sem o achado, ordem de grandeza
  * consistente com os outros alarmes de cadência curta do repo
- * (`clarice-guardrail-alarm.ts`, `onedrive-sync-alarm.ts`, ambos 4h,
- * também usam 2). */
+ * (`clarice-guardrail-alarm.ts`, 4h, também usa 2). */
 const CLOSE_ALARM_ISSUE_AFTER_RUNS = 2;
 
 /** `null` = não foi possível consultar (systemctl ausente/erro qualquer) —
@@ -119,7 +118,7 @@ export function readFailedUnitNames(execFn: typeof execFileSync = execFileSync):
     const err = e as { status?: number | null; stdout?: string };
     // Lista vazia (nenhuma unit failed) faz `systemctl list-units` sair com
     // status != 0 em algumas versões, mas ainda escreve o (não-)resultado em
-    // stdout — mesmo padrão de `onedrive-sync-alarm.ts` (is-active). Só
+    // stdout — mesmo padrão de `gdrive-sync-alarm.ts` (is-active). Só
     // trata como "não foi possível consultar" quando nem stdout veio.
     if (typeof err.stdout === "string") {
       return parseSystemctlListUnitsFailedOutput(err.stdout);

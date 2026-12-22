@@ -42,7 +42,7 @@
  *
  * Env: `data/.credentials.json` com o scope `gmail.send` (mesmo requisito
  * dos outros alarmes locais) pra ENVIAR o alarme — a leitura/detecção em si
- * não precisa de credencial nenhuma. Requer o junction `data/` (OneDrive)
+ * não precisa de credencial nenhuma. Requer o junction `data/` (Google Drive)
  * pra ler os snapshots e persistir o state.
  *
  * Fail-soft: menos de 1 snapshot disponível → log + exit 0 (nada pra

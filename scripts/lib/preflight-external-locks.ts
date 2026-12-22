@@ -78,7 +78,7 @@ export interface LockCheckResult {
  *                       `data/.credentials.json` real. Default preserva o
  *                       comportamento de produção (#2846: torna o teste
  *                       "OAuth ausente" hermético em máquinas com a junction
- *                       `data/` do OneDrive, onde o arquivo real existe).
+ *                       `data/` do Google Drive, onde o arquivo real existe).
  */
 export async function checkOAuthLock(
   fetchImpl: typeof fetch = fetch,

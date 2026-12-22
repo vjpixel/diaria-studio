@@ -63,7 +63,7 @@
  *   2 — uso inválido, estado/arquivo ausente ou corrompido, sentinela
  *       ausente/corrompida no export, edição pendente no render, sync
  *       desativado (nada gravado)
- *   3 — falha inesperada (I/O, EBUSY do OneDrive, ...). JSON
+ *   3 — falha inesperada (I/O, EBUSY do Google Drive, ...). JSON
  *       `{ ok:false, error, written:[...] }` diz o que já tinha sido gravado.
  *   4 — `apply --no-edits` recusado: version do doc mudou desde a criação (ou
  *       não foi registrada). Nada gravado — fazer o export normal (#10177).

@@ -58,7 +58,7 @@ import { createKvRestOps, type KvOps } from "./cloudflare-kv-rest.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** `data/` é gitignored (junction OneDrive) — mesma convenção do resto do
+/** `data/` é gitignored (junction do Google Drive) — mesma convenção do resto do
  *  projeto (ex: `brevo-diaria-store.ts`). Path override só existe pra teste. */
 export const DEFAULT_RATE_STATE_PATH = resolve(ROOT, "data/brevo-rate-state.json");
 

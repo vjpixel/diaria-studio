@@ -656,7 +656,7 @@ export function buildSummary(
 
 /** Converte um path absoluto pra relativo a `ROOT`, sempre "/"-separado —
  * formato exigido por `ReportRegistryInput.htmlPath` (#3714, portável entre
- * OSes/máquinas via o junction `data/` do OneDrive). */
+ * OSes/máquinas via o junction `data/` do Google Drive). */
 function toRepoRelativePosix(absPath: string): string {
   const rel = absPath.startsWith(ROOT) ? absPath.slice(ROOT.length) : absPath;
   return rel.replace(/^[\\/]+/, "").split("\\").join("/");

@@ -15,7 +15,7 @@
  * **Por que o overnight precisava disto tanto quanto o develop, senão
  * mais (#6328):** `data/overnight/{AAMMDD}/plan.json` é chaveado só por
  * data — sem `session_id` no path. Uma 2ª máquina rodando
- * `/diaria-overnight` no mesmo dia (`data/` é o MESMO OneDrive entre
+ * `/diaria-overnight` no mesmo dia (`data/` é o MESMO Google Drive entre
  * máquinas) encontrava o `plan.json` da 1ª máquina e concluía "é retomada"
  * pelo simples `existsSync`, **pulando o briefing** e corrompendo
  * mutuamente o plano da rodada viva — desassistido, sem alarme. O

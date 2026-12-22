@@ -111,7 +111,7 @@ export function loadIntentionalErrors(path: string): IntentionalError[] {
 /**
  * (#10213) Leitura ESTRITA do JSONL para quem vai REESCREVÊ-LO. Ao contrário de
  * `loadIntentionalErrors` (fail-soft, pra leitores), aqui um arquivo que existe
- * mas não pode ser lido (ex: travado pelo OneDrive) LANÇA — reescrever o JSONL a
+ * mas não pode ser lido (ex: travado pelo Google Drive) LANÇA — reescrever o JSONL a
  * partir de `[]` apagaria o histórico do concurso. Devolve também o texto cru,
  * pra que a reescrita preserve linhas que o parse tolerante descartaria
  * (corrompidas / sem `edition`).
@@ -144,7 +144,7 @@ export type IntentionalErrorsHistoryRead =
  * repetição (proposer do Stage 4, planter do Stage 2, invariante
  * `intentional-error-not-recent-repeat`). Distingue "arquivo ausente" (ou
  * `path` nulo — edição fora de `.../editions/`, ex. fixture), que é legítimo e
- * vira histórico vazio, de "arquivo existe mas não foi lido" (lock do OneDrive,
+ * vira histórico vazio, de "arquivo existe mas não foi lido" (lock do Google Drive,
  * EISDIR, permissão) ou "tem linhas e nenhuma parseia" — nesses dois casos
  * `loadIntentionalErrors` devolveria `[]` em silêncio e o filtro #9101 passaria
  * em branco. Nunca lança.

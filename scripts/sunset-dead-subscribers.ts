@@ -586,7 +586,7 @@ export async function applySunsetOne(params: {
   }
 
   // FASE 3 — auditoria. Falha de I/O aqui (disco cheio, junction `data/` do
-  // OneDrive caída no meio da rodada) NÃO pode reverter as mutações reais já
+  // Google Drive caída no meio da rodada) NÃO pode reverter as mutações reais já
   // feitas: o registro some, o efeito não. Vira aviso no resultado.
   let logError: string | null = null;
   try {

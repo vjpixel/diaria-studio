@@ -293,7 +293,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /**
  * #12188 P3: registro dentro do repo vai RELATIVO (`seed/newsletter-senders.json`),
  * para o invariante recomputar contra o seed local em qualquer máquina — o path
- * absoluto gravado numa máquina não existe na outra (data/ sincroniza por OneDrive).
+ * absoluto gravado numa máquina não existe na outra (data/ sincroniza por Google Drive).
  */
 export function portableRegistryPath(path: string, root = REPO_ROOT): string {
   const rel = relative(root, path);

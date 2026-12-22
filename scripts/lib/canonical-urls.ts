@@ -390,7 +390,7 @@ export function lookupCanonicalUrl(
  * frontmatter YAML (se houver) e blocos de código.
  */
 export function extractUrlsFromMd(md: string): string[] {
-  // Strip frontmatter — tolerante a LF e CRLF (Windows OneDrive). #1456 review.
+  // Strip frontmatter — tolerante a LF e CRLF (Windows Google Drive). #1456 review.
   const body = md.replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*\r?\n/, "");
   // Strip code blocks (```...```)
   const noCode = body.replace(/```[\s\S]*?```/g, "");

@@ -2,7 +2,7 @@
  * clarice-novos-preflight.ts (#10157) — núcleo PURO da pré-conferência do
  * `cloudflare-preview.html` que os envios `novos` das 09:00/18:00 leem.
  *
- * Contexto: o HTML vive em `data/monthly/{ciclo}/_internal/` (OneDrive, fora
+ * Contexto: o HTML vive em `data/monthly/{ciclo}/_internal/` (Google Drive, fora
  * do git) e pode ser regenerado numa máquina enquanto a task
  * `Diaria-Clarice-Novos` roda em outra (`300`). Se o sync atrasar, o envio sai
  * com a versão antiga, sem erro nem aviso. Este módulo só ANALISA texto — não

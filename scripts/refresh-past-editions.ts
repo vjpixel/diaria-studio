@@ -372,7 +372,7 @@ export function aammddFromIso(iso: string): string {
  * `data/run-log.jsonl` real da mesma forma que a resolução de path já é
  * isolada por `root`) de "edição existe, `01-approved.json` existe, mas o
  * conteúdo é JSON malformado" (#3498 — mesmo sintoma real do warn acima,
- * cenário concreto: write interrompido durante sync do junction OneDrive
+ * cenário concreto: write interrompido durante sync do junction do Google Drive
  * que é onde `data/` mora; sem o warn, a URL some da camada de dedup (#238)
  * sem nenhum sinal).
  *
@@ -418,7 +418,7 @@ export function extractUrlsFromApproved(
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
     // #3498: antes engolia o erro em silêncio — JSON corrompido (ex: write
-    // interrompido pelo sync do junction OneDrive) tinha o mesmo sintoma do
+    // interrompido pelo sync do junction do Google Drive) tinha o mesmo sintoma do
     // "arquivo ausente" que o #3495 corrigiu, mas ficava de fora do warn.
     logEvent(
       {

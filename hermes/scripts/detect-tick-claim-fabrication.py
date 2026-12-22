@@ -304,7 +304,7 @@ _MAX_TICK_RUN = dt.timedelta(hours=3)
 
 # Mesmo valor usado por watch-continuo-health.sh checagem #3 ("claims
 # vazando de novo"): tick é de 30min, folga de 15min pra latência de
-# escrita/sync do OneDrive.
+# escrita/sync do Google Drive.
 DEFAULT_TICK_WINDOW_MIN = 45
 
 # Tolerância relativa pra divergência de contagem de issues: uma alegação

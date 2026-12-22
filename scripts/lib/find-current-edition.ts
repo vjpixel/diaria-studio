@@ -303,7 +303,7 @@ export function resolveEditionDir(
 /**
  * #13179: `path` (dentro de `{rootDir}/data/`) não existe porque `data/` não
  * resolve (link/junction pendente: Google Drive para desktop desmontado,
- * OneDrive fechado)? Devolve a mensagem que nomeia causa e ação; `null`
+ * Google Drive fechado)? Devolve a mensagem que nomeia causa e ação; `null`
  * quando o caminho existe ou de fato não existe com `data/` saudável. Sem
  * isso o `--resolve` devolvia um path que o Stage 0 tentava criar (ENOENT
  * genérico) e o `--stage N` devolvia zero candidatos como se não houvesse

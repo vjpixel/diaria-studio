@@ -167,7 +167,7 @@ class MemoryKv {
 
 const memoryKv = new MemoryKv();
 
-// #6720 Fatia A: cache LOCAL (arquivo por chave, imune a WAL/OneDrive-sync —
+// #6720 Fatia A: cache LOCAL (arquivo por chave, imune a WAL/Google Drive-sync —
 // ver docstring de clarice-studio-campaign-cache.ts) usado SÓ no caminho
 // AO VIVO (`?fresh=1`) para as 3 chamadas que hoje desligam o cache-aside via
 // `skipKvCache=true` (fetchRecentCampaigns/fetchScheduledCampaigns/
@@ -235,7 +235,7 @@ export function _buildEnvForTest(): Env {
 
 /** Lê o store SQLite local direto — mesma lógica de `clarice-db-summary.ts`
  * `main()`, sem o passo de push pro KV. Fail-soft: `data/` ausente (sessão
- * cloud, sem o junction OneDrive — label `local`, #2643) ou store corrompido
+ * cloud, sem o junction do Google Drive — label `local`, #2643) ou store corrompido
  * degradam para `null` (aba "Contatos" mostra "sem dados"), nunca lançam.
  * O path explícito permite testes isolados com fixtures temporárias. */
 export function buildContactsSummaryLocal(dbPath: string = DEFAULT_DB_PATH): ContactsSummary | null {
@@ -264,7 +264,7 @@ export function buildContactsSummaryLocal(dbPath: string = DEFAULT_DB_PATH): Con
  * "demais" no KV de produção que abrir o painel já causa). Fail-soft por
  * ciclo: `loadLinkSectionMapForCycle` retorna `null` quando o
  * `prioritized.md` daquele ciclo não existe (ou `data/` está inacessível —
- * sessão cloud sem o junction OneDrive, #2643) — o ciclo simplesmente não
+ * sessão cloud sem o junction do Google Drive, #2643) — o ciclo simplesmente não
  * entra no resultado, sem quebrar o render.
  */
 function buildLinkSectionsByCycleLocal(

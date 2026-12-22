@@ -39,7 +39,7 @@ import { getArg } from "./cli-args.ts";
  *  em `data/clarice-subscribers/`, então `CLARICE_BASE` não serve). */
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Raiz da base Clarice (junction → OneDrive). Inputs-base + tiers moram aqui. */
+/** Raiz da base Clarice (junction → Google Drive). Inputs-base + tiers moram aqui. */
 export const CLARICE_BASE = resolve(REPO_ROOT, "data/clarice-subscribers");
 
 /**
@@ -136,7 +136,7 @@ export function sendMonthStartIso(sendDate: string): string {
  * Diretório do ciclo (`…/clarice-subscribers/{conteúdo}-{envio}`). Pure (path join).
  *
  * @param baseDir Opcional, default = `CLARICE_BASE` (raiz REAL, junction pro
- *                OneDrive). Aceito pra permitir testes de `main()` apontarem
+ *                Google Drive). Aceito pra permitir testes de `main()` apontarem
  *                a escrita pra um tmpdir isolado em vez do disco real de
  *                produção — mesmo padrão de `checkNoHtmlInMonthlyDriveSync(baseDir?)`
  *                em `scripts/check-invariants.ts` (#4207, generaliza o
@@ -210,7 +210,7 @@ export function ensureDir(dir: string): string {
 
 /**
  * Fs ops injetáveis pra teste (default = reais do `node:fs`). Permite
- * simular falha de IO (EBUSY/EPERM/EACCES do OneDrive, p.ex.) sem depender
+ * simular falha de IO (EBUSY/EPERM/EACCES do Google Drive, p.ex.) sem depender
  * de condição de corrida real no disco — ver `cycleHasClariceActivity`/
  * `listClariceCycleDirs` (#4621 follow-up: fail-open silencioso em erro de
  * IO era indistinguível de "genuinamente sem atividade").
@@ -236,7 +236,7 @@ function warnToStderr(msg: string): void {
  *
  * `false` tem 2 causas bem diferentes: (a) o diretório genuinamente não tem
  * arquivo (`existsSync` já filtrou "não existe" antes do try); (b) a leitura
- * falhou por erro de IO inesperado (lock do OneDrive, permissão). (b) é
+ * falhou por erro de IO inesperado (lock do Google Drive, permissão). (b) é
  * silenciosamente indistinguível de (a) pro caller — por isso chama
  * `onError` (default: warning no stderr) ANTES de retornar `false`, e aceita
  * `onError` injetável pra quem precisa acumular o erro (ver

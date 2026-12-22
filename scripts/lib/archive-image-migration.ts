@@ -9,7 +9,7 @@
  *
  * Mesmo padrão de `beehiiv-publish-date-overrides.json`
  * (`beehiiv-publish-date.ts`, #4796): arquivo JSON git-tracked ao lado do
- * módulo (nunca em `data/`, que é gitignored/OneDrive — um mapa que só
+ * módulo (nunca em `data/`, que é gitignored/Google Drive — um mapa que só
  * existisse lá desapareceria em qualquer clone fresco e a migração
  * regrediria em silêncio na próxima regeneração do acervo), carregado lazy
  * e cacheado em módulo, fail-soft (arquivo ausente ou malformado nunca

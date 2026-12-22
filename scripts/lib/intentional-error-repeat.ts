@@ -213,7 +213,7 @@ export function intentionalErrorsJsonlPathForEditionDir(editionDir: string): str
  * últimos 30 dias em `data/intentional-errors.jsonl` — incidente 260930 repetiu
  * "Anthropik" de 260928. Fail-soft: JSON ausente/placeholder, jsonl ausente ou
  * `no_error` → sem violação (outros checks cobrem ausência). Jsonl EXISTENTE mas
- * ilegível (lock do OneDrive) ou sem nenhuma linha parseável → violação `error`
+ * ilegível (lock do Google Drive) ou sem nenhuma linha parseável → violação `error`
  * nomeando a falha de leitura (#10344); linhas parcialmente corrompidas → `warning`.
  * `history`/`windowDays` injetáveis pra teste. Registrado no Stage 2 e no
  * Stage 4 (o erro pode ser preenchido só no gate, via proposer).
@@ -235,7 +235,7 @@ export function checkIntentionalErrorNotRecentRepeat(
   const readWarnings: InvariantViolation[] = [];
   if (!history) {
     // #10344: leitura ESTRITA. Ausente = histórico vazio (legítimo); existente
-    // mas ilegível (lock do OneDrive) não pode virar `[]` e passar em silêncio —
+    // mas ilegível (lock do Google Drive) não pode virar `[]` e passar em silêncio —
     // é exatamente o cenário em que um erro repetido chegaria ao leitor.
     const jsonlPath = intentionalErrorsJsonlPathForEditionDir(resolve(editionDir));
     const read = readIntentionalErrorsHistoryStrict(jsonlPath);

@@ -206,7 +206,7 @@ export function buildOffsiteFailureAlarm(r: Extract<OffsiteStepResult, { status:
       "",
       skipped
         ? "O snapshot do dia não existe ou não é utilizável, então nada subiu pro bucket. Rodar o backup local e depois o off-site."
-        : "O snapshot local em data/beehiiv-backup/ não depende deste passo e continua valendo; o que falta é a cópia fora do OneDrive.",
+        : "O snapshot local em data/beehiiv-backup/ não depende deste passo e continua valendo; o que falta é a cópia fora do Google Drive.",
       "",
       "Para repetir: doppler run -- npx tsx scripts/backup-offsite.ts" + (r.kind === "eia-votes" ? " --only eia-votes" : ` --date ${date} --only beehiiv`),
       "Detalhes: scripts/backup-offsite.ts, docs/beehiiv-backup-setup.md.",

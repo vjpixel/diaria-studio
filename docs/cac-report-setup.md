@@ -22,7 +22,7 @@ npx tsx scripts/seed-spend-csv.ts        # recusa sobrescrever se já existir
 npx tsx scripts/seed-spend-csv.ts --force
 ```
 
-`data/` é a junction OneDrive (`.gitignore` blanket) — o CSV em si nunca vai pro repo; `SPEND_SEED_ROWS` (`scripts/lib/aquisicao-spend.ts`) é a fonte versionada do conteúdo do seed, com o rationale completo de `mes`/`fonte` documentado ali.
+`data/` é a junction do Google Drive (`.gitignore` blanket) — o CSV em si nunca vai pro repo; `SPEND_SEED_ROWS` (`scripts/lib/aquisicao-spend.ts`) é a fonte versionada do conteúdo do seed, com o rationale completo de `mes`/`fonte` documentado ali.
 
 ## Parte 2 — `scripts/cac-report.ts`
 

@@ -58,7 +58,7 @@
  *
  * ## Fail-soft com `data/` ausente
  *
- * `data/` é uma junction/symlink pro OneDrive — não existe num clone fresco
+ * `data/` é uma junction/symlink pro Google Drive — não existe num clone fresco
  * nem em sessão cloud (mesmo cenário de `clarice-db.ts`/`clarice-envio-enabled.ts`).
  * `openDiariaSubscribersDb` (uso normal, escrita) pode lançar se o diretório
  * não existir — é o comportamento de `new DatabaseSync(path)` do Node, igual
@@ -69,7 +69,7 @@
  * `buildContactsSummaryLocal` em `scripts/studio-ui/dashboard-clarice.ts`).
  *
  * O arquivo .db vive em `data/diaria-subscribers/diaria-subscribers.db`
- * (OneDrive, gitignored como todo `data/`).
+ * (Google Drive, gitignored como todo `data/`).
  *
  * @see scripts/diaria-subscribers-build-db.ts — bootstrap/CLI (schema + summary).
  * @see https://github.com/vjpixel/diaria-studio/issues/6585
@@ -569,7 +569,7 @@ const REBUILD_TMP_INFIX = ".rebuild-tmp-";
  *
  * **Motivação (#7187):** o `--reset` do builder
  * (`diaria-subscribers-ingest-beehiiv.ts`, #7181) apagava o `.db` e recriava
- * no lugar. Entre máquinas (o store é sincronizado via OneDrive), a DELEÇÃO
+ * no lugar. Entre máquinas (o store é sincronizado via Google Drive), a DELEÇÃO
  * se propagava antes da recriação terminar: a outra máquina ficava sem store
  * nenhum — só os sidecars `-wal`/`-shm` órfãos, estado inválido (um
  * consumidor local falha, ou pior, tenta abrir banco a partir de sidecars que
@@ -604,7 +604,7 @@ export function atomicRebuildTempPath(dbPath: string): string {
   const stem = basename(absDb);
   mkdirSync(dir, { recursive: true });
   // Varredura de lixo de builds mortos. Best-effort em toda falha: diretório
-  // ilegível (OneDrive transitório) ou arquivo travado por sync/antivírus não
+  // ilegível (Google Drive transitório) ou arquivo travado por sync/antivírus não
   // derruba o rebuild — lixo remanescente é inerte (ninguém lê esse padrão).
   let entries: string[] = [];
   try {
@@ -636,7 +636,7 @@ export function atomicRebuildTempPath(dbPath: string): string {
  * "sem arquivo por N minutos" da #7187 deixa de existir: a deleção do velho e
  * a aparição do novo são o MESMO evento no filesystem, e o sync propaga um
  * rename em vez de um buraco. `renameWithRetry` (de `atomic-write.ts`, #1269)
- * cobre a race EPERM/EBUSY/EACCES do OneDrive no Windows, que segura o alvo
+ * cobre a race EPERM/EBUSY/EACCES do Google Drive no Windows, que segura o alvo
  * por ~100-500ms durante operações de sync.
  *
  * Os sidecars `-wal`/`-shm`/`-journal` junto ao store definitivo pertenciam à

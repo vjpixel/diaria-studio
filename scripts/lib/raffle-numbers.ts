@@ -98,7 +98,7 @@ export interface RaffleRegistrySave {
 /**
  * Grava o registro completo (pretty JSON, determinístico). Usa `writeFileAtomic`
  * (temp file + fsync + rename com retry) em vez de write direto — `data/` é a
- * junction OneDrive (CLAUDE.md), sujeita a locks/races de sync; write direto
+ * junction do Google Drive (CLAUDE.md), sujeita a locks/races de sync; write direto
  * arriscaria deixar o JSON truncado/corrompido no meio de uma leitura
  * concorrente ou de um crash mid-write.
  *

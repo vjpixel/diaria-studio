@@ -356,7 +356,7 @@ O que o modo piloto garante, em camadas independentes:
 - **Store isolado**: `--store` é obrigatório e é recusado se apontar para o
   store real (`onboarding.store_path` ou `data/onboarding/store.json`),
   comparado por caminho canônico (`realpathSync.native` — `data/` é junction
-  OneDrive). Um store isolado que já contenha qualquer entry fora de
+  Google Drive). Um store isolado que já contenha qualquer entry fora de
   `--pilot-recipients` (ex: uma cópia do real) também é recusado.
 - **Kill switch**: ignorado **só** com `--pilot` — `platform.config.json`
   não é tocado; o executor de produção continua bloqueado.

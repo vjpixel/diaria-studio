@@ -6,7 +6,7 @@
  * `build-diaria-dashboard-data.ts --push`) e renderiza HTML.
  *
  * Arquitetura: push-KV (padrão (a) do #2132).
- * - O Worker NÃO lê data/ (OneDrive local) — só o KV.
+ * - O Worker NÃO lê data/ (Google Drive local) — só o KV.
  * - O script local agrega e faz push pro KV quando o editor roda --push.
  * - Cache de borda 5min (mesmo padrão do brevo-dashboard #2144).
  *

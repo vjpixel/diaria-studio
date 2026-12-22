@@ -171,7 +171,7 @@ Escreve `data/aquisicao/origem-original.json`:
 }
 ```
 
-Rodando localmente contra os 3 snapshots disponíveis (2026-06-05 / 2026-06-17 / 2026-08-14, junction OneDrive): dos 44 contatos com `utm_source: "brevo-diaria"` no snapshot mais recente, 40 recuperam origem de um snapshot anterior e 4 não têm nenhuma aparição pré-promoção capturada. **Este número é menor que o "191 já sobrescritos" citado no corpo da issue #5235** — a medição da issue é de um ponto do dia 260814 mais tardio que o snapshot mais recente disponível localmente (gerado às 04:06 UTC do mesmo dia pela task `Diaria-Beehiiv-Backup`); a cobertura de recuperação cresce a cada snapshot semanal novo que capturar contatos antes da próxima promoção.
+Rodando localmente contra os 3 snapshots disponíveis (2026-06-05 / 2026-06-17 / 2026-08-14, junction do Google Drive): dos 44 contatos com `utm_source: "brevo-diaria"` no snapshot mais recente, 40 recuperam origem de um snapshot anterior e 4 não têm nenhuma aparição pré-promoção capturada. **Este número é menor que o "191 já sobrescritos" citado no corpo da issue #5235** — a medição da issue é de um ponto do dia 260814 mais tardio que o snapshot mais recente disponível localmente (gerado às 04:06 UTC do mesmo dia pela task `Diaria-Beehiiv-Backup`); a cobertura de recuperação cresce a cada snapshot semanal novo que capturar contatos antes da próxima promoção.
 
 **Só leitura local** — nunca chama a API Beehiiv ao vivo, mesma disciplina de `leitor.ts`.
 

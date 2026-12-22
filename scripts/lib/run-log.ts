@@ -80,8 +80,8 @@ export function buildLogEvent(event: RunLogEvent, now: Date = new Date()): Persi
 /**
  * Append um evento estruturado em `data/run-log.jsonl`.
  *
- * #8634: retry curto com backoff (3x) no append — Windows + OneDrive Files
- * On-Demand pode retornar `UNKNOWN` (errno=-4094), `EPERM`, `EBUSY`,
+ * #8634: retry curto com backoff (3x) no append — Windows + arquivo sob demanda
+ * do cliente de sync pode retornar `UNKNOWN` (errno=-4094), `EPERM`, `EBUSY`,
  * `EACCES` quando o sync agent tem o arquivo locked durante hidratação.
  * Caso real 260921: `appendFileSync` lançou `Error: UNKNOWN: unknown error,
  * write` (errno -4094) ao gravar em `data/run-log.jsonl`, o log daquele evento

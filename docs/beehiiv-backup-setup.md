@@ -62,7 +62,7 @@ Isso registra a task `Diaria-Beehiiv-Backup` (domingos 03:00 BRT / 06:00 UTC). I
 
 ## Retenção e alarmes (#10710)
 
-Nenhum script do repo apaga `data/beehiiv-backup/` — o `gc-data-dir.ts` o exclui até no `--apply`, e o relatório do dry-run nunca lista como dispensável o snapshot mais antigo de cada mês. Em 14/10/2026 todos os snapshots anteriores a 04/10 sumiram por uma remoção vinda do OneDrive remoto (o journal do cliente `onedrive` na `300` registra `Deleting local file`, ou seja, a remoção chegou de fora). A Lixeira online do OneDrive guarda o apagado por ~30 dias.
+Nenhum script do repo apaga `data/beehiiv-backup/` — o `gc-data-dir.ts` o exclui até no `--apply`, e o relatório do dry-run nunca lista como dispensável o snapshot mais antigo de cada mês. Em 14/10/2026 todos os snapshots anteriores a 04/10 sumiram por uma remoção vinda do OneDrive remoto (o journal do cliente `onedrive` na `300` registra `Deleting local file`, ou seja, a remoção chegou de fora). Desde a virada da #12359, o que for apagado em `data/` vai para a Lixeira do Google Drive (conta diaria.editor, ~30 dias).
 
 O alarme semanal (`beehiiv-backup-staleness-alarm.ts`) checa também:
 
@@ -72,7 +72,7 @@ O alarme semanal (`beehiiv-backup-staleness-alarm.ts`) checa também:
 
 ## Cópia off-site criptografada (#11413)
 
-O snapshot local vive só no OneDrive (`data/`), que já lotou uma vez (#10957) e já apagou snapshots por remoção remota (14/10/2026). Desde a #11413 o 2º passo da mesma task (`scripts/backup-offsite.ts`, sem timer novo) envia uma cópia compactada e criptografada para o bucket R2 **privado** `diaria-backup`:
+O snapshot local vive só em `data/` (no Google Drive; no OneDrive até 11/11/2026), que já lotou uma vez (#10957) e já apagou snapshots por remoção remota (14/10/2026). Desde a #11413 o 2º passo da mesma task (`scripts/backup-offsite.ts`, sem timer novo) envia uma cópia compactada e criptografada para o bucket R2 **privado** `diaria-backup`:
 
 | Objeto | Conteúdo |
 |---|---|

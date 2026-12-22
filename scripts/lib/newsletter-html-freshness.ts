@@ -21,7 +21,7 @@
  *    a. sha do carimbo ≠ sha atual → defasado (`stamp-mismatch`), mesmo com
  *       o HTML mais novo que o reviewed. Cobre o `newsletter-final.html`
  *       regravado sem re-render depois de o reviewed mudar (edição de última
- *       milha no Studio, OneDrive re-baixando com mtime novo) — antes o
+ *       milha no Studio, Google Drive re-baixando com mtime novo) — antes o
  *       `mtime-fresh` respondia primeiro e o texto velho passava.
  *    b. sha igual e HTML com mtime ≥ reviewed → fresco (`mtime-fresh`).
  *    c. sha igual, HTML mais antigo que o reviewed, carimbo não mais novo que

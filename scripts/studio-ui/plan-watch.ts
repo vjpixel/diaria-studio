@@ -7,7 +7,7 @@
  * arquivo mudar — cobre "briefing"/rodadas overnight e develop em andamento.
  *
  * Mesma estratégia dupla de `run-log-tail.ts`: `fs.watch` (reação rápida) +
- * polling de baixa frequência (rede de segurança sobre a junction OneDrive
+ * polling de baixa frequência (rede de segurança sobre a junction do Google Drive
  * de `data/`). `currentPlanSignature` é pura o bastante pra testar sem mock
  * de fs.watch — só olha path + mtime.
  */

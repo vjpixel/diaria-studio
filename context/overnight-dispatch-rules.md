@@ -615,10 +615,10 @@ para a análise completa.
 ## 23. Ausência de arquivo replicado ≠ ausência de execução (#7083)
 
 **Escopo:** qualquer sessão que investigue "esta task/alarme rodou?" lendo
-`data/` (junction/symlink compartilhada por OneDrive entre máquinas —
+`data/` (junction/symlink sincronizada pelo Google Drive entre máquinas —
 `300`, a máquina do editor, etc.) — não só o overnight.
 
-`data/` só reflete o que uma OUTRA máquina escreveu depois que o OneDrive
+`data/` só reflete o que uma OUTRA máquina escreveu depois que o Google Drive
 replica — com atraso normal, e ocasionalmente sem replicar (#5548: serviço
 morto; #7083: buraco mais estreito, um arquivo ESPECÍFICO falhando em
 replicar com o sync GERAL saudável, outros dotfiles de alarme chegando
@@ -628,8 +628,7 @@ normalmente na mesma janela; histórico: `docs/rodadas-autonomas-historico.md#dr
 é a que executa a task/timer em questão, **nunca** é prova de não-execução —
 só é conclusiva quando checada NA máquina executora (SSH, log, `systemctl
 --user list-timers` lá). A heurística óbvia ("cheque o canário de sync
-antes de concluir ausência", `data/.onedrive-sync-canary.json` de
-`scripts/lib/onedrive-sync-alarm.ts`) **não basta sozinha** — o incidente do
+antes de concluir ausência") **não basta sozinha** — o incidente do
 #7083 tinha o canário geral fresco e mesmo assim um arquivo específico não
 replicou. Usar `npx tsx scripts/check-replicated-absence.ts --file <path>
 [--executing-machine]` (`scripts/lib/replicated-absence.ts`) antes de
@@ -869,7 +868,7 @@ O roteamento é por label, nunca por heurística sobre o corpo: citar
 
 O worktree não tem `data/` (item 3: worktree novo não traz a junction), e o
 caminho absoluto do `data/` real (`{checkout principal}/data/...`, symlink
-para o OneDrive) fica fora do diretório de trabalho do subagente. O harness
+para o Google Drive) fica fora do diretório de trabalho do subagente. O harness
 pede aprovação para escrita fora do diretório de trabalho; no overnight
 agendado (`acceptEdits`, sem TTY) a pergunta vira negação (histórico:
 `docs/rodadas-autonomas-historico.md#dr-11780`).
@@ -879,7 +878,7 @@ agendado (`acceptEdits`, sem TTY) a pergunta vira negação (histórico:
   real, que só o coordenador cria, e só para eval: item 33) e não contornar a
   negação por `Bash` (`>`, `tee`, `cp`, `node -e` gravando no caminho
   absoluto). Gravar no `data/` real a partir do subagente é escrever em
-  estado compartilhado por OneDrive entre máquinas, sem o diff passar pelo
+  estado compartilhado por Google Drive entre máquinas, sem o diff passar pelo
   review do coordenador.
 - Entregar o que é versionado (código, prosa, teste) e declarar a escrita
   pendente no corpo da PR, numa seção com este título literal, uma linha por

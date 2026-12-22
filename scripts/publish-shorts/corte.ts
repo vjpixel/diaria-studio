@@ -99,7 +99,7 @@ export function corteRequireAuthArgsError(flags: ReadonlySet<string>, values: Re
  * JSON da rodada). A conferência do conteúdo contra a impressão digital
  * aprovada só roda quando ESTA rodada trouxe conteúdo (`--cover`, `--video`;
  * o `--from-drive` confere depois do download, no `main`): uma cópia do
- * OneDrive atrasada ou parcial não derruba a autorização (o timer alarma).
+ * Google Drive atrasada ou parcial não derruba a autorização (o timer alarma).
  * `readOnly` (o filho do timer, `--require-corte-authorization`): não grava
  * nada e lança se as flags mudariam o corte.
  */
@@ -281,7 +281,7 @@ function revokeCorteAuthorization(
  * #11912: confere o vídeo e a capa da pasta do corte contra a impressão
  * digital do "pode publicar". Arquivo diferente (outra `--cover`, outro
  * `--from-drive`) → derruba a autorização (`content`) e grava. Vídeo ou capa
- * aprovada AUSENTE nesta máquina não derruba (cópia do OneDrive atrasada: o
+ * aprovada AUSENTE nesta máquina não derruba (cópia do Google Drive atrasada: o
  * timer alarma). Só chamada quando a rodada trouxe conteúdo novo. Devolve a
  * spec atual. `rebaseCommonVideo` (a rodada gravou o vídeo comum: `--video`,
  * `--from-drive`): só caem os destinos sem vídeo próprio (#15607, #15668).

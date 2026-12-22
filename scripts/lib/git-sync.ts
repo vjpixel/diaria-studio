@@ -833,7 +833,7 @@ export const MAX_SEQUENTIAL_GIT_FETCHES = 2;
  * do pior caso realista") não sustentava a aritmética — `MAX_SEQUENTIAL_GIT_SPAWNS`
  * (8) × até `GIT_TIMEOUT_MS` (120s) cada = até 16min no pior caso teórico,
  * ACIMA dos 10min antigos. Um sync legítimo-mas-lento (ex: contenção de I/O
- * do OneDrive documentada no CLAUDE.md pra junctions de `data/` — o próprio
+ * do Google Drive documentada no CLAUDE.md pra junctions de `data/` — o próprio
  * checkout do repo pode compartilhar o mesmo disco) podia ter o lock roubado
  * por um processo concorrente antes de terminar, reproduzindo a exata race
  * que o lock foi criado pra eliminar (#3423).

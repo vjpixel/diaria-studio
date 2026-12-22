@@ -837,7 +837,7 @@ export function readReviewedDestaqueUrls(reviewedPath: string): string[] {
   try {
     md = readFileSync(reviewedPath, "utf8");
   } catch {
-    // Race com OneDrive sync ou permissão flake — fail gracioso
+    // Race com Google Drive sync ou permissão flake — fail gracioso
     return [];
   }
   const urls: string[] = [];

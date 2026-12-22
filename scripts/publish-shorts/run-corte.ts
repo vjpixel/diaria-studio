@@ -62,7 +62,7 @@ export function authorizeCortePublish(input: {
     try {
       refusal = corteTimerChildRefusal(parseCorteSpec(readFileSync(specPath, "utf8"), specPath), corte, input.onlyList, corteContent);
     } catch (e) {
-      // #11923: falha ao reler o corte.json (EBUSY do OneDrive, JSON pela metade) não é revogação.
+      // #11923: falha ao reler o corte.json (EBUSY do Google Drive, JSON pela metade) não é revogação.
       refusal = { refused: "spec-unreadable", reason: `corte.json ilegível nesta rodada: ${(e as Error).message}` };
     }
     if (refusal) {

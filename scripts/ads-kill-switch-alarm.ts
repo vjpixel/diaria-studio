@@ -39,7 +39,7 @@
  *     # default segue nunca tocando API real de qualquer forma
  *   npx tsx scripts/ads-kill-switch-alarm.ts --as-of-date 2026-09-10 --to email@x
  *
- * Guard: se o junction `data/` (OneDrive) não estiver montado, aborta
+ * Guard: se o junction `data/` (Google Drive) não estiver montado, aborta
  * graciosamente (exit 0) — mesmo padrão de `ads-test-watch.ts`.
  */
 import { existsSync, readFileSync, appendFileSync, mkdirSync } from "node:fs";

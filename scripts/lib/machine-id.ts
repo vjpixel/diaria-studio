@@ -4,10 +4,10 @@
  *
  * Identificador determinístico da máquina local — usado para taggear estado de
  * progresso live (`plan.json` de `/diaria-develop`) que vive em `data/`, um
- * junction do OneDrive sincronizado ENTRE máquinas (ver CLAUDE.md § Setup).
+ * junction do Google Drive sincronizado ENTRE máquinas (ver CLAUDE.md § Setup).
  *
  * Contexto (#3033): `data/develop/{AAMMDD}/plan.json` de uma sessão numa
- * máquina A aparece no disco da máquina B via sync do OneDrive. Sem um jeito
+ * máquina A aparece no disco da máquina B via sync do Google Drive. Sem um jeito
  * de saber "esse plan.json é da MINHA sessão ou de outra máquina", a
  * statusLine da máquina B mostrava o progresso de develop da máquina A como
  * se fosse dela — inclusive travado ali depois da sessão de A terminar.
@@ -18,7 +18,7 @@
  * determinístico por máquina, sem dependência externa nem custo de setup.
  * Não é à prova de spoofing nem sobrevive a rename de hostname — não
  * precisa: o objetivo é só distinguir "minha máquina" de "outra máquina" no
- * caso comum (2 computadores do editor no mesmo OneDrive), não autenticação.
+ * caso comum (2 computadores do editor no mesmo Google Drive), não autenticação.
  *
  * Uso (skills que escrevem `plan.json` de develop/overnight):
  *   ```

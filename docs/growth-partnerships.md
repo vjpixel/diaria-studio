@@ -10,7 +10,7 @@ nossas superfícies).
 **Onde cada coisa pode morar — a distinção importa e a versão anterior deste
 parágrafo errava nela.** Este repositório é PÚBLICO, e uma issue dele também
 é: comentário em issue **não** é local privado. O único local privado do
-projeto é `data/` (junction pro OneDrive, `.gitignore` blanket, nada
+projeto é `data/` (junction pro Google Drive, `.gitignore` blanket, nada
 versionado) — para este tema, `data/parceria-clarice/`, quando a sessão tiver
 acesso à junction local. Hoje esse diretório guarda o dossiê de prova da
 parceria de REFERÊNCIA (a Clarice, arquivos de 07/ago); os candidatos das

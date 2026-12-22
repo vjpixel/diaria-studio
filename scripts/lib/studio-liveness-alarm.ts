@@ -40,7 +40,7 @@
  * serviço segue fora do ar (a task roda a cada 10 min; sem esse guard, um
  * outage de 2h viraria 12 e-mails idênticos). Qualquer `"ok"` reseta o
  * streak inteiro — a próxima queda dispara um novo alarme do zero (mesmo
- * padrão de `SystemdFailedUnitsAlarmState`/`OnedriveSyncAlarmState`).
+ * padrão de `SystemdFailedUnitsAlarmState`).
  *
  * ─── Fail-soft: máquina sem o serviço ──────────────────────────────────────
  *
@@ -51,8 +51,30 @@
  * ou `failed` — todos os 3 provam que ESTA máquina é a que roda o serviço),
  * o check HTTP roda de verdade, mesmo que o systemd relate `active` (é
  * justamente o caso zumbi: systemd mente, a porta não responde). Mesmo
- * padrão de `onedrive-sync-alarm.ts`.
+ * padrão de `gdrive-sync-alarm.ts`.
  */
+
+export type SystemdServiceState = "active" | "inactive" | "failed" | "unknown";
+
+/**
+ * Pure — interpreta a saída de `systemctl --user is-active <unit>`
+ * (stdout trimmed + exit code, ambos vindos do caller via `execFileSync`
+ * capturado com try/catch). `systemctl is-active` imprime o estado em
+ * stdout mesmo quando o exit code é != 0 (ex: `inactive` sai com status 3,
+ * `failed` com status 3 também) — por isso o parse prioriza o CONTEÚDO de
+ * stdout sobre o exit code puro.
+ */
+export function parseSystemctlIsActiveOutput(stdout: string, exitCode: number | null): SystemdServiceState {
+  const value = stdout.trim();
+  if (value === "active") return "active";
+  if (value === "inactive") return "inactive";
+  if (value === "failed") return "failed";
+  // "unknown", "activating", "deactivating", string vazia (ENOENT/erro de
+  // consulta), unit inexistente ("could not be found") — tudo que não é um
+  // dos 3 estados nomeados acima vira "unknown": fail-soft, nunca inventa
+  // "parado" a partir de um valor que este parser não reconhece.
+  return "unknown";
+}
 
 export type StudioHttpCheckResult = "ok" | "failure" | "timeout";
 

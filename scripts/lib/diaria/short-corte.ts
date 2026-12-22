@@ -240,7 +240,7 @@ export const ALLOW_UNWATCHED_DIR_FLAG = "allow-unwatched-dir";
 /**
  * #11911: caminho real de `p` mesmo que ele (ou o fim dele) ainda não exista —
  * resolve o maior ancestral existente e reanexa o resto. `data/` é symlink pro
- * OneDrive e a pasta do corte nasce na 1ª rodada, então `realpath` puro falharia
+ * Google Drive e a pasta do corte nasce na 1ª rodada, então `realpath` puro falharia
  * justamente no caso comum. Só sobe ao ancestral quando o caminho não existe
  * (`ENOENT`/`ENOTDIR`); qualquer outro erro (permissão, laço de symlink) é
  * relançado, nunca tratado como "pasta nova".
@@ -977,7 +977,7 @@ export function withCorteCancellation(spec: CorteSpec, nowIso: string, destinati
  * concedidos agora; o registro some quando a lista fica vazia.
  *
  * #15332: `content` pode trazer o vídeo próprio de um destino como `null`
- * (arquivo ausente nesta máquina, cópia do OneDrive atrasada). Destino fora
+ * (arquivo ausente nesta máquina, cópia do Google Drive atrasada). Destino fora
  * do `only` cujo vídeo falta: se já estava autorizado e o "pode publicar"
  * anterior tem o sha dele, o sha aprovado segue adiante (a ausência é alarme
  * `missing` do timer, nunca derrubada `content`) e o destino volta em
@@ -1138,7 +1138,7 @@ export function corteVideosChangedDestinations(
 /**
  * Pure (#11912): o conteúdo atual bate com o aprovado? `ok`; `missing` quando
  * o vídeo, ou a capa que foi aprovada, não está nesta máquina (cópia do
- * OneDrive atrasada: alarme, nunca derrubada); `changed` quando o arquivo é
+ * Google Drive atrasada: alarme, nunca derrubada); `changed` quando o arquivo é
  * outro. `reason` em português, para o alarme e para a recusa do
  * `publish-shorts`. `destinations` (#15322) restringe o vídeo próprio por
  * destino aos que a execução publica; ausente/`null` confere todos. Quando
@@ -1158,7 +1158,7 @@ export function corteContentCheck(
   // #15310: vídeo próprio por destino. Ausente nesta máquina = alarme; outro arquivo, ou destino
   // que ganhou/perdeu vídeo próprio depois do "pode publicar" = mudou.
   // #15322: com `destinations`, só o vídeo próprio dos destinos desta execução conta: o arquivo de
-  // outro destino (já publicado no Neo, que o OneDrive não trouxe) não segura os demais.
+  // outro destino (já publicado no Neo, que o Google Drive não trouxe) não segura os demais.
   const approvedVideos = scopeDestinationVideos(approved.videos_sha256, destinations);
   const currentVideos = scopeDestinationVideos(current.videos_sha256, destinations);
   const missingVideos = Object.keys(currentVideos).filter((k) => currentVideos[k] === null).sort();

@@ -9,7 +9,7 @@
  * ficava invisível no checkout remoto que serve o Studio até alguém
  * commitar+dar push, e o Studio TAMBÉM escreve neste diretório — problema
  * bidirecional. `data/` já sincroniza sozinho entre as máquinas via
- * OneDrive; `context/snippets/README.md`, spec do formato, continua no git)
+ * Google Drive; `context/snippets/README.md`, spec do formato, continua no git)
  * — este módulo lista esse diretório dinamicamente, cruza com os slots
  * ativos em `platform.config.json` →
  * `boxes_divulgacao`, edita o conteúdo de uma caixa existente, e (#3937)
@@ -1050,7 +1050,7 @@ export function computeBoxWarnings(filename: string, content: string, editionIso
 }
 
 /** Lista dinâmica de `data/snippets/*.md` (#5227, migrado de
- * `context/snippets/` — gitignored, junction OneDrive), excluindo `README.md`
+ * `context/snippets/` — gitignored, junction do Google Drive), excluindo `README.md`
  * e qualquer arquivo com `runtime: false` no header (#4500 — documentação/
  * referência que não é uma caixa de verdade, ex: `intro-campeoes-sorteio.md`)
  * — ordenada por slug (ordem estável e previsível pra UI/testes). Diretório

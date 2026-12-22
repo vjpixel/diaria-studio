@@ -65,7 +65,7 @@ export { linkSectionsKvKey };
 /**
  * Ciclos candidatos ao `--all`: subpastas de `baseDir` (default
  * `data/monthly/`) no formato `YYMM-MM` que tenham `prioritized.md`.
- * Fail-soft: `baseDir` inacessível (sessão cloud sem o junction OneDrive,
+ * Fail-soft: `baseDir` inacessível (sessão cloud sem o junction do Google Drive,
  * #2643) retorna `[]`, nunca lança. `baseDir` é injetável pra teste (nunca
  * precisa apontar pra `data/` real).
  */

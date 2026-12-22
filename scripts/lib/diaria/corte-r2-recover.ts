@@ -20,7 +20,7 @@
  *
  * A gravação na pasta do corte é o mesmo contorno manual da issue (scp para a
  * pasta), e o arquivo gravado é byte a byte o aprovado: quando a cópia do
- * OneDrive chegar, o conteúdo é o mesmo.
+ * Google Drive chegar, o conteúdo é o mesmo.
  *
  * #15322: o vídeo próprio por destino (`corte.json` → `videos`, #15310) sobe
  * na chave do destino (`corteDestinationVideoR2Key`) e entra como alvo com o

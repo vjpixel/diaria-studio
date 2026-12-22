@@ -3,7 +3,7 @@
  *
  * A camada de I/O de `metas.ts` — `data/metas.json` (declarativo, FORA do
  * git: `data/` é `.gitignore` blanket, o repo é público e a meta carrega
- * número de negócio; sincroniza entre máquinas pelo OneDrive como o resto
+ * número de negócio; sincroniza entre máquinas pelo Google Drive como o resto
  * de `data/`).
  *
  * Duas direções de falha OPOSTAS e deliberadas:

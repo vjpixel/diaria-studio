@@ -47,7 +47,7 @@
  * recursos locais (`data/`, credenciais)?" — e nada mais. Até aqui, este
  * módulo assumia implicitamente que `mode === 'local'` também significava
  * "esta máquina roda o Task Scheduler do Windows", o que quebrou assim que
- * o editor configurou o OneDrive numa máquina Linux: `data/` passa a
+ * o editor configurou o Google Drive numa máquina Linux: `data/` passa a
  * existir lá (symlink), `detectExecMode()` responde `'local'` corretamente,
  * mas `queryWatchdogTaskExitCode` tenta rodar `schtasks` (inexistente no
  * Linux), lança, e o `catch` faz `taskPresent = false` — resultando num

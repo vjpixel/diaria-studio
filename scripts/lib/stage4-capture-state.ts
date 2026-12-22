@@ -57,7 +57,7 @@ function statePath(editionDir: string): string {
 }
 
 /** `null` = arquivo ausente (legítimo, "nunca escrito"). Propaga qualquer
- * erro de FS real (EACCES/EPERM/EISDIR/lock do OneDrive) — quem chama decide
+ * erro de FS real (EACCES/EPERM/EISDIR/lock do Google Drive) — quem chama decide
  * se isso é fail-soft (leitura) ou deve abortar (escrita, ver
  * `writeStage4CaptureState`). */
 function tryReadRaw(p: string): string | null {
@@ -75,7 +75,7 @@ function normalizeState(raw: Partial<Stage4CaptureState>): Stage4CaptureState {
 }
 
 /** Lê o estado capturado no Stage 4. Fail-soft — arquivo ausente, erro de FS
- * real (EACCES/EPERM/EISDIR/lock do OneDrive — logado, nunca engolido em
+ * real (EACCES/EPERM/EISDIR/lock do Google Drive — logado, nunca engolido em
  * silêncio) ou JSON corrompido/shape inesperado -> os 2 campos `null`. */
 export function readStage4CaptureState(editionDir: string): Stage4CaptureState {
   const p = statePath(editionDir);
@@ -103,7 +103,7 @@ export function readStage4CaptureState(editionDir: string): Stage4CaptureState {
  * e §4c.1c computam os 2 valores em passos separados, cada write só toca o
  * próprio campo. Sempre atualiza `capturedAt`. Propaga erro de escrita
  * real — e propaga também erro de LEITURA real do arquivo existente
- * (EACCES/EPERM/lock do OneDrive): sobrescrever um arquivo que existe mas
+ * (EACCES/EPERM/lock do Google Drive): sobrescrever um arquivo que existe mas
  * não pôde ser lido apagaria silenciosamente um valor já capturado por um
  * write anterior na mesma edição (ex: `whatsappUrl` de §4c.1b, se §4c.1c
  * falhar ao reler antes de gravar `metaDescriptionSuggestion`), então esse

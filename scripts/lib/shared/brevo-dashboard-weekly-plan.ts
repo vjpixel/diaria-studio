@@ -2,7 +2,7 @@
  * Aba "Rampa" (#2974) — planejador semanal de volume de envio cold.
  *
  * Decisão de arquitetura (comentário do editor na issue): o worker NÃO alcança
- * o store local (OneDrive/SQLite) — por isso a feature é dividida em 2 partes:
+ * o store local (Google Drive/SQLite) — por isso a feature é dividida em 2 partes:
  *   1. Worker: lógica PURA de decisão (maturação → agregado → semáforo →
  *      plano de 3 volumes) + render da aba. Roda sobre as campanhas Brevo já
  *      buscadas por `fetchRecentCampaigns` (mesma fonte usada pelas outras

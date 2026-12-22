@@ -4,7 +4,7 @@
  *
  * Backfill ÚNICO sobre as páginas do acervo já escritas em
  * `workers/site/public/p/{slug}/index.html` — nunca chama nenhuma API, nunca
- * lê `data/` (junction OneDrive, só na máquina do editor): a fonte de
+ * lê `data/` (junction do Google Drive, só na máquina do editor): a fonte de
  * título/description/canonical de cada página é o PRÓPRIO HTML já
  * publicado, e a data vem do `<lastmod>` que `sitemap.xml` já carrega pra
  * toda edição.

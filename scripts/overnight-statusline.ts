@@ -10,7 +10,7 @@
  *   1. Edição em curso (PRIORIDADE MÁXIMA — #2250):
  *      "{branch}  edição 260615  [██████░░░░░░] 3/7  Imagens"
  *      Encerrada: "{branch}  edição 260615  [████████████] 7/7  Agendamento"
- *      Um `stage-status.json` gravado por OUTRA MÁQUINA (sync via OneDrive
+ *      Um `stage-status.json` gravado por OUTRA MÁQUINA (sync via Google Drive
  *      junction `data/`, mesmo mecanismo do #3033 abaixo) também não sequestra
  *      a barra — ver `isForeignStageStatusDoc` (#3119: fail-open, compara
  *      `doc.machine_id` contra `getMachineId()` desta máquina, mesmo padrão
@@ -23,7 +23,7 @@
  *      Um `plan.json` de develop ANTIGO (sessão abandonada, dias atrás) não
  *      sequestra a barra — ver `isStaleDevelopPlan` (reusa o padrão de guard
  *      de zumbi introduzido no #2800: fail-open, threshold de tempo).
- *      Um `plan.json` de OUTRA MÁQUINA (sync via OneDrive junction `data/`)
+ *      Um `plan.json` de OUTRA MÁQUINA (sync via junction `data/` do Google Drive)
  *      também não sequestra a barra, mesmo fresco/em progresso genuíno — ver
  *      `isForeignDevelopPlan` (#3033: fail-open, compara `plan.machine_id`
  *      contra `getMachineId()` desta máquina).
@@ -172,7 +172,7 @@ export interface Plan {
   /**
    * Hostname da máquina que gravou este `plan.json` (#3033 — `getMachineId()`
    * de `scripts/lib/machine-id.ts`). Só relevante pra `data/develop/{AAMMDD}/`,
-   * que sincroniza entre máquinas via OneDrive; `readTodayDevelopPlan` usa este
+   * que sincroniza entre máquinas via Google Drive; `readTodayDevelopPlan` usa este
    * campo (`isForeignDevelopPlan`) pra ignorar sessões de OUTRA máquina.
    * Ausente em plan.json legado (pré-#3033) ou de overnight (não usado lá) —
    * tratado como "identidade desconhecida", nunca filtrado (fail-open).
@@ -580,7 +580,7 @@ const defaultPlanFileReaders: PlanFileReaders = { existsSync, readFileSync };
 export function readPlanFromDir(planPath: string, readers: PlanFileReaders = defaultPlanFileReaders): Plan | null {
   try {
     if (!readers.existsSync(planPath)) {
-      // #11726: plano ausente pode ser só o OneDrive tendo renomeado o plano
+      // #11726: plano ausente pode ser só o Google Drive tendo renomeado o plano
       // vivo para `plan-{máquina}-safeBackup-{NNNN}.json` (#10579). A
       // statusline lê a cópia mais recente em modo SOMENTE LEITURA (#11768):
       // roda a cada 30s em toda máquina e varre rodadas de outras máquinas,
@@ -734,7 +734,7 @@ export function isStaleDevelopPlan(
 
 /**
  * Guard cross-machine (#3033): um `plan.json` de `/diaria-develop` gravado por
- * OUTRA máquina (sincronizado via OneDrive junction `data/`, ver CLAUDE.md §
+ * OUTRA máquina (sincronizado via junction `data/` do Google Drive, ver CLAUDE.md §
  * Setup) não deve sequestrar a barra desta máquina — mesmo quando está fresco
  * e em progresso genuíno, só que em OUTRA sessão. Complementar a
  * `isStaleDevelopPlan` (idade) — este guard é sobre IDENTIDADE, não idade: um
@@ -782,7 +782,7 @@ export function isForeignDevelopPlan(plan: Plan, localMachineId: string, localSe
  * Guard cross-machine (#3119) — réplica exata de `isForeignDevelopPlan` (#3033),
  * só que para `StageStatusDoc` (edição em curso) em vez de `Plan` (develop).
  * `data/editions/{AAMMDD}/_internal/stage-status.json` sincroniza entre
- * máquinas via a mesma OneDrive junction `data/` — sem este guard, uma edição
+ * máquinas via a mesma junction `data/` do Google Drive — sem este guard, uma edição
  * rodando em OUTRA máquina sequestra a barra de "edição em curso" (prioridade
  * MÁXIMA, ver docblock do arquivo) desta máquina.
  *
@@ -818,7 +818,7 @@ export function isForeignStageStatusDoc(doc: StageStatusDoc, localMachineId: str
  *     é PULADO — não sequestra a barra; continua procurando em dirs mais antigos
  *     (mesmo comportamento de "cair pro próximo candidato" de `readCurrentEditionDoc`).
  *   - `plan.json` de OUTRA máquina (`isForeignDevelopPlan`, #3033) é PULADO pelo
- *     mesmo motivo — `data/` é um junction do OneDrive sincronizado entre
+ *     mesmo motivo — `data/` é um junction do Google Drive sincronizado entre
  *     máquinas; um plan.json fresco e em progresso genuíno, só que de outra
  *     sessão/computador, não deve aparecer como se fosse desta máquina.
  *   - Não importa se a sessão está em progresso ou encerrada (100% terminal) —
@@ -1178,7 +1178,7 @@ export function readCurrentEditionDoc(
     // treated as abandoned, same as encerrada, so the bar doesn't lie about "em curso".
     if (isStaleEditionDoc(doc, now)) continue;
     // #3119: skip stage-status.json written by ANOTHER machine (synced via the
-    // OneDrive `data/` junction) — same guard as `isForeignDevelopPlan` (#3033),
+    // Google Drive `data/` junction) — same guard as `isForeignDevelopPlan` (#3033),
     // falls through to the next candidate (mirrors readTodayDevelopPlan).
     if (isForeignStageStatusDoc(doc, localMachineId)) continue;
     // First in-progress edition → return it.

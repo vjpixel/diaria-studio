@@ -5,7 +5,7 @@
  * Prepara o passo guiado do Instagram (Passo B3b do `/diaria-publica-video`)
  * na máquina que vai postar pelo Chrome, sem depender do `.mp4` comprimido que
  * o timer do `300` gera. Na 261028 só o sidecar `.json` desse arquivo chegou
- * ao Windows pelo OneDrive (o vídeo não sincroniza), o vertical local também
+ * ao Windows pelo Google Drive (o vídeo não sincroniza), o vertical local também
  * não existia, e o editor refez tudo à mão: copiou o `_Instagram_` do Drive,
  * comprimiu no ffmpeg e subiu.
  *

@@ -6,7 +6,7 @@
  * `scripts/lib/aquisicao-spend.ts` pra rationale de `mes`/`fonte`).
  *
  * **Por que este script existe em vez de o CSV já vir committed:** `data/`
- * é uma junction OneDrive local (`.gitignore` blanket — nada ali vai pro
+ * é uma junction do Google Drive local (`.gitignore` blanket — nada ali vai pro
  * repo, ver CLAUDE.md § Setup passo 2b). Rodar este script é a AÇÃO LOCAL
  * equivalente a "criar o arquivo" quando não há como versionar o arquivo em
  * si — mesma categoria dos scripts `setup-*-schedule-systemd.ts` que

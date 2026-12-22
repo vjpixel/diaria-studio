@@ -423,7 +423,7 @@ function main(): void {
   }
 
   // #8143: `--editions-dir` override — este worktree/sandbox não tem a
-  // junction `data/` -> OneDrive (`CLAUDE.md` §2b), então o default
+  // junction `data/` -> Google Drive (`CLAUDE.md` §2b), então o default
   // `data/editions` sob `ROOT` fica vazio aqui. Numa máquina com a junction
   // presente (o caso normal de uso), o default funciona sem essa flag —
   // ela existe pra apontar explicitamente pro editions-root real (ou pra um

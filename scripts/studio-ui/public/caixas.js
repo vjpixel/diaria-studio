@@ -214,7 +214,7 @@ function renderList() {
     const categoriaBadge = box.categoria ? `<span class="box-categoria-badge">${escapeHtml(box.categoria)}</span>` : "";
     // #5227: badge "modificado vs git" REMOVIDO — fazia sentido só enquanto
     // data/snippets/*.md (então context/snippets/) era git-tracked; agora
-    // que a pasta é gitignored (sync via OneDrive, sem passo commit+push),
+    // que a pasta é gitignored (sync via Google Drive, sem passo commit+push),
     // o dado (`box.dirtyVsGit`) nem existe mais na resposta de GET /api/boxes.
     // #3928: arquivar (não deletar). Caixa em slot ativo (Padrão OU Patronos,
     // #4275) é auto-injetada em alguma edição — arquivá-la quebraria essa
