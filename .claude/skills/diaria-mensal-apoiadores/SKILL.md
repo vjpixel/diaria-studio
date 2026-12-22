@@ -689,7 +689,7 @@ gh pr create --title "chore(#9474): pin box Retrospectiva — $CYCLE" \
   --body "Pin do box \"Retrospectiva do Mês\" no slot 2 (alterna com o Artigo Especial). Skill /diaria-mensal-apoiadores."
 ```
 
-O snippet (`data/`, OneDrive, gitignored) **não** entra no commit. Review
+O snippet (`data/`, Google Drive, gitignored) **não** entra no commit. Review
 automatizado via hook; merge segue a regra de sessão interativa (#5251).
 
 Com o canal `box` já `done`, rodar de novo pula — inclusive quando o Artigo

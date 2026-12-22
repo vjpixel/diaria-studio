@@ -38,7 +38,7 @@
 //      bate um padrão de diretório/arquivo de runtime (`_tmp_*`, `data/**`,
 //      `*-backup*/`, `*dump*`, `.cache/`, `*.tmp`). Estes NUNCA deveriam
 //      estar versionados (mesmo invariante do CLAUDE.md — `data/` é
-//      junction OneDrive com `.gitignore` blanket).
+//      link pro Google Drive com `.gitignore` blanket).
 //   2. **PII de e-mail em linha ADICIONADA** (`EMAIL_RE`) fora de um path de
 //      fixture/teste declarado (`isFixturePath`) — escaneia só as linhas
 //      `+` do diff acumulado (não o arquivo inteiro), porque a maioria dos
