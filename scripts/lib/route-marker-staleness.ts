@@ -149,10 +149,12 @@ function isBacklogReconcilerComment(commentBody: string): boolean {
 }
 
 /** Todos os `#N` citados num texto livre — mesmo precedente de
- * `extractPrNumber` em `block-staleness.ts` (extrai `PR #N` de `nota`). */
+ * `extractPrNumber` em `block-staleness.ts` (extrai `PR #N` de `nota`).
+ * #16226: número colado em letra, dígito, `º`/`ª` ou `°` não é referência
+ * (hashtag "#1º", cor "#3498db"). */
 function extractIssueRefs(text: string): number[] {
   const nums = new Set<number>();
-  for (const m of text.matchAll(/#(\d+)/g)) nums.add(Number(m[1]));
+  for (const m of text.matchAll(/#(\d+)(?![\p{L}\p{N}_°])/gu)) nums.add(Number(m[1]));
   return [...nums];
 }
 

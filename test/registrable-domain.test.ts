@@ -65,3 +65,16 @@ describe("registrableDomain (a partir de URL completa)", () => {
     assert.equal(registrableDomain("nope"), null);
   });
 });
+
+describe("sufixos compostos do registro.br e .com.pt (#16223)", () => {
+  for (const suffix of ["ia.br", "adm.br", "psi.br", "bio.br", "cnt.br", "mus.br", "b.br", "rio.br", "com.pt"]) {
+    it(`.${suffix} usa 3 labels`, () => {
+      assert.equal(registrableDomainFromHostname(`www.fulanil.${suffix}`), `fulanil.${suffix}`);
+    });
+  }
+
+  it("sites distintos sob .ia.br não são agrupados como um só", () => {
+    assert.equal(registrableDomain("https://diar.ia.br/p/x"), "diar.ia.br");
+    assert.equal(registrableDomain("https://blog.outra.ia.br/y"), "outra.ia.br");
+  });
+});

@@ -293,3 +293,28 @@ describe("describeConsultorCoverage", () => {
     assert.equal(result?.severe, true);
   });
 });
+
+describe("findRouteMarkerStaleness — número solto na razão não é referência (#16226)", () => {
+  function consulted(reason: string): number[] {
+    const asked: number[] = [];
+    findRouteMarkerStaleness(
+      [issue({ body: "<!-- aguardando-ate: 2026-12-24 -->", comments: [agendadaComment(reason)] })],
+      {
+        getIssueState: (n) => {
+          asked.push(n);
+          return "OPEN";
+        },
+      },
+      new Date("2026-12-22T12:00:00Z"),
+    );
+    return asked;
+  }
+
+  it("'#1º' (hashtag), '#2ª', '#3°' e '#12abc' não são consultados", () => {
+    assert.deepEqual(consulted("testar tag com acento ou º (#1º), #2ª, #3°, #12abc"), []);
+  });
+
+  it("referências de verdade seguem consultadas, com pontuação colada", () => {
+    assert.deepEqual(consulted("ver #7, #8. PR#9) e #10"), [7, 8, 9, 10]);
+  });
+});

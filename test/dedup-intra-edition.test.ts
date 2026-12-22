@@ -723,7 +723,9 @@ describe("extractRegistrableDomain (#2548 Furo 2)", () => {
   });
 
   it("extrai eTLD+1 de URL de veículo de imprensa", () => {
-    assert.equal(extractRegistrableDomain("https://canaltech.com.br/ia/google-libera"), "com.br");
+    assert.equal(extractRegistrableDomain("https://canaltech.com.br/ia/google-libera"), "canaltech.com.br");
+    // #16223: sufixo composto vem da lista única de registrable-domain.ts
+    assert.equal(extractRegistrableDomain("https://www.diar.ia.br/p/x"), "diar.ia.br");
     assert.equal(extractRegistrableDomain("https://techcrunch.com/story"), "techcrunch.com");
     assert.equal(extractRegistrableDomain("https://exame.com/tecnologia"), "exame.com");
   });
