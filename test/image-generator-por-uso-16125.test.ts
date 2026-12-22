@@ -338,6 +338,17 @@ describe("#16125 preflight e diagnóstico do agy no É IA?", () => {
     assert.match(stderrTail(`${err!.message}\n`), /exit=2: invalid value "300".*missing unit/);
   });
 
+  it("#16294: causa no começo de uma resposta longa sobrevive ao corte do run-log", async () => {
+    const response = `429 RESOURCE_EXHAUSTED ${"prosa ".repeat(300)}fim-da-resposta`;
+    const err = await generateWithAntigravity(
+      { positive: "x", negative: "", final_width: 800, final_height: 450 }, "unused.jpg", {},
+      async () => ({ status: 0, stdout: JSON.stringify({ status: "SUCCESS", response }), stderr: "" }),
+    ).then(() => null, (e: Error) => e);
+    const tail = stderrTail(`${err!.message}\n`);
+    assert.match(tail, /429 RESOURCE_EXHAUSTED/);
+    assert.match(tail, /fim-da-resposta/);
+  });
+
   it("stderrTail leva a causa e mascara chave", () => {
     const out = stderrTail(`x\nANTIGRAVITY_FAILED exit=2: missing unit key AIza${"a".repeat(30)}\n`);
     assert.match(out, /missing unit/);

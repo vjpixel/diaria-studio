@@ -1419,7 +1419,7 @@ function runScript(cmd: string, args: string[]): void {
 
 /** #16125: fim do stderr do gerador, com chave de API mascarada, para a causa chegar ao run-log. */
 export function stderrTail(stderr: string, max = 400): string {
-  return redactSecrets(stderr.replace(/AIza[\w-]{10,}|([?&]key=|Bearer )[^&\s]+/g, "$1***")).trim().slice(-max);
+  return redactSecrets(stderr).trim().slice(-max);
 }
 
 function runNode(cmd: string, args: string[]): void {

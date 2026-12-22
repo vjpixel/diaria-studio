@@ -44,6 +44,7 @@ import { loadProjectEnv } from "./env-loader.ts";
 import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
 import { IMAGE_USES, resolveImageFallbackForUse, resolveImageGenerator, type ImageFallback, type ImageGeneratorName, type ImageUse } from "./image-backends.ts"; // #15090, #16125, #16277
+import { sanitizedEnv } from "./antigravity-env.js"; // #16294
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -440,15 +441,19 @@ export interface ApiKeyLockOptions {
 
 /**
  * #16125: a cota da assinatura só aparece com o CLI instalado e a conta logada.
- * Sem key de API no ambiente, para não validar a conta errada. O "ok" exige a
- * linha de cota (saída real do agy 1.6.1, 22/12/2026: `Gemini Models\tWeekly
- * Limit Remaining\t94%\t...`), não só exit 0: a saída sem login não foi observada.
+ * Mesmo ambiente da geração (`sanitizedEnv`, #16294), para não validar outra
+ * conta. O "ok" exige a linha de cota (saída real do agy 1.6.1, 22/12/2026:
+ * `Gemini Models\tWeekly Limit Remaining\t94%\t...`), não só exit 0: a saída sem
+ * login não foi observada.
+ *
+ * Limitação (#16294): o gerador de IMAGEM tem limite próprio que não aparece no
+ * `agy usage`. Com ele em 429 a sonda segue "ok"; a falha só surge na geração,
+ * e aí o fallback assume.
  */
-export function runAgyUsageStatus(): CodexStatusResult {
-  const env = { ...process.env };
-  for (const k of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) delete env[k];
-  const r = spawnSync("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error };
+export function runAgyUsageStatus(spawnFn: typeof spawnSync = spawnSync): CodexStatusResult {
+  const env = sanitizedEnv(process.env) as NodeJS.ProcessEnv;
+  const r = spawnFn("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), error: r.error };
 }
 
 /** Stage em que cada uso de imagem é gerado. */
@@ -627,11 +632,15 @@ export function exitCodeForLocks(results: LockCheckResult[]): 0 | 1 {
 }
 
 export function formatRow(r: LockCheckResult): string {
+  // #16294: fora do `ok`, a causa (`detail`) aparece, sem segredo.
+  const cause = r.state !== "ok" && r.detail
+    ? `\n     Causa: ${redactSecrets(r.detail).replace(/\s+/g, " ").trim().slice(0, 300)}`
+    : "";
   if (r.state === "ok" || r.state === "unchecked") {
     const icon = r.state === "ok" ? "✅" : "ℹ️ ";
-    return `  ${icon} ${r.dependency} — ${r.state}`;
+    return `  ${icon} ${r.dependency} — ${r.state}${cause}`;
   }
-  const action = `\n     Ação: ${r.reauth_action}`;
+  const action = `${cause}\n     Ação: ${r.reauth_action}`;
   if (!isBlockingLock(r)) {
     // #9316: não-ok mas sem stage bloqueado → aviso informativo, nunca "❌ bloqueia".
     return `  ⚠️  ${r.dependency} — ${r.state} (informativo, não bloqueia nenhum stage)${action}`;

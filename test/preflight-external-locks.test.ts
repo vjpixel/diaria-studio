@@ -24,6 +24,7 @@
 
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { sanitizedEnv } from "../scripts/lib/antigravity-env.js";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -33,6 +34,7 @@ import {
   checkOAuthLock,
   checkWranglerLock,
   checkApiKeyLocks,
+  runAgyUsageStatus,
   classifyCodexStatus,
   classifyCodexRefreshProbe,
   assessCodexAuthFreshness,
@@ -323,7 +325,7 @@ describe("checkApiKeyLocks — image_generator=codex com o agy de reserva (#9093
     assert.deepEqual(find(r, "Antigravity CLI").blocks_stages, []);
   });
 
-  it("#9316: agy fora e Codex ok → informativo, exit 0", () => {
+  it("#9316: agy fora e Codex ok → informativo, exit 0, com a causa na linha (#16294)", () => {
     const r = checkApiKeyLocks({ configPath: cfg(), runCodexStatus: codexOk, runAgyUsage: agyMissing, ...fresh });
     const agy = find(r, "Antigravity CLI");
     assert.equal(agy.state, "missing");
@@ -332,6 +334,7 @@ describe("checkApiKeyLocks — image_generator=codex com o agy de reserva (#9093
     const row = formatRow(agy);
     assert.doesNotMatch(row, /❌|bloqueia stages/);
     assert.match(row, /informativo/);
+    assert.match(row, /Causa: agy usage falhou \(spawn agy ENOENT\)/);
     assert.doesNotMatch(row, /agy login/);
   });
 
@@ -355,6 +358,33 @@ describe("checkApiKeyLocks — image_generator=codex com o agy de reserva (#9093
     const mcp = checkMcpConnectors();
     assert.ok(mcp.every((m) => m.blocks_stages.length > 0 && !isBlockingLock(m)));
     assert.equal(exitCodeForLocks(mcp), 0);
+  });
+});
+
+describe("sonda do agy (#16294)", () => {
+  it("usa o mesmo ambiente reduzido da geração: nenhuma chave do .env passa", () => {
+    const orig = process.env.KIT_API_KEY;
+    process.env.KIT_API_KEY = "fixture";
+    try {
+      let env: NodeJS.ProcessEnv = {};
+      runAgyUsageStatus(((_c: string, _a: string[], o: { env: NodeJS.ProcessEnv }) => {
+        env = o.env;
+        return { status: 0, stdout: "", stderr: "" };
+      }) as never);
+      assert.equal(env.KIT_API_KEY, undefined);
+      assert.deepEqual(env, sanitizedEnv(process.env));
+    } finally {
+      if (orig !== undefined) process.env.KIT_API_KEY = orig; else delete process.env.KIT_API_KEY;
+    }
+  });
+
+  it("formatRow: causa só fora do ok, sem vazar segredo", () => {
+    const secret = `AIza${"a".repeat(35)}`;
+    const base = { dependency: "X", blocks_stages: [1], reauth_action: "y" };
+    const row = formatRow({ ...base, state: "missing", detail: `falhou key=${secret}\nBearer abc.def ya29.zzz https://x?code=4/abc` });
+    assert.match(row, /Causa: falhou/);
+    assert.doesNotMatch(row, /AIza[a]{5}|abc\.def|ya29\.zzz|4\/abc/);
+    assert.doesNotMatch(formatRow({ ...base, state: "ok", detail: "tudo certo" }), /Causa/);
   });
 });
 
