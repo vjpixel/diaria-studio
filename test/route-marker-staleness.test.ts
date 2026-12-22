@@ -318,3 +318,50 @@ describe("findRouteMarkerStaleness — número solto na razão não é referênc
     assert.deepEqual(consulted("ver #7, #8. PR#9) e #10"), [7, 8, 9, 10]);
   });
 });
+
+describe("findRouteMarkerStaleness — depends-on no corpo (#16278)", () => {
+  const depIssue = (body: string, labels = ["dependencia-aberta"], comments: string[] = []) =>
+    issue({ number: 16252, labels, body, comments });
+  const BODY = "texto\n\n<!-- depends-on: #13742, #13373 -->\n";
+
+  it("dependencia-aberta com depends-on aberto no corpo não é achado", () => {
+    const findings = findRouteMarkerStaleness(
+      [depIssue(BODY)],
+      fakeConsultor({ 13742: "CLOSED", 13373: "OPEN" }),
+      NOW,
+    );
+    assert.deepEqual(findings, []);
+  });
+
+  it("todas as dependências do corpo fechadas vira bloqueada-depends-on-fechada", () => {
+    const findings = findRouteMarkerStaleness(
+      [depIssue(BODY)],
+      fakeConsultor({ 13742: "CLOSED", 13373: "CLOSED" }),
+      NOW,
+    );
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].category, "bloqueada-depends-on-fechada");
+    assert.match(findings[0].detail, /#13373, #13742/);
+  });
+
+  it("estado não consultado (UNKNOWN) não vira achado", () => {
+    const findings = findRouteMarkerStaleness([depIssue(BODY)], fakeConsultor({ 13742: "CLOSED" }), NOW);
+    assert.deepEqual(findings, []);
+  });
+
+  it("dependencia-aberta sem marcador no corpo nem nos comentários continua achado", () => {
+    const findings = findRouteMarkerStaleness([depIssue("cita `depends-on: #1` em prosa")], fakeConsultor(), NOW);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].category, "bloqueada-sem-marcador");
+  });
+
+  it("outra label de bloqueio junto continua exigindo o próprio marcador", () => {
+    const findings = findRouteMarkerStaleness(
+      [depIssue(BODY, ["dependencia-aberta", "external-blocker"])],
+      fakeConsultor({ 13742: "OPEN", 13373: "OPEN" }),
+      NOW,
+    );
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].category, "bloqueada-sem-marcador");
+  });
+});
