@@ -75,23 +75,11 @@ export function strictImageProblems(expected: ExpectedImages, got: GotImages, up
   return problems;
 }
 
-/** URLs das imagens servidas pelo KV do poll (`/img/img-{edition}-...`) no HTML. */
-export function kvImageUrls(html: string): string[] {
-  const out = new Set<string>();
-  for (const m of html.matchAll(/https?:\/\/[^\s"'<>)]*\/img\/img-[^\s"'<>)]+/g)) out.add(m[0]);
-  return [...out];
-}
-
 /** Links de voto do É IA? (`/vote/{edition}/{A|B}`). */
 export function voteLinks(html: string): string[] {
   const out = new Set<string>();
   for (const m of html.matchAll(/\/vote\/[\w-]+\/[AB]\b/g)) out.add(m[0]);
   return [...out];
-}
-
-/** Links para páginas de edição da diária (resultado do relink, #4048). */
-export function relinkedEditionLinkCount(html: string): number {
-  return (html.match(/href="https:\/\/diar\.ia\.br\/p\//g) ?? []).length;
 }
 
 /**
