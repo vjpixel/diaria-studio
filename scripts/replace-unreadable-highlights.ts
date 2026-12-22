@@ -17,6 +17,10 @@
  * registro do writer) e a regra roda outra vez: o substituto também pode dar
  * 403. Teto de `MAX_ROUNDS` rodadas.
  *
+ * Antes de fechar a escolha, o texto do candidato é lido (pool-sources ou
+ * download) para o planner preterir quem repete o assunto de outro destaque
+ * (#16253); até `MAX_CANDIDATE_FETCHES` downloads por execução.
+ *
  * Roda antes dos writers: não há `02-reviewed.md`, texto, imagem nem social
  * para refazer.
  *
@@ -41,13 +45,16 @@ import { join, resolve } from "node:path";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 import { readExistingManifest, type PrefetchedSource } from "./run-fact-checker.ts";
-import { readExtrasManifest } from "./lib/fact-check-extra-sources.ts";
+import { fetchSourceText } from "./fetch-source-text.ts";
+import { readPoolSourceText } from "./lib/diaria/pool-sources.ts";
+import { urlKey, readExtrasManifest } from "./lib/fact-check-extra-sources.ts";
 import {
   UNREADABLE_HIGHLIGHTS_LOG,
   candidateKey,
   logEventKey,
   planUnreadableHighlightFallback,
   readUnreadableHighlightsLog,
+  sameStoryNote,
   type UnreadableAction,
   type UnreadableLogEvent,
 } from "./lib/diaria/unreadable-highlight-fallback.ts";
@@ -62,6 +69,9 @@ import { refreshDestaqueSources } from "./refresh-destaque-sources.ts";
 
 /** Rodadas de troca + re-download (o substituto também pode falhar). */
 export const MAX_ROUNDS = 3;
+
+/** (#16253) Downloads de texto de candidato por execução; acima disso, compara só título/resumo/slug. */
+export const MAX_CANDIDATE_FETCHES = 5;
 
 export const REPLACED_REASON = "substituiu destaque com página não lida (#15131)";
 
@@ -134,11 +144,45 @@ export async function replaceUnreadableHighlights(
   const excluded = new Set<string>();
   const swapErrors = new Map<number, string>();
 
+  // #16253: o assunto do candidato pode só aparecer no corpo. Planeja, lê o
+  // texto de quem foi escolhido e replaneja até a escolha não trazer URL nova.
+  const candidateTexts = new Map<string, string>();
+  let fetches = 0;
+  const uncompared = new Set<string>();
+  const planWithTexts = async (input: Parameters<typeof planUnreadableHighlightFallback>[0]): Promise<UnreadableAction[]> => {
+    for (;;) {
+      const plan = planUnreadableHighlightFallback({ ...input, candidateTexts });
+      let grew = false;
+      for (const a of plan) {
+        if (a.action !== "replaced") continue;
+        const key = urlKey(a.replacement.url);
+        if (candidateTexts.has(key)) continue;
+        let text = readPoolSourceText(internalDir, a.replacement.url)?.text;
+        if (text === undefined) {
+          if (fetches >= MAX_CANDIDATE_FETCHES) {
+            if (!uncompared.has(key)) {
+              uncompared.add(key);
+              result.notes.push(`candidato comparado sem o texto (teto de ${MAX_CANDIDATE_FETCHES} downloads): ${a.replacement.url}`);
+            }
+            continue;
+          }
+          fetches++;
+          const r = await fetchSourceText(a.replacement.url, opts.fetchImpl ?? fetch);
+          if (!r.ok) result.notes.push(`texto do candidato não lido (${r.message}): ${a.replacement.url}`);
+          text = (r.ok && r.text) || "";
+        }
+        candidateTexts.set(key, text);
+        grew = true;
+      }
+      if (!grew) return plan;
+    }
+  };
+
   for (let round = 1; round <= maxRounds; round++) {
     const approved = readJson(approvedPath);
     const capped = readJson(cappedPath);
     result.rounds = round;
-    last = planUnreadableHighlightFallback({
+    last = await planWithTexts({
       capped,
       approved,
       manifest: readExistingManifest(sourcesDir) ?? [],
@@ -211,7 +255,7 @@ export async function replaceUnreadableHighlights(
     }
     if (round === maxRounds) {
       // Última rodada já gastou: o que o re-download ainda acusar fica para o gate.
-      last = planUnreadableHighlightFallback({
+      last = (await planWithTexts({
         capped: readJson(cappedPath),
         approved: readJson(approvedPath),
         manifest: readExistingManifest(sourcesDir) ?? [],
@@ -219,7 +263,7 @@ export async function replaceUnreadableHighlights(
         sourcesDir,
         failedUrls,
         failedSwaps: excluded,
-      }).map((a) =>
+      })).map((a) =>
         a.action === "replaced"
           ? { action: "no_candidate" as const, destaque: a.destaque, url: a.url, reason: `${a.reason}; teto de ${maxRounds} trocas`, negative_required: a.replacement.negative_required }
           : a,
@@ -238,7 +282,10 @@ export async function replaceUnreadableHighlights(
     if (a.action === "equivalent_source") result.source_text_overrides[String(a.destaque)] = a.equivalent_path;
   }
   for (const a of result.actions) {
-    if (a.action === "replaced") result.notes.push(`D${a.destaque}: "${a.title}" sem página lida (${a.reason}) → "${a.replacement.title}" (${a.replacement.bucket})`);
+    if (a.action === "replaced") {
+      result.notes.push(`D${a.destaque}: "${a.title}" sem página lida (${a.reason}) → "${a.replacement.title}" (${a.replacement.bucket})`);
+      if (a.same_story) result.notes.push(sameStoryNote(a.destaque, a.same_story));
+    }
     else if (a.action === "equivalent_source") result.notes.push(`D${a.destaque}: página não lida (${a.reason}); writer usa a fonte equivalente ${a.equivalent_url}`);
     else if (a.action === "editor_submitted_kept") result.notes.push(`D${a.destaque}: enviado pelo editor, mantido sem a página lida (${a.reason})`);
     else result.notes.push(`D${a.destaque}: página não lida (${a.reason}) e nenhum candidato legível para trocar`);
