@@ -86,7 +86,7 @@ const MENTIONS: EntityContent["mentions"] = [
     editionUrl: "https://diar.ia.br/p/quanta-agua-o-chatgpt-gasta-por-pergunta",
     editionTitle: "Quanta água o ChatGPT gasta por pergunta?",
     summary:
-      "No Radar: o banco quer deixar o cliente usar a IA que preferir para cuidar da conta, por exemplo para analisar despesas. A edição traz só essa linha, sem detalhar prazo, recursos ou quais assistentes entrariam.",
+      "No Radar: o banco quer deixar o cliente usar a IA que preferir para cuidar da conta, por exemplo para analisar despesas.",
   },
 ];
 
