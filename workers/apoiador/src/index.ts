@@ -260,7 +260,11 @@ async function lerGrupoNucleo(env: Env, nivel: ApoioNivel | null, escrita: boole
  *  com a lista daquele bônus, nunca com a página. */
 async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<SemanaisIndice> {
   const out: SemanaisIndice = {};
-  if (!nivel || !env.ARTICLES) return out;
+  if (!nivel) return out;
+  if (!env.ARTICLES) {
+    console.error("[apoiador] binding ARTICLES ausente: página sem as listas semanais");
+    return out;
+  }
   const kv = env.ARTICLES;
   await Promise.all(
     beneficiosDoNivel(nivel).map(async (b) => {
@@ -270,7 +274,7 @@ async function lerSemanais(env: Env, nivel: ApoioNivel | null): Promise<Semanais
         const raw = await kv.get(semanalIndexKvKey(produto));
         const indice = parseSemanalIndex(raw);
         if (indice) out[produto] = indice;
-        else if (raw) console.error(`[apoiador] índice de ${produto} ilegível`);
+        else console.error(`[apoiador] índice de ${produto} ${raw ? "ilegível" : "ausente"}`);
       } catch (e) {
         console.error(`[apoiador] falha lendo o índice de ${produto}: ${e instanceof Error ? e.message : e}`);
       }

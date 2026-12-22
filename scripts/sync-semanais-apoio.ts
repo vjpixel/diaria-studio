@@ -12,7 +12,7 @@
  * `semanal:{produto}:index`, que a página do apoiador lê. A página sai sem
  * preheader, sem o rodapé do e-mail e sem merge tag; se sobrar alguma, a edição
  * é recusada. Idempotente: edição já no índice com o mesmo broadcast é pulada.
- * O índice nunca encolhe.
+ * O índice nunca encolhe, e índice ilegível é erro, não índice vazio.
  *
  * Uso:
  *   npx tsx scripts/sync-semanais-apoio.ts            # dry-run: lê Kit e KV, não grava
@@ -28,7 +28,7 @@ import { applyCliAction, hasFlag, isMainModule, type CliSpec } from "./lib/cli-a
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { resolveKitConfig } from "./lib/kit-config.ts";
 import { getBroadcast, listAllBroadcasts, type KitBroadcastSummary } from "./lib/kit-client.ts";
-import { KV_READBACK_STALE_RETRY_DELAYS_MS, getTextFromWorkerKV, uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
+import { KV_READBACK_MISSING_RETRY_DELAYS_MS, getTextFromWorkerKV, uploadTextToWorkerKV } from "./lib/cloudflare-kv-upload.ts";
 import { readRetrospectivaNamespaceId } from "./lib/shared/retrospectiva-kv-namespaces.ts";
 import {
   SEMANAIS,
@@ -62,18 +62,30 @@ type Enviado = Pick<KitBroadcastSummary, "id" | "subject" | "status" | "send_at"
 /**
  * Pure: as edições já enviadas do produto, da mais recente para a mais antiga.
  * Teste (`[teste]`) e envio ainda não concluído ficam fora; dois envios do mesmo
- * ciclo contam como um, e vale o último.
+ * ciclo contam como um, e vale o último. Broadcast do produto com campo faltando
+ * vai para `problema`, para nunca sumir em silêncio.
  */
-export function edicoesEnviadas(produto: SemanalProduto, broadcasts: readonly Enviado[]): SemanalEdicao[] {
+export function edicoesEnviadas(
+  produto: SemanalProduto,
+  broadcasts: readonly Enviado[],
+  problema: (msg: string) => void = () => {},
+): SemanalEdicao[] {
   const { descriptionPrefix } = SEMANAIS[produto];
   const porCiclo = new Map<string, { quando: number; edicao: SemanalEdicao }>();
   for (const b of broadcasts) {
-    const quandoIso = b.send_at ?? b.published_at;
-    if (b.status !== "completed" || !quandoIso || Number.isNaN(Date.parse(quandoIso))) continue;
     if (!b.description?.startsWith(descriptionPrefix) || /^\[teste\]/i.test(b.subject ?? "")) continue;
+    if (!b.status) {
+      problema(`broadcast ${b.id} veio sem status`);
+      continue;
+    }
+    if (b.status !== "completed") continue;
+    const quandoIso = b.send_at ?? b.published_at;
     const ciclo = b.description.slice(descriptionPrefix.length).trim().split(/\s/)[0];
     const titulo = tituloDoAssunto(produto, b.subject ?? "");
-    if (!ciclo || !titulo) continue;
+    if (!ciclo || !titulo || !quandoIso || Number.isNaN(Date.parse(quandoIso))) {
+      problema(`broadcast ${b.id} enviado sem ciclo, assunto ou data`);
+      continue;
+    }
     const quando = Date.parse(quandoIso);
     if ((porCiclo.get(ciclo)?.quando ?? -Infinity) >= quando) continue;
     porCiclo.set(ciclo, { quando, edicao: { data: dataBrasilia(quandoIso), titulo, ciclo, broadcastId: b.id } });
@@ -113,6 +125,7 @@ export function paginaDoEmail(produto: SemanalProduto, edicao: Pick<SemanalEdica
     .replace(rodape, "")
     .replace(/<div\b[^>]*display:\s*none[^>]*>[\s\S]*?<\/div>/i, "")
     .replace(/<h1\b/i, (m) => rotulo + m);
+  if (/display:\s*none/i.test(pagina)) throw new Error("sobrou texto escondido (preheader) no HTML");
   if (/\{\{|\{%/.test(pagina)) throw new Error("sobrou merge tag no HTML");
   return pagina;
 }
@@ -126,12 +139,24 @@ export interface SyncSemanaisDeps {
   log: (msg: string) => void;
 }
 
-/** Grava e relê até bater: a leitura REST pode devolver o valor antigo por ~60 s. */
+/** Leitura do KV com 2 novas tentativas: um erro passageiro não custa a rodada. */
+async function lerKvComRetry(key: string, deps: SyncSemanaisDeps): Promise<string | null> {
+  for (const espera of [1000, 3000]) {
+    try {
+      return await deps.lerKv(key);
+    } catch {
+      await deps.sleep(espera);
+    }
+  }
+  return deps.lerKv(key);
+}
+
+/** Grava e relê até bater: a leitura REST pode devolver o valor antigo por ~60 s, e a chave nova, 404 pelo mesmo tempo. */
 async function gravarConferido(key: string, value: string, contentType: string, deps: SyncSemanaisDeps): Promise<void> {
   await deps.gravarKv(key, value, contentType);
-  for (const espera of [0, ...KV_READBACK_STALE_RETRY_DELAYS_MS]) {
+  for (const espera of [0, ...KV_READBACK_MISSING_RETRY_DELAYS_MS]) {
     if (espera) await deps.sleep(espera);
-    if ((await deps.lerKv(key)) === value) return;
+    if ((await lerKvComRetry(key, deps)) === value) return;
   }
   throw new Error(`a releitura de ${key} não bate com o que foi gravado`);
 }
@@ -144,33 +169,48 @@ export async function syncSemanaisApoio(
   const broadcasts = await deps.listarEnviados();
   let novas = 0;
   let falhas = 0;
+  const falhou = (msg: string) => {
+    falhas++;
+    deps.log(`ERRO: ${msg}`);
+  };
   for (const produto of SEMANAL_PRODUTOS) {
-    const enviadas = edicoesEnviadas(produto, broadcasts);
-    const indexKey = semanalIndexKvKey(produto);
-    const atual = parseSemanalIndex(await deps.lerKv(indexKey)) ?? [];
-    const indice = new Map(atual.map((e) => [e.ciclo, e]));
-    let mudou = false;
-    for (const e of enviadas) {
-      if (!opts.refazer && indice.get(e.ciclo)?.broadcastId === e.broadcastId) continue;
-      try {
-        const conteudo = await deps.lerConteudo(e.broadcastId);
-        if (!conteudo) throw new Error("o Kit devolveu o broadcast sem conteúdo");
-        const pagina = paginaDoEmail(produto, e, conteudo);
-        if (opts.push) await gravarConferido(semanalKvKey(produto, e.data), pagina, "text/html; charset=utf-8", deps);
-        indice.set(e.ciclo, e);
-        mudou = true;
-        novas++;
-        deps.log(`${opts.push ? "gravada" : "[dry-run] gravaria"} ${produto}/${e.data}: ${e.titulo}`);
-      } catch (err) {
-        falhas++;
-        deps.log(`ERRO em ${produto}/${e.data} (broadcast ${e.broadcastId}): ${(err as Error).message}`);
+    // Um produto com problema não impede o outro.
+    try {
+      const enviadas = edicoesEnviadas(produto, broadcasts, (m) => falhou(`${produto}: ${m}`));
+      const indexKey = semanalIndexKvKey(produto);
+      const raw = await lerKvComRetry(indexKey, deps);
+      const atual = parseSemanalIndex(raw);
+      if (raw && !atual) throw new Error(`índice ${indexKey} ilegível; nada foi regravado`);
+      const indice = new Map((atual ?? []).map((e) => [e.ciclo, e]));
+      if (enviadas.length === 0 && indice.size > 0) {
+        throw new Error(`o Kit não devolveu nenhuma edição, e o índice tem ${indice.size}`);
       }
+      let mudou = false;
+      for (const e of enviadas) {
+        if (!opts.refazer && indice.get(e.ciclo)?.broadcastId === e.broadcastId) continue;
+        try {
+          const outra = [...indice.values()].find((x) => x.data === e.data && x.ciclo !== e.ciclo);
+          if (outra) throw new Error(`a data já é da edição ${outra.ciclo}`);
+          const conteudo = await deps.lerConteudo(e.broadcastId);
+          if (!conteudo) throw new Error("o Kit devolveu o broadcast sem conteúdo");
+          const pagina = paginaDoEmail(produto, e, conteudo);
+          if (opts.push) await gravarConferido(semanalKvKey(produto, e.data), pagina, "text/html; charset=utf-8", deps);
+          indice.set(e.ciclo, e);
+          mudou = true;
+          novas++;
+          deps.log(`${opts.push ? "gravada" : "[dry-run] gravaria"} ${produto}/${e.data}: ${e.titulo}`);
+        } catch (err) {
+          falhou(`${produto}/${e.data} (broadcast ${e.broadcastId}): ${(err as Error).message}`);
+        }
+      }
+      if (mudou && opts.push) {
+        const lista = [...indice.values()].sort((a, b) => b.data.localeCompare(a.data));
+        await gravarConferido(indexKey, JSON.stringify(lista), "application/json", deps);
+      }
+      deps.log(`${SEMANAIS[produto].nome}: ${enviadas.length} enviada(s) no Kit, ${indice.size} no índice.`);
+    } catch (err) {
+      falhou(`${produto}: ${(err as Error).message}`);
     }
-    if (mudou && opts.push) {
-      const lista = [...indice.values()].sort((a, b) => b.data.localeCompare(a.data));
-      await gravarConferido(indexKey, JSON.stringify(lista), "application/json", deps);
-    }
-    deps.log(`${SEMANAIS[produto].nome}: ${enviadas.length} enviada(s) no Kit, ${indice.size} no índice.`);
   }
   return { novas, falhas };
 }
@@ -194,7 +234,11 @@ async function main(): Promise<void> {
   const r = await syncSemanaisApoio(
     { push: hasFlag(argv, "push"), refazer: hasFlag(argv, "refazer") },
     {
-      listarEnviados: async () => (await listAllBroadcasts({ config: kit.config })).broadcasts,
+      listarEnviados: async () => {
+        const r = await listAllBroadcasts({ config: kit.config });
+        if (r.truncated) throw new Error("a listagem de broadcasts do Kit veio truncada");
+        return r.broadcasts;
+      },
       lerConteudo: async (id) => (await getBroadcast(id, kit.config)).content,
       lerKv: (key) => getTextFromWorkerKV(key, { kvNamespaceId }),
       gravarKv: (key, value, contentType) => uploadTextToWorkerKV(value, key, { kvNamespaceId, contentType }),

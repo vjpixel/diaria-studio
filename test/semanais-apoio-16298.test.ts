@@ -100,11 +100,47 @@ describe("#16298 — página a partir do e-mail", () => {
   it("recusa HTML sem o rodapé esperado ou com merge tag no corpo", () => {
     const e = { data: "261219", titulo: "x" };
     assert.throws(() => paginaDoEmail("atualiza-ai", e, "<body><h1>x</h1></body>"), /rodapé/);
+    assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace("<p>Corpo", '<span style="display: none">oculto</span><p>Corpo')), /escondido/);
     assert.throws(() => paginaDoEmail("atualiza-ai", e, EMAIL.replace("Corpo", "{{ subscriber.email_address }}")), /merge tag/);
   });
 });
 
 describe("#16298 — sincronização", () => {
+  it("rodapé com 'Você' literal, como no Claude em Dia, também sai", () => {
+    const p = paginaDoEmail("claude-em-dia", { data: "261220", titulo: "x" }, EMAIL.replace("Voc&ecirc;", "Você"));
+    assert.ok(!p.includes("recebe este e-mail"));
+    assert.ok(!p.includes("Claude em Dia · 20/12/2026"), "o e-mail já traz o nome");
+  });
+
+  it("índice ilegível é erro, não é regravado, e o outro produto segue", async () => {
+    const { d, kv, logs } = deps();
+    kv.set("semanal:atualiza-ai:index", "{");
+    assert.deepEqual(await syncSemanaisApoio({ push: true }, d), { novas: 1, falhas: 1 });
+    assert.equal(kv.get("semanal:atualiza-ai:index"), "{");
+    assert.ok(logs.some((l) => /ilegível/.test(l)));
+  });
+
+  it("Kit vazio com índice cheio, status ausente e duas edições na mesma data são falhas", async () => {
+    const { d } = deps();
+    await syncSemanaisApoio({ push: true }, d);
+    assert.deepEqual(await syncSemanaisApoio({ push: true }, { ...d, listarEnviados: async () => [] }), { novas: 0, falhas: 2 });
+    const semStatus = { ...ENVIADOS[0], status: undefined } as unknown as (typeof ENVIADOS)[number];
+    const r1 = deps({ listarEnviados: async () => [semStatus, ENVIADOS[1]] });
+    assert.deepEqual(await syncSemanaisApoio({ push: false }, r1.d), { novas: 1, falhas: 1 });
+    const mesmoDia = b(9, "Atualiza AI: outra", "diar.ia.br Stack — 26w52 (apoio Núcleo)", ENVIADOS[0].send_at!);
+    const r2 = deps({ listarEnviados: async () => [ENVIADOS[0], mesmoDia] });
+    assert.deepEqual(await syncSemanaisApoio({ push: true }, r2.d), { novas: 1, falhas: 1 });
+    assert.equal(parseSemanalIndex(r2.kv.get("semanal:atualiza-ai:index"))?.length, 1);
+  });
+
+  it("erro passageiro de leitura do KV é tentado de novo", async () => {
+    let n = 0;
+    const { d } = deps();
+    const ler = d.lerKv;
+    d.lerKv = async (k) => { if (n++ === 0) throw new Error("timeout"); return ler(k); };
+    assert.equal((await syncSemanaisApoio({ push: true }, d)).falhas, 0);
+  });
+
   it("dry-run não grava; push grava páginas e índices; repetir não faz nada", async () => {
     const { d, kv } = deps();
     assert.deepEqual(await syncSemanaisApoio({ push: false }, d), { novas: 3, falhas: 0 });
@@ -186,6 +222,8 @@ describe("#16298 — gate das páginas", () => {
     assert.ok(!semForm.html.includes('type="email"'));
     const ruim = await abre("/atualiza-ai/261219", CLUBE, retro({ ALLOWLIST: ns({ ...tokens, emails: "{" }) }));
     assert.ok(!ruim.html.includes("EDIÇÃO"));
+    assert.equal(ruim.status, 503);
+    assert.ok(!ruim.html.includes("apoio ativo"), "falha nossa não vira 'você não apoia'");
     assert.equal((await abre("/atualiza-ai/261219", CLUBE, retro({ ARTICLES: ns({}, true) }))).status, 503);
   });
 

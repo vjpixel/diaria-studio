@@ -595,7 +595,9 @@ async function handleSemanal(url: URL, env: Env, produto: SemanalProduto): Promi
     console.error(`[retrospectiva] falha lendo ALLOWLIST/${allowlistKey}: ${e instanceof Error ? e.message : e}`);
   }
   if (allowlist === null) {
+    // Fechado para todos, mas sem dizer a quem paga que o apoio não existe.
     console.error(`[retrospectiva] ALLOWLIST/${allowlistKey} ausente ou ilegível — gate fechado para todos`);
+    return htmlResponse(semanal.renderSemanalIndisponivel(produto), 503);
   }
   if (decideApoioGate(email, allowlist).state !== "allowed") {
     return htmlResponse(semanal.renderSemanalPaywall(produto, data));
@@ -607,7 +609,10 @@ async function handleSemanal(url: URL, env: Env, produto: SemanalProduto): Promi
     console.error(`[retrospectiva] falha lendo ${semanalKvKey(produto, data)}: ${e instanceof Error ? e.message : e}`);
     return htmlResponse(semanal.renderSemanalIndisponivel(produto), 503);
   }
-  if (!pagina) return htmlResponse(semanal.renderSemanalNaoEncontrada(produto), 404);
+  if (!pagina) {
+    console.error(`[retrospectiva] ${semanalKvKey(produto, data)} não está no KV`);
+    return htmlResponse(semanal.renderSemanalNaoEncontrada(produto), 404);
+  }
   return new Response(pagina, {
     status: 200,
     headers: { ...HTML_HEADERS, "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
