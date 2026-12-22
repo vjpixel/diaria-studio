@@ -196,7 +196,7 @@ export interface OvernightOutcome {
 
 /** Prompt posicional do overnight agendado. */
 export function buildOvernightPrompt(): string {
-  return `/diaria-overnight ${AGENDADO_FLAG} ${NO_BACKGROUND_DIRECTIVE}`;
+  return `/diaria-overnight ${AGENDADO_FLAG} ${NO_BACKGROUND_DIRECTIVE} ${OVERNIGHT_AGENT_DIRECTIVE}`;
 }
 
 /**
@@ -230,13 +230,48 @@ export function buildOvernightClaudeArgs(
 }
 
 /**
- * Desliga o fork-mode do CLI (#15358). Com ele ligado o schema do Agent perde
- * `run_in_background` e todo subagente volta como task em background: na
- * rodada 261212 os 5 `dev-implementador` da onda w1 voltaram assim, a sessão
- * single-turn encerrou sem PRs e o trabalho ficou órfão em worktrees. "0"
- * explícito vence o default/gate do CLI; o Agent volta ao modo síncrono.
+ * Teto da espera ociosa do `claude --print` por trabalho em background (#16235).
+ * Sem a variável vale 10 min: o subagente é morto, o processo sai 0 e o stderr
+ * diz `Background tasks still running`. Implementador passa disso (medido em
+ * 22/12/2026 sobre os `data/overnight/*\/plan.json`, n=2794, do dispatch à PR:
+ * p50 12 min, p95 38, p99 91). `0` desliga o teto; não é usado porque um
+ * subagente travado seguraria a unit para sempre (nem o spawn abaixo nem a
+ * unit `oneshot` têm timeout) e o timer da noite seguinte não subiria outra.
+ * A contagem recomeça a cada turno que trata um resultado em background.
+ * Fontes, lidas em 22/12/2026: https://code.claude.com/docs/en/env-vars e
+ * https://code.claude.com/docs/en/headless ("Background tasks at exit").
  */
-export const OVERNIGHT_SYNC_AGENT_ENV = { CLAUDE_CODE_FORK_SUBAGENT: "0" } as const;
+export const OVERNIGHT_BG_WAIT_CEILING_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Env de subagente do overnight agendado.
+ *
+ * `CLAUDE_CODE_FORK_SUBAGENT=0` (#15358) desliga o fork mode. NÃO basta para o
+ * `Agent` voltar síncrono (#16235): em `claude -p` o modelo decide se espera
+ * (https://code.claude.com/docs/en/sub-agents, "Run subagents in foreground or
+ * background", lido em 22/12/2026). Sondas de 22/12/2026 (CLI 2.1.354, haiku):
+ * sem o parâmetro o `Agent` voltou `Async agent launched successfully`; com
+ * `run_in_background: false` voltou já terminado. Daí a diretiva
+ * `OVERNIGHT_AGENT_DIRECTIVE` e, para o que ainda ficar em background, o teto.
+ *
+ * `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` fica de fora: também desliga o Bash
+ * em background, que a skill usa para esperar a CI.
+ */
+export const OVERNIGHT_SYNC_AGENT_ENV = {
+  CLAUDE_CODE_FORK_SUBAGENT: "0",
+  CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(OVERNIGHT_BG_WAIT_CEILING_MS),
+} as const;
+
+/**
+ * Complemento do prompt agendado (#16235). Vem depois de
+ * `NO_BACKGROUND_DIRECTIVE`, que proíbe todo background: a exceção do Bash
+ * precisa ser dita.
+ */
+export const OVERNIGHT_AGENT_DIRECTIVE =
+  "Em TODA chamada Agent desta rodada passe run_in_background: false (várias unidades: várias " +
+  "chamadas na mesma mensagem, para rodarem em paralelo). Não encerre a rodada com Agent pendente. " +
+  "Exceção à diretiva anterior: o Bash em background que a skill manda usar (espera de CI e " +
+  "fallback wake) continua valendo.";
 
 /**
  * Ambiente do `claude` filho: sem as vars de auth da API (#5608/#6714), sem

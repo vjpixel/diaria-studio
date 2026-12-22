@@ -36,6 +36,8 @@ import {
   NIGHTLY_CHAIN_TASK_NAME,
   NIGHTLY_OVERNIGHT_EFFORT,
   NIGHTLY_OVERNIGHT_MODEL,
+  OVERNIGHT_AGENT_DIRECTIVE,
+  OVERNIGHT_BG_WAIT_CEILING_MS,
   PERSISTED_OUTPUT_TAIL_BYTES,
   buildOvernightClaudeArgs,
   buildOvernightEnv,
@@ -52,6 +54,7 @@ import {
 } from "../scripts/overnight/run-nightly-chain.ts";
 import { CLAUDE_CLI_STRIPPED_ENV_VARS } from "../scripts/edicao-agendada/run-scheduled-edicao.ts";
 import { SCHEDULED_TASKS, getScheduledTaskByName } from "../scripts/lib/scheduled-tasks.ts";
+import { generateSystemdUnits } from "../scripts/setup-systemd-timers.ts";
 
 interface FakeResult {
   status: number | null;
@@ -175,7 +178,44 @@ describe("run-nightly-chain — invocação headless do overnight", () => {
     assert.equal(env.KEEP, "y");
   });
 
-  it("#15358: o env do overnight desliga o fork-mode (Agent síncrono)", () => {
+  it("#16235: teto de espera em background finito, acima do p99 do implementador, sem desligar o Bash em background", () => {
+    const env = buildOvernightEnv({ CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "600000" });
+    assert.equal(env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, String(OVERNIGHT_BG_WAIT_CEILING_MS));
+    assert.ok(OVERNIGHT_BG_WAIT_CEILING_MS > 91 * 60 * 1000); // p99 medido em 22/12/2026
+    assert.ok(Number.isFinite(OVERNIGHT_BG_WAIT_CEILING_MS)); // 0 = sem teto
+    assert.equal(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, undefined);
+    assert.equal(buildReviewEnv({}, "/x/claude").CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, undefined);
+  });
+
+  it("#16235: nem o spawn do overnight nem a unit têm timeout que corte antes do teto", () => {
+    let overnightOpts: { timeout?: number } | undefined;
+    const { deps } = harness({ status: 0 }, { status: 0 });
+    const spawn = deps.spawn;
+    deps.spawn = ((command, args, options) => {
+      if (command !== "bash") overnightOpts = options as { timeout?: number };
+      return spawn(command, args, options);
+    }) as typeof deps.spawn;
+    main(makeRepo(), deps);
+    assert.ok(overnightOpts);
+    assert.equal(overnightOpts.timeout, undefined);
+    const task = getScheduledTaskByName(NIGHTLY_CHAIN_TASK_NAME);
+    assert.ok(task);
+    const [service] = generateSystemdUnits([task], "/repo", mkdtempSync(join(tmpdir(), "units-")), "/usr/bin/node");
+    const unit = readFileSync(service, "utf8");
+    assert.match(unit, /^Type=oneshot$/m);
+    assert.doesNotMatch(unit, /TimeoutStartSec|TimeoutSec|RuntimeMaxSec/);
+  });
+
+  it("#16235: prompt e skill pedem Agent em primeiro plano", () => {
+    const prompt = buildOvernightClaudeArgs(makeRepo()).at(-1)!;
+    assert.ok(prompt.includes(OVERNIGHT_AGENT_DIRECTIVE));
+    assert.match(prompt, /run_in_background: false/);
+    const skill = readFileSync(new URL("../.claude/skills/diaria-overnight/SKILL.md", import.meta.url), "utf8");
+    const agendado = skill.slice(skill.indexOf("### Modo agendado"), skill.indexOf("## Fase 0"));
+    assert.match(agendado, /run_in_background: false/);
+  });
+
+  it("#15358: o env do overnight desliga o fork-mode", () => {
     assert.equal(buildOvernightEnv({}).CLAUDE_CODE_FORK_SUBAGENT, "0");
     assert.equal(buildOvernightEnv({ CLAUDE_CODE_FORK_SUBAGENT: "1" }).CLAUDE_CODE_FORK_SUBAGENT, "0");
   });
