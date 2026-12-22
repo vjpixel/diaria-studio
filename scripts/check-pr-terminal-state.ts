@@ -14,9 +14,11 @@
  * que esta sessão deveria ter fechado (mergeado ou fechado sem merge) e não
  * fechou — voltar, checar o PR (`gh pr view N`), mergear/fechar/atualizar o
  * `plan.json` com o status correto antes de escrever o relatório. PR retida
- * para o editor (label/marcador `retido-para-editor`, #10278, ou status
- * `retida-para-editor` no plano) é terminal; PR `overnight/`/`develop/`/`fix/`
- * sem registro no plano é só AVISO (candidata, `exit 0`) — #10430.
+ * para o editor é terminal só com o sinal NA PR (label/marcador
+ * `retido-para-editor`, #10278); status `retida-para-editor` no plano sem o
+ * sinal é `exit 1`, com o comando que aplica a label (#16207). PR
+ * `overnight/`/`develop/`/`fix/` sem registro no plano é só AVISO (candidata,
+ * `exit 0`) — #10430.
  *
  * PR de OUTRA rodada viva (#10439) — issue do branch `fix-{N}` reivindicada
  * por outra sessão do `session-registry`, ou número em `plan.json.alien_prs_confirmed`
@@ -247,13 +249,31 @@ if (isMainModule(import.meta.url)) {
     process.exit(0);
   }
 
-  if (verdict.registeredNotTerminal.length > 0) {
+  const issuesOf = (d: { repo?: string; issueNumbers: number[] }) =>
+    d.issueNumbers.map((n) => (d.repo ? `${d.repo}#${n}` : `#${n}`)).join(", ");
+  const statusesOf = (d: { statuses: Array<string | undefined> }) =>
+    d.statuses.map((s) => s ?? "(sem status)").join(", ");
+  const naoTerminais = verdict.registeredNotTerminal.filter((d) => !d.retidaSemSinal);
+  const retidasSemSinal = verdict.registeredNotTerminal.filter((d) => d.retidaSemSinal);
+
+  if (naoTerminais.length > 0) {
     console.error("[check-pr-terminal-state] PR(s) registrado(s) em plan.json ainda aberto(s) sem status terminal:");
-    for (const d of verdict.registeredNotTerminal) {
-      const issuesList = d.issueNumbers.map((n) => (d.repo ? `${d.repo}#${n}` : `#${n}`)).join(", ");
-      const statusList = d.statuses.map((s) => s ?? "(sem status)").join(", ");
-      console.error(`  ${prLabel(d)} — issue(s) ${issuesList}, status atual: ${statusList}`);
+    for (const d of naoTerminais) {
+      console.error(`  ${prLabel(d)} — issue(s) ${issuesOf(d)}, status atual: ${statusesOf(d)}`);
     }
+  }
+
+  if (retidasSemSinal.length > 0) {
+    console.error(
+      "[check-pr-terminal-state] PR(s) `retida-para-editor` no plan.json SEM label nem marcador `retido-para-editor` na PR (#16207) — os gates de merge não leem o plano e podem mergear. Aplique a label:",
+    );
+    for (const d of retidasSemSinal) {
+      console.error(`  ${prLabel(d)} — issue(s) ${issuesOf(d)}, status atual: ${statusesOf(d)}`);
+      console.error(
+        `    npx tsx scripts/lib/gh-pr-safe-edit.ts --pr ${d.pr}${d.repo ? ` --repo ${d.repo}` : ""} --add-label retido-para-editor`,
+      );
+    }
+    console.error("  (Se o editor já liberou a PR removendo a label, não reaplique: corrija o status no plan.json.)");
   }
 
   if (verdict.unregisteredCandidates.length > 0) {
@@ -267,9 +287,11 @@ if (isMainModule(import.meta.url)) {
 
   const exitCode = verdictExitCode(verdict);
   if (exitCode === 1) {
-    console.error(
-      "[check-pr-terminal-state] → confirme o estado real de cada PR (gh pr view N), mergeie/feche/atualize plan.json com o status correto (ex.: `retida-para-editor` para PR retida, #10430) antes de escrever o relatório final.",
-    );
+    if (naoTerminais.length > 0) {
+      console.error(
+        "[check-pr-terminal-state] → confirme o estado real de cada PR (gh pr view N), mergeie/feche/atualize plan.json com o status correto antes de escrever o relatório final (PR retida: aplique a label `retido-para-editor` e só então grave `retida-para-editor`, #16207).",
+      );
+    }
     if (ressalva) console.error(`[check-pr-terminal-state] ${ressalva}`);
   } else {
     console.log(

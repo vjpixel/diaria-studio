@@ -43,17 +43,22 @@
  *    CLI `exit 0` com aviso): na rodada 261018 o gate listou PRs `overnight/*`
  *    de OUTRAS sessões e por isso nunca ficou verde — erro é só o cenário 1.
  *
- * ## PR retida para o editor (#10430)
+ * ## PR retida para o editor (#10430, #16207)
  *
  * PR deliberadamente retida (`retido-para-editor`, #10278 — label na PR ou
  * marcador `<!-- retido-para-editor -->` no corpo) é handoff terminal da
- * rodada, igual a `draft-ci-vermelho`: segue aberta de propósito até o
- * editor decidir. Conta como "accounted" por QUALQUER um de dois caminhos:
- * o status `retida-para-editor` gravado na issue do `plan.json`, ou o sinal
- * lido ao vivo da PR (`labels`/`body` do `gh pr list`, via
- * `evaluatePrRetido`). O 2º caminho cobre o caso real da rodada 261018 — a
- * issue ficou `pulada` no plano e a PR, retida no GitHub. Sinal ilegível
- * (`retido: null`) NÃO conta: aqui a direção segura é reportar.
+ * rodada: segue aberta de propósito até o editor decidir. Quem prova a
+ * retenção é o sinal lido ao vivo da PR (`labels`/`body` do `gh pr list`, via
+ * `evaluatePrRetido`), com qualquer status no plano (rodada 261018: issue
+ * `pulada`, PR retida no GitHub).
+ *
+ * O status `retida-para-editor` do `plan.json` sozinho NÃO basta (#16207): os
+ * gates de merge leem só a PR, nunca o plano, e a #16196 foi mergeada pelo
+ * contínuo quando devia esperar. Status no plano + PR aberta sem sinal legível
+ * é divergência (`retidaSemSinal`), inclusive em lote em que outra issue diz
+ * `mergeada`/`draft-ci-vermelho`/`fechada-sem-merge`: basta uma issue dizer
+ * que a PR espera o editor. Sinal ilegível (`retido: null`) NÃO conta: a
+ * direção segura é reportar.
  *
  * ## PR alheia confirmada (#10439)
  *
@@ -167,7 +172,9 @@ export interface PlanIssueWithPrLike {
  * nenhuma skill hoje, mas é o literal citado na issue #5831 como o par de
  * `mergeada`; incluído aqui pra o schema já aceitar o dia em que alguma
  * skill passar a gravá-lo). `retida-para-editor` (#10430): PR deliberadamente
- * retida para o editor (#10278) — handoff terminal, segue aberta de propósito. */
+ * retida para o editor (#10278) — handoff terminal da UNIDADE (também é o que
+ * `plan-record-merge.ts` lê). No gate de PR aberta ele só vale junto do sinal
+ * na própria PR (#16207, ver `findRegisteredNotTerminal`). */
 export const PR_ACCOUNTED_STATUSES: ReadonlySet<string> = new Set([
   "mergeada",
   "draft-ci-vermelho",
@@ -195,6 +202,9 @@ export interface RegisteredNotTerminalDivergence {
    * quando a issue não tem `status`. Útil pro relatório mostrar "estava em
    * X, não Y". */
   statuses: Array<string | undefined>;
+  /** #16207: presente quando o plano diz `retida-para-editor` e a PR aberta
+   * não tem label nem marcador legíveis — o remédio é aplicar a label. */
+  retidaSemSinal?: true;
 }
 
 export interface UnregisteredBranchCandidate {
@@ -375,7 +385,9 @@ export function partitionAlienCandidates(
 /**
  * Pure: entre os PRs abertos no GitHub, devolve os que aparecem em
  * `plan.json` (campo `pr` de ≥1 issue) mas SEM nenhuma issue associada
- * carregando um status de `PR_ACCOUNTED_STATUSES`. PR aberto que não
+ * carregando um status de `PR_ACCOUNTED_STATUSES`. PR com o sinal
+ * `retido-para-editor` é aceita com qualquer status; status
+ * `retida-para-editor` sem o sinal é divergência (#16207). PR aberto que não
  * aparece em nenhuma issue do plano NÃO entra aqui — é candidato do
  * cenário 2 (`findUnregisteredBranchCandidates`), tratado separadamente.
  */
@@ -463,17 +475,20 @@ export function findRegisteredNotTerminal(
     // "fechado" — fica pra `findRegisteredInUnevaluatedRepos`.
     if (unevaluatedRepos.has(repo)) continue;
     if (!openPrKeys.has(k)) continue; // PR já fechado/mergeado no GitHub — nada a checar aqui
+    if (retidaPrKeys.has(k)) continue; // #10430: retida no GitHub = handoff terminal
+    // #16207: o status no plano não segura o merge (os gates leem só a PR).
+    const retidaSemSinal = issues.some(({ entry }) => entry.status === "retida-para-editor");
     const accounted = issues.some(
       ({ entry }) => typeof entry.status === "string" && PR_ACCOUNTED_STATUSES.has(entry.status),
     );
-    if (accounted) continue;
-    if (retidaPrKeys.has(k)) continue; // #10430: retida no GitHub = handoff terminal
+    if (accounted && !retidaSemSinal) continue;
     out.push({
       kind: "registered-not-terminal",
       pr,
       ...(repo !== DEFAULT_ISSUE_REPO ? { repo } : {}),
       issueNumbers: issueNumbersOf(group),
       statuses: issues.map(({ entry }) => entry.status),
+      ...(retidaSemSinal ? { retidaSemSinal: true as const } : {}),
     });
   }
   return out.sort(comparePrs);

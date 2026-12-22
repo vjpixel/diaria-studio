@@ -212,11 +212,48 @@ describe("PR retida para o editor (#10430)", () => {
     assert.deepEqual(findRegisteredNotTerminal(openPrs, planIssues), []);
   });
 
-  it("status retida-para-editor no plan.json é terminal mesmo sem labels no payload", () => {
-    const openPrs: OpenPrLike[] = [{ number: 1, headRefName: "overnight/fix-1" }];
+  it("#16207: retida-para-editor só no plano, PR sem label nem marcador → divergência, exit 1", () => {
+    const openPrs: OpenPrLike[] = [{ number: 16196, headRefName: "overnight/fix-16181", labels: [], body: "Closes #16181" }];
+    const planIssues: PlanIssueWithPrLike[] = [{ number: 16181, status: "retida-para-editor", pr: 16196 }];
+    const verdict = checkPrTerminalState(openPrs, planIssues);
+    assert.equal(verdictExitCode(verdict), 1);
+    assert.deepEqual(verdict.registeredNotTerminal, [
+      {
+        kind: "registered-not-terminal",
+        pr: 16196,
+        issueNumbers: [16181],
+        statuses: ["retida-para-editor"],
+        retidaSemSinal: true,
+      },
+    ]);
+  });
+
+  it("#16207: labels ausentes ou ilegíveis no payload → reporta (direção segura)", () => {
     const planIssues: PlanIssueWithPrLike[] = [{ number: 1, status: "retida-para-editor", pr: 1 }];
-    assert.equal(PR_ACCOUNTED_STATUSES.has("retida-para-editor"), true);
-    assert.deepEqual(findRegisteredNotTerminal(openPrs, planIssues), []);
+    for (const openPr of [{ number: 1 }, { number: 1, labels: "garbage" as unknown }]) {
+      assert.equal(findRegisteredNotTerminal([openPr], planIssues)[0]?.retidaSemSinal, true);
+    }
+  });
+
+  it("#16207: retida-para-editor no plano com label OU marcador na PR → ok", () => {
+    const planIssues: PlanIssueWithPrLike[] = [{ number: 1, status: "retida-para-editor", pr: 1 }];
+    for (const openPr of [
+      { number: 1, labels: [{ name: "retido-para-editor" }], body: "" },
+      { number: 1, labels: [], body: "<!-- retido-para-editor -->" },
+    ]) {
+      assert.deepEqual(findRegisteredNotTerminal([openPr], planIssues), []);
+    }
+  });
+
+  it("#16207: lote — uma issue retida-para-editor exige o sinal mesmo com outra terminal", () => {
+    const openPrs: OpenPrLike[] = [{ number: 2, labels: [], body: "" }];
+    for (const other of ["mergeada", "draft-ci-vermelho", "fechada-sem-merge", "pulada"]) {
+      const planIssues: PlanIssueWithPrLike[] = [
+        { number: 10, status: other, pr: 2 },
+        { number: 11, status: "retida-para-editor", pr: 2 },
+      ];
+      assert.equal(findRegisteredNotTerminal(openPrs, planIssues)[0]?.retidaSemSinal, true, other);
+    }
   });
 
   it("PR pulada sem sinal de retenção segue divergente (exit 1)", () => {
