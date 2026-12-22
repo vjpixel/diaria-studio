@@ -32,7 +32,7 @@ import {
   resolveApoiadorIdentity,
   type ApoiadorTokenOrigem,
 } from "../scripts/lib/shared/apoiador-token.ts";
-import { CONTEUDO_OU_GATE_MERGE_TAG } from "../scripts/lib/shared/apoiador-links.ts";
+import { withConteudoOuGateLinks } from "../scripts/lib/shared/apoiador-links.ts";
 import { APOIO_GATE_TOKEN_KIT_FIELD, apoioGateTokenKvKey, computeApoioGateToken } from "../scripts/lib/shared/apoio-gate-token.ts";
 import { apoioLevelKvKey } from "../scripts/lib/shared/apoio-level-verify.ts";
 import { prefRecordKvKey } from "../scripts/lib/shared/apoio-preferencias.ts";
@@ -238,10 +238,11 @@ describe("#16024 — token de escrita segue funcionando e não vaza para o arqui
 });
 
 describe("#16024 — link de conteúdo do e-mail nunca leva o token de escrita", () => {
-  it("a merge tag de conteúdo usa o campo de conteúdo com o apoio_token de reserva, nunca o apoiador_token", () => {
-    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`subscriber\\.${APOIADOR_CONTEUDO_KIT_FIELD} != blank`));
-    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`else %\\}\\{\\{ subscriber\\.${APOIO_GATE_TOKEN_KIT_FIELD} \\}\\}`));
-    assert.doesNotMatch(CONTEUDO_OU_GATE_MERGE_TAG, /subscriber\.apoiador_token\b/);
+  it("o link de conteúdo usa o campo de conteúdo com o apoio_token de reserva, nunca o apoiador_token", () => {
+    const { html } = withConteudoOuGateLinks(`<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612">guia</a>`);
+    assert.match(html, new RegExp(`subscriber\\.${APOIADOR_CONTEUDO_KIT_FIELD} != blank`));
+    assert.match(html, new RegExp(`\\{% else %\\}<a href="[^"]*\\?t=\\{\\{ subscriber\\.${APOIO_GATE_TOKEN_KIT_FIELD} \\}\\}"`));
+    assert.doesNotMatch(html, /subscriber\.apoiador_token\b/);
   });
 });
 

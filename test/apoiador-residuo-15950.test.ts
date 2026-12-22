@@ -16,8 +16,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  CONTEUDO_OU_GATE_MERGE_TAG,
+  APOIADOR_CONTEUDO_MERGE_TAG,
+  withConteudoOuGateLinks,
 } from "../scripts/lib/shared/apoiador-links.ts";
+import { APOIO_GATE_TOKEN_MERGE_TAG } from "../scripts/lib/shared/apoio-gate-token.ts";
 import {
   APOIO_GATE_TOKEN_KIT_FIELD,
   withApoioGateTokenLinks,
@@ -60,22 +62,53 @@ const AGORA = new Date("2026-12-21T15:00:00Z"); // 12h em Brasília
 describe("#15950 resíduo — link de entrega com o token único", () => {
   const corpo = `<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?email=a@b.c">guia</a>`;
 
-  it("com a merge tag do token de conteúdo: apoiador_conteudo_token, com apoio_token de reserva, num href só (nunca o de escrita)", () => {
-    const { html, rewritten } = withApoioGateTokenLinks(corpo, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
+  /** Liquid mínimo do teste: só o `{% if subscriber.X != blank %}A{% else %}B{% endif %}` e `{{ subscriber.X }}`. */
+  function renderLiquid(html: string, subscriber: Record<string, string>): string {
+    const cond = /\{% if subscriber\.(\w+) != blank %\}([\s\S]*?)\{% else %\}([\s\S]*?)\{% endif %\}/g;
+    const semCond = html.replace(cond, (_m, campo: string, a: string, b: string) => ((subscriber[campo] ?? "") !== "" ? a : b));
+    return semCond.replace(/\{\{ subscriber\.(\w+) \}\}/g, (_m, campo: string) => subscriber[campo] ?? "");
+  }
+  const hrefs = (html: string): string[] => [...html.matchAll(/href=(["'])(.*?)\1/g)].map((m) => m[2]);
+
+  it("o link de entrega envolve o <a> inteiro na condicional: nenhum href leva {% %}, um <a> por ramo (nunca o de escrita)", () => {
+    const { html, rewritten } = withConteudoOuGateLinks(corpo);
     assert.equal(rewritten, 1);
-    assert.ok(html.includes(`manual-de-bolso/2612?t=${CONTEUDO_OU_GATE_MERGE_TAG}"`), html);
-    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`subscriber\\.${APOIADOR_CONTEUDO_KIT_FIELD} != blank`));
-    assert.match(CONTEUDO_OU_GATE_MERGE_TAG, new RegExp(`else %\\}\\{\\{ subscriber\\.${APOIO_GATE_TOKEN_KIT_FIELD} \\}\\}`));
+    for (const h of hrefs(html)) assert.doesNotMatch(h, /\{%|%\}/, `href com tag condicional: ${h}`);
+    assert.equal(hrefs(html).length, 2, "um <a> por ramo");
+    assert.ok(html.startsWith(`{% if subscriber.${APOIADOR_CONTEUDO_KIT_FIELD} != blank %}<a `), html);
+    assert.ok(html.includes(`manual-de-bolso/2612?t=${APOIADOR_CONTEUDO_MERGE_TAG}"`), html);
+    assert.ok(html.includes(`{% else %}<a href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?t=${APOIO_GATE_TOKEN_MERGE_TAG}"`), html);
+    assert.ok(html.endsWith("{% endif %}"), html);
     assert.doesNotMatch(html, /email=a@b\.c/);
     // #16024: link de conteúdo é encaminhável, então nunca leva o token de escrita.
     assert.doesNotMatch(html, /subscriber\.apoiador_token\b/);
   });
 
-  it("é idempotente e o default (sem 3º argumento) continua o apoio_token de antes", () => {
-    const um = withApoioGateTokenLinks(corpo, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
-    const dois = withApoioGateTokenLinks(um.html, undefined, CONTEUDO_OU_GATE_MERGE_TAG);
+  it("renderizado com o campo preenchido ou vazio: exatamente um link visível, com o token certo e o mesmo texto/UTMs", () => {
+    const comUtm = `<p>Olá <a class="b" href="https://retrospectiva.diar.ia.br/manual-de-bolso/2612?utm_source=kit&amp;utm_medium=email&amp;email=a@b.c" target="_blank">Abrir o guia</a>!</p>`;
+    const { html } = withConteudoOuGateLinks(comUtm);
+    const com = renderLiquid(html, { [APOIADOR_CONTEUDO_KIT_FIELD]: "tok-novo", [APOIO_GATE_TOKEN_KIT_FIELD]: "tok-velho" });
+    const sem = renderLiquid(html, { [APOIADOR_CONTEUDO_KIT_FIELD]: "", [APOIO_GATE_TOKEN_KIT_FIELD]: "tok-velho" });
+    for (const [saida, token] of [[com, "tok-novo"], [sem, "tok-velho"]] as const) {
+      assert.equal(hrefs(saida).length, 1, saida);
+      assert.equal((saida.match(/Abrir o guia/g) ?? []).length, 1, saida);
+      assert.equal(hrefs(saida)[0], `https://retrospectiva.diar.ia.br/manual-de-bolso/2612?utm_source=kit&amp;utm_medium=email&amp;t=${token}`);
+      assert.match(saida, /^<p>Olá <a class="b" href=".*" target="_blank">Abrir o guia<\/a>!<\/p>$/);
+    }
+  });
+
+  it("links que não são do gate ficam intactos, e a reescrita é idempotente", () => {
+    const outro = `<a href="https://diar.ia.br/p/x">fora</a> ${corpo}`;
+    const um = withConteudoOuGateLinks(outro);
+    assert.equal(um.rewritten, 1);
+    assert.ok(um.html.startsWith(`<a href="https://diar.ia.br/p/x">fora</a> {% if`), um.html);
+    const dois = withConteudoOuGateLinks(um.html);
     assert.equal(dois.rewritten, 0);
     assert.equal(dois.html, um.html);
+    assert.equal(withConteudoOuGateLinks("<p>sem link</p>").rewritten, 0);
+  });
+
+  it("o default de withApoioGateTokenLinks (sem 3º argumento) continua o apoio_token de antes", () => {
     const antigo = withApoioGateTokenLinks(corpo);
     assert.ok(antigo.html.includes(`?t={{ subscriber.${APOIO_GATE_TOKEN_KIT_FIELD} }}"`));
     assert.doesNotMatch(antigo.html, /apoiador_token/);
@@ -146,7 +179,9 @@ describe("#15950 resíduo — link de entrega com o token único", () => {
     it("cria o rascunho com o token de conteúdo e confere o campo antes", async () => {
       const out = { content: "", logs: [] as string[] };
       assert.equal(await runPublishManualDeBolsoKit(argv, deps(tmp, ["apoiador_conteudo_token"], out)), 0);
-      assert.ok(out.content.includes(`manual-de-bolso/2612?t=${CONTEUDO_OU_GATE_MERGE_TAG}`), out.content);
+      assert.ok(out.content.includes(`manual-de-bolso/2612?t=${APOIADOR_CONTEUDO_MERGE_TAG}`), out.content);
+      assert.ok(out.content.includes(`manual-de-bolso/2612?t=${APOIO_GATE_TOKEN_MERGE_TAG}`), out.content);
+      for (const h of out.content.matchAll(/href=(["'])(.*?)\1/g)) assert.doesNotMatch(h[2], /\{%/, `href com {%: ${h[2]}`);
       assert.match(out.logs.join("\n"), /token de conteúdo/);
       // #16045: o rodapé de preferências sai junto com o link do gate reescrito.
       assert.ok(out.content.includes("diaria-apoio-pref-footer"), "rodapé presente");

@@ -59,7 +59,7 @@ import { kitHasApoiadorConteudoField, selectApoiadorTokenMembers } from "./apoia
 import { kitFetch } from "./lib/kit-client.ts";
 import { fetchKitCustomFieldKeys } from "./lib/kit-worker-custom-fields-guard.ts";
 import { APOIADOR_CONTEUDO_KIT_FIELD } from "./lib/shared/apoiador-token.ts";
-import { CONTEUDO_OU_GATE_MERGE_TAG } from "./lib/shared/apoiador-links.ts";
+import { withConteudoOuGateLinks } from "./lib/shared/apoiador-links.ts";
 import type { SelectableKitSubscriber } from "./lib/shared/kit-apoio-tag.ts";
 import { resolveVerifiedAudience } from "./lib/shared/kit-apoio-tag.ts";
 import { manualDeBolsoUrl, parseManualDeBolsoAamm } from "./lib/shared/manual-de-bolso.ts";
@@ -208,7 +208,7 @@ export const APOIADOR_TOKENS_PUSH_COMMAND = "npx tsx scripts/apoiador-tokens.ts 
 
 /**
  * Pura (#15950, #16024): o link de entrega com o token de CONTEÚDO
- * (`CONTEUDO_OU_GATE_MERGE_TAG`, só leitura; nunca o `apoiador_token` de escrita)
+ * (`withConteudoOuGateLinks`, só leitura, `<a>` por ramo; nunca o `apoiador_token` de escrita)
  * vai funcionar para a tag inteira? Vale quando `apoio_preferencias.pagina_apoiador`
  * está ligado. Recusa quando:
  * - o custom field `apoiador_conteudo_token` não está em `GET /v4/custom_fields`
@@ -365,7 +365,7 @@ async function publishManualDeBolsoKit(argv: string[], deps: PublishManualDeBols
   // token único e cai no `apoio_token` de quem ainda não o tem.
   const tokenUnico = linksUsamTokenUnico(deps);
   const magic = tokenUnico
-    ? withApoioGateTokenLinks(deps.readText(corpoPath), undefined, CONTEUDO_OU_GATE_MERGE_TAG)
+    ? withConteudoOuGateLinks(deps.readText(corpoPath))
     : withApoioGateTokenLinks(deps.readText(corpoPath));
   if (magic.rewritten > 0) {
     deps.log(
