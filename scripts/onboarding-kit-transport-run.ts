@@ -118,6 +118,7 @@ import {
   countKitContentSkips,
   refreshKitCandidates,
   selectEmail3InactiveExclusions,
+  markSupersededPendingLots,
   LOT_STALE_AFTER_MS,
   type RefreshKitCandidatesOpts,
   type KitSendRunRecord,
@@ -378,6 +379,9 @@ export function persistLotUpdate(storePath: string, lot: OnboardingKitLot, nowMs
       }
       freshStore.kit_transport ??= { lots: {} };
       freshStore.kit_transport.lots[lot.lot_id] = lot;
+      // #16113: lote abandonado pelo guard de audiência e já reenviado num lote
+      // novo deixa de parecer aberto (`superseded_by`).
+      markSupersededPendingLots(freshStore.kit_transport.lots);
       // #9014: broadcast confirmado → marca `email{1,2}_sent_at` nas entries
       // do lote (lote cancelado → desfaz). Mesmo lock/snapshot fresco da
       // escrita do lote, então lote e entries nunca divergem no disco. Cobre
@@ -1450,6 +1454,39 @@ export async function runProductionKitLot(
   }
 }
 
+/** #16113: espera entre retentativas de um lote barrado pelo guard de audiência,
+ *  e quantas. 3 × 4 min = 12 min, dentro da janela de stale (15 min,
+ *  `LOT_STALE_AFTER_MS`): outra rodada continua vendo o lote como em andamento. */
+export const TAG_RETRY_ROUNDS = 3;
+export const TAG_RETRY_INTERVAL_MS = 4 * 60_000;
+
+/**
+ * #16113: `runProductionKitLot` com retentativa na MESMA rodada. A tag lida
+ * vazia logo depois de taguear costuma aparecer minutos depois; em vez de deixar
+ * o lote `pending` até a rodada seguinte (dias de atraso do e-mail 1), espera
+ * `retryIntervalMs` e refaz a sequência com o mesmo lote (tag e `tagSubscriber`
+ * são idempotentes). Só a falha retentável (tag atrasada) é refeita; qualquer
+ * outra lança na hora. Esgotadas as retentativas, relança a retentável.
+ */
+export async function runProductionKitLotWithRetry(
+  deps: PilotKitDeps,
+  lot: KitBroadcastLot,
+  opts: Parameters<typeof runProductionKitLot>[2],
+  retry: { rounds?: number; intervalMs?: number; onRetry?: (round: number, err: Error) => void } = {},
+): Promise<{ retries: number }> {
+  const rounds = retry.rounds ?? TAG_RETRY_ROUNDS;
+  for (let round = 0; ; round++) {
+    try {
+      await runProductionKitLot(deps, lot, opts);
+      return { retries: round };
+    } catch (e) {
+      if (!isRetryableLotFailure(e) || round >= rounds) throw e;
+      retry.onRetry?.(round + 1, e as Error);
+      await deps.sleep(retry.intervalMs ?? TAG_RETRY_INTERVAL_MS);
+    }
+  }
+}
+
 /** #11340: a falha do lote foi só a tag ainda atrasada (nenhum broadcast
  *  criado, lote segue `pending`)? Conta em `lots_failed_retryable`. */
 export function isRetryableLotFailure(e: unknown): boolean {
@@ -1652,6 +1689,8 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
     (entry, etapa) => ownerTransportFor(entry, etapa, ctx.kitTransportEnabled) === "kit",
   );
 
+  // #16113: lotes que esgotaram as retentativas da rodada (tag ainda vazia).
+  const retryExhausted: string[] = [];
   for (const kind of ["email1", "email2", "email3"] as OnboardingKitLotKind[]) {
     const actionsOfKind: RunAction[] =
       kind === "email3" ? plan.actions.filter((a) => a.kind === "email3_campaign") : plan.actions.filter((a) => a.kind === kind);
@@ -1801,7 +1840,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       const kitIdBySubscription = Object.fromEntries(
         lot.recipient_subscription_ids.map((id) => [id, store.entries[id] != null ? kitIdForEntry(store.entries[id]) : null]),
       );
-      await runProductionKitLot(buildPilotKitDeps(kitCfg), lot, {
+      await runProductionKitLotWithRetry(buildPilotKitDeps(kitCfg), lot, {
         alert: productionOrphanAlert(),
         kitIdBySubscription,
         subject: snippet?.assunto ?? "",
@@ -1826,10 +1865,33 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
       (summary.lots as unknown[]).push({ kind, lot_id: lot.lot_id, created: true, broadcast_id: lot.broadcast_id, recipients: lot.recipient_emails.length, send_at: lot.send_at });
     } catch (e) {
       counters.lots_failed++;
-      if (isRetryableLotFailure(e)) counters.lots_failed_retryable = (counters.lots_failed_retryable ?? 0) + 1;
+      if (isRetryableLotFailure(e)) {
+        counters.lots_failed_retryable = (counters.lots_failed_retryable ?? 0) + 1;
+        retryExhausted.push(`${lot.lot_id} (${lot.recipient_emails.length} destinatário(s))`);
+      }
       lot.last_error = lot.last_error ?? redactEmails((e as Error).message);
       persistLotUpdate(storePath, lot);
       (summary.lots as unknown[]).push({ kind, lot_id: lot.lot_id, created: false, broadcast_id: lot.broadcast_id, status: lot.status, error: lot.last_error });
+    }
+  }
+
+  // #16113: lote que esgotou as retentativas da rodada abre alarme com a lista
+  // (só `--send`; a falha de notificação nunca derruba a rodada).
+  if (retryExhausted.length > 0) {
+    summary.tag_retry_exhausted = retryExhausted;
+    try {
+      await notifyEditor({
+        check: "onboarding-kit-tag-retry-exhausted",
+        fingerprint: `onboarding-kit-tag-retry-exhausted-${retryExhausted.length}`,
+        severity: "acao",
+        priority: "P2",
+        subject: `[diar.ia.br] Onboarding Kit: ${retryExhausted.length} lote(s) com a tag ainda vazia depois de ${TAG_RETRY_ROUNDS} retentativas`,
+        body:
+          `A releitura da tag no Kit continuou vazia depois das retentativas da rodada (#16113). ` +
+          `Os lotes seguem pending e a próxima rodada tenta de novo:\n\n- ${retryExhausted.join("\n- ")}`,
+      }, { cwd: ROOT });
+    } catch (e) {
+      process.stderr.write(`[onboarding-kit-transport] alarme de retentativa esgotada falhou: ${redactEmails((e as Error).message)}\n`);
     }
   }
 
