@@ -19,6 +19,8 @@ const FIM = 21;
 /** Janelas das conversas individuais, em [dia, mês]: decisões do editor em 22/12/2026. */
 const CONVERSA = [[21, 12], [13, 1]];
 const SESSAO = [[24, 1], [4, 2]];
+/** Fim do grupo da turma no WhatsApp: um mês depois do último encontro. */
+const FIM_GRUPO = "21/02";
 const pagina = readFileSync(resolve(import.meta.dirname, "../workers/site/public/produto/delegueclaude/index.html"), "utf8");
 const emails = [montarMensagem("Maria", 1, true), montarMensagem("Maria", 1, false), montarMensagem("Maria", 2, false)];
 
@@ -72,6 +74,12 @@ describe("delegueclaude: datas da turma na página e no e-mail (#16275)", () => 
     const [turmaDe, turmaAte] = [ms([INICIO, 1]), ms([FIM, 1])];
     assert.ok(ms(CONVERSA[0]) < ms(CONVERSA[1]) && ms(CONVERSA[1]) < turmaDe);
     assert.ok(turmaAte < ms(SESSAO[0]) && ms(SESSAO[0]) < ms(SESSAO[1]));
+  });
+
+  it("o grupo da turma vai até um mês depois do último encontro (#16285)", () => {
+    const prazos = [...pagina.matchAll(/Grupo da turma no WhatsApp, da compra até (\d{1,2}\/\d{2})/g)].map((m) => m[1]);
+    assert.deepEqual(prazos, [FIM_GRUPO]);
+    assert.equal(FIM_GRUPO, `${FIM}/02`);
   });
 
   it("a conversa de planejamento é das 20 primeiras compras; a sessão final, de toda a 1ª onda (#16285)", () => {
