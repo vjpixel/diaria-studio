@@ -15,12 +15,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  ensureAccessToken,
-  credentialsFingerprintInline,
-  tokenCachePathInline,
-  readLocalTokenCache,
-} from "../.claude/hooks/notify-continuo-askuserquestion.mjs";
+// @ts-expect-error -- hook .mjs sem .d.mts (TS7016), mesmo padrão de outros testes de hook.
+import { ensureAccessToken, credentialsFingerprintInline, tokenCachePathInline, readLocalTokenCache } from "../.claude/hooks/notify-continuo-askuserquestion.mjs";
 import {
   credentialsFingerprint,
   tokenCachePath,
