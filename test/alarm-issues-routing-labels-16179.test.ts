@@ -322,6 +322,30 @@ describe("ensureAlarmIssue respeita roteamento manual por comentário (#16197)",
     ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
     assert.ok(!g.calls.some((c) => c.includes("--paginate")));
   });
+  it("caso 3 pelo caminho padrão: marcador agendada + aguardando-ate VENCIDO no corpo => rotula", () => {
+    const g = fakeGh({
+      view: view("OPEN", ["alarm"], "x\n<!-- aguardando-ate: 2000-01-01 -->\n"),
+      post: ACAO_POST,
+      comments: ok(cmt("OWNER", route("agendada"))),
+    });
+    const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+    assert.equal(r.routingLabels, ALARM_ACTION_LABEL);
+  });
+  it("marcador agendada + aguardando-ate FUTURO => não rotula", () => {
+    const g = fakeGh({
+      view: view("OPEN", ["alarm"], "x\n<!-- aguardando-ate: 2099-01-01 -->\n"),
+      post: ACAO_POST,
+      comments: ok(cmt("OWNER", route("agendada"))),
+    });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 0);
+  });
+  it("marcador agendada sem data no corpo (removida à mão) => rotula, como o classificador", () => {
+    const g = fakeGh({ view: view("OPEN", ["alarm"]), post: ACAO_POST, comments: ok(cmt("OWNER", route("agendada"))) });
+    ensureAlarmIssue(ACAO, CACHE, CWD, g.run);
+    assert.equal(g.posts.length, 1);
+  });
   it("caso 3: aguardando-ate VENCIDO não segura: rotula", () => {
     const g = fakeGh({ view: view("OPEN", ["alarm"], "x\n<!-- aguardando-ate: 2000-01-01 -->\n"), post: ACAO_POST });
     const r = ensureAlarmIssue(ACAO, CACHE, CWD, g.run);

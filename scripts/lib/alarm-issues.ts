@@ -895,7 +895,12 @@ function syncRoutingLabelsUnsafe(
     console.error(`${tag}: não foi possível ler os comentários; labels de roteamento (${missing.join(", ")}) não aplicadas.`);
     return undefined;
   }
-  if (routed !== null && routed !== "overnight") return undefined;
+  // `agendada` não segura por si: `route-issue --track agendada --until D` grava
+  // o marcador no comentário E a data no corpo, e quem segura é a data FUTURA,
+  // já tratada em `hasManualRouting` acima. Chegando aqui a data venceu (ou o
+  // marcador do corpo foi removido à mão): `classifyExecTrack` só dá `agendada`
+  // com data futura, então o track é overnight e a issue está liberada (#16197).
+  if (routed !== null && routed !== "overnight" && routed !== "agendada") return undefined;
 
   // Self-heal (#5338): garante a label no repo antes; o POST em /labels também
   // cria label desconhecida, mas sem cor/descrição nossas.
