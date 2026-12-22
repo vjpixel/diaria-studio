@@ -37,6 +37,8 @@
  *       fbartholo vs fabartholo).
  */
 
+import { registrableDomainFromHostname } from "./registrable-domain.ts";
+
 /** #4506 item 5: as 4 heurísticas (a-d, ver cabeçalho do módulo) só geram uma
  * dessas 4 categorias fixas — narrow de `string` livre pra union dá
  * exhaustiveness check de graça pra um futuro consumidor (ex: painel do
@@ -80,11 +82,6 @@ function normalizeLocalPart(email: string): string {
   return localPartOf(email).toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** `hugopenna.com` -> `hugopenna` (parte antes do 1º ponto do domínio). */
-function domainBase(email: string): string {
-  const domain = domainOf(email);
-  return domain.split(".")[0] ?? "";
-}
 
 function normalizeName(name: string): string {
   return name
@@ -199,9 +196,12 @@ export function findEmailMatchCandidates(
 
     // (c) domínio próprio (não é provedor público comum) textualmente
     // parecido com o nome do contato.
+    // #16211: compara o domínio registrável, nunca o subdomínio
+    // (`mail.exemplo.com` é `exemplo`, não `mail`).
     const domain = domainOf(sub.email);
-    if (domain && !COMMON_EMAIL_DOMAINS.has(domain)) {
-      const base = domainBase(sub.email);
+    const registrable = registrableDomainFromHostname(domain);
+    if (registrable && !COMMON_EMAIL_DOMAINS.has(registrable)) {
+      const base = registrable.split(".")[0] ?? "";
       if (normalizedName.length >= 4 && base.length >= 4 && (base === normalizedName || isCloseMatch(normalizedName, base))) {
         candidates.push({
           subscriptionId: sub.subscriptionId,
