@@ -211,9 +211,8 @@ function htmlResponse(body: string, status = 200): Response {
  * Paths com trecho público, do mais recente para o mais antigo. Desde o
  * #12032 a lista mora em `scripts/lib/shared/retrospectiva-index.ts`
  * (`RETROSPECTIVAS_PUBLICADAS`) e alimenta, além do sitemap, o índice `/`, a
- * nav "Outras retrospectivas" dos trechos e o bloco na raiz do `arquivo`.
- * Reexportada com o nome antigo porque a doc das skills e
- * `verify-retrospectiva-page.ts` citam este nome.
+ * nav "Outras retrospectivas" dos trechos, o bloco na raiz do `arquivo` e a
+ * página do apoiador. Reexportada com o nome antigo para os testes.
  *
  * O racional de lista explícita (e não `list()` no KV) e da decisão de
  * indexar o trecho pago (#7580) segue valendo; ver o módulo compartilhado.

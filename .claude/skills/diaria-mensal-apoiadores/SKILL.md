@@ -405,7 +405,9 @@ resposta. **`--dry-run` para aqui.**
 
 ## Passo 3 — página (canal `pagina`)
 
-Pulado se `--skip pagina` ou já `done` sem `--force`.
+Pulado se `--skip pagina` ou já `done` sem `--force`, **menos o item "Mês novo
+na lista" abaixo, que se confere sempre que a página do mês estiver no ar com
+trecho público**.
 
 Se o Passo 0 deu `not_live`: publicar (só KV, **sem deploy de Worker**):
 
@@ -415,10 +417,17 @@ npx tsx scripts/build-article-page.ts --cycle $CYCLE --push
 
 **Achado do #9474: nada publicava a página até aqui** — nem `/diaria-mensal`
 nem esta skill chamavam `build-article-page.ts --push`; o último push em lote
-foi manual (07/09/2026, #7580). Listar o path em `PATHS_COM_TRECHO`
-(`workers/retrospectiva/src/index.ts`) só serve ao sitemap e exige deploy (CI
-no merge) — opcional, fora do caminho crítico; se o editor quiser o mês no
-sitemap, é uma linha + PR.
+foi manual (07/09/2026, #7580).
+
+**Mês novo na lista (#16286, obrigatório):** acrescentar o `{AAMM}` no topo de
+`RETROSPECTIVAS_PUBLICADAS` (`scripts/lib/shared/retrospectiva-index.ts`), no
+mesmo PR do Passo 7 (com `--skip box`, PR próprio). A lista alimenta o sitemap,
+o índice, a nav dos trechos e a página do apoiador; o deploy sai no merge. O
+`verify-retrospectiva-page.ts` abaixo avisa enquanto o mês faltar no checkout
+local: o aviso some com a edição, antes do merge, então o resumo do Passo 8 diz
+o estado do PR (mergeado ou aberto).
+Vale também com `--skip pagina` e na retomada com `pagina` ou `box` já `done`.
+Não bloqueia os passos seguintes.
 
 Depois, sempre:
 
@@ -683,7 +692,7 @@ cirúrgico (só as linhas `slot2`/`pinned_slots`, #9256).
 
 ```bash
 git checkout -b retrospectiva/$CYCLE
-git add platform.config.json
+git add platform.config.json scripts/lib/shared/retrospectiva-index.ts   # 2º: mês novo na lista (Passo 3)
 git commit -m "chore(#9474): pin box Retrospectiva slot 2 — $CYCLE"
 gh pr create --title "chore(#9474): pin box Retrospectiva — $CYCLE" \
   --body "Pin do box \"Retrospectiva do Mês\" no slot 2 (alterna com o Artigo Especial). Skill /diaria-mensal-apoiadores."
@@ -703,6 +712,9 @@ slot; um 3º valor no slot (drift de config) também é no-op, com aviso. Mesmo
 fluxo de branch/PR quando houver diff.
 
 ## Passo 8 — resumo + registro
+
+Incluir no resumo uma linha com o mês na lista (#16286): `{AAMM}` em
+`RETROSPECTIVAS_PUBLICADAS` na `master`, ou o link do PR ainda aberto.
 
 - `logEvent` (`scripts/lib/run-log.ts`) por canal, `edition: "{ciclo}"`
   (os scripts de página e dos posts públicos já registram o seu).

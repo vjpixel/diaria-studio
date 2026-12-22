@@ -19,7 +19,7 @@ import {
   proximoNivel,
 } from "../../../scripts/lib/shared/apoiador-beneficios.ts";
 import { APOIO_EMAIL_KIND_INFO, type ApoioEmailKind } from "../../../scripts/lib/shared/apoio-preferencias.ts";
-import { dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
+import { CANECA_MESES, dataBr, type NucleoContagem } from "../../../scripts/lib/shared/apoiador-meses.ts";
 
 export function htmlEscape(s: string): string {
   return s
@@ -129,14 +129,22 @@ export function renderContagem(id: string, c: NucleoContagem | null | undefined)
   if (!c) return "";
   const meses = `${c.meses} ${c.meses === 1 ? "mês" : "meses"}`;
   if (id === "hora-pratica") {
-    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}: ${meses} de Hora Prática.</span>`;
+    // #16286: "0 meses de Hora Prática" lia como falta de direito.
+    const total = c.meses > 0 ? `: ${meses} de Hora Prática` : "";
+    return `<span class="contagem">Você está no Núcleo desde ${htmlEscape(dataBr(c.desde))}${total}.</span>`;
   }
   if (id === "caneca") {
     return c.canecaFechada
-      ? `<span class="contagem">Os 6 meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
-      : `<span class="contagem">${c.meses} de 6 meses. A caneca fecha em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
+      ? `<span class="contagem">Os ${CANECA_MESES} meses fecharam em ${htmlEscape(dataBr(c.canecaEm))}: a caneca é sua.</span>`
+      : `<span class="contagem">${c.meses > 0 ? `${c.meses} de ${CANECA_MESES} meses. ` : ""}Você completa os ${CANECA_MESES} meses em ${htmlEscape(dataBr(c.canecaEm))}.</span>`;
   }
   return "";
+}
+
+/** Pure: a seção "O que você tem", ou `""` sem bônus (nunca só o título, #16286). */
+export function renderSecaoBonus(itens: string): string {
+  return itens ? `<h2>O que você tem</h2>
+     ${itens}` : "";
 }
 
 function renderBonus(
@@ -222,8 +230,7 @@ export function renderApoiadorPage(opts: ApoiadorPageOptions): string {
     ? `<p class="sub"><span class="nivel">${htmlEscape(APOIADOR_NIVEL_LABEL[opts.nivel])}</span></p>`
     : `<p class="sub">Ainda não encontrei o seu nível de apoio. O cadastro sincroniza uma vez por dia: se você apoiou há pouco, volte amanhã. ${fraseEscolhas}</p>`;
   const bonus = opts.nivel
-    ? `<h2>O que você tem</h2>
-     ${renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem)}
+    ? `${renderSecaoBonus(renderBonus(opts.nivel, opts.tokenConteudo, opts.contagem))}
      ${renderProximo(opts.nivel)}`
     : "";
   const votacao = opts.votacao ? renderVotacao(opts.votacao, opts.token, opts.votoSalvo === true) : "";

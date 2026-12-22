@@ -189,9 +189,10 @@ describe("#15950 — bônus por nível", () => {
 
   it("cada nível tem os bônus dos de baixo e o próximo só acrescenta (nunca esconde o que já tem)", () => {
     const ids = (n: (typeof APOIADOR_NIVEIS_ORDEM)[number]) => beneficiosDoNivel(n).map((b) => b.id);
-    assert.deepEqual(ids("amigo"), []);
-    assert.deepEqual(ids("apoiador"), ["retrospectiva", "stack"]);
-    assert.deepEqual(ids("mantenedor"), ["retrospectiva", "stack", "claude-semanal", "manual-de-bolso", "voto-tema"]);
+    const base = ["nome-na-lista", "desconto-curso"]; // #16286: todo nível tem
+    assert.deepEqual(ids("amigo"), base);
+    assert.deepEqual(ids("apoiador"), ["retrospectiva", "stack", ...base]);
+    assert.deepEqual(ids("mantenedor"), ["retrospectiva", "stack", "claude-semanal", "manual-de-bolso", "voto-tema", ...base]);
     assert.ok(ids("patrono").includes("hora-pratica") && ids("patrono").includes("caneca"));
     for (const n of APOIADOR_NIVEIS_ORDEM) {
       const prox = proximoNivel(n);

@@ -230,7 +230,11 @@ Pulado com `--skip pagina`.
    mão no HTML). Recusa → corrigir o `.md`, gerar o HTML/PDF de novo e voltar
    ao gate do Passo 4. Rodar o dry-run já no Passo 4 para o gate mostrar o
    resultado.
-3. **Conferir de fora:** sem `?email=` → form de entrada; com o e-mail de
+3. **Guia novo na página do apoiador (#16286):** acrescentar `{AAMM}` em
+   `MANUAL_DE_BOLSO_PUBLICADOS` e o título em `MANUAL_DE_BOLSO_TITULOS`
+   (`scripts/lib/shared/manual-de-bolso.ts`), por PR; o deploy sai no merge. O
+   `--push` e o `--check` avisam enquanto faltar. Não bloqueia os passos seguintes.
+4. **Conferir de fora:** sem `?email=` → form de entrada; com o e-mail de
    editor → o guia, com "Baixar o guia em PDF" no fim; o `.pdf` abre. Página
    que não abre **bloqueia os Passos 6-8** (todos levam até ela). Com
    `APOIO_GATE_ACCEPT_EMAIL = "false"` no Worker o `?email=` não abre mais:
