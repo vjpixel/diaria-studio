@@ -41,6 +41,7 @@ import { fileURLToPath } from "node:url";
 import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
+import { redactSecrets } from "./redact-secrets.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
 import { resolveImageFallback, resolveImageGenerator, resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./image-backends.ts"; // #15090, #16125
 
@@ -292,14 +293,6 @@ export type CodexAuthFreshness =
   | { kind: "needs-refresh"; detail: string }
   | { kind: "unknown"; detail: string };
 
-/** Mascara qualquer coisa com cara de token antes de ir pra `detail`/log. */
-export function redactSecrets(s: string): string {
-  return s
-    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "<jwt-redigido>")
-    .replace(/\b(sk|rt|sess)-[A-Za-z0-9_-]{8,}/g, "$1-***")
-    .replace(/[A-Za-z0-9_-]{40,}/g, "<token-redigido>");
-}
-
 /** `exp` (ms) do payload de um JWT, sem validar assinatura. `null` se ilegível. */
 function jwtExpMs(jwt: unknown): number | null {
   if (typeof jwt !== "string") return null;
@@ -441,6 +434,21 @@ export interface ApiKeyLockOptions {
   readCodexAuth?: () => CodexAuthFreshness;
   /** #10602: injetável em teste — default roda o `codex exec` mínimo de verdade. */
   runCodexProbe?: () => CodexStatusResult;
+  /** #16125: injetável em teste — default roda `agy usage` (confere CLI e login, sem gerar imagem). */
+  runAgyUsage?: () => CodexStatusResult;
+}
+
+/**
+ * #16125: a cota da assinatura só aparece com o CLI instalado e a conta logada.
+ * Sem key de API no ambiente, para não validar a conta errada. O "ok" exige a
+ * linha de cota (saída real do agy 1.6.1, 22/12/2026: `Gemini Models\tWeekly
+ * Limit Remaining\t94%\t...`), não só exit 0: a saída sem login não foi observada.
+ */
+export function runAgyUsageStatus(): CodexStatusResult {
+  const env = { ...process.env };
+  for (const k of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) delete env[k];
+  const r = spawnSync("agy", ["usage"], { encoding: "utf8", timeout: 30_000, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error };
 }
 
 /**
@@ -464,11 +472,13 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
   // um com o fallback do próprio gerador.
   const extraGenerators: Array<{ generator: string; fallback: string | undefined }> = [];
   let configError: string | undefined;
+  let otherUsesAgy = false; // #16125: agy também nos destaques (2x1/4x5), não só no É IA?
   if (existsSync(configPath)) {
     try {
       const cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
       imageGenerator = resolveImageGenerator(cfg);
       codexFallback = cfg.codex?.fallback?.toLowerCase();
+      otherUsesAgy = (["2x1", "4x5"] as const).some((u) => resolveImageGenerator(cfg, u) === "antigravity");
       imageFallback = resolveImageFallback({ ...cfg, image_generator: imageGenerator });
       for (const gen of resolveImageGeneratorsInUse(cfg)) {
         if (gen !== imageGenerator) {
@@ -525,7 +535,10 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     };
   };
 
-  const checkCodexLogin = (): LockCheckResult => {
+  // Memoizado: dois geradores com o mesmo fallback não repetem a sonda (#16125).
+  let codexLogin: LockCheckResult | undefined;
+  const checkCodexLogin = (): LockCheckResult => (codexLogin ??= probeCodexLogin());
+  const probeCodexLogin = (): LockCheckResult => {
     let codex = classifyCodexStatus((opts.runCodexStatus ?? runCodexLoginStatus)());
     if (codex.state === "ok") {
       // #10602: "Logged in" não prova que o refresh funciona — testar quando
@@ -554,6 +567,22 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
       if (codexFallback) push(keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex"));
       return;
     }
+    // #16125: sem o `agy`, o fallback vira o único gerador desses stages.
+    let agyDownStages: number[] = [];
+    if (generator === "antigravity") {
+      const r = (opts.runAgyUsage ?? runAgyUsageStatus)();
+      const ok = r.status === 0 && /Limit Remaining/.test(r.stdout ?? "");
+      const why = redactSecrets(r.error?.message || r.stderr || r.stdout || `exit ${r.status}`).trim().slice(0, 160);
+      const stages = imageGenerator === "antigravity" || otherUsesAgy ? [1, 3] : [1];
+      if (!ok) agyDownStages = stages;
+      push({
+        dependency: "Antigravity CLI (login Google, geração de imagem)",
+        state: ok ? "ok" : "missing",
+        blocks_stages: ok || fallback ? [] : stages,
+        reauth_action: ok ? "" : "Instalar o `agy` e rodar `agy login` nesta máquina (docs/antigravity-image.md)",
+        detail: ok ? "agy usage ok" : `agy usage falhou (${why})${fallback ? `; as imagens vão sair pelo fallback (${fallback})` : ""}`,
+      });
+    }
     push(keyResult(generator, true));
     // #15090: o fallback do gerador ativo fica VISÍVEL no preflight, sem
     // bloquear: login do Codex expirado aparecia só quando o Gemini caísse no
@@ -563,10 +592,10 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
       push({
         ...codex,
         dependency: `Codex CLI (login ChatGPT — fallback do ${generator}, Stages 1, 3)`,
-        blocks_stages: [],
+        blocks_stages: codex.state === "ok" ? [] : agyDownStages,
       });
     } else if (fallback) {
-      push(keyResult(fallback, false, ` — fallback do ${generator}`));
+      push(keyResult(fallback, agyDownStages.length > 0, ` — fallback do ${generator}`));
     }
   };
   checkOne(imageGenerator, imageFallback);

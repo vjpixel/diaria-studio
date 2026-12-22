@@ -55,7 +55,7 @@ import {
 } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { editionDir } from "./lib/edition-paths.ts";
 import { CONFIG } from "./lib/config.ts";
 import { runCli } from "./lib/cli-exit.ts";
@@ -63,6 +63,7 @@ import { writeEiaAnswerSidecar, eiaAnswerSidecarPath } from "./lib/eia-answer.ts
 import { runTsx } from "./lib/run-tsx.ts"; // #1811
 import { parseArgsSimple as parseArgs, assertSimpleArgValues, isMainModule } from "./lib/cli-args.ts";
 import { logEvent } from "./lib/run-log.ts"; // #4620
+import { redactSecrets } from "./lib/redact-secrets.ts";
 import { IMAGE_FALLBACK_SCRIPTS, backendNeedsEnglishPrompt, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { parsePlatformConfig } from "./lib/schemas/platform-config.ts"; // #4625 item 4
 
@@ -1435,13 +1436,8 @@ export function buildSdPrompt(descriptionText: string): {
   };
 }
 
-// Silenciar stdout dos scripts filhos pra não poluir o JSON final que o
-// orchestrator parseia. Stderr passa pra debug real continuar visível.
-const CHILD_STDIO: ["inherit", "ignore", "inherit"] = [
-  "inherit",
-  "ignore",
-  "inherit",
-];
+// stdout dos scripts filhos é descartado (não poluir o JSON final que o
+// orchestrator parseia); stderr é repassado.
 
 // Roda um script .ts via Node + tsx loader (sem npx middleware, sem shell:true).
 // `--import tsx` registra o loader hooks do tsx (suportado em tsx 4.7+).
@@ -1451,23 +1447,30 @@ function runScript(cmd: string, args: string[]): void {
   runTsx(cmd, args, { cwd: ROOT, stdout: "ignore" }); // #1811: helper compartilhado
 }
 
+/** #16125: fim do stderr do gerador, com chave de API mascarada, para a causa chegar ao run-log. */
+export function stderrTail(stderr: string, max = 400): string {
+  return redactSecrets(stderr.replace(/AIza[\w-]{10,}|([?&]key=|Bearer )[^&\s]+/g, "$1***")).trim().slice(-max);
+}
+
 function runNode(cmd: string, args: string[]): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  try {
-    // windowsHide (#13559): roda como filho destacado do stage-1-run, sem console.
-    execFileSync(process.execPath, [cmd, ...args], { cwd: ROOT, stdio: CHILD_STDIO, windowsHide: true });
-  } catch (e) {
+  // windowsHide (#13559): roda como filho destacado do stage-1-run, sem console.
+  // stderr capturado e repassado (#16125): a causa entra no erro e no run-log.
+  const r = spawnSync(process.execPath, [cmd, ...args], {
+    cwd: ROOT, stdio: ["inherit", "ignore", "pipe"], windowsHide: true, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+  });
+  if (r.stderr) process.stderr.write(r.stderr);
+  if (r.error || r.status !== 0) {
     // #1373: error generic "Command failed" não diz POR QUE. Detectar causas
     // comuns (missing env vars, exit codes específicos) e re-throw com hint
     // actionable.
-    const err = e as { status?: number | null; message?: string };
-    const status = err.status ?? null;
-    let hint = "";
-    if (status === 1 || status === 2) {
+    const status = r.status ?? null;
+    const tail = stderrTail(r.stderr || r.error?.message || "");
+    let hint = tail ? ` — ${tail}` : "";
+    if (!tail && (status === 1 || status === 2)) {
       hint =
         " — possíveis causas: GEMINI_API_KEY/CLOUDFLARE_WORKERS_TOKEN ausente, " +
-        "arquivo de prompt sd não existe, ou API retornou erro. " +
-        "Stderr do child estava acima dessa linha (CHILD_STDIO inherit).";
+        "arquivo de prompt sd não existe, ou API retornou erro.";
     }
     throw new Error(
       `[runNode FATAL] ${cmd} exited ${status === null ? "abnormal" : `with code ${status}`}.${hint}`,
@@ -1717,7 +1720,7 @@ async function main(): Promise<number | void> {
     runPrimary: () => runNode(imageScriptName, [sdPromptPath, iaPath, "diaria_eia_"]),
     onFallback: (fb, e) => {
       console.error(`eia-compose: ${imageGenerator} falhou (${(e as Error).message}) — fallback: ${fb}`);
-      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}` });
+      logEvent({ edition, stage: 1, agent: "eia-compose", level: "warn", message: `${imageGenerator} falhou, fallback para ${fb}`, details: { causa: (e as Error).message } });
     },
     runFallback: async (fb) => {
       // #9110 item 5: mapa único compartilhado com image-generate.ts (era inline aqui).
