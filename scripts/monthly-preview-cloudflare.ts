@@ -292,7 +292,7 @@ export async function runMonthlyPreview(o: RunMonthlyPreviewOptions): Promise<Ru
   const platformConfigPath = resolve(root, "platform.config.json");
   const imageGenerator: string = existsSync(platformConfigPath)
     ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
-    : "gemini";
+    : "codex"; // #16277
   const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
 
   // #2948: "% acertaram" do É IA? mensal do ciclo anterior (brand=clarice) —
