@@ -8,6 +8,7 @@
  */
 
 import { z } from "zod";
+import { imageGeneratorConfigErrors } from "../image-backends.ts"; // #16125
 
 const ScheduleSchema = z.object({
   d1: z.string(),
@@ -24,6 +25,14 @@ export const PlatformConfigSchema = z.object({
   drive_sync: z.boolean().optional().default(true),
   drive_sync_conflict_tolerance_seconds: z.number().optional().default(10),
   image_generator: z.enum(["gemini", "comfyui", "cloudflare", "openai", "codex", "antigravity"]).optional().default("gemini"),
+  // #16125: gerador por uso (eia | 2x1 | 4x5); uso ausente herda `image_generator`.
+  // Validação pela mesma função do resolvedor, para as mensagens não divergirem.
+  image_generator_by_use: z.record(z.string(), z.string()).optional().superRefine((val, ctx) => {
+    if (!val) return;
+    for (const message of imageGeneratorConfigErrors({ image_generator_by_use: val })) {
+      ctx.addIssue({ code: "custom", message });
+    }
+  }),
   // #9088: backend Codex CLI (assinatura ChatGPT). Modelo SEMPRE explícito — a conta recusa o default do config global.
   codex: z.object({
     model: z.string().optional(),

@@ -303,7 +303,7 @@
   "antigravity": {
     "model": "gemini-4-neon-low",
     "timeout_seconds": 300,
-    "fallback": "codex"
+    "fallback": "gemini"
   },
   "codex": {
     "model": "gpt-5.6-luna",

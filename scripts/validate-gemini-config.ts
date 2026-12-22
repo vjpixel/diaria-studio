@@ -28,7 +28,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/cli-args.ts";
-import { usesGeminiModel } from "./lib/image-backends.ts"; // #9094
+import { usesGeminiModel, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #9094, #16125
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -95,7 +95,7 @@ export async function validateGeminiConfig(): Promise<ValidateResult> {
   if (!existsSync(configPath)) {
     return { ok: false, configured_model: null, reason: "config_missing" };
   }
-  let cfg: { image_generator?: string; codex?: { fallback?: string }; gemini?: { model?: string } };
+  let cfg: ImageGeneratorConfig & { gemini?: { model?: string; fallback?: string } };
   try {
     cfg = JSON.parse(readFileSync(configPath, "utf8"));
   } catch (e) {

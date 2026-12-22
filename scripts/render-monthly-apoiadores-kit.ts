@@ -47,6 +47,7 @@
  * Stdout: JSON { cycle, yymm, subject, preview_text, html_path }
  */
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts"; // #9095
+import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,7 +165,7 @@ export function renderMonthlyApoiadoresKitEmail(cycle: string): RenderedMonthlyA
 
   const platformConfigPath = resolve(ROOT, "platform.config.json");
   const imageGenerator: string = existsSync(platformConfigPath)
-    ? ((JSON.parse(readFileSync(platformConfigPath, "utf8")) as { image_generator?: string }).image_generator ?? "gemini")
+    ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
     : "gemini";
   const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
 

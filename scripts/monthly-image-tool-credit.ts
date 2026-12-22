@@ -32,6 +32,7 @@ import { isValidMonthlyCycle, monthlyDir } from "./lib/mensal/monthly-paths.ts";
 import { applyImageToolToMonthlyDraft } from "./lib/mensal/monthly-image-tool-draft.ts";
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts";
 import { imageToolName } from "./lib/shared/image-tool-name.ts";
+import { resolveImageGenerator, type ImageGeneratorConfig } from "./lib/image-backends.ts"; // #16125
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,12 +46,11 @@ export interface RunImageToolCreditOptions {
 /** Roda o passo; devolve o exit code. */
 export function runImageToolCredit(o: RunImageToolCreditOptions): number {
   const log = o.log ?? ((m: string) => console.log(m));
-  const configured =
-    (o.config as { image_generator?: unknown } | null)?.image_generator;
   // Mesmo fallback do render (`publish-monthly.ts`): config sem a chave = gemini.
+  // #16125: o crédito é do hero 2:1 (uso "2x1"), resolvido pela função única.
   const generator = resolveEditionImageGenerator(
     o.monthlyDir,
-    typeof configured === "string" && configured ? configured : "gemini",
+    resolveImageGenerator((o.config ?? {}) as ImageGeneratorConfig, "2x1"),
   );
   const name = imageToolName(generator);
 
