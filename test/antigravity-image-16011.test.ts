@@ -32,9 +32,20 @@ describe('Antigravity #16011', () => {
     const prompt = 'a lighthouse; $(touch unsafe)';
     const args = buildAntigravityArgs({ model: 'gemini-4-neon-low', timeout_seconds: 90 }, prompt);
     assert.equal(args[args.indexOf('-p') + 1], prompt);
-    for (const [flag, value] of [['--model', 'gemini-4-neon-low'], ['--mode', 'auto'], ['--output-format', 'json'], ['--print-timeout', '90']]) {
+    for (const [flag, value] of [['--model', 'gemini-4-neon-low'], ['--mode', 'auto'], ['--output-format', 'json'], ['--print-timeout', '90s']]) {
       assert.equal(args[args.indexOf(flag) + 1], value);
     }
+  });
+
+  it('#16125: --print-timeout leva unidade (o agy real recusa "300" com exit 2)', () => {
+    const args = buildAntigravityArgs({ model: 'm', timeout_seconds: 300 }, 'p');
+    assert.match(args[args.indexOf('--print-timeout') + 1], /^\d+s$/);
+  });
+
+  it('#16125: aceita a saída JSON real do agy 1.6.1', () => {
+    // Capturada no Neo em 22/12/2026 (caminhos e id removidos).
+    const real = '{"conversation_id":"x","status":"SUCCESS","response":"Generated the frame with `image-generator` and saved it as [image.png](file:///C:/tmp/image.png).\\n","duration_seconds":72.3073222,"num_turns":1,"usage":{"input_tokens":29286,"output_tokens":1762,"thinking_tokens":915,"cache_read_tokens":22514,"total_tokens":31048}}';
+    assert.equal(parseAntigravityResult(real).num_turns, 1);
   });
 
   it('requires valid JSON and an explicit SUCCESS status', () => {

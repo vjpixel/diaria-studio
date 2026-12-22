@@ -29,7 +29,8 @@ export function sanitizedEnv(env) {
 export function buildAntigravityArgs(cfg, prompt) {
   return ['-p', prompt, '--model', cfg.model, '--mode', 'auto',
     '--dangerously-skip-permissions', '--output-format', 'json',
-    '--print-timeout', String(cfg.timeout_seconds)];
+    // O agy lê duração Go: "300" sem unidade sai com exit 2 (#16125).
+    '--print-timeout', `${cfg.timeout_seconds}s`];
 }
 
 export function parseAntigravityResult(stdout) {

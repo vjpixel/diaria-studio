@@ -3,8 +3,9 @@
 Opcional: `image_generator: "antigravity"` usa `antigravity.model` e
 `antigravity.timeout_seconds`. `antigravity.fallback` configura um único
 fallback (o fallback do fallback nunca roda). Também pode ser escolhido em
-`codex.fallback` ou `gemini.fallback`. A configuração padrão continua Gemini
-API com Codex de fallback até a decisão do editor após medir a quota.
+`codex.fallback` ou `gemini.fallback`. O gerador global continua
+o Gemini pela API, com Codex de fallback; o É IA? sai pelo `agy` desde 22/12/2026
+(#16125). Tirar a API paga de todas as imagens é a #16277.
 
 ## Gerador por uso (#16125)
 
@@ -31,9 +32,10 @@ logado, falha ou devolve arquivo inválido, a geração segue pela API do Gemini
 que de fato gerou fica no sidecar do hero (`04-d{N}-generator.json`) e, no
 É IA?, em `ai_backend` do `01-eia-meta.json`. Falha dos dois é erro.
 
-**Esta chave NÃO liga o `agy` em produção:** o `platform.config.json` não a
-traz, então tudo segue pelo Gemini. Ligar o É IA? no `agy` é decisão posterior,
-depois do smoke test no Neo.
+**Ligado no É IA? desde 22/12/2026:** `image_generator_by_use.eia` é
+`antigravity`, com `antigravity.fallback: "codex"`, para o É IA? nunca cair na
+API paga de imagem. Máquina sem `agy` logado (o 300) gera pelo Codex. Um teste
+trava os dois valores (`test/image-generator-por-uso-16125.test.ts`).
 
 Contrato: `node scripts/antigravity-image.js <promptJson> <outJpg> [prefix] [--ref IMG ...]`.
 O prefixo é aceito por compatibilidade. Cada execução cria um diretório
@@ -51,19 +53,16 @@ Não configurar API key como solução para falha de autenticação.
 
 ## Limites da validação
 
-O relato do editor na issue registra uma geração no Neo com agy 1.5.25,
-sem GEMINI_API_KEY/GOOGLE_API_KEY. Esta implementação foi testada com
-subprocesso simulado, não com agy real: o executável não estava disponível
-na máquina de desenvolvimento. Flags (inclusive `--print-timeout`), login
-local, geração e consumo de quota ainda exigem smoke test no Neo.
+Smoke test real no Neo em 22/12/2026, agy 1.6.1, sem GEMINI_API_KEY/GOOGLE_API_KEY
+no subprocesso: três prompts do É IA? (261221, 261222 e 261223) em paralelo,
+43 a 116 s cada, saída 800x450. O teste achou um defeito que a versão simulada
+não via: `--print-timeout` lê duração Go e recusa `300` sem unidade (exit 2),
+então o script passa `300s`.
 
 `--ref` e `reference_images` são reconhecidos mas falham explicitamente antes
 de executar o CLI: o suporte a referências por caminho/`--add-dir` ainda
 precisa de validação real no Neo. Isso permite usar o fallback Codex sem
 ignorar silenciosamente uma referência de identidade ou outpaint.
 
-Antes de promover o backend a padrão, registrar `agy usage` antes e depois
-de várias gerações e ao longo de algumas edições. A queda de 2 pontos
-percentuais relatada para uma imagem pode ser arredondamento; não prova
-consumo fixo por imagem nem capacidade semanal suficiente. Nenhuma quota
-foi medida nesta implementação.
+Quota: as medições dão cerca de 0,4 a 0,7 ponto da semana por imagem. O
+`agy usage` arredonda para inteiro, então a conta por imagem é aproximada.

@@ -86,11 +86,12 @@ describe("#16125 schema de platform.config.json", () => {
     assert.throws(() => parsePlatformConfig({ image_generator_by_use: { eia: "dalle" } } as never), /gerador desconhecido \\?"dalle/);
   });
 
-  it("platform.config.json vivo: nenhuma chave por uso, tudo no Gemini (o agy NÃO está ligado em produção)", () => {
+  it("platform.config.json vivo: É IA? pelo agy com fallback Codex; destaques seguem o global", () => {
     const cfg = parsePlatformConfig(JSON.parse(readFileSync(join(ROOT, "platform.config.json"), "utf8")));
-    assert.equal(cfg.image_generator_by_use, undefined);
-    for (const use of IMAGE_USES) assert.equal(resolveImageGenerator(cfg, use), "gemini");
-    assert.equal(resolveImageFallbackForUse(cfg, "eia"), "codex"); // gemini.fallback, inalterado
+    assert.deepEqual(cfg.image_generator_by_use, { eia: "antigravity" });
+    assert.equal(resolveImageGenerator(cfg, "eia"), "antigravity");
+    assert.equal(resolveImageFallbackForUse(cfg, "eia"), "codex"); // nunca a API paga
+    for (const use of IMAGE_USES.filter((u) => u !== "eia")) assert.equal(resolveImageGenerator(cfg, use), "gemini");
   });
 });
 
