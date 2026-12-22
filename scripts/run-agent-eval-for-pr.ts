@@ -90,7 +90,7 @@
  *   # braços extras (#9043 item 3, mesmo formato do CLI do eval, #9003):
  *   # roda o corpo do candidato também nesses modelos/effort, comparados ao baseline:
  *   npx tsx scripts/run-agent-eval-for-pr.ts --pr 8200 --live \
- *     --arms claude-sonnet-5-5:low,claude-opus-5-5:low
+ *     --arms claude-sonnet-5-6:low,claude-opus-5-6:low
  *
  * Com `--live`, depois da label o script confere o check `Check agent-eval
  * gate` no head da PR e só sai `0` com ele verde (#12830): o workflow não

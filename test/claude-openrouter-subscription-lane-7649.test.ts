@@ -157,7 +157,7 @@ describe("claude-delegate.sh — branch de invocação (#7649 item 2)", () => {
     // do elo de assinatura recebe o ID pinado, nunca o alias.
     assert.match(sub, /--model "\$SUBSCRIPTION_LANE_CLAUDE_MODEL"/);
     assert.doesNotMatch(sub, /--model "\$MODEL"/);
-    assert.match(src, /SUBSCRIPTION_LANE_CLAUDE_MODEL="claude-sonnet-5-5"/);
+    assert.match(src, /SUBSCRIPTION_LANE_CLAUDE_MODEL="claude-sonnet-5-6"/);
     assert.match(sub, /--allowedTools "\$TOOLS"/);
     // #8941: o branch de assinatura usa ATTEMPT_EFFORT (default "low" quando
     // o call site não passou --effort) em vez do EFFORT cru — nenhum pin de

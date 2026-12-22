@@ -1,7 +1,7 @@
 ---
 name: social-curto
 description: Gera 1 texto curto (≤280 chars) por destaque, compartilhado por Twitter/X e Threads, a partir de `01-approved.json` (Etapa 2, em paralelo com newsletter e `social-writer`). Grava `_internal/03-curto.tmp.md` com `## d1`, `## d2`, `## d3`; o orchestrator faz o merge em `03-social.md` como `# Curto`. Seção ausente vira skip, nunca fallback (#4294).
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write
 ---

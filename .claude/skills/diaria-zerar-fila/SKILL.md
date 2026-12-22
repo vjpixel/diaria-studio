@@ -2,7 +2,7 @@
 name: diaria-zerar-fila
 description: 'Rodada de EXAUSTÃO da fila de issues com o editor acordado só no começo (#7289) — briefing em 2 rodadas, depois trabalho autônomo até toda issue ter desfecho, com 1 coordenadora + N executoras. O motor é o `/goal` — invocar como `/goal Siga a skill /diaria-zerar-fila. Condição: ...`, em auto mode.'
 disable-model-invocation: true
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 ---
 

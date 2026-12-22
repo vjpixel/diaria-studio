@@ -1,7 +1,7 @@
 ---
 name: dev-revisor
 description: "Revisor somente-leitura para as rodadas autônomas (/diaria-overnight, /diaria-develop, /diaria-continuo) quando o plugin pr-review-toolkit não está instalado ou o dispatch pede um review genérico (#9081). Model/effort fixos no frontmatter. Recebe um range de diff explícito e devolve findings com confiança + severidade; nunca edita, commita nem mergeia."
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: medium
 ---
 
@@ -46,12 +46,14 @@ variava com o par da sessão; a análise de 03/10 não separa o efeito nos
 revisores, então o default seguro é o mesmo `medium` dos implementadores.
 
 **Modelo adotado (#15243, decisão do editor de 22/12/2026, #15663).** O revisor
-roda `claude-sonnet-5-5`/`medium` (antes `claude-opus-5-5`/`medium`), adotado em
-22/12/2026 depois de 1 semana de teste (15 a 22/12), no mesmo par do
+roda `claude-sonnet-5-6`/`medium` (antes `claude-opus-5-5`/`medium`; a versão 5.5
+do Sonnet passou a 5.6 em 22/12/2026, a pedido do editor, #16181), adotado em
+22/12/2026 depois de 1 semana de teste (15 a 22/12, em Sonnet 5.5), no mesmo par do
 `dev-implementador` (#15242) e nos moldes do `dev-fixer` (#14969). Medido na
 janela (por PR, sem separar o revisor): 1º CI vermelho acima de 150 linhas em 11%
 (Opus) contra 21% (Sonnet), p=0,11; a remedição é em 2 semanas, na issue de
-remedição. Critério de reversão: findings por review (quantidade, severidade,
+remedição, que separa as PRs por versão do Sonnet (5.5 até 22/12, 5.6 depois,
+#16181). Critério de reversão: findings por review (quantidade, severidade,
 falsos positivos) e findings que escaparam e voltaram como `session-finding` ou
 bug depois do merge. Menos findings reais por review ou mais escapes voltam o
-`model:` para `claude-opus-5-5`.
+`model:` para `claude-opus-5-6`.

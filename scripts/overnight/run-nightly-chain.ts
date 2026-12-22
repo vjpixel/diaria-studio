@@ -23,7 +23,7 @@
  *     unit gerado faz `EnvironmentFile=-.env`, e o `.env` tem
  *     `ANTHROPIC_API_KEY` legitimamente. Sessão de Claude Code autentica
  *     SEMPRE pela assinatura claude.ai.
- *   - `--model claude-sonnet-5-5 --effort medium` (#9530): o mesmo par do
+ *   - `--model claude-sonnet-5-6 --effort medium` (#9530, #16181): o mesmo par do
  *     frontmatter da skill e do launcher interativo `start.sh`. Como a
  *     sessão já nasce nesse par, a sonda do #9527 não diverge.
  *   - `DISABLE_AUTOUPDATER=1` só no ambiente do filho (#6891).
@@ -115,7 +115,7 @@ export { EXIT_AUTH_NOT_SUBSCRIPTION } from "../lib/claude-auth-method.ts";
 export const DAILY_REVIEW_SCRIPT = "hermes/scripts/opus-daily-diff-review.sh";
 
 /** Par model/effort do coordenador overnight (#9530) — igual ao frontmatter da skill e ao `start.sh`. */
-export const NIGHTLY_OVERNIGHT_MODEL = "claude-sonnet-5-5";
+export const NIGHTLY_OVERNIGHT_MODEL = "claude-sonnet-5-6";
 export const NIGHTLY_OVERNIGHT_EFFORT = "medium";
 
 /** Flag que liga o modo desassistido na skill. */

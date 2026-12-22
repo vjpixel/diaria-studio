@@ -1,7 +1,7 @@
 ---
 name: diaria-continuo
 description: Sessão CONTÍNUA que nunca termina sozinha (#5293) — derivada do overnight, mesma maquinaria de implementação, outro critério de parada; toda invocação se auto-envolve em `/loop` (#5332). Ver "Itens 3-6" antes do 1º uso em produção. Uso — `/diaria-continuo [--dry-run] [--bugs] [--priority P0,P1,P2,P3]`.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 ---
 
@@ -316,7 +316,7 @@ generalizada às demais. O blast radius em si (merges autônomos em master,
 incluindo cat. D depois de uma resposta do editor) não mudou — o que mudou
 é só o mecanismo de consentimento de entrada.
 
-**Modelo/effort do coordenador.** `model: claude-opus-5-5` + `effort: low` —
+**Modelo/effort do coordenador.** `model: claude-opus-5-6` + `effort: low` —
 paridade explícita com `/diaria-overnight` (#3453/#8941), mesma decisão
 registrada na tabela do briefing do #5293. Mesma
 limitação de escopo-de-turno documentada nos dois SKILL.md irmãos: o override
@@ -404,7 +404,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   rotação — ele trata "ativa" como "plan.json existe no `{AAMMDD}` mais
   recente", sem depender de `report.md` (que `continuo` nunca escreve).
 - **Reusa a Fase 1 de implementação** do overnight, **verbatim**: subagente
-  `dev-implementador` (agent dedicado, `claude-sonnet-5-5`/`medium` no
+  `dev-implementador` (agent dedicado, `claude-sonnet-5-6`/`medium` no
   frontmatter adotado em 22/12/2026 depois de 1 semana de teste, #15242/#15663, antes `claude-opus-5-5`; #9081 — o Agent tool não aceita `effort`), `isolation: "worktree"` → `npm ci` → `npx tsc --noEmit` + testes afetados (nunca a suíte
   completa local, #2959) → branch → claim do worktree por
   `session-registry.ts claim-worktree`, standalone (item 3 de
@@ -444,7 +444,7 @@ documentado e testado em `.claude/skills/diaria-overnight/SKILL.md` e em
   `pr-review-toolkit:code-reviewer` via `Agent` com `model: "opus"`
   explícito (alias: o parâmetro `model` do Agent tool só aceita
   `sonnet`/`opus`/`haiku`/`fable` e devolve `InputValidationError` pra ID
-  pinado como `claude-opus-5-5`, que só vale em frontmatter de agent, #10946) — `effort` não é parâmetro do Agent tool e o agente do plugin herda o
+  pinado como `claude-opus-5-6`, que só vale em frontmatter de agent, #10946) — `effort` não é parâmetro do Agent tool e o agente do plugin herda o
   do turno; plugin ausente → `dev-revisor`, #9081 — sobre o diff acumulado desde `base_sha`, com o parágrafo
   **Contrato de API externa (#15868)** de `.claude/agents/dev-revisor.md` copiado no prompt, #15909) — mesma cadência de
   `findings_depth` (cap 2) documentada lá.

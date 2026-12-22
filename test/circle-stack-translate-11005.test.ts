@@ -141,7 +141,7 @@ describe("#11005 — translateCircleStackTitles (LLM mockada)", () => {
       },
     });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].model, "claude-opus-5-5");
+    assert.equal(calls[0].model, "claude-opus-5-6");
     assert.equal(calls[0].effort, "low");
     assert.match(calls[0].prompt, /Diffusion at Scale: Introducing Mercury 3/);
     assert.doesNotMatch(calls[0].prompt, /Claude for Chrome chega ao Brasil/);
@@ -198,9 +198,9 @@ describe("#11005 — gate de revisão e agente", () => {
     assert.equal(circleStackFreshTranslationBlockReason(0, "sel.json"), null);
   });
 
-  it("agente com model pinado claude-opus-5-5 e effort low, prompt com os itens", () => {
+  it("agente com model pinado claude-opus-5-6 e effort low, prompt com os itens", () => {
     const md = readFileSync(join(ROOT, ".claude", "agents", `${STACK_TITLE_TRANSLATOR_AGENT}.md`), "utf8");
-    assert.deepEqual(parseAgentModelSpec(md), { model: "claude-opus-5-5", effort: "low" });
+    assert.deepEqual(parseAgentModelSpec(md), { model: "claude-opus-5-6", effort: "low" });
     const p = buildStackTitlePrompt("Instrução.", [{ url: "u", title: "t", body: "b" }]);
     assert.match(p, /^Instrução\./);
     assert.match(p, /"url": "u"/);

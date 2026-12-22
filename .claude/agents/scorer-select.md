@@ -1,7 +1,7 @@
 ---
 name: scorer-select
 description: Roda no Stage 1 (#1611) após o merge dos chunks pontuados — recebe os finalistas (top-N do pool + até 2 lançamentos oficiais de fronteira) e faz a SELEÇÃO holística dos 6 destaques, com ordem editorial e diversidade temática. Não recalcula scores. Produz highlights[6] + runners_up.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 tools: Read, Write, Bash
 ---

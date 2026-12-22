@@ -2,7 +2,7 @@
  * test/video-skills-model-args-12770.test.ts (#12770, #12783)
  *
  * Decisão do editor (10/11/2026, #12770): as três skills de vídeo fixam
- * `claude-opus-5-5` + `effort: medium` no frontmatter e declaram a seção
+ * `claude-opus-5-6` + `effort: medium` no frontmatter e declaram a seção
  * `## Argumentos`, que é de onde o painel de skills do Studio tira os
  * argumentos (`extractArgumentsSection`). #12783: o fluxo do dia citado em
  * `diaria-publica` e `diaria-5-publicacao` inclui o `/diaria-video-roteiro`.
@@ -28,9 +28,9 @@ function frontmatter(text: string): string {
 
 describe("#12770 skills de vídeo: model/effort e ## Argumentos", () => {
   for (const skill of VIDEO_SKILLS) {
-    it(`${skill}: claude-opus-5-5 + effort medium`, () => {
+    it(`${skill}: claude-opus-5-6 + effort medium`, () => {
       const fm = frontmatter(read(skill));
-      assert.match(fm, /^model:\s*claude-opus-5-5\s*$/m);
+      assert.match(fm, /^model:\s*claude-opus-5-6\s*$/m);
       assert.match(fm, /^effort:\s*medium\s*$/m);
     });
 

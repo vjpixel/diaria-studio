@@ -1,7 +1,7 @@
 ---
 name: diaria-video-montagem
 description: Monta o vídeo diário da diar.ia.br (série "notícias de IA") a partir do bruto no Drive — transcrição, decupagem sem parada, fact-check da fala, roteiro das 2 versões (gate 2, o único), XML para o Premiere, SRTs e prévia vertical. Roda depois do gate da Etapa 4 e antes do `/diaria-publica`, standalone, no Neo ou no 300. Uso — `/diaria-video-montagem [AAMMDD]`.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: fact-checker
 description: Verifica claims factuais (cifras, datas, durações, superlativos/ineditismo) do conteúdo final de uma edição contra as fontes primárias dos destaques. Roda no Stage 4 da diária e na Etapa 4 do mensal (`mode="monthly"`) sem bloquear, só lista claims para o editor; em hubs temáticos (`mode="hub"`) o gate é bloqueante.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 tools: Read, Write, WebFetch
 ---

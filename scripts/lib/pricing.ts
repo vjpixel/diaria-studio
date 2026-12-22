@@ -1,7 +1,7 @@
 /**
  * pricing.ts (#3441)
  *
- * Tabela de pricing Claude por modelo (Opus 5.5/Opus/Sonnet/Haiku) + resolução por
+ * Tabela de pricing Claude por modelo (Opus 5.6/5.5/Opus/Sonnet 5.6/5.5/Sonnet/Haiku) + resolução por
  * model string + estimativa de custo a partir de tokens reais.
  *
  * Extraído de `scripts/aggregate-costs.ts` (#3439) para reuso por
@@ -30,15 +30,20 @@ export interface PricingEntry {
 }
 
 // Preços oficiais (docs.claude.com/pricing, conferidos 2026-09-29, #9003):
-//   Opus 5.5 $4/$20, leitura de cache 0,05x ($0,20/MTok)
+//   Opus 5.5 e 5.6 $4/$20, leitura de cache 0,05x ($0,20/MTok)
 //   Opus 5 / 4.x $5/$25, leitura 0,1x
-//   Sonnet 5 e 5.5 $2/$10, leitura 0,1x — o aumento para $3/$15 de 01/09 foi
+//   Sonnet 5 $2/$10, leitura 0,1x ($0,20/MTok) — o aumento para $3/$15 de 01/09 foi
 //     CANCELADO, então não existe mais virada por data.
+//   Sonnet 5.5 e 5.6 $2/$10, leitura 0,05x ($0,10/MTok) — #16181: até 22/12/2026
+//     a tabela dava 0,1x ao 5.5, mas a página oficial de preços (rodapé 2 da
+//     tabela de modelos e tabela "What a cache hit costs") diz 0,05x para
+//     Opus 5.6/5.5 e Sonnet 5.6/5.5. Conferido em 22/12/2026.
 //   Haiku 4.5 $1/$5, leitura 0,1x
 //   Sonnet 4.x $3/$15, leitura 0,1x (geração anterior; #9902)
 export const OPUS_5_5_PRICING: PricingEntry = { inputPer1M: 4, outputPer1M: 20, cacheReadMultiplier: 0.05 };
 export const OPUS_PRICING: PricingEntry = { inputPer1M: 5, outputPer1M: 25, cacheReadMultiplier: 0.1 };
 export const SONNET_PRICING: PricingEntry = { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.1 };
+export const SONNET_5_5_PRICING: PricingEntry = { inputPer1M: 2, outputPer1M: 10, cacheReadMultiplier: 0.05 };
 export const HAIKU_PRICING: PricingEntry = { inputPer1M: 1, outputPer1M: 5, cacheReadMultiplier: 0.1 };
 export const SONNET_4_PRICING: PricingEntry = { inputPer1M: 3, outputPer1M: 15, cacheReadMultiplier: 0.1 };
 
@@ -70,13 +75,15 @@ export function editionDateMs(edition: string): number | null {
  * precificados errado.
  */
 const KNOWN_MODEL_PRICING: Readonly<Record<string, PricingEntry>> = {
+  "opus-5-6": OPUS_5_5_PRICING, // #16181: mesmo preço do 5.5
   "opus-5-5": OPUS_5_5_PRICING,
   "opus-5": OPUS_PRICING,
   "opus-4-8": OPUS_PRICING,
   "opus-4-7": OPUS_PRICING,
   "opus-4-6": OPUS_PRICING,
   "opus-4-5": OPUS_PRICING,
-  "sonnet-5-5": SONNET_PRICING,
+  "sonnet-5-6": SONNET_5_5_PRICING, // #16181
+  "sonnet-5-5": SONNET_5_5_PRICING, // #16181: cache 0,05x, não 0,1x como o Sonnet 5
   "sonnet-5": SONNET_PRICING,
   "sonnet-4-6": SONNET_4_PRICING, // #9902
   "haiku-4-5": HAIKU_PRICING,

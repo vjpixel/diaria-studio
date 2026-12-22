@@ -25,7 +25,7 @@ Decisões do editor (19/10/2026, comentários da #10552): horário 00:15, zero p
 O runner monta a sessão no molde de `scripts/edicao-agendada/run-scheduled-edicao.ts`:
 
 - Remove `CLAUDE_CLI_STRIPPED_ENV_VARS` do ambiente do `claude`. O unit faz `EnvironmentFile=-.env`, e o `.env` tem `ANTHROPIC_API_KEY`; a sessão autentica sempre pela assinatura claude.ai (#5608/#6714).
-- Abre a sessão já em `--model claude-sonnet-5-5 --effort medium`, o par do #9530.
+- Abre a sessão já em `--model claude-sonnet-5-6 --effort medium`, o par do #9530 (versão 5.6 desde o #16181).
 - Liga `DISABLE_AUTOUPDATER=1` só no processo filho (#6891).
 - Não passa `--no-session-persistence`, porque a Fase 0 lê o próprio transcript (sonda do #9527 e estimativa de tokens). Também não passa `--max-turns`, porque o editor decidiu que a rodada agendada não tem teto.
 - Passa `--add-dir=<alvo real de data/>` quando `data/` resolve pra fora do repo (#10569, o mesmo `dataAddDirArgs` do runner da edição, #9086). No `300`, `data` é link pro OneDrive (`/home/vjpixel/OneDrive/Documentos/diaria-studio-data`), e `--permission-mode acceptEdits` só aceita escrita dentro do diretório de trabalho. Sem o flag, o `plan.json` e o `report.md` da rodada seriam negados sem ninguém para aprovar. Clone sem link (`data/` dentro do repo) não recebe o flag.
@@ -84,7 +84,7 @@ Para desarmar, voltar `enabled: false` (o `run-task.ts` passa a pular) ou `syste
 Rodada em 27/10/2026 no `300`, depois dos PRs #11250, #11267 e #11275, num worktree descartável sob o checkout confiável (`.claude/worktrees/probe-11235-allow`, branch `probe/allow-11235-base`, criado de `origin/master` 67de39c23). Comando, com as variáveis de `CLAUDE_CLI_STRIPPED_ENV_VARS` removidas do ambiente e `DISABLE_AUTOUPDATER=1`:
 
 ```
-claude --print --permission-mode acceptEdits --model claude-sonnet-5-5 --effort medium \
+claude --print --permission-mode acceptEdits --model claude-sonnet-5-6 --effort medium \
   --no-session-persistence --output-format stream-json --verbose < prompt.txt
 ```
 

@@ -424,7 +424,7 @@ export interface EvalArm {
   effort?: string;
 }
 
-/** Parseia `--arms claude-sonnet-5:medium,claude-sonnet-5-5:low,claude-opus-5-5` (effort opcional). Lança em entrada vazia/malformada. */
+/** Parseia `--arms claude-sonnet-5:medium,claude-sonnet-5-6:low,claude-opus-5-6` (effort opcional). Lança em entrada vazia/malformada. */
 export function parseArms(csv: string): EvalArm[] {
   const arms = csv
     .split(",")

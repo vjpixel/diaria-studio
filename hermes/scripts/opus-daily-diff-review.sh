@@ -143,7 +143,7 @@ echo "$PROMPT" | env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_B
   -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
   timeout 5400 claude -p \
   --allowedTools "Read,Grep,Glob,Bash(git log:*),Bash(git diff:*),Bash(git show:*),Bash(gh issue create:*),Bash(gh issue list:*),Bash(gh pr list:*)" \
-  --model claude-opus-5-5 --effort high --output-format stream-json --verbose | tee "$STREAM_FILE" >&2 || CLAUDE_RC=$?
+  --model claude-opus-5-6 --effort high --output-format stream-json --verbose | tee "$STREAM_FILE" >&2 || CLAUDE_RC=$?
 if [ "$CLAUDE_RC" -ne 0 ]; then
   echo "[daily-review] ERRO: a sessão Opus saiu com rc=$CLAUDE_RC (124 = timeout de 90min) — marco NÃO avançado (eventos em $STREAM_FILE)" >&2
   exit "$CLAUDE_RC"
