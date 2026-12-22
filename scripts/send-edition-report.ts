@@ -25,7 +25,7 @@
  * Fontes de dados:
  *   1. _internal/stage-status.json — timing por stage
  *   2. _internal/01-approved.json — highlights (titulo + URL)
- *   3. _internal/05-published.json — status newsletter
+ *   3. _internal/newsletter-kit-published.json + 05-review-kit.json — status newsletter (#16117); 05-published.json legado como fallback
  *   4. _internal/06-social-published.json — status social
  *   5. data/run-log.jsonl — warnings/errors filtrados pela edicao
  *
@@ -41,6 +41,11 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, isMainModule } from "./lib/cli-args.ts";
 import { runMain } from "./lib/exit-handler.ts";
 import { resolveReadPath } from "./lib/edition-paths.ts";
+import {
+  loadPublished as loadPublishedState,
+  KIT_STATE_UNREADABLE,
+  type PublishedNewsletter,
+} from "./lib/newsletter-publish-state.ts"; // #16146
 import { fmtTimeBrt, fmtDuration, escapeHtml } from "./lib/format.ts";
 import {
   type StageStatusDoc,
@@ -164,23 +169,11 @@ function loadHighlights(editionDir: string): HighlightSummary[] {
   }
 }
 
-interface PublishedNewsletter {
-  draft_url?: string;
-  status?: string;
-  title?: string;
-  review_status?: string;
-  review_completed?: boolean;
-  template_used?: string;
-}
+/** #16146: a leitura do estado do Kit vive em `scripts/lib/newsletter-publish-state.ts` (compartilhada com o coletor de sinais). */
+export { KIT_STATE_UNREADABLE };
 
-function loadPublished(editionDir: string): PublishedNewsletter | null {
-  const path = resolveReadPath(editionDir, "05-published.json");
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as PublishedNewsletter;
-  } catch {
-    return null;
-  }
+export function loadPublished(editionDir: string): PublishedNewsletter | null {
+  return loadPublishedState(editionDir, { logTag: "send-edition-report" });
 }
 
 interface SocialPost {
@@ -385,7 +378,7 @@ export function renderHtmlReport(
 
   // Newsletter status
   const nlStatus = published
-    ? `${escapeHtml(published.status ?? "unknown")} | Review: ${escapeHtml(published.review_status ?? "n/a")} | Template: ${escapeHtml(published.template_used ?? "n/a")}`
+    ? `${escapeHtml(published.status ?? "unknown")}${published.scheduled_at ? ` (${escapeHtml(fmtTimeBrt(published.scheduled_at))} BRT)` : ""} | Review: ${escapeHtml(published.review_status ?? "n/a")}${published.template_used ? ` | Template: ${escapeHtml(published.template_used)}` : ""}${published.title ? ` | Assunto: ${escapeHtml(published.title)}` : ""}`
     : "nao disponivel";
   const draftUrl = published?.draft_url
     ? `<a href="${escapeHtml(published.draft_url)}">${escapeHtml(published.draft_url)}</a>`

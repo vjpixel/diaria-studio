@@ -965,8 +965,8 @@ editor, nesta ordem:
      ou com o "@diar.ia.br" digitado sem a menção escolhida é o editor no
      meio da colagem: siga lendo, sem avisar e sem encerrar o polling.
      `incomplete` é "texto ainda incompleto": o comprimento normalizado do
-     campo (minúsculas, sem "@", sem hashtag, URL, rótulo "…ver mais" e nome
-     da menção, espaços colapsados) é < 90% do de `_internal/ln-feed-post.txt`
+     campo (minúsculas, sem "@", hashtag e URL como token, sem rótulo "…ver mais"
+     e sem o nome da menção, espaços colapsados) é < 90% do de `_internal/ln-feed-post.txt`
      (`FEED_TEXT_COMPLETE_RATIO`); o stderr mostra "texto completo: não".
      Colagem parcial nunca sai `mention` nem `text-differs`. Exit 2 estável
      por 2 leituras seguidas com o texto completo (`plain-text`,
@@ -980,10 +980,16 @@ editor, nesta ordem:
      O texto é comparado sempre que o campo é o post, sem corte de
      similaridade (#16099): qualquer divergência em texto completo é
      `text-differs`, mesmo com o trecho distintivo presente, sem contar ruído
-     de renderização (rótulo de expandir/recolher só no fim: "…ver mais",
-     "…mais", "…more", "ver menos"; hashtags, URL, nome da menção sem "@",
-     espaço e quebra de linha). O formato real do DOM do LinkedIn não foi
-     capturado: essa lista é suposição. O `--record` recusa `mention` e
+     de renderização (rótulo de expandir/recolher só no fim, inclusive colado
+     na última hashtag: "…ver mais", "…mais", "…more", "ver menos"; nome da
+     menção sem "@", espaço e quebra de linha). Hashtag NÃO é ruído (#16101):
+     "hashtag#IA", "#\nIA" e "#IA" são o mesmo token, e hashtag trocada,
+     a mais ou ausente é `text-differs`. Link também: a contagem de URLs é
+     comparada (link a mais ou a menos é divergência), o endereço não, porque
+     o LinkedIn encurta links (lnkd.in): link trocado por outro passa. Um "#"
+     solto depois de palavra comum não junta com a linha seguinte. O formato
+     real do DOM do LinkedIn não foi capturado (`data/` só guarda os veredictos,
+     não o `innerText`): essa lista é suposição. O `--record` recusa `mention` e
      `unverified` com `textComplete: false` e `text-differs` com leitura
      incompleta no diálogo; só aceita a divergência com `--published-direct`
      (artigo publicado direto) ou `--accept-text-differs` (artigo agendado,

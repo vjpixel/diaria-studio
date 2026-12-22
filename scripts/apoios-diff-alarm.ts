@@ -32,12 +32,16 @@
  * "seguindo sem ela".
  *
  * Uso:
- *   npx tsx scripts/apoios-diff-alarm.ts [--dry-run] [--to email@x.com]
+ *   npx tsx scripts/apoios-diff-alarm.ts [--dry-run] [--to email@x.com] [--accept-kit-baseline]
  *
  *   --dry-run  computa o diff e avalia se alarmaria, mas NÃO envia e-mail
  *              nem avança o cursor de idempotência — inspeção sem efeito
  *              colateral (mesmo contrato de `cursos-error-alarm.ts`).
  *   --to       override do destinatário (default: resolveEditorEmail).
+ *   --accept-kit-baseline  (#16086) aceita a base ativa atual do Kit como nova
+ *              referência SÓ nesta execução, mesmo com queda >30%; loga o valor
+ *              antigo e o novo. Não aceita leitura vazia/zero nem falha de leitura.
+ *              Com --dry-run nada é gravado.
  *
  * Env: mesmas credenciais do `sync-apoio-nivel-kit.ts` dry-run
  * (Kit via `resolveKitConfig`, APOIA_SE_API_KEY/APOIA_SE_API_SECRET/APOIA_SE_CAMPAIGN)
@@ -119,17 +123,44 @@ export function loadState(statePath: string = STATE_PATH): ApoiosDiffAlarmState 
   }
 }
 
+/** Comando exato citado na mensagem do guard e no doc (#16086). */
+export const ACCEPT_KIT_BASELINE_COMMAND = "npx tsx scripts/apoios-diff-alarm.ts --accept-kit-baseline";
+
 /** #16081: leitura suspeita aborta antes de diff, issues, e-mail ou cursor.
- * Queda >30% exige investigar a leitura; nunca vira uma nova linha de base. */
+ * #16086: `acceptBaseline` (flag `--accept-kit-baseline`, só da execução em
+ * que foi passada) dispensa APENAS a checagem de queda >30%. Leitura vazia ou
+ * zero segue abortando, e `fetchState` que lança (falha ou leitura incompleta
+ * do Kit, como o 0 ativos de `fetchCurrentKitState`) nunca chega aqui. A
+ * referência nova só é gravada pelo `saveState` do fim do `main`, nunca aqui. */
 export async function fetchValidatedKitState(
   fetchState: () => ReturnType<typeof fetchCurrentKitState>,
   previousCount?: number,
+  opts: { acceptBaseline?: boolean; log?: (msg: string) => void } = {},
 ): ReturnType<typeof fetchCurrentKitState> {
   const current = await fetchState();
-  if (current.length === 0 || (previousCount !== undefined && current.length < previousCount * 0.7)) {
+  if (current.length === 0) {
     throw new Error(
-      `Leitura do Kit suspeita: ${current.length} assinantes ativos (anterior: ${previousCount ?? "desconhecida"}); ` +
-      "lista vazia ou queda acima de 30% — alarme abortado sem avançar estado.",
+      `Leitura do Kit suspeita: 0 assinantes ativos (anterior: ${previousCount ?? "desconhecida"}); ` +
+      "lista vazia — alarme abortado sem avançar estado. A flag --accept-kit-baseline não aceita leitura vazia.",
+    );
+  }
+  if (previousCount !== undefined && current.length < previousCount * 0.7) {
+    if (!opts.acceptBaseline) {
+      throw new Error(
+        `Leitura do Kit suspeita: ${current.length} assinantes ativos (anterior: ${previousCount}); ` +
+        "queda acima de 30% — alarme abortado sem avançar estado. " +
+        "Primeiro confirme no Kit que a queda é real (limpeza de inativos, não falha de leitura); " +
+        `se for, aceite a nova base com: ${ACCEPT_KIT_BASELINE_COMMAND}`,
+      );
+    }
+    (opts.log ?? console.error)(
+      `${LOG_PREFIX} --accept-kit-baseline: base do Kit aceita como nova referência ` +
+      `(anterior: ${previousCount}, nova: ${current.length}).`,
+    );
+  } else if (opts.acceptBaseline) {
+    (opts.log ?? console.error)(
+      `${LOG_PREFIX} --accept-kit-baseline: sem queda acima de 30% (anterior: ${previousCount ?? "desconhecida"}, ` +
+      `atual: ${current.length}); a flag não era necessária e a referência avança normalmente.`,
     );
   }
   return current;
@@ -238,7 +269,7 @@ export function toNotSubscribedFinding(entries: readonly NotSubscribedAlarmEntry
 /** Flags aceitas; o resto sai 1 antes de qualquer I/O, `--help` sai 0 (#12503). */
 export const CLI_SPEC: CliSpec = {
   script: "scripts/apoios-diff-alarm.ts",
-  booleans: ["dry-run"],
+  booleans: ["dry-run", "accept-kit-baseline"],
   values: ["to"],
 };
 
@@ -252,6 +283,7 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const isDryRun = hasFlag(argv, "dry-run");
   const toOverride = getArg(argv, "to");
+  const acceptKitBaseline = hasFlag(argv, "accept-kit-baseline");
 
   const kitConfig = resolveKitConfig();
   if (!kitConfig.ok) {
@@ -345,7 +377,11 @@ async function main(): Promise<void> {
   const state = loadState();
   const current = await fetchValidatedKitState(
     () => fetchCurrentKitState(kitConfig.config), state.lastKitSubscriberCount,
+    { acceptBaseline: acceptKitBaseline },
   );
+  if (acceptKitBaseline && isDryRun) {
+    console.log(`${LOG_PREFIX} --dry-run: base do Kit NÃO gravada como nova referência.`);
+  }
   const { diff, input, guardWarnings } = computeAlarmDiffInput({ desired, current, pastSnapshots, currentMonth, dataError: data.error ?? null, expiredOverrides });
 
   console.log(

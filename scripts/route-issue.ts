@@ -113,7 +113,8 @@
  *                          aplica `develop-track`)
  *   --track epica:          epica (default sem --motivo — ver `TRACK_ADD_LABEL`)
  *   --track fora-de-rodada: sem-direcao, decisao, alarme-estado
- *   --track overnight:     alarme-evento
+ *   --track overnight:     alarme-evento, alarme-acao (#16116 — alarme cujo
+ *                          conserto é código: aplica `alarm-acao`)
  *
  * `--track fora-de-rodada` sem `--motivo` aplica `on-hold`, que engaveta a
  * issue. Desde o #15632 isso é recusado quando a issue tem a label `alarm`

@@ -219,6 +219,30 @@ test("runTriageWithReport: triagem que falha vira aviso na seção, exit da tria
   assert.match(content, /Aviso: triagem dos preservados falhou \(exit 2\)/);
 });
 
+test("#16107 — triagem que falha COM extraOutput deixa no relatório o aviso e a tabela dos travados", () => {
+  const notRepo = tmp();
+  const report = join(tmp(), "report.md");
+  writeFileSync(report, REPORT);
+  const extra = "Travados preservados pelo cleanup (#16107):\n\n| agent-x | overnight/fix-1 | claude agent | PR aberta |";
+  const code = runTriageWithReport({}, join(notRepo, "nao-existe"), deps([]), report, undefined, extra);
+  assert.equal(code, 2);
+  const content = readFileSync(report, "utf8");
+  assert.match(content, /Aviso: triagem dos preservados falhou \(exit 2\)/);
+  assert.ok(content.includes("Travados preservados pelo cleanup (#16107):"));
+  assert.ok(content.includes("| agent-x | overnight/fix-1 | claude agent | PR aberta |"));
+});
+
+test("#16107 — triagem que falha SEM extraOutput (ou vazio) sai como antes", () => {
+  for (const extra of [undefined, "", "  \n"]) {
+    const report = join(tmp(), "report.md");
+    writeFileSync(report, REPORT);
+    runTriageWithReport({}, join(tmp(), "nao-existe"), deps([]), report, undefined, extra);
+    const content = readFileSync(report, "utf8");
+    assert.match(content, /Aviso: triagem dos preservados falhou \(exit 2\)/);
+    assert.ok(!content.includes("Travados preservados"));
+  }
+});
+
 test("runTriageWithReport sem reportPath não escreve nada", () => {
   const repo = initRepo();
   const report = join(tmp(), "report.md");

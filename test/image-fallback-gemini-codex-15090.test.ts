@@ -78,8 +78,9 @@ describe("#15090 fiação nos chamadores", () => {
   for (const file of ["scripts/image-generate.ts", "scripts/eia-compose.ts"]) {
     it(`${file} decide o fallback por resolveImageFallback, não só para o Codex`, () => {
       const s = src(file);
-      assert.match(s, /const fb = resolveImageFallback\(platformCfg\)/);
-      assert.match(s, /IMAGE_FALLBACK_SCRIPTS\[fb\]/);
+      // #16125: o fallback é o do gerador do USO (resolveImageFallbackForUse).
+      assert.match(s, /fallback: resolveImageFallbackForUse\(platformCfg, |const fb = resolveImageFallbackForUse\(platformCfg, /);
+      assert.match(s, /IMAGE_FALLBACK_SCRIPTS\[fb(Backend)?\]/);
       assert.doesNotMatch(s, /=== "codex" \? platformCfg\.codex\?\.fallback/);
     });
   }

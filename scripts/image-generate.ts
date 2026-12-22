@@ -33,7 +33,7 @@
 import 'dotenv/config';
 import { readFileSync, writeFileSync, unlinkSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { IMAGE_FALLBACK_SCRIPTS, resolveImageFallback } from "./lib/image-backends.ts"; // #9110 item 5, #15090
+import { IMAGE_FALLBACK_SCRIPTS, resolveImageFallbackForUse, resolveImageGenerator, runWithImageFallback, type ImageUse } from "./lib/image-backends.ts"; // #9110 item 5, #15090, #16125
 import { writeImageGeneratorSidecar } from "./lib/shared/image-generator-sidecar.ts"; // #9095
 import { logEvent } from "./lib/run-log.ts"; // #9095
 import { resolve, dirname } from "node:path";
@@ -301,7 +301,7 @@ export function buildPositivePrompt(editorialText: string, ratio: ImageRatio): s
   return scene + styleSuffixFor(ratio);
 }
 
-function main() {
+async function main() {
   // #926: usar parser compartilhado. Fix de #924 sai de graça —
   // `--force` no fim do argv agora é registrado em flags (Set), não values.
   const parsed = parseCliArgs(process.argv.slice(2));
@@ -459,7 +459,10 @@ function main() {
   const platformCfg = parsePlatformConfig(
     JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")),
   );
-  const generator = platformCfg.image_generator;
+  // #16125: gerador por uso. 2x1 e 4x5 podem ter gerador próprio em
+  // `image_generator_by_use`; 1x1/master (manuais) seguem `image_generator`.
+  const imageUse: ImageUse | undefined = ratio === "2x1" ? "2x1" : ratio === "4x5" ? "4x5" : undefined;
+  const generator = resolveImageGenerator(platformCfg, imageUse);
   const scriptName =
     generator === "comfyui"     ? "comfyui-run.js" :
     generator === "cloudflare"  ? "cloudflare-image.js" :
@@ -467,42 +470,58 @@ function main() {
     generator === "antigravity" ? "antigravity-image.js" :
     generator === "codex"       ? "codex-image.js" :
     "gemini-image.js";
-  const imageScript = resolve(ROOT, "scripts", scriptName);
   // #9095: backend que DE FATO gerou a imagem (muda se o fallback assumir).
   let effectiveGenerator: string = generator;
 
-  try {
+  const runBackend = (script: string): void => {
     execFileSync(
       process.execPath, // node
-      [imageScript, sdPromptPath, outJpgPath, filenamePrefix],
-      { stdio: "inherit", cwd: ROOT }
+      [resolve(ROOT, "scripts", script), sdPromptPath, outJpgPath, filenamePrefix],
+      { stdio: "inherit", cwd: ROOT },
     );
+  };
+  try {
+    // #9088/#15090/#16125: fallback opcional do gerador do uso (Codex com login
+    // expirado, Gemini fora do ar ou sem cota, `agy` ausente/deslogado/sem
+    // imagem) pra edição não travar. Falha dos dois segue sendo erro.
+    const fb = resolveImageFallbackForUse(platformCfg, imageUse);
+    const outcome = await runWithImageFallback({
+      generator,
+      fallback: fb,
+      runPrimary: () => {
+        try {
+          runBackend(scriptName);
+        } catch (e) {
+          console.error(`${scriptName} falhou com código ${(e as { status?: number }).status ?? 1}`);
+          throw e;
+        }
+      },
+      runFallback: (fbBackend) => {
+        const fbScript = IMAGE_FALLBACK_SCRIPTS[fbBackend];
+        try {
+          runBackend(fbScript);
+        } catch (e2) {
+          console.error(`${fbScript} (fallback) falhou com código ${(e2 as { status?: number }).status ?? 1}`);
+          throw e2;
+        }
+      },
+      onFallback: (fbBackend, e) => {
+        const code = (e as { status?: number }).status ?? 1;
+        console.error(`image-generate: ${generator} falhou — fallback configurado: ${fbBackend} (${IMAGE_FALLBACK_SCRIPTS[fbBackend]}).`);
+        // #9095: fallback visível no run-log (antes só no stderr).
+        logEvent({
+          edition: editionFromOutDir(normalizedOutDir),
+          stage: 3,
+          agent: "image-generate",
+          level: "warn",
+          message: `${generator} falhou (exit ${code}) para ${destaque} — fallback para ${fbBackend}`,
+          details: { destaque, fallback: fbBackend, use: imageUse ?? null },
+        }, ROOT);
+      },
+    });
+    effectiveGenerator = outcome.backend;
   } catch (e: unknown) {
-    const code = (e as { status?: number }).status ?? 1;
-    console.error(`${scriptName} falhou com código ${code}`);
-    // #9088/#15090: fallback opcional do gerador (Codex com login expirado,
-    // Gemini fora do ar ou sem cota) pra edição não travar.
-    const fb = resolveImageFallback(platformCfg);
-    if (!fb) process.exit(code);
-    const fbScript = IMAGE_FALLBACK_SCRIPTS[fb];
-    console.error(`image-generate: ${generator} falhou — fallback configurado: ${fb} (${fbScript}).`);
-    // #9095: fallback visível no run-log (antes só no stderr).
-    logEvent({
-      edition: editionFromOutDir(normalizedOutDir),
-      stage: 3,
-      agent: "image-generate",
-      level: "warn",
-      message: `${generator} falhou (exit ${code}) para ${destaque} — fallback para ${fb}`,
-      details: { destaque, fallback: fb },
-    }, ROOT);
-    effectiveGenerator = fb;
-    try {
-      execFileSync(process.execPath, [resolve(ROOT, "scripts", fbScript), sdPromptPath, outJpgPath, filenamePrefix], { stdio: "inherit", cwd: ROOT });
-    } catch (e2: unknown) {
-      const code2 = (e2 as { status?: number }).status ?? 1;
-      console.error(`${fbScript} (fallback) falhou com código ${code2}`);
-      process.exit(code2);
-    }
+    process.exit((e as { status?: number }).status ?? 1);
   }
 
   // Wide: salvar 1600×800 como 04-d{N}-2x1.jpg (sem crop 1:1 desde o #12226)
@@ -558,5 +577,8 @@ function main() {
 }
 
 if (isMainModule(import.meta.url)) {
-  main();
+  main().catch((e: unknown) => {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  });
 }

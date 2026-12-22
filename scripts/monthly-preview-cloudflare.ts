@@ -41,6 +41,7 @@
  */
 
 import { resolveEditionImageGenerator } from "./lib/shared/image-generator-sidecar.ts"; // #9095
+import { resolveImageGenerator } from "./lib/image-backends.ts"; // #16125
 import { loadProjectEnv } from "./lib/env-loader.ts";
 loadProjectEnv();
 
@@ -240,7 +241,7 @@ async function main(): Promise<void> {
   // #2018-fix: legenda via helper centralizado (evita duplicação com publish-monthly).
   const platformConfigPath = resolve(ROOT, "platform.config.json");
   const imageGenerator: string = existsSync(platformConfigPath)
-    ? (JSON.parse(readFileSync(platformConfigPath, "utf8")) as { image_generator?: string }).image_generator ?? "gemini"
+    ? resolveImageGenerator(JSON.parse(readFileSync(platformConfigPath, "utf8")), "2x1") // #16125
     : "gemini";
   const destaqueImageCaption = captionForGenerator(resolveEditionImageGenerator(monthlyDir, imageGenerator)) /* #9095 */;
 

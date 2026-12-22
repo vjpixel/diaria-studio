@@ -24,8 +24,9 @@ import {
   buildNotSubscribedAlarmEmail,
   type DiffAlarmInput,
 } from "../scripts/lib/apoios-diff-alarm.ts";
+import { applyCliAction } from "../scripts/lib/cli-args.ts";
 import { diffApoioTags } from "../scripts/lib/apoio-nivel-sync.ts";
-import { fetchValidatedKitState, loadState, saveState, toAlarmFinding, toNotSubscribedFinding } from "../scripts/apoios-diff-alarm.ts";
+import { ACCEPT_KIT_BASELINE_COMMAND, CLI_SPEC, fetchValidatedKitState, loadState, saveState, toAlarmFinding, toNotSubscribedFinding } from "../scripts/apoios-diff-alarm.ts";
 
 const EMPTY: DiffAlarmInput = { toApply: [], toRemove: [] };
 
@@ -342,5 +343,81 @@ describe("leitura degradada do Kit (#16081)", () => {
 
   it("propaga erro do fetch sem tratá-lo como leitura válida", async () => {
     await assert.rejects(fetchValidatedKitState(async () => { throw new Error("Kit indisponível"); }, 100), /Kit indisponível/);
+  });
+});
+
+
+describe("--accept-kit-baseline (#16086)", () => {
+  const subscribers = (count: number) => Array.from({ length: count }, (_, i) => ({
+    email: `s${i}@example.com`, subscriptionId: String(i), apoioNivel: "",
+  }));
+  const seed = (path: string, count: number) =>
+    saveState({ ...advanceState("pendente", new Date("2026-12-21T09:00:00Z")), lastKitSubscriberCount: count }, path);
+
+  it("queda grande sem a flag trava, cita o comando exato e não mexe no state", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoios-accept-"));
+    try {
+      const path = resolve(dir, "state.json");
+      seed(path, 100);
+      const before = loadState(path);
+      await assert.rejects(
+        fetchValidatedKitState(async () => subscribers(65), before.lastKitSubscriberCount),
+        (e: Error) => /queda acima de 30%/.test(e.message)
+          && e.message.includes(ACCEPT_KIT_BASELINE_COMMAND)
+          && /confirme no Kit/.test(e.message),
+      );
+      assert.deepEqual(loadState(path), before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("com a flag a referência avança (log com valor antigo e novo) e a execução seguinte passa sem ela", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apoios-accept-"));
+    try {
+      const path = resolve(dir, "state.json");
+      seed(path, 100);
+      const logs: string[] = [];
+      const current = await fetchValidatedKitState(
+        async () => subscribers(65), loadState(path).lastKitSubscriberCount,
+        { acceptBaseline: true, log: (m) => logs.push(m) },
+      );
+      assert.equal(current.length, 65);
+      assert.ok(logs.some((l) => l.includes("anterior: 100") && l.includes("nova: 65")));
+      // o que o fim do main faz em execução bem-sucedida
+      saveState({ ...advanceState(null, new Date("2026-12-22T09:00:00Z")), lastKitSubscriberCount: current.length }, path);
+      assert.equal(loadState(path).lastKitSubscriberCount, 65);
+      assert.equal((await fetchValidatedKitState(async () => subscribers(65), loadState(path).lastKitSubscriberCount)).length, 65);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a flag vale só para a chamada: sem ela, nova queda volta a travar", async () => {
+    await fetchValidatedKitState(async () => subscribers(65), 100, { acceptBaseline: true, log: () => {} });
+    await assert.rejects(fetchValidatedKitState(async () => subscribers(40), 65), /queda acima de 30%/);
+  });
+
+  it("com a flag, leitura vazia (zero) continua travando, com ou sem referência", async () => {
+    for (const previous of [undefined, 100]) {
+      await assert.rejects(
+        fetchValidatedKitState(async () => [], previous, { acceptBaseline: true, log: () => {} }),
+        /Leitura do Kit suspeita: 0 assinantes ativos/,
+      );
+    }
+  });
+
+  it("com a flag, falha de leitura do Kit continua propagando", async () => {
+    await assert.rejects(
+      fetchValidatedKitState(async () => { throw new Error("Kit indisponível"); }, 100, { acceptBaseline: true, log: () => {} }),
+      /Kit indisponível/,
+    );
+  });
+
+  it("CLI_SPEC aceita --accept-kit-baseline (e --dry-run junto); flag desconhecida segue recusada", () => {
+    const io = { out: () => {}, err: () => {} };
+    assert.equal(applyCliAction(["--accept-kit-baseline"], CLI_SPEC, io), null);
+    assert.equal(applyCliAction(["--dry-run", "--accept-kit-baseline"], CLI_SPEC, io), null);
+    assert.equal(applyCliAction(["--accept-baseline"], CLI_SPEC, io), 1);
   });
 });

@@ -34,6 +34,7 @@ import {
 import { EIA_ARCHIVE_UTM, WHATSAPP_SHARE_UTM, CONVITE_AMIGO_UTM } from "./shared/utm-registry.ts"; // #4041: registry único de UTM; WHATSAPP_SHARE_UTM #4486; CONVITE_AMIGO_UTM #5794
 import { isSocialInviteParagraph, parseSocialInviteIcons, renderSocialInviteIconsHtml } from "./shared/encerramento-snippet.ts"; // #4413: convite social fixo; #10781: detecção por prefixo estável (sobrevive a versões anteriores da constante); #11483: ícones das redes
 import { applyImageToolToCredits, imageCreditCaption } from "./shared/image-tool-name.ts"; // #10783
+import { resolveImageGenerator } from "./image-backends.ts"; // #16125
 import { d1HeroAlt } from "./diaria/d1-video-hero.ts"; // #10784
 import { readSnippetFile, readSnippetFileRaw } from "./shared/snippet-loader.ts"; // #5794 (revisado 260821): "Convide um amigo" virou snippet de verdade, editável no painel Caixas do Studio, em vez de copy hardcoded; readSnippetFileRaw #5882 — header cru pra ler titulo:
 import { normalizeNumericArrows, stripCtaArrows, stripUnambiguousCtaArrows } from "./shared/arrow-glyph.ts"; // #9721/#9727: a seta nunca chega ao leitor
@@ -660,7 +661,8 @@ export function imageGeneratorCredit(effectiveGenerator?: string): string {
  *  config estiver ilegível (o caller cai no genérico "IA"). */
 export function configuredImageGenerator(): string | null {
   try {
-    return JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")).image_generator ?? "gemini";
+    // #16125: a legenda é do hero 2:1 (uso "2x1").
+    return resolveImageGenerator(JSON.parse(readFileSync(resolve(ROOT, "platform.config.json"), "utf8")), "2x1");
   } catch {
     return null;
   }

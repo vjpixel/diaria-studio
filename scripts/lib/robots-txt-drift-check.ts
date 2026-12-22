@@ -54,7 +54,9 @@
  *    Blanket em TODOS os hosts descobertos: a partir de #5126/#5135 os 6
  *    hosts de curadoria (`arquivo`, `cursos`, `livros`, `artigo-mensal`,
  *    `poll`/eia, `artigos`/especial) declaram `Sitemap:` — não há mais
- *    exceção legítima "host sem sitemap próprio" no conjunto atual.
+ *    exceção legítima "host sem sitemap próprio" entre eles. A única exceção é
+ *    `apoiador.diar.ia.br` (#16065, `SITEMAP_EXEMPT_HOSTS`): host só de páginas
+ *    por token e `noindex`, sem página pública a listar.
  *
  * ─── Por que "broken"/"error" segue o mesmo shape de hub-drift-check ───
  *
@@ -233,6 +235,17 @@ export interface RobotsDriftResult {
   message: string;
 }
 
+/**
+ * Hosts isentos da exigência de `Sitemap:` (#16065), com o motivo escrito.
+ * Só vale para host sem NENHUMA página pública indexável: um sitemap ali
+ * listaria URL com token ou conteúdo restrito a apoiador. Os outros sinais de
+ * drift (bloco gerenciado, bot bloqueado) seguem valendo para o host.
+ */
+export const SITEMAP_EXEMPT_HOSTS: Readonly<Record<string, string>> = {
+  "apoiador.diar.ia.br":
+    "toda página é por token de apoiador e sai com noindex, nofollow (X-Robots-Tag); a raiz sem token dá 400 e o resto 404, então não há página pública a listar",
+};
+
 /** Pura — decide o status de drift de UM host, a partir do resultado do
  * fetch já resolvido (nenhuma chamada de rede aqui). */
 export function evaluateRobotsDrift(input: RobotsCheckInput): RobotsDriftResult {
@@ -298,7 +311,7 @@ export function evaluateRobotsDrift(input: RobotsCheckInput): RobotsDriftResult 
   if (blockedRecoveryBots.length > 0) {
     reasons.push(`bot(s) DE RECUPERAÇÃO/citação bloqueado(s): ${blockedRecoveryBots.join(", ")}`);
   }
-  if (!hasSitemapDeclared) {
+  if (!hasSitemapDeclared && !Object.hasOwn(SITEMAP_EXEMPT_HOSTS, host)) {
     reasons.push("sem linha Sitemap: declarada (CLAUDE.md exige um sitemap próprio declarado por Worker de curadoria)");
   }
 
@@ -323,6 +336,21 @@ export function evaluateRobotsDrift(input: RobotsCheckInput): RobotsDriftResult 
     reasons,
     message: `${url}: ${reasons.join("; ")}`,
   };
+}
+
+/**
+ * Pura (#16116) — o drift deste host só fecha com mudança no repo? `true`
+ * quando há drift de conteúdo e NENHUM dos motivos é o bloco gerenciado da
+ * Cloudflare: sem `Sitemap:`, bot fora da allowlist ou bot de recuperação
+ * bloqueado vêm do `robots.txt` que o próprio Worker serve, então o conserto é
+ * um diff no Worker. O bloco gerenciado é configuração da zona no painel da
+ * Cloudflare (ação do editor, não código), e um drift que o inclui só fecha
+ * depois dessa ação, mesmo que outros motivos sejam de código. `error` (rede
+ * ou HTTP != 200) tampouco é código: o host precisa voltar a responder.
+ */
+export function robotsDriftClosesWithCode(r: Pick<RobotsDriftResult, "status" | "reasons">): boolean {
+  if (r.status !== "drift") return false;
+  return !r.reasons.some((reason) => reason.includes(CLOUDFLARE_MANAGED_MARKER));
 }
 
 /** Pura — mapeia `evaluateRobotsDrift` sobre uma lista de hosts. */

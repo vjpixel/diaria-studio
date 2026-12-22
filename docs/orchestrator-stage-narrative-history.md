@@ -548,6 +548,31 @@ sessão.
 (Sem narrativa de incidente extraída nesta rodada — ver diff do PR #4816
 para o que foi avaliado.)
 
+### 6b-replies: reprocessar vs perder (#9807, #9813)
+
+Reprocessar uma reply gera no máximo um rascunho duplicado (desfazível; a
+alocação de número do sorteio é idempotente por ciclo+email+edição). Perder a
+reply não tem desfazer. Por isso o ledger só recebe os `thread_id` cujo passo 4
+terminou, e a que ficou de fora volta na retomada.
+
+### 6b-site e o índice /archive (#8688, #10194)
+
+O `<loc>` da edição entra no `sitemap.xml` na véspera do envio, mas a linha dela
+no índice paginado (`workers/site/public/archive/*`) só chega no regen das 06:00
+BRT, a mesma assimetria da home. Até o #8688 isso derrubava o CI do PR aberto
+pelo próprio passo: `test/site-archive-index-8353.test.ts` ("cada edição do
+sitemap é linkada por exatamente 1 página do índice") reprovava toda edição nesse
+intervalo. O teste agora ignora, ao checar "faltando", edição cuja data editorial
+(BRT) seja posterior a hoje (`checkArchiveIndexLinkConsistency` e
+`resolveEditorialDate`, em `scripts/lib/site-archive-index.ts` e
+`site-home-page.ts`).
+
+Republicação com slug novo (#10194): o script lê o slug/PR anterior do state,
+grava o PR velho em `_internal/site-page-superseded.json` (o waiter dele desiste
+do merge), fecha o PR velho se aberto (`gh pr close` sem `--delete-branch`, #8158:
+só a branch remota sai, fail-soft), tira a `<loc>` velha do sitemap e, se o PR
+velho já mergeou, remove `p/{slug-velho}` no mesmo commit do PR novo.
+
 ---
 
 ## `.claude/skills/diaria-overnight/SKILL.md` (#7128)

@@ -42,7 +42,7 @@ import { checkTokenHealth } from "./google-auth.ts";
 import { checkCloudflareToken } from "../check-cloudflare-token.ts";
 import { loadProjectEnv } from "./env-loader.ts";
 import { hasFlag, isMainModule } from "./cli-args.ts";
-import { resolveImageFallback } from "./image-backends.ts"; // #15090
+import { resolveImageFallback, resolveImageGenerator, resolveImageGeneratorsInUse, type ImageGeneratorConfig } from "./image-backends.ts"; // #15090, #16125
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -460,19 +460,35 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
   let codexFallback: string | undefined;
   // #15090: fallback do gerador ativo (gemini.fallback ou codex.fallback).
   let imageFallback: string | undefined;
+  // #16125: geradores de `image_generator_by_use` que diferem do global, cada
+  // um com o fallback do próprio gerador.
+  const extraGenerators: Array<{ generator: string; fallback: string | undefined }> = [];
+  let configError: string | undefined;
   if (existsSync(configPath)) {
     try {
-      const cfg = JSON.parse(readFileSync(configPath, "utf8")) as {
-        image_generator?: string;
-        codex?: { fallback?: string };
-        gemini?: { fallback?: string };
-      };
-      imageGenerator = (cfg.image_generator ?? "gemini").toLowerCase();
+      const cfg = JSON.parse(readFileSync(configPath, "utf8")) as ImageGeneratorConfig;
+      imageGenerator = resolveImageGenerator(cfg);
       codexFallback = cfg.codex?.fallback?.toLowerCase();
-      imageFallback = resolveImageFallback(cfg);
-    } catch {
-      // config malformado — não bloqueia verificação de key
+      imageFallback = resolveImageFallback({ ...cfg, image_generator: imageGenerator });
+      for (const gen of resolveImageGeneratorsInUse(cfg)) {
+        if (gen !== imageGenerator) {
+          extraGenerators.push({ generator: gen, fallback: resolveImageFallback({ ...cfg, image_generator: gen }) });
+        }
+      }
+    } catch (e) {
+      // config malformado — não bloqueia verificação de key. Uso/gerador
+      // desconhecido (#16125) aparece como achado, com a mensagem do resolvedor.
+      if (e instanceof Error && e.message.startsWith("platform.config.json inválido")) configError = e.message;
     }
+  }
+  if (configError) {
+    results.push({
+      dependency: "platform.config.json (gerador de imagem)",
+      state: "missing",
+      blocks_stages: [1, 3],
+      reauth_action: "Corrigir image_generator / image_generator_by_use em platform.config.json",
+      detail: configError,
+    });
   }
 
   const keyMap: Record<
@@ -522,32 +538,39 @@ export function checkApiKeyLocks(opts: ApiKeyLockOptions = {}): LockCheckResult[
     return codex;
   };
 
-  if (imageGenerator === "codex") {
-    const codex = checkCodexLogin();
-    results.push(codex);
-    if (codexFallback) {
-      const fb = keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex");
-      if (fb) results.push(fb);
+  // #16125: um passe por gerador em uso (o global e os de `image_generator_by_use`),
+  // sem repetir a mesma dependência.
+  const reported = new Set<string>();
+  const push = (r: LockCheckResult | null): void => {
+    if (r && !reported.has(r.dependency)) {
+      reported.add(r.dependency);
+      results.push(r);
     }
-    return results;
-  }
-
-  const r = keyResult(imageGenerator, true);
-  if (r) results.push(r);
-  // #15090: o fallback do gerador ativo fica VISÍVEL no preflight, sem
-  // bloquear: login do Codex expirado aparecia só quando o Gemini caísse no
-  // meio da Etapa 1/3 e o fallback falhasse junto.
-  if (imageFallback === "codex") {
-    const codex = checkCodexLogin();
-    results.push({
-      ...codex,
-      dependency: `Codex CLI (login ChatGPT — fallback do ${imageGenerator}, Stages 1, 3)`,
-      blocks_stages: [],
-    });
-  } else if (imageFallback) {
-    const fb = keyResult(imageFallback, false, ` — fallback do ${imageGenerator}`);
-    if (fb) results.push(fb);
-  }
+  };
+  const checkOne = (generator: string, fallback: string | undefined): void => {
+    if (generator === "codex") {
+      const codex = checkCodexLogin();
+      push(codex);
+      if (codexFallback) push(keyResult(codexFallback, codex.state !== "ok", " — fallback do Codex"));
+      return;
+    }
+    push(keyResult(generator, true));
+    // #15090: o fallback do gerador ativo fica VISÍVEL no preflight, sem
+    // bloquear: login do Codex expirado aparecia só quando o Gemini caísse no
+    // meio da Etapa 1/3 e o fallback falhasse junto.
+    if (fallback === "codex") {
+      const codex = checkCodexLogin();
+      push({
+        ...codex,
+        dependency: `Codex CLI (login ChatGPT — fallback do ${generator}, Stages 1, 3)`,
+        blocks_stages: [],
+      });
+    } else if (fallback) {
+      push(keyResult(fallback, false, ` — fallback do ${generator}`));
+    }
+  };
+  checkOne(imageGenerator, imageFallback);
+  for (const extra of extraGenerators) checkOne(extra.generator, extra.fallback);
   return results;
 }
 
