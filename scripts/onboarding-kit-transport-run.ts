@@ -428,6 +428,29 @@ export function persistKitEmail3Decisions(
   return n;
 }
 
+/** #16132: persiste só os campos confirmados pelo refresh, antes dos lotes.
+ * Relê sob o mesmo lock das demais escritas para preservar envios/decisões
+ * concorrentes. Consultas falhas não entram neste mapa; dry-run não chama. */
+export function persistKitRefreshes(
+  storePath: string,
+  freshById: ReadonlyMap<string, { status?: string; resolvedKitId?: number }>,
+): void {
+  if (freshById.size === 0) return;
+  withFileLock(`${storePath}.lock`, () => {
+    const { store: freshStore, corrupted } = readStore(storePath);
+    if (corrupted) {
+      throw new Error(`[onboarding-kit-transport] store em "${storePath}" está CORROMPIDO — recusando gravar refreshes do Kit.`);
+    }
+    for (const [id, fresh] of freshById) {
+      const entry = freshStore.entries[id];
+      if (!entry) continue;
+      entry.status_detectado = fresh.status ?? entry.status_detectado;
+      if (typeof fresh.resolvedKitId === "number") entry.kit_subscriber_id = fresh.resolvedKitId;
+    }
+    writeStore(freshStore, storePath);
+  }, 30_000);
+}
+
 /**
  * #9060 item 1: backfill LOCAL (sem rede) das entries de lotes JÁ TERMINAIS
  * (`completed`/`cancelled`) — o `--reconcile` pula esses lotes na releitura
@@ -1666,6 +1689,7 @@ async function runNormalPlan(ctx: NormalPlanCtx, counters: SendRunCounters): Pro
   );
   const refreshFailedThisRun = refreshed.failed;
   counters.refresh_failed += refreshed.transportFailed;
+  if (args.send) persistKitRefreshes(storePath, refreshed.fresh);
   for (const e of candidates) {
     const fresh = refreshed.fresh.get(e.subscription_id);
     if (fresh) {
