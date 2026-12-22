@@ -72,13 +72,33 @@ export async function fetchAdministeredOrgUrns(fetchFn: FetchFn, accessToken: st
 }
 
 /**
+ * Aviso ANTES do consentimento (#16250): sem `--org` e sem URN configurado, uma
+ * conta com 2+ páginas só descobriria a falta da flag depois de consentir, e o
+ * token recém-emitido se perderia. `null` = nada a avisar.
+ */
+export function preConsentOrgWarning(explicit: string | undefined, configured: string | undefined): string | null {
+  if (explicit || (configured && isOrganizationUrn(configured))) return null;
+  return (
+    `⚠ Sem --org e sem ${LINKEDIN_PAGE_ENV.authorUrn} configurado: se a conta administra mais de uma página, ` +
+    "interrompa agora (Ctrl+C) e rode de novo com --org urn:li:organization:{id}."
+  );
+}
+
+/**
  * Escolhe a URN da página. `administered = null` = a consulta de
  * organizationAcls falhou: só segue com `--org` explícito (o token já foi
  * emitido, e perder o consentimento por causa da descoberta seria pior).
- * Com a lista em mãos, `--org` precisa estar nela; sem `--org`, só decide
- * sozinho se o usuário administra exatamente uma página.
+ * Com a lista em mãos, `--org` precisa estar nela; sem `--org`, usa o
+ * `configured` (o `LINKEDIN_AUTHOR_URN` atual, #16250) se ele estiver na lista
+ * — `fromConfig` marca esse caso —, e senão só decide sozinho se o usuário
+ * administra exatamente uma página. Com a consulta falha, o configurado não
+ * vale: não há como conferir.
  */
-export function pickOrgUrn(administered: string[] | null, explicit: string | undefined): { ok: true; urn: string } | { ok: false; reason: string } {
+export function pickOrgUrn(
+  administered: string[] | null,
+  explicit: string | undefined,
+  configured?: string,
+): { ok: true; urn: string; fromConfig?: true } | { ok: false; reason: string } {
   if (explicit) {
     if (!isOrganizationUrn(explicit)) return { ok: false, reason: `--org inválido: "${explicit}" (esperado urn:li:organization:{id})` };
     if (administered === null) return { ok: true, urn: explicit };
@@ -88,6 +108,7 @@ export function pickOrgUrn(administered: string[] | null, explicit: string | und
     return { ok: true, urn: explicit };
   }
   if (administered === null) return { ok: false, reason: "a consulta de organizationAcls falhou e não há --org — rode de novo com --org urn:li:organization:{id}" };
+  if (configured && administered.includes(configured)) return { ok: true, urn: configured, fromConfig: true };
   if (administered.length === 1) return { ok: true, urn: administered[0] };
   if (administered.length === 0) {
     return { ok: false, reason: "a conta que autorizou não administra nenhuma página (entre como admin da diar.ia.br)" };
