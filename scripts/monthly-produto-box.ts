@@ -55,7 +55,9 @@ import {
   resolveProdutoBoxUtmSource,
   type ProdutoBoxInsertAction,
 } from "./lib/mensal/monthly-produto-box.ts";
+import { htmlSegundoBoxSlot, normalizeKnownUrl } from "./lib/mensal/monthly-render.ts"; // #16290
 import {
+  boxHasLink,
   extractSegundoBox,
   parseSegundoBox,
   putSegundoBox,
@@ -540,14 +542,17 @@ export function refreshStaleProdutoBox(cycle: string, onIsoDate: string, deps: R
   }
 }
 
-/** #16290: lê o snippet do segundo box; `null` = ausente, inválido ou vencido em `onIsoDate`. */
-function loadSegundoBox(name: string | null, cfg: SegundoBoxConfig, snippetsRoot: string, onIsoDate: string): SegundoBox | null {
-  if (!name) return null;
+type SegundoBoxLoad = { box: SegundoBox } | { box: null; reason: string; expired: boolean };
+
+/** #16290: lê o snippet do segundo box; sem box, diz por que o snippet não serve em `onIsoDate`. */
+function loadSegundoBox(name: string, cfg: SegundoBoxConfig, snippetsRoot: string, onIsoDate: string): SegundoBoxLoad {
+  const no = (reason: string, expired = false): SegundoBoxLoad => ({ box: null, reason, expired });
   try {
     const box = parseSegundoBox(readFileSync(join(snippetsRoot, name), "utf8"), name, cfg);
-    return box && !(box.expires && box.expires < onIsoDate) ? box : null;
-  } catch {
-    return null;
+    if (!box) return no("sem link utilizável");
+    return box.expires && box.expires < onIsoDate ? no(`venceu em ${box.expires}`, true) : { box };
+  } catch (e) {
+    return no((e as NodeJS.ErrnoException).code === "ENOENT" ? "arquivo ausente" : (e as Error).message);
   }
 }
 
@@ -584,7 +589,9 @@ export function runSegundoBox(o: {
   const today = o.todayIso ?? todayIsoBrt();
   const sendDate = computeMonthlySendAt(o.cycle, schedule).iso.slice(0, 10);
   const on = sendDate > today ? sendDate : today;
-  const box = loadSegundoBox(cfg.snippet, cfg, o.snippetsRoot, on) ?? loadSegundoBox(cfg.fallback, cfg, o.snippetsRoot, on);
+  const main = loadSegundoBox(cfg.snippet, cfg, o.snippetsRoot, on);
+  if (!main.box) log(`[segundo-box] aviso: ${cfg.snippet} não serve em ${on} (${main.reason})`);
+  const box = main.box ?? (cfg.fallback ? loadSegundoBox(cfg.fallback, cfg, o.snippetsRoot, on).box : null);
   if (!box) {
     log(`[segundo-box] aviso: nem ${cfg.snippet} nem o fallback ${cfg.fallback ?? "(sem)"} servem em ${on}; nada inserido`);
     return;
@@ -597,7 +604,7 @@ export function runSegundoBox(o: {
     log("[segundo-box] draft sem USE MELHOR e RADAR em ordem; nada inserido");
     return;
   }
-  if (current !== null && !current.includes(box.link)) {
+  if (current !== null && !boxHasLink(current, box.link)) {
     log("[segundo-box] box entre USE MELHOR e RADAR mantido (não é o do snippet)");
     return;
   }
@@ -623,6 +630,12 @@ const SEGUNDO_BOX_HINTS: Record<string, string> = {
  * o link registrado: box trocado à mão pelo editor fica como está. Nunca lança.
  */
 export function refreshStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps): RefreshProdutoBoxResult {
+  let warning: string | null = null; // snippet configurado que não serve
+  const result = swapStaleSegundoBox(cycle, onIsoDate, deps, (w) => (warning = w));
+  return warning ? { ...result, message: [warning, result.message].filter(Boolean).join(" ") } : result;
+}
+
+function swapStaleSegundoBox(cycle: string, onIsoDate: string, deps: RefreshProdutoBoxDeps, warn: (w: string) => void): RefreshProdutoBoxResult {
   const fresh: RefreshProdutoBoxResult = { status: "fresh", message: null };
   const dir = deps.monthlyDir ?? join(deps.rootDir, "data", "monthly", cycle);
   const recordPath = join(dir, "_internal", SEGUNDO_BOX_RECORD);
@@ -635,23 +648,30 @@ export function refreshStaleSegundoBox(cycle: string, onIsoDate: string, deps: R
     const cfg = resolveSegundoBoxConfig(config);
     const snippetsRoot = deps.snippetsRoot ?? join(deps.rootDir, "data", "snippets");
     const expired = !!rec.expires && rec.expires < onIsoDate;
-    const configured = loadSegundoBox(cfg.snippet, cfg, snippetsRoot, onIsoDate);
+    const load = cfg.snippet ? loadSegundoBox(cfg.snippet, cfg, snippetsRoot, onIsoDate) : null;
+    // Vencido é o estado normal depois da troca pelo fallback: não repete aviso a cada envio.
+    if (load && !load.box && !load.expired) {
+      warn(`ATENCAO: ${SEGUNDO_BOX_CONFIG_KEY}.snippet ${cfg.snippet} da mensal ${cycle} não serve (${load.reason}).`);
+    }
+    const configured = load?.box ?? null;
     const replaced = !!configured && configured.name !== rec.snippet;
     if (!expired && !replaced) return fresh;
     const why = expired ? `venceu em ${rec.expires}` : `o config aponta ${configured!.name}`;
-    const wanted = configured ?? loadSegundoBox(cfg.fallback, cfg, snippetsRoot, onIsoDate);
+    const wanted = configured ?? (cfg.fallback ? loadSegundoBox(cfg.fallback, cfg, snippetsRoot, onIsoDate).box : null);
     const stale = `segundo box da mensal ${cycle} (${rec.snippet}): ${why}`;
     const draftPath = join(dir, "draft.md");
     const htmlPath = join(dir, "_internal", PREVIEW_HTML_FILE);
     const draft = readFileSync(draftPath, "utf8");
     const current = extractSegundoBox(draft) ?? "";
-    const inDraft = current.includes(rec.link);
-    const inHtml = existsSync(htmlPath) && readFileSync(htmlPath, "utf8").includes(rec.link);
+    const inDraft = boxHasLink(current, rec.link);
+    // O render pode reescrever o link (`normalizeKnownUrl`); só conta o que está no box, não no resto do HTML.
+    const slot = existsSync(htmlPath) ? htmlSegundoBoxSlot(readFileSync(htmlPath, "utf8")) : "";
+    const inHtml = boxHasLink(slot, rec.link) || boxHasLink(slot, normalizeKnownUrl(rec.link).split(/[?#]/)[0]);
     if (!inDraft && !inHtml) return fresh; // já saiu (troca à mão)
     if (!wanted || wanted.name === rec.snippet) {
       return { status: "no-current", message: `ATENCAO: ${stale} e nao ha substituto vigente em ${SEGUNDO_BOX_CONFIG_KEY}; trocar a mao antes do proximo envio.` };
     }
-    if (!inDraft && !current.includes(wanted.link)) {
+    if (!inDraft && !boxHasLink(current, wanted.link)) {
       return { status: "no-current", message: `ATENCAO: ${stale}; o HTML ainda o leva, mas o box do draft e outro (edicao a mao): nada trocado. Re-renderizar com monthly-preview-cloudflare.ts --cycle ${cycle}.` };
     }
     const files = trackFiles([

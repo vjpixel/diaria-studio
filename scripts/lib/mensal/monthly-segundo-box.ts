@@ -52,6 +52,14 @@ export function firstBoxLink(body: string): string | null {
   return body.match(/\]\((https?:\/\/[^)\s?#]+)/)?.[1] ?? null;
 }
 
+/**
+ * `true` se `text` (markdown ou HTML) tem um link igual a `link`, comparando a
+ * URL inteira sem query/hash: `.../aula-2` não é `.../aula`.
+ */
+export function boxHasLink(text: string, link: string): boolean {
+  return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).some((u) => u.split(/[?#]/)[0].replace(/[.,;:!*]+$/, "") === link);
+}
+
 /** Lê um snippet como box; `null` = sem link utilizável. Lança em label de outro tipo. */
 export function parseSegundoBox(raw: string, name: string, cfg: SegundoBoxConfig): SegundoBox | null {
   const p = parseProdutoBoxSnippet(raw);

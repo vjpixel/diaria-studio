@@ -517,6 +517,19 @@ export function htmlHasKicker(html: string, label: string): boolean {
 }
 
 /**
+ * Pure (#16290): trecho do HTML com o box "Divulgação" entre os kickers
+ * "Use Melhor" e "Radar"; `""` = sem box ali. HTML sem os dois kickers volta
+ * inteiro (formato desconhecido: não dá para recortar).
+ */
+export function htmlSegundoBoxSlot(html: string): string {
+  const useMelhor = html.indexOf(kickerLabelTail("Use Melhor"));
+  const radar = html.indexOf(kickerLabelTail("Radar"), useMelhor);
+  if (useMelhor < 0 || radar < 0) return html;
+  const box = html.lastIndexOf(kickerLabelTail("Divulgação"), radar);
+  return box > useMelhor ? html.slice(box, radar) : "";
+}
+
+/**
  * Renders blank-line-separated blocks. Cada bloco é renderizado como `<p>`
  * por padrão, ou como `<ul>` / `<ol>` se todas as linhas forem itens de lista.
  *

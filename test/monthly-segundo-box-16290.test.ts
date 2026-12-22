@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { refreshStaleSegundoBox, runSegundoBox } from "../scripts/monthly-produto-box.ts";
 import { extractSegundoBox } from "../scripts/lib/mensal/monthly-segundo-box.ts";
+import { renderKicker } from "../scripts/lib/mensal/monthly-render.ts";
 import { cycleCirculationWindow, findBoxDatesInCirculation } from "../scripts/lint-monthly-draft.ts";
 
 const CONFIG = {
@@ -38,8 +39,11 @@ function setup() {
   };
   const refresh = (date: string, ok = true) =>
     refreshStaleSegundoBox("2611-12", date, { rootDir: root, config: CONFIG, renderPreview: render(ok) });
-  return { dir, html, draft, insert, refresh };
+  return { dir, snippets, html, draft, insert, refresh };
 }
+
+const slotDraft = (link: string) =>
+  DRAFT.replace("**RADAR**", `**DIVULGAÇÃO**\n\nMeu texto. [aqui](${link})\n\n---\n\n**RADAR**`);
 
 describe("#16290 segundo box da mensal", () => {
   it("vencido no draft é trocado pelo fallback antes do envio", () => {
@@ -77,6 +81,67 @@ describe("#16290 segundo box da mensal", () => {
   });
 });
 
+describe("#16290 segundo box: link comparado por inteiro", () => {
+  it("box do editor com .../aula-2 não casa com o registro de .../aula", () => {
+    const s = setup();
+    s.insert();
+    const mine = slotDraft("https://example.com/aula-2?utm_source=clarice");
+    writeFileSync(join(s.dir, "draft.md"), mine);
+    writeFileSync(s.html, mine);
+    assert.equal(s.refresh("2026-12-16").status, "fresh");
+    assert.equal(s.draft(), mine);
+  });
+
+  it("box à mão com .../aula-2 no slot não é tomado pelo snippet na inserção", () => {
+    const s = setup();
+    writeFileSync(join(s.dir, "draft.md"), slotDraft("https://example.com/aula-2"));
+    const lines: string[] = [];
+    runSegundoBox({ cycle: "2611-12", monthlyDir: s.dir, config: CONFIG, snippetsRoot: s.snippets, dryRun: false, todayIso: "2026-12-01", log: (m) => lines.push(m) });
+    assert.match(lines.join("\n"), /mantido/);
+  });
+
+  it("mesmo link fora do box no HTML (rodapé) não conta", () => {
+    const s = setup();
+    s.insert();
+    writeFileSync(join(s.dir, "draft.md"), slotDraft("https://example.com/outro"));
+    const box = (href: string) => `${renderKicker("Divulgação")}<a href="${href}">x</a>`;
+    writeFileSync(
+      s.html,
+      renderKicker("Use Melhor") + box("https://example.com/outro") + renderKicker("Radar") + '<a href="https://example.com/aula">rodapé</a>',
+    );
+    assert.deepEqual(s.refresh("2026-12-16"), { status: "fresh", message: null });
+    // no box do HTML, o link antigo segue contando
+    writeFileSync(s.html, renderKicker("Use Melhor") + box("https://example.com/aula?utm_source=clarice") + renderKicker("Radar"));
+    assert.equal(s.refresh("2026-12-16").status, "no-current");
+  });
+});
+
+describe("#16290 segundo box: snippet configurado que não serve é avisado", () => {
+  const cases: [string, string | null, RegExp][] = [
+    ["ausente", null, /arquivo ausente/],
+    ["sem link", "Aula\n\nSem link.\n", /sem link/],
+    ["label de outro tipo", "**RADAR**\n\n[x](https://example.com/aula)\n", /label/],
+  ];
+  for (const [name, content, reason] of cases) {
+    it(`${name}: avisa na inserção e no refresh, e o fallback segue`, () => {
+      const s = setup();
+      s.insert(); // registro de evento.md
+      const config = { monthly_segundo_box: { ...CONFIG.monthly_segundo_box, snippet: "ruim.md" } };
+      if (content !== null) writeFileSync(join(s.snippets, "ruim.md"), content);
+
+      const lines: string[] = [];
+      runSegundoBox({ cycle: "2611-12", monthlyDir: s.dir, config, snippetsRoot: s.snippets, dryRun: true, todayIso: "2026-12-01", log: (m) => lines.push(m) });
+      const warning = lines.find((l) => l.includes("aviso: ruim.md"));
+      assert.match(warning ?? "", reason);
+
+      const r = refreshStaleSegundoBox("2611-12", "2026-12-10", { rootDir: join(s.dir, "../../.."), config });
+      assert.equal(r.status, "fresh", "o envio segue como antes");
+      assert.match(r.message ?? "", /ruim\.md.*não serve/);
+      assert.match(r.message ?? "", reason);
+    });
+  }
+});
+
 describe("#16290 lint: data em box dentro da circulação", () => {
   const window = cycleCirculationWindow("2611-12", undefined);
   const box = (texto: string) => `**DIVULGAÇÃO**\n\n${texto}\n`;
@@ -84,6 +149,12 @@ describe("#16290 lint: data em box dentro da circulação", () => {
   it("janela do 2611-12 vai de dezembro até o envio seguinte", () => {
     assert.equal(window.from, "2026-12-01");
     assert.match(window.to, /^2027-01-0\d$/);
+  });
+
+  it("acusa ano de 2 dígitos da janela e ignora o de fora", () => {
+    assert.equal(findBoxDatesInCirculation(box("Dia 15/12/26."), window).length, 1);
+    assert.equal(findBoxDatesInCirculation(box("Dia 15/12/25."), window).length, 0);
+    assert.equal(findBoxDatesInCirculation(box("Passos 1/2/3/4 e 15/12/202."), window).length, 0);
   });
 
   it("acusa dd/mm e por extenso; ignora fora da janela, fora de box e URL", () => {

@@ -378,7 +378,7 @@ export function checkImageRenderProbe(draft: string, yymm: string): ImageRenderP
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const BOX_LABEL_RE = /^(CLARICE\s+—\s+)?(DIVULGA[ÇC][ÃA]O|CADASTRO|LIVROS?)\b/i;
 const BOX_DATE_RE = new RegExp(
-  `(?<![\\d/])(\\d{1,2})(?:/(\\d{1,2})(?:/(\\d{4}))?(?![\\d/])|[ºo]? de (${MESES.join("|")})(?: de (\\d{4}))?)`,
+  `(?<![\\d/])(\\d{1,2})(?:/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/])|[ºo]? de (${MESES.join("|")})(?: de (\\d{4}))?)`,
   "gi",
 );
 
@@ -409,7 +409,7 @@ export function findBoxDatesInCirculation(draft: string, window: { from: string;
       if (day < 1 || day > 31 || month < 1 || month > 12) continue;
       const rest = `-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const explicit = m[3] ?? m[5];
-      const years = explicit ? [explicit] : [window.from.slice(0, 4), window.to.slice(0, 4)];
+      const years = explicit ? [explicit.length === 2 ? `20${explicit}` : explicit] : [window.from.slice(0, 4), window.to.slice(0, 4)];
       if (years.some((y) => `${y}${rest}` >= window.from && `${y}${rest}` < window.to)) out.push(`${label}: "${m[0]}"`);
     }
   }
