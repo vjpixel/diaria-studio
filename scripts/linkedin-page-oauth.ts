@@ -18,8 +18,10 @@
  * Redirect URL a cadastrar no app (aba Auth → "Authorized redirect URLs"):
  *   http://localhost:8767/linkedin/page-callback
  *
- * O Worker `linkedin-cron` não lê o Doppler: depois deste script, subir as
- * duas primeiras com `wrangler secret put` (ver #8816).
+ * O Worker `linkedin-cron` não lê o Doppler: o script também sobe o token e o
+ * URN com `wrangler secret put` e confere com `wrangler secret list` (#8816,
+ * #16112). Sem refresh programático: a doc do LinkedIn reserva `refresh_token`
+ * a parceiros MDP aprovados. `--skip-worker` pula esse passo.
  *
  * Uso:  npx tsx scripts/linkedin-page-oauth.ts [--org urn:li:organization:{id}]
  */
@@ -33,6 +35,7 @@ import { runCli } from "./lib/cli-exit.ts";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
 import { defaultDopplerSet, persistSecrets } from "./lib/secret-persist.ts";
+import { makeWorkerSecretList, makeWorkerSecretPut, makeWranglerRun, persistWorkerSecrets, type WorkerSecretList, type WorkerSecretPut } from "./lib/linkedin-page-worker-secrets.ts";
 import { waitForCode } from "./lib/oauth-local-redirect.ts";
 import { buildAuthorizeUrl, computeExpiresAt, defaultLinkedInApiVersion, exchangeCodeForToken } from "./lib/linkedin-personal.ts";
 import {
@@ -49,6 +52,56 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CONSENT_TIMEOUT_MS = 5 * 60 * 1000;
+
+export type PageTokenSecrets = Record<string, string>;
+
+/** Persistência dupla (#16112): Doppler+.env e Worker, independentes. 0 ok, 2 Doppler, 3 Worker, 4 os dois. */
+export function persistEverywhere(a: {
+  secrets: PageTokenSecrets;
+  dopplerSet: Parameters<typeof persistSecrets>[0]["dopplerSet"];
+  envPath: string;
+  readEnv: (p: string) => string | null;
+  writeEnv: (p: string, c: string) => void;
+  workerPut: WorkerSecretPut;
+  workerList: WorkerSecretList;
+  skipWorker?: boolean;
+  log?: (m: string) => void;
+  err?: (m: string) => void;
+}): number {
+  const log = a.log ?? console.log;
+  const err = a.err ?? console.error;
+  const r = persistSecrets({ secrets: a.secrets, dopplerSet: a.dopplerSet, envPath: a.envPath, readEnv: a.readEnv, writeEnv: a.writeEnv });
+  log("✔ .env local atualizado (token, URN e expiração).");
+  let code = 0;
+  if (r.dopplerFailed.length > 0) {
+    err(
+      `✖ Doppler NÃO recebeu: ${r.dopplerFailed.join(", ")} (cwd ${process.cwd()}).\n` +
+        `  Doppler disse: ${r.dopplerErrors.join(" | ") || "sem stderr"}\n` +
+        "  Corrija (`doppler login`/`doppler configure`) e rode este script de novo. Até lá o próximo `npm run sync-env` desta máquina aborta (#5155).",
+    );
+    code = 2;
+  } else log(`✔ Doppler: ${r.doppler.join(", ")}.`);
+  if (a.skipWorker) {
+    log("⚠ --skip-worker: Worker linkedin-cron NÃO atualizado; a publicação da página segue com o token velho.");
+    return code;
+  }
+  const w = persistWorkerSecrets({ secrets: a.secrets, put: a.workerPut, list: a.workerList });
+  if (w.ok) log(`✔ Worker linkedin-cron: ${w.put.join(", ")} gravados e conferidos (wrangler secret list).`);
+  else {
+    const causas = [
+      w.failed.length ? `falhou o put de ${w.failed.join(", ")}` : "",
+      w.verifyError ? `conferência falhou: ${w.verifyError}` : "",
+      w.missing.length ? `ausentes na lista do Worker: ${w.missing.join(", ")}` : "",
+    ].filter(Boolean);
+    err(
+      `✖ Worker linkedin-cron NÃO está em dia: ${causas.join("; ")}.\n` +
+        `  Wrangler disse: ${w.errors.join(" | ") || "sem stderr"}\n` +
+        "  Corrija (`wrangler login`/CLOUDFLARE_API_TOKEN) e rode este script de novo, ou `cd workers/linkedin-cron && npx wrangler secret put LINKEDIN_ACCESS_TOKEN` e `LINKEDIN_AUTHOR_URN`.",
+    );
+    code = code === 0 ? 3 : 4;
+  }
+  return code;
+}
 
 async function main(): Promise<number> {
   loadProjectEnv(ROOT);
@@ -68,6 +121,7 @@ async function main(): Promise<number> {
     console.error(`✖ --org precisa de um valor urn:li:organization:{id} (veio "${orgArg}").`);
     return 1;
   }
+  const wrangler = makeWranglerRun(ROOT);
   const opts = { redirectUri: LINKEDIN_PAGE_REDIRECT_URI, scopes: LINKEDIN_PAGE_SCOPES };
   const state = randomBytes(16).toString("hex");
   const code = await waitForCode({
@@ -100,7 +154,8 @@ async function main(): Promise<number> {
   }
   const expiresAt = computeExpiresAt(new Date(), token.expiresInSec).toISOString();
 
-  const r = persistSecrets({
+  console.log(`✔ Token obtido (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
+  return persistEverywhere({
     secrets: {
       [LINKEDIN_PAGE_ENV.accessToken]: token.accessToken,
       [LINKEDIN_PAGE_ENV.authorUrn]: picked.urn,
@@ -110,19 +165,10 @@ async function main(): Promise<number> {
     envPath: resolve(ROOT, ".env"),
     readEnv: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
     writeEnv: (p, c) => writeFileAtomic(p, c),
+    workerPut: makeWorkerSecretPut(wrangler),
+    workerList: makeWorkerSecretList(wrangler),
+    skipWorker: hasFlag(argv, "skip-worker"),
   });
-  console.log(`✔ Token gravado (valor nunca impresso). Página: ${picked.urn}. Escopos: ${token.scope}. Expira em ${expiresAt}.`);
-  console.log("✔ .env local atualizado (token, URN e expiração).");
-  if (r.dopplerFailed.length > 0) {
-    console.error(
-      `✖ Doppler NÃO recebeu: ${r.dopplerFailed.join(", ")} (cwd ${process.cwd()}).\n` +
-        `  Doppler disse: ${r.dopplerErrors.join(" | ") || "sem stderr"}\n` +
-        "  Corrija (`doppler login`/`doppler configure`) e rode este script de novo. Até lá o próximo `npm run sync-env` desta máquina aborta (#5155).",
-    );
-    return 2;
-  }
-  console.log(`✔ Doppler: ${r.doppler.join(", ")}. Próximo passo: wrangler secret put no Worker linkedin-cron (#8816).`);
-  return 0;
 }
 
 if (isMainModule(import.meta.url)) {
