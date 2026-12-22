@@ -161,36 +161,75 @@ export const FEED_TEXT_DIFF_MAX_HUNKS = 12;
 
 type DiffOp = { op: "=" | "-" | "+"; a?: string; b?: string };
 
+/** #16101: token que representa uma URL no texto limpo (a URL em si não é comparada, só a contagem). */
+export const FEED_URL_TOKEN = "[link]";
+
+const HASHTAG_WORD = "[\\p{L}\\p{N}_]+";
+
 /**
- * #16094: ruído de renderização que não é divergência de texto. SUPOSIÇÃO (sem captura real do DOM do
- * LinkedIn à mão, só o que a issue lista): o `innerText` do post publicado pode (a) trazer "…ver mais" /
- * "…see more" no fim, (b) reescrever hashtag como "hashtag#IA" ou "#IA", (c) encurtar URL, (d) trocar
- * aspas/espaço (nbsp) e (e) mostrar o nome da menção sem "@". Tudo isso sai dos DOIS lados antes do diff;
- * espaço e quebra de linha já somem no `split(/\s+/)`. Marcador de lista ("- ") e pontuação NÃO são ruído.
+ * #16101 item 3: "#" sozinho no fim da linha só junta com a palavra da linha seguinte quando é o "#" de uma
+ * hashtag quebrada ("#\nIA"): o "#" abre a linha, vem depois de "hashtag" ou logo depois de outra hashtag.
+ * "#" depois de palavra comum ("Fim do texto #\nPróximo") é "#" solto: some sozinho e a palavra seguinte fica.
+ * Ambiguidade aceita: "texto #\nIA" (hashtag quebrada depois de palavra comum) cai no segundo caso.
  */
-export function cleanFeedDiffText(s: string, name?: string): string {
+function hashtagJoinsNextLine(whole: string, offset: number, matched: string, prevHashEnd: number): boolean {
+  if (/^hashtag/i.test(matched)) return true;
+  const line = whole.slice(0, offset).split(/\r?\n/).pop() ?? "";
+  if (line.trim() === "") return true;
+  // logo depois de outra hashtag (só espaço/quebra entre as duas), mesmo que o "#" dela tenha ficado na linha de cima
+  return prevHashEnd >= 0 && /^\s*$/.test(whole.slice(prevHashEnd, offset));
+}
+
+/**
+ * #16101: UMA normalização, aplicada igual aos dois lados do diff (e ao comprimento do "texto completo").
+ * Hashtag vira o token `#palavra` ("hashtag#IA", "#\nIA" e "#IA" são o mesmo token) e entra na comparação;
+ * URL (http(s), www, lnkd.in) vira `[link]`: a contagem é comparada (link a mais ou a menos é divergência),
+ * o endereço não, porque o LinkedIn encurta links (lnkd.in) e o endereço publicado não bate com o revisado.
+ * A hashtag e a URL param em "…" e "..." (rótulo de expandir colado).
+ */
+function normalizeFeedRendering(s: string, name?: string): string {
+  let prevHashEnd = -1;
   let t = s
     .replace(/[\u00a0\u202f]/g, " ")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
-    // #16099 item 4: "#" separado do texto da hashtag por quebra de linha ("#\nIA") também é hashtag.
-    .replace(/(?:\bhashtag\s*)?#(?:[ \t]*\r?\n\s*)?\S+/gi, " ")
-    .replace(/\b(?:https?:\/\/|www\.|lnkd\.in\/)\S+/gi, " ");
+    .replace(/\b(?:https?:\/\/|www\.|lnkd\.in\/)(?:(?!\.{3})[^\s\u2026])+/gi, ` ${FEED_URL_TOKEN} `)
+    .replace(
+      new RegExp(`(?:\\bhashtag\\s*)?#(?:(${HASHTAG_WORD})|[ \\t]*\\r?\\n\\s*(${HASHTAG_WORD}))?`, "giu"),
+      (m: string, same: string | undefined, next: string | undefined, offset: number, whole: string) => {
+        const end = offset + m.length;
+        if (same || (next && hashtagJoinsNextLine(whole, offset, m, prevHashEnd))) {
+          prevHashEnd = end;
+          return ` #${same ?? next} `;
+        }
+        return next ? `\n${next}` : " ";
+      },
+    );
   if (name) t = t.split(new RegExp(escapeRe(name), "gi")).join(" ");
   return stripExpandLabel(t);
 }
 
+/** Pure: o texto limpo do ruído de renderização (ver `normalizeFeedRendering`), com hashtag e URL como tokens. */
+export function cleanFeedDiffText(s: string, name?: string): string {
+  return normalizeFeedRendering(s, name);
+}
+
 /**
- * #16099 item 2: rótulo do botão de expandir/recolher, SÓ no fim do texto inteiro (depois de hashtag/URL
- * removidas). Com reticências, "…mais"/"...mais"/"…more"/"...more"/"…ver mais"/"…see more"; sem elas, só a
- * frase inteira do botão ("ver mais", "ver menos", "see more", "see less"), como token separado. A palavra
- * "mais" solta no fim de uma frase do editor ("quero ver o que mais?" / "falta mais") nunca é apagada.
+ * Rótulo do botão de expandir/recolher, SÓ no fim do texto inteiro. Com reticências, "…mais"/"...mais"/
+ * "…more"/"...more"/"…ver mais"/"…see more" (pode ficar colado na última hashtag, e ainda com hashtags/links
+ * depois dele, que ficam); sem elas, só a frase inteira do botão ("ver mais", "ver menos", "see more",
+ * "see less"), como token separado. A palavra "mais" solta no fim de uma frase do editor nunca é apagada.
  * SUPOSIÇÃO declarada: o formato real do DOM do LinkedIn não foi capturado; a lista é a da issue.
  */
 function stripExpandLabel(t: string): string {
   const end = t.replace(/\s+$/, "");
-  const re = /(?:(?:…|\.{3})[ \t]*(?:ver mais|ver menos|see more|see less|mais|more)|(?:^|\s)(?:ver mais|ver menos|see more|see less))$/i;
-  return end.replace(re, "");
+  const withEllipsis = new RegExp(
+    `(?:…|\\.{3})[ \\t]*(?:ver mais|ver menos|see more|see less|mais|more)((?:\\s*(?:#${HASHTAG_WORD}|\\[link\\]))*)$`,
+    "iu",
+  );
+  const bare = /(?:^|\s)(?:ver mais|ver menos|see more|see less)$/i;
+  if (withEllipsis.test(end)) return end.replace(withEllipsis, " $1");
+  return end.replace(bare, "");
 }
 
 const diffTokens = (s: string, name?: string): string[] => cleanFeedDiffText(s, name).replace(/@/g, "").split(/\s+/).filter(Boolean);
@@ -462,7 +501,7 @@ export const PUBLISHED_POST_FALLBACK_TOKEN_SHARE = 0.6;
 
 /** Pure (#16094): palavras únicas, normalizadas, do texto revisado (limpo do ruído do diff; só as com 3+ letras) para o fallback do snippet. */
 export function sourceTokens(sourceText: string): string[] {
-  const n = normalizeFeedText(cleanFeedDiffText(sourceText)).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const n = normalizeFeedText(cleanFeedDiffText(sourceText).replace(/#[\p{L}\p{N}_]+/gu, " ").split(FEED_URL_TOKEN).join(" ")).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   return [...new Set(n.split(" ").filter((t) => t.length >= 3))];
 }
 
