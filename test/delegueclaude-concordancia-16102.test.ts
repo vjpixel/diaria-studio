@@ -16,6 +16,8 @@ it("'tarefa' no que se repete toda semana, com a concordância certa (#16302)", 
   assert.equal(html.match(/a tarefa que você repete toda semana\. Você sai com ela funcionando no Claude, pedida em uma linha\./g)?.length, 2);
   for (const trecho of [
     "a tarefa que mais toma o seu tempo",
+    "No fim da turma, ela está funcionando",
+    "a tarefa que você quer tirar da sua frente",
     "repetir a mesma tarefa para cada pessoa",
     "a tarefa sai no mesmo padrão sempre",
     "Para quem repete a mesma tarefa",

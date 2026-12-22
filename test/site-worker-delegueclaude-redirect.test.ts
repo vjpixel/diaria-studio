@@ -126,8 +126,8 @@ describe("/evento/delegueclaude redireciona para a página da turma depois da au
     assert.ok(sitemap.includes("<loc>https://diar.ia.br/produto/delegueclaude</loc>"));
   });
 
-  it("o quiz leva à página da turma", () => {
+  it("o quiz leva à inscrição até a aula e, depois, à página da turma", () => {
     const quiz = readFileSync(resolve(PUBLIC, "quiz/nivel-ia/index.html"), "utf8");
-    assert.match(quiz, /return "\/produto\/delegueclaude\/\?"/);
+    assert.match(quiz, /aulaAberta\(\) \? "\/evento\/delegueclaude\?" : "\/produto\/delegueclaude\/\?"/);
   });
 });

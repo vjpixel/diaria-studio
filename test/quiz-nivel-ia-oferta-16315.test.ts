@@ -1,32 +1,73 @@
 /**
  * #16315: o resultado do quiz continuou convidando para a aula gratuita de
- * 17/12 depois que ela passou. A oferta tem de citar a mesma turma, no mesmo
- * horário e preço, da página para onde o botão leva.
+ * 17/12 depois que ela passou. Agora a oferta muda pela data: até o fim da aula
+ * de 14/01/2027, convida para ela; depois, para a turma paga. Cada oferta tem de
+ * citar as datas, o horário e o preço da página para onde o botão leva.
  */
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DELEGUE_AULA_FIM } from "../workers/site/src/index.ts";
 
 const ler = (p: string) => readFileSync(new URL(`../workers/site/public/${p}`, import.meta.url), "utf8");
 const quiz = ler("quiz/nivel-ia/index.html");
 const curso = ler("produto/delegueclaude/index.html");
-// Só o que o leitor vê: os comentários do código ficam de fora.
-const resultado = quiz
-  .slice(quiz.indexOf("function resultado()"), quiz.indexOf("registrar(nivel, n, total);"))
-  .replace(/^\s*\/\/.*$/gm, "");
+const inscricao = ler("evento/delegueclaude/index.html");
 
-it("a oferta do quiz não cita a aula gratuita que já aconteceu (#16315)", () => {
-  assert.ok(resultado.length > 500, "trecho da função resultado() não encontrado");
-  assert.doesNotMatch(resultado, /gratuit|grátis|dezembro|\/12\b|inscri|inscrev/i);
+function entre(ini: string, fim: string): string {
+  const i = quiz.indexOf(ini);
+  assert.ok(i >= 0, `trecho não encontrado: ${ini}`);
+  const j = quiz.indexOf(fim, i);
+  assert.ok(j > i, `fim do trecho não encontrado: ${fim}`);
+  return quiz.slice(i, j);
+}
+
+/** Roda a parte da oferta em `resultado()` com o relógio em `agora`, para os três níveis. */
+function ofertas(agora: number): Record<1 | 2 | 3, string> {
+  const links = entre("const NIVEL_NOME", "// De onde a pessoa veio");
+  const cartoes = entre("  const aula = `", "  if (nivel === 1){");
+  const niveis = entre("  if (nivel === 1){", "  registrar(nivel, n, total);");
+  const roda = new Function(
+    "Date", "location", "auto", "sessao", "nivel",
+    `${links}
+     const foco = nivel < 3 ? {t: 1} : null, AREAS_TXT = {1: "pedido"}, ganho = "", LINK_AULA = linkAula(nivel);
+     let titulo, texto, oferta;
+     ${cartoes}
+     ${niveis}
+     return oferta;`,
+  );
+  const Relogio = { now: () => agora, parse: Date.parse };
+  const um = (nivel: number) => roda(Relogio, { search: "?utm_source=meta&utm_content=AD1" }, 0, "abc12345", nivel) as string;
+  return { 1: um(1), 2: um(2), 3: um(3) };
+}
+
+it("o quiz e o Worker encerram a inscrição na mesma hora", () => {
+  const m = quiz.match(/const AULA_FIM = Date\.parse\("([^"]+)"\)/);
+  assert.ok(m);
+  assert.equal(Date.parse(m[1]), DELEGUE_AULA_FIM);
 });
 
-it("datas, horário, preço e garantia do quiz são os da página do curso (#16315)", () => {
+it("até o fim da aula, os três níveis convidam para a aula gratuita da página de inscrição", () => {
+  const pagina = inscricao.match(/Quinta, (\d{2})\/01, às (\d{2}h)/);
+  assert.ok(pagina, "a página de inscrição não traz a data no formato esperado");
+  for (const html of Object.values(ofertas(DELEGUE_AULA_FIM - 1))) {
+    assert.match(html, /href="\/evento\/delegueclaude\?utm_source=meta&amp;/);
+    assert.ok(html.includes(`${pagina[1]} de janeiro, às ${pagina[2]}`), html);
+    assert.match(html, /gratuita/i);
+    assert.doesNotMatch(html, /R\$|dezembro|undefined|\/produto\//);
+  }
+});
+
+it("depois da aula, os três níveis oferecem a turma com as datas e o preço da página do curso", () => {
   const pagina = curso.match(/de (\d{2}) a (\d{2})\/01, das (\d{2}h) às (\d{2}h)/);
   assert.ok(pagina, "a página do curso não traz as datas no formato esperado");
   const [, inicio, fim, das, as] = pagina;
-  const turma = `de ${inicio} a ${fim} de janeiro, das ${das} às ${as}`;
-  assert.equal(resultado.split(turma).length - 1, 2, `o quiz deveria citar "${turma}" no cartão e no nível avançado`);
-  assert.equal(resultado.split("R$ 297, com 30 dias de garantia.").length - 1, 2, "preço no cartão e no nível avançado");
   assert.match(curso, /<p class="preco">R\$ 297 /);
   assert.match(curso, /R\$ 297 ou em até 12x · 30 dias de garantia/);
+  for (const html of Object.values(ofertas(DELEGUE_AULA_FIM))) {
+    assert.match(html, /href="\/produto\/delegueclaude\/\?utm_source=meta&amp;/);
+    assert.ok(html.includes(`de ${inicio} a ${fim} de janeiro, das ${das} às ${as}`), html);
+    assert.ok(html.includes("R$ 297, com 30 dias de garantia."), html);
+    assert.doesNotMatch(html, /gratuit|grátis|dezembro|inscri|inscrev|undefined|\/evento\//i);
+  }
 });
