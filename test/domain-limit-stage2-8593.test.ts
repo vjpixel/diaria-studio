@@ -206,4 +206,45 @@ describe("limite de domínio no Stage 2 — cobertura ampliada (#8593)", () => {
     assert.equal(ev.edition, "260921");
     assert.equal(ev.details.removed.length, 4);
   });
+
+  // #16105: item editor_submitted nunca é cortado pelo domínio.
+  it("#16105: 6 candidatas openai.com, 1 pinada (score baixo): a pinada fica, corta as não pinadas", () => {
+    const pinned = { ...art("https://openai.com/safety-alignment/misalignment-reports/x", 10), flag: "editor_submitted" };
+    const f: ApprovedJson = {
+      highlights: [hl("https://a.com/1", 99), hl("https://b.com/1", 98), hl("https://c.com/1", 97)],
+      runners_up: [],
+      lancamento: [],
+      radar: [
+        art("https://openai.com/a", 90),
+        art("https://openai.com/b", 85),
+        pinned,
+        art("https://openai.com/c", 80),
+        art("https://openai.com/d", 70),
+        art("https://openai.com/e", 60),
+      ],
+      coverage: { editor_submitted: 1, diaria_discovered: 40 },
+    };
+    const { approved, report } = applyStage2Caps(f);
+    const urls = (approved.radar ?? []).map((a) => a.url);
+    assert.ok(urls.includes(pinned.url), "pinada preservada");
+    assert.equal(urls.filter((u) => String(u).includes("openai.com")).length, 2);
+    assert.ok(urls.includes("https://openai.com/a"), "a de maior score ocupa a outra vaga");
+    assert.ok(!report.domain_limit.removed.some((r) => r.url === pinned.url));
+    assert.equal(report.domain_limit.removed.length, 4);
+  });
+
+  it("#16105: só pinados estouram o domínio: mantém todos e avisa", () => {
+    const pin = (u: string) => ({ ...art(u, 50), flag: "editor_submitted" });
+    const f: ApprovedJson = {
+      highlights: [hl("https://a.com/1", 99), hl("https://b.com/1", 98), hl("https://c.com/1", 97)],
+      runners_up: [],
+      lancamento: [],
+      radar: [pin("https://openai.com/1"), pin("https://openai.com/2"), pin("https://openai.com/3"), art("https://openai.com/4", 99)],
+      coverage: { editor_submitted: 3, diaria_discovered: 40 },
+    };
+    const { approved, report } = applyStage2Caps(f);
+    const urls = (approved.radar ?? []).map((a) => a.url);
+    assert.deepEqual(urls.sort(), ["https://openai.com/1", "https://openai.com/2", "https://openai.com/3"]);
+    assert.ok(report.domain_limit.warnings.some((w) => w.includes("openai.com") && w.includes("pinados")));
+  });
 });
