@@ -35,6 +35,7 @@ const NOT_IN_ENV_EXAMPLE: Record<string, string> = {
   NO_COLOR: "terminal",
   NODE_TEST_CONTEXT: "setada pelo runner do node --test",
   CODEX_HOME: "variável do próprio Codex CLI (default ~/.codex)",
+  XDG_CACHE_HOME: "sistema (padrão XDG; default ~/.cache), cache local do access token do Google (#16190)",
   // Harness do Claude Code e hooks deste repo.
   CLAUDE_CODE_EXECPATH: "harness do Claude Code",
   CLAUDE_CODE_SESSION_ID: "harness do Claude Code",

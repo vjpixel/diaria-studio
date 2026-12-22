@@ -54,6 +54,7 @@ import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { loadProjectEnv } from "./lib/env-loader.ts";
 import { writeFileAtomic } from "./lib/atomic-write.ts";
+import { invalidateGoogleTokenCache } from "./lib/google-auth.ts";
 import { isMainModule } from "./lib/cli-args.ts";
 import { runCli } from "./lib/cli-exit.ts";
 
@@ -175,7 +176,7 @@ async function exchangeCode(
   code: string,
   clientId: string,
   clientSecret: string
-): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
+): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope?: string }> {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -330,6 +331,8 @@ async function main(): Promise<number | void> {
     // #1973: idade do refresh, só informativa desde o #10785 (app em produção,
     // o refresh não vence mais em 7 dias).
     refresh_obtained_ms: Date.now(),
+    // #16190: escopos concedidos; entram na impressão digital do cache local.
+    ...(tokens.scope ? { scope: tokens.scope } : {}),
   };
 
   // #6799 (finding do code-reviewer, PR #6809): mesma escrita atômica de
@@ -339,6 +342,10 @@ async function main(): Promise<number | void> {
   // expirado) — o momento em que um refresh concorrente de outro script via
   // Task Scheduler é mais provável, não menos.
   writeFileAtomic(CREDENTIALS_PATH, JSON.stringify(credentials, null, 2) + "\n");
+  // #16190: conta nova = cache local do access token antigo descartado. Esta
+  // escrita completa (com access_token/expiry_ms) segue de propósito: código
+  // velho em outra máquina ainda lê esses campos.
+  invalidateGoogleTokenCache();
   console.log(`\n✅ Tokens salvos em ${CREDENTIALS_PATH}`);
   console.log("\nSetup concluído! Próximos passos:");
   console.log("  • drive-sync.ts e inbox-drain.ts agora funcionam automaticamente.");

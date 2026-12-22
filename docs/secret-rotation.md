@@ -73,6 +73,7 @@ Este doc é o ponto único de consulta quando alguma credencial expira, é revog
      ```
      Abre browser → consent screen → grava `data/.credentials.json` com `access_token` + `refresh_token`.
 - **Onde atualizar:** o arquivo `data/.credentials.json` (gitignored).
+- **Access token fica fora do arquivo (#16190).** O arquivo é sincronizado entre máquinas e só guarda client e refresh token; o access token (1h) vive num cache local por máquina em `~/.cache/diaria/google-access-token.json` (0600; `XDG_CACHE_HOME` respeitado), ignorado se for de outro refresh token/client e apagado pelo `oauth-setup.ts`. Renovar o token não regrava mais o arquivo, então deixa de gerar cópias `.conflictN`. O `oauth-setup.ts` segue gravando `access_token`/`expiry_ms` no arquivo de propósito (código antigo em outra máquina ainda lê esses campos).
 - **Como testar:**
   ```bash
   npx tsx -e 'import("./scripts/google-auth.ts").then(m => m.getAccessToken()).then(t => console.log("ok", t.slice(0,12)))'
