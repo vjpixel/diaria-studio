@@ -28,6 +28,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stripUseMelhorTempo } from "../lint-checks/use-melhor-tempo.ts"; // #14718
+import { ALL_SECTION_NAMES_PATTERN, sectionHeaderRegex } from "../section-naming.ts";
+import { canonicalize } from "../url-utils.ts";
 import {
   POOL_DESCRIPTIONS_APPLIED,
   POOL_SOURCES_DIR,
@@ -63,9 +65,47 @@ export interface PoolDescriptionsInput {
   skipped: Array<{ url: string; title: string; reason: string }>;
 }
 
-/** Linha de item de seção secundária do stitch: `**[título](url)**`. */
+const POOL_HEADER_RE = sectionHeaderRegex(ALL_SECTION_NAMES_PATTERN, { flags: "u" });
+/** Linha que encerra uma seção: separador, header de destaque ou outro header em negrito. */
+const SECTION_END_RE = /^(?:---$|(?:\*\*)?DESTAQUE\s+\d|\*\*(?!\[).*\*\*$)/;
+
+/** Linha com a mesma forma de um item: `**[título](url)**`. @pure */
+function isItemLine(line: string, url: string): boolean {
+  return line.trimStart().startsWith("**[") && line.includes(`](${url})**`);
+}
+
+/**
+ * Linha do item DENTRO de uma seção do pool, ou -1. O título de um destaque tem
+ * a mesma forma `**[título](url)**`: sem a restrição de seção, a descrição do
+ * pool ia parar dentro do bloco DESTAQUE (#16221). @pure
+ */
 function itemLineIndex(lines: string[], url: string): number {
-  return lines.findIndex((l) => l.trimStart().startsWith("**[") && l.includes(`](${url})**`));
+  let inPool = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (POOL_HEADER_RE.test(l)) inPool = true;
+    else if (SECTION_END_RE.test(l)) inPool = false;
+    else if (inPool && isItemLine(l, url)) return i;
+  }
+  return -1;
+}
+
+/**
+ * URLs canônicas dos destaques no `01-approved-capped.json` do momento. O
+ * manifest do download é anterior a uma troca de destaque (#15131), então um
+ * runner-up promovido ainda consta nele como item de pool (#16221).
+ */
+function readHighlightUrls(internalDir: string): Set<string> {
+  const path = join(internalDir, "01-approved-capped.json");
+  if (!existsSync(path)) {
+    console.error(`pool-descriptions: WARN — ${path} ausente: destaques não filtrados do input`);
+    return new Set();
+  }
+  const capped = JSON.parse(readFileSync(path, "utf8")) as {
+    highlights?: Array<{ url?: string; article?: { url?: string } }>;
+  };
+  const urls = (capped.highlights ?? []).flatMap((h) => [h.url, h.article?.url]);
+  return new Set(urls.filter((u): u is string => !!u).map(canonicalize));
 }
 
 /** Índice da linha de descrição que segue a linha do item, ou -1. @pure */
@@ -80,14 +120,20 @@ function descriptionLineIndex(lines: string[], itemIdx: number): number {
 /**
  * Monta o input do `writer-pool`: itens de pool presentes no draft com texto
  * baixado utilizável (status `ok`, não prévia de paywall, com palavras
- * suficientes). @pure sobre (manifest, draft)
+ * suficientes). URL que é destaque no `01-approved-capped.json` fica de fora
+ * (#16221).
  */
 export function buildPoolDescriptionsInput(internalDir: string, draftPath: string, draftMd: string): PoolDescriptionsInput {
   const lines = draftMd.split("\n");
   const items: PoolDescriptionInputItem[] = [];
   const skipped: PoolDescriptionsInput["skipped"] = [];
   const dir = join(internalDir, POOL_SOURCES_DIR);
+  const highlightUrls = readHighlightUrls(internalDir);
   for (const e of readPoolSourcesManifest(internalDir)) {
+    if (highlightUrls.has(canonicalize(e.url))) {
+      skipped.push({ url: e.url, title: e.title, reason: "URL é destaque nesta edição" });
+      continue;
+    }
     const idx = itemLineIndex(lines, e.url);
     if (idx < 0) continue; // item fora do draft (cortado pelo cap ou só no manifest)
     if (e.status !== "ok" || !e.file) {
@@ -168,7 +214,13 @@ export function applyPoolDescriptions(
     if (item.bucket === "use_melhor") desc = stripUseMelhorTempo(desc);
     const idx = itemLineIndex(lines, url);
     if (idx < 0) {
-      rejected.push({ url, reason: "item não encontrado no draft" });
+      const outsidePool = lines.some((l) => isItemLine(l, url));
+      rejected.push({
+        url,
+        reason: outsidePool
+          ? "URL fora das seções do pool (ex.: bloco DESTAQUE): não escrita"
+          : "item não encontrado no draft",
+      });
       continue;
     }
     const dIdx = descriptionLineIndex(lines, idx);
