@@ -265,6 +265,7 @@ describe("runEvaluation — kit-sem-abertura suprimido volta pro Kit com frio, N
       () => {
         const contacts = [contact("frio@x.com", "kit-sem-abertura:42")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,
@@ -304,6 +305,7 @@ describe("runEvaluation — kit-sem-abertura suprimido volta pro Kit com frio, N
       () => {
         const contacts = [contact("frio@x.com", "kit-sem-abertura:42")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,
@@ -339,6 +341,7 @@ describe("runEvaluation — regime semanal (#11226)", () => {
       () => {
         const contacts = [contact("leitor@x.com", "curated:leitor@x.com")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: false,
@@ -393,6 +396,7 @@ describe("runEvaluation — regime semanal (#11226)", () => {
       () => {
         const contacts = [contact("clicou@x.com", "kit:77")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,
@@ -441,6 +445,7 @@ describe("runEvaluation — premissa B: frio NÃO plenamente ligado (#11221 revi
       () => {
         const contacts = [contact("frio@x.com", "kit-sem-abertura:42")];
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,
@@ -536,6 +541,7 @@ describe("runEvaluation — clique na Brevo: guards da ativação no Kit (#11226
       () => {
         const contacts = emails.map((e) => contact(e, "kit:77"));
         return runEvaluation({
+          apoiadores: "sem-protecao",
           contacts,
           store: { contacts },
           push: true,
@@ -767,6 +773,7 @@ const cfgFrioOn = {
 function frioDeps(overrides: Partial<KitFrioDeps> & { calls: string[] }): KitFrioDeps {
   const { calls } = overrides;
   return {
+    apoiadores: () => "sem-protecao",
     nowMs: NOW,
     log: () => {},
     readDiariaRegistry: () => registry,
@@ -788,13 +795,13 @@ function frioDeps(overrides: Partial<KitFrioDeps> & { calls: string[] }): KitFri
 describe("runKitFrioSync (#11221)", () => {
   it("desligado ⇒ nada roda", async () => {
     const calls: string[] = [];
-    const r = await runKitFrioSync({}, { push: true }, frioDeps({ calls }));
+    const r = await runKitFrioSync({}, { push: true }, frioDeps({ apoiadores: () => "sem-protecao", calls }));
     assert.equal(r.disabled, true);
     assert.deepEqual(calls, []);
   });
   it("flags inválidas (enabled sem semanal_enabled) ⇒ exit 2, nada aplicado", async () => {
     const calls: string[] = [];
-    const r = await runKitFrioSync({ kit: { frio: { enabled: true } } }, { push: true }, frioDeps({ calls }));
+    const r = await runKitFrioSync({ kit: { frio: { enabled: true } } }, { push: true }, frioDeps({ apoiadores: () => "sem-protecao", calls }));
     assert.equal(r.code, 2);
     assert.deepEqual(calls, []);
   });
@@ -803,7 +810,7 @@ describe("runKitFrioSync (#11221)", () => {
     const r = await runKitFrioSync(
       { kit: { frio: { enabled: true, semanal_enabled: true }, diaria_exclusion_segment: { enabled: true, segment_id: 599796 } } },
       { push: true },
-      frioDeps({ calls }),
+      frioDeps({ apoiadores: () => "sem-protecao", calls }),
     );
     assert.equal(r.dryRun, true);
     assert.deepEqual(calls, []);
@@ -811,28 +818,29 @@ describe("runKitFrioSync (#11221)", () => {
   });
   it("com as flags: tagueia o frio novo e tira frio de quem voltou a abrir — só tags", async () => {
     const calls: string[] = [];
-    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ calls }));
+    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ apoiadores: () => "sem-protecao", calls }));
     assert.equal(r.code, 0);
     assert.deepEqual(calls.sort(), [`tag 900 ${"velho@x.com".length}`, `untag 900 ${"volta@x.com".length}`].sort());
   });
   it("REGRESSÃO P1-3: vigia pausada ⇒ ninguém novo recebe frio; a volta à diária segue", async () => {
     const calls: string[] = [];
-    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ calls, readPause: () => ({ paused: true }) }));
+    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ apoiadores: () => "sem-protecao", calls, readPause: () => ({ paused: true }) }));
     assert.deepEqual(calls, [`untag 900 ${"volta@x.com".length}`]);
     assert.equal(r.frioHeldByPause, 1);
     assert.equal(r.taggedFrio, 0);
   });
   it("suprimido + frio ⇒ tira frio (retentativa da supressão incompleta)", async () => {
     const calls: string[] = [];
-    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ calls, listKitActive: async () => [cand("meio@x.com", 60, ["suprimido", "frio"])] }));
+    const r = await runKitFrioSync(cfgFrioOn, { push: true }, frioDeps({ apoiadores: () => "sem-protecao", calls, listKitActive: async () => [cand("meio@x.com", 60, ["suprimido", "frio"])] }));
     assert.deepEqual(calls, [`untag 900 ${"meio@x.com".length}`]);
     assert.equal(r.finishedSuppress, 1);
   });
 
   // Vigia disparada: 1 semanal madura, 10 entregues, 1 complained (10% > 0,1%).
   const semanalReg = [{ broadcastId: 500, sentAt: new Date(NOW - 10 * DAY).toISOString(), edition: "s1" }];
-  const vigiaDeps = (calls: string[], over: Partial<KitFrioDeps> = {}) =>
+  const vigiaDeps = (calls: string[], over: Partial<KitFrioDeps> = { apoiadores: () => "sem-protecao",}) =>
     frioDeps({
+      apoiadores: () => "sem-protecao",
       calls,
       listKitActive: async () => [],
       readSemanalRegistry: () => semanalReg,

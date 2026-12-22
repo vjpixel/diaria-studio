@@ -91,6 +91,7 @@ async function evaluate(opts: { putStatus?: number; stillTagged?: boolean }) {
   try {
     const contact = movedContact("m@x.com");
     const r = await runEvaluation({
+      apoiadores: "sem-protecao",
       contacts: [contact],
       store: { contacts: [contact] },
       push: true,

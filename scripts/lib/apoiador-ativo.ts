@@ -39,10 +39,14 @@ export type ApoiadoresAtivos =
   | { ok: true; emails: ReadonlySet<string> }
   | { ok: false; reason: string };
 
+/** #16268 — o parâmetro é obrigatório: quem roda sem a proteção (testes) declara. */
+export type ProtecaoApoio = ApoiadoresAtivos | "sem-protecao";
+
 export type MotivoProtecaoApoio = "apoiador_ativo" | "apoios_indisponiveis";
 
 /** Pura — por que este e-mail não pode sair por inatividade (`null` = pode). */
-export function motivoProtecaoApoio(apoiadores: ApoiadoresAtivos, email: string): MotivoProtecaoApoio | null {
+export function motivoProtecaoApoio(apoiadores: ProtecaoApoio, email: string): MotivoProtecaoApoio | null {
+  if (apoiadores === "sem-protecao") return null;
   if (!apoiadores.ok) return "apoios_indisponiveis";
   return apoiadores.emails.has(email.trim().toLowerCase()) ? "apoiador_ativo" : null;
 }

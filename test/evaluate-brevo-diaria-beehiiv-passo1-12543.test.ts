@@ -57,6 +57,7 @@ describe("evaluate-brevo-diaria — status Beehiiv indisponível no Passo 1 é a
     try {
       const contacts = [contact("a@b.com"), contact("c@d.com"), contact("e@f.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -94,6 +95,7 @@ describe("evaluate-brevo-diaria — status Beehiiv indisponível no Passo 1 é a
     try {
       const contacts = [contact("bl@b.com")];
       const result = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,

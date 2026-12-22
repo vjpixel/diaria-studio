@@ -183,6 +183,7 @@ describe("evaluate: blacklist anterior à entrada não descadastra no Kit (#1053
       try {
         const contact = movedContact("m@x.com");
         const r = await runEvaluation({
+          apoiadores: "sem-protecao",
           contacts: [contact],
           store: { contacts: [contact] },
           push: false,

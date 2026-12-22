@@ -435,6 +435,7 @@ describe("runEvaluation com origem kit-sem-abertura: (#10437)", () => {
     try {
       const contacts = [movedContact("m@x.com")];
       const r = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -474,6 +475,7 @@ describe("runEvaluation com origem kit-sem-abertura: (#10437)", () => {
     try {
       const contacts = [movedContact("m@x.com")];
       const r = await runEvaluation({
+        apoiadores: "sem-protecao",
         contacts,
         store: { contacts },
         push: true,
@@ -1113,8 +1115,9 @@ function kitUnsubDeps(states: string[], calls: string[]) {
   };
 }
 
-function evalParams(contacts: BrevoDiariaContact[], extra: Partial<Parameters<typeof runEvaluation>[0]> = {}): Parameters<typeof runEvaluation>[0] {
+function evalParams(contacts: BrevoDiariaContact[], extra: Partial<Parameters<typeof runEvaluation>[0]> = { apoiadores: "sem-protecao",}): Parameters<typeof runEvaluation>[0] {
   return {
+    apoiadores: "sem-protecao",
     contacts,
     store: { contacts },
     push: true,

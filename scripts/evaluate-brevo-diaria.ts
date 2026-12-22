@@ -406,8 +406,9 @@ import {
   avisoApoiosIndisponiveis,
   loadApoiadoresAtivos,
   motivoProtecaoApoio,
-  type ApoiadoresAtivos,
+  type ProtecaoApoio,
 } from "./lib/apoiador-ativo.ts"; // #16244
+import { reconciliarAlarmeApoios } from "./lib/apoios-indisponiveis-alarm.ts"; // #16268
 import { KIT_FRIO_TAG_NAME, kitFrioNotFullyOnReason, parseKitFrio, summarizeAwaitingFrioBacklog } from "./lib/kit-frio.ts"; // #11221, #11294
 import { raiseKitFrioAlarm } from "./sync-kit-frio.ts"; // #11294 item 4
 import {
@@ -1931,7 +1932,7 @@ export interface RunEvaluationParams {
   semanalDesdeMs?: number;
   /** #16244 — apoiadores que a supressão por score não alcança. O `main()`
    *  sempre passa (`loadApoiadoresAtivos`); `ok: false` bloqueia toda supressão. */
-  apoiadores?: ApoiadoresAtivos;
+  apoiadores: ProtecaoApoio;
   /**
    * #11420 — ids das campanhas de TERÇA da semanal dividida (`terca_campaign_id`
    * de `_internal/brevo-diaria-published.json`, `collectTercaCampaignIds`). Só
@@ -3109,7 +3110,7 @@ export async function runEvaluation(params: RunEvaluationParams): Promise<RunEva
       };
       // #16244 — apoiador ativo (ou apoios indisponíveis) nunca sai por score.
       const protecao =
-        evalResult.action === "suppress" && params.apoiadores ? motivoProtecaoApoio(params.apoiadores, contact.email) : null;
+        evalResult.action === "suppress" ? motivoProtecaoApoio(params.apoiadores, contact.email) : null;
       if (protecao) {
         evalResult.action = "keep";
         if (protecao === "apoiador_ativo") keptApoiador++;
@@ -3642,6 +3643,7 @@ export async function main(): Promise<number> {
   log(`${inBrevo.length} contato(s) in_brevo a avaliar.`);
   const apoiadores = loadApoiadoresAtivos(ROOT); // #16244
   if (!apoiadores.ok) log(avisoApoiosIndisponiveis(apoiadores.reason));
+  if (push) reconciliarAlarmeApoios(apoiadores, { rootDir: ROOT, log }); // #16268
 
   const result = await runEvaluation({
     contacts: inBrevo,

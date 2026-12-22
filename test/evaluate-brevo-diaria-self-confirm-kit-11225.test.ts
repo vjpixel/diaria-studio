@@ -91,6 +91,7 @@ async function run(
 ) {
   const contacts = [contact("auto@b.com")];
   return runEvaluation({
+    apoiadores: "sem-protecao",
     contacts,
     store: { contacts },
     push: opts.push ?? true,
