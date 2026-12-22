@@ -461,6 +461,18 @@ export function evaluateQueda(
 
   const atualPonto = pontos[pontos.length - 1];
   const atual = atualPonto.resultado.valor;
+  // #16194: ponto de razão com denominador 0 (0/0) não é medição: o `valor` 0 é
+  // convenção do registry (metas e painel seguem lendo ele). Como "atual" não
+  // há o que comparar; na baseline o 0/0 puxava a média para zero.
+  const semMedicao = (p: { resultado: MetricResult }) => p.resultado.razao?.denominador === 0;
+  if (semMedicao(atualPonto)) {
+    return {
+      finding: null,
+      skipMotivo:
+        `"${def.id}": atual (${atualPonto.chave}) é 0/0 (dia sem denominador, sem medição, #16194) — ` +
+        "sinal de queda não avaliado, gate mecânico, não recomendação",
+    };
+  }
   // #10647: dias dentro de uma janela excluída (ex.: teste pago encerrado)
   // saem SÓ da baseline — o ponto "atual" nunca é removido aqui (se ele
   // mesmo cair numa janela excluída, quem decide é o chamador, que só deve
@@ -468,7 +480,9 @@ export function evaluateQueda(
   // `closedPaidAcquisitionWindows`).
   const excluidas = opts.baselineExcluida ?? [];
   const janelaDe = (chave: string) => excluidas.find((j) => chave >= j.de && chave <= j.ate) ?? null;
-  const anterioresPontos = pontos.slice(0, -1);
+  const anterioresBrutos = pontos.slice(0, -1);
+  const anterioresPontos = anterioresBrutos.filter((p) => !semMedicao(p));
+  const semMedicaoNaBaseline = anterioresBrutos.length - anterioresPontos.length;
   const foraDeJanela = anterioresPontos.filter((p) => janelaDe(p.chave) === null);
   const excluidosDaBaseline = anterioresPontos.length - foraDeJanela.length;
   // #12475: baseline só com dias do mesmo tipo do atual (útil × fim de semana).
@@ -484,6 +498,17 @@ export function evaluateQueda(
         `"${def.id}": atual (${atualPonto.chave}) é dia "${tipoAtual}" e a baseline de mesmo tipo tem ` +
         `${anteriores.length}/${thresholds.MIN_DIAS_BASELINE} dias (${outroTipoNaBaseline} dia(s) de outro tipo ` +
         "fora da comparação, #12475) — sinal de queda não avaliado, gate mecânico, não recomendação",
+    };
+  }
+  // #16194: o gate de MIN_DIAS_SERIE contou a série inteira; sem os dias 0/0 a
+  // baseline pode ter sobrado curta. O motivo fica no skip, nunca em silêncio.
+  if (semMedicaoNaBaseline > 0 && anteriores.length < thresholds.MIN_DIAS_BASELINE) {
+    return {
+      finding: null,
+      skipMotivo:
+        `"${def.id}": baseline curta depois de tirar ${semMedicaoNaBaseline} dia(s) 0/0 sem medição ` +
+        `(${anteriores.length}/${thresholds.MIN_DIAS_BASELINE} dias restantes, #16194) — sinal de queda não ` +
+        "avaliado, gate mecânico, não recomendação",
     };
   }
   if (anteriores.length === 0) {
@@ -516,6 +541,8 @@ export function evaluateQueda(
     tipoDe && outroTipoNaBaseline > 0
       ? ` [baseline só com dias "${tipoAtual}": ${outroTipoNaBaseline} dia(s) de outro tipo fora da comparação, #12475]`
       : "";
+  const notaSemMedicao =
+    semMedicaoNaBaseline > 0 ? ` [baseline sem ${semMedicaoNaBaseline} dia(s) 0/0 sem medição, #16194]` : "";
 
   // Movimento na direção RUIM: positivo = ruim, independente de `direcao`.
   const deltaAbs = def.direcao === "maior-melhor" ? baseline - atual : atual - baseline;
@@ -540,7 +567,9 @@ export function evaluateQueda(
   if (base) {
     const esperado = baseline * base.denominador;
     const excesso = def.direcao === "maior-melhor" ? esperado - base.numerador : base.numerador - esperado;
-    if (excesso < thresholds.RAZAO_MIN_DELTA_CONTAGEM) return { finding: null, skipMotivo: null };
+    // Tolerância: baseline * denominador é ponto flutuante (0,1 * 10 pode dar
+    // 1,0000000000000002), e excesso exato de 2 não pode sair 1,9999999999999998.
+    if (excesso + 1e-9 < thresholds.RAZAO_MIN_DELTA_CONTAGEM) return { finding: null, skipMotivo: null };
   }
 
   const variacao = deltaPct === null ? "saiu de baseline zero" : `moveu na direção ruim ${(deltaPct * 100).toFixed(1)}%`;
@@ -552,7 +581,7 @@ export function evaluateQueda(
       motivo:
         `"${def.nome}" ${variacao} (delta absoluto ${deltaAbs.toFixed(2)} ` +
         `${def.unidade}, baseline=${baseline.toFixed(2)}, atual=${atual}${doDia}) — acima dos pisos QUEDA_MIN_PCT=` +
-        `${thresholds.QUEDA_MIN_PCT} e QUEDA_MIN_ABS[${def.unidade}]=${pisoAbs}${notaExclusao}${notaTipo}`,
+        `${thresholds.QUEDA_MIN_PCT} e QUEDA_MIN_ABS[${def.unidade}]=${pisoAbs}${notaExclusao}${notaTipo}${notaSemMedicao}`,
     },
     skipMotivo: null,
   };

@@ -152,6 +152,68 @@ describe("evaluateQueda — baseline zero (#16189)", () => {
   });
 });
 
+describe("evaluateQueda — piso em cadastros e ponto flutuante (#16189)", () => {
+  it("excesso exato de 2 cadastros alarma mesmo quando baseline*denominador arredonda para cima", () => {
+    // baseline 0,7 (7/10 em 12 dias): 0,7 * 10 = 7,000000000000001 e 9 - 7,000000000000001 < 2.
+    const baseline: Array<[number, number]> = Array.from({ length: 12 }, () => [7, 10]);
+    const esperado = (baseline.reduce((a, [n, d]) => a + n / d, 0) / baseline.length) * 10;
+    assert.ok(9 - esperado < 2, "pré-condição: o ponto flutuante de fato cai abaixo de 2");
+    const { finding } = evaluateQueda(INDET_DEF, serie(baseline, [9, 10]), DIAS_COM_INSUMO);
+    assert.ok(finding, "9/10 contra 0,7 é excesso de 2 cadastros");
+  });
+
+  it("baseline 0,1 e atual 3/10: excesso de 2 alarma", () => {
+    const baseline: Array<[number, number]> = Array.from({ length: 12 }, () => [1, 10]);
+    assert.ok(evaluateQueda(INDET_DEF, serie(baseline, [3, 10]), DIAS_COM_INSUMO).finding);
+  });
+});
+
+describe("evaluateQueda — dia 0/0 não é medição (#16194)", () => {
+  it("atual 0/0: skip com motivo visível, nunca finding nem 'sem achado' silencioso", () => {
+    const r = evaluateQueda(INDET_DEF, serie(BASELINE_ZERO, [0, 0]), DIAS_COM_INSUMO);
+    assert.equal(r.finding, null);
+    assert.match(r.skipMotivo ?? "", /0\/0/);
+    assert.match(r.skipMotivo ?? "", /#16194/);
+  });
+
+  it("dias 0/0 saem da baseline: a média é só dos dias medidos", () => {
+    // 6 dias 0/0 (valor 0 por convenção) + 6 dias 2/10 (0,2). Com o 0/0 a média seria 0,10.
+    const baseline: Array<[number, number]> = [
+      ...Array.from({ length: 6 }, () => [0, 0] as [number, number]),
+      ...Array.from({ length: 6 }, () => [2, 10] as [number, number]),
+    ];
+    const { finding } = evaluateQueda(INDET_DEF, serie(baseline, [8, 10]), DIAS_COM_INSUMO);
+    assert.ok(finding);
+    assert.match(finding.motivo, /baseline=0\.20/);
+    assert.match(finding.motivo, /6 dia\(s\) 0\/0 sem medição/);
+  });
+
+  it("sobram menos dias que MIN_DIAS_BASELINE: skip com o motivo, nunca média de poucos pontos", () => {
+    const baseline: Array<[number, number]> = [
+      ...Array.from({ length: 9 }, () => [0, 0] as [number, number]),
+      ...Array.from({ length: 3 }, () => [0, 6] as [number, number]),
+    ];
+    const r = evaluateQueda(INDET_DEF, serie(baseline, [4, 6]), DIAS_COM_INSUMO);
+    assert.equal(r.finding, null);
+    assert.match(r.skipMotivo ?? "", /baseline curta depois de tirar 9 dia\(s\) 0\/0/);
+    assert.match(r.skipMotivo ?? "", /3\/5/);
+  });
+
+  it("queda real com baseline medida suficiente alarma mesmo com dias 0/0 no meio", () => {
+    const baseline: Array<[number, number]> = [
+      ...Array.from({ length: 4 }, () => [0, 0] as [number, number]),
+      ...Array.from({ length: 8 }, () => [0, 5] as [number, number]),
+    ];
+    assert.ok(evaluateQueda(INDET_DEF, serie(baseline, [4, 4]), DIAS_COM_INSUMO).finding);
+  });
+
+  it("série sem `razao` (outras métricas) segue igual: 0 é valor, não 0/0", () => {
+    const r = evaluateQueda(INDET_DEF, serie(BASELINE_ZERO, [0, 0], false), DIAS_COM_INSUMO);
+    assert.equal(r.finding, null);
+    assert.equal(r.skipMotivo, null);
+  });
+});
+
 describe("cadastros-indeterminados-dia leva numerador e denominador da origem (#16189)", () => {
   const def = getMetric("cadastros-indeterminados-dia")!;
   const CAPTURA = {
