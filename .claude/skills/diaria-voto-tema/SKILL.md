@@ -142,6 +142,12 @@ no `enviar`, publicar a caixa após o disparo confirmado, inclusive em resume.
    Lock existente é bloqueio real: investigar o processo dono; nunca apagar
    lock ou claim para contornar uma execução em curso.
 
+**Pin de recompensa no mesmo slot (#16279):** o `scheduled_pins` das caixas do
+Manual de Bolso e da Hora Prática vence o pin da votação. Se o script imprimir
+`AVISO: ... o pin de recompensa vence nela`, repetir o aviso ao editor e, depois
+do `--push` da caixa, re-rodar o Passo 8b de `/diaria-manual-bolso`, que pula as
+datas já ocupadas.
+
 **Prazo e promessa de participação:** abaixo de 48h o script avisa que pode
 não haver tempo para confirmar apoio, sincronizar e entregar o link. Não
 estender `ballot.prazo`, nem prometer voto neste ciclo sem conferir essa

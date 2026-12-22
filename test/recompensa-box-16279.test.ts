@@ -11,11 +11,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   buildRecompensaBox,
+  checkPinsSobreFixada,
   checkRecompensaBoxes,
   planRecompensaPins,
   runUpdateRecompensaBox,
   type RunRecompensaBoxOptions,
 } from "../scripts/update-recompensa-box.ts";
+import { updateVotoBox } from "../scripts/update-voto-tema-box.ts";
 import { replaceScheduledPins } from "../scripts/lib/box-scheduled-pins-write.ts";
 import { parseBoxHeaderField } from "../scripts/lib/shared/snippet-header.ts";
 import { parseSnippetContent } from "../scripts/box-click-report.ts";
@@ -221,5 +223,112 @@ describe("recompensa sem box e box vencido (#16279)", () => {
       assert.equal(run("270128"), HORA);
       assert.equal(run("270129"), null);
     });
+  });
+});
+
+/** Fixa `file` no slot 1 como o box-slot-pin faz (pin comum, sem janela). */
+function pinSlot1(configPath: string, file: string): void {
+  const cfg = JSON.parse(readFileSync(configPath, "utf8"));
+  cfg.boxes_divulgacao = { slot1: file };
+  cfg.boxes_divulgacao_auto.pinned_slots = [1, 2];
+  writeFileSync(configPath, JSON.stringify(cfg, null, 2));
+}
+
+function ownPins(configPath: string): string[] {
+  return parseScheduledPins(JSON.parse(readFileSync(configPath, "utf8")).boxes_divulgacao_auto.scheduled_pins).map(
+    (p) => p.file,
+  );
+}
+
+describe("caixa já fixada no slot 1 (#16279)", () => {
+  const VOTO = "voto-tema-divulgacao.md";
+
+  it("não grava pin nas datas cobertas e lista cada uma com o motivo", () => {
+    withDirs((d) => {
+      writeFileSync(join(d.snippetsDir, VOTO), "<!--\nexpires: 2027-01-22\n-->\n\nVote.\n");
+      pinSlot1(d.configPath, VOTO);
+      const r = runUpdateRecompensaBox(opts(d, { dryRun: true }));
+      assert.ok(r.pins.length > 0);
+      assert.ok(r.pins.every((p) => p.from > "2027-01-22"), JSON.stringify(r.pins));
+      assert.deepEqual(r.skipped.map((x) => x.date), [
+        "2027-01-18", "2027-01-19", "2027-01-20", "2027-01-21", "2027-01-22",
+      ]);
+      assert.match(r.skipped[0].motivo, /fixada voto-tema/);
+      assert.match(r.skipped[2].motivo, /agendada quiz\.md/);
+      assert.ok(r.warnings.some((w) => w.includes("2027-01-18") && w.includes(VOTO)));
+    });
+  });
+
+  it("caixa fixada sem expires cobre a janela inteira", () => {
+    withDirs((d) => {
+      pinSlot1(d.configPath, "amazon.md");
+      const r = runUpdateRecompensaBox(opts(d));
+      assert.deepEqual(r.pins, []);
+      assert.deepEqual(ownPins(d.configPath), ["quiz.md"]);
+    });
+  });
+
+  it("fixada depois do pin gravado: --check avisa e re-rodar devolve o slot", () => {
+    withDirs((d) => {
+      runUpdateRecompensaBox(opts(d));
+      assert.deepEqual(checkPinsSobreFixada(d.configPath, d.snippetsDir, "2027-01-04"), []);
+      writeFileSync(join(d.snippetsDir, VOTO), "<!--\nexpires: 2027-01-22\n-->\n\nVote.\n");
+      pinSlot1(d.configPath, VOTO);
+      const [aviso] = checkPinsSobreFixada(d.configPath, d.snippetsDir, "2027-01-04");
+      assert.match(aviso, /2027-01-18, 2027-01-21\./);
+      const cli = spawnSync(
+        process.execPath,
+        ["--import", "tsx", resolve("scripts/update-recompensa-box.ts"), "--check", "--aamm", "2701",
+          "--snippets-dir", d.snippetsDir, "--config", d.configPath],
+        { encoding: "utf8" },
+      );
+      // Os pins são de 2027: valem enquanto a data real não passar deles.
+      if (new Date() < new Date("2027-01-18T00:00:00Z")) assert.match(cli.stderr, /fixada no slot 1/);
+      runUpdateRecompensaBox(opts(d));
+      assert.deepEqual(checkPinsSobreFixada(d.configPath, d.snippetsDir, "2027-01-04"), []);
+    });
+  });
+
+  it("a votação avisa ao fixar por cima de pin de recompensa", () => {
+    withDirs((d) => {
+      runUpdateRecompensaBox(opts(d));
+      const ciclo = join(d.root, "data/artigo-especial/votacao/2702");
+      mkdirSync(ciclo, { recursive: true });
+      writeFileSync(
+        join(ciclo, "ballot.json"),
+        JSON.stringify({
+          titulo: "Tema", prazo: "2027-01-23T09:00:00-03:00",
+          opcoes: [{ n: 1, titulo: "A", descricao: "a" }, { n: 2, titulo: "B", descricao: "b" }],
+        }),
+      );
+      const out = updateVotoBox({ root: d.root, ciclo: "2702", now: new Date("2027-01-16T15:00:00Z") });
+      assert.match(out, /AVISO: voto-tema-divulgacao\.md está fixada no slot 1.*2027-01-18, 2027-01-21\./);
+    });
+  });
+});
+
+describe("troca de destino para a Clarice News (#16279)", () => {
+  const clarice = { leva: "Um guia com prompts prontos para copiar", destino: "clarice" as const };
+
+  it("remove só os pins da recompensa trocada e mantém o arquivo, com aviso", () => {
+    withDirs((d) => {
+      runUpdateRecompensaBox(opts(d));
+      const r = runUpdateRecompensaBox(opts(d, { manual: clarice, hora: undefined }));
+      const files = ownPins(d.configPath);
+      assert.ok(!files.includes(MANUAL), files.join());
+      assert.ok(files.includes(HORA) && files.includes("quiz.md"));
+      assert.ok(existsSync(join(d.snippetsDir, MANUAL)));
+      assert.ok(r.warnings.some((w) => w.includes(MANUAL) && /ficou para trás/.test(w)));
+    });
+  });
+
+  it("vale também quando nada sobra na diária, e com --no-pin", () => {
+    for (const pin of [true, false]) {
+      withDirs((d) => {
+        runUpdateRecompensaBox(opts(d, { hora: undefined }));
+        runUpdateRecompensaBox(opts(d, { manual: clarice, hora: undefined, pin }));
+        assert.deepEqual(ownPins(d.configPath), ["quiz.md"]);
+      });
+    }
   });
 });

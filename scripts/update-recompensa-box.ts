@@ -16,6 +16,8 @@
  *   não (a mesma caixa não sai em duas edições seguidas), do dia 16 (o slot 1
  *   é da Retrospectiva até o dia 15) até o vencimento. Caixa nova não tem
  *   histórico de cliques, então sem pin a seleção automática não a escolhe.
+ *   Data em que o slot 1 já é de outra caixa (agendada, ou fixada e não
+ *   vencida) fica sem pin e sai listada com o motivo.
  * - Na Clarice News nada é apontado: `monthly_produto_box` segue com o produto
  *   configurado; a troca é decisão do editor no gate.
  *
@@ -28,8 +30,8 @@
  *   npx tsx scripts/update-recompensa-box.ts --check --aamm 2701
  *   [--snippets-dir path] [--config path]
  *
- * `--check` roda no fim da skill: recompensa do mês sem box sai como AVISO e
- * exit 1.
+ * `--check` roda no fim da skill: recompensa do mês sem box, ou pin da
+ * recompensa por cima de caixa fixada no slot 1, sai como AVISO e exit 1.
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -165,7 +167,7 @@ export function buildRecompensaBox(i: RecompensaBoxInput): string {
 /**
  * Pura: dias do pin no slot 1. Dia útil sim, dia útil não; com as duas caixas,
  * alterna Hora Prática e Manual até o evento e depois segue só o Manual. Dia
- * em que outro pin já ocupa o slot (`occupied`) é pulado.
+ * em que outra caixa já ocupa o slot (`occupied`) é pulado.
  */
 export function planRecompensaPins(o: {
   aamm: string;
@@ -199,17 +201,80 @@ export function planRecompensaPins(o: {
   return pins;
 }
 
-/** Datas em que o slot 1 já é de outra caixa (`scheduled_pins` do config). */
-function occupiedDates(configText: string, own: ReadonlySet<string>): Set<string> {
-  const cfg = JSON.parse(configText) as {
-    boxes_divulgacao_auto?: { scheduled_pins?: Array<{ slot?: number; file?: string; from?: string; until?: string }> };
+const OWN_PIN_FILES: ReadonlySet<string> = new Set([RECOMPENSA_BOX_FILES.manual.diaria, RECOMPENSA_BOX_FILES.hora.diaria]);
+
+interface SlotConfig {
+  boxes_divulgacao?: { slot1?: string | null };
+  boxes_divulgacao_auto?: {
+    enabled?: boolean;
+    pinned_slots?: number[];
+    scheduled_pins?: Array<{ slot?: number; file?: string; from?: string; until?: string }>;
   };
-  const out = new Set<string>();
+}
+
+/** Caixa fixada no slot 1 sem janela. `expires: null` = sem validade, cobre qualquer data. */
+export interface CaixaFixada {
+  file: string;
+  expires: string | null;
+}
+
+/** Caixa de outro dono fixada no slot 1 (`pinned_slots`, ou seleção automática desligada). */
+function fixedSlot1(cfg: SlotConfig, snippetsDir: string): CaixaFixada | null {
+  const auto = cfg.boxes_divulgacao_auto;
+  const file = cfg.boxes_divulgacao?.slot1;
+  if (!file || OWN_PIN_FILES.has(file)) return null;
+  if (!auto?.pinned_slots?.includes(PIN_SLOT) && auto?.enabled !== false) return null;
+  const path = resolve(snippetsDir, file);
+  const raw = existsSync(path) ? parseBoxHeaderField(readFileSync(path, "utf8"), "expires") : null;
+  return { file, expires: raw && isIsoDate(raw) ? raw : null };
+}
+
+/** Por que o slot 1 já é de outra caixa na data `d` (`null` = livre). */
+function slotOccupant(cfg: SlotConfig, fixed: CaixaFixada | null, d: string): string | null {
+  const agendado = (cfg.boxes_divulgacao_auto?.scheduled_pins ?? []).find(
+    (p) => p.slot === PIN_SLOT && !OWN_PIN_FILES.has(p.file ?? "") && p.from && p.until && p.from <= d && d <= p.until,
+  );
+  if (agendado) return `caixa agendada ${agendado.file ?? "(rodízio)"}`;
+  if (fixed && (fixed.expires === null || d <= fixed.expires)) return `caixa fixada ${fixed.file}`;
+  return null;
+}
+
+export interface DataPulada {
+  date: string;
+  motivo: string;
+}
+
+/**
+ * Pins da recompensa que ainda vão sair e que cobrem uma caixa fixada no slot 1
+ * DEPOIS de gravados (ex.: a votação do tema): o pin com janela vence o comum,
+ * e sem este aviso a caixa fixada some nesses dias.
+ */
+export function avisosPinsSobreFixada(configText: string, fixed: CaixaFixada | null, today: string): string[] {
+  if (!fixed || OWN_PIN_FILES.has(fixed.file)) return [];
+  const cfg = JSON.parse(configText) as SlotConfig;
+  const dias: string[] = [];
   for (const p of cfg.boxes_divulgacao_auto?.scheduled_pins ?? []) {
-    if (p.slot !== PIN_SLOT || own.has(p.file ?? "") || !p.from || !p.until) continue;
-    for (let d = p.from; d <= p.until; d = addDays(d, 1)) out.add(d);
+    if (p.slot !== PIN_SLOT || !OWN_PIN_FILES.has(p.file ?? "") || !p.from || !p.until) continue;
+    for (let d = p.from; d <= p.until; d = addDays(d, 1)) {
+      if (d > today && (fixed.expires === null || d <= fixed.expires)) dias.push(d);
+    }
   }
-  return out;
+  if (dias.length === 0) return [];
+  return [
+    `AVISO: ${fixed.file} está fixada no slot 1, mas o pin de recompensa vence nela em ${dias.sort().join(", ")}. ` +
+      "Re-rodar o Passo 8b de /diaria-manual-bolso (update-recompensa-box.ts) devolve esses dias à caixa fixada.",
+  ];
+}
+
+/** Hoje em BRT (UTC-3 fixo); a próxima edição é D+1. */
+export function todayBrt(now: Date = new Date()): string {
+  return new Date(now.getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** `--check`: o mesmo aviso, lendo a caixa fixada do config. */
+export function checkPinsSobreFixada(configPath: string, snippetsDir: string, today: string): string[] {
+  const text = readFileSync(configPath, "utf8");
+  return avisosPinsSobreFixada(text, fixedSlot1(JSON.parse(text) as SlotConfig, snippetsDir), today);
 }
 
 /** Box do mês já gravado num dos destinos, com `expires:` legível. */
@@ -254,6 +319,8 @@ export interface RunRecompensaBoxOptions {
 export interface RunRecompensaBoxResult {
   files: { file: string; content: string }[];
   pins: DatedPin[];
+  /** Dias da janela em que o slot 1 já é de outra caixa: sem pin da recompensa. */
+  skipped: DataPulada[];
   warnings: string[];
 }
 
@@ -266,8 +333,7 @@ export function runUpdateRecompensaBox(o: RunRecompensaBoxOptions): RunRecompens
   }
   const m = month(o.aamm);
   if (o.pinDe !== undefined && !isIsoDate(o.pinDe)) throw new Error(`--pin-de "${o.pinDe}" não é AAAA-MM-DD`);
-  // Data de hoje em BRT (UTC-3 fixo); a próxima edição é D+1.
-  const today = new Date((o.now ?? new Date()).getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
+  const today = todayBrt(o.now);
   const warnings: string[] = [];
   const specs: RecompensaBoxInput[] = [];
   if (o.manual) {
@@ -309,26 +375,63 @@ export function runUpdateRecompensaBox(o: RunRecompensaBoxOptions): RunRecompens
   };
   const manual = diaria("manual");
   const hora = diaria("hora");
-  if (o.pin && (manual || hora)) {
-    const own = new Set<string>([RECOMPENSA_BOX_FILES.manual.diaria, RECOMPENSA_BOX_FILES.hora.diaria]);
+  const skipped: DataPulada[] = [];
+
+  // Recompensa que nesta execução só vai pra Clarice News: os pins antigos DELA
+  // na diária saem. O arquivo em data/ fica (nunca apagar), com aviso.
+  const movidas = (Object.keys(RECOMPENSA_LABEL) as Recompensa[]).filter(
+    (r) => specs.some((s) => s.recompensa === r) && !specs.some((s) => s.recompensa === r && s.canal === "diaria"),
+  );
+  const movidasFiles = new Set<string>(movidas.map((r) => RECOMPENSA_BOX_FILES[r].diaria));
+  for (const r of movidas) {
+    if (monthBox(o.snippetsDir, r, o.aamm, "diaria")) {
+      warnings.push(
+        `AVISO: ${RECOMPENSA_LABEL[r]} agora só na Clarice News, mas ${RECOMPENSA_BOX_FILES[r].diaria} ficou para trás ` +
+          "em data/snippets/: ainda pode sair na diária ou ser re-pinado numa próxima execução. Mover para _arquivo/.",
+      );
+    }
+  }
+
+  const repin = o.pin && (manual !== null || hora !== null);
+  if (repin || movidas.length > 0) {
     const configText = readFileSync(o.configPath, "utf8");
-    const tomorrow = addDays(today, 1);
-    const padrao = `${m.prefix}-${String(RETROSPECTIVA_ATE_DIA + 1).padStart(2, "0")}`;
-    const from = o.pinDe ?? (padrao > tomorrow ? padrao : tomorrow);
-    const occupied = occupiedDates(configText, own);
-    pins = planRecompensaPins({ aamm: o.aamm, from, manual: manual !== null, horaData: hora?.expires ?? null, occupied });
-    for (const [r, box] of [["manual", manual], ["hora", hora]] as const) {
-      if (box && !pins.some((p) => p.file === RECOMPENSA_BOX_FILES[r].diaria)) {
-        warnings.push(
-          `AVISO: ${RECOMPENSA_LABEL[r]} ficou sem dia na diária (janela de ${from} a ${box.expires}; ` +
-            `o slot 1 é da Retrospectiva até o dia ${RETROSPECTIVA_ATE_DIA}). --pin-de AAAA-MM-DD antecipa.`,
-        );
+    const cfg = JSON.parse(configText) as SlotConfig;
+    const antigos = (cfg.boxes_divulgacao_auto?.scheduled_pins ?? []).filter((p) => movidasFiles.has(p.file ?? ""));
+    if (repin) {
+      const tomorrow = addDays(today, 1);
+      const padrao = `${m.prefix}-${String(RETROSPECTIVA_ATE_DIA + 1).padStart(2, "0")}`;
+      const from = o.pinDe ?? (padrao > tomorrow ? padrao : tomorrow);
+      const fixed = fixedSlot1(cfg, o.snippetsDir);
+      const occupied = new Set<string>();
+      const horaEnd = hora?.expires ?? "";
+      const end = manual !== null && m.last > horaEnd ? m.last : horaEnd;
+      for (let d = from; d <= end; d = addDays(d, 1)) {
+        const motivo = slotOccupant(cfg, fixed, d);
+        if (!motivo) continue;
+        occupied.add(d);
+        const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
+        if (dow !== 0 && dow !== 6) skipped.push({ date: d, motivo });
       }
+      pins = planRecompensaPins({ aamm: o.aamm, from, manual: manual !== null, horaData: hora?.expires ?? null, occupied });
+      for (const [r, box] of [["manual", manual], ["hora", hora]] as const) {
+        if (box && !pins.some((p) => p.file === RECOMPENSA_BOX_FILES[r].diaria)) {
+          warnings.push(
+            `AVISO: ${RECOMPENSA_LABEL[r]} ficou sem dia na diária (janela de ${from} a ${box.expires}; ` +
+              `o slot 1 é da Retrospectiva até o dia ${RETROSPECTIVA_ATE_DIA}). --pin-de AAAA-MM-DD antecipa.`,
+          );
+        }
+      }
+      for (const motivo of new Set(skipped.map((x) => x.motivo))) {
+        const dias = skipped.filter((x) => x.motivo === motivo).map((x) => x.date);
+        warnings.push(`AVISO: sem pin da recompensa em ${dias.join(", ")}: slot 1 com ${motivo}.`);
+      }
+      nextConfig = replaceScheduledPins(configText, OWN_PIN_FILES, pins);
+    } else if (antigos.length > 0) {
+      nextConfig = replaceScheduledPins(configText, movidasFiles, []);
     }
-    if (occupied.size > 0 && [...occupied].some((d) => d >= from && d <= m.last)) {
-      warnings.push("AVISO: há outro pin no slot 1 na janela; esses dias ficam com ele.");
+    if (antigos.length > 0) {
+      warnings.push(`AVISO: ${antigos.length} pin(s) antigo(s) da diária removido(s): ${[...new Set(antigos.map((p) => p.file))].join(", ")}.`);
     }
-    nextConfig = replaceScheduledPins(configText, own, pins);
     if (nextConfig === configText) nextConfig = null;
   }
 
@@ -338,7 +441,7 @@ export function runUpdateRecompensaBox(o: RunRecompensaBoxOptions): RunRecompens
     if (nextConfig !== null) writeFileAtomic(o.configPath, nextConfig);
     warnings.push(...checkRecompensaBoxes(o.snippetsDir, o.aamm));
   }
-  return { files, pins, warnings };
+  return { files, pins, skipped, warnings };
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────
@@ -356,7 +459,11 @@ function main(): void {
   const aamm = values["aamm"] ?? "";
   const snippetsDir = resolve(ROOT, values["snippets-dir"] ?? "data/snippets");
   if (flags.has("check")) {
-    const avisos = checkRecompensaBoxes(snippetsDir, aamm);
+    const configPath = resolve(ROOT, values["config"] ?? "platform.config.json");
+    const avisos = [
+      ...checkRecompensaBoxes(snippetsDir, aamm),
+      ...checkPinsSobreFixada(configPath, snippetsDir, todayBrt()),
+    ];
     if (avisos.length === 0) console.log(`OK — recompensas de ${aamm} têm box.`);
     else {
       for (const a of avisos) console.warn(a);

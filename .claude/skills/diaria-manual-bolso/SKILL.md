@@ -216,7 +216,8 @@ Hora Prática ({data} {hora}, sala {link | faltando}) — convite ao Núcleo por
 
 Boxes das recompensas (Passo 3b), com destino e validade:
 {saída do dry-run: cada arquivo, texto, audiencia: e expires:}
-Diária, slot 1: {dias do pin | sem dia} — Clarice News: segue o produto de
+Diária, slot 1: {dias do pin | sem dia} — datas puladas (slot já de outra
+caixa): {datas e motivo | nenhuma} — Clarice News: segue o produto de
 monthly_produto_box{, trocar pelo box de recompensa? | destino não inclui}
 
 Defaults assumidos: {banner}
@@ -330,7 +331,11 @@ gate e **sem** `--dry-run`. Grava os arquivos em `data/snippets/` e os dias do
 slot 1 em `boxes_divulgacao_auto.scheduled_pins` do `platform.config.json`
 (commit por PR, como os outros pins de box). Dia útil sim, dia útil não, do
 dia 16 até o vencimento; `--no-pin` deixa sem pin, `--pin-de AAAA-MM-DD`
-antecipa (e toma o slot 1 da Retrospectiva nesses dias). Recusa por texto do
+antecipa (e toma o slot 1 da Retrospectiva nesses dias). Data em que o slot 1
+já é de outra caixa (agendada, ou fixada e não vencida) fica sem pin e sai
+listada com o motivo. Recompensa que passa a ser só da Clarice News perde os
+pins da diária; o arquivo antigo fica em `data/snippets/` e o script avisa para
+movê-lo a `_arquivo/`. Recusa por texto do
 mês já editado à mão: não passar `--force` sem o editor pedir.
 
 Clarice News, só se o editor escolheu no gate: acrescentar em
@@ -342,7 +347,8 @@ Clarice News, só se o editor escolheu no gate: acrescentar em
 
 **Primeiro, o aviso de recompensa sem box** (roda mesmo com `--skip box`):
 `npx tsx scripts/update-recompensa-box.ts --check --aamm {AAMM}`. Exit 1 = há
-recompensa sem box: copiar cada linha `AVISO:` para o resumo.
+recompensa sem box, ou pin de recompensa por cima de caixa fixada no slot 1:
+copiar cada linha `AVISO:` para o resumo.
 
 Imprimir: AAMM, tema e origem, arquivos do guia, URL da página (conferida),
 allowlist (quantos e-mails), rascunhos Kit (ids, tag, membros), URL do post no

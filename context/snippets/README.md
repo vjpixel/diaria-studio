@@ -353,7 +353,8 @@ box geral `apoio-divulgacao.md`.
   `/diaria-manual-bolso`). O Manual vence no fim do mês de entrega; a Hora
   Prática, na data do evento.
 - **Entrada na edição:** na diária, `scheduled_pins` no slot 1, a partir do dia
-  16, em dias úteis alternados. Na Clarice News, só por
+  16, em dias úteis alternados, pulando data em que o slot já é de outra caixa
+  (agendada, ou fixada e não vencida). Na Clarice News, só por
   `monthly_produto_box.schedule`, se o editor trocar o produto configurado.
 
 ## Relação com #3212/#3476
