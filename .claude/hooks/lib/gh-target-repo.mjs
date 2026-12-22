@@ -60,7 +60,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { dirname, join, posix, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findGhPrMergeInvocations, mergeTargetHints, requiresStrict } from "./gh-pr-merge-command.mjs";
 
@@ -850,6 +850,19 @@ const MERGE_MESSAGE_FLAG_RE = / (?:--subject|--body|-t|-b) (?:"(?:[^"$`\\;&|]|\\
 // consegue provar).
 const HEAD_SHA_RE = /^[0-9a-f]{40}$/;
 
+// #16227: `--body-file <caminho>` é a forma que grava quebra de linha REAL no
+// commit do squash (`--body "…\n…"` grava os dois caracteres, e o git não
+// reconhece o trailer). O arquivo só vira mensagem de commit: não muda o
+// repo-alvo. Só caminho LITERAL e absoluto, com `/` (sem aspas, espaço, `$`,
+// `~`, `\` nem metacaractere); exigir a raiz exclui `-` (stdin) e flags.
+const BODY_FILE_PATH_RE = /^(?:[A-Za-z]:)?\/[A-Za-z0-9_./-]*[A-Za-z0-9_.-]$/;
+// `/dev/stdin`, `/proc/self/fd/0` e afins são stdin ou estado de processo com
+// cara de caminho: o conteúdo não é um arquivo que o hook de segredo consiga
+// conferir. Comparado depois de normalizar (`//dev`, `/tmp/../dev`). Com letra
+// de drive (`C:/dev/…`) é um diretório comum do Windows e segue aceito.
+const PSEUDO_FS_PATH_RE = /^\/(?:dev|proc)(?:\/|$)/;
+const isBodyFilePath = (v) => BODY_FILE_PATH_RE.test(v) && !PSEUDO_FS_PATH_RE.test(posix.normalize(v));
+
 /**
  * Lê `gh pr merge` na forma EXATA da whitelist. Devolve `{ repo, pr, cd }`
  * (`repo` = do -R/--repo ou da URL canônica; `null` se nenhum dos dois) ou
@@ -879,6 +892,12 @@ function describeBadToken(t) {
       "`$`, crase, `;`, `&`, `|` nem `\\` antes deles"
     );
   }
+  if (t === "--body-file" || t.startsWith("--body-file=")) {
+    return (
+      "`--body-file` sem caminho literal e absoluto (com `/`; sem `$`, aspas, espaço, `~` nem `\\`; " +
+      "stdin `-` não é aceito, nem caminho sob `/dev/` ou `/proc/`)"
+    );
+  }
   if (t.includes("$")) return `\`${t}\` usa \`$\` (variável/expansão): use o valor literal`;
   if (t.includes('"') || t.includes("'")) {
     return `\`${t}\` tem aspas fora de \`--subject "…"\`/\`--body "…"\` (o texto não pode ter \`"\`, \`$\`, crase, \`;\`, \`&\` nem \`|\`)`;
@@ -892,7 +911,7 @@ function parseStrictMergeDetailed(command) {
   if (command.length > 2000) return fail("comando com mais de 2000 caracteres");
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(command)) {
-    return fail("caractere de controle (quebra de linha real, tab, \\r) — no `--body`, use `\\n` literal");
+    return fail("caractere de controle (quebra de linha real, tab, \\r) — corpo de várias linhas vai em `--body-file /caminho/absoluto`");
   }
   let core = command;
   const pipe = PIPE_SUFFIX_RE.exec(core);
@@ -919,6 +938,7 @@ function parseStrictMergeDetailed(command) {
   let urlRepo = null;
   let flagRepo = null;
   let headSha = null;
+  let bodyFile = null;
   for (let k = 3; k < tokens.length; k++) {
     const t = tokens[k];
     if (/^\d+$/.test(t)) {
@@ -958,6 +978,16 @@ function parseStrictMergeDetailed(command) {
       if (!HEAD_SHA_RE.test(v)) return fail(describeBadToken(shaEq ? t : "--match-head-commit"));
       headSha = v;
       if (!shaEq) k++;
+      continue;
+    }
+    // #16227: `--body-file <caminho>` / `--body-file=<caminho>`, caminho literal.
+    const fileEq = /^--body-file=(.*)$/.exec(t);
+    if (t === "--body-file" || fileEq) {
+      const v = fileEq ? fileEq[1] : (tokens[k + 1] ?? "");
+      if (bodyFile !== null) return fail("`--body-file` repetido");
+      if (!isBodyFilePath(v)) return fail(describeBadToken(fileEq ? t : "--body-file"));
+      bodyFile = v;
+      if (!fileEq) k++;
       continue;
     }
     return fail(describeBadToken(t)); // vazio = espaço duplo, cluster, --, aspas...
