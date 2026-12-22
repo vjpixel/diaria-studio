@@ -250,6 +250,11 @@ export interface WorktreeEntry {
    * `touched_paths`/`dirty_paths` — ver `filterOutLockedWorktrees`.
    */
   locked: boolean;
+  /**
+   * #16107 — razão da trava (`locked <razão>`), só quando `locked` e com razão.
+   * Opcional para não mexer em quem monta `WorktreeEntry` à mão.
+   */
+  lockReason?: string;
 }
 
 /**
@@ -265,14 +270,21 @@ export function parseWorktreePorcelain(output: string): WorktreeEntry[] {
   let currentPath: string | null = null;
   let currentBranch: string | null = null;
   let currentLocked = false;
+  let currentLockReason: string | undefined;
 
   const flush = () => {
     if (currentPath !== null) {
-      entries.push({ path: currentPath, branch: currentBranch, locked: currentLocked });
+      entries.push({
+        path: currentPath,
+        branch: currentBranch,
+        locked: currentLocked,
+        ...(currentLockReason !== undefined ? { lockReason: currentLockReason } : {}),
+      });
     }
     currentPath = null;
     currentBranch = null;
     currentLocked = false;
+    currentLockReason = undefined;
   };
 
   for (const rawLine of output.split("\n")) {
@@ -291,6 +303,8 @@ export function parseWorktreePorcelain(output: string): WorktreeEntry[] {
       currentBranch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
     } else if (line === "locked" || line.startsWith("locked ")) {
       currentLocked = true;
+      const reason = line.slice("locked".length).trim();
+      if (reason !== "") currentLockReason = reason;
     }
     // "HEAD <sha>", "detached", "bare", "prunable[...]" — ignorados (branch
     // fica null se nunca setado).
@@ -1392,6 +1406,120 @@ export function filterOutLockedWorktrees(entries: WorktreeEntry[]): WorktreeEntr
 }
 
 /**
+ * #16107 — razão de trava que o harness grava ao despachar um subagente:
+ * `claude agent agent-X (pid N start M)`. Só ela autoriza o exame abaixo; trava
+ * com outro motivo (manual, outra ferramenta) fica preservada.
+ */
+export const HARNESS_AGENT_LOCK_RE = /^claude agent\b/;
+
+export type LockedWorktreeDecision =
+  | { release: true; proof: "merged-pr" | "train-closed" }
+  | { release: false; reason: string };
+
+export interface LockedWorktreeChecks {
+  isDirty: (path: string) => boolean | null;
+  headSha: (path: string) => string | null;
+  hasOpenPr: (branch: string) => boolean;
+  /** `true` se há PR MERGEADA da branch com head == `sha`; `null` se a consulta falhou. */
+  mergedPrHeadMatches: (branch: string, sha: string) => boolean | null;
+  /** #15809: PR fechada pelo trem, head == `sha`, PR-trem mergeada. */
+  isTrainClosedUnit: (branch: string, sha: string) => boolean;
+}
+
+/**
+ * #16107 — decide se a trava de um worktree de subagente é resto de um agente
+ * ENCERRADO. O pid da razão é o da sessão do Claude Code, que fica aberta por
+ * dias, então pid vivo não prova que o subagente trabalha, e pid morto não é
+ * necessário. A prova é a ENTREGA mergeada: worktree limpo, sem PR aberta, HEAD
+ * igual ao head de uma PR mergeada da branch (ou de uma PR fechada pelo trem,
+ * #15809). PR só aberta, PR fechada sem o trem, HEAD diferente (agente retomado
+ * com commit novo), arquivo sem commit, falha de git/gh ou trava de outro motivo:
+ * preserva, com o motivo. Quem chama já tirou os worktrees em uso por sessão.
+ */
+export function classifyLockedWorktree(entry: WorktreeEntry, checks: LockedWorktreeChecks): LockedWorktreeDecision {
+  const keep = (reason: string): LockedWorktreeDecision => ({ release: false, reason });
+  if (!entry.locked) return keep("não está travado");
+  if (!entry.lockReason || !HARNESS_AGENT_LOCK_RE.test(entry.lockReason)) {
+    return keep(`trava com outro motivo (${entry.lockReason ?? "sem razão"})`);
+  }
+  if (entry.branch === null || !isAutonomousWorktreeBranch(entry.branch)) {
+    return keep("branch fora das rodadas autônomas (ou HEAD destacado)");
+  }
+  const dirty = checks.isDirty(entry.path);
+  if (dirty === null) return keep("git status falhou");
+  if (dirty) return keep("arquivo sem commit");
+  const sha = checks.headSha(entry.path);
+  if (sha === null) return keep("HEAD ilegível");
+  if (checks.hasOpenPr(entry.branch)) return keep("PR aberta (ou consulta falhou): agente pode ser retomado");
+  const merged = checks.mergedPrHeadMatches(entry.branch, sha);
+  if (merged === true) return { release: true, proof: "merged-pr" };
+  if (checks.isTrainClosedUnit(entry.branch, sha)) return { release: true, proof: "train-closed" };
+  return keep(
+    merged === null
+      ? "consulta das PRs mergeadas falhou"
+      : "entrega não provada: nenhuma PR mergeada (nem fechada pelo trem) com head igual ao HEAD",
+  );
+}
+
+/** #16107 — `gh pr list --state merged` da branch: algum `headRefOid` igual a `sha`? `null` se a consulta falha. */
+export function checkMergedPrHeadMatchesViaGh(branch: string, sha: string, cwd: string): boolean | null {
+  try {
+    const r = spawnSync(
+      "gh",
+      ["pr", "list", "--head", branch, "--state", "merged", "--json", "number,headRefOid,isCrossRepository", "--limit", "100"],
+      { cwd, encoding: "utf8", timeout: GH_TIMEOUT_MS },
+    );
+    if (r.status !== 0) return null;
+    const parsed = JSON.parse(r.stdout ?? "[]") as { headRefOid?: string; isCrossRepository?: boolean }[];
+    if (!Array.isArray(parsed)) return null;
+    return parsed.some((p) => p.isCrossRepository === false && p.headRefOid === sha);
+  } catch {
+    return null;
+  }
+}
+
+/** #16107 — `git worktree unlock`/`lock` reais; `{ ok, error }`, nunca lançam. */
+export function gitWorktreeLockOp(
+  op: "unlock" | "lock",
+  path: string,
+  cwd: string,
+  reason?: string,
+): { ok: boolean; error?: string } {
+  try {
+    const args = op === "unlock" ? ["worktree", "unlock", path] : ["worktree", "lock", ...(reason ? ["--reason", reason] : []), path];
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: GH_TIMEOUT_MS });
+    return r.status === 0 ? { ok: true } : { ok: false, error: (r.stderr ?? "").trim() || `git worktree ${op} saiu com ${r.status}` };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** Worktree travado que o cleanup preservou, com o motivo (vai para o relatório, #16107). */
+export interface PreservedLockedWorktree {
+  name: string;
+  branch: string | null;
+  lockReason: string | null;
+  reason: string;
+}
+
+/** Tabela markdown dos travados preservados, para a seção "Worktrees preservados" do relatório. */
+export function renderPreservedLockedTable(rows: PreservedLockedWorktree[]): string {
+  if (rows.length === 0) return "";
+  const esc = (t: string) => t.replace(/\|/g, "/");
+  const lines = [
+    "",
+    "Travados preservados pelo cleanup (#16107):",
+    "",
+    "| worktree | branch | trava | motivo da preservação |",
+    "|---|---|---|---|",
+  ];
+  for (const r of rows) {
+    lines.push(`| ${r.name} | ${r.branch ?? "(detached)"} | ${esc(r.lockReason ?? "sim")} | ${esc(r.reason)} |`);
+  }
+  return lines.join("\n");
+}
+
+/**
  * Único caso em que pular a varredura INTEIRA continua sendo a escolha
  * certa (#7045 checklist item 3): registro de sessões ILEGÍVEL (exceção não
  * prevista em `listActiveSessions`, distinto de "diretório vazio, nenhuma
@@ -1473,12 +1601,18 @@ export function runMainWithCheckers(
      *  fica desligado (comportamento anterior). `main()` passa os reais. */
     headSha?: (path: string) => string | null;
     isTrainClosedUnit?: (branch: string, headSha: string) => boolean;
+    /** #16107 — opcionais: sem `mergedPrHeadMatches`/`unlockWorktree`/`relockWorktree` (e `headSha`),
+     *  a trava de subagente encerrado não é examinada (comportamento anterior: todo travado preservado). */
+    mergedPrHeadMatches?: (branch: string, headSha: string) => boolean | null;
+    unlockWorktree?: (path: string) => { ok: boolean; error?: string };
+    relockWorktree?: (path: string, reason: string | undefined) => { ok: boolean; error?: string };
     nowMs?: number;
     /** #12457 — relógio para medir o tempo de cada remoção e o total da
      *  varredura. Injetável só para teste; default `Date.now`. */
     clock?: () => number;
   },
-): void {
+): PreservedLockedWorktree[] {
+  const preservedLocked: PreservedLockedWorktree[] = [];
   const clock = checkers.clock ?? Date.now;
   const startedAt = clock();
   const dryRun = args["dry-run"] === "true";
@@ -1503,7 +1637,7 @@ export function runMainWithCheckers(
           "dá pra decidir com segurança quais worktrees estão em uso. Rode de novo com --confirm-shared se já " +
           "confirmou que é seguro prosseguir mesmo assim.",
       );
-      return;
+      return preservedLocked;
     }
 
     // #7045: pular por-WORKTREE (não a varredura inteira) — só o worktree
@@ -1536,11 +1670,33 @@ export function runMainWithCheckers(
       );
     }
 
-    if (locked.length > 0) {
-      console.log(
-        `[cleanup-merged-worktrees] ${locked.length} worktree(s) locked pelo git (agent ativo, #7048) — ` +
-          `preservados sem checar merge/staleness: ${locked.map((e) => worktreeNameFromPath(e.path)).join(", ")}.`,
-      );
+    // #16107: a trava do harness (`claude agent ...`) sobra depois que o subagente termina. Só sai
+    // com a entrega provada (ver `classifyLockedWorktree`); sem os checkers opcionais, nada é examinado.
+    const lockedReleased: WorktreeEntry[] = [];
+    const canExamineLocked = !!(checkers.headSha && checkers.mergedPrHeadMatches && checkers.unlockWorktree && checkers.relockWorktree);
+    for (const e of locked) {
+      const decision: LockedWorktreeDecision = canExamineLocked
+        ? classifyLockedWorktree(e, {
+            isDirty: checkers.isWorktreeDirty,
+            headSha: checkers.headSha!,
+            hasOpenPr: checkers.hasOpenPr,
+            mergedPrHeadMatches: checkers.mergedPrHeadMatches!,
+            isTrainClosedUnit: checkers.isTrainClosedUnit ?? (() => false),
+          })
+        : { release: false, reason: "exame das travas de subagente desligado neste modo" };
+      if (decision.release) {
+        lockedReleased.push(e);
+      } else {
+        preservedLocked.push({
+          name: worktreeNameFromPath(e.path),
+          branch: e.branch,
+          lockReason: e.lockReason ?? null,
+          reason: decision.reason,
+        });
+        console.log(
+          `[cleanup-merged-worktrees] worktree locked PRESERVADO (#7048, #16107): ${worktreeNameFromPath(e.path)} — ${decision.reason}.`,
+        );
+      }
     }
 
     // #14335: cascas (#8209) e pastas de remoção parcial são varridas também
@@ -1636,10 +1792,10 @@ export function runMainWithCheckers(
       }
     };
 
-    if (candidates.length === 0) {
+    if (candidates.length === 0 && lockedReleased.length === 0) {
       console.log("[cleanup-merged-worktrees] nenhum worktree elegível — nada a fazer.");
       sweepLeftoverDirs();
-      return;
+      return preservedLocked;
     }
 
     const mergedRemoval = selectMergedForRemoval(candidates, checkers.isMerged);
@@ -1708,7 +1864,7 @@ export function runMainWithCheckers(
     // mergeada, mesmo órfão+stale, mesmo abandonado, mesmo já enviado
     // (#11446). Ver docblock de `filterOutDirtyWorktrees`.
     const { kept: toRemove, skipped: dirtySkipped } = filterOutDirtyWorktrees(
-      [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval, ...trainClosedRemoval],
+      [...mergedRemovalEffective, ...orphanedStaleRemoval, ...abandonedRemoval, ...pushedCleanRemoval, ...trainClosedRemoval, ...lockedReleased],
       checkers.isWorktreeDirty,
     );
 
@@ -1721,7 +1877,8 @@ export function runMainWithCheckers(
         `${abandonedRemoval.length} abandonado(s) — issue fechada há mais de 14 dias (#7650), ` +
         `${pushedCleanRemoval.length} já enviado(s) — HEAD no remoto, parado há 3h ou mais` +
         `${reclaimOpenPr ? ", incluindo PR aberta e qualquer branch" : ", só worktree-agent-*/overnight/* (#11458)"} (#11446), ` +
-        `${trainClosedRemoval.length} unidade(s) fechada(s) pelo trem, HEAD == head da PR (#15809).`,
+        `${trainClosedRemoval.length} unidade(s) fechada(s) pelo trem, HEAD == head da PR (#15809), ` +
+        `${lockedReleased.length} travado(s) por subagente encerrado, entrega provada (#16107).`,
     );
 
     if (mergedOpenPrSkipped.skipped.length > 0) {
@@ -1753,7 +1910,9 @@ export function runMainWithCheckers(
     const liveProcessSnapshot: ProcessInfo[] = dryRun ? [] : checkers.listProcesses();
     const removeLoopStartedAt = clock();
     for (const entry of toRemove) {
-      const reason = mergedViaRemoteRemoval.includes(entry)
+      const reason = lockedReleased.includes(entry)
+        ? "trava de subagente encerrado, entrega provada (#16107)"
+        : mergedViaRemoteRemoval.includes(entry)
         ? "HEAD em branch remota mergeada (#13283)"
         : mergedRemovalEffective.includes(entry)
           ? "branch mergeada"
@@ -1765,16 +1924,47 @@ export function runMainWithCheckers(
                 ? "unidade fechada pelo trem de merge (#15809)"
                 : "já enviado + parado há 3h (#11446)";
       if (dryRun) {
-        console.log(`[cleanup-merged-worktrees] (dry-run) removeria: ${entry.path} (branch ${entry.branch}, motivo: ${reason})`);
+        console.log(
+          `[cleanup-merged-worktrees] (dry-run) ${lockedReleased.includes(entry) ? "destravaria e " : ""}removeria: ${entry.path} (branch ${entry.branch}, motivo: ${reason})`,
+        );
         continue;
       }
       const removeStartedAt = clock();
+      const wasLocked = lockedReleased.includes(entry);
+      if (wasLocked) {
+        // #16107: destrava só agora, depois de todos os filtros; falha de unlock preserva.
+        const unlock = checkers.unlockWorktree!(entry.path);
+        if (!unlock.ok) {
+          failed++;
+          console.warn(`[cleanup-merged-worktrees] unlock falhou, ${entry.path} preservado (#16107): ${unlock.error ?? "motivo não informado"}`);
+          preservedLocked.push({
+            name: worktreeNameFromPath(entry.path),
+            branch: entry.branch,
+            lockReason: entry.lockReason ?? null,
+            reason: `unlock falhou: ${unlock.error ?? "motivo não informado"}`,
+          });
+          continue;
+        }
+      }
       let result: GitRemovalResult;
       try {
         result = checkers.removeWorktree(entry.path, liveProcessSnapshot);
       } catch (e) {
         // #12457: uma remoção que lança não derruba as seguintes.
         result = { ok: false, error: `removeWorktree lançou: ${(e as Error).message}` };
+      }
+      if (wasLocked && !result.ok) {
+        // Devolve a trava original: destravado e vivo ficaria elegível ao próximo cleanup comum.
+        if (existsSync(entry.path)) {
+          const relock = checkers.relockWorktree!(entry.path, entry.lockReason);
+          if (!relock.ok) console.warn(`[cleanup-merged-worktrees] ATENÇÃO: não deu para restaurar a trava de ${entry.path}: ${relock.error ?? "?"}`);
+        }
+        preservedLocked.push({
+          name: worktreeNameFromPath(entry.path),
+          branch: entry.branch,
+          lockReason: entry.lockReason ?? null,
+          reason: `remoção falhou: ${result.error ?? "motivo não informado"}`,
+        });
       }
       const took = formatSeconds(clock() - removeStartedAt);
       if (result.ok) {
@@ -1804,6 +1994,7 @@ export function runMainWithCheckers(
     // #12457: tempo total sempre visível, inclusive nas saídas antecipadas.
     console.log(`[cleanup-merged-worktrees] tempo total: ${formatSeconds(clock() - startedAt)}.`);
   }
+  return preservedLocked;
 }
 
 /**
@@ -1814,7 +2005,7 @@ function main(): void {
   const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const args = parseArgs(process.argv.slice(2));
   const repoRoot = args.root ? resolve(String(args.root)) : ROOT;
-  runCleanupWithRealCheckers(args, repoRoot);
+  const preservedLocked = runCleanupWithRealCheckers(args, repoRoot);
   // #15004: a triagem somente leitura dos preservados era um 2º comando da
   // Fase 2 e ficou sem rodar; agora sai junto, inclusive quando a varredura é
   // pulada. Só na CLI (o disk-guard usa `runCleanupWithRealCheckers`) e nunca
@@ -1833,6 +2024,8 @@ function main(): void {
         repoRoot,
         t.realTriageDeps(repoRoot),
         reportPath,
+        undefined,
+        renderPreservedLockedTable(preservedLocked), // #16107
       );
       if (code !== 0) console.warn("[cleanup-merged-worktrees] aviso: triagem dos preservados falhou.");
     })
@@ -1853,8 +2046,8 @@ export function resolveReportArg(value: string | undefined): string | undefined 
  * #11446 — a varredura com os checkers reais, exportada para o guard de disco
  * (`scripts/check-disk-space-guard.ts`) rodar a limpeza no mesmo processo.
  */
-export function runCleanupWithRealCheckers(args: Record<string, string>, repoRoot: string): void {
-  runMainWithCheckers(args, repoRoot, buildRealCheckers(repoRoot));
+export function runCleanupWithRealCheckers(args: Record<string, string>, repoRoot: string): PreservedLockedWorktree[] {
+  return runMainWithCheckers(args, repoRoot, buildRealCheckers(repoRoot));
 }
 
 /** #14335: sufixo de log de uma remoção que caiu na limpeza da remoção parcial (destino do resgate). */
@@ -1872,6 +2065,9 @@ export function buildRealCheckers(repoRoot: string): Parameters<typeof runMainWi
     remoteBranchesContainingHead: (path) => remoteBranchesContainingHeadSafe(path),
     headSha: (path) => getWorktreeHeadShaSafe(path), // #15809
     isTrainClosedUnit: makeTrainClosedUnitChecker(repoRoot), // #15809
+    mergedPrHeadMatches: (branch, sha) => checkMergedPrHeadMatchesViaGh(branch, sha, repoRoot), // #16107
+    unlockWorktree: (path) => gitWorktreeLockOp("unlock", path, repoRoot),
+    relockWorktree: (path, reason) => gitWorktreeLockOp("lock", path, repoRoot, reason),
     isMerged: (branch) => checkBranchMergedViaGh(branch, repoRoot),
     hasOpenPr: (branch) => checkBranchHasOpenPrViaGh(branch, repoRoot),
     branchExistsLocally: (branch) => checkBranchExistsLocally(branch, repoRoot),

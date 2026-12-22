@@ -529,6 +529,8 @@ export function runTriageWithReport(
   deps: TriageDeps,
   reportPath: string | undefined,
   io: ReportIo = realReportIo,
+  /** #16107 — texto extra (tabela dos travados que o cleanup preservou) anexado à saída da seção. */
+  extraOutput?: string,
 ): number {
   const captured: string[] = [];
   const tee: TriageDeps = { ...deps, log: (line) => { captured.push(line); deps.log(line); } };
@@ -547,7 +549,7 @@ export function runTriageWithReport(
     const warning = code === 0 ? undefined : `triagem dos preservados falhou (exit ${code}): ${thrown ?? (captured.join(" ").trim() || "sem mensagem")}`;
     const r = writePreservedSectionToReport(
       reportPath,
-      code === 0 ? captured.join("\n") : null,
+      code === 0 ? [captured.join("\n"), extraOutput ?? ""].join("\n").trimEnd() : null,
       { nowIso: new Date(deps.nowMs).toISOString(), warning },
       io,
     );
