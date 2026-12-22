@@ -77,6 +77,13 @@ ignorado e box de livro não disputa o slot 1. Abaixo do mínimo nada muda. O
 Stage 2 (stderr do stitch) e o gate 4 (`box-livro-sem-box`) avisam livro sem
 box e box quebrado.
 
+**Produto nosso na diária (#16296, pedido do editor de 22/12/2026):** caixa
+de produto nosso nunca leva cupom aberto e sempre cita o desconto de quem
+apoia (mesmo valor da contribuição; texto do benefício em
+`scripts/lib/shared/apoiador-beneficios.ts`, `desconto-curso`, que hoje cobre
+só o Conteúdo Autêntico com IA). O cupom individual que o apoiador pede por
+e-mail continua. Cupom de produto de terceiro (ex.: Clarice.ai) não muda.
+
 **Box de produto da mensal (#14703): `monthly_produto_box.snippet`.** O
 espaço entre o D2 e o D3 da edição mensal é sempre um box `**DIVULGAÇÃO**`
 de produto nosso, lido do snippet que essa chave aponta e posto no draft por
