@@ -51,3 +51,11 @@ não ausência de conteúdo). Desde #2878, o script de captura grava um sentinel
 de falha explícito (`_internal/.capture-newsletter-failed.json`) que o Stage 1
 propaga para o marker de inject-inbox-urls — a coverage line troca "0
 submissões" por um aviso explícito de indisponibilidade nesse cenário.
+
+## §0-replies, passo 3: por que a reply ao boas-vindas sai por completo (#4324)
+
+O e-mail de boas-vindas pede "responda com um oi" como truque de entregabilidade.
+Quem responde ainda não recebeu edição nenhuma, então atribuí-la a uma edição
+pelo passo 4.1 seria sempre falso: por isso o filtro a exclui de `replies[]`
+antes dos passos 4.1 a 4.5. A lista de assuntos conhecidos é
+`AUTOMATED_SUBJECTS` em `scripts/filter-subscriber-replies.ts`.
