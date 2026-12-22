@@ -836,7 +836,9 @@ export function resolveBoxesForEdition(opts: ResolveBoxesOpts): ResolveBoxesResu
     if (isRodizio(2)) effective.slot2 = null;
     if (pinnedSlot2 === RETROSPECTIVA_BOX_FILENAME) {
       // Com pin com janela no slot 2 a Retrospectiva também não fica ali.
-      if (!isExpired(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
+      // Pin com janela que já a usa (ex.: no próprio slot 2): ela sai só ali.
+      const jaPinada = [...scheduledBySlot.values()].some((p) => p.file === pinnedSlot2);
+      if (!jaPinada && !isExpired(pinnedSlot2) && effective.slot0 !== pinnedSlot2) {
         const slot1Fixed = scheduledBySlot.has(1) || (autoCfg.pinnedSlots.has(1) && !!effective.slot1 && !isExpired(effective.slot1));
         const excluded = [...scheduledBySlot.values()].some((p) => p.excludeFiles.includes(pinnedSlot2));
         if (slot1Fixed || excluded) {

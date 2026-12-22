@@ -15,6 +15,13 @@
  * nunca derruba o pin do Artigo Especial (ver docstring de `box-slot-pin.ts`).
  * Trade-off do #6748 vale igual: em edição de 2 destaques o slot 2 não existe.
  *
+ * O pin continua no slot 2, mas onde o box SAI depende do rodízio de livros
+ * (#16243, `boxes_divulgacao_auto.rodizio_livros`). Rodízio inativo (desligado
+ * ou abaixo do mínimo de boxes): sai no slot 2, como acima. Rodízio ativo: o
+ * slot 2 é dos livros e a Retrospectiva pinada ali sai no slot 1 enquanto
+ * estiver na janela (inclusive em edição de 2 destaques); fica fora se o slot 1
+ * já tem caixa fixa ou se um pin com janela a exclui.
+ *
  * ## Formato do snippet (#9845, texto aprovado pelo editor na edição 261008)
  *
  *   **Retrospectiva de {Mês}**
@@ -77,7 +84,8 @@
  * depender do dia em que o Passo 7 roda. `--expires AAAA-MM-DD` sobrepõe
  * (envio manual fora do mês, por exemplo). Passada a data, a seleção
  * (`select-boxes-by-clicks.ts`) e o stitch pulam a caixa vencida e o slot 2
- * volta à seleção por cliques (#10174/#10214). O campo é inserido/trocado
+ * volta à seleção por cliques (#10174/#10214), ou segue no rodízio de livros
+ * se ele estiver ativo (#16243). O campo é inserido/trocado
  * com `upsertBoxHeaderField` (só a linha `expires:`, #495).
  */
 

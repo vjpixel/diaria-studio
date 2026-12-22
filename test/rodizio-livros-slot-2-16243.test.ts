@@ -200,6 +200,13 @@ describe("rodízio de livros ativo (#16243)", () => {
     assert.equal(r.effective.slot2, null);
   });
 
+  it("pin com janela do slot 2 na própria Retrospectiva não a repete no slot 1", () => {
+    const f = fixture();
+    const r = run(f, "261110", { scheduledPins: [pin(RETRO_FILE, "2026-11-10")] });
+    assert.equal(r.effective.slot2, RETRO_FILE);
+    assert.equal(r.effective.slot1, "loja.md");
+  });
+
   it("pin fixo do slot 1 vence a Retrospectiva, com aviso", () => {
     const f = fixture();
     const r = run(f, "261110", { pinnedSlots: new Set([1, 2]) });
