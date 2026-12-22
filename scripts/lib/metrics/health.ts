@@ -117,6 +117,15 @@ export interface MetricsHealthThresholds {
    *  de 1-2 dias isolados. Só se aplica quando a exclusão de fato removeu
    *  algum dia — série sem exclusão segue governada só por `MIN_DIAS_SERIE`. */
   MIN_DIAS_BASELINE: number;
+  /** Piso em CADASTROS (contagem) do movimento de uma métrica de razão
+   *  (#16189): só vale quando o ponto atual traz `MetricResult.razao`.
+   *  `numerador - baseline * denominador` (na direção ruim) precisa chegar
+   *  a este valor, senão o movimento é 1 cadastro e o alarme não fala. É o
+   *  mesmo piso de `QUEDA_MIN_ABS.contagem`: razão sobre denominador pequeno
+   *  salta 11 pontos com 1 cadastro (1/9 contra baseline 0), e o piso
+   *  absoluto em razão (0,05) não distingue isso de queda real. Cadastro a
+   *  mais do que o esperado em dia grande (ex. 10 de 50) passa; 1 em 9 não. */
+  RAZAO_MIN_DELTA_CONTAGEM: number;
   /** Fração máxima (0..1) de `MetaStatus.dias_indeterminados` sobre os dias
    *  da janela antes de virar sinal `indeterminado-alto`. */
   INDETERMINADO_MAX_FRACAO: number;
@@ -157,6 +166,10 @@ export const METRICS_HEALTH_THRESHOLDS: MetricsHealthThresholds = {
   // parcial e alarmar queda falsa — o frescor (`evaluateFrescorFromCapturaLog`)
   // já acusa a coleta ausente nesse caso.
   MIN_DIAS_BASELINE: 5,
+  // #16189: 2 cadastros, o mesmo piso de `QUEDA_MIN_ABS.contagem`. Medido nas
+  // 109 execuções de 04/09 a 21/12/2026 de `cadastros-indeterminados-dia`: o
+  // piso cala 1/9 (21/12, baseline zero) e mantém 4/4 (09/11, 4 cadastros).
+  RAZAO_MIN_DELTA_CONTAGEM: 2,
   INDETERMINADO_MAX_FRACAO: 0.3,
 };
 
@@ -377,6 +390,12 @@ export function referenciaQuedaAquisicao(
  * o movimento na direção RUIM (`direcao`) cruza os DOIS pisos — relativo
  * (`QUEDA_MIN_PCT`) E absoluto (`QUEDA_MIN_ABS[unidade]`).
  *
+ * Baseline zero (#16189): sem variação relativa; qualquer alta passa o piso
+ * percentual, o texto diz "baseline zero" e `deltaPct` nunca vira `Infinity`.
+ * Quando o ponto atual traz `MetricResult.razao` (numerador/denominador do
+ * dia), o texto os mostra e o movimento precisa valer
+ * `RAZAO_MIN_DELTA_CONTAGEM` cadastros além do esperado pela baseline.
+ *
  * `opts.baselineExcluida` (#10647) tira da baseline os dias de janelas que
  * não representam o regime normal — hoje, testes de aquisição paga
  * encerrados (`closedPaidAcquisitionWindows`). Sem isso, o platô pago entra
@@ -502,18 +521,37 @@ export function evaluateQueda(
   const deltaAbs = def.direcao === "maior-melhor" ? baseline - atual : atual - baseline;
   if (deltaAbs <= 0) return { finding: null, skipMotivo: null };
 
-  const deltaPct = baseline !== 0 ? deltaAbs / Math.abs(baseline) : Infinity;
+  // #16189: baseline zero não tem variação relativa (dividir por zero dava
+  // `Infinity`, que passava no piso percentual e saía "Infinity%" no texto).
+  // Qualquer alta a partir de zero é, por definição, acima do piso relativo:
+  // o filtro que sobra é o absoluto. `deltaPct` fica `null`, nunca `Infinity`.
+  const baselineZero = baseline === 0;
+  const deltaPct = baselineZero ? null : deltaAbs / Math.abs(baseline);
   const cruzaAbs = deltaAbs >= pisoAbs;
-  const cruzaPct = deltaPct >= thresholds.QUEDA_MIN_PCT;
+  const cruzaPct = deltaPct === null || deltaPct >= thresholds.QUEDA_MIN_PCT;
   if (!cruzaAbs || !cruzaPct) return { finding: null, skipMotivo: null };
 
+  // #16189: razão sobre denominador pequeno. Quando o ponto atual traz o
+  // numerador e o denominador do dia, o movimento tem que valer pelo menos
+  // `RAZAO_MIN_DELTA_CONTAGEM` cadastros além do esperado pela baseline
+  // (`baseline * denominador`). Queda real passa em qualquer tamanho de dia:
+  // o que cala é só o movimento de 1 cadastro.
+  const base = atualPonto.resultado.razao;
+  if (base) {
+    const esperado = baseline * base.denominador;
+    const excesso = def.direcao === "maior-melhor" ? esperado - base.numerador : base.numerador - esperado;
+    if (excesso < thresholds.RAZAO_MIN_DELTA_CONTAGEM) return { finding: null, skipMotivo: null };
+  }
+
+  const variacao = deltaPct === null ? "saiu de baseline zero" : `moveu na direção ruim ${(deltaPct * 100).toFixed(1)}%`;
+  const doDia = base ? ` = ${base.numerador}/${base.denominador} do dia` : "";
   return {
     finding: {
       sinal: "queda",
       metrica_id: def.id,
       motivo:
-        `"${def.nome}" moveu na direção ruim ${(deltaPct * 100).toFixed(1)}% (delta absoluto ${deltaAbs.toFixed(2)} ` +
-        `${def.unidade}, baseline=${baseline.toFixed(2)}, atual=${atual}) — acima dos pisos QUEDA_MIN_PCT=` +
+        `"${def.nome}" ${variacao} (delta absoluto ${deltaAbs.toFixed(2)} ` +
+        `${def.unidade}, baseline=${baseline.toFixed(2)}, atual=${atual}${doDia}) — acima dos pisos QUEDA_MIN_PCT=` +
         `${thresholds.QUEDA_MIN_PCT} e QUEDA_MIN_ABS[${def.unidade}]=${pisoAbs}${notaExclusao}${notaTipo}`,
     },
     skipMotivo: null,

@@ -185,6 +185,17 @@ export interface MetricResult {
   limites?: MetricLimites;
   /** Presente quando `args.decomposicao` foi pedida e é válida. */
   series?: MetricSeriesPoint[];
+  /** Métrica de razão (#16189): numerador e denominador do período que deram
+   *  `valor`. Vem da origem (a contagem que já existe ao calcular), nunca
+   *  inferido de volta a partir da razão. `denominador === 0` = período sem
+   *  base: `valor` é 0 por convenção, não uma medição. */
+  razao?: MetricRazaoBase;
+}
+
+/** Numerador e denominador por trás de uma razão (#16189). */
+export interface MetricRazaoBase {
+  numerador: number;
+  denominador: number;
 }
 
 export type MetricDeps = Record<string, unknown>;
@@ -553,8 +564,9 @@ const cadastrosIndeterminadosDiaDef: MetricDef<AcquisitionMetricDeps> = {
     const result = await aggregateAcquisition(args.janela, args.deps);
     if ("indeterminado" in result) return result.indeterminado;
     const { total, porClasse, frescor } = result.aggregate;
-    if (total <= 0) return exato(0, args.janela, frescor);
-    return exato(porClasse.indeterminado / total, args.janela, frescor);
+    const razao: MetricRazaoBase = { numerador: porClasse.indeterminado, denominador: Math.max(total, 0) };
+    if (total <= 0) return { ...exato(0, args.janela, frescor), razao };
+    return { ...exato(porClasse.indeterminado / total, args.janela, frescor), razao };
   },
 };
 
