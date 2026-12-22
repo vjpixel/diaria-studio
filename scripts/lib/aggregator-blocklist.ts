@@ -68,6 +68,7 @@ export const AGGREGATOR_BLOCKLIST: readonly BlocklistEntry[] = [
   // Newsletters de roundup AI (curadoria/resumo)
   { type: "domain", pattern: "therundown.ai", category: "ai_roundup_newsletter" },
   { type: "path_prefix", pattern: "tldr.tech/ai", category: "ai_roundup_newsletter" },
+  { type: "path_prefix", pattern: "tldr.tech/story", category: "ai_roundup_newsletter" }, // #16222
   { type: "domain", pattern: "bensbites.co", category: "ai_roundup_newsletter" },
   { type: "domain", pattern: "bensbites.com", category: "ai_roundup_newsletter" }, // #9655
   { type: "domain", pattern: "theneurondaily.com", category: "ai_roundup_newsletter" },

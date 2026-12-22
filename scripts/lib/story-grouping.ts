@@ -221,7 +221,18 @@ function rebonusPrimary(art: StoryArticle, sources: ClusterSource[]): StoryArtic
   const out: StoryArticle & { score_bonus_coverage?: number; score_bonus_newsletter?: number } = { ...merged };
   if (newCoverage > 0) out.score_bonus_coverage = newCoverage;
   if (newNewsletter > 0) out.score_bonus_newsletter = newNewsletter;
-  if (typeof out.score === "number") out.score += delta;
+  if (typeof out.score === "number") {
+    out.score += delta;
+    // #16230: a trilha de auditoria acompanha o score (score == score_base + bônus).
+    const kept = (Array.isArray(out.bonuses_applied) ? (out.bonuses_applied as string[]) : []).filter(
+      (b) => !/^(coverage|newsletter):/.test(b),
+    );
+    out.bonuses_applied = [
+      ...kept,
+      ...(newCoverage > 0 ? [`coverage:+${newCoverage}`] : []),
+      ...(newNewsletter > 0 ? [`newsletter:+${newNewsletter}`] : []),
+    ];
+  }
   return out;
 }
 
